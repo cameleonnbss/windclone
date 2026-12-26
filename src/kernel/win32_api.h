@@ -52,6 +52,31 @@
 #define WIN32_API_TextOutA         28  /* gdi32  */
 #define WIN32_API_CreateSolidBrush 29  /* gdi32  */
 
-#define WIN32_API_COUNT            29
+/* --- kernel32.dll: dynamic DLL loading (v0.1.547) --------------------- */
+#define WIN32_API_LoadLibraryA    30  /* kernel32 */
+#define WIN32_API_GetProcAddress  31  /* kernel32 */
+#define WIN32_API_FreeLibrary     32  /* kernel32 */
+
+/* --- kernel32.dll: threads and synchronization (v0.1.554) ------------ */
+#define WIN32_API_CreateThread             33  /* kernel32 */
+#define WIN32_API_ExitThread               34  /* kernel32 */
+#define WIN32_API_WaitForSingleObject      35  /* kernel32 */
+#define WIN32_API_InitializeCriticalSection 36 /* kernel32 */
+#define WIN32_API_EnterCriticalSection     37  /* kernel32 */
+#define WIN32_API_LeaveCriticalSection     38  /* kernel32 */
+#define WIN32_API_DeleteCriticalSection    39  /* kernel32 */
+#define WIN32_API_GetCurrentThreadId       40  /* kernel32 */
+
+/* --- kernel32.dll: sync objects and thread exit codes (v0.1.561) ----- */
+#define WIN32_API_CreateMutexA             41  /* kernel32 */
+#define WIN32_API_ReleaseMutex             42  /* kernel32 */
+#define WIN32_API_CreateEventA             43  /* kernel32 */
+#define WIN32_API_SetEvent                 44  /* kernel32 */
+#define WIN32_API_ResetEvent               45  /* kernel32 */
+#define WIN32_API_CreateSemaphoreA         46  /* kernel32 */
+#define WIN32_API_ReleaseSemaphore         47  /* kernel32 */
+#define WIN32_API_GetExitCodeThread        48  /* kernel32 */
+
+#define WIN32_API_COUNT            48
 
 #endif

@@ -77,6 +77,7 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/self` | Dynamic symbolic link to `/proc/<current pid>`; `/proc/self/status`, `/proc/self/cmdline` etc. work through it |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
+| `/proc/mounts` | Mount table: `tmpfs / tmpfs rw`, `initrd / initrd ro`, `proc /proc proc rw`, `sysfs /sys sysfs rw`, plus one `/dev/fatN <letter>:/ <fat type> rw` line per mounted FAT volume |
 | `/proc/processes` | Snapshot table: PID, PPID, state and name |
 | `/proc/<pid>/` | One directory per live process, listed with `/proc/*` |
 | `/proc/<pid>/status` | Name, state, pid, ppid, group, uid/gid, VmSize/VmRSS |
@@ -229,6 +230,7 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 95 | `sigwait` | Wait for one signal from a set |
 | 96 | `sigreturn` | Return from a user handler through the kernel trampoline |
 | 99 | `msync` | Write present shared file-mapped pages back to the file (`MS_SYNC`/`MS_ASYNC`/`MS_INVALIDATE`) |
+| 104 | `statfs` | `struct wc_statfs` counters for the store holding a path: tmpfs pool, read-only initrd, FAT volume clusters, or virtual proc/sysfs |
 
 (`97` and `98` are the Win32 bridge calls `SYS_WIN32` and `SYS_WIN32_RET`.)
 
@@ -348,7 +350,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab locale localedef`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -370,6 +372,260 @@ New Unix tools added by the Unix base:
   `&` and `\1`..`\9` backreferences in replacements, the same basic regex
   operators as `grep`, and extended regex syntax with `-E`/`-r`
 - `ps` (PID, PPID, state, name), `kill [-SIGNAL] PID...`
+- `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
+  is a real pattern-action language (0.1.545), not a wrapper around another
+  tool: the engine is `src/user/awk_core.h` and the command wrapper is
+  `src/user/awk.c`. It supports `BEGIN`/`END`, regex or expression patterns,
+  an action block or the default `print $0`, fields `$0`..`$NF` with `FS`,
+  `OFS`, `ORS`, `NR`, `NF`, `FNR` and `FILENAME` (updated per input file),
+  integer arithmetic and comparisons, concatenation, `~`/`!~`, `?:`,
+  `++`/`--`, compound assignments, `if`/`else`, `while`, `for`,
+  `for (k in array)`, associative arrays, `break`/`continue`/`next`/`exit`,
+  `delete`, `print`, `printf`, and the builtins `sprintf`, `length`,
+  `substr`, `index`, `split`, `tolower`, `toupper`, `int`, `sub`, `gsub` and
+  `match` (with `RSTART`/`RLENGTH`). Regular expressions are POSIX ERE
+  converted to the shared BRE matcher of `src/user/uregex.h`; `sub`/`gsub`
+  replacements accept `&` and `\1`..`\9`. Examples from `sh`:
+
+  ```
+  awk '{ print $2, $1 }' /etc/hosts
+  awk -F: '{ print $1 }' /etc/passwd
+  awk 'BEGIN { n=split("a:b:c", A, ":"); for (i=1; i<=n; i++) print A[i] }'
+  awk '/^#/ { next } NF { count[$1]++ } END { for (w in count) print w, count[w] }' FILE
+  ```
+
+  Honest limits: values are 64-bit signed integers and strings (no floating
+  point — userland is built without SSE/x87); integers only in source, no
+  decimal literals; lines up to 767 bytes, strings/values up to 255 bytes,
+  48 fields, 48 entries per array, 16 arrays, 96 variables, programs up to
+  6144 bytes; single-character `FS` (or the default whitespace split) rather
+  than a regex `FS`; no user-defined `function`, no range patterns
+  `pat1,pat2`, no `do`/`while`, no `getline`, no `printf` output redirection
+  and no `%f`/`%e` conversion. The host test `tests/cxx/awk_test.c` (run by
+  `make test-cxx`) covers 45 cases of the same engine; runtime execution in
+  QEMU was not run in this lot's build environment.
+
+- `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
+  `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:
+  creation walks directories recursively and stores files (type `0`),
+  directories (`5`) and symbolic links (`2`) with mode, uid, gid, mtime,
+  padding to 512-byte blocks and the two zero end blocks; listing and
+  extraction verify the ustar magic and checksum, support `-v`, `-f -`
+  (stdin/stdout) and `-C DIR`, and extraction rejects absolute names and any
+  `..` component (`tar_safe_name`) before creating parent directories and
+  files or symlinks. Long names use the ustar `prefix` field (155 bytes) plus
+  `name` (100 bytes), so paths up to 255 bytes round-trip. Header code is in
+  `src/user/tar_core.h` and the VFS side in `src/user/tar.c`; the host test
+  `tests/cxx/tar_test.c` (run by `make test-cxx`) covers octal fields,
+  checksum rejection, header round trips, long-name prefix splitting, safe
+  paths and mode strings. Limits: ustar only (no pax/GNU longname extension,
+  no hardlink creation, type `1` entries are skipped on extraction), no gzip
+  (`-z`), uid/gid/mtime are stored but not restored (the VFS has no utime).
+
+- `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547)
+  are a real gzip implementation: DEFLATE compression (LZ77, 32 KiB window,
+  hash chains, fixed Huffman blocks) and complete DEFLATE decompression
+  (stored, fixed and dynamic Huffman blocks, code-length repeats 16/17/18)
+  with the gzip header flags FEXTRA/FNAME/FCOMMENT/FHCRC and CRC32/ISIZE
+  verification. `-c` writes to stdout, `-d` decompresses (default for
+  `/bin/gunzip`, which is the same binary), `-k` keeps the input, `-f`
+  overwrites an existing output, `-t` tests integrity, `-1..-9` are accepted;
+  without files it reads stdin and writes stdout. Exit status is 0 on success
+  and 1 on any error (bad gzip data, CRC mismatch, missing file, refused
+  overwrite). The source file is removed after success unless `-k`, `-c` or
+  `-t` is given. Engine: `src/user/gzip_core.h`; CLI/VFS side:
+  `src/user/gzip.c`. Limits: buffers cap input at 1 MiB and output at 1.25 MiB
+  (tmpfs files are capped at 512 KiB); compression uses one fixed-Huffman
+  level, so `-1..-9` do not change the ratio; concatenated gzip members and
+  pipes larger than the buffers are not supported. Host test:
+  `tests/cxx/gzip_test.c` (`make test-cxx`) checks text/binary round-trips,
+  empty and incompressible inputs, far matches, streams produced by GNU gzip
+  (dynamic Huffman), header flags, stored blocks, CRC32 vectors and
+  truncation/CRC/size errors.
+- `make [-f FILE] [-n] [TARGET...]` (0.1.548) is a minimal make in C:
+  targets, prerequisites, tab-indented recipes (with backslash continuation),
+  simple variables `=`, `:=`, `?=`, `+=` with `$(NAME)`/`${NAME}` expansion
+  and suffix substitution `$(NAME:.c=.o)`, automatic variables `$@`, `$<`
+  and `$^` (prerequisites de-duplicated in order), and `.PHONY`. Rebuilds
+  happen when the target file is missing or older than a prerequisite
+  (`wc_stat` mtime); dependencies are built depth-first, cycles are reported,
+  and each recipe line runs through `/bin/sh -c` (leading `@` hides the echo,
+  leading `-` ignores a failure). `-f FILE` selects another makefile, `-n`
+  prints commands without running them; the first non-dot target is the
+  default. Exit status is 0 on success, 1 on a parse/build error and 2 for a
+  bad invocation or missing makefile. Engine: `src/user/make_core.h`; CLI/VFS
+  side: `src/user/make.c`. Limits: Makefile up to 32 KiB, fixed pools of 32
+  targets / 24 variables / 8 prerequisites / 8 recipe lines per target; no
+  pattern rules (`%.o`), functions, conditionals, `include`, grouped targets
+  or parallel jobs; timestamps have one-second resolution. Host test:
+  `tests/cxx/make_test.c` (`make test-cxx`) checks parsing, variables,
+  automatic variables, `.PHONY`, timestamp rebuilds, cycles, failures,
+  dry-run and syntax errors, and writes a real two-file C project to a temp
+  directory, builds it with host gcc through `/bin/sh`, checks the built
+  binary, an incremental rebuild and `clean`.
+
+- `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
+  in userland without any kernel or scheduler change. `crontab FILE` (or
+  `crontab -` from a pipe) validates the file with the same parser as the
+  daemon and installs it as `/etc/crontab`; `crontab -l` prints it and
+  `crontab -r` removes it. The format is the classic 5-field crontab
+  (`minute hour day-of-month month day-of-week command`) with `*`, lists `,`,
+  ranges `a-b`, steps `/n`, numeric bounds (weekday 0-7, 7 = Sunday), `#`
+  comments, `NAME=VALUE` lines ignored, and the macros `@reboot`, `@hourly`,
+  `@daily`/`@midnight`, `@weekly`, `@monthly`, `@yearly`/`@annually`.
+  Day-of-month and day-of-week follow the cron OR rule when both are
+  restricted. `crond` is a normal ring-3 program: every minute it reads the
+  CMOS clock (`wc_rtc`), computes the weekday (Sakamoto), reloads
+  `/etc/crontab`, runs matching jobs through `/bin/sh -c`
+  (`wc_spawn_args`/`wc_waitpid`, one at a time), and appends a timestamped
+  line per job to `/var/log/cron` (also echoed on stdout). `@reboot` jobs run
+  when a valid crontab is first loaded. A missing or invalid crontab is
+  logged once and retried every minute so `crontab FILE` can be installed
+  while `crond` runs. `-n` logs commands with `-> dry-run` without executing
+  them; `-f` is accepted (foreground is the only mode). Exit status: 0
+  success, 1 error (invalid crontab, missing crontab on `-l`/`-r`, I/O
+  failure). `/etc/crontab` is not shipped in the read-only initrd archive
+  (the VFS never lets a tmpfs file shadow an archive file), so install one
+  with `crontab FILE`. Engine: `src/user/cron_core.h`; daemon:
+  `src/user/crond.c`; front end: `src/user/crontab.c`. Limits: 24 jobs, 192
+  bytes per command, 8 KiB crontab, numeric months/days only, `%` is not
+  translated in commands, environment assignments are ignored rather than
+  passed to recipes. Host test: `tests/cxx/cron_test.c` (`make test-cxx`)
+  checks parsing, comments/env lines/macros, field matching (lists, ranges,
+  steps, Sunday 0/7), day-of-month/day-of-week semantics, weekday dates,
+  parse errors with line numbers, and job/line/field size limits.
+
+- Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
+  résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli
+  `C` ; les locales supportées sont `C`/`POSIX`, `en_US.UTF-8` et
+  `fr_FR.UTF-8` (alias `en_US`, `en_US.utf8`, `fr_FR`, `fr_FR.utf8`,
+  `C.UTF-8`). Le moteur `src/user/locale_core.h` fournit `setlocale()` par
+  catégorie (`LC_CTYPE`, `LC_NUMERIC`, `LC_TIME`, `LC_COLLATE`,
+  `LC_MONETARY`, `LC_MESSAGES`, `LC_ALL`), une validation UTF-8 stricte
+  (refus des séquences surlongues, substituts, valeurs > U+10FFFF,
+  troncatures et octets de continuation isolés), le parseur de catalogues
+  `key=value` et le formatage de date par motif (`%A %a %B %b %d %e %m %Y
+  %%`). Les catalogues UTF-8 installés sont
+  `/usr/share/locale/en_US/LC_MESSAGES/windclone.msg` et
+  `/usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg` (sources dans
+  `/usr/share/locale/src/`) : jours et mois complets/abrégés, motif de date,
+  libellés `ls` (`entries`/`bytes`, `entrées`/`octets`) et messages d'erreur
+  courants (`err.noent`, `err.perm`, `err.isdir`, `err.notdir`, `err.exist`,
+  `err.invalid`, `err.nospace`, `err.io`). `date` affiche la date localisée
+  quand `LANG`/`LC_ALL` vaut `fr_FR` ou `en_US` (par exemple « La date du
+  jour est : samedi 26 décembre 2026 ») ; `ls` localise son résumé
+  (`[ls] N entrées, M octets`) ; `cat`, `mkdir` et `rm` ajoutent le message
+  d'erreur courant localisé. Sans locale (ou avec `C`/`POSIX`), la sortie
+  reste exactement celle d'avant (comportement cmd pour `date`, anglais pour
+  `ls` et les erreurs). `locale [-a|-m]` affiche `LANG`, `LC_ALL` et les
+  catégories résolues, liste les locales (`-a`) ou les charmaps (`-m`).
+  `localedef [-o OUTPUT] SOURCE` valide un catalogue source UTF-8 (clé
+  `locale=` obligatoire, clés requises vérifiées) et l'installe dans
+  `/usr/share/locale/<dir>/LC_MESSAGES/windclone.msg` ou dans `OUTPUT` ;
+  `localedef -l` liste les locales. Le format compilé est le même catalogue
+  texte UTF-8 validé (pas un format binaire glibc) ; l'archive initrd étant
+  en lecture seule, réinstaller un catalogue déjà identique réussit sans
+  écrire, sinon `-o` permet d'écrire ailleurs. Limites : `sed`/`grep`/`awk`
+  n'utilisent pas encore les locales pour leurs classes de caractères ou la
+  collation ; `LC_TIME`/`LC_MESSAGES` ne sont pas dissociés dans `date`/`ls`
+  (une seule locale effective par outil) ; noms de jours/mois numériques
+  uniquement dans les catalogues fournis. Test hôte :
+  `tests/cxx/locale_test.c` (`make test-cxx`) couvre UTF-8 valide/invalide,
+  résolution d'environnement, `setlocale`, parsing/validation des catalogues
+  réels fr_FR et en_US, date exacte du 2026-12-26 dans les deux langues,
+  messages d'erreur, jetons de date et erreurs du parseur.
+
+- `df [-hk] [PATH...]` et `du [-ashk] [FILE...]` (0.1.561, chiffres réels
+  depuis 0.1.574) complètent la base Unix. `du` parcourt fichiers et
+  répertoires avec `lstat`/`readdir` et additionne la taille des fichiers (1K
+  blocs arrondis au supérieur par fichier) ; `-h` affiche des tailles
+  lisibles (`512`, `1.5K`, `2.0M`), `-s` le total de chaque argument, `-a`
+  aussi chaque fichier, `-k` est accepté (défaut). Les liens symboliques ne
+  sont pas suivis, la récursion est limitée à 16 niveaux et 512 entrées par
+  répertoire.
+
+  Depuis 0.1.574, le noyau expose l'appel `statfs` (`SYS_STATFS` 104) qui
+  renvoie `struct wc_statfs` (`bsize`, `blocks`, `bfree`, `bavail`, `files`,
+  `ffree`, `namelen`, `fstype`) calculé sur les compteurs vivants du noyau :
+  - `tmpfs` (`/` et toute autre entrée sans archive ni FAT) : capacité
+    `TMPFS_MAX_FILES × TMPFS_FILE_MAX` (64 × 512 Kio = 32 Mio), occupé = somme
+    des tailles des fichiers vivants (`tmpfs_stats()`), libre = capacité −
+    occupé, `files` = 64, `ffree` = 64 − entrées vivantes ;
+  - `initrd` (chemin présent uniquement dans l'archive) : `blocks` = taille du
+    module initrd / 4096, `bfree`/`bavail` = 0 (lecture seule), `files` =
+    nombre d'entrées de l'archive ;
+  - `fat12`/`fat16`/`fat32` (chemin `X:/...` vers un volume FAT monté) :
+    `bsize` = taille de cluster, `blocks` = `total_clusters`, `bfree`/`bavail`
+    = `total_clusters − used_clusters` du pilote FAT ;
+  - `proc` et `sysfs` : virtuels, `blocks` = 0.
+
+  `df` n'utilise plus `/proc/meminfo` : il appelle `statfs` sur `/` (tmpfs),
+  `/etc/passwd` (initrd), `/proc`, `/sys`, puis lit `/proc/mounts` pour lister
+  les volumes FAT montés et affiche une ligne par système (`tmpfs 32768 Kio`
+  au premier boot, `Used`/`Available` réels, `Use%`). Avec un argument `PATH`,
+  `df` affiche le système qui contient ce chemin. Les systèmes virtuels
+  (`proc`, `sysfs`) affichent des tirets. Limites : la ligne `initrd` indique
+  `/ (initrd, lecture seule)` et partage le point de montage `/` avec `tmpfs`
+  (le VFS est une union archive + RAM, il n'y a pas de montage séparé) ; `du`
+  mesure toujours les tailles de fichiers, pas les blocs alloués sur disque
+  (tmpfs est en RAM et le pilote FAT n'expose pas de blocs par fichier).
+  Helpers communs dans `src/user/dfdu_core.h` ; test hôte
+  `tests/cxx/dfdu_test.c` (`make test-cxx`, 47 vérifications) couvre les
+  blocs, les tailles lisibles, les pourcentages, la conversion `statfs` →
+  octets/pourcentage et le parsing de `/proc/mounts`. Le test embarqué
+  `/bin/systest` vérifie `statfs` sur la vraie table tmpfs (écriture puis
+  suppression d'un fichier font bouger `bfree`/`ffree`), sur l'archive
+  `/etc/passwd`, sur `/proc`, `/sys` et lit `/proc/mounts` ; le script E2E
+  `tools/statfs-e2e.py windclone.iso` rejoue le scénario QEMU `abi2` et exige
+  le marqueur `systest: statfs ok`.
+
+- Coreutils supplémentaires (0.1.575) : `src/user/cu.c` est un binaire
+  multi-appels installé dans `/bin` sous 23 noms, `argv[0]` choisissant
+  l'outil.  Les helpers purs (basename/dirname, seq, listes de champs de `cut`,
+  ensembles et classes de `tr`, petit `printf`, `atol`) sont dans
+  `src/user/cu_core.h` et couverts par `tests/cxx/cu_test.c` (`make test-cxx`,
+  39 vérifications).  Outils et comportements réels :
+  - `true` (code 0), `false` (code 1), `yes [TEXT...]` (répète la ligne ou
+    `y` jusqu'à une erreur d'écriture ; plafonné à 1 000 000 de lignes pour ne
+    pas figer un terminal) ;
+  - `basename PATH [SUFFIX]`, `dirname PATH`, `realpath [-m] PATH...`
+    (résout `.`, `..`, `//` et les liens symboliques, 40 sauts max ; sans `-m`
+    échoue si le résultat n'existe pas) ;
+  - `mktemp [-d] [TEMPLATE]` (défaut `/tmp/tmp.XXXXXX`, 3 X minimum, crée le
+    fichier en `0600` ou le répertoire en `0700` avec `O_EXCL`) ;
+  - `seq [FIRST [INCREMENT]] LAST` (entiers seulement, incrément négatif
+    accepté) ;
+  - `printf FORMAT [ARG...]` avec `%s %d %i %u %x %X %o %c %%`, drapeaux `-`,
+    `0`, `+`, largeur et précision (arguments chaînes, entiers 64 bits, pas de
+    flottants) ;
+  - `test` avec `-e -f -d -s -r -w -x -L -h -n -z`, comparaisons `=` `!=`
+    `-eq -ne -lt -le -gt -ge`, `!`, parenthèses, `-a` et `-o` (le nom `[`
+    n'est pas fourni) ;
+  - `uniq [-cdu] [IN [OUT]]`, `cut -c LIST | -f LIST [-d CHAR] [-s] [FILE...]`
+    (listes `1,3-5,8-`), `tr [-d] [-s] SET1 [SET2]` (plages `a-z`, classes
+    `[:lower:] [:upper:] [:digit:] [:alpha:] [:alnum:] [:space:]`, échappements
+    `\n \t \r \\`, tampon 64 Kio) ;
+  - `paste [-d LIST] [FILE...]`, `comm [-123] FILE1 FILE2` (fichiers triés),
+    `join [-t CHAR] [-1 N] [-2 N] FILE1 FILE2` (200 lignes max par fichier),
+    `split [-l N | -b N] [FILE [PREFIX]]` (suffixes `aa`..`zz`, 676 fichiers
+    max, défaut 1000 lignes) ;
+  - `dd if= of= bs= count= status=none` (blocs de 64 Kio max) et `od [-An]
+    [-tx1|-to1|-tc] [FILE]` (adresses octales, 16 octets par ligne) ;
+  - `diff FILE1 FILE2` (LCS sur 200 lignes max par fichier, format normal
+    `a,c,d` avec `<`, `---`, `>`) ;
+  - `timeout SECONDS COMMAND [ARG...]` (fork/exec, `SIGTERM` puis `SIGKILL`,
+    code 124 en cas de dépassement, 125 si l'argument est invalide) ;
+  - `xargs [-n N] [COMMAND [ARG...]]` (jetons avec quotes simples/doubles et
+    `\`, 128 jetons max, 64 par invocation par défaut ; lance via
+    `wc_spawn_args` sur `/bin/<cmd>` si le nom n'a pas de `/`) ;
+  - `file FILE...` (ELF, PNG, JPEG, GIF, PDF, ZIP, gzip, tar ustar, texte
+    ASCII ou données, sur les 600 premiers octets).
+
+  Limites : ces outils sont des programmes natifs sans libc ni flottants ;
+  `join` et `diff` chargent tout en mémoire (200 lignes) ; `od` ne fait pas
+  les mots 2 octets de GNU od ; `cut`/`uniq` lisent des lignes de 512 octets
+  au plus ; le test d'exécution réelle en QEMU reste à faire sur une machine
+  avec QEMU (le bac à sable n'en a pas).
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
@@ -428,13 +684,15 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   executable only when `BIND_NOW` is absent; runtime `dlopen` keeps at most
   four libraries per process. Symbol versioning matches versions by name only.
 - `sed` and `grep` support extended syntax through conversion to the shared
-  basic regex engine; there is no locale support, and regex classes/backtracking
-  are limited (for example `grep -P` accepts basic Perl classes, not the full
-  Perl grammar).
+  basic regex engine; the regex engine does not consult locales yet, and
+  classes/backtracking are limited (for example `grep -P` accepts basic Perl classes, not the full
+  Perl grammar). `awk` uses the same regex engine and is integer-only (see
+  its limits above).
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
   unsetting them, and the power-supply/block entries in `/sys` are synthetic.
+- `df`/`statfs` report the live counters of the RAM tmpfs pool, the initrd archive and FAT volumes (`/proc/mounts` lists them); the root union shares `/` between the `tmpfs` and `initrd` rows and there is no per-mount quota beyond those stores. `du` walks paths with `lstat`/`readdir` (16 levels, 512 entries per directory), does not follow symbolic links and sums file sizes rather than allocated blocks.
 - `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
   `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline

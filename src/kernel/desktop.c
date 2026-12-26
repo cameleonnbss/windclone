@@ -187,6 +187,7 @@ static int taskbar_hidden = 0;
  * and keeps running underneath. */
 #define ANIM_OPEN_TICKS 18     /* a program window slides up over 180 ms */
 #define ANIM_MENU_TICKS 12     /* the start menu slides in over 120 ms      */
+#define ANIM_CLOSE_TICKS 80    /* a closing window shrinks over 800 ms      */
 #define ANIM_STEPS      32     /* progress resolution, 0..32                */
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
@@ -237,6 +238,8 @@ struct window {
     int paint_slide;           /* last slide a motion frame painted (px down)  */
     uint64_t anim_min;         /* tick the minimise slide began, 0 = settled   */
     int paint_close;           /* last minimise offset a frame painted        */
+    uint64_t anim_close;       /* tick the close transition began, 0 = none   */
+    int paint_close_anim;      /* last close-shrink step a frame painted     */
     int ex_inst;               /* explorer instance: 0 or 1                   */
 };
 
@@ -591,7 +594,8 @@ static int focused(void)
 {
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         struct window *w = &wins[order[i]];
-        if (w->open && !w->min && (w->desktop == -1 || w->desktop == current_desktop))
+        if (w->open && !w->min && !w->anim_close &&
+            (w->desktop == -1 || w->desktop == current_desktop))
             return order[i];
     }
     return -1;
@@ -1784,6 +1788,8 @@ static int anim_live(void)
     for (int i = 0; i < WIN_TOTAL; i++) {
         if (!wins[i].open)
             continue;
+        if (wins[i].anim_close != 0)
+            return 1;
         if (!wins[i].min && wins[i].anim_open != 0)
             return 1;
         if (wins[i].min && wins[i].anim_min != 0)
@@ -5535,6 +5541,9 @@ static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
 static int ctx_x, ctx_y;
 static int ctx_sub;   /* -1 closed, 0 Affichage, 1 Trier par, 2 Nouveau */
+static int ctx_sel = -1;      /* ligne selectionnee au clavier (fleches) */
+static int ctx_sub_sel = -1;  /* ligne selectionnee dans le sous-menu */
+static int ctx_kbd;           /* 1 quand la selection vient du clavier */
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -5544,6 +5553,9 @@ static void ctx_close(void)
         return;
     ctx_open = 0;
     ctx_sub = -1;
+    ctx_sel = -1;
+    ctx_sub_sel = -1;
+    ctx_kbd = 0;
     klog("wm: context menu closed");
 }
 
@@ -5642,9 +5654,18 @@ static int ctx_row_at(int mx, int my)
 /* Keep the panel on the work area. A right click near the bottom edge must
  * open the menu upward, or its last row would sit under the taskbar where no
  * click can reach it. */
+/* Le menu contextuel bureau ouvert : le clavier y envoie les fleches. */
+int desktop_ctx_menu_open(void)
+{
+    return ctx_open && ctx_kind == CTX_DESKTOP;
+}
+
 static void ctx_place(int mx, int my, int W, int H)
 {
     int h = ctx_height();
+    ctx_sel = -1;
+    ctx_sub_sel = -1;
+    ctx_kbd = 0;
 
     ctx_x = mx;
     ctx_y = my;
@@ -6351,6 +6372,7 @@ static void draw_ctx(int W, int H)
 {
     int h = ctx_height();
     int hot = ctx_row_at(mouse_x(), mouse_y());
+    if (hot < 0 && ctx_kbd) hot = ctx_sel;
     int active_sub = ctx_kind == CTX_DESKTOP ? ctx_sub : -1;
 
     gfx_shadow_round(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, 22, 7, 150);
@@ -6384,6 +6406,7 @@ static void draw_ctx(int W, int H)
         int n = ctx_sub_count();
         int sh = n * CTX_ROW + CTX_PAD * 2;
         int hover = ctx_sub_item_at(mouse_x(), mouse_y(), W, H);
+        if (hover < 0 && ctx_kbd) hover = ctx_sub_sel;
         gfx_shadow_round(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, 22, 7, 150);
         gfx_round_rect(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, C_CHROME_EDGE);
         gfx_round_rect(sx + 1, sy + 1, CTX_SUB_W - 2, sh - 2, WIN_RADIUS - 1, C_BODY);
@@ -8348,6 +8371,9 @@ int desktop_key_char(int ch)
         if (fk == WIN_EXPLORER) {
             int ei = wins[fid].ex_inst;
             int r = 1;
+            if (explorer_ctx_menu_open()) {
+                if (explorer_key_inst(ei, ch)) { painted_once = 0; return 1; }
+            }
             if (!explorer_typing_inst(ei)) {
                 static int ex_csi = 0;
                 if (ex_csi == 0 && ch == 27) { ex_csi = 1; return 1; }
@@ -8387,8 +8413,77 @@ int desktop_key_char(int ch)
     }
 
     if (ctx_open && ch == 27) {
+        if (ctx_kbd && ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            ctx_sub = -1;
+            ctx_sub_sel = -1;
+            serial_write("wm: context key up menu\n");
+            painted_once = 0;
+            return 1;
+        }
         ctx_close();
         return 1;
+    }
+    if (ctx_open) {
+        int rows = ctx_rows();
+        int W = gfx_width(), H = gfx_height();
+        if (ch == 0x1F || ch == 0x1E) {
+            ctx_kbd = 1;
+            if (ctx_sub >= 0 && ctx_kind == CTX_DESKTOP) {
+                int n = ctx_sub_count();
+                if (ctx_sub_sel < 0) ctx_sub_sel = 0;
+                else ctx_sub_sel = (ctx_sub_sel + (ch == 0x1F ? 1 : n - 1)) % n;
+                serial_write("wm: context key sub ");
+                serial_write_dec((uint64_t)ctx_sub_sel);
+                serial_write("\n");
+            } else {
+                if (ctx_sel < 0) ctx_sel = (ch == 0x1F) ? 0 : rows - 1;
+                else ctx_sel = (ctx_sel + (ch == 0x1F ? 1 : rows - 1)) % rows;
+                serial_write("wm: context key row ");
+                serial_write_dec((uint64_t)ctx_sel);
+                serial_write(" ");
+                serial_write(ctx_label(ctx_sel));
+                serial_write("\n");
+            }
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == 0x1D && ctx_kind == CTX_DESKTOP && ctx_sub < 0) {
+            ctx_kbd = 1;
+            if (ctx_sel == 0 || ctx_sel == 1 || ctx_sel == 3) {
+                ctx_sub = ctx_sel == 0 ? 0 : (ctx_sel == 1 ? 1 : 2);
+                ctx_sub_sel = 0;
+                serial_write("wm: context key submenu ");
+                serial_write(ctx_sub == 0 ? "affichage" : ctx_sub == 1 ? "trier" : "nouveau");
+                serial_write("\n");
+                painted_once = 0;
+                return 1;
+            }
+        }
+        if (ch == 0x1C && ctx_kbd && ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            ctx_sub = -1;
+            ctx_sub_sel = -1;
+            serial_write("wm: context key up menu\n");
+            painted_once = 0;
+            return 1;
+        }
+        if ((ch == '\n' || ch == '\r' || ch == ' ') && ctx_kbd) {
+            if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+                int item = ctx_sub_sel < 0 ? 0 : ctx_sub_sel;
+                serial_write("wm: context key activate sub ");
+                serial_write_dec((uint64_t)item);
+                serial_write("\n");
+                ctx_sub_act(item, W, H);
+                return 1;
+            }
+            int row = ctx_sel < 0 ? 0 : ctx_sel;
+            serial_write("wm: context key activate row ");
+            serial_write_dec((uint64_t)row);
+            serial_write(" ");
+            serial_write(ctx_label(row));
+            serial_write("\n");
+            ctx_act(row, W, H);
+            return 1;
+        }
     }
     if (notif_open && ch == 27) {
         notif_close();
@@ -8552,18 +8647,12 @@ int desktop_key_char(int ch)
  * The title-bar button, Alt+F4 and the window menu all mean the same thing,
  * so they run the same function. A program window still gives its text slot
  * back and leaves the process alone: dismissing a window is not a signal. */
-static void close_window(int id)
+static void close_window_now(int id)
 {
     struct window *w = &wins[id];
 
     dbl_id = -1;
     drag_was_max = 0;
-    if (w->kind == WIN_NOTE) {
-        if (notewin_request_close()) { painted_once = 0; return; }
-    }
-    if (w->kind == WIN_WORDPAD) {
-        if (wordpad_request_close()) { painted_once = 0; return; }
-    }
     if (w->kind == WIN_CALC) {
         calcwin_close();
     }
@@ -8656,8 +8745,37 @@ static void close_window(int id)
         w->pid = 0;
     }
     w->open = 0; w->min = 0; w->max = 0; w->fullscreen = 0; w->snap = SNAP_NONE;
-    w->anim_open = 0; w->anim_min = 0;
+    w->anim_open = 0; w->anim_min = 0; w->anim_close = 0; w->paint_close_anim = 0;
     klog("wm: window closed");
+}
+
+/* Closing a window runs a short shrink-and-slide toward the taskbar before the
+ * real teardown, unless animations are off. The teardown itself is
+ * close_window_now(); a second close request during the transition is ignored. */
+static void close_window(int id)
+{
+    struct window *w = &wins[id];
+    if (!w->open || w->anim_close != 0)
+        return;
+    if (w->kind == WIN_NOTE) {
+        if (notewin_request_close()) { painted_once = 0; return; }
+    }
+    if (w->kind == WIN_WORDPAD) {
+        if (wordpad_request_close()) { painted_once = 0; return; }
+    }
+    if (!ui_anim) {
+        close_window_now(id);
+        return;
+    }
+    dbl_id = -1;
+    drag_was_max = 0;
+    w->anim_close = anim_clock();
+    w->paint_close_anim = 0;
+    serial_write("wm: window closing '");
+    serial_write(w->title ? w->title : "");
+    serial_write("'\n");
+    klog("wm: window closing");
+    painted_once = 0;
 }
 
 /* --- keyboard tiling (Win+arrow, v0.1.71) ------------------------------ */
@@ -15328,6 +15446,11 @@ void desktop_frame(void)
         gfx_frame(zx, zy, zw, zh, C_ACCENT);
     }
 
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (wins[i].open && wins[i].anim_close != 0 &&
+            anim_steps(wins[i].anim_close, ANIM_CLOSE_TICKS) == ANIM_STEPS)
+            close_window_now(i);
+    }
     int focus = focused();
     for (int i = 0; i < WIN_TOTAL; i++) {
         struct window *w = &wins[order[i]];
@@ -15335,6 +15458,27 @@ void desktop_frame(void)
             continue;
         if (w->desktop != -1 && w->desktop != current_desktop)
             continue;
+        if (w->anim_close != 0) {
+            int s = anim_steps(w->anim_close, ANIM_CLOSE_TICKS);
+            w->paint_close_anim = s;
+            int sc = ANIM_STEPS - s;
+            if (sc < 1) sc = 1;
+            int tw = w->w * sc / ANIM_STEPS;
+            int th = w->h * sc / ANIM_STEPS;
+            if (tw < 8) tw = 8;
+            if (th < 8) th = 8;
+            int cx = w->x + w->w / 2;
+            int cy = w->y + w->h / 2;
+            int tx = cx - tw / 2;
+            int ty = cy - th / 2 + (H - TASKBAR_H - cy) * s / ANIM_STEPS / 3;
+            struct window shown = *w;
+            shown.x = tx;
+            shown.y = ty;
+            shown.w = tw;
+            shown.h = th;
+            draw_window(&shown, 0);
+            continue;
+        }
         if (w->min) {
             /* A minimised window is still painted while its slide is running:
              * that is the difference between a window going to the taskbar and

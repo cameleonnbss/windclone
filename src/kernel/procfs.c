@@ -14,6 +14,7 @@
 #include "version.h"
 #include "string.h"
 #include "net.h"
+#include "disk.h"
 
 static const char *strip(const char *p);
 
@@ -170,7 +171,7 @@ static int eq(const char *a, const char *b)
 
 static const char *proc_files[] = {
     "proc/cpuinfo", "proc/meminfo", "proc/processes",
-    "proc/uptime", "proc/version", "proc/filesystems",
+    "proc/uptime", "proc/version", "proc/filesystems", "proc/mounts",
 };
 static const char *sys_files[] = {
     "sys/kernel/version", "sys/kernel/osrelease", "sys/kernel/ostype",
@@ -813,6 +814,31 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         sj(&b, "\tinitrd\n\tvfs\n\tfat\n");
         return b.n;
     }
+    if (eq(path, "proc/mounts")) {
+        /* The root is a union of two layers: the read-only initrd archive and
+         * the writable tmpfs pool.  Both are listed on / so df sees every
+         * store the VFS can answer from; FAT volumes use their drive path
+         * (for example D:/) as the mount point. */
+        sj(&b, "tmpfs / tmpfs rw 0 0\n");
+        sj(&b, "initrd / initrd ro 0 0\n");
+        sj(&b, "proc /proc proc rw 0 0\n");
+        sj(&b, "sysfs /sys sysfs rw 0 0\n");
+        int nv = volume_count();
+        for (int i = 0; i < nv; i++) {
+            struct wc_volume_info vi;
+            if (volume_get(i, &vi) != 0 || vi.kind != 1)
+                continue;
+            sj(&b, "/dev/fat");
+            sd(&b, (uint64_t)i);
+            sj(&b, " ");
+            char mp[4] = { vi.letter, ':', '/', '\0' };
+            sj(&b, mp);
+            sj(&b, " ");
+            sj(&b, vi.fstype[0] ? vi.fstype : "vfat");
+            sj(&b, " rw 0 0\n");
+        }
+        return b.n;
+    }
     if (eq(path, "sys/kernel/version") || eq(path, "sys/kernel/osrelease") ||
         eq(path, "proc/sys/kernel/osrelease") ||
         eq(path, "proc/sys/kernel/version")) {
@@ -950,8 +976,8 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
 
     if (eq(dir, "proc")) {
         static const char *names[] = { "cpuinfo", "filesystems", "meminfo",
-                                       "processes", "self", "sys", "uptime",
-                                       "version" };
+                                       "mounts", "processes", "self", "sys",
+                                       "uptime", "version" };
         unsigned nf = sizeof names / sizeof names[0];
         if (index < nf) {
             char child[64];

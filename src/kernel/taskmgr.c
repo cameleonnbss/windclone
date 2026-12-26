@@ -17,6 +17,7 @@
 #include "mouse.h"
 #include "win11.h"
 #include "taskmgr_model.h"
+#include "startup.h"
 
 #define TM_BG w11_bg()
 #define TM_PANEL w11_layer()
@@ -53,6 +54,62 @@ static int total_cpu_pct = 0;
 static int tm_saved_pid = -1;
 enum { TM_TAB_PROC = 0, TM_TAB_START = 1, TM_TAB_PERF = 2, TM_TAB_USERS = 3, TM_TAB_DETAILS = 4 };
 static int tab = TM_TAB_PROC;
+static int proc_sort_col = 0;   /* 0 naturel, 1 nom, 2 cpu, 3 pid, 4 etat, 5 memoire */
+static int proc_sort_asc = 1;
+
+static void tm_sort_proc(void)
+{
+    if (proc_sort_col == 0 || tm_count <= 1) return;
+    int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
+    /* Tri stable par echanges adjacents : le gestionnaire ne compte que
+     * quelques dizaines de taches, et l'ordre des PID egaux reste stable. */
+    for (int i = 0; i < tm_count; i++) {
+        for (int j = 0; j + 1 < tm_count - i; j++) {
+            int a = j, b = j + 1;
+            int less = 0, gt = 0;
+            if (proc_sort_col == 1) {
+                int c = strcmp(tm_procs[a].name, tm_procs[b].name);
+                less = c < 0; gt = c > 0;
+            } else if (proc_sort_col == 2) {
+                less = cpu_pct[a] < cpu_pct[b]; gt = cpu_pct[a] > cpu_pct[b];
+            } else if (proc_sort_col == 3) {
+                less = tm_procs[a].pid < tm_procs[b].pid; gt = tm_procs[a].pid > tm_procs[b].pid;
+            } else if (proc_sort_col == 4) {
+                less = tm_procs[a].state < tm_procs[b].state; gt = tm_procs[a].state > tm_procs[b].state;
+            } else if (proc_sort_col == 5) {
+                less = tm_procs[a].mem_bytes < tm_procs[b].mem_bytes;
+                gt = tm_procs[a].mem_bytes > tm_procs[b].mem_bytes;
+            }
+            int swap = proc_sort_asc ? gt : less;
+            if (!swap && less == gt) {
+                /* egalite : le PID departage dans le sens du tri */
+                int c = tm_procs[a].pid - tm_procs[b].pid;
+                swap = proc_sort_asc ? c > 0 : c < 0;
+            }
+            if (swap) {
+                struct proc_info tp = tm_procs[a]; tm_procs[a] = tm_procs[b]; tm_procs[b] = tp;
+                int tc = cpu_pct[a]; cpu_pct[a] = cpu_pct[b]; cpu_pct[b] = tc;
+            }
+        }
+    }
+    for (int i = 0; i < tm_count; i++)
+        if (tm_procs[i].pid == keep_pid) { sel = i; break; }
+    if (sel < 0 || sel >= tm_count) sel = 0;
+}
+
+static void tm_load(void)
+{
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    if (tab == TM_TAB_PROC) tm_sort_proc();
+}
+
+static const char *proc_sort_key(void)
+{
+    return proc_sort_col == 1 ? "name" : proc_sort_col == 2 ? "cpu" :
+           proc_sort_col == 3 ? "pid" : proc_sort_col == 4 ? "state" :
+           proc_sort_col == 5 ? "mem" : "none";
+}
 static int detail_sort_col = 0;   /* 0 name, 1 pid, 2 mem, 3 prio, 4 cpu */
 static int detail_sort_asc = 1;
 static int tm_prio_menu = 0;
@@ -116,16 +173,6 @@ static void hist_push(void)
     if (hist_n < TM_HIST) hist_n++;
 }
 
-static const char *state_ascii(int st)
-{
-    if (st == PROC_READY) return "ready";
-    if (st == PROC_RUNNING) return "running";
-    if (st == PROC_BLOCKED) return "blocked";
-    if (st == PROC_EXITED) return "exited";
-    if (st == PROC_KERNEL) return "kernel";
-    return "unknown";
-}
-
 static void log_perf(const char *tag)
 {
     uint64_t total = pmm_total_frames();
@@ -150,28 +197,92 @@ static void log_perf(const char *tag)
     serial_write("s\n");
 }
 
-static int startup_entry(int i)
+static int startup_sel = 0;
+static int tm_add_mode = 0;
+static char tm_add_buf[48];
+static int tm_add_len = 0;
+
+static void startup_clamp(void)
 {
-    return tm_procs[i].parent == 0 || tm_procs[i].state == PROC_KERNEL;
+    int n = startup_count();
+    if (startup_sel >= n) startup_sel = n > 0 ? n - 1 : 0;
+    if (startup_sel < 0) startup_sel = 0;
 }
 
 static void log_startup(void)
 {
-    int n = 0;
-    for (int i = 0; i < tm_count; i++) if (startup_entry(i)) n++;
+    int n = startup_count();
+    startup_clamp();
     serial_write("taskmgr: startup ");
     putnum((uint64_t)n);
     serial_write(" entries\n");
+    for (int i = 0; i < n; i++) {
+        serial_write("taskmgr: startup_row name ");
+        serial_write(startup_name(i));
+        serial_write(" state ");
+        serial_write(startup_is_enabled(i) ? "active" : "desactive");
+        serial_write("\n");
+    }
     for (int i = 0; i < tm_count; i++) {
-        if (!startup_entry(i)) continue;
+        if (!(tm_procs[i].parent == 0 || tm_procs[i].state == PROC_KERNEL)) continue;
         serial_write("taskmgr: startup_row pid ");
         putnum((uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid));
         serial_write(" name ");
         serial_write(tm_procs[i].name);
         serial_write(" state ");
-        serial_write(state_ascii(tm_procs[i].state));
+        serial_write(tm_procs[i].state == PROC_READY ? "ready" :
+                     tm_procs[i].state == PROC_RUNNING ? "running" :
+                     tm_procs[i].state == PROC_BLOCKED ? "blocked" :
+                     tm_procs[i].state == PROC_EXITED ? "exited" :
+                     tm_procs[i].state == PROC_KERNEL ? "kernel" : "unknown");
         serial_write("\n");
     }
+}
+
+static void startup_toggle_sel(void)
+{
+    int n = startup_count();
+    startup_clamp();
+    if (n <= 0) {
+        serial_write("taskmgr: startup none\n");
+        return;
+    }
+    int now = startup_is_enabled(startup_sel);
+    const char *name = startup_name(startup_sel);
+    char copy[48];
+    int k = 0;
+    while (name[k] && k < 47) { copy[k] = name[k]; k++; }
+    copy[k] = '\0';
+    startup_set_enabled(startup_sel, !now);
+    serial_write("taskmgr: startup toggle ");
+    serial_write(copy);
+    serial_write(!now ? " enabled\n" : " disabled\n");
+    log_startup();
+}
+
+static void startup_start_add(void)
+{
+    tm_add_mode = 1;
+    tm_add_len = 0;
+    tm_add_buf[0] = '\0';
+    serial_write("taskmgr: startup add prompt\n");
+}
+
+static void startup_finish_add(void)
+{
+    tm_add_buf[tm_add_len] = '\0';
+    int r = (tm_add_len > 0) ? startup_add(tm_add_buf) : -1;
+    serial_write("taskmgr: startup add ");
+    serial_write(tm_add_buf);
+    serial_write(r >= 0 ? " ok\n" : " refuse\n");
+    if (r >= 0) {
+        startup_sel = r;
+        startup_clamp();
+        log_startup();
+    }
+    tm_add_mode = 0;
+    tm_add_len = 0;
+    tm_add_buf[0] = '\0';
 }
 
 static void log_details_rows(void)
@@ -467,8 +578,7 @@ static void log_rows(void) {
 
 static void do_refresh(void) {
     int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tab == TM_TAB_DETAILS && tm_count > 0) {
         /* C++ TaskModel::refresh: sort rows and keep selection on keep_pid. */
         struct wc_task_row rows[PROC_MAX];
@@ -500,8 +610,7 @@ static void set_tab(int t)
     if (t < 0 || t > 4) return;
     tm_prio_menu = 0;
     tab = t;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tab == TM_TAB_DETAILS) detail_sort_now();
     serial_write("taskmgr: tab ");
     serial_write(tab == TM_TAB_PROC ? "process" : tab == TM_TAB_START ? "startup" :
@@ -521,10 +630,13 @@ void taskmgr_open(void) {
     active = 1;
     tab = TM_TAB_PROC;
     sel = 0;
+    startup_sel = 0;
+    tm_add_mode = 0;
+    tm_add_len = 0;
+    tm_add_buf[0] = '\0';
     esc_state = 0;
     tm_prev_left = 0;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     prev_n = 0; prev_total_ticks = 0; prev_sample_tick = timer_ticks();
     for (int i = 0; i < tm_count; i++) {
         prev_pid[i] = tm_procs[i].pid;
@@ -566,6 +678,19 @@ void taskmgr_close(void) {
     serial_write("taskmgr: closed\n");
 }
 
+static void proc_set_sort(int col)
+{
+    if (col < 1 || col > 5) return;
+    if (proc_sort_col == col) proc_sort_asc = !proc_sort_asc;
+    else { proc_sort_col = col; proc_sort_asc = 1; }
+    tm_sort_proc();
+    serial_write("taskmgr: sort ");
+    serial_write(proc_sort_key());
+    serial_write(proc_sort_asc ? " asc\n" : " desc\n");
+    if (tab == TM_TAB_PROC) log_rows();
+    print_selected();
+}
+
 static void do_kill_selected(void) {
     if (tab != TM_TAB_PROC) {
         serial_write("taskmgr: cannot end this task\n");
@@ -605,8 +730,7 @@ static void do_kill_selected(void) {
     serial_write("\n");
     serial_write("taskmgr: window gone\n");
     serial_write("taskmgr: process gone\n");
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
     if (tm_count > 0) { tm_saved_pid = tm_procs[sel].pid; taskmgr_save(); }
@@ -616,8 +740,7 @@ static void do_kill_selected(void) {
 }
 
 static void list_click(int row) {
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (row >= 0 && row < tm_count) {
         sel = row;
         tm_saved_pid = tm_procs[sel].pid;
@@ -628,18 +751,31 @@ static void list_click(int row) {
 
 void taskmgr_key(int ch) {
     if (!active) return;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
 
     if (esc_state == 1) {
-        if (ch == '[') { esc_state = 2; return; }
-        esc_state = 0;
-        if (ch == 27) { taskmgr_close(); return; }
+        if (ch == '[') {         esc_state = 2;
+        return;
+    }
+    esc_state = 0;
+    if (ch == 27) { if (tm_add_mode) { tm_add_mode = 0; return; } taskmgr_close(); return; }
     } else if (esc_state == 2) {
         if ((ch >= '0' && ch <= '9') || ch == ';') return;
         esc_state = 0;
+        if (tab == TM_TAB_START) {
+            int n = startup_count();
+            if (ch == 'A' && startup_sel > 0) { startup_sel--; log_startup(); }
+            else if (ch == 'B' && startup_sel < n - 1) { startup_sel++; log_startup(); }
+            return;
+        }
         if (ch == 'A' && sel > 0) { sel--; print_selected(); }
         else if (ch == 'B' && sel < tm_count - 1) { sel++; print_selected(); }
+        return;
+    }
+    if (tm_add_mode) {
+        if (ch == '\n' || ch == '\r') { startup_finish_add(); return; }
+        if (ch == 8 || ch == 127) { if (tm_add_len > 0) tm_add_len--; return; }
+        if (ch >= 32 && ch < 127 && tm_add_len < 47) { tm_add_buf[tm_add_len++] = (char)ch; return; }
         return;
     }
     if (ch == 27) { esc_state = 1; esc_tick = timer_ticks(); return; }
@@ -649,6 +785,15 @@ void taskmgr_key(int ch) {
     if (ch == '3') { set_tab(TM_TAB_PERF); return; }
     if (ch == '4') { set_tab(TM_TAB_USERS); return; }
     if (ch == '5') { set_tab(TM_TAB_DETAILS); return; }
+    if (tab == TM_TAB_START) {
+        if (ch == 'q' || ch == 'Q') { taskmgr_close(); return; }
+        if (ch == 'a' || ch == 'A') { startup_start_add(); return; }
+        if (ch == 'd' || ch == 'D' || ch == '\n' || ch == ' ') { startup_toggle_sel(); return; }
+        if (ch == 'j' || ch == 'J') { if (startup_sel < startup_count() - 1) { startup_sel++; log_startup(); } return; }
+        if (ch == 'k' || ch == 'K') { if (startup_sel > 0) { startup_sel--; log_startup(); } return; }
+        if (ch == 'r' || ch == 'R') { startup_reload(); log_startup(); return; }
+        return;
+    }
     if (tm_count <= 0) { if (ch == 'q' || ch == 'Q') taskmgr_close(); return; }
     if (sel >= tm_count) sel = tm_count - 1;
     if (sel < 0) sel = 0;
@@ -661,6 +806,7 @@ void taskmgr_key(int ch) {
         apply_priority(tm_procs[sel].pid, nv);
         return;
     }
+    if (tab == TM_TAB_START) return;
     if (ch == 'k' || ch == 'K' || ch == 'A') { if (sel > 0) { sel--; print_selected(); } return; }
     if (ch == 'j' || ch == 'J' || ch == 'B') { if (sel < tm_count - 1) { sel++; print_selected(); } return; }
     if (ch == '\n' || ch == ' ') { do_kill_selected(); return; }
@@ -671,8 +817,7 @@ void taskmgr_key(int ch) {
 void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     if (!active) return;
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tab == TM_TAB_DETAILS) detail_sort_now();
     if (tm_prio_menu) {
         int mw = 170, mh = 4 * 22 + 8;
@@ -696,6 +841,24 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
         if (mx >= x + 406 && mx < x + 532) { set_tab(TM_TAB_PERF); return; }
     }
     int by = y + h - 36;
+    if (tab == TM_TAB_START) {
+        int scy = y + 70, sly = y + 86;
+        int sn = startup_count();
+        if (my >= scy - 2 && my < scy + 20) {
+            if (mx >= x + w - 104 && mx < x + w - 8) { startup_start_add(); return; }
+            if (sn > 0 && mx >= x + w - 212 && mx < x + w - 112) { startup_toggle_sel(); return; }
+        }
+        if (my >= sly && my < by - 24) {
+            int rows = (by - 8 - sly) / 18;
+            if (rows < 1) rows = 1;
+            int row = (my - sly) / 18;
+            if (row >= 0 && row < sn && row < rows) {
+                startup_sel = row;
+                log_startup();
+            }
+            return;
+        }
+    }
     if (mx >= x + 8 && mx < x + 104 && my >= by && my < by + 26) { do_refresh(); return; }
     if (mx >= x + 112 && mx < x + 224 && my >= by && my < by + 26) { do_kill_selected(); return; }
     if (mx >= x + 232 && mx < x + 332 && my >= by && my < by + 26) { set_tab(TM_TAB_USERS); return; }
@@ -720,6 +883,13 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
             return;
         }
     }
+    if (tab == TM_TAB_PROC && my >= cy - 4 && my < cy + 16) {
+        if (mx >= x + 6 && mx < x + 196) { proc_set_sort(1); return; }
+        if (mx >= x + 196 && mx < x + 300) { proc_set_sort(2); return; }
+        if (mx >= x + 300 && mx < x + 365) { proc_set_sort(3); return; }
+        if (mx >= x + 365 && mx < x + 492) { proc_set_sort(4); return; }
+        if (mx >= x + 492 && mx < x + w - 4) { proc_set_sort(5); return; }
+    }
     if (tab == TM_TAB_PROC && mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
         int rows = (by - 8 - ly) / 18;
         if (rows < 1) rows = 1;
@@ -733,8 +903,7 @@ void taskmgr_right_click(int mx, int my, int x, int y, int w, int h) {
     if (!active) return;
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
     if (tab != TM_TAB_DETAILS) { tm_prio_menu = 0; return; }
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     detail_sort_now();
     int ly = y + 86, by = y + h - 36;
     if (mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
@@ -774,8 +943,7 @@ void taskmgr_frame(int mx, int my, int left) {
     (void)mx; (void)my;
     if (timer_ticks() - prev_sample_tick >= 100) {
         int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
-        tm_count = proc_list(tm_procs, PROC_MAX);
-        if (tm_count < 0) tm_count = 0;
+        tm_load();
         if (tab == TM_TAB_DETAILS && tm_count > 0) {
             struct wc_task_row rows[PROC_MAX];
             int order[PROC_MAX];
@@ -839,8 +1007,7 @@ static void draw_curve(int x0, int y0, int gw, int gh, const int *hist, uint32_t
 
 void taskmgr_draw(int x, int y, int w, int h) {
     if (!active) return;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tm_count == 0) {
         /* keep the empty view honest instead of inventing a row */
         sel = 0;
@@ -902,39 +1069,48 @@ void taskmgr_draw(int x, int y, int w, int h) {
         while (v > 0 && ti2 < 7) { t2[ti2++] = (char)('0' + v % 10); v /= 10; }
         while (ti2 > 0 && ci < 28) cpub[ci++] = t2[--ti2];
         cpub[ci++] = '%'; cpub[ci] = '\0';
-        gfx_text_ui(x + w - 120, y + 42, cpub, TM_MUTED);
+        gfx_text_ui(x + w - 224, y + 42, cpub, TM_MUTED);
     }
 
     int cy = y + 70;
     int by = y + h - 36;
     if (tab == TM_TAB_START) {
-        gfx_round_rect(x + 6, cy - 4, w - 12, 20, 5, TM_PANEL);
-        gfx_text_ui(x + 12, cy, "Élément de démarrage", TM_INK);
-        gfx_text_ui(x + w / 2 + 8, cy, "PID", TM_INK);
-        gfx_text_ui(x + w / 2 + 70, cy, "État", TM_INK);
-        gfx_text_ui(x + w - 110, cy, "Lecture seule", TM_MUTED);
+        int sn = startup_count();
+        startup_clamp();
+        int mx = mouse_x(), my = mouse_y();
+        gfx_round_rect(x + 6, cy - 4, w - 12 - 220, 20, 5, TM_PANEL);
+        gfx_text_ui(x + 12, cy, "Application", TM_INK);
+        gfx_text_ui(x + w - 310, cy, "État", TM_INK);
+        if (sn > 0) {
+            const char *lbl = startup_is_enabled(startup_sel) ? "Désactiver" : "Activer";
+            int hotb = mx >= x + w - 212 && mx < x + w - 112 && my >= cy - 2 && my < cy + 20;
+            w11_button(x + w - 212, cy - 2, 100, 22, lbl, hotb, 0, 1);
+        }
+        int hota = mx >= x + w - 104 && mx < x + w - 8 && my >= cy - 2 && my < cy + 20;
+        w11_button(x + w - 104, cy - 2, 96, 22, "Ajouter", hota, 0, 1);
         int ly = y + 86;
         int rows = (by - 8 - ly) / 18;
         if (rows < 1) rows = 1;
         int shown = 0;
-        for (int i = 0; i < tm_count && shown < rows; i++) {
-            if (!startup_entry(i)) continue;
+        for (int i = 0; i < sn && shown < rows; i++) {
             int ry = ly + shown * 18;
-            gfx_text_ui(x + 14, ry, tm_procs[i].name, TM_INK);
-            char pb[16]; int pbi = 0;
-            uint64_t pv = (uint64_t)(tm_procs[i].pid < 0 ? 0 : tm_procs[i].pid);
-            if (pv == 0) pb[pbi++] = '0'; else { char r[16]; int ri = 0; while (pv > 0) { r[ri++] = '0' + pv % 10; pv /= 10; } while (ri > 0) pb[pbi++] = r[--ri]; }
-            pb[pbi] = '\0';
-            gfx_text_ui(x + w / 2 + 8, ry, pb, TM_INK);
-            const char *st = (tm_procs[i].state == PROC_READY) ? tr("pret") :
-                             (tm_procs[i].state == PROC_RUNNING) ? "Actif" :
-                             (tm_procs[i].state == PROC_BLOCKED) ? tr("bloque") :
-                             (tm_procs[i].state == PROC_EXITED) ? tr("termine") : "Noyau";
-            gfx_text_ui(x + w / 2 + 70, ry, st, TM_INK);
+            if (i == startup_sel) gfx_round_rect(x + 6, ry - 3, w - 12, 18, 4, TM_SEL);
+            gfx_text_ui(x + 14, ry, startup_name(i), TM_INK);
+            int on = startup_is_enabled(i);
+            gfx_text_ui(x + w - 310, ry, on ? "Activé" : "Désactivé", on ? TM_INK : TM_MUTED);
             shown++;
         }
         if (shown == 0)
-            gfx_text_ui(x + 14, ly, "Aucun élément de démarrage", TM_MUTED);
+            gfx_text_ui(x + 14, ly, "Aucune application de démarrage", TM_MUTED);
+        if (tm_add_mode) {
+            gfx_text_ui(x + 14, by - 52, "Commande :", TM_INK);
+            char ib[64]; int ii = 0;
+            for (int k = 0; k < tm_add_len && ii < 50; k++) ib[ii++] = tm_add_buf[k];
+            ib[ii++] = '_'; ib[ii] = '\0';
+            gfx_text_ui(x + 108, by - 52, ib, TM_INK);
+        } else {
+            gfx_text_ui(x + 14, by - 52, "A pour ajouter, D ou Entrée pour activer/désactiver", TM_MUTED);
+        }
     } else if (tab == TM_TAB_PERF) {
         char line[128]; int ln = 0;
         const char *pp = "CPU : ";
@@ -1069,6 +1245,17 @@ void taskmgr_draw(int x, int y, int w, int h) {
     gfx_text_ui(x + w / 2 + 8, cy, "PID", TM_INK);
     gfx_text_ui(x + w / 2 + 70, cy, "État", TM_INK);
     gfx_text_ui(x + w - 100, cy, tr("memory_col"), TM_INK);
+    if (proc_sort_col) {
+        int ax = proc_sort_col == 1 ? x + 72 : proc_sort_col == 2 ? x + 228 :
+                 proc_sort_col == 3 ? x + 330 : proc_sort_col == 4 ? x + 402 : x + w - 58;
+        gfx_text_ui(ax, cy, proc_sort_asc ? "^" : "v", w11_accent());
+    }
+    {
+        int gx = x + w - 138, gy = y + 40, gw = 126, gh = 12;
+        gfx_fill(gx, gy, gw, gh, TM_FIELD);
+        gfx_frame(gx, gy, gw, gh, TM_EDGE);
+        draw_curve(gx + 2, gy + 2, gw - 4, gh - 4, cpu_hist, w11_accent());
+    }
 
     int ly = y + 86;
     int rows = (by - 8 - ly) / 18;

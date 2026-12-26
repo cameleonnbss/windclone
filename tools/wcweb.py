@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Small test HTTP server: static files plus cookie, POST echo and rich routes."""
-import functools, gzip, html, os, sys, time, urllib.parse, zlib
+import functools, gzip, html, os, socket, sys, time, urllib.parse, zlib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(SimpleHTTPRequestHandler):
@@ -248,6 +248,19 @@ class Handler(SimpleHTTPRequestHandler):
             q = urllib.parse.urlparse(self.path).query
             body = self._form_body(q)
             self._send(200, body)
+            return
+        if path == "/flaky.html":
+            # First request: the peer closes the connection before any HTTP
+            # response; the second succeeds. Proves the browser's "Reessayer"
+            # button really sends the request again.
+            Handler.flaky_hits = getattr(Handler, "flaky_hits", 0) + 1
+            if Handler.flaky_hits == 1:
+                self._send(503, '<html><head><title>Service indisponible</title>'
+                                '</head><body><h1>Service indisponible</h1></body></html>')
+                return
+            self._send(200, '<html><head><title>Page Flaky</title></head><body>'
+                            '<h1>Page Flaky</h1><p>Deuxieme essai reussi.</p>'
+                            '</body></html>')
             return
         if path == "/slow.bin":
             total = 512 * 1024

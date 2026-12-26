@@ -88,6 +88,10 @@ static int current_secure;
 static int fetch_done, fetch_ok, fetch_stage, fetch_code, fetch_cert_accepted;
 static unsigned long fetch_bytes, fetch_ms;
 static char fetch_detail[96], fetch_cert[192];
+/* Edge-style error page currently shown: its failed URL is the target of the
+ * "Reessayer" button, so a click on it is logged as a real retry. */
+static int edge_error_active;
+static char edge_error_url[BR_URL_MAX];
 
 static char links[BR_LINK_MAX][BR_URL_MAX];
 static int link_n;
@@ -199,6 +203,7 @@ struct br_tab_store {
 static struct br_tab_store tab_store[BR_TAB_MAX];
 static int tab_saved[BR_TAB_MAX];
 static int tab_muted[BR_TAB_MAX];
+static int tab_loading[BR_TAB_MAX];   /* page of this tab is being fetched */
 static int tab_pinned[BR_TAB_MAX];
 /* Popup menus opened by a right click: 1 = tab strip, 2 = address bar. */
 static int popup_open, popup_kind, popup_tab, popup_x, popup_y;
@@ -263,6 +268,7 @@ static char nav_url[BR_URL_MAX];
 static char nav_prev_addr[BR_URL_MAX];
 static int nav_push, nav_secure, nav_has_url, nav_youtube;
 static int nav_loading;    /* a page fetch is in flight: stop button armed */
+static int br_bg_load;     /* background tab fetch: keep the active page on screen */
 
 static struct br_line lines[BR_LINE_MAX];
 static int nlines;
@@ -2439,6 +2445,7 @@ static void tab_close_at(int t);
 static void tab_pin_toggle(int t);
 static void toggle_tab_mute(int t);
 static void tab_switch(int i);
+static void tab_load_in_background(int t);
 static void history_page(void);
 static void reader_toggle(void);
 static void fullscreen_toggle(void);
@@ -2451,6 +2458,8 @@ static int home_esc(char *b, int n, int cap, const char *s);
 
 static void render_screen(void)
 {
+    if (br_bg_load)
+        return;                    /* active page stays frozen while a tab loads */
     if (img_mode && img_loaded) {
         fn = 0;
         f_ch('\f');
@@ -6228,6 +6237,7 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 static void load_fetched(void)
 {
     nav_loading = 0;
+    edge_error_active = 0;
     github_clean_mode = 0;
     google_login_mode = 0;
     if (!fetch_done && !nav_has_url)
@@ -6542,8 +6552,74 @@ static void load_fetched(void)
     render_screen();                   /* clean final view after the log lines */
 }
 
+static int str_has(const char *s, const char *sub)
+{
+    int n = slen(sub);
+    if (n == 0) return 1;
+    for (int i = 0; s[i] != '\0'; i++) {
+        int k = 0;
+        while (k < n && s[i + k] == sub[k]) k++;
+        if (k == n) return 1;
+    }
+    return 0;
+}
+
+/* Edge-style error page: plain light page, headline, short explanation, a
+ * clickable "Reessayer" button that targets the failed URL again, and the
+ * Edge error code in small grey type. */
+static void edge_error_page(const char *url, const char *title_in, const char *code,
+                            const char *head, const char *desc, int logfetch)
+{
+    nav_loading = 0;
+    char h[1400];
+    unsigned n = 0;
+    n = app(h, n, "<html><head><title>", sizeof h);
+    n = app(h, n, title_in, sizeof h);
+    n = app(h, n, "</title><style>body{background:#ffffff;color:#1f2937;padding:36px 56px}"
+                  "h1{color:#111827;font-size:24px}"
+                  ".desc{color:#4b5563;font-size:15px}"
+                  ".code{color:#6b7280;font-size:12px}"
+                  ".btn{display:inline-block;color:#ffffff;background-color:#0f6cbd;"
+                  "padding:9px 18px;border-radius:6px}</style></head><body>", sizeof h);
+    n = app(h, n, "<h1>", sizeof h);
+    n = app(h, n, head, sizeof h);
+    n = app(h, n, "</h1><p class=\"desc\">", sizeof h);
+    n = app(h, n, desc, sizeof h);
+    n = app(h, n, "</p><table bgcolor=\"#0f6cbd\" cellpadding=\"6\"><tr><td>"
+                  "<a href=\"", sizeof h);
+    n = app(h, n, url, sizeof h);
+    n = app(h, n, "\" style=\"color:#ffffff\"><b>Reessayer</b></a></td></tr></table>"
+                  "<p class=\"code\">", sizeof h);
+    n = app(h, n, code, sizeof h);
+    n = app(h, n, "</p></body></html>", sizeof h);
+    h[n < sizeof h ? n : sizeof h - 1] = '\0';
+    edge_error_active = 1;
+    scopy(edge_error_url, sizeof edge_error_url, url);
+    addr_edit = 0;
+    page_mode = 1;
+    render_html(h);
+    digest = wc_fnv1a(page, 0);
+    tags = 1;
+    scopy(status, sizeof status, code);
+    say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+    {
+        char lb[BR_URL_MAX + 96];
+        unsigned ln = app(lb, 0, "browser: error CODE=", sizeof lb);
+        ln = app(lb, ln, code, sizeof lb);
+        ln = app(lb, ln, " url=", sizeof lb);
+        ln = app(lb, ln, url, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    say_url("browser: fetch failed ", addr);
+    if (logfetch) log_fetch_failure(url);
+    render_screen();
+    render_screen();                   /* clean final view after the log line */
+}
+
 static void error_page(const char *msg)
 {
+    edge_error_active = 0;
     nav_loading = 0;
     char h[420];
     int n = 0;
@@ -6553,6 +6629,8 @@ static void error_page(const char *msg)
     a = "</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>";
     while (*a && n < 419) h[n++] = *a;
     h[n] = '\0';
+    addr_edit = 0;
+    page_mode = 1;
     render_html(h);
     digest = wc_fnv1a(page, 0);
     tags = 1;
@@ -6562,17 +6640,18 @@ static void error_page(const char *msg)
     render_screen();                   /* clean final view after the log line */
 }
 
-/* Error page for a kernel fetch that failed at a known stage. It names the
- * missing brick (DNS, TCP, TLS, certificate, HTTP), the exact detail returned
- * by the kernel, and the last fetch counters instead of pretending loaded. */
+/* Error page for a kernel fetch that failed at a known stage. The certificate
+ * failure keeps its red diagnostic page (tests and docs rely on its title);
+ * every other network failure gets the Edge-style page and its Edge code. */
 static void net_error_page(const char *url)
 {
-    nav_loading = 0;
-    char h[1100];
-    unsigned n = 0;
     int cert_fail = fetch_stage == WC_NET_STAGE_CERT;
 
     if (cert_fail) {
+        edge_error_active = 0;
+        nav_loading = 0;
+        char h[1100];
+        unsigned n = 0;
         n = app(h, n, "<html><head><title>CERT REJETEE</title></head>"
                       "<body bgcolor=\"#ff6666\"><h1>CERTIFICAT REJETE</h1>"
                       "<p>Connexion refusee: le certificat n'a pas ete valide.</p>"
@@ -6582,47 +6661,110 @@ static void net_error_page(const char *url)
         n = app(h, n, url, sizeof h);
         n = app(h, n, "</p><p>Aucune requete HTTP n'a ete envoyee.</p>"
                       "<p>Ctrl+L pour corriger l'adresse.</p></body></html>", sizeof h);
-    } else {
-        n = app(h, n, "<html><head><title>Echec ", sizeof h);
-        n = app(h, n, stage_label(fetch_stage), sizeof h);
-        n = app(h, n, "</title></head><body><h1>Chargement impossible</h1>"
-                      "<p>Etape manquante: ", sizeof h);
-        n = app(h, n, stage_label(fetch_stage), sizeof h);
-        n = app(h, n, "</p><p>Adresse: ", sizeof h);
-        n = app(h, n, url, sizeof h);
-        n = app(h, n, "</p><p>Detail: ", sizeof h);
-        n = app(h, n, fetch_detail[0] ? fetch_detail : "erreur reseau inconnue", sizeof h);
-        n = app(h, n, "</p><p>Code HTTP: ", sizeof h);
-        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
-        n = app(h, n, "  Taille: ", sizeof h);
-        n = app_dec(h, n, fetch_bytes, sizeof h);
-        n = app(h, n, " octets  Duree: ", sizeof h);
-        n = app_dec(h, n, fetch_ms, sizeof h);
-        n = app(h, n, " ms</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>", sizeof h);
-    }
-    h[n < sizeof h ? n : sizeof h - 1] = '\0';
-    render_html(h);
-    digest = wc_fnv1a(page, 0);
-    tags = 1;
-    if (cert_fail) {
+        h[n < sizeof h ? n : sizeof h - 1] = '\0';
+        addr_edit = 0;
+        page_mode = 1;
+        render_html(h);
+        digest = wc_fnv1a(page, 0);
+        tags = 1;
         say_url("browser: title ", "CERT REJETEE");
         scopy(status, sizeof status, "CERT REJETEE");
-    } else {
-        say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
-        char st[64];
-        unsigned sn = app(st, 0, "ECHEC ", sizeof st);
-        sn = app(st, sn, stage_label(fetch_stage), sizeof st);
-        if (fetch_code > 0) {
-            sn = app(st, sn, " ", sizeof st);
-            sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
-        }
-        st[sn] = '\0';
-        scopy(status, sizeof status, st);
+        say_url("browser: fetch failed ", addr);
+        log_fetch_failure(url);
+        render_screen();
+        render_screen();
+        return;
     }
-    say_url("browser: fetch failed ", addr);
-    log_fetch_failure(url);
-    render_screen();
-    render_screen();                   /* clean final view after the log line */
+    const char *code = "ERR_FAILED";
+    const char *title_in = "Page introuvable";
+    const char *head = "Page introuvable";
+    const char *desc = "La page web est peut-etre temporairement indisponible.";
+    if (fetch_stage == WC_NET_STAGE_DNS) {
+        code = "ERR_NAME_NOT_RESOLVED";
+        desc = "Le serveur est introuvable : son nom n'a pas pu etre resolu.";
+    } else if (fetch_stage == WC_NET_STAGE_TCP) {
+        if (fetch_ms >= 12000) {
+            code = "ERR_TIMED_OUT";
+            title_in = "Delai depasse";
+            head = "Delai depasse";
+            desc = "Le serveur met trop de temps a repondre.";
+        } else {
+            code = "ERR_CONNECTION_REFUSED";
+            title_in = "Connexion refusee";
+            head = "Connexion refusee";
+            desc = "Le site a refuse la connexion.";
+        }
+    } else if (fetch_stage == WC_NET_STAGE_HTTP) {
+        title_in = "Echec HTTP";
+        if (str_has(fetch_detail, "fermee avant")) {
+            code = "ERR_CONNECTION_CLOSED";
+            head = "Connexion fermee";
+            desc = "La connexion a ete fermee avant la reponse du serveur.";
+        } else if (fetch_code > 0) {
+            code = "HTTP ERROR";
+            head = "Cette page ne se charge pas";
+            desc = "Le serveur a repondu par une erreur HTTP.";
+        } else if (str_has(fetch_detail, "delai") || str_has(fetch_detail, "timeout")) {
+            code = "ERR_TIMED_OUT";
+            head = "Delai depasse";
+            desc = "Le serveur met trop de temps a repondre.";
+        }
+    } else if (fetch_stage == WC_NET_STAGE_TLS) {
+        code = "ERR_SSL_PROTOCOL_ERROR";
+    }
+    if (fetch_stage == WC_NET_STAGE_HTTP && fetch_code > 0) {
+        char lb[BR_URL_MAX + 96];
+        unsigned ln = app(lb, 0, "browser: error CODE=", sizeof lb);
+        ln = app(lb, ln, code, sizeof lb);
+        ln = app(lb, ln, " status=", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)fetch_code, sizeof lb);
+        ln = app(lb, ln, " url=", sizeof lb);
+        ln = app(lb, ln, url, sizeof lb);
+        lb[ln++] = '\n';
+        edge_error_active = 1;
+        scopy(edge_error_url, sizeof edge_error_url, url);
+        wc_write(STDOUT_FILENO, lb, ln);
+        /* keep the Edge-looking page but do not log a second error line */
+        char h[1400];
+        unsigned n = 0;
+        n = app(h, n, "<html><head><title>Echec HTTP</title><style>"
+                      "body{background:#ffffff;color:#1f2937;padding:36px 56px}"
+                      "h1{color:#111827;font-size:24px}.desc{color:#4b5563;font-size:15px}"
+                      ".code{color:#6b7280;font-size:12px}"
+                      ".btn{display:inline-block;color:#ffffff;background-color:#0f6cbd;"
+                      "padding:9px 18px;border-radius:6px}</style></head><body>"
+                      "<h1>Cette page ne se charge pas</h1>"
+                      "<p class=\"desc\">Le serveur a repondu par une erreur HTTP ", sizeof h);
+        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
+        n = app(h, n, ".</p><table bgcolor=\"#0f6cbd\" cellpadding=\"6\"><tr><td>"
+                      "<a href=\"", sizeof h);
+        n = app(h, n, url, sizeof h);
+        n = app(h, n, "\" style=\"color:#ffffff\"><b>Reessayer</b></a></td></tr></table>"
+                      "<p class=\"code\">HTTP ", sizeof h);
+        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
+        n = app(h, n, "</p></body></html>", sizeof h);
+        h[n < sizeof h ? n : sizeof h - 1] = '\0';
+        addr_edit = 0;
+        page_mode = 1;
+        render_html(h);
+        digest = wc_fnv1a(page, 0);
+        tags = 1;
+        scopy(status, sizeof status, title[0] ? title : "Echec HTTP");
+        {
+            char st[64];
+            unsigned sn = app(st, 0, "ECHEC HTTP ", sizeof st);
+            sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
+            st[sn] = '\0';
+            scopy(status, sizeof status, st);
+        }
+        say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+        say_url("browser: fetch failed ", addr);
+        log_fetch_failure(url);
+        render_screen();
+        render_screen();
+        return;
+    }
+    edge_error_page(url, title_in, code, head, desc, 1);
 }
 
 static void home_page(void);
@@ -6713,6 +6855,7 @@ static int fetch_url(const char *input, int kind)
     scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
+    edge_error_active = 0;
     zoom_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
@@ -6886,7 +7029,10 @@ static int fetch_url(const char *input, int kind)
     if (r < 0) {
         nav_youtube = 0;
         if (r == -WC_EBUSY) error_page("Une navigation est deja en cours");
-        else if (r == -WC_EAGAIN) error_page("Reseau non pret: pas encore de bail DHCP");
+        else if (r == -WC_EAGAIN)
+                                edge_error_page(full, "Hors connexion", "ERR_INTERNET_DISCONNECTED",
+                            "Hors connexion",
+                            "Vous n'etes pas connecte a Internet. Verifiez votre connexion.", 0);
         else error_page("Le noyau a refuse la requete");
         return (int)r;
     }
@@ -6899,7 +7045,9 @@ static int fetch_url(const char *input, int kind)
     }
     if (wr == 0) {
         nav_youtube = 0;
-        error_page("Delai reseau depasse");
+        edge_error_page(full, "Delai depasse", "ERR_TIMED_OUT",
+                        "Delai depasse",
+                        "Le serveur met trop de temps a repondre.", 0);
         return -1;
     }
 
@@ -6948,6 +7096,7 @@ static int fetch_post(const char *input, const char *body, int blen)
     scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
+    edge_error_active = 0;
     zoom_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
@@ -6978,7 +7127,9 @@ static int fetch_post(const char *input, const char *body, int blen)
         return -1;
     }
     if (wr == 0) {
-        error_page("Delai reseau depose");
+        edge_error_page(full, "Delai depasse", "ERR_TIMED_OUT",
+                        "Delai depasse",
+                        "Le serveur met trop de temps a repondre.", 0);
         return -1;
     }
     {
@@ -7101,6 +7252,7 @@ static void tab_restore_state(int t)
     yt_audio_url[0] = '\0';
     img_mode = 0;
     img_loaded = 0;
+    g_dirty = 1;                     /* rebuild the display list and link hits */
     render_screen();
     say_url("browser: tab restore ", addr[0] != '\0' ? addr : "about:home");
     say_url("browser: at ", addr[0] != '\0' ? addr : "about:home");
@@ -7133,6 +7285,10 @@ static void tab_switch(int i)
     img_mode = 0;
     find_reset_silent();
     dl_open = 0;
+    menu_open = 0;
+    popup_open = 0;
+    field_active = 0;
+    field_focus = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab switch ");
     n = wc_app_dec(lb, n, (unsigned long)(tab_idx + 1));
@@ -7142,8 +7298,103 @@ static void tab_switch(int i)
     wc_write(STDOUT_FILENO, lb, n);
     if (tab_saved[i])
         tab_restore_state(i);
+    else if (tab_url[i][0] != '\0')
+        fetch_url(tab_url[i], 3);
     else
         home_page();
+}
+
+/* Load a tab that was opened in the background right away. The kernel runs
+ * one network fetch at a time, so the active page is parked in its store, the
+ * target is fetched through the normal pipeline with screen output silenced
+ * (br_bg_load), then the active page is put back on screen. Selecting the
+ * tab later does no network work: its store already holds the loaded page. */
+static void tab_load_in_background(int t)
+{
+    if (t < 0 || t >= tab_count || t >= BR_TAB_MAX || tab_saved[t]) return;
+    char url[BR_URL_MAX];
+    scopy(url, sizeof url, tab_url[t]);
+    if (url[0] == '\0') return;
+    int active = tab_idx;
+    int keep_dl = dl_open;
+    tab_save();
+    tab_loading[t] = 1;
+    render_screen();                 /* spinner on tab t, active page untouched */
+    tab_idx = t;
+    img_mode = 0;
+    find_reset_silent();
+    dl_open = 0;
+    menu_open = 0;
+    popup_open = 0;
+    field_active = 0;
+    field_focus = 0;
+    addr_edit = 0;
+    page_mode = 0;
+    char lb[220];
+    unsigned n = wc_app_str(lb, 0, "browser: tab loading ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, "/");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    n = wc_app_str(lb, n, " ");
+    n = wc_app_str(lb, n, url);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    br_bg_load = 1;
+    fetch_url(url, 0);
+    br_bg_load = 0;
+    tab_loading[t] = 0;
+    tab_save();                      /* store title, lines, links, HTML */
+    const char *tt = tab_title[t][0] ? tab_title[t] : url;
+    n = wc_app_str(lb, 0, "browser: tab loaded ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, "/");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    n = wc_app_str(lb, n, " ");
+    n = wc_app_str(lb, n, tt);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    tab_idx = active;
+    dl_open = keep_dl;
+    if (tab_saved[active])
+        tab_restore_state(active);
+    else
+        home_page();
+    render_screen();
+}
+
+/* Open a URL in a new tab kept in the background, like Edge's middle click on
+ * a link: the active tab stays live on screen while the new tab loads its
+ * page immediately in the background. */
+static void tab_open_background(const char *url)
+{
+    if (tab_count >= BR_TAB_MAX) {
+        wc_puts("browser: tab background full\n");
+        scopy(status, sizeof status, "MAXIMUM 4 ONGLETS");
+        render_screen();
+        return;
+    }
+    tab_save();
+    int t = tab_count++;
+    tab_saved[t] = 0;
+    tab_muted[t] = 0;
+    tab_pinned[t] = 0;
+    tab_loading[t] = 0;
+    scopy(tab_url[t], BR_URL_MAX, url);
+    scopy(tab_title[t], BR_TITLE_MAX, url[0] != '\0' ? url : "Nouvel onglet");
+    hist_n[t] = 0;
+    hist_pos[t] = -1;
+    for (int h = 0; h < BR_HIST_MAX; h++) {
+        hist[t][h][0] = '\0';
+        hist_title[t][h][0] = '\0';
+    }
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab background ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, "/");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    tab_load_in_background(t);
 }
 
 static void tab_new(void)
@@ -7159,6 +7410,7 @@ static void tab_new(void)
     tab_saved[tab_idx] = 0;
     tab_muted[tab_idx] = 0;
     tab_pinned[tab_idx] = 0;
+    tab_loading[tab_idx] = 0;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
@@ -7219,6 +7471,7 @@ static void tab_reopen(void)
     hist_pos[t] = closed_hist_pos;
     tab_muted[t] = closed_muted;
     tab_pinned[t] = 0;
+    tab_loading[t] = 0;
     tab_idx = t;
     img_mode = 0;
     find_reset_silent();
@@ -7244,6 +7497,11 @@ static void tab_close(void)
     closed_capture();
     if (tab_count <= 1) {
         tab_muted[tab_idx] = 0;
+        tab_loading[tab_idx] = 0;
+        menu_open = 0;
+        popup_open = 0;
+        field_active = 0;
+        field_focus = 0;
         wc_puts("browser: tab close onglets 1\n");
         home_page();
         return;
@@ -7261,6 +7519,7 @@ static void tab_close(void)
         tab_saved[i] = tab_saved[i + 1];
         tab_muted[i] = tab_muted[i + 1];
         tab_pinned[i] = tab_pinned[i + 1];
+        tab_loading[i] = tab_loading[i + 1];
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
@@ -7271,6 +7530,14 @@ static void tab_close(void)
     tab_saved[tab_count] = 0;
     tab_muted[tab_count] = 0;
     tab_pinned[tab_count] = 0;
+    tab_loading[tab_count] = 0;
+    img_mode = 0;
+    find_reset_silent();
+    dl_open = 0;
+    menu_open = 0;
+    popup_open = 0;
+    field_active = 0;
+    field_focus = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
@@ -7310,6 +7577,7 @@ static void tab_swap_slots(int a, int b)
     tab_swap_bytes(&tab_saved[a], &tab_saved[b], sizeof tab_saved[a]);
     tab_swap_bytes(&tab_muted[a], &tab_muted[b], sizeof tab_muted[a]);
     tab_swap_bytes(&tab_pinned[a], &tab_pinned[b], sizeof tab_pinned[a]);
+    tab_swap_bytes(&tab_loading[a], &tab_loading[b], sizeof tab_loading[a]);
     if (tab_idx == a) tab_idx = b;
     else if (tab_idx == b) tab_idx = a;
 }
@@ -7404,6 +7672,7 @@ static void tab_close_at(int t)
         tab_saved[i] = tab_saved[i + 1];
         tab_muted[i] = tab_muted[i + 1];
         tab_pinned[i] = tab_pinned[i + 1];
+        tab_loading[i] = tab_loading[i + 1];
     }
     tab_count--;
     if (tab_idx > t) tab_idx--;
@@ -7414,6 +7683,7 @@ static void tab_close_at(int t)
     tab_saved[tab_count] = 0;
     tab_muted[tab_count] = 0;
     tab_pinned[tab_count] = 0;
+    tab_loading[tab_count] = 0;
     n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
     lb[n++] = '\n';
@@ -7423,12 +7693,24 @@ static void tab_close_at(int t)
 
 static void browser_pointer_middle_click(const struct wc_pointer_info *pi)
 {
-    if (img_mode || menu_open || addr_edit || dl_busy) return;
-    if (pi->middle_click_y < 0 || pi->middle_click_y >= 11) return;
+    /* Address editing only blocks page links below; the tab strip still
+     * accepts a middle-click close so the address bar keeps its focus. */
+    if (img_mode || menu_open || dl_busy) return;
     if (pi->middle_click_x < 0 || pi->middle_click_x >= GFX_W) return;
-    int t = tab_at_x(pi->middle_click_x);
-    if (t < 0) return;
-    tab_close_at(t);
+    if (pi->middle_click_y < 0) return;
+    /* Row 0 is the tab strip: middle-click closes the tab under the pointer. */
+    if (pi->middle_click_y < 11) {
+        int t = tab_at_x(pi->middle_click_x);
+        if (t >= 0) tab_close_at(t);
+        return;
+    }
+    /* Page area: middle-click on a link opens it in a background tab. */
+    if (pi->middle_click_y < GFX_BODY_Y || pi->middle_click_y >= GFX_H) return;
+    char u[BR_URL_MAX];
+    if (!gfx_link_at_screen(pi->middle_click_x, pi->middle_click_y, u, sizeof u))
+        return;
+    say_url("browser: link middle ", u);
+    tab_open_background(u);
 }
 
 /* Drag a regular tab along the strip; release over another tab swaps the two
@@ -8304,6 +8586,7 @@ static int home_esc(char *b, int n, int cap, const char *s)
 static void home_page(void)
 {
     int n = 0;
+    edge_error_active = 0;
     find_reset_silent();
     dl_open = 0;
     n = ini_put(homebuf, n, BR_INI_MAX,
@@ -8373,6 +8656,7 @@ static void home_page(void)
     hist_n[tab_idx] = 0;
     hist_pos[tab_idx] = -1;
     scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
+    tab_loading[tab_idx] = 0;
     scopy(status, sizeof status, "NOUVEL ONGLET - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
     {
@@ -8445,6 +8729,7 @@ void _start(int argc, char **argv)
         hist_n[i] = 0;
         hist_pos[i] = -1;
         tab_saved[i] = 0;
+        tab_loading[i] = 0;
     }
     link_n = 0;
     scroll = 0;

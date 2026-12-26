@@ -1,0 +1,135 @@
+/* WindClone — host test for the ustar header core of /bin/tar (tar_core.h).
+ * Build: gcc -O2 -Wall -Wextra -Werror tests/cxx/tar_test.c -o build/tar_host_test
+ * (or `make test-cxx`). SPDX-License-Identifier: MIT */
+#include <stdio.h>
+#include <string.h>
+
+#include "tar_core.h"
+
+static int checks;
+static int failures;
+
+static void check(int cond, const char *name)
+{
+    checks++;
+    if (!cond) {
+        failures++;
+        printf("FAIL %s\n", name);
+    }
+}
+
+int main(void)
+{
+    unsigned long long v = 0;
+    char blk[TAR_BLOCK];
+    struct tar_entry e;
+    char prefix[TAR_PREFIX_MAX + 1];
+    char base[TAR_NAME_MAX + 1];
+
+    /* Octal fields. */
+    tar_put_octal(blk, 8, 0755);
+    check(memcmp(blk, "0000755", 7) == 0 && blk[7] == '\0', "put-octal-mode");
+    tar_octal_parse(blk, 8, &v);
+    check(v == 0755, "parse-octal-mode");
+    tar_put_octal(blk, 12, 123456789ULL);
+    check(blk[11] == '\0' && strcmp(blk, "00726746425") == 0,
+          "put-octal-size");
+    tar_octal_parse(blk, 12, &v);
+    check(v == 123456789ULL, "parse-octal-size");
+    check(tar_octal_parse("        ", 8, &v) == 0 && v == 0,
+          "parse-octal-empty");
+
+    /* File header round trip. */
+    check(tar_make_header(blk, "dir/sub/file.txt", 12345, 0644, '0', NULL,
+                          1700000000ULL, 0, 0) == 0, "make-file-header");
+    check(memcmp(blk + 257, "ustar\000" "00", 8) == 0, "ustar-magic-version");
+    {
+        unsigned long long stored = 0;
+        tar_octal_parse(blk + 148, 8, &stored);
+        check((unsigned long)stored == tar_checksum(blk), "stored-checksum");
+    }
+    check(tar_parse_header(blk, &e) == 0, "parse-file-header");
+    check(strcmp(e.name, "dir/sub/file.txt") == 0, "parse-file-name");
+    check(e.size == 12345ULL, "parse-file-size");
+    check(e.mode == 0644u, "parse-file-mode");
+    check(e.mtime == 1700000000ULL, "parse-file-mtime");
+    check(e.type == '0', "parse-file-type");
+
+    /* Corrupt checksum / magic rejected, zero block ends the archive. */
+    blk[0] ^= 1;
+    check(tar_parse_header(blk, &e) == -1, "reject-bad-checksum");
+    blk[0] ^= 1;
+    blk[257] = 'x';
+    check(tar_parse_header(blk, &e) == -1, "reject-bad-magic");
+    tar_zero(blk, TAR_BLOCK);
+    check(tar_parse_header(blk, &e) == 1, "zero-block-ends");
+
+    /* Directory and symlink entries. */
+    check(tar_make_header(blk, "mydir/", 0, 0755, '5', NULL, 42, 0, 0) == 0,
+          "make-dir-header");
+    check(tar_parse_header(blk, &e) == 0 && e.type == '5' &&
+          strcmp(e.name, "mydir/") == 0 && e.mode == 0755u &&
+          e.size == 0, "parse-dir-header");
+    check(tar_make_header(blk, "mydir/link", 0, 0777, '2', "target/file", 42,
+                          0, 0) == 0, "make-link-header");
+    check(tar_parse_header(blk, &e) == 0 && e.type == '2' &&
+          strcmp(e.linkname, "target/file") == 0, "parse-link-header");
+
+    /* Long names through the ustar prefix (prefix 155 + name 100). */
+    char longname[TAR_PATH_MAX];
+    int o = 0;
+    for (int i = 0; i < 12; i++) {
+        for (int k = 0; k < 12; k++)
+            longname[o++] = (char)('a' + i);
+        longname[o++] = '/';
+    }
+    longname[o] = '\0';
+    for (int k = 0; k < 20; k++)
+        longname[o++] = (char)('p' + (k % 10));
+    longname[o] = '\0';
+    check(tar_strlen(longname) == 176, "long-name-length");
+    check(tar_split_name(longname, prefix, base) == 0, "split-long-name");
+    check(tar_strlen(prefix) > 0 && tar_strlen(prefix) <= 155 &&
+          tar_strlen(base) <= 100, "split-long-name-fields");
+    check(tar_strlen(prefix) + 1 + tar_strlen(base) == 176,
+          "split-long-name-join");
+    check(tar_make_header(blk, longname, 7, 0600, '0', NULL, 0, 0, 0) == 0,
+          "make-long-header");
+    check(tar_parse_header(blk, &e) == 0 && strcmp(e.name, longname) == 0,
+          "parse-long-header");
+    char toolong[TAR_PATH_MAX + 60];
+    for (int k = 0; k < (int)sizeof toolong - 1; k++)
+        toolong[k] = 'x';
+    toolong[sizeof toolong - 1] = '\0';
+    check(tar_make_header(blk, toolong, 0, 0644, '0', NULL, 0, 0, 0) == -1,
+          "reject-too-long-name");
+
+    /* Extraction path safety. */
+    char safe[TAR_PATH_MAX];
+    check(tar_safe_name("/etc/passwd", safe, (int)sizeof safe) == 0 &&
+          strcmp(safe, "etc/passwd") == 0, "safe-absolute");
+    check(tar_safe_name("./a//b/", safe, (int)sizeof safe) == 0 &&
+          strcmp(safe, "a/b") == 0, "safe-dot-slash");
+    check(tar_safe_name("../../x", safe, (int)sizeof safe) == -1,
+          "reject-dotdot");
+    check(tar_safe_name("a/../b", safe, (int)sizeof safe) == -1,
+          "reject-dotdot-middle");
+    check(tar_safe_name("", safe, (int)sizeof safe) == -1, "reject-empty");
+    check(tar_safe_name("/", safe, (int)sizeof safe) == -1, "reject-root");
+
+    /* Mode string for tar -tv. */
+    char ms[11];
+    tar_mode_string(0755, '0', ms);
+    check(strcmp(ms, "-rwxr-xr-x") == 0, "mode-string-file");
+    tar_mode_string(0700, '5', ms);
+    check(strcmp(ms, "drwx------") == 0, "mode-string-dir");
+    tar_mode_string(0777, '2', ms);
+    check(strcmp(ms, "lrwxrwxrwx") == 0, "mode-string-link");
+
+    if (failures == 0) {
+        printf("tar_host_test: %d checks, 0 failures\n", checks);
+        return 0;
+    }
+    printf("tar_host_test: %d checks, %d failures\n", checks, failures);
+    return 1;
+}

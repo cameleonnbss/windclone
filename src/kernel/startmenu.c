@@ -22,6 +22,7 @@
 #include "settings.h"
 #include "desktop.h"
 #include "photowin.h"
+#include "timer.h"
 
 #define C_INK_M     (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0xFF) : (desktop_theme() ? gfx_rgb(0xE8, 0xE8, 0xE8) : gfx_rgb(0x1A, 0x1A, 0x1A)))
 #define C_MUTED_M   (gfx_contrast_on() ? gfx_rgb(0xFF, 0xFF, 0x00) : (desktop_theme() ? gfx_rgb(0xA0, 0xA0, 0xA0) : gfx_rgb(0x5C, 0x5C, 0x5C)))
@@ -109,6 +110,11 @@ static int  grid_h = 276;
 static int  tile_n = 0;
 static int  tile_tx[MENU_MAX], tile_ty[MENU_MAX], tile_tw[MENU_MAX], tile_th[MENU_MAX];
 static int  tile_kind[MENU_MAX], tile_idx[MENU_MAX];
+/* Finition : survol anime des vignettes (0 a 100 en 100 ms), coupe si le
+ * reglage « effets d'animation » est desactive. */
+static int      fx_hover_tile = -1;
+static int      fx_hover_logged = -1;
+static uint64_t fx_hover_since;
 static int  ctx_is_tile = 0;
 
 /* Most-used applications: launch counts persisted in /startfreq. */
@@ -218,7 +224,10 @@ static int unix_only_bin(const char *base)
         "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
         "ps", "kill", "rusthello", "mpy", "true", "false",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
-        "posixdemo", "sleep",
+        "posixdemo", "sleep", "awk", "tar", "gzip", "gunzip", "make", "crond", "crontab", "locale", "localedef", "df", "du",
+        "yes", "basename", "dirname", "realpath", "mktemp", "seq", "printf", "test",
+        "uniq", "cut", "tr", "paste", "comm", "join", "split", "dd", "od", "diff",
+        "timeout", "file", "xargs",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (cmp_name(base, names[i]) == 0)
@@ -1666,6 +1675,11 @@ int startmenu_click(int mx, int my, int W, int H)
         int tx = tile_tx[t], ty = tile_ty[t], tw = tile_tw[t], th = tile_th[t];
         if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
             int k = tile_kind[t], idx = tile_idx[t];
+            serial_write("wm: startmenu press tile ");
+            serial_write_dec((uint64_t)t);
+            serial_write(" ");
+            serial_write(k == 0 ? pins[idx].label : extra_pins[idx]);
+            serial_write("\n");
             if (k == 0) {
                 choose(pins[idx].action, pins[idx].payload);
                 return pins[idx].action;
@@ -1941,10 +1955,15 @@ static enum wc_icon program_icon(const char *name)
 }
 
 static void draw_tile(int x, int y, int w, int h, int hot, const char *label,
-                      enum wc_icon icon)
+                      enum wc_icon icon, int fx)
 {
-    if (hot)
-        gfx_round_rect(x, y, w, h, 8, C_HOVER_M);
+    if (hot) {
+        /* Le fond de survol nait au centre puis grandit jusqu'aux bords. */
+        int inset = 3 - (3 * fx + 50) / 100;
+        int alpha = 45 + (55 * fx + 50) / 100;
+        gfx_round_blend_rect(x + inset, y + inset, w - 2 * inset, h - 2 * inset,
+                             8, C_HOVER_M, alpha);
+    }
     int isz = (h >= 120) ? 40 : 32;
     int iy = (h < 70) ? y + 4 : (h >= 120 ? y + 16 : y + 10);
     gfx_blit_icon((int)icon, isz, x + (w - isz) / 2, iy);
@@ -2160,7 +2179,32 @@ void startmenu_draw(int W, int H, int slide)
                 plab = label;
                 picon = program_icon(extra_pins[idx]);
             }
-            draw_tile(tx, ty, tw, th, hot, plab, picon);
+            int fx = 100;
+            if (hot) {
+                if (fx_hover_tile != t) {
+                    fx_hover_tile = t;
+                    fx_hover_since = timer_ticks();
+                }
+                if (ui_anim) {
+                    uint64_t dt = timer_ticks() - fx_hover_since;
+                    fx = dt >= 10 ? 100 : (int)(dt * 100 / 10);
+                }
+                if (fx_hover_logged != t) {
+                    fx_hover_logged = t;
+                    serial_write("wm: startmenu hover ");
+                    serial_write_dec((uint64_t)t);
+                    serial_write(" ");
+                    serial_write(plab);
+                    serial_write("\n");
+                }
+            } else {
+                if (fx_hover_tile == t) fx_hover_tile = -1;
+                if (fx_hover_logged == t) {
+                    fx_hover_logged = -1;
+                    serial_write("wm: startmenu hover none\n");
+                }
+            }
+            draw_tile(tx, ty, tw, th, hot, plab, picon, fx);
             /* Pinned Windows 11 tiles carry no shortcut badge: the old blue
              * square in every corner read as a stray artefact, not as a glyph. */
         }

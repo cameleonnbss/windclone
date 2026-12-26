@@ -49,7 +49,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/mpy
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -410,6 +410,14 @@ build/wincraft_survival_test: tests/cxx/wincraft_survival_test.cpp src/kernel/wi
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_survival_test.cpp
 
+build/wincraft_biomes_test: tests/cxx/wincraft_biomes_test.cpp src/kernel/wincraft_biomes.h src/kernel/wincraft_items.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_biomes_test.cpp
+
+build/wincraft_caves_test: tests/cxx/wincraft_caves_test.cpp src/kernel/wincraft_caves.h src/kernel/wincraft_items.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_caves_test.cpp
+
 build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
@@ -422,7 +430,46 @@ build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_mo
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test
+# Host test for the awk language engine (/bin/awk, 0.1.545).
+build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/awk_test.c
+
+# Host test for the base locale engine and shipped catalogs (0.1.558).
+build/locale_host_test: tests/cxx/locale_test.c src/user/locale_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/locale_test.c
+
+# Host test for the df/du helpers (0.1.561).
+build/dfdu_host_test: tests/cxx/dfdu_test.c src/user/dfdu_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/dfdu_test.c
+
+# Host test for the cron engine (crond/crontab, 0.1.549 -> 0.1.550 after WinCraft 0.1.549).
+build/cron_host_test: tests/cxx/cron_test.c src/user/cron_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cron_test.c
+
+# Host test for the minimal make engine (/bin/make, 0.1.548).
+build/make_host_test: tests/cxx/make_test.c src/user/make_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/make_test.c
+
+# Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547).
+build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/gzip_test.c
+
+# Host test for the ustar header core (/bin/tar, 0.1.546).
+build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -Isrc/user -o $@ tests/cxx/tar_test.c
+
+build/cu_host_test: tests/cxx/cu_test.c src/user/cu_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cu_test.c
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -432,6 +479,14 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/taskmgr_model_test
 	./build/wincraft_logic_test
 	./build/wincraft_survival_test
+	./build/awk_host_test
+	./build/tar_host_test
+	./build/cron_host_test
+	./build/dfdu_host_test
+	./build/locale_host_test
+	./build/wincraft_biomes_test
+	./build/wincraft_caves_test
+	./build/cu_host_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -500,6 +555,23 @@ build/hog: build/hog.o linkers/hog.ld
 # nothing is left for `objdump -d` to look at.
 .PRECIOUS: build/%.o
 
+# /bin/gunzip is the gzip binary: argv[0] selects decompression by default.
+build/gunzip: build/gzip
+	@cp build/gzip build/gunzip
+
+# Extra coreutils (0.1.575): one multi-call binary installed under 23 names;
+# argv[0] selects the tool. The copies are real files so mkinitrd packs them.
+CU_MULTI := true false yes basename dirname realpath mktemp seq printf test \
+            uniq cut tr paste comm join split dd od diff timeout file xargs
+CU_BINS := $(addprefix build/,$(CU_MULTI))
+USER_BINS += $(CU_BINS)
+
+build/cu: build/cu.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ $<
+
+$(CU_BINS): build/cu
+	@cp build/cu $@
+
 user: $(USER_BINS)
 
 # ---- minimal Win32 runtime (WIN32.DLL) + PE examples (v0.1.508) ------
@@ -512,7 +584,9 @@ MINGW_LD      ?= x86_64-w64-mingw32-ld
 MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
 MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
-PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe
+PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
+                 build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
+                 build/apps/HelloThreads.exe
 
 build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
 	@mkdir -p build
@@ -549,6 +623,27 @@ build/apps/HelloWindow.exe: tests/pe/hello_window.c build/libkernel32.a build/li
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_window.c -o build/pe/hello_window.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_window.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Dynamic DLL example (v0.1.553): a real PE32+ DLL loaded at run time by
+# HelloDynamic.exe through LoadLibraryA/GetProcAddress. Its preferred image
+# base (0x180000000) is outside the user window, so the loader must relocate
+# it to its dynamic slot at 0x51000000.
+build/apps/HelloDll.dll: tests/pe/hello_dll.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dll.c -o build/pe/hello_dll.o
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_dll.o build/libkernel32.a
+
+build/apps/HelloDynamic.exe: tests/pe/hello_dynamic.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dynamic.c -o build/pe/hello_dynamic.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_dynamic.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Thread example (v0.1.554): CreateThread/ExitThread/WaitForSingleObject,
+# real Sleep and a CRITICAL_SECTION; the spinner proves timer preemption.
+build/apps/HelloThreads.exe: tests/pe/hello_threads.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_threads.c -o build/pe/hello_threads.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_threads.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 

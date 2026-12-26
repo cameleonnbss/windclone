@@ -25,6 +25,7 @@
 #include "timer.h"
 #include "mouse.h"
 #include "win11.h"
+#include "shell.h"
 
 #define M_MAX 48
 #define M_NAME 64
@@ -663,6 +664,26 @@ static void play_item(int idx)
 {
     if (idx < 0 || idx >= count) return;
     struct m_item *it = &items[idx];
+    /* Une video n'est pas un flux PCM : le lecteur multimedia delegue la
+     * lecture reelle a /bin/vidplay (fenetre programme, decodeur MJPEG/MP4),
+     * au lieu de simuler une image ou de jouer seulement le son. */
+    if (it->kind == 2) {
+        char cmd[192]; int n = 0;
+        const char *v = "vidplay ";
+        while (*v && n < 180) cmd[n++] = *v++;
+        if (it->path[0] != '/') cmd[n++] = '/';
+        for (const char *q = it->path; *q && n < 185; q++) cmd[n++] = *q;
+        cmd[n] = '\0';
+        serial_write("media: video ");
+        serial_write(it->path);
+        serial_write(" -> vidplay\n");
+        mcopy(status, (int)sizeof status, "Vidéo ouverte dans le lecteur vidéo");
+        track_playing = 0;
+        playing = 0;
+        mediawin_close();
+        shell_exec_line(cmd);
+        return;
+    }
     if (!load_pcm(idx)) return;
     serial_write("media: play ");
     serial_write(it->path);

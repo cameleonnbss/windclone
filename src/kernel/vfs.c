@@ -1416,6 +1416,85 @@ int64_t vfs_stat(const char *path, struct wc_stat *st)
     return unixfs_stat(rpath, st);
 }
 
+static void fs_type_set(struct wc_statfs *st, const char *type)
+{
+    int i = 0;
+    while (type[i] != '\0' && i < (int)sizeof st->fstype - 1) {
+        st->fstype[i] = type[i];
+        i++;
+    }
+    st->fstype[i] = '\0';
+}
+
+int64_t vfs_statfs(const char *path, struct wc_statfs *st)
+{
+    if (path == NULL || path[0] == '\0' || st == NULL)
+        return WC_EINVAL;
+    memset(st, 0, sizeof *st);
+    st->bsize = 4096;
+    st->namelen = WC_NAME_MAX - 1;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0)
+        return rr;
+    if (fatvol >= 0) {
+        struct fat_vol *v = fat_volume_at(fatvol);
+        if (v == NULL)
+            return WC_ENOENT;
+        fs_type_set(st, v->bits == 12 ? "fat12" : v->bits == 16 ? "fat16" : "fat32");
+        st->bsize = v->cluster_bytes ? v->cluster_bytes : 512;
+        st->blocks = v->total_clusters;
+        uint64_t freec = v->total_clusters > v->used_clusters
+                       ? (uint64_t)(v->total_clusters - v->used_clusters) : 0;
+        st->bfree = freec;
+        st->bavail = freec;
+        st->files = 0;
+        st->ffree = 0;
+        st->namelen = FAT_NAME_MAX - 1;
+        return 0;
+    }
+    const char *rp = rpath;
+    while (*rp == '/')
+        rp++;
+    if (strncmp(rp, "proc", 4) == 0 && (rp[4] == '\0' || rp[4] == '/')) {
+        fs_type_set(st, "proc");
+        st->blocks = 0;
+        return 0;
+    }
+    if (strncmp(rp, "sys", 3) == 0 && (rp[3] == '\0' || rp[3] == '/')) {
+        fs_type_set(st, "sysfs");
+        st->blocks = 0;
+        return 0;
+    }
+    if (initrd_find(rpath) != NULL) {
+        fs_type_set(st, "initrd");
+        uint64_t bytes = initrd_module_size();
+        st->blocks = (bytes + st->bsize - 1) / st->bsize;
+        st->bfree = 0;
+        st->bavail = 0;
+        st->files = initrd_count();
+        st->ffree = 0;
+        st->namelen = INITRD_NAME_MAX - 1;
+        return 0;
+    }
+    uint64_t used = 0;
+    unsigned slots = 0;
+    tmpfs_stats(&used, &slots);
+    uint64_t total = (uint64_t)TMPFS_MAX_FILES * TMPFS_FILE_MAX;
+    st->blocks = total / st->bsize;
+    uint64_t used_blocks = (used + st->bsize - 1) / st->bsize;
+    uint64_t free_blocks = st->blocks > used_blocks ? st->blocks - used_blocks : 0;
+    st->bfree = free_blocks;
+    st->bavail = free_blocks;
+    st->files = TMPFS_MAX_FILES;
+    st->ffree = TMPFS_MAX_FILES > slots ? TMPFS_MAX_FILES - slots : 0;
+    st->namelen = TMPFS_NAME_MAX - 1;
+    fs_type_set(st, "tmpfs");
+    return 0;
+}
+
 int64_t vfs_chmod(const char *path, uint32_t mode)
 {
     if (path == NULL || path[0] == '\0')

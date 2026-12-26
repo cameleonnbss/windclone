@@ -235,6 +235,23 @@ unsigned tmpfs_count(void)
     return c;
 }
 
+void tmpfs_stats(uint64_t *used_bytes, unsigned *used_slots)
+{
+    uint64_t bytes = 0;
+    unsigned slots = 0;
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+        if (!pool[i].used || !visible(&pool[i]))
+            continue;
+        slots++;
+        if (!pool[i].isdir)
+            bytes += pool[i].size;
+    }
+    if (used_bytes)
+        *used_bytes = bytes;
+    if (used_slots)
+        *used_slots = slots;
+}
+
 /* Move a name, not the bytes. A real `ren` keeps the file exactly where it is
  * and changes only its label, so the slot, the data and the generation all stay
  * put; the descriptor rule in the header (an open fd must survive a rename of

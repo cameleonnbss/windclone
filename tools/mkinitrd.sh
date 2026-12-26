@@ -28,7 +28,7 @@ mkdir -p "$(dirname "$OUT")"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT"/. "$STAGE"/
-for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest; do
+for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest awk tar gzip gunzip make crond crontab locale localedef df du mpy true false yes basename dirname realpath mktemp seq printf test uniq cut tr paste comm join split dd od diff timeout file xargs; do
     if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
@@ -55,7 +55,7 @@ else
 fi
 if [ -d build/apps ]; then
     mkdir -p "$STAGE/apps"
-    for exe in HelloConsole.exe HelloWindow.exe; do
+    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe; do
         if [ -f "build/apps/$exe" ]; then
             cp "build/apps/$exe" "$STAGE/apps/$exe"
         fi

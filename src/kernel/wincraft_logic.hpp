@@ -17,7 +17,7 @@ namespace wc {
 
 #define WC_HOTBAR_N 9
 #define WC_CHEST_N 27
-#define WC_RECIPE_N 8
+#define WC_RECIPE_N 11
 #define WC_SAVE_MAGIC 0x31435757u   /* "WWC1" */
 
 struct Recipe {
@@ -106,6 +106,9 @@ public:
         add("Epee en bois", WC_I_WOOD_SWORD, 1, 2, WC_B_PLANKS, 2, WC_I_STICK, 1, 0, 0, 0, 1);
         add("Four", WC_B_FURNACE, 1, 1, WC_B_COBBLESTONE, 8, 0, 0, 0, 0, 0, 1);
         add("Coffre", WC_B_CHEST, 1, 1, WC_B_PLANKS, 8, 0, 0, 0, 0, 0, 1);
+        add("Planches de bouleau", WC_B_PLANKS, 4, 1, WC_B_BIRCH_LOG, 1, 0, 0, 0, 0, 0, 0);
+        add("Planches de sapin", WC_B_PLANKS, 4, 1, WC_B_SPRUCE_LOG, 1, 0, 0, 0, 0, 0, 0);
+        add("Planches d'acacia", WC_B_PLANKS, 4, 1, WC_B_ACACIA_LOG, 1, 0, 0, 0, 0, 0, 0);
     }
     void add(const char *name, int out, int outn, int nn,
              int i0, int n0, int i1, int n1, int i2, int n2, int i3, int n3) {

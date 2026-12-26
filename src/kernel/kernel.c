@@ -41,6 +41,7 @@
 #include "fat16.h"
 #include "syscall.h"
 #include "usermode.h"
+#include "startup.h"
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
@@ -748,6 +749,7 @@ void kmain_c(void)
                                           : "boot: installer mode active\n");
         }
         serial_write("boot: desktop ready\n");
+        if (!boot_recovery_mode && !boot_installer_mode) startup_run_pending();
         serial_write("gfx: desktop composited ");
         serial_write_dec((uint64_t)gfx_width());
         serial_write("x");
@@ -878,11 +880,15 @@ void kmain_c(void)
                                     (ch == 'r' || ch == 'R' || ch == 'a' || ch == 'A' ||
                                      ch == 'e' || ch == 'E' || ch == 1 || ch == 12 || ch == 20 || ch == 23 ||
                                      ch == 16 || ch == 27 || ch == '[' || ch == 'A' || ch == 'B' || ch == 'C' ||
-                                     ch == 'D' || ch == '\n'));
+                                     ch == 'D' || ch == '\n')) ||
+                (gfx_up && !desktop_typing() && desktop_explorer_focused() &&
+                 explorer_ctx_menu_open() &&
+                 (ch == 0x1E || ch == 0x1F || ch == 0x1C || ch == 0x1D ||
+                  ch == 27 || ch == '\n' || ch == '\r' || ch == ' '));
             int power_confirm_active = desktop_power_confirm_active();
             int secure_active = desktop_secure_open_active();
             int shutdown_box_active = desktop_shutdown_box_active();
-            if (gfx_up && (desktop_typing() || explorer_shortcut || power_confirm_active || secure_active || shutdown_box_active)) {
+            if (gfx_up && (desktop_typing() || explorer_shortcut || desktop_ctx_menu_open() || power_confirm_active || secure_active || shutdown_box_active)) {
                 desktop_key_char(ch);
                 redraw = 1;
                 continue;

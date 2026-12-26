@@ -1,0 +1,288 @@
+/* WindClone — ustar archive helpers shared by /bin/tar and its host test.
+ *
+ * Pure C, no libc, no syscalls: tar.c does the VFS I/O, this header only
+ * builds and parses the 512-byte POSIX ustar headers (name, mode, uid, gid,
+ * size, mtime, typeflag, linkname, prefix, checksum) and sanitises entry
+ * paths so extraction can never escape the current directory.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_TAR_CORE_H
+#define WINDCLONE_TAR_CORE_H
+
+#define TAR_BLOCK      512
+#define TAR_NAME_MAX   100
+#define TAR_PREFIX_MAX 155
+#define TAR_PATH_MAX   256
+
+struct tar_entry {
+    char name[TAR_PATH_MAX];
+    char linkname[TAR_NAME_MAX + 1];
+    unsigned long long size;
+    unsigned long long mtime;
+    unsigned mode;
+    unsigned uid;
+    unsigned gid;
+    char type;                   /* '0' file, '5' dir, '2' symlink */
+};
+
+static inline int tar_strlen(const char *s)
+{
+    int n = 0;
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+static inline int tar_is_zero(const char *blk)
+{
+    for (int i = 0; i < TAR_BLOCK; i++)
+        if (blk[i] != 0)
+            return 0;
+    return 1;
+}
+
+static inline void tar_zero(char *blk, int len)
+{
+    for (int i = 0; i < len; i++)
+        blk[i] = 0;
+}
+
+/* Parse an octal ASCII field (leading spaces/NUL, stops at space/NUL).
+ * Returns 0 on success. */
+static inline int tar_octal_parse(const char *f, int width,
+                                  unsigned long long *out)
+{
+    int i = 0;
+    unsigned long long v = 0;
+    int any = 0;
+    while (i < width && (f[i] == ' ' || f[i] == '\0'))
+        i++;
+    while (i < width && f[i] >= '0' && f[i] <= '7') {
+        any = 1;
+        if (v < 0x1FFFFFFFFFFFFFFFULL / 8ULL)
+            v = v * 8ULL + (unsigned long long)(f[i] - '0');
+        i++;
+    }
+    if (!any)
+        *out = 0;
+    else
+        *out = v;
+    return 0;
+}
+
+/* Write a NUL-terminated octal field of `width` bytes (width-1 digits). */
+static inline void tar_put_octal(char *f, int width, unsigned long long v)
+{
+    int digits = width - 1;
+    for (int i = digits - 1; i >= 0; i--) {
+        f[i] = (char)('0' + (int)(v & 7ULL));
+        v >>= 3;
+    }
+    f[width - 1] = '\0';
+}
+
+static inline void tar_copy_field(char *dst, int cap, const char *src, int n)
+{
+    int o = 0;
+    for (int i = 0; i < n && o < cap - 1; i++) {
+        if (src[i] == '\0')
+            break;
+        dst[o++] = src[i];
+    }
+    dst[o] = '\0';
+}
+
+/* ustar checksum: sum of the 512 bytes with the checksum field as spaces. */
+static inline unsigned long tar_checksum(const char *blk)
+{
+    unsigned long sum = 0;
+    for (int i = 0; i < TAR_BLOCK; i++) {
+        if (i >= 148 && i < 156)
+            sum += (unsigned long)' ';
+        else
+            sum += (unsigned long)(unsigned char)blk[i];
+    }
+    return sum;
+}
+
+/* Split a path into ustar prefix[155] + name[100].  Short names keep an
+ * empty prefix.  Returns 0 on success, -1 when the name cannot fit. */
+static inline int tar_split_name(const char *name, char *prefix, char *base)
+{
+    int len = tar_strlen(name);
+    prefix[0] = '\0';
+    base[0] = '\0';
+    if (len <= 0 || len >= TAR_PATH_MAX)
+        return -1;
+    if (len <= TAR_NAME_MAX) {
+        tar_copy_field(base, TAR_NAME_MAX + 1, name, len);
+        return 0;
+    }
+    for (int i = 0; i < len; i++) {
+        if (name[i] != '/')
+            continue;
+        int plen = i;
+        int blen = len - i - 1;
+        if (plen <= 0 || plen > TAR_PREFIX_MAX || blen <= 0 ||
+            blen > TAR_NAME_MAX)
+            continue;
+        tar_copy_field(prefix, TAR_PREFIX_MAX + 1, name, plen);
+        tar_copy_field(base, TAR_NAME_MAX + 1, name + i + 1, blen);
+        return 0;
+    }
+    return -1;
+}
+
+/* Build one 512-byte ustar header.  Returns 0 on success, -1 if the name
+ * cannot be represented (too long for name+prefix). */
+static inline int tar_make_header(char *blk, const char *name,
+                                  unsigned long long size, unsigned mode,
+                                  char typeflag, const char *linkname,
+                                  unsigned long long mtime, unsigned uid,
+                                  unsigned gid)
+{
+    char prefix[TAR_PREFIX_MAX + 1];
+    char base[TAR_NAME_MAX + 1];
+
+    tar_zero(blk, TAR_BLOCK);
+    if (tar_split_name(name, prefix, base) != 0)
+        return -1;
+    tar_copy_field(blk + 0, TAR_NAME_MAX + 1, base, tar_strlen(base));
+    tar_put_octal(blk + 100, 8, (unsigned long long)(mode & 07777u));
+    tar_put_octal(blk + 108, 8, uid);
+    tar_put_octal(blk + 116, 8, gid);
+    tar_put_octal(blk + 124, 12, size);
+    tar_put_octal(blk + 136, 12, mtime);
+    for (int i = 148; i < 156; i++)
+        blk[i] = ' ';
+    blk[156] = typeflag;
+    if (linkname != NULL)
+        tar_copy_field(blk + 157, TAR_NAME_MAX + 1, linkname,
+                       tar_strlen(linkname));
+    blk[257] = 'u'; blk[258] = 's'; blk[259] = 't'; blk[260] = 'a';
+    blk[261] = 'r'; blk[262] = '\0';
+    blk[263] = '0'; blk[264] = '0';
+    tar_copy_field(blk + 265, 32, "root", 4);
+    tar_copy_field(blk + 297, 32, "root", 4);
+    tar_put_octal(blk + 329, 8, 0);
+    tar_put_octal(blk + 337, 8, 0);
+    if (prefix[0] != '\0')
+        tar_copy_field(blk + 345, TAR_PREFIX_MAX + 1, prefix,
+                       tar_strlen(prefix));
+    unsigned long sum = tar_checksum(blk);
+    tar_put_octal(blk + 148, 7, sum);
+    blk[155] = ' ';
+    return 0;
+}
+
+/* Parse one 512-byte header.
+ *   1 -> zero block (end of archive)
+ *   0 -> valid entry parsed into *e
+ *  -1 -> invalid checksum / magic / name too long
+ */
+static inline int tar_parse_header(const char *blk, struct tar_entry *e)
+{
+    unsigned long long stored_sum = 0;
+
+    if (tar_is_zero(blk))
+        return 1;
+    if (blk[257] != 'u' || blk[258] != 's' || blk[259] != 't' ||
+        blk[260] != 'a' || blk[261] != 'r')
+        return -1;
+    tar_octal_parse(blk + 148, 8, &stored_sum);
+    if ((unsigned long)stored_sum != tar_checksum(blk))
+        return -1;
+
+    tar_zero((char *)e, (int)sizeof *e);
+    char base[TAR_NAME_MAX + 1];
+    char prefix[TAR_PREFIX_MAX + 1];
+    tar_copy_field(base, (int)sizeof base, blk + 0, TAR_NAME_MAX);
+    tar_copy_field(prefix, (int)sizeof prefix, blk + 345, TAR_PREFIX_MAX);
+    if (prefix[0] != '\0') {
+        int pl = tar_strlen(prefix);
+        int bl = tar_strlen(base);
+        if (pl + 1 + bl >= TAR_PATH_MAX)
+            return -1;
+        int o = 0;
+        for (int i = 0; i < pl; i++)
+            e->name[o++] = prefix[i];
+        e->name[o++] = '/';
+        for (int i = 0; i < bl; i++)
+            e->name[o++] = base[i];
+        e->name[o] = '\0';
+    } else {
+        tar_copy_field(e->name, TAR_PATH_MAX, base, TAR_NAME_MAX);
+    }
+    if (e->name[0] == '\0')
+        return -1;
+    tar_octal_parse(blk + 124, 12, &e->size);
+    tar_octal_parse(blk + 136, 12, &e->mtime);
+    unsigned long long v = 0;
+    tar_octal_parse(blk + 100, 8, &v);
+    e->mode = (unsigned)v;
+    tar_octal_parse(blk + 108, 8, &v);
+    e->uid = (unsigned)v;
+    tar_octal_parse(blk + 116, 8, &v);
+    e->gid = (unsigned)v;
+    e->type = blk[156] == '\0' ? '0' : blk[156];
+    tar_copy_field(e->linkname, (int)sizeof e->linkname, blk + 157,
+                   TAR_NAME_MAX);
+    return 0;
+}
+
+/* Turn an archive entry name into a relative path safe to create: leading
+ * slashes and './' parts are dropped, empty parts collapsed, and any '..'
+ * component rejects the entry.  Returns 0 on success, -1 if empty/unsafe. */
+static inline int tar_safe_name(const char *in, char *out, int cap)
+{
+    int o = 0;
+    int i = 0;
+
+    while (in[i] != '\0') {
+        while (in[i] == '/')
+            i++;
+        if (in[i] == '\0')
+            break;
+        int start = i;
+        while (in[i] != '\0' && in[i] != '/')
+            i++;
+        int len = i - start;
+        if (len == 1 && in[start] == '.')
+            continue;
+        if (len == 2 && in[start] == '.' && in[start + 1] == '.')
+            return -1;
+        if (o > 0) {
+            if (o >= cap - 1)
+                return -1;
+            out[o++] = '/';
+        }
+        for (int k = 0; k < len; k++) {
+            if (o >= cap - 1)
+                return -1;
+            out[o++] = in[start + k];
+        }
+    }
+    if (o == 0 || cap <= 0)
+        return -1;
+    out[o] = '\0';
+    return 0;
+}
+
+/* ls-style mode string (10 chars + NUL), for tar -tv. */
+static inline void tar_mode_string(unsigned mode, char type, char out[11])
+{
+    out[0] = type == '5' ? 'd' : type == '2' ? 'l' : '-';
+    out[1] = (mode & 0400u) ? 'r' : '-';
+    out[2] = (mode & 0200u) ? 'w' : '-';
+    out[3] = (mode & 0100u) ? 'x' : '-';
+    out[4] = (mode & 0040u) ? 'r' : '-';
+    out[5] = (mode & 0020u) ? 'w' : '-';
+    out[6] = (mode & 0010u) ? 'x' : '-';
+    out[7] = (mode & 0004u) ? 'r' : '-';
+    out[8] = (mode & 0002u) ? 'w' : '-';
+    out[9] = (mode & 0001u) ? 'x' : '-';
+    out[10] = '\0';
+}
+
+#endif

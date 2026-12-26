@@ -60,3 +60,15 @@ bureau. Voir `docs/TETRIS.md` et `docs/SOLITAIRE.md`.
 ## Polices et icônes du bureau
 
 Voir les crédits généraux du bureau dans `ICONS.md` et `docs/`.
+
+## Outils Unix ajoutés (noyau / base Unix)
+
+| Contenu | Origine | Licence |
+| --- | --- | --- |
+| `src/user/gzip_core.h`, `src/user/gzip.c` (`/bin/gzip`, `/bin/gunzip`) | Équipe WindClone, écrit pour ce dépôt (DEFLATE LZ77/Huffman, CRC32, en-tête gzip) | MIT |
+| `src/user/make_core.h`, `src/user/make.c` (`/bin/make`) | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/user/cron_core.h`, `src/user/crond.c`, `src/user/crontab.c` (`crond`, `/bin/crontab`) | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/user/locale_core.h`, `src/user/locale_user.h`, `src/user/locale.c`, `src/user/localedef.c` et catalogues `rootfs/usr/share/locale/**` | Équipe WindClone, écrit pour ce dépôt (tables de jours/mois et messages en français et en anglais, rédigées pour ce projet) | MIT |
+| `src/user/dfdu_core.h`, `src/user/df.c`, `src/user/du.c` (`/bin/df`, `/bin/du`) ; appel noyau `statfs` (`src/kernel/vfs.c`, `src/kernel/tmpfs.c`, `src/kernel/procfs.c`, `src/user/dfdu_test` hôte) | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/user/cu_core.h`, `src/user/cu.c` (`/bin/true`, `false`, `yes`, `basename`, `dirname`, `realpath`, `mktemp`, `seq`, `printf`, `test`, `uniq`, `cut`, `tr`, `paste`, `comm`, `join`, `split`, `dd`, `od`, `diff`, `timeout`, `file`, `xargs`) | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/user/awk_core.h`, `src/user/awk.c` ; `src/user/tar_core.h`, `src/user/tar.c` | Équipe WindClone, écrit pour ce dépôt | MIT |

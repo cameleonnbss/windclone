@@ -1,0 +1,1454 @@
+/* WindClone — extra coreutils in one multi-call binary (0.1.575).
+ *
+ * Installed under several names in /bin (true false yes basename dirname
+ * realpath mktemp seq printf test uniq cut tr paste comm join split dd od
+ * diff timeout file xargs); the program picks its tool from argv[0].  All
+ * helpers live in cu_core.h and are exercised by the host test
+ * tests/cxx/cu_test.c; the tools themselves are normal ring-3 programs.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include "utools.h"
+#include "cu_core.h"
+
+static void out(const char *s) { wc_write(STDOUT_FILENO, s, wc_strlen(s)); }
+static void outn(const char *s, int n) { if (n > 0) wc_write(STDOUT_FILENO, s, (unsigned long)n); }
+static void err(const char *s) { wc_write(STDERR_FILENO, s, wc_strlen(s)); }
+static void out_ch(char c) { wc_write(STDOUT_FILENO, &c, 1); }
+static void put_long(long v)
+{
+    if (v < 0) {
+        out_ch('-');
+        wc_put_dec(STDOUT_FILENO, (unsigned long)(-v));
+    } else {
+        wc_put_dec(STDOUT_FILENO, (unsigned long)v);
+    }
+}
+
+static long open_in(const char *path)
+{
+    if (path == NULL || wc_streq(path, "-"))
+        return STDIN_FILENO;
+    return wc_open(path);
+}
+static void close_in(long fd)
+{
+    if (fd > 2)
+        wc_close(fd);
+}
+
+static long read_all_path(const char *path, char *buf, int cap)
+{
+    long fd = open_in(path);
+    if (fd < 0)
+        return -1;
+    int n = 0;
+    while (n < cap) {
+        long r = wc_read(fd, buf + n, (unsigned long)(cap - n));
+        if (r <= 0)
+            break;
+        n += (int)r;
+    }
+    close_in(fd);
+    return n;
+}
+
+/* ---- trivial tools ---------------------------------------------------- */
+
+static int t_yes(int argc, char **argv)
+{
+    char line[512];
+    int n = 0;
+    if (argc <= 1) {
+        line[n++] = 'y';
+        line[n++] = '\n';
+    } else {
+        for (int i = 1; i < argc; i++) {
+            if (i > 1 && n < (int)sizeof line - 1) line[n++] = ' ';
+            for (int k = 0; argv[i][k] != '\0' && n < (int)sizeof line - 1; k++)
+                line[n++] = argv[i][k];
+        }
+        if (n < (int)sizeof line - 1) line[n++] = '\n';
+    }
+    /* Stop on a write error (the reader closed the pipe), and after a huge
+     * bound so a test that forgets to close the pipe cannot hang forever. */
+    for (long i = 0; i < 1000000L; i++) {
+        long w = wc_write(STDOUT_FILENO, line, (unsigned long)n);
+        if (w <= 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int t_basename(int argc, char **argv)
+{
+    if (argc < 2) {
+        err("usage: basename PATH [SUFFIX]\n");
+        return 1;
+    }
+    char b[UT_PATH_MAX];
+    cub_basename_copy(argv[1], b, (int)sizeof b);
+    int bl = (int)wc_strlen(b);
+    if (argc >= 3) {
+        int sl = (int)wc_strlen(argv[2]);
+        if (sl > 0 && sl < bl && wc_streq(b + bl - sl, argv[2]))
+            b[bl - sl] = '\0';
+    }
+    out(b);
+    out("\n");
+    return 0;
+}
+
+static int t_dirname(int argc, char **argv)
+{
+    if (argc < 2) {
+        err("usage: dirname PATH\n");
+        return 1;
+    }
+    char d[UT_PATH_MAX];
+    for (int i = 1; i < argc; i++) {
+        cub_dirname_copy(argv[i], d, (int)sizeof d);
+        out(d);
+        out("\n");
+    }
+    return 0;
+}
+
+/* ---- realpath --------------------------------------------------------- */
+
+static int t_realpath(int argc, char **argv)
+{
+    int i = 1;
+    int missing_ok = 0;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-m") || wc_streq(argv[i], "-e"))
+            missing_ok = wc_streq(argv[i], "-m");
+        else {
+            err("usage: realpath [-m] PATH...\n");
+            return 1;
+        }
+        i++;
+    }
+    if (i >= argc) {
+        err("usage: realpath [-m] PATH...\n");
+        return 1;
+    }
+    int rc = 0;
+    for (; i < argc; i++) {
+        char cwd[UT_PATH_MAX];
+        char work[1024], next[1024], res[UT_PATH_MAX];
+        if (argv[i][0] == '/') {
+            int k = 0;
+            for (; argv[i][k] != '\0' && k < (int)sizeof work - 1; k++)
+                work[k] = argv[i][k];
+            work[k] = '\0';
+        } else {
+            if (wc_getcwd(cwd, sizeof cwd) < 0) {
+                err("realpath: cannot get cwd\n");
+                rc = 1;
+                continue;
+            }
+            int n = 0;
+            for (int k = 0; cwd[k] != '\0' && n < (int)sizeof work - 2; k++)
+                work[n++] = cwd[k];
+            if (n == 0 || work[n - 1] != '/') work[n++] = '/';
+            for (int k = 0; argv[i][k] != '\0' && n < (int)sizeof work - 1; k++)
+                work[n++] = argv[i][k];
+            work[n] = '\0';
+        }
+        int rn = 0;
+        res[rn++] = '/';
+        res[rn] = '\0';
+        int pos = 0;
+        int hops = 0;
+        int ok = 1;
+        while (work[pos] != '\0') {
+            while (work[pos] == '/')
+                pos++;
+            if (work[pos] == '\0')
+                break;
+            char comp[UT_PATH_MAX];
+            int cn = 0;
+            while (work[pos] != '\0' && work[pos] != '/' && cn < (int)sizeof comp - 1)
+                comp[cn++] = work[pos++];
+            comp[cn] = '\0';
+            if (wc_streq(comp, "."))
+                continue;
+            if (wc_streq(comp, "..")) {
+                while (rn > 1 && res[rn - 1] != '/')
+                    rn--;
+                if (rn > 1)
+                    rn--;
+                res[rn] = '\0';
+                continue;
+            }
+            char cand[UT_PATH_MAX];
+            int k = 0;
+            for (int q = 0; q < rn && k < (int)sizeof cand - 2; q++)
+                cand[k++] = res[q];
+            if (k == 0 || cand[k - 1] != '/') cand[k++] = '/';
+            for (int q = 0; comp[q] != '\0' && k < (int)sizeof cand - 1; q++)
+                cand[k++] = comp[q];
+            cand[k] = '\0';
+            struct wc_stat st;
+            if (wc_lstat(cand, &st) == 0 &&
+                (st.type == WC_ENTRY_LINK || (st.mode & WC_S_IFLNK) == WC_S_IFLNK)) {
+                char tgt[UT_PATH_MAX];
+                long tl = wc_readlink(cand, tgt, sizeof tgt);
+                if (tl < 0 || ++hops > 40) {
+                    ok = 0;
+                    break;
+                }
+                tgt[tl < (long)sizeof tgt ? tl : (long)sizeof tgt - 1] = '\0';
+                int nn = 0;
+                if (tgt[0] == '/')
+                    rn = 1, res[0] = '/', res[1] = '\0';
+                else if (rn > 1 && res[rn - 1] != '/')
+                    res[rn++] = '/', res[rn] = '\0';
+                for (int q = 0; tgt[q] != '\0' && nn < (int)sizeof next - 1; q++)
+                    next[nn++] = tgt[q];
+                if (work[pos] != '\0' && nn < (int)sizeof next - 1)
+                    next[nn++] = '/';
+                for (int q = pos; work[q] != '\0' && nn < (int)sizeof next - 1; q++)
+                    next[nn++] = work[q];
+                next[nn] = '\0';
+                for (int q = 0; q <= nn; q++)
+                    work[q] = next[q];
+                pos = 0;
+                continue;
+            }
+            for (int q = 0; cand[q] != '\0' && rn < (int)sizeof res - 1; q++)
+                res[rn++] = cand[q];
+            res[rn] = '\0';
+        }
+        struct wc_stat resst;
+        if (!ok || (!missing_ok && wc_stat(res, &resst) != 0)) {
+            err("realpath: cannot resolve '");
+            err(argv[i]);
+            err("'\n");
+            rc = 1;
+            continue;
+        }
+        out(res);
+        out("\n");
+    }
+    return rc;
+}
+
+/* ---- mktemp ----------------------------------------------------------- */
+
+static unsigned long mix64(unsigned long x)
+{
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdUL;
+    x ^= x >> 33;
+    return x;
+}
+
+static int t_mktemp(int argc, char **argv)
+{
+    int i = 1;
+    int dir = 0;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-d")) dir = 1;
+        else if (wc_streq(argv[i], "-u") || wc_streq(argv[i], "-q")) ;
+        else { err("usage: mktemp [-d] [TEMPLATE]\n"); return 1; }
+        i++;
+    }
+    char tpl[UT_PATH_MAX];
+    const char *in = i < argc ? argv[i] : "/tmp/tmp.XXXXXX";
+    int n = 0;
+    for (; in[n] != '\0' && n < (int)sizeof tpl - 1; n++) tpl[n] = in[n];
+    tpl[n] = '\0';
+    int xs = n;
+    while (xs > 0 && tpl[xs - 1] == 'X') xs--;
+    int nxs = n - xs;
+    if (nxs < 3) {
+        err("mktemp: too few X's in template\n");
+        return 1;
+    }
+    const char *alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    unsigned long seed = (unsigned long)wc_getpid() * 2654435761UL ^ wc_ticks() ^ (unsigned long)n;
+    char dirbuf[UT_PATH_MAX];
+    for (int attempt = 0; attempt < 128; attempt++) {
+        unsigned long r = mix64(seed + (unsigned long)attempt * 0x9e3779b97f4a7c15UL);
+        for (int k = 0; k < nxs; k++) {
+            r = mix64(r + (unsigned long)k);
+            tpl[xs + k] = alphabet[r % 62];
+        }
+        if (dir) {
+            if (wc_mkdir(tpl, 0700) == 0) {
+                out(tpl);
+                out("\n");
+                return 0;
+            }
+        } else {
+            long fd = wc_open_flags(tpl, WC_O_WRONLY | WC_O_CREAT | WC_O_EXCL);
+            if (fd >= 0) {
+                wc_close(fd);
+                (void)wc_chmod(tpl, 0600);
+                out(tpl);
+                out("\n");
+                return 0;
+            }
+        }
+        if (dir) {
+            struct wc_stat st;
+            if (wc_stat(tpl, &st) == 0) continue;
+        }
+        /* Retry on EEXIST; any other refusal stops here. */
+        struct wc_stat st;
+        if (!dir && wc_stat(tpl, &st) != 0) {
+            err("mktemp: cannot create '");
+            err(tpl);
+            err("'\n");
+            return 1;
+        }
+        tpl[xs] = '\0';
+        int q = 0;
+        for (; q < nxs; q++) tpl[xs + q] = 'X';
+        tpl[n] = '\0';
+    }
+    (void)dirbuf;
+    err("mktemp: cannot create a unique name\n");
+    return 1;
+}
+
+/* ---- seq -------------------------------------------------------------- */
+
+static int t_seq(int argc, char **argv)
+{
+    if (argc < 2 || argc > 4) {
+        err("usage: seq [FIRST [INCREMENT]] LAST\n");
+        return 1;
+    }
+    long first = 1, inc = 1, last = 1;
+    if (argc == 2) last = cub_atol(argv[1]);
+    else if (argc == 3) { first = cub_atol(argv[1]); last = cub_atol(argv[2]); }
+    else { first = cub_atol(argv[1]); inc = cub_atol(argv[2]); last = cub_atol(argv[3]); }
+    if (inc == 0) {
+        err("seq: zero increment\n");
+        return 1;
+    }
+    if ((inc > 0 && first > last) || (inc < 0 && first < last))
+        return 0;
+    long v = first;
+    for (;;) {
+        put_long(v);
+        out("\n");
+        if (inc > 0 ? (v > last - inc) : (v < last - inc)) break;
+        v += inc;
+    }
+    return 0;
+}
+
+/* ---- printf ----------------------------------------------------------- */
+
+static int t_printf(int argc, char **argv)
+{
+    if (argc < 2) {
+        err("usage: printf FORMAT [ARG...]\n");
+        return 1;
+    }
+    const char *fmt = argv[1];
+    int specs = 0;
+    for (int k = 0; fmt[k] != '\0'; k++) {
+        if (fmt[k] != '%')
+            continue;
+        k++;
+        while (fmt[k] == '-' || fmt[k] == '0' || fmt[k] == '+' ||
+               (fmt[k] >= '0' && fmt[k] <= '9') || fmt[k] == '.')
+            k++;
+        if (fmt[k] != '\0' && fmt[k] != '%')
+            specs++;
+    }
+    int ai = 2;
+    char buf[4096];
+    int first = 1;
+    for (;;) {
+        int n = cub_printf(buf, (int)sizeof buf, fmt, (const char *const *)&argv[ai], argc - ai);
+        if (n < 0) {
+            err("printf: format too long or invalid\n");
+            return 1;
+        }
+        outn(buf, n);
+        first = 0;
+        if (specs == 0 || ai >= argc)
+            break;
+        ai += specs;
+        if (ai >= argc)
+            break;
+    }
+    (void)first;
+    return 0;
+}
+
+/* ---- test ------------------------------------------------------------- */
+
+static int test_unary(const char *op, const char *arg)
+{
+    struct wc_stat st;
+    if (wc_streq(op, "-n")) return arg[0] != '\0';
+    if (wc_streq(op, "-z")) return arg[0] == '\0';
+    if (wc_streq(op, "-e")) return wc_stat(arg, &st) == 0;
+    if (wc_streq(op, "-f")) return wc_stat(arg, &st) == 0 && st.type != WC_ENTRY_DIR && !(st.mode & WC_S_IFDIR);
+    if (wc_streq(op, "-d")) return ut_is_dir(arg);
+    if (wc_streq(op, "-s")) return wc_stat(arg, &st) == 0 && st.size > 0;
+    if (wc_streq(op, "-r")) return wc_access(arg, WC_R_OK) == 0;
+    if (wc_streq(op, "-w")) return wc_access(arg, WC_W_OK) == 0;
+    if (wc_streq(op, "-x")) return wc_access(arg, WC_X_OK) == 0;
+    if (wc_streq(op, "-L") || wc_streq(op, "-h")) return ut_is_symlink(arg);
+    return -1;
+}
+
+static int test_expr(char **av, int n, int *pos, int *errp);
+
+static int test_primary(char **av, int n, int *pos, int *errp)
+{
+    if (*pos >= n) return 0;
+    if (wc_streq(av[*pos], "!")) {
+        (*pos)++;
+        return !test_primary(av, n, pos, errp);
+    }
+    if (wc_streq(av[*pos], "(")) {
+        (*pos)++;
+        int v = test_expr(av, n, pos, errp);
+        if (*pos < n && wc_streq(av[*pos], ")")) (*pos)++;
+        else *errp = 1;
+        return v;
+    }
+    const char *tok = av[*pos];
+    int u = test_unary(tok, *pos + 1 < n ? av[*pos + 1] : "");
+    if (u >= 0 && *pos + 1 < n) {
+        (*pos) += 2;
+        return u;
+    }
+    if (*pos + 2 < n) {
+        const char *op = av[*pos + 1];
+        const char *b = av[*pos + 2];
+        if (wc_streq(op, "=") || wc_streq(op, "==") || wc_streq(op, "!=")) {
+            int eq = wc_streq(tok, b);
+            if (wc_streq(op, "!=")) eq = !eq;
+            (*pos) += 3;
+            return eq;
+        }
+        if (wc_streq(op, "-eq") || wc_streq(op, "-ne") || wc_streq(op, "-lt") ||
+            wc_streq(op, "-le") || wc_streq(op, "-gt") || wc_streq(op, "-ge")) {
+            long a = cub_atol(tok), c = cub_atol(b);
+            int r = wc_streq(op, "-eq") ? a == c : wc_streq(op, "-ne") ? a != c :
+                    wc_streq(op, "-lt") ? a < c : wc_streq(op, "-le") ? a <= c :
+                    wc_streq(op, "-gt") ? a > c : a >= c;
+            (*pos) += 3;
+            return r;
+        }
+    }
+    (*pos)++;
+    return tok[0] != '\0';
+}
+
+static int test_and(char **av, int n, int *pos, int *errp)
+{
+    int v = test_primary(av, n, pos, errp);
+    while (*pos < n && wc_streq(av[*pos], "-a")) {
+        (*pos)++;
+        int r = test_primary(av, n, pos, errp);
+        v = v && r;
+    }
+    return v;
+}
+
+static int test_expr(char **av, int n, int *pos, int *errp)
+{
+    int v = test_and(av, n, pos, errp);
+    while (*pos < n && wc_streq(av[*pos], "-o")) {
+        (*pos)++;
+        int r = test_and(av, n, pos, errp);
+        v = v || r;
+    }
+    return v;
+}
+
+static int t_test(int argc, char **argv)
+{
+    int pos = 1;
+    int errp = 0;
+    int v;
+    if (argc == 2) v = argv[1][0] != '\0';
+    else v = test_expr(argv, argc, &pos, &errp);
+    if (errp) {
+        err("test: syntax error\n");
+        return 2;
+    }
+    return v ? 0 : 1;
+}
+
+/* ---- uniq / cut / tr -------------------------------------------------- */
+
+static int t_uniq(int argc, char **argv)
+{
+    int opt_c = 0, opt_d = 0, opt_u = 0;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        for (int k = 1; argv[i][k] != '\0'; k++) {
+            char c = argv[i][k];
+            if (c == 'c') opt_c = 1;
+            else if (c == 'd') opt_d = 1;
+            else if (c == 'u') opt_u = 1;
+            else { err("uniq: invalid option\n"); return 1; }
+        }
+        i++;
+    }
+    long infd = STDIN_FILENO, outfd = STDOUT_FILENO;
+    int argi = i;
+    if (argi < argc) {
+        infd = open_in(argv[argi]);
+        if (infd < 0) { err("uniq: cannot open input\n"); return 1; }
+        argi++;
+    }
+    if (argi < argc) {
+        outfd = wc_open_flags(argv[argi], WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (outfd < 0) { err("uniq: cannot open output\n"); close_in(infd); return 1; }
+    }
+    struct ut_reader r;
+    ut_reader_init(&r, infd);
+    char line[UT_LINE_MAX], prev[UT_LINE_MAX];
+    int have = 0;
+    long count = 0;
+    for (;;) {
+        int got = ut_getline(&r, line, (int)sizeof line);
+        if (!got)
+            break;
+        if (have && wc_streq(line, prev)) {
+            count++;
+            continue;
+        }
+        if (have) {
+            int show = opt_d ? count > 1 : opt_u ? count == 1 : 1;
+            if (show) {
+                if (opt_c) {
+                    char nb[32];
+                    unsigned n = 0;
+                    n = wc_app_dec(nb, n, (unsigned long)count);
+                    nb[n++] = ' ';
+                    nb[n] = '\0';
+                    wc_write(outfd, nb, n);
+                }
+                wc_write(outfd, prev, wc_strlen(prev));
+                wc_write(outfd, "\n", 1);
+            }
+        }
+        int n = 0;
+        for (; line[n] != '\0'; n++) prev[n] = line[n];
+        prev[n] = '\0';
+        have = 1;
+        count = 1;
+    }
+    if (have) {
+        int show = opt_d ? count > 1 : opt_u ? count == 1 : 1;
+        if (show) {
+            if (opt_c) {
+                char nb[32];
+                unsigned n = 0;
+                n = wc_app_dec(nb, n, (unsigned long)count);
+                nb[n++] = ' ';
+                nb[n] = '\0';
+                wc_write(outfd, nb, n);
+            }
+            wc_write(outfd, prev, wc_strlen(prev));
+            wc_write(outfd, "\n", 1);
+        }
+    }
+    close_in(infd);
+    if (outfd > 2) wc_close(outfd);
+    return 0;
+}
+
+static int t_cut(int argc, char **argv)
+{
+    int mode = 0; /* 'c' or 'f' */
+    const char *list = NULL;
+    char delim = '\t';
+    int only_delimited = 0;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        const char *a = argv[i];
+        if (a[1] == 'c' || a[1] == 'f') {
+            mode = a[1];
+            if (a[2] != '\0') list = a + 2;
+            else if (i + 1 < argc) list = argv[++i];
+            else { err("cut: missing list\n"); return 1; }
+        } else if (a[1] == 'd') {
+            if (a[2] != '\0') delim = a[2];
+            else if (i + 1 < argc) delim = argv[++i][0];
+            else { err("cut: missing delimiter\n"); return 1; }
+        } else if (wc_streq(a, "-s")) {
+            only_delimited = 1;
+        } else {
+            err("cut: invalid option\n");
+            return 2;
+        }
+        i++;
+    }
+    if (mode == 0 || list == NULL) {
+        err("usage: cut -c LIST | -f LIST [-d CHAR] [-s] [FILE...]\n");
+        return 2;
+    }
+    unsigned char sel[257];
+    if (cub_parse_list(list, sel, 256) != 0) {
+        err("cut: invalid field list\n");
+        return 2;
+    }
+    int rc = 0;
+    int nfiles = i < argc ? argc - i : 1;
+    for (int fi = 0; fi < nfiles; fi++) {
+        const char *path = i < argc ? argv[i + fi] : NULL;
+        {
+            long fd = open_in(path);
+            if (fd < 0) {
+                err("cut: cannot open '");
+                err(path ? path : "-");
+                err("'\n");
+                rc = 1;
+                continue;
+            }
+            struct ut_reader r;
+            ut_reader_init(&r, fd);
+            char line[UT_LINE_MAX];
+            while (ut_getline(&r, line, (int)sizeof line)) {
+                if (mode == 'c') {
+                    int len = (int)wc_strlen(line);
+                    for (int p = 1; p <= len && p <= 256; p++)
+                        if (sel[p]) out_ch(line[p - 1]);
+                    out("\n");
+                } else {
+                    int found = 0;
+                    int len = (int)wc_strlen(line);
+                    for (int p = 0; p < len; p++)
+                        if (line[p] == delim) { found = 1; break; }
+                    if (!found) {
+                        if (!only_delimited && sel[1]) {
+                            out(line);
+                            out("\n");
+                        }
+                        continue;
+                    }
+                    int field = 1, start = 0, first = 1;
+                    for (int p = 0; p <= len; p++) {
+                        if (p != len && line[p] != delim)
+                            continue;
+                        if (field <= 256 && sel[field]) {
+                            if (!first) out_ch(delim);
+                            outn(line + start, p - start);
+                            first = 0;
+                        }
+                        field++;
+                        start = p + 1;
+                    }
+                    out("\n");
+                }
+            }
+            close_in(fd);
+        }
+    }
+    return rc;
+}
+
+static int t_tr(int argc, char **argv)
+{
+    int del = 0, squeeze = 0;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-d")) del = 1;
+        else if (wc_streq(argv[i], "-s")) squeeze = 1;
+        else { err("tr: invalid option\n"); return 2; }
+        i++;
+    }
+    if (i >= argc) { err("usage: tr [-d] [-s] SET1 [SET2]\n"); return 2; }
+    unsigned char s1[256], s2[256];
+    int n1 = cub_tr_expand(argv[i], s1, 256);
+    int n2 = 0;
+    if (i + 1 < argc) n2 = cub_tr_expand(argv[i + 1], s2, 256);
+    if (n1 < 0 || (i + 1 < argc && n2 < 0)) { err("tr: bad set\n"); return 1; }
+    static char inbuf[65536], outbuf[131072];
+    long n = read_all_path(i + 2 < argc ? argv[i + 2] : NULL, inbuf, (int)sizeof inbuf);
+    if (n < 0) { err("tr: read error\n"); return 1; }
+    int o = 0;
+    int last_src = -1;
+    for (long k = 0; k < n; k++) {
+        unsigned char c = (unsigned char)inbuf[k];
+        int map = -1;
+        for (int q = 0; q < n1; q++)
+            if (s1[q] == c) { map = q; break; }
+        if (del && map >= 0)
+            continue;
+        unsigned char oc = c;
+        if (!del && map >= 0 && n2 > 0)
+            oc = s2[map < n2 ? map : n2 - 1];
+        if (squeeze) {
+            int in_sq = 0;
+            for (int q = 0; q < (n2 > 0 ? n2 : n1); q++)
+                if ((n2 > 0 ? s2[q] : s1[q]) == oc) { in_sq = 1; break; }
+            if (in_sq && (int)oc == last_src)
+                continue;
+        }
+        if (o < (int)sizeof outbuf)
+            outbuf[o++] = (char)oc;
+        last_src = oc;
+    }
+    if (o > 0)
+        wc_write(STDOUT_FILENO, outbuf, (unsigned long)o);
+    return 0;
+}
+
+/* ---- paste / comm / join ---------------------------------------------- */
+
+static int t_paste(int argc, char **argv)
+{
+    char dels[16] = "\t";
+    int dn = 1;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-d")) {
+            if (i + 1 >= argc) { err("paste: missing delimiter\n"); return 2; }
+            const char *d = argv[++i];
+            dn = 0;
+            for (int k = 0; d[k] != '\0' && dn < (int)sizeof dels - 1; k++) {
+                if (d[k] == '\\' && d[k + 1] != '\0') {
+                    k++;
+                    dels[dn++] = d[k] == 't' ? '\t' : d[k] == 'n' ? '\n' : d[k] == '0' ? '\0' : d[k];
+                } else {
+                    dels[dn++] = d[k];
+                }
+            }
+            if (dn == 0) dels[dn++] = '\t';
+            i++;
+            continue;
+        }
+        err("paste: invalid option\n");
+        return 2;
+    }
+    int nf = argc - i;
+    const char *files[16];
+    long fds[16];
+    struct ut_reader rs[16];
+    if (nf <= 0) {
+        files[0] = "-";
+        nf = 1;
+    }
+    if (nf > 16) nf = 16;
+    for (int k = 0; k < nf; k++) {
+        files[k] = i < argc ? argv[i + k] : "-";
+        fds[k] = open_in(files[k]);
+        if (fds[k] < 0) { err("paste: cannot open input\n"); return 1; }
+        ut_reader_init(&rs[k], fds[k]);
+    }
+    int alive[16];
+    for (int k = 0; k < nf; k++) alive[k] = 1;
+    for (;;) {
+        int any = 0;
+        char lines[16][UT_LINE_MAX];
+        for (int k = 0; k < nf; k++) {
+            if (!alive[k]) { lines[k][0] = '\0'; continue; }
+            if (ut_getline(&rs[k], lines[k], (int)sizeof lines[k])) {
+                any = 1;
+            } else {
+                alive[k] = 0;
+            }
+        }
+        if (!any) break;
+        for (int k = 0; k < nf; k++) {
+            if (k > 0) {
+                char d = dels[(k - 1) % dn];
+                if (d != '\0') out_ch(d);
+            }
+            if (alive[k] || lines[k][0] != '\0' || k < nf - 1)
+                out(lines[k]);
+        }
+        out("\n");
+        if (any == 0) break;
+        int still = 0;
+        for (int k = 0; k < nf; k++) if (alive[k]) still = 1;
+        if (!still) break;
+    }
+    for (int k = 0; k < nf; k++) close_in(fds[k]);
+    return 0;
+}
+
+static int t_comm(int argc, char **argv)
+{
+    int s1 = 0, s2 = 0, s3 = 0;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        for (int k = 1; argv[i][k] != '\0'; k++) {
+            if (argv[i][k] == '1') s1 = 1;
+            else if (argv[i][k] == '2') s2 = 1;
+            else if (argv[i][k] == '3') s3 = 1;
+            else { err("comm: invalid option\n"); return 2; }
+        }
+        i++;
+    }
+    if (argc - i < 2) { err("usage: comm [-123] FILE1 FILE2\n"); return 2; }
+    long f1 = open_in(argv[i]), f2 = open_in(argv[i + 1]);
+    if (f1 < 0 || f2 < 0) { err("comm: cannot open input\n"); return 1; }
+    struct ut_reader r1, r2;
+    ut_reader_init(&r1, f1);
+    ut_reader_init(&r2, f2);
+    char a[UT_LINE_MAX], b[UT_LINE_MAX];
+    int ha = ut_getline(&r1, a, (int)sizeof a);
+    int hb = ut_getline(&r2, b, (int)sizeof b);
+    while (ha || hb) {
+        int cmp;
+        if (!ha) cmp = 1;
+        else if (!hb) cmp = -1;
+        else {
+            cmp = 0;
+            for (int k = 0;; k++) {
+                if (a[k] != b[k]) { cmp = (unsigned char)a[k] < (unsigned char)b[k] ? -1 : 1; break; }
+                if (a[k] == '\0') break;
+            }
+        }
+        if (cmp < 0) {
+            if (!s1) out(a);
+            out("\n");
+            ha = ut_getline(&r1, a, (int)sizeof a);
+        } else if (cmp > 0) {
+            if (!s2) out("\t");
+            if (!s2) out(b);
+            out("\n");
+            hb = ut_getline(&r2, b, (int)sizeof b);
+        } else {
+            if (!s1 && !s2 && !s3) out("\t\t");
+            else if (!s3 && (s1 || s2)) out("\t");
+            if (!s3) { out(a); out("\n"); }
+            ha = ut_getline(&r1, a, (int)sizeof a);
+            hb = ut_getline(&r2, b, (int)sizeof b);
+        }
+    }
+    close_in(f1);
+    close_in(f2);
+    return 0;
+}
+
+#define JOIN_MAX 200
+static int jsplit(char *line, char delim)
+{
+    int n = 1;
+    for (int i = 0; line[i] != '\0'; i++)
+        if (line[i] == delim) {
+            line[i] = '\0';
+            n++;
+        }
+    return n;
+}
+
+static int t_join(int argc, char **argv)
+{
+    char delim = ' ';
+    int f1 = 1, f2 = 1;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-t") && i + 1 < argc) { delim = argv[++i][0]; i++; continue; }
+        if (wc_streq(argv[i], "-1") && i + 1 < argc) { f1 = (int)cub_atol(argv[++i]); i++; continue; }
+        if (wc_streq(argv[i], "-2") && i + 1 < argc) { f2 = (int)cub_atol(argv[++i]); i++; continue; }
+        err("join: invalid option\n");
+        return 2;
+    }
+    if (argc - i < 2) { err("usage: join [-t CHAR] [-1 N] [-2 N] FILE1 FILE2\n"); return 2; }
+    static char l1[JOIN_MAX][UT_LINE_MAX];
+    static char l2[JOIN_MAX][UT_LINE_MAX];
+    long fd1 = open_in(argv[i]);
+    if (fd1 < 0) { err("join: cannot open input\n"); return 1; }
+    struct ut_reader r;
+    ut_reader_init(&r, fd1);
+    int n1 = 0;
+    while (n1 < JOIN_MAX && ut_getline(&r, l1[n1], UT_LINE_MAX))
+        n1++;
+    close_in(fd1);
+    long fd2 = open_in(argv[i + 1]);
+    if (fd2 < 0) { err("join: cannot open input\n"); return 1; }
+    ut_reader_init(&r, fd2);
+    int n2 = 0;
+    while (n2 < JOIN_MAX && ut_getline(&r, l2[n2], UT_LINE_MAX))
+        n2++;
+    close_in(fd2);
+    for (int x = 0; x < n1; x++) {
+        char key1[UT_LINE_MAX];
+        int k1 = 0;
+        const char *p = l1[x];
+        int field = 1;
+        while (*p && field < f1) { if (*p == delim) field++; p++; }
+        while (*p && *p != delim && k1 < (int)sizeof key1 - 1) key1[k1++] = *p++;
+        key1[k1] = '\0';
+        for (int y = 0; y < n2; y++) {
+            char key2[UT_LINE_MAX];
+            int k2 = 0;
+            const char *q = l2[y];
+            field = 1;
+            while (*q && field < f2) { if (*q == delim) field++; q++; }
+            while (*q && *q != delim && k2 < (int)sizeof key2 - 1) key2[k2++] = *q++;
+            key2[k2] = '\0';
+            if (!wc_streq(key1, key2))
+                continue;
+            out(key1);
+            /* print line1 fields after f1 and line2 fields after f2 */
+            {
+                char tmp[UT_LINE_MAX];
+                int tn = 0;
+                for (int z = 0; l1[x][z] != '\0' && tn < (int)sizeof tmp - 1; z++)
+                    tmp[tn++] = l1[x][z];
+                tmp[tn] = '\0';
+                int nf = jsplit(tmp, delim);
+                const char *start = tmp;
+                field = 1;
+                for (int z = 0; z < nf; z++) {
+                    if (field > f1) { out_ch(delim); out(start); }
+                    start += wc_strlen(start) + 1;
+                    field++;
+                }
+                tn = 0;
+                for (int z = 0; l2[y][z] != '\0' && tn < (int)sizeof tmp - 1; z++)
+                    tmp[tn++] = l2[y][z];
+                tmp[tn] = '\0';
+                nf = jsplit(tmp, delim);
+                start = tmp;
+                field = 1;
+                for (int z = 0; z < nf; z++) {
+                    if (field > f2) { out_ch(delim); out(start); }
+                    start += wc_strlen(start) + 1;
+                    field++;
+                }
+            }
+            out("\n");
+        }
+    }
+    return 0;
+}
+
+/* ---- split ------------------------------------------------------------ */
+
+static int t_split(int argc, char **argv)
+{
+    int line_mode = 1;
+    long per = 1000;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-l") && i + 1 < argc) { line_mode = 1; per = cub_atol(argv[++i]); i++; continue; }
+        if (wc_streq(argv[i], "-b") && i + 1 < argc) { line_mode = 0; per = cub_atol(argv[++i]); i++; continue; }
+        err("split: invalid option\n");
+        return 2;
+    }
+    if (per <= 0) { err("split: bad size\n"); return 2; }
+    const char *in = i < argc ? argv[i++] : NULL;
+    const char *prefix = i < argc ? argv[i] : "x";
+    long fd = open_in(in);
+    if (fd < 0) { err("split: cannot open input\n"); return 1; }
+    struct ut_reader r;
+    ut_reader_init(&r, fd);
+    char line[UT_LINE_MAX];
+    int idx = 0;
+    int rc = 0;
+    if (line_mode) {
+        int eof = 0;
+        while (!eof) {
+            char name[UT_PATH_MAX];
+            ut_join(name, sizeof name, "", prefix);
+            int nl = (int)wc_strlen(name);
+            name[nl++] = (char)('a' + idx / 26);
+            name[nl++] = (char)('a' + idx % 26);
+            name[nl] = '\0';
+            if (idx >= 26 * 26) { err("split: too many files\n"); rc = 1; break; }
+            long ofd = wc_open_flags(name, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (ofd < 0) { err("split: cannot create output\n"); rc = 1; break; }
+            long n = 0;
+            while (n < per) {
+                if (!ut_getline(&r, line, (int)sizeof line)) { eof = 1; break; }
+                wc_write(ofd, line, wc_strlen(line));
+                wc_write(ofd, "\n", 1);
+                n++;
+            }
+            wc_close(ofd);
+            idx++;
+        }
+    } else {
+        static char buf[4096];
+        int eof = 0;
+        while (!eof) {
+            char name[UT_PATH_MAX];
+            ut_join(name, sizeof name, "", prefix);
+            int nl = (int)wc_strlen(name);
+            if (idx >= 26 * 26) { err("split: too many files\n"); rc = 1; break; }
+            name[nl++] = (char)('a' + idx / 26);
+            name[nl++] = (char)('a' + idx % 26);
+            name[nl] = '\0';
+            long ofd = wc_open_flags(name, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (ofd < 0) { err("split: cannot create output\n"); rc = 1; break; }
+            long n = 0;
+            while (n < per) {
+                long want = per - n < (long)sizeof buf ? per - n : (long)sizeof buf;
+                long got = wc_read(fd, buf, (unsigned long)want);
+                if (got <= 0) { eof = 1; break; }
+                wc_write(ofd, buf, (unsigned long)got);
+                n += got;
+            }
+            wc_close(ofd);
+            idx++;
+        }
+    }
+    close_in(fd);
+    return rc;
+}
+
+/* ---- dd / od ---------------------------------------------------------- */
+
+static int t_dd(int argc, char **argv)
+{
+    const char *in = NULL, *of = NULL;
+    long bs = 512, count = -1;
+    int quiet = 0;
+    for (int i = 1; i < argc; i++) {
+        if (argv[i][0] == 'i' && argv[i][1] == 'f' && argv[i][2] == '=') in = argv[i] + 3;
+        else if (argv[i][0] == 'o' && argv[i][1] == 'f' && argv[i][2] == '=') of = argv[i] + 3;
+        else if (argv[i][0] == 'b' && argv[i][1] == 's' && argv[i][2] == '=') bs = cub_atol(argv[i] + 3);
+        else if (wc_streq(argv[i], "status=none")) quiet = 1;
+        else if (argv[i][0] == 'c' && argv[i][1] == 'o' && argv[i][2] == 'u' &&
+                 argv[i][3] == 'n' && argv[i][4] == 't' && argv[i][5] == '=') count = cub_atol(argv[i] + 6);
+    }
+    if (bs <= 0 || bs > 65536) { err("dd: bad block size\n"); return 1; }
+    long ifd = open_in(in);
+    if (ifd < 0) { err("dd: cannot open input\n"); return 1; }
+    long ofd;
+    if (of == NULL) ofd = STDOUT_FILENO;
+    else {
+        ofd = wc_open_flags(of, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (ofd < 0) { err("dd: cannot open output\n"); close_in(ifd); return 1; }
+    }
+    static char buf[65536];
+    long total = 0, blocks = 0;
+    int bad = 0;
+    for (long i = 0; count < 0 || i < count; i++) {
+        long got = 0;
+        while (got < bs) {
+            long r = wc_read(ifd, buf + got, (unsigned long)(bs - got));
+            if (r <= 0) break;
+            got += r;
+        }
+        if (got <= 0) break;
+        long off = 0;
+        while (off < got) {
+            long w = wc_write(ofd, buf + off, (unsigned long)(got - off));
+            if (w <= 0) { err("dd: write error\n"); bad = 1; break; }
+            off += w;
+        }
+        if (bad) break;
+        total += got;
+        blocks++;
+        if (got < bs) break;
+    }
+    close_in(ifd);
+    if (ofd > 2) wc_close(ofd);
+    if (bad) return 1;
+    if (!quiet) {
+        err("dd: "); wc_put_dec(STDERR_FILENO, (unsigned long)blocks); err("+0 records in\n");
+        err("dd: "); wc_put_dec(STDERR_FILENO, (unsigned long)blocks); err("+0 records out\n");
+        err("dd: "); wc_put_dec(STDERR_FILENO, (unsigned long)total); err(" bytes copied\n");
+    }
+    return 0;
+}
+
+static int t_od(int argc, char **argv)
+{
+    int no_addr = 0;
+    char fmt = 'x';
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        const char *a = argv[i];
+        if (wc_streq(a, "-An")) no_addr = 1;
+        else if (a[1] == 't' && (a[2] == 'x' || a[2] == 'o' || a[2] == 'c' || a[2] == 'u'))
+            fmt = a[2];
+        else if (wc_streq(a, "-tx1") || wc_streq(a, "-to1") || wc_streq(a, "-tc")) ;
+        else if (a[1] == 't') fmt = a[2] == 'o' ? 'o' : a[2] == 'c' ? 'c' : a[2] == 'u' ? 'd' : 'x';
+        else { err("od: invalid option\n"); return 2; }
+        i++;
+    }
+    const char *path = i < argc ? argv[i] : NULL;
+    long fd = open_in(path);
+    if (fd < 0) { err("od: cannot open input\n"); return 1; }
+    char buf[16];
+    long off = 0;
+    const char *hex = "0123456789abcdef";
+    for (;;) {
+        long n = wc_read(fd, buf, sizeof buf);
+        if (n <= 0) break;
+        if (!no_addr) {
+            char ad[16];
+            unsigned k = 0;
+            unsigned long v = (unsigned long)off;
+            char tmp[24];
+            int tn = 0;
+            if (v == 0) tmp[tn++] = '0';
+            while (v > 0) { tmp[tn++] = '0' + (int)(v % 8); v /= 8; }
+            while (tn < 7) ad[k++] = '0', tn++;
+            while (tn > 0) ad[k++] = tmp[--tn];
+            ad[k] = '\0';
+            out(ad);
+            out(" ");
+        }
+        for (long j = 0; j < n; j++) {
+            unsigned char c = (unsigned char)buf[j];
+            if (fmt == 'c') {
+                char pr[5] = "   ";
+                if (c == '\n') { pr[0] = '\\'; pr[1] = 'n'; }
+                else if (c == '\t') { pr[0] = '\\'; pr[1] = 't'; }
+                else if (c == '\r') { pr[0] = '\\'; pr[1] = 'r'; }
+                else if (c == '\\') { pr[0] = '\\'; pr[1] = '\\'; }
+                else if (c == ' ') { pr[0] = ' '; pr[1] = ' '; }
+                else if (c < 32 || c > 126) {
+                    pr[0] = '\\';
+                    pr[1] = '0' + (c >> 6);
+                    pr[2] = '0' + ((c >> 3) & 7);
+                    pr[3] = '0' + (c & 7);
+                } else { pr[0] = ' '; pr[1] = ' '; pr[2] = ' '; pr[3] = (char)c; }
+                out(pr);
+                out(" ");
+            } else if (fmt == 'o') {
+                char p[4] = { (char)('0' + ((c >> 6) & 7)), (char)('0' + ((c >> 3) & 7)),
+                              (char)('0' + (c & 7)), ' ' };
+                out(p);
+            } else if (fmt == 'd') {
+                char nb[8];
+                unsigned k = 0;
+                unsigned v = c;
+                if (v == 0) nb[k++] = '0';
+                while (v > 0) { nb[k++] = (char)('0' + v % 10); v /= 10; }
+                while (k < 3) nb[k++] = ' ';
+                while (k > 0) out_ch(nb[--k]);
+                out(" ");
+            } else {
+                char p[4] = { hex[(c >> 4) & 15], hex[c & 15], ' ', '\0' };
+                out(p);
+            }
+        }
+        out("\n");
+        off += n;
+    }
+    close_in(fd);
+    return 0;
+}
+
+/* ---- diff ------------------------------------------------------------- */
+
+#define DIFF_MAX 200
+static int t_diff(int argc, char **argv)
+{
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-q")) { i++; continue; }
+        err("diff: only plain two-file diff is supported\n");
+        return 2;
+    }
+    if (argc - i < 2) { err("usage: diff FILE1 FILE2\n"); return 2; }
+    long f1 = open_in(argv[i]), f2 = open_in(argv[i + 1]);
+    if (f1 < 0 || f2 < 0) { err("diff: cannot open input\n"); return 2; }
+    static char a[DIFF_MAX][UT_LINE_MAX];
+    static char b[DIFF_MAX][UT_LINE_MAX];
+    struct ut_reader r;
+    int na = 0, nb = 0;
+    ut_reader_init(&r, f1);
+    while (na < DIFF_MAX && ut_getline(&r, a[na], UT_LINE_MAX)) na++;
+    ut_reader_init(&r, f2);
+    while (nb < DIFF_MAX && ut_getline(&r, b[nb], UT_LINE_MAX)) nb++;
+    close_in(f1);
+    close_in(f2);
+    static unsigned short dp[DIFF_MAX + 1][DIFF_MAX + 1];
+    for (int x = na; x >= 0; x--)
+        for (int y = nb; y >= 0; y--) {
+            if (x == na || y == nb) dp[x][y] = 0;
+            else if (wc_streq(a[x], b[y])) dp[x][y] = (unsigned short)(dp[x + 1][y + 1] + 1);
+            else dp[x][y] = dp[x + 1][y] >= dp[x][y + 1] ? dp[x + 1][y] : dp[x][y + 1];
+        }
+    if (dp[0][0] == (unsigned short)(na < nb ? na : nb) && na == nb) {
+        int same = 1;
+        for (int x = 0; x < na; x++) if (!wc_streq(a[x], b[x])) same = 0;
+        if (same) return 0;
+    }
+    int x = 0, y = 0;
+    int oldn = 0, newn = 0;
+    while (x < na || y < nb) {
+        int op = 0; /* 0=equal 1=del 2=ins */
+        if (x < na && y < nb && wc_streq(a[x], b[y])) op = 0;
+        else if (x < na && (y >= nb || dp[x + 1][y] >= dp[x][y + 1])) op = 1;
+        else op = 2;
+        if (op == 0) { x++; y++; oldn = x; newn = y; continue; }
+        int xs = x, ys = y;
+        int nd = 0, ni = 0;
+        /* collect a contiguous run of deletions followed by insertions */
+        while (x < na || y < nb) {
+            if (x < na && y < nb && wc_streq(a[x], b[y])) break;
+            if (x < na && (y >= nb || dp[x + 1][y] >= dp[x][y + 1])) { x++; nd++; }
+            else { y++; ni++; }
+        }
+        char hdr[64];
+        unsigned hn = 0;
+        if (nd > 0 && ni > 0) {
+            hn = wc_app_dec(hdr, hn, (unsigned long)(xs + 1));
+            if (nd > 1) { hn = wc_app_str(hdr, hn, ","); hn = wc_app_dec(hdr, hn, (unsigned long)x); }
+            hn = wc_app_str(hdr, hn, "c");
+            hn = wc_app_dec(hdr, hn, (unsigned long)(ys + 1));
+            if (ni > 1) { hn = wc_app_str(hdr, hn, ","); hn = wc_app_dec(hdr, hn, (unsigned long)y); }
+        } else if (nd > 0) {
+            hn = wc_app_dec(hdr, hn, (unsigned long)(xs + 1));
+            if (nd > 1) { hn = wc_app_str(hdr, hn, ","); hn = wc_app_dec(hdr, hn, (unsigned long)x); }
+            hn = wc_app_str(hdr, hn, "d");
+            hn = wc_app_dec(hdr, hn, (unsigned long)ys);
+        } else {
+            hn = wc_app_dec(hdr, hn, (unsigned long)xs);
+            hn = wc_app_str(hdr, hn, "a");
+            hn = wc_app_dec(hdr, hn, (unsigned long)(ys + 1));
+            if (ni > 1) { hn = wc_app_str(hdr, hn, ","); hn = wc_app_dec(hdr, hn, (unsigned long)y); }
+        }
+        outn(hdr, (int)hn);
+        out("\n");
+        for (int k = 0; k < nd; k++) { out("< "); out(a[xs + k]); out("\n"); }
+        if (nd > 0 && ni > 0) out("---\n");
+        for (int k = 0; k < ni; k++) { out("> "); out(b[ys + k]); out("\n"); }
+        oldn = x;
+        newn = y;
+    }
+    (void)oldn; (void)newn;
+    return 1;
+}
+
+/* ---- timeout / xargs / file ------------------------------------------- */
+
+static int resolve_cmd(const char *cmd, char *out, int cap)
+{
+    if (cmd[0] == '/' || cmd[0] == '.') {
+        int n = 0;
+        for (; cmd[n] != '\0' && n < cap - 1; n++) out[n] = cmd[n];
+        out[n] = '\0';
+        return 0;
+    }
+    const char *pre = "/bin/";
+    int n = 0;
+    for (int i = 0; pre[i] != '\0' && n < cap - 1; i++) out[n++] = pre[i];
+    for (int i = 0; cmd[i] != '\0' && n < cap - 1; i++) out[n++] = cmd[i];
+    out[n] = '\0';
+    if (wc_access(out, WC_X_OK) == 0)
+        return 0;
+    n = 0;
+    for (int i = 0; cmd[i] != '\0' && n < cap - 1; i++) out[n++] = cmd[i];
+    out[n] = '\0';
+    return 0;
+}
+
+static int t_timeout(int argc, char **argv)
+{
+    if (argc < 3) { err("usage: timeout SECONDS COMMAND [ARG...]\n"); return 125; }
+    long secs = cub_atol(argv[1]);
+    if (secs < 0) { err("timeout: bad duration\n"); return 125; }
+    char path[UT_PATH_MAX];
+    resolve_cmd(argv[2], path, (int)sizeof path);
+    long pid = wc_fork();
+    if (pid < 0) { err("timeout: fork failed\n"); return 125; }
+    if (pid == 0) {
+        wc_exec(path, argc - 2, &argv[2], 0);
+        wc_exit(127);
+    }
+    unsigned long start = wc_ticks();
+    int code = 0;
+    for (;;) {
+        long r = wc_waitpid(pid, &code, WC_WNOHANG);
+        if (r == pid)
+            return code;
+        if (wc_ticks() - start >= (unsigned long)secs * 100UL) {
+            wc_kill(pid, SIGTERM);
+            wc_sleep(100);
+            long r2 = wc_waitpid(pid, &code, WC_WNOHANG);
+            if (r2 != pid) {
+                wc_kill(pid, SIGKILL);
+                wc_waitpid(pid, &code, 0);
+            }
+            return 124;
+        }
+        wc_sleep(20);
+    }
+}
+
+#define XARGS_TOK 128
+static int t_xargs(int argc, char **argv)
+{
+    int max_args = 64;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-n") && i + 1 < argc) { max_args = (int)cub_atol(argv[++i]); i++; continue; }
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        err("xargs: invalid option\n");
+        return 2;
+    }
+    if (max_args < 1) max_args = 1;
+    if (max_args > XARGS_TOK) max_args = XARGS_TOK;
+    static char input[32768];
+    long n = read_all_path(NULL, input, (int)sizeof input - 1);
+    if (n < 0) { err("xargs: read error\n"); return 1; }
+    input[n] = '\0';
+    static char toks[XARGS_TOK][128];
+    int nt = 0;
+    int p = 0;
+    while (input[p] != '\0' && nt < XARGS_TOK) {
+        while (input[p] == ' ' || input[p] == '\t' || input[p] == '\n' || input[p] == '\r')
+            p++;
+        if (input[p] == '\0')
+            break;
+        int k = 0;
+        char quote = 0;
+        while (input[p] != '\0') {
+            char c = input[p];
+            if (quote) {
+                if (c == quote) { quote = 0; p++; continue; }
+                if (c == '\\' && quote == '"' && input[p + 1] != '\0') { p++; c = input[p]; }
+            } else {
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+                    break;
+                if (c == '\'' || c == '"') { quote = c; p++; continue; }
+                if (c == '\\' && input[p + 1] != '\0') { p++; c = input[p]; }
+            }
+            if (k < 127) toks[nt][k++] = c;
+            p++;
+        }
+        toks[nt][k] = '\0';
+        nt++;
+    }
+    char cpath[UT_PATH_MAX];
+    const char *cmd = i < argc ? argv[i] : "echo";
+    resolve_cmd(cmd, cpath, (int)sizeof cpath);
+    int base = i < argc ? i + 1 : argc;
+    int rc = 0;
+    if (nt == 0) {
+        char *av[4];
+        int ac = 0;
+        av[ac++] = (char *)cmd;
+        for (int k = base; k < argc && ac < 3; k++) av[ac++] = argv[k];
+        av[ac] = 0;
+        long pid = wc_spawn_args(cpath, ac, av);
+        if (pid < 0) { err("xargs: cannot run command\n"); return 127; }
+        int code = 0;
+        wc_waitpid(pid, &code, 0);
+        return code;
+    }
+    for (int pos = 0; pos < nt; pos += max_args) {
+        char *av[XARGS_TOK + 32];
+        int ac = 0;
+        av[ac++] = (char *)cmd;
+        for (int k = base; k < argc; k++) av[ac++] = argv[k];
+        int end = pos + max_args < nt ? pos + max_args : nt;
+        for (int k = pos; k < end; k++) av[ac++] = toks[k];
+        av[ac] = 0;
+        long pid = wc_spawn_args(cpath, ac, av);
+        if (pid < 0) { err("xargs: cannot run command\n"); return 127; }
+        int code = 0;
+        wc_waitpid(pid, &code, 0);
+        if (code != 0) rc = code;
+        if (code == 127) break;
+    }
+    return rc;
+}
+
+static int starts_with(const char *buf, long n, const char *sig, int sl)
+{
+    if (n < sl)
+        return 0;
+    for (int i = 0; i < sl; i++)
+        if ((unsigned char)buf[i] != (unsigned char)sig[i])
+            return 0;
+    return 1;
+}
+
+static const char *classify(const char *buf, long n)
+{
+    if (n == 0)
+        return "empty";
+    if (starts_with(buf, n, "\x7f" "ELF", 4) && n >= 5) {
+        int cls = (unsigned char)buf[4];
+        if (cls == 2) return "ELF 64-bit LSB executable";
+        if (cls == 1) return "ELF 32-bit LSB executable";
+        return "ELF object";
+    }
+    if (starts_with(buf, n, "\x89PNG\r\n\x1a\n", 8)) return "PNG image data";
+    if (starts_with(buf, n, "\xff\xd8\xff", 3)) return "JPEG image data";
+    if (starts_with(buf, n, "GIF87a", 6) || starts_with(buf, n, "GIF89a", 6)) return "GIF image data";
+    if (starts_with(buf, n, "%PDF-", 5)) return "PDF document";
+    if (starts_with(buf, n, "PK\x03\x04", 4)) return "Zip archive data";
+    if (starts_with(buf, n, "\x1f\x8b", 2)) return "gzip compressed data";
+    if (n >= 263 && buf[257] == 'u' && buf[258] == 's' && buf[259] == 't' &&
+        buf[260] == 'a' && buf[261] == 'r')
+        return "POSIX tar archive";
+    int text = 1;
+    for (long i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if (c == 0) { text = 0; break; }
+        if (c < 32 && c != '\n' && c != '\r' && c != '\t' && c != '\f' && c != 0x1b)
+            text = 0;
+    }
+    return text ? "ASCII text" : "data";
+}
+
+static int t_file(int argc, char **argv)
+{
+    int i = 1;
+    if (i < argc && wc_streq(argv[i], "--")) i++;
+    if (i >= argc) { err("usage: file FILE...\n"); return 1; }
+    int rc = 0;
+    static char buf[600];
+    for (; i < argc; i++) {
+        long fd = wc_open(argv[i]);
+        if (fd < 0) {
+            out(argv[i]);
+            out(": cannot open\n");
+            rc = 1;
+            continue;
+        }
+        long n = wc_read(fd, buf, sizeof buf);
+        wc_close(fd);
+        if (n < 0) n = 0;
+        out(argv[i]);
+        out(": ");
+        out(classify(buf, n));
+        out("\n");
+    }
+    return rc;
+}
+
+/* ---- dispatch --------------------------------------------------------- */
+
+void _start(int argc, char **argv)
+{
+    const char *name = (argc > 0 && argv[0] != NULL) ? ut_base(argv[0]) : "";
+    int rc = 127;
+    if (wc_streq(name, "true")) rc = 0;
+    else if (wc_streq(name, "false")) rc = 1;
+    else if (wc_streq(name, "yes")) rc = t_yes(argc, argv);
+    else if (wc_streq(name, "basename")) rc = t_basename(argc, argv);
+    else if (wc_streq(name, "dirname")) rc = t_dirname(argc, argv);
+    else if (wc_streq(name, "realpath")) rc = t_realpath(argc, argv);
+    else if (wc_streq(name, "mktemp")) rc = t_mktemp(argc, argv);
+    else if (wc_streq(name, "seq")) rc = t_seq(argc, argv);
+    else if (wc_streq(name, "printf")) rc = t_printf(argc, argv);
+    else if (wc_streq(name, "test")) rc = t_test(argc, argv);
+    else if (wc_streq(name, "uniq")) rc = t_uniq(argc, argv);
+    else if (wc_streq(name, "cut")) rc = t_cut(argc, argv);
+    else if (wc_streq(name, "tr")) rc = t_tr(argc, argv);
+    else if (wc_streq(name, "paste")) rc = t_paste(argc, argv);
+    else if (wc_streq(name, "comm")) rc = t_comm(argc, argv);
+    else if (wc_streq(name, "join")) rc = t_join(argc, argv);
+    else if (wc_streq(name, "split")) rc = t_split(argc, argv);
+    else if (wc_streq(name, "dd")) rc = t_dd(argc, argv);
+    else if (wc_streq(name, "od")) rc = t_od(argc, argv);
+    else if (wc_streq(name, "diff")) rc = t_diff(argc, argv);
+    else if (wc_streq(name, "timeout")) rc = t_timeout(argc, argv);
+    else if (wc_streq(name, "xargs")) rc = t_xargs(argc, argv);
+    else if (wc_streq(name, "file")) rc = t_file(argc, argv);
+    else err("cu: unknown tool\n");
+    wc_exit(rc);
+}

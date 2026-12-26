@@ -1,0 +1,520 @@
+/* WindClone — /bin/tar: create, list and extract POSIX ustar archives.
+ *
+ *   tar -cf ARCHIVE FILE...     create (recursive for directories, symlinks
+ *                               stored as type '2')
+ *   tar -tf ARCHIVE             list entry names
+ *   tar -tvf ARCHIVE            list with mode, type and size
+ *   tar -xf ARCHIVE             extract (files, directories, symlinks)
+ *
+ * Options: -f ARCHIVE (or -f- for stdin/stdout), -v, -C DIR.  Header and
+ * path checks live in tar_core.h (shared with tests/cxx/tar_test.c); this
+ * file is the VFS side: readdir/stat recursion, 512-byte block I/O, safe
+ * extraction with parent directories.
+ *
+ * Honest limits: ustar only (no pax/GNU longname extensions, so names up
+ * to 255 bytes through the ustar prefix field), no gzip (-z), no hardlink
+ * creation (type '1' entries are skipped), uid/gid are stored but not
+ * restored on extraction (the VFS has chown but tar stays unprivileged and
+ * keeps the current owner), mtime is stored but the VFS has no utime call.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include "utools.h"
+#include "tar_core.h"
+
+#define TAR_MAX_DEPTH 10
+
+static void tar_err(const char *msg, const char *arg)
+{
+    ut_err("tar: ");
+    ut_err(msg);
+    if (arg != NULL)
+        ut_err(arg);
+    ut_err("\n");
+}
+
+static int tar_write_block(long fd, const char *blk)
+{
+    int off = 0;
+    while (off < TAR_BLOCK) {
+        long r = wc_write(fd, blk + off, (unsigned long)(TAR_BLOCK - off));
+        if (r <= 0)
+            return -1;
+        off += (int)r;
+    }
+    return 0;
+}
+
+/* 1 = full block, 0 = clean EOF at block boundary, -1 = read error/short. */
+static int tar_read_block(long fd, char *blk)
+{
+    int off = 0;
+    while (off < TAR_BLOCK) {
+        long r = wc_read(fd, blk + off, (unsigned long)(TAR_BLOCK - off));
+        if (r < 0)
+            return -1;
+        if (r == 0) {
+            if (off == 0)
+                return 0;
+            return -1;
+        }
+        off += (int)r;
+    }
+    return 1;
+}
+
+static int tar_append_path(char *out, int cap, const char *dir,
+                           const char *name)
+{
+    int n = 0;
+    for (int i = 0; dir[i] != '\0' && n < cap - 1; i++)
+        out[n++] = dir[i];
+    if (n > 0 && out[n - 1] != '/' && n < cap - 1)
+        out[n++] = '/';
+    for (int i = 0; name[i] != '\0' && n < cap - 1; i++)
+        out[n++] = name[i];
+    out[n] = '\0';
+    return n;
+}
+
+static int tar_add_path(long outfd, const char *fspath, const char *arcname,
+                        int verbose, int depth)
+{
+    struct wc_stat st;
+    char blk[TAR_BLOCK];
+
+    if (depth > TAR_MAX_DEPTH) {
+        tar_err("directory nesting too deep: ", arcname);
+        return -1;
+    }
+    if (wc_lstat(fspath, &st) != 0) {
+        tar_err("cannot stat '", fspath);
+        return -1;
+    }
+    char name[TAR_PATH_MAX];
+    if (tar_safe_name(arcname, name, (int)sizeof name) != 0) {
+        tar_err("unsafe or empty entry name '", arcname);
+        return -1;
+    }
+    int is_link = (st.mode & WC_S_IFLNK) == WC_S_IFLNK ||
+                  st.type == WC_ENTRY_LINK;
+    int is_dir = st.type == WC_ENTRY_DIR || (st.mode & WC_S_IFDIR) != 0;
+    unsigned mode = (unsigned)(st.mode & 0777u);
+    if (mode == 0)
+        mode = is_dir ? 0755u : 0644u;
+
+    if (is_link) {
+        char target[TAR_NAME_MAX + 1];
+        target[0] = '\0';
+        long n = wc_readlink(fspath, target, TAR_NAME_MAX);
+        if (n < 0) {
+            tar_err("cannot read link '", fspath);
+            return -1;
+        }
+        if (n > TAR_NAME_MAX)
+            n = TAR_NAME_MAX;
+        target[n] = '\0';
+        if (tar_make_header(blk, name, 0, 0777, '2', target, st.mtime,
+                            st.uid, st.gid) < 0) {
+            tar_err("name too long for ustar: ", name);
+            return -1;
+        }
+        if (tar_write_block(outfd, blk) < 0) {
+            tar_err("write error", NULL);
+            return -1;
+        }
+        if (verbose) {
+            ut_write_all(STDOUT_FILENO, name, wc_strlen(name));
+            ut_write_all(STDOUT_FILENO, "\n", 1);
+        }
+        return 0;
+    }
+    if (is_dir) {
+        char dname[TAR_PATH_MAX];
+        int l = (int)wc_strlen(name);
+        if (l >= TAR_PATH_MAX - 2) {
+            tar_err("name too long for ustar: ", name);
+            return -1;
+        }
+        for (int i = 0; i < l; i++)
+            dname[i] = name[i];
+        dname[l] = '/';
+        dname[l + 1] = '\0';
+        if (tar_make_header(blk, dname, 0, mode, '5', NULL, st.mtime,
+                            st.uid, st.gid) < 0) {
+            tar_err("name too long for ustar: ", name);
+            return -1;
+        }
+        if (tar_write_block(outfd, blk) < 0) {
+            tar_err("write error", NULL);
+            return -1;
+        }
+        if (verbose) {
+            ut_write_all(STDOUT_FILENO, dname, wc_strlen(dname));
+            ut_write_all(STDOUT_FILENO, "\n", 1);
+        }
+        struct wc_dirent de;
+        for (unsigned long idx = 0; idx < 512; idx++) {
+            if (wc_readdir(fspath, idx, &de) != 0)
+                break;
+            const char *cn = de.name;
+            if (cn[0] == '\0' || wc_streq(cn, ".") || wc_streq(cn, ".."))
+                continue;
+            char child_fs[UT_PATH_MAX];
+            char child_arc[TAR_PATH_MAX];
+            tar_append_path(child_fs, (int)sizeof child_fs, fspath, cn);
+            if (tar_append_path(child_arc, (int)sizeof child_arc, name, cn) >=
+                TAR_PATH_MAX - 1) {
+                tar_err("path too long for ustar: ", child_arc);
+                return -1;
+            }
+            if (tar_add_path(outfd, child_fs, child_arc, verbose,
+                             depth + 1) != 0)
+                return -1;
+        }
+        return 0;
+    }
+    if (tar_make_header(blk, name, (unsigned long long)st.size, mode, '0',
+                        NULL, st.mtime, st.uid, st.gid) < 0) {
+        tar_err("name too long for ustar: ", name);
+        return -1;
+    }
+    if (tar_write_block(outfd, blk) < 0) {
+        tar_err("write error", NULL);
+        return -1;
+    }
+    long fd = wc_open(fspath);
+    if (fd < 0) {
+        tar_err("cannot open '", fspath);
+        return -1;
+    }
+    unsigned long long left = st.size;
+    while (left > 0) {
+        int chunk = left > TAR_BLOCK ? TAR_BLOCK : (int)left;
+        tar_zero(blk, TAR_BLOCK);
+        int got = 0;
+        while (got < chunk) {
+            long r = wc_read(fd, blk + got, (unsigned long)(chunk - got));
+            if (r <= 0) {
+                wc_close(fd);
+                tar_err("short read in '", fspath);
+                return -1;
+            }
+            got += (int)r;
+        }
+        if (tar_write_block(outfd, blk) < 0) {
+            wc_close(fd);
+            tar_err("write error", NULL);
+            return -1;
+        }
+        left -= (unsigned long long)chunk;
+    }
+    wc_close(fd);
+    if (verbose) {
+        ut_write_all(STDOUT_FILENO, name, wc_strlen(name));
+        ut_write_all(STDOUT_FILENO, "\n", 1);
+    }
+    return 0;
+}
+
+static int tar_ensure_parent(const char *path)
+{
+    char tmp[UT_PATH_MAX];
+    int n = 0;
+    for (int i = 0; path[i] != '\0' && n < (int)sizeof tmp - 1; i++)
+        tmp[n++] = path[i];
+    tmp[n] = '\0';
+    int last = -1;
+    for (int i = n - 1; i >= 0; i--) {
+        if (tmp[i] == '/') {
+            last = i;
+            break;
+        }
+    }
+    if (last <= 0)
+        return 0;
+    tmp[last] = '\0';
+    return ut_mkdir_p(tmp);
+}
+
+static int tar_skip_data(long fd, unsigned long long size, char *blk)
+{
+    unsigned long long left = size;
+    while (left > 0) {
+        int rr = tar_read_block(fd, blk);
+        if (rr != 1)
+            return -1;
+        int chunk = left > TAR_BLOCK ? TAR_BLOCK : (int)left;
+        left -= (unsigned long long)chunk;
+    }
+    return 0;
+}
+
+static int tar_list(long fd, int verbose)
+{
+    char blk[TAR_BLOCK];
+    struct tar_entry e;
+
+    for (;;) {
+        int rr = tar_read_block(fd, blk);
+        if (rr < 0) {
+            tar_err("read error", NULL);
+            return -1;
+        }
+        if (rr == 0)
+            return 0;
+        int pr = tar_parse_header(blk, &e);
+        if (pr == 1)
+            return 0;
+        if (pr < 0) {
+            tar_err("corrupt ustar header (checksum or magic)", NULL);
+            return -1;
+        }
+        if (verbose) {
+            char ms[11];
+            tar_mode_string(e.mode, e.type, ms);
+            ut_write_all(STDOUT_FILENO, ms, 10);
+            ut_write_all(STDOUT_FILENO, " ", 1);
+            wc_put_dec(STDOUT_FILENO, (unsigned long)e.size);
+            ut_write_all(STDOUT_FILENO, " ", 1);
+        }
+        ut_write_all(STDOUT_FILENO, e.name, wc_strlen(e.name));
+        ut_write_all(STDOUT_FILENO, "\n", 1);
+        if (e.type == '0' || e.type == '\0') {
+            if (tar_skip_data(fd, e.size, blk) < 0) {
+                tar_err("truncated archive", NULL);
+                return -1;
+            }
+        } else if (e.type != '5' && e.type != '2') {
+            if (tar_skip_data(fd, e.size, blk) < 0) {
+                tar_err("truncated archive", NULL);
+                return -1;
+            }
+        }
+    }
+}
+
+static int tar_extract(long fd, int verbose)
+{
+    char blk[TAR_BLOCK];
+    struct tar_entry e;
+
+    for (;;) {
+        int rr = tar_read_block(fd, blk);
+        if (rr < 0) {
+            tar_err("read error", NULL);
+            return -1;
+        }
+        if (rr == 0)
+            return 0;
+        int pr = tar_parse_header(blk, &e);
+        if (pr == 1)
+            return 0;
+        if (pr < 0) {
+            tar_err("corrupt ustar header (checksum or magic)", NULL);
+            return -1;
+        }
+        char safe[TAR_PATH_MAX];
+        if (tar_safe_name(e.name, safe, (int)sizeof safe) != 0) {
+            tar_err("unsafe entry name '", e.name);
+            return -1;
+        }
+        int len = (int)wc_strlen(e.name);
+        int is_dir = e.type == '5' ||
+                     (e.type == '0' && len > 0 && e.name[len - 1] == '/');
+        if (is_dir) {
+            if (ut_mkdir_p(safe) != 0) {
+                tar_err("cannot create directory '", safe);
+                return -1;
+            }
+            unsigned mode = e.mode & 0777u;
+            if (mode == 0)
+                mode = 0755u;
+            (void)wc_chmod(safe, (long)mode);
+            if (verbose) {
+                ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
+                ut_write_all(STDOUT_FILENO, "\n", 1);
+            }
+            continue;
+        }
+        if (e.type == '2') {
+            if (tar_ensure_parent(safe) != 0) {
+                tar_err("cannot create parent of '", safe);
+                return -1;
+            }
+            if (wc_symlink(e.linkname, safe) != 0) {
+                tar_err("cannot create symlink '", safe);
+                return -1;
+            }
+            if (verbose) {
+                ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
+                ut_write_all(STDOUT_FILENO, "\n", 1);
+            }
+            continue;
+        }
+        if (e.type == '0') {
+            if (tar_ensure_parent(safe) != 0) {
+                tar_err("cannot create parent of '", safe);
+                return -1;
+            }
+            long out = wc_open_flags(safe, WC_O_WRONLY | WC_O_CREAT |
+                                           WC_O_TRUNC);
+            if (out < 0) {
+                tar_err("cannot create '", safe);
+                return -1;
+            }
+            unsigned long long left = e.size;
+            while (left > 0) {
+                int br = tar_read_block(fd, blk);
+                if (br != 1) {
+                    wc_close(out);
+                    tar_err("truncated archive", NULL);
+                    return -1;
+                }
+                int chunk = left > TAR_BLOCK ? TAR_BLOCK : (int)left;
+                if (ut_write_all(out, blk, chunk) != 0) {
+                    wc_close(out);
+                    tar_err("write error on '", safe);
+                    return -1;
+                }
+                left -= (unsigned long long)chunk;
+            }
+            wc_close(out);
+            unsigned mode = e.mode & 0777u;
+            if (mode == 0)
+                mode = 0644u;
+            (void)wc_chmod(safe, (long)mode);
+            if (verbose) {
+                ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
+                ut_write_all(STDOUT_FILENO, "\n", 1);
+            }
+            continue;
+        }
+        /* Hardlink/pax/other: skip its payload, report only in verbose. */
+        if (tar_skip_data(fd, e.size, blk) < 0) {
+            tar_err("truncated archive", NULL);
+            return -1;
+        }
+        if (verbose) {
+            tar_err("skipping unsupported entry '", e.name);
+        }
+    }
+}
+
+void _start(int argc, char **argv)
+{
+    int mode = 0;                /* 'c', 't' or 'x' */
+    int verbose = 0;
+    const char *archive = NULL;
+    const char *cdir = NULL;
+    int i = 1;
+
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) {
+            i++;
+            break;
+        }
+        const char *opt = argv[i];
+        for (int k = 1; opt[k] != '\0'; k++) {
+            char c = opt[k];
+            if (c == 'c' || c == 't' || c == 'x') {
+                mode = c;
+            } else if (c == 'v') {
+                verbose = 1;
+            } else if (c == 'f' || c == 'C') {
+                const char *val = opt[k + 1] != '\0' ? &opt[k + 1] : NULL;
+                if (val == NULL) {
+                    if (i + 1 >= argc) {
+                        tar_err(c == 'f' ? "option -f needs an archive"
+                                         : "option -C needs a directory",
+                                NULL);
+                        wc_exit(2);
+                    }
+                    val = argv[++i];
+                }
+                if (c == 'f')
+                    archive = val;
+                else
+                    cdir = val;
+                break;
+            } else {
+                char bad[3];
+                bad[0] = '-';
+                bad[1] = c;
+                bad[2] = '\0';
+                tar_err("invalid option '", bad);
+                wc_exit(2);
+            }
+        }
+        i++;
+    }
+
+    if (mode == 0) {
+        tar_err("one of -c, -t or -x is required", NULL);
+        wc_exit(2);
+    }
+    if (archive == NULL) {
+        tar_err("option -f is required", NULL);
+        wc_exit(2);
+    }
+    if (cdir != NULL && wc_chdir(cdir) != 0) {
+        tar_err("cannot change to directory '", cdir);
+        wc_exit(2);
+    }
+
+    int ok = 0;
+    if (mode == 'c') {
+        if (i >= argc) {
+            tar_err("-c needs at least one file", NULL);
+            wc_exit(2);
+        }
+        long fd;
+        if (wc_streq(archive, "-")) {
+            fd = STDOUT_FILENO;
+        } else {
+            fd = wc_open_flags(archive, WC_O_WRONLY | WC_O_CREAT |
+                                            WC_O_TRUNC);
+            if (fd < 0) {
+                tar_err("cannot create archive '", archive);
+                wc_exit(2);
+            }
+        }
+        ok = 0;
+        for (; i < argc; i++) {
+            if (tar_add_path(fd, argv[i], argv[i], verbose, 0) != 0) {
+                ok = -1;
+                break;
+            }
+        }
+        if (ok == 0) {
+            char zero[TAR_BLOCK];
+            tar_zero(zero, TAR_BLOCK);
+            if (tar_write_block(fd, zero) < 0 ||
+                tar_write_block(fd, zero) < 0) {
+                tar_err("write error", NULL);
+                ok = -1;
+            }
+        }
+        if (fd != STDOUT_FILENO)
+            wc_close(fd);
+    } else {
+        long fd;
+        if (wc_streq(archive, "-")) {
+            if (!wc_stdin_piped()) {
+                tar_err("- is stdin, and stdin here is the keyboard", NULL);
+                wc_exit(2);
+            }
+            fd = STDIN_FILENO;
+        } else {
+            fd = wc_open(archive);
+            if (fd < 0) {
+                tar_err("cannot open archive '", archive);
+                wc_exit(2);
+            }
+        }
+        ok = mode == 't' ? tar_list(fd, verbose) : tar_extract(fd, verbose);
+        if (fd != STDIN_FILENO)
+            wc_close(fd);
+    }
+    wc_exit(ok == 0 ? 0 : 2);
+}

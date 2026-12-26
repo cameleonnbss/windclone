@@ -36,6 +36,30 @@ struct syscall_frame;
 #define PE_PEB_BASE     0x63003000ULL   /* minimal PEB (ImageBaseAddress)       */
 #define PE_STUB_BASE    0x64000000ULL   /* entry thunk + syscall return stub    */
 
+/* Dynamic DLLs loaded by LoadLibraryA (v0.1.547): slot i lands at
+ * PE_DLL_DYN_BASE + i * PE_DLL_DYN_STRIDE, 8 slots between WIN32.DLL and
+ * the heap window. */
+#define PE_DLL_DYN_BASE   0x51000000ULL
+#define PE_DLL_DYN_STRIDE 0x00800000ULL   /* 8 MiB per module                  */
+#define PE_MAX_DYNDLLS    8
+
+/* Win32 threads (v0.1.554): each thread gets its own 256 KiB user stack
+ * (slot i at PE_THREAD_STACK_BASE + i * PE_THREAD_STACK_STRIDE), a private
+ * TEB/TLS block pair (PE_THREAD_META_BASE + i * 0x4000) and a 64-byte entry
+ * thunk in a shared page (PE_THREAD_THUNK_BASE). */
+#define PE_MAX_WTHREADS         8
+#define PE_WTHREAD_STACK_START  0x70000000ULL
+#define PE_WTHREAD_STACK_STRIDE 0x00040000ULL
+#define PE_WTHREAD_STACK_PAGES  64
+#define PE_WTHREAD_META_BASE    0x66000000ULL
+#define PE_WTHREAD_META_STRIDE  0x00004000ULL
+#define PE_WTHREAD_THUNK_BASE   0x65000000ULL
+
+/* Timer-tick hook (v0.1.554): preempts between Win32 threads when more than
+ * one is alive. Called from the IRQ0 handler with the interrupted frame;
+ * returns 1 when the frame was rewritten to resume another thread. */
+int win32_timer_preempt(struct syscall_frame *f);
+
 /* What the loader tells the runtime before entering ring 3. */
 struct win32_run_info {
     uint64_t exe_base;
@@ -60,5 +84,15 @@ int64_t win32_syscall_ret(struct syscall_frame *f);
  * and run `path` in ring 3. Returns 0 after a completed run, -1 on refusal. */
 int pe_win32_run(const char *path, int *exit_code, int argc,
                  const char *const *argv);
+
+/* Dynamic DLL loading (v0.1.547). A module handle is the image base where the
+ * DLL was mapped. pe_load_dll maps, relocates, binds imports against
+ * WIN32.DLL, keeps the export table and returns the handle (0 on refusal);
+ * `entry_out` gets the user VA of DllMain, or 0 when the DLL has none. */
+uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
+                     uint32_t *exports_out);
+uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal);
+int pe_find_dll(uint64_t module, uint64_t *entry_out);
+int pe_forget_dll(uint64_t module);
 
 #endif

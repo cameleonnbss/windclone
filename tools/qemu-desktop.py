@@ -14812,6 +14812,7 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"systest: truncate ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: proc extended ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: proc sys more ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: statfs ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
         wait_serial_after(mark, r"shell: systest exited with 0", 30)
         mark = len(read_log())
@@ -15572,13 +15573,13 @@ def run_paintools_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("s")
         _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
-        mon.type_text("formes.png")
+        mon.type_text("/docs/formes.png")
         mon.key("ret")
         _settings_wait_after(log, mark, r"paint: saved docs/formes\.png \(png\)", 20)
         mark = _log_size(log)
         mon.key("o")
         _settings_wait_after(log, mark, r"paint: open dialog", 20)
-        mon.type_text("formes.png")
+        mon.type_text("/docs/formes.png")
         mon.key("ret")
         _settings_wait_after(log, mark, r"paint: loaded docs/formes\.png", 20)
         time.sleep(0.4)
@@ -17382,8 +17383,8 @@ def run_calcsci_scenario(iso, shot=None):
         # sqrt(9) = 3.
         mark = _log_size(log)
         mon.type_text("9")
-        mon.click(334, 311)
-        mon.click(248, 465)
+        mon.click(334, 333)
+        mon.click(248, 571)
         _settings_wait_after(log, mark, r"calc: sqrt\(9\) = 3", 20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-calcsci-sqrt.png")
@@ -17391,53 +17392,54 @@ def run_calcsci_scenario(iso, shot=None):
         mon.type_text("c")
         mark = _log_size(log)
         mon.type_text("5")
-        mon.click(420, 311)
-        mon.click(248, 465)
+        mon.click(420, 333)
+        mon.click(248, 571)
         _settings_wait_after(log, mark, r"calc: \(5\) \* \(5\) = 25", 20)
         # sin(0) = 0, 50% = 0.5 and memory M+/M-/MR/MC.
         mon.type_text("c")
         mark = _log_size(log)
-        mon.click(248, 289)
+        mon.click(248, 299)
         mon.type_text("0")
-        mon.click(334, 333)
-        mon.click(248, 465)
+        mon.click(334, 367)
+        mon.click(248, 571)
         _settings_wait_after(log, mark, r"calc: sin\(0\) = 0", 20)
         mon.type_text("c")
         mark = _log_size(log)
         mon.type_text("50")
-        mon.click(506, 355)
-        mon.click(248, 465)
+        mon.click(506, 401)
+        mon.click(248, 571)
         _settings_wait_after(log, mark, r"calc: 50 % + = 0\.5", 20)
         mon.type_text("c")
         mark = _log_size(log)
         mon.type_text("7")
         mon.click(327, 131)
         _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
-        mon.click(334, 355)
+        mon.type_text("c")
         mark = _log_size(log)
         mon.type_text("3")
         mon.click(327, 131)
         _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
-        mon.click(334, 355)
+        mon.type_text("c")
         mark = _log_size(log)
         mon.click(423, 131)
         _settings_wait_after(log, mark, r"calc: memoire rappelee", 20)
-        mon.click(248, 465)
+        mon.click(248, 571)
         _settings_wait_after(log, mark, r"calc: 10 = 10", 20)
         mon.type_text("c")
         mark = _log_size(log)
         mon.type_text("2")
         mon.click(375, 131)
         _settings_wait_after(log, mark, r"calc: memoire soustraite", 20)
-        mon.click(334, 355)
         mark = _log_size(log)
         mon.click(471, 131)
         _settings_wait_after(log, mark, r"calc: memoire effacee", 20)
         # Leave a visible scientific calculation on screen for the capture.
-        mon.type_text("9")
-        mon.click(334, 311)
+        mon.type_text("c")
         mark = _log_size(log)
-        mon.click(248, 465)
+        mon.type_text("9")
+        mon.click(334, 333)
+        mark = _log_size(log)
+        mon.click(248, 571)
         _settings_wait_after(log, mark, r"calc: sqrt\(9\) = 3", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-calcsci.png")
@@ -17665,9 +17667,24 @@ def run_calendarwin_scenario(iso, shot=None):
 
 
 def run_clockwin_scenario(iso, shot=None):
+    """Horloge Windows 11 : rail, alarmes reelles persistantes, horloge
+    mondiale avec ajout de ville, minuteur avec prereglages, chronometre,
+    puis theme sombre. Chaque clic et chaque touche passent par le PS/2."""
     disk = _fresh_disk("clockwin")
+    wav = "/tmp/wc-clockwin-audio.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
     log, monp, qmpp = ("/tmp/wc-clockwin.log", "/tmp/wc-clockwin-mon", "/tmp/wc-clockwin-qmp")
-    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    # Origine du contenu de la fenetre Horloge (x=180, y=100, barre 38 px).
+    OX, OY = 181, 138
+    def cc(cx, cy):
+        return (OX + cx, OY + cy)
+    RAIL_X = 76
+    RAIL = {"alarm": 94, "world": 138, "timer": 182, "stop": 226}
+    RX = 174                      # debut de la colonne de contenu (150 + 24)
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -17676,47 +17693,199 @@ def run_clockwin_scenario(iso, shot=None):
         mon.type_text("clock")
         mon.key("ret")
         _settings_wait_after(log, mark, r"clock: opened via shell", 20)
-        _settings_wait_after(log, mark, r"clock: opened", 20)
+        _settings_wait_after(log, mark, r"clock: alarms loaded 0 cities 4", 20)
+        _settings_wait_after(log, mark, r"clock: opened\n", 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-clockwin.png")
+        mon.shot("/tmp/wc-horloge-alarmes-vide.png")
         if shot:
             mon.shot(shot)
-        # Stopwatch: start, lap, stop, reset.
+
+        # --- Alarmes : ajout d'une alarme sur la minute courante, qui doit
+        #     sonner tout de suite (bip + notification), puis report 5 min.
+        for attempt in range(3):
+            mark = _log_size(log)
+            mon.click(*cc(RX + 280, 35))          # bouton "+ Nouvelle alarme"
+            _, m = _settings_wait_after(log, mark, r"clock: alarm now (\d\d):(\d\d):(\d\d)", 20)
+            hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if ss <= 35:
+                break
+            mon.click(*cc(RX + 291, 187))         # Annuler
+            _settings_wait_after(log, mark, r"clock: alarm cancel", 20)
+            time.sleep(62 - ss)
+            mark = _log_size(log)
+            mon.click(*cc(RAIL_X, RAIL["world"]))
+            _settings_wait_after(log, mark, r"clock: tab world", 20)
+            mark = _log_size(log)
+            mon.click(*cc(RAIL_X, RAIL["alarm"]))
+            _settings_wait_after(log, mark, r"clock: tab alarms", 20)
+        else:
+            raise SystemExit("clockwin: could not get a fresh minute")
         mark = _log_size(log)
-        mon.click(465, 166)
-        _settings_wait_after(log, mark, r"clock: tab stopwatch", 20)
+        hhmm = "%02d%02d" % (hh, mm)
+        hm = "%02d:%02d" % (hh, mm)
+        mon.type_text(hhmm)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-alarme-form.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: alarm added %s" % hm, 20)
+        _settings_wait_after(log, mark, r"clock: alarm triggered %s" % hm, 20)
+        _settings_wait_after(log, mark, r"clock: alarm beep", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Horloge", 20)
+        time.sleep(0.8)
+        verify_audio_wav(wav)
+        alarm_wav_bytes = os.path.getsize(wav)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-sonnerie.png")
         mark = _log_size(log)
-        mon.click(280, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch start", 20)
-        time.sleep(1.1)
+        mon.click(*cc(RX + 86, 144))              # "Reporter 5 min"
+        _settings_wait_after(log, mark, r"clock: alarm snooze 5 \d\d:\d\d", 20)
+
+        # --- Deuxieme alarme : 07:00, lundi + dimanche, nom "Reveil".
         mark = _log_size(log)
-        mon.click(436, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch lap 1 \d\d:\d\d\.\d\d total", 20)
+        mon.click(*cc(RX + 280, 35))
+        _settings_wait_after(log, mark, r"clock: alarm new", 20)
+        mon.type_text("0700")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 16 + 14, 64 + 72 + 14))
+        _settings_wait_after(log, mark, r"clock: alarm days 1", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 16 + 6 * 34 + 14, 64 + 72 + 14))
+        _settings_wait_after(log, mark, r"clock: alarm days 65", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 121, 64 + 110 + 13))   # champ nom
+        mon.type_text("Reveil")
+        mon.key("ret")
+        mon.click(*cc(RX + 334 + 35, 64 + 110 + 13))  # Ajouter
+        _settings_wait_after(log, mark, r"clock: alarm added 07:00", 20)
         time.sleep(0.4)
+        mon.shot("/tmp/wc-horloge-alarmes.png")
+
+        # --- Bascule et suppression, puis fermeture/reouverture : le fichier
+        #     /horloge.ini doit rendre l'alarme restante.
         mark = _log_size(log)
-        mon.click(280, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch stop \d\d:\d\d\.\d\d", 20)
+        mon.click(*cc(RX + 344 + 19, 68 + 16 + 10))   # interrupteur ligne 1
+        _settings_wait_after(log, mark, r"clock: alarm off %s" % hm, 20)
         mark = _log_size(log)
-        mon.click(582, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch reset", 20)
-        # Timer: +10 s, start, wait for the sound alarm and notification.
+        mon.click(*cc(RX + 344 + 19, 68 + 16 + 10))
+        _settings_wait_after(log, mark, r"clock: alarm on %s" % hm, 20)
         mark = _log_size(log)
-        mon.click(645, 166)
+        mon.click(*cc(RX + 388 + 16, 68 + 58 + 10 + 16))  # corbeille ligne 2
+        _settings_wait_after(log, mark, r"clock: alarm delete 07:00", 20)
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"clock: closed", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("clock")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: alarms loaded 1 cities 4", 20)
+
+        # --- Horloge mondiale : ajout puis retrait de Sydney.
+        mark = _log_size(log)
+        mon.click(*cc(RAIL_X, RAIL["world"]))
+        _settings_wait_after(log, mark, r"clock: tab world", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-horloge-monde.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 420 - 18, 35))         # bouton "+"
+        _settings_wait_after(log, mark, r"clock: city picker open", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-villes.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 108 + 17))        # premiere ville proposee : Sydney
+        _settings_wait_after(log, mark, r"clock: city add Sydney", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-monde-sydney.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 392 + 8, 162 + 4 * 45 + 12 + 8))  # X de Sydney
+        _settings_wait_after(log, mark, r"clock: city remove Sydney", 20)
+
+        # --- Minuteur : prereglage 1 min, RAZ, +10 s, demarrage, alarme.
+        mark = _log_size(log)
+        mon.click(*cc(RAIL_X, RAIL["timer"]))
         _settings_wait_after(log, mark, r"clock: tab timer", 20)
         mark = _log_size(log)
-        mon.click(365, 312)
-        _settings_wait_after(log, mark, r"clock: timer plus 10", 20)
+        mon.click(*cc(RX + 49, 186 + 18))
+        _settings_wait_after(log, mark, r"clock: timer preset 60", 20)
         mark = _log_size(log)
-        mon.click(595, 312)
+        mon.click(*cc(RX + 310 + 55, 234 + 17))
+        _settings_wait_after(log, mark, r"clock: timer reset", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 108 + 48, 234 + 17))
+        _settings_wait_after(log, mark, r"clock: timer plus 10", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-minuteur.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 282 + 21))
         _settings_wait_after(log, mark, r"clock: timer start 10 s", 20)
         _settings_wait_after(log, mark, r"clock: alarm beep", 30)
         _settings_wait_after(log, mark, r"clock: timer done", 20)
+        time.sleep(0.8)
+        verify_audio_wav(wav)
+        if os.path.getsize(wav) <= alarm_wav_bytes + 8000:
+            raise SystemExit("clockwin: timer beep did not add PCM to WAV capture")
+        tail = open(wav, "rb").read()[-16000:]
+        if len(set(tail)) <= 2:
+            raise SystemExit("clockwin: timer beep WAV tail is silent")
         _settings_wait_after(log, mark, r"wm: notification pushed Horloge", 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-clockwin-done.png")
+        mon.shot("/tmp/wc-horloge-minuteur-fini.png")
+
+        # --- Chronometre : deux tours, arret, capture, RAZ.
+        mark = _log_size(log)
+        mon.click(*cc(RAIL_X, RAIL["stop"]))
+        _settings_wait_after(log, mark, r"clock: tab stopwatch", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 70, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch start", 20)
+        time.sleep(1.1)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch lap 1 \d\d:\d\d\.\d\d total", 20)
+        time.sleep(0.7)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch lap 2 \d\d:\d\d\.\d\d total", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 70, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch stop \d\d:\d\d\.\d\d", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-chronometre.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 280 + 65, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch reset", 20)
+
+        # --- Theme sombre : Personnaliser -> theme sombre, puis Horloge.
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"clock: closed", 20)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(851, 507)                       # bascule theme -> sombre
+        _settings_wait_after(log, mark, r"settings: theme dark", 30)
+        _settings_wait_after(log, mark, r"wm: theme dark", 30)
+        _settings_wait_after(log, mark, r"settings: saved", 30)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("clock")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: opened via shell", 20)
+        _settings_wait_after(log, mark, r"clock: alarms loaded 1 cities 4", 20)
+        time.sleep(0.5)
+        mon.click(*cc(RAIL_X, RAIL["world"]))
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-horloge-sombre.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: clockwin -> heure mondiale, chronometre avec tour, minuteur avec alarme sonore et notification")
+    print("    ok: clockwin -> rail, alarmes persistantes (sonnerie, report 5 min), "
+          "horloge mondiale + villes, minuteur avec prereglages, chronometre, theme sombre")
 
 
 def run_regedit_scenario(iso, shot=None):
@@ -22747,6 +22916,522 @@ def run_taskdetail_scenario(iso, shot=None):
     print("    ok: taskdetail -> onglet Utilisateurs (session/memoire), onglet Details triable nom/PID/memoire/priorite/processeur, priorite changee par clic droit")
 
 
+def run_taskwin11_scenario(iso, shot=None):
+    """Gestionnaire des taches Windows 11 : onglet Processus avec tri des
+    colonnes et mini-graphique CPU, Performances avec courbes, Demarrage,
+    Fin de tache refusee hors Processus, Actualiser, puis theme sombre."""
+    disk = _fresh_disk("taskwin11")
+    log, monp, qmpp = ("/tmp/wc-taskwin11.log", "/tmp/wc-taskwin11-mon", "/tmp/wc-taskwin11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "calc\n")
+        _settings_wait_after(log, mark, r"wm: program window opened 'calc' pid (\d+)", 25)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Shift\+Esc", 20)
+        _settings_wait_after(log, mark, r"taskmgr: opened", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+ cpu \d+ prio -?\d+ mem \d+K ", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-taches-processus.png")
+        # Tri par CPU ascendant puis descendant, puis par memoire.
+        mark = _log_size(log)
+        mon.click(385, 206)
+        _settings_wait_after(log, mark, r"taskmgr: sort cpu asc", 20)
+        mark = _log_size(log)
+        mon.click(385, 206)
+        _settings_wait_after(log, mark, r"taskmgr: sort cpu desc", 20)
+        mark = _log_size(log)
+        mon.click(690, 206)
+        _settings_wait_after(log, mark, r"taskmgr: sort mem asc", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-taches-tri.png")
+        # Performances : courbes CPU et memoire libre.
+        mark = _log_size(log)
+        mon.click(640, 140)
+        _settings_wait_after(log, mark, r"taskmgr: tab performance", 20)
+        _settings_wait_after(log, mark, r"taskmgr: perf tab .*cpu=\d+% free=\d+MB used=\d+MB total=\d+MB hist=\d+ procs=\d+ uptime=\d+s", 20)
+        time.sleep(0.7)
+        mon.shot("/tmp/wc-taches-performances.png")
+        # Demarrage : lecture seule, Fin de tache refusee.
+        mark = _log_size(log)
+        mon.click(525, 140)
+        _settings_wait_after(log, mark, r"taskmgr: tab startup", 20)
+        _settings_wait_after(log, mark, r"taskmgr: startup \d+ entries", 20)
+        mark = _log_size(log)
+        mon.click(339, 526)
+        _settings_wait_after(log, mark, r"taskmgr: cannot end this task", 20)
+        if "taskmgr: killed" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("taskwin11: end task killed a process on Demarrage")
+        # Retour Processus + Actualiser.
+        mark = _log_size(log)
+        mon.click(425, 140)
+        _settings_wait_after(log, mark, r"taskmgr: tab process", 20)
+        mark = _log_size(log)
+        mon.click(227, 526)
+        _settings_wait_after(log, mark, r"taskmgr: refresh", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        # Fermer, theme sombre via Personnaliser, rouvrir le gestionnaire.
+        mark = _log_size(log)
+        mon.click(*title_button((170, 90, 600, 460), 2))
+        _settings_wait_after(log, mark, r"taskmgr: closed", 20)
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(851, 507)
+        _settings_wait_after(log, mark, r"settings: theme dark", 30)
+        _settings_wait_after(log, mark, r"wm: theme dark", 30)
+        _settings_wait_after(log, mark, r"settings: saved", 30)
+        mark = _log_size(log)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log, mark, r"taskmgr: opened", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-taches-sombre.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskwin11 -> onglets Processus/Performances/Demarrage, tri nom/cpu/pid/etat/memoire, graphiques, fin de tache, theme sombre")
+
+
+def run_media11_scenario(iso, shot=None):
+    """Lecteur multimedia : lecture audio WAV (progression, pause, volume),
+    puis video depuis le clic droit Ouvrir avec > Lecteur multimedia, qui
+    delegue la lecture reelle a /bin/vidplay."""
+    disk = _fresh_disk("media11")
+    wav = "/tmp/wc-media11.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-media11.log", "/tmp/wc-media11-mon", "/tmp/wc-media11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    try:
+        _settings_wait(log, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+        # 1. Lecteur multimedia : audio WAV de /Musique.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("media")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: media opened via shell", 20)
+        _settings_wait_after(log, mark, r"media: opened \d+ files", 20)
+        _settings_wait_after(log, mark, r"media: volume \d+%", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(205, 133)
+        _settings_wait_after(log, mark, r"media: play Musique/bonjour\.wav", 20)
+        _settings_wait_after(log, mark, r"media: played Musique/bonjour\.wav", 20)
+        mon.shot("/tmp/wc-media11-audio.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # 2. Ouvrir avec > Lecteur multimedia sur /Vidéos/demo.avi.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Videos")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address .*Vid", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        mark = _log_size(log)
+        mon.click(450, 216)
+        _settings_wait_after(log, mark, r"wm: explorer context open with", 20)
+        _settings_wait_after(log, mark, r"wm: explorer open with .*demo\.avi", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-media11-openwith.png")
+        mark = _log_size(log)
+        mon.click(480, 353)
+        _settings_wait_after(log, mark, r"wm: media opened via shell", 20)
+        _settings_wait_after(log, mark, r"media: video .*demo\.avi -> vidplay", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'vidplay'", 20)
+        _settings_wait_after(log, mark, r"vidplay: url /Vid.*os/demo\.avi", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-media11-video.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"vidplay: quit", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: media11 -> audio WAV joue, Ouvrir avec Lecteur multimedia sur demo.avi, lecture video reelle par vidplay")
+
+
+def run_finition11_scenario(iso, shot=None):
+    """Animations et finitions : survol anime des vignettes du menu Demarrer
+    (fondu et croissance en 100 ms), journalise, puis clic sur la vignette."""
+    disk = _fresh_disk("finition11")
+    log, monp, qmpp = ("/tmp/wc-finition11.log", "/tmp/wc-finition11-mon", "/tmp/wc-finition11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        sx, sy = _wc_start_button(log, H)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        left = menu_x()
+        top = menu_pinned_top(H)
+        grid_x = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
+        tx = grid_x + 60
+        ty = top + MENU_HEADER_H + 26 + MENU_TILE_H // 2
+        mark = _log_size(log)
+        mon.move_to(tx, ty)
+        _settings_wait_after(log, mark, r"wm: startmenu hover 0 .+", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-finition-survol.png")
+        mark = _log_size(log)
+        mon.move_to(W - 40, H // 2)
+        _settings_wait_after(log, mark, r"wm: startmenu hover none", 20)
+        mark = _log_size(log)
+        mon.click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: startmenu press tile 0 .+", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: finition11 -> survol anime des vignettes du menu Demarrer, press tile journalise")
+
+
+def run_startup11_scenario(iso, shot=None):
+    """Autostart reel : ajout de calc dans l'onglet Demarrage, redemarrage ->
+    startup: run calc et fenetre calc ouverte ; desactivation, redemarrage ->
+    startup: skipped calc et aucune fenetre calc."""
+    disk = _fresh_disk("startup11")
+    log1, mon1, qmp1 = ("/tmp/wc-startup11-boot1.log",
+                        "/tmp/wc-startup11-boot1-mon", "/tmp/wc-startup11-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log1)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log1, mark, r"wm: shortcut Ctrl\+Shift\+Esc", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: opened", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        mark = _log_size(log1)
+        mon.key("2")
+        _settings_wait_after(log1, mark, r"taskmgr: tab startup", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup 0 entries", 20)
+        mark = _log_size(log1)
+        mon.key("a")
+        _settings_wait_after(log1, mark, r"taskmgr: startup add prompt", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"startup: added calc", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup add calc ok", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup 1 entries", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup_row name calc state active", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-taches-demarrage.png")
+        if shot:
+            mon.shot(shot)
+        time.sleep(0.5)
+        sx, sy = _wc_start_button(log1, H)
+        mark = _log_size(log1)
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log1, mark, r"wm: power menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(W - 117, H - TASKBAR_H - 67)
+        _settings_wait_after(log1, mark, r"wm: power reboot confirm", 20)
+        time.sleep(0.2)
+        mark = _log_size(log1)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log1, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Boot 2 : calc est lancee au demarrage, puis desactivee.
+    log2, mon2, qmp2 = ("/tmp/wc-startup11-boot2.log",
+                        "/tmp/wc-startup11-boot2-mon", "/tmp/wc-startup11-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"startup: 1 entries 1 enabled", 30)
+        _settings_wait(log2, r"startup: run calc", 30)
+        _settings_wait(log2, r"wm: program window opened 'calc' pid (\d+)", 30)
+        time.sleep(0.4)
+        mark = _log_size(log2)
+        mon2.key("ctrl-shift-esc")
+        _settings_wait_after(log2, mark, r"taskmgr: opened", 20)
+        mark = _log_size(log2)
+        mon2.key("2")
+        _settings_wait_after(log2, mark, r"taskmgr: tab startup", 20)
+        _settings_wait_after(log2, mark, r"taskmgr: startup_row name calc state active", 20)
+        mark = _log_size(log2)
+        mon2.key("d")
+        _settings_wait_after(log2, mark, r"startup: disabled calc", 20)
+        _settings_wait_after(log2, mark, r"taskmgr: startup toggle calc disabled", 20)
+        _settings_wait_after(log2, mark, r"taskmgr: startup_row name calc state desactive", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-taches-demarrage-desactive.png")
+        time.sleep(0.5)
+        sx, sy = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx, sy)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H2))
+        _settings_wait_after(log2, mark, r"wm: power menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(W2 - 117, H2 - TASKBAR_H - 67)
+        _settings_wait_after(log2, mark, r"wm: power reboot confirm", 20)
+        time.sleep(0.2)
+        mark = _log_size(log2)
+        try:
+            mon2.click((W2 - 360) // 2 + 90, (H2 - 130) // 2 + 86)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log2, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log2, mark, r"power: reboot screen shown", 20)
+        try:
+            proc2.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        _wc_close(proc2, mon2)
+    time.sleep(0.5)
+    # Boot 3 : calc desactivee -> ignoree, aucune fenetre calc.
+    log3, mon3, qmp3 = ("/tmp/wc-startup11-boot3.log",
+                        "/tmp/wc-startup11-boot3-mon", "/tmp/wc-startup11-boot3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3)
+    try:
+        _settings_wait(log3, r"startup: 1 entries 0 enabled", 30)
+        _settings_wait(log3, r"startup: skipped calc", 30)
+        time.sleep(0.8)
+        body = open(log3, errors="replace").read()
+        if "startup: run calc" in body:
+            raise SystemExit("startup11: calc still launched after disable")
+        if "wm: program window opened 'calc'" in body:
+            raise SystemExit("startup11: calc window opened after disable")
+    finally:
+        _wc_close(proc3, mon3)
+    print("    ok: startup11 -> calc ajoutee lancee au demarrage puis desactivee et ignoree au redemarrage suivant")
+
+
+def run_closeanim11_scenario(iso, shot=None):
+    """Fenetre : animation de fermeture reelle (retrecissement vers la barre
+    des taches) journalisee avant la fermeture effective."""
+    disk = _fresh_disk("closeanim11")
+    log, monp, qmpp = ("/tmp/wc-closeanim11.log", "/tmp/wc-closeanim11-mon", "/tmp/wc-closeanim11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.6)
+        mark = _log_size(log)
+        bx, by = title_button((120, 60, 700, 500), 2)
+        mon.click(bx, by)
+        mon.shot("/tmp/wc-finition-fermeture.png")
+        _settings_wait_after(log, mark, r"wm: window closing '", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: closeanim11 -> fermeture animee de fenetre (window closing puis window closed)")
+
+
+def run_ctxkey11_scenario(iso, shot=None):
+    """Menus contextuels Windows 11 : clic droit bureau, navigation complete au
+    clavier (fleches, sous-menu, Echap, Entree), coins arrondis et ombre."""
+    disk = _fresh_disk("ctxkey11")
+    log, monp, qmpp = ("/tmp/wc-ctxkey11.log", "/tmp/wc-ctxkey11-mon", "/tmp/wc-ctxkey11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Menu bureau : descendre jusqu'a Actualiser, capture, Entree.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 1 Trier par", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 2 Actualiser", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-clavier.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: context key activate row 2 Actualiser", 20)
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        # Sous-menu Affichage : droite ouvre, bas selectionne, Entree applique.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: context key submenu affichage", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key sub 1", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-sousmenu.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: context key activate sub 1", 20)
+        _settings_wait_after(log, mark, r"wm: desktop icon size 1", 20)
+        # Gauche referme le sous-menu, Echap ferme le menu.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: context key submenu affichage", 20)
+        mark = _log_size(log)
+        mon.key("left")
+        _settings_wait_after(log, mark, r"wm: context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ctxkey11 -> menu bureau au clavier (fleches, sous-menu Affichage, Entree, Echap), coins arrondis et ombre")
+
+
+def run_exctxkey11_scenario(iso, shot=None):
+    """Explorateur : menu contextuel fichier et menu zone vide au clavier
+    (fleches, sous-menu Affichage, Entree, Echap) avec surbrillance reelle."""
+    disk = _fresh_disk("exctxkey11")
+    log, monp, qmpp = ("/tmp/wc-exctxkey11.log", "/tmp/wc-exctxkey11-mon", "/tmp/wc-exctxkey11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Videos")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address .*Vid", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+        time.sleep(0.5)
+        # Menu fichier : descendre jusqu'a Actualiser (ligne 11), capture, Entree.
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(12):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 11", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-explorateur.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer context key activate refresh", 20)
+        # Sous-menu Affichage : ligne 12, droite, bas -> Details, Entree.
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(13):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 12", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key sub 2", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-explorateur-sousmenu.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer context key activate view", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 1", 20)
+        # Gauche referme le sous-menu, Echap ferme le menu.
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(13):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 12", 20)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view", 20)
+        mark = _log_size(log)
+        mon.key("left")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        # Menu zone vide : Nouveau au clavier, droite ouvre le sous-menu, Echap.
+        mark = _log_size(log)
+        mon.right_click(700, 450)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 0", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 1", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu new", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exctxkey11 -> menu contextuel Explorateur au clavier (fichier et zone vide, sous-menu Affichage, Entree, Echap)")
+
+
 def run_notegoto_scenario(iso, shot=None):
     """Notepad: Ctrl+G Go to line, F5 date/time at caret, Ctrl+Shift+S keeps
     the previous name proposed in Save As."""
@@ -26735,6 +27420,13 @@ def main():
             ("traywin11", run_traywin11_scenario),
             ("lockslide", run_lockslide_scenario),
             ("taskdetail", run_taskdetail_scenario),
+            ("taskwin11", run_taskwin11_scenario),
+            ("ctxkey11", run_ctxkey11_scenario),
+            ("exctxkey11", run_exctxkey11_scenario),
+            ("startup11", run_startup11_scenario),
+            ("closeanim11", run_closeanim11_scenario),
+            ("finition11", run_finition11_scenario),
+            ("media11", run_media11_scenario),
             ("wordtable", run_wordtable_scenario),
             ("exsearch", run_exsearch_scenario),
             ("regimport", run_regimport_scenario),

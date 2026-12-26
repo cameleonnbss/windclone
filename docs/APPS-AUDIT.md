@@ -280,3 +280,28 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 - `tools/local-test.sh` lance `apps-test.py`, `apps2-test.py` puis
   `apps3-test.py` ; le workflow CI téléverse `/tmp/wc-*.png` (dont les
   captures `wc-app3-*.png`).
+
+## Validation Explorateur (0.1.567)
+
+Rejoué sur l'ISO réelle 0.1.567 : `exkeys` (F2 renomme un fichier en place, Ctrl+A sélectionne tout, Suppr confirme puis envoie à la Corbeille avec `trash: count 1`) et `exsearch` (recherche nom/type/date/taille, résultats filtrés et triés, tri par clic sur les en-têtes). Le dépôt contient déjà les autres scénarios de l'Explorateur (copier/couper/coller, propriétés, adresse, arborescence, glisser-déposer). Captures réelles : `captures/explorateur-recherche.png`, `captures/explorateur-renommer.png`.
+
+## Validation Bloc-notes (0.1.569)
+
+Rejoué sur l'ISO réelle 0.1.569 : `notefind` (Ctrl+F, 3 occurrences, Entrée suivante, Ctrl+H Remplacer/Remplacer tout) et `notereplace` (recherche suivante, casse, mot entier, remplacement compté 1, 2, 4) verts. Capture réelle : `captures/bloc-notes-recherche.png`. Les scénarios existants couvrent aussi ouvrir/enregistrer/sous, annuler-rétablir, police/zoom et encodages.
+
+## Validation Explorateur, scénarios manquants (0.1.570)
+
+Rejoués sur l'ISO réelle 0.1.570 : `exribbon` (copier/couper/coller), `exfilemenu` (clic droit fichier : Ouvrir avec, Copier, Coller, Couper, Renommer, Supprimer, Propriétés), `exprops`, `exfileprops`, `copypath` (barre d'adresse Ctrl+L), `exfolderdrop` (glisser-déposer, Ctrl-glisser, dépôt sur Documents), `explorerview` (arborescence/panneau de navigation, tri, persistance) et `extermtree` (arborescence clavier et terminal ouvert dans le dossier). Correction réelle dans `cmd_dir2` (`src/kernel/shell.c`) : le tampon `here` du chemin courant était renvoyé hors de son bloc (pointeur pendant), ce qui faisait échouer `dir /b` dans un dossier courant après ouverture du terminal ; le tampon est maintenant à portée fonction. Captures réelles : `captures/explorateur-proprietes.png`, `captures/explorateur-arborescence.png`.
+
+## Validation Bloc-notes, scénarios manquants (0.1.571)
+
+Rejoués verts sur l'ISO réelle 0.1.571 : `notedit` (Enregistrer sous, Ctrl+Z/Ctrl+Y, zoom Ctrl+molette 125 %, police mémorisée), `notesave` (Enregistrer sous UTF-8/ANSI et CRLF/LF, Ctrl+S, statut Enregistré), `noteencoding` (ANSI, UTF-8, UTF-8 BOM, UTF-16 LE enregistrés puis relus et affichés) et `notestatut` (lignes/mots/caractères en direct, F5 date et heure). Aucun correctif nécessaire. Captures réelles : `captures/bloc-notes-edition.png`, `captures/bloc-notes-encodage.png`.
+
+## Validation Peinture (0.1.572)
+
+Rejoués verts sur l'ISO réelle 0.1.572 : `paintools` (pinceau, crayon, gomme, pot, cercle, ligne, texte, couleur/épaisseur, sauvegarde PNG et réouverture), `paintselect` (pot, sélection déplacée, pipette), `paintresize` (image 320x240 -> 160x120, zoom 100/200/400 %), `paintclipresize` (Ctrl+C/Ctrl+V, redimensionnement proportionnel) et `paintpipe` (pipette, Annuler). Correctif de test : `paintools` saisit désormais le chemin complet `/docs/formes.png` à l'enregistrement et à l'ouverture, car la boîte de dialogue Peinture s'ouvre dans `/Users/user` ; le comportement de l'application n'a pas été modifié. Captures réelles : `captures/peinture-formes.png`, `captures/peinture-redimensionnement.png`.
+
+
+## Validation Calculatrice, Horloge, Corbeille, Photos (0.1.573)
+
+Rejoués verts sur l'ISO réelle 0.1.573 : `calchistory` (calculatrice standard : historique latéral, sélection et bouton Reprendre 42 puis +8=50), `calcsci` (bascule Standard/Scientifique, sin(0)=0, sqrt(9)=3, 5²=25, 50 % = 0,5, mémoire M+ M- MR MC), `clockwin` (rail, alarmes persistantes, report 5 min, horloge mondiale + villes, minuteur, chronomètre, thème sombre), `clockdatetime` (heure/date manuelles, fuseau Europe/Paris et heure d'été conservés après redémarrage), `trashrestore` (Restaurer, Restaurer tout, Vider la corbeille avec confirmation, dossier d'origine disparu), `trashsort` (tri nom/emplacement/date/taille et restauration de 2 éléments sélectionnés), `photobrowse` (Précédent/Suivant, rotation gauche/droite, Enregistrer persiste après réouverture), `photocropflip` (recadrage souris à poignées, retourner H/V, Enregistrer persiste dans le BMP), `photofullscreen` (molette 100/150/100 %, F11 plein écran, nom et numéro 1/2 puis 2/2). Son des alarmes et du minuteur mesuré de bout en bout : le scénario `clockwin` capture la sortie audio QEMU en WAV (`-audiodev wav`) et vérifie des échantillons PCM réels et non constants au moment de `clock: alarm beep` (alarme déclenchée) puis après `clock: timer done` (le fichier grossit de plus de 8000 octets et la fin des 16000 octets est non constante). Le fichier WAV observé fait 129096 octets. `calcsc` n'existe pas comme nom de scénario dans le registre ; le scénario standard est `calchistory`. Correctif de test `calcsci` : coordonnées des boutons de la grille scientifique actuelle (sqrt, x², fermante, %, =) et effacement C avant les rappels mémoire ; aucune modification de l'application. Captures réelles : `captures/calculatrice-scientifique.png`, `captures/horloge.png`, `captures/corbeille.png`, `captures/photos.png`.

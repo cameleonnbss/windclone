@@ -177,7 +177,7 @@ local accounts shown are `user`, `bob` and `visiteur`.
 | Files | Read-only boot archive plus a writable RAM store. Files are shared between processes. |
 | Processes | Real ring-3 processes, `spawn`, `wait`, `kill`, scheduling and reaping. |
 | Command line | `cmd`-style commands, redirection, pipes and batch files. PowerShell mode covers `Get-ChildItem`, `Get-Process`, `Get-Service`, `Start-Process`, `Get-Content`, `Out-File`, `Test-Path`, `Set-Location`, `New-Item`, `Remove-Item`, `Copy-Item`, `Write-Output` and text pipelines (`-Path`/`-Name`). cmd mode covers `if exist`, `attrib`, `xcopy`, `robocopy` and `for %%i in (*)` wildcards. |
-| Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), `createElementNS` and SVG attributes, cookies, forms with persistent sign-in, tabs, favorites bar, downloads list, find in page (`Ctrl+F`), page zoom, history, editable URL bar and back/forward/reload. |
+| Browser | Real HTTP and HTTPS fetches, embedded root CAs with certificate verification, gzip/deflate decoding, Duktape 2.7.0 JavaScript with DOM and modern APIs (`Promise`, `fetch`, `async`, `Map`, `Set`, `URL`, ES modules), `createElementNS` and SVG attributes, cookies, forms with persistent sign-in, tabs, favorites bar, downloads list, find in page (`Ctrl+F`), page zoom, history, editable URL bar and back/forward/reload, Edge-style network error pages (`ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_REFUSED`, `ERR_TIMED_OUT`, `ERR_INTERNET_DISCONNECTED`) with a working Retry button. |
 | YouTube | The home page shows its video grid (thumbnails, titles, channels, clickable links). Real DASH streams are resolved through InnerTube; the video player decodes fMP4/H.264 video and separate AAC audio. |
 | Networking | e1000 NIC, ARP, ICMP, DHCP, DNS with a manual DNS server in Settings, TCP and TLS 1.2 for the browser and shell commands. |
 
@@ -340,8 +340,11 @@ the package SHA-256. See [docs/ISO.md](docs/ISO.md).
   it.
 - In the browser, `Ctrl+L` focuses the URL bar, `Ctrl+T` opens a tab, `Ctrl+W`
   closes it and `Ctrl+Tab` cycles tabs. `Ctrl+F` finds text in the page;
-  `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0` zoom the page. Favorites and downloads
-  are in the toolbar.
+  `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0` zoom the page. Middle-click a link to
+  open it in a new background tab: the page starts loading at once, with a
+  loading bar on its tab, while the current page stays on screen. Middle-click
+  a tab to close it without losing the focus of the active tab. Favorites and
+  downloads are in the toolbar.
 - In Notepad, the Police menu chooses Selawik, Grande or Gras. Zoom changes the
   text size from 75% to 200%. Annuler and Rétablir undo and redo edits.
 - In Settings, switch light/dark theme and wallpaper in Personnalisation, set a

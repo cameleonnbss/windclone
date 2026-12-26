@@ -1,10 +1,16 @@
-# Chargeur PE32+ et couche Win32 minimale (v0.1.508)
+# Chargeur PE32+ et couche Win32 minimale (v0.1.556)
 
 WindClone sait maintenant exécuter de vrais programmes Windows `.exe`
 (PE32+ AMD64) en espace utilisateur (ring 3), avec leurs propres pages, et
 une DLL Win32 minimale, `WIN32.DLL`, qui fournit les fonctions `kernel32`,
-`user32` et `gdi32` dont les exemples ont besoin. Ce lot 1 est volontairement
-limité : un programme à la fois, synchrone, sans threads ni SEH.
+`user32` et `gdi32` dont les exemples ont besoin. Depuis la v0.1.548, un
+programme peut aussi charger une autre DLL au moment de l'exécution avec
+`LoadLibraryA`, résoudre ses exports avec `GetProcAddress`, appeler son code
+et son `DllMain`, puis la décharger avec `FreeLibrary`. Depuis la v0.1.556,
+il peut aussi créer de vrais threads (`CreateThread`, `ExitThread`,
+`WaitForSingleObject`), chacun avec sa pile et son TEB, et se synchroniser
+avec `CRITICAL_SECTION`. Le chargeur reste
+volontairement limité : un programme à la fois, synchrone, sans SEH.
 
 ## Composants
 
@@ -20,7 +26,10 @@ limité : un programme à la fois, synchrone, sans threads ni SEH.
 | `src/kernel/explorer.c` | Un `.exe` MZ ouvert depuis l'Explorateur est passé à `perun <chemin>`; sinon l'ancien comportement est conservé. |
 | `tests/pe/hello_console.c`, `hello_console_tls.S` | Exemple console : imports, relocation DIR64, TLS avec callback, tas, fichiers, `GetTickCount`/`Sleep`, `ExitProcess(7)`. |
 | `tests/pe/hello_window.c` | Exemple fenêtre : classe, `MessageBoxA`, `CreateWindowExA`, `ShowWindow`, boucle `GetMessageA`/`DispatchMessageA`, peinture `BeginPaint`/`FillRect`/`TextOutA`/`EndPaint`. |
-| `tests/test-pe.py` | Test d'intégration : démarre l'ISO dans QEMU, pilote le clavier PS/2 et vérifie le journal série. |
+| `tests/pe/hello_dll.c` | Vraie DLL PE32+ (`HelloDll.dll`) : exports `DllBanner`, `AddNumbers`, `DllGreet`, `DllMainCRTStartup`/`DllMain` qui journalise attach et detach. |
+| `tests/pe/hello_dynamic.c` | Exemple GUI (`HelloDynamic.exe`) : `LoadLibraryA("HelloDll.dll")`, `GetProcAddress`, appels dans la DLL, peinture du bandeau et de la somme, `FreeLibrary`. |
+| `tests/pe/hello_threads.c` | Exemple GUI (`HelloThreads.exe`) : spinner actif pendant le Sleep du thread principal, 3 workers ordonnés par `CRITICAL_SECTION` avec `ExitThread`, 3 threads en contention sur une section, `WaitForSingleObject`, `GetCurrentThreadId`, peinture des résultats. |
+| `tests/test-pe.py` | Test d'intégration : démarre l'ISO dans QEMU, pilote le clavier PS/2 et vérifie le journal série ; captures réelles `captures/pe-dll-01.png` et `captures/pe-threads-01.png`. |
 
 Les exemples sont compilés avec mingw-w64 (`x86_64-w64-mingw32-gcc`) contre
 les vrais en-têtes `<windows.h>`, en `-ffreestanding -nostdlib`, avec des
@@ -36,6 +45,7 @@ Toutes les adresses sont dans la fenêtre utilisateur de WindClone
 |---|---|
 | `0x40000000` | Image du `.exe` (relocalisée ici si son `ImageBase` diffère). |
 | `0x50000000` | `WIN32.DLL` (base d'image prévue par l'édition de liens). |
+| `0x51000000` | DLL dynamiques `LoadLibraryA` : emplacement `i` à `0x51000000 + i * 0x00800000` (8 Mio par module, 8 modules max, jusqu'à `0x59000000`). |
 | `0x60000000` | Tas `HeapAlloc`, 1 Mio de pages (bump allocator). |
 | `0x62000000` | Ligne de commande (`GetCommandLineA`), une page. |
 | `0x63000000` | Bloc TLS copié depuis le modèle `.tls`. |
@@ -43,6 +53,9 @@ Toutes les adresses sont dans la fenêtre utilisateur de WindClone
 | `0x63002000` | TEB minimal (chargé dans `IA32_GS_BASE`). |
 | `0x63003000` | PEB minimal (`ImageBaseAddress`). |
 | `0x64000000` | Thunk d'entrée (appelle les callbacks TLS puis le point d'entrée) et stub de retour `SYS_WIN32_RET`. |
+| `0x65000000` | Page des thunks d'entrée des threads Win32 (64 octets par thread, v0.1.556). |
+| `0x66000000` + i*16 Kio | TEB, bloc TLS et tableau TLS du thread `i` (main = page TEB à `0x63002000`). |
+| `0x70000000` + i*256 Kio | Pile utilisateur du thread `i` (64 pages de 4 Kio, slot 0 = du thread principal, allocation à partir du slot 1). |
 | pile existante | `USER_STACK_TOP - USER_STACK_SIZE` (512 Kio). |
 
 Chaque page est allouée avec `pmm_alloc_frame()`, mappée `PTE_WRITE | PTE_USER`
@@ -76,6 +89,52 @@ importée autre que `win32.dll`, ou un export forwarder.
    noyau : `win32_end()` ferme les poignées et détruit les fenêtres restantes,
    `pe_unmap_all()` libère les pages, `GS_BASE` est restauré.
 
+### DLL chargées au moment de l'exécution (v0.1.548)
+
+`LoadLibraryA` lit le nom passé par le programme (un nom nu comme
+`HelloDll.dll` est d'abord cherché dans `/apps/`, sinon le chemin normalisé
+est utilisé). `pe_load_dll()` choisit un emplacement libre à
+`0x51000000 + i * 8 Mio`, mappe l'image, applique ses relocations, lie ses
+propres imports à `WIN32.DLL` (même table que le programme), garde sa table
+d'exports et remet les protections de sections. Le handle retourné est la
+base de l'image. Si la DLL a un point d'entrée, le noyau fait un **upcall**
+vers `DllMain(HINSTANCE, DLL_PROCESS_ATTACH, 0)` en réutilisant la trame
+d'appel système et le stub `SYS_WIN32_RET`, exactement comme `WM_PAINT` ; si
+`DllMain` retourne `FALSE`, la DLL est démontée et `LoadLibraryA` retourne 0.
+
+`GetProcAddress` cherche un nom (ou un ordinal si la valeur est inférieure à
+`0x10000`) dans la table d'exports du module ; un export forwarder ou absent
+renvoie 0. `FreeLibrary` appelle `DllMain(..., DLL_PROCESS_DETACH, 0)` par
+upcall puis libère toutes les pages du module (`pe_forget_dll`) et son
+emplacement. Une DLL peut refuser d'être chargée : mauvaise image, fichier
+absent, import non résolu, table d'exports absente, TLS de DLL (non traité),
+ou plus de 8 DLL dynamiques à la fois.
+
+### Threads Win32 (v0.1.556)
+
+Chaque thread (`CreateThread`) reçoit une pile utilisateur de 256 Kio, un TEB
+et un bloc TLS propres (copie du modèle si l'image a un répertoire TLS), et un
+petit thunk qui appelle la fonction de départ avec la convention Win64 puis
+lève `ExitThread` avec la valeur de retour. Le handle retourné est l'identité
+numérique du thread (`GetCurrentThreadId` renvoie la même valeur).
+
+Un contexte de thread est une trame `struct syscall_frame` : le noyau
+sauvegarde la trame au point d'appel et la recharge plus tard ; `int 0x80`
+revient alors dans le thread avec le résultat dans `rax`. Le passage d'un
+thread à l'autre se fait dans les appels Win32 bloquants (`Sleep`,
+`WaitForSingleObject`, `EnterCriticalSection`, `ExitThread`) : changement
+coopératif, `win32_timer_preempt` est préparé dans `win32.c` mais pas encore
+branché sur le tick du timer. Le noyau bascule alors `IA32_GS_BASE` sur le TEB
+du thread élu et sauvegarde/restaure l'état SSE (`fxsave64`/`fxrstor64`).
+`Sleep` est réel : le thread est `BLOQUÉ` avec une échéance de tick, et le
+noyau attend dans un `sti; pause` pendant où d'autres threads tournent. `CRITICAL_SECTION`
+utilise la disposition Windows x64 (`LockCount` +8, `RecursionCount` +12,
+`OwningThread` +16) : une section libre ou possédée par le même thread est
+prise (récursion), sinon le thread se bloque et `LeaveCriticalSection` remet
+la section au premier dur d'attente. Limites : 8 threads au total, pas de
+`CreateRemoteThread`, pas de `GetExitCodeThread`, pas de mutex/événements,
+un thread `EXITED` n'est pas réutilisé avant la fin du programme.
+
 ### Peinture d'une fenêtre
 
 `CreateWindowExA` réserve un emplacement de la fenêtre du bureau (surface
@@ -93,11 +152,11 @@ dans la surface raster.
 
 | DLL | API |
 |---|---|
-| `kernel32.dll` | `GetStdHandle`, `WriteConsoleA`, `ExitProcess`, `HeapAlloc`, `HeapFree`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`, `Sleep`, `GetTickCount` |
+| `kernel32.dll` | `GetStdHandle`, `WriteConsoleA`, `ExitProcess`, `HeapAlloc`, `HeapFree`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`, `Sleep`, `GetTickCount`, `LoadLibraryA`, `GetProcAddress`, `FreeLibrary`, `CreateThread`, `ExitThread`, `WaitForSingleObject`, `InitializeCriticalSection`, `EnterCriticalSection`, `LeaveCriticalSection`, `DeleteCriticalSection`, `GetCurrentThreadId` |
 | `user32.dll` | `RegisterClassA`, `CreateWindowExA`, `DefWindowProcA`, `ShowWindow`, `UpdateWindow`, `GetMessageA`, `DispatchMessageA`, `MessageBoxA`, `PostQuitMessage`, `DestroyWindow`, `BeginPaint`, `EndPaint`, `GetClientRect`, `InvalidateRect` |
 | `gdi32.dll` | `FillRect`, `TextOutA`, `CreateSolidBrush` |
 
-Les identifiants numériques sont dans `src/kernel/win32_api.h` (1 à 29).
+Les identifiants numériques sont dans `src/kernel/win32_api.h` (1 à 40).
 Les pointeurs utilisateur sont vérifiés (plage utilisateur, bits `PRESENT` et
 `USER`, `WRITE` pour les sorties) avant chaque lecture ou écriture du noyau.
 `CreateFileA` s'appuie sur le VFS de WindClone : chemins Unix-like (`/tmp/...`,
@@ -143,15 +202,45 @@ relocation d'un pointeur absolu, `HeapAlloc`/`HeapFree`,
 le chemin Explorateur. Le code de sortie 7 est propagé et journalisé
 (`pe: exit=7` / `win32: ExitProcess code 7`).
 
-## Limites du lot 1
+La section [4] lance `run /apps/HelloDynamic.exe` : la DLL `HelloDll.dll` est
+montée à `0x51000000` avec ses relocations (1) et 3 exports, ses 2 imports
+sont liés à `WIN32.DLL`, `DllMain` journalise `pe-dll: DllMain attach`,
+`GetProcAddress` résout `DllBanner`, `AddNumbers` et `DllGreet`, le calcul
+20 + 22 = 42 et le bandeau relocalisé (`Hello from a dynamically loaded DLL!`)
+reviennent du code de la DLL, la fenêtre `Dynamic DLL PE` 320x180 est peinte,
+puis `FreeLibrary` appelle `DllMain detach` et libère le module. La capture
+réelle de QEMU est écrite dans `captures/pe-dll-01.png`.
+
+La section [5] lance `run /apps/HelloThreads.exe` : un thread spinner
+incrémente un compteur pendant que le thread principal dort 40 ms (compteur
+> 50), puis 3
+workers entrent tour à tour dans une `CRITICAL_SECTION`, journalisent
+`worker N in critical section #N tid=...`, dorment dedans, appellent
+`ExitThread(101..103)`, et le thread principal les joint par
+`WaitForSingleObject` (retours 0 0 0, ordre 1,2,3). Trois threads en
+contention sur une seconde section prouvent le blocage réel dans
+`EnterCriticalSection`. La fenêtre `Win32 Threads PE` 320x160 affiche les
+résultats ; la capture réelle est écrite dans `captures/pe-threads-01.png`.
+
+## Limites actuelles
 
 - Un seul programme Win32 à la fois, exécuté de façon synchrone; pas de
-  threads, pas de processus concurrents, pas d'`exec` d'un programme Windows
-  vers un autre.
-- Pas de SEH/exceptions structurées, pas de `LoadLibrary`/`GetProcAddress`,
-  pas de chargement dynamique de DLL, pas de forwarders d'export.
-- Pas de pile par thread ni de TLS dynamique (`TlsAlloc`); seul le modèle TLS
-  statique de l'image et ses callbacks sont traités.
+  processus concurrents, pas d'`exec` d'un programme Windows vers un autre.
+- Threads : 8 maximum par programme, `CreateThread` seulement (pas de
+  `CreateRemoteThread`), pas de `GetExitCodeThread`, pas de mutex, sémaphores
+  ni événements, et le TLS dynamique (`TlsAlloc`) reste absent.
+- Pas de SEH/exceptions structurées, pas de forwarders d'export. Le chargement
+  dynamique existe (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`) mais pas
+  `LoadLibraryEx`, `GetModuleHandle`, `GetProcAddress` par ordinal renvoie 0
+  pour un export absent, et une DLL dynamique peut seulement importer de
+  `WIN32.DLL` (pas d'import d'une DLL vers une autre DLL dynamique).
+- Pas de compteur de références par module : un `FreeLibrary` démonte la DLL
+  immédiatement ; les DLL dynamiques avec un répertoire TLS sont refusées ;
+  les appels `DllMain` ATTACH et DETACH passent par le même upcall ring 3 que
+  `WM_PAINT`.
+- Pas de TLS dynamique (`TlsAlloc`) ; chaque thread a sa copie du bloc TLS
+  statique de l'image, et les callbacks TLS ne tournent que pour le thread
+  principal au chargement.
 - `HeapAlloc` est un compteur croissant dans une fenêtre de 1 Mio;
   `HeapFree` ne recycle pas (sauf remise à zéro de la fenêtre à la sortie).
 - La boucle de messages est simulée : `WM_PAINT`, `WM_DESTROY` et `WM_QUIT`

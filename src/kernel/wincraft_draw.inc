@@ -47,11 +47,17 @@ static uint32_t chunk_faces[NCH][FACES_PER_CHUNK];
 static uint16_t chunk_nfaces[NCH];
 static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
 
+/* plants: crossed cut-out quads, they never hide a neighbouring face */
+static inline int is_plant(int b)
+{
+    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || b == WC_B_TORCH;
+}
+
 static inline int face_transparent(int nb, int blk)
 {
     if (nb == WC_B_AIR) return 1;
     if (nb == blk) return 0;          /* one shell of faces per canopy */
-    if (nb == WC_B_TALL_GRASS || nb == WC_B_FLOWER || nb == WC_B_TORCH) return 1;
+    if (is_plant(nb)) return 1;
     /* water and lava are drawn opaque: a solid face against them is hidden,
      * and a water face against a solid block is hidden too */
     if (nb == WC_B_WATER || nb == WC_B_LAVA)
@@ -64,6 +70,21 @@ static void fill_chunk(int cx, int cz)
     int ci = cz * NCX + cx;
     int n = 0;
     int ymin = WY, ymax = 0;
+    /* top solid block of each column of the chunk plus a one block margin:
+     * faces deeper than a few blocks below it belong to dark caves, far too
+     * many to draw and invisible without a light source */
+    int top10[CH + 2][CH + 2];
+    for (int lz = -1; lz <= CH; lz++)
+        for (int lx = -1; lx <= CH; lx++) {
+            int wx = cx * CH + lx, wz = cz * CH + lz;
+            int t = 0;
+            if (wx >= 0 && wx < WX && wz >= 0 && wz < WZ)
+                for (int y = WY - 1; y >= 0; y--) {
+                    uint8_t b = world[widx(wx, y, wz)];
+                    if (b != WC_B_AIR && bdef[b].solid) { t = y; break; }
+                }
+            top10[lz + 1][lx + 1] = t;
+        }
     for (int lz = 0; lz < CH; lz++) {
         for (int lx = 0; lx < CH; lx++) {
             int x = cx * CH + lx, z = cz * CH + lz;
@@ -74,7 +95,7 @@ static void fill_chunk(int cx, int cz)
             for (int y = hi; y >= 0; y--) {
                 uint8_t blk = world[widx(x, y, z)];
                 if (blk == WC_B_AIR) continue;
-                if (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA) {
+                if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA)) {
                     /* tall grass, flower, torch: two crossed cut-out quads */
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
@@ -82,22 +103,29 @@ static void fill_chunk(int cx, int cz)
                     if (y > ymax) ymax = y;
                     continue;
                 }
-                if (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk)) {
+                int lit = (blk == WC_B_LAVA || blk == WC_B_TORCH);
+                if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 6) &&
+                    (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk))) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
                 }
-                if (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk)) {
+                if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 6) &&
+                    (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk))) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
                 }
-                if (x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
+                if ((lit || y >= top10[lz + 1][lx + 2] - 6) &&
+                    x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
                 }
-                if (x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
+                if ((lit || y >= top10[lz + 1][lx] - 6) &&
+                    x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
                 }
-                if (z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
+                if ((lit || y >= top10[lz + 2][lx + 1] - 6) &&
+                    z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
                 }
-                if (z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
+                if ((lit || y >= top10[lz][lx + 1] - 6) &&
+                    z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
                 }
                 if (y < ymin) ymin = y;
@@ -377,7 +405,13 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
 static int face_shade(int dir, int blk, int x, int y, int z)
 {
     static const int dirshade[8] = { 153, 153, 256, 128, 204, 204, 232, 232 }; /* +X -X +Y -Y +Z -Z diagonals */
-    int light = (int)(day_light >> 16);
+    /* light sampled in the open cell in front of the face: sky light scaled
+     * by the time of day plus the warm torch/lava light (see light_sample) */
+    static const int doff[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+    int lr, lg, lb;
+    if (dir < 6) light_sample(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2], &lr, &lg, &lb);
+    else light_sample(x, y, z, &lr, &lg, &lb);
+    int light = (lr * 2 + lg * 3 + lb) / 6;
     int m;
     if (blk == WC_B_TORCH || blk == WC_B_LAVA) m = 256;
     else {
@@ -396,13 +430,30 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
+    /* quick reject from the face centre: most faces of a visible chunk are
+     * behind the camera or outside the view cone. One transform + two plane
+     * tests cost far less than transforming and clipping the four corners. */
+    {
+        fix wx = (fix)((((bx << 16) + 32768)) - cam_ox);
+        fix wy = (fix)((((by << 16) + 32768)) - cam_oy);
+        fix wz = (fix)((((bz << 16) + 32768)) - cam_oz);
+        fix cx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        fix cy = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        fix cz = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        if (cz < -(FQ + FQ / 2)) return;
+        if (cz > 0) {
+            fix lx = fmul(cz, r_limx) + FQ;
+            fix ly = fmul(cz, r_tanh) + FQ;
+            if (cx > lx || cx < -lx || cy > ly || cy < -ly) return;
+        }
+    }
     int tile;
     if (dir == 2) tile = bdef[b].top;
     else if (dir == 3) tile = bdef[b].bottom;
     else tile = bdef[b].side;
     r_tex = tex_atlas[tile];
     r_m = face_shade(dir, blk, bx, by, bz);
-    r_cut = (tile == T_LEAVES || tile == T_TALL_GRASS || tile == T_FLOWER) ? 1 : 0;
+    r_cut = (is_plant(blk) || tile == T_LEAVES) ? 1 : 0;
     r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
 
     struct cpoly in[4], cl[8];
@@ -510,7 +561,7 @@ static int pano_yaw, pano_pitch;
 static void render_world(int ww, int wh)
 {
     (void)ww; (void)wh;
-    int rw = 256;
+    int rw = 232;
     int rh = (int)(((int64_t)rw * wh) / (ww > 0 ? ww : 820));
     if (rh < 120) rh = 120;
     if (rh > MAX_RH) rh = MAX_RH;
