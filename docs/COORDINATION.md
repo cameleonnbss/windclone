@@ -26,6 +26,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #29 — Animations et finitions Windows 11 : survol animé des vignettes du menu Démarrer, appui journalisé, respect de `ui_anim`, coins arrondis et ombres cohérents | `src/kernel/startmenu.c`, `tools/qemu-desktop.py`, `docs/FINITIONS.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/finition-survol.png` | 0.1.558 | livré sur `main`, `make` OK, scénario QEMU `finition11` vert sur l'ISO réelle, 1 capture réelle |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #28 — Lecteur multimédia Windows 11 : audio WAV/MP3/AAC, vidéo déléguée au vrai lecteur vidéo `vidplay`, barre de progression, volume, liste de lecture, « Ouvrir avec » accentué et mémorisé | `src/kernel/mediawin.c`, `src/kernel/explorer.c`, `tools/qemu-desktop.py`, `docs/MEDIA.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/media-*.png` | 0.1.559 | livré sur `main`, `make` OK, scénario QEMU `media11` vert sur l'ISO réelle, 3 captures réelles |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
