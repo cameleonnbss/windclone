@@ -40,7 +40,7 @@ def main():
 
     webdir = tempfile.mkdtemp(prefix="wc-upgrade-web-")
     web = subprocess.Popen(
-        [sys.executable, os.path.join(H.ROOT, "tools", "wcweb.py"), str(PORT), webdir],
+        [sys.executable, os.path.join(H.ROOT, "tools", "net", "wcweb.py"), str(PORT), webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
 
@@ -134,7 +134,7 @@ def main():
             "docs/upgrade.txt", find("cookies.txt")[0], snap_name))
 
         # 3. Build the NEW package on the simulated mirror and apply it.
-        subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "mkupdate.py"),
+        subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "build", "mkupdate.py"),
                         "--version", NEW, "--outdir", webdir], check=True)
         log3, mon3p, qmp3p = ("/tmp/wc-upgradee2e-update.log",
                               "/tmp/wc-upgradee2e-update-mon",

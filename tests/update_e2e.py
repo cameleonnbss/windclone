@@ -37,7 +37,7 @@ def main():
     good = tempfile.mkdtemp(prefix="wc-upd-good-")
     bad = tempfile.mkdtemp(prefix="wc-upd-bad-")
     badsig = tempfile.mkdtemp(prefix="wc-upd-badsig-")
-    mk = os.path.join(H.ROOT, "tools", "mkupdate.py")
+    mk = os.path.join(H.ROOT, "tools", "build", "mkupdate.py")
     subprocess.run([sys.executable, mk, "--version", NEW, "--outdir", good], check=True)
     subprocess.run([sys.executable, mk, "--version", NEW, "--outdir", bad, "--corrupt-hash"], check=True)
     subprocess.run([sys.executable, mk, "--version", NEW, "--outdir", badsig], check=True)
@@ -49,7 +49,7 @@ def main():
     web = []
     for port, d in ((PORT_GOOD, good), (PORT_BAD, bad), (PORT_BADSIG, badsig)):
         web.append(subprocess.Popen(
-            [sys.executable, os.path.join(H.ROOT, "tools", "wcweb.py"), str(port), d],
+            [sys.executable, os.path.join(H.ROOT, "tools", "net", "wcweb.py"), str(port), d],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     time.sleep(1.0)
 

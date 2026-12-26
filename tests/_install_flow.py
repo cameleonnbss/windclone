@@ -53,7 +53,7 @@ def main():
     print("    ok: install -> disk matches windclone-base.iso + 0x99 partition start=%d sectors=%d" % (start, count))
 
     import subprocess
-    r = subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "wc-fsck.py"), "check", disk],
+    r = subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "tests", "wc-fsck.py"), "check", disk],
                        capture_output=True, text=True)
     if r.returncode != 0 or "fsck: store ok" not in r.stdout:
         raise SystemExit("install: wc-fsck check failed on installed disk:\n" + r.stdout + r.stderr)

@@ -23,7 +23,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as H
 
-FSCK = os.path.join(H.ROOT, "tools", "wc-fsck.py")
+FSCK = os.path.join(H.ROOT, "tools", "tests", "wc-fsck.py")
 MAGIC = b"WINDCLONE-DISK"
 
 

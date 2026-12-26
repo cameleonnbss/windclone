@@ -147,7 +147,7 @@ def main():
         return proc, mon, log
 
     def fsck_check(disk_copy):
-        r = subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "wc-fsck.py"),
+        r = subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "tests", "wc-fsck.py"),
                             "check", disk_copy], capture_output=True, text=True)
         if r.returncode != 0 or "fsck: store ok" not in r.stdout:
             raise SystemExit("usb: wc-fsck.py check failed after repair:\\n" + r.stdout + r.stderr)

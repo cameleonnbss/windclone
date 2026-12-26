@@ -40,7 +40,7 @@ def next_version(version):
 
 
 def load_qd():
-    path = os.path.join(ROOT, "tools", "qemu-desktop.py")
+    path = os.path.join(ROOT, "tools", "qemu", "qemu-desktop.py")
     spec = importlib.util.spec_from_file_location("wc_qemu_desktop", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -119,7 +119,7 @@ def mkiso_variant(out, entry, cfg=None, extra_cmdline=None):
     """Build a temporary ISO from the workspace isodir/ with ENTRY moved first
     (1 s timeout), optionally replacing boot/autoinstall.cfg and appending
     tokens to the entry's cmdline. Returns the output path."""
-    cmd = [os.path.join(ROOT, "tools", "mkiso-variant.sh"), out, entry]
+    cmd = [os.path.join(ROOT, "tools", "build", "mkiso-variant.sh"), out, entry]
     cmd.append(cfg or "")
     cmd.append(extra_cmdline or "")
     subprocess.run(cmd, cwd=ROOT, check=True)

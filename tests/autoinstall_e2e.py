@@ -89,7 +89,7 @@ def main():
         qd._wc_close(proc, mon)
 
     H.check_installed_image(qd, disk, base)
-    r = subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "wc-fsck.py"),
+    r = subprocess.run([sys.executable, os.path.join(H.ROOT, "tools", "tests", "wc-fsck.py"),
                         "check", disk], capture_output=True, text=True)
     if r.returncode != 0 or "fsck: store ok" not in r.stdout:
         raise SystemExit("autoinstall: wc-fsck check failed:\n" + r.stdout + r.stderr)
