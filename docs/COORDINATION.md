@@ -38,6 +38,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #38 — Autostart réel des applications (`/startup.ini`) et onglet Démarrage actif du Gestionnaire des tâches : ajout, activation/désactivation persistantes, lancement au boot | `src/kernel/startup.c`, `src/kernel/startup.h`, `src/kernel/taskmgr.c`, `src/kernel/kernel.c`, `tools/qemu-desktop.py`, `docs/TACHES.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/taches-demarrage.png` | 0.1.566 | livré sur `main`, `make` OK, scénario QEMU `startup11` vert sur l'ISO 0.1.566 (calc lancée puis désactivée et ignorée après redémarrage), 1 capture réelle |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #39 — Validation Explorateur sur l'ISO 0.1.567 : renommer en place/Ctrl+A/Suppr→Corbeille (`exkeys`) et recherche filtrée/triée (`exsearch`), captures réelles | `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/explorateur-recherche.png`, `captures/explorateur-renommer.png` | 0.1.567 | livré sur `main`, `make` OK, scénarios QEMU `exkeys` et `exsearch` verts sur l'ISO 0.1.567, 2 captures réelles |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
