@@ -88,8 +88,8 @@ static int map_stack(void)
             serial_write("user: out of frames while building the stack\n");
             return -1;
         }
+        memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
     }
-    memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
     paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER | PTE_NX);
     return 0;
 }

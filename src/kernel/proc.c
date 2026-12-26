@@ -672,12 +672,11 @@ int proc_create(const char *path, int argc, const char *const *argv,
     struct elf_report rep;
     uint64_t rsp = 0;
     int rc = -1;
-    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096) + 1;  /* + TLS page */
-    unsigned image_cap = PROC_MEM_LIMIT_PAGES > stack_pages
-                       ? PROC_MEM_LIMIT_PAGES - stack_pages : 0;
-    if (elf_load_pages((int)fd, &rep, p->pages, image_cap,
-                       &p->npages) == 0 &&
-        proc_setup_stack(p, argc, argv, &rsp) == 0) {
+    /* Stack and TLS anchor first: the ELF loader fills the TLS pool below
+     * the anchor and needs the anchor page already mapped for its table. */
+    if (proc_setup_stack(p, argc, argv, &rsp) == 0 &&
+        elf_load_pages((int)fd, &rep, p->pages, PROC_MEM_LIMIT_PAGES,
+                       &p->npages) == 0) {
         rc = 0;
     }
 
@@ -1074,13 +1073,11 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     struct elf_report rep;
     memset(&rep, 0, sizeof rep);
     uint64_t rsp = 0;
-    unsigned stack_pages = (unsigned)(USER_STACK_SIZE / 4096);
-    unsigned image_cap = PROC_MEM_LIMIT_PAGES > stack_pages
-                       ? PROC_MEM_LIMIT_PAGES - stack_pages : 0;
-    int rc = elf_load_pages((int)fd, &rep, tmp.pages, image_cap, &tmp.npages);
-    vfs_close((int)fd);
+    int rc = proc_setup_stack(&tmp, argc, argv, &rsp);
     if (rc == 0)
-        rc = proc_setup_stack(&tmp, argc, argv, &rsp);
+        rc = elf_load_pages((int)fd, &rep, tmp.pages, PROC_MEM_LIMIT_PAGES,
+                            &tmp.npages);
+    vfs_close((int)fd);
     paging_set_table_sink(NULL, NULL, 0);
     if (rc != 0) {
         paging_set_working(old_working);

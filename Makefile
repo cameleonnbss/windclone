@@ -35,7 +35,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/mpy
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -247,6 +247,34 @@ build/pietest: build/pietest.o
 	$(CC) -nostdlib -pie -Wl,-e,_start -Wl,--no-dynamic-linker \
 	    -Wl,--build-id=none -Wl,-s -o $@ $<
 
+# ET_DYN/PIE static TLS test (v0.1.513): PT_TLS + __thread in -fPIE code.
+build/tlstest.o: src/user/tlstest.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -fPIE -c $< -o $@
+
+build/tlstest: build/tlstest.o
+	$(CC) -nostdlib -pie -Wl,-e,_start -Wl,--no-dynamic-linker \
+	    -Wl,--build-id=none -Wl,-s -o $@ $<
+
+# Shared library loaded by the kernel at startup (v0.1.514).
+build/libwc.o: src/user/libwc.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -fPIC -c $< -o $@
+
+build/libwc.so: build/libwc.o
+	$(CC) -nostdlib -shared -Wl,-soname,libwc.so -Wl,--hash-style=sysv \
+	    -Wl,--build-id=none -Wl,-s -o $@ $<
+
+build/libtest.o: src/user/libtest.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -fPIC -c $< -o $@
+
+build/libtest: build/libtest.o build/libwc.so
+	$(CC) -nostdlib -pie -Wl,-e,_start -Wl,--no-dynamic-linker \
+	    -Wl,--hash-style=sysv -Wl,--allow-shlib-undefined \
+	    -Wl,--build-id=none -Wl,-s -o $@ $< \
+	    -Lbuild -lwc
+
 # First C++ program: /bin/expr (v0.1.479).
 build/cxx_runtime.o: src/user/cxx/runtime.cpp src/user/cxx/runtime.hpp $(USER_HDRS)
 	@mkdir -p build
@@ -412,7 +440,7 @@ test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/boot-check.py windclone.iso 120
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) $(WIN32_DLL) $(PE_APPS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so $(WIN32_DLL) $(PE_APPS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
 	./tools/mkinitrd.sh $(INITRD)
 

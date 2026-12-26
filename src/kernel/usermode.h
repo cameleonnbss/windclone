@@ -31,6 +31,19 @@
  * it at function entry). Every address space maps the same virtual page. */
 #define USER_TLS_ADDR    (USER_STACK_BOTTOM - 0x1000ULL)
 
+/* Static TLS blocks live in a small pool just below the anchor page, ending at
+ * USER_TLS_ADDR. The loader allocates blocks top-down (variant II); the anchor
+ * page keeps the per-module block base table at FS:16, FS:24, ... and the
+ * kernel-provided __tls_get_addr stub lives on its own executable page. */
+#define USER_TLS_POOL_PAGES 4
+#define USER_TLS_POOL_BASE  (USER_TLS_ADDR - USER_TLS_POOL_PAGES * 0x1000ULL)
+#define USER_TLS_STUB_ADDR  0x30000000ULL
+
+/* Shared libraries loaded by the kernel at startup get fixed 32 MiB slots. */
+#define USER_LIB_BASE    0x40000000ULL
+#define USER_LIB_STRIDE  0x02000000ULL
+#define ELF_MAX_LIBS     4
+
 /* Ceiling for a program's whole address space. The kernel and the HHDM live
  * at bit 47 and above, so the entire lower half is technically free; we stop
  * at 2 GiB to leave a wide, obvious gap and to keep every user address
