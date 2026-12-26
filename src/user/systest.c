@@ -662,6 +662,93 @@ static int test_statfs(void)
     return 0;
 }
 
+/* Identity and permissions (0.1.576): real uid/gid from the kernel, owner
+ * check on chmod, root-only chown, read/write enforcement by open()/access().
+ * Works both from a root shell and from the normal desktop account. */
+static int test_users(void)
+{
+    long uid0 = wc_getuid();
+    long gid0 = wc_getgid();
+    if (uid0 < 0 || gid0 < 0)
+        return 1;
+    const char *q = "/tmp/users-probe";
+    long fd = wc_open_flags(q, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 2;
+    if (wc_write(fd, "secret", 6) != 6) {
+        wc_close(fd);
+        return 3;
+    }
+    wc_close(fd);
+    struct wc_stat st;
+    if (wc_stat(q, &st) != 0)
+        return 4;
+    if (st.uid != (uint32_t)uid0 || st.gid != (uint32_t)gid0)
+        return 5;
+    if (wc_chmod(q, 0600) != 0)
+        return 6;
+    if (wc_access(q, WC_R_OK) != 0 || wc_access(q, WC_W_OK) != 0)
+        return 7;
+
+    if (uid0 == 0) {
+        /* Root bypasses the mode bits: it can still read a 0000 file, then
+         * give the file to the normal account and drop identity. */
+        if (wc_chmod(q, 0000) != 0)
+            return 8;
+        fd = wc_open(q);
+        if (fd < 0)
+            return 9;
+        char b[8];
+        long got = wc_read(fd, b, 6);
+        wc_close(fd);
+        if (got != 6 || b[0] != 's')
+            return 10;
+        if (wc_chown(q, 1000, 1000) != 0)
+            return 11;
+        if (wc_setgid(1000) != 0)
+            return 12;
+        if (wc_setuid(1000) != 0)
+            return 13;
+        if (wc_getuid() != 1000 || wc_getgid() != 1000)
+            return 14;
+    } else {
+        /* A normal account cannot give the file away nor gain root. */
+        if (wc_chown(q, 0, 0) == 0)
+            return 15;
+        if (wc_setuid(0) == 0)
+            return 16;
+        if (wc_chmod(q, 0000) != 0)
+            return 17;
+    }
+
+    /* Normal account: chmod by the owner changes real access. */
+    if (wc_chmod(q, 0600) != 0)
+        return 18;
+    fd = wc_open(q);
+    if (fd < 0)
+        return 19;
+    wc_close(fd);
+    if (wc_chmod(q, 0400) != 0)
+        return 20;
+    if (wc_access(q, WC_W_OK) == 0)
+        return 21;
+    fd = wc_open_flags(q, WC_O_WRONLY | WC_O_TRUNC);
+    if (fd >= 0) {
+        wc_close(fd);
+        return 22;
+    }
+    fd = wc_open(q);
+    if (fd < 0)
+        return 23;
+    wc_close(fd);
+    if (wc_chown(q, 1000, 1000) == 0)
+        return 24;                 /* chown stays root-only */
+    if (wc_unlink(q) != 0)
+        return 25;
+    out("systest: users ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -675,6 +762,7 @@ void _start(int argc, char **argv)
     if ((r = test_proc_extended()) != 0) { out("systest: FAIL proc extended\n"); wc_exit(r); }
     if ((r = test_proc_sys_more()) != 0) { out("systest: FAIL proc sys more\n"); wc_exit(r); }
     if ((r = test_statfs()) != 0) { out("systest: FAIL statfs\n"); wc_exit(r); }
+    if ((r = test_users()) != 0) { out("systest: FAIL users\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);
 }

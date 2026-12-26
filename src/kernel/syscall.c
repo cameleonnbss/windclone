@@ -52,6 +52,7 @@
 #include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
 #include "log.h"      /* unknown syscalls land in the error journal */
 #include "desktop.h"  /* spawn_win opens a window for the child */
+#include "perm.h"     /* real uid/gid permission checks for access() */
 #include "timer.h"    /* ticks() for the video player's clock */
 #include "perf.h"
 #include "fds.h"
@@ -2329,11 +2330,15 @@ void syscall_handler(struct syscall_frame *f)
             f->rax = (uint64_t)sr;
             break;
         }
-        int ok = 1;
-        if ((mode & WC_R_OK) && (st.mode & 0444u) == 0) ok = 0;
-        if ((mode & WC_W_OK) && (st.mode & 0222u) == 0) ok = 0;
-        if ((mode & WC_X_OK) && (st.mode & 0111u) == 0) ok = 0;
-        f->rax = ok ? 0 : (uint64_t)(int64_t)WC_EPERM;
+        struct proc *ap = proc_current_proc();
+        uint32_t au = ap ? ap->uid : 0u;
+        uint32_t ag = ap ? ap->gid : 0u;
+        int want = 0;
+        if (mode & WC_R_OK) want |= PERM_R;
+        if (mode & WC_W_OK) want |= PERM_W;
+        if (mode & WC_X_OK) want |= PERM_X;
+        int ok = perm_check(st.mode, st.uid, st.gid, au, ag, want);
+        f->rax = ok ? 0 : (uint64_t)(int64_t)WC_EACCES;
         break;
     }
 
@@ -2451,6 +2456,46 @@ void syscall_handler(struct syscall_frame *f)
     case SYS_MSYNC:
         f->rax = (uint64_t)sys_msync_impl(f->rdi, f->rsi, f->rdx);
         break;
+
+    case SYS_GETUID: {
+        struct proc *up = proc_current_proc();
+        f->rax = up ? up->uid : 0u;
+        break;
+    }
+
+    case SYS_GETGID: {
+        struct proc *gp = proc_current_proc();
+        f->rax = gp ? gp->gid : 0u;
+        break;
+    }
+
+    case SYS_SETUID: {
+        struct proc *sp = proc_current_proc();
+        uint32_t want = (uint32_t)f->rdi;
+        if (sp == NULL)
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        else if (sp->uid == 0 || want == sp->uid) {
+            sp->uid = want;
+            f->rax = 0;
+        } else {
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        }
+        break;
+    }
+
+    case SYS_SETGID: {
+        struct proc *sg = proc_current_proc();
+        uint32_t want = (uint32_t)f->rdi;
+        if (sg == NULL)
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        else if (sg->uid == 0 || want == sg->gid) {
+            sg->gid = want;
+            f->rax = 0;
+        } else {
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        }
+        break;
+    }
 
     case SYS_STATFS: {
         char path[USER_PATH_MAX];

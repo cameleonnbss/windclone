@@ -22,6 +22,9 @@
 #include "proc.h"
 #include "unixfs.h"
 #include "procfs.h"
+#include "perm.h"
+
+static void vfs_current_ids(uint32_t *uid, uint32_t *gid);
 
 /* FAT files opened through the VFS are buffered in one static buffer per
  * descriptor and flushed (whole file, atomically via the FAT driver) on
@@ -708,6 +711,8 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     if (norm != 0)
         return norm;
 
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
     int idx = tmpfs_lookup(name);
     int made_it = 0;
     if (idx >= 0 && tmpfs_isdir(name) == 1)
@@ -723,9 +728,24 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         return WC_EEXIST;         /* O_EXCL only means something next to O_CREAT,
                                    * and this is the case it exists for */
     }
-    if (want_write && (tmpfs_readonly(idx) ||
-                       (tmpfs_mode(idx) && (tmpfs_mode(idx) & 0222u) == 0)))
-        return WC_EPERM;          /* attribute Lecture seule or chmod 444 */
+    if (made_it) {
+        /* A new file belongs to its creator, with the process umask applied
+         * to the default 0644. */
+        struct proc *cp = proc_current_proc();
+        uint32_t um = cp ? (cp->umask & 0777u) : 0u;
+        tmpfs_set_uidgid(idx, cuid, cgid);
+        tmpfs_set_mode(idx, 0100644u & ~um);
+    } else {
+        /* Owner / group / other check on the low nine bits; root bypasses. */
+        int need = mode == WC_O_RDONLY ? PERM_R
+                 : mode == WC_O_WRONLY ? PERM_W
+                 : (PERM_R | PERM_W);
+        if (!perm_check(tmpfs_mode(idx), tmpfs_uid(idx), tmpfs_gid(idx),
+                        cuid, cgid, need))
+            return WC_EACCES;
+    }
+    if (want_write && tmpfs_readonly(idx))
+        return WC_EPERM;          /* attribute Lecture seule */
     if (trunc && want_write && idx >= 0)
         tmpfs_truncate(idx);
     /* O_TRUNC on a read-only open is ignored rather than obeyed. A flag that
@@ -1077,6 +1097,13 @@ int64_t vfs_set_readonly(const char *path, int readonly)
     return 0;
 }
 
+static void vfs_current_ids(uint32_t *uid, uint32_t *gid)
+{
+    struct proc *p = proc_current_proc();
+    *uid = p ? p->uid : 0u;
+    *gid = p ? p->gid : 0u;
+}
+
 int64_t vfs_truncate(const char *path, uint64_t len)
 {
     if (path == NULL || path[0] == '\0')
@@ -1093,6 +1120,13 @@ int64_t vfs_truncate(const char *path, uint64_t len)
     if (rr != 0) return rr;
     int idx = tmpfs_lookup(name);
     if (idx < 0) return WC_ENOENT;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    if (tmpfs_readonly(idx))
+        return WC_EPERM;
+    if (!perm_check(tmpfs_mode(idx), tmpfs_uid(idx), tmpfs_gid(idx),
+                    cuid, cgid, PERM_W))
+        return WC_EACCES;
     return tmpfs_resize(idx, len);
 }
 
@@ -1396,7 +1430,12 @@ int64_t vfs_mkdir(const char *path)
      * every other mutation here. Explorer tested `r == 0`, so the first folder
      * worked and every later one created a directory but showed an error. */
     int made = tmpfs_mkdir(name);
-    return made < 0 ? made : 0;
+    if (made < 0)
+        return made;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    tmpfs_set_uidgid(made, cuid, cgid);
+    return 0;
 }
 
 int64_t vfs_stat(const char *path, struct wc_stat *st)
@@ -1516,6 +1555,10 @@ int64_t vfs_chmod(const char *path, uint32_t mode)
     int idx = tmpfs_lookup(name);
     if (idx < 0)
         return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    if (!perm_can_chmod(tmpfs_uid(idx), cuid))
+        return WC_EACCES;         /* only the owner or root may chmod */
     uint32_t type = tmpfs_isdir(name) == 1 ? WC_S_IFDIR : WC_S_IFREG;
     tmpfs_set_mode(idx, type | (mode & 0777u));
     return 0;
@@ -1542,6 +1585,10 @@ int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
     int idx = tmpfs_lookup(name);
     if (idx < 0)
         return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    if (!perm_can_chown(cuid))
+        return WC_EACCES;         /* only root may chown */
     tmpfs_set_uidgid(idx, uid, gid);
     return 0;
 }
