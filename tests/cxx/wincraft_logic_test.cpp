@@ -1,7 +1,7 @@
 // Host unit test for the WinCraft game classes (inventory, crafting, chest,
 // options). Same header as the kernel interface. SPDX-License-Identifier: MIT
 extern "C" int printf(const char *fmt, ...);
-#include "wincraft_logic.hpp"
+#include "../../src/kernel/include/wincraft_logic.hpp"
 
 using namespace wc;
 

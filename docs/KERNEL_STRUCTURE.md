@@ -1,0 +1,54 @@
+# Structure du noyau WindClone (0.1.545)
+
+Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
+des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
+rangée par responsabilité dans `src/kernel/` :
+
+| Dossier | Rôle |
+| --- | --- |
+| `init/` | Point d'entrée `kernel.c`, séquence de boot et auto-tests. |
+| `arch/x86/` | GDT, IDT, stubs d'interruption, `thread_ctx_switch`, copies asm. |
+| `mm/` | `pmm.c` (pages), `buddy.c` (blocs contigus), `zones.c` (DMA/NORMAL, stats, auto-test), `paging.c` (4 niveaux, NX, USER, garde NULL), `kmalloc.c` (tas noyau), `mmap.c`. |
+| `kernel/` | `sched.c`, `proc.c`, `thread.c` (threads noyau, wait queues, mutex), `runqueue.c` (arbre rouge-noir), `syscall.c`, `module.c` (chargeur `.wcm`), ELF/PE, journal, énergie. |
+| `fs/` | `vfs.c` (descripteurs), `mount.c` (montages + inodes), `tmpfs.c`, `fat.c`/`fat16.c`, `initrd.c`, `root_store.c`, `unixfs.c`, `procfs.c`. |
+| `drivers/` | Un fichier par pilote : clavier, souris (façade module), e1000, ATA/AHCI, disque, VBE/VGA, graphismes, timer, série, audio, PCI, RTC, plus `driver.c` (couche d'enregistrement). |
+| `net/` | `net.c` (ethernet/IPv4/UDP/DHCP), `tcp.c`, `socket.c` (sockets BSD), `http.c`, `dns.c`, `tls.c`. |
+| `ipc/` | `pipes.c` (tubes), `ipc.c` (files de messages et sémaphores avec attente). |
+| `crypto/` | AES, SHA, grand nombres, courbes EC, certificats, aléatoire. |
+| `lib/` | Chaînes, décompression, zip, enveloppes Rust, arbre rouge-noir, codecs média. |
+| `ui/` | Bureau, fenêtres, applications intégrées et shell. |
+| `include/` | En-têtes du noyau, contrats partagés (`wcabi.h`), API (driver, module, socket, mm, mount, thread, ipc). |
+| `modules/` (`src/modules/`) | Source du module `ps2mouse` (`mouse.c`) compilée en `build/mouse.wcm`. |
+
+## Commandes shell ajoutées
+
+- `mmstats` : zones DMA/NORMAL, blocs buddy par ordre, tas, protections.
+- `drivers` : pilotes enregistrés (nom, classe, état, description).
+- `mounts` : montages `/` (initrd, ro), `/tmp` (tmpfs, rw), volumes FAT + inodes.
+- `modules` / `lsmod` : modules `.wcm` chargés, licence, taille, symboles.
+- `sockets` : sockets actifs (UDP/TCP), pid et port.
+
+## Auto-tests au démarrage (journal série)
+
+- `mm: zones ...` puis `mm: buddy selftest ok` (bloc ordre 3 aligné, motif,
+  libération, allocation DMA sous 16 MiB, compteurs).
+- `threads: listes, rbtree, mutex et wait queue ok`, `ipc: msgqueue ok`,
+  `ipc: semaphore ok`, `threads: selftest ok`.
+- `drivers: registered 13 ...`, `vfs: mounts ...`.
+- `module: loaded /modules/mouse.wcm name=ps2mouse license=MIT ...`,
+  `module: ps2mouse init=ok`, `mouse: 8042 aux channel live` (via module).
+- `sockets: udp bind/getsockname/close ok`, `sockets: tcp open/send/close ok`,
+  `sockets: selftest ok`.
+
+## Modules `.wcm`
+
+Format : ELF64 relogeable (`ET_REL`, `EM_X86_64`) compilé avec
+`-mcmodel=large`. Section `.wcm_meta` : magie `WCM1`, ABI, version, nom,
+licence, `init`, `exit`. Le chargeur alloue l'image dans le tas, copie les
+sections `SHF_ALLOC`, résout les symboles indéfinis contre la table `ksyms`
+du noyau (`serial_write`, `serial_write_hex`, `gfx_ready`, `gfx_width`,
+`gfx_height`, `pic_unmask`, `kmalloc`, `kfree`, `pmm_alloc_frame`,
+`pmm_free_frame`, `paging_map_page`), applique les relocations
+`R_X86_64_64`, `PC32`, `PLT32`, `32`, `32S`, `PC64`, puis appelle `init`.
+Le pilote souris PS/2 est chargé depuis `/modules/mouse.wcm` ; la façade
+`drivers/mouse_stub.c` relie les appels `mouse_*` du noyau au module.

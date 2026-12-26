@@ -645,3 +645,23 @@ shell lexer token limit) runs `/bin/wcinfo /tmp/wcinfo.txt`, restores the
 archive made earlier into `/tmp/restored`, checks the restored `fib.py`
 content, and searches `/lib/python` with `/bin/findpkg wc*`. `make test-python`
 and `tools/local-test.sh` require the wcinfo/wcbackup/findpkg/restored markers.
+
+## Refonte du noyau : structure, mm, pilotes, VFS, threads, modules, sockets (0.1.545)
+
+- Arborescence Linux-like : `init/`, `arch/x86/`, `mm/`, `kernel/`, `fs/`,
+  `drivers/`, `net/`, `ipc/`, `crypto/`, `lib/`, `ui/`, `include/`, plus
+  `src/modules/` pour les modules `.wcm` (voir `docs/KERNEL_STRUCTURE.md`).
+- `mm/` : allocateur buddy (ordres 0..10) derriere pmm, zones DMA (16 MiB) et
+  NORMAL, statistiques `mmstats`, auto-test au boot (`mm: buddy selftest ok`).
+- `drivers/` : couche d'enregistrement (`driver.c`) et commande `drivers`
+  (13 pilotes integres) ; le pilote souris PS/2 est devenu le module
+  `/modules/mouse.wcm` charge au demarrage.
+- `fs/` : tableau de montages (`/` initrd ro, `/tmp` tmpfs rw, volumes FAT) et
+  cache d'inodes references par chaque descripteur ouvert ; commande `mounts`.
+- `kernel/` : threads noyau cooperatifs, mutex, wait queues, files de messages
+  et semaphores (`ipc/`), file d'attente ordonnanceur en arbre rouge-noir
+  (`runqueue.c`), listes circulaires intrusives (`include/list.h`).
+- `net/` : sockets BSD (`socket.c`) au-dessus de l'UDP et du TCP existants ;
+  auto-test socket UDP/TCP au boot ; commande `sockets`.
+- Aucune regression de build : `make`, `make test-cxx` et le scenario QEMU
+  `procinfo` passent ; version 0.1.545.

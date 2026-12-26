@@ -1,5 +1,5 @@
 /* WindClone Task Manager model (C++17, freestanding). */
-#include "taskmgr_model.hpp"
+#include "../include/taskmgr_model.hpp"
 
 namespace wcl {
 

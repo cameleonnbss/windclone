@@ -60,3 +60,24 @@ bureau. Voir `docs/TETRIS.md` et `docs/SOLITAIRE.md`.
 ## Polices et icônes du bureau
 
 Voir les crédits généraux du bureau dans `ICONS.md` et `docs/`.
+
+## Idées reprises de Linux et BSD
+
+Trois mécanismes du noyau sont des idées connues de Linux et BSD. Le code
+WindClone correspondant a été réécrit pour ce dépôt (licence MIT) ; aucune
+ligne n'est copiée des projets d'origine. Les idées et les interfaces
+générales sont créditées ici, comme demandé.
+
+| Idée | Origine et licence | Fichiers WindClone |
+| --- | --- | --- |
+| Arbre rouge-noir pour l'ordonnanceur : taches PRETES rangées par (vruntime, ordre de scan), élection du minimum en O(log n) | Linux, `lib/rbtree.c` et `include/linux/rbtree.h` (GPL-2.0) ; algorithme CLRS, largement repris aussi par BSD | `src/kernel/include/rbtree.h`, `src/kernel/lib/rbtree.c`, `src/kernel/include/runqueue.h`, `src/kernel/kernel/runqueue.c` (utilisé par `src/kernel/kernel/proc.c`) |
+| Listes circulaires intrusives : le maillon est dans la structure, la tête est un anneau à deux maillons, zéro allocation | Linux, `include/linux/list.h` (GPL-2.0) | `src/kernel/include/list.h` (threads et wait queues) |
+| Allocateur buddy : pages libres par ordre 0..10, blocs alignés, fusion avec le jumeau | Linux, `mm/page_alloc.c` (GPL-2.0) ; idée d'origine BSD (allocateur de McNutt) | `src/kernel/include/buddy.h`, `src/kernel/mm/buddy.c`, branché dans `src/kernel/mm/pmm.c` |
+
+## Modules `.wcm`
+
+Le chargeur de modules (`src/kernel/kernel/module.c`) est un code maison MIT.
+Le format ELF64 relogeable et les types de relocations x86_64 viennent de la
+spécification publique ELF/System V ABI (aucune licence de code requise). Le
+pilote souris PS/2 est le pilote transformé en module : `src/modules/mouse.c`,
+compilé en `build/mouse.wcm`, avec la façade `src/kernel/drivers/mouse_stub.c`.

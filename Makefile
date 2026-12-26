@@ -422,10 +422,10 @@ build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/includ
 
 build/wincraft_logic_test: tests/cxx/wincraft_logic_test.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_logic_test.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/wincraft_logic_test.cpp
 build/wincraft_survival_test: tests/cxx/wincraft_survival_test.cpp src/kernel/include/wincraft_survival.h
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_survival_test.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/wincraft_survival_test.cpp
 
 build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
 	@mkdir -p build
@@ -647,4 +647,4 @@ clean:
 # the stale .o: USER_ARG_MAX was raised in usermode.h while proc.o still refused
 # a wider command line, and the mismatch only showed up at run time. -include
 # tolerates the first build, when no .d exists yet.
--include $(wildcard build/*.d)
+-include $(wildcard build/*.d build/*/*.d build/*/*/*.d)
