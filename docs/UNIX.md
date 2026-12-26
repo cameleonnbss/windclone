@@ -249,11 +249,17 @@ read/write/seek/readline/readlines, `import` from disk (`sys.path` contains
 `""`, `/lib/python` and `/tests/python`), `sys.argv`, and `range`, `len`,
 `sorted`, `sum`, `str`, `int`, `round`, etc.
 
-Two OS utilities are written in embedded Python and shipped in
-`/lib/python`: `sysinfo.py` (reads `/proc/version`, `/proc/uptime`,
-`/proc/meminfo`, `/sys/kernel/hostname`) and `wordcount.py FILE` (wc-style
-lines/words/bytes); `wclib.py` is an importable helper module. The REPL
-echoes input and prompts on a terminal, and stays quiet when stdin is a pipe.
+OS utilities are written in embedded Python and shipped in `/lib/python`:
+`sysinfo.py` (reads `/proc/version`, `/proc/uptime`, `/proc/meminfo`,
+`/sys/kernel/hostname`), `wordcount.py FILE` (wc-style lines/words/bytes),
+`backup.py SRC_DIR [OUT.tar]` (recursive plain ustar tar archive) and
+`findfile.py PATTERN [START_DIR]` or `-c TEXT [START_DIR]` (recursive file
+name/content search); `wclib.py` is an importable helper module. The Python
+`os` module on the VFS provides `listdir`, `stat`, `mkdir`, `remove`,
+`rmdir`, `rename`, `chdir`, `getcwd` and `sync`. `sysinfo`, `backup` and
+`findfile` are also installed as `/bin` commands (`#!/bin/mpy`) and run from
+`/bin/sh` and cmd. The REPL echoes input and prompts on a terminal, and stays
+quiet when stdin is a pipe.
 
 `make test-python` boots the ISO headless and checks the script markers
 produced by the boot self-test: the original scripts plus `float.py`,
@@ -264,7 +270,8 @@ utilities) as a scheduled process. `python3 tools/qemu-desktop.py
 windclone.iso mpyrepl` drives the interactive REPL in the terminal (prompt,
 expression, multiline block). The same marker `step: python ok (MicroPython
 interpreter /bin/mpy, scripts via /bin/sh)` is required by the BIOS/UEFI
-boot checks.
+boot checks. `backup` and `findfile` are exercised by the boot self-test
+(`PYTEST backup`, `PYTEST findfile` markers).
 
 ## Base tools in `/bin`
 

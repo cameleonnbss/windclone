@@ -377,6 +377,11 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "PYTEST repl: 3.5" "PYTEST sysinfo: windclone uptime " \
             "WindClone system report" "report saved: /tmp/sysinfo.txt" \
             "PYTEST wc: 9 74 396 /etc/motd" \
+            "backup: archived " "PYTEST backup: python " \
+            "PYTEST backup tar: True True True" \
+            "PYTEST findfile: True 1" "PYTEST findfile: False 1" \
+            "findfile: 1 match(es) for fib.py in /tests/python" \
+            "findfile: 1 match(es) for text 'PYTEST fib' in /tests/python" \
             "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \

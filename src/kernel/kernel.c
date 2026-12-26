@@ -1094,9 +1094,21 @@ void kmain_c(void)
                         " && /bin/sysinfo /tmp/sysinfo.txt"
                         " && /bin/head -1 /tmp/sysinfo.txt"
                         " && /bin/mpy /lib/python/wordcount.py /etc/motd"
+                        " && /bin/backup /tests/python /tmp/backup.tar"
+                        " && /bin/mpy -c \"f=open('/tmp/backup.tar');d=f.read();f.close();print('PYTEST backup tar:', 'ustar' in d, 'python/fib.py' in d, 'PYTEST fib' in d)\""
                     };
                     if (proc_create("/bin/sh", 3, sh_argv, 0) < 0)
                         panic("py: cannot create /bin/sh process");
+                    proc_run_all();
+                    /* The boot command line is close to the shell lexer's token
+                     * budget, so the search utility runs in its own /bin/sh. */
+                    const char *sh2_argv[3] = {
+                        "sh", "-c",
+                        "/bin/findfile fib.py /tests/python"
+                        " && /bin/findfile -c \"PYTEST fib\" /tests/python"
+                    };
+                    if (proc_create("/bin/sh", 3, sh2_argv, 0) < 0)
+                        panic("py: cannot create /bin/sh process (findfile)");
                     proc_run_all();
                     serial_write("step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)\n");
                 }

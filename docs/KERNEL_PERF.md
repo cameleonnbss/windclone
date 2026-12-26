@@ -523,3 +523,27 @@ hit zones, dropdowns, tab strip clamping/close/plus, line height, wrap
 columns, caret columns with fake measures). The boot self-test prints
 `cxx: notewin layout selftest ...` and `step: cxx notewin layout ok ...`,
 and `tools/local-test.sh` requires them.
+
+## Embedded Python system utilities: module os, /bin/backup and /bin/findfile (0.1.509)
+
+The MicroPython port now registers a real `os` module (`modos.c`, on the
+WindClone VFS syscalls): `listdir`, `stat` (mode, size, mtime, type, uid,
+gid), `mkdir`, `remove`/`unlink`, `rmdir`, `rename`, `chdir`, `getcwd` and
+`sync`. Two system utilities written in Python are installed both under
+`/lib/python` and as `/bin` commands with a `#!/bin/mpy` shebang, so `/bin/sh`
+and the kernel cmd shell launch them through `/bin/mpy`:
+
+- `/bin/backup SRC_DIR [OUT.tar]`: recursive archive into a plain ustar tar
+  (512-byte blocks, directory entries, base folder as root entry, two zero
+  end blocks), using `os.listdir`/`os.stat` and `open()`.
+- `/bin/findfile PATTERN [START_DIR]`: recursive name search (substring or
+  `*`/`?` wildcard) and `/bin/findfile -c TEXT [START_DIR]` content search,
+  skipping `/proc`, `/sys`, `/dev` and `/net`; exits 1 when nothing matches.
+
+The boot self-test archives `/tests/python` to `/tmp/backup.tar` and checks
+the tar header/name/payload inline, then runs `findfile` in both modes from a
+second `/bin/sh -c` (the first boot command stays under the shell lexer's
+`SH_TOK_MAX` budget). `make test-python` and `tools/local-test.sh` require
+the backup/findfile markers; the cmd prompt path (`shell_launch` on a typed
+line) was checked in a QEMU desktop run with a program window, exit code 0
+and the same backup/findfile output.
