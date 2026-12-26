@@ -6410,7 +6410,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
 
     /* Open-with popup. */
     if (ex_openwith) {
-        const char *apps[6] = { "Bloc-notes", "WordPad", "Photos", "Lecteur multimedia", "Visionneuse PDF", "Annuler" };
+        const char *apps[6] = { "Bloc-notes", "WordPad", "Photos", "Lecteur multimédia", "Visionneuse PDF", "Annuler" };
         int dw = 220, dh = 6 * 24 + 16;
         int dx = x + (w - dw) / 2;
         int dy = y + (h - dh) / 2;
