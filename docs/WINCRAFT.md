@@ -14,6 +14,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
 | `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
 | `src/kernel/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
+| `src/kernel/wincraft_caves.h` | C | Étape 14 : règles pures des grottes (cavernes + tunnels, plafond fermé, lave sous Y ≤ 7), minerais par profondeur (charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant Y ≤ 8) et niveau d'émission des sources de lumière, partagées jeu / test hôte |
+| `tests/cxx/wincraft_caves_test.cpp` | C++ | Test hôte des grottes, minerais et lumière (77 vérifications) |
 | `tests/cxx/wincraft_biomes_test.cpp` | C++ | Test hôte des biomes (seuils de climat, règles de rivage, table des biomes, balayage complet) |
 | `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
@@ -53,6 +55,21 @@ QEMU sans carte graphique (émulation logicielle TCG).
   4 % dans les plaines, 3 % dans la neige), l'herbe, les fleurs et les cactus.
   Au démarrage d'un monde, le journal série note
   `wincraft: biomes ocean=N beach=N plains=N forest=N desert=N snow=N`.
+- Grottes et minerais (étape 14) : cavernes depuis un bruit 3D (« fromage »
+  large, plus large en profondeur) et deux champs de tunnels croisés ; le
+  plafond (2 couches du haut) reste toujours fermé ; lave sous Y ≤ 7, air
+  au-dessus. Minerais par profondeur dans la pierre restante : diamant
+  Y 1–8, or Y 1–13, redstone Y 1–16, fer Y 1–24, charbon Y 1–36. Journal
+  série : `wincraft: caves air=N lava=N` et
+  `wincraft: ores coal=N iron=N gold=N diamond=N redstone=N`.
+- Éclairage par blocs (étape 14) : lumière du ciel propagée par BFS depuis
+  le ciel (15, −1 par bloc sur les côtés et vers le haut, 15 vers le bas en
+  air libre) et lumière de bloc des torches (14) et de la lave (15), −1 par
+  bloc, arrêtée par les blocs opaques. Le rendu échantillonne la lumière de
+  la case devant la face visée, teinte chaude pour les torches, lumière du
+  ciel atténuée la nuit, mobs éclairés par leur case ; recalcul local (marge
+  de 16 blocs) après pose, casse ou explosion. Journal à la pose d'une
+  torche : `wincraft: torch light 14 at x,y,z`.
 - 34 blocs (dont la lave des grottes), 45 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
 - Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 240 s.
   Lave dans les grottes, panorama 512×256 défilant derrière le menu titre.
@@ -103,14 +120,14 @@ l'apparition et à chaque dégât reçu ; le journal série note
 
 ```sh
 . ~/os-tools/env.sh && make -j4          # construit windclone-<version>.iso
-make test-cxx                            # tests hôtes wincraft_logic_test + wincraft_survival_test + wincraft_biomes_test
+make test-cxx                            # tests hôtes wincraft_logic_test + wincraft_survival_test + wincraft_biomes_test + wincraft_caves_test
 python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
-monde (vérifie la carte des biomes : au moins 4 biomes non vides), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
+monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes et les 5 minerais), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
 ouvre la table (recettes 3×3), place un coffre et y dépose un objet, fabrique
-un four, y fait fondre du fer, de l'or, du sable et de la pierre, sauvegarde
+un four, y fait fondre du fer, de l'or, du sable et de la pierre, pose une torche (lumière 14 journalisée), sauvegarde
 et recharge le monde, passe en plein écran, attend la nuit et les mobs (et
 leurs sons), quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont

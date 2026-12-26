@@ -16,6 +16,7 @@
 #include "wincraft.h"
 #include "wincraft_survival.h"
 #include "wincraft_biomes.h"
+#include "wincraft_caves.h"
 #include "wincraft_items.h"
 #include "gfx.h"
 #include "mouse.h"
@@ -122,6 +123,8 @@ static uint64_t isqrt64(uint64_t n)
 static uint8_t world[WX * WY * WZ];
 static uint8_t biome_map[WX * WZ];       /* biome id per column (step 13) */
 static int biome_counts[WC_BIOME_COUNT];
+static int cave_air_count, cave_lava_count;   /* step 14 generation stats */
+static int ore_counts[WC_ORE_KINDS];
 static inline int widx(int x, int y, int z) { return (y * WZ + z) * WX + x; }
 
 /* tile ids in the procedural 16x16 atlas */
@@ -288,6 +291,8 @@ static void gen_world(uint32_t seed)
 {
     memset(world, 0, sizeof world);
     memset(biome_counts, 0, sizeof biome_counts);
+    memset(ore_counts, 0, sizeof ore_counts);
+    cave_air_count = 0; cave_lava_count = 0;
     for (int z = 0; z < WZ; z++) {
         for (int x = 0; x < WX; x++) {
             /* step 13: climate from temperature and humidity noise. The
@@ -319,22 +324,31 @@ static void gen_world(uint32_t seed)
                 else b = (uint8_t)bi->surface;
                 world[widx(x, y, z)] = b;
             }
-            /* caves: carve 3D noise pockets, with rare surface mouths */
-            for (int y = 4; y <= h - 1; y++) {
-                int n = noise3(x, y, z, 12, seed + 99);
-                int an = n < 0 ? -n : n;
-                int lim = (y <= h - 3) ? 16 : 5;
-                if (an < lim) world[widx(x, y, z)] = (y <= 7) ? WC_B_LAVA : WC_B_AIR;
+            /* step 14: caves from two crossing tunnel noise fields and a
+             * deep cavern field; lava lakes below Y 7, closed roof, see
+             * wincraft_caves.h. */
+            for (int y = 2; y <= h - 2; y++) {
+                int ch = noise3(x, y, z, 12, seed + 99);
+                int t1 = noise3(x, y, z, 26, seed + 123);
+                int t2 = (wc_cave_abs(t1) < 8) ? noise3(x, y, z, 26, seed + 157) : 100;
+                int cv = wc_cave_carve(ch, t1, t2, y, h);
+                if (cv == WC_CAVE_NONE) continue;
+                if (cv == WC_CAVE_LAVA) {
+                    world[widx(x, y, z)] = WC_B_LAVA;
+                    cave_lava_count++;
+                } else {
+                    world[widx(x, y, z)] = WC_B_AIR;
+                    cave_air_count++;
+                }
             }
-            /* ores in what is still stone */
-            for (int y = 1; y < h - 4 && y < 32; y++) {
+            /* ores by depth in what is still stone (wincraft_caves.h) */
+            for (int y = 1; y < h - 4 && y < 40; y++) {
                 if (world[widx(x, y, z)] != WC_B_STONE) continue;
-                uint32_t r = hash_u32((uint32_t)x, (uint32_t)y, (uint32_t)z, seed + 5) & 4095;
-                if (y < 10 && r < 5) world[widx(x, y, z)] = WC_B_DIAMOND_ORE;
-                else if (y < 14 && r >= 5 && r < 20) world[widx(x, y, z)] = WC_B_GOLD_ORE;
-                else if (y < 18 && r >= 20 && r < 28) world[widx(x, y, z)] = WC_B_REDSTONE_ORE;
-                else if (y < 22 && r >= 28 && r < 100) world[widx(x, y, z)] = WC_B_IRON_ORE;
-                else if (r >= 100 && r < 320) world[widx(x, y, z)] = WC_B_COAL_ORE;
+                int ob = wc_ore_at(x, y, z, seed + 5);
+                if (!ob) continue;
+                world[widx(x, y, z)] = (uint8_t)ob;
+                for (int k = 0; k < WC_ORE_KINDS; k++)
+                    if (wc_ores[k].block == ob) ore_counts[k]++;
             }
             /* water up to sea level; frozen in the snowy climate */
             if (h < SEA_LEVEL) {
@@ -378,6 +392,24 @@ static void gen_world(uint32_t seed)
     }
 }
 
+/* Serial evidence of the caves and ores of a generated world. */
+static void log_caves_ores(void)
+{
+    serial_write("wincraft: caves air=");
+    serial_write_dec((uint64_t)cave_air_count);
+    serial_write(" lava=");
+    serial_write_dec((uint64_t)cave_lava_count);
+    serial_write("\n");
+    serial_write("wincraft: ores");
+    for (int i = 0; i < WC_ORE_KINDS; i++) {
+        serial_write(" ");
+        serial_write(wc_ores[i].name);
+        serial_write("=");
+        serial_write_dec((uint64_t)ore_counts[i]);
+    }
+    serial_write("\n");
+}
+
 /* Serial evidence of the biome map: one count per biome of the world. */
 static void log_biomes(void)
 {
@@ -416,6 +448,161 @@ static void record_edit(int x, int y, int z, uint8_t b)
     edits[edit_count].x = (int16_t)x; edits[edit_count].y = (int16_t)y;
     edits[edit_count].z = (int16_t)z; edits[edit_count].b = b;
     edit_count++;
+}
+
+/* ---- block light (step 14) --------------------------------------------- */
+/* sky_light: light from the open sky, 15 straight from the sky and -1 per
+ * block sideways/up, 15 straight down through open air (Minecraft rule).
+ * block_light: light of torches (14) and lava (15), -1 per block.
+ * Both propagate by breadth-first search inside the rebuilt box and stop
+ * at opaque blocks (rays sample the cell in front of the face they hit). */
+static uint8_t sky_light[WX * WY * WZ];
+static uint8_t block_light[WX * WY * WZ];
+static uint16_t sky_top[WX * WZ];
+static fix day_light;            /* 0..255 in Q16 (set by compute_sky) */
+#define LIGHT_MAX_TOP 15
+#define LQ_SIZE (1 << 19)
+static int32_t light_q[LQ_SIZE];
+
+static int light_opaque(uint8_t b)
+{
+    return b != WC_B_AIR && bdef[b].solid && b != WC_B_GLASS;
+}
+
+static void light_compute_sky_top(int x, int z)
+{
+    int top = 0;
+    for (int y = WY - 1; y >= 0; y--)
+        if (light_opaque(world[widx(x, y, z)])) { top = y; break; }
+    sky_top[z * WX + x] = (uint16_t)top;
+}
+
+static void light_region(int x0, int x1, int y0, int y1, int z0, int z1)
+{
+    if (x0 < 0) x0 = 0;
+    if (x1 > WX - 1) x1 = WX - 1;
+    if (y0 < 0) y0 = 0;
+    if (y1 > WY - 1) y1 = WY - 1;
+    if (z0 < 0) z0 = 0;
+    if (z1 > WZ - 1) z1 = WZ - 1;
+    int head = 0, tail = 0;
+    for (int z = z0; z <= z1; z++)
+        for (int x = x0; x <= x1; x++) {
+            int top = sky_top[z * WX + x];
+            for (int y = y0; y <= y1; y++) {
+                int i = widx(x, y, z);
+                block_light[i] = 0;
+                sky_light[i] = 0;
+                uint8_t b = world[i];
+                int emit = wc_light_emit(b);
+                if (emit) {
+                    block_light[i] = (uint8_t)emit;
+                    light_q[tail] = (int32_t)((x & 127) | (z << 7) | (y << 14));
+                    tail = (tail + 1) & (LQ_SIZE - 1);
+                } else if (!light_opaque(b) && y > top) {
+                    sky_light[i] = LIGHT_MAX_TOP;
+                }
+            }
+        }
+    /* seed sky light into covered cells touching an open-sky cell */
+    for (int z = z0; z <= z1; z++)
+        for (int x = x0; x <= x1; x++) {
+            for (int y = y0; y <= y1; y++) {
+                int i = widx(x, y, z);
+                if (!light_opaque(world[i]) && sky_light[i] == 0) {
+                    /* open sky neighbour? */
+                    int open = 0;
+                    if (x > 0 && sky_light[widx(x - 1, y, z)] == LIGHT_MAX_TOP) open = 1;
+                    if (x < WX - 1 && sky_light[widx(x + 1, y, z)] == LIGHT_MAX_TOP) open = 1;
+                    if (z > 0 && sky_light[widx(x, y, z - 1)] == LIGHT_MAX_TOP) open = 1;
+                    if (z < WZ - 1 && sky_light[widx(x, y, z + 1)] == LIGHT_MAX_TOP) open = 1;
+                    if (open) {
+                        sky_light[i] = LIGHT_MAX_TOP - 1;
+                        light_q[tail] = (int32_t)((x & 127) | (z << 7) | (y << 14));
+                        tail = (tail + 1) & (LQ_SIZE - 1);
+                    }
+                }
+            }
+        }
+    static const int dx6[6] = { 1, -1, 0, 0, 0, 0 };
+    static const int dy6[6] = { 0, 0, 1, -1, 0, 0 };
+    static const int dz6[6] = { 0, 0, 0, 0, 1, -1 };
+    while (head != tail) {
+        int32_t p = light_q[head];
+        head = (head + 1) & (LQ_SIZE - 1);
+        int x = p & 127, z = (p >> 7) & 127, y = (p >> 14) & 63;
+        int i = widx(x, y, z);
+        int bl = block_light[i], sl = sky_light[i];
+        if (bl <= 1 && sl == 0) continue;
+        for (int d = 0; d < 6; d++) {
+            int nx = x + dx6[d], ny = y + dy6[d], nz = z + dz6[d];
+            if (nx < x0 || nx > x1 || ny < y0 || ny > y1 || nz < z0 || nz > z1) continue;
+            int ni = widx(nx, ny, nz);
+            if (light_opaque(world[ni])) continue;
+            int changed = 0;
+            if (bl > 1 && block_light[ni] < bl - 1) {
+                block_light[ni] = (uint8_t)(bl - 1);
+                changed = 1;
+            }
+            if (sl > 0) {
+                int ns = (dy6[d] == -1 && sl == LIGHT_MAX_TOP) ? LIGHT_MAX_TOP : sl - 1;
+                if (ns > sky_light[ni]) {
+                    sky_light[ni] = (uint8_t)ns;
+                    changed = 1;
+                }
+            }
+            if (changed) {
+                light_q[tail] = (int32_t)((nx & 127) | (nz << 7) | (ny << 14));
+                tail = (tail + 1) & (LQ_SIZE - 1);
+            }
+        }
+    }
+}
+
+/* Full rebuild, once per world creation or load. */
+static void light_rebuild_all(void)
+{
+    for (int z = 0; z < WZ; z++)
+        for (int x = 0; x < WX; x++)
+            light_compute_sky_top(x, z);
+    light_region(0, WX - 1, 0, WY - 1, 0, WZ - 1);
+}
+
+/* Local rebuild after one block edit: a light source reaches 15 blocks at
+ * most, so a 16 block margin around the edit is exact at the edit cell. */
+static void light_update_at(int x, int z)
+{
+    if (x < 0 || x >= WX || z < 0 || z >= WZ) return;
+    light_compute_sky_top(x, z);
+    light_region(x - 16, x + 16, 0, WY - 1, z - 16, z + 16);
+}
+
+/* Light colour (0..255 per channel) at a cell: cool sky light scaled by the
+ * time of day, warm torch/lava light, never fully black. */
+static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
+{
+    int sky = 0, blk = 0;
+    if (x >= 0 && x < WX && y >= 0 && y < WY && z >= 0 && z < WZ) {
+        int i = widx(x, y, z);
+        if (!light_opaque(world[i])) {
+            sky = sky_light[i];
+            blk = block_light[i];
+        }
+    }
+    int dayl = (int)(day_light >> 16);
+    int s = (sky * dayl) / LIGHT_MAX_TOP;
+    int br = blk * 17, bg = blk * 15, bb = blk * 10;
+    if (br > 255) br = 255;
+    if (bg > 255) bg = 255;
+    if (bb > 255) bb = 255;
+    int r = s > 6 ? s : 6, g = s > 6 ? s : 6, b = (s + 8) > 6 ? (s + 8) : 6;
+    if (br > r) r = br;
+    if (bg > g) g = bg;
+    if (bb > b) b = bb;
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (b > 255) b = 255;
+    *lr = r; *lg = g; *lb = b;
 }
 
 /* ---- procedural textures ---------------------------------------------- */
@@ -1043,7 +1230,6 @@ static uint32_t view_fb[MAX_RW * MAX_RH];
 static uint16_t view_zb[MAX_RW * MAX_RH];
 
 static fix sky_r, sky_g, sky_b, horizon_r, horizon_g, horizon_b;
-static fix day_light;            /* 0..255 in Q16 */
 static int is_night_now;
 static fix sun_dx, sun_dy, sun_dz;
 
@@ -1579,6 +1765,7 @@ static void explode_at(fix ex, fix ey, fix ez)
     fix ddx = px - ex, ddz = pz - ez;
     fix dist = (fix)isqrt64((uint64_t)((int64_t)ddx * ddx + (int64_t)ddz * ddz));
     if (dist < 4 * FQ) hurt_player(8, "explosion");
+    light_update_at(cx, cz);
     view_valid = 0;
 }
 
@@ -1783,11 +1970,16 @@ static void render_world(int ww, int wh)
                          ((tc & 255) * f >> 8);
                 }
                 int shade = axis == 1 ? (ny > 0 ? 256 : 128) : (axis == 0 ? 200 : 160);
-                int light = (int)(day_light >> 16);
-                if (b == WC_B_TORCH || b == WC_B_LAVA) { shade = 256; light = 255; }
-                int rr = (int)(((tc >> 16) & 255) * shade / 256) * light / 255;
-                int gg = (int)(((tc >> 8) & 255) * shade / 256) * light / 255;
-                int bb = (int)((tc & 255) * shade / 256) * light / 255;
+                int lr, lg, lb;
+                if (b == WC_B_TORCH || b == WC_B_LAVA) {
+                    shade = 256; lr = lg = lb = 255;
+                } else {
+                    /* step 14: light of the cell in front of the hit face */
+                    light_sample(bx + nx, by + ny, bz + nz, &lr, &lg, &lb);
+                }
+                int rr = (int)(((tc >> 16) & 255) * shade / 256) * lr / 255;
+                int gg = (int)(((tc >> 8) & 255) * shade / 256) * lg / 255;
+                int bb = (int)((tc & 255) * shade / 256) * lb / 255;
                 /* distance fog into the sky colour */
                 int fogstart = maxdist * 1000 / 65536 * 65536 * 6 / 10; /* 60% */
                 fix fq = 0;
@@ -1867,7 +2059,6 @@ static void render_world(int ww, int wh)
     for (int a = 0; a < count; a++)
         for (int b = a + 1; b < count; b++)
             if (dzs[b] > dzs[a]) { fix t = dzs[a]; dzs[a] = dzs[b]; dzs[b] = t; int q = order[a]; order[a] = order[b]; order[b] = q; }
-    int light = (int)(day_light >> 16);
     for (int k = 0; k < count; k++) {
         struct mob *m = &mobs[order[k]];
         fix vx = m->x - ox, vy = (m->y + (mobdefs[m->type].height_q / 2)) - oy, vz = m->z - oz;
@@ -1897,7 +2088,9 @@ static void render_world(int ww, int wh)
                 if (!c) continue;
                 if (view_zb[py2 * rw + px2] < zq) continue;
                 int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
-                r = r * light / 255; g = g * light / 255; b = b * light / 255;
+                int mlr, mlg, mlb;
+                light_sample((int)(m->x >> 16), (int)(m->y >> 16), (int)(m->z >> 16), &mlr, &mlg, &mlb);
+                r = r * mlr / 255; g = g * mlg / 255; b = b * mlb / 255;
                 if (m->hurt > 0) { r = (r + 255) / 2; g = g / 2; b = b / 2; }
                 view_fb[py2 * rw + px2] = pack_rgb(r, g, b);
             }
@@ -1973,6 +2166,7 @@ static void break_target(int bx, int by, int bz)
     serial_write_dec((uint64_t)bz);
     serial_write("\n");
     sfx(SFX_BREAK);
+    light_update_at(bx, bz);
     mine_prog = 0;
     view_valid = 0;
     compute_target();
@@ -2060,6 +2254,14 @@ static void key_place_or_use(void)
     serial_write_dec((uint64_t)nz);
     serial_write("\n");
     sfx(SFX_PLACE);
+    light_update_at(nx, nz);
+    if (sel == WC_B_TORCH) {
+        serial_write("wincraft: torch light 14 at ");
+        serial_write_dec((uint64_t)nx); serial_write(",");
+        serial_write_dec((uint64_t)ny); serial_write(",");
+        serial_write_dec((uint64_t)nz);
+        serial_write("\n");
+    }
     view_valid = 0;
     compute_target();
 }
@@ -2274,7 +2476,9 @@ static void start_solo(void)
         serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
         serial_write("\n");
         log_biomes();
+        log_caves_ores();
     }
+    light_rebuild_all();
     compute_sky();
     was_night = is_night_now;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
