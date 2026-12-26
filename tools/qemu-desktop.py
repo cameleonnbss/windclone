@@ -22986,6 +22986,116 @@ def run_taskwin11_scenario(iso, shot=None):
     print("    ok: taskwin11 -> onglets Processus/Performances/Demarrage, tri nom/cpu/pid/etat/memoire, graphiques, fin de tache, theme sombre")
 
 
+def run_media11_scenario(iso, shot=None):
+    """Lecteur multimedia : lecture audio WAV (progression, pause, volume),
+    puis video depuis le clic droit Ouvrir avec > Lecteur multimedia, qui
+    delegue la lecture reelle a /bin/vidplay."""
+    disk = _fresh_disk("media11")
+    wav = "/tmp/wc-media11.wav"
+    try:
+        os.remove(wav)
+    except FileNotFoundError:
+        pass
+    log, monp, qmpp = ("/tmp/wc-media11.log", "/tmp/wc-media11-mon", "/tmp/wc-media11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, audio_wav=wav)
+    try:
+        _settings_wait(log, r"audio: SB16 DSP ready", 30)
+        _wc_clean_desktop(mon, W, H)
+        # 1. Lecteur multimedia : audio WAV de /Musique.
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("media")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: media opened via shell", 20)
+        _settings_wait_after(log, mark, r"media: opened \d+ files", 20)
+        _settings_wait_after(log, mark, r"media: volume \d+%", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(205, 133)
+        _settings_wait_after(log, mark, r"media: play Musique/bonjour\.wav", 20)
+        _settings_wait_after(log, mark, r"media: played Musique/bonjour\.wav", 20)
+        mon.shot("/tmp/wc-media11-audio.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # 2. Ouvrir avec > Lecteur multimedia sur /Vidéos/demo.avi.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Videos")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address .*Vid", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        mark = _log_size(log)
+        mon.click(450, 216)
+        _settings_wait_after(log, mark, r"wm: explorer context open with", 20)
+        _settings_wait_after(log, mark, r"wm: explorer open with .*demo\.avi", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-media11-openwith.png")
+        mark = _log_size(log)
+        mon.click(480, 353)
+        _settings_wait_after(log, mark, r"wm: media opened via shell", 20)
+        _settings_wait_after(log, mark, r"media: video .*demo\.avi -> vidplay", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'vidplay'", 20)
+        _settings_wait_after(log, mark, r"vidplay: url /Vid.*os/demo\.avi", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-media11-video.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"vidplay: quit", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: media11 -> audio WAV joue, Ouvrir avec Lecteur multimedia sur demo.avi, lecture video reelle par vidplay")
+
+
+def run_finition11_scenario(iso, shot=None):
+    """Animations et finitions : survol anime des vignettes du menu Demarrer
+    (fondu et croissance en 100 ms), journalise, puis clic sur la vignette."""
+    disk = _fresh_disk("finition11")
+    log, monp, qmpp = ("/tmp/wc-finition11.log", "/tmp/wc-finition11-mon", "/tmp/wc-finition11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        sx, sy = _wc_start_button(log, H)
+        mon.click(sx, sy)
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        left = menu_x()
+        top = menu_pinned_top(H)
+        grid_x = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
+        tx = grid_x + 60
+        ty = top + MENU_HEADER_H + 26 + MENU_TILE_H // 2
+        mark = _log_size(log)
+        mon.move_to(tx, ty)
+        _settings_wait_after(log, mark, r"wm: startmenu hover 0 .+", 20)
+        time.sleep(0.45)
+        mon.shot("/tmp/wc-finition-survol.png")
+        mark = _log_size(log)
+        mon.move_to(W - 40, H // 2)
+        _settings_wait_after(log, mark, r"wm: startmenu hover none", 20)
+        mark = _log_size(log)
+        mon.click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: startmenu press tile 0 .+", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: finition11 -> survol anime des vignettes du menu Demarrer, press tile journalise")
+
+
 def run_ctxkey11_scenario(iso, shot=None):
     """Menus contextuels Windows 11 : clic droit bureau, navigation complete au
     clavier (fleches, sous-menu, Echap, Entree), coins arrondis et ombre."""
@@ -27045,6 +27155,8 @@ def main():
             ("taskdetail", run_taskdetail_scenario),
             ("taskwin11", run_taskwin11_scenario),
             ("ctxkey11", run_ctxkey11_scenario),
+            ("finition11", run_finition11_scenario),
+            ("media11", run_media11_scenario),
             ("wordtable", run_wordtable_scenario),
             ("exsearch", run_exsearch_scenario),
             ("regimport", run_regimport_scenario),

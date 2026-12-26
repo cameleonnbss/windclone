@@ -1,4 +1,4 @@
-# Gestionnaire des tâches — application Windows 11 (0.1.553)
+# Gestionnaire des tâches — application Windows 11 (0.1.555)
 
 Le Gestionnaire des tâches (`src/kernel/taskmgr.c`) s'ouvre par
 `Ctrl+Maj+Échap`, par la recherche du menu Démarrer ou par la commande
