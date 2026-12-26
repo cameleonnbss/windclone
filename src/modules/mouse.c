@@ -337,3 +337,23 @@ void mouse_warp(int x, int y)
 int mouse_left(void) { return left_down; }
 int mouse_right(void) { return right_down; }
 int mouse_middle(void) { return middle_down; }
+
+/* --- en-tete de module .wcm ------------------------------------------- */
+#include "module.h"
+
+static int mouse_module_init(void)
+{
+    serial_write("mouse: module ps2mouse init ok\n");
+    return 0;
+}
+
+static const struct wcm_meta wcm_meta __attribute__((used, aligned(8),
+                                                      section(".wcm_meta"))) = {
+    .magic = WCM_MAGIC,
+    .abi = 1,
+    .version = 1,
+    .name = "ps2mouse",
+    .license = "MIT",
+    .init = mouse_module_init,
+    .exit = 0,
+};

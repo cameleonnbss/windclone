@@ -224,6 +224,19 @@ build/doom_%.o: vendor/doom/%.c
 	@mkdir -p build
 	$(CC) $(DOOM_CFLAGS) -c $< -o $@
 
+# Modules .wcm : ELF64 relogeables compiles en -mcmodel=large pour vivre dans
+# le tas du noyau, charges au demarrage par src/kernel/kernel/module.c.
+MODCFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror \
+             -ffreestanding -fno-pic -fno-pie -mno-red-zone -mcmodel=large \
+             -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+             -fno-stack-protector -fno-asynchronous-unwind-tables \
+             -fno-omit-frame-pointer -fno-builtin \
+             -Ivendor -Isrc -Isrc/kernel/include -Isrc/kernel/lib/media -MMD -MP
+
+build/mouse.wcm: src/modules/mouse.c src/kernel/include/module.h src/kernel/include/mouse.h
+	@mkdir -p build
+	$(CC) $(MODCFLAGS) -c $< -o $@
+
 build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) linkers/kernel.ld
 	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) -lgcc
 
@@ -560,7 +573,7 @@ test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/boot-check.py windclone.iso 120
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
 	./tools/mkinitrd.sh $(INITRD)
 
