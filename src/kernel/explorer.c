@@ -4898,26 +4898,26 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
     sz[sn] = '\0';
     if (ex_props_tab == 0) {
         gfx_text_ui(px + 20, ry, "Nom", C_MUTED_CHROME);
-        gfx_text_ui_ellipsis(px + 130, ry, ex_props_name, pw - 150, C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 160, ry, ex_props_name, pw - 180, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
-        gfx_text_ui_ellipsis(px + 130, ry, typebuf, pw - 150, C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 160, ry, typebuf, pw - 180, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Emplacement", C_MUTED_CHROME);
-        gfx_text_ui_ellipsis(px + 130, ry, ex_props_parent[0] ? ex_props_parent : "C:\\",
-                             pw - 150, C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 160, ry, ex_props_parent[0] ? ex_props_parent : "C:\\",
+                             pw - 180, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
-        gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
+        gfx_text_ui(px + 160, ry, sz, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Date de création", C_MUTED_CHROME);
-        gfx_text_ui(px + 130, ry, ex_props_cdate, C_INK_CHROME);
+        gfx_text_ui(px + 160, ry, ex_props_cdate, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Date de modification", C_MUTED_CHROME);
-        gfx_text_ui(px + 130, ry, ex_props_date, C_INK_CHROME);
+        gfx_text_ui(px + 160, ry, ex_props_date, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
-        gfx_text_ui_ellipsis(px + 130, ry, ex_props_attr, pw - 150, C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 160, ry, ex_props_attr, pw - 180, C_INK_CHROME);
         /* Real attribute checkboxes. */
         int cbx = px + 20, cby = py + 244;
         gfx_round_rect(cbx, cby, 14, 14, 2, C_WHITE_CHROME);
@@ -4935,10 +4935,10 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(cb2 + 20, cby, "Caché", C_INK_CHROME);
     } else if (ex_props_tab == 1) {
         gfx_text_ui(px + 20, ry, "Type", C_MUTED_CHROME);
-        gfx_text_ui(px + 130, ry, typebuf, C_INK_CHROME);
+        gfx_text_ui(px + 160, ry, typebuf, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Taille", C_MUTED_CHROME);
-        gfx_text_ui(px + 130, ry, sz, C_INK_CHROME);
+        gfx_text_ui(px + 160, ry, sz, C_INK_CHROME);
         ry += 24;
         if (ex_props_dir) {
             char cnt[32]; int n = 0;
@@ -4949,7 +4949,7 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
             const char *u = " elements"; for (int i = 0; u[i]; i++) cnt[n++] = u[i];
             cnt[n] = '\0';
             gfx_text_ui(px + 20, ry, "Éléments", C_MUTED_CHROME);
-            gfx_text_ui(px + 130, ry, cnt, C_INK_CHROME);
+            gfx_text_ui(px + 160, ry, cnt, C_INK_CHROME);
             ry += 24;
         }
         gfx_text_ui(px + 20, ry, "Date de création", C_MUTED_CHROME);
@@ -4959,10 +4959,10 @@ static void ex_draw_props(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(px + 160, ry, ex_props_date, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Attributs", C_MUTED_CHROME);
-        gfx_text_ui_ellipsis(px + 130, ry, ex_props_attr, pw - 150, C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 160, ry, ex_props_attr, pw - 180, C_INK_CHROME);
         ry += 24;
         gfx_text_ui(px + 20, ry, "Chemin", C_MUTED_CHROME);
-        gfx_text_ui_ellipsis(px + 130, ry, ex_props_path, pw - 150, C_INK_CHROME);
+        gfx_text_ui_ellipsis(px + 160, ry, ex_props_path, pw - 180, C_INK_CHROME);
     } else {
         gfx_text_ui(px + 20, ry, "Propriétaire", C_MUTED_CHROME);
         gfx_text_ui(px + 130, ry, tr("utilisateur"), C_INK_CHROME);
