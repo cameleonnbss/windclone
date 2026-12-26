@@ -18,7 +18,7 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "docs/wallpaper.png")
 W, H = 1280, 720          # 16:9, the ratio of docs/wallpaper.png
-OUT_C = os.path.join(ROOT, "src/kernel/ui/wallpaper_data.c")
+OUT_C = os.path.join(ROOT, "src/kernel/ui/desktop/wallpaper_data.c")
 OUT_H = os.path.join(ROOT, "src/kernel/include/wallpaper_data.h")
 
 

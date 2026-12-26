@@ -312,7 +312,7 @@ def user_programs():
 STATUS_W, STATUS_H = 400, 340
 TERM_W, TERM_H = 600, 380
 TASKBAR_H, TITLE_H = 48, 38
-# Notification area geometry, copied from src/kernel/ui/desktop.c (TRAY_*): the
+# Notification area geometry, copied from src/kernel/ui/desktop/desktop.c (TRAY_*): the
 # right side of the taskbar is a row of fixed slots so every scenario clicks
 # a box the kernel actually painted.
 SHOWDESK_W = 10

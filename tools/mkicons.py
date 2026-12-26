@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SRC = os.path.join(ROOT, "assets/icons/windows")
 FONT = os.path.join(ROOT, "assets/fonts/Segoe Fluent Icons.ttf")
-OUT_C = os.path.join(ROOT, "src/kernel/ui/icons_data.c")
+OUT_C = os.path.join(ROOT, "src/kernel/ui/desktop/icons_data.c")
 OUT_H = os.path.join(ROOT, "src/kernel/include/icons.h")
 OUT_MD = os.path.join(ROOT, "ICONS.md")
 SIZES = (16, 24, 32, 48, 64)
@@ -282,7 +282,7 @@ def glyph(cp, size):
 
 
 def scan_usages():
-    """id -> ["src/kernel/ui/desktop.c:1484", ...], read from the sources."""
+    """id -> ["src/kernel/ui/desktop/desktop.c:1484", ...], read from the sources."""
     use = {}
     generated = {os.path.abspath(OUT_H), os.path.abspath(OUT_C)}
     for base, _, files in os.walk(os.path.join(ROOT, "src")):

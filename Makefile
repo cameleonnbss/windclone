@@ -23,7 +23,7 @@ QEMU    ?= qemu-system-x86_64
 # Kernel source directories (Linux-style layout). lib/media/helix_mp3 holds
 # amalgamated codec sources included by the files beside it, never compiled
 # on their own, so lib/media is listed but not lib/media/helix_mp3.
-KERNEL_DIRS := init arch/x86 mm kernel fs drivers net ipc crypto lib lib/media ui
+KERNEL_DIRS := init arch/x86 mm sched kernel fs drivers net ipc crypto lib lib/media ui/desktop ui/apps ui/games
 KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm))
@@ -32,7 +32,7 @@ KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_de
 
 # DOOM (v0.1.534): the vendored doomgeneric engine (vendor/doom, GPL-2.0) built
 # freestanding for the kernel. Its libc needs (stdio on the initrd, malloc,
-# printf) come from src/kernel/ui/doom_libc.c; warnings are off for the vendor
+# printf) come from src/kernel/ui/games/doom_libc.c; warnings are off for the vendor
 # code, which was not written for -Werror or -mno-sse.
 DOOM_SRC := $(wildcard vendor/doom/*.c)
 DOOM_OBJ := $(patsubst vendor/doom/%.c,build/doom_%.o,$(DOOM_SRC))
@@ -184,41 +184,41 @@ KERNEL_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
                   -fno-exceptions -fno-rtti -fno-threadsafe-statics \
                   -fno-use-cxa-atexit -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP
 
-build/explorer_nat.o: src/kernel/ui/explorer_nat.cpp src/kernel/include/explorer_nat.hpp src/kernel/include/explorer_nat.h
+build/explorer_nat.o: src/kernel/ui/desktop/explorer_nat.cpp src/kernel/include/explorer_nat.hpp src/kernel/include/explorer_nat.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
 # and type/date/size filters, shared between kernel and host tests.
-build/explorer_filter.o: src/kernel/ui/explorer_filter.cpp src/kernel/include/explorer_filter.hpp src/kernel/include/explorer_filter.h
+build/explorer_filter.o: src/kernel/ui/desktop/explorer_filter.cpp src/kernel/include/explorer_filter.hpp src/kernel/include/explorer_filter.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Explorer detail view (v0.1.503): column model, header hit test and sorting,
 # shared between the kernel and the hosted C++ test.
-build/explorer_detail.o: src/kernel/ui/explorer_detail.cpp src/kernel/include/explorer_detail.hpp src/kernel/include/explorer_detail.h src/kernel/include/explorer_nat.hpp
+build/explorer_detail.o: src/kernel/ui/desktop/explorer_detail.cpp src/kernel/include/explorer_detail.hpp src/kernel/include/explorer_detail.h src/kernel/include/explorer_nat.hpp
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Notepad layout engine (v0.1.507): Fluent ribbon measurement/hit zones,
 # Font/Format dropdowns, tab strip, editor line height / wrap / caret column.
-build/notewin_layout.o: src/kernel/ui/notewin_layout.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
+build/notewin_layout.o: src/kernel/ui/apps/notewin_layout.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Task Manager model (v0.1.519): column sort, refresh/keep-pid and CPU math.
-build/taskmgr_model.o: src/kernel/ui/taskmgr_model.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
+build/taskmgr_model.o: src/kernel/ui/desktop/taskmgr_model.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
-build/taskmgr_model_c.o: src/kernel/ui/taskmgr_model_c.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
+build/taskmgr_model_c.o: src/kernel/ui/desktop/taskmgr_model_c.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # WinCraft interface (v0.1.514): C++17 menus/inventory/HUD, no exceptions.
-build/ui/wincraft.o: src/kernel/ui/wincraft_draw.inc
+build/ui/wincraft.o: src/kernel/ui/games/wincraft_draw.inc
 
-build/wincraft_ui.o: src/kernel/ui/wincraft_ui.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h src/kernel/include/wincraft.h src/kernel/include/wcfont.h
+build/wincraft_ui.o: src/kernel/ui/games/wincraft_ui.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h src/kernel/include/wincraft.h src/kernel/include/wcfont.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -261,6 +261,10 @@ build/hello.o: src/user/hello.asm
 # between kernel and program, so editing it has to rebuild userland, and a
 # stale build/ls.o carrying the old struct layout is exactly the kind of bug a
 # clean CI would not be able to reproduce.
+build/%.o: src/browser/%.c
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -c $< -o $@
+
 build/%.o: src/user/%.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(UCFLAGS) -c $< -o $@
@@ -274,15 +278,15 @@ build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktap
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/browser_js.o: src/user/browser_js.c src/user/browser_js.h src/user/duk_port.h $(USER_HDRS)
+build/browser_js.o: src/browser/browser_js.c src/browser/browser_js.h src/browser/duk_port.h $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/duk_port.o: src/user/duk_port.c src/user/duk_port.h $(USER_HDRS)
+build/duk_port.o: src/browser/duk_port.c src/browser/duk_port.h $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/duk_asm.o: src/user/duk_asm.asm
+build/duk_asm.o: src/browser/duk_asm.asm
 	@mkdir -p build
 	$(NASM) -f elf64 -o $@ $<
 
@@ -441,13 +445,13 @@ build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/include/
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
 
-build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/user/browser_layout.hpp src/user/browser_layout.cpp
+build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/browser/browser_layout.hpp src/browser/browser_layout.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/user/browser_layout.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/browser/browser_layout.cpp
 
-build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/taskmgr_model.hpp src/kernel/ui/taskmgr_model.cpp
+build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/taskmgr_model.hpp src/kernel/ui/desktop/taskmgr_model.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/ui/taskmgr_model.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/ui/desktop/taskmgr_model.cpp
 
 # Host test for the awk language engine (/bin/awk, 0.1.545).
 build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h $(USER_HDRS)
@@ -552,17 +556,17 @@ test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sc
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
-build/browser_layout.o: src/user/browser_layout_c.cpp src/user/browser_layout.cpp src/user/browser_layout.hpp src/user/browser_layout.h $(USER_HDRS)
+build/browser_layout.o: src/browser/browser_layout_c.cpp src/browser/browser_layout.cpp src/browser/browser_layout.hpp src/browser/browser_layout.h $(USER_HDRS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
-build/browser_gfx_layout.o: src/user/browser_layout.cpp src/user/browser_layout.hpp $(USER_HDRS)
+build/browser_gfx_layout.o: src/browser/browser_layout.cpp src/browser/browser_layout.hpp $(USER_HDRS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
 build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os
-build/browser.o: src/user/browser_gfx.c src/user/browser_gfx_ui.c src/user/browser_sites.c src/user/gfxfont.c src/user/gfxfont.h src/user/browser_layout.h
-build/gfxfont.o: src/user/gfxfont.c src/user/gfxfont.h
+build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/browser_layout.h
+build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
 
 build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o

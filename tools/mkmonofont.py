@@ -8,8 +8,8 @@ accents, a real descender and antialiased edges. gfx_text_mono() blends each
 coverage byte over the back buffer, the same way gfx_text_ui() does for the
 proportional Selawik atlas.
 
-Run:  python3 tools/mkmonofont.py            # src/kernel/ui/monofont.c + monofont.h
-Output: src/kernel/ui/monofont.c and src/kernel/include/monofont.h
+Run:  python3 tools/mkmonofont.py            # src/kernel/ui/desktop/monofont.c + monofont.h
+Output: src/kernel/ui/desktop/monofont.c and src/kernel/include/monofont.h
 """
 import os
 
@@ -58,7 +58,7 @@ def main():
         glyphs.append((cp, off, w, h, ADVANCE, ox, oy))
 
     out = "monofont"
-    cpath = os.path.join(ROOT, "src/kernel/ui/" + out + ".c")
+    cpath = os.path.join(ROOT, "src/kernel/ui/desktop/" + out + ".c")
     hpath = os.path.join(ROOT, "src/kernel/include/" + out + ".h")
     p = out.upper()
 
