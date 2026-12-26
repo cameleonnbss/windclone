@@ -8009,43 +8009,16 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
 
-        # A single batch script launches all three hogs back to back: typing
-        # three commands at the keyboard let the first (lowest-priority) hog
-        # finish its 300 rounds on a fast host before the last launch landed.
-        # The three spawns now happen within milliseconds of each other, so
-        # the finish order measures the scheduler, not the typing delay.
-        script = ("launchprio 7 cpuhog 300\n"
-                  "launchprio 0 cpuhog 300\n"
-                  "launchprio -5 cpuhog 300\n")
-        # The shell input line is 62 bytes, so build the script in three steps:
-        # save the first line, then append the other two with echo >>.
+        # The cmd-style batch runs its lines one at a time (cmd lot 5), so a
+        # script cannot start three hogs together. Type the three launches at
+        # the prompt instead: each returns as soon as the child exists. 2000
+        # loops keep the first hog busy long enough for the next two launches
+        # on a fast host, so the finish order measures the scheduler.
+        loops = 2000
         done_mark = len(read_log())
-        mon.type_fast("save script sp launchprio 7 cpuhog 300\n")
-        _, m = wait_serial_after(
-            done_mark, r"save: wrote (\d+) bytes /tmp/sp\.bat pid (\d+)",
-            timeout=15)
-        if int(m.group(1)) != len("launchprio 7 cpuhog 300\n"):
-            raise SystemExit("schedprio: script first line landed as %s bytes"
-                             % m.group(1))
-        for cmdline in ("echo launchprio 0 cpuhog 300 >> /tmp/sp.bat\n",
-                        "echo launchprio -5 cpuhog 300 >> /tmp/sp.bat\n"):
-            start = len(read_log())
-            mon.type_fast(cmdline)
-            wait_serial_after(start, r"shell: redirect '>>' -> /tmp/sp\.bat fd \d+",
-                              timeout=10)
-            wait_serial_after(start,
-                              r"shell: redirect closed fd \d+ pid \d+ code 0",
-                              timeout=15)
-        start = len(read_log())
-        mon.type_fast("type /tmp/sp.bat\n")
-        _, mt = wait_serial_after(
-            start, r"shell: type /tmp/sp\.bat \((\d+) bytes\)", timeout=10)
-        if int(mt.group(1)) != len(script):
-            raise SystemExit("schedprio: script is %s bytes, want %d"
-                             % (mt.group(1), len(script)))
-        done_mark = len(read_log())
-        mon.type_fast("bat sp\n")
-        wait_serial_after(done_mark, r"shell: batch ran 3 commands from /tmp/sp\.bat",
+        for prio in (7, 0, -5):
+            mon.type_fast("launchprio %d cpuhog %d\n" % (prio, loops))
+        wait_serial_after(done_mark, r"shell: launchprio priority -5",
                           timeout=20)
         body = read_log()[done_mark:]
         spawned = re.findall(
@@ -8080,7 +8053,7 @@ def scenario_actions(sc, mon, W, H):
         while True:
             body = read_log()[done_mark:]
             order = [int(x) for x in
-                     re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
+                     re.findall(r"\[cpuhog\] done pid (\d+) loops %d" % loops, body)]
             missing = [pid for pid in (lo, mid, hi) if pid not in order]
             if not missing:
                 break
