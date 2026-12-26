@@ -1301,6 +1301,13 @@ static int gfx_click(int x, int y)
         if (gfx_hit_link(x, qy, u, sizeof u)) {
             int nav = (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
                        starts(u, "ytsearch:") || starts(u, "about:"));
+            if (seq(u, "about:vider") || (slen(u) >= 11 && seq(u + slen(u) - 11, "about:vider"))) {
+                recent_n = 0;
+                ini_save();
+                log_str("browser: history page ", "0");
+                history_page();
+                return 1;
+            }
             if (edge_error_active && seq(u, edge_error_url))
                 say_url("browser: retry ", u);
             say_url("browser: link click ", u);

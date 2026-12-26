@@ -19521,6 +19521,97 @@ def run_edgetabbg_scenario(iso, shot=None):
     print("    ok: edgetabbg -> onglet arriere-plan charge tout de suite, indicateur, focus et fermeture propres")
 
 
+def run_edgenav_scenario(iso, shot=None):
+    """Session restore with several tabs and clearable history (0.1.584)."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgenav-")
+    pages = (
+        ("p1.html", "Page Un", "p2.html", "LINKDEUX"),
+        ("p2.html", "Page Deux", None, "FIN"),
+    )
+    for name, title, target, label in pages:
+        link = ("<p><a href=\"http://10.0.2.2:8080/%s\">%s</a></p>"
+                % (target, label)) if target else "<p>%s</p>" % label
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title><style>"
+                     "body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}"
+                     "a{color:#0645ad}</style></head><body>%s"
+                     "<p>Contenu de %s.</p></body></html>" % (title, link, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgenav")
+    log, monp, qmpp = ("/tmp/wc-edgenav.log", "/tmp/wc-edgenav-mon", "/tmp/wc-edgenav-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    lx, ly = ox + 24, oy + 64
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 90)
+        time.sleep(0.4)
+        # Ctrl+click second link -> background tab; then quit with Ctrl+Q.
+        mark = _log_size(log)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.15)
+        mon.click(lx, ly)
+        time.sleep(0.15)
+        mon.qmp.key_event("ctrl", False)
+        _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page Deux", 30)
+        time.sleep(0.4)
+        mon.qmp.chord("ctrl-q")
+        time.sleep(1.0)
+        # Relaunch with no URL: the two tabs must come back from /browser.ini.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser\n")
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/p1\.html", 90)
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        _settings_wait_after(log, mark, r"browser: tab background 2/2", 30)
+        _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page Deux", 40)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgenav-restored.png")
+        # Open the Edge menu (three dots), click Historique (item 3).
+        mark = _log_size(log)
+        mon.click(779, 134)
+        _settings_wait_after(log, mark, r"browser: menu open", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(686, 197)
+        _settings_wait_after(log, mark, r"browser: menu click 3", 15)
+        _settings_wait_after(log, mark, r"browser: history page [1-9]", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgenav-history.png")
+        # Click the "Effacer l'historique" link (find its line by probing).
+        cleared = False
+        for dy in range(56, 220, 8):
+            mark = _log_size(log)
+            mon.click(ox + 50, oy + dy)
+            time.sleep(0.5)
+            txt = open(log, "rb").read()[mark:].decode(errors="replace")
+            if "browser: history page 0" in txt:
+                cleared = True
+                break
+        if not cleared:
+            raise SystemExit("edgenav: clear-history link not found")
+        time.sleep(0.5)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgenav -> onglets restaures au redemarrage (2 onglets) et historique efface")
+
+
 def run_edgemods_scenario(iso, shot=None):
     """Ctrl+click on a link opens it in a background tab; Shift+click opens
     it in a new browser window (modifier bits from wc_pointer_info.reserved)."""
@@ -27849,6 +27940,7 @@ def main():
             ("medialist", run_medialist_scenario),
             ("edgemidlink", run_edgemidlink_scenario),
             ("edgetabbg", run_edgetabbg_scenario),
+            ("edgenav", run_edgenav_scenario),
             ("edgemods", run_edgemods_scenario),
             ("edgecss", run_edgecss_scenario),
             ("edgeerror", run_edgeerror_scenario),

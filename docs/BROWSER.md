@@ -28,6 +28,13 @@ est visible.
   depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` dans
   `src/kernel/desktop.c` (seule retouche noyau). Scenario `edgemods`, capture
   `captures/edge-mods.png`.
+- 0.1.584 : session restauree au redemarrage sans URL : les URL des onglets
+  et l'onglet actif sont ecrits dans `[session]` de `/browser.ini` ; au
+  lancement `browser` seul, l'onglet actif est recharge et les autres
+  s'ouvrent en onglets d'arriere-plan. Historique effacable par le lien
+  « Effacer » en tete de la page Historique (menu trois points > Historique) :
+  la liste `[history]` est videe et sauvegardee. Scenario `edgenav`, capture
+  `captures/edge-nav.png`.
 
 ## Deja present avant ces lots (0.1.528 a 0.1.537)
 
@@ -49,3 +56,9 @@ persistants, formulaires POST, historique et favoris persistants dans
 - Ctrl+clic et Maj+clic ne s'appliquent qu'aux liens de page ; pas de
   Ctrl+Maj+clic, pas de Maj+clic sur un favori ou l'historique, et une nouvelle
   fenetre s'ouvre sans position ni onglets repris de la fenetre source.
+- Cookies par site : le noyau les stocke (`/Users/<user>/cookies.txt`) mais
+  le navigateur n'affiche ni n'efface pas les cookies d'un site precis (pas
+  d'ecran `about:cookies`). Cache : aucun cache disque de page, chaque visite
+  refait la requete. Restauration de session : seules les URL HTTP(S) des
+  onglets sont repris (pas l'etat des formulaires, du defilement ni les
+  onglets `about:`).
