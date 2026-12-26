@@ -49,6 +49,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #44 — Peinture : `paintools`, `paintselect`, `paintresize`, `paintclipresize`, `paintpipe` verts sur l'ISO 0.1.572 ; `paintools` utilise le chemin complet `/docs/formes.png` (dialogue ouvert dans `/Users/user`) | `tools/qemu-desktop.py`, `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/peinture-formes.png`, `captures/peinture-redimensionnement.png` | 0.1.572 | livré sur `main`, `make` OK, 5 scénarios QEMU verts sur l'ISO 0.1.572, 2 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #45 — Calculatrice standard/scientifique, Horloge (alarmes + minuteur, son PCM mesuré en WAV), Corbeille (restauration/tri), Photos (affichage/recadrage/rotation/plein écran) : 9 scénarios verts sur l'ISO 0.1.573 ; `calcsci` corrigé pour la grille scientifique actuelle | `tools/qemu-desktop.py`, `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/calculatrice-scientifique.png`, `captures/horloge.png`, `captures/corbeille.png`, `captures/photos.png` | 0.1.573 | livré sur `main`, `make` OK, 9 scénarios QEMU verts sur l'ISO 0.1.573, alarme et minuteur vérifiés sur WAV PCM réel (129096 octets), 4 captures réelles |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
