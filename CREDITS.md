@@ -72,5 +72,26 @@ Voir les crédits généraux du bureau dans `ICONS.md` et `docs/`.
 | `src/user/locale_core.h`, `src/user/locale_user.h`, `src/user/locale.c`, `src/user/localedef.c` et catalogues `rootfs/usr/share/locale/**` | Équipe WindClone, écrit pour ce dépôt (tables de jours/mois et messages en français et en anglais, rédigées pour ce projet) | MIT |
 | `src/user/dfdu_core.h`, `src/user/df.c`, `src/user/du.c` (`/bin/df`, `/bin/du`) ; appel noyau `statfs` (`src/kernel/vfs.c`, `src/kernel/tmpfs.c`, `src/kernel/procfs.c`, `src/user/dfdu_test` hôte) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/cu_core.h`, `src/user/cu.c` (`/bin/true`, `false`, `yes`, `basename`, `dirname`, `realpath`, `mktemp`, `seq`, `printf`, `test`, `uniq`, `cut`, `tr`, `paste`, `comm`, `join`, `split`, `dd`, `od`, `diff`, `timeout`, `file`, `xargs`) | Équipe WindClone, écrit pour ce dépôt | MIT |
-| `src/kernel/perm.h`, `src/user/passwd_core.h`, `src/user/account.h`, `src/user/id.c`, `src/user/su.c`, `src/user/login.c`, `src/user/whoami.c` (`/bin/id`, `/bin/su`, `/bin/login`, `/bin/whoami`) | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/kernel/include/perm.h`, `src/user/passwd_core.h`, `src/user/account.h`, `src/user/id.c`, `src/user/su.c`, `src/user/login.c`, `src/user/whoami.c` (`/bin/id`, `/bin/su`, `/bin/login`, `/bin/whoami`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/awk_core.h`, `src/user/awk.c` ; `src/user/tar_core.h`, `src/user/tar.c` | Équipe WindClone, écrit pour ce dépôt | MIT |
+
+## Idées reprises de Linux et BSD
+
+Trois mécanismes du noyau sont des idées connues de Linux et BSD. Le code
+WindClone correspondant a été réécrit pour ce dépôt (licence MIT) ; aucune
+ligne n'est copiée des projets d'origine. Les idées et les interfaces
+générales sont créditées ici, comme demandé.
+
+| Idée | Origine et licence | Fichiers WindClone |
+| --- | --- | --- |
+| Arbre rouge-noir pour l'ordonnanceur : taches PRETES rangées par (vruntime, ordre de scan), élection du minimum en O(log n) | Linux, `lib/rbtree.c` et `include/linux/rbtree.h` (GPL-2.0) ; algorithme CLRS, largement repris aussi par BSD | `src/kernel/include/rbtree.h`, `src/kernel/lib/rbtree.c`, `src/kernel/include/runqueue.h`, `src/kernel/kernel/runqueue.c` (utilisé par `src/kernel/kernel/proc.c`) |
+| Listes circulaires intrusives : le maillon est dans la structure, la tête est un anneau à deux maillons, zéro allocation | Linux, `include/linux/list.h` (GPL-2.0) | `src/kernel/include/list.h` (threads et wait queues) |
+| Allocateur buddy : pages libres par ordre 0..10, blocs alignés, fusion avec le jumeau | Linux, `mm/page_alloc.c` (GPL-2.0) ; idée d'origine BSD (allocateur de McNutt) | `src/kernel/include/buddy.h`, `src/kernel/mm/buddy.c`, branché dans `src/kernel/mm/pmm.c` |
+
+## Modules `.wcm`
+
+Le chargeur de modules (`src/kernel/kernel/module.c`) est un code maison MIT.
+Le format ELF64 relogeable et les types de relocations x86_64 viennent de la
+spécification publique ELF/System V ABI (aucune licence de code requise). Le
+pilote souris PS/2 est le pilote transformé en module : `src/modules/mouse.c`,
+compilé en `build/mouse.wcm`, avec la façade `src/kernel/drivers/mouse_stub.c`.
