@@ -879,6 +879,43 @@ int proc_env_at(int index, char *out, int cap)
     return WC_ENOENT;
 }
 
+int proc_env_at_pid(int pid, int index, char *out, int cap)
+{
+    if (pid <= 0 || out == NULL || cap <= 0 || index < 0)
+        return WC_EINVAL;
+    int slot = -1;
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == pid) {
+            slot = i;
+            break;
+        }
+    if (slot < 0)
+        return WC_ENOENT;
+    int seen = 0;
+    for (int i = 0; i < PROC_ENV_MAX; i++) {
+        if (!table[slot].env[i].used || table[slot].env[i].name[0] == '\0')
+            continue;
+        if (seen++ != index)
+            continue;
+        unsigned k = 0;
+        const char *s = table[slot].env[i].name;
+        while (*s) {
+            if ((int)k + 2 > cap) return WC_ERANGE;
+            out[k++] = *s++;
+        }
+        if ((int)k + 2 > cap) return WC_ERANGE;
+        out[k++] = '=';
+        s = table[slot].env[i].value;
+        while (*s) {
+            if ((int)k + 2 > cap) return WC_ERANGE;
+            out[k++] = *s++;
+        }
+        out[k] = '\0';
+        return 0;
+    }
+    return WC_ENOENT;
+}
+
 int proc_fork(struct syscall_frame *f)
 {
     if (!sched_active || current < 0)

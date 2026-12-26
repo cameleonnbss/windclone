@@ -1224,7 +1224,7 @@ static int64_t sys_uname(uint64_t uout)
     memset(&u, 0, sizeof u);
     const char *vals[6] = {
         "Linux", procfs_hostname(), WC_VERSION, "WindClone Unix #1",
-        "x86_64", "(none)"
+        "x86_64", procfs_domainname()
     };
     char *fields[6] = { u.sysname, u.nodename, u.release, u.version,
                         u.machine, u.domain };

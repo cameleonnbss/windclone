@@ -20,10 +20,18 @@ static const char *strip(const char *p);
 #define PROC_CHILD_MAX 8
 
 static char sys_hostname[64] = "windclone";
+static char sys_domainname[64] = "(none)";
+static int sys_printk_level = 7;
+static int sys_pid_max = 32768;
 
 const char *procfs_hostname(void)
 {
     return sys_hostname;
+}
+
+const char *procfs_domainname(void)
+{
+    return sys_domainname;
 }
 
 /* Static sysfs tree describing the hardware the kernel knows about. */
@@ -146,13 +154,23 @@ static const char *proc_files[] = {
 };
 static const char *sys_files[] = {
     "sys/kernel/version", "sys/kernel/osrelease", "sys/kernel/ostype",
-    "sys/kernel/hostname", "sys/kernel/uptime",
+    "sys/kernel/hostname", "sys/kernel/domainname", "sys/kernel/printk",
+    "sys/kernel/uptime",
+};
+static const char *proc_sys_files[] = {
+    "proc/sys/kernel/hostname", "proc/sys/kernel/domainname",
+    "proc/sys/kernel/ostype", "proc/sys/kernel/osrelease",
+    "proc/sys/kernel/version", "proc/sys/kernel/pid_max",
+    "proc/sys/vm/mmap_min_addr",
+};
+static const char *proc_sys_dirs[] = {
+    "proc/sys", "proc/sys/kernel", "proc/sys/vm",
 };
 static const char *proc_dirs[] = { "proc" };
 static const char *sys_dirs[] = { "sys", "sys/kernel", "sys/class",
                                    "sys/devices" };
 static const char *pid_files[] = { "status", "stat", "comm", "cmdline",
-                                   "maps", "fd" };
+                                   "maps", "environ", "fd" };
 
 static int in_list(const char *path, const char *const *list, unsigned n)
 {
@@ -289,7 +307,13 @@ int procfs_exists(const char *path)
         return 1;
     if (in_list(path, sys_files, sizeof sys_files / sizeof sys_files[0]))
         return 1;
+    if (in_list(path, proc_sys_files,
+                sizeof proc_sys_files / sizeof proc_sys_files[0]))
+        return 1;
     if (in_list(path, proc_dirs, sizeof proc_dirs / sizeof proc_dirs[0]))
+        return 1;
+    if (in_list(path, proc_sys_dirs,
+                sizeof proc_sys_dirs / sizeof proc_sys_dirs[0]))
         return 1;
     if (in_list(path, sys_dirs, sizeof sys_dirs / sizeof sys_dirs[0]))
         return 1;
@@ -312,6 +336,9 @@ int procfs_isdir(const char *path)
         return 0;
     if (in_list(path, proc_dirs, sizeof proc_dirs / sizeof proc_dirs[0]))
         return 1;
+    if (in_list(path, proc_sys_dirs,
+                sizeof proc_sys_dirs / sizeof proc_sys_dirs[0]))
+        return 1;
     if (in_list(path, sys_dirs, sizeof sys_dirs / sizeof sys_dirs[0]))
         return 1;
     if (proc_pid_dir(path) || proc_pid_fd_dir(path, NULL))
@@ -329,7 +356,24 @@ int procfs_islink(const char *path)
 
 int procfs_writable(const char *path)
 {
-    return path != NULL && eq(path, "sys/kernel/hostname");
+    if (path == NULL)
+        return 0;
+    return eq(path, "sys/kernel/hostname") ||
+           eq(path, "sys/kernel/domainname") ||
+           eq(path, "sys/kernel/printk") ||
+           eq(path, "proc/sys/kernel/hostname") ||
+           eq(path, "proc/sys/kernel/domainname");
+}
+
+static void trim_copy(char *dst, size_t cap, const char *s, uint64_t len)
+{
+    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
+                       s[len - 1] == ' ' || s[len - 1] == '\t'))
+        len--;
+    if (len >= cap)
+        len = cap - 1;
+    memcpy(dst, s, (size_t)len);
+    dst[len] = '\0';
 }
 
 int64_t procfs_write(const char *path, const void *buf, uint64_t len)
@@ -342,15 +386,33 @@ int64_t procfs_write(const char *path, const void *buf, uint64_t len)
         return 0;
     uint64_t orig = len;
     const char *s = (const char *)buf;
-    while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
-                       s[len - 1] == ' ' || s[len - 1] == '\t'))
-        len--;
-    if (len == 0)
+    if (eq(path, "sys/kernel/printk")) {
+        while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
+                           s[len - 1] == ' ' || s[len - 1] == '\t'))
+            len--;
+        if (len == 0 || len > 3)
+            return WC_EINVAL;
+        int v = 0;
+        for (uint64_t i = 0; i < len; i++) {
+            if (s[i] < '0' || s[i] > '9')
+                return WC_EINVAL;
+            v = v * 10 + (s[i] - '0');
+        }
+        if (v < 0 || v > 8)
+            return WC_EINVAL;
+        sys_printk_level = v;
+        return (int64_t)orig;
+    }
+    int is_domain = eq(path, "sys/kernel/domainname") ||
+                    eq(path, "proc/sys/kernel/domainname");
+    char tmp[64];
+    trim_copy(tmp, sizeof tmp, s, len);
+    if (tmp[0] == '\0')
         return WC_EINVAL;
-    if (len >= sizeof sys_hostname)
-        len = sizeof sys_hostname - 1;
-    memcpy(sys_hostname, s, (size_t)len);
-    sys_hostname[len] = '\0';
+    if (is_domain)
+        memcpy(sys_domainname, tmp, strlen(tmp) + 1);
+    else
+        memcpy(sys_hostname, tmp, strlen(tmp) + 1);
     return (int64_t)orig;
 }
 
@@ -539,6 +601,21 @@ static unsigned generate(char *out, unsigned cap, const char *path)
                 sj(&b, mb);
             return b.n;
         }
+        if (strcmp(rest, "environ") == 0) {
+            char ev[PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+            for (int idx = 0; idx < PROC_ENV_MAX; idx++) {
+                if (proc_env_at_pid(pid, idx, ev, (int)sizeof ev) != 0)
+                    break;
+                unsigned l = (unsigned)strlen(ev);
+                if (b.n + l + 1 >= b.cap)
+                    break;
+                memcpy(b.p + b.n, ev, l);
+                b.n += l;
+                b.p[b.n++] = '\0';
+                b.p[b.n] = '\0';
+            }
+            return b.n;
+        }
         generate_pid_file(&b, pid, rest);
         return b.n;
     }
@@ -617,17 +694,40 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         sj(&b, "\n");
         return b.n;
     }
-    if (eq(path, "sys/kernel/version") || eq(path, "sys/kernel/osrelease")) {
+    if (eq(path, "sys/kernel/version") || eq(path, "sys/kernel/osrelease") ||
+        eq(path, "proc/sys/kernel/osrelease") ||
+        eq(path, "proc/sys/kernel/version")) {
         sj(&b, WC_VERSION); sj(&b, "\n");
         return b.n;
     }
-    if (eq(path, "sys/kernel/ostype")) {
+    if (eq(path, "sys/kernel/ostype") || eq(path, "proc/sys/kernel/ostype")) {
         sj(&b, "Linux\n");
         return b.n;
     }
-    if (eq(path, "sys/kernel/hostname")) {
+    if (eq(path, "sys/kernel/hostname") ||
+        eq(path, "proc/sys/kernel/hostname")) {
         sj(&b, sys_hostname);
         sj(&b, "\n");
+        return b.n;
+    }
+    if (eq(path, "sys/kernel/domainname") ||
+        eq(path, "proc/sys/kernel/domainname")) {
+        sj(&b, sys_domainname);
+        sj(&b, "\n");
+        return b.n;
+    }
+    if (eq(path, "sys/kernel/printk")) {
+        sd(&b, (uint64_t)sys_printk_level);
+        sj(&b, "\n");
+        return b.n;
+    }
+    if (eq(path, "proc/sys/kernel/pid_max")) {
+        sd(&b, (uint64_t)sys_pid_max);
+        sj(&b, "\n");
+        return b.n;
+    }
+    if (eq(path, "proc/sys/vm/mmap_min_addr")) {
+        sj(&b, "65536\n");
         return b.n;
     }
     if (eq(path, "sys/kernel/uptime")) {
@@ -709,7 +809,7 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
 
     if (eq(dir, "proc")) {
         static const char *names[] = { "cpuinfo", "filesystems", "meminfo",
-                                       "processes", "self", "uptime",
+                                       "processes", "self", "sys", "uptime",
                                        "version" };
         unsigned nf = sizeof names / sizeof names[0];
         if (index < nf) {
@@ -735,7 +835,7 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
     const char *rest = NULL;
     if (parse_proc_pid(dir, &pid, &rest) && rest != NULL &&
         rest[0] == '\0' && proc_entry_find(pid, NULL)) {
-        if (index >= PROC_CHILD_MAX)
+        if (index >= sizeof pid_files / sizeof pid_files[0])
             return WC_ENOENT;
         const char *nm = pid_files[index];
         if (strcmp(nm, "fd") == 0)
@@ -764,13 +864,38 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
         return fill_de(out, names[index], 0, 1);
     }
     if (eq(dir, "sys/kernel")) {
-        static const char *names[] = { "hostname", "osrelease", "ostype",
-                                       "uptime", "version" };
-        if (index >= 5)
+        static const char *names[] = { "domainname", "hostname", "osrelease",
+                                       "ostype", "printk", "uptime",
+                                       "version" };
+        if (index >= 7)
             return WC_ENOENT;
         char child[96];
         mk_child(child, sizeof child, dir, names[index]);
         return fill_de(out, names[index], procfs_size(child), 0);
+    }
+    if (eq(dir, "proc/sys")) {
+        static const char *names[] = { "kernel", "vm" };
+        if (index >= 2)
+            return WC_ENOENT;
+        char child[96];
+        mk_child(child, sizeof child, dir, names[index]);
+        return fill_de(out, names[index], 0, 1);
+    }
+    if (eq(dir, "proc/sys/kernel")) {
+        static const char *names[] = { "domainname", "hostname", "osrelease",
+                                       "ostype", "pid_max", "version" };
+        if (index >= 6)
+            return WC_ENOENT;
+        char child[96];
+        mk_child(child, sizeof child, dir, names[index]);
+        return fill_de(out, names[index], procfs_size(child), 0);
+    }
+    if (eq(dir, "proc/sys/vm")) {
+        if (index >= 1)
+            return WC_ENOENT;
+        char child[96];
+        mk_child(child, sizeof child, dir, "mmap_min_addr");
+        return fill_de(out, "mmap_min_addr", procfs_size(child), 0);
     }
     {
         char nm[WC_NAME_MAX];

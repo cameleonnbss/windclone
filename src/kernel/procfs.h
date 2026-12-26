@@ -22,5 +22,6 @@ int64_t procfs_write(const char *path, const void *buf, uint64_t len);
 int64_t procfs_readlink(const char *path, char *buf, size_t cap);
 int procfs_islink(const char *path);
 const char *procfs_hostname(void);
+const char *procfs_domainname(void);
 
 #endif

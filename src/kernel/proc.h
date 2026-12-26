@@ -539,6 +539,7 @@ int  proc_exec(struct syscall_frame *f, const char *path, int argc,
 int  proc_env_get(const char *name, char *out, int cap);
 int  proc_env_set(const char *name, const char *value);
 int  proc_env_at(int index, char *out, int cap);
+int  proc_env_at_pid(int pid, int index, char *out, int cap);
 const char *proc_getcwd(void);
 int  proc_setcwd(const char *path);
 int  proc_sleep(struct syscall_frame *f, uint64_t ms);

@@ -308,6 +308,113 @@ static int test_truncate(void)
     return 0;
 }
 
+static int contains_len(const char *hay, int n, const char *needle)
+{
+    int nl = (int)wc_strlen(needle);
+    if (nl == 0)
+        return 1;
+    for (int i = 0; i + nl <= n; i++) {
+        int j = 0;
+        while (j < nl && hay[i + j] == needle[j])
+            j++;
+        if (j == nl)
+            return 1;
+    }
+    return 0;
+}
+
+static int write_file_str(const char *path, const char *s)
+{
+    long fd = wc_open_flags(path, WC_O_WRONLY);
+    if (fd < 0)
+        return (int)fd;
+    unsigned l = (unsigned)wc_strlen(s);
+    long n = wc_write(fd, s, l);
+    wc_close(fd);
+    return n == (long)l ? 0 : (int)n;
+}
+
+static void mk_pid_path(char *out, const char *suffix)
+{
+    char num[24];
+    dec(num, wc_getpid());
+    unsigned k = 0;
+    const char *pre = "/proc/";
+    while (pre[k]) { out[k] = pre[k]; k++; }
+    for (unsigned i = 0; num[i]; i++) out[k++] = num[i];
+    for (unsigned i = 0; suffix[i]; i++) out[k++] = suffix[i];
+    out[k] = '\0';
+}
+
+static int test_proc_sys_env(void)
+{
+    if (wc_setenv("WCTEST", "hello") != 0)
+        return 1;
+    char path[128];
+    mk_pid_path(path, "/environ");
+    char raw[1024];
+    long fd = wc_open(path);
+    if (fd < 0)
+        return 2;
+    long n = wc_read(fd, raw, sizeof raw);
+    wc_close(fd);
+    if (n <= 0 || !contains_len(raw, (int)n, "WCTEST=hello"))
+        return 3;
+
+    char buf[256];
+    if (read_all("/proc/sys/kernel/ostype", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "Linux\n"))
+        return 4;
+    if (read_all("/proc/sys/kernel/pid_max", buf, sizeof buf) <= 0 ||
+        !contains(buf, "32768"))
+        return 5;
+    if (wc_open_flags("/proc/sys/kernel/ostype", WC_O_WRONLY) >= 0)
+        return 6;
+    if (!ut_is_dir("/proc/sys") || !ut_is_dir("/proc/sys/kernel") ||
+        !ut_is_dir("/proc/sys/vm"))
+        return 7;
+    if (!find_entry("/proc/sys/kernel", "hostname") ||
+        !find_entry("/proc/sys/kernel", "domainname"))
+        return 8;
+
+    if (write_file_str("/proc/sys/kernel/hostname", "windclone-proc\n") != 0)
+        return 9;
+    if (read_all("/proc/sys/kernel/hostname", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "windclone-proc\n"))
+        return 10;
+    struct wc_utsname u;
+    if (wc_uname(&u) != 0 || !wc_streq(u.nodename, "windclone-proc"))
+        return 11;
+    if (write_file_str("/proc/sys/kernel/hostname", "windclone\n") != 0)
+        return 12;
+
+    if (write_file_str("/sys/kernel/domainname", "example.test\n") != 0)
+        return 13;
+    if (read_all("/sys/kernel/domainname", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "example.test\n"))
+        return 14;
+    if (wc_uname(&u) != 0 || !wc_streq(u.domain, "example.test"))
+        return 15;
+    if (write_file_str("/proc/sys/kernel/domainname", "corp.local\n") != 0)
+        return 16;
+    if (wc_uname(&u) != 0 || !wc_streq(u.domain, "corp.local"))
+        return 17;
+    if (write_file_str("/sys/kernel/domainname", "(none)\n") != 0)
+        return 18;
+
+    if (write_file_str("/sys/kernel/printk", "4\n") != 0)
+        return 19;
+    if (read_all("/sys/kernel/printk", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "4\n"))
+        return 20;
+    if (write_file_str("/sys/kernel/printk", "x\n") != WC_EINVAL)
+        return 21;
+    if (write_file_str("/sys/kernel/printk", "7\n") != 0)
+        return 22;
+    out("systest: proc sys env ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -315,6 +422,7 @@ void _start(int argc, char **argv)
     if ((r = test_proc_fd()) != 0) { out("systest: FAIL proc fd\n"); wc_exit(r); }
     if ((r = test_proc_maps()) != 0) { out("systest: FAIL proc maps\n"); wc_exit(r); }
     if ((r = test_sys_write()) != 0) { out("systest: FAIL sys write\n"); wc_exit(r); }
+    if ((r = test_proc_sys_env()) != 0) { out("systest: FAIL proc sys env\n"); wc_exit(r); }
     if ((r = test_sys_tree()) != 0) { out("systest: FAIL sys tree\n"); wc_exit(r); }
     if ((r = test_truncate()) != 0) { out("systest: FAIL truncate\n"); wc_exit(r); }
     out("systest: ALL OK\n");
