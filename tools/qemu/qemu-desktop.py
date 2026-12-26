@@ -14638,7 +14638,7 @@ def run_safemode_scenario(iso, shot=None):
     skipped. The temporary ISO variant puts the safe mode entry first so the
     real menu entry is the one booted."""
     variant = "/tmp/wc-safemode.iso"
-    subprocess.run([os.path.join(ROOT, "tools", "mkiso-variant.sh"), variant, "mode sans echec"],
+    subprocess.run([os.path.join(ROOT, "tools", "build", "mkiso-variant.sh"), variant, "mode sans echec"],
                    cwd=ROOT, check=True)
     log, monp, qmpp = ("/tmp/wc-safemode-scenario.log",
                        "/tmp/wc-safemode-scenario-mon",
