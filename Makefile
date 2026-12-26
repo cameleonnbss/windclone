@@ -24,7 +24,7 @@ KERNEL_SRC := $(wildcard src/kernel/*.c)
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(wildcard src/kernel/*.asm)
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
-KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o
+KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o build/wincraft_ui.o
 
 # initrd: the bootloader loads this tar as a module; rebuild when any
 # file under rootfs/ changes.
@@ -194,6 +194,11 @@ build/taskmgr_model.o: src/kernel/taskmgr_model.cpp src/kernel/taskmgr_model.hpp
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 build/taskmgr_model_c.o: src/kernel/taskmgr_model_c.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.h
+	@mkdir -p build
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+# WinCraft interface (v0.1.514): C++17 menus/inventory/HUD, no exceptions.
+build/wincraft_ui.o: src/kernel/wincraft_ui.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h src/kernel/wincraft.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -380,6 +385,10 @@ build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/explor
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_detail_test.cpp
 
+build/wincraft_logic_test: tests/cxx/wincraft_logic_test.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_logic_test.cpp
+
 build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
@@ -392,7 +401,7 @@ build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_mo
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -400,6 +409,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/notewin_layout_test
 	./build/browser_layout_test
 	./build/taskmgr_model_test
+	./build/wincraft_logic_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script

@@ -1,0 +1,99 @@
+/* WindClone — WinCraft shared block/item/screen identifiers.
+ *
+ * One table read by the C world engine (wincraft.c) and the C++ game classes
+ * and interface (wincraft_logic.hpp / wincraft_ui.cpp), so an item id cannot
+ * drift between the renderer and the inventory.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_WINCRAFT_ITEMS_H
+#define WINDCLONE_WINCRAFT_ITEMS_H
+
+/* Block ids (the first NB_WC blocks are also placeable items). */
+enum {
+    WC_B_AIR = 0,
+    WC_B_GRASS,
+    WC_B_DIRT,
+    WC_B_STONE,
+    WC_B_COBBLESTONE,
+    WC_B_SAND,
+    WC_B_SANDSTONE,
+    WC_B_GRAVEL,
+    WC_B_OAK_LOG,
+    WC_B_OAK_LEAVES,
+    WC_B_PLANKS,
+    WC_B_WATER,
+    WC_B_BEDROCK,
+    WC_B_COAL_ORE,
+    WC_B_IRON_ORE,
+    WC_B_GOLD_ORE,
+    WC_B_DIAMOND_ORE,
+    WC_B_REDSTONE_ORE,
+    WC_B_CRAFTING_TABLE,
+    WC_B_FURNACE,
+    WC_B_CHEST,
+    WC_B_TORCH,
+    WC_B_GLASS,
+    WC_B_BRICK,
+    WC_B_MOSSY_COBBLE,
+    WC_B_SNOW,
+    WC_B_ICE,
+    WC_B_CACTUS,
+    WC_B_TALL_GRASS,
+    WC_B_FLOWER,
+    WC_B_WHITE_WOOL,
+    WC_B_BOOKSHELF,
+    WC_B_TNT,
+    WC_B_PUMPKIN,
+    WC_BLOCK_COUNT
+};
+
+/* Non-block items, after the block ids. */
+enum {
+    WC_I_STICK = WC_BLOCK_COUNT,
+    WC_I_WOOD_PICKAXE,
+    WC_I_WOOD_SWORD,
+    WC_I_BREAD,
+    WC_I_COAL,
+    WC_ITEM_COUNT
+};
+
+/* UI screens run by the C++ state machine. */
+enum {
+    WC_SC_TITLE = 0,
+    WC_SC_OPTIONS,
+    WC_SC_PLAY,
+    WC_SC_INV,
+    WC_SC_CRAFT,
+    WC_SC_CHEST,
+    WC_SC_PAUSE,
+    WC_SC_DEAD
+};
+
+/* Menu actions returned by wcui_click() to the C engine. */
+enum {
+    WC_ACT_NONE = 0,
+    WC_ACT_TITLE_SOLO,
+    WC_ACT_TITLE_OPTIONS,
+    WC_ACT_TITLE_QUIT,
+    WC_ACT_OPT_BACK,
+    WC_ACT_OPT_DIST_DEC,
+    WC_ACT_OPT_DIST_INC,
+    WC_ACT_OPT_SENS_DEC,
+    WC_ACT_OPT_SENS_INC,
+    WC_ACT_OPT_SOUND,
+    WC_ACT_OPT_FOV_DEC,
+    WC_ACT_OPT_FOV_INC,
+    WC_ACT_PAUSE_RESUME,
+    WC_ACT_PAUSE_SAVE,
+    WC_ACT_PAUSE_OPTIONS,
+    WC_ACT_PAUSE_TITLE,
+    WC_ACT_DEAD_RESPAWN,
+    WC_ACT_DEAD_TITLE,
+    WC_ACT_HOTBAR,
+    WC_ACT_INV_ITEM,
+    WC_ACT_CRAFT_RECIPE,
+    WC_ACT_CLOSE
+};
+
+#endif

@@ -19,6 +19,10 @@ int  keyboard_releases(void);
 int  keyboard_ctrl_down(void);
 int  keyboard_shift_down(void);
 
+/* 1 while the PS/2 set-1 make code `base` (0..127, low 7 bits) is held.
+ * Games poll this for continuous movement (WASD, Space, Shift). */
+int  keyboard_scancode_down(int base);
+
 /* Next decoded character for the shell, or -1 when the queue is empty.
  * Printable ASCII, plus '\n' (Enter) and '\b' (Backspace). */
 int  keyboard_take_char(void);

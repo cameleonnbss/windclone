@@ -3613,6 +3613,10 @@ static void run_line(char *line, int len, const char *origin)
         desktop_open_paint(NULL);
         put_line("paint: opened");
     }
+    else if (ci_equal(argv[0], "wincraft")) {
+        desktop_open_wincraft();
+        put_line("wincraft: opened");
+    }
     else if (ci_equal(argv[0], "snip") || ci_equal(argv[0], "snipping")) {
         extern void snip_capture(void);
         snip_capture();

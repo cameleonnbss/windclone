@@ -42,6 +42,10 @@ int  mouse_take_wheel(void);
 
 int  mouse_x(void);
 int  mouse_y(void);
+
+/* Move the pointer in software (clamped to the screen). Games use it to
+ * recentre the cursor after reading a relative look delta. */
+void mouse_warp(int x, int y);
 int  mouse_left(void);      /* left button currently down */
 int  mouse_right(void);     /* right button currently down */
 int  mouse_middle(void);    /* middle button currently down */

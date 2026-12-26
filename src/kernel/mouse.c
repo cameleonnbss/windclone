@@ -322,6 +322,18 @@ int mouse_take_wheel(void)
 
 int mouse_x(void) { return cursor_x; }
 int mouse_y(void) { return cursor_y; }
+
+void mouse_warp(int x, int y)
+{
+    int w = gfx_ready() ? gfx_width() : 0;
+    int h = gfx_ready() ? gfx_height() : 0;
+    if (w > 0 && x >= w) x = w - 1;
+    if (h > 0 && y >= h) y = h - 1;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    cursor_x = x;
+    cursor_y = y;
+}
 int mouse_left(void) { return left_down; }
 int mouse_right(void) { return right_down; }
 int mouse_middle(void) { return middle_down; }
