@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "locale_user.h"
 
 static struct wc_dirent ent;      /* one syscall's worth, in .bss */
 static const char newline = '\n';
@@ -42,11 +43,18 @@ void _start(int argc, char **argv)
         bytes += (unsigned long)ent.size;
     }
 
+    char ent[LOC_VAL_MAX], byt[LOC_VAL_MAX];
+    loc_message("ls.entries", "entries", ent, (int)sizeof ent);
+    loc_message("ls.bytes", "bytes", byt, (int)sizeof byt);
     wc_puts("[ls] ");
     wc_put_dec(STDOUT_FILENO, count);
-    wc_puts(" entries, ");
+    wc_puts(" ");
+    wc_write(STDOUT_FILENO, ent, wc_strlen(ent));
+    wc_puts(", ");
     wc_put_dec(STDOUT_FILENO, bytes);
-    wc_puts(" bytes\n");
+    wc_puts(" ");
+    wc_write(STDOUT_FILENO, byt, wc_strlen(byt));
+    wc_puts("\n");
 
     wc_exit(0);
 }

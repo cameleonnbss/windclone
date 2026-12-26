@@ -14,6 +14,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "locale_user.h"
 
 #define CHUNK 512                 /* 512 read()s of 4 KiB = a 2 MiB program */
 
@@ -34,8 +35,11 @@ static int cat_fd(long fd, const char *path)
              * different stream than its words is a message the redirect splits
              * in half, and `2>` would save " /tmp/x" with no idea what it
              * belongs to. */
+            char suf[LOC_VAL_MAX + 4];
+            loc_err_suffix(n, suf, (int)sizeof suf);
             wc_eputs("[cat] read failed on ");
             wc_write(STDERR_FILENO, path, wc_strlen(path));
+            wc_eputs(suf);
             wc_eputs("\n");
             return 1;
         }
@@ -51,8 +55,11 @@ static int cat_one(const char *path)
     int r;
 
     if (fd < 0) {
+        char suf[LOC_VAL_MAX + 4];
+        loc_err_suffix(fd, suf, (int)sizeof suf);
         wc_eputs("[cat] cannot open ");
         wc_write(STDERR_FILENO, path, wc_strlen(path));
+        wc_eputs(suf);
         wc_eputs("\n");
         return 1;
     }

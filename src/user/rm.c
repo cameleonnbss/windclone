@@ -1,6 +1,7 @@
 /* WindClone — /bin/rm: remove files, and directories with -r.
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "locale_user.h"
 
 void _start(int argc, char **argv)
 {
@@ -36,7 +37,15 @@ void _start(int argc, char **argv)
         if (wc_lstat(argv[i], &lst) != 0) {
             if (!force) {
                 ut_err2("rm: cannot remove '", argv[i]);
-                ut_err("rm: No such file or directory\n");
+                if (loc_is_legacy_c()) {
+                    ut_err("rm: No such file or directory\n");
+                } else {
+                    char msg[LOC_VAL_MAX];
+                    loc_strerror(WC_ENOENT, msg, (int)sizeof msg);
+                    ut_err("rm: ");
+                    ut_err(msg);
+                    ut_err("\n");
+                }
                 rc = 1;
             }
             continue;
@@ -51,7 +60,15 @@ void _start(int argc, char **argv)
         if (ut_is_dir(argv[i])) {
             if (!recursive) {
                 ut_err2("rm: cannot remove '", argv[i]);
-                ut_err("rm: Is a directory\n");
+                if (loc_is_legacy_c()) {
+                    ut_err("rm: Is a directory\n");
+                } else {
+                    char msg[LOC_VAL_MAX];
+                    loc_strerror(WC_EISDIR, msg, (int)sizeof msg);
+                    ut_err("rm: ");
+                    ut_err(msg);
+                    ut_err("\n");
+                }
                 rc = 1;
                 continue;
             }

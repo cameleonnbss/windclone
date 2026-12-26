@@ -29,6 +29,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "locale_user.h"
 
 #define DT_LINE_MAX   64
 #define DT_IN_MAX     32
@@ -98,6 +99,33 @@ static int weekday(int y, int m, int d)
     return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
 }
 
+/* Localized date when LANG/LC_ALL selects en_US or fr_FR and the catalog is
+ * installed under /usr/share/locale; returns 0 for the legacy C locale or a
+ * missing catalog so the cmd-compatible output below is untouched by default. */
+static int print_date_localized(const struct wc_rtc *r)
+{
+    char canon[LOC_NAME_MAX];
+    loc_env_effective(canon, (int)sizeof canon);
+    if (loc_streq(canon, "C"))
+        return 0;
+    static struct loc_catalog cat;
+    static int loaded, ok;
+    if (!loaded) {
+        loaded = 1;
+        ok = loc_catalog_load_file(canon, &cat) == 0;
+    }
+    if (!ok)
+        return 0;
+    int year = r->year2 <= 69 ? 2000 + r->year2 : 1900 + r->year2;
+    char out[160];
+    if (loc_format_date(&cat, year, r->month, r->day, out,
+                        (int)sizeof out) != 0)
+        return 0;
+    ut_write_all(STDOUT_FILENO, out, (int)wc_strlen(out));
+    ut_write_all(STDOUT_FILENO, "\n", 1);
+    return 1;
+}
+
 static void print_date(const struct wc_rtc *r)
 {
     static const char *days[7] = {
@@ -143,7 +171,8 @@ void _start(int argc, char **argv)
         wc_exit(DT_EXIT_REFUSED);
     }
 
-    print_date(&r);
+    if (!print_date_localized(&r))
+        print_date(&r);
     if (argc > 1 && !ci_eq(argv[1], "/t")) {
         /* A date was handed over: cmd would set the clock. Writing CMOS is
          * ring-0 work, so this is where the copy stops and says so. */
