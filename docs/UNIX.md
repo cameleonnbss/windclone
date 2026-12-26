@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -402,6 +402,23 @@ New Unix tools added by the Unix base:
   and no `%f`/`%e` conversion. The host test `tests/cxx/awk_test.c` (run by
   `make test-cxx`) covers 45 cases of the same engine; runtime execution in
   QEMU was not run in this lot's build environment.
+
+- `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
+  `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:
+  creation walks directories recursively and stores files (type `0`),
+  directories (`5`) and symbolic links (`2`) with mode, uid, gid, mtime,
+  padding to 512-byte blocks and the two zero end blocks; listing and
+  extraction verify the ustar magic and checksum, support `-v`, `-f -`
+  (stdin/stdout) and `-C DIR`, and extraction rejects absolute names and any
+  `..` component (`tar_safe_name`) before creating parent directories and
+  files or symlinks. Long names use the ustar `prefix` field (155 bytes) plus
+  `name` (100 bytes), so paths up to 255 bytes round-trip. Header code is in
+  `src/user/tar_core.h` and the VFS side in `src/user/tar.c`; the host test
+  `tests/cxx/tar_test.c` (run by `make test-cxx`) covers octal fields,
+  checksum rejection, header round trips, long-name prefix splitting, safe
+  paths and mode strings. Limits: ustar only (no pax/GNU longname extension,
+  no hardlink creation, type `1` entries are skipped on extraction), no gzip
+  (`-z`), uid/gid/mtime are stored but not restored (the VFS has no utime).
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
@@ -464,9 +481,8 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   are limited (for example `grep -P` accepts basic Perl classes, not the full
   Perl grammar). `awk` uses the same regex engine and is integer-only (see
   its limits above).
-- Still missing from the Unix base: `tar`, `gzip`, `make`, `cron` and locale
-  support; `/bin/wcbackup` (Python) can create ustar archives but there is no
-  `/bin/tar` to list or extract them.
+- Still missing from the Unix base: `gzip`, `make`, `cron` and locale
+  support.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
