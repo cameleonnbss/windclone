@@ -3308,7 +3308,10 @@ static void draw_window(const struct window *w, int front)
     else if (w->kind == WIN_PROGRAM) {
         int px, py, pw, ph;
         program_content_rect(w, &px, &py, &pw, &ph);
-        shell_program_draw(w->slot, px, py, pw, ph);
+        if (w->fullscreen)
+            shell_program_draw_fill(w->slot, px, py, pw, ph);
+        else
+            shell_program_draw(w->slot, px, py, pw, ph);
     }
     else
         shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28);

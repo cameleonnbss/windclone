@@ -337,13 +337,15 @@ static void surf_put_exit(struct surface *s, int code)
  * it as six glyphs of two inks, and it is exactly what the row means. The cell
  * columns map to pixels through GLYPH_W because the font is a fixed 5+1 grid —
  * the same reason a terminal can put the caret at a character. */
-static void surf_draw(const struct surface *s, int x, int y,
-                      int width, int height)
+static void surf_draw_ex(const struct surface *s, int x, int y,
+                         int width, int height, int fill)
 {
     /* A completed picture goes up first, scaled to the window body and keeping
      * its aspect ratio; any text the program wrote lands under it. Only a
      * *whole* record blits — a half-received one leaves the previous complete
-     * frame on screen, so a video never tears or flickers. */
+     * frame on screen, so a video never tears or flickers. In a fullscreen
+     * program (fill != 0) the frame is stretched over the whole body instead,
+     * so F11 leaves no black margins around a fixed-size canvas. */
     int yoff = 0;
     int last_row = -1;
     for (int r = 0; r < SHELL_ROWS; r++)
@@ -353,34 +355,42 @@ static void surf_draw(const struct surface *s, int x, int y,
     if (s->raster != NULL && s->rw > 0 && s->rh > 0) {
         int avail_w = width > 0 ? width : s->rw;
         int avail_h = height > 0 ? height - text_h : s->rh;
+        if (fill && last_row < 0 && height > 0)
+            avail_h = height;
         if (avail_h < 8)
             avail_h = s->rh;
-        int sx = avail_w / s->rw;
-        int sy = avail_h / s->rh;
-        int scale = sx < sy ? sx : sy;
-        if (scale < 1)
-            scale = 1;
-        if (scale > 8)
-            scale = 8;
-        int dw = s->rw * scale, dh = s->rh * scale;
-        if (dw > avail_w) {
-            scale = avail_w / s->rw;
-            if (scale < 1) scale = 1;
-            dw = s->rw * scale;
-            dh = s->rh * scale;
+        if (fill && avail_w > 0 && avail_h > 0) {
+            gfx_blit_surface_scaled(s->raster, s->rw, s->rh, x, y,
+                                    avail_w, avail_h);
+            yoff = avail_h + 4;
+        } else {
+            int sx = avail_w / s->rw;
+            int sy = avail_h / s->rh;
+            int scale = sx < sy ? sx : sy;
+            if (scale < 1)
+                scale = 1;
+            if (scale > 8)
+                scale = 8;
+            int dw = s->rw * scale, dh = s->rh * scale;
+            if (dw > avail_w) {
+                scale = avail_w / s->rw;
+                if (scale < 1) scale = 1;
+                dw = s->rw * scale;
+                dh = s->rh * scale;
+            }
+            if (dh > avail_h && avail_h >= s->rh) {
+                scale = avail_h / s->rh;
+                if (scale < 1) scale = 1;
+                dw = s->rw * scale;
+                dh = s->rh * scale;
+            }
+            int dx = x + (avail_w - dw) / 2;
+            if (scale == 1)
+                gfx_blit_surface(s->raster, dx, y, s->rw, s->rh, s->rw);
+            else
+                gfx_blit_surface_scaled(s->raster, s->rw, s->rh, dx, y, dw, dh);
+            yoff = dh + 4;
         }
-        if (dh > avail_h && avail_h >= s->rh) {
-            scale = avail_h / s->rh;
-            if (scale < 1) scale = 1;
-            dw = s->rw * scale;
-            dh = s->rh * scale;
-        }
-        int dx = x + (avail_w - dw) / 2;
-        if (scale == 1)
-            gfx_blit_surface(s->raster, dx, y, s->rw, s->rh, s->rw);
-        else
-            gfx_blit_surface_scaled(s->raster, s->rw, s->rh, dx, y, dw, dh);
-        yoff = dh + 4;
     }
 
     for (int r = 0; r < SHELL_ROWS; r++) {
@@ -1924,11 +1934,26 @@ void shell_win32_surface_close(int slot)
         shell_program_close(slot);
 }
 
+static void surf_draw(const struct surface *s, int x, int y,
+                      int width, int height)
+{
+    surf_draw_ex(s, x, y, width, height, 0);
+}
+
 void shell_program_draw(int slot, int x, int y, int width, int height)
 {
     if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
         return;
     surf_draw(&prog[slot].s, x, y, width, height);
+}
+
+/* Fullscreen program windows stretch the raster to the whole screen: the
+ * browser draws a fixed 612x368 canvas and F11 must still use every pixel. */
+void shell_program_draw_fill(int slot, int x, int y, int width, int height)
+{
+    if (slot < 0 || slot >= SHELL_PROG_MAX || !prog[slot].used)
+        return;
+    surf_draw_ex(&prog[slot].s, x, y, width, height, 1);
 }
 
 /* The user closed the window. Free the slot so its six- window pool has room

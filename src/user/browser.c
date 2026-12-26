@@ -2432,6 +2432,7 @@ static void tab_new(void);
 static void history_page(void);
 static void reader_toggle(void);
 static void fullscreen_toggle(void);
+static void browser_pointer_map(struct wc_pointer_info *pi);
 static int home_esc(char *b, int n, int cap, const char *s);
 #include "browser_gfx.c"
 #include "browser_gfx_ui.c"
@@ -4468,6 +4469,7 @@ static void dl_poll_cancel(void)
     }
     struct wc_pointer_info pi;
     if (wc_wm_pointer(&pi) == 0 && pi.clicked) {
+        browser_pointer_map(&pi);
         int row = pi.click_y / 11;
         int col = pi.click_x / 6;
         if (row == 16 && col >= 50) {
@@ -6886,6 +6888,7 @@ static int fetch_post(const char *input, const char *body, int blen)
 /* --- input ------------------------------------------------------------ */
 
 static int esc_state, esc_num;
+static int esc_modal;   /* ESC seen in a modal state: close it if no CSI follows */
 
 static void addr_insert(char c)
 {
@@ -7217,6 +7220,29 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
             toggle_tab_mute(t);
         }
     }
+}
+
+/* Map pointer coordinates from the window body to the 612x368 canvas. In
+ * fullscreen the kernel stretches the canvas over the whole screen, so a
+ * click at screen (x,y) lands on canvas (x*612/W, y*368/H). */
+static void browser_pointer_map(struct wc_pointer_info *pi)
+{
+    if (!pi->fullscreen || pi->width <= 0 || pi->height <= 0)
+        return;
+    if (pi->width != GFX_W) {
+        if (pi->x >= 0) pi->x = pi->x * GFX_W / pi->width;
+        if (pi->click_x >= 0) pi->click_x = pi->click_x * GFX_W / pi->width;
+        if (pi->right_click_x >= 0)
+            pi->right_click_x = pi->right_click_x * GFX_W / pi->width;
+    }
+    if (pi->height != GFX_H) {
+        if (pi->y >= 0) pi->y = pi->y * GFX_H / pi->height;
+        if (pi->click_y >= 0) pi->click_y = pi->click_y * GFX_H / pi->height;
+        if (pi->right_click_y >= 0)
+            pi->right_click_y = pi->right_click_y * GFX_H / pi->height;
+    }
+    pi->width = GFX_W;
+    pi->height = GFX_H;
 }
 
 static void browser_pointer_click(const struct wc_pointer_info *pi)
@@ -7564,14 +7590,49 @@ static void fullscreen_toggle(void)
     render_screen();
 }
 
+/* Close the modal UI that a lone Escape dismisses, in priority order. An
+ * Escape is held for one byte: ESC [ 2 3 ~ (F11) and ESC [ 2 0 ~ (F9) must
+ * still reach the CSI parser while a menu, the address bar or a text field
+ * has the focus. When no byte follows, the main loop flushes it here. */
+static void browser_esc_modal_close(void)
+{
+    if (menu_open) {
+        menu_open = 0;
+        log_str("browser: menu close", "");
+        render_screen();
+    } else if (find_open) {
+        find_close_box();
+    } else if (dl_open) {
+        dl_toggle();
+    } else if (img_mode) {
+        img_mode = 0;
+        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
+        render_screen();
+    } else if (field_active) {
+        field_active = 0;
+        field_focus = 0;
+        scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+        render_html(last_html);
+        render_screen();
+    } else if (addr_edit) {
+        if (last_html[0] != '\0') {
+            addr_edit = 0;
+            page_mode = 1;
+            scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+            render_screen();
+        }
+    }
+}
+
 static void handle_key(unsigned char c)
 {
     if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
         return;
     if (esc_state == 1) {
-        if (c == '[') { esc_state = 2; esc_num = 0; return; }
+        if (c == '[') { esc_state = 2; esc_num = 0; esc_modal = 0; return; }
         /* A lone ESC followed by an ordinary key: let the key through. */
         esc_state = 0;
+        if (esc_modal) { esc_modal = 0; browser_esc_modal_close(); }
     }
     if (esc_state == 2) {
         if (c >= '0' && c <= '9') { esc_num = esc_num * 10 + (c - '0'); return; }
@@ -7595,10 +7656,10 @@ static void handle_key(unsigned char c)
         }
         return;
     }
-    if (menu_open && c == 27) {
-        menu_open = 0;
-        log_str("browser: menu close", "");
-        render_screen();
+    if (c == 27) {
+        esc_state = 1;
+        esc_modal = (menu_open || find_open || dl_open || img_mode ||
+                     field_active || addr_edit) ? 1 : 0;
         return;
     }
     if (c == 6) {                      /* Ctrl+F: find in page */
@@ -7609,7 +7670,6 @@ static void handle_key(unsigned char c)
         return;
     }
     if (find_open) {
-        if (c == 27) { find_close_box(); return; }
         if (c == '\n' || c == '\r') { find_next_match(); return; }
         if (c == 8 || c == 127) {
             if (find_len > 0) {
@@ -7635,7 +7695,7 @@ static void handle_key(unsigned char c)
         return;
     }
     if (dl_open) {
-        if (c == 27 || c == 'j' || c == 'J' || c == 'd' || c == 'D') {
+        if (c == 'j' || c == 'J' || c == 'd' || c == 'D') {
             dl_toggle();
             return;
         }
@@ -7645,30 +7705,6 @@ static void handle_key(unsigned char c)
         }
         return;
     }
-    if (img_mode && c == 27) {
-        img_mode = 0;
-        scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
-        render_screen();
-        return;
-    }
-    if (field_active && c == 27) {
-        field_active = 0;
-        field_focus = 0;
-        scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
-        render_html(last_html);
-        render_screen();
-        return;
-    }
-    if (c == 27 && addr_edit) {
-        if (last_html[0] != '\0') {
-            addr_edit = 0;
-            page_mode = 1;
-            scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
-            render_screen();
-        }
-        return;
-    }
-    if (c == 27) { esc_state = 1; return; }
     if (c == 17)                       /* Ctrl+Q: close the browser */
         wc_exit(0);
     if (c == 20) { tab_new(); return; }          /* Ctrl+T */
@@ -8057,9 +8093,15 @@ void _start(int argc, char **argv)
         if (got > 0) {
             for (long i = 0; i < got; i++)
                 handle_key(kb[i]);
+        } else if (esc_state == 1 && esc_modal) {
+            /* No byte followed the ESC: it was a real Escape key press. */
+            esc_state = 0;
+            esc_modal = 0;
+            browser_esc_modal_close();
         }
         struct wc_pointer_info pi;
         if (wc_wm_pointer(&pi) == 0) {
+            browser_pointer_map(&pi);
             if (pi.clicked)
                 browser_pointer_click(&pi);
             if (pi.right_clicked)

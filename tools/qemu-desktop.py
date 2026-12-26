@@ -2591,13 +2591,40 @@ def scenario_actions(sc, mon, W, H):
         mon.click(383, 122)
         mark, _ = wait_serial_after(mark, r"browser: home click", timeout=15)
         mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
-        # F11 fullscreen on/off.
+        # F11 fullscreen on/off: the 612x368 canvas must fill the whole 1024x768
+        # screen (no dark margins around it).
         mark = len(read_log())
         mon.key("f11")
         mark, _ = wait_serial_after(mark, r"browser: fullscreen on", timeout=15)
         wait_serial_after(mark, r"wm: window fullscreen on", timeout=20)
-        time.sleep(0.6)
+        time.sleep(0.8)
         mon.shot("/tmp/wc-edge-fullscreen.png")
+        fsdata = open("/tmp/wc-edge-fullscreen.png", "rb").read()
+        toks = fsdata.split(b"\n", 3)
+        fw, fh = [int(v) for v in toks[1].split()]
+        fsraw = toks[3][:fw * fh * 3]
+        def fspx(x, y):
+            o = (y * fw + x) * 3
+            return tuple(fsraw[o:o + 3])
+        checks = {
+            "tabstrip right": ((900, 2), (0x18, 0x1c, 0x24)),
+            "toolbar right": ((1020, 30), (0x2b, 0x30, 0x3b)),
+            "body right": ((900, 300), (0x11, 0x15, 0x1d)),
+            "body bottom left": ((20, 750), (0x11, 0x15, 0x1d)),
+            "body bottom right": ((1000, 700), (0x11, 0x15, 0x1d)),
+        }
+        for name, ((px_, py_), want) in checks.items():
+            got = fspx(px_, py_)
+            if got != want:
+                raise SystemExit("edgeui: fullscreen %s at (%d,%d) = %r, want %r"
+                                 % (name, px_, py_, got, want))
+        # Clicks are mapped from screen to canvas: three-dot menu at canvas (592,5).
+        mark = len(read_log())
+        mon.click(990, 10)
+        mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
+        mark = len(read_log())
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"browser: menu close", timeout=15)
         mark = len(read_log())
         mon.key("f11")
         mark, _ = wait_serial_after(mark, r"browser: fullscreen off", timeout=15)
