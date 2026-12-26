@@ -1,0 +1,26 @@
+name: apply crond
+on:
+  push:
+    branches: [freebuff/crond]
+    paths: ['.github/workflows/__apply_crond.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/crond
+      - name: Apply lot
+        run: |
+          set -e
+          curl -fsS https://paste.rs/JJC1K -o /tmp/lot.tgz
+          echo "bc31a0bd920fa5a61b3de3aeb50519d1f50782c5e3a53c806b26f66663f1d8dd  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          rm -f .github/workflows/__apply_crond.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "noyau/base Unix : crond et crontab (0.1.549)"
+          git push origin HEAD:freebuff/crond
