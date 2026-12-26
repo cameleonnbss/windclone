@@ -121,8 +121,78 @@ def run_lot1(iso, shot=None):
           "for fichiers et /d dossiers, goto, call :label, %~dp0, %~nx0, redirections, tube, @echo off, rem et ::")
 
 
+def run_lot2(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot2")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot2\n")
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot2\.bat", 60, mark)
+        wait_for(log, r"LOT2-TERMINE", 20, mark)
+        text = read_log(log)[mark:]
+        cmds = ["dir", "copy", "move", "del", "ren", "mkdir", "rd", "type", "echo",
+                "cls", "title", "start", "find", "sort", "more", "xcopy",
+                "attrib", "fc", "time", "date", "ver", "cd", "pushd", "popd", "path"]
+        for c in cmds:
+            if not re.search(r"shell: batch exec '" + c + r"[ '\n]", text, re.I):
+                raise SystemExit("cmd-test lot2: no batch exec proof for %r" % c)
+        for pat in (r"shell: pushd depth=1", r"shell: popd C:\\tmp\\lot2dir depth=0",
+                    r"shell: xcopy tmp/lot2dir/d\.txt -> tmp/lot2dir/sub/d2\.txt files=1",
+                    r"shell: find exited with 0", r"shell: sort exited with 0",
+                    r"shell: fc exited with 0", r"shell: rd tmp/lot2dir/sub",
+                    r"shell: path C:\\Windows;C:\\WindClone\\bin", r"shell: cls",
+                    r"shell: xcopy", r"shell: attrib \+h", r"shell: findstr source=pipe matches=1",
+                    r"shell: batch exec 'ver'", r"shell: title Lot2"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot2: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot2.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot2 -> dir, copy, move, del, ren, mkdir, rd, type, echo, cls, title, start, "
+          "find, findstr, sort, more, xcopy, attrib, fc, time, date, ver, cd, pushd/popd, path")
+
+
+def run_lot3(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot3")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot3\n")
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot3\.bat", 60, mark)
+        wait_for(log, r"LOT3-TERMINE", 20, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: tasklist \d+ processes",
+                r"shell: reg add HKLM\\Software\\WindClone /v Version value=0\.1\.579",
+                r"shell: reg query HKLM\\Software\\WindClone /v Version value=0\.1\.579",
+                r"shell: reg delete HKLM\\Software\\WindClone /v Version",
+                r"shell: sc query AudioSrv state=RUNNING simulated=1",
+                r"shell: schtasks create task=Backup cmd=echo simulate=1",
+                r"shell: schtasks query task=Backup",
+                r"shell: schtasks delete task=Backup",
+                r"shell: net user simulate local-accounts",
+                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0",
+                r"shell: ping simulate no-network host=example\.com icmp-real=0",
+                r"shell: ipconfig ip ",
+                r"shell: chkdsk readonly vfs-root=ok disk-blocks=not-checked",
+                r"shell: taskkill refused - no such process"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot3: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot3.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot3 -> tasklist, taskkill, reg (add/query/delete), sc query, schtasks, net, "
+          "ping simule, ipconfig reel, chkdsk lecture seule")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
+    "lot2": run_lot2,
+    "lot3": run_lot3,
 }
 
 
