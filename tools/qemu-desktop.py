@@ -2528,7 +2528,7 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube-play-1.png")
         # Wait for continuous playback to finish (streaming, bounded memory).
         try:
-            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
+            mark, _ = wait_serial_after(mark, r"vidplay: (done frames=|stream final)", timeout=900)
         except Exception:
             pass
         mon.shot("/tmp/wc-youtube-play-2.png")

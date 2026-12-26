@@ -6787,6 +6787,20 @@ static int fetch_url(const char *input, int kind)
         if (yt_stream[0] == '\0') {
             const char *m = "browser: yt aucun flux jouable (page et InnerTube sans URL directe)\n";
             wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
+            /* Repli quand Google refuse l'IP datacenter (403/429 sur tous les
+             * clients) : on lance la video locale embarquee au lieu de laisser
+             * une page morte. */
+            static const char local_fb[] = "/media/demo.mp4";
+            long ffb = wc_open(local_fb);
+            if (ffb >= 0) {
+                wc_close(ffb);
+                say_url("browser: yt repli local ", local_fb);
+                nav_youtube = 0;
+                scopy(status, sizeof status, "YOUTUBE BLOQUE - VIDEO LOCALE");
+                render_screen();
+                play_video_url(local_fb);
+                return 0;
+            }
         }
     }
 
