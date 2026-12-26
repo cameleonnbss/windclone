@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk tar`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -420,6 +420,26 @@ New Unix tools added by the Unix base:
   no hardlink creation, type `1` entries are skipped on extraction), no gzip
   (`-z`), uid/gid/mtime are stored but not restored (the VFS has no utime).
 
+- `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547)
+  are a real gzip implementation: DEFLATE compression (LZ77, 32 KiB window,
+  hash chains, fixed Huffman blocks) and complete DEFLATE decompression
+  (stored, fixed and dynamic Huffman blocks, code-length repeats 16/17/18)
+  with the gzip header flags FEXTRA/FNAME/FCOMMENT/FHCRC and CRC32/ISIZE
+  verification. `-c` writes to stdout, `-d` decompresses (default for
+  `/bin/gunzip`, which is the same binary), `-k` keeps the input, `-f`
+  overwrites an existing output, `-t` tests integrity, `-1..-9` are accepted;
+  without files it reads stdin and writes stdout. Exit status is 0 on success
+  and 1 on any error (bad gzip data, CRC mismatch, missing file, refused
+  overwrite). The source file is removed after success unless `-k`, `-c` or
+  `-t` is given. Engine: `src/user/gzip_core.h`; CLI/VFS side:
+  `src/user/gzip.c`. Limits: buffers cap input at 1 MiB and output at 1.25 MiB
+  (tmpfs files are capped at 512 KiB); compression uses one fixed-Huffman
+  level, so `-1..-9` do not change the ratio; concatenated gzip members and
+  pipes larger than the buffers are not supported. Host test:
+  `tests/cxx/gzip_test.c` (`make test-cxx`) checks text/binary round-trips,
+  empty and incompressible inputs, far matches, streams produced by GNU gzip
+  (dynamic Huffman), header flags, stored blocks, CRC32 vectors and
+  truncation/CRC/size errors.
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`
@@ -481,8 +501,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   are limited (for example `grep -P` accepts basic Perl classes, not the full
   Perl grammar). `awk` uses the same regex engine and is integer-only (see
   its limits above).
-- Still missing from the Unix base: `gzip`, `make`, `cron` and locale
-  support.
+- Still missing from the Unix base: `make`, `cron` and locale support.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than

@@ -218,7 +218,7 @@ static int unix_only_bin(const char *base)
         "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
         "ps", "kill", "rusthello", "mpy", "true", "false",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
-        "posixdemo", "sleep", "awk", "tar",
+        "posixdemo", "sleep", "awk", "tar", "gzip", "gunzip",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (cmp_name(base, names[i]) == 0)
