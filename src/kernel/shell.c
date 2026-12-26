@@ -2171,6 +2171,57 @@ static int launch(int argc, const char *const *argv,
         return 0;
     }
 
+    /* A batch file runs its programs the way cmd does: one at a time, the
+     * script waiting for each to finish. No desktop window is opened for a
+     * script's `echo` or `find`, the output lands in the terminal, and the
+     * process slot is freed before the next script line needs it. A redirect
+     * still gets a program slot because that is how the console router sends
+     * fd 1 to the file; the slot is finalised (and logged) right here. */
+    if (bat_active) {
+        int stage_pid = 0;
+        int spawn_prio = launch_priority;
+        launch_priority = PROC_PRIO_DEFAULT;
+        if (proc_spawn_async_prio(path, argc, argv, &stage_pid, spawn_prio) == -1) {
+            put_line("IMPOSSIBLE DE LANCER CE PROGRAMME");
+            serial_write("shell: failed to run ");
+            serial_write(path);
+            serial_write("\n");
+            shell_set_errorlevel(8);
+            return -1;
+        }
+        if (std_in_open)
+            std_in_owner = stage_pid;
+        int slot = -1;
+        if (redir_fd >= 0 || redir_err_fd >= 0)
+            slot = shell_program_open(argv[0], stage_pid);
+        if (slot >= 0 && redir_fd >= 0) {
+            shell_program_redirect(slot, redir_fd);
+            serial_write("shell: redirect handed to pid ");
+            serial_write_dec((uint64_t)stage_pid);
+            serial_write(" fd ");
+            serial_write_dec((uint64_t)redir_fd);
+            serial_write("\n");
+            redir_fd = -1;
+        }
+        if (slot >= 0 && redir_err_fd >= 0) {
+            shell_program_redirect_err(slot, redir_err_fd);
+            redir_err_fd = -1;
+        }
+        if (slot >= 0 && redir_err_follow)
+            shell_program_merge_stderr(slot);
+        int guard = 0;
+        while (proc_pid_live(stage_pid) && guard++ < 2000000)
+            proc_sched_visit();
+        if (slot >= 0)
+            shell_program_pump();
+        serial_write("shell: batch sync '");
+        serial_write(argv[0]);
+        serial_write("' pid ");
+        serial_write_dec((uint64_t)stage_pid);
+        serial_write(proc_pid_live(stage_pid) ? " still-running\n" : " done\n");
+        return 0;
+    }
+
     int pid = 0;
     int spawn_prio = launch_priority;
     launch_priority = PROC_PRIO_DEFAULT;
@@ -3709,12 +3760,12 @@ static void run_line(char *line, int len, const char *origin)
  * nothing else can change it either — there is no scheduler preemption of a
  * syscall that simple, but the rule is worth having anyway). */
 #define BAT_NAME_MAX   12         /* same rule /bin/save uses: a word, not a path */
-#define BAT_PATH_MAX   32         /* "/tmp/" + name + ".bat" + NUL, with room */
-#define BAT_LINE_MAX   64         /* one command, SHELL_COLS minus the prompt */
-#define BAT_MAX        512        /* the whole script, in one static */
-#define BAT_MAX_LINES  16
-#define BAT_MAX_JUMPS  32         /* GOTO steering, bounded on its own          */
-#define BAT_ARG_MAX    16         /* one %1 argument, as written in the call    */
+#define BAT_PATH_MAX   48         /* "/tmp/" + name + ".bat" + NUL, with room */
+#define BAT_LINE_MAX   128        /* one script command (prompt lines stay shorter) */
+#define BAT_MAX        4096       /* same ceiling as the writable store's files */
+#define BAT_MAX_LINES  128        /* commands a script may run, loops included    */
+#define BAT_MAX_JUMPS  256        /* GOTO steering, bounded on its own          */
+#define BAT_ARG_MAX    32         /* one %1 argument, as written in the call    */
 #define BAT_ARGS       10         /* %0 .. %9, the names cmd fills in          */
 #define BAT_CALL_MAX   4          /* nested CALL files, prompt included        */
 
@@ -3725,6 +3776,7 @@ static void run_line(char *line, int len, const char *origin)
  * as an argument is a script nobody writes at a prompt. */
 struct bat_args {
     char v[BAT_ARGS][BAT_ARG_MAX];
+    char path[BAT_PATH_MAX];         /* script path for %~f0/%~dp0/%~nx0 */
 };
 
 /* One text buffer per CALL level, so a called script does not overwrite the
@@ -3799,9 +3851,9 @@ static int bat_path(const char *name, char *out, int cap)
  * keeps v0.1.19's prompt path untouched and states the scope honestly - and the
  * rungs that later reached the keyboard anyway (SET, %expansion%, the caret and
  * IF) each say so where they are defined. */
-#define BAT_ENV_MAX   8                 /* variables held for the session      */
+#define BAT_ENV_MAX   24                /* variables held for the session      */
 #define BAT_ENV_NAME  16
-#define BAT_ENV_VAL   48                /* a value with spaces in it still fits */
+#define BAT_ENV_VAL   64                /* a value with spaces in it still fits */
 
 static char env_name[BAT_ENV_MAX][BAT_ENV_NAME];
 static char env_val[BAT_ENV_MAX][BAT_ENV_VAL];
@@ -4195,6 +4247,75 @@ static int bat_expand(const char *in, char *out, int cap,
                 i += 2;
                 continue;
             }
+            /* %~dp0, %~nx0, %~f0, %~n0, %~x0, %~d0, %~p0: cmd's argument
+             * modifiers. The script path is kept in the call frame so a
+             * subroutine still sees its own file; paths are printed in cmd's
+             * Windows spelling (C:\tmp\). */
+            if (in[i + 1] == '~') {
+                int k = i + 2, mods = 0;
+                while (in[k] != '\0' && mods < 8 &&
+                       (in[k] == 'd' || in[k] == 'D' || in[k] == 'p' || in[k] == 'P' ||
+                        in[k] == 'n' || in[k] == 'N' || in[k] == 'f' || in[k] == 'F' ||
+                        in[k] == 'x' || in[k] == 'X')) {
+                    mods++;
+                    k++;
+                }
+                if (mods > 0 && in[k] >= '0' && in[k] <= '9') {
+                    int digit = in[k] - '0';
+                    const char *src = args->v[digit];
+                    if (digit == 0 && args->path[0] != '\0')
+                        src = args->path;
+                    char full[160];
+                    int fn = 0;
+                    if (src[0] == '/') {
+                        full[fn++] = 'C'; full[fn++] = ':';
+                        for (int q = 0; src[q] != '\0' && fn < (int)sizeof full - 1; q++)
+                            full[fn++] = src[q] == '/' ? '\\' : src[q];
+                    } else {
+                        for (int q = 0; src[q] != '\0' && fn < (int)sizeof full - 1; q++)
+                            full[fn++] = src[q];
+                    }
+                    full[fn] = '\0';
+                    int slash = -1, dot = -1;
+                    for (int q = 0; q < fn; q++) {
+                        if (full[q] == '\\') slash = q;
+                        if (full[q] == '.' && q > slash + 1) dot = q;
+                    }
+                    char produced[200];
+                    int pn = 0;
+                    for (int q = i + 2; q < k; q++) {
+                        char m = (char)upper(in[q]);
+                        if (m == 'F') {
+                            for (int z = 0; z < fn && pn < (int)sizeof produced - 1; z++)
+                                produced[pn++] = full[z];
+                        } else if (m == 'D') {
+                            if (fn >= 2 && full[1] == ':') {
+                                produced[pn++] = full[0]; produced[pn++] = ':';
+                            }
+                        } else if (m == 'P') {
+                            int begin = (fn >= 2 && full[1] == ':') ? 2 : 0;
+                            int end = slash < 0 ? begin : slash + 1;
+                            if (end < begin) end = begin;
+                            for (int z = begin; z < end && pn < (int)sizeof produced - 1; z++)
+                                produced[pn++] = full[z];
+                        } else if (m == 'N') {
+                            int start = slash + 1;
+                            int end = dot < start ? fn : dot;
+                            for (int z = start; z < end && pn < (int)sizeof produced - 1; z++)
+                                produced[pn++] = full[z];
+                        } else if (m == 'X') {
+                            int start = dot < slash + 1 ? fn : dot;
+                            for (int z = start; z < fn && pn < (int)sizeof produced - 1; z++)
+                                produced[pn++] = full[z];
+                        }
+                    }
+                    produced[pn] = '\0';
+                    for (int z = 0; z < pn && n < cap - 1; z++)
+                        out[n++] = produced[z];
+                    i = k + 1;
+                    continue;
+                }
+            }
             if (in[i + 1] >= '0' && in[i + 1] <= '9') {
                 const char *a = args->v[in[i + 1] - '0'];
                 while (*a != '\0' && n < cap - 1)
@@ -4303,6 +4424,330 @@ static int ci_equal(const char *a, const char *b)
  * going. Names fold to upper case the way cmd folds them; the value is
  * stored verbatim. BAT_ENV_MAX caps the environment honestly: when full,
  * the line says so instead of silently dropping it. */
+/* --- SET /A and SET /P --------------------------------------------------
+ * cmd's two switches on SET. /A is 32-bit signed integer arithmetic over
+ * constants, variables and the usual C operators (Windows truncates to
+ * 32 bits; this parser keeps the same rule). /P reads one line for a
+ * variable: from a `< file` redirect when one is active, otherwise from the
+ * keyboard, synchronously, the way cmd blocks on the prompt. */
+struct seta { const char *p; int bad; };
+
+static void seta_ws(struct seta *c)
+{
+    while (*c->p == ' ' || *c->p == '\t')
+        c->p++;
+}
+
+static long long seta_expr(struct seta *c);
+
+static long long seta_primary(struct seta *c)
+{
+    seta_ws(c);
+    if (*c->p == '(') {
+        c->p++;
+        long long v = seta_expr(c);
+        seta_ws(c);
+        if (*c->p == ')') c->p++; else c->bad = 1;
+        return v;
+    }
+    if (*c->p == '-') { c->p++; return -(long long)(int32_t)seta_primary(c); }
+    if (*c->p == '+') { c->p++; return seta_primary(c); }
+    if (*c->p == '~') { c->p++; return ~(long long)(int32_t)seta_primary(c); }
+    if (*c->p == '!') { c->p++; return seta_primary(c) == 0; }
+    if ((*c->p >= '0' && *c->p <= '9')) {
+        long long v = 0;
+        if (c->p[0] == '0' && (c->p[1] == 'x' || c->p[1] == 'X')) {
+            c->p += 2;
+            while ((*c->p >= '0' && *c->p <= '9') ||
+                   (*c->p >= 'a' && *c->p <= 'f') ||
+                   (*c->p >= 'A' && *c->p <= 'F')) {
+                int d = *c->p <= '9' ? *c->p - '0' :
+                        (*c->p <= 'F' ? *c->p - 'A' + 10 : *c->p - 'a' + 10);
+                v = v * 16 + d;
+                c->p++;
+            }
+            return v;
+        }
+        while (*c->p >= '0' && *c->p <= '9')
+            v = v * 10 + (*c->p++ - '0');
+        return v;
+    }
+    if ((*c->p >= 'a' && *c->p <= 'z') || (*c->p >= 'A' && *c->p <= 'Z') || *c->p == '_') {
+        char name[BAT_ENV_NAME];
+        int n = 0;
+        while (((*c->p >= 'a' && *c->p <= 'z') || (*c->p >= 'A' && *c->p <= 'Z') ||
+                (*c->p >= '0' && *c->p <= '9') || *c->p == '_') && n < BAT_ENV_NAME - 1) {
+            name[n++] = *c->p++;
+        }
+        name[n] = '\0';
+        const char *v = env_get(name);
+        if (v == NULL || v[0] == '\0')
+            return 0;
+        long long out = 0;
+        int sign = 1;
+        const char *q = v;
+        if (*q == '-') { sign = -1; q++; }
+        while (*q >= '0' && *q <= '9')
+            out = out * 10 + (*q++ - '0');
+        return sign * out;
+    }
+    c->bad = 1;
+    return 0;
+}
+
+static long long seta_mul(struct seta *c)
+{
+    long long v = seta_primary(c);
+    for (;;) {
+        seta_ws(c);
+        char op = *c->p;
+        if (op != '*' && op != '/' && op != '%') break;
+        c->p++;
+        long long r = seta_primary(c);
+        if ((op == '/' || op == '%') && r == 0) { c->bad = 1; return 0; }
+        if (op == '*') v = (long long)(int32_t)((uint64_t)v * (uint64_t)r);
+        else if (op == '/') v = (long long)(int32_t)v / (int32_t)r;
+        else v = (long long)(int32_t)v % (int32_t)r;
+    }
+    return v;
+}
+
+static long long seta_add(struct seta *c)
+{
+    long long v = seta_mul(c);
+    for (;;) {
+        seta_ws(c);
+        char op = *c->p;
+        if (op != '+' && op != '-') break;
+        c->p++;
+        long long r = seta_mul(c);
+        v = (long long)(int32_t)(op == '+' ? (uint64_t)v + (uint64_t)r
+                                           : (uint64_t)v - (uint64_t)r);
+    }
+    return v;
+}
+
+static long long seta_shift(struct seta *c)
+{
+    long long v = seta_add(c);
+    for (;;) {
+        seta_ws(c);
+        if (c->p[0] == '<' && c->p[1] == '<') {
+            c->p += 2;
+            long long r = seta_add(c);
+            v = (long long)(int32_t)((uint32_t)(int32_t)v << (r & 31));
+        } else if (c->p[0] == '>' && c->p[1] == '>') {
+            c->p += 2;
+            long long r = seta_add(c);
+            v = (long long)((int32_t)v >> (r & 31));
+        } else break;
+    }
+    return v;
+}
+
+static long long seta_and(struct seta *c)
+{
+    long long v = seta_shift(c);
+    for (;;) {
+        seta_ws(c);
+        if (*c->p != '&' || c->p[1] == '&') break;
+        c->p++;
+        v = (long long)((int32_t)v & (int32_t)seta_shift(c));
+    }
+    return v;
+}
+
+static long long seta_xor(struct seta *c)
+{
+    long long v = seta_and(c);
+    for (;;) {
+        seta_ws(c);
+        if (*c->p != '^') break;
+        c->p++;
+        v = (long long)((int32_t)v ^ (int32_t)seta_and(c));
+    }
+    return v;
+}
+
+static long long seta_expr(struct seta *c)
+{
+    long long v = seta_xor(c);
+    for (;;) {
+        seta_ws(c);
+        if (*c->p != '|' || c->p[1] == '|') break;
+        c->p++;
+        v = (long long)((int32_t)v | (int32_t)seta_xor(c));
+    }
+    return v;
+}
+
+static void seta_itoa(char *out, int cap, long long v)
+{
+    char tmp[24];
+    int t = 0, n = 0;
+    uint64_t u;
+    if (v < 0) { u = (uint64_t)(-v); out[n++] = '-'; }
+    else u = (uint64_t)v;
+    if (u == 0) tmp[t++] = '0';
+    while (u > 0) { tmp[t++] = (char)('0' + u % 10); u /= 10; }
+    while (t > 0 && n < cap - 1) out[n++] = tmp[--t];
+    out[n] = '\0';
+}
+
+static int do_set_a(const char *arg, const char *who)
+{
+    while (*arg == ' ') arg++;
+    char name[BAT_ENV_NAME];
+    int nlen = 0, is_assign = 0;
+    const char *eq = NULL;
+    for (const char *q = arg; *q != '\0'; q++) {
+        if (*q == '=') { eq = q; break; }
+        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
+              (*q >= '0' && *q <= '9') || *q == '_' || *q == ' ' || *q == '\t'))
+            break;
+    }
+    if (eq != NULL) {
+        const char *e = eq;
+        while (e > arg && (e[-1] == ' ' || e[-1] == '\t')) e--;
+        for (const char *q = arg; q < e && nlen < BAT_ENV_NAME - 1; q++)
+            if (*q != ' ' && *q != '\t') name[nlen++] = *q;
+        name[nlen] = '\0';
+        if (nlen > 0) {
+            int ok = 1;
+            for (int k = 0; k < nlen; k++)
+                if (!((name[k] >= 'a' && name[k] <= 'z') || (name[k] >= 'A' && name[k] <= 'Z') ||
+                      (name[k] >= '0' && name[k] <= '9') || name[k] == '_')) ok = 0;
+            if (ok) is_assign = 1;
+        }
+    }
+    const char *expr = is_assign ? eq + 1 : arg;
+    struct seta c; c.p = expr; c.bad = 0;
+    long long v = seta_expr(&c);
+    seta_ws(&c);
+    if (c.bad || *c.p != '\0') {
+        put_line("SET /A: EXPRESSION INVALIDE.");
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" set /a refused - bad expression\n");
+        shell_set_errorlevel(1);
+        return 1;
+    }
+    char dec[24];
+    seta_itoa(dec, sizeof dec, (long long)(int32_t)v);
+    put_line(dec);
+    if (is_assign) {
+        if (!env_set(name, nlen, dec)) {
+            put_line("SET IMPOSSIBLE: ENVIRONNEMENT PLEIN OU NOM VIDE");
+            shell_set_errorlevel(1);
+            return 1;
+        }
+        char folded[BAT_ENV_NAME];
+        upper_word(folded, sizeof folded, name, nlen);
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" set ");
+        serial_write(folded);
+        serial_write("=");
+        serial_write(dec);
+        serial_write("\n");
+    } else {
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" set /a ");
+        serial_write(dec);
+        serial_write("\n");
+    }
+    shell_set_errorlevel(0);
+    return 1;
+}
+
+/* Read one line: from a `< file` redirect when the line carried one, else
+ * synchronously from the keyboard queue. Returns the length (may be 0). */
+static int shell_read_line_sync(char *out, int cap)
+{
+    int n = 0;
+    if (shell_input_bound()) {
+        char ch;
+        while (n < cap - 1) {
+            if (shell_input_read(&ch, 1) == 0)
+                break;
+            if (ch == '\n' || ch == '\r')
+                break;
+            out[n++] = ch;
+        }
+        out[n] = '\0';
+        return n;
+    }
+    for (;;) {
+        int c = keyboard_take_char();
+        if (c < 0) {
+            /* Sleep until the next interrupt (timer at 100 Hz, or IRQ1 for the
+             * key itself) instead of spinning in ring 0. */
+            __asm__ volatile("sti; hlt");
+            continue;
+        }
+        if (c == '\n' || c == '\r')
+            break;
+        if (c == '\b') {
+            if (n > 0) n--;
+            continue;
+        }
+        if (c >= 32 && n < cap - 1)
+            out[n++] = (char)c;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+static int do_set_p(const char *arg, const char *who)
+{
+    while (*arg == ' ') arg++;
+    const char *eq = NULL;
+    for (const char *q = arg; *q != '\0'; q++)
+        if (*q == '=') { eq = q; break; }
+    if (eq == NULL || eq == arg) {
+        put_line("SET /P ATTEND NOM=PHRASE");
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" set /p refused - want NAME=PROMPT\n");
+        shell_set_errorlevel(1);
+        return 1;
+    }
+    int nlen = (int)(eq - arg);
+    if (nlen <= 0 || nlen >= BAT_ENV_NAME) {
+        put_line("SET /P: NOM INVALIDE.");
+        shell_set_errorlevel(1);
+        return 1;
+    }
+    const char *prompt = eq + 1;
+    if (*prompt != '\0') {
+        put_line(prompt);
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" set /p prompt=");
+        serial_write(prompt);
+        serial_write("\n");
+    }
+    char value[BAT_ENV_VAL];
+    int got = shell_read_line_sync(value, sizeof value);
+    if (!env_set(arg, nlen, value)) {
+        put_line("SET IMPOSSIBLE: ENVIRONNEMENT PLEIN OU NOM VIDE");
+        shell_set_errorlevel(1);
+        return 1;
+    }
+    char folded[BAT_ENV_NAME];
+    upper_word(folded, sizeof folded, arg, nlen);
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" set /p ");
+    serial_write(folded);
+    serial_write("=");
+    serial_write(value);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+    return got >= 0 ? 1 : 1;
+}
+
 static int do_set(const char *work, const char *who)
 {
     if (!is_word(work, "set"))
@@ -4310,6 +4755,14 @@ static int do_set(const char *work, const char *who)
     const char *arg = work + 3;
     while (*arg == ' ')
         arg++;
+    if ((arg[0] == '/' || arg[0] == '/') &&
+        (upper(arg[1]) == 'A' || upper(arg[1]) == 'P') &&
+        (arg[2] == ' ' || arg[2] == '\t' || arg[2] == '\0')) {
+        const char *rest = arg + 2;
+        while (*rest == ' ' || *rest == '\t') rest++;
+        if (upper(arg[1]) == 'A') return do_set_a(rest, who);
+        return do_set_p(rest, who);
+    }
     if (*arg == '\0') {             /* bare SET: list the environment        */
         serial_write("shell: ");
         serial_write(who);
@@ -8846,8 +9299,8 @@ static int batch_builtin(const char *work)
  * Absent on purpose: `/L`, `/R`, `/F` and `/D` - each is a different command
  * and a different release, and guessing at one is how a shell breaks a script
  * it claims to run. */
-#define FOR_MAX_ITEMS 8
-#define FOR_ITEM_MAX  16
+#define FOR_MAX_ITEMS 32
+#define FOR_ITEM_MAX  32
 
 static int for_depth;              /* one FOR at a time, prompt or script      */
 
@@ -9203,7 +9656,7 @@ static int for_wild_match(const char *pat, const char *s)
 /* Expand a wildcard item (for %%i in (*.txt)) against the current directory.
  * Immediate children only, like cmd without /S; names are returned bare. */
 static int for_wild_expand(const char *pat, char items[FOR_MAX_ITEMS][FOR_ITEM_MAX],
-                           int *n, const char *who)
+                           int *n, const char *who, int dirs_only)
 {
     char cwd[160];
     if (shell_path("", cwd, sizeof cwd) != 0) return 0;
@@ -9227,6 +9680,14 @@ static int for_wild_expand(const char *pat, char items[FOR_MAX_ITEMS][FOR_ITEM_M
             if (*q == '/') { nested = 1; break; }
         if (nested) continue;
         if (!for_wild_match(pat, rest)) continue;
+        if (dirs_only) {
+            char full[192];
+            int fl = 0;
+            for (int k = 0; k < pn && fl < (int)sizeof full - 1; k++) full[fl++] = prefix[k];
+            for (int k = 0; rest[k] != '\0' && fl < (int)sizeof full - 1; k++) full[fl++] = rest[k];
+            full[fl] = '\0';
+            if (!shell_is_dir(full)) continue;
+        }
         int rl = 0; while (rest[rl] != '\0') rl++;
         if (*n >= FOR_MAX_ITEMS) {
             for_refused(who, "more than 8 items");
@@ -9257,8 +9718,15 @@ static int do_for(char *work, int *len, const char *who,
         *len = 0;
         return r;
     }
-    if (*p == '/') {
-        for_refused(who, "options are not supported");
+    int dirs_only = 0;
+    while (*p == '/') {
+        if ((p[1] == 'd' || p[1] == 'D') && (p[2] == ' ' || p[2] == '\t' || p[2] == '\0')) {
+            dirs_only = 1;
+            p += 2;
+            while (*p == ' ' || *p == '\t') p++;
+            continue;
+        }
+        for_refused(who, "only /d is supported as an option");
         *len = 0;
         return 0;
     }
@@ -9316,7 +9784,7 @@ static int do_for(char *work, int *len, const char *who,
         }
         raw[rm] = '\0';
         if (wild) {
-            if (for_wild_expand(raw, items, &n, who) < 0) {
+            if (for_wild_expand(raw, items, &n, who, dirs_only) < 0) {
                 *len = 0;
                 return 0;
             }
@@ -9725,12 +10193,16 @@ static void bat_arg_copy(char *dst, const char *src)
 }
 
 /* Fill a frame: %0 is the script's name, %1.. are the call's words. */
-static void bat_args_init(struct bat_args *a, const char *name, int argc,
+static void bat_args_init(struct bat_args *a, const char *name,
+                          const char *path, int argc,
                           const char *const *argv)
 {
     for (int i = 0; i < BAT_ARGS; i++)
         a->v[i][0] = '\0';
+    a->path[0] = '\0';
     bat_arg_copy(a->v[0], name);
+    if (path != NULL)
+        bat_arg_copy(a->path, path);
     for (int i = 0; i < argc && i + 1 < BAT_ARGS; i++)
         bat_arg_copy(a->v[i + 1], argv[i]);
 }
@@ -9832,7 +10304,7 @@ static int bat_collect(const char **pp, struct bat_span *spans, int max,
             *pp = p;
             return n;
         }
-        if (qn == 0 || q[0] == ';')
+        if (qn == 0 || q[0] == ';' || (q[0] == ':' && q[1] == ':'))
             continue;                /* blank line or comment: not a command */
         if (is_word(q, "if") && q[qn - 1] == '(') {
             *pp = p;
@@ -10035,7 +10507,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
 
     bat_depth = depth;
     bat_active = 1;
-    bat_args_init(&args, name, argc, argv);
+    bat_args_init(&args, name, path, argc, argv);
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
     while (*p != '\0' && bat_exit_depth != depth) {
@@ -10051,6 +10523,17 @@ static void bat_run_text(const char *path, char *text, const char *name,
 
         if (l == 0)
             continue;                 /* a blank line is not a command */
+
+        /* `::` is cmd's fake label used as a comment: skip it before the
+         * label detector so it is not reported as a real label. */
+        {
+            const char *cm = line;
+            while (*cm == ' ') cm++;
+            if (cm[0] == ':' && cm[1] == ':') {
+                serial_write("shell: batch comment skipped\n");
+                continue;
+            }
+        }
 
         /* A label is a place for GOTO and CALL :label to land, not a command. */
         char label[BAT_LINE_MAX];
@@ -10191,7 +10674,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
             rets[nret].args = args;
             bat_arg_copy(rets[nret].label, shown);
             nret++;
-            bat_args_init(&args, script, cargc, cargv);
+            bat_args_init(&args, script, args.path, cargc, cargv);
             p = to;
             serial_write("shell: batch call :");
             serial_write(shown);
