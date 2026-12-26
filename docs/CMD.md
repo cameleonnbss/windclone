@@ -149,7 +149,81 @@ Prouvé par quatre scripts dans l'ISO, lancés par le scénario QEMU `lot4`
   `if "%CHOIX%"=="q" exit /b 0` (deux lignes pour le marqueur et la sortie)
 et non `if ... goto fin`.
 - Les scripts appelés par `call nom` sont cherchés dans `/tmp/nom.bat`
-  (pas de recherche dans le dossier courant ni dans `PATH`).
+  (pas de reche
+
+## Lot 5 — extensions cmd et ruche registre (0.1.581)
+
+Prouvé par `rootfs/tmp/lot5.bat` (exécution interactive `choice` comprise)
+puis `rootfs/tmp/lot5b.bat` après un vrai redémarrage sur le même disque,
+scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
+`captures/cmd-lot5b.png`.
+
+- `choice /c <choix> [/n] [/m message]` : attend une touche réelle (sans
+  Entrée), ignore les touches hors liste, choisit la première touche valide
+  et fixe `errorlevel` à son rang (1 pour le premier choix).
+- `for /l %i in (debut,pas,fin) do ...` : bornes et pas signés, garde-fou
+  1000 itérations.
+- `for /r [dossier] %f in (motif) do ...` : parcours récursif réel du VFS
+  sous le dossier donné (ou le dossier courant), motifs `*` et `?`, chemins
+  complets renvoyés (`/tmp/...`).
+- `for /f "delims=... tokens=..." %i in ('commande') do ...` : la commande
+  est exécutée avec sa sortie redirigée vers un fichier temporaire VFS
+  (`/tmp/_forf.tmp`), puis lue ligne à ligne comme un fichier ; `delims=` et
+  `tokens=` restent disponibles comme avant.
+- `if exist` accepte les dossiers et les chemins relatifs au dossier courant
+  (résolus avec `shell_path`). `if cmdextversion N` est vrai pour N <= 2
+  (niveau d'extensions implémenté par WindClone).
+- `rd /s [/q]` supprime réellement toute l'arborescence (fichiers puis
+  dossiers du plus profond au moins profond) et persiste le disque ; `rd` sans
+  `/s` refuse toujours un dossier non vide.
+- `attrib [+R|-R] [+S|-S] [+H|-H] <chemin>` applique les attributs dans le
+  VFS ; `attrib <chemin>` les affiche (`shell: attrib query ... r=.. s=.. h=..`).
+  `+R` refuse réellement toute écriture/redirection vers le fichier `+S` et
+  `+H` sont conservés dans l'entrée disque (`e[122]` bits 1/2/4) et restaurés
+  par `disk_load` au redémarrage.
+- `del /s [/q] <motif>` supprime récursivement les fichiers dont le nom
+  correspond au motif sous le dossier indiqué ; les autres fichiers restent.
+- `move /y` remplace le fichier de destination existant ; `copy /b [/y]`
+  accepte les commutateurs binaires (copie octet pour octet via le VFS).
+- `find`, `sort` et `fc` acceptent désormais un fichier relatif du dossier
+  courant : le shell résout l'argument qui existe dans le VFS local vers son
+  chemin absolu avant de lancer le binaire `/bin` (les binaires eux-mêmes
+  n'ont pas été modifiés et exigent toujours un chemin absolu).
+- `reg add|query|delete|export|import` utilise une vraie ruche fichier
+  `/registry.hive` dans le VFS (32 valeurs max, clé 47, nom 23, valeur 47),
+  réécrite par `disk_save()` à chaque modification et rechargée au boot.
+  `reg export <clé> <fichier>` écrit un format texte `[CLÉ]` +
+  `"Nom"="Valeur"` ; `reg import <fichier>` le relit et réinsère/remplace les
+  valeurs. `reg query <clé>` sans `/v` liste toutes les valeurs de la clé.
+- `setx NOM=VALEUR` (ou `setx NOM VALEUR`) est persistant dans `/settings.ini`
+  et visible dans la session ; `setx` seul liste les variables persistantes.
+- `ping -n <1..10> [-w <ms>] [-i <ttl>] [-l <taille>] <hôte>` reste une
+  **simulation annoncée** : `-n` fixe le nombre de réponses simulées,
+  `-w` est journalisé comme intervalle de simulation (`timeout_ms=`), `-i` et
+  `-l` comme TTL/taille simulés ; aucune trame ICMP réelle n'est émise et un
+  nom non loopback renvoie toujours code 1.
+- `taskkill /im <nom>` tue tous les processus vivants dont le nom de base
+  correspond (le pid du shell est protégé) et journalise `killed=N`.
+
+### Limites et différences avec Windows
+
+- `choice` ne gère ni `/t` (délai), ni `/d`, ni les touches spéciales ; seule
+  la saisie interactive d'un caractère de `/c` est acceptée.
+- `for /r` limite la collecte à 64 éléments et `for /l` à 1000 itérations ;
+  les noms longs au-delà de 79 caractères sont tronqués dans le chemin passé
+  au corps de la boucle.
+- `for /f` sur commande exécute la commande de façon synchrone et passe par
+  `/tmp/_forf.tmp` (taille de lecture 4096 octets) ; il n'y a pas de `usebackq`
+  ni de capture d'un pipe complet.
+- `attrib` n'implémente pas `+A` (archive), ni la récursion `/s` réelle, ni
+  les lecteurs FAT/exe externe.
+- `reg` n'est pas le format binaire de Windows (`NTUSER.DAT`) et ne gère ni
+  `HKCU` isolé par utilisateur, ni types `REG_DWORD`/`REG_BINARY`, ni
+  `regedit`, ni suppression d'une clé entière (seulement des valeurs).
+- `ping` reste une simulation : pas de vrai ICMP, pas de temporisation réelle
+  entre les réponses, pas de résolution DNS.
+- `taskkill /im` compare le nom de base exact (sensible à la casse comme
+  `ci_equal`), sans joker `*`, et `/t` ne tue pas les enfants.rche dans le dossier courant ni dans `PATH`).
 - `%~dp0` rend le chemin réel du script ; les chemins relatifs des programmes
   `/bin` (`xcopy` excepté) doivent être absolus comme au lot 2.
 - Les variables `set` sont partagées entre scripts appelés par `call`

@@ -3021,33 +3021,138 @@ static void cmd_findstr(int argc, const char *const *argv)
     serial_write("\n");
 }
 
-static void cmd_attrib(int argc, const char *const *argv)
+static int for_wild_match(const char *pat, const char *s);
+
+static int shell_read_key_sync(void)
 {
-    if (argc < 3) {
-        put_line("USAGE: ATTRIB [+H|-H] <CHEMIN>");
+    if (shell_input_bound()) {
+        char ch;
+        if (shell_input_read(&ch, 1) == 0)
+            return -1;
+        return (unsigned char)ch;
+    }
+    for (;;) {
+        int c = keyboard_take_char();
+        if (c < 0) {
+            __asm__ volatile("sti; hlt");
+            continue;
+        }
+        return c;
+    }
+}
+
+static void cmd_choice(int argc, const char *const *argv)
+{
+    const char *src = "YN";
+    const char *msg = NULL;
+    int no_prompt = 0;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "/c") && i + 1 < argc) src = argv[++i];
+        else if (ci_equal(argv[i], "/n")) no_prompt = 1;
+        else if (ci_equal(argv[i], "/m") && i + 1 < argc) msg = argv[++i];
+    }
+    char choices[16];
+    int cn = 0;
+    for (int i = 0; src[i] && cn < 15; i++) {
+        if (src[i] == ' ' || src[i] == ',') continue;
+        choices[cn++] = upper(src[i]);
+    }
+    choices[cn] = '\0';
+    if (cn == 0) {
+        put_line("CHOICE ATTEND /C DES CHOIX.");
+        serial_write("shell: choice refused - empty choice list\n");
         shell_set_errorlevel(1);
         return;
     }
-    int on = 1;
-    if (ci_equal(argv[1], "+h")) on = 1;
-    else if (ci_equal(argv[1], "-h")) on = 0;
-    else {
-        put_line("USAGE: ATTRIB [+H|-H] <CHEMIN>");
+    if (!no_prompt) {
+        if (msg != NULL) put_line(msg);
+        put_line("CHOIX ?");
+    }
+    serial_write("shell: choice prompt c=");
+    serial_write(choices);
+    serial_write("\n");
+    int idx = -1;
+    for (;;) {
+        int c = shell_read_key_sync();
+        if (c < 0) continue;
+        char ch = upper((char)c);
+        if (ch == '\r' || ch == '\n') continue;
+        for (int i = 0; i < cn; i++)
+            if (choices[i] == ch) { idx = i; break; }
+        if (idx >= 0) break;
+    }
+    char pk[2]; pk[0] = choices[idx]; pk[1] = '\0';
+    put_line("CHOIX RETENU.");
+    serial_write("shell: choice c=");
+    serial_write(choices);
+    serial_write(" picked=");
+    serial_write(pk);
+    serial_write(" errorlevel=");
+    serial_write_dec((uint64_t)(idx + 1));
+    serial_write("\n");
+    shell_set_errorlevel(idx + 1);
+}
+
+static void cmd_attrib(int argc, const char *const *argv)
+{
+    int set_h = -1, set_r = -1, set_s = -1;
+    const char *arg = NULL;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "+h")) set_h = 1;
+        else if (ci_equal(argv[i], "-h")) set_h = 0;
+        else if (ci_equal(argv[i], "+r")) set_r = 1;
+        else if (ci_equal(argv[i], "-r")) set_r = 0;
+        else if (ci_equal(argv[i], "+s")) set_s = 1;
+        else if (ci_equal(argv[i], "-s")) set_s = 0;
+        else if (ci_equal(argv[i], "/s")) { /* one path: accepted for compat */ }
+        else arg = argv[i];
+    }
+    if (arg == NULL) {
+        put_line("USAGE: ATTRIB [+H|-H] [+R|-R] [+S|-S] <CHEMIN>");
         shell_set_errorlevel(1);
         return;
     }
     char path[160];
-    const char *arg = argv[2];
     if ((arg[0] != '/' || (shell_cwd[0] && shell_cwd[1] == ':')) &&
         shell_path(arg, path, sizeof path) == 0)
         arg = path;
-    int64_t r = vfs_set_hidden(arg, on);
-    if (r == 0) {
-        put_line(on ? "ATTRIBUT +H APPLIQUE" : "ATTRIBUT +H RETIRE");
-        serial_write("shell: attrib ");
-        serial_write(on ? "+h " : "-h ");
+    if (set_h < 0 && set_r < 0 && set_s < 0) {
+        if (!vfs_exists(arg)) {
+            put_line("ATTRIBUT REFUSE");
+            serial_write("shell: attrib query missing ");
+            serial_write(arg);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        int rr = vfs_is_readonly(arg), ss = vfs_is_system(arg), hh = vfs_is_hidden(arg);
+        put_line("ATTRIBUTS DU FICHIER.");
+        serial_write("shell: attrib query ");
         serial_write(arg);
+        serial_write(" r="); serial_write_dec((uint64_t)rr);
+        serial_write(" s="); serial_write_dec((uint64_t)ss);
+        serial_write(" h="); serial_write_dec((uint64_t)hh);
         serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    int64_t r = 0;
+    if (r == 0 && set_h >= 0) r = vfs_set_hidden(arg, set_h);
+    if (r == 0 && set_r >= 0) r = vfs_set_readonly(arg, set_r);
+    if (r == 0 && set_s >= 0) r = vfs_set_system(arg, set_s);
+    if (r == 0) {
+        int rr = vfs_is_readonly(arg), ss = vfs_is_system(arg), hh = vfs_is_hidden(arg);
+        put_line("ATTRIBUTS APPLIQUES");
+        serial_write("shell: attrib ");
+        if (set_h >= 0) serial_write(set_h ? "+h " : "-h ");
+        if (set_r >= 0) serial_write(set_r ? "+r " : "-r ");
+        if (set_s >= 0) serial_write(set_s ? "+s " : "-s ");
+        serial_write(arg);
+        serial_write(" r="); serial_write_dec((uint64_t)rr);
+        serial_write(" s="); serial_write_dec((uint64_t)ss);
+        serial_write(" h="); serial_write_dec((uint64_t)hh);
+        serial_write("\n");
+        disk_save();
         shell_set_errorlevel(0);
     } else {
         put_line("ATTRIBUT REFUSE");
@@ -3061,8 +3166,63 @@ static void cmd_attrib(int argc, const char *const *argv)
 static void cmd_del(int argc, const char *const *argv)
 {
     if (argc < 2) {
-        put_line("USAGE: DEL <CHEMIN>");
+        put_line("USAGE: DEL [/S] [/Q] <CHEMIN>");
         shell_set_errorlevel(1);
+        return;
+    }
+    int rec = 0;
+    const char *raw = argv[1];
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "/s")) rec = 1;
+        else if (ci_equal(argv[i], "/q") || ci_equal(argv[i], "/p") || ci_equal(argv[i], "/f")) { }
+        else raw = argv[i];
+    }
+    if (rec) {
+        char resolved[160];
+        const char *rp = raw;
+        if (shell_path(raw, resolved, sizeof resolved) == 0)
+            rp = resolved;
+        char dir[160], pat[64];
+        int dn = 0, slash = -1;
+        for (int i = 0; rp[i]; i++) if (rp[i] == '/') slash = i;
+        if (slash >= 0) {
+            for (int i = 0; i < slash && i < (int)sizeof dir - 1; i++) dir[dn++] = rp[i];
+            dir[dn] = '\0';
+            int pn = 0;
+            for (int i = slash + 1; rp[i] && pn < (int)sizeof pat - 1; i++) pat[pn++] = rp[i];
+            pat[pn] = '\0';
+        } else {
+            dir[0] = '\0';
+            int pn = 0;
+            for (int i = 0; rp[i] && pn < (int)sizeof pat - 1; i++) pat[pn++] = rp[i];
+            pat[pn] = '\0';
+        }
+        int deleted = 0;
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            if (vfs_isdir(de.name) == 1) continue;
+            const char *rest = de.name;
+            if (dir[0] != '\0') {
+                int k = 0;
+                while (dir[k] && de.name[k] == dir[k]) k++;
+                if (dir[k] != '\0' || de.name[k] != '/')
+                    continue;
+                rest = de.name + k + 1;
+            }
+            if (rest[0] == '\0') continue;
+            const char *base = rest;
+            for (const char *q = rest; *q; q++) if (*q == '/') base = q + 1;
+            if (!for_wild_match(pat, base)) continue;
+            if (vfs_remove(de.name) == 0) deleted++;
+        }
+        if (deleted > 0) disk_save();
+        put_line(deleted > 0 ? "FICHIERS SUPPRIMES" : "AUCUN FICHIER CORRESPONDANT.");
+        serial_write("shell: del /s ");
+        serial_write(rp);
+        serial_write(" deleted=");
+        serial_write_dec((uint64_t)deleted);
+        serial_write("\n");
+        shell_set_errorlevel(deleted > 0 ? 0 : 1);
         return;
     }
     if (0) {
@@ -3086,8 +3246,8 @@ static void cmd_del(int argc, const char *const *argv)
         return;
     }
 
-    char resolved[96];
-    const char *path = argv[1];
+    char resolved[160];
+    const char *path = raw;
     int cwd_drive_d = shell_cwd[0] && shell_cwd[1] == ':';
     if ((path[0] != '/' || cwd_drive_d) && !(path[0] == 'C' && path[1] == ':') &&
         shell_path(path, resolved, sizeof resolved) == 0)
@@ -3658,6 +3818,39 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kerrtest(argc, argv);
     else if (ci_equal(argv[0], "kpanic"))
         cmd_kpanic(argc, argv);
+    else if (ci_equal(argv[0], "choice"))
+        cmd_choice(argc, argv);
+    else if (ci_equal(argv[0], "find") || ci_equal(argv[0], "sort") || ci_equal(argv[0], "fc")) {
+        /* The /bin tools require leading-slash paths; resolve relative names
+         * against the current directory before launching them. */
+        const char *wargv[USER_ARG_MAX];
+        char wbuf[USER_ARG_MAX][192];
+        int wn = 0;
+        for (int k = 0; k < argc && k < USER_ARG_MAX; k++) wargv[k] = argv[k];
+        for (int k = 1; k < argc; k++) {
+            const char *a = argv[k];
+            if (a[0] == '/' || a[0] == '-' || a[0] == '+') continue;
+            int has_colon = 0;
+            for (int q = 0; a[q]; q++) if (a[q] == ':') has_colon = 1;
+            if (has_colon) continue;
+            char rel[160];
+            if (shell_path(a, rel, sizeof rel) != 0) continue;
+            if (!vfs_exists(rel) && !shell_is_dir(rel)) continue;
+            wbuf[wn][0] = '/';
+            int l = 0;
+            while (rel[l] && l < 190) { wbuf[wn][l + 1] = rel[l]; l++; }
+            wbuf[wn][l + 1] = '\0';
+            serial_write("shell: resolve ");
+            serial_write(argv[0]);
+            serial_write(" ");
+            serial_write(a);
+            serial_write(" -> ");
+            serial_write(wbuf[wn]);
+            serial_write("\n");
+            wargv[k] = wbuf[wn++];
+        }
+        cmd_program(argc, wargv, origin);
+    }
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
     else if (ci_equal(argv[0], "reg"))
@@ -5649,32 +5842,94 @@ static void cmd_more(int argc, const char *const *argv)
 static void cmd_rd(int argc, const char *const *argv)
 {
     if (argc < 2) {
-        put_line("USAGE: RD <DOSSIER>");
+        put_line("USAGE: RD [/S] [/Q] <DOSSIER>");
         shell_set_errorlevel(1);
         return;
     }
-    char path[96];
-    if (shell_path(argv[1], path, sizeof path) != 0) {
+    int rec = 0, quiet = 0;
+    const char *raw = argv[1];
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "/s")) rec = 1;
+        else if (ci_equal(argv[i], "/q")) quiet = 1;
+        else raw = argv[i];
+    }
+    char path[160];
+    if (shell_path(raw, path, sizeof path) != 0) {
         put_line("CHEMIN INVALIDE.");
         shell_set_errorlevel(1);
         return;
     }
-    int64_t r = vfs_remove(path);
-    if (r == 0) {
-        put_line(tr("dossier_supprime"));
-        serial_write("shell: rd ");
-        serial_write(path);
-        serial_write("\n");
-        shell_set_errorlevel(0);
+    int64_t r = WC_EBUSY;
+    if (rec) {
+        char prefix[164];
+        int pn = 0;
+        for (int i = 0; path[i] && pn < (int)sizeof prefix - 2; i++) prefix[pn++] = path[i];
+        if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+        prefix[pn] = '\0';
+        struct wc_dirent de;
+        int removed = 0;
+        for (;;) {
+            int hit = 0;
+            for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+                int k = 0;
+                while (prefix[k] && de.name[k] == prefix[k]) k++;
+                if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+                if (vfs_isdir(de.name) == 1) continue;
+                if (vfs_remove(de.name) == 0) { removed++; hit = 1; break; }
+            }
+            if (!hit) break;
+        }
+        for (;;) {
+            int best = -1, bestlen = -1;
+            for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+                int k = 0;
+                while (prefix[k] && de.name[k] == prefix[k]) k++;
+                if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+                int l = 0; while (de.name[l]) l++;
+                if (l > bestlen) { bestlen = l; best = (int)i; }
+            }
+            if (best < 0) break;
+            if (vfs_dirent((uint64_t)best, &de) != 0) break;
+            char nm[160];
+            int n = 0;
+            while (de.name[n] && n < (int)sizeof nm - 1) { nm[n] = de.name[n]; n++; }
+            nm[n] = '\0';
+            if (vfs_remove(nm) != 0) break;
+            removed++;
+        }
+        r = vfs_remove(path);
+        if (r == 0) removed++;
+        if (r == 0) {
+            put_line(tr("dossier_supprime"));
+            serial_write("shell: rd /s ");
+            if (quiet) serial_write("/q ");
+            serial_write(path);
+            serial_write(" removed=");
+            serial_write_dec((uint64_t)removed);
+            serial_write("\n");
+            disk_save();
+            shell_set_errorlevel(0);
+            return;
+        }
     } else {
-        put_line(r == WC_EBUSY ? "LE DOSSIER N'EST PAS VIDE." :
-                 r == WC_EPERM ? tr("dossier_systeme_suppression_impossible") :
-                 "IMPOSSIBLE DE SUPPRIMER LE DOSSIER.");
-        serial_write("shell: rd refused ");
-        serial_write(path);
-        serial_write("\n");
-        shell_set_errorlevel(1);
+        r = vfs_remove(path);
+        if (r == 0) {
+            put_line(tr("dossier_supprime"));
+            serial_write("shell: rd ");
+            serial_write(path);
+            serial_write("\n");
+            disk_save();
+            shell_set_errorlevel(0);
+            return;
+        }
     }
+    put_line(r == WC_EBUSY ? "LE DOSSIER N'EST PAS VIDE." :
+             r == WC_EPERM ? tr("dossier_systeme_suppression_impossible") :
+             "IMPOSSIBLE DE SUPPRIMER LE DOSSIER.");
+    serial_write("shell: rd refused ");
+    serial_write(path);
+    serial_write("\n");
+    shell_set_errorlevel(1);
 }
 
 /* Copy one file, in 4 KiB chunks, through the same VFS a program uses. The
@@ -5728,10 +5983,12 @@ static void __attribute__((unused))
 cmd_copy(int argc, const char *const *argv)
 {
     int a = 1;
-    if (argc >= 4 && ci_equal(argv[1], "/y"))
-        a = 2;
+    while (a < argc - 2 && argv[a][0] == '/' &&
+           (ci_equal(argv[a], "/b") || ci_equal(argv[a], "/a") ||
+            ci_equal(argv[a], "/y") || ci_equal(argv[a], "/v")))
+        a++;
     if (argc - a < 2) {
-        put_line("USAGE: COPY <SOURCE> <DESTINATION>");
+        put_line("USAGE: COPY [/B] [/Y] <SOURCE> <DESTINATION>");
         shell_set_errorlevel(1);
         return;
     }
@@ -6104,14 +6361,46 @@ static unsigned long shell_ulong(const char *s)
 static void cmd_taskkill(int argc, const char *const *argv)
 {
     int pid = -1;
+    const char *im = NULL;
     for (int i = 1; i < argc; i++) {
         if (ci_equal(argv[i], "/pid") && i + 1 < argc)
             pid = (int)shell_ulong(argv[++i]);
+        else if (ci_equal(argv[i], "/im") && i + 1 < argc)
+            im = argv[++i];
+        else if (ci_equal(argv[i], "/f") || ci_equal(argv[i], "/t")) { }
         else if (argv[i][0] >= '0' && argv[i][0] <= '9')
             pid = (int)shell_ulong(argv[i]);
     }
+    if (im != NULL) {
+        const char *want = im;
+        for (const char *q = im; *q; q++) if (*q == '/' || *q == '\\') want = q + 1;
+        int killed = 0;
+        struct proc_info pi[PROC_MAX];
+        int n = proc_list(pi, PROC_MAX);
+        for (int i = 0; i < n; i++) {
+            if (ci_equal(pi[i].name, want) && pi[i].pid != proc_shell_pid()) {
+                if (proc_kill_kernel(pi[i].pid, "shell") == 0) killed++;
+            }
+        }
+        if (killed > 0) {
+            put_line("TASKKILL: PROCESSUS TERMINE.");
+            serial_write("shell: taskkill /im ");
+            serial_write(im);
+            serial_write(" killed=");
+            serial_write_dec((uint64_t)killed);
+            serial_write("\n");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("TASKKILL: AUCUN PROCESSUS A CE NOM.");
+            serial_write("shell: taskkill /im ");
+            serial_write(im);
+            serial_write(" killed=0\n");
+            shell_set_errorlevel(1);
+        }
+        return;
+    }
     if (pid <= 0) {
-        put_line("USAGE: TASKKILL /PID <NUMERO>");
+        put_line("USAGE: TASKKILL /PID <NUMERO> | /IM <NOM>");
         shell_set_errorlevel(1);
         return;
     }
@@ -7081,7 +7370,23 @@ static void cmd_ipconfig(int argc, const char *const *argv)
  * resolu ni contacte (code retour 1). */
 static void cmd_ping(int argc, const char *const *argv)
 {
-    const char *host = argc >= 2 ? argv[1] : "127.0.0.1";
+    const char *host = "127.0.0.1";
+    int count = 4, timeout_ms = 1000, ttl = 128, size = 32;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "-n") && i + 1 < argc) {
+            count = (int)shell_ulong(argv[++i]);
+            if (count < 1) count = 1;
+            if (count > 10) count = 10;
+        } else if (ci_equal(argv[i], "-w") && i + 1 < argc) {
+            timeout_ms = (int)shell_ulong(argv[++i]);
+        } else if (ci_equal(argv[i], "-i") && i + 1 < argc) {
+            ttl = (int)shell_ulong(argv[++i]);
+        } else if (ci_equal(argv[i], "-l") && i + 1 < argc) {
+            size = (int)shell_ulong(argv[++i]);
+        } else if (argv[i][0] != '-') {
+            host = argv[i];
+        }
+    }
     int loopback = ci_equal(host, "127.0.0.1") || ci_equal(host, "localhost");
     char line[SHELL_COLS+1];
     int n = 0;
@@ -7092,13 +7397,19 @@ static void cmd_ping(int argc, const char *const *argv)
         for (int i = 0; host[i] && n < SHELL_COLS; i++) line[n++] = host[i];
         line[n] = '\0';
         put_line(line);
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < count; i++)
             put_line("Reponse simulee de 127.0.0.1 : octets=32 temps<1ms TTL=128");
         put_line("Statistiques Ping simule pour 127.0.0.1:");
-        put_line("    Paquets simules : envoyes = 4, recus = 4, perdus = 0 (perte 0%)");
+        put_line("    Paquets simules : envoyes = N, recus = N, perdus = 0 (perte 0%)");
         serial_write("shell: ping simulate loopback host=");
         serial_write(host);
-        serial_write(" icmp-real=0\n");
+        serial_write(" icmp-real=0 count=");
+        serial_write_dec((uint64_t)count);
+        serial_write(" timeout_ms=");
+        serial_write_dec((uint64_t)timeout_ms);
+        serial_write(" ttl="); serial_write_dec((uint64_t)ttl);
+        serial_write(" size="); serial_write_dec((uint64_t)size);
+        serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -7111,7 +7422,11 @@ static void cmd_ping(int argc, const char *const *argv)
     put_line("    Paquets reels envoyes = 0, recus = 0.");
     serial_write("shell: ping simulate no-network host=");
     serial_write(host);
-    serial_write(" icmp-real=0\n");
+    serial_write(" icmp-real=0 count=");
+    serial_write_dec((uint64_t)count);
+    serial_write(" timeout_ms=");
+    serial_write_dec((uint64_t)timeout_ms);
+    serial_write("\n");
     shell_set_errorlevel(1);
 }
 
@@ -7122,11 +7437,75 @@ static void cmd_ping(int argc, const char *const *argv)
  * service ni domaine Windows ; CHKDSK est en lecture seule et ne verifie
  * aucun bloc disque (le VFS WindClone est en RAM). Les lignes serie
  * `shell: ...` donnent la preuve de chaque appel. */
-#define REG_MAX 8
+#define REG_MAX 32
+#define REG_HIVE "/registry.hive"
 static char reg_key[REG_MAX][48];
 static char reg_name[REG_MAX][24];
 static char reg_val[REG_MAX][48];
 static int reg_count;
+static int reg_loaded;
+
+static void reg_save(void)
+{
+    int fd = vfs_open_flags(REG_HIVE, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    for (int i = 0; i < reg_count; i++) {
+        char row[140];
+        int n = 0;
+        for (int k = 0; reg_key[i][k] && n < 130; k++) row[n++] = reg_key[i][k];
+        row[n++] = '|';
+        for (int k = 0; reg_name[i][k] && n < 130; k++) row[n++] = reg_name[i][k];
+        row[n++] = '|';
+        for (int k = 0; reg_val[i][k] && n < 130; k++) row[n++] = reg_val[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    vfs_close(fd);
+    disk_save();
+}
+
+static void reg_load(void)
+{
+    if (reg_loaded)
+        return;
+    reg_loaded = 1;
+    int fd = vfs_open(REG_HIVE);
+    if (fd < 0)
+        return;
+    static char buf[4096];
+    int got = (int)vfs_read(fd, buf, sizeof buf - 1);
+    vfs_close(fd);
+    if (got <= 0)
+        return;
+    buf[got] = '\0';
+    int pos = 0;
+    while (pos < got && reg_count < REG_MAX) {
+        int st = pos;
+        while (pos < got && buf[pos] != '\n') pos++;
+        int en = pos;
+        if (pos < got && buf[pos] == '\n') pos++;
+        if (en > st && buf[en - 1] == '\r') en--;
+        if (en == st) continue;
+        int p1 = -1, p2 = -1;
+        for (int i = st; i < en; i++) {
+            if (buf[i] == '|' && p1 < 0) p1 = i;
+            else if (buf[i] == '|' && p2 < 0) p2 = i;
+        }
+        if (p1 < 0 || p2 < 0 || p1 - st > 47 || p2 - p1 - 1 > 23 || en - p2 - 1 > 47)
+            continue;
+        int idx = reg_count++;
+        int n = 0;
+        for (int i = st; i < p1; i++) reg_key[idx][n++] = buf[i];
+        reg_key[idx][n] = '\0';
+        n = 0;
+        for (int i = p1 + 1; i < p2; i++) reg_name[idx][n++] = buf[i];
+        reg_name[idx][n] = '\0';
+        n = 0;
+        for (int i = p2 + 1; i < en; i++) reg_val[idx][n++] = buf[i];
+        reg_val[idx][n] = '\0';
+    }
+}
 static int reg_lookup(const char *key, const char *name)
 {
     for (int i = 0; i < reg_count; i++)
@@ -7146,13 +7525,164 @@ static void cmd_reg(int argc, const char *const *argv)
     const char *key = argv[2];
     const char *name = "(Default)";
     const char *val = "";
+    int have_v = 0;
     for (int i = 3; i < argc; i++) {
-        if (ci_equal(argv[i], "/v") && i + 1 < argc) name = argv[++i];
+        if (ci_equal(argv[i], "/v") && i + 1 < argc) { name = argv[++i]; have_v = 1; }
         else if (ci_equal(argv[i], "/d") && i + 1 < argc) val = argv[++i];
+    }
+    reg_load();
+    if (ci_equal(op, "export")) {
+        if (argc < 4) {
+            put_line("USAGE: REG EXPORT <CLE> <FICHIER>");
+            shell_set_errorlevel(1);
+            return;
+        }
+        char path[160];
+        const char *dest = argv[3];
+        if (shell_path(dest, path, (int)sizeof path) == 0)
+            dest = path;
+        int fd = vfs_open_flags(dest, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0) {
+            put_line("REG EXPORT: ECRITURE IMPOSSIBLE.");
+            shell_set_errorlevel(1);
+            return;
+        }
+        char hdr[80];
+        int hn = 0;
+        hdr[hn++] = '[';
+        for (int i = 0; key[i] && hn < 70; i++) hdr[hn++] = key[i];
+        hdr[hn++] = ']'; hdr[hn++] = '\n';
+        vfs_write(fd, hdr, (uint64_t)hn);
+        int count = 0;
+        for (int i = 0; i < reg_count; i++) {
+            if (!ci_equal(reg_key[i], key)) continue;
+            char row[140];
+            int n = 0;
+            row[n++] = '"';
+            for (int k = 0; reg_name[i][k] && n < 130; k++) row[n++] = reg_name[i][k];
+            row[n++] = '"'; row[n++] = '='; row[n++] = '"';
+            for (int k = 0; reg_val[i][k] && n < 130; k++) row[n++] = reg_val[i][k];
+            row[n++] = '"'; row[n++] = '\n';
+            vfs_write(fd, row, (uint64_t)n);
+            count++;
+        }
+        vfs_close(fd);
+        disk_save();
+        put_line("REG: EXPORT TERMINE.");
+        serial_write("shell: reg export ");
+        serial_write(key);
+        serial_write(" -> ");
+        serial_write(dest);
+        serial_write(" count=");
+        serial_write_dec((uint64_t)count);
+        serial_write(" hive=" REG_HIVE "\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(op, "import")) {
+        char path[160];
+        const char *src = argv[2];
+        if (shell_path(src, path, (int)sizeof path) == 0)
+            src = path;
+        int fd = vfs_open(src);
+        if (fd < 0) {
+            put_line("REG IMPORT: FICHIER INTROUVABLE.");
+            serial_write("shell: reg import missing ");
+            serial_write(src);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        static char ibuf[4096];
+        int got = (int)vfs_read(fd, ibuf, sizeof ibuf - 1);
+        vfs_close(fd);
+        if (got < 0) got = 0;
+        ibuf[got] = '\0';
+        char cur_key[48]; cur_key[0] = '\0';
+        int count = 0, pos = 0;
+        while (pos < got) {
+            int st = pos;
+            while (pos < got && ibuf[pos] != '\n') pos++;
+            int en = pos;
+            if (pos < got && ibuf[pos] == '\n') pos++;
+            if (en > st && ibuf[en - 1] == '\r') en--;
+            if (en <= st) continue;
+            if (ibuf[st] == '[' && ibuf[en - 1] == ']') {
+                int n = 0;
+                for (int i = st + 1; i < en - 1 && n < 47; i++) cur_key[n++] = ibuf[i];
+                cur_key[n] = '\0';
+                continue;
+            }
+            if (cur_key[0] == '\0' || ibuf[st] != '"')
+                continue;
+            int q1 = -1;
+            for (int i = st + 1; i < en; i++) if (ibuf[i] == '"') { q1 = i; break; }
+            if (q1 < 0 || q1 + 2 >= en || ibuf[q1 + 1] != '=' || ibuf[q1 + 2] != '"')
+                continue;
+            int nlen = q1 - st - 1;
+            if (nlen > 23) nlen = 23;
+            int vq = -1;
+            for (int i = en - 1; i > q1 + 2; i--) if (ibuf[i] == '"') { vq = i; break; }
+            if (vq < 0) continue;
+            int vlen = vq - (q1 + 3);
+            if (vlen > 47) vlen = 47;
+            char nm[24], vv[48];
+            for (int i = 0; i < nlen; i++) nm[i] = ibuf[st + 1 + i];
+            nm[nlen] = '\0';
+            for (int i = 0; i < vlen; i++) vv[i] = ibuf[q1 + 3 + i];
+            vv[vlen] = '\0';
+            int idx = reg_lookup(cur_key, nm);
+            if (idx < 0) {
+                if (reg_count >= REG_MAX) break;
+                idx = reg_count++;
+                int n = 0;
+                for (; cur_key[n] && n < 47; n++) reg_key[idx][n] = cur_key[n];
+                reg_key[idx][n] = '\0';
+                n = 0;
+                for (; nm[n] && n < 23; n++) reg_name[idx][n] = nm[n];
+                reg_name[idx][n] = '\0';
+            }
+            int n = 0;
+            for (; vv[n] && n < 47; n++) reg_val[idx][n] = vv[n];
+            reg_val[idx][n] = '\0';
+            count++;
+        }
+        reg_save();
+        put_line("REG: IMPORT TERMINE.");
+        serial_write("shell: reg import ");
+        serial_write(src);
+        serial_write(" count=");
+        serial_write_dec((uint64_t)count);
+        serial_write(" hive=" REG_HIVE "\n");
+        shell_set_errorlevel(count > 0 ? 0 : 1);
+        return;
     }
     int idx = reg_lookup(key, name);
     if (ci_equal(op, "query")) {
         put_line(key);
+        if (!have_v) {
+            int found = 0;
+            for (int i = 0; i < reg_count; i++) {
+                if (!ci_equal(reg_key[i], key)) continue;
+                found++;
+                serial_write("shell: reg query ");
+                serial_write(key);
+                serial_write(" /v ");
+                serial_write(reg_name[i]);
+                serial_write(" value=");
+                serial_write(reg_val[i]);
+                serial_write(" hive=" REG_HIVE "\n");
+            }
+            if (found == 0) {
+                put_line("REG: CLE INTROUVABLE.");
+                serial_write("shell: reg query ");
+                serial_write(key);
+                serial_write(" missing\n");
+                shell_set_errorlevel(1);
+            } else
+                shell_set_errorlevel(0);
+            return;
+        }
         if (idx >= 0) {
             char row[SHELL_COLS + 1];
             int n = 0;
@@ -7167,7 +7697,7 @@ static void cmd_reg(int argc, const char *const *argv)
             serial_write(name);
             serial_write(" value=");
             serial_write(reg_val[idx]);
-            serial_write("\n");
+            serial_write(" hive=" REG_HIVE "\n");
             shell_set_errorlevel(0);
         } else {
             put_line("REG: VALEUR INTROUVABLE.");
@@ -7187,7 +7717,7 @@ static void cmd_reg(int argc, const char *const *argv)
         }
         if (idx < 0) {
             if (reg_count >= REG_MAX) {
-                put_line("REG: TABLE PLEINE (8 VALEURS).");
+                put_line("REG: TABLE PLEINE (32 VALEURS).");
                 serial_write("shell: reg add refused - table full\n");
                 shell_set_errorlevel(1);
                 return;
@@ -7203,14 +7733,15 @@ static void cmd_reg(int argc, const char *const *argv)
         int n = 0;
         for (; val[n] && n < 47; n++) reg_val[idx][n] = val[n];
         reg_val[idx][n] = '\0';
-        put_line("REG: VALEUR ECRITE (MEMOIRE VOLATILE).");
+        reg_save();
+        put_line("REG: VALEUR ECRITE DANS LA RUCHE DISQUE.");
         serial_write("shell: reg add ");
         serial_write(key);
         serial_write(" /v ");
         serial_write(name);
         serial_write(" value=");
         serial_write(val);
-        serial_write("\n");
+        serial_write(" hive=" REG_HIVE "\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -7227,6 +7758,7 @@ static void cmd_reg(int argc, const char *const *argv)
             memcpy(reg_val[i], reg_val[i + 1], sizeof reg_val[i]);
         }
         reg_count--;
+        reg_save();
         put_line("REG: VALEUR SUPPRIMEE.");
         serial_write("shell: reg delete ");
         serial_write(key);
@@ -7236,7 +7768,7 @@ static void cmd_reg(int argc, const char *const *argv)
         shell_set_errorlevel(0);
         return;
     }
-    put_line("REG: OPERATION INCONNUE (QUERY, ADD, DELETE).");
+    put_line("REG: OPERATION INCONNUE (QUERY, ADD, DELETE, EXPORT, IMPORT).");
     shell_set_errorlevel(1);
 }
 
@@ -9603,14 +10135,40 @@ static int do_if(char *work, int *len, const char *who)
             p++;
         char path[PROGRAM_PATH_MAX];
         int n = 0;
-        while (*p != '\0' && *p != ' ' && n < (int)sizeof path - 1)
-            path[n++] = *p++;
+        if (*p == '"') {
+            p++;
+            while (*p != '\0' && *p != '"' && n < (int)sizeof path - 1)
+                path[n++] = *p++;
+            if (*p == '"') p++;
+        } else {
+            while (*p != '\0' && *p != ' ' && n < (int)sizeof path - 1)
+                path[n++] = *p++;
+        }
         if (n == 0) {
             if_refused(who, "exist wants a path");
             return IF_BAD;
         }
         path[n] = '\0';
-        answer = vfs_exists(path);
+        answer = vfs_exists(path) || shell_is_dir(path);
+        if (!answer) {
+            char full[192];
+            if (shell_path(path, full, sizeof full) == 0)
+                answer = vfs_exists(full) || shell_is_dir(full);
+        }
+        then = p;
+    } else if (is_word(p, "cmdextversion")) {
+        p += 13;
+        while (*p == ' ')
+            p++;
+        if (*p < '0' || *p > '9') {
+            if_refused(who, "cmdextversion wants a number");
+            return IF_BAD;
+        }
+        int want = 0;
+        while (*p >= '0' && *p <= '9')
+            want = want * 10 + (*p++ - '0');
+        /* WindClone implements the Command Extensions level 2 surface. */
+        answer = want <= 2;
         then = p;
     } else if (is_word(p, "defined")) {
         /* DEFINED asks whether a name exists, not what it holds: `set X=` makes
@@ -9804,8 +10362,8 @@ static int batch_builtin(const char *work)
  * Absent on purpose: `/L`, `/R`, `/F` and `/D` - each is a different command
  * and a different release, and guessing at one is how a shell breaks a script
  * it claims to run. */
-#define FOR_MAX_ITEMS 32
-#define FOR_ITEM_MAX  32
+#define FOR_MAX_ITEMS 64
+#define FOR_ITEM_MAX  80
 
 static int for_depth;              /* one FOR at a time, prompt or script      */
 
@@ -10010,9 +10568,17 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     if (*p != '(') return for_refused(who, "/F expected a file name");
     p++;
     while (*p == ' ') p++;
-    char fname[128]; int fn = 0;
-    while (*p && *p != ')' && *p != ' ' && fn < 127) fname[fn++] = *p++;
-    fname[fn] = '\0';
+    char fname[300]; int fn = 0, is_cmd = 0;
+    if (*p == '\'') {
+        is_cmd = 1;
+        p++;
+        while (*p && *p != '\'' && fn < 299) fname[fn++] = *p++;
+        if (*p == '\'') p++;
+        fname[fn] = '\0';
+    } else {
+        while (*p && *p != ')' && *p != ' ' && fn < 299) fname[fn++] = *p++;
+        fname[fn] = '\0';
+    }
     while (*p && *p != ')') p++;
     if (*p != ')') return for_refused(who, "/F unterminated file list");
     p++;
@@ -10024,24 +10590,47 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     const char *body = p;
 
     char path[160];
-    if (fname[0] == '"') {
-        int l = 0; while (fname[l]) l++;
-        if (l >= 2 && fname[l-1] == '"') { fname[l-1] = '\0'; for (int i = 0; i < l; i++) fname[i] = fname[i+1]; }
-    }
-    if (shell_path(fname, path, (int)sizeof path) != 0) return for_refused(who, "/F bad file name");
-    int fd = vfs_open(path);
-    if (fd < 0) {
-        serial_write("shell: ");
-        serial_write(who);
-        serial_write(" for /f refused - file not found ");
-        serial_write(path);
-        serial_write("\n");
-        put_line("FICHIER INTROUVABLE POUR FOR /F.");
-        return 0;
+    int fd = -1;
+    if (is_cmd) {
+        static const char *tmpf = "/tmp/_forf.tmp";
+        char cl[512];
+        int cln = 0;
+        for (int i = 0; fname[i] && cln < 480; i++) cl[cln++] = fname[i];
+        const char *red = " > /tmp/_forf.tmp";
+        for (int i = 0; red[i] && cln < (int)sizeof cl - 1; i++) cl[cln++] = red[i];
+        cl[cln] = '\0';
+        exec(cl, cln);
+        for (int i = 0; tmpf[i] && i < (int)sizeof path - 1; i++) path[i] = tmpf[i];
+        path[sizeof path - 1] = '\0';
+        fd = vfs_open(path);
+        if (fd < 0) {
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" for /f refused - command produced no file\n");
+            put_line("FOR /F: SORTIE DE COMMANDE VIDE.");
+            return 0;
+        }
+    } else {
+        if (fname[0] == '"') {
+            int l = 0; while (fname[l]) l++;
+            if (l >= 2 && fname[l-1] == '"') { fname[l-1] = '\0'; for (int i = 0; i < l; i++) fname[i] = fname[i+1]; }
+        }
+        if (shell_path(fname, path, (int)sizeof path) != 0) return for_refused(who, "/F bad file name");
+        fd = vfs_open(path);
+        if (fd < 0) {
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" for /f refused - file not found ");
+            serial_write(path);
+            serial_write("\n");
+            put_line("FICHIER INTROUVABLE POUR FOR /F.");
+            return 0;
+        }
     }
     static char fdata[4096];
     int got = (int)vfs_read(fd, fdata, sizeof fdata - 1);
     vfs_close(fd);
+    if (is_cmd) vfs_remove(path);
     if (got < 0) got = 0;
     fdata[got] = '\0';
     int lines = 0;
@@ -10049,9 +10638,9 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     if (got == 0) lines = 0;
     serial_write("shell: ");
     serial_write(who);
-    serial_write(" for /f file=");
-    serial_write(path);
-    serial_write(" lines=");
+    serial_write(is_cmd ? " for /f source=command lines=" : " for /f file=");
+    if (!is_cmd) serial_write(path);
+    if (!is_cmd) serial_write(" lines=");
     serial_write_dec((uint64_t)lines);
     serial_write(" delims=");
     serial_write(delims);
@@ -10208,6 +10797,174 @@ static int for_wild_expand(const char *pat, char items[FOR_MAX_ITEMS][FOR_ITEM_M
     return 0;
 }
 
+static void for_fmt_int(long long v, char *out)
+{
+    char rev[24];
+    int rn = 0, n = 0;
+    unsigned long long u;
+    if (v < 0) { out[n++] = '-'; u = (unsigned long long)(-v); }
+    else u = (unsigned long long)v;
+    if (u == 0) rev[rn++] = '0';
+    while (u) { rev[rn++] = (char)('0' + (u % 10)); u /= 10; }
+    while (rn > 0) out[n++] = rev[--rn];
+    out[n] = '\0';
+}
+
+static int for_l_run(const char *p, const char *who, int (*exec)(char *line, int len))
+{
+    while (*p == ' ') p++;
+    char var = 0;
+    int vl = for_var(p, &var);
+    if (vl == 0) return for_refused(who, "/L loop variable must be %X");
+    p += vl;
+    while (*p == ' ') p++;
+    if (for_ci_prefix(p, "in") == 2) p += 2; else return for_refused(who, "/L expected IN");
+    while (*p == ' ') p++;
+    if (*p != '(') return for_refused(who, "/L expected (start,step,end)");
+    p++;
+    long long nums[3]; int nn = 0;
+    while (*p && *p != ')' && nn < 3) {
+        while (*p == ' ') p++;
+        int neg = 0;
+        if (*p == '-') { neg = 1; p++; }
+        else if (*p == '+') p++;
+        if (*p < '0' || *p > '9') return for_refused(who, "/L bounds must be numbers");
+        long long v = 0;
+        while (*p >= '0' && *p <= '9') v = v * 10 + (*p++ - '0');
+        nums[nn++] = neg ? -v : v;
+        while (*p == ' ') p++;
+        if (*p == ',') p++;
+    }
+    if (*p != ')' || nn != 3) return for_refused(who, "/L expected three bounds");
+    p++;
+    while (*p == ' ') p++;
+    if (for_ci_prefix(p, "do") != 2) return for_refused(who, "/L expected DO");
+    p += 2;
+    while (*p == ' ') p++;
+    if (*p == '\0') return for_refused(who, "/L no command after DO");
+    const char *body = p;
+    char tmp[BAT_LINE_MAX];
+    int executed = 0, started = 0;
+    long long step = nums[1];
+    if (step == 0) return for_refused(who, "/L step cannot be zero");
+    for (long long v = nums[0]; (step > 0 ? v <= nums[2] : v >= nums[2]) && executed < 1000; v += step) {
+        char item[32];
+        for_fmt_int(v, item);
+        int tl = for_subst(body, var, item, tmp, sizeof tmp);
+        if (tl < 0) break;
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" for /l ");
+        serial_write_dec((uint64_t)(executed + 1));
+        serial_write(" '");
+        serial_write(item);
+        serial_write("' -> '");
+        serial_write(tmp);
+        serial_write("'\n");
+        int r = exec(tmp, tl);
+        executed++;
+        if (r > 0) started += r;
+    }
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" for /l ran ");
+    serial_write_dec((uint64_t)executed);
+    serial_write(" commands\n");
+    return started;
+}
+
+static int for_r_run(const char *p, const char *who, int (*exec)(char *line, int len))
+{
+    while (*p == ' ') p++;
+    char dir[160];
+    dir[0] = '\0';
+    char var = 0;
+    if (for_var(p, &var) == 0) {
+        int dn = 0;
+        if (*p == '"') {
+            p++;
+            while (*p && *p != '"' && dn < 159) dir[dn++] = *p++;
+            if (*p == '"') p++;
+        } else {
+            while (*p && *p != ' ' && *p != '\t' && dn < 159) dir[dn++] = *p++;
+        }
+        dir[dn] = '\0';
+        while (*p == ' ') p++;
+        int vv = for_var(p, &var);
+        if (vv == 0) return for_refused(who, "/R loop variable must be %X");
+        p += vv;
+    }
+    while (*p == ' ') p++;
+    if (for_ci_prefix(p, "in") == 2) p += 2; else return for_refused(who, "/R expected IN");
+    while (*p == ' ') p++;
+    if (*p != '(') return for_refused(who, "/R expected (pattern)");
+    p++;
+    while (*p == ' ') p++;
+    char pat[64]; int pn = 0;
+    while (*p && *p != ')' && *p != ' ' && pn < 63) pat[pn++] = *p++;
+    pat[pn] = '\0';
+    while (*p && *p != ')') p++;
+    if (*p != ')') return for_refused(who, "/R unterminated pattern");
+    p++;
+    while (*p == ' ') p++;
+    if (for_ci_prefix(p, "do") != 2) return for_refused(who, "/R expected DO");
+    p += 2;
+    while (*p == ' ') p++;
+    if (*p == '\0') return for_refused(who, "/R no command after DO");
+    const char *body = p;
+    char base[160];
+    if (dir[0] == '\0') {
+        if (shell_path("", base, sizeof base) != 0) base[0] = '\0';
+    } else if (shell_path(dir, base, sizeof base) != 0)
+        base[0] = '\0';
+    char prefix[164]; int pfn = 0;
+    for (int i = 0; base[i] && pfn < 161; i++) prefix[pfn++] = base[i];
+    if (pfn > 0 && prefix[pfn - 1] != '/') prefix[pfn++] = '/';
+    prefix[pfn] = '\0';
+    char tmp[BAT_LINE_MAX];
+    int executed = 0, started = 0;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && executed < FOR_MAX_ITEMS; i++) {
+        if (vfs_isdir(de.name) == 1) continue;
+        int k = 0;
+        while (prefix[k] && de.name[k] == prefix[k]) k++;
+        if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+        const char *rest = de.name + k;
+        const char *bas = rest;
+        for (const char *q = rest; *q; q++) if (*q == '/') bas = q + 1;
+        if (!for_wild_match(pat, bas)) continue;
+        char item[FOR_ITEM_MAX];
+        int in = 0;
+        item[in++] = '/';
+        for (int j = 0; de.name[j] && in < FOR_ITEM_MAX - 1; j++) item[in++] = de.name[j];
+        item[in] = '\0';
+        int tl = for_subst(body, var, item, tmp, sizeof tmp);
+        if (tl < 0) continue;
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" for /r ");
+        serial_write_dec((uint64_t)(executed + 1));
+        serial_write(" '");
+        serial_write(item);
+        serial_write("' -> '");
+        serial_write(tmp);
+        serial_write("'\n");
+        int r = exec(tmp, tl);
+        executed++;
+        if (r > 0) started += r;
+    }
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" for /r ran ");
+    serial_write_dec((uint64_t)executed);
+    serial_write(" commands base=");
+    serial_write(base);
+    serial_write(" pattern=");
+    serial_write(pat);
+    serial_write("\n");
+    return started;
+}
+
 static int do_for(char *work, int *len, const char *who,
                   int (*exec)(char *line, int len))
 {
@@ -10231,7 +10988,15 @@ static int do_for(char *work, int *len, const char *who,
             while (*p == ' ' || *p == '\t') p++;
             continue;
         }
-        for_refused(who, "only /d is supported as an option");
+        if ((p[1] == 'l' || p[1] == 'L') && (p[2] == ' ' || p[2] == '\t' || p[2] == '\0')) {
+            *len = 0;
+            return for_l_run(p + 2, who, exec);
+        }
+        if ((p[1] == 'r' || p[1] == 'R') && (p[2] == ' ' || p[2] == '\t' || p[2] == '\0')) {
+            *len = 0;
+            return for_r_run(p + 2, who, exec);
+        }
+        for_refused(who, "only /d /l /r /f are supported as options");
         *len = 0;
         return 0;
     }
@@ -10266,7 +11031,7 @@ static int do_for(char *work, int *len, const char *who,
     }
     p++;
 
-    char items[FOR_MAX_ITEMS][FOR_ITEM_MAX];
+    static char items[FOR_MAX_ITEMS][FOR_ITEM_MAX];
     int n = 0;
     for (;;) {
         while (*p == ' ' || *p == ',' || *p == ';')

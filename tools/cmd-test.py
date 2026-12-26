@@ -230,11 +230,141 @@ def run_lot4(iso, shot=None):
           "sous-programmes call :label avec parametres")
 
 
+def _open_cmd_disk(iso, disk, tag):
+    log, monp, qmpp = ("/tmp/wc-cmd-%s.log" % tag,
+                       "/tmp/wc-cmd-%s-mon" % tag,
+                       "/tmp/wc-cmd-%s-qmp" % tag)
+    proc, mon, W, H = qd._wc_boot(iso, disk, log, monp, qmpp)
+    qd._wc_clean_desktop(mon, W, H)
+    qd._ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 25)
+    time.sleep(0.4)
+    tw = min(qd.TERM_W, W - 40)
+    tx = W - tw - 48
+    ty = H - qd.TASKBAR_H - qd.TERM_H - 60
+    mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+    time.sleep(0.2)
+    return proc, mon, W, H, log
+
+
+def run_lot5(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot5")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot5")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("run sleep 30\n")
+        wait_for(log, r"proc: spawned /bin/sleep as pid", 25, mark)
+        time.sleep(0.5)
+        mark = len(read_log(log))
+        mon.type_fast("bat lot5\n")
+        wait_for(log, r"shell: batch file /tmp/lot5\.bat", 30, mark)
+        wait_for(log, r"shell: choice prompt c=YN", 30, mark)
+        mon.qmp.chord("y")
+        time.sleep(0.2)
+        wait_for(log, r"shell: choice c=YN picked=Y errorlevel=1", 15, mark)
+        wait_for(log, r"shell: choice prompt c=AB", 15, mark)
+        mon.qmp.chord("b")
+        time.sleep(0.2)
+        wait_for(log, r"shell: choice c=AB picked=B errorlevel=2", 15, mark)
+        wait_for(log, r"shell: choice prompt c=YN", 15, mark)
+        mon.qmp.chord("n")
+        time.sleep(0.2)
+        wait_for(log, r"shell: choice c=YN picked=N errorlevel=2", 15, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot5\.bat", 60, mark)
+        wait_for(log, r"LOT5-TERMINE", 15, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch if true 'echo CHOICE-Y-OK'",
+                r"shell: batch if true 'echo CHOICE-B-OK'",
+                r"shell: batch if true 'echo CHOICE-N-OK'",
+                r"shell: batch for /l ran 3 commands",
+                r"shell: batch exec 'echo L-1'",
+                r"shell: batch exec 'echo L-3'",
+                r"shell: batch exec 'echo L-5'",
+                r"shell: batch for /r ran 3 commands base=tmp/l5 pattern=\*\.txt",
+                r"shell: batch exec 'echo REC=/tmp/l5/a\.txt'",
+                r"shell: batch for /f source=command lines=1",
+                r"shell: batch exec 'echo CMD=bonjour-forf'",
+                r"shell: batch if true 'echo DIR-EXIST-OK'",
+                r"shell: batch if true 'echo FILE-EXIST-OK'",
+                r"shell: batch if true 'echo CMDEXT-OK'",
+                r"shell: rd /s /q tmp/l5/gone removed=",
+                r"shell: batch if true 'echo RD-SQ-OK'",
+                r"shell: rd /s tmp/l5/gone2 removed=",
+                r"shell: batch if true 'echo RD-S-OK'",
+                r"shell: del /s tmp/l5/deltree/\*\.tmp deleted=1",
+                r"shell: batch if true 'echo DEL-S-OK'",
+                r"shell: batch if true 'echo DEL-S-KEEP-OK'",
+                r"shell: attrib \+r /tmp/l5/a\.txt r=1 s=0 h=0",
+                r"shell: attrib \+s /tmp/l5/a\.txt r=1 s=1 h=0",
+                r"shell: attrib query /tmp/l5/a\.txt r=1 s=1 h=0",
+                r"shell: redirect refused - cannot open '[^']*tmp/l5/a\.txt'",
+                r"shell: moved /tmp/l5/m1\.txt -> /tmp/l5/m2\.txt \(replaced existing\)",
+                r"shell: batch if true 'echo MOVE-Y-OK'",
+                r"shell: copied /tmp/l5/b1\.txt -> /tmp/l5/b2\.txt",
+                r"shell: batch if true 'echo COPY-B-OK'",
+                r"shell: resolve find rel\.txt -> /tmp/l5/rel\.txt",
+                r"shell: resolve sort rel\.txt -> /tmp/l5/rel\.txt",
+                r"shell: resolve fc rel\.txt -> /tmp/l5/rel\.txt",
+                r"shell: find exited with 0",
+                r"shell: sort exited with 0",
+                r"shell: fc exited with 0",
+                r"shell: batch setx WCTEST=bonjour",
+                r"shell: batch exec 'echo SETX=bonjour'",
+                r"shell: reg add HKLM\\Software\\WindClone /v Version value=0\.1\.581 hive=/registry\.hive",
+                r"shell: reg query HKLM\\Software\\WindClone /v Version value=0\.1\.581",
+                r"shell: reg export HKLM\\Software\\WindClone -> tmp/reg\.reg count=2",
+                r"shell: reg delete HKLM\\Software\\WindClone /v Owner",
+                r"shell: reg query HKLM\\Software\\WindClone missing",
+                r"shell: reg import tmp/reg\.reg count=2 hive=/registry\.hive",
+                r"shell: reg query HKLM\\Software\\WindClone /v Owner value=Matt",
+                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0 count=2 timeout_ms=100 ttl=128 size=32",
+                r"shell: ping simulate no-network host=example\.com icmp-real=0 count=3 timeout_ms=1000",
+                r"shell: taskkill /im sleep killed=1",
+                r"shell: batch if true 'echo TASKKILL-IM-OK'"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot5: missing proof %r" % pat)
+        if re.search(r"shell: batch if true 'echo CHOICE-Y-WRONG'", text):
+            raise SystemExit("cmd-test lot5: wrong choice branch ran")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot5.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot5b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot5b\n")
+        wait_for(log, r"shell: batch file /tmp/lot5b\.bat", 30, mark)
+        wait_for(log, r"LOT5B-TERMINE", 30, mark)
+        if not re.search(r"disk_load: attrs /tmp/l5/a\.txt hidden=0 readonly=1 system=1", read_log(log)):
+            raise SystemExit("cmd-test lot5 reboot: disk_load did not restore +R/+S")
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg query HKLM\\Software\\WindClone /v Owner value=Matt hive=/registry\.hive",
+                r"shell: batch if true 'echo REG-PERSIST-OK'",
+                r"shell: attrib query /tmp/l5/a\.txt r=1 s=1 h=0",
+                r"shell: batch if true 'echo REG-EXPORT-PERSIST-OK'",
+                r"shell: batch setx WCTEST=bonjour",
+                r"shell: batch if true 'echo SETX-PERSIST-OK'"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot5 reboot: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot5b.png")
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot5 -> choice, for /l /r /f commande, if exist dossier + cmdextversion, "
+          "rd /s /q, del /s, attrib +R/+S persistants, move /y, copy /b, find/sort/fc relatifs, "
+          "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
     "lot3": run_lot3,
     "lot4": run_lot4,
+    "lot5": run_lot5,
 }
 
 
