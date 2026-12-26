@@ -73,7 +73,7 @@ void _start(int argc, char **argv)
     loc_line("LANG", lang, 0);
     loc_line("LC_ALL", all, 0);
     static const char *const cats[LOC_CAT_COUNT] = {
-        "LC_CTYPF", "LC_NUMERIC", "LC_TIME",
+        "LC_CTYPE", "LC_NUMERIC", "LC_TIME",
         "LC_COLLATE", "LC_MONETARY", "LC_MESSAGES"
     };
     for (int i = 0; i < LOC_CAT_COUNT; i++) {

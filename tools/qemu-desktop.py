@@ -17665,9 +17665,19 @@ def run_calendarwin_scenario(iso, shot=None):
 
 
 def run_clockwin_scenario(iso, shot=None):
+    """Horloge Windows 11 : rail, alarmes reelles persistantes, horloge
+    mondiale avec ajout de ville, minuteur avec prereglages, chronometre,
+    puis theme sombre. Chaque clic et chaque touche passent par le PS/2."""
     disk = _fresh_disk("clockwin")
     log, monp, qmpp = ("/tmp/wc-clockwin.log", "/tmp/wc-clockwin-mon", "/tmp/wc-clockwin-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    # Origine du contenu de la fenetre Horloge (x=180, y=100, barre 38 px).
+    OX, OY = 181, 138
+    def cc(cx, cy):
+        return (OX + cx, OY + cy)
+    RAIL_X = 76
+    RAIL = {"alarm": 94, "world": 138, "timer": 182, "stop": 226}
+    RX = 174                      # debut de la colonne de contenu (150 + 24)
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -17676,47 +17686,189 @@ def run_clockwin_scenario(iso, shot=None):
         mon.type_text("clock")
         mon.key("ret")
         _settings_wait_after(log, mark, r"clock: opened via shell", 20)
-        _settings_wait_after(log, mark, r"clock: opened", 20)
+        _settings_wait_after(log, mark, r"clock: alarms loaded 0 cities 4", 20)
+        _settings_wait_after(log, mark, r"clock: opened\n", 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-clockwin.png")
+        mon.shot("/tmp/wc-horloge-alarmes-vide.png")
         if shot:
             mon.shot(shot)
-        # Stopwatch: start, lap, stop, reset.
+
+        # --- Alarmes : ajout d'une alarme sur la minute courante, qui doit
+        #     sonner tout de suite (bip + notification), puis report 5 min.
+        for attempt in range(3):
+            mark = _log_size(log)
+            mon.click(*cc(RX + 280, 35))          # bouton "+ Nouvelle alarme"
+            _, m = _settings_wait_after(log, mark, r"clock: alarm now (\d\d):(\d\d):(\d\d)", 20)
+            hh, mm, ss = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            if ss <= 35:
+                break
+            mon.click(*cc(RX + 291, 187))         # Annuler
+            _settings_wait_after(log, mark, r"clock: alarm cancel", 20)
+            time.sleep(62 - ss)
+            mark = _log_size(log)
+            mon.click(*cc(RAIL_X, RAIL["world"]))
+            _settings_wait_after(log, mark, r"clock: tab world", 20)
+            mark = _log_size(log)
+            mon.click(*cc(RAIL_X, RAIL["alarm"]))
+            _settings_wait_after(log, mark, r"clock: tab alarms", 20)
+        else:
+            raise SystemExit("clockwin: could not get a fresh minute")
         mark = _log_size(log)
-        mon.click(465, 166)
-        _settings_wait_after(log, mark, r"clock: tab stopwatch", 20)
+        hhmm = "%02d%02d" % (hh, mm)
+        hm = "%02d:%02d" % (hh, mm)
+        mon.type_text(hhmm)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-alarme-form.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: alarm added %s" % hm, 20)
+        _settings_wait_after(log, mark, r"clock: alarm triggered %s" % hm, 20)
+        _settings_wait_after(log, mark, r"clock: alarm beep", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Horloge", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-sonnerie.png")
         mark = _log_size(log)
-        mon.click(280, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch start", 20)
-        time.sleep(1.1)
+        mon.click(*cc(RX + 86, 144))              # "Reporter 5 min"
+        _settings_wait_after(log, mark, r"clock: alarm snooze 5 \d\d:\d\d", 20)
+
+        # --- Deuxieme alarme : 07:00, lundi + dimanche, nom "Reveil".
         mark = _log_size(log)
-        mon.click(436, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch lap 1 \d\d:\d\d\.\d\d total", 20)
+        mon.click(*cc(RX + 280, 35))
+        _settings_wait_after(log, mark, r"clock: alarm new", 20)
+        mon.type_text("0700")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 16 + 14, 64 + 72 + 14))
+        _settings_wait_after(log, mark, r"clock: alarm days 1", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 16 + 6 * 34 + 14, 64 + 72 + 14))
+        _settings_wait_after(log, mark, r"clock: alarm days 65", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 121, 64 + 110 + 13))   # champ nom
+        mon.type_text("Reveil")
+        mon.key("ret")
+        mon.click(*cc(RX + 334 + 35, 64 + 110 + 13))  # Ajouter
+        _settings_wait_after(log, mark, r"clock: alarm added 07:00", 20)
         time.sleep(0.4)
+        mon.shot("/tmp/wc-horloge-alarmes.png")
+
+        # --- Bascule et suppression, puis fermeture/reouverture : le fichier
+        #     /horloge.ini doit rendre l'alarme restante.
         mark = _log_size(log)
-        mon.click(280, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch stop \d\d:\d\d\.\d\d", 20)
+        mon.click(*cc(RX + 344 + 19, 68 + 16 + 10))   # interrupteur ligne 1
+        _settings_wait_after(log, mark, r"clock: alarm off %s" % hm, 20)
         mark = _log_size(log)
-        mon.click(582, 302)
-        _settings_wait_after(log, mark, r"clock: stopwatch reset", 20)
-        # Timer: +10 s, start, wait for the sound alarm and notification.
+        mon.click(*cc(RX + 344 + 19, 68 + 16 + 10))
+        _settings_wait_after(log, mark, r"clock: alarm on %s" % hm, 20)
         mark = _log_size(log)
-        mon.click(645, 166)
+        mon.click(*cc(RX + 388 + 16, 68 + 58 + 10 + 16))  # corbeille ligne 2
+        _settings_wait_after(log, mark, r"clock: alarm delete 07:00", 20)
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"clock: closed", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("clock")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: alarms loaded 1 cities 4", 20)
+
+        # --- Horloge mondiale : ajout puis retrait de Sydney.
+        mark = _log_size(log)
+        mon.click(*cc(RAIL_X, RAIL["world"]))
+        _settings_wait_after(log, mark, r"clock: tab world", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-horloge-monde.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 420 - 18, 35))         # bouton "+"
+        _settings_wait_after(log, mark, r"clock: city picker open", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-villes.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 108 + 17))        # premiere ville proposee : Sydney
+        _settings_wait_after(log, mark, r"clock: city add Sydney", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-monde-sydney.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 392 + 8, 162 + 4 * 45 + 12 + 8))  # X de Sydney
+        _settings_wait_after(log, mark, r"clock: city remove Sydney", 20)
+
+        # --- Minuteur : prereglage 1 min, RAZ, +10 s, demarrage, alarme.
+        mark = _log_size(log)
+        mon.click(*cc(RAIL_X, RAIL["timer"]))
         _settings_wait_after(log, mark, r"clock: tab timer", 20)
         mark = _log_size(log)
-        mon.click(365, 312)
-        _settings_wait_after(log, mark, r"clock: timer plus 10", 20)
+        mon.click(*cc(RX + 49, 186 + 18))
+        _settings_wait_after(log, mark, r"clock: timer preset 60", 20)
         mark = _log_size(log)
-        mon.click(595, 312)
+        mon.click(*cc(RX + 310 + 55, 234 + 17))
+        _settings_wait_after(log, mark, r"clock: timer reset", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 108 + 48, 234 + 17))
+        _settings_wait_after(log, mark, r"clock: timer plus 10", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-minuteur.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 282 + 21))
         _settings_wait_after(log, mark, r"clock: timer start 10 s", 20)
         _settings_wait_after(log, mark, r"clock: alarm beep", 30)
         _settings_wait_after(log, mark, r"clock: timer done", 20)
         _settings_wait_after(log, mark, r"wm: notification pushed Horloge", 20)
         time.sleep(0.4)
-        mon.shot("/tmp/wc-clockwin-done.png")
+        mon.shot("/tmp/wc-horloge-minuteur-fini.png")
+
+        # --- Chronometre : deux tours, arret, capture, RAZ.
+        mark = _log_size(log)
+        mon.click(*cc(RAIL_X, RAIL["stop"]))
+        _settings_wait_after(log, mark, r"clock: tab stopwatch", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 70, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch start", 20)
+        time.sleep(1.1)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch lap 1 \d\d:\d\d\.\d\d total", 20)
+        time.sleep(0.7)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 210, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch lap 2 \d\d:\d\d\.\d\d total", 20)
+        mark = _log_size(log)
+        mon.click(*cc(RX + 70, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch stop \d\d:\d\d\.\d\d", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-horloge-chronometre.png")
+        mark = _log_size(log)
+        mon.click(*cc(RX + 280 + 65, 144 + 20))
+        _settings_wait_after(log, mark, r"clock: stopwatch reset", 20)
+
+        # --- Theme sombre : Personnaliser -> theme sombre, puis Horloge.
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"clock: closed", 20)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(851, 507)                       # bascule theme -> sombre
+        _settings_wait_after(log, mark, r"settings: theme dark", 30)
+        _settings_wait_after(log, mark, r"wm: theme dark", 30)
+        _settings_wait_after(log, mark, r"settings: saved", 30)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("clock")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"clock: opened via shell", 20)
+        _settings_wait_after(log, mark, r"clock: alarms loaded 1 cities 4", 20)
+        time.sleep(0.5)
+        mon.click(*cc(RAIL_X, RAIL["world"]))
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-horloge-sombre.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: clockwin -> heure mondiale, chronometre avec tour, minuteur avec alarme sonore et notification")
+    print("    ok: clockwin -> rail, alarmes persistantes (sonnerie, report 5 min), "
+          "horloge mondiale + villes, minuteur avec prereglages, chronometre, theme sombre")
 
 
 def run_regedit_scenario(iso, shot=None):
@@ -19106,6 +19258,104 @@ def run_edgetabs_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: edgetabs -> epingler, glisser-reordonner, fermer par clic du milieu, +")
+
+
+def run_edgemidlink_scenario(iso, shot=None):
+    """Edge-like middle click on a link: opens the target in a new background
+    tab without leaving the current page. The background tab loads when
+    selected; a middle click on blank page area does nothing."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgemidlink-")
+    pages = (
+        ("p1.html", "Page Un", "p2.html", "LINKMILIEUDEUX"),
+        ("p2.html", "Page Deux", "p3.html", "LINKMILIEUTROIS"),
+        ("p3.html", "Page Trois", None, "FIN"),
+    )
+    for name, title, target, label in pages:
+        link = ("<p><a href=\"http://10.0.2.2:8080/%s\">%s</a></p>"
+                % (target, label)) if target else "<p>%s</p>" % label
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title><style>"
+                     "body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}"
+                     "a{color:#0645ad}</style></head><body>%s"
+                     "<p>Contenu de %s.</p></body></html>" % (title, link, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgemidlink")
+    log, monp, qmpp = ("/tmp/wc-edgemidlink.log", "/tmp/wc-edgemidlink-mon",
+                       "/tmp/wc-edgemidlink-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    lx, ly = ox + 24, oy + 64          # first line of the page, inside the link
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.3)
+        # Middle click the link: background tab 2/2, page 1 stays active and
+        # its title never changes.
+        mark = _log_size(log)
+        mon.move_to(lx, ly)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p2\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: title Page Deux" in txt or "browser: at http://10.0.2.2:8080/p2.html" in txt:
+            raise SystemExit("edgemidlink: background tab loaded in front of the active page")
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-edgemidlink-background.png")
+        # Middle click blank page area: nothing opens.
+        mark = _log_size(log)
+        mon.move_to(ox + 560, oy + 320)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.4)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "tab background" in txt or "link middle" in txt:
+            raise SystemExit("edgemidlink: middle click on blank area opened a tab")
+        # Select the background tab: it fetches then shows Page Deux.
+        mark = _log_size(log)
+        mon.click(ox + 135, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 40)
+        time.sleep(0.3)
+        # Same gesture on page 2 opens Page Trois in tab 3.
+        mark = _log_size(log)
+        mon.move_to(lx, ly)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p3\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab background 3/3", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(ox + 225, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 3/3", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Trois", 40)
+        time.sleep(0.4)
+        _shot_png(mon, shot if shot else "/tmp/wc-edgemidlink.png")
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgemidlink -> clic milieu sur un lien ouvre un onglet en arriere-plan, page active intacte")
 
 
 def run_dlprogress_scenario(iso, shot=None):
@@ -26703,6 +26953,7 @@ def main():
             ("dlprogress", run_dlprogress_scenario),
             ("dlpause", run_dlpause_scenario),
             ("edgetabs", run_edgetabs_scenario),
+            ("edgemidlink", run_edgemidlink_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),

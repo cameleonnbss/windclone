@@ -7142,8 +7142,45 @@ static void tab_switch(int i)
     wc_write(STDOUT_FILENO, lb, n);
     if (tab_saved[i])
         tab_restore_state(i);
+    else if (tab_url[i][0] != '\0')
+        fetch_url(tab_url[i], 3);
     else
         home_page();
+}
+
+/* Open a URL in a new tab kept in the background, like Edge's middle click on
+ * a link: the active tab stays live and untouched. The new slot records the
+ * target URL; it is fetched the first time the user selects the tab, when
+ * tab_switch() sees it was never saved. */
+static void tab_open_background(const char *url)
+{
+    if (tab_count >= BR_TAB_MAX) {
+        wc_puts("browser: tab background full\n");
+        scopy(status, sizeof status, "MAXIMUM 4 ONGLETS");
+        render_screen();
+        return;
+    }
+    tab_save();
+    int t = tab_count++;
+    tab_saved[t] = 0;
+    tab_muted[t] = 0;
+    tab_pinned[t] = 0;
+    scopy(tab_url[t], BR_URL_MAX, url);
+    scopy(tab_title[t], BR_TITLE_MAX, url[0] != '\0' ? url : "Nouvel onglet");
+    hist_n[t] = 0;
+    hist_pos[t] = -1;
+    for (int h = 0; h < BR_HIST_MAX; h++) {
+        hist[t][h][0] = '\0';
+        hist_title[t][h][0] = '\0';
+    }
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab background ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, "/");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    render_screen();
 }
 
 static void tab_new(void)
@@ -7424,11 +7461,21 @@ static void tab_close_at(int t)
 static void browser_pointer_middle_click(const struct wc_pointer_info *pi)
 {
     if (img_mode || menu_open || addr_edit || dl_busy) return;
-    if (pi->middle_click_y < 0 || pi->middle_click_y >= 11) return;
     if (pi->middle_click_x < 0 || pi->middle_click_x >= GFX_W) return;
-    int t = tab_at_x(pi->middle_click_x);
-    if (t < 0) return;
-    tab_close_at(t);
+    if (pi->middle_click_y < 0) return;
+    /* Row 0 is the tab strip: middle-click closes the tab under the pointer. */
+    if (pi->middle_click_y < 11) {
+        int t = tab_at_x(pi->middle_click_x);
+        if (t >= 0) tab_close_at(t);
+        return;
+    }
+    /* Page area: middle-click on a link opens it in a background tab. */
+    if (pi->middle_click_y < GFX_BODY_Y || pi->middle_click_y >= GFX_H) return;
+    char u[BR_URL_MAX];
+    if (!gfx_link_at_screen(pi->middle_click_x, pi->middle_click_y, u, sizeof u))
+        return;
+    say_url("browser: link middle ", u);
+    tab_open_background(u);
 }
 
 /* Drag a regular tab along the strip; release over another tab swaps the two
