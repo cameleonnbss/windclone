@@ -13,6 +13,8 @@
 #include "serial.h"
 #include "string.h"
 #include "vfs.h"
+#include "disk.h"
+#include "fat.h"
 #include "keyboard.h"
 #include "timer.h"
 #include "photowin.h"
@@ -81,11 +83,32 @@ static int find_match = -1;
 static char dlg_path[128];
 static int dlg_len;
 static int dlg_mode;           /* for save: 0 txt, 1 rtf */
+/* Full save/open dialog: folder tree, address bar, type filters, file list. */
+static char dlg_dir[128] = "/";
+#define WP_DLG_FILTER_N 4
+static const char *const wp_filter_label[WP_DLG_FILTER_N] = {
+    "Tous", "Texte (.txt)", "RTF (.rtf)", "Markdown"
+};
+static const char *const wp_img_filter_label[WP_DLG_FILTER_N] = {
+    "Images", "PNG", "BMP", "Tous"
+};
+static int wp_filter = 0;
+#define WP_DLG_MAX 32
+static char wp_dlg_names[WP_DLG_MAX][64];
+static char wp_dlg_full[WP_DLG_MAX][128];
+static int wp_dlg_isdir[WP_DLG_MAX];
+static int wp_dlg_count = 0;
+static int wp_dlg_sel = 0;
+#define WP_TREE_MAX 10
+static char wp_tree_name[WP_TREE_MAX][40];
+static char wp_tree_full[WP_TREE_MAX][128];
+static int wp_tree_count = 0;
 static int esc_state;
 static int esc_tick;
 static int esc_p1, esc_p2, esc_semi;
 
 static void rebuild(void);
+static void log_sel(void);
 static void wp_page_dims(int *pw, int *ph)
 {
     int w = page_paper ? 12240 : 11906;
@@ -916,25 +939,285 @@ void wordpad_close(void)
     serial_write("wordpad: closed\n");
 }
 
+static int wp_dlg_filter_ok(const char *name)
+{
+    if (dl == 4) {
+        if (wp_filter == 0) return ends_ci(name, ".png") || ends_ci(name, ".bmp") || ends_ci(name, ".jpg") || ends_ci(name, ".jpeg");
+        if (wp_filter == 1) return ends_ci(name, ".png");
+        if (wp_filter == 2) return ends_ci(name, ".bmp");
+        return 1;
+    }
+    if (wp_filter == 1) return ends_ci(name, ".txt");
+    if (wp_filter == 2) return ends_ci(name, ".rtf");
+    if (wp_filter == 3) return ends_ci(name, ".md");
+    return 1;
+}
+
+static int wp_dir_exists(const char *full)
+{
+    if (!full || !full[0]) return 0;
+    if (full[0] == '/' && full[1] == '\0') return 1;
+    const char *d = full; while (*d == '/') d++;
+    if (*d == '\0') return 1;
+    char pre[120]; int n = 0;
+    while (d[n] && n < 110) { pre[n] = d[n]; n++; }
+    pre[n++] = '/'; pre[n] = '\0';
+    if (vfs_isdir(full) == 1) return 1;
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++)
+        if (de.namelen > (uint64_t)n && strncmp(de.name, pre, (size_t)n) == 0) return 1;
+    return 0;
+}
+
+static void wp_tree_add(const char *name, const char *full)
+{
+    if (wp_tree_count >= WP_TREE_MAX) return;
+    wcopy(wp_tree_name[wp_tree_count], 40, name);
+    wcopy(wp_tree_full[wp_tree_count], 128, full);
+    wp_tree_count++;
+}
+
+static void wp_tree_build(void)
+{
+    wp_tree_count = 0;
+    wp_tree_add("/", "/");
+    static const char *const dirs[] = { "Bureau", "docs", "Images", "tmp", "Users", "Users/user", "src" };
+    for (int i = 0; i < (int)(sizeof dirs / sizeof dirs[0]); i++) {
+        char full[128]; full[0] = '/'; int o = 1;
+        for (int k = 0; dirs[i][k] && o < 127; k++) full[o++] = dirs[i][k];
+        full[o] = '\0';
+        if (!wp_dir_exists(full)) continue;
+        char label[40]; int li = 0;
+        label[li++] = ' ';
+        if (dirs[i][0] == 'U' && dirs[i][5] == '/') label[li++] = ' ';
+        for (int k = 0; dirs[i][k] && li < 38; k++) label[li++] = dirs[i][k];
+        label[li] = '\0';
+        wp_tree_add(label, full);
+    }
+    char letter; const char *rest;
+    if (!(volume_is_drive_path(dlg_dir, &letter, &rest) && letter != 'C' && letter != 'c')) {
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && wp_tree_count < WP_TREE_MAX; i++) {
+            const char *slash = de.name; while (*slash && *slash != '/') slash++;
+            if (*slash != '/') continue;
+            int dl2 = (int)(slash - de.name); if (dl2 <= 0 || dl2 > 30) continue;
+            char dn[32]; for (int k = 0; k < dl2; k++) dn[k] = de.name[k]; dn[dl2] = '\0';
+            int seen = 0;
+            for (int k = 0; k < wp_tree_count; k++) {
+                char cmp[40]; int c = 0; const char *t = wp_tree_name[k];
+                while (*t == ' ') t++;
+                while (t[c] && c < 39) { cmp[c] = t[c]; c++; }
+                cmp[c] = '\0';
+                if (strcmp(cmp, dn) == 0) seen = 1;
+            }
+            if (seen) continue;
+            char full[128]; full[0] = '/'; int o = 1;
+            for (int k = 0; k < dl2 && o < 127; k++) full[o++] = dn[k];
+            full[o] = '\0';
+            char label[40]; label[0] = ' '; int li = 1;
+            for (int k = 0; k < dl2 && li < 38; k++) label[li++] = dn[k];
+            label[li] = '\0';
+            wp_tree_add(label, full);
+        }
+    }
+}
+
+static void wp_dlg_add(const char *name, const char *full, int isdir)
+{
+    if (wp_dlg_count >= WP_DLG_MAX) return;
+    wcopy(wp_dlg_names[wp_dlg_count], 64, name);
+    wcopy(wp_dlg_full[wp_dlg_count], 128, full);
+    wp_dlg_isdir[wp_dlg_count] = isdir;
+    wp_dlg_count++;
+}
+
+static void wp_dlg_refresh(void)
+{
+    wp_dlg_count = 0;
+    int n = (int)strlen(dlg_dir);
+    while (n > 1 && dlg_dir[n - 1] == '/') dlg_dir[--n] = '\0';
+    if (dlg_dir[0] == '\0') wcopy(dlg_dir, sizeof dlg_dir, "/");
+    char letter; const char *rest;
+    int fat_fi = -1;
+    if (volume_is_drive_path(dlg_dir, &letter, &rest) && letter != 'C' && letter != 'c')
+        fat_fi = fat_by_letter(letter);
+    if (fat_fi >= 0) {
+        char rel[160]; int rl = 0;
+        while (*rest == '/' || *rest == '\\') rest++;
+        while (*rest && rl < 159) { rel[rl++] = (*rest == '\\') ? '/' : *rest; rest++; }
+        rel[rl] = '\0';
+        char parent[128];
+        if (rel[0]) {
+            int cut = -1; for (int i = 0; rel[i]; i++) if (rel[i] == '/') cut = i;
+            parent[0] = letter; parent[1] = ':'; parent[2] = '\0';
+            if (cut > 0) {
+                parent[2] = '/'; int o = 3;
+                for (int i = 0; i < cut && o < 126; i++) parent[o++] = rel[i];
+                parent[o] = '\0';
+            }
+        } else { parent[0] = '/'; parent[1] = '\0'; }
+        wp_dlg_add("..", parent, 1);
+        struct fat_entry ents[32];
+        int fn = fat_list_dir(fat_fi, rel, ents, 32);
+        for (int i = 0; i < fn && wp_dlg_count < WP_DLG_MAX; i++) {
+            char full[128]; int o = 0;
+            full[o++] = letter; full[o++] = ':';
+            if (rel[0]) { full[o++] = '/'; for (int k = 0; rel[k] && o < 100; k++) full[o++] = rel[k]; }
+            full[o++] = '/'; for (int k = 0; ents[i].name[k] && o < 126; k++) full[o++] = ents[i].name[k];
+            full[o] = '\0';
+            if (!ents[i].is_dir && !wp_dlg_filter_ok(ents[i].name)) continue;
+            wp_dlg_add(ents[i].name, full, ents[i].is_dir);
+        }
+    } else {
+        const char *d = dlg_dir;
+        if (d[0] == '/') d++;
+        if ((d[0] == 'C' || d[0] == 'c') && d[1] == ':') { d += 2; while (*d == '/') d++; }
+        char prefix[160]; int pi = 0;
+        while (d[pi] && pi < 150) { prefix[pi] = d[pi]; pi++; }
+        if (pi > 0) prefix[pi++] = '/';
+        prefix[pi] = '\0';
+        if (!(dlg_dir[0] == '/' && dlg_dir[1] == '\0')) {
+            char par[128]; int cut = -1;
+            for (int i = 0; dlg_dir[i]; i++) if (dlg_dir[i] == '/') cut = i;
+            if (cut <= 0) wcopy(par, sizeof par, "/");
+            else { int o = 0; for (int i = 0; i < cut && o < 126; i++) par[o++] = dlg_dir[i]; par[o] = '\0'; }
+            wp_dlg_add("..", par, 1);
+        }
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && wp_dlg_count < WP_DLG_MAX; i++) {
+            const char *name = de.name;
+            if (pi == 0) {
+                const char *slash = name; while (*slash && *slash != '/') slash++;
+                if (*slash == '/') {
+                    char dn[64]; int dl2 = 0;
+                    while (name + dl2 < slash && dl2 < 63) { dn[dl2] = name[dl2]; dl2++; }
+                    dn[dl2] = '\0';
+                    int seen = 0;
+                    for (int k = 0; k < wp_dlg_count; k++) if (strcmp(wp_dlg_names[k], dn) == 0) seen = 1;
+                    if (!seen && dl2 > 0) {
+                        char full[128]; full[0] = '/'; int o = 1;
+                        for (int k = 0; k < dl2 && o < 127; k++) full[o++] = dn[k];
+                        full[o] = '\0';
+                        wp_dlg_add(dn, full, 1);
+                    }
+                } else if (name[0]) {
+                    char full[128]; full[0] = '/'; int o = 1;
+                    const char *nn = name; while (*nn && o < 127) full[o++] = *nn++;
+                    full[o] = '\0';
+                    int isdir = vfs_isdir(full) == 1;
+                    if (!isdir && !wp_dlg_filter_ok(full + 1)) continue;
+                    wp_dlg_add(full + 1, full, isdir);
+                }
+                continue;
+            }
+            int ok = 1;
+            for (int j = 0; j < pi; j++) if (name[j] != prefix[j]) { ok = 0; break; }
+            if (!ok) continue;
+            const char *r = name + pi;
+            if (*r == '\0') continue;
+            const char *slash = r;
+            while (*slash && *slash != '/') slash++;
+            char full[128]; int o = 0; full[o++] = '/';
+            for (int k = 0; k < pi && o < 110; k++) full[o++] = prefix[k];
+            if (*slash == '/') {
+                char dn[64]; int dl2 = 0;
+                while (r + dl2 < slash && dl2 < 63) { dn[dl2] = r[dl2]; dl2++; }
+                dn[dl2] = '\0';
+                int seen = 0;
+                for (int k = 0; k < wp_dlg_count; k++) if (strcmp(wp_dlg_names[k], dn) == 0) seen = 1;
+                if (!seen && dl2 > 0) {
+                    for (int k = 0; k < dl2 && o < 127; k++) full[o++] = dn[k];
+                    full[o] = '\0';
+                    wp_dlg_add(dn, full, 1);
+                }
+            } else {
+                for (int k = 0; r[k] && o < 127; k++) full[o++] = r[k];
+                full[o] = '\0';
+                int isdir = (vfs_isdir(full) == 1) || ((de.flags & WC_ENTRY_DIR) != 0);
+                if (!isdir && !wp_dlg_filter_ok(r)) continue;
+                wp_dlg_add(r, full, isdir);
+            }
+        }
+    }
+    int nv = volume_count();
+    for (int i = 0; i < nv && wp_dlg_count < WP_DLG_MAX; i++) {
+        struct wc_volume_info v;
+        if (volume_get(i, &v) != 0) continue;
+        char name[64]; int n2 = 0;
+        name[n2++] = v.letter; name[n2++] = ':'; name[n2++] = ' ';
+        for (int k = 0; v.label[k] && n2 < 24; k++) name[n2++] = v.label[k];
+        if (v.fstype[0]) { name[n2++] = ' '; for (int k = 0; v.fstype[k] && n2 < 62; k++) name[n2++] = v.fstype[k]; }
+        name[n2] = '\0';
+        char full[8]; full[0] = v.letter; full[1] = ':'; full[2] = (v.kind == 0) ? '/' : '\0'; full[3] = '\0';
+        wp_dlg_add(name, full, 1);
+    }
+    wp_tree_build();
+    if (wp_dlg_sel >= wp_dlg_count) wp_dlg_sel = wp_dlg_count - 1;
+    if (wp_dlg_sel < 0) wp_dlg_sel = 0;
+}
+
+static void wp_dlg_log_features(void)
+{
+    serial_write("wordpad: dialog tree=");
+    serial_write_dec((uint64_t)wp_tree_count);
+    serial_write(" filter=");
+    serial_write_dec((uint64_t)wp_filter);
+    serial_write(" address=");
+    serial_write(dlg_dir);
+    serial_write("\n");
+}
+
+static void wp_dlg_goto(const char *dir)
+{
+    wcopy(dlg_dir, sizeof dlg_dir, dir);
+    wp_dlg_refresh();
+    serial_write("wordpad: dialog address ");
+    serial_write(dlg_dir);
+    serial_write(" (");
+    serial_write_dec((uint64_t)wp_dlg_count);
+    serial_write(" entrees)\n");
+}
+
 static void dlg_open(int mode)
 {
     dl = mode;
     dlg_mode = mode == 1 ? 0 : 0;
     dlg_path[0] = '\0';
     dlg_len = 0;
+    wcopy(dlg_dir, sizeof dlg_dir, "/");
     if (mode == 1 && filename[0]) {
         wcopy(dlg_path, sizeof dlg_path, filename);
         dlg_len = (int)strlen(dlg_path);
+        int cut = -1;
+        for (int i = 0; filename[i]; i++) if (filename[i] == '/') cut = i;
+        if (cut > 0) { int o = 0; for (int i = 0; i < cut && o < 126; i++) dlg_dir[o++] = filename[i]; dlg_dir[o] = '\0'; }
     }
+    wp_dlg_sel = 0;
+    wp_filter = 0;
+    wp_dlg_refresh();
     if (mode == 4) serial_write("wordpad: image dialog\n");
     else serial_write(mode == 1 ? "wordpad: save dialog\n" : "wordpad: open dialog\n");
+    wp_dlg_log_features();
 }
 
 static void dlg_accept(void)
 {
-    if (dlg_len == 0) { dl = 0; return; }
+    char typed[160];
+    wcopy(typed, sizeof typed, dlg_path);
+    if (typed[0] == '\0') {
+        if (wp_dlg_sel < wp_dlg_count && !wp_dlg_isdir[wp_dlg_sel]) wcopy(typed, sizeof typed, wp_dlg_full[wp_dlg_sel]);
+        else { dl = 0; return; }
+    }
     char target[160];
-    wcopy(target, sizeof target, dlg_path);
+    if (typed[0] == '/' || (typed[1] == ':' && ((typed[0] >= 'A' && typed[0] <= 'Z') || (typed[0] >= 'a' && typed[0] <= 'z')))) {
+        wcopy(target, sizeof target, typed);
+    } else {
+        int o = 0;
+        for (int i = 0; dlg_dir[i] && o < 120; i++) target[o++] = dlg_dir[i];
+        if (o == 0 || target[o - 1] != '/') target[o++] = '/';
+        for (int i = 0; typed[i] && o < 158; i++) target[o++] = typed[i];
+        target[o] = '\0';
+    }
     if (dl == 1) {
         int rtf = ends_ci(target, ".rtf") || dlg_mode == 1;
         save_to(target, rtf);
@@ -970,6 +1253,34 @@ static void paste_clip(void)
     for (int i = 0; i < n; i++) { buf[caret + i] = wc_clip[i]; wp_fmt[caret + i] = cur_fmt; wp_size[caret + i] = cur_size; wp_align[caret + i] = cur_align; wp_list[caret + i] = cur_list; wp_indent[caret + i] = cur_indent; }
     len += n; caret += n; buf[len] = '\0'; dirty = 1;
     slog("pasted", n);
+}
+
+int wordpad_ctx_allowed(void)
+{
+    return active && dl == 0 && fdlg == 0 && !preview_mode;
+}
+
+void wordpad_ctx_action(int action)
+{
+    if (!active) return;
+    if (action == 0) {
+        if (has_sel()) {
+            copy_selection();
+            int n = delete_sel();
+            slog("cut", n);
+            rebuild();
+        } else serial_write("wordpad: cut 0\n");
+    } else if (action == 1) {
+        copy_selection();
+    } else if (action == 2) {
+        paste_clip(); rebuild();
+    } else if (action == 3) {
+        sel_anchor = 0; caret = len;
+        log_sel();
+    }
+    serial_write("wordpad: context action ");
+    serial_write_dec((uint64_t)action);
+    serial_write("\n");
 }
 
 static void log_sel(void)
@@ -1339,13 +1650,68 @@ void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh)
         return;
     }
     if (dl) {
-        /* Dialog centred: OK and Cancel buttons. */
-        int dw = 420, dh = 150;
-        int dx = wx + (ww - dw) / 2, dy = wy + 120;
+        /* Full save/open dialog centred in the window. */
+        int dw = 560, dh = 440;
+        int dx = wx + (ww - dw) / 2, dy = wy + (wh - dh) / 2;
         int by = dy + dh - 38;
         if (my >= by && my < by + 26) {
             if (mx >= dx + dw - 200 && mx < dx + dw - 110) { dlg_accept(); return; }
             if (mx >= dx + dw - 100 && mx < dx + dw - 12) { dl = 0; return; }
+        }
+        /* Up button. */
+        if (mx >= dx + 10 && mx < dx + 84 && my >= dy + 56 && my < dy + 80) {
+            char par[128]; int cut = -1;
+            for (int i = 0; dlg_dir[i]; i++) if (dlg_dir[i] == '/') cut = i;
+            if (cut <= 0) wcopy(par, sizeof par, "/");
+            else { int o = 0; for (int i = 0; i < cut && o < 126; i++) par[o++] = dlg_dir[i]; par[o] = '\0'; }
+            wp_dlg_goto(par);
+            return;
+        }
+        /* Type filter chips. */
+        if (my >= dy + 56 && my < dy + 80 && mx >= dx + 140 && mx < dx + 140 + WP_DLG_FILTER_N * 96) {
+            int fi = (mx - (dx + 140)) / 96;
+            if (fi >= 0 && fi < WP_DLG_FILTER_N) {
+                wp_filter = fi;
+                wp_dlg_refresh();
+                const char *lab = dl == 4 ? wp_img_filter_label[wp_filter] : wp_filter_label[wp_filter];
+                serial_write("wordpad: dialog filter ");
+                serial_write_dec((uint64_t)wp_filter);
+                serial_write(" ");
+                serial_write(lab);
+                serial_write("\n");
+                wp_dlg_log_features();
+                return;
+            }
+        }
+        /* Name field: focus is already there. */
+        if (mx >= dx + 10 && mx < dx + dw - 10 && my >= dy + 126 && my < dy + 150) return;
+        int ly = dy + 160;
+        int rows = (dh - 160 - 48 - 24) / 18; if (rows < 1) rows = 1;
+        int ty = ly + 22;
+        if (mx >= dx + 8 && mx < dx + 140) {
+            for (int i = 0; i < wp_tree_count && i < rows; i++) {
+                int ry = ty + i * 18;
+                if (my >= ry - 2 && my < ry + 16) {
+                    wp_dlg_goto(wp_tree_full[i]);
+                    serial_write("wordpad: dialog tree ");
+                    serial_write(wp_tree_full[i]);
+                    serial_write("\n");
+                    return;
+                }
+            }
+        }
+        for (int i = 0; i < wp_dlg_count && i < rows; i++) {
+            int ry = ty + i * 18;
+            if (mx >= dx + 146 && mx < dx + dw - 8 && my >= ry - 2 && my < ry + 16) {
+                wp_dlg_sel = i;
+                if (wp_dlg_isdir[i]) {
+                    wp_dlg_goto(wp_dlg_full[i]);
+                } else {
+                    wcopy(dlg_path, sizeof dlg_path, wp_dlg_full[i]);
+                    dlg_len = (int)strlen(dlg_path);
+                }
+                return;
+            }
         }
         return;
     }
@@ -1957,25 +2323,72 @@ void wordpad_draw(int x, int y, int w, int h)
         gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
         gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
     } else if (dl) {
-        int dw = 420, dh = 150;
-        int dx = x + (w - dw) / 2, dy = y + 120;
+        int dw = 560, dh = 440;
+        int dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
+        uint32_t acc = gfx_rgb(0x00, 0x78, 0xD4);
+        uint32_t ink = gfx_rgb(0x1A, 0x1A, 0x1A);
+        uint32_t muted = gfx_rgb(0x5C, 0x5C, 0x5C);
         gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 50);
         gfx_fill(dx, dy, dw, dh, gfx_rgb(0xF6, 0xF7, 0xF9));
         gfx_frame(dx, dy, dw, dh, gfx_rgb(0x40, 0x40, 0x40));
-        gfx_text_ui_bold(dx + 14, dy + 12, dl == 1 ? tr("wordpad_save_as") :
-                         (dl == 4 ? "Insérer une image (.bmp/.png)" : tr("wordpad_open_title")),
-                         gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_text_ui(dx + 14, dy + 38, tr("wordpad_path"), gfx_rgb(0x5C, 0x5C, 0x5C));
-        gfx_fill(dx + 14, dy + 58, dw - 28, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_frame(dx + 14, dy + 58, dw - 28, 24, gfx_rgb(0x00, 0x78, 0xD4));
-        gfx_text_ui(dx + 20, dy + 63, dlg_path, gfx_rgb(0x1A, 0x1A, 0x1A));
-        gfx_fill(dx + 20 + gfx_text_ui_width(dlg_path), dy + 62, 1, 15, gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui_bold(dx + 12, dy + 8, dl == 1 ? tr("wordpad_save_as") :
+                         (dl == 4 ? "Insérer une image (.bmp/.png)" : tr("wordpad_open_title")), ink);
+        /* Address bar. */
+        gfx_fill(dx + 10, dy + 28, dw - 20, 22, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 10, dy + 28, dw - 20, 22, gfx_rgb(0xB0, 0xB0, 0xB0));
+        gfx_text_ui(dx + 14, dy + 32, "Adresse", muted);
+        gfx_text_ui(dx + 60, dy + 32, dlg_dir, acc);
+        /* Up button and type filters. */
+        gfx_fill(dx + 10, dy + 56, 74, 24, gfx_rgb(0xEA, 0xEA, 0xEA));
+        gfx_frame(dx + 10, dy + 56, 74, 24, gfx_rgb(0x80, 0x80, 0x80));
+        gfx_text_ui(dx + 18, dy + 62, "^ Haut", ink);
+        gfx_text_ui(dx + 92, dy + 62, "Type :", muted);
+        for (int i = 0; i < WP_DLG_FILTER_N; i++) {
+            int fx = dx + 140 + i * 96;
+            int on = (i == wp_filter);
+            const char *lab = dl == 4 ? wp_img_filter_label[i] : wp_filter_label[i];
+            gfx_fill(fx, dy + 56, 92, 24, on ? acc : gfx_rgb(0xEA, 0xEA, 0xEA));
+            gfx_frame(fx, dy + 56, 92, 24, gfx_rgb(0x80, 0x80, 0x80));
+            gfx_text_ui(fx + 6, dy + 62, lab, on ? gfx_rgb(0xFF, 0xFF, 0xFF) : ink);
+        }
+        /* Name field. */
+        gfx_text_ui(dx + 10, dy + 131, "Nom :", muted);
+        gfx_fill(dx + 56, dy + 126, dw - 66, 24, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 56, dy + 126, dw - 66, 24, acc);
+        gfx_text_ui(dx + 62, dy + 131, dlg_path, ink);
+        gfx_fill(dx + 62 + gfx_text_ui_width(dlg_path), dy + 130, 1, 15, ink);
+        /* Folder tree and file list. */
+        int ly = dy + 160;
+        int rows = (dh - 160 - 48 - 24) / 18; if (rows < 1) rows = 1;
+        gfx_fill(dx + 6, ly - 2, 134, rows * 18 + 24, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 6, ly - 2, 134, rows * 18 + 24, gfx_rgb(0xB0, 0xB0, 0xB0));
+        gfx_text_ui(dx + 12, ly + 2, "Arborescence", muted);
+        int ty = ly + 22;
+        for (int i = 0; i < wp_tree_count && i < rows; i++) {
+            int ry = ty + i * 18;
+            if (strcmp(wp_tree_full[i], dlg_dir) == 0) gfx_fill(dx + 8, ry - 2, 130, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
+            gfx_text_ui(dx + 12, ry, wp_tree_name[i], ink);
+        }
+        gfx_fill(dx + 144, ly - 2, dw - 150, rows * 18 + 24, gfx_rgb(0xFF, 0xFF, 0xFF));
+        gfx_frame(dx + 144, ly - 2, dw - 150, rows * 18 + 24, gfx_rgb(0xB0, 0xB0, 0xB0));
+        gfx_text_ui(dx + 150, ly + 2, "Nom", muted);
+        for (int i = 0; i < wp_dlg_count && i < rows; i++) {
+            int ry = ty + i * 18;
+            if (i == wp_dlg_sel) gfx_fill(dx + 146, ry - 2, dw - 154, 18, gfx_rgb(0xCC, 0xE4, 0xF7));
+            char label[96]; int li = 0;
+            if (wp_dlg_isdir[i]) label[li++] = '[';
+            for (int k = 0; wp_dlg_names[i][k] && li < 92; k++) label[li++] = wp_dlg_names[i][k];
+            if (wp_dlg_isdir[i]) label[li++] = ']';
+            label[li] = '\0';
+            gfx_text_ui(dx + 150, ry, label, ink);
+        }
+        if (wp_dlg_count == 0) gfx_text_ui(dx + 150, ty, "(dossier vide)", muted);
         int by = dy + dh - 38;
-        gfx_fill(dx + dw - 200, by, 90, 26, gfx_rgb(0x00, 0x78, 0xD4));
+        gfx_fill(dx + dw - 200, by, 90, 26, acc);
         gfx_text_ui(dx + dw - 188, by + 5, tr("ok"), gfx_rgb(0xFF, 0xFF, 0xFF));
         gfx_fill(dx + dw - 100, by, 88, 26, gfx_rgb(0xEA, 0xEA, 0xEA));
         gfx_frame(dx + dw - 100, by, 88, 26, gfx_rgb(0x80, 0x80, 0x80));
-        gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), gfx_rgb(0x1A, 0x1A, 0x1A));
+        gfx_text_ui(dx + dw - 84, by + 5, tr("cancel"), ink);
     }
     if (fdlg) {
         int dw = 420, dh = fdlg == 2 ? 150 : 120;
