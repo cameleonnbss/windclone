@@ -74,6 +74,18 @@ int main()
           "forest has more trees than plains");
     check(wc_biomes[WC_BIOME_DESERT].cactus_pct > 0, "desert grows cacti");
     check(wc_biomes[WC_BIOME_OCEAN].tree_pct == 0, "ocean has no trees");
+    check(wc_biomes[WC_BIOME_DESERT].tree_pct > 0, "desert grows acacia trees");
+    // step 15: wood kind per biome.
+    check(wc_wood_for_biome(WC_BIOME_SNOW, 0) == WC_WOOD_SPRUCE, "snow grows spruce");
+    check(wc_wood_for_biome(WC_BIOME_SNOW, 127) == WC_WOOD_SPRUCE, "snow is always spruce");
+    check(wc_wood_for_biome(WC_BIOME_DESERT, 0) == WC_WOOD_ACACIA, "desert grows acacia");
+    check(wc_wood_for_biome(WC_BIOME_DESERT, 99) == WC_WOOD_ACACIA, "desert is always acacia");
+    check(wc_wood_for_biome(WC_BIOME_FOREST, 0) == WC_WOOD_BIRCH, "forest has birch");
+    check(wc_wood_for_biome(WC_BIOME_FOREST, 127) == WC_WOOD_OAK, "forest has oak too");
+    check(wc_wood_for_biome(WC_BIOME_PLAINS, 0) == WC_WOOD_BIRCH, "plains has some birch");
+    check(wc_wood_for_biome(WC_BIOME_PLAINS, 127) == WC_WOOD_OAK, "plains is mostly oak");
+    check(wc_wood_for_biome(WC_BIOME_OCEAN, 5) == WC_WOOD_OAK, "ocean falls back to oak");
+    check(WC_WOOD_COUNT == 4, "four wood kinds");
 
     // Full climate sweep at land height: all six biomes appear.
     int seen[WC_BIOME_COUNT] = {0};

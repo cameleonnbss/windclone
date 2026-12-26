@@ -46,6 +46,13 @@ enum {
     WC_B_BOOKSHELF,
     WC_B_TNT,
     WC_B_PUMPKIN,
+    /* step 15: wood variants (logs and leaves) */
+    WC_B_BIRCH_LOG,
+    WC_B_BIRCH_LEAVES,
+    WC_B_SPRUCE_LOG,
+    WC_B_SPRUCE_LEAVES,
+    WC_B_ACACIA_LOG,
+    WC_B_ACACIA_LEAVES,
     WC_BLOCK_COUNT
 };
 

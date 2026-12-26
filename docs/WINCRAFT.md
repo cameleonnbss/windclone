@@ -116,6 +116,19 @@ cochon, mouton, villageois, creeper, zombie, squelette, araignée), jouée à
 l'apparition et à chaque dégât reçu ; le journal série note
 `wincraft: sfx mob_<nom>`.
 
+- Variantes de bois (étape 15) : trois essences en plus du chêne — bouleau
+  (écorce blanche à marques sombres, feuillage clair, tronc fin), sapin
+  (écorce brune sombre, feuillage bleu-vert en cône) et acacia (écorce grise,
+  bois orange, feuillage olive à cime plate). Blocs `WC_B_BIRCH_LOG`,
+  `WC_B_BIRCH_LEAVES`, `WC_B_SPRUCE_LOG`, `WC_B_SPRUCE_LEAVES`,
+  `WC_B_ACACIA_LOG`, `WC_B_ACACIA_LEAVES`, textures 16×16 procédurales
+  dédiées. `wc_wood_for_biome` (`wincraft_biomes.h`) : sapin en neige, acacia
+  en désert, bouleau ou chêne en forêt et plaines ; `put_tree` dessine une
+  forme par essence ; journal `wincraft: trees oak=N birch=N spruce=N
+  acacia=N`. Recettes planches (2×2) depuis les quatre bûches (11 recettes).
+  HUD : étiquette « Biome : <nom> » sous Jour/Nuit (`wcui_set_biome`),
+  journal `wincraft: hud biome <nom>` quand le biome sous le joueur change.
+
 ## Tests
 
 ```sh
@@ -125,7 +138,7 @@ python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
-monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes et les 5 minerais), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
+monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes, les 5 minerais, les essences d'arbres et le HUD biome), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
 ouvre la table (recettes 3×3), place un coffre et y dépose un objet, fabrique
 un four, y fait fondre du fer, de l'or, du sable et de la pierre, pose une torche (lumière 14 journalisée), sauvegarde
 et recharge le monde, passe en plein écran, attend la nuit et les mobs (et
