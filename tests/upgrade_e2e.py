@@ -97,14 +97,14 @@ def main():
             time.sleep(0.5)
             mon.qmp.chord("alt-f4")
             time.sleep(0.5)
-            # 2d. Screenshot taken with Win+Shift+S (saved under /Images/Captures).
+            # 2d. Screenshot taken with Win+Shift+S (saved under /Users/user/Pictures).
             mark = qd._log_size(log2)
             mon.qmp.chord("meta_l-shift-s")
             qd._settings_wait_after(log2, mark, r"snipping: started", 20)
             time.sleep(0.5)
             mon.drag(200, 180, 400, 300)
-            qd._settings_wait_after(log2, mark, r"snipping: saved (/Images/Captures/Capture_\d{8}-\d{6}\.png) 400x300", 30)
-            snap = re.search(r"snipping: saved (/Images/Captures/Capture_\d{8}-\d{6}\.png) 400x300",
+            qd._settings_wait_after(log2, mark, r"snipping: saved (/Users/user/Pictures/Capture_\d{8}-\d{6}\.png) 400x300", 30)
+            snap = re.search(r"snipping: saved (/Users/user/Pictures/Capture_\d{8}-\d{6}\.png) 400x300",
                              open(log2, errors="replace").read()[mark:]).group(1)
             time.sleep(0.5)
             qd._wc_clean_desktop(mon, W, H_)
