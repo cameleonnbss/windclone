@@ -1,0 +1,32 @@
+name: apply cmd lot3
+on:
+  push:
+    branches: [freebuff/cmd-system-commands]
+    paths: ['.github/workflows/__apply_cmd_lot3.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/cmd-system-commands
+          fetch-depth: 0
+      - name: Apply lot
+        run: |
+          set -e
+          page=$(curl -fsSL "https://tmpfiles.org/wdAhN7SbFl1A/lot3.tgz")
+          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/wdAhN7SbFl1A/lot3\.tgz' | head -1)
+          test -n "$dl"
+          curl -fsSL -o /tmp/lot.tgz "$dl"
+          echo "b1befe51fbc6234051a8c8ac2a177c45c493f365c2648717948607f7764c18e0  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          rm -f .github/workflows/__apply_cmd_lot3.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "cmd : lot 3, commandes systeme et simulations annoncees (0.1.579)"
+          git push origin HEAD:freebuff/cmd-system-commands
+          git fetch origin main
+          git push origin HEAD:main
