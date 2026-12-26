@@ -12,6 +12,7 @@
 #include <stddef.h>
 
 #include "vfs.h"
+#include "mount.h"
 #include "initrd.h"
 #include "serial.h"
 #include "tmpfs.h"
@@ -49,6 +50,7 @@ struct open_file {
     char            proc_path[TMPFS_NAME_MAX];
     char            fat_path[VFS_FAT_PATH_MAX];
     char            open_path[TMPFS_NAME_MAX];
+    struct wc_inode *inode;   /* inode du chemin (couche montages/inodes) */
 };
 
 static void set_open_path(struct open_file *f, const char *p)
@@ -463,7 +465,11 @@ void vfs_init(void)
     memset(slots, 0, sizeof slots);
     memset(links, 0, sizeof links);
     live = 0;
+    mounts_init();
+    mount_add("/", "initrd", "ramdisk", 1);
+    mount_add("/tmp", "tmpfs", "ram", 0);
     tmpfs_init();
+    serial_write("vfs: mounts / (initrd, ro) + /tmp (tmpfs, rw)\n");
     serial_write("vfs: descriptor table live (fd 0/1/2 = console, fd 3+ = "
                  "initrd read-only + tmpfs writable)\n");
     serial_write("tmpfs: writable store live (RAM only, so nothing here "
@@ -579,6 +585,7 @@ static int64_t fat_vfs_open(int fv, const char *rel, uint64_t flags)
     f->fat_dirty = want_write && (trunc || !exists) ? 1 : 0;
     memcpy(f->fat_path, rel, strlen(rel) + 1);
     set_open_path(f, rel);
+    f->inode = inode_get(rel, WC_INODE_FILE);
     f->data = buf;
     f->writable = want_write ? buf : NULL;
     f->tidx = -1;
@@ -666,6 +673,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         memcpy(f->proc_path, path, pl);
         f->proc_path[pl] = '\0';
         set_open_path(f, path);
+        f->inode = inode_get(path, WC_INODE_VIRT);
         return (int64_t)(3 + (int)(f - slots));
     }
 
@@ -699,6 +707,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
         f->size     = file->size;
         f->offset   = 0;
         set_open_path(f, path);
+        f->inode    = inode_get(path, WC_INODE_FILE);
         return (int64_t)(3 + (int)(f - slots));
     }
 
@@ -752,6 +761,7 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     f->append   = append && want_write;
     f->offset   = f->append ? current_size(f) : 0;
     set_open_path(f, path);
+    f->inode    = inode_get(path, WC_INODE_FILE);
     return (int64_t)(3 + (int)(f - slots));
 }
 
@@ -1191,6 +1201,8 @@ int64_t vfs_close(int fd)
             fat_sync(f->fat_vol);
     }
 
+    inode_put(f->inode);
+    f->inode = NULL;
     f->used = 0;
     f->data = NULL;
     f->writable = NULL;

@@ -38,6 +38,7 @@
 #include "icons.h"
 #include "initrd.h"
 #include "vfs.h"
+#include "mount.h"
 #include "tmpfs.h"
 #include "disk.h"
 #include "fat16.h"
@@ -683,6 +684,7 @@ void kmain_c(void)
         disk_set_recovery_mode(boot_recovery_mode);
         disk_init();
         fat16_init();
+        mounts_register_fat();
         perf_mark("disk");
         if (!boot_recovery_mode) update_boot();
         if (!boot_recovery_mode) desktop_account_load();
