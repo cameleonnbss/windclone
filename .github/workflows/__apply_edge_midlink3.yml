@@ -1,0 +1,57 @@
+name: apply-edge-midlink-lot3
+on:
+  push:
+    branches: [freebuff/edge-midlink2]
+    paths:
+      - .github/workflows/__apply_edge_midlink3.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/edge-midlink2
+          fetch-depth: 0
+      - name: Rebase lot on main and push
+        run: |
+          set -euo pipefail
+          git fetch origin main freebuff/edge-midlink
+          git checkout -B freebuff/edge-midlink2 origin/main
+          git checkout origin/freebuff/edge-midlink -- README.md captures/edge-midlink.png src/user/browser.c src/user/browser_gfx_ui.c tools/local-test.sh tools/qemu-desktop.py
+          rm -f .github/workflows/__apply_edge_midlink3.yml
+          python3 - <<'PY'
+          import re
+          p = 'src/kernel/version.h'
+          s = open(p).read()
+          m = re.search(r'WC_VERSION "(\d+)\.(\d+)\.(\d+)"', s)
+          v = '%s.%s.%d' % (m.group(1), m.group(2), int(m.group(3)) + 1)
+          s = s.replace(m.group(0), 'WC_VERSION "%s"' % v)
+          open(p, 'w').write(s)
+          p = 'docs/COORDINATION.md'
+          c = open(p).read()
+          row = ('| 2026-12-26 | navigateur | Issue #11 — clic milieu sur un lien ouvre un onglet en arrière-plan | '
+                 '`src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, '
+                 '`src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-midlink.png` | %s | '
+                 'livré, harnais QEMU `edgemidlink` vert, régression `edgetabs` verte, `make test-cxx` vert, capture réelle `captures/edge-midlink.png` |\n') % v
+          marker = '\n## Reste à faire (noyau'
+          i = c.index(marker)
+          c = c[:i] + '\n' + row + c[i:]
+          if 'Reste à faire (navigateur)' not in c:
+              c += ("\n## Reste à faire (navigateur)\n\n"
+                    "- Chargement différé de l'onglet ouvert en arrière-plan : aujourd'hui la page\n"
+                    "  cible est chargée à la première sélection de l'onglet (Edge la charge tout\n"
+                    "  de suite en tâche de fond).\n"
+                    "- Ctrl+clic sur un lien pour ouvrir un onglet en arrière-plan.\n"
+                    "- Page d'erreur réseau plus proche d'Edge (suggestions, bouton Réessayer\n"
+                    "  cliquable).\n"
+                    "- CSS : `grid-template-rows`, `gap` en grille, `flex-wrap` sur les cartes.\n")
+          open(p, 'w').write(c)
+          print('version', v)
+          PY
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "navigateur : clic milieu sur un lien ouvre un onglet en arriere-plan (0.1.548)"
+          git push origin HEAD:freebuff/edge-midlink2
