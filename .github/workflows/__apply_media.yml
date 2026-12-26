@@ -1,0 +1,29 @@
+name: apply media
+on:
+  push:
+    branches: [freebuff/lecteur-media]
+    paths: ['.github/workflows/__apply_media.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/lecteur-media
+      - name: Apply lot
+        run: |
+          set -e
+          page=$(curl -fsSL "https://tmpfiles.org/wxAHNK3gt2Sw/lot_media2.tgz")
+          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/wxAHNK3gt2Sw/lot_media2\.tgz' | head -1)
+          test -n "$dl"
+          curl -fsSL -o /tmp/lot.tgz "$dl"
+          echo "a04cb8d9beb4300e2f0c5c52e52f2c1838d036550af390859007468af73575a3  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          rm -f .github/workflows/__apply_media.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "Lecteur multimedia Windows 11 : audio, video deleguee a vidplay, Ouvrir avec (0.1.559)"
+          git push origin HEAD:freebuff/lecteur-media
