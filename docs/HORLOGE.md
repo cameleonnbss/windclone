@@ -1,4 +1,4 @@
-# Horloge — application Windows 11 (0.1.548)
+# Horloge — application Windows 11 (0.1.549)
 
 L'application Horloge (`src/kernel/clockwin.c`, ouverte par `clock` /
 `horloge` dans Exécuter, le menu Démarrer ou la barre des tâches) reprend la
@@ -81,7 +81,7 @@ l'interrupteur, supprime 07:00, ferme/rouvre l'application et exige
 préréglage de 1 min, l'annule, lance 10 s et attend la sonnerie, produit deux
 tours de chronomètre, puis passe le bureau en thème sombre et rouvre Horloge.
 
-Dernier passage sur l'ISO 0.1.548 : vert.
+Dernier passage sur l'ISO 0.1.549 : vert.
 
 Captures réelles (screendump QEMU 1024×768 réduit en 640×480 PNG 128 couleurs pour le dépôt) :
 
