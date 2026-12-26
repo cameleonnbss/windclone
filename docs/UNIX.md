@@ -533,6 +533,23 @@ New Unix tools added by the Unix base:
   réels fr_FR et en_US, date exacte du 2026-12-26 dans les deux langues,
   messages d'erreur, jetons de date et erreurs du parseur.
 
+- `df [-hk] [PATH...]` et `du [-ashk] [FILE...]` (0.1.561) complètent la
+  base Unix. `du` parcourt fichiers et répertoires avec `lstat`/`readdir` et
+  additionne la taille des fichiers (1K blocs arrondis au supérieur par
+  fichier) ; `-h` affiche des tailles lisibles (`512`, `1.5K`, `2.0M`), `-s`
+  le total de chaque argument, `-a` aussi chaque fichier, `-k` est accepté
+  (défaut). Les liens symboliques ne sont pas suivis, la récursion est
+  limitée à 16 niveaux et 512 entrées par répertoire. `df` lit
+  `/proc/meminfo` : le noyau n'expose pas de compteur par système de fichiers
+  (pas d'appel `statfs`), donc `df` affiche la ligne `tmpfs` (stockage RAM
+  inscriptible) avec `MemTotal`, `MemUsed` et `MemAvailable`, puis la ligne
+  `initrd` avec des tirets (archive en lecture seule) ; aucun chiffre
+  d'espace libre FAT/VFS n'est inventé. Limite réelle : `df` ne connaît pas
+  les volumes FAT montés et ne donne pas de taille par point de montage.
+  Helpers communs dans `src/user/dfdu_core.h` ; test hôte
+  `tests/cxx/dfdu_test.c` (`make test-cxx`) couvre les blocs, les tailles
+  lisibles, les pourcentages et le parsing de `/proc/meminfo`.
+
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`
@@ -598,6 +615,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
   unsetting them, and the power-supply/block entries in `/sys` are synthetic.
+- `df` reports the RAM-backed tmpfs store from `/proc/meminfo` and the read-only initrd archive; there is no `statfs` syscall, so mounted FAT volumes and per-mount free space are not reported. `du` walks paths with `lstat`/`readdir` (16 levels, 512 entries per directory) and does not follow symbolic links.
 - `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
   `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline
