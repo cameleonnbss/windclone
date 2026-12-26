@@ -22,6 +22,7 @@ struct tfile {
     uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
     uint8_t  hidden;     /* set by ATTRIB +H */
     uint8_t  readonly;   /* attributes dialog: refuse writes */
+    uint8_t  system;     /* set by ATTRIB +S */
     uint16_t mode;       /* Unix mode: type + permission bits      */
     uint16_t pad_mode;
     uint32_t uid;        /* numeric owner and group (chown)        */
@@ -166,6 +167,7 @@ int tmpfs_create(const char *name)
         pool[i].size = 0;
         pool[i].hidden = 0;
         pool[i].readonly = 0;
+        pool[i].system = 0;
         pool[i].mode = 0100644;
         /* New entries belong to the session account: the normal desktop
          * session maps to uid/gid 1000, root/boot stays 0.  vfs_open_flags()
@@ -224,6 +226,7 @@ int tmpfs_remove(const char *name)
     pool[idx].size = 0;
     pool[idx].hidden = 0;
     pool[idx].readonly = 0;
+    pool[idx].system = 0;
     /* gen is deliberately left alone: it is the slot's history, not the file's,
      * and forgetting it here is what would let the next create hand a recycled
      * slot the same generation an old descriptor is still holding. */
@@ -470,6 +473,19 @@ int tmpfs_readonly(int idx)
 {
     struct tfile *f = slot(idx);
     return f ? (int)f->readonly : 0;
+}
+
+void tmpfs_set_system(int idx, int system)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->system = system ? 1 : 0;
+}
+
+int tmpfs_system(int idx)
+{
+    struct tfile *f = slot(idx);
+    return f ? (int)f->system : 0;
 }
 
 uint32_t tmpfs_mode(int idx)

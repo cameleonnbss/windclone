@@ -1097,6 +1097,20 @@ int64_t vfs_set_readonly(const char *path, int readonly)
     return 0;
 }
 
+int vfs_is_system(const char *path)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    return idx >= 0 ? tmpfs_system(idx) : 0;
+}
+
+int64_t vfs_set_system(const char *path, int system)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    if (idx < 0) return WC_EPERM;
+    tmpfs_set_system(idx, system);
+    return 0;
+}
+
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid)
 {
     struct proc *p = proc_current_proc();

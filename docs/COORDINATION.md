@@ -56,6 +56,10 @@ aucun force push.
 | 2026-12-26 | Buffy (cmd/batch) | Issue #50 — Lot 1 : `cmd.exe` natif et interpréteur batch (variables, `set /a`, `set /p`, `if`/`else`, `for` fichiers et `/d`, `goto`, `call`, `%~dp0`/`%~nx0`, redirections, tubes, `::`) | `src/kernel/shell.c`, `rootfs/tmp/lot1.bat`, `rootfs/tmp/input.txt`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot1.png` | 0.1.577 | livré sur `main`, scénario QEMU `lot1` vert sur l'ISO finale (25 commandes du `.bat`, clavier réel pour `set /p`), capture `captures/cmd-lot1.png` |
 | 2026-12-26 | Buffy (cmd/batch) | Issue #51 — Lot 2 : commandes de base cmd et `pushd`/`popd`/`path` | `src/kernel/shell.c`, `rootfs/tmp/lot2.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot2.png` | 0.1.578 | livré sur `main`, scénario QEMU `lot2` vert sur l'ISO finale (26 commandes prouvées dans `/tmp/lot2.bat`), capture `captures/cmd-lot2.png` |
 | 2026-12-26 | Buffy (cmd/batch) | Issue #52 — Lot 3 : commandes système `tasklist`, `taskkill`, `reg`, `sc`, `schtasks`, `net`, `ping`, `ipconfig`, `chkdsk` (simulations annoncées) | `src/kernel/shell.c`, `rootfs/tmp/lot3.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot3.png` | 0.1.579 | livré sur `main`, scénario QEMU `lot3` vert sur l'ISO finale, capture `captures/cmd-lot3.png` |
+| 2026-12-26 | Buffy (cmd/batch) | Issue #53 — Lot 4 : scripts batch réalistes (installation simulée, sauvegarde, menu en boucle avec `set /p`, sous-programmes `call :label` avec paramètres) | `rootfs/tmp/install.bat`, `rootfs/tmp/backup.bat`, `rootfs/tmp/menu.bat`, `rootfs/tmp/subparams.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot4.png` | 0.1.584 | livré sur `main`, scénario QEMU `lot4` vert sur l'ISO finale, capture `captures/cmd-lot4.png` ; restaure aussi `lot2.bat`/`cmd-lot2.png` perdus par une fusion |
+| 2026-12-26 | Buffy (cmd/batch) | Issue #54 — Lot 5 : `choice`, `for /r` /l /f commande, `if exist` dossiers + `cmdextversion`, `rd /s /q`, `del /s`, `attrib +R/+S` persistants (bit VFS), `move /y`, `copy /b`, `find/sort/fc` relatifs, `reg` ruche `/registry.hive` + export/import, `setx`, `ping -n/-w`, `taskkill /im` | `src/kernel/shell.c`, `src/kernel/tmpfs.{c,h}`, `src/kernel/vfs.{c,h}`, `src/kernel/disk.c`, `rootfs/tmp/lot5.bat`, `rootfs/tmp/lot5b.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot5.png`, `captures/cmd-lot5b.png` | 0.1.581 | livré sur `main`, scénarios QEMU `lot5` (deux boots, redémarrage réel sur le même disque) et régressions `lot2`/`lot3` verts sur l'ISO finale, captures réelles |
+| 2026-12-26 | navigateur | Issue #41 — CSS : grid `fr`/`auto`/`grid-template-rows`, flex-wrap/align-items, gap, sticky/fixed, seuils `@media`, `calc()` simple | `src/user/browser_gfx.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `README.md`, `src/kernel/version.h`, `captures/edge-css.png` | 0.1.582 | livré, harnais QEMU `edgecss` vert sur l'ISO 0.1.582 (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`), `make test-cxx` vert, capture réelle `captures/edge-css.png` ; `background-image: url(...)` non peint, `@font-face` reconnu mais police bitmap interne ; scénarios `edgemidlink`/`edgetabbg`/`edgeerror` restaurés (encore perdus par une fusion d'un autre agent dans `tools/qemu-desktop.py`) |
+| 2026-12-26 | navigateur | Issue #55 — Ctrl+clic (onglet arrière-plan) et Maj+clic (nouvelle fenêtre) sur un lien ; `wc_pointer_info.reserved` expose Ctrl (bit 0) et Maj (bit 1) depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` | `src/kernel/desktop.c` (seule retouche noyau), `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `src/kernel/version.h`, `captures/edge-mods.png` | 0.1.583 | livré, harnais QEMU `edgemods` vert sur l'ISO 0.1.583 (`browser: link ctrl`, `tab background 2/2`, page active intacte ; `browser: link shift`, `new window`, `wm: program window opened 'browser' pid 36`, `title Page Trois`), `make test-cxx` vert, capture réelle `captures/edge-mods.png` (deux fenêtres navigateur) |
 
 ## Reste à faire (noyau / base Unix)
 
@@ -77,20 +81,21 @@ aucun force push.
 - Chargement en arrière-plan immédiat mais séquentiel : le noyau ne mène
   qu'une requête réseau à la fois ; un vrai parallélisme demande une API
   réseau asynchrone côté noyau.
-- Ctrl+clic et Maj+clic sur un lien : le clavier du noyau tient l'état
-  Ctrl/Maj mais ne l'expose pas dans `struct wc_pointer_info` ; il faut
-  l'ajouter côté noyau (hors zone navigateur) avant de le détecter.
 - Fait (0.1.567) : page d'erreur réseau Edge (codes DNS/TCP/timeout/DHCP,
   bouton Réessayer réel).  Non exercés en QEMU : ERR_TIMED_OUT (attente longue)
   et ERR_INTERNET_DISCONNECTED (pas de scénario sans réseau).
-- CSS : `grid-template-rows` (la hauteur des rangées de grille reste
-  automatique), `background-image: url(...)` n'est pas peint (seule la couleur
-  de repli l'est), `@font-face` est reconnu mais la police web n'est pas
-  utilisée (police bitmap interne).  `flex-wrap`, `position: sticky/fixed`,
-  `@media`, `gap`/`row-gap`, ombres et arrondis sont déjà en place depuis
-  0.1.528, à couvrir par un test dédié.
-- Ctrl+clic / Maj+clic toujours à faire (exposer Ctrl/Maj dans
-  `struct wc_pointer_info.reserved`, petite retouche de `src/kernel/desktop.c`).
+- CSS fait (0.1.582) : `grid-template-rows` en px, `calc()` simple (mêmes
+  unités : px ou %), `flex-wrap`, `align-items`, `gap`/`row-gap`, `sticky`,
+  `fixed`, seuils `@media (min-width/max-width)`, ombres et arrondis, prouvés
+  par `edgecss`.  Reste : `background-image: url(...)` n'est pas peint (seule
+  la couleur de repli l'est) ; `@font-face` est reconnu mais la police web
+  n'est pas utilisée (police bitmap interne) ; `calc()` ne mélange pas px et %.
+- Ctrl+clic / Maj+clic fait (0.1.583) : `struct wc_pointer_info.reserved`
+  porte Ctrl (bit 0) et Maj (bit 1), renseigné dans `desktop.c` uniquement ;
+  Ctrl+clic ouvre un onglet en arrière-plan, Maj+clic une nouvelle fenêtre
+  navigateur (repli nouvel onglet si `wc_spawn_window` échoue), prouvé par
+  `edgemods`.  Reste : Ctrl+Maj+clic (ni l'un ni l'autre) et clic milieu sur
+  favori/historique ne font pas encore de nouvel onglet dédié.
 
 ## Reste à faire (jeux / .exe)
 
@@ -105,7 +110,7 @@ aucun force push.
 
 | 2026-12-26 | Buffy (WinCraft rendu) | Rendu 3D en perspective : rasterizer de voxels (z-buffer 1/z, textures 16×16 par face, éclairage par face + lumière des blocs, brouillard, arbres en volume), ciel et nuages, HUD Minecraft (barre rapide, cœurs, faim, croix), main et objet tenu, logo en pierre ; fusionné avec les lots 13-16 | `src/kernel/wincraft_draw.inc`, `wincraft.c`, `wincraft_ui.cpp`, `docs/WINCRAFT.md`, `captures/wincraft-*`, `tools/wincraft-shot.py` | 0.1.576 | Fusionné sur `main` |
 
-| 2026-12-26 | Buffy (WinCraft rendu) | Rendu net : monde à la résolution native de la fenêtre (818×581) copié 1:1 sans étirement, rasteriseur 32 bits à table de réciproques ; police pixel Minecraft (`tools/fonts/Minecraft.otf`, Idrees Hassan, SIL OFL 1.1, `tools/mkwcfont.py`, `src/kernel/wcfont.c/.h`) pour tous les textes ; interface aux proportions Minecraft à l'échelle 2 : titre (splash jaune incliné, boutons 400×40 gris texturés), HUD (cœurs et faim 18×18, hotbar 364×44), inventaire 352×332 (3×9 + hotbar) + panneau de recettes, pause, options, établi, coffre, four ; icônes 32×32 en cache et `gfx_blit_surface_key` | `src/kernel/wincraft_draw.inc`, `wincraft.c`, `wincraft_ui.cpp`, `wcfont.c/.h`, `gfx.c/.h`, `tools/mkwcfont.py`, `tools/fonts/*`, `tools/wincraft-test.py`, `tools/wincraft-shot.py`, `CREDITS.md`, `docs/WINCRAFT.md`, `captures/wincraft-*`, `src/kernel/version.h` | 0.1.580 | livré sur `main` : `make test-cxx` vert, E2E WinCraft vert, captures avant/après dans `docs/WINCRAFT.md` |
+| 2026-12-26 | Buffy (WinCraft rendu) | Rendu net : monde à la résolution native de la fenêtre (818×581) copié 1:1 sans étirement, rasteriseur 32 bits à table de réciproques ; police pixel Minecraft (`tools/fonts/Minecraft.otf`, Idrees Hassan, SIL OFL 1.1, `tools/mkwcfont.py`, `src/kernel/wcfont.c/.h`) pour tous les textes ; interface aux proportions Minecraft à l'échelle 2 : titre (splash jaune incliné, boutons 400×40 gris texturés), HUD (cœurs et faim 18×18, hotbar 364×44), inventaire 352×332 (3×9 + hotbar) + panneau de recettes, pause, options, établi, coffre, four ; icônes 32×32 en cache et `gfx_blit_surface_key` | `src/kernel/wincraft_draw.inc`, `wincraft.c`, `wincraft_ui.cpp`, `wcfont.c/.h`, `gfx.c/.h`, `tools/mkwcfont.py`, `tools/fonts/*`, `tools/wincraft-test.py`, `tools/wincraft-shot.py`, `CREDITS.md`, `docs/WINCRAFT.md`, `captures/wincraft-*`, `src/kernel/version.h` | 0.1.584 | livré sur `main` : `make test-cxx` vert, E2E WinCraft vert, captures avant/après dans `docs/WINCRAFT.md` |
 
 ## Reste à faire (WinCraft)
 

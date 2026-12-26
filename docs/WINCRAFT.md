@@ -220,7 +220,7 @@ l'apparition et à chaque dégât reçu ; le journal série note
   d'inventaire, d'établi, de coffre et de four aux couleurs Minecraft :
   panneau gris clair `#C6C6C6` à bord clair/sombre, titre sombre, cases
   `#8B8B8B` à bord creusé, lignes de recettes grises (vert foncé si
-  fabricable). Depuis la passe « rendu net » (0.1.580), les écrans suivent les
+  fabricable). Depuis la passe « rendu net » (0.1.584), les écrans suivent les
   proportions de Minecraft à l'échelle 2 (voir « Interface et police ») ; les
   coordonnées de clic de `tools/wincraft-test.py` ont suivi ces positions,
   pas les assertions.
@@ -249,7 +249,7 @@ prises par `tools/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
 étiré, police Selawik anticrénelée, boutons et HUD maison.
 
-| Avant (0.1.579) | Après (0.1.580) |
+| Avant (0.1.579) | Après (0.1.584) |
 | --- | --- |
 | ![titre avant](captures/wincraft-avant-01-titre.png) | ![titre apres](captures/wincraft-01-titre.png) |
 | ![jeu avant](captures/wincraft-avant-03-jeu.png) | ![jeu apres](captures/wincraft-03-jeu.png) |
