@@ -608,6 +608,11 @@ static inline long wc_lstat(const char *path, struct wc_stat *st)
     return wc_call2(SYS_LSTAT, (long)path, (long)st);
 }
 
+static inline long wc_statfs(const char *path, struct wc_statfs *st)
+{
+    return wc_call2(SYS_STATFS, (long)path, (long)st);
+}
+
 static inline long wc_symlink(const char *target, const char *linkpath)
 {
     return wc_call2(SYS_SYMLINK, (long)target, (long)linkpath);

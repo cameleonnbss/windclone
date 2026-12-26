@@ -2452,6 +2452,28 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)sys_msync_impl(f->rdi, f->rsi, f->rdx);
         break;
 
+    case SYS_STATFS: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        if (!user_ptr_ok(f->rsi, sizeof(struct wc_statfs), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_statfs st;
+        int64_t r = vfs_statfs(path, &st);
+        if (r < 0) {
+            f->rax = (uint64_t)r;
+            break;
+        }
+        f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
+                                                          : (uint64_t)(int64_t)WC_EFAULT;
+        break;
+    }
+
     case SYS_DLOPEN: {
         char path[128];
         if (copy_user_cstr(f->rdi, path, sizeof path, 0) < 0) {

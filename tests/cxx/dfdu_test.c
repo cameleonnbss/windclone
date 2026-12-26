@@ -77,6 +77,52 @@ int main(void)
     ok(dfd_meminfo(bads, &total, &free_kb, &avail) == 0, "meminfo missing total");
     ok(total == 0 && free_kb == 0 && avail == 0, "meminfo reset");
 
+    struct dfd_fs f;
+    dfd_fs_calc(4096, 8192, 2048, 2048, &f);
+    ok(!f.dash, "fs calc not dash");
+    ok(f.total_bytes == 8192ULL * 4096, "fs calc total");
+    ok(f.used_bytes == 6144ULL * 4096, "fs calc used");
+    ok(f.avail_bytes == 2048ULL * 4096, "fs calc avail");
+    ok(f.pct == 75, "fs calc pct 75");
+
+    dfd_fs_calc(512, 100, 100, 100, &f);
+    ok(!f.dash && f.used_bytes == 0 && f.pct == 0, "fs calc empty");
+    ok(f.total_bytes == 51200 && f.avail_bytes == 51200, "fs calc empty bytes");
+
+    dfd_fs_calc(4096, 100, 40, 30, &f);
+    ok(f.used_bytes == 60ULL * 4096 && f.avail_bytes == 30ULL * 4096,
+       "fs calc bavail separate");
+    ok(f.pct == 60, "fs calc pct 60");
+
+    dfd_fs_calc(4096, 100, 250, 250, &f);
+    ok(f.used_bytes == 0 && f.pct == 0, "fs calc bfree clamped");
+    dfd_fs_calc(4096, 100, 0, 0, &f);
+    ok(f.pct == 100 && f.used_bytes == 100ULL * 4096, "fs calc full");
+
+    dfd_fs_calc(4096, 0, 0, 0, &f);
+    ok(f.dash == 1 && f.total_bytes == 0 && f.pct == 0, "fs calc virtual dash");
+    dfd_fs_calc(0, 10, 5, 5, &f);
+    ok(!f.dash && f.total_bytes == 10 && f.used_bytes == 5,
+       "fs calc zero bsize fallback");
+
+    const char *mounts =
+        "tmpfs / tmpfs rw 0 0\n"
+        "initrd / initrd ro 0 0\n"
+        "proc /proc proc rw 0 0\n"
+        "sysfs /sys sysfs rw 0 0\n"
+        "/dev/fat1 D:/ fat16 rw 0 0\n"
+        "/dev/fat2 E:/ vfat rw 0 0\n";
+    const char *cur = mounts;
+    char mp[64];
+    ok(dfd_next_fat_mount(mounts, &cur, mp, sizeof mp) == 1, "fat mount 1");
+    ok(str_eq(mp, "D:/"), "fat mount 1 point");
+    ok(dfd_next_fat_mount(mounts, &cur, mp, sizeof mp) == 1, "fat mount 2");
+    ok(str_eq(mp, "E:/"), "fat mount 2 point");
+    ok(dfd_next_fat_mount(mounts, &cur, mp, sizeof mp) == 0, "fat mount end");
+    cur = "tmpfs / tmpfs rw 0 0\n";
+    ok(dfd_next_fat_mount("tmpfs / tmpfs rw 0 0\n", &cur, mp, sizeof mp) == 0,
+       "fat mount none");
+
     printf("dfdu_test: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

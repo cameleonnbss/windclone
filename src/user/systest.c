@@ -590,6 +590,78 @@ static int test_proc_sys_more(void)
     return 0;
 }
 
+/* statfs (0.1.573): real counters from the live stores.  The tmpfs numbers
+ * must move when a file is written and come back when it is removed; /etc/passwd
+ * lives in the read-only archive; /proc and /sys are virtual. */
+static int test_statfs(void)
+{
+    struct wc_statfs before, st;
+    if (wc_statfs("/", &before) != 0)
+        return 1;
+    if (!wc_streq(before.fstype, "tmpfs"))
+        return 2;
+    if (before.bsize != 4096 || before.blocks == 0)
+        return 3;
+    if (before.bfree > before.blocks || before.bavail > before.blocks)
+        return 4;
+    if (before.files == 0 || before.ffree > before.files)
+        return 5;
+    if (before.blocks * before.bsize != before.files * 524288ULL)
+        return 6;
+
+    const char *path = "/tmp/statfs-probe";
+    long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 7;
+    char data[100];
+    for (int i = 0; i < 100; i++)
+        data[i] = 'x';
+    if (wc_write(fd, data, 100) != 100) {
+        wc_close(fd);
+        return 8;
+    }
+    wc_close(fd);
+    if (wc_statfs("/tmp", &st) != 0)
+        return 9;
+    if (st.ffree + 1 != before.ffree)
+        return 10;
+    if (st.bfree + 1 != before.bfree)
+        return 11;
+    if (wc_unlink(path) != 0)
+        return 12;
+    if (wc_statfs("/", &st) != 0)
+        return 13;
+    if (st.bfree != before.bfree || st.ffree != before.ffree)
+        return 14;
+
+    if (wc_statfs("/etc/passwd", &st) != 0 || !wc_streq(st.fstype, "initrd"))
+        return 15;
+    if (st.blocks == 0 || st.bfree != 0 || st.bavail != 0 || st.files == 0)
+        return 16;
+    if (wc_statfs("/proc", &st) != 0 || !wc_streq(st.fstype, "proc") ||
+        st.blocks != 0)
+        return 17;
+    if (wc_statfs("/sys", &st) != 0 || !wc_streq(st.fstype, "sysfs") ||
+        st.blocks != 0)
+        return 18;
+    if (wc_statfs("", &st) >= 0)
+        return 19;
+
+    char buf[512];
+    long n = ut_read_file("/proc/mounts", buf, (int)sizeof buf - 1);
+    if (n <= 0)
+        return 20;
+    buf[n] = '\0';
+    if (!contains(buf, "tmpfs / tmpfs rw") ||
+        !contains(buf, "initrd / initrd ro") ||
+        !contains(buf, "proc /proc proc rw") ||
+        !contains(buf, "sysfs /sys sysfs rw"))
+        return 21;
+
+    out("systest: statfs ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -602,6 +674,7 @@ void _start(int argc, char **argv)
     if ((r = test_truncate()) != 0) { out("systest: FAIL truncate\n"); wc_exit(r); }
     if ((r = test_proc_extended()) != 0) { out("systest: FAIL proc extended\n"); wc_exit(r); }
     if ((r = test_proc_sys_more()) != 0) { out("systest: FAIL proc sys more\n"); wc_exit(r); }
+    if ((r = test_statfs()) != 0) { out("systest: FAIL statfs\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);
 }
