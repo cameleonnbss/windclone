@@ -1,0 +1,4951 @@
+/* WindClone — graphical page renderer for /bin/browser (included by browser.c).
+ *
+ * The text renderer in browser.c stays for logs and for a terminal without a
+ * window; this file paints the real thing into a 612x368 RGB canvas that the
+ * kernel blits into the program window with the RS 'S' image record.
+ *
+ * Pipeline: HTML -> a small DOM pool -> a CSS cascade (style blocks, inline
+ * style, presentational attributes, a UA sheet) -> block/inline/table layout
+ * -> a display list (rects, text, images, fields, video) -> pixels. Fonts are
+ * Selawik and JetBrains Mono atlases (gfxfont.c, both SIL OFL 1.1). Images
+ * are fetched through the kernel HTTP/TLS stack and decoded by jpeg.h/png.h.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#include "gfxfont.h"
+#include "browser_layout.h"
+
+#define GFX_W 612
+#define GFX_H 368
+#define GFX_BODY_Y 78
+#define GFX_BODY_H (GFX_H - GFX_BODY_Y)
+
+/* --- canvas ----------------------------------------------------------- */
+static uint32_t gfx_fb[GFX_W * GFX_H];
+static int gfx_cx0, gfx_cy0, gfx_cx1, gfx_cy1;
+static int g_dry;
+
+static void gf_clip_reset(void)
+{
+    gfx_cx0 = 0; gfx_cy0 = 0; gfx_cx1 = GFX_W; gfx_cy1 = GFX_H;
+}
+
+static void gf_clip_set(int x0, int y0, int x1, int y1)
+{
+    gfx_cx0 = x0 < 0 ? 0 : (x0 > GFX_W ? GFX_W : x0);
+    gfx_cy0 = y0 < 0 ? 0 : (y0 > GFX_H ? GFX_H : y0);
+    gfx_cx1 = x1 < 0 ? 0 : (x1 > GFX_W ? GFX_W : x1);
+    gfx_cy1 = y1 < 0 ? 0 : (y1 > GFX_H ? GFX_H : y1);
+}
+
+static uint32_t gf_rgb(int r, int g, int b)
+{
+    return ((uint32_t)(r & 255) << 16) | ((uint32_t)(g & 255) << 8) | (uint32_t)(b & 255);
+}
+
+static int gf_red(uint32_t c) { return (int)((c >> 16) & 255); }
+static int gf_green(uint32_t c) { return (int)((c >> 8) & 255); }
+static int gf_blue(uint32_t c) { return (int)(c & 255); }
+
+static uint32_t gf_mix(uint32_t a, uint32_t b, int t)
+{
+    if (t <= 0) return a;
+    if (t >= 256) return b;
+    int r = gf_red(a) + ((gf_red(b) - gf_red(a)) * t >> 8);
+    int g = gf_green(a) + ((gf_green(b) - gf_green(a)) * t >> 8);
+    int bl = gf_blue(a) + ((gf_blue(b) - gf_blue(a)) * t >> 8);
+    return gf_rgb(r, g, bl);
+}
+
+static void gf_fill(int x, int y, int w, int h, uint32_t c)
+{
+    if (g_dry) return;
+    if (w <= 0 || h <= 0) return;
+    int x0 = x < gfx_cx0 ? gfx_cx0 : x;
+    int y0 = y < gfx_cy0 ? gfx_cy0 : y;
+    int x1 = x + w > gfx_cx1 ? gfx_cx1 : x + w;
+    int y1 = y + h > gfx_cy1 ? gfx_cy1 : y + h;
+    for (int yy = y0; yy < y1; yy++) {
+        uint32_t *row = &gfx_fb[yy * GFX_W];
+        for (int xx = x0; xx < x1; xx++)
+            row[xx] = c;
+    }
+}
+
+static void gf_blend_px(int x, int y, uint32_t c, int alpha)
+{
+    if (g_dry || alpha <= 0) return;
+    if (x < gfx_cx0 || y < gfx_cy0 || x >= gfx_cx1 || y >= gfx_cy1) return;
+    if (x < 0 || y < 0 || x >= GFX_W || y >= GFX_H) return;
+    uint32_t *p = &gfx_fb[y * GFX_W + x];
+    if (alpha >= 255) { *p = c; return; }
+    *p = gf_mix(*p, c, alpha);
+}
+
+static int gf_isqrt(int v)
+{
+    int r = 0, b = 1 << 14;
+    while (b > v) b >>= 2;
+    while (b) {
+        if (v >= r + b) { v -= r + b; r = (r >> 1) + b; }
+        else r >>= 1;
+        b >>= 2;
+    }
+    return r;
+}
+
+/* Horizontal span [lo,hi] of a rounded rectangle at row `row`. */
+static void gf_rr_span(int w, int h, int r, int row, int *lo, int *hi)
+{
+    int inset = 0;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (row < 0 || row >= h) { *lo = 0; *hi = -1; return; }
+    if (row < r) {
+        int dy = r - 1 - row;
+        int v = r * r - dy * dy;
+        inset = r - (v > 0 ? gf_isqrt(v) : 0);
+    } else if (row >= h - r) {
+        int dy = row - (h - r);
+        int v = r * r - dy * dy;
+        inset = r - (v > 0 ? gf_isqrt(v) : 0);
+    }
+    *lo = inset;
+    *hi = w - 1 - inset;
+}
+
+static void gf_rrect_fill(int x, int y, int w, int h, int r, uint32_t c)
+{
+    if (g_dry || w <= 0 || h <= 0) return;
+    if (r <= 0) { gf_fill(x, y, w, h, c); return; }
+    for (int row = 0; row < h; row++) {
+        int lo, hi;
+        gf_rr_span(w, h, r, row, &lo, &hi);
+        if (hi >= lo) gf_fill(x + lo, y + row, hi - lo + 1, 1, c);
+    }
+}
+
+static void gf_rrect_border(int x, int y, int w, int h, int r, int t, uint32_t c)
+{
+    if (g_dry || w <= 0 || h <= 0 || t <= 0) return;
+    if (t > w / 2) t = w / 2;
+    if (t > h / 2) t = h / 2;
+    if (r <= t) {
+        gf_fill(x, y, w, t, c);
+        gf_fill(x, y + h - t, w, t, c);
+        gf_fill(x, y + t, t, h - 2 * t, c);
+        gf_fill(x + w - t, y + t, t, h - 2 * t, c);
+        return;
+    }
+    for (int row = 0; row < h; row++) {
+        int lo, hi;
+        gf_rr_span(w, h, r, row, &lo, &hi);
+        if (hi < lo) continue;
+        if (row < t || row >= h - t) {
+            gf_fill(x + lo, y + row, hi - lo + 1, 1, c);
+        } else {
+            int ilo, ihi;
+            gf_rr_span(w - 2 * t, h - 2 * t, r - t, row - t, &ilo, &ihi);
+            if (ihi < ilo) { gf_fill(x + lo, y + row, hi - lo + 1, 1, c); continue; }
+            gf_fill(x + lo, y + row, (t + ilo) - lo, 1, c);
+            gf_fill(x + t + t + ihi + 1, y + row, (hi + 1) - (2 * t + ihi + 1), 1, c);
+        }
+    }
+}
+
+static void gf_rrect_blend(int x, int y, int w, int h, int r, uint32_t c, int alpha)
+{
+    if (g_dry || alpha <= 0 || w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    for (int row = 0; row < h; row++) {
+        int lo = 0, hi = w - 1;
+        if (r > 0) gf_rr_span(w, h, r, row, &lo, &hi);
+        for (int xx = lo; xx <= hi; xx++) gf_blend_px(x + xx, y + row, c, alpha);
+    }
+}
+
+static void gf_grad_fill(int x, int y, int w, int h, int r, uint32_t c1, uint32_t c2, int angle)
+{
+    if (g_dry || w <= 0 || h <= 0) return;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    for (int row = 0; row < h; row++) {
+        int lo = 0, hi = w - 1;
+        if (r > 0) gf_rr_span(w, h, r, row, &lo, &hi);
+        if (hi < lo) continue;
+        if (angle == 180 || angle == 0) {
+            int t = h > 1 ? row * 256 / (h - 1) : 0;
+            if (angle == 0) t = 256 - t;
+            if (t > 256) t = 256;
+            uint32_t col = gf_mix(c1, c2, t);
+            for (int xx = lo; xx <= hi; xx++) gf_blend_px(x + xx, y + row, col, 255);
+        } else if (angle == 90 || angle == 270) {
+            for (int xx = lo; xx <= hi; xx++) {
+                int t = w > 1 ? (xx * 256) / (w - 1) : 0;
+                if (angle == 270) t = 256 - t;
+                if (t > 256) t = 256;
+                gf_blend_px(x + xx, y + row, gf_mix(c1, c2, t), 255);
+            }
+        } else {
+            for (int xx = lo; xx <= hi; xx++) {
+                int sum = h + w > 0 ? h + w : 1;
+                int t;
+                if (angle == 135) t = ((row + xx) * 256) / sum;
+                else if (angle == 225) t = ((row + (w - 1 - xx)) * 256) / sum;
+                else if (angle == 45) t = (((h - 1 - row) + xx) * 256) / sum;
+                else t = (((h - 1 - row) + (w - 1 - xx)) * 256) / sum;
+                if (t > 256) t = 256;
+                gf_blend_px(x + xx, y + row, gf_mix(c1, c2, t), 255);
+            }
+        }
+    }
+}
+
+/* --- text ------------------------------------------------------------- */
+static const struct gf_font *const gf_fonts[7] = {
+    &gf_font10, &gf_font13, &gf_font17, &gf_font22, &gf_font28,
+    &gf_mono11, &gf_mono13
+};
+
+static int gf_font_index(int px, int mono)
+{
+    if (mono) return px <= 12 ? 5 : 6;
+    if (px <= 11) return 0;
+    if (px <= 15) return 1;
+    if (px <= 19) return 2;
+    if (px <= 25) return 3;
+    return 4;
+}
+
+static unsigned gf_utf8_next(const char *s, int len, int *used)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    if (len <= 0) { *used = 0; return 0; }
+    if (p[0] < 0x80) { *used = 1; return p[0]; }
+    if ((p[0] & 0xE0) == 0xC0 && len >= 2) {
+        *used = 2;
+        return ((unsigned)(p[0] & 0x1F) << 6) | (unsigned)(p[1] & 0x3F);
+    }
+    if ((p[0] & 0xF0) == 0xE0 && len >= 3) {
+        *used = 3;
+        return ((unsigned)(p[0] & 0x0F) << 12) | ((unsigned)(p[1] & 0x3F) << 6) |
+               (unsigned)(p[2] & 0x3F);
+    }
+    if ((p[0] & 0xF8) == 0xF0 && len >= 4) {
+        *used = 4;
+        return ((unsigned)(p[0] & 0x07) << 18) | ((unsigned)(p[1] & 0x3F) << 12) |
+               ((unsigned)(p[2] & 0x3F) << 6) | (unsigned)(p[3] & 0x3F);
+    }
+    *used = 1;
+    return '?';
+}
+
+static const struct gf_glyph *gf_glyph(const struct gf_font *f, unsigned cp)
+{
+    int lo = 0, hi = f->nglyphs - 1;
+    if (cp == 0xA0) cp = ' ';
+    if (cp < 0x20) cp = ' ';
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        unsigned c = f->glyphs[mid].cp;
+        if (c == cp) return &f->glyphs[mid];
+        if (c < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return 0;
+}
+
+static int gf_text_w(const char *s, int len, int font, int bold)
+{
+    const struct gf_font *f = gf_fonts[font];
+    int w = 0, i = 0;
+    while (i < len) {
+        int used;
+        unsigned cp = gf_utf8_next(s + i, len - i, &used);
+        i += used > 0 ? used : 1;
+        const struct gf_glyph *g = gf_glyph(f, cp);
+        if (g) w += g->adv;
+        else w += f->px / 2;
+    }
+    if (bold) w += 1;
+    return w;
+}
+
+static void gf_draw_text_a(int x, int y, const char *s, int len, int font,
+                           uint32_t color, int bold, int italic, int underline, int _alpha)
+{
+    if (g_dry) return;
+    const struct gf_font *f = gf_fonts[font];
+    int pen = x, i = 0;
+    int t = (italic && f->px >= 13) ? (f->px / 6) : 0;
+    while (i < len) {
+        int used;
+        unsigned cp = gf_utf8_next(s + i, len - i, &used);
+        i += used > 0 ? used : 1;
+        const struct gf_glyph *g = gf_glyph(f, cp);
+        if (!g) { pen += f->px / 2; continue; }
+        for (int row = 0; row < g->h; row++) {
+            int gy = y + g->oy + row;
+            int shear = (t && (g->oy + row) > 0) ? ((g->oy + row) * t) / f->px : 0;
+            if (italic && f->px < 13) shear = ((g->oy + row) > 0 ? 1 : 0);
+            const uint8_t *brow = f->bitmap + g->off + row * g->w;
+            for (int col = 0; col < g->w; col++) {
+                int a = brow[col];
+                if (!a) continue;
+                int gx = pen + g->ox + col + shear;
+                int aa = _alpha >= 255 ? a : (a * _alpha) / 255;
+                gf_blend_px(gx, gy, color, aa);
+                if (bold) gf_blend_px(gx + 1, gy, color, aa);
+            }
+        }
+        pen += g->adv;
+        if (bold) pen += 1;
+    }
+    if (underline) {
+        int w = gf_text_w(s, len, font, bold);
+        int uy = y + f->ascent + 2;
+        for (int k = 0; k < w; k++) gf_blend_px(x + k, uy, color, _alpha);
+    }
+}
+
+static void gf_draw_text(int x, int y, const char *s, int len, int font,
+                         uint32_t color, int bold, int italic, int underline)
+{
+    gf_draw_text_a(x, y, s, len, font, color, bold, italic, underline, 255);
+}
+
+/* Parse #rgb, #rrggbb, rgb() and the common named colours. */
+static int gf_hexv(int c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+static int gf_ci_eq_n(const char *a, const char *b, int n)
+{
+    for (int i = 0; i < n; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+        if (ca != cb) return 0;
+        if (ca == '\0') return 1;
+    }
+    return 1;
+}
+
+static int gf_parse_color(const char *s, uint32_t *out)
+{
+    while (*s == ' ' || *s == '\t' || *s == '#') s++;
+    if (s[0] == '#') s++;
+    if (s[0] == '#') s++;
+    if (*s == '#') s++;
+    if (s[0] && s[1] && s[2]) {
+        if (s[3] && s[4] && s[5] && gf_hexv(s[0]) >= 0 && gf_hexv(s[1]) >= 0 &&
+            gf_hexv(s[3]) >= 0 && (s[3] == ' ' || gf_hexv(s[3]) >= 0)) {
+            int r = gf_hexv(s[0]) * 16 + gf_hexv(s[1]);
+            int g = gf_hexv(s[2]) * 16 + gf_hexv(s[3]);
+            int b = gf_hexv(s[4]) * 16 + gf_hexv(s[5]);
+            if (r >= 0 && g >= 0 && b >= 0) { *out = gf_rgb(r, g, b); return 1; }
+        }
+        int r = gf_hexv(s[0]), g = gf_hexv(s[1]), b = gf_hexv(s[2]);
+        if (r >= 0 && g >= 0 && b >= 0) {
+            *out = gf_rgb(r * 17, g * 17, b * 17);
+            return 1;
+        }
+    }
+    if (gf_ci_eq_n(s, "rgb(", 4) || gf_ci_eq_n(s, "rgba(", 5)) {
+        int v[3] = {0, 0, 0}, k = 0, cur = 0, seen = 0;
+        const char *p = s + (s[3] == '(' ? 4 : 5);
+        while (*p && k < 3) {
+            if (*p >= '0' && *p <= '9') { cur = cur * 10 + (*p - '0'); seen = 1; }
+            else if (seen) { v[k++] = cur; cur = 0; seen = 0; if (*p == ')') break; }
+            p++;
+        }
+        if (seen && k < 3) v[k++] = cur;
+        if (k >= 3) { *out = gf_rgb(v[0], v[1], v[2]); return 1; }
+    }
+    static const struct { const char *n; uint32_t c; } names[] = {
+        {"black", 0x000000}, {"white", 0xffffff}, {"red", 0xe11d1d},
+        {"green", 0x1a7f37}, {"blue", 0x0969da}, {"yellow", 0xf2c94c},
+        {"orange", 0xe8712a}, {"purple", 0x8250df}, {"pink", 0xdb61a2},
+        {"gray", 0x6e7781}, {"grey", 0x6e7781}, {"silver", 0xc0c0c0},
+        {"darkgray", 0x57606a}, {"darkgrey", 0x57606a}, {"lightgray", 0xeaeef2},
+        {"lightgrey", 0xeaeef2}, {"whitesmoke", 0xf6f8fa}, {"cyan", 0x0891b2},
+        {"aqua", 0x0891b2}, {"teal", 0x0f766e}, {"navy", 0x0a3069},
+        {"maroon", 0x82071e}, {"olive", 0x6b5b00}, {"lime", 0x1a7f37},
+        {"magenta", 0xbf3989}, {"fuchsia", 0xbf3989}, {"gold", 0xd4a017},
+        {"indigo", 0x4338ca}, {"brown", 0x8a5a2b}, {"beige", 0xf5f0dc},
+        {"ivory", 0xfffff0}, {"khaki", 0xf0e68c}, {"coral", 0xff7f50},
+        {"salmon", 0xfa8072}, {"tan", 0xd2b48c}, {"crimson", 0xdc143c},
+        {"transparent", 0xffffffff}, {0, 0}
+    };
+    for (int i = 0; names[i].n; i++) {
+        if (gf_ci_eq_n(s, names[i].n, 16)) {
+            if (names[i].c == 0xffffffff) return 0;
+            *out = names[i].c;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* --- DOM pool --------------------------------------------------------- */
+#define GD_MAX 2048
+#define GD_TXT_MAX (112 * 1024)
+#define GD_ATTR_MAX (64 * 1024)
+#define GD_DEPTH 48
+
+struct gd_node {
+    uint8_t type;            /* 1 element, 3 text */
+    char tag[10];
+    int16_t parent, first, last, next;
+    uint32_t toff;
+    uint16_t tlen;
+    uint16_t id_off, cls_off, style_off, href_off, src_off, alt_off;
+    uint32_t aoff;
+    uint16_t alen;
+    int16_t field;           /* input field index, -1 none */
+};
+
+static struct gd_node gd[GD_MAX];
+static int gd_n, gd_root;
+static char gd_txt[GD_TXT_MAX];
+static unsigned gd_txt_n;
+static char gd_attr[GD_ATTR_MAX];
+static unsigned gd_attr_n;
+
+static int gd_attr_store(const char *s, int len)
+{
+    if (len <= 0) return 0;
+    if (gd_attr_n + (unsigned)len + 2 >= GD_ATTR_MAX) return 0;
+    int off = (int)gd_attr_n;
+    for (int i = 0; i < len; i++) gd_attr[gd_attr_n++] = s[i];
+    gd_attr[gd_attr_n++] = '\0';
+    return off;
+}
+
+static const char *gd_attr_s(int ni, int off)
+{
+    if (ni < 0 || ni >= gd_n || off <= 0) return "";
+    return &gd_attr[off];
+}
+
+static int gd_new(int type, const char *tag, int taglen, int parent)
+{
+    if (gd_n >= GD_MAX) return -1;
+    int ni = gd_n++;
+    struct gd_node *n = &gd[ni];
+    n->type = (uint8_t)type;
+    int tl = taglen < 9 ? taglen : 9;
+    for (int i = 0; i < tl; i++) {
+        char c = tag[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        n->tag[i] = c;
+    }
+    n->tag[tl] = '\0';
+    n->parent = (int16_t)parent;
+    n->first = n->last = n->next = -1;
+    n->toff = 0; n->tlen = 0;
+    n->id_off = n->cls_off = n->style_off = n->href_off = n->src_off = n->alt_off = 0;
+    n->aoff = 0; n->alen = 0;
+    n->field = -1;
+    if (parent >= 0) {
+        struct gd_node *p = &gd[parent];
+        if (p->last < 0) p->first = (int16_t)ni;
+        else gd[p->last].next = (int16_t)ni;
+        p->last = (int16_t)ni;
+    }
+    return ni;
+}
+
+static int gd_text(int parent, const char *s, int len)
+{
+    if (parent < 0 || len <= 0) return -1;
+    int ni = gd_new(3, "#text", 5, parent);
+    if (ni < 0) return -1;
+    int keep = len;
+    if (gd_txt_n + (unsigned)keep + 1 >= GD_TXT_MAX)
+        keep = (int)(GD_TXT_MAX - gd_txt_n - 1);
+    if (keep <= 0) { gd[ni].toff = gd_txt_n; gd[ni].tlen = 0; return ni; }
+    gd[ni].toff = gd_txt_n;
+    for (int i = 0; i < keep; i++) gd_txt[gd_txt_n++] = s[i];
+    gd_txt[gd_txt_n++] = '\0';
+    gd[ni].tlen = (uint16_t)keep;
+    return ni;
+}
+
+static int gd_tag_is(int ni, const char *want)
+{
+    if (ni < 0 || ni >= gd_n || gd[ni].type != 1) return 0;
+    return seq(gd[ni].tag, want);
+}
+
+static int gd_has_class(int ni, const char *cls, int clen)
+{
+    const char *s = gd_attr_s(ni, gd[ni].cls_off);
+    int i = 0;
+    while (s[i]) {
+        while (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') i++;
+        int j = 0;
+        while (s[i + j] && s[i + j] != ' ' && s[i + j] != '\t' && s[i + j] != '\n') j++;
+        if (j == clen) {
+            int ok = 1;
+            for (int k = 0; k < clen; k++) if (s[i + k] != cls[k]) { ok = 0; break; }
+            if (ok) return 1;
+        }
+        i += j;
+    }
+    return 0;
+}
+
+/* Raw attribute lookup in an element's attribute string. */
+static int gd_get_attr(int ni, const char *name, char *out, int cap)
+{
+    if (ni < 0 || ni >= gd_n || gd[ni].type != 1 || cap <= 0) return 0;
+    const char *s = gd[ni].aoff ? &gd_attr[gd[ni].aoff] : "";
+    int nl = slen(name);
+    int i = 0;
+    while (s[i]) {
+        while (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') i++;
+        int ns = i;
+        while (s[i] && s[i] != '=' && s[i] != ' ' && s[i] != '\t' && s[i] != '\n') i++;
+        int ne = i;
+        while (s[i] == ' ' || s[i] == '\t') i++;
+        int hasval = 0;
+        int vs = 0, ve = 0;
+        if (s[i] == '=') {
+            i++;
+            while (s[i] == ' ' || s[i] == '\t') i++;
+            char q = 0;
+            if (s[i] == '"' || s[i] == '\'') { q = s[i++]; }
+            vs = i;
+            if (q) { while (s[i] && s[i] != q) i++; ve = i; if (s[i]) i++; }
+            else { while (s[i] && s[i] != ' ' && s[i] != '\t' && s[i] != '\n') i++; ve = i; }
+            hasval = 1;
+        }
+        if (ne - ns == nl) {
+            int ok = 1;
+            for (int k = 0; k < nl; k++) {
+                char a = s[ns + k], b = name[k];
+                if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+                if (a != b) { ok = 0; break; }
+            }
+            if (ok) {
+                int o = 0;
+                if (hasval) {
+                    for (int k = vs; k < ve && o < cap - 1; k++) out[o++] = s[k];
+                } else {
+                    for (int k = ns; k < ne && o < cap - 1; k++) out[o++] = s[k];
+                }
+                out[o] = '\0';
+                return 1;
+            }
+        }
+    }
+    if (cap > 0) out[0] = '\0';
+    return 0;
+}
+
+static void gd_utf8_put(char *out, int *on, int cap, unsigned cp)
+{
+    if (*on + 4 >= cap) return;
+    if (cp < 0x80) out[(*on)++] = (char)cp;
+    else if (cp < 0x800) {
+        out[(*on)++] = (char)(0xC0 | (cp >> 6));
+        out[(*on)++] = (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out[(*on)++] = (char)(0xE0 | (cp >> 12));
+        out[(*on)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*on)++] = (char)(0x80 | (cp & 0x3F));
+    } else {
+        out[(*on)++] = (char)(0xF0 | (cp >> 18));
+        out[(*on)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+        out[(*on)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[(*on)++] = (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+static const struct { const char *n; unsigned cp; } gd_ents[] = {
+    {"amp", '&'}, {"lt", '<'}, {"gt", '>'}, {"quot", '"'}, {"apos", '\''},
+    {"nbsp", 0xA0}, {"copy", 0xA9}, {"reg", 0xAE}, {"trade", 0x2122},
+    {"mdash", 0x2014}, {"ndash", 0x2013}, {"hellip", 0x2026}, {"laquo", 0xAB},
+    {"raquo", 0xBB}, {"euro", 0x20AC}, {"times", 0xD7}, {"middot", 0xB7},
+    {"bull", 0x2022}, {"rsquo", 0x2019}, {"lsquo", 0x2018}, {"ldquo", 0x201C},
+    {"rdquo", 0x201D}, {"deg", 0xB0}, {"eacute", 0xE9}, {"egrave", 0xE8},
+    {"agrave", 0xE0}, {"ccedil", 0xE7}, {"ecirc", 0xEA}, {"ocirc", 0xF4},
+    {"icirc", 0xEE}, {"acirc", 0xE2}, {"ugrave", 0xF9}, {"ucirc", 0xFB},
+    {"aacute", 0xE1}, {"oacute", 0xF3}, {"iacute", 0xED}, {"uacute", 0xFA},
+    {"Agrave", 0xC0}, {"Eacute", 0xC9}, {"Egrave", 0xC8}, {"Ccedil", 0xC7},
+    {"OElig", 0x152}, {"oelig", 0x153}, {"szlig", 0xDF}, {"pound", 0xA3},
+    {"cent", 0xA2}, {"yen", 0xA5}, {"sect", 0xA7}, {"para", 0xB6},
+    {"plusmn", 0xB1}, {"frac12", 0xBD}, {"frac14", 0xBC}, {"frac34", 0xBE},
+    {"larr", 0x2190}, {"rarr", 0x2192}, {"uarr", 0x2191}, {"darr", 0x2193},
+    {0, 0}
+};
+
+/* Decode entities in s[0..len) into out, returns length. */
+static int gd_decode_entities(const char *s, int len, char *out, int cap)
+{
+    int i = 0, on = 0;
+    while (i < len && on < cap - 5) {
+        if (s[i] == '&') {
+            int semi = -1;
+            for (int j = i + 1; j < len && j < i + 12; j++) {
+                if (s[j] == ';') { semi = j; break; }
+                if (s[j] == '&' || s[j] == ' ' || s[j] == '<') break;
+            }
+            if (semi > i + 1) {
+                char ent[12];
+                int el = semi - i - 1;
+                for (int k = 0; k < el && k < 11; k++) ent[k] = s[i + 1 + k];
+                ent[el < 11 ? el : 11] = '\0';
+                int done = 0;
+                if (ent[0] == '#') {
+                    unsigned cp = 0;
+                    int ok = 1;
+                    if (ent[1] == 'x' || ent[1] == 'X') {
+                        for (int k = 2; k < el; k++) {
+                            int h = gf_hexv(ent[k]);
+                            if (h < 0) { ok = 0; break; }
+                            cp = cp * 16 + (unsigned)h;
+                        }
+                    } else {
+                        for (int k = 1; k < el; k++) {
+                            if (ent[k] < '0' || ent[k] > '9') { ok = 0; break; }
+                            cp = cp * 10 + (unsigned)(ent[k] - '0');
+                        }
+                    }
+                    if (ok && cp > 0 && cp < 0x110000) {
+                        if (cp == 0xA0) { gd_utf8_put(out, &on, cap, ' '); }
+                        else gd_utf8_put(out, &on, cap, cp);
+                        done = 1;
+                    }
+                } else {
+                    for (int k = 0; gd_ents[k].n; k++) {
+                        if (seq(ent, gd_ents[k].n)) {
+                            unsigned cp = gd_ents[k].cp;
+                            if (cp == 0xA0 || cp == 0x2000) out[on++] = ' ';
+                            else gd_utf8_put(out, &on, cap, cp);
+                            done = 1;
+                            break;
+                        }
+                    }
+                }
+                if (done) { i = semi + 1; continue; }
+            }
+        }
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\r') { i++; continue; }
+        if (c == '\n' || c == '\t') c = ' ';
+        out[on++] = (char)c;
+        i++;
+    }
+    return on;
+}
+
+static int gd_is_void(const char *tag)
+{
+    static const char *v[] = {"br", "img", "input", "meta", "link", "hr", "area",
+                              "base", "col", "embed", "source", "track", "wbr", 0};
+    for (int i = 0; v[i]; i++) if (seq(tag, v[i])) return 1;
+    return 0;
+}
+
+static int gd_is_raw(const char *tag)
+{
+    return seq(tag, "script") || seq(tag, "style") || seq(tag, "title") ||
+           seq(tag, "noscript") || seq(tag, "template") || seq(tag, "svg");
+}
+
+static int gd_autoclose(int parent, const char *tag)
+{
+    /* Close an open element of the same family before opening a sibling. */
+    if (seq(tag, "p") || seq(tag, "div") || seq(tag, "h1") || seq(tag, "h2") ||
+        seq(tag, "h3") || seq(tag, "ul") || seq(tag, "ol") || seq(tag, "table") ||
+        seq(tag, "pre") || seq(tag, "blockquote") || seq(tag, "form") ||
+        seq(tag, "section") || seq(tag, "article") || seq(tag, "header") ||
+        seq(tag, "footer") || seq(tag, "nav") || seq(tag, "main")) {
+        if (gd_tag_is(parent, "p")) return 1;
+        if (seq(tag, "h1") || seq(tag, "h2") || seq(tag, "h3")) {
+            if (gd_tag_is(parent, "h1") || gd_tag_is(parent, "h2") || gd_tag_is(parent, "h3"))
+                return 1;
+        }
+    }
+    if (seq(tag, "li") && gd_tag_is(parent, "li")) return 1;
+    if (seq(tag, "dt") || seq(tag, "dd")) {
+        if (gd_tag_is(parent, "dt") || gd_tag_is(parent, "dd")) return 1;
+    }
+    if (seq(tag, "tr") && (gd_tag_is(parent, "tr"))) return 1;
+    if ((seq(tag, "td") || seq(tag, "th")) && (gd_tag_is(parent, "td") || gd_tag_is(parent, "th")))
+        return 1;
+    if (seq(tag, "option") && gd_tag_is(parent, "option")) return 1;
+    return 0;
+}
+
+/* --- CSS -------------------------------------------------------------- */
+#define GR_MAX 160
+struct g_rule {
+    char sel[96];
+    char decl[320];
+    uint8_t spec;
+    uint8_t order_hi;
+    uint16_t order;
+};
+static struct g_rule g_rules[GR_MAX];
+static int g_rules_n;
+static int g_css_order;
+static const char *g_extra_css;
+
+/* Counters for the modern-CSS log line and hover/transition state. */
+static int g_n_flex, g_n_grid, g_n_flex_items, g_n_grid_items;
+static int g_n_media, g_n_media_match, g_n_supports, g_n_abs, g_n_fixed;
+static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
+static int g_n_objectfit;
+static int g_n_transition, g_n_fontface;
+static int g_allow_hover = 1;
+static int g_hover_node = -1;
+static int g_hover_progress = 256;
+static int g_hover_trans_ms;
+#define G_HOVER_NODES 2048
+static uint8_t g_node_hover[G_HOVER_NODES];
+static int g_css_depth;
+static int g_media_match(const char *cond, int clen);
+static int g_len_val(const char *v, int parent_px, int *is_pct);
+static int str_contains_ci(const char *s, const char *w);
+
+/* External stylesheets: collected while parsing <link rel=stylesheet>,
+ * downloaded one by one from the main loop, then parsed on the next frame. */
+#define GCSS_LINKS 2
+#define GCSS_CAP (40 * 1024)
+static char g_css_links[GCSS_LINKS][BR_URL_MAX];
+static int g_css_links_n;
+static char g_css_cache[GCSS_LINKS][GCSS_CAP];
+static int g_css_cache_len[GCSS_LINKS];
+static char g_css_cache_url[GCSS_LINKS][BR_URL_MAX];
+
+static void g_css_trim(const char **s, int *len)
+{
+    while (*len > 0 && (**s == ' ' || **s == '\t' || **s == '\n' || **s == '\r')) {
+        (*s)++; (*len)--;
+    }
+    while (*len > 0 && ((*s)[*len - 1] == ' ' || (*s)[*len - 1] == '\t' ||
+                        (*s)[*len - 1] == '\n' || (*s)[*len - 1] == '\r' ||
+                        (*s)[*len - 1] == ';'))
+        (*len)--;
+}
+
+static int g_sel_spec(const char *sel);
+static void g_css_parse(const char *css, int len, int order_base);
+
+static void g_css_add_rule(const char *sel, int slen, const char *decl, int dlen, int order)
+{
+    if (g_rules_n >= GR_MAX || slen <= 0 || dlen <= 0) return;
+    struct g_rule *r = &g_rules[g_rules_n++];
+    if (slen > 95) slen = 95;
+    int i;
+    for (i = 0; i < slen; i++) r->sel[i] = sel[i];
+    r->sel[i] = '\0';
+    if (dlen > 319) dlen = 319;
+    for (i = 0; i < dlen; i++) r->decl[i] = decl[i];
+    r->decl[i] = '\0';
+    r->spec = (uint8_t)g_sel_spec(r->sel);
+    r->order = (uint16_t)order;
+}
+
+static int g_media_px(const char *v, int len)
+{
+    g_css_trim(&v, &len);
+    char tmp[24];
+    if (len > 23) len = 23;
+    for (int k = 0; k < len; k++) tmp[k] = v[k];
+    tmp[len] = '\0';
+    int pct = 0;
+    return g_len_val(tmp, 13, &pct);
+}
+
+static int g_media_feature(const char *s, int len)
+{
+    g_css_trim(&s, &len);
+    int colon = -1;
+    for (int k = 0; k < len; k++) if (s[k] == ':') { colon = k; break; }
+    const char *name = s;
+    int nl = colon >= 0 ? colon : len;
+    g_css_trim(&name, &nl);
+    const char *val = colon >= 0 ? s + colon + 1 : "";
+    int vl = colon >= 0 ? len - colon - 1 : 0;
+    g_css_trim(&val, &vl);
+    int vw = GFX_W, vh = GFX_BODY_H;
+    if ((nl == 9 && gf_ci_eq_n(name, "min-width", 9))) return vw >= g_media_px(val, vl);
+    if ((nl == 9 && gf_ci_eq_n(name, "max-width", 9))) return vw <= g_media_px(val, vl);
+    if (nl == 5 && gf_ci_eq_n(name, "width", 5)) return vw == g_media_px(val, vl);
+    if (nl == 10 && gf_ci_eq_n(name, "min-height", 10)) return vh >= g_media_px(val, vl);
+    if (nl == 10 && gf_ci_eq_n(name, "max-height", 10)) return vh <= g_media_px(val, vl);
+    if (nl == 6 && gf_ci_eq_n(name, "height", 6)) return vh == g_media_px(val, vl);
+    if (nl == 11 && gf_ci_eq_n(name, "orientation", 11)) {
+        if (vl == 9 && gf_ci_eq_n(val, "landscape", 9)) return vw >= vh;
+        if (vl == 8 && gf_ci_eq_n(val, "portrait", 8)) return vh > vw;
+        return 0;
+    }
+    if (nl == 20 && gf_ci_eq_n(name, "prefers-color-scheme", 20)) {
+        if (vl == 5 && gf_ci_eq_n(val, "light", 5)) return 1;
+        if (vl == 4 && gf_ci_eq_n(val, "dark", 4)) return 0;
+        return 1;
+    }
+    if (nl == 22 && gf_ci_eq_n(name, "prefers-reduced-motion", 22)) {
+        if (vl == 6 && gf_ci_eq_n(val, "reduce", 6)) return 0;
+        return 1;
+    }
+    if ((nl == 5 && gf_ci_eq_n(name, "hover", 5)) || (nl == 9 && gf_ci_eq_n(name, "any-hover", 9))) {
+        if (vl == 4 && gf_ci_eq_n(val, "none", 4)) return 0;
+        return 1;
+    }
+    if ((nl == 7 && gf_ci_eq_n(name, "pointer", 7)) || (nl == 11 && gf_ci_eq_n(name, "any-pointer", 11))) {
+        if (vl == 4 && gf_ci_eq_n(val, "none", 4)) return 0;
+        return 1;
+    }
+    if (nl == 17 && gf_ci_eq_n(name, "prefers-contrast", 17)) return 1;
+    if (nl == 13 && gf_ci_eq_n(name, "forced-colors", 13)) return 0;
+    if (colon < 0) return 1; /* bare feature query: assume available */
+    return 0;
+}
+
+static int g_media_match(const char *c, int clen)
+{
+    int i = 0;
+    while (i <= clen) {
+        int ps = i;
+        while (i < clen && c[i] != ',') i++;
+        int pe = i;
+        const char *p = c + ps;
+        int n = pe - ps;
+        g_css_trim(&p, &n);
+        int neg = 0;
+        if (n >= 4 && gf_ci_eq_n(p, "not ", 4)) { neg = 1; p += 4; n -= 4; }
+        int ok = 1, features = 0, bad = 0;
+        int k = 0;
+        while (k < n) {
+            while (k < n && (p[k] == ' ' || p[k] == '\t' || p[k] == '\n' || p[k] == '\r')) k++;
+            if (k >= n) break;
+            if (p[k] == '(') {
+                int s = ++k, d = 1;
+                while (k < n && d > 0) {
+                    if (p[k] == '(') d++;
+                    else if (p[k] == ')') { d--; if (!d) break; }
+                    k++;
+                }
+                features++;
+                if (!g_media_feature(p + s, k - s)) ok = 0;
+                if (k < n) k++;
+            } else {
+                int s = k;
+                while (k < n && p[k] != ' ' && p[k] != '(' && p[k] != '\t') k++;
+                int l = k - s;
+                if ((l == 5 && gf_ci_eq_n(p + s, "print", 5)) ||
+                    (l == 6 && gf_ci_eq_n(p + s, "speech", 6))) bad = 1;
+            }
+        }
+        if (bad) ok = 0;
+        if (!features && !bad) ok = 1;
+        if (neg) ok = !ok;
+        if (ok) return 1;
+        if (i >= clen) break;
+        i++;
+    }
+    return 0;
+}
+
+static int g_supports_match(const char *cond, int clen)
+{
+    /* We support the modern features pages test for; a negated condition is
+     * evaluated when we recognise the feature, otherwise the block is kept. */
+    int neg = 0;
+    if (clen >= 4 && gf_ci_eq_n(cond, "not ", 4)) { neg = 1; cond += 4; clen -= 4; }
+    int have = 1;
+    char tmp[128];
+    int n = clen > 127 ? 127 : clen;
+    for (int k = 0; k < n; k++) {
+        char c = cond[k];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        tmp[k] = c;
+    }
+    tmp[n] = '\0';
+    if (str_contains_ci(tmp, "backdrop-filter") || str_contains_ci(tmp, "container-type") ||
+        str_contains_ci(tmp, "subgrid") || str_contains_ci(tmp, "dvh") ||
+        str_contains_ci(tmp, "aspect-ratio"))
+        have = 0;
+    if (str_contains_ci(tmp, "display: grid") || str_contains_ci(tmp, "display:grid") ||
+        str_contains_ci(tmp, "display: flex") || str_contains_ci(tmp, "display:flex") ||
+        str_contains_ci(tmp, "gap") || str_contains_ci(tmp, "position: sticky") ||
+        str_contains_ci(tmp, "position:sticky") || str_contains_ci(tmp, "--"))
+        have = 1;
+    return neg ? !have : have;
+}
+
+static void g_css_fontface_parse(const char *d, int len)
+{
+    char fam[48];
+    fam[0] = '\0';
+    char url[BR_URL_MAX];
+    url[0] = '\0';
+    int i = 0;
+    while (i < len) {
+        int ps = i;
+        while (i < len && d[i] != ';') i++;
+        int pe = i;
+        if (i < len) i++;
+        int c = -1;
+        for (int k = ps; k < pe; k++) if (d[k] == ':') { c = k; break; }
+        if (c < 0) continue;
+        const char *pn = d + ps;
+        int pnl = c - ps;
+        g_css_trim(&pn, &pnl);
+        const char *pv = d + c + 1;
+        int pvl = pe - c - 1;
+        g_css_trim(&pv, &pvl);
+        if (pnl == 11 && gf_ci_eq_n(pn, "font-family", 11)) {
+            while (pvl > 0 && (pv[0] == '"' || pv[0] == '\'')) { pv++; pvl--; }
+            while (pvl > 0 && (pv[pvl - 1] == '"' || pv[pvl - 1] == '\'' || pv[pvl - 1] == ' ')) pvl--;
+            int f = pvl > 47 ? 47 : pvl;
+            for (int k = 0; k < f; k++) fam[k] = pv[k];
+            fam[f] = '\0';
+        } else if (pnl == 3 && gf_ci_eq_n(pn, "src", 3)) {
+            for (int k = 0; k + 4 < pvl; k++) {
+                if (gf_ci_eq_n(pv + k, "url(", 4)) {
+                    int s = k + 4, e = s;
+                    while (e < pvl && pv[e] != ')') e++;
+                    while (s < e && (pv[s] == ' ' || pv[s] == '"' || pv[s] == '\'')) s++;
+                    while (e > s && (pv[e - 1] == ' ' || pv[e - 1] == '"' || pv[e - 1] == '\'')) e--;
+                    int ul = e - s;
+                    if (ul > 0 && ul < BR_URL_MAX - 8) {
+                        char raw[BR_URL_MAX];
+                        for (int z = 0; z < ul; z++) raw[z] = pv[s + z];
+                        raw[ul] = '\0';
+                        resolve_link(raw, url);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    g_n_fontface++;
+    (void)fam;
+    (void)url;
+}
+
+static void g_css_parse(const char *css, int len, int order_base)
+{
+    (void)order_base;
+    if (g_css_depth > 4) return;
+    g_css_depth++;
+    int i = 0;
+    while (i < len && g_rules_n < GR_MAX) {
+        while (i < len && (css[i] == ' ' || css[i] == '\t' || css[i] == '\n' || css[i] == '\r' || css[i] == ';')) i++;
+        if (i >= len) break;
+        if (css[i] == '/' && i + 1 < len && css[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < len && !(css[i] == '*' && css[i + 1] == '/')) i++;
+            i += 2;
+            continue;
+        }
+        if (css[i] == '@') {
+            int ns = i + 1, ne = ns;
+            while (ne < len && css[ne] != ' ' && css[ne] != '\t' && css[ne] != '\n' &&
+                   css[ne] != '\r' && css[ne] != '(' && css[ne] != '{') ne++;
+            int nl = ne - ns;
+            int j = ne;
+            while (j < len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\n' || css[j] == '\r')) j++;
+            int cs = j, ce = j;
+            while (ce < len && css[ce] != '{' && css[ce] != ';') ce++;
+            if (ce >= len) break;
+            if (css[ce] == ';') { i = ce + 1; continue; }
+            int ss2 = ce + 1, se2 = ce + 1, depth = 1;
+            while (se2 < len && depth > 0) {
+                if (css[se2] == '{') depth++;
+                else if (css[se2] == '}') depth--;
+                se2++;
+            }
+            int inner_s = ss2, inner_e = se2 > ss2 ? se2 - 1 : ss2;
+            i = se2;
+            if (nl == 5 && gf_ci_eq_n(css + ns, "media", 5)) {
+                g_n_media++;
+                if (g_media_match(css + cs, ce - cs)) {
+                    g_n_media_match++;
+                    g_css_parse(css + inner_s, inner_e - inner_s, 0);
+                }
+            } else if (nl == 8 && gf_ci_eq_n(css + ns, "supports", 8)) {
+                if (g_supports_match(css + cs, ce - cs)) {
+                    g_n_supports++;
+                    g_css_parse(css + inner_s, inner_e - inner_s, 0);
+                }
+            } else if (nl == 9 && gf_ci_eq_n(css + ns, "font-face", 9)) {
+                g_css_fontface_parse(css + inner_s, inner_e - inner_s);
+            }
+            continue;
+        }
+        int ss = i;
+        while (i < len && css[i] != '{' && css[i] != '}') i++;
+        if (i >= len) break;
+        if (css[i] == '}') { i++; continue; }
+        int se = i;
+        i++; /* skip { */
+        int ds = i;
+        int depth = 0;
+        while (i < len) {
+            if (css[i] == '{') depth++;
+            else if (css[i] == '}') { if (depth == 0) break; depth--; }
+            i++;
+        }
+        int de = i;
+        if (i < len && css[i] == '}') i++;
+        const char *sel = css + ss;
+        int slen = se - ss;
+        g_css_trim(&sel, &slen);
+        const char *decl = css + ds;
+        int dlen = de - ds;
+        g_css_trim(&decl, &dlen);
+        if (slen <= 0 || dlen <= 0) continue;
+        /* Split comma selectors into separate rules so matching stays simple. */
+        int p = 0;
+        while (p <= slen && g_rules_n < GR_MAX) {
+            int q = p;
+            while (q < slen && sel[q] != ',') q++;
+            const char *one = sel + p;
+            int olen = q - p;
+            g_css_trim(&one, &olen);
+            if (olen > 0) {
+                int skip = 0;
+                for (int z = 0; z + 1 < olen; z++)
+                    if (one[z] == ':' && one[z + 1] == ':') { skip = 1; break; }
+                if (!skip) g_css_add_rule(one, olen, decl, dlen, g_css_order++);
+            }
+            if (q >= slen) break;
+            p = q + 1;
+        }
+    }
+    g_css_depth--;
+}
+
+/* --- style ------------------------------------------------------------ */
+enum {
+    GD_NONE = 0, GD_BLOCK = 1, GD_INLINE = 2, GD_IBLOCK = 3,
+    GD_TABLE = 4, GD_ROW = 5, GD_CELL = 6, GD_LI = 7,
+    GD_FLEX = 8, GD_GRID = 9
+};
+
+enum { GP_STATIC = 0, GP_REL = 1, GP_ABS = 2, GP_FIXED = 3, GP_STICKY = 4 };
+enum { GFD_ROW = 0, GFD_COL = 1, GFD_ROWREV = 2, GFD_COLREV = 3 };
+enum { GFA_START = 0, GFA_CENTER = 1, GFA_END = 2, GFA_STRETCH = 3 };
+enum { GFJ_START = 0, GFJ_CENTER = 1, GFJ_END = 2, GFJ_BETWEEN = 3, GFJ_AROUND = 4, GFJ_EVENLY = 5 };
+
+struct g_style {
+    uint32_t color, bg, border_c, eff_bg;
+    int16_t fpx;
+    int16_t mt, mr, mb, ml, pt, pr, pb, pl;
+    int16_t width_px, height_px;
+    int16_t width_pct, height_pct;
+    int16_t border_w, radius;
+    int16_t line_h;
+    int16_t min_h;
+    uint8_t has_bg, has_border, bold, italic, underline, mono, align;
+    uint8_t display, pre, list_none, ml_auto, mr_auto, over_hidden, upper;
+    uint8_t text_valign; /* unused, keeps struct room */
+    /* modern CSS: positioning, flex, grid, effects */
+    int16_t pos_top, pos_left, pos_right, pos_bottom;
+    int16_t gap, row_gap;
+    int16_t flex_basis, tr_x, tr_y, tr_xp, tr_yp;
+    int16_t shadow_x, shadow_y, shadow_blur, grad_angle;
+    uint32_t shadow_c, grad_c1, grad_c2;
+    int16_t grid_val[8];
+    uint8_t grid_kind[8]; /* 0 px, 1 %, 2 fr, 3 auto */
+    uint8_t grid_n;
+    int16_t row_val[8];
+    uint8_t row_kind[8];
+    uint8_t row_n;
+    uint8_t gcol_span;
+    uint8_t has_top, has_left, has_right, has_bottom;
+    uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
+    uint8_t opacity, has_shadow, has_grad, tr_scale;
+    uint8_t object_fit; /* 0 contain legacy, 1 fill, 2 cover, 3 contain, 4 scale-down, 5 none */
+    uint16_t flex_grow, trans_ms;
+    int8_t z_index;
+};
+
+static int g_zoom = 100;
+static uint32_t g_page_bg = 0xffffff;
+
+static int g_z(int px)
+{
+    return (px * g_zoom + 50) / 100;
+}
+
+static int g_style_block(const struct g_style *st)
+{
+    return st->display == GD_BLOCK || st->display == GD_TABLE || st->display == GD_LI ||
+           st->display == GD_FLEX || st->display == GD_GRID;
+}
+
+static int g_cs_ci(int *i, const char **s, const char *lit)
+{
+    int k = 0;
+    while (lit[k]) {
+        char a = (*s)[*i + k], b = lit[k];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (a != b) return 0;
+        k++;
+    }
+    *i += k;
+    return 1;
+}
+
+static int g_match_compound(const char *part, int len, int ni)
+{
+    if (ni < 0 || ni >= gd_n || gd[ni].type != 1) return 0;
+    int i = 0;
+    if (len <= 0) return 1;
+    if (part[0] == '*') { i = 1; }
+    else if (part[0] != '#' && part[0] != '.' && part[0] != '[' && part[0] != ':') {
+        int ts = i;
+        while (i < len && part[i] != '#' && part[i] != '.' && part[i] != '[' &&
+               part[i] != ':' && part[i] != ' ') i++;
+        int tl = i - ts;
+        if (tl != slen(gd[ni].tag)) return 0;
+        for (int k = 0; k < tl; k++) {
+            char a = part[ts + k], b = gd[ni].tag[k];
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (a != b) return 0;
+        }
+    }
+    while (i < len) {
+        if (part[i] == '#') {
+            i++;
+            int s = i;
+            while (i < len && part[i] != '#' && part[i] != '.' && part[i] != '[' &&
+                   part[i] != ':' && part[i] != ' ') i++;
+            const char *id = gd_attr_s(ni, gd[ni].id_off);
+            int il = i - s;
+            if (slen(id) != il) return 0;
+            for (int k = 0; k < il; k++) if (id[k] != part[s + k]) return 0;
+        } else if (part[i] == '.') {
+            i++;
+            int s = i;
+            while (i < len && part[i] != '#' && part[i] != '.' && part[i] != '[' &&
+                   part[i] != ':' && part[i] != ' ') i++;
+            if (!gd_has_class(ni, part + s, i - s)) return 0;
+        } else if (part[i] == '[') {
+            /* Attribute selectors are accepted only for exact [attr] presence. */
+            i++;
+            int s = i;
+            while (i < len && part[i] != ']') i++;
+            char an[24];
+            int al = i - s;
+            if (al > 23) al = 23;
+            for (int k = 0; k < al; k++) an[k] = part[s + k];
+            an[al] = '\0';
+            if (i < len) i++;
+            char tmp[80];
+            if (!gd_get_attr(ni, an, tmp, sizeof tmp)) return 0;
+        } else if (part[i] == ':') {
+            i++;
+            if (i < len && part[i] == ':') {
+                /* ::before/::after never have content in our DOM. */
+                return 0;
+            }
+            int s = i;
+            while (i < len && part[i] != '#' && part[i] != '.' && part[i] != '[' &&
+                   part[i] != ':' && part[i] != ' ') i++;
+            int pl = i - s;
+            if (pl == 4 && part[s] == 'r' && part[s + 1] == 'o' && part[s + 2] == 'o' &&
+                part[s + 3] == 't') {
+                if (!gd_tag_is(ni, "html")) return 0;
+            } else if (pl == 4 && part[s] == 'l' && part[s + 1] == 'i' && part[s + 2] == 'n' &&
+                       part[s + 3] == 'k') {
+                if (!gd_tag_is(ni, "a")) return 0;
+            } else if (pl == 5 && part[s] == 'f' && part[s + 1] == 'i' && part[s + 2] == 'r' &&
+                       part[s + 3] == 's' && part[s + 4] == 't') {
+                if (gd[ni].parent < 0 || gd[gd[ni].parent].first != ni) return 0;
+            } else if (pl == 4 && part[s] == 'l' && part[s + 1] == 'a' && part[s + 2] == 's' &&
+                       part[s + 3] == 't') {
+                if (gd[ni].parent < 0 || gd[gd[ni].parent].last != ni) return 0;
+            } else if (pl == 5 && part[s] == 'h' && part[s + 1] == 'o' && part[s + 2] == 'v' &&
+                       part[s + 3] == 'e' && part[s + 4] == 'r') {
+                if (!g_allow_hover || ni != g_hover_node) return 0;
+            } else if (pl == 5 && part[s] == 'f' && part[s + 1] == 'o' && part[s + 2] == 'c' &&
+                       part[s + 3] == 'u' && part[s + 4] == 's') {
+                if (ni < 0) return 0;
+            } else if (pl == 7 && part[s] == 'v' && part[s + 1] == 'i' && part[s + 2] == 's' &&
+                       part[s + 3] == 'i' && part[s + 4] == 't' && part[s + 5] == 'e' &&
+                       part[s + 6] == 'd') {
+                return 0;
+            } else if (pl == 8 && part[s] == 'd' && part[s + 1] == 'i' && part[s + 2] == 's' &&
+                       part[s + 3] == 'a' && part[s + 4] == 'b' && part[s + 5] == 'l' &&
+                       part[s + 6] == 'e' && part[s + 7] == 'd') {
+                return 0;
+            } else {
+                /* Unknown dynamic pseudo-classes never match. */
+                return 0;
+            }
+        } else {
+            i++;
+        }
+    }
+    return 1;
+}
+
+static int g_sel_match_complex(const char *sel, int len, int ni)
+{
+    /* Parse into compound parts right-to-left, recording combinators. */
+    const char *ps[8];
+    int pl[8];
+    char comb[8];
+    int np = 0;
+    int i = 0;
+    while (i < len) {
+        while (i < len && sel[i] == ' ') i++;
+        if (i >= len) break;
+        if (sel[i] == '>') { i++; continue; }
+        int s = i;
+        while (i < len && sel[i] != ' ') i++;
+        if (np < 8) { ps[np] = sel + s; pl[np] = i - s; np++; }
+    }
+    if (np == 0) return 0;
+    (void)comb;
+    if (!g_match_compound(ps[np - 1], pl[np - 1], ni)) return 0;
+    if (np == 1) return 1;
+    /* Walk left parts against ancestors, honouring '>' child combinator. */
+    int cur = ni;
+    int part = np - 2;
+    int seg_end[8], seg_start[8];
+    for (int k = 0; k < np; k++) { seg_start[k] = (int)(ps[k] - sel); seg_end[k] = seg_start[k] + pl[k]; }
+    while (part >= 0) {
+        int child_only = 0;
+        int a = seg_end[part];
+        while (a < seg_start[part + 1] && sel[a] == ' ') a++;
+        if (a < seg_start[part + 1] && sel[a] == '>') child_only = 1;
+        int found = 0;
+        if (cur >= 0 && gd[cur].parent >= 0) {
+            int p = gd[cur].parent;
+            if (child_only) {
+                if (g_match_compound(ps[part], pl[part], p)) { cur = p; found = 1; }
+            } else {
+                int guard = 0;
+                while (p >= 0 && guard++ < 64) {
+                    if (gd[p].type == 1 && g_match_compound(ps[part], pl[part], p)) {
+                        cur = p; found = 1; break;
+                    }
+                    p = gd[p].parent;
+                }
+            }
+        }
+        if (!found) return 0;
+        part--;
+    }
+    return 1;
+}
+
+static int g_sel_match(const char *sel, int slen, int ni, int *spec_out)
+{
+    /* Selectors are stored one per rule (commas already split). */
+    if (g_sel_match_complex(sel, slen, ni)) {
+        if (spec_out) *spec_out = g_sel_spec(sel);
+        return 1;
+    }
+    return 0;
+}
+
+static int g_sel_spec(const char *sel)
+{
+    int sp = 0;
+    for (int i = 0; sel[i]; i++) {
+        if (sel[i] == '#') sp += 100;
+        else if (sel[i] == '.') sp += 10;
+        else if (sel[i] == '[') sp += 10;
+        else if (sel[i] == ':') sp += 10;
+        else if (sel[i] != ' ' && sel[i] != '>' && sel[i] != '*' &&
+                 (i == 0 || sel[i - 1] == ' ' || sel[i - 1] == '>')) sp += 1;
+    }
+    return sp > 255 ? 255 : sp;
+}
+
+static int g_len_val(const char *v, int parent_px, int *is_pct)
+{
+    /* Returns scaled pixels, or the percentage number when the unit is '%'. */
+    *is_pct = 0;
+    while (*v == ' ') v++;
+    /* calc(): simple arithmetic on px/% terms, e.g. calc(240px - 60px) or
+     * calc(50% + 10%). Terms are evaluated left to right (+ - * /). */
+    if (v[0] == 'c' && v[1] == 'a' && v[2] == 'l' && v[3] == 'c' && v[4] == '(') {
+        v += 5;
+        int acc = 0, acc_pct = 0, any = 0, unit_ok = 1;
+        int op = '+';
+        while (*v && *v != ')') {
+            while (*v == ' ') v++;
+            if (*v == ')' || !*v) break;
+            if (*v == '+' || *v == '-' || *v == '*' || *v == '/') {
+                op = *v++;
+                continue;
+            }
+            char term[24];
+            int ti = 0;
+            while (*v && *v != ')' && *v != ' ' && *v != '+' && *v != '-' && *v != '*' && *v != '/' && ti < 23)
+                term[ti++] = *v++;
+            term[ti] = '\0';
+            int tpct = 0;
+            int tv = g_len_val(term, parent_px, &tpct);
+            if (!any) {
+                acc = tv; acc_pct = tpct; any = 1;
+            } else {
+                if (tpct != acc_pct) unit_ok = 0;
+                else if (op == '+') acc += tv;
+                else if (op == '-') acc -= tv;
+                else if (op == '*') acc *= tv;
+                else if (op == '/' && tv != 0) acc /= tv;
+            }
+        }
+        *is_pct = acc_pct;
+        if (!any || !unit_ok) { *is_pct = 0; return 0; }
+        return acc;
+    }
+    int neg = 0;
+    if (*v == '-') { neg = 1; v++; }
+    int ip = 0, fp = 0, fscale = 1;
+    while (*v >= '0' && *v <= '9') { ip = ip * 10 + (*v - '0'); v++; }
+    if (*v == '.') {
+        v++;
+        while (*v >= '0' && *v <= '9' && fscale < 1000) {
+            fp = fp * 10 + (*v - '0'); fscale *= 10; v++;
+        }
+    }
+    int hundred = ip * 100 + (fp * 100) / fscale;
+    int neg1 = neg ? -1 : 1;
+    while (*v == ' ') v++;
+    if (v[0] == '%') {
+        *is_pct = 1;
+        return neg1 * ((hundred + 50) / 100);
+    }
+    int res;
+    if (v[0] == 'e' && v[1] == 'm') res = (hundred * parent_px) / 100;
+    else if (v[0] == 'r' && v[1] == 'e' && v[2] == 'm') res = (hundred * g_z(13)) / 100;
+    else if (v[0] == 'p' && v[1] == 't') res = (hundred * 4) / 300;
+    else res = (hundred + 50) / 100;
+    if (v[0] == 'e' || v[0] == 'r' || v[0] == 'p') return neg1 * res;
+    res = (res * g_zoom) / 100;
+    return neg1 * res;
+}
+
+static void g_border_color(struct g_style *st, const char *v)
+{
+    uint32_t c;
+    if (gf_parse_color(v, &c)) { st->border_c = c; st->has_border = 1; }
+}
+
+static void g_border_shorthand(struct g_style *st, const char *v)
+{
+    /* width style colour in any order */
+    int w = 0;
+    uint32_t c;
+    int have_c = 0;
+    while (*v) {
+        while (*v == ' ') v++;
+        if (!*v) break;
+        const char *t = v;
+        while (*v && *v != ' ') v++;
+        char tok[24];
+        int tl = (int)(v - t);
+        if (tl > 23) tl = 23;
+        for (int i = 0; i < tl; i++) { tok[i] = t[i]; if (tok[i] >= 'A' && tok[i] <= 'Z') tok[i] = (char)(tok[i] + 32); }
+        tok[tl] = '\0';
+        if (seq(tok, "none") || seq(tok, "hidden") || seq(tok, "0") || seq(tok, "0px")) { w = 0; continue; }
+        if (seq(tok, "solid") || seq(tok, "dashed") || seq(tok, "dotted") || seq(tok, "double")) continue;
+        if (seq(tok, "thin")) { w = 1; continue; }
+        if (seq(tok, "medium")) { w = 2; continue; }
+        if (seq(tok, "thick")) { w = 4; continue; }
+        int pct;
+        int n = g_len_val(tok, st->fpx > 0 ? st->fpx : 13, &pct);
+        if (!pct && (tok[0] >= '0' && tok[0] <= '9')) { w = n; continue; }
+        if (gf_parse_color(tok, &c)) { st->border_c = c; have_c = 1; }
+    }
+    if (!have_c && !st->border_c) st->border_c = 0xd0d7de;
+    st->border_w = (int16_t)w;
+    st->has_border = w > 0;
+}
+
+static void g_set_font_size(struct g_style *st, const char *v)
+{
+    while (*v == ' ') v++;
+    int px = 0;
+    if (gf_ci_eq_n(v, "xx-small", 8)) px = 9;
+    else if (gf_ci_eq_n(v, "x-small", 7)) px = 10;
+    else if (gf_ci_eq_n(v, "small", 5)) px = 11;
+    else if (gf_ci_eq_n(v, "medium", 6)) px = 13;
+    else if (gf_ci_eq_n(v, "large", 5)) px = 17;
+    else if (gf_ci_eq_n(v, "x-large", 7)) px = 22;
+    else if (gf_ci_eq_n(v, "xx-large", 8)) px = 28;
+    else if (gf_ci_eq_n(v, "smaller", 7)) px = st->fpx > 12 ? st->fpx - 2 : st->fpx;
+    else if (gf_ci_eq_n(v, "larger", 6)) px = st->fpx + 3;
+    else px = g_len_val(v, st->fpx, &(int){0});
+    if (px < 8) px = 8;
+    if (px > 48) px = 48;
+    st->fpx = (int16_t)px;
+}
+
+static int g_num100(const char *v)
+{
+    while (*v == ' ' || *v == '\t') v++;
+    int neg = 0;
+    if (*v == '-') { neg = 1; v++; }
+    int ip = 0, fp = 0, fs = 1;
+    while (*v >= '0' && *v <= '9') { ip = ip * 10 + (*v - '0'); v++; }
+    if (*v == '.') {
+        v++;
+        while (*v >= '0' && *v <= '9' && fs < 1000) { fp = fp * 10 + (*v - '0'); fs *= 10; v++; }
+    }
+    int val = ip * 100 + (fp * 100) / fs;
+    return neg ? -val : val;
+}
+
+static int g_str_has(const char *s, const char *w)
+{
+    int wl = slen(w);
+    if (wl <= 0) return 1;
+    for (; *s; s++) {
+        int k = 0;
+        while (k < wl && s[k] == w[k]) k++;
+        if (k == wl) return 1;
+    }
+    return 0;
+}
+
+static int g_grad_color_at(const char *s, int len, uint32_t *out)
+{
+    for (int i = 0; i < len; i++) {
+        if (s[i] == '#' && i + 3 <= len) {
+            char tmp[10];
+            int l = len - i > 9 ? 9 : len - i;
+            for (int k = 0; k < l; k++) tmp[k] = s[i + k];
+            tmp[l] = '\0';
+            if (gf_parse_color(tmp, out)) return i;
+        } else if ((gf_ci_eq_n(s + i, "rgb(", 4) || gf_ci_eq_n(s + i, "rgba(", 5)) && i + 8 <= len) {
+            char tmp[40];
+            int l = len - i > 39 ? 39 : len - i;
+            for (int k = 0; k < l; k++) tmp[k] = s[i + k];
+            tmp[l] = '\0';
+            if (gf_parse_color(tmp, out)) return i;
+        } else if ((i == 0 || s[i - 1] == ' ' || s[i - 1] == ',' || s[i - 1] == '(') &&
+                   ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z'))) {
+            char tok[20];
+            int l = 0;
+            while (i + l < len && l < 19 && ((s[i + l] >= 'a' && s[i + l] <= 'z') || (s[i + l] >= 'A' && s[i + l] <= 'Z'))) {
+                char c = s[i + l];
+                if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+                tok[l] = c;
+                l++;
+            }
+            if (l > 2) {
+                tok[l] = '\0';
+                if (!seq(tok, "to") && !seq(tok, "deg") && !seq(tok, "at") && gf_parse_color(tok, out))
+                    return i;
+            }
+        }
+    }
+    return -1;
+}
+
+static int g_grad_angle(const char *s, int len)
+{
+    /* returns 0 right, 90 bottom, 180 left, 270 top in CSS convention? We use:
+     * 0 = to top, 90 = to right, 180 = to bottom, 270 = to left (degrees). */
+    int right = 0, left = 0, top = 0, bottom = 0;
+    for (int i = 0; i + 1 < len; i++) {
+        if (s[i] == 't' && s[i + 1] == 'o' && (i == 0 || s[i - 1] == ' ' || s[i - 1] == '(')) {
+            const char *q = s + i + 2;
+            int rem = len - i - 2;
+            char w[32];
+            int wl = rem > 31 ? 31 : rem;
+            for (int k = 0; k < wl; k++) w[k] = q[k];
+            w[wl] = '\0';
+            if (g_str_has(w, "right")) right = 1;
+            if (g_str_has(w, "left")) left = 1;
+            if (g_str_has(w, "top")) top = 1;
+            if (g_str_has(w, "bottom")) bottom = 1;
+        }
+    }
+    if (right || left || top || bottom) {
+        if (right && bottom) return 135;
+        if (left && bottom) return 225;
+        if (right && top) return 45;
+        if (left && top) return 315;
+        if (right) return 90;
+        if (left) return 270;
+        if (top) return 0;
+        return 180;
+    }
+    for (int i = 0; i < len; i++) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            int v = 0, j = i;
+            while (j < len && s[j] >= '0' && s[j] <= '9') { v = v * 10 + (s[j] - '0'); j++; }
+            if (j + 2 < len && s[j] == 'd' && s[j + 1] == 'e' && s[j + 2] == 'g') {
+                v %= 360;
+                if (v < 0) v += 360;
+                return v;
+            }
+        }
+    }
+    return 180;
+}
+
+static void g_parse_grad(struct g_style *st, const char *v)
+{
+    const char *g = v;
+    while (*g && !(gf_ci_eq_n(g, "linear-gradient(", 16) || gf_ci_eq_n(g, "radial-gradient(", 16) ||
+                   gf_ci_eq_n(g, "conic-gradient(", 15))) g++;
+    if (!*g) return;
+    int radial = gf_ci_eq_n(g, "radial-gradient(", 16);
+    const char *p = g;
+    while (*p && *p != '(') p++;
+    if (*p != '(') return;
+    p++;
+    int depth = 1;
+    const char *end = p;
+    while (*end && depth > 0) {
+        if (*end == '(') depth++;
+        else if (*end == ')') { depth--; if (!depth) break; }
+        end++;
+    }
+    uint32_t cols[5];
+    int nc = 0;
+    int angle = radial ? 180 : g_grad_angle(p, (int)(end - p));
+    if (radial) {
+        /* skip shape/size tokens before the first comma when they carry no colour */
+    }
+    const char *q = p;
+    while (q < end && nc < 5) {
+        while (q < end && (*q == ' ' || *q == ',')) q++;
+        const char *ts = q;
+        int d = 0;
+        while (q < end && !(*q == ',' && d == 0)) {
+            if (*q == '(') d++;
+            else if (*q == ')') d--;
+            q++;
+        }
+        int len = (int)(q - ts);
+        uint32_t c;
+        if (len > 0 && g_grad_color_at(ts, len, &c) >= 0) cols[nc++] = c;
+        if (q < end) q++;
+    }
+    if (nc <= 0) return;
+    st->grad_c1 = cols[0];
+    st->grad_c2 = cols[nc > 1 ? nc - 1 : 0];
+    st->grad_angle = (int16_t)angle;
+    st->has_grad = 1;
+    st->bg = cols[nc > 1 ? nc - 1 : 0];
+    st->has_bg = 1;
+}
+
+static void g_parse_grid_tpl(struct g_style *st, const char *v)
+{
+    st->grid_n = 0;
+    while (*v && st->grid_n < 8) {
+        while (*v == ' ' || *v == '\t') v++;
+        if (!*v) break;
+        const char *ts = v;
+        int pdepth = 0;
+        while (*v) {
+            if (*v == '(') pdepth++;
+            else if (*v == ')') { if (pdepth > 0) pdepth--; }
+            else if ((*v == ' ' || *v == '\t') && pdepth == 0) break;
+            v++;
+        }
+        int tl = (int)(v - ts);
+        if (tl <= 0) break;
+        if (tl > 7 && gf_ci_eq_n(ts, "repeat(", 7)) {
+            int rep = 0, i = 7;
+            while (i < tl && ts[i] >= '0' && ts[i] <= '9') { rep = rep * 10 + (ts[i] - '0'); i++; }
+            while (i < tl && (ts[i] == ' ' || ts[i] == ',')) i++;
+            int inner_s = i, inner_e = tl;
+            while (inner_e > inner_s && ts[inner_e - 1] != ')') inner_e--;
+            if (inner_e > inner_s) inner_e--;
+            char track[24];
+            int trl = inner_e - inner_s;
+            if (trl > 23) trl = 23;
+            for (int k = 0; k < trl; k++) track[k] = ts[inner_s + k];
+            track[trl] = '\0';
+            if (rep < 1) rep = 1;
+            for (int r = 0; r < rep && st->grid_n < 8; r++) {
+                char tmp[24];
+                scopy(tmp, sizeof tmp, track);
+                /* reuse the single-track path below by inlining the kind logic */
+                int kind = 3, val = 0;
+                int pct = 0;
+                if (gf_ci_eq_n(tmp, "auto", 4)) { kind = 3; }
+                else if (g_str_has(tmp, "fr")) { int f = g_num100(tmp) / 100; kind = 2; val = f < 1 ? 1 : f; }
+                else { val = g_len_val(tmp, 13, &pct); kind = pct ? 1 : 0; }
+                st->grid_kind[st->grid_n] = (uint8_t)kind;
+                st->grid_val[st->grid_n] = (int16_t)val;
+                st->grid_n++;
+            }
+        } else {
+            char tok[24];
+            int l = tl > 23 ? 23 : tl;
+            for (int k = 0; k < l; k++) tok[k] = ts[k];
+            tok[l] = '\0';
+            int kind = 3, val = 0;
+            int pct = 0;
+            if (gf_ci_eq_n(tok, "auto", 4)) { kind = 3; }
+            else if (g_str_has(tok, "fr")) { int f = g_num100(tok) / 100; kind = 2; val = f < 1 ? 1 : f; }
+            else if (gf_ci_eq_n(tok, "minmax(", 7) || g_str_has(tok, "minmax")) {
+                /* minmax(0,1fr): take the last comma-free value */
+                const char *cm = tok;
+                while (*cm && *cm != ',') cm++;
+                if (*cm == ',') {
+                    cm++;
+                    int f = g_num100(cm) / 100;
+                    kind = 2; val = f < 1 ? 1 : f;
+                }
+            } else { val = g_len_val(tok, 13, &pct); kind = pct ? 1 : 0; }
+            st->grid_kind[st->grid_n] = (uint8_t)kind;
+            st->grid_val[st->grid_n] = (int16_t)val;
+            st->grid_n++;
+        }
+    }
+    if (st->grid_n == 0) {
+        st->grid_n = 1;
+        st->grid_kind[0] = 2;
+        st->grid_val[0] = 1;
+    }
+}
+
+/* grid-template-rows: explicit row heights (px) or auto/fr tracks. A px row
+ * gets exactly that height; auto/fr rows keep the height of their tallest
+ * cell. */
+static void g_parse_rows_tpl(struct g_style *st, const char *v)
+{
+    st->row_n = 0;
+    while (*v && st->row_n < 8) {
+        while (*v == ' ' || *v == '\t') v++;
+        if (!*v) break;
+        const char *ts = v;
+        int pdepth = 0;
+        while (*v) {
+            if (*v == '(') pdepth++;
+            else if (*v == ')') { if (pdepth > 0) pdepth--; }
+            else if ((*v == ' ' || *v == '\t') && pdepth == 0) break;
+            v++;
+        }
+        int tl = (int)(v - ts);
+        if (tl <= 0) break;
+        int rep = 1;
+        const char *tokp = ts;
+        int toklen = tl;
+        if (tl > 7 && gf_ci_eq_n(ts, "repeat(", 7)) {
+            int r = 0, i = 7;
+            while (i < tl && ts[i] >= '0' && ts[i] <= '9') { r = r * 10 + (ts[i] - '0'); i++; }
+            while (i < tl && (ts[i] == ' ' || ts[i] == ',')) i++;
+            int ie = tl;
+            while (ie > i && ts[ie - 1] != ')') ie--;
+            if (ie > i) ie--;
+            rep = r < 1 ? 1 : r;
+            tokp = ts + i;
+            toklen = ie - i;
+        }
+        char tok[24];
+        int l = toklen > 23 ? 23 : toklen;
+        for (int k = 0; k < l; k++) tok[k] = tokp[k];
+        tok[l] = '\0';
+        int kind = 3, val = 0, pct = 0;
+        if (gf_ci_eq_n(tok, "auto", 4)) { kind = 3; }
+        else if (g_str_has(tok, "fr")) { kind = 2; }
+        else if (gf_ci_eq_n(tok, "minmax(", 7)) { kind = 3; }
+        else { val = g_len_val(tok, 13, &pct); kind = pct ? 1 : 0; }
+        for (int r = 0; r < rep && st->row_n < 8; r++) {
+            st->row_kind[st->row_n] = (uint8_t)kind;
+            st->row_val[st->row_n] = (int16_t)val;
+            st->row_n++;
+        }
+    }
+}
+
+static int g_trans_ms_of(const char *v)
+{
+    int best = 0;
+    for (const char *p = v; *p; p++) {
+        if (*p >= '0' && *p <= '9' && (p == v || p[-1] == ' ' || p[-1] == ',')) {
+            int num = 0, frac = 0, fs = 1;
+            const char *q = p;
+            while (*q >= '0' && *q <= '9') { num = num * 10 + (*q - '0'); q++; }
+            if (*q == '.') { q++; while (*q >= '0' && *q <= '9' && fs < 1000) { frac = frac * 10 + (*q - '0'); fs *= 10; q++; } }
+            int ns = num * fs + frac;
+            while (*q == ' ') q++;
+            int ms = 0;
+            if (q[0] == 'm' && q[1] == 's') ms = ns / fs;
+            else if (q[0] == 's' && q[1] != 'o') ms = ns * 1000 / fs;
+            if (ms > best) best = ms;
+        }
+    }
+    if (best > 3000) best = 3000;
+    return best;
+}
+
+static void g_parse_translate(struct g_style *st, const char *v)
+{
+    for (const char *p = v; *p; p++) {
+        int which = 0;
+        const char *q = 0;
+        if (gf_ci_eq_n(p, "translatex(", 11)) { which = 1; q = p + 11; }
+        else if (gf_ci_eq_n(p, "translatey(", 11)) { which = 2; q = p + 11; }
+        else if (gf_ci_eq_n(p, "translate3d(", 12)) { which = 3; q = p + 12; }
+        else if (gf_ci_eq_n(p, "translate(", 10)) { which = 3; q = p + 10; }
+        else if (gf_ci_eq_n(p, "scale(", 6) || gf_ci_eq_n(p, "scalex(", 7) || gf_ci_eq_n(p, "scaley(", 7)) {
+            const char *s = p;
+            while (*s && *s != '(') s++;
+            int sc = g_num100(s + 1);
+            if (sc != 100) {
+                if (gf_ci_eq_n(p, "scalex(", 7)) st->tr_xp += 0; /* scale parsed, layout keeps flow */
+            }
+            st->tr_scale = 1;
+            continue;
+        }
+        if (!which) continue;
+        /* parse up to two values */
+        int vals[2] = {0, 0}, pctv[2] = {0, 0}, nv = 0;
+        while (*q && *q != ')' && nv < 2) {
+            while (*q == ' ' || *q == ',') q++;
+            if (*q == ')') break;
+            int neg = 0;
+            if (*q == '-') { neg = 1; q++; }
+            int ip = 0, fp = 0, fs = 1;
+            while (*q >= '0' && *q <= '9') { ip = ip * 10 + (*q - '0'); q++; }
+            if (*q == '.') { q++; while (*q >= '0' && *q <= '9' && fs < 1000) { fp = fp * 10 + (*q - '0'); fs *= 10; q++; } }
+            int h = ip * 100 + (fp * 100) / fs;
+            while (*q == ' ') q++;
+            int isp = 0;
+            if (*q == '%') { isp = 1; q++; }
+            else if (*q == 'p' && q[1] == 'x') { q += 2; }
+            else if (*q == 'e' && q[1] == 'm') { h = h * 13; q += 2; }
+            while (*q == ' ' || *q == ',') q++;
+            vals[nv] = (h + 50) / 100;
+            if (neg) vals[nv] = -vals[nv];
+            pctv[nv] = isp;
+            nv++;
+        }
+        if (nv > 0) {
+            if (which == 1) {
+                if (pctv[0]) st->tr_xp = (int16_t)vals[0]; else st->tr_x = (int16_t)(vals[0] * g_zoom / 100);
+            } else if (which == 2) {
+                if (pctv[0]) st->tr_yp = (int16_t)vals[0]; else st->tr_y = (int16_t)(vals[0] * g_zoom / 100);
+            } else {
+                if (pctv[0]) st->tr_xp = (int16_t)vals[0]; else st->tr_x = (int16_t)(vals[0] * g_zoom / 100);
+                if (nv > 1) {
+                    if (pctv[1]) st->tr_yp = (int16_t)vals[1]; else st->tr_y = (int16_t)(vals[1] * g_zoom / 100);
+                }
+            }
+        }
+    }
+}
+
+static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
+{
+    int i = 0;
+    while (i < dlen) {
+        int ps = i;
+        while (i < dlen && decl[i] != ';') i++;
+        int pe = i;
+        if (i < dlen && decl[i] == ';') i++;
+        while (ps < pe && (decl[ps] == ' ' || decl[ps] == '\t' || decl[ps] == '\n' || decl[ps] == '\r')) ps++;
+        while (pe > ps && (decl[pe - 1] == ' ' || decl[pe - 1] == '\t' || decl[pe - 1] == '\n' || decl[pe - 1] == '\r')) pe--;
+        int colon = -1;
+        for (int k = ps; k < pe; k++) if (decl[k] == ':') { colon = k; break; }
+        if (colon <= ps) continue;
+        char prop[32], val[200];
+        int pl = colon - ps;
+        if (pl > 31) pl = 31;
+        for (int k = 0; k < pl; k++) {
+            char c = decl[ps + k];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            prop[k] = c;
+        }
+        prop[pl] = '\0';
+        int vs = colon + 1, ve = pe, vl = ve - vs;
+        while (vs < ve && (decl[vs] == ' ' || decl[vs] == '\t')) vs++;
+        vl = ve - vs;
+        if (vl <= 0) continue;
+        if (vl > 199) vl = 199;
+        for (int k = 0; k < vl; k++) val[k] = decl[vs + k];
+        val[vl] = '\0';
+        /* Strip !important. */
+        for (int k = 0; k + 9 < vl; k++) {
+            if (val[k] == '!' && gf_ci_eq_n(val + k + 1, "important", 9)) {
+                val[k] = '\0'; vl = k;
+                while (vl > 0 && val[vl - 1] == ' ') val[--vl] = '\0';
+            }
+        }
+        if (prop[0] == '-' && prop[1] == '-') continue;
+        const char *v = val;
+        uint32_t col;
+        if (seq(prop, "color")) {
+            if (gf_parse_color(v, &col)) st->color = col;
+        } else if (seq(prop, "background-color")) {
+            if (gf_parse_color(v, &col)) { st->bg = col; st->has_bg = 1; }
+        } else if (seq(prop, "background-image")) {
+            if (g_str_has(v, "gradient(")) g_parse_grad(st, v);
+        } else if (seq(prop, "background")) {
+            if (g_str_has(v, "gradient(")) g_parse_grad(st, v);
+            /* First colour token wins; linear-gradient() falls back to its first colour. */
+            const char *p = v;
+            int found = st->has_grad;
+            while (*p && !found) {
+                while (*p == ' ' || *p == ',') p++;
+                const char *t = p;
+                while (*p && *p != ' ' && *p != ',') p++;
+                if (p > t) {
+                    char tok[48];
+                    int tl = (int)(p - t);
+                    if (tl > 47) tl = 47;
+                    for (int k = 0; k < tl; k++) tok[k] = t[k];
+                    tok[tl] = '\0';
+                    if (gf_ci_eq_n(tok, "url(", 4)) {
+                        /* background-image: url(...) - not painted as colour */
+                    } else if (gf_ci_eq_n(tok, "no-repeat", 9) || gf_ci_eq_n(tok, "repeat", 6) ||
+                               gf_ci_eq_n(tok, "center", 6) || gf_ci_eq_n(tok, "fixed", 5)) {
+                    } else if (gf_parse_color(tok, &col)) {
+                        st->bg = col; st->has_bg = 1; found = 1;
+                    }
+                }
+            }
+            if (!found && gf_ci_eq_n(v, "none", 4)) { st->bg = 0; st->has_bg = 1; }
+        } else if (seq(prop, "font-size")) {
+            g_set_font_size(st, v);
+        } else if (seq(prop, "font-weight")) {
+            if (gf_ci_eq_n(v, "bold", 4) || gf_ci_eq_n(v, "bolder", 6)) st->bold = 1;
+            else if (gf_ci_eq_n(v, "normal", 6) || gf_ci_eq_n(v, "lighter", 7)) st->bold = 0;
+            else if (v[0] >= '1' && v[0] <= '9') {
+                int n = 0;
+                for (int k = 0; v[k] >= '0' && v[k] <= '9'; k++) n = n * 10 + (v[k] - '0');
+                st->bold = n >= 600;
+            }
+        } else if (seq(prop, "font-style")) {
+            if (gf_ci_eq_n(v, "italic", 6) || gf_ci_eq_n(v, "oblique", 7)) st->italic = 1;
+            else if (gf_ci_eq_n(v, "normal", 6)) st->italic = 0;
+        } else if (seq(prop, "font-family")) {
+            if (gf_ci_eq_n(v, "monospace", 9) || seq_ci(v, "courier") || seq_ci(v, "consolas") ||
+                seq_ci(v, "menlo") || seq_ci(v, "mono") || seq_ci(v, "code"))
+                st->mono = 1;
+            else if (gf_ci_eq_n(v, "sans-serif", 10) || seq_ci(v, "segoe") ||
+                     seq_ci(v, "arial") || seq_ci(v, "helvetica") || seq_ci(v, "selawik"))
+                st->mono = 0;
+        } else if (seq(prop, "font")) {
+            /* font shorthand: size is the first token that parses as a length. */
+            const char *p = v;
+            while (*p) {
+                while (*p == ' ') p++;
+                const char *t = p;
+                while (*p && *p != ' ') p++;
+                char tok[24];
+                int tl = (int)(p - t);
+                if (tl > 23) tl = 23;
+                for (int k = 0; k < tl; k++) tok[k] = t[k];
+                tok[tl] = '\0';
+                if (tok[0] >= '0' && tok[0] <= '9') {
+                    g_set_font_size(st, tok);
+                    if (seq_ci(v, "monospace") || seq_ci(v, "mono")) st->mono = 1;
+                    break;
+                } else if (seq(tok, "bold")) st->bold = 1;
+                else if (seq(tok, "italic")) st->italic = 1;
+            }
+        } else if (seq(prop, "text-align")) {
+            if (gf_ci_eq_n(v, "center", 6)) st->align = 1;
+            else if (gf_ci_eq_n(v, "right", 5)) st->align = 2;
+            else if (gf_ci_eq_n(v, "left", 4) || gf_ci_eq_n(v, "start", 5)) st->align = 0;
+        } else if (seq(prop, "text-decoration") || seq(prop, "text-decoration-line")) {
+            if (seq_ci(v, "underline")) st->underline = 1;
+            else if (gf_ci_eq_n(v, "none", 4)) st->underline = 0;
+        } else if (seq(prop, "text-transform")) {
+            st->upper = (uint8_t)gf_ci_eq_n(v, "uppercase", 9);
+        } else if (seq(prop, "white-space")) {
+            if (gf_ci_eq_n(v, "pre", 3) || gf_ci_eq_n(v, "pre-wrap", 8) ||
+                gf_ci_eq_n(v, "pre-line", 8)) st->pre = 1;
+            else if (gf_ci_eq_n(v, "normal", 6) || gf_ci_eq_n(v, "nowrap", 6)) st->pre = 0;
+        } else if (seq(prop, "display")) {
+            if (gf_ci_eq_n(v, "none", 4)) st->display = GD_NONE;
+            else if (gf_ci_eq_n(v, "flex", 4) || gf_ci_eq_n(v, "inline-flex", 11)) st->display = GD_FLEX;
+            else if (gf_ci_eq_n(v, "grid", 4) || gf_ci_eq_n(v, "inline-grid", 11)) st->display = GD_GRID;
+            else if (gf_ci_eq_n(v, "block", 5) || gf_ci_eq_n(v, "list-item", 9) ||
+                     gf_ci_eq_n(v, "flow-root", 9)) st->display = GD_BLOCK;
+            else if (gf_ci_eq_n(v, "inline-block", 12)) st->display = GD_IBLOCK;
+            else if (gf_ci_eq_n(v, "inline", 6)) st->display = GD_INLINE;
+            else if (gf_ci_eq_n(v, "table", 5)) st->display = GD_TABLE;
+            else if (gf_ci_eq_n(v, "table-row", 10)) st->display = GD_ROW;
+            else if (gf_ci_eq_n(v, "table-cell", 11)) st->display = GD_CELL;
+            else if (gf_ci_eq_n(v, "inline-table", 12)) st->display = GD_IBLOCK;
+        } else if (seq(prop, "margin") || seq(prop, "padding")) {
+            int is_pad = prop[0] == 'p';
+            const char *p = v;
+            int vals[4] = {0, 0, 0, 0}, nv = 0;
+            int autos[4] = {0, 0, 0, 0};
+            while (*p && nv < 4) {
+                while (*p == ' ') p++;
+                if (!*p) break;
+                const char *t = p;
+                while (*p && *p != ' ') p++;
+                char tok[24];
+                int tl = (int)(p - t);
+                if (tl > 23) tl = 23;
+                for (int k = 0; k < tl; k++) tok[k] = t[k];
+                tok[tl] = '\0';
+                int pct = 0;
+                if (gf_ci_eq_n(tok, "auto", 4)) { autos[nv] = 1; vals[nv] = 0; }
+                else if (gf_ci_eq_n(tok, "inherit", 7)) { /* ignore */ }
+                else if (pct) { vals[nv] = 0; }
+                else vals[nv] = g_len_val(tok, st->fpx, &pct);
+                nv++;
+            }
+            int t = nv > 0 ? vals[0] : 0;
+            int r = nv > 1 ? vals[1] : t;
+            int b = nv > 2 ? vals[2] : t;
+            int l = nv > 3 ? vals[3] : r;
+            if (is_pad) {
+                st->pt = (int16_t)t; st->pr = (int16_t)r;
+                st->pb = (int16_t)b; st->pl = (int16_t)l;
+            } else {
+                st->mt = (int16_t)t; st->mr = (int16_t)r;
+                st->mb = (int16_t)b; st->ml = (int16_t)l;
+                if (nv == 1) { st->ml_auto = st->mr_auto = (uint8_t)autos[0]; }
+                else if (nv == 2) { st->ml_auto = st->mr_auto = (uint8_t)autos[1]; }
+                else if (nv == 3) { st->ml_auto = st->mr_auto = (uint8_t)autos[1]; }
+                else if (nv == 4) { st->mr_auto = (uint8_t)autos[1]; st->ml_auto = (uint8_t)autos[3]; }
+            }
+        } else if (starts(prop, "margin-") || starts(prop, "padding-")) {
+            int is_pad = prop[0] == 'p';
+            int side = 0;
+            if (prop[slen(prop) - 1] == 'p' && prop[slen(prop) - 2] == 'o') side = 0;
+            else if (seq(prop + slen(prop) - 5, "right")) side = 1;
+            else if (seq(prop + slen(prop) - 6, "bottom")) side = 2;
+            else if (seq(prop + slen(prop) - 4, "left")) side = 3;
+            int auto_m = gf_ci_eq_n(v, "auto", 4);
+            int pct = 0;
+            int px = auto_m ? 0 : g_len_val(v, st->fpx, &pct);
+            if (is_pad) {
+                if (side == 0) st->pt = (int16_t)px;
+                else if (side == 1) st->pr = (int16_t)px;
+                else if (side == 2) st->pb = (int16_t)px;
+                else st->pl = (int16_t)px;
+            } else {
+                if (side == 0) st->mt = (int16_t)px;
+                else if (side == 1) { st->mr = (int16_t)px; st->mr_auto = (uint8_t)auto_m; }
+                else if (side == 2) st->mb = (int16_t)px;
+                else { st->ml = (int16_t)px; st->ml_auto = (uint8_t)auto_m; }
+            }
+        } else if (seq(prop, "width") || seq(prop, "height") ||
+                   seq(prop, "min-width") || seq(prop, "min-height") ||
+                   seq(prop, "max-width") || seq(prop, "max-height")) {
+            int pct = 0;
+            int px = g_len_val(v, st->fpx, &pct);
+            int is_w = seq(prop, "width") || seq(prop, "min-width") || seq(prop, "max-width");
+            int is_max = starts(prop, "max-");
+            if (gf_ci_eq_n(v, "auto", 4) || gf_ci_eq_n(v, "none", 4)) continue;
+            if (seq(prop, "min-height")) { if (!pct && px > st->min_h) st->min_h = (int16_t)px; }
+            else if (is_w && seq(prop, "width")) {
+                if (pct) { st->width_pct = (int16_t)px; st->width_px = -1; }
+                else { st->width_px = (int16_t)px; st->width_pct = -1; }
+            } else if (is_w && is_max) {
+                if (pct) { if (px > 100) px = 100; st->width_pct = (int16_t)px; }
+                else if (st->width_px < 0 || px < st->width_px) st->width_px = (int16_t)px;
+            } else if (is_w) {
+                if (!pct && (st->width_px < 0 || px > st->width_px)) st->width_px = (int16_t)px;
+            } else if (seq(prop, "height")) {
+                if (pct) { st->height_pct = (int16_t)px; st->height_px = -1; }
+                else { st->height_px = (int16_t)px; st->height_pct = -1; }
+            }
+        } else if (seq(prop, "border") || seq(prop, "border-top") || seq(prop, "border-bottom") ||
+                   seq(prop, "border-left") || seq(prop, "border-right")) {
+            g_border_shorthand(st, v);
+        } else if (seq(prop, "border-color")) {
+            g_border_color(st, v);
+        } else if (seq(prop, "border-width")) {
+            int pct = 0;
+            int w = g_len_val(v, st->fpx, &pct);
+            if (w > 0) { st->border_w = (int16_t)w; st->has_border = 1; }
+        } else if (seq(prop, "border-radius")) {
+            int pct = 0;
+            int r = g_len_val(v, st->fpx, &pct);
+            if (r > 80) r = 80;
+            if (r >= 0) st->radius = (int16_t)r;
+        } else if (seq(prop, "line-height")) {
+            if (gf_ci_eq_n(v, "normal", 6)) st->line_h = 0;
+            else {
+                int pct = 0;
+                int lh = g_len_val(v, st->fpx, &pct);
+                if (pct) lh = st->fpx * lh / 100;
+                if (lh < 8) lh = st->fpx + 2;
+                st->line_h = (int16_t)lh;
+            }
+        } else if (seq(prop, "list-style") || seq(prop, "list-style-type")) {
+            st->list_none = (uint8_t)(gf_ci_eq_n(v, "none", 4));
+        } else if (seq(prop, "overflow") || seq(prop, "overflow-x")) {
+            st->over_hidden = (uint8_t)gf_ci_eq_n(v, "hidden", 6);
+        } else if (seq(prop, "position")) {
+            if (gf_ci_eq_n(v, "relative", 8)) st->pos = GP_REL;
+            else if (gf_ci_eq_n(v, "absolute", 8)) st->pos = GP_ABS;
+            else if (gf_ci_eq_n(v, "fixed", 5)) st->pos = GP_FIXED;
+            else if (gf_ci_eq_n(v, "sticky", 6) || gf_ci_eq_n(v, "-webkit-sticky", 14)) st->pos = GP_STICKY;
+            else st->pos = GP_STATIC;
+        } else if (seq(prop, "top") || seq(prop, "left") || seq(prop, "right") || seq(prop, "bottom")) {
+            int pct = 0;
+            char vb[24];
+            int vl = 0;
+            const char *p = v;
+            while (*p == ' ') p++;
+            while (*p && *p != ' ' && *p != ';' && vl < 23) vb[vl++] = *p++;
+            vb[vl] = '\0';
+            if (vl > 0 && !gf_ci_eq_n(vb, "auto", 4) && vb[0] != 'n' && vb[0] != 'i') {
+                int px = g_len_val(vb, st->fpx, &pct);
+                if (px > 400) px = 400;
+                if (px < -400) px = -400;
+                if (seq(prop, "top")) { st->pos_top = (int16_t)px; st->has_top = 1; }
+                else if (seq(prop, "left")) { st->pos_left = (int16_t)px; st->has_left = 1; }
+                else if (seq(prop, "right")) { st->pos_right = (int16_t)px; st->has_right = 1; }
+                else { st->pos_bottom = (int16_t)px; st->has_bottom = 1; }
+            }
+        } else if (seq(prop, "z-index")) {
+            int z = 0, neg = 0;
+            const char *p = v;
+            if (*p == '-') { neg = 1; p++; }
+            while (*p >= '0' && *p <= '9') { z = z * 10 + (*p - '0'); p++; }
+            if (neg) z = -z;
+            if (z > 20) z = 20;
+            if (z < -10) z = -10;
+            st->z_index = (int8_t)z;
+        } else if (seq(prop, "opacity")) {
+            int o = 255;
+            if ((v[0] >= '0' && v[0] <= '9') || v[0] == '.') {
+                int n100 = g_num100(v);
+                if (g_str_has(v, "%")) o = (int)((long)n100 * 255 / 10000);
+                else o = (int)((long)n100 * 255 / 100);
+                if (o < 0) o = 0;
+                if (o > 255) o = 255;
+            }
+            st->opacity = (uint8_t)o;
+        } else if (seq(prop, "box-shadow")) {
+            if (!gf_ci_eq_n(v, "none", 4)) {
+                int n[4] = {0, 0, 0, 0}, nn = 0;
+                const char *p = v;
+                while (*p && nn < 4) {
+                    while (*p == ' ') p++;
+                    int neg = 0;
+                    if (*p == '-') { neg = 1; p++; }
+                    if (*p < '0' || *p > '9') { while (*p && *p != ' ') p++; continue; }
+                    int val = 0;
+                    while (*p >= '0' && *p <= '9') { val = val * 10 + (*p - '0'); p++; }
+                    if (*p == 'p' && p[1] == 'x') p += 2;
+                    n[nn++] = neg ? -val : val;
+                    while (*p && *p != ' ') p++;
+                }
+                st->shadow_x = (int16_t)n[0];
+                st->shadow_y = (int16_t)(nn > 1 ? n[1] : 0);
+                st->shadow_blur = (int16_t)(nn > 2 ? n[2] : 0);
+                st->shadow_c = 0x8a94a6;
+                uint32_t sc;
+                if (g_grad_color_at(v, slen(v), &sc) >= 0) st->shadow_c = sc;
+                st->has_shadow = 1;
+            }
+        } else if (seq(prop, "transform")) {
+            g_parse_translate(st, v);
+        } else if (seq(prop, "transition") || seq(prop, "transition-duration")) {
+            int ms = g_trans_ms_of(v);
+            if (ms > st->trans_ms) st->trans_ms = (uint16_t)ms;
+        } else if (seq(prop, "gap") || seq(prop, "column-gap") || seq(prop, "row-gap")) {
+            const char *sp = 0;
+            for (const char *p = v; *p; p++) if (*p == ' ') { sp = p; break; }
+            int pct = 0;
+            int a = g_len_val(v, st->fpx, &pct);
+            if (a < 0) a = 0;
+            if (a > 120) a = 120;
+            if (seq(prop, "row-gap")) { st->row_gap = (int16_t)a; }
+            else if (seq(prop, "column-gap")) { st->gap = (int16_t)a; }
+            else if (sp) {
+                int pct2 = 0;
+                int b = g_len_val(sp + 1, st->fpx, &pct2);
+                if (b < 0) b = 0;
+                if (b > 120) b = 120;
+                st->row_gap = (int16_t)a;
+                st->gap = (int16_t)b;
+            } else {
+                st->gap = (int16_t)a;
+                st->row_gap = (int16_t)a;
+            }
+        } else if (seq(prop, "flex-direction")) {
+            if (gf_ci_eq_n(v, "column", 6)) st->flex_dir = (gf_ci_eq_n(v, "column-reverse", 14)) ? GFD_COLREV : GFD_COL;
+            else if (gf_ci_eq_n(v, "row-reverse", 11)) st->flex_dir = GFD_ROWREV;
+            else if (gf_ci_eq_n(v, "column-reverse", 14)) st->flex_dir = GFD_COLREV;
+            else st->flex_dir = GFD_ROW;
+        } else if (seq(prop, "flex-wrap")) {
+            if (gf_ci_eq_n(v, "wrap", 4) || gf_ci_eq_n(v, "wrap-reverse", 12)) st->flex_wrap = 1;
+            else st->flex_wrap = 0;
+        } else if (seq(prop, "justify-content")) {
+            if (gf_ci_eq_n(v, "center", 6)) st->flex_just = GFJ_CENTER;
+            else if (gf_ci_eq_n(v, "flex-end", 8) || gf_ci_eq_n(v, "end", 3) || gf_ci_eq_n(v, "right", 5)) st->flex_just = GFJ_END;
+            else if (gf_ci_eq_n(v, "space-between", 13)) st->flex_just = GFJ_BETWEEN;
+            else if (gf_ci_eq_n(v, "space-around", 12)) st->flex_just = GFJ_AROUND;
+            else if (gf_ci_eq_n(v, "space-evenly", 12)) st->flex_just = GFJ_EVENLY;
+            else st->flex_just = GFJ_START;
+        } else if (seq(prop, "align-items") || seq(prop, "align-self")) {
+            int a = GFA_START;
+            if (gf_ci_eq_n(v, "center", 6)) a = GFA_CENTER;
+            else if (gf_ci_eq_n(v, "flex-end", 8) || gf_ci_eq_n(v, "end", 3)) a = GFA_END;
+            else if (gf_ci_eq_n(v, "stretch", 7)) a = GFA_STRETCH;
+            else if (gf_ci_eq_n(v, "auto", 4)) a = 0xFF;
+            if (seq(prop, "align-items")) st->flex_align = (uint8_t)a;
+            else st->align_self = (uint8_t)a;
+        } else if (seq(prop, "flex") || seq(prop, "flex-grow") || seq(prop, "flex-basis")) {
+            if (seq(prop, "flex-grow")) {
+                int g100 = g_num100(v);
+                if (g100 < 0) g100 = 0;
+                if (g100 > 10000) g100 = 10000;
+                st->flex_grow = (uint16_t)g100;
+            } else if (seq(prop, "flex-basis")) {
+                if (!gf_ci_eq_n(v, "auto", 4) && !gf_ci_eq_n(v, "content", 7) && !gf_ci_eq_n(v, "initial", 7)) {
+                    int pct = 0;
+                    st->flex_basis = (int16_t)g_len_val(v, st->fpx, &pct);
+                    st->has_basis = 1;
+                }
+            } else {
+                if (gf_ci_eq_n(v, "none", 4)) {
+                    st->flex_grow = 0;
+                    st->has_basis = 0;
+                } else if (gf_ci_eq_n(v, "auto", 4)) {
+                    st->flex_grow = 100;
+                    st->has_basis = 0;
+                } else {
+                    const char *p = v;
+                    int tok = 0;
+                    while (*p && tok < 3) {
+                        while (*p == ' ') p++;
+                        if (!*p) break;
+                        const char *ts = p;
+                        while (*p && *p != ' ') p++;
+                        int len = (int)(p - ts);
+                        if (len <= 0) break;
+                        if (g_str_has(ts, "%")) {
+                            /* basis in %% unsupported: treat as auto */
+                            st->has_basis = 0;
+                        } else if (g_str_has(ts, "px") || g_str_has(ts, "em") || g_str_has(ts, "rem")) {
+                            char tb[20];
+                            int l = len > 19 ? 19 : len;
+                            for (int k = 0; k < l; k++) tb[k] = ts[k];
+                            tb[l] = '\0';
+                            int pct = 0;
+                            st->flex_basis = (int16_t)g_len_val(tb, st->fpx, &pct);
+                            st->has_basis = 1;
+                        } else if ((ts[0] >= '0' && ts[0] <= '9') || ts[0] == '.') {
+                            char tb[20];
+                            int l = len > 19 ? 19 : len;
+                            for (int k = 0; k < l; k++) tb[k] = ts[k];
+                            tb[l] = '\0';
+                            int g100 = g_num100(tb);
+                            if (g100 < 0) g100 = 0;
+                            if (g100 > 10000) g100 = 10000;
+                            if (tok == 0) st->flex_grow = (uint16_t)g100;
+                        } else if (gf_ci_eq_n(ts, "auto", 4)) {
+                            st->has_basis = 0;
+                        }
+                        tok++;
+                    }
+                }
+            }
+        } else if (seq(prop, "grid-template-columns")) {
+            g_parse_grid_tpl(st, v);
+        } else if (seq(prop, "grid-template-rows")) {
+            g_parse_rows_tpl(st, v);
+        } else if (seq(prop, "grid-column") || seq(prop, "grid-column-start") || seq(prop, "grid-column-end")) {
+            int span = 1;
+            for (const char *p = v; *p; p++) {
+                if (gf_ci_eq_n(p, "span", 4)) {
+                    p += 4;
+                    while (*p == ' ') p++;
+                    int sv = 0;
+                    while (*p >= '0' && *p <= '9') { sv = sv * 10 + (*p - '0'); p++; }
+                    if (sv > 0) span = sv;
+                }
+            }
+            if (span > 4) span = 4;
+            st->gcol_span = (uint8_t)span;
+        } else if (seq(prop, "object-fit")) {
+            if (gf_ci_eq_n(v, "fill", 4)) st->object_fit = 1;
+            else if (gf_ci_eq_n(v, "cover", 5)) st->object_fit = 2;
+            else if (gf_ci_eq_n(v, "contain", 7)) st->object_fit = 3;
+            else if (gf_ci_eq_n(v, "scale-down", 10)) st->object_fit = 4;
+            else if (gf_ci_eq_n(v, "none", 4)) st->object_fit = 5;
+        } else if (seq(prop, "text-align") || seq(prop, "vertical-align") ||
+                   seq(prop, "float") || seq(prop, "clear") || seq(prop, "cursor") ||
+                   seq(prop, "letter-spacing") || seq(prop, "text-overflow") || seq(prop, "visibility") ||
+                   seq(prop, "content") || seq(prop, "flex-shrink") ||
+                   seq(prop, "min-width") || seq(prop, "animation") || seq(prop, "box-sizing") ||
+                   seq(prop, "white-space") || seq(prop, "user-select") || seq(prop, "pointer-events") ||
+                   seq(prop, "grid-auto-flow") || seq(prop, "order")) {
+            /* accepted and ignored: layout keeps its approximation */
+        }
+    }
+}
+
+static void g_style_inherit(struct g_style *st, const struct g_style *p)
+{
+    for (unsigned i = 0; i < sizeof(*st); i++) ((unsigned char *)st)[i] = 0;
+    st->color = p->color;
+    st->fpx = p->fpx;
+    st->bold = p->bold;
+    st->italic = p->italic;
+    st->mono = p->mono;
+    st->align = p->align;
+    st->pre = p->pre;
+    st->line_h = p->line_h;
+    st->underline = 0;
+    st->eff_bg = p->eff_bg ? p->eff_bg : 0xffffff;
+    st->display = GD_INLINE;
+    st->width_px = st->height_px = -1;
+    st->width_pct = st->height_pct = -1;
+    st->bg = 0;
+    st->has_bg = 0;
+    st->border_c = 0xd0d7de;
+    st->opacity = 255;
+    st->gcol_span = 1;
+    st->align_self = 0xFF;
+    st->row_n = 0;
+}
+
+static void g_style_ua(int ni, struct g_style *st)
+{
+    if (gd_tag_is(ni, "html")) { st->display = GD_BLOCK; }
+    else if (gd_tag_is(ni, "body")) {
+        st->display = GD_BLOCK;
+        st->mt = st->mb = st->ml = st->mr = 0;
+        st->color = 0x1f2328;
+        g_page_bg = 0xffffff;
+    } else if (gd_tag_is(ni, "div") || gd_tag_is(ni, "section") || gd_tag_is(ni, "article") ||
+               gd_tag_is(ni, "header") || gd_tag_is(ni, "footer") || gd_tag_is(ni, "main") ||
+               gd_tag_is(ni, "nav") || gd_tag_is(ni, "aside") || gd_tag_is(ni, "figure") ||
+               gd_tag_is(ni, "figcaption") || gd_tag_is(ni, "form") || gd_tag_is(ni, "fieldset") ||
+               gd_tag_is(ni, "details") || gd_tag_is(ni, "address") || gd_tag_is(ni, "center")) {
+        st->display = GD_BLOCK;
+    } else if (gd_tag_is(ni, "p")) {
+        st->display = GD_BLOCK;
+        st->mt = st->mb = g_z(8);
+    } else if (gd_tag_is(ni, "h1")) {
+        st->display = GD_BLOCK; st->fpx = (int16_t)g_z(28); st->bold = 1;
+        st->mt = st->mb = (int16_t)g_z(10);
+    } else if (gd_tag_is(ni, "h2")) {
+        st->display = GD_BLOCK; st->fpx = (int16_t)g_z(22); st->bold = 1;
+        st->mt = (int16_t)g_z(12); st->mb = (int16_t)g_z(6);
+    } else if (gd_tag_is(ni, "h3")) {
+        st->display = GD_BLOCK; st->fpx = (int16_t)g_z(17); st->bold = 1;
+        st->mt = (int16_t)g_z(10); st->mb = (int16_t)g_z(5);
+    } else if (gd_tag_is(ni, "h4")) {
+        st->display = GD_BLOCK; st->bold = 1; st->mt = (int16_t)g_z(8); st->mb = (int16_t)g_z(4);
+    } else if (gd_tag_is(ni, "h5") || gd_tag_is(ni, "h6")) {
+        st->display = GD_BLOCK; st->bold = 1; st->fpx = (int16_t)g_z(11);
+        st->color = 0x57606a; st->mt = (int16_t)g_z(6); st->mb = (int16_t)g_z(3);
+    } else if (gd_tag_is(ni, "strong") || gd_tag_is(ni, "b")) {
+        st->bold = 1;
+    } else if (gd_tag_is(ni, "em") || gd_tag_is(ni, "i") || gd_tag_is(ni, "cite") ||
+               gd_tag_is(ni, "var") || gd_tag_is(ni, "dfn")) {
+        st->italic = 1;
+    } else if (gd_tag_is(ni, "u") || gd_tag_is(ni, "ins")) {
+        st->underline = 1;
+    } else if (gd_tag_is(ni, "s") || gd_tag_is(ni, "del") || gd_tag_is(ni, "strike")) {
+        st->color = 0x6e7781;
+    } else if (gd_tag_is(ni, "small") || gd_tag_is(ni, "sub") || gd_tag_is(ni, "sup")) {
+        st->fpx = (int16_t)g_z(11);
+    } else if (gd_tag_is(ni, "big")) {
+        st->fpx = (int16_t)g_z(17);
+    } else if (gd_tag_is(ni, "mark")) {
+        st->bg = 0xfff8c5; st->has_bg = 1;
+    } else if (gd_tag_is(ni, "code") || gd_tag_is(ni, "kbd") || gd_tag_is(ni, "samp") ||
+               gd_tag_is(ni, "tt")) {
+        st->mono = 1; st->fpx = (int16_t)g_z(11);
+        st->bg = 0xeff1f3; st->has_bg = 1;
+    } else if (gd_tag_is(ni, "pre")) {
+        st->display = GD_BLOCK; st->mono = 1; st->fpx = (int16_t)g_z(13);
+        st->pre = 1; st->bg = 0xf6f8fa; st->has_bg = 1;
+        st->mt = st->mb = (int16_t)g_z(8);
+        st->pt = st->pb = (int16_t)g_z(8); st->pl = st->pr = (int16_t)g_z(10);
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1; st->radius = 6;
+    } else if (gd_tag_is(ni, "blockquote")) {
+        st->display = GD_BLOCK; st->mt = st->mb = (int16_t)g_z(8);
+        st->pl = (int16_t)g_z(12); st->color = 0x57606a;
+        st->border_w = 3; st->border_c = 0xd0d7de; st->has_border = 1;
+    } else if (gd_tag_is(ni, "a")) {
+        char h[8];
+        if (gd_get_attr(ni, "href", h, sizeof h)) {
+            st->color = 0x0969da; st->underline = 1;
+        }
+    } else if (gd_tag_is(ni, "ul") || gd_tag_is(ni, "ol")) {
+        st->display = GD_BLOCK;
+        st->mt = st->mb = (int16_t)g_z(6);
+        st->pl = (int16_t)g_z(24);
+    } else if (gd_tag_is(ni, "li")) {
+        st->display = GD_LI;
+        st->mb = (int16_t)g_z(2);
+    } else if (gd_tag_is(ni, "dl")) {
+        st->display = GD_BLOCK; st->mt = st->mb = (int16_t)g_z(6);
+    } else if (gd_tag_is(ni, "dt")) {
+        st->display = GD_BLOCK; st->bold = 1;
+    } else if (gd_tag_is(ni, "dd")) {
+        st->display = GD_BLOCK; st->ml = (int16_t)g_z(20); st->mb = (int16_t)g_z(2);
+    } else if (gd_tag_is(ni, "hr")) {
+        st->display = GD_BLOCK; st->mt = st->mb = (int16_t)g_z(8);
+        st->height_px = 1; st->height_pct = -1; st->bg = 0xd0d7de; st->has_bg = 1;
+    } else if (gd_tag_is(ni, "table")) {
+        st->display = GD_TABLE; st->mt = st->mb = (int16_t)g_z(8);
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1;
+    } else if (gd_tag_is(ni, "tr")) {
+        st->display = GD_ROW;
+    } else if (gd_tag_is(ni, "td") || gd_tag_is(ni, "th")) {
+        st->display = GD_CELL;
+        st->pt = st->pb = st->pl = st->pr = (int16_t)g_z(5);
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1;
+        if (gd_tag_is(ni, "th")) { st->bold = 1; st->bg = 0xf6f8fa; st->has_bg = 1; }
+    } else if (gd_tag_is(ni, "thead") || gd_tag_is(ni, "tbody") || gd_tag_is(ni, "tfoot")) {
+        st->display = GD_BLOCK;
+    } else if (gd_tag_is(ni, "caption")) {
+        st->display = GD_BLOCK; st->bold = 1; st->align = 1;
+        st->mb = (int16_t)g_z(4);
+    } else if (gd_tag_is(ni, "br")) {
+        st->display = GD_INLINE;
+    } else if (gd_tag_is(ni, "img")) {
+        st->display = GD_IBLOCK;
+    } else if (gd_tag_is(ni, "input")) {
+        st->display = GD_IBLOCK;
+        st->height_px = (int16_t)g_z(24); st->height_pct = -1;
+        st->pl = st->pr = (int16_t)g_z(6);
+    } else if (gd_tag_is(ni, "button")) {
+        st->display = GD_IBLOCK;
+        st->bg = 0xf6f8fa; st->has_bg = 1;
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1; st->radius = 6;
+        st->pt = st->pb = (int16_t)g_z(5); st->pl = st->pr = (int16_t)g_z(10);
+        st->bold = 1;
+    } else if (gd_tag_is(ni, "textarea") || gd_tag_is(ni, "select")) {
+        st->display = GD_IBLOCK;
+        st->bg = 0xffffff; st->has_bg = 1;
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1; st->radius = 5;
+        st->pt = st->pb = (int16_t)g_z(4); st->pl = st->pr = (int16_t)g_z(6);
+        if (gd_tag_is(ni, "textarea")) { st->width_px = (int16_t)g_z(240); st->height_px = (int16_t)g_z(64); st->height_pct = -1; }
+    } else if (gd_tag_is(ni, "canvas")) {
+        st->display = GD_IBLOCK;
+        st->width_px = (int16_t)g_z(300); st->height_px = (int16_t)g_z(150);
+        st->bg = 0xffffff; st->has_bg = 1;
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1;
+    } else if (gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe")) {
+        st->display = GD_IBLOCK;
+        st->width_px = (int16_t)g_z(280); st->height_px = (int16_t)g_z(158);
+        st->bg = 0x111827; st->has_bg = 1;
+    } else if (gd_tag_is(ni, "head") || gd_tag_is(ni, "script") || gd_tag_is(ni, "style") ||
+               gd_tag_is(ni, "title") || gd_tag_is(ni, "meta") || gd_tag_is(ni, "link") ||
+               gd_tag_is(ni, "noscript") || gd_tag_is(ni, "template")) {
+        st->display = GD_NONE;
+    } else if (gd_tag_is(ni, "span") || gd_tag_is(ni, "label") || gd_tag_is(ni, "font") ||
+               gd_tag_is(ni, "abbr") || gd_tag_is(ni, "time") || gd_tag_is(ni, "q") ||
+               gd_tag_is(ni, "sub") || gd_tag_is(ni, "sup")) {
+        st->display = GD_INLINE;
+    } else if (gd_tag_is(ni, "option") || gd_tag_is(ni, "optgroup")) {
+        st->display = GD_NONE;
+    } else {
+        st->display = GD_INLINE;
+    }
+}
+
+static void g_style_attrs(int ni, struct g_style *st)
+{
+    char v[160];
+    if (gd_get_attr(ni, "align", v, sizeof v)) {
+        if (gf_ci_eq_n(v, "center", 6)) st->align = 1;
+        else if (gf_ci_eq_n(v, "right", 5)) st->align = 2;
+        else if (gf_ci_eq_n(v, "left", 4)) st->align = 0;
+    }
+    if (gd_get_attr(ni, "bgcolor", v, sizeof v)) {
+        uint32_t c;
+        if (gf_parse_color(v, &c)) { st->bg = c; st->has_bg = 1; }
+    }
+    if (gd_get_attr(ni, "color", v, sizeof v)) {
+        uint32_t c;
+        if (gf_parse_color(v, &c)) st->color = c;
+    }
+    if (gd_get_attr(ni, "width", v, sizeof v)) {
+        int pct = 0;
+        int w = g_len_val(v, 13, &pct);
+        if (pct) { if (w > 100) w = 100; st->width_pct = (int16_t)w; st->width_px = -1; }
+        else if (w > 0) { st->width_px = (int16_t)w; st->width_pct = -1; }
+    }
+    if (gd_get_attr(ni, "height", v, sizeof v)) {
+        int pct = 0;
+        int h = g_len_val(v, 13, &pct);
+        if (!pct && h > 0) { st->height_px = (int16_t)h; st->height_pct = -1; }
+    }
+    if (gd_tag_is(ni, "font")) {
+        if (gd_get_attr(ni, "size", v, sizeof v) && v[0] >= '1' && v[0] <= '7') {
+            static const int sz[8] = {0, 10, 11, 13, 17, 20, 24, 28};
+            st->fpx = (int16_t)g_z(sz[v[0] - '0']);
+        }
+        if (gd_get_attr(ni, "face", v, sizeof v) && seq_ci(v, "mono")) st->mono = 1;
+    }
+    if (gd_tag_is(ni, "input")) {
+        if (gd_get_attr(ni, "type", v, sizeof v)) {
+            if (gf_ci_eq_n(v, "hidden", 6)) st->display = GD_NONE;
+            if (gf_ci_eq_n(v, "submit", 6) || gf_ci_eq_n(v, "button", 6) ||
+                gf_ci_eq_n(v, "reset", 5)) {
+                st->bg = 0xf6f8fa; st->has_bg = 1;
+                st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1; st->radius = 6;
+                st->pt = st->pb = (int16_t)g_z(4); st->pl = st->pr = (int16_t)g_z(10);
+                st->bold = 1;
+                if (gf_ci_eq_n(v, "submit", 6)) st->bg = 0x0969da;
+            }
+        }
+        if (st->height_px < 0) { st->height_px = (int16_t)g_z(26); st->height_pct = -1; }
+        if (!st->has_bg) { st->bg = 0xffffff; st->has_bg = 1; }
+        if (!st->has_border) { st->border_w = 1; st->border_c = 0x8c959f; st->has_border = 1; st->radius = 5; }
+    }
+    if (gd_tag_is(ni, "textarea")) {
+        if (!st->has_bg) { st->bg = 0xffffff; st->has_bg = 1; }
+        if (!st->has_border) { st->border_w = 1; st->border_c = 0x8c959f; st->has_border = 1; st->radius = 5; }
+        st->height_px = (int16_t)g_z(64); st->height_pct = -1;
+    }
+    if (gd_tag_is(ni, "select")) {
+        if (!st->has_bg) { st->bg = 0xffffff; st->has_bg = 1; }
+        if (!st->has_border) { st->border_w = 1; st->border_c = 0x8c959f; st->has_border = 1; st->radius = 5; }
+        st->height_px = (int16_t)g_z(26); st->height_pct = -1;
+    }
+    if (gd_tag_is(ni, "img")) {
+        if (!st->has_bg) { st->bg = 0xf1f3f6; st->has_bg = 1; }
+    }
+    if (gd_tag_is(ni, "body")) {
+        if (gd_get_attr(ni, "bgcolor", v, sizeof v)) {
+            uint32_t c;
+            if (gf_parse_color(v, &c)) g_page_bg = c;
+        }
+        if (gd_get_attr(ni, "text", v, sizeof v)) {
+            uint32_t c;
+            if (gf_parse_color(v, &c)) st->color = c;
+        }
+    }
+}
+
+static int g_style_for(int ni, const struct g_style *parent, struct g_style *out);
+
+static void g_apply_rules(int ni, struct g_style *st, const struct g_style *parent)
+{
+    int matches[24];
+    int specs[24];
+    int nm = 0;
+    for (int r = 0; r < g_rules_n && nm < 24; r++) {
+        int sp = 0;
+        if (g_sel_match(g_rules[r].sel, slen(g_rules[r].sel), ni, &sp)) {
+            matches[nm] = r; specs[nm] = sp; nm++;
+        }
+    }
+    /* insertion sort by (spec, order) ascending, 24 items max */
+    for (int a = 1; a < nm; a++) {
+        int mr = matches[a], ms = specs[a];
+        int b = a - 1;
+        while (b >= 0 && (specs[b] > ms ||
+                          (specs[b] == ms && g_rules[matches[b]].order > g_rules[mr].order))) {
+            matches[b + 1] = matches[b]; specs[b + 1] = specs[b]; b--;
+        }
+        matches[b + 1] = mr; specs[b + 1] = ms;
+    }
+    for (int a = 0; a < nm; a++) {
+        struct g_rule *r = &g_rules[matches[a]];
+        g_apply_decl(st, r->decl, slen(r->decl));
+    }
+    if (gd[ni].style_off) {
+        const char *inl = gd_attr_s(ni, gd[ni].style_off);
+        g_apply_decl(st, inl, slen(inl));
+    }
+    (void)parent;
+}
+
+static int g_style_for(int ni, const struct g_style *parent, struct g_style *out)
+{
+    if (ni < 0 || ni >= gd_n) {
+        if (parent) { for (unsigned i = 0; i < sizeof(*out); i++) ((unsigned char *)out)[i] = ((const unsigned char *)parent)[i]; }
+        return 0;
+    }
+    struct gd_node *n = &gd[ni];
+    if (n->type == 3) {
+        if (parent) { for (unsigned i = 0; i < sizeof(*out); i++) ((unsigned char *)out)[i] = ((const unsigned char *)parent)[i]; }
+        else g_style_inherit(out, &(struct g_style){.fpx = 13, .color = 0x1f2328, .display = GD_INLINE, .eff_bg = 0xffffff, .width_px = -1, .height_px = -1, .width_pct = -1, .height_pct = -1});
+        return n->parent >= 0 ? n->parent : -1;
+    }
+    static const struct g_style base = { .color = 0x1f2328, .fpx = 13, .display = GD_INLINE,
+                                         .eff_bg = 0xffffff,
+                                         .width_px = -1, .height_px = -1, .width_pct = -1, .height_pct = -1 };
+    if (parent) g_style_inherit(out, parent);
+    else g_style_inherit(out, &base);
+    if (!parent) out->color = 0x1f2328;
+    g_style_ua(ni, out);
+    /* re-apply inheritance for properties UA resets without wanting to cut links etc. */
+    if (parent) {
+        /* Alignment and pre are inherited unless UA set something? UA doesn't set them. */
+        if (out->fpx == 0) out->fpx = parent->fpx;
+    }
+    g_style_attrs(ni, out);
+    g_apply_rules(ni, out, parent);
+    if (ni == g_hover_node && g_allow_hover && g_hover_progress < 256) {
+        struct g_style base;
+        int save = g_allow_hover;
+        g_allow_hover = 0;
+        g_style_for(ni, parent, &base);
+        g_allow_hover = save;
+        int dur = out->trans_ms > base.trans_ms ? out->trans_ms : base.trans_ms;
+        if (dur > 0) {
+            g_hover_trans_ms = dur;
+            int t = g_hover_progress;
+            if (t < 0) t = 0;
+            if (t > 256) t = 256;
+            out->color = gf_mix(base.color, out->color, t);
+            out->bg = gf_mix(base.bg, out->bg, t);
+            out->border_c = gf_mix(base.border_c, out->border_c, t);
+            out->opacity = (uint8_t)(base.opacity + ((((int)out->opacity - base.opacity) * t) >> 8));
+            out->tr_x = (int16_t)(base.tr_x + ((((int)out->tr_x - base.tr_x) * t) >> 8));
+            out->tr_y = (int16_t)(base.tr_y + ((((int)out->tr_y - base.tr_y) * t) >> 8));
+            if (base.has_bg) out->has_bg = 1;
+            if (base.has_border) out->has_border = 1;
+        }
+    }
+    if (out->fpx < 8) out->fpx = 8;
+    if (out->has_bg) out->eff_bg = out->bg;
+    {
+        /* Real pages style their own background; local fixtures written for the
+         * old dark terminal sometimes paint near-white text on the default
+         * white page. Keep such text readable by darkening it when the
+         * effective background is light. */
+        uint32_t c = out->color, b = out->eff_bg;
+        int lc = (gf_red(c) * 299 + gf_green(c) * 587 + gf_blue(c) * 114) / 1000;
+        int lb = (gf_red(b) * 299 + gf_green(b) * 587 + gf_blue(b) * 114) / 1000;
+        if (lc >= 235 && lb >= 200 && lb - lc < 40)
+            out->color = 0x1f2328;
+    }
+    if (gd_tag_is(ni, "a") && parent) {
+        /* A rule may colour a link; otherwise the UA blue stays. */
+    }
+    return ni;
+}
+
+/* --- display list ----------------------------------------------------- */
+#define GI_MAX 5200
+#define GP_MAX (80 * 1024)
+#define GH_MAX 96
+#define GL_MAX 96
+
+enum { GI_FILL = 1, GI_BORDER, GI_TEXT, GI_IMG, GI_FIELD, GI_VIDEO, GI_SHADOW, GI_CANVAS };
+extern int br_js_canvas_find(const char *id, int *w, int *h);
+extern const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h);
+
+struct g_item {
+    uint8_t type, flags, link, radius;
+    int16_t x, y, w, h;
+    uint32_t color, bg, color2;
+    uint16_t off, len;
+    uint8_t font, pad;
+    uint16_t field;
+    int8_t z;
+    uint8_t alpha, grad, fixed, sticky;
+    int16_t sticky_top;
+};
+
+struct g_hit {
+    int16_t x, y, w, h;
+    uint8_t link;
+    int8_t z;
+    uint8_t fixed, sticky;
+    int16_t sticky_top;
+};
+
+struct g_hover_rect {
+    int16_t node, x, y, w, h;
+};
+static struct g_hover_rect g_hover_rects[96];
+static int g_hover_rects_n;
+
+static struct g_item g_items[GI_MAX];
+static int g_items_n;
+static char g_pool[GP_MAX];
+static unsigned g_pool_n;
+static char g_hrefs[GL_MAX][BR_URL_MAX];
+static int g_hrefs_n;
+static struct g_hit g_hits[512];
+static int g_hits_n;
+static int g_last_hit;
+static int g_page_h;
+
+static int g_pool_add(const char *s, int len)
+{
+    if (len <= 0 || g_pool_n + (unsigned)len + 1 >= GP_MAX) return -1;
+    int off = (int)g_pool_n;
+    for (int i = 0; i < len; i++) g_pool[g_pool_n++] = s[i];
+    g_pool[g_pool_n++] = '\0';
+    return off;
+}
+
+static int g_emit(struct g_item it)
+{
+    if (g_dry) return -1;
+    if (g_items_n >= GI_MAX) return -1;
+    int idx = g_items_n++;
+    g_items[idx] = it;
+    return idx;
+}
+
+static void g_hit_add(int x, int y, int w, int h, int link)
+{
+    if (g_dry || link < 0) return;
+    if (g_hits_n >= 512) return;
+    struct g_hit *hh = &g_hits[g_hits_n++];
+    hh->x = (int16_t)x; hh->y = (int16_t)y; hh->w = (int16_t)w;
+    hh->h = (int16_t)h; hh->link = (uint8_t)link;
+    hh->z = 0; hh->fixed = 0; hh->sticky = 0; hh->sticky_top = -1;
+}
+
+static int g_href_register(const char *href)
+{
+    for (int i = 0; i < g_hrefs_n; i++) if (seq(g_hrefs[i], href)) return i;
+    if (g_hrefs_n >= GL_MAX) return -1;
+    scopy(g_hrefs[g_hrefs_n], BR_URL_MAX, href);
+    return g_hrefs_n++;
+}
+
+static int g_style_font(const struct g_style *st)
+{
+    return gf_font_index(st->fpx, st->mono);
+}
+
+static int g_line_h(const struct g_style *st)
+{
+    if (st->line_h > 0) return st->line_h;
+    return gf_fonts[g_style_font(st)]->line_h + 1;
+}
+
+static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
+                             const struct g_style *st)
+{
+    if (g_dry || item_idx < 0) return;
+    if (w <= 0 || h <= 0) { g_items[item_idx].h = 0; return; }
+    g_items[item_idx].x = (int16_t)x;
+    g_items[item_idx].y = (int16_t)y;
+    g_items[item_idx].w = (int16_t)w;
+    g_items[item_idx].h = (int16_t)h;
+    if (st->has_border && st->border_w > 0 && !st->has_bg) {
+        /* turn the placeholder into the border ring */
+        g_items[item_idx].type = GI_BORDER;
+        g_items[item_idx].color = st->border_c;
+        g_items[item_idx].radius = (uint8_t)st->radius;
+        g_items[item_idx].field = (uint16_t)st->border_w;
+        g_items[item_idx].alpha = st->opacity;
+    } else {
+        g_items[item_idx].type = GI_FILL;
+        g_items[item_idx].color = st->bg;
+        g_items[item_idx].radius = (uint8_t)st->radius;
+        g_items[item_idx].alpha = st->opacity;
+        if (st->has_grad) {
+            g_items[item_idx].color = st->grad_c1;
+            g_items[item_idx].color2 = st->grad_c2;
+            g_items[item_idx].grad = (uint8_t)(st->grad_angle + 1);
+        }
+    }
+}
+
+/* --- images ----------------------------------------------------------- */
+#define GIMG_SLOTS 10
+#define GIMG_POOL (560 * 1024)
+static uint8_t g_img_pool[GIMG_POOL];
+static unsigned g_img_pool_n;
+static unsigned char g_img_file[BR_IMG_FILE_MAX];
+
+struct g_img_slot {
+    uint8_t used, state; /* 0 empty, 1 ok, 2 failed */
+    int w, h;
+    uint32_t off;
+    char url[BR_URL_MAX];
+};
+static struct g_img_slot g_img_slots[GIMG_SLOTS];
+
+struct g_pending_img {
+    char url[BR_URL_MAX];
+    int16_t maxw, maxh;
+};
+static struct g_pending_img g_pending[10];
+static int g_pending_n;
+
+static int gfx_img_lookup(const char *url)
+{
+    for (int i = 0; i < GIMG_SLOTS; i++)
+        if (g_img_slots[i].used && g_img_slots[i].state == 1 && seq(g_img_slots[i].url, url))
+            return i;
+    return -1;
+}
+
+static int gfx_img_failed(const char *url)
+{
+    for (int i = 0; i < GIMG_SLOTS; i++)
+        if (g_img_slots[i].used && g_img_slots[i].state == 2 && seq(g_img_slots[i].url, url))
+            return 1;
+    return 0;
+}
+
+static void gfx_img_pending_add(const char *url, int mw, int mh)
+{
+    for (int i = 0; i < g_pending_n; i++)
+        if (seq(g_pending[i].url, url)) {
+            if (mw > g_pending[i].maxw) g_pending[i].maxw = (int16_t)mw;
+            if (mh > g_pending[i].maxh) g_pending[i].maxh = (int16_t)mh;
+            return;
+        }
+    if (g_pending_n >= 10) return;
+    scopy(g_pending[g_pending_n].url, BR_URL_MAX, url);
+    g_pending[g_pending_n].maxw = (int16_t)mw;
+    g_pending[g_pending_n].maxh = (int16_t)mh;
+    g_pending_n++;
+}
+
+static int gfx_img_slot_alloc(void)
+{
+    for (int i = 0; i < GIMG_SLOTS; i++) if (!g_img_slots[i].used) return i;
+    /* Recycle the first slot and rebase the pool: images are a cache. */
+    g_img_pool_n = 0;
+    for (int i = 0; i < GIMG_SLOTS; i++) g_img_slots[i].used = 0;
+    return 0;
+}
+
+/* Load one pending image now (blocking on the kernel stack). */
+static void g_img_log_ok(int w, int h, const char *url)
+{
+    char b[240];
+    unsigned long n = 0;
+    const char *p = "gfx: image ok ";
+    while (*p) b[n++] = *p++;
+    int vals[2] = { w, h };
+    for (int k = 0; k < 2; k++) {
+        char num[12];
+        int m = 0, v = vals[k];
+        if (v == 0) num[m++] = '0';
+        while (v > 0 && m < 11) { num[m++] = (char)('0' + v % 10); v /= 10; }
+        while (m > 0 && n < 200) b[n++] = num[--m];
+        if (k == 0 && n < 210) b[n++] = 'x';
+    }
+    if (n < 210) b[n++] = ' ';
+    for (unsigned long i = 0; url && url[i] && n < 230; i++) b[n++] = url[i];
+    b[n++] = '\n';
+    wc_write(STDOUT_FILENO, b, n);
+}
+
+static int gfx_img_load(const char *url, int mw, int mh)
+{
+    if (gfx_img_lookup(url) >= 0) return 1;
+    if (gfx_img_failed(url)) return 0;
+    if (mw < 8) mw = 8;
+    if (mh < 8) mh = 8;
+    if (mw > 480) mw = 480;
+    if (mh > 300) mh = 300;
+    int r = fetch_sync(url);
+    if (r != 0) {
+        int sl = gfx_img_slot_alloc();
+        g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
+        scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+        return 0;
+    }
+    unsigned long fl = read_net_into(g_img_file, sizeof g_img_file);
+    if (fl < 16) {
+        int sl = gfx_img_slot_alloc();
+        g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
+        scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+        return 0;
+    }
+    unsigned long need = (unsigned long)mw * (unsigned long)mh * 3UL;
+    if (g_img_pool_n + need > GIMG_POOL) {
+        g_img_pool_n = 0;
+        for (int i = 0; i < GIMG_SLOTS; i++) g_img_slots[i].used = 0;
+    }
+    unsigned long off = g_img_pool_n;
+    int ow = 0, oh = 0;
+    int jr = jpeg_decode_ex(g_img_file, (int)fl, g_img_pool + off,
+                            (int)(GIMG_POOL - off), mw, mh, &ow, &oh);
+    if (jr != JPEG_OK || ow <= 0 || oh <= 0) {
+        int sl = gfx_img_slot_alloc();
+        g_img_slots[sl].used = 1; g_img_slots[sl].state = 2;
+        scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+        return 0;
+    }
+    g_img_pool_n = off + (unsigned long)ow * (unsigned long)oh * 3UL;
+    int sl = gfx_img_slot_alloc();
+    g_img_slots[sl].used = 1; g_img_slots[sl].state = 1;
+    g_img_slots[sl].off = (uint32_t)off;
+    g_img_slots[sl].w = ow; g_img_slots[sl].h = oh;
+    scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+    g_img_log_ok(ow, oh, url);
+    return 1;
+}
+
+/* --- layout ----------------------------------------------------------- */
+#define GINL_MAX 4
+struct g_inl {
+    int left, right, x, y, line_h, line_h0, max_h, started, align;
+    int last_space;
+    int line_item0, line_hit0, line_max;
+};
+
+struct g_ctx {
+    int depth;
+    int list_ol[8];
+    int list_no[8];
+    int list_depth;
+};
+
+static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst,
+                          struct g_ctx *ctx, int link, int depth);
+
+static void g_image_dims(int ni, const struct g_style *st, int cw, int *ow, int *oh,
+                         const char **url_out)
+{
+    static char url[BR_URL_MAX];
+    static char tmp[BR_URL_MAX];
+    url[0] = '\0';
+    if (gd_get_attr(ni, "src", tmp, sizeof tmp)) {
+        /* resolve relative to the current page */
+        char res[BR_URL_MAX];
+        resolve_link(tmp, res);
+        scopy(url, sizeof url, res);
+    }
+    *url_out = url;
+    int w = st->width_px > 0 ? st->width_px : (st->width_pct > 0 ? cw * st->width_pct / 100 : 0);
+    int h = st->height_px > 0 ? st->height_px : (st->height_pct > 0 ? cw * st->height_pct / 100 : 0);
+    int sl = url[0] ? gfx_img_lookup(url) : -1;
+    if (w <= 0 && h <= 0) {
+        if (sl >= 0) { w = g_img_slots[sl].w; h = g_img_slots[sl].h; }
+        else { w = 180; h = 110; }
+    } else if (w > 0 && h <= 0) {
+        if (sl >= 0) h = w * g_img_slots[sl].h / g_img_slots[sl].w;
+        else h = w * 2 / 3;
+    } else if (h > 0 && w <= 0) {
+        if (sl >= 0) w = h * g_img_slots[sl].w / g_img_slots[sl].h;
+        else w = h * 3 / 2;
+    }
+    if (w > cw && cw > 20) { h = h * cw / w; w = cw; }
+    if (w > 480) { h = h * 480 / w; w = 480; }
+    if (h > 300) { w = w * 300 / h; h = 300; }
+    if (w < 8) w = 8;
+    if (h < 8) h = 8;
+    *ow = w; *oh = h;
+}
+
+static void g_inl_start(struct g_inl *in, int x, int y, int w, int base_h, int align)
+{
+    in->left = x; in->right = x + w; in->x = x; in->y = y;
+    in->line_h = base_h; in->line_h0 = base_h; in->max_h = y;
+    in->started = 0; in->align = align; in->last_space = 1;
+    in->line_item0 = g_items_n; in->line_hit0 = g_hits_n; in->line_max = x;
+}
+
+static void g_inl_align_line(struct g_inl *in)
+{
+    if (!g_dry && in->align) {
+        int used = in->line_max - in->left;
+        if (used > 0) {
+            int avail = in->right - in->left;
+            int delta = 0;
+            if (in->align == 1) delta = (avail - used) / 2;
+            else if (in->align == 2) delta = avail - used;
+            if (delta > 0) {
+                for (int i = in->line_item0; i < g_items_n; i++)
+                    g_items[i].x = (int16_t)(g_items[i].x + delta);
+                for (int i = in->line_hit0; i < g_hits_n; i++)
+                    g_hits[i].x = (int16_t)(g_hits[i].x + delta);
+            }
+        }
+    }
+    in->line_item0 = g_items_n;
+    in->line_hit0 = g_hits_n;
+    in->line_max = in->left;
+}
+
+static int g_inl_end(struct g_inl *in)
+{
+    if (in->started) g_inl_align_line(in);
+    int bottom = in->y + (in->started ? in->line_h : 0);
+    return bottom > in->y ? bottom : in->y;
+}
+
+static void g_inl_newline(struct g_inl *in)
+{
+    if (!in->started) { in->y += in->line_h0; return; }
+    g_inl_align_line(in);
+    in->y += in->line_h;
+    in->x = in->left;
+    in->line_h = in->line_h0;
+    in->started = 0;
+    in->last_space = 1;
+}
+
+static void g_inl_break(struct g_inl *in)
+{
+    if (!in->started) return;
+    g_inl_align_line(in);
+    in->y += in->line_h;
+    in->x = in->left;
+    in->line_h = in->line_h0;
+    in->started = 0;
+    in->last_space = 1;
+}
+
+static int g_inl_width(struct g_inl *in)
+{
+    return in->right - in->left;
+}
+
+/* Emit a text run (already measured) at the current position. */
+static void g_emit_text_run(struct g_inl *in, const char *s, int len, const struct g_style *st,
+                            int link, int w)
+{
+    if (g_dry || len <= 0 || w <= 0) return;
+    if (in->align == 1 && !in->started) {
+        /* centre handled by caller shifting x before emission */
+    }
+    int font = g_style_font(st);
+    int flags = (st->bold ? 1 : 0) | (st->italic ? 2 : 0) | (st->underline ? 4 : 0);
+    if (st->has_bg && st->bg) {
+        struct g_item bg = {0};
+        bg.type = GI_FILL;
+        bg.x = (int16_t)(in->x - 1); bg.y = (int16_t)(in->y + 1);
+        bg.w = (int16_t)(w + 2); bg.h = (int16_t)(g_line_h(st) - 2);
+        bg.color = st->bg;
+        g_emit(bg);
+    }
+    int off = g_pool_add(s, len);
+    if (off >= 0) {
+        struct g_item it = {0};
+        it.type = GI_TEXT;
+        it.x = (int16_t)in->x; it.y = (int16_t)in->y;
+        it.w = (int16_t)w; it.h = (int16_t)g_line_h(st);
+        it.color = st->color; it.font = (uint8_t)font; it.flags = (uint8_t)flags;
+        it.link = link >= 0 ? (uint8_t)link : 0xFF;
+        it.off = (uint16_t)off; it.len = (uint16_t)len;
+        it.alpha = st->opacity;
+        g_emit(it);
+    }
+    if (link >= 0) g_hit_add(in->x, in->y, w, g_line_h(st), link);
+    if (in->x + w > in->line_max) in->line_max = in->x + w;
+}
+
+static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struct g_style *st,
+                       int link, int depth)
+{
+    if (wlen <= 0) return;
+    int font = g_style_font(st);
+    int lh = g_line_h(st);
+    int ww = wc_browser_text_w(word, wlen, font, st->bold);
+    int avail = g_inl_width(in);
+    if (st->pre) {
+        /* Preformatted: break only when the box is full. */
+        if (in->x + ww > in->right && in->started) g_inl_newline(in);
+        in->started = 1;
+        in->line_h = lh > in->line_h ? lh : in->line_h;
+        g_emit_text_run(in, word, wlen, st, link, ww);
+        in->x += ww;
+        return;
+    }
+    if (ww > avail && avail > 20) {
+        /* Break a too-long word by characters. */
+        int start = 0;
+        while (start < wlen) {
+            int end = start, cw = 0;
+            while (end < wlen) {
+                int used;
+                unsigned cp = gf_utf8_next(word + end, wlen - end, &used);
+                if (used <= 0) break;
+                int cwid = gf_text_w(word + end, used, font, st->bold);
+                (void)cp;
+                if (cw + cwid > avail && end > start) break;
+                cw += cwid;
+                end += used;
+            }
+            if (in->started && in->x + cw > in->right) g_inl_newline(in);
+            if (!in->started) { in->x = in->left; in->started = 1; }
+            in->line_h = lh > in->line_h ? lh : in->line_h;
+            g_emit_text_run(in, word + start, end - start, st, link, cw);
+            in->x += cw;
+            start = end;
+            if (start < wlen) g_inl_newline(in);
+        }
+        return;
+    }
+    if (wc_browser_inline_wrap(in->x, in->left, in->right, in->started, ww)) g_inl_newline(in);
+    if (!in->started) {
+        in->x = in->left;
+        in->started = 1;
+    }
+    in->line_h = lh > in->line_h ? lh : in->line_h;
+    g_emit_text_run(in, word, wlen, st, link, ww);
+    in->x += ww;
+}
+
+static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
+                         struct g_ctx *ctx, int link, int depth);
+
+static void g_inline_text_node(int ni, const struct g_style *st, struct g_inl *in, int link)
+{
+    const char *s = &gd_txt[gd[ni].toff];
+    int len = gd[ni].tlen;
+    if (len <= 0) return;
+    static char word[1024];
+    int wl = 0;
+    int i = 0;
+    if (st->pre) {
+        while (i < len) {
+            char c = s[i++];
+            if (c == '\n') {
+                if (wl > 0) { g_inl_word(in, word, wl, st, link, 0); wl = 0; }
+                g_inl_align_line(in);
+                in->y += in->line_h > 0 ? in->line_h : g_line_h(st);
+                in->x = in->left; in->line_h = g_line_h(st); in->started = 1;
+                continue;
+            }
+            if (c == '\t') {
+                if (wl + 4 < (int)sizeof word) { for (int k = 0; k < 4; k++) word[wl++] = ' '; }
+                continue;
+            }
+            if (wl >= (int)sizeof word - 2) {
+                g_inl_word(in, word, wl, st, link, 0);
+                wl = 0;
+            }
+            word[wl++] = c;
+        }
+        if (wl > 0) g_inl_word(in, word, wl, st, link, 0);
+        return;
+    }
+    while (i < len) {
+        unsigned char c = (unsigned char)s[i];
+        if (c == '\n' || c == '\r' || c == '\t' || c == ' ') {
+            if (wl > 0) { g_inl_word(in, word, wl, st, link, 0); wl = 0; }
+            if (!in->last_space && in->started) {
+                int spw = gf_text_w(" ", 1, g_style_font(st), st->bold) + (st->fpx >= 17 ? 2 : 1);
+                if (in->x + spw > in->right) {
+                    g_inl_newline(in);
+                } else {
+                    in->x += spw;
+                    in->last_space = 1;
+                }
+            }
+            i++;
+            continue;
+        }
+        if (c < 0x20) { i++; continue; }
+        in->last_space = 0;
+        if (wl >= (int)sizeof word - 2) {
+            g_inl_word(in, word, wl, st, link, 0);
+            wl = 0;
+        }
+        word[wl++] = (char)c;
+        i++;
+    }
+    if (wl > 0) g_inl_word(in, word, wl, st, link, 0);
+}
+
+static int g_find_field_kind(int ni, int *is_submit)
+{
+    /* mirror browser.c open_tag: every input except hidden/submit/button/reset is a field */
+    *is_submit = 0;
+    if (!gd_tag_is(ni, "input")) return -1;
+    char type[20];
+    type[0] = '\0';
+    gd_get_attr(ni, "type", type, sizeof type);
+    if (gf_ci_eq_n(type, "hidden", 6)) return -2;
+    if (gf_ci_eq_n(type, "submit", 6)) { *is_submit = 1; return -3; }
+    if (gf_ci_eq_n(type, "button", 6)) { *is_submit = 2; return -3; }
+    if (gf_ci_eq_n(type, "reset", 5)) { *is_submit = 3; return -3; }
+    if (gf_ci_eq_n(type, "checkbox", 8)) return -4;
+    if (gf_ci_eq_n(type, "radio", 5)) return -5;
+    return 0;
+}
+
+static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
+                         struct g_ctx *ctx, int link, int depth)
+{
+    int x = 0, y = 0, w = 0, h = 0;
+    enum { BX_IMG, BX_INPUT, BX_BUTTON, BX_SELECT, BX_TEXTAREA, BX_VIDEO, BX_CANVAS } kind = BX_IMG;
+    int is_submit = 0;
+    if (gd_tag_is(ni, "img")) {
+        kind = BX_IMG;
+        static char urlbuf[BR_URL_MAX];
+        const char *u = "";
+        g_image_dims(ni, st, g_inl_width(in), &w, &h, &u);
+        scopy(urlbuf, sizeof urlbuf, u);
+        if (urlbuf[0] && gfx_img_lookup(urlbuf) < 0 && !gfx_img_failed(urlbuf))
+            gfx_img_pending_add(urlbuf, w, h);
+    } else if (gd_tag_is(ni, "input")) {
+        kind = BX_INPUT;
+        int fk = g_find_field_kind(ni, &is_submit);
+        char val[64];
+        val[0] = '\0';
+        gd_get_attr(ni, "value", val, sizeof val);
+        char type[20];
+        type[0] = '\0';
+        gd_get_attr(ni, "type", type, sizeof type);
+        if (fk == -3) {
+            const char *label = val[0] ? val : (is_submit == 1 ? "Submit" : (is_submit == 2 ? "Button" : "Reset"));
+            w = gf_text_w(label, slen(label), g_style_font(st), st->bold) + st->pl + st->pr + st->border_w * 2 + 8;
+            h = st->height_px > 0 ? st->height_px : g_z(26);
+            if (w < 48) w = 48;
+        } else {
+            w = st->width_px > 0 ? st->width_px : g_z(190);
+            if (st->width_pct > 0) w = g_inl_width(in) * st->width_pct / 100;
+            h = st->height_px > 0 ? st->height_px : g_z(26);
+            if (w > g_inl_width(in) && g_inl_width(in) > 40) w = g_inl_width(in);
+            (void)fk;
+        }
+    } else if (gd_tag_is(ni, "button")) {
+        kind = BX_BUTTON;
+        char lab[80];
+        lab[0] = '\0';
+        /* measure text of children (plain text only) */
+        int tl = 0;
+        for (int c = gd[ni].first; c >= 0; c = gd[c].next) {
+            if (gd[c].type == 3) {
+                int n = gd[c].tlen;
+                const char *s = &gd_txt[gd[c].toff];
+                for (int k = 0; k < n && tl < 79; k++) lab[tl++] = s[k];
+            }
+        }
+        lab[tl] = '\0';
+        w = gf_text_w(lab, tl, g_style_font(st), st->bold) + st->pl + st->pr + st->border_w * 2 + 10;
+        if (w < 54) w = 54;
+        h = st->height_px > 0 ? st->height_px : g_z(28);
+    } else if (gd_tag_is(ni, "select")) {
+        kind = BX_SELECT;
+        w = st->width_px > 0 ? st->width_px : g_z(150);
+        h = st->height_px > 0 ? st->height_px : g_z(26);
+    } else if (gd_tag_is(ni, "textarea")) {
+        kind = BX_TEXTAREA;
+        w = st->width_px > 0 ? st->width_px : g_z(240);
+        if (st->width_pct > 0) w = g_inl_width(in) * st->width_pct / 100;
+        h = st->height_px > 0 ? st->height_px : g_z(64);
+        if (w > g_inl_width(in) && g_inl_width(in) > 40) w = g_inl_width(in);
+    } else if (gd_tag_is(ni, "canvas")) {
+        kind = BX_CANVAS;
+        w = st->width_px > 0 ? st->width_px : g_z(300);
+        h = st->height_px > 0 ? st->height_px : g_z(150);
+        if (w > g_inl_width(in) && g_inl_width(in) > 40) { h = h * g_inl_width(in) / w; w = g_inl_width(in); }
+    } else {
+        kind = BX_VIDEO;
+        w = st->width_px > 0 ? st->width_px : g_z(300);
+        h = st->height_px > 0 ? st->height_px : g_z(170);
+        if (w > g_inl_width(in) && g_inl_width(in) > 40) { h = h * g_inl_width(in) / w; w = g_inl_width(in); }
+    }
+    if (st->width_pct > 0 && kind == BX_IMG) w = g_inl_width(in) * st->width_pct / 100;
+    if (w < 8) w = 8;
+    if (h < 8) h = 8;
+    if (in->x + w > in->right && in->started) g_inl_newline(in);
+    if (!in->started) { in->x = in->left; in->started = 1; }
+    if (h > in->line_h - 4) in->line_h = h + 4;
+    x = in->x;
+    y = in->y + (in->line_h - h) / 2;
+    if (y < in->y) y = in->y;
+
+    struct g_item it = {0};
+    if (kind == BX_IMG) {
+        const char *us = gd_attr_s(ni, gd[ni].src_off);
+        char res[BR_URL_MAX];
+        res[0] = '\0';
+        if (us[0]) { resolve_link(us, res); }
+        int sl = res[0] ? gfx_img_lookup(res) : -1;
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        it.flags = 0;
+        if (sl >= 0) {
+            it.type = GI_IMG; it.field = (uint16_t)sl;
+            /* object-fit: contain keeps the legacy centred aspect fit;
+             * fill stretches, cover crops in the paint loop, scale-down never
+             * enlarges past the natural size, none keeps natural pixels. */
+            int fit = st->object_fit;
+            int dw = w, dh = h, ix = x, iy = y;
+            int sw = g_img_slots[sl].w, sh = g_img_slots[sl].h;
+            if (fit == 1) {
+                /* fill: the box itself */
+            } else if (fit == 2) {
+                it.flags |= 0x10;
+            } else if (fit == 5) {
+                dw = sw > 0 ? sw : w;
+                dh = sh > 0 ? sh : h;
+                ix = x + (w - dw) / 2;
+                iy = y + (h - dh) / 2;
+            } else if (sw > 0 && sh > 0) {
+                if (dw * sh > dh * sw) { dw = dh * sw / sh; }
+                else { dh = dw * sh / sw; }
+                if (fit == 4 && dw > sw) { dw = sw; dh = sh; }
+                ix = x + (w - dw) / 2;
+                iy = y + (h - dh) / 2;
+            }
+            it.x = (int16_t)ix;
+            it.y = (int16_t)iy;
+            it.w = (int16_t)dw; it.h = (int16_t)dh;
+            if (fit) g_n_objectfit++;
+            g_emit(it);
+        } else {
+            /* placeholder: grey box with a small picture glyph */
+            it.type = GI_FILL; it.color = 0xe6e9ee; it.radius = 6;
+            g_emit(it);
+            struct g_item ph = {0};
+            ph.type = GI_TEXT; ph.x = (int16_t)(x + 6); ph.y = (int16_t)(y + 4);
+            ph.color = 0x8c959f; ph.font = 1; ph.link = 0xFF;
+            int off = g_pool_add("\xC2\xB7" " image", 8);
+            ph.off = (uint16_t)(off < 0 ? 0 : off); ph.len = (uint16_t)(off < 0 ? 0 : 8);
+            ph.w = (int16_t)w; ph.h = (int16_t)h;
+            g_emit(ph);
+        }
+        if (res[0]) {
+            int pi = g_href_register(res);
+            (void)pi;
+        }
+    } else if (kind == BX_INPUT) {
+        int fk = g_find_field_kind(ni, &is_submit);
+        if (fk == -2) { /* hidden */ if (link >= 0) g_hit_add(x, y, w, h, link); in->last_space = 0; return; }
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        it.bg = st->bg; it.color = st->border_c; it.radius = (uint8_t)st->radius;
+        it.flags = (uint8_t)(st->has_border ? st->border_w : 0);
+        if (fk == -3) {
+            it.type = GI_FIELD;
+            it.flags = (uint8_t)(is_submit == 1 ? 10 : 11);
+            it.field = 0xFFFE;
+            it.bg = is_submit == 1 ? 0x0969da : 0xf6f8fa;
+            char val[64];
+            val[0] = '\0';
+            gd_get_attr(ni, "value", val, sizeof val);
+            const char *label = val[0] ? val : (is_submit == 1 ? "Submit" : (is_submit == 2 ? "Button" : "Reset"));
+            int off = g_pool_add(label, slen(label));
+            it.off = (uint16_t)(off < 0 ? 0 : off); it.len = (uint16_t)(off < 0 ? 0 : slen(label));
+            it.color = is_submit == 1 ? 0xffffff : 0x1f2328;
+            it.flags = (uint8_t)(is_submit == 1 ? 10 : 11);
+            /* border flag is not used for buttons: kind encoded in flags 10/11 */
+            g_emit(it);
+        } else {
+            it.type = GI_FIELD;
+            it.flags = 0;
+            it.field = (uint16_t)(gd[ni].field >= 0 ? gd[ni].field : 0xFFFD);
+            it.color = 0x1f2328;
+            char ph[48];
+            ph[0] = '\0';
+            gd_get_attr(ni, "placeholder", ph, sizeof ph);
+            if (ph[0]) {
+                int off = g_pool_add(ph, slen(ph));
+                it.off = (uint16_t)(off < 0 ? 0 : off); it.len = (uint16_t)(off < 0 ? 0 : slen(ph));
+            }
+            g_emit(it);
+            int fi = gd[ni].field;
+            if (fi == field_focus && field_active) {
+                struct g_item bd = {0};
+                bd.type = GI_BORDER; bd.x = (int16_t)x; bd.y = (int16_t)y;
+                bd.w = (int16_t)w; bd.h = (int16_t)h; bd.color = 0x0969da;
+                bd.radius = 5; bd.field = 2;
+                g_emit(bd);
+            }
+        }
+        if (link >= 0) g_hit_add(x, y, w, h, link);
+    } else if (kind == BX_BUTTON) {
+        it.type = GI_FIELD;
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        it.bg = st->bg; it.color = st->border_c; it.radius = (uint8_t)st->radius;
+        it.flags = 11;
+        it.field = 0xFFFD;
+        it.color = st->color;
+        /* the label is painted from the children below as text? draw button box, then
+           children text over it through normal inline walk (skip box text duplication) */
+        g_emit(it);
+        /* paint label centred */
+        char lab[80];
+        int tl = 0;
+        for (int c = gd[ni].first; c >= 0; c = gd[c].next) {
+            if (gd[c].type == 3) {
+                const char *s = &gd_txt[gd[c].toff];
+                for (int k = 0; k < gd[c].tlen && tl < 79; k++) {
+                    char ch = s[k];
+                    if (ch != '\n' && ch != '\r') lab[tl++] = ch;
+                }
+            }
+        }
+        lab[tl] = '\0';
+        int off = g_pool_add(lab, tl);
+        if (off >= 0) {
+            struct g_item tx = {0};
+            tx.type = GI_TEXT; tx.font = (uint8_t)g_style_font(st); tx.flags = 1;
+            tx.link = 0xFF; tx.color = st->color;
+            tx.off = (uint16_t)off; tx.len = (uint16_t)tl;
+            tx.x = (int16_t)(x + (w - gf_text_w(lab, tl, tx.font, 1)) / 2);
+            tx.y = (int16_t)(y + (h - g_line_h(st)) / 2);
+            g_emit(tx);
+        }
+        if (link >= 0) g_hit_add(x, y, w, h, link);
+    } else if (kind == BX_SELECT) {
+        it.type = GI_FIELD;
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        it.bg = st->bg; it.color = st->color; it.radius = 5;
+        it.flags = 12; it.field = 0xFFFC;
+        g_emit(it);
+        if (link >= 0) g_hit_add(x, y, w, h, link);
+    } else if (kind == BX_TEXTAREA) {
+        it.type = GI_FIELD;
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        it.bg = st->bg; it.color = st->color;
+        it.flags = 13; it.field = 0xFFFC; it.radius = 5;
+        g_emit(it);
+        if (link >= 0) g_hit_add(x, y, w, h, link);
+    } else if (kind == BX_CANVAS) {
+        char cid[40];
+        cid[0] = '\0';
+        gd_get_attr(ni, "id", cid, sizeof cid);
+        int cw = 0, ch = 0;
+        int sl = br_js_canvas_find(cid, &cw, &ch);
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        if (sl >= 0) {
+            it.type = GI_CANVAS; it.field = (uint16_t)sl;
+        } else {
+            it.type = GI_FILL; it.color = 0xf8fafc;
+        }
+        g_emit(it);
+        if (link >= 0) g_hit_add(x, y, w, h, link);
+    } else {
+        it.type = GI_VIDEO;
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        g_emit(it);
+        if (link >= 0) g_hit_add(x, y, w, h, link);
+    }
+    in->x += w;
+    in->last_space = 0;
+    if (in->x > in->line_max) in->line_max = in->x;
+    if (in->x > in->max_h) in->max_h = in->x;
+    /* inline-block participates in line wrapping as a unit */
+    if (in->x > in->right && in->right > in->left) {
+        /* it was placed with a newline check before, so this only happens if it fit */
+    }
+}
+
+static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
+                         struct g_ctx *ctx, int link, int depth)
+{
+    if (ni < 0 || ni >= gd_n || depth > 24) return 0;
+    struct gd_node *n = &gd[ni];
+    if (n->type == 3) {
+        g_inline_text_node(ni, pst, in, link);
+        return 0;
+    }
+    struct g_style st;
+    g_style_for(ni, pst, &st);
+    if (st.display == GD_NONE) return 0;
+    if (st.display == GD_BLOCK || st.display == GD_TABLE || st.display == GD_LI) {
+        /* A block inside an inline context ends the current inline formatting. */
+        return 1;
+    }
+    int mylink = link;
+    if (gd_tag_is(ni, "a")) {
+        char h[BR_URL_MAX];
+        if (gd_get_attr(ni, "href", h, sizeof h) && h[0]) {
+            char res[BR_URL_MAX];
+            resolve_link(h, res);
+            int li = g_href_register(res);
+            if (li >= 0) mylink = li;
+        }
+    }
+    if (gd_tag_is(ni, "br")) {
+        g_inl_newline(in);
+        return 0;
+    }
+    if (gd_tag_is(ni, "img") || gd_tag_is(ni, "input") || gd_tag_is(ni, "button") ||
+        gd_tag_is(ni, "select") || gd_tag_is(ni, "textarea") ||
+        gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe") || gd_tag_is(ni, "canvas")) {
+        g_inline_box(ni, &st, in, ctx, mylink, depth);
+        return 0;
+    }
+    if (gd_tag_is(ni, "hr")) {
+        /* horizontal rule in inline flow: break */
+        g_inl_break(in);
+        return 0;
+    }
+    for (int c = n->first; c >= 0; c = gd[c].next) {
+        if (g_inline_node(c, &st, in, ctx, mylink, depth + 1)) {
+            /* nested block: flush a newline and continue after it is ignored here */
+            g_inl_break(in);
+        }
+    }
+    return 0;
+}
+
+/* Measure the text width of a subtree (used for table column sizing). */
+static int g_measure_node(int ni, const struct g_style *pst, int depth)
+{
+    if (ni < 0 || ni >= gd_n || depth > 12) return 0;
+    if (gd[ni].type == 3) {
+        const char *s = &gd_txt[gd[ni].toff];
+        int len = gd[ni].tlen;
+        struct g_style st;
+        g_style_for(ni, pst, &st);
+        return gf_text_w(s, len, g_style_font(&st), st.bold);
+    }
+    struct g_style st;
+    g_style_for(ni, pst, &st);
+    if (st.display == GD_NONE) return 0;
+    int w = 0;
+    for (int c = gd[ni].first; c >= 0; c = gd[c].next)
+        w += g_measure_node(c, &st, depth + 1);
+    return w + st.pl + st.pr + st.border_w * 2;
+}
+
+static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_style *st,
+                              int link, int depth);
+static int g_layout_out_of_flow(int ni, int parent_x, int parent_y, int parent_w,
+                                const struct g_style *pst, struct g_ctx *ctx, int link, int depth);
+
+/* Lay out children of a block element inside content rect (cx,cy,cw). */
+static int g_layout_contents(int ni, int cx, int cy, int cw, const struct g_style *st,
+                             struct g_ctx *ctx, int link, int depth)
+{
+    int in_lh = g_line_h(st);
+    struct g_inl in;
+    int inline_active = 0;
+    g_inl_start(&in, cx, cy, cw, in_lh, st->align);
+    int y = cy;
+    for (int c = gd[ni].first; c >= 0; c = gd[c].next) {
+        struct gd_node *ch = &gd[c];
+        struct g_style cst;
+        if (ch->type == 1) {
+            g_style_for(c, st, &cst);
+            if (cst.display == GD_NONE) continue;
+            if (cst.pos == GP_ABS || cst.pos == GP_FIXED) {
+                if (inline_active) {
+                    y = g_inl_end(&in);
+                    g_inl_start(&in, cx, y, cw, in_lh, st->align);
+                    inline_active = 0;
+                }
+                g_layout_out_of_flow(c, cx, cy, cw, st, ctx, link, depth + 1);
+                g_inl_start(&in, cx, y, cw, in_lh, st->align);
+                continue;
+            }
+            if (g_style_block(&cst)) {
+                if (inline_active) {
+                    y = g_inl_end(&in);
+                    g_inl_start(&in, cx, y, cw, in_lh, st->align);
+                    inline_active = 0;
+                }
+                y = g_layout_block(c, cx, y, cw, st, ctx, link, depth + 1);
+                g_inl_start(&in, cx, y, cw, in_lh, st->align);
+                continue;
+            }
+        }
+        if (!inline_active) {
+            g_inl_start(&in, cx, y, cw, in_lh, st->align);
+            inline_active = 1;
+        }
+        g_inline_node(c, st, &in, ctx, link, depth + 1);
+    }
+    if (inline_active) y = g_inl_end(&in);
+    if (y == cy && st->display == GD_BLOCK) {
+        /* empty block keeps a line height only if it has min height */
+    }
+    return y;
+}
+
+static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst,
+                          struct g_ctx *ctx, int depth)
+{
+    struct g_style st;
+    g_style_for(ni, pst, &st);
+    if (st.display == GD_NONE) return y;
+    int bw = st.border_w;
+    int x0 = x + st.ml;
+    int avail = w - st.ml - st.mr;
+    if (st.width_px > 0 && st.width_px < avail) avail = st.width_px;
+    if (st.width_pct > 0) avail = w * st.width_pct / 100;
+    if (avail < 40) avail = 40;
+    int y0 = y + st.mt;
+    int cx = x0 + bw + st.pl;
+    int cw = avail - 2 * bw - st.pl - st.pr;
+    if (cw < 20) cw = 20;
+    int cy = y0 + bw + st.pt;
+    /* collect rows */
+    int rows[48];
+    int nr = 0;
+    for (int c = gd[ni].first; c >= 0 && nr < 48; c = gd[c].next) {
+        if (gd_tag_is(c, "tr")) rows[nr++] = c;
+        else if (gd_tag_is(c, "thead") || gd_tag_is(c, "tbody") || gd_tag_is(c, "tfoot")) {
+            for (int r = gd[c].first; r >= 0 && nr < 48; r = gd[r].next)
+                if (gd_tag_is(r, "tr")) rows[nr++] = r;
+        }
+    }
+    int bg_idx = -1;
+    if (!g_dry && st.has_bg) {
+        struct g_item it = {0};
+        it.type = GI_FILL; it.color = st.bg; it.bg = 0; it.radius = (uint8_t)st.radius;
+        bg_idx = g_emit(it);
+    }
+    if (nr == 0) {
+        int bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, -1, depth + 1);
+        if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, bottom + st.pb + bw - y0, &st);
+        else if (!g_dry && st.has_border) {
+            struct g_item bd = {0};
+            bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
+            bd.w = (int16_t)avail; bd.h = (int16_t)(bottom + st.pb + bw - y0);
+            bd.color = st.border_c; bd.radius = (uint8_t)st.radius; bd.field = (uint16_t)bw;
+            g_emit(bd);
+        }
+        return bottom + st.pb + bw + st.mb;
+    }
+    int ncols = 0;
+    int col_w[8];
+    for (int k = 0; k < 8; k++) col_w[k] = 0;
+    for (int r = 0; r < nr; r++) {
+        int col = 0;
+        for (int c = gd[rows[r]].first; c >= 0 && col < 8; c = gd[c].next) {
+            if (!gd_tag_is(c, "td") && !gd_tag_is(c, "th")) continue;
+            struct g_style cst;
+            g_style_for(c, &st, &cst);
+            int cwid = g_measure_node(c, &st, 0) + 14;
+            if (cwid < 40) cwid = 40;
+            if (cwid > 240) cwid = 240;
+            if (cwid > col_w[col]) col_w[col] = cwid;
+            col++;
+        }
+        if (col > ncols) ncols = col;
+    }
+    if (ncols == 0) ncols = 1;
+    int total = 0;
+    for (int k = 0; k < ncols; k++) total += col_w[k];
+    if (total > cw) {
+        for (int k = 0; k < ncols; k++) col_w[k] = col_w[k] * cw / total;
+    } else if (total > 0) {
+        int extra = cw - total;
+        for (int k = 0; k < ncols; k++) col_w[k] += extra / ncols;
+    }
+    for (int r = 0; r < nr; r++) {
+        int row_h = 0;
+        /* dry pass: measure */
+        g_dry++;
+        int col = 0;
+        int xx = cx;
+        for (int c = gd[rows[r]].first; c >= 0 && col < 8; c = gd[c].next) {
+            if (!gd_tag_is(c, "td") && !gd_tag_is(c, "th")) continue;
+            struct g_style cst;
+            g_style_for(c, &st, &cst);
+            int ccw = col_w[col] - cst.pl - cst.pr - cst.border_w * 2;
+            if (ccw < 10) ccw = 10;
+            int bot = g_layout_contents(c, xx + cst.border_w + cst.pl,
+                                        cy + cst.border_w + cst.pt, ccw, &cst, ctx, -1, depth + 2);
+            int need = bot + cst.pb + cst.border_w - cy;
+            if (need > row_h) row_h = need;
+            xx += col_w[col];
+            col++;
+        }
+        g_dry--;
+        if (row_h < 20) row_h = 20;
+        /* real pass */
+        col = 0;
+        xx = cx;
+        for (int c = gd[rows[r]].first; c >= 0 && col < 8; c = gd[c].next) {
+            if (!gd_tag_is(c, "td") && !gd_tag_is(c, "th")) continue;
+            struct g_style cst;
+            g_style_for(c, &st, &cst);
+            int cwid = col_w[col];
+            if (cst.has_bg) {
+                struct g_item it = {0};
+                it.type = GI_FILL; it.x = (int16_t)xx; it.y = (int16_t)cy;
+                it.w = (int16_t)cwid; it.h = (int16_t)row_h; it.color = cst.bg;
+                g_emit(it);
+            }
+            if (!g_dry && cst.has_border && cst.border_w > 0) {
+                struct g_item bd = {0};
+                bd.type = GI_BORDER; bd.x = (int16_t)xx; bd.y = (int16_t)cy;
+                bd.w = (int16_t)cwid; bd.h = (int16_t)row_h; bd.color = cst.border_c;
+                bd.field = (uint16_t)cst.border_w;
+                g_emit(bd);
+            }
+            int ccw = cwid - cst.pl - cst.pr - cst.border_w * 2;
+            if (ccw < 10) ccw = 10;
+            g_layout_contents(c, xx + cst.border_w + cst.pl, cy + cst.border_w + cst.pt,
+                              ccw, &cst, ctx, -1, depth + 2);
+            xx += cwid;
+            col++;
+        }
+        cy += row_h;
+    }
+    int end_y = cy + st.pb + bw;
+    if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, end_y - y0, &st);
+    else if (!g_dry && st.has_border) {
+        struct g_item bd = {0};
+        bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
+        bd.w = (int16_t)avail; bd.h = (int16_t)(end_y - y0);
+        bd.color = st.border_c; bd.radius = (uint8_t)st.radius; bd.field = (uint16_t)bw;
+        g_emit(bd);
+    }
+    return end_y + st.mb;
+}
+
+static void g_shift_items(int item0, int hit0, int dx, int dy)
+{
+    for (int i = item0; i < g_items_n; i++) {
+        g_items[i].x = (int16_t)(g_items[i].x + dx);
+        g_items[i].y = (int16_t)(g_items[i].y + dy);
+    }
+    for (int i = hit0; i < g_hits_n; i++) {
+        g_hits[i].x = (int16_t)(g_hits[i].x + dx);
+        g_hits[i].y = (int16_t)(g_hits[i].y + dy);
+    }
+}
+
+static void g_set_z(int item0, int hit0, int z)
+{
+    for (int i = item0; i < g_items_n; i++) g_items[i].z = (int8_t)z;
+    for (int i = hit0; i < g_hits_n; i++) g_hits[i].z = (int8_t)z;
+}
+
+static void g_set_sticky(int item0, int hit0, int top)
+{
+    for (int i = item0; i < g_items_n; i++) {
+        g_items[i].sticky = 1;
+        g_items[i].sticky_top = (int16_t)top;
+    }
+    for (int i = hit0; i < g_hits_n; i++) {
+        g_hits[i].sticky = 1;
+        g_hits[i].sticky_top = (int16_t)top;
+    }
+}
+
+static int g_layout_out_of_flow(int ni, int parent_x, int parent_y, int parent_w,
+                                const struct g_style *pst, struct g_ctx *ctx, int link, int depth)
+{
+    struct g_style st;
+    g_style_for(ni, pst, &st);
+    if (st.display == GD_NONE) return parent_y;
+    int fixed = st.pos == GP_FIXED;
+    int vw = GFX_W, vh = GFX_BODY_H;
+    int cbw = fixed ? vw : parent_w;
+    int item0 = g_items_n, hit0 = g_hits_n;
+    int cw = 0;
+    if (st.width_px > 0) cw = st.width_px;
+    else if (st.width_pct > 0) cw = cbw * st.width_pct / 100;
+    else if (st.has_left && st.has_right) cw = cbw - st.pos_left - st.pos_right;
+    if (cw <= 0) {
+        int mw = g_measure_node(ni, pst, 0);
+        if (mw < 8) mw = 8;
+        mw += 22;
+        if (mw > cbw) mw = cbw;
+        cw = mw;
+    }
+    if (cw < 8) cw = 8;
+    int x;
+    if (st.has_left) x = parent_x + st.pos_left;
+    else if (st.has_right) x = parent_x + cbw - st.pos_right - cw;
+    else x = parent_x;
+    if (fixed) { if (x < 0) x = 0; if (x + cw > GFX_W) x = GFX_W - cw; }
+    int hh = st.height_px > 0 ? st.height_px : (int)(g_measure_node(ni, pst, 0) / 3 + 14);
+    int y;
+    if (fixed) y = st.has_top ? st.pos_top : (st.has_bottom ? vh - st.pos_bottom - hh : 0);
+    else y = st.has_top ? parent_y + st.pos_top : (st.has_bottom ? parent_y - st.pos_bottom : parent_y);
+    if (y < -200) y = -200;
+    g_layout_block(ni, x, y, cw, pst, ctx, link, depth + 1);
+    for (int i = item0; i < g_items_n; i++) {
+        if (fixed) g_items[i].fixed = 1;
+        if (st.z_index) g_items[i].z = st.z_index;
+    }
+    for (int i = hit0; i < g_hits_n; i++) {
+        if (fixed) g_hits[i].fixed = 1;
+        if (st.z_index) g_hits[i].z = st.z_index;
+    }
+    if (!g_dry) {
+        if (fixed) g_n_fixed++; else g_n_abs++;
+    }
+    return parent_y;
+}
+
+struct g_flex_item {
+    int ni, w, h;
+    struct g_style st;
+};
+#define GFL_MAX 48
+
+static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *st,
+                         struct g_ctx *ctx, int link, int depth)
+{
+    struct g_flex_item its[GFL_MAX];
+    int n = 0;
+    for (int c = gd[ni].first; c >= 0 && n < GFL_MAX; c = gd[c].next) {
+        if (gd[c].type != 1) continue;
+        struct g_style cs;
+        g_style_for(c, st, &cs);
+        if (cs.display == GD_NONE) continue;
+        if (cs.pos == GP_ABS || cs.pos == GP_FIXED) {
+            g_layout_out_of_flow(c, cx, cy, cw, st, ctx, link, depth + 1);
+            continue;
+        }
+        its[n].ni = c;
+        its[n].st = cs;
+        its[n].w = 0;
+        its[n].h = 0;
+        n++;
+    }
+    if (n == 0) return cy;
+    int row = (st->flex_dir == GFD_ROW || st->flex_dir == GFD_ROWREV);
+    int rev = (st->flex_dir == GFD_ROWREV || st->flex_dir == GFD_COLREV);
+    int gap = st->gap > 0 ? st->gap : 0;
+    int rgap = st->row_gap > 0 ? st->row_gap : gap;
+    if (!row) {
+        int ch = st->height_px > 0 ? st->height_px :
+                 (st->height_pct > 0 ? GFX_BODY_H * st->height_pct / 100 : 0);
+        int total = 0;
+        for (int i = 0; i < n; i++) {
+            struct g_style *cs = &its[i].st;
+            int explicit_w = cs->width_px > 0 || cs->width_pct > 0;
+            int w = cs->width_px > 0 ? cs->width_px : (cs->width_pct > 0 ? cw * cs->width_pct / 100 : 0);
+            int aw = cw - cs->ml - cs->mr;
+            int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
+            if (!explicit_w && (al == GFA_STRETCH || al == GFA_START || al == GFA_CENTER || al == GFA_END)) {
+                if (al == GFA_STRETCH || al == GFA_START) w = aw;
+                else w = cw / 2;
+            }
+            if (!explicit_w && al == GFA_CENTER) w = cw * 2 / 3;
+            if (w > aw) w = aw;
+            if (w < 8) w = 8;
+            its[i].w = w;
+            g_dry++;
+            int h = g_layout_block(its[i].ni, cx, cy, w, st, ctx, link, depth + 1) - cy;
+            g_dry--;
+            its[i].h = h > 0 ? h : 0;
+            total += its[i].h;
+        }
+        if (n > 1) total += gap * (n - 1);
+        if (ch > 0) {
+            int free = ch - total;
+            if (free > 0) {
+                int gsum = 0;
+                for (int i = 0; i < n; i++) gsum += its[i].st.flex_grow;
+                if (gsum > 0) {
+                    for (int i = 0; i < n; i++) its[i].h += free * its[i].st.flex_grow / gsum;
+                    total = ch;
+                }
+            }
+        }
+        int y = cy;
+        int spacing = gap;
+        if (ch > 0) {
+            int rem = ch - total;
+            if (rem > 0) {
+                if (st->flex_just == GFJ_CENTER) y += rem / 2;
+                else if (st->flex_just == GFJ_END) y += rem;
+                else if (st->flex_just == GFJ_BETWEEN && n > 1) spacing += rem / (n - 1);
+                else if (st->flex_just == GFJ_AROUND && n > 0) { spacing += rem / n; y += rem / n / 2; }
+                else if (st->flex_just == GFJ_EVENLY && n > 0) { spacing += rem / n; y += rem / (2 * n); }
+            }
+        }
+        for (int k = 0; k < n; k++) {
+            int i = rev ? n - 1 - k : k;
+            struct g_style *cs = &its[i].st;
+            int xoff = 0;
+            int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
+            if (al == GFA_CENTER) xoff = (cw - its[i].w) / 2;
+            else if (al == GFA_END) xoff = cw - its[i].w;
+            g_layout_block(its[i].ni, cx + xoff, y, its[i].w, st, ctx, link, depth + 1);
+            y += its[i].h + spacing;
+        }
+        if (!g_dry) { g_n_flex++; g_n_flex_items += n; }
+        return cy + (ch > 0 ? ch : total);
+    }
+    /* row direction, with optional wrapping */
+    for (int i = 0; i < n; i++) {
+        struct g_style *cs = &its[i].st;
+        int b = -1;
+        if (cs->width_px > 0) b = cs->width_px;
+        else if (cs->width_pct > 0) b = cw * cs->width_pct / 100;
+        else if (cs->has_basis && cs->flex_basis >= 0) b = cs->flex_basis;
+        else if (cs->flex_grow > 0 && !cs->has_basis) b = 0;
+        if (b < 0) b = g_measure_node(its[i].ni, st, 0) + 14;
+        if (b < 8) b = 8;
+        if (b > cw) b = cw;
+        its[i].w = b;
+    }
+    int line_start = 0;
+    int y = cy;
+    while (line_start < n) {
+        int line_end = line_start + 1;
+        int line_w = 0;
+        if (st->flex_wrap) {
+            int used = its[line_start].w;
+            while (line_end < n) {
+                int nw = its[line_end].w + gap;
+                if (used + nw > cw) break;
+                used += nw;
+                line_w += nw;
+                line_end++;
+            }
+        } else {
+            line_end = n;
+        }
+        int cnt = line_end - line_start;
+        line_w = 0;
+        for (int i = line_start; i < line_end; i++) line_w += its[i].w;
+        int avail = cw - line_w - gap * (cnt > 1 ? cnt - 1 : 0);
+        if (avail > 0) {
+            int gsum = 0;
+            for (int i = line_start; i < line_end; i++) gsum += its[i].st.flex_grow;
+            if (gsum > 0) {
+                for (int i = line_start; i < line_end; i++)
+                    its[i].w += avail * its[i].st.flex_grow / gsum;
+                line_w = cw - gap * (cnt > 1 ? cnt - 1 : 0);
+                avail = 0;
+            }
+        } else if (avail < 0 && !st->flex_wrap) {
+            int over = -avail;
+            for (int i = line_start; i < line_end && over > 0; i++) {
+                int cut = over / (line_end - line_start);
+                if (cut > its[i].w - 8) cut = its[i].w - 8;
+                if (cut > 0) its[i].w -= cut;
+            }
+            line_w = 0;
+            for (int i = line_start; i < line_end; i++) line_w += its[i].w;
+            avail = cw - line_w - gap * (cnt > 1 ? cnt - 1 : 0);
+        }
+        int spacing = gap;
+        int x = cx;
+        if (avail > 0) {
+            if (st->flex_just == GFJ_CENTER) x += avail / 2;
+            else if (st->flex_just == GFJ_END) x += avail;
+            else if (st->flex_just == GFJ_BETWEEN && cnt > 1) spacing += avail / (cnt - 1);
+            else if (st->flex_just == GFJ_AROUND && cnt > 0) { spacing += avail / cnt; x += avail / cnt / 2; }
+            else if (st->flex_just == GFJ_EVENLY && cnt > 0) { spacing += avail / cnt; x += avail / (2 * cnt); }
+        }
+        int line_h = 0;
+        for (int i = line_start; i < line_end; i++) {
+            g_dry++;
+            int hh = g_layout_block(its[i].ni, 0, 0, its[i].w, st, ctx, link, depth + 1);
+            g_dry--;
+            its[i].h = hh > 0 ? hh : 0;
+            if (its[i].h > line_h) line_h = its[i].h;
+        }
+        for (int k = 0; k < cnt; k++) {
+            int i = rev ? line_end - 1 - k : line_start + k;
+            struct g_style *cs = &its[i].st;
+            int al = cs->align_self != 0xFF ? cs->align_self : st->flex_align;
+            int yoff = 0;
+            if (al == GFA_CENTER) yoff = (line_h - its[i].h) / 2;
+            else if (al == GFA_END) yoff = line_h - its[i].h;
+            g_layout_block(its[i].ni, x, y + yoff, its[i].w, st, ctx, link, depth + 1);
+            x += its[i].w + spacing;
+        }
+        y += line_h + rgap;
+        line_start = line_end;
+    }
+    if (!g_dry) { g_n_flex++; g_n_flex_items += n; }
+    return y - (rgap ? rgap : 0);
+}
+
+static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *st,
+                         struct g_ctx *ctx, int link, int depth)
+{
+    int ncol = st->grid_n ? st->grid_n : 1;
+    if (ncol > 8) ncol = 8;
+    int gap = st->gap > 0 ? st->gap : 0;
+    int rgap = st->row_gap > 0 ? st->row_gap : gap;
+    int colw[8];
+    int fixed_sum = 0, frsum = 0, nauto = 0;
+    for (int k = 0; k < ncol; k++) {
+        int kind = st->grid_kind[k];
+        int v = st->grid_val[k];
+        if (kind == 1) { colw[k] = cw * v / 100; fixed_sum += colw[k]; }
+        else if (kind == 2) { colw[k] = 0; frsum += v > 0 ? v : 1; }
+        else if (kind == 3) { colw[k] = 0; nauto++; }
+        else { colw[k] = v > 0 ? v : 0; fixed_sum += colw[k]; }
+    }
+    int rem = cw - fixed_sum - gap * (ncol - 1);
+    if (rem < 0) rem = 0;
+    if (nauto > 0 && frsum > 0) {
+        int each = rem / (nauto + frsum);
+        for (int k = 0; k < ncol; k++) {
+            if (st->grid_kind[k] == 2) colw[k] = each * (st->grid_val[k] > 0 ? st->grid_val[k] : 1);
+            else if (st->grid_kind[k] == 3) colw[k] = each;
+        }
+    } else if (frsum > 0) {
+        for (int k = 0; k < ncol; k++)
+            if (st->grid_kind[k] == 2)
+                colw[k] = rem * (st->grid_val[k] > 0 ? st->grid_val[k] : 1) / frsum;
+    } else if (nauto > 0) {
+        for (int k = 0; k < ncol; k++)
+            if (st->grid_kind[k] == 3) colw[k] = rem / nauto;
+    }
+    int kids[GFL_MAX];
+    int nk = 0;
+    for (int c = gd[ni].first; c >= 0 && nk < GFL_MAX; c = gd[c].next) {
+        if (gd[c].type != 1) continue;
+        struct g_style cs;
+        g_style_for(c, st, &cs);
+        if (cs.display == GD_NONE) continue;
+        if (cs.pos == GP_ABS || cs.pos == GP_FIXED) {
+            g_layout_out_of_flow(c, cx, cy, cw, st, ctx, link, depth + 1);
+            continue;
+        }
+        kids[nk++] = c;
+    }
+    if (nk == 0) return cy;
+    int i = 0, col = 0, y = cy;
+    int ridx = 0;
+    while (i < nk) {
+        int cells[8];
+        int spans[8];
+        int nc = 0;
+        int row_start = i;
+        while (i < nk && nc < 8) {
+            struct g_style cs;
+            g_style_for(kids[i], st, &cs);
+            int sp = cs.gcol_span > 0 ? cs.gcol_span : 1;
+            if (sp > ncol) sp = ncol;
+            if (col + sp > ncol) break;
+            cells[nc] = kids[i];
+            spans[nc] = sp;
+            nc++;
+            col += sp;
+            i++;
+            if (col >= ncol) break;
+        }
+        if (nc == 0) break;
+        int xs[8], ws[8];
+        for (int k = 0; k < nc; k++) {
+            int cstart = 0;
+            for (int z = 0; z < k; z++) cstart += spans[z];
+            int wsum = 0;
+            for (int s = 0; s < spans[k]; s++) {
+                int ci = cstart + s;
+                if (ci < ncol) wsum += colw[ci] + (s > 0 ? gap : 0);
+            }
+            int x0 = cx;
+            for (int ci = 0; ci < cstart; ci++) x0 += colw[ci] + gap;
+            xs[k] = x0;
+            ws[k] = wsum;
+        }
+        int row_h = 0;
+        for (int k = 0; k < nc; k++) {
+            g_dry++;
+            int h = g_layout_block(cells[k], 0, 0, ws[k], st, ctx, link, depth + 1);
+            g_dry--;
+            if (h > row_h) row_h = h;
+        }
+        if (st->row_n && ridx < st->row_n && st->row_kind[ridx] == 0 && st->row_val[ridx] > 0)
+            row_h = st->row_val[ridx];
+        for (int k = 0; k < nc; k++) {
+            g_layout_block(cells[k], xs[k], y, ws[k], st, ctx, link, depth + 1);
+        }
+        y += row_h + rgap;
+        ridx++;
+        col = 0;
+        if (i == row_start) break;
+    }
+    if (!g_dry) { g_n_grid++; g_n_grid_items += nk; }
+    return y - (rgap ? rgap : 0);
+}
+
+static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst,
+                          struct g_ctx *ctx, int link, int depth)
+{
+    if (ni < 0 || ni >= gd_n || depth > 24) return y;
+    struct gd_node *n = &gd[ni];
+    if (n->type == 3) return y;
+    struct g_style st;
+    g_style_for(ni, pst, &st);
+    if (st.display == GD_NONE) return y;
+    if (st.display == GD_TABLE) return g_layout_table(ni, x, y, w, pst, ctx, depth);
+    if (st.display == GD_ROW || st.display == GD_CELL) {
+        /* stray row/cell outside a table: treat as block */
+        st.display = GD_BLOCK;
+    }
+    int item0 = g_items_n;
+    int hit0 = g_hits_n;
+    /* C++ layout engine: box model (margin/border/padding), width px/%,
+       auto centering, right alignment and page-edge clamp. */
+    int bdr = st.has_border ? st.border_w : 0;
+    struct wc_browser_box_in bin;
+    bin.x = x; bin.y = y; bin.w = w; bin.page_w = GFX_W;
+    bin.width_px = st.width_px; bin.width_pct = st.width_pct;
+    bin.align = st.align; bin.ml_auto = st.ml_auto; bin.mr_auto = st.mr_auto;
+    bin.mt = st.mt; bin.mr = st.mr; bin.mb = st.mb; bin.ml = st.ml;
+    bin.bdr = bdr; bin.pt = st.pt; bin.pr = st.pr; bin.pb = st.pb; bin.pl = st.pl;
+    struct wc_browser_box_out bx;
+    wc_browser_box(&bin, &bx);
+    int bw = bx.bw;
+    int x0 = bx.x0;
+    int y0 = bx.y0;
+    int cx = bx.cx;
+    int cy = bx.cy;
+    int cw = bx.cw;
+    if (gd_tag_is(ni, "hr")) {
+        int hh = st.height_px > 0 ? st.height_px : 1;
+        if (!g_dry) {
+            struct g_item it = {0};
+            it.type = GI_FILL; it.x = (int16_t)x0; it.y = (int16_t)y0;
+            it.w = (int16_t)bw; it.h = (int16_t)hh; it.color = st.has_bg ? st.bg : 0xd0d7de;
+            g_emit(it);
+        }
+        return y0 + hh + st.mb;
+    }
+    int shadow_idx = -1;
+    if (!g_dry && st.has_shadow) {
+        struct g_item sh = {0};
+        sh.type = GI_SHADOW;
+        sh.radius = (uint8_t)(st.radius ? st.radius : 10);
+        sh.field = (uint16_t)(st.shadow_blur > 0 ? st.shadow_blur : 0);
+        sh.color = st.shadow_c;
+        sh.alpha = 90;
+        shadow_idx = g_emit(sh);
+    }
+    int bg_idx = -1;
+    if (!g_dry && (st.has_bg || (st.has_border && bdr > 0))) {
+        struct g_item it = {0};
+        it.type = GI_FILL;
+        it.color = st.has_bg ? st.bg : (st.has_border ? st.border_c : 0xffffff);
+        it.radius = (uint8_t)st.radius;
+        it.field = 1;
+        bg_idx = g_emit(it);
+    }
+    int bottom;
+    /* list item marker */
+    if (st.display == GD_LI && !st.list_none) {
+        int ol = ctx->list_depth > 0 ? ctx->list_ol[ctx->list_depth - 1] : 0;
+        char mk[12];
+        int mn = 0;
+        if (ol) {
+            int no = ctx->list_depth > 0 ? ctx->list_no[ctx->list_depth - 1]++ : 1;
+            char d[8]; int dn = 0;
+            if (no == 0) d[dn++] = '0';
+            while (no > 0 && dn < 7) { d[dn++] = (char)('0' + no % 10); no /= 10; }
+            while (dn > 0) mk[mn++] = d[--dn];
+            mk[mn++] = '.';
+        } else {
+            mk[mn++] = (char)0xE2; mk[mn++] = (char)0x80; mk[mn++] = (char)0xA2;
+        }
+        mk[mn] = '\0';
+        if (!g_dry) {
+            struct g_item it = {0};
+            it.type = GI_TEXT; it.x = (int16_t)(cx - 15); it.y = (int16_t)cy;
+            it.color = st.color; it.font = (uint8_t)g_style_font(&st); it.link = 0xFF;
+            int off = g_pool_add(mk, mn);
+            if (off >= 0) {
+                it.off = (uint16_t)off; it.len = (uint16_t)mn;
+                it.w = (int16_t)gf_text_w(mk, mn, it.font, 0);
+                it.h = (int16_t)g_line_h(&st);
+                g_emit(it);
+            }
+        }
+    }
+    if (st.display == GD_FLEX) {
+        bottom = g_layout_flex(ni, cx, cy, cw, &st, ctx, link, depth);
+    } else if (st.display == GD_GRID) {
+        bottom = g_layout_grid(ni, cx, cy, cw, &st, ctx, link, depth);
+    } else if (gd_tag_is(ni, "pre")) {
+        bottom = g_layout_pre_block(ni, cx, cy, cw, &st, link, depth);
+    } else if (gd_tag_is(ni, "ul") || gd_tag_is(ni, "ol")) {
+        int ol = gd_tag_is(ni, "ol");
+        if (ctx->list_depth < 8) {
+            ctx->list_ol[ctx->list_depth] = ol;
+            ctx->list_no[ctx->list_depth] = 1;
+            ctx->list_depth++;
+        }
+        bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, link, depth);
+        if (ctx->list_depth > 0) ctx->list_depth--;
+    } else {
+        bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, link, depth);
+    }
+    if (st.min_h > 0 && bottom < cy + st.min_h) bottom = cy + st.min_h;
+    if (st.height_px > 0 && bottom < cy + st.height_px) bottom = cy + st.height_px;
+    if (st.height_pct > 0) {
+        int hh = GFX_BODY_H * st.height_pct / 100;
+        if (bottom < cy + hh) bottom = cy + hh;
+    }
+    int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bdr);
+    if (bg_idx >= 0) {
+        if (st.has_bg) g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
+        else {
+            g_items[bg_idx].x = (int16_t)x0; g_items[bg_idx].y = (int16_t)y0;
+            g_items[bg_idx].w = (int16_t)bw; g_items[bg_idx].h = (int16_t)(end_y - y0);
+            g_items[bg_idx].color = st.border_c;
+            /* placeholder was a fill; convert to border ring */
+            g_items[bg_idx].type = GI_BORDER;
+            g_items[bg_idx].field = (uint16_t)bdr;
+        }
+        if (st.has_bg && st.has_border && bdr > 0 && !g_dry) {
+            struct g_item bd = {0};
+            bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
+            bd.w = (int16_t)bw; bd.h = (int16_t)(end_y - y0);
+            bd.color = st.border_c; bd.radius = (uint8_t)st.radius;
+            bd.field = (uint16_t)bdr;
+            g_emit(bd);
+        }
+    }
+    if (st.over_hidden) { /* no-op */ }
+    int box_h = end_y - y0;
+    if (shadow_idx >= 0) {
+        g_items[shadow_idx].x = (int16_t)(x0 + st.shadow_x);
+        g_items[shadow_idx].y = (int16_t)(y0 + st.shadow_y);
+        g_items[shadow_idx].w = (int16_t)bw;
+        g_items[shadow_idx].h = (int16_t)box_h;
+    }
+    if (!g_dry) {
+        if (st.pos == GP_REL) {
+            int dx = st.has_left ? st.pos_left : (st.has_right ? -st.pos_right : 0);
+            int dy = st.has_top ? st.pos_top : (st.has_bottom ? -st.pos_bottom : 0);
+            if (dx || dy) g_shift_items(item0, hit0, dx, dy);
+            if (st.z_index) g_set_z(item0, hit0, st.z_index);
+            g_n_rel++;
+        } else if (st.pos == GP_STICKY) {
+            int top = st.has_top ? st.pos_top : 0;
+            if (st.z_index) g_set_z(item0, hit0, st.z_index);
+            g_set_sticky(item0, hit0, top);
+            g_n_sticky++;
+        }
+        if (st.tr_x || st.tr_y || st.tr_xp || st.tr_yp) {
+            int dx = st.tr_x, dy = st.tr_y;
+            if (st.tr_xp) dx += bw * st.tr_xp / 100;
+            if (st.tr_yp) dy += box_h * st.tr_yp / 100;
+            if (dx || dy) g_shift_items(item0, hit0, dx, dy);
+            g_n_transform++;
+        } else if (st.tr_scale) {
+            g_n_transform++;
+        }
+        if (st.has_shadow) g_n_shadow++;
+        if (st.has_grad) g_n_grad++;
+        if (st.trans_ms) g_n_transition++;
+        if (ni < G_HOVER_NODES && g_node_hover[ni] && g_hover_rects_n < 96) {
+            struct g_hover_rect *hr = &g_hover_rects[g_hover_rects_n++];
+            hr->node = (int16_t)ni;
+            hr->x = (int16_t)x0;
+            hr->y = (int16_t)y0;
+            hr->w = (int16_t)bw;
+            hr->h = (int16_t)box_h;
+        }
+    }
+    return wc_browser_next_y(end_y, st.mb);
+}
+
+static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_style *st,
+                              int link, int depth)
+{
+    /* Preformatted text: preserve newlines and spaces, wrap very long lines. */
+    struct g_inl in;
+    g_inl_start(&in, cx, cy, cw, g_line_h(st), 0);
+    in.started = 1;
+    int y = cy;
+    for (int c = gd[ni].first; c >= 0; c = gd[c].next) {
+        if (gd[c].type == 3) {
+            g_inline_text_node(c, st, &in, link);
+        } else {
+            struct g_style cst;
+            g_style_for(c, st, &cst);
+            if (cst.display == GD_NONE) continue;
+            int r = g_inline_node(c, st, &in, 0, link, depth + 1);
+            (void)r;
+        }
+    }
+    y = g_inl_end(&in);
+    return y;
+}
+
+/* --- page build / paint ----------------------------------------------- */
+static int g_dirty = 1;
+static int g_built_len;
+static int g_built_focus;
+static const char *g_title_for_theme;
+static char g_log_key[200];
+static int g_hover_last_dom_len = -1;
+static char g_hover_last_dom_addr[BR_URL_MAX];
+
+static void g_precompute_hover(void)
+{
+    for (int i = 0; i < G_HOVER_NODES; i++) g_node_hover[i] = 0;
+    for (int r = 0; r < g_rules_n; r++) {
+        const char *sel = g_rules[r].sel;
+        int len = slen(sel);
+        int has_hover = 0, other_dyn = 0, complex = 0;
+        for (int k = 0; k < len; k++) {
+            if (sel[k] != ':') continue;
+            if (k + 5 <= len && gf_ci_eq_n(sel + k + 1, "hover", 5)) {
+                has_hover = 1;
+                int z = k + 6;
+                while (z < len && sel[z] == ' ') z++;
+                if (z < len && sel[z] != '.' && sel[z] != '#' && sel[z] != '[' && sel[z] != ':') complex = 1;
+                /* a combinator after :hover makes the hovered node an ancestor */
+                if (z < len && (sel[z] == ' ' || sel[z] == '>' || sel[z] == '+' || sel[z] == '~')) complex = 1;
+                k += 5;
+            } else if (gf_ci_eq_n(sel + k + 1, "focus", 5) || gf_ci_eq_n(sel + k + 1, "active", 6) ||
+                       gf_ci_eq_n(sel + k + 1, "visited", 7)) other_dyn = 1;
+        }
+        if (!has_hover || other_dyn || complex) continue;
+        char stripped[96];
+        int o = 0;
+        for (int k = 0; k < len && o < 95; k++) {
+            if (sel[k] == ':' && gf_ci_eq_n(sel + k + 1, "hover", 5)) { k += 5; continue; }
+            stripped[o++] = sel[k];
+        }
+        stripped[o] = '\0';
+        if (o == 0) continue;
+        int save = g_allow_hover;
+        g_allow_hover = 0;
+        for (int ni = 0; ni < gd_n && ni < G_HOVER_NODES; ni++) {
+            if (gd[ni].type != 1) continue;
+            int sp = 0;
+            if (g_sel_match(stripped, o, ni, &sp)) g_node_hover[ni] = 1;
+        }
+        g_allow_hover = save;
+    }
+}
+
+static int g_hover_at(int px, int py)
+{
+    int best = -1, best_area = 0x7fffffff;
+    for (int i = 0; i < g_hover_rects_n; i++) {
+        struct g_hover_rect *r = &g_hover_rects[i];
+        if (px >= r->x && px < r->x + r->w && py >= r->y && py < r->y + r->h) {
+            int area = (int)r->w * r->h;
+            if (area < best_area) { best_area = area; best = r->node; }
+        }
+    }
+    return best;
+}
+
+static void g_sort_lists(void)
+{
+    int any = 0;
+    for (int i = 0; i < g_items_n; i++) if (g_items[i].z) { any = 1; break; }
+    if (any) {
+        for (int i = 1; i < g_items_n; i++) {
+            struct g_item it = g_items[i];
+            if (!it.z && g_items[i - 1].z <= 0) continue;
+            int j = i - 1;
+            while (j >= 0 && g_items[j].z > it.z) {
+                g_items[j + 1] = g_items[j];
+                j--;
+            }
+            g_items[j + 1] = it;
+        }
+    }
+    any = 0;
+    for (int i = 0; i < g_hits_n; i++) if (g_hits[i].z) { any = 1; break; }
+    if (any) {
+        for (int i = 1; i < g_hits_n; i++) {
+            struct g_hit ht = g_hits[i];
+            if (!ht.z && g_hits[i - 1].z <= 0) continue;
+            int j = i - 1;
+            while (j >= 0 && g_hits[j].z > ht.z) {
+                g_hits[j + 1] = g_hits[j];
+                j--;
+            }
+            g_hits[j + 1] = ht;
+        }
+    }
+}
+
+static char *g_log_int(char *p, int v)
+{
+    char t[12];
+    int n = 0;
+    if (v < 0) { *p++ = '-'; v = -v; }
+    if (v == 0) t[n++] = '0';
+    while (v > 0) { t[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n > 0) *p++ = t[--n];
+    return p;
+}
+
+static char *g_log_txt(char *p, const char *s)
+{
+    while (*s) *p++ = *s++;
+    return p;
+}
+
+static void g_log_modern(void)
+{
+    char key[200];
+    char *kp = key;
+    const char *a = addr;
+    int n = 0;
+    while (a[n] && n < 150) { *kp++ = a[n++]; }
+    kp = g_log_int(kp, (int)last_html_len);
+    /* Lazy images change the counters without changing the page: keep the
+     * item and object-fit counts in the key so that rebuild logs again. */
+    *kp++ = '/';
+    kp = g_log_int(kp, g_items_n);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_objectfit);
+    *kp = '\0';
+    if (seq(key, g_log_key)) return;
+    scopy(g_log_key, sizeof g_log_key, key);
+    char line[360];
+    char *p = line;
+    p = g_log_txt(p, "browser: gfx modern flex=");
+    p = g_log_int(p, g_n_flex);
+    p = g_log_txt(p, "/"); p = g_log_int(p, g_n_flex_items);
+    p = g_log_txt(p, " grid="); p = g_log_int(p, g_n_grid);
+    p = g_log_txt(p, "/"); p = g_log_int(p, g_n_grid_items);
+    p = g_log_txt(p, " media="); p = g_log_int(p, g_n_media_match);
+    p = g_log_txt(p, "/"); p = g_log_int(p, g_n_media);
+    p = g_log_txt(p, " abs="); p = g_log_int(p, g_n_abs);
+    p = g_log_txt(p, " fixed="); p = g_log_int(p, g_n_fixed);
+    p = g_log_txt(p, " sticky="); p = g_log_int(p, g_n_sticky);
+    p = g_log_txt(p, " rel="); p = g_log_int(p, g_n_rel);
+    p = g_log_txt(p, " shadow="); p = g_log_int(p, g_n_shadow);
+    p = g_log_txt(p, " gradient="); p = g_log_int(p, g_n_grad);
+    p = g_log_txt(p, " transform="); p = g_log_int(p, g_n_transform);
+    p = g_log_txt(p, " transition="); p = g_log_int(p, g_n_transition);
+    p = g_log_txt(p, " fontface="); p = g_log_int(p, g_n_fontface);
+    p = g_log_txt(p, " items="); p = g_log_int(p, g_items_n);
+    p = g_log_txt(p, " h="); p = g_log_int(p, g_page_h);
+    /* Appended last so existing readers of the prefix (… fontface=N items=M
+     * h=H) keep matching the same positions. */
+    p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
+    *p++ = '\n';
+    wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
+}
+
+static void g_frame_reset(void)
+{
+    g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
+    gd_n = 0; gd_txt_n = 0; gd_attr_n = 0;
+    g_pending_n = 0;
+    g_css_links_n = 0;
+    g_page_h = 0;
+    g_page_bg = 0xffffff;
+    g_rules_n = 0;
+    g_css_order = 0;
+    g_hover_rects_n = 0;
+    g_n_flex = g_n_grid = g_n_flex_items = g_n_grid_items = 0;
+    g_n_media = g_n_media_match = g_n_supports = g_n_abs = g_n_fixed = 0;
+    g_n_sticky = g_n_rel = g_n_shadow = g_n_grad = g_n_transform = 0;
+    g_n_objectfit = 0;
+    g_n_transition = g_n_fontface = 0;
+    g_hover_trans_ms = 0;
+}
+
+/* Parse HTML attributes into the DOM pool. */
+static void g_parse_attrs(int ni, const char *s, int len)
+{
+    int i = 0;
+    /* keep the raw string for rare attrs */
+    int raw_len = len > 600 ? 600 : len;
+    if (gd_attr_n + (unsigned)raw_len + 2 < GD_ATTR_MAX) {
+        gd[ni].aoff = gd_attr_n;
+        for (int k = 0; k < raw_len; k++) gd_attr[gd_attr_n++] = s[k];
+        gd_attr[gd_attr_n++] = '\0';
+        gd[ni].alen = (uint16_t)raw_len;
+    }
+    while (i < len) {
+        while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == '/')) i++;
+        if (i >= len) break;
+        int ns = i;
+        while (i < len && s[i] != '=' && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != '/' && s[i] != '>') i++;
+        int ne = i;
+        while (i < len && (s[i] == ' ' || s[i] == '\t')) i++;
+        int vs = 0, ve = 0, hasval = 0;
+        if (i < len && s[i] == '=') {
+            i++;
+            while (i < len && (s[i] == ' ' || s[i] == '\t')) i++;
+            char q = 0;
+            if (i < len && (s[i] == '"' || s[i] == '\'')) q = s[i++];
+            vs = i;
+            if (q) { while (i < len && s[i] != q) i++; ve = i; if (i < len) i++; }
+            else {
+                while (i < len && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != '>') i++;
+                ve = i;
+            }
+            hasval = 1;
+        }
+        int nl = ne - ns;
+        if (nl <= 0) continue;
+        char an[20];
+        int al = nl < 19 ? nl : 19;
+        for (int k = 0; k < al; k++) {
+            char c = s[ns + k];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            an[k] = c;
+        }
+        an[al] = '\0';
+        int val_len = hasval ? ve - vs : 0;
+        const char *val = hasval ? s + vs : "";
+        if (seq(an, "style") && val_len > 0) {
+            gd[ni].style_off = (uint16_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
+        } else if (seq(an, "id") && val_len > 0) {
+            gd[ni].id_off = (uint16_t)gd_attr_store(val, val_len > 60 ? 60 : val_len);
+        } else if (seq(an, "class") && val_len > 0) {
+            gd[ni].cls_off = (uint16_t)gd_attr_store(val, val_len > 120 ? 120 : val_len);
+        } else if (seq(an, "href") && val_len > 0) {
+            gd[ni].href_off = (uint16_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
+        } else if (seq(an, "src") && val_len > 0) {
+            gd[ni].src_off = (uint16_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
+        } else if (seq(an, "alt") && val_len > 0) {
+            gd[ni].alt_off = (uint16_t)gd_attr_store(val, val_len > 100 ? 100 : val_len);
+        }
+    }
+}
+
+/* Find the end of a tag starting at p (after '<'), respecting quotes. */
+static const char *g_tag_end(const char *p)
+{
+    char q = 0;
+    while (*p) {
+        if (q) { if (*p == q) q = 0; }
+        else if (*p == '"' || *p == '\'') q = *p;
+        else if (*p == '>') return p;
+        p++;
+    }
+    return p;
+}
+
+static void g_build_dom(const char *s, int len)
+{
+    static int stack[GD_DEPTH];
+    int sp = 0;
+    gd_root = gd_new(1, "document", 8, -1);
+    stack[0] = gd_root; sp = 1;
+    int i = 0;
+    while (i < len) {
+        char c = s[i];
+        if (c != '<') {
+            int ts = i;
+            while (i < len && s[i] != '<') i++;
+            int tl = i - ts;
+            int par = sp > 1 ? stack[sp - 1] : gd_root;
+            if (par < 0 || gd[par].type != 1) continue;
+            if (gd_tag_is(par, "script") || gd_tag_is(par, "style") || gd_tag_is(par, "title") ||
+                gd_tag_is(par, "noscript") || gd_tag_is(par, "head"))
+                continue;
+            char dec[1024];
+            int off = 0;
+            while (off < tl) {
+                int chunk = tl - off;
+                if (chunk > (int)sizeof dec - 8) chunk = (int)sizeof dec - 8;
+                if (chunk > 900) chunk = 900;
+                int dn = gd_decode_entities(s + ts + off, chunk, dec, sizeof dec);
+                if (dn > 0) gd_text(par, dec, dn);
+                off += chunk;
+            }
+            continue;
+        }
+        if (i + 1 < len && s[i + 1] == '!') {
+            if (i + 3 < len && s[i + 2] == '-' && s[i + 3] == '-') {
+                i += 4;
+                while (i + 2 < len && !(s[i] == '-' && s[i + 1] == '-' && s[i + 2] == '>')) i++;
+                i = i + 3 < len ? i + 3 : len;
+            } else {
+                while (i < len && s[i] != '>') i++;
+                if (i < len) i++;
+            }
+            continue;
+        }
+        if (i + 1 < len && s[i + 1] == '?') {
+            while (i < len && s[i] != '>') i++;
+            if (i < len) i++;
+            continue;
+        }
+        if (i + 1 < len && s[i + 1] == '/') {
+            i += 2;
+            char nm[16]; int nl = 0;
+            while (i < len && ((s[i] >= 'a' && s[i] <= 'z') || (s[i] >= 'A' && s[i] <= 'Z') ||
+                   (s[i] >= '0' && s[i] <= '9')) && nl < 15) {
+                char ch = s[i++];
+                if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+                nm[nl++] = ch;
+            }
+            nm[nl] = '\0';
+            while (i < len && s[i] != '>') i++;
+            if (i < len) i++;
+            for (int k = sp - 1; k >= 1; k--) {
+                if (gd[stack[k]].type == 1 && seq(gd[stack[k]].tag, nm)) {
+                    sp = k;
+                    break;
+                }
+            }
+            continue;
+        }
+        /* opening tag */
+        const char *te = g_tag_end(s + i + 1);
+        int ti = (int)(te - s);
+        if (ti >= len) ti = len - 1;
+        int j = i + 1;
+        char nm[16]; int nl = 0;
+        while (j < ti && ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z') ||
+               (s[j] >= '0' && s[j] <= '9')) && nl < 15) {
+            char ch = s[j++];
+            if (ch >= 'A' && ch <= 'Z') ch = (char)(ch + 32);
+            nm[nl++] = ch;
+        }
+        nm[nl] = '\0';
+        int attrs_s = j;
+        int self_close = 0;
+        if (ti > i + 1 && s[ti - 1] == '/') self_close = 1;
+        int par = sp > 1 ? stack[sp - 1] : gd_root;
+        if (gd_autoclose(par, nm) && sp > 1) {
+            sp--;
+            par = sp > 1 ? stack[sp - 1] : gd_root;
+        }
+        int ni = -1;
+        if (nl > 0 && (!seq(nm, "html") || gd_n < GD_MAX)) {
+            ni = gd_new(1, nm, nl, par);
+            if (ni >= 0) {
+                g_parse_attrs(ni, s + attrs_s, ti - attrs_s);
+                if (seq(nm, "link")) {
+                    char rel[32], href[BR_URL_MAX], res[BR_URL_MAX];
+                    rel[0] = href[0] = '\0';
+                    gd_get_attr(ni, "rel", rel, sizeof rel);
+                    gd_get_attr(ni, "href", href, sizeof href);
+                    int cssrel = 0;
+                    for (const char *q = rel; *q && !cssrel; q++) {
+                        int k = 0;
+                        while (k < 10 && q[k]) {
+                            char a = q[k];
+                            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                            if (a != "stylesheet"[k]) break;
+                            k++;
+                        }
+                        if (k == 10) cssrel = 1;
+                    }
+                    if (cssrel && href[0] && g_css_links_n < GCSS_LINKS) {
+                        resolve_link(href, res);
+                        if (starts(res, "http://") || starts(res, "https://")) {
+                            int dup = 0;
+                            for (int z = 0; z < g_css_links_n; z++)
+                                if (seq(g_css_links[z], res)) { dup = 1; break; }
+                            if (!dup) {
+                                scopy(g_css_links[g_css_links_n], BR_URL_MAX, res);
+                                g_css_links_n++;
+                            }
+                        }
+                    }
+                }
+                /* Raw text elements: capture style, skip script content. */
+                const char *close_p = te + 1;
+                if (seq(nm, "style")) {
+                    const char *cp = close_p;
+                    while (*cp && *cp != '<') cp++;
+                    if (cp > close_p) {
+                        /* find matching </style> more carefully */
+                    }
+                    const char *q = close_p;
+                    int end = -1;
+                    while (q + 7 < s + len) {
+                        if (q[0] == '<' && q[1] == '/' && (q[2] == 's' || q[2] == 'S') &&
+                            (q[3] == 't' || q[3] == 'T') && (q[4] == 'y' || q[4] == 'Y') &&
+                            (q[5] == 'l' || q[5] == 'L') && (q[6] == 'e' || q[6] == 'E')) {
+                            end = (int)(q - s);
+                            break;
+                        }
+                        q++;
+                    }
+                    if (end > ti + 1) {
+                        int cssl = end - (ti + 1);
+                        if (cssl > 48000) cssl = 48000;
+                        g_css_parse(s + ti + 1, cssl, 0);
+                        /* advance to closing tag */
+                        i = end;
+                        while (i < len && s[i] != '>') i++;
+                        if (i < len) i++;
+                        sp = sp > 1 ? sp : 1;
+                        continue;
+                    }
+                } else if (gd_is_raw(nm) || seq(nm, "script") || seq(nm, "title")) {
+                    if (seq(nm, "script") || seq(nm, "title") || seq(nm, "noscript") || seq(nm, "template")) {
+                        /* Skip content up to </tag>; kept in DOM as empty raw element. */
+                        const char *q = close_p;
+                        int end = -1;
+                        int nlen = nl;
+                        while (q + 1 < s + len) {
+                            if (q[0] == '<' && q[1] == '/') {
+                                int k = 0;
+                                while (k < nlen && q[2 + k]) {
+                                    char a = q[2 + k];
+                                    if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                                    if (a != nm[k]) break;
+                                    k++;
+                                }
+                                if (k == nlen) { end = (int)(q - s); break; }
+                            }
+                            q++;
+                        }
+                        if (end >= 0) {
+                            i = end;
+                            while (i < len && s[i] != '>') i++;
+                            if (i < len) i++;
+                            continue;
+                        }
+                    }
+                }
+                if (gd_is_void(nm) || self_close || seq(nm, "meta") || seq(nm, "link") ||
+                    seq(nm, "img") || seq(nm, "input") || seq(nm, "br") || seq(nm, "hr") ||
+                    seq(nm, "source")) {
+                    /* no push */
+                } else if (sp < GD_DEPTH) {
+                    stack[sp++] = ni;
+                }
+            }
+        }
+        i = ti < len ? ti + 1 : len;
+    }
+    /* Fill input field indices the same way the text renderer counts fields. */
+    int fseq = 0;
+    for (int k = 0; k < gd_n; k++) {
+        if (gd[k].type != 1 || !gd_tag_is(k, "input")) continue;
+        char type[20];
+        type[0] = '\0';
+        gd_get_attr(k, "type", type, sizeof type);
+        if (gf_ci_eq_n(type, "hidden", 6) || gf_ci_eq_n(type, "submit", 6) ||
+            gf_ci_eq_n(type, "button", 6) || gf_ci_eq_n(type, "reset", 5))
+            continue;
+        gd[k].field = (int16_t)(fseq < BR_FIELD_MAX ? fseq : -1);
+        fseq++;
+    }
+}
+
+static void g_layout_page(void)
+{
+    if (gd_n <= 0) return;
+    wc_browser_layout_set_measure(gf_text_w);
+    struct g_style root;
+    struct g_style *rp = 0;
+    /* Find html or body children of document. */
+    int body = -1, html = -1;
+    for (int c = gd[gd_root].first; c >= 0; c = gd[c].next) {
+        if (gd[c].type != 1) continue;
+        if (gd_tag_is(c, "html")) html = c;
+        else if (gd_tag_is(c, "body")) body = c;
+        else if (gd_tag_is(c, "head") || gd_tag_is(c, "style") || gd_tag_is(c, "script") ||
+                 gd_tag_is(c, "title") || gd_tag_is(c, "meta") || gd_tag_is(c, "link")) {}
+        else if (body < 0) body = c;
+    }
+    if (html >= 0) {
+        g_style_for(html, 0, &root);
+        rp = &root;
+        if (body < 0) {
+            for (int c = gd[html].first; c >= 0; c = gd[c].next) {
+                if (gd[c].type != 1) continue;
+                if (gd_tag_is(c, "body")) { body = c; break; }
+            }
+        }
+    } else if (body < 0) {
+        body = gd_root;
+        g_style_for(body, 0, &root);
+        rp = &root;
+    }
+    g_dry = 0;
+    struct g_ctx ctx;
+    for (unsigned k = 0; k < sizeof ctx; k++) ((unsigned char *)&ctx)[k] = 0;
+    int bottom;
+    if (html >= 0 && body >= 0) {
+        /* Lay out body with the default 8px page margin on left/right. */
+        struct g_style rst;
+        g_style_for(html, 0, &rst);
+        body = body;
+        /* html background: page background */
+        if (rst.has_bg) g_page_bg = rst.bg;
+        struct g_style body_st;
+        g_style_for(body, &rst, &body_st);
+        if (body_st.has_bg) g_page_bg = body_st.bg;
+        /* draw page background once at the end (g_page_bg) and body box */
+        int mx = g_z(8);
+        int avail = GFX_W - 2 * mx;
+        bottom = g_layout_block(body, mx, mx, avail, &rst, &ctx, -1, 0);
+        /* g_layout_block adds the body's own margins: compensate the double 8px
+           by offsetting the body box above with mx=z(8) and body margins zero. */
+    } else {
+        bottom = g_layout_block(body == gd_root ? gd_root : body, 8, 8, GFX_W - 16, rp, &ctx, -1, 0);
+    }
+    if (bottom < GFX_H) bottom = GFX_H;
+    g_page_h = bottom + 12;
+}
+
+/* Rebuild the display list from last_html. Called from gfx_present when dirty. */
+static void gfx_rebuild(void)
+{
+    char *s = last_html;
+    if (fav_page && page_mode) { g_dirty = 0; return; }
+    if (s[0] == '\0') { g_dirty = 0; return; }
+    g_frame_reset();
+    g_zoom = zoom_pct;
+    int len = (int)last_html_len;
+    if (len > 200000) len = 200000;
+    if (len < 0) len = 0;
+    if (g_extra_css) g_css_parse(g_extra_css, slen(g_extra_css), 0);
+    int base_order = g_rules_n;
+    g_build_dom(s, len);
+    /* Apply downloaded external stylesheets after the page's own <style>
+     * blocks; inline style attributes still take precedence. */
+    for (int ci = 0; ci < g_css_links_n && g_rules_n < GR_MAX; ci++) {
+        for (int cs = 0; cs < GCSS_LINKS; cs++) {
+            if (g_css_cache_len[cs] > 0 && seq(g_css_cache_url[cs], g_css_links[ci])) {
+                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
+                break;
+            }
+        }
+    }
+    /* CSS from <style> blocks was added while parsing; make sure order starts after
+       the extra sheet even if g_rules_n moved. Parsing during DOM build used lc
+       starting at 0: rules are still ordered before/after by insertion. */
+    (void)base_order;
+    if (len != g_hover_last_dom_len || !seq(addr, g_hover_last_dom_addr)) {
+        g_hover_node = -1;
+        g_hover_progress = 256;
+        g_hover_last_dom_len = len;
+        scopy(g_hover_last_dom_addr, sizeof g_hover_last_dom_addr, addr);
+    }
+    g_precompute_hover();
+    g_layout_page();
+    g_sort_lists();
+    g_log_modern();
+    g_built_len = len;
+    g_built_focus = field_focus;
+    g_dirty = 0;
+}
+
+/* Fetch one pending external stylesheet, then ask for a repaint. */
+static void gfx_pump_css(void)
+{
+    if (g_dry) return;
+    if (!page_mode || fav_page || dl_open || addr_edit || img_mode) return;
+    if (g_css_links_n <= 0) return;
+    for (int i = 0; i < g_css_links_n; i++) {
+        const char *url = g_css_links[i];
+        int slot = -1, loaded = 0;
+        for (int s = 0; s < GCSS_LINKS; s++) {
+            if (seq(g_css_cache_url[s], url)) {
+                if (g_css_cache_len[s] != 0) { loaded = 1; break; }
+                slot = s;
+                break;
+            }
+        }
+        if (loaded) continue;
+        if (slot < 0) {
+            for (int s = 0; s < GCSS_LINKS; s++)
+                if (g_css_cache_url[s][0] == '\0') { slot = s; break; }
+        }
+        if (slot < 0) {
+            for (int s = 0; s < GCSS_LINKS; s++)
+                if (g_css_cache_len[s] < 0) { slot = s; break; }
+        }
+        if (slot < 0) slot = 0;
+        scopy(g_css_cache_url[slot], BR_URL_MAX, url);
+        g_css_cache_len[slot] = -1;
+        g_css_cache[slot][0] = '\0';
+        if (fetch_sync(url) == 0) {
+            unsigned long fl = read_net_into((unsigned char *)g_img_file, GCSS_CAP);
+            if (fl > GCSS_CAP) fl = GCSS_CAP;
+            for (unsigned long k = 0; k < fl; k++) g_css_cache[slot][k] = (char)g_img_file[k];
+            if (fl > 0) g_css_cache_len[slot] = (int)fl;
+        }
+        g_dirty = 1;
+        render_screen();
+        return;
+    }
+}
+
+/* --- painting items to the canvas ------------------------------------- */
+static void g_paint_item(const struct g_item *it, int ox, int oy)
+{
+    switch (it->type) {
+    case GI_SHADOW: {
+        int blur = it->field;
+        int ex = blur > 0 ? (blur > 8 ? 8 : blur) : 0;
+        gf_rrect_blend(ox + it->x - ex, oy + it->y - ex, it->w + 2 * ex, it->h + 2 * ex,
+                       it->radius + ex, it->color, it->alpha ? it->alpha : 70);
+        break;
+    }
+    case GI_FILL:
+        if (it->grad) {
+            int ang = (int)it->grad - 1;
+            gf_grad_fill(ox + it->x, oy + it->y, it->w, it->h, it->radius, it->color, it->color2, ang);
+        } else if (it->alpha && it->alpha < 255) {
+            gf_rrect_blend(ox + it->x, oy + it->y, it->w, it->h, it->radius, it->color, it->alpha);
+        } else {
+            gf_rrect_fill(ox + it->x, oy + it->y, it->w, it->h, it->radius, it->color);
+        }
+        break;
+    case GI_BORDER:
+        gf_rrect_border(ox + it->x, oy + it->y, it->w, it->h, it->radius,
+                        it->field > 0 ? it->field : 1, it->color);
+        break;
+    case GI_TEXT: {
+        if (!it->len || it->off + it->len > g_pool_n) break;
+        const char *s = &g_pool[it->off];
+        gf_draw_text_a(ox + it->x, oy + it->y, s, it->len, it->font, it->color,
+                       it->flags & 1, it->flags & 2, it->flags & 4, it->alpha ? it->alpha : 255);
+        break;
+    }
+    case GI_IMG: {
+        int sl = it->field;
+        if (sl < 0 || sl >= GIMG_SLOTS || !g_img_slots[sl].used) break;
+        struct g_img_slot *g = &g_img_slots[sl];
+        const uint8_t *px = g_img_pool + g->off;
+        int dw = it->w, dh = it->h;
+        int sx0 = 0, sy0 = 0, sw2 = g->w, sh2 = g->h;
+        if (it->flags & 0x10) {
+            /* object-fit: cover, crop the source to the box aspect. */
+            if (dw > 0 && dh > 0 && g->w > 0 && g->h > 0) {
+                if ((long)g->w * dh > (long)g->h * dw) {
+                    sw2 = (int)((long)g->h * dw / dh);
+                    if (sw2 < 1) sw2 = 1;
+                    sx0 = (g->w - sw2) / 2;
+                } else {
+                    sh2 = (int)((long)g->w * dh / dw);
+                    if (sh2 < 1) sh2 = 1;
+                    sy0 = (g->h - sh2) / 2;
+                }
+            }
+        }
+        for (int yy = 0; yy < dh; yy++) {
+            int sy = sy0 + (sh2 > 0 && dh > 0 ? yy * sh2 / dh : 0);
+            if (sy < 0) sy = 0;
+            if (sy >= g->h) sy = g->h - 1;
+            for (int xx = 0; xx < dw; xx++) {
+                int sx = sx0 + (sw2 > 0 && dw > 0 ? xx * sw2 / dw : 0);
+                if (sx < 0) sx = 0;
+                if (sx >= g->w) sx = g->w - 1;
+                const uint8_t *p = px + ((unsigned long)sy * (unsigned long)g->w + (unsigned long)sx) * 3UL;
+                gf_blend_px(ox + it->x + xx, oy + it->y + yy, gf_rgb(p[0], p[1], p[2]),
+                            it->alpha ? it->alpha : 255);
+            }
+        }
+        break;
+    }
+    case GI_FIELD: {
+        int x = ox + it->x, y = oy + it->y, w = it->w, h = it->h;
+        int kind = it->flags;
+        if (kind >= 10) {
+            /* input button / submit: filled rounded button + centred label */
+            uint32_t bg = it->bg, fg = it->color;
+            if (kind == 10) { bg = 0x0969da; fg = 0xffffff; }
+            gf_rrect_fill(x, y, w, h, 6, bg ? bg : 0xf6f8fa);
+            if (kind != 10) gf_rrect_border(x, y, w, h, 6, 1, 0xd0d7de);
+            if (it->len && it->off + it->len <= g_pool_n) {
+                int pf = 1;
+                int tw = gf_text_w(&g_pool[it->off], it->len, pf, 1);
+                const struct gf_font *f = gf_fonts[pf];
+                int ty = y + (h - f->line_h) / 2 + 1;
+                gf_draw_text(x + (w - tw) / 2, ty, &g_pool[it->off], it->len, pf, fg, 1, 0, 0);
+            }
+            break;
+        }
+        if (kind == 11) {
+            /* <button> element: bg already painted, label is a following GI_TEXT */
+            gf_rrect_fill(x, y, w, h, it->radius ? it->radius : 6, it->bg ? it->bg : 0xf6f8fa);
+            gf_rrect_border(x, y, w, h, it->radius ? it->radius : 6, 1, 0xd0d7de);
+            break;
+        }
+        if (kind == 12 || kind == 13) {
+            gf_rrect_fill(x, y, w, h, 5, it->bg ? it->bg : 0xffffff);
+            gf_rrect_border(x, y, w, h, 5, 1, 0x8c959f);
+            if (kind == 13) break;
+            /* select: first option text */
+            /* fall through to draw hint */
+            break;
+        }
+        /* text input/password: white rounded box with focus ring when active */
+        gf_rrect_fill(x, y, w, h, 5, 0xffffff);
+        gf_rrect_border(x, y, w, h, 5, 1, 0x8c959f);
+        int fi = it->field;
+        if (fi < 0xFFF0 && fi == field_focus && field_active)
+            gf_rrect_border(x - 1, y - 1, w + 2, h + 2, 6, 2, 0x0969da);
+        const char *txt = 0;
+        char shown[BR_FIELD_VAL + 4];
+        if (fi < 0xFFF0 && fi >= 0 && fi < BR_FIELD_MAX) {
+            if (field_val[fi][0]) {
+                int n = 0;
+                for (int k = 0; field_val[fi][k] && n < BR_FIELD_VAL; k++)
+                    shown[n++] = field_password[fi] ? '*' : field_val[fi][k];
+                shown[n] = '\0';
+                txt = shown;
+            }
+        }
+        const struct gf_font *f = gf_fonts[1];
+        int ty = y + (h - f->line_h) / 2 + 1;
+        if (txt) {
+            gf_draw_text(x + 7, ty, txt, slen(txt), 1, 0x1f2328, 0, 0, 0);
+            if (fi == field_focus && field_active) {
+                int cw = gf_text_w(txt, slen(txt), 1, 0);
+                gf_fill(x + 7 + cw, ty + 2, 1, f->line_h - 4, 0x0969da);
+            }
+        } else if (it->len && it->off + it->len <= g_pool_n) {
+            gf_draw_text(x + 7, ty, &g_pool[it->off], it->len, 1, 0x8c959f, 0, 0, 0);
+        }
+        break;
+    }
+    case GI_VIDEO: {
+        int x = ox + it->x, y = oy + it->y, w = it->w, h = it->h;
+        gf_rrect_fill(x, y, w, h, 10, 0x0f172a);
+        gf_rrect_border(x, y, w, h, 10, 1, 0x334155);
+        int cxp = x + w / 2, cyp = y + h / 2;
+        int rad = h / 5;
+        if (rad < 12) rad = 12;
+        if (rad > 26) rad = 26;
+        for (int row = -rad; row <= rad; row++) {
+            int v = rad * rad - row * row;
+            int half = v > 0 ? gf_isqrt(v) : 0;
+            gf_fill(cxp - half, cyp + row, half * 2, 1, 0xf8fafc);
+        }
+        int tr = rad * 2 / 3;
+        for (int row = -tr; row <= tr; row++) {
+            int span = (tr - (row < 0 ? -row : row)) * 7 / 10;
+            gf_fill(cxp - tr / 3, cyp + row, span, 1, 0x0f172a);
+        }
+        break;
+    }
+    case GI_CANVAS: {
+        int cw = 0, ch = 0;
+        const unsigned char *px = br_js_canvas_pixels((int)it->field, &cw, &ch);
+        int x = ox + it->x, y = oy + it->y, dw = it->w, dh = it->h;
+        if (!px || cw <= 0 || ch <= 0 || dw <= 0 || dh <= 0) {
+            gf_rrect_fill(x, y, dw, dh, 0, 0xffffff);
+        } else if (!g_dry) {
+            int bx0 = x < gfx_cx0 ? gfx_cx0 : x;
+            int by0 = y < gfx_cy0 ? gfx_cy0 : y;
+            int bx1 = x + dw > gfx_cx1 ? gfx_cx1 : x + dw;
+            int by1 = y + dh > gfx_cy1 ? gfx_cy1 : y + dh;
+            if (bx0 < 0) bx0 = 0;
+            if (by0 < 0) by0 = 0;
+            if (bx1 > GFX_W) bx1 = GFX_W;
+            if (by1 > GFX_H) by1 = GFX_H;
+            for (int yy = by0; yy < by1; yy++) {
+                int sy = (yy - y) * ch / dh;
+                if (sy < 0) sy = 0;
+                if (sy >= ch) sy = ch - 1;
+                uint32_t *row = &gfx_fb[yy * GFX_W];
+                const unsigned char *srow = px + (unsigned long)sy * (unsigned long)cw * 3UL;
+                for (int xx = bx0; xx < bx1; xx++) {
+                    int sx = (xx - x) * cw / dw;
+                    if (sx < 0) sx = 0;
+                    if (sx >= cw) sx = cw - 1;
+                    const unsigned char *p = srow + (unsigned long)sx * 3UL;
+                    row[xx] = 0xff000000u | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+                }
+            }
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+static void g_paint_items(int ox, int oy, int scroll_px)
+{
+    (void)scroll_px;
+    for (int i = 0; i < g_items_n; i++) {
+        struct g_item *it = &g_items[i];
+        int yoff = oy;
+        if (it->fixed) {
+            yoff = GFX_BODY_Y;
+        } else if (it->sticky && it->sticky_top >= 0) {
+            int sy = oy + it->y;
+            int miny = GFX_BODY_Y + it->sticky_top;
+            if (sy < miny) yoff += miny - sy;
+        }
+        g_paint_item(it, ox, yoff);
+    }
+}
+
+#pragma GCC diagnostic pop

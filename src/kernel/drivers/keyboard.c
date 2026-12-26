@@ -102,7 +102,7 @@ static int kb_read(uint8_t *b)
 /* --- scan code set 1 -> US layout ------------------------------------- */
 
 /* Layout tables (US QWERTY, AZERTY, Shift, Caps, Ctrl) live in Rust:
- * src/kernel/rust/wc_keys.rs, exposed through rust_kbd_char(). */
+ * rust/wc_keys.rs, exposed through rust_kbd_char(). */
 #define MAP_SIZE 0x45   /* make codes we know stop at 0x44 (F10) */
 
 static int kb_azerty;
@@ -361,7 +361,7 @@ static void kb_extended(uint8_t base)
         return;
     }
     /* xterm CSI encoding for arrows/Home/End/Delete/PageUp/PageDown lives
-     * in Rust (src/kernel/rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
+     * in Rust (rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
     int mod = 0;
     if (shift_down) mod |= 1;
     if (alt_down)   mod |= 2;
@@ -746,9 +746,13 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_SEARCH);
         return;
     }
-    /* F5: refresh. */
+    /* F5: refresh. The desktop still gets its refresh event, and the focused
+     * program also receives the xterm CSI sequence ESC [ 15 ~ so the browser
+     * can reload the page with F5 (minimal browser-lot kernel retouch). */
     if (base == 0x3F && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        static const char f5seq[] = "\x1b[15~";
         serial_write("wm: function key F5\n");
+        for (int q = 0; q < 5; q++) kb_enqueue(f5seq[q]);
         sys_push(WC_SYS_REFRESH);
         return;
     }
@@ -769,7 +773,7 @@ static void keyboard_decode(uint8_t sc)
         return;
     }
 
-    /* Layout + Shift/Caps/Ctrl letter rules are in Rust (src/kernel/rust/wc_keys.rs).
+    /* Layout + Shift/Caps/Ctrl letter rules are in Rust (rust/wc_keys.rs).
      * Ctrl+Z/Ctrl+Y come back as sentinels so the desktop maps them to its
      * Undo/Redo events; Ctrl+non-letter is swallowed there, not typed. */
     int mapped = rust_kbd_char(base, kb_azerty, shift_down, caps_lock, ctrl_down);
