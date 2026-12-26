@@ -9,7 +9,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures procédurales, rendu 3D (raycast DDA en virgule fixe Q16.16), joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
+| `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales, joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
+| `src/kernel/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre, options, pause, mort, inventaire, table de craft, coffre, HUD |
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
 | `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
@@ -19,9 +20,22 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft_survival.h` | C | Règles de survie partagées jeu / test hôte |
 | `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
 
-Le rendu se fait dans un tampon interne de 96×72 pixels, étiré à la fenêtre
-par le bureau. Ce choix tient plus de 20 images par seconde en 1024×768 sous
-QEMU sans carte graphique (émulation logicielle TCG).
+Le rendu est une vraie vue 3D en perspective : champ de vision de 70°, œil à
+1,62 bloc, rotation souris à 360°, horizon qui suit la caméra. Chaque chunk de
+8×8 blocs garde la liste de ses faces visibles (une face n'est émise que si le
+bloc voisin est transparent ; les feuilles et les plantes sont découpées en
+alpha et les plantes sont deux quads croisés). Les faces sont projetées en
+virgule fixe Q16.16, découpées près de la caméra, puis rastérisées avec
+correction de perspective (u/z, v/z, 1/z) et un z-buffer 1/z. L'éclairage
+dépend de la face (dessus clair, côtés moyens, dessous sombre), de l'heure et
+d'une petite variation par bloc ; le brouillard fond le lointain dans la
+couleur de l'horizon. Le ciel est un dégradé avec étoiles, soleil, lune et
+nuages en volume.
+
+Le rendu se fait dans un tampon interne de 256 pixels de large (182 de haut
+pour la fenêtre 818×581), étiré à la fenêtre par le bureau sans lissage. Ce
+choix tient plus de 20 images par seconde en 1024×768 sous QEMU sans carte
+graphique (émulation logicielle TCG).
 
 ## Commandes
 

@@ -234,8 +234,9 @@ static int noise3(int x, int y, int z, int scale, uint32_t seed)
 
 static int terrain_height(int x, int z, uint32_t seed)
 {
-    int h = 26 + (noise2(x, z, 64, seed) * 8) / 64
-              + (noise2(x, z, 24, seed + 17) * 3) / 64;
+    int h = 27 + (noise2(x, z, 64, seed) * 10) / 64
+              + (noise2(x, z, 24, seed + 17) * 4) / 64
+              + (noise2(x, z, 96, seed + 41) * 9) / 64;   /* wide rolling hills */
     int dx = x - WX / 2, dz = z - WZ / 2;
     int d = dx * dx + dz * dz;
     if (d < 64) h += (8 - (d >> 3));      /* spawn area stays dry land */
@@ -281,6 +282,11 @@ static void put_tree(int x, int top, int z, uint32_t seed)
     }
 }
 
+static void rebuild_all_faces(void);
+static void rebuild_faces_around(int x, int z);
+static void start_panorama(void);
+#define PANO_SEED 0x51F0C0DEu
+
 static void gen_world(uint32_t seed)
 {
     memset(world, 0, sizeof world);
@@ -293,7 +299,7 @@ static void gen_world(uint32_t seed)
                 else if (y < h - 4) b = WC_B_STONE;
                 else if (y < h) b = WC_B_DIRT;
                 else if (h <= SEA_LEVEL + 1) b = WC_B_SAND;
-                else if (h > 38) b = WC_B_SNOW;
+                else if (h > 40) b = WC_B_SNOW;
                 else b = WC_B_GRASS;
                 world[widx(x, y, z)] = b;
             }
@@ -346,6 +352,7 @@ static void gen_world(uint32_t seed)
             }
         }
     }
+    rebuild_all_faces();
 }
 
 static inline uint8_t get_block(int x, int y, int z)
@@ -422,112 +429,173 @@ static void tlight(int t, int x, int y, int amount)
     tset(t, x, y, r + amount, g + amount, b + amount);
 }
 
+/* Ore: the stone tile with small blobs of metal/coal. Each 3x3 cell may hold
+ * one blob built like a little plus/cluster, so the specks read as Minecraft
+ * ore instead of evenly spread noise. */
 static void tex_ore(int t, int r, int g, int b)
 {
     tcopy(t, T_STONE);
     for (int y = 1; y < 15; y++)
-        for (int x = 1; x < 15; x++)
-            if (thash(x / 2, y / 2, t * 13) > 200 && thash(x, y, t) > 90)
-                tset(t, x, y, r + thash(x, y, 3) / 8, g + thash(x, y, 5) / 8, b + thash(x, y, 7) / 8);
+        for (int x = 1; x < 15; x++) {
+            int cx = x / 3, cy = y / 3;
+            int h = thash(cx + 1, cy + 1, 100 + t * 7);
+            if (h < 86) continue;
+            int lx = x % 3, ly = y % 3;
+            int blob = (lx == 1 && ly == 1);
+            if (lx == 1 && ly == 2 && h > 150) blob = 1;
+            if (lx == 2 && ly == 1 && h > 170) blob = 1;
+            if (lx == 0 && ly == 1 && h > 190) blob = 1;
+            if (lx == 1 && ly == 0 && h > 120) blob = 1;
+            if (!blob) continue;
+            int v = (thash(x, y, t) & 31) - 16;
+            tset(t, x, y, r + v, g + v, b + v);
+            if (ly == 0) tlight(t, x, y, 24);
+            if (ly == 2) tdark(t, x, y, 22);
+        }
 }
 
 static void gen_textures(void)
 {
     /* grass / dirt / stone family */
-    tfill(T_GRASS_TOP, 86, 148, 60, 44, 1);
-    for (int i = 0; i < 26; i++) {
-        int x = thash(i, 1, 2) & 15, y = thash(i, 2, 3) & 15;
-        tdark(T_GRASS_TOP, x, y, 28);
-    }
-    tfill(T_DIRT, 134, 96, 67, 38, 4);
-    for (int i = 0; i < 18; i++) {
-        int x = thash(i, 5, 6) & 15, y = thash(i, 7, 8) & 15;
-        tdark(T_DIRT, x, y, 30);
-    }
-    tcopy(T_GRASS_SIDE, T_DIRT);
+    /* --- 16x16 tiles in the classic Minecraft style (own artwork) --- */
+    #define TN(x, y, s) ((thash((x), (y), (s)) - 128))
+    /* grass block: green top, dirt with a ragged green fringe on the sides */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int v = TN(x, y, 1) / 5 + (TN(x / 2, y / 2, 2) / 6);
+            int r = 122 + v, g = 184 + v + TN(x, y, 3) / 14, b = 76 + v / 2;
+            tset(T_GRASS_TOP, x, y, r, g, b);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int v = TN(x, y, 4) / 4 + TN(x / 2, y / 3, 5) / 8;
+            tset(T_DIRT, x, y, 134 + v, 97 + v * 3 / 4, 68 + v * 3 / 5);
+            if (TN(x, y, 6) > 96) tset(T_DIRT, x, y, 112, 80, 56);
+            else if (TN(x, y, 7) > 100) tset(T_DIRT, x, y, 150, 110, 78);
+        }
     for (int x = 0; x < 16; x++) {
-        int edge = 3 + (thash(x, 9, 11) & 1);
-        for (int y = 0; y < edge; y++) {
-            int v = (thash(x, y, 12) - 128) / 4;
-            tset(T_GRASS_SIDE, x, y, 86 + v, 148 + v, 60 + v);
-        }
-    }
-    tfill(T_STONE, 128, 128, 128, 30, 13);
-    for (int i = 0; i < 14; i++) {
-        int x = thash(i, 14, 15) & 15, y = thash(i, 16, 17) & 15;
-        tdark(T_STONE, x, y, 26);
-    }
-    tcopy(T_COBBLE, T_STONE);
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++) {
-            if (((x + (y / 4) * 2) % 5) == 0 || (y % 4) == 0) tdark(T_COBBLE, x, y, 52);
-            else if ((y % 4) == 1 || ((x + (y / 4) * 2) % 5) == 1) tlight(T_COBBLE, x, y, 26);
-        }
-    tfill(T_SAND, 222, 210, 158, 22, 21);
-    tcopy(T_SANDSTONE_TOP, T_SAND);
-    tfill(T_SANDSTONE_SIDE, 214, 198, 144, 18, 22);
-    for (int y = 0; y < 16; y += 5)
-        for (int x = 0; x < 16; x++) tdark(T_SANDSTONE_SIDE, x, y, 34);
-    tfill(T_GRAVEL, 132, 126, 122, 54, 23);
-    for (int i = 0; i < 30; i++) {
-        int x = thash(i, 24, 25) & 15, y = thash(i, 26, 27) & 15;
-        int d = (thash(i, 28, 29) & 1) ? 34 : -30;
-        if (d > 0) tdark(T_GRAVEL, x, y, d); else tlight(T_GRAVEL, x, y, -d);
-    }
-    /* wood */
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++) {
-            int dx = x - 8, dy = y - 8;
-            int d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
-            int ring = ((d / 2) & 1) ? 20 : -18;
-            int v = (thash(x, y, 31) - 128) / 6 + ring;
-            tset(T_LOG_TOP, x, y, 158 + v, 122 + v, 74 + v);
-        }
-    tfill(T_LOG_SIDE, 106, 78, 46, 26, 32);
-    for (int x = 0; x < 16; x++)
+        int fringe = 3 + (TN(x, 0, 8) / 40);           /* ragged bottom edge of the turf */
+        if (fringe < 2) fringe = 2;
+        if (fringe > 5) fringe = 5;
         for (int y = 0; y < 16; y++) {
-            int s = (thash(x, y / 3, 33) - 128) / 3;
-            if ((x % 4) == 0) tdark(T_LOG_SIDE, x, y, 26);
-            else if (s > 20) tlight(T_LOG_SIDE, x, y, 16);
-            else if (s < -20) tdark(T_LOG_SIDE, x, y, 18);
+            if (y < fringe) {
+                int v = TN(x, y, 9) / 5 + TN(x / 2, y / 2, 10) / 6;
+                tset(T_GRASS_SIDE, x, y, 116 + v, 176 + v, 72 + v / 2);
+            } else {
+                uint32_t c = tex_atlas[T_DIRT][y * 16 + x];
+                tset(T_GRASS_SIDE, x, y, (int)((c >> 16) & 255) - 8, (int)((c >> 8) & 255) - 8, (int)(c & 255) - 8);
+            }
         }
-    tfill(T_LEAVES, 58, 122, 44, 60, 34);
-    for (int i = 0; i < 40; i++) {
-        int x = thash(i, 35, 36) & 15, y = thash(i, 37, 38) & 15;
-        if (thash(i, 39, 40) > 170) tset(T_LEAVES, x, y, 22, 48, 18);
-        else tdark(T_LEAVES, x, y, 30);
     }
-    tfill(T_PLANKS, 178, 140, 86, 20, 41);
+    /* stone: grey with darker cracks and lighter flecks */
     for (int y = 0; y < 16; y++)
         for (int x = 0; x < 16; x++) {
-            if ((y % 4) == 0) tdark(T_PLANKS, x, y, 46);
-            else if (((x + (y / 4) * 5) % 16) == 0) tdark(T_PLANKS, x, y, 32);
-            else if ((y % 4) == 1) tlight(T_PLANKS, x, y, 10);
+            int v = TN(x, y, 11) / 4 + TN(x / 3, y / 2, 12) / 6;
+            int c = 127 + v;
+            if (((x + y * 3 + TN(x / 4, y / 4, 13) / 30) & 15) == 0) c -= 22;
+            tset(T_STONE, x, y, c, c, c);
         }
-    /* water / ice / snow */
-    tfill(T_WATER, 46, 96, 204, 20, 51);
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++)
-            if (((x + y * 2) % 9) < 2) tlight(T_WATER, x, y, 28);
-    /* lava: hot orange with darker crust plates and bright cracks */
-    tfill(T_LAVA, 206, 78, 14, 46, 55);
+    /* cobblestone: rounded stones with dark mortar between them */
     for (int y = 0; y < 16; y++)
         for (int x = 0; x < 16; x++) {
-            int n = thash(x, y, 56) & 31;
-            if (n < 6) tdark(T_LAVA, x, y, 56);
-            else if (n > 25) tset(T_LAVA, x, y, 255, 214, 70);
+            int cy = y / 4, cx = (x + (cy & 1) * 4) / 4;
+            int lx = (x + (cy & 1) * 4) & 3, ly = y & 3;
+            int edge = (lx == 0 || ly == 0);
+            int v = TN(x, y, 14) / 5 + (TN(cx, cy, 15) / 12);
+            int c = edge ? 76 + v / 2 : 134 + v + (ly == 1 ? 14 : 0) - (lx == 3 ? 10 : 0);
+            tset(T_COBBLE, x, y, c, c, c);
         }
-    tfill(T_ICE, 150, 200, 240, 14, 52);
+    /* sand and sandstone */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int v = TN(x, y, 16) / 7 + TN(x / 2, y / 2, 17) / 10;
+            tset(T_SAND, x, y, 222 + v, 210 + v, 160 + v);
+            tset(T_SANDSTONE_TOP, x, y, 220 + v - 4, 206 + v - 4, 152 + v - 4);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int v = TN(x, y, 18) / 7;
+            int band = (y == 0) ? 1 : ((y == 3 || y == 12) ? -1 : 0);
+            tset(T_SANDSTONE_SIDE, x, y, 214 + v + band * 18, 198 + v + band * 20, 144 + v + band * 22);
+        }
+    /* gravel: mixed grey and brown pebbles */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int h = TN(x / 2, y / 2, 19);
+            int v = TN(x, y, 20) / 6;
+            int r = 132 + h / 5 + v, g = 126 + h / 5 + v, b = 122 + h / 5 + v;
+            if (h > 70) { r += 24; g += 22; b += 20; }
+            else if (h < -70) { r -= 34; g -= 34; b -= 32; }
+            tset(T_GRAVEL, x, y, r, g, b);
+        }
+    /* oak log: rings on the ends, bark streaks on the sides */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int dx = x * 2 - 15, dy = y * 2 - 15;
+            int d = (dx * dx + dy * dy);
+            int ring = ((d >> 5) & 1) ? -16 : 10;
+            int v = TN(x, y, 21) / 8 + ring;
+            int bark = (x == 0 || y == 0 || x == 15 || y == 15);
+            if (bark) tset(T_LOG_TOP, x, y, 104 + v, 80 + v, 50 + v);
+            else tset(T_LOG_TOP, x, y, 164 + v, 128 + v, 80 + v);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int col = x / 3;
+            int v = TN(col, y / 5, 22) / 5 + TN(x, y, 23) / 10;
+            int streak = (TN(col, y / 6, 24) > 40) ? -18 : 0;
+            if (x == 0 || x == 8 || x == 15) streak -= 24;
+            tset(T_LOG_SIDE, x, y, 104 + v + streak, 82 + v + streak, 52 + v + streak);
+        }
+    /* oak leaves: dense dark green clusters with a few gaps (cut-out) */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int h = TN(x, y, 25), k = TN(x / 2, y / 2, 26);
+            if (k < -30 || h > 112) { tex_atlas[T_LEAVES][y * 16 + x] = 0; continue; }
+            int v = h / 5 + k / 6;
+            tset(T_LEAVES, x, y, 52 + v, 112 + v, 40 + v / 2);
+            if (h > 70) tlight(T_LEAVES, x, y, 22);
+            else if (h < -78) tdark(T_LEAVES, x, y, 24);
+        }
+    /* planks: four boards, dark seams, staggered joints */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int row = y / 4, ly = y & 3;
+            int joint = (x == ((row & 1) ? 3 : 11));
+            int v = TN(x / 2, y, 27) / 7 + TN(x, row, 28) / 12;
+            int r = 178 + v, g = 142 + v, b = 86 + v;
+            if (ly == 0) { r -= 52; g -= 48; b -= 40; }
+            else if (joint) { r -= 40; g -= 38; b -= 32; }
+            else if (ly == 1) { r += 12; g += 12; b += 10; }
+            tset(T_PLANKS, x, y, r, g, b);
+        }
+    /* water and lava */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int w = qsin((x * 40 + y * 70) & 1023) / 65536;
+            int v = w * 10 + TN(x, y, 29) / 14;
+            tset(T_WATER, x, y, 50 + v, 98 + v, 214 + v);
+            if (w > 6) tlight(T_WATER, x, y, 18);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int h = TN(x, y, 30) / 4 + TN(x / 2, y / 2, 31) / 6;
+            if (h > 26) tset(T_LAVA, x, y, 255, 206 + TN(x, y, 32) / 9, 64);
+            else if (h > 0) tset(T_LAVA, x, y, 232, 110 + h, 20);
+            else if (h > -24) tset(T_LAVA, x, y, 198, 70, 14);
+            else tset(T_LAVA, x, y, 126, 34, 8);
+        }
+    /* ores: stone with a cluster of coloured specks */
+    tex_ore(T_COAL_ORE, 26, 26, 28);
+    tex_ore(T_IRON_ORE, 202, 168, 132);
+    tex_ore(T_GOLD_ORE, 248, 208, 62);
+    tex_ore(T_DIAMOND_ORE, 74, 222, 214);
+    tex_ore(T_REDSTONE_ORE, 206, 40, 36);
+    tfill(T_ICE, 148, 198, 240, 14, 52);
     for (int y = 0; y < 16; y += 4)
         for (int x = 0; x < 16; x++) tlight(T_ICE, x, (y + x) & 15, 22);
-    tfill(T_SNOW, 240, 244, 250, 10, 53);
-    tfill(T_BEDROCK, 66, 66, 66, 80, 54);
-    /* ores */
-    tex_ore(T_COAL_ORE, 28, 28, 28);
-    tex_ore(T_IRON_ORE, 196, 160, 128);
-    tex_ore(T_GOLD_ORE, 240, 204, 60);
-    tex_ore(T_DIAMOND_ORE, 70, 220, 216);
-    tex_ore(T_REDSTONE_ORE, 208, 40, 36);
+    tfill(T_SNOW, 242, 246, 252, 9, 53);
+    tfill(T_BEDROCK, 66, 66, 66, 70, 54);
     /* crafting table / furnace / chest */
     tcopy(T_CRAFT_TOP, T_PLANKS);
     for (int i = 0; i < 16; i++) {
@@ -607,17 +675,30 @@ static void gen_textures(void)
     for (int y = 0; y < 16; y += 4)
         for (int x = 0; x < 16; x++) tdark(T_CACTUS_SIDE, x, y, 34);
     for (int i = 0; i < 12; i++) tset(T_CACTUS_SIDE, (i * 5) & 15, (i * 7) & 15, 220, 230, 170);
-    tfill(T_TALL_GRASS, 78, 136, 52, 30, 71);
-    for (int i = 0; i < 16; i += 3)
-        for (int y = 2; y < 16; y++) tdark(T_TALL_GRASS, i + (y & 1), y, 26);
-    tfill(T_FLOWER, 76, 134, 50, 26, 72);
-    for (int y = 5; y < 13; y++) tset(T_FLOWER, 8, y, 40, 120, 40);
-    for (int y = 3; y < 8; y++)
+    /* tall grass and flower: cut-out textures on crossed quads */
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) tex_atlas[T_TALL_GRASS][y * 16 + x] = 0;
+    for (int i = 0; i < 9; i++) {
+        int bx = 1 + i * 7 / 4;
+        int top = 3 + (thash(i, 1, 71) & 7);
+        for (int y = top; y < 16; y++) {
+            int x = bx + ((y > 10) ? ((thash(i, y, 72) & 1)) : 0);
+            int v = (thash(i, y, 73) & 31) - 16;
+            tset(T_TALL_GRASS, x & 15, y, 78 + v, 140 + v, 54 + v / 2);
+            if ((y & 3) == 1) tset(T_TALL_GRASS, (x + 1) & 15, y, 60 + v, 118 + v, 44 + v / 2);
+        }
+    }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) tex_atlas[T_FLOWER][y * 16 + x] = 0;
+    for (int y = 7; y < 16; y++) tset(T_FLOWER, 8, y, 48, 128, 44);
+    tset(T_FLOWER, 7, 11, 48, 128, 44); tset(T_FLOWER, 9, 13, 48, 128, 44);
+    for (int y = 2; y < 8; y++)
         for (int x = 5; x < 12; x++) {
             int dx = x - 8, dy = y - 5;
-            if (dx * dx + dy * dy < 10) tset(T_FLOWER, x, y, 224, 70 + dy * 10, 70);
+            if (dx * dx + dy * dy < 11) tset(T_FLOWER, x, y, 226, 72 + dy * 8, 76);
         }
     tset(T_FLOWER, 8, 5, 250, 220, 60);
+    tset(T_FLOWER, 7, 4, 250, 220, 60);
     tfill(T_WOOL, 238, 238, 238, 16, 73);
     tcopy(T_BOOKSHELF, T_PLANKS);
     for (int y = 2; y < 14; y++) {
@@ -791,20 +872,24 @@ static void build_pano(void)
     }
 }
 
+/* rendered frame (see wincraft_draw.inc) */
+#define MAX_RW 320
+#define MAX_RH 240
+static uint32_t view_fb[MAX_RW * MAX_RH];
+static uint32_t view_zb[MAX_RW * MAX_RH];   /* 1/z in Q16 (0 = sky) */
+static int view_w, view_h;
+static int view_valid;
+/* sun / moon frame and per-row sky helpers (computed by compute_sky) */
+static fix sun_ax, sun_ay, sun_az, sun_bx, sun_by, sun_bz;
+static fix sky_row_dy, sky_row_r, sky_row_g, sky_row_b;
+static fix sky_row_sun0, sky_row_dsun;
+static fix sky_row_cx0, sky_row_dcx, sky_row_cz0, sky_row_dcz;
+static int sky_row_fade;
+
 void wincraft_draw_title_bg(int x, int y, int w, int h)
 {
-    int scroll = (int)((timer_ticks() / 3) % PANO_W);
-    for (int yy = 0; yy < 256; yy++) {
-        const uint32_t *src = &pano_bg[yy * PANO_W];
-        uint32_t *dst = &title_bg[yy * 256];
-        int sx = scroll;
-        for (int xx = 0; xx < 256; xx++) {
-            dst[xx] = src[sx];
-            sx++;
-            if (sx >= PANO_W) sx = 0;
-        }
-    }
-    gfx_blit_surface_scaled(title_bg, 256, 256, x, y, w, h);
+    if (!view_valid) { gfx_fill(x, y, w, h, gfx_rgb(0x70, 0x92, 0xC8)); return; }
+    gfx_blit_surface_scaled(view_fb, view_w, view_h, x, y, w, h);
 }
 
 static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int transparent_zero)
@@ -825,7 +910,7 @@ void wincraft_draw_item_icon(int item, int x, int y, int sz)
     if (item <= 0 || item >= WC_ITEM_COUNT) return;
     if (item < WC_BLOCK_COUNT) {
         int t = bdef[item].side;
-        draw_scaled_tex(tex_atlas[t], x, y, sz, 0);
+        draw_scaled_tex(tex_atlas[t], x, y, sz, 1);
         /* thin darker outline so a block reads as an item in a slot */
         for (int i = 0; i < sz; i++) {
             uint32_t c = tex_atlas[t][(i * 16 / sz) * 16];
@@ -992,12 +1077,6 @@ static int mob_target;           /* index of the mob in the crosshair */
 static int target_valid;
 static int tx_b, ty_b, tz_b, tnx, tny, tnz;
 static fix target_dist;
-static int view_valid, view_w, view_h;
-
-#define MAX_RW 320
-#define MAX_RH 240
-static uint32_t view_fb[MAX_RW * MAX_RH];
-static uint16_t view_zb[MAX_RW * MAX_RH];
 
 static fix sky_r, sky_g, sky_b, horizon_r, horizon_g, horizon_b;
 static fix day_light;            /* 0..255 in Q16 */
@@ -1008,6 +1087,7 @@ static int textures_ready;
 static uint64_t last_frame_tick, fps_start_tick;
 static int fps_frames;
 static void start_solo(void);
+static int atan2_1024(int s, int c);
 
 static int solid_at(int x, int y, int z)
 {
@@ -1148,9 +1228,26 @@ static void compute_sky(void)
     int phase = (int)(((int64_t)day_time * 1024) / DAY_CYCLE) & 1023;
     int elev = qsin(phase);                       /* Q16 -1..1 */
     is_night_now = elev < 0;
-    sun_dx = fmul(qsin(phase), 28000);
-    sun_dy = qcos(phase);
-    sun_dz = -fmul(qsin(phase + 90), 18000);
+    {
+        /* sun direction: rises in -X, noon straight up, sets in +X */
+        fix ce = qcos(phase), se = elev;
+        fix sxv = -fmul(ce, 64000), syv = se, szv = 15000;
+        fix len = (fix)isqrt64((uint64_t)((int64_t)sxv * sxv + (int64_t)syv * syv + (int64_t)szv * szv));
+        if (len > 0) {
+            sun_dx = (fix)(((int64_t)sxv << 16) / len);
+            sun_dy = (fix)(((int64_t)syv << 16) / len);
+            sun_dz = (fix)(((int64_t)szv << 16) / len);
+        }
+        fix hl = (fix)isqrt64((uint64_t)((int64_t)sun_dx * sun_dx + (int64_t)sun_dz * sun_dz));
+        if (hl > 0) {
+            sun_ax = (fix)(((int64_t)sun_dz << 16) / hl);
+            sun_ay = 0;
+            sun_az = (fix)(-((int64_t)sun_dx << 16) / hl);
+        } else { sun_ax = FQ; sun_ay = 0; sun_az = 0; }
+        sun_bx = fmul(sun_dy, sun_az);
+        sun_by = fmul(sun_dz, sun_ax) - fmul(sun_dx, sun_az);
+        sun_bz = -fmul(sun_dy, sun_ax);
+    }
     int l = 18 + (int)(((int64_t)(elev > 0 ? elev : 0) * 237) / 65536);
     if (l > 255) l = 255;
     day_light = l << 16;
@@ -1204,9 +1301,48 @@ static int good_spawn_column(int x, int z)
     return 1;
 }
 
+/* How much land lies ahead in the view cone: 0 = all water, 1 = all land. */
+static int spawn_forward_land(int x, int z, int yaw_a)
+{
+    int sy = qsin(yaw_a), cy = qcos(yaw_a);
+    int land = 0, total = 0;
+    for (int d = 3; d <= 22; d += 2) {
+        for (int o = -7; o <= 7; o += 3) {
+            int fx = x + (int)(((int64_t)sy * d + (int64_t)cy * o) >> 16);
+            int fz = z + (int)((-(int64_t)cy * d + (int64_t)sy * o) >> 16);
+            if (fx < 0 || fx >= WX || fz < 0 || fz >= WZ) continue;
+            total++;
+            int t = top_solid(fx, fz);
+            if (world[widx(fx, t, fz)] == WC_B_WATER || t <= SEA_LEVEL) continue;
+            if (t > 43) continue;                   /* no bare rock wall */
+            land++;
+        }
+    }
+    return total ? (land * 100) / total : 0;
+}
+
 static void respawn_player(void)
 {
     int cx = WX / 2, cz = WZ / 2, x = cx, z = cz, found = 0;
+    /* first choice: a flat spot 10..30 blocks from the middle, a few blocks
+     * above the sea, whose view toward the middle shows mostly land (hill,
+     * trees, a bit of shore) rather than open water */
+    int best = -1, bx = cx, bz = cz;
+    for (int r = 10; r <= 30; r++) {
+        for (int dx = -r; dx <= r; dx++) {
+            for (int dz = -r; dz <= r; dz++) {
+                if (dx != -r && dx != r && dz != -r && dz != r) continue;
+                if (!good_spawn_column(cx + dx, cz + dz)) continue;
+                int t = top_solid(cx + dx, cz + dz);
+                if (t < SEA_LEVEL + 2 || t > SEA_LEVEL + 12) continue;
+                int a = atan2_1024(-dx, dz);          /* look toward the middle */
+                int sc = spawn_forward_land(cx + dx, cz + dz, a);
+                if (sc > best) { best = sc; bx = cx + dx; bz = cz + dz; }
+            }
+        }
+        if (best >= 80) break;
+    }
+    if (best >= 0) { x = bx; z = bz; found = 1; }
     for (int r = 0; r < 56 && !found; r++) {
         for (int dx = -r; dx <= r && !found; dx++) {
             for (int dz = -r; dz <= r && !found; dz++) {
@@ -1217,7 +1353,9 @@ static void respawn_player(void)
     }
     int y = find_spawn_y(x, z);
     px = (x << 16) + FQ / 2; py = y << 16; pz = (z << 16) + FQ / 2;
-    pvx = pvy = pvz = 0; yaw = 0; pitch = -25;
+    pvx = pvy = pvz = 0;
+    yaw = atan2_1024(cx - x, -(cz - z));    /* face the middle of the map */
+    pitch = -78;                            /* about 14 degrees down: ground and horizon */
     on_ground = 1; fall_peak = py;
     health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0;
 }
@@ -1336,6 +1474,7 @@ static int load_world(void)
         edits[i].z = (int16_t)z; edits[i].b = (uint8_t)b;
         set_block_raw(x, y, z, (uint8_t)b);
     }
+    rebuild_all_faces();
     if (k < words) {
         int blob = save_words[k++];
         if (blob > 0 && k + blob <= words) wcui_import(save_words + k, blob);
@@ -1597,290 +1736,53 @@ static int damage_mob(int i, int dmg)
     return 0;
 }
 
-/* ---- world drawing ----------------------------------------------------- */
-/* per-row precomputed sky values (filled by render_world): the gradient
- * depends on dy only, and the sun dot product and the cloud plane
- * coordinates vary linearly with x, so the per-pixel work is one shift,
- * one table read and one blend at most. */
-static fix sky_row_r, sky_row_g, sky_row_b;
-static fix sky_row_sun0, sky_row_dsun;
-static fix sky_row_cx0, sky_row_dcx, sky_row_cz0, sky_row_dcz;
-static int sky_row_fade;           /* 0 = no cloud band in this row */
+/* ---- world drawing: voxel rasterizer (see wincraft_draw.inc) -------- */
+#include "wincraft_draw.inc"
 
-static fix sky_pixel_color(fix dx, fix dy, fix dz, int x)
+/* Angle in the 1024-unit circle whose (sin, cos) points along (s, c). */
+static int atan2_1024(int s, int c)
 {
-    fix r = sky_row_r, g = sky_row_g, b = sky_row_b;
-    /* sun and moon discs along a tilted arc (no sqrt: the ray is close to unit) */
-    fix dot = sky_row_sun0 + ((x * sky_row_dsun) >> 7);
-    if (dot > 51200) {
-        if (sun_dy > 0) { r = 255 << 16; g = 240 << 16; b = 170 << 16; }
-        else { r = 220 << 16; g = 226 << 16; b = 240 << 16; }
+    fix len = (fix)isqrt64((uint64_t)((int64_t)s * s + (int64_t)c * c));
+    if (len <= 0) return 0;
+    fix ns = (fix)(((int64_t)s << 16) / len), nc = (fix)(((int64_t)c << 16) / len);
+    int best = 0; fix bd = -0x7fffffff;
+    for (int a = 0; a < 1024; a += 32) {
+        fix d = fmul(qsin(a), ns) + fmul(qcos(a), nc);
+        if (d > bd) { bd = d; best = a; }
     }
-    /* flat cloud layer: 64x64 tiling map, 1-block cells */
-    if (CLOUDS_ON && sky_row_fade) {
-        int ix = ((sky_row_cx0 + ((x * sky_row_dcx) >> 7)) >> 16) & 63;
-        int iz = ((sky_row_cz0 + ((x * sky_row_dcz) >> 7)) >> 16) & 63;
-        int d = cloud_map[(iz << 6) | ix];
-        if (d > 132) {
-            int al = (d - 132) * 4;
-            if (al > 150) al = 150;
-            al = (al * sky_row_fade) >> 8;
-            r += ((cloud_cr - r) >> 8) * al;
-            g += ((cloud_cg - g) >> 8) * al;
-            b += ((cloud_cb - b) >> 8) * al;
+    for (int step = 16; step >= 1; step >>= 1) {
+        for (int dir = -1; dir <= 1; dir += 2) {
+            int a = (best + dir * step) & 1023;
+            fix d = fmul(qsin(a), ns) + fmul(qcos(a), nc);
+            if (d > bd) { bd = d; best = a; }
         }
     }
-    /* stars at night on the upper hemisphere */
-    if (is_night_now && dy > 0) {
-        uint32_t h = hash_u32((uint32_t)(dx >> 9) + 77u, (uint32_t)(dz >> 9) + 13u,
-                              (uint32_t)(dy >> 9), 0x57a25u);
-        if ((h & 511) == 0) { r = 230 << 16; g = 230 << 16; b = 240 << 16; }
-    }
-    return pack_rgb(r >> 16, g >> 16, b >> 16);
+    return best;
 }
 
-static void render_world(int ww, int wh)
+/* Title-screen panorama: a fixed world seen from a hill near its middle, the
+ * camera turning slowly (the sky, sun and clouds move with it). */
+static void start_panorama(void)
 {
-    if (ww < 64) ww = 64;
-    if (wh < 64) wh = 64;
-    (void)ww; (void)wh;
-    int rw = 96, rh = 72;        /* fixed 4:3 internal buffer, cheap under TCG */
-    view_w = rw; view_h = rh;
-
+    world_seed = PANO_SEED;
+    edit_count = 0;
+    day_time = 4200;
+    gen_world(PANO_SEED);
+    int bx = 64, bz = 64, bt = -1;
+    for (int z = 16; z < WZ - 16; z += 2)
+        for (int x = 16; x < WX - 16; x += 2) {
+            int t = top_solid(x, z);
+            if (t > bt && world[widx(x, t, z)] != WC_B_WATER) { bt = t; bx = x; bz = z; }
+        }
+    if (bt < SEA_LEVEL) bt = SEA_LEVEL;
+    pano_x = (fix)((bx << 16) + 32768);
+    pano_z = (fix)((bz << 16) + 32768);
+    pano_y = (fix)((bt + 7) << 16);
+    pano_yaw = atan2_1024(64 - bx, -(64 - bz));     /* look at the middle of the map */
+    pano_pitch = -130;
+    pano_mode = 1;
+    view_valid = 0;
     compute_sky();
-    {
-        int l = (int)(day_light >> 16);
-        if (l > 235) l = 235;
-        int cr = l + 18, cg = l + 18, cb = l + 24;
-        if (cr > 255) cr = 255;
-        if (cg > 255) cg = 255;
-        if (cb > 255) cb = 255;
-        cloud_cr = cr << 16; cloud_cg = cg << 16; cloud_cb = cb << 16;
-    }
-    int fx, fy, fz, rx, rz, ux, uy, uz;
-    look_vectors(&fx, &fy, &fz, &rx, &rz, &ux, &uy, &uz);
-    fix aspect = (fix)(((int64_t)rw << 16) / rh);
-    fix tanh = tan_half_q16();
-    fix denom = fmul(aspect, tanh);
-    int maxdist = wcui_opt_distance();
-    fix max_t = maxdist << 16;
-    fix ox = px, oy = py + EYE_HEIGHT, oz = pz;
-
-    for (int y = 0; y < rh; y++) {
-        fix v = (fix)(((int64_t)(rh - 2 * y - 1) * tanh) / rh);
-        fix upv_x = fmul(ux, v), upv_y = fmul(uy, v), upv_z = fmul(uz, v);
-        fix row_dy = fy + upv_y;
-        fix row_inv_dy = row_dy > 0 ? fdiv(FQ, row_dy) : 0;
-        {
-            fix t = row_dy < 0 ? 0 : row_dy;
-            sky_row_r = horizon_r + fmul(t, sky_r - horizon_r);
-            sky_row_g = horizon_g + fmul(t, sky_g - horizon_g);
-            sky_row_b = horizon_b + fmul(t, sky_b - horizon_b);
-            fix u0 = (fix)(((int64_t)(1 - rw) * denom) / rw);
-            fix u1 = (fix)(((int64_t)(rw - 1) * denom) / rw);
-            fix dx0 = fx + fmul(rx, u0) + upv_x, dx1 = fx + fmul(rx, u1) + upv_x;
-            fix dz0 = fz + fmul(rz, u0) + upv_z, dz1 = fz + fmul(rz, u1) + upv_z;
-            fix sdy = fmul(row_dy, sun_dy);
-            fix s0 = fmul(dx0, sun_dx) + sdy + fmul(dz0, sun_dz);
-            fix s1 = fmul(dx1, sun_dx) + sdy + fmul(dz1, sun_dz);
-            sky_row_sun0 = s0;
-            sky_row_dsun = (s1 - s0) / rw * 128;
-            if (CLOUDS_ON && row_dy > 4500 && row_inv_dy > 0) {
-                fix cx0 = fmul(dx0, row_inv_dy) + cloud_x, cx1 = fmul(dx1, row_inv_dy) + cloud_x;
-                fix cz0 = fmul(dz0, row_inv_dy) + cloud_z, cz1 = fmul(dz1, row_inv_dy) + cloud_z;
-                int fade = ((row_dy - 4500) * 150) >> 12;
-                if (fade > 150) fade = 150;
-                sky_row_cx0 = cx0; sky_row_dcx = (cx1 - cx0) / rw * 128;
-                sky_row_cz0 = cz0; sky_row_dcz = (cz1 - cz0) / rw * 128;
-                sky_row_fade = fade;
-            } else {
-                sky_row_fade = 0;
-            }
-        }
-        for (int x = 0; x < rw; x++) {
-            fix u = (fix)(((int64_t)(2 * x + 1 - rw) * denom) / rw);
-            fix dx = fx + fmul(rx, u) + upv_x;
-            fix dy = row_dy;
-            fix dz = fz + fmul(rz, u) + upv_z;
-            int bx, by, bz, nx = 0, ny = 0, nz = 0;
-            fix t;
-            uint32_t col;
-            if (!raycast(ox, oy, oz, dx, dy, dz, max_t, 0, &bx, &by, &bz, &nx, &ny, &nz, &t)) {
-                col = sky_pixel_color(dx, dy, dz, x);
-                view_zb[y * rw + x] = 0xFFFF;
-            } else {
-                uint8_t b = world[widx(bx, by, bz)];
-                int axis = nx != 0 ? 0 : (ny != 0 ? 1 : 2);
-                int tile;
-                if (axis == 1) tile = ny > 0 ? bdef[b].top : bdef[b].bottom;
-                else if (axis == 0) tile = bdef[b].side;
-                else tile = bdef[b].side;
-                fix hx = ox + fmul(dx, t), hy = oy + fmul(dy, t), hz = oz + fmul(dz, t);
-                int tu, tv;
-                if (axis == 0) {
-                    tu = ((hz >> 12) & 15);
-                    tv = 15 - ((hy >> 12) & 15);
-                    if (nx < 0) tu = 15 - tu;
-                } else if (axis == 1) {
-                    tu = ((hx >> 12) & 15);
-                    tv = ((hz >> 12) & 15);
-                } else {
-                    tu = ((hx >> 12) & 15);
-                    tv = 15 - ((hy >> 12) & 15);
-                    if (nz > 0) tu = 15 - tu;
-                }
-                uint32_t tc = tex_atlas[tile][tv * 16 + tu];
-                if (mine_prog > 0 && bx == mine_x && by == mine_y && bz == mine_z) {
-                    /* crack overlay: the block darkens as the hold goes on */
-                    int crack = mine_need > 0 ? mine_prog * 160 / mine_need : 0;
-                    int f = 256 - crack;
-                    if (f < 0) f = 0;
-                    tc = (((tc >> 16) & 255) * f >> 8) << 16 |
-                         (((tc >> 8) & 255) * f >> 8) << 8 |
-                         ((tc & 255) * f >> 8);
-                }
-                int shade = axis == 1 ? (ny > 0 ? 256 : 128) : (axis == 0 ? 200 : 160);
-                int light = (int)(day_light >> 16);
-                if (b == WC_B_TORCH || b == WC_B_LAVA) { shade = 256; light = 255; }
-                int rr = (int)(((tc >> 16) & 255) * shade / 256) * light / 255;
-                int gg = (int)(((tc >> 8) & 255) * shade / 256) * light / 255;
-                int bb = (int)((tc & 255) * shade / 256) * light / 255;
-                /* distance fog into the sky colour */
-                int fogstart = maxdist * 1000 / 65536 * 65536 * 6 / 10; /* 60% */
-                fix fq = 0;
-                if (t > fogstart && max_t > fogstart)
-                    fq = (fix)(((int64_t)(t - fogstart) << 16) / (max_t - fogstart));
-                if (fq > 0) {
-                    int f = fq >> 16;
-                    int sr = (int)(horizon_r >> 16), sg = (int)(horizon_g >> 16), sb = (int)(horizon_b >> 16);
-                    rr = rr + (sr - rr) * f / 256;
-                    gg = gg + (sg - gg) * f / 256;
-                    bb = bb + (sb - bb) * f / 256;
-                }
-                col = pack_rgb(rr, gg, bb);
-                int zq = t >> 8;
-                if (zq > 65000) zq = 65000;
-                view_zb[y * rw + x] = (uint16_t)zq;
-            }
-            view_fb[y * rw + x] = col;
-        }
-    }
-
-    /* crosshair target outline: project the 8 corners of the targeted block */
-    if (target_valid) {
-        fix focalX = (fix)(((int64_t)(rw / 2) << 16) / denom);
-        fix focalY = (fix)(((int64_t)(rh / 2) << 16) / tanh);
-        int sx[8], sy[8], ok[8];
-        for (int i = 0; i < 8; i++) {
-            fix wx = (tx_b + ((i & 1) ? 1 : 0)) << 16;
-            fix wy = (ty_b + ((i & 2) ? 1 : 0)) << 16;
-            fix wz = (tz_b + ((i & 4) ? 1 : 0)) << 16;
-            fix vx = wx - ox, vy = wy - oy, vz = wz - oz;
-            fix camx = fmul(vx, rx) + fmul(vz, rz);
-            fix camy = fmul(vx, ux) + fmul(vy, uy) + fmul(vz, uz);
-            fix camz = fmul(vx, fx) + fmul(vy, fy) + fmul(vz, fz);
-            if (camz < 2000) { ok[i] = 0; continue; }
-            sx[i] = rw / 2 + (int)(((int64_t)fmul(camx, focalX) / camz));
-            sy[i] = rh / 2 - (int)(((int64_t)fmul(camy, focalY) / camz));
-            ok[i] = 1;
-        }
-        static const int edges[12][2] = {
-            {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7}
-        };
-        for (int e = 0; e < 12; e++) {
-            int a = edges[e][0], b = edges[e][1];
-            if (!ok[a] || !ok[b]) continue;
-            int x0 = sx[a], y0 = sy[a], x1 = sx[b], y1 = sy[b];
-            int steps = (x1 - x0 < 0 ? x0 - x1 : x1 - x0) + (y1 - y0 < 0 ? y0 - y1 : y1 - y0);
-            if (steps < 1) continue;
-            for (int s = 0; s <= steps; s++) {
-                int xx = x0 + (x1 - x0) * s / steps;
-                int yy = y0 + (y1 - y0) * s / steps;
-                if (xx < 1 || yy < 1 || xx >= rw - 1 || yy >= rh - 1) continue;
-                if (view_zb[yy * rw + xx] < 65000) {
-                    int zq = view_zb[yy * rw + xx];
-                    if ((fix)(zq << 8) + 12 * FQ < target_dist) continue;
-                }
-                view_fb[yy * rw + xx] = 0x141414;
-                view_fb[yy * rw + xx - 1] = 0xF4F4F4;
-                view_fb[yy * rw + xx + 1] = 0xF4F4F4;
-                view_fb[yy * rw + xx - rw] = 0xF4F4F4;
-                view_fb[yy * rw + xx + rw] = 0xF4F4F4;
-            }
-        }
-    }
-
-    /* mob billboards, back to front */
-    fix focalXs = (fix)(((int64_t)(rw / 2) << 16) / denom);
-    fix focalYs = (fix)(((int64_t)(rh / 2) << 16) / tanh);
-    int order[MAX_MOBS]; fix dzs[MAX_MOBS]; int count = 0;
-    for (int i = 0; i < MAX_MOBS; i++) if (mobs[i].alive) {
-        struct mob *m = &mobs[i];
-        fix vx = m->x - ox, vy = (m->y + (mobdefs[m->type].height_q / 2)) - oy, vz = m->z - oz;
-        fix camz = fmul(vx, fx) + fmul(vy, fy) + fmul(vz, fz);
-        if (camz < 0) continue;
-        order[count] = i; dzs[count] = camz; count++;
-    }
-    for (int a = 0; a < count; a++)
-        for (int b = a + 1; b < count; b++)
-            if (dzs[b] > dzs[a]) { fix t = dzs[a]; dzs[a] = dzs[b]; dzs[b] = t; int q = order[a]; order[a] = order[b]; order[b] = q; }
-    int light = (int)(day_light >> 16);
-    for (int k = 0; k < count; k++) {
-        struct mob *m = &mobs[order[k]];
-        fix vx = m->x - ox, vy = (m->y + (mobdefs[m->type].height_q / 2)) - oy, vz = m->z - oz;
-        fix camx = fmul(vx, rx) + fmul(vz, rz);
-        fix camy = fmul(vx, ux) + fmul(vy, uy) + fmul(vz, uz);
-        fix camz = fmul(vx, fx) + fmul(vy, fy) + fmul(vz, fz);
-        if (camz < 1 * FQ) continue;
-        if (camz > max_t) continue;
-        fix sxq = (fix)(((int64_t)fmul(camx, focalXs) << 16) / camz);
-        fix syq = (fix)(((int64_t)fmul(camy, focalYs) << 16) / camz);
-        int cx = rw / 2 + (sxq >> 16);
-        int cy = rh / 2 - (syq >> 16);
-        fix hw = mobdefs[m->type].height_q;
-        int hp = (int)(((int64_t)hw * focalYs / camz) >> 16);
-        if (hp < 4 || hp > rh * 3) continue;
-        int wp = hp * MW / MH;
-        int left = cx - wp / 2, top = cy - hp / 2;
-        uint16_t zq = (uint16_t)(camz >> 8);
-        for (int yy = 0; yy < hp; yy++) {
-            int py2 = top + yy;
-            if (py2 < 0 || py2 >= rh) continue;
-            int ty2 = yy * MH / hp;
-            for (int xx = 0; xx < wp; xx++) {
-                int px2 = left + xx;
-                if (px2 < 0 || px2 >= rw) continue;
-                uint32_t c = mob_tex[m->type][ty2 * MW + (xx * MW / wp)];
-                if (!c) continue;
-                if (view_zb[py2 * rw + px2] < zq) continue;
-                int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
-                r = r * light / 255; g = g * light / 255; b = b * light / 255;
-                if (m->hurt > 0) { r = (r + 255) / 2; g = g / 2; b = b / 2; }
-                view_fb[py2 * rw + px2] = pack_rgb(r, g, b);
-            }
-        }
-    }
-    /* arrows */
-    for (int i = 0; i < MAX_ARROWS; i++) {
-        if (!arrows[i].alive) continue;
-        struct arrow *a = &arrows[i];
-        fix vx = a->x - ox, vy = a->y - oy, vz = a->z - oz;
-        fix camx = fmul(vx, rx) + fmul(vz, rz);
-        fix camy = fmul(vx, ux) + fmul(vy, uy) + fmul(vz, uz);
-        fix camz = fmul(vx, fx) + fmul(vy, fy) + fmul(vz, fz);
-        if (camz < FQ) continue;
-        int cx = rw / 2 + (int)(((int64_t)fmul(camx, focalXs) / camz) >> 16);
-        int cy = rh / 2 - (int)(((int64_t)fmul(camy, focalYs) / camz) >> 16);
-        uint16_t zq = (uint16_t)(camz >> 8);
-        for (int yy = -3; yy <= 3; yy++)
-            for (int xx = -1; xx <= 1; xx++) {
-                int x2 = cx + xx, y2 = cy + yy;
-                if (x2 < 0 || y2 < 0 || x2 >= rw || y2 >= rh) continue;
-                if (view_zb[y2 * rw + x2] < zq) continue;
-                view_fb[y2 * rw + x2] = 0xD8D0B8;
-            }
-    }
-    view_valid = 1;
 }
 
 /* ---- game logic -------------------------------------------------------- */
@@ -1920,6 +1822,7 @@ static void break_target(int bx, int by, int bz)
     if (b == WC_B_AIR || bdef[b].hard < 0) return;
     set_block_raw(bx, by, bz, WC_B_AIR);
     record_edit(bx, by, bz, WC_B_AIR);
+    rebuild_faces_around(bx, bz);
     uint8_t drop = drop_of(b);
     if (drop != WC_B_AIR) wcui_inv_add(drop, 1);
     serial_write("wincraft: block broken ");
@@ -2008,6 +1911,7 @@ static void key_place_or_use(void)
         return;
     set_block_raw(nx, ny, nz, (uint8_t)sel);
     record_edit(nx, ny, nz, (uint8_t)sel);
+    rebuild_faces_around(nx, nz);
     wcui_inv_take(sel, 1);
     serial_write("wincraft: block placed ");
     serial_write_dec((uint64_t)sel);
@@ -2211,6 +2115,7 @@ static void update_mobs(fix dt)
 
 static void start_solo(void)
 {
+    pano_mode = 0;
     wcui_set_screen(WC_SC_PLAY);
     g_state = WC_SC_PLAY; need_recenter = 1;
     if (load_world()) {
@@ -2260,6 +2165,7 @@ void wincraft_open(void)
     g_focused = 0;
     g_state = WC_SC_TITLE;
     wcui_set_screen(WC_SC_TITLE);
+    start_panorama();
     view_valid = 0;
     serial_write("wincraft: opened\n");
     serial_write("wincraft: title ready\n");
@@ -2397,6 +2303,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         case WC_ACT_PAUSE_TITLE:
             save_world();
             g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
+            start_panorama();
             wincraft_log("title");
             break;
         case WC_ACT_DEAD_RESPAWN:
@@ -2405,7 +2312,9 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             wincraft_log("respawn");
             break;
         case WC_ACT_DEAD_TITLE:
+            save_world();
             g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
+            start_panorama();
             wincraft_log("title");
             break;
         case WC_ACT_HOTBAR:
@@ -2448,7 +2357,10 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     g_focused = focused;
     wcui_set_mouse(mx - wx, my - wy);
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) {
-        return 1;               /* scrolling panorama behind the menu */
+        /* the real world turning behind the menu */
+        pano_yaw = (int)((timer_ticks() / 6) & 1023);
+        render_world(ww, wh);
+        return 1;
     }
     if (g_state != WC_SC_PLAY) {
         return 0;

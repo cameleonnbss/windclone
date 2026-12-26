@@ -1,0 +1,785 @@
+/* WinCraft — 3D drawing (included by wincraft.c after the world, textures,
+ * mobs and player state). Voxel rasterizer: every exposed block face is kept
+ * in a per-chunk list; each frame the visible chunks are walked, faces are
+ * projected with a true perspective (focal = (height/2) / tan(fov/2)), clipped
+ * against the near plane and the screen guard band, then scan-converted with a
+ * depth buffer and perspective-correct texture mapping (u/z, v/z and 1/z are
+ * linear in screen space). Shading is one multiplier per face (face direction,
+ * day light, per-block variation) and distance fog is per pixel.
+ * SPDX-License-Identifier: MIT */
+
+/* ---- fast 1/x in Q16 (no FPU): table seed + two Newton steps ----------- */
+static const uint32_t rcp_tab[32] = {
+    2114445438u, 2051327663u, 1991868890u, 1935759908u, 1882725390u, 1832519379u,
+    1784921473u, 1739733588u, 1696777203u, 1655891005u, 1616928864u, 1579758085u,
+    1544257904u, 1510318170u, 1477838209u, 1446725826u, 1416896427u, 1388272257u,
+    1360781717u, 1334358771u, 1308942414u, 1284476200u, 1260907830u, 1238188770u,
+    1216273924u, 1195121334u, 1174691910u, 1154949188u, 1135859119u, 1117389865u,
+    1099511627u, 1082196484u
+};
+
+/* a > 0 (Q16), returns 2^32 / a (Q16 reciprocal of a). */
+static inline fix rcp16(fix a)
+{
+    uint32_t A = (uint32_t)a;
+    int k = 31 - __builtin_clz(A);
+    if (k < 1) return 1;
+    uint32_t m = A << (30 - k);
+    int idx = (int)(m >> 25) - 32;
+    if (idx < 0) idx = 0;
+    if (idx > 31) idx = 31;
+    fix x = (fix)(rcp_tab[idx] >> (k - 1));
+    /* one Newton step: the 5-bit table gives 1.5% error, the step brings it
+     * under 0.03%, well inside what texture and fog lookup need */
+    int64_t ax = (int64_t)A * x;
+    int64_t t2 = ((int64_t)2 << 32) - ax;
+    x = (fix)(((int64_t)x * t2) >> 32);
+    return x;
+}
+
+/* ---- block face lists, one list per 8x8 chunk -------------------------- */
+#define CH 8
+#define NCX (WX / CH)
+#define NCZ (WZ / CH)
+#define NCH (NCX * NCZ)
+#define FACES_PER_CHUNK 1536
+static uint32_t chunk_faces[NCH][FACES_PER_CHUNK];
+static uint16_t chunk_nfaces[NCH];
+static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
+
+static inline int face_transparent(int nb, int blk)
+{
+    if (nb == WC_B_AIR) return 1;
+    if (nb == blk) return 0;          /* one shell of faces per canopy */
+    if (nb == WC_B_TALL_GRASS || nb == WC_B_FLOWER || nb == WC_B_TORCH) return 1;
+    /* water and lava are drawn opaque: a solid face against them is hidden,
+     * and a water face against a solid block is hidden too */
+    if (nb == WC_B_WATER || nb == WC_B_LAVA)
+        return (blk == WC_B_WATER || blk == WC_B_LAVA) ? 1 : 0;
+    return !bdef[nb].solid;
+}
+
+static void fill_chunk(int cx, int cz)
+{
+    int ci = cz * NCX + cx;
+    int n = 0;
+    int ymin = WY, ymax = 0;
+    for (int lz = 0; lz < CH; lz++) {
+        for (int lx = 0; lx < CH; lx++) {
+            int x = cx * CH + lx, z = cz * CH + lz;
+            int hi = -1;
+            for (int y = WY - 1; y >= 0; y--)
+                if (world[widx(x, y, z)] != WC_B_AIR) { hi = y; break; }
+            if (hi < 0) continue;
+            for (int y = hi; y >= 0; y--) {
+                uint8_t blk = world[widx(x, y, z)];
+                if (blk == WC_B_AIR) continue;
+                if (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA) {
+                    /* tall grass, flower, torch: two crossed cut-out quads */
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
+                    if (y < ymin) ymin = y;
+                    if (y > ymax) ymax = y;
+                    continue;
+                }
+                if (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk)) {
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
+                }
+                if (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk)) {
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
+                }
+                if (x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
+                }
+                if (x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
+                }
+                if (z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
+                }
+                if (z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
+                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
+                }
+                if (y < ymin) ymin = y;
+                if (y > ymax) ymax = y;
+            }
+        }
+    }
+    chunk_nfaces[ci] = (uint16_t)n;
+    if (ymax < ymin) { ymin = 0; ymax = 0; }
+    chunk_ymin[ci] = (uint8_t)ymin;
+    chunk_ymax[ci] = (uint8_t)ymax;
+}
+
+static void rebuild_all_faces(void)
+{
+    for (int cz = 0; cz < NCZ; cz++)
+        for (int cx = 0; cx < NCX; cx++)
+            fill_chunk(cx, cz);
+}
+
+static void rebuild_faces_around(int x, int z)
+{
+    int cxa = (x - 1) >> 3, cxb = (x + 1) >> 3;
+    int cza = (z - 1) >> 3, czb = (z + 1) >> 3;
+    if (cxa < 0) cxa = 0;
+    if (cza < 0) cza = 0;
+    if (cxb >= NCX) cxb = NCX - 1;
+    if (czb >= NCZ) czb = NCZ - 1;
+    for (int cz = cza; cz <= czb; cz++)
+        for (int cx = cxa; cx <= cxb; cx++)
+            fill_chunk(cx, cz);
+}
+
+/* ---- sky --------------------------------------------------------------- */
+
+static int sky_row_sunctr;   /* 1 when this row can cross the sun/moon square */
+static int sky_row_stars;    /* 1 when this row is in the night sky above the horizon */
+
+static uint32_t sky_pixel_color(fix dx, fix dz, int x)
+{
+    fix r = sky_row_r, g = sky_row_g, b = sky_row_b;
+    fix dy = sky_row_dy;
+    if (sky_row_sunctr) {
+        fix dot = sky_row_sun0 + ((x * sky_row_dsun) >> 7);
+        if (sun_dy > 0) {
+            if (dot > 63000) {
+                fix ra = fmul(dx, sun_ax) + fmul(dy, sun_ay) + fmul(dz, sun_az);
+                fix rb = fmul(dx, sun_bx) + fmul(dy, sun_by) + fmul(dz, sun_bz);
+                if (ra > -4800 && ra < 4800 && rb > -4800 && rb < 4800) { r = 255 << 16; g = 246 << 16; b = 190 << 16; }
+                else if (ra > -8200 && ra < 8200 && rb > -8200 && rb < 8200) {
+                    r += ((255 << 16) - r) >> 2; g += ((246 << 16) - g) >> 2; b += ((190 << 16) - b) >> 2;
+                }
+            }
+        } else if (dot < -63000) {
+            fix ra = fmul(dx, sun_ax) + fmul(dy, sun_ay) + fmul(dz, sun_az);
+            fix rb = fmul(dx, sun_bx) + fmul(dy, sun_by) + fmul(dz, sun_bz);
+            if (ra > -4300 && ra < 4300 && rb > -4300 && rb < 4300) {
+                int wedge = (ra + rb > 2400);
+                r = wedge ? (200 << 16) : (232 << 16);
+                g = wedge ? (208 << 16) : (234 << 16);
+                b = wedge ? (224 << 16) : (244 << 16);
+            }
+        }
+    }
+    if (sky_row_fade) {
+        int ix = ((sky_row_cx0 + ((x * sky_row_dcx) >> 7)) >> 16) & 63;
+        int iz = ((sky_row_cz0 + ((x * sky_row_dcz) >> 7)) >> 16) & 63;
+        int d = cloud_map[(iz << 6) | ix];
+        if (d > 124) {
+            int al = (d - 124) * 4;
+            if (al > 170) al = 170;
+            al = (al * sky_row_fade) >> 8;
+            int e = cloud_map[(iz << 6) | ((ix + 1) & 63)] + cloud_map[(((iz + 1) & 63) << 6) | ix];
+            int lv = d - (e >> 1);
+            int sh = 206 + (lv > 0 ? lv / 2 : lv / 4);
+            if (sh < 150) sh = 150;
+            if (sh > 255) sh = 255;
+            fix cr = (fix)sh * (cloud_cr >> 8), cg = (fix)sh * (cloud_cg >> 8), cb = (fix)sh * (cloud_cb >> 8);
+            r += (((cr - r) >> 8) * al);
+            g += (((cg - g) >> 8) * al);
+            b += (((cb - b) >> 8) * al);
+        }
+    }
+    if (sky_row_stars) {
+        uint32_t h = (uint32_t)(dx >> 9) * 73856093u ^ (uint32_t)(dz >> 9) * 19349663u ^
+                     (uint32_t)(dy >> 9) * 83492791u;
+        if ((h & 1023) < 3) { r = 220 << 16; g = 220 << 16; b = 235 << 16; }
+    }
+    return pack_rgb(r >> 16, g >> 16, b >> 16);
+}
+
+/* ---- perspective voxel rasterizer -------------------------------------- */
+#define NEAR_Q 3277          /* near clipping plane: 0.05 block in Q16 */
+#define GUARD_PX 12          /* screen guard band (pixels) around the view */
+
+static fix cam_focal_q;      /* focal length in Q16 pixels */
+static fix cam_rx, cam_rz, cam_ux, cam_uy, cam_uz, cam_fx, cam_fy, cam_fz;
+static fix cam_ox, cam_oy, cam_oz;
+static fix r_limx, r_tanh;      /* frustum side limits: |x| <= z*limx, |y| <= z*tanh */
+static int r_maxd;              /* view distance in blocks */
+
+struct cpoly { fix x, y, z, u, v; };
+struct pvert { int64_t sx, sy; fix invz, tu, tv; };
+struct svert { int32_t x, y; fix invz, tu, tv; };
+
+struct fcorner { int8_t dx, dy, dz; uint8_t u, v; };
+static const struct fcorner fcorn[8][4] = {
+    /* +X */ { {1,1,1,0,0}, {1,0,1,0,1}, {1,0,0,1,1}, {1,1,0,1,0} },
+    /* -X */ { {0,1,0,0,0}, {0,0,0,0,1}, {0,0,1,1,1}, {0,1,1,1,0} },
+    /* +Y */ { {0,1,0,0,0}, {0,1,1,0,1}, {1,1,1,1,1}, {1,1,0,1,0} },
+    /* -Y */ { {0,0,1,0,0}, {0,0,0,0,1}, {1,0,0,1,1}, {1,0,1,1,0} },
+    /* +Z */ { {0,1,1,0,0}, {0,0,1,0,1}, {1,0,1,1,1}, {1,1,1,1,0} },
+    /* -Z */ { {1,1,0,0,0}, {1,0,0,0,1}, {0,0,0,1,1}, {0,1,0,1,0} },
+    /* diagonal A (x = z) */ { {0,1,0,0,0}, {0,0,0,0,1}, {1,0,1,1,1}, {1,1,1,1,0} },
+    /* diagonal B (x + z = 1) */ { {1,1,0,0,0}, {1,0,0,0,1}, {0,0,1,1,1}, {0,1,1,1,0} },
+};
+
+static int clip_near(const struct cpoly *in, int n, struct cpoly *out)
+{
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const struct cpoly *a = &in[i], *b = &in[(i + 1) % n];
+        int ina = a->z >= NEAR_Q, inb = b->z >= NEAR_Q;
+        if (ina) out[m++] = *a;
+        if (ina != inb) {
+            int64_t dz = (int64_t)b->z - a->z;
+            if (dz != 0) {
+                int64_t t = (((int64_t)NEAR_Q - a->z) << 16) / dz;
+                struct cpoly c;
+                c.x = a->x + (fix)((((int64_t)b->x - a->x) * t) >> 16);
+                c.y = a->y + (fix)((((int64_t)b->y - a->y) * t) >> 16);
+                c.z = NEAR_Q;
+                c.u = a->u + (fix)((((int64_t)b->u - a->u) * t) >> 16);
+                c.v = a->v + (fix)((((int64_t)b->v - a->v) * t) >> 16);
+                out[m++] = c;
+            }
+        }
+    }
+    return m;
+}
+
+/* Clip a screen-space polygon against one rectangle side. axis 0 = x, 1 = y;
+ * keep = (coord <= bound) when keep_lt, else (coord >= bound). */
+static int clip_side(const struct pvert *in, int n, struct pvert *out,
+                     int axis, int64_t bound, int keep_lt)
+{
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const struct pvert *a = &in[i], *b = &in[(i + 1) % n];
+        int64_t ca = axis ? a->sy : a->sx, cb = axis ? b->sy : b->sx;
+        int ina = keep_lt ? (ca <= bound) : (ca >= bound);
+        int inb = keep_lt ? (cb <= bound) : (cb >= bound);
+        if (ina) out[m++] = *a;
+        if (ina != inb) {
+            int64_t d = cb - ca;
+            if (d != 0) {
+                int64_t t = ((bound - ca) << 16) / d;
+                struct pvert c;
+                c.sx = a->sx + (((b->sx - a->sx) * t) >> 16);
+                c.sy = a->sy + (((b->sy - a->sy) * t) >> 16);
+                if (axis == 0) c.sx = bound; else c.sy = bound;
+                c.invz = a->invz + (fix)((((int64_t)b->invz - a->invz) * t) >> 16);
+                c.tu = a->tu + (fix)((((int64_t)b->tu - a->tu) * t) >> 16);
+                c.tv = a->tv + (fix)((((int64_t)b->tv - a->tv) * t) >> 16);
+                out[m++] = c;
+            }
+        }
+    }
+    return m;
+}
+
+/* Per-face state for the rasterizer (set by draw_face, read by raster_tri). */
+static const uint32_t *r_tex;
+static int r_m, r_cut;
+static fix r_fogstart, r_fogk;
+static int r_fog_on, r_fr, r_fg, r_fb;
+
+
+static void raster_tri(struct svert a, struct svert b, struct svert c)
+{
+    if (b.y < a.y) { struct svert t = a; a = b; b = t; }
+    if (c.y < b.y) { struct svert t = b; b = c; c = t; }
+    if (b.y < a.y) { struct svert t = a; a = b; b = t; }
+    int y0 = a.y, y1 = b.y, y2 = c.y;
+    if (y2 == y0) return;
+    int64_t dyac = (int64_t)y2 - y0;
+    int64_t sx_ac = (((int64_t)c.x - a.x) << 16) / dyac;
+    int64_t si_ac = (((int64_t)c.invz - a.invz) << 16) / dyac;
+    int64_t su_ac = (((int64_t)c.tu - a.tu) << 16) / dyac;
+    int64_t sv_ac = (((int64_t)c.tv - a.tv) << 16) / dyac;
+    int64_t dyab = (int64_t)y1 - y0;
+    int64_t sx_ab = dyab > 0 ? (((int64_t)b.x - a.x) << 16) / dyab : 0;
+    int64_t si_ab = dyab > 0 ? (((int64_t)b.invz - a.invz) << 16) / dyab : 0;
+    int64_t su_ab = dyab > 0 ? (((int64_t)b.tu - a.tu) << 16) / dyab : 0;
+    int64_t sv_ab = dyab > 0 ? (((int64_t)b.tv - a.tv) << 16) / dyab : 0;
+    int64_t dybc = (int64_t)y2 - y1;
+    int64_t sx_bc = dybc > 0 ? (((int64_t)c.x - b.x) << 16) / dybc : 0;
+    int64_t si_bc = dybc > 0 ? (((int64_t)c.invz - b.invz) << 16) / dybc : 0;
+    int64_t su_bc = dybc > 0 ? (((int64_t)c.tu - b.tu) << 16) / dybc : 0;
+    int64_t sv_bc = dybc > 0 ? (((int64_t)c.tv - b.tv) << 16) / dybc : 0;
+
+    int ry0 = (y0 + 32768) >> 16;
+    int ry1 = (y2 - 32768) >> 16;
+    if (ry0 < 0) ry0 = 0;
+    if (ry1 > view_h - 1) ry1 = view_h - 1;
+
+    for (int ry = ry0; ry <= ry1; ry++) {
+        int64_t yc = ((int64_t)ry << 16) + 32768;
+        int64_t d0 = yc - y0;
+        int64_t xa = (int64_t)a.x + ((sx_ac * d0) >> 16);
+        int64_t ia = (int64_t)a.invz + ((si_ac * d0) >> 16);
+        int64_t ua = (int64_t)a.tu + ((su_ac * d0) >> 16);
+        int64_t va = (int64_t)a.tv + ((sv_ac * d0) >> 16);
+        int64_t xb, ib, ub, vb;
+        if (yc < (int64_t)y1) {
+            xb = (int64_t)a.x + ((sx_ab * d0) >> 16);
+            ib = (int64_t)a.invz + ((si_ab * d0) >> 16);
+            ub = (int64_t)a.tu + ((su_ab * d0) >> 16);
+            vb = (int64_t)a.tv + ((sv_ab * d0) >> 16);
+        } else {
+            int64_t d1 = yc - y1;
+            xb = (int64_t)b.x + ((sx_bc * d1) >> 16);
+            ib = (int64_t)b.invz + ((si_bc * d1) >> 16);
+            ub = (int64_t)b.tu + ((su_bc * d1) >> 16);
+            vb = (int64_t)b.tv + ((sv_bc * d1) >> 16);
+        }
+        int64_t xl = xa, xr = xb, il = ia, ir = ib, ul = ua, ur = ub, vl = va, vr = vb;
+        if (xa > xb) {
+            xl = xb; xr = xa; il = ib; ir = ia; ul = ub; ur = ua; vl = vb; vr = va;
+        }
+        int px0 = (int)((xl + 65535) >> 16);
+        int px1 = (int)(xr >> 16);
+        if (px0 < 0) px0 = 0;
+        if (px1 > view_w - 1) px1 = view_w - 1;
+        if (px0 > px1) continue;
+        int64_t dx = xr - xl;
+        if (dx <= 0) dx = 1;
+        if (dx > 0x3fffffff) dx = 0x3fffffff;
+        fix inv_dx = rcp16((fix)dx);            /* Q16: 65536 / dx */
+        int64_t di = fmul((fix)(ir - il), inv_dx);
+        int64_t du = fmul((fix)(ur - ul), inv_dx);
+        int64_t dv = fmul((fix)(vr - vl), inv_dx);
+        int64_t off = (((int64_t)px0 << 16) + 32768) - xl;
+        int64_t ciz = il + ((di * off) >> 16);
+        int64_t ctu = ul + ((du * off) >> 16);
+        int64_t ctv = vl + ((dv * off) >> 16);
+        int row = ry * view_w;
+        for (int px = px0; px <= px1; px++) {
+            if (ciz > 0) {
+                uint32_t *zp = &view_zb[row + px];
+                if ((uint32_t)ciz > *zp) {
+                    fix z = rcp16((fix)ciz);
+                    fix u = fmul((fix)ctu, z);
+                    fix v = fmul((fix)ctv, z);
+                    uint32_t tc = r_tex[(((v >> 12) & 15) << 4) | ((u >> 12) & 15)];
+                    if (r_cut && tc == 0) { ciz += di; ctu += du; ctv += dv; continue; }
+                    int r = (int)(((tc >> 16) & 255) * r_m) >> 8;
+                    int g = (int)(((tc >> 8) & 255) * r_m) >> 8;
+                    int b = (int)((tc & 255) * r_m) >> 8;
+                    if (r_fog_on && z > r_fogstart) {
+                        int f = (int)fmul(z - r_fogstart, r_fogk);
+                        if (f > 256) f = 256;
+                        r += ((r_fr - r) * f) >> 8;
+                        g += ((r_fg - g) * f) >> 8;
+                        b += ((r_fb - b) * f) >> 8;
+                    }
+                    *zp = (uint32_t)ciz;
+                    view_fb[row + px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+                }
+            }
+            ciz += di; ctu += du; ctv += dv;
+        }
+    }
+}
+
+/* Brightness multiplier of a face: direction, day light, per-block variation. */
+static int face_shade(int dir, int blk, int x, int y, int z)
+{
+    static const int dirshade[8] = { 153, 153, 256, 128, 204, 204, 232, 232 }; /* +X -X +Y -Y +Z -Z diagonals */
+    int light = (int)(day_light >> 16);
+    int m;
+    if (blk == WC_B_TORCH || blk == WC_B_LAVA) m = 256;
+    else {
+        m = (dirshade[dir] * light) >> 8;
+        uint32_t h = hash_u32((uint32_t)x, (uint32_t)y + (uint32_t)(z << 8), (uint32_t)z, 0x9E3779B9u);
+        m = (m * (228 + (int)(h & 27))) >> 8;      /* +-6% per block, stays <= 255 */
+    }
+    return m;
+}
+
+static void draw_face(int bx, int by, int bz, int dir, int blk)
+{
+    uint8_t b = (uint8_t)blk;
+    {
+        int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
+        int md = r_maxd + 1;
+        if (dx * dx + dy * dy + dz * dz > md * md) return;
+    }
+    int tile;
+    if (dir == 2) tile = bdef[b].top;
+    else if (dir == 3) tile = bdef[b].bottom;
+    else tile = bdef[b].side;
+    r_tex = tex_atlas[tile];
+    r_m = face_shade(dir, blk, bx, by, bz);
+    r_cut = (tile == T_LEAVES || tile == T_TALL_GRASS || tile == T_FLOWER) ? 1 : 0;
+    r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
+
+    struct cpoly in[4], cl[8];
+    for (int k = 0; k < 4; k++) {
+        const struct fcorner *c = &fcorn[dir][k];
+        fix wx = (fix)(((bx + c->dx) << 16) - cam_ox);
+        fix wy = (fix)(((by + c->dy) << 16) - cam_oy);
+        fix wz = (fix)(((bz + c->dz) << 16) - cam_oz);
+        in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        in[k].u = (fix)c->u << 16;
+        in[k].v = (fix)c->v << 16;
+    }
+    if (in[0].z < NEAR_Q && in[1].z < NEAR_Q && in[2].z < NEAR_Q && in[3].z < NEAR_Q) return;
+    {
+        /* reject faces fully outside one side of the view frustum */
+        int alll = 1, allr = 1, allt = 1, allb = 1, anyneg = 0;
+        for (int k = 0; k < 4; k++) {
+            if (in[k].z < 0) { anyneg = 1; continue; }
+            fix lx = fmul(in[k].z, r_limx) + FQ / 4, ly = fmul(in[k].z, r_tanh) + FQ / 4;
+            if (in[k].x <= lx) allr = 0;
+            if (in[k].x >= -lx) alll = 0;
+            if (in[k].y <= ly) allt = 0;
+            if (in[k].y >= -ly) allb = 0;
+        }
+        if (!anyneg && (alll || allr || allt || allb)) return;
+    }
+    int n = 4;
+    struct cpoly *src = in;
+    if (!(in[0].z >= NEAR_Q && in[1].z >= NEAR_Q && in[2].z >= NEAR_Q && in[3].z >= NEAR_Q)) {
+        n = clip_near(in, 4, cl);
+        src = cl;
+        if (n < 3) return;
+    }
+    struct pvert pv[8], pv2[8];
+    for (int i = 0; i < n; i++) {
+        fix inv = rcp16(src[i].z);
+        fix f = fmul(cam_focal_q, inv);
+        pv[i].sx = ((int64_t)view_w << 15) + (((int64_t)src[i].x * f) >> 16);
+        pv[i].sy = ((int64_t)view_h << 15) - (((int64_t)src[i].y * f) >> 16);
+        pv[i].invz = inv;
+        pv[i].tu = fmul(src[i].u, inv);
+        pv[i].tv = fmul(src[i].v, inv);
+    }
+    /* screen guard band clip */
+    int64_t limx = (int64_t)(view_w + GUARD_PX) << 16;
+    int64_t limy = (int64_t)(view_h + GUARD_PX) << 16;
+    struct pvert *q = pv, *t = pv2;
+    n = clip_side(q, n, t, 0, limx, 1); if (n < 3) return;
+    { struct pvert *s = q; q = t; t = s; }
+    n = clip_side(q, n, t, 0, -limx, 0); if (n < 3) return;
+    { struct pvert *s = q; q = t; t = s; }
+    n = clip_side(q, n, t, 1, limy, 1); if (n < 3) return;
+    { struct pvert *s = q; q = t; t = s; }
+    n = clip_side(q, n, t, 1, -limy, 0); if (n < 3) return;
+    struct svert sv[8];
+    for (int i = 0; i < n; i++) {
+        sv[i].x = (int32_t)q[i].sx;
+        sv[i].y = (int32_t)q[i].sy;
+        sv[i].invz = q[i].invz;
+        sv[i].tu = q[i].tu;
+        sv[i].tv = q[i].tv;
+    }
+    for (int i = 1; i + 1 < n; i++)
+        raster_tri(sv[0], sv[i], sv[i + 1]);
+}
+
+/* Outline edge of the targeted block: clip to the frame, then walk it.
+ * Clipping first matters: a block at the player's feet projects far outside
+ * the frame, and walking the unclipped segment costs a second per frame. */
+static void outline_seg(int x0, int y0, int x1, int y1, int rw, int rh, fix target_dist)
+{
+    int64_t dx = (int64_t)x1 - x0, dy = (int64_t)y1 - y0;
+    fix t0 = 0, t1 = FQ;
+    int64_t p[4] = { -dx, dx, -dy, dy };
+    int64_t q[4] = { x0, (rw - 1) - x0, y0, (rh - 1) - y0 };
+    for (int i = 0; i < 4; i++) {
+        if (p[i] == 0) { if (q[i] < 0) return; continue; }
+        int64_t t = (q[i] << 16) / p[i];
+        if (p[i] < 0) { if (t > t0) t0 = (fix)t; }
+        else { if (t < t1) t1 = (fix)t; }
+        if (t0 > t1) return;
+    }
+    int ax = x0 + (int)((dx * t0) >> 16), ay = y0 + (int)((dy * t0) >> 16);
+    int bx = x0 + (int)((dx * t1) >> 16), by = y0 + (int)((dy * t1) >> 16);
+    int steps = (bx - ax < 0 ? ax - bx : bx - ax) + (by - ay < 0 ? ay - by : by - ay);
+    if (steps < 1) return;
+    uint32_t invt = (uint32_t)rcp16(target_dist);
+    for (int s = 0; s <= steps; s++) {
+        int xx = ax + (bx - ax) * s / steps;
+        int yy = ay + (by - ay) * s / steps;
+        if (xx < 1 || yy < 1 || xx >= rw - 1 || yy >= rh - 1) continue;
+        if (view_zb[yy * rw + xx] > invt + invt / 8) continue;   /* hidden behind nearer blocks */
+        /* thin dark frame like the block highlight in Minecraft */
+        view_fb[yy * rw + xx] = 0x101010;
+        view_fb[yy * rw + xx + 1] = 0x101010;
+        view_fb[(yy + 1) * rw + xx] = 0x101010;
+    }
+}
+
+/* Panorama camera (title screen): the world seen from a slowly turning point. */
+static int pano_mode;
+static fix pano_x, pano_y, pano_z;
+static int pano_yaw, pano_pitch;
+
+static void render_world(int ww, int wh)
+{
+    (void)ww; (void)wh;
+    int rw = 256;
+    int rh = (int)(((int64_t)rw * wh) / (ww > 0 ? ww : 820));
+    if (rh < 120) rh = 120;
+    if (rh > MAX_RH) rh = MAX_RH;
+    view_w = rw; view_h = rh;
+
+    compute_sky();
+    {
+        int l = (int)(day_light >> 16);
+        if (l > 235) l = 235;
+        int cr = l + 18, cg = l + 18, cb = l + 24;
+        if (cr > 255) cr = 255;
+        if (cg > 255) cg = 255;
+        if (cb > 255) cb = 255;
+        cloud_cr = cr << 16; cloud_cg = cg << 16; cloud_cb = cb << 16;
+    }
+    int vyaw = pano_mode ? pano_yaw : yaw;
+    int vpitch = pano_mode ? pano_pitch : pitch;
+    fix vox = pano_mode ? pano_x : px;
+    fix voy = (pano_mode ? pano_y : py) + EYE_HEIGHT;
+    fix voz = pano_mode ? pano_z : pz;
+    {
+        int sy = qsin(vyaw), cy = qcos(vyaw), sp = qsin(vpitch), cp = qcos(vpitch);
+        cam_fx = fmul(sy, cp); cam_fy = sp; cam_fz = -fmul(cy, cp);
+        cam_rx = cy; cam_rz = sy;
+        cam_ux = -fmul(sp, sy); cam_uy = cp; cam_uz = fmul(sp, cy);
+    }
+    cam_ox = vox; cam_oy = voy; cam_oz = voz;
+    fix tanh = tan_half_q16();
+    fix aspect = (fix)(((int64_t)rw << 16) / rh);
+    cam_focal_q = (fix)(((int64_t)(rh / 2) << 32) / tanh);   /* Q16 pixels */
+    int maxdist = wcui_opt_distance();
+    if (maxdist > 48) maxdist = 48;
+    r_maxd = maxdist;
+    fix max_t = maxdist << 16;
+    fix fogstart = fmul(max_t, 43000);
+    r_fogstart = fogstart;
+    r_fogk = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
+    r_fr = (int)(horizon_r >> 16); r_fg = (int)(horizon_g >> 16); r_fb = (int)(horizon_b >> 16);
+
+    /* --- sky: gradient, sun, moon, stars, clouds (coarse tiles) ----------- */
+    fix denom = fmul(aspect, tanh);
+    {
+        enum { SW = 64, SH = 48 };
+        static uint32_t sky_coarse[SW * SH];
+        for (int j = 0; j < SH; j++) {
+            int yc = (j * rh + rh / 2) / SH;                 /* pixel row of the tile centre */
+            fix v = (fix)(((int64_t)(rh - 2 * yc - 1) * tanh) / rh);
+            fix upv_x = fmul(cam_ux, v), upv_y = fmul(cam_uy, v), upv_z = fmul(cam_uz, v);
+            fix row_dy = cam_fy + upv_y;
+            sky_row_dy = row_dy;
+            fix t = row_dy < 0 ? 0 : row_dy;
+            if (t > FQ) t = FQ;
+            sky_row_r = horizon_r + fmul(t, sky_r - horizon_r);
+            sky_row_g = horizon_g + fmul(t, sky_g - horizon_g);
+            sky_row_b = horizon_b + fmul(t, sky_b - horizon_b);
+            fix u0 = (fix)(((int64_t)(1 - rw) * denom) / rw);
+            fix u1 = (fix)(((int64_t)(rw - 1) * denom) / rw);
+            fix dx0 = cam_fx + fmul(cam_rx, u0) + upv_x, dx1 = cam_fx + fmul(cam_rx, u1) + upv_x;
+            fix dz0 = cam_fz + fmul(cam_rz, u0) + upv_z, dz1 = cam_fz + fmul(cam_rz, u1) + upv_z;
+            fix sdy = fmul(row_dy, sun_dy);
+            fix s0 = fmul(dx0, sun_dx) + sdy + fmul(dz0, sun_dz);
+            fix s1 = fmul(dx1, sun_dx) + sdy + fmul(dz1, sun_dz);
+            sky_row_sun0 = s0;
+            sky_row_dsun = (fix)(((int64_t)(s1 - s0) * 128) / rw);
+            sky_row_sunctr = sun_dy > 0 ? ((s0 > 60000 || s1 > 60000)) : ((s0 < -60000 || s1 < -60000));
+            sky_row_stars = (is_night_now && row_dy > 0) ? 1 : 0;
+            if (CLOUDS_ON && row_dy > 6000) {
+                fix invh = fdiv((fix)(56 << 16), row_dy);
+                fix cx0 = fmul(dx0, invh) + cloud_x, cx1 = fmul(dx1, invh) + cloud_x;
+                fix cz0 = fmul(dz0, invh) + cloud_z, cz1 = fmul(dz1, invh) + cloud_z;
+                int fade = ((row_dy - 6000) * 90) >> 14;
+                if (fade > 120) fade = 120;
+                sky_row_cx0 = (fix)(cx0 >> 3);
+                sky_row_dcx = (fix)((((int64_t)(cx1 - cx0) * 128) / rw) >> 3);
+                sky_row_cz0 = (fix)(cz0 >> 3);
+                sky_row_dcz = (fix)((((int64_t)(cz1 - cz0) * 128) / rw) >> 3);
+                sky_row_fade = fade;
+            } else {
+                sky_row_fade = 0;
+            }
+            for (int i = 0; i < SW; i++) {
+                int xp = (i * rw + rw / 2) / SW;
+                fix u = (fix)(((int64_t)(2 * xp + 1 - rw) * denom) / rw);
+                fix dx = cam_fx + fmul(cam_rx, u) + upv_x;
+                fix dz = cam_fz + fmul(cam_rz, u) + upv_z;
+                sky_coarse[j * SW + i] = sky_pixel_color(dx, dz, xp);
+            }
+        }
+        /* expand the coarse tiles to the frame (nearest) */
+        for (int y = 0; y < rh; y++) {
+            const uint32_t *crow = &sky_coarse[(y * SH / rh) * SW];
+            uint32_t *rowp = &view_fb[y * rw];
+            int x = 0;
+            for (int i = 0; i < SW; i++) {
+                int xe = (i + 1) * rw / SW;
+                uint32_t c = crow[i];
+                while (x < xe) rowp[x++] = c;
+            }
+        }
+    }
+    memset(view_zb, 0, (size_t)rw * rh * 4);
+
+    /* --- block faces: walk the visible chunks ----------------------------- */
+    fix limx = fmul(aspect, tanh);
+    r_limx = limx;
+    r_tanh = tanh;
+    int radc = (maxdist + CH) / CH;
+    int ccx = (int)(cam_ox >> 16) / CH, ccz = (int)(cam_oz >> 16) / CH;
+    /* keep the chunks that pass the distance and frustum tests, nearest first:
+     * nearer faces fill the z-buffer early and reject the far ones cheaply */
+    enum { MAX_CL = (2 * 7 + 1) * (2 * 7 + 1) };
+    int clist[MAX_CL]; int64_t cdist[MAX_CL]; int nc = 0;
+    for (int cz = ccz - radc; cz <= ccz + radc; cz++) {
+        if (cz < 0 || cz >= NCZ) continue;
+        for (int cx = ccx - radc; cx <= ccx + radc; cx++) {
+            if (cx < 0 || cx >= NCX) continue;
+            int ci = cz * NCX + cx;
+            if (!chunk_nfaces[ci]) continue;
+            fix dxc = ((cx * CH + CH / 2) << 16) - cam_ox;
+            fix dzc = ((cz * CH + CH / 2) << 16) - cam_oz;
+            int64_t d2 = (int64_t)dxc * dxc + (int64_t)dzc * dzc;
+            int64_t lim = (int64_t)(maxdist + CH) << 16;
+            if (d2 > lim * lim) continue;
+            int x0 = cx * CH, z0 = cz * CH;
+            int ya = chunk_ymin[ci], yb = chunk_ymax[ci] + 1;
+            int all_left = 1, all_right = 1, all_top = 1, all_bot = 1, all_back = 1;
+            for (int k = 0; k < 8; k++) {
+                fix wx = (fix)(((x0 + ((k & 1) ? CH : 0)) << 16) - cam_ox);
+                fix wy = (fix)(((k & 2) ? yb : ya) << 16) - cam_oy;
+                fix wz = (fix)(((z0 + ((k & 4) ? CH : 0)) << 16) - cam_oz);
+                fix px_ = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+                fix py_ = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+                fix pz_ = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+                if (pz_ >= -FQ) all_back = 0;
+                if (px_ <= fmul(pz_, limx) + FQ) all_right = 0;
+                if (px_ >= -fmul(pz_, limx) - FQ) all_left = 0;
+                if (py_ <= fmul(pz_, tanh) + FQ) all_top = 0;
+                if (py_ >= -fmul(pz_, tanh) - FQ) all_bot = 0;
+            }
+            if (all_left || all_right || all_top || all_bot || all_back) continue;
+            if (nc >= MAX_CL) break;
+            int q = nc++;
+            while (q > 0 && cdist[q - 1] > d2) { clist[q] = clist[q - 1]; cdist[q] = cdist[q - 1]; q--; }
+            clist[q] = ci; cdist[q] = d2;
+        }
+    }
+    for (int k = 0; k < nc; k++) {
+        int ci = clist[k];
+        int cx = ci % NCX, cz = ci / NCX;
+        int x0 = cx * CH, z0 = cz * CH;
+        int nf = chunk_nfaces[ci];
+        const uint32_t *fl = chunk_faces[ci];
+        for (int i = 0; i < nf; i++) {
+            uint32_t f = fl[i];
+            int lx = (int)(f & 7), lz = (int)((f >> 3) & 7), fy = (int)((f >> 6) & 63);
+            int dir = (int)((f >> 12) & 7), blk = (int)((f >> 15) & 63);
+            draw_face(x0 + lx, fy, z0 + lz, dir, blk);
+        }
+    }
+
+    /* --- crosshair target outline: project the 8 corners of the block ----- */
+    if (target_valid && !pano_mode) {
+        fix fpx = cam_focal_q;
+        int sx[8], sy[8], ok[8], near = 0;
+        for (int i = 0; i < 8; i++) {
+            fix wx = (fix)((tx_b + ((i & 1) ? 1 : 0)) << 16) - cam_ox;
+            fix wy = (fix)((ty_b + ((i & 2) ? 1 : 0)) << 16) - cam_oy;
+            fix wz = (fix)((tz_b + ((i & 4) ? 1 : 0)) << 16) - cam_oz;
+            fix camx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+            fix camy = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+            fix camz = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+            /* a corner at arm's length projects far outside the frame: the
+             * outline would cross the whole view, so skip it entirely */
+            if (camz < 3 * FQ / 4) { near = 1; break; }
+            fix inv = rcp16(camz);
+            fix fc = fmul(fpx, inv);
+            int64_t px_ = (int64_t)rw / 2 + (((int64_t)camx * fc) >> 32);
+            int64_t py_ = (int64_t)rh / 2 - (((int64_t)camy * fc) >> 32);
+            if (px_ < -1000000) px_ = -1000000;
+            if (px_ > 1000000) px_ = 1000000;
+            if (py_ < -1000000) py_ = -1000000;
+            if (py_ > 1000000) py_ = 1000000;
+            sx[i] = (int)px_;
+            sy[i] = (int)py_;
+            ok[i] = 1;
+        }
+        static const int edges[12][2] = {
+            {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7}
+        };
+        if (!near) {
+            for (int e = 0; e < 12; e++) {
+                int a = edges[e][0], b = edges[e][1];
+                if (!ok[a] || !ok[b]) continue;
+                outline_seg(sx[a], sy[a], sx[b], sy[b], rw, rh, target_dist);
+            }
+        }
+    }
+
+    /* --- mobs (billboards), far to near ----------------------------------- */
+    if (!pano_mode) {
+        fix focalXs = cam_focal_q;
+        int order[MAX_MOBS]; fix dzs[MAX_MOBS]; int count = 0;
+        for (int i = 0; i < MAX_MOBS; i++) if (mobs[i].alive) {
+            struct mob *m = &mobs[i];
+            fix vx = m->x - cam_ox, vy = (m->y + (mobdefs[m->type].height_q / 2)) - cam_oy, vz = m->z - cam_oz;
+            fix camz = fmul(vx, cam_fx) + fmul(vy, cam_fy) + fmul(vz, cam_fz);
+            if (camz < 0) continue;
+            order[count] = i; dzs[count] = camz; count++;
+        }
+        for (int a = 0; a < count; a++)
+            for (int b = a + 1; b < count; b++)
+                if (dzs[b] > dzs[a]) { fix t = dzs[a]; dzs[a] = dzs[b]; dzs[b] = t; int q = order[a]; order[a] = order[b]; order[b] = q; }
+        int light = (int)(day_light >> 16);
+        for (int k = 0; k < count; k++) {
+            struct mob *m = &mobs[order[k]];
+            fix vx = m->x - cam_ox, vy = (m->y + (mobdefs[m->type].height_q / 2)) - cam_oy, vz = m->z - cam_oz;
+            fix camx = fmul(vx, cam_rx) + fmul(vz, cam_rz);
+            fix camy = fmul(vx, cam_ux) + fmul(vy, cam_uy) + fmul(vz, cam_uz);
+            fix camz = fmul(vx, cam_fx) + fmul(vy, cam_fy) + fmul(vz, cam_fz);
+            if (camz < 1 * FQ) continue;
+            if (camz > max_t) continue;
+            fix inv = rcp16(camz);
+            fix fc = fmul(focalXs, inv);
+            int cx = rw / 2 + (int)(((int64_t)camx * fc) >> 32);
+            int cy = rh / 2 - (int)(((int64_t)camy * fc) >> 32);
+            int hp = (int)(((int64_t)mobdefs[m->type].height_q * fc) >> 32);
+            if (hp < 4 || hp > rh * 3) continue;
+            int wp = hp * MW / MH;
+            int left = cx - wp / 2, top = cy - hp / 2;
+            uint32_t invb = (uint32_t)rcp16(camz);
+            for (int yy = 0; yy < hp; yy++) {
+                int py2 = top + yy;
+                if (py2 < 0 || py2 >= rh) continue;
+                int ty2 = yy * MH / hp;
+                for (int xx = 0; xx < wp; xx++) {
+                    int px2 = left + xx;
+                    if (px2 < 0 || px2 >= rw) continue;
+                    uint32_t c = mob_tex[m->type][ty2 * MW + (xx * MW / wp)];
+                    if (!c) continue;
+                    if (invb <= view_zb[py2 * rw + px2]) continue;
+                    int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+                    r = r * light / 255; g = g * light / 255; b = b * light / 255;
+                    if (m->hurt > 0) { r = (r + 255) / 2; g = g / 2; b = b / 2; }
+                    view_fb[py2 * rw + px2] = pack_rgb(r, g, b);
+                }
+            }
+        }
+        for (int i = 0; i < MAX_ARROWS; i++) {
+            if (!arrows[i].alive) continue;
+            struct arrow *a = &arrows[i];
+            fix vx = a->x - cam_ox, vy = a->y - cam_oy, vz = a->z - cam_oz;
+            fix camx = fmul(vx, cam_rx) + fmul(vz, cam_rz);
+            fix camy = fmul(vx, cam_ux) + fmul(vy, cam_uy) + fmul(vz, cam_uz);
+            fix camz = fmul(vx, cam_fx) + fmul(vy, cam_fy) + fmul(vz, cam_fz);
+            if (camz < FQ) continue;
+            fix fc = fmul(focalXs, rcp16(camz));
+            int cx = rw / 2 + (int)(((int64_t)camx * fc) >> 32);
+            int cy = rh / 2 - (int)(((int64_t)camy * fc) >> 32);
+            uint32_t invb = (uint32_t)rcp16(camz);
+            for (int yy = -3; yy <= 3; yy++)
+                for (int xx = -1; xx <= 1; xx++) {
+                    int x2 = cx + xx, y2 = cy + yy;
+                    if (x2 < 0 || y2 < 0 || x2 >= rw || y2 >= rh) continue;
+                    if (invb <= view_zb[y2 * rw + x2]) continue;
+                    view_fb[y2 * rw + x2] = 0xD8D0B8;
+                }
+        }
+    }
+    view_valid = 1;
+}
