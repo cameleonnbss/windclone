@@ -49,7 +49,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/mpy
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/mpy
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -427,6 +427,11 @@ build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h 
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/awk_test.c
 
+# Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547).
+build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/gzip_test.c
+
 # Host test for the ustar header core (/bin/tar, 0.1.546).
 build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 	@mkdir -p build
@@ -511,6 +516,10 @@ build/hog: build/hog.o linkers/hog.ld
 # deletes it after linking, so every build recompiles every program and
 # nothing is left for `objdump -d` to look at.
 .PRECIOUS: build/%.o
+
+# /bin/gunzip is the gzip binary: argv[0] selects decompression by default.
+build/gunzip: build/gzip
+	@cp build/gzip build/gunzip
 
 user: $(USER_BINS)
 

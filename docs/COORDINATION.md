@@ -8,11 +8,10 @@ aucun force push.
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #6 — `/bin/awk`, outil Unix manquant | `src/user/awk_core.h`, `src/user/awk.c`, `tests/cxx/awk_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.545 | livré sur `main` (PR #8 fusionnée, `dd4b160`), test hôte 45/45 vert, compilation freestanding `build/awk` OK, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #9 — `/bin/tar` (ustar), lister, extraire, créer | `src/user/tar_core.h`, `src/user/tar.c`, `tests/cxx/tar_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.546 | livré sur `main` (PR #10 fusionnée, `61d9ea9`), test hôte 37/37 vert, compilation freestanding `build/tar` OK, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (noyau/base Unix) | Issue #12 — `/bin/gzip` et `/bin/gunzip` (DEFLATE réel, gzip) | `src/user/gzip_core.h`, `src/user/gzip.c`, `tests/cxx/gzip_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.547 | livré sur `main`, test hôte `gzip_host_test` vert (aller-retour texte/binaire, vecteurs GNU gzip, erreurs CRC/troncature), compilation freestanding `build/gzip` + `build/gunzip` OK, pas de QEMU dans le bac à sable |
 
 ## Reste à faire (noyau / base Unix)
 
-- `/bin/gzip` / `/bin/gunzip` (compression deflate ; `inflate.c` ne fait que
-  décompresser).
 - `/bin/make`, `cron`, support des locales dans `sed`/`grep`/`awk`.
 - `awk` : fonctions utilisateur, plages `pat1,pat2`, `FS` multi-caractères en
   regex, nombres décimaux si une bibliothèque flottante est ajoutée.
