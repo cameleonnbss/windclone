@@ -41,7 +41,7 @@ extern void unix_fcntl_abort_pid(int pid);
  * tick left mid-loop. All three share the one kernel anchor slot, which is safe
  * because the synchronous boot runs and the idle visits never overlap. */
 extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
-                           uint64_t argc, uint64_t argv);
+                           uint64_t argc, uint64_t argv, uint64_t auxv);
 extern void usermode_resume(struct syscall_frame *ctx);
 /* src/kernel/context_asm.asm: 176-byte syscall_frame copy (22 qwords). */
 extern void ctx_copy_asm(void *dst, const void *src);
@@ -278,24 +278,29 @@ static int proc_poke(uint64_t va, const void *src, uint64_t len)
  * can reclaim it) and lay argc/argv on it exactly the way usermode.c does, so
  * the ELF contract in wcabi.h is identical for a scheduler-started program. */
 static int proc_setup_stack(struct proc *p, int argc,
-                            const char *const *argv, uint64_t *rsp_out)
+                            const char *const *argv,
+                            const struct elf_report *rep,
+                            uint64_t *auxv_out, uint64_t *rsp_out)
 {
     /* The user TLS anchor page below the stack (see usermode.h): zeroed and
      * owned by this process, freed with the rest of p->pages on exit. */
-    if (p->npages >= PROC_MEM_LIMIT_PAGES)
-        return -1;
-    uint64_t tls_phys = pmm_alloc_frame();
+    uint64_t tls_phys = paging_translate(USER_TLS_ADDR);
     if (tls_phys == 0) {
-        serial_write("proc: out of frames while building the stack\n");
-        return -1;
+        if (p->npages >= PROC_MEM_LIMIT_PAGES)
+            return -1;
+        tls_phys = pmm_alloc_frame();
+        if (tls_phys == 0) {
+            serial_write("proc: out of frames while building the stack\n");
+            return -1;
+        }
+        memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
+        paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER | PTE_NX);
+        p->pages[p->npages].va = USER_TLS_ADDR;
+        p->pages[p->npages].phys = tls_phys;
+        p->pages[p->npages].writable = 1;
+        p->pages[p->npages].exec = 0;
+        p->npages++;
     }
-    memset((void *)(uintptr_t)pmm_phys_to_virt(tls_phys), 0, 4096);
-    paging_map_page(USER_TLS_ADDR, tls_phys, PTE_WRITE | PTE_USER | PTE_NX);
-    p->pages[p->npages].va = USER_TLS_ADDR;
-    p->pages[p->npages].phys = tls_phys;
-    p->pages[p->npages].writable = 1;
-    p->pages[p->npages].exec = 0;
-    p->npages++;
 
     p->cmdline_len = 0;
     for (int i = 0; i < argc; i++) {
@@ -348,8 +353,21 @@ static int proc_setup_stack(struct proc *p, int argc,
 
     /* Same psABI shape as usermode.c build_stack(): strings top-down, then the
      * argc / argv[] / envp[] / auxv word table, 16-byte aligned for entry. */
+    uint64_t auxv[12];
+    int na = 0;
+    auxv[na++] = 6; auxv[na++] = 4096;
+    if (rep != NULL && rep->interp_base != 0) {
+        auxv[na++] = 7; auxv[na++] = rep->interp_base;
+    }
+    if (rep != NULL && rep->phdr != 0) {
+        auxv[na++] = 3; auxv[na++] = rep->phdr;
+    }
+    auxv[na++] = 9;
+    auxv[na++] = rep != NULL ? rep->main_entry : 0;
+    auxv[na++] = 0; auxv[na++] = 0;
+
     uint64_t ptrs[USER_ARG_MAX];
-    uint64_t words = 1 + (uint64_t)argc + 1 + (uint64_t)envc + 1 + 2;
+    uint64_t words = 1 + (uint64_t)argc + 1 + (uint64_t)envc + 1 + (uint64_t)na;
     uint64_t floor = USER_STACK_BOTTOM + 16;
     uint64_t sp = USER_STACK_TOP - 16;
 
@@ -385,7 +403,7 @@ static int proc_setup_stack(struct proc *p, int argc,
     if (sp < floor)
         return -1;
 
-    uint64_t table_words[USER_ARG_MAX + PROC_ENV_MAX + 5];
+    uint64_t table_words[USER_ARG_MAX + PROC_ENV_MAX + 24];
     uint64_t w = 0;
     table_words[w++] = (uint64_t)argc;
     for (int i = 0; i < argc; i++)
@@ -394,11 +412,14 @@ static int proc_setup_stack(struct proc *p, int argc,
     for (int i = 0; i < envc; i++)
         table_words[w++] = envptrs[i];
     table_words[w++] = 0;   /* envp[envc] */
-    table_words[w++] = 0;   /* auxv AT_NULL */
-    table_words[w++] = 0;
+    uint64_t auxv_va = sp + w * 8;
+    for (int i = 0; i < na; i++)
+        table_words[w++] = auxv[i];
     if (proc_poke(sp, table_words, w * 8) != 0)
         return -1;
 
+    if (auxv_out != NULL)
+        *auxv_out = auxv_va;
     *rsp_out = sp;
     return 0;
 }
@@ -683,13 +704,11 @@ int proc_create(const char *path, int argc, const char *const *argv,
     proc_sig_tramp_map(p);
 
     struct elf_report rep;
-    uint64_t rsp = 0;
+    uint64_t rsp = 0, auxv = 0;
     int rc = -1;
-    /* Stack and TLS anchor first: the ELF loader fills the TLS pool below
-     * the anchor and needs the anchor page already mapped for its table. */
-    if (proc_setup_stack(p, argc, argv, &rsp) == 0 &&
-        elf_load_pages((int)fd, &rep, p->pages, PROC_MEM_LIMIT_PAGES,
-                       &p->npages) == 0) {
+    if (elf_load_pages((int)fd, &rep, p->pages, PROC_MEM_LIMIT_PAGES,
+                       &p->npages) == 0 &&
+        proc_setup_stack(p, argc, argv, &rep, &auxv, &rsp) == 0) {
         rc = 0;
     }
 
@@ -724,6 +743,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     p->ctx.vector = 0x80;
     p->ctx.rdi = (uint64_t)argc;
     p->ctx.rsi = rsp + 8;
+    p->ctx.rdx = auxv;
     p->fx_valid = 0;
 
     /* The reaper link: a process spawned while the scheduler runs belongs to
@@ -1147,11 +1167,11 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
 
     struct elf_report rep;
     memset(&rep, 0, sizeof rep);
-    uint64_t rsp = 0;
-    int rc = proc_setup_stack(&tmp, argc, argv, &rsp);
-    if (rc == 0)
-        rc = elf_load_pages((int)fd, &rep, tmp.pages, PROC_MEM_LIMIT_PAGES,
+    uint64_t rsp = 0, auxv = 0;
+    int rc = elf_load_pages((int)fd, &rep, tmp.pages, PROC_MEM_LIMIT_PAGES,
                             &tmp.npages);
+    if (rc == 0)
+        rc = proc_setup_stack(&tmp, argc, argv, &rep, &auxv, &rsp);
     vfs_close((int)fd);
     paging_set_table_sink(NULL, NULL, 0);
     if (rc != 0) {
@@ -1216,6 +1236,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     f->vector = 0x80;
     f->rdi = (uint64_t)argc;
     f->rsi = rsp + 8;
+    f->rdx = auxv;
     f->rax = 0;
     p->ctx = *f;
     return 0;
@@ -3054,7 +3075,8 @@ void proc_run_all(void)
         fx_load_area(fx_template);
         p->fx_valid = 1;
     }
-    usermode_enter(p->ctx.rip, p->ctx.user_rsp, p->ctx.rdi, p->ctx.rsi);
+    usermode_enter(p->ctx.rip, p->ctx.user_rsp, p->ctx.rdi, p->ctx.rsi,
+                   p->ctx.rdx);
 
     /* Reached only when the last process exited and unwound here. */
     sched_active = 0;

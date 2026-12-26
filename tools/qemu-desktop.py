@@ -14043,7 +14043,12 @@ def run_abi2_scenario(iso, shot=None):
         mon.type_text("libtest\n")
         mark, _ = wait_serial_after(mark, r"libtest: shared reloc ok", 60)
         mark, _ = wait_serial_after(mark, r"libtest: ALL OK", 30)
-        wait_serial_after(mark, r"shell: libtest exited with 0", 30)
+        mark, _ = wait_serial_after(mark, r"shell: libtest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("interptest interp-arg\n")
+        mark, _ = wait_serial_after(mark, r"interptest: interp ok", 60)
+        mark, _ = wait_serial_after(mark, r"interptest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: interptest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:

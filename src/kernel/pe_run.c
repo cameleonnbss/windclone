@@ -65,7 +65,7 @@
 #define IMAGE_REL_BASED_DIR64     10
 
 extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
-                           uint64_t argc, uint64_t argv);
+                           uint64_t argc, uint64_t argv, uint64_t auxv);
 
 /* --- page bookkeeping ------------------------------------------------ */
 struct pe_page {
@@ -834,7 +834,7 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
     uint64_t old_gs = rdmsr64(0xC0000101u);
     if (tlen != 0 || ncb != 0)
         wrmsr64(0xC0000101u, PE_TEB_BASE);
-    usermode_enter(PE_STUB_BASE, USER_STACK_TOP - 16, 0, 0);
+    usermode_enter(PE_STUB_BASE, USER_STACK_TOP - 16, 0, 0, 0);
     wrmsr64(0xC0000101u, old_gs);
 
     int code = usermode_last_exit();

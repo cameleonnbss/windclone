@@ -43,6 +43,8 @@
 #define USER_LIB_BASE    0x40000000ULL
 #define USER_LIB_STRIDE  0x02000000ULL
 #define ELF_MAX_LIBS     4
+/* Program interpreter mapped by the kernel for images with PT_INTERP. */
+#define USER_INTERP_BASE 0x50000000ULL
 
 /* Ceiling for a program's whole address space. The kernel and the HHDM live
  * at bit 47 and above, so the entire lower half is technically free; we stop

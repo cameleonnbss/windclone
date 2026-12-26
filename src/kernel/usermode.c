@@ -35,7 +35,7 @@
 /* Not noreturn despite the iretq: SYS_EXIT unwinds the stack back to the
  * instruction after the call, so this really does return — once. */
 extern void usermode_enter(uint64_t entry, uint64_t user_rsp,
-                           uint64_t argc, uint64_t argv);
+                           uint64_t argc, uint64_t argv, uint64_t auxv);
 extern void user_exit_to_kernel(void);
 
 static int exit_code_value;
@@ -107,10 +107,24 @@ static int map_stack(void)
  * Strings go in first, top-down, and the word table lands below them - that
  * order is what makes the bounds exact: everything has to stay above
  * USER_STACK_BOTTOM, which is where the loaded image already is. */
-static int build_stack(int argc, const char *const *argv, uint64_t *rsp_out)
+static int build_stack(int argc, const char *const *argv,
+                       const struct elf_report *rep,
+                       uint64_t *auxv_out, uint64_t *rsp_out)
 {
+    uint64_t auxv[12];
+    int na = 0;
+    auxv[na++] = 6; auxv[na++] = 4096;
+    if (rep != NULL && rep->interp_base != 0) {
+        auxv[na++] = 7; auxv[na++] = rep->interp_base;
+    }
+    if (rep != NULL && rep->phdr != 0) {
+        auxv[na++] = 3; auxv[na++] = rep->phdr;
+    }
+    auxv[na++] = 9;
+    auxv[na++] = rep != NULL ? rep->main_entry : 0;
+    auxv[na++] = 0; auxv[na++] = 0;
     uint64_t ptrs[USER_ARG_MAX];
-    uint64_t words = 1 + (uint64_t)argc + 1 + 1 + 2;
+    uint64_t words = 1 + (uint64_t)argc + 1 + 1 + (uint64_t)na;
     uint64_t floor = USER_STACK_BOTTOM + 16;   /* a hole, never a landing spot */
     uint64_t sp = USER_STACK_TOP - 16;
 
@@ -145,9 +159,12 @@ static int build_stack(int argc, const char *const *argv, uint64_t *rsp_out)
         *p++ = ptrs[i];
     *p++ = 0;                 /* argv[argc] */
     *p++ = 0;                 /* envp[0] */
-    *p++ = 0;                 /* auxv: AT_NULL */
-    *p++ = 0;
+    uint64_t auxv_va = sp + (uint64_t)((uint8_t *)p - (uint8_t *)(uintptr_t)sp);
+    for (int i = 0; i < na; i++)
+        *p++ = auxv[i];
 
+    if (auxv_out != NULL)
+        *auxv_out = auxv_va;
     *rsp_out = sp;
     return 0;
 }
@@ -199,8 +216,8 @@ int usermode_run(const char *path, int *exit_code, int argc,
         return -1;
     }
 
-    uint64_t entry_rsp = USER_STACK_TOP - 16;
-    if (build_stack(argc, argv, &entry_rsp) != 0) {
+    uint64_t entry_rsp = USER_STACK_TOP - 16, entry_auxv = 0;
+    if (build_stack(argc, argv, &rep, &entry_auxv, &entry_rsp) != 0) {
         vfs_close((int)fd);
         serial_write("user: command line does not fit on the stack\n");
         return -1;
@@ -227,7 +244,7 @@ int usermode_run(const char *path, int *exit_code, int argc,
     exit_code_value = -1;
 
     usermode_enter(rep.entry, entry_rsp, (uint64_t)argc,
-                   (uint64_t)(uintptr_t)entry_rsp + 8);
+                   (uint64_t)(uintptr_t)entry_rsp + 8, entry_auxv);
 
     /* Reached only through SYS_EXIT -> user_exit_to_kernel(). */
     vfs_close((int)fd);

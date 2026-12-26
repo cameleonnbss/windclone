@@ -346,6 +346,8 @@ static int image_write_u64(const struct elf_page *pages, unsigned count,
 #define DT_SYMENT    11
 #define DT_PLTREL    20
 #define DT_JMPREL    23
+#define DT_GNU_HASH  0x6ffffef5
+#define PT_INTERP    3
 #define R_X86_64_NONE      0
 #define R_X86_64_64        1
 #define R_X86_64_GLOB_DAT  6
@@ -379,7 +381,7 @@ struct elf64_sym {
 _Static_assert(sizeof(struct elf64_sym) == 24, "ELF64 symbol is 24 bytes");
 
 struct elf_dyn_info {
-    uint64_t strtab, strsz, symtab, syment, hash;
+    uint64_t strtab, strsz, symtab, syment, hash, gnu_hash;
     uint64_t rela, relasz, relaent;
     uint64_t jmprel, jmprelsz, pltrel;
     uint64_t needed[8];
@@ -589,6 +591,7 @@ static int parse_dynamic(const struct elf_page *pages, unsigned count,
         else if (d.d_tag == DT_SYMTAB) di->symtab = d.d_val;
         else if (d.d_tag == DT_SYMENT) di->syment = d.d_val;
         else if (d.d_tag == DT_HASH) di->hash = d.d_val;
+        else if (d.d_tag == DT_GNU_HASH) di->gnu_hash = d.d_val;
         else if (d.d_tag == DT_RELA) di->rela = d.d_val;
         else if (d.d_tag == DT_RELASZ) di->relasz = d.d_val;
         else if (d.d_tag == DT_RELAENT) di->relaent = d.d_val;
@@ -654,12 +657,69 @@ static uint64_t lib_symbol_count(const struct elf_dyn_info *di,
     return 0;
 }
 
+static uint32_t gnu_hash_name(const char *s)
+{
+    uint32_t h = 5381;
+    while (*s)
+        h = h * 33 + (uint8_t)*s++;
+    return h;
+}
+
+static int lib_find_symbol_gnu(const struct elf_lib *lib,
+                               const struct elf_page *pages, unsigned count,
+                               const char *want, uint64_t *out)
+{
+    const struct elf_dyn_info *di = &lib->di;
+    if (di->gnu_hash == 0 || di->symtab == 0 || di->strtab == 0)
+        return 0;
+    uint32_t hdr[4];
+    if (image_read(pages, count, di->gnu_hash + lib->bias, hdr, sizeof hdr) != 0)
+        return 0;
+    uint32_t nbuckets = hdr[0], symoffset = hdr[1], bloom_size = hdr[2];
+    uint32_t bloom_shift = hdr[3];
+    (void)bloom_shift;
+    if (nbuckets == 0 || nbuckets > 4096 || bloom_size > 4096 || symoffset > 8192)
+        return 0;
+    uint64_t buckets_va = di->gnu_hash + lib->bias + 16 + (uint64_t)bloom_size * 8;
+    uint64_t chains_va = buckets_va + (uint64_t)nbuckets * 4;
+    uint32_t h = gnu_hash_name(want);
+    uint32_t bucket = 0;
+    if (image_read(pages, count, buckets_va + (uint64_t)(h % nbuckets) * 4,
+                   &bucket, 4) != 0)
+        return 0;
+    if (bucket < symoffset)
+        return 0;
+    uint32_t idx = bucket;
+    for (uint32_t guard = 0; guard < 4096 && idx < 8192; guard++, idx++) {
+        uint32_t chain = 0;
+        if (image_read(pages, count, chains_va + (uint64_t)(idx - symoffset) * 4,
+                       &chain, 4) != 0)
+            return 0;
+        if ((chain | 1) == (h | 1)) {
+            struct elf64_sym sym;
+            char name[128];
+            if (dyn_symbol(di, lib->bias, pages, count, idx, &sym,
+                           name, sizeof name) == 0 &&
+                sym.st_shndx != 0 && strcmp(name, want) == 0) {
+                *out = sym.st_value + lib->bias;
+                return 1;
+            }
+        }
+        if (chain & 1)
+            break;
+    }
+    return 0;
+}
+
 static int lib_find_symbol(const struct elf_lib *lib,
                            const struct elf_page *pages, unsigned count,
                            const char *want, uint64_t *out)
 {
     if (!lib->used || lib->di.symtab == 0 || lib->di.strtab == 0)
         return 0;
+    if (lib->di.gnu_hash != 0 &&
+        lib_find_symbol_gnu(lib, pages, count, want, out))
+        return 1;
     uint64_t n = lib_symbol_count(&lib->di, pages, count, lib->bias);
     if (n > 2048)
         n = 2048;
@@ -992,6 +1052,114 @@ static int load_library(const char *name, struct elf_page *pages,
 }
 
 static int entry_is_mapped(const struct elf_page *pages, unsigned count,
+                           uint64_t entry);
+
+static int load_interp(const char *name, struct elf_page *pages,
+                       unsigned *count, unsigned cap, uint64_t *entry_out,
+                       uint64_t *base_out)
+{
+    if (name == NULL || name[0] != '/' || strlen(name) >= 64) {
+        reject("bad PT_INTERP path", 0);
+        return -1;
+    }
+    int fd = (int)vfs_open(name);
+    if (fd < 0) {
+        serial_write("elf: cannot open interpreter ");
+        serial_write(name);
+        serial_write("\n");
+        return -1;
+    }
+    int64_t size = vfs_size(fd);
+    struct elf64_ehdr eh;
+    if (size < (int64_t)sizeof eh ||
+        vfs_pread(fd, &eh, sizeof eh, 0) != (int64_t)sizeof eh ||
+        check_header(&eh, (uint64_t)size) != 0) {
+        vfs_close(fd);
+        return -1;
+    }
+    if (eh.e_type != ET_DYN) {
+        reject("interpreter is not ET_DYN", eh.e_type);
+        vfs_close(fd);
+        return -1;
+    }
+    struct elf64_phdr raw[ELF_MAX_SEGMENTS];
+    struct elf64_phdr segs[ELF_MAX_SEGMENTS];
+    unsigned nseg = 0;
+    uint64_t dyn_off = 0, dyn_sz = 0;
+    for (unsigned i = 0; i < eh.e_phnum; i++) {
+        struct elf64_phdr ph;
+        uint64_t at = eh.e_phoff + (uint64_t)i * eh.e_phentsize;
+        if (vfs_pread(fd, &ph, sizeof ph, at) != (int64_t)sizeof ph) {
+            vfs_close(fd);
+            return -1;
+        }
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_off = ph.p_vaddr;
+            dyn_sz = ph.p_filesz;
+        } else if (ph.p_type == PT_LOAD && !(ph.p_memsz == 0 && ph.p_filesz == 0)) {
+            if (nseg >= ELF_MAX_SEGMENTS) {
+                vfs_close(fd);
+                return -1;
+            }
+            raw[nseg++] = ph;
+        }
+    }
+    if (nseg == 0) {
+        vfs_close(fd);
+        return -1;
+    }
+    uint64_t minva = raw[0].p_vaddr;
+    for (unsigned i = 1; i < nseg; i++)
+        if (raw[i].p_vaddr < minva)
+            minva = raw[i].p_vaddr;
+    uint64_t base = USER_INTERP_BASE;
+    uint64_t bias = base - (minva & PAGE_MASK);
+    for (unsigned i = 0; i < nseg; i++) {
+        segs[i] = raw[i];
+        segs[i].p_vaddr += bias;
+        if (check_segment(&segs[i], (uint64_t)size) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+    }
+    uint64_t bl = 0, bz = 0;
+    for (unsigned i = 0; i < nseg; i++) {
+        if (fill_segment(fd, &segs[i], &bl, &bz, pages, count, cap) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+    }
+    if (dyn_off != 0 && dyn_sz != 0) {
+        struct elf_dyn_info di;
+        if (parse_dynamic(pages, *count, dyn_off + bias, dyn_sz, &di) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+        if ((di.rela != 0 && di.relasz != 0) || (di.jmprel != 0 && di.jmprelsz != 0)) {
+            if (apply_dynamic_info(&di, bias, pages, count, cap, 1, 0,
+                                   NULL, 0) != 0) {
+                vfs_close(fd);
+                return -1;
+            }
+        }
+    }
+    uint64_t entry = eh.e_entry + bias;
+    vfs_close(fd);
+    if (!entry_is_mapped(pages, *count, entry)) {
+        reject("interpreter e_entry is outside its image", entry);
+        return -1;
+    }
+    *entry_out = entry;
+    *base_out = base;
+    serial_write("elf: interpreter ");
+    serial_write(name);
+    serial_write(" at ");
+    serial_write_hex(base);
+    serial_write("\n");
+    return 0;
+}
+
+static int entry_is_mapped(const struct elf_page *pages, unsigned count,
                            uint64_t entry)
 {
     /* The entry must fall in a page we mapped — otherwise iretq takes a fetch
@@ -1016,6 +1184,9 @@ static int elf_load_core(int fd, struct elf_report *rep,
     struct elf64_phdr tls_ph;
     int have_tls = 0;
     struct elf64_ehdr eh;
+    char interp_name[64];
+    int have_interp = 0;
+    memset(interp_name, 0, sizeof interp_name);
 
     memset(rep, 0, sizeof *rep);
     memset(&tls_ph, 0, sizeof tls_ph);
@@ -1051,6 +1222,20 @@ static int elf_load_core(int fd, struct elf_report *rep,
         if (ph.p_type == PT_TLS) {
             tls_ph = ph;
             have_tls = 1;
+            continue;
+        }
+        if (ph.p_type == PT_INTERP) {
+            if (ph.p_filesz == 0 || ph.p_filesz >= sizeof interp_name) {
+                reject("bad PT_INTERP size", ph.p_filesz);
+                return -1;
+            }
+            if (vfs_pread(fd, interp_name, ph.p_filesz, ph.p_offset) !=
+                (int64_t)ph.p_filesz) {
+                reject("cannot read PT_INTERP path", ph.p_offset);
+                return -1;
+            }
+            interp_name[ph.p_filesz] = '\0';
+            have_interp = 1;
             continue;
         }
         if (ph.p_type != PT_LOAD)
@@ -1091,6 +1276,15 @@ static int elf_load_core(int fd, struct elf_report *rep,
     }
     if (dyn_va != 0)
         dyn_va += bias;
+    uint64_t phdr_va = 0;
+    for (unsigned i = 0; i < seg_count; i++) {
+        if (eh.e_phoff >= raw_segs[i].p_offset &&
+            eh.e_phoff + (uint64_t)eh.e_phnum * eh.e_phentsize <=
+                raw_segs[i].p_offset + raw_segs[i].p_filesz) {
+            phdr_va = raw_segs[i].p_vaddr + bias + (eh.e_phoff - raw_segs[i].p_offset);
+            break;
+        }
+    }
 
     for (unsigned i = 0; i < seg_count; i++) {
         segs[i] = raw_segs[i];
@@ -1139,6 +1333,17 @@ static int elf_load_core(int fd, struct elf_report *rep,
     }
 
     uint64_t entry = eh.e_entry + bias;
+    rep->main_entry = entry;
+    rep->phdr = phdr_va;
+    uint64_t interp_base = 0;
+    if (have_interp) {
+        uint64_t ientry = 0;
+        if (load_interp(interp_name, pages, count, cap, &ientry,
+                        &interp_base) != 0)
+            return -1;
+        entry = ientry;
+    }
+    rep->interp_base = interp_base;
     if (!entry_is_mapped(pages, *count, entry)) {
         reject("e_entry is outside every mapped segment", entry);
         return -1;

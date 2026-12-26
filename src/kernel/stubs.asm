@@ -250,8 +250,10 @@ usermode_enter:
     push qword 0x202         ; rflags: IF=1, bit 1 reserved-set
     push qword 0x23          ; cs = ring-3 code selector (0x20 | 3)
     push rdi                 ; rip
-    mov  rdi, rdx            ; _start(argc,
-    mov  rsi, rcx            ;        argv)
+    mov  r9, rdx             ; argc
+    mov  rdi, r9             ; _start(argc,
+    mov  rsi, rcx            ;        argv,
+    mov  rdx, r8             ;        auxv)
     iretq
 
 ; --- leave ring 3 and resume the kernel caller -----------------------

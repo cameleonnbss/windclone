@@ -124,6 +124,9 @@ struct elf_report {
     uint64_t bytes_zeroed; /* the .bss tail */
     uint64_t low, high;    /* virtual extent, page-aligned */
     uint64_t ro_pages;     /* mapped without PTE_WRITE */
+    uint64_t main_entry;   /* executable e_entry before PT_INTERP */
+    uint64_t interp_base;  /* mapped interpreter base, 0 when none */
+    uint64_t phdr;         /* runtime address of the executable phdr table */
 };
 
 /* Map and fill every PT_LOAD of the open file `fd`, then apply final
