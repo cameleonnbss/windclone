@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "wincraft_logic.hpp"
 #include "wincraft_items.h"
+#include "wcfont.h"
 
 extern "C" {
 uint32_t gfx_rgb(uint8_t r, uint8_t g, uint8_t b);
@@ -23,11 +24,6 @@ void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb);
 void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha);
 void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale);
 int  gfx_text_width(const char *s, int scale);
-void gfx_text_ui(int x, int y, const char *s, uint32_t rgb);
-int  gfx_text_ui_width(const char *s);
-void gfx_text_ui_bold(int x, int y, const char *s, uint32_t rgb);
-void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb);
-void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb);
 void wincraft_draw_item_icon(int item, int x, int y, int sz);
 void wincraft_draw_title_bg(int x, int y, int w, int h);
 void wincraft_draw_logo(int cx, int top, int sc);
@@ -35,6 +31,92 @@ void wincraft_log(const char *msg);
 }
 
 using namespace wc;
+
+/* ---- pixel font (tools/mkwcfont.py, glyphs from tools/fonts/Minecraft.otf) --
+ * Text is drawn on the 8 px grid of the font, scaled by whole numbers only:
+ * one glyph pixel is an N x N square, never a filtered pixel. */
+static const struct wc_glyph *wct_glyph(unsigned cp)
+{
+    int lo = 0, hi = wcfont_count - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        if (wcfont_glyphs[mid].cp == cp) return &wcfont_glyphs[mid];
+        if (wcfont_glyphs[mid].cp < cp) lo = mid + 1; else hi = mid - 1;
+    }
+    return 0;
+}
+
+static int wct_w(const char *s, int sc)
+{
+    int pen = 0;
+    for (; *s; s++) {
+        const struct wc_glyph *g = wct_glyph((unsigned char)*s);
+        if (g) pen += g->adv;
+    }
+    return pen ? pen * sc - sc : 0;
+}
+
+static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
+{
+    int pen = x;
+    for (; *s; s++) {
+        const struct wc_glyph *g = wct_glyph((unsigned char)*s);
+        if (!g) continue;
+        for (int r = 0; r < WC_FONT_LINE_HEIGHT; r++) {
+            unsigned bits = g->rows[r];
+            if (!bits) continue;
+            int c = 0;
+            while (c < 8) {
+                while (c < 8 && !(bits & (0x80u >> c))) c++;
+                int c0 = c;
+                while (c < 8 && (bits & (0x80u >> c))) c++;
+                if (c > c0)
+                    gfx_fill(pen + (g->xoff + c0) * sc, y + r * sc, (c - c0) * sc, sc, rgb);
+            }
+        }
+        pen += g->adv * sc;
+    }
+}
+
+static uint32_t wct_shadow(uint32_t rgb)
+{
+    return gfx_rgb((uint8_t)(((rgb >> 16) & 255) >> 2), (uint8_t)(((rgb >> 8) & 255) >> 2),
+                   (uint8_t)((rgb & 255) >> 2));
+}
+
+/* UI text: GUI scale 2 (18 px line), white style drop shadow */
+static void wct(int x, int y, const char *s, uint32_t rgb)
+{
+    wct_px(x + 2, y + 2, s, wct_shadow(rgb), 2);
+    wct_px(x, y, s, rgb, 2);
+}
+
+static int wct_tw(const char *s) { return wct_w(s, 2); }
+
+/* headings: GUI scale 3 */
+static void wct_big(int x, int y, const char *s, uint32_t rgb)
+{
+    wct_px(x + 3, y + 3, s, wct_shadow(rgb), 3);
+    wct_px(x, y, s, rgb, 3);
+}
+
+static int wct_bigw(const char *s) { return wct_w(s, 3); }
+
+/* single line cut to maxw pixels with "..." */
+static void wct_ell(int x, int y, const char *s, int maxw, uint32_t rgb)
+{
+    char b[96]; int n = 0;
+    int pen = 0;
+    for (; *s && n < 90; s++) {
+        const struct wc_glyph *g = wct_glyph((unsigned char)*s);
+        int adv = g ? g->adv * 2 : 0;
+        if (pen + adv > maxw - 12) break;
+        b[n++] = *s; pen += adv;
+    }
+    if (s && *s) { b[n++] = '.'; b[n++] = '.'; b[n++] = '.'; }
+    b[n] = 0;
+    wct(x, y, b, rgb);
+}
 
 static Inventory g_inv;
 static Crafting  g_craft;
@@ -113,10 +195,9 @@ static void button(int x, int y, int w, int h, const char *label, int hot)
     gfx_fill(x + w - 4, y + 1, 3, h - 2, lo);
     gfx_fill(x + w - 3, y + 4, 1, h - 7, face);
     gfx_fill(x + 4, y + h - 3, w - 7, 1, face);
-    int tw = gfx_text_ui_width(label);
+    int tw = wct_tw(label);
     int tx = x + (w - tw) / 2, ty = y + (h - 14) / 2;
-    gfx_text_ui_bold(tx + 1, ty + 1, label, gfx_rgb(0x24, 0x24, 0x24));
-    gfx_text_ui_bold(tx, ty, label, gfx_rgb(0xFF, 0xFF, 0xFF));
+    wct(tx, ty, label, gfx_rgb(0xFF, 0xFF, 0xFF));
 }
 
 static void panel(int x, int y, int w, int h, const char *title)
@@ -125,8 +206,8 @@ static void panel(int x, int y, int w, int h, const char *title)
     gfx_round_rect(x, y, w, h, 8, gfx_rgb(0x1E, 0x1E, 0x1E));
     gfx_frame(x, y, w, h, gfx_rgb(0x55, 0x55, 0x55));
     if (title && title[0]) {
-        int tw = gfx_text_ui_width(title);
-        gfx_text_ui_big(x + (w - tw) / 2, y + 12, title, gfx_rgb(0xFF, 0xFF, 0xFF));
+        int tw = wct_bigw(title);
+        wct_big(x + (w - tw) / 2, y + 12, title, gfx_rgb(0xFF, 0xFF, 0xFF));
     }
 }
 
@@ -141,8 +222,8 @@ static void mc_panel(int x, int y, int w, int h, const char *title)
     gfx_fill(x + 2, y + h - 4, w - 4, 2, gfx_rgb(0x55, 0x55, 0x55));
     gfx_fill(x + w - 4, y + 2, 2, h - 4, gfx_rgb(0x55, 0x55, 0x55));
     if (title && title[0]) {
-        int tw = gfx_text_ui_width(title);
-        gfx_text_ui_big(x + (w - tw) / 2, y + 12, title, gfx_rgb(0x40, 0x40, 0x40));
+        int tw = wct_bigw(title);
+        wct_big(x + (w - tw) / 2, y + 12, title, gfx_rgb(0x40, 0x40, 0x40));
     }
 }
 
@@ -163,8 +244,8 @@ static void item_cell(int x, int y, int sz, int id, int count, int hot)
         while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
         while (tn > 0) num[n++] = t[--tn];
         num[n] = 0;
-        int w = gfx_text_ui_width(num);
-        gfx_text_ui_bold(x + sz - w - 4, y + sz - 16, num, gfx_rgb(0xFF, 0xFF, 0xFF));
+        int w = wct_tw(num);
+        wct(x + sz - w - 4, y + sz - 16, num, gfx_rgb(0xFF, 0xFF, 0xFF));
     }
 }
 
@@ -178,11 +259,10 @@ static void draw_title(int x, int y, int w, int h)
     wincraft_draw_logo(x + w / 2, ltop, lsc);
     /* yellow splash, a little tilted feel by offsetting its rows */
     const char *splash = "100% voxels maisons !";
-    int sw = gfx_text_ui_width(splash);
+    int sw = wct_tw(splash);
     int sx = x + w / 2 + (8 * 6 - 1) * lsc / 2 - sw / 3;
     int sy = ltop + 7 * lsc - 6;
-    gfx_text_ui_bold(sx + 1, sy + 1, splash, gfx_rgb(0x3E, 0x2E, 0x00));
-    gfx_text_ui_bold(sx, sy, splash, gfx_rgb(0xFF, 0xE0, 0x30));
+    wct(sx, sy, splash, gfx_rgb(0xFF, 0xE0, 0x30));
 
     int bw = 300, bh = 44, gap = 12;
     int bx = x + (w - bw) / 2;
@@ -193,7 +273,7 @@ static void draw_title(int x, int y, int w, int h)
         button(bx, yy, bw, bh, labels[i], hit(g_mx, g_my, bx, yy, bw, bh));
     }
     const char *foot = "ZQSD/WASD : bouger  Espace : sauter  Maj : courir  Clic gauche : casser  Clic droit : placer";
-    gfx_text_ui(x + (w - gfx_text_ui_width(foot)) / 2, y + h - 24, foot, gfx_rgb(0xD0, 0xD0, 0xD0));
+    wct(x + (w - wct_tw(foot)) / 2, y + h - 24, foot, gfx_rgb(0xD0, 0xD0, 0xD0));
 }
 
 /* ---- options ----------------------------------------------------------- */
@@ -215,13 +295,13 @@ static void draw_options(int x, int y, int w, int h)
     n = 0; vals[3][n++] = (char)('0' + g_opt.fov / 10); vals[3][n++] = (char)('0' + g_opt.fov % 10); vals[3][n++] = 0;
     for (int i = 0; i < 4; i++) {
         int yy = row + i * rh;
-        gfx_text_ui(px + 24, yy + 8, names[i], gfx_rgb(0xE8, 0xE8, 0xE8));
+        wct(px + 24, yy + 8, names[i], gfx_rgb(0xE8, 0xE8, 0xE8));
         int bx = px + pw - 200;
         if (i == 2) {
             button(bx + 40, yy, 120, 30, vals[i], hit(g_mx, g_my, bx + 40, yy, 120, 30));
         } else {
             button(bx, yy, 34, 30, "-", hit(g_mx, g_my, bx, yy, 34, 30));
-            gfx_text_ui_bold(bx + 78, yy + 8, vals[i], gfx_rgb(0xFF, 0xFF, 0xFF));
+            wct(bx + 78, yy + 8, vals[i], gfx_rgb(0xFF, 0xFF, 0xFF));
             button(bx + 122, yy, 34, 30, "+", hit(g_mx, g_my, bx + 122, yy, 34, 30));
         }
     }
@@ -239,7 +319,7 @@ static void draw_pause(int x, int y, int w, int h)
     int by = y + (h - bh_total) / 2 + 10;
     int bx = x + (w - bw) / 2;
     const char *title = "Pause";
-    gfx_text_ui_big(x + (w - gfx_text_ui_width(title)) / 2, by - 46, title, gfx_rgb(0xFF, 0xFF, 0xFF));
+    wct_big(x + (w - wct_bigw(title)) / 2, by - 46, title, gfx_rgb(0xFF, 0xFF, 0xFF));
     const char *labels[4] = { "Reprendre", "Sauvegarder", "Options", "Retour au titre" };
     for (int i = 0; i < 4; i++) {
         int yy = by + i * (bh + gap);
@@ -251,7 +331,7 @@ static void draw_dead(int x, int y, int w, int h)
 {
     gfx_blend_rect(x, y, w, h, gfx_rgb(0x60, 0x00, 0x00), 140);
     const char *title = "VOUS ETES MORT";
-    gfx_text_ui_big(x + (w - gfx_text_ui_width(title)) / 2, y + h / 2 - 80, title, gfx_rgb(0xFF, 0x60, 0x60));
+    wct_big(x + (w - wct_bigw(title)) / 2, y + h / 2 - 80, title, gfx_rgb(0xFF, 0x60, 0x60));
     int bw = 260, bh = 40, gap = 12;
     int bx = x + (w - bw) / 2;
     int by = y + h / 2 - 20;
@@ -272,13 +352,13 @@ static void recipe_list(int x, int y, int w, int maxrows, int table)
         gfx_fill(x, yy, w, 2, gfx_rgb(0x86, 0x86, 0x86));
         wincraft_draw_item_icon(g_craft.r[i].out_id, x + 3, yy + 3, 20);
         /* name + available marker */
-        gfx_text_ui_ellipsis(x + 28, yy + 6, g_craft.r[i].name, w - 96,
+        wct_ell(x + 28, yy + 6, g_craft.r[i].name, w - 96,
                              ok ? gfx_rgb(0x1E, 0x5A, 0x1E) : gfx_rgb(0x6A, 0x6A, 0x6A));
         char cnt[16]; int n = 0; scat(cnt, 16, &n, "x");
         int v = g_craft.r[i].out_count;
         if (v >= 10) cnt[n++] = (char)('0' + v / 10);
         cnt[n++] = (char)('0' + v % 10); cnt[n] = 0;
-        gfx_text_ui(x + w - 30, yy + 6, cnt, gfx_rgb(0x40, 0x40, 0x40));
+        wct(x + w - 30, yy + 6, cnt, gfx_rgb(0x40, 0x40, 0x40));
         if (hot && ok) {
             /* hover highlight frame only; click crafts */
             gfx_frame(x, yy, w, 26, gfx_rgb(0xFF, 0xFF, 0xFF));
@@ -296,7 +376,7 @@ static void draw_inventory(int x, int y, int w, int h)
     /* owned items grid (5 x 4) */
     int gx = px + 24, gy = py + 54, cell = 46, gap = 4;
     int cols = 5, rows = 4;
-    gfx_text_ui(gx, gy - 8, "Objets", gfx_rgb(0x40, 0x40, 0x40));
+    wct(gx, gy - 8, "Objets", gfx_rgb(0x40, 0x40, 0x40));
     gy += 10;
     for (int i = 0; i < cols * rows; i++) {
         int id = g_inv.owned_nth(i);
@@ -312,11 +392,11 @@ static void draw_inventory(int x, int y, int w, int h)
     int rx = px + 24 + left_w + 14;
     int rw = px + pw - 20 - rx;
     if (rw > 180) {
-        gfx_text_ui(rx, gy - 10, "Fabrication (2x2)", gfx_rgb(0x40, 0x40, 0x40));
+        wct(rx, gy - 10, "Fabrication (2x2)", gfx_rgb(0x40, 0x40, 0x40));
         recipe_list(rx, gy + 8, rw, 7, 0);
     }
     int hb = py + ph - 62;
-    gfx_text_ui(gx, hb - 8, "Barre rapide", gfx_rgb(0x40, 0x40, 0x40));
+    wct(gx, hb - 8, "Barre rapide", gfx_rgb(0x40, 0x40, 0x40));
     for (int i = 0; i < WC_HOTBAR_N; i++) {
         int cx = gx + i * (44 + 2);
         int hov = hit(g_mx, g_my, cx, hb + 8, 44, 44);
@@ -325,7 +405,7 @@ static void draw_inventory(int x, int y, int w, int h)
         gfx_frame(cx, hb + 8, 44, 44, i == g_inv.sel ? gfx_rgb(0x40, 0x40, 0x40) : (hov ? gfx_rgb(0xFF, 0xFF, 0xFF) : gfx_rgb(0x37, 0x37, 0x37)));
         if (id > 0) wincraft_draw_item_icon(id, cx + 6, hb + 14, 32);
     }
-    gfx_text_ui(px + 24, py + ph - 18, "Clic : choisir l'objet ou fabriquer   E / Echap : fermer", gfx_rgb(0x55, 0x55, 0x55));
+    wct(px + 24, py + ph - 18, "Clic : choisir l'objet ou fabriquer   E / Echap : fermer", gfx_rgb(0x55, 0x55, 0x55));
 }
 
 static void draw_crafting(int x, int y, int w, int h)
@@ -351,8 +431,8 @@ static void draw_crafting(int x, int y, int w, int h)
     if (v >= 10) line[n++] = (char)('0' + (v / 10) % 10);
     line[n++] = (char)('0' + v % 10);
     line[n] = 0;
-    gfx_text_ui(px + 24, py + ph - 20, line, gfx_rgb(0x55, 0x55, 0x55));
-    gfx_text_ui(px + pw - 160, py + 18, "Clic : fabriquer", gfx_rgb(0x55, 0x55, 0x55));
+    wct(px + 24, py + ph - 20, line, gfx_rgb(0x55, 0x55, 0x55));
+    wct(px + pw - 160, py + 18, "Clic : fabriquer", gfx_rgb(0x55, 0x55, 0x55));
 }
 
 static void draw_chest(int x, int y, int w, int h)
@@ -363,8 +443,8 @@ static void draw_chest(int x, int y, int w, int h)
     mc_panel(px, py, pw, ph, "Coffre");
     int colw = (pw - 56) / 2;
     int gx = px + 20, gy = py + 64;
-    gfx_text_ui(gx, gy - 10, "Coffre (clic : prendre)", gfx_rgb(0x40, 0x40, 0x40));
-    gfx_text_ui(gx + colw + 16, gy - 10, "Inventaire (clic : ranger)", gfx_rgb(0x40, 0x40, 0x40));
+    wct(gx, gy - 10, "Coffre (clic : prendre)", gfx_rgb(0x40, 0x40, 0x40));
+    wct(gx + colw + 16, gy - 10, "Inventaire (clic : ranger)", gfx_rgb(0x40, 0x40, 0x40));
     for (int pass = 0; pass < 2; pass++) {
         int bx = pass ? gx + colw + 16 : gx;
         for (int i = 0; i < 12; i++) {
@@ -388,7 +468,7 @@ static void draw_chest(int x, int y, int w, int h)
             } else gfx_frame(cx, cy, 44, 44, gfx_rgb(0x8B, 0x8B, 0x8B));
         }
     }
-    gfx_text_ui(px + 20, py + ph - 20, "E / Echap : fermer le coffre", gfx_rgb(0x55, 0x55, 0x55));
+    wct(px + 20, py + ph - 20, "E / Echap : fermer le coffre", gfx_rgb(0x55, 0x55, 0x55));
 }
 
 static void draw_furnace(int x, int y, int w, int h)
@@ -400,7 +480,7 @@ static void draw_furnace(int x, int y, int w, int h)
     int colw = (pw - 56) / 2;
     int gx = px + 20, gy = py + 64;
     /* left column: input stack, result icon, progress bar, coal count */
-    gfx_text_ui(gx, gy - 10, "A cuire (clic : ranger)", gfx_rgb(0x40, 0x40, 0x40));
+    wct(gx, gy - 10, "A cuire (clic : ranger)", gfx_rgb(0x40, 0x40, 0x40));
     int cx = gx, cy = gy + 8;
     if (g_furnace.in_n > 0) item_cell(cx, cy, 44, g_furnace.in_id, g_furnace.in_n, 0);
     else gfx_frame(cx, cy, 44, 44, gfx_rgb(0x8B, 0x8B, 0x8B));
@@ -427,10 +507,10 @@ static void draw_furnace(int x, int y, int w, int h)
     v = g_furnace.fuel;
     if (v >= 10) fl[n++] = (char)('0' + (v / 10) % 10);
     fl[n++] = (char)('0' + v % 10);
-    gfx_text_ui(barx, bary + 16, fl, gfx_rgb(0x40, 0x40, 0x40));
+    wct(barx, bary + 16, fl, gfx_rgb(0x40, 0x40, 0x40));
     /* right column: inventory (15 cells) */
     int bx = gx + colw + 16;
-    gfx_text_ui(bx, gy - 10, "Inventaire (clic : cuire / charbon)", gfx_rgb(0x40, 0x40, 0x40));
+    wct(bx, gy - 10, "Inventaire (clic : cuire / charbon)", gfx_rgb(0x40, 0x40, 0x40));
     for (int i = 0; i < 15; i++) {
         int id = g_inv.owned_nth(i);
         int cxx = bx + (i % 5) * 48, cyy = gy + 8 + (i / 5) * 48;
@@ -440,7 +520,7 @@ static void draw_furnace(int x, int y, int w, int h)
             if (hov && (Furnace::result_of(id) || id == WC_I_COAL)) gfx_frame(cxx, cyy, 44, 44, gfx_rgb(0xFF, 0xFF, 0x80));
         } else gfx_frame(cxx, cyy, 44, 44, gfx_rgb(0x8B, 0x8B, 0x8B));
     }
-    gfx_text_ui(px + 20, py + ph - 20, "Minerai, sable, cobblestone : clic pour cuire   Charbon : carburant   E : fermer", gfx_rgb(0x55, 0x55, 0x55));
+    wct(px + 20, py + ph - 20, "Minerai, sable, cobblestone : clic pour cuire   Charbon : carburant   E : fermer", gfx_rgb(0x55, 0x55, 0x55));
 }
 
 /* ---- HUD --------------------------------------------------------------- */
@@ -526,9 +606,8 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
             while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
             while (tn > 0) num[n++] = t[--tn];
             num[n] = 0;
-            int nw = gfx_text_ui_width(num);
-            gfx_text_ui_bold(sx + slot - nw - 5 + 1, hy + slot - 17 + 1, num, gfx_rgb(0x24, 0x24, 0x24));
-            gfx_text_ui_bold(sx + slot - nw - 5, hy + slot - 17, num, gfx_rgb(0xFF, 0xFF, 0xFF));
+            int nw = wct_tw(num);
+            wct(sx + slot - nw - 5, hy + slot - 17, num, gfx_rgb(0xFF, 0xFF, 0xFF));
         }
         if (i == g_inv.sel) {
             /* white frame on the selected slot */

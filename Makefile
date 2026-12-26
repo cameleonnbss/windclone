@@ -212,7 +212,7 @@ build/taskmgr_model_c.o: src/kernel/taskmgr_model_c.cpp src/kernel/taskmgr_model
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # WinCraft interface (v0.1.514): C++17 menus/inventory/HUD, no exceptions.
-build/wincraft_ui.o: src/kernel/wincraft_ui.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h src/kernel/wincraft.h
+build/wincraft_ui.o: src/kernel/wincraft_ui.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h src/kernel/wincraft.h src/kernel/wcfont.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 

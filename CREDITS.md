@@ -18,6 +18,7 @@ fichier d'asset. Tous les contenus sont générés par notre propre code.
 | Sprites des mobs (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois) | Générés par programme (`build_mob_sprites` dans `wincraft.c`) | MIT |
 | Icônes d'objets et de blocs, panorama défilant du menu titre (512×256), carte des nuages | Générées par programme dans `wincraft.c` | MIT |
 | Bruitages (casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche) | Synthèse carrée/bruit par programme (`sfx` dans `wincraft.c`) | MIT |
+| Police pixel de l'interface (`src/kernel/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `tools/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/mkwcfont.py` | SIL OFL 1.1 (`tools/fonts/MINECRAFT-FONT-OFL.txt`) |
 | Musique douce (boucle pentatonique de 12 s, triangle, PCM 8 bits) | Composée et générée par programme (`build_music` dans `wincraft.c`) | MIT |
 | Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Glyphe Segoe Fluent 0xE7FC (manette) rastérisé par `tools/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
 
