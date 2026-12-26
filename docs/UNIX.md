@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep`
+`ln readlink stat chmod chown umask posixdemo sleep awk`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -370,6 +370,38 @@ New Unix tools added by the Unix base:
   `&` and `\1`..`\9` backreferences in replacements, the same basic regex
   operators as `grep`, and extended regex syntax with `-E`/`-r`
 - `ps` (PID, PPID, state, name), `kill [-SIGNAL] PID...`
+- `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
+  is a real pattern-action language (0.1.545), not a wrapper around another
+  tool: the engine is `src/user/awk_core.h` and the command wrapper is
+  `src/user/awk.c`. It supports `BEGIN`/`END`, regex or expression patterns,
+  an action block or the default `print $0`, fields `$0`..`$NF` with `FS`,
+  `OFS`, `ORS`, `NR`, `NF`, `FNR` and `FILENAME` (updated per input file),
+  integer arithmetic and comparisons, concatenation, `~`/`!~`, `?:`,
+  `++`/`--`, compound assignments, `if`/`else`, `while`, `for`,
+  `for (k in array)`, associative arrays, `break`/`continue`/`next`/`exit`,
+  `delete`, `print`, `printf`, and the builtins `sprintf`, `length`,
+  `substr`, `index`, `split`, `tolower`, `toupper`, `int`, `sub`, `gsub` and
+  `match` (with `RSTART`/`RLENGTH`). Regular expressions are POSIX ERE
+  converted to the shared BRE matcher of `src/user/uregex.h`; `sub`/`gsub`
+  replacements accept `&` and `\1`..`\9`. Examples from `sh`:
+
+  ```
+  awk '{ print $2, $1 }' /etc/hosts
+  awk -F: '{ print $1 }' /etc/passwd
+  awk 'BEGIN { n=split("a:b:c", A, ":"); for (i=1; i<=n; i++) print A[i] }'
+  awk '/^#/ { next } NF { count[$1]++ } END { for (w in count) print w, count[w] }' FILE
+  ```
+
+  Honest limits: values are 64-bit signed integers and strings (no floating
+  point — userland is built without SSE/x87); integers only in source, no
+  decimal literals; lines up to 767 bytes, strings/values up to 255 bytes,
+  48 fields, 48 entries per array, 16 arrays, 96 variables, programs up to
+  6144 bytes; single-character `FS` (or the default whitespace split) rather
+  than a regex `FS`; no user-defined `function`, no range patterns
+  `pat1,pat2`, no `do`/`while`, no `getline`, no `printf` output redirection
+  and no `%f`/`%e` conversion. The host test `tests/cxx/awk_test.c` (run by
+  `make test-cxx`) covers 45 cases of the same engine; runtime execution in
+  QEMU was not run in this lot's build environment.
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
@@ -430,7 +462,11 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 - `sed` and `grep` support extended syntax through conversion to the shared
   basic regex engine; there is no locale support, and regex classes/backtracking
   are limited (for example `grep -P` accepts basic Perl classes, not the full
-  Perl grammar).
+  Perl grammar). `awk` uses the same regex engine and is integer-only (see
+  its limits above).
+- Still missing from the Unix base: `tar`, `gzip`, `make`, `cron` and locale
+  support; `/bin/wcbackup` (Python) can create ustar archives but there is no
+  `/bin/tar` to list or extract them.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
