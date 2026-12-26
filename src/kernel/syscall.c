@@ -1,0 +1,2692 @@
+/* WindClone — system call dispatch (Phase 4).
+ *
+ * A syscall is not a function call: `int 0x80` from ring 3 makes the CPU
+ * switch stacks (TSS.RSP0), push the user frame, and enter kernel_cs.
+ * stubs.asm saves the GPRs and calls syscall_handler() with that frame; the
+ * value we leave in frame->rax is what the program sees in rax when iretq
+ * puts it back in ring 3.
+ *
+ * Everything below runs with user-controlled arguments, so it obeys one rule
+ * per argument class:
+ *
+ *   - a *number* is clamped, never trusted (a 4 GiB length is not a 4 GiB
+ *     copy);
+ *   - an *address* is checked against the live page tables before it is
+ *     touched. That is not paranoia about a wild pointer in a good program:
+ *     the ELF loader now maps .text read-only, so "the page exists" and "the
+ *     page may be written" are different questions, and a read() aimed at the
+ *     caller's own code would fault *inside the kernel* — a page fault with no
+ *     fixup table is a panic. Answer -WC_EFAULT instead;
+ *   - a *string* is copied into a kernel buffer byte by byte, stopping at the
+ *     first unmapped page or the first cap, so no vfs call ever walks a
+ *     pointer the program can change underneath it.
+ *
+ * The file layer itself is not here: open/read/write/close forward to the VFS
+ * in vfs.c, which is the same one the shell and the ELF loader use. Syscall.c
+ * is only the border crossing.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdint.h>
+#include <stddef.h>
+
+#include "syscall.h"
+#include "vfs.h"
+#include "procfs.h"
+#include "usermode.h"
+#include "win32.h"
+#include "disk.h"
+#include "proc.h"
+#include "elf.h"
+#include "paging.h"
+#include "pmm.h"
+#include "keyboard.h"
+#include "idt.h"
+#include "serial.h"
+#include "audio.h"
+#include "i18n.h"
+#include "string.h"
+#include "net.h"
+#include "http.h"
+#include "rtc.h"
+#include "shell.h"    /* read(0) asks whether a pipeline owns stdin */
+#include "log.h"      /* unknown syscalls land in the error journal */
+#include "desktop.h"  /* spawn_win opens a window for the child */
+#include "perm.h"     /* real uid/gid permission checks for access() */
+#include "timer.h"    /* ticks() for the video player's clock */
+#include "perf.h"
+#include "fds.h"
+#include "pipes.h"
+#include "unixfs.h"
+#include "version.h"
+#include "mmap.h"
+
+extern void syscall_stub(void);
+
+/* One page is as much as a single call may move, and one screen-width path is
+ * as long as a name may be. Both caps exist so the address check below can
+ * stay a short loop instead of a scan of the whole requested range. */
+#define USER_BUF_MAX  4096ULL
+#define USER_PATH_MAX 2048
+
+/* Shared clipboard (kernel-owned, survives process exit). */
+
+/* Kernel-side accessors so the console prompt (shell.c) can read the
+ * clipboard without going through the user ABI. */
+int clipboard_get_kernel(char *dst, int cap)
+{
+    int n = wc_clip_len < cap ? wc_clip_len : cap;
+    if (n > 2047) n = 2047;
+    for (int i = 0; i < n; i++) dst[i] = wc_clip[i];
+    return n;
+}
+
+void syscall_init(void)
+{
+    /* type_attr 0xEE = present, DPL 3, 64-bit interrupt gate. DPL 3 is the
+     * whole point: a ring-0 gate would give the program a #GP instead. */
+    idt_set_gate_dpl(0x80, (const void *)syscall_stub, 3);
+    serial_write("syscall: int 0x80 gate installed (DPL 3)\n");
+}
+
+/* Can the kernel reach [addr, addr+len) the way a program can — mapped, user
+ * accessible, and (when asked) writable? Callers must clamp `len` first. */
+static int user_ptr_ok(uint64_t addr, uint64_t len, int writable)
+{
+    if (!user_range_ok(addr, len))
+        return 0;
+
+    uint64_t page = addr & ~0xFFFULL;
+    uint64_t end = addr + len;
+    for (; page < end; page += 0x1000) {
+        uint64_t flags = paging_flags(page);
+        if (!(flags & PTE_PRESENT))
+            return 0;
+        /* A mapping the program could not reach at CPL 3 is not its buffer,
+         * whatever window it sits in. */
+        if (!(flags & PTE_USER))
+            return 0;
+        if (writable && !(flags & PTE_WRITE))
+            return 0;
+    }
+    return 1;
+}
+
+/* Controlled copies across the ring-3 boundary. Every buffer that crosses the
+ * syscall border passes through one of these: the pages are checked with
+ * user_ptr_ok() chunk by chunk, and the kernel itself only ever reads or
+ * writes its own bounce buffer. Zero-copy is not worth a fault in ring 0. */
+/* Advisory record locks for fcntl() (whole-file or byte-range, per PID). */
+struct wc_kern_lock {
+    int used;
+    uint64_t key;
+    int pid;
+    int type;
+    int64_t start;   /* inclusive */
+    int64_t end;     /* exclusive, INT64_MAX for open-ended */
+};
+#define WC_LOCK_MAX 64
+static struct wc_kern_lock wc_locks[WC_LOCK_MAX];
+
+static int lock_overlap(int64_t a0, int64_t a1, int64_t b0, int64_t b1)
+{
+    return a0 < b1 && b0 < a1;
+}
+
+/* Processes asleep in F_SETLKW (v0.1.506): one slot per waiter, keyed by
+ * pid. A waiter is granted its lock directly when an unlock frees the range,
+ * then made runnable; wakeup_deliver() answers its syscall with 0. */
+struct wc_lock_waiter {
+    int used;
+    uint64_t key;
+    int pid;
+    int type;
+    int64_t start;
+    int64_t end;
+};
+#define WC_LOCK_WAIT_MAX 32
+static struct wc_lock_waiter wc_waiters[WC_LOCK_WAIT_MAX];
+
+static int lock_conflicts(uint64_t key, int pid, int type, int64_t st, int64_t en)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++) {
+        struct wc_kern_lock *l = &wc_locks[i];
+        if (!l->used || l->key != key || l->pid == pid)
+            continue;
+        if (!lock_overlap(st, en, l->start, l->end))
+            continue;
+        if (type == WC_F_WRLCK || l->type == WC_F_WRLCK)
+            return 1;
+    }
+    return 0;
+}
+
+static void unix_fcntl_grant_waiters(uint64_t key)
+{
+    for (int w = 0; w < WC_LOCK_WAIT_MAX; w++) {
+        struct wc_lock_waiter *wt = &wc_waiters[w];
+        if (!wt->used || wt->key != key)
+            continue;
+        if (lock_conflicts(key, wt->pid, wt->type, wt->start, wt->end))
+            continue;
+        /* Drop the waiter's own overlapping locks (lock upgrade/downgrade). */
+        for (int i = 0; i < WC_LOCK_MAX; i++)
+            if (wc_locks[i].used && wc_locks[i].key == key &&
+                wc_locks[i].pid == wt->pid &&
+                lock_overlap(wt->start, wt->end, wc_locks[i].start, wc_locks[i].end))
+                wc_locks[i].used = 0;
+        int slot = -1;
+        for (int i = 0; i < WC_LOCK_MAX; i++)
+            if (!wc_locks[i].used) { slot = i; break; }
+        if (slot < 0)
+            continue;
+        wc_locks[slot].used = 1;
+        wc_locks[slot].key = key;
+        wc_locks[slot].pid = wt->pid;
+        wc_locks[slot].type = wt->type;
+        wc_locks[slot].start = wt->start;
+        wc_locks[slot].end = wt->end;
+        int pid = wt->pid;
+        wt->used = 0;
+        proc_fcntl_wake_pid(pid);
+    }
+}
+
+void unix_fcntl_abort_pid(int pid)
+{
+    for (int i = 0; i < WC_LOCK_WAIT_MAX; i++)
+        if (wc_waiters[i].used && wc_waiters[i].pid == pid)
+            wc_waiters[i].used = 0;
+}
+
+void unix_fcntl_release_pid(int pid)
+{
+    for (int i = 0; i < WC_LOCK_WAIT_MAX; i++)
+        if (wc_waiters[i].used && wc_waiters[i].pid == pid)
+            wc_waiters[i].used = 0;
+    for (int i = 0; i < WC_LOCK_MAX; i++)
+        if (wc_locks[i].used && wc_locks[i].pid == pid) {
+            uint64_t key = wc_locks[i].key;
+            wc_locks[i].used = 0;
+            unix_fcntl_grant_waiters(key);
+        }
+    /* A waiter may also have been blocked on a key whose holder is this pid. */
+    for (int w = 0; w < WC_LOCK_WAIT_MAX; w++)
+        if (wc_waiters[w].used)
+            unix_fcntl_grant_waiters(wc_waiters[w].key);
+}
+
+static void unix_fcntl_release_key(int pid, uint64_t key)
+{
+    for (int i = 0; i < WC_LOCK_MAX; i++)
+        if (wc_locks[i].used && wc_locks[i].pid == pid && wc_locks[i].key == key)
+            wc_locks[i].used = 0;
+    unix_fcntl_grant_waiters(key);
+}
+
+static uint8_t sys_bounce[USER_BUF_MAX];
+static uint8_t sys_audio_bounce[AUDIO_PCM_MAX * 2] __attribute__((aligned(8)));
+static uint8_t sys_wav_bounce[AUDIO_WAV_MAX];
+
+static int copy_from_user_buf(void *dst, uint64_t uaddr, uint64_t len)
+{
+    uint8_t *d = (uint8_t *)dst;
+    uint64_t done = 0;
+    if (len == 0)
+        return 1;
+    if (!user_range_ok(uaddr, len))
+        return 0;
+    while (done < len) {
+        uint64_t chunk = 0x1000ULL - ((uaddr + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        if (!user_ptr_ok(uaddr + done, chunk, 0))
+            return 0;
+        memcpy(d + done, (const void *)(uintptr_t)(uaddr + done), (size_t)chunk);
+        done += chunk;
+    }
+    return 1;
+}
+
+static int copy_to_user_buf(uint64_t uaddr, const void *src, uint64_t len)
+{
+    const uint8_t *s = (const uint8_t *)src;
+    uint64_t done = 0;
+    if (len == 0)
+        return 1;
+    if (!user_range_ok(uaddr, len))
+        return 0;
+    while (done < len) {
+        uint64_t chunk = 0x1000ULL - ((uaddr + done) & 0xFFFULL);
+        if (chunk > len - done)
+            chunk = len - done;
+        if (!user_ptr_ok(uaddr + done, chunk, 1))
+            return 0;
+        memcpy((void *)(uintptr_t)(uaddr + done), s + done, (size_t)chunk);
+        done += chunk;
+    }
+    return 1;
+}
+
+/* Copy a NUL-terminated string out of ring 3. allow_empty is true for values
+ * such as an environment variable whose value may legitimately be "". */
+static int64_t copy_user_cstr(uint64_t upath, char *path, size_t cap,
+                              int allow_empty)
+{
+    if (!user_ptr_ok(upath, 1, 0))
+        return WC_EFAULT;
+
+    size_t i = 0;
+    int terminated = 0;
+    for (; i + 1 < cap; i++) {
+        if (!user_ptr_ok(upath + i, 1, 0))
+            break;
+        path[i] = *(const char *)(uintptr_t)(upath + i);
+        if (path[i] == '\0') {
+            terminated = 1;
+            break;
+        }
+    }
+    if (!terminated) {
+        if (i + 1 >= cap)
+            return WC_ENAMETOOLONG;
+        return WC_EFAULT;
+    }
+    if (!allow_empty && i == 0)
+        return WC_EINVAL;
+    return (int64_t)i;
+}
+
+/* open(path) — copy the name out first, then resolve it. Shared by every
+ * path-taking Unix call. */
+static int64_t copy_user_path(uint64_t upath, char *path, size_t cap)
+{
+    return copy_user_cstr(upath, path, cap, 0);
+}
+
+/* Resolve a user path against the calling process's cwd. Drive-qualified
+ * Windows paths (C:/..., D:/...) pass through untouched for the FAT layer. */
+static int64_t copy_user_path_resolved(uint64_t upath, char *out, size_t cap)
+{
+    char raw[USER_PATH_MAX];
+    int64_t n = copy_user_path(upath, raw, sizeof raw);
+    if (n < 0)
+        return n;
+    if (raw[0] != '\0' && raw[1] == ':') {
+        if ((size_t)n + 1 > cap)
+            return WC_ENAMETOOLONG;
+        memcpy(out, raw, (size_t)n + 1);
+        return n;
+    }
+    const char *cwd = "/";
+    if (proc_current_proc() != NULL)
+        cwd = proc_getcwd();
+    int r = unixfs_resolve(raw, cwd, out, (unsigned)cap);
+    if (r < 0)
+        return r;
+    return (int64_t)strlen(out);
+}
+
+/* write(fd, buf, len) */
+static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
+                         uint64_t len)
+{
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return len == 0 ? vfs_write((int)fd, "", 0)
+                        : (copy_from_user_buf(sys_bounce, buf, len)
+                           ? vfs_write((int)fd, sys_bounce, len) : WC_EFAULT);
+
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL)
+        return WC_EBADF;
+    if (pf->kind == PFD_CONSOLE) {
+        if (len == 0)
+            return vfs_write(pf->arg, "", 0);
+        if (!copy_from_user_buf(sys_bounce, buf, len))
+            return WC_EFAULT;
+        return vfs_write(pf->arg, sys_bounce, len);
+    }
+    if (pf->kind == PFD_VFS) {
+        if (len == 0)
+            return vfs_write(pf->arg, "", 0);
+        if (!copy_from_user_buf(sys_bounce, buf, len))
+            return WC_EFAULT;
+        return vfs_write(pf->arg, sys_bounce, len);
+    }
+    if (pf->kind == PFD_PIPE_W) {
+        if (len == 0)
+            return pipe_try_write(pf->arg, "", 0);
+        if (len > PIPE_BUF_SIZE)
+            len = PIPE_BUF_SIZE;
+        if (!copy_from_user_buf(sys_bounce, buf, len))
+            return WC_EFAULT;
+        int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
+        if (n > 0)
+            proc_poll_notify();
+        if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
+            proc_current_proc() != NULL) {
+            proc_pipe_block(f, 1, pf->arg, (int)fd, buf, len);
+            return 0;                  /* not reached when it blocks */
+        }
+        return n;
+    }
+    return WC_EBADF;
+}
+
+/* read(fd, buf, len) — buf must be writable, which is the whole reason
+ * user_ptr_ok() bothers with the WRITE bit at all. */
+static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
+                        uint64_t len)
+{
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+    if (len == 0)
+        return 0;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL) {
+        if (!user_ptr_ok(buf, len, 1))
+            return WC_EFAULT;
+        int64_t n = vfs_read((int)fd, sys_bounce, len);
+        if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
+            return WC_EFAULT;
+        return n;
+    }
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL)
+        return WC_EBADF;
+    if (pf->kind == PFD_VFS) {
+        if (!user_ptr_ok(buf, len, 1))
+            return WC_EFAULT;
+        int64_t n = vfs_read(pf->arg, sys_bounce, len);
+        if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
+            return WC_EFAULT;
+        return n;
+    }
+    if (pf->kind == PFD_PIPE_R) {
+        if (!user_ptr_ok(buf, len, 1))
+            return WC_EFAULT;
+        int64_t n = pipe_try_read(pf->arg, sys_bounce, len);
+        if (n == WC_EAGAIN) {
+            if (f != NULL && proc_scheduler_active()) {
+                proc_pipe_block(f, 0, pf->arg, (int)fd, buf, len);
+                return 0;              /* not reached when it blocks */
+            }
+            return WC_EAGAIN;
+        }
+        if (n > 0)
+            proc_poll_notify();
+        if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
+            return WC_EFAULT;
+        return n;
+    }
+    if (pf->kind == PFD_CONSOLE && pf->arg == 0) {
+        if (f != NULL && proc_scheduler_active()) {
+            proc_input_read(f, buf, len);
+            return 0;                  /* not reached when it blocks */
+        }
+        return WC_ENOSYS;
+    }
+    return WC_EBADF;
+}
+
+/* Install a VFS descriptor in the process's fd table. Legacy boot demos
+ * (current < 0) keep the raw global VFS fd so their self-checks are unchanged. */
+static int64_t sys_open_common(uint64_t upath, uint64_t flags, int has_flags)
+{
+    char path[USER_PATH_MAX];
+    uint64_t masked = has_flags
+        ? (flags & (WC_O_ACCMODE | WC_O_CREAT | WC_O_TRUNC | WC_O_EXCL |
+                    WC_O_APPEND))
+        : WC_O_RDONLY;
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL) {
+        int64_t n = copy_user_path(upath, path, sizeof path);
+        if (n < 0)
+            return n;
+        return has_flags ? vfs_open_flags(path, masked) : vfs_open(path);
+    }
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    struct wc_stat pre;
+    int existed = (vfs_lstat(path, &pre) == 0);
+    int64_t vfd = vfs_open_flags(path, masked);
+    if (vfd < 0)
+        return vfd;
+    if ((masked & WC_O_CREAT) && !existed) {
+        uint32_t um = cur->umask & 0777u;
+        (void)vfs_chmod(path, 0666u & ~um);
+    }
+    int fd = fds_alloc(cur->fds, PFD_VFS, (int)vfd, (int)masked);
+    if (fd < 0) {
+        vfs_close((int)vfd);
+        return fd;
+    }
+    return fd;
+}
+
+static int64_t sys_open(uint64_t upath)
+{
+    return sys_open_common(upath, WC_O_RDONLY, 0);
+}
+
+/* open2(path, flags) — the same border crossing with the intent attached. */
+static int64_t sys_open2(uint64_t upath, uint64_t flags)
+{
+    return sys_open_common(upath, flags, 1);
+}
+
+static int64_t sys_close(uint64_t fd)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return vfs_close((int)fd);
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf != NULL && pf->kind == PFD_VFS) {
+        uint64_t key = 0;
+        if (vfs_file_key(pf->arg, &key) == 0)
+            unix_fcntl_release_key(cur->pid, key);
+    }
+    return fds_close(cur->fds, (int)fd);
+}
+
+/* unlink(path) — remove one file from the writable store. */
+static int64_t sys_unlink(uint64_t upath)
+{
+    char path[USER_PATH_MAX];
+    struct proc *cur = proc_current_proc();
+    int64_t n = cur == NULL ? copy_user_path(upath, path, sizeof path)
+                            : copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    return vfs_remove(path);
+}
+
+/* --- Unix compatibility syscalls --------------------------------------- */
+
+static int64_t sys_pipe(uint64_t upair)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_EPERM;
+    if (!user_ptr_ok(upair, 2 * sizeof(int), 1))
+        return WC_EFAULT;
+    int id = pipe_alloc();
+    if (id < 0)
+        return id;
+    int rfd = fds_alloc(cur->fds, PFD_PIPE_R, id, 0);
+    if (rfd < 0) {
+        pipe_destroy(id);
+        return rfd;
+    }
+    int wfd = fds_alloc(cur->fds, PFD_PIPE_W, id, 0);
+    if (wfd < 0) {
+        fds_close(cur->fds, rfd);
+        pipe_destroy(id);
+        return wfd;
+    }
+    int pair[2] = { rfd, wfd };
+    if (!copy_to_user_buf(upair, pair, sizeof pair)) {
+        fds_close(cur->fds, rfd);
+        fds_close(cur->fds, wfd);
+        pipe_destroy(id);
+        return WC_EFAULT;
+    }
+    return 0;
+}
+
+static int64_t sys_stat(uint64_t upath, uint64_t uout)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (!user_ptr_ok(uout, sizeof(struct wc_stat), 1))
+        return WC_EFAULT;
+    struct wc_stat st;
+    int64_t r = vfs_stat(path, &st);
+    if (r < 0)
+        return r;
+    return copy_to_user_buf(uout, &st, sizeof st) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_mkdir(uint64_t upath, uint64_t mode)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    int64_t r = vfs_mkdir(path);
+    if (r == 0 && (mode & 0777u) != 0) {
+        struct proc *cur = proc_current_proc();
+        uint32_t um = cur ? (cur->umask & 0777u) : 0022u;
+        (void)vfs_chmod(path, (uint32_t)(mode & 0777u) & ~um);
+    }
+    return r;
+}
+
+static int64_t sys_rmdir(uint64_t upath)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    return vfs_rmdir(path);
+}
+
+static int64_t sys_readdir(uint64_t upath, uint64_t index, uint64_t uout)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (!user_ptr_ok(uout, sizeof(struct wc_dirent), 1))
+        return WC_EFAULT;
+    struct wc_dirent de;
+    int64_t r = vfs_readdir(path, index, &de);
+    if (r < 0)
+        return r;
+    return copy_to_user_buf(uout, &de, sizeof de) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_chmod(uint64_t upath, uint64_t mode)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    return vfs_chmod(path, (uint32_t)(mode & 07777u));
+}
+
+/* --- mmap / munmap / mprotect (v0.1.488) -------------------------------- */
+static int64_t sys_mmap_impl(uint64_t addr, uint64_t len, uint64_t prot,
+                             uint64_t flags, uint64_t fd, uint64_t off)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if (len == 0 || (off & 0xFFFULL) != 0)
+        return WC_EINVAL;
+    if ((flags & WC_MAP_SHARED) && (flags & WC_MAP_PRIVATE))
+        return WC_EINVAL;
+    int anon = (flags & WC_MAP_ANONYMOUS) != 0;
+    int vfd = -1;
+    if (!anon) {
+        if (fd >= PROC_FD_MAX)
+            return WC_EBADF;
+        struct pfd *pf = fds_get(cur->fds, (int)fd);
+        if (pf == NULL)
+            return WC_EBADF;
+        if (pf->kind != PFD_VFS)
+            return WC_EACCES;
+        if ((flags & WC_MAP_SHARED) && (prot & WC_PROT_WRITE) &&
+            (pf->flags & WC_O_ACCMODE) == WC_O_RDONLY)
+            return WC_EACCES;
+        vfd = pf->arg;
+    }
+    return proc_mmap_region(cur, addr, len, prot, flags, vfd, off);
+}
+
+static int64_t sys_munmap_impl(uint64_t addr, uint64_t len)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    return proc_munmap_region(cur, addr, len);
+}
+
+static int64_t sys_mprotect_impl(uint64_t addr, uint64_t len, uint64_t prot)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    return proc_mprotect_region(cur, addr, len, prot);
+}
+
+static int64_t sys_msync_impl(uint64_t addr, uint64_t len, uint64_t flags)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    return proc_msync_region(cur, addr, len, flags);
+}
+
+/* --- fcntl (v0.1.492) -------------------------------------------------- */
+static int lock_range_for(struct proc *cur, int vfd, const struct wc_flock *fl,
+                          int64_t *start, int64_t *end)
+{
+    if (fl->l_whence < WC_SEEK_SET || fl->l_whence > WC_SEEK_END)
+        return WC_EINVAL;
+    int64_t base = 0;
+    if (fl->l_whence == WC_SEEK_CUR) {
+        int64_t cur_off = vfs_seek(vfd, 0, WC_SEEK_CUR);
+        if (cur_off < 0)
+            return (int)cur_off;
+        base = cur_off;
+    } else if (fl->l_whence == WC_SEEK_END) {
+        int64_t sz = vfs_size(vfd);
+        if (sz < 0)
+            return (int)sz;
+        base = sz;
+    }
+    int64_t st = base + fl->l_start;
+    int64_t en;
+    if (fl->l_len == 0) {
+        en = 0x7FFFFFFFFFFFFFFFLL;
+    } else {
+        int64_t ln = fl->l_len;
+        if (ln < 0) {
+            st = st + ln;
+            en = st - ln;
+        } else {
+            en = st + ln;
+            if (en < st)
+                en = 0x7FFFFFFFFFFFFFFFLL;
+        }
+    }
+    if (st < 0)
+        return WC_EINVAL;
+    *start = st;
+    *end = en;
+    (void)cur;
+    return 0;
+}
+
+static int64_t sys_fcntl_impl(struct syscall_frame *f, uint64_t fd, uint64_t cmd,
+                              uint64_t arg)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_EPERM;
+    if (fd >= PROC_FD_MAX)
+        return WC_EBADF;
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL)
+        return WC_EBADF;
+
+    switch (cmd) {
+    case WC_F_DUPFD:
+        return fds_dup_from(cur->fds, (int)fd, (int)arg);
+    case WC_F_GETFD:
+        return pf->fdflags;
+    case WC_F_SETFD:
+        pf->fdflags = (int)(arg & WC_FD_CLOEXEC);
+        return 0;
+    case WC_F_GETFL: {
+        int fl = 0;
+        if (pf->kind == PFD_VFS) {
+            fl = pf->flags & (WC_O_ACCMODE | WC_O_NONBLOCK);
+            int live = vfs_get_status_flags(pf->arg);
+            if (live > 0)
+                fl |= live;
+        } else if (pf->kind == PFD_PIPE_R) {
+            fl = WC_O_RDONLY;
+        } else if (pf->kind == PFD_PIPE_W) {
+            fl = WC_O_WRONLY;
+        } else if (pf->kind == PFD_CONSOLE) {
+            fl = pf->arg == 0 ? WC_O_RDONLY : WC_O_WRONLY;
+        }
+        fl |= pf->flags & WC_O_NONBLOCK;
+        return fl;
+    }
+    case WC_F_SETFL: {
+        uint64_t keep = (uint64_t)pf->flags &
+                        ~(uint64_t)(WC_O_APPEND | WC_O_NONBLOCK);
+        pf->flags = (int)(keep | (arg & (WC_O_APPEND | WC_O_NONBLOCK)));
+        if (pf->kind == PFD_VFS) {
+            int r = vfs_set_status_flags(pf->arg, (uint64_t)pf->flags);
+            if (r < 0)
+                return r;
+        }
+        return 0;
+    }
+    case WC_F_GETLK:
+    case WC_F_SETLK:
+    case WC_F_SETLKW: {
+        if (pf->kind != PFD_VFS)
+            return WC_EINVAL;
+        if (arg == 0 || !user_ptr_ok(arg, sizeof(struct wc_flock),
+                                     cmd == WC_F_SETLK || cmd == WC_F_SETLKW))
+            return WC_EFAULT;
+        struct wc_flock fl;
+        if (!copy_from_user_buf(&fl, arg, sizeof fl))
+            return WC_EFAULT;
+        if (fl.l_type != WC_F_RDLCK && fl.l_type != WC_F_WRLCK &&
+            fl.l_type != WC_F_UNLCK)
+            return WC_EINVAL;
+        uint64_t key = 0;
+        int kr = vfs_file_key(pf->arg, &key);
+        if (kr < 0)
+            return kr;
+        int64_t st = 0, en = 0;
+        int rr = lock_range_for(cur, pf->arg, &fl, &st, &en);
+        if (rr < 0)
+            return rr;
+        if (cmd == WC_F_GETLK) {
+            for (int i = 0; i < WC_LOCK_MAX; i++) {
+                struct wc_kern_lock *l = &wc_locks[i];
+                if (!l->used || l->key != key || l->pid == cur->pid)
+                    continue;
+                if (!lock_overlap(st, en, l->start, l->end))
+                    continue;
+                if (fl.l_type == WC_F_RDLCK && l->type == WC_F_RDLCK)
+                    continue;
+                fl.l_type = (int16_t)l->type;
+                fl.l_pid = l->pid;
+                fl.l_start = l->start;
+                fl.l_len = l->end == 0x7FFFFFFFFFFFFFFFLL ? 0 : l->end - l->start;
+                fl.l_whence = WC_SEEK_SET;
+                if (!copy_to_user_buf(arg, &fl, sizeof fl))
+                    return WC_EFAULT;
+                return 0;
+            }
+            fl.l_type = WC_F_UNLCK;
+            if (!copy_to_user_buf(arg, &fl, sizeof fl))
+                return WC_EFAULT;
+            return 0;
+        }
+        if (fl.l_type == WC_F_UNLCK) {
+            for (int i = 0; i < WC_LOCK_MAX; i++) {
+                struct wc_kern_lock *l = &wc_locks[i];
+                if (l->used && l->key == key && l->pid == cur->pid &&
+                    lock_overlap(st, en, l->start, l->end))
+                    l->used = 0;
+            }
+            unix_fcntl_grant_waiters(key);
+            return 0;
+        }
+        if (lock_conflicts(key, cur->pid, fl.l_type, st, en)) {
+            if (cmd != WC_F_SETLKW)
+                return WC_EAGAIN;
+            if (f == NULL || !proc_scheduler_active())
+                return WC_EAGAIN;
+            int slot = -1;
+            for (int w = 0; w < WC_LOCK_WAIT_MAX; w++)
+                if (!wc_waiters[w].used) { slot = w; break; }
+            if (slot < 0)
+                return WC_ENOSPC;
+            wc_waiters[slot].used = 1;
+            wc_waiters[slot].key = key;
+            wc_waiters[slot].pid = cur->pid;
+            wc_waiters[slot].type = fl.l_type;
+            wc_waiters[slot].start = st;
+            wc_waiters[slot].end = en;
+            cur->fcntl_armed = 1;
+            proc_fcntl_block(f);
+            return PROC_SWITCHED;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            struct wc_kern_lock *l = &wc_locks[i];
+            if (l->used && l->key == key && l->pid == cur->pid &&
+                lock_overlap(st, en, l->start, l->end))
+                l->used = 0;
+        }
+        for (int i = 0; i < WC_LOCK_MAX; i++) {
+            if (wc_locks[i].used)
+                continue;
+            wc_locks[i].used = 1;
+            wc_locks[i].key = key;
+            wc_locks[i].pid = cur->pid;
+            wc_locks[i].type = fl.l_type;
+            wc_locks[i].start = st;
+            wc_locks[i].end = en;
+            return 0;
+        }
+        return WC_ENOSPC;
+    }
+    default:
+        return WC_EINVAL;
+    }
+}
+
+/* --- poll / select (v0.1.488) ------------------------------------------ */
+static int fd_revents(struct proc *cur, int fd, int want_read, int want_write)
+{
+    struct pfd *pf = fds_get(cur->fds, fd);
+    if (pf == NULL)
+        return WC_POLLNVAL;
+    int r = 0;
+    if (pf->kind == PFD_CONSOLE) {
+        if (pf->arg == 0) {
+            if (want_read && keyboard_pending(cur->pid))
+                r |= WC_POLLIN;
+        } else if (want_write) {
+            r |= WC_POLLOUT;
+        }
+        return r;
+    }
+    if (pf->kind == PFD_VFS) {
+        if (want_read)
+            r |= WC_POLLIN;
+        if (want_write && (pf->flags & WC_O_ACCMODE) != WC_O_RDONLY)
+            r |= WC_POLLOUT;
+        return r;
+    }
+    if (pf->kind == PFD_PIPE_R) {
+        if (!pipe_valid(pf->arg))
+            return WC_POLLNVAL;
+        if (want_read) {
+            if (pipe_count(pf->arg) > 0)
+                r |= WC_POLLIN;
+            else if (pipe_writers(pf->arg) == 0)
+                r |= WC_POLLHUP;
+        }
+        return r;
+    }
+    if (pf->kind == PFD_PIPE_W) {
+        if (!pipe_valid(pf->arg))
+            return WC_POLLNVAL;
+        if (pipe_readers(pf->arg) == 0)
+            r |= WC_POLLERR | WC_POLLHUP;
+        else if (want_write && pipe_count(pf->arg) < PIPE_BUF_SIZE)
+            r |= WC_POLLOUT;
+        return r;
+    }
+    return WC_POLLNVAL;
+}
+
+static int64_t poll_timeout(uint64_t ms)
+{
+    if (ms == 0)
+        return 0;
+    if ((int64_t)ms < 0 || ms > 60000)
+        ms = 60000;
+    return (int64_t)ms;
+}
+
+static int poll_req_want_read(const struct wc_pollfd *p)
+{
+    return (p->events & (WC_POLLIN | WC_POLLRDNORM)) != 0;
+}
+static int poll_req_want_write(const struct wc_pollfd *p)
+{
+    return (p->events & (WC_POLLOUT | WC_POLLWRNORM)) != 0;
+}
+
+static int poll_req_revents(struct proc *p, const struct wc_pollfd *req)
+{
+    return fd_revents(p, req->fd, poll_req_want_read(req),
+                      poll_req_want_write(req));
+}
+
+/* Count ready events for a process's saved poll/select request without
+ * touching its user memory. Used by the wake-up path from other processes. */
+int unix_poll_ready(struct proc *p)
+{
+    if (p == NULL || !p->poll_armed)
+        return 0;
+    int ready = 0;
+    for (int i = 0; i < p->poll_n; i++) {
+        const struct wc_pollfd *req = &p->poll_req[i];
+        int rev = poll_req_revents(p, req);
+        if (p->poll_is_select) {
+            if (poll_req_want_read(req) &&
+                (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR)))
+                ready++;
+            if (poll_req_want_write(req) &&
+                (rev & (WC_POLLOUT | WC_POLLERR)))
+                ready++;
+        } else if (rev != 0) {
+            ready++;
+        }
+    }
+    return ready;
+}
+
+/* Finish a poll()/select() that blocked. The waiter's CR3 is live again, so
+ * recompute readiness, copy revents/fdsets back, and put the count in rax. */
+void unix_poll_resume(struct proc *q, struct syscall_frame *f)
+{
+    if (q == NULL || f == NULL)
+        return;
+    q->poll_armed = 0;
+    if (q->poll_is_select) {
+        uint64_t rout = 0, wout = 0;
+        int64_t count = 0;
+        for (int i = 0; i < q->poll_n; i++) {
+            const struct wc_pollfd *req = &q->poll_req[i];
+            int rev = poll_req_revents(q, req);
+            unsigned fd = (unsigned)req->fd;
+            if (fd >= 64)
+                continue;
+            if (poll_req_want_read(req) &&
+                (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
+                rout |= 1ULL << fd;
+                count++;
+            }
+            if (poll_req_want_write(req) &&
+                (rev & (WC_POLLOUT | WC_POLLERR))) {
+                wout |= 1ULL << fd;
+                count++;
+            }
+        }
+        int bad = 0;
+        if (q->poll_ur != 0 && !copy_to_user_buf(q->poll_ur, &rout, sizeof rout))
+            bad = 1;
+        if (q->poll_uw != 0 && !copy_to_user_buf(q->poll_uw, &wout, sizeof wout))
+            bad = 1;
+        if (q->poll_ue != 0) {
+            uint64_t eout = 0;
+            if (!copy_to_user_buf(q->poll_ue, &eout, sizeof eout))
+                bad = 1;
+        }
+        f->rax = bad ? (uint64_t)(int64_t)WC_EFAULT : (uint64_t)count;
+    } else {
+        int64_t ready = 0;
+        int bad = 0;
+        for (int i = 0; i < q->poll_n; i++) {
+            struct wc_pollfd req = q->poll_req[i];
+            int rev = poll_req_revents(q, &req);
+            req.revents = (int16_t)rev;
+            if (rev != 0)
+                ready++;
+            uint64_t dst = q->poll_user_fds + (uint64_t)i * sizeof(req) +
+                           offsetof(struct wc_pollfd, revents);
+            if (!copy_to_user_buf(dst, &req.revents, sizeof req.revents))
+                bad = 1;
+        }
+        f->rax = bad ? (uint64_t)(int64_t)WC_EFAULT : (uint64_t)ready;
+    }
+    q->poll_n = 0;
+    q->poll_is_select = 0;
+    q->poll_user_fds = 0;
+    q->poll_ur = q->poll_uw = q->poll_ue = 0;
+    q->poll_deadline = 0;
+    q->blocked_on = BLOCK_NONE;
+}
+
+static int64_t sys_poll_impl(struct syscall_frame *f, uint64_t ufds,
+                             uint64_t nfds, int64_t timeout_ms)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    if (nfds > PROC_FD_MAX)
+        return WC_EINVAL;
+    int64_t ready = 0;
+    for (uint64_t i = 0; i < nfds; i++) {
+        struct wc_pollfd p;
+        if (!copy_from_user_buf(&p, ufds + i * sizeof p, sizeof p))
+            return WC_EFAULT;
+        p.revents = (int16_t)poll_req_revents(cur, &p);
+        cur->poll_req[i] = p;
+        if (p.revents != 0)
+            ready++;
+        if (!copy_to_user_buf(ufds + i * sizeof p + offsetof(struct wc_pollfd, revents),
+                              &p.revents, sizeof p.revents))
+            return WC_EFAULT;
+    }
+    if (ready == 0 && timeout_ms != 0) {
+        int64_t ms = poll_timeout((uint64_t)timeout_ms);
+        if (ms > 0 && proc_scheduler_active()) {
+            uint64_t ticks = (uint64_t)(ms + 9) / 10;
+            if (ticks == 0)
+                ticks = 1;
+            cur->poll_n = (int)nfds;
+            cur->poll_is_select = 0;
+            cur->poll_user_fds = ufds;
+            cur->poll_deadline = timer_ticks() + ticks;
+            cur->poll_armed = 1;
+            proc_poll_block(f);
+            return PROC_SWITCHED;
+        }
+    }
+    cur->poll_n = 0;
+    cur->poll_armed = 0;
+    return ready;
+}
+
+static int64_t sys_select_impl(struct syscall_frame *f, uint64_t nfds,
+                               uint64_t ur, uint64_t uw, uint64_t ue,
+                               uint64_t utv)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_ENOSYS;
+    (void)f;
+    if (nfds > 64)
+        nfds = 64;
+    uint64_t rin = 0, win = 0;
+    if (ur != 0 && !copy_from_user_buf(&rin, ur, sizeof rin))
+        return WC_EFAULT;
+    if (uw != 0 && !copy_from_user_buf(&win, uw, sizeof win))
+        return WC_EFAULT;
+    uint64_t rout = 0, wout = 0;
+    int64_t count = 0;
+    int k = 0;
+    for (uint64_t fd = 0; fd < nfds; fd++) {
+        int want_read = (rin >> fd) & 1;
+        int want_write = (win >> fd) & 1;
+        if (!want_read && !want_write)
+            continue;
+        if (fd >= PROC_FD_MAX)
+            continue;
+        struct wc_pollfd req;
+        req.fd = (int32_t)fd;
+        req.events = (int16_t)((want_read ? WC_POLLIN : 0) |
+                               (want_write ? WC_POLLOUT : 0));
+        req.revents = 0;
+        int rev = fd_revents(cur, (int)fd, want_read, want_write);
+        req.revents = (int16_t)rev;
+        cur->poll_req[k++] = req;
+        if (want_read && (rev & (WC_POLLIN | WC_POLLHUP | WC_POLLERR))) {
+            rout |= 1ULL << fd;
+            count++;
+        }
+        if (want_write && (rev & (WC_POLLOUT | WC_POLLERR))) {
+            wout |= 1ULL << fd;
+            count++;
+        }
+    }
+    if (ur != 0 && !copy_to_user_buf(ur, &rout, sizeof rout))
+        return WC_EFAULT;
+    if (uw != 0 && !copy_to_user_buf(uw, &wout, sizeof wout))
+        return WC_EFAULT;
+    if (ue != 0) {
+        uint64_t eout = 0;
+        if (!copy_to_user_buf(ue, &eout, sizeof eout))
+            return WC_EFAULT;
+    }
+    if (count == 0) {
+        int64_t ms = 0;
+        if (utv == 0) {
+            ms = 60000;
+        } else {
+            struct wc_timeval tv;
+            if (!copy_from_user_buf(&tv, utv, sizeof tv))
+                return WC_EFAULT;
+            if (tv.tv_sec > 60) tv.tv_sec = 60;
+            if (tv.tv_sec < 0) tv.tv_sec = 0;
+            if (tv.tv_usec < 0) tv.tv_usec = 0;
+            if (tv.tv_usec > 999999) tv.tv_usec = 999999;
+            ms = tv.tv_sec * 1000 + (tv.tv_usec + 999) / 1000;
+        }
+        if (ms > 0 && proc_scheduler_active()) {
+            uint64_t ticks = (uint64_t)(ms + 9) / 10;
+            if (ticks == 0)
+                ticks = 1;
+            cur->poll_n = k;
+            cur->poll_is_select = 1;
+            cur->poll_ur = ur;
+            cur->poll_uw = uw;
+            cur->poll_ue = ue;
+            cur->poll_user_fds = 0;
+            cur->poll_deadline = timer_ticks() + ticks;
+            cur->poll_armed = 1;
+            proc_poll_block(f);
+            return PROC_SWITCHED;
+        }
+    }
+    cur->poll_n = 0;
+    cur->poll_armed = 0;
+    return count;
+}
+
+static int64_t sys_getenv(uint64_t uname, uint64_t ubuf, uint64_t len)
+{
+    char name[128];
+    int64_t n = copy_user_path(uname, name, sizeof name);
+    if (n < 0)
+        return n;
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+    char val[PROC_ENV_VALUE];
+    int r = proc_env_get(name, val, (int)sizeof val);
+    if (r < 0)
+        return r;
+    uint64_t need = strlen(val) + 1;
+    if (len < need)
+        return WC_ERANGE;
+    if (!user_ptr_ok(ubuf, need, 1))
+        return WC_EFAULT;
+    return copy_to_user_buf(ubuf, val, need) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_setenv(uint64_t uname, uint64_t uvalue)
+{
+    char name[128];
+    int64_t n = copy_user_path(uname, name, sizeof name);
+    if (n < 0)
+        return n;
+    if (uvalue == 0)
+        return proc_env_set(name, NULL);
+    char value[PROC_ENV_VALUE];
+    n = copy_user_cstr(uvalue, value, sizeof value, 1);
+    if (n < 0)
+        return n;
+    return proc_env_set(name, value);
+}
+
+static int64_t sys_getenv_at(uint64_t index, uint64_t ubuf, uint64_t len)
+{
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+    char tmp[PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+    int r = proc_env_at((int)index, tmp, (int)sizeof tmp);
+    if (r < 0)
+        return r;
+    uint64_t need = strlen(tmp) + 1;
+    if (len < need)
+        return WC_ERANGE;
+    if (!user_ptr_ok(ubuf, need, 1))
+        return WC_EFAULT;
+    return copy_to_user_buf(ubuf, tmp, need) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_chdir(uint64_t upath)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return WC_EPERM;
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (unixfs_isdir(path) != 1)
+        return unixfs_exists(path) ? WC_ENOTDIR : WC_ENOENT;
+    return proc_setcwd(path);
+}
+
+static int64_t sys_getcwd(uint64_t ubuf, uint64_t len)
+{
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+    const char *cwd = proc_getcwd();
+    uint64_t need = strlen(cwd) + 1;
+    if (len < need)
+        return WC_ERANGE;
+    if (!user_ptr_ok(ubuf, need, 1))
+        return WC_EFAULT;
+    return copy_to_user_buf(ubuf, cwd, need) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_lseek(uint64_t fd, uint64_t off, uint64_t whence)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL) {
+        if (whence > WC_SEEK_END)
+            return WC_EINVAL;
+        return vfs_seek((int)fd, (int64_t)off, (int)whence);
+    }
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_ESPIPE;
+    if (whence > WC_SEEK_END)
+        return WC_EINVAL;
+    return vfs_seek(pf->arg, (int64_t)off, (int)whence);
+}
+
+static int64_t sys_uname(uint64_t uout)
+{
+    if (!user_ptr_ok(uout, sizeof(struct wc_utsname), 1))
+        return WC_EFAULT;
+    struct wc_utsname u;
+    memset(&u, 0, sizeof u);
+    const char *vals[6] = {
+        "Linux", procfs_hostname(), WC_VERSION, "WindClone Unix #1",
+        "x86_64", procfs_domainname()
+    };
+    char *fields[6] = { u.sysname, u.nodename, u.release, u.version,
+                        u.machine, u.domain };
+    for (int i = 0; i < 6; i++) {
+        unsigned l = (unsigned)strlen(vals[i]);
+        if (l > 64) l = 64;
+        memcpy(fields[i], vals[i], l);
+        fields[i][l] = '\0';
+    }
+    return copy_to_user_buf(uout, &u, sizeof u) ? 0 : (int64_t)WC_EFAULT;
+}
+
+static int64_t sys_proc_list(uint64_t uout, uint64_t ucap)
+{
+    if (ucap > PROC_MAX)
+        ucap = PROC_MAX;
+    if (ucap == 0)
+        return 0;
+    if (!user_ptr_ok(uout, ucap * sizeof(struct wc_proc_entry), 1))
+        return WC_EFAULT;
+    static struct wc_proc_entry list[PROC_MAX];
+    int n = proc_list_entries(list, (int)ucap);
+    if (n > 0 && !copy_to_user_buf(uout, list, (uint64_t)n * sizeof list[0]))
+        return WC_EFAULT;
+    return n;
+}
+
+static char exec_argbuf[USER_ARG_MAX][USER_PATH_MAX];
+static const char *exec_argv[USER_ARG_MAX];
+static char exec_envbuf[PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
+static const char *exec_env[PROC_ENV_MAX];
+
+static int64_t sys_exec(struct syscall_frame *f)
+{
+    if (!proc_scheduler_active() || proc_current_proc() == NULL)
+        return WC_EPERM;
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(f->rdi, path, sizeof path);
+    if (n < 0)
+        return n;
+
+    if (f->rsi > USER_ARG_MAX)
+        return WC_EINVAL;
+    int argc = (int)f->rsi;
+    uint64_t uargv = f->rdx;
+    if (argc > 0) {
+        if (!user_ptr_ok(uargv, (uint64_t)argc * 8, 0))
+            return WC_EFAULT;
+        for (int a = 0; a < argc; a++) {
+            uint64_t ua = *(const uint64_t *)(uintptr_t)(uargv + (uint64_t)a * 8);
+            if (!user_ptr_ok(ua, 1, 0))
+                return WC_EFAULT;
+            size_t j = 0;
+            int done = 0;
+            for (; j + 1 < USER_PATH_MAX; j++) {
+                if (!user_ptr_ok(ua + j, 1, 0))
+                    break;
+                exec_argbuf[a][j] = *(const char *)(uintptr_t)(ua + j);
+                if (exec_argbuf[a][j] == '\0') { done = 1; break; }
+            }
+            if (!done)
+                return WC_EINVAL;
+            exec_argv[a] = exec_argbuf[a];
+        }
+    }
+
+    int envc = 0;
+    uint64_t uenvp = f->r10;
+    if (uenvp != 0) {
+        for (; envc < PROC_ENV_MAX; envc++) {
+            uint64_t slot = uenvp + (uint64_t)envc * 8;
+            if (!user_ptr_ok(slot, 8, 0))
+                return WC_EFAULT;
+            uint64_t us = *(const uint64_t *)(uintptr_t)slot;
+            if (us == 0)
+                break;
+            if (!user_ptr_ok(us, 1, 0))
+                return WC_EFAULT;
+            size_t j = 0;
+            int done = 0;
+            for (; j + 1 < sizeof exec_envbuf[0]; j++) {
+                if (!user_ptr_ok(us + j, 1, 0))
+                    break;
+                exec_envbuf[envc][j] = *(const char *)(uintptr_t)(us + j);
+                if (exec_envbuf[envc][j] == '\0') { done = 1; break; }
+            }
+            if (!done)
+                return WC_EINVAL;
+            exec_env[envc] = exec_envbuf[envc];
+        }
+    }
+
+    int rc = proc_exec(f, path, argc, exec_argv,
+                       uenvp != 0 ? exec_env : NULL, envc);
+    if (rc < 0)
+        return rc;
+    return 0;              /* proc_exec already rewrote the syscall frame */
+}
+
+/* Finish a pipe read/write that blocked. Called by wakeup_deliver() once the
+ * reader's/writer's own page tables are live again. */
+void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
+{
+    int is_write = q->pipe_wait == 2;
+    int id = q->pipe_id;
+    uint64_t ubuf = q->pipe_buf;
+    uint64_t len = q->pipe_len;
+    q->pipe_armed = 0;
+    q->pipe_wait = 0;
+    q->pipe_id = -1;
+    q->pipe_buf = 0;
+    q->pipe_len = 0;
+
+    if (is_write) {
+        if (len > PIPE_BUF_SIZE)
+            len = PIPE_BUF_SIZE;
+        if (len == 0 || !copy_from_user_buf(sys_bounce, ubuf, len)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            return;
+        }
+        f->rax = (uint64_t)pipe_try_write(id, sys_bounce, len);
+        return;
+    }
+
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+    if (len == 0) {
+        f->rax = 0;
+        return;
+    }
+    if (!user_ptr_ok(ubuf, len, 1)) {
+        f->rax = (uint64_t)(int64_t)WC_EFAULT;
+        return;
+    }
+    int64_t n = pipe_try_read(id, sys_bounce, len);
+    if (n > 0 && !copy_to_user_buf(ubuf, sys_bounce, (uint64_t)n))
+        n = WC_EFAULT;
+    if (n > 0)
+        proc_poll_notify();
+    f->rax = (uint64_t)n;
+}
+
+/* net_addr(buf, len) — the browser's address bar, answered from tcp.c's own
+ * record of the request that went on the wire. The string is copied byte by
+ * byte into a buffer the caller owns, after the pages behind it have been
+ * checked for write access; the kernel pointer itself never leaves ring 0. */
+static int64_t sys_net_addr(uint64_t buf, uint64_t len)
+{
+    const char *a = net_last_addr();
+
+    if (a == 0)
+        return WC_ENOENT;
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+
+    uint64_t n = 0;
+    while (a[n] != '\0')
+        n++;
+    n++;                              /* the bar reads the NUL too */
+    if (len < n)
+        return WC_ERANGE;
+    if (!user_ptr_ok(buf, n, 1))
+        return WC_EFAULT;
+
+    char *dst = (char *)(uintptr_t)buf;
+    for (uint64_t i = 0; i < n; i++)
+        dst[i] = a[i];
+    return 0;
+}
+
+/* net_tls(buf, len) — the TLS summary, copied the same way. Kept separate from
+ * net_addr for the reason the call number exists separately: an older program
+ * that only asks for an address must keep working when a second string appears,
+ * and a caller that asks for the security line must be able to see the refusal
+ * (-WC_ENOENT) rather than an empty address bar. */
+static int64_t sys_net_status(uint64_t uout)
+{
+    struct wc_net_status st;
+    if (!user_ptr_ok(uout, sizeof st, 1))
+        return WC_EFAULT;
+    net_status_info(&st);
+    if (!copy_to_user_buf(uout, &st, sizeof st))
+        return WC_EFAULT;
+    return 0;
+}
+
+static int64_t sys_net_tls(uint64_t buf, uint64_t len)
+{
+    const char *s = net_tls_info();
+
+    if (s == 0)
+        return WC_ENOENT;
+    if (len > USER_BUF_MAX)
+        len = USER_BUF_MAX;
+
+    uint64_t n = 0;
+    while (s[n] != '\0')
+        n++;
+    n++;
+    if (len < n)
+        return WC_ERANGE;
+    if (!user_ptr_ok(buf, n, 1))
+        return WC_EFAULT;
+
+    char *dst = (char *)(uintptr_t)buf;
+    for (uint64_t i = 0; i < n; i++)
+        dst[i] = s[i];
+    return 0;
+}
+
+/* rtc(struct wc_rtc *out) — the driver's answer, not the caller's guess. The
+ * kernel reads its own cached chip state (rtc.c already re-reads and stability-
+ * checks per poll for the tray), fills a kernel-side struct, and only then
+ * copies it across the border — so a program can never see a half-decoded time
+ * the way a torn register read would show one on the chip itself. */
+/* fetch(url, secure) — queue one navigation for the browser. The old page is
+ * removed first, so a failed request cannot leave the previous page looking
+ * like its result; the VFS refuses to remove a file another descriptor still
+ * holds, which is the honest answer to a second browser. The request itself is
+ * pumped by net_visit() from the idle loop while the caller yields. */
+static int64_t sys_fetch_post(uint64_t upath, uint64_t secure,
+                              uint64_t ubody, uint64_t blen)
+{
+    char path[USER_PATH_MAX], body[2049];
+    if (secure > 1 || blen > 2048)
+        return WC_EINVAL;
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (blen == 0 || !user_ptr_ok(ubody, blen, 0))
+        return WC_EFAULT;
+    for (uint64_t i = 0; i < blen; i++)
+        body[i] = ((const char *)(uintptr_t)ubody)[i];
+    body[blen] = '\0';
+    if (net_fetch_busy())
+        return WC_EBUSY;
+    int64_t gone = vfs_remove("net/fetched");
+    if (gone < 0 && gone != WC_ENOENT)
+        return gone;
+    int queued = secure ? net_start_https_post(path, "net/fetched", body, (int)blen)
+                        : net_start_post(path, "net/fetched", body, (int)blen);
+    return queued ? 0 : WC_EAGAIN;
+}
+
+static int64_t sys_cookie_ctl(uint64_t op, uint64_t a, uint64_t b, uint64_t c)
+{
+    if (op == 0)
+        return http_cookie_count();
+    if (op == 1) {
+        char name[32], domain[64], value[96], out[256];
+        if (!http_cookie_get((int)a, name, (int)sizeof name, domain,
+                             (int)sizeof domain, value, (int)sizeof value))
+            return 0;
+        int n = 0;
+        const char *parts[3] = { name, value, domain };
+        for (int k = 0; k < 3; k++) {
+            for (const char *q = parts[k]; *q && n < (int)sizeof out - 2; q++) {
+                if (*q == '\t' || *q == '\n') continue;
+                out[n++] = *q;
+            }
+            if (k < 2 && n < (int)sizeof out - 1) out[n++] = (k == 0 || k == 1) ? '\t' : '\n';
+        }
+        if (n < (int)sizeof out - 1) out[n++] = '\n';
+        out[n] = '\0';
+        if (c == 0 || (int)c <= n) return WC_ERANGE;
+        if (!user_ptr_ok(b, (uint64_t)n + 1, 1)) return WC_EFAULT;
+        if (!copy_to_user_buf(b, out, (uint64_t)n + 1)) return WC_EFAULT;
+        return n;
+    }
+    if (op == 2)
+        return http_cookie_delete((int)a);
+    if (op == 3) {
+        char host[96];
+        int64_t r = copy_user_path(a, host, sizeof host);
+        if (r < 0) return r;
+        return http_cookie_clear_site(host);
+    }
+    if (op == 4)
+        return http_cookie_clear_all();
+    return WC_EINVAL;
+}
+
+static int64_t sys_cookie_session(uint64_t uurl, uint64_t uname, uint64_t ulen)
+{
+    char url[256];
+    int64_t n = copy_user_path(uurl, url, sizeof url);
+    if (n < 0)
+        return n;
+    if (ulen == 0)
+        return 0;
+    if (ulen > 64)
+        ulen = 64;
+    char name[64];
+    name[0] = '\0';
+    int r = http_cookie_session(url, name, (int)sizeof name);
+    if (r <= 0)
+        return 0;
+    uint64_t l = 0;
+    while (name[l] && l + 1 < ulen) { l++; }
+    if (name[l] != '\0') return WC_ERANGE;
+    if (!user_ptr_ok(uname, l + 1, 1))
+        return WC_EFAULT;
+    if (!copy_to_user_buf(uname, name, l + 1))
+        return WC_EFAULT;
+    return 1;
+}
+
+static int64_t sys_fetch_range(uint64_t upath, uint64_t secure,
+                               uint64_t start, uint64_t end)
+{
+    char path[USER_PATH_MAX];
+    if (secure > 1 || end < start)
+        return WC_EINVAL;
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (net_fetch_busy())
+        return WC_EBUSY;
+    int64_t gone = vfs_remove("net/fetched");
+    if (gone < 0 && gone != WC_ENOENT)
+        return gone;
+    int queued = net_start_range(path, "net/fetched", (int)secure,
+                                 (uint64_t)start, (uint64_t)end);
+    return queued ? 0 : WC_EAGAIN;
+}
+
+static int64_t sys_fetch(uint64_t upath, uint64_t secure)
+{
+    char path[USER_PATH_MAX];
+
+    if (secure > 1)
+        return WC_EINVAL;
+    int64_t n = copy_user_path(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    if (net_fetch_busy())
+        return WC_EBUSY;
+
+    int64_t gone = vfs_remove("net/fetched");
+    if (gone < 0 && gone != WC_ENOENT)
+        return gone;               /* still open somewhere: no silent replace */
+
+    int queued = secure ? net_start_https(path, "net/fetched")
+                        : net_start_fetch(path, "net/fetched");
+    return queued ? 0 : WC_EAGAIN;
+}
+
+static int64_t sys_rtc(uint64_t up)
+{
+    struct wc_rtc r;
+
+    rtc_now(&r.hour, &r.minute, &r.second);
+    rtc_date(&r.day, &r.month, &r.year2);
+    if (r.hour < 0)
+        return WC_ENOENT;          /* no chip ever answered: no date to give */
+
+    if (!user_ptr_ok(up, sizeof r, 1))
+        return WC_EFAULT;
+
+    memcpy((void *)(uintptr_t)up, &r, sizeof r);
+    return 0;
+}
+
+/* getdirent(index, struct wc_dirent *out) — the one call that hands a program
+ * a structure instead of bytes. The kernel fills its own copy, checks the
+ * caller's address, then moves it in one piece: the VFS is never given a
+ * ring-3 pointer, so a half-written entry cannot exist even if the program
+ * passes a buffer one byte from the end of its stack. */
+static int64_t sys_getdirent(uint64_t index, uint64_t up)
+{
+    struct wc_dirent d;
+
+    if (!user_ptr_ok(up, sizeof d, 1))
+        return WC_EFAULT;
+
+    int64_t r = vfs_dirent(index, &d);
+    if (r != 0)
+        return r;
+
+    memcpy((void *)(uintptr_t)up, &d, sizeof d);
+    return 0;
+}
+
+/* spawn(path, argc, argv) — start another program from the archive and return
+ * its pid. The name is copied out per byte exactly as open() does, so a
+ * program cannot move the string under the kernel mid-call.
+ *
+ * argv arrives as a pointer array in the *caller's* address space, and the
+ * child gets a *private* one — so every string is copied twice: out of ring 3
+ * into these kernel bounce buffers (validated per byte against the caller's
+ * live tables), then from the buffers onto the child's stack by proc_create.
+ * A static arena rather than the stack because USER_ARG_MAX × USER_PATH_MAX
+ * is a KiB-scale request and a syscall handler should not grow that per call.
+ * argc <= 0 keeps the old path-only contract: the child runs as its own name,
+ * exactly like the boot demos' NULL argv.
+ *
+ * Outside the scheduler there is still nothing that would ever run the child,
+ * so the answer stays -WC_EPERM rather than a pid for a process nobody will
+ * schedule. What changed is how wide that "outside" is: the desktop shell now
+ * owns a slot in the table (proc.h) and starts its programs with the scheduler
+ * running, so a program typed at the prompt or clicked in the start menu has a
+ * parent, a pid, and working process verbs. The only caller left in the refusal
+ * is the boot self-check, which runs one program through usermode_run() and
+ * never asks to spawn anything. */
+static char spawn_argbuf[USER_ARG_MAX][USER_PATH_MAX];
+static const char *spawn_argv[USER_ARG_MAX];
+
+static int64_t sys_spawn_common(uint64_t upath, uint64_t argc, uint64_t uargv,
+                                int want_window)
+{
+    char path[USER_PATH_MAX];
+
+    if (!proc_scheduler_active())
+        return WC_EPERM;
+
+    int64_t name_len = copy_user_path(upath, path, sizeof path);
+    if (name_len < 0)
+        return name_len;
+
+    /* Check the raw 64-bit count before narrowing it to int: a value like
+     * 0x100000000 would cast to 0 and silently spawn the child with no argv,
+     * turning a bad argument into a different valid request. Zero alone means
+     * the legacy path-only contract. */
+    if (argc > USER_ARG_MAX)
+        return WC_EINVAL;
+    int n = (int)argc;
+    int pid;
+    if (n <= 0) {
+        pid = proc_spawn_path(path);
+    } else {
+        if (!user_ptr_ok(uargv, (uint64_t)n * 8, 0))
+            return WC_EFAULT;
+
+        for (int a = 0; a < n; a++) {
+            uint64_t ua = *(const uint64_t *)(uintptr_t)(uargv + (uint64_t)a * 8);
+            if (!user_ptr_ok(ua, 1, 0))
+                return WC_EFAULT;
+            size_t j = 0;
+            int done = 0;
+            for (; j + 1 < USER_PATH_MAX; j++) {
+                if (!user_ptr_ok(ua + j, 1, 0))
+                    break;
+                spawn_argbuf[a][j] = *(const char *)(uintptr_t)(ua + j);
+                if (spawn_argbuf[a][j] == '\0') {
+                    done = 1;
+                    break;
+                }
+            }
+            if (!done)
+                return WC_EINVAL;      /* unterminated or over-long argument */
+            spawn_argv[a] = spawn_argbuf[a];
+        }
+        pid = proc_create(path, n, spawn_argv, 0);
+    }
+    if (pid < 0)
+        return WC_ENOENT;
+
+    if (want_window) {
+        const char *base = path;
+        for (const char *q = path; *q; q++)
+            if (*q == '/')
+                base = q + 1;
+        int slot = shell_program_open(base, pid);
+        if (slot >= 0) {
+            wm_open_program(slot, pid);
+            serial_write("wm: program window opened '");
+            serial_write(base);
+            serial_write("' pid ");
+            serial_write_dec((uint64_t)pid);
+            serial_write("\n");
+        }
+    }
+    return (int64_t)pid;
+}
+
+static int64_t sys_spawn(uint64_t upath, uint64_t argc, uint64_t uargv)
+{
+    return sys_spawn_common(upath, argc, uargv, 0);
+}
+
+void syscall_handler(struct syscall_frame *f)
+{
+    perf_count_syscall();
+    /* Every ring-3 syscall is a chance to notice a smashed kernel stack before
+     * returning to the task that smashed it. One task is killed; the others
+     * and the machine continue. */
+    if (proc_kstack_check_current(f)) {
+        proc_fault_exit(f, SIGSEGV, 0, 0);
+        return;
+    }
+    /* Keep the SB16 DMA fed while a ring-3 program runs: pump audio on every
+     * syscall so chunks advance even when the idle loop never gets the CPU. */
+    audio_pump();
+    switch (f->rax) {
+    case SYS_WRITE:
+        f->rax = (uint64_t)sys_write(f, f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_READ: {
+        /* fd 0 is the keyboard when it is still the console slot. If the
+         * process redirected or piped fd 0 (PFD_VFS/PFD_PIPE_R), fall through
+         * to the ordinary descriptor read below. */
+        int fd0_console = 1;
+        struct proc *curp = proc_current_proc();
+        if (curp != NULL) {
+            struct pfd *pf0 = fds_get(curp->fds, 0);
+            if (pf0 == NULL) {
+                f->rax = (uint64_t)WC_EBADF;
+                break;
+            }
+            if (pf0->kind != PFD_CONSOLE || pf0->arg != 0)
+                fd0_console = 0;
+        }
+        if (f->rdi == 0 && fd0_console) {
+            uint64_t rn = f->rdx > USER_BUF_MAX ? USER_BUF_MAX : f->rdx;
+            if (!user_ptr_ok(f->rsi, rn, 1)) {
+                f->rax = (uint64_t)WC_EFAULT;
+                break;
+            }
+            /* A pipeline stage's stdin is the previous stage's bytes, and they
+             * are already in the kernel: serving them here is what makes
+             * `a | b` possible without a second blocking source. The copy is
+             * bounded by what the shell still holds and reports 0 at its end,
+             * which is the same end-of-file a file descriptor gives, so a
+             * program's read loop terminates without knowing about pipes at
+             * all. Outside a pipeline `shell_pipe_bound()` is 0 and this is
+             * exactly the keyboard path it always was. */
+            if (shell_pipe_bound()) {
+                int64_t n = shell_pipe_read(sys_bounce, rn);
+                if (n > 0 && !copy_to_user_buf(f->rsi, sys_bounce, (uint64_t)n))
+                    f->rax = (uint64_t)WC_EFAULT;
+                else
+                    f->rax = (uint64_t)n;
+                break;
+            }
+            /* And a `<` line's file, from v0.1.63: the same bytes-on-fd-0
+             * shape, one step lower than a pipe because a stage that already
+             * receives a pipe must keep receiving it (`sort < a | find x`).
+             * Outside both the keyboard path below is untouched. */
+            if (shell_input_bound()) {
+                int64_t n = shell_input_read(sys_bounce, rn);
+                if (n > 0 && !copy_to_user_buf(f->rsi, sys_bounce, (uint64_t)n))
+                    f->rax = (uint64_t)WC_EFAULT;
+                else
+                    f->rax = (uint64_t)n;
+                break;
+            }
+            proc_input_read(f, f->rsi, rn);
+            break;
+        }
+        f->rax = (uint64_t)sys_read(f, f->rdi, f->rsi, f->rdx);
+        break;
+    }
+
+    case SYS_OPEN:
+        f->rax = (uint64_t)sys_open(f->rdi);
+        break;
+
+    case SYS_OPEN2:
+        /* rsi is the caller's flags word. It is only ever read here, never by
+         * SYS_OPEN, which is the whole reason this call needed a new number: a
+         * binary built before v0.1.18 leaves garbage in rsi, and garbage that
+         * means "O_CREAT" would be a file appearing in someone else's
+         * filesystem. */
+        f->rax = (uint64_t)sys_open2(f->rdi, f->rsi);
+        break;
+
+    case SYS_CLOSE:
+        f->rax = (uint64_t)sys_close(f->rdi);
+        break;
+
+    case SYS_GETDIRENT:
+        f->rax = (uint64_t)sys_getdirent(f->rdi, f->rsi);
+        break;
+
+    case SYS_GETPID:
+        /* The scheduler's answer. It used to be 0 for everything the shell
+         * started, because the shell's single-program path had no table entry
+         * to name; programs launched from the prompt or the start menu are in
+         * the table now, so they get a real pid. 0 remains honest for the boot
+         * self-check's usermode_run(), which is still not a process. */
+        f->rax = (uint64_t)proc_current_pid();
+        break;
+
+    case SYS_GETPPID:
+        /* The parent as the table owns it at this instant, which is the point:
+         * a process whose parent died has been re-parented to the adopter by
+         * then (proc.c), so this answers with pid 1 instead of with the pid of
+         * something that no longer exists. It is the only call here whose result
+         * can change while a program runs, and no argument to validate — the
+         * answer is a number the caller cannot influence. */
+        f->rax = (uint64_t)proc_current_ppid();
+        break;
+
+    case SYS_NET_ADDR:
+        f->rax = (uint64_t)sys_net_addr(f->rdi, f->rsi);
+        break;
+
+    case SYS_RTC:
+        f->rax = (uint64_t)sys_rtc(f->rdi);
+        break;
+
+    case SYS_NET_TLS:
+        f->rax = (uint64_t)sys_net_tls(f->rdi, f->rsi);
+        break;
+
+    case SYS_NET_STATUS:
+        f->rax = (uint64_t)sys_net_status(f->rdi);
+        break;
+
+    case SYS_WM_WHEEL:
+        f->rax = (uint64_t)(long)desktop_wheel_take((int)proc_current_pid());
+        break;
+
+    case SYS_DISK_SYNC:
+        disk_save();
+        f->rax = 0;
+        break;
+
+    case SYS_NET_CANCEL:
+        net_cancel_fetch();
+        f->rax = 0;
+        break;
+
+    case SYS_UNLINK:
+        f->rax = (uint64_t)sys_unlink(f->rdi);
+        break;
+
+    case SYS_COOKIE_SESSION:
+        f->rax = (uint64_t)sys_cookie_session(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_COOKIE_CTL:
+        f->rax = (uint64_t)sys_cookie_ctl(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
+    case SYS_FETCH:
+        f->rax = (uint64_t)sys_fetch(f->rdi, f->rsi);
+        break;
+
+    case SYS_FETCH_RANGE:
+        f->rax = (uint64_t)sys_fetch_range(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
+    case SYS_FETCH_POST:
+        f->rax = (uint64_t)sys_fetch_post(f->rdi, f->rsi, f->rdx, f->r10);
+        break;
+
+    case SYS_WM_FULLSCREEN:
+        f->rax = (uint64_t)desktop_toggle_fullscreen((int)proc_current_pid());
+        break;
+
+    case SYS_WM_POINTER: {
+        struct wc_pointer_info pi;
+        if (!user_ptr_ok(f->rdi, sizeof pi, 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        int r = desktop_pointer_info((int)proc_current_pid(), &pi);
+        if (r == 0 && !copy_to_user_buf(f->rdi, &pi, sizeof pi))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
+    case SYS_LANG:
+        f->rax = (uint64_t)i18n_get_lang();
+        break;
+
+    case SYS_AUDIO_PCM: {
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || len > AUDIO_PCM_MAX ||
+            rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX ||
+            !copy_from_user_buf(sys_audio_bounce, f->rdi, len)) {
+            f->rax = (uint64_t)(long)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        int r = audio_play_pcm(sys_audio_bounce, (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
+        break;
+    }
+
+    case SYS_AUDIO_PCM16: {
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || len > AUDIO_PCM_MAX ||
+            rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX ||
+            !copy_from_user_buf(sys_audio_bounce, f->rdi, len * 2)) {
+            f->rax = (uint64_t)(long)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        int r = audio_play_pcm16((const int16_t *)(const void *)sys_audio_bounce,
+                                 (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
+        break;
+    }
+
+    case SYS_AUDIO_PCM16_ASYNC: {
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || rate < AUDIO_RATE_MIN || rate > 44100) {
+            f->rax = (uint64_t)(long)-1;
+            break;
+        }
+        if (len > AUDIO_PCM_MAX)
+            len = AUDIO_PCM_MAX;
+        if (!copy_from_user_buf(sys_audio_bounce, f->rdi, len * 2)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        int r = audio_play_pcm16_async(
+            (const int16_t *)(const void *)sys_audio_bounce,
+            (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)(r < 0 ? -1 : r);
+        break;
+    }
+
+    case SYS_AUDIO_PCM16_APPEND: {
+        uint64_t len = f->rsi, rate = f->rdx;
+        if (len == 0 || rate < AUDIO_RATE_MIN || rate > 44100) {
+            f->rax = (uint64_t)(long)-1;
+            break;
+        }
+        if (len > AUDIO_PCM_MAX)
+            len = AUDIO_PCM_MAX;
+        if (!copy_from_user_buf(sys_audio_bounce, f->rdi, len * 2)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        int r = audio_play_pcm16_append(
+            (const int16_t *)(const void *)sys_audio_bounce,
+            (unsigned)len, (unsigned)rate);
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
+    case SYS_AUDIO_PCM16_POLL: {
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        f->rax = (uint64_t)(long)audio_pcm16_poll();
+        break;
+    }
+
+    case SYS_AUDIO_PCM16_POS: {
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        f->rax = (uint64_t)(long)audio_pcm16_pos();
+        break;
+    }
+
+    case SYS_AUDIO_TONE: {
+        unsigned hz = (unsigned)f->rdi, ms = (unsigned)f->rsi;
+        if (!audio_present()) { f->rax = (uint64_t)(long)-1; break; }
+        if (hz < 40) hz = 40;
+        if (hz > 8000) hz = 8000;
+        if (ms < 20) ms = 20;
+        if (ms > 1000) ms = 1000;
+        f->rax = (uint64_t)(long)audio_tone(hz, ms);
+        break;
+    }
+
+    case SYS_AUDIO_INFO: {
+        if (!user_ptr_ok(f->rdi, sizeof(struct wc_audio_info), 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_audio_info ai;
+        int p = 0, pl = 0, rate = 0, vol = 0;
+        uint64_t total = 0, pos = 0;
+        audio_get_info(&p, &pl, &rate, &vol, &total, &pos);
+        memset(&ai, 0, sizeof ai);
+        ai.present = p;
+        ai.playing = pl;
+        ai.rate = rate;
+        ai.volume = vol;
+        ai.total = total;
+        ai.position = pos;
+        f->rax = copy_to_user_buf(f->rdi, &ai, sizeof ai) ? 0 : (uint64_t)WC_EFAULT;
+        break;
+    }
+
+    case SYS_AUDIO_STOP:
+        audio_stop();
+        f->rax = 0;
+        break;
+
+    case SYS_AUDIO_PLAY_WAV: {
+        uint64_t len = f->rsi;
+        if (len < 12 || len > AUDIO_WAV_MAX) {
+            f->rax = (uint64_t)WC_EINVAL;
+            break;
+        }
+        if (!copy_from_user_buf(sys_wav_bounce, f->rdi, len)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (!audio_present()) { f->rax = (uint64_t)WC_ENOSYS; break; }
+        f->rax = audio_queue_wav(sys_wav_bounce, (uint32_t)len) == 0
+                 ? 0 : (uint64_t)WC_EINVAL;
+        break;
+    }
+
+    case SYS_AUDIO_BEEP: {
+        if (!audio_present()) { f->rax = (uint64_t)WC_ENOSYS; break; }
+        f->rax = audio_queue_beep((unsigned)f->rdi, (unsigned)f->rsi) == 0
+                 ? 0 : (uint64_t)WC_EAGAIN;
+        break;
+    }
+
+    case SYS_UDP_OPEN: {
+        if (f->rdi > 65535) { f->rax = (uint64_t)WC_EINVAL; break; }
+        f->rax = (uint64_t)net_udp_open((uint16_t)f->rdi, proc_current_pid());
+        break;
+    }
+
+    case SYS_UDP_SEND: {
+        struct wc_udp_msg msg;
+        if (!copy_from_user_buf(&msg, f->rsi, sizeof msg)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        if (msg.len == 0 || msg.len > 512 || msg.dst_port == 0) {
+            f->rax = (uint64_t)WC_EINVAL;
+            break;
+        }
+        if (!copy_from_user_buf(sys_bounce, msg.buf, msg.len)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        f->rax = (uint64_t)net_udp_send((int)f->rdi, proc_current_pid(),
+                                        msg.dst_ip, msg.dst_port,
+                                        sys_bounce, (uint32_t)msg.len);
+        break;
+    }
+
+    case SYS_UDP_RECV: {
+        uint64_t cap = f->rdx > 512 ? 512 : f->rdx;
+        if (cap == 0 || !user_ptr_ok(f->rsi, cap, 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        uint32_t sip = 0;
+        uint16_t sport = 0;
+        int r = net_udp_recv((int)f->rdi, proc_current_pid(), sys_bounce,
+                             (uint32_t)cap, &sip, &sport);
+        if (r > 0 && !copy_to_user_buf(f->rsi, sys_bounce, (uint64_t)r))
+            r = WC_EFAULT;
+        if (r >= 0 && f->r10 != 0) {
+            struct wc_udp_addr from;
+            from.ip = sip;
+            from.port = sport;
+            from.reserved = 0;
+            if (!copy_to_user_buf(f->r10, &from, sizeof from))
+                r = WC_EFAULT;
+        }
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
+    case SYS_UDP_CLOSE:
+        f->rax = (uint64_t)net_udp_close((int)f->rdi, proc_current_pid());
+        break;
+
+    case SYS_PROC_INFO: {
+        struct wc_proc_info pi;
+        if (!user_ptr_ok(f->rsi, sizeof pi, 1)) {
+            f->rax = (uint64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_get_info((int)f->rdi, &pi);
+        if (r == 0 && !copy_to_user_buf(f->rsi, &pi, sizeof pi))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(long)r;
+        break;
+    }
+
+    case SYS_NET_BUSY:
+        f->rax = (uint64_t)(net_fetch_busy() ? 1 : 0);
+        break;
+
+    case SYS_CLIPBOARD_SET: {
+        uint64_t n = f->rdx > 2047 ? 2047 : f->rdx;
+        if (n == 0) { wc_clip_len = 0; wc_clip[0] = '\0'; f->rax = 0; break; }
+        if (!copy_from_user_buf(wc_clip, f->rsi, n)) { f->rax = 0; break; }
+        wc_clip_len = (int)n;
+        wc_clip[wc_clip_len] = '\0';
+        desktop_clipboard_history_push(wc_clip, wc_clip_len);
+        serial_write("clipboard: set ");
+        serial_write_dec((uint64_t)wc_clip_len);
+        serial_write(" bytes\n");
+        f->rax = (uint64_t)wc_clip_len;
+        break;
+    }
+
+    case SYS_CLIPBOARD_GET: {
+        uint64_t cap = f->rdx > 2047 ? 2047 : f->rdx;
+        if (cap == 0 || !user_ptr_ok(f->rsi, cap, 1)) { f->rax = 0; break; }
+        int tocopy = wc_clip_len < (int)cap ? wc_clip_len : (int)cap;
+        if (!copy_to_user_buf(f->rsi, wc_clip, (uint64_t)tocopy)) { f->rax = 0; break; }
+        serial_write("clipboard: pasted ");
+        serial_write_dec((uint64_t)tocopy);
+        serial_write(" bytes\n");
+        f->rax = (uint64_t)tocopy;
+        break;
+    }
+
+    case SYS_READ_NB: {
+        struct proc *curp = proc_current_proc();
+        int fd0_console = 1;
+        if (curp != NULL) {
+            struct pfd *pf0 = fds_get(curp->fds, 0);
+            if (pf0 != NULL && (pf0->kind != PFD_CONSOLE || pf0->arg != 0))
+                fd0_console = 0;
+        }
+        if (f->rdi == 0 && fd0_console) {
+            uint64_t rn = f->rdx > USER_BUF_MAX ? USER_BUF_MAX : f->rdx;
+            if (!user_ptr_ok(f->rsi, rn, 1)) {
+                f->rax = (uint64_t)WC_EFAULT;
+                break;
+            }
+            proc_input_nonblock(f, f->rsi, rn);
+        } else {
+            f->rax = (uint64_t)sys_read(NULL, f->rdi, f->rsi, f->rdx);
+        }
+        break;
+    }
+
+    case SYS_TICKS:
+        f->rax = (uint64_t)timer_ticks();
+        break;
+
+    case SYS_SPAWN_WIN:
+        f->rax = (uint64_t)sys_spawn_common(f->rdi, f->rsi, f->rdx, 1);
+        break;
+
+    case SYS_STDIN:
+        /* "Is my stdin a stream that ends?" — asked before a program decides
+         * whether to read fd 0 at all. Two answers count since v0.1.63: the pipe
+         * a previous stage filled, and the file a `<` line opened. See wcabi.h:
+         * at a prompt the honest answer is 0 and a program that read anyway
+         * would sleep until a key it cannot end. */
+        {
+            int is_stream = (shell_pipe_bound() || shell_input_bound()) ? 1 : 0;
+            struct proc *curp = proc_current_proc();
+            if (curp != NULL) {
+                struct pfd *pf0 = fds_get(curp->fds, 0);
+                is_stream = (pf0 != NULL &&
+                             (pf0->kind == PFD_PIPE_R || pf0->kind == PFD_VFS))
+                            ? 1 : 0;
+            }
+            f->rax = (uint64_t)is_stream;
+        }
+        break;
+
+    case SYS_SCHED_YIELD:
+        /* Cooperative switch: proc_yield() replaces *f with the next process's
+         * context (and loads its CR3), so the stub's iretq resumes *that*
+         * program. Do not touch f after this — it no longer describes the
+         * caller. The yielding process sees 0 when it is later resumed. */
+        proc_yield(f);
+        break;
+
+    case SYS_SPAWN:
+        f->rax = (uint64_t)sys_spawn(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_WAITPID: {
+        int wr = proc_waitpid(f, (int)f->rdi, f->rsi, (int)f->rdx);
+        if (wr != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)wr;
+        break;
+    }
+
+    case SYS_SETPGID:
+        f->rax = (uint64_t)proc_setpgid((int)f->rdi, (int)f->rsi);
+        break;
+
+    case SYS_GETPGID:
+        f->rax = (uint64_t)proc_getpgid((int)f->rdi);
+        break;
+
+    case SYS_TCSETPGRP:
+        proc_tty_set_fg((int)f->rsi);
+        f->rax = 0;
+        break;
+
+    case SYS_TCGETPGRP:
+        f->rax = (uint64_t)proc_tty_get_fg();
+        break;
+
+    case SYS_WAIT: {
+        /* The one call that may not return into the caller: proc_wait() either
+         * reaps a zombie right here (result in rax, ordinary return) or saves
+         * this frame and switches, so the iretq below resumes *another*
+         * process and this call "returns" only when a child's exit wakes it.
+         * After a switch, f holds the next process's context: leave rax alone. */
+        int wr = proc_wait(f, f->rdi);
+        if (wr != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)wr;
+        break;
+    }
+
+    case SYS_KILL: {
+        /* Ending somebody else is a table edit, not a switch — the victim is by
+         * definition not on the CPU, so the call returns into the killer with
+         * 0 or -WC_ESRCH/-WC_EINVAL like any other. The exception is self-kill:
+         * proc_kill() routes that through the exit arm and never returns, so
+         * the assignment below simply does not happen for the caller. Negative
+         * pid names a process group, zero the caller's own group. */
+        int kpid = (int)f->rdi;
+        int ksig = (int)f->rsi;
+        struct proc *kcur = proc_current_proc();
+        if (kpid < -1)
+            f->rax = (uint64_t)proc_signal_group(-kpid, ksig);
+        else if (kpid == 0 && kcur != NULL)
+            f->rax = (uint64_t)proc_signal_group(kcur->pgid, ksig);
+        else
+            f->rax = (uint64_t)proc_kill(kpid, ksig, f);
+        break;
+    }
+
+    case SYS_EXIT:
+        /* Under the scheduler, exit retires the process and moves on; it only
+         * "returns" into the next context. Outside it (a shell command) there
+         * is no table, so unwind to the single-program caller as before. */
+        if (proc_scheduler_active())
+            proc_exit(f, (int)f->rdi);
+        else
+            usermode_exit((int)f->rdi);
+        break;
+
+    case SYS_FORK:
+        f->rax = (uint64_t)(int64_t)proc_fork(f);
+        break;
+
+    case SYS_EXEC:
+        {
+            int64_t er = sys_exec(f);
+            if (er < 0)
+                f->rax = (uint64_t)er;
+        }
+        break;
+
+    case SYS_PIPE:
+        f->rax = (uint64_t)sys_pipe(f->rdi);
+        break;
+
+    case SYS_DUP: {
+        struct proc *curp = proc_current_proc();
+        f->rax = (uint64_t)(curp ? fds_dup(curp->fds, (int)f->rdi, -1)
+                                 : WC_EBADF);
+        break;
+    }
+
+    case SYS_DUP2: {
+        struct proc *curp = proc_current_proc();
+        f->rax = (uint64_t)(curp ? fds_dup(curp->fds, (int)f->rdi, (int)f->rsi)
+                                 : WC_EBADF);
+        break;
+    }
+
+    case SYS_STAT:
+        f->rax = (uint64_t)sys_stat(f->rdi, f->rsi);
+        break;
+
+    case SYS_MKDIR:
+        f->rax = (uint64_t)sys_mkdir(f->rdi, f->rsi);
+        break;
+
+    case SYS_RMDIR:
+        f->rax = (uint64_t)sys_rmdir(f->rdi);
+        break;
+
+    case SYS_READDIR:
+        f->rax = (uint64_t)sys_readdir(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_CHMOD:
+        f->rax = (uint64_t)sys_chmod(f->rdi, f->rsi);
+        break;
+
+    case SYS_GETENV:
+        f->rax = (uint64_t)sys_getenv(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_SETENV:
+        f->rax = (uint64_t)sys_setenv(f->rdi, f->rsi);
+        break;
+
+    case SYS_GETENV_AT:
+        f->rax = (uint64_t)sys_getenv_at(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_SLEEP:
+        f->rax = (uint64_t)(int64_t)proc_sleep(f, f->rdi);
+        break;
+
+    case SYS_CHDIR:
+        f->rax = (uint64_t)sys_chdir(f->rdi);
+        break;
+
+    case SYS_GETCWD:
+        f->rax = (uint64_t)sys_getcwd(f->rdi, f->rsi);
+        break;
+
+    case SYS_LSEEK:
+        f->rax = (uint64_t)sys_lseek(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_UNAME:
+        f->rax = (uint64_t)sys_uname(f->rdi);
+        break;
+
+    case SYS_PROC_LIST:
+        f->rax = (uint64_t)sys_proc_list(f->rdi, f->rsi);
+        break;
+
+    case SYS_RENAME: {
+        char from[USER_PATH_MAX], to[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, from, sizeof from);
+        if (er >= 0)
+            er = copy_user_path_resolved(f->rsi, to, sizeof to);
+        f->rax = er < 0 ? (uint64_t)er : (uint64_t)vfs_rename(from, to);
+        break;
+    }
+
+    case SYS_ACCESS: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        uint64_t mode = f->rsi;
+        if ((mode & ~(uint64_t)(WC_R_OK | WC_W_OK | WC_X_OK)) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        struct wc_stat st;
+        int64_t sr = vfs_stat(path, &st);
+        if (sr < 0) {
+            f->rax = (uint64_t)sr;
+            break;
+        }
+        struct proc *ap = proc_current_proc();
+        uint32_t au = ap ? ap->uid : 0u;
+        uint32_t ag = ap ? ap->gid : 0u;
+        int want = 0;
+        if (mode & WC_R_OK) want |= PERM_R;
+        if (mode & WC_W_OK) want |= PERM_W;
+        if (mode & WC_X_OK) want |= PERM_X;
+        int ok = perm_check(st.mode, st.uid, st.gid, au, ag, want);
+        f->rax = ok ? 0 : (uint64_t)(int64_t)WC_EACCES;
+        break;
+    }
+
+    case SYS_TRUNCATE: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        f->rax = (uint64_t)vfs_truncate(path, f->rsi);
+        break;
+    }
+
+    case SYS_FSYNC: {
+        struct proc *curp = proc_current_proc();
+        int fd = (int)f->rdi;
+        if (curp == NULL || fd < 0 || fd >= PROC_FD_MAX ||
+            curp->fds[fd].kind == PFD_FREE)
+            f->rax = (uint64_t)(int64_t)WC_EBADF;
+        else
+            f->rax = 0;             /* VFS writes are immediate in RAM */
+        break;
+    }
+
+    case SYS_LSTAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        if (!user_ptr_ok(f->rsi, sizeof(struct wc_stat), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_stat st;
+        int64_t r = vfs_lstat(path, &st);
+        if (r < 0) { f->rax = (uint64_t)r; break; }
+        f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
+                                                           : (uint64_t)(int64_t)WC_EFAULT;
+        break;
+    }
+
+    case SYS_SYMLINK: {
+        char target[192], linkpath[USER_PATH_MAX];
+        int64_t er = copy_user_path(f->rdi, target, sizeof target);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, linkpath, sizeof linkpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_symlink(target, linkpath);
+        break;
+    }
+
+    case SYS_READLINK: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        uint64_t len = f->rdx;
+        if (len == 0 || f->rsi == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        char tbuf[192];
+        int64_t r = vfs_readlink(path, tbuf, sizeof tbuf);
+        if (r < 0) { f->rax = (uint64_t)r; break; }
+        uint64_t n = (uint64_t)r;
+        if (n > len) n = len;
+        if (!copy_to_user_buf(f->rsi, tbuf, (size_t)n)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        char zero = '\0';
+        if (n < len)
+            (void)copy_to_user_buf(f->rsi + n, &zero, 1);
+        f->rax = n;
+        break;
+    }
+
+    case SYS_CHOWN: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_chown(path, (uint32_t)f->rsi, (uint32_t)f->rdx);
+        break;
+    }
+
+    case SYS_UMASK: {
+        struct proc *cur = proc_current_proc();
+        uint32_t old = cur ? cur->umask : 0022u;
+        if (cur != NULL && f->rdi != (uint64_t)-1)
+            cur->umask = (uint32_t)f->rdi & 0777u;
+        f->rax = old;
+        break;
+    }
+
+    case SYS_WIN32:
+        f->rax = (uint64_t)win32_syscall(f);
+        break;
+
+    case SYS_WIN32_RET:
+        f->rax = (uint64_t)win32_syscall_ret(f);
+        break;
+
+    case SYS_MMAP:
+        f->rax = (uint64_t)sys_mmap_impl(f->rdi, f->rsi, f->rdx, f->r10,
+                                         f->r8, f->r9);
+        break;
+
+    case SYS_MUNMAP:
+        f->rax = (uint64_t)sys_munmap_impl(f->rdi, f->rsi);
+        break;
+
+    case SYS_MPROTECT:
+        f->rax = (uint64_t)sys_mprotect_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_MSYNC:
+        f->rax = (uint64_t)sys_msync_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_GETUID: {
+        struct proc *up = proc_current_proc();
+        f->rax = up ? up->uid : 0u;
+        break;
+    }
+
+    case SYS_GETGID: {
+        struct proc *gp = proc_current_proc();
+        f->rax = gp ? gp->gid : 0u;
+        break;
+    }
+
+    case SYS_SETUID: {
+        struct proc *sp = proc_current_proc();
+        uint32_t want = (uint32_t)f->rdi;
+        if (sp == NULL)
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        else if (sp->uid == 0 || want == sp->uid) {
+            sp->uid = want;
+            f->rax = 0;
+        } else {
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        }
+        break;
+    }
+
+    case SYS_SETGID: {
+        struct proc *sg = proc_current_proc();
+        uint32_t want = (uint32_t)f->rdi;
+        if (sg == NULL)
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        else if (sg->uid == 0 || want == sg->gid) {
+            sg->gid = want;
+            f->rax = 0;
+        } else {
+            f->rax = (uint64_t)(int64_t)WC_EPERM;
+        }
+        break;
+    }
+
+    case SYS_STATFS: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) {
+            f->rax = (uint64_t)er;
+            break;
+        }
+        if (!user_ptr_ok(f->rsi, sizeof(struct wc_statfs), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_statfs st;
+        int64_t r = vfs_statfs(path, &st);
+        if (r < 0) {
+            f->rax = (uint64_t)r;
+            break;
+        }
+        f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
+                                                          : (uint64_t)(int64_t)WC_EFAULT;
+        break;
+    }
+
+    case SYS_DLOPEN: {
+        char path[128];
+        if (copy_user_cstr(f->rdi, path, sizeof path, 0) < 0) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        f->rax = (uint64_t)elf_dl_open(path);
+        break;
+    }
+    case SYS_DLSYM: {
+        char name[128];
+        if (copy_user_cstr(f->rsi, name, sizeof name, 0) < 0) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        f->rax = (uint64_t)elf_dl_sym((long)f->rdi, name);
+        break;
+    }
+    case SYS_DLCLOSE:
+        f->rax = (uint64_t)elf_dl_close((long)f->rdi);
+        break;
+    case SYS_RTPLT:
+        f->rax = (uint64_t)elf_rt_plt((long)f->rsi, (long)f->rdi);
+        break;
+
+    case SYS_POLL:
+        f->rax = (uint64_t)sys_poll_impl(f, f->rdi, f->rsi, (int64_t)f->rdx);
+        break;
+
+    case SYS_SELECT:
+        f->rax = (uint64_t)sys_select_impl(f, f->rdi, f->rsi, f->rdx,
+                                           f->r10, f->r8);
+        break;
+
+    case SYS_FCNTL: {
+        int64_t fr = sys_fcntl_impl(f, f->rdi, f->rsi, f->rdx);
+        if (fr != PROC_SWITCHED)
+            f->rax = (uint64_t)fr;
+        break;
+    }
+
+    case SYS_SIGACTION: {
+        struct wc_sigaction act, old;
+        memset(&act, 0, sizeof act);
+        memset(&old, 0, sizeof old);
+        if (f->rdi < 1 || f->rdi > 31 || f->rdi == SIGKILL) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        if (f->rsi != 0) {
+            if (!copy_from_user_buf(&act, f->rsi, sizeof act)) {
+                f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                break;
+            }
+        }
+        if (f->rdx != 0 && !user_ptr_ok(f->rdx, sizeof old, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_sigaction_set((int)f->rdi, f->rsi != 0 ? &act : NULL,
+                                   f->rdx != 0 ? &old : NULL);
+        if (r == 0 && f->rdx != 0 &&
+            !copy_to_user_buf(f->rdx, &old, sizeof old))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGPROCMASK: {
+        uint64_t old = 0;
+        if (f->rdx != 0 && !user_ptr_ok(f->rdx, sizeof old, 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        int r = proc_sigprocmask_set((int)f->rdi, f->rsi,
+                                     f->rdx != 0 ? &old : NULL);
+        if (r == 0 && f->rdx != 0 &&
+            !copy_to_user_buf(f->rdx, &old, sizeof old))
+            r = WC_EFAULT;
+        f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGSUSPEND: {
+        int r = proc_sigsuspend(f, f->rdi);
+        if (r != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGWAIT: {
+        int r = proc_sigwait_block(f, f->rdi, f->rsi);
+        if (r != PROC_SWITCHED)
+            f->rax = (uint64_t)(int64_t)r;
+        break;
+    }
+
+    case SYS_SIGRETURN:
+        proc_sigreturn(f);
+        break;
+
+    case SYS_LINK: {
+        char oldpath[USER_PATH_MAX], newpath[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, oldpath, sizeof oldpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, newpath, sizeof newpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_link(oldpath, newpath);
+        break;
+    }
+
+    default:
+        serial_write("syscall: unknown call ");
+        serial_write_dec(f->rax);
+        serial_write(" from ring 3\n");
+        kerror("SYSCALL unknown %u from pid %d", (unsigned)f->rax,
+               proc_current_pid());
+        f->rax = (uint64_t)WC_ENOSYS;
+        break;
+    }
+
+    /* Signal delivery point: a pending unblocked signal is acted on before
+     * returning to ring 3, after the syscall result is in the saved frame. */
+    if (proc_scheduler_active()) {
+        int fsig = proc_signal_check_current(f);
+        if (fsig > 0)
+            proc_exit(f, -fsig);
+    }
+}

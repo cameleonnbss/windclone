@@ -669,8 +669,11 @@ static void gfx_draw_downloads(void)
         while (dn > 0) sz[sn++] = d[--dn];
         sz[sn++] = ' '; sz[sn++] = 'o';
         gf_draw_text(280, y - 1, sz, sn, 0, 0x57606a, 0, 0, 0);
-        if (dl_date[i][0]) gf_draw_text(360, y - 1, dl_date[i], slen(dl_date[i]), 0, 0x6e7781, 0, 0, 0);
-        gf_draw_text(520, y - 1, "TERMINE", 7, 0, 0x1a7f37, 1, 0, 0);
+        if (dl_date[i][0]) gf_draw_text(340, y - 1, dl_date[i], slen(dl_date[i]), 0, 0x6e7781, 0, 0, 0);
+        if (dl_size[i] > 0) gf_draw_text(474, y - 1, "TERMINE", 7, 0, 0x1a7f37, 1, 0, 0);
+        else gf_draw_text(474, y - 1, "VIDE", 4, 0, 0xb45309, 1, 0, 0);
+        gf_rrect_fill(GFX_W - 60, y + 1, 54, 9, 3, 0xfde8e8);
+        gf_draw_text(GFX_W - 55, y - 1, "Supprimer", 9, 0, 0xcf222e, 1, 0, 0);
     }
     gf_clip_set(0, 0, GFX_W, GFX_H);
 }
@@ -858,14 +861,14 @@ static int gfx_sug_click(int x, int y)
 #define GFX_MENU_X (GFX_W - GFX_MENU_W - 8)
 #define GFX_MENU_Y 12
 #define GFX_MENU_ROW 21
-#define GFX_MENU_N 8
+#define GFX_MENU_N 9
 #define GFX_MENU_H (GFX_MENU_N * GFX_MENU_ROW + 8)
 static const char *const gfx_menu_label[GFX_MENU_N] = {
     "Nouvel onglet", "Favoris", "Historique", "Telechargements",
-    "Mode lecture", "Zoom +", "Zoom -", "Plein ecran"
+    "Mode lecture", "Zoom +", "Zoom -", "Plein ecran", "Cookies"
 };
 static const char *const gfx_menu_key[GFX_MENU_N] = {
-    "Ctrl+T", "", "", "Ctrl+J", "F9", "Ctrl++", "Ctrl+-", "F11"
+    "Ctrl+T", "", "", "Ctrl+J", "F9", "Ctrl++", "Ctrl+-", "F11", ""
 };
 
 static void menu_toggle(void)
@@ -926,6 +929,7 @@ static int gfx_menu_click(int x, int y)
     else if (idx == 5) zoom_step(1);
     else if (idx == 6) zoom_step(-1);
     else if (idx == 7) fullscreen_toggle();
+    else if (idx == 8) cookie_page();
     render_screen();
     return 1;
 }
@@ -1240,6 +1244,7 @@ static int gfx_click(int x, int y)
         int row = (y - GFX_BODY_Y) / 11;
         if (row >= 0 && row < dl_n) {
             dl_sel = row;
+            if (x >= GFX_W - 64) { dl_delete_entry(row); return 1; }
             dl_open_entry(row);
             return 1;
         }
@@ -1301,11 +1306,35 @@ static int gfx_click(int x, int y)
         if (gfx_hit_link(x, qy, u, sizeof u)) {
             int nav = (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
                        starts(u, "ytsearch:") || starts(u, "about:"));
-            if (seq(u, "about:vider") || (slen(u) >= 11 && seq(u + slen(u) - 11, "about:vider"))) {
+            int ulen = slen(u);
+#define GFX_TAIL(t) (ulen >= (int)sizeof(t) - 1 && seq(u + ulen - ((int)sizeof(t) - 1), t))
+            if (GFX_TAIL("about:vider")) {
                 recent_n = 0;
                 ini_save();
                 log_str("browser: history page ", "0");
                 history_page();
+                return 1;
+            }
+            if (GFX_TAIL("about:cookie-block")) { cookie_block_action(1); return 1; }
+            if (GFX_TAIL("about:cookie-unblock")) { cookie_block_action(0); return 1; }
+            if (GFX_TAIL("about:cookie-clear")) { cookie_clear_action(); return 1; }
+            {
+                const char *tag = "about:cookie-del:";
+                int tl = 17;
+                for (int k = 0; k + tl <= ulen; k++) {
+                    if (starts(u + k, tag)) {
+                        int idx = 0;
+                        for (const char *q = u + k + tl; *q >= '0' && *q <= '9'; q++)
+                            idx = idx * 10 + (*q - '0');
+                        cookie_delete_action(idx);
+                        return 1;
+                    }
+                }
+            }
+            if (nav && ((click_mods & 3) == 3)) {
+                say_url("browser: link ctrlshift ", u);
+                tab_new();
+                fetch_url(u, 0);
                 return 1;
             }
             if (edge_error_active && seq(u, edge_error_url))

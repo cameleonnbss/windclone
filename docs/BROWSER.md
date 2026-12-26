@@ -28,6 +28,18 @@ est visible.
   depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` dans
   `src/kernel/desktop.c` (seule retouche noyau). Scenario `edgemods`, capture
   `captures/edge-mods.png`.
+- 0.1.585 : fin du navigateur : ecran Cookies (menu trois points > Cookies)
+  listant les cookies du site courant avec suppression d'un cookie,
+  suppression de tous ceux du site et blocage/deblocage du site
+  (`[cookieblock]` dans `/browser.ini`) ; suggestions de la barre d'adresse
+  favoris + historique avec titre de page ; gestionnaire de telechargements
+  (taille, etat TERMINE/VIDE, ouvrir, bouton Supprimer) ; cache de page
+  disque `/cache/c<hash>.html` (TTL 120 s, `Ctrl+R` force la requete) ;
+  restauration de session des pages `about:` de l'onglet actif ; Ctrl+Maj+clic
+  ouvre un lien dans un onglet au premier plan. Scenario `edgefin`, captures
+  `captures/edge-cookies.png`, `captures/edge-cookies-block.png`,
+  `captures/edge-suggest.png`, `captures/edge-downloads.png`,
+  `captures/edge-cache.png`, `captures/edge-fin.png`.
 - 0.1.584 : session restauree au redemarrage sans URL : les URL des onglets
   et l'onglet actif sont ecrits dans `[session]` de `/browser.ini` ; au
   lancement `browser` seul, l'onglet actif est recharge et les autres
@@ -53,12 +65,16 @@ persistants, formulaires POST, historique et favoris persistants dans
   retour a la ligne du moteur ; les titres de page d'erreur sont gardes courts.
 - Le noyau ne mene qu'une requete reseau a la fois : le chargement des onglets
   d'arriere-plan est immediat mais sequentiel.
-- Ctrl+clic et Maj+clic ne s'appliquent qu'aux liens de page ; pas de
-  Ctrl+Maj+clic, pas de Maj+clic sur un favori ou l'historique, et une nouvelle
-  fenetre s'ouvre sans position ni onglets repris de la fenetre source.
-- Cookies par site : le noyau les stocke (`/Users/<user>/cookies.txt`) mais
-  le navigateur n'affiche ni n'efface pas les cookies d'un site precis (pas
-  d'ecran `about:cookies`). Cache : aucun cache disque de page, chaque visite
-  refait la requete. Restauration de session : seules les URL HTTP(S) des
-  onglets sont repris (pas l'etat des formulaires, du defilement ni les
-  onglets `about:`).
+- Ctrl+clic, Maj+clic et Ctrl+Maj+clic s'appliquent aux liens de page (pas de
+  Maj+clic sur un favori ou l'historique), et une nouvelle fenetre s'ouvre
+  sans position ni onglets repris de la fenetre source.
+- Cookies : l'ecran Cookies ne liste que les cookies dont le domaine
+  correspond au site courant ; les cookies sont stockes par le noyau dans
+  `/Users/<user>/cookies.txt` et l'ecran passe par `SYS_COOKIE_CTL 109`.
+  Cache : cache disque simple des pages HTTP GET hors YouTube, TTL 120 s,
+  pas de cache pour HTTPS ni pour les images. Telechargements : pas de
+  dossier ni de reprise de telechargement ; le bouton Supprimer efface le
+  fichier. Restauration de session : l'onglet actif peut etre une page
+  `about:` (`about:historique`, `about:cookies`), les onglets
+  d'arriere-plan ne reprennent que les URL HTTP(S) ; pas d'etat de
+  formulaire ni de defilement.
