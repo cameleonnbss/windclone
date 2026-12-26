@@ -199,6 +199,7 @@ struct br_tab_store {
 static struct br_tab_store tab_store[BR_TAB_MAX];
 static int tab_saved[BR_TAB_MAX];
 static int tab_muted[BR_TAB_MAX];
+static int tab_loading[BR_TAB_MAX];   /* page of this tab is being fetched */
 static int tab_pinned[BR_TAB_MAX];
 /* Popup menus opened by a right click: 1 = tab strip, 2 = address bar. */
 static int popup_open, popup_kind, popup_tab, popup_x, popup_y;
@@ -263,6 +264,7 @@ static char nav_url[BR_URL_MAX];
 static char nav_prev_addr[BR_URL_MAX];
 static int nav_push, nav_secure, nav_has_url, nav_youtube;
 static int nav_loading;    /* a page fetch is in flight: stop button armed */
+static int br_bg_load;     /* background tab fetch: keep the active page on screen */
 
 static struct br_line lines[BR_LINE_MAX];
 static int nlines;
@@ -2439,6 +2441,7 @@ static void tab_close_at(int t);
 static void tab_pin_toggle(int t);
 static void toggle_tab_mute(int t);
 static void tab_switch(int i);
+static void tab_load_in_background(int t);
 static void history_page(void);
 static void reader_toggle(void);
 static void fullscreen_toggle(void);
@@ -2451,6 +2454,8 @@ static int home_esc(char *b, int n, int cap, const char *s);
 
 static void render_screen(void)
 {
+    if (br_bg_load)
+        return;                    /* active page stays frozen while a tab loads */
     if (img_mode && img_loaded) {
         fn = 0;
         f_ch('\f');
@@ -7101,6 +7106,7 @@ static void tab_restore_state(int t)
     yt_audio_url[0] = '\0';
     img_mode = 0;
     img_loaded = 0;
+    g_dirty = 1;                     /* rebuild the display list and link hits */
     render_screen();
     say_url("browser: tab restore ", addr[0] != '\0' ? addr : "about:home");
     say_url("browser: at ", addr[0] != '\0' ? addr : "about:home");
@@ -7133,6 +7139,10 @@ static void tab_switch(int i)
     img_mode = 0;
     find_reset_silent();
     dl_open = 0;
+    menu_open = 0;
+    popup_open = 0;
+    field_active = 0;
+    field_focus = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab switch ");
     n = wc_app_dec(lb, n, (unsigned long)(tab_idx + 1));
@@ -7148,10 +7158,67 @@ static void tab_switch(int i)
         home_page();
 }
 
+/* Load a tab that was opened in the background right away. The kernel runs
+ * one network fetch at a time, so the active page is parked in its store, the
+ * target is fetched through the normal pipeline with screen output silenced
+ * (br_bg_load), then the active page is put back on screen. Selecting the
+ * tab later does no network work: its store already holds the loaded page. */
+static void tab_load_in_background(int t)
+{
+    if (t < 0 || t >= tab_count || t >= BR_TAB_MAX || tab_saved[t]) return;
+    char url[BR_URL_MAX];
+    scopy(url, sizeof url, tab_url[t]);
+    if (url[0] == '\0') return;
+    int active = tab_idx;
+    int keep_dl = dl_open;
+    tab_save();
+    tab_loading[t] = 1;
+    render_screen();                 /* spinner on tab t, active page untouched */
+    tab_idx = t;
+    img_mode = 0;
+    find_reset_silent();
+    dl_open = 0;
+    menu_open = 0;
+    popup_open = 0;
+    field_active = 0;
+    field_focus = 0;
+    addr_edit = 0;
+    page_mode = 0;
+    char lb[220];
+    unsigned n = wc_app_str(lb, 0, "browser: tab loading ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, "/");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    n = wc_app_str(lb, n, " ");
+    n = wc_app_str(lb, n, url);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    br_bg_load = 1;
+    fetch_url(url, 0);
+    br_bg_load = 0;
+    tab_loading[t] = 0;
+    tab_save();                      /* store title, lines, links, HTML */
+    const char *tt = tab_title[t][0] ? tab_title[t] : url;
+    n = wc_app_str(lb, 0, "browser: tab loaded ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, "/");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    n = wc_app_str(lb, n, " ");
+    n = wc_app_str(lb, n, tt);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    tab_idx = active;
+    dl_open = keep_dl;
+    if (tab_saved[active])
+        tab_restore_state(active);
+    else
+        home_page();
+    render_screen();
+}
+
 /* Open a URL in a new tab kept in the background, like Edge's middle click on
- * a link: the active tab stays live and untouched. The new slot records the
- * target URL; it is fetched the first time the user selects the tab, when
- * tab_switch() sees it was never saved. */
+ * a link: the active tab stays live on screen while the new tab loads its
+ * page immediately in the background. */
 static void tab_open_background(const char *url)
 {
     if (tab_count >= BR_TAB_MAX) {
@@ -7165,6 +7232,7 @@ static void tab_open_background(const char *url)
     tab_saved[t] = 0;
     tab_muted[t] = 0;
     tab_pinned[t] = 0;
+    tab_loading[t] = 0;
     scopy(tab_url[t], BR_URL_MAX, url);
     scopy(tab_title[t], BR_TITLE_MAX, url[0] != '\0' ? url : "Nouvel onglet");
     hist_n[t] = 0;
@@ -7180,7 +7248,7 @@ static void tab_open_background(const char *url)
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
-    render_screen();
+    tab_load_in_background(t);
 }
 
 static void tab_new(void)
@@ -7196,6 +7264,7 @@ static void tab_new(void)
     tab_saved[tab_idx] = 0;
     tab_muted[tab_idx] = 0;
     tab_pinned[tab_idx] = 0;
+    tab_loading[tab_idx] = 0;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
@@ -7256,6 +7325,7 @@ static void tab_reopen(void)
     hist_pos[t] = closed_hist_pos;
     tab_muted[t] = closed_muted;
     tab_pinned[t] = 0;
+    tab_loading[t] = 0;
     tab_idx = t;
     img_mode = 0;
     find_reset_silent();
@@ -7281,6 +7351,11 @@ static void tab_close(void)
     closed_capture();
     if (tab_count <= 1) {
         tab_muted[tab_idx] = 0;
+        tab_loading[tab_idx] = 0;
+        menu_open = 0;
+        popup_open = 0;
+        field_active = 0;
+        field_focus = 0;
         wc_puts("browser: tab close onglets 1\n");
         home_page();
         return;
@@ -7298,6 +7373,7 @@ static void tab_close(void)
         tab_saved[i] = tab_saved[i + 1];
         tab_muted[i] = tab_muted[i + 1];
         tab_pinned[i] = tab_pinned[i + 1];
+        tab_loading[i] = tab_loading[i + 1];
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
@@ -7308,6 +7384,14 @@ static void tab_close(void)
     tab_saved[tab_count] = 0;
     tab_muted[tab_count] = 0;
     tab_pinned[tab_count] = 0;
+    tab_loading[tab_count] = 0;
+    img_mode = 0;
+    find_reset_silent();
+    dl_open = 0;
+    menu_open = 0;
+    popup_open = 0;
+    field_active = 0;
+    field_focus = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
@@ -7347,6 +7431,7 @@ static void tab_swap_slots(int a, int b)
     tab_swap_bytes(&tab_saved[a], &tab_saved[b], sizeof tab_saved[a]);
     tab_swap_bytes(&tab_muted[a], &tab_muted[b], sizeof tab_muted[a]);
     tab_swap_bytes(&tab_pinned[a], &tab_pinned[b], sizeof tab_pinned[a]);
+    tab_swap_bytes(&tab_loading[a], &tab_loading[b], sizeof tab_loading[a]);
     if (tab_idx == a) tab_idx = b;
     else if (tab_idx == b) tab_idx = a;
 }
@@ -7441,6 +7526,7 @@ static void tab_close_at(int t)
         tab_saved[i] = tab_saved[i + 1];
         tab_muted[i] = tab_muted[i + 1];
         tab_pinned[i] = tab_pinned[i + 1];
+        tab_loading[i] = tab_loading[i + 1];
     }
     tab_count--;
     if (tab_idx > t) tab_idx--;
@@ -7451,6 +7537,7 @@ static void tab_close_at(int t)
     tab_saved[tab_count] = 0;
     tab_muted[tab_count] = 0;
     tab_pinned[tab_count] = 0;
+    tab_loading[tab_count] = 0;
     n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
     lb[n++] = '\n';
@@ -7460,7 +7547,9 @@ static void tab_close_at(int t)
 
 static void browser_pointer_middle_click(const struct wc_pointer_info *pi)
 {
-    if (img_mode || menu_open || addr_edit || dl_busy) return;
+    /* Address editing only blocks page links below; the tab strip still
+     * accepts a middle-click close so the address bar keeps its focus. */
+    if (img_mode || menu_open || dl_busy) return;
     if (pi->middle_click_x < 0 || pi->middle_click_x >= GFX_W) return;
     if (pi->middle_click_y < 0) return;
     /* Row 0 is the tab strip: middle-click closes the tab under the pointer. */
@@ -8420,6 +8509,7 @@ static void home_page(void)
     hist_n[tab_idx] = 0;
     hist_pos[tab_idx] = -1;
     scopy(tab_title[tab_idx], BR_TITLE_MAX, "Accueil");
+    tab_loading[tab_idx] = 0;
     scopy(status, sizeof status, "NOUVEL ONGLET - CTRL+L POUR UNE ADRESSE");
     say_url("browser: home ", "about:home");
     {
@@ -8492,6 +8582,7 @@ void _start(int argc, char **argv)
         hist_n[i] = 0;
         hist_pos[i] = -1;
         tab_saved[i] = 0;
+        tab_loading[i] = 0;
     }
     link_n = 0;
     scroll = 0;

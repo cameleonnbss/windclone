@@ -341,8 +341,10 @@ the package SHA-256. See [docs/ISO.md](docs/ISO.md).
 - In the browser, `Ctrl+L` focuses the URL bar, `Ctrl+T` opens a tab, `Ctrl+W`
   closes it and `Ctrl+Tab` cycles tabs. `Ctrl+F` finds text in the page;
   `Ctrl+Plus`, `Ctrl+Minus` and `Ctrl+0` zoom the page. Middle-click a link to
-  open it in a new background tab, or middle-click a tab to close it. Favorites
-  and downloads are in the toolbar.
+  open it in a new background tab: the page starts loading at once, with a
+  loading bar on its tab, while the current page stays on screen. Middle-click
+  a tab to close it without losing the focus of the active tab. Favorites and
+  downloads are in the toolbar.
 - In Notepad, the Police menu chooses Selawik, Grande or Gras. Zoom changes the
   text size from 75% to 200%. Annuler and Rétablir undo and redo edits.
 - In Settings, switch light/dark theme and wallpaper in Personnalisation, set a

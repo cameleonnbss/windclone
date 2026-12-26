@@ -371,6 +371,18 @@ static void gfx_draw_chrome(void)
                     gfx_pin_icon(x + w - 12, 3, 0xf8fafc);
                 }
             }
+            /* Per-tab loading indicator: a blue segment that slides along a
+             * track at the bottom of the tab while its page is in flight. */
+            if (tab_loading[t] || (active && nav_loading)) {
+                int bx = x + 4, bw = w - 8;
+                if (bw < 6) bw = 6;
+                int seg = bw / 3;
+                if (seg < 4) seg = 4;
+                unsigned ph = (unsigned)(wc_ticks() / 2) % 10u;
+                int off = (int)(ph * (unsigned)(bw - seg) / 9u);
+                gf_fill(bx, 9, bw, 1, 0x31415a);
+                gf_fill(bx + off, 9, seg, 1, 0x60a5fa);
+            }
         }
         /* "+" new-tab button right after the last tab */
         gf_rrect_fill(nx + 2, 2, 16, 9, 3, 0x2b3240);
