@@ -1472,6 +1472,44 @@ static int64_t sys_fetch_post(uint64_t upath, uint64_t secure,
     return queued ? 0 : WC_EAGAIN;
 }
 
+static int64_t sys_cookie_ctl(uint64_t op, uint64_t a, uint64_t b, uint64_t c)
+{
+    if (op == 0)
+        return http_cookie_count();
+    if (op == 1) {
+        char name[32], domain[64], value[96], out[256];
+        if (!http_cookie_get((int)a, name, (int)sizeof name, domain,
+                             (int)sizeof domain, value, (int)sizeof value))
+            return 0;
+        int n = 0;
+        const char *parts[3] = { name, value, domain };
+        for (int k = 0; k < 3; k++) {
+            for (const char *q = parts[k]; *q && n < (int)sizeof out - 2; q++) {
+                if (*q == '\t' || *q == '\n') continue;
+                out[n++] = *q;
+            }
+            if (k < 2 && n < (int)sizeof out - 1) out[n++] = (k == 0 || k == 1) ? '\t' : '\n';
+        }
+        if (n < (int)sizeof out - 1) out[n++] = '\n';
+        out[n] = '\0';
+        if (c == 0 || (int)c <= n) return WC_ERANGE;
+        if (!user_ptr_ok(b, (uint64_t)n + 1, 1)) return WC_EFAULT;
+        if (!copy_to_user_buf(b, out, (uint64_t)n + 1)) return WC_EFAULT;
+        return n;
+    }
+    if (op == 2)
+        return http_cookie_delete((int)a);
+    if (op == 3) {
+        char host[96];
+        int64_t r = copy_user_path(a, host, sizeof host);
+        if (r < 0) return r;
+        return http_cookie_clear_site(host);
+    }
+    if (op == 4)
+        return http_cookie_clear_all();
+    return WC_EINVAL;
+}
+
 static int64_t sys_cookie_session(uint64_t uurl, uint64_t uname, uint64_t ulen)
 {
     char url[256];
@@ -1820,6 +1858,10 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_COOKIE_SESSION:
         f->rax = (uint64_t)sys_cookie_session(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_COOKIE_CTL:
+        f->rax = (uint64_t)sys_cookie_ctl(f->rdi, f->rsi, f->rdx, f->r10);
         break;
 
     case SYS_FETCH:

@@ -310,6 +310,9 @@
 #define SYS_GETGID     106  /* () -> current gid                                */
 #define SYS_SETUID     107  /* (uid) -> 0 or -err (root, or same uid)           */
 #define SYS_SETGID     108  /* (gid) -> 0 or -err (root, or same gid)           */
+/* Browser cookie screen: op 0 count, 1 get(idx, buf, cap) -> text
+ * "name\tvalue\tdomain\n", 2 delete(idx), 3 clear site(host), 4 clear all. */
+#define SYS_COOKIE_CTL 109  /* (op, a, b, c) -> count/bytes/1/0/-err          */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */

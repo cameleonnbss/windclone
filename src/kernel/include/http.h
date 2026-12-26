@@ -34,6 +34,8 @@ int http_cookie_count(void);
 int http_cookie_get(int idx, char *name, int ncap, char *domain, int dcap,
                     char *value, int vcap);
 int http_cookie_clear_all(void);
+int http_cookie_delete(int idx);
+int http_cookie_clear_site(const char *host);
 
 /* Redirect hand-off from http_store() to the network pump: the latest 3xx
  * Location header is kept here so net.c can resolve it and issue the next

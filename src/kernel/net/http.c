@@ -709,6 +709,51 @@ int http_cookie_get(int idx, char *name, int ncap, char *domain, int dcap,
     return 0;
 }
 
+int http_cookie_delete(int idx)
+{
+    cookie_ensure_user();
+    if (idx < 0) return 0;
+    int active = 0;
+    for (int i = 0; i < cookie_n; i++) {
+        if (cookie_expired(&cookies[i])) continue;
+        if (active == idx) {
+            for (int j = i; j + 1 < cookie_n; j++) cookies[j] = cookies[j + 1];
+            cookie_n--;
+            cookie_save();
+            serial_write("http: cookie deleted ");
+            serial_write(cookies[i].name[0] ? cookies[i].name : "site");
+            serial_write("\n");
+            return 1;
+        }
+        active++;
+    }
+    return 0;
+}
+
+int http_cookie_clear_site(const char *host)
+{
+    cookie_ensure_user();
+    if (host == 0 || host[0] == '\0') return 0;
+    char h[96];
+    ck_copy_lower(h, (int)sizeof h, host);
+    int removed = 0, out = 0;
+    for (int i = 0; i < cookie_n; i++) {
+        if (cookie_expired(&cookies[i])) continue;
+        int match = cookie_domain_match(&cookies[i], h) || ck_ci_eq(cookies[i].domain, h);
+        if (match) { removed++; continue; }
+        if (out != i) cookies[out] = cookies[i];
+        out++;
+    }
+    cookie_n = out;
+    if (removed > 0) cookie_save();
+    serial_write("http: cookies site cleared ");
+    serial_write(h);
+    serial_write(" ");
+    serial_ck_u64((uint64_t)removed);
+    serial_write("\n");
+    return removed;
+}
+
 int http_cookie_clear_all(void)
 {
     cookie_ensure_user();
