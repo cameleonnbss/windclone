@@ -15,15 +15,15 @@ jobs:
       - name: Apply lot
         run: |
           set -e
-          page=$(curl -fsSL "https://tmpfiles.org/wfA8NHYP9YXF/lot_ctxex2.tgz")
-          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\\.org/dl/[^"]*/wfA8NHYP9YXF/lot_ctxex2\\.tgz' | head -1)
+          page=$(curl -fsSL "https://tmpfiles.org/wHAWN8YPsExM/lot_ctxex3.tgz")
+          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/wHAWN8YPsExM/lot_ctxex3\.tgz' | head -1)
           test -n "$dl"
           curl -fsSL -o /tmp/lot.tgz "$dl"
-          echo "989b69a4fb21b9e5c2499336bea6993aa3423f308ede16d2b127ca94770958ee  /tmp/lot.tgz" | sha256sum -c -
+          echo "351e2733f9d75791ceb8b259657538153c68fbb82036de6bdde3fac7d255ee3f  /tmp/lot.tgz" | sha256sum -c -
           tar xzf /tmp/lot.tgz -C .
           rm -f .github/workflows/__apply_ctxex.yml
           git config user.name Freebuff
           git config user.email freebuff@users.noreply.github.com
           git add -A
-          git commit -m "Explorateur : menu contextuel au clavier (fleches, sous-menus, Entree, Echap) (0.1.561)"
+          git commit -m "Explorateur : menu contextuel au clavier (fleches, sous-menus, Entree, Echap) (0.1.562)"
           git push origin HEAD:freebuff/ctx-explorateur
