@@ -54,7 +54,7 @@ static const char *item_name(int id)
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Gres";
     case WC_B_GRAVEL: return "Gravier"; case WC_B_OAK_LOG: return "Buche de chene";
     case WC_B_OAK_LEAVES: return "Feuilles"; case WC_B_PLANKS: return "Planches";
-    case WC_B_WATER: return "Eau"; case WC_B_BEDROCK: return "Bedrock";
+    case WC_B_WATER: return "Eau"; case WC_B_LAVA: return "Lave"; case WC_B_BEDROCK: return "Bedrock";
     case WC_B_COAL_ORE: return "Minerai de charbon"; case WC_B_IRON_ORE: return "Minerai de fer";
     case WC_B_GOLD_ORE: return "Minerai d'or"; case WC_B_DIAMOND_ORE: return "Minerai de diamant";
     case WC_B_REDSTONE_ORE: return "Minerai de redstone"; case WC_B_CRAFTING_TABLE: return "Table de craft";

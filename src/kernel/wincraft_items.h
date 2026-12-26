@@ -23,6 +23,7 @@ enum {
     WC_B_OAK_LEAVES,
     WC_B_PLANKS,
     WC_B_WATER,
+    WC_B_LAVA,
     WC_B_BEDROCK,
     WC_B_COAL_ORE,
     WC_B_IRON_ORE,

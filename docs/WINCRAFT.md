@@ -12,7 +12,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures procédurales, rendu 3D (raycast DDA en virgule fixe Q16.16), joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
 | `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre, options, pause, mort, inventaire, table de craft, coffre, HUD |
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
-| `src/kernel/wincraft_items.h` | C | Identifiants des 33 blocs, des objets, des écrans et des actions |
+| `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des objets, des écrans et des actions |
 | `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
 | `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
@@ -41,8 +41,9 @@ QEMU sans carte graphique (émulation logicielle TCG).
 - Monde 128×64×128 blocs, généré par graine : collines, sable, eau, arbres,
   cactus, fleurs, herbe haute, grottes, minerais (charbon, fer, or, diamant,
   redstone), neige et glace, bedrock.
-- 33 blocs, textures 16×16 par face (haut, côté, bas) générées au démarrage.
-- Ciel en dégradé, soleil, lune, étoiles, brouillard, cycle jour/nuit de 240 s.
+- 34 blocs (dont la lave des grottes), 45 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
+- Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 240 s.
+  Lave dans les grottes, panorama 512×256 défilant derrière le menu titre.
 - Kit de départ : 5 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
   2 charbons.
 - Fabrication : planches, bâtons, table de craft, torche (2×2) ; pioche en bois,

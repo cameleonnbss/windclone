@@ -130,8 +130,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 39);
-    CHECK((int)WC_BLOCK_COUNT == 34);
+    CHECK((int)WC_ITEM_COUNT == 40);
+    CHECK((int)WC_BLOCK_COUNT == 35);
 
     if (fails == 0) printf("wincraft_logic_test: OK\n");
     else printf("wincraft_logic_test: %d failure(s)\n", fails);

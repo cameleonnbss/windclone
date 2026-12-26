@@ -14,9 +14,9 @@ fichier d'asset. Tous les contenus sont générés par notre propre code.
 | --- | --- | --- |
 | Code du moteur (`src/kernel/wincraft.c`), du monde, du rendu, des mobs, du son et de la sauvegarde | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Interface et écrans (`src/kernel/wincraft_ui.cpp`), règles (`src/kernel/wincraft_logic.hpp`) | Équipe WindClone, écrit pour ce dépôt | MIT |
-| Textures 16×16 (44 tuiles : herbe, terre, pierre, sable, bois, feuilles, minerais, table, four, coffre, torche, verre, brique, neige, glace, cactus, laine, livres, TNT, citrouille…) | Générées par programme au démarrage (`build_textures` dans `wincraft.c`) | MIT |
+| Textures 16×16 (45 tuiles, lave comprise : herbe, terre, pierre, sable, bois, feuilles, minerais, table, four, coffre, torche, verre, brique, neige, glace, cactus, laine, livres, TNT, citrouille…) | Générées par programme au démarrage (`build_textures` dans `wincraft.c`) | MIT |
 | Sprites des mobs (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois) | Générés par programme (`build_mob_sprites` dans `wincraft.c`) | MIT |
-| Icônes d'objets et de blocs, fond du menu titre | Générées par programme dans `wincraft.c` | MIT |
+| Icônes d'objets et de blocs, panorama défilant du menu titre (512×256), carte des nuages | Générées par programme dans `wincraft.c` | MIT |
 | Bruitages (casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche) | Synthèse carrée/bruit par programme (`sfx` dans `wincraft.c`) | MIT |
 | Musique douce (boucle pentatonique de 12 s, triangle, PCM 8 bits) | Composée et générée par programme (`build_music` dans `wincraft.c`) | MIT |
 | Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Glyphe Segoe Fluent 0xE7FC (manette) rastérisé par `tools/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
