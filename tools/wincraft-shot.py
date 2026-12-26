@@ -111,7 +111,7 @@ def run():
     m.shot("/tmp/wc-b8-shot-title.ppm")
     m.shot("/tmp/wc-b8-shot-title2.ppm")   # a moment later: panorama has turned
     t0 = time.time()
-    m.click(512, 394)                 # Solo
+    m.click(512, 333)                 # Solo
     wait_for(r"wincraft: world created seed=\d+", 25)
     print("world created in %.1f s" % (time.time() - t0))
     time.sleep(6.0)

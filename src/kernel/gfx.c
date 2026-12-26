@@ -458,6 +458,32 @@ void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int strid
     }
 }
 
+/* Colour-keyed surface blit: pixels equal to 0 leave the destination alone.
+ * Same clipping and strides as gfx_blit_surface(); used for the cached item
+ * icons so a slot redraws with one call instead of 1024 gfx_pixel calls. */
+void gfx_blit_surface_key(const uint32_t *src, int x, int y, int w, int h, int stride)
+{
+    if (fb == NULL || src == NULL || w <= 0 || h <= 0)
+        return;
+
+    int x0 = x < cl_x0 ? cl_x0 : x;
+    int y0 = y < cl_y0 ? cl_y0 : y;
+    int x1 = x + w > cl_x1 ? cl_x1 : x + w;
+    int y1 = y + h > cl_y1 ? cl_y1 : y + h;
+
+    for (int row = y0; row < y1; row++) {
+        const uint32_t *s = src + (uint32_t)(row - y) * (uint32_t)stride
+                          + (uint32_t)(x0 - x);
+        uint32_t *d = tgt != NULL
+            ? tgt + (uint32_t)row * (uint32_t)tgt_stride
+            : (uint32_t *)fb + (uint32_t)row * stride_px;
+        for (int col = x0; col < x1; col++) {
+            if (*s) d[col] = *s;
+            s++;
+        }
+    }
+}
+
 void gfx_blit_surface_scaled(const uint32_t *src, int w, int h,
                              int dx, int dy, int dw, int dh)
 {

@@ -76,6 +76,8 @@ void gfx_shadow_round(int x, int y, int w, int h, int r, int spread, int dy,
  * blit per frame instead of a gradient and a few hundred shape tests: it is
  * painted once into a cached surface and copied from there ever after. */
 void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int stride);
+/* same, but source pixels equal to 0 are transparent (sprites, item icons) */
+void gfx_blit_surface_key(const uint32_t *src, int x, int y, int w, int h, int stride);
 
 /* Nearest-neighbour scale a tightly packed w*h surface into the rectangle
  * (dx,dy,dw,dh), clipped exactly like every other primitive. Video frames and

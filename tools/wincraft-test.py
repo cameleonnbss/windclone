@@ -143,25 +143,25 @@ def run(proc):
     m.shot("/tmp/wc-b8-title.ppm")
 
     # ---- options -------------------------------------------------------
-    m.click(512, 450)  # Options
+    m.click(512, 381)  # Options
     check(r"wincraft: options opened", "Options screen opens")
-    m.click(709, 239)  # distance +
+    m.click(825, 192)  # distance +
     check(r"wincraft: option distance=32", "render distance option changes")
-    m.click(709, 279)  # sensitivity +
+    m.click(825, 246)  # sensitivity +
     check(r"wincraft: option sensitivity=6", "sensitivity option changes")
-    m.click(670, 319)  # sound toggle off
+    m.click(731, 300)  # sound toggle off
     check(r"wincraft: option sound=off", "sound option turns off")
-    m.click(670, 319)  # sound toggle on
+    m.click(731, 300)  # sound toggle on
     check(r"wincraft: option sound=on", "sound option turns on")
-    m.click(587, 239)  # distance back to 24 for frame rate
+    m.click(681, 192)  # distance back to 24 for frame rate
     check(r"wincraft: option distance=24", "render distance goes back down")
     m.shot("/tmp/wc-b8-options.ppm")
-    m.click(512, 522)  # Retour
+    m.click(512, 501)  # Retour
     check(r"wincraft: options saved", "options saved, back to title")
 
     # ---- new world -----------------------------------------------------
     pos = len(log_text())
-    m.click(512, 394)  # Solo
+    m.click(512, 333)  # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 20)
     if check(r"wincraft: biomes(?: \w+=\d+)+", "world logs its biome map", 5, pos):
         line = wait_for(r"wincraft: biomes(?: \w+=\d+)+", 5, pos).group(0)
@@ -285,13 +285,13 @@ def run(proc):
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-inventory.ppm")
     for i in range(5):
-        m.click(648, 227)  # Planches (oak log -> 4 planks)
+        m.click(328, 258)  # Planches (oak log -> 4 planks)
     check(r"wincraft: crafted Planches", "crafts planks")
-    m.click(648, 255)      # Batons
+    m.click(328, 294)      # Batons
     check(r"wincraft: crafted Batons", "crafts sticks")
-    m.click(648, 311)      # Torche
+    m.click(328, 366)      # Torche
     check(r"wincraft: crafted Torche", "crafts torches")
-    m.click(648, 283)      # Table de craft
+    m.click(328, 330)      # Table de craft
     check(r"wincraft: crafted Table de craft", "crafts a crafting table")
     m.qmp.chord("e")
     check(r"wincraft: inventory closed", "E closes the inventory", 6, pos)
@@ -305,11 +305,11 @@ def run(proc):
     m.qmp.button("right", False)
     ok_table = check(r"wincraft: crafting table opened", "right click opens the placed crafting table", 6, pos)
     if ok_table:
-        m.click(510, 325)  # Pioche en bois (row 4)
+        m.click(510, 320)  # Pioche en bois (row 4)
         check(r"wincraft: crafted Pioche en bois", "3x3 recipe: wood pickaxe")
-        m.click(510, 381)  # Four (row 6)
+        m.click(510, 392)  # Four (row 6)
         check(r"wincraft: crafted Four", "3x3 recipe: furnace")
-        m.click(510, 409)  # Coffre (row 7)
+        m.click(510, 428)  # Coffre (row 7)
         check(r"wincraft: crafted Coffre", "3x3 recipe: chest")
         time.sleep(0.4)
         m.shot("/tmp/wc-b8-table.ppm")
@@ -328,8 +328,8 @@ def run(proc):
         # Click the item grid cells until the chest is the one picked: the
         # icon position depends on how many item stacks are owned before it.
         picked = False
-        for cy in (229, 279):
-            for cx in (247, 297, 347, 397, 447):
+        for cy in (384, 420, 456):
+            for cx in tuple(521 + 36 * c for c in range(9)):
                 prev = len(log_text())
                 m.click(cx, cy)
                 time.sleep(0.3)
@@ -383,7 +383,7 @@ def run(proc):
         if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
             time.sleep(0.4)
             m.shot("/tmp/wc-b8-chest.ppm")
-            m.click(540, 246)  # deposit first inventory item
+            m.click(536, 297)  # deposit first inventory item
             check(r"wincraft: chest deposit", "chest stores an item")
             m.qmp.chord("e")
             wait_for(r"wincraft: inventory closed", 6, pos)
@@ -396,8 +396,8 @@ def run(proc):
         wait_for(r"wincraft: inventory opened", 6, pos)
         time.sleep(0.3)
         picked = False
-        for cy in (229, 279):
-            for cx in (247, 297, 347, 397, 447):
+        for cy in (384, 420, 456):
+            for cx in tuple(521 + 36 * c for c in range(9)):
                 prev = len(log_text())
                 m.click(cx, cy)
                 time.sleep(0.3)
@@ -468,8 +468,8 @@ def run(proc):
             for sweep in range(3):
                 if got_ore and got_fuel:
                     break
-                for cy in (246, 294, 342):
-                    for cx in (540, 588, 636, 684, 732):
+                for cy in (287, 327, 367):
+                    for cx in (536, 576, 616, 656, 696):
                         if got_ore and got_fuel:
                             break
                         m.click(cx, cy)
@@ -500,8 +500,8 @@ def run(proc):
     wait_for(r"wincraft: inventory opened", 6, pos)
     time.sleep(0.3)
     picked = False
-    for cy in (229, 279):
-        for cx in (247, 297, 347, 397, 447):
+    for cy in (384, 420, 456):
+        for cx in tuple(521 + 36 * c for c in range(9)):
             prev = len(log_text())
             m.click(cx, cy)
             time.sleep(0.3)
@@ -550,7 +550,7 @@ def run(proc):
     check(r"wincraft: pause", "Escape opens the pause screen", 6, pos)
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-pause.ppm")
-    m.click(512, 347)  # Sauvegarder
+    m.click(512, 340)  # Sauvegarder
     ok_save = check(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
                     "pause saves the full world state in /Users/user/WinCraft", 8, pos)
     saved = {}
@@ -562,10 +562,10 @@ def run(proc):
             print("PASS: save holds blocks, inventory, chest and furnace")
         else:
             fail("incomplete save state: %r" % saved)
-    m.click(512, 447)  # Retour au titre
+    m.click(512, 436)  # Retour au titre
     check(r"wincraft: title\n", "back to the title screen", 6, pos)
     time.sleep(0.5)
-    m.click(512, 394)  # Solo again -> loads the save
+    m.click(512, 333)  # Solo again -> loads the save
     ok_load = check(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
                     "Solo reloads the saved world", 8, pos)
     if ok_load and saved:
@@ -583,9 +583,9 @@ def run(proc):
     pos = len(log_text())
     m.qmp.chord("esc")
     wait_for(r"wincraft: pause", 6, pos)
-    m.click(512, 397)  # Options
+    m.click(512, 388)  # Options
     check(r"wincraft: options opened", "options reachable from pause", 6, pos)
-    m.click(512, 526)  # Retour
+    m.click(512, 501)  # Retour
     wait_for(r"wincraft: options saved", 6, pos)
     m.qmp.chord("esc")  # resume
     check(r"wincraft: resume", "Escape resumes the game", 6, pos)
@@ -631,10 +631,10 @@ def run(proc):
     pos = len(log_text())
     m.qmp.chord("esc")
     wait_for(r"wincraft: pause", 6, pos)
-    m.click(512, 447)  # Retour au titre
+    m.click(512, 436)  # Retour au titre
     wait_for(r"wincraft: title\n", 8, pos)
     time.sleep(0.6)
-    m.click(512, 506)  # Quitter
+    m.click(512, 429)  # Quitter
     check(r"wm: window closed", "Quitter closes the WinCraft window", 8, pos)
     check(r"wincraft: closed", "WinCraft closes cleanly")
     check(r"wincraft: saved", "closing saves the world")

@@ -1275,13 +1275,50 @@ static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int trans
     }
 }
 
+/* Item icons at the inventory scale (32 px = 16 texels of 2x2 px, exact
+ * integer scale) are built once into a 32x32 cache with colour 0 where the
+ * texel is transparent, then blitted with gfx_blit_surface_key(). Drawing
+ * them pixel by pixel with gfx_pixel cost about 1000 calls per icon and
+ * dropped the frame rate to 17 fps with the HUD alone. */
+static uint32_t icon32[WC_ITEM_COUNT][32 * 32];
+static uint8_t icon32_ok[WC_ITEM_COUNT];
+
+static void build_icon32(int item)
+{
+    uint32_t *dst = icon32[item];
+    const uint32_t *tex = item < WC_BLOCK_COUNT ? tex_atlas[bdef[item].side]
+                                                : item_tex[item - WC_I_STICK];
+    for (int i = 0; i < 32 * 32; i++) dst[i] = 0;
+    for (int ty = 0; ty < 16; ty++)
+        for (int tx = 0; tx < 16; tx++) {
+            uint32_t c = tex[ty * 16 + tx];
+            if (c == 0) continue;
+            dst[(ty * 2) * 32 + tx * 2] = c;
+            dst[(ty * 2) * 32 + tx * 2 + 1] = c;
+            dst[(ty * 2 + 1) * 32 + tx * 2] = c;
+            dst[(ty * 2 + 1) * 32 + tx * 2 + 1] = c;
+        }
+    if (item < WC_BLOCK_COUNT) {
+        /* thin darker left edge so a block reads as an item in a slot */
+        for (int i = 0; i < 32; i++) {
+            uint32_t c = tex[(i / 2) * 16];
+            if (c) dst[i * 32] = c & 0xFEFEFE;
+        }
+    }
+    icon32_ok[item] = 1;
+}
+
 void wincraft_draw_item_icon(int item, int x, int y, int sz)
 {
     if (item <= 0 || item >= WC_ITEM_COUNT) return;
+    if (sz == 32) {
+        if (!icon32_ok[item]) build_icon32(item);
+        gfx_blit_surface_key(icon32[item], x, y, 32, 32, 32);
+        return;
+    }
     if (item < WC_BLOCK_COUNT) {
         int t = bdef[item].side;
         draw_scaled_tex(tex_atlas[t], x, y, sz, 1);
-        /* thin darker outline so a block reads as an item in a slot */
         for (int i = 0; i < sz; i++) {
             uint32_t c = tex_atlas[t][(i * 16 / sz) * 16];
             gfx_pixel(x, y + i, c & 0xFEFEFE);
@@ -3016,7 +3053,6 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         int fps = (int)((uint64_t)fps_frames * 100 / (now - fps_start_tick));
         serial_write("wincraft: fps ");
         serial_write_dec((uint64_t)fps);
-        serial_write("\n");
         fps_start_tick = now;
         fps_frames = 0;
     }
