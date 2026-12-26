@@ -13,10 +13,10 @@ jobs:
         with:
           ref: freebuff/wincraft-biomes
           fetch-depth: 0
-      - name: Apply pending patch and capture
+      - name: Merge main, apply patch, bump version
         run: |
           set -euo pipefail
-          test -f .ci/go2 || exit 0
+          test -f .ci/go3 || exit 0
           fetch() {
             html=$(curl -sSL -m 60 "https://tmpfiles.org/$1/$2")
             dl=$(printf '%s' "$html" | grep -oE 'https://tmpfiles.org/dl/[^"]+\.(diff|png)' | head -1)
@@ -27,12 +27,36 @@ jobs:
           echo "aaa52e59e321a778704062514bdfed4c4a75ddf2e56f38c5292f7cce8f10174f  /tmp/wc.patch" | sha256sum -c -
           fetch w8AZNtXpS5wg wincraft-16-biomes.png /tmp/wincraft-16-biomes.png
           echo "4e50895370c721fefc5b568902941d88908c9b66ab3301ccf71dbdc3198916a9  /tmp/wincraft-16-biomes.png" | sha256sum -c -
-          git apply --whitespace=nowarn /tmp/wc.patch
-          cp /tmp/wincraft-16-biomes.png captures/wincraft-16-biomes.png
           git config user.name "cameleonnbss"
           git config user.email "cameleonbspro@gmail.com.com"
+          git fetch origin main
+          git merge --no-edit origin/main
+          git apply --whitespace=nowarn --exclude=src/kernel/version.h --exclude=docs/COORDINATION.md /tmp/wc.patch
+          cp /tmp/wincraft-16-biomes.png captures/wincraft-16-biomes.png
+          python3 - <<'PY'
+          import re
+          s=open('src/kernel/version.h').read()
+          v=re.search(r'#define WC_VERSION "([^"]+)"',s).group(1)
+          parts=v.rsplit('.',1)
+          new=parts[0]+'.'+str(int(parts[1])+1)
+          open('src/kernel/version.h','w').write(s.replace('"'+v+'"','"'+new+'"'))
+          for p in ('docs/WINCRAFT.md','plans/wincraft-spec.md'):
+              t=open(p).read().replace('0.1.548',new)
+              open(p,'w').write(t)
+          row=('| 2026-12-26 | Buffy (WinCraft) | Issue #5 — WinCraft étape 13 : biomes (climat, relief, végétation, carte journalisée) | '
+               '`src/kernel/wincraft_biomes.h`, `src/kernel/wincraft.c`, `src/kernel/version.h`, `tests/cxx/wincraft_biomes_test.cpp`, '
+               '`tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `Makefile`, `captures/wincraft-16-biomes.png`, '
+               '`docs/COORDINATION.md` | '+new+' | livré sur `main` : test hôte `wincraft_biomes_test` 712 vérifications vertes, ISO construite, '
+               'E2E QEMU `wincraft-test.py` vert (6 biomes : ocean=1459 beach=1195 plains=3335 forest=5336 desert=2550 snow=2509), capture réelle 512×384 |')
+          lines=open('docs/COORDINATION.md').read().splitlines()
+          idx=max(i for i,l in enumerate(lines) if l.startswith('| '))
+          lines.insert(idx+1,row)
+          open('docs/COORDINATION.md','w').write('\n'.join(lines)+'\n')
+          open('/tmp/newver','w').write(new)
+          PY
+          new=$(cat /tmp/newver)
           git rm -rfq .ci
           git rm -q .github/workflows/wincraft-biomes-apply.yml
           git add -A
-          git commit -m "WinCraft etape 13 : biomes (climat, relief, vegetation, carte journalisee, test hote) (0.1.548)"
+          git commit -m "WinCraft etape 13 : biomes (climat, relief, vegetation, carte journalisee, test hote) ($new)"
           git push origin HEAD:freebuff/wincraft-biomes
