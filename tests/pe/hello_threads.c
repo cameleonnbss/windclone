@@ -26,6 +26,9 @@ static volatile LONG g_spin_stop;
 static volatile LONG g_turn;
 static volatile LONG g_seq;
 static volatile LONG g_order[3];
+static volatile LONG g_pspin;
+static volatile LONG g_pspin_stop;
+static volatile LONG g_mutex_total;
 
 /* Absolute pointer in .data: forces a DIR64 base relocation. */
 const char *g_window_title = "Win32 Threads PE";
@@ -134,6 +137,41 @@ static DWORD WINAPI worker(LPVOID p)
     LeaveCriticalSection(&g_cs);
 
     ExitThread(100 + id);
+    return 0;
+}
+
+/* Timer preemption (v0.1.561): a pure compute loop that never calls any
+ * Win32 function; only the timer tick can give the CPU back to main. */
+static DWORD WINAPI pspinner(LPVOID p)
+{
+    (void)p;
+    while (!g_pspin_stop)
+        g_pspin++;
+    return 55;
+}
+
+/* Mutex: each worker takes the mutex, sleeps while holding it, counts. */
+static DWORD WINAPI mutex_worker(LPVOID p)
+{
+    HANDLE hm = (HANDLE)p;
+    WaitForSingleObject(hm, 5000);
+    Sleep(10);
+    g_mutex_total++;
+    ReleaseMutex(hm);
+    return 0;
+}
+
+static DWORD WINAPI event_worker(LPVOID p)
+{
+    Sleep(20);
+    SetEvent((HANDLE)p);
+    return 0;
+}
+
+static DWORD WINAPI sem_worker(LPVOID p)
+{
+    Sleep(20);
+    ReleaseSemaphore((HANDLE)p, 2, 0);
     return 0;
 }
 
@@ -252,6 +290,59 @@ int WINAPI WinMainCRTStartup(void)
     log_line(g_contenders_done == 3
                  ? "pe-threads: contention ok, 3 contenders serialized\n"
                  : "pe-threads: contention WRONG\n");
+
+    /* 4. timer preemption: the worker never calls a Win32 function. */
+    HANDLE hp = CreateThread(0, 0, pspinner, 0, 0, 0);
+    Sleep(40);
+    g_pspin_stop = 1;
+    DWORD wp = WaitForSingleObject(hp, 2000);
+    long pcnt = (long)g_pspin;
+    DWORD ec = 0;
+    GetExitCodeThread(hp, &ec);
+    q = app_str(buf, "pe-threads: timer preemption counter=");
+    q = app_num(q, pcnt);
+    q = app_str(q, " wait=");
+    q = app_num(q, (long)wp);
+    q = app_str(q, " exitcode=");
+    q = app_num(q, (long)ec);
+    q = app_str(q, "\n");
+    log_line(buf);
+
+    /* 5. mutex, event, semaphore, timed waits. */
+    HANDLE hm = CreateMutexA(0, 0, 0);
+    HANDLE m0 = CreateThread(0, 0, mutex_worker, hm, 0, 0);
+    HANDLE m1 = CreateThread(0, 0, mutex_worker, hm, 0, 0);
+    WaitForSingleObject(m0, 2000);
+    WaitForSingleObject(m1, 2000);
+    HANDLE he = CreateEventA(0, 0, 0, 0);
+    HANDLE ew = CreateThread(0, 0, event_worker, he, 0, 0);
+    DWORD re1 = WaitForSingleObject(he, 2000);
+    WaitForSingleObject(ew, 2000);
+    ResetEvent(he);
+    DWORD re2 = WaitForSingleObject(he, 20);
+    HANDLE hsem = CreateSemaphoreA(0, 0, 2, 0);
+    HANDLE sw = CreateThread(0, 0, sem_worker, hsem, 0, 0);
+    DWORD s1 = WaitForSingleObject(hsem, 2000);
+    DWORD s2 = WaitForSingleObject(hsem, 2000);
+    WaitForSingleObject(sw, 2000);
+    DWORD s3 = WaitForSingleObject(hsem, 20);
+    q = app_str(buf, "pe-threads: sync mutex_total=");
+    q = app_num(q, (long)g_mutex_total);
+    q = app_str(q, " event=");
+    q = app_num(q, (long)re1);
+    q = app_str(q, ",");
+    q = app_num(q, (long)re2);
+    q = app_str(q, " sem=");
+    q = app_num(q, (long)s1);
+    q = app_str(q, ",");
+    q = app_num(q, (long)s2);
+    q = app_str(q, ",");
+    q = app_num(q, (long)s3);
+    q = app_str(q, "\n");
+    log_line(buf);
+    int ok_sync = (g_mutex_total == 2 && wp == 0 && ec == 55 &&
+                   re1 == 0 && re2 == 0x102 && s1 == 0 && s2 == 0 && s3 == 0x102);
+    log_line(ok_sync ? "pe-threads: sync ok\n" : "pe-threads: sync WRONG\n");
 
     WNDCLASSA wc;
     wc.style = 0;

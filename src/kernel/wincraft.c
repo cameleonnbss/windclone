@@ -68,6 +68,9 @@ extern int  wcui_export(int *dst, int cap);
 extern int  wcui_import(const int *src, int n);
 extern int  wcui_export_size(void);
 extern void wcui_set_biome(const char *name);
+extern int  wcui_inv_total(void);
+extern int  wcui_chest_total(void);
+extern int  wcui_furnace_smelted(void);
 
 /* ---- logging helpers --------------------------------------------------- */
 void wincraft_log(const char *msg)
@@ -510,7 +513,7 @@ static inline void set_block_raw(int x, int y, int z, uint8_t b)
 }
 
 struct editrec { int16_t x, y, z; uint8_t b; };
-#define MAX_EDITS 768
+#define MAX_EDITS 2048
 static struct editrec edits[MAX_EDITS];
 static int edit_count;
 static uint32_t world_seed = 12345;
@@ -1593,7 +1596,7 @@ static void respawn_player(void)
 #define SAVE_PATH "/Users/user/WinCraft/world.wcd"
 #define OPTS_PATH "/Users/user/WinCraft/options.ini"
 
-static int32_t save_words[1400];
+static int32_t save_words[2600];
 
 static void save_options(void)
 {
@@ -1652,8 +1655,8 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2" */
-    save_words[k++] = 2;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 3 since step 16 */
+    save_words[k++] = 3;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = px; save_words[k++] = py; save_words[k++] = pz;
@@ -1666,12 +1669,18 @@ static void save_world(void)
         save_words[k++] = packed;
     }
     int uiblob_at = k + 1;
-    int uiblob_len = wcui_export(save_words + uiblob_at, 1200 - uiblob_at);
+    int uiblob_len = wcui_export(save_words + uiblob_at, 2500 - uiblob_at);
     save_words[k++] = uiblob_len;
     k += uiblob_len;
     if (state_save(SAVE_PATH, (const char *)save_words, k * 4) == 0) {
         serial_write("wincraft: saved " SAVE_PATH " edits=");
         serial_write_dec((uint64_t)edit_count);
+        serial_write(" inv=");
+        serial_write_dec((uint64_t)wcui_inv_total());
+        serial_write(" chest=");
+        serial_write_dec((uint64_t)wcui_chest_total());
+        serial_write(" smelted=");
+        serial_write_dec((uint64_t)wcui_furnace_smelted());
         serial_write("\n");
     } else {
         wincraft_log("save failed");
@@ -1685,6 +1694,8 @@ static int load_world(void)
     if (n < 12 * 4) return 0;
     int words = n / 4;
     if (save_words[0] != 0x32574357) return 0;
+    int sver = save_words[1];
+    if (sver < 2) return 0;
     int k = 2;
     world_seed = (uint32_t)save_words[k++];
     day_time = save_words[k++];
@@ -1714,6 +1725,12 @@ static int load_world(void)
     view_valid = 0;
     serial_write("wincraft: loaded " SAVE_PATH " edits=");
     serial_write_dec((uint64_t)edit_count);
+    serial_write(" inv=");
+    serial_write_dec((uint64_t)wcui_inv_total());
+    serial_write(" chest=");
+    serial_write_dec((uint64_t)wcui_chest_total());
+    serial_write(" smelted=");
+    serial_write_dec((uint64_t)wcui_furnace_smelted());
     serial_write(" seed=");
     serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
     serial_write("\n");

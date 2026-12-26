@@ -67,6 +67,16 @@
 #define WIN32_API_DeleteCriticalSection    39  /* kernel32 */
 #define WIN32_API_GetCurrentThreadId       40  /* kernel32 */
 
-#define WIN32_API_COUNT            40
+/* --- kernel32.dll: sync objects and thread exit codes (v0.1.561) ----- */
+#define WIN32_API_CreateMutexA             41  /* kernel32 */
+#define WIN32_API_ReleaseMutex             42  /* kernel32 */
+#define WIN32_API_CreateEventA             43  /* kernel32 */
+#define WIN32_API_SetEvent                 44  /* kernel32 */
+#define WIN32_API_ResetEvent               45  /* kernel32 */
+#define WIN32_API_CreateSemaphoreA         46  /* kernel32 */
+#define WIN32_API_ReleaseSemaphore         47  /* kernel32 */
+#define WIN32_API_GetExitCodeThread        48  /* kernel32 */
+
+#define WIN32_API_COUNT            48
 
 #endif
