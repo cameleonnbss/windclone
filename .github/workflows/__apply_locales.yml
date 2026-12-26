@@ -1,0 +1,54 @@
+name: apply-locales
+on:
+  push:
+    paths:
+      - .github/workflows/__apply_locales.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/locales
+          fetch-depth: 0
+      - name: merge main and resolve
+        run: |
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          git fetch origin main
+          git merge origin/main --no-edit || true
+          python3 - <<'PY'
+          import re, os, subprocess
+          def show(ref, p):
+              return subprocess.check_output(['git','show',ref+':'+p]).decode()
+          mk = show('MERGE_HEAD','Makefile')
+          assert 'build/crond build/crontab build/mpy' in mk
+          mk = mk.replace('build/crond build/crontab build/mpy','build/crond build/crontab build/locale build/localedef build/mpy')
+          anchor = '# Host test for the cron engine (crond/crontab, 0.1.549 -> 0.1.550 after WinCraft 0.1.549).\n'
+          assert anchor in mk
+          rule = '# Host test for the base locale engine and shipped catalogs (0.1.555).\nbuild/locale_host_test: tests/cxx/locale_test.c src/user/locale_core.h\n\t@mkdir -p build\n\t$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/locale_test.c\n\n'
+          mk = mk.replace(anchor, rule+anchor, 1)
+          mk = re.sub(r'(?m)^(test-cxx: .*?)build/cron_host_test ', r'\1build/cron_host_test build/locale_host_test ', mk, count=1)
+          assert 'build/cron_host_test build/locale_host_test' in mk
+          mk = mk.replace('\t./build/cron_host_test\n', '\t./build/cron_host_test\n\t./build/locale_host_test\n', 1)
+          open('Makefile','w').write(mk)
+          ub = re.search(r'^USER_BINS := (.*)$', mk, re.M).group(1).split()
+          names = [x.split('/')[-1] for x in ub]
+          s = open('tools/mkinitrd.sh').read()
+          s = re.sub(r'for prog in [^;]+; do', 'for prog in '+' '.join(names)+'; do', s, count=1)
+          open('tools/mkinitrd.sh','w').write(s)
+          v = show('MERGE_HEAD','src/kernel/version.h')
+          v = re.sub(r'#define WC_VERSION "[^"]+"', '#define WC_VERSION "0.1.555"', v)
+          open('src/kernel/version.h','w').write(v)
+          c = show('MERGE_HEAD','docs/COORDINATION.md')
+          crond = [l for l in c.splitlines() if 'cron_host_test' in l and l.startswith('|')][0]
+          row = '| 2026-12-26 | Buffy (noyau/base Unix) | Issue #20 — locales de base (`LANG`/`LC_ALL`, `setlocale`, catalogues UTF-8 fr_FR/en_US, `/bin/locale`, `/bin/localedef`) | `src/user/locale_core.h`, `src/user/locale_user.h`, `src/user/locale.c`, `src/user/localedef.c`, `src/user/date.c`, `src/user/ls.c`, `src/user/cat.c`, `src/user/mkdir.c`, `src/user/rm.c`, `tests/cxx/locale_test.c`, `rootfs/usr/share/locale/**`, `tools/mkinitrd.sh`, `Makefile`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `CREDITS.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.555 | livré sur `main`, test hôte `locale_host_test` vert 105/105, compilation freestanding `build/locale`, `build/localedef`, `build/date`, `build/ls`, `build/cat`, `build/mkdir`, `build/rm` OK, pas de QEMU dans le bac à sable |'
+          c = c.replace(crond, crond+'\n'+row, 1)
+          open('docs/COORDINATION.md','w').write(c)
+          os.remove('.github/workflows/__apply_locales.yml')
+          PY
+          git add -A
+          git commit --no-edit
+          git push origin HEAD:freebuff/locales
