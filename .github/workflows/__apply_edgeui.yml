@@ -1,4 +1,4 @@
-# trigger apply edge-ui
+# trigger apply edge-ui 2
 name: apply edge-ui
 on:
   push:
@@ -16,7 +16,10 @@ jobs:
       - name: apply
         run: |
           set -euo pipefail
-          curl -sL "https://tmpfiles.org/dl/w3AfNgmvx6I6/edgeui.tgz" -o /tmp/x.tgz
+          page="$(curl -sL "https://tmpfiles.org/w3AfNgmvx6I6/edgeui.tgz")"
+          url="$(printf '%s' "$page" | grep -o 'https://tmpfiles.org/dl/[^"]*edgeui.tgz' | head -1)"
+          test -n "$url"
+          curl -sL "$url" -o /tmp/x.tgz
           echo "d68eebf238c1c8ab95afa08984e48316d0cb90e1a45efff19623338c2f28b9cb  /tmp/x.tgz" | sha256sum -c -
           tar xzf /tmp/x.tgz
           git rm -f --ignore-unmatch src/kernel/http.c src/kernel/http.h src/kernel/syscall.c src/kernel/version.h src/kernel/wcabi.h
