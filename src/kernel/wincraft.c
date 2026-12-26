@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include "wincraft.h"
 #include "wincraft_survival.h"
+#include "wincraft_biomes.h"
 #include "wincraft_items.h"
 #include "gfx.h"
 #include "mouse.h"
@@ -119,6 +120,8 @@ static uint64_t isqrt64(uint64_t n)
 #define WY 64
 #define SEA_LEVEL 22
 static uint8_t world[WX * WY * WZ];
+static uint8_t biome_map[WX * WZ];       /* biome id per column (step 13) */
+static int biome_counts[WC_BIOME_COUNT];
 static inline int widx(int x, int y, int z) { return (y * WZ + z) * WX + x; }
 
 /* tile ids in the procedural 16x16 atlas */
@@ -284,17 +287,36 @@ static void put_tree(int x, int top, int z, uint32_t seed)
 static void gen_world(uint32_t seed)
 {
     memset(world, 0, sizeof world);
+    memset(biome_counts, 0, sizeof biome_counts);
     for (int z = 0; z < WZ; z++) {
         for (int x = 0; x < WX; x++) {
-            int h = terrain_height(x, z, seed);
+            /* step 13: climate from temperature and humidity noise. The
+             * climate shapes the height (snowy ridges, desert dunes), then
+             * the final height picks the biome (water and shore first). */
+            int th = terrain_height(x, z, seed);
+            int temp = noise2(x, z, 48, seed + 31);
+            int humid = noise2(x, z, 56, seed + 47);
+            int climate = wc_biome_climate(temp, humid);
+            int hmod = th;
+            if (climate == WC_BIOME_SNOW)
+                hmod += 2 + (noise2(x, z, 20, seed + 61) * 4) / 128;
+            else if (climate == WC_BIOME_DESERT)
+                hmod += (noise2(x, z, 16, seed + 71) * 3) / 128;
+            else if (climate == WC_BIOME_FOREST)
+                hmod += 1;
+            if (hmod < 6) hmod = 6;
+            if (hmod > WY - 12) hmod = WY - 12;
+            int h = hmod;
+            int biome = wc_biome_classify(h, temp, humid, SEA_LEVEL);
+            const struct wc_biome_info *bi = &wc_biomes[biome];
+            biome_map[z * WX + x] = (uint8_t)biome;
+            biome_counts[biome]++;
             for (int y = 0; y <= h; y++) {
                 uint8_t b;
                 if (y == 0) b = WC_B_BEDROCK;
-                else if (y < h - 4) b = WC_B_STONE;
-                else if (y < h) b = WC_B_DIRT;
-                else if (h <= SEA_LEVEL + 1) b = WC_B_SAND;
-                else if (h > 38) b = WC_B_SNOW;
-                else b = WC_B_GRASS;
+                else if (y < h - bi->filler_depth) b = WC_B_STONE;
+                else if (y < h) b = (uint8_t)bi->filler;
+                else b = (uint8_t)bi->surface;
                 world[widx(x, y, z)] = b;
             }
             /* caves: carve 3D noise pockets, with rare surface mouths */
@@ -314,38 +336,59 @@ static void gen_world(uint32_t seed)
                 else if (y < 22 && r >= 28 && r < 100) world[widx(x, y, z)] = WC_B_IRON_ORE;
                 else if (r >= 100 && r < 320) world[widx(x, y, z)] = WC_B_COAL_ORE;
             }
-            /* water up to sea level */
+            /* water up to sea level; frozen in the snowy climate */
             if (h < SEA_LEVEL) {
                 for (int y = h + 1; y <= SEA_LEVEL; y++)
                     world[widx(x, y, z)] = WC_B_WATER;
+                if (climate == WC_BIOME_SNOW)
+                    world[widx(x, SEA_LEVEL, z)] = WC_B_ICE;
                 if (world[widx(x, h, z)] == WC_B_SAND &&
                     (hash_u32((uint32_t)x, (uint32_t)z, 3, seed) & 7) == 0)
                     world[widx(x, h, z)] = WC_B_GRAVEL;
             }
         }
     }
-    /* trees and plants on top of the terrain */
+    /* trees and plants on top of the terrain, density from the biome */
     for (int z = 4; z < WZ - 4; z += 3) {
         for (int x = 4; x < WX - 4; x += 3) {
+            int biome = biome_map[z * WX + x];
+            const struct wc_biome_info *bi = &wc_biomes[biome];
             uint32_t r = hash_u32((uint32_t)x, (uint32_t)z, 11, seed);
             int top = top_solid(x, z);
             uint8_t tb = world[widx(x, top, z)];
-            if ((r % 100) < 9 && tb == WC_B_GRASS && top > SEA_LEVEL + 1 &&
-                top < WY - 12) {
+            int can_tree = (biome == WC_BIOME_PLAINS || biome == WC_BIOME_FOREST ||
+                            biome == WC_BIOME_SNOW);
+            if (can_tree && (int)(r % 100) < bi->tree_pct && tb == bi->surface &&
+                top > SEA_LEVEL + 1 && top < WY - 12) {
                 int dx = x - WX / 2, dz = z - WZ / 2;
                 if (dx * dx + dz * dz > 25) put_tree(x, top, z, seed);
-            } else if (tb == WC_B_GRASS && (r % 100) < 22) {
-                uint8_t p = ((r % 100) < 16) ? WC_B_TALL_GRASS : WC_B_FLOWER;
+            } else if (tb == WC_B_GRASS && (int)((r >> 8) % 100) < bi->plant_pct) {
+                uint8_t p = (int)((r >> 16) % 100) < bi->flower_pct
+                                ? WC_B_FLOWER : WC_B_TALL_GRASS;
                 if (top + 1 < WY && world[widx(x, top + 1, z)] == WC_B_AIR)
                     world[widx(x, top + 1, z)] = p;
-            } else if (tb == WC_B_SAND && (r % 100) < 4 && top > SEA_LEVEL) {
-                int ch = 2 + (int)((r >> 8) & 1);
+            } else if (tb == WC_B_SAND && (int)((r >> 8) % 100) < bi->cactus_pct &&
+                       top > SEA_LEVEL) {
+                int ch = 2 + (int)((r >> 20) & 1);
                 for (int i = 1; i <= ch && top + i < WY; i++)
                     if (world[widx(x, top + i, z)] == WC_B_AIR)
                         world[widx(x, top + i, z)] = WC_B_CACTUS;
             }
         }
     }
+}
+
+/* Serial evidence of the biome map: one count per biome of the world. */
+static void log_biomes(void)
+{
+    serial_write("wincraft: biomes");
+    for (int i = 0; i < WC_BIOME_COUNT; i++) {
+        serial_write(" ");
+        serial_write(wc_biomes[i].name);
+        serial_write("=");
+        serial_write_dec((uint64_t)biome_counts[i]);
+    }
+    serial_write("\n");
 }
 
 static inline uint8_t get_block(int x, int y, int z)
@@ -2230,6 +2273,7 @@ static void start_solo(void)
         serial_write("wincraft: world created seed=");
         serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
         serial_write("\n");
+        log_biomes();
     }
     compute_sky();
     was_night = is_night_now;

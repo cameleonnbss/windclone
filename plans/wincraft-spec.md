@@ -1,4 +1,4 @@
-# WinCraft — spécification en 12 étapes
+# WinCraft — spécification en 13 étapes
 
 But final : le jeu le plus proche possible de Minecraft dans WindClone, en
 application Windows 11 (fenêtre, icône Segoe Fluent, menu Démarrer, bureau,
@@ -22,6 +22,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 10 | Survie : santé, faim, régénération, dégâts de chute, mort et réapparition | [x] | `wincraft_survival_test` (règles : faim −1/25 s, régénération +1/4 s à faim ≥ 16, famine −1/4 s à faim 0 jusqu'à la mort, chute −1/bloc au-delà de 4, pain +5 plafonné à 20), test E2E |
 | 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [x] | `wincraft-15-mobs.png`, test E2E (`hostile mob behaviour observed`, `per-mob sounds fire`) |
 | 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [x] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png`, `wincraft-11-panorama.png` |
+| 13 | Biomes : climat (température + humidité), océan, plage, plaines, forêt, désert, neige ; relief et végétation par biome, carte `wincraft: biomes` | [x] | `wincraft-16-biomes.png`, `wincraft_biomes_test`, test E2E |
 
 ## Détail des étapes
 
@@ -101,8 +102,22 @@ inventaire, coffre, blocs modifiés), `options.ini`, menu titre (Solo / Options
 panorama 512×256 du menu titre est peint par programme et défile en continu
 derrière le menu.
 
+### 13. Biomes
+`src/kernel/wincraft_biomes.h` définit le climat (`wc_biome_climate(temp, humid)`) :
+neige si température < −26, désert si température > 30 et humidité < −4, forêt
+si humidité > 12, plaines sinon. `wc_biome_classify(height, temp, humid, sea)`
+donnen océan sous le niveau de la mer, plage jusqu'à mer + 1, puis le climat.
+`gen_world` calcule température (bruit 2D, échelle 48) et humidité (échelle 56)
+par colonne, module la hauteur selon le climat, pose le bloc de surface et le
+sous-sol du biome (sable/grès au désert, neige/glace au froid, herbe/terre
+ailleurs), laisse la neige givrer la surface de l'eau, puis sème arbres,
+herbe, fleurs et cactus selon `wc_biomes[biome]`. Le journal série note
+`wincraft: biomes ocean=N beach=N plains=N forest=N desert=N snow=N`. Règles
+testées dans `tests/cxx/wincraft_biomes_test.cpp`.
+
 ## Tests
 
-- Hôte : `make test-cxx` (dont `wincraft_logic_test`).
-- ISO : `python3 tools/wincraft-test.py windclone.iso` — 55 vérifications,
-  toutes vertes au commit 0.1.533.
+- Hôte : `make test-cxx` (dont `wincraft_logic_test`, `wincraft_survival_test`,
+  `wincraft_biomes_test`).
+- ISO : `python3 tools/wincraft-test.py windclone.iso` — 57 vérifications,
+  toutes vertes au commit 0.1.549.

@@ -1,4 +1,4 @@
-# Horloge — application Windows 11 (0.1.549)
+# Horloge — application Windows 11 (0.1.550)
 
 L'application Horloge (`src/kernel/clockwin.c`, ouverte par `clock` /
 `horloge` dans Exécuter, le menu Démarrer ou la barre des tâches) reprend la
@@ -81,13 +81,13 @@ l'interrupteur, supprime 07:00, ferme/rouvre l'application et exige
 préréglage de 1 min, l'annule, lance 10 s et attend la sonnerie, produit deux
 tours de chronomètre, puis passe le bureau en thème sombre et rouvre Horloge.
 
-Dernier passage sur l'ISO 0.1.549 : vert.
+Dernier passage sur l'ISO 0.1.550 : vert.
 
 Captures réelles (screendump QEMU 1024×768 réduit en 640×480 PNG 128 couleurs pour le dépôt) :
 
 - `captures/horloge-alarmes.png` — liste d'alarmes (05:38 une fois, 07:00 « Reveil » Lundi/Dimanche) avec interrupteurs et corbeille ;
 - `captures/horloge-sonnerie.png` — alarme déclenchée, notification « Horloge » et report 5 min ;
-- `captures/horloge-monde.png` — horloge mondiale (Paris, Londres, New York, Tokyo) et carte heure locale ;
+- `captures/horloge-monde.png` — horloge mondiale (Paris, Londres, New York, Tokyo) et carte locale ;
 - `captures/horloge-sombre.png` — application en thème sombre après bascule du bureau.
 
 ## Limites connues
