@@ -186,6 +186,7 @@ int  desktop_key_char(int ch);
  * Ctrl+N as "new folder" only there, so the browser's next-tab chord reaches
  * the focused program as a control byte. */
 int desktop_explorer_focused(void);
+void desktop_open_explorer(const char *path);
 
 /* True when the focused window is a built-in editor or Explorer that consumes
  * Ctrl+C/V/X as desktop shortcuts. A live program window or the terminal gets

@@ -36,6 +36,22 @@ for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoa
     cp "build/$prog" "$STAGE/bin/$prog"
 done
 
+# Minimal Win32 runtime DLL and the two PE example programs (v0.1.508).
+if [ -f build/win32.dll ]; then
+    mkdir -p "$STAGE/win32"
+    cp build/win32.dll "$STAGE/win32/win32.dll"
+else
+    echo "[mkinitrd] WARNING: build/win32.dll is missing, PE programs cannot load" >&2
+fi
+if [ -d build/apps ]; then
+    mkdir -p "$STAGE/apps"
+    for exe in HelloConsole.exe HelloWindow.exe; do
+        if [ -f "build/apps/$exe" ]; then
+            cp "build/apps/$exe" "$STAGE/apps/$exe"
+        fi
+    done
+fi
+
 # Python test scripts used by the boot self-test and `make test-python`.
 if [ -d tests/python ]; then
     mkdir -p "$STAGE/tests/python"
@@ -45,11 +61,13 @@ fi
 if [ -d lib/python ]; then
     mkdir -p "$STAGE/lib/python"
     cp lib/python/*.py "$STAGE/lib/python/"
-    # The system-report utility is a first-class /bin command too (shebang
-    # #!/bin/mpy); /bin/sh and the kernel shell run it on /bin/mpy.
-    if [ -f lib/python/sysinfo.py ]; then
-        cp lib/python/sysinfo.py "$STAGE/bin/sysinfo"
-    fi
+    # Real system utilities installed as /bin commands with #!/bin/mpy;
+    # /bin/sh and the kernel shell run them on /bin/mpy.
+    for util in sysinfo backup findfile; do
+        if [ -f "lib/python/$util.py" ]; then
+            cp "lib/python/$util.py" "$STAGE/bin/$util"
+        fi
+    done
 fi
 
 # Optional Rust component (present when rustc built it).

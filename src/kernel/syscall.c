@@ -34,6 +34,7 @@
 #include "vfs.h"
 #include "procfs.h"
 #include "usermode.h"
+#include "win32.h"
 #include "disk.h"
 #include "proc.h"
 #include "paging.h"
@@ -2424,6 +2425,14 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = old;
         break;
     }
+
+    case SYS_WIN32:
+        f->rax = (uint64_t)win32_syscall(f);
+        break;
+
+    case SYS_WIN32_RET:
+        f->rax = (uint64_t)win32_syscall_ret(f);
+        break;
 
     case SYS_MMAP:
         f->rax = (uint64_t)sys_mmap_impl(f->rdi, f->rsi, f->rdx, f->r10,

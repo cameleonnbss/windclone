@@ -20,7 +20,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil \
+            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
 
       - name: Fetch Limine boot files
         run: |
@@ -32,6 +33,10 @@ jobs:
 
       - name: Language component tests (C++ core, Rust modules, Python interpreter)
         run: make test-cxx test-rust test-python
+
+      - name: PE32+ loader and Win32 runtime (WIN32.DLL examples in QEMU)
+        timeout-minutes: 8
+        run: make test-pe
 
       - name: Kernel boot/perf audit (boot timings, heap, frame cost, benchmarks)
         timeout-minutes: 5
@@ -99,7 +104,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil \
+            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
 
       - name: Fetch Limine boot files
         run: |

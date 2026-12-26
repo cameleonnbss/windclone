@@ -89,6 +89,12 @@ int  shell_program_exit_code(int slot);
 void shell_program_draw(int slot, int x, int y, int width, int height);
 
 /* Run a .bat file from any path (desktop file association). */
+/* Win32 program window surface (v0.1.502): open a desktop window, hand it a
+ * pixel frame (0xRRGGBB) and close it. */
+int  shell_win32_surface_open(const char *title);
+void shell_win32_surface_put(int slot, const uint32_t *px, int w, int h);
+void shell_win32_surface_close(int slot);
+
 int  shell_run_bat_file(const char *path);
 
 /* Non-zero when any program surface changed since it was last painted, so a

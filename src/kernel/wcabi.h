@@ -300,7 +300,7 @@
 #define SYS_SIGSUSPEND 94   /* (mask) -> -EINTR after a handler              */
 #define SYS_SIGWAIT    95   /* (set, int *sig) -> 0 or -err                  */
 #define SYS_SIGRETURN  96   /* () internal: return from a user handler       */
-#define SYS_MSYNC      97   /* (addr, len, flags) -> 0 or -err               */
+#define SYS_MSYNC      99   /* (addr, len, flags) -> 0 or -err (97/98 Win32) */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -342,6 +342,18 @@ struct wc_sigaction {
     uint64_t flags;     /* reserved, must be zero                            */
     uint64_t reserved;
 };
+/* --- Win32 runtime bridge (v0.1.508) -----------------------------------
+ * A PE program never calls the kernel directly: every Win32 function it
+ * imports is a stub inside WIN32.DLL that puts the API number (win32_api.h)
+ * in r10 and raises SYS_WIN32. The Win32 arguments stay in the Windows x64
+ * registers rcx, rdx, r8, r9 (and on the stack beyond four), which the syscall
+ * stub already saves, so one call number carries the whole API set. rdi and
+ * rsi are unused by SYS_WIN32. SYS_WIN32_RET comes from the tiny user stub a
+ * window procedure returns into after the kernel made an upcall for WM_PAINT:
+ * it tells the handler the outer syscall frame can be resumed. 91 and 92 are
+ * already SYS_FCNTL and SYS_SIGACTION on main, so the bridge starts at 97. */
+#define SYS_WIN32      97
+#define SYS_WIN32_RET  98
 
 /* --- mmap / poll / select (v0.1.488) ----------------------------------- */
 #define WC_PROT_NONE   0

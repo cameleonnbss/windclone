@@ -191,7 +191,9 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 94 | `sigsuspend` | Atomically install a mask and sleep until a signal arrives |
 | 95 | `sigwait` | Wait for one signal from a set |
 | 96 | `sigreturn` | Return from a user handler through the kernel trampoline |
-| 97 | `msync` | Write present shared file-mapped pages back to the file (`MS_SYNC`/`MS_ASYNC`/`MS_INVALIDATE`) |
+| 99 | `msync` | Write present shared file-mapped pages back to the file (`MS_SYNC`/`MS_ASYNC`/`MS_INVALIDATE`) |
+
+(`97` and `98` are the Win32 bridge calls `SYS_WIN32` and `SYS_WIN32_RET`.)
 
 Signals `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGILL`, `SIGABRT`, `SIGFPE`,
 `SIGKILL`, `SIGSEGV`, `SIGPIPE`, `SIGALRM`, `SIGUSR1`, `SIGUSR2`, `SIGTERM`,
@@ -275,11 +277,17 @@ read/write/seek/readline/readlines, `import` from disk (`sys.path` contains
 `""`, `/lib/python` and `/tests/python`), `sys.argv`, and `range`, `len`,
 `sorted`, `sum`, `str`, `int`, `round`, etc.
 
-Two OS utilities are written in embedded Python and shipped in
-`/lib/python`: `sysinfo.py` (reads `/proc/version`, `/proc/uptime`,
-`/proc/meminfo`, `/sys/kernel/hostname`) and `wordcount.py FILE` (wc-style
-lines/words/bytes); `wclib.py` is an importable helper module. The REPL
-echoes input and prompts on a terminal, and stays quiet when stdin is a pipe.
+OS utilities are written in embedded Python and shipped in `/lib/python`:
+`sysinfo.py` (reads `/proc/version`, `/proc/uptime`, `/proc/meminfo`,
+`/sys/kernel/hostname`), `wordcount.py FILE` (wc-style lines/words/bytes),
+`backup.py SRC_DIR [OUT.tar]` (recursive plain ustar tar archive) and
+`findfile.py PATTERN [START_DIR]` or `-c TEXT [START_DIR]` (recursive file
+name/content search); `wclib.py` is an importable helper module. The Python
+`os` module on the VFS provides `listdir`, `stat`, `mkdir`, `remove`,
+`rmdir`, `rename`, `chdir`, `getcwd` and `sync`. `sysinfo`, `backup` and
+`findfile` are also installed as `/bin` commands (`#!/bin/mpy`) and run from
+`/bin/sh` and cmd. The REPL echoes input and prompts on a terminal, and stays
+quiet when stdin is a pipe.
 
 `make test-python` boots the ISO headless and checks the script markers
 produced by the boot self-test: the original scripts plus `float.py`,
@@ -290,7 +298,8 @@ utilities) as a scheduled process. `python3 tools/qemu-desktop.py
 windclone.iso mpyrepl` drives the interactive REPL in the terminal (prompt,
 expression, multiline block). The same marker `step: python ok (MicroPython
 interpreter /bin/mpy, scripts via /bin/sh)` is required by the BIOS/UEFI
-boot checks.
+boot checks. `backup` and `findfile` are exercised by the boot self-test
+(`PYTEST backup`, `PYTEST findfile` markers).
 
 ## Base tools in `/bin`
 

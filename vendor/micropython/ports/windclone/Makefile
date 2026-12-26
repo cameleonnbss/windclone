@@ -34,8 +34,8 @@ LDFLAGS += -T $(REPO)/linkers/user.ld -nostdlib -static -no-pie \
     -z max-page-size=0x1000 -z noexecstack -Wl,--build-id=none -Wl,-s
 LD = $(CC)
 
-SRC_C = main.c port.c math.c
-SRC_QSTR += main.c port.c
+SRC_C = main.c port.c math.c modos.c
+SRC_QSTR += main.c port.c modos.c
 LGCC := $(shell $(CC) -print-libgcc-file-name)
 OBJ += $(addprefix $(BUILD)/, $(SRC_C:.c=.o))
 OBJ += $(PY_CORE_O)

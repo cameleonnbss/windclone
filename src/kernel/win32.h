@@ -1,0 +1,64 @@
+/* WindClone — the minimal Win32 runtime behind WIN32.DLL (v0.1.508).
+ *
+ * WIN32.DLL is a real PE32+ DLL the loader maps next to the program. Each
+ * exported function is a four-instruction ring-3 stub that raises SYS_WIN32
+ * with the function's number in r10; this file answers those numbers in the
+ * kernel. The Win32 arguments arrive in the Windows x64 registers rcx, rdx,
+ * r8, r9 (and on the user stack for the rare fifth argument), which the
+ * syscall stub has already saved in struct syscall_frame.
+ *
+ * The runtime is deliberately a small, honest subset: the functions in
+ * win32_api.h and no others. Every user pointer is checked page by page
+ * against the user window before the kernel reads or writes it.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_WIN32_H
+#define WINDCLONE_WIN32_H
+
+#include <stdint.h>
+
+struct syscall_frame;
+
+/* Fixed places in the program's own address space (all inside the 2 GiB user
+ * window in usermode.h, so user_range_ok() accepts every one of them). */
+/* These sit inside the ring-3 user window (USER_BASE..USER_ADDR_LIMIT at
+ * 0x80000000) and above the kernel's own low mappings: FB_VIRT at 0x10000000
+ * (framebuffer) and PROC_MMAP_BASE 0x10000000..0x20000000. */
+#define PE_LOAD_BASE    0x40000000ULL   /* exe image, relocated here if needed */
+#define PE_DLL_BASE     0x50000000ULL   /* WIN32.DLL                            */
+#define PE_HEAP_BASE    0x60000000ULL   /* HeapAlloc bump region                */
+#define PE_HEAP_SIZE    0x00100000ULL   /* 1 MiB, mapped as user RW pages       */
+#define PE_PARAM_BASE   0x62000000ULL   /* one page: command line string        */
+#define PE_TLS_BLOCK    0x63000000ULL   /* copied TLS template                  */
+#define PE_TLS_ARRAY    0x63001000ULL   /* ThreadLocalStoragePointer array      */
+#define PE_TEB_BASE     0x63002000ULL   /* minimal TEB (IA32_GS_BASE)           */
+#define PE_PEB_BASE     0x63003000ULL   /* minimal PEB (ImageBaseAddress)       */
+#define PE_STUB_BASE    0x64000000ULL   /* entry thunk + syscall return stub    */
+
+/* What the loader tells the runtime before entering ring 3. */
+struct win32_run_info {
+    uint64_t exe_base;
+    uint64_t dll_base;
+    uint64_t cmdline;      /* user VA of the NUL-terminated command line */
+    uint64_t ret_stub;     /* user VA of the `int 0x80` return stub       */
+};
+
+void win32_begin(const struct win32_run_info *info);
+void win32_end(void);
+
+/* Answer one SYS_WIN32 call. Returns the value for rax. May rewrite `f`
+ * (rip/rsp/registers) for a WM_PAINT callback upcall; when it does, the
+ * stub's iretq enters the window procedure and SYS_WIN32_RET resumes `f`. */
+int64_t win32_syscall(struct syscall_frame *f);
+
+/* Answer the return from a window procedure the kernel called. Returns the
+ * window procedure's result, and copies the saved outer frame back into `f`. */
+int64_t win32_syscall_ret(struct syscall_frame *f);
+
+/* The message the loader calls: load, relocate, resolve imports, set up TLS
+ * and run `path` in ring 3. Returns 0 after a completed run, -1 on refusal. */
+int pe_win32_run(const char *path, int *exit_code, int argc,
+                 const char *const *argv);
+
+#endif

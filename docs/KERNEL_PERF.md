@@ -481,3 +481,69 @@ report on `/tmp/sysinfo.txt`.
 `report saved: /tmp/sysinfo.txt`, existing `PYTEST sysinfo` / `PYTEST mem`)
 alongside the other script markers; `tools/local-test.sh` requires the same
 report lines in the startup boot log.
+
+## Rust update package verifier: wc_update used by update.c (0.1.505)
+
+`rust/wc_update.rs` is a no_std Rust module that owns verification of staged
+`WCUPD1` update packages: header parsing (`version=`, `sha256=`, `length=`,
+CRLF-tolerant line scanner), the version rule shared with `sysinfo.c`, payload
+bounds checks, SHA-256 (FIPS 180-4, no allocation) over the payload and exact
+64-character lowercase comparison against the declared digest. The C wrapper
+`update_verify_package()` in `src/kernel/update.c` now calls the Rust C ABI
+`wc_upd_verify()`, so both the Settings Update page and the boot-time
+`/update/staged.pkg` apply path use the Rust verifier. The Rust code uses
+checked helper bounds and no libcore panic/bcmp calls, so the kernel links
+without new runtime symbols.
+
+`make test-rust` adds `build/wc_update_test` (SHA-256 vectors including the
+two-block padding case, valid package, bad magic/version, length errors, hash
+mismatch, CRLF header and C ABI null handling). The boot self-test prints
+`rust: wc_update selftest ...` and `step: rust update ok (wc_update no_std
+package verifier for update.c)`, and `tools/local-test.sh` requires them.
+
+## C++ Notepad layout engine: ribbon, tabs and editor metrics (0.1.507)
+
+`src/kernel/notewin_layout.hpp` owns the Bloc-notes UI layout, and
+`notewin_layout.cpp` exposes it to `notewin.c` through `notewin_layout.h`.
+The Fluent ribbon is now a 12-button model whose widths come from a measured
+label callback (`gfx_text_ui_width` in the kernel): drawing and clicking both
+use the same button rects, hover/open highlights and accent underline, and
+the old `note_police_x()`/`note_format_x()` walks are replaced by the
+`Police`/`Format` dropdown anchors. The Font and Format dropdowns expose
+their panel rects and hit zones (row index / wrap toggle) from C++. The tab
+strip clamps tab width to 60..160 px and reports tab clicks, close zones and
+the plus button. The editor uses the C++ line-height rule (selected typeface
+and zoom, 8 px floor), wrap column count, and a caret-column hit test driven
+by the selected scaled font measure (`gfx_text_ui_*scaled_width`), so a click
+in the text area lands on the measured glyph midpoint. The module stays
+freestanding (no libstdc++, no exceptions/RTTI).
+
+`make test-cxx` adds `tests/cxx/notewin_layout_test.cpp` (ribbon widths and
+hit zones, dropdowns, tab strip clamping/close/plus, line height, wrap
+columns, caret columns with fake measures). The boot self-test prints
+`cxx: notewin layout selftest ...` and `step: cxx notewin layout ok ...`,
+and `tools/local-test.sh` requires them.
+
+## Embedded Python system utilities: module os, /bin/backup and /bin/findfile (0.1.509)
+
+The MicroPython port now registers a real `os` module (`modos.c`, on the
+WindClone VFS syscalls): `listdir`, `stat` (mode, size, mtime, type, uid,
+gid), `mkdir`, `remove`/`unlink`, `rmdir`, `rename`, `chdir`, `getcwd` and
+`sync`. Two system utilities written in Python are installed both under
+`/lib/python` and as `/bin` commands with a `#!/bin/mpy` shebang, so `/bin/sh`
+and the kernel cmd shell launch them through `/bin/mpy`:
+
+- `/bin/backup SRC_DIR [OUT.tar]`: recursive archive into a plain ustar tar
+  (512-byte blocks, directory entries, base folder as root entry, two zero
+  end blocks), using `os.listdir`/`os.stat` and `open()`.
+- `/bin/findfile PATTERN [START_DIR]`: recursive name search (substring or
+  `*`/`?` wildcard) and `/bin/findfile -c TEXT [START_DIR]` content search,
+  skipping `/proc`, `/sys`, `/dev` and `/net`; exits 1 when nothing matches.
+
+The boot self-test archives `/tests/python` to `/tmp/backup.tar` and checks
+the tar header/name/payload inline, then runs `findfile` in both modes from a
+second `/bin/sh -c` (the first boot command stays under the shell lexer's
+`SH_TOK_MAX` budget). `make test-python` and `tools/local-test.sh` require
+the backup/findfile markers; the cmd prompt path (`shell_launch` on a typed
+line) was checked in a QEMU desktop run with a program window, exit code 0
+and the same backup/findfile output.

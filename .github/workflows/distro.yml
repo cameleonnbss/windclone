@@ -15,7 +15,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil \
+            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
 
       - name: Fetch Limine boot files
         run: |

@@ -29,6 +29,7 @@ int explorer_key(int ch);
 /* Open a location from outside: "docs", "tmp/Projets". Also logs the tab the
  * way the old tab strip did, so the serial contract stays readable. */
 void explorer_open_at(const char *path);
+void explorer_open_path(const char *full);
 const char *explorer_current_path(void);
 
 /* Public wrappers for desktop keyboard shortcuts. */
