@@ -5403,6 +5403,7 @@ enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE };
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
 static int ctx_x, ctx_y;
+static int ctx_sub;   /* -1 closed, 0 Affichage, 1 Trier par, 2 Nouveau */
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -5411,6 +5412,7 @@ static void ctx_close(void)
     if (!ctx_open)
         return;
     ctx_open = 0;
+    ctx_sub = -1;
     klog("wm: context menu closed");
 }
 
@@ -5421,7 +5423,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 16;
+        return 7;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -5473,22 +5475,13 @@ static const char *ctx_label(int row)
     }
 
     switch (row) {
-    case 0:  return "Actualiser";
-    case 1:  return "Aligner sur la grille";
-    case 8:  return "Trier par nom";
-    case 10: return "Trier par type";
-    case 11: return "Trier par date";
-    case 12: return "Trier par taille";
-    case 13: return "Taille des icones : petite";
-    case 14: return "Taille des icones : moyenne";
-    case 15: return "Taille des icones : grande";
-    case 2:  return "Nouveau dossier";
-    case 3:  return "Affichage";
-    case 4:  return tr("parametres_daffichage");
-    case 5:  return "Panneau de configuration";
-    case 6:  return "Editeur de registre";
-    case 7:  return "Nouveau document texte";
-    case 9:  return "Coller";
+    case 0: return "Affichage";
+    case 1: return "Trier par";
+    case 2: return "Actualiser";
+    case 3: return "Nouveau";
+    case 4: return "Coller";
+    case 5: return tr("parametres_daffichage");
+    case 6: return "Personnaliser";
     default: return "";
     }
 }
@@ -5522,6 +5515,73 @@ static void ctx_place(int mx, int my, int W, int H)
         ctx_x = 4;
     if (ctx_y < 4)
         ctx_y = 4;
+}
+
+/* Windows 11 submenus of the desktop context menu. The geometry is shared by
+ * the painter and the hit test so a click can never land on another row. */
+#define CTX_SUB_W 196
+static int ctx_sub_count(void)
+{
+    if (ctx_sub < 0 || ctx_sub > 2)
+        return 0;
+    return ctx_sub == 2 ? 2 : 4;
+}
+
+static const char *ctx_sub_label(int i)
+{
+    if (ctx_sub == 0) {
+        switch (i) {
+        case 0: return "Petites icones";
+        case 1: return "Icones moyennes";
+        case 2: return "Grandes icones";
+        default: return "Aligner sur la grille";
+        }
+    }
+    if (ctx_sub == 1) {
+        switch (i) {
+        case 0: return "Nom";
+        case 1: return "Date de modification";
+        case 2: return "Type";
+        default: return "Taille";
+        }
+    }
+    return i == 0 ? "Dossier" : "Document texte";
+}
+
+static void ctx_sub_rect(int W, int H, int *sx, int *sy)
+{
+    int n = ctx_sub_count();
+    int sw = CTX_SUB_W;
+    int sh = n * CTX_ROW + CTX_PAD * 2;
+    int parent_row = ctx_sub == 0 ? 0 : (ctx_sub == 1 ? 1 : 3);
+    int x = ctx_x + CTX_W - 2;
+    if (x + sw > W - 4)
+        x = ctx_x - sw + 2;
+    if (x < 4)
+        x = 4;
+    int y = ctx_y + CTX_PAD + parent_row * CTX_ROW - 2;
+    if (y + sh > H - TASKBAR_H - 4)
+        y = H - TASKBAR_H - 4 - sh;
+    if (y < 4)
+        y = 4;
+    *sx = x;
+    *sy = y;
+}
+
+static int ctx_sub_item_at(int mx, int my, int W, int H)
+{
+    if (ctx_kind != CTX_DESKTOP || ctx_sub < 0)
+        return -1;
+    int sx, sy;
+    ctx_sub_rect(W, H, &sx, &sy);
+    int n = ctx_sub_count();
+    if (mx < sx || mx >= sx + CTX_SUB_W ||
+        my < sy + CTX_PAD || my >= sy + CTX_PAD + n * CTX_ROW)
+        return -1;
+    int item = (my - sy - CTX_PAD) / CTX_ROW;
+    if (item < 0 || item >= n)
+        return -1;
+    return item;
 }
 
 /* One wallpaper rule, two entry points (Ctrl+Alt+W and the desktop menu), so
@@ -5681,7 +5741,7 @@ static void desk_align_all(int W, int H)
     painted_once = 0;
 }
 
-static void ctx_act(int row, int W, int H)
+static void ctx_act_legacy(int row, int W, int H)
 {
     int kind = ctx_kind;
     int id = ctx_win;
@@ -6056,24 +6116,134 @@ static void ctx_act(int row, int W, int H)
     }
 }
 
-static void draw_ctx(void)
+static void ctx_sub_act(int item, int W, int H)
+{
+    int sub = ctx_sub;
+    if (sub == 0) {
+        if (item == 0) ctx_act_legacy(13, W, H);
+        else if (item == 1) ctx_act_legacy(14, W, H);
+        else if (item == 2) ctx_act_legacy(15, W, H);
+        else ctx_act_legacy(1, W, H);
+    } else if (sub == 1) {
+        if (item == 0) ctx_act_legacy(8, W, H);
+        else if (item == 1) ctx_act_legacy(11, W, H);
+        else if (item == 2) ctx_act_legacy(10, W, H);
+        else ctx_act_legacy(12, W, H);
+    } else if (sub == 2) {
+        if (item == 0) ctx_act_legacy(2, W, H);
+        else ctx_act_legacy(7, W, H);
+    } else {
+        ctx_close();
+    }
+    painted_once = 0;
+}
+
+static void ctx_act(int row, int W, int H)
+{
+    if (ctx_kind == CTX_DESKTOP) {
+        if (row == 0) {
+            ctx_sub = 0;
+            klog("wm: desktop submenu affichage");
+            painted_once = 0;
+            return;
+        }
+        if (row == 1) {
+            ctx_sub = 1;
+            klog("wm: desktop submenu trier");
+            painted_once = 0;
+            return;
+        }
+        if (row == 2) {
+            ctx_act_legacy(0, W, H);
+            return;
+        }
+        if (row == 3) {
+            ctx_sub = 2;
+            klog("wm: desktop submenu nouveau");
+            painted_once = 0;
+            return;
+        }
+        if (row == 4) {
+            ctx_act_legacy(9, W, H);
+            return;
+        }
+        if (row == 5) {
+            ctx_close();
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            settings_open_page(6);
+            serial_write("wm: desktop display settings\n");
+            painted_once = 0;
+            return;
+        }
+        if (row == 6) {
+            ctx_close();
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            settings_open_page(1);
+            serial_write("wm: desktop personalize\n");
+            painted_once = 0;
+            return;
+        }
+        return;
+    }
+    ctx_act_legacy(row, W, H);
+}
+
+static void draw_ctx(int W, int H)
 {
     int h = ctx_height();
     int hot = ctx_row_at(mouse_x(), mouse_y());
+    int active_sub = ctx_kind == CTX_DESKTOP ? ctx_sub : -1;
 
     gfx_shadow_round(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, 22, 7, 150);
     gfx_round_rect(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, C_CHROME_EDGE);
     gfx_round_rect(ctx_x + 1, ctx_y + 1, CTX_W - 2, h - 2,
                    WIN_RADIUS - 1, C_BODY);
 
+    if (ctx_kind == CTX_DESKTOP) {
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 4 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 5 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+    }
+
     for (int i = 0; i < ctx_rows(); i++) {
         int ry = ctx_y + CTX_PAD + i * CTX_ROW;
-        if (i == hot)
+        int row_open = (ctx_kind == CTX_DESKTOP) &&
+                       ((i == 0 && active_sub == 0) || (i == 1 && active_sub == 1) ||
+                        (i == 3 && active_sub == 2));
+        if (i == hot || row_open)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
         uint32_t col = C_INK;
-        if (i == 9 && fileclip_count() <= 0) col = C_MUTED;
+        if (ctx_kind == CTX_DESKTOP && i == 4 && fileclip_count() <= 0) col = C_MUTED;
         if (ctx_kind == CTX_ICON && icons[ctx_icon].win == WIN_TRASH && i == 2 && trash_count() == 0) col = C_MUTED;
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
+        if (ctx_kind == CTX_DESKTOP && (i == 0 || i == 1 || i == 3))
+            gfx_text_ui(ctx_x + CTX_W - 18, ry + 8, ">", C_MUTED);
+    }
+
+    if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+        int sx, sy;
+        ctx_sub_rect(W, H, &sx, &sy);
+        int n = ctx_sub_count();
+        int sh = n * CTX_ROW + CTX_PAD * 2;
+        int hover = ctx_sub_item_at(mouse_x(), mouse_y(), W, H);
+        gfx_shadow_round(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, 22, 7, 150);
+        gfx_round_rect(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, C_CHROME_EDGE);
+        gfx_round_rect(sx + 1, sy + 1, CTX_SUB_W - 2, sh - 2, WIN_RADIUS - 1, C_BODY);
+        for (int i = 0; i < n; i++) {
+            int iy = sy + CTX_PAD + i * CTX_ROW;
+            if (i == hover)
+                gfx_round_rect(sx + 4, iy, CTX_SUB_W - 8, CTX_ROW - 2, 4, C_HOVER);
+            gfx_text_ui(sx + 12, iy + 8, ctx_sub_label(i), C_INK);
+            int active = 0;
+            if (ctx_sub == 0 && i < 3) active = desktop_icon_size == i;
+            else if (ctx_sub == 1) {
+                int mode = i == 0 ? 1 : (i == 1 ? 3 : (i == 2 ? 2 : 4));
+                active = desktop_sort_mode == mode;
+            }
+            if (active)
+                gfx_text_ui(sx + CTX_SUB_W - 16, iy + 8, "•", C_ACCENT);
+        }
     }
 }
 
@@ -6668,6 +6838,7 @@ static void handle_right_press(int mx, int my, int W, int H)
         ctx_win = -1;
         ctx_x = mx;
         ctx_y = my - 2 * 22;
+        ctx_sub = -1;
         ctx_open = 1;
         ctx_place(ctx_x, ctx_y, W, H);
         painted_once = 0;
@@ -6705,10 +6876,13 @@ static void handle_right_press(int mx, int my, int W, int H)
         ctx_kind = id >= 0 ? CTX_TITLE : CTX_DESKTOP;
         ctx_win = id;
     }
+    ctx_sub = -1;
     ctx_open = 1;
     ctx_place(mx, my, W, H);
     painted_once = 0;
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
+    if (ctx_kind == CTX_DESKTOP)
+        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser\n");
 }
 
 /* --- the Run dialog (v0.1.73) ------------------------------------------
@@ -8835,6 +9009,7 @@ void desktop_key(int ev)
             ctx_win = id;
             ctx_x = wins[id].x;
             ctx_y = wins[id].y;
+            ctx_sub = -1;
             ctx_open = 1;
             ctx_place(ctx_x, ctx_y, W, H);
             painted_once = 0;
@@ -10463,6 +10638,18 @@ static void handle_press(int mx, int my, int W, int H)
      * menu does: a row runs its action, anywhere else dismisses the panel and
      * stops there. */
     if (ctx_open) {
+        if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            int item = ctx_sub_item_at(mx, my, W, H);
+            if (item >= 0) {
+                ctx_sub_act(item, W, H);
+                return;
+            }
+            if (ctx_row_at(mx, my) < 0) {
+                ctx_close();
+                painted_once = 0;
+                return;
+            }
+        }
         int row = ctx_row_at(mx, my);
         if (row >= 0)
             ctx_act(row, W, H);
@@ -15037,7 +15224,7 @@ void desktop_frame(void)
     if (search_open)
         draw_search(W, H);
     if (ctx_open)
-        draw_ctx();                    /* the second button's menu              */
+        draw_ctx(W, H);                /* the second button's menu              */
     if (clock_ctx_open)
         draw_clock_ctx();
     draw_switcher(W, H);               /* and the switcher above everything */

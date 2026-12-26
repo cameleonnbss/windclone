@@ -392,10 +392,10 @@ jobs:
           python3 tools/qemu-desktop.py windclone.iso trashdesk > /tmp/shot-trashdesk.log 2>&1
           echo "=== trashdesk log ==="; cat /tmp/shot-trashdesk.log
           echo "=== SERIAL LOG (trashdesk) ==="
-          grep -aE "desk: file created|trash: file listed|desk: file restored" /tmp/wc-wm.log
+          grep -aE "desk: file created|wm: desktop file deleted EssaiSuppr|desk: file restored" /tmp/wc-wm.log
           python3 - <<'PY'
           txt = open('/tmp/wc-wm.log', 'rb').read().decode('latin-1', 'replace')
-          for m in ("desk: file created", "trash: file listed", "desk: file restored"):
+          for m in ("desk: file created", "wm: desktop file deleted EssaiSuppr", "desk: file restored"):
               if m not in txt:
                   print('::error title=trashdesk::missing ' + m)
                   tail = txt.strip().splitlines()[-20:]
@@ -594,7 +594,8 @@ jobs:
               two = open('/tmp/wc-settings-boot2.log','rb').read().decode('latin-1','replace')
           except FileNotFoundError:
               one = two = open('/tmp/shot-settings.log','rb').read().decode('latin-1','replace')
-          need1 = ["wm: context menu desktop", "wm: desktop display settings",
+          need1 = ["wm: context menu desktop", "wm: desktop personalize",
+                   "settings: page personalization",
                    "settings: icon size 2", "settings: accent 2",
                    "settings: page time_language", "settings: time format 12"]
           for n in need1:

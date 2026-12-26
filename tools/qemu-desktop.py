@@ -412,7 +412,7 @@ def tray_hidden_nitems(log=None):
 BTN_W, BTN_DY, BTN_H = 46, 0, 38
 TASK_X, TASK_W, TASK_GAP = 132, 168, 6
 START_X, START_W = 12, 110
-ICON_X, ICON_W = 28, 52
+ICON_X, ICON_W, ICON_H = 28, 52, 74
 MENU_X, MENU_W = START_X, 600
 MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 52, 26, 48, 8
 MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H, MENU_FREQ_H = 88, 6, 34, 76
@@ -1593,8 +1593,9 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: shortcut Alt\+F4 'Calculatrice'")
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
+        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser")
         mark = len(read_log())
-        mon.click(W // 2 + 40, 24 + 4 + 11)
+        _desk_menu_click(mon, W // 2, 24, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
 
     elif sc == "deleteoui":
@@ -2298,20 +2299,31 @@ def scenario_actions(sc, mon, W, H):
         # Create a text file on the desktop, delete it to trash, restore it.
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
-        mon.click(W // 2 + 40, 24 + 4 + 7 * 22)
+        _desk_menu_click(mon, W // 2, 24, 3, 1)   # Nouveau > Document texte
         wait_serial(r"desk: file created")
-        time.sleep(0.5)
-        mon.click(108 + ICON_W // 2, 28 + ICON_H // 2)
-        time.sleep(0.3)
-        mon.key("del")
-        wait_serial(r"trash: file listed")
-        # open explorer on Corbeille and restore
-        mon.double_click(ICON_X + ICON_W // 2, 348 + 30)
+        wait_serial(r"wm: notewin opened /Bureau/Nouveau document texte\.txt")
+        mon.key("alt-f4")                         # close the fresh Notepad over the desktop
+        wait_serial(r"wm: window closed")
+        time.sleep(0.4)
+        mon.type_text("EssaiSuppr")                # commit the inline desktop rename
+        mon.key("ret")
+        time.sleep(0.4)
+        # Use the file's own desktop context menu, like Windows.
+        mon.right_click(108 + 40, 28 + 40)
+        wait_serial(r"wm: context menu desktop")
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 4 * 22 + 11)  # Supprimer
+        wait_serial(r"wm: desktop file deleted EssaiSuppr")
+        # open Explorer, go to Corbeille and restore all
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        time.sleep(1.0)
-        mon.click(400, 215)
-        time.sleep(0.3)
-        mon.click(770, 118)
+        mon.click(500, 185)
+        wait_serial(r"wm: explorer address edit")
+        mon.type_text("Corbeille")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address Corbeille")
+        time.sleep(0.7)
+        mon.type_text("a")
+        wait_serial(r"wm: explorer restore all")
         wait_serial(r"desk: file restored", timeout=30)
 
     elif sc == "localplay":
@@ -3546,7 +3558,7 @@ def scenario_actions(sc, mon, W, H):
         mon.right_click(700, 150)
         wait_serial(r"wm: context menu desktop")
         mark = len(read_log())
-        mon.click(740, 165)
+        _desk_menu_click(mon, 700, 150, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
         mon.click(134, 54)                         # select propsd.txt
         time.sleep(0.2)
@@ -3939,7 +3951,7 @@ def scenario_actions(sc, mon, W, H):
         mon.right_click(700, 150)
         wait_serial(r"wm: context menu desktop")
         mark = len(read_log())
-        mon.click(740, 150 + 4 + 11)
+        _desk_menu_click(mon, 700, 150, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
 
         mon.drag(134, 145, 0, -80)            # dragdrop.txt (slot 1) -> cible (slot 0)
@@ -4556,7 +4568,9 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "ctxmenu":
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
-        mon.click(W // 2 + 40, 24 + 4 + 2 * 22 + 11)   # Nouveau dossier
+        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser")
+        _desk_menu_click(mon, W // 2, 24, 3, 0)   # Nouveau > Dossier
+        wait_serial(r"wm: desktop submenu nouveau")
         wait_serial(r"wm: desktop new folder")
         mon.type_text("DossierTest")
         mon.key("ret")
@@ -10906,7 +10920,9 @@ MARKERS = {
                   "photo: opened Bureau"],
     "theme": ["wm: wallpaper style 2", "settings: theme dark", "wm: theme dark",
               "settings: values ", "theme=dark wall=2"],
-    "ctxmenu":   ["wm: context menu desktop", "wm: desktop new folder",
+    "ctxmenu":   ["wm: context menu desktop",
+                  "wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser",
+                  "wm: desktop submenu nouveau", "wm: desktop new folder",
                   "wm: desktop file deleted"],
     "alttab":    ["wm: switcher", "wm: switched to", "wm: switcher cancelled"],
     "snaprestore": ["wm: snapped", "wm: window restored"],
@@ -11078,7 +11094,8 @@ MARKERS = {
                   "wm: login layout azerty", "wm: login session layout=azerty password=0",
                   "wm: login locked", "wm: unlocked",
                   "wm: login session user=user"],
-    "settings": ["wm: desktop display settings", "settings: icon size 2",
+    "settings": ["wm: desktop personalize", "settings: page personalization",
+                 "settings: icon size 2",
                  "settings: accent 2", "settings: time format 12",
                  "settings: values iconsize=2 timeformat=12 accent=2"],
     "explorerview": ["wm: explorer restored path docs view 2 sort 3 asc 0",
@@ -11095,6 +11112,8 @@ MARKERS = {
                  "trash: moved jeter.txt",
                  "wm: desktop file moved garde.txt x=192 y=456",
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
+    "trashdesk": ["desk: file created", "wm: desktop file deleted EssaiSuppr",
+                  "desk: file restored"],
     "explorer2": ["wm: explorer address docs", "wm: explorer address tmp",
                   "wm: explorer mkdir tmp/cible", "wm: explorer copy tmp/gros",
                   "wm: explorer paste tmp/gros -> tmp/gros - Copie",
@@ -12007,8 +12026,9 @@ def run_settings_scenario(iso, shot=None):
         # Desktop context menu -> Personnaliser opens the Personalisation page.
         mon.right_click(W // 2, 24)
         _settings_wait(log1, r"wm: context menu desktop", 30)
-        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
-        _settings_wait(log1, r"wm: desktop display settings", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait(log1, r"wm: desktop personalize", 30)
+        _settings_wait(log1, r"settings: page personalization", 30)
         # Icon size 56 px (index 2), then purple accent (index 2).
         mon.click(758, 381)
         _settings_wait(log1, r"settings: icon size 2", 30)
@@ -12292,8 +12312,9 @@ def run_theme_scenario(iso, shot=None):
     try:
         mon.right_click(W // 2, 24)
         _settings_wait(log1, r"wm: context menu desktop", 30)
-        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
-        _settings_wait(log1, r"wm: desktop display settings", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait(log1, r"wm: desktop personalize", 30)
+        _settings_wait(log1, r"settings: page personalization", 30)
         time.sleep(0.4)
         mon.click(614, 250)                    # wallpaper Aurore (style 2)
         _settings_wait(log1, r"settings: wallpaper 2", 30)
@@ -12407,6 +12428,19 @@ def _log_size(log):
         return 0
 
 
+def _desk_menu_click(mon, x, y, row, subrow=None, W=1024):
+    """Click a row of the Windows 11 desktop context menu (and its submenu).
+    Geometry mirrors desktop.c: CTX_ROW=22, CTX_PAD=4, submenu width=196."""
+    mon.click(x + 40, y + 4 + row * 22 + 11)
+    if subrow is not None:
+        time.sleep(0.25)
+        sx = x + 198
+        if sx + 196 > W - 4:
+            sx = x - 196 + 2
+        sy = y + 4 + row * 22 - 2 + 4 + subrow * 22 + 11
+        mon.click(sx + 98, sy)
+
+
 def _ui_term_type(mon, W, H, text):
     tw = min(TERM_W, W - 40)
     tx = W - tw - 48
@@ -12419,11 +12453,14 @@ def _ui_term_type(mon, W, H, text):
 def _ui_open_settings_page(mon, log, page_index, key):
     mon.right_click(512, 24)
     _settings_wait(log, r"wm: context menu desktop", 30)
-    mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)
-    _settings_wait(log, r"wm: desktop display settings", 30)
+    _desk_menu_click(mon, 512, 24, 6)
+    _settings_wait(log, r"wm: desktop personalize", 30)
+    _settings_wait(log, r"settings: page personalization", 30)
     time.sleep(0.3)
-    mon.click(191, 88 + 104 + page_index * 33 + 17)
-    _settings_wait(log, r"settings: page " + key, 30)
+    if page_index != 1:
+        mark = _log_size(log)
+        mon.click(191, 88 + 104 + page_index * 33 + 17)
+        _settings_wait_after(log, mark, r"settings: page " + key, 30)
     time.sleep(0.3)
 
 
@@ -14915,8 +14952,9 @@ def run_datelangue_scenario(iso, shot=None):
         mark = _log_size(log1)
         mon.right_click(W // 2, 24)
         _settings_wait_after(log1, mark, r"wm: context menu desktop", 20)
-        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
-        _settings_wait_after(log1, mark, r"wm: desktop display settings", 20)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log1, mark, r"wm: desktop personalize", 20)
+        _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
         mon.click(205, 440)
@@ -15067,14 +15105,15 @@ def run_desksort_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 0 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 2)
         _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
         time.sleep(0.3)
-        # Trier par nom: aaa.txt comes before zzz.txt.
+        # Trier par > Nom: aaa.txt comes before zzz.txt.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 8 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 1, 0)
+        _settings_wait_after(log, mark, r"wm: desktop submenu trier", 20)
         _settings_wait_after(log, mark, r"wm: desktop sort by name", 20)
         _settings_wait_after(log, mark, r"desk: order ", 20)
         txt = open(log, errors="replace").read()
@@ -15083,11 +15122,12 @@ def run_desksort_scenario(iso, shot=None):
             raise SystemExit("desksort: created files missing from name order %r" % name_order)
         if name_order.index("aaa.txt") > name_order.index("zzz.txt"):
             raise SystemExit("desksort: name order wrong %r" % name_order)
-        # Trier par date: zzz.txt was created first, so it sorts before aaa.txt.
+        # Trier par > Date: zzz.txt was created first, so it sorts before aaa.txt.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 11 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 1, 1)
+        _settings_wait_after(log, mark, r"wm: desktop submenu trier", 20)
         _settings_wait_after(log, mark, r"wm: desktop sort by date", 20)
         _settings_wait_after(log, mark, r"desk: order ", 20)
         txt = open(log, errors="replace").read()
@@ -15096,11 +15136,12 @@ def run_desksort_scenario(iso, shot=None):
             raise SystemExit("desksort: date order wrong %r" % date_order)
         time.sleep(0.3)
         mon.shot("/tmp/wc-desksort-date.png")
-        # Aligner sur la grille: both files land on the grid in that order.
+        # Affichage > Aligner sur la grille: both files land on the grid in that order.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 1 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 0, 3)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
         _settings_wait_after(log, mark, r"wm: desktop aligned", 20)
         _settings_wait_after(log, mark, r"desk: aligned %d" % len(date_order), 20)
         for nm in ("aaa.txt", "zzz.txt"):
@@ -15108,11 +15149,12 @@ def run_desksort_scenario(iso, shot=None):
             ex = 108 + (idx // 4) * 80
             ey = 28 + (idx % 4) * 80
             _settings_wait_after(log, mark, (r"desk: align %s at %d,%d" % (re.escape(nm), ex, ey)).encode().decode(), 20)
-        # Taille des icones : grande (56 px).
+        # Affichage > Grandes icones (56 px).
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 15 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 0, 2)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
         _settings_wait_after(log, mark, r"wm: desktop icon size 2", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-desksort.png")
@@ -15408,30 +15450,85 @@ def run_deskctx_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: icon rename ", 20)
         mon.key("ret")
         time.sleep(0.4)
+        # Complete Windows 11 desktop menu: all six entries are visible.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-deskctx-zone.png")
+        # Affichage submenu: open, capture, then choose Grandes icones.
         mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 8 * 22 + 11)   # Trier par nom
-        _settings_wait_after(log, mark, r"wm: desktop sorted", 20)
-        mark = _log_size(log)
-        mon.right_click(512, 24)
-        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 11)            # Actualiser
-        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
-        mark = _log_size(log)
-        mon.right_click(512, 24)
-        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)   # Parametres d'affichage
-        _settings_wait_after(log, mark, r"wm: desktop display settings", 20)
+        mon.click(512 + 40, 24 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
         time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-affichage.png")
+        mark = _log_size(log)
+        mon.click(710 + 98, 24 + 4 + 0 * 22 - 2 + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop icon size 2", 20)
+        # Trier par submenu: Nom, Date, Type, Taille.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop submenu trier", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-deskctx-trier.png")
+        mark = _log_size(log)
+        mon.click(710 + 98, 24 + 4 + 1 * 22 - 2 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop sort by name", 20)
+        _settings_wait_after(log, mark, r"desk: order ", 20)
+        # Actualiser.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        # Nouveau submenu: create a folder and name it.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 3 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop submenu nouveau", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-deskctx-nouveau.png")
+        mark = _log_size(log)
+        mon.click(710 + 98, 24 + 4 + 3 * 22 - 2 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop new folder", 20)
+        mon.type_text("Lot43Dossier")
+        mon.key("ret")
+        time.sleep(0.5)
+        # Parametres d'affichage -> Settings > Affichage (page 6).
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 5 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop display settings", 20)
+        _settings_wait_after(log, mark, r"settings: page display", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-display.png")
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        # Personnaliser -> Settings > Personnalisation (page 1).
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 20)
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-personnaliser.png")
+        if shot:
+            mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: deskctx -> icone Ouvrir/Renommer/Supprimer/Proprietes, zone Trier par nom/Actualiser/Parametres")
+    print("    ok: deskctx -> menus icone et bureau complets, sous-menus Affichage/Trier/Nouveau, Actualiser, Parametres d'affichage, Personnaliser")
 
 
 def run_navhist_scenario(iso, shot=None):
