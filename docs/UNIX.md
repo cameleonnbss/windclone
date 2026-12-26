@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -440,6 +440,28 @@ New Unix tools added by the Unix base:
   empty and incompressible inputs, far matches, streams produced by GNU gzip
   (dynamic Huffman), header flags, stored blocks, CRC32 vectors and
   truncation/CRC/size errors.
+- `make [-f FILE] [-n] [TARGET...]` (0.1.548) is a minimal make in C:
+  targets, prerequisites, tab-indented recipes (with backslash continuation),
+  simple variables `=`, `:=`, `?=`, `+=` with `$(NAME)`/`${NAME}` expansion
+  and suffix substitution `$(NAME:.c=.o)`, automatic variables `$@`, `$<`
+  and `$^` (prerequisites de-duplicated in order), and `.PHONY`. Rebuilds
+  happen when the target file is missing or older than a prerequisite
+  (`wc_stat` mtime); dependencies are built depth-first, cycles are reported,
+  and each recipe line runs through `/bin/sh -c` (leading `@` hides the echo,
+  leading `-` ignores a failure). `-f FILE` selects another makefile, `-n`
+  prints commands without running them; the first non-dot target is the
+  default. Exit status is 0 on success, 1 on a parse/build error and 2 for a
+  bad invocation or missing makefile. Engine: `src/user/make_core.h`; CLI/VFS
+  side: `src/user/make.c`. Limits: Makefile up to 32 KiB, fixed pools of 32
+  targets / 24 variables / 8 prerequisites / 8 recipe lines per target; no
+  pattern rules (`%.o`), functions, conditionals, `include`, grouped targets
+  or parallel jobs; timestamps have one-second resolution. Host test:
+  `tests/cxx/make_test.c` (`make test-cxx`) checks parsing, variables,
+  automatic variables, `.PHONY`, timestamp rebuilds, cycles, failures,
+  dry-run and syntax errors, and writes a real two-file C project to a temp
+  directory, builds it with host gcc through `/bin/sh`, checks the built
+  binary, an incremental rebuild and `clean`.
+
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`
@@ -501,7 +523,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   are limited (for example `grep -P` accepts basic Perl classes, not the full
   Perl grammar). `awk` uses the same regex engine and is integer-only (see
   its limits above).
-- Still missing from the Unix base: `make`, `cron` and locale support.
+- Still missing from the Unix base: `cron` and locale support.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
