@@ -674,6 +674,47 @@ python3 tools/qemu-desktop.py windclone.iso unixshots
 QEMU captures are in `docs/screenshots/` (see the Unix section in
 `docs/screenshots/README.md`).
 
+## Comptes et permissions (0.1.576)
+
+- Identité par processus : `struct proc` porte `uid` et `gid` (0 = root). Un
+  nouveau processus reçoit l'identité de la session : compte `user` de la
+  session graphique = uid/gid 1000, racine et contexte de démarrage = 0. `fork()`
+  hérite de l'identité du parent. `/proc/<pid>/status` affiche les vrais
+  `Uid:` et `Gid:`.
+- Appels noyau : `SYS_GETUID` (105), `SYS_GETGID` (106), `SYS_SETUID` (107),
+  `SYS_SETGID` (108). Seul root peut changer d'identité ; un compte normal peut
+  seulement redonner son propre uid/gid. Pas d'identités sauvegardées
+  (`seteuid`), pas de groupes supplémentaires : un seul gid primaire.
+- Contrôle des droits dans le VFS (`src/kernel/perm.h`) : lecture, écriture et
+  `access()` appliquent les bits propriétaire/groupe/autre (propriétaire si
+  uid égal, sinon groupe si gid égal, sinon autre) ; root contourne. Un fichier
+  créé appartient à son créateur avec le mode 0644 passé par son `umask`.
+  `chmod` est refusé à un non-propriétaire, `chown` est réservé à root,
+  `truncate()` exige le droit d'écriture. Les répertoires n'ont pas encore de
+  contrôle d'accès pour créer/supprimer des entrées : seul le contenu des
+  fichiers est protégé.
+- Comptes : `/etc/passwd` et `/etc/group` du rootfs listent `root` (0:0) et
+  `user` (1000:1000). `src/user/passwd_core.h` parse et cherche les entrées
+  (test hôte `users_host_test`).
+- Outils :
+  - `/bin/id` : `id`, `id -u`, `id -g`, `id -G`, avec `-n` pour les noms
+    (noms lus dans `/etc/passwd` et `/etc/group`, numériques sinon) ;
+  - `/bin/whoami` : imprime le nom du compte courant (dernière ligne), en
+    gardant ses sondes de processus existantes ;
+  - `/bin/su [USER] [-c CMD]` : USER par défaut `root` ; demande root ou son
+    propre compte, vérifie `/etc/passwd`, passe uid/gid, met `USER`, `LOGNAME`,
+    `HOME`, `SHELL`, puis exécute le shell du compte (ou `shell -c CMD`) ;
+  - `/bin/login [-f] USER [-c CMD]` : réservé à root, vérifie le compte dans
+    `/etc/passwd`, passe uid/gid et exécute son shell ; `-f` est accepté.
+    Il n'y a pas de base de mots de passe Unix (`/etc/shadow`) : la connexion
+    graphique authentifie la session via `etc/accounts` et `su`/`login` font
+    confiance à l'appelant root. `login USER` refuse un appelant non-root.
+- Preuve : `tests/cxx/users_test.c` (`users_host_test`, `make test-cxx`),
+  `test_users()` dans `/bin/systest` (`systest: users ok`, rejoué par le
+  scénario QEMU `abi2` et `tools/users-e2e.py`). Limites : pas de vérification
+  de mot de passe Unix, pas de groupes secondaires, pas de contrôle des
+  répertoires, pas de `seteuid`/`setegid`.
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can

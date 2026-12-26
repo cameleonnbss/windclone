@@ -209,6 +209,8 @@ struct proc {
     char     cmdline[PROC_CMDLINE_MAX];
     int      cmdline_len;
     uint32_t umask;              /* permission bits cleared on create      */
+    uint32_t uid;                /* real/effective Unix user id (0 = root)  */
+    uint32_t gid;                /* primary Unix group id                   */
     uint64_t mmap_next;          /* next free address for mmap()           */
     struct proc_vma vma[PROC_VMA_MAX];
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */
@@ -318,6 +320,8 @@ int  unix_poll_ready(struct proc *p);
 void unix_poll_resume(struct proc *q, struct syscall_frame *f);
 int  proc_getpgid(int pid);
 int  proc_pgid_of_pid(int pid);
+uint32_t proc_uid_of_pid(int pid);
+uint32_t proc_gid_of_pid(int pid);
 int  proc_signal_group(int pgid, int sig);
 void proc_tty_set_fg(int pgid);
 int  proc_tty_get_fg(void);

@@ -620,8 +620,8 @@ static void generate_pid_file(struct sbuf *b, int pid, const char *file)
         sj(b, "Pid:\t"); sdec(b, e.pid); sj(b, "\n");
         sj(b, "PPid:\t"); sdec(b, e.ppid); sj(b, "\n");
         sj(b, "Pgrp:\t"); sdec(b, proc_pgid_of_pid(pid)); sj(b, "\n");
-        sj(b, "Uid:\t0\t0\t0\t0\n");
-        sj(b, "Gid:\t0\t0\t0\t0\n");
+        sj(b, "Uid:\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\t"); sd(b, proc_uid_of_pid(pid)); sj(b, "\n");
+        sj(b, "Gid:\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\t"); sd(b, proc_gid_of_pid(pid)); sj(b, "\n");
         sj(b, "VmSize:\t"); sd(b, kb); sj(b, " kB\n");
         sj(b, "VmRSS:\t"); sd(b, kb); sj(b, " kB\n");
         sj(b, "Threads:\t1\n");

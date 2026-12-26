@@ -27,6 +27,7 @@
 #include "unixfs.h"
 #include "mmap.h"
 #include "sched.h"      /* scheduling policy in Rust (sched.c / wc_sched.rs) */
+#include "tmpfs.h"       /* session user -> default uid/gid for new processes */
 
 void panic(const char *why);
 extern void unix_fcntl_release_pid(int pid);
@@ -654,6 +655,17 @@ int proc_kstack_corrupt(int pid)
 
 /* --- creation --------------------------------------------------------- */
 
+/* Default Unix identity for a fresh process: the session account "user" is
+ * the normal account (uid/gid 1000); root, the boot context and any other
+ * session stay uid 0. fork() inherits the parent instead. */
+static void proc_session_ids(uint32_t *uid, uint32_t *gid)
+{
+    const char *u = tmpfs_current_user();
+    int normal = u != NULL && u[0] != '\0' && strcmp(u, "root") != 0;
+    *uid = normal ? 1000u : 0u;
+    *gid = normal ? 1000u : 0u;
+}
+
 int proc_create(const char *path, int argc, const char *const *argv,
                 int priority)
 {
@@ -690,6 +702,7 @@ int proc_create(const char *path, int argc, const char *const *argv,
     env_default(p);
     p->cwd[0] = '/'; p->cwd[1] = '\0';
     p->umask = 0022u;
+    proc_session_ids(&p->uid, &p->gid);
     p->mmap_next = PROC_MMAP_BASE;
     p->pipe_id = -1;
     p->npages = 0;
@@ -1035,6 +1048,8 @@ int proc_fork(struct syscall_frame *f)
     memcpy(ch->cmdline, par->cmdline, sizeof ch->cmdline);
     ch->cmdline_len = par->cmdline_len;
     ch->umask = par->umask;
+    ch->uid = par->uid;
+    ch->gid = par->gid;
     ch->mmap_next = par->mmap_next;
     ch->pgid = par->pgid;
     proc_mmap_fork_copy(ch, par);
@@ -2445,6 +2460,22 @@ int proc_pgid_of_pid(int pid)
     for (int i = 0; i < PROC_MAX; i++)
         if (table[i].state != PROC_FREE && table[i].pid == pid && pid > 0)
             return table[i].pgid;
+    return 0;
+}
+
+uint32_t proc_uid_of_pid(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == pid && pid > 0)
+            return table[i].uid;
+    return 0;
+}
+
+uint32_t proc_gid_of_pid(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++)
+        if (table[i].state != PROC_FREE && table[i].pid == pid && pid > 0)
+            return table[i].gid;
     return 0;
 }
 

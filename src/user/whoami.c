@@ -20,6 +20,8 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "utools.h"
+#include "passwd_core.h"
 
 void _start(int argc, char **argv)
 {
@@ -45,5 +47,24 @@ void _start(int argc, char **argv)
     wc_write(STDOUT_FILENO, line, n);
 
     wc_puts("[whoami] the shell that started me is not killable\n");
+
+    /* Account name for the process identity (0.1.576): resolved from
+     * /etc/passwd, numeric uid when the account is not listed. */
+    long uid = wc_getuid();
+    char pwb[1024];
+    long pn = ut_read_file("/etc/passwd", pwb, (int)sizeof pwb - 1);
+    if (pn < 0)
+        pn = 0;
+    pwb[pn] = '\0';
+    struct wp_user u;
+    char name[64];
+    size_t o = 0;
+    name[0] = '\0';
+    if (uid >= 0 && wp_find_user_uid(pwb, (uint32_t)uid, &u))
+        o = wp_app(name, o, sizeof name, u.name);
+    else
+        o = wp_app_u32(name, o, sizeof name, uid < 0 ? 0u : (uint32_t)uid);
+    o = wp_app(name, o, sizeof name, "\n");
+    wc_write(STDOUT_FILENO, name, o);
     wc_exit(0);
 }

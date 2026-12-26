@@ -306,6 +306,10 @@
 #define SYS_DLCLOSE    102  /* (handle) -> 0 or -err                          */
 #define SYS_RTPLT      103  /* (reloc index, token) internal lazy resolver    */
 #define SYS_STATFS     104  /* (path, struct wc_statfs *out) -> 0 or -err      */
+#define SYS_GETUID     105  /* () -> current uid                                */
+#define SYS_GETGID     106  /* () -> current gid                                */
+#define SYS_SETUID     107  /* (uid) -> 0 or -err (root, or same uid)           */
+#define SYS_SETGID     108  /* (gid) -> 0 or -err (root, or same gid)           */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
