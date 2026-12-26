@@ -141,10 +141,26 @@ profondeur, absence de minerai hors bande, chaque minerai présent dans un
 monde 128×64×128, plafond fermé, lave Y ≤ 7, air au-dessus, déterminisme,
 émission des sources).
 
+## Étape 15 — variantes de bois et HUD biome
+
+Blocs ajoutés (`wincraft_items.h`) : `WC_B_BIRCH_LOG`, `WC_B_BIRCH_LEAVES`,
+`WC_B_SPRUCE_LOG`, `WC_B_SPRUCE_LEAVES`, `WC_B_ACACIA_LOG`,
+`WC_B_ACACIA_LEAVES` (41 blocs, 48 objets au total). Textures 16×16
+procédurales : écorce / anneaux / feuilles pour chaque essence. Règle pure
+`wc_wood_for_biome(biome, roll)` : neige → sapin, désert → acacia (le désert
+porte 8 % d'arbres), forêt → bouleau (60 %) ou chêne, plaines → bouleau
+(28 %) ou chêne. `put_tree(x, top, z, seed, wood)` : houppier rond pour
+chêne/bouleau (bouleau plus fin et clair), cône pour sapin, cime plate 5×5
+pour acacia. Journal `wincraft: trees oak=N birch=N spruce=N acacia=N`.
+Recettes planches (2×2, 4 planches) pour bouleau, sapin et acacia
+(`WC_RECIPE_N` = 11). HUD : `wcui_set_biome` + étiquette « Biome : <nom> »
+sous Jour/Nuit ; `update_biome_hud` journalise `wincraft: hud biome <nom>`
+au démarrage et à chaque changement de biome sous le joueur.
+
 ## Tests
 
 - Hôte : `make test-cxx` (dont `wincraft_logic_test`, `wincraft_survival_test`,
   `wincraft_biomes_test`, `wincraft_caves_test`).
 - ISO : `python3 tools/wincraft-test.py windclone.iso` — vérifications
-  grottes/minerais/torche en plus de celles de l'étape 13, toutes vertes au
-  commit 0.1.555.
+  grottes/minerais/torche/essences/HUD biome en plus de celles de l'étape 13,
+  toutes vertes au commit 0.1.560.

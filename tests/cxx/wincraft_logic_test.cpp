@@ -12,11 +12,23 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 8);
+    CHECK(c.n == 11);
     CHECK(recipe_index(c, WC_B_PLANKS) == 0);
     CHECK(recipe_index(c, WC_I_WOOD_PICKAXE) == 4);
     CHECK(recipe_index(c, WC_B_FURNACE) == 6);
     CHECK(recipe_index(c, WC_B_CHEST) == 7);
+    // step 15: planks from the three new log kinds.
+    {
+        Inventory w;
+        w.give(WC_B_BIRCH_LOG, 1);
+        int id0 = 0, n0 = 0;
+        CHECK(c.craft(w, 8, &id0, &n0) && id0 == WC_B_PLANKS && n0 == 4);
+        w.give(WC_B_SPRUCE_LOG, 1);
+        CHECK(c.craft(w, 9, &id0, &n0) && id0 == WC_B_PLANKS && n0 == 4);
+        w.give(WC_B_ACACIA_LOG, 1);
+        CHECK(c.craft(w, 10, &id0, &n0) && id0 == WC_B_PLANKS && n0 == 4);
+        CHECK(w.count(WC_I_STICK) == 0);
+    }
 
     Inventory inv;
     inv.give_kit();
@@ -175,8 +187,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 42);
-    CHECK((int)WC_BLOCK_COUNT == 35);
+    CHECK((int)WC_ITEM_COUNT == 48);
+    CHECK((int)WC_BLOCK_COUNT == 41);
 
     if (fails == 0) printf("wincraft_logic_test: OK\n");
     else printf("wincraft_logic_test: %d failure(s)\n", fails);

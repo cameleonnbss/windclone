@@ -561,7 +561,8 @@ MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
 MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
 PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
-                 build/apps/HelloDynamic.exe build/apps/HelloDll.dll
+                 build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
+                 build/apps/HelloThreads.exe
 
 build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
 	@mkdir -p build
@@ -612,6 +613,13 @@ build/apps/HelloDynamic.exe: tests/pe/hello_dynamic.c build/libkernel32.a build/
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dynamic.c -o build/pe/hello_dynamic.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_dynamic.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Thread example (v0.1.554): CreateThread/ExitThread/WaitForSingleObject,
+# real Sleep and a CRITICAL_SECTION; the spinner proves timer preemption.
+build/apps/HelloThreads.exe: tests/pe/hello_threads.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_threads.c -o build/pe/hello_threads.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_threads.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
