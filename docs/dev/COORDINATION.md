@@ -119,6 +119,23 @@ aucun force push.
   clic milieu sur favori/historique ne fait pas encore de nouvel onglet
   dedie.
 
+| 2026-12-26 | navigateur | Issue #58 — refonte UI Edge : fenetre, nouvel onglet, barre laterale, menu, menu contextuel, info-bulle, raccourcis | `src/browser/browser.c`, `src/browser/browser_gfx_ui.c`, `src/browser/browser_gfx.c`, `src/kernel/drivers/keyboard.c` (retouche F5 documentee), `src/kernel/include/version.h`, `Makefile` (restauration structure), `src/kernel/include/{wcabi,http}.h`, `src/kernel/net/http.c`, `src/kernel/kernel/syscall.c` (deplacement cookies), `tools/qemu/qemu-desktop.py`, `tools/tests/local-test.sh`, `docs/BROWSER.md`, `CREDITS.md`, `docs/COORDINATION.md`, `captures/edge-*.png` | 0.1.586 | livre sur `main`, ISO reconstruite, scenario `edgechrome` vert, captures reelles, `make test-cxx` vert |
+
+
+### Note lot navigateur 0.1.586 (retouche noyau minimale et integration)
+
+- `src/kernel/drivers/keyboard.c` : F5 pousse aussi la sequence CSI `ESC[15~`
+  dans la file clavier, en plus de `WC_SYS_REFRESH` ; le navigateur logue
+  `browser: reload f5` et recharge la page. Aucun autre fichier noyau touche.
+- Apres la fusion 0.1.585, le `Makefile` et les fichiers cookies de l'ancienne
+  arborescence avaient ecrase la structure noyau ; ce lot restaure le
+  `Makefile` restructure, deplace `SYS_COOKIE_CTL 109` / `http_cookie_delete` /
+  `http_cookie_clear_site` dans `src/kernel/include` et `src/kernel/net` et
+  supprime les doublons racine.
+- Moteur HTML/CSS maison conserve pour ce lot ; litehtml (BSD-3) et
+  libcss/libdom/libparserutils/libwapcaplet/hubbub (MIT) sont evalues dans
+  `CREDITS.md`, port non commence.
+
 ## Reste à faire (jeux / .exe)
 
 - Aucun fichier `wincraft*` touché par le lot jeux/.exe.
@@ -136,4 +153,4 @@ aucun force push.
 
 - Étape 15 : variantes de bois (chêne, bouleau, sapin) et arbres par biome, HUD avec le biome courant.
 - Étape 16 : sauvegarde/chargement complets (monde infini par régions), fabrication complète (établi 3×3, recettes, four, coffre), puis mobs (passif + hostile, IA, dégâts, apparition selon la lumière et la difficulté).
-- Rendu : torches en volume (petite croix/billboard au lieu du cube texturé), eau et lave transparentes, textures et sons fidèles (ressources libres créditées dans `docs/CREDITS.md`).
+- Rendu : torches en volume (petite croix/billboard au lieu du cube texturé), eau et lave transparentes, textures et sons fidèles (ressources libres créditées dans `CREDITS.md`).

@@ -746,9 +746,13 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_SEARCH);
         return;
     }
-    /* F5: refresh. */
+    /* F5: refresh. The desktop still gets its refresh event, and the focused
+     * program also receives the xterm CSI sequence ESC [ 15 ~ so the browser
+     * can reload the page with F5 (minimal browser-lot kernel retouch). */
     if (base == 0x3F && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        static const char f5seq[] = "\x1b[15~";
         serial_write("wm: function key F5\n");
+        for (int q = 0; q < 5; q++) kb_enqueue(f5seq[q]);
         sys_push(WC_SYS_REFRESH);
         return;
     }
