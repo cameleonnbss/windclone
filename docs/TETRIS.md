@@ -1,0 +1,62 @@
+# Tetris
+
+Tetris est un jeu de blocs maison de WindClone, dans une fenêtre Windows 11 :
+icône Segoe Fluent (pièce de puzzle) sur le bureau et dans le menu Démarrer,
+lancement par l'icône du bureau, par la recherche du menu Démarrer (« tetris »),
+par la commande `tetris` du terminal ou par la boîte Exécuter.
+
+## Règles
+
+- Grille 10 × 20, les 7 tétrominoes (I, O, T, S, Z, J, L), sac de 7 pièces
+  mélangé (chaque pièce sort une fois par sac), générateur à graine temporelle.
+- Chute automatique : 1 s au niveau 1, 8 ticks de moins par niveau (minimum
+  80 ms) ; niveau = 1 + lignes / 10.
+- Lignes : 100 / 300 / 500 / 800 points × niveau pour 1 / 2 / 3 / 4 lignes.
+- Rotation horaire dans la boîte 4×4 avec décalage d'un côté si elle bute ;
+  le O ne tourne pas.
+- Fin de partie quand une pièce neuve ne peut pas apparaître ; R relance.
+
+## Commandes
+
+| Touche | Action |
+| --- | --- |
+| Flèches gauche / droite (ou Q / D, A / D) | Déplacer la pièce |
+| Flèche bas (ou S) | Descendre d'une case |
+| Flèche haut (ou Z, W) | Tourner |
+| Espace | Chute immédiate (pose la pièce) |
+| P ou Échap | Pause / reprendre |
+| R | Recommencer |
+| Croix de la fenêtre | Fermer et revenir au bureau |
+
+## Fichiers
+
+| Fichier | Rôle |
+| --- | --- |
+| `src/kernel/tetris.c` | Règles, clavier, dessin (grille, pièce, aperçu, score, aide, pause, fin de partie) |
+| `src/kernel/tetris.h` | API C pour le bureau (`tetris_open`, `tetris_frame`, `tetris_draw`, `tetris_close`…) |
+| `src/kernel/desktop.c` | Fenêtre `WIN_TETRIS` (400×600), icône du bureau (268,586), boucle d'image (`tetris_frame` quand la fenêtre a le focus), clavier brut |
+| `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `tetris` |
+| `tools/mkicons.py` | Icône `WC_ICON_TETRIS_APP` (glyphe Segoe Fluent 0xEA86) |
+| `tools/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
+
+Le clavier passe par l'anneau de codes bruts (`keyboard_take_raw`, le même que
+DOOM) : chaque appui est pris même entre deux images du bureau. Le plateau se
+redessine à 20 Hz tant que la fenêtre est ouverte. Le journal série note
+`tetris: opened`, `tetris: started`, `tetris: lock score=N lines=N`,
+`tetris: clear K ...`, `tetris: level N`, `tetris: paused`, `tetris: resumed`,
+`tetris: restart score=0`, `tetris: game over ...`, `tetris: closed`.
+
+## Tests
+
+```sh
+python3 tools/games-test.py windclone.iso     # E2E QEMU (~2 min)
+```
+
+Le test ouvre Tetris depuis l'icône du bureau, déplace et tourne une pièce,
+pose trois pièces à la touche Espace, met en pause avec P, reprend, relance
+avec R, ferme par la croix ; puis relance Tetris depuis la recherche du menu
+Démarrer. Captures : `captures/tetris-01-jeu.png`, `captures/tetris-02-pause.png`.
+
+## Licence
+
+MIT. Voir `CREDITS.md`.

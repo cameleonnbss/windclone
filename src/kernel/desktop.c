@@ -69,6 +69,8 @@ static void open_fixed(int id);
 #include "paint.h"
 #include "wincraft.h"
 #include "doom.h"
+#include "tetris.h"
+#include "solitaire.h"
 #include "taskmgr.h"
 #include "mediawin.h"
 #include "photowin.h"
@@ -191,7 +193,7 @@ static int taskbar_hidden = 0;
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
        WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
-       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_PROGRAM };
+       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -210,7 +212,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        30
+#define WIN_FIXED        32
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -346,8 +348,8 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
                                 WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO,
                                 WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO,
-                                WIN_WINCRAFT, WIN_DOOM,
-                                30, 31, 32, 33, 34, 35 };  /* back -> front */
+                                WIN_WINCRAFT, WIN_DOOM, WIN_TETRIS, WIN_SOLITAIRE,
+                                32, 33, 34, 35, 36, 37 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
@@ -1815,6 +1817,8 @@ int desktop_wants_frame(void)
         return 1;
     if (doom_active())
         return 1;
+    if (tetris_wants_frame())
+        return 1;
     if (dragging || resizing || drag_armed)
         return 1;
     if (fileclip_running())
@@ -1929,6 +1933,8 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_TODO) return WC_ICON_TODO;
     if (kind == WIN_WINCRAFT) return WC_ICON_WINCRAFT_APP;
     if (kind == WIN_DOOM) return WC_ICON_DOOM_APP;
+    if (kind == WIN_TETRIS) return WC_ICON_TETRIS_APP;
+    if (kind == WIN_SOLITAIRE) return WC_ICON_SOLITAIRE_APP;
     if (name_is(title, "calc"))         return WC_ICON_CALC_APP;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -1976,9 +1982,11 @@ static struct {
     { 188, 586, "Outil Capture", WIN_SNIP, 1 },
     { 348, 512, "WinCraft", WIN_WINCRAFT, 1 },
     { 348, 586, "DOOM", WIN_DOOM, 1 },
+    { 268, 586, "Tetris", WIN_TETRIS, 1 },
+    { 508, 28, "Solitaire", WIN_SOLITAIRE, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
-static int icon_removed[16];
+static int icon_removed[24];
 
 static int shell_icon_is_installer(int i)
 {
@@ -2316,7 +2324,7 @@ static int desktop_file_drag_arm_x = 0;
 static int desktop_file_drag_arm_y = 0;
 static int desktop_file_drag_off_x = 0;
 static int desktop_file_drag_off_y = 0;
-static int icon_sel_multi[16];
+static int icon_sel_multi[24];
 static int icon_renaming = 0;
 static uint64_t last_input_tick = 0;
 static int screensaver_active = 0;
@@ -2326,8 +2334,8 @@ static char icon_rename_buf[32];
 static int icon_rename_len = 0;
 static int icon_drag_off_x = 0;
 static int icon_drag_off_y = 0;
-static int icon_orig_x[16];
-static int icon_orig_y[16];
+static int icon_orig_x[24];
+static int icon_orig_y[24];
 static int icon_dragging = 0;
 static int icon_drag_armed = 0;
 static int icon_drag_init = 0;
@@ -3345,6 +3353,10 @@ static void draw_window(const struct window *w, int front)
     }
     else if (w->kind == WIN_DOOM)
         doom_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_TETRIS)
+        tetris_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_SOLITAIRE)
+        solitaire_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -7689,7 +7701,8 @@ int desktop_typing(void)
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
                fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
-               fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT || fk == WIN_DOOM);
+               fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT || fk == WIN_DOOM ||
+               fk == WIN_TETRIS || fk == WIN_SOLITAIRE);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
@@ -7932,6 +7945,7 @@ int desktop_key_char(int ch)
             strcmp(line, "devmgr") != 0 && strcmp(line, "gestionnaire") != 0 &&
             strcmp(line, "explorer2") != 0 &&
             strcmp(line, "snip") != 0 && strcmp(line, "wincraft") != 0 && strcmp(line, "doom") != 0 &&
+            strcmp(line, "tetris") != 0 && strcmp(line, "solitaire") != 0 &&
             strcmp(line, "snippingtool") != 0 && strcmp(line, "calendar") != 0 &&
             strcmp(line, "calendrier") != 0 && strcmp(line, "clock") != 0 &&
             strcmp(line, "horloge") != 0 && strcmp(line, "video") != 0 &&
@@ -8044,6 +8058,12 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "doom") == 0) {
                 serial_write("shell: running 'doom' from the prompt\n");
                 desktop_open_doom();
+            } else if (strcmp(line, "tetris") == 0) {
+                serial_write("shell: running 'tetris' from the prompt\n");
+                desktop_open_tetris();
+            } else if (strcmp(line, "solitaire") == 0) {
+                serial_write("shell: running 'solitaire' from the prompt\n");
+                desktop_open_solitaire();
             } else if (strcmp(line, "todo") == 0 || strcmp(line, "taches") == 0) {
                 serial_write("shell: running 'todo' from the prompt\n");
                 desktop_open_todo();
@@ -8207,6 +8227,16 @@ int desktop_key_char(int ch)
         int fk = fid >= 0 ? wins[fid].kind : -1;
         if (fk == WIN_WINCRAFT) {
             wincraft_key(ch);
+            painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_TETRIS) {
+            tetris_key(ch);
+            painted_once = 0;
+            return 1;
+        }
+        if (fk == WIN_SOLITAIRE) {
+            solitaire_key(ch);
             painted_once = 0;
             return 1;
         }
@@ -8608,6 +8638,12 @@ static void close_window(int id)
     }
     if (w->kind == WIN_DOOM) {
         doom_close();
+    }
+    if (w->kind == WIN_TETRIS) {
+        tetris_close();
+    }
+    if (w->kind == WIN_SOLITAIRE) {
+        solitaire_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -9509,6 +9545,9 @@ void desktop_key(int ev)
             if (fk == WIN_WINCRAFT) { wincraft_key(27); painted_once = 0; break; }
             /* DOOM reads Escape itself (in-game menu): do not close the window. */
             if (fk == WIN_DOOM) { painted_once = 0; break; }
+            /* Tetris reads Escape from the raw scancode ring (pause); Solitaire drops its pick. */
+            if (fk == WIN_TETRIS) { painted_once = 0; break; }
+            if (fk == WIN_SOLITAIRE) { solitaire_key(27); painted_once = 0; break; }
             if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
             if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
             if (fk == WIN_MEDIA) {
@@ -9601,6 +9640,8 @@ static void open_fixed(int id)
     struct window *w = &wins[id];
     if (id == WIN_WINCRAFT) wincraft_open();
     if (id == WIN_DOOM) doom_open();
+    if (id == WIN_TETRIS) tetris_open();
+    if (id == WIN_SOLITAIRE) solitaire_open();
     if (audio_present()) audio_beep(880, 40);
     w->open = 1;
     w->min = 0;
@@ -9677,6 +9718,16 @@ static void launch_program(const char *p)
     if (strcmp(p, "doom") == 0 || strcmp(p, "doom.exe") == 0) {
         serial_write("shell: launched 'doom' from the start menu\n");
         desktop_open_doom();
+        return;
+    }
+    if (strcmp(p, "tetris") == 0 || strcmp(p, "tetris.exe") == 0) {
+        serial_write("shell: launched 'tetris' from the start menu\n");
+        desktop_open_tetris();
+        return;
+    }
+    if (strcmp(p, "solitaire") == 0 || strcmp(p, "solitaire.exe") == 0) {
+        serial_write("shell: launched 'solitaire' from the start menu\n");
+        desktop_open_solitaire();
         return;
     }
     if (strcmp(p, "browser") == 0) {
@@ -9828,6 +9879,16 @@ static void perform_menu_action(int action)
         if (strcmp(p, "doom") == 0) {
             serial_write("shell: launched 'doom' from the start menu\n");
             desktop_open_doom();
+            break;
+        }
+        if (strcmp(p, "tetris") == 0) {
+            serial_write("shell: launched 'tetris' from the start menu\n");
+            desktop_open_tetris();
+            break;
+        }
+        if (strcmp(p, "solitaire") == 0) {
+            serial_write("shell: launched 'solitaire' from the start menu\n");
+            desktop_open_solitaire();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -11717,6 +11778,16 @@ static void handle_press(int mx, int my, int W, int H)
                            w->h - TITLE_H - 1);
             painted_once = 0;
         }
+        else if (w->kind == WIN_SOLITAIRE) {
+            solitaire_click(mx, my, 1, w->x + 1, w->y + TITLE_H, w->w - 2,
+                            w->h - TITLE_H - 1);
+            painted_once = 0;
+        }
+        else if (w->kind == WIN_TETRIS) {
+            tetris_click(mx, my, 1, w->x + 1, w->y + TITLE_H, w->w - 2,
+                         w->h - TITLE_H - 1);
+            painted_once = 0;
+        }
         return;
     }
 
@@ -11825,6 +11896,26 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_PAINT) {
                 open_fixed(WIN_PAINT);
                 paint_open();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
+            if (w->kind == WIN_TETRIS) {
+                desktop_open_tetris();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
+            if (w->kind == WIN_SOLITAIRE) {
+                desktop_open_solitaire();
                 klog("wm: %s opened from icon", icons[i].label);
                 klog("wm: window opened from icon");
                 sel_icon = -1;
@@ -12133,6 +12224,20 @@ static void layout(void)
     wins[WIN_DOOM].task  = "DOOM";
     wins[WIN_DOOM].kind  = WIN_DOOM;
     wins[WIN_DOOM].open  = 0;
+
+    wins[WIN_TETRIS].w = 400; wins[WIN_TETRIS].h = 600;
+    wins[WIN_TETRIS].x = 312; wins[WIN_TETRIS].y = 80;
+    wins[WIN_TETRIS].title = "Tetris";
+    wins[WIN_TETRIS].task  = "Tetris";
+    wins[WIN_TETRIS].kind  = WIN_TETRIS;
+    wins[WIN_TETRIS].open  = 0;
+
+    wins[WIN_SOLITAIRE].w = 640; wins[WIN_SOLITAIRE].h = 640;
+    wins[WIN_SOLITAIRE].x = 190; wins[WIN_SOLITAIRE].y = 60;
+    wins[WIN_SOLITAIRE].title = "Solitaire";
+    wins[WIN_SOLITAIRE].task  = "Solitaire";
+    wins[WIN_SOLITAIRE].kind  = WIN_SOLITAIRE;
+    wins[WIN_SOLITAIRE].open  = 0;
 
     wins[WIN_DEVMGR].w = 780;  wins[WIN_DEVMGR].h = 520;
     wins[WIN_DEVMGR].x = 120;  wins[WIN_DEVMGR].y = 75;
@@ -12955,6 +13060,20 @@ void desktop_open_doom(void)
     open_fixed(WIN_DOOM);
     painted_once = 0;
     serial_write("wm: doom opened via shell\n");
+}
+
+void desktop_open_tetris(void)
+{
+    open_fixed(WIN_TETRIS);
+    painted_once = 0;
+    serial_write("wm: tetris opened via shell\n");
+}
+
+void desktop_open_solitaire(void)
+{
+    open_fixed(WIN_SOLITAIRE);
+    painted_once = 0;
+    serial_write("wm: solitaire opened via shell\n");
 }
 
 void desktop_open_note(const char *path)
@@ -14828,9 +14947,17 @@ void desktop_frame(void)
         struct window *dw = &wins[wi];
         if (!dw->open || dw->min || dw->kind != WIN_DOOM) continue;
         if (dw->desktop != -1 && dw->desktop != current_desktop) continue;
+        if (focused() != wi) continue;      /* pauses when not focused, keeps the raw keys for others */
         wc_changed = 1;
         doom_frame();
         if (doom_take_quit()) { close_window(wi); }
+    }
+    for (int wi = 0; wi < WIN_TOTAL; wi++) {
+        struct window *tw = &wins[wi];
+        if (!tw->open || tw->min || tw->kind != WIN_TETRIS) continue;
+        if (tw->desktop != -1 && tw->desktop != current_desktop) continue;
+        if (focused() == wi) tetris_frame();
+        wc_changed = 1;
     }
     if (taskmgr_active()) {
         taskmgr_frame(mx, my, left);
@@ -15104,7 +15231,8 @@ void desktop_frame(void)
         if (wc_changed) {
             for (int i = 0; i < WIN_TOTAL; i++) {
                 struct window *w = &wins[i];
-                if (w->open && !w->min && (w->kind == WIN_WINCRAFT || w->kind == WIN_DOOM) &&
+                if (w->open && !w->min && (w->kind == WIN_WINCRAFT || w->kind == WIN_DOOM ||
+                                          w->kind == WIN_TETRIS || w->kind == WIN_SOLITAIRE) &&
                     (w->desktop == -1 || w->desktop == current_desktop))
                     dmg_add(W, H, w->x, w->y, w->w, w->h);
             }

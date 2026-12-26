@@ -65,7 +65,7 @@ python3 tools/doom-test.py windclone.iso     # test E2E QEMU (~3 min)
 ```
 
 Le test ouvre DOOM depuis l'icône du bureau, vérifie le chargement du WAD et
-les images, traverse le écrans titre → menu → New Game → compétence → épisode
+les images, traverse les écrans titre → menu → New Game → compétence → épisode
 jusqu'à E1M1, marche avec la flèche haut (la vue change), tourne, tire,
 utilise, ouvre le menu avec Échap, ferme par la croix, puis relance DOOM par
 la recherche du menu Démarrer. Captures : `/tmp/wc-b8-doom1..13.ppm` ; journal :

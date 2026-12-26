@@ -3646,6 +3646,14 @@ static void run_line(char *line, int len, const char *origin)
         desktop_open_doom();
         put_line("doom: opened");
     }
+    else if (ci_equal(argv[0], "tetris")) {
+        desktop_open_tetris();
+        put_line("tetris: opened");
+    }
+    else if (ci_equal(argv[0], "solitaire")) {
+        desktop_open_solitaire();
+        put_line("solitaire: opened");
+    }
     else if (ci_equal(argv[0], "snip") || ci_equal(argv[0], "snipping")) {
         extern void snip_capture(void);
         snip_capture();

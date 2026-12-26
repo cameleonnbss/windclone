@@ -69,6 +69,8 @@ ICONS = [
     ("SNIP_APP",    "glyph", 0xF7ED, "Outil Capture : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("WINCRAFT_APP", "glyph", 0xE7FC, "WinCraft : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("DOOM_APP",    "glyph", 0xE99A, "DOOM : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("TETRIS_APP",  "glyph", 0xEA86, "Tetris : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("SOLITAIRE_APP", "glyph", 0xEB51, "Solitaire : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("FOLDER",      "ico", "folders/folder",
      "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
     ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),

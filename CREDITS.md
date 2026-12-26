@@ -49,6 +49,14 @@ sous MIT) ; les sources complètes correspondantes sont ce dépôt, y compris
 « DOOM » est une marque de id Software. WindClone n'est ni affilié ni approuvé
 par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
 
+## Tetris et Solitaire
+
+Jeux originaux de WindClone, écrits pour ce dépôt (MIT) : `src/kernel/tetris.c`
+et `src/kernel/solitaire.c` — règles, dessin, clavier et clics maison, aucune
+ressource externe. Icônes : glyphes Segoe Fluent 0xEA86 (pièce de puzzle) et
+0xEB51 (cœur) rastérisés par `tools/mkicons.py`, utilisés comme le reste du
+bureau. Voir `docs/TETRIS.md` et `docs/SOLITAIRE.md`.
+
 ## Polices et icônes du bureau
 
 Voir les crédits généraux du bureau dans `ICONS.md` et `docs/`.

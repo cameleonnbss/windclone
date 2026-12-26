@@ -191,6 +191,8 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "todo", "To Do" },
         { "wincraft", "WinCraft" },
         { "doom", "DOOM" },
+        { "tetris", "Tetris" },
+        { "solitaire", "Solitaire" },
         { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
@@ -273,7 +275,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom" };
+        static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
             if (menu_count >= room) break;
             const char *v = kernel_apps[a];
@@ -1925,6 +1927,8 @@ static enum wc_icon program_icon(const char *name)
         { "todo",     WC_ICON_TODO },
         { "wincraft", WC_ICON_WINCRAFT_APP },
         { "doom", WC_ICON_DOOM_APP },
+        { "tetris", WC_ICON_TETRIS_APP },
+        { "solitaire", WC_ICON_SOLITAIRE_APP },
     };
 
     for (int i = 0; i < (int)(sizeof table / sizeof table[0]); i++) {

@@ -120,6 +120,8 @@ void desktop_open_sticky(void);
 void desktop_open_snip(void);
 void desktop_open_wincraft(void);
 void desktop_open_doom(void);
+void desktop_open_tetris(void);
+void desktop_open_solitaire(void);
 void desktop_open_calendar(void);
 void desktop_open_clock(void);
 void desktop_open_video(void);
