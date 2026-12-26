@@ -187,6 +187,7 @@ static int taskbar_hidden = 0;
  * and keeps running underneath. */
 #define ANIM_OPEN_TICKS 18     /* a program window slides up over 180 ms */
 #define ANIM_MENU_TICKS 12     /* the start menu slides in over 120 ms      */
+#define ANIM_CLOSE_TICKS 80    /* a closing window shrinks over 800 ms      */
 #define ANIM_STEPS      32     /* progress resolution, 0..32                */
 #define ANIM_TRAVEL     26     /* pixels of travel at the start             */
 
@@ -237,6 +238,8 @@ struct window {
     int paint_slide;           /* last slide a motion frame painted (px down)  */
     uint64_t anim_min;         /* tick the minimise slide began, 0 = settled   */
     int paint_close;           /* last minimise offset a frame painted        */
+    uint64_t anim_close;       /* tick the close transition began, 0 = none   */
+    int paint_close_anim;      /* last close-shrink step a frame painted     */
     int ex_inst;               /* explorer instance: 0 or 1                   */
 };
 
@@ -591,7 +594,8 @@ static int focused(void)
 {
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         struct window *w = &wins[order[i]];
-        if (w->open && !w->min && (w->desktop == -1 || w->desktop == current_desktop))
+        if (w->open && !w->min && !w->anim_close &&
+            (w->desktop == -1 || w->desktop == current_desktop))
             return order[i];
     }
     return -1;
@@ -1784,6 +1788,8 @@ static int anim_live(void)
     for (int i = 0; i < WIN_TOTAL; i++) {
         if (!wins[i].open)
             continue;
+        if (wins[i].anim_close != 0)
+            return 1;
         if (!wins[i].min && wins[i].anim_open != 0)
             return 1;
         if (wins[i].min && wins[i].anim_min != 0)
@@ -8641,18 +8647,12 @@ int desktop_key_char(int ch)
  * The title-bar button, Alt+F4 and the window menu all mean the same thing,
  * so they run the same function. A program window still gives its text slot
  * back and leaves the process alone: dismissing a window is not a signal. */
-static void close_window(int id)
+static void close_window_now(int id)
 {
     struct window *w = &wins[id];
 
     dbl_id = -1;
     drag_was_max = 0;
-    if (w->kind == WIN_NOTE) {
-        if (notewin_request_close()) { painted_once = 0; return; }
-    }
-    if (w->kind == WIN_WORDPAD) {
-        if (wordpad_request_close()) { painted_once = 0; return; }
-    }
     if (w->kind == WIN_CALC) {
         calcwin_close();
     }
@@ -8745,8 +8745,37 @@ static void close_window(int id)
         w->pid = 0;
     }
     w->open = 0; w->min = 0; w->max = 0; w->fullscreen = 0; w->snap = SNAP_NONE;
-    w->anim_open = 0; w->anim_min = 0;
+    w->anim_open = 0; w->anim_min = 0; w->anim_close = 0; w->paint_close_anim = 0;
     klog("wm: window closed");
+}
+
+/* Closing a window runs a short shrink-and-slide toward the taskbar before the
+ * real teardown, unless animations are off. The teardown itself is
+ * close_window_now(); a second close request during the transition is ignored. */
+static void close_window(int id)
+{
+    struct window *w = &wins[id];
+    if (!w->open || w->anim_close != 0)
+        return;
+    if (w->kind == WIN_NOTE) {
+        if (notewin_request_close()) { painted_once = 0; return; }
+    }
+    if (w->kind == WIN_WORDPAD) {
+        if (wordpad_request_close()) { painted_once = 0; return; }
+    }
+    if (!ui_anim) {
+        close_window_now(id);
+        return;
+    }
+    dbl_id = -1;
+    drag_was_max = 0;
+    w->anim_close = anim_clock();
+    w->paint_close_anim = 0;
+    serial_write("wm: window closing '");
+    serial_write(w->title ? w->title : "");
+    serial_write("'\n");
+    klog("wm: window closing");
+    painted_once = 0;
 }
 
 /* --- keyboard tiling (Win+arrow, v0.1.71) ------------------------------ */
@@ -15417,6 +15446,11 @@ void desktop_frame(void)
         gfx_frame(zx, zy, zw, zh, C_ACCENT);
     }
 
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        if (wins[i].open && wins[i].anim_close != 0 &&
+            anim_steps(wins[i].anim_close, ANIM_CLOSE_TICKS) == ANIM_STEPS)
+            close_window_now(i);
+    }
     int focus = focused();
     for (int i = 0; i < WIN_TOTAL; i++) {
         struct window *w = &wins[order[i]];
@@ -15424,6 +15458,27 @@ void desktop_frame(void)
             continue;
         if (w->desktop != -1 && w->desktop != current_desktop)
             continue;
+        if (w->anim_close != 0) {
+            int s = anim_steps(w->anim_close, ANIM_CLOSE_TICKS);
+            w->paint_close_anim = s;
+            int sc = ANIM_STEPS - s;
+            if (sc < 1) sc = 1;
+            int tw = w->w * sc / ANIM_STEPS;
+            int th = w->h * sc / ANIM_STEPS;
+            if (tw < 8) tw = 8;
+            if (th < 8) th = 8;
+            int cx = w->x + w->w / 2;
+            int cy = w->y + w->h / 2;
+            int tx = cx - tw / 2;
+            int ty = cy - th / 2 + (H - TASKBAR_H - cy) * s / ANIM_STEPS / 3;
+            struct window shown = *w;
+            shown.x = tx;
+            shown.y = ty;
+            shown.w = tw;
+            shown.h = th;
+            draw_window(&shown, 0);
+            continue;
+        }
         if (w->min) {
             /* A minimised window is still painted while its slide is running:
              * that is the difference between a window going to the taskbar and

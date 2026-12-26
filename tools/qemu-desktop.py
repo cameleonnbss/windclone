@@ -23096,6 +23096,34 @@ def run_finition11_scenario(iso, shot=None):
     print("    ok: finition11 -> survol anime des vignettes du menu Demarrer, press tile journalise")
 
 
+def run_closeanim11_scenario(iso, shot=None):
+    """Fenetre : animation de fermeture reelle (retrecissement vers la barre
+    des taches) journalisee avant la fermeture effective."""
+    disk = _fresh_disk("closeanim11")
+    log, monp, qmpp = ("/tmp/wc-closeanim11.log", "/tmp/wc-closeanim11-mon", "/tmp/wc-closeanim11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("notepad")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.6)
+        mark = _log_size(log)
+        bx, by = title_button((120, 60, 700, 500), 2)
+        mon.click(bx, by)
+        mon.shot("/tmp/wc-finition-fermeture.png")
+        _settings_wait_after(log, mark, r"wm: window closing '", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: closeanim11 -> fermeture animee de fenetre (window closing puis window closed)")
+
+
 def run_ctxkey11_scenario(iso, shot=None):
     """Menus contextuels Windows 11 : clic droit bureau, navigation complete au
     clavier (fleches, sous-menu, Echap, Entree), coins arrondis et ombre."""
@@ -27249,6 +27277,7 @@ def main():
             ("taskwin11", run_taskwin11_scenario),
             ("ctxkey11", run_ctxkey11_scenario),
             ("exctxkey11", run_exctxkey11_scenario),
+            ("closeanim11", run_closeanim11_scenario),
             ("finition11", run_finition11_scenario),
             ("media11", run_media11_scenario),
             ("wordtable", run_wordtable_scenario),

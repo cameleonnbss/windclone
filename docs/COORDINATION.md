@@ -34,6 +34,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #33 — Navigation clavier du menu contextuel de l'Explorateur (flèches, sous-menus Affichage/Envoyer vers/Nouveau, Entrée, Échap, surbrillance) | `src/kernel/explorer.c`, `src/kernel/explorer.h`, `src/kernel/keyboard.c`, `src/kernel/kernel.c`, `src/kernel/desktop.c`, `tools/qemu-desktop.py`, `docs/MENUS-CONTEXTE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/menu-explorateur*.png` | 0.1.564 | livré sur `main`, `make` OK, scénario QEMU `exctxkey11` vert sur l'ISO 0.1.564, 2 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #36 — Transition de fermeture des fenêtres : rétrécissement et glissement vers la barre des tâches sur 800 ms, respect de `ui_anim`, journaux `wm: window closing` puis `wm: window closed` | `src/kernel/desktop.c`, `tools/qemu-desktop.py`, `docs/FINITIONS.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/finition-fermeture.png` | 0.1.565 | livré sur `main`, `make` OK, scénario QEMU `closeanim11` vert sur l'ISO 0.1.565, 1 capture réelle |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
