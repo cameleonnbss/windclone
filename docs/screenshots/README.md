@@ -1,7 +1,7 @@
 # Screenshots
 
 Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
-and keyboard input (the monitor sequence of `tools/qemu-desktop.py`). They are
+and keyboard input (the monitor sequence of `tools/qemu/qemu-desktop.py`). They are
 not mock-ups.
 
 The 0.1.478 set (notification area, Windows 11 layout, scenario `traywin11`,
@@ -97,5 +97,5 @@ or shown.
 
 The captures come from a 1024x768 framebuffer with builds from 0.1.42x up
 to `0.1.502`. The Unix set is regenerated with
-`python3 tools/qemu-desktop.py windclone.iso unixshots`. The source captures
+`python3 tools/qemu/qemu-desktop.py windclone.iso unixshots`. The source captures
 are kept in `captures/`.

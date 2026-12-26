@@ -1,6 +1,6 @@
 # WindClone ISO
 
-`make iso` (or `make`) builds two images with `tools/build-iso.sh`:
+`make iso` (or `make`) builds two images with `tools/build/build-iso.sh`:
 
 | File | Purpose |
 |---|---|
@@ -48,13 +48,13 @@ a file that is not on its partition.
 
 ## Manifest and QEMU verification
 
-`tools/build-iso.sh` writes `build/iso-manifest.txt` with the ISO name, size,
+`tools/build/build-iso.sh` writes `build/iso-manifest.txt` with the ISO name, size,
 SHA-256, labels, boot entries and every file with its size and SHA-256.
 
 Verify a built ISO with:
 
 ```sh
-./tools/verify-iso.sh windclone-<version>.iso
+./tools/ci/verify-iso.sh windclone-<version>.iso
 ```
 
 The script checks the file name against `WC_VERSION`, the manifest and the
@@ -77,7 +77,7 @@ BIOS (and UEFI when OVMF is installed).
   missing network shows "Réseau indisponible : vérification impossible" and
   the desktop stays usable. `/update.url` on the store overrides the channel
   with a test server.
-- Update package: `tools/mkupdate.py --version X.Y.Z` builds `version.txt`,
+- Update package: `tools/build/mkupdate.py --version X.Y.Z` builds `version.txt`,
   `update.wcup` and `update.wcup.sha256`. Settings > Mise à jour checks the
   version, downloads the package, verifies its SHA-256, stages it at
   `/update/staged.pkg`, and the next boot applies it in place (user files,
@@ -90,7 +90,7 @@ BIOS (and UEFI when OVMF is installed).
   AZERTY, primary disk, one partition, account `user`, password). The boot
   entry and the `autoinstall` kernel command line select it; no key press is
   needed and the machine reboots when done.
-- Filesystem tool: `tools/wc-fsck.py check|repair|resize <image>` validates,
+- Filesystem tool: `tools/tests/wc-fsck.py check|repair|resize <image>` validates,
   repairs and resizes the persistent store partition on a disk image.
 - Boot recovery: if the store header, index or entries are corrupted, the
   kernel logs `fsck:` lines, starts with a clean store and shows a recovery
@@ -99,7 +99,7 @@ BIOS (and UEFI when OVMF is installed).
 ## Captures and CI scenarios
 
 The `distro` workflow (`.github/workflows/distro.yml`) builds the ISO, runs
-`tools/verify-iso.sh`, then the scenarios below and uploads the ISO, the captures and the
+`tools/ci/verify-iso.sh`, then the scenarios below and uploads the ISO, the captures and the
 serial logs:
 
 | Scenario | Script | Captures added in `captures/` |
@@ -107,13 +107,13 @@ serial logs:
 | install | `tests/install-e2e.sh` (`tests/_install_flow.py`) | `installation-demarrage-cd.png` (entry `Installer WindClone`), `installation-langue.png`, `installation-clavier.png`, `installation-disque-cible.png`, `installation-partition.png`, `installation-utilisateur.png`, `installation-mot-de-passe.png`, `installation-resume.png`, `installation-progression.png`, `installation-termine.png`, `bureau-persistant.png`, `bureau-persistant-redemarrage.png` |
 | update | `tests/update-e2e.sh` (`tests/update_e2e.py`) | `mise-a-jour-447-avant.png`, `mise-a-jour-447-disponible.png`, `mise-a-jour-447-echec-verification.png`, `mise-a-jour-447-telechargee.png`, `mise-a-jour-447-apres-redemarrage.png`, `mise-a-jour-447-a-propos.png` (older `mise-a-jour-*.png` kept) |
 | fsck | `tests/fsck-e2e.sh` (`tests/fsck_e2e.py`) | `fsck-reparation.png`, `fsck-recuperation.png` |
-| safemode | `python3 tools/qemu-desktop.py windclone.iso safemode` | `mode-sans-echec.png` |
+| safemode | `python3 tools/qemu/qemu-desktop.py windclone.iso safemode` | `mode-sans-echec.png` |
 | update public | `tests/update-public-e2e.sh` (`tests/update_public_e2e.py`) | `mise-a-jour-canal-public.png`, `mise-a-jour-reseau-coupe.png` |
 | upgrade | `tests/upgrade-e2e.sh` (`tests/upgrade_e2e.py`) | `mise-a-niveau-avant.png`, `mise-a-niveau-paquet.png`, `mise-a-niveau-bureau.png`, `mise-a-niveau-a-propos.png` |
 | usb | `tests/usb-e2e.sh` (`tests/usb_e2e.py`) | `usb-demarrage.png`, `recovery-console.png`, `recovery-fsck.png`, `recovery-mbr.png`, `recovery-demarrage.png` |
 | autoinstall | `tests/autoinstall-e2e.sh` (`tests/autoinstall_e2e.py`) | `installation-automatique-progression.png`, `installation-automatique-termine.png`, `installation-automatique-bureau.png` |
 
-The existing `install` and `securedesktop` scenarios in `tools/qemu-desktop.py`
+The existing `install` and `securedesktop` scenarios in `tools/qemu/qemu-desktop.py`
 still run against the same ISO; the update-package scenario is
 `tests/update-e2e.sh` (the older `updatepage` scenario covers the version
 check and the network-failure message).

@@ -34,7 +34,7 @@ valide » (`tls: chain reject reason=certificat pas encore valide`) et tous les
 clients InnerTube renvoyaient `http=0 bytes=0`. Ce n'était pas un blocage
 Google : le scénario n'était pas dans la liste des scénarios réseau qui règlent
 l'horloge par l'en-tête HTTP `Date` (rtc base 2025-01-01). Corrigé dans
-`tools/qemu-desktop.py` (`youtubeplay` ajouté à la tuple RTC réseau).
+`tools/qemu/qemu-desktop.py` (`youtubeplay` ajouté à la tuple RTC réseau).
 
 Deuxième essai, journal `/tmp/wc-youtubeplay-47556107.log` :
 

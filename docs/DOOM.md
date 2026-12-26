@@ -22,8 +22,8 @@ démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 | `src/kernel/doom.h` | API C pour le bureau |
 | `src/kernel/desktop.c` | Fenêtre `WIN_DOOM` (660×446), icône du bureau (348,586), dessin de la trame 640×400 étirée dans la zone client, une passe de jeu par image du bureau, fermeture par la croix (ou Échap ne ferme pas : Échap est le menu du jeu) |
 | `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `doom`, boîte Exécuter |
-| `tools/mkicons.py` | Icône `WC_ICON_DOOM_APP` (glyphe Segoe Fluent 0xE99A) |
-| `tools/doom-test.py` | Test de bout en bout dans QEMU |
+| `tools/assets/mkicons.py` | Icône `WC_ICON_DOOM_APP` (glyphe Segoe Fluent 0xE99A) |
+| `tools/tests/doom-test.py` | Test de bout en bout dans QEMU |
 
 ## Comment le moteur est construit
 
@@ -61,7 +61,7 @@ le bureau ferme la fenêtre.
 
 ```sh
 . ~/os-tools/env.sh && make -j4
-python3 tools/doom-test.py windclone.iso     # test E2E QEMU (~3 min)
+python3 tools/tests/doom-test.py windclone.iso     # test E2E QEMU (~3 min)
 ```
 
 Le test ouvre DOOM depuis l'icône du bureau, vérifie le chargement du WAD et

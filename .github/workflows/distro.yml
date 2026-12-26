@@ -20,8 +20,8 @@ jobs:
 
       - name: Fetch Limine boot files
         run: |
-          chmod +x tools/*.sh tests/*.sh
-          ./tools/fetch-limine.sh
+          chmod +x tools/*/*.sh tests/*.sh
+          ./tools/build/fetch-limine.sh
 
       - name: Build WindClone ISO (windclone-<version>.iso)
         run: make -j"$(nproc)" iso
@@ -33,7 +33,7 @@ jobs:
         timeout-minutes: 12
         run: |
           VER=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
-          ./tools/verify-iso.sh "windclone-${VER}.iso"
+          ./tools/ci/verify-iso.sh "windclone-${VER}.iso"
 
       - name: Scenario install (wizard, disk write, boot without CD, persistence)
         timeout-minutes: 12
@@ -49,7 +49,7 @@ jobs:
 
       - name: Scenario safemode (desktop, banner, solid background, no animations)
         timeout-minutes: 10
-        run: python3 tools/qemu-desktop.py windclone.iso safemode
+        run: python3 tools/qemu/qemu-desktop.py windclone.iso safemode
 
       - name: Scenario update public (real GitHub releases API, SHA-256, network failure)
         timeout-minutes: 12

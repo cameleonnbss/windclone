@@ -244,10 +244,10 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 
 ## 4. Tests et captures
 
-- `tools/apps-test.py` : Photos PNG/JPEG, lecteur de texte, calculatrice,
+- `tools/tests/apps-test.py` : Photos PNG/JPEG, lecteur de texte, calculatrice,
   Bloc-notes (créer/enregistrer/rouvrir/modifier), Explorateur (propriétés),
   Paramètres (thème/heure/volume/renommage) + redémarrage persistant.
-- `tools/apps2-test.py` (nouveau, QEMU de bout en bout) : Paint (trait souris,
+- `tools/tests/apps2-test.py` (nouveau, QEMU de bout en bout) : Paint (trait souris,
   choix couleur, Enregistrer sous, PNG vérifié, dialogue Ouvrir + `^ Remonter`
   + Annuler, relecture d'un fichier), Gestionnaire des tâches (lancement de
   `keys`, liste de 2 processus, sélection ligne 1, Terminer -> code -9),
@@ -260,7 +260,7 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   `wc-app-taskmgr.png`, `wc-app-notepad-select.png`, `wc-app-filedlg.png`,
   `wc-app-calc-keyboard.png`, `wc-app-explorer-context.png` (en plus des
   captures 0.1.185 existantes).
-- `tools/apps3-test.py` (QEMU de bout en bout, **VM réseau** avec carte e1000
+- `tools/tests/apps3-test.py` (QEMU de bout en bout, **VM réseau** avec carte e1000
   et `-netdev user,id=n0` comme les autres suites) : métadonnées réelles du
   lecteur multimédia (`media: meta`), visionneuse Photos (BMP/PNG/JPEG, zoom,
   rotation, infos, diaporama), WordPad (saisie, sélection, copier/coller,
@@ -272,12 +272,12 @@ démonstrations, et résume ce qui a été transformé dans cette version.
   insensible à la casse avec compteur de résultats (`LOGO` 2 résultats,
   `LOGOZZ` 0 résultat). Dernier passage complet sur `windclone.iso`
   v0.1.317 : OK, 7 captures `/tmp/wc-app3-*.png`.
-- `tools/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
+- `tools/tests/apps4-test.py` (QEMU, sans réseau) : Magnétophone (capture SB16,
   WAV, lecture), Visionneuse PDF (pages=2, FlateDecode, navigation N/P),
   Lecteur multimédia (playlist ajout/boucle/lecture/retrait), onglets et
   recherche du Bloc-notes, pourcentage CPU du Gestionnaire des tâches,
   mémoire de la Calculatrice.
-- `tools/local-test.sh` lance `apps-test.py`, `apps2-test.py` puis
+- `tools/tests/local-test.sh` lance `apps-test.py`, `apps2-test.py` puis
   `apps3-test.py` ; le workflow CI téléverse `/tmp/wc-*.png` (dont les
   captures `wc-app3-*.png`).
 

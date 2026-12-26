@@ -12,7 +12,7 @@ still boots on anything.
 | WSL2 (any distro) from Windows | ✅ | the normal dev loop on this project |
 | Docker (`ubuntu:24.04`) | ✅ | `docker run -it --rm -v $PWD:/w -w /w ubuntu:24.04 bash` + install list below |
 | macOS | ⚠️ | needs `x86_64-elf-gcc` cross toolchain (brew: `x86_64-elf-gcc`, `nasm`, `xorriso`, `qemu`) |
-| Windows native | ❌ | use WSL2; `tools/fetch-limine.ps1` works natively for the boot files |
+| Windows native | ❌ | use WSL2; `tools/build/fetch-limine.ps1` works natively for the boot files |
 
 ## 2. Toolchain (Debian/Ubuntu names)
 
@@ -25,7 +25,7 @@ sudo apt-get install -y \
   qemu-system-x86 \   # local + CI boot testing
   ovmf \              # UEFI firmware for QEMU testing
   tar \               # GNU tar, packs rootfs/ into the ustar initrd
-  curl                # tools/fetch-limine.sh
+  curl                # tools/build/fetch-limine.sh
 ```
 
 Other distros:
@@ -45,7 +45,7 @@ boundaries). The full QEMU boot also exercises both in ring 0 / ring 3.
 
 ## 3. Third-party boot files (fetched, not built)
 
-`./tools/fetch-limine.sh` downloads prebuilt files from the
+`./tools/build/fetch-limine.sh` downloads prebuilt files from the
 [Limine bootloader](https://github.com/limine-bootloader/limine)
 `v9.x-binary` branch into `limine/` (git-ignored):
 

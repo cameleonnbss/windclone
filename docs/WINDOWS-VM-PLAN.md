@@ -224,7 +224,7 @@ So the honest ladder, in the order each rung becomes testable:
       QEMU at a fixed wall and grepped whatever had flushed by then, so a slow
       runner truncated the tail of the demo. The kernel now prints
       `boot: startup demo complete` when its synchronous demo is fully written,
-      and `tools/local-test.sh` waits for that (plus the last interactive marker)
+      and `tools/tests/local-test.sh` waits for that (plus the last interactive marker)
       before quitting QEMU through the monitor, which flushes the serial file.
       This is what makes a green tag build mean the same thing on every machine —
       the reliability the whole release train rests on.
@@ -479,7 +479,7 @@ version of that sentence is true.
 
 ## VirtualBox
 
-[`../tools/virtualbox/create-windclone-vm.cmd`](../tools/virtualbox/create-windclone-vm.cmd)
+[`../tools/vm/virtualbox/create-windclone-vm.cmd`](../tools/vm/virtualbox/create-windclone-vm.cmd)
 builds the VM with the settings WindClone actually needs, and every choice in it
 is a fact about this OS rather than a default:
 

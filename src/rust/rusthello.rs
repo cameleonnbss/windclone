@@ -4,7 +4,7 @@
 // with rustc for x86_64-unknown-none, linked at 0x400000 by linkers/user.ld
 // and using the same wcabi int 0x80 syscalls as the C and asm programs.
 //
-// Build: tools/build-rust.sh src/rust/rusthello.rs build/rusthello
+// Build: tools/build/build-rust.sh src/rust/rusthello.rs build/rusthello
 // (or `make`, which does it automatically when rustc is installed).
 //
 // SPDX-License-Identifier: MIT

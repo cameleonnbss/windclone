@@ -7,7 +7,7 @@ windclone.iso
 *.img
 *.bin
 
-# Fetched third-party boot files (see tools/fetch-limine.sh)
+# Fetched third-party boot files (see tools/build/fetch-limine.sh)
 limine/
 
 # Serial / QEMU logs
@@ -22,5 +22,5 @@ serial*.log
 windclone-*.iso
 SHA256SUMS
 
-# Python bytecode from the harness tools (tools/qemu-desktop.py)
+# Python bytecode from the harness tools (tools/qemu/qemu-desktop.py)
 __pycache__/

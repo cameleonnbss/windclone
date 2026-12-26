@@ -1252,7 +1252,7 @@ void kmain_c(void)
                  * the adopter, so the kernel prints the re-parenting, nest reads
                  * the new parent back through getppid() from ring 3, and the code
                  * 7 arrives as "shell: reaped pid N code 7" — a sentence this
-                 * kernel could not write before. tools/local-test.sh ties the four
+                 * kernel could not write before. tools/tests/local-test.sh ties the four
                  * numbers together rather than trusting any one of them. */
                 {
                     const char *argv_o[1] = { "orphan" };

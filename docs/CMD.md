@@ -4,12 +4,12 @@ Document de la zone « shell de commandes Windows et scripts batch » de
 WindClone. `cmd` est un programme natif du bureau (Win+R `cmd`) qui expose un
 `C:\` virtuel au-dessus du VFS WindClone et interprète les fichiers `.bat`/
 `.cmd`. Chaque lot est prouvé par un script réel livré dans l'ISO
-(`rootfs/tmp/lot*.bat`) et un scénario QEMU (`tools/cmd-test.py`).
+(`rootfs/tmp/lot*.bat`) et un scénario QEMU (`tools/tests/cmd-test.py`).
 
 ## Lot 1 — interpréteur batch (0.1.577)
 
 Prouvé par `/tmp/lot1.bat` exécuté dans l'ISO (scénario `lot1` de
-`tools/cmd-test.py`, 25 commandes, capture `captures/cmd-lot1.png`).
+`tools/tests/cmd-test.py`, 25 commandes, capture `captures/cmd-lot1.png`).
 
 - Variables : `set VAR=valeur`, expansion `%VAR%` (y compris dans les
   arguments et les redirections), variables d'environnement du shell.

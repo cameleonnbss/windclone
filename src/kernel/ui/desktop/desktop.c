@@ -1436,7 +1436,7 @@ static char wall_image_path[96];
  * stays a single one, and toggling the background does not grow the heap by a
  * screen per press. */
 /* The default wallpaper is the 2736x1536 bloom in docs/wallpaper.png, packed
- * by tools/mkwallpaper.py as a 16:9 1280x720 RGB copy. It is painted with a
+ * by tools/assets/mkwallpaper.py as a 16:9 1280x720 RGB copy. It is painted with a
  * cover fit, never a stretch: both axes use the same scale (the larger of the
  * two the screen would need), and the part that falls outside the screen is
  * cropped from the centre. Before this the two axes were scaled separately, so
@@ -1888,7 +1888,7 @@ static int name_is(const char *a, const char *b)
 }
 
 /* One icon set for the whole shell: the ICO files the person who asked for
- * this desktop picked, converted at 16/24/32/48 by tools/mkicons.py. The
+ * this desktop picked, converted at 16/24/32/48 by tools/assets/mkicons.py. The
  * drawing functions stay as thin names so a called site does not have to know
  * which ID a window kind maps to. */
 static void icon_draw(enum wc_icon id, int x, int y, int s)

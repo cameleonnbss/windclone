@@ -9,7 +9,7 @@ shipped with (16, 24, 32, 48 and 256 px where the artist drew them). The
 shell's icons for files, folders, drives, the Recycle Bin, This PC, the
 programs and the status badges all come from these files.
 
-`tools/mkicons.py` converts them into the kernel's ARGB arrays at 16, 24, 32,
+`tools/assets/mkicons.py` converts them into the kernel's ARGB arrays at 16, 24, 32,
 48 and 64 px, using the ICO's own frame whenever it exists at that size, so a
 16 px icon is Windows' 16 px art and not a resample of the 256 px one.
 `ICONS.md` lists every icon with its file and the places it is drawn.
@@ -21,7 +21,7 @@ or arrow icon, because Windows draws those from a font rather than from a
 bitmap. `assets/fonts/Segoe Fluent Icons.ttf` is Microsoft's Windows 11 symbol
 font, downloaded from Microsoft's own page (https://aka.ms/SegoeFluentIcons,
 the designer package), and its EULA is copied beside it as
-`Segoe-Fluent-Icons-EULA.txt`. `tools/mkicons.py` renders the exact glyphs
+`Segoe-Fluent-Icons-EULA.txt`. `tools/assets/mkicons.py` renders the exact glyphs
 Windows 11 uses in those places:
 
 | Glyph | Code point | Where |
@@ -55,7 +55,7 @@ background. It is painted with a cover fit: both axes use the same scale, so
 the picture is never stretched. Source file:
 https://github.com/viridivn/windows11wallpapers (`Windows/img0.jpg`, 3840x2400).
 
-`tools/mkwallpaper.py` produces the kernel's copy - a 16:9 1280x720 RGB buffer,
+`tools/assets/mkwallpaper.py` produces the kernel's copy - a 16:9 1280x720 RGB buffer,
 because ring 0 has no PNG decoder. The 16:9 ratio is kept from the source, so
 the desktop scales the picture once (by the screen) instead of cropping a 4:3
 copy and then scaling it again.

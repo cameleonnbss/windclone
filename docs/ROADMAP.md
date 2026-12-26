@@ -72,7 +72,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
 *Goal: the first program that isn't the kernel.*
 
 - [x] tar-based initrd from Limine modules: `rootfs/` is packed into a
-      ustar archive by `tools/mkinitrd.sh`, Limine loads it with
+      ustar archive by `tools/build/mkinitrd.sh`, Limine loads it with
       `module_path:`, and the kernel walks it **in place** (header →
       checksum → octal size → padded data → next block). Files are
       slices of the module, so reading `/etc/motd` costs zero copies;
@@ -980,7 +980,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       that was closed. Hit testing runs front to back and stops at the first
       window that owns the press — one rule, and it is what makes overlapping
       windows behave the way people expect
-- [x] Headless proof: `tools/qemu-desktop.py` injects real PS/2 moves and
+- [x] Headless proof: `tools/qemu/qemu-desktop.py` injects real PS/2 moves and
       clicks through the QEMU monitor and greps the kernel's `wm:` markers
 - [x] Damage tracking + double buffer: the desktop composes into a RAM back
       buffer and flips it in one pass, and a mouse move now recomputes and blits
@@ -1000,8 +1000,8 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       row inside the menu, so nothing was dropped. Rows that do not fit the
       screen are counted in the footer instead of being truncated into names
       that do not exist. Proof: the kernel prints one `wm: menu row N name` per
-      program, `tools/local-test.sh` requires every `USER_BINS` name from the
-      Makefile to appear and `hidden 0`, and `tools/qemu-desktop.py menu` reads
+      program, `tools/tests/local-test.sh` requires every `USER_BINS` name from the
+      Makefile to appear and `hidden 0`, and `tools/qemu/qemu-desktop.py menu` reads
       the index of `hello` out of that log, clicks *that* row, and greps
       `shell: launched 'hello' from the start menu` plus the program's own line.
       Since v0.1.8 the thing a row starts is a *process*: `menuproc` clicks
@@ -1063,7 +1063,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       thin strip *above* `BTN_DY`, so it never clashes with the minimise /
       maximise / close buttons, while everything below it still drags the window
       — the last thing that kept the top edge out of v0.1.14. Proven headlessly
-      by a real PS/2 border drag: `tools/qemu-desktop.py resize` raises the
+      by a real PS/2 border drag: `tools/qemu/qemu-desktop.py resize` raises the
       status window, grows its bottom-right corner, shrinks it far past the floor
       and requires it to stop at `MIN_W`×`MIN_H`, then grabs the top edge and
       grows it back taller without changing its width — all read back out of the
@@ -1075,7 +1075,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       stack front to back and lets the frontmost *visible* window under the point
       decide, so the cursor promises exactly what the click delivers; a maximised
       window (which fills the desktop and cannot resize) keeps the arrow. Proven
-      headlessly by `tools/qemu-desktop.py cursor`: it hovers the status window's
+      headlessly by `tools/qemu/qemu-desktop.py cursor`: it hovers the status window's
       left edge, its bottom-right corner and its body, and reads the border mask
       the kernel logs on each hover change — the geometry, not a screenshot.
 - [x] Window snapping / Aero Snap (v0.1.17): drag a window's title bar onto a
@@ -1089,7 +1089,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       again still restores to where the window really came from. A snapped window
       is still a normal window: it can be dragged out, resized, maximised,
       minimised and closed, and `set_maximised(0)` clears the snap. Proven
-      headlessly by `tools/qemu-desktop.py snap`: a real PS/2 title-bar drag to
+      headlessly by `tools/qemu/qemu-desktop.py snap`: a real PS/2 title-bar drag to
       the left edge, then a second drag of the tiled window to the top-right
       corner, asserting the zone code and the exact rect out of the kernel's own
       `wm: snapped <zone> <W>x<H> at <x>,<y>` line. Still open here: the snap
@@ -1207,7 +1207,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         raised it to 2048) and 12 rows are visible, and
         there is no horizontal scroll: lines wrap in the buffer, not on screen. The
         rows are uppercased because the 5x7 font has no lowercase glyphs.
-      - **The proof is the file, not the picture.** `tools/qemu-desktop.py editing`
+      - **The proof is the file, not the picture.** `tools/qemu/qemu-desktop.py editing`
         types `note demo` at the prompt over real PS/2, requires the window to open
         and the screen to clear, types text, moves the caret and checks the ruler
         row (`LN 1 COL 12` → `COL 21` → back to `COL 20`), edits a second line,
@@ -1277,7 +1277,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
         what a compiler does). Line numbers cost five of the 56 cells, and lines
         longer than the rest of the budget are cut rather than wrapped, because a
         viewer that wraps is a viewer whose row count no longer matches the file's.
-      - **The proof is the token, not the picture.** `tools/qemu-desktop.py highlight`
+      - **The proof is the token, not the picture.** `tools/qemu/qemu-desktop.py highlight`
         types `view /src/hello.c`, requires `wm: colour pid`, and then looks for the
         escape *in front of the words it names* on the wire: `\x1c7` on the file's own
         first row, `\x1c2include`, `\x1c4` before `42`, `\x1c6int`, `\x1c3` before a
@@ -1493,7 +1493,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       store, so the v0.1.32 verbs close the loop: `copy` re-reads a member through a
       second process at the same digest, and `del` removes it — a refusal against the
       same name in the read-only archive is what proves the deleted one was the store's.
-      `tools/make-sample-zip.py` regenerates the committed specimen; the scenario opens
+      `tools/assets/make-sample-zip.py` regenerates the committed specimen; the scenario opens
       that same file with Python's `zipfile` and derives every expectation from it, and
       this was the free 24th slot in the start menu (room is 24 on a 1024×768 panel, 23
       programs shipped before it), so `hidden 0` still holds. Honest scope: stored only,
@@ -1522,7 +1522,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       zlib, no new syscall and both bit orders (numbers low-bit-first, codes
       high-bit-first) written down rather than implied. A deflated member is written
       only if the stream decoded *and* the result is the length the header claimed;
-      anything else is refused with both numbers. `tools/make-sample-zip.py` now
+      anything else is refused with both numbers. `tools/assets/make-sample-zip.py` now
       hand-builds the members' streams bit by bit, because zlib only emits dynamic
       blocks and stored runs, and every stream must satisfy `zlib.decompress(...) ==
       the intended bytes` before it ships: the reference decoder certifies the test
@@ -1901,10 +1901,10 @@ checked, and every `v*` tag publishes that ISO through
 
 Ambitious? Yes. That's why each phase ships a bootable ISO.
 
-## Smoke test (tools/local-test.sh)
+## Smoke test (tools/tests/local-test.sh)
 
 The smoke test runs 80+ desktop scenarios under QEMU. It passes locally when
-QEMU, nasm, ovmf and xorriso are installed (run `./tools/local-test.sh` with
+QEMU, nasm, ovmf and xorriso are installed (run `./tools/tests/local-test.sh` with
 `TIMEOUT=90`). On the GitHub Actions runner it hangs: the QEMU process starts
 but never prints the "boot: startup demo complete" marker that poll_for() waits
 for, even though the same ISO boots in the screenshot scenarios. The cause is

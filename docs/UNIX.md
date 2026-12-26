@@ -338,7 +338,7 @@ produced by the boot self-test: the original scripts plus `float.py`,
 `slices.py`, `imports.py`, `iofile.py`, an inline `-c` expression, a failing
 script (`fail.py`, nonzero exit with traceback), one run through
 `/bin/sh -c "/bin/mpy ..."` (including a piped REPL line and both Python
-utilities) as a scheduled process. `python3 tools/qemu-desktop.py
+utilities) as a scheduled process. `python3 tools/qemu/qemu-desktop.py
 windclone.iso mpyrepl` drives the interactive REPL in the terminal (prompt,
 expression, multiline block). The same marker `step: python ok (MicroPython
 interpreter /bin/mpy, scripts via /bin/sh)` is required by the BIOS/UEFI
@@ -576,7 +576,7 @@ New Unix tools added by the Unix base:
   `/bin/systest` vérifie `statfs` sur la vraie table tmpfs (écriture puis
   suppression d'un fichier font bouger `bfree`/`ffree`), sur l'archive
   `/etc/passwd`, sur `/proc`, `/sys` et lit `/proc/mounts` ; le script E2E
-  `tools/statfs-e2e.py windclone.iso` rejoue le scénario QEMU `abi2` et exige
+  `tools/tests/statfs-e2e.py windclone.iso` rejoue le scénario QEMU `abi2` et exige
   le marqueur `systest: statfs ok`.
 
 - Coreutils supplémentaires (0.1.575) : `src/user/cu.c` est un binaire
@@ -635,12 +635,12 @@ read files or pipes.
 ## Rust component and recipe
 
 `src/rust/rusthello.rs` is a freestanding Rust (`#![no_std]`, `#![no_main]`)
-user program. `tools/build-rust.sh` builds it with `rustc` for
+user program. `tools/build/build-rust.sh` builds it with `rustc` for
 `x86_64-unknown-none` and links it with `linkers/user.ld` at `0x400000`:
 
 ```
 rustup target add x86_64-unknown-none
-tools/build-rust.sh src/rust/rusthello.rs build/rusthello
+tools/build/build-rust.sh src/rust/rusthello.rs build/rusthello
 ```
 
 When `rustc` is installed, `make` builds `build/rusthello` and the initrd
@@ -653,8 +653,8 @@ To add another Rust component:
 1. create `src/rust/<name>.rs` with `#![no_std]`, `#![no_main]`, a
    `#[panic_handler]` and `#[no_mangle] pub extern "C" fn _start(argc, argv)`;
 2. add a `build/<name>` rule in `Makefile` that calls
-   `tools/build-rust.sh src/rust/<name>.rs $@`;
-3. copy `build/<name>` in `tools/mkinitrd.sh` (guarded by `[ -f ... ]`), and
+   `tools/build/build-rust.sh src/rust/<name>.rs $@`;
+3. copy `build/<name>` in `tools/build/mkinitrd.sh` (guarded by `[ -f ... ]`), and
    add the name to `unix_only_bin()` in `src/kernel/startmenu.c` if it is a
    Unix-only command so the Windows application menu does not change.
 
@@ -663,12 +663,12 @@ To add another Rust component:
 ```
 export PATH=/tmp/wctools/bin:$PATH
 make -j$(nproc)
-python3 tools/qemu-desktop.py windclone.iso sort
-python3 tools/qemu-desktop.py windclone.iso shellcore
-python3 tools/qemu-desktop.py windclone.iso powershell2
-python3 tools/qemu-desktop.py windclone.iso abi2
-python3 tools/qemu-desktop.py windclone.iso allprograms
-python3 tools/qemu-desktop.py windclone.iso unixshots
+python3 tools/qemu/qemu-desktop.py windclone.iso sort
+python3 tools/qemu/qemu-desktop.py windclone.iso shellcore
+python3 tools/qemu/qemu-desktop.py windclone.iso powershell2
+python3 tools/qemu/qemu-desktop.py windclone.iso abi2
+python3 tools/qemu/qemu-desktop.py windclone.iso allprograms
+python3 tools/qemu/qemu-desktop.py windclone.iso unixshots
 ```
 
 QEMU captures are in `docs/screenshots/` (see the Unix section in
@@ -711,7 +711,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
     confiance à l'appelant root. `login USER` refuse un appelant non-root.
 - Preuve : `tests/cxx/users_test.c` (`users_host_test`, `make test-cxx`),
   `test_users()` dans `/bin/systest` (`systest: users ok`, rejoué par le
-  scénario QEMU `abi2` et `tools/users-e2e.py`). Limites : pas de vérification
+  scénario QEMU `abi2` et `tools/tests/users-e2e.py`). Limites : pas de vérification
   de mot de passe Unix, pas de groupes secondaires, pas de contrôle des
   répertoires, pas de `seteuid`/`setegid`.
 

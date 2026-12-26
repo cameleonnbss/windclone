@@ -60,7 +60,7 @@ fichier, qui lance alors `vidplay` (voir ci-dessus). Le choix par défaut
 
 ## Test automatique
 
-Scénario QEMU `media11` (`tools/qemu-desktop.py`) sur l'ISO réelle :
+Scénario QEMU `media11` (`tools/qemu/qemu-desktop.py`) sur l'ISO réelle :
 
 1. lance `media` par Exécuter, vérifie `media: opened`, le volume et la
    lecture réelle de `Musique/bonjour.wav` (`media: play …` puis

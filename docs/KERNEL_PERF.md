@@ -1,7 +1,7 @@
 # Kernel audit — boot and runtime cost
 
 Measured on QEMU 8.2.2 (TCG, `-m 512`, 1024x768, e1000), guest TSC calibrated
-against the PIT. Reproduce with `python3 tools/kernel-perf.py windclone.iso` and
+against the PIT. Reproduce with `python3 tools/ci/kernel-perf.py windclone.iso` and
 read the `perf:` lines on the serial log.
 
 ## Baseline (0.1.446 + audit instrumentation)
@@ -72,7 +72,7 @@ pages at the tail of the arena to the frame allocator.
   reader keeps its queued bytes and is woken by the next keystroke when focus
   returns; keys are never dropped silently when the owner queue is full.
 
-`python3 tools/qemu-desktop.py windclone.iso kerneltask` proves the case:
+`python3 tools/qemu/qemu-desktop.py windclone.iso kerneltask` proves the case:
 keys (pid 14) sleeps in the background while three cpuhogs burn CPU in their
 windows; frames keep painting (158 -> 166), `tasklist` lists 5 processes, the
 shell runs commands with no key loss, and switching focus back to the keys
@@ -96,12 +96,12 @@ window delivers `hello` whole (`keys: line 'hello' len 5 pid 14`).
   framebuffer (`kpanic_screen`), so QEMU no longer shows only a black screen.
   `kpanic` is the deliberate test trigger.
 
-`python3 tools/qemu-desktop.py windclone.iso kerr` and `... kpanic` pass;
+`python3 tools/qemu/qemu-desktop.py windclone.iso kerr` and `... kpanic` pass;
 the `fault` and `stacks` scenarios were rerun green.
 
 ## Speed: text, redraw and scrollback (0.1.452)
 
-Before/after measured with `python3 tools/kernel-perf.py windclone.iso` on the
+Before/after measured with `python3 tools/ci/kernel-perf.py windclone.iso` on the
 same QEMU 8.2.2 TCG setup (400 repetitions of the same sample caption):
 
 | Benchmark | 0.1.446 baseline | 0.1.451 before | 0.1.452 after |
@@ -136,7 +136,7 @@ with logs uploaded as artifacts (`noyau-logs`, `noyau-iso`):
 
 | Step | Command | Point covered |
 |---|---|---|
-| Audit/perf | `tools/kernel-perf.py windclone.iso` | boot timings, heap, flip/frame, text/flip bench |
+| Audit/perf | `tools/ci/kernel-perf.py windclone.iso` | boot timings, heap, flip/frame, text/flip bench |
 | Memory | `qemu-desktop.py ... memload` | 30 open/close windows, heap trim, no frame/task leak |
 | Scheduler/input | `... kerneltask` | 3 cpuhogs + keys + shell, focus transfer, no key loss |
 | Stability | `... kerr`, `... kpanic` | missing file, disk full, NULL/OOM, readable panic |
@@ -160,7 +160,7 @@ with logs uploaded as artifacts (`noyau-logs`, `noyau-iso`):
 - `/bin/cpuhog [rounds]` accepts an optional finite work count and prints
   `[cpuhog] done pid N loops M`; with no argument it still burns forever.
 
-`python3 tools/qemu-desktop.py windclone.iso schedprio` launches three finite
+`python3 tools/qemu/qemu-desktop.py windclone.iso schedprio` launches three finite
 `cpuhog 300` processes at priorities 7, 0 and -5, types `echo alive` while they
 spin (shell and frames stay live) and checks the finish order is high (-5),
 normal (0), low (7).
@@ -175,7 +175,7 @@ normal (0), low (7).
 - `proc_list` exposes `cr3`, `npages` and `ntables` so the evidence is read
   from the process table, not inferred. `proc_free_space` returns every mapped
   frame and page-table frame to the PMM when the task is reaped.
-- `python3 tools/qemu-desktop.py windclone.iso memisol` opens a sleeping
+- `python3 tools/qemu/qemu-desktop.py windclone.iso memisol` opens a sleeping
   `keys` window, checks shell and keys have different CR3 roots, runs `/bin/fault`
   (write to `0x1007fff4e`), checks only the faulting pid gets `-11`, the shell
   still runs `echo`, the desktop keeps painting, the PMM free-frame count does
@@ -198,14 +198,14 @@ normal (0), low (7).
 - `meminfo` now also reports `fds` and `udp` counts after `procs`:
   `meminfo: pmm_free N procs M fds F udp U`.
 - New `/bin/killme` opens a writable file fd and a UDP socket, prints
-  `killme: armed pid P fd F sock S`, then spins. `python3 tools/qemu-desktop.py
+  `killme: armed pid P fd F sock S`, then spins. `python3 tools/qemu/qemu-desktop.py
   windclone.iso killclean` runs 20 launch/Ctrl+C cycles and requires 20 kills,
   0 misses, 0 leaks (fd, UDP, frames, processes), with PMM free frames before
   and after printed.
 
 ## Faster boot: lazy app list, disk cache, shorter e1000 wait (0.1.456)
 
-Before/after on the same QEMU TCG host (`tools/kernel-perf.py windclone.iso`):
+Before/after on the same QEMU TCG host (`tools/ci/kernel-perf.py windclone.iso`):
 
 | Milestone | Before | After |
 |---|---:|---:|
@@ -231,7 +231,7 @@ Changes:
 - The start menu builds its `/bin` application list on first open and caches it
   until an install/uninstall changes `settings_apps_gen()`, instead of walking
   the archive on every open.
-- `python3 tools/qemu-desktop.py windclone.iso bootfast` boots with a minimal
+- `python3 tools/qemu/qemu-desktop.py windclone.iso bootfast` boots with a minimal
   FAT16 superfloppy and an SB16, requires `perf: boot desktop` under 300 ms and
   a positive hit delta from `diskcache`.
 
@@ -244,7 +244,7 @@ Changes:
 - Every opened window is then closed by pid; the command prints before/after
   `free_frames`, `heap_live` and `procs` on
   `mempressure: start attempts ...` and `mempressure: done attempts ...`.
-- `python3 tools/qemu-desktop.py windclone.iso mempressure` requires
+- `python3 tools/qemu/qemu-desktop.py windclone.iso mempressure` requires
   `opened + refused == 60`, `opened > 0`, `refused > 0`, `closed == opened`,
   identical free frames/heap live/process counts before and after, the desktop
   still painting frames and the shell still answering `echo alive`.
@@ -366,7 +366,7 @@ BSS (512 KiB GC heap + 128 KiB script buffer).
   boot `usermode_run` self-tests.
 
 The new boot markers are checked by `make test-python` (30 markers); the
-interactive REPL is checked by the `mpyrepl` scenario of `tools/qemu-desktop.py`
+interactive REPL is checked by the `mpyrepl` scenario of `tools/qemu/qemu-desktop.py`
 (prompt, `1.5+2` -> `3.5`, `PYTEST replui: 42`, `for` block continuation).
 
 ## Rust keyboard service: wc_keys (0.1.499)
@@ -479,7 +479,7 @@ report on `/tmp/sysinfo.txt`.
 
 `make test-python` checks the new markers (`WindClone system report`,
 `report saved: /tmp/sysinfo.txt`, existing `PYTEST sysinfo` / `PYTEST mem`)
-alongside the other script markers; `tools/local-test.sh` requires the same
+alongside the other script markers; `tools/tests/local-test.sh` requires the same
 report lines in the startup boot log.
 
 ## Rust update package verifier: wc_update used by update.c (0.1.505)
@@ -499,7 +499,7 @@ without new runtime symbols.
 two-block padding case, valid package, bad magic/version, length errors, hash
 mismatch, CRLF header and C ABI null handling). The boot self-test prints
 `rust: wc_update selftest ...` and `step: rust update ok (wc_update no_std
-package verifier for update.c)`, and `tools/local-test.sh` requires them.
+package verifier for update.c)`, and `tools/tests/local-test.sh` requires them.
 
 ## C++ Notepad layout engine: ribbon, tabs and editor metrics (0.1.507)
 
@@ -522,7 +522,7 @@ freestanding (no libstdc++, no exceptions/RTTI).
 hit zones, dropdowns, tab strip clamping/close/plus, line height, wrap
 columns, caret columns with fake measures). The boot self-test prints
 `cxx: notewin layout selftest ...` and `step: cxx notewin layout ok ...`,
-and `tools/local-test.sh` requires them.
+and `tools/tests/local-test.sh` requires them.
 
 ## Embedded Python system utilities: module os, /bin/backup and /bin/findfile (0.1.509)
 
@@ -543,7 +543,7 @@ and the kernel cmd shell launch them through `/bin/mpy`:
 The boot self-test archives `/tests/python` to `/tmp/backup.tar` and checks
 the tar header/name/payload inline, then runs `findfile` in both modes from a
 second `/bin/sh -c` (the first boot command stays under the shell lexer's
-`SH_TOK_MAX` budget). `make test-python` and `tools/local-test.sh` require
+`SH_TOK_MAX` budget). `make test-python` and `tools/tests/local-test.sh` require
 the backup/findfile markers; the cmd prompt path (`shell_launch` on a typed
 line) was checked in a QEMU desktop run with a program window, exit code 0
 and the same backup/findfile output.
@@ -578,7 +578,7 @@ re-reads `bureau/theme`, `bureau/accent` and `bureau/iconsize` through
 `src/kernel/rust_json.c` exposes the C wrappers and a boot self-test
 (`rust: wc_json selftest`, `step: rust json ok ...`). `make test-rust` runs
 `build/wc_json_test` (parse/validate, tag choice, escaping, INI+TOML lookup);
-`tools/test-python.py` and `tools/local-test.sh` require the boot markers.
+`tools/tests/test-python.py` and `tools/tests/local-test.sh` require the boot markers.
 
 ## C++ browser layout engine (0.1.518)
 
@@ -620,12 +620,12 @@ the Details tab keeps the selected pid even when its row moves, and all
 selection clamping and per-process CPU percentages now come from the C++
 model. `make test-cxx` adds `tests/cxx/taskmgr_model_test.cpp` (sort each
 column asc/desc, ties, selection restore, clamping, CPU math);
-`tools/test-python.py` and `tools/local-test.sh` require the boot markers.
+`tools/tests/test-python.py` and `tools/tests/local-test.sh` require the boot markers.
 
 ## MicroPython system utilities: /bin/wcinfo, /bin/wcbackup --restore, /bin/findpkg (0.1.527)
 
 Three more `/bin` utilities are plain MicroPython scripts (shebang
-`#!/bin/mpy`) installed from `lib/python` by `tools/mkinitrd.sh`, so `/bin/sh`
+`#!/bin/mpy`) installed from `lib/python` by `tools/build/mkinitrd.sh`, so `/bin/sh`
 and the cmd shell run them on the embedded interpreter:
 
 - `/bin/wcinfo [OUTPUT_FILE]`: formatted system report (host, kernel,
@@ -644,7 +644,7 @@ The boot self-test (two extra `/bin/sh -c` commands to stay under the
 shell lexer token limit) runs `/bin/wcinfo /tmp/wcinfo.txt`, restores the
 archive made earlier into `/tmp/restored`, checks the restored `fib.py`
 content, and searches `/lib/python` with `/bin/findpkg wc*`. `make test-python`
-and `tools/local-test.sh` require the wcinfo/wcbackup/findpkg/restored markers.
+and `tools/tests/local-test.sh` require the wcinfo/wcbackup/findpkg/restored markers.
 
 ## Refonte du noyau : structure, mm, pilotes, VFS, threads, modules, sockets (0.1.585)
 

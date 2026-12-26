@@ -1,7 +1,7 @@
 """Shared helpers for the install / update / fsck CI scenarios.
 
 They reuse the monitor, QMP and serial-wait primitives from
-tools/qemu-desktop.py so the scenarios drive the same real PS/2 mouse and
+tools/qemu/qemu-desktop.py so the scenarios drive the same real PS/2 mouse and
 keyboard path as the other WindClone tests.
 SPDX-License-Identifier: MIT
 """
@@ -111,7 +111,7 @@ def screenshot(mon, path):
     _ppm_to_png(tmp, path)
 
 
-# Used by tools/qemu-desktop.py's self-contained safemode scenario.
+# Used by tools/qemu/qemu-desktop.py's self-contained safemode scenario.
 screenshot_mon = screenshot
 
 
@@ -159,7 +159,7 @@ def launch_vm(qd, iso, disk, log, mon_path, qmp_path, use_cd=True, net=True,
 
 def read_store_files(disk):
     """Read the persistent store of an installed disk image and return
-    {name: bytes}. Uses the same layout as tools/wc-fsck.py (0x99 partition or
+    {name: bytes}. Uses the same layout as tools/tests/wc-fsck.py (0x99 partition or
     LBA 0 superfloppy store). Raises SystemExit when the store is missing."""
     with open(disk, "rb") as fh:
         img = fh.read()

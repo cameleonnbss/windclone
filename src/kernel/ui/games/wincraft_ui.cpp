@@ -33,7 +33,7 @@ void wincraft_log(const char *msg);
 
 using namespace wc;
 
-/* ---- pixel font (tools/mkwcfont.py, glyphs from tools/fonts/Minecraft.otf) --
+/* ---- pixel font (tools/assets/mkwcfont.py, glyphs from tools/fonts/Minecraft.otf) --
  * Text is drawn on the 8 px grid of the font, scaled by whole numbers only:
  * one glyph pixel is an N x N square, never a filtered pixel. */
 static const struct wc_glyph *wct_glyph(unsigned cp)

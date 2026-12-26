@@ -75,7 +75,7 @@ touches vers `explorer_key` sans les laisser fuiter dans une saisie.
 
 ## Test automatique
 
-Scénario QEMU `ctxkey11` (`tools/qemu-desktop.py`) sur l'ISO réelle :
+Scénario QEMU `ctxkey11` (`tools/qemu/qemu-desktop.py`) sur l'ISO réelle :
 
 1. clic droit sur le bureau, flèches bas jusqu'à **Actualiser**, capture, Entrée
    et vérification de `wm: desktop refreshed` ;

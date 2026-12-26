@@ -266,7 +266,7 @@ sudo apt-get install -y build-essential nasm xorriso qemu-system-x86 ovmf curl
 ```bash
 git clone https://github.com/cameleonnbss/windclone.git
 cd windclone
-./tools/fetch-limine.sh
+./tools/build/fetch-limine.sh
 make -j"$(nproc)"
 ```
 
@@ -375,7 +375,7 @@ publique des releases GitHub et vérifie le SHA-256 du paquet. Voir
 Le dépôt contient une suite de tests unique, utilisée en local et par la CI :
 
 ```bash
-./tools/local-test.sh
+./tools/tests/local-test.sh
 ```
 
 Elle compile le noyau, le démarre en BIOS et en UEFI, puis pilote le
@@ -447,7 +447,7 @@ Cette feuille de route donne une direction, pas des dates.
 | `tools/` | Scripts de compilation, d'assets, de QEMU et de test. |
 | `docs/` | Captures, fond d'écran, feuille de route et notes de contribution. |
 | `captures/` | Captures QEMU brutes des dernières fonctions bêta. |
-| `limine/` | Binaires du bootloader récupérés par `tools/fetch-limine.sh`. |
+| `limine/` | Binaires du bootloader récupérés par `tools/build/fetch-limine.sh`. |
 
 ## Contribuer
 
@@ -457,7 +457,7 @@ chemin de reproduction et les petits correctifs ciblés. Lisez
 
 - Gardez le noyau autonome : pas de libc, pas de SSE dans le code noyau.
 - Ajoutez ou mettez à jour un test pour tout comportement qui peut régresser.
-- Lancez `./tools/local-test.sh` avant une pull request.
+- Lancez `./tools/tests/local-test.sh` avant une pull request.
 - N'ajoutez pas de binaires Microsoft ni de code propriétaire copié.
 - Gardez les ressources tierces et leurs notices explicites.
 

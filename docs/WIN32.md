@@ -17,7 +17,7 @@ volontairement limité : un programme à la fois, synchrone, sans SEH.
 | Fichier | Rôle |
 |---|---|
 | `src/kernel/win32_api.h` | Table unique des API : identifiant numérique, DLL, nom exporté. C'est la source de vérité pour les stubs de la DLL et les bibliothèques d'import. |
-| `tools/make-win32-dll.py` | Génère depuis `win32_api.h` : `build/win32_stubs.S` (un stub par API), `build/win32.def`, `build/kernel32.def`, `build/user32.def`, `build/gdi32.def`. |
+| `tools/assets/make-win32-dll.py` | Génère depuis `win32_api.h` : `build/win32_stubs.S` (un stub par API), `build/win32.def`, `build/kernel32.def`, `build/user32.def`, `build/gdi32.def`. |
 | `build/win32.dll` | Vraie DLL PE32+ produite par mingw-w64 (`dlltool` + `ld --dll`), base d'image `0x50000000`. Chaque stub fait `mov $id,%r10d; mov $97,%eax; int $0x80; ret`. |
 | `src/kernel/pe_run.c` | Chargeur PE32+ : lecture, sections, imports, relocations, TLS/TEB/PEB, allocation des pages ring 3, libération à la sortie. |
 | `src/kernel/win32.c` | Runtime noyau de la couche Win32 : implémentation des API, tas, fichiers, console, fenêtres et upcall `WM_PAINT`. |
@@ -189,7 +189,7 @@ chaîne habituelle du projet.
 ```
 make -j"$(nproc)"                       # construit aussi build/win32.dll et build/apps/*.exe
 python3 tests/test-pe.py windclone.iso  # lance les deux exemples dans l'ISO
-make test-pe                            # test-pe.py + tools/boot-check.py (BIOS boot OK)
+make test-pe                            # test-pe.py + tools/ci/boot-check.py (BIOS boot OK)
 ```
 
 `tests/test-pe.py` vérifie sur le journal série : mapping à `0x40000000`,

@@ -2,7 +2,7 @@
  *
  * One number per function. The number is the `id` a stub in WIN32.DLL puts in
  * r10 before `int 0x80` with SYS_WIN32, so the kernel can dispatch it without
- * knowing any name. tools/make-win32-dll.py reads this file to build the DLL's
+ * knowing any name. tools/assets/make-win32-dll.py reads this file to build the DLL's
  * export table and the import libraries the example programs link against;
  * win32.c dispatches by the same numbers through the WIN32_API_* macros. One
  * list, three consumers, so the three cannot drift apart.

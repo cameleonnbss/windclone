@@ -36,8 +36,8 @@ par la commande `tetris` du terminal ou par la boîte Exécuter.
 | `src/kernel/tetris.h` | API C pour le bureau (`tetris_open`, `tetris_frame`, `tetris_draw`, `tetris_close`…) |
 | `src/kernel/desktop.c` | Fenêtre `WIN_TETRIS` (400×600), icône du bureau (268,586), boucle d'image (`tetris_frame` quand la fenêtre a le focus), clavier brut |
 | `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `tetris` |
-| `tools/mkicons.py` | Icône `WC_ICON_TETRIS_APP` (glyphe Segoe Fluent 0xEA86) |
-| `tools/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
+| `tools/assets/mkicons.py` | Icône `WC_ICON_TETRIS_APP` (glyphe Segoe Fluent 0xEA86) |
+| `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
 
 Le clavier passe par l'anneau de codes bruts (`keyboard_take_raw`, le même que
 DOOM) : chaque appui est pris même entre deux images du bureau. Le plateau se
@@ -49,7 +49,7 @@ redessine à 20 Hz tant que la fenêtre est ouverte. Le journal série note
 ## Tests
 
 ```sh
-python3 tools/games-test.py windclone.iso     # E2E QEMU (~2 min)
+python3 tools/tests/games-test.py windclone.iso     # E2E QEMU (~2 min)
 ```
 
 Le test ouvre Tetris depuis l'icône du bureau, déplace et tourne une pièce,

@@ -253,7 +253,7 @@ sudo apt-get install -y build-essential nasm xorriso qemu-system-x86 ovmf curl
 ```bash
 git clone https://github.com/cameleonnbss/windclone.git
 cd windclone
-./tools/fetch-limine.sh
+./tools/build/fetch-limine.sh
 make -j"$(nproc)"
 ```
 
@@ -356,7 +356,7 @@ the package SHA-256. See [docs/ISO.md](docs/ISO.md).
 The repository has one smoke suite used locally and by CI:
 
 ```bash
-./tools/local-test.sh
+./tools/tests/local-test.sh
 ```
 
 It builds the kernel, boots it on BIOS and UEFI, and drives the window manager,
@@ -420,7 +420,7 @@ This roadmap is a direction, not a promise of dates.
 | `tools/` | Build, asset, QEMU and test scripts. |
 | `docs/` | Screenshots, wallpaper, roadmap and contribution notes. |
 | `captures/` | Raw QEMU captures for the latest beta features. |
-| `limine/` | Bootloader binaries fetched by `tools/fetch-limine.sh`. |
+| `limine/` | Bootloader binaries fetched by `tools/build/fetch-limine.sh`. |
 
 ## Contributing
 
@@ -430,7 +430,7 @@ before you start.
 
 - Keep the kernel freestanding: no libc, no SSE in kernel code.
 - Add or update a test for behaviour that can regress.
-- Run `./tools/local-test.sh` before opening a pull request.
+- Run `./tools/tests/local-test.sh` before opening a pull request.
 - Do not add Microsoft binaries or copied proprietary code.
 - Keep third-party assets and their notices explicit.
 

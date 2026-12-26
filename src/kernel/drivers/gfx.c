@@ -800,7 +800,7 @@ int gfx_text8_width(const char *s)
 }
 
 /* --- proportional UI font ----------------------------------------------
- * Selawik 13 px, rasterised by tools/mkfont.py and blended from its 8-bit
+ * Selawik 13 px, rasterised by tools/assets/mkfont.py and blended from its 8-bit
  * coverage. This is the face of the chrome: captions, menus, Explorer,
  * Settings. The 5x7 and 8x8 tables stay for the console and for the two
  * oversized headings, where a fixed grid is the point. */

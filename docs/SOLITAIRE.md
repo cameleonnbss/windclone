@@ -41,8 +41,8 @@ Exécuter.
 | `src/kernel/solitaire.h` | API C pour le bureau (`solitaire_open`, `solitaire_click`, `solitaire_key`, `solitaire_draw`, `solitaire_close`) |
 | `src/kernel/desktop.c` | Fenêtre `WIN_SOLITAIRE` (640×640), icône du bureau (508,28), clic routé au jeu, Échap = annuler la sélection |
 | `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `solitaire` |
-| `tools/mkicons.py` | Icône `WC_ICON_SOLITAIRE_APP` (glyphe Segoe Fluent 0xEB51) |
-| `tools/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
+| `tools/assets/mkicons.py` | Icône `WC_ICON_SOLITAIRE_APP` (glyphe Segoe Fluent 0xEB51) |
+| `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
 
 Le journal série note `solitaire: opened`, `solitaire: dealt stock=24`,
 `solitaire: draw waste=1 stock=23`, `solitaire: recycle ...`,
@@ -53,7 +53,7 @@ Le journal série note `solitaire: opened`, `solitaire: dealt stock=24`,
 ## Tests
 
 ```sh
-python3 tools/games-test.py windclone.iso     # E2E QEMU (~2 min)
+python3 tools/tests/games-test.py windclone.iso     # E2E QEMU (~2 min)
 ```
 
 Le test ouvre Solitaire depuis l'icône du bureau, vérifie la distribution,

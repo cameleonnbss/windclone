@@ -66,11 +66,11 @@ Les marqueurs existants sont conservés : `clock: opened`, `clock: closed`,
 
 ## Test de bout en bout
 
-Scénario `clockwin` de `tools/qemu-desktop.py` (QEMU BIOS, disque de données
+Scénario `clockwin` de `tools/qemu/qemu-desktop.py` (QEMU BIOS, disque de données
 neuf, entrées PS/2 réelles) :
 
 ```bash
-python3 tools/qemu-desktop.py windclone.iso clockwin /tmp/clockwin.png
+python3 tools/qemu/qemu-desktop.py windclone.iso clockwin /tmp/clockwin.png
 ```
 
 Il ouvre Horloge par `Win+R`, ajoute une alarme sur la minute courante et

@@ -118,7 +118,7 @@ int  gfx_text8_width(const char *s);
  * `y` is the top of the ascender box; the glyph ink starts a few pixels below
  * it, as it does in a text editor. Use gfx_text_ui_width() for centring and
  * right alignment - the widths are no longer one number times a character
- * count. Licence and generation: tools/fonts/SELAWIK-LICENSE.txt, tools/mkfont.py. */
+ * count. Licence and generation: tools/fonts/SELAWIK-LICENSE.txt, tools/assets/mkfont.py. */
 void gfx_text_ui(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_width(const char *s);
 /* Accessibility: menu caption text scale (100/125/150) and high contrast. */
@@ -140,7 +140,7 @@ int  gfx_text_ui_big_width(const char *s);
 /* Monospace terminal font: DejaVu Sans Mono 14 px, antialiased, 8 px cells
  * and 17 px lines. Lowercase, accents and descenders stay readable at both
  * 1024x768 and 1920x1080. Licence and generation: tools/fonts/DEJAVU-LICENSE.txt,
- * tools/mkmonofont.py. */
+ * tools/assets/mkmonofont.py. */
 #define GFX_MONO_ADVANCE 8
 #define GFX_MONO_LINE_H  17
 void gfx_text_mono(int x, int y, const char *s, uint32_t rgb);
@@ -156,7 +156,7 @@ void gfx_text_ui_bold_scaled(int x, int y, const char *s, uint32_t rgb, int pct)
 int  gfx_text_ui_bold_scaled_width(const char *s, int pct);
 
 /* One ARGB icon (0xAARRGGBB, top row first) blended over the composition.
- * The icons come from tools/mkicons.py at 16, 24, 32, 48 or 64 px. */
+ * The icons come from tools/assets/mkicons.py at 16, 24, 32, 48 or 64 px. */
 void gfx_blit_argb(const uint32_t *px, int size, int x, int y);
 
 /* The same icon painted in `rgb`, using only its alpha. Every Windows symbol

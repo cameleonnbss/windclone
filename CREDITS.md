@@ -18,9 +18,9 @@ fichier d'asset. Tous les contenus sont générés par notre propre code.
 | Sprites des mobs (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois) | Générés par programme (`build_mob_sprites` dans `wincraft.c`) | MIT |
 | Icônes d'objets et de blocs, panorama défilant du menu titre (512×256), carte des nuages | Générées par programme dans `wincraft.c` | MIT |
 | Bruitages (casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche) | Synthèse carrée/bruit par programme (`sfx` dans `wincraft.c`) | MIT |
-| Police pixel de l'interface (`src/kernel/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `tools/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/mkwcfont.py` | SIL OFL 1.1 (`tools/fonts/MINECRAFT-FONT-OFL.txt`) |
+| Police pixel de l'interface (`src/kernel/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `tools/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`tools/fonts/MINECRAFT-FONT-OFL.txt`) |
 | Musique douce (boucle pentatonique de 12 s, triangle, PCM 8 bits) | Composée et générée par programme (`build_music` dans `wincraft.c`) | MIT |
-| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Glyphe Segoe Fluent 0xE7FC (manette) rastérisé par `tools/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Glyphe Segoe Fluent 0xE7FC (manette) rastérisé par `tools/assets/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
 
 « Minecraft » est une marque de Mojang Synergies AB. WindClone n'est ni affilié
 ni approuvé par Mojang ou Microsoft.
@@ -39,8 +39,8 @@ Voir `docs/DOOM.md`.
 | Données de jeu (`rootfs/games/freedoom1.wad`, 28 Mo, phases 1) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
 | Portage WindClone (`src/kernel/doom_wc.c` : clavier, trame, temps ; `src/kernel/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Intégration au bureau (`src/kernel/desktop.c`, `src/kernel/startmenu.c`, `src/kernel/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
-| Icône d'application (`WC_ICON_DOOM_APP`) | Glyphe Segoe Fluent 0xE99A rastérisé par `tools/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
-| Test de bout en bout (`tools/doom-test.py`) | Équipe WindClone | MIT |
+| Icône d'application (`WC_ICON_DOOM_APP`) | Glyphe Segoe Fluent 0xE99A rastérisé par `tools/assets/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Test de bout en bout (`tools/tests/doom-test.py`) | Équipe WindClone | MIT |
 
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
 distribué sous GPL-2.0 en ce qui concerne ce moteur (le reste du système reste
@@ -55,7 +55,7 @@ par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
 Jeux originaux de WindClone, écrits pour ce dépôt (MIT) : `src/kernel/tetris.c`
 et `src/kernel/solitaire.c` — règles, dessin, clavier et clics maison, aucune
 ressource externe. Icônes : glyphes Segoe Fluent 0xEA86 (pièce de puzzle) et
-0xEB51 (cœur) rastérisés par `tools/mkicons.py`, utilisés comme le reste du
+0xEB51 (cœur) rastérisés par `tools/assets/mkicons.py`, utilisés comme le reste du
 bureau. Voir `docs/TETRIS.md` et `docs/SOLITAIRE.md`.
 
 ## Polices et icônes du bureau

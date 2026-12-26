@@ -37,13 +37,13 @@ jobs:
 
       - name: Fetch Limine boot files
         run: |
-          chmod +x tools/*.sh
-          ./tools/fetch-limine.sh
+          chmod +x tools/*/*.sh
+          ./tools/build/fetch-limine.sh
 
       - name: Build kernel + ISO
         run: |
           set -e
-          python3 tools/check-icons.py
+          python3 tools/ci/check-icons.py
           make -j"$(nproc)"
           make build/mbr.img
           make test-cxx test-rust test-python
@@ -52,7 +52,7 @@ jobs:
         run: |
           set -e
           for attempt in 1 2 3; do
-            if python3 tools/boot-check.py windclone.iso 300; then
+            if python3 tools/ci/boot-check.py windclone.iso 300; then
               echo "BIOS boot OK (attempt $attempt)"
               break
             fi
@@ -67,7 +67,7 @@ jobs:
       - name: Bootability check (UEFI)
         run: |
           set -e
-          if python3 tools/boot-check.py windclone.iso 240 uefi; then
+          if python3 tools/ci/boot-check.py windclone.iso 240 uefi; then
             echo "UEFI boot OK"
           else
             echo "::warning::UEFI boot check failed (non-blocking)"
@@ -91,7 +91,7 @@ jobs:
           TIMEOUT: 90
         run: |
           set -o pipefail
-          ./tools/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
+          ./tools/tests/local-test.sh 2>&1 | tee /tmp/windclone-smoke.log
 
       - name: Report smoke test failure
         if: steps.smoke.outcome == 'failure'
@@ -142,7 +142,7 @@ jobs:
           # Public update channel assets: the package, its detached SHA-256
           # and version.txt, served next to the ISO by the GitHub release.
           UPD_VER="${TAG#v}"
-          python3 tools/mkupdate.py --version "$UPD_VER" --outdir dist-update
+          python3 tools/build/mkupdate.py --version "$UPD_VER" --outdir dist-update
           cp dist-update/update.wcup dist-update/update.wcup.sha256 dist-update/version.txt .
           cat SHA256SUMS
 

@@ -1,6 +1,6 @@
 # ISO size
 
-The ISO is written by `tools/build-iso.sh` with xorriso. Its size is always a
+The ISO is written by `tools/build/build-iso.sh` with xorriso. Its size is always a
 multiple of 2048 bytes (one CD sector), because ISO 9660 stores every file on a
 sector boundary. A small change to the kernel or the initrd that adds a few
 hundred bytes therefore does not change the byte size of the image: the new

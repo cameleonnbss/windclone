@@ -1,7 +1,7 @@
 # WindClone — build system
 #
 # The ISO build targets Linux/WSL/Docker (gcc + nasm + xorriso + qemu).
-# On Windows, run `wsl` or use tools/fetch-limine.ps1 + WSL make.
+# On Windows, run `wsl` or use tools/build/fetch-limine.ps1 + WSL make.
 #
 #   make            -> windclone.iso (bootable on BIOS + UEFI machines)
 #   make initrd     -> build/initrd.tar (the tar module packed from rootfs/)
@@ -59,7 +59,7 @@ USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 # Optional Rust component: built only when rustc and the bare-metal target
 # core library are installed, skipped otherwise so the C/asm build never
 # depends on a Rust toolchain being installed. Checking the target library
-# here (like tools/build-rust.sh does) matters: a distro rustc alone skips
+# here (like tools/build/build-rust.sh does) matters: a distro rustc alone skips
 # the build, and without this check the missing build/rusthello would make
 # initrd and the ISO look out of date on every make invocation.
 RUSTC_BIN := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo /tmp/rust/cargo/bin/rustc))
@@ -143,9 +143,9 @@ all: iso
 # The shell's icons are real files: every WC_ICON_* a source mentions must be
 # in the generated table with pixels at every size, must not be a placeholder
 # (a flat colour square), must not be a copy of another icon, and must have a
-# call site. tools/local-test.sh runs this first, before QEMU is even started.
+# call site. tools/tests/local-test.sh runs this first, before QEMU is even started.
 check-icons:
-	python3 tools/check-icons.py
+	python3 tools/ci/check-icons.py
 
 # ---- kernel ---------------------------------------------------------
 
@@ -270,9 +270,9 @@ build/%.o: src/user/%.c $(USER_HDRS)
 	$(CC) $(UCFLAGS) -c $< -o $@
 
 # Freestanding Rust component: src/rust/rusthello.rs -> build/rusthello.
-build/rusthello: src/rust/rusthello.rs tools/build-rust.sh linkers/user.ld
+build/rusthello: src/rust/rusthello.rs tools/build/build-rust.sh linkers/user.ld
 	@mkdir -p build
-	./tools/build-rust.sh src/rust/rusthello.rs $@
+	./tools/build/build-rust.sh src/rust/rusthello.rs $@
 
 build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktape/duk_config.h
 	@mkdir -p build
@@ -519,8 +519,8 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
 # output markers.
-test-python: windclone.iso tools/test-python.py
-	python3 tools/test-python.py windclone.iso
+test-python: windclone.iso tools/tests/test-python.py
+	python3 tools/tests/test-python.py windclone.iso
 
 build/wc_text_test: rust/wc_text.rs
 	@mkdir -p build
@@ -617,9 +617,9 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
                  build/apps/HelloThreads.exe
 
-build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/include/win32_api.h
+build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
-	python3 tools/make-win32-dll.py
+	python3 tools/assets/make-win32-dll.py
 	@touch $@
 
 build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def: build/win32_abi.stamp
@@ -678,11 +678,11 @@ pe-examples: $(WIN32_DLL) $(PE_APPS)
 
 test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
-	python3 tools/boot-check.py windclone.iso 120
+	python3 tools/ci/boot-check.py windclone.iso 120
 
-build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
-	./tools/mkinitrd.sh $(INITRD)
+	./tools/build/mkinitrd.sh $(INITRD)
 
 initrd: build/initrd.tar
 
@@ -692,29 +692,29 @@ iso: windclone.iso
 
 # Bootable USB disk image: the same BIOS+UEFI hybrid image, flagged bootable
 # on its first MBR entry, with its own manifest (build/usb-manifest.txt).
-usb: windclone.iso tools/build-usb.sh
-	./tools/build-usb.sh
+usb: windclone.iso tools/build/build-usb.sh
+	./tools/build/build-usb.sh
 
 
-windclone.iso: build/kernel.elf $(INITRD) limine.conf config/autoinstall.cfg tools/build-iso.sh \
+windclone.iso: build/kernel.elf $(INITRD) limine.conf config/autoinstall.cfg tools/build/build-iso.sh \
                limine/limine-bios-cd.bin limine/limine-uefi-cd.bin \
                limine/limine-bios.sys \
                limine/BOOTX64.EFI limine/BOOTIA32.EFI
-	./tools/build-iso.sh
+	./tools/build/build-iso.sh
 
 limine/limine-bios-cd.bin:
-	./tools/fetch-limine.sh
+	./tools/build/fetch-limine.sh
 
 limine/%: limine/limine-bios-cd.bin
-	./tools/fetch-limine.sh
+	./tools/build/fetch-limine.sh
 
 fetch-limine:
-	./tools/fetch-limine.sh
+	./tools/build/fetch-limine.sh
 
 # Boot the built windclone-<version>.iso in QEMU (BIOS + UEFI) and check
 # its name, manifest, labels and boot records.
 verify-iso: iso
-	./tools/verify-iso.sh
+	./tools/ci/verify-iso.sh
 
 # ---- educational MBR (pure assembly, not used by the ISO) ------------
 # stage-0 (MBR, 512 bytes at LBA0) loads stage-2 from LBA1 via BIOS

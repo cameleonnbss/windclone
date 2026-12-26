@@ -12,8 +12,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales, joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
 | `src/kernel/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, inventaire (panneau 352×332, grille 3×9 puis barre rapide, panneau de recettes 294 px), établi, coffre, four, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
-| `src/kernel/wcfont.c`, `src/kernel/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/mkwcfont.py` depuis `tools/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
-| `tools/mkwcfont.py` | Python (PIL) | Rastérise `tools/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/wcfont.c/.h` |
+| `src/kernel/wcfont.c`, `src/kernel/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `tools/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
+| `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `tools/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/wcfont.c/.h` |
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
 | `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
 | `src/kernel/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
@@ -24,7 +24,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
 | `tests/cxx/wincraft_survival_test.cpp` | C++ | Test hôte des règles de survie (faim, régénération, famine, chute, mort) |
 | `src/kernel/wincraft_survival.h` | C | Règles de survie partagées jeu / test hôte |
-| `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
+| `tools/tests/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
 
 Le rendu est une vraie vue 3D en perspective : champ de vision de 70°, œil à
 1,62 bloc, rotation souris à 360°, horizon qui suit la caméra. Chaque chunk de
@@ -71,7 +71,7 @@ dessinée sans anticrénelage : chaque pixel de glyphe est un carré de 2×2
 pixels (HUD, boutons, inventaire, compteurs) ou 3×3 (titres), avec l'ombre
 portée sombre décalée de 2 (ou 3) pixels comme dans le jeu. Les glyphes
 viennent de `tools/fonts/Minecraft.otf` (Idrees Hassan, SIL OFL 1.1),
-rastérisés en 1 bit par `tools/mkwcfont.py` ; il n'y a aucun appel à la police
+rastérisés en 1 bit par `tools/assets/mkwcfont.py` ; il n'y a aucun appel à la police
 Selawik (texte d'interface `gfx_text_ui*`) dans `wincraft_ui.cpp`.
 
 L'interface suit l'échelle 2 de Minecraft (1 pixel d'interface = 2 pixels
@@ -222,7 +222,7 @@ l'apparition et à chaque dégât reçu ; le journal série note
   `#8B8B8B` à bord creusé, lignes de recettes grises (vert foncé si
   fabricable). Depuis la passe « rendu net » (0.1.584), les écrans suivent les
   proportions de Minecraft à l'échelle 2 (voir « Interface et police ») ; les
-  coordonnées de clic de `tools/wincraft-test.py` ont suivi ces positions,
+  coordonnées de clic de `tools/tests/wincraft-test.py` ont suivi ces positions,
   pas les assertions.
 
 ## Tests
@@ -230,7 +230,7 @@ l'apparition et à chaque dégât reçu ; le journal série note
 ```sh
 . ~/os-tools/env.sh && make -j4          # construit windclone-<version>.iso
 make test-cxx                            # tests hôtes wincraft_logic_test + wincraft_survival_test + wincraft_biomes_test + wincraft_caves_test
-python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
+python3 tools/tests/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
@@ -245,7 +245,7 @@ puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 ## Captures
 
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
-prises par `tools/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
+prises par `tools/tests/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
 étiré, police Selawik anticrénelée, boutons et HUD maison.
 

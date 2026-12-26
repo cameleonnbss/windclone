@@ -29,7 +29,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 
 ### 1. Application Windows 11
 `WIN_WINCRAFT` dans `desktop.c`, icône `WC_ICON_WINCRAFT_APP` (glyphe 0xE7FC)
-dans `tools/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
+dans `tools/assets/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
 `wincraft` du terminal, F11 plein écran, clic droit routé au jeu.
 
 ### 2. Monde voxel
@@ -178,6 +178,6 @@ rechargement doivent rendre exactement les mêmes `edits`, `inv`, `chest` et
 
 - Hôte : `make test-cxx` (dont `wincraft_logic_test`, `wincraft_survival_test`,
   `wincraft_biomes_test`, `wincraft_caves_test`).
-- ISO : `python3 tools/wincraft-test.py windclone.iso` — vérifications
+- ISO : `python3 tools/tests/wincraft-test.py windclone.iso` — vérifications
   grottes/minerais/torche/essences/HUD biome et sauvegarde complète en plus
   de celles de l'étape 13, toutes vertes au commit 0.1.562.

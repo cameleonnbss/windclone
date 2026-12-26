@@ -40,7 +40,7 @@ suit l'ordre de la grille épinglée (0 = Calculatrice sur une image neuve).
 
 ## Test automatique
 
-Scénario QEMU `finition11` (`tools/qemu-desktop.py`) sur l'ISO réelle :
+Scénario QEMU `finition11` (`tools/qemu/qemu-desktop.py`) sur l'ISO réelle :
 
 1. ouvre le menu Démarrer par le bouton de la barre des tâches ;
 2. place la souris sur la première vignette, attend

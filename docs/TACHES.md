@@ -55,7 +55,7 @@ sombre synchronisé avec le bureau (`desktop_theme()`), contraste élevé respec
 
 ## Test automatique
 
-Scénario QEMU `taskwin11` (`tools/qemu-desktop.py`) sur l'ISO réelle :
+Scénario QEMU `taskwin11` (`tools/qemu/qemu-desktop.py`) sur l'ISO réelle :
 
 1. lance `calc`, ouvre le gestionnaire par `Ctrl+Maj+Échap` et vérifie deux
    processus réels (`shell`, `calc`) ;

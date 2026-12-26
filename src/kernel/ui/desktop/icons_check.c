@@ -18,7 +18,7 @@
  *     to delete.
  *
  * The stricter pixel tests (real edges, more than one colour, no two icons the
- * same) run on the host in tools/check-icons.py, where the whole array can be
+ * same) run on the host in tools/ci/check-icons.py, where the whole array can be
  * examined without spending boot time.
  *
  * SPDX-License-Identifier: MIT
