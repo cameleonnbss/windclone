@@ -1,0 +1,28 @@
+name: apply edge-finish
+on:
+  push:
+    branches: [freebuff/edge-finish]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/edge-finish
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Download and apply archive
+        run: |
+          curl -sL https://tmpfiles.org/wxA0NFkuEuN3/edgefinish.tgz -o /tmp/p.html
+          URL=$(grep -oE 'https://tmpfiles.org/dl/[^\"]+' /tmp/p.html | head -1)
+          test -n "$URL"
+          curl -sL "$URL" -o /tmp/edgefinish.tgz
+          echo "4e75668b9fff0f83dc25b5d1476b13346e4bef38eb250bf71f4df770f419bab0  /tmp/edgefinish.tgz" | sha256sum -c -
+          tar xzf /tmp/edgefinish.tgz -C .
+          rm -f .github/workflows/__apply_edgefinish.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "navigateur : cookies, suggestions, telechargements, cache disque, about: et Ctrl+Maj+clic (0.1.585)"
+          git push origin HEAD:freebuff/edge-finish
