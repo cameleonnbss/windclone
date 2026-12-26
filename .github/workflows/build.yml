@@ -508,6 +508,29 @@ jobs:
           print('FILEOPS OK')
           PY
 
+      - name: Explorer file context menu (exfilemenu)
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso exfilemenu > /tmp/shot-exfilemenu.log 2>&1
+          echo "=== exfilemenu log ==="; cat /tmp/shot-exfilemenu.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-exfilemenu.log','rb').read().decode('latin-1','replace')
+          need = ["wm: explorer context open with",
+                  "wm: explorer copy docs/MenuFichier/alpha.txt",
+                  "wm: explorer cut docs/MenuFichier/alpha.txt",
+                  "wm: explorer paste docs/MenuFichier/alpha.txt -> docs/MenuFichier/cible/alpha.txt",
+                  "wm: explorer rename docs/MenuFichier/beta.txt -> docs/MenuFichier/beta2.txt",
+                  "wm: explorer recycle docs/MenuFichier/alpha - Copie.txt -> Corbeille/alpha - Copie.txt",
+                  "wm: explorer properties beta2.txt",
+                  "wm: explorer properties tab details"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('EXFILEMENU OK')
+          PY
+
       - name: File clipboard (fileclip)
         timeout-minutes: 5
         continue-on-error: true

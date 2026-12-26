@@ -11114,6 +11114,14 @@ MARKERS = {
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
     "trashdesk": ["desk: file created", "wm: desktop file deleted EssaiSuppr",
                   "desk: file restored"],
+    "exfilemenu": ["wm: explorer context open with",
+                   "wm: explorer copy docs/MenuFichier/alpha.txt",
+                   "wm: explorer cut docs/MenuFichier/alpha.txt",
+                   "wm: explorer paste docs/MenuFichier/alpha.txt -> docs/MenuFichier/cible/alpha.txt",
+                   "wm: explorer rename docs/MenuFichier/beta.txt -> docs/MenuFichier/beta2.txt",
+                   "wm: explorer recycle docs/MenuFichier/alpha - Copie.txt -> Corbeille/alpha - Copie.txt",
+                   "wm: explorer properties beta2.txt",
+                   "wm: explorer properties tab details"],
     "explorer2": ["wm: explorer address docs", "wm: explorer address tmp",
                   "wm: explorer mkdir tmp/cible", "wm: explorer copy tmp/gros",
                   "wm: explorer paste tmp/gros -> tmp/gros - Copie",
@@ -22647,6 +22655,160 @@ def run_exprops_scenario(iso, shot=None):
     print("    ok: exprops -> proprietes general/details completes, renommage en lot lot1..lot3, glisser-deposer vers une autre fenetre ouverte")
 
 
+def run_exfilemenu_scenario(iso, shot=None):
+    """Explorer right-click on a file: Ouvrir avec, Copier, Couper, Renommer,
+    Supprimer and Proprietes (General + Details), all from the context menu."""
+    disk = _fresh_disk("exfilemenu")
+    log, monp, qmpp = ("/tmp/wc-exfilemenu.log", "/tmp/wc-exfilemenu-mon", "/tmp/wc-exfilemenu-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /docs/MenuFichier\n", r"shell: md docs/MenuFichier"),
+            ("md /docs/MenuFichier/cible\n", r"shell: md docs/MenuFichier/cible"),
+            ("echo bonjour > /docs/MenuFichier/alpha.txt\n", r"shell: redirect '>' -> /docs/MenuFichier/alpha\.txt"),
+            ("echo monde > /docs/MenuFichier/beta.txt\n", r"shell: redirect '>' -> /docs/MenuFichier/beta\.txt"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            mon.type_text(cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/MenuFichier")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/MenuFichier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        # 1. Ouvrir avec: context menu -> popup -> Bloc-notes.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-exfilemenu-menu.png")
+        mark = _log_size(log)
+        mon.click(450, 216)
+        _settings_wait_after(log, mark, r"wm: explorer context open with", 20)
+        _settings_wait_after(log, mark, r"wm: explorer open with docs/MenuFichier/alpha\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfilemenu-openwith.png")
+        mark = _log_size(log)
+        mon.click(480, 281)
+        _settings_wait_after(log, mark, r"wm: notewin opened docs/MenuFichier/alpha\.txt 8 bytes", 20)
+        time.sleep(0.4)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        # 2. Copier: context menu -> Coller dans le meme dossier.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 238)
+        _settings_wait_after(log, mark, r"wm: explorer context copy", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/MenuFichier/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 445)
+        _settings_wait_after(log, mark, r"wm: explorer context paste", 20)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/MenuFichier/alpha\.txt -> docs/MenuFichier/alpha - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=4 ", 20)
+        time.sleep(0.4)
+
+        # 3. Couper: context menu on alpha.txt (row 2), then paste in cible.
+        mark = _log_size(log)
+        mon.right_click(400, 297)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 260)
+        _settings_wait_after(log, mark, r"wm: explorer context cut", 20)
+        _settings_wait_after(log, mark, r"wm: explorer cut docs/MenuFichier/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer enter docs/MenuFichier/cible", 20)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 445)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/MenuFichier/alpha\.txt -> docs/MenuFichier/cible/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=1 total=8", 20)
+        time.sleep(0.4)
+        # Back to MenuFichier via Ctrl+L.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/MenuFichier")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/MenuFichier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        # 4. Renommer: beta.txt is row 2 (cible, alpha - Copie.txt, beta.txt).
+        mark = _log_size(log)
+        mon.right_click(400, 297)
+        _settings_wait_after(log, mark, r"wm: explorer context menu beta\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 304)
+        _settings_wait_after(log, mark, r"wm: explorer context rename", 20)
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("beta2.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/MenuFichier/beta\.txt -> docs/MenuFichier/beta2\.txt", 20)
+        time.sleep(0.4)
+
+        # 5. Supprimer: alpha - Copie.txt (row 1) goes to the Recycle Bin.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha - Copie\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 326)
+        _settings_wait_after(log, mark, r"wm: explorer context delete", 20)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/MenuFichier/alpha - Copie\.txt -> Corbeille/alpha - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=2 total=6", 20)
+        time.sleep(0.4)
+
+        # 6. Proprietes: beta2.txt (row 1), General then Details.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu beta2\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 348)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties beta2\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=beta2\.txt type=.* size=6 items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfilemenu-general.png")
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=beta2\.txt size=6 creation=\d{1,2}/\d{1,2}/\d{4} modification=\d{1,2}/\d{1,2}/\d{4} items=0 type=.* path=.* attributes=archive,writable", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfilemenu-details.png")
+        mark = _log_size(log)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exfilemenu -> clic droit fichier: Ouvrir avec, Copier, Couper, Renommer, Supprimer, Proprietes General/Details")
+
+
 def run_appdefault_scenario(iso, shot=None):
     """Settings: installed apps list with sizes/uninstall, and default apps
     for every extension with persistence after reboot."""
@@ -25209,6 +25371,7 @@ def main():
             ("stickynotes", run_stickynotes_scenario),
             ("startsearch", run_startsearch_scenario),
             ("exprops", run_exprops_scenario),
+            ("exfilemenu", run_exfilemenu_scenario),
             ("appdefault", run_appdefault_scenario),
             ("clippin", run_clippin_scenario),
             ("extabgestures", run_extabgestures_scenario),
