@@ -10,6 +10,132 @@
 
 #define UR_PAT_MAX 256
 
+/* Capture state used by the BRE matcher (groups \( ... \)). */
+static int ur_caps[10][2];
+static int ur_next_group;
+
+static inline int ur_append_ch(char *out, int *n, int cap, char c)
+{
+    if (*n < cap - 1) { out[(*n)++] = c; return 1; }
+    return 0;
+}
+
+/* Convert an ERE (POSIX extended) pattern into the BRE dialect matched here:
+ * unescaped + ? | ( ) become their backslashed BRE forms, {m,n} becomes
+ * \{m,n\}, and escaped ERE operators become literals. */
+static inline int ur_ere_to_bre(const char *in, char *out, int cap)
+{
+    int n = 0;
+    int bracket = 0;
+    for (int i = 0; in[i] != '\0'; i++) {
+        char c = in[i];
+        if (bracket) {
+            if (c == '\\' && in[i + 1] != '\0') {
+                ur_append_ch(out, &n, cap, c);
+                ur_append_ch(out, &n, cap, in[++i]);
+                continue;
+            }
+            if (c == '[' && in[i + 1] == ':') {
+                ur_append_ch(out, &n, cap, '[');
+                ur_append_ch(out, &n, cap, ':');
+                i += 2;
+                while (in[i] != '\0' && !(in[i] == ':' && in[i + 1] == ']')) {
+                    if (!ur_append_ch(out, &n, cap, in[i])) break;
+                    i++;
+                }
+                if (in[i] == ':') {
+                    ur_append_ch(out, &n, cap, ':');
+                    ur_append_ch(out, &n, cap, ']');
+                    i++;
+                }
+                continue;
+            }
+            if (!ur_append_ch(out, &n, cap, c)) break;
+            if (c == ']') bracket = 0;
+            continue;
+        }
+        if (c == '[') {
+            bracket = 1;
+            if (in[i + 1] == '^' && in[i + 2] == ']') {
+                ur_append_ch(out, &n, cap, '[');
+                ur_append_ch(out, &n, cap, '^');
+                ur_append_ch(out, &n, cap, ']');
+                i += 2;
+                bracket = 0;
+            } else if (in[i + 1] == ']') {
+                ur_append_ch(out, &n, cap, '[');
+                ur_append_ch(out, &n, cap, ']');
+                i++;
+                bracket = 0;
+            } else {
+                ur_append_ch(out, &n, cap, '[');
+                if (in[i + 1] == '^') {
+                    ur_append_ch(out, &n, cap, '^');
+                    i++;
+                }
+            }
+            continue;
+        }
+        if (c == '\\' && in[i + 1] != '\0') {
+            char nx = in[++i];
+            if (nx == '(' || nx == ')' || nx == '+' || nx == '?' ||
+                nx == '|' || nx == '{' || nx == '}') {
+                ur_append_ch(out, &n, cap, nx);
+            } else if (nx == '1' || nx == '2' || nx == '3' || nx == '4' ||
+                       nx == '5' || nx == '6' || nx == '7' || nx == '8' ||
+                       nx == '9') {
+                ur_append_ch(out, &n, cap, '\\');
+                ur_append_ch(out, &n, cap, nx);
+            } else {
+                ur_append_ch(out, &n, cap, '\\');
+                ur_append_ch(out, &n, cap, nx);
+            }
+            continue;
+        }
+        if (c == '+' || c == '?' || c == '|' || c == '(' || c == ')') {
+            ur_append_ch(out, &n, cap, '\\');
+            ur_append_ch(out, &n, cap, c);
+        } else if (c == '{') {
+            ur_append_ch(out, &n, cap, '\\');
+            ur_append_ch(out, &n, cap, '{');
+        } else if (c == '}') {
+            ur_append_ch(out, &n, cap, '\\');
+            ur_append_ch(out, &n, cap, '}');
+        } else {
+            ur_append_ch(out, &n, cap, c);
+        }
+    }
+    out[n] = '\0';
+    return n;
+}
+
+/* Map a small Perl-style class set to POSIX classes before ERE conversion. */
+static inline int ur_perl_to_ere(const char *in, char *out, int cap)
+{
+    int n = 0;
+    for (int i = 0; in[i] != '\0'; i++) {
+        if (in[i] == '\\' && in[i + 1] != '\0') {
+            char c = in[i + 1];
+            const char *rep = 0;
+            if (c == 'd') rep = "[[:digit:]]";
+            else if (c == 'D') rep = "[^[:digit:]]";
+            else if (c == 'w') rep = "[[:alnum:]_]";
+            else if (c == 'W') rep = "[^[:alnum:]_]";
+            else if (c == 's') rep = "[[:space:]]";
+            else if (c == 'S') rep = "[^[:space:]]";
+            if (rep != 0) {
+                for (int k = 0; rep[k] != '\0'; k++)
+                    ur_append_ch(out, &n, cap, rep[k]);
+                i++;
+                continue;
+            }
+        }
+        ur_append_ch(out, &n, cap, in[i]);
+    }
+    out[n] = '\0';
+    return n;
+}
+
 static inline int ur_chr_eq(char a, char b, int icase)
 {
     if (icase) {
@@ -181,6 +307,47 @@ static inline const char *ur_match_here(const char *s, const char *p,
         return (s == line) ? ur_match_here(s, p + 1, icase, line) : NULL;
     if (*p == '$' && p[1] == '\0')
         return (*s == '\0') ? s : NULL;
+    if (p[0] == '\\' && p[1] == '(') {
+        int depth = 1, i = 2;
+        int bracket = 0;
+        while (p[i] != '\0') {
+            if (p[i] == '\\' && p[i + 1] != '\0') {
+                if (!bracket && p[i + 1] == '(') depth++;
+                else if (!bracket && p[i + 1] == ')') {
+                    depth--;
+                    if (depth == 0) break;
+                }
+                i += 2;
+                continue;
+            }
+            if (p[i] == '[') bracket = 1;
+            else if (p[i] == ']') bracket = 0;
+            i++;
+        }
+        if (p[i] == '\0')
+            return NULL;
+        int inner_len = i - 2;
+        char inner[UR_PAT_MAX];
+        if (inner_len >= UR_PAT_MAX)
+            return NULL;
+        for (int k = 0; k < inner_len; k++)
+            inner[k] = p[2 + k];
+        inner[inner_len] = '\0';
+        int gnum = ur_next_group++;
+        if (gnum >= 10)
+            return NULL;
+        const char *mid = ur_match_here(s, inner, icase, line);
+        if (mid == NULL)
+            return NULL;
+        ur_caps[gnum][0] = (int)(s - line);
+        ur_caps[gnum][1] = (int)(mid - line);
+        const char *rr = ur_match_here(mid, p + i + 2, icase, line);
+        if (rr == NULL) {
+            ur_caps[gnum][0] = -1;
+            ur_caps[gnum][1] = -1;
+        }
+        return rr;
+    }
 
     const char *atom = p;
     int alen;
@@ -260,6 +427,11 @@ static inline int ur_search_branch(const char *line, const char *pat,
     if (start > len)
         start = len;
     for (int i = start; i <= len; i++) {
+        ur_next_group = 1;
+        for (int k = 0; k < 10; k++) {
+            ur_caps[k][0] = -1;
+            ur_caps[k][1] = -1;
+        }
         const char *r = ur_match_here(line + i, pat, icase, line);
         if (r != NULL) {
             *mstart = i;
@@ -272,8 +444,9 @@ static inline int ur_search_branch(const char *line, const char *pat,
 
 /* Leftmost-longest search from offset `start`.  Returns 1 and sets [mstart,
  * mend) when a match exists.  Top-level \| branches are tried separately. */
-static inline int ur_bre_search(const char *line, const char *pat, int icase,
-                                int start, int *mstart, int *mend)
+static inline int ur_bre_search_cap(const char *line, const char *pat,
+                                    int icase, int start, int *mstart,
+                                    int *mend, int caps_out[10][2])
 {
     const char *p = pat;
     int have = 0, best_s = 0, best_e = 0;
@@ -340,7 +513,19 @@ static inline int ur_bre_search(const char *line, const char *pat, int icase,
         return 0;
     *mstart = best_s;
     *mend = best_e;
+    if (caps_out != NULL) {
+        for (int k = 0; k < 10; k++) {
+            caps_out[k][0] = ur_caps[k][0];
+            caps_out[k][1] = ur_caps[k][1];
+        }
+    }
     return 1;
+}
+
+static inline int ur_bre_search(const char *line, const char *pat, int icase,
+                                int start, int *mstart, int *mend)
+{
+    return ur_bre_search_cap(line, pat, icase, start, mstart, mend, NULL);
 }
 
 static inline int ur_fixed_search(const char *line, const char *pat, int icase,

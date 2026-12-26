@@ -188,6 +188,37 @@ static int test_sed(const char *path)
     if (!r) r = check_file(wpath, "beta two\n");
     wc_unlink(wpath);
     if (r) return 160 + r;
+
+    const char *spath = "/tmp/texttest-sedscript";
+    wc_unlink(spath);
+    long sfd = wc_open_flags(spath, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (sfd < 0) return 170;
+    const char *stext = "2a AFTER\ns/[[:digit:]]\\{2\\}/NN/\n";
+    wc_write(sfd, stext, wc_strlen(stext));
+    wc_close(sfd);
+    char *a17[] = { "sed", "-f", (char *)spath, (char *)path, 0 };
+    r = check_cmd("/bin/sed", 4, a17,
+                  "alpha one\nbeta two\nAFTER\ngamma three\n"
+                  "delta NN\nomega 7\n", 0);
+    wc_unlink(spath);
+    if (r) return 170 + r;
+
+    char *a18[] = { "sed", "1s/\\([[:alpha:]]*\\) \\([[:alpha:]]*\\)/\\2 \\1/",
+                    (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a18,
+                  "one alpha\nbeta two\ngamma three\n"
+                  "delta 42\nomega 7\n", 0);
+    if (r) return 180 + r;
+
+    char *a19[] = { "sed", "-n", "-E", "/alpha|omega/p", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 5, a19, "alpha one\nomega 7\n", 0);
+    if (r) return 190 + r;
+
+    char *a20[] = { "sed", "-E", "s/[0-9]+/E/", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 4, a20,
+                  "alpha one\nbeta two\ngamma three\n"
+                  "delta E\nomega E\n", 0);
+    if (r) return 200 + r;
     out("texttest: sed ok\n");
     return 0;
 }
@@ -265,6 +296,19 @@ static int test_grep(const char *path)
     char *g17[] = { "grep", "-o", "[[:alpha:]]\\{5\\}", (char *)path, 0 };
     r = check_cmd("/bin/grep", 4, g17, "alpha\ngamma\nthree\ndelta\nomega\n", 0);
     if (r) return 170 + r;
+
+    char *g18[] = { "grep", "-E", "alpha|omega", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g18, "alpha one\nomega 7\n", 0);
+    if (r) return 180 + r;
+
+    char *g19[] = { "grep", "-E", "^[[:alpha:]]+[[:space:]][[:digit:]]+",
+                    (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g19, "delta 42\nomega 7\n", 0);
+    if (r) return 190 + r;
+
+    char *g20[] = { "grep", "-P", "-o", "\\d+", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 5, g20, "42\n7\n", 0);
+    if (r) return 200 + r;
     out("texttest: grep ok\n");
     return 0;
 }

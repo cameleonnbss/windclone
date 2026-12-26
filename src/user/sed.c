@@ -365,7 +365,8 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
     int o = 0, pos = 0, from = 0, changed = 0;
     while (from <= len) {
         int ms = 0, me = 0;
-        if (!ur_bre_search(line, c->pat, c->icase, from, &ms, &me))
+        int caps[10][2];
+        if (!ur_bre_search_cap(line, c->pat, c->icase, from, &ms, &me, caps))
             break;
         while (pos < ms && o < cap - 1)
             out[o++] = line[pos++];
@@ -375,6 +376,13 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
                 for (int k = ms; k < me && o < cap - 1; k++)
                     out[o++] = line[k];
                 r++;
+            } else if (*r == '\\' && r[1] >= '1' && r[1] <= '9') {
+                int g = r[1] - '0';
+                if (caps[g][0] >= 0 && caps[g][1] >= caps[g][0]) {
+                    for (int k = caps[g][0]; k < caps[g][1] && o < cap - 1; k++)
+                        out[o++] = line[k];
+                }
+                r += 2;
             } else if (*r == '\\' && r[1] != '\0') {
                 r++;
                 if (o < cap - 1)
@@ -541,9 +549,34 @@ static void append_script(char *buf, int cap, const char *s)
     buf[n] = '\0';
 }
 
+static int read_script_file(const char *path, char *buf, int cap)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return -1;
+    int n = (int)wc_strlen(buf);
+    if (n > 0 && n < cap - 1)
+        buf[n++] = '\n';
+    for (;;) {
+        char tmp[128];
+        long k = wc_read(fd, tmp, sizeof tmp);
+        if (k <= 0)
+            break;
+        for (long j = 0; j < k && n < cap - 1; j++)
+            buf[n++] = tmp[j];
+        if (n >= cap - 1)
+            break;
+    }
+    wc_close(fd);
+    if (n > 0 && buf[n - 1] != '\n' && n < cap - 1)
+        buf[n++] = '\n';
+    buf[n] = '\0';
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
-    int quiet = 0;
+    int quiet = 0, ere = 0;
     char scriptbuf[SED_SCRIPT_MAX];
     const char *script = NULL;
     scriptbuf[0] = '\0';
@@ -556,6 +589,24 @@ void _start(int argc, char **argv)
         if (wc_streq(argv[i], "-n")) {
             quiet = 1;
             i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "-E") || wc_streq(argv[i], "-r")) {
+            ere = 1;
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "-f")) {
+            if (i + 1 >= argc) {
+                ut_err("sed: option -f needs a file\n");
+                wc_exit(2);
+            }
+            if (read_script_file(argv[i + 1], scriptbuf, sizeof scriptbuf) != 0) {
+                ut_err2("sed: cannot open '", argv[i + 1]);
+                wc_exit(2);
+            }
+            script = scriptbuf;
+            i += 2;
             continue;
         }
         if (wc_streq(argv[i], "-e") || wc_streq(argv[i], "-ne") ||
@@ -585,6 +636,29 @@ void _start(int argc, char **argv)
     if (parse_script(script, &p) != 0) {
         ut_err("sed: invalid script\n");
         wc_exit(2);
+    }
+    if (ere) {
+        for (int ci = 0; ci < p.n; ci++) {
+            char tmp[SED_PAT * 2];
+            if (p.cmds[ci].pat[0] != '\0') {
+                ur_ere_to_bre(p.cmds[ci].pat, tmp, sizeof tmp);
+                int k = 0;
+                while (tmp[k] && k < SED_PAT - 1) { p.cmds[ci].pat[k] = tmp[k]; k++; }
+                p.cmds[ci].pat[k] = '\0';
+            }
+            if (p.cmds[ci].a1.type == A_REGEX) {
+                ur_ere_to_bre(p.cmds[ci].a1.re, tmp, sizeof tmp);
+                int k = 0;
+                while (tmp[k] && k < SED_PAT - 1) { p.cmds[ci].a1.re[k] = tmp[k]; k++; }
+                p.cmds[ci].a1.re[k] = '\0';
+            }
+            if (p.cmds[ci].a2.type == A_REGEX) {
+                ur_ere_to_bre(p.cmds[ci].a2.re, tmp, sizeof tmp);
+                int k = 0;
+                while (tmp[k] && k < SED_PAT - 1) { p.cmds[ci].a2.re[k] = tmp[k]; k++; }
+                p.cmds[ci].a2.re[k] = '\0';
+            }
+        }
     }
     int files = argc - i;
     if (files <= 0) {

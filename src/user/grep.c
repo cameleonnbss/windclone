@@ -8,7 +8,7 @@
 struct grep_opts {
     const char *pat;
     int icase, number, invert, count, only, quiet, list, nofile;
-    int word, whole, fixed;
+    int word, whole, fixed, ere, perl;
 };
 
 static void put_num(int v)
@@ -134,6 +134,7 @@ void _start(int argc, char **argv)
     o.pat = NULL;
     o.icase = o.number = o.invert = o.count = o.only = o.quiet = 0;
     o.list = o.nofile = o.word = o.whole = o.fixed = 0;
+    o.ere = o.perl = 0;
     char patbuf[UR_PAT_MAX];
     patbuf[0] = '\0';
     int have_pat = 0;
@@ -176,8 +177,10 @@ void _start(int argc, char **argv)
             else if (c == 'w') o.word = 1;
             else if (c == 'x') o.whole = 1;
             else if (c == 'F') o.fixed = 1;
-            else if (c == 'E' || c == 's') {
-                /* accepted: patterns are basic either way here */
+            else if (c == 'E') o.ere = 1;
+            else if (c == 'P') o.perl = 1;
+            else if (c == 's') {
+                /* accepted */
             } else {
                 ut_err2("grep: invalid option '", argv[i]);
                 wc_exit(2);
@@ -193,6 +196,17 @@ void _start(int argc, char **argv)
             wc_exit(2);
         }
         o.pat = argv[i++];
+    }
+    char conv[UR_PAT_MAX * 2];
+    if (!o.fixed && (o.ere || o.perl)) {
+        if (o.perl) {
+            char tmp[UR_PAT_MAX * 2];
+            ur_perl_to_ere(o.pat, tmp, sizeof tmp);
+            ur_ere_to_bre(tmp, conv, sizeof conv);
+        } else {
+            ur_ere_to_bre(o.pat, conv, sizeof conv);
+        }
+        o.pat = conv;
     }
     int files = argc - i;
     if (files <= 0) {
