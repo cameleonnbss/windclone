@@ -32,7 +32,7 @@ jobs:
       - name: Verify ISO name, labels, manifest and QEMU BIOS/UEFI boot
         timeout-minutes: 12
         run: |
-          VER=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+          VER=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
           ./tools/verify-iso.sh "windclone-${VER}.iso"
 
       - name: Scenario install (wizard, disk write, boot without CD, persistence)

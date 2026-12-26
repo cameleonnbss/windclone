@@ -16,7 +16,7 @@
 #include "serial.h"
 #include "string.h"
 #include "vfs.h"
-#include "../user/inflate.h"
+#include "user/inflate.h"
 
 #define PDF_FILE_MAX 65536
 #define PDF_TEXT_MAX 16384

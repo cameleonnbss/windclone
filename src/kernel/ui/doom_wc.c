@@ -10,8 +10,8 @@
  */
 #include <stdint.h>
 #include <stddef.h>
-#include "../vendor/doom/doomgeneric.h"
-#include "../vendor/doom/doomkeys.h"
+#include "doom/doomgeneric.h"
+#include "doom/doomkeys.h"
 #include "gfx.h"
 #include "keyboard.h"
 #include "serial.h"

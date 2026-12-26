@@ -1,15 +1,15 @@
 /* Host test for the C++ Explorer natural-order component
- * (src/kernel/explorer_nat.hpp).
+ * (src/kernel/include/explorer_nat.hpp).
  *
  * The same header is compiled freestanding into the kernel by
- * src/kernel/explorer_nat.cpp and exercised by the boot self-test in QEMU.
+ * src/kernel/ui/explorer_nat.cpp and exercised by the boot self-test in QEMU.
  *
  * SPDX-License-Identifier: MIT
  */
 #include <cstdio>
 #include <cstring>
 
-#include "../../src/kernel/explorer_nat.hpp"
+#include "../../src/kernel/include/explorer_nat.hpp"
 
 static int failures;
 

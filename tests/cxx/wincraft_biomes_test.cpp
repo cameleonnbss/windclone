@@ -2,7 +2,7 @@
 // rules, the biome table and the promise that a full climate sweep produces
 // at least four distinct biomes. Same header as the kernel game.
 // SPDX-License-Identifier: MIT
-#include "wincraft_biomes.h"
+#include "../../src/kernel/include/wincraft_biomes.h"
 
 #include <cstdio>
 

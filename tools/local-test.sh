@@ -794,10 +794,10 @@ echo '    ok: kill — SIGKILL ends a running child, its parent reaps code -9'
 # window, the taskbar and `about` all draw that same macro, so a number a
 # release left behind stops being possible: it fails the run instead of
 # shipping a screen that describes an older system.
-WC_V=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+WC_V=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
 [ -n "$WC_V" ] || fail 'version.h declares no WC_VERSION to check the boot against'
 grep -aqF "boot: windclone $WC_V" /tmp/wc-bios.log \
-    || fail 'BIOS boot did not announce the version in src/kernel/version.h'
+    || fail 'BIOS boot did not announce the version in src/kernel/include/version.h'
 echo '    ok: version — the kernel says what the source declares'
 echo '    ok: BIOS boot — memory, interrupts, PCI, keyboard (sendkey), log ring'
 

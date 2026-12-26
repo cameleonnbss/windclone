@@ -9,7 +9,7 @@ cover fit, so a 4:3 kernel copy would have been cropped twice and a 16:9 one
 is cropped once, by the screen, never stretched.
 
 Run: python3 tools/mkwallpaper.py
-Output: src/kernel/wallpaper_data.c and wallpaper_data.h
+Output: src/kernel/ui/wallpaper_data.c and wallpaper_data.h
 """
 import os
 
@@ -18,8 +18,8 @@ from PIL import Image
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "docs/wallpaper.png")
 W, H = 1280, 720          # 16:9, the ratio of docs/wallpaper.png
-OUT_C = os.path.join(ROOT, "src/kernel/wallpaper_data.c")
-OUT_H = os.path.join(ROOT, "src/kernel/wallpaper_data.h")
+OUT_C = os.path.join(ROOT, "src/kernel/ui/wallpaper_data.c")
+OUT_H = os.path.join(ROOT, "src/kernel/include/wallpaper_data.h")
 
 
 def crop_cover(im, w, h):

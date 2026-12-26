@@ -14,7 +14,7 @@
 #      handler, and #[no_mangle] pub extern "C" fn _start(argc, argv) -> !;
 #   2. add a build/<name> rule to the Makefile that calls this script;
 #   3. add the binary to tools/mkinitrd.sh (if it is Unix-only, add its name
-#      to unix_only_bin() in src/kernel/startmenu.c so the Windows app menu
+#      to unix_only_bin() in src/kernel/ui/startmenu.c so the Windows app menu
 #      stays unchanged).
 #
 # SPDX-License-Identifier: MIT

@@ -2,7 +2,7 @@
 // regeneration, starvation, fall damage). Same header as the kernel game.
 // SPDX-License-Identifier: MIT
 extern "C" int printf(const char *fmt, ...);
-#include "wincraft_survival.h"
+#include "../../src/kernel/include/wincraft_survival.h"
 
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)

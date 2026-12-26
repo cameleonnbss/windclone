@@ -16,7 +16,7 @@ Two sources, both real Windows artwork, both committed in this repository:
      are the exact glyphs Windows 11 draws in those places.
 
 Run: python3 tools/mkicons.py
-Output: src/kernel/icons_data.c, src/kernel/icons.h and ICONS.md.
+Output: src/kernel/ui/icons_data.c, src/kernel/include/icons.h and ICONS.md.
 
 Requires Pillow (python3 -m pip install Pillow).
 """
@@ -30,8 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SRC = os.path.join(ROOT, "assets/icons/windows")
 FONT = os.path.join(ROOT, "assets/fonts/Segoe Fluent Icons.ttf")
-OUT_C = os.path.join(ROOT, "src/kernel/icons_data.c")
-OUT_H = os.path.join(ROOT, "src/kernel/icons.h")
+OUT_C = os.path.join(ROOT, "src/kernel/ui/icons_data.c")
+OUT_H = os.path.join(ROOT, "src/kernel/include/icons.h")
 OUT_MD = os.path.join(ROOT, "ICONS.md")
 SIZES = (16, 24, 32, 48, 64)
 
@@ -282,7 +282,7 @@ def glyph(cp, size):
 
 
 def scan_usages():
-    """id -> ["src/kernel/desktop.c:1484", ...], read from the sources."""
+    """id -> ["src/kernel/ui/desktop.c:1484", ...], read from the sources."""
     use = {}
     generated = {os.path.abspath(OUT_H), os.path.abspath(OUT_C)}
     for base, _, files in os.walk(os.path.join(ROOT, "src")):

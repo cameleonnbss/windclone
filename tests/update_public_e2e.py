@@ -29,7 +29,7 @@ def main():
     qd = H.load_qd()
     iso = H.iso_path()
     ver = re.search(r'WC_VERSION\s+"([^"]+)"',
-                    open(os.path.join(H.ROOT, "src", "kernel", "version.h")).read()).group(1)
+                    open(os.path.join(H.ROOT, "src", "kernel", "include", "version.h")).read()).group(1)
     disk = H.fresh_disk("/tmp/wc-updatepublic-e2e.img", 64)
 
     # A. Real HTTPS fetch of the GitHub Releases API.

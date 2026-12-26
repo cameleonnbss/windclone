@@ -19,8 +19,8 @@
 #include "mouse.h"
 #include "win11.h"
 
-#include "../user/inflate.h"
-#include "../user/jpeg.h"
+#include "user/inflate.h"
+#include "user/jpeg.h"
 
 #define P_MAX      40
 #define P_NAME     64

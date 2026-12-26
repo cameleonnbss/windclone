@@ -20,7 +20,7 @@
 #include "disk.h"
 #include "audio.h"
 #include "helix_mp3/pub/mp3dec.h"
-#include "../user/audio_aac.h"
+#include "user/audio_aac.h"
 #include "desktop.h"
 #include "timer.h"
 #include "mouse.h"

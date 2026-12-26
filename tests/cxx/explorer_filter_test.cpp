@@ -1,15 +1,15 @@
 /* Host test for the C++ Explorer search/filter component
- * (src/kernel/explorer_filter.hpp).
+ * (src/kernel/include/explorer_filter.hpp).
  *
  * The same header is compiled freestanding into the kernel by
- * src/kernel/explorer_filter.cpp and exercised by the boot self-test in QEMU.
+ * src/kernel/ui/explorer_filter.cpp and exercised by the boot self-test in QEMU.
  *
  * SPDX-License-Identifier: MIT
  */
 #include <cstdio>
 #include <cstring>
 
-#include "../../src/kernel/explorer_filter.hpp"
+#include "../../src/kernel/include/explorer_filter.hpp"
 
 using wcex::ExplorerFilter;
 using wcex::FilterSpec;

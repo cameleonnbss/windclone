@@ -1,6 +1,6 @@
 /* WindClone — C wrappers around wcl::TaskModel + boot self-test. */
-#include "taskmgr_model.h"
-#include "taskmgr_model.hpp"
+#include "../include/taskmgr_model.h"
+#include "../include/taskmgr_model.hpp"
 extern "C" void serial_write(const char *s);
 extern "C" void panic(const char *msg);
 

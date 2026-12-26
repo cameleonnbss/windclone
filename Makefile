@@ -20,15 +20,19 @@ NASM    ?= nasm
 XORRISO ?= xorriso
 QEMU    ?= qemu-system-x86_64
 
-KERNEL_SRC := $(wildcard src/kernel/*.c)
+# Kernel source directories (Linux-style layout). lib/media/helix_mp3 holds
+# amalgamated codec sources included by the files beside it, never compiled
+# on their own, so lib/media is listed but not lib/media/helix_mp3.
+KERNEL_DIRS := init arch/x86 mm kernel fs drivers net ipc crypto lib lib/media ui
+KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
-KERNEL_ASM := $(wildcard src/kernel/*.asm)
+KERNEL_ASM := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm))
 KERNEL_ASM_OBJ := $(patsubst src/kernel/%.asm,build/%.asm.o,$(KERNEL_ASM))
 KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_detail.o build/notewin_layout.o build/taskmgr_model.o build/taskmgr_model_c.o build/wincraft_ui.o
 
 # DOOM (v0.1.534): the vendored doomgeneric engine (vendor/doom, GPL-2.0) built
 # freestanding for the kernel. Its libc needs (stdio on the initrd, malloc,
-# printf) come from src/kernel/doom_libc.c; warnings are off for the vendor
+# printf) come from src/kernel/ui/doom_libc.c; warnings are off for the vendor
 # code, which was not written for -Werror or -mno-sse.
 DOOM_SRC := $(wildcard vendor/doom/*.c)
 DOOM_OBJ := $(patsubst vendor/doom/%.c,build/doom_%.o,$(DOOM_SRC))
@@ -46,11 +50,11 @@ ROOTFS_FILES := $(shell find rootfs -type f 2>/dev/null)
 INITRD       := build/initrd.tar
 
 # Userland programs: real ELF64 executables, linked at USER_BASE by
-# linkers/user.ld and mapped segment by segment by src/kernel/elf.c.
+# linkers/user.ld and mapped segment by segment by src/kernel/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
 USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy
-USER_HDRS := $(wildcard src/user/*.h) src/kernel/wcabi.h
+USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
 # core library are installed, skipped otherwise so the C/asm build never
@@ -74,7 +78,7 @@ DUKCFLAGS := -std=gnu11 -O2 -Wall -Wextra \
              -msse2 -mfpmath=sse \
              -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
              -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
-             -Ivendor/duktape -Isrc/kernel -Isrc/user -MMD -MP
+             -Ivendor/duktape -Isrc/kernel/include -Isrc/user -MMD -MP
 
 # -mno-sse... : keep gcc from emitting SSE/AVX. At boot time CR4/XMM state
 # is not guaranteed, and -O2 happily vectorises loops (movdqa etc.) which
@@ -85,7 +89,7 @@ CFLAGS  := -std=gnu11 -O2 -Wall -Wextra -Werror \
            -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
            -fno-stack-protector -fno-asynchronous-unwind-tables \
            -fno-omit-frame-pointer \
-           -fno-builtin -Ivendor -Isrc/kernel \
+           -fno-builtin -Ivendor -Isrc -Isrc/kernel/include -Isrc/kernel/lib/media \
            -MMD -MP
 LDFLAGS := -T linkers/kernel.ld -nostdlib -static -no-pie \
            -z max-page-size=0x1000 -Wl,--build-id=none
@@ -100,7 +104,7 @@ UCFLAGS := -std=gnu11 -O2 -Wall -Wextra -Werror \
            -mno-red-zone \
            -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
            -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
-           -Isrc/kernel -Isrc/user \
+           -Isrc/kernel/include -Isrc/user -Isrc \
            -MMD -MP
 # noexecstack is spelled without a hyphen: `noexec-stack` is silently
 # "ignored", which is how a build can look tidy and still emit an executable
@@ -127,7 +131,7 @@ CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
             -fno-stack-protector -fno-rtti -fexceptions \
             -fasynchronous-unwind-tables -fno-builtin -fno-threadsafe-statics \
             -fno-use-cxa-atexit \
-            -Isrc/kernel -Isrc/user -MMD -MP
+            -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP
 CXX_SUPCXX := $(shell $(CXX) -print-file-name=libsupc++.a)
 CXX_EH     := $(shell $(CXX) -print-file-name=libgcc_eh.a)
 CXX_LIBGCC := $(shell $(CXX) -print-file-name=libgcc.a)
@@ -146,12 +150,12 @@ check-icons:
 # ---- kernel ---------------------------------------------------------
 
 build/%.o: src/kernel/%.c
-	@mkdir -p build
+	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # 64-bit assembly (interrupt stubs) linked into the kernel ELF
 build/%.asm.o: src/kernel/%.asm
-	@mkdir -p build
+	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -o $@ $<
 
 # Rust kernel module (v0.1.480): rust/wc_text.rs is no_std safe-code UTF-8
@@ -178,41 +182,43 @@ KERNEL_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
                   -mno-80387 -msoft-float -fno-stack-protector \
                   -fno-asynchronous-unwind-tables -fno-builtin \
                   -fno-exceptions -fno-rtti -fno-threadsafe-statics \
-                  -fno-use-cxa-atexit -Isrc/kernel -Isrc/user -MMD -MP
+                  -fno-use-cxa-atexit -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP
 
-build/explorer_nat.o: src/kernel/explorer_nat.cpp src/kernel/explorer_nat.hpp src/kernel/explorer_nat.h
+build/explorer_nat.o: src/kernel/ui/explorer_nat.cpp src/kernel/include/explorer_nat.hpp src/kernel/include/explorer_nat.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
 # and type/date/size filters, shared between kernel and host tests.
-build/explorer_filter.o: src/kernel/explorer_filter.cpp src/kernel/explorer_filter.hpp src/kernel/explorer_filter.h
+build/explorer_filter.o: src/kernel/ui/explorer_filter.cpp src/kernel/include/explorer_filter.hpp src/kernel/include/explorer_filter.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Explorer detail view (v0.1.503): column model, header hit test and sorting,
 # shared between the kernel and the hosted C++ test.
-build/explorer_detail.o: src/kernel/explorer_detail.cpp src/kernel/explorer_detail.hpp src/kernel/explorer_detail.h src/kernel/explorer_nat.hpp
+build/explorer_detail.o: src/kernel/ui/explorer_detail.cpp src/kernel/include/explorer_detail.hpp src/kernel/include/explorer_detail.h src/kernel/include/explorer_nat.hpp
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Notepad layout engine (v0.1.507): Fluent ribbon measurement/hit zones,
 # Font/Format dropdowns, tab strip, editor line height / wrap / caret column.
-build/notewin_layout.o: src/kernel/notewin_layout.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
+build/notewin_layout.o: src/kernel/ui/notewin_layout.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Task Manager model (v0.1.519): column sort, refresh/keep-pid and CPU math.
-build/taskmgr_model.o: src/kernel/taskmgr_model.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.h
+build/taskmgr_model.o: src/kernel/ui/taskmgr_model.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
-build/taskmgr_model_c.o: src/kernel/taskmgr_model_c.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.h
+build/taskmgr_model_c.o: src/kernel/ui/taskmgr_model_c.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # WinCraft interface (v0.1.514): C++17 menus/inventory/HUD, no exceptions.
-build/wincraft_ui.o: src/kernel/wincraft_ui.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h src/kernel/wincraft.h src/kernel/wcfont.h
+build/ui/wincraft.o: src/kernel/ui/wincraft_draw.inc
+
+build/wincraft_ui.o: src/kernel/ui/wincraft_ui.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h src/kernel/include/wincraft.h src/kernel/include/wcfont.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -391,34 +397,34 @@ build/expr_host_test: tests/cxx/expr_test.cpp src/user/cxx/expr_core.hpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/expr_test.cpp
 
-build/explorer_nat_test: tests/cxx/explorer_nat_test.cpp src/kernel/explorer_nat.hpp
+build/explorer_nat_test: tests/cxx/explorer_nat_test.cpp src/kernel/include/explorer_nat.hpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_nat_test.cpp
 
-build/explorer_filter_test: tests/cxx/explorer_filter_test.cpp src/kernel/explorer_filter.hpp
+build/explorer_filter_test: tests/cxx/explorer_filter_test.cpp src/kernel/include/explorer_filter.hpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_filter_test.cpp
 
-build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/explorer_detail.hpp src/kernel/explorer_detail.h src/kernel/explorer_nat.hpp
+build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/include/explorer_detail.hpp src/kernel/include/explorer_detail.h src/kernel/include/explorer_nat.hpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/explorer_detail_test.cpp
 
-build/wincraft_logic_test: tests/cxx/wincraft_logic_test.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h
+build/wincraft_logic_test: tests/cxx/wincraft_logic_test.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_logic_test.cpp
-build/wincraft_survival_test: tests/cxx/wincraft_survival_test.cpp src/kernel/wincraft_survival.h
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/wincraft_logic_test.cpp
+build/wincraft_survival_test: tests/cxx/wincraft_survival_test.cpp src/kernel/include/wincraft_survival.h
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_survival_test.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/wincraft_survival_test.cpp
 
-build/wincraft_biomes_test: tests/cxx/wincraft_biomes_test.cpp src/kernel/wincraft_biomes.h src/kernel/wincraft_items.h
+build/wincraft_biomes_test: tests/cxx/wincraft_biomes_test.cpp src/kernel/include/wincraft_biomes.h src/kernel/include/wincraft_items.h
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_biomes_test.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/wincraft_biomes_test.cpp
 
-build/wincraft_caves_test: tests/cxx/wincraft_caves_test.cpp src/kernel/wincraft_caves.h src/kernel/wincraft_items.h
+build/wincraft_caves_test: tests/cxx/wincraft_caves_test.cpp src/kernel/include/wincraft_caves.h src/kernel/include/wincraft_items.h
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_caves_test.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/wincraft_caves_test.cpp
 
-build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
+build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
 
@@ -426,14 +432,14 @@ build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/user/browser_la
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/user/browser_layout.cpp
 
-build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.hpp src/kernel/taskmgr_model.cpp
+build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/taskmgr_model.hpp src/kernel/ui/taskmgr_model.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/ui/taskmgr_model.cpp
 
 # Host test for the awk language engine (/bin/awk, 0.1.545).
 build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h $(USER_HDRS)
 	@mkdir -p build
-	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/awk_test.c
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/kernel/include -Isrc/user -o $@ tests/cxx/awk_test.c
 
 # Host test for the base locale engine and shipped catalogs (0.1.558).
 build/locale_host_test: tests/cxx/locale_test.c src/user/locale_core.h
@@ -458,7 +464,7 @@ build/make_host_test: tests/cxx/make_test.c src/user/make_core.h
 # Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547).
 build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h $(USER_HDRS)
 	@mkdir -p build
-	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/gzip_test.c
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/kernel/include -Isrc/user -o $@ tests/cxx/gzip_test.c
 
 # Host test for the ustar header core (/bin/tar, 0.1.546).
 build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
@@ -469,9 +475,9 @@ build/cu_host_test: tests/cxx/cu_test.c src/user/cu_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cu_test.c
 
-build/users_host_test: tests/cxx/users_test.c src/kernel/perm.h src/user/passwd_core.h
+build/users_host_test: tests/cxx/users_test.c src/kernel/include/perm.h src/user/passwd_core.h
 	@mkdir -p build
-	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -I src/kernel -o $@ tests/cxx/users_test.c
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -iquote src/kernel/include -o $@ tests/cxx/users_test.c
 
 test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test
 	./build/expr_host_test
@@ -581,7 +587,7 @@ user: $(USER_BINS)
 
 # ---- minimal Win32 runtime (WIN32.DLL) + PE examples (v0.1.508) ------
 # The runtime is a real PE32+ DLL assembled from stubs generated off
-# src/kernel/win32_api.h; the two example .exe files are freestanding C
+# src/kernel/include/win32_api.h; the two example .exe files are freestanding C
 # compiled with mingw-w64 against import libraries generated from the same
 # table. Neither uses the Windows C runtime.
 MINGW_CC      ?= x86_64-w64-mingw32-gcc
@@ -593,7 +599,7 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
                  build/apps/HelloThreads.exe
 
-build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
+build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
 	python3 tools/make-win32-dll.py
 	@touch $@

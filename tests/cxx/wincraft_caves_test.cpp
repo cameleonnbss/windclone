@@ -7,7 +7,7 @@
  * ore to prove every ore exists in a generated world.
  * SPDX-License-Identifier: MIT */
 #include <cstdio>
-#include "wincraft_caves.h"
+#include "../../src/kernel/include/wincraft_caves.h"
 
 static int checks, fails;
 static void ck(bool ok, const char *what)
