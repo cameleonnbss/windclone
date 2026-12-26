@@ -406,6 +406,9 @@ build/explorer_detail_test: tests/cxx/explorer_detail_test.cpp src/kernel/explor
 build/wincraft_logic_test: tests/cxx/wincraft_logic_test.cpp src/kernel/wincraft_logic.hpp src/kernel/wincraft_items.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_logic_test.cpp
+build/wincraft_survival_test: tests/cxx/wincraft_survival_test.cpp src/kernel/wincraft_survival.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_survival_test.cpp
 
 build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
 	@mkdir -p build
@@ -419,7 +422,7 @@ build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_mo
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/taskmgr_model.cpp
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -428,6 +431,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/browser_layout_test
 	./build/taskmgr_model_test
 	./build/wincraft_logic_test
+	./build/wincraft_survival_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script

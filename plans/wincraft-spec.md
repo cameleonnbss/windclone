@@ -19,7 +19,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 7 | Inventaire, barre rapide avec icônes, kit de départ, molette, touches 1–9 | [x] | `wincraft-05-inventaire.png` |
 | 8 | Fabrication : 2×2 (planches, bâtons, table, torche), table 3×3 (pioche, épée, four, coffre) | [x] | `wincraft-06-table-craft.png`, `wincraft_logic_test` |
 | 9 | Coffre (dépôt / retrait) ; four (cuisson fer / or / verre / pierre au charbon) | [x] | `wincraft-07-coffre.png`, `wincraft-13-four.png`, test E2E, `wincraft_logic_test` |
-| 10 | Survie : santé, faim, régénération, dégâts de chute, mort et réapparition | [~] | test E2E |
+| 10 | Survie : santé, faim, régénération, dégâts de chute, mort et réapparition | [x] | `wincraft_survival_test` (règles : faim −1/25 s, régénération +1/4 s à faim ≥ 16, famine −1/4 s à faim 0 jusqu'à la mort, chute −1/bloc au-delà de 4, pain +5 plafonné à 20), test E2E |
 | 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [x] | `wincraft-15-mobs.png`, test E2E (`hostile mob behaviour observed`, `per-mob sounds fire`) |
 | 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [x] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png`, `wincraft-11-panorama.png` |
 

@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "wincraft.h"
+#include "wincraft_survival.h"
 #include "wincraft_items.h"
 #include "gfx.h"
 #include "mouse.h"
@@ -1500,7 +1501,8 @@ static int mob_count(int hostile)
 static void hurt_player(int dmg, const char *why)
 {
     if (g_state != WC_SC_PLAY) return;
-    health -= dmg;
+    if (dmg > health) dmg = health;
+    health = wc_surv_hurt(health, dmg);
     hurt_flash = 18;
     serial_write("wincraft: hurt ");
     serial_write(why);
@@ -1509,7 +1511,6 @@ static void hurt_player(int dmg, const char *why)
     serial_write("\n");
     sfx(SFX_HURT);
     if (health <= 0) {
-        health = 0;
         g_state = WC_SC_DEAD;
         wcui_set_screen(WC_SC_DEAD);
         wincraft_log("player died");
@@ -1965,7 +1966,7 @@ static void key_place_or_use(void)
     int sel = wcui_selected_item();
     if (sel == WC_I_BREAD) {
         if (wcui_eat_selected()) {
-            hunger += 5; if (hunger > 20) hunger = 20;
+            hunger = wc_surv_eat(hunger, 5);
             wincraft_log("ate bread");
             sfx(SFX_EAT);
         }
@@ -2052,28 +2053,18 @@ static void update_player(fix dt)
     } else {
         if (!was_ground) {
             fix drop = fall_peak - py;
-            if (drop > 4 * FQ) {
-                int dmg = (int)((drop - 4 * FQ) >> 16);
-                if (dmg > 0) hurt_player(dmg, "fall");
-            }
+            int dmg = wc_surv_fall_damage((int)(drop >> 16));
+            if (dmg > 0) hurt_player(dmg, "fall");
         }
         fall_peak = py;
     }
     if (py < 0) { py = 0; pvy = 0; }
     (void)before_y;
-    /* hunger: drops roughly every 25 s; regenerates health when well fed */
-    hunger_timer++;
-    if (hunger_timer >= 2500) {
-        hunger_timer = 0;
-        if (hunger > 0) hunger--;
-    }
-    if (hunger >= 16 && health < 20) {
-        regen_timer++;
-        if (regen_timer >= 400) { regen_timer = 0; health++; }
-    } else regen_timer = 0;
-    if (hunger <= 0) {
-        regen_timer++;
-        if (regen_timer >= 400) { regen_timer = 0; hurt_player(1, "hunger"); }
+    /* hunger, natural regeneration, starvation: see wincraft_survival.h */
+    {
+        int regen = 0;
+        int starve = wc_surv_step(&health, &hunger, &hunger_timer, &regen_timer, &regen);
+        if (starve) hurt_player(starve, "hunger");
     }
     if (hurt_flash > 0) hurt_flash--;
 }

@@ -15,6 +15,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
 | `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
+| `tests/cxx/wincraft_survival_test.cpp` | C++ | Test hôte des règles de survie (faim, régénération, famine, chute, mort) |
+| `src/kernel/wincraft_survival.h` | C | Règles de survie partagées jeu / test hôte |
 | `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
 
 Le rendu se fait dans un tampon interne de 96×72 pixels, étiré à la fenêtre
@@ -56,7 +58,18 @@ QEMU sans carte graphique (émulation logicielle TCG).
   clic sur du charbon pour le carburant (1 charbon = 8 cuissons), barre de
   cuisson, 1,5 s par objet ; lingots de fer et d'or, verre, pierre.
 - Survie : 20 points de vie, 20 points de faim, régénération, dégâts de chute,
-  écran de mort avec réapparition.
+  écran de mort avec réapparition. Règles dans `src/kernel/wincraft_survival.h`,
+  partagées entre le jeu et le test hôte `wincraft_survival_test` :
+  - faim : 1 point perdu toutes les 2500 ticks (25 s) ; le pain rend 5 points
+    (plafonné à 20) ;
+  - régénération : à faim ≥ 16 et vie < 20, +1 point de vie toutes les 400
+    ticks (4 s) ;
+  - famine : à faim 0, −1 point de vie toutes les 400 ticks jusqu'à la mort
+    (corrigé en 0.1.544 : la minuterie était remise à zéro à chaque tick) ;
+  - chute : aucun dégât jusqu'à 4 blocs, 1 point par bloc au-delà ;
+  - mort à 0 point de vie : écran de mort, « Réapparaître » remet vie et faim
+    à 20 au point d'apparition, journal série `wincraft: hurt <cause> health=N`,
+    `wincraft: player died`, `wincraft: respawn`.
 - Mobs : creeper (approche et explose), zombie (poursuit et frappe), squelette
   (tire des flèches), araignée (saute et grimpe), vache, cochon, poule, mouton,
   villageois (se promènent). Les hostiles apparaissent la nuit et disparaissent
@@ -80,7 +93,7 @@ l'apparition et à chaque dégât reçu ; le journal série note
 
 ```sh
 . ~/os-tools/env.sh && make -j4          # construit windclone-<version>.iso
-make test-cxx                            # test hôte wincraft_logic_test
+make test-cxx                            # tests hôtes wincraft_logic_test + wincraft_survival_test
 python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 ```
 
