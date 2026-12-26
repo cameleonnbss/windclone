@@ -1066,6 +1066,9 @@ struct g_style {
     int16_t grid_val[8];
     uint8_t grid_kind[8]; /* 0 px, 1 %, 2 fr, 3 auto */
     uint8_t grid_n;
+    int16_t row_val[8];
+    uint8_t row_kind[8];
+    uint8_t row_n;
     uint8_t gcol_span;
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
@@ -1276,6 +1279,40 @@ static int g_len_val(const char *v, int parent_px, int *is_pct)
     /* Returns scaled pixels, or the percentage number when the unit is '%'. */
     *is_pct = 0;
     while (*v == ' ') v++;
+    /* calc(): simple arithmetic on px/% terms, e.g. calc(240px - 60px) or
+     * calc(50% + 10%). Terms are evaluated left to right (+ - * /). */
+    if (v[0] == 'c' && v[1] == 'a' && v[2] == 'l' && v[3] == 'c' && v[4] == '(') {
+        v += 5;
+        int acc = 0, acc_pct = 0, any = 0, unit_ok = 1;
+        int op = '+';
+        while (*v && *v != ')') {
+            while (*v == ' ') v++;
+            if (*v == ')' || !*v) break;
+            if (*v == '+' || *v == '-' || *v == '*' || *v == '/') {
+                op = *v++;
+                continue;
+            }
+            char term[24];
+            int ti = 0;
+            while (*v && *v != ')' && *v != ' ' && *v != '+' && *v != '-' && *v != '*' && *v != '/' && ti < 23)
+                term[ti++] = *v++;
+            term[ti] = '\0';
+            int tpct = 0;
+            int tv = g_len_val(term, parent_px, &tpct);
+            if (!any) {
+                acc = tv; acc_pct = tpct; any = 1;
+            } else {
+                if (tpct != acc_pct) unit_ok = 0;
+                else if (op == '+') acc += tv;
+                else if (op == '-') acc -= tv;
+                else if (op == '*') acc *= tv;
+                else if (op == '/' && tv != 0) acc /= tv;
+            }
+        }
+        *is_pct = acc_pct;
+        if (!any || !unit_ok) { *is_pct = 0; return 0; }
+        return acc;
+    }
     int neg = 0;
     if (*v == '-') { neg = 1; v++; }
     int ip = 0, fp = 0, fscale = 1;
@@ -1582,6 +1619,56 @@ static void g_parse_grid_tpl(struct g_style *st, const char *v)
         st->grid_n = 1;
         st->grid_kind[0] = 2;
         st->grid_val[0] = 1;
+    }
+}
+
+/* grid-template-rows: explicit row heights (px) or auto/fr tracks. A px row
+ * gets exactly that height; auto/fr rows keep the height of their tallest
+ * cell. */
+static void g_parse_rows_tpl(struct g_style *st, const char *v)
+{
+    st->row_n = 0;
+    while (*v && st->row_n < 8) {
+        while (*v == ' ' || *v == '\t') v++;
+        if (!*v) break;
+        const char *ts = v;
+        int pdepth = 0;
+        while (*v) {
+            if (*v == '(') pdepth++;
+            else if (*v == ')') { if (pdepth > 0) pdepth--; }
+            else if ((*v == ' ' || *v == '\t') && pdepth == 0) break;
+            v++;
+        }
+        int tl = (int)(v - ts);
+        if (tl <= 0) break;
+        int rep = 1;
+        const char *tokp = ts;
+        int toklen = tl;
+        if (tl > 7 && gf_ci_eq_n(ts, "repeat(", 7)) {
+            int r = 0, i = 7;
+            while (i < tl && ts[i] >= '0' && ts[i] <= '9') { r = r * 10 + (ts[i] - '0'); i++; }
+            while (i < tl && (ts[i] == ' ' || ts[i] == ',')) i++;
+            int ie = tl;
+            while (ie > i && ts[ie - 1] != ')') ie--;
+            if (ie > i) ie--;
+            rep = r < 1 ? 1 : r;
+            tokp = ts + i;
+            toklen = ie - i;
+        }
+        char tok[24];
+        int l = toklen > 23 ? 23 : toklen;
+        for (int k = 0; k < l; k++) tok[k] = tokp[k];
+        tok[l] = '\0';
+        int kind = 3, val = 0, pct = 0;
+        if (gf_ci_eq_n(tok, "auto", 4)) { kind = 3; }
+        else if (g_str_has(tok, "fr")) { kind = 2; }
+        else if (gf_ci_eq_n(tok, "minmax(", 7)) { kind = 3; }
+        else { val = g_len_val(tok, 13, &pct); kind = pct ? 1 : 0; }
+        for (int r = 0; r < rep && st->row_n < 8; r++) {
+            st->row_kind[st->row_n] = (uint8_t)kind;
+            st->row_val[st->row_n] = (int16_t)val;
+            st->row_n++;
+        }
     }
 }
 
@@ -2074,6 +2161,8 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             }
         } else if (seq(prop, "grid-template-columns")) {
             g_parse_grid_tpl(st, v);
+        } else if (seq(prop, "grid-template-rows")) {
+            g_parse_rows_tpl(st, v);
         } else if (seq(prop, "grid-column") || seq(prop, "grid-column-start") || seq(prop, "grid-column-end")) {
             int span = 1;
             for (const char *p = v; *p; p++) {
@@ -2099,7 +2188,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                    seq(prop, "content") || seq(prop, "flex-shrink") ||
                    seq(prop, "min-width") || seq(prop, "animation") || seq(prop, "box-sizing") ||
                    seq(prop, "white-space") || seq(prop, "user-select") || seq(prop, "pointer-events") ||
-                   seq(prop, "grid-template-rows") || seq(prop, "grid-auto-flow") || seq(prop, "order")) {
+                   seq(prop, "grid-auto-flow") || seq(prop, "order")) {
             /* accepted and ignored: layout keeps its approximation */
         }
     }
@@ -2127,6 +2216,7 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->opacity = 255;
     st->gcol_span = 1;
     st->align_self = 0xFF;
+    st->row_n = 0;
 }
 
 static void g_style_ua(int ni, struct g_style *st)
@@ -3802,6 +3892,7 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
     }
     if (nk == 0) return cy;
     int i = 0, col = 0, y = cy;
+    int ridx = 0;
     while (i < nk) {
         int cells[8];
         int spans[8];
@@ -3842,10 +3933,13 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
             g_dry--;
             if (h > row_h) row_h = h;
         }
+        if (st->row_n && ridx < st->row_n && st->row_kind[ridx] == 0 && st->row_val[ridx] > 0)
+            row_h = st->row_val[ridx];
         for (int k = 0; k < nc; k++) {
             g_layout_block(cells[k], xs[k], y, ws[k], st, ctx, link, depth + 1);
         }
         y += row_h + rgap;
+        ridx++;
         col = 0;
         if (i == row_start) break;
     }
