@@ -228,6 +228,9 @@ static int fav_page;            /* internal Favoris page is shown */
 static char recent_url[BR_RECENT_MAX][BR_URL_MAX];
 static char recent_title[BR_RECENT_MAX][BR_TITLE_MAX];
 static int recent_n;
+/* Session restored at next start: tab URLs and active index from
+ * [session] in /browser.ini. */
+static int sess_n, sess_active;
 static char inibuf[BR_INI_MAX];
 static char homebuf[BR_INI_MAX];
 static char first_img_url[BR_URL_MAX];
@@ -4080,7 +4083,7 @@ static int yt_parse_streaming(const char *h, unsigned n, const char *source)
             const char *m = "browser: yt signatureCipher exige par YouTube (dechiffrement JS absent)\n";
             wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
         } else if (urls > 0) {
-            const char *m = "browser: yt decodeur absent: AV1/VP9 non pris en charge (seuls H.264 baseline/main et AAC-LC sont lus); repli propose: qualite H.264 inferieure ou audio seul AAC-LC\n";
+            const char *m = "browser: yt decodeur absent: AV1/VP9 non supportes; repli H.264 ou audio\n";
             wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
         }
         if (yt_c_aud.valid) {
@@ -4114,7 +4117,7 @@ static int yt_parse_streaming(const char *h, unsigned n, const char *source)
         }
         yt_log_fmt("video", &yt_sel_v, source);
         yt_log_fmt("audio", &yt_sel_a, source);
-        const char *m = "browser: yt flux separes: video + audio lus ensemble; audio limite aux premiers ~3s (tampon PCM), synchronisation non garantie\n";
+        const char *m = "browser: yt flux separes: video + audio lus; audio ~3s max\n";
         wc_write(STDOUT_FILENO, m, (unsigned)slen(m));
         say_url("browser: stream ", yt_video_url);
         say_url("browser: audio stream ", yt_audio_url);
@@ -4962,7 +4965,7 @@ static int ini_put_val(char *b, int n, int cap, const char *s)
 
 /* Persist bookmarks and the recent-sites list in one file. The VFS flushes
  * tmpfs to disk at shutdown, so the next boot reads the same state. */
-static void ini_save(void)
+__attribute__((noinline)) static void ini_save(void)
 {
     int n = 0;
     n = ini_put(inibuf, n, BR_INI_MAX, "# WindClone browser state\n[bookmarks]\n");
@@ -4996,6 +4999,20 @@ static void ini_save(void)
         n = ini_put(inibuf, n, BR_INI_MAX, "\nzoom=");
         n = app_dec(inibuf, n, (unsigned long)zoom_site_pct[i], BR_INI_MAX);
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[session]\nactive=");
+    {
+        int act = tab_idx;
+        if (act < 0) act = 0;
+        n = app_dec(inibuf, n, (unsigned long)act, BR_INI_MAX);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+        for (int i = 0; i < tab_count && i < BR_TAB_MAX; i++) {
+            const char *u = (i == tab_idx && current_url[0] != '\0') ? current_url : tab_url[i];
+            if (u[0] == '\0' || starts(u, "about:")) continue;
+            n = ini_put(inibuf, n, BR_INI_MAX, "url=");
+            n = ini_put_val(inibuf, n, BR_INI_MAX, u);
+            n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+        }
     }
     long fd = wc_open_flags(BR_INI_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
@@ -5039,6 +5056,7 @@ static void ini_load(void)
             else if (starts(line, "[history]")) section = 2;
             else if (starts(line, "[downloads]")) section = 3;
             else if (starts(line, "[zoom]")) section = 4;
+            else if (starts(line, "[session]")) { section = 5; sess_n = 0; sess_active = 0; }
             else section = 0;
             last = -1;
             continue;
@@ -5081,6 +5099,16 @@ static void ini_load(void)
                 }
             } else if (starts(line, "date=") && last >= 0) {
                 scopy(dl_hist_date[last], 24, line + 5);
+            }
+        } else if (section == 5) {
+            if (starts(line, "active=")) {
+                const char *q = line + 7;
+                int v = 0;
+                while (*q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
+                sess_active = v;
+            } else if (starts(line, "url=") && sess_n < BR_TAB_MAX && line[4] != '\0') {
+                scopy(tab_url[sess_n], BR_URL_MAX, line + 4);
+                sess_n++;
             }
         } else if (section == 4) {
             if (starts(line, "site=")) {
@@ -7215,6 +7243,7 @@ static void tab_save(void)
     scopy(st->video_url, YT_URL_MAX, video_url);
     scopy(st->yt_stream, YT_URL_MAX, yt_stream);
     tab_saved[t] = 1;
+    ini_save();
 }
 
 static void tab_restore_state(int t)
@@ -7417,6 +7446,7 @@ static void tab_open_background(const char *url)
     lb[n++] = '\n';
     wc_write(STDOUT_FILENO, lb, n);
     tab_load_in_background(t);
+    ini_save();
 }
 
 static void tab_new(void)
@@ -7450,6 +7480,7 @@ static void tab_new(void)
     wc_write(STDOUT_FILENO, lb, n);
     home_page();
     tab_saved[tab_idx] = 1;
+    ini_save();
 }
 
 static void closed_capture(void)
@@ -8234,6 +8265,9 @@ static void history_page(void)
     n = ini_put(homebuf, n, BR_INI_MAX,
         "<html><head><title>Historique</title><style>h1{color:#0f172a}"
         "p{color:#334155}a{color:#0969da}</style></head><body><h1>Historique</h1>");
+    if (recent_n > 0)
+        n = ini_put(homebuf, n, BR_INI_MAX,
+            "<p><a href=\"about:vider\">Effacer</a></p>");
     if (recent_n == 0) {
         n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucune visite enregistree.</p>");
     } else {
@@ -8773,6 +8807,20 @@ void _start(int argc, char **argv)
         char a[BR_URL_MAX];
         scopy(a, sizeof a, argv[1]);
         fetch_url(a, 0);
+    } else if (sess_n > 0) {
+        /* Restore the previous session: active tab shown, the others loaded
+         * in background tabs. */
+        int act = sess_active;
+        if (act < 0 || act >= sess_n) act = 0;
+        char first[BR_URL_MAX];
+        scopy(first, sizeof first, tab_url[act]);
+        say_url("browser: tab restore ", first);
+        fetch_url(first, 0);
+        for (int i = 0; i < sess_n; i++) {
+            if (i == act) continue;
+            if (starts(tab_url[i], "http://") || starts(tab_url[i], "https://"))
+                tab_open_background(tab_url[i]);
+        }
     } else {
         int r = read_fetched();
         if (r == 0) {
