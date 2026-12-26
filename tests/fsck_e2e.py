@@ -94,11 +94,17 @@ def main():
     total_sectors = os.path.getsize(disk) // 512
     grow_sectors = total_sectors - start
     grow_mib = grow_sectors / 2048.0
-    out = fsck("resize", disk, "76")
-    if "new_sectors=155648" not in out:
-        raise SystemExit("fsck: resize shrink did not set 76 MiB partition")
+    # Shrink target: 76 MiB when the installed base leaves room, otherwise
+    # 4 MiB below the current partition (the base image can grow past 20 MiB,
+    # which leaves less than 76 MiB on a 96 MiB disk).
+    shrink_mib = min(76, int(grow_mib) - 4)
+    if shrink_mib < 1:
+        raise SystemExit("fsck: disk too small for resize scenario")
+    out = fsck("resize", disk, str(shrink_mib))
+    if "new_sectors=%d" % (shrink_mib * 2048) not in out:
+        raise SystemExit("fsck: resize shrink did not set %d MiB partition" % shrink_mib)
     info = fsck("info", disk)
-    if "size_mib=76.0" not in info:
+    if ("size_mib=%.1f" % shrink_mib) not in info:
         raise SystemExit("fsck: partition size after shrink is wrong")
     out = fsck("resize", disk, "grow")
     if "new_sectors=%d" % grow_sectors not in out:
@@ -109,8 +115,8 @@ def main():
     out = fsck("check", disk)
     if "fsck: store ok" not in out:
         raise SystemExit("fsck: store broken after resize")
-    print("    ok: fsck resize -> %.0f -> 76 MiB -> grow to %.0f MiB, store still clean"
-          % (grow_mib, grow_mib))
+    print("    ok: fsck resize -> %.0f -> %d MiB -> grow to %.0f MiB, store still clean"
+          % (grow_mib, shrink_mib, grow_mib))
 
     # 3. Kernel repair at boot: corrupt an index entry on the image.
     fh, start, count = find_store(disk)
