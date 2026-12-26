@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -462,6 +462,37 @@ New Unix tools added by the Unix base:
   directory, builds it with host gcc through `/bin/sh`, checks the built
   binary, an incremental rebuild and `clean`.
 
+- `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
+  in userland without any kernel or scheduler change. `crontab FILE` (or
+  `crontab -` from a pipe) validates the file with the same parser as the
+  daemon and installs it as `/etc/crontab`; `crontab -l` prints it and
+  `crontab -r` removes it. The format is the classic 5-field crontab
+  (`minute hour day-of-month month day-of-week command`) with `*`, lists `,`,
+  ranges `a-b`, steps `/n`, numeric bounds (weekday 0-7, 7 = Sunday), `#`
+  comments, `NAME=VALUE` lines ignored, and the macros `@reboot`, `@hourly`,
+  `@daily`/`@midnight`, `@weekly`, `@monthly`, `@yearly`/`@annually`.
+  Day-of-month and day-of-week follow the cron OR rule when both are
+  restricted. `crond` is a normal ring-3 program: every minute it reads the
+  CMOS clock (`wc_rtc`), computes the weekday (Sakamoto), reloads
+  `/etc/crontab`, runs matching jobs through `/bin/sh -c`
+  (`wc_spawn_args`/`wc_waitpid`, one at a time), and appends a timestamped
+  line per job to `/var/log/cron` (also echoed on stdout). `@reboot` jobs run
+  when a valid crontab is first loaded. A missing or invalid crontab is
+  logged once and retried every minute so `crontab FILE` can be installed
+  while `crond` runs. `-n` logs commands with `-> dry-run` without executing
+  them; `-f` is accepted (foreground is the only mode). Exit status: 0
+  success, 1 error (invalid crontab, missing crontab on `-l`/`-r`, I/O
+  failure). `/etc/crontab` is not shipped in the read-only initrd archive
+  (the VFS never lets a tmpfs file shadow an archive file), so install one
+  with `crontab FILE`. Engine: `src/user/cron_core.h`; daemon:
+  `src/user/crond.c`; front end: `src/user/crontab.c`. Limits: 24 jobs, 192
+  bytes per command, 8 KiB crontab, numeric months/days only, `%` is not
+  translated in commands, environment assignments are ignored rather than
+  passed to recipes. Host test: `tests/cxx/cron_test.c` (`make test-cxx`)
+  checks parsing, comments/env lines/macros, field matching (lists, ranges,
+  steps, Sunday 0/7), day-of-month/day-of-week semantics, weekday dates,
+  parse errors with line numbers, and job/line/field size limits.
+
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`
@@ -523,7 +554,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   are limited (for example `grep -P` accepts basic Perl classes, not the full
   Perl grammar). `awk` uses the same regex engine and is integer-only (see
   its limits above).
-- Still missing from the Unix base: `cron` and locale support.
+- Still missing from the Unix base: locale support.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
