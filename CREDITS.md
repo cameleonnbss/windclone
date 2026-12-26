@@ -69,4 +69,5 @@ Voir les crédits généraux du bureau dans `ICONS.md` et `docs/`.
 | `src/user/make_core.h`, `src/user/make.c` (`/bin/make`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/cron_core.h`, `src/user/crond.c`, `src/user/crontab.c` (`crond`, `/bin/crontab`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/locale_core.h`, `src/user/locale_user.h`, `src/user/locale.c`, `src/user/localedef.c` et catalogues `rootfs/usr/share/locale/**` | Équipe WindClone, écrit pour ce dépôt (tables de jours/mois et messages en français et en anglais, rédigées pour ce projet) | MIT |
+| `src/user/dfdu_core.h`, `src/user/df.c`, `src/user/du.c` (`/bin/df`, `/bin/du`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/awk_core.h`, `src/user/awk.c` ; `src/user/tar_core.h`, `src/user/tar.c` | Équipe WindClone, écrit pour ce dépôt | MIT |
