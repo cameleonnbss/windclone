@@ -211,6 +211,12 @@ static int tab_loading[BR_TAB_MAX];   /* page of this tab is being fetched */
 static int tab_pinned[BR_TAB_MAX];
 /* Popup menus opened by a right click: 1 = tab strip, 2 = address bar. */
 static int popup_open, popup_kind, popup_tab, popup_x, popup_y;
+/* Edge-style window state: new-tab page, sidebar panel (0 closed, 1 search,
+ * 2 collections, 3 history, 4 downloads), three-dot submenu, hover URL. */
+static int ui_newtab = 1;
+static int ui_sidebar;
+static int ui_submenu = -1;
+static char ui_hover_url[BR_URL_MAX];
 
 /* Last closed tab: full page state plus its back/forward history. */
 static struct br_tab_store closed_store;
@@ -6990,6 +6996,8 @@ static int fetch_url(const char *input, int kind)
     scopy(prev_addr, sizeof prev_addr, addr);
     find_reset_silent();
     dl_open = 0;
+    ui_newtab = 0;
+    ui_sidebar = 0;
     int m = map_url(input, full, path, &secure);
     if (m == -3) {
         home_page();
@@ -7952,7 +7960,7 @@ static void browser_tab_drag_update(const struct wc_pointer_info *pi)
         return;
     }
     if (pi->left) {
-        if (pi->y < 0 || pi->y >= 11) {
+        if (pi->y < 0 || pi->y >= CH_TABS_H) {
             tab_drag_from = -1;
             tab_drag_active = 0;
             return;
@@ -8033,15 +8041,129 @@ static void toggle_tab_mute(int t)
     render_screen();
 }
 
+static int browser_chrome_click(int x, int y)
+{
+    if (y < CH_TABS_H) {
+        if (x >= 512) {
+            if (x < 544) log_str("browser: caption min", "");
+            else if (x < 574) log_str("browser: caption max", "");
+            else {
+                log_str("browser: caption close", "");
+                render_screen();
+                wc_exit(0);
+            }
+            return 1;
+        }
+        int nx = 6;
+        for (int t = 0; t < tab_count; t++) {
+            int sx, sw;
+            tab_slot(t, &sx, &sw);
+            nx = sx + sw;
+        }
+        if (tab_count < BR_TAB_MAX && x >= nx + 4 && x < nx + 28) {
+            wc_puts("browser: tab new click\n");
+            tab_new();
+            return 1;
+        }
+        int t = tab_at_x(x);
+        if (t >= 0 && t < tab_count) {
+            int sx, sw;
+            tab_slot(t, &sx, &sw);
+            if (x >= sx + sw - 22) {
+                char lb[64];
+                unsigned n = wc_app_str(lb, 0, "browser: tab close click ");
+                n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+                lb[n++] = '\n';
+                wc_write(STDOUT_FILENO, lb, n);
+                tab_close_at(t);
+                return 1;
+            }
+            if (t != tab_idx) tab_switch(t);
+            tab_drag_from = t;
+            tab_drag_start_x = x;
+            tab_drag_x = x;
+            tab_drag_active = 0;
+            return 1;
+        }
+        return 1;
+    }
+    if (y >= CH_TOOL_Y && y < CH_FAV_Y) {
+        if (x < 30) {
+            if (tab_idx >= 0 && tab_idx < BR_TAB_MAX && hist_pos[tab_idx] > 0)
+                hist_back();
+            return 1;
+        }
+        if (x < 56) {
+            if (tab_idx >= 0 && tab_idx < BR_TAB_MAX &&
+                hist_pos[tab_idx] + 1 < hist_n[tab_idx])
+                hist_forward();
+            return 1;
+        }
+        if (x < 82) {
+            wc_puts("browser: reload click\n");
+            browser_reload();
+            return 1;
+        }
+        if (x < 108) {
+            wc_puts("browser: home click\n");
+            home_page();
+            return 1;
+        }
+        if (x < 470) {
+            dl_open = 0;
+            addr_edit = 1;
+            page_mode = 0;
+            addr_len = 0;
+            addr[0] = '\0';
+            scopy(status, sizeof status, "MODE ADRESSE - ENTREE POUR CHARGER");
+            log_str("browser: address click", "");
+            render_screen();
+            return 1;
+        }
+        if (x < 498) {
+            wc_puts("browser: star click\n");
+            fav_add_current();
+            return 1;
+        }
+        if (x < 524) {
+            if (ui_sidebar == 2) {
+                ui_sidebar = 0;
+                log_str("browser: sidebar close", "");
+            } else {
+                ui_sidebar = 2;
+                log_str("browser: sidebar open 2", "");
+            }
+            render_screen();
+            return 1;
+        }
+        if (x < 554) {
+            log_str("browser: profile click", "");
+            return 1;
+        }
+        if (x >= 556) {
+            menu_toggle();
+            return 1;
+        }
+        return 1;
+    }
+    if (y >= CH_FAV_Y && y < GFX_BODY_Y) {
+        if (fav_bar && fav_n > 0 && x >= 30) {
+            int idx = (x - 30) / 112;
+            if (idx >= 0 && idx < fav_n && idx < 5) fav_open_idx(idx);
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void browser_pointer_right_click(const struct wc_pointer_info *pi)
 {
     if (pi->right_click_x < 0 || pi->right_click_y < 0 ||
         pi->right_click_x >= pi->width || pi->right_click_y >= pi->height)
         return;
-    int row = pi->right_click_y / 11;
-    int col = pi->right_click_x / 6;
-    if (!img_mode && row == 0) {
-        int t = tab_at_x(pi->right_click_x);
+    int x = pi->right_click_x, y = pi->right_click_y;
+    if (!img_mode && y < CH_TABS_H) {
+        int t = tab_at_x(x);
         if (t >= 0 && t < tab_count) {
             char lb[64];
             unsigned n = wc_app_str(lb, 0, "browser: tab context ");
@@ -8049,19 +8171,24 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
             lb[n++] = '\n';
             wc_write(STDOUT_FILENO, lb, n);
             menu_open = 0;
-            gfx_popup_open(1, t, pi->right_click_x, pi->right_click_y);
-            n = wc_app_str(lb, 0, "browser: tab menu open ");
-            n = wc_app_dec(lb, n, (unsigned long)(t + 1));
-            lb[n++] = '\n';
-            wc_write(STDOUT_FILENO, lb, n);
+            gfx_popup_open(1, t, x, y);
+            say_url("browser: tab menu open ", gfx_tab_title(t));
             render_screen();
         }
         return;
     }
-    if (!img_mode && row == 2 && pi->right_click_x >= 4 && pi->right_click_x < 330) {
+    if (!img_mode && y >= CH_TOOL_Y && y < CH_FAV_Y && x >= 114 && x < 464) {
         menu_open = 0;
-        gfx_popup_open(2, tab_idx, pi->right_click_x, pi->right_click_y);
+        gfx_popup_open(2, tab_idx, x, y);
         log_str("browser: address menu open", "");
+        render_screen();
+        return;
+    }
+    if (!img_mode && y >= GFX_BODY_Y && y < GFX_H && page_mode && !ui_newtab &&
+        !ui_sidebar && !addr_edit && !dl_open && !fav_page) {
+        menu_open = 0;
+        gfx_popup_open(3, tab_idx, x, y);
+        log_str("browser: page menu open", "");
         render_screen();
         return;
     }
@@ -8099,149 +8226,44 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     if (pi->click_x < 0 || pi->click_y < 0 ||
         pi->click_x >= pi->width || pi->click_y >= pi->height)
         return;
-    int row = pi->click_y / 11;
-    int col = pi->click_x / 6;
+    int x = pi->click_x, y = pi->click_y;
     if (popup_open) {
-        gfx_popup_click(pi->click_x, pi->click_y);
+        gfx_popup_click(x, y);
         return;
     }
     if (menu_open) {
-        gfx_menu_click(pi->click_x, pi->click_y);
+        gfx_menu_click(x, y);
         return;
     }
     if (dl_busy) {
-        if (row == 16 && col >= 50) {
+        if (x >= 84 && x < 148 && y >= GFX_BODY_Y + 26 && y < GFX_BODY_Y + 42) {
             dl_cancel_req = 1;
             wc_puts("browser: download cancel click\n");
         }
         return;
     }
     click_mods = pi->reserved;
-    if (!img_mode && gfx_click(pi->click_x, pi->click_y)) {
+    if (browser_chrome_click(x, y)) {
         click_mods = 0;
         return;
     }
     click_mods = 0;
     if (!img_mode) {
-        /* Row 0 is the tab band: pinned tabs (28px) then regular 90px tabs,
-         * the "+" button after the last tab, and a pin button on the active
-         * tab (right end when regular, pin glyph when pinned). */
-        if (row == 0) {
-            if (pi->click_x >= 578 && pi->click_x < 608) { menu_toggle(); return; }
-            int t = tab_at_x(pi->click_x);
-            if (t < 0) {
-                int lx, lw;
-                tab_slot(tab_count - 1, &lx, &lw);
-                if (pi->click_x >= lx + lw && pi->click_x < lx + lw + 20 &&
-                    tab_count < BR_TAB_MAX) {
-                    wc_puts("browser: tab new click\n");
-                    tab_new();
-                }
-                return;
+        if (y >= GFX_BODY_Y) {
+            if (x < 34 || (ui_sidebar && x < 250)) {
+                if (gfx_sidebar_click(x, y)) return;
             }
-            int sx, sw;
-            tab_slot(t, &sx, &sw);
-            if (tab_pinned[t]) {
-                if (t != tab_idx)
-                    tab_switch(t);
-                else if (pi->click_x >= sx + 15)
-                    tab_pin_toggle(t);
-                return;
-            }
-            if (t == tab_idx && pi->click_x >= sx + sw - 16) {
-                tab_pin_toggle(t);
-                return;
-            }
-            if (t != tab_idx)
-                tab_switch(t);
-            tab_drag_from = t;
-            tab_drag_start_x = pi->click_x;
-            tab_drag_x = pi->click_x;
-            tab_drag_active = 0;
-            return;
         }
-        /* Row 1 carries [<] [>] [R] [X], then favorites, downloads, list, home.
-         * Reload owns columns 10-12, stop columns 13-14 (greyed when idle). */
-        if (row == 1) {
-            if (col >= 0 && col < 5) {
-                if (tab_idx >= 0 && tab_idx < BR_TAB_MAX && hist_pos[tab_idx] > 0)
-                    hist_back();
-                return;
+        if (ui_newtab) {
+            if (addr_edit && addr[0] && y >= 192) {
+                if (gfx_sug_click(x, y)) return;
             }
-            if (col >= 5 && col < 10) {
-                if (tab_idx >= 0 && tab_idx < BR_TAB_MAX &&
-                    hist_pos[tab_idx] + 1 < hist_n[tab_idx])
-                    hist_forward();
-                return;
-            }
-            if (col >= 10 && col < 13) {
-                wc_puts("browser: reload click\n");
-                browser_reload();
-                return;
-            }
-            if (col >= 13 && col < 15) {
-                /* Loading is handled by load_escape_poll(); idle = greyed. */
-                return;
-            }
-            if (col >= 16 && col < 21) { fav_toggle_bar(); return; }
-            if (col >= 21 && col < 26) { dl_toggle(); return; }
-            if (col >= 26 && col < 35) { fav_page_open(); return; }
-            if (col >= 36 && col < 42) { wc_puts("browser: home click\n"); home_page(); return; }
-        }
-        /* Row 2 is the address bar: the star at the right edge adds the
-         * current page to favorites, anywhere else edits the address. */
-        if (row == 2) {
-            if (col >= 56) {
-                wc_puts("browser: star click\n");
-                fav_add_current();
-                return;
-            }
-            dl_open = 0;
-            addr_edit = 1;
-            page_mode = 0;
-            addr_len = 0;
-            addr[0] = '\0';
-            scopy(status, sizeof status, "MODE ADRESSE - ENTREE POUR CHARGER");
-            log_str("browser: address click", "");
-            render_screen();
-            return;
-        }
-        /* Row 4 is the favorites bar: four 15-column slots. */
-        if (fav_bar && row == 4) {
-            int t = col / 15;
-            if (t >= 0 && t < 4 && t < fav_n)
-                fav_open_idx(t);
+            gfx_newtab_click(x, y);
             return;
         }
     }
-    if (!img_mode && fav_page && page_mode && !addr_edit &&
-        row >= 5 && row < 5 + BR_BODY) {
-        int li = row - 5 + scroll;
-        if (li >= 1 && li <= fav_n) {
-            int fi = li - 1;
-            if (col >= 56) {
-                fav_remove(fi);
-                return;
-            }
-            char u[BR_URL_MAX];
-            scopy(u, sizeof u, favs[fi]);
-            say_url("browser: favorites page click ", u);
-            say_url("browser: favorite open ", u);
-            fetch_url(u, 0);
-            return;
-        }
+    if (!img_mode && gfx_click(x, y))
         return;
-    }
-    if (dl_open) {
-        if (row >= 5 && row < 5 + BR_BODY) {
-            int idx = row - 5;
-            if (idx >= 0 && idx < dl_n) {
-                dl_sel = idx;
-                dl_open_entry(idx);
-            }
-        }
-        return;
-    }
     if (!page_mode || addr_edit || img_mode)
         return;
     if (video_url[0] == '\0' && yt_stream[0] == '\0')
@@ -8258,9 +8280,6 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     browser_play_inline(vurl, yt_audio_url);
 }
 
-/* Build the application/x-www-form-urlencoded body (hidden fields, visible
- * fields, then the submit button when it has a name) and send it by GET or
- * POST according to the form's method. */
 static void form_add_field(char *enc, int *en, int cap, const char *name,
                            const char *val)
 {
@@ -8697,6 +8716,7 @@ static void handle_key(unsigned char c)
             esc_state = 0;
             if (esc_num == 23) fullscreen_toggle();
             else if (esc_num == 20) reader_toggle();
+            else if (esc_num == 15) { wc_puts("browser: reload f5\n"); browser_reload(); }
             return;
         }
         esc_state = 0;
@@ -8975,6 +8995,8 @@ static void home_page(void)
     edge_error_active = 0;
     find_reset_silent();
     dl_open = 0;
+    ui_newtab = 1;
+    ui_sidebar = 0;
     n = ini_put(homebuf, n, BR_INI_MAX,
         "<html><head><style>h1{text-align:center;color:#38bdf8}"
         "p{color:#f8fafc}.accent{color:#f472b6;font-weight:bold}"
