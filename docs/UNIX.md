@@ -71,10 +71,10 @@ Virtual files and directories generated on every read from live kernel state
 
 | Path | Content |
 |---|---|
-| `/proc/cpuinfo` | CPU model, vendor and feature list from `cpuid` |
-| `/proc/meminfo` | Total, free, available and used physical memory |
+| `/proc/cpuinfo` | Detailed CPU block from `cpuid`: processor, vendor_id, family/model/stepping, model name, cpu MHz, cache size, flags, address sizes |
+| `/proc/meminfo` | Total, free, available and used memory plus Buffers, Cached, SwapTotal/Free, Dirty, Shmem, Slab, SReclaimable, CommitLimit, Committed_AS, HugePages |
 | `/proc/uptime` | Seconds since boot with two decimals |
-| `/proc/self` | Current process pid, ppid, name, state and cwd |
+| `/proc/self` | Dynamic symbolic link to `/proc/<current pid>`; `/proc/self/status`, `/proc/self/cmdline` etc. work through it |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
 | `/proc/processes` | Snapshot table: PID, PPID, state and name |
@@ -113,7 +113,9 @@ Virtual files and directories generated on every read from live kernel state
 
 - `/sys/class/net/eth0` (`address` from the live e1000 MAC, `operstate`, `mtu`, `type`, `uevent`),
   `/sys/class/tty/{tty0,ttyS0}`, `/sys/class/block/sr0` (`dev`, `ro`, `size`),
-  `/sys/class/graphics/fb0`, `/sys/class/input/input0`, `/sys/class/rtc/rtc0`;
+  `/sys/class/graphics/fb0`, `/sys/class/input/input0`, `/sys/class/rtc/rtc0`,
+  `/sys/class/power_supply/{AC,BAT0}` (`type`, `online`, `status`, `present`, `capacity`, `voltage_now`, `energy_full`);
+- `/sys/block` with the `sr0` block device (`dev`, `ro`, `size`, `removable`);
 - `/sys/devices/platform` (`serial8250/tty/ttyS0`, `i8042/serio0/input/input0`),
   `/sys/devices/pci0000:00/0000:00:01.0` (virtual e1000 network device),
   `/sys/devices/virtual` (block, tty, graphics) and `/sys/devices/system/cpu/cpu0`.
@@ -144,11 +146,26 @@ and `R_X86_64_RELATIVE`, `R_X86_64_GLOB_DAT`, `R_X86_64_JUMP_SLOT`,
 (`0x20000000`) with a module base table in the TLS anchor page at `FS`; an
 `__tls_get_addr` stub is mapped at `0x30000000` for the dynamic TLS model.
 `DT_NEEDED` libraries are loaded by the kernel at startup from `/lib/<name>`
-into fixed slots starting at `USER_LIB_BASE` (`0x40000000`), with SysV
-`DT_HASH` symbol lookup; `/bin/tlstest` covers `-fPIE` with thread-local
-variables (including `fork` isolation), and `/bin/libtest` with `/lib/libwc.so`
-covers a shared library with `GLOB_DAT`/`JUMP_SLOT` relocations and dynamic
-TLS. EFER.NXE is enabled at boot: pages without `PF_X`
+into fixed slots starting at `USER_LIB_BASE` (`0x40000000`), with `DT_HASH`
+and `DT_GNU_HASH` symbol lookup. A `PT_INTERP` segment naming `/lib/ld-wc.so`
+is loaded at `USER_INTERP_BASE` (`0x50000000`); the minimal interpreter reads
+`AT_ENTRY` from the auxv built by the kernel and jumps to the executable entry.
+`DT_VERSYM`/`DT_VERDEF`/`DT_VERNEED` are parsed and versioned symbols are
+matched by name (hidden versions are skipped, weak unresolved symbols become 0).
+`DT_BIND_NOW`/`DF_BIND_NOW` are honoured; otherwise the main executable's
+`R_X86_64_JUMP_SLOT` entries use lazy binding through the PLT stub at
+`0x30002000` and syscall `SYS_RTPLT` (103). `/bin/interptest` and
+`/bin/libgnu.so` cover the interpreter and GNU hash, `/bin/vertest` with
+`/lib/libver.so` covers lazy binding and symbol versions, `/bin/tlstest` covers
+`-fPIE` with thread-local variables (including `fork` isolation), and
+`/bin/libtest` with `/lib/libwc.so` covers a shared library with
+`GLOB_DAT`/`JUMP_SLOT` relocations and dynamic TLS.
+`dlopen`/`dlsym`/`dlclose` are real: `/lib/libwc.so` exports them through
+syscalls `SYS_DLOPEN` (100), `SYS_DLSYM` (101) and `SYS_DLCLOSE` (102); the
+kernel loads runtime libraries from `/lib/<name>` into slots at
+`USER_RT_LIB_BASE` (`0x68000000`) with reference counts and unmaps them on the
+last `dlclose`. `/bin/dltest` (not linked to libwc) loads `/lib/libwc.so` at
+run time and checks refcounts and stale handles. EFER.NXE is enabled at boot: pages without `PF_X`
 (data, rodata, bss, heap, stack, TLS and non-executable mmap) are mapped with
 `PTE_NX`, while executable code and the signal trampoline stay executable.
 The loader rejects images below `USER_BASE`, outside the user window,
@@ -247,7 +264,9 @@ the shared library loader, `/bin/texttest` covers `sed` and `grep`
 `/bin/systest` covers `/proc/<pid>/fd`, `/proc/<pid>/maps`,
 `/proc/<pid>/environ` read and write, `/proc/<pid>/cmdline`, `statm`,
 `limits`, `/proc/sys` including `net/ipv4`, the writable `/sys` knobs,
-`truncate`, and the `/sys/class` and `/sys/devices` trees.
+`truncate`, `/proc/self`, detailed `meminfo`/`cpuinfo`/`uptime`,
+`/sys/class/power_supply`, `/sys/block`, and the `/sys/class` and
+`/sys/devices` trees.
 
 ## `/bin/sh`
 
@@ -337,16 +356,19 @@ New Unix tools added by the Unix base:
   `umask [MODE]`
 - `posixdemo` exercises real `mmap`, `poll` and `select`; `sleep SECONDS`
   accepts integers or decimals (e.g. `sleep 1.5`)
-- `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-e] [-F] PATTERN [FILE...]`
+- `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-e] [-F] [-E] [-P] PATTERN [FILE...]`
   (basic regex: `^ $ . * [] [^] a-z \+ \? \|`, intervals `\{m,n\}`, POSIX
-  classes `[[:alpha:]]`, `[[:digit:]]`, `[[:space:]]` etc. and backslash escapes)
+  classes `[[:alpha:]]`, `[[:digit:]]`, `[[:space:]]` etc. and backslash escapes;
+  `-E` uses POSIX extended syntax, `-P` accepts basic Perl classes such as
+  `\d`, `\w`, `\s`)
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
-- `tee [-a] [FILE...]`, `sed [-n] [-e] SCRIPT [FILE...]` with addresses `N`,
-  `$`, `/re/`, ranges `N,M`, negation `!`, commands `s/re/repl/[gpI]`, `d`,
-  `p`, `q`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`, `&` in replacements and
-  the same basic regex operators as `grep` (`-f` is not supported)
+- `tee [-a] [FILE...]`, `sed [-n] [-e] [-f FILE] [-E] SCRIPT [FILE...]` with
+  addresses `N`, `$`, `/re/`, ranges `N,M`, negation `!`, commands
+  `s/re/repl/[gpI]`, `d`, `p`, `q`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`,
+  `&` and `\1`..`\9` backreferences in replacements, the same basic regex
+  operators as `grep`, and extended regex syntax with `-E`/`-r`
 - `ps` (PID, PPID, state, name), `kill [-SIGNAL] PID...`
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
@@ -400,15 +422,19 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can
   be created, renamed or removed.
-- ELF loader handles startup `DT_NEEDED` libraries with eager `GLOB_DAT` and
-  `JUMP_SLOT` binding; `PT_INTERP`, `dlopen`, lazy binding, symbol versioning
-  and `DT_GNU_HASH` are not implemented (libraries must use `DT_HASH`).
-- `sed` and `grep` implement the shared basic regex subset above, not the
-  full POSIX BRE grammar (no backreferences or locale); `sed` lacks `-f`.
+- The ELF loader is kernel-assisted: `/lib/ld-wc.so` is minimal (it only reads
+  the auxv and jumps to `AT_ENTRY`), startup libraries and relocations are
+  still mapped by the kernel. Lazy `JUMP_SLOT` binding applies to the main
+  executable only when `BIND_NOW` is absent; runtime `dlopen` keeps at most
+  four libraries per process. Symbol versioning matches versions by name only.
+- `sed` and `grep` support extended syntax through conversion to the shared
+  basic regex engine; there is no locale support, and regex classes/backtracking
+  are limited (for example `grep -P` accepts basic Perl classes, not the full
+  Perl grammar).
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
-  kernel, vm and basic `net/ipv4` files listed, and `/proc/<pid>/environ` is
+  kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
-  unsetting them.
+  unsetting them, and the power-supply/block entries in `/sys` are synthetic.
 - `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
   `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline
