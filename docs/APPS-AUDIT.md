@@ -296,3 +296,7 @@ Rejoués sur l'ISO réelle 0.1.570 : `exribbon` (copier/couper/coller), `exfilem
 ## Validation Bloc-notes, scénarios manquants (0.1.571)
 
 Rejoués verts sur l'ISO réelle 0.1.571 : `notedit` (Enregistrer sous, Ctrl+Z/Ctrl+Y, zoom Ctrl+molette 125 %, police mémorisée), `notesave` (Enregistrer sous UTF-8/ANSI et CRLF/LF, Ctrl+S, statut Enregistré), `noteencoding` (ANSI, UTF-8, UTF-8 BOM, UTF-16 LE enregistrés puis relus et affichés) et `notestatut` (lignes/mots/caractères en direct, F5 date et heure). Aucun correctif nécessaire. Captures réelles : `captures/bloc-notes-edition.png`, `captures/bloc-notes-encodage.png`.
+
+## Validation Peinture (0.1.572)
+
+Rejoués verts sur l'ISO réelle 0.1.572 : `paintools` (pinceau, crayon, gomme, pot, cercle, ligne, texte, couleur/épaisseur, sauvegarde PNG et réouverture), `paintselect` (pot, sélection déplacée, pipette), `paintresize` (image 320x240 -> 160x120, zoom 100/200/400 %), `paintclipresize` (Ctrl+C/Ctrl+V, redimensionnement proportionnel) et `paintpipe` (pipette, Annuler). Correctif de test : `paintools` saisit désormais le chemin complet `/docs/formes.png` à l'enregistrement et à l'ouverture, car la boîte de dialogue Peinture s'ouvre dans `/Users/user` ; le comportement de l'application n'a pas été modifié. Captures réelles : `captures/peinture-formes.png`, `captures/peinture-redimensionnement.png`.

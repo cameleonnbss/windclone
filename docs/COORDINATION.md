@@ -47,6 +47,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #43 — Bloc-notes : `notedit`, `notesave`, `noteencoding`, `notestatut` rejoués verts sur l'ISO 0.1.571 (enregistrer/sous, annuler-rétablir, zoom/police, encodages, statut) | `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/bloc-notes-edition.png`, `captures/bloc-notes-encodage.png` | 0.1.571 | livré sur `main`, `make` OK, 4 scénarios QEMU verts sur l'ISO 0.1.571, 2 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #44 — Peinture : `paintools`, `paintselect`, `paintresize`, `paintclipresize`, `paintpipe` verts sur l'ISO 0.1.572 ; `paintools` utilise le chemin complet `/docs/formes.png` (dialogue ouvert dans `/Users/user`) | `tools/qemu-desktop.py`, `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/peinture-formes.png`, `captures/peinture-redimensionnement.png` | 0.1.572 | livré sur `main`, `make` OK, 5 scénarios QEMU verts sur l'ISO 0.1.572, 2 captures réelles |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
