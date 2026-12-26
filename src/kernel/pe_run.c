@@ -48,7 +48,7 @@
 
 #define PE_MAX_IMAGE     (4 * 1024 * 1024)
 #define PE_MAX_FILE      (8 * 1024 * 1024)
-#define PE_MAX_PAGES     2048
+#define PE_MAX_PAGES     4096
 #define PE_MAX_SECTIONS  32
 #define PE_MAX_IMPORT_FUNCS 256
 #define PE_MAX_TLS_CB    8
@@ -76,6 +76,25 @@ struct pe_page {
 static struct pe_page pe_pages[PE_MAX_PAGES];
 static unsigned pe_npages;
 
+static void pe_dyn_reset(void);
+
+/* Unmap and free every page in [base, base + size). Used by FreeLibrary and
+ * by a failed dynamic DLL load; the exe's own pages are never in that range. */
+static void pe_unmap_range(uint64_t base, uint64_t size)
+{
+    uint64_t end = base + size;
+    unsigned w = 0;
+    for (unsigned i = 0; i < pe_npages; i++) {
+        if (pe_pages[i].va >= base && pe_pages[i].va < end) {
+            paging_unmap_page(pe_pages[i].va);
+            pmm_free_frame(pe_pages[i].phys);
+        } else {
+            pe_pages[w++] = pe_pages[i];
+        }
+    }
+    pe_npages = w;
+}
+
 static void pe_unmap_all(void)
 {
     for (unsigned i = 0; i < pe_npages; i++) {
@@ -83,6 +102,7 @@ static void pe_unmap_all(void)
         pmm_free_frame(pe_pages[i].phys);
     }
     pe_npages = 0;
+    pe_dyn_reset();
 }
 
 /* Claim `count` fresh zeroed pages at `va`, writable by ring 3 and by the
@@ -435,9 +455,29 @@ static uint64_t export_by_ordinal(const struct pe_exports *ex, unsigned ord)
     return ex->base + frva;
 }
 
-/* --- imports --------------------------------------------------------- */
-static int bind_imports(const struct pe_module *exe, const struct pe_exports *ex)
+/* --- dynamically loaded DLLs (v0.1.547) ------------------------------ */
+struct pe_dyn_dll {
+    int used;
+    struct pe_module m;
+    struct pe_exports ex;
+};
+
+static struct pe_dyn_dll pe_dyn[PE_MAX_DYNDLLS];
+static struct pe_exports g_win_ex;      /* exports of WIN32.DLL, for imports */
+static int g_win_ex_ok;
+
+static void pe_dyn_reset(void)
 {
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++)
+        pe_dyn[i].used = 0;
+    g_win_ex_ok = 0;
+}
+
+/* --- imports --------------------------------------------------------- */
+static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex,
+                        const char *who)
+{
+    const struct pe_module *exe = mod;
     uint32_t imp_rva = exe->h.dd[DIR_IMPORT][0];
     if (imp_rva == 0)
         return 0;
@@ -511,9 +551,153 @@ static int bind_imports(const struct pe_module *exe, const struct pe_exports *ex
     }
     serial_write("pe: resolved ");
     serial_write_dec(total);
-    serial_write(" imports from win32.dll at ");
+    serial_write(" imports");
+    if (who != NULL) {
+        serial_write(" for ");
+        serial_write(who);
+    }
+    serial_write(" from win32.dll at ");
     serial_write_hex(ex->base);
     serial_write("\n");
+    return 0;
+}
+
+/* Map a DLL at runtime. The caller (LoadLibraryA) invokes its entry point and
+ * keeps the returned handle; on failure every page of the slot is released
+ * and the running exe is left untouched. */
+uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
+                     uint32_t *exports_out)
+{
+    if (entry_out != NULL)
+        *entry_out = 0;
+    if (exports_out != NULL)
+        *exports_out = 0;
+    if (!g_win_ex_ok)
+        return 0;
+
+    unsigned slot = PE_MAX_DYNDLLS;
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (!pe_dyn[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot == PE_MAX_DYNDLLS) {
+        reject(path, "too many dynamic DLLs");
+        return 0;
+    }
+
+    unsigned len = 0;
+    uint8_t *file = read_file(path, &len);
+    if (file == NULL) {
+        reject(path, "cannot read file");
+        return 0;
+    }
+    uint64_t base = PE_DLL_DYN_BASE + (uint64_t)slot * PE_DLL_DYN_STRIDE;
+    struct pe_module m;
+    struct pe_exports exp;
+    if (map_image(file, len, base, &m) != 0) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, "not a PE32+ AMD64 image");
+        return 0;
+    }
+    if (!(m.h.characteristics & IMAGE_FILE_DLL)) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, "not a DLL");
+        return 0;
+    }
+    if (m.h.dd[DIR_TLS][0] != 0) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, "DLL TLS is not supported");
+        return 0;
+    }
+    int bad_reloc = 0;
+    if (relocate_image(&m, &bad_reloc) != 0) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, bad_reloc ? "needs relocation but has none"
+                               : "bad base relocations");
+        return 0;
+    }
+    if (bind_imports(&m, &g_win_ex, path) != 0) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, "unresolved or unsupported import");
+        return 0;
+    }
+    if (read_exports(&m, &exp) != 0) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, "DLL has no export table");
+        return 0;
+    }
+    protect_image(file, &m);
+    kfree(file);
+
+    struct pe_dyn_dll *d = &pe_dyn[slot];
+    memset(d, 0, sizeof *d);
+    d->used = 1;
+    d->m = m;
+    d->ex = exp;
+
+    serial_write("pe: dll ");
+    serial_write(path);
+    serial_write(" PE32+ DLL image ");
+    serial_write_dec(m.image_size);
+    serial_write(" bytes, ");
+    serial_write_dec(m.h.nsec);
+    serial_write(" sections, base ");
+    serial_write_hex(base);
+    serial_write(", relocations ");
+    serial_write_dec(m.nreloc);
+    serial_write(", exports ");
+    serial_write_dec(exp.nnames);
+    serial_write("\n");
+
+    if (entry_out != NULL)
+        *entry_out = m.entry ? base + m.entry : 0;
+    if (exports_out != NULL)
+        *exports_out = exp.nnames;
+    return base;
+}
+
+uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal)
+{
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (!pe_dyn[i].used || pe_dyn[i].m.base != module)
+            continue;
+        if (name != NULL)
+            return export_by_name(&pe_dyn[i].ex, name);
+        return export_by_ordinal(&pe_dyn[i].ex, ordinal);
+    }
+    return 0;
+}
+
+int pe_find_dll(uint64_t module, uint64_t *entry_out)
+{
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used && pe_dyn[i].m.base == module) {
+            if (entry_out != NULL)
+                *entry_out = pe_dyn[i].m.entry
+                                 ? module + pe_dyn[i].m.entry : 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int pe_forget_dll(uint64_t module)
+{
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used && pe_dyn[i].m.base == module) {
+            pe_unmap_range(module, PE_DLL_DYN_STRIDE);
+            pe_dyn[i].used = 0;
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -733,7 +917,9 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
         return -1;
     }
 
-    if (bind_imports(&exe, &ex) != 0) {
+    g_win_ex = ex;
+    g_win_ex_ok = 1;
+    if (bind_imports(&exe, &ex, NULL) != 0) {
         kfree(dll_file);
         kfree(file);
         pe_unmap_all();
