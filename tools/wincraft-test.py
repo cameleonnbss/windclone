@@ -551,12 +551,32 @@ def run(proc):
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-pause.ppm")
     m.click(512, 347)  # Sauvegarder
-    check(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+", "pause saves the world in /Users/user/WinCraft", 8, pos)
+    ok_save = check(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
+                    "pause saves the full world state in /Users/user/WinCraft", 8, pos)
+    saved = {}
+    if ok_save:
+        ms = wait_for(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+", 4, pos)
+        saved = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", ms.group(0))}
+        print("saved:", saved)
+        if saved.get("edits", 0) > 0 and saved.get("inv", 0) > 0 and saved.get("chest", 0) > 0 and saved.get("smelted", 0) > 0:
+            print("PASS: save holds blocks, inventory, chest and furnace")
+        else:
+            fail("incomplete save state: %r" % saved)
     m.click(512, 447)  # Retour au titre
     check(r"wincraft: title\n", "back to the title screen", 6, pos)
     time.sleep(0.5)
     m.click(512, 394)  # Solo again -> loads the save
-    check(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+", "Solo reloads the saved world")
+    ok_load = check(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
+                    "Solo reloads the saved world", 8, pos)
+    if ok_load and saved:
+        ml = wait_for(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+", 4, pos)
+        loaded = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", ml.group(0))}
+        print("loaded:", loaded)
+        same = all(loaded.get(k) == saved.get(k) for k in ("edits", "inv", "chest", "smelted"))
+        if same:
+            print("PASS: reload restores the exact blocks, inventory, chest and furnace")
+        else:
+            fail("reload differs from save: %r vs %r" % (saved, loaded))
     check(r"wincraft: world loaded", "saved world restored")
 
     # ---- options from the pause menu, F11 fullscreen -------------------

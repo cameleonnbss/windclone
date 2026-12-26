@@ -129,6 +129,18 @@ l'apparition et à chaque dégât reçu ; le journal série note
   HUD : étiquette « Biome : <nom> » sous Jour/Nuit (`wcui_set_biome`),
   journal `wincraft: hud biome <nom>` quand le biome sous le joueur change.
 
+- Sauvegarde complète et interface (étape 16) : format `WCW3` (lecture
+  `WCW2` conservée), jusqu'à 2048 modifications de blocs (au lieu de 768),
+  tampon de 2600 mots ; le fichier contient le seed, l'heure, le joueur, la
+  vie, la faim, les blocs modifiés, l'inventaire, la barre rapide, le coffre,
+  le four (entrée, carburant, progression, lingots fondus) et les options.
+  Journaux `wincraft: saved … edits=N inv=I chest=C smelted=F` et
+  `wincraft: loaded … edits=N inv=I chest=C smelted=F seed=S`. Interface
+  d'inventaire, d'établi, de coffre et de four aux couleurs Minecraft :
+  panneau gris clair `#C6C6C6` à bord clair/sombre, titre sombre, cases
+  `#8B8B8B` à bord creusé, lignes de recettes grises (vert foncé si
+  fabricable). Zones cliquables inchangées.
+
 ## Tests
 
 ```sh
@@ -141,7 +153,7 @@ Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée 
 monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes, les 5 minerais, les essences d'arbres et le HUD biome), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
 ouvre la table (recettes 3×3), place un coffre et y dépose un objet, fabrique
 un four, y fait fondre du fer, de l'or, du sable et de la pierre, pose une torche (lumière 14 journalisée), sauvegarde
-et recharge le monde, passe en plein écran, attend la nuit et les mobs (et
+et recharge le monde (mêmes blocs, inventaire, coffre et four vérifiés), passe en plein écran, attend la nuit et les mobs (et
 leurs sons), quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.

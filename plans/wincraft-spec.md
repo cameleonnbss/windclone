@@ -157,10 +157,27 @@ Recettes planches (2×2, 4 planches) pour bouleau, sapin et acacia
 sous Jour/Nuit ; `update_biome_hud` journalise `wincraft: hud biome <nom>`
 au démarrage et à chaque changement de biome sous le joueur.
 
+## Étape 16 — sauvegarde complète et interface d'inventaire fidèle
+
+Sauvegarde (`wincraft.c`) : `MAX_EDITS` = 2048, `save_words[2600]`, format
+`WCW3` (version 3, lecture `WCW2`/`WCW3`), export UI complet (inventaire,
+barre rapide, coffre, four, options) avec une capacité de 2500 mots. Journaux
+`wincraft: saved <chemin> edits=N inv=I chest=C smelted=F` et
+`wincraft: loaded <chemin> edits=N inv=I chest=C smelted=F seed=S`.
+Interface (`wincraft_ui.cpp`) : `mc_panel` (fond `#C6C6C6`, bord noir,
+relief clair/sombre, titre `#404040`) pour inventaire, établi, coffre et
+four ; `item_cell` en case `#8B8B8B` à bord creusé (survol bleu clair) ;
+`recipe_list` sur fond gris avec texte vert foncé si fabricable ; zones
+cliquables inchangées. Accesseurs `wcui_inv_total`, `wcui_chest_total`,
+`wcui_furnace_smelted` pour le journal. Test E2E : la sauvegarde puis le
+rechargement doivent rendre exactement les mêmes `edits`, `inv`, `chest` et
+`smelted` ; captures réelles `captures/wincraft-19-inventaire.png` et
+`captures/wincraft-20-coffre.png`.
+
 ## Tests
 
 - Hôte : `make test-cxx` (dont `wincraft_logic_test`, `wincraft_survival_test`,
   `wincraft_biomes_test`, `wincraft_caves_test`).
 - ISO : `python3 tools/wincraft-test.py windclone.iso` — vérifications
-  grottes/minerais/torche/essences/HUD biome en plus de celles de l'étape 13,
-  toutes vertes au commit 0.1.560.
+  grottes/minerais/torche/essences/HUD biome et sauvegarde complète en plus
+  de celles de l'étape 13, toutes vertes au commit 0.1.562.
