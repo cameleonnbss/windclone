@@ -85,11 +85,18 @@ struct win32_state {
     /* upcall state */
     int cb_active;
     int cb_kind;
+    uint64_t cb_module;    /* DLL base for a DllMain upcall */
+    uint64_t cb_ret;       /* value LoadLibraryA returns after DllMain  */
     struct syscall_frame cb_saved;
 };
 
-#define CB_DISPATCH 1
-#define CB_UPDATE   2
+#define CB_DISPATCH   1
+#define CB_UPDATE     2
+#define CB_DLL_ATTACH 3
+#define CB_DLL_DETACH 4
+
+#define DLL_PROCESS_DETACH 0
+#define DLL_PROCESS_ATTACH 1
 
 static struct win32_state st;
 
@@ -192,35 +199,47 @@ static struct win32_file *file_for(uint64_t handle)
     return &st.files[idx];
 }
 
+/* Windows path -> WindClone VFS path: backslashes become slashes, a leading
+ * drive letter is dropped and relative paths get a leading slash. */
+static int win32_normalize_path(const char *raw, char *path, unsigned cap)
+{
+    unsigned o = 0;
+    if (raw[0] != '\0' && raw[1] == ':')
+        raw += 2;
+    for (unsigned i = 0; raw[i] && o + 2 < cap; i++)
+        path[o++] = raw[i] == '\\' ? '/' : raw[i];
+    path[o] = '\0';
+    if (path[0] != '/') {
+        char tmp[128];
+        if (cap > sizeof tmp)
+            cap = sizeof tmp;
+        unsigned n = 0;
+        tmp[n++] = '/';
+        for (unsigned i = 0; path[i] && n + 1 < cap; i++)
+            tmp[n++] = path[i];
+        tmp[n] = '\0';
+        memcpy(path, tmp, n + 1);
+    }
+    return o > 0 ? 0 : -1;
+}
+
+/* Does a VFS file exist? Used to find a bare DLL name under /apps first. */
+static int vfs_file_exists(const char *path)
+{
+    int64_t fd = vfs_open(path);
+    if (fd < 0)
+        return 0;
+    vfs_close((int)fd);
+    return 1;
+}
+
 static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp)
 {
     char raw[128], path[128];
     if (u_cstr(upath, raw, sizeof raw) < 0)
         return INVALID_HANDLE_VALUE;
-    /* Windows paths here are converted the simple way: backslashes become
-     * slashes and a leading drive letter is dropped. */
-    unsigned o = 0;
-    if (raw[0] != '\0' && raw[1] == ':') {
-        for (unsigned i = 2; raw[i] && o + 1 < sizeof path; i++)
-            path[o++] = raw[i];
-    } else {
-        for (unsigned i = 0; raw[i] && o + 1 < sizeof path; i++)
-            path[o++] = raw[i];
-    }
-    path[o] = '\0';
-    for (unsigned i = 0; path[i]; i++)
-        if (path[i] == '\\')
-            path[i] = '/';
-    if (path[0] != '/') {
-        /* relative: prefix a slash so the VFS sees an absolute path */
-        char tmp[128];
-        unsigned n = 0;
-        tmp[n++] = '/';
-        for (unsigned i = 0; path[i] && n + 1 < sizeof tmp; i++)
-            tmp[n++] = path[i];
-        tmp[n] = '\0';
-        memcpy(path, tmp, n + 1);
-    }
+    if (win32_normalize_path(raw, path, sizeof path) != 0)
+        return INVALID_HANDLE_VALUE;
 
     int want_read = (access & 0x80000000ULL) != 0;
     int want_write = (access & 0x40000000ULL) != 0;
@@ -335,34 +354,47 @@ static struct win32_class *class_for(uint64_t id)
     return NULL;
 }
 
-/* --- upcall into a window procedure ---------------------------------- */
-static int start_upcall(struct syscall_frame *f, struct win32_window *w,
-                        uint32_t msg, uint64_t wparam, uint64_t lparam, int kind)
+/* --- upcall into ring 3 (window procedure or DllMain) ---------------- */
+/* Save the syscall frame, push a return address (the SYS_WIN32_RET stub) and
+ * the shadow space on the user stack, and rewrite the frame to enter `proc`
+ * with the four Win64 register arguments a1..a4. */
+static int prepare_upcall(struct syscall_frame *f, uint64_t proc,
+                          uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+                          int kind)
 {
-    if (w == NULL || w->proc == 0)
+    if (proc == 0)
         return 0;
-    st.cb_saved = *f;
-    st.cb_kind = kind;
-    st.cb_active = 1;
-
     uint64_t rsp = (f->user_rsp - 0x100) & ~0xFULL;
     rsp -= 8;                          /* entry rsp % 16 == 8, as after a call */
     if (!u_ok(rsp, 0x30, 1))
         return 0;
     uint64_t ret = st.ret_stub;
-    u_write(rsp, &ret, 8);
+    if (!u_write(rsp, &ret, 8))
+        return 0;
     uint64_t zero = 0;
     for (int i = 0; i < 4; i++)
-        u_write(rsp + 8 + (uint64_t)i * 8, &zero, 8);
+        if (!u_write(rsp + 8 + (uint64_t)i * 8, &zero, 8))
+            return 0;
 
-    f->rip = w->proc;
+    st.cb_saved = *f;
+    st.cb_kind = kind;
+    st.cb_active = 1;
+    f->rip = proc;
     f->user_rsp = rsp;
-    f->rcx = w->hwnd;
-    f->rdx = msg;
-    f->r8 = wparam;
-    f->r9 = lparam;
+    f->rcx = a1;
+    f->rdx = a2;
+    f->r8 = a3;
+    f->r9 = a4;
     f->rax = 0;
     return 1;
+}
+
+static int start_upcall(struct syscall_frame *f, struct win32_window *w,
+                        uint32_t msg, uint64_t wparam, uint64_t lparam, int kind)
+{
+    if (w == NULL)
+        return 0;
+    return prepare_upcall(f, w->proc, w->hwnd, msg, wparam, lparam, kind);
 }
 
 /* Return 1 when the frame was rewritten for an upcall (caller must not touch
@@ -508,6 +540,107 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     case WIN32_API_GetTickCount:
         return (int64_t)(uint32_t)(timer_ticks() * 10);
+
+    /* --- kernel32: dynamic DLL loading (v0.1.547) ---------------------- */
+    case WIN32_API_LoadLibraryA: {
+        char raw[128], norm[128], apps[160];
+        if (u_cstr(a1, raw, sizeof raw) < 0 || raw[0] == '\0')
+            return 0;
+        if (win32_normalize_path(raw, norm, sizeof norm) != 0)
+            return 0;
+        const char *path = norm;
+        int bare = 1;
+        for (unsigned i = 0; raw[i]; i++)
+            if (raw[i] == '/' || raw[i] == '\\' || raw[i] == ':')
+                bare = 0;
+        if (bare) {
+            /* Windows searches the program's directory first: /apps here. */
+            unsigned n = 0;
+            const char *dir = "/apps/";
+            while (dir[n] && n + 1 < sizeof apps) { apps[n] = dir[n]; n++; }
+            for (unsigned i = 0; raw[i] && n + 1 < sizeof apps; i++)
+                apps[n++] = raw[i] == '\\' ? '/' : raw[i];
+            apps[n] = '\0';
+            if (vfs_file_exists(apps))
+                path = apps;
+        }
+        uint64_t base = 0, entry = 0;
+        uint32_t exports = 0;
+        base = pe_load_dll(path, &entry, &exports);
+        if (base == 0 && path != norm && vfs_file_exists(norm))
+            base = pe_load_dll(norm, &entry, &exports);
+        if (base == 0) {
+            serial_write("win32: LoadLibraryA failed '");
+            serial_write(raw);
+            serial_write("'\n");
+            return 0;
+        }
+        serial_write("win32: LoadLibraryA '");
+        serial_write(raw);
+        serial_write("' -> ");
+        serial_write_hex(base);
+        serial_write("\n");
+        if (entry != 0) {
+            st.cb_module = base;
+            st.cb_ret = base;
+            if (!prepare_upcall(f, entry, base, DLL_PROCESS_ATTACH, 0, 0,
+                                CB_DLL_ATTACH)) {
+                pe_forget_dll(base);
+                return 0;
+            }
+            *upcalled = 1;
+            return 0;
+        }
+        return (int64_t)base;
+    }
+    case WIN32_API_GetProcAddress: {
+        uint64_t addr = 0;
+        char name[128];
+        if (a2 < 0x10000) {
+            addr = pe_get_proc(a1, NULL, (unsigned)a2);
+            serial_write("win32: GetProcAddress ordinal ");
+            serial_write_dec((uint64_t)a2);
+        } else if (u_cstr(a2, name, sizeof name) >= 0) {
+            addr = pe_get_proc(a1, name, 0);
+            serial_write("win32: GetProcAddress ");
+            serial_write(name);
+        } else {
+            return 0;
+        }
+        serial_write(" -> ");
+        if (addr != 0) {
+            serial_write_hex(addr);
+            serial_write("\n");
+            return (int64_t)addr;
+        }
+        serial_write("failed\n");
+        return 0;
+    }
+    case WIN32_API_FreeLibrary: {
+        uint64_t entry = 0;
+        if (!pe_find_dll(a1, &entry)) {
+            serial_write("win32: FreeLibrary unknown handle ");
+            serial_write_hex(a1);
+            serial_write("\n");
+            return 0;
+        }
+        serial_write("win32: FreeLibrary ");
+        serial_write_hex(a1);
+        serial_write("\n");
+        if (entry != 0) {
+            st.cb_module = a1;
+            st.cb_ret = 1;
+            if (prepare_upcall(f, entry, a1, DLL_PROCESS_DETACH, 0, 0,
+                               CB_DLL_DETACH)) {
+                *upcalled = 1;
+                return 0;
+            }
+            /* no stack room for DllMain: still unload, as Windows would on
+             * a broken entry point rather than keep the module forever. */
+        }
+        pe_forget_dll(a1);
+        return 1;
+    }
 
     /* --- user32 -------------------------------------------------------- */
     case WIN32_API_RegisterClassA: {
@@ -808,10 +941,28 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
     }
     uint64_t result = f->rax;
     int kind = st.cb_kind;
+    uint64_t module = st.cb_module;
+    uint64_t cb_ret = st.cb_ret;
     struct syscall_frame saved = st.cb_saved;
     st.cb_active = 0;
+    st.cb_module = 0;
     *f = saved;
-    int64_t ret = (kind == CB_DISPATCH) ? (int64_t)result : 1;
+    int64_t ret = 1;
+    if (kind == CB_DISPATCH) {
+        ret = (int64_t)result;
+    } else if (kind == CB_DLL_ATTACH) {
+        if (result == 0) {
+            /* DllMain returned FALSE: LoadLibraryA fails and unloads it. */
+            serial_write("win32: DllMain attach returned FALSE, unloading\n");
+            pe_forget_dll(module);
+            ret = 0;
+        } else {
+            ret = (int64_t)cb_ret;
+        }
+    } else if (kind == CB_DLL_DETACH) {
+        pe_forget_dll(module);
+        ret = (int64_t)cb_ret;
+    }
     for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++)
         if (st.wins[i].used && st.wins[i].visible)
             present_window(&st.wins[i]);
