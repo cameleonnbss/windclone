@@ -67,6 +67,7 @@ extern void wcui_opt_set_sound(int on);
 extern int  wcui_export(int *dst, int cap);
 extern int  wcui_import(const int *src, int n);
 extern int  wcui_export_size(void);
+extern void wcui_set_biome(const char *name);
 
 /* ---- logging helpers --------------------------------------------------- */
 void wincraft_log(const char *msg)
@@ -137,6 +138,10 @@ enum {
     T_CHEST_SIDE, T_CHEST_TOP, T_TORCH, T_GLASS, T_BRICK, T_MOSSY, T_SNOW,
     T_ICE, T_CACTUS_TOP, T_CACTUS_SIDE, T_TALL_GRASS, T_FLOWER, T_WOOL,
     T_BOOKSHELF, T_TNT_SIDE, T_TNT_TOP, T_PUMPKIN_SIDE, T_PUMPKIN_TOP,
+    /* step 15: wood variants */
+    T_BIRCH_LOG_SIDE, T_BIRCH_LOG_TOP, T_BIRCH_LEAVES,
+    T_SPRUCE_LOG_SIDE, T_SPRUCE_LOG_TOP, T_SPRUCE_LEAVES,
+    T_ACACIA_LOG_SIDE, T_ACACIA_LOG_TOP, T_ACACIA_LEAVES,
     TEX_COUNT
 };
 
@@ -180,7 +185,13 @@ static const struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* WHITE_WOOL */     { T_WOOL, T_WOOL, T_WOOL, 1, 3 },
     /* BOOKSHELF */      { T_PLANKS, T_BOOKSHELF, T_PLANKS, 1, 6 },
     /* TNT */            { T_TNT_TOP, T_TNT_SIDE, T_TNT_SIDE, 1, 3 },
-    /* PUMPKIN */        { T_PUMPKIN_TOP, T_PUMPKIN_SIDE, T_PUMPKIN_SIDE, 1, 5 }
+    /* PUMPKIN */        { T_PUMPKIN_TOP, T_PUMPKIN_SIDE, T_PUMPKIN_SIDE, 1, 5 },
+    /* BIRCH_LOG */      { T_BIRCH_LOG_TOP, T_BIRCH_LOG_SIDE, T_BIRCH_LOG_TOP, 1, 5 },
+    /* BIRCH_LEAVES */   { T_BIRCH_LEAVES, T_BIRCH_LEAVES, T_BIRCH_LEAVES, 1, 1 },
+    /* SPRUCE_LOG */     { T_SPRUCE_LOG_TOP, T_SPRUCE_LOG_SIDE, T_SPRUCE_LOG_TOP, 1, 5 },
+    /* SPRUCE_LEAVES */  { T_SPRUCE_LEAVES, T_SPRUCE_LEAVES, T_SPRUCE_LEAVES, 1, 1 },
+    /* ACACIA_LOG */     { T_ACACIA_LOG_TOP, T_ACACIA_LOG_SIDE, T_ACACIA_LOG_TOP, 1, 5 },
+    /* ACACIA_LEAVES */  { T_ACACIA_LEAVES, T_ACACIA_LEAVES, T_ACACIA_LEAVES, 1, 1 }
 };
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -263,25 +274,70 @@ static int top_solid(int x, int z)
     return 0;
 }
 
-static void put_tree(int x, int top, int z, uint32_t seed)
+static int tree_counts[WC_WOOD_COUNT];
+static void put_leaf(int x, int y, int z, uint8_t leaf)
 {
+    if (x < 0 || x >= WX || z < 0 || z >= WZ || y < 0 || y >= WY) return;
+    if (world[widx(x, y, z)] == WC_B_AIR) world[widx(x, y, z)] = leaf;
+}
+/* step 15: one tree shape per wood kind. */
+static void put_tree(int x, int top, int z, uint32_t seed, int wood)
+{
+    uint8_t logb = WC_B_OAK_LOG, leafb = WC_B_OAK_LEAVES;
     int h = 4 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+    if (wood == WC_WOOD_BIRCH) {
+        logb = WC_B_BIRCH_LOG; leafb = WC_B_BIRCH_LEAVES;
+        h = 5 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+    } else if (wood == WC_WOOD_SPRUCE) {
+        logb = WC_B_SPRUCE_LOG; leafb = WC_B_SPRUCE_LEAVES;
+        h = 6 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+    } else if (wood == WC_WOOD_ACACIA) {
+        logb = WC_B_ACACIA_LOG; leafb = WC_B_ACACIA_LEAVES;
+        h = 3 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+    }
     for (int i = 1; i <= h && top + i < WY; i++)
-        world[widx(x, top + i, z)] = WC_B_OAK_LOG;
+        world[widx(x, top + i, z)] = logb;
     int cy = top + h;
+    if (wood == WC_WOOD_ACACIA) {
+        /* flat savanna crown: 5x5 slab under a 3x3 top */
+        for (int dy = 0; dy <= 1; dy++) {
+            int r = dy == 0 ? 2 : 1;
+            for (int dx = -r; dx <= r; dx++)
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx == 0 && dz == 0 && dy == 0) continue;
+                    if ((dx == r || dx == -r) && (dz == r || dz == -r) &&
+                        (dy > 0 || (hash_u32((uint32_t)(x + dx), (uint32_t)(z + dz),
+                                             14, seed) & 1))) continue;
+                    put_leaf(x + dx, cy + dy, z + dz, leafb);
+                }
+        }
+        return;
+    }
+    if (wood == WC_WOOD_SPRUCE) {
+        /* cone: narrow at the top, wider at the bottom */
+        for (int dy = 2; dy >= -1; dy--) {
+            int r = dy == 2 ? 0 : (dy == 1 ? 1 : 2);
+            for (int dx = -r; dx <= r; dx++)
+                for (int dz = -r; dz <= r; dz++) {
+                    if (dx == 0 && dz == 0 && dy <= 0) continue;
+                    if (r == 2 && (dx == r || dx == -r) && (dz == r || dz == -r)) continue;
+                    put_leaf(x + dx, cy + dy, z + dz, leafb);
+                }
+        }
+        return;
+    }
+    /* oak / birch: rounded crown (birch is a little sparser) */
     for (int dy = -1; dy <= 2; dy++) {
         int r = (dy <= 0) ? 2 : (dy == 1 ? 2 : 1);
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 if (dx == 0 && dz == 0 && dy < 2) continue;
                 if ((dx == r || dx == -r) && (dz == r || dz == -r)) {
-                    if (((hash_u32((uint32_t)(x + dx), (uint32_t)(z + dz),
-                                   (uint32_t)(dy + 8), seed) & 3) == 0)) continue;
+                    uint32_t hh = hash_u32((uint32_t)(x + dx), (uint32_t)(z + dz),
+                                           (uint32_t)(dy + 8), seed);
+                    if ((hh & 3) == 0 || (wood == WC_WOOD_BIRCH && (hh & 4))) continue;
                 }
-                int xx = x + dx, zz = z + dz, yy = cy + dy;
-                if (xx < 0 || xx >= WX || zz < 0 || zz >= WZ || yy < 0 || yy >= WY) continue;
-                if (world[widx(xx, yy, zz)] == WC_B_AIR)
-                    world[widx(xx, yy, zz)] = WC_B_OAK_LEAVES;
+                put_leaf(x + dx, cy + dy, z + dz, leafb);
             }
         }
     }
@@ -293,6 +349,7 @@ static void gen_world(uint32_t seed)
     memset(biome_counts, 0, sizeof biome_counts);
     memset(ore_counts, 0, sizeof ore_counts);
     cave_air_count = 0; cave_lava_count = 0;
+    memset(tree_counts, 0, sizeof tree_counts);
     for (int z = 0; z < WZ; z++) {
         for (int x = 0; x < WX; x++) {
             /* step 13: climate from temperature and humidity noise. The
@@ -371,11 +428,15 @@ static void gen_world(uint32_t seed)
             int top = top_solid(x, z);
             uint8_t tb = world[widx(x, top, z)];
             int can_tree = (biome == WC_BIOME_PLAINS || biome == WC_BIOME_FOREST ||
-                            biome == WC_BIOME_SNOW);
+                            biome == WC_BIOME_SNOW || biome == WC_BIOME_DESERT);
             if (can_tree && (int)(r % 100) < bi->tree_pct && tb == bi->surface &&
                 top > SEA_LEVEL + 1 && top < WY - 12) {
                 int dx = x - WX / 2, dz = z - WZ / 2;
-                if (dx * dx + dz * dz > 25) put_tree(x, top, z, seed);
+                if (dx * dx + dz * dz > 25) {
+                    int wood = wc_wood_for_biome(biome, (int)((r >> 20) & 127));
+                    put_tree(x, top, z, seed, wood);
+                    tree_counts[wood]++;
+                }
             } else if (tb == WC_B_GRASS && (int)((r >> 8) % 100) < bi->plant_pct) {
                 uint8_t p = (int)((r >> 16) % 100) < bi->flower_pct
                                 ? WC_B_FLOWER : WC_B_TALL_GRASS;
@@ -406,6 +467,20 @@ static void log_caves_ores(void)
         serial_write(wc_ores[i].name);
         serial_write("=");
         serial_write_dec((uint64_t)ore_counts[i]);
+    }
+    serial_write("\n");
+}
+
+/* Serial evidence of the trees of a generated world, one count per wood. */
+static void log_trees(void)
+{
+    static const char *names[WC_WOOD_COUNT] = { "oak", "birch", "spruce", "acacia" };
+    serial_write("wincraft: trees");
+    for (int i = 0; i < WC_WOOD_COUNT; i++) {
+        serial_write(" ");
+        serial_write(names[i]);
+        serial_write("=");
+        serial_write_dec((uint64_t)tree_counts[i]);
     }
     serial_write("\n");
 }
@@ -734,6 +809,68 @@ static void gen_textures(void)
             else if (((x + (y / 4) * 5) % 16) == 0) tdark(T_PLANKS, x, y, 32);
             else if ((y % 4) == 1) tlight(T_PLANKS, x, y, 10);
         }
+    /* step 15: birch (white bark with dark marks, pale leaves) */
+    tfill(T_BIRCH_LOG_SIDE, 214, 210, 198, 16, 71);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            if ((x == 0 || x == 15)) tdark(T_BIRCH_LOG_SIDE, x, y, 34);
+            else if ((thash(x / 2, y / 3, 72) & 15) < 4)
+                tset(T_BIRCH_LOG_SIDE, x, y, 58 + (thash(x, y, 73) & 15), 50, 40);
+            else if ((thash(x, y, 74) & 31) == 0) tdark(T_BIRCH_LOG_SIDE, x, y, 20);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int dx = x - 8, dy = y - 8;
+            int d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+            int v = (thash(x, y, 75) - 128) / 7 + (((d / 2) & 1) ? 14 : -12);
+            tset(T_BIRCH_LOG_TOP, x, y, 206 + v, 190 + v, 150 + v);
+        }
+    tfill(T_BIRCH_LEAVES, 104, 152, 72, 50, 76);
+    for (int i = 0; i < 44; i++) {
+        int x = thash(i, 77, 78) & 15, y = thash(i, 79, 80) & 15;
+        if (thash(i, 81, 82) > 168) tset(T_BIRCH_LEAVES, x, y, 44, 70, 32);
+        else tdark(T_BIRCH_LEAVES, x, y, 28);
+    }
+    /* step 15: spruce (dark bark, dark blue-green needles) */
+    tfill(T_SPRUCE_LOG_SIDE, 68, 48, 28, 20, 83);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            if ((x % 3) == 0) tdark(T_SPRUCE_LOG_SIDE, x, y, 24);
+            else if ((thash(x, y / 4, 84) & 7) == 0) tlight(T_SPRUCE_LOG_SIDE, x, y, 16);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int dx = x - 8, dy = y - 8;
+            int d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+            int v = (thash(x, y, 85) - 128) / 7 + (((d / 2) & 1) ? 16 : -12);
+            tset(T_SPRUCE_LOG_TOP, x, y, 122 + v, 92 + v, 54 + v);
+        }
+    tfill(T_SPRUCE_LEAVES, 42, 84, 52, 44, 86);
+    for (int i = 0; i < 48; i++) {
+        int x = thash(i, 87, 88) & 15, y = thash(i, 89, 90) & 15;
+        if (thash(i, 91, 92) > 160) tset(T_SPRUCE_LEAVES, x, y, 20, 40, 28);
+        else tdark(T_SPRUCE_LEAVES, x, y, 26);
+    }
+    /* step 15: acacia (grey bark, orange wood, olive leaves) */
+    tfill(T_ACACIA_LOG_SIDE, 112, 110, 96, 24, 93);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            if ((thash(x / 2, y / 2, 94) & 7) == 0) tdark(T_ACACIA_LOG_SIDE, x, y, 30);
+            else if ((thash(x, y / 3, 95) & 15) == 0) tlight(T_ACACIA_LOG_SIDE, x, y, 20);
+        }
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int dx = x - 8, dy = y - 8;
+            int d = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+            int v = (thash(x, y, 96) - 128) / 7 + (((d / 2) & 1) ? 16 : -14);
+            tset(T_ACACIA_LOG_TOP, x, y, 170 + v, 116 + v, 68 + v);
+        }
+    tfill(T_ACACIA_LEAVES, 108, 126, 54, 46, 97);
+    for (int i = 0; i < 44; i++) {
+        int x = thash(i, 98, 99) & 15, y = thash(i, 100, 101) & 15;
+        if (thash(i, 102, 103) > 164) tset(T_ACACIA_LEAVES, x, y, 52, 66, 28);
+        else tdark(T_ACACIA_LEAVES, x, y, 26);
+    }
     /* water / ice / snow */
     tfill(T_WATER, 46, 96, 204, 20, 51);
     for (int y = 0; y < 16; y++)
@@ -2454,6 +2591,27 @@ static void update_mobs(fix dt)
     }
 }
 
+/* step 15: HUD biome label of the column under the player. */
+static const char *const biome_hud_name[WC_BIOME_COUNT] = {
+    "Ocean", "Plage", "Plaines", "Foret", "Desert", "Neige"
+};
+static int hud_biome = -1;
+static void update_biome_hud(void)
+{
+    int bx = px >> 16, bz = pz >> 16;
+    if (bx < 0) bx = 0;
+    if (bx >= WX) bx = WX - 1;
+    if (bz < 0) bz = 0;
+    if (bz >= WZ) bz = WZ - 1;
+    int b = biome_map[bz * WX + bx];
+    if (b == hud_biome) return;
+    hud_biome = b;
+    wcui_set_biome(biome_hud_name[b]);
+    serial_write("wincraft: hud biome ");
+    serial_write(wc_biomes[b].name);
+    serial_write("\n");
+}
+
 static void start_solo(void)
 {
     wcui_set_screen(WC_SC_PLAY);
@@ -2477,6 +2635,7 @@ static void start_solo(void)
         serial_write("\n");
         log_biomes();
         log_caves_ores();
+        log_trees();
     }
     light_rebuild_all();
     compute_sky();
@@ -2489,6 +2648,8 @@ static void start_solo(void)
     fps_start_tick = last_frame_tick;
     fps_frames = 0;
     compute_target();
+    hud_biome = -1;
+    update_biome_hud();
     music_resume_tick = (int)timer_ticks() + 10;
 }
 
@@ -2734,6 +2895,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         update_player(dt);
         update_mobs(dt);
         wcui_furnace_tick(steps);
+        update_biome_hud();
     }
     if (g_state == WC_SC_PLAY) compute_target();
     if (g_state == WC_SC_PLAY) update_mining(focused ? left : 0, steps);

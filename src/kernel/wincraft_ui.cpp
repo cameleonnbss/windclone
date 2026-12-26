@@ -45,6 +45,7 @@ static int g_return_screen = WC_SC_TITLE;
 static int g_inited = 0;
 static int g_mx = 0, g_my = 0;
 static int g_act_arg = 0;
+static char g_biome[16] = "Plaines";
 
 
 static const char *item_name(int id)
@@ -493,6 +494,19 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
     }
     const char *ph = night ? "Nuit" : "Jour";
     gfx_text_ui(x + 14, y + 12, ph, gfx_rgb(0xE0, 0xE0, 0xE0));
+    /* step 15: biome label under the day/night line */
+    {
+        char label[40]; int n = 0;
+        const char *a = "Biome : ";
+        while (*a && n < 36) label[n++] = *a++;
+        const char *b = g_biome;
+        while (*b && n < 36) label[n++] = *b++;
+        label[n] = 0;
+        int tw = gfx_text_ui_width(label);
+        gfx_round_rect(x + 10, y + 32, tw + 12, 20, 2, gfx_rgb(0x10, 0x10, 0x10));
+        gfx_frame(x + 10, y + 32, tw + 12, 20, gfx_rgb(0x70, 0x70, 0x70));
+        gfx_text_ui_bold(x + 16, y + 36, label, gfx_rgb(0xFF, 0xFF, 0xFF));
+    }
 }
 
 /* ---- public C surface -------------------------------------------------- */
@@ -512,6 +526,12 @@ void wcui_init(void)
 }
 
 void wcui_reset_kit(void) { g_inv.give_kit(); }
+void wcui_set_biome(const char *name)
+{
+    int n = 0;
+    if (name) while (name[n] && n < 15) { g_biome[n] = name[n]; n++; }
+    g_biome[n] = 0;
+}
 
 void wcui_set_mouse(int mx, int my) { g_mx = mx; g_my = my; }
 int  wcui_screen(void) { return g_screen; }
