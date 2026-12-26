@@ -331,12 +331,30 @@ static int image_write_u64(const struct elf_page *pages, unsigned count,
 }
 
 #define PT_DYNAMIC   2
+#define PT_TLS       7
 #define DT_NULL      0
+#define DT_NEEDED    1
+#define DT_PLTRELSZ  2
+#define DT_PLTGOT    3
+#define DT_HASH      4
+#define DT_STRTAB    5
+#define DT_SYMTAB    6
 #define DT_RELA      7
 #define DT_RELASZ    8
 #define DT_RELAENT   9
-#define R_X86_64_NONE     0
-#define R_X86_64_RELATIVE 8
+#define DT_STRSZ     10
+#define DT_SYMENT    11
+#define DT_PLTREL    20
+#define DT_JMPREL    23
+#define R_X86_64_NONE      0
+#define R_X86_64_64        1
+#define R_X86_64_GLOB_DAT  6
+#define R_X86_64_JUMP_SLOT 7
+#define R_X86_64_RELATIVE  8
+#define R_X86_64_DTPMOD64  16
+#define R_X86_64_DTPOFF64  17
+#define R_X86_64_TPOFF64   18
+#define R_X86_64_GOTTPOFF  22
 
 struct elf64_dyn {
     int64_t  d_tag;
@@ -349,12 +367,214 @@ struct elf64_rela {
     int64_t  r_addend;
 };
 
-static int apply_pie_relocs(uint64_t dyn_va, uint64_t dyn_sz, uint64_t bias,
-                            const struct elf_page *pages, unsigned count)
+struct elf64_sym {
+    uint32_t st_name;
+    uint8_t  st_info;
+    uint8_t  st_other;
+    uint16_t st_shndx;
+    uint64_t st_value;
+    uint64_t st_size;
+};
+
+_Static_assert(sizeof(struct elf64_sym) == 24, "ELF64 symbol is 24 bytes");
+
+struct elf_dyn_info {
+    uint64_t strtab, strsz, symtab, syment, hash;
+    uint64_t rela, relasz, relaent;
+    uint64_t jmprel, jmprelsz, pltrel;
+    uint64_t needed[8];
+    int      nneeded;
+};
+
+struct elf_lib {
+    int      used;
+    char     name[32];
+    uint64_t bias;
+    uint64_t module;
+    uint64_t tls_base;
+    struct elf_dyn_info di;
+};
+
+/* Static TLS blocks are carved top-down below USER_TLS_ADDR. The anchor page
+ * holds the module base table at FS:16 + 8*(module-1); the executable stub at
+ * USER_TLS_STUB_ADDR implements the simple __tls_get_addr(tls_index *). */
+struct elf_tls_result {
+    int      present;
+    uint64_t module;
+    uint64_t block_base;
+    uint64_t memsz;
+    uint64_t align;
+    uint64_t cursor;
+};
+
+static uint64_t align_up_u64(uint64_t v, uint64_t a)
 {
+    if (a <= 1)
+        return v;
+    return (v + a - 1) & ~(a - 1);
+}
+
+static uint64_t map_zero_leaf(struct elf_page *pages, unsigned *count,
+                              unsigned cap, uint64_t va, int writable, int exec)
+{
+    uint64_t phys = paging_translate(va);
+    if (phys == 0) {
+        if (*count >= cap)
+            return 0;
+        phys = pmm_alloc_frame();
+        if (phys == 0)
+            return 0;
+        memset(pmm_phys_to_virt(phys), 0, (size_t)PAGE_SIZE);
+        paging_map_page(va, phys, PTE_WRITE | PTE_USER | (exec ? 0 : PTE_NX));
+    }
+    if (remember_page(pages, count, cap, va, phys, writable, exec) != 0)
+        return 0;
+    return phys;
+}
+
+static int va_write_bytes(const struct elf_page *pages, unsigned count,
+                          uint64_t va, const void *src, uint64_t len)
+{
+    const uint8_t *s = (const uint8_t *)src;
+    while (len) {
+        uint64_t page = va & PAGE_MASK;
+        uint64_t off = va & ~PAGE_MASK;
+        uint64_t n = PAGE_SIZE - off;
+        if (n > len)
+            n = len;
+        const struct elf_page *pg = NULL;
+        for (unsigned i = 0; i < count; i++)
+            if (pages[i].va == page) { pg = &pages[i]; break; }
+        if (pg == NULL || pg->phys == 0)
+            return -1;
+        memcpy((uint8_t *)(uintptr_t)pmm_phys_to_virt(pg->phys) + off, s,
+               (size_t)n);
+        s += n;
+        va += n;
+        len -= n;
+    }
+    return 0;
+}
+
+static int va_write_u64(const struct elf_page *pages, unsigned count,
+                        uint64_t va, uint64_t val)
+{
+    return va_write_bytes(pages, count, va, &val, sizeof val);
+}
+
+static int ensure_tls_stub(struct elf_page *pages, unsigned *count, unsigned cap)
+{
+    /* mov (%rdi),%rcx; mov 8(%rdi),%rax; mov %fs:8(,%rcx,8),%rdx;
+     * add %rdx,%rax; ret  -- module table entry m is at FS:8+8*m. */
+    static const uint8_t code[] = {
+        0x48, 0x8b, 0x0f,
+        0x48, 0x8b, 0x47, 0x08,
+        0x64, 0x48, 0x8b, 0x14, 0xcd, 0x08, 0x00, 0x00, 0x00,
+        0x48, 0x01, 0xd0,
+        0xc3
+    };
+    if (map_zero_leaf(pages, count, cap, USER_TLS_STUB_ADDR, 0, 1) == 0)
+        return -1;
+    if (va_write_bytes(pages, *count, USER_TLS_STUB_ADDR, code,
+                       sizeof code) != 0)
+        return -1;
+    return 0;
+}
+
+static int tls_prepare(int fd, const struct elf64_phdr *tls,
+                       struct elf_page *pages, unsigned *count, unsigned cap,
+                       struct elf_tls_result *tr)
+{
+    if (tls == NULL)
+        return 0;
+    if (!tr->present) {
+        tr->present = 1;
+        tr->cursor = USER_TLS_ADDR;
+    }
+    if (tls->p_filesz > tls->p_memsz) {
+        reject("PT_TLS p_memsz is smaller than p_filesz", tls->p_memsz);
+        return -1;
+    }
+    uint64_t align = tls->p_align ? tls->p_align : 1;
+    if ((align & (align - 1)) != 0 || align > PAGE_SIZE) {
+        reject("unsupported PT_TLS alignment", align);
+        return -1;
+    }
+    if (tr->module >= 8) {
+        reject("too many TLS modules", tr->module);
+        return -1;
+    }
+    tr->module++;
+    uint64_t module = tr->module;
+    uint64_t misalign = tls->p_vaddr & (align - 1);
+    uint64_t span = align_up_u64(misalign + tls->p_memsz, align);
+    if (span > tr->cursor - USER_TLS_POOL_BASE) {
+        reject("static TLS block does not fit in the TLS pool",
+               tls->p_memsz);
+        return -1;
+    }
+    uint64_t start = (tr->cursor - span) & ~(align - 1);
+    if (start < USER_TLS_POOL_BASE || start + span > tr->cursor) {
+        reject("static TLS block outside the TLS pool", start);
+        return -1;
+    }
+    for (uint64_t va = start & PAGE_MASK; va < USER_TLS_ADDR;
+         va += PAGE_SIZE) {
+        if (map_zero_leaf(pages, count, cap, va, 1, 0) == 0) {
+            reject("static TLS needs more pages than the loader allows", va);
+            return -1;
+        }
+    }
+    uint64_t dst = start + misalign;
+    uint64_t done = 0;
+    while (done < tls->p_filesz) {
+        uint64_t page = dst & PAGE_MASK;
+        uint64_t off = dst & ~PAGE_MASK;
+        uint64_t n = PAGE_SIZE - off;
+        if (n > tls->p_filesz - done)
+            n = tls->p_filesz - done;
+        uint64_t phys = paging_translate(page);
+        if (phys == 0) {
+            reject("static TLS data page vanished", page);
+            return -1;
+        }
+        if (vfs_pread(fd, pmm_phys_to_virt(phys) + off, n,
+                      tls->p_offset + done) != (int64_t)n) {
+            reject("short read on static TLS image data", tls->p_offset);
+            return -1;
+        }
+        done += n;
+        dst += n;
+    }
+    if (map_zero_leaf(pages, count, cap, USER_TLS_ADDR, 1, 0) == 0) {
+        reject("cannot map the TLS anchor page", USER_TLS_ADDR);
+        return -1;
+    }
+    if (va_write_u64(pages, *count,
+                     USER_TLS_ADDR + 16 + (module - 1) * 8, start) != 0) {
+        reject("cannot write the TLS module table", module);
+        return -1;
+    }
+    if (ensure_tls_stub(pages, count, cap) != 0) {
+        reject("cannot map the __tls_get_addr stub", USER_TLS_STUB_ADDR);
+        return -1;
+    }
+    tr->cursor = start;
+    tr->block_base = start;
+    tr->memsz = tls->p_memsz;
+    tr->align = align;
+    return 0;
+}
+
+static int parse_dynamic(const struct elf_page *pages, unsigned count,
+                         uint64_t dyn_va, uint64_t dyn_sz,
+                         struct elf_dyn_info *di)
+{
+    memset(di, 0, sizeof *di);
+    di->relaent = sizeof(struct elf64_rela);
+    di->syment = sizeof(struct elf64_sym);
     if (dyn_va == 0 || dyn_sz == 0)
         return 0;
-    uint64_t rela_va = 0, rela_sz = 0, rela_ent = sizeof(struct elf64_rela);
     for (uint64_t off = 0; off + sizeof(struct elf64_dyn) <= dyn_sz;
          off += sizeof(struct elf64_dyn)) {
         struct elf64_dyn d;
@@ -364,40 +584,410 @@ static int apply_pie_relocs(uint64_t dyn_va, uint64_t dyn_sz, uint64_t bias,
         }
         if (d.d_tag == DT_NULL)
             break;
-        if (d.d_tag == DT_RELA)
-            rela_va = d.d_val;
-        else if (d.d_tag == DT_RELASZ)
-            rela_sz = d.d_val;
-        else if (d.d_tag == DT_RELAENT)
-            rela_ent = d.d_val;
+        if (d.d_tag == DT_STRTAB) di->strtab = d.d_val;
+        else if (d.d_tag == DT_STRSZ) di->strsz = d.d_val;
+        else if (d.d_tag == DT_SYMTAB) di->symtab = d.d_val;
+        else if (d.d_tag == DT_SYMENT) di->syment = d.d_val;
+        else if (d.d_tag == DT_HASH) di->hash = d.d_val;
+        else if (d.d_tag == DT_RELA) di->rela = d.d_val;
+        else if (d.d_tag == DT_RELASZ) di->relasz = d.d_val;
+        else if (d.d_tag == DT_RELAENT) di->relaent = d.d_val;
+        else if (d.d_tag == DT_JMPREL) di->jmprel = d.d_val;
+        else if (d.d_tag == DT_PLTRELSZ) di->jmprelsz = d.d_val;
+        else if (d.d_tag == DT_PLTREL) di->pltrel = d.d_val;
+        else if (d.d_tag == DT_NEEDED && di->nneeded < 8)
+            di->needed[di->nneeded++] = d.d_val;
     }
-    if (rela_va == 0 || rela_sz == 0)
+    return 0;
+}
+
+static int dyn_read_name(const struct elf_dyn_info *di, uint64_t bias,
+                         const struct elf_page *pages, unsigned count,
+                         uint32_t off, char *name, unsigned cap)
+{
+    if (name == NULL || cap == 0)
         return 0;
-    if (rela_ent != sizeof(struct elf64_rela) ||
-        rela_sz % sizeof(struct elf64_rela) != 0) {
-        reject("unsupported RELA table shape", rela_sz);
+    name[0] = '\0';
+    if (di->strtab == 0 || off >= di->strsz)
         return -1;
+    uint64_t str_va = di->strtab + bias + off;
+    for (unsigned i = 0; i + 1 < cap; i++) {
+        char ch;
+        if (image_read(pages, count, str_va + i, &ch, 1) != 0)
+            return -1;
+        name[i] = ch;
+        if (ch == '\0')
+            return 0;
     }
-    for (uint64_t off = 0; off < rela_sz; off += sizeof(struct elf64_rela)) {
-        struct elf64_rela r;
-        if (image_read(pages, count, rela_va + bias + off, &r, sizeof r) != 0) {
-            reject("relocation entry is outside the image", rela_va + off);
+    name[cap - 1] = '\0';
+    return 0;
+}
+
+static int dyn_symbol(const struct elf_dyn_info *di, uint64_t bias,
+                      const struct elf_page *pages, unsigned count,
+                      uint32_t index, struct elf64_sym *sym,
+                      char *name, unsigned cap)
+{
+    if (di->symtab == 0 || di->strtab == 0 ||
+        di->syment != sizeof(struct elf64_sym))
+        return -1;
+    uint64_t sym_va = di->symtab + bias + (uint64_t)index * di->syment;
+    if (image_read(pages, count, sym_va, sym, sizeof *sym) != 0)
+        return -1;
+    if (name == NULL || cap == 0)
+        return 0;
+    return dyn_read_name(di, bias, pages, count, sym->st_name, name, cap);
+}
+
+static uint64_t lib_symbol_count(const struct elf_dyn_info *di,
+                                 const struct elf_page *pages, unsigned count,
+                                 uint64_t bias)
+{
+    if (di->hash != 0) {
+        uint32_t hdr[2];
+        if (image_read(pages, count, di->hash + bias, hdr, sizeof hdr) == 0 &&
+            hdr[1] > 0 && hdr[1] < 2048)
+            return hdr[1];
+    }
+    if (di->strtab > di->symtab && di->syment != 0)
+        return (di->strtab - di->symtab) / di->syment;
+    return 0;
+}
+
+static int lib_find_symbol(const struct elf_lib *lib,
+                           const struct elf_page *pages, unsigned count,
+                           const char *want, uint64_t *out)
+{
+    if (!lib->used || lib->di.symtab == 0 || lib->di.strtab == 0)
+        return 0;
+    uint64_t n = lib_symbol_count(&lib->di, pages, count, lib->bias);
+    if (n > 2048)
+        n = 2048;
+    for (uint64_t i = 1; i < n; i++) {
+        struct elf64_sym sym;
+        char name[128];
+        if (dyn_symbol(&lib->di, lib->bias, pages, count, (uint32_t)i,
+                       &sym, name, sizeof name) != 0)
+            continue;
+        if (sym.st_shndx == 0)
+            continue;
+        if (strcmp(name, want) == 0) {
+            *out = sym.st_value + lib->bias;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int resolve_dyn_symbol(const char *name, const struct elf64_sym *sym,
+                              uint64_t bias, struct elf_page *pages,
+                              unsigned *count, unsigned cap,
+                              const struct elf_lib *libs, int nlibs,
+                              uint64_t *out)
+{
+    if (strcmp(name, "__tls_get_addr") == 0) {
+        if (ensure_tls_stub(pages, count, cap) != 0) {
+            reject("cannot map the __tls_get_addr stub", USER_TLS_STUB_ADDR);
             return -1;
         }
-        uint32_t type = (uint32_t)(r.r_info & 0xFFFFFFFFULL);
+        *out = USER_TLS_STUB_ADDR;
+        return 0;
+    }
+    if (sym->st_shndx != 0) {
+        *out = sym->st_value + bias;
+        return 0;
+    }
+    for (int i = 0; i < nlibs; i++) {
+        if (lib_find_symbol(&libs[i], pages, *count, name, out))
+            return 0;
+    }
+    serial_write("elf: unresolved symbol ");
+    serial_write(name[0] ? name : "?");
+    serial_write("\n");
+    return -1;
+}
+
+static int apply_rela_table(const struct elf64_rela *relas, uint64_t n,
+                            uint64_t bias, const struct elf_dyn_info *di,
+                            struct elf_page *pages, unsigned *count,
+                            unsigned cap, uint64_t module,
+                            uint64_t obj_tls_base,
+                            const struct elf_lib *libs, int nlibs)
+{
+    for (uint64_t off = 0; off < n; off++) {
+        const struct elf64_rela *r = &relas[off];
+        uint32_t type = (uint32_t)(r->r_info & 0xFFFFFFFFULL);
+        uint32_t symidx = (uint32_t)(r->r_info >> 32);
         if (type == R_X86_64_NONE)
             continue;
-        if (type != R_X86_64_RELATIVE) {
-            reject("unsupported PIE relocation type", type);
+        uint64_t target = r->r_offset + bias;
+        uint64_t value = 0;
+        char name[128];
+        struct elf64_sym sym;
+        memset(&sym, 0, sizeof sym);
+        name[0] = '\0';
+        if (type == R_X86_64_RELATIVE) {
+            value = (uint64_t)r->r_addend + bias;
+        } else if (type == R_X86_64_DTPMOD64) {
+            value = module;
+        } else if (type == R_X86_64_DTPOFF64) {
+            if (dyn_symbol(di, bias, pages, *count, symidx, &sym,
+                           name, sizeof name) != 0) {
+                reject("bad TLS symbol in DTPOFF64", symidx);
+                return -1;
+            }
+            value = sym.st_value + (uint64_t)r->r_addend;
+        } else if (type == R_X86_64_TPOFF64 || type == R_X86_64_GOTTPOFF) {
+            if (dyn_symbol(di, bias, pages, *count, symidx, &sym,
+                           name, sizeof name) != 0) {
+                reject("bad TLS symbol in TPOFF relocation", symidx);
+                return -1;
+            }
+            int64_t tpoff = (int64_t)(obj_tls_base - USER_TLS_ADDR) +
+                            (int64_t)sym.st_value + r->r_addend;
+            value = (uint64_t)tpoff;
+        } else if (type == R_X86_64_64 || type == R_X86_64_GLOB_DAT ||
+                   type == R_X86_64_JUMP_SLOT) {
+            if (symidx == 0 && type == R_X86_64_64) {
+                value = (uint64_t)r->r_addend + bias;
+            } else {
+                if (dyn_symbol(di, bias, pages, *count, symidx, &sym,
+                               name, sizeof name) != 0) {
+                    reject("bad symbol index in relocation", symidx);
+                    return -1;
+                }
+                uint64_t addr = 0;
+                if (resolve_dyn_symbol(name, &sym, bias, pages, count, cap,
+                                       libs, nlibs, &addr) != 0)
+                    return -1;
+                value = addr + (uint64_t)r->r_addend;
+                if (type == R_X86_64_GLOB_DAT || type == R_X86_64_JUMP_SLOT)
+                    value = addr;
+            }
+        } else {
+            reject("unsupported relocation type", type);
             return -1;
         }
-        uint64_t target = r.r_offset + bias;
-        uint64_t value = (uint64_t)r.r_addend + bias;
-        if (image_write_u64(pages, count, target, value) != 0) {
+        if (image_write_u64(pages, *count, target, value) != 0) {
             reject("relocation target is outside the image", target);
             return -1;
         }
     }
+    return 0;
+}
+
+static int apply_dynamic_info(const struct elf_dyn_info *di, uint64_t bias,
+                              struct elf_page *pages, unsigned *count,
+                              unsigned cap, uint64_t module,
+                              uint64_t obj_tls_base,
+                              const struct elf_lib *libs, int nlibs)
+{
+    if (di->rela != 0 && di->relasz != 0) {
+        if (di->relaent != sizeof(struct elf64_rela) ||
+            di->relasz % sizeof(struct elf64_rela) != 0) {
+            reject("unsupported RELA table shape", di->relasz);
+            return -1;
+        }
+        uint64_t n = di->relasz / sizeof(struct elf64_rela);
+        for (uint64_t i = 0; i < n; i++) {
+            struct elf64_rela r;
+            if (image_read(pages, *count,
+                           di->rela + bias + i * sizeof r, &r, sizeof r) != 0) {
+                reject("relocation entry is outside the image",
+                       di->rela + i * sizeof r);
+                return -1;
+            }
+            if (apply_rela_table(&r, 1, bias, di, pages, count, cap,
+                                 module, obj_tls_base, libs, nlibs) != 0)
+                return -1;
+        }
+    }
+    if (di->jmprel != 0 && di->jmprelsz != 0) {
+        if (di->pltrel != DT_RELA ||
+            di->jmprelsz % sizeof(struct elf64_rela) != 0) {
+            reject("unsupported PLT relocation table", di->jmprelsz);
+            return -1;
+        }
+        uint64_t n = di->jmprelsz / sizeof(struct elf64_rela);
+        for (uint64_t i = 0; i < n; i++) {
+            struct elf64_rela r;
+            if (image_read(pages, *count,
+                           di->jmprel + bias + i * sizeof r, &r, sizeof r) != 0) {
+                reject("PLT relocation entry is outside the image",
+                       di->jmprel + i * sizeof r);
+                return -1;
+            }
+            if (apply_rela_table(&r, 1, bias, di, pages, count, cap,
+                                 module, obj_tls_base, libs, nlibs) != 0)
+                return -1;
+        }
+    }
+    return 0;
+}
+
+static int load_library(const char *name, struct elf_page *pages,
+                        unsigned *count, unsigned cap,
+                        struct elf_tls_result *tr, struct elf_lib *libs,
+                        int *nlibs, int depth)
+{
+    if (name == NULL || name[0] == '\0' || strlen(name) >= 40) {
+        reject("bad shared library name", 0);
+        return -1;
+    }
+    for (const char *q = name; *q; q++)
+        if (*q == '/' || *q == '\\') {
+            reject("shared library name contains a path separator", 0);
+            return -1;
+        }
+    for (int i = 0; i < *nlibs; i++)
+        if (libs[i].used && strcmp(libs[i].name, name) == 0)
+            return 0;
+    if (*nlibs >= ELF_MAX_LIBS || depth > ELF_MAX_LIBS) {
+        reject("too many shared libraries", (uint64_t)*nlibs);
+        return -1;
+    }
+    char path[64];
+    unsigned k = 0;
+    const char *pre = "/lib/";
+    while (pre[k]) { path[k] = pre[k]; k++; }
+    for (unsigned i = 0; name[i] && k + 1 < sizeof path; i++)
+        path[k++] = name[i];
+    path[k] = '\0';
+
+    int fd = (int)vfs_open(path);
+    if (fd < 0) {
+        serial_write("elf: cannot open shared library ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+    int64_t size = vfs_size(fd);
+    struct elf64_ehdr eh;
+    if (size < (int64_t)sizeof eh ||
+        vfs_pread(fd, &eh, sizeof eh, 0) != (int64_t)sizeof eh ||
+        check_header(&eh, (uint64_t)size) != 0) {
+        vfs_close(fd);
+        return -1;
+    }
+    if (eh.e_type != ET_DYN) {
+        reject("shared library is not ET_DYN", eh.e_type);
+        vfs_close(fd);
+        return -1;
+    }
+    struct elf64_phdr raw[ELF_MAX_SEGMENTS];
+    struct elf64_phdr segs[ELF_MAX_SEGMENTS];
+    unsigned nseg = 0;
+    uint64_t dyn_off = 0, dyn_sz = 0;
+    struct elf64_phdr tls_ph;
+    int have_tls = 0;
+    memset(&tls_ph, 0, sizeof tls_ph);
+    for (unsigned i = 0; i < eh.e_phnum; i++) {
+        struct elf64_phdr ph;
+        uint64_t at = eh.e_phoff + (uint64_t)i * eh.e_phentsize;
+        if (vfs_pread(fd, &ph, sizeof ph, at) != (int64_t)sizeof ph) {
+            reject("cannot read shared library program header", i);
+            vfs_close(fd);
+            return -1;
+        }
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_off = ph.p_vaddr;
+            dyn_sz = ph.p_filesz;
+        } else if (ph.p_type == PT_TLS) {
+            tls_ph = ph;
+            have_tls = 1;
+        } else if (ph.p_type == PT_LOAD && !(ph.p_memsz == 0 && ph.p_filesz == 0)) {
+            if (nseg >= ELF_MAX_SEGMENTS) {
+                vfs_close(fd);
+                reject("shared library has too many segments", nseg);
+                return -1;
+            }
+            raw[nseg++] = ph;
+        }
+    }
+    if (nseg == 0) {
+        reject("shared library has no PT_LOAD", 0);
+        vfs_close(fd);
+        return -1;
+    }
+    uint64_t minva = raw[0].p_vaddr;
+    for (unsigned i = 1; i < nseg; i++)
+        if (raw[i].p_vaddr < minva)
+            minva = raw[i].p_vaddr;
+    uint64_t base = USER_LIB_BASE + (uint64_t)(*nlibs) * USER_LIB_STRIDE;
+    uint64_t bias = base - (minva & PAGE_MASK);
+    for (unsigned i = 0; i < nseg; i++) {
+        segs[i] = raw[i];
+        segs[i].p_vaddr += bias;
+        if (check_segment(&segs[i], (uint64_t)size) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+    }
+    uint64_t bl = 0, bz = 0;
+    for (unsigned i = 0; i < nseg; i++) {
+        if (fill_segment(fd, &segs[i], &bl, &bz, pages, count, cap) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+    }
+    uint64_t lib_module = 0, lib_tls_base = 0;
+    if (have_tls) {
+        if (tls_prepare(fd, &tls_ph, pages, count, cap, tr) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+        lib_module = tr->module;
+        lib_tls_base = tr->block_base;
+    }
+    if (dyn_off != 0)
+        dyn_off += bias;
+    int idx = *nlibs;
+    struct elf_lib *slot = &libs[idx];
+    memset(slot, 0, sizeof *slot);
+    slot->used = 1;
+    unsigned nl = 0;
+    while (name[nl] && nl + 1 < sizeof slot->name) {
+        slot->name[nl] = name[nl];
+        nl++;
+    }
+    slot->name[nl] = '\0';
+    slot->bias = bias;
+    slot->module = lib_module;
+    slot->tls_base = lib_tls_base;
+    if (dyn_off != 0 && dyn_sz != 0 &&
+        parse_dynamic(pages, *count, dyn_off, dyn_sz, &slot->di) != 0) {
+        vfs_close(fd);
+        return -1;
+    }
+    (*nlibs)++;
+    for (int i = 0; i < slot->di.nneeded; i++) {
+        char dep[48];
+        if (dyn_read_name(&slot->di, bias, pages, *count,
+                          (uint32_t)slot->di.needed[i], dep, sizeof dep) != 0) {
+            reject("bad DT_NEEDED name in shared library", (uint64_t)i);
+            vfs_close(fd);
+            return -1;
+        }
+        if (load_library(dep, pages, count, cap, tr, libs, nlibs,
+                         depth + 1) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+    }
+    if (slot->di.rela != 0 || slot->di.jmprel != 0) {
+        if (apply_dynamic_info(&slot->di, bias, pages, count, cap,
+                               lib_module ? lib_module : 1, lib_tls_base,
+                               libs, *nlibs) != 0) {
+            vfs_close(fd);
+            return -1;
+        }
+    }
+    vfs_close(fd);
+    serial_write("elf: shared library ");
+    serial_write(name);
+    serial_write(" at ");
+    serial_write_hex(base);
+    serial_write("\n");
     return 0;
 }
 
@@ -423,10 +1013,12 @@ static int elf_load_core(int fd, struct elf_report *rep,
     struct elf64_phdr segs[ELF_MAX_SEGMENTS];
     unsigned seg_count = 0;
     uint64_t dyn_va = 0, dyn_sz = 0;
+    struct elf64_phdr tls_ph;
+    int have_tls = 0;
     struct elf64_ehdr eh;
 
     memset(rep, 0, sizeof *rep);
-    *count = 0;
+    memset(&tls_ph, 0, sizeof tls_ph);
 
     int64_t size = vfs_size(fd);
     if (size < 0)
@@ -454,6 +1046,11 @@ static int elf_load_core(int fd, struct elf_report *rep,
         if (ph.p_type == PT_DYNAMIC) {
             dyn_va = ph.p_vaddr;
             dyn_sz = ph.p_filesz;
+            continue;
+        }
+        if (ph.p_type == PT_TLS) {
+            tls_ph = ph;
+            have_tls = 1;
             continue;
         }
         if (ph.p_type != PT_LOAD)
@@ -508,9 +1105,38 @@ static int elf_load_core(int fd, struct elf_report *rep,
             return -1;
     }
 
-    if (eh.e_type == ET_DYN &&
-        apply_pie_relocs(dyn_va, dyn_sz, bias, pages, *count) != 0)
+    struct elf_tls_result tls;
+    memset(&tls, 0, sizeof tls);
+    if (tls_prepare(fd, have_tls ? &tls_ph : NULL, pages, count, cap,
+                    &tls) != 0)
         return -1;
+    struct elf_lib libs[ELF_MAX_LIBS];
+    memset(libs, 0, sizeof libs);
+    int nlibs = 0;
+    struct elf_dyn_info main_di;
+    memset(&main_di, 0, sizeof main_di);
+    uint64_t main_module = tls.present ? tls.module : 1;
+    uint64_t main_tls_base = tls.present ? tls.block_base : 0;
+    if (dyn_va != 0 && dyn_sz != 0) {
+        if (parse_dynamic(pages, *count, dyn_va, dyn_sz, &main_di) != 0)
+            return -1;
+        for (int i = 0; i < main_di.nneeded; i++) {
+            char dep[48];
+            if (dyn_read_name(&main_di, bias, pages, *count,
+                              (uint32_t)main_di.needed[i], dep,
+                              sizeof dep) != 0) {
+                reject("bad DT_NEEDED name", (uint64_t)i);
+                return -1;
+            }
+            if (load_library(dep, pages, count, cap, &tls, libs, &nlibs,
+                             0) != 0)
+                return -1;
+        }
+        if (apply_dynamic_info(&main_di, bias, pages, count, cap,
+                               main_module, main_tls_base, libs,
+                               nlibs) != 0)
+            return -1;
+    }
 
     uint64_t entry = eh.e_entry + bias;
     if (!entry_is_mapped(pages, *count, entry)) {

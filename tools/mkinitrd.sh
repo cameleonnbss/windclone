@@ -28,13 +28,21 @@ mkdir -p "$(dirname "$OUT")"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT"/. "$STAGE"/
-for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest; do
+for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill mpy ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest; do
     if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
     fi
     cp "build/$prog" "$STAGE/bin/$prog"
 done
+
+# Shared library loaded by the kernel at startup (v0.1.514).
+if [ -f build/libwc.so ]; then
+    mkdir -p "$STAGE/lib"
+    cp build/libwc.so "$STAGE/lib/libwc.so"
+else
+    echo "[mkinitrd] WARNING: build/libwc.so is missing, /bin/libtest will fail" >&2
+fi
 
 # Minimal Win32 runtime DLL and the two PE example programs (v0.1.508).
 if [ -f build/win32.dll ]; then
