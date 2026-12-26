@@ -1,4 +1,4 @@
-# Menus contextuels Windows 11 (0.1.562)
+# Menus contextuels Windows 11 (0.1.564)
 
 Les menus contextuels du bureau et de l'Explorateur (`src/kernel/desktop.c`,
 `src/kernel/explorer.c`) reprennent l'apparence de Windows 11 : panneau à coins
