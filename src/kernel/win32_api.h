@@ -52,6 +52,11 @@
 #define WIN32_API_TextOutA         28  /* gdi32  */
 #define WIN32_API_CreateSolidBrush 29  /* gdi32  */
 
-#define WIN32_API_COUNT            29
+/* --- kernel32.dll: dynamic DLL loading (v0.1.547) --------------------- */
+#define WIN32_API_LoadLibraryA    30  /* kernel32 */
+#define WIN32_API_GetProcAddress  31  /* kernel32 */
+#define WIN32_API_FreeLibrary     32  /* kernel32 */
+
+#define WIN32_API_COUNT            32
 
 #endif
