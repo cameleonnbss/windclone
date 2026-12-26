@@ -604,6 +604,28 @@ jobs:
           print('DRAGDROP OK')
           PY
 
+      - name: Explorer folder drag and drop (exfolderdrop)
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso exfolderdrop > /tmp/shot-exfolderdrop.log 2>&1
+          echo "=== exfolderdrop log ==="; cat /tmp/shot-exfolderdrop.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-exfolderdrop.log','rb').read().decode('latin-1','replace')
+          need = ["wm: drag cursor copy",
+                  "wm: explorer drop docs/DndLot/deplacer.txt -> docs/DndLot/cible/deplacer.txt",
+                  "explorer: drop move deplacer.txt",
+                  "wm: explorer drop docs/DndLot/copier.txt -> docs/DndLot/cible/copier.txt",
+                  "explorer: drop copy copier.txt",
+                  "wm: explorer drop docs/DndLot/sidebar.txt -> docs/sidebar.txt",
+                  "explorer: drop move sidebar.txt"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('EXFOLDERDROP OK')
+          PY
+
       - name: Settings app and persistence (settings)
         timeout-minutes: 8
         continue-on-error: true

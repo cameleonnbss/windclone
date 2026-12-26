@@ -11114,6 +11114,13 @@ MARKERS = {
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
     "trashdesk": ["desk: file created", "wm: desktop file deleted EssaiSuppr",
                   "desk: file restored"],
+    "exfolderdrop": ["wm: drag cursor copy",
+                     "wm: explorer drop docs/DndLot/deplacer.txt -> docs/DndLot/cible/deplacer.txt",
+                     "explorer: drop move deplacer.txt",
+                     "wm: explorer drop docs/DndLot/copier.txt -> docs/DndLot/cible/copier.txt",
+                     "explorer: drop copy copier.txt",
+                     "wm: explorer drop docs/DndLot/sidebar.txt -> docs/sidebar.txt",
+                     "explorer: drop move sidebar.txt"],
     "exfilemenu": ["wm: explorer context open with",
                    "wm: explorer copy docs/MenuFichier/alpha.txt",
                    "wm: explorer cut docs/MenuFichier/alpha.txt",
@@ -13683,6 +13690,90 @@ def run_dragbetween_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: dragbetween -> commandes.txt dragged from docs into docs/cible")
+
+
+def run_exfolderdrop_scenario(iso, shot=None):
+    """Explorer file drag and drop between folders: move onto a folder row,
+    Ctrl-drag copy with badge, and drop onto the Documents sidebar target."""
+    disk = _fresh_disk("exfolderdrop")
+    log, monp, qmpp = ("/tmp/wc-exfolderdrop.log", "/tmp/wc-exfolderdrop-mon", "/tmp/wc-exfolderdrop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /docs/DndLot\n", r"shell: md docs/DndLot"),
+            ("md /docs/DndLot/cible\n", r"shell: md docs/DndLot/cible"),
+            ("copy /docs/commandes.txt /docs/DndLot/deplacer.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/DndLot/deplacer\.txt \(486 bytes\)"),
+            ("copy /docs/commandes.txt /docs/DndLot/copier.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/DndLot/copier\.txt \(486 bytes\)"),
+            ("copy /docs/commandes.txt /docs/DndLot/sidebar.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/DndLot/sidebar\.txt \(486 bytes\)"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            mon.type_text(cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/DndLot")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/DndLot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 4", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exfolderdrop-before.png")
+
+        # 1. Move deplacer.txt (row 2) onto cible (row 0).
+        mark = _log_size(log)
+        mon.drag(400, 297, 0, -52)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/deplacer\.txt -> docs/DndLot/cible/deplacer\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move deplacer\.txt", 20)
+        time.sleep(0.5)
+
+        # 2. Ctrl-drag copier.txt (row 1) onto cible (row 0): copy.
+        mark = _log_size(log)
+        mon.move_to(400, 271)
+        time.sleep(0.2)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        time.sleep(0.3)
+        mon.move_rel(0, -26)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: drag cursor copy", 15)
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/copier\.txt -> docs/DndLot/cible/copier\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop copy copier\.txt", 20)
+        mon.qmp.key_event("ctrl", False)
+        time.sleep(0.4)
+
+        # 3. Drag sidebar.txt (row 2) onto Documents in the sidebar.
+        mark = _log_size(log)
+        mon.drag(400, 297, 140 - 400, 308 - 297)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/sidebar\.txt -> docs/sidebar\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move sidebar\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfolderdrop-after.png")
+        if shot:
+            mon.shot(shot)
+
+        # Open cible: both moved and copied files are there.
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer enter docs/DndLot/cible", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exfolderdrop-cible.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exfolderdrop -> deplacement vers sous-dossier, copie Ctrl+glisser, depot sur Documents de la barre laterale")
 
 
 def run_dirprops_scenario(iso, shot=None):
@@ -25285,6 +25376,7 @@ def main():
     for name, fn in [
             ("newfolder", run_newfolder_scenario),
             ("dragbetween", run_dragbetween_scenario),
+            ("exfolderdrop", run_exfolderdrop_scenario),
             ("dirprops", run_dirprops_scenario),
             ("notedit", run_notedit_scenario),
             ("apps", run_apps_scenario),
