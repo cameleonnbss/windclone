@@ -37,6 +37,7 @@
 #include "win32.h"
 #include "disk.h"
 #include "proc.h"
+#include "elf.h"
 #include "paging.h"
 #include "pmm.h"
 #include "keyboard.h"
@@ -2449,6 +2450,31 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_MSYNC:
         f->rax = (uint64_t)sys_msync_impl(f->rdi, f->rsi, f->rdx);
+        break;
+
+    case SYS_DLOPEN: {
+        char path[128];
+        if (copy_user_cstr(f->rdi, path, sizeof path, 0) < 0) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        f->rax = (uint64_t)elf_dl_open(path);
+        break;
+    }
+    case SYS_DLSYM: {
+        char name[128];
+        if (copy_user_cstr(f->rsi, name, sizeof name, 0) < 0) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        f->rax = (uint64_t)elf_dl_sym((long)f->rdi, name);
+        break;
+    }
+    case SYS_DLCLOSE:
+        f->rax = (uint64_t)elf_dl_close((long)f->rdi);
+        break;
+    case SYS_RTPLT:
+        f->rax = (uint64_t)elf_rt_plt((long)f->rdi, (long)f->rsi);
         break;
 
     case SYS_POLL:

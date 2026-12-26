@@ -14048,7 +14048,12 @@ def run_abi2_scenario(iso, shot=None):
         mon.type_text("interptest interp-arg\n")
         mark, _ = wait_serial_after(mark, r"interptest: interp ok", 60)
         mark, _ = wait_serial_after(mark, r"interptest: ALL OK", 30)
-        wait_serial_after(mark, r"shell: interptest exited with 0", 30)
+        mark, _ = wait_serial_after(mark, r"shell: interptest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("dltest\n")
+        mark, _ = wait_serial_after(mark, r"dltest: dlopen ok", 60)
+        mark, _ = wait_serial_after(mark, r"dltest: ALL OK", 30)
+        wait_serial_after(mark, r"shell: dltest exited with 0", 30)
         if shot:
             mon.shot(shot)
     finally:

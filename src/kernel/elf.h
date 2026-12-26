@@ -144,4 +144,12 @@ int elf_load(int fd, struct elf_report *rep);
 int elf_load_pages(int fd, struct elf_report *rep,
                    struct elf_page *out, unsigned cap, unsigned *out_count);
 
+/* Runtime dynamic loading for the calling process (SYS_DLOPEN/DLSYM/DLCLOSE). */
+long elf_dl_open(const char *path);
+long elf_dl_sym(long handle, const char *name);
+long elf_dl_close(long handle);
+long elf_rt_plt(long token, long reloc_index);
+void elf_dl_reset(int pid);
+void elf_dl_fork(int parent_pid, int child_pid);
+
 #endif

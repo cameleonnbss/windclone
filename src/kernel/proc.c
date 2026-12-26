@@ -442,6 +442,8 @@ static void proc_free_mem(struct proc *p)
 static void proc_free_space(struct proc *p)
 {
     /* Per-process descriptors, environment and cwd go with the process. */
+    if (p->pid > 0)
+        elf_dl_reset(p->pid);
     proc_mmap_cleanup(p);
     if (p->pid > 0)
         unix_fcntl_release_pid(p->pid);
@@ -1104,6 +1106,7 @@ int proc_fork(struct syscall_frame *f)
     ch->pid = next_pid++;
     ch->state = PROC_READY;
     kstack_bind(ch, slot);
+    elf_dl_fork(par->pid, ch->pid);
 
     serial_write("proc: forked pid ");
     serial_write_dec((uint64_t)ch->pid);
@@ -1239,6 +1242,7 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     f->rdx = auxv;
     f->rax = 0;
     p->ctx = *f;
+    elf_dl_reset(p->pid);
     return 0;
 }
 

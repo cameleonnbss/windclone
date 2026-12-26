@@ -23,6 +23,7 @@
 #include "pmm.h"
 #include "serial.h"
 #include "string.h"
+#include "proc.h"
 
 #define PAGE_SIZE 4096ULL
 #define PAGE_MASK (~0xFFFULL)
@@ -348,6 +349,16 @@ static int image_write_u64(const struct elf_page *pages, unsigned count,
 #define DT_JMPREL    23
 #define DT_GNU_HASH  0x6ffffef5
 #define PT_INTERP    3
+#define DT_PLTGOT    3
+#define DT_BIND_NOW  24
+#define DT_FLAGS     30
+#define DT_VERSYM    0x6ffffff0
+#define DT_VERDEF    0x6ffffffc
+#define DT_VERNEED   0x6ffffffe
+#define DT_VERNEEDNUM 0x6fffffff
+#define DT_FLAGS_1   0x6ffffffb
+#define DF_BIND_NOW  0x8
+#define DF_1_NOW     0x1
 #define R_X86_64_NONE      0
 #define R_X86_64_64        1
 #define R_X86_64_GLOB_DAT  6
@@ -383,9 +394,12 @@ _Static_assert(sizeof(struct elf64_sym) == 24, "ELF64 symbol is 24 bytes");
 struct elf_dyn_info {
     uint64_t strtab, strsz, symtab, syment, hash, gnu_hash;
     uint64_t rela, relasz, relaent;
-    uint64_t jmprel, jmprelsz, pltrel;
+    uint64_t jmprel, jmprelsz, pltrel, pltgot;
+    uint64_t flags, flags1;
+    uint64_t versym, verdef, verneed, verneednum;
     uint64_t needed[8];
     int      nneeded;
+    int      bind_now;
 };
 
 struct elf_lib {
@@ -394,12 +408,23 @@ struct elf_lib {
     uint64_t bias;
     uint64_t module;
     uint64_t tls_base;
+    uint64_t base, high;
+    int      refs;
     struct elf_dyn_info di;
 };
 
 /* Static TLS blocks are carved top-down below USER_TLS_ADDR. The anchor page
  * holds the module base table at FS:16 + 8*(module-1); the executable stub at
  * USER_TLS_STUB_ADDR implements the simple __tls_get_addr(tls_index *). */
+#define ELF_PLT_STATES 24
+struct elf_plt_state {
+    int      used;
+    uint64_t bias, module, tls_base;
+    struct elf_dyn_info di;
+    int      nlibs;
+    struct elf_lib libs[ELF_MAX_LIBS];
+};
+
 struct elf_tls_result {
     int      present;
     uint64_t module;
@@ -478,6 +503,28 @@ static int ensure_tls_stub(struct elf_page *pages, unsigned *count, unsigned cap
     if (map_zero_leaf(pages, count, cap, USER_TLS_STUB_ADDR, 0, 1) == 0)
         return -1;
     if (va_write_bytes(pages, *count, USER_TLS_STUB_ADDR, code,
+                       sizeof code) != 0)
+        return -1;
+    return 0;
+}
+
+static int ensure_plt_stub(struct elf_page *pages, unsigned *count, unsigned cap)
+{
+    static const uint8_t code[] = {
+        0x48, 0x8b, 0x34, 0x24,
+        0x48, 0x8b, 0x7c, 0x24, 0x08,
+        0x48, 0x83, 0xc4, 0x10,
+        0x51, 0x52, 0x41, 0x50, 0x41, 0x51, 0x41, 0x52, 0x41, 0x53,
+        0x57, 0x56,
+        0x48, 0xc7, 0xc0, 0x67, 0x00, 0x00, 0x00,
+        0x0f, 0x05,
+        0x5e, 0x5f, 0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58,
+        0x5a, 0x59,
+        0xff, 0xe0
+    };
+    if (map_zero_leaf(pages, count, cap, USER_PLT_STUB_ADDR, 0, 1) == 0)
+        return -1;
+    if (va_write_bytes(pages, *count, USER_PLT_STUB_ADDR, code,
                        sizeof code) != 0)
         return -1;
     return 0;
@@ -592,6 +639,14 @@ static int parse_dynamic(const struct elf_page *pages, unsigned count,
         else if (d.d_tag == DT_SYMENT) di->syment = d.d_val;
         else if (d.d_tag == DT_HASH) di->hash = d.d_val;
         else if (d.d_tag == DT_GNU_HASH) di->gnu_hash = d.d_val;
+        else if (d.d_tag == DT_PLTGOT) di->pltgot = d.d_val;
+        else if (d.d_tag == DT_FLAGS) di->flags = d.d_val;
+        else if (d.d_tag == DT_FLAGS_1) di->flags1 = d.d_val;
+        else if (d.d_tag == DT_BIND_NOW) di->bind_now = 1;
+        else if (d.d_tag == DT_VERSYM) di->versym = d.d_val;
+        else if (d.d_tag == DT_VERDEF) di->verdef = d.d_val;
+        else if (d.d_tag == DT_VERNEED) di->verneed = d.d_val;
+        else if (d.d_tag == DT_VERNEEDNUM) di->verneednum = d.d_val;
         else if (d.d_tag == DT_RELA) di->rela = d.d_val;
         else if (d.d_tag == DT_RELASZ) di->relasz = d.d_val;
         else if (d.d_tag == DT_RELAENT) di->relaent = d.d_val;
@@ -701,8 +756,18 @@ static int lib_find_symbol_gnu(const struct elf_lib *lib,
             if (dyn_symbol(di, lib->bias, pages, count, idx, &sym,
                            name, sizeof name) == 0 &&
                 sym.st_shndx != 0 && strcmp(name, want) == 0) {
-                *out = sym.st_value + lib->bias;
-                return 1;
+                int hidden = 0;
+                if (di->versym != 0) {
+                    uint16_t vs = 0;
+                    if (image_read(pages, count,
+                                   di->versym + lib->bias + (uint64_t)idx * 2,
+                                   &vs, 2) == 0 && (vs & 0x8000))
+                        hidden = 1;
+                }
+                if (!hidden) {
+                    *out = sym.st_value + lib->bias;
+                    return 1;
+                }
             }
         }
         if (chain & 1)
@@ -761,17 +826,76 @@ static int resolve_dyn_symbol(const char *name, const struct elf64_sym *sym,
         if (lib_find_symbol(&libs[i], pages, *count, name, out))
             return 0;
     }
+    if (((sym->st_info >> 4) & 0xf) == 2) {
+        *out = 0;
+        return 0;
+    }
     serial_write("elf: unresolved symbol ");
     serial_write(name[0] ? name : "?");
     serial_write("\n");
     return -1;
 }
 
+static struct elf_plt_state plt_states[ELF_PLT_STATES];
+
+static uint64_t plt_state_add(const struct elf_dyn_info *di, uint64_t bias,
+                              uint64_t module, uint64_t tls_base,
+                              const struct elf_lib *libs, int nlibs)
+{
+    for (int i = 0; i < ELF_PLT_STATES; i++) {
+        if (plt_states[i].used)
+            continue;
+        struct elf_plt_state *st = &plt_states[i];
+        memset(st, 0, sizeof *st);
+        st->used = 1;
+        st->bias = bias;
+        st->module = module;
+        st->tls_base = tls_base;
+        st->di = *di;
+        st->nlibs = nlibs > ELF_MAX_LIBS ? ELF_MAX_LIBS : nlibs;
+        if (nlibs > 0)
+            memcpy(st->libs, libs, (size_t)st->nlibs * sizeof(struct elf_lib));
+        return (uint64_t)(i + 1);
+    }
+    return 0;
+}
+
+long elf_rt_plt(long token, long reloc_index)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL || token < 1 || token > ELF_PLT_STATES || reloc_index < 0)
+        return WC_EINVAL;
+    struct elf_plt_state *st = &plt_states[token - 1];
+    if (!st->used || st->di.jmprel == 0 ||
+        (uint64_t)reloc_index * sizeof(struct elf64_rela) >= st->di.jmprelsz)
+        return WC_EINVAL;
+    struct elf64_rela r;
+    uint64_t at = st->di.jmprel + st->bias +
+                  (uint64_t)reloc_index * sizeof(struct elf64_rela);
+    if (image_read(p->pages, p->npages, at, &r, sizeof r) != 0)
+        return WC_ENOEXEC;
+    uint32_t symidx = (uint32_t)(r.r_info >> 32);
+    struct elf64_sym sym;
+    char name[128];
+    if (dyn_symbol(&st->di, st->bias, p->pages, p->npages, symidx,
+                   &sym, name, sizeof name) != 0)
+        return WC_ENOEXEC;
+    uint64_t addr = 0;
+    if (resolve_dyn_symbol(name, &sym, st->bias, p->pages, &p->npages,
+                           PROC_MEM_LIMIT_PAGES, st->libs, st->nlibs,
+                           &addr) != 0)
+        return WC_ENOEXEC;
+    uint64_t target = r.r_offset + st->bias;
+    if (image_write_u64(p->pages, p->npages, target, addr) != 0)
+        return WC_EFAULT;
+    return (long)addr;
+}
+
 static int apply_rela_table(const struct elf64_rela *relas, uint64_t n,
                             uint64_t bias, const struct elf_dyn_info *di,
                             struct elf_page *pages, unsigned *count,
                             unsigned cap, uint64_t module,
-                            uint64_t obj_tls_base,
+                            uint64_t obj_tls_base, uint64_t lazy_token,
                             const struct elf_lib *libs, int nlibs)
 {
     for (uint64_t off = 0; off < n; off++) {
@@ -781,6 +905,18 @@ static int apply_rela_table(const struct elf64_rela *relas, uint64_t n,
         if (type == R_X86_64_NONE)
             continue;
         uint64_t target = r->r_offset + bias;
+        if (type == R_X86_64_JUMP_SLOT && lazy_token != 0) {
+            uint64_t cur = 0;
+            if (image_read(pages, *count, target, &cur, sizeof cur) != 0) {
+                reject("lazy PLT slot is outside the image", target);
+                return -1;
+            }
+            if (image_write_u64(pages, *count, target, cur + bias) != 0) {
+                reject("lazy PLT slot is not writable", target);
+                return -1;
+            }
+            continue;
+        }
         uint64_t value = 0;
         char name[128];
         struct elf64_sym sym;
@@ -840,8 +976,22 @@ static int apply_dynamic_info(const struct elf_dyn_info *di, uint64_t bias,
                               struct elf_page *pages, unsigned *count,
                               unsigned cap, uint64_t module,
                               uint64_t obj_tls_base,
-                              const struct elf_lib *libs, int nlibs)
+                              const struct elf_lib *libs, int nlibs,
+                              uint64_t lazy_token)
 {
+    if (lazy_token != 0 && di->pltgot != 0) {
+        if (ensure_plt_stub(pages, count, cap) != 0) {
+            reject("cannot map the lazy PLT stub", USER_PLT_STUB_ADDR);
+            return -1;
+        }
+        if (va_write_u64(pages, *count, di->pltgot + bias + 8,
+                         lazy_token) != 0 ||
+            va_write_u64(pages, *count, di->pltgot + bias + 16,
+                         USER_PLT_STUB_ADDR) != 0) {
+            reject("cannot write the PLT resolver anchors", di->pltgot);
+            return -1;
+        }
+    }
     if (di->rela != 0 && di->relasz != 0) {
         if (di->relaent != sizeof(struct elf64_rela) ||
             di->relasz % sizeof(struct elf64_rela) != 0) {
@@ -858,7 +1008,8 @@ static int apply_dynamic_info(const struct elf_dyn_info *di, uint64_t bias,
                 return -1;
             }
             if (apply_rela_table(&r, 1, bias, di, pages, count, cap,
-                                 module, obj_tls_base, libs, nlibs) != 0)
+                                 module, obj_tls_base, lazy_token,
+                                 libs, nlibs) != 0)
                 return -1;
         }
     }
@@ -878,7 +1029,8 @@ static int apply_dynamic_info(const struct elf_dyn_info *di, uint64_t bias,
                 return -1;
             }
             if (apply_rela_table(&r, 1, bias, di, pages, count, cap,
-                                 module, obj_tls_base, libs, nlibs) != 0)
+                                 module, obj_tls_base, lazy_token,
+                                 libs, nlibs) != 0)
                 return -1;
         }
     }
@@ -1037,7 +1189,7 @@ static int load_library(const char *name, struct elf_page *pages,
     if (slot->di.rela != 0 || slot->di.jmprel != 0) {
         if (apply_dynamic_info(&slot->di, bias, pages, count, cap,
                                lib_module ? lib_module : 1, lib_tls_base,
-                               libs, *nlibs) != 0) {
+                               libs, *nlibs, 0) != 0) {
             vfs_close(fd);
             return -1;
         }
@@ -1137,7 +1289,7 @@ static int load_interp(const char *name, struct elf_page *pages,
         }
         if ((di.rela != 0 && di.relasz != 0) || (di.jmprel != 0 && di.jmprelsz != 0)) {
             if (apply_dynamic_info(&di, bias, pages, count, cap, 1, 0,
-                                   NULL, 0) != 0) {
+                                   NULL, 0, 0) != 0) {
                 vfs_close(fd);
                 return -1;
             }
@@ -1326,9 +1478,16 @@ static int elf_load_core(int fd, struct elf_report *rep,
                              0) != 0)
                 return -1;
         }
+        uint64_t lazy_token = 0;
+        if (!main_di.bind_now && !(main_di.flags & DF_BIND_NOW) &&
+            !(main_di.flags1 & DF_1_NOW) && main_di.jmprel &&
+            main_di.jmprelsz && main_di.pltrel == DT_RELA &&
+            main_di.pltgot != 0)
+            lazy_token = plt_state_add(&main_di, bias, main_module,
+                                       main_tls_base, libs, nlibs);
         if (apply_dynamic_info(&main_di, bias, pages, count, cap,
                                main_module, main_tls_base, libs,
-                               nlibs) != 0)
+                               nlibs, lazy_token) != 0)
             return -1;
     }
 
@@ -1379,6 +1538,295 @@ static int elf_load_core(int fd, struct elf_report *rep,
         if (pages[i].va + PAGE_SIZE > rep->high)
             rep->high = pages[i].va + PAGE_SIZE;
     }
+    return 0;
+}
+
+/* --- runtime dlopen support ------------------------------------------- */
+struct elf_rt_proc {
+    int      used;
+    int      pid;
+    int      nlibs;
+    struct elf_lib libs[ELF_RT_MAX_LIBS];
+    struct elf_tls_result tls;
+};
+static struct elf_rt_proc rt_procs[PROC_MAX];
+
+static struct elf_rt_proc *rt_find(int pid, int create)
+{
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (rt_procs[i].used && rt_procs[i].pid == pid)
+            return &rt_procs[i];
+    }
+    if (!create)
+        return NULL;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (!rt_procs[i].used) {
+            memset(&rt_procs[i], 0, sizeof rt_procs[i]);
+            rt_procs[i].used = 1;
+            rt_procs[i].pid = pid;
+            rt_procs[i].tls.module = 4;
+            return &rt_procs[i];
+        }
+    }
+    return NULL;
+}
+
+void elf_dl_reset(int pid)
+{
+    for (int i = 0; i < PROC_MAX; i++)
+        if (rt_procs[i].used && rt_procs[i].pid == pid)
+            memset(&rt_procs[i], 0, sizeof rt_procs[i]);
+}
+
+void elf_dl_fork(int parent_pid, int child_pid)
+{
+    struct elf_rt_proc *par = rt_find(parent_pid, 0);
+    if (par == NULL) {
+        elf_dl_reset(child_pid);
+        return;
+    }
+    struct elf_rt_proc *ch = rt_find(child_pid, 1);
+    if (ch == NULL)
+        return;
+    struct elf_rt_proc tmp = *par;
+    tmp.pid = child_pid;
+    tmp.used = 1;
+    *ch = tmp;
+}
+
+static long rt_load_lib(struct elf_rt_proc *rp, const char *path_in, int depth)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL)
+        return WC_ESRCH;
+    if (path_in == NULL || path_in[0] == '\0')
+        return WC_EINVAL;
+    const char *name = path_in;
+    if (strncmp(name, "/lib/", 5) == 0)
+        name += 5;
+    if (name[0] == '\0' || strlen(name) >= 32)
+        return WC_EINVAL;
+    for (const char *q = name; *q; q++)
+        if (*q == '/' || *q == '\\')
+            return WC_EINVAL;
+    for (int i = 0; i < ELF_RT_MAX_LIBS; i++) {
+        if (rp->libs[i].used && strcmp(rp->libs[i].name, name) == 0) {
+            rp->libs[i].refs++;
+            return i + 1;
+        }
+    }
+    if (depth > ELF_RT_MAX_LIBS)
+        return WC_ELOOP;
+    int idx = -1;
+    for (int i = 0; i < ELF_RT_MAX_LIBS; i++)
+        if (!rp->libs[i].used) { idx = i; break; }
+    if (idx < 0)
+        return WC_ENOSPC;
+    char path[64];
+    unsigned k = 0;
+    const char *pre = "/lib/";
+    while (pre[k]) { path[k] = pre[k]; k++; }
+    for (unsigned i = 0; name[i] && k + 1 < sizeof path; i++)
+        path[k++] = name[i];
+    path[k] = '\0';
+
+    int fd = (int)vfs_open(path);
+    if (fd < 0)
+        return WC_ENOENT;
+    int64_t size = vfs_size(fd);
+    struct elf64_ehdr eh;
+    if (size < (int64_t)sizeof eh ||
+        vfs_pread(fd, &eh, sizeof eh, 0) != (int64_t)sizeof eh ||
+        check_header(&eh, (uint64_t)size) != 0 || eh.e_type != ET_DYN) {
+        vfs_close(fd);
+        return WC_ENOEXEC;
+    }
+    struct elf64_phdr raw[ELF_MAX_SEGMENTS];
+    struct elf64_phdr segs[ELF_MAX_SEGMENTS];
+    unsigned nseg = 0;
+    uint64_t dyn_off = 0, dyn_sz = 0;
+    struct elf64_phdr tls_ph;
+    int have_tls = 0;
+    memset(&tls_ph, 0, sizeof tls_ph);
+    for (unsigned i = 0; i < eh.e_phnum; i++) {
+        struct elf64_phdr ph;
+        uint64_t at = eh.e_phoff + (uint64_t)i * eh.e_phentsize;
+        if (vfs_pread(fd, &ph, sizeof ph, at) != (int64_t)sizeof ph) {
+            vfs_close(fd);
+            return WC_ENOEXEC;
+        }
+        if (ph.p_type == PT_DYNAMIC) {
+            dyn_off = ph.p_vaddr;
+            dyn_sz = ph.p_filesz;
+        } else if (ph.p_type == PT_TLS) {
+            tls_ph = ph;
+            have_tls = 1;
+        } else if (ph.p_type == PT_LOAD && !(ph.p_memsz == 0 && ph.p_filesz == 0)) {
+            if (nseg >= ELF_MAX_SEGMENTS) {
+                vfs_close(fd);
+                return WC_ENOEXEC;
+            }
+            raw[nseg++] = ph;
+        }
+    }
+    if (nseg == 0) {
+        vfs_close(fd);
+        return WC_ENOEXEC;
+    }
+    uint64_t minva = raw[0].p_vaddr;
+    for (unsigned i = 1; i < nseg; i++)
+        if (raw[i].p_vaddr < minva)
+            minva = raw[i].p_vaddr;
+    uint64_t base = USER_RT_LIB_BASE + (uint64_t)idx * USER_RT_LIB_STRIDE;
+    uint64_t bias = base - (minva & PAGE_MASK);
+    uint64_t high = base;
+    for (unsigned i = 0; i < nseg; i++) {
+        segs[i] = raw[i];
+        segs[i].p_vaddr += bias;
+        if (check_segment(&segs[i], (uint64_t)size) != 0) {
+            vfs_close(fd);
+            return WC_ENOEXEC;
+        }
+        uint64_t end = (segs[i].p_vaddr + segs[i].p_memsz + PAGE_SIZE - 1) & PAGE_MASK;
+        if (end > high)
+            high = end;
+    }
+    unsigned old_count = p->npages;
+    uint64_t bl = 0, bz = 0;
+    for (unsigned i = 0; i < nseg; i++) {
+        if (fill_segment(fd, &segs[i], &bl, &bz, p->pages, &p->npages,
+                         PROC_MEM_LIMIT_PAGES) != 0) {
+            vfs_close(fd);
+            return WC_ENOMEM;
+        }
+    }
+    uint64_t lib_module = 0, lib_tls_base = 0;
+    if (have_tls) {
+        if (tls_prepare(fd, &tls_ph, p->pages, &p->npages,
+                        PROC_MEM_LIMIT_PAGES, &rp->tls) != 0) {
+            vfs_close(fd);
+            return WC_ENOMEM;
+        }
+        lib_module = rp->tls.module;
+        lib_tls_base = rp->tls.block_base;
+    }
+    if (dyn_off != 0)
+        dyn_off += bias;
+    struct elf_lib *slot = &rp->libs[idx];
+    memset(slot, 0, sizeof *slot);
+    slot->used = 1;
+    slot->refs = 1;
+    slot->base = base;
+    slot->high = high;
+    unsigned nl = 0;
+    while (name[nl] && nl + 1 < sizeof slot->name) {
+        slot->name[nl] = name[nl];
+        nl++;
+    }
+    slot->name[nl] = '\0';
+    slot->bias = bias;
+    slot->module = lib_module;
+    slot->tls_base = lib_tls_base;
+    if (dyn_off != 0 && dyn_sz != 0 &&
+        parse_dynamic(p->pages, p->npages, dyn_off, dyn_sz, &slot->di) != 0) {
+        vfs_close(fd);
+        return WC_ENOEXEC;
+    }
+    if (idx + 1 > rp->nlibs)
+        rp->nlibs = idx + 1;
+    for (int i = 0; i < slot->di.nneeded; i++) {
+        char dep[48];
+        if (dyn_read_name(&slot->di, bias, p->pages, p->npages,
+                          (uint32_t)slot->di.needed[i], dep, sizeof dep) != 0) {
+            vfs_close(fd);
+            return WC_ENOEXEC;
+        }
+        long dh = rt_load_lib(rp, dep, depth + 1);
+        if (dh < 0) {
+            vfs_close(fd);
+            return dh;
+        }
+    }
+    if (slot->di.rela != 0 || slot->di.jmprel != 0) {
+        if (apply_dynamic_info(&slot->di, bias, p->pages, &p->npages,
+                               PROC_MEM_LIMIT_PAGES,
+                               lib_module ? lib_module : 5, lib_tls_base,
+                               rp->libs, rp->nlibs, 0) != 0) {
+            vfs_close(fd);
+            return WC_ENOEXEC;
+        }
+    }
+    vfs_close(fd);
+    for (unsigned i = old_count; i < p->npages; i++) {
+        uint64_t flags = PTE_USER | (p->pages[i].writable ? PTE_WRITE : 0) |
+                         (p->pages[i].exec ? 0 : PTE_NX);
+        uint64_t phys = paging_translate(p->pages[i].va);
+        if (phys != 0)
+            paging_map_page(p->pages[i].va, phys, flags);
+    }
+    return idx + 1;
+}
+
+long elf_dl_open(const char *path)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL)
+        return WC_ESRCH;
+    struct elf_rt_proc *rp = rt_find(p->pid, 1);
+    if (rp == NULL)
+        return WC_ENOSPC;
+    return rt_load_lib(rp, path, 0);
+}
+
+long elf_dl_sym(long handle, const char *name)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL || name == NULL || handle < 1 || handle > ELF_RT_MAX_LIBS)
+        return WC_EINVAL;
+    struct elf_rt_proc *rp = rt_find(p->pid, 0);
+    if (rp == NULL)
+        return WC_EINVAL;
+    uint64_t addr = 0;
+    struct elf_lib *lib = &rp->libs[handle - 1];
+    if (lib->used && lib_find_symbol(lib, p->pages, p->npages, name, &addr))
+        return (long)addr;
+    for (int i = 0; i < ELF_RT_MAX_LIBS; i++) {
+        if (&rp->libs[i] != lib && rp->libs[i].used &&
+            lib_find_symbol(&rp->libs[i], p->pages, p->npages, name, &addr))
+            return (long)addr;
+    }
+    return WC_ENOENT;
+}
+
+long elf_dl_close(long handle)
+{
+    struct proc *p = proc_current_proc();
+    if (p == NULL || handle < 1 || handle > ELF_RT_MAX_LIBS)
+        return WC_EINVAL;
+    struct elf_rt_proc *rp = rt_find(p->pid, 0);
+    if (rp == NULL)
+        return WC_EINVAL;
+    struct elf_lib *lib = &rp->libs[handle - 1];
+    if (!lib->used)
+        return WC_EINVAL;
+    if (--lib->refs > 0)
+        return 0;
+    uint64_t lo = lib->base, hi = lib->high;
+    unsigned i = 0;
+    while (i < p->npages) {
+        if (p->pages[i].va >= lo && p->pages[i].va < hi) {
+            paging_unmap_page(p->pages[i].va);
+            if (p->pages[i].phys != 0)
+                pmm_free_frame(p->pages[i].phys);
+            p->pages[i] = p->pages[p->npages - 1];
+            p->npages--;
+        } else {
+            i++;
+        }
+    }
+    memset(lib, 0, sizeof *lib);
+    while (rp->nlibs > 0 && !rp->libs[rp->nlibs - 1].used)
+        rp->nlibs--;
     return 0;
 }
 

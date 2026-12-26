@@ -38,11 +38,17 @@
 #define USER_TLS_POOL_PAGES 4
 #define USER_TLS_POOL_BASE  (USER_TLS_ADDR - USER_TLS_POOL_PAGES * 0x1000ULL)
 #define USER_TLS_STUB_ADDR  0x30000000ULL
+/* Lazy PLT resolver stub: reads reloc index and token, calls SYS_RTPLT. */
+#define USER_PLT_STUB_ADDR  0x30002000ULL
 
 /* Shared libraries loaded by the kernel at startup get fixed 32 MiB slots. */
 #define USER_LIB_BASE    0x40000000ULL
 #define USER_LIB_STRIDE  0x02000000ULL
 #define ELF_MAX_LIBS     4
+/* Runtime dlopen slots live in their own high window. */
+#define USER_RT_LIB_BASE   0x68000000ULL
+#define USER_RT_LIB_STRIDE 0x00400000ULL
+#define ELF_RT_MAX_LIBS    4
 /* Program interpreter mapped by the kernel for images with PT_INTERP. */
 #define USER_INTERP_BASE 0x50000000ULL
 

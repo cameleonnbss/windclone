@@ -528,6 +528,21 @@ static inline long wc_setenv(const char *name, const char *value)
     return wc_call2(SYS_SETENV, (long)name, (long)value);
 }
 
+static inline long wc_dlopen(const char *path)
+{
+    return wc_call1(SYS_DLOPEN, (long)path);
+}
+
+static inline long wc_dlsym(long handle, const char *name)
+{
+    return wc_call2(SYS_DLSYM, handle, (long)name);
+}
+
+static inline long wc_dlclose(long handle)
+{
+    return wc_call1(SYS_DLCLOSE, handle);
+}
+
 static inline long wc_getenv_at(long index, char *buf, unsigned long len)
 {
     return wc_call3(SYS_GETENV_AT, index, (long)buf, (long)len);

@@ -301,6 +301,10 @@
 #define SYS_SIGWAIT    95   /* (set, int *sig) -> 0 or -err                  */
 #define SYS_SIGRETURN  96   /* () internal: return from a user handler       */
 #define SYS_MSYNC      99   /* (addr, len, flags) -> 0 or -err (97/98 Win32) */
+#define SYS_DLOPEN     100  /* (path) -> handle or -err                       */
+#define SYS_DLSYM      101  /* (handle, name) -> address or -err              */
+#define SYS_DLCLOSE    102  /* (handle) -> 0 or -err                          */
+#define SYS_RTPLT      103  /* (reloc index, token) internal lazy resolver    */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
