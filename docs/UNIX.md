@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab locale localedef`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -493,6 +493,46 @@ New Unix tools added by the Unix base:
   steps, Sunday 0/7), day-of-month/day-of-week semantics, weekday dates,
   parse errors with line numbers, and job/line/field size limits.
 
+- Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
+  résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli
+  `C` ; les locales supportées sont `C`/`POSIX`, `en_US.UTF-8` et
+  `fr_FR.UTF-8` (alias `en_US`, `en_US.utf8`, `fr_FR`, `fr_FR.utf8`,
+  `C.UTF-8`). Le moteur `src/user/locale_core.h` fournit `setlocale()` par
+  catégorie (`LC_CTYPE`, `LC_NUMERIC`, `LC_TIME`, `LC_COLLATE`,
+  `LC_MONETARY`, `LC_MESSAGES`, `LC_ALL`), une validation UTF-8 stricte
+  (refus des séquences surlongues, substituts, valeurs > U+10FFFF,
+  troncatures et octets de continuation isolés), le parseur de catalogues
+  `key=value` et le formatage de date par motif (`%A %a %B %b %d %e %m %Y
+  %%`). Les catalogues UTF-8 installés sont
+  `/usr/share/locale/en_US/LC_MESSAGES/windclone.msg` et
+  `/usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg` (sources dans
+  `/usr/share/locale/src/`) : jours et mois complets/abrégés, motif de date,
+  libellés `ls` (`entries`/`bytes`, `entrées`/`octets`) et messages d'erreur
+  courants (`err.noent`, `err.perm`, `err.isdir`, `err.notdir`, `err.exist`,
+  `err.invalid`, `err.nospace`, `err.io`). `date` affiche la date localisée
+  quand `LANG`/`LC_ALL` vaut `fr_FR` ou `en_US` (par exemple « La date du
+  jour est : samedi 26 décembre 2026 ») ; `ls` localise son résumé
+  (`[ls] N entrées, M octets`) ; `cat`, `mkdir` et `rm` ajoutent le message
+  d'erreur courant localisé. Sans locale (ou avec `C`/`POSIX`), la sortie
+  reste exactement celle d'avant (comportement cmd pour `date`, anglais pour
+  `ls` et les erreurs). `locale [-a|-m]` affiche `LANG`, `LC_ALL` et les
+  catégories résolues, liste les locales (`-a`) ou les charmaps (`-m`).
+  `localedef [-o OUTPUT] SOURCE` valide un catalogue source UTF-8 (clé
+  `locale=` obligatoire, clés requises vérifiées) et l'installe dans
+  `/usr/share/locale/<dir>/LC_MESSAGES/windclone.msg` ou dans `OUTPUT` ;
+  `localedef -l` liste les locales. Le format compilé est le même catalogue
+  texte UTF-8 validé (pas un format binaire glibc) ; l'archive initrd étant
+  en lecture seule, réinstaller un catalogue déjà identique réussit sans
+  écrire, sinon `-o` permet d'écrire ailleurs. Limites : `sed`/`grep`/`awk`
+  n'utilisent pas encore les locales pour leurs classes de caractères ou la
+  collation ; `LC_TIME`/`LC_MESSAGES` ne sont pas dissociés dans `date`/`ls`
+  (une seule locale effective par outil) ; noms de jours/mois numériques
+  uniquement dans les catalogues fournis. Test hôte :
+  `tests/cxx/locale_test.c` (`make test-cxx`) couvre UTF-8 valide/invalide,
+  résolution d'environnement, `setlocale`, parsing/validation des catalogues
+  réels fr_FR et en_US, date exacte du 2026-12-26 dans les deux langues,
+  messages d'erreur, jetons de date et erreurs du parseur.
+
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`
@@ -550,11 +590,10 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   executable only when `BIND_NOW` is absent; runtime `dlopen` keeps at most
   four libraries per process. Symbol versioning matches versions by name only.
 - `sed` and `grep` support extended syntax through conversion to the shared
-  basic regex engine; there is no locale support, and regex classes/backtracking
-  are limited (for example `grep -P` accepts basic Perl classes, not the full
+  basic regex engine; the regex engine does not consult locales yet, and
+  classes/backtracking are limited (for example `grep -P` accepts basic Perl classes, not the full
   Perl grammar). `awk` uses the same regex engine and is integer-only (see
   its limits above).
-- Still missing from the Unix base: locale support.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
