@@ -2646,9 +2646,10 @@ static void cmd_dir2(int argc, const char *const *argv)
     int n = 0;
     unsigned long bytes = 0;
 
+    char here[96];
     if (!arg) {
         if (shell_cwd[0] != '\0') {
-            char here[96]; int hn = 0;
+            int hn = 0;
             here[hn++] = '/';
             for (int i = 0; shell_cwd[i] && hn < 95; i++) here[hn++] = shell_cwd[i];
             here[hn] = '\0';

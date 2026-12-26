@@ -288,3 +288,7 @@ Rejoué sur l'ISO réelle 0.1.567 : `exkeys` (F2 renomme un fichier en place, Ct
 ## Validation Bloc-notes (0.1.569)
 
 Rejoué sur l'ISO réelle 0.1.569 : `notefind` (Ctrl+F, 3 occurrences, Entrée suivante, Ctrl+H Remplacer/Remplacer tout) et `notereplace` (recherche suivante, casse, mot entier, remplacement compté 1, 2, 4) verts. Capture réelle : `captures/bloc-notes-recherche.png`. Les scénarios existants couvrent aussi ouvrir/enregistrer/sous, annuler-rétablir, police/zoom et encodages.
+
+## Validation Explorateur, scénarios manquants (0.1.570)
+
+Rejoués sur l'ISO réelle 0.1.570 : `exribbon` (copier/couper/coller), `exfilemenu` (clic droit fichier : Ouvrir avec, Copier, Coller, Couper, Renommer, Supprimer, Propriétés), `exprops`, `exfileprops`, `copypath` (barre d'adresse Ctrl+L), `exfolderdrop` (glisser-déposer, Ctrl-glisser, dépôt sur Documents), `explorerview` (arborescence/panneau de navigation, tri, persistance) et `extermtree` (arborescence clavier et terminal ouvert dans le dossier). Correction réelle dans `cmd_dir2` (`src/kernel/shell.c`) : le tampon `here` du chemin courant était renvoyé hors de son bloc (pointeur pendant), ce qui faisait échouer `dir /b` dans un dossier courant après ouverture du terminal ; le tampon est maintenant à portée fonction. Captures réelles : `captures/explorateur-proprietes.png`, `captures/explorateur-arborescence.png`.
