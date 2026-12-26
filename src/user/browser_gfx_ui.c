@@ -1299,6 +1299,8 @@ static int gfx_click(int x, int y)
     {
         char u[BR_URL_MAX];
         if (gfx_hit_link(x, qy, u, sizeof u)) {
+            if (edge_error_active && seq(u, edge_error_url))
+                say_url("browser: retry ", u);
             say_url("browser: link click ", u);
             if (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
                 starts(u, "ytsearch:") || starts(u, "about:"))
