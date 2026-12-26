@@ -167,8 +167,12 @@ int tmpfs_create(const char *name)
         pool[i].hidden = 0;
         pool[i].readonly = 0;
         pool[i].mode = 0100644;
-        pool[i].uid = 0;
-        pool[i].gid = 0;
+        /* New entries belong to the session account: the normal desktop
+         * session maps to uid/gid 1000, root/boot stays 0.  vfs_open_flags()
+         * overwrites this with the creating process's real ids. */
+        int normal_user = current_user[0] != '\0' && strcmp(current_user, "root") != 0;
+        pool[i].uid = normal_user ? 1000u : 0u;
+        pool[i].gid = normal_user ? 1000u : 0u;
         pool[i].mtime = rtc_unix_now();
         pool[i].ctime = pool[i].mtime;
         live++;
@@ -513,8 +517,8 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
         return WC_ENOENT;
     if (f->readonly)
         return WC_EPERM;
-    if (f->mode && (f->mode & 0222u) == 0)
-        return WC_EPERM;            /* chmod removed every write bit */
+    /* File permission bits are enforced at open/truncate time, where the
+     * caller's uid/gid are known; root may write a 0400 file it opened. */
     if (buf == NULL)
         return WC_EFAULT;
     if (len == 0)

@@ -613,6 +613,26 @@ static inline long wc_statfs(const char *path, struct wc_statfs *st)
     return wc_call2(SYS_STATFS, (long)path, (long)st);
 }
 
+static inline long wc_getuid(void)
+{
+    return wc_call1(SYS_GETUID, 0);
+}
+
+static inline long wc_getgid(void)
+{
+    return wc_call1(SYS_GETGID, 0);
+}
+
+static inline long wc_setuid(long uid)
+{
+    return wc_call1(SYS_SETUID, uid);
+}
+
+static inline long wc_setgid(long gid)
+{
+    return wc_call1(SYS_SETGID, gid);
+}
+
 static inline long wc_symlink(const char *target, const char *linkpath)
 {
     return wc_call2(SYS_SYMLINK, (long)target, (long)linkpath);
