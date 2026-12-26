@@ -7749,6 +7749,7 @@ void _start(int argc, char **argv)
                 browser_pointer_click(&pi);
             if (pi.right_clicked)
                 browser_pointer_right_click(&pi);
+            gfx_hover_update(&pi);
         }
         long wd = wc_wm_wheel();
         if (wd != 0) {

@@ -555,9 +555,9 @@ static int gfx_present(void)
             gfx_site_paint_custom(GFX_BODY_Y - sp);
         } else if (g_site_kind == 2) {
             gfx_site_paint_blob_header(GFX_BODY_Y - sp);
-            g_paint_items(0, GFX_BODY_Y - sp + g_body_shift);
+            g_paint_items(0, GFX_BODY_Y - sp + g_body_shift, sp);
         } else {
-            g_paint_items(0, GFX_BODY_Y - sp);
+            g_paint_items(0, GFX_BODY_Y - sp, sp);
             if (g_items_n == 0 && last_html[0] == '\0') {
                 gf_draw_text(20, GFX_BODY_Y + 20, "Page vide", 9, 1, 0x6e7781, 0, 1, 0);
             }
@@ -579,6 +579,91 @@ static int gfx_present(void)
     gf_clip_set(0, 0, GFX_W, GFX_H);
     gfx_emit_frame();
     return 1;
+}
+
+/* --- hover / transitions ---------------------------------------------- */
+static int g_hover_last_x = -1000, g_hover_last_y = -1000;
+static unsigned long g_hover_start_ms;
+static int g_hover_anim_ticks;
+
+static void gfx_hover_log(const char *tag, int node, int trans, int t)
+{
+    char line[96];
+    char *p = line;
+    while (*tag) *p++ = *tag++;
+    if (node >= 0) {
+        const char *s = " node=";
+        while (*s) *p++ = *s++;
+        p = g_log_int(p, node);
+    }
+    if (trans >= 0) {
+        const char *s = " trans=";
+        while (*s) *p++ = *s++;
+        p = g_log_int(p, trans);
+    }
+    if (t >= 0) {
+        const char *s = " t=";
+        while (*s) *p++ = *s++;
+        p = g_log_int(p, t);
+    }
+    *p++ = '\n';
+    wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
+}
+
+static void gfx_hover_update(const struct wc_pointer_info *pi)
+{
+    if (!page_mode || fav_page || dl_open || addr_edit || img_mode || g_site_kind || field_active) {
+        if (g_hover_node != -1 && page_mode) {
+            g_hover_node = -1;
+            g_hover_progress = 256;
+            g_hover_anim_ticks = 0;
+            g_hover_last_x = g_hover_last_y = -1000;
+            g_dirty = 1;
+            render_screen();
+            gfx_hover_log("browser: gfx hover off", -1, -1, -1);
+        }
+        return;
+    }
+    int sp = scroll * 11;
+    int y = pi->y;
+    int inside = (y >= GFX_BODY_Y && y < GFX_H && pi->x >= 0 && pi->x < GFX_W);
+    int py = y - GFX_BODY_Y + sp;
+    if (pi->x != g_hover_last_x || y != g_hover_last_y) {
+        g_hover_last_x = pi->x;
+        g_hover_last_y = y;
+        int nh = inside ? g_hover_at(pi->x, py) : -1;
+        if (nh != g_hover_node) {
+            g_hover_node = nh;
+            g_hover_progress = 0;
+            g_hover_anim_ticks = 0;
+            g_dirty = 1;
+            render_screen();
+            if (g_hover_node != -1 && g_hover_trans_ms > 0) {
+                g_hover_anim_ticks = (g_hover_trans_ms + 9) / 10;
+                if (g_hover_anim_ticks < 1) g_hover_anim_ticks = 1;
+                g_hover_start_ms = wc_ticks();
+            }
+            if (g_hover_node >= 0)
+                gfx_hover_log("browser: gfx hover on", g_hover_node, g_hover_trans_ms, -1);
+            else
+                gfx_hover_log("browser: gfx hover off", -1, -1, -1);
+            return;
+        }
+    }
+    if (g_hover_node != -1 && g_hover_anim_ticks > 0) {
+        int t = (int)((wc_ticks() - g_hover_start_ms) * 256UL / (unsigned long)g_hover_anim_ticks);
+        if (t < 0) t = 0;
+        if (t > 256) t = 256;
+        if (t != g_hover_progress) {
+            g_hover_progress = t;
+            g_dirty = 1;
+            render_screen();
+        }
+        if (t >= 256) {
+            g_hover_anim_ticks = 0;
+            gfx_hover_log("browser: gfx hover settled", g_hover_node, g_hover_trans_ms, 256);
+        }
+    }
 }
 
 /* --- interaction ------------------------------------------------------ */

@@ -558,6 +558,71 @@ RICH_BODY = (
     '<form action="/echo" method="post"><input type="text" name="q" placeholder="Recherche">'
     '<input type="submit" value="OK"></form>'
     '</body></html>')
+# Modern CSS fixture: flexbox, CSS grid, @media, @font-face, absolute/fixed/
+# sticky positioning, transitions, transform, shadows, gradients and opacity.
+CSSMODERN_BODY = (
+    '<html><head><title>CSS Moderne</title>'
+    '<style>'
+    '@font-face{font-family:"WindSans";src:url("/fonts/windsans.woff2") format("woff2");}'
+    'body{margin:0;font-family:"WindSans",Arial,sans-serif;background:#f8fafc;color:#0f172a}'
+    '.bar{position:sticky;top:0;z-index:5;height:20px;padding:3px 10px;margin:0;'
+    'background:linear-gradient(90deg,#1d4ed8,#7c3aed);color:#ffffff;'
+    'box-shadow:0 3px 8px #94a3b8}'
+    '.bar span{color:#ffffff}'
+    '.bar b{color:#ffffff}'
+    '.hero{position:relative;height:54px;margin:8px 12px;border-radius:10px;'
+    'background:linear-gradient(135deg,#0ea5e9,#22c55e);box-shadow:0 6px 14px #64748b}'
+    '.hero h1{position:absolute;left:12px;top:10px;margin:0;color:#ffffff;font-size:17px}'
+    '.badge{position:absolute;right:10px;top:8px;background:#ffffff;color:#0f766e;'
+    'border-radius:8px;padding:3px 8px;font-weight:bold;box-shadow:0 2px 6px #475569}'
+    '.row{display:flex;gap:8px;margin:8px 12px}'
+    '.card{flex:1;background:#ffffff;border:1px solid #cbd5e1;border-radius:8px;'
+    'padding:6px;box-shadow:0 2px 5px #cbd5e1}'
+    '.card h3{margin:0 0 2px 0;color:#1e40af;font-size:13px}'
+    '.card p{margin:0;color:#334155;font-size:11px}'
+    '.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin:8px 12px}'
+    '.tile{background:linear-gradient(180deg,#e0f2fe,#bae6fd);border:1px solid #7dd3fc;'
+    'border-radius:6px;padding:6px;color:#0c4a6e}'
+    '.tile b{color:#0c4a6e}'
+    '.btn{display:block;margin:8px 12px;padding:5px 14px;border-radius:6px;'
+    'background:#0f766e;color:#ffffff;font-weight:bold;text-decoration:none;'
+    'transition:background 0.25s,transform 0.25s}'
+    '.btn:hover{background:#f97316;transform:translateY(-2px)}'
+    '.box{margin:8px 12px;padding:10px;border:1px solid #fca5a5;border-radius:8px;'
+    'background:#fee2e2;color:#7f1d1d;opacity:0.7}'
+    '.move{display:block;margin:8px 12px;padding:5px 10px;background:#e0e7ff;'
+    'border-radius:6px;color:#3730a3;transform:translateX(24px)}'
+    '.tag{background:#fef3c7;border:1px solid #fcd34d;border-radius:10px;padding:2px 8px;color:#78350f}'
+    '.fixednote{position:fixed;right:8px;bottom:6px;z-index:5;background:#111827;'
+    'color:#f9fafb;padding:4px 8px;border-radius:12px;box-shadow:0 3px 8px #334155}'
+    '.spacer{height:120px}'
+    '.foot{margin:0;padding:8px 12px;background:#0f172a;color:#e2e8f0}'
+    '@media (max-width:400px){.desktop-only{display:none}.hero{height:40px}}'
+    '@media (min-width:500px){.mobile-only{display:none}.row{flex-wrap:wrap}}'
+    '@media print{.bar{display:none}}'
+    '</style></head><body>'
+    '<div class="bar"><b>WindClone CSS moderne</b> <span class="desktop-only">bureau</span></div>'
+    '<div class="hero"><h1>Flexbox + Grid + CSS3</h1><div class="badge">badge absolu</div></div>'
+    '<div class="row">'
+    '<div class="card"><h3>Carte A</h3><p>flex:1, ombre, bord arrondi</p></div>'
+    '<div class="card"><h3>Carte B</h3><p>flex:1, gap 8px</p></div>'
+    '<div class="card"><h3>Carte C</h3><p>flex:1, degrade</p></div>'
+    '</div>'
+    '<div class="grid">'
+    '<div class="tile"><b>Grille 1</b><br>colonne 1fr</div>'
+    '<div class="tile"><b>Grille 2</b><br>colonne 1fr</div>'
+    '<div class="tile"><b>Grille 3</b><br>colonne 1fr</div>'
+    '</div>'
+    '<div class="btn">Survol bouton</div>'
+    '<div class="box">Opacite 0.7 avec bord et ombre</div>'
+    '<div class="move">TranslateX 24px</div>'
+    '<p><span class="tag">@media ok</span> <span class="tag">@font-face</span> '
+    '<span class="tag mobile-only">mobile</span></p>'
+    '<div class="spacer"></div>'
+    '<div class="foot">Pied de page - defilement pour position sticky</div>'
+    '<div class="fixednote">Fixe</div>'
+    '</body></html>')
+
 # Local rich page for the readable-text scenario: entities, script, style,
 # HTML comment, paragraphs and a very long unbroken word to force hard wrap.
 LIVE_BODY = (
@@ -2083,6 +2148,53 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(2.0)
         mon.shot("/tmp/wc-github.png")
         print("GITHUBSHOT OK: title=%s" % title)
+
+    elif sc == "cssmodern":
+        # Modern CSS fixture: flexbox, grid, @media, @font-face, abs/fixed/sticky,
+        # transitions with real hover animation, transform, shadows, gradients.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/cssmodern.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, g = wait_serial_after(mark, r"browser: gfx modern flex=(\d+)/(\d+) grid=(\d+)/(\d+) media=(\d+)/(\d+) "
+            r"abs=(\d+) fixed=(\d+) sticky=(\d+) rel=(\d+) shadow=(\d+) gradient=(\d+) "
+            r"transform=(\d+) transition=(\d+) fontface=(\d+) items=(\d+) h=(\d+)", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title CSS Moderne", timeout=60)
+        v = [int(x) for x in g.groups()]
+        if v[0] < 1 or v[1] < 3: raise SystemExit("flex container/items not detected: %r" % (v,))
+        if v[2] < 1 or v[3] < 3: raise SystemExit("grid container/items not detected: %r" % (v,))
+        if v[4] < 1 or v[5] < 3: raise SystemExit("@media counts wrong: %r" % (v,))
+        if v[6] < 2 or v[7] < 1 or v[8] < 1: raise SystemExit("position counts wrong: %r" % (v,))
+        if v[10] < 4 or v[11] < 1 or v[12] < 1 or v[13] < 1 or v[14] < 1:
+            raise SystemExit("effects counts wrong: %r" % (v,))
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-cssmodern.png")
+        # Hover the .btn block: green full-width row visible around screen y=418.
+        mon.move_to(400, 418)
+        mark, h = wait_serial_after(mark, r"browser: gfx hover on node=(\d+) trans=(\d+)", timeout=15)
+        hms = int(h.group(2))
+        if hms != 250: raise SystemExit("transition duration not parsed: %s ms" % hms)
+        mark, _ = wait_serial_after(mark, r"browser: gfx hover settled node=\d+ trans=\d+ t=256", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cssmodern-hover.png")
+        # Leave the button: hover clears.
+        mon.move_to(560, 180)
+        mark, _ = wait_serial_after(mark, r"browser: gfx hover off", timeout=15)
+        # Wheel down: sticky bar stays pinned and the fixed pill stays visible.
+        mon.move_to(400, 300)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.wheel(1)
+        wait_serial_after(mark, r"browser: wheel delta=\d+ down scroll=\d+", timeout=15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-cssmodern-scroll.png")
+        print("CSSMODERN OK: flex=%d/%d grid=%d/%d media=%d/%d abs=%d fixed=%d sticky=%d "
+              "shadow=%d gradient=%d transform=%d transition=%d fontface=%d hover_trans=%d" %
+              (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
+               v[10], v[11], v[12], v[13], v[14], hms))
 
     elif sc == "cssheavy":
         # Real CSS-heavy page: python.org with its external stylesheets fetched
@@ -11292,6 +11404,7 @@ MARKERS = {
                     "vidplay: done frames="],
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "cssheavy": ["browser: rendered", "browser: navigate https://www.python.org/"],
+    "cssmodern": ["browser: rendered", "browser: gfx modern", "browser: gfx hover settled"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
@@ -25184,7 +25297,7 @@ def main():
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
-              "browserhttp"):
+              "browserhttp", "cssmodern"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -25195,6 +25308,8 @@ def main():
         if sc != "tls":
             with open(os.path.join(webdir, "rich.html"), "w") as fh:
                 fh.write(RICH_BODY)
+            with open(os.path.join(webdir, "cssmodern.html"), "w") as fh:
+                fh.write(CSSMODERN_BODY)
             with open(os.path.join(webdir, "live.html"), "w") as fh:
                 fh.write(LIVE_BODY)
             with open(os.path.join(webdir, "files.html"), "w") as fh:
