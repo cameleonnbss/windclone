@@ -82,11 +82,12 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/<pid>/status` | Name, state, pid, ppid, group, uid/gid, VmSize/VmRSS |
 | `/proc/<pid>/stat` | One-line pid, comm, state, ppid, pgrp, priority, RSS |
 | `/proc/<pid>/comm` | Process name |
-| `/proc/<pid>/cmdline` | Process command name |
+| `/proc/<pid>/cmdline` | Process argv, NUL-separated with trailing NUL |
 | `/proc/<pid>/fd` | Directory of the process's open descriptors (`0`, `1`, `2`, pipes, open files) |
 | `/proc/<pid>/fd/<n>` | Symbolic link readable with `readlink`: `/dev/console`, `pipe:[id]` or the opened path |
 | `/proc/<pid>/maps` | Mappings: VMA ranges (perms, offset, `[anon]`/`[file]`) and image/`[stack]` ranges |
-| `/proc/<pid>/environ` | Environment of that process, NUL-separated `NAME=VALUE` entries |
+| `/proc/<pid>/environ` | Environment of that process, NUL-separated `NAME=VALUE` entries; writable for the caller's own pid |
+| `/proc/<pid>/statm` | Size and resident pages followed by five zero fields |
 | `/proc/sys/kernel/hostname` | Hostname, default `windclone`; writable, updates `uname` and `/sys/kernel/hostname` |
 | `/proc/sys/kernel/domainname` | NIS domain name, default `(none)`; writable, updates `uname.domainname` |
 | `/proc/sys/kernel/ostype` | `Linux` (read-only) |
@@ -94,6 +95,12 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/sys/kernel/version` | `WindClone Unix #1` release string (read-only) |
 | `/proc/sys/kernel/pid_max` | Configured pid ceiling, default `32768` (read-only) |
 | `/proc/sys/vm/mmap_min_addr` | Minimum user mapping address, `65536` (read-only) |
+| `/proc/sys/net/ipv4/ip_forward` | `0` (read-only) |
+| `/proc/sys/net/ipv4/icmp_echo_ignore_all` | `0` (read-only) |
+| `/proc/sys/net/ipv4/ip_default_ttl` | `64` (read-only) |
+| `/proc/sys/net/ipv4/ip_local_port_range` | `32768\t60999` (read-only) |
+| `/proc/sys/net/ipv4/tcp_syncookies` | `1` (read-only) |
+| `/proc/<pid>/limits` | Resource limits table: cpu time, processes, open files, address space |
 | `/sys/kernel/version` | WindClone version |
 | `/sys/kernel/osrelease` | Release string (same version) |
 | `/sys/kernel/ostype` | `Linux` |
@@ -104,7 +111,7 @@ Virtual files and directories generated on every read from live kernel state
 
 `/sys/class` and `/sys/devices` describe the hardware the kernel knows about:
 
-- `/sys/class/net/eth0` (`address`, `operstate`, `mtu`, `type`, `uevent`),
+- `/sys/class/net/eth0` (`address` from the live e1000 MAC, `operstate`, `mtu`, `type`, `uevent`),
   `/sys/class/tty/{tty0,ttyS0}`, `/sys/class/block/sr0` (`dev`, `ro`, `size`),
   `/sys/class/graphics/fb0`, `/sys/class/input/input0`, `/sys/class/rtc/rtc0`;
 - `/sys/devices/platform` (`serial8250/tty/ttyS0`, `i8042/serio0/input/input0`),
@@ -113,11 +120,14 @@ Virtual files and directories generated on every read from live kernel state
 
 Most virtual files are read-only (`0444`, directories `0555`). The writable
 knobs are `/sys/kernel/hostname`, `/sys/kernel/domainname`,
-`/sys/kernel/printk`, `/proc/sys/kernel/hostname` and
-`/proc/sys/kernel/domainname`; writing trims the trailing newline, keeps at
-most 63 characters for names and returns the byte count written. `printk`
-accepts a decimal level from 0 to 8 and rejects other input with `-EINVAL`.
-Opening another virtual file for writing returns `-EPERM`.
+`/sys/kernel/printk`, `/proc/sys/kernel/hostname`,
+`/proc/sys/kernel/domainname` and `/proc/<pid>/environ` for the calling
+process's own pid. Writing environ parses NUL-separated `NAME=VALUE` entries
+and updates the process environment; other pids fail with `-EPERM`. Writing
+the other knobs trims the trailing newline, keeps at most 63 characters for
+names and returns the byte count written. `printk` accepts a decimal level
+from 0 to 8 and rejects other input with `-EINVAL`. Opening another virtual
+file for writing returns `-EPERM`.
 
 ## ELF loader
 
@@ -127,8 +137,18 @@ its protection bits, zeroes `p_memsz - p_filesz` (`.bss`), builds an initial
 user stack with `argc`, `argv` and `envp`, and enters ring 3 at `e_entry`.
 `ET_DYN` gets a page-aligned load bias so its lowest segment starts at
 `USER_BASE` (`0x400000`); `PT_DYNAMIC`'s `DT_RELA`/`DT_RELASZ` table is walked
-and `R_X86_64_RELATIVE` relocations are applied (`R_X86_64_NONE` is skipped,
-other types are rejected). EFER.NXE is enabled at boot: pages without `PF_X`
+and `R_X86_64_RELATIVE`, `R_X86_64_GLOB_DAT`, `R_X86_64_JUMP_SLOT`,
+`R_X86_64_TPOFF64`, `R_X86_64_DTPMOD64`, `R_X86_64_DTPOFF64` and
+`R_X86_64_GOTTPOFF` are applied (`R_X86_64_NONE` is skipped). Static TLS from
+`PT_TLS` is placed in a per-process TLS pool below `USER_TLS_ADDR`
+(`0x20000000`) with a module base table in the TLS anchor page at `FS`; an
+`__tls_get_addr` stub is mapped at `0x30000000` for the dynamic TLS model.
+`DT_NEEDED` libraries are loaded by the kernel at startup from `/lib/<name>`
+into fixed slots starting at `USER_LIB_BASE` (`0x40000000`), with SysV
+`DT_HASH` symbol lookup; `/bin/tlstest` covers `-fPIE` with thread-local
+variables (including `fork` isolation), and `/bin/libtest` with `/lib/libwc.so`
+covers a shared library with `GLOB_DAT`/`JUMP_SLOT` relocations and dynamic
+TLS. EFER.NXE is enabled at boot: pages without `PF_X`
 (data, rodata, bss, heap, stack, TLS and non-executable mmap) are mapped with
 `PTE_NX`, while executable code and the signal trampoline stay executable.
 The loader rejects images below `USER_BASE`, outside the user window,
@@ -221,10 +241,13 @@ written back to the file on `munmap`, process exit or `msync`. `mprotect`
 changes protection (including NX unless `PROT_EXEC`) on a mapped range and
 `/bin/mmaptest` covers the large range, shared anonymous, shared file, private
 file, `msync` and mprotect cases. `/bin/pietest` covers PIE and NX,
-`/bin/texttest` covers `sed` and `grep`, and `/bin/systest` covers
-`/proc/<pid>/fd`, `/proc/<pid>/maps`, `/proc/<pid>/environ`, `/proc/sys`,
-the writable `/sys` knobs, `truncate`, and the `/sys/class` and `/sys/devices`
-trees.
+`/bin/tlstest` covers static TLS and `fork` isolation, `/bin/libtest` covers
+the shared library loader, `/bin/texttest` covers `sed` and `grep`
+(intervals, POSIX classes, `s///I`, `a`/`i`/`c`/`y`/`r`/`w`), and
+`/bin/systest` covers `/proc/<pid>/fd`, `/proc/<pid>/maps`,
+`/proc/<pid>/environ` read and write, `/proc/<pid>/cmdline`, `statm`,
+`limits`, `/proc/sys` including `net/ipv4`, the writable `/sys` knobs,
+`truncate`, and the `/sys/class` and `/sys/devices` trees.
 
 ## `/bin/sh`
 
@@ -315,13 +338,15 @@ New Unix tools added by the Unix base:
 - `posixdemo` exercises real `mmap`, `poll` and `select`; `sleep SECONDS`
   accepts integers or decimals (e.g. `sleep 1.5`)
 - `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-e] [-F] PATTERN [FILE...]`
-  (basic regex: `^ $ . * [] [^] a-z \+ \? \|` and backslash escapes)
+  (basic regex: `^ $ . * [] [^] a-z \+ \? \|`, intervals `\{m,n\}`, POSIX
+  classes `[[:alpha:]]`, `[[:digit:]]`, `[[:space:]]` etc. and backslash escapes)
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
 - `tee [-a] [FILE...]`, `sed [-n] [-e] SCRIPT [FILE...]` with addresses `N`,
-  `$`, `/re/`, ranges `N,M`, negation `!`, commands `s/re/repl/[gp]`, `d`,
-  `p`, `q`, `&` in replacements and the same basic regex operators as `grep`
+  `$`, `/re/`, ranges `N,M`, negation `!`, commands `s/re/repl/[gpI]`, `d`,
+  `p`, `q`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`, `&` in replacements and
+  the same basic regex operators as `grep` (`-f` is not supported)
 - `ps` (PID, PPID, state, name), `kill [-SIGNAL] PID...`
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
@@ -375,15 +400,15 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can
   be created, renamed or removed.
-- ELF loader applies `R_X86_64_RELATIVE` relocations only; dynamic linking,
-  shared libraries, `PT_INTERP` and other relocation types (GOT/PLT symbol
-  resolution, TLS relocations) are not implemented.
+- ELF loader handles startup `DT_NEEDED` libraries with eager `GLOB_DAT` and
+  `JUMP_SLOT` binding; `PT_INTERP`, `dlopen`, lazy binding, symbol versioning
+  and `DT_GNU_HASH` are not implemented (libraries must use `DT_HASH`).
 - `sed` and `grep` implement the shared basic regex subset above, not the
-  full POSIX BRE grammar (no `\{m,n\}` intervals, backreferences or locale
-  classes); `sed` lacks `a`/`i`/`c`/`y`/`r`/`w` and `-f`.
+  full POSIX BRE grammar (no backreferences or locale); `sed` lacks `-f`.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
-  kernel and vm files listed, `/proc/<pid>/environ` is a read-only snapshot,
-  and only the named `/sys/kernel` knobs are writable.
+  kernel, vm and basic `net/ipv4` files listed, and `/proc/<pid>/environ` is
+  writable only for the calling process and updates entries rather than
+  unsetting them.
 - `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
   `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline

@@ -128,6 +128,8 @@ uint64_t     net_lease_age_secs(void);
 
 /* Format a four-byte address as a dotted quad into out[16]. */
 void net_ip_str(const uint8_t *a, char out[16]);
+/* Current interface MAC as "xx:xx:xx:xx:xx:xx", or the e1000 default. */
+void net_mac_str(char out[18]);
 
 /* --- UDP sockets --------------------------------------------------------
  * A small datagram layer beside TCP: up to six concurrent bound sockets, each

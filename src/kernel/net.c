@@ -206,6 +206,16 @@ static uint32_t get32(const uint8_t *p)
 }
 
 /* Render a dotted-quad so the log can name the address the server offered. */
+void net_mac_str(char out[18])
+{
+    static const uint8_t def[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x56 };
+    int any = 0;
+    for (int i = 0; i < 6; i++)
+        if (our_mac[i] != 0)
+            any = 1;
+    mac_str(any ? our_mac : def, out);
+}
+
 void net_ip_str(const uint8_t *a, char out[16])
 {
     int pos = 0;
