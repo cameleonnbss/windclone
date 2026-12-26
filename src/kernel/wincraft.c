@@ -1243,8 +1243,8 @@ static void build_pano(void)
 }
 
 /* rendered frame (see wincraft_draw.inc) */
-#define MAX_RW 320
-#define MAX_RH 240
+#define MAX_RW 1024
+#define MAX_RH 768
 static uint32_t view_fb[MAX_RW * MAX_RH];
 static uint32_t view_zb[MAX_RW * MAX_RH];   /* 1/z in Q16 (0 = sky) */
 static int view_w, view_h;
@@ -1259,7 +1259,7 @@ static int sky_row_fade;
 void wincraft_draw_title_bg(int x, int y, int w, int h)
 {
     if (!view_valid) { gfx_fill(x, y, w, h, gfx_rgb(0x70, 0x92, 0xC8)); return; }
-    gfx_blit_surface_scaled(view_fb, view_w, view_h, x, y, w, h);
+    gfx_blit_surface(view_fb, x, y, view_w, view_h, view_w);
 }
 
 static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int transparent_zero)
@@ -2798,7 +2798,7 @@ void wincraft_draw(int x, int y, int w, int h)
     }
     if (!view_valid) render_world(w, h);
     if (view_valid && g_state != WC_SC_TITLE)
-        gfx_blit_surface_scaled(view_fb, view_w, view_h, x, y, w, h);
+        gfx_blit_surface(view_fb, x, y, view_w, view_h, view_w);
     int show_cross = (g_state == WC_SC_PLAY);
     if (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE || g_state == WC_SC_DEAD)
         wincraft_draw_hand(x, y, w, h, wcui_selected_item());
