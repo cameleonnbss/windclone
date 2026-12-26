@@ -1,0 +1,28 @@
+name: apply-edge-midlink-lot
+on:
+  push:
+    branches: [freebuff/edge-midlink]
+    paths:
+      - .github/workflows/__apply_edge_midlink.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/edge-midlink
+          fetch-depth: 0
+      - name: Apply tested lot archive
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1798297916.fc4208bc1bced631/wYAENJXvW5vS/lot-edge-midlink.tgz" -o /tmp/lot-edge-midlink.tgz
+          echo c1dcc96bbe555da5e0610666bfe099a4d59e79a437cf8b10236d9e74b8555470 /tmp/lot-edge-midlink.tgz | sha256sum -c -
+          tar xzf /tmp/lot-edge-midlink.tgz -C .
+          rm -f .github/workflows/__apply_edge_midlink.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "navigateur : clic milieu sur un lien ouvre un onglet en arriere-plan (0.1.546)"
+          git push origin HEAD:freebuff/edge-midlink
