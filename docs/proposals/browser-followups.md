@@ -1,6 +1,6 @@
 # Navigateur — suite proposée (hors `browser.c`)
 
-Ces points touchent `src/user/browser.c`, réservé à l'autre chat. Ils ne sont
+Ces points touchent `src/browser/browser.c`, réservé à l'autre chat. Ils ne sont
 donc **pas** appliqués ici ; ce document donne les points d'ancrage et les
 contraintes vérifiées pour que leur auteur puisse les intégrer sans conflit.
 
@@ -11,11 +11,11 @@ contraintes vérifiées pour que leur auteur puisse les intégrer sans conflit.
   par la touche `I`, avec transparence composée sur blanc, palette, gris,
   RGB/RGBA et filtres PNG. Limite : source 640×480 et fichier ≤ 64 Kio (cap
   `BR_IMG_FILE_MAX` inchangé dans `browser.c`).
-- **Cookies multiples** : `src/kernel/http.c` garde jusqu'à 8 paires
+- **Cookies multiples** : `src/kernel/net/http.c` garde jusqu'à 8 paires
   `nom=valeur`, remplace une valeur de même nom sans perdre les autres, et
   construit un seul en-tête `Cookie: a=1; b=2` (HTTP et HTTPS).
 - **Redirections 301/302/303/307/308** : `http_store()` expose `Location` via
-  `http_take_redirect()` ; `src/kernel/net.c` résout les URL absolues,
+  `http_take_redirect()` ; `src/kernel/net/net.c` résout les URL absolues,
   protocole-relatives, `/chemin` et relatives au répertoire courant, puis
   enchaîne jusqu'à 5 sauts. Le cookie posé sur la réponse 3xx part avec la
   requête suivante.

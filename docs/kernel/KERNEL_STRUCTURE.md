@@ -9,14 +9,18 @@ rangée par responsabilité dans `src/kernel/` :
 | `init/` | Point d'entrée `kernel.c`, séquence de boot et auto-tests. |
 | `arch/x86/` | GDT, IDT, stubs d'interruption, `thread_ctx_switch`, copies asm. |
 | `mm/` | `pmm.c` (pages), `buddy.c` (blocs contigus), `zones.c` (DMA/NORMAL, stats, auto-test), `paging.c` (4 niveaux, NX, USER, garde NULL), `kmalloc.c` (tas noyau), `mmap.c`. |
-| `kernel/` | `sched.c`, `proc.c`, `thread.c` (threads noyau, wait queues, mutex), `runqueue.c` (arbre rouge-noir), `syscall.c`, `module.c` (chargeur `.wcm`), ELF/PE, journal, énergie. |
+| `sched/` | `sched.c`, `proc.c`, `thread.c` (threads noyau, wait queues, mutex), `runqueue.c` (arbre rouge-noir). |
+| `kernel/` | `syscall.c`, `module.c` (chargeur `.wcm`), ELF/PE, descripteurs (`fds.c`), journal (`log.c`, `eventlog.c`), performance, énergie, démarrage. |
 | `fs/` | `vfs.c` (descripteurs), `mount.c` (montages + inodes), `tmpfs.c`, `fat.c`/`fat16.c`, `initrd.c`, `root_store.c`, `unixfs.c`, `procfs.c`. |
 | `drivers/` | Un fichier par pilote : clavier, souris (façade module), e1000, ATA/AHCI, disque, VBE/VGA, graphismes, timer, série, audio, PCI, RTC, plus `driver.c` (couche d'enregistrement). |
 | `net/` | `net.c` (ethernet/IPv4/UDP/DHCP), `tcp.c`, `socket.c` (sockets BSD), `http.c`, `dns.c`, `tls.c`. |
 | `ipc/` | `pipes.c` (tubes), `ipc.c` (files de messages et sémaphores avec attente). |
 | `crypto/` | AES, SHA, grand nombres, courbes EC, certificats, aléatoire. |
-| `lib/` | Chaînes, décompression, zip, enveloppes Rust, arbre rouge-noir, codecs média. |
-| `ui/` | Bureau, fenêtres, applications intégrées et shell. |
+| `lib/` | Chaînes, décompression, zip, enveloppes Rust, arbre rouge-noir, codecs média (`lib/media/`). |
+| `ui/desktop/` | Bureau, fenêtres, shell, Explorateur, Paramètres, Gestionnaire des tâches, mise à jour, installation, polices et icônes générées. |
+| `ui/apps/` | Applications fenêtrées (calculatrice, horloge, Bloc-notes, Paint, Lecteur multimédia, etc.). |
+| `ui/games/` | Jeux intégrés (WinCraft, DOOM, Tetris, Solitaire) et police pixel. |
+| `rust/` | Modules noyau en Rust `no_std` (`wc_text`, `wc_clock`, `wc_keys`, `wc_sched`, `wc_update`, `wc_json`). |
 | `include/` | En-têtes du noyau, contrats partagés (`wcabi.h`), API (driver, module, socket, mm, mount, thread, ipc). |
 | `modules/` (`src/modules/`) | Source du module `ps2mouse` (`mouse.c`) compilée en `build/mouse.wcm`. |
 

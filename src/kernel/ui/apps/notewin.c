@@ -1151,7 +1151,7 @@ static void tab_close_request(int idx)
 static void do_new(void){ reset_doc(); doc_enc=0; save_ansi=0; has_file=0; filename[0]='\0'; tab_save(); note_state_save(); }
 static int note_is_utf8_valid(const unsigned char *b, int n)
 {
-    /* Rust wc_text module (rust/wc_text.rs): strict RFC 3629 validation,
+    /* Rust wc_text module (src/kernel/rust/wc_text.rs): strict RFC 3629 validation,
      * including overlong forms, surrogates and the U+10FFFF ceiling. */
     return rust_utf8_is_valid(b, n);
 }

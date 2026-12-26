@@ -5213,7 +5213,7 @@ static int do_type(const char *line)
  * lying: a PE's headers name the CPU, the subsystem, the entry point, the
  * image size and - through a table the parser walks - the DLLs and functions
  * the program will ask for. None of that runs anything. The loader that would
- * is the Wine problem, and docs/WINDOWS-VM-PLAN.md says so.
+ * is the Wine problem, and docs/system/WINDOWS-VM-PLAN.md says so.
  *
  * The whole file is read into one kernel static because the VFS has no seek,
  * up to 6144 bytes. That is more than the writable store can hold (4096), so

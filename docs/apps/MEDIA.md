@@ -1,6 +1,6 @@
 # Lecteur multimédia Windows 11 (0.1.559)
 
-Le Lecteur multimédia (`src/kernel/mediawin.c`, commande `media`, entrée
+Le Lecteur multimédia (`src/kernel/ui/apps/mediawin.c`, commande `media`, entrée
 « Lecteur multimédia » du menu Démarrer) est une fenêtre Windows 11 avec
 barre de titre, liste de lecture, barre de progression cliquable, volume,
 lecture/pause, plein écran (`F`) et lecture des formats courants.

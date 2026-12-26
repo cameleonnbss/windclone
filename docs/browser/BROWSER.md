@@ -26,7 +26,7 @@ est visible.
   nouvelle fenetre navigateur (`wc_spawn_window`, repli nouvel onglet si
   echec). `struct wc_pointer_info.reserved` expose Ctrl (bit 0) et Maj (bit 1)
   depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` dans
-  `src/kernel/desktop.c` (seule retouche noyau). Scenario `edgemods`, capture
+  `src/kernel/ui/desktop/desktop.c` (seule retouche noyau). Scenario `edgemods`, capture
   `captures/edge-mods.png`.
 - 0.1.585 : fin du navigateur : ecran Cookies (menu trois points > Cookies)
   listant les cookies du site courant avec suppression d'un cookie,

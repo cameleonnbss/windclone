@@ -4,7 +4,7 @@
 
 | File | Purpose |
 |---|---|
-| `windclone-<version>.iso` | Live ISO: boots the desktop, carries the installer payload and starts the install wizard from the boot menu. Version comes from `src/kernel/version.h` (`WC_VERSION`). |
+| `windclone-<version>.iso` | Live ISO: boots the desktop, carries the installer payload and starts the install wizard from the boot menu. Version comes from `src/kernel/include/version.h` (`WC_VERSION`). |
 | `windclone.iso` | Symlink to `windclone-<version>.iso` for scripts that use the historical name. |
 | `build/windclone-base.iso` | Base system image: written raw to the target disk by the installer. No install payload. |
 

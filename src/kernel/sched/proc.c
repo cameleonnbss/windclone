@@ -526,7 +526,7 @@ static int proc_prio_clamp(int priority)
     return priority;
 }
 
-/* Scheduling policy lives in Rust (rust/wc_sched.rs) behind sched.c. These
+/* Scheduling policy lives in Rust (src/kernel/rust/wc_sched.rs) behind sched.c. These
  * two thin entry points keep the existing proc.c call sites readable. */
 static uint64_t proc_weight(int priority)
 {

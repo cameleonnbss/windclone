@@ -1,6 +1,6 @@
 /* WindClone — C ABI to the Rust wc_clock calendar service.
  *
- * wc_clock (rust/wc_clock.rs) is a no_std Rust module linked into the kernel.
+ * wc_clock (src/kernel/rust/wc_clock.rs) is a no_std Rust module linked into the kernel.
  * The RTC driver delegates month lengths, weekdays and civil-day numbers to
  * it; the boot self-test checks leap years, month ends and epoch arithmetic.
  *

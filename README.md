@@ -52,7 +52,7 @@ until the first stable 1.0.
   downloads a signed-by-hash package (`update.wcup`), verifies its SHA-256 and
   applies it at the next boot; About then shows the new version. `wc-fsck.py`
   checks, repairs and resizes the data partition, and a corrupted store at boot
-  shows a recovery banner. See [docs/ISO.md](docs/ISO.md).
+  shows a recovery banner. See [docs/system/ISO.md](docs/system/ISO.md).
 - **Several user accounts.** Settings > Comptes adds accounts with an optional
   password. The sign-in screen lists every account, and Ctrl+Alt+Suppr opens a
   security screen to lock the session, switch user, open Task Manager, restart
@@ -262,7 +262,7 @@ The result is `windclone-<version>.iso` (for 0.1.447:
 for scripts. It is a hybrid image that boots from CD or USB on BIOS and UEFI
 machines and carries the installer payload (`boot/install.img`), the boot menu
 entry `Installer WindClone` and the safe-mode entry. The contents, labels and
-checks are documented in [docs/ISO.md](docs/ISO.md); `build/iso-manifest.txt`
+checks are documented in [docs/system/ISO.md](docs/system/ISO.md); `build/iso-manifest.txt`
 lists every file with its SHA-256, and `make verify-iso` checks the ISO name,
 menu and that it still boots in QEMU (BIOS and UEFI).
 
@@ -311,7 +311,7 @@ automatique)`, answer file `config/autoinstall.cfg`, overridable with
 `.password=` on the kernel command line) and a recovery console
 (`/WindClone (console de recuperation)`: fsck, boot repair, MBR entry
 restore). The update check reads the public GitHub releases API and verifies
-the package SHA-256. See [docs/ISO.md](docs/ISO.md).
+the package SHA-256. See [docs/system/ISO.md](docs/system/ISO.md).
 
 ## Use
 
@@ -425,7 +425,7 @@ This roadmap is a direction, not a promise of dates.
 ## Contributing
 
 Contributions are welcome, especially bug reports with a reproduction path and
-small, focused patches. Read [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)
+small, focused patches. Read [docs/dev/CONTRIBUTING.md](docs/dev/CONTRIBUTING.md)
 before you start.
 
 - Keep the kernel freestanding: no libc, no SSE in kernel code.

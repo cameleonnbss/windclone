@@ -10,7 +10,7 @@
  *
  * This file reads all of that and nothing else. It does not map sections, it
  * does not resolve imports, and it cannot run the program: a PE loader needs a
- * Windows-shaped kernel underneath it (see docs/WINDOWS-VM-PLAN.md). What it
+ * Windows-shaped kernel underneath it (see docs/system/WINDOWS-VM-PLAN.md). What it
  * can do honestly is answer `file hello.exe`, the same first question a person
  * asks before trying to run a binary they downloaded. Inspection before
  * execution is the order the roadmap chose on purpose.

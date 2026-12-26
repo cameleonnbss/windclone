@@ -394,7 +394,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       handed over, so a changed byte had nowhere to go. Any "text editor" built
       on that would have been a screenshot of a save dialog. This is the store
       that makes `write` mean something, and it is deliberately small:
-      - **`tmpfs`** (`src/kernel/tmpfs.c`) — a fixed pool of 8 × 4 KiB named
+      - **`tmpfs`** (`src/kernel/fs/tmpfs.c`) — a fixed pool of 8 × 4 KiB named
         blobs in the kernel's own `.bss`. Static on purpose: `vfs.c`'s rule is
         that nothing allocates on the syscall path, because a syscall runs in
         whatever interrupt state the program left. **RAM only — a reboot
@@ -951,7 +951,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
 *Goal: use the right tool per layer (the "asm/C/C++/Rust" promise).*
 
 - [ ] Rust driver scaffolding (no_std) behind a stable C ABI
-- [x] Rust no_std kernel module behind a C ABI: `rust/wc_text.rs` (safe UTF-8 validation + code points, used by Notepad, boot self-test, `make test-rust`) — v0.1.480
+- [x] Rust no_std kernel module behind a C ABI: `src/kernel/rust/wc_text.rs` (safe UTF-8 validation + code points, used by Notepad, boot self-test, `make test-rust`) — v0.1.480
 - [ ] First driver rewritten in Rust: keyboard
 - [x] C++ usable in userland: freestanding runtime, RAII, virtual objects and real exceptions in ring 3 (`/bin/expr`, `make test-cxx`) — v0.1.479
 - [ ] `rustfmt`/`clippy` + `cargo` added to CI
@@ -1039,7 +1039,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       still open after the process is reaped. Out of scope here: per-window *input*
       (the keyboard is still owned by the shell's line editor) — this release is
       about where a program's output goes, not about giving each program focus.
-- [x] One version string. `src/kernel/version.h` is what the status window, the
+- [x] One version string. `src/kernel/include/version.h` is what the status window, the
       taskbar and `about` all draw, and the kernel says it on the boot log —
       which the test reads back out of that header, so a number a release left
       behind fails the run. Until now the desktop drew "0.1.0" and `about`
@@ -1873,7 +1873,7 @@ Legend: ✅ done · 🔄 in progress · ⏳ not started
       a stdlib depth this userland does not have (inflate landed in v0.1.35, so
       a compressed wheel can be unpacked); TLS itself landed in v0.1.67 but
       without a CA store, so PyPI's chain would still be unverified; the
-      sequence and why are in `docs/WINDOWS-VM-PLAN.md`.
+      sequence and why are in `docs/system/WINDOWS-VM-PLAN.md`.
 - [x] `file <path>` reports a PE (machine, subsystem, imports) — inspection is
       honest; execution is the Wine problem and is not on this roadmap
       (v0.1.66, above)

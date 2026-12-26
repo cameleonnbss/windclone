@@ -9,21 +9,21 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales, joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
-| `src/kernel/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, ciel dégradé, soleil, lune, nuages, panorama du titre |
-| `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, inventaire (panneau 352×332, grille 3×9 puis barre rapide, panneau de recettes 294 px), établi, coffre, four, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
-| `src/kernel/wcfont.c`, `src/kernel/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
-| `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/wcfont.c/.h` |
-| `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
-| `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
-| `src/kernel/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
-| `src/kernel/wincraft_caves.h` | C | Étape 14 : règles pures des grottes (cavernes + tunnels, plafond fermé, lave sous Y ≤ 7), minerais par profondeur (charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant Y ≤ 8) et niveau d'émission des sources de lumière, partagées jeu / test hôte |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales, joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, ciel dégradé, soleil, lune, nuages, panorama du titre |
+| `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, inventaire (panneau 352×332, grille 3×9 puis barre rapide, panneau de recettes 294 px), établi, coffre, four, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
+| `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
+| `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/ui/games/wcfont.c/.h` |
+| `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
+| `src/kernel/include/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
+| `src/kernel/include/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
+| `src/kernel/include/wincraft_caves.h` | C | Étape 14 : règles pures des grottes (cavernes + tunnels, plafond fermé, lave sous Y ≤ 7), minerais par profondeur (charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant Y ≤ 8) et niveau d'émission des sources de lumière, partagées jeu / test hôte |
 | `tests/cxx/wincraft_caves_test.cpp` | C++ | Test hôte des grottes, minerais et lumière (77 vérifications) |
 | `tests/cxx/wincraft_biomes_test.cpp` | C++ | Test hôte des biomes (seuils de climat, règles de rivage, table des biomes, balayage complet) |
-| `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
+| `src/kernel/include/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
 | `tests/cxx/wincraft_survival_test.cpp` | C++ | Test hôte des règles de survie (faim, régénération, famine, chute, mort) |
-| `src/kernel/wincraft_survival.h` | C | Règles de survie partagées jeu / test hôte |
+| `src/kernel/include/wincraft_survival.h` | C | Règles de survie partagées jeu / test hôte |
 | `tools/tests/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
 
 Le rendu est une vraie vue 3D en perspective : champ de vision de 70°, œil à
@@ -164,7 +164,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
   clic sur du charbon pour le carburant (1 charbon = 8 cuissons), barre de
   cuisson, 1,5 s par objet ; lingots de fer et d'or, verre, pierre.
 - Survie : 20 points de vie, 20 points de faim, régénération, dégâts de chute,
-  écran de mort avec réapparition. Règles dans `src/kernel/wincraft_survival.h`,
+  écran de mort avec réapparition. Règles dans `src/kernel/include/wincraft_survival.h`,
   partagées entre le jeu et le test hôte `wincraft_survival_test` :
   - faim : 1 point perdu toutes les 2500 ticks (25 s) ; le pain rend 5 points
     (plafonné à 20) ;

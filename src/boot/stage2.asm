@@ -6,7 +6,7 @@
 ;
 ; Real bootloaders grow through exactly these stages; the next ones
 ; (A20 gate, switching to protected mode, then long mode) are what
-; Limine already does for our ISO — see docs/ROADMAP.md.
+; Limine already does for our ISO — see docs/dev/ROADMAP.md.
 ;
 ; SPDX-License-Identifier: MIT
 

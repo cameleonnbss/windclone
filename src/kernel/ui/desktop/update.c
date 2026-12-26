@@ -10,7 +10,7 @@
 #include "string.h"
 #include "kassert.h"
 
-/* rust/wc_update.rs: header parsing, version/length checks and SHA-256 over
+/* src/kernel/rust/wc_update.rs: header parsing, version/length checks and SHA-256 over
  * the payload are implemented in no_std Rust and reached through this C ABI. */
 extern int wc_upd_verify(const uint8_t *buf, int len, char *ver_out,
                          int ver_cap, int *payload_off, int *payload_len);

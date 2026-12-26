@@ -158,9 +158,9 @@ build/%.asm.o: src/kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -o $@ $<
 
-# Rust kernel module (v0.1.480): rust/wc_text.rs is no_std safe-code UTF-8
+# Rust kernel module (v0.1.480): src/kernel/rust/wc_text.rs is no_std safe-code UTF-8
 # validation shared with Notepad. rustc emits one relocatable object with no
-# SSE, kernel code model and abort panics; src/kernel/rust_text.c wraps it
+# SSE, kernel code model and abort panics; src/kernel/lib/rust_text.c wraps it
 # with a C ABI and the panic/self-test glue. `make test-rust` runs the same
 # source under the hosted test harness.
 RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
@@ -168,7 +168,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs rust/wc_sched.rs rust/wc_update.rs rust/wc_json.rs
+build/wc_text.o: src/kernel/rust/wc_text.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_json.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -522,27 +522,27 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 test-python: windclone.iso tools/tests/test-python.py
 	python3 tools/tests/test-python.py windclone.iso
 
-build/wc_text_test: rust/wc_text.rs
+build/wc_text_test: src/kernel/rust/wc_text.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_clock_test: rust/wc_clock.rs
+build/wc_clock_test: src/kernel/rust/wc_clock.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_keys_test: rust/wc_keys.rs
+build/wc_keys_test: src/kernel/rust/wc_keys.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_sched_test: rust/wc_sched.rs
+build/wc_sched_test: src/kernel/rust/wc_sched.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_update_test: rust/wc_update.rs
+build/wc_update_test: src/kernel/rust/wc_update.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_json_test: rust/wc_json.rs
+build/wc_json_test: src/kernel/rust/wc_json.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 

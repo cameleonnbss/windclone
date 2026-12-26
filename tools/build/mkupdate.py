@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a WindClone update repository: version.txt + update.wcup.
 
-The package format is described in src/kernel/update.h:
+The package format is described in src/kernel/include/update.h:
 
     WCUPD1
     version=<new version>
@@ -10,7 +10,7 @@ The package format is described in src/kernel/update.h:
 
     <ustar tar payload>
 
-The payload carries the files the boot-time installer (src/kernel/update.c)
+The payload carries the files the boot-time installer (src/kernel/ui/desktop/update.c)
 extracts into the persistent store. This tool is used by the CI update
 scenario and can seed any static HTTP server (tools/wcweb.py).
 

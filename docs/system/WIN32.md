@@ -16,14 +16,14 @@ volontairement limité : un programme à la fois, synchrone, sans SEH.
 
 | Fichier | Rôle |
 |---|---|
-| `src/kernel/win32_api.h` | Table unique des API : identifiant numérique, DLL, nom exporté. C'est la source de vérité pour les stubs de la DLL et les bibliothèques d'import. |
+| `src/kernel/include/win32_api.h` | Table unique des API : identifiant numérique, DLL, nom exporté. C'est la source de vérité pour les stubs de la DLL et les bibliothèques d'import. |
 | `tools/assets/make-win32-dll.py` | Génère depuis `win32_api.h` : `build/win32_stubs.S` (un stub par API), `build/win32.def`, `build/kernel32.def`, `build/user32.def`, `build/gdi32.def`. |
 | `build/win32.dll` | Vraie DLL PE32+ produite par mingw-w64 (`dlltool` + `ld --dll`), base d'image `0x50000000`. Chaque stub fait `mov $id,%r10d; mov $97,%eax; int $0x80; ret`. |
-| `src/kernel/pe_run.c` | Chargeur PE32+ : lecture, sections, imports, relocations, TLS/TEB/PEB, allocation des pages ring 3, libération à la sortie. |
-| `src/kernel/win32.c` | Runtime noyau de la couche Win32 : implémentation des API, tas, fichiers, console, fenêtres et upcall `WM_PAINT`. |
-| `src/kernel/wcabi.h` | Nouveaux appels système : `SYS_WIN32` (97) et `SYS_WIN32_RET` (98). |
-| `src/kernel/shell.c` | `perun <fichier.exe> [args]`, lancement direct d'un `*.exe`, `run`, et `explorer <chemin>` (même code que le double-clic de l'Explorateur). |
-| `src/kernel/explorer.c` | Un `.exe` MZ ouvert depuis l'Explorateur est passé à `perun <chemin>`; sinon l'ancien comportement est conservé. |
+| `src/kernel/kernel/pe_run.c` | Chargeur PE32+ : lecture, sections, imports, relocations, TLS/TEB/PEB, allocation des pages ring 3, libération à la sortie. |
+| `src/kernel/kernel/win32.c` | Runtime noyau de la couche Win32 : implémentation des API, tas, fichiers, console, fenêtres et upcall `WM_PAINT`. |
+| `src/kernel/include/wcabi.h` | Nouveaux appels système : `SYS_WIN32` (97) et `SYS_WIN32_RET` (98). |
+| `src/kernel/ui/desktop/shell.c` | `perun <fichier.exe> [args]`, lancement direct d'un `*.exe`, `run`, et `explorer <chemin>` (même code que le double-clic de l'Explorateur). |
+| `src/kernel/ui/desktop/explorer.c` | Un `.exe` MZ ouvert depuis l'Explorateur est passé à `perun <chemin>`; sinon l'ancien comportement est conservé. |
 | `tests/pe/hello_console.c`, `hello_console_tls.S` | Exemple console : imports, relocation DIR64, TLS avec callback, tas, fichiers, `GetTickCount`/`Sleep`, `ExitProcess(7)`. |
 | `tests/pe/hello_window.c` | Exemple fenêtre : classe, `MessageBoxA`, `CreateWindowExA`, `ShowWindow`, boucle `GetMessageA`/`DispatchMessageA`, peinture `BeginPaint`/`FillRect`/`TextOutA`/`EndPaint`. |
 | `tests/pe/hello_dll.c` | Vraie DLL PE32+ (`HelloDll.dll`) : exports `DllBanner`, `AddNumbers`, `DllGreet`, `DllMainCRTStartup`/`DllMain` qui journalise attach et detach. |
@@ -156,7 +156,7 @@ dans la surface raster.
 | `user32.dll` | `RegisterClassA`, `CreateWindowExA`, `DefWindowProcA`, `ShowWindow`, `UpdateWindow`, `GetMessageA`, `DispatchMessageA`, `MessageBoxA`, `PostQuitMessage`, `DestroyWindow`, `BeginPaint`, `EndPaint`, `GetClientRect`, `InvalidateRect` |
 | `gdi32.dll` | `FillRect`, `TextOutA`, `CreateSolidBrush` |
 
-Les identifiants numériques sont dans `src/kernel/win32_api.h` (1 à 40).
+Les identifiants numériques sont dans `src/kernel/include/win32_api.h` (1 à 40).
 Les pointeurs utilisateur sont vérifiés (plage utilisateur, bits `PRESENT` et
 `USER`, `WRITE` pour les sorties) avant chaque lecture ou écriture du noyau.
 `CreateFileA` s'appuie sur le VFS de WindClone : chemins Unix-like (`/tmp/...`,

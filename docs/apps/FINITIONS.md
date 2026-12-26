@@ -1,8 +1,8 @@
 # Animations et finitions Windows 11 (0.1.565)
 
 Ce lot complète les transitions déjà présentes dans le bureau
-(`src/kernel/desktop.c`) et ajoute une finition animée au menu Démarrer
-(`src/kernel/startmenu.c`). Toutes respectent le réglage « effets
+(`src/kernel/ui/desktop/desktop.c`) et ajoute une finition animée au menu Démarrer
+(`src/kernel/ui/desktop/startmenu.c`). Toutes respectent le réglage « effets
 d'animation » (`ui_anim`, basculé par `desktop_set_anim` et journalisé
 `wm: animations on/off`).
 

@@ -3,7 +3,7 @@
  * proc.c owns the process table and the switch; sched.c holds the policy
  * calls that decide weights, levels, quanta, the next READY task and the
  * timer-preemption rule. Those decisions are implemented in no_std Rust
- * (rust/wc_sched.rs) and reached through the C ABI exported there.
+ * (src/kernel/rust/wc_sched.rs) and reached through the C ABI exported there.
  *
  * SPDX-License-Identifier: MIT
  */

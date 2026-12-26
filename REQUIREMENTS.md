@@ -20,7 +20,7 @@ still boots on anything.
 sudo apt-get install -y \
   build-essential \   # gcc, g++, ld, make, coreutils (g++ builds the C++ runtime)
   nasm \              # assembler for src/boot/*.asm and src/kernel/*.asm
-  rustc \             # Rust kernel module (rust/wc_text.rs) + make test-rust
+  rustc \             # Rust kernel module (src/kernel/rust/wc_text.rs) + make test-rust
   xorriso \           # hybrid ISO-9660 masterizer (El Torito BIOS+UEFI)
   qemu-system-x86 \   # local + CI boot testing
   ovmf \              # UEFI firmware for QEMU testing
@@ -80,7 +80,7 @@ the roadmap leans on:
 2. x86_64 assembly basics (real vs long mode, `in`/`out`) → `src/boot/`
 3. Paging, GDT/IDT → roadmap phases 2–3 (OSDev wiki is the textbook)
 4. ELF file format → userland process loading
-5. Rust ownership and `no_std` → `rust/wc_text.rs` (UTF-8 validation shared with Notepad) and roadmap phase 6
+5. Rust ownership and `no_std` → `src/kernel/rust/wc_text.rs` (UTF-8 validation shared with Notepad) and roadmap phase 6
 
 ## 7. CI
 

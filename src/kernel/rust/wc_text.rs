@@ -8,21 +8,21 @@
 //!
 //! Build (kernel object):
 //!   rustc --edition=2021 --crate-type=lib --emit=obj -C opt-level=2 \
-//!         -C panic=abort -C code-model=kernel ... -o build/wc_text.o rust/wc_text.rs
+//!         -C panic=abort -C code-model=kernel ... -o build/wc_text.o src/kernel/rust/wc_text.rs
 //! Tests (hosted std test harness): `make test-rust`.
 //!
 //! SPDX-License-Identifier: MIT
 
 #![cfg_attr(not(test), no_std)]
 
-// The calendar service (rust/wc_clock.rs) is compiled as a module of this
+// The calendar service (src/kernel/rust/wc_clock.rs) is compiled as a module of this
 // crate so the kernel image carries one Rust panic handler. Its exported
 // wc_cal_* C symbols are called by src/kernel/rust_clock.c.
 #[path = "wc_clock.rs"]
 #[allow(dead_code)]
 mod wc_clock;
 
-// The PS/2 keyboard layout and CSI encoder (rust/wc_keys.rs) is the second
+// The PS/2 keyboard layout and CSI encoder (src/kernel/rust/wc_keys.rs) is the second
 // service module: IRQ1 decoding in src/kernel/keyboard.c calls its C ABI.
 #[path = "wc_keys.rs"]
 #[allow(dead_code)]
@@ -33,13 +33,13 @@ mod wc_keys;
 #[allow(dead_code)]
 mod wc_json;
 
-// The process scheduler policy (rust/wc_sched.rs) is called by sched.c for
+// The process scheduler policy (src/kernel/rust/wc_sched.rs) is called by sched.c for
 // weights, levels, quanta, the READY pick and the preemption rule.
 #[path = "wc_sched.rs"]
 #[allow(dead_code)]
 mod wc_sched;
 
-// The staged update package verifier (rust/wc_update.rs) is called by
+// The staged update package verifier (src/kernel/rust/wc_update.rs) is called by
 // update.c: header parsing, version check, bounds and SHA-256 verification.
 #[path = "wc_update.rs"]
 #[allow(dead_code)]

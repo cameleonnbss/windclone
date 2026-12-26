@@ -134,7 +134,7 @@ file for writing returns `-EPERM`.
 
 ## ELF loader
 
-`src/kernel/elf.c` loads ELF64 `ET_EXEC` and `ET_DYN` (PIE) images, validates
+`src/kernel/kernel/elf.c` loads ELF64 `ET_EXEC` and `ET_DYN` (PIE) images, validates
 the header and program headers, maps each `PT_LOAD` segment page by page with
 its protection bits, zeroes `p_memsz - p_filesz` (`.bss`), builds an initial
 user stack with `argc`, `argv` and `envp`, and enters ring 3 at `e_entry`.
@@ -655,7 +655,7 @@ To add another Rust component:
 2. add a `build/<name>` rule in `Makefile` that calls
    `tools/build/build-rust.sh src/rust/<name>.rs $@`;
 3. copy `build/<name>` in `tools/build/mkinitrd.sh` (guarded by `[ -f ... ]`), and
-   add the name to `unix_only_bin()` in `src/kernel/startmenu.c` if it is a
+   add the name to `unix_only_bin()` in `src/kernel/ui/desktop/startmenu.c` if it is a
    Unix-only command so the Windows application menu does not change.
 
 ## Build and test
@@ -685,7 +685,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   `SYS_SETGID` (108). Seul root peut changer d'identité ; un compte normal peut
   seulement redonner son propre uid/gid. Pas d'identités sauvegardées
   (`seteuid`), pas de groupes supplémentaires : un seul gid primaire.
-- Contrôle des droits dans le VFS (`src/kernel/perm.h`) : lecture, écriture et
+- Contrôle des droits dans le VFS (`src/kernel/include/perm.h`) : lecture, écriture et
   `access()` appliquent les bits propriétaire/groupe/autre (propriétaire si
   uid égal, sinon groupe si gid égal, sinon autre) ; root contourne. Un fichier
   créé appartient à son créateur avec le mode 0644 passé par son `umask`.

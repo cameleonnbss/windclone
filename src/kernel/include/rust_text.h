@@ -1,6 +1,6 @@
 /* WindClone — C ABI to the Rust wc_text module.
  *
- * wc_text (rust/wc_text.rs) is a no_std, safe-code UTF-8 validator and
+ * wc_text (src/kernel/rust/wc_text.rs) is a no_std, safe-code UTF-8 validator and
  * code-point counter linked straight into the kernel image. Notepad uses it
  * to decide UTF-8 vs Windows-1252 input; the boot self-test exercises both
  * entry points before userland starts.

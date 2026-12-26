@@ -370,7 +370,7 @@ void rtc_sync_epoch(uint64_t epoch)
  * four, except centuries, except every fourth century. A year that is not one
  * and a month that is not one are refused (0), because a grid built on a
  * nonsensical month has no honest number of rows. The arithmetic itself is
- * the Rust wc_clock service (rust/wc_clock.rs). */
+ * the Rust wc_clock service (src/kernel/rust/wc_clock.rs). */
 int rtc_month_days(int year, int month)
 {
     return rust_cal_month_days(year, month);

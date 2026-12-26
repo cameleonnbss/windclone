@@ -18,9 +18,9 @@ safe to use after every release.
 |---|---|---|
 | Storage | **no hard disk**, DVD holds the ISO | WindClone has no block-device driver. Its only writable store is tmpfs, so a virtual disk would be a device the guest cannot open. Everything boots from the ISO and nothing survives a power off. |
 | Boot order | DVD first | The image is a hybrid ISO with Limine's MBR, so a BIOS boot reads the catalog directly. |
-| NIC | **Intel PRO/1000 MT Desktop (82540EM)**, NAT | That is the e1000 the kernel drives (`src/kernel/e1000.c`). Any other emulated chip is a device WindClone will never find on the PCI bus. |
+| NIC | **Intel PRO/1000 MT Desktop (82540EM)**, NAT | That is the e1000 the kernel drives (`src/kernel/drivers/e1000.c`). Any other emulated chip is a device WindClone will never find on the PCI bus. |
 | Serial | UART0, COM1 `0x3F8`, output to a host file | The 16550 the kernel logs to. A VirtualBox boot then produces the same serial transcript the QEMU suite greps, which is how you compare the two. |
-| Input | PS/2 mouse and keyboard | The only controllers the kernel decodes (`src/kernel/keyboard.c`, `src/kernel/mouse.c`). |
+| Input | PS/2 mouse and keyboard | The only controllers the kernel decodes (`src/kernel/drivers/keyboard.c`, `src/modules/mouse.c`). |
 | Memory / CPU / VRAM | 512 MB, 2 vCPU, 128 MB | Matches what the QEMU tests give the image, and the kernel's heap reservation is sized against it. |
 | Audio, USB | off | No driver exists for either; enabling them only adds devices the kernel has to ignore. |
 

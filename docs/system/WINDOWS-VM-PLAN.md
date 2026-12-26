@@ -479,7 +479,7 @@ version of that sentence is true.
 
 ## VirtualBox
 
-[`../tools/vm/virtualbox/create-windclone-vm.cmd`](../tools/vm/virtualbox/create-windclone-vm.cmd)
+[`tools/vm/virtualbox/create-windclone-vm.cmd`](../../tools/vm/virtualbox/create-windclone-vm.cmd)
 builds the VM with the settings WindClone actually needs, and every choice in it
 is a fact about this OS rather than a default:
 

@@ -104,7 +104,7 @@ panorama 512×256 du menu titre est peint par programme et défile en continu
 derrière le menu.
 
 ### 13. Biomes
-`src/kernel/wincraft_biomes.h` définit le climat (`wc_biome_climate(temp, humid)`) :
+`src/kernel/include/wincraft_biomes.h` définit le climat (`wc_biome_climate(temp, humid)`) :
 neige si température < −26, désert si température > 30 et humidité < −4, forêt
 si humidité > 12, plaines sinon. `wc_biome_classify(height, temp, humid, sea)`
 donnen océan sous le niveau de la mer, plage jusqu'à mer + 1, puis le climat.
@@ -117,7 +117,7 @@ herbe, fleurs et cactus selon `wc_biomes[biome]`. Le journal série note
 testées dans `tests/cxx/wincraft_biomes_test.cpp`.
 
 ### 14. Grottes, minerais, torches et lumière
-`src/kernel/wincraft_caves.h` : `wc_cave_carve(cheese, t1, t2, y, h)` — un
+`src/kernel/include/wincraft_caves.h` : `wc_cave_carve(cheese, t1, t2, y, h)` — un
 champ « fromage » (bruit 3D échelle 12, seuil 14 + y/2 sous Y ≤ 22) et deux
 champs de tunnels croisés (échelle 26, |n| < 8) ; caverne si l'un des deux
 est vrai ; résultat `WC_CAVE_NONE` (garde le bloc), `WC_CAVE_AIR` ou

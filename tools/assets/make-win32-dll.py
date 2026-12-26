@@ -28,7 +28,7 @@ OUT = os.path.join(ROOT, "build")
 
 RE_API = re.compile(r"^#define\s+WIN32_API_(\w+)\s+(\d+)\s*/\*\s*(\w+)\s*\*/")
 
-# The syscall number lives in one place: src/kernel/wcabi.h. 91 and 92 are
+# The syscall number lives in one place: src/kernel/include/wcabi.h. 91 and 92 are
 # SYS_FCNTL and SYS_SIGACTION on main, so the Win32 bridge starts at 97.
 with open(os.path.join(ROOT, "src", "kernel", "include", "wcabi.h"), encoding="utf-8") as _fh:
     _m = re.search(r"#define\s+SYS_WIN32\s+(\d+)", _fh.read())

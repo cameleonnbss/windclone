@@ -54,7 +54,7 @@ les jours. Le projet reste en **BÊTA** jusqu'à la première version stable 1.0
   SHA-256 et l'installe au redémarrage ; À propos affiche alors la nouvelle
   version. `wc-fsck.py` vérifie, répare et redimensionne la partition de
   données, et un stockage corrompu au démarrage affiche un bandeau de
-  récupération. Voir [docs/ISO.md](docs/ISO.md).
+  récupération. Voir [docs/system/ISO.md](docs/system/ISO.md).
 - **Plusieurs comptes utilisateurs.** Paramètres > Comptes ajoute des comptes
   avec un mot de passe facultatif. L'écran de connexion liste tous les comptes,
   et Ctrl+Alt+Suppr ouvre un écran de sécurité pour verrouiller la session,
@@ -276,7 +276,7 @@ lien symbolique pour les scripts. C'est une image hybride qui démarre depuis un
 CD ou une clé USB sur les machines BIOS et UEFI et qui contient la charge de
 l'installeur (`boot/install.img`), l'entrée de menu `Installer WindClone` et
 l'entrée mode sans échec. Le contenu, les labels et les vérifications sont
-documentés dans [docs/ISO.md](docs/ISO.md) ; `build/iso-manifest.txt` liste
+documentés dans [docs/system/ISO.md](docs/system/ISO.md) ; `build/iso-manifest.txt` liste
 chaque fichier avec son SHA-256, et `make verify-iso` vérifie le nom de l'ISO,
 le menu et qu'elle démarre toujours dans QEMU (BIOS et UEFI).
 
@@ -326,7 +326,7 @@ surchargeable par `autoinstall.lang=`, `.keyboard=`, `.disk=`, `.partition=`,
 récupération (`/WindClone (console de recuperation)` : fsck, réparation du
 démarrage, restauration de l'entrée MBR). Le contrôle de version lit l'API
 publique des releases GitHub et vérifie le SHA-256 du paquet. Voir
-[docs/ISO.md](docs/ISO.md).
+[docs/system/ISO.md](docs/system/ISO.md).
 
 ## Utilisation
 
@@ -453,7 +453,7 @@ Cette feuille de route donne une direction, pas des dates.
 
 Les contributions sont bienvenues, en particulier les rapports de bug avec un
 chemin de reproduction et les petits correctifs ciblés. Lisez
-[docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) avant de commencer.
+[docs/dev/CONTRIBUTING.md](docs/dev/CONTRIBUTING.md) avant de commencer.
 
 - Gardez le noyau autonome : pas de libc, pas de SSE dans le code noyau.
 - Ajoutez ou mettez à jour un test pour tout comportement qui peut régresser.

@@ -102,7 +102,7 @@ static int kb_read(uint8_t *b)
 /* --- scan code set 1 -> US layout ------------------------------------- */
 
 /* Layout tables (US QWERTY, AZERTY, Shift, Caps, Ctrl) live in Rust:
- * rust/wc_keys.rs, exposed through rust_kbd_char(). */
+ * src/kernel/rust/wc_keys.rs, exposed through rust_kbd_char(). */
 #define MAP_SIZE 0x45   /* make codes we know stop at 0x44 (F10) */
 
 static int kb_azerty;
@@ -361,7 +361,7 @@ static void kb_extended(uint8_t base)
         return;
     }
     /* xterm CSI encoding for arrows/Home/End/Delete/PageUp/PageDown lives
-     * in Rust (rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
+     * in Rust (src/kernel/rust/wc_keys.rs); modifier bits: Shift=1, Alt=2, Ctrl=4. */
     int mod = 0;
     if (shift_down) mod |= 1;
     if (alt_down)   mod |= 2;
@@ -769,7 +769,7 @@ static void keyboard_decode(uint8_t sc)
         return;
     }
 
-    /* Layout + Shift/Caps/Ctrl letter rules are in Rust (rust/wc_keys.rs).
+    /* Layout + Shift/Caps/Ctrl letter rules are in Rust (src/kernel/rust/wc_keys.rs).
      * Ctrl+Z/Ctrl+Y come back as sentinels so the desktop maps them to its
      * Undo/Redo events; Ctrl+non-letter is swallowed there, not typed. */
     int mapped = rust_kbd_char(base, kb_azerty, shift_down, caps_lock, ctrl_down);

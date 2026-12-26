@@ -31,7 +31,7 @@ Le jeu DOOM de WindClone est le moteur **doomgeneric** (portage libre de
 Chocolate Doom / id Software) avec les données de jeu **Freedoom, phase 1**
 (contenu libre, aucun fichier d'id Software). Les sources du moteur sont
 versionnées dans `vendor/doom/` ; le WAD est dans `resources/games/freedoom1.wad`.
-Voir `docs/DOOM.md`.
+Voir `docs/games/DOOM.md`.
 
 | Contenu | Origine | Licence |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Voir `docs/DOOM.md`.
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
 distribué sous GPL-2.0 en ce qui concerne ce moteur (le reste du système reste
 sous MIT) ; les sources complètes correspondantes sont ce dépôt, y compris
-`vendor/doom/` et les modifications listées dans `docs/DOOM.md`.
+`vendor/doom/` et les modifications listées dans `docs/games/DOOM.md`.
 
 « DOOM » est une marque de id Software. WindClone n'est ni affilié ni approuvé
 par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
@@ -56,7 +56,7 @@ Jeux originaux de WindClone, écrits pour ce dépôt (MIT) : `src/kernel/ui/game
 et `src/kernel/ui/games/solitaire.c` — règles, dessin, clavier et clics maison, aucune
 ressource externe. Icônes : glyphes Segoe Fluent 0xEA86 (pièce de puzzle) et
 0xEB51 (cœur) rastérisés par `tools/assets/mkicons.py`, utilisés comme le reste du
-bureau. Voir `docs/TETRIS.md` et `docs/SOLITAIRE.md`.
+bureau. Voir `docs/games/TETRIS.md` et `docs/games/SOLITAIRE.md`.
 
 ## Ressources libres du bureau
 

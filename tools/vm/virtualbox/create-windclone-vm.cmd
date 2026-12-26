@@ -11,7 +11,7 @@ rem     writable store is tmpfs, so a disk would be dead weight and a lie
 rem   * DVD drive holds the hybrid ISO; the image boots from it through
 rem     Limine's MBR (BIOS) - the EFI/OVMF entry is the optional switch below
 rem   * NIC type 82540EM is the e1000 chip the kernel actually drives
-rem     (src/kernel/e1000.c); VirtualBox's Intel PRO/1000 MT Desktop is that
+rem     (src/kernel/drivers/e1000.c); VirtualBox's Intel PRO/1000 MT Desktop is that
 rem     device, so the guest's ARP/DHCP/TCP path is talking to a NIC it knows
 rem   * UART0 is COM1 at 0x3F8, the 16550 the kernel logs to - file-enabled so
 rem     the serial log lands on the host and can be compared with QEMU's
@@ -68,5 +68,5 @@ echo.
 echo Honest note: WindClone boots, shows its desktop, runs programs and answers
 echo over its e1000 NIC, but it has no disk driver - nothing the guest writes
 echo survives a power off, and there is no way to install it. See
-echo docs/WINDOWS-VM-PLAN.md and docs/ROADMAP.md ("A block device driver").
+echo docs/system/WINDOWS-VM-PLAN.md and docs/dev/ROADMAP.md ("A block device driver").
 endlocal

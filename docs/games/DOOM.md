@@ -16,12 +16,12 @@ démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 | Fichier | Rôle |
 | --- | --- |
 | `vendor/doom/` | Sources du moteur (79 fichiers `.c`, en-têtes, `LICENSE` GPL-2.0, `README.doomgeneric.md`). Patchs WindClone : conversion des flottants en entiers pour compiler sans SSE (`g_game.c`, `m_config.c`, `v_video.c`) |
-| `vendor/doom/wclib/` | Petits en-têtes libc (stdio, stdlib, string, ctype, math, errno…) qui déclarent ce que `src/kernel/doom_libc.c` fournit |
-| `src/kernel/doom_libc.c` | Bibliothèque C minimale du moteur : `fopen`/`fread`/`fseek` sur l'initrd (lecture seule), `malloc`/`free` sur le tas du noyau (`kmalloc`), `printf` vers le journal série, `exit()` qui revient au bureau par `longjmp`, tri, chaînes |
-| `src/kernel/doom_wc.c` | Portage : `DG_Init`, `DG_DrawFrame`, `DG_SleepMs` (pauses `hlt` sur le minuteur 100 Hz), `DG_GetTicksMs`, `DG_GetKey` ; file de touches depuis les codes bruts du clavier (`keyboard_take_raw`) ; `doom_open`/`doom_frame`/`doom_draw`/`doom_close` |
-| `src/kernel/doom.h` | API C pour le bureau |
-| `src/kernel/desktop.c` | Fenêtre `WIN_DOOM` (660×446), icône du bureau (348,586), dessin de la trame 640×400 étirée dans la zone client, une passe de jeu par image du bureau, fermeture par la croix (ou Échap ne ferme pas : Échap est le menu du jeu) |
-| `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `doom`, boîte Exécuter |
+| `vendor/doom/wclib/` | Petits en-têtes libc (stdio, stdlib, string, ctype, math, errno…) qui déclarent ce que `src/kernel/ui/games/doom_libc.c` fournit |
+| `src/kernel/ui/games/doom_libc.c` | Bibliothèque C minimale du moteur : `fopen`/`fread`/`fseek` sur l'initrd (lecture seule), `malloc`/`free` sur le tas du noyau (`kmalloc`), `printf` vers le journal série, `exit()` qui revient au bureau par `longjmp`, tri, chaînes |
+| `src/kernel/ui/games/doom_wc.c` | Portage : `DG_Init`, `DG_DrawFrame`, `DG_SleepMs` (pauses `hlt` sur le minuteur 100 Hz), `DG_GetTicksMs`, `DG_GetKey` ; file de touches depuis les codes bruts du clavier (`keyboard_take_raw`) ; `doom_open`/`doom_frame`/`doom_draw`/`doom_close` |
+| `src/kernel/include/doom.h` | API C pour le bureau |
+| `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_DOOM` (660×446), icône du bureau (348,586), dessin de la trame 640×400 étirée dans la zone client, une passe de jeu par image du bureau, fermeture par la croix (ou Échap ne ferme pas : Échap est le menu du jeu) |
+| `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `doom`, boîte Exécuter |
 | `tools/assets/mkicons.py` | Icône `WC_ICON_DOOM_APP` (glyphe Segoe Fluent 0xE99A) |
 | `tools/tests/doom-test.py` | Test de bout en bout dans QEMU |
 

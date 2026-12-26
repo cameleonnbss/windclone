@@ -1,7 +1,7 @@
 /* WindClone — C side of the Rust wc_sched scheduling policy.
  *
  * src/kernel/proc.c calls these functions instead of carrying its own weight,
- * level, quantum, pick and preemption rules. rust/wc_sched.rs is compiled into
+ * level, quantum, pick and preemption rules. src/kernel/rust/wc_sched.rs is compiled into
  * the kernel as a module of the wc_text crate; the panic handler is shared.
  *
  * SPDX-License-Identifier: MIT
@@ -12,7 +12,7 @@
 #include "serial.h"
 #include "kassert.h"
 
-/* Exported by rust/wc_sched.rs with #[no_mangle] pub extern "C". */
+/* Exported by src/kernel/rust/wc_sched.rs with #[no_mangle] pub extern "C". */
 extern uint64_t wc_sched_weight(int priority);
 extern int wc_sched_level(int priority);
 extern int wc_sched_quantum(int priority);

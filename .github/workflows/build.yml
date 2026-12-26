@@ -119,7 +119,7 @@ jobs:
         run: make test-cxx test-rust test-python
 
       # The whole suite lives in tools/tests/local-test.sh — the same file a
-      # contributor runs on their laptop (see docs/CONTRIBUTING.md). CI used
+      # contributor runs on their laptop (see docs/dev/CONTRIBUTING.md). CI used
       # to carry its own copy of these greps, and the two lists drifted: the
       # window-manager checks existed locally and not here. One list now.
       #

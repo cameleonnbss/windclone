@@ -32,10 +32,10 @@ par la commande `tetris` du terminal ou par la boîte Exécuter.
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/kernel/tetris.c` | Règles, clavier, dessin (grille, pièce, aperçu, score, aide, pause, fin de partie) |
-| `src/kernel/tetris.h` | API C pour le bureau (`tetris_open`, `tetris_frame`, `tetris_draw`, `tetris_close`…) |
-| `src/kernel/desktop.c` | Fenêtre `WIN_TETRIS` (400×600), icône du bureau (268,586), boucle d'image (`tetris_frame` quand la fenêtre a le focus), clavier brut |
-| `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `tetris` |
+| `src/kernel/ui/games/tetris.c` | Règles, clavier, dessin (grille, pièce, aperçu, score, aide, pause, fin de partie) |
+| `src/kernel/include/tetris.h` | API C pour le bureau (`tetris_open`, `tetris_frame`, `tetris_draw`, `tetris_close`…) |
+| `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_TETRIS` (400×600), icône du bureau (268,586), boucle d'image (`tetris_frame` quand la fenêtre a le focus), clavier brut |
+| `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `tetris` |
 | `tools/assets/mkicons.py` | Icône `WC_ICON_TETRIS_APP` (glyphe Segoe Fluent 0xEA86) |
 | `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
 

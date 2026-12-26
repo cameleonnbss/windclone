@@ -37,10 +37,10 @@ Exécuter.
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/kernel/solitaire.c` | Règles, clics, dessin (cartes, pioche, rebut, fondations, colonnes, écran de victoire) |
-| `src/kernel/solitaire.h` | API C pour le bureau (`solitaire_open`, `solitaire_click`, `solitaire_key`, `solitaire_draw`, `solitaire_close`) |
-| `src/kernel/desktop.c` | Fenêtre `WIN_SOLITAIRE` (640×640), icône du bureau (508,28), clic routé au jeu, Échap = annuler la sélection |
-| `src/kernel/startmenu.c`, `src/kernel/shell.c`, `src/kernel/desktop.h` | Entrée du menu Démarrer, commande `solitaire` |
+| `src/kernel/ui/games/solitaire.c` | Règles, clics, dessin (cartes, pioche, rebut, fondations, colonnes, écran de victoire) |
+| `src/kernel/include/solitaire.h` | API C pour le bureau (`solitaire_open`, `solitaire_click`, `solitaire_key`, `solitaire_draw`, `solitaire_close`) |
+| `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_SOLITAIRE` (640×640), icône du bureau (508,28), clic routé au jeu, Échap = annuler la sélection |
+| `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `solitaire` |
 | `tools/assets/mkicons.py` | Icône `WC_ICON_SOLITAIRE_APP` (glyphe Segoe Fluent 0xEB51) |
 | `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
 

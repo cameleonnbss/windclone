@@ -76,7 +76,7 @@ La regex du scénario accepte désormais `vidplay: (done frames=|stream final)`.
    d'abord ; si sa réponse est refusée (403/429/`playabilityStatus` bloqué) ou
    sans URL directe, VISIONOS 1.02 puis ANDROID_VR 1.60.19 sont tentés. Le
    journal donne `browser: yt innertube client=<nom> http=<code> bytes=<n>`.
-2. **Repli local intégré (dans `src/user/browser.c`, juste après le message
+2. **Repli local intégré (dans `src/browser/browser.c`, juste après le message
    `browser: yt aucun flux jouable`)** : si aucun client ne renvoie d'URL
    directe (IP datacenter bloquée), le navigateur vérifie `/media/demo.mp4`
    (vidéo embarquée dans l'initrd) et lance `/bin/vidplay /media/demo.mp4` :

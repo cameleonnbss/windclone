@@ -253,11 +253,11 @@ Changes:
 
 ## Assembly on hot paths: byte copies, syscall fast path, context frame (0.1.487)
 
-New `src/kernel/string_asm.asm` implements `memcpy`, `memmove`, `memset`,
+New `src/kernel/arch/x86/string_asm.asm` implements `memcpy`, `memmove`, `memset`,
 `memcmp` and `strlen` (qword loops, scalar only so the kernel still boots
-without SSE). New `src/kernel/context_asm.asm` holds `ctx_copy_asm` (176-byte
+without SSE). New `src/kernel/arch/x86/context_asm.asm` holds `ctx_copy_asm` (176-byte
 frame copy) and `ctx_resume_asm` (direct ring-3 resume from a saved frame).
-`src/kernel/stubs.asm` handles `SYS_TICKS` (23) before pushing the GPR frame:
+`src/kernel/arch/x86/stubs.asm` handles `SYS_TICKS` (23) before pushing the GPR frame:
 it reads `wc_timer_ticks` and returns with a direct `iretq`.
 
 Before/after measured on the same QEMU TCG host with `rdtsc` (`/bin/asmbench`
@@ -284,10 +284,10 @@ saving is reported per frame copy rather than as an end-to-end win.
 
 ## Rust calendar service: wc_clock (0.1.488)
 
-`rust/wc_clock.rs` is a second no_std Rust module in the kernel image (built
+`src/kernel/rust/wc_clock.rs` is a second no_std Rust module in the kernel image (built
 as a module of the `wc_text` crate so there is one Rust panic handler). It
 owner the Gregorian calendar arithmetic: leap years, month lengths, weekdays
-and civil day numbers. `src/kernel/rust_clock.c` exposes it to C, and `rtc.c`
+and civil day numbers. `src/kernel/lib/rust_clock.c` exposes it to C, and `rtc.c`
 now calls it for `rtc_month_days()`, `rtc_weekday()`, `rtc_set_local_datetime()`
 and `rtc_unix_now()` instead of carrying three copies of the date formulas.
 
@@ -299,7 +299,7 @@ and `rtc_unix_now()` instead of carrying three copies of the date formulas.
 
 ## C++ Explorer natural-order component (0.1.489)
 
-`src/kernel/explorer_nat.hpp` is a freestanding C++17 `wcex::NaturalOrder`
+`src/kernel/include/explorer_nat.hpp` is a freestanding C++17 `wcex::NaturalOrder`
 component: natural digit ordering (`f2` before `f10`), case folding, leading
 zeros and byte-safe raw tie breaks. `explorer_nat.cpp` builds into the kernel
 with `-ffreestanding -fno-exceptions -fno-rtti` (no libstdc++), and
@@ -371,7 +371,7 @@ interactive REPL is checked by the `mpyrepl` scenario of `tools/qemu/qemu-deskto
 
 ## Rust keyboard service: wc_keys (0.1.499)
 
-`rust/wc_keys.rs` is the third no_std Rust module in the kernel image (built as
+`src/kernel/rust/wc_keys.rs` is the third no_std Rust module in the kernel image (built as
 a module of the `wc_text` crate, one panic handler). It owns the hot IRQ1
 decode logic that used to sit in four C tables inside `keyboard.c`:
 
@@ -383,7 +383,7 @@ decode logic that used to sit in four C tables inside `keyboard.c`:
 - `wc_kbd_csi(base, mods, out, cap)` encodes arrows, Home/End, Delete, PageUp
   and PageDown as xterm CSI sequences with the Shift=1/Alt=2/Ctrl=4 modifier
   parameter, refusing too-small buffers.
-- `src/kernel/rust_keys.c` exposes the C ABI and a boot selftest;
+- `src/kernel/lib/rust_keys.c` exposes the C ABI and a boot selftest;
   `keyboard.c` calls `rust_kbd_char()` for characters and `rust_kbd_csi()` in
   `kb_extended()`. Modifier tracking and desktop chords stay in C.
 - `make test-rust` adds `build/wc_keys_test` (QWERTY/AZERTY/shift/caps/Ctrl
@@ -394,7 +394,7 @@ decode logic that used to sit in four C tables inside `keyboard.c`:
 
 ## C++ Explorer search/filter engine (0.1.500)
 
-`src/kernel/explorer_filter.hpp/.cpp` is a freestanding C++17 component that
+`src/kernel/include/explorer_filter.hpp/.cpp` is a freestanding C++17 component that
 owns Explorer's whole filter pipeline. `explorer.c` calls `ex_filter_match()`
 from `ex_scan()` for every row instead of the old inline substring/type/date/
 size checks. It adds real query features while keeping the previous
@@ -419,13 +419,13 @@ search panel.
 
 ## Rust scheduler policy: wc_sched used by sched.c (0.1.502)
 
-`rust/wc_sched.rs` is a no_std Rust module that owns WindClone's scheduling
+`src/kernel/rust/wc_sched.rs` is a no_std Rust module that owns WindClone's scheduling
 policy: priority clamp/weight (priority -5 weighs 13, 0 weighs 8, +7 weighs
 1), five scheduling levels and their quanta (6/4/3/2/1 ticks), minimum
 virtual runtime, READY-task selection (smallest vruntime, round-robin cursor
 ties, exclusion), and the rule that a same-or-lower level task cannot preempt
-while the current quantum has ticks left. `src/kernel/sched.c` exposes it to
-C, and `src/kernel/proc.c` calls `sched.c` from `pick_ready_excluding()`,
+while the current quantum has ticks left. `src/kernel/sched/sched.c` exposes it to
+C, and `src/kernel/sched/proc.c` calls `sched.c` from `pick_ready_excluding()`,
 `proc_min_vtime()` and the timer-preemption decision in
 `proc_timer_preempt()`, so every scheduler choice goes through Rust.
 
@@ -437,7 +437,7 @@ The `login` desktop scenario re-validates a full boot with the new scheduler.
 
 ## C++ Explorer detail view: columns and sorting (0.1.503)
 
-`src/kernel/explorer_detail.hpp/.cpp` is a freestanding C++17 component that
+`src/kernel/include/explorer_detail.hpp/.cpp` is a freestanding C++17 component that
 owns Explorer's detail view column model and row sorting. Explorer's headers,
 cell positions, header click zones and row order now come from this component
 instead of hardcoded values in `explorer.c`:
@@ -470,7 +470,7 @@ prints a labelled report, and with an output path (the default startup passes
 
 The shell paths launch Python scripts like native commands: `/bin/sh`
 (`src/user/sh.c`) detects a `#!/bin/mpy` script in `exec_external()` and runs
-it on `/bin/mpy`; the kernel cmd shell (`src/kernel/shell.c`) does the same in
+it on `/bin/mpy`; the kernel cmd shell (`src/kernel/ui/desktop/shell.c`) does the same in
 `launch()`, keeping the utility name as argv[0] so the prompt, start menu and
 pipelines still say `sysinfo`. The default boot script now invokes
 `/bin/sysinfo /tmp/sysinfo.txt` and `head -1 /tmp/sysinfo.txt` through
@@ -484,12 +484,12 @@ report lines in the startup boot log.
 
 ## Rust update package verifier: wc_update used by update.c (0.1.505)
 
-`rust/wc_update.rs` is a no_std Rust module that owns verification of staged
+`src/kernel/rust/wc_update.rs` is a no_std Rust module that owns verification of staged
 `WCUPD1` update packages: header parsing (`version=`, `sha256=`, `length=`,
 CRLF-tolerant line scanner), the version rule shared with `sysinfo.c`, payload
 bounds checks, SHA-256 (FIPS 180-4, no allocation) over the payload and exact
 64-character lowercase comparison against the declared digest. The C wrapper
-`update_verify_package()` in `src/kernel/update.c` now calls the Rust C ABI
+`update_verify_package()` in `src/kernel/ui/desktop/update.c` now calls the Rust C ABI
 `wc_upd_verify()`, so both the Settings Update page and the boot-time
 `/update/staged.pkg` apply path use the Rust verifier. The Rust code uses
 checked helper bounds and no libcore panic/bcmp calls, so the kernel links
@@ -503,7 +503,7 @@ package verifier for update.c)`, and `tools/tests/local-test.sh` requires them.
 
 ## C++ Notepad layout engine: ribbon, tabs and editor metrics (0.1.507)
 
-`src/kernel/notewin_layout.hpp` owns the Bloc-notes UI layout, and
+`src/kernel/include/notewin_layout.hpp` owns the Bloc-notes UI layout, and
 `notewin_layout.cpp` exposes it to `notewin.c` through `notewin_layout.h`.
 The Fluent ribbon is now a 12-button model whose widths come from a measured
 label callback (`gfx_text_ui_width` in the kernel): drawing and clicking both
@@ -559,7 +559,7 @@ and `channel=github remote=...` markers.
 
 ## Rust JSON parser/encoder and INI/TOML reader in Settings (0.1.517)
 
-`rust/wc_json.rs` is a no_std JSON module compiled into the `wc_text` kernel
+`src/kernel/rust/wc_json.rs` is a no_std JSON module compiled into the `wc_text` kernel
 crate: a validating recursive-descent parser for objects, arrays, strings
 (with `\"`, `\\`, `\n`, `\t`, `\uXXXX` escapes), numbers, booleans and null;
 `wc_json_release_tag` keeps the highest version named by a `tag_name` field
@@ -575,20 +575,20 @@ fallback), a successful update poll writes `/tmp/update-status.json` with
 `rust_json_escape` (installed, remote, source, result), and `settings_load`
 re-reads `bureau/theme`, `bureau/accent` and `bureau/iconsize` through
 `rust_cfg_get`, which also accepts TOML syntax for hand-written config files.
-`src/kernel/rust_json.c` exposes the C wrappers and a boot self-test
+`src/kernel/lib/rust_json.c` exposes the C wrappers and a boot self-test
 (`rust: wc_json selftest`, `step: rust json ok ...`). `make test-rust` runs
 `build/wc_json_test` (parse/validate, tag choice, escaping, INI+TOML lookup);
 `tools/tests/test-python.py` and `tools/tests/local-test.sh` require the boot markers.
 
 ## C++ browser layout engine (0.1.518)
 
-`src/user/browser_layout.hpp/.cpp` adds `wcl::BrowserLayout`, a freestanding
+`src/browser/browser_layout.hpp/.cpp` adds `wcl::BrowserLayout`, a freestanding
 C++17 layout engine: box model with margin/border/padding edges, width in px
 or percent against the available/page width, auto-centering and right
 alignment, page-edge clamp, minimum content width, border-box bottom and
 margin collapse handling, inline word wrapping with a pluggable text-measure
 callback, full paragraph inline placement (`layout_inline`) and vertical
-block stacking (`layout_blocks`). `src/user/browser_layout_c.cpp/.h` expose a
+block stacking (`layout_blocks`). `src/browser/browser_layout_c.cpp/.h` expose a
 C ABI for the C renderer (`browser_gfx.c`): `g_layout_block` now asks the C++
 engine for every block's border/content boxes (x0, y0, bw, cx, cy, cw), its
 border bottom and next block y; `g_inl_word` measures words and decides wraps
@@ -603,17 +603,17 @@ already rendered by the C++ `explorer_detail` component (0.1.503).
 
 ## C++ Task Manager model: sort and refresh (0.1.519)
 
-`src/kernel/taskmgr_model.hpp/.cpp` adds `wcl::TaskModel` (freestanding C++17,
+`src/kernel/include/taskmgr_model.hpp/.cpp` adds `wcl::TaskModel` (freestanding C++17,
 no libstdc++): column comparator for name (case-insensitive), pid, memory,
 priority and CPU; stable adjacent-exchange sort producing a permutation;
 selection helpers (`find_pid`, `clamp_selection`); `refresh()` which sorts rows
 and keeps the selected process on its pid across refreshes (falls back to a
 clamped index when it exited); and CPU sampling math (`cpu_percent` with
-100% clamp and dt=0 guard). `src/kernel/taskmgr_model.h` + `_c.cpp` expose the
+100% clamp and dt=0 guard). `src/kernel/include/taskmgr_model.h` + `_c.cpp` expose the
 C ABI and a boot self-test (`cxx: taskmgr model selftest`,
 `step: cxx taskmgr model ok ...`).
 
-`src/kernel/taskmgr.c` routes `detail_sort_now` through `wc_task_sort` and the
+`src/kernel/ui/desktop/taskmgr.c` routes `detail_sort_now` through `wc_task_sort` and the
 parallel arrays are permuted together (procs, prev_pid, prev_ticks, cpu_pct);
 `do_refresh` and the periodic `taskmgr_frame` refresh use `wc_task_refresh` so
 the Details tab keeps the selected pid even when its row moves, and all
@@ -650,7 +650,7 @@ and `tools/tests/local-test.sh` require the wcinfo/wcbackup/findpkg/restored mar
 
 - Arborescence Linux-like : `init/`, `arch/x86/`, `mm/`, `kernel/`, `fs/`,
   `drivers/`, `net/`, `ipc/`, `crypto/`, `lib/`, `ui/`, `include/`, plus
-  `src/modules/` pour les modules `.wcm` (voir `docs/KERNEL_STRUCTURE.md`).
+  `src/modules/` pour les modules `.wcm` (voir `docs/kernel/KERNEL_STRUCTURE.md`).
 - `mm/` : allocateur buddy (ordres 0..10) derriere pmm, zones DMA (16 MiB) et
   NORMAL, statistiques `mmstats`, auto-test au boot (`mm: buddy selftest ok`).
 - `drivers/` : couche d'enregistrement (`driver.c`) et commande `drivers`

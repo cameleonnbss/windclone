@@ -1,6 +1,6 @@
 # Horloge — application Windows 11 (0.1.551)
 
-L'application Horloge (`src/kernel/clockwin.c`, ouverte par `clock` /
+L'application Horloge (`src/kernel/ui/apps/clockwin.c`, ouverte par `clock` /
 `horloge` dans Exécuter, le menu Démarrer ou la barre des tâches) reprend la
 disposition de l'application Horloge de Windows 11 : un rail de navigation à
 gauche et une page par sujet, des cartes arrondies, l'accent système et un
