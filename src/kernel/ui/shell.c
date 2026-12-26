@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "module.h"
 #include "mount.h"
 #include "driver.h"
 #include "mm.h"
@@ -3431,6 +3432,7 @@ static void cmd_meminfo(int argc, const char *const *argv);
 static void cmd_mmstats(int argc, const char *const *argv);
 static void cmd_drivers(int argc, const char *const *argv);
 static void cmd_mounts(int argc, const char *const *argv);
+static void cmd_modules(int argc, const char *const *argv);
 static void cmd_diskcache(int argc, const char *const *argv);
 static void cmd_kstackfault(int argc, const char *const *argv);
 static void cmd_perf(int argc, const char *const *argv);
@@ -3816,6 +3818,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_drivers(argc, argv);
     else if (ci_equal(argv[0], "mounts"))
         cmd_mounts(argc, argv);
+    else if (ci_equal(argv[0], "modules") || ci_equal(argv[0], "lsmod"))
+        cmd_modules(argc, argv);
     else if (ci_equal(argv[0], "diskcache"))
         cmd_diskcache(argc, argv);
     else if (ci_equal(argv[0], "kstackfault"))
@@ -6871,6 +6875,13 @@ static void cmd_meminfo(int argc, const char *const *argv)
  * walks the root directory of volume 0 twice so the second walk is served
  * from the multi-sector cache; that delta is what the bootfast scenario
  * checks as proof that repeated disk reads no longer hit the ATA port. */
+static void cmd_modules(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    modules_list();
+    serial_write("shell: modules done\n");
+}
+
 static void cmd_mounts(int argc, const char *const *argv)
 {
     (void)argc; (void)argv;

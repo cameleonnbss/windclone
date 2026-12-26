@@ -62,6 +62,14 @@ if [ -d build/apps ]; then
     done
 fi
 
+# Modules noyau chargeables (.wcm), charges au demarrage.
+mkdir -p "$STAGE/modules"
+if [ -f build/mouse.wcm ]; then
+    cp build/mouse.wcm "$STAGE/modules/mouse.wcm"
+else
+    echo "[mkinitrd] WARNING: build/mouse.wcm is missing" >&2
+fi
+
 # Python test scripts used by the boot self-test and `make test-python`.
 if [ -d tests/python ]; then
     mkdir -p "$STAGE/tests/python"

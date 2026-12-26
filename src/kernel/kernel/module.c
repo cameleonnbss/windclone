@@ -1,0 +1,370 @@
+/* WindClone — chargeur de modules .wcm (ELF64 ET_REL, x86_64).
+ * SPDX-License-Identifier: MIT
+ */
+#include "module.h"
+#include "kmalloc.h"
+#include "initrd.h"
+#include "serial.h"
+#include "string.h"
+#include "e1000.h"
+#include "gfx.h"
+#include "idt.h"
+#include "pmm.h"
+#include "paging.h"
+
+/* --- table des symboles exportes par le noyau ------------------------- */
+
+struct wc_ksym {
+    const char *name;
+    uint64_t    addr;
+};
+
+extern int  gfx_ready(void);
+extern int  gfx_width(void);
+extern int  gfx_height(void);
+
+
+#define KSYM(sym) { #sym, (uint64_t)(uintptr_t)&sym }
+
+static const struct wc_ksym ksyms[] = {
+    KSYM(serial_write),
+    KSYM(serial_write_hex),
+    KSYM(gfx_ready),
+    KSYM(gfx_width),
+    KSYM(gfx_height),
+    KSYM(pic_unmask),
+    KSYM(kmalloc),
+    KSYM(kfree),
+    KSYM(pmm_alloc_frame),
+    KSYM(pmm_free_frame),
+    KSYM(paging_map_page),
+};
+#define NK_SYMS ((int)(sizeof ksyms / sizeof ksyms[0]))
+
+static uint64_t ksym_lookup(const char *name)
+{
+    for (int i = 0; i < NK_SYMS; i++)
+        if (strcmp(ksyms[i].name, name) == 0)
+            return ksyms[i].addr;
+    return 0;
+}
+
+/* --- structures ELF minimales ----------------------------------------- */
+
+#define EI_NIDENT 16
+#define ET_REL 1
+#define EM_X86_64 62
+#define SHT_SYMTAB 2
+#define SHT_RELA 4
+#define SHT_NOBITS 8
+#define SHF_ALLOC 0x2
+#define SHN_UNDEF 0
+#define STB_LOCAL 0
+
+struct elf64_ehdr {
+    unsigned char e_ident[EI_NIDENT];
+    uint16_t e_type, e_machine;
+    uint32_t e_version;
+    uint64_t e_entry, e_phoff, e_shoff;
+    uint32_t e_flags;
+    uint16_t e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum, e_shstrndx;
+};
+struct elf64_shdr {
+    uint32_t sh_name, sh_type;
+    uint64_t sh_flags, sh_addr, sh_offset, sh_size;
+    uint32_t sh_link, sh_info;
+    uint64_t sh_addralign, sh_entsize;
+};
+struct elf64_sym {
+    uint32_t st_name;
+    uint8_t  st_info, st_other;
+    uint16_t st_shndx;
+    uint64_t st_value, st_size;
+};
+struct elf64_rela {
+    uint64_t r_offset, r_info;
+    int64_t  r_addend;
+};
+#define R_SYM(i) ((uint32_t)((i) >> 32))
+#define R_TYPE(i) ((uint32_t)((i) & 0xffffffffu))
+
+#define R_X86_64_64    1
+#define R_X86_64_PC32  2
+#define R_X86_64_PLT32 4
+#define R_X86_64_32    10
+#define R_X86_64_32S   11
+#define R_X86_64_PC64  24
+#define R_X86_64_PC32_BND 19
+
+static struct wcm_module mods[WCM_MAX];
+static int n_mods;
+
+int module_count(void) { return n_mods; }
+const struct wcm_module *module_at(int i)
+{
+    if (i < 0 || i >= n_mods) return NULL;
+    return &mods[i];
+}
+
+void *module_find_symbol(const char *module, const char *name)
+{
+    for (int i = 0; i < n_mods; i++) {
+        if (!mods[i].used)
+            continue;
+        if (module != NULL && strcmp(mods[i].name, module) != 0)
+            continue;
+        for (int s = 0; s < mods[i].nsyms; s++)
+            if (strcmp(mods[i].syms[s].name, name) == 0)
+                return (void *)(uintptr_t)mods[i].syms[s].addr;
+    }
+    return NULL;
+}
+
+int module_load(const char *path)
+{
+    const struct initrd_file *f = initrd_find(path);
+    if (f == NULL || f->size < sizeof(struct elf64_ehdr)) {
+        serial_write("module: missing ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+    if (n_mods >= WCM_MAX)
+        return -1;
+    const uint8_t *img = f->data;
+    const struct elf64_ehdr *eh = (const struct elf64_ehdr *)img;
+    if (eh->e_ident[0] != 0x7f || eh->e_ident[1] != 'E' ||
+        eh->e_ident[2] != 'L' || eh->e_ident[3] != 'F' ||
+        eh->e_type != ET_REL || eh->e_machine != EM_X86_64) {
+        serial_write("module: bad ELF header ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+    if (eh->e_shoff + (uint64_t)eh->e_shnum * sizeof(struct elf64_shdr) > f->size)
+        return -1;
+    const struct elf64_shdr *sh = (const struct elf64_shdr *)(img + eh->e_shoff);
+    uint32_t shnum = eh->e_shnum;
+
+    /* Taille totale des sections allouees. */
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < shnum; i++) {
+        if (!(sh[i].sh_flags & SHF_ALLOC))
+            continue;
+        uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
+        total = (total + align - 1) & ~(align - 1);
+        total += sh[i].sh_size;
+    }
+    if (total == 0 || total > 512 * 1024) {
+        serial_write("module: bad size ");
+        serial_write_dec(total);
+        serial_write("\n");
+        return -1;
+    }
+    uint8_t *mem = (uint8_t *)kmalloc((size_t)total + 64);
+    if (mem == NULL)
+        return -1;
+    memset(mem, 0, (size_t)total + 64);
+
+    uint64_t *sec_base = (uint64_t *)kmalloc(shnum * sizeof(uint64_t));
+    if (sec_base == NULL)
+        return -1;
+    uint64_t off = 0;
+    for (uint32_t i = 0; i < shnum; i++) {
+        sec_base[i] = 0;
+        if (!(sh[i].sh_flags & SHF_ALLOC))
+            continue;
+        uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
+        off = (off + align - 1) & ~(align - 1);
+        sec_base[i] = (uint64_t)(uintptr_t)(mem + off);
+        if (sh[i].sh_type != SHT_NOBITS && sh[i].sh_offset + sh[i].sh_size <= f->size)
+            memcpy(mem + off, img + sh[i].sh_offset, (size_t)sh[i].sh_size);
+        off += sh[i].sh_size;
+    }
+
+    int mod_idx = n_mods++;
+    struct wcm_module *m = &mods[mod_idx];
+    memset(m, 0, sizeof *m);
+    m->used = 1;
+    m->image = mem;
+    m->size = total;
+
+    /* Table des symboles du module. */
+    const struct elf64_sym *symtab = NULL;
+    const char *strtab = NULL;
+    uint32_t nsym = 0;
+    for (uint32_t i = 0; i < shnum; i++) {
+        if (sh[i].sh_type == SHT_SYMTAB) {
+            symtab = (const struct elf64_sym *)(img + sh[i].sh_offset);
+            nsym = (uint32_t)(sh[i].sh_size / sizeof(struct elf64_sym));
+            if (sh[i].sh_link < shnum)
+                strtab = (const char *)(img + sh[sh[i].sh_link].sh_offset);
+            break;
+        }
+    }
+    if (symtab == NULL || strtab == NULL)
+        return -1;
+
+    /* Symboles globaux definis par le module (pour module_find_symbol). */
+    for (uint32_t i = 1; i < nsym && m->nsyms < WCM_SYMS; i++) {
+        const char *name = strtab + symtab[i].st_name;
+        if (name[0] == '\0' || symtab[i].st_shndx == SHN_UNDEF ||
+            symtab[i].st_shndx >= shnum)
+            continue;
+        if ((symtab[i].st_info >> 4) == STB_LOCAL)
+            continue;
+        uint32_t sec = symtab[i].st_shndx;
+        if (!(sh[sec].sh_flags & SHF_ALLOC))
+            continue;
+        uint64_t addr = sec_base[sec] + symtab[i].st_value;
+        size_t nl = strlen(name);
+        if (nl >= sizeof m->syms[0].name)
+            nl = sizeof m->syms[0].name - 1;
+        memcpy(m->syms[m->nsyms].name, name, nl);
+        m->syms[m->nsyms].name[nl] = '\0';
+        m->syms[m->nsyms].addr = addr;
+        m->nsyms++;
+    }
+
+    /* Appliquer les relocations de chaque section .rela.*. */
+    for (uint32_t i = 0; i < shnum; i++) {
+        if (sh[i].sh_type != SHT_RELA)
+            continue;
+        uint32_t target = sh[i].sh_info;
+        if (target >= shnum || !(sh[target].sh_flags & SHF_ALLOC))
+            continue;
+        const struct elf64_rela *rel = (const struct elf64_rela *)(img + sh[i].sh_offset);
+        uint32_t nrel = (uint32_t)(sh[i].sh_size / sizeof(struct elf64_rela));
+        for (uint32_t r = 0; r < nrel; r++) {
+            uint32_t si = R_SYM(rel[r].r_info);
+            uint32_t type = R_TYPE(rel[r].r_info);
+            if (si >= nsym)
+                continue;
+            uint64_t S = 0;
+            if (symtab[si].st_shndx != SHN_UNDEF && symtab[si].st_shndx < shnum) {
+                S = sec_base[symtab[si].st_shndx] + symtab[si].st_value;
+            } else {
+                const char *name = strtab + symtab[si].st_name;
+                S = ksym_lookup(name);
+                if (S == 0) {
+                    serial_write("module: unresolved symbol ");
+                    serial_write(name);
+                    serial_write("\n");
+                    return -1;
+                }
+            }
+            uint64_t P = sec_base[target] + rel[r].r_offset;
+            uint64_t A = (uint64_t)rel[r].r_addend;
+            uint8_t *loc = (uint8_t *)(uintptr_t)P;
+            switch (type) {
+            case R_X86_64_64:
+                *(uint64_t *)loc = S + A;
+                break;
+            case R_X86_64_PC64:
+                *(uint64_t *)loc = S + A - P;
+                break;
+            case R_X86_64_PC32:
+            case R_X86_64_PLT32:
+            case R_X86_64_PC32_BND:
+                *(int32_t *)loc = (int32_t)((int64_t)(S + A) - (int64_t)P);
+                break;
+            case R_X86_64_32:
+                *(uint32_t *)loc = (uint32_t)(S + A);
+                break;
+            case R_X86_64_32S:
+                *(int32_t *)loc = (int32_t)(S + A);
+                break;
+            default:
+                serial_write("module: unsupported relocation ");
+                serial_write_dec(type);
+                serial_write("\n");
+                return -1;
+            }
+        }
+    }
+    /* Metadonnees .wcm_meta : repere par son nom dans shstrtab. */
+    const struct wcm_meta *meta = NULL;
+    const char *shstr = NULL;
+    if (eh->e_shstrndx < shnum)
+        shstr = (const char *)(img + sh[eh->e_shstrndx].sh_offset);
+    for (uint32_t i = 0; i < shnum && shstr != NULL; i++) {
+        const char *sn = shstr + sh[i].sh_name;
+        if (strcmp(sn, ".wcm_meta") == 0 && (sh[i].sh_flags & SHF_ALLOC)) {
+            meta = (const struct wcm_meta *)(uintptr_t)sec_base[i];
+            break;
+        }
+    }
+    if (meta != NULL && meta->magic == WCM_MAGIC) {
+        size_t nl = strlen(meta->name);
+        if (nl >= sizeof m->name) nl = sizeof m->name - 1;
+        memcpy(m->name, meta->name, nl);
+        m->name[nl] = '\0';
+        nl = strlen(meta->license);
+        if (nl >= sizeof m->license) nl = sizeof m->license - 1;
+        memcpy(m->license, meta->license, nl);
+        m->license[nl] = '\0';
+    } else {
+        serial_write("module: missing .wcm_meta in ");
+        serial_write(path);
+        serial_write("\n");
+        return -1;
+    }
+
+    serial_write("module: loaded ");
+    serial_write(path);
+    serial_write(" name=");
+    serial_write(m->name);
+    serial_write(" license=");
+    serial_write(m->license);
+    serial_write(" size=");
+    serial_write_dec(m->size);
+    serial_write(" symbols=");
+    serial_write_dec((uint64_t)m->nsyms);
+    serial_write("\n");
+
+    if (meta->init != NULL) {
+        int rc = meta->init();
+        m->initialized = (rc == 0);
+        serial_write("module: ");
+        serial_write(m->name);
+        serial_write(" init=");
+        serial_write(rc == 0 ? "ok" : "fail");
+        serial_write("\n");
+    }
+    kfree(sec_base);
+    return 0;
+}
+
+void modules_init(void)
+{
+    n_mods = 0;
+    memset(mods, 0, sizeof mods);
+    module_load("/modules/mouse.wcm");
+    if (module_count() == 0)
+        serial_write("module: no .wcm modules loaded\n");
+}
+
+void modules_list(void)
+{
+    for (int i = 0; i < n_mods; i++) {
+        const struct wcm_module *m = &mods[i];
+        serial_write("modules: ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" ");
+        serial_write(m->name);
+        serial_write(" license=");
+        serial_write(m->license);
+        serial_write(" size=");
+        serial_write_dec(m->size);
+        serial_write(" symbols=");
+        serial_write_dec((uint64_t)m->nsyms);
+        serial_write(m->initialized ? " state=live" : " state=loaded");
+        serial_write("\n");
+    }
+}
+
+void module_driver_bind(void)
+{
+    /* Le pilote souris du module est relie par drivers/mouse_stub.c au
+     * premier appel de mouse_init(). */
+}
