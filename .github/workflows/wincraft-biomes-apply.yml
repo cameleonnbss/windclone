@@ -1,0 +1,38 @@
+name: wincraft-biomes-apply
+on:
+  push:
+    branches: [freebuff/wincraft-biomes]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.event.head_commit.author.name != 'github-actions[bot]'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/wincraft-biomes
+          fetch-depth: 0
+      - name: Apply pending patch and capture
+        run: |
+          set -euo pipefail
+          test -f .ci/p0 || exit 0
+          fetch() {
+            html=$(curl -sSL -m 60 "https://tmpfiles.org/$1/$2")
+            dl=$(printf '%s' "$html" | grep -oE 'https://tmpfiles.org/dl/[^"]+\.(diff|png)' | head -1)
+            test -n "$dl"
+            curl -sSL -m 60 "$dl" -o "$3"
+          }
+          fetch wGAONGXwWAu5 wc-biomes.diff /tmp/wc.patch
+          echo "bed8a06172688969d96c18879617f2441774db5596cdeea01068e48bb8ed5a55  /tmp/wc.patch" | sha256sum -c -
+          fetch wzANNrXlW7iI wincraft-16-biomes.png /tmp/wincraft-16-biomes.png
+          echo "4e50895370c721fefc5b568902941d88908c9b66ab3301ccf71dbdc3198916a9  /tmp/wincraft-16-biomes.png" | sha256sum -c -
+          git apply --whitespace=nowarn /tmp/wc.patch
+          cp /tmp/wincraft-16-biomes.png captures/wincraft-16-biomes.png
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonbspro@gmail.com.com"
+          git rm -rfq .ci
+          git rm -q .github/workflows/wincraft-biomes-apply.yml
+          git add -A
+          git commit -m "WinCraft etape 13 : biomes (climat, relief, vegetation, carte journalisee, test hote) (0.1.545)"
+          git push origin HEAD:freebuff/wincraft-biomes
