@@ -40,8 +40,8 @@ volume.
 
 Pour tenir la cadence, une face est rejetée sur son centre projeté (hors
 champ, derrière la caméra) avant de transformer ses quatre coins, et les
-faces des grottes situées à plus de six blocs sous la surface de leur
-colonne ne sont pas émises (sombres et invisibles sans lumière ; la lave et
+faces des grottes situées à plus de trois blocs sous la surface du sol de
+leur colonne (ciel de feuilles ignoré) ne sont pas émises (sombres et invisibles sans lumière ; la lave et
 les torches restent dessinées). Les chunks sont triés du plus proche au plus
 loin et le z-buffer 1/z rejette les pixels cachés.
 

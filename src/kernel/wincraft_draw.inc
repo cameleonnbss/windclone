@@ -70,9 +70,11 @@ static void fill_chunk(int cx, int cz)
     int ci = cz * NCX + cx;
     int n = 0;
     int ymin = WY, ymax = 0;
-    /* top solid block of each column of the chunk plus a one block margin:
-     * faces deeper than a few blocks below it belong to dark caves, far too
-     * many to draw and invisible without a light source */
+    /* terrain surface (top solid block, tree canopies ignored) of each
+     * column of the chunk plus a one block margin: faces deeper than a few
+     * blocks below it belong to dark caves, far too many to draw and
+     * invisible without a light source, and skipping them never opens a hole
+     * in the ground or in a ravine wall */
     int top10[CH + 2][CH + 2];
     for (int lz = -1; lz <= CH; lz++)
         for (int lx = -1; lx <= CH; lx++) {
@@ -81,7 +83,10 @@ static void fill_chunk(int cx, int cz)
             if (wx >= 0 && wx < WX && wz >= 0 && wz < WZ)
                 for (int y = WY - 1; y >= 0; y--) {
                     uint8_t b = world[widx(wx, y, wz)];
-                    if (b != WC_B_AIR && bdef[b].solid) { t = y; break; }
+                    if (b == WC_B_AIR || !bdef[b].solid) continue;
+                    if (b == WC_B_OAK_LEAVES || b == WC_B_BIRCH_LEAVES ||
+                        b == WC_B_SPRUCE_LEAVES || b == WC_B_ACACIA_LEAVES) continue;
+                    t = y; break;
                 }
             top10[lz + 1][lx + 1] = t;
         }
@@ -104,27 +109,27 @@ static void fill_chunk(int cx, int cz)
                     continue;
                 }
                 int lit = (blk == WC_B_LAVA || blk == WC_B_TORCH);
-                if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 6) &&
+                if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk))) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
                 }
-                if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 6) &&
+                if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk))) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
                 }
-                if ((lit || y >= top10[lz + 1][lx + 2] - 6) &&
+                if ((lit || y >= top10[lz + 1][lx + 2] - 3) &&
                     x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
                 }
-                if ((lit || y >= top10[lz + 1][lx] - 6) &&
+                if ((lit || y >= top10[lz + 1][lx] - 3) &&
                     x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
                 }
-                if ((lit || y >= top10[lz + 2][lx + 1] - 6) &&
+                if ((lit || y >= top10[lz + 2][lx + 1] - 3) &&
                     z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
                 }
-                if ((lit || y >= top10[lz][lx + 1] - 6) &&
+                if ((lit || y >= top10[lz][lx + 1] - 3) &&
                     z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
                 }
