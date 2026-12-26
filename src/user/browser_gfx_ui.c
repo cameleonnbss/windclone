@@ -1299,11 +1299,22 @@ static int gfx_click(int x, int y)
     {
         char u[BR_URL_MAX];
         if (gfx_hit_link(x, qy, u, sizeof u)) {
+            int nav = (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
+                       starts(u, "ytsearch:") || starts(u, "about:"));
             if (edge_error_active && seq(u, edge_error_url))
                 say_url("browser: retry ", u);
             say_url("browser: link click ", u);
-            if (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
-                starts(u, "ytsearch:") || starts(u, "about:"))
+            if (nav && (click_mods & 1)) {
+                say_url("browser: link ctrl ", u);
+                tab_open_background(u);
+                return 1;
+            }
+            if (nav && (click_mods & 2)) {
+                say_url("browser: link shift ", u);
+                browser_open_new_window(u);
+                return 1;
+            }
+            if (nav)
                 fetch_url(u, 0);
             return 1;
         }

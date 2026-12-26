@@ -910,7 +910,8 @@ int desktop_pointer_info(int pid, struct wc_pointer_info *out)
     out->click_x = 0;
     out->click_y = 0;
     out->fullscreen = w->fullscreen ? 1 : 0;
-    out->reserved = 0;
+    /* reserved bits: 1 = Ctrl held, 2 = Shift held (click modifiers) */
+    out->reserved = (keyboard_ctrl_down() ? 1 : 0) | (keyboard_shift_down() ? 2 : 0);
     out->right_clicked = 0;
     out->right_click_x = 0;
     out->right_click_y = 0;
