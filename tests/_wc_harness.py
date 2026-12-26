@@ -25,7 +25,7 @@ def iso_version():
     0.1.447 made those scenarios fail on every later release for a reason
     that had nothing to do with the updater."""
     import re
-    path = os.path.join(ROOT, "src", "kernel", "version.h")
+    path = os.path.join(ROOT, "src", "kernel", "include", "version.h")
     with open(path, "r", encoding="utf-8") as fh:
         m = re.search(r'#define\s+WC_VERSION\s+"([^"]+)"', fh.read())
     if not m:
