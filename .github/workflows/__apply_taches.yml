@@ -1,8 +1,8 @@
 name: apply taches
 on:
   push:
-    paths:
-      - '.github/workflows/__apply_taches.yml'
+    branches: [freebuff/taches]
+    paths: ['.github/workflows/__apply_taches.yml']
 permissions:
   contents: write
 jobs:
@@ -12,9 +12,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: freebuff/taches
-      - name: Apply lot archive
+      - name: Apply lot
         run: |
-          curl -sSL -o /tmp/lot.tgz "https://tmpfiles.org/dl/1798300988.a58f181d7bef22c2/w0AXNXaBJPOq/lot_taches.tgz"
+          set -e
+          curl -fsS -o /tmp/lot.tgz "https://tmpfiles.org/dl/1798300988.a58f181d7bef22c2/w0AXNXaBJPOq/lot_taches.tgz"
           echo "d38b8b8dc86455474c8cf672d04e2c7c98cd9cc19bcc79478d4f5ca4b8615341  /tmp/lot.tgz" | sha256sum -c -
           tar xzf /tmp/lot.tgz -C .
           rm -f .github/workflows/__apply_taches.yml
