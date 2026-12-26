@@ -53,6 +53,62 @@ static int total_cpu_pct = 0;
 static int tm_saved_pid = -1;
 enum { TM_TAB_PROC = 0, TM_TAB_START = 1, TM_TAB_PERF = 2, TM_TAB_USERS = 3, TM_TAB_DETAILS = 4 };
 static int tab = TM_TAB_PROC;
+static int proc_sort_col = 0;   /* 0 naturel, 1 nom, 2 cpu, 3 pid, 4 etat, 5 memoire */
+static int proc_sort_asc = 1;
+
+static void tm_sort_proc(void)
+{
+    if (proc_sort_col == 0 || tm_count <= 1) return;
+    int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
+    /* Tri stable par echanges adjacents : le gestionnaire ne compte que
+     * quelques dizaines de taches, et l'ordre des PID egaux reste stable. */
+    for (int i = 0; i < tm_count; i++) {
+        for (int j = 0; j + 1 < tm_count - i; j++) {
+            int a = j, b = j + 1;
+            int less = 0, gt = 0;
+            if (proc_sort_col == 1) {
+                int c = strcmp(tm_procs[a].name, tm_procs[b].name);
+                less = c < 0; gt = c > 0;
+            } else if (proc_sort_col == 2) {
+                less = cpu_pct[a] < cpu_pct[b]; gt = cpu_pct[a] > cpu_pct[b];
+            } else if (proc_sort_col == 3) {
+                less = tm_procs[a].pid < tm_procs[b].pid; gt = tm_procs[a].pid > tm_procs[b].pid;
+            } else if (proc_sort_col == 4) {
+                less = tm_procs[a].state < tm_procs[b].state; gt = tm_procs[a].state > tm_procs[b].state;
+            } else if (proc_sort_col == 5) {
+                less = tm_procs[a].mem_bytes < tm_procs[b].mem_bytes;
+                gt = tm_procs[a].mem_bytes > tm_procs[b].mem_bytes;
+            }
+            int swap = proc_sort_asc ? gt : less;
+            if (!swap && less == gt) {
+                /* egalite : le PID departage dans le sens du tri */
+                int c = tm_procs[a].pid - tm_procs[b].pid;
+                swap = proc_sort_asc ? c > 0 : c < 0;
+            }
+            if (swap) {
+                struct proc_info tp = tm_procs[a]; tm_procs[a] = tm_procs[b]; tm_procs[b] = tp;
+                int tc = cpu_pct[a]; cpu_pct[a] = cpu_pct[b]; cpu_pct[b] = tc;
+            }
+        }
+    }
+    for (int i = 0; i < tm_count; i++)
+        if (tm_procs[i].pid == keep_pid) { sel = i; break; }
+    if (sel < 0 || sel >= tm_count) sel = 0;
+}
+
+static void tm_load(void)
+{
+    tm_count = proc_list(tm_procs, PROC_MAX);
+    if (tm_count < 0) tm_count = 0;
+    if (tab == TM_TAB_PROC) tm_sort_proc();
+}
+
+static const char *proc_sort_key(void)
+{
+    return proc_sort_col == 1 ? "name" : proc_sort_col == 2 ? "cpu" :
+           proc_sort_col == 3 ? "pid" : proc_sort_col == 4 ? "state" :
+           proc_sort_col == 5 ? "mem" : "none";
+}
 static int detail_sort_col = 0;   /* 0 name, 1 pid, 2 mem, 3 prio, 4 cpu */
 static int detail_sort_asc = 1;
 static int tm_prio_menu = 0;
@@ -467,8 +523,7 @@ static void log_rows(void) {
 
 static void do_refresh(void) {
     int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tab == TM_TAB_DETAILS && tm_count > 0) {
         /* C++ TaskModel::refresh: sort rows and keep selection on keep_pid. */
         struct wc_task_row rows[PROC_MAX];
@@ -500,8 +555,7 @@ static void set_tab(int t)
     if (t < 0 || t > 4) return;
     tm_prio_menu = 0;
     tab = t;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tab == TM_TAB_DETAILS) detail_sort_now();
     serial_write("taskmgr: tab ");
     serial_write(tab == TM_TAB_PROC ? "process" : tab == TM_TAB_START ? "startup" :
@@ -523,8 +577,7 @@ void taskmgr_open(void) {
     sel = 0;
     esc_state = 0;
     tm_prev_left = 0;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     prev_n = 0; prev_total_ticks = 0; prev_sample_tick = timer_ticks();
     for (int i = 0; i < tm_count; i++) {
         prev_pid[i] = tm_procs[i].pid;
@@ -566,6 +619,19 @@ void taskmgr_close(void) {
     serial_write("taskmgr: closed\n");
 }
 
+static void proc_set_sort(int col)
+{
+    if (col < 1 || col > 5) return;
+    if (proc_sort_col == col) proc_sort_asc = !proc_sort_asc;
+    else { proc_sort_col = col; proc_sort_asc = 1; }
+    tm_sort_proc();
+    serial_write("taskmgr: sort ");
+    serial_write(proc_sort_key());
+    serial_write(proc_sort_asc ? " asc\n" : " desc\n");
+    if (tab == TM_TAB_PROC) log_rows();
+    print_selected();
+}
+
 static void do_kill_selected(void) {
     if (tab != TM_TAB_PROC) {
         serial_write("taskmgr: cannot end this task\n");
@@ -605,8 +671,7 @@ static void do_kill_selected(void) {
     serial_write("\n");
     serial_write("taskmgr: window gone\n");
     serial_write("taskmgr: process gone\n");
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (sel >= tm_count) sel = tm_count > 0 ? tm_count - 1 : 0;
     if (sel < 0) sel = 0;
     if (tm_count > 0) { tm_saved_pid = tm_procs[sel].pid; taskmgr_save(); }
@@ -616,8 +681,7 @@ static void do_kill_selected(void) {
 }
 
 static void list_click(int row) {
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (row >= 0 && row < tm_count) {
         sel = row;
         tm_saved_pid = tm_procs[sel].pid;
@@ -628,8 +692,7 @@ static void list_click(int row) {
 
 void taskmgr_key(int ch) {
     if (!active) return;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
 
     if (esc_state == 1) {
         if (ch == '[') { esc_state = 2; return; }
@@ -671,8 +734,7 @@ void taskmgr_key(int ch) {
 void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
     if (!active) return;
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tab == TM_TAB_DETAILS) detail_sort_now();
     if (tm_prio_menu) {
         int mw = 170, mh = 4 * 22 + 8;
@@ -720,6 +782,13 @@ void taskmgr_click(int mx, int my, int x, int y, int w, int h) {
             return;
         }
     }
+    if (tab == TM_TAB_PROC && my >= cy - 4 && my < cy + 16) {
+        if (mx >= x + 6 && mx < x + 196) { proc_set_sort(1); return; }
+        if (mx >= x + 196 && mx < x + 300) { proc_set_sort(2); return; }
+        if (mx >= x + 300 && mx < x + 365) { proc_set_sort(3); return; }
+        if (mx >= x + 365 && mx < x + 492) { proc_set_sort(4); return; }
+        if (mx >= x + 492 && mx < x + w - 4) { proc_set_sort(5); return; }
+    }
     if (tab == TM_TAB_PROC && mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
         int rows = (by - 8 - ly) / 18;
         if (rows < 1) rows = 1;
@@ -733,8 +802,7 @@ void taskmgr_right_click(int mx, int my, int x, int y, int w, int h) {
     if (!active) return;
     if (mx < x || my < y || mx >= x + w || my >= y + h) return;
     if (tab != TM_TAB_DETAILS) { tm_prio_menu = 0; return; }
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     detail_sort_now();
     int ly = y + 86, by = y + h - 36;
     if (mx >= x + 4 && mx < x + w - 4 && my >= ly && my < by - 6) {
@@ -774,8 +842,7 @@ void taskmgr_frame(int mx, int my, int left) {
     (void)mx; (void)my;
     if (timer_ticks() - prev_sample_tick >= 100) {
         int keep_pid = (sel >= 0 && sel < tm_count) ? tm_procs[sel].pid : -9999;
-        tm_count = proc_list(tm_procs, PROC_MAX);
-        if (tm_count < 0) tm_count = 0;
+        tm_load();
         if (tab == TM_TAB_DETAILS && tm_count > 0) {
             struct wc_task_row rows[PROC_MAX];
             int order[PROC_MAX];
@@ -839,8 +906,7 @@ static void draw_curve(int x0, int y0, int gw, int gh, const int *hist, uint32_t
 
 void taskmgr_draw(int x, int y, int w, int h) {
     if (!active) return;
-    tm_count = proc_list(tm_procs, PROC_MAX);
-    if (tm_count < 0) tm_count = 0;
+    tm_load();
     if (tm_count == 0) {
         /* keep the empty view honest instead of inventing a row */
         sel = 0;
@@ -902,7 +968,7 @@ void taskmgr_draw(int x, int y, int w, int h) {
         while (v > 0 && ti2 < 7) { t2[ti2++] = (char)('0' + v % 10); v /= 10; }
         while (ti2 > 0 && ci < 28) cpub[ci++] = t2[--ti2];
         cpub[ci++] = '%'; cpub[ci] = '\0';
-        gfx_text_ui(x + w - 120, y + 42, cpub, TM_MUTED);
+        gfx_text_ui(x + w - 224, y + 42, cpub, TM_MUTED);
     }
 
     int cy = y + 70;
@@ -1069,6 +1135,17 @@ void taskmgr_draw(int x, int y, int w, int h) {
     gfx_text_ui(x + w / 2 + 8, cy, "PID", TM_INK);
     gfx_text_ui(x + w / 2 + 70, cy, "État", TM_INK);
     gfx_text_ui(x + w - 100, cy, tr("memory_col"), TM_INK);
+    if (proc_sort_col) {
+        int ax = proc_sort_col == 1 ? x + 72 : proc_sort_col == 2 ? x + 228 :
+                 proc_sort_col == 3 ? x + 330 : proc_sort_col == 4 ? x + 402 : x + w - 58;
+        gfx_text_ui(ax, cy, proc_sort_asc ? "^" : "v", w11_accent());
+    }
+    {
+        int gx = x + w - 138, gy = y + 40, gw = 126, gh = 12;
+        gfx_fill(gx, gy, gw, gh, TM_FIELD);
+        gfx_frame(gx, gy, gw, gh, TM_EDGE);
+        draw_curve(gx + 2, gy + 2, gw - 4, gh - 4, cpu_hist, w11_accent());
+    }
 
     int ly = y + 86;
     int rows = (by - 8 - ly) / 18;

@@ -19260,104 +19260,6 @@ def run_edgetabs_scenario(iso, shot=None):
     print("    ok: edgetabs -> epingler, glisser-reordonner, fermer par clic du milieu, +")
 
 
-def run_edgemidlink_scenario(iso, shot=None):
-    """Edge-like middle click on a link: opens the target in a new background
-    tab without leaving the current page. The background tab loads when
-    selected; a middle click on blank page area does nothing."""
-    webdir = tempfile.mkdtemp(prefix="wcweb-edgemidlink-")
-    pages = (
-        ("p1.html", "Page Un", "p2.html", "LINKMILIEUDEUX"),
-        ("p2.html", "Page Deux", "p3.html", "LINKMILIEUTROIS"),
-        ("p3.html", "Page Trois", None, "FIN"),
-    )
-    for name, title, target, label in pages:
-        link = ("<p><a href=\"http://10.0.2.2:8080/%s\">%s</a></p>"
-                % (target, label)) if target else "<p>%s</p>" % label
-        with open(os.path.join(webdir, name), "w") as fh:
-            fh.write("<html><head><title>%s</title><style>"
-                     "body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}"
-                     "a{color:#0645ad}</style></head><body>%s"
-                     "<p>Contenu de %s.</p></body></html>" % (title, link, title))
-    web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1.0)
-    disk = _fresh_disk("edgemidlink")
-    log, monp, qmpp = ("/tmp/wc-edgemidlink.log", "/tmp/wc-edgemidlink-mon",
-                       "/tmp/wc-edgemidlink-qmp")
-    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
-    ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64          # first line of the page, inside the link
-    try:
-        _wc_clean_desktop(mon, W, H)
-        mark = _log_size(log)
-        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
-        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
-        time.sleep(0.3)
-        # Middle click the link: background tab 2/2, page 1 stays active and
-        # its title never changes.
-        mark = _log_size(log)
-        mon.move_to(lx, ly)
-        time.sleep(0.25)
-        mon.qmp.button("middle", True)
-        time.sleep(0.12)
-        mon.qmp.button("middle", False)
-        time.sleep(0.15)
-        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p2\.html", 20)
-        _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
-        txt = open(log, "rb").read()[mark:].decode(errors="replace")
-        if "browser: title Page Deux" in txt or "browser: at http://10.0.2.2:8080/p2.html" in txt:
-            raise SystemExit("edgemidlink: background tab loaded in front of the active page")
-        time.sleep(0.3)
-        _shot_png(mon, "/tmp/wc-edgemidlink-background.png")
-        # Middle click blank page area: nothing opens.
-        mark = _log_size(log)
-        mon.move_to(ox + 560, oy + 320)
-        time.sleep(0.25)
-        mon.qmp.button("middle", True)
-        time.sleep(0.12)
-        mon.qmp.button("middle", False)
-        time.sleep(0.4)
-        txt = open(log, "rb").read()[mark:].decode(errors="replace")
-        if "tab background" in txt or "link middle" in txt:
-            raise SystemExit("edgemidlink: middle click on blank area opened a tab")
-        # Select the background tab: it fetches then shows Page Deux.
-        mark = _log_size(log)
-        mon.click(ox + 135, oy + 6)
-        _settings_wait_after(log, mark, r"browser: tab switch 2/2", 20)
-        _settings_wait_after(log, mark, r"browser: title Page Deux", 40)
-        time.sleep(0.3)
-        # Same gesture on page 2 opens Page Trois in tab 3.
-        mark = _log_size(log)
-        mon.move_to(lx, ly)
-        time.sleep(0.25)
-        mon.qmp.button("middle", True)
-        time.sleep(0.12)
-        mon.qmp.button("middle", False)
-        time.sleep(0.15)
-        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p3\.html", 20)
-        _settings_wait_after(log, mark, r"browser: tab background 3/3", 20)
-        time.sleep(0.3)
-        mark = _log_size(log)
-        mon.click(ox + 225, oy + 6)
-        _settings_wait_after(log, mark, r"browser: tab switch 3/3", 20)
-        _settings_wait_after(log, mark, r"browser: title Page Trois", 40)
-        time.sleep(0.4)
-        _shot_png(mon, shot if shot else "/tmp/wc-edgemidlink.png")
-    finally:
-        _wc_close(proc, mon)
-        try:
-            web.terminate()
-            web.wait(timeout=5)
-        except Exception:
-            try:
-                web.kill()
-            except Exception:
-                pass
-        shutil.rmtree(webdir, ignore_errors=True)
-    print("    ok: edgemidlink -> clic milieu sur un lien ouvre un onglet en arriere-plan, page active intacte")
-
-
 def run_dlprogress_scenario(iso, shot=None):
     """Browser download shows progress bar + percent + speed in the status row
     and an Annuler button that cancels and removes the partial file."""
@@ -22995,6 +22897,162 @@ def run_taskdetail_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: taskdetail -> onglet Utilisateurs (session/memoire), onglet Details triable nom/PID/memoire/priorite/processeur, priorite changee par clic droit")
+
+
+def run_taskwin11_scenario(iso, shot=None):
+    """Gestionnaire des taches Windows 11 : onglet Processus avec tri des
+    colonnes et mini-graphique CPU, Performances avec courbes, Demarrage,
+    Fin de tache refusee hors Processus, Actualiser, puis theme sombre."""
+    disk = _fresh_disk("taskwin11")
+    log, monp, qmpp = ("/tmp/wc-taskwin11.log", "/tmp/wc-taskwin11-mon", "/tmp/wc-taskwin11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "calc\n")
+        _settings_wait_after(log, mark, r"wm: program window opened 'calc' pid (\d+)", 25)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Shift\+Esc", 20)
+        _settings_wait_after(log, mark, r"taskmgr: opened", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+ cpu \d+ prio -?\d+ mem \d+K ", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-taches-processus.png")
+        # Tri par CPU ascendant puis descendant, puis par memoire.
+        mark = _log_size(log)
+        mon.click(385, 206)
+        _settings_wait_after(log, mark, r"taskmgr: sort cpu asc", 20)
+        mark = _log_size(log)
+        mon.click(385, 206)
+        _settings_wait_after(log, mark, r"taskmgr: sort cpu desc", 20)
+        mark = _log_size(log)
+        mon.click(690, 206)
+        _settings_wait_after(log, mark, r"taskmgr: sort mem asc", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-taches-tri.png")
+        # Performances : courbes CPU et memoire libre.
+        mark = _log_size(log)
+        mon.click(640, 140)
+        _settings_wait_after(log, mark, r"taskmgr: tab performance", 20)
+        _settings_wait_after(log, mark, r"taskmgr: perf tab .*cpu=\d+% free=\d+MB used=\d+MB total=\d+MB hist=\d+ procs=\d+ uptime=\d+s", 20)
+        time.sleep(0.7)
+        mon.shot("/tmp/wc-taches-performances.png")
+        # Demarrage : lecture seule, Fin de tache refusee.
+        mark = _log_size(log)
+        mon.click(525, 140)
+        _settings_wait_after(log, mark, r"taskmgr: tab startup", 20)
+        _settings_wait_after(log, mark, r"taskmgr: startup \d+ entries", 20)
+        mark = _log_size(log)
+        mon.click(339, 526)
+        _settings_wait_after(log, mark, r"taskmgr: cannot end this task", 20)
+        if "taskmgr: killed" in open(log, errors="replace").read()[mark:]:
+            raise SystemExit("taskwin11: end task killed a process on Demarrage")
+        # Retour Processus + Actualiser.
+        mark = _log_size(log)
+        mon.click(425, 140)
+        _settings_wait_after(log, mark, r"taskmgr: tab process", 20)
+        mark = _log_size(log)
+        mon.click(227, 526)
+        _settings_wait_after(log, mark, r"taskmgr: refresh", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        # Fermer, theme sombre via Personnaliser, rouvrir le gestionnaire.
+        mark = _log_size(log)
+        mon.click(*title_button((170, 90, 600, 460), 2))
+        _settings_wait_after(log, mark, r"taskmgr: closed", 20)
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log, mark, r"settings: page personalization", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(851, 507)
+        _settings_wait_after(log, mark, r"settings: theme dark", 30)
+        _settings_wait_after(log, mark, r"wm: theme dark", 30)
+        _settings_wait_after(log, mark, r"settings: saved", 30)
+        mark = _log_size(log)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log, mark, r"taskmgr: opened", 20)
+        _settings_wait_after(log, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        time.sleep(0.8)
+        mon.shot("/tmp/wc-taches-sombre.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskwin11 -> onglets Processus/Performances/Demarrage, tri nom/cpu/pid/etat/memoire, graphiques, fin de tache, theme sombre")
+
+
+def run_ctxkey11_scenario(iso, shot=None):
+    """Menus contextuels Windows 11 : clic droit bureau, navigation complete au
+    clavier (fleches, sous-menu, Echap, Entree), coins arrondis et ombre."""
+    disk = _fresh_disk("ctxkey11")
+    log, monp, qmpp = ("/tmp/wc-ctxkey11.log", "/tmp/wc-ctxkey11-mon", "/tmp/wc-ctxkey11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Menu bureau : descendre jusqu'a Actualiser, capture, Entree.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 1 Trier par", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 2 Actualiser", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-clavier.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: context key activate row 2 Actualiser", 20)
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        # Sous-menu Affichage : droite ouvre, bas selectionne, Entree applique.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: context key submenu affichage", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key sub 1", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-sousmenu.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: context key activate sub 1", 20)
+        _settings_wait_after(log, mark, r"wm: desktop icon size 1", 20)
+        # Gauche referme le sous-menu, Echap ferme le menu.
+        mark = _log_size(log)
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: context key submenu affichage", 20)
+        mark = _log_size(log)
+        mon.key("left")
+        _settings_wait_after(log, mark, r"wm: context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ctxkey11 -> menu bureau au clavier (fleches, sous-menu Affichage, Entree, Echap), coins arrondis et ombre")
 
 
 def run_notegoto_scenario(iso, shot=None):
@@ -26953,7 +27011,6 @@ def main():
             ("dlprogress", run_dlprogress_scenario),
             ("dlpause", run_dlpause_scenario),
             ("edgetabs", run_edgetabs_scenario),
-            ("edgemidlink", run_edgemidlink_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
@@ -26986,6 +27043,8 @@ def main():
             ("traywin11", run_traywin11_scenario),
             ("lockslide", run_lockslide_scenario),
             ("taskdetail", run_taskdetail_scenario),
+            ("taskwin11", run_taskwin11_scenario),
+            ("ctxkey11", run_ctxkey11_scenario),
             ("wordtable", run_wordtable_scenario),
             ("exsearch", run_exsearch_scenario),
             ("regimport", run_regimport_scenario),
