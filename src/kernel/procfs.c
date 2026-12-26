@@ -13,6 +13,7 @@
 #include "timer.h"
 #include "version.h"
 #include "string.h"
+#include "net.h"
 
 static const char *strip(const char *p);
 
@@ -162,15 +163,22 @@ static const char *proc_sys_files[] = {
     "proc/sys/kernel/ostype", "proc/sys/kernel/osrelease",
     "proc/sys/kernel/version", "proc/sys/kernel/pid_max",
     "proc/sys/vm/mmap_min_addr",
+    "proc/sys/net/ipv4/ip_forward",
+    "proc/sys/net/ipv4/icmp_echo_ignore_all",
+    "proc/sys/net/ipv4/ip_default_ttl",
+    "proc/sys/net/ipv4/ip_local_port_range",
+    "proc/sys/net/ipv4/tcp_syncookies",
 };
 static const char *proc_sys_dirs[] = {
     "proc/sys", "proc/sys/kernel", "proc/sys/vm",
+    "proc/sys/net", "proc/sys/net/ipv4",
 };
 static const char *proc_dirs[] = { "proc" };
 static const char *sys_dirs[] = { "sys", "sys/kernel", "sys/class",
                                    "sys/devices" };
 static const char *pid_files[] = { "status", "stat", "comm", "cmdline",
-                                   "maps", "environ", "fd" };
+                                   "maps", "environ", "fd", "statm",
+                                   "limits" };
 
 static int in_list(const char *path, const char *const *list, unsigned n)
 {
@@ -354,6 +362,17 @@ int procfs_islink(const char *path)
     return path != NULL && proc_pid_fd_entry(path, NULL, NULL);
 }
 
+static int proc_pid_environ_current(const char *path)
+{
+    int pid = 0;
+    const char *rest = NULL;
+    if (!parse_proc_pid(path, &pid, &rest))
+        return 0;
+    if (rest == NULL || strcmp(rest, "environ") != 0)
+        return 0;
+    return pid == proc_current_pid();
+}
+
 int procfs_writable(const char *path)
 {
     if (path == NULL)
@@ -362,7 +381,8 @@ int procfs_writable(const char *path)
            eq(path, "sys/kernel/domainname") ||
            eq(path, "sys/kernel/printk") ||
            eq(path, "proc/sys/kernel/hostname") ||
-           eq(path, "proc/sys/kernel/domainname");
+           eq(path, "proc/sys/kernel/domainname") ||
+           proc_pid_environ_current(path);
 }
 
 static void trim_copy(char *dst, size_t cap, const char *s, uint64_t len)
@@ -386,6 +406,8 @@ int64_t procfs_write(const char *path, const void *buf, uint64_t len)
         return 0;
     uint64_t orig = len;
     const char *s = (const char *)buf;
+    if (proc_pid_environ_current(path))
+        return proc_env_write_current(buf, len);
     if (eq(path, "sys/kernel/printk")) {
         while (len > 0 && (s[len - 1] == '\n' || s[len - 1] == '\r' ||
                            s[len - 1] == ' ' || s[len - 1] == '\t'))
@@ -579,9 +601,38 @@ static void generate_pid_file(struct sbuf *b, int pid, const char *file)
         sj(b, "\n");
         return;
     }
-    if (strcmp(file, "comm") == 0 || strcmp(file, "cmdline") == 0) {
+    if (strcmp(file, "comm") == 0) {
         sj(b, e.name);
         sj(b, "\n");
+        return;
+    }
+    if (strcmp(file, "statm") == 0) {
+        struct wc_proc_info pi;
+        memset(&pi, 0, sizeof pi);
+        proc_get_info(pid, &pi);
+        sd(b, pi.pages);
+        sj(b, " "); sd(b, pi.pages);
+        sj(b, " 0 0 0 0 0\n");
+        return;
+    }
+    if (strcmp(file, "limits") == 0) {
+        struct wc_proc_info pi;
+        memset(&pi, 0, sizeof pi);
+        proc_get_info(pid, &pi);
+        sj(b, "Limit                     Soft Limit           Hard Limit           Units\n");
+        sj(b, "Max cpu time              ");
+        sd(b, pi.cpu_limit / 100);
+        sj(b, "                ");
+        sd(b, pi.cpu_limit / 100);
+        sj(b, "                seconds\n");
+        sj(b, "Max processes             64                   64                   processes\n");
+        sj(b, "Max open files            24                   24                   files\n");
+        sj(b, "Max address space         ");
+        sd(b, (uint64_t)pi.pages_limit * 4ULL);
+        sj(b, " kB          ");
+        sd(b, (uint64_t)pi.pages_limit * 4ULL);
+        sj(b, " kB          bytes\n");
+        sj(b, "Max pending signals       64                   64                   signals\n");
         return;
     }
 }
@@ -614,6 +665,18 @@ static unsigned generate(char *out, unsigned cap, const char *path)
                 b.p[b.n++] = '\0';
                 b.p[b.n] = '\0';
             }
+            return b.n;
+        }
+        if (strcmp(rest, "cmdline") == 0) {
+            char cl[PROC_CMDLINE_MAX];
+            int cn = proc_cmdline_get(pid, cl, (int)sizeof cl);
+            if (cn <= 0)
+                return 0;
+            if ((unsigned)cn >= b.cap)
+                cn = (int)b.cap - 1;
+            memcpy(b.p, cl, (size_t)cn);
+            b.n = (unsigned)cn;
+            b.p[b.n] = '\0';
             return b.n;
         }
         generate_pid_file(&b, pid, rest);
@@ -732,6 +795,28 @@ static unsigned generate(char *out, unsigned cap, const char *path)
     }
     if (eq(path, "sys/kernel/uptime")) {
         fmt_uptime(&b); sj(&b, "\n");
+        return b.n;
+    }
+    if (eq(path, "sys/class/net/eth0/address")) {
+        char mac[18];
+        net_mac_str(mac);
+        sj(&b, mac); sj(&b, "\n");
+        return b.n;
+    }
+    if (eq(path, "proc/sys/net/ipv4/ip_forward") ||
+        eq(path, "proc/sys/net/ipv4/icmp_echo_ignore_all") ||
+        eq(path, "proc/sys/net/ipv4/tcp_syncookies")) {
+        sj(&b, "0\n");
+        if (eq(path, "proc/sys/net/ipv4/tcp_syncookies"))
+            b.p[0] = '1';
+        return b.n;
+    }
+    if (eq(path, "proc/sys/net/ipv4/ip_default_ttl")) {
+        sj(&b, "64\n");
+        return b.n;
+    }
+    if (eq(path, "proc/sys/net/ipv4/ip_local_port_range")) {
+        sj(&b, "32768\t60999\n");
         return b.n;
     }
     {
@@ -874,12 +959,29 @@ int64_t procfs_readdir(const char *dir, uint64_t index, struct wc_dirent *out)
         return fill_de(out, names[index], procfs_size(child), 0);
     }
     if (eq(dir, "proc/sys")) {
-        static const char *names[] = { "kernel", "vm" };
-        if (index >= 2)
+        static const char *names[] = { "kernel", "net", "vm" };
+        if (index >= 3)
             return WC_ENOENT;
         char child[96];
         mk_child(child, sizeof child, dir, names[index]);
         return fill_de(out, names[index], 0, 1);
+    }
+    if (eq(dir, "proc/sys/net")) {
+        if (index >= 1)
+            return WC_ENOENT;
+        char child[96];
+        mk_child(child, sizeof child, dir, "ipv4");
+        return fill_de(out, "ipv4", 0, 1);
+    }
+    if (eq(dir, "proc/sys/net/ipv4")) {
+        static const char *names[] = { "icmp_echo_ignore_all", "ip_default_ttl",
+                                       "ip_forward", "ip_local_port_range",
+                                       "tcp_syncookies" };
+        if (index >= 5)
+            return WC_ENOENT;
+        char child[96];
+        mk_child(child, sizeof child, dir, names[index]);
+        return fill_de(out, names[index], procfs_size(child), 0);
     }
     if (eq(dir, "proc/sys/kernel")) {
         static const char *names[] = { "domainname", "hostname", "osrelease",

@@ -415,6 +415,93 @@ static int test_proc_sys_env(void)
     return 0;
 }
 
+static int test_proc_extended(void)
+{
+    if (!ut_is_dir("/proc/sys/net") || !ut_is_dir("/proc/sys/net/ipv4"))
+        return 1;
+    if (!find_entry("/proc/sys/net", "ipv4") ||
+        !find_entry("/proc/sys/net/ipv4", "ip_forward") ||
+        !find_entry("/proc/sys/net/ipv4", "ip_local_port_range"))
+        return 2;
+    char buf[256];
+    if (read_all("/proc/sys/net/ipv4/ip_forward", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "0\n"))
+        return 3;
+    if (read_all("/proc/sys/net/ipv4/ip_default_ttl", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "64\n"))
+        return 4;
+    if (read_all("/proc/sys/net/ipv4/ip_local_port_range", buf, sizeof buf) <= 0 ||
+        !contains(buf, "32768"))
+        return 5;
+    if (read_all("/proc/sys/net/ipv4/tcp_syncookies", buf, sizeof buf) <= 0 ||
+        !wc_streq(buf, "1\n"))
+        return 6;
+    if (wc_open_flags("/proc/sys/net/ipv4/ip_forward", WC_O_WRONLY) >= 0)
+        return 7;
+
+    char path[128];
+    char raw[512];
+    mk_pid_path(path, "/cmdline");
+    long fd = wc_open(path);
+    if (fd < 0)
+        return 8;
+    long n = wc_read(fd, raw, sizeof raw);
+    wc_close(fd);
+    if (n <= 1 || raw[n - 1] != 0 || !contains_len(raw, (int)n, "systest"))
+        return 9;
+
+    mk_pid_path(path, "/statm");
+    if (read_all(path, buf, sizeof buf) <= 0 || !contains(buf, " 0 0 0 0 0"))
+        return 10;
+    char large[1024];
+    mk_pid_path(path, "/limits");
+    if (read_all(path, large, sizeof large) <= 0 ||
+        !contains(large, "Max open files") ||
+        !contains(large, "Max processes") ||
+        !contains(large, "Max address space"))
+        return 11;
+
+    mk_pid_path(path, "/environ");
+    static const char payload[] = "WCTEST=written\0WCNEW=42";
+    fd = wc_open_flags(path, WC_O_WRONLY);
+    if (fd < 0)
+        return 12;
+    long w = wc_write(fd, payload, sizeof payload);
+    wc_close(fd);
+    if (w != (long)sizeof payload)
+        return 13;
+    char ev[128];
+    if (wc_getenv("WCTEST", ev, sizeof ev) != 0 || !wc_streq(ev, "written"))
+        return 14;
+    if (wc_getenv("WCNEW", ev, sizeof ev) != 0 || !wc_streq(ev, "42"))
+        return 15;
+    fd = wc_open(path);
+    if (fd < 0)
+        return 16;
+    n = wc_read(fd, raw, sizeof raw);
+    wc_close(fd);
+    if (n <= 0 || !contains_len(raw, (int)n, "WCTEST=written") ||
+        !contains_len(raw, (int)n, "WCNEW=42"))
+        return 17;
+    char other[128];
+    unsigned k = 0;
+    const char *pre = "/proc/1/environ";
+    while (pre[k]) { other[k] = pre[k]; k++; }
+    other[k] = 0;
+    if (wc_open_flags(other, WC_O_WRONLY) >= 0)
+        return 18;
+    if (wc_getenv("PATH", ev, sizeof ev) != 0 ||
+        !wc_streq(ev, "/bin:/sbin:/usr/bin:/usr/sbin"))
+        return 19;
+
+    if (read_all("/sys/class/net/eth0/address", buf, sizeof buf) <= 0 ||
+        !contains(buf, ":") || wc_strlen(buf) < 17)
+        return 20;
+
+    out("systest: proc extended ok\n");
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     (void)argc; (void)argv;
@@ -425,6 +512,7 @@ void _start(int argc, char **argv)
     if ((r = test_proc_sys_env()) != 0) { out("systest: FAIL proc sys env\n"); wc_exit(r); }
     if ((r = test_sys_tree()) != 0) { out("systest: FAIL sys tree\n"); wc_exit(r); }
     if ((r = test_truncate()) != 0) { out("systest: FAIL truncate\n"); wc_exit(r); }
+    if ((r = test_proc_extended()) != 0) { out("systest: FAIL proc extended\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);
 }

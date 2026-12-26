@@ -297,6 +297,19 @@ static int proc_setup_stack(struct proc *p, int argc,
     p->pages[p->npages].exec = 0;
     p->npages++;
 
+    p->cmdline_len = 0;
+    for (int i = 0; i < argc; i++) {
+        const char *a = argv[i];
+        if (a == NULL)
+            break;
+        unsigned l = (unsigned)strlen(a);
+        if (p->cmdline_len + (int)l + 1 > PROC_CMDLINE_MAX)
+            break;
+        memcpy(p->cmdline + p->cmdline_len, a, l);
+        p->cmdline_len += (int)l;
+        p->cmdline[p->cmdline_len++] = '\0';
+    }
+
     static uint64_t envptrs[PROC_ENV_MAX];
     static char envtmp[PROC_ENV_MAX][PROC_ENV_NAME + PROC_ENV_VALUE + 2];
     int envc = 0;
@@ -915,6 +928,66 @@ int proc_env_at_pid(int pid, int index, char *out, int cap)
     return WC_ENOENT;
 }
 
+int proc_cmdline_get(int pid, char *out, int cap)
+{
+    if (pid <= 0 || out == NULL || cap <= 0)
+        return WC_EINVAL;
+    for (int i = 0; i < PROC_MAX; i++) {
+        if (table[i].state != PROC_FREE && table[i].pid == pid) {
+            int n = table[i].cmdline_len;
+            if (n > cap)
+                n = cap;
+            if (n > 0)
+                memcpy(out, table[i].cmdline, (size_t)n);
+            return n;
+        }
+    }
+    return WC_ENOENT;
+}
+
+int proc_env_write_current(const void *buf, uint64_t len)
+{
+    if (current < 0)
+        return WC_ENOSYS;
+    if (buf == NULL && len > 0)
+        return WC_EFAULT;
+    const char *s = (const char *)buf;
+    uint64_t pos = 0;
+    int valid = 0;
+    struct proc *p = &table[current];
+    while (pos < len) {
+        uint64_t start = pos;
+        while (pos < len && s[pos] != '\0')
+            pos++;
+        uint64_t ent_len = pos - start;
+        if (pos < len)
+            pos++;
+        if (ent_len == 0)
+            continue;
+        uint64_t eq = 0;
+        while (eq < ent_len && s[start + eq] != '=')
+            eq++;
+        if (eq == 0 || eq >= ent_len || eq >= PROC_ENV_NAME)
+            continue;
+        char name[PROC_ENV_NAME];
+        for (uint64_t i = 0; i < eq; i++)
+            name[i] = s[start + i];
+        name[eq] = '\0';
+        char value[PROC_ENV_VALUE];
+        uint64_t vlen = ent_len - eq - 1;
+        if (vlen >= sizeof value)
+            vlen = sizeof value - 1;
+        for (uint64_t i = 0; i < vlen; i++)
+            value[i] = s[start + eq + 1 + i];
+        value[vlen] = '\0';
+        int r = env_set_in(p, name, value);
+        if (r != 0)
+            return r;
+        valid++;
+    }
+    return valid > 0 ? (int)len : WC_EINVAL;
+}
+
 int proc_fork(struct syscall_frame *f)
 {
     if (!sched_active || current < 0)
@@ -937,6 +1010,8 @@ int proc_fork(struct syscall_frame *f)
     fds_clone(ch->fds, par->fds);
     memcpy(ch->env, par->env, sizeof ch->env);
     memcpy(ch->cwd, par->cwd, sizeof ch->cwd);
+    memcpy(ch->cmdline, par->cmdline, sizeof ch->cmdline);
+    ch->cmdline_len = par->cmdline_len;
     ch->umask = par->umask;
     ch->mmap_next = par->mmap_next;
     ch->pgid = par->pgid;
@@ -1113,6 +1188,8 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->poll_deadline = 0;
     p->fcntl_armed = 0;
     memcpy(p->env, tmp.env, sizeof p->env);
+    memcpy(p->cmdline, tmp.cmdline, sizeof p->cmdline);
+    p->cmdline_len = tmp.cmdline_len;
     name_copy(p->name, path);
     p->sleep_until = 0;
     p->pipe_armed = 0;

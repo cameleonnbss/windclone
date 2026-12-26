@@ -135,6 +135,7 @@ enum proc_state {
 #define PROC_ENV_MAX   16
 #define PROC_ENV_NAME  24
 #define PROC_ENV_VALUE 112
+#define PROC_CMDLINE_MAX 256
 #define PROC_CWD_MAX   128
 
 /* One process. The context is a whole syscall_frame: for a process that has
@@ -205,6 +206,8 @@ struct proc {
         char    value[PROC_ENV_VALUE];
     } env[PROC_ENV_MAX];
     char     cwd[PROC_CWD_MAX];
+    char     cmdline[PROC_CMDLINE_MAX];
+    int      cmdline_len;
     uint32_t umask;              /* permission bits cleared on create      */
     uint64_t mmap_next;          /* next free address for mmap()           */
     struct proc_vma vma[PROC_VMA_MAX];
@@ -540,6 +543,8 @@ int  proc_env_get(const char *name, char *out, int cap);
 int  proc_env_set(const char *name, const char *value);
 int  proc_env_at(int index, char *out, int cap);
 int  proc_env_at_pid(int pid, int index, char *out, int cap);
+int  proc_env_write_current(const void *buf, uint64_t len);
+int  proc_cmdline_get(int pid, char *out, int cap);
 const char *proc_getcwd(void);
 int  proc_setcwd(const char *path);
 int  proc_sleep(struct syscall_frame *f, uint64_t ms);
