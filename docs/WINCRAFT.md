@@ -12,7 +12,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures procédurales, rendu 3D (raycast DDA en virgule fixe Q16.16), joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
 | `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre, options, pause, mort, inventaire, table de craft, coffre, HUD |
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
-| `src/kernel/wincraft_items.h` | C | Identifiants des 33 blocs, des objets, des écrans et des actions |
+| `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 7 objets, des écrans et des actions |
 | `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
 | `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
@@ -41,13 +41,20 @@ QEMU sans carte graphique (émulation logicielle TCG).
 - Monde 128×64×128 blocs, généré par graine : collines, sable, eau, arbres,
   cactus, fleurs, herbe haute, grottes, minerais (charbon, fer, or, diamant,
   redstone), neige et glace, bedrock.
-- 33 blocs, textures 16×16 par face (haut, côté, bas) générées au démarrage.
-- Ciel en dégradé, soleil, lune, étoiles, brouillard, cycle jour/nuit de 240 s.
+- 34 blocs (dont la lave des grottes), 45 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
+- Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 240 s.
+  Lave dans les grottes, panorama 512×256 défilant derrière le menu titre.
 - Kit de départ : 5 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
-  2 charbons.
+  2 charbons, 2 minerais de fer, 2 sables.
 - Fabrication : planches, bâtons, table de craft, torche (2×2) ; pioche en bois,
   épée en bois, four, coffre (table 3×3).
+- Casse : maintenir le clic gauche ; le temps dépend de la dureté du bloc
+  (herbe 0,36 s, pierre 0,9 s à la main) et la pioche en bois divise par 3 le
+  temps des blocs durs. Le bloc visé s'assombrit pendant la casse.
 - Coffre : dépôt et retrait d'objets par clic.
+- Four : clic sur minerai de fer / d'or, sable ou cobblestone pour l'entrer,
+  clic sur du charbon pour le carburant (1 charbon = 8 cuissons), barre de
+  cuisson, 1,5 s par objet ; lingots de fer et d'or, verre, pierre.
 - Survie : 20 points de vie, 20 points de faim, régénération, dégâts de chute,
   écran de mort avec réapparition.
 - Mobs : creeper (approche et explose), zombie (poursuit et frappe), squelette
@@ -73,7 +80,7 @@ python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
-monde, casse et pose un bloc, fabrique planches, bâtons, torches et table,
+monde, casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
 ouvre la table (recettes 3×3), place un coffre et y dépose un objet, sauvegarde
 et recharge le monde, passe en plein écran, attend la nuit et les mobs, quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont

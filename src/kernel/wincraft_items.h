@@ -23,6 +23,7 @@ enum {
     WC_B_OAK_LEAVES,
     WC_B_PLANKS,
     WC_B_WATER,
+    WC_B_LAVA,
     WC_B_BEDROCK,
     WC_B_COAL_ORE,
     WC_B_IRON_ORE,
@@ -55,6 +56,8 @@ enum {
     WC_I_WOOD_SWORD,
     WC_I_BREAD,
     WC_I_COAL,
+    WC_I_IRON_INGOT,
+    WC_I_GOLD_INGOT,
     WC_ITEM_COUNT
 };
 
@@ -66,6 +69,7 @@ enum {
     WC_SC_INV,
     WC_SC_CRAFT,
     WC_SC_CHEST,
+    WC_SC_FURNACE,
     WC_SC_PAUSE,
     WC_SC_DEAD
 };

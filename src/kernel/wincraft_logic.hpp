@@ -48,6 +48,8 @@ public:
         give(WC_B_TORCH, 1);
         give(WC_I_BREAD, 2);
         give(WC_I_COAL, 2);
+        give(WC_B_IRON_ORE, 2);
+        give(WC_B_SAND, 2);
         hotbar[0] = WC_B_CRAFTING_TABLE;
         hotbar[1] = WC_B_OAK_LOG;
         hotbar[2] = WC_B_TORCH;
@@ -157,6 +159,72 @@ public:
         return moved;
     }
 };
+
+/* Furnace: one input stack, coal fuel, one item at a time, output goes
+ * straight to the inventory of the player who owns the furnace. */
+#define WC_COOK_TICKS 150
+class Furnace {
+public:
+    int in_id, in_n;      /* input stack (only smeltable items) */
+    int fuel;             /* items left to cook with the fuel loaded */
+    int progress;         /* ticks toward the current item */
+    int smelted;          /* total items produced */
+    void clear() { in_id = 0; in_n = 0; fuel = 0; progress = 0; smelted = 0; }
+    static int result_of(int id) {
+        switch (id) {
+        case WC_B_IRON_ORE: return WC_I_IRON_INGOT;
+        case WC_B_GOLD_ORE: return WC_I_GOLD_INGOT;
+        case WC_B_SAND: return WC_B_GLASS;
+        case WC_B_COBBLESTONE: return WC_B_STONE;
+        default: return 0;
+        }
+    }
+    static int fuel_of(int id) { return id == WC_I_COAL ? 8 : 0; }
+    int deposit(Inventory &inv, int id, int n) {
+        if (!result_of(id) || n <= 0 || inv.count(id) <= 0) return 0;
+        if (in_n > 0 && in_id != id) return 0;
+        int moved = 0;
+        while (moved < n && inv.count(id) > 0 && in_n < 16) {
+            inv.take(id, 1); in_id = id; in_n++; moved++;
+        }
+        return moved;
+    }
+    int add_fuel(Inventory &inv, int n) {
+        if (n <= 0) return 0;
+        int taken = 0;
+        while (taken < n && fuel < 64 && inv.count(WC_I_COAL) > 0) {
+            inv.take(WC_I_COAL, 1);
+            fuel += 8; taken++;
+        }
+        return taken;
+    }
+    int tick(Inventory &inv, int steps) {
+        int made = 0;
+        while (steps > 0 && in_n > 0 && fuel > 0) {
+            int need = WC_COOK_TICKS - progress;
+            if (steps < need) { progress += steps; break; }
+            steps -= need; progress = 0;
+            int out = result_of(in_id);
+            in_n--; fuel--; smelted++;
+            if (out) inv.give(out, 1);
+            if (in_n == 0) in_id = 0;
+            made++;
+        }
+        return made;
+    }
+};
+
+/* Mining rules: hard = block hardness, tool 0 = hand, 1 = wood pickaxe.
+ * A hard block (>= 8) is dug 3x faster with the pickaxe; soft blocks keep
+ * the hand speed. Result is in 100 Hz ticks, -1 for unbreakable blocks. */
+inline int mine_tool_of(int item) { return item == WC_I_WOOD_PICKAXE ? 1 : 0; }
+inline int mine_ticks(int hard, int tool) {
+    if (hard < 0) return -1;
+    int t = hard * 6;
+    if (tool == 1 && hard >= 8) t = t / 3;
+    if (t < 4) t = 4;
+    return t;
+}
 
 struct Options {
     int render_distance;  /* blocks: 16, 24, 32, 48 */
