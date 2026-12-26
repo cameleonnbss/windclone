@@ -1135,6 +1135,25 @@ jobs:
         run: |
           timeout 90 python3 tools/qemu-desktop.py windclone.iso browsertest 2>&1 | tail -10 || true
 
+      - name: Lot 44 - dialogues, menus contextuels, fenetres et clavier (lot44dlg, lot44ctx, lot44win, lot44keys)
+        timeout-minutes: 8
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          mkdir -p captures
+          for sc in lot44dlg lot44ctx lot44win lot44keys; do
+            python3 tools/qemu-desktop.py windclone.iso "$sc" > "/tmp/shot-$sc.log" 2>&1
+            echo "=== $sc log ==="; cat "/tmp/shot-$sc.log"
+            grep -q "ok: $sc" "/tmp/shot-$sc.log" || { echo "FAIL: $sc"; exit 1; }
+          done
+          python3 - <<'PY'
+          for sc in ("lot44dlg", "lot44ctx", "lot44win", "lot44keys"):
+              txt = open("/tmp/shot-%s.log" % sc, "rb").read().decode("latin-1", "replace")
+              if ("ok: %s" % sc) not in txt:
+                  raise SystemExit("FAIL: %s missing ok marker" % sc)
+          print("LOT44 OK")
+          PY
+
       - name: Build Redmi phone-portrait captures
         if: always()
         continue-on-error: true

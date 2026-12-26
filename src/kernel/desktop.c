@@ -3390,6 +3390,7 @@ static int sw_sel;
 static int sw_n;
 static int sw_ids[WIN_TOTAL];
 static int prev_sw_open;
+static int sw_preview_logged;
 
 /* A horizontal band of real window thumbnails. Each card carries a scaled
  * capture of the window's pixels and its title; Alt+arrows move the accent
@@ -3427,6 +3428,16 @@ static void draw_switcher(int W, int H)
     if (first < 0) first = 0;
 
     /* Capture first, before the panel overwrites the pixels underneath it. */
+    if (!sw_preview_logged) {
+        sw_preview_logged = 1;
+        serial_write("wm: switcher preview cards=");
+        serial_write_dec((uint64_t)rows);
+        serial_write(" thumb=");
+        serial_write_dec((uint64_t)SW_TH_W);
+        serial_write("x");
+        serial_write_dec((uint64_t)SW_TH_H);
+        serial_write("\n");
+    }
     for (int k = 0; k < rows; k++) {
         struct window *w = &wins[sw_ids[first + k]];
         int ok = w->open && !w->min && w->w > 4 && w->h > 4;
@@ -8800,6 +8811,7 @@ void desktop_key(int ev)
                 return;
             }
             sw_open = 1;
+            sw_preview_logged = 0;
             sw_sel = 1;          /* the one behind the front, as Windows does */
             sw_log_order();
             serial_write("wm: alt tab open\n");
@@ -8831,6 +8843,7 @@ void desktop_key(int ev)
                 return;
             }
             sw_open = 1;
+            sw_preview_logged = 0;
             sw_sel = sw_n - 1;
             sw_log_order();
             serial_write("wm: alt tab open\n");
