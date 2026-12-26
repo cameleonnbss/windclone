@@ -1,0 +1,271 @@
+/* Host test for the cron engine (src/user/cron_core.h).
+ * Checks crontab parsing (fields, comments, env lines, macros, errors),
+ * field matching (lists, ranges, steps, bounds, Sunday=0/7), day-of-month /
+ * day-of-week semantics, and Sakamoto weekdays for known dates.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "cron_core.h"
+
+static int failures = 0;
+static int checks = 0;
+
+static void check(int cond, const char *what)
+{
+    checks++;
+    if (!cond) {
+        failures++;
+        printf("FAIL: %s\n", what);
+    }
+}
+
+static int parse(const char *text, struct cron_table *t)
+{
+    return cron_parse(text, (unsigned long)strlen(text), t);
+}
+
+static const char *sample =
+    "# sample crontab\n"
+    "SHELL=/bin/sh\n"
+    "PATH=/bin:/usr/bin\n"
+    "\n"
+    "  # indented comment\n"
+    "*/5 * * * * echo tick\n"
+    "0 3 * * 1-5 /bin/cleanup --all\n"
+    "30 4 1,15 * * echo midmonth\n"
+    "@reboot echo boot\n"
+    "@daily echo day\n";
+
+static void test_parse_sample(void)
+{
+    struct cron_table t;
+    int r = parse(sample, &t);
+    check(r == 0, "sample parses");
+    check(t.count == 5, "sample has 5 jobs");
+    if (r != 0 || t.count != 5)
+        return;
+    check(strcmp(t.jobs[0].minute, "*/5") == 0 &&
+          strcmp(t.jobs[0].hour, "*") == 0 &&
+          strcmp(t.jobs[0].command, "echo tick") == 0,
+          "job 0 fields and command");
+    check(t.jobs[0].line == 6, "job 0 line number");
+    check(strcmp(t.jobs[1].dow, "1-5") == 0 &&
+          strcmp(t.jobs[1].command, "/bin/cleanup --all") == 0,
+          "job 1 command with spaces");
+    check(strcmp(t.jobs[2].dom, "1,15") == 0, "job 2 list");
+    check(t.jobs[3].reboot == 1 && cron_job_reboot(&t.jobs[3]) == 1 &&
+          strcmp(t.jobs[3].command, "echo boot") == 0,
+          "@reboot parsed");
+    check(t.jobs[4].reboot == 0 &&
+          strcmp(t.jobs[4].minute, "0") == 0 &&
+          strcmp(t.jobs[4].hour, "0") == 0 &&
+          strcmp(t.jobs[4].dom, "*") == 0,
+          "@daily macro expands");
+}
+
+static void test_field_matching(void)
+{
+    struct cron_table t;
+    /* one rule per line, distinct commands */
+    const char *mk =
+        "*/5 * * * * every5\n"
+        "1,3,5 * * * * list\n"
+        "10-12 * * * * range\n"
+        "10-20/5 * * * * stepped\n"
+        "0 0 * * 7 sunday7\n"
+        "0 0 * * 0 sunday0\n"
+        "0 0 * * 1-5 weekdays\n";
+    check(parse(mk, &t) == 0 && t.count == 7, "matching table parses");
+
+    check(cron_job_match(&t.jobs[0], 0, 12, 1, 1, 1) == 1, "*/5 at 0");
+    check(cron_job_match(&t.jobs[0], 5, 12, 1, 1, 1) == 1, "*/5 at 5");
+    check(cron_job_match(&t.jobs[0], 4, 12, 1, 1, 1) == 0, "*/5 rejects 4");
+    check(cron_job_match(&t.jobs[0], 55, 12, 1, 1, 1) == 1, "*/5 at 55");
+    check(cron_job_match(&t.jobs[0], 59, 12, 1, 1, 1) == 0, "*/5 rejects 59");
+
+    check(cron_job_match(&t.jobs[1], 1, 0, 1, 1, 0) == 1, "list 1");
+    check(cron_job_match(&t.jobs[1], 3, 0, 1, 1, 0) == 1, "list 3");
+    check(cron_job_match(&t.jobs[1], 5, 0, 1, 1, 0) == 1, "list 5");
+    check(cron_job_match(&t.jobs[1], 2, 0, 1, 1, 0) == 0, "list rejects 2");
+
+    for (int m = 10; m <= 12; m++)
+        check(cron_job_match(&t.jobs[2], m, 0, 1, 1, 0) == 1, "range in");
+    check(cron_job_match(&t.jobs[2], 9, 0, 1, 1, 0) == 0, "range low out");
+    check(cron_job_match(&t.jobs[2], 13, 0, 1, 1, 0) == 0, "range high out");
+
+    check(cron_job_match(&t.jobs[3], 10, 0, 1, 1, 0) == 1, "step 10");
+    check(cron_job_match(&t.jobs[3], 15, 0, 1, 1, 0) == 1, "step 15");
+    check(cron_job_match(&t.jobs[3], 20, 0, 1, 1, 0) == 1, "step 20");
+    check(cron_job_match(&t.jobs[3], 12, 0, 1, 1, 0) == 0, "step rejects 12");
+
+    check(cron_job_match(&t.jobs[4], 0, 0, 1, 1, 0) == 1,
+          "dow 7 matches Sunday 0");
+    check(cron_job_match(&t.jobs[4], 0, 0, 1, 1, 6) == 0,
+          "dow 7 rejects Saturday");
+    check(cron_job_match(&t.jobs[5], 0, 0, 1, 1, 0) == 1,
+          "dow 0 matches Sunday 0");
+    check(cron_job_match(&t.jobs[5], 0, 0, 1, 1, 1) == 0,
+          "dow 0 rejects Monday");
+    check(cron_job_match(&t.jobs[6], 0, 0, 1, 1, 1) == 1,
+          "1-5 Monday");
+    check(cron_job_match(&t.jobs[6], 0, 0, 1, 1, 5) == 1,
+          "1-5 Friday");
+    check(cron_job_match(&t.jobs[6], 0, 0, 1, 1, 6) == 0,
+          "1-5 rejects Saturday");
+    check(cron_job_match(&t.jobs[6], 0, 0, 1, 1, 0) == 0,
+          "1-5 rejects Sunday");
+
+    /* hour and month bounds */
+    const char *mk2 =
+        "0 23 31 12 * edge\n"
+        "0 0 * * * midnight\n";
+    check(parse(mk2, &t) == 0, "edge table parses");
+    check(cron_job_match(&t.jobs[0], 0, 23, 31, 12, 4) == 1, "edge match");
+    check(cron_job_match(&t.jobs[0], 0, 22, 31, 12, 4) == 0, "hour reject");
+    check(cron_job_match(&t.jobs[0], 0, 23, 31, 11, 4) == 0, "month reject");
+    check(cron_job_match(&t.jobs[1], 0, 0, 29, 2, 0) == 1, "star fields match");
+}
+
+static void test_dom_dow_semantics(void)
+{
+    struct cron_table t;
+    const char *mk =
+        "0 0 13 * 5 both\n"   /* dom and dow restricted -> OR */
+        "0 0 * * 5 friday\n"
+        "0 0 13 * * thirtheenth\n"
+        "0 0 * * * any\n";
+    check(parse(mk, &t) == 0 && t.count == 4, "dom/dow table parses");
+    /* day 13 on a Tuesday (dow 2): matches because dom==13 */
+    check(cron_job_match(&t.jobs[0], 0, 0, 13, 6, 2) == 1,
+          "dom/dow OR: dom matches");
+    /* Friday the 7th: matches because dow==5 */
+    check(cron_job_match(&t.jobs[0], 0, 0, 7, 6, 5) == 1,
+          "dom/dow OR: dow matches");
+    /* Monday the 8th: neither -> no match */
+    check(cron_job_match(&t.jobs[0], 0, 0, 8, 6, 1) == 0,
+          "dom/dow OR: neither rejects");
+    check(cron_job_match(&t.jobs[1], 0, 0, 13, 6, 2) == 0,
+          "dom star, dow restricted rejects");
+    check(cron_job_match(&t.jobs[2], 0, 0, 13, 6, 2) == 1,
+          "dow star, dom restricted matches");
+    check(cron_job_match(&t.jobs[2], 0, 0, 14, 6, 2) == 0,
+          "dow star, dom restricted rejects");
+    check(cron_job_match(&t.jobs[3], 0, 0, 14, 6, 2) == 1,
+          "both star matches any day");
+}
+
+static void test_macros_and_reboot(void)
+{
+    struct cron_table t;
+    const char *mk =
+        "@reboot boot\n"
+        "@hourly hourly\n"
+        "@midnight midnight\n"
+        "@weekly weekly\n"
+        "@monthly monthly\n"
+        "@yearly yearly\n"
+        "@annually annually\n";
+    check(parse(mk, &t) == 0 && t.count == 7, "macros parse");
+    check(cron_job_match(&t.jobs[0], 0, 0, 1, 1, 0) == 0,
+          "@reboot never matches a clock minute");
+    check(cron_job_reboot(&t.jobs[0]) == 1, "@reboot flag");
+    check(cron_job_match(&t.jobs[1], 0, 17, 9, 4, 3) == 1, "@hourly");
+    check(cron_job_match(&t.jobs[1], 1, 17, 9, 4, 3) == 0, "@hourly minute");
+    check(cron_job_match(&t.jobs[2], 0, 0, 9, 4, 3) == 1, "@midnight");
+    check(cron_job_match(&t.jobs[2], 0, 1, 9, 4, 3) == 0, "@midnight hour");
+    check(cron_job_match(&t.jobs[3], 0, 0, 9, 4, 0) == 1, "@weekly Sunday");
+    check(cron_job_match(&t.jobs[3], 0, 0, 9, 4, 1) == 0, "@weekly Monday");
+    check(cron_job_match(&t.jobs[4], 0, 0, 1, 4, 3) == 1, "@monthly day 1");
+    check(cron_job_match(&t.jobs[4], 0, 0, 2, 4, 3) == 0, "@monthly day 2");
+    check(cron_job_match(&t.jobs[5], 0, 0, 1, 1, 3) == 1, "@yearly");
+    check(cron_job_match(&t.jobs[5], 0, 0, 1, 2, 3) == 0, "@yearly month");
+    check(cron_job_match(&t.jobs[6], 0, 0, 1, 1, 3) == 1, "@annually");
+}
+
+static void test_parse_errors(void)
+{
+    struct cron_table t;
+    check(parse("60 * * * * echo x\n", &t) != 0 &&
+          strstr(t.err, "minute") != NULL && t.err_line == 1,
+          "minute 60 rejected");
+    check(parse("0 24 * * * echo x\n", &t) != 0 &&
+          strstr(t.err, "hour") != NULL, "hour 24 rejected");
+    check(parse("0 0 0 * * echo x\n", &t) != 0 &&
+          strstr(t.err, "day-of-month") != NULL, "day 0 rejected");
+    check(parse("0 0 32 * * echo x\n", &t) != 0, "day 32 rejected");
+    check(parse("0 0 * 0 * echo x\n", &t) != 0 &&
+          strstr(t.err, "month") != NULL, "month 0 rejected");
+    check(parse("0 0 * 13 * echo x\n", &t) != 0, "month 13 rejected");
+    check(parse("0 0 * * 8 echo x\n", &t) != 0 &&
+          strstr(t.err, "day-of-week") != NULL, "dow 8 rejected");
+    check(parse("* * * * *\n", &t) != 0 &&
+          strstr(t.err, "missing command") != NULL,
+          "missing command rejected");
+    check(parse("*/0 * * * * echo x\n", &t) != 0, "step 0 rejected");
+    check(parse("5-2 * * * * echo x\n", &t) != 0, "reversed range rejected");
+    check(parse("a * * * * echo x\n", &t) != 0, "letters rejected");
+    check(parse("1,,2 * * * * echo x\n", &t) != 0, "empty list item rejected");
+    check(parse("1- * * * * echo x\n", &t) != 0, "dangling range rejected");
+    check(parse("1/ * * * * echo x\n", &t) != 0, "dangling step rejected");
+    check(parse("* * * *\n", &t) != 0 &&
+          strstr(t.err, "expected 5") != NULL, "four fields rejected");
+    check(parse("@unknown echo x\n", &t) != 0 &&
+          strstr(t.err, "unknown macro") != NULL, "unknown macro rejected");
+    check(parse("\n\n*/5 * * * * echo x\n0 99 * * * bad\n", &t) != 0 &&
+          t.err_line == 4, "error line number reported");
+    /* long lines / fields / command / too many jobs */
+    char buf[1024];
+    strcpy(buf, "* * * * * ");
+    for (int i = 0; i < 200; i++)
+        strcat(buf, "x");
+    strcat(buf, "\n");
+    check(parse(buf, &t) != 0 && strstr(t.err, "command too long") != NULL,
+          "command too long rejected");
+    strcpy(buf, "*/");
+    for (int i = 0; i < 60; i++)
+        strcat(buf, "1");
+    strcat(buf, " * * * * echo x\n");
+    check(parse(buf, &t) != 0 && strstr(t.err, "field too long") != NULL,
+          "field too long rejected");
+    memset(buf, 'x', 300);
+    buf[300] = '\n';
+    buf[301] = '\0';
+    check(parse(buf, &t) != 0 && strstr(t.err, "line too long") != NULL,
+          "line too long rejected");
+    buf[0] = '\0';
+    for (int i = 0; i < 30; i++)
+        strcat(buf, "* * * * * echo x\n");
+    check(parse(buf, &t) != 0 && strstr(t.err, "too many jobs") != NULL,
+          "too many jobs rejected");
+    /* empty crontab is valid */
+    check(parse("# nothing\n\n", &t) == 0 && t.count == 0,
+          "empty crontab parses");
+}
+
+static void test_weekday(void)
+{
+    check(cron_weekday(26, 12, 2026) == 6, "2026-12-26 is Saturday");
+    check(cron_weekday(25, 12, 2026) == 5, "2026-12-25 is Friday");
+    check(cron_weekday(29, 2, 2024) == 4, "2024-02-29 is Thursday");
+    check(cron_weekday(1, 1, 2000) == 6, "2000-01-01 is Saturday");
+    check(cron_weekday(31, 12, 1999) == 5, "1999-12-31 is Friday");
+    check(cron_weekday(1, 1, 2024) == 1, "2024-01-01 is Monday");
+    check(cron_weekday(4, 7, 2026) == 6, "2026-07-04 is Saturday");
+    check(cron_weekday(1, 1, 2024) == 1 && cron_weekday(0, 1, 2024) == -1,
+          "invalid inputs handled");
+}
+
+int main(void)
+{
+    test_parse_sample();
+    test_field_matching();
+    test_dom_dow_semantics();
+    test_macros_and_reboot();
+    test_parse_errors();
+    test_weekday();
+    printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
+    return failures == 0 ? 0 : 1;
+}

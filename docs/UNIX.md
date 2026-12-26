@@ -348,7 +348,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk tar`
+`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab`
 
 - `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
@@ -420,6 +420,79 @@ New Unix tools added by the Unix base:
   no hardlink creation, type `1` entries are skipped on extraction), no gzip
   (`-z`), uid/gid/mtime are stored but not restored (the VFS has no utime).
 
+- `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547)
+  are a real gzip implementation: DEFLATE compression (LZ77, 32 KiB window,
+  hash chains, fixed Huffman blocks) and complete DEFLATE decompression
+  (stored, fixed and dynamic Huffman blocks, code-length repeats 16/17/18)
+  with the gzip header flags FEXTRA/FNAME/FCOMMENT/FHCRC and CRC32/ISIZE
+  verification. `-c` writes to stdout, `-d` decompresses (default for
+  `/bin/gunzip`, which is the same binary), `-k` keeps the input, `-f`
+  overwrites an existing output, `-t` tests integrity, `-1..-9` are accepted;
+  without files it reads stdin and writes stdout. Exit status is 0 on success
+  and 1 on any error (bad gzip data, CRC mismatch, missing file, refused
+  overwrite). The source file is removed after success unless `-k`, `-c` or
+  `-t` is given. Engine: `src/user/gzip_core.h`; CLI/VFS side:
+  `src/user/gzip.c`. Limits: buffers cap input at 1 MiB and output at 1.25 MiB
+  (tmpfs files are capped at 512 KiB); compression uses one fixed-Huffman
+  level, so `-1..-9` do not change the ratio; concatenated gzip members and
+  pipes larger than the buffers are not supported. Host test:
+  `tests/cxx/gzip_test.c` (`make test-cxx`) checks text/binary round-trips,
+  empty and incompressible inputs, far matches, streams produced by GNU gzip
+  (dynamic Huffman), header flags, stored blocks, CRC32 vectors and
+  truncation/CRC/size errors.
+- `make [-f FILE] [-n] [TARGET...]` (0.1.548) is a minimal make in C:
+  targets, prerequisites, tab-indented recipes (with backslash continuation),
+  simple variables `=`, `:=`, `?=`, `+=` with `$(NAME)`/`${NAME}` expansion
+  and suffix substitution `$(NAME:.c=.o)`, automatic variables `$@`, `$<`
+  and `$^` (prerequisites de-duplicated in order), and `.PHONY`. Rebuilds
+  happen when the target file is missing or older than a prerequisite
+  (`wc_stat` mtime); dependencies are built depth-first, cycles are reported,
+  and each recipe line runs through `/bin/sh -c` (leading `@` hides the echo,
+  leading `-` ignores a failure). `-f FILE` selects another makefile, `-n`
+  prints commands without running them; the first non-dot target is the
+  default. Exit status is 0 on success, 1 on a parse/build error and 2 for a
+  bad invocation or missing makefile. Engine: `src/user/make_core.h`; CLI/VFS
+  side: `src/user/make.c`. Limits: Makefile up to 32 KiB, fixed pools of 32
+  targets / 24 variables / 8 prerequisites / 8 recipe lines per target; no
+  pattern rules (`%.o`), functions, conditionals, `include`, grouped targets
+  or parallel jobs; timestamps have one-second resolution. Host test:
+  `tests/cxx/make_test.c` (`make test-cxx`) checks parsing, variables,
+  automatic variables, `.PHONY`, timestamp rebuilds, cycles, failures,
+  dry-run and syntax errors, and writes a real two-file C project to a temp
+  directory, builds it with host gcc through `/bin/sh`, checks the built
+  binary, an incremental rebuild and `clean`.
+
+- `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
+  in userland without any kernel or scheduler change. `crontab FILE` (or
+  `crontab -` from a pipe) validates the file with the same parser as the
+  daemon and installs it as `/etc/crontab`; `crontab -l` prints it and
+  `crontab -r` removes it. The format is the classic 5-field crontab
+  (`minute hour day-of-month month day-of-week command`) with `*`, lists `,`,
+  ranges `a-b`, steps `/n`, numeric bounds (weekday 0-7, 7 = Sunday), `#`
+  comments, `NAME=VALUE` lines ignored, and the macros `@reboot`, `@hourly`,
+  `@daily`/`@midnight`, `@weekly`, `@monthly`, `@yearly`/`@annually`.
+  Day-of-month and day-of-week follow the cron OR rule when both are
+  restricted. `crond` is a normal ring-3 program: every minute it reads the
+  CMOS clock (`wc_rtc`), computes the weekday (Sakamoto), reloads
+  `/etc/crontab`, runs matching jobs through `/bin/sh -c`
+  (`wc_spawn_args`/`wc_waitpid`, one at a time), and appends a timestamped
+  line per job to `/var/log/cron` (also echoed on stdout). `@reboot` jobs run
+  when a valid crontab is first loaded. A missing or invalid crontab is
+  logged once and retried every minute so `crontab FILE` can be installed
+  while `crond` runs. `-n` logs commands with `-> dry-run` without executing
+  them; `-f` is accepted (foreground is the only mode). Exit status: 0
+  success, 1 error (invalid crontab, missing crontab on `-l`/`-r`, I/O
+  failure). `/etc/crontab` is not shipped in the read-only initrd archive
+  (the VFS never lets a tmpfs file shadow an archive file), so install one
+  with `crontab FILE`. Engine: `src/user/cron_core.h`; daemon:
+  `src/user/crond.c`; front end: `src/user/crontab.c`. Limits: 24 jobs, 192
+  bytes per command, 8 KiB crontab, numeric months/days only, `%` is not
+  translated in commands, environment assignments are ignored rather than
+  passed to recipes. Host test: `tests/cxx/cron_test.c` (`make test-cxx`)
+  checks parsing, comments/env lines/macros, field matching (lists, ranges,
+  steps, Sunday 0/7), day-of-month/day-of-week semantics, weekday dates,
+  parse errors with line numbers, and job/line/field size limits.
+
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`
@@ -481,8 +554,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   are limited (for example `grep -P` accepts basic Perl classes, not the full
   Perl grammar). `awk` uses the same regex engine and is integer-only (see
   its limits above).
-- Still missing from the Unix base: `gzip`, `make`, `cron` and locale
-  support.
+- Still missing from the Unix base: locale support.
 - `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than

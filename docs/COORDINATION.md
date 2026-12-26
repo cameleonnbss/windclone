@@ -8,13 +8,23 @@ aucun force push.
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #6 — `/bin/awk`, outil Unix manquant | `src/user/awk_core.h`, `src/user/awk.c`, `tests/cxx/awk_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.545 | livré sur `main` (PR #8 fusionnée, `dd4b160`), test hôte 45/45 vert, compilation freestanding `build/awk` OK, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #9 — `/bin/tar` (ustar), lister, extraire, créer | `src/user/tar_core.h`, `src/user/tar.c`, `tests/cxx/tar_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.546 | livré sur `main` (PR #10 fusionnée, `61d9ea9`), test hôte 37/37 vert, compilation freestanding `build/tar` OK, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (noyau/base Unix) | Issue #12 — `/bin/gzip` et `/bin/gunzip` (DEFLATE réel, gzip) | `src/user/gzip_core.h`, `src/user/gzip.c`, `tests/cxx/gzip_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.547 | livré sur `main`, test hôte `gzip_host_test` vert (aller-retour texte/binaire, vecteurs GNU gzip, erreurs CRC/troncature), compilation freestanding `build/gzip` + `build/gunzip` OK, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (noyau/base Unix) | Issue #14 — `/bin/make` minimal (cibles, dépendances, variables, `$@`/`$<`/`$^`, `.PHONY`) | `src/user/make_core.h`, `src/user/make.c`, `tests/cxx/make_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.548 | livré sur `main`, test hôte `make_host_test` vert 51/51 (dont construction réelle d'un projet C à deux fichiers via gcc/sh), compilation freestanding `build/make` OK, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (WinCraft) | Issue #5 — WinCraft étape 13 : biomes (climat, relief, végétation, carte journalisée) | `src/kernel/wincraft_biomes.h`, `src/kernel/wincraft.c`, `src/kernel/version.h`, `tests/cxx/wincraft_biomes_test.cpp`, `tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `Makefile`, `captures/wincraft-16-biomes.png`, `docs/COORDINATION.md` | 0.1.549 | livré sur `main` : test hôte `wincraft_biomes_test` 712 vérifications vertes, ISO construite, E2E QEMU `wincraft-test.py` vert (6 biomes : ocean=1459 beach=1195 plains=3335 forest=5336 desert=2550 snow=2509), capture réelle 512×384 |
+| 2026-12-26 | Buffy (noyau/base Unix) | Issue #16 — `crond` en espace utilisateur et `/bin/crontab` | `src/user/cron_core.h`, `src/user/crond.c`, `src/user/crontab.c`, `tests/cxx/cron_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.550 | livré sur `main`, test hôte `cron_host_test` vert 92/92, compilations freestanding `build/crond` et `build/crontab` OK, aucun changement noyau/ordonnanceur, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #3 — Horloge Windows 11 : rail, alarmes persistantes, villes, minuteur, chronomètre, thème sombre | `src/kernel/clockwin.c`, `tools/qemu-desktop.py`, `docs/HORLOGE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/horloge-*.png` | 0.1.551 | livré sur `main` (PR #17 fusionnée), `make` OK (ISO 0.1.551), scénario QEMU `clockwin` vert sur l'ISO finale, 4 captures réelles, `check-icons` vert |
 
 ## Reste à faire (noyau / base Unix)
 
-- `/bin/gzip` / `/bin/gunzip` (compression deflate ; `inflate.c` ne fait que
-  décompresser).
-- `/bin/make`, `cron`, support des locales dans `sed`/`grep`/`awk`.
+- support des locales dans `sed`/`grep`/`awk`.
+- `cron` : noms de mois/jours, `%` dans les commandes, variables d'environnement de crontab, fuseaux horaires.
+- `make` : règles de motifs (`%.o`), fonctions, conditions, `include`, cibles groupées.
 - `awk` : fonctions utilisateur, plages `pat1,pat2`, `FS` multi-caractères en
   regex, nombres décimaux si une bibliothèque flottante est ajoutée.
 - `tar` : décompression gzip (`-z`), restauration uid/gid/mtime (nécessite
   utime), liens durs en création/extraction.
+
+## Reste à faire (applis / fidélité Windows 11)
+
+- Horloge : report répété toutes les 5 min, fuseaux à demi-heure, curseur de saisie dans les cases heure/minute.
+- Prochain lot possible : lecteur multimédia (disposition Windows 11), gestionnaire des tâches (onglet Démarrage réel), menus contextuels et animations du bureau.
