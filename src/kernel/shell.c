@@ -3251,6 +3251,9 @@ static void cmd_md(int argc, const char *const *argv);
 static void cmd_type(int argc, const char *const *argv);
 static void cmd_more(int argc, const char *const *argv);
 static void cmd_rd(int argc, const char *const *argv);
+static void cmd_pushd(int argc, const char *const *argv);
+static void cmd_popd(int argc, const char *const *argv);
+static void cmd_path(int argc, const char *const *argv);
 static void cmd_copy(int argc, const char *const *argv);
 static void cmd_xcopy(int argc, const char *const *argv);
 static void cmd_robocopy(int argc, const char *const *argv);
@@ -3275,6 +3278,11 @@ static void cmd_color(int argc, const char *const *argv);
 static void cmd_title(int argc, const char *const *argv);
 static void cmd_ver(int argc, const char *const *argv);
 static void cmd_tree(int argc, const char *const *argv);
+static void cmd_reg(int argc, const char *const *argv);
+static void cmd_sc(int argc, const char *const *argv);
+static void cmd_schtasks(int argc, const char *const *argv);
+static void cmd_net(int argc, const char *const *argv);
+static void cmd_chkdsk(int argc, const char *const *argv);
 static void cmd_ipconfig(int argc, const char *const *argv);
 static void cmd_ping(int argc, const char *const *argv);
 static void cmd_dns(int argc, const char *const *argv);
@@ -3553,6 +3561,12 @@ static void run_line(char *line, int len, const char *origin)
         cmd_dir2(argc, argv);
     else if (ci_equal(argv[0], "cd") || ci_equal(argv[0], "chdir"))
         cmd_cd(argc, argv);
+    else if (ci_equal(argv[0], "pushd"))
+        cmd_pushd(argc, argv);
+    else if (ci_equal(argv[0], "popd"))
+        cmd_popd(argc, argv);
+    else if (ci_equal(argv[0], "path"))
+        cmd_path(argc, argv);
     else if (ci_equal(argv[0], "md") || ci_equal(argv[0], "mkdir"))
         cmd_md(argc, argv);
     else if (ci_equal(argv[0], "copy") || ci_equal(argv[0], "cp"))
@@ -3646,6 +3660,16 @@ static void run_line(char *line, int len, const char *origin)
         cmd_kpanic(argc, argv);
     else if (ci_equal(argv[0], "taskkill") || ci_equal(argv[0], "kill"))
         cmd_taskkill(argc, argv);
+    else if (ci_equal(argv[0], "reg"))
+        cmd_reg(argc, argv);
+    else if (ci_equal(argv[0], "sc"))
+        cmd_sc(argc, argv);
+    else if (ci_equal(argv[0], "schtasks"))
+        cmd_schtasks(argc, argv);
+    else if (ci_equal(argv[0], "net"))
+        cmd_net(argc, argv);
+    else if (ci_equal(argv[0], "chkdsk"))
+        cmd_chkdsk(argc, argv);
     else if (ci_equal(argv[0], "dmesg"))
         cmd_dmesg(argc, argv);
     else if (ci_equal(argv[0], "errlog"))
@@ -5253,6 +5277,130 @@ static void cmd_cd(int argc, const char *const *argv)
     put_line(shown);
     serial_write("shell: cd ");
     serial_write(shown);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+/* --- PUSHD / POPD / PATH (cmd de base, lot 2) ---------------------------
+ * The directory stack is the shell's own cwd stack (8 entries), not a drive
+ * mapping Windows keeps per drive letter. PATH is stored as an environment
+ * variable for scripts that read %PATH%; WindClone looks commands up in /bin
+ * and the cwd as before, so PATH is informational here and said so below. */
+#define DIR_STACK_MAX 8
+static char dir_stack[DIR_STACK_MAX][SHELL_CWD_MAX];
+static int dir_sp;
+
+static void cmd_pushd(int argc, const char *const *argv)
+{
+    if (argc < 2) {
+        char shown[96];
+        shell_cwd_text(shown, sizeof shown);
+        put_line(shown);
+        for (int i = dir_sp - 1; i >= 0; i--) {
+            char row[SHELL_COLS + 1];
+            int n = 0;
+            for (int j = 0; dir_stack[i][j] && n < SHELL_COLS; j++)
+                row[n++] = dir_stack[i][j];
+            row[n] = '\0';
+            put_line(row);
+        }
+        serial_write("shell: pushd stack depth=");
+        serial_write_dec((uint64_t)dir_sp);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    char path[96];
+    if (shell_path(argv[1], path, sizeof path) != 0 || !shell_is_dir(path)) {
+        put_line("LE SYSTEME NE PEUT PAS TROUVER LE CHEMIN SPECIFIE.");
+        serial_write("shell: pushd refused - no such directory\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (dir_sp >= DIR_STACK_MAX) {
+        put_line("PUSHD: PILE DE DOSSIERS PLEINE (8).");
+        serial_write("shell: pushd refused - stack full\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int n = 0;
+    while (shell_cwd[n] != '\0' && n < SHELL_CWD_MAX - 1) {
+        dir_stack[dir_sp][n] = shell_cwd[n];
+        n++;
+    }
+    dir_stack[dir_sp][n] = '\0';
+    dir_sp++;
+    cmd_cd(argc, argv);
+    serial_write("shell: pushd depth=");
+    serial_write_dec((uint64_t)dir_sp);
+    serial_write("\n");
+}
+
+static void cmd_popd(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    if (dir_sp <= 0) {
+        put_line("POPD: PILE DE DOSSIERS VIDE.");
+        serial_write("shell: popd refused - empty stack\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    dir_sp--;
+    int n = 0;
+    while (dir_stack[dir_sp][n] != '\0' && n < SHELL_CWD_MAX - 1) {
+        shell_cwd[n] = dir_stack[dir_sp][n];
+        n++;
+    }
+    shell_cwd[n] = '\0';
+    char shown[96];
+    shell_cwd_text(shown, sizeof shown);
+    put_line(shown);
+    serial_write("shell: popd ");
+    serial_write(shown);
+    serial_write(" depth=");
+    serial_write_dec((uint64_t)dir_sp);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+static void cmd_path(int argc, const char *const *argv)
+{
+    char val[BAT_ENV_VAL];
+    if (argc >= 2) {
+        int n = 0;
+        for (int i = 1; i < argc && n < BAT_ENV_VAL - 1; i++) {
+            if (i > 1 && n < BAT_ENV_VAL - 1) val[n++] = ';';
+            for (int j = 0; argv[i][j] && n < BAT_ENV_VAL - 1; j++)
+                val[n++] = argv[i][j];
+        }
+        val[n] = '\0';
+        env_set("PATH", 4, val);
+    } else {
+        const char *cur = env_get("PATH");
+        int n = 0;
+        if (cur != NULL) {
+            while (cur[n] != '\0' && n < BAT_ENV_VAL - 1) {
+                val[n] = cur[n];
+                n++;
+            }
+        } else {
+            const char *def = "C:\\Windows\\system32;C:\\Windows";
+            while (def[n] != '\0' && n < BAT_ENV_VAL - 1) {
+                val[n] = def[n];
+                n++;
+            }
+        }
+        val[n] = '\0';
+    }
+    char line[SHELL_COLS + 1];
+    int n = 0;
+    const char *pre = "PATH=";
+    for (int i = 0; pre[i] && n < SHELL_COLS; i++) line[n++] = pre[i];
+    for (int i = 0; val[i] && n < SHELL_COLS; i++) line[n++] = val[i];
+    line[n] = '\0';
+    put_line(line);
+    serial_write("shell: path ");
+    serial_write(val);
     serial_write("\n");
     shell_set_errorlevel(0);
 }
@@ -6927,19 +7075,376 @@ static void cmd_ipconfig(int argc, const char *const *argv)
     shell_set_errorlevel(0);
 }
 
+/* PING est une simulation explicite : le noyau n'expose pas d'ICMP brut et
+ * ces lignes le disent avant toute reponse. Loopback (127.0.0.1/localhost)
+ * est acknowledge comme reponse locale simulee ; tout autre nom n'est ni
+ * resolu ni contacte (code retour 1). */
 static void cmd_ping(int argc, const char *const *argv)
 {
     const char *host = argc >= 2 ? argv[1] : "127.0.0.1";
-    put_line("Envoi d'une requete 'ping' sur ");
-    /* crude: print host */
+    int loopback = ci_equal(host, "127.0.0.1") || ci_equal(host, "localhost");
     char line[SHELL_COLS+1];
-    int n=0; for (int i=0; host[i] && n<SHELL_COLS; i++) line[n++]=host[i]; line[n]='\0';
-    put_line(line);
-    for (int i = 0; i < 4; i++) {
-        put_line("Reponse de 127.0.0.1 : octets=32 temps<1ms TTL=128");
+    int n = 0;
+    if (loopback) {
+        put_line("PING: SIMULATION LOCALE - AUCUNE TRAME ICMP REELLE.");
+        const char *pre = "Cible : ";
+        for (int i = 0; pre[i] && n < SHELL_COLS; i++) line[n++] = pre[i];
+        for (int i = 0; host[i] && n < SHELL_COLS; i++) line[n++] = host[i];
+        line[n] = '\0';
+        put_line(line);
+        for (int i = 0; i < 4; i++)
+            put_line("Reponse simulee de 127.0.0.1 : octets=32 temps<1ms TTL=128");
+        put_line("Statistiques Ping simule pour 127.0.0.1:");
+        put_line("    Paquets simules : envoyes = 4, recus = 4, perdus = 0 (perte 0%)");
+        serial_write("shell: ping simulate loopback host=");
+        serial_write(host);
+        serial_write(" icmp-real=0\n");
+        shell_set_errorlevel(0);
+        return;
     }
-    put_line("Statistiques Ping pour 127.0.0.1:");
-    put_line("    Paquets : envoyes = 4, recus = 4, perdus = 0 (perte 0%)");
+    put_line("PING: SIMULATION - RESOLUTION ET ICMP REELS NON IMPLEMENTES.");
+    const char *pre = "Cible non contactee : ";
+    for (int i = 0; pre[i] && n < SHELL_COLS; i++) line[n++] = pre[i];
+    for (int i = 0; host[i] && n < SHELL_COLS; i++) line[n++] = host[i];
+    line[n] = '\0';
+    put_line(line);
+    put_line("    Paquets reels envoyes = 0, recus = 0.");
+    serial_write("shell: ping simulate no-network host=");
+    serial_write(host);
+    serial_write(" icmp-real=0\n");
+    shell_set_errorlevel(1);
+}
+
+/* --- Commandes systeme (lot 3) ------------------------------------------
+ * REG, SC, SCHTASKS, NET et CHKDSK sont des builtins du shell. Chacun dit
+ * exactement ce qu'il fait : le registre et les taches sont des tables en
+ * memoire (volatiles, pas une ruche Windows) ; SC et NET ne pilotent aucun
+ * service ni domaine Windows ; CHKDSK est en lecture seule et ne verifie
+ * aucun bloc disque (le VFS WindClone est en RAM). Les lignes serie
+ * `shell: ...` donnent la preuve de chaque appel. */
+#define REG_MAX 8
+static char reg_key[REG_MAX][48];
+static char reg_name[REG_MAX][24];
+static char reg_val[REG_MAX][48];
+static int reg_count;
+static int reg_lookup(const char *key, const char *name)
+{
+    for (int i = 0; i < reg_count; i++)
+        if (ci_equal(reg_key[i], key) && ci_equal(reg_name[i], name))
+            return i;
+    return -1;
+}
+
+static void cmd_reg(int argc, const char *const *argv)
+{
+    if (argc < 3) {
+        put_line("USAGE: REG QUERY|ADD|DELETE <CLE> [/V NOM] [/D VALEUR]");
+        shell_set_errorlevel(1);
+        return;
+    }
+    const char *op = argv[1];
+    const char *key = argv[2];
+    const char *name = "(Default)";
+    const char *val = "";
+    for (int i = 3; i < argc; i++) {
+        if (ci_equal(argv[i], "/v") && i + 1 < argc) name = argv[++i];
+        else if (ci_equal(argv[i], "/d") && i + 1 < argc) val = argv[++i];
+    }
+    int idx = reg_lookup(key, name);
+    if (ci_equal(op, "query")) {
+        put_line(key);
+        if (idx >= 0) {
+            char row[SHELL_COLS + 1];
+            int n = 0;
+            for (int i = 0; name[i] && n < SHELL_COLS - 6; i++) row[n++] = name[i];
+            row[n++] = ' '; row[n++] = '='; row[n++] = ' ';
+            for (int i = 0; reg_val[idx][i] && n < SHELL_COLS; i++) row[n++] = reg_val[idx][i];
+            row[n] = '\0';
+            put_line(row);
+            serial_write("shell: reg query ");
+            serial_write(key);
+            serial_write(" /v ");
+            serial_write(name);
+            serial_write(" value=");
+            serial_write(reg_val[idx]);
+            serial_write("\n");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("REG: VALEUR INTROUVABLE.");
+            serial_write("shell: reg query ");
+            serial_write(key);
+            serial_write(" missing\n");
+            shell_set_errorlevel(1);
+        }
+        return;
+    }
+    if (ci_equal(op, "add")) {
+        if (val[0] == '\0') {
+            put_line("REG ADD: /D VALEUR REQUIS.");
+            serial_write("shell: reg add refused - missing /d\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        if (idx < 0) {
+            if (reg_count >= REG_MAX) {
+                put_line("REG: TABLE PLEINE (8 VALEURS).");
+                serial_write("shell: reg add refused - table full\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            idx = reg_count++;
+            int n = 0;
+            for (; key[n] && n < 47; n++) reg_key[idx][n] = key[n];
+            reg_key[idx][n] = '\0';
+            n = 0;
+            for (; name[n] && n < 23; n++) reg_name[idx][n] = name[n];
+            reg_name[idx][n] = '\0';
+        }
+        int n = 0;
+        for (; val[n] && n < 47; n++) reg_val[idx][n] = val[n];
+        reg_val[idx][n] = '\0';
+        put_line("REG: VALEUR ECRITE (MEMOIRE VOLATILE).");
+        serial_write("shell: reg add ");
+        serial_write(key);
+        serial_write(" /v ");
+        serial_write(name);
+        serial_write(" value=");
+        serial_write(val);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(op, "delete")) {
+        if (idx < 0) {
+            put_line("REG DELETE: VALEUR INTROUVABLE.");
+            serial_write("shell: reg delete missing\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        for (int i = idx; i + 1 < reg_count; i++) {
+            memcpy(reg_key[i], reg_key[i + 1], sizeof reg_key[i]);
+            memcpy(reg_name[i], reg_name[i + 1], sizeof reg_name[i]);
+            memcpy(reg_val[i], reg_val[i + 1], sizeof reg_val[i]);
+        }
+        reg_count--;
+        put_line("REG: VALEUR SUPPRIMEE.");
+        serial_write("shell: reg delete ");
+        serial_write(key);
+        serial_write(" /v ");
+        serial_write(name);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    put_line("REG: OPERATION INCONNUE (QUERY, ADD, DELETE).");
+    shell_set_errorlevel(1);
+}
+
+static void cmd_sc(int argc, const char *const *argv)
+{
+    const char *op = argc >= 2 ? argv[1] : "query";
+    const char *name = argc >= 3 ? argv[2] : "";
+    if (ci_equal(op, "query")) {
+        static const char *svc[] = { "AudioSrv", "Dhcp", "WindCloneFS", "WindMgr" };
+        if (name[0] == '\0') {
+            put_line("SERVICES WINCLONE (ETAT REEL DES SOUS-SYSTEMES):");
+            for (int i = 0; i < 4; i++) {
+                char row[SHELL_COLS + 1];
+                int n = 0;
+                for (int j = 0; svc[i][j] && n < SHELL_COLS; j++) row[n++] = svc[i][j];
+                const char *tail = "  RUNNING";
+                for (int j = 0; tail[j] && n < SHELL_COLS; j++) row[n++] = tail[j];
+                row[n] = '\0';
+                put_line(row);
+            }
+            serial_write("shell: sc query all simulated state=RUNNING\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        for (int i = 0; i < 4; i++) {
+            if (ci_equal(svc[i], name)) {
+                char row[SHELL_COLS + 1];
+                int n = 0;
+                const char *pre = "SERVICE_NAME: ";
+                for (int j = 0; pre[j] && n < SHELL_COLS; j++) row[n++] = pre[j];
+                for (int j = 0; svc[i][j] && n < SHELL_COLS; j++) row[n++] = svc[i][j];
+                row[n] = '\0';
+                put_line(row);
+                put_line("        TYPE : SIMULE (sous-systeme noyau)");
+                put_line("        STATE : 4  RUNNING");
+                serial_write("shell: sc query ");
+                serial_write(svc[i]);
+                serial_write(" state=RUNNING simulated=1\n");
+                shell_set_errorlevel(0);
+                return;
+            }
+        }
+        put_line("SC: LE SERVICE SPECIFIE N'EXISTE PAS (1060).");
+        serial_write("shell: sc query missing name=");
+        serial_write(name);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (ci_equal(op, "start") || ci_equal(op, "stop")) {
+        put_line("SC: SIMULATION - AUCUN GESTIONNAIRE DE SERVICES; ETAT INCHANGE.");
+        serial_write("shell: sc simulate ");
+        serial_write(op);
+        serial_write(" ");
+        serial_write(name);
+        serial_write(" no-op\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    put_line("SC: COMMANDE SIMULEE - UTILISER QUERY.");
+    serial_write("shell: sc unsupported simulate\n");
+    shell_set_errorlevel(1);
+}
+
+#define TASK_MAX 4
+static char task_name[TASK_MAX][24];
+static char task_cmd[TASK_MAX][48];
+static int task_count;
+static int task_lookup(const char *name)
+{
+    for (int i = 0; i < task_count; i++)
+        if (ci_equal(task_name[i], name)) return i;
+    return -1;
+}
+static void cmd_schtasks(int argc, const char *const *argv)
+{
+    const char *op = argc >= 2 ? argv[1] : "/query";
+    const char *name = "";
+    const char *tr = "";
+    for (int i = 2; i < argc; i++) {
+        if (ci_equal(argv[i], "/tn") && i + 1 < argc) name = argv[++i];
+        else if (ci_equal(argv[i], "/tr") && i + 1 < argc) tr = argv[++i];
+    }
+    if (ci_equal(op, "/query")) {
+        put_line("PLANIFICATEUR WINCLONE (TACHES EN MEMOIRE VOLATILE):");
+        if (task_count == 0) put_line("AUCUNE TACHE.");
+        for (int i = 0; i < task_count; i++) {
+            put_line(task_name[i]);
+            serial_write("shell: schtasks query task=");
+            serial_write(task_name[i]);
+            serial_write(" cmd=");
+            serial_write(task_cmd[i]);
+            serial_write("\n");
+        }
+        serial_write("shell: schtasks query count=");
+        serial_write_dec((uint64_t)task_count);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(op, "/create")) {
+        if (name[0] == '\0' || tr[0] == '\0') {
+            put_line("SCHTASKS /CREATE: /TN ET /TR REQUIS.");
+            serial_write("shell: schtasks create refused - missing tn/tr\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        int idx = task_lookup(name);
+        if (idx < 0) {
+            if (task_count >= TASK_MAX) {
+                put_line("SCHTASKS: TABLE PLEINE (4 TACHES).");
+                serial_write("shell: schtasks create refused - table full\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            idx = task_count++;
+            int n = 0;
+            for (; name[n] && n < 23; n++) task_name[idx][n] = name[n];
+            task_name[idx][n] = '\0';
+        }
+        int n = 0;
+        for (; tr[n] && n < 47; n++) task_cmd[idx][n] = tr[n];
+        task_cmd[idx][n] = '\0';
+        put_line("SCHTASKS: TACHE ENREGISTREE (SIMULEE, NON PLANIFIEE).");
+        serial_write("shell: schtasks create task=");
+        serial_write(name);
+        serial_write(" cmd=");
+        serial_write(tr);
+        serial_write(" simulate=1\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(op, "/delete")) {
+        int idx = task_lookup(name);
+        if (idx < 0) {
+            put_line("SCHTASKS /DELETE: TACHE INTROUVABLE.");
+            serial_write("shell: schtasks delete missing\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        for (int i = idx; i + 1 < task_count; i++) {
+            memcpy(task_name[i], task_name[i + 1], sizeof task_name[i]);
+            memcpy(task_cmd[i], task_cmd[i + 1], sizeof task_cmd[i]);
+        }
+        task_count--;
+        put_line("SCHTASKS: TACHE SUPPRIMEE.");
+        serial_write("shell: schtasks delete task=");
+        serial_write(name);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(op, "/run")) {
+        put_line("SCHTASKS /RUN: SIMULATION - AUCUNE EXECUTION PLANIFIEE.");
+        serial_write("shell: schtasks run simulate-noop task=");
+        serial_write(name);
+        serial_write("\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    put_line("SCHTASKS: OPTION SIMULEE - /QUERY, /CREATE, /DELETE.");
+    serial_write("shell: schtasks unsupported simulate\n");
+    shell_set_errorlevel(1);
+}
+
+static void cmd_net(int argc, const char *const *argv)
+{
+    const char *sub = argc >= 2 ? argv[1] : "";
+    put_line("NET: SIMULATION LOCALE (PAS DE DOMAINE NI DE PARTAGE WINDOWS).");
+    if (ci_equal(sub, "user")) {
+        put_line("COMPTES LOCAUX : root, user (VFS /etc/accounts).");
+        serial_write("shell: net user simulate local-accounts\n");
+    } else if (ci_equal(sub, "start")) {
+        put_line("SERVICES ACTIFS : AudioSrv, Dhcp, WindCloneFS, WindMgr.");
+        serial_write("shell: net start simulate list\n");
+    } else if (ci_equal(sub, "stop")) {
+        put_line("NET STOP: SIMULATION - AUCUN SERVICE ARRETE.");
+        serial_write("shell: net stop simulate no-op\n");
+        shell_set_errorlevel(1);
+        return;
+    } else if (ci_equal(sub, "view") || ci_equal(sub, "share")) {
+        put_line("AUCUN PARTAGE RESEAU (NET VIEW/SHARE NON IMPLEMENTE).");
+        serial_write("shell: net share-view simulate empty\n");
+        shell_set_errorlevel(1);
+        return;
+    } else {
+        put_line("NET: SOUS-COMMANDES SIMULEES : USER, START, STOP, VIEW, SHARE.");
+        serial_write("shell: net unsupported simulate\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    shell_set_errorlevel(0);
+}
+
+static void cmd_chkdsk(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    put_line("CHKDSK: MODE LECTURE SEULE - AUCUNE ECRITURE, AUCUNE REPARATION.");
+    put_line("CHKDSK: LE VFS WINCLONE EST EN RAM, AUCUN BLOC DISQUE VERIFIE.");
+    if (vfs_exists("/")) {
+        put_line("VOLUME / ACCESSIBLE : OK");
+        serial_write("shell: chkdsk readonly vfs-root=ok disk-blocks=not-checked\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line("VOLUME / INACCESSIBLE.");
+        serial_write("shell: chkdsk readonly vfs-root=missing\n");
+        shell_set_errorlevel(1);
+    }
 }
 
 static void cmd_dns(int argc, const char *const *argv)

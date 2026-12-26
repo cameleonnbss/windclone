@@ -52,8 +52,81 @@ Prouvé par `/tmp/lot1.bat` exécuté dans l'ISO (scénario `lot1` de
 - `if` ne gère pas encore `if exist` sur les lecteurs spéciaux (`NUL`,
   `COM1`…) ; ces noms ne sont pas des périphériques Windows dans WindClone.
 
+## Lot 2 — commandes de base (0.1.578)
+
+Prouvé par `/tmp/lot2.bat` dans l'ISO (scénario `lot2`, capture
+`captures/cmd-lot2.png`) : `dir`, `copy`, `move`, `del`, `ren`, `mkdir`/`md`,
+`rd`/`rmdir`, `type`, `echo`, `cls`, `title`, `start`, `find`, `findstr`,
+`sort`, `more`, `xcopy`, `attrib +h/-h`, `fc`, `time`, `date`, `ver`, `cd`,
+`pushd`/`popd`, `path`.
+
+- `pushd` empile le dossier courant (pile de 8) puis fait `cd` ; `popd`
+  restaure le dernier dossier ; sans argument `pushd` affiche la pile.
+- `path` sans argument affiche `PATH` (défaut `C:\Windows\system32;C:\Windows`),
+  `path <liste>` le mémorise dans l'environnement (`%PATH%`).
+
+### Limites et différences avec Windows
+
+- `find`, `sort` et `fc` sont les programmes `/bin` Unix de WindClone : ils
+  exigent des chemins absolus (`/tmp/...`) et n'acceptent pas un fichier
+  relatif comme le ferait `find "texte" fichier.txt` sous Windows.
+- `path` est informatif : le shell cherche toujours les commandes dans `/bin`
+  et le dossier courant, pas dans `PATH`.
+- `start` sur un fichier l'ouvre dans la visionneuse WindClone (`view`), sur
+  un programme le lance ; il n'y a pas de `start /wait` ni de fenêtre séparée
+  pour les programmes synchrones d'un batch.
+- `attrib` ne gère que l'attribut caché `+H`/`-H` (pas `+R`, `+S`, `+A`).
+- `more` affiche le fichier avec pagination ; dans un batch non interactif il
+  n'attend pas de touche page par page.
+- `del`, `copy`, `move`, `rd` acceptent les chemins relatifs au dossier
+  courant ; `rd` refuse un dossier non vide (pas de `/s /q` dans ce lot).
+- `time` et `date` affichent l'heure/date courantes ; la modification de
+  l'horloge par `time HH:MM`/`date JJ/MM/AAAA` n'est pas prise en charge.
+
+## Lot 3 — commandes système (0.1.579)
+
+Prouvé par `/tmp/lot3.bat` dans l'ISO (scénario `lot3`, capture
+`captures/cmd-lot3.png`) : `tasklist`, `taskkill`, `reg`, `sc`, `schtasks`,
+`net`, `ping`, `ipconfig`, `chkdsk`.
+
+- `tasklist` lit la vraie table des processus du noyau (pid, parent, état,
+  mémoire, ticks CPU).
+- `taskkill /pid N` tue réellement un processus vivant (refusé pour le pid du
+  shell ou un pid inexistant).
+- `reg add <clé> /v <nom> /d <valeur>`, `reg query <clé> [/v <nom>]`,
+  `reg delete <clé> [/v <nom>]` : registre simple en mémoire (8 valeurs,
+  clé 47 caractères, nom 23, valeur 47). **Volatile** : perdu au redémarrage,
+  ce n'est pas une ruche Windows ni un fichier `NTUSER.DAT`.
+- `sc query [nom]` : liste les sous-systèmes réels de WindClone (`AudioSrv`,
+  `Dhcp`, `WindCloneFS`, `WindMgr`) avec un état `RUNNING` ; inconnu → 1060.
+  `sc start`/`sc stop` **ne pilotent rien** : le shell affiche
+  `SIMULATION - aucun gestionnaire de services ; état inchangé` et renvoie 1.
+- `schtasks /create /tn <nom> /tr <commande>`, `/query`, `/delete /tn <nom>` :
+  tâches stockées en mémoire (4 maximum). **Simulées** : aucune tâche n'est
+  déclenchée à une heure donnée ; `/run` ne lance rien et le dit.
+- `net user|start|stop|view|share` : **simulation locale** affichée avant la
+  réponse ; pas de domaine, pas de partage SMB, `stop` ne change rien.
+- `ping` : **simulation explicite**. Loopback (`127.0.0.1`/`localhost`) renvoie
+  4 réponses marquées « simulee » (`icmp-real=0`, code 0) ; tout autre nom
+  n'est ni résolu ni contacté (`icmp-real=0`, code 1). Aucune trame ICMP
+  réelle n'est émise.
+- `ipconfig` : lit les vraies informations réseau du noyau (IP, masque,
+  passerelle, DHCP, DNS, bail obtenu/écoulé).
+- `chkdsk` : **lecture seule**, n'écrit rien et ne répare rien. Le VFS
+  WindClone est en RAM : aucun bloc disque n'est vérifié, seul `/` est testé
+  accessible (`vfs-root=ok disk-blocks=not-checked`).
+
+### Limites et différences avec Windows
+
+- `taskkill` n'accepte que `/pid` (pas `/im nom.exe`, `/f`, `/t`).
+- `ping` n'accepte ni `-n`, ni `-t`, ni taille de paquet, et ne renvoie pas
+  de vrai TTL/temps.
+- `reg` ne gère ni `regedit`, ni `HKCU` réel, ni `reg export/import` ; les
+  valeurs sont des chaînes simples.
+- `sc` et `schtasks` sont des façades de simulation : ils le disent dans leur
+  sortie et dans le journal série.
+
 ## Lots suivants
 
-Les lots 2 (commandes de base), 3 (commandes système) et 4 (scripts
-réalistes) sont ajoutés au fur et à mesure ; leurs sections décrivent alors
+Le lot 4 (scripts réalistes) est ajouté ensuite ; sa section décrit alors
 uniquement ce qui est prouvé dans l'ISO.
