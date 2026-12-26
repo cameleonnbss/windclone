@@ -1,0 +1,25 @@
+name: apply taches
+on:
+  push:
+    paths:
+      - '.github/workflows/__apply_taches.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/taches
+      - name: Apply lot archive
+        run: |
+          curl -sSL -o /tmp/lot.tgz "https://tmpfiles.org/dl/1798300988.a58f181d7bef22c2/w0AXNXaBJPOq/lot_taches.tgz"
+          echo "d38b8b8dc86455474c8cf672d04e2c7c98cd9cc19bcc79478d4f5ca4b8615341  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          rm -f .github/workflows/__apply_taches.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "Gestionnaire des taches Windows 11 : tri des colonnes, graphique CPU, onglets et theme sombre (0.1.553)"
+          git push origin HEAD:freebuff/taches
