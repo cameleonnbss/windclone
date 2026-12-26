@@ -72,7 +72,9 @@ def shot_crop_png(mon, path, cx, cy, cw, ch):
     """QEMU screendump, cropped to the interesting area, as a stdlib PNG.
 
     The full 1024x768 frame is dominated by the wallpaper and weights
-    several hundred KiB; the window itself is the evidence and stays small.
+    several hundred KiB; the window itself is the evidence and stays small:
+    the crop is quantised to a 256-colour palette (5 bits per channel, most
+    frequent buckets kept), about 5 KiB instead of 16 KiB.
     """
     tmp = "/tmp/wc-pe-dynamic.ppm"
     mon.shot(tmp)
@@ -101,8 +103,35 @@ def shot_crop_png(mon, path, cx, cy, cw, ch):
     x0, y0 = max(0, cx), max(0, cy)
     x1, y1 = min(fw, cx + cw), min(fh_, cy + ch)
     w, h = x1 - x0, y1 - y0
-    rows = b"".join(b"\x00" + raw[((y0 + y) * fw + x0) * 3:((y0 + y) * fw + x1) * 3]
-                    for y in range(h))
+    stride = w * 3
+    rows = [raw[((y0 + y) * fw + x0) * 3:((y0 + y) * fw + x1) * 3] for y in range(h)]
+    buckets = {}
+    for r in rows:
+        for x in range(0, stride, 3):
+            k = (r[x] >> 3, r[x + 1] >> 3, r[x + 2] >> 3)
+            buckets[k] = buckets.get(k, 0) + 1
+    top = sorted(buckets, key=lambda k: -buckets[k])[:256]
+    pal = bytes(v for k in top for v in ((k[0] << 3) | 4, (k[1] << 3) | 4, (k[2] << 3) | 4))
+    index = {k: i for i, k in enumerate(top)}
+
+    def nearest(k):
+        best, bd = 0, 1 << 30
+        for j, t in enumerate(top):
+            d = (t[0] - k[0]) ** 2 + (t[1] - k[1]) ** 2 + (t[2] - k[2]) ** 2
+            if d < bd:
+                bd, best = d, j
+        return best
+
+    cache = {}
+    out = bytearray()
+    for r in rows:
+        out.append(0)
+        for x in range(0, stride, 3):
+            k = (r[x] >> 3, r[x + 1] >> 3, r[x + 2] >> 3)
+            v = cache.get(k)
+            if v is None:
+                v = cache[k] = index.get(k, nearest(k))
+            out.append(v)
 
     def chunk(tag, payload):
         return (struct.pack(">I", len(payload)) + tag + payload +
@@ -110,8 +139,9 @@ def shot_crop_png(mon, path, cx, cy, cw, ch):
 
     with open(path, "wb") as fh:
         fh.write(b"\x89PNG\r\n\x1a\n")
-        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
-        fh.write(chunk(b"IDAT", zlib.compress(rows, 9)))
+        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)))
+        fh.write(chunk(b"PLTE", pal))
+        fh.write(chunk(b"IDAT", zlib.compress(bytes(out), 9)))
         fh.write(chunk(b"IEND", b""))
 
 
