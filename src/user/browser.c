@@ -88,6 +88,10 @@ static int current_secure;
 static int fetch_done, fetch_ok, fetch_stage, fetch_code, fetch_cert_accepted;
 static unsigned long fetch_bytes, fetch_ms;
 static char fetch_detail[96], fetch_cert[192];
+/* Edge-style error page currently shown: its failed URL is the target of the
+ * "Reessayer" button, so a click on it is logged as a real retry. */
+static int edge_error_active;
+static char edge_error_url[BR_URL_MAX];
 
 static char links[BR_LINK_MAX][BR_URL_MAX];
 static int link_n;
@@ -6233,6 +6237,7 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 static void load_fetched(void)
 {
     nav_loading = 0;
+    edge_error_active = 0;
     github_clean_mode = 0;
     google_login_mode = 0;
     if (!fetch_done && !nav_has_url)
@@ -6547,8 +6552,74 @@ static void load_fetched(void)
     render_screen();                   /* clean final view after the log lines */
 }
 
+static int str_has(const char *s, const char *sub)
+{
+    int n = slen(sub);
+    if (n == 0) return 1;
+    for (int i = 0; s[i] != '\0'; i++) {
+        int k = 0;
+        while (k < n && s[i + k] == sub[k]) k++;
+        if (k == n) return 1;
+    }
+    return 0;
+}
+
+/* Edge-style error page: plain light page, headline, short explanation, a
+ * clickable "Reessayer" button that targets the failed URL again, and the
+ * Edge error code in small grey type. */
+static void edge_error_page(const char *url, const char *title_in, const char *code,
+                            const char *head, const char *desc, int logfetch)
+{
+    nav_loading = 0;
+    char h[1400];
+    unsigned n = 0;
+    n = app(h, n, "<html><head><title>", sizeof h);
+    n = app(h, n, title_in, sizeof h);
+    n = app(h, n, "</title><style>body{background:#ffffff;color:#1f2937;padding:36px 56px}"
+                  "h1{color:#111827;font-size:24px}"
+                  ".desc{color:#4b5563;font-size:15px}"
+                  ".code{color:#6b7280;font-size:12px}"
+                  ".btn{display:inline-block;color:#ffffff;background-color:#0f6cbd;"
+                  "padding:9px 18px;border-radius:6px}</style></head><body>", sizeof h);
+    n = app(h, n, "<h1>", sizeof h);
+    n = app(h, n, head, sizeof h);
+    n = app(h, n, "</h1><p class=\"desc\">", sizeof h);
+    n = app(h, n, desc, sizeof h);
+    n = app(h, n, "</p><table bgcolor=\"#0f6cbd\" cellpadding=\"6\"><tr><td>"
+                  "<a href=\"", sizeof h);
+    n = app(h, n, url, sizeof h);
+    n = app(h, n, "\" style=\"color:#ffffff\"><b>Reessayer</b></a></td></tr></table>"
+                  "<p class=\"code\">", sizeof h);
+    n = app(h, n, code, sizeof h);
+    n = app(h, n, "</p></body></html>", sizeof h);
+    h[n < sizeof h ? n : sizeof h - 1] = '\0';
+    edge_error_active = 1;
+    scopy(edge_error_url, sizeof edge_error_url, url);
+    addr_edit = 0;
+    page_mode = 1;
+    render_html(h);
+    digest = wc_fnv1a(page, 0);
+    tags = 1;
+    scopy(status, sizeof status, code);
+    say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+    {
+        char lb[BR_URL_MAX + 96];
+        unsigned ln = app(lb, 0, "browser: error CODE=", sizeof lb);
+        ln = app(lb, ln, code, sizeof lb);
+        ln = app(lb, ln, " url=", sizeof lb);
+        ln = app(lb, ln, url, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    say_url("browser: fetch failed ", addr);
+    if (logfetch) log_fetch_failure(url);
+    render_screen();
+    render_screen();                   /* clean final view after the log line */
+}
+
 static void error_page(const char *msg)
 {
+    edge_error_active = 0;
     nav_loading = 0;
     char h[420];
     int n = 0;
@@ -6558,6 +6629,8 @@ static void error_page(const char *msg)
     a = "</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>";
     while (*a && n < 419) h[n++] = *a;
     h[n] = '\0';
+    addr_edit = 0;
+    page_mode = 1;
     render_html(h);
     digest = wc_fnv1a(page, 0);
     tags = 1;
@@ -6567,17 +6640,18 @@ static void error_page(const char *msg)
     render_screen();                   /* clean final view after the log line */
 }
 
-/* Error page for a kernel fetch that failed at a known stage. It names the
- * missing brick (DNS, TCP, TLS, certificate, HTTP), the exact detail returned
- * by the kernel, and the last fetch counters instead of pretending loaded. */
+/* Error page for a kernel fetch that failed at a known stage. The certificate
+ * failure keeps its red diagnostic page (tests and docs rely on its title);
+ * every other network failure gets the Edge-style page and its Edge code. */
 static void net_error_page(const char *url)
 {
-    nav_loading = 0;
-    char h[1100];
-    unsigned n = 0;
     int cert_fail = fetch_stage == WC_NET_STAGE_CERT;
 
     if (cert_fail) {
+        edge_error_active = 0;
+        nav_loading = 0;
+        char h[1100];
+        unsigned n = 0;
         n = app(h, n, "<html><head><title>CERT REJETEE</title></head>"
                       "<body bgcolor=\"#ff6666\"><h1>CERTIFICAT REJETE</h1>"
                       "<p>Connexion refusee: le certificat n'a pas ete valide.</p>"
@@ -6587,47 +6661,110 @@ static void net_error_page(const char *url)
         n = app(h, n, url, sizeof h);
         n = app(h, n, "</p><p>Aucune requete HTTP n'a ete envoyee.</p>"
                       "<p>Ctrl+L pour corriger l'adresse.</p></body></html>", sizeof h);
-    } else {
-        n = app(h, n, "<html><head><title>Echec ", sizeof h);
-        n = app(h, n, stage_label(fetch_stage), sizeof h);
-        n = app(h, n, "</title></head><body><h1>Chargement impossible</h1>"
-                      "<p>Etape manquante: ", sizeof h);
-        n = app(h, n, stage_label(fetch_stage), sizeof h);
-        n = app(h, n, "</p><p>Adresse: ", sizeof h);
-        n = app(h, n, url, sizeof h);
-        n = app(h, n, "</p><p>Detail: ", sizeof h);
-        n = app(h, n, fetch_detail[0] ? fetch_detail : "erreur reseau inconnue", sizeof h);
-        n = app(h, n, "</p><p>Code HTTP: ", sizeof h);
-        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
-        n = app(h, n, "  Taille: ", sizeof h);
-        n = app_dec(h, n, fetch_bytes, sizeof h);
-        n = app(h, n, " octets  Duree: ", sizeof h);
-        n = app_dec(h, n, fetch_ms, sizeof h);
-        n = app(h, n, " ms</p><p>Ctrl+L pour corriger l'adresse.</p></body></html>", sizeof h);
-    }
-    h[n < sizeof h ? n : sizeof h - 1] = '\0';
-    render_html(h);
-    digest = wc_fnv1a(page, 0);
-    tags = 1;
-    if (cert_fail) {
+        h[n < sizeof h ? n : sizeof h - 1] = '\0';
+        addr_edit = 0;
+        page_mode = 1;
+        render_html(h);
+        digest = wc_fnv1a(page, 0);
+        tags = 1;
         say_url("browser: title ", "CERT REJETEE");
         scopy(status, sizeof status, "CERT REJETEE");
-    } else {
-        say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
-        char st[64];
-        unsigned sn = app(st, 0, "ECHEC ", sizeof st);
-        sn = app(st, sn, stage_label(fetch_stage), sizeof st);
-        if (fetch_code > 0) {
-            sn = app(st, sn, " ", sizeof st);
-            sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
-        }
-        st[sn] = '\0';
-        scopy(status, sizeof status, st);
+        say_url("browser: fetch failed ", addr);
+        log_fetch_failure(url);
+        render_screen();
+        render_screen();
+        return;
     }
-    say_url("browser: fetch failed ", addr);
-    log_fetch_failure(url);
-    render_screen();
-    render_screen();                   /* clean final view after the log line */
+    const char *code = "ERR_FAILED";
+    const char *title_in = "Page introuvable";
+    const char *head = "Page introuvable";
+    const char *desc = "La page web est peut-etre temporairement indisponible.";
+    if (fetch_stage == WC_NET_STAGE_DNS) {
+        code = "ERR_NAME_NOT_RESOLVED";
+        desc = "Le serveur est introuvable : son nom n'a pas pu etre resolu.";
+    } else if (fetch_stage == WC_NET_STAGE_TCP) {
+        if (fetch_ms >= 12000) {
+            code = "ERR_TIMED_OUT";
+            title_in = "Delai depasse";
+            head = "Delai depasse";
+            desc = "Le serveur met trop de temps a repondre.";
+        } else {
+            code = "ERR_CONNECTION_REFUSED";
+            title_in = "Connexion refusee";
+            head = "Connexion refusee";
+            desc = "Le site a refuse la connexion.";
+        }
+    } else if (fetch_stage == WC_NET_STAGE_HTTP) {
+        title_in = "Echec HTTP";
+        if (str_has(fetch_detail, "fermee avant")) {
+            code = "ERR_CONNECTION_CLOSED";
+            head = "Connexion fermee";
+            desc = "La connexion a ete fermee avant la reponse du serveur.";
+        } else if (fetch_code > 0) {
+            code = "HTTP ERROR";
+            head = "Cette page ne se charge pas";
+            desc = "Le serveur a repondu par une erreur HTTP.";
+        } else if (str_has(fetch_detail, "delai") || str_has(fetch_detail, "timeout")) {
+            code = "ERR_TIMED_OUT";
+            head = "Delai depasse";
+            desc = "Le serveur met trop de temps a repondre.";
+        }
+    } else if (fetch_stage == WC_NET_STAGE_TLS) {
+        code = "ERR_SSL_PROTOCOL_ERROR";
+    }
+    if (fetch_stage == WC_NET_STAGE_HTTP && fetch_code > 0) {
+        char lb[BR_URL_MAX + 96];
+        unsigned ln = app(lb, 0, "browser: error CODE=", sizeof lb);
+        ln = app(lb, ln, code, sizeof lb);
+        ln = app(lb, ln, " status=", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)fetch_code, sizeof lb);
+        ln = app(lb, ln, " url=", sizeof lb);
+        ln = app(lb, ln, url, sizeof lb);
+        lb[ln++] = '\n';
+        edge_error_active = 1;
+        scopy(edge_error_url, sizeof edge_error_url, url);
+        wc_write(STDOUT_FILENO, lb, ln);
+        /* keep the Edge-looking page but do not log a second error line */
+        char h[1400];
+        unsigned n = 0;
+        n = app(h, n, "<html><head><title>Echec HTTP</title><style>"
+                      "body{background:#ffffff;color:#1f2937;padding:36px 56px}"
+                      "h1{color:#111827;font-size:24px}.desc{color:#4b5563;font-size:15px}"
+                      ".code{color:#6b7280;font-size:12px}"
+                      ".btn{display:inline-block;color:#ffffff;background-color:#0f6cbd;"
+                      "padding:9px 18px;border-radius:6px}</style></head><body>"
+                      "<h1>Cette page ne se charge pas</h1>"
+                      "<p class=\"desc\">Le serveur a repondu par une erreur HTTP ", sizeof h);
+        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
+        n = app(h, n, ".</p><table bgcolor=\"#0f6cbd\" cellpadding=\"6\"><tr><td>"
+                      "<a href=\"", sizeof h);
+        n = app(h, n, url, sizeof h);
+        n = app(h, n, "\" style=\"color:#ffffff\"><b>Reessayer</b></a></td></tr></table>"
+                      "<p class=\"code\">HTTP ", sizeof h);
+        n = app_dec(h, n, (unsigned long)fetch_code, sizeof h);
+        n = app(h, n, "</p></body></html>", sizeof h);
+        h[n < sizeof h ? n : sizeof h - 1] = '\0';
+        addr_edit = 0;
+        page_mode = 1;
+        render_html(h);
+        digest = wc_fnv1a(page, 0);
+        tags = 1;
+        scopy(status, sizeof status, title[0] ? title : "Echec HTTP");
+        {
+            char st[64];
+            unsigned sn = app(st, 0, "ECHEC HTTP ", sizeof st);
+            sn = app_dec(st, sn, (unsigned long)fetch_code, sizeof st);
+            st[sn] = '\0';
+            scopy(status, sizeof status, st);
+        }
+        say_url("browser: title ", title[0] != '\0' ? title : "Sans titre");
+        say_url("browser: fetch failed ", addr);
+        log_fetch_failure(url);
+        render_screen();
+        render_screen();
+        return;
+    }
+    edge_error_page(url, title_in, code, head, desc, 1);
 }
 
 static void home_page(void);
@@ -6718,6 +6855,7 @@ static int fetch_url(const char *input, int kind)
     scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
+    edge_error_active = 0;
     zoom_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
@@ -6891,7 +7029,10 @@ static int fetch_url(const char *input, int kind)
     if (r < 0) {
         nav_youtube = 0;
         if (r == -WC_EBUSY) error_page("Une navigation est deja en cours");
-        else if (r == -WC_EAGAIN) error_page("Reseau non pret: pas encore de bail DHCP");
+        else if (r == -WC_EAGAIN)
+                                edge_error_page(full, "Hors connexion", "ERR_INTERNET_DISCONNECTED",
+                            "Hors connexion",
+                            "Vous n'etes pas connecte a Internet. Verifiez votre connexion.", 0);
         else error_page("Le noyau a refuse la requete");
         return (int)r;
     }
@@ -6904,7 +7045,9 @@ static int fetch_url(const char *input, int kind)
     }
     if (wr == 0) {
         nav_youtube = 0;
-        error_page("Delai reseau depasse");
+        edge_error_page(full, "Delai depasse", "ERR_TIMED_OUT",
+                        "Delai depasse",
+                        "Le serveur met trop de temps a repondre.", 0);
         return -1;
     }
 
@@ -6953,6 +7096,7 @@ static int fetch_post(const char *input, const char *body, int blen)
     scopy(nav_prev_addr, sizeof nav_prev_addr, prev_addr);
     scopy(addr, sizeof addr, full);
     addr_len = slen(addr);
+    edge_error_active = 0;
     zoom_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
@@ -6983,7 +7127,9 @@ static int fetch_post(const char *input, const char *body, int blen)
         return -1;
     }
     if (wr == 0) {
-        error_page("Delai reseau depose");
+        edge_error_page(full, "Delai depasse", "ERR_TIMED_OUT",
+                        "Delai depasse",
+                        "Le serveur met trop de temps a repondre.", 0);
         return -1;
     }
     {
@@ -8440,6 +8586,7 @@ static int home_esc(char *b, int n, int cap, const char *s)
 static void home_page(void)
 {
     int n = 0;
+    edge_error_active = 0;
     find_reset_silent();
     dl_open = 0;
     n = ini_put(homebuf, n, BR_INI_MAX,

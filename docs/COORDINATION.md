@@ -31,6 +31,7 @@ aucun force push.
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #28 — Lecteur multimédia Windows 11 : audio WAV/MP3/AAC, vidéo déléguée au vrai lecteur vidéo `vidplay`, barre de progression, volume, liste de lecture, « Ouvrir avec » accentué et mémorisé | `src/kernel/mediawin.c`, `src/kernel/explorer.c`, `tools/qemu-desktop.py`, `docs/MEDIA.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/media-*.png` | 0.1.559 | livré sur `main`, `make` OK, scénario QEMU `media11` vert sur l'ISO réelle, 3 captures réelles |
 | 2026-12-26 | Buffy (WinCraft) | Issue #30 — WinCraft étape 15 : variantes de bois (bouleau, sapin, acacia) et HUD biome | `src/kernel/wincraft_items.h`, `src/kernel/wincraft_biomes.h`, `src/kernel/wincraft.c`, `src/kernel/wincraft_ui.cpp`, `src/kernel/wincraft_logic.hpp`, `tests/cxx/wincraft_biomes_test.cpp`, `tests/cxx/wincraft_logic_test.cpp`, `tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `captures/wincraft-18-bois-hud.png`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.560 | livré sur `main` : test hôte vert, ISO 0.1.560 construite, E2E QEMU vert (essences oak/birch/spruce/acacia, HUD biome), capture réelle |
 | 2026-12-26 | Buffy (WinCraft) | Issue #32 — WinCraft étape 16 : sauvegarde complète du monde et interface d'inventaire, établi, coffre et four aux couleurs Minecraft | `src/kernel/wincraft.c`, `src/kernel/wincraft_ui.cpp`, `tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `captures/wincraft-19-inventaire.png`, `captures/wincraft-20-coffre.png`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.562 | livré sur `main` : test hôte vert, ISO 0.1.562 construite, E2E QEMU vert (sauvegarde/rechargement identiques : blocs, inventaire, coffre, four), captures réelles |
+| 2026-12-26 | navigateur | Issue #35 — page d'erreur réseau fidèle à Edge (codes, texte, bouton Réessayer) | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/wcweb.py`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `README.md`, `src/kernel/version.h`, `captures/edge-error.png` | 0.1.567 | livré, harnais QEMU `edgeerror` vert sur l'ISO 0.1.567 (`ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_REFUSED`, HTTP 503 + clic Réessayer qui recharge vraiment `/flaky.html`, puis `Page Flaky`), `make test-cxx` vert, capture réelle `captures/edge-error.png` ; `ERR_TIMED_OUT` et `ERR_INTERNET_DISCONNECTED` sont mappés mais pas exercés par le harnais ; scénarios `edgemidlink`/`edgetabbg` restaurés (perdus sur `main` par une fusion d'un autre agent alors que `local-test.sh` les listait encore) |
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #33 — Navigation clavier du menu contextuel de l'Explorateur (flèches, sous-menus Affichage/Envoyer vers/Nouveau, Entrée, Échap, surbrillance) | `src/kernel/explorer.c`, `src/kernel/explorer.h`, `src/kernel/keyboard.c`, `src/kernel/kernel.c`, `src/kernel/desktop.c`, `tools/qemu-desktop.py`, `docs/MENUS-CONTEXTE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/menu-explorateur*.png` | 0.1.564 | livré sur `main`, `make` OK, scénario QEMU `exctxkey11` vert sur l'ISO 0.1.564, 2 captures réelles |
 
@@ -61,9 +62,17 @@ aucun force push.
 - Ctrl+clic et Maj+clic sur un lien : le clavier du noyau tient l'état
   Ctrl/Maj mais ne l'expose pas dans `struct wc_pointer_info` ; il faut
   l'ajouter côté noyau (hors zone navigateur) avant de le détecter.
-- Page d'erreur réseau plus proche d'Edge (suggestions, bouton Réessayer
-  cliquable).
-- CSS : `grid-template-rows`, `gap` en grille, `flex-wrap` sur les cartes.
+- Fait (0.1.567) : page d'erreur réseau Edge (codes DNS/TCP/timeout/DHCP,
+  bouton Réessayer réel).  Non exercés en QEMU : ERR_TIMED_OUT (attente longue)
+  et ERR_INTERNET_DISCONNECTED (pas de scénario sans réseau).
+- CSS : `grid-template-rows` (la hauteur des rangées de grille reste
+  automatique), `background-image: url(...)` n'est pas peint (seule la couleur
+  de repli l'est), `@font-face` est reconnu mais la police web n'est pas
+  utilisée (police bitmap interne).  `flex-wrap`, `position: sticky/fixed`,
+  `@media`, `gap`/`row-gap`, ombres et arrondis sont déjà en place depuis
+  0.1.528, à couvrir par un test dédié.
+- Ctrl+clic / Maj+clic toujours à faire (exposer Ctrl/Maj dans
+  `struct wc_pointer_info.reserved`, petite retouche de `src/kernel/desktop.c`).
 
 ## Reste à faire (jeux / .exe)
 
