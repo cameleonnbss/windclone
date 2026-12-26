@@ -41,6 +41,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #39 — Validation Explorateur sur l'ISO 0.1.568 : renommer en place/Ctrl+A/Suppr→Corbeille (`exkeys`) et recherche filtrée/triée (`exsearch`), captures réelles | `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/explorateur-recherche.png`, `captures/explorateur-renommer.png` | 0.1.568 | livré sur `main`, `make` OK, scénarios QEMU `exkeys` et `exsearch` verts sur l'ISO 0.1.568, 2 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #40 — Validation Bloc-notes sur l'ISO 0.1.569 : recherche/remplacement, casse, mot entier (`notefind`, `notereplace`), capture réelle | `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/bloc-notes-recherche.png` | 0.1.569 | livré sur `main`, `make` OK, scénarios QEMU `notefind` et `notereplace` verts sur l'ISO 0.1.569, 1 capture réelle |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
