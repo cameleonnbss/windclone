@@ -26,6 +26,7 @@
 #include "driver.h"
 #include "thread.h"
 #include "ipc.h"
+#include "socket.h"
 #include "kmalloc.h"
 #include "kassert.h"
 #include "log.h"
@@ -795,6 +796,8 @@ void kmain_c(void)
     /* The TLS client needs random bytes for its ClientHello and its ephemeral
      * key. Probing here prints which source is live before any handshake can
      * ask for one, so the boot log names it and a test can read it. */
+    sockets_init();
+    sockets_selftest();
     drivers_init();
     wc_rand_init();
     if (gfx_up) perf_mark("rand");
