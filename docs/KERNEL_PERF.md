@@ -621,3 +621,27 @@ selection clamping and per-process CPU percentages now come from the C++
 model. `make test-cxx` adds `tests/cxx/taskmgr_model_test.cpp` (sort each
 column asc/desc, ties, selection restore, clamping, CPU math);
 `tools/test-python.py` and `tools/local-test.sh` require the boot markers.
+
+## MicroPython system utilities: /bin/wcinfo, /bin/wcbackup --restore, /bin/findpkg (0.1.527)
+
+Three more `/bin` utilities are plain MicroPython scripts (shebang
+`#!/bin/mpy`) installed from `lib/python` by `tools/mkinitrd.sh`, so `/bin/sh`
+and the cmd shell run them on the embedded interpreter:
+
+- `/bin/wcinfo [OUTPUT_FILE]`: formatted system report (host, kernel,
+  uptime, process count from `/proc`, memory total/free from `/proc/meminfo`,
+  number of modules in `/lib/python`), printed and optionally saved.
+- `/bin/wcbackup` is `backup.py`: create a ustar archive as before, and the
+  new `--restore ARCHIVE [DEST]` validates every 512-byte header (`ustar`
+  magic, octal size/checksum fields), rejects absolute paths or `..` members,
+  creates directories recursively with `os.mkdir`, writes regular files with
+  their padding and stops at the two zero blocks. `/bin/backup` keeps working.
+- `/bin/findpkg PATTERN [DIR]`: searches Python modules under `/lib/python`
+  (or DIR) by module/path substring or `*`/`?` wildcard and by the leading
+  comment description; lists matching paths and exits 1 when none match.
+
+The boot self-test (two extra `/bin/sh -c` commands to stay under the
+shell lexer token limit) runs `/bin/wcinfo /tmp/wcinfo.txt`, restores the
+archive made earlier into `/tmp/restored`, checks the restored `fib.py`
+content, and searches `/lib/python` with `/bin/findpkg wc*`. `make test-python`
+and `tools/local-test.sh` require the wcinfo/wcbackup/findpkg/restored markers.

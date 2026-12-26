@@ -380,6 +380,9 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "backup: archived " "PYTEST backup: python " \
             "PYTEST backup tar: True True True" \
             "PYTEST findfile: True 1" "PYTEST findfile: False 1" \
+            "WindClone system information" "PYTEST wcinfo: windclone kernel " \
+            "wcbackup: restored " "PYTEST wcbackup restore: " "PYTEST restored: True" \
+            "PYTEST findpkg: 2 wcinfo.py wclib.py" \
             "findfile: 1 match(es) for fib.py in /tests/python" \
             "findfile: 1 match(es) for text 'PYTEST fib' in /tests/python" \
             "rust: wc_json selftest" "step: rust json ok (wc_json no_std parser/encoder + ini/toml reader)" \

@@ -73,11 +73,14 @@ if [ -d lib/python ]; then
     cp lib/python/*.py "$STAGE/lib/python/"
     # Real system utilities installed as /bin commands with #!/bin/mpy;
     # /bin/sh and the kernel shell run them on /bin/mpy.
-    for util in sysinfo backup findfile; do
+    for util in sysinfo backup findfile wcinfo findpkg; do
         if [ -f "lib/python/$util.py" ]; then
             cp "lib/python/$util.py" "$STAGE/bin/$util"
         fi
     done
+    if [ -f lib/python/backup.py ]; then
+        cp lib/python/backup.py "$STAGE/bin/wcbackup"
+    fi
 fi
 
 # Optional Rust component (present when rustc built it).

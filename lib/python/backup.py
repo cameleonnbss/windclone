@@ -100,10 +100,151 @@ def archive_dir(out, directory, relative):
     return files, dirs, total
 
 
+def parse_octal(raw):
+    s = raw.split("\0")[0].strip()
+    if not s:
+        return 0
+    value = 0
+    for ch in s:
+        if ch < "0" or ch > "7":
+            raise ValueError("bad octal field")
+        value = value * 8 + (ord(ch) - 48)
+    return value
+
+
+def cstr(raw):
+    return raw.split("\0")[0]
+
+
+def decode_name(raw):
+    if isinstance(raw, str):
+        return raw
+    return raw.decode()
+
+
+def ensure_dir(path):
+    if path == "" or path == "/":
+        return
+    if path.startswith("/"):
+        prefix = "/"
+        parts = [p for p in path.split("/") if p]
+    else:
+        prefix = ""
+        parts = [p for p in path.split("/") if p]
+    cur = prefix
+    for part in parts:
+        if part == ".":
+            continue
+        cur = (cur.rstrip("/") + "/" + part) if cur else part
+        try:
+            st = os.stat(cur)
+            if st[3] != 1 and (st[0] & 0o40000) == 0:
+                raise OSError("not a directory: " + cur)
+        except OSError:
+            try:
+                os.mkdir(cur)
+            except OSError:
+                try:
+                    os.stat(cur)
+                except OSError:
+                    raise
+
+
+def safe_member(name):
+    if not name:
+        return None
+    if name.startswith("/"):
+        return None
+    parts = []
+    for part in name.split("/"):
+        if part == "" or part == ".":
+            continue
+        if part == "..":
+            return None
+        parts.append(part)
+    if not parts:
+        return None
+    return "/".join(parts)
+
+
+def restore_archive(archive, dest):
+    f = open(archive, "rb")
+    data = f.read()
+    f.close()
+    if isinstance(data, str):
+        data = data.encode()
+    if len(data) < BLOCK or b"ustar" not in data[:BLOCK]:
+        raise ValueError("not a ustar archive")
+    ensure_dir(dest)
+    pos = 0
+    files = 0
+    dirs = 0
+    total = 0
+    while pos + BLOCK <= len(data):
+        header = data[pos:pos + BLOCK]
+        pos += BLOCK
+        if header == b"\0" * BLOCK:
+            break
+        if header[257:262] != b"ustar":
+            raise ValueError("bad ustar header")
+        head = header.decode()
+        name = cstr(head[0:100])
+        safe = safe_member(name)
+        if safe is None:
+            raise ValueError("unsafe path in archive: " + name)
+        mode = parse_octal(head[100:108])
+        size = parse_octal(head[124:136])
+        typeflag = head[156]
+        target = dest.rstrip("/") + "/" + safe
+        if typeflag == "5":
+            ensure_dir(target)
+            dirs += 1
+        elif typeflag == "0" or typeflag == "\0":
+            parent = "/".join(target.split("/")[:-1])
+            if parent:
+                ensure_dir(parent)
+            if pos + size > len(data):
+                raise ValueError("truncated archive payload")
+            payload = data[pos:pos + size]
+            out = open(target, "wb")
+            if size > 0:
+                out.write(payload)
+            out.close()
+            files += 1
+            total += size
+        else:
+            raise ValueError("unsupported tar entry type: " + typeflag)
+        pos += size
+        rem = size % BLOCK
+        if rem:
+            pos += BLOCK - rem
+        if pos > len(data):
+            raise ValueError("truncated archive padding")
+    try:
+        os.sync()
+    except OSError:
+        pass
+    return files, dirs, total
+
+
 def main():
     if len(sys.argv) < 2:
-        print("usage: backup SRC_DIR [OUT.tar]")
+        print("usage: wcbackup SRC_DIR [OUT.tar] | wcbackup --restore ARCHIVE [DEST]")
         sys.exit(2)
+    if sys.argv[1] == "--restore":
+        if len(sys.argv) < 3:
+            print("usage: wcbackup --restore ARCHIVE [DEST]")
+            sys.exit(2)
+        archive = sys.argv[2]
+        dest = sys.argv[3] if len(sys.argv) > 3 else os.getcwd()
+        try:
+            files, dirs, total = restore_archive(archive, dest)
+        except (OSError, ValueError) as exc:
+            print("wcbackup: restore failed:", exc)
+            sys.exit(2)
+        print("wcbackup: restored", files, "files,", dirs, "dirs,", total, "bytes ->", dest)
+        print("PYTEST wcbackup restore:", files, total, "True")
+        return
     src = sys.argv[1].rstrip("/")
     if src == "":
         src = "/"

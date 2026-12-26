@@ -1114,6 +1114,25 @@ void kmain_c(void)
                     if (proc_create("/bin/sh", 3, sh2_argv, 0) < 0)
                         panic("py: cannot create /bin/sh process (findfile)");
                     proc_run_all();
+                    /* wcinfo, wcbackup --restore and findpkg in their own /bin/sh. */
+                    const char *sh3_argv[3] = {
+                        "sh", "-c",
+                        "/bin/wcinfo /tmp/wcinfo.txt"
+                        " && /bin/head -1 /tmp/wcinfo.txt"
+                        " && /bin/wcbackup --restore /tmp/backup.tar /tmp/restored"
+                    };
+                    if (proc_create("/bin/sh", 3, sh3_argv, 0) < 0)
+                        panic("py: cannot create /bin/sh process (wcinfo/wcbackup)");
+                    proc_run_all();
+                    const char *sh4_argv[3] = {
+                        "sh", "-c",
+                        "/bin/findfile fib.py /tmp/restored"
+                        " && /bin/mpy -c \"f=open('/tmp/restored/python/fib.py');d=f.read();f.close();print('PYTEST restored:', 'PYTEST fib' in d)\""
+                        " && /bin/findpkg wc* /lib/python"
+                    };
+                    if (proc_create("/bin/sh", 3, sh4_argv, 0) < 0)
+                        panic("py: cannot create /bin/sh process (restored/findpkg)");
+                    proc_run_all();
                     serial_write("step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)\n");
                 }
 
