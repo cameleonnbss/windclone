@@ -305,6 +305,7 @@
 #define SYS_DLSYM      101  /* (handle, name) -> address or -err              */
 #define SYS_DLCLOSE    102  /* (handle) -> 0 or -err                          */
 #define SYS_RTPLT      103  /* (reloc index, token) internal lazy resolver    */
+#define SYS_STATFS     104  /* (path, struct wc_statfs *out) -> 0 or -err      */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -412,6 +413,26 @@ struct wc_stat {
     uint32_t type;                  /* 0 regular, WC_ENTRY_DIR directory      */
     uint32_t uid;                   /* owner uid (chown)                      */
     uint32_t gid;                   /* owner gid (chown)                      */
+};
+
+/* File system counters filled by SYS_STATFS (statfs).  Mirrors the fields of
+ * POSIX struct statfs in fixed 64-bit slots so userland and the host tests can
+ * share the layout.  bsize is the allocation unit in bytes (4096 for the RAM
+ * store, the cluster size for FAT); files/ffree are 0 for file systems that do
+ * not report inode counts.  fstype is NUL-terminated: "tmpfs", "initrd",
+ * "fat12", "fat16", "fat32", "proc", "sysfs".  The values come from the
+ * kernel's live stores (tmpfs slot table, initrd module, FAT volume counters),
+ * never from /proc/meminfo. */
+struct wc_statfs {
+    uint64_t bsize;
+    uint64_t blocks;
+    uint64_t bfree;
+    uint64_t bavail;
+    uint64_t files;
+    uint64_t ffree;
+    uint64_t namelen;
+    char     fstype[16];
+    char     reserved[8];
 };
 
 struct wc_utsname {

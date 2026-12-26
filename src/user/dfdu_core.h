@@ -89,6 +89,93 @@ static inline unsigned dfd_pct(uint64_t total, uint64_t used)
     return (unsigned)((used * 100ULL + total / 2) / total);
 }
 
+/* Convert the kernel statfs counters (blocks of bsize bytes) to bytes and a
+ * used percentage.  used = (blocks - bfree) * bsize, avail = bavail * bsize.
+ * A file system with zero blocks (proc, sysfs) reports used = avail = 0 and
+ * dash = 1 so df prints dashes instead of a fake 0% usage. */
+struct dfd_fs {
+    uint64_t total_bytes;
+    uint64_t used_bytes;
+    uint64_t avail_bytes;
+    unsigned pct;
+    int      dash;
+};
+
+static inline void dfd_fs_calc(uint64_t bsize, uint64_t blocks, uint64_t bfree,
+                               uint64_t bavail, struct dfd_fs *out)
+{
+    out->total_bytes = 0;
+    out->used_bytes = 0;
+    out->avail_bytes = 0;
+    out->pct = 0;
+    out->dash = 0;
+    if (bsize == 0)
+        bsize = 1;
+    if (blocks == 0) {
+        out->dash = 1;
+        return;
+    }
+    if (bfree > blocks)
+        bfree = blocks;
+    if (bavail > blocks)
+        bavail = blocks;
+    out->total_bytes = blocks * bsize;
+    out->used_bytes = (blocks - bfree) * bsize;
+    out->avail_bytes = bavail * bsize;
+    out->pct = dfd_pct(out->total_bytes, out->used_bytes);
+}
+
+/* Read the next FAT/vfat mount point from /proc/mounts text.  `*cursor` starts
+ * at the beginning of the text (NULL means start from `text`).  Each line is
+ * "device mountpoint fstype options 0 0".  Returns 1 and copies the mount
+ * point (for example "D:/") when the type contains "fat", 0 at end of text. */
+static inline int dfd_next_fat_mount(const char *text, const char **cursor,
+                                     char *mp, int cap)
+{
+    const char *p = cursor && *cursor ? *cursor : text;
+    while (p && *p) {
+        const char *e = p;
+        while (*e && *e != '\n')
+            e++;
+        const char *f1 = p;
+        while (f1 < e && *f1 != ' ' && *f1 != '\t')
+            f1++;
+        const char *f2 = f1;
+        while (f2 < e && (*f2 == ' ' || *f2 == '\t'))
+            f2++;
+        const char *f3 = f2;
+        while (f3 < e && *f3 != ' ' && *f3 != '\t')
+            f3++;
+        const char *f4 = f3;
+        while (f4 < e && (*f4 == ' ' || *f4 == '\t'))
+            f4++;
+        const char *f5 = f4;
+        while (f5 < e && *f5 != ' ' && *f5 != '\t')
+            f5++;
+        const char *ft = f4;
+        while (ft + 3 <= f5 && !(ft[0] == 'f' && ft[1] == 'a' && ft[2] == 't'))
+            ft++;
+        if (ft + 3 <= f5 && f1 > p && f4 > f3) {
+            int n = 0;
+            for (const char *q = f2; q < f3 && n < cap - 1; q++)
+                mp[n++] = *q;
+            mp[n] = '\0';
+            p = e;
+            if (*p == '\n')
+                p++;
+            if (cursor)
+                *cursor = p;
+            return n > 0 ? 1 : 0;
+        }
+        p = e;
+        if (*p == '\n')
+            p++;
+    }
+    if (cursor)
+        *cursor = p;
+    return 0;
+}
+
 static inline int dfd_key(const char *p, const char *colon, const char *key)
 {
     const char *k = key;

@@ -1,9 +1,13 @@
-/* WindClone — /bin/df: report file system space usage (0.1.560).
+/* WindClone — /bin/df: report file system space usage (0.1.573).
  *
- * The kernel does not expose per-file-system counters (no statfs syscall), so
- * this tool reports what is real: the RAM-backed writable store (tmpfs) from
- * /proc/meminfo, and the read-only initrd archive with dashes.  There is no
- * invented FAT/VFS free-space number.
+ * Since the statfs syscall (SYS_STATFS) the numbers come from the kernel's
+ * live stores:
+ *   - tmpfs: the writable RAM pool (TMPFS_MAX_FILES slots of TMPFS_FILE_MAX),
+ *     used = sum of the live files, free = capacity - used;
+ *   - initrd: the read-only boot archive, blocks = module size, free = 0;
+ *   - FAT volumes: the driver's real cluster counters, listed in /proc/mounts;
+ *   - proc/sysfs: virtual file systems with zero blocks (dashes).
+ * No figure is read from /proc/meminfo any more.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -15,6 +19,17 @@ static int opt_human;
 static void put_text(const char *s)
 {
     wc_write(STDOUT_FILENO, s, wc_strlen(s));
+}
+
+static void put_left(const char *s, int width)
+{
+    int n = 0;
+    while (s[n] != '\0') {
+        n++;
+    }
+    put_text(s);
+    for (int k = n; k < width; k++)
+        wc_write(STDOUT_FILENO, " ", 1);
 }
 
 static void put_pad(uint64_t v, int width)
@@ -35,14 +50,14 @@ static void put_pad(uint64_t v, int width)
     }
 }
 
-static void put_size(uint64_t kb)
+static void put_size(uint64_t bytes)
 {
     if (opt_human) {
         char b[24];
-        dfd_human(kb * 1024ULL, b, (int)sizeof b);
+        dfd_human(bytes, b, (int)sizeof b);
         put_text(b);
     } else {
-        put_pad(kb, 10);
+        put_pad(dfd_blocks(bytes), 10);
     }
 }
 
@@ -53,44 +68,75 @@ static void put_dash(int width)
     wc_write(STDOUT_FILENO, "-", 1);
 }
 
-static int show(const char *mount)
+static void show_row(const char *fs, const char *mount,
+                     const struct wc_statfs *st)
 {
-    static char text[4096];
-    long n = ut_read_file("/proc/meminfo", text, (int)sizeof text - 1);
-    if (n < 0) {
-        ut_err("df: cannot read /proc/meminfo\n");
-        return 1;
+    struct dfd_fs f;
+    dfd_fs_calc(st->bsize, st->blocks, st->bfree, st->bavail, &f);
+    put_left(fs, 15);
+    put_size(f.total_bytes);
+    wc_write(STDOUT_FILENO, " ", 1);
+    if (f.dash) {
+        put_dash(10);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_dash(10);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_dash(4);
+        put_text(" ");
+    } else {
+        put_size(f.used_bytes);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_size(f.avail_bytes);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_pad(f.pct, 3);
+        put_text("% ");
     }
-    text[n] = '\0';
-    uint64_t total = 0, free_kb = 0, avail = 0;
-    if (!dfd_meminfo(text, &total, &free_kb, &avail)) {
-        ut_err("df: no MemTotal in /proc/meminfo\n");
-        return 1;
-    }
-    uint64_t used = total > free_kb ? total - free_kb : 0;
-    if (avail > total)
-        avail = total;
-    put_text("Filesystem     1K-blocks    Used Available Use% Mounted on\n");
-    put_text("tmpfs           ");
-    put_size(total);
-    wc_write(STDOUT_FILENO, " ", 1);
-    put_size(used);
-    wc_write(STDOUT_FILENO, " ", 1);
-    put_size(avail);
-    wc_write(STDOUT_FILENO, " ", 1);
-    put_pad(dfd_pct(total, used), 3);
-    put_text("% ");
     put_text(mount);
-    put_text(" (tmpfs)\n");
-    put_text("initrd          ");
-    put_dash(10);
-    wc_write(STDOUT_FILENO, " ", 1);
-    put_dash(7);
-    wc_write(STDOUT_FILENO, " ", 1);
-    put_dash(9);
-    wc_write(STDOUT_FILENO, " ", 1);
-    put_dash(3);
-    put_text("  / (initrd, lecture seule)\n");
+    put_text("\n");
+}
+
+static void header(void)
+{
+    put_text("Filesystem     1K-blocks    Used Available Use% Mounted on\n");
+}
+
+static int show_default(void)
+{
+    struct wc_statfs st;
+    header();
+    if (wc_statfs("/", &st) == 0)
+        show_row("tmpfs", "/", &st);
+    if (wc_statfs("/etc/passwd", &st) == 0) {
+        put_left("initrd", 15);
+        struct dfd_fs f;
+        dfd_fs_calc(st.bsize, st.blocks, st.bfree, st.bavail, &f);
+        put_size(f.total_bytes);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_size(f.used_bytes);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_size(f.avail_bytes);
+        wc_write(STDOUT_FILENO, " ", 1);
+        put_pad(f.pct, 3);
+        put_text("% / (initrd, lecture seule)\n");
+    }
+    if (wc_statfs("/proc", &st) == 0)
+        show_row("proc", "/proc", &st);
+    if (wc_statfs("/sys", &st) == 0)
+        show_row("sysfs", "/sys", &st);
+
+    static char text[4096];
+    long n = ut_read_file("/proc/mounts", text, (int)sizeof text - 1);
+    if (n > 0) {
+        text[n] = '\0';
+        const char *cur = text;
+        char mp[UT_PATH_MAX];
+        while (dfd_next_fat_mount(text, &cur, mp, (int)sizeof mp)) {
+            struct wc_statfs fs;
+            if (wc_statfs(mp, &fs) != 0)
+                continue;
+            show_row(fs.fstype[0] ? fs.fstype : "fat", mp, &fs);
+        }
+    }
     return 0;
 }
 
@@ -115,19 +161,19 @@ void _start(int argc, char **argv)
     }
     int rc = 0;
     if (i >= argc) {
-        rc = show("/");
+        rc = show_default();
     } else {
+        header();
         for (; i < argc; i++) {
-            struct wc_stat st;
-            if (wc_stat(argv[i], &st) != 0) {
-                ut_err("df: cannot access '");
+            struct wc_statfs st;
+            if (wc_statfs(argv[i], &st) != 0) {
+                ut_err("df: cannot statfs '");
                 ut_err(argv[i]);
                 ut_err("'\n");
                 rc = 1;
                 continue;
             }
-            if (show(argv[i]) != 0)
-                rc = 1;
+            show_row(st.fstype[0] ? st.fstype : "?", argv[i], &st);
         }
     }
     wc_exit(rc);

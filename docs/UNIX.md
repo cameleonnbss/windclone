@@ -77,6 +77,7 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/self` | Dynamic symbolic link to `/proc/<current pid>`; `/proc/self/status`, `/proc/self/cmdline` etc. work through it |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
+| `/proc/mounts` | Mount table: `tmpfs / tmpfs rw`, `initrd / initrd ro`, `proc /proc proc rw`, `sysfs /sys sysfs rw`, plus one `/dev/fatN <letter>:/ <fat type> rw` line per mounted FAT volume |
 | `/proc/processes` | Snapshot table: PID, PPID, state and name |
 | `/proc/<pid>/` | One directory per live process, listed with `/proc/*` |
 | `/proc/<pid>/status` | Name, state, pid, ppid, group, uid/gid, VmSize/VmRSS |
@@ -229,6 +230,7 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 95 | `sigwait` | Wait for one signal from a set |
 | 96 | `sigreturn` | Return from a user handler through the kernel trampoline |
 | 99 | `msync` | Write present shared file-mapped pages back to the file (`MS_SYNC`/`MS_ASYNC`/`MS_INVALIDATE`) |
+| 104 | `statfs` | `struct wc_statfs` counters for the store holding a path: tmpfs pool, read-only initrd, FAT volume clusters, or virtual proc/sysfs |
 
 (`97` and `98` are the Win32 bridge calls `SYS_WIN32` and `SYS_WIN32_RET`.)
 
@@ -533,22 +535,49 @@ New Unix tools added by the Unix base:
   réels fr_FR et en_US, date exacte du 2026-12-26 dans les deux langues,
   messages d'erreur, jetons de date et erreurs du parseur.
 
-- `df [-hk] [PATH...]` et `du [-ashk] [FILE...]` (0.1.561) complètent la
-  base Unix. `du` parcourt fichiers et répertoires avec `lstat`/`readdir` et
-  additionne la taille des fichiers (1K blocs arrondis au supérieur par
-  fichier) ; `-h` affiche des tailles lisibles (`512`, `1.5K`, `2.0M`), `-s`
-  le total de chaque argument, `-a` aussi chaque fichier, `-k` est accepté
-  (défaut). Les liens symboliques ne sont pas suivis, la récursion est
-  limitée à 16 niveaux et 512 entrées par répertoire. `df` lit
-  `/proc/meminfo` : le noyau n'expose pas de compteur par système de fichiers
-  (pas d'appel `statfs`), donc `df` affiche la ligne `tmpfs` (stockage RAM
-  inscriptible) avec `MemTotal`, `MemUsed` et `MemAvailable`, puis la ligne
-  `initrd` avec des tirets (archive en lecture seule) ; aucun chiffre
-  d'espace libre FAT/VFS n'est inventé. Limite réelle : `df` ne connaît pas
-  les volumes FAT montés et ne donne pas de taille par point de montage.
+- `df [-hk] [PATH...]` et `du [-ashk] [FILE...]` (0.1.561, chiffres réels
+  depuis 0.1.574) complètent la base Unix. `du` parcourt fichiers et
+  répertoires avec `lstat`/`readdir` et additionne la taille des fichiers (1K
+  blocs arrondis au supérieur par fichier) ; `-h` affiche des tailles
+  lisibles (`512`, `1.5K`, `2.0M`), `-s` le total de chaque argument, `-a`
+  aussi chaque fichier, `-k` est accepté (défaut). Les liens symboliques ne
+  sont pas suivis, la récursion est limitée à 16 niveaux et 512 entrées par
+  répertoire.
+
+  Depuis 0.1.574, le noyau expose l'appel `statfs` (`SYS_STATFS` 104) qui
+  renvoie `struct wc_statfs` (`bsize`, `blocks`, `bfree`, `bavail`, `files`,
+  `ffree`, `namelen`, `fstype`) calculé sur les compteurs vivants du noyau :
+  - `tmpfs` (`/` et toute autre entrée sans archive ni FAT) : capacité
+    `TMPFS_MAX_FILES × TMPFS_FILE_MAX` (64 × 512 Kio = 32 Mio), occupé = somme
+    des tailles des fichiers vivants (`tmpfs_stats()`), libre = capacité −
+    occupé, `files` = 64, `ffree` = 64 − entrées vivantes ;
+  - `initrd` (chemin présent uniquement dans l'archive) : `blocks` = taille du
+    module initrd / 4096, `bfree`/`bavail` = 0 (lecture seule), `files` =
+    nombre d'entrées de l'archive ;
+  - `fat12`/`fat16`/`fat32` (chemin `X:/...` vers un volume FAT monté) :
+    `bsize` = taille de cluster, `blocks` = `total_clusters`, `bfree`/`bavail`
+    = `total_clusters − used_clusters` du pilote FAT ;
+  - `proc` et `sysfs` : virtuels, `blocks` = 0.
+
+  `df` n'utilise plus `/proc/meminfo` : il appelle `statfs` sur `/` (tmpfs),
+  `/etc/passwd` (initrd), `/proc`, `/sys`, puis lit `/proc/mounts` pour lister
+  les volumes FAT montés et affiche une ligne par système (`tmpfs 32768 Kio`
+  au premier boot, `Used`/`Available` réels, `Use%`). Avec un argument `PATH`,
+  `df` affiche le système qui contient ce chemin. Les systèmes virtuels
+  (`proc`, `sysfs`) affichent des tirets. Limites : la ligne `initrd` indique
+  `/ (initrd, lecture seule)` et partage le point de montage `/` avec `tmpfs`
+  (le VFS est une union archive + RAM, il n'y a pas de montage séparé) ; `du`
+  mesure toujours les tailles de fichiers, pas les blocs alloués sur disque
+  (tmpfs est en RAM et le pilote FAT n'expose pas de blocs par fichier).
   Helpers communs dans `src/user/dfdu_core.h` ; test hôte
-  `tests/cxx/dfdu_test.c` (`make test-cxx`) couvre les blocs, les tailles
-  lisibles, les pourcentages et le parsing de `/proc/meminfo`.
+  `tests/cxx/dfdu_test.c` (`make test-cxx`, 47 vérifications) couvre les
+  blocs, les tailles lisibles, les pourcentages, la conversion `statfs` →
+  octets/pourcentage et le parsing de `/proc/mounts`. Le test embarqué
+  `/bin/systest` vérifie `statfs` sur la vraie table tmpfs (écriture puis
+  suppression d'un fichier font bouger `bfree`/`ffree`), sur l'archive
+  `/etc/passwd`, sur `/proc`, `/sys` et lit `/proc/mounts` ; le script E2E
+  `tools/statfs-e2e.py windclone.iso` rejoue le scénario QEMU `abi2` et exige
+  le marqueur `systest: statfs ok`.
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
@@ -615,7 +644,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   kernel, vm and basic `net/ipv4` files listed, `/proc/<pid>/environ` is
   writable only for the calling process and updates entries rather than
   unsetting them, and the power-supply/block entries in `/sys` are synthetic.
-- `df` reports the RAM-backed tmpfs store from `/proc/meminfo` and the read-only initrd archive; there is no `statfs` syscall, so mounted FAT volumes and per-mount free space are not reported. `du` walks paths with `lstat`/`readdir` (16 levels, 512 entries per directory) and does not follow symbolic links.
+- `df`/`statfs` report the live counters of the RAM tmpfs pool, the initrd archive and FAT volumes (`/proc/mounts` lists them); the root union shares `/` between the `tmpfs` and `initrd` rows and there is no per-mount quota beyond those stores. `du` walks paths with `lstat`/`readdir` (16 levels, 512 entries per directory), does not follow symbolic links and sums file sizes rather than allocated blocks.
 - `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
   `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline

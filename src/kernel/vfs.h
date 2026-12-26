@@ -199,6 +199,16 @@ void vfs_set_console_sink(vfs_sink_fn fn);
 /* Unix compatibility layer: shared references, stat, chmod, directories. */
 int vfs_ref(int fd);
 int64_t vfs_stat(const char *path, struct wc_stat *st);
+
+/* File system statistics for the store that holds `path` (0.1.573):
+ *  - a FAT drive path (D:/...) reports that volume's real cluster counters;
+ *  - /proc and /sys are virtual (proc, sysfs; zero blocks);
+ *  - a path that lives only in the initrd archive reports the archive module
+ *    (read-only: bfree/bavail are 0);
+ *  - everything else reports the writable tmpfs pool: TMPFS_MAX_FILES slots of
+ *    TMPFS_FILE_MAX bytes, used = tmpfs_stats().  No number comes from
+ *    /proc/meminfo. */
+int64_t vfs_statfs(const char *path, struct wc_statfs *st);
 int64_t vfs_chmod(const char *path, uint32_t mode);
 int64_t vfs_rmdir(const char *path);
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out);
