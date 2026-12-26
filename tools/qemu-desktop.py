@@ -23096,6 +23096,135 @@ def run_finition11_scenario(iso, shot=None):
     print("    ok: finition11 -> survol anime des vignettes du menu Demarrer, press tile journalise")
 
 
+def run_startup11_scenario(iso, shot=None):
+    """Autostart reel : ajout de calc dans l'onglet Demarrage, redemarrage ->
+    startup: run calc et fenetre calc ouverte ; desactivation, redemarrage ->
+    startup: skipped calc et aucune fenetre calc."""
+    disk = _fresh_disk("startup11")
+    log1, mon1, qmp1 = ("/tmp/wc-startup11-boot1.log",
+                        "/tmp/wc-startup11-boot1-mon", "/tmp/wc-startup11-boot1-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log1, mon1, qmp1)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log1)
+        mon.key("ctrl-shift-esc")
+        _settings_wait_after(log1, mark, r"wm: shortcut Ctrl\+Shift\+Esc", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: opened", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: row pid \d+ name \w+", 20)
+        mark = _log_size(log1)
+        mon.key("2")
+        _settings_wait_after(log1, mark, r"taskmgr: tab startup", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup 0 entries", 20)
+        mark = _log_size(log1)
+        mon.key("a")
+        _settings_wait_after(log1, mark, r"taskmgr: startup add prompt", 20)
+        mon.type_text("calc")
+        mon.key("ret")
+        _settings_wait_after(log1, mark, r"startup: added calc", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup add calc ok", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup 1 entries", 20)
+        _settings_wait_after(log1, mark, r"taskmgr: startup_row name calc state active", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-taches-demarrage.png")
+        if shot:
+            mon.shot(shot)
+        time.sleep(0.5)
+        sx, sy = _wc_start_button(log1, H)
+        mark = _log_size(log1)
+        mon.click(sx, sy)
+        _settings_wait_after(log1, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H))
+        _settings_wait_after(log1, mark, r"wm: power menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log1)
+        mon.click(W - 117, H - TASKBAR_H - 67)
+        _settings_wait_after(log1, mark, r"wm: power reboot confirm", 20)
+        time.sleep(0.2)
+        mark = _log_size(log1)
+        try:
+            mon.click((W - 360) // 2 + 90, (H - 130) // 2 + 86)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log1, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log1, mark, r"power: reboot screen shown", 20)
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Boot 2 : calc est lancee au demarrage, puis desactivee.
+    log2, mon2, qmp2 = ("/tmp/wc-startup11-boot2.log",
+                        "/tmp/wc-startup11-boot2-mon", "/tmp/wc-startup11-boot2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2)
+    try:
+        _settings_wait(log2, r"startup: 1 entries 1 enabled", 30)
+        _settings_wait(log2, r"startup: run calc", 30)
+        _settings_wait(log2, r"wm: program window opened 'calc' pid (\d+)", 30)
+        time.sleep(0.4)
+        mark = _log_size(log2)
+        mon2.key("ctrl-shift-esc")
+        _settings_wait_after(log2, mark, r"taskmgr: opened", 20)
+        mark = _log_size(log2)
+        mon2.key("2")
+        _settings_wait_after(log2, mark, r"taskmgr: tab startup", 20)
+        _settings_wait_after(log2, mark, r"taskmgr: startup_row name calc state active", 20)
+        mark = _log_size(log2)
+        mon2.key("d")
+        _settings_wait_after(log2, mark, r"startup: disabled calc", 20)
+        _settings_wait_after(log2, mark, r"taskmgr: startup toggle calc disabled", 20)
+        _settings_wait_after(log2, mark, r"taskmgr: startup_row name calc state desactive", 20)
+        time.sleep(0.4)
+        mon2.shot("/tmp/wc-taches-demarrage-desactive.png")
+        time.sleep(0.5)
+        sx, sy = _wc_start_button(log2, H2)
+        mark = _log_size(log2)
+        mon2.click(sx, sy)
+        _settings_wait_after(log2, mark, r"wm: start menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(menu_x() + MENU_W - 35, menu_pinned_show_y(H2))
+        _settings_wait_after(log2, mark, r"wm: power menu opened", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(W2 - 117, H2 - TASKBAR_H - 67)
+        _settings_wait_after(log2, mark, r"wm: power reboot confirm", 20)
+        time.sleep(0.2)
+        mark = _log_size(log2)
+        try:
+            mon2.click((W2 - 360) // 2 + 90, (H2 - 130) // 2 + 86)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log2, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log2, mark, r"power: reboot screen shown", 20)
+        try:
+            proc2.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+    finally:
+        _wc_close(proc2, mon2)
+    time.sleep(0.5)
+    # Boot 3 : calc desactivee -> ignoree, aucune fenetre calc.
+    log3, mon3, qmp3 = ("/tmp/wc-startup11-boot3.log",
+                        "/tmp/wc-startup11-boot3-mon", "/tmp/wc-startup11-boot3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3, qmp3)
+    try:
+        _settings_wait(log3, r"startup: 1 entries 0 enabled", 30)
+        _settings_wait(log3, r"startup: skipped calc", 30)
+        time.sleep(0.8)
+        body = open(log3, errors="replace").read()
+        if "startup: run calc" in body:
+            raise SystemExit("startup11: calc still launched after disable")
+        if "wm: program window opened 'calc'" in body:
+            raise SystemExit("startup11: calc window opened after disable")
+    finally:
+        _wc_close(proc3, mon3)
+    print("    ok: startup11 -> calc ajoutee lancee au demarrage puis desactivee et ignoree au redemarrage suivant")
+
+
 def run_closeanim11_scenario(iso, shot=None):
     """Fenetre : animation de fermeture reelle (retrecissement vers la barre
     des taches) journalisee avant la fermeture effective."""
@@ -27277,6 +27406,7 @@ def main():
             ("taskwin11", run_taskwin11_scenario),
             ("ctxkey11", run_ctxkey11_scenario),
             ("exctxkey11", run_exctxkey11_scenario),
+            ("startup11", run_startup11_scenario),
             ("closeanim11", run_closeanim11_scenario),
             ("finition11", run_finition11_scenario),
             ("media11", run_media11_scenario),

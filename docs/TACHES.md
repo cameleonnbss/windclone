@@ -1,4 +1,4 @@
-# Gestionnaire des tâches — application Windows 11 (0.1.556)
+# Gestionnaire des tâches — application Windows 11 (0.1.566)
 
 Le Gestionnaire des tâches (`src/kernel/taskmgr.c`) s'ouvre par
 `Ctrl+Maj+Échap`, par la recherche du menu Démarrer ou par la commande
@@ -34,12 +34,18 @@ sombre synchronisé avec le bureau (`desktop_theme()`), contraste élevé respec
 
 ## Onglet Démarrage
 
-- Liste en lecture seule des entrées de démarrage connues (tâches noyau et
-  applications lancées au démarrage) ; **Fin de tâche** y est refusé, comme
-  demandé par le test.
-- Aucun désactivation persistante n'est proposée : le chargeur de démarrage
-  n'a pas de mécanisme d'activation/désactivation par entrée, l'onglet le dit
-  au lieu de simuler un interrupteur.
+- Un vrai mécanisme d'autostart lit `/startup.ini` au démarrage : chaque ligne
+  `run=<commande>` est lancée réellement par le shell (`startup: run <cmd>`),
+  chaque ligne `off=<commande>` est ignorée (`startup: skipped <cmd>`).
+- L'onglet **Démarrage** liste ces applications avec leur état Activé /
+  Désactivé, sélection à la souris ou aux flèches ; **A** ou le bouton
+  **Ajouter** saisit une commande, **D** / Entrée ou le bouton
+  **Activer / Désactiver** bascule l'entrée et réécrit `/startup.ini`.
+- Les tâches noyau restent listées en dessous (journal `startup_row pid`) et
+  **Fin de tâche** reste refusé hors de l'onglet Processus.
+- Le scénario `startup11` crée `calc`, redémarre : `startup: run calc` et la
+  fenêtre Calculatrice s'ouvre ; la désactive, redémarre : `startup: skipped
+  calc` et aucune fenêtre `calc`. Capture réelle : `captures/taches-demarrage.png`.
 
 ## Thème sombre
 

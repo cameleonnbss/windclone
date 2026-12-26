@@ -41,6 +41,7 @@
 #include "fat16.h"
 #include "syscall.h"
 #include "usermode.h"
+#include "startup.h"
 #include "rust_text.h"
 #include "rust_clock.h"
 #include "rust_keys.h"
@@ -748,6 +749,7 @@ void kmain_c(void)
                                           : "boot: installer mode active\n");
         }
         serial_write("boot: desktop ready\n");
+        if (!boot_recovery_mode && !boot_installer_mode) startup_run_pending();
         serial_write("gfx: desktop composited ");
         serial_write_dec((uint64_t)gfx_width());
         serial_write("x");

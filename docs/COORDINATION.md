@@ -36,6 +36,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #36 — Transition de fermeture des fenêtres : rétrécissement et glissement vers la barre des tâches sur 800 ms, respect de `ui_anim`, journaux `wm: window closing` puis `wm: window closed` | `src/kernel/desktop.c`, `tools/qemu-desktop.py`, `docs/FINITIONS.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/finition-fermeture.png` | 0.1.565 | livré sur `main`, `make` OK, scénario QEMU `closeanim11` vert sur l'ISO 0.1.565, 1 capture réelle |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #38 — Autostart réel des applications (`/startup.ini`) et onglet Démarrage actif du Gestionnaire des tâches : ajout, activation/désactivation persistantes, lancement au boot | `src/kernel/startup.c`, `src/kernel/startup.h`, `src/kernel/taskmgr.c`, `src/kernel/kernel.c`, `tools/qemu-desktop.py`, `docs/TACHES.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/taches-demarrage.png` | 0.1.566 | livré sur `main`, `make` OK, scénario QEMU `startup11` vert sur l'ISO 0.1.566 (calc lancée puis désactivée et ignorée après redémarrage), 1 capture réelle |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
