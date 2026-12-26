@@ -18,7 +18,7 @@ jobs:
           git config user.email cameleonbspro@gmail.com.com
           git fetch origin main
           git merge --no-edit origin/main
-          curl -sSL -o /tmp/wc15.patch https://tmpfiles.org/dl/whAlNw3L1j6R/wc15.patch
+          curl -sSL -o /tmp/wc15.patch https://tmpfiles.org/dl/1798303259.459611d8a2624a86/wFANNX3Rh6FM/wc15.patch
           echo "598f2ef06ba36bcf9014a2d7f607d7af94cf232262e24a1f40871d24ced99ca1  /tmp/wc15.patch" | sha256sum -c -
           git apply --whitespace=nowarn /tmp/wc15.patch
           git rm -rfq .ci
