@@ -22,6 +22,7 @@
 #include "log.h"
 #include "mouse.h"
 #include "net.h"
+#include "rust_json.h"
 #include "http.h"
 #include "pmm.h"
 #include "power.h"
@@ -2924,6 +2925,35 @@ void settings_load(void)
         q++;
     }
 
+    /* Rust config reader: INI/TOML lookup now backs these Settings values. */
+    {
+        char cfgv[48];
+        if (rust_cfg_get(buf, have, "bureau", "theme", cfgv, (int)sizeof cfgv)) {
+            int v = 0, ok = cfgv[0] != '\0';
+            for (int k = 0; cfgv[k]; k++) {
+                if (cfgv[k] < '0' || cfgv[k] > '9') { ok = 0; break; }
+                v = v * 10 + (cfgv[k] - '0');
+            }
+            if (ok && v <= 1) setting_theme = v;
+        }
+        if (rust_cfg_get(buf, have, "bureau", "accent", cfgv, (int)sizeof cfgv)) {
+            int v = 0, ok = cfgv[0] != '\0';
+            for (int k = 0; cfgv[k]; k++) {
+                if (cfgv[k] < '0' || cfgv[k] > '9') { ok = 0; break; }
+                v = v * 10 + (cfgv[k] - '0');
+            }
+            if (ok) setting_accent = v;
+        }
+        if (rust_cfg_get(buf, have, "bureau", "iconsize", cfgv, (int)sizeof cfgv)) {
+            int v = 0, ok = cfgv[0] != '\0';
+            for (int k = 0; cfgv[k]; k++) {
+                if (cfgv[k] < '0' || cfgv[k] > '9') { ok = 0; break; }
+                v = v * 10 + (cfgv[k] - '0');
+            }
+            if (ok && v >= 0 && v <= 2) desktop_icon_size = v;
+        }
+    }
+
     if (setting_wall_image[0] != '\0')
         desktop_wall_image_set(setting_wall_image);
     else
@@ -3774,6 +3804,10 @@ static const char *upd_find(const char *hay, const char *needle)
  * over a newer one, and a prerelease newer than the installed version counts. */
 static int upd_extract_github_tag(const char *buf, char *out, int cap)
 {
+    int blen = 0;
+    while (buf[blen]) blen++;
+    if (rust_json_release_tag(buf, blen, out, cap) == 1)
+        return 1;
     const char *scan = buf;
     char best[32];
     int found = 0;
@@ -4194,6 +4228,27 @@ static void settings_update_poll(void)
             serial_write(" newer_installed=1 source=");
             serial_write(upd_source[0] ? upd_source : "server");
             serial_write("\n");
+        }
+        {
+            char js[384]; int jn = 0;
+            const char *kpre = "{\"installed\":";
+            for (int i = 0; kpre[i] && jn < 380; i++) js[jn++] = kpre[i];
+            int en = rust_json_escape(wc_version(), (int)strlen(wc_version()), js + jn, (int)sizeof js - jn);
+            if (en > 0) jn += en;
+            const char *rpre = ",\"remote\":";
+            for (int i = 0; rpre[i] && jn < 380; i++) js[jn++] = rpre[i];
+            en = rust_json_escape(remote, (int)strlen(remote), js + jn, (int)sizeof js - jn);
+            if (en > 0) jn += en;
+            const char *spre = ",\"source\":";
+            for (int i = 0; spre[i] && jn < 380; i++) js[jn++] = spre[i];
+            en = rust_json_escape(upd_source, (int)strlen(upd_source), js + jn, (int)sizeof js - jn);
+            if (en > 0) jn += en;
+            const char *tpre = ",\"result\":";
+            for (int i = 0; tpre[i] && jn < 380; i++) js[jn++] = tpre[i];
+            en = rust_json_escape(upd_result, (int)strlen(upd_result), js + jn, (int)sizeof js - jn);
+            if (en > 0) jn += en;
+            if (jn < 379) js[jn++] = '}';
+            state_save("/tmp/update-status.json", js, jn);
         }
         settings_save();
         serial_write("settings: update last=");

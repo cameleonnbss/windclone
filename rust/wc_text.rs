@@ -28,6 +28,11 @@ mod wc_clock;
 #[allow(dead_code)]
 mod wc_keys;
 
+// JSON parser/encoder and minimal INI/TOML reader used by Settings.
+#[path = "wc_json.rs"]
+#[allow(dead_code)]
+mod wc_json;
+
 // The process scheduler policy (rust/wc_sched.rs) is called by sched.c for
 // weights, levels, quanta, the READY pick and the preemption rule.
 #[path = "wc_sched.rs"]

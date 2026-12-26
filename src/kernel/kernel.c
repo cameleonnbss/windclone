@@ -49,6 +49,7 @@
 #include "explorer_filter.h"
 #include "explorer_detail.h"
 #include "notewin_layout.h"
+#include "rust_json.h"
 #include "asmproof.h"
 #include "version.h"
 #include "sysinfo.h"
@@ -1025,6 +1026,7 @@ void kmain_c(void)
                  * (wc_text) and the Gregorian calendar service (wc_clock,
                  * used by rtc.c for month lengths, weekdays, civil days). */
                 rust_text_selftest();
+                rust_json_selftest();
                 rust_clock_selftest();
                 rust_keys_selftest();
                 sched_selftest();

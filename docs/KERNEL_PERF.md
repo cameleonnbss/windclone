@@ -556,3 +556,26 @@ shared runners), `settings_update_poll` retries once against
 `https://github.com/cameleonnbss/windclone/releases.atom` and the tag parser
 also accepts `/releases/tag/vX.Y.Z` links, keeping the same `github` source
 and `channel=github remote=...` markers.
+
+## Rust JSON parser/encoder and INI/TOML reader in Settings (0.1.517)
+
+`rust/wc_json.rs` is a no_std JSON module compiled into the `wc_text` kernel
+crate: a validating recursive-descent parser for objects, arrays, strings
+(with `\"`, `\\`, `\n`, `\t`, `\uXXXX` escapes), numbers, booleans and null;
+`wc_json_release_tag` keeps the highest version named by a `tag_name` field
+of the GitHub Releases API array; `wc_json_escape` encodes a byte string as a
+quoted JSON string; and `wc_cfg_get` reads a key from a minimal INI/TOML file
+(`[section]`, `key=value`, `key = "value"`, `#`/`;` comments, section names
+case-insensitive, optional inline `#` comment). All unsafe slice accesses are
+bounds-checked by hand so the kernel link needs no core panic routines.
+
+Real uses in Settings: `upd_extract_github_tag` now asks
+`rust_json_release_tag` for the tag (the Atom `/releases/tag/vX` scan stays as
+fallback), a successful update poll writes `/tmp/update-status.json` with
+`rust_json_escape` (installed, remote, source, result), and `settings_load`
+re-reads `bureau/theme`, `bureau/accent` and `bureau/iconsize` through
+`rust_cfg_get`, which also accepts TOML syntax for hand-written config files.
+`src/kernel/rust_json.c` exposes the C wrappers and a boot self-test
+(`rust: wc_json selftest`, `step: rust json ok ...`). `make test-rust` runs
+`build/wc_json_test` (parse/validate, tag choice, escaping, INI+TOML lookup);
+`tools/test-python.py` and `tools/local-test.sh` require the boot markers.

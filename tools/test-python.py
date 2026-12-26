@@ -56,6 +56,8 @@ WANT = [
     "PYTEST findfile: False 1",
     "findfile: 1 match(es) for fib.py in /tests/python",
     "findfile: 1 match(es) for text 'PYTEST fib' in /tests/python",
+    "rust: wc_json selftest",
+    "step: rust json ok (wc_json no_std parser/encoder + ini/toml reader)",
     "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)",
 ]
 

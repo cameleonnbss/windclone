@@ -382,6 +382,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "PYTEST findfile: True 1" "PYTEST findfile: False 1" \
             "findfile: 1 match(es) for fib.py in /tests/python" \
             "findfile: 1 match(es) for text 'PYTEST fib' in /tests/python" \
+            "rust: wc_json selftest" "step: rust json ok (wc_json no_std parser/encoder + ini/toml reader)" \
             "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
             "\\[motd\\] segments: .data marker=0x5a5a .bss counter=0" \
             "\\[motd\\] closed. bytes read: " \
@@ -889,7 +890,8 @@ else
             "step: cxx explorer detail ok (C++ columns + sort shared with Explorer)" \
             "cxx: notewin layout selftest (ribbon + tabs + editor metrics, C++17)" \
             "step: cxx notewin layout ok (C++ layout engine shared with Bloc-notes)" \
-                "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
+                "rust: wc_json selftest" "step: rust json ok (wc_json no_std parser/encoder + ini/toml reader)" \
+            "step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)" \
                 "boot: startup demo complete" \
                 "gfx: framebuffer" "gfx: desktop composited" \
                 "wm: wallpaper cached" "rtc: hardware clock"; do
