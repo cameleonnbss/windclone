@@ -173,9 +173,10 @@ static int hist_n[BR_TAB_MAX], hist_pos[BR_TAB_MAX];
 
 /* Complete page state kept per tab so switching tabs shows the page already
  * loaded instead of fetching it again.  The HTML copy is bounded; larger
- * pages still keep their rendered lines and address. */
-#define BR_TAB_HTML_SAVE 2048
-#define BR_TAB_LINES_SAVE 64
+ * pages still keep their rendered lines and address.  Sizes stay compact on
+ * purpose: the browser image lives just under the per-process page budget. */
+#define BR_TAB_HTML_SAVE 1024
+#define BR_TAB_LINES_SAVE 48
 struct br_tab_store {
     char title[BR_TITLE_MAX];
     char addr[BR_URL_MAX];
