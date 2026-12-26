@@ -44,7 +44,7 @@
  * The name and the path, kept honest. An entry is extracted to <dest>/<name>,
  * and since v0.1.36 <name> may carry '/': a real archive — a jar, a wheel, a
  * Windows "extract here" folder — stores its members under directory names
- * (`demo/__init__.py`, `assets/icon.png`), and the store keys a file by its
+ * (`demo/__init__.py`, `resources/icon.png`), and the store keys a file by its
  * whole path, so a nested member is one more key, not a filesystem. What is
  * still refused is the shape that is actually dangerous: an absolute name (a
  * leading '/'), a '..' component, or a '.' component, any of which would let an

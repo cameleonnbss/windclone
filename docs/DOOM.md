@@ -8,7 +8,7 @@ du terminal ou par la boîte Exécuter.
 Le moteur est **doomgeneric**, portage libre de Chocolate Doom / id Software
 (GPL-2.0), versionné dans `vendor/doom/`. Les données de jeu sont **Freedoom
 phase 1** (contenu libre, BSD modifiée), copiées dans
-`rootfs/games/freedoom1.wad` (28 Mo) et donc chargées depuis l'initrd au
+`resources/games/freedoom1.wad` (28 Mo) et donc chargées depuis l'initrd au
 démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 
 ## Fichiers

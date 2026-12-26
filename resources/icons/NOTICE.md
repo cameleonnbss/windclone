@@ -2,7 +2,7 @@
 
 ## Icons: the Windows ICO pack
 
-`assets/icons/windows/` holds 42 ICO files selected from the 521-icon pack at
+`resources/icons/windows/` holds 42 ICO files selected from the 521-icon pack at
 https://github.com/HaydenReeve/WindowsIcons, which is the catalogue this
 project was given. Each file is committed unchanged, with every frame it
 shipped with (16, 24, 32, 48 and 256 px where the artist drew them). The
@@ -18,7 +18,7 @@ programs and the status badges all come from these files.
 
 The ICO pack has no Wi-Fi, Ethernet, volume, battery, caption-button, chevron
 or arrow icon, because Windows draws those from a font rather than from a
-bitmap. `assets/fonts/Segoe Fluent Icons.ttf` is Microsoft's Windows 11 symbol
+bitmap. `resources/fonts/Segoe Fluent Icons.ttf` is Microsoft's Windows 11 symbol
 font, downloaded from Microsoft's own page (https://aka.ms/SegoeFluentIcons,
 the designer package), and its EULA is copied beside it as
 `Segoe-Fluent-Icons-EULA.txt`. `tools/assets/mkicons.py` renders the exact glyphs

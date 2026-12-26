@@ -118,7 +118,7 @@ int  gfx_text8_width(const char *s);
  * `y` is the top of the ascender box; the glyph ink starts a few pixels below
  * it, as it does in a text editor. Use gfx_text_ui_width() for centring and
  * right alignment - the widths are no longer one number times a character
- * count. Licence and generation: tools/fonts/SELAWIK-LICENSE.txt, tools/assets/mkfont.py. */
+ * count. Licence and generation: resources/fonts/SELAWIK-LICENSE.txt, tools/assets/mkfont.py. */
 void gfx_text_ui(int x, int y, const char *s, uint32_t rgb);
 int  gfx_text_ui_width(const char *s);
 /* Accessibility: menu caption text scale (100/125/150) and high contrast. */
@@ -139,7 +139,7 @@ int  gfx_text_ui_big_width(const char *s);
 
 /* Monospace terminal font: DejaVu Sans Mono 14 px, antialiased, 8 px cells
  * and 17 px lines. Lowercase, accents and descenders stay readable at both
- * 1024x768 and 1920x1080. Licence and generation: tools/fonts/DEJAVU-LICENSE.txt,
+ * 1024x768 and 1920x1080. Licence and generation: resources/fonts/DEJAVU-LICENSE.txt,
  * tools/assets/mkmonofont.py. */
 #define GFX_MONO_ADVANCE 8
 #define GFX_MONO_LINE_H  17

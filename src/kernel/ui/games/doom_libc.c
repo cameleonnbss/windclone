@@ -4,7 +4,7 @@
  * The engine is compiled freestanding for the kernel: no SSE, no libc.
  * This file gives it what it needs:
  *   - FILE streams that read files out of the initrd (the Freedoom WAD
- *     lives in rootfs/games/freedoom1.wad); opening for writing fails, so
+ *     lives in resources/games/freedoom1.wad); opening for writing fails, so
  *     the config file and savegames are quietly skipped;
  *   - malloc/free on the kernel heap;
  *   - printf family written to the serial log, the string and ctype calls
@@ -267,7 +267,7 @@ FILE *fopen(const char *path, const char *mode)
         if (*m == 'w' || *m == 'a' || *m == '+') return 0;   /* read-only system */
     char name[160];
     const struct initrd_file *f = 0;
-    /* the Freedoom WAD shipped in rootfs/games */
+    /* the Freedoom WAD shipped in resources/games */
     const char *b = base_name(path);
     int n = 0;
     const char *pfx = "/games/";
