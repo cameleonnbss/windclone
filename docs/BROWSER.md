@@ -1,0 +1,105 @@
+# Navigateur WindClone (ressemblance avec Edge)
+
+Document de reference des lots navigateur. Chaque fonction citee ici a ete
+prouvee par un scenario QEMU sur l'ISO reelle et une capture quand le rendu
+est visible.
+
+## Livre
+
+- 0.1.552 : clic milieu sur un lien -> onglet en arriere-plan.
+- 0.1.554 : onglet d'arriere-plan charge immediatement (sequentiel), indicateur
+  de chargement par onglet, fermeture propre, focus conserve. Scenario
+  `edgetabbg`.
+- 0.1.567 : page d'erreur reseau style Edge : titre court, texte, code d'erreur
+  (`ERR_NAME_NOT_RESOLVED`, `ERR_CONNECTION_REFUSED`, `ERR_TIMED_OUT`,
+  `ERR_INTERNET_DISCONNECTED`, `ERR_CONNECTION_CLOSED`, erreur HTTP), bouton
+  bleu « Reessayer » qui relance vraiment la requete. Scenario `edgeerror`,
+  capture `captures/edge-error.png`. Limite : `ERR_TIMED_OUT` et
+  `ERR_INTERNET_DISCONNECTED` sont mappes mais pas exercés par le harnais.
+- 0.1.582 : CSS : `grid-template-columns` en `fr`/`auto`/px/%, 
+  `grid-template-rows` en px, `gap`/`row-gap`, `flex-wrap`, `align-items`,
+  `position: sticky` et `fixed`, seuils `@media (min-width/max-width)`,
+  `calc()` simple (meme unite px ou %), ombres, arrondis, `@font-face` compte.
+  Scenario `edgecss`, capture `captures/edge-css.png`.
+- 0.1.583 : modificateurs de clic : Ctrl+clic sur un lien ouvre la cible dans
+  un onglet en arriere-plan (page active intacte), Maj+clic l'ouvre dans une
+  nouvelle fenetre navigateur (`wc_spawn_window`, repli nouvel onglet si
+  echec). `struct wc_pointer_info.reserved` expose Ctrl (bit 0) et Maj (bit 1)
+  depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` dans
+  `src/kernel/desktop.c` (seule retouche noyau). Scenario `edgemods`, capture
+  `captures/edge-mods.png`.
+- 0.1.585 : fin du navigateur : ecran Cookies (menu trois points > Cookies)
+  listant les cookies du site courant avec suppression d'un cookie,
+  suppression de tous ceux du site et blocage/deblocage du site
+  (`[cookieblock]` dans `/browser.ini`) ; suggestions de la barre d'adresse
+  favoris + historique avec titre de page ; gestionnaire de telechargements
+  (taille, etat TERMINE/VIDE, ouvrir, bouton Supprimer) ; cache de page
+  disque `/cache/c<hash>.html` (TTL 120 s, `Ctrl+R` force la requete) ;
+  restauration de session des pages `about:` de l'onglet actif ; Ctrl+Maj+clic
+  ouvre un lien dans un onglet au premier plan. Scenario `edgefin`, captures
+  `captures/edge-cookies.png`, `captures/edge-cookies-block.png`,
+  `captures/edge-suggest.png`, `captures/edge-downloads.png`,
+  `captures/edge-cache.png`, `captures/edge-fin.png`.
+- 0.1.584 : session restauree au redemarrage sans URL : les URL des onglets
+  et l'onglet actif sont ecrits dans `[session]` de `/browser.ini` ; au
+  lancement `browser` seul, l'onglet actif est recharge et les autres
+  s'ouvrent en onglets d'arriere-plan. Historique effacable par le lien
+  « Effacer » en tete de la page Historique (menu trois points > Historique) :
+  la liste `[history]` est videe et sauvegardee. Scenario `edgenav`, capture
+  `captures/edge-nav.png`.
+
+- 0.1.586 : refonte visuelle et comportementale style Edge (cap de Matt) :
+  fenetre complete avec barre de titre et bande d'onglets integree (onglet
+  actif arrondi, favicon, croix, bouton +), boutons reduire/agrandir/fermer
+  a droite ; barre d'outils large (precedent, suivant, recharger, accueil,
+  omnibox avec loupe et cadenas, etoile, collections, profil, menu trois
+  points) ; barre de favoris horizontale ; page Nouvel onglet (grand champ
+  de recherche centre, grille de raccourcis a vignettes, bandeau degrade,
+  theme clair/sombre lu dans `/settings.ini`) ; barre laterale Edge
+  (Rechercher, Collections, Historique, Telechargements) avec panneau qui
+  recouvre la page sans la casser ; menu trois points groupe avec raccourcis
+  clavier a droite et sous-menus Zoom / Plus d'outils ; menu contextuel de
+  page (Precedent, Suivant, Actualiser, Enregistrer la page, Cookies du site) ;
+  info-bulle d'URL en bas a gauche au survol ; raccourcis Ctrl+T, Ctrl+W,
+  Ctrl+Tab, Ctrl+L, Ctrl+D, F5 (retouche noyau : `keyboard.c` emet aussi
+  `ESC[15~` pour F5). Scenario `edgechrome`, captures
+  `captures/edge-window.png`, `captures/edge-newtab.png`,
+  `captures/edge-sidebar.png`, `captures/edge-menu.png`,
+  `captures/edge-submenu.png`, `captures/edge-tooltip.png`,
+  `captures/edge-context.png`. Moteur HTML/CSS maison conserve ; evaluation
+  de litehtml et des bibliotheques NetSurf dans `docs/CREDITS.md`.
+- 0.1.586 (correctif d'integration) : remise en place de l'arborescence
+  noyau (`src/kernel/include`, `src/kernel/net`, `src/kernel/kernel`), du
+  `Makefile` restructure et des ajouts cookies (`SYS_COOKIE_CTL 109`) dans
+  les bons fichiers apres la fusion precedente.
+
+## Deja present avant ces lots (0.1.528 a 0.1.537)
+
+Chrome Edge (onglets, boutons retour/avance/recharger/arreter, favoris,
+telechargements, liste, accueil, menu trois points), suggestions d'historique
+dans la barre d'adresse, zoom page, mode lecture F9, plein ecran F11, cookies
+persistants, formulaires POST, historique et favoris persistants dans
+`/browser.ini`.
+
+## Differences connues avec Edge
+
+- Le rendu reste un moteur HTML/CSS interne (pas Chromium) : pas de
+  `background-image: url(...)`, pas de police web telechargee (`@font-face`
+  reconnu mais police bitmap interne), `calc()` ne melange pas px et %.
+- Les URL longues en gras (titre h1) peuvent perdre une espace a cause du
+  retour a la ligne du moteur ; les titres de page d'erreur sont gardes courts.
+- Le noyau ne mene qu'une requete reseau a la fois : le chargement des onglets
+  d'arriere-plan est immediat mais sequentiel.
+- Ctrl+clic, Maj+clic et Ctrl+Maj+clic s'appliquent aux liens de page (pas de
+  Maj+clic sur un favori ou l'historique), et une nouvelle fenetre s'ouvre
+  sans position ni onglets repris de la fenetre source.
+- Cookies : l'ecran Cookies ne liste que les cookies dont le domaine
+  correspond au site courant ; les cookies sont stockes par le noyau dans
+  `/Users/<user>/cookies.txt` et l'ecran passe par `SYS_COOKIE_CTL 109`.
+  Cache : cache disque simple des pages HTTP GET hors YouTube, TTL 120 s,
+  pas de cache pour HTTPS ni pour les images. Telechargements : pas de
+  dossier ni de reprise de telechargement ; le bouton Supprimer efface le
+  fichier. Restauration de session : l'onglet actif peut etre une page
+  `about:` (`about:historique`, `about:cookies`), les onglets
+  d'arriere-plan ne reprennent que les URL HTTP(S) ; pas d'etat de
+  formulaire ni de defilement.

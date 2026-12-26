@@ -1,7 +1,7 @@
 # WindClone — build system
 #
 # The ISO build targets Linux/WSL/Docker (gcc + nasm + xorriso + qemu).
-# On Windows, run `wsl` or use tools/build/fetch-limine.ps1 + WSL make.
+# On Windows, run `wsl` or use tools/fetch-limine.ps1 + WSL make.
 #
 #   make            -> windclone.iso (bootable on BIOS + UEFI machines)
 #   make initrd     -> build/initrd.tar (the tar module packed from rootfs/)
@@ -23,7 +23,7 @@ QEMU    ?= qemu-system-x86_64
 # Kernel source directories (Linux-style layout). lib/media/helix_mp3 holds
 # amalgamated codec sources included by the files beside it, never compiled
 # on their own, so lib/media is listed but not lib/media/helix_mp3.
-KERNEL_DIRS := init arch/x86 mm sched kernel fs drivers net ipc crypto lib lib/media ui/desktop ui/apps ui/games
+KERNEL_DIRS := init arch/x86 mm kernel fs drivers net ipc crypto lib lib/media ui
 KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm))
@@ -32,7 +32,7 @@ KERNEL_CXX_OBJ := build/explorer_nat.o build/explorer_filter.o build/explorer_de
 
 # DOOM (v0.1.534): the vendored doomgeneric engine (vendor/doom, GPL-2.0) built
 # freestanding for the kernel. Its libc needs (stdio on the initrd, malloc,
-# printf) come from src/kernel/ui/games/doom_libc.c; warnings are off for the vendor
+# printf) come from src/kernel/ui/doom_libc.c; warnings are off for the vendor
 # code, which was not written for -Werror or -mno-sse.
 DOOM_SRC := $(wildcard vendor/doom/*.c)
 DOOM_OBJ := $(patsubst vendor/doom/%.c,build/doom_%.o,$(DOOM_SRC))
@@ -59,7 +59,7 @@ USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 # Optional Rust component: built only when rustc and the bare-metal target
 # core library are installed, skipped otherwise so the C/asm build never
 # depends on a Rust toolchain being installed. Checking the target library
-# here (like tools/build/build-rust.sh does) matters: a distro rustc alone skips
+# here (like tools/build-rust.sh does) matters: a distro rustc alone skips
 # the build, and without this check the missing build/rusthello would make
 # initrd and the ISO look out of date on every make invocation.
 RUSTC_BIN := $(shell command -v rustc 2>/dev/null || (test -x /tmp/rust/cargo/bin/rustc && echo /tmp/rust/cargo/bin/rustc))
@@ -143,9 +143,9 @@ all: iso
 # The shell's icons are real files: every WC_ICON_* a source mentions must be
 # in the generated table with pixels at every size, must not be a placeholder
 # (a flat colour square), must not be a copy of another icon, and must have a
-# call site. tools/tests/local-test.sh runs this first, before QEMU is even started.
+# call site. tools/local-test.sh runs this first, before QEMU is even started.
 check-icons:
-	python3 tools/ci/check-icons.py
+	python3 tools/check-icons.py
 
 # ---- kernel ---------------------------------------------------------
 
@@ -158,9 +158,9 @@ build/%.asm.o: src/kernel/%.asm
 	@mkdir -p $(dir $@)
 	$(NASM) -f elf64 -o $@ $<
 
-# Rust kernel module (v0.1.480): src/kernel/rust/wc_text.rs is no_std safe-code UTF-8
+# Rust kernel module (v0.1.480): rust/wc_text.rs is no_std safe-code UTF-8
 # validation shared with Notepad. rustc emits one relocatable object with no
-# SSE, kernel code model and abort panics; src/kernel/lib/rust_text.c wraps it
+# SSE, kernel code model and abort panics; src/kernel/rust_text.c wraps it
 # with a C ABI and the panic/self-test glue. `make test-rust` runs the same
 # source under the hosted test harness.
 RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
@@ -168,7 +168,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: src/kernel/rust/wc_text.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_json.rs
+build/wc_text.o: rust/wc_text.rs rust/wc_clock.rs rust/wc_keys.rs rust/wc_sched.rs rust/wc_update.rs rust/wc_json.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -184,41 +184,41 @@ KERNEL_CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Werror \
                   -fno-exceptions -fno-rtti -fno-threadsafe-statics \
                   -fno-use-cxa-atexit -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP
 
-build/explorer_nat.o: src/kernel/ui/desktop/explorer_nat.cpp src/kernel/include/explorer_nat.hpp src/kernel/include/explorer_nat.h
+build/explorer_nat.o: src/kernel/ui/explorer_nat.cpp src/kernel/include/explorer_nat.hpp src/kernel/include/explorer_nat.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Explorer search/filter engine (v0.1.500): query tokens/wildcards/exclusions
 # and type/date/size filters, shared between kernel and host tests.
-build/explorer_filter.o: src/kernel/ui/desktop/explorer_filter.cpp src/kernel/include/explorer_filter.hpp src/kernel/include/explorer_filter.h
+build/explorer_filter.o: src/kernel/ui/explorer_filter.cpp src/kernel/include/explorer_filter.hpp src/kernel/include/explorer_filter.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Explorer detail view (v0.1.503): column model, header hit test and sorting,
 # shared between the kernel and the hosted C++ test.
-build/explorer_detail.o: src/kernel/ui/desktop/explorer_detail.cpp src/kernel/include/explorer_detail.hpp src/kernel/include/explorer_detail.h src/kernel/include/explorer_nat.hpp
+build/explorer_detail.o: src/kernel/ui/explorer_detail.cpp src/kernel/include/explorer_detail.hpp src/kernel/include/explorer_detail.h src/kernel/include/explorer_nat.hpp
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Notepad layout engine (v0.1.507): Fluent ribbon measurement/hit zones,
 # Font/Format dropdowns, tab strip, editor line height / wrap / caret column.
-build/notewin_layout.o: src/kernel/ui/apps/notewin_layout.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
+build/notewin_layout.o: src/kernel/ui/notewin_layout.cpp src/kernel/include/notewin_layout.hpp src/kernel/include/notewin_layout.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # Task Manager model (v0.1.519): column sort, refresh/keep-pid and CPU math.
-build/taskmgr_model.o: src/kernel/ui/desktop/taskmgr_model.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
+build/taskmgr_model.o: src/kernel/ui/taskmgr_model.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
-build/taskmgr_model_c.o: src/kernel/ui/desktop/taskmgr_model_c.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
+build/taskmgr_model_c.o: src/kernel/ui/taskmgr_model_c.cpp src/kernel/include/taskmgr_model.hpp src/kernel/include/taskmgr_model.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 # WinCraft interface (v0.1.514): C++17 menus/inventory/HUD, no exceptions.
-build/ui/wincraft.o: src/kernel/ui/games/wincraft_draw.inc
+build/ui/wincraft.o: src/kernel/ui/wincraft_draw.inc
 
-build/wincraft_ui.o: src/kernel/ui/games/wincraft_ui.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h src/kernel/include/wincraft.h src/kernel/include/wcfont.h
+build/wincraft_ui.o: src/kernel/ui/wincraft_ui.cpp src/kernel/include/wincraft_logic.hpp src/kernel/include/wincraft_items.h src/kernel/include/wincraft.h src/kernel/include/wcfont.h
 	@mkdir -p build
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -261,32 +261,30 @@ build/hello.o: src/user/hello.asm
 # between kernel and program, so editing it has to rebuild userland, and a
 # stale build/ls.o carrying the old struct layout is exactly the kind of bug a
 # clean CI would not be able to reproduce.
-build/%.o: src/browser/%.c
-	@mkdir -p build
-	$(CC) $(UCFLAGS) -c $< -o $@
+build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os
 
 build/%.o: src/user/%.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(UCFLAGS) -c $< -o $@
 
 # Freestanding Rust component: src/rust/rusthello.rs -> build/rusthello.
-build/rusthello: src/rust/rusthello.rs tools/build/build-rust.sh linkers/user.ld
+build/rusthello: src/rust/rusthello.rs tools/build-rust.sh linkers/user.ld
 	@mkdir -p build
-	./tools/build/build-rust.sh src/rust/rusthello.rs $@
+	./tools/build-rust.sh src/rust/rusthello.rs $@
 
 build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktape/duk_config.h
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/browser_js.o: src/browser/browser_js.c src/browser/browser_js.h src/browser/duk_port.h $(USER_HDRS)
+build/browser_js.o: src/user/browser_js.c src/user/browser_js.h src/user/duk_port.h $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/duk_port.o: src/browser/duk_port.c src/browser/duk_port.h $(USER_HDRS)
+build/duk_port.o: src/user/duk_port.c src/user/duk_port.h $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/duk_asm.o: src/browser/duk_asm.asm
+build/duk_asm.o: src/user/duk_asm.asm
 	@mkdir -p build
 	$(NASM) -f elf64 -o $@ $<
 
@@ -445,13 +443,13 @@ build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/include/
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
 
-build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/browser/browser_layout.hpp src/browser/browser_layout.cpp
+build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/user/browser_layout.hpp src/user/browser_layout.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/browser/browser_layout.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/user/browser_layout.cpp
 
-build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/taskmgr_model.hpp src/kernel/ui/desktop/taskmgr_model.cpp
+build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/taskmgr_model.hpp src/kernel/ui/taskmgr_model.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/ui/desktop/taskmgr_model.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/ui/taskmgr_model.cpp
 
 # Host test for the awk language engine (/bin/awk, 0.1.545).
 build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h $(USER_HDRS)
@@ -519,30 +517,30 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
 # output markers.
-test-python: windclone.iso tools/tests/test-python.py
-	python3 tools/tests/test-python.py windclone.iso
+test-python: windclone.iso tools/test-python.py
+	python3 tools/test-python.py windclone.iso
 
-build/wc_text_test: src/kernel/rust/wc_text.rs
+build/wc_text_test: rust/wc_text.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_clock_test: src/kernel/rust/wc_clock.rs
+build/wc_clock_test: rust/wc_clock.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_keys_test: src/kernel/rust/wc_keys.rs
+build/wc_keys_test: rust/wc_keys.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_sched_test: src/kernel/rust/wc_sched.rs
+build/wc_sched_test: rust/wc_sched.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_update_test: src/kernel/rust/wc_update.rs
+build/wc_update_test: rust/wc_update.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-build/wc_json_test: src/kernel/rust/wc_json.rs
+build/wc_json_test: rust/wc_json.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
@@ -556,17 +554,16 @@ test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sc
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
-build/browser_layout.o: src/browser/browser_layout_c.cpp src/browser/browser_layout.cpp src/browser/browser_layout.hpp src/browser/browser_layout.h $(USER_HDRS)
+build/browser_layout.o: src/user/browser_layout_c.cpp src/user/browser_layout.cpp src/user/browser_layout.hpp src/user/browser_layout.h $(USER_HDRS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
-build/browser_gfx_layout.o: src/browser/browser_layout.cpp src/browser/browser_layout.hpp $(USER_HDRS)
+build/browser_gfx_layout.o: src/user/browser_layout.cpp src/user/browser_layout.hpp $(USER_HDRS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
-build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os
-build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/browser_layout.h
-build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
+build/browser.o: src/user/browser_gfx.c src/user/browser_gfx_ui.c src/user/browser_sites.c src/user/gfxfont.c src/user/gfxfont.h src/user/browser_layout.h
+build/gfxfont.o: src/user/gfxfont.c src/user/gfxfont.h
 
 build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o
@@ -617,9 +614,9 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
                  build/apps/HelloThreads.exe
 
-build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
+build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
-	python3 tools/assets/make-win32-dll.py
+	python3 tools/make-win32-dll.py
 	@touch $@
 
 build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def: build/win32_abi.stamp
@@ -678,11 +675,11 @@ pe-examples: $(WIN32_DLL) $(PE_APPS)
 
 test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
-	python3 tools/ci/boot-check.py windclone.iso 120
+	python3 tools/boot-check.py windclone.iso 120
 
-build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+build/initrd.tar: tools/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
-	./tools/build/mkinitrd.sh $(INITRD)
+	./tools/mkinitrd.sh $(INITRD)
 
 initrd: build/initrd.tar
 
@@ -692,29 +689,29 @@ iso: windclone.iso
 
 # Bootable USB disk image: the same BIOS+UEFI hybrid image, flagged bootable
 # on its first MBR entry, with its own manifest (build/usb-manifest.txt).
-usb: windclone.iso tools/build/build-usb.sh
-	./tools/build/build-usb.sh
+usb: windclone.iso tools/build-usb.sh
+	./tools/build-usb.sh
 
 
-windclone.iso: build/kernel.elf $(INITRD) limine.conf config/autoinstall.cfg tools/build/build-iso.sh \
+windclone.iso: build/kernel.elf $(INITRD) limine.conf config/autoinstall.cfg tools/build-iso.sh \
                limine/limine-bios-cd.bin limine/limine-uefi-cd.bin \
                limine/limine-bios.sys \
                limine/BOOTX64.EFI limine/BOOTIA32.EFI
-	./tools/build/build-iso.sh
+	./tools/build-iso.sh
 
 limine/limine-bios-cd.bin:
-	./tools/build/fetch-limine.sh
+	./tools/fetch-limine.sh
 
 limine/%: limine/limine-bios-cd.bin
-	./tools/build/fetch-limine.sh
+	./tools/fetch-limine.sh
 
 fetch-limine:
-	./tools/build/fetch-limine.sh
+	./tools/fetch-limine.sh
 
 # Boot the built windclone-<version>.iso in QEMU (BIOS + UEFI) and check
 # its name, manifest, labels and boot records.
 verify-iso: iso
-	./tools/ci/verify-iso.sh
+	./tools/verify-iso.sh
 
 # ---- educational MBR (pure assembly, not used by the ISO) ------------
 # stage-0 (MBR, 512 bytes at LBA0) loads stage-2 from LBA1 via BIOS
