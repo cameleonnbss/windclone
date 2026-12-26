@@ -258,6 +258,7 @@ static int img_count;
 static char nav_url[BR_URL_MAX];
 static char nav_prev_addr[BR_URL_MAX];
 static int nav_push, nav_secure, nav_has_url, nav_youtube;
+static int nav_loading;    /* a page fetch is in flight: stop button armed */
 
 static struct br_line lines[BR_LINE_MAX];
 static int nlines;
@@ -2432,6 +2433,7 @@ static void tab_new(void);
 static void history_page(void);
 static void reader_toggle(void);
 static void fullscreen_toggle(void);
+static void browser_reload(void);
 static void browser_pointer_map(struct wc_pointer_info *pi);
 static int home_esc(char *b, int n, int cap, const char *s);
 #include "browser_gfx.c"
@@ -3174,7 +3176,7 @@ static int load_escape_poll(void)
     for (int guard = 0; guard < 8; guard++) {
         long got = wc_read_nb(0, &c, 1);
         if (got <= 0)
-            return 0;
+            break;
         if (c == 27) {
             unsigned char b2;
             long g2 = wc_read_nb(0, &b2, 1);
@@ -3187,6 +3189,23 @@ static int load_escape_poll(void)
             return 1;
         }
         keyq_push(c);
+    }
+    /* The stop button (row 1, columns 13-14) aborts the wait like Escape. */
+    {
+        struct wc_pointer_info pi;
+        if (wc_wm_pointer(&pi) == 0) {
+            browser_pointer_map(&pi);
+            int hit = 0;
+            if (pi.clicked && pi.click_y / 11 == 1 &&
+                pi.click_x / 6 >= 13 && pi.click_x / 6 < 15)
+                hit = 1;
+            if (pi.left && pi.y / 11 == 1 && pi.x / 6 >= 13 && pi.x / 6 < 15)
+                hit = 1;
+            if (hit) {
+                wc_puts("browser: stop click\n");
+                return 1;
+            }
+        }
     }
     return 0;
 }
@@ -6130,6 +6149,7 @@ static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 
 static void load_fetched(void)
 {
+    nav_loading = 0;
     github_clean_mode = 0;
     google_login_mode = 0;
     if (!fetch_done && !nav_has_url)
@@ -6446,6 +6466,7 @@ static void load_fetched(void)
 
 static void error_page(const char *msg)
 {
+    nav_loading = 0;
     char h[420];
     int n = 0;
     const char *a = "<html><body><h1>Navigation impossible</h1><p>";
@@ -6468,6 +6489,7 @@ static void error_page(const char *msg)
  * by the kernel, and the last fetch counters instead of pretending loaded. */
 static void net_error_page(const char *url)
 {
+    nav_loading = 0;
     char h[1100];
     unsigned n = 0;
     int cert_fail = fetch_stage == WC_NET_STAGE_CERT;
@@ -6529,6 +6551,7 @@ static void home_page(void);
 
 static void nav_stopped(const char *full, const char *prev_addr)
 {
+    nav_loading = 0;
     if (current_url[0] != '\0')
         scopy(addr, sizeof addr, current_url);
     else
@@ -6624,6 +6647,7 @@ static int fetch_url(const char *input, int kind)
     else if (kind == 2) say_url("browser: forward ", full);
     else say_url("browser: reload ", full);
 
+    nav_loading = 1;
     scopy(status, sizeof status, "CHARGEMENT...");
     render_screen();
 
@@ -6889,6 +6913,16 @@ static int fetch_post(const char *input, const char *body, int blen)
 
 static int esc_state, esc_num;
 static int esc_modal;   /* ESC seen in a modal state: close it if no CSI follows */
+
+/* Reload the current page (reload button, R key, Ctrl+R). A load already in
+ * flight is left alone: the stop button owns that state. */
+static void browser_reload(void)
+{
+    if (nav_loading)
+        return;
+    if (current_url[0] != '\0' || addr[0] != '\0')
+        fetch_url(current_url[0] ? current_url : addr, 3);
+}
 
 static void addr_insert(char c)
 {
@@ -7274,12 +7308,27 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
                 tab_switch(t);
             return;
         }
-        /* Row 1 carries [<] [>] [R], then [F] favorites and [D] downloads. */
+        /* Row 1 carries [<] [>] [R] [X], then favorites, downloads, list, home.
+         * Reload owns columns 10-12, stop columns 13-14 (greyed when idle). */
         if (row == 1) {
-            if (col >= 0 && col < 5) { hist_back(); return; }
-            if (col >= 5 && col < 10) { hist_forward(); return; }
-            if (col >= 10 && col < 15) {
-                fetch_url(current_url[0] ? current_url : addr, 3);
+            if (col >= 0 && col < 5) {
+                if (tab_idx >= 0 && tab_idx < BR_TAB_MAX && hist_pos[tab_idx] > 0)
+                    hist_back();
+                return;
+            }
+            if (col >= 5 && col < 10) {
+                if (tab_idx >= 0 && tab_idx < BR_TAB_MAX &&
+                    hist_pos[tab_idx] + 1 < hist_n[tab_idx])
+                    hist_forward();
+                return;
+            }
+            if (col >= 10 && col < 13) {
+                wc_puts("browser: reload click\n");
+                browser_reload();
+                return;
+            }
+            if (col >= 13 && col < 15) {
+                /* Loading is handled by load_escape_poll(); idle = greyed. */
                 return;
             }
             if (col >= 16 && col < 21) { fav_toggle_bar(); return; }
@@ -7662,6 +7711,7 @@ static void handle_key(unsigned char c)
                      field_active || addr_edit) ? 1 : 0;
         return;
     }
+    if (c == 18) { browser_reload(); return; }    /* Ctrl+R: reload */
     if (c == 6) {                      /* Ctrl+F: find in page */
         if (!find_open) {
             dl_open = 0;
@@ -7738,6 +7788,7 @@ static void handle_key(unsigned char c)
              * has no selection, so it clears it and lets typing replace it. */
             addr_len = 0;
             addr[0] = '\0';
+            log_str("browser: shortcut ctrl+l", "");
             scopy(status, sizeof status, "MODE ADRESSE - NOUVELLE URL");
             render_screen();
             return;
@@ -7778,6 +7829,7 @@ static void handle_key(unsigned char c)
         if (c == 12) {                 /* Ctrl+L starts a fresh address */
             addr_len = 0;
             addr[0] = '\0';
+            log_str("browser: shortcut ctrl+l", "");
         } else {
             addr_len = slen(addr);
         }
@@ -7871,7 +7923,7 @@ static void handle_key(unsigned char c)
         return;
     }
     if (c == 'r' || c == 'R') {
-        fetch_url(current_url[0] ? current_url : addr, 3);
+        browser_reload();
         return;
     }
     if (c >= '1' && c <= '9') {

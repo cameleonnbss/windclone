@@ -3437,6 +3437,127 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         print("TABS OK: Ctrl+T/W, click tab band, Ctrl+Tab, page kept per tab")
 
+    elif sc == "edgenav":
+        # Edge navigation buttons: back/forward/reload/stop, disabled (greyed)
+        # states, stop during a slow load, Ctrl+T/W/L/R/F/Shift+T shortcuts.
+        def shot_px(path, x, y):
+            d = open(path, "rb").read()
+            parts = d.split(b"\n", 3)
+            w = int(parts[1].split()[0])
+            raw = parts[3]
+            o = (y * w + x) * 3
+            return tuple(raw[o:o + 3])
+        GREY = (0x4b, 0x55, 0x63)
+        TEXT = (0xe5, 0xe7, 0xeb)
+        STOP_RED = (0xf8, 0x71, 0x71)
+        P_BACK = (169, 122)     # icon pixel: canvas (5,16)
+        P_FWD = (204, 122)      # canvas (40,16)
+        P_RELOAD = (228, 118)   # canvas (64,12)
+        P_STOP = (242, 119)     # canvas (78,13)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-disabled.png")
+        got = {k: shot_px("/tmp/wc-edgenav-disabled.png", *v)
+               for k, v in (("back", P_BACK), ("fwd", P_FWD),
+                            ("reload", P_RELOAD), ("stop", P_STOP))}
+        if got["back"] != GREY or got["fwd"] != GREY:
+            raise SystemExit("edgenav: back/forward not greyed on first page: %r" % got)
+        if got["reload"] != TEXT:
+            raise SystemExit("edgenav: reload icon not active: %r" % got)
+        if got["stop"] != GREY:
+            raise SystemExit("edgenav: stop icon not greyed when idle: %r" % got)
+        # Ctrl+L opens the address bar; go to a second page.
+        mark = len(read_log())
+        mon.key("ctrl-l")
+        mark, _ = wait_serial_after(mark, r"browser: shortcut ctrl\+l", timeout=15)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-enabled.png")
+        if shot_px("/tmp/wc-edgenav-enabled.png", *P_BACK) != TEXT:
+            raise SystemExit("edgenav: back icon not active after navigation")
+        if shot_px("/tmp/wc-edgenav-enabled.png", *P_FWD) != GREY:
+            raise SystemExit("edgenav: forward icon should stay greyed")
+        # Back button: history goes back and the forward icon lights up.
+        mark = len(read_log())
+        mon.click(178, 122)
+        mark, _ = wait_serial_after(mark, r"browser: back http://10\.0\.2\.2:8080/rich\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=30)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-edgenav-back.png")
+        if shot_px("/tmp/wc-edgenav-back.png", *P_FWD) != TEXT:
+            raise SystemExit("edgenav: forward icon not active after going back")
+        if shot_px("/tmp/wc-edgenav-back.png", *P_BACK) != GREY:
+            raise SystemExit("edgenav: back icon not greyed on first page")
+        mark = len(read_log())
+        mon.click(206, 122)
+        mark, _ = wait_serial_after(mark, r"browser: forward http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        # Reload button, then the Ctrl+R shortcut.
+        mark = len(read_log())
+        mon.click(236, 122)
+        mark, _ = wait_serial_after(mark, r"browser: reload click", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: reload http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        mark = len(read_log())
+        mon.key("ctrl-r")
+        mark, _ = wait_serial_after(mark, r"browser: reload http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=30)
+        # Slow page: the stop button turns red, a click aborts the load.
+        mark = len(read_log())
+        mon.key("ctrl-l")
+        mark, _ = wait_serial_after(mark, r"browser: shortcut ctrl\+l", timeout=15)
+        mon.type_text("http://10.0.2.2:8080/slowpage\n")
+        mark, _ = wait_serial_after(mark, r"browser: navigate http://10\.0\.2\.2:8080/slowpage", timeout=30)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edgenav-loading.png")
+        if shot_px("/tmp/wc-edgenav-loading.png", *P_STOP) != STOP_RED:
+            raise SystemExit("edgenav: stop icon not red while loading: %r"
+                             % (shot_px("/tmp/wc-edgenav-loading.png", *P_STOP),))
+        if shot_px("/tmp/wc-edgenav-loading.png", *P_RELOAD) != GREY:
+            raise SystemExit("edgenav: reload icon not greyed while loading")
+        mark = len(read_log())
+        mon.click(245, 122)
+        mark, _ = wait_serial_after(mark, r"browser: stop click", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: stop http://10\.0\.2\.2:8080/slowpage", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-stopped.png")
+        if shot_px("/tmp/wc-edgenav-stopped.png", *P_STOP) != GREY:
+            raise SystemExit("edgenav: stop icon not greyed after stop")
+        # Ctrl+T, Ctrl+W and Ctrl+Shift+T (reopen the closed tab).
+        mark = len(read_log())
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab new 2/2", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        mon.key("ctrl-l")
+        mark, _ = wait_serial_after(mark, r"browser: shortcut ctrl\+l", timeout=15)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        mark = len(read_log())
+        mon.key("ctrl-w")
+        mark, _ = wait_serial_after(mark, r"browser: tab close onglets 1", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: tab restore http://10\.0\.2\.2:8080/second\.html", timeout=20)
+        mark = len(read_log())
+        mon.key("ctrl-shift-t")
+        mark, _ = wait_serial_after(mark, r"browser: tab reopen http://10\.0\.2\.2:8080/second\.html", timeout=20)
+        # Ctrl+F opens find in page, Escape closes it (lone Escape flush).
+        mark = len(read_log())
+        mon.key("ctrl-f")
+        mark, _ = wait_serial_after(mark, r"browser: find open", timeout=15)
+        mon.type_text("wind")
+        mark, _ = wait_serial_after(mark, r"browser: find query wind matches [1-9]", timeout=15)
+        mark = len(read_log())
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"browser: find close", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgenav-final.png")
+        print("EDGENAV OK: boutons grises/actifs, stop pendant chargement, Ctrl+T/W/L/R/F/Maj+T")
+
     elif sc == "navbar":
         # Address bar click + typed URL + Enter; [<] [>] [R] buttons clickable.
         tw = min(TERM_W, W - 40)
@@ -11705,6 +11826,13 @@ MARKERS = {
              "browser: tab switch 2/2",
              "browser: tab restore http://10.0.2.2:8080/second.html",
              "browser: tab close onglets 1"],
+    "edgenav": ["browser: shortcut ctrl+l", "browser: back http://10.0.2.2:8080/rich.html",
+                "browser: forward http://10.0.2.2:8080/second.html",
+                "browser: reload click", "browser: stop click",
+                "browser: stop http://10.0.2.2:8080/slowpage",
+                "browser: tab new 2/2", "browser: tab close onglets 1",
+                "browser: tab reopen http://10.0.2.2:8080/second.html",
+                "browser: find open", "browser: find close"],
     "navbar": ["browser: address click",
                "browser: navigate http://10.0.2.2:8080/second.html",
                "browser: back http://10.0.2.2:8080/rich.html",
@@ -26043,7 +26171,7 @@ def main():
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
-              "browserhttp", "cssmodern", "jsmodern", "edgeui"):
+              "browserhttp", "cssmodern", "jsmodern", "edgeui", "edgenav"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -26205,7 +26333,8 @@ def main():
         udp_thread.start()
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
-              "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep"):
+              "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep",
+              "youtubeplay"):
         # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
         # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
         rtc_base = "2025-01-01T00:00:00"

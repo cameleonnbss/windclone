@@ -96,6 +96,10 @@ static const char *const ico_reload[] = {
     "..#####..", ".##...##.", "##.....##", "##.......", "##....##.",
     ".##...##.", "..#####..", "....##...", "...##...."
 };
+static const char *const ico_stop[] = {
+    "##.....##", ".##...##.", "..##.##..", "...###...",
+    "..##.##..", ".##...##.", "##.....##"
+};
 static const char *const ico_star[] = {
     "....#....", "...###...", "#########", ".#######.", "..#####..",
     "..##.##..", ".##...##.", ".#.....#."
@@ -285,9 +289,17 @@ static void gfx_draw_chrome(void)
     /* Toolbar: y 11..21 (buttons), y 22..32 (address + favorite button). */
     gf_fill(0, 11, GFX_W, 22, CH_BG2);
     gf_fill(0, 10, GFX_W, 1, CH_LINE);
-    gfx_mask(5, 12, ico_back, 9, CH_TEXT);
-    gfx_mask(37, 12, ico_fwd, 9, CH_TEXT);
-    gfx_mask(67, 12, ico_reload, 9, CH_TEXT);
+    {
+        int ti = (tab_idx >= 0 && tab_idx < BR_TAB_MAX) ? tab_idx : 0;
+        int can_back = hist_pos[ti] > 0;
+        int can_fwd = hist_pos[ti] + 1 < hist_n[ti];
+        int can_reload = !nav_loading && (current_url[0] != '\0' || addr[0] != '\0');
+        uint32_t grey = 0x4b5563;
+        gfx_mask(5, 12, ico_back, 9, can_back ? CH_TEXT : grey);
+        gfx_mask(33, 12, ico_fwd, 9, can_fwd ? CH_TEXT : grey);
+        gfx_mask(62, 12, ico_reload, 9, can_reload ? CH_TEXT : grey);
+        gfx_mask(78, 13, ico_stop, 7, nav_loading ? 0xf87171 : grey);
+    }
     gfx_mask(102, 12, ico_star, 8, fav_bar ? CH_ACCENT : CH_DIM);
     gfx_mask(133, 12, ico_dl, 8, dl_open ? 0xf59e0b : CH_DIM);
     gfx_mask(166, 12, ico_list, 8, fav_page ? 0xf59e0b : CH_TEXT);
