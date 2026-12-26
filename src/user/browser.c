@@ -156,6 +156,10 @@ static void find_open_box(void);
 static void find_close_box(void);
 static void find_reset_silent(void);
 static void zoom_step(int dir);
+static void tab_open_background(const char *url);
+static void browser_open_new_window(const char *url);
+/* Modifier bits from the last click (reserved: 1 = Ctrl, 2 = Shift). */
+static int click_mods;
 #define BR_HIDDEN_MAX 14
 static char field_submit_name[24];
 static char field_submit_value[40];
@@ -7365,6 +7369,24 @@ static void tab_load_in_background(int t)
 /* Open a URL in a new tab kept in the background, like Edge's middle click on
  * a link: the active tab stays live on screen while the new tab loads its
  * page immediately in the background. */
+/* Shift+click on a link: open the target in a second browser window, the way
+ * Edge opens a new window. wc_spawn_window starts a fresh browser process
+ * with the URL argument; if the window cannot be spawned, fall back to a new
+ * foreground tab so the click never does nothing. */
+static void browser_open_new_window(const char *url)
+{
+    say_url("browser: new window ", url);
+    char *av[2];
+    av[0] = (char *)"/bin/browser";
+    av[1] = (char *)url;
+    long pid = wc_spawn_window("/bin/browser", 2, av);
+    if (pid < 0) {
+        log_str("browser: new window failed", "");
+        tab_new();
+        fetch_url(url, 0);
+    }
+}
+
 static void tab_open_background(const char *url)
 {
     if (tab_count >= BR_TAB_MAX) {
@@ -7889,8 +7911,12 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         }
         return;
     }
-    if (!img_mode && gfx_click(pi->click_x, pi->click_y))
+    click_mods = pi->reserved;
+    if (!img_mode && gfx_click(pi->click_x, pi->click_y)) {
+        click_mods = 0;
         return;
+    }
+    click_mods = 0;
     if (!img_mode) {
         /* Row 0 is the tab band: pinned tabs (28px) then regular 90px tabs,
          * the "+" button after the last tab, and a pin button on the active

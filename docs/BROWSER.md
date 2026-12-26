@@ -21,6 +21,13 @@ est visible.
   `position: sticky` et `fixed`, seuils `@media (min-width/max-width)`,
   `calc()` simple (meme unite px ou %), ombres, arrondis, `@font-face` compte.
   Scenario `edgecss`, capture `captures/edge-css.png`.
+- 0.1.583 : modificateurs de clic : Ctrl+clic sur un lien ouvre la cible dans
+  un onglet en arriere-plan (page active intacte), Maj+clic l'ouvre dans une
+  nouvelle fenetre navigateur (`wc_spawn_window`, repli nouvel onglet si
+  echec). `struct wc_pointer_info.reserved` expose Ctrl (bit 0) et Maj (bit 1)
+  depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` dans
+  `src/kernel/desktop.c` (seule retouche noyau). Scenario `edgemods`, capture
+  `captures/edge-mods.png`.
 
 ## Deja present avant ces lots (0.1.528 a 0.1.537)
 
@@ -39,4 +46,6 @@ persistants, formulaires POST, historique et favoris persistants dans
   retour a la ligne du moteur ; les titres de page d'erreur sont gardes courts.
 - Le noyau ne mene qu'une requete reseau a la fois : le chargement des onglets
   d'arriere-plan est immediat mais sequentiel.
-- Ctrl+clic / Maj+clic : voir le lot suivant.
+- Ctrl+clic et Maj+clic ne s'appliquent qu'aux liens de page ; pas de
+  Ctrl+Maj+clic, pas de Maj+clic sur un favori ou l'historique, et une nouvelle
+  fenetre s'ouvre sans position ni onglets repris de la fenetre source.

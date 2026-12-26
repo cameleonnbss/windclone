@@ -59,6 +59,7 @@ aucun force push.
 | 2026-12-26 | Buffy (cmd/batch) | Issue #53 — Lot 4 : scripts batch réalistes (installation simulée, sauvegarde, menu en boucle avec `set /p`, sous-programmes `call :label` avec paramètres) | `rootfs/tmp/install.bat`, `rootfs/tmp/backup.bat`, `rootfs/tmp/menu.bat`, `rootfs/tmp/subparams.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot4.png` | 0.1.580 | livré sur `main`, scénario QEMU `lot4` vert sur l'ISO finale, capture `captures/cmd-lot4.png` ; restaure aussi `lot2.bat`/`cmd-lot2.png` perdus par une fusion |
 | 2026-12-26 | Buffy (cmd/batch) | Issue #54 — Lot 5 : `choice`, `for /r` /l /f commande, `if exist` dossiers + `cmdextversion`, `rd /s /q`, `del /s`, `attrib +R/+S` persistants (bit VFS), `move /y`, `copy /b`, `find/sort/fc` relatifs, `reg` ruche `/registry.hive` + export/import, `setx`, `ping -n/-w`, `taskkill /im` | `src/kernel/shell.c`, `src/kernel/tmpfs.{c,h}`, `src/kernel/vfs.{c,h}`, `src/kernel/disk.c`, `rootfs/tmp/lot5.bat`, `rootfs/tmp/lot5b.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot5.png`, `captures/cmd-lot5b.png` | 0.1.581 | livré sur `main`, scénarios QEMU `lot5` (deux boots, redémarrage réel sur le même disque) et régressions `lot2`/`lot3` verts sur l'ISO finale, captures réelles |
 | 2026-12-26 | navigateur | Issue #41 — CSS : grid `fr`/`auto`/`grid-template-rows`, flex-wrap/align-items, gap, sticky/fixed, seuils `@media`, `calc()` simple | `src/user/browser_gfx.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `README.md`, `src/kernel/version.h`, `captures/edge-css.png` | 0.1.582 | livré, harnais QEMU `edgecss` vert sur l'ISO 0.1.582 (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`), `make test-cxx` vert, capture réelle `captures/edge-css.png` ; `background-image: url(...)` non peint, `@font-face` reconnu mais police bitmap interne ; scénarios `edgemidlink`/`edgetabbg`/`edgeerror` restaurés (encore perdus par une fusion d'un autre agent dans `tools/qemu-desktop.py`) |
+| 2026-12-26 | navigateur | Issue #55 — Ctrl+clic (onglet arrière-plan) et Maj+clic (nouvelle fenêtre) sur un lien ; `wc_pointer_info.reserved` expose Ctrl (bit 0) et Maj (bit 1) depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` | `src/kernel/desktop.c` (seule retouche noyau), `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `src/kernel/version.h`, `captures/edge-mods.png` | 0.1.583 | livré, harnais QEMU `edgemods` vert sur l'ISO 0.1.583 (`browser: link ctrl`, `tab background 2/2`, page active intacte ; `browser: link shift`, `new window`, `wm: program window opened 'browser' pid 36`, `title Page Trois`), `make test-cxx` vert, capture réelle `captures/edge-mods.png` (deux fenêtres navigateur) |
 
 ## Reste à faire (noyau / base Unix)
 
@@ -80,9 +81,6 @@ aucun force push.
 - Chargement en arrière-plan immédiat mais séquentiel : le noyau ne mène
   qu'une requête réseau à la fois ; un vrai parallélisme demande une API
   réseau asynchrone côté noyau.
-- Ctrl+clic et Maj+clic sur un lien : le clavier du noyau tient l'état
-  Ctrl/Maj mais ne l'expose pas dans `struct wc_pointer_info` ; il faut
-  l'ajouter côté noyau (hors zone navigateur) avant de le détecter.
 - Fait (0.1.567) : page d'erreur réseau Edge (codes DNS/TCP/timeout/DHCP,
   bouton Réessayer réel).  Non exercés en QEMU : ERR_TIMED_OUT (attente longue)
   et ERR_INTERNET_DISCONNECTED (pas de scénario sans réseau).
@@ -92,8 +90,12 @@ aucun force push.
   par `edgecss`.  Reste : `background-image: url(...)` n'est pas peint (seule
   la couleur de repli l'est) ; `@font-face` est reconnu mais la police web
   n'est pas utilisée (police bitmap interne) ; `calc()` ne mélange pas px et %.
-- Ctrl+clic / Maj+clic toujours à faire (exposer Ctrl/Maj dans
-  `struct wc_pointer_info.reserved`, petite retouche de `src/kernel/desktop.c`).
+- Ctrl+clic / Maj+clic fait (0.1.583) : `struct wc_pointer_info.reserved`
+  porte Ctrl (bit 0) et Maj (bit 1), renseigné dans `desktop.c` uniquement ;
+  Ctrl+clic ouvre un onglet en arrière-plan, Maj+clic une nouvelle fenêtre
+  navigateur (repli nouvel onglet si `wc_spawn_window` échoue), prouvé par
+  `edgemods`.  Reste : Ctrl+Maj+clic (ni l'un ni l'autre) et clic milieu sur
+  favori/historique ne font pas encore de nouvel onglet dédié.
 
 ## Reste à faire (jeux / .exe)
 

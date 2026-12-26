@@ -19521,6 +19521,91 @@ def run_edgetabbg_scenario(iso, shot=None):
     print("    ok: edgetabbg -> onglet arriere-plan charge tout de suite, indicateur, focus et fermeture propres")
 
 
+def run_edgemods_scenario(iso, shot=None):
+    """Ctrl+click on a link opens it in a background tab; Shift+click opens
+    it in a new browser window (modifier bits from wc_pointer_info.reserved)."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgemods-")
+    pages = (
+        ("p1.html", "Page Un", "p2.html", "LINKCTRL"),
+        ("p2.html", "Page Deux", "p3.html", "LINKSHIFT"),
+        ("p3.html", "Page Trois", None, "FIN"),
+    )
+    for name, title, target, label in pages:
+        link = ("<p><a href=\"http://10.0.2.2:8080/%s\">%s</a></p>"
+                % (target, label)) if target else "<p>%s</p>" % label
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title><style>"
+                     "body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}"
+                     "a{color:#0645ad}</style></head><body>%s"
+                     "<p>Contenu de %s.</p></body></html>" % (title, link, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgemods")
+    log, monp, qmpp = ("/tmp/wc-edgemods.log", "/tmp/wc-edgemods-mon", "/tmp/wc-edgemods-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    lx, ly = ox + 24, oy + 64
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 90)
+        time.sleep(0.4)
+        # Ctrl+click: background tab, active page stays Page Un.
+        mark = _log_size(log)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.15)
+        mon.click(lx, ly)
+        time.sleep(0.15)
+        mon.qmp.key_event("ctrl", False)
+        _settings_wait_after(log, mark, r"browser: link ctrl http://10\.0\.2\.2:8080/p2\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page Deux", 30)
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/p1\.html", 20)
+        time.sleep(0.2)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: tab switch" in txt:
+            raise SystemExit("edgemods: ctrl+click switched the active tab")
+        titles = [ln for ln in txt.splitlines() if ln.startswith("browser: title ")]
+        if not titles or not titles[-1].strip().endswith("Page Un"):
+            raise SystemExit("edgemods: active page changed after ctrl+click")
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-edgemods-ctrl.png")
+        # Select tab 2 then Shift+click its link: new browser window.
+        mark = _log_size(log)
+        mon.click(ox + 135, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 40)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.key_event("shift", True)
+        time.sleep(0.15)
+        mon.click(lx, ly)
+        time.sleep(0.15)
+        mon.qmp.key_event("shift", False)
+        _settings_wait_after(log, mark, r"browser: link shift http://10\.0\.2\.2:8080/p3\.html", 20)
+        _settings_wait_after(log, mark, r"browser: new window http://10\.0\.2\.2:8080/p3\.html", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Trois", 60)
+        _settings_wait_after(log, mark, r"wm: program window opened 'browser' pid \d+", 30)
+        time.sleep(1.0)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgemods -> Ctrl+clic ouvre un onglet en arriere-plan, Maj+clic ouvre une nouvelle fenetre")
+
+
 def run_edgecss_scenario(iso, shot=None):
     """CSS: grid fr/auto/rows/gap, flex-wrap/align-items, sticky, media width
     thresholds, calc(), shadows, radius and a web font declaration."""
@@ -27764,6 +27849,7 @@ def main():
             ("medialist", run_medialist_scenario),
             ("edgemidlink", run_edgemidlink_scenario),
             ("edgetabbg", run_edgetabbg_scenario),
+            ("edgemods", run_edgemods_scenario),
             ("edgecss", run_edgecss_scenario),
             ("edgeerror", run_edgeerror_scenario),
             ("dlprogress", run_dlprogress_scenario),
