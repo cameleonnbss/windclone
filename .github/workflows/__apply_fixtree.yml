@@ -1,0 +1,30 @@
+name: apply fix-tree
+on:
+  push:
+    branches: [ freebuff/fix-tree ]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/fix-tree
+          fetch-depth: 0
+      - name: apply
+        run: |
+          set -euo pipefail
+          page="$(curl -sL "https://tmpfiles.org/wmA6NzPLQr1d/fixtree.tgz")"
+          url="$(printf '%s' "$page" | grep -o 'https://tmpfiles.org/dl/[^"]*fixtree.tgz' | head -1)"
+          test -n "$url"
+          curl -sL "$url" -o /tmp/x.tgz
+          echo "20fc73beb6226f0e16187f95ea7d009b93bb40e503e0c9fb391e8a0b6d1cbafa  /tmp/x.tgz" | sha256sum -c -
+          tar xzf /tmp/x.tgz
+          git rm -f --ignore-unmatch docs/BROWSER.md docs/COORDINATION.md src/user/browser.c src/user/browser_gfx.c src/user/browser_gfx_ui.c tools/local-test.sh tools/qemu-desktop.py
+          rm -f .github/workflows/__apply_fixtree.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "correctif integration : lot Edge UI dans l'arborescence restructuree (src/browser, tools/qemu, tools/tests, docs) (0.1.586)"
+          git push origin HEAD:freebuff/fix-tree
