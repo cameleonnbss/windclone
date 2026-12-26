@@ -639,6 +639,63 @@ LIVE_BODY = (
     + ''.join('<p>Paragraphe %d: le navigateur doit pouvoir defiler ce texte a la molette.</p>' % i
               for i in range(1, 31)) +
     '</body></html>')
+JS_MODERN_BODY = (
+    '<html><head><title>JS Moderne</title>'
+    '<style>body{font-family:sans-serif;background:#f8fafc;padding:12px}'
+    'h1{color:#0f172a;font-size:22px}.row{display:flex;gap:12px}'
+    '.card{background:#ffffff;border-radius:10px;padding:10px;'
+    'box-shadow:0 2px 6px rgba(0,0,0,0.15);flex:1}'
+    '.ok{color:#15803d;font-weight:bold}#anim{margin-top:10px}</style></head><body>'
+    '<h1>JavaScript moderne</h1>'
+    '<div class="row">'
+    '<div class="card"><b>Timers</b><div id="t1">setTimeout en attente</div><div id="t2">setInterval en attente</div></div>'
+    '<div class="card"><b>Reseau</b><div id="fetchres">fetch en attente</div><div id="xhrres">XHR en attente</div></div>'
+    '<div class="card"><b>Stockage</b><div id="ls">localStorage ?</div></div>'
+    '</div>'
+    '<canvas id="anim" width="240" height="120"></canvas>'
+    '<script>\n'
+    'console.log("js-modern-start");\n'
+    'var __lsv = Number(localStorage.getItem("wc_visits") || "0") + 1;\n'
+    'localStorage.setItem("wc_visits", String(__lsv));\n'
+    'document.getElementById("ls").textContent = "localStorage visites=" + __lsv;\n'
+    'console.log("js-ls visites=" + __lsv);\n'
+    'setTimeout(function(){ document.getElementById("t1").textContent = "setTimeout 150ms OK"; document.getElementById("t1").className = "ok"; console.log("js-timer fired 150"); }, 150);\n'
+    'var ivCount = 0;\n'
+    'var ivId = setInterval(function(){ ivCount++; document.getElementById("t2").textContent = "setInterval tick " + ivCount; console.log("js-interval tick " + ivCount); if (ivCount >= 3) { clearInterval(ivId); document.getElementById("t2").className = "ok"; console.log("js-interval done"); } }, 90);\n'
+    'fetch("/js-echo").then(function(r){ return r.text(); }).then(function(t){ document.getElementById("fetchres").textContent = "fetch OK " + t; console.log("js-fetch ok " + t); });\n'
+    'fetch("http://10.0.2.2:8081/js-echo").then(function(r){ console.log("js-fetch cors type=" + r.type + " acao=" + r.headers.get("access-control-allow-origin")); return r.text(); }).then(function(t){ document.getElementById("fetchres").textContent += " / CORS " + t; console.log("js-fetch cors ok " + t); });\n'
+    'var xh = new XMLHttpRequest();\n'
+    'xh.open("GET", "/js-echo", true);\n'
+    'xh.onreadystatechange = function(){ if (xh.readyState === 4) { document.getElementById("xhrres").textContent = "XHR OK " + xh.responseText; console.log("js-xhr ok " + xh.responseText); } };\n'
+    'xh.send();\n'
+    'var cxh = new XMLHttpRequest();\n'
+    'cxh.open("GET", "http://10.0.2.2:8081/js-echo", true);\n'
+    'cxh.onload = function(){ document.getElementById("xhrres").textContent += " / CORS " + cxh.responseText; console.log("js-xhr cors ok " + cxh.responseText); };\n'
+    'cxh.send();\n'
+    'var cv = document.getElementById("anim");\n'
+    'var ctx = cv.getContext("2d");\n'
+    'var frames = 0;\n'
+    'function draw(ts) {\n'
+    '  frames++;\n'
+    '  var W = Number(cv.width), H = Number(cv.height);\n'
+    '  var g = ctx.createLinearGradient(0, 0, 0, H);\n'
+    '  g.addColorStop(0, "#0ea5e9"); g.addColorStop(1, "#1e3a8a");\n'
+    '  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);\n'
+    '  var bx = 20 + ((frames * 7) % 150);\n'
+    '  ctx.fillStyle = "#f59e0b";\n'
+    '  ctx.beginPath(); ctx.arc(bx, 62, 16, 0, Math.PI * 2); ctx.fill();\n'
+    '  ctx.fillStyle = "#ffffff"; ctx.fillRect(192, 86, 36, 22);\n'
+    '  ctx.strokeStyle = "#22c55e"; ctx.lineWidth = 3;\n'
+    '  ctx.beginPath(); ctx.moveTo(10, 24); ctx.lineTo(90, 38); ctx.stroke();\n'
+    '  ctx.fillStyle = "#f8fafc"; ctx.font = "bold 15px sans-serif";\n'
+    '  ctx.fillText("Canvas 2D " + frames, 104, 27);\n'
+    '  if (frames === 12) console.log("js-raf frames=12");\n'
+    '  if (frames === 90) console.log("js-raf done");\n'
+    '  if (frames < 90) requestAnimationFrame(draw);\n'
+    '}\n'
+    'requestAnimationFrame(draw);\n'
+    'console.log("js-modern-setup-ok");\n'
+    '</script></body></html>')
 FILES_BODY = (
     '<html><head><title>Fichiers</title></head><body>'
     '<h1>Fichiers</h1>'
@@ -2196,6 +2253,76 @@ def scenario_actions(sc, mon, W, H):
               (v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8],
                v[10], v[11], v[12], v[13], v[14], hms))
 
+    elif sc == "jsmodern":
+        # Live JS engine fixture: real setTimeout/setInterval delays, rAF
+        # animation, canvas 2D painted by the gfx renderer, fetch/XHR with
+        # basic CORS (8080 -> 8081) and localStorage persisted across reload.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/jsmodern.html\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, _ = wait_serial_after(mark, r"js: console js-modern-start", timeout=60)
+        mark, ls1 = wait_serial_after(mark, r"js: console js-ls visites=(\d+)", timeout=30)
+        v1 = int(ls1.group(1))
+        mark, _ = wait_serial_after(mark, r"js: console js-fetch ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: fetch cors http://10\.0\.2\.2:8081/js-echo", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-fetch cors type=cors acao=\*", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-fetch cors ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-xhr ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-xhr cors ok reponse-js-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: canvas create 240x120 id=anim", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: console js-modern-setup-ok", timeout=30)
+        mark, _ = wait_serial_after(mark, r"js: scripts=\d+ ok=\d+ erreurs=\d+ time=\d+ms", timeout=30)
+        mark_s = mark
+        deadline = time.time() + 40
+        need = ["js: console js-timer fired 150", "js: console js-interval tick 2",
+                "js: console js-interval tick 3", "js: console js-interval done",
+                "js: console js-raf frames=12", "js: live dom bytes=", "js: live callbacks="]
+        tail = ""
+        while time.time() < deadline:
+            tail = read_log()[mark_s:]
+            if all(x in tail for x in need):
+                break
+            time.sleep(0.3)
+        for x in need:
+            if x not in tail:
+                raise SystemExit("jsmodern: missing %r in live log" % x)
+        lines = tail.splitlines()
+        def t_after(marker):
+            for j, ln in enumerate(lines):
+                if marker in ln:
+                    for k in range(j, min(j + 40, len(lines))):
+                        m = re.search(r"js: live callbacks=\d+ total=\d+ t=(\d+)ms", lines[k])
+                        if m:
+                            return int(m.group(1))
+            return -1
+        t_timer = t_after("js: console js-timer fired 150")
+        t_interval = t_after("js: console js-interval tick 2")
+        if t_timer < 140 or t_interval < 80 or t_timer < t_interval:
+            raise SystemExit("timer delays wrong: interval=%dms timer=%dms" % (t_interval, t_timer))
+        if "browser: title JS Moderne" not in read_log():
+            raise SystemExit("jsmodern: title not logged")
+        wait_serial_after(mark_s, r"js: console js-raf done", timeout=40)
+        time.sleep(1.0)
+        mon.shot("/tmp/wc-jsmodern.png")
+        # Reload: localStorage must keep the counter (file-backed).
+        mark = len(read_log())
+        mon.key("ctrl-l")
+        time.sleep(0.2)
+        mon.type_text("http://10.0.2.2:8080/jsmodern.html\n")
+        mark, ls2 = wait_serial_after(mark, r"js: console js-ls visites=(\d+)", timeout=90)
+        v2 = int(ls2.group(1))
+        if v2 != v1 + 1:
+            raise SystemExit("localStorage not persisted across reload: %d -> %d" % (v1, v2))
+        mark, _ = wait_serial_after(mark, r"js: console js-raf frames=12", timeout=30)
+        wait_serial_after(mark, r"js: console js-raf done", timeout=40)
+        time.sleep(1.0)
+        mon.shot("/tmp/wc-jsmodern-reload.png")
+        print("JSMODERN OK: canvas=240x120 raf=12 interval_90ms_at=%dms timer_150ms_at=%dms "
+              "fetch_cors=ok xhr_cors=ok localStorage=%d->%d" % (t_interval, t_timer, v1, v2))
+
     elif sc == "cssheavy":
         # Real CSS-heavy page: python.org with its external stylesheets fetched
         # by the graphical renderer and a screenshot of the result.
@@ -2405,6 +2532,79 @@ def scenario_actions(sc, mon, W, H):
             pass
         mon.shot("/tmp/wc-youtube-play-2.png")
         print("YOUTUBEPLAY DONE")
+
+    elif sc == "youtubestep":
+        # Real YouTube: home page with decoded thumbnails, search from the
+        # painted search box, results page, watch page and video playback.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser https://www.youtube.com\n")
+        mark, m = wait_serial_after(mark0, r"wm: program window opened 'browser' pid (\d+)", timeout=90)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Accueil", timeout=180)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
+        # Lazy thumbnail loader: wait for at least two decoded i.ytimg.com JPEGs.
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log())) >= 2:
+                break
+            time.sleep(0.5)
+        home_thumbs = len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()))
+        if home_thumbs < 2:
+            raise SystemExit("youtubestep: home thumbnails not decoded (%d)" % home_thumbs)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-home.png")
+        # Click the painted search box (local 198..388 x 7..31 below toolbar).
+        mark = len(read_log())
+        mon.click(164 + 290, 106 + 55 + 19)
+        mark, _ = wait_serial_after(mark, r"browser: youtube search open", timeout=15)
+        mon.type_text("rick astley")
+        mark = len(read_log())
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: youtube search rick astley", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/results\?search_query=rick\+astley", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: title YouTube - Recherche: rick astley", timeout=180)
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()[mark:])) >= 2:
+                break
+            time.sleep(0.5)
+        res_thumbs = len(re.findall(r"gfx: image ok \d+x\d+ https://i\.ytimg\.com/vi/", read_log()[mark:]))
+        if res_thumbs < 2:
+            raise SystemExit("youtubestep: result thumbnails not decoded (%d)" % res_thumbs)
+        if "rick astley" not in read_log()[mark:]:
+            raise SystemExit("youtubestep: query missing from results page")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-results.png")
+        # Open the first video by its numbered link ([3] in the text surface).
+        mark = len(read_log())
+        mon.key("3")
+        mark, _ = wait_serial_after(mark, r"browser: navigate https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]+", timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: youtube video [A-Za-z0-9_-]+", timeout=180)
+        mark, wt = wait_serial_after(mark, r"browser: title (.+)", timeout=60)
+        if wt.group(1).strip() in ("", "Sans titre"):
+            raise SystemExit("youtubestep: watch page has no title")
+        mark, _ = wait_serial_after(mark, r"browser: rendered", timeout=60)
+        deadline = time.time() + 45
+        while time.time() < deadline:
+            if "https://i.ytimg.com/vi/" in read_log()[mark:]:
+                break
+            time.sleep(0.5)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-youtube-watch.png")
+        mark = len(read_log())
+        mon.key("v")
+        mark, _ = wait_serial_after(mark, r"vidplay: url ", timeout=30)
+        mark, _ = wait_serial_after(mark, r"vidplay: (codec|container) ", timeout=60)
+        time.sleep(2.5)
+        mon.shot("/tmp/wc-youtube-play.png")
+        vtxt = read_log()[mark:]
+        if "vidplay: done frames=" in vtxt and "vidplay: done frames=0" in vtxt:
+            raise SystemExit("youtubestep: playback decoded no frame")
+        print("YOUTUBESTEP OK: home_thumbs=%d result_thumbs=%d watch_title=%s playback=first_frames"
+              % (home_thumbs, res_thumbs, wt.group(1).strip()[:40]))
 
     elif sc == "trashdesk":
         # Create a text file on the desktop, delete it to trash, restore it.
@@ -11405,6 +11605,10 @@ MARKERS = {
     "githubshot": ["browser: rendered", "browser: at https://github.com/"],
     "cssheavy": ["browser: rendered", "browser: navigate https://www.python.org/"],
     "cssmodern": ["browser: rendered", "browser: gfx modern", "browser: gfx hover settled"],
+    "jsmodern": ["browser: rendered", "js: canvas create", "js: live callbacks",
+                 "js: live dom", "js: fetch cors"],
+    "youtubestep": ["browser: title YouTube - Accueil", "browser: youtube search rick astley",
+                    "browser: youtube video", "vidplay: url"],
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
@@ -25297,7 +25501,7 @@ def main():
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
-              "browserhttp", "cssmodern"):
+              "browserhttp", "cssmodern", "jsmodern"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -25310,6 +25514,8 @@ def main():
                 fh.write(RICH_BODY)
             with open(os.path.join(webdir, "cssmodern.html"), "w") as fh:
                 fh.write(CSSMODERN_BODY)
+            with open(os.path.join(webdir, "jsmodern.html"), "w") as fh:
+                fh.write(JS_MODERN_BODY)
             with open(os.path.join(webdir, "live.html"), "w") as fh:
                 fh.write(LIVE_BODY)
             with open(os.path.join(webdir, "files.html"), "w") as fh:
@@ -25385,7 +25591,7 @@ def main():
         web = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if sc == "browserjs":
+        if sc in ("browserjs", "jsmodern"):
             web2 = subprocess.Popen(
                 [sys.executable, os.path.join(HERE, "wcweb.py"), "8081", webdir],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

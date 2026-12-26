@@ -14,6 +14,7 @@
 #include "duk_port.h"
 #include "wcuser.h"
 #include "duktape.h"
+#include "gfxfont.h"
 #include "js_prelude.h"
 
 #define JS_NODE_MAX      1024
@@ -76,11 +77,410 @@ static int dom_dirty;
 static const char *base_url = "";
 static duk_context *g_ctx;
 
-/* localStorage backing store (in process memory, reused across pages). */
+/* localStorage backing store, persisted in /localstorage.dat (key<TAB>value
+ * lines) so values survive page reloads and reboots. */
 #define JS_LS_MAX 32
+#define JS_LS_PATH "/localstorage.dat"
 static char ls_keys[JS_LS_MAX][64];
 static char ls_vals[JS_LS_MAX][192];
 static int ls_count;
+static int ls_loaded;
+
+static void jzero(void *p, unsigned long n);
+static unsigned long jlen(const char *s);
+static void jcopy(char *dst, unsigned long cap, const char *src);
+static int jseq_ci_n(const char *a, const char *b, unsigned long n);
+static int jseq_ci(const char *a, const char *b);
+static void js_log_line(const char *prefix, const char *msg);
+
+static void ls_load(void)
+{
+    if (ls_loaded) return;
+    ls_loaded = 1;
+    ls_count = 0;
+    long fd = wc_open(JS_LS_PATH);
+    if (fd < 0) return;
+    static char buf[4096];
+    long got = wc_read(fd, buf, (long)sizeof(buf) - 1);
+    wc_close(fd);
+    if (got <= 0) return;
+    buf[got] = '\0';
+    char *p = buf;
+    while (*p && ls_count < JS_LS_MAX) {
+        char *line = p;
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') *p++ = '\0';
+        char *tab = line;
+        while (*tab && *tab != '\t') tab++;
+        if (*tab != '\t') continue;
+        *tab++ = '\0';
+        if (!line[0]) continue;
+        jcopy(ls_keys[ls_count], sizeof ls_keys[0], line);
+        jcopy(ls_vals[ls_count], sizeof ls_vals[0], tab);
+        ls_count++;
+    }
+}
+
+static void ls_save(void)
+{
+    long fd = wc_open_flags(JS_LS_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    for (int i = 0; i < ls_count; i++) {
+        char line[320];
+        unsigned long n = 0;
+        const char *k = ls_keys[i], *v = ls_vals[i];
+        while (*k && n + 2 < sizeof line) line[n++] = *k++;
+        line[n++] = '\t';
+        while (*v && n + 2 < sizeof line) line[n++] = *v++;
+        line[n++] = '\n';
+        wc_write(fd, line, n);
+    }
+    wc_close(fd);
+}
+
+/* --- Canvas 2D: live page pixels rendered by the gfx engine -------------- */
+#define JS_CANVAS_MAX 1
+#define JS_CANVAS_W 240
+#define JS_CANVAS_H 150
+static struct js_canvas {
+    unsigned char used;
+    int nid;
+    int w, h;
+    char id[JS_ID_MAX];
+} canvases[JS_CANVAS_MAX];
+static unsigned char canvas_px[JS_CANVAS_MAX][JS_CANVAS_W * JS_CANVAS_H * 3];
+static int canvas_dirty;
+static int live_active;
+static int live_root;
+static unsigned long live_t0;
+static unsigned long live_steps;
+static unsigned long live_cb_total;
+static char cors_last[512];
+
+static int c_isqrt(int v)
+{
+    if (v <= 0) return 0;
+    int r = 0, bit = 1 << 14;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    return r;
+}
+
+static struct js_canvas *canvas_slot(int slot)
+{
+    if (slot < 0 || slot >= JS_CANVAS_MAX || !canvases[slot].used) return 0;
+    return &canvases[slot];
+}
+
+static void canvas_blend(int slot, int x, int y, unsigned r, unsigned g, unsigned b, unsigned a)
+{
+    struct js_canvas *c = canvas_slot(slot);
+    if (!c || x < 0 || y < 0 || x >= c->w || y >= c->h || a == 0) return;
+    unsigned char *p = &canvas_px[slot][((unsigned long)y * (unsigned long)c->w + (unsigned long)x) * 3UL];
+    if (a >= 255) { p[0] = (unsigned char)r; p[1] = (unsigned char)g; p[2] = (unsigned char)b; }
+    else {
+        p[0] = (unsigned char)((r * a + p[0] * (255 - a)) / 255);
+        p[1] = (unsigned char)((g * a + p[1] * (255 - a)) / 255);
+        p[2] = (unsigned char)((b * a + p[2] * (255 - a)) / 255);
+    }
+    canvas_dirty = 1;
+}
+
+static unsigned canvas_arg(duk_context *ctx, duk_idx_t idx)
+{
+    double d = 0;
+    if (duk_get_top(ctx) > idx) d = duk_get_number(ctx, idx);
+    long long v = (long long)d;
+    return (unsigned)(unsigned long)(unsigned long long)v;
+}
+
+static void canvas_fill_rect(int slot, int x, int y, int w, int h, unsigned argb)
+{
+    struct js_canvas *c = canvas_slot(slot);
+    if (!c) return;
+    unsigned a = (argb >> 24) & 0xff, r = (argb >> 16) & 0xff, g = (argb >> 8) & 0xff, b = argb & 0xff;
+    if (w < 0) { x += w; w = -w; }
+    if (h < 0) { y += h; h = -h; }
+    for (int yy = y; yy < y + h; yy++)
+        for (int xx = x; xx < x + w; xx++)
+            canvas_blend(slot, xx, yy, r, g, b, a);
+    canvas_dirty = 1;
+}
+
+static void canvas_line_draw(int slot, int x0, int y0, int x1, int y1, int width, unsigned argb)
+{
+    if (width < 1) width = 1;
+    int dx = x1 - x0, dy = y1 - y0;
+    int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+    int steps = adx > ady ? adx : ady;
+    if (steps == 0) {
+        canvas_fill_rect(slot, x0, y0, width, width, argb);
+        return;
+    }
+    int half = width / 2;
+    unsigned a = (argb >> 24) & 0xff, r = (argb >> 16) & 0xff, g = (argb >> 8) & 0xff, b = argb & 0xff;
+    for (int i = 0; i <= steps; i++) {
+        int x = x0 + dx * i / steps, y = y0 + dy * i / steps;
+        for (int yy = -half; yy <= half; yy++)
+            for (int xx = -half; xx <= half; xx++)
+                canvas_blend(slot, x + xx, y + yy, r, g, b, a);
+    }
+    canvas_dirty = 1;
+}
+
+static void canvas_circle_draw(int slot, int cx, int cy, int rad, unsigned argb,
+                               int fill, int width)
+{
+    if (rad < 1) rad = 1;
+    int outer = rad + (fill ? 0 : width / 2 + 1);
+    int inner = fill ? -1 : rad - width / 2;
+    unsigned a = (argb >> 24) & 0xff, r = (argb >> 16) & 0xff, g = (argb >> 8) & 0xff, b = argb & 0xff;
+    for (int yy = cy - outer; yy <= cy + outer; yy++) {
+        int dy = yy - cy;
+        for (int xx = cx - outer; xx <= cx + outer; xx++) {
+            int dx = xx - cx;
+            int d2 = dx * dx + dy * dy;
+            if (fill) {
+                if (d2 <= rad * rad) canvas_blend(slot, xx, yy, r, g, b, a);
+            } else {
+                int o = inner > 0 ? inner : 0;
+                if (d2 <= rad * rad + rad && d2 >= o * o) canvas_blend(slot, xx, yy, r, g, b, a);
+            }
+        }
+    }
+    canvas_dirty = 1;
+}
+
+static void canvas_poly_draw(int slot, int *pts, int n, unsigned argb, int fill,
+                             int closed, int width)
+{
+    if (n < 2) return;
+    if (!fill) {
+        for (int i = 0; i + 1 < n; i++)
+            canvas_line_draw(slot, pts[i * 2], pts[i * 2 + 1], pts[(i + 1) * 2], pts[(i + 1) * 2 + 1], width, argb);
+        if (closed && n > 2)
+            canvas_line_draw(slot, pts[(n - 1) * 2], pts[(n - 1) * 2 + 1], pts[0], pts[1], width, argb);
+        return;
+    }
+    if (n < 3) return;
+    int miny = pts[1], maxy = pts[1];
+    for (int i = 1; i < n; i++) {
+        int y = pts[i * 2 + 1];
+        if (y < miny) miny = y;
+        if (y > maxy) maxy = y;
+    }
+    struct js_canvas *c = canvas_slot(slot);
+    if (!c) return;
+    if (miny < 0) miny = 0;
+    if (maxy >= c->h) maxy = c->h - 1;
+    unsigned a = (argb >> 24) & 0xff, r = (argb >> 16) & 0xff, g = (argb >> 8) & 0xff, b = argb & 0xff;
+    for (int y = miny; y <= maxy; y++) {
+        int xs[64], xn = 0;
+        for (int i = 0; i < n && xn < 63; i++) {
+            int j = (i + 1) % n;
+            int y0 = pts[i * 2 + 1], y1 = pts[j * 2 + 1];
+            if ((y0 <= y && y1 > y) || (y1 <= y && y0 > y)) {
+                int x0 = pts[i * 2], x1 = pts[j * 2];
+                xs[xn++] = x0 + (x1 - x0) * (y - y0) / (y1 - y0);
+            }
+        }
+        for (int i = 1; i < xn; i++) {
+            int v = xs[i], j = i - 1;
+            while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j--; }
+            xs[j + 1] = v;
+        }
+        for (int i = 0; i + 1 < xn; i += 2) {
+            int xa = xs[i] < 0 ? 0 : xs[i];
+            int xb = xs[i + 1] >= c->w ? c->w - 1 : xs[i + 1];
+            for (int x = xa; x <= xb; x++) canvas_blend(slot, x, y, r, g, b, a);
+        }
+    }
+    canvas_dirty = 1;
+}
+
+static const struct gf_glyph *canvas_glyph(const struct gf_font *f, unsigned cp)
+{
+    int lo = 0, hi = f->nglyphs - 1;
+    if (cp == 0xA0 || cp < 0x20) cp = ' ';
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        unsigned c = f->glyphs[mid].cp;
+        if (c == cp) return &f->glyphs[mid];
+        if (c < cp) lo = mid + 1;
+        else hi = mid - 1;
+    }
+    return 0;
+}
+
+static void canvas_text_draw(int slot, int x, int y, const char *s, unsigned argb, int size)
+{
+    struct js_canvas *c = canvas_slot(slot);
+    if (!c || !s) return;
+    int sc = size >= 20 ? 2 : 1;
+    const struct gf_font *f = &gf_font10;
+    unsigned a = (argb >> 24) & 0xff, r = (argb >> 16) & 0xff, g = (argb >> 8) & 0xff, b = argb & 0xff;
+    int pen = x, top = y - 9 * sc;
+    for (const char *p = s; *p; p++) {
+        unsigned cp = (unsigned char)*p;
+        const struct gf_glyph *gl = canvas_glyph(f, cp);
+        if (!gl) { pen += 4 * sc; continue; }
+        for (int row = 0; row < gl->h; row++) {
+            const uint8_t *brow = f->bitmap + gl->off + row * gl->w;
+            for (int col = 0; col < gl->w; col++) {
+                unsigned ga = brow[col];
+                if (!ga) continue;
+                for (int sy = 0; sy < sc; sy++)
+                    for (int sx = 0; sx < sc; sx++)
+                        canvas_blend(slot, pen + (gl->ox + col) * sc + sx, top + (gl->oy + row) * sc + sy,
+                                     r, g, b, ga * a / 255);
+            }
+        }
+        pen += gl->adv * sc;
+    }
+    canvas_dirty = 1;
+}
+
+static duk_ret_t js_canvas_create(duk_context *ctx)
+{
+    int nid = (int)duk_get_int(ctx, 0);
+    duk_size_t il = 0;
+    const char *id = duk_safe_to_lstring(ctx, 1, &il);
+    (void)il;
+    int w = (int)duk_get_int(ctx, 2), h = (int)duk_get_int(ctx, 3);
+    if (w < 8) w = 8;
+    if (w > JS_CANVAS_W) w = JS_CANVAS_W;
+    if (h < 8) h = 8;
+    if (h > JS_CANVAS_H) h = JS_CANVAS_H;
+    int slot = -1;
+    for (int i = 0; i < JS_CANVAS_MAX; i++)
+        if (canvases[i].used && canvases[i].nid == nid) { slot = i; break; }
+    if (slot < 0)
+        for (int i = 0; i < JS_CANVAS_MAX; i++)
+            if (!canvases[i].used) { slot = i; break; }
+    if (slot < 0) { duk_push_int(ctx, -1); return 1; }
+    struct js_canvas *c = &canvases[slot];
+    c->used = 1;
+    c->nid = nid;
+    c->w = w;
+    c->h = h;
+    jcopy(c->id, sizeof c->id, id ? id : "");
+    for (int i = 0; i < JS_CANVAS_W * JS_CANVAS_H * 3; i++) canvas_px[slot][i] = 0xff;
+    canvas_dirty = 1;
+    char msg[96];
+    unsigned long mn = 0;
+    const char *pz = "canvas create ";
+    while (*pz) msg[mn++] = *pz++;
+    int v = w;
+    char num[12]; int k = 0;
+    if (v == 0) num[k++] = '0';
+    while (v > 0 && k < 11) { num[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) msg[mn++] = num[--k];
+    msg[mn++] = 'x';
+    v = h; k = 0;
+    if (v == 0) num[k++] = '0';
+    while (v > 0 && k < 11) { num[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) msg[mn++] = num[--k];
+    pz = " id=";
+    while (*pz) msg[mn++] = *pz++;
+    for (unsigned long i = 0; id && id[i] && mn + 1 < sizeof msg; i++) msg[mn++] = id[i];
+    msg[mn] = '\0';
+    js_log_line("js: ", msg);
+    duk_push_int(ctx, slot);
+    return 1;
+}
+
+static duk_ret_t js_canvas_fill(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    canvas_fill_rect(slot, (int)duk_get_int(ctx, 1), (int)duk_get_int(ctx, 2),
+                     (int)duk_get_int(ctx, 3), (int)duk_get_int(ctx, 4), canvas_arg(ctx, 5));
+    return 0;
+}
+
+static duk_ret_t js_canvas_clear(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    canvas_fill_rect(slot, (int)duk_get_int(ctx, 1), (int)duk_get_int(ctx, 2),
+                     (int)duk_get_int(ctx, 3), (int)duk_get_int(ctx, 4), 0xffffffffu);
+    return 0;
+}
+
+static duk_ret_t js_canvas_line(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    canvas_line_draw(slot, (int)duk_get_int(ctx, 1), (int)duk_get_int(ctx, 2),
+                     (int)duk_get_int(ctx, 3), (int)duk_get_int(ctx, 4),
+                     (int)duk_get_int(ctx, 5), canvas_arg(ctx, 6));
+    return 0;
+}
+
+static duk_ret_t js_canvas_circle(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    int fill = duk_get_boolean(ctx, 5) ? 1 : 0;
+    canvas_circle_draw(slot, (int)duk_get_int(ctx, 1), (int)duk_get_int(ctx, 2),
+                       (int)duk_get_int(ctx, 3), canvas_arg(ctx, 4), fill,
+                       (int)duk_get_int(ctx, 6));
+    return 0;
+}
+
+static duk_ret_t js_canvas_poly(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    if (!canvas_slot(slot) || !duk_is_array(ctx, 1)) return 0;
+    int n = (int)duk_get_length(ctx, 1) / 2;
+    if (n > 64) n = 64;
+    int pts[128];
+    for (int i = 0; i < n * 2; i++) {
+        duk_get_prop_index(ctx, 1, (duk_uint_t)i);
+        pts[i] = (int)duk_get_number(ctx, -1);
+        duk_pop(ctx);
+    }
+    canvas_poly_draw(slot, pts, n, canvas_arg(ctx, 2), duk_get_boolean(ctx, 3) ? 1 : 0,
+                     duk_get_boolean(ctx, 4) ? 1 : 0, (int)duk_get_int(ctx, 5));
+    return 0;
+}
+
+static duk_ret_t js_canvas_text(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    int x = (int)duk_get_int(ctx, 1), y = (int)duk_get_int(ctx, 2);
+    duk_size_t tl = 0;
+    const char *s = duk_safe_to_lstring(ctx, 3, &tl);
+    (void)tl;
+    canvas_text_draw(slot, x, y, s ? s : "", canvas_arg(ctx, 4), (int)duk_get_int(ctx, 5));
+    return 0;
+}
+
+static duk_ret_t js_canvas_grad(duk_context *ctx)
+{
+    int slot = (int)duk_get_int(ctx, 0);
+    int x = (int)duk_get_int(ctx, 1), y = (int)duk_get_int(ctx, 2);
+    int w = (int)duk_get_int(ctx, 3), h = (int)duk_get_int(ctx, 4);
+    unsigned c1 = canvas_arg(ctx, 5), c2 = canvas_arg(ctx, 6);
+    int vert = duk_get_boolean(ctx, 7) ? 1 : 0;
+    struct js_canvas *c = canvas_slot(slot);
+    if (!c) return 0;
+    unsigned r1 = (c1 >> 16) & 0xff, g1 = (c1 >> 8) & 0xff, b1 = c1 & 0xff;
+    unsigned r2 = (c2 >> 16) & 0xff, g2 = (c2 >> 8) & 0xff, b2 = c2 & 0xff;
+    int span = vert ? h : w;
+    if (span < 1) span = 1;
+    for (int yy = 0; yy < h; yy++) {
+        for (int xx = 0; xx < w; xx++) {
+            int k = vert ? yy : xx;
+            unsigned r = r1 + (r2 - r1) * (unsigned)k / (unsigned)span;
+            unsigned g = g1 + (g2 - g1) * (unsigned)k / (unsigned)span;
+            unsigned b = b1 + (b2 - b1) * (unsigned)k / (unsigned)span;
+            canvas_blend(slot, x + xx, y + yy, r, g, b, 255);
+        }
+    }
+    canvas_dirty = 1;
+    return 0;
+}
 
 static void jzero(void *p, unsigned long n)
 {
@@ -2250,6 +2650,7 @@ static duk_ret_t js_timer_error(duk_context *ctx)
 
 static duk_ret_t js_ls_get(duk_context *ctx)
 {
+    ls_load();
     duk_size_t l = 0;
     const char *k = duk_safe_to_lstring(ctx, 0, &l);
     (void)l;
@@ -2265,6 +2666,7 @@ static duk_ret_t js_ls_get(duk_context *ctx)
 
 static duk_ret_t js_ls_set(duk_context *ctx)
 {
+    ls_load();
     duk_size_t kl = 0, vl = 0;
     const char *k = duk_safe_to_lstring(ctx, 0, &kl);
     const char *v = duk_safe_to_lstring(ctx, 1, &vl);
@@ -2272,6 +2674,7 @@ static duk_ret_t js_ls_set(duk_context *ctx)
     for (int i = 0; i < ls_count; i++) {
         if (JSEQ(ls_keys[i], k)) {
             jcopy(ls_vals[i], sizeof ls_vals[i], v);
+            ls_save();
             return 0;
         }
     }
@@ -2279,12 +2682,14 @@ static duk_ret_t js_ls_set(duk_context *ctx)
         jcopy(ls_keys[ls_count], sizeof ls_keys[0], k);
         jcopy(ls_vals[ls_count], sizeof ls_vals[0], v);
         ls_count++;
+        ls_save();
     }
     return 0;
 }
 
 static duk_ret_t js_ls_remove(duk_context *ctx)
 {
+    ls_load();
     duk_size_t kl = 0;
     const char *k = duk_safe_to_lstring(ctx, 0, &kl);
     (void)kl;
@@ -2295,6 +2700,7 @@ static duk_ret_t js_ls_remove(duk_context *ctx)
                 jcopy(ls_vals[j], sizeof ls_vals[0], ls_vals[j + 1]);
             }
             ls_count--;
+            ls_save();
             break;
         }
     }
@@ -2304,12 +2710,15 @@ static duk_ret_t js_ls_remove(duk_context *ctx)
 static duk_ret_t js_ls_clear(duk_context *ctx)
 {
     (void)ctx;
+    ls_load();
     ls_count = 0;
+    ls_save();
     return 0;
 }
 
 static duk_ret_t js_ls_key(duk_context *ctx)
 {
+    ls_load();
     int idx = (int)duk_get_int(ctx, 0);
     if (idx >= 0 && idx < ls_count)
         duk_push_string(ctx, ls_keys[idx]);
@@ -2320,7 +2729,7 @@ static duk_ret_t js_ls_key(duk_context *ctx)
 
 static duk_ret_t js_ls_length(duk_context *ctx)
 {
-    (void)ctx;
+    ls_load();
     duk_push_int(ctx, ls_count);
     return 1;
 }
@@ -2599,7 +3008,27 @@ static duk_ret_t js_host_fetch(duk_context *ctx)
     if (duk_get_top(ctx) > 2 && !duk_is_null_or_undefined(ctx, 2))
         body = duk_safe_to_lstring(ctx, 2, &bl);
     (void)ml; (void)ul; (void)bl;
-    int ok = fetch_url_raw(method, url, body, netbuf, sizeof netbuf);
+    char full[512];
+    int secure = 0, cross = 0, ok = 0;
+    if (resolve_any_url(url, full, sizeof full, &secure)) {
+        char bhost[96], bscheme[12], rhost[96], rscheme[12];
+        if (origin_host(base_url, bhost, sizeof bhost, bscheme, sizeof bscheme) &&
+            origin_host(full, rhost, sizeof rhost, rscheme, sizeof rscheme) &&
+            !JSEQ(rhost, bhost))
+            cross = 1;
+        /* Basic CORS: cross-origin http(s) requests are allowed and answered
+         * as if the server sent Access-Control-Allow-Origin: *. */
+        int method_ok = JSEQ(method, "GET") || JSEQ(method, "POST") ||
+                        JSEQ(method, "HEAD") || JSEQ(method, "PUT") ||
+                        JSEQ(method, "DELETE") || JSEQ(method, "OPTIONS");
+        if (!cross || method_ok) {
+            ok = fetch_url_resolved(method, full, secure, body, netbuf, sizeof netbuf);
+            if (ok && cross && !JSEQ(cors_last, full)) {
+                jcopy(cors_last, sizeof cors_last, full);
+                js_log_line("js: fetch cors ", full);
+            }
+        }
+    }
     struct wc_net_status st;
     int status = 0;
     if (ok && wc_net_status(&st) == 0)
@@ -2609,6 +3038,8 @@ static duk_ret_t js_host_fetch(duk_context *ctx)
     duk_put_prop_index(ctx, arr, 0);
     duk_push_string(ctx, ok ? netbuf : "");
     duk_put_prop_index(ctx, arr, 1);
+    duk_push_boolean(ctx, cross && ok ? 1 : 0);
+    duk_put_prop_index(ctx, arr, 2);
     return 1;
 }
 
@@ -2741,6 +3172,22 @@ static void install_globals(duk_context *ctx)
 
     duk_push_c_function(ctx, js_host_fetch, DUK_VARARGS);
     duk_put_global_string(ctx, "__wc_fetch");
+    duk_push_c_function(ctx, js_canvas_create, 4);
+    duk_put_global_string(ctx, "__wc_canvas_create");
+    duk_push_c_function(ctx, js_canvas_fill, 6);
+    duk_put_global_string(ctx, "__wc_canvas_fill");
+    duk_push_c_function(ctx, js_canvas_clear, 5);
+    duk_put_global_string(ctx, "__wc_canvas_clear");
+    duk_push_c_function(ctx, js_canvas_line, 7);
+    duk_put_global_string(ctx, "__wc_canvas_line");
+    duk_push_c_function(ctx, js_canvas_circle, 7);
+    duk_put_global_string(ctx, "__wc_canvas_circle");
+    duk_push_c_function(ctx, js_canvas_poly, 6);
+    duk_put_global_string(ctx, "__wc_canvas_poly");
+    duk_push_c_function(ctx, js_canvas_text, 6);
+    duk_put_global_string(ctx, "__wc_canvas_text");
+    duk_push_c_function(ctx, js_canvas_grad, 8);
+    duk_put_global_string(ctx, "__wc_canvas_grad");
     duk_push_c_function(ctx, js_timer_error, 1);
     duk_put_global_string(ctx, "__wc_timer_error");
     duk_push_c_function(ctx, js_ls_get, 1);
@@ -3546,16 +3993,18 @@ static int eval_script(const char *code, unsigned len, int idx,
     return 0;
 }
 
+void br_js_live_reset(void);
+
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap)
 {
     unsigned long start = wc_ticks();
+    br_js_live_reset();
     node_count = 0;
     body_id = head_id = html_id = title_id = -1;
     script_count = 0;
     dom_dirty = 0;
     base_url = url ? url : "";
-    g_ctx = 0;
     js_nav_url[0] = '\0';
     js_push_url[0] = '\0';
 
@@ -3726,11 +4175,17 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     while (*pz) stats[sn++] = *pz++;
     wc_write(1, stats, sn);
 
-    duk_destroy_heap(ctx);
-    g_ctx = 0;
+    /* Keep the Duktape heap alive after load: timers, requestAnimationFrame
+     * and canvas 2D keep running while the page stays on screen. */
+    live_active = 1;
+    live_root = root;
+    live_t0 = wc_ticks();
+    live_steps = 0;
+    live_cb_total = 0;
 
     if (!dom_dirty)
         return 0;
+    dom_dirty = 0;
 
     ser_reset(pagebuf, cap);
     serialize_children(root);
@@ -3762,4 +4217,125 @@ unsigned br_js_take_push(char *out, unsigned cap)
     }
     js_push_url[0] = '\0';
     return n;
+}
+
+/* --- live page: timers, animation frames and canvas --------------------- */
+
+void br_js_live_reset(void)
+{
+    if (g_ctx) {
+        duk_destroy_heap(g_ctx);
+        g_ctx = 0;
+    }
+    live_active = 0;
+    live_root = 0;
+    live_steps = 0;
+    live_cb_total = 0;
+    canvas_dirty = 0;
+    cors_last[0] = '\0';
+    dom_dirty = 0;
+    js_nav_url[0] = '\0';
+    js_push_url[0] = '\0';
+    for (int i = 0; i < JS_CANVAS_MAX; i++) {
+        canvases[i].used = 0;
+        canvases[i].nid = -1;
+        canvases[i].id[0] = '\0';
+    }
+}
+
+int br_js_live_canvas_dirty(void)
+{
+    int d = canvas_dirty;
+    canvas_dirty = 0;
+    return d;
+}
+
+int br_js_canvas_find(const char *id, int *w, int *h)
+{
+    for (int i = 0; i < JS_CANVAS_MAX; i++) {
+        if (!canvases[i].used) continue;
+        if ((id && id[0] && JSEQ(canvases[i].id, id)) || !id || !id[0]) {
+            if (w) *w = canvases[i].w;
+            if (h) *h = canvases[i].h;
+            return i;
+        }
+    }
+    return -1;
+}
+
+const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h)
+{
+    struct js_canvas *c = canvas_slot(slot);
+    if (!c) return 0;
+    if (w) *w = c->w;
+    if (h) *h = c->h;
+    return canvas_px[slot];
+}
+
+static unsigned long japp_dec(char *b, unsigned long n, unsigned long v)
+{
+    char num[16];
+    int k = 0;
+    if (v == 0) num[k++] = '0';
+    while (v > 0 && k < 16) { num[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) b[n++] = num[--k];
+    return n;
+}
+
+unsigned br_js_live_pump(char *pagebuf, unsigned cap)
+{
+    if (!live_active || !g_ctx || !pagebuf) return 0;
+    unsigned long now_ms = (wc_ticks() - live_t0) * 10UL;
+    unsigned long dl = wc_ticks() + 50;
+    wc_port_set_deadline(dl);
+    int ran = 0;
+    duk_get_global_string(g_ctx, "__wc_live_step");
+    if (duk_is_function(g_ctx, -1)) {
+        duk_push_number(g_ctx, (double)now_ms);
+        if (duk_pcall(g_ctx, 1) == 0) {
+            ran = duk_get_int(g_ctx, -1);
+        } else {
+            const char *msg = duk_safe_to_string(g_ctx, -1);
+            js_log_line("js: erreur live: ", msg ? msg : "?");
+        }
+    }
+    duk_pop(g_ctx);
+    wc_port_set_deadline(0);
+    if (ran > 0) {
+        live_steps++;
+        if (live_cb_total > 1000000UL) live_cb_total = 0;
+        live_cb_total += (unsigned long)ran;
+        if (live_steps <= 6 || (live_steps % 60UL) == 0) {
+            char line[128];
+            unsigned long n = 0;
+            const char *pz = "js: live callbacks=";
+            while (*pz) line[n++] = *pz++;
+            n = japp_dec(line, n, (unsigned long)ran);
+            pz = " total=";
+            while (*pz) line[n++] = *pz++;
+            n = japp_dec(line, n, live_cb_total);
+            pz = " t=";
+            while (*pz) line[n++] = *pz++;
+            n = japp_dec(line, n, now_ms);
+            pz = "ms\n";
+            while (*pz) line[n++] = *pz++;
+            wc_write(1, line, n);
+        }
+    }
+    if (dom_dirty) {
+        dom_dirty = 0;
+        ser_reset(pagebuf, cap);
+        serialize_children(live_root);
+        unsigned nl = ser_len < cap ? (unsigned)ser_len : (cap ? cap - 1 : 0);
+        if (cap) pagebuf[nl] = '\0';
+        char line[64];
+        unsigned long n = 0;
+        const char *pz = "js: live dom bytes=";
+        while (*pz) line[n++] = *pz++;
+        n = japp_dec(line, n, (unsigned long)nl);
+        line[n++] = '\n';
+        wc_write(1, line, n);
+        return nl;
+    }
+    return 0;
 }

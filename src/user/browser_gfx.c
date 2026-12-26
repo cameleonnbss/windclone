@@ -2237,7 +2237,12 @@ static void g_style_ua(int ni, struct g_style *st)
         st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1; st->radius = 5;
         st->pt = st->pb = (int16_t)g_z(4); st->pl = st->pr = (int16_t)g_z(6);
         if (gd_tag_is(ni, "textarea")) { st->width_px = (int16_t)g_z(240); st->height_px = (int16_t)g_z(64); st->height_pct = -1; }
-    } else if (gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe") || gd_tag_is(ni, "canvas")) {
+    } else if (gd_tag_is(ni, "canvas")) {
+        st->display = GD_IBLOCK;
+        st->width_px = (int16_t)g_z(300); st->height_px = (int16_t)g_z(150);
+        st->bg = 0xffffff; st->has_bg = 1;
+        st->border_w = 1; st->border_c = 0xd0d7de; st->has_border = 1;
+    } else if (gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe")) {
         st->display = GD_IBLOCK;
         st->width_px = (int16_t)g_z(280); st->height_px = (int16_t)g_z(158);
         st->bg = 0x111827; st->has_bg = 1;
@@ -2438,7 +2443,9 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
 #define GH_MAX 96
 #define GL_MAX 96
 
-enum { GI_FILL = 1, GI_BORDER, GI_TEXT, GI_IMG, GI_FIELD, GI_VIDEO, GI_SHADOW };
+enum { GI_FILL = 1, GI_BORDER, GI_TEXT, GI_IMG, GI_FIELD, GI_VIDEO, GI_SHADOW, GI_CANVAS };
+extern int br_js_canvas_find(const char *id, int *w, int *h);
+extern const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h);
 
 struct g_item {
     uint8_t type, flags, link, radius;
@@ -2616,6 +2623,27 @@ static int gfx_img_slot_alloc(void)
 }
 
 /* Load one pending image now (blocking on the kernel stack). */
+static void g_img_log_ok(int w, int h, const char *url)
+{
+    char b[240];
+    unsigned long n = 0;
+    const char *p = "gfx: image ok ";
+    while (*p) b[n++] = *p++;
+    int vals[2] = { w, h };
+    for (int k = 0; k < 2; k++) {
+        char num[12];
+        int m = 0, v = vals[k];
+        if (v == 0) num[m++] = '0';
+        while (v > 0 && m < 11) { num[m++] = (char)('0' + v % 10); v /= 10; }
+        while (m > 0 && n < 200) b[n++] = num[--m];
+        if (k == 0 && n < 210) b[n++] = 'x';
+    }
+    if (n < 210) b[n++] = ' ';
+    for (unsigned long i = 0; url && url[i] && n < 230; i++) b[n++] = url[i];
+    b[n++] = '\n';
+    wc_write(STDOUT_FILENO, b, n);
+}
+
 static int gfx_img_load(const char *url, int mw, int mh)
 {
     if (gfx_img_lookup(url) >= 0) return 1;
@@ -2659,6 +2687,7 @@ static int gfx_img_load(const char *url, int mw, int mh)
     g_img_slots[sl].off = (uint32_t)off;
     g_img_slots[sl].w = ow; g_img_slots[sl].h = oh;
     scopy(g_img_slots[sl].url, BR_URL_MAX, url);
+    g_img_log_ok(ow, oh, url);
     return 1;
 }
 
@@ -2947,7 +2976,7 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
                          struct g_ctx *ctx, int link, int depth)
 {
     int x = 0, y = 0, w = 0, h = 0;
-    enum { BX_IMG, BX_INPUT, BX_BUTTON, BX_SELECT, BX_TEXTAREA, BX_VIDEO } kind = BX_IMG;
+    enum { BX_IMG, BX_INPUT, BX_BUTTON, BX_SELECT, BX_TEXTAREA, BX_VIDEO, BX_CANVAS } kind = BX_IMG;
     int is_submit = 0;
     if (gd_tag_is(ni, "img")) {
         kind = BX_IMG;
@@ -3005,6 +3034,11 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         if (st->width_pct > 0) w = g_inl_width(in) * st->width_pct / 100;
         h = st->height_px > 0 ? st->height_px : g_z(64);
         if (w > g_inl_width(in) && g_inl_width(in) > 40) w = g_inl_width(in);
+    } else if (gd_tag_is(ni, "canvas")) {
+        kind = BX_CANVAS;
+        w = st->width_px > 0 ? st->width_px : g_z(300);
+        h = st->height_px > 0 ? st->height_px : g_z(150);
+        if (w > g_inl_width(in) && g_inl_width(in) > 40) { h = h * g_inl_width(in) / w; w = g_inl_width(in); }
     } else {
         kind = BX_VIDEO;
         w = st->width_px > 0 ? st->width_px : g_z(300);
@@ -3151,6 +3185,20 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         it.flags = 13; it.field = 0xFFFC; it.radius = 5;
         g_emit(it);
         if (link >= 0) g_hit_add(x, y, w, h, link);
+    } else if (kind == BX_CANVAS) {
+        char cid[40];
+        cid[0] = '\0';
+        gd_get_attr(ni, "id", cid, sizeof cid);
+        int cw = 0, ch = 0;
+        int sl = br_js_canvas_find(cid, &cw, &ch);
+        it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
+        if (sl >= 0) {
+            it.type = GI_CANVAS; it.field = (uint16_t)sl;
+        } else {
+            it.type = GI_FILL; it.color = 0xf8fafc;
+        }
+        g_emit(it);
+        if (link >= 0) g_hit_add(x, y, w, h, link);
     } else {
         it.type = GI_VIDEO;
         it.x = (int16_t)x; it.y = (int16_t)y; it.w = (int16_t)w; it.h = (int16_t)h;
@@ -3199,7 +3247,7 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
     }
     if (gd_tag_is(ni, "img") || gd_tag_is(ni, "input") || gd_tag_is(ni, "button") ||
         gd_tag_is(ni, "select") || gd_tag_is(ni, "textarea") ||
-        gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe")) {
+        gd_tag_is(ni, "video") || gd_tag_is(ni, "iframe") || gd_tag_is(ni, "canvas")) {
         g_inline_box(ni, &st, in, ctx, mylink, depth);
         return 0;
     }
@@ -4698,6 +4746,38 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
         for (int row = -tr; row <= tr; row++) {
             int span = (tr - (row < 0 ? -row : row)) * 7 / 10;
             gf_fill(cxp - tr / 3, cyp + row, span, 1, 0x0f172a);
+        }
+        break;
+    }
+    case GI_CANVAS: {
+        int cw = 0, ch = 0;
+        const unsigned char *px = br_js_canvas_pixels((int)it->field, &cw, &ch);
+        int x = ox + it->x, y = oy + it->y, dw = it->w, dh = it->h;
+        if (!px || cw <= 0 || ch <= 0 || dw <= 0 || dh <= 0) {
+            gf_rrect_fill(x, y, dw, dh, 0, 0xffffff);
+        } else if (!g_dry) {
+            int bx0 = x < gfx_cx0 ? gfx_cx0 : x;
+            int by0 = y < gfx_cy0 ? gfx_cy0 : y;
+            int bx1 = x + dw > gfx_cx1 ? gfx_cx1 : x + dw;
+            int by1 = y + dh > gfx_cy1 ? gfx_cy1 : y + dh;
+            if (bx0 < 0) bx0 = 0;
+            if (by0 < 0) by0 = 0;
+            if (bx1 > GFX_W) bx1 = GFX_W;
+            if (by1 > GFX_H) by1 = GFX_H;
+            for (int yy = by0; yy < by1; yy++) {
+                int sy = (yy - y) * ch / dh;
+                if (sy < 0) sy = 0;
+                if (sy >= ch) sy = ch - 1;
+                uint32_t *row = &gfx_fb[yy * GFX_W];
+                const unsigned char *srow = px + (unsigned long)sy * (unsigned long)cw * 3UL;
+                for (int xx = bx0; xx < bx1; xx++) {
+                    int sx = (xx - x) * cw / dw;
+                    if (sx < 0) sx = 0;
+                    if (sx >= cw) sx = cw - 1;
+                    const unsigned char *p = srow + (unsigned long)sx * 3UL;
+                    row[xx] = 0xff000000u | ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | p[2];
+                }
+            }
         }
         break;
     }

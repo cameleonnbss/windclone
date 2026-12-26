@@ -18,6 +18,9 @@ static int s_hits_n;
 static int s_oy;
 static int s_page_kind;
 static char s_last_url[BR_URL_MAX];
+static char s_yt_query[120];
+static int s_yt_qlen;
+static int s_yt_search_open;
 
 struct site_vid {
     char vid[16];
@@ -281,7 +284,7 @@ static int site_extract_vid(const char *href, char *out, int cap)
 
 static void site_make_thumb(char *out, int cap, const char *vid)
 {
-    scopy(out, cap, "http://img.youtube.com/vi/");
+    scopy(out, cap, "https://i.ytimg.com/vi/");
     site_cat(out, cap, vid);
     site_cat(out, cap, "/hqdefault.jpg");
 }
@@ -396,7 +399,23 @@ static void site_yt_header(int oy, int hits)
     gf_draw_text(74, oy + 11, "YouTube", 7, 2, 0x0f0f0f, 1, 0, 0);
     gf_rrect_fill(198, oy + 7, 190, 24, 12, 0xffffff);
     gf_rrect_border(198, oy + 7, 190, 24, 12, 1, 0xc6c6c6);
-    gf_draw_text(212, oy + 12, "Rechercher", 10, 0, 0x8a8a8a, 0, 0, 0);
+    if (s_yt_search_open) {
+        char shown[38];
+        int sn = s_yt_qlen < 36 ? s_yt_qlen : 36;
+        for (int i = 0; i < sn; i++) shown[i] = s_yt_query[i];
+        shown[sn] = '\0';
+        gf_draw_text(206, oy + 12, shown, sn, 0, 0x0f0f0f, 0, 0, 0);
+        int tw = gf_text_w(shown, sn, 0, 0);
+        gf_fill(207 + tw, oy + 10, 1, 18, 0x065fd4);
+    } else if (s_yt_query[0]) {
+        char shown[32];
+        int sn = 0;
+        while (s_yt_query[sn] && sn < 28) { shown[sn] = s_yt_query[sn]; sn++; }
+        shown[sn] = '\0';
+        gf_draw_text(206, oy + 12, shown, sn, 0, 0x0f0f0f, 0, 0, 0);
+    } else {
+        gf_draw_text(212, oy + 12, "Rechercher", 10, 0, 0x8a8a8a, 0, 0, 0);
+    }
     gf_rrect_fill(386, oy + 7, 38, 24, 0, 0xf2f2f2);
     gf_rrect_border(386, oy + 7, 38, 24, 12, 1, 0xc6c6c6);
     gf_rrect_fill(388, oy + 10, 34, 18, 0, 0xf8f8f8);
@@ -410,9 +429,12 @@ static void site_yt_header(int oy, int hits)
     site_circle(490, oy + 15, 4, 0x065fd4);
     gf_rrect_fill(485, oy + 20, 10, 6, 3, 0x065fd4);
     gf_draw_text(501, oy + 12, "Se connecter", 12, 1, 0x065fd4, 1, 0, 0);
-    if (hits)
+    if (hits) {
+        site_hit_add(198, oy + 7, 190, 24, 4, 0, "");
+        site_hit_add(386, oy + 7, 38, 24, 4, 0, "");
         site_hit_add(470, oy + 4, 136, 30, 0, 0,
                      "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F");
+    }
 }
 
 static void site_yt_extract(void)
@@ -1045,6 +1067,15 @@ static int site_click_action(int act, int aux, const char *url)
         submit_form();
         return 1;
     }
+    if (act == 4) {
+        s_yt_search_open = 1;
+        s_yt_query[0] = '\0';
+        s_yt_qlen = 0;
+        scopy(status, sizeof status, "RECHERCHE YOUTUBE - ENTREE POUR CHERCHER");
+        log_str("browser: youtube search open", "");
+        render_screen();
+        return 1;
+    }
     if (url && url[0]) {
         say_url("browser: link click ", url);
         if (starts(url, "http://") || starts(url, "https://") || starts(url, "ytq:") ||
@@ -1061,6 +1092,59 @@ static int gfx_site_click_custom(int x, int by)
         struct site_hit *h = &s_hits[i];
         if (x < h->x || x >= h->x + h->w || by < h->y || by >= h->y + h->h) continue;
         return site_click_action(h->action, h->aux, h->url);
+    }
+    return 0;
+}
+
+/* Typing in the YouTube search box painted by site_yt_header. Returns 1 when
+ * the key was consumed by the search box (the caller skips its own handling). */
+static int gfx_site_yt_key(unsigned char c)
+{
+    if (!s_yt_search_open || s_page_kind != SITE_YT_HOME) return 0;
+    if (c == 27) {
+        s_yt_search_open = 0;
+        render_screen();
+        return 1;
+    }
+    if (c == '\n' || c == '\r') {
+        if (s_yt_qlen > 0) {
+            char q[120];
+            scopy(q, sizeof q, s_yt_query);
+            char url[BR_URL_MAX];
+            scopy(url, sizeof url, "https://www.youtube.com/results?search_query=");
+            unsigned long ul = slen(url);
+            for (int i = 0; s_yt_query[i] && ul + 4 < sizeof url; i++) {
+                unsigned char ch = (unsigned char)s_yt_query[i];
+                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                    (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.')
+                    url[ul++] = (char)ch;
+                else if (ch == ' ') url[ul++] = '+';
+                else {
+                    static const char hx[] = "0123456789ABCDEF";
+                    url[ul++] = '%'; url[ul++] = hx[ch >> 4]; url[ul++] = hx[ch & 15];
+                }
+            }
+            url[ul] = '\0';
+            s_yt_search_open = 0;
+            say_url("browser: youtube search ", q);
+            fetch_url(url, 0);
+        }
+        return 1;
+    }
+    if (c == 8 || c == 127) {
+        if (s_yt_qlen > 0) {
+            s_yt_query[--s_yt_qlen] = '\0';
+            render_screen();
+        }
+        return 1;
+    }
+    if (c >= 32 && c < 127) {
+        if (s_yt_qlen < 90) {
+            s_yt_query[s_yt_qlen++] = (char)c;
+            s_yt_query[s_yt_qlen] = '\0';
+            render_screen();
+        }
+        return 1;
     }
     return 0;
 }
@@ -1091,6 +1175,8 @@ static int gfx_site_detect(void)
     }
     if (starts(u, "https://www.youtube.com") || starts(u, "https://youtube.com") ||
         starts(u, "http://www.youtube.com") || starts(u, "http://youtube.com")) {
+        if (site_contains(u, "/results") && title[0] && site_contains(title, "YouTube"))
+            return SITE_YT_HOME;
         if (site_contains(u, "/watch") || yt_last_vid[0]) return SITE_YT_WATCH;
         if (title[0] && site_contains(title, "YouTube")) return SITE_YT_HOME;
         return SITE_NONE;

@@ -3426,6 +3426,30 @@ static int build_youtube_embedded(const char *h, unsigned n)
     char ids[9][12];
     int count = 0;
     unsigned o = 0;
+    char yq[80];
+    yq[0] = '\0';
+    {
+        const char *u = current_url;
+        for (const char *r = u; r[0]; r++) {
+            if (seq_n(r, "search_query=", 13)) {
+                const char *q = r + 13;
+                int qi = 0;
+                while (*q && *q != '&' && *q != '#' && qi < 70) {
+                    char ch = *q++;
+                    if (ch == '+') ch = ' ';
+                    else if (ch == '%' && q[0] && q[1]) {
+                        int h1 = q[0], h2 = q[1];
+                        int v1 = (h1 >= '0' && h1 <= '9') ? h1 - '0' : (h1 >= 'a' && h1 <= 'f') ? h1 - 'a' + 10 : (h1 >= 'A' && h1 <= 'F') ? h1 - 'A' + 10 : -1;
+                        int v2 = (h2 >= '0' && h2 <= '9') ? h2 - '0' : (h2 >= 'a' && h2 <= 'f') ? h2 - 'a' + 10 : (h2 >= 'A' && h2 <= 'F') ? h2 - 'A' + 10 : -1;
+                        if (v1 >= 0 && v2 >= 0) { ch = (char)(v1 * 16 + v2); q += 2; }
+                    }
+                    yq[qi++] = ch;
+                }
+                yq[qi] = '\0';
+                break;
+            }
+        }
+    }
     for (int mk = 0; mk < 4 && count < 9; mk++) {
         unsigned p = rs;
         while (count < 9) {
@@ -3472,9 +3496,19 @@ static int build_youtube_embedded(const char *h, unsigned n)
             scopy(ids[count], sizeof ids[count], id);
             count++;
             if (count == 1) {
-                o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/results?search_query=trending\">Tendances</a></p>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+                if (yq[0]) {
+                    o = h_app(htmlbuf, o, "<html><head><title>YouTube - Recherche: ", sizeof htmlbuf);
+                    o = h_app_esc(htmlbuf, o, yq, sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/\">Accueil</a></p>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p>Resultats pour: ", sizeof htmlbuf);
+                    o = h_app_esc(htmlbuf, o, yq, sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "</p>", sizeof htmlbuf);
+                } else {
+                    o = h_app(htmlbuf, o, "<html><head><title>YouTube - Accueil</title></head><body><h1>YouTube</h1>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p><a href=\"https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F\">Se connecter</a> | <a href=\"https://www.youtube.com/results?search_query=trending\">Tendances</a></p>", sizeof htmlbuf);
+                    o = h_app(htmlbuf, o, "<p>Videos lues dans ytInitialData:</p>", sizeof htmlbuf);
+                }
             }
             o = h_app(htmlbuf, o, "<p><a href=\"/watch?v=", sizeof htmlbuf);
             o = h_app(htmlbuf, o, id, sizeof htmlbuf);
@@ -6275,6 +6309,7 @@ static void load_fetched(void)
         }
         /* The compact Google login form is static HTML: keep it byte-exact
          * instead of running the DOM serializer over the form controls. */
+        br_js_live_reset();
         unsigned nlen = (google_login_mode || yt_fb == 2) ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
         if (nlen != 0)
             plen = nlen;
@@ -7323,6 +7358,8 @@ static void submit_form(void)
 
 static void handle_key(unsigned char c)
 {
+    if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
+        return;
     if (esc_state == 1) {
         esc_state = (c == '[') ? 2 : 0;
         return;
@@ -7688,6 +7725,48 @@ static void home_page(void)
     render_screen();
 }
 
+/* Live page engine: timers, requestAnimationFrame and canvas 2D keep running
+ * after load. Runs at most once per 10 ms tick to stay cheap when idle. */
+static unsigned long js_live_last_tick;
+static void browser_js_live_poll(void)
+{
+    unsigned long tk = wc_ticks();
+    if (tk == js_live_last_tick)
+        return;
+    js_live_last_tick = tk;
+    if (img_mode)
+        return;
+    unsigned nl = br_js_live_pump(page, BR_PAGE_MAX);
+    if (nl != 0) {
+        plen = nl;
+        int sv = scroll;
+        render_html(page);
+        scroll = sv;
+        render_screen();
+    }
+    char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
+    jsnav[0] = '\0';
+    jspush[0] = '\0';
+    br_js_take_push(jspush, sizeof jspush);
+    br_js_take_navigation(jsnav, sizeof jsnav);
+    if (jspush[0] != '\0') {
+        say_url("browser: pushstate ", jspush);
+        scopy(addr, sizeof addr, jspush);
+        addr_len = slen(addr);
+        scopy(current_url, sizeof current_url, jspush);
+        current_secure = starts(jspush, "https://");
+        scopy(tab_url[tab_idx], BR_URL_MAX, current_url);
+    } else if (jsnav[0] != '\0' && !seq(jsnav, current_url)) {
+        say_url("browser: js navigate ", jsnav);
+        fetch_url(jsnav, 0);
+        return;
+    }
+    if (br_js_live_canvas_dirty()) {
+        gfx_invalidate();
+        render_screen();
+    }
+}
+
 void _start(int argc, char **argv)
 {
     page[0] = '\0';
@@ -7775,6 +7854,7 @@ void _start(int argc, char **argv)
         }
         gfx_pump_images();
         gfx_pump_css();
+        browser_js_live_poll();
         wc_sched_yield();
     }
     wc_exit(0);
