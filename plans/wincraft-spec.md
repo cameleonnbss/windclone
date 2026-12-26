@@ -147,4 +147,4 @@ monde 128×64×128, plafond fermé, lave Y ≤ 7, air au-dessus, déterminisme,
   `wincraft_biomes_test`, `wincraft_caves_test`).
 - ISO : `python3 tools/wincraft-test.py windclone.iso` — vérifications
   grottes/minerais/torche en plus de celles de l'étape 13, toutes vertes au
-  commit 0.1.554.
+  commit 0.1.555.
