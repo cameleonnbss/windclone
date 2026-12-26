@@ -66,6 +66,7 @@ ICONS = [
     ("TODO",        "glyph", 0xE9D5, "To Do : tuile du bureau, listes et tâches"),
     ("CALC_APP",    "glyph", 0xE8EF, "Calculatrice : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("PAINT_APP",   "glyph", 0xE790, "Paint : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("SNIP_APP",    "glyph", 0xF7ED, "Outil Capture : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
     ("FOLDER",      "ico", "folders/folder",
      "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
     ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),

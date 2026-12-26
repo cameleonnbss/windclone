@@ -1826,7 +1826,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_CONTROL) return WC_ICON_SETTINGS;
     if (kind == WIN_REGEDIT) return WC_ICON_FILE_GENERIC;
     if (kind == WIN_DEVMGR) return WC_ICON_SETTINGS;
-    if (kind == WIN_SNIP) return WC_ICON_SCREENSAVER;
+    if (kind == WIN_SNIP) return WC_ICON_SNIP_APP;
     if (kind == WIN_CALENDAR) return WC_ICON_CALENDAR;
     if (kind == WIN_CLOCK) return WC_ICON_CLOCK;
     if (kind == WIN_VIDEO) return WC_ICON_FILE_VIDEO;
@@ -1878,6 +1878,7 @@ static struct {
     { 108, 586, "To Do", WIN_TODO, 1 },
     { 188, 512, "Calculatrice", WIN_CALC, 1 },
     { 268, 512, "Paint", WIN_PAINT, 1 },
+    { 188, 586, "Outil Capture", WIN_SNIP, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[16];
@@ -2218,7 +2219,7 @@ static int desktop_file_drag_arm_x = 0;
 static int desktop_file_drag_arm_y = 0;
 static int desktop_file_drag_off_x = 0;
 static int desktop_file_drag_off_y = 0;
-static int icon_sel_multi[12];
+static int icon_sel_multi[16];
 static int icon_renaming = 0;
 static uint64_t last_input_tick = 0;
 static int screensaver_active = 0;
@@ -2228,8 +2229,8 @@ static char icon_rename_buf[32];
 static int icon_rename_len = 0;
 static int icon_drag_off_x = 0;
 static int icon_drag_off_y = 0;
-static int icon_orig_x[12];
-static int icon_orig_y[12];
+static int icon_orig_x[16];
+static int icon_orig_y[16];
 static int icon_dragging = 0;
 static int icon_drag_armed = 0;
 static int icon_drag_init = 0;
@@ -6378,7 +6379,7 @@ static void snip_finish_save(int ax, int ay, int sw, int sh)
         serial_write_dec((uint64_t)ph);
         serial_write("\n");
         snip_copy_clipboard(path);
-        desktop_notify("Capture d'ecran", "Image enregistree dans /Images/Captures", -1);
+        desktop_notify("Capture d'écran", "Image dans /Users/user/Pictures", -1);
         klog("wm: snip saved %s", path);
         if (snipwin_active()) snipwin_saved(path, pw, ph);
     } else {
@@ -11402,6 +11403,17 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_PAINT) {
                 open_fixed(WIN_PAINT);
                 paint_open();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
+            if (w->kind == WIN_SNIP) {
+                open_fixed(WIN_SNIP);
+                snipwin_open();
                 klog("wm: %s opened from icon", icons[i].label);
                 klog("wm: window opened from icon");
                 sel_icon = -1;

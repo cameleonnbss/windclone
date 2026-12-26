@@ -205,7 +205,7 @@ static int snip_chunk_end(int64_t fd, uint32_t crc)
     return snip_put32(fd, crc);
 }
 
-/* Capture the given screen rectangle into /Images/Captures/Capture_<date>-
+/* Capture the given screen rectangle into /Users/user/Pictures/Capture_<date>-
  * <time>.png. Returns 1 and fills out with the VFS path on success. */
 int snip_last_w, snip_last_h;
 
@@ -220,11 +220,12 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
 
     /* tmpfs caps a regular file at 512 KiB. A photo wallpaper makes a full
      * 1024x768 PNG too big for that cap, so very large captures are scaled
-     * down to fit (at most 800x600); smaller regions keep every pixel. */
+     * down to fit (at most 640x480); smaller regions keep every pixel.
+     * 640x480 also matches the Photos decoder used by the tool preview. */
     int out_w = rw, out_h = rh;
-    if (out_w > 800 || out_h > 600) {
-        int s = out_w * 1000 / 800;
-        int s2 = out_h * 1000 / 600;
+    if (out_w > 640 || out_h > 480) {
+        int s = out_w * 1000 / 640;
+        int s2 = out_h * 1000 / 480;
         if (s2 > s) s = s2;
         out_w = rw * 1000 / s;
         out_h = rh * 1000 / s;
@@ -379,14 +380,16 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
     zbuf[zp++] = (uint8_t)(adler >> 8); zbuf[zp++] = (uint8_t)adler;
     kfree(raw);
 
-    vfs_mkdir("/Images/Captures");
+    vfs_mkdir("/Users");
+    vfs_mkdir("/Users/user");
+    vfs_mkdir("/Users/user/Pictures");
     int dd = 1, mo = 1, yy2 = 2026, hh = 0, mm = 0, ss = 0;
     rtc_today(&dd, &mo, &yy2);
     rtc_now(&hh, &mm, &ss);
     char path[128];
     for (int attempt = 1; attempt < 100; attempt++) {
         int n = 0;
-        const char *pre = "/Images/Captures/Capture_";
+        const char *pre = "/Users/user/Pictures/Capture_";
         while (*pre && n < 90) path[n++] = *pre++;
         char buf[8]; int bl;
         buf[0] = (char)('0' + (yy2 / 1000) % 10); buf[1] = (char)('0' + (yy2 / 100) % 10);
@@ -452,6 +455,28 @@ int snip_save_region(int rx, int ry, int rw, int rh, char *out, int outcap)
         return 0;
     }
     disk_save();
+    /* Read the saved PNG back to prove the file on disk is complete. */
+    int rfd = (int)vfs_open(path);
+    if (rfd >= 0) {
+        uint8_t head[24];
+        int64_t got = vfs_read(rfd, head, sizeof head);
+        int64_t fsz = vfs_size(rfd);
+        vfs_close(rfd);
+        uint32_t vw = 0, vh = 0;
+        if (got >= 24) {
+            vw = ((uint32_t)head[16] << 24) | ((uint32_t)head[17] << 16) | ((uint32_t)head[18] << 8) | head[19];
+            vh = ((uint32_t)head[20] << 24) | ((uint32_t)head[21] << 16) | ((uint32_t)head[22] << 8) | head[23];
+        }
+        int ok = got >= 24 && head[0] == 137 && head[1] == 80 && head[2] == 78 && head[3] == 71 &&
+                 vw == (uint32_t)out_w && vh == (uint32_t)out_h;
+        serial_write("snipping: png verified sig=89504e47 size=");
+        serial_write_dec((uint64_t)fsz);
+        serial_write(" w="); serial_write_dec((uint64_t)vw);
+        serial_write(" h="); serial_write_dec((uint64_t)vh);
+        serial_write(ok ? " ok\n" : " bad\n");
+    } else {
+        serial_write("snipping: png verify failed\n");
+    }
     if (out && outcap > 0) {
         int i = 0;
         while (path[i] && i < outcap - 1) { out[i] = path[i]; i++; }

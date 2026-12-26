@@ -1913,7 +1913,7 @@ static enum wc_icon program_icon(const char *name)
         { "pkg",      WC_ICON_STORE },
         { "control",  WC_ICON_SETTINGS },
         { "regedit",  WC_ICON_FILE_GENERIC },
-        { "snip",     WC_ICON_SCREENSAVER },
+        { "snip",     WC_ICON_SNIP_APP },
         { "calendar", WC_ICON_CALENDAR },
         { "clock",    WC_ICON_CLOCK },
         { "video",    WC_ICON_FILE_VIDEO },
