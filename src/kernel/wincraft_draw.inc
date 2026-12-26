@@ -499,8 +499,6 @@ static void outline_seg(int x0, int y0, int x1, int y1, int rw, int rh, fix targ
         if (view_zb[yy * rw + xx] > invt + invt / 8) continue;   /* hidden behind nearer blocks */
         /* thin dark frame like the block highlight in Minecraft */
         view_fb[yy * rw + xx] = 0x101010;
-        view_fb[yy * rw + xx + 1] = 0x101010;
-        view_fb[(yy + 1) * rw + xx] = 0x101010;
     }
 }
 

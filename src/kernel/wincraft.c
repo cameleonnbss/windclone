@@ -1313,8 +1313,10 @@ static int spawn_forward_land(int x, int z, int yaw_a)
             if (fx < 0 || fx >= WX || fz < 0 || fz >= WZ) continue;
             total++;
             int t = top_solid(fx, fz);
-            if (world[widx(fx, t, fz)] == WC_B_WATER || t <= SEA_LEVEL) continue;
-            if (t > 43) continue;                   /* no bare rock wall */
+            uint8_t tb = world[widx(fx, t, fz)];
+            if (tb == WC_B_WATER || t < SEA_LEVEL + 3) continue;
+            if (tb == WC_B_SAND || tb == WC_B_GRAVEL || tb == WC_B_SANDSTONE) continue;   /* beaches and shallows */
+            if (t > 42) continue;                   /* no bare rock wall */
             land++;
         }
     }
@@ -1777,9 +1779,9 @@ static void start_panorama(void)
     if (bt < SEA_LEVEL) bt = SEA_LEVEL;
     pano_x = (fix)((bx << 16) + 32768);
     pano_z = (fix)((bz << 16) + 32768);
-    pano_y = (fix)((bt + 7) << 16);
+    pano_y = (fix)((bt + 9) << 16);
     pano_yaw = atan2_1024(64 - bx, -(64 - bz));     /* look at the middle of the map */
-    pano_pitch = -130;
+    pano_pitch = -150;
     pano_mode = 1;
     view_valid = 0;
     compute_sky();
@@ -1902,7 +1904,8 @@ static void key_place_or_use(void)
     int nx = tx_b + tnx, ny = ty_b + tny, nz = tz_b + tnz;
     if (nx < 0 || nx >= WX || ny < 0 || ny >= WY || nz < 0 || nz >= WZ) return;
     uint8_t cur = get_block(nx, ny, nz);
-    if (cur != WC_B_AIR && cur != WC_B_WATER && cur != WC_B_LAVA) return;
+    if (cur != WC_B_AIR && cur != WC_B_WATER && cur != WC_B_LAVA &&
+        cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER) return;   /* plants are replaced */
     /* do not place a solid block inside the player */
     int px0 = (px - PLAYER_HW) >> 16, px1 = (px + PLAYER_HW) >> 16;
     int py0 = py >> 16, py1 = (py + PLAYER_H) >> 16;
@@ -2185,6 +2188,161 @@ void wincraft_close(void)
     wincraft_log("closed");
 }
 
+/* ---- first-person hand and held item (drawn over the 3D view) ---------- */
+static const char *logo_glyphs[8][7] = {
+    { "10001", "10001", "10001", "10101", "10101", "10101", "01010" },   /* W */
+    { "11111", "00100", "00100", "00100", "00100", "00100", "11111" },   /* I */
+    { "10001", "11001", "11001", "10101", "10011", "10011", "10001" },   /* N */
+    { "01110", "10001", "10000", "10000", "10000", "10001", "01110" },   /* C */
+    { "11110", "10001", "10001", "11110", "10100", "10010", "10001" },   /* R */
+    { "01110", "10001", "10001", "11111", "10001", "10001", "10001" },   /* A */
+    { "11111", "10000", "10000", "11110", "10000", "10000", "10000" },   /* F */
+    { "11111", "00100", "00100", "00100", "00100", "00100", "00100" },   /* T */
+};
+
+/* Stone-textured "WINCRAFT" logo: black outline, dark extrusion, stone face. */
+void wincraft_draw_logo(int cx, int top, int sc)
+{
+    int cols = 8 * 6 - 1;                    /* 47 columns of 5x7 glyphs */
+    int lw = cols * sc;
+    int ox = cx - lw / 2, oy = top;
+    int ext = sc / 2 + 1;
+    for (int pass = 0; pass < 3; pass++) {
+        for (int g = 0; g < 8; g++) {
+            for (int r = 0; r < 7; r++) {
+                for (int c = 0; c < 5; c++) {
+                    if (logo_glyphs[g][r][c] != '1') continue;
+                    int gx = ox + (g * 6 + c) * sc, gy = oy + r * sc;
+                    if (pass == 0) {
+                        /* extrusion: stacked copies down-right, darker with depth */
+                        for (int k = ext; k >= 1; k--) {
+                            int v2 = 0x30 + (ext - k) * 5;
+                            gfx_fill(gx + k, gy + k, sc, sc, gfx_rgb((uint8_t)v2, (uint8_t)v2, (uint8_t)v2));
+                        }
+                    } else if (pass == 1) {
+                        int o = sc / 8 + 2;
+                        gfx_fill(gx - o, gy - o, sc + 2 * o, sc + 2 * o, gfx_rgb(0x0C, 0x0C, 0x0C));
+                    } else {
+                        /* stone face sampled from the stone tile (2x zoom) */
+                        for (int py = 0; py < sc; py++)
+                            for (int px = 0; px < sc; px++) {
+                                int tx = ((gx + px) >> 1) & 15, ty = ((gy + py) >> 1) & 15;
+                                uint32_t t = tex_atlas[T_STONE][ty * 16 + tx];
+                                int rr = (int)((t >> 16) & 255), gg = (int)((t >> 8) & 255), bb = (int)(t & 255);
+                                rr = rr * 268 >> 8; gg = gg * 268 >> 8; bb = bb * 268 >> 8;
+                                if (py == 0) { rr += 30; gg += 30; bb += 30; }
+                                if (py == sc - 1) { rr -= 26; gg -= 26; bb -= 26; }
+                                if (rr > 255) rr = 255;
+                                if (gg > 255) gg = 255;
+                                if (bb > 255) bb = 255;
+                                gfx_fill(gx + px, gy + py, 1, 1, gfx_rgb((uint8_t)rr, (uint8_t)gg, (uint8_t)bb));
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* Textured isometric cube for the block held in the hand. cx is the horizontal
+ * centre, cy the top vertex; s the half width (the cube is 2s wide, 3s tall).
+ * Drawn face by face in horizontal runs; u and v are texel coordinates in
+ * 1/256 texel units, one run is one gfx_fill call. */
+static void cube_face_runs(int cx, const uint32_t *tex, int y, int xa, int xb,
+                           int u, int v, int du, int dv, int shade)
+{
+    int runx = 0, runw = 0; uint32_t runc = 0;
+    for (int X = xa; X <= xb; X++, u += du, v += dv) {
+        int tu = u >> 16, tv = v >> 16;      /* u,v are Q8 of 1/256 texel */
+        if (tu < 0) tu = 0;
+        if (tu > 15) tu = 15;
+        if (tv < 0) tv = 0;
+        if (tv > 15) tv = 15;
+        uint32_t t = tex[tv * 16 + tu];
+        int r = (int)(((t >> 16) & 255) * shade) >> 8;
+        int g = (int)(((t >> 8) & 255) * shade) >> 8;
+        int b = (int)((t & 255) * shade) >> 8;
+        uint32_t c = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+        if (runw && c == runc) { runw++; continue; }
+        if (runw) gfx_fill(cx + runx, y, runw, 1, gfx_rgb((uint8_t)(runc >> 16), (uint8_t)((runc >> 8) & 255), (uint8_t)(runc & 255)));
+        runx = X; runw = 1; runc = c;
+    }
+    if (runw) gfx_fill(cx + runx, y, runw, 1, gfx_rgb((uint8_t)(runc >> 16), (uint8_t)((runc >> 8) & 255), (uint8_t)(runc & 255)));
+}
+
+static void draw_held_cube(int cx, int cy, int s, int tile_top, int tile_side)
+{
+    const uint32_t *tt = tex_atlas[tile_top];
+    const uint32_t *ts = tex_atlas[tile_side];
+    /* 16 texels across s pixels = 4096/s per pixel; Q8 keeps the steps exact */
+    int q = (4096 << 8) / s;
+    int half = q / 2;
+    /* top face: a = (2Y+X)/(2s), b = (2Y-X)/(2s) */
+    for (int Y = 0; Y <= s; Y++) {
+        int xa = -2 * Y, xb = 2 * (s - Y);
+        if (xa < -2 * (s - Y)) xa = -2 * (s - Y);
+        if (xb > 2 * Y) xb = 2 * Y;
+        if (xa > xb) continue;
+        int u = (2 * Y + xa) * half, v = (2 * Y - xa) * half;
+        cube_face_runs(cx, tt, cy + Y, xa, xb, u, v, half, -half, 256);
+    }
+    /* left face: X in [-s, 0], a = (X+s)/s, d = (Y - s - X/2)/s */
+    for (int Y = 0; Y <= 2 * s; Y++) {
+        int xa = -s, xb = 0;
+        int t1 = 2 * (Y - 2 * s), t2 = 2 * (Y - s);
+        if (t1 > xa) xa = t1;
+        if (t2 < xb) xb = t2;
+        if (xa > xb) continue;
+        int u = (xa + s) * q, v = (Y - s) * q + (-xa / 2) * half;
+        cube_face_runs(cx, ts, cy + Y, xa, xb, u, v, q, -half, 196);
+    }
+    /* right face: X in [0, s], b = (s-X)/s, d = (Y - s + X/2)/s */
+    for (int Y = 0; Y <= 2 * s; Y++) {
+        int xa = 0, xb = s;
+        int t1 = 2 * (Y - s), t2 = 2 * Y;
+        if (t1 > xa) xa = t1;
+        if (t2 < xb) xb = t2;
+        if (xa > xb) continue;
+        int u = (s - xa) * q, v = (Y - s) * q + (xa / 2) * half;
+        cube_face_runs(cx, ts, cy + Y, xa, xb, u, v, -q, half, 150);
+    }
+}
+
+/* Blocky arm coming in from the bottom-right corner, plus the held item. */
+void wincraft_draw_hand(int x, int y, int w, int h, int item)
+{
+    int len = 150, thick = 118, sleeve = 58;
+    int right = x + w - 1, bot = y + h - 1;
+    for (int dx = 0; dx < len; dx++) {
+        int top = bot - 16 - (dx * 170) / len;
+        int px = right - dx;
+        int r = 198, g = 152, b = 116;
+        if (dx > len - thick) {                 /* left, shaded side of the arm */
+            int k = len - dx;
+            r -= k / 2; g -= k / 2; b -= k / 2;
+        }
+        if (dx <= 3) { r -= 60; g -= 48; b -= 38; }
+        if (dx == len - 1) { r = 96; g = 70; b = 52; }
+        gfx_fill(px, top, 1, bot - top + 1, gfx_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b));
+        /* shirt sleeve over the lower part of the arm, near the body */
+        if (dx < thick) {
+            int yy = bot - sleeve;
+            int sr = 58, sg = 116, sb = 160;
+            if (dx > thick - 10) { sr -= 20; sg -= 24; sb -= 24; }
+            if (dx <= 3) { sr -= 26; sg -= 22; sb -= 20; }
+            gfx_fill(px, yy, 1, bot - yy + 1, gfx_rgb((uint8_t)sr, (uint8_t)sg, (uint8_t)sb));
+        }
+    }
+    if (item <= 0) return;
+    if (item < WC_BLOCK_COUNT && bdef[item].solid && item != WC_B_TALL_GRASS &&
+        item != WC_B_FLOWER && item != WC_B_TORCH && item != WC_B_WATER &&
+        item != WC_B_LAVA) {
+        draw_held_cube(right - 150, bot - 172, 42, bdef[item].top, bdef[item].side);
+    } else {
+        wincraft_draw_item_icon(item, right - 190, bot - 190, 92);
+    }
+}
+
 void wincraft_draw(int x, int y, int w, int h)
 {
     if (!active) return;
@@ -2197,6 +2355,8 @@ void wincraft_draw(int x, int y, int w, int h)
     if (view_valid && g_state != WC_SC_TITLE)
         gfx_blit_surface_scaled(view_fb, view_w, view_h, x, y, w, h);
     int show_cross = (g_state == WC_SC_PLAY);
+    if (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE || g_state == WC_SC_DEAD)
+        wincraft_draw_hand(x, y, w, h, wcui_selected_item());
     wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross);
     if (g_state == WC_SC_PAUSE) wcui_draw_screen(WC_SC_PAUSE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_DEAD) wcui_draw_screen(WC_SC_DEAD, x, y, w, h, health, hunger, is_night_now ? 1 : 0);

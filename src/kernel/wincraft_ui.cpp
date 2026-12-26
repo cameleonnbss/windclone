@@ -30,6 +30,7 @@ void gfx_text_ui_big(int x, int y, const char *s, uint32_t rgb);
 void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb);
 void wincraft_draw_item_icon(int item, int x, int y, int sz);
 void wincraft_draw_title_bg(int x, int y, int w, int h);
+void wincraft_draw_logo(int cx, int top, int sc);
 void wincraft_log(const char *msg);
 }
 
@@ -94,15 +95,27 @@ static int hit(int mx, int my, int x, int y, int w, int h)
     return mx >= x && mx < x + w && my >= y && my < y + h;
 }
 
+/* Minecraft-style button: black outline, grey face, light top/left bevel,
+ * dark bottom/right bevel, white label with a dark drop shadow. */
 static void button(int x, int y, int w, int h, const char *label, int hot)
 {
-    uint32_t bg = hot ? gfx_rgb(0x7A, 0x9C, 0x5E) : gfx_rgb(0x6B, 0x6B, 0x6B);
-    gfx_round_rect(x, y, w, h, 4, gfx_rgb(0x1E, 0x1E, 0x1E));
-    gfx_round_rect(x + 2, y + 2, w - 4, h - 4, 3, hot ? gfx_rgb(0x8F, 0xB9, 0x6A) : bg);
-    gfx_blend_rect(x + 2, y + 2, w - 4, 4, gfx_rgb(0xFF, 0xFF, 0xFF), 40);
+    uint32_t hi  = hot ? gfx_rgb(0xB8, 0xC2, 0xD6) : gfx_rgb(0xA0, 0xA0, 0xA0);
+    uint32_t lo  = hot ? gfx_rgb(0x58, 0x60, 0x74) : gfx_rgb(0x48, 0x48, 0x48);
+    uint32_t face = hot ? gfx_rgb(0x8A, 0x94, 0xA8) : gfx_rgb(0x6E, 0x6E, 0x6E);
+    gfx_fill(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10));
+    gfx_fill(x + 1, y + 1, w - 2, h - 2, face);
+    gfx_fill(x + 1, y + 1, w - 2, 3, hi);
+    gfx_fill(x + 1, y + 1, 3, h - 2, hi);
+    gfx_fill(x + 2, y + 4, 1, h - 7, face);
+    gfx_fill(x + 4, y + 2, w - 7, 1, face);
+    gfx_fill(x + 1, y + h - 4, w - 2, 3, lo);
+    gfx_fill(x + w - 4, y + 1, 3, h - 2, lo);
+    gfx_fill(x + w - 3, y + 4, 1, h - 7, face);
+    gfx_fill(x + 4, y + h - 3, w - 7, 1, face);
     int tw = gfx_text_ui_width(label);
-    gfx_text_ui_bold(x + (w - tw) / 2, y + (h - 14) / 2, label,
-                     gfx_rgb(0xFF, 0xFF, 0xFF));
+    int tx = x + (w - tw) / 2, ty = y + (h - 14) / 2;
+    gfx_text_ui_bold(tx + 1, ty + 1, label, gfx_rgb(0x24, 0x24, 0x24));
+    gfx_text_ui_bold(tx, ty, label, gfx_rgb(0xFF, 0xFF, 0xFF));
 }
 
 static void panel(int x, int y, int w, int h, const char *title)
@@ -138,21 +151,15 @@ static void item_cell(int x, int y, int sz, int id, int count, int hot)
 static void draw_title(int x, int y, int w, int h)
 {
     wincraft_draw_title_bg(x, y, w, h);
-    /* logo: WIN (grey) + CRAFT (green), chunky pixel font */
-    int sc = w >= 720 ? 7 : 5;
-    int lw = gfx_text_width("WIN", sc) + gfx_text_width("CRAFT", sc);
-    int lx = x + (w - lw) / 2;
-    int ly = y + h / 5;
-    gfx_fill(lx - 16, ly - 10, lw + 32, 7 * sc + 26, gfx_rgb(0x12, 0x12, 0x12));
-    gfx_text(lx + 2, ly + 2, "WIN", gfx_rgb(0x00, 0x00, 0x00), sc);
-    gfx_text(lx, ly, "WIN", gfx_rgb(0xDC, 0xDC, 0xDC), sc);
-    gfx_text(lx + gfx_text_width("WIN", sc) + 2, ly + 2, "CRAFT", gfx_rgb(0x00, 0x00, 0x00), sc);
-    gfx_text(lx + gfx_text_width("WIN", sc), ly, "CRAFT", gfx_rgb(0x54, 0xB8, 0x48), sc);
+    /* stone-textured WINCRAFT logo with black outline and extrusion */
+    int lsc = w >= 720 ? 10 : 7;
+    int ltop = y + h / 6;
+    wincraft_draw_logo(x + w / 2, ltop, lsc);
     /* yellow splash, a little tilted feel by offsetting its rows */
     const char *splash = "100% voxels maisons !";
     int sw = gfx_text_ui_width(splash);
-    int sx = lx + lw - sw / 2 - 10;
-    int sy = ly + 7 * sc - 4;
+    int sx = x + w / 2 + (8 * 6 - 1) * lsc / 2 - sw / 3;
+    int sy = ltop + 7 * lsc - 6;
     gfx_text_ui_bold(sx + 1, sy + 1, splash, gfx_rgb(0x3E, 0x2E, 0x00));
     gfx_text_ui_bold(sx, sy, splash, gfx_rgb(0xFF, 0xE0, 0x30));
 
@@ -415,84 +422,100 @@ static void draw_furnace(int x, int y, int w, int h)
 }
 
 /* ---- HUD --------------------------------------------------------------- */
-static const char *heart_px[7] = {
-    ".##.##.",
-    "#######",
-    "#######",
-    ".#####.",
-    "..###..",
-    "...#...",
-    "......."
+/* Minecraft-style HUD: 9-slot hotbar with item icons and counts, white
+ * frame on the selected slot, 10 hearts on the left and 10 drumsticks on the
+ * right just above it. */
+static const char *heart_px9[9] = {
+    ".##...##.",
+    "#########",
+    "#########",
+    "#########",
+    "#########",
+    ".#######.",
+    "..#####..",
+    "...###...",
+    "....#...."
+};
+static const char *drum_px9[9] = {
+    "....####.",
+    "...######",
+    "..###bbb#",
+    "..##bbbb#",
+    "..##bbb##",
+    ".#######.",
+    ".####....",
+    "##.......",
+    "#........"
 };
 
-static void draw_icon_px(int x, int y, const char *const *rows, int rn, int px,
-                         uint32_t col, uint32_t col2)
+static void hud_blit9(const char *const *pat, int x, int y, int scale,
+                      uint32_t full, uint32_t empty, uint32_t hi, int state)
 {
-    for (int r = 0; r < rn; r++) {
-        const char *s = rows[r];
-        for (int c = 0; s[c]; c++) {
-            if (s[c] == '#') {
-                uint32_t use = (r < 2 && col2) ? col2 : col;
-                gfx_fill(x + c * px, y + r * px, px, px, use);
-            }
+    /* state: 2 = full, 1 = half (left half filled, hearts) or (right half for
+     * drumsticks), 0 = empty */
+    for (int r = 0; r < 9; r++)
+        for (int c = 0; c < 9; c++) {
+            char ch = pat[r][c];
+            if (ch == '.') continue;
+            int on = state == 2;
+            if (state == 1) on = (c >= 5 - 1) ? 0 : 1;   /* left half */
+            uint32_t col = on ? full : empty;
+            if (on && ch == 'b') col = hi;                /* bone of the drumstick */
+            if (on && state == 2 && hi && ch == '#' && r < 3 && c >= 2 && c <= 4 && (!(r == 2 && c == 4)))
+                col = gfx_rgb(0xFF, 0x86, 0x86);         /* heart shine */
+            gfx_fill(x + c * scale, y + r * scale, scale, scale, col);
         }
-    }
 }
-
-static const char *drum_px[7] = {
-    ".....##",
-    "...####",
-    "..###..",
-    ".###...",
-    "###....",
-    "##.....",
-    "......."
-};
 
 static void draw_hud(int x, int y, int w, int h, int health, int hunger, int night)
 {
-    /* hearts above the hotbar, left; hunger right */
+    (void)night;
     int slot = 48, gap = 2;
     int total = WC_HOTBAR_N * (slot + gap) - gap;
     int hx = x + (w - total) / 2;
     int hy = y + h - slot - 14;
+    /* hearts (left) and drumsticks (right) above the hotbar */
     for (int i = 0; i < 10; i++) {
-        int full = health > i * 2 + 1;
-        uint32_t c = full ? gfx_rgb(0xD8, 0x20, 0x20) : gfx_rgb(0x38, 0x10, 0x10);
-        draw_icon_px(x + 14 + i * 20, hy - 26, heart_px, 7, 2, c, full ? gfx_rgb(0xFF, 0x60, 0x60) : 0);
+        int v = health - i * 2;
+        int st = v >= 2 ? 2 : (v == 1 ? 1 : 0);
+        hud_blit9(heart_px9, hx + i * 20, hy - 24, 2, gfx_rgb(0xE0, 0x1C, 0x1C),
+                  gfx_rgb(0x30, 0x0C, 0x0C), gfx_rgb(0xFF, 0xFF, 0xFF), st);
+        int hv = hunger - (9 - i) * 2;
+        int hs = hv >= 2 ? 2 : (hv == 1 ? 1 : 0);
+        hud_blit9(drum_px9, hx + total - 18 - (9 - i) * 20, hy - 24, 2,
+                  gfx_rgb(0xB4, 0x6A, 0x2A), gfx_rgb(0x2A, 0x18, 0x0E),
+                  gfx_rgb(0xEE, 0xE2, 0xC8), hs);
     }
-    for (int i = 0; i < 10; i++) {
-        int full = hunger > i * 2 + 1;
-        uint32_t c = full ? gfx_rgb(0xB8, 0x6A, 0x2A) : gfx_rgb(0x30, 0x20, 0x14);
-        draw_icon_px(x + w - 14 - (10 - i) * 20 - 14, hy - 26, drum_px, 7, 2,
-                     full ? gfx_rgb(0xE0, 0xD0, 0xB0) : gfx_rgb(0x40, 0x30, 0x20), c);
-    }
+    /* translucent strip under the hotbar, then the 9 slots */
+    gfx_blend_rect(hx - 3, hy - 3, total + 6, slot + 6, gfx_rgb(0x00, 0x00, 0x00), 120);
     for (int i = 0; i < WC_HOTBAR_N; i++) {
         int sx = hx + i * (slot + gap);
-        uint32_t bg = i == g_inv.sel ? gfx_rgb(0xB8, 0xB8, 0xB8) : gfx_rgb(0x60, 0x60, 0x60);
-        gfx_round_rect(sx, hy, slot, slot, 2, gfx_rgb(0x1E, 0x1E, 0x1E));
-        gfx_round_rect(sx + 3, hy + 3, slot - 6, slot - 6, 2, gfx_rgb(0x38, 0x38, 0x38));
-        gfx_frame(sx, hy, slot, slot, bg);
+        gfx_fill(sx, hy, slot, slot, gfx_rgb(0x1C, 0x1C, 0x1C));
+        gfx_fill(sx + 1, hy + 1, slot - 2, slot - 2, gfx_rgb(0x7C, 0x7C, 0x7C));
+        gfx_fill(sx + 1, hy + 1, slot - 2, 3, gfx_rgb(0x52, 0x52, 0x52));
+        gfx_fill(sx + 1, hy + 1, 3, slot - 2, gfx_rgb(0x52, 0x52, 0x52));
+        gfx_fill(sx + 1, hy + slot - 4, slot - 2, 3, gfx_rgb(0xB4, 0xB4, 0xB4));
+        gfx_fill(sx + slot - 4, hy + 1, 3, slot - 2, gfx_rgb(0xB4, 0xB4, 0xB4));
         int id = g_inv.hotbar[i];
-        if (id > 0) wincraft_draw_item_icon(id, sx + 7, hy + 7, slot - 14);
+        if (id > 0) wincraft_draw_item_icon(id, sx + 6, hy + 6, slot - 12);
         int cnt = id > 0 ? g_inv.count(id) : 0;
         if (cnt > 1) {
             char num[8]; int n = 0; int v = cnt; char t[8]; int tn = 0;
             while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
             while (tn > 0) num[n++] = t[--tn];
             num[n] = 0;
-            gfx_text_ui_bold(sx + slot - gfx_text_ui_width(num) - 5, hy + slot - 17, num, gfx_rgb(0xFF, 0xFF, 0xFF));
+            int nw = gfx_text_ui_width(num);
+            gfx_text_ui_bold(sx + slot - nw - 5 + 1, hy + slot - 17 + 1, num, gfx_rgb(0x24, 0x24, 0x24));
+            gfx_text_ui_bold(sx + slot - nw - 5, hy + slot - 17, num, gfx_rgb(0xFF, 0xFF, 0xFF));
         }
-        if (i == g_inv.sel) gfx_frame(sx - 1, hy - 1, slot + 2, slot + 2, gfx_rgb(0xFF, 0xFF, 0xFF));
+        if (i == g_inv.sel) {
+            /* white frame on the selected slot */
+            gfx_frame(sx - 3, hy - 3, slot + 6, slot + 6, gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_frame(sx - 2, hy - 2, slot + 4, slot + 4, gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_frame(sx - 1, hy - 1, slot + 2, slot + 2, gfx_rgb(0xFF, 0xFF, 0xFF));
+            gfx_frame(sx, hy, slot, slot, gfx_rgb(0xD8, 0xD8, 0xD8));
+        }
     }
-    int id = g_inv.selected_item();
-    if (id > 0) {
-        const char *nm = item_name(id);
-        int tw = gfx_text_ui_width(nm);
-        gfx_text_ui_bold(hx + (total - tw) / 2, hy - 46, nm, gfx_rgb(0xFF, 0xFF, 0xFF));
-    }
-    const char *ph = night ? "Nuit" : "Jour";
-    gfx_text_ui(x + 14, y + 12, ph, gfx_rgb(0xE0, 0xE0, 0xE0));
 }
 
 /* ---- public C surface -------------------------------------------------- */

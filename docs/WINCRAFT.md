@@ -11,7 +11,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | --- | --- | --- |
 | `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales, joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
 | `src/kernel/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, ciel dégradé, soleil, lune, nuages, panorama du titre |
-| `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre, options, pause, mort, inventaire, table de craft, coffre, HUD |
+| `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre (logo en pierre, boutons gris à bordure, panorama en mouvement), options, pause, mort, inventaire, table de craft, coffre, HUD (cœurs, faim, barre rapide à 9 cases, curseur en croix) |
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
 | `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
 | `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
@@ -31,6 +31,13 @@ dépend de la face (dessus clair, côtés moyens, dessous sombre), de l'heure et
 d'une petite variation par bloc ; le brouillard fond le lointain dans la
 couleur de l'horizon. Le ciel est un dégradé avec étoiles, soleil, lune et
 nuages en volume.
+
+La main du joueur et l'objet tenu sont dessinés en bas à droite par-dessus la
+vue 3D : un bras en blocs avec manche, et pour un bloc un cube isométrique
+texturé (sinon l'icône de l'objet). Le HUD reprend la disposition de
+Minecraft : barre rapide de 9 cases avec les icônes des objets et leur
+compteur, cadre blanc sur la case choisie, 10 cœurs à gauche et 10 cuisses de
+poulet à droite au-dessus, curseur en croix au centre.
 
 Le rendu se fait dans un tampon interne de 256 pixels de large (182 de haut
 pour la fenêtre 818×581), étiré à la fenêtre par le bureau sans lissage. Ce
