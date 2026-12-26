@@ -283,4 +283,4 @@ démonstrations, et résume ce qui a été transformé dans cette version.
 
 ## Validation Explorateur (0.1.567)
 
-Rejoué sur l'ISO réelle 0.1.567 : `exkeys` (F2 renomme un fichier en place, Ctrl+A sélectionne tout, Suppr confirme puis envoie à la Corbeille avec `trash: count 1`) et `exsearch` (recherche nom/type/date/taille, résultats filtrés et triés, tri par clic sur les en-têtes). Le dépôt contient déjà les autres scénarios de l'Explorateur (copier/couper/coller, propriétés, adresse, arborescence, glisser-déposer). Captures réelles : `captures/explorateur-recherche.png`, `captures/explorateur-renommer.png`.
+Rejoué sur l'ISO réelle 0.1.568 : `exkeys` (F2 renomme un fichier en place, Ctrl+A sélectionne tout, Suppr confirme puis envoie à la Corbeille avec `trash: count 1`) et `exsearch` (recherche nom/type/date/taille, résultats filtrés et triés, tri par clic sur les en-têtes). Le dépôt contient déjà les autres scénarios de l'Explorateur (copier/couper/coller, propriétés, adresse, arborescence, glisser-déposer). Captures réelles : `captures/explorateur-recherche.png`, `captures/explorateur-renommer.png`.
