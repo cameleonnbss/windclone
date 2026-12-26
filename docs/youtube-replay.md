@@ -70,6 +70,25 @@ Le scénario attendait `vidplay: done frames=` (ancienne sortie du lecteur) ;
 le moteur actuel termine par `vidplay: stream final ...` puis `vidplay: quit`.
 La regex du scénario accepte désormais `vidplay: (done frames=|stream final)`.
 
+### Rejeu du 26/12/2026 09:00 sur l'ISO 0.1.539 (après fusion PR 2) — OK
+
+La lecture a de nouveau suivi le vrai flux Google jusqu'au bout :
+
+```
+vidplay: stream final pos_ms=213000 images=5326 decoded=5326 audio_samples=9397248 audio_skipped=0 audio_decoded=9397248
+video: closed
+vidplay: quit
+```
+
+Écart trouvé et corrigé : le paragraphe ci-dessus était écrit mais la regex de
+`tools/qemu-desktop.py` attendait encore seulement `vidplay: done frames=`, qui
+n'est jamais journalisé en mode flux. Le scénario restait donc bloqué 900 s
+avant de rendre la main, même lecture terminée. Il accepte maintenant
+`vidplay: (done frames=|stream final)`, vérifie `pos_ms >= 200000`,
+`images >= 5000` et `decoded == images` (sinon il échoue), et se termine dès
+la fin du flux (~4 min 40 au lieu de ~16 min). La capture de fin
+(`/tmp/wc-youtube-play-2.png`) est enregistrée dans `captures/youtube-play-final.png`.
+
 ## Solution de repli si Google bloque l'IP datacenter
 
 1. **Multi-clients InnerTube (déjà en place)** : ANDROID 20.10.38 est essayé

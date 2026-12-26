@@ -2557,12 +2557,28 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(2.0)
         mon.shot("/tmp/wc-youtube-play-1.png")
         # Wait for continuous playback to finish (streaming, bounded memory).
+        # The stream engine ends with "vidplay: stream final ...", the file
+        # engine (local fallback) with "vidplay: done frames=": accept both.
         try:
-            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
+            mark, _ = wait_serial_after(mark, r"vidplay: (done frames=|stream final)", timeout=600)
         except Exception:
             pass
+        time.sleep(0.6)
         mon.shot("/tmp/wc-youtube-play-2.png")
-        print("YOUTUBEPLAY DONE")
+        text = read_log()
+        mfin = re.findall(r"vidplay: stream final pos_ms=(\d+) images=(\d+) decoded=(\d+) audio_samples=(\d+)", text)
+        mdone = re.findall(r"vidplay: done frames=(\d+)", text)
+        if mfin:
+            pos, images, decoded, samples = (int(x) for x in mfin[-1])
+            if pos < 200000 or images < 5000 or decoded != images:
+                raise SystemExit("youtubeplay: flux incomplet pos_ms=%d images=%d decoded=%d"
+                                 % (pos, images, decoded))
+            print("YOUTUBEPLAY OK: flux complet pos_ms=%d images=%d audio_samples=%d"
+                  % (pos, images, samples))
+        elif mdone:
+            print("YOUTUBEPLAY OK: done frames=%s" % mdone[-1])
+        else:
+            raise SystemExit("youtubeplay: ni stream final ni done frames")
 
     elif sc == "edgeui":
         # Edge-like UI: address suggestions from history/favorites, favicons
@@ -11978,7 +11994,7 @@ MARKERS = {
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
-                    "vidplay: url", "vidplay: done frames="],
+                    "vidplay: url", "vidplay: stream final"],
     "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
                   "vidplay: container mp4 frames 600", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "wm: power shutdown confirm",
@@ -19106,6 +19122,157 @@ def run_edgetabs_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: edgetabs -> epingler, glisser-reordonner, fermer par clic du milieu, +")
+
+
+def run_edgepinclose_scenario(iso, shot=None):
+    """Middle-click on an inactive pinned tab closes it in one click and keeps
+    the active tab on its page."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgepinclose-")
+    for name, title in (("p1.html", "Page Un"), ("p2.html", "Page Deux"),
+                        ("p3.html", "Page Trois")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Contenu de %s.</p></body></html>" % (title, title, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgepinclose")
+    log, monp, qmpp = ("/tmp/wc-edgepinclose.log", "/tmp/wc-edgepinclose-mon", "/tmp/wc-edgepinclose-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.3)
+        # Second tab with its own page.
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"browser: tab new 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: home about:home", 20)
+        mark = _log_size(log)
+        mon.type_text("http://10.0.2.2:8080/p2.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 40)
+        time.sleep(0.3)
+        # Select tab 1 (slot 0..90), then pin it with its pin glyph (x >= 74).
+        mark = _log_size(log)
+        mon.click(ox + 45, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 1/2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(ox + 80, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab pin 1 on", 20)
+        time.sleep(0.3)
+        # Back to tab 2: pinned tab 1 is now inactive (28px wide, slot 0..28).
+        mark = _log_size(log)
+        mon.click(ox + 70, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/2", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-edge-pinclose-before.png")
+        # One middle click on the pinned, inactive tab closes it.
+        mark = _log_size(log)
+        mon.move_to(ox + 14, oy + 6)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: tab middle close 1", 20)
+        _settings_wait_after(log, mark, r"browser: tab close onglets 1", 20)
+        seg = open(log, errors="replace").read()[mark:]
+        if "browser: tab switch" in seg:
+            raise SystemExit("edgepinclose: le clic du milieu a change d'onglet")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edge-pinclose.png")
+        # The active tab (page 2) is still there and navigates normally.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        mon.type_text("http://10.0.2.2:8080/p3.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Trois", 40)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgepinclose -> clic du milieu sur onglet epingle inactif : ferme en un clic, onglet actif intact")
+
+
+def run_objfitnone_scenario(iso, shot=None):
+    """object-fit:none keeps the natural image size and lets it overflow its
+    40x20 box. The 132x58 image is loaded first so the slot exists in its
+    natural size; the none image starts 18px left of its margin (x=2) and
+    paints image pixels in columns 4..16 where the page background would be."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-objfitnone-")
+    with open(os.path.join(webdir, "objfitnone.html"), "w") as fh:
+        fh.write(
+            '<html><head><title>Object-fit none</title><style>'
+            'body{margin:0;background:#f1f5f9}'
+            'p{margin:0 20px}'
+            '.s{height:26px;margin:6px 20px;background:#ffffff;box-shadow:0 1px 2px #cbd5e1}'
+            '</style></head><body>'
+            '<p style="margin:6px 20px 0 20px"><img src="/demo640.jpg" '
+            'style="width:132px;height:58px;object-fit:contain"></p>'
+            '<div class="s"></div>'
+            '<p><img src="/demo640.jpg" style="width:40px;height:20px;object-fit:none"></p>'
+            '</body></html>')
+    media_src = os.path.join(HERE, "..", "rootfs", "media")
+    shutil.copyfile(os.path.join(media_src, "demo640.jpg"),
+                    os.path.join(webdir, "demo640.jpg"))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("objfitnone")
+    log, monp, qmpp = ("/tmp/wc-objfitnone.log", "/tmp/wc-objfitnone-mon", "/tmp/wc-objfitnone-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/objfitnone.html\n")
+        _settings_wait_after(log, mark, r"browser: title Object-fit none", 60)
+        _settings_wait_after(log, mark, r"browser: gfx modern .*shadow=[1-9]\d* .*objfit=2", 60)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-objfitnone.png")
+        if shot:
+            mon.shot(shot)
+        d = open("/tmp/wc-objfitnone.png", "rb").read()
+        parts = d.split(b"\n", 3)
+        pw = int(parts[1].split()[0])
+        raw = parts[3]
+        hits = 0
+        for yy in range(oy + 58, oy + 352):
+            for xx in range(ox + 4, ox + 16):
+                o = (yy * pw + xx) * 3
+                r, g, b = raw[o], raw[o + 1], raw[o + 2]
+                if abs(r - 241) > 14 or abs(g - 245) > 14 or abs(b - 249) > 14:
+                    hits += 1
+        if hits < 200:
+            raise SystemExit("objfitnone: object-fit none ne deborde pas de sa boite (%d px)" % hits)
+        print("OBJFITNONE OK: object-fit none peint a la taille naturelle, deborde de la boite 40x20 (%d px hors boite)" % hits)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
 
 
 def run_dlprogress_scenario(iso, shot=None):
@@ -26307,6 +26474,8 @@ def main():
             ("dlprogress", run_dlprogress_scenario),
             ("dlpause", run_dlpause_scenario),
             ("edgetabs", run_edgetabs_scenario),
+            ("edgepinclose", run_edgepinclose_scenario),
+            ("objfitnone", run_objfitnone_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
