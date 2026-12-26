@@ -19108,6 +19108,104 @@ def run_edgetabs_scenario(iso, shot=None):
     print("    ok: edgetabs -> epingler, glisser-reordonner, fermer par clic du milieu, +")
 
 
+def run_edgemidlink_scenario(iso, shot=None):
+    """Edge-like middle click on a link: opens the target in a new background
+    tab without leaving the current page. The background tab loads when
+    selected; a middle click on blank page area does nothing."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgemidlink-")
+    pages = (
+        ("p1.html", "Page Un", "p2.html", "LINKMILIEUDEUX"),
+        ("p2.html", "Page Deux", "p3.html", "LINKMILIEUTROIS"),
+        ("p3.html", "Page Trois", None, "FIN"),
+    )
+    for name, title, target, label in pages:
+        link = ("<p><a href=\"http://10.0.2.2:8080/%s\">%s</a></p>"
+                % (target, label)) if target else "<p>%s</p>" % label
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title><style>"
+                     "body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}"
+                     "a{color:#0645ad}</style></head><body>%s"
+                     "<p>Contenu de %s.</p></body></html>" % (title, link, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgemidlink")
+    log, monp, qmpp = ("/tmp/wc-edgemidlink.log", "/tmp/wc-edgemidlink-mon",
+                       "/tmp/wc-edgemidlink-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    lx, ly = ox + 24, oy + 64          # first line of the page, inside the link
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.3)
+        # Middle click the link: background tab 2/2, page 1 stays active and
+        # its title never changes.
+        mark = _log_size(log)
+        mon.move_to(lx, ly)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p2\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: title Page Deux" in txt or "browser: at http://10.0.2.2:8080/p2.html" in txt:
+            raise SystemExit("edgemidlink: background tab loaded in front of the active page")
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-edgemidlink-background.png")
+        # Middle click blank page area: nothing opens.
+        mark = _log_size(log)
+        mon.move_to(ox + 560, oy + 320)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.4)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "tab background" in txt or "link middle" in txt:
+            raise SystemExit("edgemidlink: middle click on blank area opened a tab")
+        # Select the background tab: it fetches then shows Page Deux.
+        mark = _log_size(log)
+        mon.click(ox + 135, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 40)
+        time.sleep(0.3)
+        # Same gesture on page 2 opens Page Trois in tab 3.
+        mark = _log_size(log)
+        mon.move_to(lx, ly)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p3\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab background 3/3", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(ox + 225, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 3/3", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Trois", 40)
+        time.sleep(0.4)
+        _shot_png(mon, shot if shot else "/tmp/wc-edgemidlink.png")
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgemidlink -> clic milieu sur un lien ouvre un onglet en arriere-plan, page active intacte")
+
+
 def run_dlprogress_scenario(iso, shot=None):
     """Browser download shows progress bar + percent + speed in the status row
     and an Annuler button that cancels and removes the partial file."""
@@ -26703,6 +26801,7 @@ def main():
             ("dlprogress", run_dlprogress_scenario),
             ("dlpause", run_dlpause_scenario),
             ("edgetabs", run_edgetabs_scenario),
+            ("edgemidlink", run_edgemidlink_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
