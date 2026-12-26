@@ -1,6 +1,7 @@
 /* WindClone — small shared basic regular expression matcher for grep/sed.
- * Supports: literals, . ^ $, [...] / [^...] with ranges, * \+ \?,
- * backslash-escaped literals and top-level \| alternation.
+ * Supports: literals, . ^ $, [...] / [^...] with ranges and POSIX classes
+ * [[:alpha:]] etc., *, \+ \?, intervals \{m,n\}, backslash-escaped literals
+ * and top-level \| alternation.
  * SPDX-License-Identifier: MIT */
 #ifndef WINDCLONE_UREGEX_H
 #define WINDCLONE_UREGEX_H
@@ -24,6 +25,38 @@ static inline int ur_is_word(char c)
            (c >= '0' && c <= '9') || c == '_';
 }
 
+static inline int ur_is_digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+static inline int ur_class_named(const char *n, int len, char c)
+{
+#define UR_CN(s) (len == (int)sizeof(s) - 1 && \
+    n[0] == s[0] && n[1] == s[1] && n[2] == s[2] && \
+    (sizeof(s) <= 4 || n[3] == s[3]) && \
+    (sizeof(s) <= 5 || n[4] == s[4]) && \
+    (sizeof(s) <= 6 || n[5] == s[5]) && \
+    (sizeof(s) <= 7 || n[6] == s[6]) && \
+    (sizeof(s) <= 8 || n[7] == s[7]))
+    if (UR_CN("alpha")) return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    if (UR_CN("digit")) return ur_is_digit(c);
+    if (UR_CN("alnum")) return ur_is_word(c) && c != '_';
+    if (UR_CN("space")) return c == ' ' || c == '\t' || c == '\n' ||
+                               c == '\r' || c == '\f' || c == '\v';
+    if (UR_CN("blank")) return c == ' ' || c == '\t';
+    if (UR_CN("upper")) return c >= 'A' && c <= 'Z';
+    if (UR_CN("lower")) return c >= 'a' && c <= 'z';
+    if (UR_CN("punct")) return c > 32 && c < 127 && !ur_is_word(c);
+    if (UR_CN("xdigit")) return ur_is_digit(c) ||
+        (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (UR_CN("cntrl")) return (unsigned char)c < 32 || c == 127;
+    if (UR_CN("graph")) return c > 32 && c < 127;
+    if (UR_CN("print")) return c >= 32 && c < 127;
+#undef UR_CN
+    return 0;
+}
+
 /* Does the character class atom[0..alen) accept c?  atom starts with '[' and
  * ends with ']'. */
 static inline int ur_class_matches(const char *atom, int alen, char c, int icase)
@@ -36,6 +69,17 @@ static inline int ur_class_matches(const char *atom, int alen, char c, int icase
     }
     int hit = 0;
     while (i < alen - 1) {
+        if (atom[i] == '[' && i + 1 < alen - 1 && atom[i + 1] == ':') {
+            int j = i + 2;
+            while (j + 1 < alen && !(atom[j] == ':' && atom[j + 1] == ']'))
+                j++;
+            if (j + 1 < alen) {
+                if (ur_class_named(atom + i + 2, j - (i + 2), c))
+                    hit = 1;
+                i = j + 2;
+                continue;
+            }
+        }
         char lo = atom[i++];
         if (lo == '\\' && i < alen - 1)
             lo = atom[i++];
@@ -44,12 +88,13 @@ static inline int ur_class_matches(const char *atom, int alen, char c, int icase
             char hi = atom[i++];
             if (hi == '\\' && i < alen - 1)
                 hi = atom[i++];
+            char cc = c;
             if (icase) {
                 if (lo >= 'A' && lo <= 'Z') lo = (char)(lo - 'A' + 'a');
                 if (hi >= 'A' && hi <= 'Z') hi = (char)(hi - 'A' + 'a');
-                if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+                if (cc >= 'A' && cc <= 'Z') cc = (char)(cc - 'A' + 'a');
             }
-            if (c >= lo && c <= hi)
+            if (cc >= lo && cc <= hi)
                 hit = 1;
             continue;
         }
@@ -69,6 +114,59 @@ static inline int ur_atom_matches(char c, const char *atom, int alen, int icase)
     if (atom[0] == '\\' && alen == 2)
         return ur_chr_eq(c, atom[1], icase);
     return ur_chr_eq(c, atom[0], icase);
+}
+
+static inline int ur_parse_interval(const char **qp, int *min_rep,
+                                    int *max_rep, int *unbounded)
+{
+    const char *q = *qp;
+    if (q[0] != '\\' || q[1] != '{')
+        return 0;
+    const char *r = q + 2;
+    int n1 = 0, d1 = 0;
+    while (ur_is_digit(*r)) {
+        if (n1 < 64) n1 = n1 * 10 + (*r - '0');
+        r++; d1++;
+    }
+    if (d1 == 0 && *r != ',')
+        return 0;
+    int n2 = n1, has2 = 0, unb = 0;
+    if (*r == ',') {
+        r++;
+        has2 = 1;
+        if (*r == '}' || (r[0] == '\\' && r[1] == '}')) {
+            unb = 1;
+        } else {
+            n2 = 0;
+            int d2 = 0;
+            while (ur_is_digit(*r)) {
+                if (n2 < 64) n2 = n2 * 10 + (*r - '0');
+                r++; d2++;
+            }
+            if (d2 == 0)
+                return 0;
+        }
+    }
+    int endlen = 0;
+    if (*r == '}')
+        endlen = 1;
+    else if (r[0] == '\\' && r[1] == '}')
+        endlen = 2;
+    if (endlen == 0)
+        return 0;
+    if (!has2)
+        n2 = n1;
+    if (n1 < 0) n1 = 0;
+    if (n1 > 64) n1 = 64;
+    if (!unb) {
+        if (n2 < n1) n2 = n1;
+        if (n2 > 64) n2 = 64;
+    }
+    *min_rep = n1;
+    *max_rep = unb ? n1 : n2;
+    *unbounded = unb;
+    *qp = r + endlen;
+    return 1;
 }
 
 /* Match pattern p against the prefix of s; returns a pointer just past the
@@ -93,6 +191,14 @@ static inline const char *ur_match_here(const char *s, const char *p,
         if (*q == ']')
             q++;
         while (*q != '\0' && *q != ']') {
+            if (*q == '[' && q[1] == ':') {
+                q += 2;
+                while (*q != '\0' && !(*q == ':' && q[1] == ']'))
+                    q++;
+                if (*q == ':')
+                    q += 2;
+                continue;
+            }
             if (*q == '\\' && q[1] != '\0')
                 q += 2;
             else
@@ -123,6 +229,9 @@ static inline const char *ur_match_here(const char *s, const char *p,
         min_rep = 0;
         max_rep = 1;
         rest = q + 2;
+    } else if (q[0] == '\\' && q[1] == '{' &&
+               ur_parse_interval(&q, &min_rep, &max_rep, &unbounded)) {
+        rest = q;
     } else {
         rest = q;
     }
@@ -182,10 +291,32 @@ static inline int ur_bre_search(const char *line, const char *pat, int icase,
                 p += 2;
                 continue;
             }
-            if (*p == '[')
+            if (!bracket && *p == '[') {
                 bracket = 1;
-            else if (*p == ']' && bracket)
+            } else if (bracket && *p == '[' && p[1] == ':') {
+                if (bn < UR_PAT_MAX - 2) {
+                    branch[bn++] = *p++;
+                    branch[bn++] = *p++;
+                } else {
+                    p += 2;
+                }
+                while (*p != '\0' && !(*p == ':' && p[1] == ']')) {
+                    if (bn < UR_PAT_MAX - 1)
+                        branch[bn++] = *p;
+                    p++;
+                }
+                if (*p == ':') {
+                    if (bn < UR_PAT_MAX - 2) {
+                        branch[bn++] = *p++;
+                        branch[bn++] = *p++;
+                    } else {
+                        p += 2;
+                    }
+                }
+                continue;
+            } else if (bracket && *p == ']') {
                 bracket = 0;
+            }
             if (bn < UR_PAT_MAX - 1)
                 branch[bn++] = *p;
             p++;

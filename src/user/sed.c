@@ -1,13 +1,15 @@
-/* WindClone — /bin/sed: stream editor with simple addresses and commands.
- * Supports addresses N, $, /re/, ranges N,M, N,$, /re/,...; negation !;
- * commands s/re/repl/[gp], d, p, q; options -n and -e (repeatable); BRE
- * patterns via uregex.h (same operators as grep).
+/* WindClone — /bin/sed: stream editor with addresses and commands.
+ * Addresses N, $, /re/, ranges; negation !; commands s///[gpI], d, p, q,
+ * a, i, c, y////, r file, w file; options -n and -e (repeatable); BRE
+ * patterns via uregex.h (classes, intervals, alternation).
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 #include "uregex.h"
 
 #define SED_PAT  UR_PAT_MAX
 #define SED_REPL 256
+#define SED_TEXT 256
+#define SED_PATH 160
 #define SED_CMD_MAX 32
 #define SED_SCRIPT_MAX 1024
 
@@ -22,10 +24,14 @@ struct sed_addr {
 struct sed_cmd {
     struct sed_addr a1, a2;
     int negate;
-    char op;                 /* 's', 'd', 'p', 'q' */
+    char op;                 /* s d p q a i c y r w */
     char pat[SED_PAT];
     char repl[SED_REPL];
-    int global, print;
+    char text[SED_TEXT];
+    char filename[SED_PATH];
+    int global, print, icase;
+    int ylen;
+    int wfd;                 /* opened lazily by w */
     int active;              /* range state */
 };
 
@@ -105,6 +111,81 @@ static void zero_cmd(struct sed_cmd *c)
     unsigned char *b = (unsigned char *)c;
     for (unsigned long i = 0; i < sizeof *c; i++)
         b[i] = 0;
+    c->wfd = -1;
+}
+
+static char sed_unescape(char c)
+{
+    if (c == 'n') return '\n';
+    if (c == 't') return '\t';
+    if (c == 'r') return '\r';
+    return c;
+}
+
+/* Parse one delimited string (for y///) with backslash escapes. */
+static int parse_delim_str(const char **sp, char delim, char *out, int cap,
+                           int *out_len)
+{
+    const char *s = *sp;
+    int n = 0;
+    while (*s != '\0' && *s != delim) {
+        if (*s == '\\' && s[1] != '\0') {
+            char ch = sed_unescape(s[1]);
+            if (n < cap - 1) out[n++] = ch;
+            s += 2;
+            continue;
+        }
+        if (n < cap - 1) out[n++] = *s;
+        s++;
+    }
+    if (*s != delim)
+        return -1;
+    out[n] = '\0';
+    if (out_len) *out_len = n;
+    *sp = s + 1;
+    return 0;
+}
+
+/* Text command a/i/c: optional backslash, one leading blank, then up to the
+ * end of the script line. */
+static int parse_text_arg(const char **sp, char *out, int cap)
+{
+    const char *s = *sp;
+    if (*s == '\\') {
+        s++;
+        if (*s == '\n') s++;
+    } else if (*s == ' ' || *s == '\t') {
+        s++;
+    }
+    int n = 0;
+    while (*s != '\0' && *s != '\n' && *s != '\r') {
+        if (*s == '\\' && s[1] == '\n') {
+            s += 2;
+            if (n < cap - 1) out[n++] = '\n';
+            continue;
+        }
+        if (n < cap - 1) out[n++] = *s;
+        s++;
+    }
+    out[n] = '\0';
+    *sp = s;
+    return 0;
+}
+
+static int parse_filename_arg(const char **sp, char *out, int cap)
+{
+    const char *s = *sp;
+    skip_ws(&s);
+    int n = 0;
+    while (*s != '\0' && *s != '\n' && *s != '\r') {
+        if (n < cap - 1) out[n++] = *s;
+        s++;
+    }
+    while (n > 0 && (out[n - 1] == ' ' || out[n - 1] == '\t'))
+        n--;
+    out[n] = '\0';
+    *sp = s;
+    return n > 0 ? 0 : -1;
 }
 
 static int parse_one(const char **sp, struct sed_cmd *c)
@@ -132,6 +213,33 @@ static int parse_one(const char **sp, struct sed_cmd *c)
     if (op == 'd' || op == 'p' || op == 'q') {
         c->op = op;
         (*sp)++;
+        return 0;
+    }
+    if (op == 'a' || op == 'i' || op == 'c') {
+        c->op = op;
+        (*sp)++;
+        return parse_text_arg(sp, c->text, sizeof c->text);
+    }
+    if (op == 'r' || op == 'w') {
+        c->op = op;
+        (*sp)++;
+        return parse_filename_arg(sp, c->filename, sizeof c->filename);
+    }
+    if (op == 'y') {
+        (*sp)++;
+        char delim = **sp;
+        if (delim == '\0' || delim == '\\' || delim == '\n')
+            return -1;
+        (*sp)++;
+        int n1 = 0, n2 = 0;
+        if (parse_delim_str(sp, delim, c->pat, SED_PAT, &n1) != 0)
+            return -1;
+        if (parse_delim_str(sp, delim, c->repl, sizeof c->repl, &n2) != 0)
+            return -1;
+        if (n1 != n2)
+            return -1;
+        c->ylen = n1;
+        c->op = 'y';
         return 0;
     }
     if (op != 's')
@@ -182,9 +290,11 @@ static int parse_one(const char **sp, struct sed_cmd *c)
         return -1;
     c->repl[n] = '\0';
     (*sp)++;
-    while (**sp == 'g' || **sp == 'p' || **sp == ' ' || **sp == '\t') {
+    while (**sp == 'g' || **sp == 'p' || **sp == 'I' || **sp == 'i' ||
+           **sp == ' ' || **sp == '\t') {
         if (**sp == 'g') c->global = 1;
         else if (**sp == 'p') c->print = 1;
+        else if (**sp == 'I' || **sp == 'i') c->icase = 1;
         (*sp)++;
     }
     c->op = 's';
@@ -255,7 +365,7 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
     int o = 0, pos = 0, from = 0, changed = 0;
     while (from <= len) {
         int ms = 0, me = 0;
-        if (!ur_bre_search(line, c->pat, 0, from, &ms, &me))
+        if (!ur_bre_search(line, c->pat, c->icase, from, &ms, &me))
             break;
         while (pos < ms && o < cap - 1)
             out[o++] = line[pos++];
@@ -295,6 +405,36 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
     return changed;
 }
 
+static void sed_print_file(const char *path)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return;
+    for (;;) {
+        char buf[256];
+        long n = wc_read(fd, buf, sizeof buf);
+        if (n <= 0)
+            break;
+        wc_write(STDOUT_FILENO, buf, (unsigned long)n);
+    }
+    wc_close(fd);
+}
+
+static void sed_write_line(struct sed_cmd *c, const char *line)
+{
+    if (c->filename[0] == '\0')
+        return;
+    if (c->wfd < 0) {
+        long fd = wc_open_flags(c->filename,
+                                WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            return;
+        c->wfd = (int)fd;
+    }
+    wc_write(c->wfd, line, wc_strlen(line));
+    wc_write(c->wfd, "\n", 1);
+}
+
 static int sed_stream(long fd, struct sed_prog *p, int quiet)
 {
     struct ut_reader r;
@@ -311,6 +451,9 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet)
         while (cur[n] != '\0') { work[n] = cur[n]; n++; }
         work[n] = '\0';
         int deleted = 0, quit = 0;
+        const char *appends[SED_CMD_MAX];
+        const char *append_files[SED_CMD_MAX];
+        int nappend = 0, nappendf = 0;
         for (int ci = 0; ci < p->n; ci++) {
             struct sed_cmd *c = &p->cmds[ci];
             if (!command_applies(c, lineno, is_last, work))
@@ -327,6 +470,38 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet)
                 quit = 1;
                 break;
             }
+            if (c->op == 'i') {
+                put_line(c->text);
+                continue;
+            }
+            if (c->op == 'a') {
+                if (nappend < SED_CMD_MAX)
+                    appends[nappend++] = c->text;
+                continue;
+            }
+            if (c->op == 'c') {
+                deleted = 1;
+                put_line(c->text);
+                break;
+            }
+            if (c->op == 'r') {
+                if (nappendf < SED_CMD_MAX)
+                    append_files[nappendf++] = c->filename;
+                continue;
+            }
+            if (c->op == 'w') {
+                sed_write_line(c, work);
+                continue;
+            }
+            if (c->op == 'y') {
+                for (int k = 0; work[k] != '\0'; k++)
+                    for (int j = 0; j < c->ylen; j++)
+                        if (work[k] == c->pat[j]) {
+                            work[k] = c->repl[j];
+                            break;
+                        }
+                continue;
+            }
             if (c->op == 's') {
                 if (apply_sub(c, work, out, sizeof out)) {
                     n = 0;
@@ -340,6 +515,10 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet)
         }
         if (!deleted && !quiet)
             put_line(work);
+        for (int k = 0; k < nappend; k++)
+            put_line(appends[k]);
+        for (int k = 0; k < nappendf; k++)
+            sed_print_file(append_files[k]);
         if (quit)
             break;
         have = has_next;
@@ -404,7 +583,7 @@ void _start(int argc, char **argv)
     }
     struct sed_prog p;
     if (parse_script(script, &p) != 0) {
-        ut_err("sed: invalid script (addresses + s///, d, p, q)\n");
+        ut_err("sed: invalid script\n");
         wc_exit(2);
     }
     int files = argc - i;

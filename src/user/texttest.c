@@ -72,6 +72,26 @@ static int check_cmd(const char *path, int argc, char **argv,
     return 0;
 }
 
+static int check_file(const char *path, const char *expect)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return 1;
+    char buf[256];
+    int n = 0;
+    for (;;) {
+        long k = wc_read(fd, buf + n, sizeof buf - 1 - (unsigned)n);
+        if (k <= 0)
+            break;
+        n += (int)k;
+        if (n >= (int)sizeof buf - 1)
+            break;
+    }
+    buf[n] = '\0';
+    wc_close(fd);
+    return wc_streq(buf, expect) ? 0 : 2;
+}
+
 static int test_sed(const char *path)
 {
     char *a1[] = { "sed", "-n", "2p", (char *)path, 0 };
@@ -113,6 +133,61 @@ static int test_sed(const char *path)
     char *a8b[] = { "sed", "-n", "-e", "2p", (char *)path, 0 };
     r = check_cmd("/bin/sed", 5, a8b, "beta two\n", 0);
     if (r) return 80 + r;
+
+    char *a9[] = { "sed", "s/[[:digit:]]\\{2\\}/NN/", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a9,
+                  "alpha one\nbeta two\ngamma three\n"
+                  "delta NN\nomega 7\n", 0);
+    if (r) return 90 + r;
+
+    char *a10[] = { "sed", "s/ALPHA/x/I", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a10,
+                  "x one\nbeta two\ngamma three\ndelta 42\nomega 7\n", 0);
+    if (r) return 100 + r;
+
+    char *a11[] = { "sed", "1a APPEND", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a11,
+                  "alpha one\nAPPEND\nbeta two\ngamma three\n"
+                  "delta 42\nomega 7\n", 0);
+    if (r) return 110 + r;
+
+    char *a12[] = { "sed", "2i BEFORE", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a12,
+                  "alpha one\nBEFORE\nbeta two\ngamma three\n"
+                  "delta 42\nomega 7\n", 0);
+    if (r) return 120 + r;
+
+    char *a13[] = { "sed", "3c CHANGED", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a13,
+                  "alpha one\nbeta two\nCHANGED\ndelta 42\nomega 7\n", 0);
+    if (r) return 130 + r;
+
+    char *a14[] = { "sed", "y/ab/AB/", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a14,
+                  "AlphA one\nBetA two\ngAmmA three\n"
+                  "deltA 42\nomegA 7\n", 0);
+    if (r) return 140 + r;
+
+    const char *addpath = "/tmp/texttest-add";
+    wc_unlink(addpath);
+    long afd = wc_open_flags(addpath, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (afd < 0) return 150;
+    wc_write(afd, "EXTRA\n", 6);
+    wc_close(afd);
+    char *a15[] = { "sed", "2r /tmp/texttest-add", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a15,
+                  "alpha one\nbeta two\nEXTRA\ngamma three\n"
+                  "delta 42\nomega 7\n", 0);
+    wc_unlink(addpath);
+    if (r) return 150 + r;
+
+    const char *wpath = "/tmp/texttest-w";
+    wc_unlink(wpath);
+    char *a16[] = { "sed", "2w /tmp/texttest-w", (char *)path, 0 };
+    r = check_cmd("/bin/sed", 3, a16, data, 0);
+    if (!r) r = check_file(wpath, "beta two\n");
+    wc_unlink(wpath);
+    if (r) return 160 + r;
     out("texttest: sed ok\n");
     return 0;
 }
@@ -169,6 +244,27 @@ static int test_grep(const char *path)
                   "1:alpha one\n2:beta two\n3:gamma three\n"
                   "4:delta 42\n5:omega 7\n", 0);
     if (r) return 120 + r;
+
+    char *g13[] = { "grep", "[[:alpha:]]\\{5\\}", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g13,
+                  "alpha one\ngamma three\ndelta 42\nomega 7\n", 0);
+    if (r) return 130 + r;
+
+    char *g14[] = { "grep", "[[:digit:]]\\{2\\}", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g14, "delta 42\n", 0);
+    if (r) return 140 + r;
+
+    char *g15[] = { "grep", "^[[:alpha:]]\\{4\\}[[:space:]]", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g15, "beta two\n", 0);
+    if (r) return 150 + r;
+
+    char *g16[] = { "grep", "[[:upper:]]", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 3, g16, "", 1);
+    if (r) return 160 + r;
+
+    char *g17[] = { "grep", "-o", "[[:alpha:]]\\{5\\}", (char *)path, 0 };
+    r = check_cmd("/bin/grep", 4, g17, "alpha\ngamma\nthree\ndelta\nomega\n", 0);
+    if (r) return 170 + r;
     out("texttest: grep ok\n");
     return 0;
 }
