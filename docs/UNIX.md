@@ -579,6 +579,54 @@ New Unix tools added by the Unix base:
   `tools/statfs-e2e.py windclone.iso` rejoue le scénario QEMU `abi2` et exige
   le marqueur `systest: statfs ok`.
 
+- Coreutils supplémentaires (0.1.575) : `src/user/cu.c` est un binaire
+  multi-appels installé dans `/bin` sous 23 noms, `argv[0]` choisissant
+  l'outil.  Les helpers purs (basename/dirname, seq, listes de champs de `cut`,
+  ensembles et classes de `tr`, petit `printf`, `atol`) sont dans
+  `src/user/cu_core.h` et couverts par `tests/cxx/cu_test.c` (`make test-cxx`,
+  39 vérifications).  Outils et comportements réels :
+  - `true` (code 0), `false` (code 1), `yes [TEXT...]` (répète la ligne ou
+    `y` jusqu'à une erreur d'écriture ; plafonné à 1 000 000 de lignes pour ne
+    pas figer un terminal) ;
+  - `basename PATH [SUFFIX]`, `dirname PATH`, `realpath [-m] PATH...`
+    (résout `.`, `..`, `//` et les liens symboliques, 40 sauts max ; sans `-m`
+    échoue si le résultat n'existe pas) ;
+  - `mktemp [-d] [TEMPLATE]` (défaut `/tmp/tmp.XXXXXX`, 3 X minimum, crée le
+    fichier en `0600` ou le répertoire en `0700` avec `O_EXCL`) ;
+  - `seq [FIRST [INCREMENT]] LAST` (entiers seulement, incrément négatif
+    accepté) ;
+  - `printf FORMAT [ARG...]` avec `%s %d %i %u %x %X %o %c %%`, drapeaux `-`,
+    `0`, `+`, largeur et précision (arguments chaînes, entiers 64 bits, pas de
+    flottants) ;
+  - `test` avec `-e -f -d -s -r -w -x -L -h -n -z`, comparaisons `=` `!=`
+    `-eq -ne -lt -le -gt -ge`, `!`, parenthèses, `-a` et `-o` (le nom `[`
+    n'est pas fourni) ;
+  - `uniq [-cdu] [IN [OUT]]`, `cut -c LIST | -f LIST [-d CHAR] [-s] [FILE...]`
+    (listes `1,3-5,8-`), `tr [-d] [-s] SET1 [SET2]` (plages `a-z`, classes
+    `[:lower:] [:upper:] [:digit:] [:alpha:] [:alnum:] [:space:]`, échappements
+    `\n \t \r \\`, tampon 64 Kio) ;
+  - `paste [-d LIST] [FILE...]`, `comm [-123] FILE1 FILE2` (fichiers triés),
+    `join [-t CHAR] [-1 N] [-2 N] FILE1 FILE2` (200 lignes max par fichier),
+    `split [-l N | -b N] [FILE [PREFIX]]` (suffixes `aa`..`zz`, 676 fichiers
+    max, défaut 1000 lignes) ;
+  - `dd if= of= bs= count= status=none` (blocs de 64 Kio max) et `od [-An]
+    [-tx1|-to1|-tc] [FILE]` (adresses octales, 16 octets par ligne) ;
+  - `diff FILE1 FILE2` (LCS sur 200 lignes max par fichier, format normal
+    `a,c,d` avec `<`, `---`, `>`) ;
+  - `timeout SECONDS COMMAND [ARG...]` (fork/exec, `SIGTERM` puis `SIGKILL`,
+    code 124 en cas de dépassement, 125 si l'argument est invalide) ;
+  - `xargs [-n N] [COMMAND [ARG...]]` (jetons avec quotes simples/doubles et
+    `\`, 128 jetons max, 64 par invocation par défaut ; lance via
+    `wc_spawn_args` sur `/bin/<cmd>` si le nom n'a pas de `/`) ;
+  - `file FILE...` (ELF, PNG, JPEG, GIF, PDF, ZIP, gzip, tar ustar, texte
+    ASCII ou données, sur les 600 premiers octets).
+
+  Limites : ces outils sont des programmes natifs sans libc ni flottants ;
+  `join` et `diff` chargent tout en mémoire (200 lignes) ; `od` ne fait pas
+  les mots 2 octets de GNU od ; `cut`/`uniq` lisent des lignes de 512 octets
+  au plus ; le test d'exécution réelle en QEMU reste à faire sur une machine
+  avec QEMU (le bac à sable n'en a pas).
+
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
 `ls`, `cat`, `echo`, `find`, `sort`, `date`, `whoami`, `where`, `copy`,
 `time`, `fc`. They also work from `sh`; for example `cat`, `ls` and `sort`

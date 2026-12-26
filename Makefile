@@ -465,7 +465,11 @@ build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/user -o $@ tests/cxx/tar_test.c
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test
+build/cu_host_test: tests/cxx/cu_test.c src/user/cu_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cu_test.c
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -482,6 +486,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/locale_host_test
 	./build/wincraft_biomes_test
 	./build/wincraft_caves_test
+	./build/cu_host_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -553,6 +558,19 @@ build/hog: build/hog.o linkers/hog.ld
 # /bin/gunzip is the gzip binary: argv[0] selects decompression by default.
 build/gunzip: build/gzip
 	@cp build/gzip build/gunzip
+
+# Extra coreutils (0.1.575): one multi-call binary installed under 23 names;
+# argv[0] selects the tool. The copies are real files so mkinitrd packs them.
+CU_MULTI := true false yes basename dirname realpath mktemp seq printf test \
+            uniq cut tr paste comm join split dd od diff timeout file xargs
+CU_BINS := $(addprefix build/,$(CU_MULTI))
+USER_BINS += $(CU_BINS)
+
+build/cu: build/cu.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ $<
+
+$(CU_BINS): build/cu
+	@cp build/cu $@
 
 user: $(USER_BINS)
 
