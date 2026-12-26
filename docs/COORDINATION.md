@@ -21,6 +21,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #23 — Gestionnaire des tâches Windows 11 : tri des colonnes, graphique CPU, onglets, thème sombre | `src/kernel/taskmgr.c`, `tools/qemu-desktop.py`, `docs/TACHES.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/taches-*.png` | 0.1.556 | livré sur `main`, `make` OK, scénario QEMU `taskwin11` vert sur l'ISO réelle, 4 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #25 — Menus contextuels Windows 11 : navigation clavier réelle du menu bureau (flèches, sous-menus, Entrée, Échap), coins arrondis et ombre | `src/kernel/desktop.c`, `src/kernel/desktop.h`, `src/kernel/keyboard.c`, `src/kernel/kernel.c`, `tools/qemu-desktop.py`, `docs/MENUS-CONTEXTE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/menu-clavier.png`, `captures/menu-sousmenu.png` | 0.1.557 | livré sur `main`, `make` OK, scénario QEMU `ctxkey11` vert sur l'ISO réelle, 2 captures réelles |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.

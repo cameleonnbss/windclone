@@ -5535,6 +5535,9 @@ static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
 static int ctx_x, ctx_y;
 static int ctx_sub;   /* -1 closed, 0 Affichage, 1 Trier par, 2 Nouveau */
+static int ctx_sel = -1;      /* ligne selectionnee au clavier (fleches) */
+static int ctx_sub_sel = -1;  /* ligne selectionnee dans le sous-menu */
+static int ctx_kbd;           /* 1 quand la selection vient du clavier */
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -5544,6 +5547,9 @@ static void ctx_close(void)
         return;
     ctx_open = 0;
     ctx_sub = -1;
+    ctx_sel = -1;
+    ctx_sub_sel = -1;
+    ctx_kbd = 0;
     klog("wm: context menu closed");
 }
 
@@ -5642,9 +5648,18 @@ static int ctx_row_at(int mx, int my)
 /* Keep the panel on the work area. A right click near the bottom edge must
  * open the menu upward, or its last row would sit under the taskbar where no
  * click can reach it. */
+/* Le menu contextuel bureau ouvert : le clavier y envoie les fleches. */
+int desktop_ctx_menu_open(void)
+{
+    return ctx_open && ctx_kind == CTX_DESKTOP;
+}
+
 static void ctx_place(int mx, int my, int W, int H)
 {
     int h = ctx_height();
+    ctx_sel = -1;
+    ctx_sub_sel = -1;
+    ctx_kbd = 0;
 
     ctx_x = mx;
     ctx_y = my;
@@ -6351,6 +6366,7 @@ static void draw_ctx(int W, int H)
 {
     int h = ctx_height();
     int hot = ctx_row_at(mouse_x(), mouse_y());
+    if (hot < 0 && ctx_kbd) hot = ctx_sel;
     int active_sub = ctx_kind == CTX_DESKTOP ? ctx_sub : -1;
 
     gfx_shadow_round(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, 22, 7, 150);
@@ -6384,6 +6400,7 @@ static void draw_ctx(int W, int H)
         int n = ctx_sub_count();
         int sh = n * CTX_ROW + CTX_PAD * 2;
         int hover = ctx_sub_item_at(mouse_x(), mouse_y(), W, H);
+        if (hover < 0 && ctx_kbd) hover = ctx_sub_sel;
         gfx_shadow_round(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, 22, 7, 150);
         gfx_round_rect(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, C_CHROME_EDGE);
         gfx_round_rect(sx + 1, sy + 1, CTX_SUB_W - 2, sh - 2, WIN_RADIUS - 1, C_BODY);
@@ -8387,8 +8404,77 @@ int desktop_key_char(int ch)
     }
 
     if (ctx_open && ch == 27) {
+        if (ctx_kbd && ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            ctx_sub = -1;
+            ctx_sub_sel = -1;
+            serial_write("wm: context key up menu\n");
+            painted_once = 0;
+            return 1;
+        }
         ctx_close();
         return 1;
+    }
+    if (ctx_open) {
+        int rows = ctx_rows();
+        int W = gfx_width(), H = gfx_height();
+        if (ch == 0x1F || ch == 0x1E) {
+            ctx_kbd = 1;
+            if (ctx_sub >= 0 && ctx_kind == CTX_DESKTOP) {
+                int n = ctx_sub_count();
+                if (ctx_sub_sel < 0) ctx_sub_sel = 0;
+                else ctx_sub_sel = (ctx_sub_sel + (ch == 0x1F ? 1 : n - 1)) % n;
+                serial_write("wm: context key sub ");
+                serial_write_dec((uint64_t)ctx_sub_sel);
+                serial_write("\n");
+            } else {
+                if (ctx_sel < 0) ctx_sel = (ch == 0x1F) ? 0 : rows - 1;
+                else ctx_sel = (ctx_sel + (ch == 0x1F ? 1 : rows - 1)) % rows;
+                serial_write("wm: context key row ");
+                serial_write_dec((uint64_t)ctx_sel);
+                serial_write(" ");
+                serial_write(ctx_label(ctx_sel));
+                serial_write("\n");
+            }
+            painted_once = 0;
+            return 1;
+        }
+        if (ch == 0x1D && ctx_kind == CTX_DESKTOP && ctx_sub < 0) {
+            ctx_kbd = 1;
+            if (ctx_sel == 0 || ctx_sel == 1 || ctx_sel == 3) {
+                ctx_sub = ctx_sel == 0 ? 0 : (ctx_sel == 1 ? 1 : 2);
+                ctx_sub_sel = 0;
+                serial_write("wm: context key submenu ");
+                serial_write(ctx_sub == 0 ? "affichage" : ctx_sub == 1 ? "trier" : "nouveau");
+                serial_write("\n");
+                painted_once = 0;
+                return 1;
+            }
+        }
+        if (ch == 0x1C && ctx_kbd && ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            ctx_sub = -1;
+            ctx_sub_sel = -1;
+            serial_write("wm: context key up menu\n");
+            painted_once = 0;
+            return 1;
+        }
+        if ((ch == '\n' || ch == '\r' || ch == ' ') && ctx_kbd) {
+            if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+                int item = ctx_sub_sel < 0 ? 0 : ctx_sub_sel;
+                serial_write("wm: context key activate sub ");
+                serial_write_dec((uint64_t)item);
+                serial_write("\n");
+                ctx_sub_act(item, W, H);
+                return 1;
+            }
+            int row = ctx_sel < 0 ? 0 : ctx_sel;
+            serial_write("wm: context key activate row ");
+            serial_write_dec((uint64_t)row);
+            serial_write(" ");
+            serial_write(ctx_label(row));
+            serial_write("\n");
+            ctx_act(row, W, H);
+            return 1;
+        }
     }
     if (notif_open && ch == 27) {
         notif_close();
