@@ -1,0 +1,258 @@
+/* WindClone — host test for the /bin/awk language engine (awk_core.h).
+ *
+ * Runs the full engine on the build machine: same parser, evaluator,
+ * regex bridge (uregex.h), fields, arrays and builtins the ring-3 tool uses.
+ * Build with `make test-cxx` or directly:
+ *   gcc -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user \
+ *       -o build/awk_host_test tests/cxx/awk_test.c
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#include <stdio.h>
+#include <string.h>
+
+#include "awk_core.h"
+
+static struct aw_engine eng;
+static char outbuf[32768];
+static int outlen;
+static int checks;
+static int failures;
+
+static void collect(void *ctx, const char *s, int len)
+{
+    (void)ctx;
+    for (int i = 0; i < len; i++) {
+        if (outlen < (int)sizeof outbuf - 1)
+            outbuf[outlen++] = s[i];
+    }
+    outbuf[outlen] = '\0';
+}
+
+static void fail_msg(const char *name, const char *detail)
+{
+    failures++;
+    printf("FAIL %s: %s\n", name, detail);
+}
+
+/* Run a program against newline-separated input.  Returns 0 on success. */
+static int run_awk(const char *program, const char *input, const char *expect,
+                   int expect_code, const char *name)
+{
+    checks++;
+    outlen = 0;
+    outbuf[0] = '\0';
+    aw_init(&eng, collect, NULL);
+    if (aw_parse(&eng, program) < 0) {
+        printf("FAIL %s: parse error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (aw_run_begin(&eng) < 0) {
+        printf("FAIL %s: BEGIN error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (!eng.exiting && input != NULL) {
+        char line[AW_LINE];
+        const char *p = input;
+        int first = 1;
+        while (*p != '\0' && !eng.exiting) {
+            const char *nl = p;
+            while (*nl != '\0' && *nl != '\n')
+                nl++;
+            int len = (int)(nl - p);
+            if (len >= (int)sizeof line)
+                len = (int)sizeof line - 1;
+            memcpy(line, p, (size_t)len);
+            line[len] = '\0';
+            if (aw_run_record(&eng, line, "test", first) < 0) {
+                printf("FAIL %s: runtime error: %s\n", name, eng.err);
+                failures++;
+                return -1;
+            }
+            first = 0;
+            if (*nl == '\0')
+                break;
+            p = nl + 1;
+        }
+    }
+    if (aw_run_end(&eng) < 0) {
+        printf("FAIL %s: END error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (strcmp(outbuf, expect) != 0) {
+        printf("FAIL %s: output mismatch\n  expected: %s\n  got:      %s\n",
+               name, expect, outbuf);
+        failures++;
+        return -1;
+    }
+    if (eng.exit_code != expect_code) {
+        printf("FAIL %s: exit code %d, expected %d\n", name, eng.exit_code,
+               expect_code);
+        failures++;
+        return -1;
+    }
+    return 0;
+}
+
+static void check_fail(const char *program, const char *input,
+                       const char *name)
+{
+    checks++;
+    outlen = 0;
+    outbuf[0] = '\0';
+    aw_init(&eng, collect, NULL);
+    if (aw_parse(&eng, program) < 0) {
+        return;                  /* parse error is the expected outcome */
+    }
+    if (aw_run_begin(&eng) < 0)
+        return;
+    if (!eng.exiting && input != NULL) {
+        if (aw_run_record(&eng, input, "test", 1) < 0)
+            return;
+    }
+    if (aw_run_end(&eng) < 0)
+        return;
+    fail_msg(name, "expected an error but the program succeeded");
+}
+
+int main(void)
+{
+    /* Fields, default print, patterns. */
+    run_awk("{ print $2, $1 }", "a b c\n", "b a\n", 0, "fields");
+    run_awk("/foo/", "foo bar\nbaz\nfoo\n", "foo bar\nfoo\n", 0,
+            "regex-pattern");
+    run_awk("/^[a-z]+$/ { print $0 }", "abc\n123\nxyz\n", "abc\nxyz\n", 0,
+            "regex-anchors-class");
+    run_awk("$1 ~ /^ab+c$/ { print NR, $0 }", "abc\nac\nabbbc\n", "1 abc\n3 abbbc\n",
+            0, "match-operator");
+    run_awk("$1 !~ /^x/ { print $1 }", "x1\ny2\nx3\nz4\n", "y2\nz4\n", 0,
+            "not-match-operator");
+
+    /* BEGIN, END, NR, NF, accumulators. */
+    run_awk("BEGIN { print \"start\" } { total += NF } END { print total, NR }",
+            "a b\nc\n", "start\n3 2\n", 0, "begin-end-nr-nf");
+
+    /* FS, OFS, ORS, field assignment and NF assignment. */
+    run_awk("BEGIN { FS=\":\"; OFS=\"-\" } { print $1, $2 }", "x:y\n",
+            "x-y\n", 0, "fs-ofs");
+    run_awk("BEGIN { ORS=\"|\" } { print $1 }", "a b\nc d\n", "a|c|", 0,
+            "ors");
+    run_awk("{ $2 = \"Z\"; print $0; print NF }", "a b c\n", "a Z c\n3\n", 0,
+            "assign-field");
+    run_awk("{ NF = 2; print; print NF }", "a b c\n", "a b\n2\n", 0,
+            "assign-nf");
+    run_awk("{ $0 = \"x y\"; print NF, $2 }", "a b c\n", "2 y\n", 0,
+            "assign-record");
+    run_awk("BEGIN { $0 = \"p q\"; print $1, NF }", NULL, "p 2\n", 0,
+            "assign-record-begin");
+
+    /* Arithmetic, comparisons, concatenation, ternary, increments. */
+    run_awk("{ print $1 + $2 * 3, $1 / 2, $1 % 3, ($1 > $2) }", "7 4\n",
+            "19 3 1 1\n", 0, "arithmetic");
+    run_awk("{ print $1 + 1, $1 - 2, -$2, !$2, ($2 && $3), ($2 || $3) }",
+            "5 0 1\n", "6 3 0 1 0 1\n", 0, "unary-logic");
+    run_awk("{ x = $1 $2; print x, (x ~ /^ab/ ? \"yes\" : \"no\") }",
+            "a b\n", "ab yes\n", 0, "concat-ternary");
+    run_awk("{ a = $1; b = $2; print (a < b), (a < 5), (a == 10), ($1 \"x\" < \"2x\") }",
+            "10 9\n", "0 0 1 1\n", 0, "numeric-vs-string-compare");
+    run_awk("{ i = 1; print i++, i, ++i, i--, i }", "x\n",
+            "1 2 3 3 2\n", 0, "increments");
+    run_awk("{ x = 5; x += 2; x *= 3; x -= 1; x /= 4; x %= 4; print x }",
+            "x\n", "1\n", 0, "compound-assignment");
+
+    /* Control flow. */
+    run_awk("{ i=0; while (i < 5) { i++; if (i == 2) continue; if (i == 4) break; s = s i } print s }",
+            "x\n", "13\n", 0, "while-break-continue");
+    run_awk("BEGIN { s=0; for (i=1; i<=10; i++) s+=i; print s }", NULL,
+            "55\n", 0, "for-loop");
+    run_awk("BEGIN { for (i=0; i<5; i++) { if (i==1) continue; if (i==4) break; print i } }",
+            NULL, "0\n2\n3\n", 0, "for-break-continue");
+    run_awk("{ if ($1 > 2) { print \"big\" } else if ($1 == 2) { print \"two\" } else { print \"small\" } }",
+            "3\n2\n1\n", "big\ntwo\nsmall\n", 0, "if-else");
+    run_awk("{ if ($1 > 2) print \"big\"; else print \"small\" }", "3\n1\n",
+            "big\nsmall\n", 0, "if-else-single");
+    run_awk("NR == 2 { next } NR == 3 { exit 3 } { print NR, $0 } END { print \"end\" }",
+            "a\nb\nc\nd\n", "1 a\nend\n", 3, "next-exit");
+
+    /* Arrays, split, for-in, in, delete. */
+    run_awk("BEGIN { n=split(\"a:b:c\", A, \":\"); for (i=1; i<=n; i++) print i, A[i]; print (\"2\" in A), (\"b\" in A); delete A[\"2\"]; print (\"2\" in A), n }",
+            NULL, "1 a\n2 b\n3 c\n1 0\n0 3\n", 0, "split-array");
+    run_awk("BEGIN { B[\"x\"]=1; B[\"y\"]=2; cnt=0; for (k in B) cnt++; print cnt, B[\"x\"] + B[\"y\"]; delete B; print (\"x\" in B) }",
+            NULL, "2 3\n0\n", 0, "for-in-delete");
+    run_awk("{ count[$1]++ } END { for (w in count) print w, count[w] }",
+            "b\na\nb\n", "b 2\na 1\n", 0, "associative-count");
+    run_awk("{ A[$1] = $2 } END { print A[\"k\"] }", "k v\n", "v\n", 0,
+            "array-assign");
+    run_awk("BEGIN { split(\"  one   two three \", W); print W[1], W[3] }",
+            NULL, "one three\n", 0, "split-whitespace");
+
+    /* printf, sprintf, format flags. */
+    run_awk("{ printf \"%-4s|%04d|%x|%X|%c|%s|%%\\n\", $1, $2, $2, $2, 65, sprintf(\"[%d]\", $2) }",
+            "hi 42\n", "hi  |0042|2a|2A|A|[42]|%\n", 0, "printf-sprintf");
+    run_awk("{ printf \"(%d)(%+d)(%s)(%.2s)(%o)\\n\", -7, 7, \"text\", \"abcdef\", 8 }",
+            "x\n", "(-7)(+7)(text)(ab)(10)\n", 0, "printf-flags");
+
+    /* String and numeric builtins. */
+    run_awk("BEGIN { print length(\"hello\"), substr(\"abcdef\", 2, 3), substr(\"abcdef\", 4), index(\"hello\", \"ll\"), tolower(\"AbC\"), toupper(\"xY\"), int(\"12abc\"), int(\"-7\") }",
+            NULL, "5 bcd def 3 abc XY 12 -7\n", 0, "builtins");
+    run_awk("{ print length }", "abcd\n", "4\n", 0, "length-no-parens");
+    run_awk("BEGIN { print index(\"hello\", \"zz\"), index(\"hello\", \"\") }",
+            NULL, "0 1\n", 0, "index-missing");
+
+    /* sub, gsub, match, RSTART/RLENGTH. */
+    run_awk("{ n = gsub(/o/, \"0\"); print n, $0; sub(/l+/, \"L\", $1); print $1; match($0, /0+/); print RSTART, RLENGTH }",
+            "hello world\n", "2 hell0 w0rld\nheL0\n4 1\n", 0,
+            "sub-gsub-match");
+    run_awk("{ gsub(/[0-9]+/, \"<&>\"); print }", "a12b3\n", "a<12>b<3>\n",
+            0, "gsub-ampersand");
+    run_awk("{ n = sub(/z/, \"y\"); print n, $0 }", "abc\n", "0 abc\n", 0,
+            "sub-no-match");
+    run_awk("{ sub(/b(c)/, \"[\\\\1]\", $0); print }", "abcd\n", "a[c]d\n", 0,
+            "sub-backref");
+
+    /* -v style variable injection before BEGIN. */
+    checks++;
+    outlen = 0;
+    outbuf[0] = '\0';
+    aw_init(&eng, collect, NULL);
+    aw_set_var_api(&eng, "x", "41");
+    if (aw_parse(&eng, "BEGIN { print x + 1 }") < 0 ||
+        aw_run_begin(&eng) < 0 || aw_run_end(&eng) < 0) {
+        fail_msg("var-injection", "unexpected error");
+    } else if (strcmp(outbuf, "42\n") != 0) {
+        fail_msg("var-injection", outbuf);
+    }
+
+    /* FILENAME and FNR reset per requested file. */
+    checks++;
+    outlen = 0;
+    outbuf[0] = '\0';
+    aw_init(&eng, collect, NULL);
+    if (aw_parse(&eng, "{ print FILENAME, FNR, NR }") < 0 ||
+        aw_run_begin(&eng) < 0 ||
+        aw_run_record(&eng, "a", "one", 1) < 0 ||
+        aw_run_record(&eng, "b", "one", 0) < 0 ||
+        aw_run_record(&eng, "c", "two", 1) < 0 ||
+        aw_run_end(&eng) < 0) {
+        fail_msg("filename-fnr", "unexpected error");
+    } else if (strcmp(outbuf, "one 1 1\none 2 2\ntwo 1 3\n") != 0) {
+        fail_msg("filename-fnr", outbuf);
+    }
+
+    /* Error paths: syntax errors and runtime errors must fail cleanly. */
+    check_fail("BEGIN { print \"unterminated }", NULL, "parse-unterminated");
+    check_fail("BEGIN { x = 1 / 0 }", NULL, "divide-by-zero");
+    check_fail("BEGIN { print nosuchfunc(1) }", NULL, "unknown-function");
+    check_fail("BEGIN { printf \"%f\\n\", 1 }", NULL, "printf-unsupported");
+    check_fail("BEGIN { x = }", NULL, "parse-missing-expression");
+
+    if (failures == 0) {
+        printf("awk_host_test: %d checks, 0 failures\n", checks);
+        return 0;
+    }
+    printf("awk_host_test: %d checks, %d failures\n", checks, failures);
+    return 1;
+}
