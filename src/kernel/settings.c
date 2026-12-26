@@ -243,6 +243,7 @@ static char upd_last[24];
 static char upd_result[128];
 static int  upd_pending = 0;
 static int  upd_retries = 0;     /* retries after an unreadable API reply */
+static int  upd_fallback = 0;    /* API answered 403: releases.atom tried */
 static int  upd_available = 0;   /* a newer version was found online */
 static int  upd_dl_pending = 0;  /* update package download in flight */
 static int  upd_staged = 0;      /* package staged in /update/staged.pkg */
@@ -2554,6 +2555,7 @@ void settings_load(void)
     upd_result[0] = '\0';
     upd_pending = 0;
     upd_retries = 0;
+    upd_fallback = 0;
     startpin_n = 0;
     startpin_init = 0;
     setting_dnd_on = 0;
@@ -3724,6 +3726,7 @@ static int upd_ver_cmp(const char *a, const char *b)
  * A local file /update.url (or /maj.url) still overrides it so tests and a
  * private mirror can point at another version.txt. */
 #define UPD_PUBLIC_API_URL "https://api.github.com/repos/cameleonnbss/windclone/releases?per_page=10"
+#define UPD_PUBLIC_FALLBACK_URL "https://github.com/cameleonnbss/windclone/releases.atom"
 #define UPD_PUBLIC_REPO_URL "https://github.com/cameleonnbss/windclone/releases/download"
 
 static void upd_read_url(char *out, int cap, char *source, int src_cap)
@@ -3805,6 +3808,35 @@ static int upd_extract_github_tag(const char *buf, char *out, int cap)
             while (ver[k] != '\0' && k < (int)sizeof best - 1) { best[k] = ver[k]; k++; }
             best[k] = '\0';
             found = 1;
+        }
+    }
+    if (!found) {
+        /* GitHub's Atom feed is not subject to the unauthenticated API rate
+         * limit; its entries link to /releases/tag/vX.Y.Z. */
+        const char *tag = "/releases/tag/v";
+        int taglen = 0;
+        while (tag[taglen]) taglen++;
+        scan = buf;
+        while (scan && *scan) {
+            const char *p = upd_find(scan, tag);
+            if (!p) break;
+            const char *v = p + taglen;
+            char ver[32];
+            int n = 0, digits = 0;
+            while ((*v >= '0' && *v <= '9') || *v == '.') {
+                if (*v >= '0' && *v <= '9') digits++;
+                if (n + 1 < (int)sizeof ver) ver[n++] = *v;
+                v++;
+            }
+            ver[n] = '\0';
+            scan = p + taglen;
+            if (n == 0 || digits == 0) continue;
+            if (!found || upd_ver_cmp(ver, best) > 0) {
+                int k = 0;
+                while (ver[k] != '\0' && k < (int)sizeof best - 1) { best[k] = ver[k]; k++; }
+                best[k] = '\0';
+                found = 1;
+            }
         }
     }
     if (!found) return 0;
@@ -4172,6 +4204,13 @@ static void settings_update_poll(void)
         desktop_request_paint();
         return;
     }
+    if (code == 403 && upd_source[0] == 'g' && !upd_fallback) {
+        upd_fallback = 1;
+        serial_write("settings: update online api 403 - fallback releases.atom\n");
+        vfs_remove("/net/updver");
+        if (net_start_fetch(UPD_PUBLIC_FALLBACK_URL, "net/updver"))
+            return;
+    }
     settings_update_fail(http_last_error(), code);
 }
 
@@ -4182,6 +4221,7 @@ static void settings_update_start(void)
     upd_read_url(url, (int)sizeof url, upd_source, (int)sizeof upd_source);
     set_copy(upd_ver_url, url, (int)sizeof upd_ver_url);
     upd_retries = 0;
+    upd_fallback = 0;
     vfs_remove("/net/updver");
     set_copy(upd_result, "Vérification en cours...", (int)sizeof upd_result);
     serial_write("settings: update online start ");

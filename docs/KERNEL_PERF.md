@@ -547,3 +547,12 @@ second `/bin/sh -c` (the first boot command stays under the shell lexer's
 the backup/findfile markers; the cmd prompt path (`shell_launch` on a typed
 line) was checked in a QEMU desktop run with a program window, exit code 0
 and the same backup/findfile output.
+
+## Public update channel fallback: releases.atom on API 403 (0.1.514)
+
+The Settings update check still fetches the GitHub Releases API first. When
+that request is refused with HTTP 403 (the unauthenticated API rate limit on
+shared runners), `settings_update_poll` retries once against
+`https://github.com/cameleonnbss/windclone/releases.atom` and the tag parser
+also accepts `/releases/tag/vX.Y.Z` links, keeping the same `github` source
+and `channel=github remote=...` markers.
