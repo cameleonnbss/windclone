@@ -57,6 +57,16 @@
 #define WIN32_API_GetProcAddress  31  /* kernel32 */
 #define WIN32_API_FreeLibrary     32  /* kernel32 */
 
-#define WIN32_API_COUNT            32
+/* --- kernel32.dll: threads and synchronization (v0.1.554) ------------ */
+#define WIN32_API_CreateThread             33  /* kernel32 */
+#define WIN32_API_ExitThread               34  /* kernel32 */
+#define WIN32_API_WaitForSingleObject      35  /* kernel32 */
+#define WIN32_API_InitializeCriticalSection 36 /* kernel32 */
+#define WIN32_API_EnterCriticalSection     37  /* kernel32 */
+#define WIN32_API_LeaveCriticalSection     38  /* kernel32 */
+#define WIN32_API_DeleteCriticalSection    39  /* kernel32 */
+#define WIN32_API_GetCurrentThreadId       40  /* kernel32 */
+
+#define WIN32_API_COUNT            40
 
 #endif

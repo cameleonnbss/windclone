@@ -325,9 +325,69 @@ def main():
                       165, 75, 560, 330)
         print("  ok  capture: captures/pe-dll-01.png")
 
+        # ---- 5. Win32 threads: CreateThread/WaitForSingleObject/CRITICAL --
+        print("[5] run /apps/HelloThreads.exe (CreateThread, ExitThread, WaitForSingleObject, critical section)")
+        mark = len(log_text())
+        mon.type_text("run /apps/HelloThreads.exe\n")
+        require(r"pe: exit=0", start=mark, timeout=60.0,
+                what="pe: exit=0 (threads)")
+        seg = log_text()[mark:]
+        if not re.search(r"pe: /apps/HelloThreads\.exe PE32\+ GUI image \d+ bytes, "
+                         r"\d+ sections, base 0x40000000, relocations [1-9]\d*", seg):
+            raise SystemExit("test-pe: threads exe summary missing:\n" + seg[-1500:])
+        require(r"win32: thread tid 2 stack 0x7004[0-9a-f]+", start=mark,
+                what="thread 1 has its own stack at 0x70040000")
+        require(r"win32: thread tid 3 stack 0x7008[0-9a-f]+", start=mark,
+                what="thread 2 stack")
+        require(r"win32: thread tid 4 stack 0x700c[0-9a-f]+", start=mark,
+                what="thread 3 stack")
+        require(r"win32: CreateThread start 0x40[0-9a-f]+ param 0x0 -> handle 0x2",
+                start=mark, what="CreateThread spinner -> handle 2")
+        sp = require(r"pe-threads: spinner counter=(\d+) wait=0", start=mark,
+                     timeout=40.0, what="spinner ran while main was in Sleep (real preemption)")
+        if int(sp.group(1)) < 50:
+            raise SystemExit("test-pe: spinner counter only %s, expected preemption"
+                             % sp.group(1))
+        require(r"win32: WaitForSingleObject 0x2 blocks tid 1", start=mark,
+                what="main blocked in WaitForSingleObject on the spinner")
+        require(r"win32: ExitThread tid 2 code 77", start=mark,
+                what="spinner ExitThread(77)")
+        for n in (1, 2, 3):
+            require(r"pe-threads: worker %d in critical section #%d tid=\d+" % (n, n),
+                    start=mark, timeout=40.0,
+                    what="worker %d entered critical section #%d" % (n, n))
+        require(r"win32: EnterCriticalSection blocks tid \d+", start=mark,
+                what="EnterCriticalSection blocked a waiter")
+        require(r"win32: LeaveCriticalSection wakes waiters", start=mark,
+                what="LeaveCriticalSection woke waiters")
+        require(r"win32: ExitThread tid 3 code 101", start=mark,
+                what="ExitThread code 101")
+        require(r"win32: ExitThread tid 4 code 102", start=mark,
+                what="ExitThread code 102")
+        require(r"win32: ExitThread tid 5 code 103", start=mark,
+                what="ExitThread code 103")
+        require(r"pe-threads: WaitForSingleObject = 0 0 0, order=1,2,3, seq=3",
+                start=mark, what="WaitForSingleObject joined the 3 workers in order")
+        require(r"pe-threads: joined 3 workers order=1,2,3", start=mark,
+                what="final join line")
+        require(r"win32: ExitThread tid 6 code 201", start=mark,
+                what="ExitThread contender code 201")
+        require(r"win32: ExitThread tid 8 code 203", start=mark,
+                what="ExitThread contender code 203")
+        require(r"pe-threads: contention ok, 3 contenders serialized", start=mark,
+                what="critical section serialized 3 contenders")
+        require(r"win32: CreateWindowExA hwnd 0x[0-9a-f]+ 320x160 title 'Win32 Threads PE'",
+                start=mark, what="CreateWindowExA 320x160 Win32 Threads PE")
+        require(r"win32: WM_PAINT hwnd 0x[0-9a-f]+", start=mark,
+                what="WM_PAINT painted the thread results")
+        time.sleep(1.0)
+        shot_crop_png(mon, os.path.join(h.CAPTURES, "pe-threads-01.png"),
+                      165, 75, 560, 330)
+        print("  ok  capture: captures/pe-threads-01.png")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
-              "all through WIN32.DLL")
+              "Win32 threads run/join in order, all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below

@@ -24,6 +24,7 @@
 #include "syscall.h"
 #include "usermode.h"
 #include "paging.h"
+#include "pmm.h"
 #include "vfs.h"
 #include "serial.h"
 #include "string.h"
@@ -99,6 +100,265 @@ struct win32_state {
 #define DLL_PROCESS_ATTACH 1
 
 static struct win32_state st;
+
+static int u_ok(uint64_t addr, uint64_t len, int write);
+static int u_read(uint64_t addr, void *dst, uint64_t len);
+static int u_write(uint64_t addr, const void *src, uint64_t len);
+static uint64_t wt_create_thread(uint64_t start, uint64_t param,
+                                 uint64_t lp_tid);
+
+/* --- Win32 threads (v0.1.554) ---------------------------------------- */
+/* A thread is a ring-3 context saved exactly like a syscall frame (the
+ * syscall stub's iretq resumes it), its own user stack, TEB/TLS pair and
+ * 64-byte entry thunk. The runtime switches threads inside Win32 calls
+ * (Sleep, WaitForSingleObject, critical sections, ExitThread) and from the
+ * timer tick (win32_timer_preempt) so a busy loop cannot starve the others. */
+#define WT_FREE     0
+#define WT_READY    1
+#define WT_RUNNING  2
+#define WT_BLOCKED  3
+#define WT_EXITED   4
+
+#define WT_WAIT_NONE   0
+#define WT_WAIT_SLEEP  1
+#define WT_WAIT_THREAD 2
+#define WT_WAIT_CS     3
+
+#define WAIT_OBJECT_0  0x00000000ULL
+#define WAIT_TIMEOUT   0x00000102ULL
+#define WAIT_FAILED    0xFFFFFFFFULL
+#define WAIT_INFINITE  0xFFFFFFFFULL
+
+struct wthread {
+    int used;
+    int state;
+    int tid;
+    uint64_t handle;           /* equal to tid */
+    uint64_t entry, param;
+    uint64_t stack_base, stack_top;
+    uint64_t teb, tls_block, tls_array;
+    struct syscall_frame ctx;
+    uint8_t fx[512] __attribute__((aligned(16)));
+    int fx_valid;
+    int exit_code;
+    int wait_kind;
+    uint64_t wait_arg;         /* handle waited on, or CRITICAL_SECTION address */
+    uint64_t deadline;         /* tick deadline, 0 = none */
+};
+
+static struct wthread threads[PE_MAX_WTHREADS];
+static int th_cur = -1;
+static int th_next_tid = 2;
+static int th_started;         /* 1 once CreateThread has run */
+static uint8_t th_fx_default[512] __attribute__((aligned(16)));
+static int th_thunk_mapped;
+
+/* Pages mapped for threads inside the Win32 runtime (thunk page, stacks, TEB
+ * and TLS pages). Freed in win32_end(); the PE loader never sees them. */
+#define WT_MAX_PAGES (PE_MAX_WTHREADS * (PE_WTHREAD_STACK_PAGES + 4) + 2)
+struct wt_page { uint64_t va, phys; };
+static struct wt_page wt_pages[WT_MAX_PAGES];
+static unsigned wt_npages;
+
+static int wt_map_frames(uint64_t va, unsigned count)
+{
+    for (unsigned i = 0; i < count; i++) {
+        if (wt_npages >= WT_MAX_PAGES)
+            return -1;
+        uint64_t phys = pmm_alloc_frame();
+        if (phys == 0)
+            return -1;
+        memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
+        paging_map_page(va + (uint64_t)i * 4096, phys, PTE_WRITE | PTE_USER);
+        wt_pages[wt_npages].va = va + (uint64_t)i * 4096;
+        wt_pages[wt_npages].phys = phys;
+        wt_npages++;
+    }
+    return 0;
+}
+
+static void wt_free_pages(void)
+{
+    for (unsigned i = 0; i < wt_npages; i++) {
+        paging_unmap_page(wt_pages[i].va);
+        pmm_free_frame(wt_pages[i].phys);
+    }
+    wt_npages = 0;
+}
+
+static inline void wt_fx_save(void *p)
+{
+    __asm__ volatile("fxsave64 (%0)" : : "r"(p) : "memory");
+}
+
+static inline void wt_fx_load(const void *p)
+{
+    __asm__ volatile("fxrstor64 (%0)" : : "r"(p) : "memory");
+}
+
+static void wt_wrmsr(uint32_t msr, uint64_t v)
+{
+    __asm__ volatile("wrmsr" : : "c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)));
+}
+
+static uint32_t wt_tid(void)
+{
+    if (th_cur < 0 || !threads[th_cur].used)
+        return 0;
+    return (uint32_t)threads[th_cur].tid;
+}
+
+static struct wthread *wt_find_handle(uint64_t h)
+{
+    for (unsigned i = 0; i < PE_MAX_WTHREADS; i++)
+        if (threads[i].used && threads[i].handle == h)
+            return &threads[i];
+    return NULL;
+}
+
+/* Make `t` runnable. Its saved frame resumes right after the syscall stub's
+ * int 0x80, so the value put in ctx.rax becomes the API's return value. */
+static void wt_ready(struct wthread *t, uint64_t ret)
+{
+    t->state = WT_READY;
+    t->wait_kind = WT_WAIT_NONE;
+    t->deadline = 0;
+    t->ctx.rax = ret;
+}
+
+static void wt_wake_deadlines(uint64_t now)
+{
+    for (unsigned i = 0; i < PE_MAX_WTHREADS; i++) {
+        struct wthread *t = &threads[i];
+        if (!t->used || t->state != WT_BLOCKED || t->deadline == 0 || now < t->deadline)
+            continue;
+        if (t->wait_kind == WT_WAIT_SLEEP)
+            wt_ready(t, 0);
+        else if (t->wait_kind == WT_WAIT_THREAD)
+            wt_ready(t, WAIT_TIMEOUT);
+    }
+}
+
+/* Wake every thread blocked on `handle` (its target has exited). */
+static void wt_wake_waiters(uint64_t handle)
+{
+    for (unsigned i = 0; i < PE_MAX_WTHREADS; i++) {
+        struct wthread *t = &threads[i];
+        if (t->used && t->state == WT_BLOCKED && t->wait_kind == WT_WAIT_THREAD &&
+            t->wait_arg == handle)
+            wt_ready(t, WAIT_OBJECT_0);
+    }
+}
+
+/* Try to take a CRITICAL_SECTION on behalf of thread `t`. The Windows x64
+ * layout is DebugInfo at +0, LockCount at +8, RecursionCount at +12,
+ * OwningThread at +16. A free section or one this thread already owns is
+ * taken; the fields are read/written as 32-bit words through u_read/u_write
+ * so the checks apply. */
+static int wt_cs_try_acquire(uint64_t addr, uint32_t tid)
+{
+    uint32_t lock = 0, rec = 0;
+    uint64_t owner = 0;
+    if (!u_ok(addr, 40, 1))
+        return 0;
+    if (!u_read(addr + 8, &lock, 4) || !u_read(addr + 12, &rec, 4) ||
+        !u_read(addr + 16, &owner, 8))
+        return 0;
+    if (owner != 0 && owner != (uint64_t)tid)
+        return 0;
+    owner = tid;
+    rec = rec + 1;
+    lock = 0;
+    if (!u_write(addr + 8, &lock, 4) || !u_write(addr + 12, &rec, 4) ||
+        !u_write(addr + 16, &owner, 8))
+        return 0;
+    return 1;
+}
+
+/* Round-robin pick of the next READY thread after `from`. */
+static int wt_pick(int from)
+{
+    for (int k = 1; k <= PE_MAX_WTHREADS; k++) {
+        int i = (from + k) % PE_MAX_WTHREADS;
+        if (threads[i].used && threads[i].state == WT_READY)
+            return i;
+    }
+    return -1;
+}
+
+/* Switch the saved frame `f` to the next READY thread. The caller has already
+ * set the current thread's state (BLOCKED, READY, EXITED) and, when it should
+ * be resumed later, saved its context. If nothing is READY the kernel waits
+ * for the nearest deadline with interrupts enabled. Returns 1 when `f` now
+ * resumes another thread; returns 0 on deadlock (nothing can ever wake). */
+static int wt_switch(struct syscall_frame *f)
+{
+    int c = th_cur;
+    for (;;) {
+        uint64_t now = timer_ticks();
+        wt_wake_deadlines(now);
+        int n = wt_pick(c);
+        if (n >= 0) {
+            th_cur = n;
+            threads[n].state = WT_RUNNING;
+            wt_wrmsr(0xC0000101u, threads[n].teb);
+            wt_fx_load(threads[n].fx_valid ? threads[n].fx : th_fx_default);
+            *f = threads[n].ctx;
+            return 1;
+        }
+        uint64_t next = 0;
+        for (unsigned i = 0; i < PE_MAX_WTHREADS; i++) {
+            struct wthread *t = &threads[i];
+            if (t->used && t->state == WT_BLOCKED && t->deadline != 0 &&
+                (next == 0 || t->deadline < next))
+                next = t->deadline;
+        }
+        if (next == 0)
+            return 0;
+        unsigned long flags;
+        __asm__ volatile("pushfq; pop %0" : "=r"(flags));
+        __asm__ volatile("sti");
+        while (timer_ticks() < next)
+            __asm__ volatile("pause");
+        if (!(flags & 0x200))
+            __asm__ volatile("cli");
+    }
+}
+
+static void wt_save_current(struct syscall_frame *f)
+{
+    int c = th_cur;
+    threads[c].ctx = *f;
+    wt_fx_save(threads[c].fx);
+    threads[c].fx_valid = 1;
+}
+
+static void wt_block_and_switch(struct syscall_frame *f, int kind,
+                                uint64_t arg, uint64_t deadline, uint64_t ret)
+{
+    int c = th_cur;
+    wt_save_current(f);
+    threads[c].ctx.rax = ret;
+    threads[c].state = WT_BLOCKED;
+    threads[c].wait_kind = kind;
+    threads[c].wait_arg = arg;
+    threads[c].deadline = deadline;
+    if (!wt_switch(f)) {
+        serial_write("win32: thread deadlock, ending process\n");
+        usermode_exit(1);
+    }
+}
+
+static void wt_emit32(uint8_t *b, unsigned *n, uint32_t v)
+{
+    b[(*n)++] = (uint8_t)v; b[(*n)++] = (uint8_t)(v >> 8);
+    b[(*n)++] = (uint8_t)(v >> 16); b[(*n)++] = (uint8_t)(v >> 24);
+}
+static void wt_emit64(uint8_t *b, unsigned *n, uint64_t v)
+{
+    wt_emit32(b, n, (uint32_t)v); wt_emit32(b, n, (uint32_t)(v >> 32));
+}
+
 
 /* --- user memory checks ---------------------------------------------- */
 static int u_ok(uint64_t addr, uint64_t len, int write)
@@ -523,19 +783,42 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         uint64_t ms = a1;
         if (ms > 10000)
             ms = 10000;
-        uint64_t ticks = (ms + 9) / 10;
-        if (ms > 0 && ticks == 0)
-            ticks = 1;
-        if (ticks == 0)
+        if (!th_started || th_cur < 0) {
+            /* single-thread program: keep the old busy wait */
+            uint64_t ticks = (ms + 9) / 10;
+            if (ms > 0 && ticks == 0)
+                ticks = 1;
+            if (ticks == 0)
+                return 0;
+            uint64_t end = timer_ticks() + ticks;
+            unsigned long flags;
+            __asm__ volatile("pushfq; pop %0" : "=r"(flags));
+            __asm__ volatile("sti");
+            while (timer_ticks() < end)
+                __asm__ volatile("pause");
+            if (!(flags & 0x200))
+                __asm__ volatile("cli");
             return 0;
-        uint64_t end = timer_ticks() + ticks;
-        unsigned long flags;
-        __asm__ volatile("pushfq; pop %0" : "=r"(flags));
-        __asm__ volatile("sti");
-        while (timer_ticks() < end)
-            __asm__ volatile("pause");
-        if (!(flags & 0x200))
-            __asm__ volatile("cli");
+        }
+        if (ms == 0) {
+            /* Sleep(0) yields the rest of the quantum if someone can run. */
+            int c = th_cur;
+            if (wt_pick(c) < 0)
+                return 0;
+            wt_save_current(f);
+            threads[c].ctx.rax = 0;
+            threads[c].state = WT_READY;
+            if (wt_switch(f)) {
+                *upcalled = 1;
+                return 0;
+            }
+            return 0;
+        }
+        uint64_t ticks = (ms + 9) / 10;
+        if (ticks == 0)
+            ticks = 1;
+        wt_block_and_switch(f, WT_WAIT_SLEEP, 0, timer_ticks() + ticks, 0);
+        *upcalled = 1;
         return 0;
     }
     case WIN32_API_GetTickCount:
@@ -886,6 +1169,130 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         raster_text(w, (int)(int32_t)a2, (int)(int32_t)a3, text, 0xFFFFFFu);
         return 1;
     }
+
+    /* --- kernel32: threads and synchronization (v0.1.554) --------------- */
+    case WIN32_API_CreateThread: {
+        uint64_t lp_tid = arg_on_stack(f, 6);
+        uint64_t h = wt_create_thread(a3, a4, lp_tid);
+        if (h == 0)
+            return 0;
+        serial_write("win32: CreateThread start ");
+        serial_write_hex(a3);
+        serial_write(" param ");
+        serial_write_hex(a4);
+        serial_write(" -> handle ");
+        serial_write_hex(h);
+        serial_write("\n");
+        return (int64_t)h;
+    }
+    case WIN32_API_ExitThread: {
+        int code = (int)(uint32_t)a1;
+        int c = th_cur;
+        serial_write("win32: ExitThread tid ");
+        serial_write_dec((uint64_t)threads[c].tid);
+        serial_write(" code ");
+        serial_write_signed(code);
+        serial_write("\n");
+        threads[c].exit_code = code;
+        threads[c].state = WT_EXITED;
+        threads[c].wait_kind = WT_WAIT_NONE;
+        threads[c].deadline = 0;
+        wt_wake_waiters(threads[c].handle);
+        if (c == 0) {
+            /* The main thread leaving ends the process, as on Windows. */
+            usermode_exit(code);
+            return 0;
+        }
+        if (!wt_switch(f)) {
+            serial_write("win32: last thread exited\n");
+            usermode_exit(code);
+        }
+        *upcalled = 1;
+        return 0;
+    }
+    case WIN32_API_WaitForSingleObject: {
+        uint64_t h = a1;
+        uint64_t ms = a2;
+        struct wthread *t = wt_find_handle(h);
+        if (t == NULL)
+            return (int64_t)WAIT_FAILED;
+        if (t->state == WT_EXITED) {
+            serial_write("win32: WaitForSingleObject ");
+            serial_write_hex(h);
+            serial_write(" signalled\n");
+            return (int64_t)WAIT_OBJECT_0;
+        }
+        if (ms == 0)
+            return (int64_t)WAIT_TIMEOUT;
+        uint64_t deadline = 0;
+        if (ms != WAIT_INFINITE) {
+            uint64_t ticks = (ms + 9) / 10;
+            deadline = timer_ticks() + (ticks ? ticks : 1);
+        }
+        serial_write("win32: WaitForSingleObject ");
+        serial_write_hex(h);
+        serial_write(" blocks tid ");
+        serial_write_dec((uint64_t)wt_tid());
+        serial_write("\n");
+        wt_block_and_switch(f, WT_WAIT_THREAD, h, deadline, WAIT_TIMEOUT);
+        *upcalled = 1;
+        return 0;
+    }
+    case WIN32_API_InitializeCriticalSection: {
+        uint32_t init[10];
+        memset(init, 0, sizeof init);
+        init[2] = 0xFFFFFFFFu;          /* LockCount = -1, RecursionCount = 0 */
+        init[4] = 0; init[5] = 0;       /* OwningThread = 0 */
+        if (!u_write(a1, init, sizeof init))
+            return 0;
+        return 1;
+    }
+    case WIN32_API_EnterCriticalSection: {
+        uint32_t tid = wt_tid();
+        if (!wt_cs_try_acquire(a1, tid)) {
+            serial_write("win32: EnterCriticalSection blocks tid ");
+            serial_write_dec((uint64_t)tid);
+            serial_write("\n");
+            wt_block_and_switch(f, WT_WAIT_CS, a1, 0, 0);
+            *upcalled = 1;
+            return 0;
+        }
+        return 0;
+    }
+    case WIN32_API_LeaveCriticalSection: {
+        uint32_t tid = wt_tid();
+        uint32_t lock = 0, rec = 0;
+        uint64_t owner = 0;
+        if (!u_read(a1 + 8, &lock, 4) || !u_read(a1 + 12, &rec, 4) ||
+            !u_read(a1 + 16, &owner, 8) || owner != (uint64_t)tid)
+            return 0;
+        if (rec > 0)
+            rec--;
+        if (rec == 0) {
+            owner = 0;
+            lock = 0xFFFFFFFFu;
+            u_write(a1 + 8, &lock, 4);
+            u_write(a1 + 12, &rec, 4);
+            u_write(a1 + 16, &owner, 8);
+            serial_write("win32: LeaveCriticalSection wakes waiters\n");
+            /* Hand the section to the first waiter that can take it. */
+            for (unsigned i = 0; i < PE_MAX_WTHREADS; i++) {
+                struct wthread *t = &threads[i];
+                if (t->used && t->state == WT_BLOCKED &&
+                    t->wait_kind == WT_WAIT_CS && t->wait_arg == a1) {
+                    if (wt_cs_try_acquire(a1, (uint32_t)t->tid))
+                        wt_ready(t, 0);
+                }
+            }
+        } else {
+            u_write(a1 + 12, &rec, 4);
+        }
+        return 0;
+    }
+    case WIN32_API_DeleteCriticalSection:
+        return 0;
+    case WIN32_API_GetCurrentThreadId:
+        return (int64_t)wt_tid();
     default:
         serial_write("win32: unknown api ");
         serial_write_dec(id);
@@ -894,10 +1301,142 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
 }
 
+/* CreateThread: map the stack and TEB/TLS pages, emit the 64-byte entry
+ * thunk that calls the thread function with the Win64 ABI and then raises
+ * ExitThread with its return value, and fill the initial ring-3 frame. */
+static void wt_put64(uint8_t *p, uint64_t v)
+{
+    memcpy(p, &v, 8);
+}
+static void wt_put32(uint8_t *p, uint32_t v)
+{
+    memcpy(p, &v, 4);
+}
+
+static uint64_t wt_create_thread(uint64_t start, uint64_t param,
+                                 uint64_t lp_tid)
+{
+    if (start < USER_BASE || start >= USER_ADDR_LIMIT) {
+        serial_write("win32: CreateThread refused bad start address\n");
+        return 0;
+    }
+    int slot = -1;
+    for (int i = 1; i < PE_MAX_WTHREADS; i++) {
+        if (!threads[i].used) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) {
+        serial_write("win32: CreateThread refused - thread table full\n");
+        return 0;
+    }
+    if (!th_thunk_mapped) {
+        if (wt_map_frames(PE_WTHREAD_THUNK_BASE, 1) != 0)
+            return 0;
+        th_thunk_mapped = 1;
+    }
+    uint64_t stack_base = PE_WTHREAD_STACK_START +
+                          (uint64_t)slot * PE_WTHREAD_STACK_STRIDE;
+    if (wt_map_frames(stack_base, PE_WTHREAD_STACK_PAGES) != 0)
+        return 0;
+    uint64_t meta = PE_WTHREAD_META_BASE +
+                    (uint64_t)slot * PE_WTHREAD_META_STRIDE;
+    if (wt_map_frames(meta, 3) != 0)
+        return 0;
+
+    struct wthread *t = &threads[slot];
+    memset(t, 0, sizeof *t);
+    t->used = 1;
+    t->state = WT_READY;
+    t->tid = th_next_tid++;
+    t->handle = (uint64_t)t->tid;
+    t->entry = start;
+    t->param = param;
+    t->stack_base = stack_base;
+    t->stack_top = stack_base + (uint64_t)PE_WTHREAD_STACK_PAGES * 4096;
+    t->teb = meta;
+    t->tls_block = meta + 0x1000;
+    t->tls_array = meta + 0x2000;
+
+    /* Private TLS block copied from the main thread's template when the
+     * program has a TLS directory; otherwise it stays zeroed. */
+    if (paging_translate(PE_TLS_BLOCK) != 0)
+        memcpy((void *)(uintptr_t)t->tls_block,
+               (const void *)(uintptr_t)PE_TLS_BLOCK, 4096);
+    wt_put64((uint8_t *)(uintptr_t)t->tls_array, t->tls_block);
+    uint8_t *teb = (uint8_t *)(uintptr_t)t->teb;
+    wt_put64(teb + 0x08, t->stack_top);          /* StackBase             */
+    wt_put64(teb + 0x10, t->stack_base);          /* StackLimit            */
+    wt_put64(teb + 0x30, t->teb);                 /* Self                  */
+    wt_put32(teb + 0x40, 1);                      /* UniqueProcess         */
+    wt_put32(teb + 0x48, (uint32_t)t->tid);       /* UniqueThread          */
+    wt_put64(teb + 0x58, t->tls_array);           /* TLS pointer array     */
+    wt_put64(teb + 0x60, PE_PEB_BASE);            /* PEB                   */
+
+    uint64_t thunk = PE_WTHREAD_THUNK_BASE + (uint64_t)slot * 64;
+    uint8_t *b = (uint8_t *)(uintptr_t)thunk;
+    unsigned n = 0;
+    b[n++] = 0x48; b[n++] = 0xB9; wt_emit64(b, &n, param);   /* mov rcx, param */
+    b[n++] = 0x48; b[n++] = 0x83; b[n++] = 0xEC; b[n++] = 0x28; /* sub rsp, 0x28 */
+    b[n++] = 0x48; b[n++] = 0xB8; wt_emit64(b, &n, start);   /* mov rax, start */
+    b[n++] = 0xFF; b[n++] = 0xD0;                            /* call rax       */
+    b[n++] = 0x89; b[n++] = 0xC1;                            /* mov ecx, eax   */
+    b[n++] = 0x41; b[n++] = 0xBA;
+    wt_emit32(b, &n, WIN32_API_ExitThread);                   /* mov r10d, id   */
+    b[n++] = 0xB8; wt_emit32(b, &n, 97);                     /* mov eax, 97    */
+    b[n++] = 0xCD; b[n++] = 0x80;                            /* int 0x80       */
+    b[n++] = 0xF4;                                           /* hlt            */
+
+    uint64_t rsp = t->stack_top - 8;
+    wt_put64((uint8_t *)(uintptr_t)rsp, 0);
+    memset(&t->ctx, 0, sizeof t->ctx);
+    t->ctx.rip = thunk;
+    t->ctx.cs = 0x23ULL;
+    t->ctx.rflags = 0x202ULL;
+    t->ctx.user_rsp = rsp;
+    t->ctx.user_ss = 0x1BULL;
+    memcpy(t->fx, th_fx_default, 512);
+    t->fx_valid = 1;
+
+    if (lp_tid != 0) {
+        uint32_t id = (uint32_t)t->tid;
+        if (u_ok(lp_tid, 4, 1))
+            u_write(lp_tid, &id, 4);
+    }
+    th_started = 1;
+    serial_write("win32: thread tid ");
+    serial_write_dec((uint64_t)t->tid);
+    serial_write(" stack ");
+    serial_write_hex(stack_base);
+    serial_write(" teb ");
+    serial_write_hex(t->teb);
+    serial_write("\n");
+    return t->handle;
+}
+
 /* --- entry points ---------------------------------------------------- */
 void win32_begin(const struct win32_run_info *info)
 {
     memset(&st, 0, sizeof st);
+    memset(threads, 0, sizeof threads);
+    wt_fx_save(th_fx_default);
+    th_cur = 0;
+    th_next_tid = 2;
+    th_started = 0;
+    th_thunk_mapped = 0;
+    wt_npages = 0;
+    threads[0].used = 1;
+    threads[0].state = WT_RUNNING;
+    threads[0].tid = 1;
+    threads[0].handle = 1;
+    threads[0].teb = PE_TEB_BASE;
+    threads[0].tls_block = PE_TLS_BLOCK;
+    threads[0].tls_array = PE_TLS_ARRAY;
+    threads[0].stack_base = USER_STACK_TOP - USER_STACK_SIZE;
+    threads[0].stack_top = USER_STACK_TOP;
+    memcpy(threads[0].fx, th_fx_default, 512);
+    threads[0].fx_valid = 1;
     st.active = 1;
     st.exe_base = info->exe_base;
     st.dll_base = info->dll_base;
@@ -920,7 +1459,36 @@ void win32_end(void)
             st.files[i].used = 0;
         }
     }
+    memset(threads, 0, sizeof threads);
+    wt_free_pages();
+    th_cur = -1;
+    th_started = 0;
     st.active = 0;
+}
+
+/* Timer tick: while several threads are alive, round-robin preempts the
+ * running one so a compute loop cannot starve the others (v0.1.554). */
+int win32_timer_preempt(struct syscall_frame *f)
+{
+    if (!st.active || !th_started || th_cur < 0 || (f->cs & 3) != 3)
+        return 0;
+    wt_wake_deadlines(timer_ticks());
+    int c = th_cur;
+    if (threads[c].state != WT_RUNNING)
+        return 0;
+    int n = wt_pick(c);
+    if (n < 0)
+        return 0;
+    threads[c].ctx = *f;
+    wt_fx_save(threads[c].fx);
+    threads[c].fx_valid = 1;
+    threads[c].state = WT_READY;
+    th_cur = n;
+    threads[n].state = WT_RUNNING;
+    wt_wrmsr(0xC0000101u, threads[n].teb);
+    wt_fx_load(threads[n].fx_valid ? threads[n].fx : th_fx_default);
+    *f = threads[n].ctx;
+    return 1;
 }
 
 int64_t win32_syscall(struct syscall_frame *f)
@@ -929,7 +1497,7 @@ int64_t win32_syscall(struct syscall_frame *f)
     int upcalled = 0;
     int64_t r = api_call(f, id, &upcalled);
     if (upcalled)
-        return 0;              /* f is rewritten: iretq enters the procedure */
+        return (int64_t)f->rax;   /* f rewritten: resume the new frame as is */
     return r;
 }
 

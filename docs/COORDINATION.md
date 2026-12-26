@@ -19,6 +19,7 @@ aucun force push.
 | 2026-12-26 | Buffy (WinCraft) | Issue #21 — WinCraft étape 14 : grottes, minerais par profondeur, torches et éclairage par blocs | `src/kernel/wincraft_caves.h`, `src/kernel/wincraft.c`, `src/kernel/version.h`, `tests/cxx/wincraft_caves_test.cpp`, `tools/wincraft-test.py`, `docs/WINCRAFT.md`, `plans/wincraft-spec.md`, `Makefile`, `captures/wincraft-17-torches.png`, `docs/COORDINATION.md` | 0.1.555 | livré sur `main` : test hôte `wincraft_caves_test` 77 vérifications vertes, ISO construite, E2E QEMU `wincraft-test.py` vert (grottes air=56607 lava=21284, 5 minerais, torche lumière 14), capture réelle 512×384 |
 
 | 2026-12-26 | navigateur | Issue #24 — onglets d'arrière-plan chargés immédiatement, indicateur par onglet, fermeture propre | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-bgtabs.png` | 0.1.554 | livré, harnais QEMU `edgetabbg`, `edgemidlink` et `edgetabs` verts sur l'ISO 0.1.554, `make test-cxx` vert, capture réelle `captures/edge-bgtabs.png` ; chargement immédiat mais séquentiel (le noyau ne mène qu'une requête réseau à la fois) ; ctrl+clic/maj+clic impossibles sans exposer les modificateurs dans l'ABI noyau (hors zone navigateur) |
+| 2026-12-26 | jeux/.exe | Issue #27 — threads Win32 (`CreateThread`, `ExitThread`, `WaitForSingleObject`, `Sleep` réel, `CRITICAL_SECTION`, `GetCurrentThreadId`), exemple `HelloThreads.exe` | `src/kernel/win32_api.h`, `src/kernel/win32.c`, `src/kernel/win32.h`, `src/kernel/version.h`, `Makefile`, `tools/mkinitrd.sh`, `tests/pe/hello_threads.c`, `tests/test-pe.py`, `docs/WIN32.md`, `docs/COORDINATION.md`, `captures/pe-threads-01.png` | 0.1.560 | livré sur `main`, build nasm/gcc/mingw OK, `tests/test-pe.py` vert en QEMU (spinner actif pendant Sleep, ordre 1,2,3 sous section critique, 3 threads en contention, jointure), capture réelle `captures/pe-threads-01.png` |
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #23 — Gestionnaire des tâches Windows 11 : tri des colonnes, graphique CPU, onglets, thème sombre | `src/kernel/taskmgr.c`, `tools/qemu-desktop.py`, `docs/TACHES.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/taches-*.png` | 0.1.556 | livré sur `main`, `make` OK, scénario QEMU `taskwin11` vert sur l'ISO réelle, 4 captures réelles |
 
@@ -58,10 +59,13 @@ aucun force push.
 ## Reste à faire (jeux / .exe)
 
 - Aucun fichier `wincraft*` touché par le lot jeux/.exe.
-- Prochaines pistes du lot jeux/.exe : threads Win32 (`CreateThread`,
-  `WaitForSingleObject`), SEH, contrôles souris/manette pour Doom, nouvelles
-  cartes ; limite actuelle de la DLL dynamique : 8 modules max, imports d'une
-  DLL dynamique seulement vers `WIN32.DLL`, pas de compteur de références.
+- Livrés : DLL dynamique PE (0.1.553), threads Win32 et section critique (0.1.560).
+- Prochaines pistes du lot jeux/.exe : SEH basique (`__try`/`__except`, division
+  par zéro et accès invalide capturés proprement), entrées jeux (souris
+  relative/absolue, boutons, molette, manette USB, Doom jouable clavier +
+  souris), nouvelles cartes WAD et Tetris/Solitaire avec scores persistants.
+- Limite actuelle des threads : 8 par programme, pas de mutex/événements, pas
+  de `GetExitCodeThread`.
 
 ## Reste à faire (WinCraft)
 

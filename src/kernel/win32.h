@@ -43,6 +43,23 @@ struct syscall_frame;
 #define PE_DLL_DYN_STRIDE 0x00800000ULL   /* 8 MiB per module                  */
 #define PE_MAX_DYNDLLS    8
 
+/* Win32 threads (v0.1.554): each thread gets its own 256 KiB user stack
+ * (slot i at PE_THREAD_STACK_BASE + i * PE_THREAD_STACK_STRIDE), a private
+ * TEB/TLS block pair (PE_THREAD_META_BASE + i * 0x4000) and a 64-byte entry
+ * thunk in a shared page (PE_THREAD_THUNK_BASE). */
+#define PE_MAX_WTHREADS         8
+#define PE_WTHREAD_STACK_START  0x70000000ULL
+#define PE_WTHREAD_STACK_STRIDE 0x00040000ULL
+#define PE_WTHREAD_STACK_PAGES  64
+#define PE_WTHREAD_META_BASE    0x66000000ULL
+#define PE_WTHREAD_META_STRIDE  0x00004000ULL
+#define PE_WTHREAD_THUNK_BASE   0x65000000ULL
+
+/* Timer-tick hook (v0.1.554): preempts between Win32 threads when more than
+ * one is alive. Called from the IRQ0 handler with the interrupted frame;
+ * returns 1 when the frame was rewritten to resume another thread. */
+int win32_timer_preempt(struct syscall_frame *f);
+
 /* What the loader tells the runtime before entering ring 3. */
 struct win32_run_info {
     uint64_t exe_base;
