@@ -475,6 +475,12 @@ static void keyboard_decode(uint8_t sc)
         sys_push(WC_SYS_FULLSCREEN);
         return;
     }
+    /* F9 (set-1 make 0x43): reading mode in the browser, sent as ESC [ 20 ~. */
+    if (!release && base == 0x43 && !ctrl_down && !alt_down && !shift_down && !win_down) {
+        static const char f9seq[] = "\x1b[20~";
+        for (int q = 0; q < 5; q++) kb_enqueue(f9seq[q]);
+        return;
+    }
 
     /* Browser zoom chords: Ctrl+= / Ctrl++ / keypad+ -> 29, Ctrl+- /
      * keypad- -> 30, Ctrl+0 / keypad0 -> 31. They are handled before the

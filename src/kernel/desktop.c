@@ -9387,7 +9387,6 @@ void desktop_key(int ev)
                 if (explorer_take_close(wins[fid].ex_inst)) close_window(fid);
                 painted_once = 0; break;
             }
-            if (toast_open) { toast_open = 0; painted_once = 0; break; }
             /* A console program that owns the keyboard receives Escape as
              * byte 27 so it can cancel its own operation (the browser stops
              * a load); a window that is not reading still closes. */
@@ -9397,6 +9396,7 @@ void desktop_key(int ev)
                 proc_input_wake(tp);
                 break;
             }
+            if (toast_open) { toast_open = 0; painted_once = 0; break; }
             int id = focused();
             if (id >= 0) close_window(id);
         }

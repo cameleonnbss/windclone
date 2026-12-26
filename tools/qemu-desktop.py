@@ -2534,6 +2534,86 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube-play-2.png")
         print("YOUTUBEPLAY DONE")
 
+    elif sc == "edgeui":
+        # Edge-like UI: address suggestions from history/favorites, favicons
+        # in tabs, home button, three-dot menu, reading mode, F11 fullscreen,
+        # history page.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/rich.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title WindClone Media", timeout=90)
+        mon.key("ctrl-d")
+        mark, _ = wait_serial_after(mark, r"browser: favorite http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mon.click(300, 133)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        # Type a prefix in the address bar: suggestions open from history.
+        mon.click(300, 133)
+        mark, _ = wait_serial_after(mark, r"browser: address click", timeout=20)
+        mon.type_text("rich")
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edge-suggest.png")
+        # Click the first suggestion row (client origin 155,106; content y 87).
+        mark = len(read_log())
+        mon.click(405, 193)
+        mark, _ = wait_serial_after(mark, r"browser: suggestion click http://10\.0\.2\.2:8080/rich\.html", timeout=20)
+        mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
+        # Second tab: two tabs with distinct favicons.
+        mon.key("ctrl-t")
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        mon.type_text("http://10.0.2.2:8080/second.html\n")
+        mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edge-tabs.png")
+        # Three-dot menu (content x 586..602, y 4..7 -> window 748,111).
+        mark = len(read_log())
+        mon.click(748, 111)
+        mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edge-menu.png")
+        # Item 5 = Mode lecture (content y = 12+4+4*21+10 = 110).
+        mark = len(read_log())
+        mon.click(655, 216)
+        mark, _ = wait_serial_after(mark, r"browser: menu click 5", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: reader on blocks=[1-9]\d*", timeout=15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edge-reader.png")
+        # F9 toggles reading mode off.
+        mark = len(read_log())
+        mon.key("f9")
+        mark, _ = wait_serial_after(mark, r"browser: reader off", timeout=15)
+        time.sleep(0.5)
+        # Home button (row 1, columns 36-41 -> content x 228, y 16).
+        mark = len(read_log())
+        mon.click(383, 122)
+        mark, _ = wait_serial_after(mark, r"browser: home click", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
+        # F11 fullscreen on/off.
+        mark = len(read_log())
+        mon.key("f11")
+        mark, _ = wait_serial_after(mark, r"browser: fullscreen on", timeout=15)
+        wait_serial_after(mark, r"wm: window fullscreen on", timeout=20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-edge-fullscreen.png")
+        mark = len(read_log())
+        mon.key("f11")
+        mark, _ = wait_serial_after(mark, r"browser: fullscreen off", timeout=15)
+        wait_serial_after(mark, r"wm: window fullscreen off", timeout=20)
+        # History page from the menu (item 3 = Historique, content y 68).
+        mark = len(read_log())
+        mon.click(748, 111)
+        mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
+        mark = len(read_log())
+        mon.click(655, 174)
+        mark, _ = wait_serial_after(mark, r"browser: menu click 3", timeout=15)
+        mark, _ = wait_serial_after(mark, r"browser: history page [1-9]\d*", timeout=15)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-edge-history.png")
+        print("EDGEUI OK: suggestions, favicons, home, menu, lecture, F11, historique")
+
     elif sc == "youtubestep":
         # Real YouTube: home page with decoded thumbnails, search from the
         # painted search box, results page, watch page and video playback.
@@ -11654,6 +11734,10 @@ MARKERS = {
     "cssmodern": ["browser: rendered", "browser: gfx modern", "browser: gfx hover settled"],
     "jsmodern": ["browser: rendered", "js: canvas create", "js: live callbacks",
                  "js: live dom", "js: fetch cors"],
+    "edgeui": ["browser: suggestion click http://10.0.2.2:8080/rich.html",
+               "browser: menu open", "browser: menu click 5", "browser: reader on blocks=",
+               "browser: reader off", "browser: home click", "browser: fullscreen on",
+               "browser: fullscreen off", "browser: history page"],
     "youtubestep": ["browser: title YouTube - Accueil", "browser: youtube search never gonna give you up",
                     "browser: youtube video", "browser: yt innertube client=ANDROID",
                     "vidplay: url", "vidplay: audio url", "vidplay: first frame",
@@ -25932,7 +26016,7 @@ def main():
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
-              "browserhttp", "cssmodern", "jsmodern"):
+              "browserhttp", "cssmodern", "jsmodern", "edgeui"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)

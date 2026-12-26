@@ -101,6 +101,8 @@ static int field_active = 0;
 static int fetched_is_page = 0;
 static char last_html[BR_LAST_MAX + 1];
 static int reader_chunk, reader_chunks;
+static int reader_mode;
+static int menu_open;
 static char tab_url[BR_TAB_MAX][BR_URL_MAX];
 static char tab_title[BR_TAB_MAX][BR_TITLE_MAX];
 static int tab_count = 1, tab_idx;
@@ -2426,6 +2428,11 @@ static unsigned long read_net_into(unsigned char *buf, unsigned long cap);
 static void submit_form(void);
 static void browser_play_inline(const char *vurl, const char *aurl);
 static void render_screen(void);
+static void tab_new(void);
+static void history_page(void);
+static void reader_toggle(void);
+static void fullscreen_toggle(void);
+static int home_esc(char *b, int n, int cap, const char *s);
 #include "browser_gfx.c"
 #include "browser_gfx_ui.c"
 #include "browser_sites.c"
@@ -6878,7 +6885,7 @@ static int fetch_post(const char *input, const char *body, int blen)
 
 /* --- input ------------------------------------------------------------ */
 
-static int esc_state;
+static int esc_state, esc_num;
 
 static void addr_insert(char c)
 {
@@ -7219,6 +7226,10 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         return;
     int row = pi->click_y / 11;
     int col = pi->click_x / 6;
+    if (menu_open) {
+        gfx_menu_click(pi->click_x, pi->click_y);
+        return;
+    }
     if (dl_busy) {
         if (row == 16 && col >= 50) {
             dl_cancel_req = 1;
@@ -7231,6 +7242,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     if (!img_mode) {
         /* Row 0 is the tab band: four 15-column slots. */
         if (row == 0) {
+            if (pi->click_x >= 578 && pi->click_x < 608) { menu_toggle(); return; }
             int t = col / 15;
             if (t >= 0 && t < tab_count && t != tab_idx)
                 tab_switch(t);
@@ -7247,6 +7259,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
             if (col >= 16 && col < 21) { fav_toggle_bar(); return; }
             if (col >= 21 && col < 26) { dl_toggle(); return; }
             if (col >= 26 && col < 35) { fav_page_open(); return; }
+            if (col >= 36 && col < 42) { wc_puts("browser: home click\n"); home_page(); return; }
         }
         /* Row 2 is the address bar: the star at the right edge adds the
          * current page to favorites, anywhere else edits the address. */
@@ -7372,17 +7385,204 @@ static void submit_form(void)
     fetch_url(target, 0);
 }
 
+static int reader_esc(char *out, int on, int cap, const char *s, int len)
+{
+    for (int i = 0; i < len && on < cap - 8; i++) {
+        char ch = s[i];
+        if (ch == '&') { out[on++] = '&'; out[on++] = 'a'; out[on++] = 'm'; out[on++] = 'p'; out[on++] = ';'; }
+        else if (ch == '<') { out[on++] = '&'; out[on++] = 'l'; out[on++] = 't'; out[on++] = ';'; }
+        else if (ch == '>') { out[on++] = '&'; out[on++] = 'g'; out[on++] = 't'; out[on++] = ';'; }
+        else if (ch == '\n' || ch == '\t' || ch == '\r') out[on++] = ' ';
+        else out[on++] = ch;
+    }
+    out[on] = '\0';
+    return on;
+}
+
+static void reader_text(int ni, char *out, int *on, int cap)
+{
+    if (ni < 0 || ni >= gd_n || *on >= cap - 16) return;
+    struct gd_node *n = &gd[ni];
+    if (n->type == 3) {
+        *on = reader_esc(out, *on, cap, &gd_txt[n->toff], (int)n->tlen);
+        return;
+    }
+    if (n->type != 1) return;
+    if (gd_tag_is(ni, "script") || gd_tag_is(ni, "style") || gd_tag_is(ni, "noscript") ||
+        gd_tag_is(ni, "svg") || gd_tag_is(ni, "nav"))
+        return;
+    for (int c = n->first; c >= 0; c = gd[c].next) reader_text(c, out, on, cap);
+}
+
+static void reader_blocks(int ni, char *out, int *on, int cap, int depth, int *blocks)
+{
+    if (ni < 0 || ni >= gd_n || depth > 24 || *on >= cap - 32) return;
+    struct gd_node *n = &gd[ni];
+    if (n->type != 1) return;
+    if (gd_tag_is(ni, "script") || gd_tag_is(ni, "style") || gd_tag_is(ni, "noscript") ||
+        gd_tag_is(ni, "svg") || gd_tag_is(ni, "nav") || gd_tag_is(ni, "footer"))
+        return;
+    const char *tag = 0;
+    if (gd_tag_is(ni, "h1")) tag = "h1";
+    else if (gd_tag_is(ni, "h2")) tag = "h2";
+    else if (gd_tag_is(ni, "h3")) tag = "h3";
+    else if (gd_tag_is(ni, "p")) tag = "p";
+    else if (gd_tag_is(ni, "li")) tag = "li";
+    else if (gd_tag_is(ni, "blockquote")) tag = "blockquote";
+    if (tag) {
+        *on = (int)app(out, (unsigned)*on, "<", (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, tag, (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, ">", (unsigned)cap);
+        reader_text(ni, out, on, cap);
+        *on = (int)app(out, (unsigned)*on, "</", (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, tag, (unsigned)cap);
+        *on = (int)app(out, (unsigned)*on, ">", (unsigned)cap);
+        (*blocks)++;
+        return;
+    }
+    for (int c = n->first; c >= 0; c = gd[c].next) reader_blocks(c, out, on, cap, depth + 1, blocks);
+}
+
+static void reader_toggle(void)
+{
+    menu_open = 0;
+    if (g_site_kind || fav_page || dl_open || img_mode || !page_mode || reader_chunks > 1 ||
+        !(starts(current_url, "http://") || starts(current_url, "https://"))) {
+        log_str("browser: reader unavailable", "");
+        scopy(status, sizeof status, "MODE LECTURE INDISPONIBLE SUR CETTE PAGE");
+        render_screen();
+        return;
+    }
+    if (!reader_mode) {
+        static char readerbuf[32768];
+        int on = 0;
+        const char *tb = title[0] ? title : current_url;
+        on = (int)app(readerbuf, 0, "<html><head><title>", sizeof readerbuf);
+        on = reader_esc(readerbuf, on, (int)sizeof readerbuf - 8, tb, slen(tb));
+        on = (int)app(readerbuf, (unsigned)on,
+                      "</title><style>body{font-family:sans-serif;background:#faf8f5;color:#1f2328;padding:24px}"
+                      "h1{color:#0f172a;font-size:24px}h2{color:#1e293b;font-size:19px}"
+                      "h3{color:#334155;font-size:16px}p{color:#1f2328;line-height:1.6}"
+                      "blockquote{color:#475569}.meta{color:#64748b}</style></head><body><h1>",
+                      sizeof readerbuf);
+        on = reader_esc(readerbuf, on, (int)sizeof readerbuf - 8, tb, slen(tb));
+        on = (int)app(readerbuf, (unsigned)on,
+                      "</h1><p class=\"meta\">Mode lecture WindClone Edge</p>", sizeof readerbuf);
+        int body = gd_root;
+        for (int c = gd[gd_root].first; c >= 0; c = gd[c].next) {
+            if (gd_tag_is(c, "html")) {
+                body = c;
+                for (int cc = gd[c].first; cc >= 0; cc = gd[cc].next)
+                    if (gd_tag_is(cc, "body")) { body = cc; break; }
+                break;
+            }
+            if (gd_tag_is(c, "body")) { body = c; break; }
+        }
+        int blocks = 0;
+        reader_blocks(body, readerbuf, &on, (int)sizeof readerbuf - 16, 0, &blocks);
+        on = (int)app(readerbuf, (unsigned)on, "</body></html>", sizeof readerbuf);
+        reader_mode = 1;
+        render_html(readerbuf);
+        scopy(addr, sizeof addr, current_url);
+        addr_len = slen(addr);
+        {
+            char lb[64];
+            unsigned n = app(lb, 0, "browser: reader on blocks=", sizeof lb);
+            n = app_dec(lb, n, (unsigned long)blocks, sizeof lb);
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+        }
+        scopy(status, sizeof status, "MODE LECTURE - F9 POUR QUITTER");
+        render_screen();
+        return;
+    }
+    reader_mode = 0;
+    render_html(page[0] ? page : last_html);
+    scopy(addr, sizeof addr, current_url);
+    addr_len = slen(addr);
+    log_str("browser: reader off", "");
+    scopy(status, sizeof status, "PAGE CHARGEE - MODE LECTURE QUITTE");
+    render_screen();
+}
+
+static void history_page(void)
+{
+    menu_open = 0;
+    int n = 0;
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "<html><head><title>Historique</title><style>h1{color:#0f172a}"
+        "p{color:#334155}a{color:#0969da}</style></head><body><h1>Historique</h1>");
+    if (recent_n == 0) {
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucune visite enregistree.</p>");
+    } else {
+        for (int i = 0; i < recent_n; i++) {
+            n = ini_put(homebuf, n, BR_INI_MAX, "<p><a href=\"");
+            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "\">");
+            n = home_esc(homebuf, n, BR_INI_MAX,
+                         recent_title[i][0] ? recent_title[i] : recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</a> - ");
+            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+            n = ini_put(homebuf, n, BR_INI_MAX, "</p>");
+        }
+    }
+    n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
+    render_html(homebuf);
+    scopy(title, sizeof title, "Historique");
+    scopy(addr, sizeof addr, "about:historique");
+    addr_len = slen(addr);
+    scopy(current_url, sizeof current_url, "about:historique");
+    current_secure = 0;
+    scopy(tab_url[tab_idx], BR_URL_MAX, "about:historique");
+    scopy(tab_title[tab_idx], sizeof tab_title[tab_idx], "Historique");
+    page_mode = 1;
+    addr_edit = 0;
+    fav_page = 0;
+    dl_open = 0;
+    {
+        char lb[64];
+        unsigned ln = app(lb, 0, "browser: history page ", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)recent_n, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    render_screen();
+}
+
+static void fullscreen_toggle(void)
+{
+    long r = wc_wm_fullscreen();
+    if (r == 1) {
+        log_str("browser: fullscreen on", "");
+        scopy(status, sizeof status, "PLEIN ECRAN - F11 POUR QUITTER");
+    } else if (r == 0) {
+        log_str("browser: fullscreen off", "");
+        scopy(status, sizeof status, "PAGE CHARGEE - F11 PLEIN ECRAN");
+    } else {
+        log_str("browser: fullscreen unavailable", "");
+    }
+    render_screen();
+}
+
 static void handle_key(unsigned char c)
 {
     if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
         return;
     if (esc_state == 1) {
-        esc_state = (c == '[') ? 2 : 0;
-        return;
+        if (c == '[') { esc_state = 2; esc_num = 0; return; }
+        /* A lone ESC followed by an ordinary key: let the key through. */
+        esc_state = 0;
     }
     if (esc_state == 2) {
-        if (c == '3') { esc_state = 3; return; }
+        if (c >= '0' && c <= '9') { esc_num = esc_num * 10 + (c - '0'); return; }
+        if (c == '~') {
+            esc_state = 0;
+            if (esc_num == 23) fullscreen_toggle();
+            else if (esc_num == 20) reader_toggle();
+            return;
+        }
         esc_state = 0;
+        if (esc_num != 0) return;
         if (!page_mode)
             return;
         if (c == 'D') hist_back();
@@ -7395,9 +7595,10 @@ static void handle_key(unsigned char c)
         }
         return;
     }
-    if (esc_state == 3) {
-        esc_state = 0;
-        (void)c;
+    if (menu_open && c == 27) {
+        menu_open = 0;
+        log_str("browser: menu close", "");
+        render_screen();
         return;
     }
     if (c == 6) {                      /* Ctrl+F: find in page */
@@ -7458,6 +7659,15 @@ static void handle_key(unsigned char c)
         render_screen();
         return;
     }
+    if (c == 27 && addr_edit) {
+        if (last_html[0] != '\0') {
+            addr_edit = 0;
+            page_mode = 1;
+            scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+            render_screen();
+        }
+        return;
+    }
     if (c == 27) { esc_state = 1; return; }
     if (c == 17)                       /* Ctrl+Q: close the browser */
         wc_exit(0);
@@ -7470,6 +7680,13 @@ static void handle_key(unsigned char c)
     /* Address editing and active form fields own Enter. The video shortcut
      * below only sees Enter once neither the bar nor a field is active. */
     if (addr_edit) {
+        if (c == 27 && last_html[0] != '\0') {
+            addr_edit = 0;
+            page_mode = 1;
+            scopy(status, sizeof status, "MODE PAGE - TAB POUR ADRESSE");
+            render_screen();
+            return;
+        }
         if (c == '\n') {
             if (addr_len > 0)
                 fetch_url(addr, 0);
@@ -7477,6 +7694,7 @@ static void handle_key(unsigned char c)
         }
         if (c == 8 || c == 127) {
             if (addr_len > 0) addr[--addr_len] = '\0';
+            render_screen();
             return;
         }
         if (c == 12) {
@@ -7495,8 +7713,10 @@ static void handle_key(unsigned char c)
             render_screen();
             return;
         }
-        if (c >= 32 && c < 127)
+        if (c >= 32 && c < 127) {
             addr_insert((char)c);
+            render_screen();
+        }
         return;
     }
 
