@@ -12,12 +12,12 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures procédurales, rendu 3D (raycast DDA en virgule fixe Q16.16), joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
 | `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre, options, pause, mort, inventaire, table de craft, coffre, HUD |
 | `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
-| `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 7 objets, des écrans et des actions |
+| `src/kernel/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
 | `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
 | `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
 | `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
 
-Le rendu se fait dans un tampon interne de 112×84 pixels, étiré à la fenêtre
+Le rendu se fait dans un tampon interne de 96×72 pixels, étiré à la fenêtre
 par le bureau. Ce choix tient plus de 20 images par seconde en 1024×768 sous
 QEMU sans carte graphique (émulation logicielle TCG).
 
@@ -71,6 +71,11 @@ Les bruitages et la musique sont synthétisés par programme et envoyés au
 contrôleur audio (SB16 quand il est présent ; en QEMU sans SB16 le jeu note
 `music enabled (SB16 absent)` et continue sans bloquer).
 
+Chaque mob a sa propre voix : fréquence et durée par type (poule, vache,
+cochon, mouton, villageois, creeper, zombie, squelette, araignée), jouée à
+l'apparition et à chaque dégât reçu ; le journal série note
+`wincraft: sfx mob_<nom>`.
+
 ## Tests
 
 ```sh
@@ -81,8 +86,10 @@ python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
 monde, casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
-ouvre la table (recettes 3×3), place un coffre et y dépose un objet, sauvegarde
-et recharge le monde, passe en plein écran, attend la nuit et les mobs, quitte,
+ouvre la table (recettes 3×3), place un coffre et y dépose un objet, fabrique
+un four, y fait fondre du fer, de l'or, du sable et de la pierre, sauvegarde
+et recharge le monde, passe en plein écran, attend la nuit et les mobs (et
+leurs sons), quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.
 

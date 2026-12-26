@@ -20,8 +20,8 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 8 | Fabrication : 2×2 (planches, bâtons, table, torche), table 3×3 (pioche, épée, four, coffre) | [x] | `wincraft-06-table-craft.png`, `wincraft_logic_test` |
 | 9 | Coffre (dépôt / retrait) ; four (cuisson fer / or / verre / pierre au charbon) | [x] | `wincraft-07-coffre.png`, `wincraft-13-four.png`, test E2E, `wincraft_logic_test` |
 | 10 | Survie : santé, faim, régénération, dégâts de chute, mort et réapparition | [~] | test E2E |
-| 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [~] | test E2E (`hostile mob behaviour observed`) |
-| 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [~] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png` |
+| 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [x] | `wincraft-15-mobs.png`, test E2E (`hostile mob behaviour observed`, `per-mob sounds fire`) |
+| 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [x] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png`, `wincraft-11-panorama.png` |
 
 ## Détail des étapes
 
@@ -90,16 +90,19 @@ dégâts de faim à 0, dégâts de chute, mort et réapparition.
 poursuit et frappe, squelette tire des flèches, araignée saute et grimpe, les
 passifs se promènent et sautent les marches ; 6 hostiles et 6 passifs au
 maximum ; apparition toutes les 2 s, la nuit pour les hostiles ; despawn hors
-zone. Reste : un son propre par mob.
+zone. Chaque type a sa propre voix (`mob_sfx_hz` / `mob_sfx_ms` : hauteur et
+durée par type), jouée à l'apparition et à chaque dégât reçu
+(`wincraft: sfx mob_<nom>`).
 
 ### 12. Sauvegarde, options, menu titre
 `/Users/user/WinCraft/world.wcd` (magie `0x32574357`, graine, heure, joueur,
 inventaire, coffre, blocs modifiés), `options.ini`, menu titre (Solo / Options
-/ Quitter + splash jaune), pause, options depuis le titre et la pause. Reste :
-panorama défilant du menu titre.
+/ Quitter + splash jaune), pause, options depuis le titre et la pause. Le
+panorama 512×256 du menu titre est peint par programme et défile en continu
+derrière le menu.
 
 ## Tests
 
 - Hôte : `make test-cxx` (dont `wincraft_logic_test`).
-- ISO : `python3 tools/wincraft-test.py windclone.iso` — 35 vérifications,
-  toutes vertes au commit 0.1.514.
+- ISO : `python3 tools/wincraft-test.py windclone.iso` — 55 vérifications,
+  toutes vertes au commit 0.1.533.

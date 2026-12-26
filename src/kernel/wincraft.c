@@ -1407,6 +1407,24 @@ static void sfx(int kind)
     if (audio_present()) audio_queue_beep(sfx_hz[kind], sfx_ms[kind]);
 }
 
+/* one voice per mob type: pitch and length differ so each mob reads apart */
+static const char *const mob_sfx_names[] = { "mob_creeper", "mob_zombie", "mob_skeleton",
+    "mob_spider", "mob_cow", "mob_pig", "mob_chicken", "mob_sheep", "mob_villager" };
+static const unsigned short mob_sfx_hz[] = { 420, 128, 880, 520, 150, 260, 700, 330, 210 };
+static const unsigned short mob_sfx_ms[] = { 180, 220, 50, 140, 300, 150, 70, 260, 200 };
+static void sfx_mob(int type)
+{
+    if (type < 0 || type >= MOB_TYPES) return;
+    if (!active || !wcui_opt_sound()) return;
+    if (wcui_screen() == WC_SC_TITLE) return;
+    serial_write("wincraft: sfx ");
+    serial_write(mob_sfx_names[type]);
+    serial_write("\n");
+    music_playing = 0;
+    music_resume_tick = (int)timer_ticks() + (mob_sfx_ms[type] / 10) + 8;
+    if (audio_present()) audio_queue_beep(mob_sfx_hz[type], mob_sfx_ms[type]);
+}
+
 static void music_update(void)
 {
     if (!active || !wcui_opt_sound() || wcui_screen() == WC_SC_TITLE) return;
@@ -1468,6 +1486,7 @@ static void spawn_mob(int type, int dist)
     serial_write(" dist=");
     serial_write_dec((uint64_t)dist);
     serial_write("\n");
+    sfx_mob(type);
 }
 
 static int mob_count(int hostile)
@@ -1567,7 +1586,7 @@ static int damage_mob(int i, int dmg)
     if (!m->alive) return 0;
     m->hp -= dmg;
     m->hurt = 15;
-    sfx(SFX_MOB);
+    sfx_mob(m->type);
     if (m->hp <= 0) {
         m->alive = 0;
         wincraft_log("mob killed");

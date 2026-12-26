@@ -508,6 +508,13 @@ def run(proc):
             fail("night frame rate below 20 fps: %r" % fps_n)
         if re.search(r"wincraft: (creeper explodes|zombie hit|spider hit|skeleton arrow at|arrow hit)", txt):
             print("PASS: hostile mob behaviour observed")
+        mob_sfx = re.findall(r"wincraft: sfx (mob_\w+)", txt)
+        if mob_sfx:
+            print("PASS: per-mob sounds fire (%s)" % ", ".join(sorted(set(mob_sfx))))
+        else:
+            fail("no per-mob sound fired at night")
+        time.sleep(3.0)
+        m.shot("/tmp/wc-b8-mobs.ppm")
 
     # ---- quit from pause, then launch from the Start menu --------------
     pos = len(log_text())
