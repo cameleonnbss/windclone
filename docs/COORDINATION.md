@@ -45,6 +45,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #42 — Explorateur : 8 scénarios manquants rejoués verts sur l'ISO 0.1.570 (copier/couper/coller, propriétés, adresse, arborescence, glisser-déposer) ; correctif `cmd_dir2` (tampon `here` pendant pour `dir /b` dans le cwd) | `src/kernel/shell.c`, `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/explorateur-proprietes.png`, `captures/explorateur-arborescence.png` | 0.1.570 | livré sur `main`, `make` OK, 8 scénarios QEMU verts sur l'ISO 0.1.570, 2 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #43 — Bloc-notes : `notedit`, `notesave`, `noteencoding`, `notestatut` rejoués verts sur l'ISO 0.1.571 (enregistrer/sous, annuler-rétablir, zoom/police, encodages, statut) | `docs/APPS-AUDIT.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/bloc-notes-edition.png`, `captures/bloc-notes-encodage.png` | 0.1.571 | livré sur `main`, `make` OK, 4 scénarios QEMU verts sur l'ISO 0.1.571, 2 captures réelles |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
