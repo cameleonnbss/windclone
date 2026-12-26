@@ -412,7 +412,7 @@ def tray_hidden_nitems(log=None):
 BTN_W, BTN_DY, BTN_H = 46, 0, 38
 TASK_X, TASK_W, TASK_GAP = 132, 168, 6
 START_X, START_W = 12, 110
-ICON_X, ICON_W = 28, 52
+ICON_X, ICON_W, ICON_H = 28, 52, 74
 MENU_X, MENU_W = START_X, 600
 MENU_HEADER_H, MENU_ITEM_H, MENU_FOOTER_H, MENU_GAP = 52, 26, 48, 8
 MENU_TILE_H, MENU_GRID_GAP, MENU_BTN_H, MENU_FREQ_H = 88, 6, 34, 76
@@ -1715,8 +1715,9 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: shortcut Alt\+F4 'Calculatrice'")
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
+        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser")
         mark = len(read_log())
-        mon.click(W // 2 + 40, 24 + 4 + 11)
+        _desk_menu_click(mon, W // 2, 24, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
 
     elif sc == "deleteoui":
@@ -2610,20 +2611,31 @@ def scenario_actions(sc, mon, W, H):
         # Create a text file on the desktop, delete it to trash, restore it.
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
-        mon.click(W // 2 + 40, 24 + 4 + 7 * 22)
+        _desk_menu_click(mon, W // 2, 24, 3, 1)   # Nouveau > Document texte
         wait_serial(r"desk: file created")
-        time.sleep(0.5)
-        mon.click(108 + ICON_W // 2, 28 + ICON_H // 2)
-        time.sleep(0.3)
-        mon.key("del")
-        wait_serial(r"trash: file listed")
-        # open explorer on Corbeille and restore
-        mon.double_click(ICON_X + ICON_W // 2, 348 + 30)
+        wait_serial(r"wm: notewin opened /Bureau/Nouveau document texte\.txt")
+        mon.key("alt-f4")                         # close the fresh Notepad over the desktop
+        wait_serial(r"wm: window closed")
+        time.sleep(0.4)
+        mon.type_text("EssaiSuppr")                # commit the inline desktop rename
+        mon.key("ret")
+        time.sleep(0.4)
+        # Use the file's own desktop context menu, like Windows.
+        mon.right_click(108 + 40, 28 + 40)
+        wait_serial(r"wm: context menu desktop")
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 4 * 22 + 11)  # Supprimer
+        wait_serial(r"wm: desktop file deleted EssaiSuppr")
+        # open Explorer, go to Corbeille and restore all
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         wait_serial(r"wm: explorer opened")
-        time.sleep(1.0)
-        mon.click(400, 215)
-        time.sleep(0.3)
-        mon.click(770, 118)
+        mon.click(500, 185)
+        wait_serial(r"wm: explorer address edit")
+        mon.type_text("Corbeille")
+        mon.key("ret")
+        wait_serial(r"wm: explorer address Corbeille")
+        time.sleep(0.7)
+        mon.type_text("a")
+        wait_serial(r"wm: explorer restore all")
         wait_serial(r"desk: file restored", timeout=30)
 
     elif sc == "localplay":
@@ -3858,7 +3870,7 @@ def scenario_actions(sc, mon, W, H):
         mon.right_click(700, 150)
         wait_serial(r"wm: context menu desktop")
         mark = len(read_log())
-        mon.click(740, 165)
+        _desk_menu_click(mon, 700, 150, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
         mon.click(134, 54)                         # select propsd.txt
         time.sleep(0.2)
@@ -4251,7 +4263,7 @@ def scenario_actions(sc, mon, W, H):
         mon.right_click(700, 150)
         wait_serial(r"wm: context menu desktop")
         mark = len(read_log())
-        mon.click(740, 150 + 4 + 11)
+        _desk_menu_click(mon, 700, 150, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
 
         mon.drag(134, 145, 0, -80)            # dragdrop.txt (slot 1) -> cible (slot 0)
@@ -4868,7 +4880,9 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "ctxmenu":
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
-        mon.click(W // 2 + 40, 24 + 4 + 2 * 22 + 11)   # Nouveau dossier
+        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser")
+        _desk_menu_click(mon, W // 2, 24, 3, 0)   # Nouveau > Dossier
+        wait_serial(r"wm: desktop submenu nouveau")
         wait_serial(r"wm: desktop new folder")
         mon.type_text("DossierTest")
         mon.key("ret")
@@ -11218,7 +11232,9 @@ MARKERS = {
                   "photo: opened Bureau"],
     "theme": ["wm: wallpaper style 2", "settings: theme dark", "wm: theme dark",
               "settings: values ", "theme=dark wall=2"],
-    "ctxmenu":   ["wm: context menu desktop", "wm: desktop new folder",
+    "ctxmenu":   ["wm: context menu desktop",
+                  "wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser",
+                  "wm: desktop submenu nouveau", "wm: desktop new folder",
                   "wm: desktop file deleted"],
     "alttab":    ["wm: switcher", "wm: switched to", "wm: switcher cancelled"],
     "snaprestore": ["wm: snapped", "wm: window restored"],
@@ -11390,7 +11406,8 @@ MARKERS = {
                   "wm: login layout azerty", "wm: login session layout=azerty password=0",
                   "wm: login locked", "wm: unlocked",
                   "wm: login session user=user"],
-    "settings": ["wm: desktop display settings", "settings: icon size 2",
+    "settings": ["wm: desktop personalize", "settings: page personalization",
+                 "settings: icon size 2",
                  "settings: accent 2", "settings: time format 12",
                  "settings: values iconsize=2 timeformat=12 accent=2"],
     "explorerview": ["wm: explorer restored path docs view 2 sort 3 asc 0",
@@ -11407,6 +11424,29 @@ MARKERS = {
                  "trash: moved jeter.txt",
                  "wm: desktop file moved garde.txt x=192 y=456",
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
+    "trashdesk": ["desk: file created", "wm: desktop file deleted EssaiSuppr",
+                  "desk: file restored"],
+    "exfileprops": ["wm: explorer context properties",
+                    "props: general name=fiche.txt type=Document texte size=8",
+                    "wm: explorer properties tab details",
+                    "props: details name=fiche.txt size=8",
+                    "wm: explorer properties tab general",
+                    "wm: explorer properties closed"],
+    "exfolderdrop": ["wm: drag cursor copy",
+                     "wm: explorer drop docs/DndLot/deplacer.txt -> docs/DndLot/cible/deplacer.txt",
+                     "explorer: drop move deplacer.txt",
+                     "wm: explorer drop docs/DndLot/copier.txt -> docs/DndLot/cible/copier.txt",
+                     "explorer: drop copy copier.txt",
+                     "wm: explorer drop docs/DndLot/sidebar.txt -> docs/sidebar.txt",
+                     "explorer: drop move sidebar.txt"],
+    "exfilemenu": ["wm: explorer context open with",
+                   "wm: explorer copy docs/MenuFichier/alpha.txt",
+                   "wm: explorer cut docs/MenuFichier/alpha.txt",
+                   "wm: explorer paste docs/MenuFichier/alpha.txt -> docs/MenuFichier/cible/alpha.txt",
+                   "wm: explorer rename docs/MenuFichier/beta.txt -> docs/MenuFichier/beta2.txt",
+                   "wm: explorer recycle docs/MenuFichier/alpha - Copie.txt -> Corbeille/alpha - Copie.txt",
+                   "wm: explorer properties beta2.txt",
+                   "wm: explorer properties tab details"],
     "explorer2": ["wm: explorer address docs", "wm: explorer address tmp",
                   "wm: explorer mkdir tmp/cible", "wm: explorer copy tmp/gros",
                   "wm: explorer paste tmp/gros -> tmp/gros - Copie",
@@ -12324,8 +12364,9 @@ def run_settings_scenario(iso, shot=None):
         # Desktop context menu -> Personnaliser opens the Personalisation page.
         mon.right_click(W // 2, 24)
         _settings_wait(log1, r"wm: context menu desktop", 30)
-        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
-        _settings_wait(log1, r"wm: desktop display settings", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait(log1, r"wm: desktop personalize", 30)
+        _settings_wait(log1, r"settings: page personalization", 30)
         # Icon size 56 px (index 2), then purple accent (index 2).
         mon.click(758, 381)
         _settings_wait(log1, r"settings: icon size 2", 30)
@@ -12609,8 +12650,9 @@ def run_theme_scenario(iso, shot=None):
     try:
         mon.right_click(W // 2, 24)
         _settings_wait(log1, r"wm: context menu desktop", 30)
-        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
-        _settings_wait(log1, r"wm: desktop display settings", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait(log1, r"wm: desktop personalize", 30)
+        _settings_wait(log1, r"settings: page personalization", 30)
         time.sleep(0.4)
         mon.click(614, 250)                    # wallpaper Aurore (style 2)
         _settings_wait(log1, r"settings: wallpaper 2", 30)
@@ -12724,6 +12766,19 @@ def _log_size(log):
         return 0
 
 
+def _desk_menu_click(mon, x, y, row, subrow=None, W=1024):
+    """Click a row of the Windows 11 desktop context menu (and its submenu).
+    Geometry mirrors desktop.c: CTX_ROW=22, CTX_PAD=4, submenu width=196."""
+    mon.click(x + 40, y + 4 + row * 22 + 11)
+    if subrow is not None:
+        time.sleep(0.25)
+        sx = x + 198
+        if sx + 196 > W - 4:
+            sx = x - 196 + 2
+        sy = y + 4 + row * 22 - 2 + 4 + subrow * 22 + 11
+        mon.click(sx + 98, sy)
+
+
 def _ui_term_type(mon, W, H, text):
     tw = min(TERM_W, W - 40)
     tx = W - tw - 48
@@ -12736,11 +12791,14 @@ def _ui_term_type(mon, W, H, text):
 def _ui_open_settings_page(mon, log, page_index, key):
     mon.right_click(512, 24)
     _settings_wait(log, r"wm: context menu desktop", 30)
-    mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)
-    _settings_wait(log, r"wm: desktop display settings", 30)
+    _desk_menu_click(mon, 512, 24, 6)
+    _settings_wait(log, r"wm: desktop personalize", 30)
+    _settings_wait(log, r"settings: page personalization", 30)
     time.sleep(0.3)
-    mon.click(191, 88 + 104 + page_index * 33 + 17)
-    _settings_wait(log, r"settings: page " + key, 30)
+    if page_index != 1:
+        mark = _log_size(log)
+        mon.click(191, 88 + 104 + page_index * 33 + 17)
+        _settings_wait_after(log, mark, r"settings: page " + key, 30)
     time.sleep(0.3)
 
 
@@ -13540,8 +13598,10 @@ def run_exmultiwindow_scenario(iso, shot=None):
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         mark = _log_size(log)
-        _ui_term_type(mon, W, H, "copy /docs/commandes.txt /tmp/glisse.txt\n")
-        _settings_wait_after(log, mark, r"shell: copied /docs/commandes\.txt -> /tmp/glisse\.txt \(486 bytes\)", 30)
+        _ui_term_type(mon, W, H, "md /tmp/exmulti\n")
+        _settings_wait_after(log, mark, r"shell: md tmp/exmulti", 30)
+        _ui_term_type(mon, W, H, "copy /docs/commandes.txt /tmp/exmulti/glisse.txt\n")
+        _settings_wait_after(log, mark, r"shell: copied /docs/commandes\.txt -> /tmp/exmulti/glisse\.txt \(486 bytes\)", 30)
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -13554,7 +13614,11 @@ def run_exmultiwindow_scenario(iso, shot=None):
         mon.type_text("C:/Program Files")
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer address bin", 20)
-        _settings_wait_after(log, mark, r"wm: explorer rows 4\d", 20)
+        # /bin now has 64+ entries (Unix base, 75 on 0.1.501), no longer the
+        # 4x of the old ISO; wait for a real listing and require a large count.
+        _, rows_m = _settings_wait_after(log, mark, r"wm: explorer rows (\d+)", 20)
+        if int(rows_m.group(1)) < 64:
+            raise SystemExit("exmultiwindow: expected a large /bin listing, got rows %s" % rows_m.group(1))
         time.sleep(0.4)
         mark = _log_size(log)
         mon.click(400, 245)
@@ -13580,13 +13644,13 @@ def run_exmultiwindow_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.qmp.chord("ctrl-l")
         _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
-        mon.type_text("C:/Users/user/Downloads")
+        mon.type_text("C:/Users/user/Downloads/exmulti")
         mon.key("ret")
-        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp rows=2", 20)
+        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp/exmulti rows=1", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(520, 321)
-        _settings_wait_after(log, mark, r"wm: explorer inst 2 path=tmp rows=2 sel=2 page=0", 20)
+        mon.click(520, 310)
+        _settings_wait_after(log, mark, r"wm: explorer select glisse\.txt", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-exmultiwindow.png")
         if shot:
@@ -13605,9 +13669,9 @@ def run_exmultiwindow_scenario(iso, shot=None):
         mon.key("alt-tab")
         _settings_wait_after(log, mark, r"wm: switched to 'Explorateur de fichiers \(2\)'", 20)
         time.sleep(0.4)
-        # Drag demo.bat from window 2 (tmp) into window 1 (docs, left pane).
+        # Drag glisse.txt from window 2 (tmp/exmulti) into window 1 (docs).
         mark = _log_size(log)
-        mon.drag(520, 321, -370, -21)
+        mon.drag(520, 310, -370, 11)
         _settings_wait_after(log, mark, r"wm: explorer drop .*glisse\.txt -> .*glisse\.txt", 20)
         _settings_wait_after(log, mark, r"explorer: drop move glisse\.txt", 20)
         time.sleep(0.4)
@@ -13949,6 +14013,90 @@ def run_dragbetween_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: dragbetween -> commandes.txt dragged from docs into docs/cible")
+
+
+def run_exfolderdrop_scenario(iso, shot=None):
+    """Explorer file drag and drop between folders: move onto a folder row,
+    Ctrl-drag copy with badge, and drop onto the Documents sidebar target."""
+    disk = _fresh_disk("exfolderdrop")
+    log, monp, qmpp = ("/tmp/wc-exfolderdrop.log", "/tmp/wc-exfolderdrop-mon", "/tmp/wc-exfolderdrop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /docs/DndLot\n", r"shell: md docs/DndLot"),
+            ("md /docs/DndLot/cible\n", r"shell: md docs/DndLot/cible"),
+            ("copy /docs/commandes.txt /docs/DndLot/deplacer.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/DndLot/deplacer\.txt \(486 bytes\)"),
+            ("copy /docs/commandes.txt /docs/DndLot/copier.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/DndLot/copier\.txt \(486 bytes\)"),
+            ("copy /docs/commandes.txt /docs/DndLot/sidebar.txt\n", r"shell: copied /docs/commandes\.txt -> /docs/DndLot/sidebar\.txt \(486 bytes\)"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            mon.type_text(cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/DndLot")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/DndLot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 4", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exfolderdrop-before.png")
+
+        # 1. Move deplacer.txt (row 2) onto cible (row 0).
+        mark = _log_size(log)
+        mon.drag(400, 297, 0, -52)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/deplacer\.txt -> docs/DndLot/cible/deplacer\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move deplacer\.txt", 20)
+        time.sleep(0.5)
+
+        # 2. Ctrl-drag copier.txt (row 1) onto cible (row 0): copy.
+        mark = _log_size(log)
+        mon.move_to(400, 271)
+        time.sleep(0.2)
+        mon.qmp.key_event("ctrl", True)
+        time.sleep(0.25)
+        mon.qmp.button("left", True)
+        time.sleep(0.3)
+        mon.move_rel(0, -26)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: drag cursor copy", 15)
+        mon.qmp.button("left", False)
+        time.sleep(0.4)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/copier\.txt -> docs/DndLot/cible/copier\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop copy copier\.txt", 20)
+        mon.qmp.key_event("ctrl", False)
+        time.sleep(0.4)
+
+        # 3. Drag sidebar.txt (row 2) onto Documents in the sidebar.
+        mark = _log_size(log)
+        mon.drag(400, 297, 140 - 400, 308 - 297)
+        _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/sidebar\.txt -> docs/sidebar\.txt", 20)
+        _settings_wait_after(log, mark, r"explorer: drop move sidebar\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfolderdrop-after.png")
+        if shot:
+            mon.shot(shot)
+
+        # Open cible: both moved and copied files are there.
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer enter docs/DndLot/cible", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-exfolderdrop-cible.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exfolderdrop -> deplacement vers sous-dossier, copie Ctrl+glisser, depot sur Documents de la barre laterale")
 
 
 def run_dirprops_scenario(iso, shot=None):
@@ -15226,8 +15374,9 @@ def run_datelangue_scenario(iso, shot=None):
         mark = _log_size(log1)
         mon.right_click(W // 2, 24)
         _settings_wait_after(log1, mark, r"wm: context menu desktop", 20)
-        mon.click(W // 2 + 40, 24 + 4 + 4 * 22 + 11)
-        _settings_wait_after(log1, mark, r"wm: desktop display settings", 20)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log1, mark, r"wm: desktop personalize", 20)
+        _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
         mon.click(205, 440)
@@ -15378,14 +15527,15 @@ def run_desksort_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 0 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 2)
         _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
         time.sleep(0.3)
-        # Trier par nom: aaa.txt comes before zzz.txt.
+        # Trier par > Nom: aaa.txt comes before zzz.txt.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 8 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 1, 0)
+        _settings_wait_after(log, mark, r"wm: desktop submenu trier", 20)
         _settings_wait_after(log, mark, r"wm: desktop sort by name", 20)
         _settings_wait_after(log, mark, r"desk: order ", 20)
         txt = open(log, errors="replace").read()
@@ -15394,11 +15544,12 @@ def run_desksort_scenario(iso, shot=None):
             raise SystemExit("desksort: created files missing from name order %r" % name_order)
         if name_order.index("aaa.txt") > name_order.index("zzz.txt"):
             raise SystemExit("desksort: name order wrong %r" % name_order)
-        # Trier par date: zzz.txt was created first, so it sorts before aaa.txt.
+        # Trier par > Date: zzz.txt was created first, so it sorts before aaa.txt.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 11 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 1, 1)
+        _settings_wait_after(log, mark, r"wm: desktop submenu trier", 20)
         _settings_wait_after(log, mark, r"wm: desktop sort by date", 20)
         _settings_wait_after(log, mark, r"desk: order ", 20)
         txt = open(log, errors="replace").read()
@@ -15407,11 +15558,12 @@ def run_desksort_scenario(iso, shot=None):
             raise SystemExit("desksort: date order wrong %r" % date_order)
         time.sleep(0.3)
         mon.shot("/tmp/wc-desksort-date.png")
-        # Aligner sur la grille: both files land on the grid in that order.
+        # Affichage > Aligner sur la grille: both files land on the grid in that order.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 1 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 0, 3)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
         _settings_wait_after(log, mark, r"wm: desktop aligned", 20)
         _settings_wait_after(log, mark, r"desk: aligned %d" % len(date_order), 20)
         for nm in ("aaa.txt", "zzz.txt"):
@@ -15419,11 +15571,12 @@ def run_desksort_scenario(iso, shot=None):
             ex = 108 + (idx // 4) * 80
             ey = 28 + (idx % 4) * 80
             _settings_wait_after(log, mark, (r"desk: align %s at %d,%d" % (re.escape(nm), ex, ey)).encode().decode(), 20)
-        # Taille des icones : grande (56 px).
+        # Affichage > Grandes icones (56 px).
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mon.click(552, 24 + 4 + 15 * 22 + 11)
+        _desk_menu_click(mon, 512, 24, 0, 2)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
         _settings_wait_after(log, mark, r"wm: desktop icon size 2", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-desksort.png")
@@ -15719,30 +15872,85 @@ def run_deskctx_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: icon rename ", 20)
         mon.key("ret")
         time.sleep(0.4)
+        # Complete Windows 11 desktop menu: all six entries are visible.
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-deskctx-zone.png")
+        # Affichage submenu: open, capture, then choose Grandes icones.
         mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 8 * 22 + 11)   # Trier par nom
-        _settings_wait_after(log, mark, r"wm: desktop sorted", 20)
-        mark = _log_size(log)
-        mon.right_click(512, 24)
-        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 11)            # Actualiser
-        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
-        mark = _log_size(log)
-        mon.right_click(512, 24)
-        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 4 * 22 + 11)   # Parametres d'affichage
-        _settings_wait_after(log, mark, r"wm: desktop display settings", 20)
+        mon.click(512 + 40, 24 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop submenu affichage", 20)
         time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-affichage.png")
+        mark = _log_size(log)
+        mon.click(710 + 98, 24 + 4 + 0 * 22 - 2 + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop icon size 2", 20)
+        # Trier par submenu: Nom, Date, Type, Taille.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop submenu trier", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-deskctx-trier.png")
+        mark = _log_size(log)
+        mon.click(710 + 98, 24 + 4 + 1 * 22 - 2 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop sort by name", 20)
+        _settings_wait_after(log, mark, r"desk: order ", 20)
+        # Actualiser.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
+        # Nouveau submenu: create a folder and name it.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 3 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop submenu nouveau", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-deskctx-nouveau.png")
+        mark = _log_size(log)
+        mon.click(710 + 98, 24 + 4 + 3 * 22 - 2 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop new folder", 20)
+        mon.type_text("Lot43Dossier")
+        mon.key("ret")
+        time.sleep(0.5)
+        # Parametres d'affichage -> Settings > Affichage (page 6).
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 5 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop display settings", 20)
+        _settings_wait_after(log, mark, r"settings: page display", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-display.png")
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        # Personnaliser -> Settings > Personnalisation (page 1).
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.click(512 + 40, 24 + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop personalize", 20)
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskctx-personnaliser.png")
+        if shot:
+            mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: deskctx -> icone Ouvrir/Renommer/Supprimer/Proprietes, zone Trier par nom/Actualiser/Parametres")
+    print("    ok: deskctx -> menus icone et bureau complets, sous-menus Affichage/Trier/Nouveau, Actualiser, Parametres d'affichage, Personnaliser")
 
 
 def run_navhist_scenario(iso, shot=None):
@@ -22861,6 +23069,217 @@ def run_exprops_scenario(iso, shot=None):
     print("    ok: exprops -> proprietes general/details completes, renommage en lot lot1..lot3, glisser-deposer vers une autre fenetre ouverte")
 
 
+def run_exfilemenu_scenario(iso, shot=None):
+    """Explorer right-click on a file: Ouvrir avec, Copier, Couper, Renommer,
+    Supprimer and Proprietes (General + Details), all from the context menu."""
+    disk = _fresh_disk("exfilemenu")
+    log, monp, qmpp = ("/tmp/wc-exfilemenu.log", "/tmp/wc-exfilemenu-mon", "/tmp/wc-exfilemenu-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + 80, ty + TITLE_H + 40)
+        time.sleep(0.3)
+        cmds = [
+            ("md /docs/MenuFichier\n", r"shell: md docs/MenuFichier"),
+            ("md /docs/MenuFichier/cible\n", r"shell: md docs/MenuFichier/cible"),
+            ("echo bonjour > /docs/MenuFichier/alpha.txt\n", r"shell: redirect '>' -> /docs/MenuFichier/alpha\.txt"),
+            ("echo monde > /docs/MenuFichier/beta.txt\n", r"shell: redirect '>' -> /docs/MenuFichier/beta\.txt"),
+        ]
+        for cmd, pat in cmds:
+            mark = _log_size(log)
+            mon.type_text(cmd)
+            _settings_wait_after(log, mark, pat, 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/MenuFichier")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/MenuFichier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        # 1. Ouvrir avec: context menu -> popup -> Bloc-notes.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-exfilemenu-menu.png")
+        mark = _log_size(log)
+        mon.click(450, 216)
+        _settings_wait_after(log, mark, r"wm: explorer context open with", 20)
+        _settings_wait_after(log, mark, r"wm: explorer open with docs/MenuFichier/alpha\.txt", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfilemenu-openwith.png")
+        mark = _log_size(log)
+        mon.click(480, 281)
+        _settings_wait_after(log, mark, r"wm: notewin opened docs/MenuFichier/alpha\.txt 8 bytes", 20)
+        time.sleep(0.4)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        # 2. Copier: context menu -> Coller dans le meme dossier.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 238)
+        _settings_wait_after(log, mark, r"wm: explorer context copy", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/MenuFichier/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 445)
+        _settings_wait_after(log, mark, r"wm: explorer context paste", 20)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/MenuFichier/alpha\.txt -> docs/MenuFichier/alpha - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=4 ", 20)
+        time.sleep(0.4)
+
+        # 3. Couper: context menu on alpha.txt (row 2), then paste in cible.
+        mark = _log_size(log)
+        mon.right_click(400, 297)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 260)
+        _settings_wait_after(log, mark, r"wm: explorer context cut", 20)
+        _settings_wait_after(log, mark, r"wm: explorer cut docs/MenuFichier/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer enter docs/MenuFichier/cible", 20)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 445)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/MenuFichier/alpha\.txt -> docs/MenuFichier/cible/alpha\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=1 total=8", 20)
+        time.sleep(0.4)
+        # Back to MenuFichier via Ctrl+L.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/MenuFichier")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/MenuFichier", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 3", 20)
+        time.sleep(0.4)
+
+        # 4. Renommer: beta.txt is row 2 (cible, alpha - Copie.txt, beta.txt).
+        mark = _log_size(log)
+        mon.right_click(400, 297)
+        _settings_wait_after(log, mark, r"wm: explorer context menu beta\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 304)
+        _settings_wait_after(log, mark, r"wm: explorer context rename", 20)
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("beta2.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/MenuFichier/beta\.txt -> docs/MenuFichier/beta2\.txt", 20)
+        time.sleep(0.4)
+
+        # 5. Supprimer: alpha - Copie.txt (row 1) goes to the Recycle Bin.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu alpha - Copie\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 326)
+        _settings_wait_after(log, mark, r"wm: explorer context delete", 20)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/MenuFichier/alpha - Copie\.txt -> Corbeille/alpha - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=2 total=6", 20)
+        time.sleep(0.4)
+
+        # 6. Proprietes: beta2.txt (row 1), General then Details.
+        mark = _log_size(log)
+        mon.right_click(400, 271)
+        _settings_wait_after(log, mark, r"wm: explorer context menu beta2\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 348)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties beta2\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=beta2\.txt type=.* size=6 items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfilemenu-general.png")
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=beta2\.txt size=6 creation=\d{1,2}/\d{1,2}/\d{4} modification=\d{1,2}/\d{1,2}/\d{4} items=0 type=.* path=.* attributes=archive,writable", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfilemenu-details.png")
+        mark = _log_size(log)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exfilemenu -> clic droit fichier: Ouvrir avec, Copier, Couper, Renommer, Supprimer, Proprietes General/Details")
+
+
+def run_exfileprops_scenario(iso, shot=None):
+    """Explorer file Properties from the context menu: General tab, Details
+    tab, then back to General, with real size/date/path values."""
+    disk = _fresh_disk("exfileprops")
+    log, monp, qmpp = ("/tmp/wc-exfileprops.log", "/tmp/wc-exfileprops-mon", "/tmp/wc-exfileprops-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_term_type(mon, W, H, "md /docs/PropsLot\n")
+        _settings_wait(log, r"shell: md docs/PropsLot", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/PropsLot/fiche.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/PropsLot/fiche\.txt", 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/PropsLot")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/PropsLot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer context menu fiche\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 348)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties fiche\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=fiche\.txt type=Document texte size=8 items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfileprops-general.png")
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=fiche\.txt size=8 creation=\d{1,2}/\d{1,2}/\d{4} modification=\d{1,2}/\d{1,2}/\d{4} items=0 type=Document texte path=docs/PropsLot/fiche\.txt attributes=archive,writable", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfileprops-details.png")
+        mark = _log_size(log)
+        mon.click(332, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab general", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfileprops-general2.png")
+        mark = _log_size(log)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exfileprops -> Proprietes fichier: onglets General et Details, valeurs size/date/path, retour General")
+
+
 def run_appdefault_scenario(iso, shot=None):
     """Settings: installed apps list with sizes/uninstall, and default apps
     for every extension with persistence after reboot."""
@@ -25337,6 +25756,7 @@ def main():
     for name, fn in [
             ("newfolder", run_newfolder_scenario),
             ("dragbetween", run_dragbetween_scenario),
+            ("exfolderdrop", run_exfolderdrop_scenario),
             ("dirprops", run_dirprops_scenario),
             ("notedit", run_notedit_scenario),
             ("apps", run_apps_scenario),
@@ -25423,6 +25843,8 @@ def main():
             ("stickynotes", run_stickynotes_scenario),
             ("startsearch", run_startsearch_scenario),
             ("exprops", run_exprops_scenario),
+            ("exfilemenu", run_exfilemenu_scenario),
+            ("exfileprops", run_exfileprops_scenario),
             ("appdefault", run_appdefault_scenario),
             ("clippin", run_clippin_scenario),
             ("extabgestures", run_extabgestures_scenario),

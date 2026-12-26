@@ -67,6 +67,7 @@ static void open_fixed(int id);
 #include "startmenu.h"
 #include "installer.h"
 #include "paint.h"
+#include "wincraft.h"
 #include "taskmgr.h"
 #include "mediawin.h"
 #include "photowin.h"
@@ -189,7 +190,7 @@ static int taskbar_hidden = 0;
 enum { WIN_STATUS, WIN_TRASH, WIN_TERM, WIN_EXPLORER, WIN_SETTINGS, WIN_CALC, WIN_NOTE,
        WIN_PAINT, WIN_TASKMGR, WIN_EVENTLOG, WIN_MEDIA, WIN_PHOTOS, WIN_PDF, WIN_WORDPAD,
        WIN_WEATHER, WIN_RECORDER, WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
-       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_PROGRAM };
+       WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO, WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO, WIN_WINCRAFT, WIN_PROGRAM };
 enum { BTN_MIN, BTN_MAX, BTN_CLOSE, BTN_NONE };
 /* Which borders a press grabbed, as a bitmask: a corner sets two bits. The
  * body pass never produces RS_TOP (the title bar owns that edge this release). */
@@ -208,7 +209,7 @@ enum { SNAP_NONE, SNAP_LEFT, SNAP_RIGHT, SNAP_TL, SNAP_TR, SNAP_BL, SNAP_BR, SNA
  * the very same wins[]/order[] arrays the hit-test and compositing loops walk.
  * WC_PROG_WIN_MAX matches SHELL_PROG_MAX in shell.c: the shell hands out one
  * text slot at a time, and this is where the window that shows it lives. */
-#define WIN_FIXED        28
+#define WIN_FIXED        29
 #define WC_PROG_WIN_MAX  6
 #define WIN_TOTAL        (WIN_FIXED + WC_PROG_WIN_MAX)
 
@@ -344,7 +345,8 @@ static int order[WIN_TOTAL] = { WIN_STATUS, WIN_TERM, WIN_TRASH,
                                 WIN_CONTROL, WIN_REGEDIT, WIN_DEVMGR, WIN_EXPLORER2,
                                 WIN_SNIP, WIN_CALENDAR, WIN_CLOCK, WIN_VIDEO,
                                 WIN_CAMERA, WIN_CONTACTS, WIN_PHONE, WIN_TODO,
-                                28, 29, 30, 31, 32, 33 };  /* back -> front */
+                                WIN_WINCRAFT,
+                                29, 30, 31, 32, 33, 34 };  /* back -> front */
 static int dragging, grab_dx, grab_dy, drag_win;
 static int drag_restore = 0;
 static int drag_was_max = 0;   /* press on a maximised title; restore on move */
@@ -605,6 +607,35 @@ static int fullscreen_photo_active(void)
     int id = focused();
     return id >= 0 && wins[id].open && !wins[id].min &&
            wins[id].kind == WIN_PHOTOS && wins[id].fullscreen;
+}
+
+/* WinCraft in true fullscreen (F11): no chrome, no taskbar, clicks are game
+ * clicks. Unlike a ring-3 program window the game still needs the pointer. */
+static int fullscreen_wincraft_active(void)
+{
+    int id = focused();
+    return id >= 0 && wins[id].open && !wins[id].min &&
+           wins[id].kind == WIN_WINCRAFT && wins[id].fullscreen;
+}
+
+static void toggle_wincraft_fullscreen(int id)
+{
+    struct window *w = &wins[id];
+    int W = gfx_width(), H = gfx_height();
+    if (!w->fullscreen) {
+        w->fx = w->x; w->fy = w->y; w->fw = w->w; w->fh = w->h;
+        w->fs_prev_max = w->max;
+        w->max = 0; w->snap = SNAP_NONE;
+        w->fullscreen = 1;
+        w->x = 0; w->y = 0; w->w = W; w->h = H;
+    } else {
+        w->fullscreen = 0;
+        w->x = w->fx; w->y = w->fy; w->w = w->fw; w->h = w->fh;
+        w->max = w->fs_prev_max;
+    }
+    painted_once = 0;
+    serial_write(w->fullscreen ? "wm: fullscreen on\n" : "wm: fullscreen off\n");
+    klog("wm: wincraft fullscreen %s", w->fullscreen ? "on" : "off");
 }
 
 /* Who should the keyboard go to, in the window manager's opinion: the pid of the
@@ -1722,6 +1753,8 @@ int desktop_wants_frame(void)
         return 1;
     if (taskmgr_wants_frame())
         return 1;
+    if (wincraft_wants_frame())
+        return 1;
     if (dragging || resizing || drag_armed)
         return 1;
     if (fileclip_running())
@@ -1834,6 +1867,7 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (kind == WIN_CONTACTS) return WC_ICON_CONTACTS;
     if (kind == WIN_PHONE) return WC_ICON_PHONE;
     if (kind == WIN_TODO) return WC_ICON_TODO;
+    if (kind == WIN_WINCRAFT) return WC_ICON_WINCRAFT_APP;
     if (name_is(title, "calc"))         return WC_ICON_CALC_APP;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
@@ -1879,6 +1913,7 @@ static struct {
     { 188, 512, "Calculatrice", WIN_CALC, 1 },
     { 268, 512, "Paint", WIN_PAINT, 1 },
     { 188, 586, "Outil Capture", WIN_SNIP, 1 },
+    { 348, 512, "WinCraft", WIN_WINCRAFT, 1 },
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[16];
@@ -3240,6 +3275,12 @@ static void draw_window(const struct window *w, int front)
         phonewin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_TODO)
         todowin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_WINCRAFT) {
+        if (w->fullscreen)
+            wincraft_draw(w->x, w->y, w->w, w->h);
+        else
+            wincraft_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    }
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -5403,6 +5444,7 @@ enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE };
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
 static int ctx_x, ctx_y;
+static int ctx_sub;   /* -1 closed, 0 Affichage, 1 Trier par, 2 Nouveau */
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -5411,6 +5453,7 @@ static void ctx_close(void)
     if (!ctx_open)
         return;
     ctx_open = 0;
+    ctx_sub = -1;
     klog("wm: context menu closed");
 }
 
@@ -5421,7 +5464,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 16;
+        return 7;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -5473,22 +5516,13 @@ static const char *ctx_label(int row)
     }
 
     switch (row) {
-    case 0:  return "Actualiser";
-    case 1:  return "Aligner sur la grille";
-    case 8:  return "Trier par nom";
-    case 10: return "Trier par type";
-    case 11: return "Trier par date";
-    case 12: return "Trier par taille";
-    case 13: return "Taille des icones : petite";
-    case 14: return "Taille des icones : moyenne";
-    case 15: return "Taille des icones : grande";
-    case 2:  return "Nouveau dossier";
-    case 3:  return "Affichage";
-    case 4:  return tr("parametres_daffichage");
-    case 5:  return "Panneau de configuration";
-    case 6:  return "Editeur de registre";
-    case 7:  return "Nouveau document texte";
-    case 9:  return "Coller";
+    case 0: return "Affichage";
+    case 1: return "Trier par";
+    case 2: return "Actualiser";
+    case 3: return "Nouveau";
+    case 4: return "Coller";
+    case 5: return tr("parametres_daffichage");
+    case 6: return "Personnaliser";
     default: return "";
     }
 }
@@ -5522,6 +5556,73 @@ static void ctx_place(int mx, int my, int W, int H)
         ctx_x = 4;
     if (ctx_y < 4)
         ctx_y = 4;
+}
+
+/* Windows 11 submenus of the desktop context menu. The geometry is shared by
+ * the painter and the hit test so a click can never land on another row. */
+#define CTX_SUB_W 196
+static int ctx_sub_count(void)
+{
+    if (ctx_sub < 0 || ctx_sub > 2)
+        return 0;
+    return ctx_sub == 2 ? 2 : 4;
+}
+
+static const char *ctx_sub_label(int i)
+{
+    if (ctx_sub == 0) {
+        switch (i) {
+        case 0: return "Petites icones";
+        case 1: return "Icones moyennes";
+        case 2: return "Grandes icones";
+        default: return "Aligner sur la grille";
+        }
+    }
+    if (ctx_sub == 1) {
+        switch (i) {
+        case 0: return "Nom";
+        case 1: return "Date de modification";
+        case 2: return "Type";
+        default: return "Taille";
+        }
+    }
+    return i == 0 ? "Dossier" : "Document texte";
+}
+
+static void ctx_sub_rect(int W, int H, int *sx, int *sy)
+{
+    int n = ctx_sub_count();
+    int sw = CTX_SUB_W;
+    int sh = n * CTX_ROW + CTX_PAD * 2;
+    int parent_row = ctx_sub == 0 ? 0 : (ctx_sub == 1 ? 1 : 3);
+    int x = ctx_x + CTX_W - 2;
+    if (x + sw > W - 4)
+        x = ctx_x - sw + 2;
+    if (x < 4)
+        x = 4;
+    int y = ctx_y + CTX_PAD + parent_row * CTX_ROW - 2;
+    if (y + sh > H - TASKBAR_H - 4)
+        y = H - TASKBAR_H - 4 - sh;
+    if (y < 4)
+        y = 4;
+    *sx = x;
+    *sy = y;
+}
+
+static int ctx_sub_item_at(int mx, int my, int W, int H)
+{
+    if (ctx_kind != CTX_DESKTOP || ctx_sub < 0)
+        return -1;
+    int sx, sy;
+    ctx_sub_rect(W, H, &sx, &sy);
+    int n = ctx_sub_count();
+    if (mx < sx || mx >= sx + CTX_SUB_W ||
+        my < sy + CTX_PAD || my >= sy + CTX_PAD + n * CTX_ROW)
+        return -1;
+    int item = (my - sy - CTX_PAD) / CTX_ROW;
+    if (item < 0 || item >= n)
+        return -1;
+    return item;
 }
 
 /* One wallpaper rule, two entry points (Ctrl+Alt+W and the desktop menu), so
@@ -5681,7 +5782,7 @@ static void desk_align_all(int W, int H)
     painted_once = 0;
 }
 
-static void ctx_act(int row, int W, int H)
+static void ctx_act_legacy(int row, int W, int H)
 {
     int kind = ctx_kind;
     int id = ctx_win;
@@ -6056,24 +6157,134 @@ static void ctx_act(int row, int W, int H)
     }
 }
 
-static void draw_ctx(void)
+static void ctx_sub_act(int item, int W, int H)
+{
+    int sub = ctx_sub;
+    if (sub == 0) {
+        if (item == 0) ctx_act_legacy(13, W, H);
+        else if (item == 1) ctx_act_legacy(14, W, H);
+        else if (item == 2) ctx_act_legacy(15, W, H);
+        else ctx_act_legacy(1, W, H);
+    } else if (sub == 1) {
+        if (item == 0) ctx_act_legacy(8, W, H);
+        else if (item == 1) ctx_act_legacy(11, W, H);
+        else if (item == 2) ctx_act_legacy(10, W, H);
+        else ctx_act_legacy(12, W, H);
+    } else if (sub == 2) {
+        if (item == 0) ctx_act_legacy(2, W, H);
+        else ctx_act_legacy(7, W, H);
+    } else {
+        ctx_close();
+    }
+    painted_once = 0;
+}
+
+static void ctx_act(int row, int W, int H)
+{
+    if (ctx_kind == CTX_DESKTOP) {
+        if (row == 0) {
+            ctx_sub = 0;
+            klog("wm: desktop submenu affichage");
+            painted_once = 0;
+            return;
+        }
+        if (row == 1) {
+            ctx_sub = 1;
+            klog("wm: desktop submenu trier");
+            painted_once = 0;
+            return;
+        }
+        if (row == 2) {
+            ctx_act_legacy(0, W, H);
+            return;
+        }
+        if (row == 3) {
+            ctx_sub = 2;
+            klog("wm: desktop submenu nouveau");
+            painted_once = 0;
+            return;
+        }
+        if (row == 4) {
+            ctx_act_legacy(9, W, H);
+            return;
+        }
+        if (row == 5) {
+            ctx_close();
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            settings_open_page(6);
+            serial_write("wm: desktop display settings\n");
+            painted_once = 0;
+            return;
+        }
+        if (row == 6) {
+            ctx_close();
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
+            settings_open_page(1);
+            serial_write("wm: desktop personalize\n");
+            painted_once = 0;
+            return;
+        }
+        return;
+    }
+    ctx_act_legacy(row, W, H);
+}
+
+static void draw_ctx(int W, int H)
 {
     int h = ctx_height();
     int hot = ctx_row_at(mouse_x(), mouse_y());
+    int active_sub = ctx_kind == CTX_DESKTOP ? ctx_sub : -1;
 
     gfx_shadow_round(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, 22, 7, 150);
     gfx_round_rect(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, C_CHROME_EDGE);
     gfx_round_rect(ctx_x + 1, ctx_y + 1, CTX_W - 2, h - 2,
                    WIN_RADIUS - 1, C_BODY);
 
+    if (ctx_kind == CTX_DESKTOP) {
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 4 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 5 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+    }
+
     for (int i = 0; i < ctx_rows(); i++) {
         int ry = ctx_y + CTX_PAD + i * CTX_ROW;
-        if (i == hot)
+        int row_open = (ctx_kind == CTX_DESKTOP) &&
+                       ((i == 0 && active_sub == 0) || (i == 1 && active_sub == 1) ||
+                        (i == 3 && active_sub == 2));
+        if (i == hot || row_open)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
         uint32_t col = C_INK;
-        if (i == 9 && fileclip_count() <= 0) col = C_MUTED;
+        if (ctx_kind == CTX_DESKTOP && i == 4 && fileclip_count() <= 0) col = C_MUTED;
         if (ctx_kind == CTX_ICON && icons[ctx_icon].win == WIN_TRASH && i == 2 && trash_count() == 0) col = C_MUTED;
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
+        if (ctx_kind == CTX_DESKTOP && (i == 0 || i == 1 || i == 3))
+            gfx_text_ui(ctx_x + CTX_W - 18, ry + 8, ">", C_MUTED);
+    }
+
+    if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+        int sx, sy;
+        ctx_sub_rect(W, H, &sx, &sy);
+        int n = ctx_sub_count();
+        int sh = n * CTX_ROW + CTX_PAD * 2;
+        int hover = ctx_sub_item_at(mouse_x(), mouse_y(), W, H);
+        gfx_shadow_round(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, 22, 7, 150);
+        gfx_round_rect(sx, sy, CTX_SUB_W, sh, WIN_RADIUS, C_CHROME_EDGE);
+        gfx_round_rect(sx + 1, sy + 1, CTX_SUB_W - 2, sh - 2, WIN_RADIUS - 1, C_BODY);
+        for (int i = 0; i < n; i++) {
+            int iy = sy + CTX_PAD + i * CTX_ROW;
+            if (i == hover)
+                gfx_round_rect(sx + 4, iy, CTX_SUB_W - 8, CTX_ROW - 2, 4, C_HOVER);
+            gfx_text_ui(sx + 12, iy + 8, ctx_sub_label(i), C_INK);
+            int active = 0;
+            if (ctx_sub == 0 && i < 3) active = desktop_icon_size == i;
+            else if (ctx_sub == 1) {
+                int mode = i == 0 ? 1 : (i == 1 ? 3 : (i == 2 ? 2 : 4));
+                active = desktop_sort_mode == mode;
+            }
+            if (active)
+                gfx_text_ui(sx + CTX_SUB_W - 16, iy + 8, "•", C_ACCENT);
+        }
     }
 }
 
@@ -6478,7 +6689,8 @@ static void handle_right_press(int mx, int my, int W, int H)
     if (!gfx_ready())
         return;
     int on_taskbar = (my >= H - TASKBAR_H && my < H);
-    if (desktop_typing() && !startmenu_is_open() && !on_taskbar) {
+    int wc_focus = (focused() >= 0 && wins[focused()].kind == WIN_WINCRAFT);
+    if (desktop_typing() && !startmenu_is_open() && !on_taskbar && !wc_focus) {
         /* A right click on a window's maximise button still opens the snap
          * layout chooser even when that window is an application that owns
          * the keyboard (Notepad, Paint, ...). */
@@ -6668,6 +6880,7 @@ static void handle_right_press(int mx, int my, int W, int H)
         ctx_win = -1;
         ctx_x = mx;
         ctx_y = my - 2 * 22;
+        ctx_sub = -1;
         ctx_open = 1;
         ctx_place(ctx_x, ctx_y, W, H);
         painted_once = 0;
@@ -6705,10 +6918,13 @@ static void handle_right_press(int mx, int my, int W, int H)
         ctx_kind = id >= 0 ? CTX_TITLE : CTX_DESKTOP;
         ctx_win = id;
     }
+    ctx_sub = -1;
     ctx_open = 1;
     ctx_place(mx, my, W, H);
     painted_once = 0;
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
+    if (ctx_kind == CTX_DESKTOP)
+        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser\n");
 }
 
 /* --- the Run dialog (v0.1.73) ------------------------------------------
@@ -7343,7 +7559,7 @@ int desktop_typing(void)
                fk == WIN_PDF || fk == WIN_EVENTLOG || fk == WIN_CONTROL || fk == WIN_REGEDIT ||
                fk == WIN_DEVMGR || fk == WIN_SNIP || fk == WIN_CALENDAR || fk == WIN_CLOCK ||
                fk == WIN_VIDEO || fk == WIN_CAMERA || fk == WIN_CONTACTS ||
-               fk == WIN_PHONE || fk == WIN_TODO);
+               fk == WIN_PHONE || fk == WIN_TODO || fk == WIN_WINCRAFT);
     return gfx_ready() && (oobe_active || login_active || run_open || search_open ||
                            (win_is_explorer(focused()) && explorer_typing_inst(wins[focused()].ex_inst)) ||
                            settings_typing() || startmenu_is_open() || cal_open || install_active ||
@@ -7585,7 +7801,7 @@ int desktop_key_char(int ch)
             strcmp(line, "msinfo") != 0 && strcmp(line, "msinfo32") != 0 &&
             strcmp(line, "devmgr") != 0 && strcmp(line, "gestionnaire") != 0 &&
             strcmp(line, "explorer2") != 0 &&
-            strcmp(line, "snip") != 0 &&
+            strcmp(line, "snip") != 0 && strcmp(line, "wincraft") != 0 &&
             strcmp(line, "snippingtool") != 0 && strcmp(line, "calendar") != 0 &&
             strcmp(line, "calendrier") != 0 && strcmp(line, "clock") != 0 &&
             strcmp(line, "horloge") != 0 && strcmp(line, "video") != 0 &&
@@ -7692,6 +7908,9 @@ int desktop_key_char(int ch)
             } else if (strcmp(line, "phone") == 0 || strcmp(line, "telephone") == 0) {
                 serial_write("shell: running 'phone' from the prompt\n");
                 desktop_open_phone();
+            } else if (strcmp(line, "wincraft") == 0) {
+                serial_write("shell: running 'wincraft' from the prompt\n");
+                desktop_open_wincraft();
             } else if (strcmp(line, "todo") == 0 || strcmp(line, "taches") == 0) {
                 serial_write("shell: running 'todo' from the prompt\n");
                 desktop_open_todo();
@@ -7853,6 +8072,11 @@ int desktop_key_char(int ch)
     {
         int fid = focused();
         int fk = fid >= 0 ? wins[fid].kind : -1;
+        if (fk == WIN_WINCRAFT) {
+            wincraft_key(ch);
+            painted_once = 0;
+            return 1;
+        }
         if (fk == WIN_PAINT) {
             paint_key(ch);
             if (!paint_active()) close_window(fid); else painted_once = 0;
@@ -8245,6 +8469,9 @@ static void close_window(int id)
     }
     if (w->kind == WIN_TODO) {
         todowin_close();
+    }
+    if (w->kind == WIN_WINCRAFT) {
+        wincraft_close();
     }
     if (w->kind == WIN_PROGRAM) {
         serial_write("wm: program window closed '");
@@ -8835,6 +9062,7 @@ void desktop_key(int ev)
             ctx_win = id;
             ctx_x = wins[id].x;
             ctx_y = wins[id].y;
+            ctx_sub = -1;
             ctx_open = 1;
             ctx_place(ctx_x, ctx_y, W, H);
             painted_once = 0;
@@ -9096,6 +9324,11 @@ void desktop_key(int ev)
     }
 
     case WC_SYS_FULLSCREEN: {
+        if (fullscreen_wincraft_active() ||
+            (focused() >= 0 && wins[focused()].kind == WIN_WINCRAFT)) {
+            toggle_wincraft_fullscreen(focused());
+            break;
+        }
         if (focused() == WIN_PHOTOS) {
             desktop_photo_fullscreen_toggle();
             painted_once = 0;
@@ -9141,6 +9374,7 @@ void desktop_key(int ev)
             int fk = fid >= 0 ? wins[fid].kind : -1;
             /* Editors own Escape: it cancels a dialog, a selection or a
              * rectangle instead of closing the document. */
+            if (fk == WIN_WINCRAFT) { wincraft_key(27); painted_once = 0; break; }
             if (fk == WIN_NOTE) { notewin_key(27); painted_once = 0; break; }
             if (fk == WIN_WORDPAD) { wordpad_key(27); painted_once = 0; break; }
             if (fk == WIN_MEDIA) {
@@ -9231,6 +9465,7 @@ static void toggle_show_desktop(void)
 static void open_fixed(int id)
 {
     struct window *w = &wins[id];
+    if (id == WIN_WINCRAFT) wincraft_open();
     if (audio_present()) audio_beep(880, 40);
     w->open = 1;
     w->min = 0;
@@ -9299,6 +9534,11 @@ static void launch_program(const char *p)
     if (strcmp(p, "contacts") == 0) { desktop_open_contacts(); return; }
     if (strcmp(p, "phone") == 0 || strcmp(p, "telephone") == 0) { desktop_open_phone(); return; }
     if (strcmp(p, "todo") == 0 || strcmp(p, "taches") == 0) { desktop_open_todo(); return; }
+    if (strcmp(p, "wincraft") == 0 || strcmp(p, "wincraft.exe") == 0) {
+        serial_write("shell: launched 'wincraft' from the start menu\n");
+        desktop_open_wincraft();
+        return;
+    }
     if (strcmp(p, "browser") == 0) {
         shell_exec_line("browser");
         klog("wm: taskbar launched %s", p);
@@ -9438,6 +9678,11 @@ static void perform_menu_action(int action)
         if (strcmp(p, "todo") == 0 || strcmp(p, "taches") == 0) {
             serial_write("shell: launched 'todo' from the start menu\n");
             desktop_open_todo();
+            break;
+        }
+        if (strcmp(p, "wincraft") == 0) {
+            serial_write("shell: launched 'wincraft' from the start menu\n");
+            desktop_open_wincraft();
             break;
         }
         wins[WIN_TERM].open = 1;
@@ -10463,6 +10708,18 @@ static void handle_press(int mx, int my, int W, int H)
      * menu does: a row runs its action, anywhere else dismisses the panel and
      * stops there. */
     if (ctx_open) {
+        if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            int item = ctx_sub_item_at(mx, my, W, H);
+            if (item >= 0) {
+                ctx_sub_act(item, W, H);
+                return;
+            }
+            if (ctx_row_at(mx, my) < 0) {
+                ctx_close();
+                painted_once = 0;
+                return;
+            }
+        }
         int row = ctx_row_at(mx, my);
         if (row >= 0)
             ctx_act(row, W, H);
@@ -10874,6 +11131,16 @@ static void handle_press(int mx, int my, int W, int H)
     /* A fullscreen Photos window owns the whole screen too; clicks must not
      * reach the hidden taskbar while it is up. */
     if (fullscreen_photo_active()) {
+        painted_once = 0;
+        return;
+    }
+
+    /* WinCraft in fullscreen: every click is a game click. */
+    if (fullscreen_wincraft_active()) {
+        int fsid = focused();
+        struct window *fw = &wins[fsid];
+        wincraft_click(mx, my, 1, fw->x, fw->y, fw->w, fw->h);
+        sel_icon = -1;
         painted_once = 0;
         return;
     }
@@ -11295,6 +11562,11 @@ static void handle_press(int mx, int my, int W, int H)
         else if (w->kind == WIN_TODO)
             todowin_click(mx, my, w->x + 1, w->y + TITLE_H, w->w - 2,
                           w->h - TITLE_H - 1);
+        else if (w->kind == WIN_WINCRAFT) {
+            wincraft_click(mx, my, 1, w->x + 1, w->y + TITLE_H, w->w - 2,
+                           w->h - TITLE_H - 1);
+            painted_once = 0;
+        }
         return;
     }
 
@@ -11403,6 +11675,16 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_PAINT) {
                 open_fixed(WIN_PAINT);
                 paint_open();
+                klog("wm: %s opened from icon", icons[i].label);
+                klog("wm: window opened from icon");
+                sel_icon = -1;
+                icon_drag_armed = 0;
+                icon_drag_idx = -1;
+                painted_once = 0;
+                return;
+            }
+            if (w->kind == WIN_WINCRAFT) {
+                desktop_open_wincraft();
                 klog("wm: %s opened from icon", icons[i].label);
                 klog("wm: window opened from icon");
                 sel_icon = -1;
@@ -11677,6 +11959,13 @@ static void layout(void)
     wins[WIN_TODO].task  = "To Do";
     wins[WIN_TODO].kind  = WIN_TODO;
     wins[WIN_TODO].open  = 0;
+
+    wins[WIN_WINCRAFT].w = 820; wins[WIN_WINCRAFT].h = 620;
+    wins[WIN_WINCRAFT].x = 100; wins[WIN_WINCRAFT].y = 34;
+    wins[WIN_WINCRAFT].title = "WinCraft";
+    wins[WIN_WINCRAFT].task  = "WinCraft";
+    wins[WIN_WINCRAFT].kind  = WIN_WINCRAFT;
+    wins[WIN_WINCRAFT].open  = 0;
 
     wins[WIN_DEVMGR].w = 780;  wins[WIN_DEVMGR].h = 520;
     wins[WIN_DEVMGR].x = 120;  wins[WIN_DEVMGR].y = 75;
@@ -12485,6 +12774,13 @@ void desktop_open_todo(void)
     todowin_open();
     painted_once = 0;
     serial_write("todo: opened via shell\n");
+}
+
+void desktop_open_wincraft(void)
+{
+    open_fixed(WIN_WINCRAFT);
+    painted_once = 0;
+    serial_write("wm: wincraft opened via shell\n");
 }
 
 void desktop_open_note(const char *path)
@@ -13679,6 +13975,18 @@ void desktop_frame(void)
      * raw edge stays as a fallback for the first packet after boot. */
     int press = mouse_take_press() || (left && !prev_left);
     int right_press = mouse_take_right_press();
+    int right_owned = 0;
+    if (right_press) {
+        for (int wi = WIN_TOTAL - 1; wi >= 0; wi--) {
+            struct window *g = &wins[order[wi]];
+            if (!g->open || g->min || (g->desktop != -1 && g->desktop != current_desktop))
+                continue;
+            if (mx >= g->x && mx < g->x + g->w && my >= g->y && my < g->y + g->h) {
+                if (g->kind == WIN_WINCRAFT && focused() == order[wi]) right_owned = 1;
+                break;
+            }
+        }
+    }
     int mid_press = mouse_take_middle_press();
     int wheel = mouse_take_wheel();
     int mid_used = 0;
@@ -13740,6 +14048,19 @@ void desktop_frame(void)
     }
     if (wheel != 0) {
         int consumed = 0;
+        for (int wi2 = WIN_TOTAL - 1; wi2 >= 0 && !consumed; wi2--) {
+            struct window *g = &wins[order[wi2]];
+            if (!g->open || g->min || (g->desktop != -1 && g->desktop != current_desktop))
+                continue;
+            if (mx >= g->x && mx < g->x + g->w && my >= g->y && my < g->y + g->h) {
+                if (g->kind == WIN_WINCRAFT && focused() == order[wi2]) {
+                    wincraft_wheel(wheel);
+                    painted_once = 0;
+                    consumed = 1;
+                }
+                break;
+            }
+        }
         struct window *wp = &wins[WIN_PHOTOS];
         if (wp->open && !wp->min && mx >= wp->x && mx < wp->x + wp->w &&
             my >= wp->y && my < wp->y + wp->h) {
@@ -14281,6 +14602,7 @@ void desktop_frame(void)
     }
 
     int paint_changed = 0;
+    int wc_changed = 0;
     int top_at_mouse = -1;
     for (int i = WIN_TOTAL - 1; i >= 0; i--) {
         int id = order[i];
@@ -14298,6 +14620,17 @@ void desktop_frame(void)
             paint_changed |= paint_frame(mx, my, left, pw->x + 1, pw->y + TITLE_H,
                                          pw->w - 2, pw->h - TITLE_H - 1);
         }
+    }
+    for (int wi = 0; wi < WIN_TOTAL; wi++) {
+        struct window *cw = &wins[wi];
+        if (!cw->open || cw->min || cw->kind != WIN_WINCRAFT) continue;
+        int cl = cw->fullscreen ? cw->x : cw->x + 1;
+        int ct = cw->fullscreen ? cw->y : cw->y + TITLE_H;
+        int cww = cw->fullscreen ? cw->w : cw->w - 2;
+        int chh = cw->fullscreen ? cw->h : cw->h - TITLE_H - 1;
+        wc_changed |= wincraft_frame(mx, my, left, mouse_right(), focused() == wi,
+                                     cl, ct, cww, chh);
+        if (wincraft_take_quit()) { close_window(wi); wc_changed = 1; }
     }
     if (taskmgr_active()) {
         taskmgr_frame(mx, my, left);
@@ -14372,7 +14705,19 @@ void desktop_frame(void)
             handle_press(mx, my, W, H);
         }
     }
-    if (right_press && !login_active && !fileclip_modal())
+    if (right_press && right_owned && !login_active && !fileclip_modal()) {
+        int fi = focused();
+        if (fi >= 0 && wins[fi].open && !wins[fi].min && wins[fi].kind == WIN_WINCRAFT) {
+            struct window *cw = &wins[fi];
+            int cl = cw->fullscreen ? cw->x : cw->x + 1;
+            int ct = cw->fullscreen ? cw->y : cw->y + TITLE_H;
+            int cww = cw->fullscreen ? cw->w : cw->w - 2;
+            int chh = cw->fullscreen ? cw->h : cw->h - TITLE_H - 1;
+            wincraft_click(mx, my, 2, cl, ct, cww, chh);
+            painted_once = 0;
+        }
+    }
+    if (right_press && !right_owned && !login_active && !fileclip_modal())
         handle_right_press(mx, my, W, H);
     {
         struct window *wp = &wins[WIN_PHOTOS];
@@ -14424,7 +14769,7 @@ void desktop_frame(void)
      * writing must keep repainting only its own rect. It still stops motion
      * from turning that frame into a whole-screen one, so the next idle tick
      * paints the drift or the transition instead. */
-    int output_dirty = shell_dirty() || shell_program_dirty_any();
+    int output_dirty = shell_dirty() || shell_program_dirty_any() || wc_changed;
     motion = (phase_now != wall_painted_phase || anim)
           && !structural && !output_dirty && painted_once;
     if (!motion)
@@ -14552,6 +14897,17 @@ void desktop_frame(void)
             if (w->open && !w->min && w->kind == WIN_PROGRAM &&
                 shell_program_dirty_slot(w->slot))
                 dmg_add(W, H, w->x, w->y, w->w, w->h);
+        }
+        /* WinCraft redraws its own window every frame: damage just that rect,
+         * so a running game keeps the wallpaper and the rest of the screen
+         * untouched instead of forcing a whole-desktop recompose. */
+        if (wc_changed) {
+            for (int i = 0; i < WIN_TOTAL; i++) {
+                struct window *w = &wins[i];
+                if (w->open && !w->min && w->kind == WIN_WINCRAFT &&
+                    (w->desktop == -1 || w->desktop == current_desktop))
+                    dmg_add(W, H, w->x, w->y, w->w, w->h);
+            }
         }
 
         gfx_set_clip(dmg_x0, dmg_y0, dmg_x1 - dmg_x0, dmg_y1 - dmg_y0);
@@ -14690,7 +15046,7 @@ void desktop_frame(void)
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
-    if (!fullscreen_program_active() && !fullscreen_photo_active()) {
+    if (!fullscreen_program_active() && !fullscreen_photo_active() && !fullscreen_wincraft_active()) {
         sticky_draw(mx, my, W, H);
         draw_taskbar(W, H);
     }
@@ -14966,7 +15322,7 @@ void desktop_frame(void)
         gfx_text_ui_bold(px + 20, py + 20, "Controle de compte", C_INK);
         gfx_text_ui(px + 20, py + 50, uac_action, C_INK);
         gfx_text_ui(px + 20, py + 74, "Oui (O) / Non (N)", C_MUTED);
-        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full) gfx_flip();
         prev_mx = mx; prev_my = my; painted_once = 1;
         return;
@@ -14978,7 +15334,7 @@ void desktop_frame(void)
             draw_login(W, H);
         }
         draw_system_banner(W);
-        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();
         prev_mx = mx;
@@ -14988,7 +15344,7 @@ void desktop_frame(void)
     }
     if (install_active) {
         installer_draw(W, H);
-        draw_cursor(mx, my, cursor_shape_id(cur_mask));
+        if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
         if (full)
             gfx_flip();
         prev_mx = mx;
@@ -15037,7 +15393,7 @@ void desktop_frame(void)
     if (search_open)
         draw_search(W, H);
     if (ctx_open)
-        draw_ctx();                    /* the second button's menu              */
+        draw_ctx(W, H);                /* the second button's menu              */
     if (clock_ctx_open)
         draw_clock_ctx();
     draw_switcher(W, H);               /* and the switcher above everything */
@@ -15132,7 +15488,7 @@ void desktop_frame(void)
         gfx_text_ui_bold(26, 20, mzb, C_WHITE);
     }
     draw_system_banner(W);
-    draw_cursor(mx, my, cursor_shape_id(cur_mask));
+    if (!wincraft_captures_mouse()) draw_cursor(mx, my, cursor_shape_id(cur_mask));
     dnd_draw_cursor_badge(mx, my);
 
     /* Retire the transitions that have played their last tick, after the frame

@@ -5480,6 +5480,11 @@ void settings_open_page(int p)
     uninstall_confirm = 0;
     dt_focus = 0;
     klog("wm: settings page %d", p);
+    if (p < NAV_N) {
+        serial_write("settings: page ");
+        serial_write(nav[p].key);
+        serial_write("\n");
+    }
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();
     if (p == 15) storage_log();

@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""End-to-end WinCraft check inside QEMU (ISO boot, real PS/2 input only).
+
+    python3 tools/wincraft-test.py [iso]
+
+Boots the ISO, opens WinCraft from its desktop icon, plays through the title
+screen, options, a new world (blocks broken/placed, inventory and 2x2 recipes,
+crafting table 3x3 recipes, chest deposit), save + reload, day/night with mob
+spawns, F11 fullscreen, quit, and the Start-menu launch. The log lines the
+kernel writes are the evidence; screenshots are kept as /tmp/wc-b8-*.ppm.
+"""
+import importlib.util
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+LOG = "/tmp/wc-b8-test.log"
+MON = "/tmp/wc-b8-test-mon"
+QMP = "/tmp/wc-b8-test-qmp"
+QOUT = "/tmp/wc-b8-test-qemu.out"
+
+spec = importlib.util.spec_from_file_location("qd", os.path.join(HERE, "qemu-desktop.py"))
+qd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qd)
+
+fails = []
+
+
+def fail(msg):
+    print("FAIL:", msg)
+    fails.append(msg)
+
+
+def log_text():
+    try:
+        with open(LOG, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def wait_for(pattern, timeout=20.0, start=0):
+    deadline = time.time() + timeout
+    rx = re.compile(pattern)
+    while time.time() < deadline:
+        txt = log_text()[start:]
+        m = rx.search(txt)
+        if m:
+            return m
+        time.sleep(0.15)
+    raise RuntimeError("timeout waiting for %r (last log: %r)" % (pattern, log_text()[-400:]))
+
+
+def check(pattern, msg, timeout=15.0, start=0):
+    try:
+        wait_for(pattern, timeout, start)
+        print("PASS:", msg)
+        return True
+    except RuntimeError:
+        fail(msg + " (missing %r)" % pattern)
+        return False
+
+
+def fps_values(txt):
+    return [int(x) for x in re.findall(r"wincraft: fps (\d+)", txt)]
+
+
+def stop_qemu():
+    if os.path.exists(MON):
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(2)
+            s.connect(MON)
+            s.sendall(b"quit\n")
+            time.sleep(0.4)
+            s.close()
+        except OSError:
+            pass
+    time.sleep(1.0)
+
+
+def main():
+    iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
+    stop_qemu()
+    for f in (LOG, MON, QMP, QOUT):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    cmd = ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
+           "-no-reboot", "-accel", "tcg,thread=multi",
+           "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+           "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+           "-serial", "file:" + LOG, "-monitor", "unix:" + MON + ",server,nowait",
+           "-qmp", "unix:" + QMP + ",server,nowait"]
+    qdd = os.environ.get("QEMU_DATA_DIR", "")
+    if qdd:
+        cmd[1:1] = ["-L", qdd]
+    qout = open(QOUT, "wb")
+    proc = subprocess.Popen(cmd, stdout=qout, stderr=subprocess.STDOUT)
+    try:
+        run(proc)
+    finally:
+        stop_qemu()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        qout.close()
+    if fails:
+        print("wincraft-test: %d failure(s)" % len(fails))
+        sys.exit(1)
+    print("WINCRAFT TEST OK")
+
+
+def run(proc):
+    wait_for(r"boot: desktop ready", 60)
+    if "wm: login ready" in log_text():
+        m = qd.Monitor(MON, LOG)
+        m.qmp = qd.Qmp(QMP)
+        m.qmp.chord("ret")
+        wait_for(r"wm: unlocked|wm: login session", 15)
+    m = qd.Monitor(MON, LOG)
+    m.qmp = qd.Qmp(QMP)
+    time.sleep(1.5)
+    # A fresh ISO shows the first-run wizard: Enter accepts the default user.
+    if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
+        m.qmp.chord("ret")
+        wait_for(r"wm: oobe complete user=", 15)
+        time.sleep(1.0)
+
+    # ---- open from the desktop icon ------------------------------------
+    m.double_click(374, 534)
+    check(r"wincraft: opened", "WinCraft opens from the desktop icon")
+    check(r"wincraft: title ready", "title screen ready")
+    time.sleep(0.5)
+    m.shot("/tmp/wc-b8-title.ppm")
+
+    # ---- options -------------------------------------------------------
+    m.click(512, 450)  # Options
+    check(r"wincraft: options opened", "Options screen opens")
+    m.click(709, 239)  # distance +
+    check(r"wincraft: option distance=32", "render distance option changes")
+    m.click(709, 279)  # sensitivity +
+    check(r"wincraft: option sensitivity=6", "sensitivity option changes")
+    m.click(670, 319)  # sound toggle off
+    check(r"wincraft: option sound=off", "sound option turns off")
+    m.click(670, 319)  # sound toggle on
+    check(r"wincraft: option sound=on", "sound option turns on")
+    m.click(587, 239)  # distance back to 24 for frame rate
+    check(r"wincraft: option distance=24", "render distance goes back down")
+    m.shot("/tmp/wc-b8-options.ppm")
+    m.click(512, 522)  # Retour
+    check(r"wincraft: options saved", "options saved, back to title")
+
+    # ---- new world -----------------------------------------------------
+    m.click(512, 394)  # Solo
+    check(r"wincraft: world created seed=\d+", "Solo generates a world", 20)
+    check(r"wincraft: music enabled", "soft music is requested")
+    time.sleep(7.0)
+    m.shot("/tmp/wc-b8-play.ppm")
+    fps = fps_values(log_text())
+    good = [v for v in fps if v >= 20]
+    print("fps samples:", fps)
+    if len(good) >= 3:
+        print("PASS: frame rate >= 20 fps (%d samples, min %d)" % (len(good), min(good)))
+    else:
+        fail("frame rate below 20 fps: %r" % fps)
+
+    # ---- movement, look, break, place ----------------------------------
+    pos = len(log_text())
+    m.qmp.key_event("w", True)
+    time.sleep(0.9)
+    m.qmp.key_event("w", False)
+    m.move_rel(60, 0)
+    m.move_rel(0, 200)  # look steeply down at the ground ahead of the feet
+    time.sleep(0.4)
+    m.shot("/tmp/wc-b8-look.ppm")
+    # The pointer is captured and re-centred every frame: click where it is.
+    # Try a few headings, because the terrain around a random spawn can be a
+    # slope, a tree top or a shoreline where a click finds water or the
+    # player's own cell.
+    ok_break = ok_place = False
+    for attempt in range(5):
+        if attempt:
+            m.move_rel(120, 0)
+            time.sleep(0.35)
+        prev = len(log_text())
+        m.qmp.button("left", True)
+        time.sleep(0.12)
+        m.qmp.button("left", False)
+        try:
+            wait_for(r"wincraft: block broken \d+ at \d+,\d+,\d+", 1.6, prev)
+            ok_break = True
+        except RuntimeError:
+            ok_break = False
+        if not ok_break:
+            continue
+        prev = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.12)
+        m.qmp.button("right", False)
+        try:
+            wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 1.6, prev)
+            ok_place = True
+            break
+        except RuntimeError:
+            pass
+    if ok_break:
+        print("PASS: left click breaks the targeted block")
+    else:
+        fail("left click breaks the targeted block")
+    if ok_place:
+        print("PASS: right click places a block")
+    else:
+        fail("right click places a block")
+    if re.search(r"wincraft: sfx break", log_text()[pos:]):
+        print("PASS: break sound event fires")
+    else:
+        fail("break sound event fires")
+
+    # ---- inventory + 2x2 crafting --------------------------------------
+    pos = len(log_text())
+    m.qmp.chord("e")
+    check(r"wincraft: inventory opened", "E opens the inventory", 6, pos)
+    time.sleep(0.4)
+    m.shot("/tmp/wc-b8-inventory.ppm")
+    for i in range(5):
+        m.click(648, 227)  # Planches (oak log -> 4 planks)
+    check(r"wincraft: crafted Planches", "crafts planks")
+    m.click(648, 255)      # Batons
+    check(r"wincraft: crafted Batons", "crafts sticks")
+    m.click(648, 311)      # Torche
+    check(r"wincraft: crafted Torche", "crafts torches")
+    m.click(648, 283)      # Table de craft
+    check(r"wincraft: crafted Table de craft", "crafts a crafting table")
+    m.qmp.chord("e")
+    check(r"wincraft: inventory closed", "E closes the inventory", 6, pos)
+
+    # ---- open the placed table, 3x3 recipes ---------------------------
+    # The right click above placed the selected block (slot 0, crafting table)
+    # into the hole.  Right-clicking it again opens the 3x3 grid.
+    pos = len(log_text())
+    m.qmp.button("right", True)
+    time.sleep(0.12)
+    m.qmp.button("right", False)
+    ok_table = check(r"wincraft: crafting table opened", "right click opens the placed crafting table", 6, pos)
+    if ok_table:
+        m.click(510, 325)  # Pioche en bois (row 4)
+        check(r"wincraft: crafted Pioche en bois", "3x3 recipe: wood pickaxe")
+        m.click(510, 409)  # Coffre (row 7)
+        check(r"wincraft: crafted Coffre", "3x3 recipe: chest")
+        time.sleep(0.4)
+        m.shot("/tmp/wc-b8-table.ppm")
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory closed", 6)
+
+        # ---- put the chest in hotbar slot 9, place it, deposit ----------
+        # Back in play, pick slot 9 (key "9"), open the inventory (E), click
+        # the chest icon in the item grid to move it into that slot, close.
+        pos = len(log_text())
+        m.qmp.chord("9")
+        time.sleep(0.3)
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory opened", 6, pos)
+        time.sleep(0.3)
+        # Click the item grid cells until the chest is the one picked: the
+        # icon position depends on how many item stacks are owned before it.
+        picked = False
+        for cy in (229, 279):
+            for cx in (247, 297, 347, 397, 447):
+                prev = len(log_text())
+                m.click(cx, cy)
+                time.sleep(0.3)
+                if "hotbar selected Coffre" in log_text()[prev:]:
+                    picked = True
+                    break
+            if picked:
+                break
+        if picked:
+            print("PASS: chest moved to hotbar slot 9")
+        else:
+            fail("chest moved to hotbar slot 9")
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory closed", 6, pos)
+        time.sleep(0.3)
+
+        # Look aside so the crosshair leaves the table, place the chest on
+        # the ground, then right-click it open.
+        m.move_rel(90, -30)
+        time.sleep(0.3)
+        pos = len(log_text())
+        prev = pos
+        placed = False
+        for attempt in range(3):
+            if attempt:
+                m.move_rel(90, 0)
+                time.sleep(0.35)
+                prev = len(log_text())
+            m.qmp.button("right", True)
+            time.sleep(0.12)
+            m.qmp.button("right", False)
+            try:
+                wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 1.6, prev)
+                placed = True
+                break
+            except RuntimeError:
+                pass
+        if placed:
+            print("PASS: right click places the chest")
+        else:
+            fail("right click places the chest")
+        time.sleep(0.5)
+        pos = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.12)
+        m.qmp.button("right", False)
+        if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
+            time.sleep(0.4)
+            m.shot("/tmp/wc-b8-chest.ppm")
+            m.click(540, 246)  # deposit first inventory item
+            check(r"wincraft: chest deposit", "chest stores an item")
+            m.qmp.chord("e")
+            wait_for(r"wincraft: inventory closed", 6, pos)
+
+    # ---- pause, save, back to title, reload ----------------------------
+    pos = len(log_text())
+    m.qmp.chord("esc")
+    check(r"wincraft: pause", "Escape opens the pause screen", 6, pos)
+    time.sleep(0.4)
+    m.shot("/tmp/wc-b8-pause.ppm")
+    m.click(512, 347)  # Sauvegarder
+    check(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+", "pause saves the world in /Users/user/WinCraft", 8, pos)
+    m.click(512, 447)  # Retour au titre
+    check(r"wincraft: title\n", "back to the title screen", 6, pos)
+    time.sleep(0.5)
+    m.click(512, 394)  # Solo again -> loads the save
+    check(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+", "Solo reloads the saved world")
+    check(r"wincraft: world loaded", "saved world restored")
+
+    # ---- options from the pause menu, F11 fullscreen -------------------
+    pos = len(log_text())
+    m.qmp.chord("esc")
+    wait_for(r"wincraft: pause", 6, pos)
+    m.click(512, 397)  # Options
+    check(r"wincraft: options opened", "options reachable from pause", 6, pos)
+    m.click(512, 526)  # Retour
+    wait_for(r"wincraft: options saved", 6, pos)
+    m.qmp.chord("esc")  # resume
+    check(r"wincraft: resume", "Escape resumes the game", 6, pos)
+
+    pos = len(log_text())
+    m.qmp.chord("f11")
+    check(r"wm: fullscreen on", "F11 enters fullscreen", 6, pos)
+    time.sleep(2.5)
+    m.shot("/tmp/wc-b8-fullscreen.ppm")
+    pos = len(log_text())
+    m.qmp.chord("f11")
+    check(r"wm: fullscreen off", "F11 leaves fullscreen", 6, pos)
+    time.sleep(0.5)
+
+    # ---- night, hostile/passive mobs -----------------------------------
+    pos = len(log_text())
+    if check(r"wincraft: night", "day/night cycle reaches night", 70, pos):
+        time.sleep(4.5)
+        m.shot("/tmp/wc-b8-night.ppm")
+        txt = log_text()[pos:]
+        spawns = re.findall(r"wincraft: mob spawn (\w+)", txt)
+        hostile = [n for n in spawns if n in ("creeper", "zombie", "skeleton", "spider")]
+        if hostile or spawns:
+            print("PASS: mobs spawned (%s)" % ", ".join(sorted(set(spawns))))
+        else:
+            fail("no mob spawned around nightfall")
+        fps_n = fps_values(txt)
+        if fps_n and max(fps_n) >= 20:
+            print("PASS: night frame rate >= 20 fps (max %d)" % max(fps_n))
+        elif fps_n:
+            fail("night frame rate below 20 fps: %r" % fps_n)
+        if re.search(r"wincraft: (creeper explodes|zombie hit|spider hit|skeleton arrow at|arrow hit)", txt):
+            print("PASS: hostile mob behaviour observed")
+
+    # ---- quit from pause, then launch from the Start menu --------------
+    pos = len(log_text())
+    m.qmp.chord("esc")
+    wait_for(r"wincraft: pause", 6, pos)
+    m.click(512, 447)  # Retour au titre
+    wait_for(r"wincraft: title\n", 8, pos)
+    time.sleep(0.6)
+    m.click(512, 506)  # Quitter
+    check(r"wm: window closed", "Quitter closes the WinCraft window", 8, pos)
+    check(r"wincraft: closed", "WinCraft closes cleanly")
+    check(r"wincraft: saved", "closing saves the world")
+    time.sleep(0.6)
+
+    # Start menu: open, search "wincraft", Enter
+    pos = len(log_text())
+    m.click(14, 744)
+    time.sleep(1.2)
+    m.type_text("wincraft")
+    time.sleep(0.8)
+    m.qmp.chord("ret")
+    if check(r"wincraft: opened", "WinCraft launches from the Start menu search", 12, pos):
+        check(r"wincraft: title ready", "Start-menu launch shows the title screen", 6, pos)
+        time.sleep(0.4)
+        m.shot("/tmp/wc-b8-start.ppm")
+
+
+if __name__ == "__main__":
+    main()

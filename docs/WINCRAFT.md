@@ -1,0 +1,85 @@
+# WinCraft
+
+WinCraft est un jeu de survie voxel 3D, écrit pour WindClone. C'est une
+application du bureau comme une autre : fenêtre Windows 11, icône Segoe Fluent,
+lancement par l'icône du bureau, par le menu Démarrer (recherche « wincraft »)
+ou par la commande `wincraft` du terminal, plein écran avec F11.
+
+## Architecture
+
+| Fichier | Langage | Rôle |
+| --- | --- | --- |
+| `src/kernel/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures procédurales, rendu 3D (raycast DDA en virgule fixe Q16.16), joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
+| `src/kernel/wincraft_ui.cpp` | C++17 sans exception | Écrans : titre, options, pause, mort, inventaire, table de craft, coffre, HUD |
+| `src/kernel/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
+| `src/kernel/wincraft_items.h` | C | Identifiants des 33 blocs, des objets, des écrans et des actions |
+| `src/kernel/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
+| `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
+| `tools/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
+
+Le rendu se fait dans un tampon interne de 112×84 pixels, étiré à la fenêtre
+par le bureau. Ce choix tient plus de 20 images par seconde en 1024×768 sous
+QEMU sans carte graphique (émulation logicielle TCG).
+
+## Commandes
+
+| Touche / souris | Action |
+| --- | --- |
+| Z Q S D ou W A S D | Avancer, gauche, reculer, droite |
+| Espace | Sauter |
+| Maj | Courir |
+| Souris | Regarder (la souris est capturée en jeu, Échap la libère) |
+| Clic gauche | Casser le bloc visé / frapper un mob |
+| Clic droit | Poser le bloc sélectionné, ouvrir une table ou un coffre, manger du pain |
+| Molette, touches 1 à 9 | Changer de case de la barre rapide |
+| E | Inventaire (fabrication 2×2) ; ferme aussi la table et le coffre |
+| Échap | Pause (reprendre, sauvegarder, options, retour au titre) |
+| F11 | Plein écran |
+
+## Monde et contenu
+
+- Monde 128×64×128 blocs, généré par graine : collines, sable, eau, arbres,
+  cactus, fleurs, herbe haute, grottes, minerais (charbon, fer, or, diamant,
+  redstone), neige et glace, bedrock.
+- 33 blocs, textures 16×16 par face (haut, côté, bas) générées au démarrage.
+- Ciel en dégradé, soleil, lune, étoiles, brouillard, cycle jour/nuit de 240 s.
+- Kit de départ : 5 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
+  2 charbons.
+- Fabrication : planches, bâtons, table de craft, torche (2×2) ; pioche en bois,
+  épée en bois, four, coffre (table 3×3).
+- Coffre : dépôt et retrait d'objets par clic.
+- Survie : 20 points de vie, 20 points de faim, régénération, dégâts de chute,
+  écran de mort avec réapparition.
+- Mobs : creeper (approche et explose), zombie (poursuit et frappe), squelette
+  (tire des flèches), araignée (saute et grimpe), vache, cochon, poule, mouton,
+  villageois (se promènent). Les hostiles apparaissent la nuit et disparaissent
+  le jour hors de portée.
+- Sauvegarde : `/Users/user/WinCraft/world.wcd` (monde, joueur, inventaire,
+  coffre, blocs modifiés) et `/Users/user/WinCraft/options.ini` (distance de
+  rendu, son, sensibilité, champ de vision).
+
+## Sons
+
+Les bruitages et la musique sont synthétisés par programme et envoyés au
+contrôleur audio (SB16 quand il est présent ; en QEMU sans SB16 le jeu note
+`music enabled (SB16 absent)` et continue sans bloquer).
+
+## Tests
+
+```sh
+. ~/os-tools/env.sh && make -j4          # construit windclone-<version>.iso
+make test-cxx                            # test hôte wincraft_logic_test
+python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
+```
+
+Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
+monde, casse et pose un bloc, fabrique planches, bâtons, torches et table,
+ouvre la table (recettes 3×3), place un coffre et y dépose un objet, sauvegarde
+et recharge le monde, passe en plein écran, attend la nuit et les mobs, quitte,
+puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
+écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.
+
+## Licence
+
+Code et contenus WinCraft : MIT. Voir `CREDITS.md`. Aucun fichier de Mojang
+n'est utilisé.

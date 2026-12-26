@@ -120,6 +120,7 @@ int keyboard_layout(void)
 }
 
 static int shift_down, caps_lock;
+static uint8_t key_down[128];
 /* Left Ctrl (make 0x1D, break 0x9D in the translated stream). Tracked for the
  * same reason shift is: a shortcut key is a *combination*, and a decoder that
  * forgets which keys were held cannot tell Ctrl+S from the letter s. Right Ctrl
@@ -426,6 +427,7 @@ static void keyboard_decode(uint8_t sc)
 
     if (release) {
         releases++;
+        key_down[base] = 0;
         if (base == 0x2A || base == 0x36)
             shift_down = 0;
         if (base == 0x1D)
@@ -439,6 +441,7 @@ static void keyboard_decode(uint8_t sc)
         }
     } else {
         presses++;
+        key_down[base] = 1;
         if (base == 0x2A || base == 0x36)
             shift_down = 1;
         if (base == 0x1D)
@@ -831,3 +834,8 @@ int keyboard_releases(void)
 
 int keyboard_ctrl_down(void) { return ctrl_down; }
 int keyboard_shift_down(void) { return shift_down; }
+int keyboard_scancode_down(int base)
+{
+    if (base < 0 || base >= 128) return 0;
+    return key_down[base] ? 1 : 0;
+}

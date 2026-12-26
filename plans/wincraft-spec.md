@@ -1,0 +1,92 @@
+# WinCraft — spécification en 12 étapes
+
+But final : le jeu le plus proche possible de Minecraft dans WindClone, en
+application Windows 11 (fenêtre, icône Segoe Fluent, menu Démarrer, bureau,
+plein écran F11). Un commit vert par étape, une capture par étape dans
+`captures/wincraft-*.png`. Aucun fichier de Mojang : textures, sons et musique
+sont refaits par notre code (voir `CREDITS.md`).
+
+Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
+
+| # | Étape | État | Preuve |
+| --- | --- | --- | --- |
+| 1 | Application Windows 11 : fenêtre, icône Segoe Fluent, lancement icône bureau / menu Démarrer / shell, F11, curseur capturé | [x] | `wincraft-01-titre.png`, test E2E |
+| 2 | Monde voxel par graine : collines, sable, eau, arbres, cactus, fleurs, neige, glace, grottes, minerais, ~33 blocs | [x] | `wincraft-03-jeu.png` |
+| 3 | Rendu 3D : raycast DDA en virgule fixe, textures 16×16 sur les 6 faces (haut/côté/bas), brouillard, ≥ 20 i/s en 1024×768 sous QEMU | [x] | `wincraft-03-jeu.png`, fps du test E2E |
+| 4 | Ciel : dégradé, soleil, lune, étoiles, cycle jour/nuit 240 s ; nuages, lave, panorama du menu titre | [~] | `wincraft-10-nuit.png` |
+| 5 | Joueur : ZQSD/WASD, espace, maj, souris (sensibilité), gravité, collisions, chute, recentrage après un menu | [x] | test E2E |
+| 6 | Interaction : casser / poser au clic gauche / droit, surbrillance du bloc visé, portée 5,5 blocs, dureté, outils | [~] | `wincraft-04-viser.png` |
+| 7 | Inventaire, barre rapide avec icônes, kit de départ, molette, touches 1–9 | [x] | `wincraft-05-inventaire.png` |
+| 8 | Fabrication : 2×2 (planches, bâtons, table, torche), table 3×3 (pioche, épée, four, coffre) | [x] | `wincraft-06-table-craft.png`, `wincraft_logic_test` |
+| 9 | Coffre (dépôt / retrait) ; four (cuisson fer / or / verre / pain) | [~] | `wincraft-07-coffre.png` |
+| 10 | Survie : santé, faim, régénération, dégâts de chute, mort et réapparition | [~] | test E2E |
+| 11 | Mobs : creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois ; apparition la nuit, despawn le jour ; sons par mob | [~] | test E2E (`hostile mob behaviour observed`) |
+| 12 | Sauvegarde `/Users/user/WinCraft`, options (distance, son, sensibilité, FOV), menu titre avec panorama et splash jaune, pause, test E2E complet | [~] | `wincraft-01-titre.png`, `wincraft-02-options.png`, `wincraft-08-pause.png` |
+
+## Détail des étapes
+
+### 1. Application Windows 11
+`WIN_WINCRAFT` dans `desktop.c`, icône `WC_ICON_WINCRAFT_APP` (glyphe 0xE7FC)
+dans `tools/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
+`wincraft` du terminal, F11 plein écran, clic droit routé au jeu.
+
+### 2. Monde voxel
+`world[128*64*128]` ; génération par graine : bruit 2D pour les collines, bruit
+3D pour les grottes, minerais par profondeur, arbres, sable, eau, neige, glace,
+cactus, fleurs, herbe haute.
+
+### 3. Rendu 3D
+Raycast DDA en Q16.16, tampon 112×84 étiré par le bureau, atlas de 44 tuiles
+16×16 procédurales, choix de la tuile par face, brouillard selon la distance
+de rendu, z-buffer pour la surbrillance et les sprites.
+
+### 4. Ciel et jour/nuit
+Dégradé horizon → zénith, soleil et lune sur un arc, étoiles la nuit, cycle de
+240 s (départ au matin). Reste : nuages, lave souterraine, panorama défilant
+derrière le menu titre.
+
+### 5. Joueur
+Vitesse 4,3 blocs/s, 5,6 en courant, saut, gravité 28 blocs/s², AABB 0,6×1,8,
+collisions par axe, dégâts de chute au-delà de 4 blocs, recentrage de la souris
+sans rotation du point de vue à la sortie d'un menu.
+
+### 6. Interaction
+Raycast de portée 5,5 blocs, outline du bloc visé, casser au clic gauche (avec
+mob prioritaire dans un cône de 20°), poser au clic droit sur la face visée,
+refus si la case est occupée ou contient le joueur. Reste : temps de casse par
+dureté et par outil.
+
+### 7. Inventaire
+20 cases d'objets + barre rapide de 9 cases, icônes générées par programme,
+sélection par clic, molette et touches 1–9.
+
+### 8. Fabrication
+8 recettes ; `table_only` pour pioche, épée, four, coffre. Test hôte :
+`tests/cxx/wincraft_logic_test.cpp`.
+
+### 9. Coffre et four
+Coffre : 12 cases + dépôt / retrait par clic. Reste : interface du four et
+cuisson.
+
+### 10. Survie
+Santé 20, faim 20 (baisse environ toutes les 25 s), régénération si faim ≥ 16,
+dégâts de faim à 0, dégâts de chute, mort et réapparition.
+
+### 11. Mobs
+9 types avec sprites procéduraux ; IA : creeper approche et explose, zombie
+poursuit et frappe, squelette tire des flèches, araignée saute et grimpe, les
+passifs se promènent et sautent les marches ; 6 hostiles et 6 passifs au
+maximum ; apparition toutes les 2 s, la nuit pour les hostiles ; despawn hors
+zone. Reste : un son propre par mob.
+
+### 12. Sauvegarde, options, menu titre
+`/Users/user/WinCraft/world.wcd` (magie `0x32574357`, graine, heure, joueur,
+inventaire, coffre, blocs modifiés), `options.ini`, menu titre (Solo / Options
+/ Quitter + splash jaune), pause, options depuis le titre et la pause. Reste :
+panorama défilant du menu titre.
+
+## Tests
+
+- Hôte : `make test-cxx` (dont `wincraft_logic_test`).
+- ISO : `python3 tools/wincraft-test.py windclone.iso` — 35 vérifications,
+  toutes vertes au commit 0.1.514.
