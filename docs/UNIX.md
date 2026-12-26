@@ -86,10 +86,20 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/<pid>/fd` | Directory of the process's open descriptors (`0`, `1`, `2`, pipes, open files) |
 | `/proc/<pid>/fd/<n>` | Symbolic link readable with `readlink`: `/dev/console`, `pipe:[id]` or the opened path |
 | `/proc/<pid>/maps` | Mappings: VMA ranges (perms, offset, `[anon]`/`[file]`) and image/`[stack]` ranges |
+| `/proc/<pid>/environ` | Environment of that process, NUL-separated `NAME=VALUE` entries |
+| `/proc/sys/kernel/hostname` | Hostname, default `windclone`; writable, updates `uname` and `/sys/kernel/hostname` |
+| `/proc/sys/kernel/domainname` | NIS domain name, default `(none)`; writable, updates `uname.domainname` |
+| `/proc/sys/kernel/ostype` | `Linux` (read-only) |
+| `/proc/sys/kernel/osrelease` | Release string (same version, read-only) |
+| `/proc/sys/kernel/version` | `WindClone Unix #1` release string (read-only) |
+| `/proc/sys/kernel/pid_max` | Configured pid ceiling, default `32768` (read-only) |
+| `/proc/sys/vm/mmap_min_addr` | Minimum user mapping address, `65536` (read-only) |
 | `/sys/kernel/version` | WindClone version |
 | `/sys/kernel/osrelease` | Release string (same version) |
 | `/sys/kernel/ostype` | `Linux` |
 | `/sys/kernel/hostname` | Hostname, default `windclone`; writable with `open`/`write`, updates `uname` |
+| `/sys/kernel/domainname` | Domain name shared with `/proc/sys/kernel/domainname`; writable |
+| `/sys/kernel/printk` | Console log level `0..8`, default `7`; writable decimal value |
 | `/sys/kernel/uptime` | Seconds since boot with two decimals |
 
 `/sys/class` and `/sys/devices` describe the hardware the kernel knows about:
@@ -102,19 +112,29 @@ Virtual files and directories generated on every read from live kernel state
   `/sys/devices/virtual` (block, tty, graphics) and `/sys/devices/system/cpu/cpu0`.
 
 Most virtual files are read-only (`0444`, directories `0555`). The writable
-sysfs knob is `0644`; writing trims the trailing newline, keeps at most 63
-characters and returns the byte count written. Opening another sysfs file for
-writing returns `-EPERM`.
+knobs are `/sys/kernel/hostname`, `/sys/kernel/domainname`,
+`/sys/kernel/printk`, `/proc/sys/kernel/hostname` and
+`/proc/sys/kernel/domainname`; writing trims the trailing newline, keeps at
+most 63 characters for names and returns the byte count written. `printk`
+accepts a decimal level from 0 to 8 and rejects other input with `-EINVAL`.
+Opening another virtual file for writing returns `-EPERM`.
 
 ## ELF loader
 
-`src/kernel/elf.c` loads ELF64 `ET_EXEC` images, validates the header and
-program headers, maps each `PT_LOAD` segment page by page with its protection
-bits, zeroes `p_memsz - p_filesz` (`.bss`), builds an initial user stack with
-`argc`, `argv` and `envp`, and enters ring 3 at `e_entry`. It rejects images
-below `USER_BASE` (`0x400000`), outside the user window, misaligned with their
-file offset, or with an entry point outside a mapped segment. `ET_DYN` (PIE),
-relocations and NX are not implemented yet.
+`src/kernel/elf.c` loads ELF64 `ET_EXEC` and `ET_DYN` (PIE) images, validates
+the header and program headers, maps each `PT_LOAD` segment page by page with
+its protection bits, zeroes `p_memsz - p_filesz` (`.bss`), builds an initial
+user stack with `argc`, `argv` and `envp`, and enters ring 3 at `e_entry`.
+`ET_DYN` gets a page-aligned load bias so its lowest segment starts at
+`USER_BASE` (`0x400000`); `PT_DYNAMIC`'s `DT_RELA`/`DT_RELASZ` table is walked
+and `R_X86_64_RELATIVE` relocations are applied (`R_X86_64_NONE` is skipped,
+other types are rejected). EFER.NXE is enabled at boot: pages without `PF_X`
+(data, rodata, bss, heap, stack, TLS and non-executable mmap) are mapped with
+`PTE_NX`, while executable code and the signal trampoline stay executable.
+The loader rejects images below `USER_BASE`, outside the user window,
+misaligned with their file offset, or with an entry point outside a mapped
+segment. `/bin/pietest` checks PIE relocations plus NX faults on an anonymous
+page, a data page and the user stack.
 
 All userland programs (C, asm and Rust) are ELF64 files linked at `0x400000`
 by `linkers/user.ld`. `proc_exec` uses the same loader for `execve`; `/bin/sh`
@@ -147,7 +167,7 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 70 | `proc_list` | Snapshot of live process table entries |
 | 71 | `rename` | Rename or move a tmpfs file or directory subtree |
 | 72 | `access` | Test existence and read/write/execute bits (`F_OK`, `R_OK`, `W_OK`, `X_OK`) |
-| 73 | `truncate` | Truncate a tmpfs file to length 0 (other lengths return `-EINVAL`) |
+| 73 | `truncate` | Resize a tmpfs file to any length up to its capacity (zero-fills growth, rejects archive/read-only files) |
 | 74 | `fsync` | Validate a descriptor; VFS writes are already in RAM, returns 0 |
 | 75 | `lstat` | Like `stat` but does not follow a final symbolic link |
 | 76 | `symlink` | Create a symbolic link (`target` stored in the VFS link table) |
@@ -171,6 +191,7 @@ Existing calls `1..51` are unchanged. Unix calls appended in `wcabi.h`:
 | 94 | `sigsuspend` | Atomically install a mask and sleep until a signal arrives |
 | 95 | `sigwait` | Wait for one signal from a set |
 | 96 | `sigreturn` | Return from a user handler through the kernel trampoline |
+| 97 | `msync` | Write present shared file-mapped pages back to the file (`MS_SYNC`/`MS_ASYNC`/`MS_INVALIDATE`) |
 
 Signals `SIGHUP`, `SIGINT`, `SIGQUIT`, `SIGILL`, `SIGABRT`, `SIGFPE`,
 `SIGKILL`, `SIGSEGV`, `SIGPIPE`, `SIGALRM`, `SIGUSR1`, `SIGUSR2`, `SIGTERM`,
@@ -181,7 +202,9 @@ blocked signal stays pending until unblocked. Without a handler, `SIGKILL`,
 `SIGTERM`, `SIGINT` and the other terminating signals end the target with
 `-signal`; negative pid targets a process group and zero the caller's group.
 `sigsuspend` and `sigwait` sleep until a signal is delivered, and `wait` /
-`waitpid` reap children and return the exit status. `/bin/sigtest` covers
+`waitpid` reap children and return the exit status. `F_SETLKW` sleeps until
+an unlock or owner exit grants the requested range and wakes the waiter with
+0 (a signal interrupts it with `-EINTR`). `/bin/sigtest` covers blocking
 fcntl and signals.
 
 `poll` and `select` sleep on the requested descriptors and wake as soon as an
@@ -192,11 +215,14 @@ immediate wake-up. `mmap` uses per-process VMAs with demand paging, so anonymous
 or file mappings larger than 2 MiB only allocate frames on first touch.
 `MAP_SHARED` anonymous mappings are shared across `fork`; `MAP_SHARED` file
 mappings share pages between processes, are visible on both sides and are
-written back to the file on `munmap` or process exit. `mprotect` changes
-protection on a mapped range and `/bin/mmaptest` covers the large range,
-shared anonymous, shared file, private file and mprotect cases. `/bin/systest`
-covers `/proc/<pid>/fd`, `/proc/<pid>/maps`, the writable hostname and the
-`/sys/class` and `/sys/devices` trees.
+written back to the file on `munmap`, process exit or `msync`. `mprotect`
+changes protection (including NX unless `PROT_EXEC`) on a mapped range and
+`/bin/mmaptest` covers the large range, shared anonymous, shared file, private
+file, `msync` and mprotect cases. `/bin/pietest` covers PIE and NX,
+`/bin/texttest` covers `sed` and `grep`, and `/bin/systest` covers
+`/proc/<pid>/fd`, `/proc/<pid>/maps`, `/proc/<pid>/environ`, `/proc/sys`,
+the writable `/sys` knobs, `truncate`, and the `/sys/class` and `/sys/devices`
+trees.
 
 ## `/bin/sh`
 
@@ -279,12 +305,14 @@ New Unix tools added by the Unix base:
   `umask [MODE]`
 - `posixdemo` exercises real `mmap`, `poll` and `select`; `sleep SECONDS`
   accepts integers or decimals (e.g. `sleep 1.5`)
-- `grep [-i] [-n] [-v] [-c] PATTERN [FILE...]` (basic `^ $ . *` patterns)
+- `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-e] [-F] PATTERN [FILE...]`
+  (basic regex: `^ $ . * [] [^] a-z \+ \? \|` and backslash escapes)
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
-- `tee [-a] [FILE...]`, `sed [-n] [-e] 's/PATTERN/REPLACEMENT/[gp]' [FILE...]`
-  (literal pattern substitution)
+- `tee [-a] [FILE...]`, `sed [-n] [-e] SCRIPT [FILE...]` with addresses `N`,
+  `$`, `/re/`, ranges `N,M`, negation `!`, commands `s/re/repl/[gp]`, `d`,
+  `p`, `q`, `&` in replacements and the same basic regex operators as `grep`
 - `ps` (PID, PPID, state, name), `kill [-SIGNAL] PID...`
 
 Existing tools keep their WindClone/cmd-compatible behaviour and tests:
@@ -338,16 +366,17 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can
   be created, renamed or removed.
-- ELF loader does not support `ET_DYN`/PIE, dynamic linking, relocations or NX
-  pages.
-- `truncate` only shortens a file to zero; `sed` patterns are literal, not
-  full POSIX regular expressions; `grep` supports a small basic subset.
-- `/proc` and `/sys` expose the useful subset listed above: there is no
-  `/proc/sys` sysctl tree, no per-process `environ`, and only
-  `/sys/kernel/hostname` is writable.
-- `F_SETLKW` behaves like the non-blocking `F_SETLK` (no sleeping wait on a
-  held lock); `mmap` has no `msync` and file write-back happens on `munmap` or
-  exit.
+- ELF loader applies `R_X86_64_RELATIVE` relocations only; dynamic linking,
+  shared libraries, `PT_INTERP` and other relocation types (GOT/PLT symbol
+  resolution, TLS relocations) are not implemented.
+- `sed` and `grep` implement the shared basic regex subset above, not the
+  full POSIX BRE grammar (no `\{m,n\}` intervals, backreferences or locale
+  classes); `sed` lacks `a`/`i`/`c`/`y`/`r`/`w` and `-f`.
+- `/proc` and `/sys` expose the subset listed above: `/proc/sys` has only the
+  kernel and vm files listed, `/proc/<pid>/environ` is a read-only snapshot,
+  and only the named `/sys/kernel` knobs are writable.
+- `truncate` covers tmpfs files; FAT/archive files reject it. File-backed
+  `msync` flushes currently materialised shared pages.
 - Command lines at the cmd prompt are 62 columns; interactive readline
   features (history recall, completion) are basic.
 - The Rust component is optional and requires a Rust toolchain with the
