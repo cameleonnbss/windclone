@@ -2528,7 +2528,7 @@ def scenario_actions(sc, mon, W, H):
         mon.shot("/tmp/wc-youtube-play-1.png")
         # Wait for continuous playback to finish (streaming, bounded memory).
         try:
-            mark, _ = wait_serial_after(mark, r"vidplay: (done frames=|stream final)", timeout=900)
+            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
         except Exception:
             pass
         mon.shot("/tmp/wc-youtube-play-2.png")
@@ -18854,6 +18854,88 @@ def run_medialist_scenario(iso, shot=None):
     print("    ok: medialist -> 3 fichiers, Précédent/Suivant, lecture auto du suivant, liste restauree 3 pistes apres redemarrage")
 
 
+def run_dlpause_scenario(iso, shot=None):
+    """Browser download: progression, pause/reprise (taille figee pendant la
+    pause), annulation depuis la barre d'etat et depuis le panneau."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-dlpause-")
+    with open(os.path.join(webdir, "dl.html"), "w") as fh:
+        fh.write('<html><head><title>Telechargement</title></head><body>'
+                 '<h1>Telechargement</h1>'
+                 '<p><a href="/slow.bin">Fichier lent</a></p>'
+                 '<p><a href="/fast.bin">Fichier rapide</a></p>'
+                 '<p><a href="/slower.bin">Fichier tres lent</a></p></body></html>')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("dlpause")
+    log, monp, qmpp = ("/tmp/wc-dlpause.log", "/tmp/wc-dlpause-mon", "/tmp/wc-dlpause-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/dl.html\n")
+        _settings_wait_after(log, mark, r"browser: title Telechargement", 60)
+        time.sleep(0.4)
+        # 1) Long transfer (/slower.bin, ~20 s): pause with the status-strip
+        # button, check it freezes, resume, capture while active.
+        mark = _log_size(log)
+        mon.key("3")
+        _settings_wait_after(log, mark, r"browser: download start slower\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: download progress ([1-9][0-9]?)% \d+ o/s slower\.bin", 30)
+        mark = _log_size(log)
+        mon.click(164 + 272, 106 + 37)      # [PAUSE] in the status strip
+        # The short click echo can be garbled by a concurrent kernel log line;
+        # the state change (paused) is the reliable proof the click landed.
+        _settings_wait_after(log, mark, r"browser: download paused slower\.bin", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-dlpause-paused.png")
+        quiet0 = _log_size(log)
+        time.sleep(1.5)
+        chunk = open(log, "rb").read()[quiet0:]
+        if b"download progress" in chunk or b"download resumed" in chunk:
+            raise SystemExit("dlpause: progress continued while paused")
+        if b"browser: downloaded" in chunk:
+            raise SystemExit("dlpause: download finished while paused")
+        # 2) Resume with [REPRISE]; capture while active, then it completes.
+        mark = quiet0
+        mon.click(164 + 272, 106 + 37)
+        _settings_wait_after(log, mark, r"browser: download resumed slower\.bin", 20)
+        time.sleep(0.2)
+        mon.shot("/tmp/wc-dlpause-active.png")
+        _settings_wait_after(log, quiet0, r"browser: downloaded 524288 bytes to /Telechargements/slower\.bin", 90)
+        _settings_wait_after(log, quiet0, r"browser: download progress 100% \d+ o/s slower\.bin done", 20)
+        # 3) Second transfer: open the panel from the toolbar, cancel there.
+        mark = _log_size(log)
+        mon.key("3")
+        _settings_wait_after(log, mark, r"browser: download start slower\.bin", 30)
+        _settings_wait_after(log, mark, r"browser: download progress ([1-9][0-9]?)% \d+ o/s slower\.bin", 30)
+        mark = _log_size(log)
+        mon.click(164 + 140, 106 + 16)      # toolbar download icon (row 1, cols 21-25)
+        time.sleep(1.2)                     # let the panel open and paint
+        mon.shot("/tmp/wc-dlpause-panel.png")
+        mark = _log_size(log)
+        mon.click(164 + 110, 106 + 55 + 33)  # panel [ANNULER] button
+        _settings_wait_after(log, mark, r"browser: download cancelled slower\.bin", 20)
+        _settings_wait_after(log, mark, r"browser: download removed /Telechargements/slower\.bin", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-dlpause-cancelled.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: dlpause -> progression, pause/reprise, annulation barre d'etat et panneau")
+
+
 def run_dlprogress_scenario(iso, shot=None):
     """Browser download shows progress bar + percent + speed in the status row
     and an Annuler button that cancels and removes the partial file."""
@@ -26051,6 +26133,7 @@ def main():
             ("startfreq", run_startfreq_scenario),
             ("medialist", run_medialist_scenario),
             ("dlprogress", run_dlprogress_scenario),
+            ("dlpause", run_dlpause_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),

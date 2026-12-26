@@ -12,10 +12,32 @@ static void gfx_site_paint_custom(int oy);
 static void gfx_site_paint_blob_header(int oy);
 static int gfx_site_click_custom(int x, int by);
 
+/* gfx_present() only wants to know whether the window is still mapped, but
+ * wc_wm_pointer() hands out the latched clicks exactly once. Keep any click
+ * seen by that probe so the input loops (main loop, download loop, page-load
+ * stop poll) still receive it through browser_pointer_poll(). */
+static struct wc_pointer_info gfx_pi_stash;
+static int gfx_pi_stashed;
+
 static int gfx_win_ok(void)
 {
     struct wc_pointer_info pi;
-    return wc_wm_pointer(&pi) == 0;
+    if (wc_wm_pointer(&pi) != 0) return 0;
+    if ((pi.clicked || pi.right_clicked || pi.middle_clicked) && !gfx_pi_stashed) {
+        gfx_pi_stash = pi;
+        gfx_pi_stashed = 1;
+    }
+    return 1;
+}
+
+static int browser_pointer_poll(struct wc_pointer_info *pi)
+{
+    if (gfx_pi_stashed) {
+        *pi = gfx_pi_stash;
+        gfx_pi_stashed = 0;
+        return 0;
+    }
+    return wc_wm_pointer(pi);
 }
 
 static void gfx_invalidate(void)
@@ -310,9 +332,8 @@ static void gfx_draw_chrome(void)
         char s[96];
         int sn = 0;
         if (dl_busy) {
-            char pl[80];
-            dl_progress_text(pl, (int)sizeof pl);
-            for (int i = 0; pl[i] && sn < 90; i++) s[sn++] = pl[i];
+            const char *t = "Téléchargement en cours";
+            for (int i = 0; t[i] && sn < 90; i++) s[sn++] = t[i];
         } else if (fetch_done && page_mode) {
             const char *k = "HTTP";
             if (current_secure) k = "HTTPS";
@@ -426,6 +447,15 @@ static void gfx_draw_chrome(void)
         }
         fb[fn2] = '\0';
         gfx_text_clip(386, 32, fb, 0, 0xfbbf24, 212);
+    } else if (dl_busy) {
+        const char *st = status[0] ? status : "Téléchargement";
+        gfx_text_clip(8, 32, st, 0, dl_paused ? 0xfbbf24 : 0x94a3b8, 230);
+        gf_rrect_fill(242, 34, 62, 10, 3, dl_paused ? 0x16a34a : 0xf59e0b);
+        const char *pl = dl_paused ? "REPRISE" : "PAUSE";
+        int plw = (int)slen(pl);
+        gf_draw_text(242 + (62 - plw * 6) / 2, 33, pl, plw, 0, 0xffffff, 1, 0, 0);
+        gf_rrect_fill(306, 34, 64, 10, 3, 0xdc2626);
+        gf_draw_text(306 + (64 - 7 * 6) / 2, 33, "ANNULER", 7, 0, 0xffffff, 1, 0, 0);
     } else {
         const char *st = status[0] ? status : "PAGE CHARGEE";
         gfx_text_clip(8, 32, st, 0, 0x94a3b8, 330);
@@ -473,11 +503,57 @@ static void gfx_draw_downloads(void)
 {
     gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
     gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, 0xffffff);
+    int list_y = GFX_BODY_Y;
+    if (dl_busy) {
+        /* Active transfer card: name, progress bar, percent/speed and two
+         * buttons whose zones match dl_poll_cancel() (body y +26..+42). */
+        gf_rrect_fill(6, GFX_BODY_Y + 2, GFX_W - 12, 40, 5, 0xeff6ff);
+        gf_rrect_border(6, GFX_BODY_Y + 2, GFX_W - 12, 40, 5, 1, 0xbfdbfe);
+        char tb[72];
+        int tn = 0;
+        const char *pre = "Téléchargement : ";
+        for (int i = 0; pre[i]; i++) tb[tn++] = pre[i];
+        for (int i = 0; dl_current_name[i] && i < 34 && tn < 68; i++) tb[tn++] = dl_current_name[i];
+        tb[tn] = '\0';
+        gf_draw_text(14, GFX_BODY_Y, tb, tn, 1, 0x1f2328, 1, 0, 0);
+        int bx = 14, by = GFX_BODY_Y + 16, bw = 250, bh = 8;
+        gf_rrect_fill(bx, by, bw, bh, 4, 0xdbeafe);
+        int fill = dl_percent_now;
+        if (fill < 0) fill = 0;
+        if (fill > 100) fill = 100;
+        int fw = bw * fill / 100;
+        if (fw > 0) gf_rrect_fill(bx, by, fw < 3 ? 3 : fw, bh, 4, 0x2563eb);
+        char sb[40];
+        int sn = (int)app_dec(sb, 0, (unsigned long)dl_percent_now, (unsigned)sizeof sb);
+        sb[sn++] = '%';
+        sb[sn++] = ' ';
+        if (dl_speed_now >= 1024UL) {
+            sn = (int)app_dec(sb, (unsigned)sn, (unsigned long)(dl_speed_now / 1024UL), (unsigned)sizeof sb);
+            const char *u = " Ko/s";
+            for (int i = 0; u[i]; i++) sb[sn++] = u[i];
+        } else {
+            sn = (int)app_dec(sb, (unsigned)sn, (unsigned long)dl_speed_now, (unsigned)sizeof sb);
+            const char *u = " o/s";
+            for (int i = 0; u[i]; i++) sb[sn++] = u[i];
+        }
+        sb[sn] = '\0';
+        gf_draw_text(bx + bw + 10, by - 1, sb, sn, 1, 0x1e3a8a, 1, 0, 0);
+        if (dl_paused) gf_draw_text(bx + bw + 10, by + 7, "en pause", 8, 0, 0xb45309, 1, 0, 0);
+        gf_rrect_fill(14, GFX_BODY_Y + 28, 62, 11, 4, dl_paused ? 0x16a34a : 0xf59e0b);
+        const char *pl2 = dl_paused ? "REPRISE" : "PAUSE";
+        int pl2w = (int)slen(pl2);
+        gf_draw_text(14 + (62 - pl2w * 6) / 2, GFX_BODY_Y + 28, pl2, pl2w, 0, 0xffffff, 1, 0, 0);
+        gf_rrect_fill(84, GFX_BODY_Y + 28, 64, 11, 4, 0xdc2626);
+        gf_draw_text(84 + (64 - 7 * 6) / 2, GFX_BODY_Y + 28, "ANNULER", 7, 0, 0xffffff, 1, 0, 0);
+        list_y = GFX_BODY_Y + 44;
+        gf_fill(2, list_y - 1, GFX_W - 4, 1, 0xd0d7de);
+    }
     if (dl_n == 0) {
-        gf_draw_text(14, GFX_BODY_Y + 8, "Aucun téléchargement", 20, 1, 0x6e7781, 0, 1, 0);
+        if (!dl_busy)
+            gf_draw_text(14, GFX_BODY_Y + 8, "Aucun téléchargement", 20, 1, 0x6e7781, 0, 1, 0);
     }
     for (int i = 0; i < dl_n && i < 24; i++) {
-        int y = GFX_BODY_Y + i * 11;
+        int y = list_y + i * 11;
         if (i == dl_sel) gf_fill(2, y, GFX_W - 4, 10, 0xeff6ff);
         else if (i & 1) gf_fill(2, y, GFX_W - 4, 10, 0xf8fafc);
         gf_rrect_fill(6, y + 1, 28, 9, 3, 0xe0e7ef);

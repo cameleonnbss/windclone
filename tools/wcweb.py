@@ -267,6 +267,23 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/fast.bin":
             self._send(200, b"F" * 32768, "application/octet-stream")
             return
+        if path == "/slower.bin":
+            # 128 chunks of 4 KB every 0.16 s: about 20 s, long enough for a
+            # click through the slow QEMU monitor to land mid-transfer.
+            total = 512 * 1024
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(total))
+            self.end_headers()
+            chunk = b"T" * 4096
+            try:
+                for i in range(0, total, len(chunk)):
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+                    time.sleep(0.16)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if path == "/slowpage":
             # Headers arrive at once, the body only after 6 s: lets the browser
             # arm its stop button and abort the wait in the middle of a load.

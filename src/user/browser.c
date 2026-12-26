@@ -126,7 +126,7 @@ static char dl_hist_date[BR_DL_MAX][24];
 static int dl_hist_n;
 /* Active download: progress bar in the status row, percent and speed, and a
  * clickable Annuler button that removes the partial file. */
-static int dl_busy, dl_cancel_req;
+static int dl_busy, dl_cancel_req, dl_paused;
 static char dl_current_name[48];
 static unsigned long dl_bytes_now, dl_total_now;
 static int dl_percent_now;
@@ -3193,7 +3193,7 @@ static int load_escape_poll(void)
     /* The stop button (row 1, columns 13-14) aborts the wait like Escape. */
     {
         struct wc_pointer_info pi;
-        if (wc_wm_pointer(&pi) == 0) {
+        if (browser_pointer_poll(&pi) == 0) {
             browser_pointer_map(&pi);
             int hit = 0;
             if (pi.clicked && pi.click_y / 11 == 1 &&
@@ -4442,9 +4442,6 @@ static void dl_progress_text(char *out, int cap)
         const char *u = "o/s";
         for (int i = 0; u[i] && n + 2 < (unsigned)cap; i++) out[n++] = u[i];
     }
-    while (n < 50 && n + 1 < (unsigned)cap) out[n++] = ' ';
-    const char *btn = "[ANNULER]";
-    for (int i = 0; btn[i] && n + 1 < (unsigned)cap; i++) out[n++] = btn[i];
     out[n] = '\0';
 }
 
@@ -4476,6 +4473,10 @@ static unsigned long dl_copy_new(long out, unsigned long copied)
     return added;
 }
 
+/* Poll the keyboard and the pointer while a transfer runs. Space/P toggles
+ * pause, Escape/X or [ANNULER] cancels. The downloads panel (opened from the
+ * toolbar button) shows the active transfer with Pause/Reprendre and Annuler.
+ * The legacy row 16 / column 50+ cancel zone stays for old scripts. */
 static void dl_poll_cancel(void)
 {
     unsigned char kb[8];
@@ -4483,15 +4484,56 @@ static void dl_poll_cancel(void)
     while ((got = wc_read_nb(0, kb, sizeof kb)) > 0) {
         for (long i = 0; i < got; i++) {
             if (kb[i] == 27 || kb[i] == 'x' || kb[i] == 'X') dl_cancel_req = 1;
+            else if (kb[i] == ' ' || kb[i] == 'p' || kb[i] == 'P') dl_paused = !dl_paused;
             else keyq_push(kb[i]);
         }
     }
     struct wc_pointer_info pi;
-    if (wc_wm_pointer(&pi) == 0 && pi.clicked) {
-        browser_pointer_map(&pi);
-        int row = pi.click_y / 11;
-        int col = pi.click_x / 6;
-        if (row == 16 && col >= 50) {
+    if (browser_pointer_poll(&pi) != 0) return;
+    browser_pointer_map(&pi);
+    if (dl_open) {
+        if (!pi.clicked) return;
+        int x = pi.click_x, y = pi.click_y;
+        if (y < 33 && x >= 126 && x < 162) {
+            dl_open = 0;
+            wc_puts("browser: downloads panel close\n");
+            render_screen();
+            return;
+        }
+        if (y >= GFX_BODY_Y + 26 && y < GFX_BODY_Y + 42) {
+            if (x >= 84 && x < 160) {
+                dl_cancel_req = 1;
+                wc_puts("browser: download cancel click\n");
+                wc_puts("browser: downloads panel cancel\n");
+            } else if (x >= 10 && x < 82) {
+                dl_paused = !dl_paused;
+                wc_puts(dl_paused ? "browser: download pause click\n"
+                                  : "browser: download resume click\n");
+            }
+        }
+        return;
+    }
+    if (!pi.clicked) return;
+    if (pi.click_y < 33 && pi.click_x >= 126 && pi.click_x < 162) {
+        dl_open = 1;
+        wc_puts("browser: downloads panel open\n");
+        render_screen();
+        return;
+    }
+    int row = pi.click_y / 11;
+    int col = pi.click_x / 6;
+    if (row == 16 && col >= 50) {
+        dl_cancel_req = 1;
+        wc_puts("browser: download cancel click\n");
+        return;
+    }
+    /* Status strip buttons: [PAUSE]/[REPRISE] then [ANNULER]. */
+    if (pi.click_y >= 33 && pi.click_y < 45) {
+        if (pi.click_x >= 242 && pi.click_x < 304) {
+            dl_paused = !dl_paused;
+            wc_puts(dl_paused ? "browser: download pause click\n"
+                              : "browser: download resume click\n");
+        } else if (pi.click_x >= 306 && pi.click_x < 374) {
             dl_cancel_req = 1;
             wc_puts("browser: download cancel click\n");
         }
@@ -4530,6 +4572,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
 
     dl_busy = 1;
     dl_cancel_req = 0;
+    dl_paused = 0;
     scopy(dl_current_name, sizeof dl_current_name, name);
     unsigned long copied = 0;
     dl_bytes_now = 0;
@@ -4542,11 +4585,35 @@ static int fetch_download(const char *url, const char *dir, int notify)
     say_url("browser: download start ", name);
     render_screen();
 
-    while (wc_net_busy()) {
+    int was_paused = 0, drawn_paused = 0;
+    unsigned long pause_started = 0, paused_total = 0;
+    for (;;) {
+        int busy_now = wc_net_busy() ? 1 : 0;
+        if (!busy_now && !dl_paused) break;
         wc_sched_yield();
         unsigned long now = wc_ticks();
         if (now - last_pump >= 4) {
             last_pump = now;
+            if (dl_paused) {
+                if (!was_paused) {
+                    was_paused = 1;
+                    pause_started = now;
+                    say_url("browser: download paused ", name);
+                }
+                dl_poll_cancel();
+                if (dl_cancel_req) break;
+                if (dl_paused && !drawn_paused) {
+                    drawn_paused = 1;
+                    render_screen();
+                }
+                continue;
+            }
+            drawn_paused = 0;
+            if (was_paused) {
+                was_paused = 0;
+                if (now > pause_started) paused_total += now - pause_started;
+                say_url("browser: download resumed ", name);
+            }
             copied += dl_copy_new(out, copied);
             struct wc_net_status st;
             st.total_bytes = 0;
@@ -4574,10 +4641,10 @@ static int fetch_download(const char *url, const char *dir, int notify)
                 lb[ln++] = '\n';
                 wc_write(STDOUT_FILENO, lb, ln);
             }
-            render_screen();
             dl_poll_cancel();
             if (dl_cancel_req) break;
-            if (now - start > 3000) break;
+            render_screen();
+            if (now - start - paused_total > 3000) break;
         }
     }
 
@@ -4588,6 +4655,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
         wc_remove(path);
         wc_remove("/net/fetched");
         dl_busy = 0;
+        dl_paused = 0;
         if (cancelled) {
             say_url("browser: download cancelled ", name);
             say_url("browser: download removed ", path);
@@ -4605,6 +4673,7 @@ static int fetch_download(const char *url, const char *dir, int notify)
     copied += dl_copy_new(out, copied);
     wc_close(out);
     dl_busy = 0;
+    dl_paused = 0;
     dl_percent_now = 100;
     dl_bytes_now = copied;
     dl_total_now = copied;
@@ -8166,7 +8235,7 @@ void _start(int argc, char **argv)
             browser_esc_modal_close();
         }
         struct wc_pointer_info pi;
-        if (wc_wm_pointer(&pi) == 0) {
+        if (browser_pointer_poll(&pi) == 0) {
             browser_pointer_map(&pi);
             if (pi.clicked)
                 browser_pointer_click(&pi);
