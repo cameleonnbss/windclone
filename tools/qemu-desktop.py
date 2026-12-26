@@ -11114,6 +11114,12 @@ MARKERS = {
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
     "trashdesk": ["desk: file created", "wm: desktop file deleted EssaiSuppr",
                   "desk: file restored"],
+    "exfileprops": ["wm: explorer context properties",
+                    "props: general name=fiche.txt type=Document texte size=8",
+                    "wm: explorer properties tab details",
+                    "props: details name=fiche.txt size=8",
+                    "wm: explorer properties tab general",
+                    "wm: explorer properties closed"],
     "exfolderdrop": ["wm: drag cursor copy",
                      "wm: explorer drop docs/DndLot/deplacer.txt -> docs/DndLot/cible/deplacer.txt",
                      "explorer: drop move deplacer.txt",
@@ -22900,6 +22906,63 @@ def run_exfilemenu_scenario(iso, shot=None):
     print("    ok: exfilemenu -> clic droit fichier: Ouvrir avec, Copier, Couper, Renommer, Supprimer, Proprietes General/Details")
 
 
+def run_exfileprops_scenario(iso, shot=None):
+    """Explorer file Properties from the context menu: General tab, Details
+    tab, then back to General, with real size/date/path values."""
+    disk = _fresh_disk("exfileprops")
+    log, monp, qmpp = ("/tmp/wc-exfileprops.log", "/tmp/wc-exfileprops-mon", "/tmp/wc-exfileprops-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_term_type(mon, W, H, "md /docs/PropsLot\n")
+        _settings_wait(log, r"shell: md docs/PropsLot", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/PropsLot/fiche.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/PropsLot/fiche\.txt", 20)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/PropsLot")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/PropsLot", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer context menu fiche\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 348)
+        _settings_wait_after(log, mark, r"wm: explorer context properties", 20)
+        _settings_wait_after(log, mark, r"wm: explorer properties fiche\.txt", 20)
+        _settings_wait_after(log, mark, r"props: general name=fiche\.txt type=Document texte size=8 items=0 date=\d{1,2}/\d{1,2}/\d{4} creation=\d{1,2}/\d{1,2}/\d{4} attributes=archive,writable tabs general details security", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfileprops-general.png")
+        mark = _log_size(log)
+        mon.click(444, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab details", 20)
+        _settings_wait_after(log, mark, r"props: details name=fiche\.txt size=8 creation=\d{1,2}/\d{1,2}/\d{4} modification=\d{1,2}/\d{1,2}/\d{4} items=0 type=Document texte path=docs/PropsLot/fiche\.txt attributes=archive,writable", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfileprops-details.png")
+        mark = _log_size(log)
+        mon.click(332, 214)
+        _settings_wait_after(log, mark, r"wm: explorer properties tab general", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-exfileprops-general2.png")
+        mark = _log_size(log)
+        mon.click(500, 400)
+        _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exfileprops -> Proprietes fichier: onglets General et Details, valeurs size/date/path, retour General")
+
+
 def run_appdefault_scenario(iso, shot=None):
     """Settings: installed apps list with sizes/uninstall, and default apps
     for every extension with persistence after reboot."""
@@ -25464,6 +25527,7 @@ def main():
             ("startsearch", run_startsearch_scenario),
             ("exprops", run_exprops_scenario),
             ("exfilemenu", run_exfilemenu_scenario),
+            ("exfileprops", run_exfileprops_scenario),
             ("appdefault", run_appdefault_scenario),
             ("clippin", run_clippin_scenario),
             ("extabgestures", run_extabgestures_scenario),

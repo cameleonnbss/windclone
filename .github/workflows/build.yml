@@ -531,6 +531,27 @@ jobs:
           print('EXFILEMENU OK')
           PY
 
+      - name: Explorer file properties tabs (exfileprops)
+        timeout-minutes: 6
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          python3 tools/qemu-desktop.py windclone.iso exfileprops > /tmp/shot-exfileprops.log 2>&1
+          echo "=== exfileprops log ==="; cat /tmp/shot-exfileprops.log
+          python3 - <<'PY'
+          txt = open('/tmp/wc-exfileprops.log','rb').read().decode('latin-1','replace')
+          need = ["wm: explorer context properties",
+                  "props: general name=fiche.txt type=Document texte size=8",
+                  "wm: explorer properties tab details",
+                  "props: details name=fiche.txt size=8",
+                  "wm: explorer properties tab general",
+                  "wm: explorer properties closed"]
+          for n in need:
+              if n not in txt:
+                  raise SystemExit('FAIL: missing %s' % n)
+          print('EXFILEPROPS OK')
+          PY
+
       - name: File clipboard (fileclip)
         timeout-minutes: 5
         continue-on-error: true
