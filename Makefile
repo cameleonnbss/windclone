@@ -410,6 +410,10 @@ build/wincraft_survival_test: tests/cxx/wincraft_survival_test.cpp src/kernel/wi
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_survival_test.cpp
 
+build/wincraft_biomes_test: tests/cxx/wincraft_biomes_test.cpp src/kernel/wincraft_biomes.h src/kernel/wincraft_items.h
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -Isrc/kernel -o $@ tests/cxx/wincraft_biomes_test.cpp
+
 build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/notewin_layout.hpp src/kernel/notewin_layout.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
@@ -427,7 +431,7 @@ build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h 
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/awk_test.c
 
-# Host test for the cron engine (crond/crontab, 0.1.549).
+# Host test for the cron engine (crond/crontab, 0.1.549 -> 0.1.550 after WinCraft 0.1.549).
 build/cron_host_test: tests/cxx/cron_test.c src/user/cron_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cron_test.c
@@ -447,7 +451,7 @@ build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/user -o $@ tests/cxx/tar_test.c
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/wincraft_biomes_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -459,6 +463,8 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/wincraft_survival_test
 	./build/awk_host_test
 	./build/tar_host_test
+	./build/cron_host_test
+	./build/wincraft_biomes_test
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script

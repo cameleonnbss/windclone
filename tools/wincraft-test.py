@@ -160,8 +160,18 @@ def run(proc):
     check(r"wincraft: options saved", "options saved, back to title")
 
     # ---- new world -----------------------------------------------------
+    pos = len(log_text())
     m.click(512, 394)  # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 20)
+    if check(r"wincraft: biomes(?: \w+=\d+)+", "world logs its biome map", 5, pos):
+        line = wait_for(r"wincraft: biomes(?: \w+=\d+)+", 5, pos).group(0)
+        counts = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", line)}
+        active = sorted(k for k, v in counts.items() if v > 0)
+        print("biomes:", counts)
+        if len(active) >= 4:
+            print("PASS: at least 4 biomes in the seeded world (%s)" % ", ".join(active))
+        else:
+            fail("fewer than 4 biomes in the seeded world: %r" % active)
     check(r"wincraft: music enabled", "soft music is requested")
     time.sleep(7.0)
     m.shot("/tmp/wc-b8-play.ppm")
