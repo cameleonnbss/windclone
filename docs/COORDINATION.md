@@ -16,6 +16,8 @@ aucun force push.
 | 2026-12-26 | navigateur | Issue #11 — clic milieu sur un lien ouvre un onglet en arrière-plan | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-midlink.png` | 0.1.552 | livré, harnais QEMU `edgemidlink` vert, régression `edgetabs` verte, `make test-cxx` vert, capture réelle `captures/edge-midlink.png` |
 | 2026-12-26 | jeux/.exe | Issue #7 — chargement dynamique de DLL (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`, `DllMain` attach/detach), exemples `HelloDll.dll` + `HelloDynamic.exe`, test E2E et capture `captures/pe-dll-01.png` | `src/kernel/win32_api.h`, `src/kernel/win32.c`, `src/kernel/win32.h`, `src/kernel/pe_run.c`, `src/kernel/version.h`, `Makefile`, `tools/mkinitrd.sh`, `tests/pe/hello_dll.c`, `tests/pe/hello_dynamic.c`, `tests/test-pe.py`, `docs/WIN32.md`, `docs/COORDINATION.md`, `captures/pe-dll-01.png` | 0.1.553 | livré sur `main`, build nasm/gcc/mingw OK, `tests/test-pe.py` vert en QEMU, capture réelle dans `captures/` |
 
+| 2026-12-26 | navigateur | Issue #24 — onglets d'arrière-plan chargés immédiatement, indicateur par onglet, fermeture propre | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-bgtabs.png` | 0.1.554 | livré, harnais QEMU `edgetabbg`, `edgemidlink` et `edgetabs` verts sur l'ISO 0.1.554, `make test-cxx` vert, capture réelle `captures/edge-bgtabs.png` ; chargement immédiat mais séquentiel (le noyau ne mène qu'une requête réseau à la fois) ; ctrl+clic/maj+clic impossibles sans exposer les modificateurs dans l'ABI noyau (hors zone navigateur) |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
@@ -33,10 +35,12 @@ aucun force push.
 
 ## Reste à faire (navigateur)
 
-- Chargement différé de l'onglet ouvert en arrière-plan : aujourd'hui la page
-  cible est chargée à la première sélection de l'onglet (Edge la charge tout
-  de suite en tâche de fond).
-- Ctrl+clic sur un lien pour ouvrir un onglet en arrière-plan.
+- Chargement en arrière-plan immédiat mais séquentiel : le noyau ne mène
+  qu'une requête réseau à la fois ; un vrai parallélisme demande une API
+  réseau asynchrone côté noyau.
+- Ctrl+clic et Maj+clic sur un lien : le clavier du noyau tient l'état
+  Ctrl/Maj mais ne l'expose pas dans `struct wc_pointer_info` ; il faut
+  l'ajouter côté noyau (hors zone navigateur) avant de le détecter.
 - Page d'erreur réseau plus proche d'Edge (suggestions, bouton Réessayer
   cliquable).
 - CSS : `grid-template-rows`, `gap` en grille, `flex-wrap` sur les cartes.

@@ -19305,9 +19305,16 @@ def run_edgemidlink_scenario(iso, shot=None):
         time.sleep(0.15)
         _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p2\.html", 20)
         _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: tab loading 2/2 http://10\.0\.2\.2:8080/p2\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page Deux", 30)
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/p1\.html", 20)
+        time.sleep(0.1)
         txt = open(log, "rb").read()[mark:].decode(errors="replace")
-        if "browser: title Page Deux" in txt or "browser: at http://10.0.2.2:8080/p2.html" in txt:
-            raise SystemExit("edgemidlink: background tab loaded in front of the active page")
+        if "browser: tab switch" in txt:
+            raise SystemExit("edgemidlink: background tab stole the active tab")
+        titles = [ln for ln in txt.splitlines() if ln.startswith("browser: title ")]
+        if not titles or not titles[-1].strip().endswith("Page Un"):
+            raise SystemExit("edgemidlink: active page changed while the background tab loaded")
         time.sleep(0.3)
         _shot_png(mon, "/tmp/wc-edgemidlink-background.png")
         # Middle click blank page area: nothing opens.
@@ -19337,6 +19344,13 @@ def run_edgemidlink_scenario(iso, shot=None):
         time.sleep(0.15)
         _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/p3\.html", 20)
         _settings_wait_after(log, mark, r"browser: tab background 3/3", 20)
+        _settings_wait_after(log, mark, r"browser: tab loaded 3/3 Page Trois", 30)
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/p2\.html", 20)
+        time.sleep(0.1)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        titles = [ln for ln in txt.splitlines() if ln.startswith("browser: title ")]
+        if not titles or not titles[-1].strip().endswith("Page Deux"):
+            raise SystemExit("edgemidlink: active page changed while tab 3 loaded")
         time.sleep(0.3)
         mark = _log_size(log)
         mon.click(ox + 225, oy + 6)
@@ -19356,6 +19370,137 @@ def run_edgemidlink_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: edgemidlink -> clic milieu sur un lien ouvre un onglet en arriere-plan, page active intacte")
+
+
+def run_edgetabbg_scenario(iso, shot=None):
+    """Edge-like background tab: immediate load (spinner on the new tab, active
+    page intact), no network on later selection, close background tab without
+    losing address focus, close active tab lands on a working page."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgetabbg-")
+    with open(os.path.join(webdir, "p1.html"), "w") as fh:
+        fh.write('<html><head><title>Page Un</title><style>'
+                 'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
+                 'a{color:#0645ad}</style></head><body>'
+                 '<p><a href=\"http://10.0.2.2:8080/slowpage\">LENT</a></p>'
+                 '<p>Contenu de Page Un.</p></body></html>')
+    for name, title in (("p2.html", "Page Deux"), ("p3.html", "Page Trois")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Contenu de %s.</p></body></html>" % (title, title, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgetabbg")
+    log, monp, qmpp = ("/tmp/wc-edgetabbg.log", "/tmp/wc-edgetabbg-mon",
+                       "/tmp/wc-edgetabbg-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    lx, ly = ox + 24, oy + 64
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.3)
+        # Middle-click the slow link: tab 2 loads at once in the background,
+        # the loading bar shows on tab 2 while Page Un stays on screen.
+        mark = _log_size(log)
+        mon.move_to(lx, ly)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: link middle http://10\.0\.2\.2:8080/slowpage", 20)
+        _settings_wait_after(log, mark, r"browser: tab background 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: tab loading 2/2 http://10\.0\.2\.2:8080/slowpage", 20)
+        time.sleep(0.8)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: tab loaded 2/2" in txt:
+            raise SystemExit("edgetabbg: slow page finished too early to prove loading state")
+        _shot_png(mon, "/tmp/wc-edgetabbg-loading.png")
+        if shot:
+            _shot_png(mon, shot)
+        _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page lente", 30)
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/p1\.html", 20)
+        time.sleep(0.1)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: tab switch" in txt:
+            raise SystemExit("edgetabbg: background tab stole the active tab")
+        titles = [ln for ln in txt.splitlines() if ln.startswith("browser: title ")]
+        if not titles or not titles[-1].strip().endswith("Page Un"):
+            raise SystemExit("edgetabbg: active page changed while the background tab loaded")
+        time.sleep(0.3)
+        # Select tab 2: the preloaded page shows with no new network fetch.
+        mark = _log_size(log)
+        mon.click(ox + 135, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/slowpage", 20)
+        _settings_wait_after(log, mark, r"browser: title Page lente", 20)
+        time.sleep(0.3)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: navigate" in txt or "browser: tab loading" in txt:
+            raise SystemExit("edgetabbg: selecting the background tab fetched it again")
+        # Back to tab 1, open tab 3 (new tab), select tab 1 again, then close
+        # the background tab 3 while editing the address: focus stays.
+        mark = _log_size(log)
+        mon.click(ox + 45, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 1/2", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-t")
+        _settings_wait_after(log, mark, r"browser: tab new 3/3", 20)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(ox + 45, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 1/3", 20)
+        mark = _log_size(log)
+        mon.click(ox + 40, oy + 27)              # address bar, row 2
+        _settings_wait_after(log, mark, r"browser: address click", 20)
+        mark = _log_size(log)
+        mon.move_to(ox + 225, oy + 6)            # tab 3 slot in the strip
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: tab middle close 3", 20)
+        _settings_wait_after(log, mark, r"browser: tab close onglets 2[^0-9]", 20)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "browser: tab restore" in txt or "browser: tab switch" in txt:
+            raise SystemExit("edgetabbg: closing a background tab changed the active tab")
+        # Typing goes straight into the address bar: Enter navigates tab 1.
+        mark = _log_size(log)
+        mon.type_text("http://10.0.2.2:8080/p3.html\n")
+        _settings_wait_after(log, mark, r"browser: navigate http://10\.0\.2\.2:8080/p3\.html", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Trois", 30)
+        time.sleep(0.3)
+        # Ctrl+W on the active tab: the remaining tab (slowpage) is restored.
+        mark = _log_size(log)
+        mon.key("ctrl-w")
+        _settings_wait_after(log, mark, r"browser: tab close onglets 1", 20)
+        _settings_wait_after(log, mark, r"browser: tab restore http://10\.0\.2\.2:8080/slowpage", 20)
+        _settings_wait_after(log, mark, r"browser: title Page lente", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-edgetabbg-final.png")
+        # Keyboard focus works after the active tab closed: Ctrl+L + URL.
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        mon.type_text("http://10.0.2.2:8080/p2.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 30)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgetabbg -> onglet arriere-plan charge tout de suite, indicateur, focus et fermeture propres")
 
 
 def run_dlprogress_scenario(iso, shot=None):
@@ -26954,6 +27099,7 @@ def main():
             ("dlpause", run_dlpause_scenario),
             ("edgetabs", run_edgetabs_scenario),
             ("edgemidlink", run_edgemidlink_scenario),
+            ("edgetabbg", run_edgetabbg_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),
