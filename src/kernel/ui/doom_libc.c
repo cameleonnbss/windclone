@@ -18,7 +18,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
-#include "../vendor/doom/wclib/wc_libc.h"
+#include "doom/wclib/wc_libc.h"
 #include "kmalloc.h"
 #include "initrd.h"
 #include "serial.h"

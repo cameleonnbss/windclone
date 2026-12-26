@@ -9,7 +9,7 @@ Settings page needs; gfx_text_ui() blends each coverage byte over the back
 buffer. Bold is synthesised in the renderer (one extra pass one pixel right),
 so one face file covers both weights.
 
-Run:  python3 tools/mkfont.py            # src/kernel/uifont.c + uifont.h
+Run:  python3 tools/mkfont.py            # src/kernel/ui/uifont.c + uifont.h
       python3 tools/mkfont.py --size 20 --out uifont20
 Output: src/kernel/<out>.c and <out>.h
 """
@@ -58,8 +58,8 @@ def main():
         glyphs.append((cp, off, w, h, adv, ox, oy))
 
     guard = ("UI_%d" % size).upper()
-    cpath = os.path.join(ROOT, "src/kernel/" + out + ".c")
-    hpath = os.path.join(ROOT, "src/kernel/" + out + ".h")
+    cpath = os.path.join(ROOT, "src/kernel/ui/" + out + ".c")
+    hpath = os.path.join(ROOT, "src/kernel/include/" + out + ".h")
     p = out.upper().replace("-", "_")
 
     with open(cpath, "w") as f:

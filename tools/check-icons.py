@@ -26,8 +26,8 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ICONS_C = os.path.join(ROOT, "src/kernel/icons_data.c")
-ICONS_H = os.path.join(ROOT, "src/kernel/icons.h")
+ICONS_C = os.path.join(ROOT, "src/kernel/ui/icons_data.c")
+ICONS_H = os.path.join(ROOT, "src/kernel/include/icons.h")
 ICONS_MD = os.path.join(ROOT, "ICONS.md")
 SIZES = (16, 24, 32, 48, 64)
 
@@ -46,7 +46,7 @@ def read(path):
 
 def enum_ids():
     if not os.path.exists(ICONS_H):
-        fail("src/kernel/icons.h is missing - run tools/mkicons.py")
+        fail("src/kernel/include/icons.h is missing - run tools/mkicons.py")
         return []
     body = re.search(r"enum wc_icon \{(.*?)\};", read(ICONS_H), re.S)
     if not body:

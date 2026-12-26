@@ -13,7 +13,7 @@
 # SPDX-License-Identifier: MIT
 set -eu
 
-VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
 [ -n "$VERSION" ] || { echo "[build-usb] cannot read WC_VERSION" >&2; exit 1; }
 ISO="windclone-${VERSION}.iso"
 [ -f "$ISO" ] || { echo "[build-usb] missing $ISO - run make iso first" >&2; exit 1; }

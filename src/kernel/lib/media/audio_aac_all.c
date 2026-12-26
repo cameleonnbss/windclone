@@ -25,5 +25,5 @@ static void aac_pool_free(void *p) { (void)p; }
  * collide with the kernel's own strlen. */
 #define strlen aac_strlen
 
-#include "../user/audio_aac.h"
-#include "../user/audio_aac.c"
+#include "user/audio_aac.h"
+#include "user/audio_aac.c"

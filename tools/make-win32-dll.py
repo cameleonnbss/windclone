@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WindClone — generate the WIN32.DLL stub sources and the import libraries.
 
-Reads the one API table (src/kernel/win32_api.h) and writes into build/:
+Reads the one API table (src/kernel/include/win32_api.h) and writes into build/:
 
   win32_stubs.S      one tiny stub per Win32 function. The stub moves the
                      function's number into r10 (volatile in the Windows x64
@@ -23,14 +23,14 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HEADER = os.path.join(ROOT, "src", "kernel", "win32_api.h")
+HEADER = os.path.join(ROOT, "src", "kernel", "include", "win32_api.h")
 OUT = os.path.join(ROOT, "build")
 
 RE_API = re.compile(r"^#define\s+WIN32_API_(\w+)\s+(\d+)\s*/\*\s*(\w+)\s*\*/")
 
 # The syscall number lives in one place: src/kernel/wcabi.h. 91 and 92 are
 # SYS_FCNTL and SYS_SIGACTION on main, so the Win32 bridge starts at 97.
-with open(os.path.join(ROOT, "src", "kernel", "wcabi.h"), encoding="utf-8") as _fh:
+with open(os.path.join(ROOT, "src", "kernel", "include", "wcabi.h"), encoding="utf-8") as _fh:
     _m = re.search(r"#define\s+SYS_WIN32\s+(\d+)", _fh.read())
     if not _m:
         raise SystemExit("make-win32-dll: SYS_WIN32 missing from wcabi.h")

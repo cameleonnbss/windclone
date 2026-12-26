@@ -3,7 +3,7 @@
 # Limine "BIOS/UEFI hybrid ISO creation" recipe (USAGE.md).
 #
 # The final live ISO is windclone-<version>.iso (version read from
-# src/kernel/version.h) with the ISO9660 volume label WINDCLONE_<version>
+# src/kernel/include/version.h) with the ISO9660 volume label WINDCLONE_<version>
 # and application id "WindClone <version>". `windclone.iso` is a symlink to
 # it, kept for scripts and tests that use the historical name.
 #
@@ -31,8 +31,8 @@
 # Run from the repository root. SPDX-License-Identifier: MIT
 set -eu
 
-VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
-[ -n "$VERSION" ] || { echo "[build-iso] cannot read WC_VERSION from src/kernel/version.h" >&2; exit 1; }
+VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
+[ -n "$VERSION" ] || { echo "[build-iso] cannot read WC_VERSION from src/kernel/include/version.h" >&2; exit 1; }
 VOLID=$(printf 'WINDCLONE_%s' "$VERSION" | tr 'a-z.' 'A-Z_')
 ISO="windclone-${VERSION}.iso"
 BASE_ISO="build/windclone-base.iso"

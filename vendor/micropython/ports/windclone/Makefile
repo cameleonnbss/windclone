@@ -22,7 +22,7 @@ INC += -I.
 INC += -Ishim
 INC += -I$(TOP)
 INC += -I$(BUILD)
-INC += -I$(REPO)/src/kernel
+INC += -I$(REPO)/src/kernel/include
 INC += -I$(REPO)/src/user
 
 CFLAGS += $(INC) -std=gnu11 -Os -Wall -Wno-unused-parameter -Wno-sign-compare \

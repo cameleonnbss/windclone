@@ -18,7 +18,7 @@ CFG="${3:-}"
 EXTRA="${4:-}"
 [ -d isodir ] || { echo "[mkiso-variant] missing isodir - run make iso first" >&2; exit 1; }
 
-VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
 VOLID=$(printf 'WINDCLONE_%s' "$VERSION" | tr 'a-z.' 'A-Z_')
 TMP=$(mktemp -d /tmp/wc-mkiso.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT

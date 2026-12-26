@@ -1,5 +1,5 @@
 /* Host test for the C++ Task Manager model. */
-#include "../../src/kernel/taskmgr_model.hpp"
+#include "../../src/kernel/include/taskmgr_model.hpp"
 #include <cstdio>
 #include <cstring>
 

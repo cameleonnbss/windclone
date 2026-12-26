@@ -1,15 +1,15 @@
 /* Host test for the C++ Explorer detail view component
- * (src/kernel/explorer_detail.hpp): column model, header hit test, sorting.
+ * (src/kernel/include/explorer_detail.hpp): column model, header hit test, sorting.
  *
  * The same header is compiled freestanding into the kernel by
- * src/kernel/explorer_detail.cpp and exercised by the boot self-test in QEMU.
+ * src/kernel/ui/explorer_detail.cpp and exercised by the boot self-test in QEMU.
  *
  * SPDX-License-Identifier: MIT
  */
 #include <cstdio>
 #include <cstring>
 
-#include "../../src/kernel/explorer_detail.hpp"
+#include "../../src/kernel/include/explorer_detail.hpp"
 
 using wcex::DetailLayout;
 using wcex::detail_layout;

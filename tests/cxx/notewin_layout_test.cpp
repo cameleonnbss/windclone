@@ -1,16 +1,16 @@
-/* Host test for the C++ Notepad layout engine (src/kernel/notewin_layout.hpp):
+/* Host test for the C++ Notepad layout engine (src/kernel/include/notewin_layout.hpp):
  * Fluent ribbon measurement/hit zones, Font/Format dropdowns, tab strip,
  * editor line height, wrap columns and caret column hit test.
  *
  * The same header is compiled freestanding into the kernel by
- * src/kernel/notewin_layout.cpp and exercised by the boot self-test in QEMU.
+ * src/kernel/ui/notewin_layout.cpp and exercised by the boot self-test in QEMU.
  *
  * SPDX-License-Identifier: MIT
  */
 #include <cstdio>
 #include <cstring>
 
-#include "../../src/kernel/notewin_layout.hpp"
+#include "../../src/kernel/include/notewin_layout.hpp"
 
 using wcn::Rect;
 using wcn::RibbonLayout;

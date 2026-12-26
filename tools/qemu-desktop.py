@@ -273,12 +273,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def wc_version():
-    """The version src/kernel/version.h declares; the kernel and the tests
+    """The version src/kernel/include/version.h declares; the kernel and the tests
     read the same header so a version bump never leaves a fixture behind."""
-    with open(os.path.join(ROOT, "src/kernel/version.h"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "src/kernel/include/version.h"), encoding="utf-8") as fh:
         m = re.search(r'WC_VERSION\s+"([^"]+)"', fh.read())
     if not m:
-        raise SystemExit("src/kernel/version.h has no WC_VERSION")
+        raise SystemExit("src/kernel/include/version.h has no WC_VERSION")
     return m.group(1)
 
 
@@ -312,7 +312,7 @@ def user_programs():
 STATUS_W, STATUS_H = 400, 340
 TERM_W, TERM_H = 600, 380
 TASKBAR_H, TITLE_H = 48, 38
-# Notification area geometry, copied from src/kernel/desktop.c (TRAY_*): the
+# Notification area geometry, copied from src/kernel/ui/desktop.c (TRAY_*): the
 # right side of the taskbar is a row of fixed slots so every scenario clicks
 # a box the kernel actually painted.
 SHOWDESK_W = 10
@@ -866,9 +866,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _wc_version():
-    """Read the one version source (src/kernel/version.h) so the about and
+    """Read the one version source (src/kernel/include/version.h) so the about and
     update pages stay testable across version bumps."""
-    path = os.path.join(HERE, "..", "src", "kernel", "version.h")
+    path = os.path.join(HERE, "..", "src", "kernel", "include", "version.h")
     with open(path, encoding="utf-8") as fh:
         m = re.search(r'#define\s+WC_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"', fh.read())
     if not m:
@@ -19695,7 +19695,7 @@ def run_updateprerelease_scenario(iso, shot=None):
     """GitHub releases list: a newer release marked prerelease is chosen,
     and an older release is never proposed over the installed version."""
     import re as _re
-    src = open(os.path.join(ROOT, "src", "kernel", "version.h")).read()
+    src = open(os.path.join(ROOT, "src", "kernel", "include", "version.h")).read()
     cur = _re.search(r'WC_VERSION\s+"([0-9]+)\.([0-9]+)\.([0-9]+)"', src)
     if not cur:
         raise SystemExit("updateprerelease: WC_VERSION missing")

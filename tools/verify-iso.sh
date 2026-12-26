@@ -13,7 +13,7 @@ fi
 [ -n "$ISO" ] || { echo "[verify-iso] no windclone-*.iso found" >&2; exit 1; }
 [ -f "$ISO" ] || { echo "[verify-iso] missing $ISO" >&2; exit 1; }
 
-VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/version.h)
+VERSION=$(sed -n 's/.*WC_VERSION *"\([^"]*\)".*/\1/p' src/kernel/include/version.h)
 case "$ISO" in
     windclone-*.iso) ;;
     *) echo "[verify-iso] FAIL: ISO name '$ISO' is not windclone-<version>.iso" >&2; exit 1 ;;
