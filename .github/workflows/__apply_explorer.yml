@@ -1,0 +1,29 @@
+name: apply explorer
+on:
+  push:
+    branches: [freebuff/explorateur]
+    paths: ['.github/workflows/__apply_explorer.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/explorateur
+      - name: Apply lot
+        run: |
+          set -e
+          page=$(curl -fsSL "https://tmpfiles.org/w5ATNHumpCyj/lot_explorer.tgz")
+          dl=$(printf '%s' "$page" | grep -oE 'https://tmpfiles\.org/dl/[^"]*/w5ATNHumpCyj/lot_explorer\.tgz' | head -1)
+          test -n "$dl"
+          curl -fsSL -o /tmp/lot.tgz "$dl"
+          echo "fca82208e8945afded594c6d647816efbd743271baf69da9a19f1956121d015a  /tmp/lot.tgz" | sha256sum -c -
+          tar xzf /tmp/lot.tgz -C .
+          rm -f .github/workflows/__apply_explorer.yml
+          git config user.name Freebuff
+          git config user.email freebuff@users.noreply.github.com
+          git add -A
+          git commit -m "Explorateur : validation reelle renommer, selection, Corbeille et recherche (0.1.567)"
+          git push origin HEAD:freebuff/explorateur
