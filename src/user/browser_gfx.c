@@ -708,6 +708,7 @@ static const char *g_extra_css;
 static int g_n_flex, g_n_grid, g_n_flex_items, g_n_grid_items;
 static int g_n_media, g_n_media_match, g_n_supports, g_n_abs, g_n_fixed;
 static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
+static int g_n_objectfit;
 static int g_n_transition, g_n_fontface;
 static int g_allow_hover = 1;
 static int g_hover_node = -1;
@@ -1069,6 +1070,7 @@ struct g_style {
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
     uint8_t opacity, has_shadow, has_grad, tr_scale;
+    uint8_t object_fit; /* 0 contain legacy, 1 fill, 2 cover, 3 contain, 4 scale-down, 5 none */
     uint16_t flex_grow, trans_ms;
     int8_t z_index;
 };
@@ -2085,10 +2087,16 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             }
             if (span > 4) span = 4;
             st->gcol_span = (uint8_t)span;
+        } else if (seq(prop, "object-fit")) {
+            if (gf_ci_eq_n(v, "fill", 4)) st->object_fit = 1;
+            else if (gf_ci_eq_n(v, "cover", 5)) st->object_fit = 2;
+            else if (gf_ci_eq_n(v, "contain", 7)) st->object_fit = 3;
+            else if (gf_ci_eq_n(v, "scale-down", 10)) st->object_fit = 4;
+            else if (gf_ci_eq_n(v, "none", 4)) st->object_fit = 5;
         } else if (seq(prop, "text-align") || seq(prop, "vertical-align") ||
                    seq(prop, "float") || seq(prop, "clear") || seq(prop, "cursor") ||
                    seq(prop, "letter-spacing") || seq(prop, "text-overflow") || seq(prop, "visibility") ||
-                   seq(prop, "object-fit") || seq(prop, "content") || seq(prop, "flex-shrink") ||
+                   seq(prop, "content") || seq(prop, "flex-shrink") ||
                    seq(prop, "min-width") || seq(prop, "animation") || seq(prop, "box-sizing") ||
                    seq(prop, "white-space") || seq(prop, "user-select") || seq(prop, "pointer-events") ||
                    seq(prop, "grid-template-rows") || seq(prop, "grid-auto-flow") || seq(prop, "order")) {
@@ -3066,16 +3074,32 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         it.flags = 0;
         if (sl >= 0) {
             it.type = GI_IMG; it.field = (uint16_t)sl;
-            /* preserve aspect ratio inside the box */
-            int dw = w, dh = h;
+            /* object-fit: contain keeps the legacy centred aspect fit;
+             * fill stretches, cover crops in the paint loop, scale-down never
+             * enlarges past the natural size, none keeps natural pixels. */
+            int fit = st->object_fit;
+            int dw = w, dh = h, ix = x, iy = y;
             int sw = g_img_slots[sl].w, sh = g_img_slots[sl].h;
-            if (sw > 0 && sh > 0) {
+            if (fit == 1) {
+                /* fill: the box itself */
+            } else if (fit == 2) {
+                it.flags |= 0x10;
+            } else if (fit == 5) {
+                dw = sw > 0 ? sw : w;
+                dh = sh > 0 ? sh : h;
+                ix = x + (w - dw) / 2;
+                iy = y + (h - dh) / 2;
+            } else if (sw > 0 && sh > 0) {
                 if (dw * sh > dh * sw) { dw = dh * sw / sh; }
                 else { dh = dw * sh / sw; }
+                if (fit == 4 && dw > sw) { dw = sw; dh = sh; }
+                ix = x + (w - dw) / 2;
+                iy = y + (h - dh) / 2;
             }
-            it.x = (int16_t)(x + (w - dw) / 2);
-            it.y = (int16_t)(y + (h - dh) / 2);
+            it.x = (int16_t)ix;
+            it.y = (int16_t)iy;
             it.w = (int16_t)dw; it.h = (int16_t)dh;
+            if (fit) g_n_objectfit++;
             g_emit(it);
         } else {
             /* placeholder: grey box with a small picture glyph */
@@ -4152,6 +4176,12 @@ static void g_log_modern(void)
     int n = 0;
     while (a[n] && n < 150) { *kp++ = a[n++]; }
     kp = g_log_int(kp, (int)last_html_len);
+    /* Lazy images change the counters without changing the page: keep the
+     * item and object-fit counts in the key so that rebuild logs again. */
+    *kp++ = '/';
+    kp = g_log_int(kp, g_items_n);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_objectfit);
     *kp = '\0';
     if (seq(key, g_log_key)) return;
     scopy(g_log_key, sizeof g_log_key, key);
@@ -4173,6 +4203,7 @@ static void g_log_modern(void)
     p = g_log_txt(p, " transform="); p = g_log_int(p, g_n_transform);
     p = g_log_txt(p, " transition="); p = g_log_int(p, g_n_transition);
     p = g_log_txt(p, " fontface="); p = g_log_int(p, g_n_fontface);
+    p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
     p = g_log_txt(p, " items="); p = g_log_int(p, g_items_n);
     p = g_log_txt(p, " h="); p = g_log_int(p, g_page_h);
     *p++ = '\n';
@@ -4193,6 +4224,7 @@ static void g_frame_reset(void)
     g_n_flex = g_n_grid = g_n_flex_items = g_n_grid_items = 0;
     g_n_media = g_n_media_match = g_n_supports = g_n_abs = g_n_fixed = 0;
     g_n_sticky = g_n_rel = g_n_shadow = g_n_grad = g_n_transform = 0;
+    g_n_objectfit = 0;
     g_n_transition = g_n_fontface = 0;
     g_hover_trans_ms = 0;
 }
@@ -4654,11 +4686,28 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
         struct g_img_slot *g = &g_img_slots[sl];
         const uint8_t *px = g_img_pool + g->off;
         int dw = it->w, dh = it->h;
+        int sx0 = 0, sy0 = 0, sw2 = g->w, sh2 = g->h;
+        if (it->flags & 0x10) {
+            /* object-fit: cover, crop the source to the box aspect. */
+            if (dw > 0 && dh > 0 && g->w > 0 && g->h > 0) {
+                if ((long)g->w * dh > (long)g->h * dw) {
+                    sw2 = (int)((long)g->h * dw / dh);
+                    if (sw2 < 1) sw2 = 1;
+                    sx0 = (g->w - sw2) / 2;
+                } else {
+                    sh2 = (int)((long)g->w * dh / dw);
+                    if (sh2 < 1) sh2 = 1;
+                    sy0 = (g->h - sh2) / 2;
+                }
+            }
+        }
         for (int yy = 0; yy < dh; yy++) {
-            int sy = g->h > 0 ? yy * g->h / (dh > 0 ? dh : 1) : 0;
+            int sy = sy0 + (sh2 > 0 && dh > 0 ? yy * sh2 / dh : 0);
+            if (sy < 0) sy = 0;
             if (sy >= g->h) sy = g->h - 1;
             for (int xx = 0; xx < dw; xx++) {
-                int sx = g->w > 0 ? xx * g->w / (dw > 0 ? dw : 1) : 0;
+                int sx = sx0 + (sw2 > 0 && dw > 0 ? xx * sw2 / dw : 0);
+                if (sx < 0) sx = 0;
                 if (sx >= g->w) sx = g->w - 1;
                 const uint8_t *p = px + ((unsigned long)sy * (unsigned long)g->w + (unsigned long)sx) * 3UL;
                 gf_blend_px(ox + it->x + xx, oy + it->y + yy, gf_rgb(p[0], p[1], p[2]),

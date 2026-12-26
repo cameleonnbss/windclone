@@ -623,6 +623,36 @@ CSSMODERN_BODY = (
     '<div class="fixednote">Fixe</div>'
     '</body></html>')
 
+# Fidelity page: gradient banner with rounded corners and shadow, shadowed
+# card, bordered table and four images using the object-fit modes.
+FIDELITY_BODY = (
+    '<html><head><title>Rendu fidele</title><style>'
+    'body{margin:0;background:#f1f5f9;color:#0f172a}'
+    '.banner{margin:6px 10px;height:36px;border-radius:10px;'
+    'background:linear-gradient(90deg,#1d4ed8,#e11d48);box-shadow:0 4px 10px #64748b}'
+    '.banner h1{margin:8px 12px;font-size:15px;color:#ffffff}'
+    '.card{margin:10px 12px;padding:8px;background:#ffffff;border:1px solid #cbd5e1;'
+    'border-radius:12px;box-shadow:0 5px 12px #94a3b8}'
+    '.card p{margin:0;color:#334155}'
+    'table{margin:10px 12px;border-collapse:collapse}'
+    'th{background:#1e3a8a;color:#ffffff;padding:4px 10px;border:1px solid #94a3b8}'
+    'td{padding:4px 10px;border:1px solid #94a3b8;background:#ffffff}'
+    'tr.alt td{background:#e0f2fe}'
+    '</style></head><body>'
+    '<div class="banner"><h1>Degrade, ombre et coins arrondis</h1></div>'
+    '<div class="card"><p>Carte avec ombre portee, bord arrondi 12px et relief.</p></div>'
+    '<table><tr><th>Colonne A</th><th>Colonne B</th><th>Colonne C</th></tr>'
+    '<tr><td>Ligne 1</td><td>valeur 1</td><td>ok</td></tr>'
+    '<tr class="alt"><td>Ligne 2</td><td>valeur 2</td><td>ok</td></tr>'
+    '<tr><td>Ligne 3</td><td>valeur 3</td><td>ok</td></tr></table>'
+    '<p style="margin:8px 12px">'
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:fill"> '
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:cover"> '
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:contain"> '
+    '<img src="/demo640.jpg" style="width:132px;height:58px;object-fit:scale-down"></p>'
+    '<p style="margin:8px 12px;color:#334155">fill - cover - contain - scale-down</p>'
+    '</body></html>')
+
 # Local rich page for the readable-text scenario: entities, script, style,
 # HTML comment, paragraphs and a very long unbroken word to force hard wrap.
 LIVE_BODY = (
@@ -3557,6 +3587,53 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.4)
         mon.shot("/tmp/wc-edgenav-final.png")
         print("EDGENAV OK: boutons grises/actifs, stop pendant chargement, Ctrl+T/W/L/R/F/Maj+T")
+
+    elif sc == "fidelity":
+        # Fidelity page: gradient banner (blue -> red), rounded corner, shadowed
+        # card, table header and object-fit images (log objfit=4).
+        def fshot_px(path, x, y):
+            d = open(path, "rb").read()
+            parts = d.split(b"\n", 3)
+            w = int(parts[1].split()[0])
+            raw = parts[3]
+            o = (y * w + x) * 3
+            return tuple(raw[o:o + 3])
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        mark0 = len(read_log())
+        mon.type_text("browser http://10.0.2.2:8080/fidelity.html\n")
+        mark, _ = wait_serial_after(mark0, r"browser: title Rendu fidele", timeout=90)
+        # The rebuild after the lazy image decode logs the counters again: one
+        # modern line carries shadow, gradient and objfit=4 together.
+        mark, _ = wait_serial_after(mark, r"browser: gfx modern .*shadow=[1-9]\d* gradient=[1-9]\d* .*objfit=4", timeout=60)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-fidelity.png")
+        ox, oy = 164, 106
+        left = fshot_px("/tmp/wc-fidelity.png", ox + 40, oy + 92)
+        right = fshot_px("/tmp/wc-fidelity.png", ox + 574, oy + 92)
+        corner = fshot_px("/tmp/wc-fidelity.png", ox + 11, oy + 62)
+        if not (left[2] > left[0] + 40):
+            raise SystemExit("fidelity: banner left not blue: %r" % (left,))
+        if not (right[0] > right[2] + 40):
+            raise SystemExit("fidelity: banner right not red: %r" % (right,))
+        if corner[2] > corner[0] + 40:
+            raise SystemExit("fidelity: rounded corner not cut: %r" % (corner,))
+        # The table header (#1e3a8a) must be painted below the card.
+        d = open("/tmp/wc-fidelity.png", "rb").read()
+        parts = d.split(b"\n", 3)
+        pw = int(parts[1].split()[0])
+        raw = parts[3]
+        hits = 0
+        for yy in range(oy + 150, oy + 340):
+            for xx in range(ox + 20, ox + 420):
+                o = (yy * pw + xx) * 3
+                r, g, b = raw[o], raw[o + 1], raw[o + 2]
+                if abs(r - 30) < 26 and abs(g - 58) < 26 and abs(b - 138) < 26:
+                    hits += 1
+        if hits < 200:
+            raise SystemExit("fidelity: table header not painted (%d px)" % hits)
+        print("FIDELITY OK: degrade, coin arrondi, ombre, tableau, object-fit (4 modes)")
 
     elif sc == "navbar":
         # Address bar click + typed URL + Enter; [<] [>] [R] buttons clickable.
@@ -11833,6 +11910,7 @@ MARKERS = {
                 "browser: tab new 2/2", "browser: tab close onglets 1",
                 "browser: tab reopen http://10.0.2.2:8080/second.html",
                 "browser: find open", "browser: find close"],
+    "fidelity": ["browser: title Rendu fidele", "browser: gfx modern "],
     "navbar": ["browser: address click",
                "browser: navigate http://10.0.2.2:8080/second.html",
                "browser: back http://10.0.2.2:8080/rich.html",
@@ -26349,7 +26427,7 @@ def main():
               "favoris", "barrefavoris", "telechargements", "findpage", "zoom",
               "youtubelocal", "youtubelong", "youtubefast", "vidplayaudio",
               "browserreal", "browserlive", "browserjs", "heavyjs", "downloads",
-              "browserhttp", "cssmodern", "jsmodern", "edgeui", "edgenav"):
+              "browserhttp", "cssmodern", "jsmodern", "edgeui", "edgenav", "fidelity"):
         webdir = tempfile.mkdtemp(prefix="wcweb-")
         with open(os.path.join(webdir, "index.html"), "w") as fh:
             fh.write(PAGE_BODY)
@@ -26362,6 +26440,8 @@ def main():
                 fh.write(RICH_BODY)
             with open(os.path.join(webdir, "cssmodern.html"), "w") as fh:
                 fh.write(CSSMODERN_BODY)
+            with open(os.path.join(webdir, "fidelity.html"), "w") as fh:
+                fh.write(FIDELITY_BODY)
             with open(os.path.join(webdir, "jsmodern.html"), "w") as fh:
                 fh.write(JS_MODERN_BODY)
             with open(os.path.join(webdir, "live.html"), "w") as fh:
