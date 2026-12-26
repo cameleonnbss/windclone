@@ -1,0 +1,41 @@
+/* WindClone — allocateur buddy de pages physiques.
+ *
+ * Idee reprise de Linux (mm/page_alloc.c) et de BSD : les pages libres sont
+ * rangees par ordre (bloc de 2^ordre pages, aligne sur sa taille). Un bloc
+ * libre porte son successeur dans ses 4 premiers octets, accessible par le
+ * HHDM, donc aucun tableau de listes n'est alloue. Les blocs liberes sont
+ * fusionnes avec leur jumeau ("buddy") tant qu'il est libre.
+ *
+ * Voir CREDITS.md (idees Linux/BSD).
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_BUDDY_H
+#define WINDCLONE_BUDDY_H
+
+#include <stdint.h>
+
+#define BUDDY_MAX_ORDER 10          /* jusqu'a 1024 pages = 4 MiB */
+
+/* Construit les listes libres a partir du repere utilise fourni par pmm.
+ * `hhdm` : decalage du direct map ; `frames` : nombre de pages gerees ;
+ * `is_used(frame)` : 1 si la page est deja reservee. */
+void buddy_init(uint64_t hhdm, uint64_t frames,
+                int (*is_used)(uint64_t frame),
+                void (*mark_used)(uint64_t frame),
+                void (*mark_free)(uint64_t frame));
+
+/* Alloue 2^order pages contigues alignees. Retourne l'indice de la premiere
+ * page, ou 0 en cas d'echec (la page 0 n'est jamais allouee). */
+uint64_t buddy_alloc_order(int order);
+
+/* Alloue 2^order pages dont la premiere page est sous `max_frame`. */
+uint64_t buddy_alloc_below(int order, uint64_t max_frame);
+
+/* Libere un bloc de 2^order pages (fusion avec les jumeaux libres). */
+void buddy_free_order(uint64_t first_frame, int order);
+
+/* Nombre de blocs libres par ordre (statistiques). */
+uint64_t buddy_free_blocks(int order);
+
+#endif

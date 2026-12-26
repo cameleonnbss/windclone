@@ -22,6 +22,7 @@
 #include "rtc.h"
 #include "pmm.h"
 #include "paging.h"
+#include "mm.h"
 #include "kmalloc.h"
 #include "kassert.h"
 #include "log.h"
@@ -385,6 +386,8 @@ void kmain_c(void)
 
     paging_init();
     paging_is_live = 1;
+    zones_init();
+    mm_selftest();
     perf_mark("paging");
     serial_write("step: paging ok\n");
 

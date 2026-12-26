@@ -48,4 +48,12 @@ uint64_t pmm_virt_to_phys(void *virt);
 uint64_t pmm_total_frames(void);   /* frames the bitmap covers      */
 uint64_t pmm_free_frames(void);    /* currently allocatable frames  */
 
+/* Allocations contigues par l'allocateur buddy (2^order pages, alignees). */
+uint64_t pmm_alloc_order(unsigned order);
+void     pmm_free_order(uint64_t phys, unsigned order);
+
+/* Pages gerees / libres dans [lo_phys, hi_phys), pour les zones memoire. */
+void pmm_range_stats(uint64_t lo_phys, uint64_t hi_phys,
+                     uint64_t *total, uint64_t *free_out);
+
 #endif
