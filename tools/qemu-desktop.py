@@ -18936,6 +18936,100 @@ def run_dlpause_scenario(iso, shot=None):
     print("    ok: dlpause -> progression, pause/reprise, annulation barre d'etat et panneau")
 
 
+def run_edgetabs_scenario(iso, shot=None):
+    """Browser tabs like Edge: pin (compact group at the left), drag to
+    reorder, middle-click close a background tab, unpin, "+" button."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgetabs-")
+    for name, title in (("p1.html", "Page Un"), ("p2.html", "Page Deux"),
+                        ("p3.html", "Page Trois")):
+        with open(os.path.join(webdir, name), "w") as fh:
+            fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
+                     "<p>Contenu de %s.</p></body></html>" % (title, title, title))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgetabs")
+    log, monp, qmpp = ("/tmp/wc-edgetabs.log", "/tmp/wc-edgetabs-mon", "/tmp/wc-edgetabs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.3)
+        # Tab 2 then tab 3, each with its own page.
+        for idx, (name, title) in enumerate((("p2.html", "Page Deux"), ("p3.html", "Page Trois"))):
+            mark = _log_size(log)
+            mon.key("ctrl-t")
+            _settings_wait_after(log, mark, r"browser: tab new %d/%d" % (idx + 2, idx + 2), 20)
+            _settings_wait_after(log, mark, r"browser: home about:home", 20)
+            mark = _log_size(log)
+            mon.key("ctrl-l")
+            _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+            mon.type_text("http://10.0.2.2:8080/%s\n" % name)
+            _settings_wait_after(log, mark, r"browser: title " + title, 40)
+            time.sleep(0.3)
+        # Pin tab 2: select it (slot 90..180), then its pin button.
+        mark = _log_size(log)
+        mon.click(ox + 135, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 2/3", 20)
+        mark = _log_size(log)
+        mon.click(ox + 172, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab pin 2 on", 20)
+        _settings_wait_after(log, mark, r"browser: tab reorder 2 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgetabs-pinned.png")
+        # Drag tab 3 (slot 118..208) onto tab 1's slot (28..118): 3 -> 2.
+        mark = _log_size(log)
+        mon.drag(ox + 163, oy + 6, -100, 0)
+        _settings_wait_after(log, mark, r"browser: tab drag start 3", 20)
+        _settings_wait_after(log, mark, r"browser: tab reorder 3 2", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgetabs-reordered.png")
+        # Middle-click the background tab now in slot 3: closed in place.
+        mark = _log_size(log)
+        mon.move_to(ox + 163, oy + 6)
+        time.sleep(0.25)
+        mon.qmp.button("middle", True)
+        time.sleep(0.12)
+        mon.qmp.button("middle", False)
+        time.sleep(0.15)
+        _settings_wait_after(log, mark, r"browser: tab middle close 3", 20)
+        _settings_wait_after(log, mark, r"browser: tab close onglets 2", 20)
+        # Select the pinned tab (first click switches to it), then unpin it
+        # with a second click on its pin glyph.
+        mark = _log_size(log)
+        mon.click(ox + 22, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab switch 1/2", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(ox + 22, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab pin 1 off", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-edgetabs-final.png")
+        # "+" button right after the last tab opens a new one.
+        mark = _log_size(log)
+        mon.click(ox + 190, oy + 6)
+        _settings_wait_after(log, mark, r"browser: tab new click", 20)
+        _settings_wait_after(log, mark, r"browser: tab new 3/3", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgetabs -> epingler, glisser-reordonner, fermer par clic du milieu, +")
+
+
 def run_dlprogress_scenario(iso, shot=None):
     """Browser download shows progress bar + percent + speed in the status row
     and an Annuler button that cancels and removes the partial file."""
@@ -26134,6 +26228,7 @@ def main():
             ("medialist", run_medialist_scenario),
             ("dlprogress", run_dlprogress_scenario),
             ("dlpause", run_dlpause_scenario),
+            ("edgetabs", run_edgetabs_scenario),
             ("notifcenter", run_notifcenter_scenario),
             ("accounts", run_accounts_scenario),
             ("paintselect", run_paintselect_scenario),

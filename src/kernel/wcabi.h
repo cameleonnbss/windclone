@@ -497,6 +497,8 @@ struct wc_pointer_info {
     int32_t  reserved;
     int32_t  right_clicked;         /* 1 = unconsumed right click in body       */
     int32_t  right_click_x, right_click_y; /* right click in content coords     */
+    int32_t  middle_clicked;        /* 1 = unconsumed middle click in body      */
+    int32_t  middle_click_x, middle_click_y; /* middle click in content coords   */
 };
 
 struct wc_proc_info {

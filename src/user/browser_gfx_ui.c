@@ -180,12 +180,72 @@ static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color,
 
 static const char *gfx_tab_title(int t)
 {
+    if (t < 0 || t >= BR_TAB_MAX) return "Nouvel onglet";
     if (t == tab_idx) return tab_title[t][0] ? tab_title[t] : "Nouvel onglet";
     if (t >= 0 && t < BR_TAB_MAX && tab_saved[t] && tab_store[t].title[0])
         return tab_store[t].title;
     if (tab_title[t][0]) return tab_title[t];
     if (tab_url[t][0]) return tab_url[t];
     return "Nouvel onglet";
+}
+
+/* --- tab strip layout, gestures ---------------------------------------- */
+/* Pinned tabs sit at the left as 28px icon slots, regular tabs are 90px wide
+ * (the same 90px slots the legacy click columns mapped to). Pinned tabs always
+ * precede regular ones: tab_pin_toggle() reorders the slots to keep that. */
+#define BR_TABP_W 28
+static int tab_drag_from = -1, tab_drag_start_x, tab_drag_x, tab_drag_active;
+
+static int tab_slot(int t, int *px, int *pw)
+{
+    int x = 0;
+    for (int i = 0; i < t && i < tab_count; i++)
+        x += tab_pinned[i] ? BR_TABP_W : 90;
+    if (px) *px = x;
+    int w = (t >= 0 && t < tab_count && tab_pinned[t]) ? BR_TABP_W : 90;
+    if (pw) *pw = w;
+    return w;
+}
+
+static int tab_at_x(int x)
+{
+    for (int t = 0; t < tab_count; t++) {
+        int sx, sw;
+        tab_slot(t, &sx, &sw);
+        if (x >= sx && x < sx + sw) return t;
+    }
+    return -1;
+}
+
+/* Slot whose centre is nearest to x, ignoring the dragged tab: where the tab
+ * lands when the drag is released. */
+static int tab_drop_index(int x, int from)
+{
+    int best = from, bestd = 1 << 30;
+    for (int t = 0; t < tab_count; t++) {
+        if (t == from) continue;
+        int sx, sw;
+        tab_slot(t, &sx, &sw);
+        int c = sx + sw / 2;
+        int d = x > c ? x - c : c - x;
+        if (d < bestd) { bestd = d; best = t; }
+    }
+    return best;
+}
+
+static int tab_pin_count(void)
+{
+    int n = 0;
+    for (int t = 0; t < tab_count; t++) if (tab_pinned[t]) n++;
+    return n;
+}
+
+static void gfx_pin_icon(int x, int y, uint32_t col)
+{
+    gf_fill(x + 1, y, 5, 2, col);
+    gf_fill(x, y + 2, 7, 1, col);
+    gf_fill(x + 2, y + 3, 3, 1, col);
+    gf_fill(x + 3, y + 4, 1, 3, col);
 }
 
 #define GFX_SUG_MAX 6
@@ -275,31 +335,56 @@ static void gfx_tab_icon(int x, int y, const char *url, int active)
 
 static void gfx_draw_chrome(void)
 {
-    /* Tab strip: y 0..10, four 90px slots (legacy click columns line up). */
+    /* Tab strip: y 0..10. Pinned tabs are 28px icon slots at the left, the
+     * regular tabs 90px wide with icon, title and a pin button on the active
+     * one; a clickable "+" button follows the last tab. */
     gf_fill(0, 0, GFX_W, 11, 0x181c24);
-    for (int t = 0; t < 4; t++) {
-        int x = t * 90;
-        if (t < tab_count) {
+    {
+        int nx = 0;
+        for (int t = 0; t < tab_count && t < BR_TAB_MAX; t++) {
+            int x, w;
+            tab_slot(t, &x, &w);
+            nx = x + w;
             int active = t == tab_idx;
-            gf_rrect_fill(x + 1, active ? 1 : 2, 88, active ? 11 : 10, 4,
+            gf_rrect_fill(x + 1, active ? 1 : 2, w - 2, active ? 11 : 10, 4,
                           active ? 0x343b4a : 0x222733);
             const char *tu = tab_url[t][0] ? tab_url[t] : (tab_saved[t] ? tab_store[t].url : "");
-            gfx_tab_icon(x + 5, 2, tu, active);
-            const char *tt = gfx_tab_title(t);
-            gfx_text_clip(x + 18, -1, tt, 0, active ? 0xf8fafc : 0xb6c2d4, 64);
-            if (tab_muted[t]) {
-                gf_fill(x + 76, 3, 3, 6, 0xf59e0b);
-                gf_fill(x + 81, 3, 2, 6, 0xf59e0b);
+            if (tab_pinned[t]) {
+                gfx_tab_icon(x + 4, 2, tu, active);
+                gfx_pin_icon(x + 16, 3, active ? 0xf8fafc : 0xb6c2d4);
+                if (tab_muted[t]) gf_fill(x + 11, 8, 2, 2, 0xf59e0b);
+                if (active) gf_fill(x + 5, 10, w - 10, 1, CH_ACCENT);
+            } else {
+                gfx_tab_icon(x + 5, 2, tu, active);
+                const char *tt = gfx_tab_title(t);
+                int tw = w - 18 - (active ? 17 : 9);
+                gfx_text_clip(x + 18, -1, tt, 0, active ? 0xf8fafc : 0xb6c2d4,
+                              tw < 20 ? 20 : tw);
+                if (tab_muted[t]) {
+                    gf_fill(x + w - 21, 3, 3, 6, 0xf59e0b);
+                    gf_fill(x + w - 16, 3, 2, 6, 0xf59e0b);
+                }
+                if (active) {
+                    gf_fill(x + 8, 10, w - 26, 1, CH_ACCENT);
+                    /* pin button at the right end of the active tab */
+                    gf_rrect_fill(x + w - 15, 2, 13, 8, 3, 0x475569);
+                    gfx_pin_icon(x + w - 12, 3, 0xf8fafc);
+                }
             }
-            if (active) gf_fill(x + 8, 10, 74, 1, CH_ACCENT);
-        } else {
-            /* empty slot: subtle separator */
-            gf_fill(x, 3, 1, 6, 0x262c38);
+        }
+        /* "+" new-tab button right after the last tab */
+        gf_rrect_fill(nx + 2, 2, 16, 9, 3, 0x2b3240);
+        gf_fill(nx + 5, 6, 10, 1, CH_DIM);
+        gf_fill(nx + 9, 3, 2, 7, CH_DIM);
+        /* drag insertion marker at the slot boundary the tab would take */
+        if (tab_drag_active && tab_drag_from >= 0) {
+            int to = tab_drop_index(tab_drag_x, tab_drag_from);
+            int tx, tw2;
+            tab_slot(to, &tx, &tw2);
+            if (tab_drag_x > tx + tw2 / 2) tx += tw2;
+            gf_fill(tx - 1, 1, 2, 9, CH_ACCENT);
         }
     }
-    gf_rrect_fill(366, 2, 18, 9, 3, 0x2b3240);
-    gf_fill(374, 3, 1, 7, CH_DIM);
-    gf_fill(371, 6, 7, 1, CH_DIM);
     /* right side of the tab strip: new-tab hint / zoom */
     if (tab_count < 4) gfx_text_clip(390, -1, "Ctrl+T nouvel onglet", 0, 0x64748b, 170);
     /* Edge-style "..." menu button at the right end of the tab strip */

@@ -198,6 +198,7 @@ struct br_tab_store {
 static struct br_tab_store tab_store[BR_TAB_MAX];
 static int tab_saved[BR_TAB_MAX];
 static int tab_muted[BR_TAB_MAX];
+static int tab_pinned[BR_TAB_MAX];
 
 /* Last closed tab: full page state plus its back/forward history. */
 static struct br_tab_store closed_store;
@@ -7149,6 +7150,7 @@ static void tab_new(void)
     tab_idx = tab_count - 1;
     tab_saved[tab_idx] = 0;
     tab_muted[tab_idx] = 0;
+    tab_pinned[tab_idx] = 0;
     tab_url[tab_idx][0] = '\0';
     tab_title[tab_idx][0] = '\0';
     hist_n[tab_idx] = 0;
@@ -7208,6 +7210,7 @@ static void tab_reopen(void)
     hist_n[t] = closed_hist_n;
     hist_pos[t] = closed_hist_pos;
     tab_muted[t] = closed_muted;
+    tab_pinned[t] = 0;
     tab_idx = t;
     img_mode = 0;
     find_reset_silent();
@@ -7249,6 +7252,7 @@ static void tab_close(void)
         tab_store[i] = tab_store[i + 1];
         tab_saved[i] = tab_saved[i + 1];
         tab_muted[i] = tab_muted[i + 1];
+        tab_pinned[i] = tab_pinned[i + 1];
     }
     tab_count--;
     if (tab_idx >= tab_count) tab_idx = tab_count - 1;
@@ -7258,6 +7262,7 @@ static void tab_close(void)
     hist_pos[tab_count] = -1;
     tab_saved[tab_count] = 0;
     tab_muted[tab_count] = 0;
+    tab_pinned[tab_count] = 0;
     char lb[64];
     unsigned n = wc_app_str(lb, 0, "browser: tab close onglets ");
     n = wc_app_dec(lb, n, (unsigned long)tab_count);
@@ -7269,6 +7274,198 @@ static void tab_close(void)
         fetch_url(tab_url[tab_idx], 3);
     else
         home_page();
+}
+
+/* --- tab strip gestures: pin, drag reorder, middle-click close --------- */
+
+/* Byte-wise swap: the per-slot arrays are large (history, saved HTML) and the
+ * browser BSS is tight, so slots trade places in place, without a copy. */
+static void tab_swap_bytes(void *a, void *b, unsigned long n)
+{
+    unsigned char *pa = (unsigned char *)a, *pb = (unsigned char *)b;
+    for (unsigned long i = 0; i < n; i++) {
+        unsigned char t = pa[i];
+        pa[i] = pb[i];
+        pb[i] = t;
+    }
+}
+
+static void tab_swap_slots(int a, int b)
+{
+    tab_swap_bytes(tab_url[a], tab_url[b], sizeof tab_url[a]);
+    tab_swap_bytes(tab_title[a], tab_title[b], sizeof tab_title[a]);
+    tab_swap_bytes(&hist_n[a], &hist_n[b], sizeof hist_n[a]);
+    tab_swap_bytes(&hist_pos[a], &hist_pos[b], sizeof hist_pos[a]);
+    tab_swap_bytes(hist[a], hist[b], sizeof hist[a]);
+    tab_swap_bytes(hist_title[a], hist_title[b], sizeof hist_title[a]);
+    tab_swap_bytes(&tab_store[a], &tab_store[b], sizeof tab_store[a]);
+    tab_swap_bytes(&tab_saved[a], &tab_saved[b], sizeof tab_saved[a]);
+    tab_swap_bytes(&tab_muted[a], &tab_muted[b], sizeof tab_muted[a]);
+    tab_swap_bytes(&tab_pinned[a], &tab_pinned[b], sizeof tab_pinned[a]);
+    if (tab_idx == a) tab_idx = b;
+    else if (tab_idx == b) tab_idx = a;
+}
+
+/* Move slot from to index to by adjacent swaps; the active page (live globals)
+ * follows its slot through tab_idx, so nothing has to be saved or restored. */
+static void tab_move_slot(int from, int to)
+{
+    if (from < 0 || from >= tab_count || to < 0 || to >= tab_count || from == to) return;
+    while (from < to) { tab_swap_slots(from, from + 1); from++; }
+    while (from > to) { tab_swap_slots(from, from - 1); from--; }
+}
+
+static void tab_move_and_log(int from, int to)
+{
+    if (from == to) return;
+    tab_move_slot(from, to);
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab reorder ");
+    n = wc_app_dec(lb, n, (unsigned long)(from + 1));
+    lb[n++] = ' ';
+    n = wc_app_dec(lb, n, (unsigned long)(to + 1));
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+}
+
+/* Pin/unpin a tab. Pinned tabs form a compact icon group at the left: pinning
+ * moves the tab after the last pinned one, unpinning moves it just after the
+ * remaining pinned group. */
+static void tab_pin_toggle(int t)
+{
+    if (t < 0 || t >= tab_count) return;
+    int on = !tab_pinned[t];
+    tab_pinned[t] = on;
+    int dest = 0;
+    for (int i = 0; i < tab_count; i++)
+        if (i != t && tab_pinned[i]) dest++;
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab pin ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    n = wc_app_str(lb, n, on ? " on\n" : " off\n");
+    wc_write(STDOUT_FILENO, lb, n);
+    tab_move_and_log(t, dest);
+    render_screen();
+}
+
+/* Snapshot a slot for Ctrl+Shift+T without activating it. */
+static void closed_capture_of(int t)
+{
+    if (t == tab_idx) { closed_capture(); return; }
+    if (t < 0 || t >= BR_TAB_MAX) return;
+    closed_store = tab_store[t];
+    if (!tab_saved[t]) {
+        scopy(closed_store.url, BR_URL_MAX, tab_url[t]);
+        scopy(closed_store.title, BR_TITLE_MAX, tab_title[t][0] ? tab_title[t] : "Sans titre");
+    }
+    int hn = hist_n[t];
+    if (hn < 0) hn = 0;
+    if (hn > BR_HIST_MAX) hn = BR_HIST_MAX;
+    closed_hist_n = hn;
+    closed_hist_pos = hist_pos[t];
+    for (int h = 0; h < hn; h++) {
+        scopy(closed_hist[h], BR_URL_MAX, hist[t][h]);
+        scopy(closed_hist_title[h], BR_TITLE_MAX, hist_title[t][h]);
+    }
+    closed_muted = tab_muted[t];
+    closed_valid = tab_saved[t] ? 1 : 0;
+}
+
+/* Middle-click close: the active tab closes like Ctrl+W; a background tab is
+ * dropped in place and the live page stays untouched. */
+static void tab_close_at(int t)
+{
+    if (t < 0 || t >= tab_count) return;
+    char lb[64];
+    unsigned n = wc_app_str(lb, 0, "browser: tab middle close ");
+    n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    if (t == tab_idx) { tab_close(); render_screen(); return; }
+    closed_capture_of(t);
+    for (int i = t; i + 1 < tab_count; i++) {
+        scopy(tab_url[i], BR_URL_MAX, tab_url[i + 1]);
+        scopy(tab_title[i], BR_TITLE_MAX, tab_title[i + 1]);
+        hist_n[i] = hist_n[i + 1];
+        hist_pos[i] = hist_pos[i + 1];
+        for (int h = 0; h < BR_HIST_MAX; h++) {
+            scopy(hist[i][h], BR_URL_MAX, hist[i + 1][h]);
+            scopy(hist_title[i][h], BR_TITLE_MAX, hist_title[i + 1][h]);
+        }
+        tab_store[i] = tab_store[i + 1];
+        tab_saved[i] = tab_saved[i + 1];
+        tab_muted[i] = tab_muted[i + 1];
+        tab_pinned[i] = tab_pinned[i + 1];
+    }
+    tab_count--;
+    if (tab_idx > t) tab_idx--;
+    tab_url[tab_count][0] = '\0';
+    tab_title[tab_count][0] = '\0';
+    hist_n[tab_count] = 0;
+    hist_pos[tab_count] = -1;
+    tab_saved[tab_count] = 0;
+    tab_muted[tab_count] = 0;
+    tab_pinned[tab_count] = 0;
+    n = wc_app_str(lb, 0, "browser: tab close onglets ");
+    n = wc_app_dec(lb, n, (unsigned long)tab_count);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    render_screen();
+}
+
+static void browser_pointer_middle_click(const struct wc_pointer_info *pi)
+{
+    if (img_mode || menu_open || addr_edit || dl_busy) return;
+    if (pi->middle_click_y < 0 || pi->middle_click_y >= 11) return;
+    if (pi->middle_click_x < 0 || pi->middle_click_x >= GFX_W) return;
+    int t = tab_at_x(pi->middle_click_x);
+    if (t < 0) return;
+    tab_close_at(t);
+}
+
+/* Drag a regular tab along the strip; release over another tab swaps the two
+ * slots. The press already selected the tab; a movement of more than 6px
+ * turns the click into a drag and draws an accent marker at the drop index. */
+static void browser_tab_drag_update(const struct wc_pointer_info *pi)
+{
+    if (tab_drag_from < 0) return;
+    if (img_mode || menu_open || addr_edit || dl_busy) {
+        tab_drag_from = -1;
+        tab_drag_active = 0;
+        return;
+    }
+    if (pi->left) {
+        if (pi->y < 0 || pi->y >= 11) {
+            tab_drag_from = -1;
+            tab_drag_active = 0;
+            return;
+        }
+        int dx = pi->x - tab_drag_start_x;
+        if (!tab_drag_active && (dx > 6 || dx < -6)) {
+            tab_drag_active = 1;
+            tab_drag_x = pi->x;
+            char lb[64];
+            unsigned n = wc_app_str(lb, 0, "browser: tab drag start ");
+            n = wc_app_dec(lb, n, (unsigned long)(tab_drag_from + 1));
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+        }
+        if (tab_drag_active && pi->x != tab_drag_x) {
+            tab_drag_x = pi->x;
+            render_screen();
+        }
+        return;
+    }
+    if (tab_drag_active) {
+        int from = tab_drag_from;
+        int to = tab_drop_index(tab_drag_x, from);
+        tab_drag_active = 0;
+        tab_drag_from = -1;
+        if (to != from) tab_move_and_log(from, to);
+        render_screen();
+    } else {
+        tab_drag_from = -1;
+    }
 }
 
 /* Run the shared video engine inside the browser window and return to the
@@ -7327,7 +7524,7 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
     int row = pi->right_click_y / 11;
     int col = pi->right_click_x / 6;
     if (!img_mode && row == 0) {
-        int t = col / 15;
+        int t = tab_at_x(pi->right_click_x);
         if (t >= 0 && t < tab_count) {
             char lb[64];
             unsigned n = wc_app_str(lb, 0, "browser: tab context ");
@@ -7351,12 +7548,16 @@ static void browser_pointer_map(struct wc_pointer_info *pi)
         if (pi->click_x >= 0) pi->click_x = pi->click_x * GFX_W / pi->width;
         if (pi->right_click_x >= 0)
             pi->right_click_x = pi->right_click_x * GFX_W / pi->width;
+        if (pi->middle_click_x >= 0)
+            pi->middle_click_x = pi->middle_click_x * GFX_W / pi->width;
     }
     if (pi->height != GFX_H) {
         if (pi->y >= 0) pi->y = pi->y * GFX_H / pi->height;
         if (pi->click_y >= 0) pi->click_y = pi->click_y * GFX_H / pi->height;
         if (pi->right_click_y >= 0)
             pi->right_click_y = pi->right_click_y * GFX_H / pi->height;
+        if (pi->middle_click_y >= 0)
+            pi->middle_click_y = pi->middle_click_y * GFX_H / pi->height;
     }
     pi->width = GFX_W;
     pi->height = GFX_H;
@@ -7383,12 +7584,41 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
     if (!img_mode && gfx_click(pi->click_x, pi->click_y))
         return;
     if (!img_mode) {
-        /* Row 0 is the tab band: four 15-column slots. */
+        /* Row 0 is the tab band: pinned tabs (28px) then regular 90px tabs,
+         * the "+" button after the last tab, and a pin button on the active
+         * tab (right end when regular, pin glyph when pinned). */
         if (row == 0) {
             if (pi->click_x >= 578 && pi->click_x < 608) { menu_toggle(); return; }
-            int t = col / 15;
-            if (t >= 0 && t < tab_count && t != tab_idx)
+            int t = tab_at_x(pi->click_x);
+            if (t < 0) {
+                int lx, lw;
+                tab_slot(tab_count - 1, &lx, &lw);
+                if (pi->click_x >= lx + lw && pi->click_x < lx + lw + 20 &&
+                    tab_count < BR_TAB_MAX) {
+                    wc_puts("browser: tab new click\n");
+                    tab_new();
+                }
+                return;
+            }
+            int sx, sw;
+            tab_slot(t, &sx, &sw);
+            if (tab_pinned[t]) {
+                if (t != tab_idx)
+                    tab_switch(t);
+                else if (pi->click_x >= sx + 15)
+                    tab_pin_toggle(t);
+                return;
+            }
+            if (t == tab_idx && pi->click_x >= sx + sw - 16) {
+                tab_pin_toggle(t);
+                return;
+            }
+            if (t != tab_idx)
                 tab_switch(t);
+            tab_drag_from = t;
+            tab_drag_start_x = pi->click_x;
+            tab_drag_x = pi->click_x;
+            tab_drag_active = 0;
             return;
         }
         /* Row 1 carries [<] [>] [R] [X], then favorites, downloads, list, home.
@@ -8241,6 +8471,9 @@ void _start(int argc, char **argv)
                 browser_pointer_click(&pi);
             if (pi.right_clicked)
                 browser_pointer_right_click(&pi);
+            if (pi.middle_clicked)
+                browser_pointer_middle_click(&pi);
+            browser_tab_drag_update(&pi);
             gfx_hover_update(&pi);
         }
         long wd = wc_wm_wheel();
