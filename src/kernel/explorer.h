@@ -22,6 +22,7 @@ void explorer_wheel(int x, int y, int w, int h, int mx, int my, int delta);
 
 /* 1 while the new-folder or rename dialog owns the keyboard. */
 int explorer_typing(void);
+int explorer_ctx_menu_open(void);
 
 /* 1 = the character was consumed. Escape cancels, Enter commits. */
 int explorer_key(int ch);

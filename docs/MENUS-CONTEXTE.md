@@ -1,4 +1,4 @@
-# Menus contextuels Windows 11 (0.1.557)
+# Menus contextuels Windows 11 (0.1.562)
 
 Les menus contextuels du bureau et de l'Explorateur (`src/kernel/desktop.c`,
 `src/kernel/explorer.c`) reprennent l'apparence de Windows 11 : panneau à coins
@@ -53,9 +53,25 @@ commandes). Les raccourcis réels restent actifs : `F2` renommer, `Ctrl+C` /
 `Retour arrière` dossier parent. Les sous-menus **Affichage**, **Nouveau** et
 **Envoyer vers** sont dessinés avec le même arrondi et la même ombre.
 
-Limite : la navigation au clavier (flèches) est ajoutée au menu du bureau ; le
-menu contextuel de l'Explorateur reste piloté par la souris et ses raccourcis
-directs (pas de sélection de ligne au clavier dans ce menu).
+## Navigation au clavier dans l'Explorateur
+
+Le menu contextuel de l'Explorateur (fichier, dossier ou zone vide) se pilote
+aussi entièrement au clavier :
+
+- flèches haut/bas : ligne précédente/suivante (boucle) ou ligne du sous-menu ;
+- flèche droite : ouvre **Affichage** (ligne 12), **Envoyer vers** (ligne 13)
+  ou, sur une zone vide, **Nouveau** et **Affichage** ;
+- flèche gauche : referme le sous-menu (`wm: explorer context key up menu`) ;
+- Entrée ou Espace : active la ligne ou l'élément du sous-menu ;
+- Échap : referme d'abord le sous-menu, puis le menu
+  (`wm: explorer context menu closed`).
+
+La ligne sélectionnée est surlignée comme au survol de la souris. Journaux :
+`wm: explorer context key row <n>`, `wm: explorer context key submenu <nom>`,
+`wm: explorer context key sub <n>`, `wm: explorer context key activate <action>`.
+`keyboard.c` traduit les flèches en caractères internes quand
+`explorer_ctx_menu_open()` est vrai, `kernel.c` et `desktop.c` routent ces
+touches vers `explorer_key` sans les laisser fuiter dans une saisie.
 
 ## Test automatique
 
@@ -68,5 +84,11 @@ Scénario QEMU `ctxkey11` (`tools/qemu-desktop.py`) sur l'ISO réelle :
 3. clic droit, flèche droite puis flèche gauche (`wm: context key up menu`),
    Échap (`wm: context menu closed`).
 
+Scénario `exctxkey11` sur l'ISO réelle : menu fichier de l'Explorateur,
+flèches jusqu'à **Actualiser** puis Entrée, sous-menu **Affichage** (flèche
+droite, flèches bas, Entrée → `wm: explorer view 1`), retour par flèche
+gauche, Échap, puis menu de zone vide avec **Nouveau** au clavier.
+
 Captures réelles : `captures/menu-clavier.png`,
-`captures/menu-sousmenu.png`.
+`captures/menu-sousmenu.png`, `captures/menu-explorateur.png`,
+`captures/menu-explorateur-sousmenu.png`.

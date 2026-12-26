@@ -878,7 +878,11 @@ void kmain_c(void)
                                     (ch == 'r' || ch == 'R' || ch == 'a' || ch == 'A' ||
                                      ch == 'e' || ch == 'E' || ch == 1 || ch == 12 || ch == 20 || ch == 23 ||
                                      ch == 16 || ch == 27 || ch == '[' || ch == 'A' || ch == 'B' || ch == 'C' ||
-                                     ch == 'D' || ch == '\n'));
+                                     ch == 'D' || ch == '\n')) ||
+                (gfx_up && !desktop_typing() && desktop_explorer_focused() &&
+                 explorer_ctx_menu_open() &&
+                 (ch == 0x1E || ch == 0x1F || ch == 0x1C || ch == 0x1D ||
+                  ch == 27 || ch == '\n' || ch == '\r' || ch == ' '));
             int power_confirm_active = desktop_power_confirm_active();
             int secure_active = desktop_secure_open_active();
             int shutdown_box_active = desktop_shutdown_box_active();

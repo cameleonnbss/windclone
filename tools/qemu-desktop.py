@@ -23165,6 +23165,99 @@ def run_ctxkey11_scenario(iso, shot=None):
     print("    ok: ctxkey11 -> menu bureau au clavier (fleches, sous-menu Affichage, Entree, Echap), coins arrondis et ombre")
 
 
+def run_exctxkey11_scenario(iso, shot=None):
+    """Explorateur : menu contextuel fichier et menu zone vide au clavier
+    (fleches, sous-menu Affichage, Entree, Echap) avec surbrillance reelle."""
+    disk = _fresh_disk("exctxkey11")
+    log, monp, qmpp = ("/tmp/wc-exctxkey11.log", "/tmp/wc-exctxkey11-mon", "/tmp/wc-exctxkey11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Videos")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address .*Vid", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows [1-9]\d*", 20)
+        time.sleep(0.5)
+        # Menu fichier : descendre jusqu'a Actualiser (ligne 11), capture, Entree.
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(12):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 11", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-explorateur.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer context key activate refresh", 20)
+        # Sous-menu Affichage : ligne 12, droite, bas -> Details, Entree.
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(13):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 12", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key sub 2", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-menu-explorateur-sousmenu.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer context key activate view", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 1", 20)
+        # Gauche referme le sous-menu, Echap ferme le menu.
+        mark = _log_size(log)
+        mon.right_click(400, 253)
+        _settings_wait_after(log, mark, r"wm: explorer context menu demo\.avi", 20)
+        for _ in range(13):
+            mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 12", 20)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu view", 20)
+        mark = _log_size(log)
+        mon.key("left")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        # Menu zone vide : Nouveau au clavier, droite ouvre le sous-menu, Echap.
+        mark = _log_size(log)
+        mon.right_click(700, 450)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 0", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer context key row 1", 20)
+        mark = _log_size(log)
+        mon.key("right")
+        _settings_wait_after(log, mark, r"wm: explorer context key submenu new", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context key up menu", 20)
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: explorer context menu closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exctxkey11 -> menu contextuel Explorateur au clavier (fichier et zone vide, sous-menu Affichage, Entree, Echap)")
+
+
 def run_notegoto_scenario(iso, shot=None):
     """Notepad: Ctrl+G Go to line, F5 date/time at caret, Ctrl+Shift+S keeps
     the previous name proposed in Save As."""
@@ -27155,6 +27248,7 @@ def main():
             ("taskdetail", run_taskdetail_scenario),
             ("taskwin11", run_taskwin11_scenario),
             ("ctxkey11", run_ctxkey11_scenario),
+            ("exctxkey11", run_exctxkey11_scenario),
             ("finition11", run_finition11_scenario),
             ("media11", run_media11_scenario),
             ("wordtable", run_wordtable_scenario),

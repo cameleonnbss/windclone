@@ -154,6 +154,9 @@ static char ex_status[72] = "Prêt";
 static int  ex_ctx;
 static int  ex_ctx_x, ex_ctx_y;
 static int  ex_ctx_idx = -1;
+static int  ex_ctx_sel = -1;      /* ligne selectionnee au clavier */
+static int  ex_ctx_sub_sel = -1;  /* ligne du sous-menu au clavier */
+static int  ex_ctx_kbd;           /* 1 quand la selection vient du clavier */
 static int  ex_addr_ctx;
 static int  ex_addr_ctx_x, ex_addr_ctx_y;
 static int  ex_ctx_view;     /* Affichage submenu is open */
@@ -6304,6 +6307,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
             const char *items[4] = { tr("paste"), "Nouveau", "Actualiser", "Affichage" };
             for (int i = 0; i < 4; i++) {
                 int iy = y + myr + 4 + i * item_h;
+                if (ex_ctx_kbd && ex_ctx_sel == i && !ex_ctx_new && !ex_ctx_view)
+                    gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_HOVER_CHROME);
                 if ((i == 1 && ex_ctx_new) || (i == 3 && ex_ctx_view))
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
                 gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
@@ -6321,6 +6326,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                 const char *nlabels[2] = { "Document texte", "Dossier" };
                 for (int i = 0; i < 2; i++) {
                     int iy = ny + 2 + i * 22;
+                    if (ex_ctx_kbd && ex_ctx_sub_sel == i)
+                        gfx_fill(nx + 2, iy, 136, 20, C_HOVER_CHROME);
                     gfx_text_ui(nx + 12, iy + 5, nlabels[i], C_INK_CHROME);
                 }
             }
@@ -6333,6 +6340,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
             const char *items[18] = { "Ouvrir", "Ouvrir avec", tr("copy"), tr("cut"), tr("paste"), tr("rename"), tr("delete"), tr("proprietes"), tr("new_folder"), "Nouveau document texte", "Epingler a la barre", "Actualiser", "Affichage", "Envoyer vers", "Copier le chemin", "Épingler à Accès rapide", "Ouvrir dans le Terminal", "Ouvrir dans l'invite de commandes" };
             for (int i = 0; i < nctx; i++) {
                 int iy = y + myr + 4 + i * item_h;
+                if (ex_ctx_kbd && ex_ctx_sel == i && !ex_ctx_view && !ex_ctx_send)
+                    gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_HOVER_CHROME);
                 if ((i == 12 && ex_ctx_view) || (i == 13 && ex_ctx_send))
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
                 /* Windows 11 paints the file commands with their real icons;
@@ -6381,6 +6390,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
             const char *slabels[3] = { "Bureau", "Documents", "Images" };
             for (int i = 0; i < 3; i++) {
                 int iy = sy + 4 + i * 22;
+                if (ex_ctx_kbd && ex_ctx_sub_sel == i)
+                    gfx_fill(sx + 2, iy, 136, 20, C_HOVER_CHROME);
                 gfx_text_ui(sx + 12, iy + 5, slabels[i], C_INK_CHROME);
             }
         }
@@ -6393,6 +6404,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
             const char *vlabels[6] = { "Volet de détails", "Détails", "Grandes icônes", "Liste", "Afficher les extensions de fichiers", "Afficher les fichiers cachés" };
             for (int i = 0; i < 6; i++) {
                 int iy = vy + 4 + i * 22;
+                if (ex_ctx_kbd && ex_ctx_sub_sel == i)
+                    gfx_fill(vx + 2, iy, 156, 21, C_HOVER_CHROME);
                 int active = (i >= 1 && i <= 3) ? (ex_view == i - 1) : (i == 0 ? ex_preview_on : (i == 4 ? ex_show_ext : ex_show_hidden));
                 if (i >= 1 && i <= 3 && ex_view == i - 1)
                     gfx_fill(vx + 2, iy, 156, 22, C_ACTIVE_CHROME);
@@ -7639,8 +7652,145 @@ static void ex_empty_prompt(void)
     klog("wm: explorer empty confirm");
 }
 
+int explorer_ctx_menu_open(void)
+{
+    ex_inst_enter(0);
+    return ex_ctx && !ex_addr_ctx && !ex_props && !ex_dlg;
+}
+
 static int explorer_key_body(int ch)
 {
+    if (ex_ctx) {
+        int rows = ex_ctx_idx < 0 ? 4 : ex_ctx_count();
+        int sub_n = ex_ctx_view ? 6 : (ex_ctx_send ? 3 : 0);
+        if (ex_ctx_idx < 0 && ex_ctx_new) sub_n = 2;
+        int sub_open = sub_n > 0;
+        if (ch == 27) {
+            if (sub_open) {
+                ex_ctx_view = 0; ex_ctx_send = 0; ex_ctx_new = 0;
+                ex_ctx_sub_sel = -1; ex_ctx_kbd = 1;
+                serial_write("wm: explorer context key up menu\n");
+            } else {
+                ex_ctx = 0; ex_ctx_view = 0; ex_ctx_new = 0; ex_ctx_send = 0;
+                ex_ctx_kbd = 0; ex_ctx_sel = -1; ex_ctx_sub_sel = -1;
+                serial_write("wm: explorer context menu closed\n");
+            }
+            return 1;
+        }
+        if (ch == 0x1E || ch == 0x1F) {
+            ex_ctx_kbd = 1;
+            if (sub_open) {
+                if (ex_ctx_sub_sel < 0) ex_ctx_sub_sel = 0;
+                else ex_ctx_sub_sel = (ex_ctx_sub_sel + (ch == 0x1F ? 1 : sub_n - 1)) % sub_n;
+                serial_write("wm: explorer context key sub ");
+                serial_write_dec((uint64_t)ex_ctx_sub_sel);
+                serial_write("\n");
+            } else {
+                if (ex_ctx_sel < 0) ex_ctx_sel = (ch == 0x1F) ? 0 : rows - 1;
+                else ex_ctx_sel = (ex_ctx_sel + (ch == 0x1F ? 1 : rows - 1)) % rows;
+                serial_write("wm: explorer context key row ");
+                serial_write_dec((uint64_t)ex_ctx_sel);
+                serial_write("\n");
+            }
+            return 1;
+        }
+        if (ch == 0x1D) {
+            ex_ctx_kbd = 1;
+            if (!sub_open) {
+                int row = ex_ctx_sel < 0 ? 0 : ex_ctx_sel;
+                if (ex_ctx_idx < 0) {
+                    if (row == 1) { ex_ctx_new = 1; ex_ctx_view = 0; serial_write("wm: explorer context key submenu new\n"); }
+                    else if (row == 3) { ex_ctx_view = 1; ex_ctx_new = 0; serial_write("wm: explorer context key submenu view\n"); }
+                } else {
+                    if (row == 12) { ex_ctx_view = 1; ex_ctx_send = 0; serial_write("wm: explorer context key submenu view\n"); }
+                    else if (row == 13) { ex_ctx_send = 1; ex_ctx_view = 0; serial_write("wm: explorer context key submenu send\n"); }
+                }
+                if (ex_ctx_view || ex_ctx_send || ex_ctx_new) ex_ctx_sub_sel = 0;
+            }
+            return 1;
+        }
+        if (ch == 0x1C) {
+            if (sub_open) {
+                ex_ctx_view = 0; ex_ctx_send = 0; ex_ctx_new = 0; ex_ctx_sub_sel = -1;
+                ex_ctx_kbd = 1;
+                serial_write("wm: explorer context key up menu\n");
+            }
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r' || ch == ' ') {
+            ex_ctx_kbd = 1;
+            if (sub_open) {
+                int si = ex_ctx_sub_sel < 0 ? 0 : ex_ctx_sub_sel;
+                if (ex_ctx_idx < 0 && ex_ctx_new) {
+                    ex_ctx = 0; ex_ctx_new = 0; ex_ctx_kbd = 0;
+                    ex_inline_create(si == 1);
+                    serial_write(si == 1 ? "wm: explorer context key activate new folder\n"
+                                         : "wm: explorer context key activate new text file\n");
+                } else if (ex_ctx_view) {
+                    ex_ctx = 0; ex_ctx_view = 0; ex_ctx_kbd = 0;
+                    if (si == 0) { ex_details_set(!ex_preview_on); serial_write("wm: explorer context key activate view details\n"); }
+                    else if (si >= 1 && si <= 3) { ex_set_view(si - 1); serial_write("wm: explorer context key activate view\n"); }
+                    else if (si == 4) { ex_toggle_show_ext(); serial_write("wm: explorer context key activate view ext\n"); }
+                    else if (si == 5) { ex_toggle_show_hidden(); serial_write("wm: explorer context key activate view hidden\n"); }
+                } else if (ex_ctx_send) {
+                    const char *tg[3] = { "Bureau", "docs", "src" };
+                    const char *lb[3] = { "Bureau", "Documents", "Images" };
+                    ex_ctx = 0; ex_ctx_send = 0; ex_ctx_kbd = 0;
+                    if (si >= 0 && si < 3) {
+                        ex_send_selected(tg[si], lb[si]);
+                        serial_write("wm: explorer context key activate send ");
+                        serial_write(lb[si]); serial_write("\n");
+                    }
+                }
+                return 1;
+            }
+            int row = ex_ctx_sel < 0 ? 0 : ex_ctx_sel;
+            if (ex_ctx_idx < 0) {
+                if (row == 0) {
+                    ex_ctx = 0; ex_ctx_new = 0; ex_ctx_view = 0; ex_ctx_kbd = 0;
+                    ex_paste(); serial_write("wm: explorer context key activate paste\n");
+                } else if (row == 1) {
+                    ex_ctx_new = 1; ex_ctx_view = 0; ex_ctx_sub_sel = 0;
+                    serial_write("wm: explorer context key submenu new\n");
+                } else if (row == 2) {
+                    ex_ctx = 0; ex_ctx_new = 0; ex_ctx_view = 0; ex_ctx_kbd = 0;
+                    ex_scan(); ex_status_set(tr("actualise"));
+                    serial_write("wm: explorer context key activate refresh\n");
+                } else {
+                    ex_ctx_view = 1; ex_ctx_new = 0; ex_ctx_sub_sel = 0;
+                    serial_write("wm: explorer context key submenu view\n");
+                }
+                return 1;
+            }
+            int idx = ex_ctx_idx;
+            ex_sel = idx;
+            if (row == 12) { ex_ctx_view = 1; ex_ctx_send = 0; ex_ctx_sub_sel = 0; serial_write("wm: explorer context key submenu view\n"); return 1; }
+            if (row == 13) { ex_ctx_send = 1; ex_ctx_view = 0; ex_ctx_sub_sel = 0; serial_write("wm: explorer context key submenu send\n"); return 1; }
+            ex_ctx = 0; ex_ctx_view = 0; ex_ctx_send = 0; ex_ctx_new = 0; ex_ctx_kbd = 0;
+            if (row == 0) { ex_enter(idx); serial_write("wm: explorer context key activate open\n"); }
+            else if (row == 1) { ex_open_with(idx); serial_write("wm: explorer context key activate open with\n"); }
+            else if (row == 2) { ex_copy_selected(0); serial_write("wm: explorer context key activate copy\n"); }
+            else if (row == 3) { ex_copy_selected(1); serial_write("wm: explorer context key activate cut\n"); }
+            else if (row == 4) { ex_paste(); serial_write("wm: explorer context key activate paste\n"); }
+            else if (row == 5) { ex_rename(); serial_write("wm: explorer context key activate rename\n"); }
+            else if (row == 6) { ex_delete(); serial_write("wm: explorer context key activate delete\n"); }
+            else if (row == 7) { ex_props_open(idx); serial_write("wm: explorer context key activate properties\n"); }
+            else if (row == 8) { ex_new_folder(); serial_write("wm: explorer context key activate new folder\n"); }
+            else if (row == 9) { ex_new_text_file(); serial_write("wm: explorer context key activate new text file\n"); }
+            else if (row == 10) { desktop_taskbar_pin(desktop_program_winid("explorer"), 1); serial_write("wm: explorer context key activate pin\n"); }
+            else if (row == 11) { ex_scan(); ex_status_set(tr("actualise")); serial_write("wm: explorer context key activate refresh\n"); }
+            else if (row == 14) { ex_copy_path_idx(idx); serial_write("wm: explorer context key activate copy path\n"); }
+            else if (row == 15) { ex_quick_pin_idx(idx); serial_write("wm: explorer context key activate quick pin\n"); }
+            else if (row == 16 || row == 17) {
+                if (idx >= 0 && idx < ex_count && ex_rows[idx].dir) {
+                    desktop_open_terminal_at(ex_rows[idx].full);
+                    serial_write("wm: explorer context key activate terminal\n");
+                }
+            }
+            return 1;
+        }
+        return 1;
+    }
     if (ex_zip_dlg) {
         if (ch == 'r' || ch == 'R') { ex_zip_choice(0); return 1; }
         if (ch == 'c' || ch == 'C') { ex_zip_choice(1); return 1; }
@@ -8189,6 +8339,9 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
     ex_ctx_view = 0;
     ex_ctx_new = 0;
     ex_ctx_send = 0;
+    ex_ctx_sel = -1;
+    ex_ctx_sub_sel = -1;
+    ex_ctx_kbd = 0;
     serial_write("wm: explorer context menu");
     if (idx >= 0) {
         serial_write(" ");

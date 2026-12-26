@@ -8365,6 +8365,9 @@ int desktop_key_char(int ch)
         if (fk == WIN_EXPLORER) {
             int ei = wins[fid].ex_inst;
             int r = 1;
+            if (explorer_ctx_menu_open()) {
+                if (explorer_key_inst(ei, ch)) { painted_once = 0; return 1; }
+            }
             if (!explorer_typing_inst(ei)) {
                 static int ex_csi = 0;
                 if (ex_csi == 0 && ch == 27) { ex_csi = 1; return 1; }
