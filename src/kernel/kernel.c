@@ -882,7 +882,7 @@ void kmain_c(void)
             int power_confirm_active = desktop_power_confirm_active();
             int secure_active = desktop_secure_open_active();
             int shutdown_box_active = desktop_shutdown_box_active();
-            if (gfx_up && (desktop_typing() || explorer_shortcut || power_confirm_active || secure_active || shutdown_box_active)) {
+            if (gfx_up && (desktop_typing() || explorer_shortcut || desktop_ctx_menu_open() || power_confirm_active || secure_active || shutdown_box_active)) {
                 desktop_key_char(ch);
                 redraw = 1;
                 continue;

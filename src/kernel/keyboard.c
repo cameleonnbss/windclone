@@ -337,6 +337,15 @@ static void kb_extended(uint8_t base)
         kb_enqueue(base == 0x48 ? (char)0x1E : (char)0x1F);
         return;
     }
+    /* Menu contextuel du bureau : les fleches choisissent la ligne ou le
+     * sous-menu, sans jamais coller de sequence CSI dans une saisie. */
+    if (desktop_ctx_menu_open() &&
+        (base == 0x48 || base == 0x50 || base == 0x4B || base == 0x4D)) {
+        kb_enqueue(base == 0x48 ? (char)0x1E :
+                   base == 0x50 ? (char)0x1F :
+                   base == 0x4B ? (char)0x1C : (char)0x1D);
+        return;
+    }
     /* While the Alt+Tab switcher is open, Alt and the arrows move the
      * choice: Left/Up backwards, Right/Down forwards. */
     if (alt_down && desktop_switcher_active() &&

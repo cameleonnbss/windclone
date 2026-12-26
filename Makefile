@@ -435,7 +435,7 @@ build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h 
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel -Isrc/user -o $@ tests/cxx/awk_test.c
 
-# Host test for the base locale engine and shipped catalogs (0.1.555).
+# Host test for the base locale engine and shipped catalogs (0.1.558).
 build/locale_host_test: tests/cxx/locale_test.c src/user/locale_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/locale_test.c
