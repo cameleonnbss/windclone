@@ -23,6 +23,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #25 — Menus contextuels Windows 11 : navigation clavier réelle du menu bureau (flèches, sous-menus, Entrée, Échap), coins arrondis et ombre | `src/kernel/desktop.c`, `src/kernel/desktop.h`, `src/kernel/keyboard.c`, `src/kernel/kernel.c`, `tools/qemu-desktop.py`, `docs/MENUS-CONTEXTE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/menu-clavier.png`, `captures/menu-sousmenu.png` | 0.1.557 | livré sur `main`, `make` OK, scénario QEMU `ctxkey11` vert sur l'ISO réelle, 2 captures réelles |
 
+| 2026-12-26 | Buffy (applis/fidélité) | Issue #29 — Animations et finitions Windows 11 : survol animé des vignettes du menu Démarrer, appui journalisé, respect de `ui_anim`, coins arrondis et ombres cohérents | `src/kernel/startmenu.c`, `tools/qemu-desktop.py`, `docs/FINITIONS.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/finition-survol.png` | 0.1.558 | livré sur `main`, `make` OK, scénario QEMU `finition11` vert sur l'ISO réelle, 1 capture réelle |
+
 ## Reste à faire (noyau / base Unix)
 
 - support des locales dans `sed`/`grep`/`awk`.
