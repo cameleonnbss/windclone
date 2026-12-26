@@ -15,7 +15,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 3 | Rendu 3D : raycast DDA en virgule fixe, textures 16×16 sur les 6 faces (haut/côté/bas), brouillard, ≥ 20 i/s en 1024×768 sous QEMU | [x] | `wincraft-03-jeu.png`, fps du test E2E |
 | 4 | Ciel : dégradé, soleil, lune, étoiles, cycle jour/nuit 240 s ; nuages, lave, panorama du menu titre | [x] | `wincraft-10-nuit.png`, `wincraft-11-panorama.png`, `wincraft-12-nuages.png` |
 | 5 | Joueur : ZQSD/WASD, espace, maj, souris (sensibilité), gravité, collisions, chute, recentrage après un menu | [x] | test E2E |
-| 6 | Interaction : casser / poser au clic gauche / droit, surbrillance du bloc visé, portée 5,5 blocs, dureté, outils | [~] | `wincraft-04-viser.png` |
+| 6 | Interaction : casser (maintenir le clic gauche) / poser au clic droit, surbrillance du bloc visé, portée 5,5 blocs, dureté, outils | [x] | `wincraft-04-viser.png`, `wincraft-14-minage.png`, test E2E, `wincraft_logic_test` |
 | 7 | Inventaire, barre rapide avec icônes, kit de départ, molette, touches 1–9 | [x] | `wincraft-05-inventaire.png` |
 | 8 | Fabrication : 2×2 (planches, bâtons, table, torche), table 3×3 (pioche, épée, four, coffre) | [x] | `wincraft-06-table-craft.png`, `wincraft_logic_test` |
 | 9 | Coffre (dépôt / retrait) ; four (cuisson fer / or / verre / pierre au charbon) | [x] | `wincraft-07-coffre.png`, `wincraft-13-four.png`, test E2E, `wincraft_logic_test` |
@@ -54,10 +54,15 @@ collisions par axe, dégâts de chute au-delà de 4 blocs, recentrage de la sour
 sans rotation du point de vue à la sortie d'un menu.
 
 ### 6. Interaction
-Raycast de portée 5,5 blocs, outline du bloc visé, casser au clic gauche (avec
-mob prioritaire dans un cône de 20°), poser au clic droit sur la face visée,
-refus si la case est occupée ou contient le joueur. Reste : temps de casse par
-dureté et par outil.
+Raycast de portée 5,5 blocs, outline du bloc visé, casser en maintenant le clic
+gauche (avec mob prioritaire dans un cône de 20°), poser au clic droit sur la
+face visée, refus si la case est occupée ou contient le joueur. Temps de casse
+par dureté : `need = dureté × 6` ticks de 10 ms (herbe 0,36 s, terre 0,3 s,
+pierre 0,9 s à la main), divisé par 3 pour les blocs durs (dureté ≥ 8 : pierre,
+cobblestone, minerais, briques, four) avec la pioche en bois ; bedrock
+incassable ; minimum 4 ticks. Le bloc visé s'assombrit pendant la casse ; le
+compteur repart à zéro si la cible change ou si le bouton est relâché. Règles
+testées dans `wincraft_logic_test` (`mine_ticks`, `mine_tool_of`).
 
 ### 7. Inventaire
 20 cases d'objets + barre rapide de 9 cases, icônes générées par programme,

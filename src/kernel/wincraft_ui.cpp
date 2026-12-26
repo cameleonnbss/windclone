@@ -773,6 +773,8 @@ int wcui_furnace_tick(int steps)
 }
 void wcui_furnace_clear(void) { g_furnace.clear(); }
 int wcui_furnace_progress(void) { return g_furnace.progress; }
+int wcui_mine_ticks(int hard) { return mine_ticks(hard, mine_tool_of(g_inv.selected_item())); }
+int wcui_mine_tool(void) { return mine_tool_of(g_inv.selected_item()); }
 
 int  wcui_opt_distance(void) { return g_opt.render_distance; }
 int  wcui_opt_sound(void) { return g_opt.sound; }

@@ -158,6 +158,16 @@ int main()
     CHECK(f.tick(finv, WC_COOK_TICKS * 2) == 2);          // two glass from the remaining fuel
     CHECK(finv.count(WC_B_GLASS) == 2 && f.fuel == 3 && f.smelted == 5);
 
+    // Mining: hardness gives the hold time, the wood pickaxe speeds hard blocks.
+    CHECK(mine_ticks(-1, 0) == -1);              // bedrock: never breaks
+    CHECK(mine_ticks(15, 0) == 90);              // stone by hand: 0.9 s
+    CHECK(mine_ticks(15, 1) == 30);              // stone with the wood pickaxe: 0.3 s
+    CHECK(mine_ticks(30, 1) == 60);              // diamond ore with the pickaxe
+    CHECK(mine_ticks(6, 0) == 36 && mine_ticks(6, 1) == 36);   // grass is soft: no tool bonus
+    CHECK(mine_ticks(1, 0) == 6 && mine_ticks(0, 0) == 4);     // floor of 4 ticks (0.04 s)
+    CHECK(mine_tool_of(WC_I_WOOD_PICKAXE) == 1);
+    CHECK(mine_tool_of(WC_B_STONE) == 0 && mine_tool_of(WC_I_STICK) == 0);
+
     // Options defaults and bounds.
     Options o;
     o.defaults();

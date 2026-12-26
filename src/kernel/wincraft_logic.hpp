@@ -214,6 +214,18 @@ public:
     }
 };
 
+/* Mining rules: hard = block hardness, tool 0 = hand, 1 = wood pickaxe.
+ * A hard block (>= 8) is dug 3x faster with the pickaxe; soft blocks keep
+ * the hand speed. Result is in 100 Hz ticks, -1 for unbreakable blocks. */
+inline int mine_tool_of(int item) { return item == WC_I_WOOD_PICKAXE ? 1 : 0; }
+inline int mine_ticks(int hard, int tool) {
+    if (hard < 0) return -1;
+    int t = hard * 6;
+    if (tool == 1 && hard >= 8) t = t / 3;
+    if (t < 4) t = 4;
+    return t;
+}
+
 struct Options {
     int render_distance;  /* blocks: 16, 24, 32, 48 */
     int sound;            /* 0 or 1 */

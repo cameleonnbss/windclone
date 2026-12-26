@@ -53,6 +53,8 @@ extern int  wcui_chest_count(int id);
 extern void wcui_chest_clear(void);
 extern int  wcui_furnace_tick(int steps);
 extern void wcui_furnace_clear(void);
+extern int  wcui_mine_ticks(int hard);
+extern int  wcui_mine_tool(void);
 extern int  wcui_opt_distance(void);
 extern int  wcui_opt_sound(void);
 extern int  wcui_opt_sensitivity(void);
@@ -145,7 +147,7 @@ static const struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* SAND */           { T_SAND, T_SAND, T_SAND, 1, 4 },
     /* SANDSTONE */      { T_SANDSTONE_TOP, T_SANDSTONE_SIDE, T_SANDSTONE_TOP, 1, 8 },
     /* GRAVEL */         { T_GRAVEL, T_GRAVEL, T_GRAVEL, 1, 5 },
-    /* OAK_LOG */        { T_LOG_TOP, T_LOG_SIDE, T_LOG_TOP, 1, 8 },
+    /* OAK_LOG */        { T_LOG_TOP, T_LOG_SIDE, T_LOG_TOP, 1, 7 },
     /* OAK_LEAVES */     { T_LEAVES, T_LEAVES, T_LEAVES, 1, 3 },
     /* PLANKS */         { T_PLANKS, T_PLANKS, T_PLANKS, 1, 6 },
     /* WATER */          { T_WATER, T_WATER, T_WATER, 0, 0 },
@@ -971,6 +973,7 @@ static const struct mobdef mobdefs[MOB_TYPES] = {
 static int active;
 static int g_state = WC_SC_TITLE;
 static int g_prev_screen = WC_SC_TITLE;
+static int mine_prog, mine_need, mine_x, mine_y, mine_z;   /* held left button */
 static int g_focused;
 static int need_recenter;
 static int g_quit;
@@ -1707,6 +1710,15 @@ static void render_world(int ww, int wh)
                     if (nz > 0) tu = 15 - tu;
                 }
                 uint32_t tc = tex_atlas[tile][tv * 16 + tu];
+                if (mine_prog > 0 && bx == mine_x && by == mine_y && bz == mine_z) {
+                    /* crack overlay: the block darkens as the hold goes on */
+                    int crack = mine_need > 0 ? mine_prog * 160 / mine_need : 0;
+                    int f = 256 - crack;
+                    if (f < 0) f = 0;
+                    tc = (((tc >> 16) & 255) * f >> 8) << 16 |
+                         (((tc >> 8) & 255) * f >> 8) << 8 |
+                         ((tc & 255) * f >> 8);
+                }
                 int shade = axis == 1 ? (ny > 0 ? 256 : 128) : (axis == 0 ? 200 : 160);
                 int light = (int)(day_light >> 16);
                 if (b == WC_B_TORCH || b == WC_B_LAVA) { shade = 256; light = 255; }
@@ -1882,28 +1894,51 @@ static uint8_t drop_of(uint8_t b)
     }
 }
 
-static void key_break_block(void)
+static void break_target(int bx, int by, int bz)
 {
-    if (!target_valid) {
-        if (wcui_hotbar_item(wcui_hotbar_sel()) == 0) wincraft_log("block break miss");
-        return;
-    }
-    uint8_t b = get_block(tx_b, ty_b, tz_b);
+    uint8_t b = get_block(bx, by, bz);
     if (b == WC_B_AIR || bdef[b].hard < 0) return;
-    set_block_raw(tx_b, ty_b, tz_b, WC_B_AIR);
-    record_edit(tx_b, ty_b, tz_b, WC_B_AIR);
+    set_block_raw(bx, by, bz, WC_B_AIR);
+    record_edit(bx, by, bz, WC_B_AIR);
     uint8_t drop = drop_of(b);
     if (drop != WC_B_AIR) wcui_inv_add(drop, 1);
     serial_write("wincraft: block broken ");
     serial_write_dec((uint64_t)b);
     serial_write(" at ");
-    serial_write_dec((uint64_t)tx_b); serial_write(",");
-    serial_write_dec((uint64_t)ty_b); serial_write(",");
-    serial_write_dec((uint64_t)tz_b);
+    serial_write_dec((uint64_t)bx); serial_write(",");
+    serial_write_dec((uint64_t)by); serial_write(",");
+    serial_write_dec((uint64_t)bz);
     serial_write("\n");
     sfx(SFX_BREAK);
+    mine_prog = 0;
     view_valid = 0;
     compute_target();
+}
+
+/* Hold the left button: the targeted block breaks after its hardness time
+ * (mine_ticks in wincraft_logic.hpp, faster with the wood pickaxe). */
+static void update_mining(int left, int steps)
+{
+    if (!left) { mine_prog = 0; return; }
+    if (!target_valid || mob_target_valid) { mine_prog = 0; return; }
+    uint8_t b = get_block(tx_b, ty_b, tz_b);
+    int need = wcui_mine_ticks((int)bdef[b].hard);
+    if (need <= 0) { mine_prog = 0; return; }
+    if (mine_prog > 0 && mine_x == tx_b && mine_y == ty_b && mine_z == tz_b) {
+        mine_prog += steps;
+    } else {
+        mine_prog = steps; mine_need = need;
+        mine_x = tx_b; mine_y = ty_b; mine_z = tz_b;
+        serial_write("wincraft: mining block ");
+        serial_write_dec((uint64_t)b);
+        serial_write(" need=");
+        serial_write_dec((uint64_t)need);
+        serial_write(" tool=");
+        serial_write_dec((uint64_t)wcui_mine_tool());
+        serial_write("\n");
+    }
+    mine_need = need;
+    if (mine_prog >= need) break_target(tx_b, ty_b, tz_b);
 }
 
 static void key_place_or_use(void)
@@ -2389,9 +2424,8 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             if (mob_target_valid) {
                 int dmg = (wcui_selected_item() == WC_I_WOOD_SWORD) ? 6 : 4;
                 damage_mob(mob_target, dmg);
-            } else {
-                key_break_block();
             }
+            /* blocks are broken by holding the button: see update_mining() */
         }
     }
 }
@@ -2399,7 +2433,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
 int wincraft_frame(int mx, int my, int left, int right, int focused,
                    int wx, int wy, int ww, int wh)
 {
-    (void)left; (void)right;
+    (void)right;
     if (!active) return 0;
     g_focused = focused;
     wcui_set_mouse(mx - wx, my - wy);
@@ -2444,6 +2478,8 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         wcui_furnace_tick(steps);
     }
     if (g_state == WC_SC_PLAY) compute_target();
+    if (g_state == WC_SC_PLAY) update_mining(focused ? left : 0, steps);
+    else mine_prog = 0;
     render_world(ww, wh);
     music_update();
     /* frame rate witness: one line per second */

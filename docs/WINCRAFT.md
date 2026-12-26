@@ -48,6 +48,9 @@ QEMU sans carte graphique (émulation logicielle TCG).
   2 charbons, 2 minerais de fer, 2 sables.
 - Fabrication : planches, bâtons, table de craft, torche (2×2) ; pioche en bois,
   épée en bois, four, coffre (table 3×3).
+- Casse : maintenir le clic gauche ; le temps dépend de la dureté du bloc
+  (herbe 0,36 s, pierre 0,9 s à la main) et la pioche en bois divise par 3 le
+  temps des blocs durs. Le bloc visé s'assombrit pendant la casse.
 - Coffre : dépôt et retrait d'objets par clic.
 - Four : clic sur minerai de fer / d'or, sable ou cobblestone pour l'entrer,
   clic sur du charbon pour le carburant (1 charbon = 8 cuissons), barre de
@@ -77,7 +80,7 @@ python3 tools/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
-monde, casse et pose un bloc, fabrique planches, bâtons, torches et table,
+monde, casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
 ouvre la table (recettes 3×3), place un coffre et y dépose un objet, sauvegarde
 et recharge le monde, passe en plein écran, attend la nuit et les mobs, quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont

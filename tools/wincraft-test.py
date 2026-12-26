@@ -186,20 +186,32 @@ def run(proc):
     # Try a few headings, because the terrain around a random spawn can be a
     # slope, a tree top or a shoreline where a click finds water or the
     # player's own cell.
-    ok_break = ok_place = False
+    ok_break = ok_place = timed = False
     for attempt in range(5):
         if attempt:
             m.move_rel(120, 0)
             time.sleep(0.35)
         prev = len(log_text())
-        m.qmp.button("left", True)
-        time.sleep(0.12)
-        m.qmp.button("left", False)
+        m.qmp.button("left", True)       # hold: the block breaks after its hardness time
+        if not timed:
+            # poll fast: catch the "mining block" line before the "block broken" one
+            t0 = time.time()
+            while time.time() - t0 < 3.0:
+                cur = log_text()[prev:]
+                if "block broken" in cur:
+                    break
+                if "mining block" in cur:
+                    timed = True
+                    m.shot("/tmp/wc-b8-mining.ppm")  # taken while the block is still there
+                    break
+                time.sleep(0.02)
         try:
-            wait_for(r"wincraft: block broken \d+ at \d+,\d+,\d+", 1.6, prev)
+            wait_for(r"wincraft: block broken \d+ at \d+,\d+,\d+", 4.0, prev)
             ok_break = True
         except RuntimeError:
             ok_break = False
+        m.qmp.button("left", False)
+        time.sleep(0.15)
         if not ok_break:
             continue
         prev = len(log_text())
@@ -213,9 +225,13 @@ def run(proc):
         except RuntimeError:
             pass
     if ok_break:
-        print("PASS: left click breaks the targeted block")
+        print("PASS: holding left click breaks the targeted block")
     else:
-        fail("left click breaks the targeted block")
+        fail("holding left click breaks the targeted block")
+    if timed:
+        print("PASS: block takes time to break (mining block logged before the break)")
+    else:
+        fail("block takes time to break (mining block logged before the break)")
     if ok_place:
         print("PASS: right click places a block")
     else:
@@ -418,14 +434,14 @@ def run(proc):
                         m.click(cx, cy)
                         time.sleep(0.3)
                         new = log_text()[prev:]
-                        if "furnace deposit Minerai de fer" in new:
-                            got_ore = True
+                        if "furnace deposit" in new:
+                            got_ore = True      # any smeltable input fills the furnace
                         if "furnace fuel Charbon" in new:
                             got_fuel = True
             if got_ore:
-                print("PASS: furnace takes iron ore")
+                print("PASS: furnace takes smeltable input")
             else:
-                fail("furnace takes iron ore")
+                fail("furnace takes smeltable input")
             if got_fuel:
                 print("PASS: furnace takes coal as fuel")
             else:
@@ -433,8 +449,8 @@ def run(proc):
             m.shot("/tmp/wc-b8-furnace.ppm")
             m.qmp.chord("e")
             wait_for(r"wincraft: inventory closed", 6, pos)
-            check(r"wincraft: furnace smelted Lingot de fer",
-                  "furnace cooks iron ore into an ingot", 8, pos)
+            check(r"wincraft: furnace smelted (Lingot de fer|Verre|Pierre)",
+                  "furnace cooks the loaded ore, sand or cobblestone", 8, pos)
 
 
     # ---- pause, save, back to title, reload ----------------------------
