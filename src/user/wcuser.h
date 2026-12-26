@@ -252,6 +252,13 @@ static inline long wc_cookie_session(const char *url, char *name,
     return wc_call3(SYS_COOKIE_SESSION, (long)url, (long)name, (long)len);
 }
 
+/* Cookie jar control: op 0 count, 1 get(idx, buf, cap), 2 delete(idx),
+ * 3 clear site(host), 4 clear all. */
+static inline long wc_cookie_ctl(long op, long a, long b, long c)
+{
+    return wc_call4(SYS_COOKIE_CTL, op, a, b, c);
+}
+
 static inline long wc_audio_tone(unsigned hz, unsigned ms)
 {
     return wc_call2(SYS_AUDIO_TONE, (long)hz, (long)ms);

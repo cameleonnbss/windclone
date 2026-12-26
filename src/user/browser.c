@@ -231,6 +231,18 @@ static int recent_n;
 /* Session restored at next start: tab URLs and active index from
  * [session] in /browser.ini. */
 static int sess_n, sess_active;
+/* Cookie screen state: current site host and blocked hosts (persisted in
+ * /browser.ini [cookieblock]). A blocked host has its kernel cookies purged
+ * before and after each request. */
+static char cookie_site[64];
+#define BR_CK_BLOCK_MAX 8
+static char ck_block[BR_CK_BLOCK_MAX][64];
+static int ck_block_n;
+/* Simple page cache: /cache/c<hash>.html with a "WC1 <ticks> <len>" header. */
+#define BR_CACHE_TTL_MS 120000UL
+static const char fetched_plain[] = "/net/fetched";
+static char fetched_src[64] = "/net/fetched";
+static int cache_reading;
 static char inibuf[BR_INI_MAX];
 static char homebuf[BR_INI_MAX];
 static char first_img_url[BR_URL_MAX];
@@ -2454,6 +2466,11 @@ static void toggle_tab_mute(int t);
 static void tab_switch(int i);
 static void tab_load_in_background(int t);
 static void history_page(void);
+static void cookie_page(void);
+static void cookie_delete_action(int idx);
+static void cookie_clear_action(void);
+static void cookie_block_action(int on);
+static void dl_delete_entry(int idx);
 static void reader_toggle(void);
 static void fullscreen_toggle(void);
 static void browser_reload(void);
@@ -2921,7 +2938,7 @@ static void zoom_step(int dir)
 
 static int read_fetched(void)
 {
-    long fd = wc_open("/net/fetched");
+    long fd = wc_open(fetched_src);
     if (fd < 0)
         return -1;
     plen = 0;
@@ -2932,6 +2949,16 @@ static int read_fetched(void)
         plen += (unsigned)got;
     }
     wc_close(fd);
+    if (cache_reading) {
+        unsigned k = 0;
+        while (k < plen && k < 64 && page[k] != '\n') k++;
+        if (k < plen) {
+            unsigned off = k + 1;
+            for (unsigned i = off; i < plen; i++) page[i - off] = page[i];
+            plen -= off;
+        }
+        cache_reading = 0;
+    }
     page[plen] = '\0';
     return 0;
 }
@@ -4876,6 +4903,24 @@ static void dl_toggle(void)
     render_screen();
 }
 
+static void dl_delete_entry(int idx)
+{
+    if (idx < 0 || idx >= dl_n) return;
+    char p[96];
+    scopy(p, sizeof p, dl_path[idx]);
+    long r = wc_unlink(p);
+    if (r == 0) {
+        say_url("browser: download delete ", p);
+        scopy(status, sizeof status, "FICHIER SUPPRIME");
+    } else {
+        say_url("browser: download delete failed ", p);
+    }
+    dl_scan();
+    if (dl_n == 0) dl_sel = 0;
+    else if (dl_sel >= dl_n) dl_sel = dl_n - 1;
+    render_screen();
+}
+
 static void dl_open_entry(int idx)
 {
     if (idx < 0 || idx >= dl_n) return;
@@ -5008,11 +5053,17 @@ __attribute__((noinline)) static void ini_save(void)
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
         for (int i = 0; i < tab_count && i < BR_TAB_MAX; i++) {
             const char *u = (i == tab_idx && current_url[0] != '\0') ? current_url : tab_url[i];
-            if (u[0] == '\0' || starts(u, "about:")) continue;
+            if (u[0] == '\0' || seq(u, "about:home")) continue;
             n = ini_put(inibuf, n, BR_INI_MAX, "url=");
             n = ini_put_val(inibuf, n, BR_INI_MAX, u);
             n = ini_put(inibuf, n, BR_INI_MAX, "\n");
         }
+    }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[cookieblock]\n");
+    for (int i = 0; i < ck_block_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "host=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, ck_block[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     }
     long fd = wc_open_flags(BR_INI_PATH, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return;
@@ -5027,6 +5078,7 @@ static void ini_load(void)
     recent_n = 0;
     dl_hist_n = 0;
     zoom_sites_n = 0;
+    ck_block_n = 0;
     long fd = wc_open(BR_INI_PATH);
     if (fd < 0) return;
     unsigned n = 0;
@@ -5057,6 +5109,7 @@ static void ini_load(void)
             else if (starts(line, "[downloads]")) section = 3;
             else if (starts(line, "[zoom]")) section = 4;
             else if (starts(line, "[session]")) { section = 5; sess_n = 0; sess_active = 0; }
+            else if (starts(line, "[cookieblock]")) section = 6;
             else section = 0;
             last = -1;
             continue;
@@ -5099,6 +5152,11 @@ static void ini_load(void)
                 }
             } else if (starts(line, "date=") && last >= 0) {
                 scopy(dl_hist_date[last], 24, line + 5);
+            }
+        } else if (section == 6) {
+            if (starts(line, "host=") && line[5] != '\0' && ck_block_n < BR_CK_BLOCK_MAX) {
+                scopy(ck_block[ck_block_n], 64, line + 5);
+                ck_block_n++;
             }
         } else if (section == 5) {
             if (starts(line, "active=")) {
@@ -6818,6 +6876,100 @@ static void nav_stopped(const char *full, const char *prev_addr)
     render_screen();
 }
 
+/* Host part of a URL (no scheme, no port). */
+static void host_of(const char *url, char *out, int cap)
+{
+    const char *p = url;
+    if (starts(p, "http://")) p += 7;
+    else if (starts(p, "https://")) p += 8;
+    int n = 0;
+    while (*p && *p != '/' && *p != ':' && *p != '?' && *p != '#' && n + 1 < cap)
+        out[n++] = *p++;
+    out[n] = '\0';
+}
+
+static int host_eq(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char x = *a, y = *b;
+        if (x >= 'A' && x <= 'Z') x = (char)(x + 32);
+        if (y >= 'A' && y <= 'Z') y = (char)(y + 32);
+        if (x != y) return 0;
+        a++; b++;
+    }
+    return *a == '\0' && *b == '\0';
+}
+
+static int cookie_blocked(const char *host)
+{
+    for (int i = 0; i < ck_block_n; i++)
+        if (host_eq(ck_block[i], host)) return 1;
+    return 0;
+}
+
+static void cache_path(const char *url, char *out, int cap)
+{
+    unsigned h = wc_fnv1a(url, slen(url));
+    static const char hex[] = "0123456789abcdef";
+    int n = app(out, 0, "/cache/c", (unsigned)cap);
+    char hx[9];
+    for (int i = 0; i < 8; i++) hx[i] = hex[(h >> (28 - i * 4)) & 15];
+    hx[8] = '\0';
+    n = app(out, (unsigned)n, hx, (unsigned)cap);
+    n = app(out, (unsigned)n, ".html", (unsigned)cap);
+    out[n] = '\0';
+}
+
+static int cache_lookup(const char *url)
+{
+    char p[40];
+    cache_path(url, p, (int)sizeof p);
+    long fd = wc_open(p);
+    if (fd < 0) return 0;
+    char hdr[64];
+    int hn = 0;
+    while (hn < 60) {
+        char ch;
+        if (wc_read(fd, &ch, 1) != 1) break;
+        if (ch == '\n') break;
+        hdr[hn++] = ch;
+    }
+    wc_close(fd);
+    hdr[hn] = '\0';
+    if (!starts(hdr, "WC1 ")) return 0;
+    const char *q = hdr + 4;
+    unsigned long stamp = 0, len = 0;
+    while (*q >= '0' && *q <= '9') { stamp = stamp * 10 + (unsigned long)(*q - '0'); q++; }
+    if (*q == ' ') q++;
+    while (*q >= '0' && *q <= '9') { len = len * 10 + (unsigned long)(*q - '0'); q++; }
+    if (len == 0 || len > BR_PAGE_MAX) return 0;
+    unsigned long now = wc_ticks();
+    if (now < stamp || now - stamp > BR_CACHE_TTL_MS) return 0;
+    scopy(fetched_src, sizeof fetched_src, p);
+    cache_reading = 1;
+    return 1;
+}
+
+static void cache_store(const char *url)
+{
+    if (!starts(url, "http://") || plen == 0 || plen >= BR_PAGE_MAX) return;
+    wc_mkdir("/cache", 0755);
+    char p[40];
+    cache_path(url, p, (int)sizeof p);
+    long fd = wc_open_flags(p, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    char hdr[64];
+    unsigned n = app(hdr, 0, "WC1 ", sizeof hdr);
+    n = app_dec(hdr, n, wc_ticks(), sizeof hdr);
+    hdr[n++] = ' ';
+    n = app_dec(hdr, n, plen, sizeof hdr);
+    hdr[n++] = '\n';
+    wc_write(fd, hdr, n);
+    wc_write(fd, page, plen);
+    wc_close(fd);
+    say_url("browser: cache store ", url);
+}
+
 static int fetch_url(const char *input, int kind)
 {
     if (starts(input, "ytq:")) {
@@ -6895,6 +7047,25 @@ static int fetch_url(const char *input, int kind)
     nav_secure = secure;
     nav_push = (kind == 0);
     img_mode = 0;
+    char chost[64];
+    host_of(full, chost, (int)sizeof chost);
+    int ckblk = chost[0] && cookie_blocked(chost);
+    if (ckblk) {
+        wc_cookie_ctl(3, (long)chost, 0, 0);
+        say_url("browser: cookies blocked ", chost);
+    }
+    if (kind == 3)
+        say_url("browser: cache bypass ", full);
+    else if (!is_yt && starts(full, "http://") && cache_lookup(full)) {
+        say_url("browser: cache hit ", full);
+        nav_loading = 0;
+        fetch_done = 1;
+        fetch_ok = 1;
+        load_fetched();
+        scopy(fetched_src, sizeof fetched_src, fetched_plain);
+        cache_reading = 0;
+        return 0;
+    }
     if (kind == 0) say_url("browser: navigate ", full);
     else if (kind == 1) say_url("browser: back ", full);
     else if (kind == 2) say_url("browser: forward ", full);
@@ -7100,6 +7271,9 @@ static int fetch_url(const char *input, int kind)
         net_error_page(full);
         return -1;
     }
+    if (ckblk) wc_cookie_ctl(3, (long)chost, 0, 0);
+    if (!is_yt && kind != 3 && starts(full, "http://") && read_fetched() == 0)
+        cache_store(full);
     load_fetched();
     return 0;
 }
@@ -8302,7 +8476,156 @@ static void history_page(void)
         lb[ln++] = '\n';
         wc_write(STDOUT_FILENO, lb, ln);
     }
+    ini_save();
     render_screen();
+}
+
+/* --- cookies screen --------------------------------------------------- */
+
+static int ck_dom_matches(const char *host, const char *dom)
+{
+    int hl = slen(host), dl = slen(dom);
+    if (dl == 0) return 0;
+    if (hl == dl && host_eq(host, dom)) return 1;
+    if (hl > dl + 1 && host[hl - dl - 1] == '.' && host_eq(host + hl - dl, dom)) return 1;
+    return 0;
+}
+
+static void cookie_page(void)
+{
+    menu_open = 0;
+    dl_open = 0;
+    fav_page = 0;
+    if (starts(current_url, "http://") || starts(current_url, "https://"))
+        host_of(current_url, cookie_site, (int)sizeof cookie_site);
+    find_reset_silent();
+    int n = 0;
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "<html><head><title>Cookies</title><style>h1{color:#0f172a}"
+        "p{color:#334155}a{color:#0969da}</style></head><body><h1>Cookies</h1>");
+    n = ini_put(homebuf, n, BR_INI_MAX, "<p>Site : ");
+    n = home_esc(homebuf, n, BR_INI_MAX, cookie_site[0] ? cookie_site : "aucun site courant");
+    n = ini_put(homebuf, n, BR_INI_MAX, "</p>");
+    int blocked = cookie_site[0] && cookie_blocked(cookie_site);
+    if (blocked) {
+        n = ini_put(homebuf, n, BR_INI_MAX,
+            "<p>Cookies bloques pour ce site.</p>"
+            "<p><a href=\"about:cookie-unblock\">Debloquer ce site</a></p>");
+    } else {
+        n = ini_put(homebuf, n, BR_INI_MAX,
+            "<p><a href=\"about:cookie-block\">Bloquer les cookies de ce site</a></p>");
+    }
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "<p><a href=\"about:cookie-clear\">Supprimer tous les cookies du site</a></p>");
+    int total = (int)wc_cookie_ctl(0, 0, 0, 0);
+    int shown = 0;
+    for (int i = 0; i < total; i++) {
+        char cb[256];
+        long r = wc_cookie_ctl(1, (long)i, (long)cb, (long)sizeof cb);
+        if (r <= 0) continue;
+        char *name = cb, *value = 0, *domain = 0;
+        for (char *q = cb; *q; q++) {
+            if (*q == '\t') {
+                *q = '\0';
+                if (!value) value = q + 1;
+                else if (!domain) domain = q + 1;
+            } else if (*q == '\n') { *q = '\0'; }
+        }
+        if (!value) value = (char *)"";
+        if (!domain) domain = (char *)"";
+        if (!ck_dom_matches(cookie_site, domain)) continue;
+        shown++;
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p><a href=\"about:cookie-del:");
+        n = app_dec(homebuf, (unsigned)n, (unsigned long)i, BR_INI_MAX);
+        n = ini_put(homebuf, n, BR_INI_MAX, "\">Supprimer</a>  ");
+        n = home_esc(homebuf, n, BR_INI_MAX, name);
+        n = ini_put(homebuf, n, BR_INI_MAX, " = ");
+        n = home_esc(homebuf, n, BR_INI_MAX, value);
+        n = ini_put(homebuf, n, BR_INI_MAX, "  (");
+        n = home_esc(homebuf, n, BR_INI_MAX, domain);
+        n = ini_put(homebuf, n, BR_INI_MAX, ")</p>");
+    }
+    if (shown == 0)
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucun cookie pour ce site.</p>");
+    n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
+    render_html(homebuf);
+    scopy(title, sizeof title, "Cookies");
+    scopy(addr, sizeof addr, "about:cookies");
+    addr_len = slen(addr);
+    scopy(current_url, sizeof current_url, "about:cookies");
+    current_secure = 0;
+    scopy(tab_url[tab_idx], BR_URL_MAX, "about:cookies");
+    scopy(tab_title[tab_idx], sizeof tab_title[tab_idx], "Cookies");
+    page_mode = 1;
+    addr_edit = 0;
+    {
+        char lb[160];
+        unsigned ln = app(lb, 0, "browser: cookie page site=", sizeof lb);
+        ln = app(lb, ln, cookie_site, sizeof lb);
+        ln = app(lb, ln, " shown=", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)shown, sizeof lb);
+        ln = app(lb, ln, " total=", sizeof lb);
+        ln = app_dec(lb, ln, (unsigned long)total, sizeof lb);
+        ln = app(lb, ln, " blocked=", sizeof lb);
+        ln = app(lb, ln, blocked ? "1" : "0", sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, ln);
+    }
+    ini_save();
+    render_screen();
+}
+
+static void cookie_delete_action(int idx)
+{
+    char cb[256];
+    char nm[32];
+    nm[0] = '\0';
+    if (wc_cookie_ctl(1, (long)idx, (long)cb, (long)sizeof cb) > 0) {
+        int k = 0;
+        while (cb[k] && cb[k] != '\t' && k < 31) { nm[k] = cb[k]; k++; }
+        nm[k] = '\0';
+    }
+    long r = wc_cookie_ctl(2, (long)idx, 0, 0);
+    if (r == 1) say_url("browser: cookie delete ", nm);
+    else log_str("browser: cookie delete missed", "");
+    cookie_page();
+}
+
+static void cookie_clear_action(void)
+{
+    long r = wc_cookie_ctl(3, (long)cookie_site, 0, 0);
+    char lb[160];
+    unsigned n = app(lb, 0, "browser: cookie clear ", sizeof lb);
+    n = app(lb, n, cookie_site, sizeof lb);
+    n = app(lb, n, " removed=", sizeof lb);
+    n = app_dec(lb, n, r > 0 ? (unsigned long)r : 0UL, sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    cookie_page();
+}
+
+static void cookie_block_action(int on)
+{
+    if (!cookie_site[0]) { cookie_page(); return; }
+    if (on) {
+        if (!cookie_blocked(cookie_site) && ck_block_n < BR_CK_BLOCK_MAX) {
+            scopy(ck_block[ck_block_n], 64, cookie_site);
+            ck_block_n++;
+        }
+        wc_cookie_ctl(3, (long)cookie_site, 0, 0);
+        say_url("browser: cookie block ", cookie_site);
+    } else {
+        int out = 0;
+        for (int i = 0; i < ck_block_n; i++) {
+            if (host_eq(ck_block[i], cookie_site)) continue;
+            if (out != i) scopy(ck_block[out], 64, ck_block[i]);
+            out++;
+        }
+        ck_block_n = out;
+        say_url("browser: cookie unblock ", cookie_site);
+    }
+    ini_save();
+    cookie_page();
 }
 
 static void fullscreen_toggle(void)
@@ -8430,15 +8753,18 @@ static void handle_key(unsigned char c)
         return;
     }
     if (dl_open) {
-        if (c == 'j' || c == 'J' || c == 'd' || c == 'D') {
+        if (c == 12) {
+            dl_open = 0;             /* Ctrl+L leaves the panel for the bar */
+        } else if (c == 'j' || c == 'J' || c == 'd' || c == 'D') {
             dl_toggle();
             return;
-        }
+        } else {
         if (c == '\n' || c == '\r') {
             dl_open_entry(dl_sel);
             return;
         }
         return;
+        }
     }
     if (c == 17)                       /* Ctrl+Q: close the browser */
         wc_exit(0);
@@ -8815,7 +9141,15 @@ void _start(int argc, char **argv)
         char first[BR_URL_MAX];
         scopy(first, sizeof first, tab_url[act]);
         say_url("browser: tab restore ", first);
-        fetch_url(first, 0);
+        if (starts(first, "http://") || starts(first, "https://")) {
+            fetch_url(first, 0);
+        } else if (seq(first, "about:historique")) {
+            history_page();
+        } else if (seq(first, "about:cookies")) {
+            cookie_page();
+        } else {
+            home_page();
+        }
         for (int i = 0; i < sess_n; i++) {
             if (i == act) continue;
             if (starts(tab_url[i], "http://") || starts(tab_url[i], "https://"))

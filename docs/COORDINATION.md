@@ -60,6 +60,7 @@ aucun force push.
 | 2026-12-26 | Buffy (cmd/batch) | Issue #54 — Lot 5 : `choice`, `for /r` /l /f commande, `if exist` dossiers + `cmdextversion`, `rd /s /q`, `del /s`, `attrib +R/+S` persistants (bit VFS), `move /y`, `copy /b`, `find/sort/fc` relatifs, `reg` ruche `/registry.hive` + export/import, `setx`, `ping -n/-w`, `taskkill /im` | `src/kernel/shell.c`, `src/kernel/tmpfs.{c,h}`, `src/kernel/vfs.{c,h}`, `src/kernel/disk.c`, `rootfs/tmp/lot5.bat`, `rootfs/tmp/lot5b.bat`, `tools/cmd-test.py`, `docs/CMD.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/cmd-lot5.png`, `captures/cmd-lot5b.png` | 0.1.581 | livré sur `main`, scénarios QEMU `lot5` (deux boots, redémarrage réel sur le même disque) et régressions `lot2`/`lot3` verts sur l'ISO finale, captures réelles |
 | 2026-12-26 | navigateur | Issue #41 — CSS : grid `fr`/`auto`/`grid-template-rows`, flex-wrap/align-items, gap, sticky/fixed, seuils `@media`, `calc()` simple | `src/user/browser_gfx.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `README.md`, `src/kernel/version.h`, `captures/edge-css.png` | 0.1.582 | livré, harnais QEMU `edgecss` vert sur l'ISO 0.1.582 (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`), `make test-cxx` vert, capture réelle `captures/edge-css.png` ; `background-image: url(...)` non peint, `@font-face` reconnu mais police bitmap interne ; scénarios `edgemidlink`/`edgetabbg`/`edgeerror` restaurés (encore perdus par une fusion d'un autre agent dans `tools/qemu-desktop.py`) |
 | 2026-12-26 | navigateur | Issue #55 — Ctrl+clic (onglet arrière-plan) et Maj+clic (nouvelle fenêtre) sur un lien ; `wc_pointer_info.reserved` expose Ctrl (bit 0) et Maj (bit 1) depuis `keyboard_ctrl_down()`/`keyboard_shift_down()` | `src/kernel/desktop.c` (seule retouche noyau), `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `src/kernel/version.h`, `captures/edge-mods.png` | 0.1.583 | livré, harnais QEMU `edgemods` vert sur l'ISO 0.1.583 (`browser: link ctrl`, `tab background 2/2`, page active intacte ; `browser: link shift`, `new window`, `wm: program window opened 'browser' pid 36`, `title Page Trois`), `make test-cxx` vert, capture réelle `captures/edge-mods.png` (deux fenêtres navigateur) |
+| 2026-12-26 | navigateur | Issue #— Lot final navigateur : écran cookies (menu > Cookies : liste des cookies du site, supprimer un cookie, supprimer tous ceux du site, bloquer/débloquer le site enregistré dans `/browser.ini [cookieblock]`), suggestions de la barre d'adresse favoris + historique avec titre de page, gestionnaire de téléchargements (taille, état TERMINE/VIDE, ouvrir, bouton Supprimer), cache de page disque `/cache/c<hash>.html` (TTL 120 s, HTTP GET hors YouTube, `Ctrl+R`/recharger force la requête), `about:` restauré dans la session (onglet actif) et Ctrl+Maj+clic qui ouvre le lien dans un onglet au premier plan | `src/kernel/wcabi.h`, `src/kernel/http.h`, `src/kernel/http.c`, `src/kernel/syscall.c` (nouvel appel `SYS_COOKIE_CTL 109` : compter/lire/supprimer un cookie, effacer un site, tout effacer ; ABI ajoutée, aucune autre modif noyau), `src/user/wcuser.h`, `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `Makefile` (`build/browser.o` compilé en `-Os` pour tenir sous `ELF_MAX_PAGES`), `tools/wcweb.py` (route `/cachetest`), `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `src/kernel/version.h`, `captures/edge-cookies.png`, `captures/edge-cookies-block.png`, `captures/edge-suggest.png`, `captures/edge-downloads.png`, `captures/edge-cache.png`, `captures/edge-fin.png` | 0.1.585 | livré, harnais QEMU `edgefin` vert sur l'ISO 0.1.585 (cookies : liste 2 cookies de 10.0.2.2, suppression d'un cookie (`cookie delete wc_session`), suppression du site (`cookie clear ... removed=2`), blocage (`cookie block 10.0.2.2`) puis `/session-check` sans cookie (`cookies blocked`, `title Session incomplete`) ; suggestions favori+historique du titre « Page Deux » cliquée (`suggestion click`) ; téléchargements : `downloads panel open 1`, `download delete /Telechargements/rapport.txt` ; cache : `cache hit` sans nouvelle requête puis `cache bypass` sur Ctrl+R avec titre `Cache Test 2` ; Ctrl+Maj+clic : `link ctrlshift`, `tab new 2/2`, `title Page Deux` ; session : `tab restore about:historique` + `history page 6` après Ctrl+Q/relance), `make test-cxx` vert, captures réelles ; `-Os` sur `browser.o` libère ~11 pages sous le plafond (pas de fonction existante coupée)
 | 2026-12-26 | navigateur | Issue — session restaurée au redémarrage (plusieurs onglets depuis `[session]` de `/browser.ini` : onglet actif + onglets d'arrière-plan) et historique effaçable depuis la page Historique du menu (lien « Effacer », `[history]` vidé et sauvegardé) | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/COORDINATION.md`, `docs/BROWSER.md`, `src/kernel/version.h`, `captures/edge-nav.png` | 0.1.584 | livré, harnais QEMU `edgenav` vert sur l'ISO 0.1.584 (Ctrl+clic -> 2 onglets, Ctrl+Q, relance sans URL -> `browser: tab restore .../p1.html`, `browser: title Page Un`, `browser: tab background 2/2`, `browser: tab loaded 2/2 Page Deux` ; menu trois points > Historique (`history page 2`) > clic « Effacer » -> `history page 0`), `make test-cxx` vert, captures `captures/edge-nav.png` ; `make` a fallu raccourcir deux logs YouTube pour que `/bin/browser` repasse sous la limite ELF (pages texte+rodata+bss très proche du plafond) |
 
 ## Reste à faire (noyau / base Unix)
@@ -95,18 +96,28 @@ aucun force push.
   au démarrage sans URL (`[session]` dans `/browser.ini`), le dernier onglet
   actif est réaffiché et les autres chargent en arrière-plan.  L'historique
   s'efface par le lien « Effacer » de la page Historique (menu trois points).
-- Reste : cookies par site (le noyau garde ses cookies dans
-  `/Users/<user>/cookies.txt` mais aucun écran navigateur ne les liste ni ne
-  les efface par site), cache disque des pages (aucun ; chaque visite
-  refait la requête), autocomplétion des favoris dans la barre d'adresse
-  (seuls les sites récents sont suggérés), gestionnaire de téléchargements
-  limité au panneau existant (pas de dossier ni de reprise).
-- Ctrl+clic / Maj+clic fait (0.1.583) : `struct wc_pointer_info.reserved`
-  porte Ctrl (bit 0) et Maj (bit 1), renseigné dans `desktop.c` uniquement ;
-  Ctrl+clic ouvre un onglet en arrière-plan, Maj+clic une nouvelle fenêtre
-  navigateur (repli nouvel onglet si `wc_spawn_window` échoue), prouvé par
-  `edgemods`.  Reste : Ctrl+Maj+clic (ni l'un ni l'autre) et clic milieu sur
-  favori/historique ne font pas encore de nouvel onglet dédié.
+- Cookies par site faits (0.1.585) : écran interne `about:cookies` ouvert
+  par le menu trois points > Cookies (liste des cookies du site courant,
+  supprimer un cookie, supprimer tous ceux du site, bloquer/debloquer le site
+  dans `[cookieblock]` de `/browser.ini`).  Le noyau expose pour cela
+  `SYS_COOKIE_CTL 109` (lire/supprimer les cookies du pot existant
+  `/Users/<user>/cookies.txt`) ; aucune autre retouche noyau.  Cache disque
+  des pages fait : `/cache/c<hash>.html` (en-tete `WC1 <ticks> <len>`,
+  TTL 120 s, GET HTTP hors YouTube), `Ctrl+R`/recharger force la requete.
+  Suggestions de la barre d'adresse : favoris + historique avec titre de
+  page (deja fusionnes par `gfx_sug_build`, desormais prouve par `edgefin`).
+  Telechargements : panneau avec taille, date, etat TERMINE/VIDE, ouvrir et
+  bouton Supprimer (`dl_delete_entry`).  Limites : pas de dossier ni reprise
+  de telechargement, cache limite aux pages HTTP et non persiste apres
+  expiration.
+- Ctrl+clic / Maj+clic fait (0.1.583), Ctrl+Maj+clic fait (0.1.585) :
+  `struct wc_pointer_info.reserved` porte Ctrl (bit 0) et Maj (bit 1),
+  renseigne dans `desktop.c` uniquement ; Ctrl+clic ouvre un onglet en
+  arriere-plan, Maj+clic une nouvelle fenetre navigateur (repli nouvel
+  onglet si `wc_spawn_window` echoue), Ctrl+Maj+clic ouvre la cible dans un
+  onglet au premier plan, prouves par `edgemods` et `edgefin`.  Reste :
+  clic milieu sur favori/historique ne fait pas encore de nouvel onglet
+  dedie.
 
 ## Reste à faire (jeux / .exe)
 

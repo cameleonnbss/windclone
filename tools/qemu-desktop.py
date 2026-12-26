@@ -273,12 +273,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def wc_version():
-    """The version src/kernel/include/version.h declares; the kernel and the tests
+    """The version src/kernel/version.h declares; the kernel and the tests
     read the same header so a version bump never leaves a fixture behind."""
-    with open(os.path.join(ROOT, "src/kernel/include/version.h"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "src/kernel/version.h"), encoding="utf-8") as fh:
         m = re.search(r'WC_VERSION\s+"([^"]+)"', fh.read())
     if not m:
-        raise SystemExit("src/kernel/include/version.h has no WC_VERSION")
+        raise SystemExit("src/kernel/version.h has no WC_VERSION")
     return m.group(1)
 
 
@@ -312,7 +312,7 @@ def user_programs():
 STATUS_W, STATUS_H = 400, 340
 TERM_W, TERM_H = 600, 380
 TASKBAR_H, TITLE_H = 48, 38
-# Notification area geometry, copied from src/kernel/ui/desktop.c (TRAY_*): the
+# Notification area geometry, copied from src/kernel/desktop.c (TRAY_*): the
 # right side of the taskbar is a row of fixed slots so every scenario clicks
 # a box the kernel actually painted.
 SHOWDESK_W = 10
@@ -866,9 +866,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def _wc_version():
-    """Read the one version source (src/kernel/include/version.h) so the about and
+    """Read the one version source (src/kernel/version.h) so the about and
     update pages stay testable across version bumps."""
-    path = os.path.join(HERE, "..", "src", "kernel", "include", "version.h")
+    path = os.path.join(HERE, "..", "src", "kernel", "version.h")
     with open(path, encoding="utf-8") as fh:
         m = re.search(r'#define\s+WC_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"', fh.read())
     if not m:
@@ -8009,16 +8009,43 @@ def scenario_actions(sc, mon, W, H):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
 
-        # The cmd-style batch runs its lines one at a time (cmd lot 5), so a
-        # script cannot start three hogs together. Type the three launches at
-        # the prompt instead: each returns as soon as the child exists. 2000
-        # loops keep the first hog busy long enough for the next two launches
-        # on a fast host, so the finish order measures the scheduler.
-        loops = 2000
+        # A single batch script launches all three hogs back to back: typing
+        # three commands at the keyboard let the first (lowest-priority) hog
+        # finish its 300 rounds on a fast host before the last launch landed.
+        # The three spawns now happen within milliseconds of each other, so
+        # the finish order measures the scheduler, not the typing delay.
+        script = ("launchprio 7 cpuhog 300\n"
+                  "launchprio 0 cpuhog 300\n"
+                  "launchprio -5 cpuhog 300\n")
+        # The shell input line is 62 bytes, so build the script in three steps:
+        # save the first line, then append the other two with echo >>.
         done_mark = len(read_log())
-        for prio in (7, 0, -5):
-            mon.type_fast("launchprio %d cpuhog %d\n" % (prio, loops))
-        wait_serial_after(done_mark, r"shell: launchprio priority -5",
+        mon.type_fast("save script sp launchprio 7 cpuhog 300\n")
+        _, m = wait_serial_after(
+            done_mark, r"save: wrote (\d+) bytes /tmp/sp\.bat pid (\d+)",
+            timeout=15)
+        if int(m.group(1)) != len("launchprio 7 cpuhog 300\n"):
+            raise SystemExit("schedprio: script first line landed as %s bytes"
+                             % m.group(1))
+        for cmdline in ("echo launchprio 0 cpuhog 300 >> /tmp/sp.bat\n",
+                        "echo launchprio -5 cpuhog 300 >> /tmp/sp.bat\n"):
+            start = len(read_log())
+            mon.type_fast(cmdline)
+            wait_serial_after(start, r"shell: redirect '>>' -> /tmp/sp\.bat fd \d+",
+                              timeout=10)
+            wait_serial_after(start,
+                              r"shell: redirect closed fd \d+ pid \d+ code 0",
+                              timeout=15)
+        start = len(read_log())
+        mon.type_fast("type /tmp/sp.bat\n")
+        _, mt = wait_serial_after(
+            start, r"shell: type /tmp/sp\.bat \((\d+) bytes\)", timeout=10)
+        if int(mt.group(1)) != len(script):
+            raise SystemExit("schedprio: script is %s bytes, want %d"
+                             % (mt.group(1), len(script)))
+        done_mark = len(read_log())
+        mon.type_fast("bat sp\n")
+        wait_serial_after(done_mark, r"shell: batch ran 3 commands from /tmp/sp\.bat",
                           timeout=20)
         body = read_log()[done_mark:]
         spawned = re.findall(
@@ -8053,7 +8080,7 @@ def scenario_actions(sc, mon, W, H):
         while True:
             body = read_log()[done_mark:]
             order = [int(x) for x in
-                     re.findall(r"\[cpuhog\] done pid (\d+) loops %d" % loops, body)]
+                     re.findall(r"\[cpuhog\] done pid (\d+) loops 300", body)]
             missing = [pid for pid in (lo, mid, hi) if pid not in order]
             if not missing:
                 break
@@ -19494,6 +19521,216 @@ def run_edgetabbg_scenario(iso, shot=None):
     print("    ok: edgetabbg -> onglet arriere-plan charge tout de suite, indicateur, focus et fermeture propres")
 
 
+def run_edgefin_scenario(iso, shot=None):
+    """Final browser pass (0.1.585): cookies screen (list, delete one, clear site,
+    block site), suggestions from favorites and history with page title,
+    downloads manager (list, size/state, delete), page cache (hit, bypass on
+    reload), session restore of an about: page and Ctrl+Shift+click foreground."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgefin-")
+    with open(os.path.join(webdir, "p1.html"), "w") as fh:
+        fh.write('<html><head><title>Page Un</title><style>'
+                 'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
+                 'a{color:#0645ad}</style></head><body>'
+                 '<p><a href="http://10.0.2.2:8080/p2.html">LINKDEUX</a></p>'
+                 '<p>Contenu de Page Un.</p></body></html>')
+    with open(os.path.join(webdir, "p2.html"), "w") as fh:
+        fh.write('<html><head><title>Page Deux</title><style>'
+                 'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
+                 '</style></head><body><p>Contenu de Page Deux.</p></body></html>')
+    with open(os.path.join(webdir, "rapport.txt"), "w") as fh:
+        fh.write("rapport de test WindClone\n" * 200)
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgefin")
+    log, monp, qmpp = ("/tmp/wc-edgefin.log", "/tmp/wc-edgefin-mon", "/tmp/wc-edgefin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    lx, ly = ox + 24, oy + 64
+    def chord(keys):
+        mon.qmp.chord(keys)
+    def addr_go(url):
+        chord("ctrl-l")
+        time.sleep(0.25)
+        mon.type_text(url + "\n")
+    def menu_click(item):
+        m0 = _log_size(log)
+        mon.click(760, 111)
+        _settings_wait_after(log, m0, r"browser: menu open", 15)
+        time.sleep(0.3)
+        m1 = _log_size(log)
+        mon.click(655, 132 + (item - 1) * 21)
+        return m1
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 90)
+        time.sleep(0.4)
+        # Download rapport.txt: it is saved to /Telechargements, page stays.
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/rapport.txt")
+        _settings_wait_after(log, mark, r"browser: downloaded \d+ bytes to /Telechargements/rapport\.txt", 60)
+        time.sleep(0.5)
+        # Go to page 2 by clicking the link, add it to favorites.
+        mark = _log_size(log)
+        mon.click(lx, ly)
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 60)
+        time.sleep(0.3)
+        chord("ctrl-d")
+        _settings_wait_after(log, mark, r"browser: favorite http://10\.0\.2\.2:8080/p2\.html", 20)
+        time.sleep(0.3)
+        # Suggestions: favorites + history, with the page title.
+        mark = _log_size(log)
+        chord("ctrl-l")
+        time.sleep(0.25)
+        mon.type_text("Page De")
+        time.sleep(0.7)
+        _shot_png(mon, "/tmp/wc-edgefin-sug.png")
+        picked = False
+        for sy in range(176, 240, 4):
+            m = _log_size(log)
+            mon.click(300, sy)
+            time.sleep(0.6)
+            txt = open(log, "rb").read()[m:].decode(errors="replace")
+            if "browser: suggestion click http://10.0.2.2:8080/p2.html" in txt:
+                picked = True
+                break
+        if not picked:
+            raise SystemExit("edgefin: suggestion row not clicked")
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 40)
+        time.sleep(0.4)
+        # Downloads panel: open from menu, capture, delete the file.
+        m = menu_click(4)
+        _settings_wait_after(log, m, r"browser: menu click 4", 15)
+        _settings_wait_after(log, m, r"browser: downloads panel open 1", 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-edgefin-dl.png")
+        m = _log_size(log)
+        mon.click(750, 166)
+        time.sleep(0.8)
+        txt = open(log, "rb").read()[m:].decode(errors="replace")
+        if "browser: download delete /Telechargements/rapport.txt" not in txt:
+            raise SystemExit("edgefin: download delete button missed")
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgefin-dl2.png")
+        # Page cache: first visit stores, second is a cache hit, Ctrl+R refetches.
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/cachetest")
+        _settings_wait_after(log, mark, r"browser: title Cache Test 1", 60)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-edgefin-cache.png")
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/cachetest")
+        _settings_wait_after(log, mark, r"browser: cache hit http://10\.0\.2\.2:8080/cachetest", 30)
+        _settings_wait_after(log, mark, r"browser: title Cache Test 1", 30)
+        time.sleep(0.6)
+        txt = open(log, "rb").read()[mark:].decode(errors="replace")
+        if "title Cache Test 2" in txt:
+            raise SystemExit("edgefin: cache hit still fetched the server")
+        _shot_png(mon, "/tmp/wc-edgefin-cachehit.png")
+        mark = _log_size(log)
+        chord("ctrl-r")
+        _settings_wait_after(log, mark, r"browser: cache bypass http://10\.0\.2\.2:8080/cachetest", 20)
+        _settings_wait_after(log, mark, r"browser: title Cache Test 2", 60)
+        time.sleep(0.4)
+        # Cookies: two cookies set by /session-set, screen lists them.
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/session-set")
+        _settings_wait_after(log, mark, r"browser: title Session definie", 60)
+        time.sleep(0.4)
+        m = menu_click(9)
+        _settings_wait_after(log, m, r"browser: menu click 9", 15)
+        _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=2", 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-edgefin-cookies.png")
+        # Delete the first cookie (line below the two site links).
+        m = _log_size(log)
+        mon.click(208, 343)
+        time.sleep(0.8)
+        txt = open(log, "rb").read()[m:].decode(errors="replace")
+        if "browser: cookie delete " not in txt:
+            raise SystemExit("edgefin: cookie delete link missed")
+        _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=1", 20)
+        # Set two cookies again, then clear all site cookies.
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/session-set?b=1")
+        _settings_wait_after(log, mark, r"browser: title Session definie", 60)
+        time.sleep(0.3)
+        m = menu_click(9)
+        _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=2", 20)
+        time.sleep(0.6)
+        m = _log_size(log)
+        mon.click(215, 309)
+        time.sleep(0.8)
+        txt = open(log, "rb").read()[m:].decode(errors="replace")
+        if "browser: cookie clear 10.0.2.2 removed=2" not in txt:
+            raise SystemExit("edgefin: cookie clear-site link missed")
+        _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=0", 20)
+        time.sleep(0.5)
+        # Block cookies for this site, then /session-check must not see any.
+        m = _log_size(log)
+        mon.click(215, 274)
+        time.sleep(0.8)
+        txt = open(log, "rb").read()[m:].decode(errors="replace")
+        if "browser: cookie block 10.0.2.2" not in txt:
+            raise SystemExit("edgefin: cookie block link missed")
+        _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=0 total=0 blocked=1", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgefin-cookies-block.png")
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/session-check")
+        _settings_wait_after(log, mark, r"browser: cookies blocked 10\.0\.2\.2", 20)
+        _settings_wait_after(log, mark, r"browser: title Session incomplete", 60)
+        time.sleep(0.4)
+        # Ctrl+Shift+click opens the link in a new foreground tab.
+        mark = _log_size(log)
+        addr_go("http://10.0.2.2:8080/p1.html")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.key_event("ctrl", True)
+        mon.qmp.key_event("shift", True)
+        time.sleep(0.15)
+        mon.click(lx, ly)
+        time.sleep(0.15)
+        mon.qmp.key_event("shift", False)
+        mon.qmp.key_event("ctrl", False)
+        _settings_wait_after(log, mark, r"browser: link ctrlshift http://10\.0\.2\.2:8080/p2\.html", 20)
+        _settings_wait_after(log, mark, r"browser: tab new 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: title Page Deux", 60)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgefin-ctrlshift.png")
+        # Open Historique (about:) in this tab, quit, relaunch: the about:
+        # page is restored as the active tab and the HTTP tab comes back too.
+        m = menu_click(3)
+        _settings_wait_after(log, m, r"browser: menu click 3", 15)
+        _settings_wait_after(log, m, r"browser: history page \d+", 20)
+        time.sleep(0.5)
+        chord("ctrl-q")
+        time.sleep(1.0)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser\n")
+        _settings_wait_after(log, mark, r"browser: tab restore about:historique", 90)
+        _settings_wait_after(log, mark, r"browser: history page \d+", 30)
+        time.sleep(0.8)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgefin -> cookies, suggestions, telechargements, cache, about: restaure et Ctrl+Maj+clic")
+
+
 def run_edgenav_scenario(iso, shot=None):
     """Session restore with several tabs and clearable history (0.1.584)."""
     webdir = tempfile.mkdtemp(prefix="wcweb-edgenav-")
@@ -20390,7 +20627,7 @@ def run_updateprerelease_scenario(iso, shot=None):
     """GitHub releases list: a newer release marked prerelease is chosen,
     and an older release is never proposed over the installed version."""
     import re as _re
-    src = open(os.path.join(ROOT, "src", "kernel", "include", "version.h")).read()
+    src = open(os.path.join(ROOT, "src", "kernel", "version.h")).read()
     cur = _re.search(r'WC_VERSION\s+"([0-9]+)\.([0-9]+)\.([0-9]+)"', src)
     if not cur:
         raise SystemExit("updateprerelease: WC_VERSION missing")
@@ -27913,6 +28150,7 @@ def main():
             ("medialist", run_medialist_scenario),
             ("edgemidlink", run_edgemidlink_scenario),
             ("edgetabbg", run_edgetabbg_scenario),
+            ("edgefin", run_edgefin_scenario),
             ("edgenav", run_edgenav_scenario),
             ("edgemods", run_edgemods_scenario),
             ("edgecss", run_edgecss_scenario),

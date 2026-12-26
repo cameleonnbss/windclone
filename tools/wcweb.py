@@ -227,6 +227,15 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/js-echo":
             self._send(200, "reponse-js-ok", ctype="text/plain; charset=utf-8")
             return
+        if path == "/cachetest":
+            global _cachetest_hits
+            _cachetest_hits = globals().get("_cachetest_hits", 0) + 1
+            body = ('<html><head><title>Cache Test %d</title></head><body>'
+                    '<h1>Cache Test %d</h1>'
+                    '<p>Chaque requete serveur incremente ce numero.</p></body></html>'
+                    % (_cachetest_hits, _cachetest_hits))
+            self._send(200, body)
+            return
         if path == "/huge.html":
             fp = os.path.join(self.directory, "huge.html")
             try:
