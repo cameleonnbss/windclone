@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#include "runqueue.h"
 #include "proc.h"
 #include "paging.h"
 #include "desktop.h"   /* desktop_key_pid: only the focused window owns keys */
@@ -562,13 +563,23 @@ static uint64_t proc_min_vtime(void)
  * choice is wc_sched's pick_ready(); proc.c only supplies the READY view. */
 static int pick_ready_excluding(int from, int exclude)
 {
-    uint8_t ready[PROC_MAX];
-    uint64_t vt[PROC_MAX];
+    /* File des taches PRETES dans un arbre rouge-noir, cle (vruntime, ordre
+     * de scan depuis le curseur) : le minimum est la tache elue. Meme ordre
+     * et meme egalite que la politique wc_sched, mais l'arbre remplace le
+     * balayage lineaire. */
+    struct runqueue rq;
+    struct rq_node nodes[PROC_MAX];
+    rq_init(&rq);
+    int start = ((from % PROC_MAX) + PROC_MAX) % PROC_MAX;
+    int n = 0;
     for (int i = 0; i < PROC_MAX; i++) {
-        ready[i] = table[i].state == PROC_READY ? 1 : 0;
-        vt[i] = table[i].vruntime;
+        if (table[i].state != PROC_READY || i == exclude)
+            continue;
+        uint64_t tie = (uint64_t)((i - start + PROC_MAX) % PROC_MAX);
+        rq_insert(&rq, &nodes[n++], i, table[i].vruntime, tie);
     }
-    return sched_pick_ready(ready, vt, PROC_MAX, from, exclude);
+    struct rq_node *m = rq_min(&rq);
+    return m != NULL ? m->pid : -1;
 }
 
 static int pick_ready(int from)
