@@ -199,6 +199,8 @@ static struct br_tab_store tab_store[BR_TAB_MAX];
 static int tab_saved[BR_TAB_MAX];
 static int tab_muted[BR_TAB_MAX];
 static int tab_pinned[BR_TAB_MAX];
+/* Popup menus opened by a right click: 1 = tab strip, 2 = address bar. */
+static int popup_open, popup_kind, popup_tab, popup_x, popup_y;
 
 /* Last closed tab: full page state plus its back/forward history. */
 static struct br_tab_store closed_store;
@@ -2431,6 +2433,11 @@ static void submit_form(void);
 static void browser_play_inline(const char *vurl, const char *aurl);
 static void render_screen(void);
 static void tab_new(void);
+static void tab_close(void);
+static void tab_close_at(int t);
+static void tab_pin_toggle(int t);
+static void toggle_tab_mute(int t);
+static void tab_switch(int i);
 static void history_page(void);
 static void reader_toggle(void);
 static void fullscreen_toggle(void);
@@ -7531,8 +7538,22 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
             n = wc_app_dec(lb, n, (unsigned long)(t + 1));
             lb[n++] = '\n';
             wc_write(STDOUT_FILENO, lb, n);
-            toggle_tab_mute(t);
+            menu_open = 0;
+            gfx_popup_open(1, t, pi->right_click_x, pi->right_click_y);
+            n = wc_app_str(lb, 0, "browser: tab menu open ");
+            n = wc_app_dec(lb, n, (unsigned long)(t + 1));
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+            render_screen();
         }
+        return;
+    }
+    if (!img_mode && row == 2 && pi->right_click_x >= 4 && pi->right_click_x < 330) {
+        menu_open = 0;
+        gfx_popup_open(2, tab_idx, pi->right_click_x, pi->right_click_y);
+        log_str("browser: address menu open", "");
+        render_screen();
+        return;
     }
 }
 
@@ -7570,6 +7591,10 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         return;
     int row = pi->click_y / 11;
     int col = pi->click_x / 6;
+    if (popup_open) {
+        gfx_popup_click(pi->click_x, pi->click_y);
+        return;
+    }
     if (menu_open) {
         gfx_menu_click(pi->click_x, pi->click_y);
         return;
@@ -7958,7 +7983,11 @@ static void fullscreen_toggle(void)
  * has the focus. When no byte follows, the main loop flushes it here. */
 static void browser_esc_modal_close(void)
 {
-    if (menu_open) {
+    if (popup_open) {
+        popup_open = 0;
+        log_str("browser: popup close", "");
+        render_screen();
+    } else if (menu_open) {
         menu_open = 0;
         log_str("browser: menu close", "");
         render_screen();
@@ -8020,7 +8049,7 @@ static void handle_key(unsigned char c)
     }
     if (c == 27) {
         esc_state = 1;
-        esc_modal = (menu_open || find_open || dl_open || img_mode ||
+        esc_modal = (menu_open || popup_open || find_open || dl_open || img_mode ||
                      field_active || addr_edit) ? 1 : 0;
         return;
     }

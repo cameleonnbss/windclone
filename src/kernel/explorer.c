@@ -154,6 +154,8 @@ static char ex_status[72] = "Prêt";
 static int  ex_ctx;
 static int  ex_ctx_x, ex_ctx_y;
 static int  ex_ctx_idx = -1;
+static int  ex_addr_ctx;
+static int  ex_addr_ctx_x, ex_addr_ctx_y;
 static int  ex_ctx_view;     /* Affichage submenu is open */
 static int  ex_ctx_new;      /* Nouveau submenu is open */
 static int  ex_ctx_send;     /* Envoyer vers submenu is open */
@@ -3082,6 +3084,7 @@ static void ex_state_default(void)
     ex_tab_drag_from = -1; ex_tab_drag_active = 0; ex_tab_drag_target = -1;
     ex_last_closed_valid = 0;
     ex_ctx_idx = -1; ex_click_row = -1; ex_hist_i = -1; ex_tree_focus = -1;
+    ex_addr_ctx = 0;
     for (int i = 0; i < 4; i++) ex_tab_hist_i[i] = -1;
 }
 
@@ -6270,6 +6273,19 @@ static void explorer_draw_body(int x, int y, int w, int h)
         }
     }
 
+    if (ex_addr_ctx) {
+        int mxr = ex_addr_ctx_x, myr = ex_addr_ctx_y;
+        int menu_w = 186, item_h = 22;
+        int menu_h = item_h * 3 + 8;
+        gfx_blend_rect(x + mxr + 4, y + myr + 4, menu_w, menu_h, C_BLACK_CHROME, 80);
+        gfx_round_rect(x + mxr, y + myr, menu_w, menu_h, 6, C_BORDER_CHROME);
+        gfx_round_rect(x + mxr + 1, y + myr + 1, menu_w - 2, menu_h - 2, 5, C_WHITE_CHROME);
+        const char *items[3] = { "Copier l'adresse", "Coller et aller", "Actualiser" };
+        for (int i = 0; i < 3; i++) {
+            int iy = y + myr + 4 + i * item_h;
+            gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
+        }
+    }
     if (ex_dlg)
         ex_draw_dialog(x, y, w, h, mx, my);
     if (ex_props)
@@ -6652,6 +6668,55 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             if (mx >= bx && mx < bx + 110) { ex_zip_choice(0); return 1; }
             if (mx >= bx + 120 && mx < bx + 230) { ex_zip_choice(1); return 1; }
             if (mx >= bx + 240 && mx < bx + 350) { ex_zip_choice(2); return 1; }
+        }
+        return 1;
+    }
+    if (ex_addr_ctx) {
+        int ix = x + ex_addr_ctx_x, iy = y + ex_addr_ctx_y;
+        int menu_w = 186, item_h = 22;
+        int hit = -1;
+        if (mx >= ix + 4 && mx < ix + menu_w - 4 &&
+            my >= iy + 4 && my < iy + 4 + 3 * item_h)
+            hit = (my - (iy + 4)) / item_h;
+        ex_addr_ctx = 0;
+        if (hit == 0) {
+            char disp[128];
+            if (ex_addr_edit) ex_copy(disp, (int)sizeof disp, ex_addr);
+            else ex_display_path(ex_path, disp, (int)sizeof disp);
+            int n = ex_len(disp);
+            if (n > 2047) n = 2047;
+            for (int i = 0; i < n; i++) wc_clip[i] = disp[i];
+            wc_clip[n] = '\0';
+            wc_clip_len = n;
+            desktop_clipboard_history_push(wc_clip, wc_clip_len);
+            serial_write("wm: explorer address copied ");
+            serial_write(disp);
+            serial_write("\n");
+        } else if (hit == 1) {
+            if (wc_clip_len > 0) {
+                char np[128]; int n = 0;
+                for (int i = 0; i < wc_clip_len && n < 126; i++) {
+                    char c = wc_clip[i];
+                    if (c == '\n' || c == '\r') break;
+                    np[n++] = c;
+                }
+                np[n] = '\0';
+                ex_copy(ex_addr, (int)sizeof ex_addr, np);
+                ex_addr_len = ex_len(ex_addr);
+                ex_addr_fresh = 0;
+                ex_addr_edit = 1;
+                serial_write("wm: explorer address paste ");
+                serial_write(ex_addr);
+                serial_write("\n");
+                ex_address_commit();
+            } else {
+                serial_write("wm: explorer address paste empty\n");
+            }
+        } else if (hit == 2) {
+            ex_scan();
+            serial_write("wm: explorer refreshed\n");
+        } else {
+            serial_write("wm: explorer address menu close\n");
         }
         return 1;
     }
@@ -8042,6 +8107,21 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
         return 1;
     if (my < cy)
         return 1;
+    /* Address bar: right-click opens its own menu (copy, paste and go, refresh). */
+    if (my >= cy + 8 && my < cy + 38 &&
+        mx >= x + EX_SIDE_W + 82 && mx < x + w - 204) {
+        ex_ctx = 0; ex_ctx_view = 0; ex_ctx_new = 0; ex_ctx_send = 0; ex_ctx_idx = -1;
+        ex_addr_ctx = 1;
+        ex_addr_ctx_x = mx - x;
+        ex_addr_ctx_y = my - y;
+        if (ex_addr_ctx_x + 190 > w) ex_addr_ctx_x = w - 194;
+        if (ex_addr_ctx_y + 74 > h) ex_addr_ctx_y = h - 78;
+        if (ex_addr_ctx_x < 0) ex_addr_ctx_x = 0;
+        if (ex_addr_ctx_y < 0) ex_addr_ctx_y = 0;
+        serial_write("wm: explorer address context menu\n");
+        return 1;
+    }
+    ex_addr_ctx = 0;
     /* Favorites: right-click removes. */
     if (mx < x + EX_SIDE_W) {
         ex_favs_ensure_loaded();

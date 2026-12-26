@@ -10,5 +10,7 @@ int wordpad_request_close(void);
 void wordpad_draw(int x, int y, int w, int h);
 void wordpad_click(int mx, int my, int wx, int wy, int ww, int wh);
 void wordpad_key(int ch);
+int  wordpad_ctx_allowed(void);
+void wordpad_ctx_action(int action);
 
 #endif

@@ -21387,7 +21387,7 @@ def run_pdfexport_scenario(iso, shot=None):
 
 def run_reopentab_scenario(iso, shot=None):
     """Ctrl+Shift+T reopens the last closed tab with its address and history;
-    right click on a tab mutes then unmutes its sound."""
+    right click on a tab opens its menu, whose mute item mutes then unmutes."""
     webdir = tempfile.mkdtemp(prefix="wcweb-reopentab-")
     for name, ttl in (("un.html", "Page Un"), ("deux.html", "Page Deux")):
         with open(os.path.join(webdir, name), "w") as fh:
@@ -21446,10 +21446,16 @@ def run_reopentab_scenario(iso, shot=None):
             mon.click(178, 122)                 # Back button
             _settings_wait_after(log, mark, r"browser: back " + base_esc + r"/un\.html", 60)
             _settings_wait_after(log, mark, r"browser: title Page Un", 60)
-            # Right click on the active (second) tab toggles its sound.
+            # Right click on the active (second) tab opens its menu; the mute
+            # item (second row) mutes then unmutes its sound.
             mark = _log_size(log)
             mon.right_click(296, 111)
             _settings_wait_after(log, mark, r"browser: tab context 2", 20)
+            _settings_wait_after(log, mark, r"browser: tab menu open 2", 20)
+            time.sleep(0.3)
+            mon.shot("/tmp/wc-reopentab-menu.png")
+            mon.click(316, 141)
+            _settings_wait_after(log, mark, r"browser: tab menu action 2", 20)
             _settings_wait_after(log, mark, r"browser: tab mute 2 on", 20)
             _settings_wait_after(log, mark, r"browser: tab muted 2", 20)
             time.sleep(0.4)
@@ -21457,6 +21463,9 @@ def run_reopentab_scenario(iso, shot=None):
             mark = _log_size(log)
             mon.right_click(296, 111)
             _settings_wait_after(log, mark, r"browser: tab context 2", 20)
+            _settings_wait_after(log, mark, r"browser: tab menu open 2", 20)
+            mon.click(316, 141)
+            _settings_wait_after(log, mark, r"browser: tab menu action 2", 20)
             _settings_wait_after(log, mark, r"browser: tab mute 2 off", 20)
             _settings_wait_after(log, mark, r"browser: tab unmuted 2", 20)
             time.sleep(0.4)

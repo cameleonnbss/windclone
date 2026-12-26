@@ -13,5 +13,7 @@ void notewin_key(int ch);
 void notewin_save_direct(void);
 void notewin_wheel(int delta);
 void notewin_drop_file(const char *path);
+int  notewin_ctx_allowed(void);
+void notewin_ctx_action(int action);
 
 #endif

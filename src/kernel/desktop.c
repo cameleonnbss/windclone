@@ -5467,7 +5467,7 @@ static void draw_desk_props(int W, int H)
 #define CTX_ROW    22
 #define CTX_PAD    4
 
-enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE };
+enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE, CTX_TEXT };
 
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
@@ -5487,6 +5487,8 @@ static void ctx_close(void)
 
 static int ctx_rows(void)
 {
+    if (ctx_kind == CTX_TEXT)
+        return 4;
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
@@ -5505,6 +5507,14 @@ static int ctx_height(void)
 
 static const char *ctx_label(int row)
 {
+    if (ctx_kind == CTX_TEXT) {
+        switch (row) {
+        case 0: return "Couper";
+        case 1: return "Copier";
+        case 2: return "Coller";
+        default: return "Tout selectionner";
+        }
+    }
     if (ctx_kind == CTX_ICON) {
         switch (row) {
         case 0: return "Ouvrir";
@@ -6209,6 +6219,22 @@ static void ctx_sub_act(int item, int W, int H)
 
 static void ctx_act(int row, int W, int H)
 {
+    if (ctx_kind == CTX_TEXT) {
+        int id = ctx_win;
+        ctx_close();
+        if (id >= 0 && id < WIN_TOTAL && (wins[id].kind == WIN_NOTE || wins[id].kind == WIN_WORDPAD)) {
+            const char *appname = wins[id].kind == WIN_NOTE ? "notewin" : "wordpad";
+            if (wins[id].kind == WIN_NOTE) notewin_ctx_action(row);
+            else wordpad_ctx_action(row);
+            serial_write("wm: text context action ");
+            serial_write(appname);
+            serial_write(" ");
+            serial_write_dec((uint64_t)row);
+            serial_write("\n");
+        }
+        painted_once = 0;
+        return;
+    }
     if (ctx_kind == CTX_DESKTOP) {
         if (row == 0) {
             ctx_sub = 0;
@@ -6718,6 +6744,38 @@ static void handle_right_press(int mx, int my, int W, int H)
         return;
     int on_taskbar = (my >= H - TASKBAR_H && my < H);
     int wc_focus = (focused() >= 0 && wins[focused()].kind == WIN_WINCRAFT);
+    /* Right click in the text area of Notepad or WordPad: cut/copy/paste/select all. */
+    if (!startmenu_is_open() && !on_taskbar && !wc_focus && !ctx_open) {
+        int under = -1;
+        for (int i = WIN_TOTAL - 1; i >= 0; i--) {
+            int id = order[i];
+            struct window *w = &wins[id];
+            if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
+                continue;
+            if (mx >= w->x && mx < w->x + w->w &&
+                my >= w->y + TITLE_H && my < w->y + w->h) {
+                under = id;
+                break;
+            }
+        }
+        if (under >= 0 && (wins[under].kind == WIN_NOTE || wins[under].kind == WIN_WORDPAD)) {
+            int ok = wins[under].kind == WIN_NOTE ? notewin_ctx_allowed() : wordpad_ctx_allowed();
+            if (ok) {
+                ctx_kind = CTX_TEXT;
+                ctx_win = under;
+                ctx_icon = -1;
+                ctx_desktop_file = -1;
+                ctx_sub = -1;
+                ctx_open = 1;
+                ctx_place(mx, my, W, H);
+                painted_once = 0;
+                serial_write("wm: text context menu ");
+                serial_write(wins[under].kind == WIN_NOTE ? "notewin" : "wordpad");
+                serial_write(" couper copier coller tout-selectionner\n");
+                return;
+            }
+        }
+    }
     if (desktop_typing() && !startmenu_is_open() && !on_taskbar && !wc_focus) {
         /* A right click on a window's maximise button still opens the snap
          * layout chooser even when that window is an application that owns
