@@ -10,10 +10,12 @@ aucun force push.
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #9 — `/bin/tar` (ustar), lister, extraire, créer | `src/user/tar_core.h`, `src/user/tar.c`, `tests/cxx/tar_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.546 | livré sur `main` (PR #10 fusionnée, `61d9ea9`), test hôte 37/37 vert, compilation freestanding `build/tar` OK, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #12 — `/bin/gzip` et `/bin/gunzip` (DEFLATE réel, gzip) | `src/user/gzip_core.h`, `src/user/gzip.c`, `tests/cxx/gzip_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.547 | livré sur `main`, test hôte `gzip_host_test` vert (aller-retour texte/binaire, vecteurs GNU gzip, erreurs CRC/troncature), compilation freestanding `build/gzip` + `build/gunzip` OK, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #14 — `/bin/make` minimal (cibles, dépendances, variables, `$@`/`$<`/`$^`, `.PHONY`) | `src/user/make_core.h`, `src/user/make.c`, `tests/cxx/make_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.548 | livré sur `main`, test hôte `make_host_test` vert 51/51 (dont construction réelle d'un projet C à deux fichiers via gcc/sh), compilation freestanding `build/make` OK, pas de QEMU dans le bac à sable |
+| 2026-12-26 | Buffy (noyau/base Unix) | Issue #16 — `crond` en espace utilisateur et `/bin/crontab` | `src/user/cron_core.h`, `src/user/crond.c`, `src/user/crontab.c`, `tests/cxx/cron_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.549 | livré sur `main`, test hôte `cron_host_test` vert 92/92, compilations freestanding `build/crond` et `build/crontab` OK, aucun changement noyau/ordonnanceur, pas de QEMU dans le bac à sable |
 
 ## Reste à faire (noyau / base Unix)
 
-- `cron`, support des locales dans `sed`/`grep`/`awk`.
+- support des locales dans `sed`/`grep`/`awk`.
+- `cron` : noms de mois/jours, `%` dans les commandes, variables d'environnement de crontab, fuseaux horaires.
 - `make` : règles de motifs (`%.o`), fonctions, conditions, `include`, cibles groupées.
 - `awk` : fonctions utilisateur, plages `pat1,pat2`, `FS` multi-caractères en
   regex, nombres décimaux si une bibliothèque flottante est ajoutée.
