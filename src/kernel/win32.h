@@ -36,6 +36,13 @@ struct syscall_frame;
 #define PE_PEB_BASE     0x63003000ULL   /* minimal PEB (ImageBaseAddress)       */
 #define PE_STUB_BASE    0x64000000ULL   /* entry thunk + syscall return stub    */
 
+/* Dynamic DLLs loaded by LoadLibraryA (v0.1.547): slot i lands at
+ * PE_DLL_DYN_BASE + i * PE_DLL_DYN_STRIDE, 8 slots between WIN32.DLL and
+ * the heap window. */
+#define PE_DLL_DYN_BASE   0x51000000ULL
+#define PE_DLL_DYN_STRIDE 0x00800000ULL   /* 8 MiB per module                  */
+#define PE_MAX_DYNDLLS    8
+
 /* What the loader tells the runtime before entering ring 3. */
 struct win32_run_info {
     uint64_t exe_base;
@@ -60,5 +67,15 @@ int64_t win32_syscall_ret(struct syscall_frame *f);
  * and run `path` in ring 3. Returns 0 after a completed run, -1 on refusal. */
 int pe_win32_run(const char *path, int *exit_code, int argc,
                  const char *const *argv);
+
+/* Dynamic DLL loading (v0.1.547). A module handle is the image base where the
+ * DLL was mapped. pe_load_dll maps, relocates, binds imports against
+ * WIN32.DLL, keeps the export table and returns the handle (0 on refusal);
+ * `entry_out` gets the user VA of DllMain, or 0 when the DLL has none. */
+uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
+                     uint32_t *exports_out);
+uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal);
+int pe_find_dll(uint64_t module, uint64_t *entry_out);
+int pe_forget_dll(uint64_t module);
 
 #endif

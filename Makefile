@@ -549,7 +549,8 @@ MINGW_LD      ?= x86_64-w64-mingw32-ld
 MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
 MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
-PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe
+PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
+                 build/apps/HelloDynamic.exe build/apps/HelloDll.dll
 
 build/win32_abi.stamp: tools/make-win32-dll.py src/kernel/win32_api.h
 	@mkdir -p build
@@ -586,6 +587,20 @@ build/apps/HelloWindow.exe: tests/pe/hello_window.c build/libkernel32.a build/li
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_window.c -o build/pe/hello_window.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_window.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Dynamic DLL example (v0.1.553): a real PE32+ DLL loaded at run time by
+# HelloDynamic.exe through LoadLibraryA/GetProcAddress. Its preferred image
+# base (0x180000000) is outside the user window, so the loader must relocate
+# it to its dynamic slot at 0x51000000.
+build/apps/HelloDll.dll: tests/pe/hello_dll.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dll.c -o build/pe/hello_dll.o
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_dll.o build/libkernel32.a
+
+build/apps/HelloDynamic.exe: tests/pe/hello_dynamic.c build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_dynamic.c -o build/pe/hello_dynamic.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_dynamic.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 

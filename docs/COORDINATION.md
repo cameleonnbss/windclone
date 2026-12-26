@@ -14,6 +14,7 @@ aucun force push.
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #16 — `crond` en espace utilisateur et `/bin/crontab` | `src/user/cron_core.h`, `src/user/crond.c`, `src/user/crontab.c`, `tests/cxx/cron_test.c`, `Makefile`, `tools/mkinitrd.sh`, `src/kernel/startmenu.c`, `docs/UNIX.md`, `docs/COORDINATION.md`, `src/kernel/version.h` | 0.1.550 | livré sur `main`, test hôte `cron_host_test` vert 92/92, compilations freestanding `build/crond` et `build/crontab` OK, aucun changement noyau/ordonnanceur, pas de QEMU dans le bac à sable |
 | 2026-12-26 | Buffy (applis/fidélité) | Issue #3 — Horloge Windows 11 : rail, alarmes persistantes, villes, minuteur, chronomètre, thème sombre | `src/kernel/clockwin.c`, `tools/qemu-desktop.py`, `docs/HORLOGE.md`, `docs/COORDINATION.md`, `src/kernel/version.h`, `captures/horloge-*.png` | 0.1.551 | livré sur `main` (PR #17 fusionnée), `make` OK (ISO 0.1.551), scénario QEMU `clockwin` vert sur l'ISO finale, 4 captures réelles, `check-icons` vert |
 | 2026-12-26 | navigateur | Issue #11 — clic milieu sur un lien ouvre un onglet en arrière-plan | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `tools/qemu-desktop.py`, `tools/local-test.sh`, `src/kernel/version.h`, `README.md`, `docs/COORDINATION.md`, `captures/edge-midlink.png` | 0.1.552 | livré, harnais QEMU `edgemidlink` vert, régression `edgetabs` verte, `make test-cxx` vert, capture réelle `captures/edge-midlink.png` |
+| 2026-12-26 | jeux/.exe | Issue #7 — chargement dynamique de DLL (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`, `DllMain` attach/detach), exemples `HelloDll.dll` + `HelloDynamic.exe`, test E2E et capture `captures/pe-dll-01.png` | `src/kernel/win32_api.h`, `src/kernel/win32.c`, `src/kernel/win32.h`, `src/kernel/pe_run.c`, `src/kernel/version.h`, `Makefile`, `tools/mkinitrd.sh`, `tests/pe/hello_dll.c`, `tests/pe/hello_dynamic.c`, `tests/test-pe.py`, `docs/WIN32.md`, `docs/COORDINATION.md`, `captures/pe-dll-01.png` | 0.1.553 | livré sur `main`, build nasm/gcc/mingw OK, `tests/test-pe.py` vert en QEMU, capture réelle dans `captures/` |
 
 ## Reste à faire (noyau / base Unix)
 
@@ -39,3 +40,11 @@ aucun force push.
 - Page d'erreur réseau plus proche d'Edge (suggestions, bouton Réessayer
   cliquable).
 - CSS : `grid-template-rows`, `gap` en grille, `flex-wrap` sur les cartes.
+
+## Reste à faire (jeux / .exe)
+
+- Aucun fichier `wincraft*` touché par le lot jeux/.exe.
+- Prochaines pistes du lot jeux/.exe : threads Win32 (`CreateThread`,
+  `WaitForSingleObject`), SEH, contrôles souris/manette pour Doom, nouvelles
+  cartes ; limite actuelle de la DLL dynamique : 8 modules max, imports d'une
+  DLL dynamique seulement vers `WIN32.DLL`, pas de compteur de références.
