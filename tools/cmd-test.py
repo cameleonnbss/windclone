@@ -189,10 +189,52 @@ def run_lot3(iso, shot=None):
           "ping simule, ipconfig reel, chkdsk lecture seule")
 
 
+def run_lot4(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot4")
+    def keys(s):
+        for ch in s:
+            mon.qmp.chord(ch)
+            time.sleep(0.1)
+        mon.qmp.chord("ret")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat menu\n")
+        wait_for(log, r"shell: batch set /p prompt=Votre choix", 40, mark)
+        keys("1")
+        wait_for(log, r"INSTALL-OK", 40, mark)
+        wait_for(log, r"shell: batch set /p prompt=Votre choix", 20, mark)
+        keys("2")
+        wait_for(log, r"BACKUP-OK", 40, mark)
+        wait_for(log, r"BACKUP-VERIF-OK", 20, mark)
+        wait_for(log, r"shell: batch set /p prompt=Votre choix", 20, mark)
+        keys("3")
+        wait_for(log, r"ADDITION 12\+30=42", 40, mark)
+        wait_for(log, r"BONJOUR WindClone", 20, mark)
+        wait_for(log, r"SOUS-PROGRAMMES-OK", 20, mark)
+        wait_for(log, r"shell: batch set /p prompt=Votre choix", 20, mark)
+        keys("q")
+        wait_for(log, r"MENU-TERMINE", 20, mark)
+        text = read_log(log)[mark:]
+        for pat in (r"shell: batch call :ADDITION -> line \d+", r"shell: batch call :SALUTATION -> line \d+",
+                    r"shell: batch call /tmp/install\.bat", r"shell: batch call /tmp/backup\.bat",
+                    r"shell: batch call /tmp/subparams\.bat", r"xcopy tmp/windapp/version\.txt -> tmp/backup/version\.txt"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot4: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot4.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot4 -> installation simulee, sauvegarde, menu en boucle avec set /p, "
+          "sous-programmes call :label avec parametres")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
     "lot3": run_lot3,
+    "lot4": run_lot4,
 }
 
 

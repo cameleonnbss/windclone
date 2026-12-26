@@ -126,7 +126,32 @@ Prouvé par `/tmp/lot3.bat` dans l'ISO (scénario `lot3`, capture
 - `sc` et `schtasks` sont des façades de simulation : ils le disent dans leur
   sortie et dans le journal série.
 
-## Lots suivants
+## Lot 4 — scripts batch réalistes (0.1.580)
 
-Le lot 4 (scripts réalistes) est ajouté ensuite ; sa section décrit alors
-uniquement ce qui est prouvé dans l'ISO.
+Prouvé par quatre scripts dans l'ISO, lancés par le scénario QEMU `lot4`
+(capture `captures/cmd-lot4.png`) :
+
+- `rootfs/tmp/install.bat` : installation simulée de WindApp (`mkdir`,
+  `echo` redirigé, `copy`, `if exist`, `type`, marqueur `INSTALL-OK`).
+- `rootfs/tmp/backup.bat` : sauvegarde de WindApp (`xcopy`, `copy`,
+  vérification `if exist`, marqueurs `BACKUP-VERIF-OK`/`BACKUP-DATA-OK`).
+- `rootfs/tmp/menu.bat` : menu en boucle avec `set /p CHOIX=...`, appelle
+  les scripts précédents par `call install`, `call backup`,
+  `call subparams` ; `q` affiche `MENU-TERMINE` et quitte par `exit /b 0`.
+- `rootfs/tmp/subparams.bat` : sous-programmes `call :addition 12 30`,
+  `call :salutation WindClone`, paramètres `%1`/`%2`, résultat `set /a`,
+  retour `goto :eof`.
+
+### Limites et différences avec Windows
+
+- `goto` et `call :label` ne sont pas autorisés dans un bloc `( ... )` ni
+  dans une condition sur une seule ligne : dans le menu, `q` s'écrit donc
+  `if "%CHOIX%"=="q" exit /b 0` (deux lignes pour le marqueur et la sortie)
+et non `if ... goto fin`.
+- Les scripts appelés par `call nom` sont cherchés dans `/tmp/nom.bat`
+  (pas de recherche dans le dossier courant ni dans `PATH`).
+- `%~dp0` rend le chemin réel du script ; les chemins relatifs des programmes
+  `/bin` (`xcopy` excepté) doivent être absolus comme au lot 2.
+- Les variables `set` sont partagées entre scripts appelés par `call`
+  (pas d'environnement séparé sans `setlocal`), et `setlocal`/`endlocal`
+  restaurent aussi le dossier courant (4 niveaux).
