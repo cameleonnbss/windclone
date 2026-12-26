@@ -11,6 +11,16 @@ static int gfx_site_prepare(void);
 static void gfx_site_paint_custom(int oy);
 static void gfx_site_paint_blob_header(int oy);
 static int gfx_site_click_custom(int x, int by);
+static int cookie_blocked(const char *host);
+static void hist_back(void);
+static void hist_forward(void);
+static unsigned long save_fetched_to_dir(const char *url, const char *dir, int notify);
+static void browser_reload(void);
+static void home_page(void);
+static void fav_add_current(void);
+static void fav_remove(int idx);
+static void fav_open_idx(int idx);
+static void fav_page_open(void);
 
 /* gfx_present() only wants to know whether the window is still mapped, but
  * wc_wm_pointer() hands out the latched clicks exactly once. Keep any click
@@ -150,6 +160,26 @@ static const char *const ico_play[] = {
     "##.......", "####.....", "######...", "########.", "######...",
     "####.....", "##.......", "........."
 };
+static const char *const ico_search[] = {
+    "..####...", ".#....#..", "#......#.", "#......#.", "#......#.",
+    ".#....#..", "..####...", "......##.", ".......##"
+};
+static const char *const ico_clock[] = {
+    "..#####..", ".#..#..#.", "#...#...#", "#...#...#", "#...###.#",
+    "#.......#", ".#.....#.", "..#####..", "........."
+};
+static const char *const ico_coll[] = {
+    "#######..", "#.....#..", "#.###.#..", "#.....#..", "#.###.#..",
+    "#.....#..", "#.###.#..", "#.....#..", "#######.."
+};
+static const char *const ico_user[] = {
+    "..#####..", ".##...##.", ".##...##.", "..#####..", ".........",
+    ".#######.", "#########", "#########", "........."
+};
+static const char *const ico_plus[] = {
+    "...##....", "...##....", "...##....", "########.", "########.",
+    "...##....", "...##....", "...##....", "........."
+};
 
 static void gfx_text_clip(int x, int y, const char *s, int font, uint32_t color, int maxw)
 {
@@ -193,16 +223,16 @@ static const char *gfx_tab_title(int t)
 /* Pinned tabs sit at the left as 28px icon slots, regular tabs are 90px wide
  * (the same 90px slots the legacy click columns mapped to). Pinned tabs always
  * precede regular ones: tab_pin_toggle() reorders the slots to keep that. */
-#define BR_TABP_W 28
+#define BR_TABP_W 32
 static int tab_drag_from = -1, tab_drag_start_x, tab_drag_x, tab_drag_active;
 
 static int tab_slot(int t, int *px, int *pw)
 {
-    int x = 0;
+    int x = 6;
     for (int i = 0; i < t && i < tab_count; i++)
-        x += tab_pinned[i] ? BR_TABP_W : 90;
+        x += tab_pinned[i] ? BR_TABP_W : 116;
     if (px) *px = x;
-    int w = (t >= 0 && t < tab_count && tab_pinned[t]) ? BR_TABP_W : 90;
+    int w = (t >= 0 && t < tab_count && tab_pinned[t]) ? BR_TABP_W : 116;
     if (pw) *pw = w;
     return w;
 }
@@ -249,7 +279,7 @@ static void gfx_pin_icon(int x, int y, uint32_t col)
 }
 
 #define GFX_SUG_MAX 6
-#define GFX_SUG_Y0 (GFX_BODY_Y + 22)
+#define GFX_SUG_Y0 (GFX_BODY_Y + 8)
 #define GFX_SUG_H 22
 struct gfx_sug { char url[BR_URL_MAX]; char title[BR_TITLE_MAX]; };
 
@@ -333,266 +363,160 @@ static void gfx_tab_icon(int x, int y, const char *url, int active)
     }
 }
 
-static void gfx_draw_chrome(void)
+#define CH_TABS_H 26
+#define CH_TOOL_Y 26
+#define CH_TOOL_H 34
+#define CH_FAV_Y 60
+#define CH_FAV_H 18
+
+static void gfx_draw_caption_btn(int x, int kind, int hot)
 {
-    /* Tab strip: y 0..10. Pinned tabs are 28px icon slots at the left, the
-     * regular tabs 90px wide with icon, title and a pin button on the active
-     * one; a clickable "+" button follows the last tab. */
-    gf_fill(0, 0, GFX_W, 11, 0x181c24);
-    {
-        int nx = 0;
-        for (int t = 0; t < tab_count && t < BR_TAB_MAX; t++) {
-            int x, w;
-            tab_slot(t, &x, &w);
-            nx = x + w;
-            int active = t == tab_idx;
-            gf_rrect_fill(x + 1, active ? 1 : 2, w - 2, active ? 11 : 10, 4,
-                          active ? 0x343b4a : 0x222733);
-            const char *tu = tab_url[t][0] ? tab_url[t] : (tab_saved[t] ? tab_store[t].url : "");
-            if (tab_pinned[t]) {
-                gfx_tab_icon(x + 4, 2, tu, active);
-                gfx_pin_icon(x + 16, 3, active ? 0xf8fafc : 0xb6c2d4);
-                if (tab_muted[t]) gf_fill(x + 11, 8, 2, 2, 0xf59e0b);
-                if (active) gf_fill(x + 5, 10, w - 10, 1, CH_ACCENT);
-            } else {
-                gfx_tab_icon(x + 5, 2, tu, active);
-                const char *tt = gfx_tab_title(t);
-                int tw = w - 18 - (active ? 17 : 9);
-                gfx_text_clip(x + 18, -1, tt, 0, active ? 0xf8fafc : 0xb6c2d4,
-                              tw < 20 ? 20 : tw);
-                if (tab_muted[t]) {
-                    gf_fill(x + w - 21, 3, 3, 6, 0xf59e0b);
-                    gf_fill(x + w - 16, 3, 2, 6, 0xf59e0b);
-                }
-                if (active) {
-                    gf_fill(x + 8, 10, w - 26, 1, CH_ACCENT);
-                    /* pin button at the right end of the active tab */
-                    gf_rrect_fill(x + w - 15, 2, 13, 8, 3, 0x475569);
-                    gfx_pin_icon(x + w - 12, 3, 0xf8fafc);
-                }
-            }
-            /* Per-tab loading indicator: a blue segment that slides along a
-             * track at the bottom of the tab while its page is in flight. */
-            if (tab_loading[t] || (active && nav_loading)) {
-                int bx = x + 4, bw = w - 8;
-                if (bw < 6) bw = 6;
-                int seg = bw / 3;
-                if (seg < 4) seg = 4;
-                unsigned ph = (unsigned)(wc_ticks() / 2) % 10u;
-                int off = (int)(ph * (unsigned)(bw - seg) / 9u);
-                gf_fill(bx, 9, bw, 1, 0x31415a);
-                gf_fill(bx + off, 9, seg, 1, 0x60a5fa);
-            }
-        }
-        /* "+" new-tab button right after the last tab */
-        gf_rrect_fill(nx + 2, 2, 16, 9, 3, 0x2b3240);
-        gf_fill(nx + 5, 6, 10, 1, CH_DIM);
-        gf_fill(nx + 9, 3, 2, 7, CH_DIM);
-        /* drag insertion marker at the slot boundary the tab would take */
-        if (tab_drag_active && tab_drag_from >= 0) {
-            int to = tab_drop_index(tab_drag_x, tab_drag_from);
-            int tx, tw2;
-            tab_slot(to, &tx, &tw2);
-            if (tab_drag_x > tx + tw2 / 2) tx += tw2;
-            gf_fill(tx - 1, 1, 2, 9, CH_ACCENT);
+    if (hot) gf_rrect_fill(x, 2, 28, 22, 4, kind == 2 ? 0xc42b1c : 0x3a3a3a);
+    uint32_t col = 0xe8e8e8;
+    if (kind == 0) gf_fill(x + 9, 12, 10, 1, col);
+    else if (kind == 1) gf_rrect_border(x + 9, 8, 10, 9, 1, 1, col);
+    else {
+        for (int k = 0; k < 10; k++) {
+            gf_fill(x + 9 + k, 8 + k, 1, 1, col);
+            gf_fill(x + 18 - k, 8 + k, 1, 1, col);
         }
     }
-    /* right side of the tab strip: new-tab hint / zoom */
-    if (tab_count < 4) gfx_text_clip(390, -1, "Ctrl+T nouvel onglet", 0, 0x64748b, 170);
-    /* Edge-style "..." menu button at the right end of the tab strip */
-    if (menu_open) gf_rrect_fill(580, 1, 28, 10, 4, 0x343b4a);
-    gf_rrect_fill(586, 4, 3, 3, 1, menu_open ? CH_TEXT : 0xcbd5e1);
-    gf_rrect_fill(592, 4, 3, 3, 1, menu_open ? CH_TEXT : 0xcbd5e1);
-    gf_rrect_fill(598, 4, 3, 3, 1, menu_open ? CH_TEXT : 0xcbd5e1);
+}
 
-    /* Toolbar: y 11..21 (buttons), y 22..32 (address + favorite button). */
-    gf_fill(0, 11, GFX_W, 22, CH_BG2);
-    gf_fill(0, 10, GFX_W, 1, CH_LINE);
+static void gfx_draw_chrome(void)
+{
+    /* Edge-style dark chrome: integrated tab strip (y 0..25), toolbar
+     * (y 26..59), favourites bar (y 60..77). */
+    gf_fill(0, 0, GFX_W, CH_TABS_H, 0x202020);
+    gf_fill(0, CH_TOOL_Y, GFX_W, CH_TOOL_H, 0x2b2b2b);
+    gf_fill(0, CH_FAV_Y, GFX_W, CH_FAV_H, 0x262626);
+    gf_fill(0, CH_FAV_Y, GFX_W, 1, 0x3a3a3a);
+    gf_fill(0, CH_FAV_Y + CH_FAV_H - 1, GFX_W, 1, 0x171717);
+
+    int nx = 6;
+    for (int t = 0; t < tab_count && t < BR_TAB_MAX; t++) {
+        int x, w;
+        tab_slot(t, &x, &w);
+        nx = x + w;
+        int active = t == tab_idx;
+        if (active) {
+            gf_rrect_fill(x, 4, w, 23, 8, 0x2b2b2b);
+            gf_fill(x, 22, w, 5, 0x2b2b2b);
+            gf_rrect_border(x, 4, w, 22, 8, 1, 0x3a3a3a);
+            gf_fill(x + 2, 5, w - 4, 1, 0x2b2b2b);
+        } else {
+            gf_rrect_fill(x + 1, 6, w - 2, 18, 6, 0x272727);
+            gf_rrect_fill(x + 3, 8, w - 6, 14, 4, 0x202020);
+        }
+        const char *tu = tab_url[t][0] ? tab_url[t] : (tab_saved[t] ? tab_store[t].url : "");
+        if (tab_pinned[t]) {
+            gfx_tab_icon(x + 8, 12, tu, active);
+            if (tab_muted[t]) gf_fill(x + 22, 18, 2, 2, 0xf59e0b);
+        } else {
+            gfx_tab_icon(x + 10, 12, tu, active);
+            const char *tt = gfx_tab_title(t);
+            int tw = w - 44;
+            gfx_text_clip(x + 23, 9, tt, 1, active ? 0xffffff : 0xb8b8b8,
+                          tw < 24 ? 24 : tw);
+            if (tab_muted[t]) gf_fill(x + w - 31, 14, 3, 6, 0xf59e0b);
+            if (active) {
+                int cx = x + w - 18;
+                for (int k = 0; k < 5; k++) {
+                    gf_fill(cx + k, 13 + k, 1, 1, 0xd0d0d0);
+                    gf_fill(cx + 8 - k, 13 + k, 1, 1, 0xd0d0d0);
+                }
+                if (tab_loading[t]) {
+                    int bw = w - 20;
+                    gf_rrect_fill(x + 10, 24, bw, 2, 1, 0x3a3a3a);
+                    gf_rrect_fill(x + 10, 24, bw / 3, 2, 1, 0x4cc2ff);
+                }
+            }
+        }
+        if (t + 1 < tab_count && tab_pinned[t] != tab_pinned[t + 1])
+            gf_fill(x + w, 8, 1, 12, 0x3a3a3a);
+    }
+    /* "+" new tab button */
+    if (tab_count < BR_TAB_MAX) {
+        int px = nx + 5;
+        if (px > 480) px = 480;
+        gf_rrect_fill(px, 6, 22, 18, 5, 0x2c2c2c);
+        gfx_mask(px + 7, 11, ico_plus, 9, 0xd8d8d8);
+    }
+    /* Edge window caption buttons at the right of the title/tab strip */
+    gfx_draw_caption_btn(520, 0, 0);
+    gfx_draw_caption_btn(550, 1, 0);
+    gfx_draw_caption_btn(580, 2, 0);
+
+    /* Toolbar: back, forward, reload, home, omnibox, star, collections,
+     * profile, three-dot menu. */
     {
         int ti = (tab_idx >= 0 && tab_idx < BR_TAB_MAX) ? tab_idx : 0;
         int can_back = hist_pos[ti] > 0;
         int can_fwd = hist_pos[ti] + 1 < hist_n[ti];
-        int can_reload = !nav_loading && (current_url[0] != '\0' || addr[0] != '\0');
-        uint32_t grey = 0x4b5563;
-        gfx_mask(5, 12, ico_back, 9, can_back ? CH_TEXT : grey);
-        gfx_mask(33, 12, ico_fwd, 9, can_fwd ? CH_TEXT : grey);
-        gfx_mask(62, 12, ico_reload, 9, can_reload ? CH_TEXT : grey);
-        gfx_mask(78, 13, ico_stop, 7, nav_loading ? 0xf87171 : grey);
+        uint32_t on = 0xe6e6e6, off = 0x5a5a5a;
+        gfx_mask(9, 39, ico_back, 9, can_back ? on : off);
+        gfx_mask(35, 39, ico_fwd, 9, can_fwd ? on : off);
+        if (nav_loading) gfx_mask(61, 40, ico_stop, 7, 0xf87171);
+        else gfx_mask(61, 39, ico_reload, 9, on);
+        gfx_mask(88, 39, ico_home, 9, on);
     }
-    gfx_mask(102, 12, ico_star, 8, fav_bar ? CH_ACCENT : CH_DIM);
-    gfx_mask(133, 12, ico_dl, 8, dl_open ? 0xf59e0b : CH_DIM);
-    gfx_mask(166, 12, ico_list, 8, fav_page ? 0xf59e0b : CH_TEXT);
-    gf_draw_text(178, 11, "Favoris", 7, 0, CH_TEXT, 0, 0, 0);
-    gfx_mask(220, 12, ico_home, 9, CH_TEXT);
-    /* status strip on the right of the toolbar row */
+    /* omnibox */
     {
-        char s[96];
-        int sn = 0;
-        if (dl_busy) {
-            const char *t = "Téléchargement en cours";
-            for (int i = 0; t[i] && sn < 90; i++) s[sn++] = t[i];
-        } else if (fetch_done && page_mode) {
-            const char *k = "HTTP";
-            if (current_secure) k = "HTTPS";
-            for (int i = 0; k[i]; i++) s[sn++] = k[i];
-            if (!fetch_ok) s[sn++] = ' ';
-            if (!fetch_ok) s[sn++] = '!';
-            if (fetch_code > 0) {
-                char d[12]; int dn = 0, v = fetch_code;
-                if (v == 0) d[dn++] = '0';
-                while (v > 0 && dn < 11) { d[dn++] = (char)('0' + v % 10); v /= 10; }
-                s[sn++] = ' ';
-                while (dn > 0) s[sn++] = d[--dn];
-            }
-            if (fetch_ok) {
-                unsigned long kb = (fetch_bytes + 512) / 1024;
-                char d[16]; int dn = 0;
-                if (kb == 0) d[dn++] = '0';
-                while (kb > 0 && dn < 15) { d[dn++] = (char)('0' + kb % 10); kb /= 10; }
-                s[sn++] = ' '; s[sn++] = ' '; /* sep */
-                s[sn++] = ' ';
-                while (dn > 0) s[sn++] = d[--dn];
-                s[sn++] = 'k';
-                s[sn++] = 'o';
-                if (fetch_ms > 0) {
-                    char t[16]; int tn = 0; unsigned long ms = fetch_ms;
-                    while (ms > 0 && tn < 15) { t[tn++] = (char)('0' + ms % 10); ms /= 10; }
-                    s[sn++] = ' ';
-                    while (tn > 0) s[sn++] = t[--tn];
-                    s[sn++] = 'm'; s[sn++] = 's';
-                }
-            } else if (fetch_stage) {
-                const char *sl = stage_label(fetch_stage);
-                s[sn++] = ' ';
-                for (int i = 0; sl[i] && sn < 90; i++) s[sn++] = sl[i];
-            }
-        } else if (status[0]) {
-            for (int i = 0; status[i] && sn < 90; i++) s[sn++] = status[i];
-        } else {
-            const char *h = current_secure ? "Connexion chiffree" : "WindClone";
-            for (int i = 0; h[i]; i++) s[sn++] = h[i];
-        }
-        s[sn] = '\0';
-        gfx_text_clip(244, 11, s, 0, current_secure ? 0x86efac : CH_DIM, 362);
-    }
-    /* address pill */
-    gf_rrect_fill(4, 22, 326, 11, 5, 0x11151d);
-    gf_rrect_border(4, 22, 326, 11, 5, 1, addr_edit ? CH_ACCENT : 0x3a4354);
-    gfx_mask(10, 23, current_secure ? ico_lock : ico_page, 8,
-             current_secure ? 0x86efac : CH_DIM);
-    {
+        int editing = addr_edit && !ui_newtab;
+        gf_rrect_fill(114, 32, 350, 22, 11, editing ? 0x1f1f1f : 0x3b3b3b);
+        gf_rrect_border(114, 32, 350, 22, 11, 1, editing ? 0x4cc2ff : 0x4a4a4a);
+        gfx_mask(123, 39, current_secure ? ico_lock : ico_page, 9,
+                 current_secure ? 0x9ae6b4 : 0xb0b0b0);
+        gfx_mask(139, 39, ico_search, 9, 0xb0b0b0);
         const char *u = addr;
         if (!addr[0] && current_url[0]) u = current_url;
-        if (!u[0]) u = "about:home";
-        int ul = slen(u);
-        int maxw = 282;
-        if (addr_edit) {
-            /* show tail so the caret is always visible */
+        if (!u[0]) u = "";
+        if (!u[0]) {
+            const char *ph = "Rechercher ou entrer une adresse Web";
+            gf_draw_text(155, 36, ph, slen(ph), 0, 0x9a9a9a, 0, 0, 0);
+        } else if (editing) {
+            int ul = slen(u), maxw = 292;
             int start = 0;
-            while (start < ul && gf_text_w(u + start, ul - start, 0, 0) > maxw - 8) start++;
-            gf_draw_text(24, 21, u + start, ul - start, 0, 0xf8fafc, 0, 0, 0);
-            int cw = gf_text_w(u + start, ul - start, 0, 0);
-            gf_fill(24 + cw + 1, 23, 1, 9, CH_ACCENT);
+            while (start < ul && gf_text_w(u + start, ul - start, 1, 0) > maxw) start++;
+            gf_draw_text(155, 35, u + start, ul - start, 1, 0xf5f5f5, 0, 0, 0);
+            int cw = gf_text_w(u + start, ul - start, 1, 0);
+            gf_fill(155 + cw + 1, 36, 1, 13, 0x4cc2ff);
         } else {
-            gfx_text_clip(24, 21, u, 0, 0xe2e8f0, maxw);
+            gfx_text_clip(155, 35, u, 1, 0xf0f0f0, 292);
         }
     }
-    /* favourite action area (legacy click zone starts at x=336) */
-    gf_rrect_fill(338, 22, 84, 11, 5, 0x343b4a);
-    gf_rrect_border(338, 22, 84, 11, 5, 1, 0x465066);
-    gfx_mask(345, 24, ico_star, 8, 0xfbbf24);
-    gf_draw_text(358, 21, "Favori", 6, 0, CH_TEXT, 0, 0, 0);
-    /* zoom indicator on the right */
-    {
-        char zb[20]; int zn = 0;
-        int v = zoom_pct;
-        char d[8]; int dn = 0;
-        if (v == 0) d[dn++] = '0';
-        while (v > 0 && dn < 7) { d[dn++] = (char)('0' + v % 10); v /= 10; }
-        while (dn > 0) zb[zn++] = d[--dn];
-        zb[zn++] = '%';
-        gf_draw_text(GFX_W - 14 - zn * 6, 21, zb, zn, 0, CH_DIM, 0, 0, 0);
-    }
+    gfx_mask(476, 39, ico_star, 9, fav_bar ? 0xfbbf24 : 0xd0d0d0);
+    gfx_mask(504, 39, ico_coll, 9, ui_sidebar == 2 ? 0x4cc2ff : 0xd0d0d0);
+    /* profile circle */
+    gf_rrect_fill(524, 34, 18, 18, 9, 0x6b5bd2);
+    gfx_mask(529, 38, ico_user, 9, 0xffffff);
+    /* three-dot menu */
+    if (menu_open) gf_rrect_fill(556, 33, 40, 20, 6, 0x3f3f3f);
+    gf_rrect_fill(567, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
+    gf_rrect_fill(574, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
+    gf_rrect_fill(581, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
 
-    /* Status strip: y 33..43 */
-    gf_fill(0, 33, GFX_W, 11, 0x222731);
-    if (dl_open) {
-        char dh[96]; int dn = 0;
-        const char *ds = "Téléchargements";
-        for (int i = 0; ds[i]; i++) dh[dn++] = ds[i];
-        dh[dn++] = ' '; dh[dn++] = '-'; dh[dn++] = ' ';
-        dn = (int)app_dec(dh, (unsigned)dn, (unsigned long)dl_n, sizeof dh);
-        const char *hint = " fichier(s)  -  clic: ouvrir  -  J / Échap: fermer";
-        for (int i = 0; hint[i] && dn < 90; i++) dh[dn++] = hint[i];
-        dh[dn] = '\0';
-        gfx_text_clip(8, 32, dh, 0, 0xfbbf24, 560);
-    } else if (find_open) {
-        gf_rrect_fill(380, 34, 224, 9, 4, 0x11151d);
-        char fb[96]; int fn2 = 0;
-        const char *pre = "Trouver: ";
-        for (int i = 0; pre[i]; i++) fb[fn2++] = pre[i];
-        for (int i = 0; find_query[i] && fn2 < 70; i++) fb[fn2++] = find_query[i];
-        if (find_count > 0) {
-            fb[fn2++] = ' '; fb[fn2++] = ' ';
-            char d[10]; int dn = 0, v = find_idx + 1;
-            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
-            while (dn > 0) fb[fn2++] = d[--dn];
-            fb[fn2++] = '/';
-            dn = 0; v = find_count;
-            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
-            while (dn > 0) fb[fn2++] = d[--dn];
-        }
-        fb[fn2] = '\0';
-        gfx_text_clip(386, 32, fb, 0, 0xfbbf24, 212);
-    } else if (dl_busy) {
-        const char *st = status[0] ? status : "Téléchargement";
-        gfx_text_clip(8, 32, st, 0, dl_paused ? 0xfbbf24 : 0x94a3b8, 230);
-        gf_rrect_fill(242, 34, 62, 10, 3, dl_paused ? 0x16a34a : 0xf59e0b);
-        const char *pl = dl_paused ? "REPRISE" : "PAUSE";
-        int plw = (int)slen(pl);
-        gf_draw_text(242 + (62 - plw * 6) / 2, 33, pl, plw, 0, 0xffffff, 1, 0, 0);
-        gf_rrect_fill(306, 34, 64, 10, 3, 0xdc2626);
-        gf_draw_text(306 + (64 - 7 * 6) / 2, 33, "ANNULER", 7, 0, 0xffffff, 1, 0, 0);
-    } else {
-        const char *st = status[0] ? status : "PAGE CHARGEE";
-        gfx_text_clip(8, 32, st, 0, 0x94a3b8, 330);
-        if (g_page_h > GFX_BODY_H && page_mode) {
-            /* scroll position hint */
-            char sb[40]; int sn = 0;
-            const char *l = "Défilement ";
-            for (int i = 0; l[i]; i++) sb[sn++] = l[i];
-            char d[10]; int dn = 0; int v = scroll * 11 + GFX_BODY_H;
-            if (v > g_page_h) v = g_page_h;
-            if (v == 0) d[dn++] = '0';
-            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
-            while (dn > 0) sb[sn++] = d[--dn];
-            sb[sn++] = '/';
-            dn = 0; v = g_page_h;
-            while (v > 0 && dn < 9) { d[dn++] = (char)('0' + v % 10); v /= 10; }
-            while (dn > 0) sb[sn++] = d[--dn];
-            sb[sn++] = ' ';
-            sb[sn++] = 'p'; sb[sn++] = 'x';
-            gf_draw_text(440, 32, sb, sn, 0, 0x64748b, 0, 0, 0);
-        }
-    }
-
-    /* Favourites bar: y 44..54 */
-    gf_fill(0, 44, GFX_W, 11, 0x1f242d);
-    gf_fill(0, 43, GFX_W, 1, CH_LINE);
+    /* Favourites bar (always visible under the toolbar) */
+    gf_fill(8, 64, 12, 10, 0x2f2f2f);
+    gf_rrect_fill(10, 63, 9, 4, 1, 0xfbbf24);
+    gf_rrect_fill(10, 67, 9, 5, 1, 0xfbbf24);
+    gf_rrect_fill(12, 66, 5, 5, 1, 0x262626);
     if (fav_bar) {
         if (fav_n == 0) {
-            gf_draw_text(8, 43, "Aucun favori - Ctrl+D pour ajouter cette page", 46, 0, 0x64748b, 0, 0, 0);
+            gf_draw_text(28, 63, "Ajouter un favori (Ctrl+D)", 26, 0, 0x8a8a8a, 0, 0, 0);
         } else {
-            for (int i = 0; i < fav_n && i < 4; i++) {
-                int x = i * 90 + 2;
-                gf_rrect_fill(x, 45, 86, 9, 3, 0x2a303c);
-                gf_rrect_fill(x + 4, 48, 4, 4, 1, CH_ACCENT);
+            for (int i = 0; i < fav_n && i < 5; i++) {
+                int fx = 30 + i * 112;
+                if (fx + 108 > GFX_W - 4) break;
                 const char *tt = fav_title[i][0] ? fav_title[i] : favs[i];
-                gfx_text_clip(x + 11, 43, tt, 0, 0xcbd5e1, 70);
+                gf_rrect_fill(fx, 63, 106, 12, 4, 0x333333);
+                gf_rrect_fill(fx + 4, 66, 6, 6, 1, 0x4cc2ff);
+                gfx_text_clip(fx + 14, 62, tt, 0, 0xe0e0e0, 88);
             }
         }
+    } else {
+        gf_draw_text(28, 63, "Barre des favoris masquee", 25, 0, 0x7a7a7a, 0, 0, 0);
     }
-    gf_fill(0, 54, GFX_W, 1, CH_LINE);
 }
 
 /* --- internal pages / overlays ---------------------------------------- */
@@ -814,42 +738,42 @@ static void gfx_build_if_needed(void)
 
 static void gfx_draw_suggest(void)
 {
-    gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, 0x11151d);
     struct gfx_sug s[GFX_SUG_MAX];
     int n = gfx_sug_build(s, GFX_SUG_MAX);
-    gf_draw_text(16, GFX_BODY_Y + 5, "Suggestions", 11, 0, 0x94a3b8, 0, 0, 0);
+    int x = ui_newtab ? 124 : 114;
+    int w = ui_newtab ? 400 : 350;
+    int y0 = ui_newtab ? 192 : 60;
+    if (n == 0) return;
+    int h = n * 24 + 6;
+    gf_rrect_fill(x + 3, y0 + 4, w, h, 8, 0x0b0b0b);
+    gf_rrect_fill(x, y0, w, h, 8, 0x2d2d2d);
+    gf_rrect_border(x, y0, w, h, 8, 1, 0x4a4a4a);
     for (int i = 0; i < n; i++) {
-        int y = GFX_SUG_Y0 + i * GFX_SUG_H;
-        if (i == 0) {
-            gf_rrect_fill(12, y, GFX_W - 24, 20, 6, 0x27364d);
-            gf_rrect_border(12, y, GFX_W - 24, 20, 6, 1, CH_ACCENT);
-        } else {
-            gf_fill(20, y + 20, GFX_W - 40, 1, 0x222b3a);
-        }
-        gfx_mask(22, y + 6, ico_page, 8, i == 0 ? 0x93c5fd : 0x64748b);
-        gfx_text_clip(38, y + 2, s[i].title, 1, i == 0 ? 0xf8fafc : 0xcbd5e1, 282);
-        gfx_text_clip(332, y + 4, s[i].url, 0, i == 0 ? 0x93c5fd : 0x64748b, 270);
+        int ry = y0 + 3 + i * 24;
+        if (i == 0) gf_rrect_fill(x + 4, ry, w - 8, 23, 5, 0x3d3d3d);
+        gfx_mask(x + 10, ry + 7, ico_page, 9, i == 0 ? 0x9ad8ff : 0x8a8a8a);
+        gfx_text_clip(x + 26, ry + 5, s[i].title, 1, i == 0 ? 0xffffff : 0xe0e0e0, 180);
+        gfx_text_clip(x + 210, ry + 6, s[i].url, 0, i == 0 ? 0x9ad8ff : 0x8a8a8a, w - 220);
     }
-    if (n == 0) {
-        const char *msg = "Aucune suggestion - Entree pour charger l'adresse.";
-        gf_draw_text(20, GFX_BODY_Y + 34, msg, slen(msg), 1, 0x64748b, 0, 0, 0);
-    }
-    const char *hint = "Clic: ouvrir une suggestion  -  Entree: charger  -  Tab: revenir a la page  -  Echap: page";
-    gf_draw_text(16, GFX_H - 22, hint, slen(hint), 0, 0x64748b, 0, 0, 0);
+    gf_clip_set(0, 0, GFX_W, GFX_H);
 }
 
 static int gfx_sug_click(int x, int y)
 {
     struct gfx_sug s[GFX_SUG_MAX];
     int n = gfx_sug_build(s, GFX_SUG_MAX);
-    if (x < 12 || x >= GFX_W - 12 || y < GFX_SUG_Y0) return 0;
-    int idx = (y - GFX_SUG_Y0) / GFX_SUG_H;
+    int bx = ui_newtab ? 124 : 114;
+    int bw = ui_newtab ? 400 : 350;
+    int y0 = ui_newtab ? 192 : 60;
+    if (x < bx || x >= bx + bw || y < y0 + 3) return 0;
+    int idx = (y - (y0 + 3)) / 24;
     if (idx < 0 || idx >= n) return 0;
     char u[BR_URL_MAX];
     scopy(u, sizeof u, s[idx].url);
     addr_edit = 0;
     page_mode = 1;
     dl_open = 0;
+    ui_newtab = 0;
     scopy(addr, sizeof addr, u);
     addr_len = slen(addr);
     say_url("browser: suggestion click ", u);
@@ -857,59 +781,169 @@ static int gfx_sug_click(int x, int y)
     return 1;
 }
 
-#define GFX_MENU_W 196
-#define GFX_MENU_X (GFX_W - GFX_MENU_W - 8)
-#define GFX_MENU_Y 12
+#define GFX_MENU_W 206
+#define GFX_MENU_X (GFX_W - GFX_MENU_W - 6)
+#define GFX_MENU_Y 56
 #define GFX_MENU_ROW 21
-#define GFX_MENU_N 9
-#define GFX_MENU_H (GFX_MENU_N * GFX_MENU_ROW + 8)
+#define GFX_MENU_GAP 5
+#define GFX_MENU_N 7
+#define GFX_MENU_SEP1 1     /* separator after row 0 */
+#define GFX_MENU_SEP2 5     /* separator after row 4 */
+#define GFX_MENU_H (GFX_MENU_N * GFX_MENU_ROW + 8 + 2 * GFX_MENU_GAP)
 static const char *const gfx_menu_label[GFX_MENU_N] = {
-    "Nouvel onglet", "Favoris", "Historique", "Telechargements",
-    "Mode lecture", "Zoom +", "Zoom -", "Plein ecran", "Cookies"
+    "Nouvel onglet", "Favoris", "Historique", "Téléchargements",
+    "Cookies", "Zoom", "Plus d'outils"
 };
 static const char *const gfx_menu_key[GFX_MENU_N] = {
-    "Ctrl+T", "", "", "Ctrl+J", "F9", "Ctrl++", "Ctrl+-", "F11", ""
+    "Ctrl+T", "", "", "Ctrl+J", "", "", ""
 };
+static const char *const gfx_menu_symbol[GFX_MENU_N] = {
+    "+", "*", "H", "D", "C", "", ""
+};
+static const char *const gfx_sub_label[2][3] = {
+    { "Zoom +", "Zoom -", "Zoom 100%" },
+    { "Mode lecture", "Plein écran", "" }
+};
+static const char *const gfx_sub_key[2][3] = {
+    { "Ctrl++", "Ctrl+-", "Ctrl+0" },
+    { "F9", "F11", "" }
+};
+
+static int gfx_menu_row_y(int i)
+{
+    int y = GFX_MENU_Y + 4 + i * GFX_MENU_ROW;
+    if (i > 0) y += GFX_MENU_GAP;
+    if (i > 4) y += GFX_MENU_GAP;
+    return y;
+}
 
 static void menu_toggle(void)
 {
     popup_open = 0;
+    ui_submenu = -1;
     menu_open = !menu_open;
     log_str(menu_open ? "browser: menu open" : "browser: menu close", "");
     render_screen();
+}
+
+static void gfx_draw_submenu(void)
+{
+    if (ui_submenu < 0) return;
+    int n = ui_submenu == 0 ? 3 : 2;
+    int w = 170, h = n * GFX_MENU_ROW + 8;
+    int x = GFX_MENU_X - w - 2;
+    int y = gfx_menu_row_y(ui_submenu == 0 ? 5 : 6);
+    if (y + h > GFX_H - 4) y = GFX_H - 4 - h;
+    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0b0b);
+    gf_rrect_fill(x, y, w, h, 8, 0x2d2d2d);
+    gf_rrect_border(x, y, w, h, 8, 1, 0x4a4a4a);
+    for (int i = 0; i < n; i++) {
+        int ry = y + 4 + i * GFX_MENU_ROW;
+        const char *lab = gfx_sub_label[ui_submenu][i];
+        gf_draw_text(x + 12, ry + 5, lab, slen(lab), 1, 0xf0f0f0, 0, 0, 0);
+        const char *k = gfx_sub_key[ui_submenu][i];
+        if (k[0]) {
+            int kw = gf_text_w(k, slen(k), 0, 0);
+            gf_draw_text(x + w - 10 - kw, ry + 5, k, slen(k), 0, 0x9a9a9a, 0, 0, 0);
+        }
+    }
 }
 
 static void gfx_draw_menu(void)
 {
     gf_clip_reset();
     int x = GFX_MENU_X, y = GFX_MENU_Y, w = GFX_MENU_W, h = GFX_MENU_H;
-    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0f16);
-    gf_rrect_fill(x, y, w, h, 8, 0x232a36);
-    gf_rrect_border(x, y, w, h, 8, 1, 0x4b5568);
+    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0b0b);
+    gf_rrect_fill(x, y, w, h, 8, 0x2b2b2b);
+    gf_rrect_border(x, y, w, h, 8, 1, 0x4a4a4a);
     for (int i = 0; i < GFX_MENU_N; i++) {
-        int ry = y + 4 + i * GFX_MENU_ROW;
+        int ry = gfx_menu_row_y(i);
         const char *label = gfx_menu_label[i];
-        int col = CH_TEXT;
-        if (i == 4 && reader_mode) { label = "Quitter lecture"; col = 0xfbbf24; }
-        gf_draw_text(x + 12, ry + 6, label, slen(label), 1, col, 0, 0, 0);
+        int col = 0xf0f0f0;
+        if (i == 1 && fav_page) col = 0x4cc2ff;
+        if (i == 4 && cookie_site[0] && cookie_blocked(cookie_site)) col = 0xfbbf24;
+        if (i == 5 || i == 6) col = ui_submenu >= 0 ? 0x9ad8ff : 0xf0f0f0;
+        gf_rrect_fill(x + 12, ry + 4, 14, 14, 4, 0x3a3a3a);
+        gf_draw_text(x + 16, ry + 5, gfx_menu_symbol[i], 1, 0, 0xd0d0d0, 1, 0, 0);
+        gf_draw_text(x + 34, ry + 5, label, slen(label), 1, col, 0, 0, 0);
         const char *k = gfx_menu_key[i];
         if (k[0]) {
             int kw = gf_text_w(k, slen(k), 0, 0);
-            gf_draw_text(x + w - 12 - kw, ry + 6, k, slen(k), 0, 0x7c8aa0, 0, 0, 0);
+            gf_draw_text(x + w - 12 - kw, ry + 5, k, slen(k), 0, 0x9a9a9a, 0, 0, 0);
+        } else if (i == 5 || i == 6) {
+            const char *arrow = ">";
+            gf_draw_text(x + w - 18, ry + 5, arrow, 1, 0, 0x9a9a9a, 0, 0, 0);
         }
-        if (i + 1 < GFX_MENU_N) gf_fill(x + 10, ry + GFX_MENU_ROW - 1, w - 20, 1, 0x30394a);
+        if (i == 0 || i == 4) {
+            int sy = ry + GFX_MENU_ROW - 1;
+            gf_fill(x + 10, sy, w - 20, 1, 0x3f3f3f);
+        }
     }
+    gfx_draw_submenu();
+}
+
+static int gfx_submenu_click(int x, int y)
+{
+    if (ui_submenu < 0) return 0;
+    int n = ui_submenu == 0 ? 3 : 2;
+    int w = 170, h = n * GFX_MENU_ROW + 8;
+    int sx = GFX_MENU_X - w - 2;
+    int sy = gfx_menu_row_y(ui_submenu == 0 ? 5 : 6);
+    if (sy + h > GFX_H - 4) sy = GFX_H - 4 - h;
+    int idx = -1;
+    if (x >= sx && x < sx + w && y >= sy + 4 && y < sy + 4 + n * GFX_MENU_ROW)
+        idx = (y - (sy + 4)) / GFX_MENU_ROW;
+    if (idx < 0) return 0;
+    /* keep menu_open so another entry can be picked; close after action */
+    {
+        char lb[80];
+        unsigned m = wc_app_str(lb, 0, "browser: menu sub click ");
+        m = wc_app_dec(lb, m, (unsigned long)(ui_submenu * 10 + idx + 1));
+        lb[m++] = '\n';
+        wc_write(STDOUT_FILENO, lb, m);
+    }
+    int which = ui_submenu;
+    ui_submenu = -1;
+    menu_open = 0;
+    if (which == 0) {
+        if (idx == 0) zoom_step(1);
+        else if (idx == 1) zoom_step(-1);
+        else zoom_step(0);
+    } else {
+        if (idx == 0) reader_toggle();
+        else fullscreen_toggle();
+    }
+    render_screen();
+    return 1;
 }
 
 static int gfx_menu_click(int x, int y)
 {
     if (!menu_open) return 0;
+    if (ui_submenu >= 0) {
+        if (gfx_submenu_click(x, y)) return 1;
+        /* click outside the submenu: only close the submenu when outside the
+         * main panel too, otherwise let the main row handler run */
+        int inside = (x >= GFX_MENU_X && x < GFX_MENU_X + GFX_MENU_W &&
+                      y >= GFX_MENU_Y + 4 && y < GFX_MENU_Y + 6 + GFX_MENU_H - 8);
+        if (!inside) { ui_submenu = -1; }
+    }
     int idx = -1;
-    if (x >= GFX_MENU_X && x < GFX_MENU_X + GFX_MENU_W &&
-        y >= GFX_MENU_Y + 4 && y < GFX_MENU_Y + 4 + GFX_MENU_N * GFX_MENU_ROW)
-        idx = (y - (GFX_MENU_Y + 4)) / GFX_MENU_ROW;
+    if (x >= GFX_MENU_X && x < GFX_MENU_X + GFX_MENU_W) {
+        for (int i = 0; i < GFX_MENU_N; i++) {
+            int ry = gfx_menu_row_y(i);
+            if (y >= ry && y < ry + GFX_MENU_ROW) { idx = i; break; }
+        }
+    }
+    if (idx == 5 || idx == 6) {
+        ui_submenu = idx == 5 ? 0 : 1;
+        log_str("browser: menu submenu open", "");
+        render_screen();
+        return 1;
+    }
     menu_open = 0;
     if (idx < 0) {
+        ui_submenu = -1;
         log_str("browser: menu close", "");
         render_screen();
         return 1;
@@ -925,18 +959,14 @@ static int gfx_menu_click(int x, int y)
     else if (idx == 1) fav_page_open();
     else if (idx == 2) history_page();
     else if (idx == 3) dl_toggle();
-    else if (idx == 4) reader_toggle();
-    else if (idx == 5) zoom_step(1);
-    else if (idx == 6) zoom_step(-1);
-    else if (idx == 7) fullscreen_toggle();
-    else if (idx == 8) cookie_page();
+    else if (idx == 4) cookie_page();
     render_screen();
     return 1;
 }
 
 #define POPUP_W 176
 #define POPUP_ROW 16
-static int gfx_popup_rows(void) { return popup_kind == 1 ? 5 : 3; }
+static int gfx_popup_rows(void) { return popup_kind == 1 ? 5 : (popup_kind == 3 ? 5 : 3); }
 static int gfx_popup_height(void) { return gfx_popup_rows() * POPUP_ROW + 8; }
 
 static const char *gfx_popup_label(int i)
@@ -949,6 +979,12 @@ static const char *gfx_popup_label(int i)
         if (i == 1) return tab_muted[popup_tab] ? "Retablir le son" : "Couper le son";
         if (i == 2) return tab_pinned[popup_tab] ? "Desepingler l'onglet" : "Epingler l'onglet";
         return tab_labels[i];
+    }
+    if (popup_kind == 3) {
+        static const char *const page_labels[5] = {
+            "Précédent", "Suivant", "Actualiser", "Enregistrer la page", "Cookies du site"
+        };
+        return page_labels[i];
     }
     static const char *const addr_labels[3] = {
         "Coller et aller", "Copier l'adresse", "Effacer l'adresse"
@@ -997,7 +1033,7 @@ static int gfx_popup_click(int x, int y)
     int t = popup_tab;
     popup_open = 0;
     if (idx < 0) {
-        log_str(kind == 1 ? "browser: tab menu close" : "browser: address menu close", "");
+        log_str(kind == 1 ? "browser: tab menu close" : (kind == 3 ? "browser: page menu close" : "browser: address menu close"), "");
         render_screen();
         return 1;
     }
@@ -1007,6 +1043,20 @@ static int gfx_popup_click(int x, int y)
         m = wc_app_dec(lb, m, (unsigned long)(idx + 1));
         lb[m++] = '\n';
         wc_write(STDOUT_FILENO, lb, m);
+    }
+    if (kind == 3) {
+        if (idx == 0) hist_back();
+        else if (idx == 1) hist_forward();
+        else if (idx == 2) browser_reload();
+        else if (idx == 3) {
+            const char *u = current_url[0] ? current_url : addr;
+            if (u[0]) {
+                save_fetched_to_dir(u, "/Telechargements/", 1);
+                say_url("browser: page save ", u);
+            }
+        } else if (idx == 4) cookie_page();
+        render_screen();
+        return 1;
     }
     if (kind == 1) {
         if (idx == 0) {
@@ -1065,6 +1115,323 @@ static int gfx_popup_click(int x, int y)
     return 1;
 }
 
+/* --- Edge sidebar, new-tab page and theme ------------------------------ */
+static int gfx_theme_dark(void)
+{
+    static int loaded, val;
+    if (loaded) return val;
+    loaded = 1;
+    val = 0;                     /* clair par defaut, comme le bureau */
+    long fd = wc_open("/settings.ini");
+    if (fd < 0) return val;
+    char b[512];
+    long n = wc_read(fd, b, sizeof b - 1);
+    wc_close(fd);
+    if (n <= 0) return val;
+    b[n] = '\0';
+    for (long i = 0; i + 7 < n; i++) {
+        if ((i == 0 || b[i - 1] == '\n') && seq(b + i, "theme=1")) { val = 1; break; }
+        if ((i == 0 || b[i - 1] == '\n') && seq(b + i, "theme=0")) { val = 0; break; }
+    }
+    return val;
+}
+
+static int gfx_sidebar_dl_rows;   /* drives the click mapping for downloads */
+
+static void gfx_draw_sidebar(void)
+{
+    /* Icon rail on the left edge of the page area: Rechercher, Collections,
+     * Historique, Telechargements. A panel opens to the right of the rail,
+     * over the page, so the page itself is neither reloaded nor reflowed. */
+    int y0 = GFX_BODY_Y;
+    gf_fill(0, y0, 34, GFX_BODY_H, 0x262626);
+    gf_fill(34, y0, 1, GFX_BODY_H, 0x3a3a3a);
+    static const char *const tips[4] = { "Rechercher", "Collections", "Historique", "Telechargements" };
+    (void)tips;
+    for (int i = 0; i < 4; i++) {
+        int iy = y0 + 8 + i * 34;
+        int on = ui_sidebar == i + 1;
+        if (on) gf_rrect_fill(3, iy, 28, 28, 6, 0x3d3d3d);
+        if (on) gf_fill(0, iy + 6, 2, 16, 0x4cc2ff);
+        uint32_t col = on ? 0xffffff : 0xc8c8c8;
+        if (i == 0) gfx_mask(12, iy + 9, ico_search, 9, col);
+        else if (i == 1) gfx_mask(12, iy + 9, ico_coll, 9, col);
+        else if (i == 2) gfx_mask(12, iy + 9, ico_clock, 9, col);
+        else gfx_mask(12, iy + 9, ico_dl, 8, col);
+    }
+    if (!ui_sidebar) return;
+    int px = 35, pw = 214;
+    int dark = gfx_theme_dark();
+    uint32_t bg = dark ? 0x252525 : 0xffffff;
+    uint32_t ink = dark ? 0xf0f0f0 : 0x1a1a1a;
+    uint32_t dim = dark ? 0x9a9a9a : 0x5a5a5a;
+    gf_fill(px, y0, pw, GFX_BODY_H, bg);
+    gf_fill(px + pw - 1, y0, 1, GFX_BODY_H, 0x4a4a4a);
+    gfx_draw_caption_btn(px + pw - 28, 2, 0);
+    const char *title = ui_sidebar == 1 ? "Rechercher" :
+                        ui_sidebar == 2 ? "Collections" :
+                        ui_sidebar == 3 ? "Historique" : "Téléchargements";
+    gf_draw_text(px + 12, y0 + 10, title, slen(title), 1, ink, 1, 0, 0);
+    int ly = y0 + 46;
+    if (ui_sidebar == 1) {
+        gf_rrect_fill(px + 10, ly, pw - 20, 26, 8, dark ? 0x3b3b3b : 0xf0f0f0);
+        gfx_mask(px + 17, ly + 9, ico_search, 9, dim);
+        const char *h = "Rechercher dans la barre";
+        gf_draw_text(px + 32, ly + 8, h, slen(h), 0, dim, 0, 0, 0);
+        gf_draw_text(px + 12, ly + 38, "Tapez Ctrl+L puis votre recherche.", 34, 1, dim, 0, 0, 0);
+        char line[80];
+        for (int i = 0; i < recent_n && i < 6; i++) {
+            int ry = ly + 66 + i * 22;
+            int n = 0;
+            for (int q = 0; q < 14 && recent_title[i][q]; q++) line[n++] = recent_title[i][q];
+            if (n == 0) { const char *u = recent_url[i]; for (int q = 0; u[q] && q < 14; q++) line[n++] = u[q]; }
+            line[n] = 0;
+            gf_draw_text(px + 12, ry, line, n, 1, ink, 0, 1, 0);
+        }
+    } else if (ui_sidebar == 2) {
+        if (fav_n == 0) gf_draw_text(px + 12, ly, "Aucun favori - Ctrl+D", 21, 1, dim, 0, 1, 0);
+        for (int i = 0; i < fav_n && i < 8; i++) {
+            int ry = ly + i * 24;
+            gf_rrect_fill(px + 8, ry, 18, 18, 5, 0x4cc2ff);
+            const char *tt = fav_title[i][0] ? fav_title[i] : favs[i];
+            gfx_text_clip(px + 32, ry + 1, tt, 1, ink, pw - 42);
+        }
+    } else if (ui_sidebar == 3) {
+        if (recent_n == 0) gf_draw_text(px + 12, ly, "Historique vide", 15, 1, dim, 0, 1, 0);
+        for (int i = 0; i < recent_n && i < 9; i++) {
+            int ry = ly + i * 24;
+            gfx_mask(px + 10, ry + 4, ico_clock, 9, dim);
+            const char *tt = recent_title[i][0] ? recent_title[i] : recent_url[i];
+            gfx_text_clip(px + 26, ry + 1, tt, 1, ink, pw - 36);
+        }
+    } else {
+        gfx_sidebar_dl_rows = dl_n;
+        if (dl_n == 0) gf_draw_text(px + 12, ly, "Aucun telechargement", 20, 1, dim, 0, 1, 0);
+        for (int i = 0; i < dl_n && i < 9; i++) {
+            int ry = ly + i * 24;
+            gfx_mask(px + 10, ry + 4, ico_dl, 8, dim);
+            gfx_text_clip(px + 26, ry + 1, dl_name[i], 1, ink, pw - 36);
+            char sb[24]; int sn = 0;
+            unsigned long v = dl_size[i];
+            char d[16]; int dn = 0;
+            if (v == 0) d[dn++] = '0';
+            while (v > 0 && dn < 15) { d[dn++] = (char)('0' + v % 10); v /= 10; }
+            while (dn > 0) sb[sn++] = d[--dn];
+            sb[sn++] = ' '; sb[sn++] = 'o'; sb[sn] = 0;
+            gf_draw_text(px + 12, ry + 12, sb, sn, 0, dim, 0, 0, 0);
+        }
+    }
+}
+
+static int gfx_sidebar_click(int x, int y)
+{
+    int y0 = GFX_BODY_Y;
+    if (y < y0 || y >= GFX_H) return 0;
+    if (x < 34) {
+        int i = (y - (y0 + 8)) / 34;
+        if (i < 0 || i > 3) return 1;
+        int which = i + 1;
+        if (ui_sidebar == which) {
+            ui_sidebar = 0;
+            log_str("browser: sidebar close", "");
+        } else {
+            ui_sidebar = which;
+            char lb[64];
+            unsigned n = wc_app_str(lb, 0, "browser: sidebar open ");
+            n = wc_app_dec(lb, n, (unsigned long)which);
+            lb[n++] = '\n';
+            wc_write(STDOUT_FILENO, lb, n);
+        }
+        render_screen();
+        return 1;
+    }
+    if (!ui_sidebar) return 0;
+    int px = 35, pw = 214;
+    if (x >= px + pw - 30 && x < px + pw && y >= y0 && y < y0 + 32) {
+        ui_sidebar = 0;
+        log_str("browser: sidebar close", "");
+        render_screen();
+        return 1;
+    }
+    if (x < px || x >= px + pw) return 0;
+    int ly = y0 + 46;
+    if (ui_sidebar == 2) {
+        int idx = (y - ly) / 24;
+        if (idx >= 0 && idx < fav_n && idx < 8) {
+            char u[BR_URL_MAX];
+            scopy(u, sizeof u, favs[idx]);
+            ui_sidebar = 0;
+            say_url("browser: favorites page click ", u);
+            fetch_url(u, 0);
+        }
+    } else if (ui_sidebar == 3) {
+        int idx = (y - ly) / 24;
+        if (idx >= 0 && idx < recent_n && idx < 9) {
+            char u[BR_URL_MAX];
+            scopy(u, sizeof u, recent_url[idx]);
+            ui_sidebar = 0;
+            fetch_url(u, 0);
+        }
+    } else if (ui_sidebar == 4) {
+        int idx = (y - ly) / 24;
+        if (idx >= 0 && idx < dl_n && idx < 9) {
+            ui_sidebar = 0;
+            dl_sel = idx;
+            dl_open_entry(idx);
+        }
+    } else if (ui_sidebar == 1) {
+        ui_sidebar = 0;
+        addr_edit = 1;
+        page_mode = 0;
+        addr_len = 0;
+        addr[0] = '\0';
+        log_str("browser: address click", "");
+        render_screen();
+    }
+    return 1;
+}
+
+struct gfx_nt_item { const char *url; const char *title; };
+static struct gfx_nt_item gfx_nt_items[8];
+static int gfx_nt_n;
+
+static int gfx_nt_build(void)
+{
+    int n = 0;
+    for (int pass = 0; pass < 2 && n < 8; pass++) {
+        int cnt = pass ? recent_n : fav_n;
+        for (int i = 0; i < cnt && n < 8; i++) {
+            const char *u = pass ? recent_url[i] : favs[i];
+            const char *t = pass ? recent_title[i] : fav_title[i];
+            if (!u[0]) continue;
+            int dup = 0;
+            for (int k = 0; k < n; k++) if (seq(gfx_nt_items[k].url, u)) { dup = 1; break; }
+            if (dup) continue;
+            gfx_nt_items[n].url = u;
+            gfx_nt_items[n].title = (t && t[0]) ? t : u;
+            n++;
+        }
+    }
+    gfx_nt_n = n;
+    return n;
+}
+
+static void gfx_draw_newtab(void)
+{
+    static int last_theme = -1;
+    int dark = gfx_theme_dark();
+    if (dark != last_theme) {
+        last_theme = dark;
+        log_str(dark ? "browser: newtab theme dark" : "browser: newtab theme light", "");
+    }
+    int y0 = GFX_BODY_Y;
+    uint32_t bg = dark ? 0x1f1f1f : 0xf3f3f3;
+    uint32_t card = dark ? 0x2d2d2d : 0xffffff;
+    uint32_t border = dark ? 0x3d3d3d : 0xd6d6d6;
+    uint32_t ink = dark ? 0xf2f2f2 : 0x1a1a1a;
+    uint32_t dim = dark ? 0x9c9c9c : 0x5a5a5a;
+    gf_fill(0, y0, GFX_W, GFX_BODY_H, bg);
+    /* Edge-style gradient banner */
+    if (dark) gf_grad_fill(0, y0, GFX_W, 62, 0, 0x0b3d66, 0x1f6f9c, 135);
+    else gf_grad_fill(0, y0, GFX_W, 62, 0, 0x0f6cbd, 0x3aa0d8, 135);
+    gf_draw_text(48, y0 + 14, "Nouvel onglet", 13, 2, 0xffffff, 1, 0, 0);
+    gf_draw_text(48, y0 + 36, "WindClone Edge", 14, 0, 0xdcefff, 0, 0, 0);
+    /* Big centred search field */
+    int sx = 124, sy = y0 + 78, sw = 400, sh = 32;
+    int focus = addr_edit && addr[0];
+    gf_rrect_fill(sx + 2, sy + 3, sw, sh, 16, dark ? 0x141414 : 0xd0d6dd);
+    gf_rrect_fill(sx, sy, sw, sh, 16, dark ? 0x2d2d2d : 0xffffff);
+    gf_rrect_border(sx, sy, sw, sh, 16, 1, focus ? 0x0f6cbd : border);
+    gfx_mask(sx + 12, sy + 11, ico_search, 9, dim);
+    if (addr[0]) {
+        gfx_text_clip(sx + 28, sy + 8, addr, 1, ink, sw - 44);
+        int tw = gf_text_w(addr, slen(addr), 1, 0);
+        if (tw < sw - 48) gf_fill(sx + 28 + tw + 1, sy + 8, 1, 15, 0x0f6cbd);
+    } else {
+        const char *ph = "Rechercher sur le Web";
+        gf_draw_text(sx + 28, sy + 8, ph, slen(ph), 1, dim, 0, 0, 0);
+    }
+    /* Shortcut grid with vignettes (4 x 2) */
+    int n = gfx_nt_build();
+    int gx = 129, gy = y0 + 124, tw = 88, th = 64, gap = 12;
+    static const char *const def_t[8] = {
+        "Ajouter un favori", "Actualites", "Meteo", "Sports",
+        "Jeux", "Courrier", "Cartes", "Traduction"
+    };
+    static const uint32_t pal[8] = {
+        0x2563eb, 0x0f766e, 0x7c3aed, 0xb45309,
+        0xbe123c, 0x0369a1, 0x4d7c0f, 0x6d28d9
+    };
+    for (int i = 0; i < 8; i++) {
+        int cx = gx + (i % 4) * (tw + gap);
+        int cy = gy + (i / 4) * (th + 10);
+        gf_rrect_fill(cx + 1, cy + 2, tw, th, 8, dark ? 0x151515 : 0xdfe3e8);
+        gf_rrect_fill(cx, cy, tw, th, 8, card);
+        gf_rrect_border(cx, cy, tw, th, 8, 1, border);
+        if (i < n) {
+            const char *tt = gfx_nt_items[i].title;
+            unsigned h = 2166136261u;
+            for (const char *q = gfx_nt_items[i].url; *q; q++) h = (h ^ (unsigned char)*q) * 16777619u;
+            uint32_t c = pal[h & 7];
+            gf_rrect_fill(cx + 29, cy + 7, 30, 30, 9, c);
+            char ch[2];
+            ch[0] = tt[0] ? tt[0] : 'W';
+            if (ch[0] >= 'a' && ch[0] <= 'z') ch[0] = (char)(ch[0] - 32);
+            ch[1] = 0;
+            gf_draw_text(cx + 40, cy + 12, ch, 1, 2, 0xffffff, 1, 0, 0);
+            gfx_text_clip(cx + 5, cy + 44, tt, 0, ink, tw - 10);
+        } else if (i == n) {
+            gfx_mask(cx + 40, cy + 13, ico_plus, 9, dim);
+            const char *ad = "Ajouter un favori";
+            gf_draw_text(cx + 5, cy + 46, ad, slen(ad), 0, dim, 0, 0, 0);
+        } else if (n == 0 && i < 8) {
+            uint32_t c = pal[i & 7];
+            gf_rrect_fill(cx + 29, cy + 7, 30, 30, 9, c);
+            char ch[2]; ch[0] = def_t[i][0]; ch[1] = 0;
+            gf_draw_text(cx + 41, cy + 13, ch, 1, 1, 0xffffff, 1, 0, 0);
+            char tl[16]; int tn = 0;
+            for (const char *q = def_t[i]; *q && tn < 15; q++) tl[tn++] = *q;
+            tl[tn] = 0;
+            gfx_text_clip(cx + 5, cy + 44, tl, 0, ink, tw - 10);
+        }
+    }
+    const char *hint = "Ctrl+T nouvel onglet  -  Ctrl+L adresse  -  Ctrl+D favori  -  F5 actualiser";
+    gf_draw_text(16, GFX_H - 16, hint, slen(hint), 0, dim, 0, 0, 0);
+}
+
+static int gfx_newtab_click(int x, int y)
+{
+    if (!ui_newtab) return 0;
+    int y0 = GFX_BODY_Y;
+    /* search field */
+    if (x >= 124 && x < 524 && y >= y0 + 78 && y < y0 + 110) {
+        addr_edit = 1;
+        page_mode = 0;
+        log_str("browser: newtab search click", "");
+        render_screen();
+        return 1;
+    }
+    int gx = 129, gy = y0 + 124, tw = 88, th = 64, gap = 12;
+    for (int i = 0; i < 8; i++) {
+        int cx = gx + (i % 4) * (tw + gap);
+        int cy = gy + (i / 4) * (th + 10);
+        if (x >= cx && x < cx + tw && y >= cy && y < cy + th) {
+            if (i < gfx_nt_n) {
+                char u[BR_URL_MAX];
+                scopy(u, sizeof u, gfx_nt_items[i].url);
+                ui_newtab = 0;
+                ui_sidebar = 0;
+                addr_edit = 0;
+                page_mode = 1;
+                say_url("browser: newtab shortcut click ", u);
+                fetch_url(u, 0);
+            }
+            return 1;
+        }
+    }
+    return 1;                    /* clicks on the new-tab page never fall to suggestions */
+}
+
 static int gfx_present(void)
 {
     if (img_mode && img_loaded) return 0;
@@ -1081,7 +1448,10 @@ static int gfx_present(void)
         if (sp < 0) sp = 0;
     }
     gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
-    if (dl_open) {
+    if (ui_newtab && !img_mode) {
+        gfx_draw_newtab();
+        if (addr_edit && addr[0]) gfx_draw_suggest();
+    } else if (dl_open) {
         gfx_draw_downloads();
     } else if (fav_page && page_mode) {
         gfx_draw_favorites();
@@ -1107,6 +1477,19 @@ static int gfx_present(void)
         }
     } else {
         gfx_draw_suggest();
+    }
+    if (!img_mode) gfx_draw_sidebar();
+    if (ui_hover_url[0] && !menu_open && !popup_open && page_mode && !addr_edit) {
+        char tip[72];
+        int tn = 0;
+        for (int q = 0; ui_hover_url[q] && tn < 69; q++) tip[tn++] = ui_hover_url[q];
+        tip[tn] = 0;
+        int tw = gf_text_w(tip, tn, 0, 0);
+        if (tw > 360) tw = 360;
+        gf_rrect_fill(6, GFX_H - 22, tw + 16, 18, 5, 0x1f1f1f);
+        gf_rrect_border(6, GFX_H - 22, tw + 16, 18, 5, 1, 0x5a5a5a);
+        gfx_text_clip(14, GFX_H - 20, tip, 0, 0xf0f0f0, tw);
+        gf_clip_set(0, 0, GFX_W, GFX_H);
     }
     if (menu_open) gfx_draw_menu();
     if (popup_open) gfx_draw_popup();
@@ -1144,11 +1527,14 @@ static void gfx_hover_log(const char *tag, int node, int trans, int t)
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
 
+static int gfx_link_at_screen(int x, int y, char *out, int cap);
+
 static void gfx_hover_update(const struct wc_pointer_info *pi)
 {
     if (!page_mode || fav_page || dl_open || addr_edit || img_mode || g_site_kind || field_active) {
         if (g_hover_node != -1 && page_mode) {
             g_hover_node = -1;
+            ui_hover_url[0] = '\0';
             g_hover_progress = 256;
             g_hover_anim_ticks = 0;
             g_hover_last_x = g_hover_last_y = -1000;
@@ -1166,6 +1552,21 @@ static void gfx_hover_update(const struct wc_pointer_info *pi)
         g_hover_last_x = pi->x;
         g_hover_last_y = y;
         int nh = inside ? g_hover_at(pi->x, py) : -1;
+        int had_url = ui_hover_url[0] != '\0';
+        ui_hover_url[0] = '\0';
+        if (inside) {
+            char hu[BR_URL_MAX];
+            if (gfx_link_at_screen(pi->x, pi->y, hu, sizeof hu))
+                scopy(ui_hover_url, sizeof ui_hover_url, hu);
+        }
+        int has_url = ui_hover_url[0] != '\0';
+        if (has_url != had_url) {
+            g_dirty = 1;
+            render_screen();
+            g_hover_last_x = pi->x;
+            g_hover_last_y = y;
+            return;
+        }
         if (nh != g_hover_node) {
             g_hover_node = nh;
             g_hover_progress = 0;

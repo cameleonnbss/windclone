@@ -19704,6 +19704,155 @@ def run_edgefin_scenario(iso, shot=None):
     print("    ok: edgefin -> cookies, suggestions, telechargements, cache, about: restaure et Ctrl+Maj+clic")
 
 
+def run_edgechrome_scenario(iso, shot=None):
+    """Edge-like chrome (0.1.586): new-tab page, omnibox, favorites bar,
+    sidebar, three-dot menu with submenu, hover URL pill, page context menu,
+    and keyboard shortcuts Ctrl+T/W/Tab/L/D, F5."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-edgechrome-")
+    with open(os.path.join(webdir, "p1.html"), "w") as fh:
+        fh.write('<html><head><title>Page Un</title><style>'
+                 'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
+                 'a{color:#0645ad}</style></head><body>'
+                 '<p><a href="http://10.0.2.2:8080/p2.html">LINKDEUX</a></p>'
+                 '<p>Contenu de Page Un.</p></body></html>')
+    with open(os.path.join(webdir, "p2.html"), "w") as fh:
+        fh.write('<html><head><title>Page Deux</title><style>'
+                 'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
+                 '</style></head><body><p>Contenu de Page Deux.</p></body></html>')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("edgechrome")
+    log, monp, qmpp = ("/tmp/wc-edgechrome.log", "/tmp/wc-edgechrome-mon",
+                       "/tmp/wc-edgechrome-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    ox, oy = 164, 106
+    def cclick(cx, cy):
+        mon.click(ox + cx, oy + cy)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # 1. Start the browser with no URL: Edge new-tab page.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "browser about:home\n")
+        _settings_wait_after(log, mark, r"browser: newtab shortcuts \d+", 90)
+        _settings_wait_after(log, mark, r"browser: newtab theme (light|dark)", 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-edgechrome-newtab.png")
+        # 2. Ctrl+L, load page 1, Ctrl+D favorite, F5 reload.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"browser: shortcut ctrl\+l", 15)
+        time.sleep(0.25)
+        mon.type_text("http://10.0.2.2:8080/p1.html\n")
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        _settings_wait_after(log, mark, r"browser: at http://10\.0\.2\.2:8080/p1\.html", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-d")
+        _settings_wait_after(log, mark, r"browser: favorite http://10\.0\.2\.2:8080/p1\.html", 20)
+        mark = _log_size(log)
+        mon.key("f5")
+        _settings_wait_after(log, mark, r"browser: reload f5", 15)
+        _settings_wait_after(log, mark, r"browser: title Page Un", 60)
+        time.sleep(0.6)
+        if shot:
+            _shot_png(mon, shot)
+        # 3. Hover a link: URL pill at the bottom left.
+        mon.move_to(ox + 60, oy + 92)
+        time.sleep(1.2)
+        _shot_png(mon, "/tmp/wc-edgechrome-tooltip.png")
+        # 4. Right click on the page body: context menu.
+        mark = _log_size(log)
+        mon.right_click(ox + 300, oy + 200)
+        _settings_wait_after(log, mark, r"browser: page menu open", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgechrome-context.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        time.sleep(0.5)
+        # 5. Sidebar rail: Rechercher, Collections, Historique, Telechargements.
+        mark = _log_size(log)
+        cclick(17, 100)
+        _settings_wait_after(log, mark, r"browser: sidebar open 1", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgechrome-sidebar.png")
+        for which, cy in ((2, 134), (3, 168), (4, 202)):
+            mark = _log_size(log)
+            cclick(17, cy)
+            _settings_wait_after(log, mark, r"browser: sidebar open %d" % which, 15)
+            time.sleep(0.35)
+        mark = _log_size(log)
+        cclick(17, 202)
+        _settings_wait_after(log, mark, r"browser: sidebar close", 15)
+        # 6. Three-dot menu, Zoom submenu, then a direct menu entry.
+        mark = _log_size(log)
+        cclick(574, 43)
+        _settings_wait_after(log, mark, r"browser: menu open", 15)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-edgechrome-menu.png")
+        mark = _log_size(log)
+        cclick(500, 185)             # row 5 = Zoom
+        _settings_wait_after(log, mark, r"browser: menu submenu open", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-edgechrome-submenu.png")
+        mark = _log_size(log)
+        cclick(278, 189)             # submenu item Zoom +
+        _settings_wait_after(log, mark, r"browser: menu sub click 1", 15)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        cclick(574, 43)
+        _settings_wait_after(log, mark, r"browser: menu open", 15)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        cclick(500, 91)              # row 1 = Favoris
+        _settings_wait_after(log, mark, r"browser: menu click 2", 15)
+        _settings_wait_after(log, mark, r"browser: favorites page", 20)
+        time.sleep(0.4)
+        # 7. Keyboard shortcuts: Ctrl+T, Ctrl+W, Ctrl+Tab.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-t")
+        _settings_wait_after(log, mark, r"browser: tab new 2/2", 20)
+        _settings_wait_after(log, mark, r"browser: home about:home", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-w")
+        _settings_wait_after(log, mark, r"browser: tab close onglets 1", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-t")
+        _settings_wait_after(log, mark, r"browser: tab new 2/2", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-tab")
+        _settings_wait_after(log, mark, r"browser: tab switch 1/2", 20)
+        time.sleep(0.5)
+        # 8. Tab strip UI: + button and close X on the active tab.
+        mark = _log_size(log)
+        cclick(254, 13)
+        _settings_wait_after(log, mark, r"browser: tab new click", 15)
+        _settings_wait_after(log, mark, r"browser: tab new 3/3", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        cclick(343, 12)
+        _settings_wait_after(log, mark, r"browser: tab close click 3", 15)
+        _settings_wait_after(log, mark, r"browser: tab close onglets 2", 20)
+        time.sleep(0.5)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: edgechrome -> nouvel onglet, barre laterale, menu, info-bulle, "
+          "menu contextuel et raccourcis Ctrl+T/W/Tab/L/D, F5")
+
+
 def run_edgenav_scenario(iso, shot=None):
     """Session restore with several tabs and clearable history (0.1.584)."""
     webdir = tempfile.mkdtemp(prefix="wcweb-edgenav-")
@@ -28124,6 +28273,7 @@ def main():
             ("edgemidlink", run_edgemidlink_scenario),
             ("edgetabbg", run_edgetabbg_scenario),
             ("edgefin", run_edgefin_scenario),
+            ("edgechrome", run_edgechrome_scenario),
             ("edgenav", run_edgenav_scenario),
             ("edgemods", run_edgemods_scenario),
             ("edgecss", run_edgecss_scenario),

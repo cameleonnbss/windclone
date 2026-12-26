@@ -21,7 +21,7 @@
 
 #define GFX_W 612
 #define GFX_H 368
-#define GFX_BODY_Y 55
+#define GFX_BODY_Y 78
 #define GFX_BODY_H (GFX_H - GFX_BODY_Y)
 
 /* --- canvas ----------------------------------------------------------- */

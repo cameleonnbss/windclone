@@ -119,6 +119,23 @@ aucun force push.
   clic milieu sur favori/historique ne fait pas encore de nouvel onglet
   dedie.
 
+| 2026-12-26 | navigateur | Issue #58 — refonte UI Edge : fenetre, nouvel onglet, barre laterale, menu, menu contextuel, info-bulle, raccourcis | `src/user/browser.c`, `src/user/browser_gfx_ui.c`, `src/user/browser_gfx.c`, `src/kernel/drivers/keyboard.c` (retouche F5 documentee), `src/kernel/include/version.h`, `Makefile` (restauration structure), `src/kernel/include/{wcabi,http}.h`, `src/kernel/net/http.c`, `src/kernel/kernel/syscall.c` (deplacement cookies), `tools/qemu-desktop.py`, `tools/local-test.sh`, `docs/BROWSER.md`, `docs/CREDITS.md`, `docs/COORDINATION.md`, `captures/edge-*.png` | 0.1.586 | livre sur `main`, ISO reconstruite, scenario `edgechrome` vert, captures reelles, `make test-cxx` vert |
+
+
+### Note lot navigateur 0.1.586 (retouche noyau minimale et integration)
+
+- `src/kernel/drivers/keyboard.c` : F5 pousse aussi la sequence CSI `ESC[15~`
+  dans la file clavier, en plus de `WC_SYS_REFRESH` ; le navigateur logue
+  `browser: reload f5` et recharge la page. Aucun autre fichier noyau touche.
+- Apres la fusion 0.1.585, le `Makefile` et les fichiers cookies de l'ancienne
+  arborescence avaient ecrase la structure noyau ; ce lot restaure le
+  `Makefile` restructure, deplace `SYS_COOKIE_CTL 109` / `http_cookie_delete` /
+  `http_cookie_clear_site` dans `src/kernel/include` et `src/kernel/net` et
+  supprime les doublons racine.
+- Moteur HTML/CSS maison conserve pour ce lot ; litehtml (BSD-3) et
+  libcss/libdom/libparserutils/libwapcaplet/hubbub (MIT) sont evalues dans
+  `docs/CREDITS.md`, port non commence.
+
 ## Reste à faire (jeux / .exe)
 
 - Aucun fichier `wincraft*` touché par le lot jeux/.exe.

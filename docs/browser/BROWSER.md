@@ -48,6 +48,31 @@ est visible.
   la liste `[history]` est videe et sauvegardee. Scenario `edgenav`, capture
   `captures/edge-nav.png`.
 
+- 0.1.586 : refonte visuelle et comportementale style Edge (cap de Matt) :
+  fenetre complete avec barre de titre et bande d'onglets integree (onglet
+  actif arrondi, favicon, croix, bouton +), boutons reduire/agrandir/fermer
+  a droite ; barre d'outils large (precedent, suivant, recharger, accueil,
+  omnibox avec loupe et cadenas, etoile, collections, profil, menu trois
+  points) ; barre de favoris horizontale ; page Nouvel onglet (grand champ
+  de recherche centre, grille de raccourcis a vignettes, bandeau degrade,
+  theme clair/sombre lu dans `/settings.ini`) ; barre laterale Edge
+  (Rechercher, Collections, Historique, Telechargements) avec panneau qui
+  recouvre la page sans la casser ; menu trois points groupe avec raccourcis
+  clavier a droite et sous-menus Zoom / Plus d'outils ; menu contextuel de
+  page (Precedent, Suivant, Actualiser, Enregistrer la page, Cookies du site) ;
+  info-bulle d'URL en bas a gauche au survol ; raccourcis Ctrl+T, Ctrl+W,
+  Ctrl+Tab, Ctrl+L, Ctrl+D, F5 (retouche noyau : `keyboard.c` emet aussi
+  `ESC[15~` pour F5). Scenario `edgechrome`, captures
+  `captures/edge-window.png`, `captures/edge-newtab.png`,
+  `captures/edge-sidebar.png`, `captures/edge-menu.png`,
+  `captures/edge-submenu.png`, `captures/edge-tooltip.png`,
+  `captures/edge-context.png`. Moteur HTML/CSS maison conserve ; evaluation
+  de litehtml et des bibliotheques NetSurf dans `docs/CREDITS.md`.
+- 0.1.586 (correctif d'integration) : remise en place de l'arborescence
+  noyau (`src/kernel/include`, `src/kernel/net`, `src/kernel/kernel`), du
+  `Makefile` restructure et des ajouts cookies (`SYS_COOKIE_CTL 109`) dans
+  les bons fichiers apres la fusion precedente.
+
 ## Deja present avant ces lots (0.1.528 a 0.1.537)
 
 Chrome Edge (onglets, boutons retour/avance/recharger/arreter, favoris,
