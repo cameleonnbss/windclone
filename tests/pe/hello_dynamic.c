@@ -132,6 +132,52 @@ int WINAPI WinMainCRTStartup(void)
         say("\n");
     }
 
+    /* v0.1.588: GetLastError/SetLastError, system DLL handle and ordinal. */
+    SetLastError(42);
+    if (GetLastError() == 42)
+        say("pe-dynamic: last-error set/get ok\n");
+    else
+        say("pe-dynamic: last-error set/get FAILED\n");
+    SetLastError(0);
+    if (LoadLibraryA("NoSuchDll.dll") == 0 && GetLastError() == 126)
+        say("pe-dynamic: last-error 126 on missing dll\n");
+    else
+        say("pe-dynamic: last-error missing dll FAILED\n");
+    HINSTANCE hk = LoadLibraryA("kernel32.dll");
+    if (hk != 0)
+        say("pe-dynamic: system dll kernel32.dll loaded\n");
+    else
+        say("pe-dynamic: system dll kernel32.dll FAILED\n");
+    {
+        typedef UINT (WINAPI *TickFn)(void);
+        TickFn tk = (TickFn)GetProcAddress(hk, "GetTickCount");
+        if (tk != 0 && tk() > 0)
+            say("pe-dynamic: GetProcAddress kernel32!GetTickCount ok\n");
+        else
+            say("pe-dynamic: GetProcAddress kernel32 FAILED\n");
+        TickFn tk2 = (TickFn)GetProcAddress(hk, (LPCSTR)(ULONG_PTR)12);
+        if (tk2 != 0 && tk2 == tk)
+            say("pe-dynamic: GetProcAddress ordinal 12 ok\n");
+        else
+            say("pe-dynamic: GetProcAddress ordinal 12 FAILED\n");
+    }
+    if (GetProcAddress(hk, "NoSuchExport") == 0 && GetLastError() == 127)
+        say("pe-dynamic: last-error 127 on missing export\n");
+    else
+        say("pe-dynamic: last-error missing export FAILED\n");
+    if (FreeLibrary(hk))
+        say("pe-dynamic: system FreeLibrary ok\n");
+    else
+        say("pe-dynamic: system FreeLibrary FAILED\n");
+    {
+        HANDLE miss = CreateFileA("/tmp/no_such_pe_file.txt", GENERIC_READ, 0, 0,
+                                  OPEN_EXISTING, 0, 0);
+        if (miss == INVALID_HANDLE_VALUE && GetLastError() == 2)
+            say("pe-dynamic: last-error 2 on missing file\n");
+        else
+            say("pe-dynamic: last-error missing file FAILED\n");
+    }
+
     WNDCLASSA wc;
     wc.style = 0;
     wc.lpfnWndProc = WndProc;

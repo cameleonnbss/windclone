@@ -12,5 +12,6 @@ void tetris_key(int ch);
 int  tetris_frame(void);          /* per desktop frame: raw keys + gravity */
 int  tetris_wants_frame(void);    /* 1 when the board needs a repaint */
 int  tetris_captures_mouse(void);
+void tetris_focus_lost(void);   /* drain raw keys and pause on focus loss */
 
 #endif

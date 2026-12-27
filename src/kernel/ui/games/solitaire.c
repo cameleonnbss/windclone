@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include "solitaire.h"
 #include "gfx.h"
+#include "keyboard.h"
 #include "serial.h"
 #include "string.h"
 #include "timer.h"
@@ -425,4 +426,12 @@ void solitaire_close(void)
     if (!active) return;
     active = 0;
     slog("closed");
+}
+
+void solitaire_focus_lost(void)
+{
+    if (!active) return;
+    while (keyboard_take_raw() >= 0) { }
+    sel_kind = 0;
+    slog("focus lost");
 }

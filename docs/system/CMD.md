@@ -91,19 +91,24 @@ Prouvé par `/tmp/lot3.bat` dans l'ISO (scénario `lot3`, capture
 
 - `tasklist` lit la vraie table des processus du noyau (pid, parent, état,
   mémoire, ticks CPU).
-- `taskkill /pid N` tue réellement un processus vivant (refusé pour le pid du
-  shell ou un pid inexistant).
+- `taskkill /pid N [/f]` et `/im nom [/f]` tuent réellement un processus vivant
+  (refusé pour le pid du shell ou un pid inexistant). `/f` est accepté :
+  l'arrêt est déjà immédiat (même chemin que Task Manager).
 - `reg add <clé> /v <nom> /d <valeur>`, `reg query <clé> [/v <nom>]`,
-  `reg delete <clé> [/v <nom>]` : registre simple en mémoire (8 valeurs,
-  clé 47 caractères, nom 23, valeur 47). **Volatile** : perdu au redémarrage,
-  ce n'est pas une ruche Windows ni un fichier `NTUSER.DAT`.
-- `sc query [nom]` : liste les sous-systèmes réels de WindClone (`AudioSrv`,
-  `Dhcp`, `WindCloneFS`, `WindMgr`) avec un état `RUNNING` ; inconnu → 1060.
-  `sc start`/`sc stop` **ne pilotent rien** : le shell affiche
-  `SIMULATION - aucun gestionnaire de services ; état inchangé` et renvoie 1.
-- `schtasks /create /tn <nom> /tr <commande>`, `/query`, `/delete /tn <nom>` :
-  tâches stockées en mémoire (4 maximum). **Simulées** : aucune tâche n'est
-  déclenchée à une heure donnée ; `/run` ne lance rien et le dit.
+  `reg delete <clé> [/v <nom>]` : registre persistant dans la ruche disque
+  `/registry.hive` (32 valeurs, clé 47 caractères, nom 23, valeur 47), avec
+  `reg export`/`reg import`. Il survit au redémarrage sur le même disque de
+  données ; ce n'est pas un fichier binaire `NTUSER.DAT`.
+- `sc query [nom]` : interroge l'état **réel** des sous-systèmes : `AudioSrv`
+  (`audio_present`), `Dhcp` (`net_link_up`), `WindCloneFS` (`disk_present`),
+  `WindMgr` (boucle bureau) ; chaque ligne porte `real=1` et l'état est
+  `RUNNING` ou `STOPPED` selon le matériel/le disque effectivement présent ;
+  inconnu → 1060. `sc start`/`sc stop` ne pilotent rien (aucun gestionnaire
+  de services) et renvoient 1.
+- `schtasks /create /tn <nom> /tr <commande>`, `/query [/tn <nom>]`,
+  `/delete /tn <nom>` : tâches persistantes dans `/schtasks.hive` (8 maximum),
+  relues au démarrage suivant. Aucune planification horaire réelle : `/run` ne
+  lance rien et le dit.
 - `net user|start|stop|view|share` : **simulation locale** affichée avant la
   réponse ; pas de domaine, pas de partage SMB, `stop` ne change rien.
 - `ping` : **simulation explicite**. Loopback (`127.0.0.1`/`localhost`) renvoie
@@ -118,13 +123,23 @@ Prouvé par `/tmp/lot3.bat` dans l'ISO (scénario `lot3`, capture
 
 ### Limites et différences avec Windows
 
-- `taskkill` n'accepte que `/pid` (pas `/im nom.exe`, `/f`, `/t`).
-- `ping` n'accepte ni `-n`, ni `-t`, ni taille de paquet, et ne renvoie pas
-  de vrai TTL/temps.
-- `reg` ne gère ni `regedit`, ni `HKCU` réel, ni `reg export/import` ; les
-  valeurs sont des chaînes simples.
-- `sc` et `schtasks` sont des façades de simulation : ils le disent dans leur
-  sortie et dans le journal série.
+- `taskkill` n'accepte pas `/t` (pas d'arbre d'enfants) ; `/f` est équivalent
+  à l'arrêt immédiat déjà utilisé.
+- `ping` reste une simulation : pas de vrai ICMP, ni temporisation réelle.
+- `reg` ne gère ni `regedit`, ni `HKCU` réel ; les valeurs sont des chaînes.
+- `sc start`/`stop` et `schtasks /run` ne pilotent rien (pas de gestionnaire
+  de services ni de planificateur horaire) ; `sc query` et `schtasks /query`
+  lisent l'état réel et la ruche disque.
+
+## Lot 6 — outils système réels (0.1.589)
+
+Prouvé par `/tmp/lot6.bat` puis `/tmp/lot6b.bat` après redémarrage sur le même
+même disque de données (scénario `lot6` de `tools/tests/cmd-test.py`, capture
+`captures/cmd-lot6.png`) : `reg add` et `schtasks /create` écrits dans
+`/registry.hive` et `/schtasks.hive`, relus après reboot, puis supprimés ;
+`sc query AudioSrv|WindCloneFS|WindMgr|Dhcp` renvoie l'état réel (`real=1`) ;
+`tasklist` montre les PID réels ; `run sleep 30` suivi de `taskkill /f /pid N`
+arrête réellement le processus (PID disparu de `tasklist`).
 
 ## Lot 4 — scripts batch réalistes (0.1.580)
 

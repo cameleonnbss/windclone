@@ -83,6 +83,7 @@ struct win32_state {
     int quit_posted;
     int paint_posted;
     int last_win;          /* most recently created window, for GetMessage */
+    uint32_t last_error;   /* GetLastError / SetLastError (v0.1.588) */
     /* upcall state */
     int cb_active;
     int cb_kind;
@@ -689,6 +690,30 @@ static void copy_str(char *dst, unsigned cap, const char *src)
     dst[i] = '\0';
 }
 
+/* v0.1.588: LoadLibraryA("kernel32.dll"|"user32.dll"|"gdi32.dll"|"win32.dll")
+ * returns the WIN32.DLL handle, as Windows returns a handle to its own system
+ * DLL. The comparison ignores case and any directory prefix. */
+static int win32_system_dll(const char *raw)
+{
+    const char *base = raw;
+    for (const char *p = raw; *p; p++)
+        if (*p == '/' || *p == '\\' || *p == ':')
+            base = p + 1;
+    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "win32.dll" };
+    for (unsigned n = 0; n < 4; n++) {
+        const char *a = base, *b = names[n];
+        while (*a && *b) {
+            char ca = *a, cb = *b;
+            if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+            if (ca != cb) break;
+            a++; b++;
+        }
+        if (*a == '\0' && *b == '\0')
+            return 1;
+    }
+    return 0;
+}
+
 static struct win32_class *class_for(uint64_t id)
 {
     for (unsigned i = 0; i < WIN32_MAX_CLASSES; i++)
@@ -798,12 +823,18 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     case WIN32_API_HeapFree:
         return 1;
-    case WIN32_API_CreateFileA:
-        return (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5));
+    case WIN32_API_CreateFileA: {
+        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5));
+        if (fh == -1)
+            st.last_error = 2;              /* ERROR_FILE_NOT_FOUND */
+        return fh;
+    }
     case WIN32_API_ReadFile: {
         struct win32_file *fh = file_for(a1);
-        if (fh == NULL)
+        if (fh == NULL) {
+            st.last_error = 6;              /* ERROR_INVALID_HANDLE */
             return 0;
+        }
         uint64_t n = a3;
         if (n > 65536)
             n = 65536;
@@ -831,8 +862,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             (int64_t)a1 == (int64_t)STD_ERROR_HANDLE)
             return console_emit(a1, a2, a3, a4) ? 1 : 0;
         struct win32_file *fh = file_for(a1);
-        if (fh == NULL)
+        if (fh == NULL) {
+            st.last_error = 6;              /* ERROR_INVALID_HANDLE */
             return 0;
+        }
         uint64_t len = a3;
         if (len > 65536)
             return 0;
@@ -908,14 +941,31 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     case WIN32_API_GetTickCount:
         return (int64_t)(uint32_t)(timer_ticks() * 10);
+    case WIN32_API_GetLastError:
+        return (int64_t)st.last_error;
+    case WIN32_API_SetLastError:
+        st.last_error = (uint32_t)a1;
+        return 0;
 
     /* --- kernel32: dynamic DLL loading (v0.1.547) ---------------------- */
     case WIN32_API_LoadLibraryA: {
         char raw[128], norm[128], apps[160];
-        if (u_cstr(a1, raw, sizeof raw) < 0 || raw[0] == '\0')
+        if (u_cstr(a1, raw, sizeof raw) < 0 || raw[0] == '\0') {
+            st.last_error = 87;             /* ERROR_INVALID_PARAMETER */
             return 0;
-        if (win32_normalize_path(raw, norm, sizeof norm) != 0)
+        }
+        if (win32_system_dll(raw)) {
+            serial_write("win32: LoadLibraryA system '");
+            serial_write(raw);
+            serial_write("' -> ");
+            serial_write_hex(st.dll_base);
+            serial_write("\n");
+            return (int64_t)st.dll_base;
+        }
+        if (win32_normalize_path(raw, norm, sizeof norm) != 0) {
+            st.last_error = 123;            /* ERROR_INVALID_NAME */
             return 0;
+        }
         const char *path = norm;
         int bare = 1;
         for (unsigned i = 0; raw[i]; i++)
@@ -941,6 +991,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             serial_write("win32: LoadLibraryA failed '");
             serial_write(raw);
             serial_write("'\n");
+            st.last_error = 126;            /* ERROR_MOD_NOT_FOUND */
             return 0;
         }
         serial_write("win32: LoadLibraryA '");
@@ -973,6 +1024,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             serial_write("win32: GetProcAddress ");
             serial_write(name);
         } else {
+            st.last_error = 87;             /* ERROR_INVALID_PARAMETER */
             return 0;
         }
         serial_write(" -> ");
@@ -982,10 +1034,18 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             return (int64_t)addr;
         }
         serial_write("failed\n");
+        st.last_error = 127;                /* ERROR_PROC_NOT_FOUND */
         return 0;
     }
     case WIN32_API_FreeLibrary: {
         uint64_t entry = 0;
+        if (a1 == st.dll_base && a1 != 0) {
+            /* v0.1.588: the system DLL handle is not unloaded. */
+            serial_write("win32: FreeLibrary system ");
+            serial_write_hex(a1);
+            serial_write(" ignored\n");
+            return 1;
+        }
         if (!pe_find_dll(a1, &entry)) {
             serial_write("win32: FreeLibrary unknown handle ");
             serial_write_hex(a1);

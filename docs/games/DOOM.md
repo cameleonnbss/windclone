@@ -57,11 +57,31 @@ par un anneau de codes bruts (make/break, touches étendues E0) rempli par
 seconde. `exit()` (I_Quit / I_Error) fait un `longjmp` vers `doom_frame()` et
 le bureau ferme la fenêtre.
 
+## Souris relative et plein écran (0.1.590)
+
+Quand la fenêtre DOOM a le focus, le bureau appelle `mouse_capture(1)` et
+recentre le pointeur au centre de l'écran (`mouse_warp(W/2, H/2)`) à chaque
+image. Le pilote PS/2 (`src/modules/mouse.c`) accumule les deltas relatifs
+(`mouse_take_delta`) ; `doom_wc.c` les transmet au moteur par `DG_GetMouse`
+(`ev_mouse` dans `vendor/doom/i_input.c` : `data1` boutons bit0 gauche,
+bit1 droit, bit2 milieu, `data2` dx, `data3` -dy). Le journal série note
+`wm: doom mouse capture on`, `wm: doom mouse recenter x=512 y=384`,
+`doom: mouse dx=N dy=N btn=N`, `mouse: relative capture on/off`.
+
+Alt+Entrée (ou F11) bascule la fenêtre DOOM en plein écran simulé (rect
+0,0 écran entier, taskbar masquée) ; un second appui restaure le rect exact.
+Quand le focus quitte DOOM (Alt+Tab, réduction, fermeture), `doom_focus_lost`
+envoie les keyups des touches tenues, vide l'anneau de codes bruts et la file
+souris, relâche les boutons et la capture (`doom: focus lost`,
+`wm: game focus lost`, `wm: doom mouse capture off`), et la fenêtre sort du
+plein écran (`wm: fullscreen off`, `wm: game fullscreen off`).
+
 ## Tests
 
 ```sh
 . ~/os-tools/env.sh && make -j4
 python3 tools/tests/doom-test.py windclone.iso     # test E2E QEMU (~3 min)
+python3 tools/tests/gameinput-test.py windclone.iso # souris, fullscreen, focus (~2 min)
 ```
 
 Le test ouvre DOOM depuis l'icône du bureau, vérifie le chargement du WAD et

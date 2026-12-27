@@ -244,6 +244,19 @@ void tetris_close(void)
 
 int tetris_captures_mouse(void) { return 0; }
 
+void tetris_focus_lost(void)
+{
+    if (!active) return;
+    while (keyboard_take_raw() >= 0) { }
+    if (state == 0) {
+        state = 1;
+        dirty = 1;
+        tlog("focus lost paused");
+    } else {
+        tlog("focus lost");
+    }
+}
+
 void tetris_key(int ch)
 {
     /* Every key is read from the raw scancode ring in tetris_frame(); the

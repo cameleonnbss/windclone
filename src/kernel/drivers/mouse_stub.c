@@ -22,6 +22,9 @@ static struct {
     int (*x)(void);
     int (*y)(void);
     void (*warp)(int, int);
+    int (*take_delta)(int *, int *);
+    void (*capture)(int);
+    int (*captured)(void);
     int (*left)(void);
     int (*right)(void);
     int (*middle)(void);
@@ -43,6 +46,9 @@ static void mouse_bind(void)
     ops.x = module_find_symbol("ps2mouse", "mouse_x");
     ops.y = module_find_symbol("ps2mouse", "mouse_y");
     ops.warp = module_find_symbol("ps2mouse", "mouse_warp");
+    ops.take_delta = module_find_symbol("ps2mouse", "mouse_take_delta");
+    ops.capture = module_find_symbol("ps2mouse", "mouse_capture");
+    ops.captured = module_find_symbol("ps2mouse", "mouse_captured");
     ops.left = module_find_symbol("ps2mouse", "mouse_left");
     ops.right = module_find_symbol("ps2mouse", "mouse_right");
     ops.middle = module_find_symbol("ps2mouse", "mouse_middle");
@@ -68,6 +74,17 @@ int mouse_take_wheel(void) { mouse_bind(); return ops.take_wheel ? ops.take_whee
 int mouse_x(void) { mouse_bind(); return ops.x ? ops.x() : 0; }
 int mouse_y(void) { mouse_bind(); return ops.y ? ops.y() : 0; }
 void mouse_warp(int x, int y) { mouse_bind(); if (ops.warp) ops.warp(x, y); }
+int mouse_take_delta(int *dx, int *dy)
+{
+    mouse_bind();
+    if (ops.take_delta)
+        return ops.take_delta(dx, dy);
+    if (dx) *dx = 0;
+    if (dy) *dy = 0;
+    return 0;
+}
+void mouse_capture(int on) { mouse_bind(); if (ops.capture) ops.capture(on); }
+int mouse_captured(void) { mouse_bind(); return ops.captured ? ops.captured() : 0; }
 int mouse_left(void) { mouse_bind(); return ops.left ? ops.left() : 0; }
 int mouse_right(void) { mouse_bind(); return ops.right ? ops.right() : 0; }
 int mouse_middle(void) { mouse_bind(); return ops.middle ? ops.middle() : 0; }

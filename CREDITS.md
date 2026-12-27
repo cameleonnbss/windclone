@@ -141,3 +141,15 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 ## Lot 0.1.587 (Terminal Windows)
 
 - Aucune ressource tierce, police ou icone ajoutee : la selection du texte du terminal, le surlignage et le copier-coller sont du code original du projet (MIT).
+
+## Lot 0.1.588 (chargeur PE : erreurs et DLL systeme)
+
+- Aucune ressource tierce ajoutee : GetLastError/SetLastError, handle de DLL systeme et resolution par ordinal sont du code original du projet (MIT).
+
+## Lot 0.1.589 (outils systeme reels)
+
+- Aucune ressource tierce ajoutee : tasklist, taskkill, reg, sc et schtasks sont du code original WindClone (MIT).
+
+## Lot 0.1.590 (entrees jeux : souris relative, plein ecran, focus)
+
+- Aucune ressource tierce ajoutee : capture souris relative PS/2, recentrage, plein ecran simule des fenetres de jeu et gestion de la perte de focus sont du code original WindClone (MIT). Le moteur DOOM (`vendor/doom`, GPL-2.0) et le WAD Freedoom (BSD modifiee) restent ceux credites plus haut.

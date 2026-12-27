@@ -9,5 +9,6 @@ void solitaire_close(void);
 void solitaire_draw(int x, int y, int w, int h);
 void solitaire_click(int mx, int my, int button, int wx, int wy, int ww, int wh);
 void solitaire_key(int ch);
+void solitaire_focus_lost(void);   /* drop selection and raw keys on blur */
 
 #endif

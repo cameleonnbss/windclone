@@ -320,6 +320,32 @@ def main():
         require(r"pe-dynamic: FreeLibrary ok", start=mark, what="FreeLibrary ok")
         require(r"win32: FreeLibrary 0x51000000", start=mark,
                 what="FreeLibrary unmapped the DLL")
+        require(r"win32: LoadLibraryA failed 'NoSuchDll\.dll'", start=mark,
+                what="LoadLibraryA refuses a missing DLL")
+        require(r"win32: LoadLibraryA system 'kernel32\.dll' -> 0x50000000", start=mark,
+                what="LoadLibraryA returns the WIN32.DLL handle for kernel32.dll")
+        require(r"win32: GetProcAddress GetTickCount -> 0x5000[0-9a-f]+", start=mark,
+                what="GetProcAddress resolves kernel32!GetTickCount in WIN32.DLL")
+        require(r"win32: GetProcAddress ordinal 12 -> 0x5000[0-9a-f]+", start=mark,
+                what="GetProcAddress resolves an API number as an ordinal")
+        require(r"win32: FreeLibrary system 0x50000000 ignored", start=mark,
+                what="FreeLibrary leaves the system DLL mapped")
+        require(r"pe-dynamic: last-error set/get ok", start=mark,
+                what="SetLastError/GetLastError agree (42)")
+        require(r"pe-dynamic: last-error 126 on missing dll", start=mark,
+                what="LoadLibraryA failure sets ERROR_MOD_NOT_FOUND (126)")
+        require(r"pe-dynamic: system dll kernel32\.dll loaded", start=mark,
+                what="LoadLibraryA(kernel32.dll) succeeded in ring 3")
+        require(r"pe-dynamic: GetProcAddress kernel32!GetTickCount ok", start=mark,
+                what="GetTickCount called through the system handle")
+        require(r"pe-dynamic: GetProcAddress ordinal 12 ok", start=mark,
+                what="ordinal 12 returns the same GetTickCount address")
+        require(r"pe-dynamic: last-error 127 on missing export", start=mark,
+                what="GetProcAddress failure sets ERROR_PROC_NOT_FOUND (127)")
+        require(r"pe-dynamic: system FreeLibrary ok", start=mark,
+                what="FreeLibrary on the system handle returns success")
+        require(r"pe-dynamic: last-error 2 on missing file", start=mark,
+                what="CreateFileA failure sets ERROR_FILE_NOT_FOUND (2)")
         time.sleep(1.0)
         shot_crop_png(mon, os.path.join(h.CAPTURES, "pe-dll-01.png"),
                       165, 75, 560, 330)
