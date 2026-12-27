@@ -1,0 +1,75 @@
+#!/bin/sh
+# WindClone toybox tools self-test (0.1.614), started by qemu-desktop.py toytools.
+ok=0
+bad=0
+check() {
+    name=$1 got=$2 want=$3
+    if [ "$got" = "$want" ]; then
+        echo "toytest: $name ok"
+        ok=$((ok + 1))
+    else
+        echo "toytest: $name FAIL got=[$got] want=[$want]"
+        bad=$((bad + 1))
+    fi
+}
+mkdir -p /tmp/toyd
+check base64 "$(printf 'hello\n' | base64 | tr '\n' '|')" "aGVsbG8K|"
+check base64_dec "$(printf 'hello\n' | base64 | base64 -d | tr '\n' '|')" "hello|"
+check base64_wrap "$(printf 'hello\n' | base64 -w 4 | tr '\n' '|')" "aGVs|bG8K|"
+check base32_rt "$(printf 'hello\n' | base32 | base32 -d | tr '\n' '|')" "hello|"
+check rev "$(printf 'abc\ndef\n' | rev | tr '\n' ',')" "cba,fed,"
+check tac "$(printf 'a\nb\nc\n' | tac | tr '\n' ',')" "c,b,a,"
+check nl "$(printf 'a\nb\n' | nl | tr '\t\n' ':|')" "     1:a|     2:b|"
+check nl_a "$(printf 'a\n\nb\n' | nl -b a | tr '\t\n' ':|')" "     1:a|     2:|     3:b|"
+check fold "$(printf 'abcdefg\n' | fold -w 3 | tr '\n' ',')" "abc,def,g,"
+check expand "$(printf 'a\tb\n' | expand -t 4 | tr '\n' ',')" "a   b,"
+check xxd_p "$(printf 'Hello' | xxd -p)" "48656c6c6f"
+check xxd_r "$(printf '48656c6c6f' | xxd -r -p)" "Hello"
+check xxd_h "$(printf 'Hello' | xxd | grep -c '^00000000: 48656c6c6f')" "1"
+strings -n 8 /bin/tb > /tmp/toyd/str.out
+check strings "$(grep -c 'unknown applet' /tmp/toyd/str.out)" "1"
+readelf -h /bin/tb > /tmp/toyd/rh.out
+readelf -S /bin/tb > /tmp/toyd/rs.out
+check readelf_class "$(grep -c 'ELF64' /tmp/toyd/rh.out)" "1"
+check readelf_mach "$(grep -c 'x86-64' /tmp/toyd/rh.out)" "1"
+check readelf_sec "$(grep -c '\.text' /tmp/toyd/rs.out)" "1"
+cmp -s /bin/tb /bin/tb; check cmp_eq "$?" "0"
+printf 'abc\n' > /tmp/toyd/c1
+printf 'abd\n' > /tmp/toyd/c2
+cmp -s /tmp/toyd/c1 /tmp/toyd/c2; check cmp_diff "$?" "1"
+cmp -s -n 2 /tmp/toyd/c1 /tmp/toyd/c2; check cmp_n "$?" "0"
+check factor "$(factor 12 | tr '\n' '|')" "12: 2 2 3|"
+check factor_p "$(factor 7 | tr '\n' '|')" "7: 7|"
+shuf -e c a b > /tmp/toyd/shuf.out
+check shuf_lines "$(wc -l < /tmp/toyd/shuf.out | tr -d ' ')" "3"
+check shuf_a "$(grep -c '^a$' /tmp/toyd/shuf.out)" "1"
+check shuf_b "$(grep -c '^b$' /tmp/toyd/shuf.out)" "1"
+check shuf_c "$(grep -c '^c$' /tmp/toyd/shuf.out)" "1"
+env WC_TOY_TEST=yes printenv WC_TOY_TEST > /tmp/toyd/pe.out
+check printenv "$(cat /tmp/toyd/pe.out)" "yes"
+printf 'one\ntwo\nthree\n' > /tmp/toyd/f
+printf '%s\n' '--- a/f' '+++ b/f' '@@ -1,3 +1,3 @@' ' one' '-two' '+TWO' ' three' > /tmp/toyd/p.diff
+patch -d /tmp/toyd -p1 -i /tmp/toyd/p.diff
+check patch_mod "$(cat /tmp/toyd/f | tr '\n' ',')" "one,TWO,three,"
+patch -d /tmp/toyd -p1 -R -i /tmp/toyd/p.diff
+check patch_rev "$(cat /tmp/toyd/f | tr '\n' ',')" "one,two,three,"
+printf '%s\n' '--- /dev/null' '+++ b/newfile' '@@ -0,0 +1,2 @@' '+alpha' '+beta' > /tmp/toyd/new.diff
+patch -d /tmp/toyd -p1 -i /tmp/toyd/new.diff
+check patch_new "$(cat /tmp/toyd/newfile | tr '\n' ',')" "alpha,beta,"
+patch -d /tmp/toyd -p1 --dry-run -i /tmp/toyd/p.diff
+check patch_dry "$(cat /tmp/toyd/f | tr '\n' ',')" "one,two,three,"
+printf 'x' > /tmp/toyd/gone
+unlink /tmp/toyd/gone
+[ -e /tmp/toyd/gone ] && r=bad || r=ok
+check unlink "$r" "ok"
+check free_mem "$(free -m | grep -c '^Mem:')" "1"
+check uptime_p "$(uptime -p | grep -c '^up ')" "1"
+[ -n "$(uptime)" ] && r=ok || r=bad
+check uptime "$r" "ok"
+usleep 1000; check usleep "$?" "0"
+clear > /dev/null; check clear "$?" "0"
+if [ $bad = 0 ]; then
+    echo "toytest: ALL OK ($ok checks)"
+else
+    echo "toytest: $bad FAILURES"
+fi

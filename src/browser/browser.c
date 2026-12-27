@@ -8670,6 +8670,7 @@ static void browser_esc_modal_close(void)
 {
     if (popup_open) {
         popup_open = 0;
+        popup_sel = -1;
         log_str("browser: popup close", "");
         render_screen();
     } else if (menu_open) {
@@ -8721,6 +8722,11 @@ static void handle_key(unsigned char c)
         }
         esc_state = 0;
         if (esc_num != 0) return;
+        if (popup_open) {
+            if (c == 'A') gfx_popup_move(-1);
+            else if (c == 'B') gfx_popup_move(1);
+            return;
+        }
         if (!page_mode)
             return;
         if (c == 'D') hist_back();
@@ -8738,6 +8744,9 @@ static void handle_key(unsigned char c)
         esc_modal = (menu_open || popup_open || find_open || dl_open || img_mode ||
                      field_active || addr_edit) ? 1 : 0;
         return;
+    }
+    if (popup_open) {
+        if (c == '\n' || c == '\r') { gfx_popup_key_activate(); return; }
     }
     if (c == 18) { browser_reload(); return; }    /* Ctrl+R: reload */
     if (c == 6) {                      /* Ctrl+F: find in page */
@@ -9212,6 +9221,8 @@ void _start(int argc, char **argv)
         struct wc_pointer_info pi;
         if (browser_pointer_poll(&pi) == 0) {
             browser_pointer_map(&pi);
+            if (popup_open)
+                gfx_popup_hover(pi.x, pi.y);
             if (pi.clicked)
                 browser_pointer_click(&pi);
             if (pi.right_clicked)

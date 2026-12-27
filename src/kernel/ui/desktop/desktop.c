@@ -464,6 +464,24 @@ static void desk_props_open_path(const char *path);
 static int  desk_props_click(int mx, int my, int W, int H);
 static void draw_desk_props(int W, int H);
 static int search_open, search_dirty;
+static int widgets_open;
+static void draw_widgets(int W, int H);
+static int widgets_btn_w(int W)
+{
+    int x = taskbar_group_x(W);
+    int w = x - 24;
+    if (w > 156) w = 156;
+    if (w < 64) return 0;
+    return w;
+}
+static void widgets_rect(int W, int H, int *x, int *y, int *w, int *h)
+{
+    (void)W;
+    *w = 300; *h = 196;
+    *x = 12;
+    *y = H - TASKBAR_H - *h - 8;
+    if (*y < 4) *y = 4;
+}
 
 /* Virtual desktops. */
 #define VDESK_MAX 4
@@ -3325,39 +3343,103 @@ static void draw_window(const struct window *w, int front)
     if (!w->fullscreen) {
         uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
                          : front ? C_ACCENT_DEEP : C_TITLE;
-        gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
-                      cap_bg);
+        /* Real Mica / Acrylic (0.1.605): the caption is not a flat slab. The
+         * wallpaper surface is copied under the title strip, blurred twice
+         * and tinted with the caption colour, so the desktop shows through
+         * the bar exactly as Mica samples the wallpaper on Windows 11. The
+         * console title strip is the darker Acrylic variant. */
+        {
+            int tx = w->x + 1, ty = w->y + 1;
+            int tw = w->w - 2, th = TITLE_H - 1;
+            if (tw > 0 && th > 0) {
+                if (wall != NULL && wall_w > 0 && wall_h > 0) {
+                    int sx = tx % wall_w; if (sx < 0) sx += wall_w;
+                    int sy = ty % wall_h; if (sy < 0) sy += wall_h;
+                    int bw = tw; if (sx + bw > wall_w) bw = wall_w - sx;
+                    int bh = th; if (sy + bh > wall_h) bh = wall_h - sy;
+                    if (bw > 0 && bh > 0)
+                        gfx_blit_surface(wall + (uint32_t)sy * (uint32_t)wall_w + sx,
+                                         tx, ty, bw, bh, wall_w);
+                }
+                gfx_blur_rect(tx, ty, tw, th);
+                gfx_blur_rect(tx, ty, tw, th);
+                if (console)
+                    gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
+                                         gfx_rgb(0x18, 0x18, 0x18), 222);
+                else
+                    gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
+                                         cap_bg, ui_theme ? 190 : 178);
+                static int mica_logged = 0, acrylic_logged = 0;
+                if (console && !acrylic_logged) {
+                    acrylic_logged = 1;
+                    serial_write("wm: acrylic title blur real\n");
+                }
+                if (!console && !mica_logged) {
+                    mica_logged = 1;
+                    serial_write("wm: mica title blur real\n");
+                }
+            }
+        }
 
         /* A caption is centred on the taller 38 px strip, with the app icon and
          * a 13 px Selawik title on the same baseline; a hairline separates it
          * from the body the way the Mica caption does on Windows 11. */
         int cap_ty = w->y + (TITLE_H - 16) / 2;
 
-        /* Windows Terminal style caption: one rounded active tab that holds the
-         * icon and the title, an accent underline, then the new-tab "+" and the
-         * tab menu chevron. Console windows only. */
+        /* Windows Terminal style caption: every open tab is a rounded chip
+         * with its own icon, title and (active tab) accent underline and close
+         * glyph; the new-tab "+" follows the last tab. The same geometry is
+         * what shell_term_tab_hit() tests on a click. */
         if (console) {
-            int avail = w->w - 3 * BTN_W - 92;
-            if (avail < 90) avail = 90;
-            int tw = gfx_text_ui_width(w->title) + 54;
-            if (tw > avail) tw = avail;
-            gfx_round_top(w->x + 8, w->y + 3, tw, TITLE_H - 3, 7,
-                          gfx_rgb(0x2D, 0x2D, 0x2D));
-            gfx_round_top(w->x + 8 + 10, w->y + TITLE_H - 3, tw - 20, 2, 0,
-                          gfx_rgb(0x60, 0xCD, 0xFF));
-            int nx = w->x + 8 + tw + 12;
-            if (nx + 60 < w->x + w->w - 3 * BTN_W) {
-                gfx_text_ui(nx, cap_ty + 1, "+", gfx_rgb(0xCF, 0xCF, 0xCF));
-                gfx_text_ui(nx + 28, cap_ty + 1, "v", gfx_rgb(0xCF, 0xCF, 0xCF));
+            if (w->kind == WIN_TERM) {
+                int tleft = w->x + 8;
+                int tright = w->x + w->w - 3 * BTN_W - 84;
+                if (tright < tleft) tright = tleft;
+                int tx = tleft;
+                int ntabs = shell_term_tab_count();
+                for (int ti = 0; ti < ntabs; ti++) {
+                    int tw = shell_term_tab_width(ti);
+                    if (tx + tw > tright) break;
+                    int act = (ti == shell_term_tab_active());
+                    gfx_round_top(tx, w->y + 3, tw, TITLE_H - 3, 7,
+                                  act ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0x24, 0x24, 0x24));
+                    if (act)
+                        gfx_round_top(tx + 8, w->y + TITLE_H - 3, tw - 16, 2, 0,
+                                      gfx_rgb(0x60, 0xCD, 0xFF));
+                    gfx_blit_argb(wc_icon_pixels(WC_ICON_TERMINAL, 16), 16,
+                                  tx + 8, cap_ty);
+                    gfx_text_ui_ellipsis(tx + 28, cap_ty + 1, shell_term_tab_title(ti),
+                                         tw - (act ? 52 : 36),
+                                         act ? C_WHITE : gfx_rgb(0xB8, 0xC0, 0xCC));
+                    if (act)
+                        gfx_text_ui(tx + tw - 18, cap_ty, "x", gfx_rgb(0xCF, 0xCF, 0xCF));
+                    tx += tw + 4;
+                }
+                if (tx + 34 <= tright)
+                    gfx_text_ui(tx + 12, cap_ty + 1, "+", gfx_rgb(0xCF, 0xCF, 0xCF));
+            } else {
+                int avail = w->w - 3 * BTN_W - 92;
+                if (avail < 90) avail = 90;
+                int tw = gfx_text_ui_width(w->title) + 54;
+                if (tw > avail) tw = avail;
+                gfx_round_top(w->x + 8, w->y + 3, tw, TITLE_H - 3, 7,
+                              gfx_rgb(0x2D, 0x2D, 0x2D));
+                gfx_round_top(w->x + 8 + 10, w->y + TITLE_H - 3, tw - 20, 2, 0,
+                              gfx_rgb(0x60, 0xCD, 0xFF));
+                gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
+                              w->x + 12, cap_ty);
+                gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
+                                     tw - 20 - 30, C_WHITE);
             }
+        } else {
+            gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
+                          w->x + 12, cap_ty);
+            /* A long title stops before the first caption button: text under a
+             * button is text nobody can read and a click nobody means. */
+            gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
+                                 w->w - 34 - 3 * BTN_W - 10,
+                                 front ? C_INK : C_MUTED);
         }
-        gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
-                      w->x + 12, cap_ty);
-        /* A long title stops before the first caption button: text under a button
-         * is text nobody can read and a click nobody means. */
-        gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
-                             w->w - 34 - 3 * BTN_W - 10,
-                             console ? C_WHITE : front ? C_INK : C_MUTED);
         gfx_fill(w->x + 1, w->y + TITLE_H - 1, w->w - 2, 1,
                  console ? gfx_rgb(0x33, 0x33, 0x33) : C_CHROME_EDGE);
         for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
@@ -4259,6 +4341,39 @@ static void draw_tray_hidden(int W, int H)
     }
 }
 
+/* Simple Widgets board (0.1.609): real RTC time/date, configured weather city
+ * and an empty agenda. Acrylic card in the same language as the taskbar. */
+static void draw_widgets(int W, int H)
+{
+    if (!widgets_open) return;
+    int x, y, w, h;
+    widgets_rect(W, H, &x, &y, &w, &h);
+    gfx_blur_rect(x, y, w, h);
+    gfx_blur_rect(x, y, w, h);
+    gfx_shadow_round(x, y, w, h, 10, 24, 8, 150);
+    gfx_round_blend_rect(x, y, w, h, 10, C_BODY, ui_theme ? 228 : 236);
+    gfx_text_ui_bold(x + 16, y + 12, "Widgets", C_INK);
+    gfx_text_ui(x + w - 104, y + 12, "Meteo et agenda", C_MUTED);
+    /* Heure et date reelles (RTC). */
+    char tm[32], dt[40];
+    tm[0] = '\0'; dt[0] = '\0';
+    (void)rtc_fmt_time(tm, (int)sizeof tm);
+    (void)rtc_fmt_date(dt, (int)sizeof dt);
+    gfx_round_rect(x + 12, y + 42, w - 24, 54, 7, C_FIELD);
+    gfx_text_ui_bold(x + 24, y + 50, tm[0] ? tm : "--:--", C_INK);
+    gfx_text_ui(x + 24, y + 72, dt[0] ? dt : "date indisponible", C_MUTED);
+    gfx_text_ui(x + w - 128, y + 58, "Horloge", C_MUTED);
+    /* Meteo locale : la ville choisie dans Parametres, sans donnee en direct. */
+    gfx_round_rect(x + 12, y + 104, w - 24, 44, 7, C_FIELD);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 16), 16, x + 22, y + 118);
+    gfx_text_ui_bold(x + 46, y + 110, "Meteo", C_INK);
+    gfx_text_ui(x + 46, y + 128, settings_weather_city(), C_MUTED);
+    gfx_text_ui(x + w - 110, y + 120, "hors ligne", C_MUTED);
+    /* Agenda simple. */
+    gfx_round_rect(x + 12, y + 156, w - 24, 30, 7, C_FIELD);
+    gfx_text_ui(x + 24, y + 163, "Agenda : aucun evenement aujourd'hui", C_MUTED);
+}
+
 static void draw_taskbar(int W, int H)
 {
     if (taskbar_hidden) return;
@@ -4276,6 +4391,22 @@ static void draw_taskbar(int W, int H)
         gfx_blur_rect(0, y, W, TASKBAR_H);
         gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, ui_theme ? 208 : 196);
         gfx_blend_rect(0, y, W, 1, ui_theme ? C_WHITE : C_BLACK, ui_theme ? 22 : 20);
+    }
+
+    /* Widgets button: Windows 11 puts a small weather/widgets pill at the far
+     * left of the bar, outside the centred Start/Search/Task View group. */
+    {
+        int wbw = widgets_btn_w(W);
+        if (wbw > 0) {
+            int wx = 8, wy = y + 6, wh2 = TASKBAR_H - 12;
+            int whot = (mx >= wx && mx < wx + wbw && my >= y && my < H);
+            if (whot || widgets_open)
+                gfx_round_rect(wx, wy, wbw, wh2, 6, C_HOVER);
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 16), 16,
+                          wx + 8, y + (TASKBAR_H - 16) / 2);
+            gfx_text_ui_ellipsis(wx + 28, y + (TASKBAR_H - 16) / 2,
+                                 "Widgets", wbw - 34, C_INK);
+        }
     }
 
     int x = taskbar_group_x(W);
@@ -5607,7 +5738,7 @@ static void draw_desk_props(int W, int H)
 #define CTX_ROW    22
 #define CTX_PAD    4
 
-enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE, CTX_TEXT };
+enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE, CTX_TEXT, CTX_TERM };
 
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
@@ -5635,12 +5766,14 @@ static int ctx_rows(void)
 {
     if (ctx_kind == CTX_TEXT)
         return 4;
+    if (ctx_kind == CTX_TERM)
+        return 6;
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 7;
+        return 9;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -5659,6 +5792,16 @@ static const char *ctx_label(int row)
         case 1: return "Copier";
         case 2: return "Coller";
         default: return "Tout selectionner";
+        }
+    }
+    if (ctx_kind == CTX_TERM) {
+        switch (row) {
+        case 0: return "Nouvel onglet";
+        case 1: return "Fermer l'onglet";
+        case 2: return "Coller";
+        case 3: return "Tout selectionner";
+        case 4: return "Effacer";
+        default: return "Fermer la fenetre";
         }
     }
     if (ctx_kind == CTX_ICON) {
@@ -5707,6 +5850,8 @@ static const char *ctx_label(int row)
     case 4: return "Coller";
     case 5: return tr("parametres_daffichage");
     case 6: return "Personnaliser";
+    case 7: return "Ouvrir dans le Terminal";
+    case 8: return tr("proprietes");
     default: return "";
     }
 }
@@ -6390,6 +6535,21 @@ static void ctx_act(int row, int W, int H)
         painted_once = 0;
         return;
     }
+    if (ctx_kind == CTX_TERM) {
+        int id = ctx_win;
+        ctx_close();
+        serial_write("wm: terminal context action ");
+        serial_write_dec((uint64_t)row);
+        serial_write("\n");
+        if (row == 0) shell_term_new_tab(0);
+        else if (row == 1) shell_term_close_active();
+        else if (row == 2) shell_key(22);
+        else if (row == 3) shell_term_select_all();
+        else if (row == 4) shell_term_clear();
+        else if (row == 5 && id >= 0 && id < WIN_TOTAL) close_window(id);
+        painted_once = 0;
+        return;
+    }
     if (ctx_kind == CTX_DESKTOP) {
         if (row == 0) {
             ctx_sub = 0;
@@ -6435,6 +6595,20 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             return;
         }
+        if (row == 7) {
+            ctx_close();
+            desktop_open_terminal_at("");
+            serial_write("wm: desktop open terminal\n");
+            painted_once = 0;
+            return;
+        }
+        if (row == 8) {
+            ctx_close();
+            desk_props_open_path("/Bureau");
+            serial_write("wm: desktop properties\n");
+            painted_once = 0;
+            return;
+        }
         return;
     }
     ctx_act_legacy(row, W, H);
@@ -6455,6 +6629,7 @@ static void draw_ctx(int W, int H)
     if (ctx_kind == CTX_DESKTOP) {
         gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 4 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
         gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 5 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 7 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
     }
 
     for (int i = 0; i < ctx_rows(); i++) {
@@ -7051,6 +7226,21 @@ static void handle_right_press(int mx, int my, int W, int H)
             record_program_right_click(w, mx, my);
             return;
         }
+        if (w->kind == WIN_TERM) {
+            ctx_kind = CTX_TERM;
+            ctx_win = id;
+            ctx_icon = -1;
+            ctx_desktop_file = -1;
+            ctx_x = mx;
+            ctx_y = my;
+            ctx_sub = -1;
+            ctx_open = 1;
+            ctx_place(mx, my, W, H);
+            painted_once = 0;
+            klog("wm: terminal context opened");
+            serial_write("wm: terminal menu new-tab close-tab paste select-all clear close\n");
+            return;
+        }
         return;
     }
 
@@ -7161,7 +7351,7 @@ static void handle_right_press(int mx, int my, int W, int H)
     painted_once = 0;
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
     if (ctx_kind == CTX_DESKTOP)
-        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser\n");
+        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser terminal proprietes\n");
 }
 
 /* --- the Run dialog (v0.1.73) ------------------------------------------
@@ -10686,6 +10876,16 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    if (widgets_open) {
+        int wbw = widgets_btn_w(W);
+        int on_btn = my >= H - TASKBAR_H && wbw > 0 && mx >= 8 && mx < 8 + wbw;
+        if (!on_btn) {
+            widgets_open = 0;
+            painted_once = 0;
+            klog("wm: widgets closed");
+            serial_write("wm: widgets closed\n");
+        }
+    }
     /* The hidden-icons flyout owns the press while it is open: a cell runs its
      * action, anywhere else dismisses the panel and stops there. */
     if (tray_hidden_open) {
@@ -11581,6 +11781,20 @@ static void handle_press(int mx, int my, int W, int H)
     sticky_blur();
 
     if (my >= H - TASKBAR_H) {
+        int wbw = widgets_btn_w(W);
+        if (wbw > 0 && mx >= 8 && mx < 8 + wbw) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) power_open = 0;
+            if (notif_open) notif_open = 0;
+            if (tray_hidden_open) tray_hidden_open = 0;
+            widgets_open = !widgets_open;
+            painted_once = 0;
+            klog(widgets_open ? "wm: widgets opened" : "wm: widgets closed");
+            serial_write(widgets_open ? "wm: widgets opened\n" : "wm: widgets closed\n");
+            return;
+        }
         /* Notification area targets, each on its painted slot: chevron for the
          * hidden icons, network, volume, battery (when present), language,
          * clock/date and the notification bell. Show desktop was handled above. */
@@ -11779,6 +11993,15 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write(resize_edge_name(m));
             serial_write("\n");
             return;
+        }
+        if (w->kind == WIN_TERM) {
+            int tleft = w->x + 8, ttop = w->y + 3;
+            int tright = w->x + w->w - 3 * BTN_W - 84;
+            if (tright < tleft) tright = tleft;
+            int hit = shell_term_tab_hit(mx, my, tleft, ttop, tright);
+            if (hit >= 0) { shell_term_tab_select(hit); painted_once = 0; return; }
+            if (hit == -2) { shell_term_new_tab(0); painted_once = 0; return; }
+            if (hit == -3) { shell_term_close_active(); painted_once = 0; return; }
         }
         switch (title_button_at(w, mx, my)) {
         case BTN_CLOSE:
@@ -15684,6 +15907,7 @@ void desktop_frame(void)
         sticky_draw(mx, my, W, H);
         draw_taskbar(W, H);
     }
+    draw_widgets(W, H);
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);

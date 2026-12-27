@@ -807,6 +807,36 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   de mot de passe Unix, pas de groupes secondaires, pas de contrôle des
   répertoires, pas de `seteuid`/`setegid`.
 
+### Outils repris de toybox (`/bin/tb`, 0.1.614)
+
+Le binaire multi-appels `/bin/tb` est installé sous 21 noms dans `/bin` (plus
+`/bin/tb` lui-même) et choisit son applet d'après `argv[0]`. Les sources `src/user/toy/tb_*.c` sont
+adaptées de **toybox 0.8.12** (licence 0BSD, voir `CREDITS.md` et
+`vendor/toybox/LICENSE.txt`) : appels wcabi à la place de la libc, glue
+`toy_compat.h`, tampons statiques, aucune allocation dynamique.
+
+- `xxd [-c N] [-g N] [-l LEN] [-s OFF] [-o OFF] [-i] [-p] [-r] [-e] [FILE]`
+- `readelf [-h] [-l] [-S] [-d] [-s] [-n] [-A] [-x SECTION] [-p SECTION] [-a] [-e] [--dyn-syms] FILE...`
+  (ELF 32/64, petit/gros boutien, notes, propriétés GNU, symboles, chaînes,
+  vidage hexadécimal ; section lue depuis un fichier jusqu'à 1 Mio)
+- `patch [-p N] [-R] [-i FILE] [-d DIR] [-l] [--dry-run] [-s] [-v] [FILE]` :
+  diff unifié en mémoire (fichier jusqu'à 192 Kio), correspondance exacte ou
+  `-l` (espaces), création/suppression via `/dev/null` ; pas de fuzz ni de diff
+  contextuel.
+- `base64 [-d] [-i] [-w COL]`, `base32 [-d] [-i] [-w COL]`
+- `rev`, `tac`, `nl [-b STYLE] [-n STYLE] [-s SEP] [-w WIDTH] [-v N] [-l N]`
+  (`-b pREGEX` non implémenté), `fold [-w N] [-s]`, `fmt [-w N]`, `expand [-t N]`
+- `strings [-n N] [-f] [-o] [-t oxd]` (chaînes stockées jusqu'à 511 octets),
+  `cmp [-l] [-s] [-n LEN] FILE1 [FILE2]`
+- `factor [-h] [-x] [N...]`, `shuf [-e] [-z] [-n N]` (1024 lignes max, 64 Kio
+  par ligne), `free [-b|-k|-m|-g|-h]` et `uptime [-p]` (lisent
+  `/proc/meminfo` et `/proc/uptime` ; `uptime` n'affiche ni sessions utmp ni
+  charge moyenne), `printenv [-0] [NAME...]`, `unlink FILE`, `clear`,
+  `usleep MICROSECONDES`.
+
+Preuve : `tests/host/toybox_tests.sh` (hôte, via `build/tb_host`) et
+`rootfs/tmp/toytest.sh` (ISO, scénario QEMU `toytools`).
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can

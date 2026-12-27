@@ -1,8 +1,8 @@
 # WinCraft — spécification en 14 étapes
 
 But final : le jeu le plus proche possible de Minecraft dans WindClone, en
-application Windows 11 (fenêtre, icône Segoe Fluent, menu Démarrer, bureau,
-plein écran F11). Un commit vert par étape, une capture par étape dans
+application Windows 11 (fenêtre, icône libre Win11-icon-theme, menu Démarrer,
+bureau, plein écran F11). Un commit vert par étape, une capture par étape dans
 `captures/wincraft-*.png`. Aucun fichier de Mojang : textures, sons et musique
 sont refaits par notre code (voir `CREDITS.md`).
 
@@ -10,7 +10,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 
 | # | Étape | État | Preuve |
 | --- | --- | --- | --- |
-| 1 | Application Windows 11 : fenêtre, icône Segoe Fluent, lancement icône bureau / menu Démarrer / shell, F11, curseur capturé | [x] | `wincraft-01-titre.png`, test E2E |
+| 1 | Application Windows 11 : fenêtre, icône libre, lancement icône bureau / menu Démarrer / shell, F11, curseur capturé | [x] | `wincraft-01-titre.png`, test E2E |
 | 2 | Monde voxel par graine : collines, sable, eau, arbres, cactus, fleurs, neige, glace, grottes, minerais, 34 blocs, lave | [x] | `wincraft-03-jeu.png` |
 | 3 | Rendu 3D : raycast DDA en virgule fixe, textures 16×16 sur les 6 faces (haut/côté/bas), brouillard, ≥ 20 i/s en 1024×768 sous QEMU | [x] | `wincraft-03-jeu.png`, fps du test E2E |
 | 4 | Ciel : dégradé, soleil, lune, étoiles, cycle jour/nuit 240 s ; nuages, lave, panorama du menu titre | [x] | `wincraft-10-nuit.png`, `wincraft-11-panorama.png`, `wincraft-12-nuages.png` |
@@ -28,7 +28,8 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 ## Détail des étapes
 
 ### 1. Application Windows 11
-`WIN_WINCRAFT` dans `desktop.c`, icône `WC_ICON_WINCRAFT_APP` (glyphe 0xE7FC)
+`WIN_WINCRAFT` dans `desktop.c`, icône `WC_ICON_WINCRAFT_APP` libre (manette
+Win11-icon-theme, GPL-3.0, `resources/icons/free/win11-theme/wincraft.ico`)
 dans `tools/assets/mkicons.py`, icône du bureau, entrée du menu Démarrer, commande
 `wincraft` du terminal, F11 plein écran, clic droit routé au jeu.
 

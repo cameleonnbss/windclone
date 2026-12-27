@@ -73,6 +73,19 @@ La ligne sélectionnée est surlignée comme au survol de la souris. Journaux :
 `explorer_ctx_menu_open()` est vrai, `kernel.c` et `desktop.c` routent ces
 touches vers `explorer_key` sans les laisser fuiter dans une saisie.
 
+## Menus du navigateur (adresse, onglet, page)
+
+Les panneaux du navigateur suivent le même modèle Windows 11 : coins
+arrondis, ombre, largeur 196 px, lignes de 18 px, séparateurs seulement entre
+groupes d'actions et accents français (`Épingler l'onglet`, `Désépingler
+l'onglet`, `Rétablir le son`). La ligne survolée est surlignée en bleu
+(`browser: address menu hover <n>` / `tab menu hover <n>`). Le clavier pilote
+le menu ouvert : flèches haut/bas pour changer de ligne (`browser: address
+menu key <n>`), Entrée pour activer, Échap pour fermer. Les tests cliquent et
+utilisent aussi cette voie clavier dans `lot44ctx` ; la capture d'adresse est
+livrée en PNG 1024/1920 et en agrandissement lisible
+(`*-menu-contextuel-navigateur-adresse-zoom.png`).
+
 ## Test automatique
 
 Scénario QEMU `ctxkey11` (`tools/qemu/qemu-desktop.py`) sur l'ISO réelle :

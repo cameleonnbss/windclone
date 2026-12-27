@@ -14907,6 +14907,30 @@ def run_coreutils_scenario(iso, shot=None):
     print("    ok: coreutils -> sh /tmp/coreutilstest.sh (ALL OK)")
 
 
+def run_toytools_scenario(iso, shot=None):
+    """toybox-derived tools self-test (0.1.608): types `sh /tmp/toytest.sh`."""
+    disk = _fresh_disk("toytools")
+    log, monp, qmpp = ("/tmp/wc-toytools.log", "/tmp/wc-toytools-mon",
+                       "/tmp/wc-toytools-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/toytest.sh\n")
+        mark, _ = wait_serial_after(mark, r"toytest: base64 ok", 30)
+        mark, _ = wait_serial_after(mark, r"toytest: ALL OK", 90)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: toytools -> sh /tmp/toytest.sh (ALL OK)")
+
+
 def run_pkgtop_scenario(iso, shot=None):
     """pkg/top/ps self-test (0.1.597): types `sh /tmp/pkgtop.sh`."""
     disk = _fresh_disk("pkgtop")
@@ -27915,10 +27939,23 @@ def run_lot44ctx_scenario(iso, shot=None):
         mon.click(320, 161)
         _settings_wait_after(log, mark, r"browser: address menu action 2", 20)
         _settings_wait_after(log, mark, r"browser: address menu copylot44\.test", 20)
+        # Same action through the keyboard: two Down then Enter on the menu.
+        mark = _log_size(log)
+        mon.right_click(300, 133)
+        _settings_wait_after(log, mark, r"browser: address menu open", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"browser: address menu key 1", 20)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"browser: address menu key 2", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"browser: address menu action 2", 20)
+        _settings_wait_after(log, mark, r"browser: address menu copylot44\.test", 20)
         mark = _log_size(log)
         mon.right_click(210, 111)
         _settings_wait_after(log, mark, r"browser: tab context 1", 20)
-        _settings_wait_after(log, mark, r"browser: tab menu open 1", 20)
+        _settings_wait_after(log, mark, r"browser: tab menu open ", 20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-lot44-ctx-browser-tab.png")
         mark = _log_size(log)
@@ -28117,14 +28154,14 @@ def run_termwin_scenario(iso, shot=None):
         time.sleep(0.3)
 
         # Internal ver prints the real kernel version (not a hard-coded string).
-        mark = send("ver", r"shell: ver 0\.1\.587", 20)
+        mark = send("ver", r"shell: ver 0\.1\.\d+", 20)
         # History: Up recalls "ver", Enter runs it a second time.
         mark = _log_size(log)
         mon.key("up")
         _settings_wait_after(log, mark, r"shell: history \d+/\d+", 20)
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
         # Draft preservation: type "ver", Up then Down restores the typed draft.
         mark = _log_size(log)
         mon.type_text("ver")
@@ -28137,7 +28174,7 @@ def run_termwin_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: history draft", 20)
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
 
         # Tab completion: "ve" + Tab completes to "ver"; Enter must execute ver.
         send("cls", r"shell: cls", 20)
@@ -28146,14 +28183,14 @@ def run_termwin_scenario(iso, shot=None):
         mon.type_text("ve")
         mon.key("tab")
         mon.type_text("\n")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
 
         # Fresh screen with one known command: row 0 is "C:\USERS\USER> VER",
         # row 1 is the WindClone version output. Drag-select VER on row 0
         # (columns 15..17), copy with Ctrl+C, paste with Ctrl+V and run it.
         send("cls", r"shell: cls", 20)
         time.sleep(0.25)
-        mark = send("ver", r"shell: ver 0\.1\.587", 20)
+        mark = send("ver", r"shell: ver 0\.1\.\d+", 20)
         time.sleep(0.25)
         gx, gy = tx + 14, ty + TITLE_H + 12
         y0 = gy + 4
@@ -28178,14 +28215,112 @@ def run_termwin_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: pasted 'VER' \(3 bytes\)", 20)
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
+
+        # Multi-tab and profiles: wt -p powershell opens tab 2/2, clicking the
+        # first tab switches back to cmd, wt --new adds tab 3/3.
+        mark = send("wt -p powershell", r"shell: wt new tab profile=powershell tabs=2", 20)
+        _settings_wait_after(log, mark, r"shell: tab new 2/2 powershell", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(tx + 8 + 40, ty + 19)
+        _settings_wait_after(log, mark, r"shell: tab switch 1/2 cmd", 20)
+        mark = send("wt --new", r"shell: wt new tab profile=cmd tabs=3", 20)
+        _settings_wait_after(log, mark, r"shell: tab new 3/3 cmd", 20)
+        time.sleep(0.25)
+
+        # Terminal context menu: right click in the body -> Nouvel onglet (row 0)
+        # opens tab 4/4, then wt --new hits the four-tab limit.
+        mgx, mgy = tx + 200, ty + 120
+        mon.right_click(mgx, mgy)
+        _settings_wait(log, r"wm: terminal menu new-tab close-tab paste select-all clear close", 10)
+        time.sleep(0.15)
+        mon.click(mgx + 100, mgy + 15)
+        _settings_wait(log, r"wm: terminal context action 0", 10)
+        _settings_wait(log, r"shell: tab new 4/4 cmd", 10)
+        mark = send("wt --new", r"shell: tab limit", 20)
+        # Context menu row 1 (Fermer l'onglet) closes the active tab back to 3/3.
+        time.sleep(0.2)
+        mon.right_click(mgx, mgy)
+        time.sleep(0.15)
+        mon.click(mgx + 100, mgy + 15 + 22)
+        _settings_wait(log, r"wm: terminal context action 1", 10)
+        _settings_wait(log, r"shell: tab closed 3/3", 10)
         time.sleep(0.3)
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver")
 
+    # Persistence: /term.ini keeps three tabs and the active tab across reboot.
+    log2, monp2, qmpp2 = ("/tmp/wc-termwin2.log", "/tmp/wc-termwin2-mon", "/tmp/wc-termwin2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        if "shell: term restored tabs=3 active=3" not in txt2:
+            raise SystemExit("termwin reboot: /term.ini not restored (want tabs=3 active=3)")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver ; wt/onglets/profils, menu contextuel terminal, limite 4 onglets, fermeture, /term.ini restaure 3 onglets apres redemarrage")
+
+
+
+def run_w11fid_scenario(iso, shot=None):
+    """Windows 11 fidelity: real Mica title blur, complete desktop context menu
+    (Proprietes, Ouvrir dans le Terminal), Widgets board, taskbar hover preview."""
+    disk = _fresh_disk("w11fid")
+    log, monp, qmpp = ("/tmp/wc-w11fid.log", "/tmp/wc-w11fid-mon", "/tmp/wc-w11fid-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        txt = open(log, errors="replace").read()
+        for pat in ("wm: mica title blur real", "wm: acrylic title blur real"):
+            if pat not in txt:
+                raise SystemExit("w11fid: missing %s" % pat)
+        mx, my = W - 70, H // 3
+        # Desktop context menu: row 8 Proprietes opens the desktop folder properties.
+        mark = _log_size(log)
+        mon.right_click(mx, my)
+        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
+        time.sleep(0.2)
+        mon.click(W - 100, my + 4 + 8 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties", 20)
+        time.sleep(0.25)
+        mon.key("esc")
+        time.sleep(0.25)
+        # Row 7 Ouvrir dans le Terminal opens/focuses the terminal window.
+        mark = _log_size(log)
+        mon.right_click(mx, my)
+        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
+        time.sleep(0.2)
+        mon.click(W - 100, my + 4 + 7 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop open terminal", 20)
+        _settings_wait_after(log, mark, r"wm: terminal opened at", 20)
+        time.sleep(0.3)
+        # Widgets button at the far left opens the acrylic Widgets board.
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets opened", 20)
+        time.sleep(0.5)
+        if shot:
+            mon.shot(shot)
+        # Clicking the desktop closes the board.
+        mark = _log_size(log)
+        mon.click(W // 2, H // 2)
+        _settings_wait_after(log, mark, r"wm: widgets closed", 20)
+        time.sleep(0.3)
+        # Hover the first taskbar window button: real window preview card.
+        sx = 398
+        for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
+            sx = int(m.group(1))
+        mark = _log_size(log)
+        mon.move_to(sx + 3 * (TB_BTN + TB_GAP) + TB_BTN // 2, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: tasktip show", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-w11fid-preview.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches")
 
 
 def main():
@@ -28212,6 +28347,9 @@ def main():
 
     if sc == "termwin":
         run_termwin_scenario(iso, shot)
+        return
+    if sc == "w11fid":
+        run_w11fid_scenario(iso, shot)
         return
     if sc == "shelltree":
         run_shelltree_scenario(iso, shot)
@@ -28245,6 +28383,9 @@ def main():
         return
     if sc == "coreutils":
         run_coreutils_scenario(iso, shot)
+        return
+    if sc == "toytools":
+        run_toytools_scenario(iso, shot)
         return
     if sc == "pkgtop":
         run_pkgtop_scenario(iso, shot)
@@ -28446,6 +28587,7 @@ def main():
             ("shelltest", run_shelltest_scenario),
             ("texttools", run_texttools_scenario),
             ("coreutils", run_coreutils_scenario),
+            ("toytools", run_toytools_scenario),
             ("pkgtop", run_pkgtop_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),

@@ -359,6 +359,292 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot12(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot12")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot12")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot12\n")
+        wait_for(log, r"LOT12-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: ipconfig ip ",
+                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0",
+                r"shell: ping simulate no-network host=example\.com icmp-real=0",
+                r"shell: net user add name=alice hive=/net\.hive",
+                r"shell: net user add name=bobby hive=/net\.hive",
+                r"shell: net user list count=2 hive=/net\.hive",
+                r"shell: net user query name=alice hive=/net\.hive",
+                r"shell: net localgroup add group=Administrators user=alice hive=/net\.hive",
+                r"shell: net localgroup query group=Administrators members=1 hive=/net\.hive",
+                r"shell: net localgroup query group=Users members=0 hive=/net\.hive",
+                r"shell: schtasks create task=Tache12 cmd=ipconfig hive=/schtasks\.hive",
+                r"shell: schtasks run task=Tache12 cmd=ipconfig real=1 hive=/schtasks\.hive",
+                r"shell: schtasks query task=Tache12 cmd=ipconfig hive=/schtasks\.hive",
+                r"shell: net user delete name=bobby hive=/net\.hive"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot12: missing proof %r" % pat)
+        runpos = text.find("shell: schtasks run task=Tache12 cmd=ipconfig real=1")
+        if runpos < 0 or not re.search(r"shell: ipconfig ip ", text[runpos:]):
+            raise SystemExit("cmd-test lot12: schtasks /run did not execute the stored command")
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-cmd-lot12.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot12b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot12b\n")
+        wait_for(log, r"LOT12B-TERMINE", 40, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: net user account name=alice hive=/net\.hive",
+                r"shell: net localgroup query group=Administrators members=1 hive=/net\.hive",
+                r"shell: schtasks run task=Tache12 cmd=ipconfig real=1 hive=/schtasks\.hive",
+                r"shell: schtasks delete task=Tache12 hive=/schtasks\.hive",
+                r"shell: net user delete name=alice hive=/net\.hive",
+                r"shell: net localgroup delete group=Administrators user=alice hive=/net\.hive"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot12 reboot: missing proof %r" % pat)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot12 -> ipconfig/ping simules documentes, net user/localgroup persistants, "
+          "schtasks /run execute la tache reelle apres redemarrage")
+
+
+def run_lot11(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot11")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot11")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot11\n")
+        wait_for(log, r"LOT11-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg add HKLM\\Software\\WCLot11 /v T1 value=bonjour hive=/registry\.hive type=REG_SZ",
+                r"shell: reg add HKLM\\Software\\WCLot11 /v T2 value=C:\\outils hive=/registry\.hive type=REG_EXPAND_SZ",
+                r"shell: reg add HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
+                r"shell: reg query HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
+                r"shell: reg add HKCU\\Software\\WCLot11 /v U2 value=16 hive=/registry-hkcu\.hive type=REG_DWORD",
+                r"shell: reg export HKCU\\Software\\WCLot11 -> /tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
+                r"shell: reg import /tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
+                r"shell: reg query HKCU\\Software\\WCLot11 /v U1 value=utilisateur hive=/registry-hkcu\.hive type=REG_SZ",
+                r"shell: reg query HKLM\\Software\\WCLot11 missing",
+                r"shell: batch setx WCL11=user-val",
+                r"shell: batch setx /m WCSYS11=sys-val",
+                r"shell: batch exec 'echo U=user-val S=sys-val'"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot11: missing proof %r" % pat)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-cmd-lot11.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot11b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot11b\n")
+        wait_for(log, r"LOT11B-TERMINE", 40, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg query HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
+                r"shell: reg query HKCU\\Software\\WCLot11 /v U1 value=utilisateur hive=/registry-hkcu\.hive type=REG_SZ",
+                r"shell: batch exec 'echo U=user-val S=sys-val'"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot11 reboot: missing proof %r" % pat)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot11 -> reg REG_SZ/REG_EXPAND_SZ/REG_DWORD (hex), ruche HKCU separee "
+          "et persistante, export/import type, setx utilisateur et /m systeme persistants")
+
+
+def run_lot10(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot10")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot10\n")
+        wait_for(log, r"shell: batch file /tmp/lot10\.bat", 30, mark)
+        wait_for(log, r"LOT10-TERMINE", 90, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot10\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: attrib query /tmp/l10/src/a\.txt r=0 s=0 h=0 a=1",
+                r"shell: attrib -a /tmp/l10/src/a\.txt r=0 s=0 h=0 a=0",
+                r"shell: attrib \+a /tmp/l10/src/sub/c\.txt r=0 s=0 h=0 a=1",
+                r"shell: attrib \+h \+r /tmp/l10/dir1 r=1 s=0 h=1 a=0",
+                r"shell: attrib query /tmp/l10/dir1 r=1 s=0 h=1 a=0",
+                r"shell: xcopy /tmp/l10/src -> /tmp/l10/x1 files=3 e=1 mir=0 date=0",
+                r"shell: batch if true 'echo XCOPY-E-OK'",
+                r"shell: mirror removed /tmp/l10/x1/extra\.txt",
+                r"shell: robocopy /tmp/l10/src -> /tmp/l10/x1 files=3 e=1 mir=1 date=0",
+                r"shell: batch if true 'echo ROBOCOPY-MIR-OK'",
+                r"shell: robocopy /tmp/l10/src -> /tmp/l10/x2 files=0 e=1 mir=0 date=1",
+                r"shell: robocopy /tmp/l10/src -> /tmp/l10/x3 files=3 e=1 mir=0 date=1",
+                r"shell: batch if true 'echo DATE-OK'",
+                r"shell: batch exec 'echo REGEX-OK'",
+                r"shell: batch exec 'echo REGEX-DOT-OK'",
+                r"shell: type /tmp/l10/words\.txt",
+                r"shell: type /tmp/l10/src/a\.txt"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot10: missing proof %r" % pat)
+        for wrong in (r"DATE-WRONG",):
+            if re.search(r"shell: batch exec 'echo " + wrong, text):
+                raise SystemExit("cmd-test lot10: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot10.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot10 -> attrib +A/-A/+H/+R/+S /S /D, xcopy /e, robocopy /mir et filtre /d, "
+          "findstr /r, type multi-fichiers, tree")
+
+
+def run_lot9(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot9")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot9\n")
+        wait_for(log, r"shell: batch file /tmp/lot9\.bat", 30, mark)
+        wait_for(log, r"LOT9-TERMINE", 60, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot9\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: chain seg 1 run 'sort /tmp/l9\.txt > /tmp/l9s\.txt'",
+                r"shell: batch exec 'echo REDIR-OK'",
+                r"shell: chain seg 1 run 'findstr alpha /tmp/l9\.txt'",
+                r"shell: batch exec 'echo CHAIN-AND-OK'",
+                r"shell: findstr exited with 1",
+                r"shell: batch exec 'echo CHAIN-OR-OK'",
+                r"shell: chain seg 2 skip 'echo CHAIN-AND-WRONG'",
+                r"shell: chain seg 2 skip 'echo CHAIN-OR-WRONG'",
+                r"shell: pipeline 2 stages",
+                r"shell: batch exec 'echo PIPE-AND-OK'",
+                r"shell: batch exec 'echo PIPE-OR-OK'",
+                r"shell: redirect '2>' -> /tmp/l9err\.txt",
+                r"shell: batch if true 'echo REDIR2-OK'",
+                r"shell: redirect '2>&1' -> stdout",
+                r"shell: batch exec 'echo MERGE21-OK'",
+                r"shell: redirect '>>' -> /tmp/l9\.txt"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot9: missing proof %r" % pat)
+        for wrong in (r"echo CHAIN-AND-WRONG", r"echo CHAIN-OR-WRONG"):
+            if re.search(r"shell: batch exec '" + wrong, text):
+                raise SystemExit("cmd-test lot9: wrong chain branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot9.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot9 -> redirections >, >>, <, 2>, 2>&1, tube |, chaines && et || "
+          "avec propagation d'errorlevel a chaque etape")
+
+
+def run_lot8(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot8")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot8\n")
+        wait_for(log, r"shell: batch file /tmp/lot8\.bat", 30, mark)
+        wait_for(log, r"LOT8-TERMINE", 60, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot8\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch set SUM=11",
+                r"shell: batch exec 'echo PAREN=16'",
+                r"shell: batch set HEXVAR=17",
+                r"shell: batch set LITHEX=26",
+                r"shell: batch exec 'echo COMBO=3'",
+                r"shell: batch set BIT=19",
+                r"shell: batch if true 'echo DEFINED-OK'",
+                r"shell: batch if true 'echo NOTDEFINED-OK'",
+                r"shell: batch block lines 1, else 1 -> then",
+                r"shell: batch exec 'echo IF-ELSE-TRUE'",
+                r"shell: batch if true 'echo IF-NOT-OK'",
+                r"shell: batch if true 'echo IF-EXIST-OK'",
+                r"shell: batch goto 'CIBLE' -> line \d+",
+                r"shell: batch exec 'echo GOTO-IF-OK'",
+                r"shell: batch call :ADDITION -> line \d+",
+                r"shell: batch set RES=42",
+                r"shell: batch exec 'echo ADD=42'",
+                r"shell: batch call :SALUT -> line \d+",
+                r"shell: batch exec 'echo SALUT-WindClone'",
+                r"shell: batch call /tmp/lot8sub\.bat",
+                r"shell: batch set SUBVAR=depuis-sous",
+                r"shell: batch exit /b 7",
+                r"shell: batch exec 'echo ERREUR=7'",
+                r"shell: batch if true 'echo CALL-RETOUR-OK'",
+                r"shell: batch call :RETOUR -> line \d+",
+                r"shell: batch exec 'echo DANS-SOUS'",
+                r"shell: batch exit /b 3",
+                r"shell: batch exec 'echo RETOUR=3'",
+                r"LOT8-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot8: missing proof %r" % pat)
+        if re.search(r"GOTO-IF-WRONG", text):
+            raise SystemExit("cmd-test lot8: goto from if did not skip the next line")
+        if re.search(r"IF-ELSE-FALSE", text):
+            raise SystemExit("cmd-test lot8: else branch ran on a true if")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot8.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot8 -> set /a (operateurs, parentheses, hex), if exist/defined/errorlevel/not/else, "
+          "goto:label depuis if, call:label avec parametres, call d'un script et exit /b")
+
+
+def run_lot7(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot7")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot7\n")
+        wait_for(log, r"shell: batch file /tmp/lot7\.bat", 30, mark)
+        wait_for(log, r"LOT7-TERMINE", 60, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot7\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: delayed expansion on",
+                r"shell: batch exec 'set /a TOTAL=0\+1'",
+                r"shell: batch set TOTAL=1",
+                r"shell: batch set TOTAL=10",
+                r"shell: batch exec 'echo TOTAL=10'",
+                r"shell: batch exec 'echo ITEM=rouge'",
+                r"shell: batch exec 'echo ITEM=bleu'",
+                r"shell: batch exec 'echo NX=a\.txt DP=C:\\tmp\\l7\\ FS=C:\\tmp\\l7\\a\.txt'",
+                r"shell: batch for /r ran 2 commands base=tmp/l7/d1 pattern=\*\.txt",
+                r"shell: batch exec 'echo REC=/tmp/l7/d1/sub/y\.txt'",
+                r"shell: batch for /f file=tmp/l7/f\.txt lines=3 delims=: tokens=2 usebackq=0 skip=0",
+                r"shell: batch exec 'echo EOL=un,deux'",
+                r"shell: batch exec 'echo EOL=trois,quatre'",
+                r"shell: batch for /f file=tmp/l7/f\.txt lines=3 delims=: tokens=2 usebackq=0 skip=2",
+                r"shell: batch exec 'echo SKIP=trois,quatre'",
+                r"shell: batch for /f source=command lines=1 delims= tokens=1 usebackq=1 skip=0",
+                r"shell: batch exec 'echo BQ=USEBQ-OK'",
+                r"shell: batch endlocal depth 0"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot7: missing proof %r" % pat)
+        if re.search(r"shell: batch exec 'echo EOL=commentaire'", text):
+            raise SystemExit("cmd-test lot7: eol=; did not skip the comment line")
+        if re.search(r"shell: batch exec 'echo SKIP=un,deux'", text):
+            raise SystemExit("cmd-test lot7: skip=2 did not skip the first two lines")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot7.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot7 -> for /f usebackq/delims/tokens/skip/eol, for /l/r/liste, "
+          "%~nx/%~dp/%~fs, expansion retardee !var! dans une boucle")
+
+
 def run_lot6(iso, shot=None):
     disk = qd._fresh_disk("cmdtest-lot6")
     proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot6")
@@ -430,6 +716,12 @@ SCENARIOS = {
     "lot4": run_lot4,
     "lot5": run_lot5,
     "lot6": run_lot6,
+    "lot7": run_lot7,
+    "lot8": run_lot8,
+    "lot9": run_lot9,
+    "lot10": run_lot10,
+    "lot11": run_lot11,
+    "lot12": run_lot12,
 }
 
 

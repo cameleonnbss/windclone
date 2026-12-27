@@ -65,6 +65,7 @@ static const entry_t table[] = {
     { "personalization", "Personnalisation", "Personalization" },
     { "accounts", "Comptes", "Accounts" },
     { "applications", "Applications", "Apps" },
+    { "applications_installees", "Applications installées", "Installed apps" },
     { "updates", "Mises à jour", "Updates" },
     { "time_volume", "Heure et volume", "Time and volume" },
     { "system_time", "Heure système", "System time" },

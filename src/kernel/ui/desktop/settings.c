@@ -215,6 +215,10 @@ static int  setting_dnd_end = 7;
 static int  setx_n = 0;
 static char setx_names[SETX_MAX][SETX_NAME];
 static char setx_vals[SETX_MAX][SETX_VAL];
+/* Variables SETX /M (systeme) : lignes setxsys_<NOM>=<valeur>, separees. */
+static int  setx_sys_n = 0;
+static char setx_sys_names[SETX_MAX][SETX_NAME];
+static char setx_sys_vals[SETX_MAX][SETX_VAL];
 /* Lot 30: per-application notification switches, persisted in [reseau]. */
 static const char *const notif_app_keys[5] = {
     "note", "wordpad", "browser", "download", "calendar"
@@ -858,7 +862,7 @@ static void apps_log_list(void)
 static enum wc_icon app_icon(const char *name)
 {
     if (strcmp(name, "note") == 0) return WC_ICON_NOTEPAD;
-    if (strcmp(name, "calc") == 0) return WC_ICON_CALC;
+    if (strcmp(name, "calc") == 0) return WC_ICON_CALC_APP;
     if (strcmp(name, "browser") == 0) return WC_ICON_BROWSER;
     if (strcmp(name, "view") == 0 || strcmp(name, "imgview") == 0) return WC_ICON_PHOTOS;
     if (strcmp(name, "audiotest") == 0) return WC_ICON_FILE_AUDIO;
@@ -971,7 +975,7 @@ static void page_apps(int x, int y, int w, int h)
     int pages = (app_count + 25) / 26;
     if (pages < 1) pages = 1;
     if (app_page >= pages) app_page = pages - 1;
-    heading(x, y, "Applications", tr("programmes_et_fonctionnalites"));
+    heading(x, y, tr("applications_installees"), tr("programmes_et_fonctionnalites"));
 
     char line[64]; int o = 0;
     const char *p = tr("programmes_installes__");
@@ -2445,6 +2449,12 @@ static void settings_save(void)
         settings_append(buf, &p, "=");
         settings_append(buf, &p, setx_vals[i]);
     }
+    for (int i = 0; i < setx_sys_n; i++) {
+        settings_append(buf, &p, "\nsetxsys_");
+        settings_append(buf, &p, setx_sys_names[i]);
+        settings_append(buf, &p, "=");
+        settings_append(buf, &p, setx_sys_vals[i]);
+    }
     settings_append(buf, &p, "\n");
     buf[p] = '\0';
     vfs_write(fd, buf, (uint64_t)p);
@@ -2563,6 +2573,7 @@ void settings_load(void)
     setting_dnd_start = 22;
     setting_dnd_end = 7;
     setx_n = 0;
+    setx_sys_n = 0;
     for (int ai = 0; ai < 5; ai++) setting_notif_app[ai] = 1;
     upd_available = 0;
     upd_dl_pending = 0;
@@ -2898,27 +2909,35 @@ void settings_load(void)
                 set_copy_line(upd_result, q + 11, (int)sizeof upd_result);
             }
         }
-        if ((q == buf || q[-1] == '\n') && strncmp(q, "setx_", 5) == 0) {
-            const char *r = q + 5;
-            char nm[SETX_NAME]; int nk = 0;
-            while (*r && *r != '=' && *r != '\n' && *r != '\r' && nk < SETX_NAME - 1) {
-                char c = *r++;
-                if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-                nm[nk++] = c;
-            }
-            nm[nk] = '\0';
-            if (*r == '=' && nk > 0) {
-                r++;
-                int slot = -1;
-                for (int i = 0; i < setx_n; i++)
-                    if (strcmp(setx_names[i], nm) == 0) { slot = i; break; }
-                if (slot < 0 && setx_n < SETX_MAX) slot = setx_n++;
-                if (slot >= 0) {
-                    int vk = 0;
-                    while (*r && *r != '\n' && *r != '\r' && vk < SETX_VAL - 1)
-                        setx_vals[slot][vk++] = *r++;
-                    setx_vals[slot][vk] = '\0';
-                    for (int k = 0; k <= nk && k < SETX_NAME; k++) setx_names[slot][k] = nm[k];
+        if (q == buf || q[-1] == '\n') {
+            int sysv = 0;
+            const char *r = NULL;
+            if (strncmp(q, "setxsys_", 8) == 0) { sysv = 1; r = q + 8; }
+            else if (strncmp(q, "setx_", 5) == 0) { r = q + 5; }
+            if (r != NULL) {
+                char nm[SETX_NAME]; int nk = 0;
+                while (*r && *r != '=' && *r != '\n' && *r != '\r' && nk < SETX_NAME - 1) {
+                    char c = *r++;
+                    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+                    nm[nk++] = c;
+                }
+                nm[nk] = '\0';
+                if (*r == '=' && nk > 0) {
+                    r++;
+                    int *cn = sysv ? &setx_sys_n : &setx_n;
+                    char (*names)[SETX_NAME] = sysv ? setx_sys_names : setx_names;
+                    char (*vals)[SETX_VAL] = sysv ? setx_sys_vals : setx_vals;
+                    int slot = -1;
+                    for (int i = 0; i < *cn; i++)
+                        if (strcmp(names[i], nm) == 0) { slot = i; break; }
+                    if (slot < 0 && *cn < SETX_MAX) slot = (*cn)++;
+                    if (slot >= 0) {
+                        int vk = 0;
+                        while (*r && *r != '\n' && *r != '\r' && vk < SETX_VAL - 1)
+                            vals[slot][vk++] = *r++;
+                        vals[slot][vk] = '\0';
+                        for (int k = 0; k <= nk && k < SETX_NAME; k++) names[slot][k] = nm[k];
+                    }
                 }
             }
         }
@@ -6072,25 +6091,38 @@ void settings_dnd_set(int on, int start_h, int end_h)
 }
 
 
+static int *setx_nptr(int sys) { return sys ? &setx_sys_n : &setx_n; }
+static char (*setx_names_ptr(int sys))[SETX_NAME] { return sys ? setx_sys_names : setx_names; }
+static char (*setx_vals_ptr(int sys))[SETX_VAL] { return sys ? setx_sys_vals : setx_vals; }
+
+int settings_setx_count_ex(int sys) { return *setx_nptr(sys); }
 int settings_setx_count(void) { return setx_n; }
 
-int settings_setx_get_at(int idx, char *name, int ncap, char *val, int vcap)
+int settings_setx_get_at_ex(int sys, int idx, char *name, int ncap, char *val, int vcap)
 {
-    if (idx < 0 || idx >= setx_n) return 0;
+    int cn = *setx_nptr(sys);
+    char (*names)[SETX_NAME] = setx_names_ptr(sys);
+    char (*vals)[SETX_VAL] = setx_vals_ptr(sys);
+    if (idx < 0 || idx >= cn) return 0;
     if (name && ncap > 0) {
         int k = 0;
-        while (setx_names[idx][k] && k < ncap - 1) { name[k] = setx_names[idx][k]; k++; }
+        while (names[idx][k] && k < ncap - 1) { name[k] = names[idx][k]; k++; }
         name[k] = '\0';
     }
     if (val && vcap > 0) {
         int k = 0;
-        while (setx_vals[idx][k] && k < vcap - 1) { val[k] = setx_vals[idx][k]; k++; }
+        while (vals[idx][k] && k < vcap - 1) { val[k] = vals[idx][k]; k++; }
         val[k] = '\0';
     }
     return 1;
 }
 
-int settings_setx_get(const char *name, char *val, int cap)
+int settings_setx_get_at(int idx, char *name, int ncap, char *val, int vcap)
+{
+    return settings_setx_get_at_ex(0, idx, name, ncap, val, vcap);
+}
+
+int settings_setx_get_ex(const char *name, char *val, int cap, int sys)
 {
     if (!name || !name[0]) return 0;
     char nm[SETX_NAME]; int k = 0;
@@ -6100,11 +6132,14 @@ int settings_setx_get(const char *name, char *val, int cap)
         nm[k] = c; k++;
     }
     nm[k] = '\0';
-    for (int i = 0; i < setx_n; i++) {
-        if (strcmp(setx_names[i], nm) == 0) {
+    int cn = *setx_nptr(sys);
+    char (*names)[SETX_NAME] = setx_names_ptr(sys);
+    char (*vals)[SETX_VAL] = setx_vals_ptr(sys);
+    for (int i = 0; i < cn; i++) {
+        if (strcmp(names[i], nm) == 0) {
             if (val && cap > 0) {
                 int j = 0;
-                while (setx_vals[i][j] && j < cap - 1) { val[j] = setx_vals[i][j]; j++; }
+                while (vals[i][j] && j < cap - 1) { val[j] = vals[i][j]; j++; }
                 val[j] = '\0';
             }
             return 1;
@@ -6113,7 +6148,12 @@ int settings_setx_get(const char *name, char *val, int cap)
     return 0;
 }
 
-int settings_setx_set(const char *name, const char *value)
+int settings_setx_get(const char *name, char *val, int cap)
+{
+    return settings_setx_get_ex(name, val, cap, 0);
+}
+
+int settings_setx_set_ex(const char *name, const char *value, int sys)
 {
     if (!name || !name[0]) return 0;
     char nm[SETX_NAME]; int k = 0;
@@ -6125,23 +6165,32 @@ int settings_setx_set(const char *name, const char *value)
     }
     nm[k] = '\0';
     if (k == 0) return 0;
+    int *cn = setx_nptr(sys);
+    char (*names)[SETX_NAME] = setx_names_ptr(sys);
+    char (*vals)[SETX_VAL] = setx_vals_ptr(sys);
     int slot = -1;
-    for (int i = 0; i < setx_n; i++)
-        if (strcmp(setx_names[i], nm) == 0) { slot = i; break; }
+    for (int i = 0; i < *cn; i++)
+        if (strcmp(names[i], nm) == 0) { slot = i; break; }
     if (slot < 0) {
-        if (setx_n >= SETX_MAX) return 0;
-        slot = setx_n++;
+        if (*cn >= SETX_MAX) return 0;
+        slot = (*cn)++;
     }
-    for (int i = 0; i <= k && i < SETX_NAME; i++) setx_names[slot][i] = nm[i];
+    for (int i = 0; i <= k && i < SETX_NAME; i++) names[slot][i] = nm[i];
     const char *v = value ? value : "";
     int j = 0;
-    while (v[j] && j < SETX_VAL - 1) { setx_vals[slot][j] = v[j]; j++; }
-    setx_vals[slot][j] = '\0';
+    while (v[j] && j < SETX_VAL - 1) { vals[slot][j] = v[j]; j++; }
+    vals[slot][j] = '\0';
     settings_save();
     serial_write("settings: setx ");
+    if (sys) serial_write("/m ");
     serial_write(nm);
     serial_write("=");
-    serial_write(setx_vals[slot]);
+    serial_write(vals[slot]);
     serial_write("\n");
     return 1;
+}
+
+int settings_setx_set(const char *name, const char *value)
+{
+    return settings_setx_set_ex(name, value, 0);
 }

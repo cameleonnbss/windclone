@@ -20,7 +20,7 @@ fichier d'asset. Tous les contenus sont générés par notre propre code.
 | Bruitages : casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine) | Synthèse PCM 8 bits par programme, à 8 000 Hz (`sfx_synth` et `sfx_defs` dans `wincraft.c`) ; créations originales, aucun échantillon de Mojang | MIT |
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
 | Musique douce (boucle pentatonique de 12 s, triangle, PCM 8 bits) | Composée et générée par programme (`build_music` dans `wincraft.c`) | MIT |
-| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Glyphe Segoe Fluent 0xE7FC (manette) rastérisé par `tools/assets/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Icône libre Win11-icon-theme (manette, `input-gamepad.svg`), convertie en ICO par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` | GPL-3.0 (Win11-icon-theme, yeyushengfan258 ; voir `resources/icons/NOTICE.md`) |
 
 « Minecraft » est une marque de Mojang Synergies AB. WindClone n'est ni affilié
 ni approuvé par Mojang ou Microsoft.
@@ -39,7 +39,7 @@ Voir `docs/games/DOOM.md`.
 | Données de jeu (`resources/games/freedoom1.wad`, 28 Mo, phases 1) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
 | Portage WindClone (`src/kernel/ui/games/doom_wc.c` : clavier, trame, temps ; `src/kernel/ui/games/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Intégration au bureau (`src/kernel/ui/desktop/desktop.c`, `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
-| Icône d'application (`WC_ICON_DOOM_APP`) | Glyphe Segoe Fluent 0xE99A rastérisé par `tools/assets/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Icône d'application (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel du site Freedoom (`freedoom.github.io/favicon.png`, projet Freedoom), convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` ; aucune ressource ni artwork de id Software | BSD-3-Clause (`resources/icons/free/freedoom/COPYING.md`) |
 | Test de bout en bout (`tools/tests/doom-test.py`) | Équipe WindClone | MIT |
 
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
@@ -54,9 +54,29 @@ par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
 
 Jeux originaux de WindClone, écrits pour ce dépôt (MIT) : `src/kernel/ui/games/tetris.c`
 et `src/kernel/ui/games/solitaire.c` — règles, dessin, clavier et clics maison, aucune
-ressource externe. Icônes : glyphes Segoe Fluent 0xEA86 (pièce de puzzle) et
-0xEB51 (cœur) rastérisés par `tools/assets/mkicons.py`, utilisés comme le reste du
-bureau. Voir `docs/games/TETRIS.md` et `docs/games/SOLITAIRE.md`.
+ressource externe. Icônes libres : `WC_ICON_TETRIS_APP` = pièce de puzzle couleur
+Fluent UI System Icons (MIT, Microsoft), `WC_ICON_SOLITAIRE_APP` = cartes de
+Win11-icon-theme (GPL-3.0, yeyushengfan258), converties en ICO par
+`tools/assets/mkfreeicons.py`. Voir `docs/games/TETRIS.md` et
+`docs/games/SOLITAIRE.md`.
+
+## Icônes d'applications et de jeux
+
+Toutes les icônes d'applications et de jeux de WindClone sont désormais des
+fichiers d'icônes réels, crédités ci-dessous ; aucune n'est laissée en glyphe
+Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` et
+`ICONS.md`.
+
+| Icône | Source | Licence |
+| --- | --- | --- |
+| Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
+| Paint, Outil Capture, Caméra, Solitaire, WinCraft (`WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_WINCRAFT_APP`) | Recréations libres Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` | GPL-3.0 ; sources SVG et `COPYING` dans le dossier |
+| Contacts, Téléphone, To Do, Tetris (`WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`, `WC_ICON_TETRIS_APP`) | Fluent UI System Icons couleur (Microsoft), `resources/icons/free/fluentui/` | MIT (copyright 2020 Microsoft Corporation) |
+| DOOM (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel de Freedoom (`freedoom.github.io`), `resources/icons/free/freedoom/` | BSD-3-Clause (projet Freedoom) |
+
+Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
+(zone de notification, boutons de fenêtre, chevrons, flèches, menu Démarrer),
+pas des icônes d'application ou de jeu.
 
 ## Ressources libres du bureau
 
@@ -65,13 +85,14 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface), `DejaVuSansMono.ttf`, `JetBrainsMono-Regular.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1, licence DejaVu, EULA Microsoft — fichiers de licence à côté des polices |
-| `resources/icons/` | `windows/` (42 fichiers ICO) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, contours Microsoft | Voir `resources/icons/NOTICE.md` |
+| `resources/icons/` | `windows/` (42 ICO du pack Windows), `free/` (10 icônes libres : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT ; BSD-3-Clause) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Les atlas de glyphes et les tableaux d'icônes du noyau sont générés depuis ces
 fichiers par `tools/assets/mkfont.py`, `mkmonofont.py`, `mkgfxfont.py`,
-`mkwcfont.py`, `mkicons.py` et `mkwallpaper.py`. Voir aussi `ICONS.md` pour le
-détail des icônes et de leurs licences.
+`mkwcfont.py`, `mkfreeicons.py` (ICO libres depuis leurs SVG/PNG sources),
+`mkicons.py` et `mkwallpaper.py`. Voir aussi `ICONS.md` et `docs/ICONES.md`
+pour le détail des icônes et de leurs licences.
 
 ## Outils Unix ajoutés (noyau / base Unix)
 
@@ -85,6 +106,7 @@ détail des icônes et de leurs licences.
 | `src/user/cu_core.h`, `src/user/cu.c` (`/bin/true`, `false`, `yes`, `basename`, `dirname`, `realpath`, `mktemp`, `seq`, `printf`, `test`, `uniq`, `cut`, `tr`, `paste`, `comm`, `join`, `split`, `dd`, `od`, `diff`, `timeout`, `file`, `xargs`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/kernel/include/perm.h`, `src/user/passwd_core.h`, `src/user/account.h`, `src/user/id.c`, `src/user/su.c`, `src/user/login.c`, `src/user/whoami.c` (`/bin/id`, `/bin/su`, `/bin/login`, `/bin/whoami`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/awk_core.h`, `src/user/awk.c` ; `src/user/tar_core.h`, `src/user/tar.c` | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/user/toy/` : applets `/bin/tb` (`xxd`, `readelf`, `patch`, `base64`, `base32`, `rev`, `tac`, `nl`, `fold`, `fmt`, `strings`, `cmp`, `expand`, `factor`, `shuf`, `free`, `uptime`, `printenv`, `unlink`, `clear`, `usleep`) dans le binaire multi-appels `/bin/tb` | **toybox 0.8.12** (https://landley.net/toybox), Copyright (C) 2006-2023 Rob Landley et contributeurs : `toys/other/xxd.c` et `toys/other/readelf.c` (The Android Open Source Project, 2015/2019), `lib/elf.c`, `toys/posix/patch.c`, `factor.c`, `shuf.c`, `free.c`, `uptime.c`, `printenv.c`, `unlink.c`, `clear.c`, `usleep.c`, `rev.c`, `tac.c`, `nl.c`, `fold.c`, `fmt.c`, `strings.c`, `cmp.c`, `expand.c`, `base64.c`, `base32.c` (Rob Landley et contributeurs). Adaptés pour WindClone par l'équipe WindClone (glue `toy_compat.h` et `tb_main.c` original, appels wcabi sans libc, tampons statiques, options réduites comme documenté dans `docs/system/UNIX.md`). | **0BSD** (texte exact dans `vendor/toybox/LICENSE.txt`) |
 
 ## Idées reprises de Linux et BSD
 
@@ -177,3 +199,23 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 ## Lot 0.1.597 (pkg et top)
 
 - Aucune ressource tierce ajoutee : l'interface en ligne de commande de `pkg` sur le depot VFS local, les paquets d'exemple `hello`/`demo` de `rootfs/var/lib/pkg/repo`, `src/user/top.c`, le test `rootfs/tmp/pkgtop.sh` et le scenario QEMU `pkgtop` sont du code original WindClone (MIT).
+
+
+## Lots 0.1.598 à 0.1.603 (cmd/batch, for/set/redirections/fichiers/registre/reseau)
+
+- Aucune ressource tierce ajoutee : l'extension de `src/kernel/ui/desktop/shell.c`
+  (interpréteur cmd/batch : `for /f`, expansion retardée, `set /a`, `goto`,
+  `call`, `exit /b`, chaînes `&&`/`||`, `attrib +A`, `xcopy`/`robocopy`,
+  `findstr /r`, `type` multi-fichiers, `reg` typé et ruche HKCU séparée,
+  `setx /m`, `net user`/`net localgroup`, `schtasks /run`), les attributs
+  archive de `tmpfs`/`vfs`/`disk`, les variables système de `settings.c`, les
+  scripts `rootfs/tmp/lot7..12*.bat`, les scénarios QEMU `lot7` à `lot12` de
+  `tools/tests/cmd-test.py` et la documentation `docs/system/CMD.md` sont du
+  code original WindClone (MIT).
+
+
+## Lots applis et fidélité Windows 11 (0.1.608 à 0.1.613)
+
+- Aucune ressource propriétaire Microsoft ajoutée. Le code des onglets/profils du terminal, du flou Mica/Acrylique sur la bande de titre, du menu contextuel du bureau, du panneau Widgets et les scénarios QEMU `termwin`/`w11fid` sont des créations originales WindClone (MIT).
+- Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
+- Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.

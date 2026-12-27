@@ -140,5 +140,9 @@ int  settings_setx_count(void);
 int  settings_setx_get(const char *name, char *val, int cap);
 int  settings_setx_get_at(int idx, char *name, int ncap, char *val, int vcap);
 int  settings_setx_set(const char *name, const char *value);
+int  settings_setx_count_ex(int sys);
+int  settings_setx_get_ex(const char *name, char *val, int cap, int sys);
+int  settings_setx_get_at_ex(int sys, int idx, char *name, int ncap, char *val, int vcap);
+int  settings_setx_set_ex(const char *name, const char *value, int sys);
 
 #endif

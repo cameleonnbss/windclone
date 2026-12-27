@@ -204,6 +204,21 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         }
     case SYS_ACCESS:
         return access((const char *)a0, (int)a1) < 0 ? neg_errno() : 0;
+    case SYS_GETENV_AT: {
+        extern char **environ;
+        unsigned long idx = (unsigned long)a0;
+        if (environ == NULL)
+            return -ENOENT;
+        for (unsigned long i = 0; i < idx && environ[i] != NULL; i++)
+            ;
+        if (environ[idx] == NULL)
+            return -ENOENT;
+        size_t len = strlen(environ[idx]);
+        if (len + 1 > (size_t)a2)
+            return -ERANGE;
+        memcpy((char *)a1, environ[idx], len + 1);
+        return 0;   /* same contract as SYS_GETENV_AT in the kernel */
+    }
     case SYS_GETENV: {
         const char *v = getenv((const char *)a0);
         if (v == NULL)

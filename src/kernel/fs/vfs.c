@@ -1121,6 +1121,20 @@ int64_t vfs_set_system(const char *path, int system)
     return 0;
 }
 
+int vfs_is_archive(const char *path)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    return idx >= 0 ? tmpfs_archive(idx) : 0;
+}
+
+int64_t vfs_set_archive(const char *path, int archive)
+{
+    int idx = vfs_tmpfs_attr_idx(path);
+    if (idx < 0) return WC_EPERM;
+    tmpfs_set_archive(idx, archive);
+    return 0;
+}
+
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid)
 {
     struct proc *p = proc_current_proc();

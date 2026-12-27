@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Turn the real Windows icon files into the kernel's ARGB blobs.
+"""Turn the icon files into the kernel's ARGB blobs.
 
-Two sources, both real Windows artwork, both committed in this repository:
+Three sources, all committed in this repository:
 
-  1. resources/icons/windows/<path>.ico  - the 64 ICO files selected from the
+  1. resources/icons/windows/<path>.ico  - the 42 ICO files selected from the
      catalogue pack (https://github.com/HaydenReeve/WindowsIcons, 521 icons).
      The ICO's own frame is used when it exists at the size we need, so a
      16x16 icon is the 16x16 art Windows shipped, not a resample of a
      bigger one. See resources/icons/NOTICE.md for the source and the rights.
 
-  2. resources/fonts/Segoe Fluent Icons.ttf - Microsoft's Windows 11 symbol
-     font, used for the shell glyphs the ICO pack does not contain: the
-     Wi-Fi fan, the Ethernet port, the tray volume and battery, the four
-     window caption marks, the chevrons and the back/forward arrows. These
-     are the exact glyphs Windows 11 draws in those places.
+  2. resources/icons/free/<set>/<name>.ico - free recreations and free icons
+     for the applications and games the Windows pack does not cover:
+     Win11-icon-theme (GPL-3.0), Fluent UI System Icons (MIT) and Freedoom
+     (BSD-3-Clause). Each ICO is built from its committed source by
+     tools/assets/mkfreeicons.py. See resources/icons/NOTICE.md.
+
+  3. resources/fonts/Segoe Fluent Icons.ttf - Microsoft's Windows 11 symbol
+     font, kept for the shell glyphs no ICO replaces: the Wi-Fi fan, the
+     Ethernet port, the tray volume and battery, the four window caption
+     marks, the chevrons and the back/forward arrows. These are the exact
+     glyphs Windows 11 draws in those places.
 
 Run: python3 tools/assets/mkicons.py
 Output: src/kernel/ui/icons_data.c, src/kernel/include/icons.h and ICONS.md.
@@ -29,6 +35,7 @@ from PIL import Image, ImageDraw, ImageFont
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SRC = os.path.join(ROOT, "resources/icons/windows")
+FREE = os.path.join(ROOT, "resources/icons/free")
 FONT = os.path.join(ROOT, "resources/fonts/Segoe Fluent Icons.ttf")
 OUT_C = os.path.join(ROOT, "src/kernel/ui/desktop/icons_data.c")
 OUT_H = os.path.join(ROOT, "src/kernel/include/icons.h")
@@ -37,6 +44,7 @@ SIZES = (16, 24, 32, 48, 64)
 
 # id -> (kind, source, what the interface uses it for)
 #   kind "ico"   : source is a path below resources/icons/windows
+#   kind "free"  : source is a path below resources/icons/free
 #   kind "glyph" : source is the Segoe Fluent Icons code point
 # The usage string is documentation; ICONS.md adds the real call sites it
 # finds in src/ next to it, and tools/ci/check-icons.py fails if an icon in the
@@ -54,23 +62,22 @@ ICONS = [
      "Corbeille pleine (dès qu'un fichier y est)"),
     ("TERMINAL",    "ico", "applications/terminal",
      "Terminal, menu Démarrer, barre des tâches"),
-    ("CALC",        "ico", "applications/calculator", "Calculatrice"),
     ("NOTEPAD",     "ico", "applications/notepad", "Bloc-notes"),
     ("BROWSER",     "ico", "applications/edge", "Navigateur"),
     ("PHOTOS",      "ico", "applications/photos", "Photos"),
     ("STORE",       "ico", "applications/store", "Applications (Paramètres), Store"),
     ("CALENDAR",    "ico", "applications/calendar", "Calendrier, panneau de l'horloge"),
-    ("CAMERA",      "glyph", 0xE722, "Caméra : tuile du bureau, fenêtre, galerie"),
-    ("CONTACTS",    "glyph", 0xE77B, "Contacts : tuile du bureau, liste et fiche"),
-    ("PHONE",       "glyph", 0xE717, "Téléphone : tuile du bureau, appel et journal"),
-    ("TODO",        "glyph", 0xE9D5, "To Do : tuile du bureau, listes et tâches"),
-    ("CALC_APP",    "glyph", 0xE8EF, "Calculatrice : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("PAINT_APP",   "glyph", 0xE790, "Paint : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("SNIP_APP",    "glyph", 0xF7ED, "Outil Capture : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("WINCRAFT_APP", "glyph", 0xE7FC, "WinCraft : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("DOOM_APP",    "glyph", 0xE99A, "DOOM : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("TETRIS_APP",  "glyph", 0xEA86, "Tetris : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("SOLITAIRE_APP", "glyph", 0xEB51, "Solitaire : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("CAMERA",      "free", "win11-theme/camera", "Caméra : recréation libre Win11-icon-theme (tuile du bureau, fenêtre, galerie)"),
+    ("CONTACTS",    "free", "fluentui/contacts", "Contacts : icône libre Fluent UI People (tuile du bureau, liste et fiche)"),
+    ("PHONE",       "free", "fluentui/phone", "Téléphone : icône libre Fluent UI Phone (tuile du bureau, appel et journal)"),
+    ("TODO",        "free", "fluentui/todo", "To Do : icône libre Fluent UI Clipboard Task (tuile du bureau, listes et tâches)"),
+    ("CALC_APP",    "ico", "applications/calculator", "Calculatrice : vraie icône Windows calculator.ico (bureau, Démarrer, fenêtre)"),
+    ("PAINT_APP",   "free", "win11-theme/paint", "Paint : recréation libre Win11-icon-theme (palette et pinceau ; bureau, Démarrer, fenêtre)"),
+    ("SNIP_APP",    "free", "win11-theme/snip", "Outil Capture : recréation libre Win11-icon-theme (ciseaux ; bureau, Démarrer, fenêtre)"),
+    ("WINCRAFT_APP", "free", "win11-theme/wincraft", "WinCraft : icône libre Win11-icon-theme (manette ; bureau, Démarrer, fenêtre)"),
+    ("DOOM_APP",    "free", "freedoom/doom", "DOOM : icône libre Freedoom (tête du marine, favicon officiel), bureau, Démarrer, fenêtre"),
+    ("TETRIS_APP",  "free", "fluentui/tetris", "Tetris : icône libre Fluent UI Puzzle Piece (bureau, Démarrer, fenêtre)"),
+    ("SOLITAIRE_APP", "free", "win11-theme/solitaire", "Solitaire : recréation libre Win11-icon-theme (cartes ; bureau, Démarrer, fenêtre)"),
     ("FOLDER",      "ico", "folders/folder",
      "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
     ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),
@@ -144,17 +151,23 @@ BLURB = {
     "TRASH": "Corbeille vide",
     "TRASH_FULL": "Corbeille pleine",
     "TERMINAL": "Console",
-    "CALC": "Calculatrice",
     "NOTEPAD": "Bloc-notes",
     "BROWSER": "Navigateur",
     "PHOTOS": "Photos",
     "TASKMGR": "Gestionnaire de tâches",
     "STORE": "Sac de courses",
     "CALENDAR": "Calendrier",
-    "CAMERA": "Appareil photo (U+E722)",
-    "CONTACTS": "Contact (U+E77B)",
-    "PHONE": "Combiné téléphonique (U+E717)",
-    "TODO": "Liste de tâches cochées (U+E9D5)",
+    "CAMERA": "Appareil photo (recréation libre Win11-icon-theme)",
+    "CONTACTS": "Contacts (icône libre Fluent UI People)",
+    "PHONE": "Téléphone (icône libre Fluent UI Phone)",
+    "TODO": "To Do (icône libre Fluent UI Clipboard Task)",
+    "CALC_APP": "Calculatrice (vraie icône Windows calculator.ico)",
+    "PAINT_APP": "Paint, palette et pinceau (recréation libre Win11-icon-theme)",
+    "SNIP_APP": "Outil Capture, ciseaux (recréation libre Win11-icon-theme)",
+    "WINCRAFT_APP": "WinCraft, manette (icône libre Win11-icon-theme)",
+    "DOOM_APP": "Tête du marine Freedoom (icône libre, BSD-3-Clause)",
+    "TETRIS_APP": "Tetris, pièce de puzzle (icône libre Fluent UI)",
+    "SOLITAIRE_APP": "Solitaire, cartes (recréation libre Win11-icon-theme)",
     "FOLDER": "Dossier",
     "FOLDER_USER": "Dossier du compte",
     "FILE_TEXT": "Feuille de texte",
@@ -281,6 +294,73 @@ def glyph(cp, size):
     return out
 
 
+# The audit of every application and game icon, rendered into ICONS.md and
+# mirrored with full notes in docs/ICONES.md:
+# (icon id, before, after, note).
+BEFORE_AFTER = [
+    ("CALC_APP", "Glyphe Segoe Fluent `U+E8EF`",
+     "`resources/icons/windows/applications/calculator.ico` (vraie icône Windows)",
+     "Remplacée ; WC_ICON_CALC (ancien doublon de calculator.ico) supprimé, settings.c utilise CALC_APP"),
+    ("PAINT_APP", "Glyphe Segoe Fluent `U+E790`",
+     "`resources/icons/free/win11-theme/paint.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (recréation libre)"),
+    ("SNIP_APP", "Glyphe Segoe Fluent `U+F7ED`",
+     "`resources/icons/free/win11-theme/snip.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (recréation libre)"),
+    ("CAMERA", "Glyphe Segoe Fluent `U+E722`",
+     "`resources/icons/free/win11-theme/camera.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (recréation libre)"),
+    ("CONTACTS", "Glyphe Segoe Fluent `U+E77B`",
+     "`resources/icons/free/fluentui/contacts.ico` (Fluent UI People, MIT)",
+     "Remplacée (icône libre)"),
+    ("PHONE", "Glyphe Segoe Fluent `U+E717`",
+     "`resources/icons/free/fluentui/phone.ico` (Fluent UI Phone, MIT)",
+     "Remplacée (icône libre)"),
+    ("TODO", "Glyphe Segoe Fluent `U+E9D5`",
+     "`resources/icons/free/fluentui/todo.ico` (Fluent UI Clipboard Task, MIT)",
+     "Remplacée (icône libre)"),
+    ("WINCRAFT_APP", "Glyphe Segoe Fluent `U+E7FC`",
+     "`resources/icons/free/win11-theme/wincraft.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (jeu original, pas d'icône officielle)"),
+    ("DOOM_APP", "Glyphe Segoe Fluent `U+E99A`",
+     "`resources/icons/free/freedoom/doom.ico` (favicon officiel Freedoom, BSD-3-Clause)",
+     "Remplacée ; aucune ressource id Software"),
+    ("TETRIS_APP", "Glyphe Segoe Fluent `U+EA86`",
+     "`resources/icons/free/fluentui/tetris.ico` (Fluent UI Puzzle Piece, MIT)",
+     "Remplacée (jeu original, pas d'icône officielle)"),
+    ("SOLITAIRE_APP", "Glyphe Segoe Fluent `U+EB51`",
+     "`resources/icons/free/win11-theme/solitaire.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (jeu original, pas d'icône officielle)"),
+    ("NOTEPAD", "`resources/icons/windows/applications/notepad.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("BROWSER", "`resources/icons/windows/applications/edge.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("PHOTOS", "`resources/icons/windows/applications/photos.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("STORE", "`resources/icons/windows/applications/store.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("CALENDAR", "`resources/icons/windows/applications/calendar.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("TERMINAL", "`resources/icons/windows/applications/terminal.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("SETTINGS", "`resources/icons/windows/applications/settings.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("EXPLORER", "`resources/icons/windows/folders/explorer.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+]
+
+
+def ico_path(kind, src):
+    """The committed ICO file for an "ico" (Windows pack) or "free" icon."""
+    return os.path.join(FREE if kind == "free" else SRC, src + ".ico")
+
+
+def ico_label(kind, src):
+    """Its path below the repository root, as written in icons_data.c."""
+    folder = "free" if kind == "free" else "windows"
+    return "resources/icons/%s/%s.ico" % (folder, src)
+
+
 def scan_usages():
     """id -> ["src/kernel/ui/desktop/desktop.c:1484", ...], read from the sources."""
     use = {}
@@ -305,9 +385,10 @@ def write_header(ids):
         f.write(
             "/* Windows icon blobs for the desktop, the taskbar, Explorer and the\n"
             " * start menu. Generated by tools/assets/mkicons.py from the real ICO files in\n"
-            " * resources/icons/windows/ (catalogue source: HaydenReeve/WindowsIcons)\n"
-            " * and from Microsoft's Segoe Fluent Icons font for the shell glyphs the\n"
-            " * pack does not contain. See ICONS.md and resources/icons/NOTICE.md.\n"
+            " * resources/icons/windows/ (catalogue source: HaydenReeve/WindowsIcons),\n"
+            " * the free icons in resources/icons/free/ (see resources/icons/NOTICE.md)\n"
+            " * and from Microsoft's Segoe Fluent Icons font for the remaining shell\n"
+            " * glyphs. See ICONS.md and resources/icons/NOTICE.md.\n"
             " * Pixels are 0xAARRGGBB, top row first. */\n"
             "#ifndef WINDCLONE_ICONS_H\n#define WINDCLONE_ICONS_H\n\n"
             "#include <stdint.h>\n\n"
@@ -327,7 +408,7 @@ def write_header(ids):
                 " * Never NULL: an unknown id falls back to the generic file icon of\n"
                 " * the same size, which is itself one of the real ICO files. */\n"
                 "const uint32_t *wc_icon_pixels(enum wc_icon id, int size);\n\n"
-                "/* Its file name in resources/icons/windows, or its glyph code point\n"
+                "/* Its committed path in resources/icons/, or its glyph code point\n"
                 " * as \"U+E701\". Used by the boot self-check and by ICONS.md. */\n"
                 "const char *wc_icon_source(enum wc_icon id);\n"
                 "const char *wc_icon_name(enum wc_icon id);\n\n"
@@ -344,25 +425,27 @@ def write_c(icons):
     ids = [i[0] for i in icons]
     with open(OUT_C, "w") as f:
         f.write("/* Generated by tools/assets/mkicons.py - do not edit.\n"
-                " * Real Windows artwork: ICO frames from resources/icons/windows\n"
-                " * (HaydenReeve/WindowsIcons) and Segoe Fluent Icons glyphs.\n"
+                " * Artwork: ICO frames from resources/icons/windows (HaydenReeve/\n"
+                " * WindowsIcons), free icons from resources/icons/free (Win11-icon-theme,\n"
+                " * Fluent UI System Icons, Freedoom) and Segoe Fluent Icons glyphs.\n"
                 " * The artwork keeps its original rights; see resources/icons/NOTICE.md. */\n"
                 '#include "icons.h"\n\n'
                 "const int wc_icon_sizes[WC_ICON_SIZES] = { 16, 24, 32, 48, 64 };\n\n")
 
         for name, kind, src, _desc in icons:
-            path = os.path.join(SRC, src + ".ico") if kind == "ico" else None
-            if kind == "ico" and not os.path.exists(path):
+            full = kind in ("ico", "free")
+            path = ico_path(kind, src) if full else None
+            if full and not os.path.exists(path):
                 sys.exit("missing icon file: " + path)
             for size in SIZES:
-                im = frame(path, size) if kind == "ico" else glyph(src, size)
+                im = frame(path, size) if full else glyph(src, size)
                 px = im.load()
                 f.write("static const uint32_t wc_icon_%s_%d[%d] = {\n"
                         % (name.lower(), size, size * size))
                 for y in range(size):
                     row = []
                     for x in range(size):
-                        if kind == "ico":
+                        if full:
                             r, g, b, a = px[x, y]
                         else:
                             a = px[x, y][3]
@@ -399,7 +482,7 @@ def write_c(icons):
         f.write("const char *wc_icon_source(enum wc_icon id)\n{\n"
                 "    switch (id) {\n")
         for name, kind, src, _d in icons:
-            label = ("resources/icons/windows/%s.ico" % src) if kind == "ico" \
+            label = ico_label(kind, src) if kind in ("ico", "free") \
                     else ("U+%04X" % src)
             f.write('    case WC_ICON_%s: return "%s";\n' % (name, label))
         f.write('    default: return "?";\n    }\n}\n\n')
@@ -414,25 +497,52 @@ def write_c(icons):
 
 def write_md(icons):
     use = scan_usages()
-    ico_count = len([i for i in icons if i[1] == "ico"])
+    counts = {}
+    for _name, kind, src, _desc in icons:
+        key = kind if kind != "free" else src.split("/", 1)[0]
+        counts[key] = counts.get(key, 0) + 1
+    ico_count = counts.get("ico", 0)
     with open(OUT_MD, "w") as f:
         f.write("# Windows icons used by windclone\n\n"
                 "Every icon the interface draws, where it comes from, and where it appears.\n"
                 "This file is generated by `python3 tools/assets/mkicons.py`; "
                 "`python3 tools/ci/check-icons.py` fails when it is out of date or when an "
-                "icon has no call site.\n\n"
+                "icon has no call site. The before/after audit of every application and "
+                "game icon is in `docs/ICONES.md`.\n\n"
                 "## Sources\n\n"
                 "| Source | Files | Rights |\n"
-                "|---|---|---|\n"
-                "| [HaydenReeve/WindowsIcons](https://github.com/HaydenReeve/WindowsIcons) "
-                "(the 521-icon catalogue pack) | %d ICO files, `resources/icons/windows/` | "
-                "Microsoft artwork, see `resources/icons/NOTICE.md` |\n" % ico_count)
+                "|---|---|---|\n")
+        sources = [
+            ("ico", "[HaydenReeve/WindowsIcons](https://github.com/HaydenReeve/WindowsIcons) "
+                    "(the 521-icon catalogue pack)", "resources/icons/windows/",
+             "Microsoft artwork, see `resources/icons/NOTICE.md`"),
+            ("win11-theme", "[yeyushengfan258/Win11-icon-theme]"
+                            "(https://github.com/yeyushengfan258/Win11-icon-theme)",
+             "resources/icons/free/win11-theme/",
+             "GPL-3.0, free recreations, see `resources/icons/NOTICE.md`"),
+            ("fluentui", "[microsoft/fluentui-system-icons]"
+                         "(https://github.com/microsoft/fluentui-system-icons)",
+             "resources/icons/free/fluentui/",
+             "MIT, see `resources/icons/NOTICE.md`"),
+            ("freedoom", "[Freedoom](https://freedoom.github.io) official favicon "
+                         "(`freedoom.github.io`)",
+             "resources/icons/free/freedoom/",
+             "BSD-3-Clause, see `resources/icons/NOTICE.md`"),
+        ]
+        for key, label, folder, rights in sources:
+            n = counts.get(key, 0)
+            if n:
+                f.write("| %s | %d ICO file%s, `%s` | %s |\n"
+                        % (label, n, "" if n == 1 else "s", folder, rights))
         f.write("| Microsoft **Segoe Fluent Icons** (the Windows 11 symbol font) | "
                 "`resources/fonts/Segoe Fluent Icons.ttf` | Microsoft, EULA copied beside the font |\n\n"
-                "The ICO pack has no Wi-Fi, Ethernet, caption-button, chevron or arrow "
-                "icon: Windows draws those as font glyphs, so the generator renders the "
-                "same glyphs from Microsoft's own font. Nothing on this list is drawn by "
-                "hand or invented.\n\n"
+                "The Windows ICO pack has no Wi-Fi, Ethernet, caption-button, chevron or "
+                "arrow icon: Windows draws those as font glyphs, so the generator renders "
+                "the same glyphs from Microsoft's own font. The application and game icons "
+                "the pack lacks are free recreations or free artwork from Win11-icon-theme, "
+                "Fluent UI System Icons and Freedoom; no application or game icon is left as "
+                "a Segoe Fluent replacement glyph. Nothing on this list is drawn by hand or "
+                "invented. Credits are in `CREDITS.md` and `resources/icons/NOTICE.md`.\n\n"
                 "## Sizes\n\n")
         f.write("Frames stored: " + ", ".join("%d" % s for s in SIZES) + " px.\n"
                 "A size the ICO already carries is used as-is (Windows' own pixels); "
@@ -443,13 +553,23 @@ def write_md(icons):
                 "| # | Name | Shows | Source file | Sizes | Where it appears |\n"
                 "|---|---|---|---|---|---|\n")
         for i, (name, kind, src, desc) in enumerate(icons, 1):
-            source = ("`resources/icons/windows/%s.ico`" % src) if kind == "ico" \
-                     else ("Segoe Fluent Icons `U+%04X`" % src)
+            if kind in ("ico", "free"):
+                source = "`%s`" % ico_label(kind, src)
+            else:
+                source = "Segoe Fluent Icons `U+%04X`" % src
             sites = use.get(name, [])
             where = "<br>".join("`%s`" % s for s in sites) if sites else "**UNUSED**"
             f.write("| %d | `WC_ICON_%s` | %s | %s | %s | %s |\n"
                     % (i, name, BLURB.get(name, ""), source,
                        ", ".join("%d" % s for s in SIZES), where))
+        f.write("\n## Before / after: application and game icons\n\n"
+                "Audit of every application and game icon in this file. Full notes and "
+                "licences are in `docs/ICONES.md` and `CREDITS.md`: no application or "
+                "game icon is left as a Segoe Fluent replacement glyph; the glyphs "
+                "that remain are shell symbols.\n\n"
+                "| Icon | Before | After | Note |\n|---|---|---|---|\n")
+        for name, before, after, note in BEFORE_AFTER:
+            f.write("| `WC_ICON_%s` | %s | %s | %s |\n" % (name, before, after, note))
         f.write("\n## Rules the build checks\n\n"
                 "* an icon named by the interface exists in `icons.h` and has pixels at "
                 "every stored size;\n"

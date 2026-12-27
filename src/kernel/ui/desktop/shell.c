@@ -36,6 +36,7 @@
 #include "perf.h"
 #include "pmm.h"
 #include "vfs.h"
+#include "tmpfs.h"
 #include "keyboard.h"
 #include "serial.h"
 #include "syscall.h"
@@ -67,6 +68,7 @@ static char shell_user[32];
 static char fat_cwd_path[96];
 static uint16_t fat_cwd_cluster = 0;
 static int shell_path(const char *in, char *out, int cap);
+static int batch_run(char *work, int len);
 static int  ps_mode;
 #define LINE_H     GFX_MONO_LINE_H
 #define GLYPH_W    GFX_MONO_ADVANCE  /* fixed 8 px cell of the monospace atlas */
@@ -148,7 +150,38 @@ struct surface {
                                           * way it does a completed colour escape*/
 };
 
-static struct surface term;           /* the shell's own window */
+static struct surface term;           /* the shell's own window (active tab) */
+
+/* Windows Terminal tabs (0.1.604): up to four tabs, each with its own
+ * scrollback grid, title and profile. `term` is always the live, active tab;
+ * `term_bank[i]` holds tab i while i is not active (the bank slot of the
+ * active tab is stale and unused). A switch swaps the two structs so no
+ * raster pointer is ever duplicated. Tabs and profiles persist in /term.ini. */
+#define TERM_TAB_MAX 4
+#define TERM_TAB_GAP 4
+static struct surface term_bank[TERM_TAB_MAX];
+static char term_titles[TERM_TAB_MAX][48];
+static int  term_profiles[TERM_TAB_MAX];   /* 0 cmd, 1 powershell */
+static int  term_tab_count = 1;
+static int  term_tab_active = 0;
+static const char *term_profile_title(int p);
+static const char *term_profile_name(int p);
+static void term_set_title(const char *t);
+static void term_apply_profile(int p);
+static void term_save(void);
+static void term_banner(struct surface *s, int profile);
+static int  term_tab_select(int i);
+static void term_tab_new(int profile);
+void shell_term_tab_select(int i);
+void shell_term_new_tab(int profile);
+int  shell_term_tab_count(void);
+int  shell_term_tab_active(void);
+const char *shell_term_tab_title(int i);
+int  shell_term_tab_width(int i);
+int  shell_term_tab_hit(int mx, int my, int left, int top, int right);
+void shell_term_close_active(void);
+void shell_term_clear(void);
+void shell_term_select_all(void);
 
 /* Mouse text selection in the terminal grid (0.1.587): drag over cells,
  * Ctrl+C copies the selected text to the shared clipboard, Ctrl+V pastes it
@@ -400,6 +433,355 @@ static void surf_put_exit(struct surface *s, int code)
 
     buf[n] = '\0';
     surf_put_line(s, buf);
+}
+
+/* --- terminal tabs, profiles and persistence --------------------------- */
+static const char *term_profile_title(int p)
+{
+    return p == 1 ? "Windows PowerShell" : "C:\\Windows\\System32\\cmd.exe";
+}
+
+static const char *term_profile_name(int p)
+{
+    return p == 1 ? "powershell" : "cmd";
+}
+
+static void term_apply_profile(int p)
+{
+    ps_mode = (p == 1) ? 1 : 0;
+    if (p == 1) {
+        term_bg_color = 0x012456;
+        term_fg_color = 0xC0C0C0;
+    } else {
+        term_bg_color = 0x0C0C0C;
+        term_fg_color = 0xC0C0C0;
+    }
+}
+
+static void term_banner(struct surface *s, int profile)
+{
+    if (profile == 1) {
+        surf_put_line(s, "WINDOWS POWERSHELL - WINDCLONE");
+        surf_put_line(s, "TAPEZ GET-HELP, PUIS EXIT POUR REVENIR A CMD.");
+    } else {
+        surf_put_line(s, "WINDCLONE - INVITE DE COMMANDES");
+        surf_put_line(s, "TAPEZ HELP POUR LA LISTE DES COMMANDES.");
+    }
+    surf_put_line(s, "");
+    s->dirty = 1;
+}
+
+static void term_append_str(char *buf, int *p, int cap, const char *s)
+{
+    while (s && *s && *p < cap - 1) buf[(*p)++] = *s++;
+    buf[*p] = '\0';
+}
+
+static void term_append_int(char *buf, int *p, int cap, int v)
+{
+    char rev[12]; int n = 0;
+    if (v < 0) v = 0;
+    do { rev[n++] = (char)('0' + v % 10); v /= 10; } while (v > 0 && n < 12);
+    while (n > 0 && *p < cap - 1) buf[(*p)++] = rev[--n];
+    buf[*p] = '\0';
+}
+
+static int term_parse_int(const char **pp)
+{
+    const char *q = *pp;
+    int v = 0;
+    while (*q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
+    *pp = q;
+    return v;
+}
+
+/* Persist the tab strip (count, active tab, each profile and title). /term.ini
+ * lives in the writable store; without a data disk the same bytes mirror to
+ * the first FAT volume exactly as /settings.ini does. Scrollback text is not
+ * stored: reboot restores the layout and profiles, not the old output. */
+static void term_save(void)
+{
+    char buf[512]; int p = 0;
+    term_append_str(buf, &p, sizeof buf, "count=");
+    term_append_int(buf, &p, sizeof buf, term_tab_count);
+    term_append_str(buf, &p, sizeof buf, "\nactive=");
+    term_append_int(buf, &p, sizeof buf, term_tab_active);
+    term_append_str(buf, &p, sizeof buf, "\n");
+    for (int i = 0; i < term_tab_count; i++) {
+        term_append_str(buf, &p, sizeof buf, "tab");
+        term_append_int(buf, &p, sizeof buf, i);
+        term_append_str(buf, &p, sizeof buf, "=");
+        term_append_int(buf, &p, sizeof buf, term_profiles[i]);
+        term_append_str(buf, &p, sizeof buf, "|");
+        term_append_str(buf, &p, sizeof buf, term_titles[i]);
+        term_append_str(buf, &p, sizeof buf, "\n");
+    }
+    int64_t fd = vfs_open_flags("/term.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        vfs_write(fd, buf, (uint64_t)p);
+        vfs_close(fd);
+        /* Like /settings.ini: a shared store file, visible to the signed-in
+         * account after the disk image is restored at the next boot. */
+        int sidx = tmpfs_lookup("term.ini");
+        if (sidx >= 0) tmpfs_set_owner(sidx, "");
+        if (disk_present())
+            disk_save();
+        else if (fat_volume_count() > 0)
+            (void)fat_write_file(0, "/term.ini", buf, (uint32_t)p);
+    }
+    serial_write("shell: term saved\n");
+}
+
+static void term_set_title(const char *t)
+{
+    if (!t) t = term_profile_title(term_profiles[term_tab_active]);
+    int n = 0;
+    while (t[n] && n < 47) { term_titles[term_tab_active][n] = t[n]; n++; }
+    term_titles[term_tab_active][n] = '\0';
+    desktop_set_term_title(term_titles[term_tab_active]);
+}
+
+static int term_tab_select(int i)
+{
+    if (i < 0 || i >= term_tab_count || i == term_tab_active)
+        return 0;
+    struct surface tmp = term_bank[i];
+    term_bank[i] = term;
+    term = tmp;
+    term_tab_active = i;
+    term_apply_profile(term_profiles[i]);
+    desktop_set_term_title(term_titles[i]);
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term.dirty = 1;
+    serial_write("shell: tab switch ");
+    serial_write_dec((uint64_t)(i + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write(" ");
+    serial_write(term_profile_name(term_profiles[i]));
+    serial_write("\n");
+    return 1;
+}
+
+static void term_tab_new(int profile)
+{
+    if (profile != 0 && profile != 1) profile = 0;
+    if (term_tab_count >= TERM_TAB_MAX) {
+        serial_write("shell: tab limit\n");
+        return;
+    }
+    int old = term_tab_active;
+    term_bank[old] = term;
+    int n = term_tab_count++;
+    memset(&term, 0, sizeof term);
+    term_profiles[n] = profile;
+    int t = 0;
+    const char *ttl = term_profile_title(profile);
+    while (ttl[t] && t < 47) { term_titles[n][t] = ttl[t]; t++; }
+    term_titles[n][t] = '\0';
+    term_tab_active = n;
+    term_apply_profile(profile);
+    surf_clear(&term);
+    term_banner(&term, profile);
+    desktop_set_term_title(term_titles[n]);
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term_save();
+    serial_write("shell: tab new ");
+    serial_write_dec((uint64_t)(n + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write(" ");
+    serial_write(term_profile_name(profile));
+    serial_write("\n");
+}
+
+void shell_term_new_tab(int profile)
+{
+    term_tab_new(profile);
+}
+
+void shell_term_tab_select(int i)
+{
+    if (term_tab_select(i))
+        term_save();
+}
+
+int shell_term_tab_count(void) { return term_tab_count; }
+int shell_term_tab_active(void) { return term_tab_active; }
+const char *shell_term_tab_title(int i)
+{
+    if (i < 0 || i >= term_tab_count) return "";
+    return term_titles[i];
+}
+
+int shell_term_tab_width(int i)
+{
+    if (i < 0 || i >= term_tab_count) return 0;
+    int w = gfx_text_ui_width(term_titles[i]) + 46;
+    if (w < 92) w = 92;
+    if (w > 164) w = 164;
+    return w;
+}
+
+/* Hit test the tab strip drawn by desktop.c: tabs begin at `left`, the whole
+ * strip is 35 px tall, and the new-tab + sits after the last tab. Returns the
+ * tab index, -2 for +, -3 for the active tab's close glyph, -1 for nothing. */
+int shell_term_tab_hit(int mx, int my, int left, int top, int right)
+{
+    int x = left;
+    if (my < top || my >= top + 35) return -1;
+    for (int i = 0; i < term_tab_count; i++) {
+        int tw = shell_term_tab_width(i);
+        if (x + tw > right) break;
+        if (mx >= x && mx < x + tw) {
+            if (i == term_tab_active && mx >= x + tw - 22)
+                return -3;
+            return i;
+        }
+        x += tw + TERM_TAB_GAP;
+    }
+    if (x + 34 <= right && mx >= x + 8 && mx < x + 32)
+        return -2;
+    return -1;
+}
+
+void shell_term_close_active(void)
+{
+    if (term_tab_count <= 1) {
+        serial_write("shell: tab close refused (last tab)\n");
+        return;
+    }
+    int old = term_tab_active;
+    int last = term_tab_count - 1;
+    if (old < last) {
+        term = term_bank[last];
+        memcpy(term_titles[old], term_titles[last], sizeof term_titles[old]);
+        term_profiles[old] = term_profiles[last];
+    } else {
+        term_tab_active = last - 1;
+        term = term_bank[term_tab_active];
+    }
+    term_tab_count--;
+    term_apply_profile(term_profiles[term_tab_active]);
+    desktop_set_term_title(term_titles[term_tab_active]);
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term.dirty = 1;
+    term_save();
+    serial_write("shell: tab closed ");
+    serial_write_dec((uint64_t)(term_tab_active + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write("\n");
+}
+
+void shell_term_close_tab(int i)
+{
+    if (i == term_tab_active)
+        shell_term_close_active();
+}
+
+void shell_term_clear(void)
+{
+    surf_clear(&term);
+    term.dirty = 1;
+    serial_write("shell: term cleared\n");
+}
+
+void shell_term_select_all(void)
+{
+    int last = 0, lastlen = 0;
+    for (int r = 0; r < SHELL_ROWS; r++) {
+        int len = 0;
+        while (len < SHELL_COLS && term.rows[r][len] != '\0') len++;
+        if (len > 0) { last = r; lastlen = len; }
+    }
+    sel_r0 = 0; sel_c0 = 0;
+    sel_r1 = last; sel_c1 = lastlen > 0 ? lastlen - 1 : 0;
+    sel_drag = 1; sel_active = 1; sel_was_down = 0;
+    term.dirty = 1;
+    serial_write("shell: select all\n");
+}
+
+static int term_restore(void)
+{
+    char buf[513]; int have = 0;
+    int64_t fd = vfs_open("/term.ini");
+    if (fd >= 0) {
+        int64_t n = vfs_read(fd, buf, 512);
+        vfs_close(fd);
+        if (n > 0) have = (int)n;
+    }
+    if (have <= 0 && fat_volume_count() > 0) {
+        uint32_t fh = 0;
+        if (fat_read_file(0, "/term.ini", buf, 512, &fh) >= 0 && fh > 0)
+            have = (int)fh;
+    }
+    if (have <= 0) {
+        serial_write("shell: term restore none\n");
+        return 0;
+    }
+    buf[have] = '\0';
+    int count = 1, active = 0;
+    char rt[TERM_TAB_MAX][48]; int rp[TERM_TAB_MAX];
+    for (int i = 0; i < TERM_TAB_MAX; i++) {
+        rp[i] = 0;
+        const char *d = term_profile_title(0);
+        int k = 0; while (d[k] && k < 47) { rt[i][k] = d[k]; k++; }
+        rt[i][k] = '\0';
+    }
+    char *p = buf;
+    while (*p) {
+        char *e = p;
+        while (*e && *e != '\n' && *e != '\r') e++;
+        char saved = *e; *e = '\0';
+        if (strncmp(p, "count=", 6) == 0) {
+            const char *q = p + 6; count = term_parse_int(&q);
+        } else if (strncmp(p, "active=", 7) == 0) {
+            const char *q = p + 7; active = term_parse_int(&q);
+        } else if (p[0] == 't' && p[1] == 'a' && p[2] == 'b' &&
+                   p[3] >= '0' && p[3] <= '3' && p[4] == '=') {
+            int idx = p[3] - '0';
+            const char *q = p + 5;
+            rp[idx] = term_parse_int(&q);
+            if (*q == '|') q++;
+            int k = 0;
+            while (*q && k < 47) rt[idx][k++] = *q++;
+            rt[idx][k] = '\0';
+        }
+        *e = saved;
+        p = e;
+        while (*p == '\n' || *p == '\r') p++;
+    }
+    if (count < 1) count = 1;
+    if (count > TERM_TAB_MAX) count = TERM_TAB_MAX;
+    if (active < 0 || active >= count) active = 0;
+    term_tab_count = count;
+    for (int i = 0; i < count; i++) {
+        if (rp[i] != 1) rp[i] = 0;
+        term_profiles[i] = rp[i];
+        memcpy(term_titles[i], rt[i], sizeof term_titles[i]);
+    }
+    term_tab_active = 0;
+    for (int i = 0; i < count; i++) {
+        struct surface *s = (i == 0) ? &term : &term_bank[i];
+        surf_clear(s);
+        term_banner(s, term_profiles[i]);
+    }
+    term_apply_profile(term_profiles[0]);
+    desktop_set_term_title(term_titles[0]);
+    if (active > 0) term_tab_select(active);
+    serial_write("shell: term restored tabs=");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write(" active=");
+    serial_write_dec((uint64_t)(term_tab_active + 1));
+    serial_write("\n");
+    return 1;
 }
 
 /* Paint a surface's rows at (x,y). Shared by the terminal and every program
@@ -1152,6 +1534,8 @@ uint64_t shell_input_read(void *dst, uint64_t len)
 static int  bat_depth;
 static int  bat_exit_depth = -1;     /* EXIT /B arme pour ce niveau de script  */
 static int  bat_exit_code = 0;
+static int  bat_exit_req = 0;        /* EXIT /B en attente de retour (call :label) */
+static char bat_goto_req[160];       /* goto demande par IF/FOR/bloc */
 static int  bat_active;              /* un script s'execute (meme au niveau 0) */
 static int  shell_pause_wait = 0;    /* PAUSE attend une touche                */
 static char more_buf[4096];
@@ -2428,7 +2812,7 @@ int shell_launch(const char *name)
     const char *argv[1];
     argv[0] = name;
     if (name[0] == 'c' && name[1] == 'a' && name[2] == 'l' && name[3] == 'c' && name[4] == '\0')
-        desktop_set_term_title("Calculatrice");
+        term_set_title("Calculatrice");
     return launch(1, argv, "launched", "from the start menu");
 }
 
@@ -2945,9 +3329,89 @@ static int findstr_fold(int c)
     return c;
 }
 
+static int findstr_regex_mode;
+
+static int re_atom_match(char c, const char *p, int alen, int icase)
+{
+    if (p[0] == '.') return 1;
+    if (p[0] == '\\' && alen > 1) {
+        char a = c, b = p[1];
+        if (icase) { if (a >= 'A' && a <= 'Z') a += 32; if (b >= 'A' && b <= 'Z') b += 32; }
+        return a == b;
+    }
+    if (p[0] == '[') {
+        int neg = 0, i = 1;
+        if (i < alen - 1 && p[i] == '^') { neg = 1; i++; }
+        int hit = 0;
+        while (i < alen - 1) {
+            char cc = c, lo = p[i], hi = p[i];
+            if (icase) {
+                if (cc >= 'A' && cc <= 'Z') cc += 32;
+                if (lo >= 'A' && lo <= 'Z') lo += 32;
+                if (hi >= 'A' && hi <= 'Z') hi += 32;
+            }
+            if (i + 2 < alen - 1 && p[i + 1] == '-') {
+                hi = p[i + 2];
+                if (icase && hi >= 'A' && hi <= 'Z') hi += 32;
+                if (cc >= lo && cc <= hi) hit = 1;
+                i += 3;
+            } else {
+                if (cc == lo) hit = 1;
+                i++;
+            }
+        }
+        return neg ? !hit : hit;
+    }
+    char a = c, b = p[0];
+    if (icase) { if (a >= 'A' && a <= 'Z') a += 32; if (b >= 'A' && b <= 'Z') b += 32; }
+    return a == b;
+}
+
+static int re_atom_len(const char *p, int pl)
+{
+    if (pl > 0 && p[0] == '\\' && pl > 1) return 2;
+    if (pl > 0 && p[0] == '[') {
+        for (int i = 1; i < pl; i++) if (p[i] == ']') return i + 1;
+    }
+    return 1;
+}
+
+static int re_here(const char *s, int sl, const char *p, int pl, int icase)
+{
+    while (pl > 0) {
+        if (p[0] == '$' && pl == 1) return sl == 0;
+        int alen = re_atom_len(p, pl);
+        int star = (pl > alen && p[alen] == '*');
+        int pnext = alen + (star ? 1 : 0);
+        if (star) {
+            for (int k = 0; ; k++) {
+                if (re_here(s + k, sl - k, p + pnext, pl - pnext, icase)) return 1;
+                if (k >= sl) break;
+                if (!re_atom_match(s[k], p, alen, icase)) break;
+            }
+            return 0;
+        }
+        if (sl <= 0) return 0;
+        if (!re_atom_match(s[0], p, alen, icase)) return 0;
+        s++; sl--; p += alen; pl -= alen;
+    }
+    return sl == 0;
+}
+
 static int findstr_has(const char *line, int ll, const char *pat, int pl, int icase)
 {
-    if (pl <= 0 || pl > ll) return 0;
+    if (pl <= 0) return 0;
+    if (findstr_regex_mode) {
+        int anchored = (pat[0] == '^');
+        const char *pp = anchored ? pat + 1 : pat;
+        int pn = pl - (anchored ? 1 : 0);
+        for (int i = 0; i <= ll; i++) {
+            if (re_here(line + i, ll - i, pp, pn, icase)) return 1;
+            if (anchored) break;
+        }
+        return 0;
+    }
+    if (pl > ll) return 0;
     for (int i = 0; i + pl <= ll; i++) {
         int j = 0;
         for (; j < pl; j++) {
@@ -2997,6 +3461,7 @@ static int findstr_scan(const char *buf, int len, const char *pat, int pl,
 static void cmd_findstr(int argc, const char *const *argv)
 {
     int icase = 1, numbers = 0, invert = 0;
+    findstr_regex_mode = 0;
     const char *pat = NULL;
     int argi = 1;
     while (argi < argc) {
@@ -3006,8 +3471,11 @@ static void cmd_findstr(int argc, const char *const *argv)
             if (f == 'i') { icase = 1; argi++; continue; }
             if (f == 'n') { numbers = 1; argi++; continue; }
             if (f == 'v') { invert = 1; argi++; continue; }
+            if (f == 'r') { findstr_regex_mode = 1; argi++; continue; }
+            if (f == 'l') { findstr_regex_mode = 0; argi++; continue; }
         }
         if ((a[0] == '/' && (a[1] == 'c' || a[1] == 'C') && a[2] == ':')) {
+            findstr_regex_mode = 0;
             /* /c:"..." garde le motif litteral, meme si le tokeniseur a coupe
              * la chaine entre guillemets en plusieurs mots. */
             static char cbuf[256];
@@ -3180,9 +3648,45 @@ static void cmd_choice(int argc, const char *const *argv)
     shell_set_errorlevel(idx + 1);
 }
 
+static void attrib_log_apply(const char *path, int sh, int sr, int ss, int sa)
+{
+    int rr = vfs_is_readonly(path), ssy = vfs_is_system(path), hh = vfs_is_hidden(path), aa = vfs_is_archive(path);
+    put_line("ATTRIBUTS APPLIQUES");
+    serial_write("shell: attrib ");
+    if (sh >= 0) serial_write(sh ? "+h " : "-h ");
+    if (sr >= 0) serial_write(sr ? "+r " : "-r ");
+    if (ss >= 0) serial_write(ss ? "+s " : "-s ");
+    if (sa >= 0) serial_write(sa ? "+a " : "-a ");
+    serial_write(path);
+    serial_write(" r="); serial_write_dec((uint64_t)rr);
+    serial_write(" s="); serial_write_dec((uint64_t)ssy);
+    serial_write(" h="); serial_write_dec((uint64_t)hh);
+    serial_write(" a="); serial_write_dec((uint64_t)aa);
+    serial_write("\n");
+}
+
+static int attrib_apply(const char *path, int sh, int sr, int ss, int sa)
+{
+    int64_t r = 0;
+    if (r == 0 && sh >= 0) r = vfs_set_hidden(path, sh);
+    if (r == 0 && sr >= 0) r = vfs_set_readonly(path, sr);
+    if (r == 0 && ss >= 0) r = vfs_set_system(path, ss);
+    if (r == 0 && sa >= 0) r = vfs_set_archive(path, sa);
+    if (r != 0) {
+        put_line("ATTRIBUT REFUSE");
+        serial_write("shell: attrib failed ");
+        serial_write(path);
+        serial_write("\n");
+        return 0;
+    }
+    attrib_log_apply(path, sh, sr, ss, sa);
+    return 1;
+}
+
 static void cmd_attrib(int argc, const char *const *argv)
 {
-    int set_h = -1, set_r = -1, set_s = -1;
+    int set_h = -1, set_r = -1, set_s = -1, set_a = -1;
+    int rec = 0, dirs = 0;
     const char *arg = NULL;
     for (int i = 1; i < argc; i++) {
         if (ci_equal(argv[i], "+h")) set_h = 1;
@@ -3191,20 +3695,23 @@ static void cmd_attrib(int argc, const char *const *argv)
         else if (ci_equal(argv[i], "-r")) set_r = 0;
         else if (ci_equal(argv[i], "+s")) set_s = 1;
         else if (ci_equal(argv[i], "-s")) set_s = 0;
-        else if (ci_equal(argv[i], "/s")) { /* one path: accepted for compat */ }
+        else if (ci_equal(argv[i], "+a")) set_a = 1;
+        else if (ci_equal(argv[i], "-a")) set_a = 0;
+        else if (ci_equal(argv[i], "/s")) rec = 1;
+        else if (ci_equal(argv[i], "/d")) dirs = 1;
         else arg = argv[i];
     }
     if (arg == NULL) {
-        put_line("USAGE: ATTRIB [+H|-H] [+R|-R] [+S|-S] <CHEMIN>");
+        put_line("USAGE: ATTRIB [+A|-A] [+H|-H] [+R|-R] [+S|-S] [/S] [/D] <CHEMIN>");
         shell_set_errorlevel(1);
         return;
     }
     char path[160];
-    if ((arg[0] != '/' || (shell_cwd[0] && shell_cwd[1] == ':')) &&
-        shell_path(arg, path, sizeof path) == 0)
+    if (arg[0] != '/' && shell_path(arg, path, sizeof path) == 0)
         arg = path;
-    if (set_h < 0 && set_r < 0 && set_s < 0) {
-        if (!vfs_exists(arg)) {
+    int query = (set_h < 0 && set_r < 0 && set_s < 0 && set_a < 0);
+    if (query) {
+        if (!vfs_exists(arg) && !shell_is_dir(arg)) {
             put_line("ATTRIBUT REFUSE");
             serial_write("shell: attrib query missing ");
             serial_write(arg);
@@ -3212,42 +3719,47 @@ static void cmd_attrib(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
-        int rr = vfs_is_readonly(arg), ss = vfs_is_system(arg), hh = vfs_is_hidden(arg);
+        int rr = vfs_is_readonly(arg), ssy = vfs_is_system(arg), hh = vfs_is_hidden(arg), aa = vfs_is_archive(arg);
         put_line("ATTRIBUTS DU FICHIER.");
         serial_write("shell: attrib query ");
         serial_write(arg);
         serial_write(" r="); serial_write_dec((uint64_t)rr);
-        serial_write(" s="); serial_write_dec((uint64_t)ss);
+        serial_write(" s="); serial_write_dec((uint64_t)ssy);
         serial_write(" h="); serial_write_dec((uint64_t)hh);
+        serial_write(" a="); serial_write_dec((uint64_t)aa);
         serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
-    int64_t r = 0;
-    if (r == 0 && set_h >= 0) r = vfs_set_hidden(arg, set_h);
-    if (r == 0 && set_r >= 0) r = vfs_set_readonly(arg, set_r);
-    if (r == 0 && set_s >= 0) r = vfs_set_system(arg, set_s);
-    if (r == 0) {
-        int rr = vfs_is_readonly(arg), ss = vfs_is_system(arg), hh = vfs_is_hidden(arg);
-        put_line("ATTRIBUTS APPLIQUES");
-        serial_write("shell: attrib ");
-        if (set_h >= 0) serial_write(set_h ? "+h " : "-h ");
-        if (set_r >= 0) serial_write(set_r ? "+r " : "-r ");
-        if (set_s >= 0) serial_write(set_s ? "+s " : "-s ");
-        serial_write(arg);
-        serial_write(" r="); serial_write_dec((uint64_t)rr);
-        serial_write(" s="); serial_write_dec((uint64_t)ss);
-        serial_write(" h="); serial_write_dec((uint64_t)hh);
-        serial_write("\n");
-        disk_save();
-        shell_set_errorlevel(0);
+    int ok = 1;
+    if (shell_is_dir(arg)) {
+        if (!rec) {
+            ok = attrib_apply(arg, set_h, set_r, set_s, set_a);
+        } else {
+            char prefix[168]; int pn = 0;
+            for (int i = (arg[0] == '/') ? 1 : 0; arg[i] && pn < (int)sizeof prefix - 2; i++) prefix[pn++] = arg[i];
+            if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+            prefix[pn] = '\0';
+            struct wc_dirent de;
+            for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+                int k = 0;
+                while (prefix[k] && de.name[k] == prefix[k]) k++;
+                if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+                int isd = vfs_isdir(de.name) == 1;
+                if (isd && !dirs) continue;
+                if (!isd && dirs) continue;
+                char full[192]; int fn = 0;
+                full[fn++] = '/';
+                for (int q = 0; de.name[q] && fn < (int)sizeof full - 1; q++) full[fn++] = de.name[q];
+                full[fn] = '\0';
+                if (!attrib_apply(full, set_h, set_r, set_s, set_a)) ok = 0;
+            }
+        }
     } else {
-        put_line("ATTRIBUT REFUSE");
-        serial_write("shell: attrib failed ");
-        serial_write(arg);
-        serial_write("\n");
-        shell_set_errorlevel(1);
+        ok = attrib_apply(arg, set_h, set_r, set_s, set_a);
     }
+    if (ok) { disk_save(); shell_set_errorlevel(0); }
+    else shell_set_errorlevel(1);
 }
 
 static void cmd_del(int argc, const char *const *argv)
@@ -3528,6 +4040,7 @@ static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
 static void cmd_title(int argc, const char *const *argv);
+static void cmd_wt(int argc, const char *const *argv);
 static void cmd_ver(int argc, const char *const *argv);
 static void cmd_tree(int argc, const char *const *argv);
 static void cmd_reg(int argc, const char *const *argv);
@@ -3845,6 +4358,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_color(argc, argv);
     else if (ci_equal(argv[0], "title"))
         cmd_title(argc, argv);
+    else if (ci_equal(argv[0], "wt"))
+        cmd_wt(argc, argv);
     else if (ci_equal(argv[0], "ver"))
         cmd_ver(argc, argv);
     else if (ci_equal(argv[0], "tree"))
@@ -3872,7 +4387,14 @@ static void run_line(char *line, int len, const char *origin)
         serial_write("shell: exit /b ");
         serial_write_dec((uint64_t)(code < 0 ? -code : code));
         serial_write("\n");
-        if (bat_active) { bat_exit_code = code; bat_exit_depth = bat_depth; }
+        if (bat_active) {
+            bat_exit_code = code;
+            bat_exit_req = 1;
+            const char *g = "goto :eof";
+            int gi = 0;
+            while (g[gi] != '\0' && gi < 159) { bat_goto_req[gi] = g[gi]; gi++; }
+            bat_goto_req[gi] = '\0';
+        }
     }
     else if (ci_equal(argv[0], "ipconfig"))
         cmd_ipconfig(argc, argv);
@@ -4245,10 +4767,13 @@ struct env_frame {
     char val[BAT_ENV_MAX][BAT_ENV_VAL];
     char cwd[SHELL_CWD_MAX];
     int  echo_on;
+    int  delayed;
 };
 
 static struct env_frame env_stack[ENV_STACK_MAX];
 static int env_depth;
+/* Lot 7 : expansion retardee !VAR! (setlocal enabledelayedexpansion). */
+static int delayed_expand;
 
 static void env_push(const char *who)
 {
@@ -4263,6 +4788,7 @@ static void env_push(const char *who)
     struct env_frame *f = &env_stack[env_depth++];
     f->count = env_count;
     f->echo_on = bat_echo_on;
+    f->delayed = delayed_expand;
     for (int i = 0; i < env_count; i++) {
         memset(f->name[i], 0, BAT_ENV_NAME);
         memset(f->val[i], 0, BAT_ENV_VAL);
@@ -4298,6 +4824,7 @@ static void env_pop(const char *who)
     struct env_frame *f = &env_stack[--env_depth];
     env_count = f->count;
     bat_echo_on = f->echo_on;
+    delayed_expand = f->delayed;
     for (int i = 0; i < env_count; i++) {
         memcpy(env_name[i], f->name[i], BAT_ENV_NAME);
         memcpy(env_val[i], f->val[i], BAT_ENV_VAL);
@@ -4663,6 +5190,34 @@ static int bat_expand(const char *in, char *out, int cap,
     return n;
 }
 
+/* Lot 7 : expansion retardee !NAME! (setlocal enabledelayedexpansion).
+ * Appliquee par batch_run() sur la ligne deja %-etendue, donc a chaque
+ * iteration d'un FOR et a chaque ligne d'un bloc, comme cmd. */
+static int delayed_expand_line(const char *in, char *out, int cap)
+{
+    int n = 0;
+    for (int i = 0; in[i] != '\0' && n < cap - 1; ) {
+        if (in[i] == '!' && delayed_expand) {
+            int j = i + 1;
+            while (in[j] != '\0' && in[j] != '!') j++;
+            if (in[j] == '!' && j > i + 1) {
+                char nm[BAT_ENV_NAME];
+                int nl = j - i - 1;
+                if (nl >= BAT_ENV_NAME) nl = BAT_ENV_NAME - 1;
+                upper_word(nm, sizeof nm, in + i + 1, nl);
+                const char *v = env_get(nm);
+                if (v != NULL)
+                    for (int k = 0; v[k] != '\0' && n < cap - 1; k++) out[n++] = v[k];
+                i = j + 1;
+                continue;
+            }
+        }
+        out[n++] = in[i++];
+    }
+    out[n] = '\0';
+    return n;
+}
+
 /* Prompt-time %NAME% expansion, the sibling of bat_expand a person typing at
  * the keyboard deserves. One deliberate difference keeps it safe: a DEFINED
  * name folds to upper case and substitutes its value, but an UNDEFINED name is
@@ -4805,7 +5360,18 @@ static long long seta_primary(struct seta *c)
         long long out = 0;
         int sign = 1;
         const char *q = v;
+        while (*q == ' ' || *q == '\t') q++;
         if (*q == '-') { sign = -1; q++; }
+        else if (*q == '+') q++;
+        if (q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) {
+            q += 2;
+            while ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F')) {
+                int d = *q <= '9' ? *q - '0' : (*q <= 'F' ? *q - 'A' + 10 : *q - 'a' + 10);
+                out = out * 16 + d;
+                q++;
+            }
+            return sign * out;
+        }
         while (*q >= '0' && *q <= '9')
             out = out * 10 + (*q++ - '0');
         return sign * out;
@@ -4893,6 +5459,7 @@ static long long seta_expr(struct seta *c)
     long long v = seta_xor(c);
     for (;;) {
         seta_ws(c);
+        if (*c->p == ',') { c->p++; v = seta_xor(c); continue; }
         if (*c->p != '|' || c->p[1] == '|') break;
         c->p++;
         v = (long long)((int32_t)v | (int32_t)seta_xor(c));
@@ -5137,6 +5704,12 @@ static int do_setx(const char *work, const char *who)
         return 0;
     const char *arg = work + 4;
     while (*arg == ' ') arg++;
+    int sx_sys = 0;
+    if ((arg[0] == '/' && (arg[1] == 'm' || arg[1] == 'M') && (arg[2] == ' ' || arg[2] == '\t'))) {
+        sx_sys = 1;
+        arg += 3;
+        while (*arg == ' ' || *arg == '\t') arg++;
+    }
     if (*arg == '\0') {
         int n = settings_setx_count();
         serial_write("shell: ");
@@ -5189,10 +5762,11 @@ static int do_setx(const char *work, const char *who)
     name[k] = '\0';
     char folded[BAT_ENV_NAME];
     upper_word(folded, sizeof folded, name, nlen);
-    if (settings_setx_set(folded, val) && env_set(name, nlen, val)) {
+    if (settings_setx_set_ex(folded, val, sx_sys) && env_set(name, nlen, val)) {
         serial_write("shell: ");
         serial_write(who);
         serial_write(" setx ");
+        if (sx_sys) serial_write("/m ");
         serial_write(folded);
         serial_write("=");
         serial_write(val);
@@ -5757,90 +6331,59 @@ static void cmd_md(int argc, const char *const *argv)
 static void cmd_type(int argc, const char *const *argv)
 {
     if (argc < 2) {
-        put_line("USAGE: TYPE <FICHIER>");
+        put_line("USAGE: TYPE <FICHIER> [...]");
         shell_set_errorlevel(1);
         return;
     }
-    if (0) {
-        char full[96]; int fi = 0;
-        if (fat_cwd_path[0] != '\0') {
-            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
-            if (fi < 90) full[fi++] = '/';
-        }
-        for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
-        full[fi] = '\0';
-        char buf[4096];
-        int got = fat16_read_file_p(full[0] ? full : argv[1], buf, sizeof buf);
-        if (got < 0) {
+    int errors = 0;
+    for (int ai = 1; ai < argc; ai++) {
+        char path[96];
+        const char *raw = argv[ai];
+        int cwd_drive = shell_cwd[0] && shell_cwd[1] == ':';
+        if ((raw[0] != '/' || cwd_drive) && shell_path(raw, path, sizeof path) == 0)
+            raw = path;
+        int64_t fd = vfs_open(raw);
+        if (fd < 0) {
             put_line("FICHIER INTROUVABLE.");
-            shell_set_errorlevel(1);
-            return;
+            serial_write("shell: type refused ");
+            serial_write(raw);
+            serial_write("\n");
+            errors++;
+            continue;
+        }
+        char buf[4096];
+        int64_t got = vfs_read(fd, buf, sizeof buf - 1);
+        vfs_close(fd);
+        if (got < 0) {
+            put_line("ERREUR DE LECTURE.");
+            errors++;
+            continue;
         }
         buf[got] = '\0';
         int start = 0;
         for (int i = 0; i <= got; i++) {
-            if (buf[i] != '\n' && buf[i] != '\0') continue;
-            if (buf[i] == '\0' && start == i) break;
+            if (buf[i] != '\n' && buf[i] != '\0')
+                continue;
+            if (buf[i] == '\0' && start == i)
+                break;
             int end = i;
-            if (end > start && buf[end - 1] == '\r') end--;
+            if (end > start && buf[end - 1] == '\r')
+                end--;
             char line[SHELL_COLS + 1];
             int k = 0;
-            for (int j = start; j < end && k < SHELL_COLS; j++) line[k++] = buf[j];
+            for (int j = start; j < end && k < SHELL_COLS; j++)
+                line[k++] = buf[j];
             line[k] = '\0';
             put_line(line);
             start = i + 1;
-            if (buf[i] == '\0') break;
+            if (buf[i] == '\0')
+                break;
         }
-        shell_set_errorlevel(0);
         serial_write("shell: type ");
-        serial_write(full);
+        serial_write(raw);
         serial_write("\n");
-        return;
     }
-    char path[96];
-    if (shell_path(argv[1], path, sizeof path) != 0) {
-        put_line("CHEMIN INVALIDE.");
-        shell_set_errorlevel(1);
-        return;
-    }
-    int64_t fd = vfs_open(path);
-    if (fd < 0) {
-        put_line("FICHIER INTROUVABLE.");
-        shell_set_errorlevel(1);
-        return;
-    }
-    char buf[4096];
-    int64_t got = vfs_read(fd, buf, sizeof buf - 1);
-    vfs_close(fd);
-    if (got < 0) {
-        put_line("ERREUR DE LECTURE.");
-        shell_set_errorlevel(1);
-        return;
-    }
-    buf[got] = '\0';
-    int start = 0;
-    for (int i = 0; i <= got; i++) {
-        if (buf[i] != '\n' && buf[i] != '\0')
-            continue;
-        if (buf[i] == '\0' && start == i)
-            break;
-        int end = i;
-        if (end > start && buf[end - 1] == '\r')
-            end--;
-        char line[SHELL_COLS + 1];
-        int k = 0;
-        for (int j = start; j < end && k < SHELL_COLS; j++)
-            line[k++] = buf[j];
-        line[k] = '\0';
-        put_line(line);
-        start = i + 1;
-        if (buf[i] == '\0')
-            break;
-    }
-    shell_set_errorlevel(0);
-    serial_write("shell: type ");
-    serial_write(path);
-    serial_write("\n");
+    shell_set_errorlevel(errors ? 1 : 0);
 }
 
 static void more_show_next(void)
@@ -6179,31 +6722,178 @@ cmd_copy(int argc, const char *const *argv)
     }
 }
 
-static int copy_is_switch(const char *s)
+
+struct xcopy_stats { unsigned files; uint64_t bytes; };
+
+static long long xcopy_date_epoch(int y, int m, int d)
 {
-    if (s == NULL || (s[0] != '/' && s[0] != '-') || s[1] == '\0' || s[2] != '\0')
-        return 0;
-    const char *sw = "seyiqhrlofvpdwkabgcxn";
-    char c = s[1];
-    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-    for (int i = 0; sw[i] != '\0'; i++)
-        if (c == sw[i])
-            return 1;
-    return 0;
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (long long)(era * 146097 + doe - 719468) * 86400LL;
+}
+
+static int xcopy_parse_date(const char *s, long long *out)
+{
+    int y = 0, m = 0, d = 0;
+    int n = 0;
+    while (*s >= '0' && *s <= '9') { y = y * 10 + (*s++ - '0'); n++; }
+    if (n != 4 || *s != '-') return 0;
+    s++; n = 0;
+    while (*s >= '0' && *s <= '9') { m = m * 10 + (*s++ - '0'); n++; }
+    if (n < 1 || n > 2 || *s != '-') return 0;
+    s++; n = 0;
+    while (*s >= '0' && *s <= '9') { d = d * 10 + (*s++ - '0'); n++; }
+    if ((n < 1 || n > 2) || *s != '\0' || m < 1 || m > 12 || d < 1 || d > 31) return 0;
+    *out = xcopy_date_epoch(y, m, d);
+    return 1;
+}
+
+static void xcopy_mirror(const char *from, const char *to)
+{
+    char fp[180], tp[180];
+    int fn = 0, tn = 0;
+    for (int i = (from[0] == '/') ? 1 : 0; from[i] && fn < 170; i++) fp[fn++] = from[i];
+    if (fn > 0 && fp[fn - 1] != '/') fp[fn++] = '/';
+    fp[fn] = '\0';
+    for (int i = (to[0] == '/') ? 1 : 0; to[i] && tn < 170; i++) tp[tn++] = to[i];
+    if (tn > 0 && tp[tn - 1] != '/') tp[tn++] = '/';
+    tp[tn] = '\0';
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        int k = 0;
+        while (tp[k] && de.name[k] == tp[k]) k++;
+        if (tp[k] != '\0' || de.name[k] == '\0') continue;
+        if (vfs_isdir(de.name) == 1) continue;
+        char src[200]; int sl = 0;
+        for (int q = 0; fp[q] && sl < 190; q++) src[sl++] = fp[q];
+        for (int q = 0; de.name[k + q] && sl < 195; q++) src[sl++] = de.name[k + q];
+        src[sl] = '\0';
+        if (vfs_exists(src)) continue;
+        char full[200]; int xl = 0;
+        full[xl++] = '/';
+        for (int q = 0; de.name[q] && xl < 195; q++) full[xl++] = de.name[q];
+        full[xl] = '\0';
+        if (vfs_remove(full) == 0) {
+            serial_write("shell: mirror removed ");
+            serial_write(full);
+            serial_write("\n");
+        }
+    }
+    for (int pass = 0; pass < 4; pass++) {
+        int progress = 0;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            int k = 0;
+            while (tp[k] && de.name[k] == tp[k]) k++;
+            if (tp[k] != '\0' || de.name[k] == '\0') continue;
+            if (vfs_isdir(de.name) != 1) continue;
+            char src[200]; int sl = 0;
+            for (int q = 0; fp[q] && sl < 190; q++) src[sl++] = fp[q];
+            for (int q = 0; de.name[k + q] && sl < 195; q++) src[sl++] = de.name[k + q];
+            src[sl] = '\0';
+            if (vfs_exists(src)) continue;
+            char full[200]; int xl = 0;
+            full[xl++] = '/';
+            for (int q = 0; de.name[q] && xl < 195; q++) full[xl++] = de.name[q];
+            full[xl] = '\0';
+            if (vfs_remove(full) == 0) {
+                serial_write("shell: mirror removed dir ");
+                serial_write(full);
+                serial_write("\n");
+                progress = 1;
+            }
+        }
+        if (!progress) break;
+    }
+}
+
+static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs,
+                       int mir, int date_mode, long long date_min, struct xcopy_stats *st)
+{
+    char prefix[180]; int pn = 0;
+    for (int i = (from[0] == '/') ? 1 : 0; from[i] && pn < (int)sizeof prefix - 2; i++) prefix[pn++] = from[i];
+    if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+    prefix[pn] = '\0';
+    char names[64][48]; int n = 0; int isd[64];
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && n < 64; i++) {
+        int k = 0;
+        while (prefix[k] && de.name[k] == prefix[k]) k++;
+        if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+        const char *rest = de.name + k;
+        int nested = 0;
+        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
+        if (nested) continue;
+        int len = 0; while (rest[len] && len < 47) len++;
+        for (int q = 0; q <= len; q++) names[n][q] = rest[q];
+        isd[n] = (vfs_isdir(de.name) == 1);
+        n++;
+    }
+    for (int i = 0; i < n; i++) {
+        char cf[200], ct[200]; int fl = 0, tl = 0;
+        for (int k = 0; from[k] && fl < 190; k++) cf[fl++] = from[k];
+        if (fl > 0 && cf[fl - 1] != '/') cf[fl++] = '/';
+        for (int k = 0; names[i][k] && fl < 195; k++) cf[fl++] = names[i][k];
+        cf[fl] = '\0';
+        for (int k = 0; to[k] && tl < 190; k++) ct[tl++] = to[k];
+        if (tl > 0 && ct[tl - 1] != '/') ct[tl++] = '/';
+        for (int k = 0; names[i][k] && tl < 195; k++) ct[tl++] = names[i][k];
+        ct[tl] = '\0';
+        if (isd[i]) {
+            if (!rec) continue;
+            if (vfs_mkdir(ct) >= 0) st->bytes += 0;
+            xcopy_walk(cf, ct, rec, empty_dirs, mir, date_mode, date_min, st);
+            continue;
+        }
+        uint64_t mt = vfs_mtime(cf);
+        if (date_mode) {
+            if (date_min > 0) {
+                if ((long long)mt < date_min) continue;
+            } else if (vfs_exists(ct) && vfs_mtime(ct) >= mt) {
+                continue;
+            }
+        }
+        if (shell_copy_file(cf, ct) == 0)
+            st->files++;
+        if (mir) xcopy_mirror(cf, ct);
+    }
+    if (mir) xcopy_mirror(from, to);
 }
 
 static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
 {
     const char *src = NULL, *dst = NULL;
+    int opt_e = 0, opt_s = 0, opt_mir = 0, date_mode = 0;
+    long long date_min = 0;
     for (int i = 1; i < argc; i++) {
-        if (copy_is_switch(argv[i]))
+        const char *a = argv[i];
+        if (ci_equal(a, "/e")) { opt_e = 1; opt_s = 1; continue; }
+        if (ci_equal(a, "/s")) { opt_s = 1; continue; }
+        if (ci_equal(a, "/mir")) { opt_mir = 1; opt_e = 1; opt_s = 1; continue; }
+        if (ci_equal(a, "/d")) { date_mode = 1; continue; }
+        if ((a[0] == '/' || a[0] == '-') && (a[1] == 'd' || a[1] == 'D') && a[2] == ':') {
+            date_mode = 1;
+            if (!xcopy_parse_date(a + 3, &date_min)) {
+                put_line("XCOPY: DATE INVALIDE (AAAA-MM-JJ).");
+                serial_write("shell: ");
+                serial_write(cmd);
+                serial_write(" refused - bad /d date\n");
+                shell_set_errorlevel(1);
+                return;
+            }
             continue;
-        if (src == NULL) src = argv[i];
-        else if (dst == NULL) { dst = argv[i]; break; }
+        }
+        if (a[0] == '-') continue;
+        if (a[0] == '/' && a[2] == '\0' && ci_equal(a, "/y")) continue;
+        if (a[0] == '/' && a[2] == '\0' && ci_equal(a, "/q")) continue;
+        if (src == NULL) src = a;
+        else if (dst == NULL) { dst = a; break; }
     }
     if (src == NULL || dst == NULL) {
-        put_line(cmd[0] == 'x' ? "USAGE: XCOPY <SOURCE> <DESTINATION> [/S] [/Y]" :
-                                 "USAGE: ROBOCOPY <SOURCE> <DESTINATION> [/E]");
+        put_line(cmd[0] == 'x' ? "USAGE: XCOPY <SOURCE> <DESTINATION> [/S] [/E] [/Y] [/D[:AAAA-MM-JJ]]" :
+                                 "USAGE: ROBOCOPY <SOURCE> <DESTINATION> [/E] [/MIR] [/D[:AAAA-MM-JJ]]");
         serial_write("shell: ");
         serial_write(cmd);
         serial_write(" refused - usage\n");
@@ -6211,7 +6901,11 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
         return;
     }
     char from[160], to[160];
-    if (shell_path(src, from, sizeof from) != 0 || shell_path(dst, to, sizeof to) != 0) {
+    int sp = (src[0] == '/') ? 0 : shell_path(src, from, sizeof from);
+    int dp = (dst[0] == '/') ? 0 : shell_path(dst, to, sizeof to);
+    if (src[0] == '/') { int k = 0; while (src[k] && k < 159) { from[k] = src[k]; k++; } from[k] = '\0'; }
+    if (dst[0] == '/') { int k = 0; while (dst[k] && k < 159) { to[k] = dst[k]; k++; } to[k] = '\0'; }
+    if (sp != 0 || dp != 0) {
         put_line("CHEMIN INVALIDE.");
         serial_write("shell: ");
         serial_write(cmd);
@@ -6229,42 +6923,43 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     }
-    if (!shell_is_dir(from) && shell_is_dir(to)) {
-        char joined[192];
-        int n = 0;
-        for (int i = 0; to[i] != '\0' && n < (int)sizeof joined - 2; i++) joined[n++] = to[i];
-        if (n > 0 && joined[n - 1] != '/') joined[n++] = '/';
-        const char *base = shell_base(from);
-        for (int i = 0; base[i] != '\0' && n < (int)sizeof joined - 1; i++) joined[n++] = base[i];
-        joined[n] = '\0';
-        int k = 0; while (joined[k] != '\0' && k < (int)sizeof to - 1) { to[k] = joined[k]; k++; }
-        to[k] = '\0';
-    }
-    unsigned files = 0;
-    uint64_t bytes = 0;
-    int64_t r = vfs_copy_path(from, to, &files, &bytes);
-    if (r < 0) {
-        put_line("COPIE IMPOSSIBLE.");
-        serial_write("shell: ");
-        serial_write(cmd);
-        serial_write(" failed ");
-        serial_write(from);
-        serial_write(" -> ");
-        serial_write(to);
-        serial_write("\n");
-        shell_set_errorlevel(1);
-        return;
+    struct xcopy_stats st = { 0, 0 };
+    if (!shell_is_dir(from)) {
+        if (shell_is_dir(to)) {
+            char joined[192]; int n = 0;
+            for (int i = 0; to[i] != '\0' && n < (int)sizeof joined - 2; i++) joined[n++] = to[i];
+            if (n > 0 && joined[n - 1] != '/') joined[n++] = '/';
+            const char *base = shell_base(from);
+            for (int i = 0; base[i] != '\0' && n < (int)sizeof joined - 1; i++) joined[n++] = base[i];
+            joined[n] = '\0';
+            int k = 0; while (joined[k] != '\0' && k < (int)sizeof to - 1) { to[k] = joined[k]; k++; }
+            to[k] = '\0';
+        }
+        int skip = 0;
+        if (date_mode) {
+            uint64_t mt = vfs_mtime(from);
+            if (date_min > 0 && (long long)mt < date_min) skip = 1;
+            else if (date_min == 0 && vfs_exists(to) && vfs_mtime(to) >= mt) skip = 1;
+        }
+        if (!skip && shell_copy_file(from, to) == 0) st.files = 1;
+    } else {
+        vfs_mkdir(to);
+        xcopy_walk(from, to, opt_s || opt_e || opt_mir, opt_e || opt_mir, opt_mir, date_mode, date_min, &st);
     }
     serial_write("shell: ");
     serial_write(cmd);
     serial_write(" ");
-    serial_write(from);
+    serial_write(src);
     serial_write(" -> ");
-    serial_write(to);
+    serial_write(dst);
     serial_write(" files=");
-    serial_write_dec((uint64_t)files);
-    serial_write(" bytes=");
-    serial_write_dec(bytes);
+    serial_write_dec((uint64_t)st.files);
+    serial_write(" e=");
+    serial_write_dec((uint64_t)opt_e);
+    serial_write(" mir=");
+    serial_write_dec((uint64_t)opt_mir);
+    serial_write(" date=");
+    serial_write_dec((uint64_t)date_mode);
     serial_write("\n");
     put_line(cmd[0] == 'x' ? "XCOPY TERMINE." : "ROBOCOPY TERMINE.");
     disk_save();
@@ -7237,7 +7932,8 @@ static void cmd_color(int argc, const char *const *argv)
 static void cmd_title(int argc, const char *const *argv)
 {
     if (argc < 2) {
-        desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        term_set_title(term_profile_title(term_profiles[term_tab_active]));
+        term_save();
         serial_write("shell: title default\n");
         shell_set_errorlevel(0);
         return;
@@ -7250,10 +7946,64 @@ static void cmd_title(int argc, const char *const *argv)
             buf[n++] = argv[i][j];
     }
     buf[n] = '\0';
-    desktop_set_term_title(buf);
+    term_set_title(buf);
+    term_save();
     serial_write("shell: title ");
     serial_write(buf);
     serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+/* `wt` - Windows Terminal's command line, for the profiles this terminal can
+ * really switch between. No argument opens the terminal window on the current
+ * tab; `-p cmd|powershell` opens a new tab with that profile; `--new` opens a
+ * plain new tab; `--list-profiles` prints the profiles that exist. */
+static void cmd_wt(int argc, const char *const *argv)
+{
+    int profile = -1, want_new = 0, list = 0;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "-p") || ci_equal(argv[i], "--profile")) {
+            if (i + 1 < argc) {
+                const char *p = argv[++i];
+                if (ci_equal(p, "powershell") || ci_equal(p, "ps") || ci_equal(p, "pwsh")) profile = 1;
+                else if (ci_equal(p, "cmd") || ci_equal(p, "invite")) profile = 0;
+                else {
+                    put_line("WT: PROFIL INCONNU (cmd, powershell).");
+                    serial_write("shell: wt bad profile ");
+                    serial_write(p);
+                    serial_write("\n");
+                    shell_set_errorlevel(1);
+                    return;
+                }
+            }
+        } else if (ci_equal(argv[i], "--new") || ci_equal(argv[i], "-t")) {
+            want_new = 1;
+        } else if (ci_equal(argv[i], "--list-profiles")) {
+            list = 1;
+        }
+    }
+    if (list) {
+        put_line("PROFILS: CMD (invite de commandes), POWERSHELL (Windows PowerShell)");
+        serial_write("shell: wt profiles cmd powershell\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    desktop_open_terminal_at("");
+    if (profile >= 0 || want_new) {
+        if (profile < 0) profile = 0;
+        shell_term_new_tab(profile);
+        serial_write("shell: wt new tab profile=");
+        serial_write(term_profile_name(profile));
+        serial_write(" tabs=");
+        serial_write_dec((uint64_t)term_tab_count);
+        serial_write("\n");
+    } else {
+        serial_write("shell: wt open tabs=");
+        serial_write_dec((uint64_t)term_tab_count);
+        serial_write(" active=");
+        serial_write_dec((uint64_t)(term_tab_active + 1));
+        serial_write("\n");
+    }
     shell_set_errorlevel(0);
 }
 
@@ -7579,38 +8329,106 @@ static void cmd_ping(int argc, const char *const *argv)
  * `shell: ...` donnent la preuve de chaque appel. */
 #define REG_MAX 32
 #define REG_HIVE "/registry.hive"
+#define REG_HIVE_HKCU "/registry-hkcu.hive"
+#define REG_SZ 1
+#define REG_EXPAND_SZ 2
+#define REG_DWORD 3
 static char reg_key[REG_MAX][48];
 static char reg_name[REG_MAX][24];
 static char reg_val[REG_MAX][48];
+static uint8_t reg_type[REG_MAX];
 static int reg_count;
 static int reg_loaded;
 
+static const char *reg_type_name(int t)
+{
+    if (t == REG_DWORD) return "REG_DWORD";
+    if (t == REG_EXPAND_SZ) return "REG_EXPAND_SZ";
+    return "REG_SZ";
+}
+
+static int reg_type_parse(const char *s)
+{
+    if (ci_equal(s, "REG_DWORD")) return REG_DWORD;
+    if (ci_equal(s, "REG_EXPAND_SZ")) return REG_EXPAND_SZ;
+    if (ci_equal(s, "REG_SZ")) return REG_SZ;
+    return 0;
+}
+
+static int reg_is_hkcu(const char *key)
+{
+    static const char pfx[] = "HKCU";
+    for (int i = 0; i < 4; i++) {
+        char c = key[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (c != pfx[i]) return 0;
+    }
+    return key[4] == 0 || key[4] == 92;
+}
+
+static const char *reg_hive_path(const char *key)
+{
+    return reg_is_hkcu(key) ? REG_HIVE_HKCU : REG_HIVE;
+}
+
+static int reg_parse_u32(const char *v, unsigned *out)
+{
+    if (v == NULL || v[0] == '\0') return 0;
+    int base = 10;
+    if (v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) { base = 16; v += 2; }
+    unsigned u = 0; int any = 0;
+    for (; *v; v++) {
+        int d;
+        if (*v >= '0' && *v <= '9') d = *v - '0';
+        else if (base == 16 && ((*v | 32) >= 'a' && (*v | 32) <= 'f')) d = (*v | 32) - 'a' + 10;
+        else return 0;
+        u = u * (unsigned)base + (unsigned)d;
+        any = 1;
+    }
+    if (!any) return 0;
+    *out = u;
+    return 1;
+}
+
+static void reg_format_u32(unsigned u, char *out, int cap)
+{
+    char tmp[16]; int n = 0;
+    if (u == 0) tmp[n++] = '0';
+    while (u > 0 && n < 15) { tmp[n++] = (char)('0' + (u % 10)); u /= 10; }
+    int k = 0;
+    for (int i = n - 1; i >= 0 && k < cap - 1; i--) out[k++] = tmp[i];
+    out[k] = '\0';
+}
+
 static void reg_save(void)
 {
-    int fd = vfs_open_flags(REG_HIVE, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0)
-        return;
-    for (int i = 0; i < reg_count; i++) {
-        char row[140];
-        int n = 0;
-        for (int k = 0; reg_key[i][k] && n < 130; k++) row[n++] = reg_key[i][k];
-        row[n++] = '|';
-        for (int k = 0; reg_name[i][k] && n < 130; k++) row[n++] = reg_name[i][k];
-        row[n++] = '|';
-        for (int k = 0; reg_val[i][k] && n < 130; k++) row[n++] = reg_val[i][k];
-        row[n++] = '\n';
-        vfs_write(fd, row, (uint64_t)n);
+    for (int pass = 0; pass < 2; pass++) {
+        const char *hp = pass ? REG_HIVE_HKCU : REG_HIVE;
+        int fd = vfs_open_flags(hp, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            continue;
+        for (int i = 0; i < reg_count; i++) {
+            if ((reg_is_hkcu(reg_key[i]) ? 1 : 0) != pass) continue;
+            char row[140];
+            int n = 0;
+            for (int k = 0; reg_key[i][k] && n < 120; k++) row[n++] = reg_key[i][k];
+            row[n++] = '|';
+            for (int k = 0; reg_name[i][k] && n < 125; k++) row[n++] = reg_name[i][k];
+            row[n++] = '|';
+            for (int k = 0; reg_val[i][k] && n < 128; k++) row[n++] = reg_val[i][k];
+            row[n++] = '|';
+            row[n++] = (char)('0' + (reg_type[i] ? reg_type[i] : REG_SZ));
+            row[n++] = '\n';
+            vfs_write(fd, row, (uint64_t)n);
+        }
+        vfs_close(fd);
     }
-    vfs_close(fd);
     disk_save();
 }
 
-static void reg_load(void)
+static void reg_load_one(const char *hp)
 {
-    if (reg_loaded)
-        return;
-    reg_loaded = 1;
-    int fd = vfs_open(REG_HIVE);
+    int fd = vfs_open(hp);
     if (fd < 0)
         return;
     static char buf[4096];
@@ -7627,13 +8445,16 @@ static void reg_load(void)
         if (pos < got && buf[pos] == '\n') pos++;
         if (en > st && buf[en - 1] == '\r') en--;
         if (en == st) continue;
-        int p1 = -1, p2 = -1;
+        int p1 = -1, p2 = -1, p3 = -1;
         for (int i = st; i < en; i++) {
             if (buf[i] == '|' && p1 < 0) p1 = i;
             else if (buf[i] == '|' && p2 < 0) p2 = i;
+            else if (buf[i] == '|' && p3 < 0) p3 = i;
         }
-        if (p1 < 0 || p2 < 0 || p1 - st > 47 || p2 - p1 - 1 > 23 || en - p2 - 1 > 47)
+        if (p1 < 0 || p2 < 0 || p1 - st > 47 || p2 - p1 - 1 > 23 || p3 - p1 - 1 > 143)
             continue;
+        int vend = (p3 >= 0) ? p3 : en;
+        if (vend - p2 - 1 > 47) continue;
         int idx = reg_count++;
         int n = 0;
         for (int i = st; i < p1; i++) reg_key[idx][n++] = buf[i];
@@ -7642,10 +8463,26 @@ static void reg_load(void)
         for (int i = p1 + 1; i < p2; i++) reg_name[idx][n++] = buf[i];
         reg_name[idx][n] = '\0';
         n = 0;
-        for (int i = p2 + 1; i < en; i++) reg_val[idx][n++] = buf[i];
+        for (int i = p2 + 1; i < vend; i++) reg_val[idx][n++] = buf[i];
         reg_val[idx][n] = '\0';
+        int t = REG_SZ;
+        if (p3 >= 0 && p3 + 1 < en) {
+            char tc = buf[p3 + 1];
+            if (tc >= '1' && tc <= '3') t = tc - '0';
+        }
+        reg_type[idx] = (uint8_t)t;
     }
 }
+
+static void reg_load(void)
+{
+    if (reg_loaded)
+        return;
+    reg_loaded = 1;
+    reg_load_one(REG_HIVE);
+    reg_load_one(REG_HIVE_HKCU);
+}
+
 static int reg_lookup(const char *key, const char *name)
 {
     for (int i = 0; i < reg_count; i++)
@@ -7654,10 +8491,30 @@ static int reg_lookup(const char *key, const char *name)
     return -1;
 }
 
+static int reg_store(const char *key, const char *name, const char *val, int type)
+{
+    int idx = reg_lookup(key, name);
+    if (idx < 0) {
+        if (reg_count >= REG_MAX) return -1;
+        idx = reg_count++;
+        int n = 0;
+        for (; key[n] && n < 47; n++) reg_key[idx][n] = key[n];
+        reg_key[idx][n] = '\0';
+        n = 0;
+        for (; name[n] && n < 23; n++) reg_name[idx][n] = name[n];
+        reg_name[idx][n] = '\0';
+    }
+    int n = 0;
+    for (; val[n] && n < 47; n++) reg_val[idx][n] = val[n];
+    reg_val[idx][n] = '\0';
+    reg_type[idx] = (uint8_t)type;
+    return idx;
+}
+
 static void cmd_reg(int argc, const char *const *argv)
 {
     if (argc < 3) {
-        put_line("USAGE: REG QUERY|ADD|DELETE <CLE> [/V NOM] [/D VALEUR]");
+        put_line("USAGE: REG QUERY|ADD|DELETE|EXPORT|IMPORT <CLE> [/V NOM] [/D VALEUR] [/T TYPE]");
         shell_set_errorlevel(1);
         return;
     }
@@ -7665,10 +8522,20 @@ static void cmd_reg(int argc, const char *const *argv)
     const char *key = argv[2];
     const char *name = "(Default)";
     const char *val = "";
+    const char *type_s = NULL;
     int have_v = 0;
     for (int i = 3; i < argc; i++) {
         if (ci_equal(argv[i], "/v") && i + 1 < argc) { name = argv[++i]; have_v = 1; }
         else if (ci_equal(argv[i], "/d") && i + 1 < argc) val = argv[++i];
+        else if (ci_equal(argv[i], "/t") && i + 1 < argc) type_s = argv[++i];
+    }
+    char vnorm[96];
+    if (val[0] == '"') {
+        int n = 0;
+        for (int i = 1; val[i] && val[i] != '"' && n < (int)sizeof vnorm - 1; i++)
+            vnorm[n++] = val[i];
+        vnorm[n] = '\0';
+        val = vnorm;
     }
     reg_load();
     if (ci_equal(op, "export")) {
@@ -7679,7 +8546,7 @@ static void cmd_reg(int argc, const char *const *argv)
         }
         char path[160];
         const char *dest = argv[3];
-        if (shell_path(dest, path, (int)sizeof path) == 0)
+        if (dest[0] != '/' && shell_path(dest, path, (int)sizeof path) == 0)
             dest = path;
         int fd = vfs_open_flags(dest, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
         if (fd < 0) {
@@ -7696,13 +8563,32 @@ static void cmd_reg(int argc, const char *const *argv)
         int count = 0;
         for (int i = 0; i < reg_count; i++) {
             if (!ci_equal(reg_key[i], key)) continue;
-            char row[140];
+            char row[160];
             int n = 0;
             row[n++] = '"';
-            for (int k = 0; reg_name[i][k] && n < 130; k++) row[n++] = reg_name[i][k];
-            row[n++] = '"'; row[n++] = '='; row[n++] = '"';
-            for (int k = 0; reg_val[i][k] && n < 130; k++) row[n++] = reg_val[i][k];
-            row[n++] = '"'; row[n++] = '\n';
+            for (int k = 0; reg_name[i][k] && n < 110; k++) row[n++] = reg_name[i][k];
+            row[n++] = '"'; row[n++] = '=';
+            int t = reg_type[i] ? reg_type[i] : REG_SZ;
+            if (t == REG_DWORD) {
+                unsigned u = 0;
+                reg_parse_u32(reg_val[i], &u);
+                const char *pre = "dword:";
+                for (int k = 0; pre[k] && n < 140; k++) row[n++] = pre[k];
+                for (int sh = 28; sh >= 0 && n < 150; sh -= 4) {
+                    int d = (int)((u >> sh) & 0xF);
+                    row[n++] = (char)(d < 10 ? '0' + d : 'A' + d - 10);
+                }
+                row[n++] = '\n';
+            } else {
+                if (t == REG_EXPAND_SZ) {
+                    const char *pre = "hex(2):";
+                    for (int k = 0; pre[k] && n < 130; k++) row[n++] = pre[k];
+                }
+                row[n++] = '"';
+                for (int k = 0; reg_val[i][k] && n < 148; k++) row[n++] = reg_val[i][k];
+                row[n++] = '"';
+                row[n++] = '\n';
+            }
             vfs_write(fd, row, (uint64_t)n);
             count++;
         }
@@ -7715,14 +8601,16 @@ static void cmd_reg(int argc, const char *const *argv)
         serial_write(dest);
         serial_write(" count=");
         serial_write_dec((uint64_t)count);
-        serial_write(" hive=" REG_HIVE "\n");
+        serial_write(" hive=");
+        serial_write(reg_hive_path(key));
+        serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
     if (ci_equal(op, "import")) {
         char path[160];
         const char *src = argv[2];
-        if (shell_path(src, path, (int)sizeof path) == 0)
+        if (src[0] != '/' && shell_path(src, path, (int)sizeof path) == 0)
             src = path;
         int fd = vfs_open(src);
         if (fd < 0) {
@@ -7739,6 +8627,7 @@ static void cmd_reg(int argc, const char *const *argv)
         if (got < 0) got = 0;
         ibuf[got] = '\0';
         char cur_key[48]; cur_key[0] = '\0';
+        char hive_key[48]; hive_key[0] = '\0';
         int count = 0, pos = 0;
         while (pos < got) {
             int st = pos;
@@ -7751,40 +8640,62 @@ static void cmd_reg(int argc, const char *const *argv)
                 int n = 0;
                 for (int i = st + 1; i < en - 1 && n < 47; i++) cur_key[n++] = ibuf[i];
                 cur_key[n] = '\0';
+                if (hive_key[0] == '\0') {
+                    int k = 0;
+                    for (; cur_key[k] && k < 47; k++) hive_key[k] = cur_key[k];
+                    hive_key[k] = '\0';
+                }
                 continue;
             }
             if (cur_key[0] == '\0' || ibuf[st] != '"')
                 continue;
             int q1 = -1;
             for (int i = st + 1; i < en; i++) if (ibuf[i] == '"') { q1 = i; break; }
-            if (q1 < 0 || q1 + 2 >= en || ibuf[q1 + 1] != '=' || ibuf[q1 + 2] != '"')
+            if (q1 < 0 || q1 + 1 >= en || ibuf[q1 + 1] != '=')
                 continue;
             int nlen = q1 - st - 1;
             if (nlen > 23) nlen = 23;
-            int vq = -1;
-            for (int i = en - 1; i > q1 + 2; i--) if (ibuf[i] == '"') { vq = i; break; }
-            if (vq < 0) continue;
-            int vlen = vq - (q1 + 3);
-            if (vlen > 47) vlen = 47;
-            char nm[24], vv[48];
+            char nm[24];
             for (int i = 0; i < nlen; i++) nm[i] = ibuf[st + 1 + i];
             nm[nlen] = '\0';
-            for (int i = 0; i < vlen; i++) vv[i] = ibuf[q1 + 3 + i];
-            vv[vlen] = '\0';
-            int idx = reg_lookup(cur_key, nm);
-            if (idx < 0) {
-                if (reg_count >= REG_MAX) break;
-                idx = reg_count++;
-                int n = 0;
-                for (; cur_key[n] && n < 47; n++) reg_key[idx][n] = cur_key[n];
-                reg_key[idx][n] = '\0';
-                n = 0;
-                for (; nm[n] && n < 23; n++) reg_name[idx][n] = nm[n];
-                reg_name[idx][n] = '\0';
+            int p = q1 + 2;
+            char vv[48]; int vlen = 0; int t = REG_SZ;
+            if (p + 6 <= en && ibuf[p] == 'd' && ibuf[p + 1] == 'w' && ibuf[p + 2] == 'o' &&
+                ibuf[p + 3] == 'r' && ibuf[p + 4] == 'd' && ibuf[p + 5] == ':') {
+                p += 6;
+                unsigned u = 0;
+                int any = 0;
+                for (; p < en; p++) {
+                    char c = ibuf[p]; int d;
+                    if (c >= '0' && c <= '9') d = c - '0';
+                    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                    else break;
+                    u = u * 16u + (unsigned)d; any = 1;
+                }
+                if (!any) continue;
+                reg_format_u32(u, vv, (int)sizeof vv);
+                vlen = 0; while (vv[vlen]) vlen++;
+                t = REG_DWORD;
+            } else {
+                if (p + 8 <= en && ibuf[p] == 'h' && ibuf[p + 1] == 'e' && ibuf[p + 2] == 'x' &&
+                    ibuf[p + 3] == '(' && ibuf[p + 4] == '2' && ibuf[p + 5] == ')' &&
+                    ibuf[p + 6] == ':') {
+                    t = REG_EXPAND_SZ;
+                    p += 7;
+                }
+                if (p >= en || ibuf[p] != '"') continue;
+                p++;
+                int vq = -1;
+                for (int i = p; i < en; i++) if (ibuf[i] == '"') { vq = i; break; }
+                if (vq < 0) continue;
+                vlen = vq - p;
+                if (vlen > 47) vlen = 47;
+                for (int i = 0; i < vlen; i++) vv[i] = ibuf[p + i];
+                vv[vlen] = '\0';
             }
-            int n = 0;
-            for (; vv[n] && n < 47; n++) reg_val[idx][n] = vv[n];
-            reg_val[idx][n] = '\0';
+            if (reg_lookup(cur_key, nm) < 0 && reg_count >= REG_MAX) break;
+            reg_store(cur_key, nm, vv, t);
             count++;
         }
         reg_save();
@@ -7793,7 +8704,9 @@ static void cmd_reg(int argc, const char *const *argv)
         serial_write(src);
         serial_write(" count=");
         serial_write_dec((uint64_t)count);
-        serial_write(" hive=" REG_HIVE "\n");
+        serial_write(" hive=");
+        serial_write(reg_hive_path(hive_key[0] ? hive_key : key));
+        serial_write("\n");
         shell_set_errorlevel(count > 0 ? 0 : 1);
         return;
     }
@@ -7811,7 +8724,11 @@ static void cmd_reg(int argc, const char *const *argv)
                 serial_write(reg_name[i]);
                 serial_write(" value=");
                 serial_write(reg_val[i]);
-                serial_write(" hive=" REG_HIVE "\n");
+                serial_write(" hive=");
+                serial_write(reg_hive_path(key));
+                serial_write(" type=");
+                serial_write(reg_type_name(reg_type[i]));
+                serial_write("\n");
             }
             if (found == 0) {
                 put_line("REG: CLE INTROUVABLE.");
@@ -7837,7 +8754,11 @@ static void cmd_reg(int argc, const char *const *argv)
             serial_write(name);
             serial_write(" value=");
             serial_write(reg_val[idx]);
-            serial_write(" hive=" REG_HIVE "\n");
+            serial_write(" hive=");
+            serial_write(reg_hive_path(key));
+            serial_write(" type=");
+            serial_write(reg_type_name(reg_type[idx]));
+            serial_write("\n");
             shell_set_errorlevel(0);
         } else {
             put_line("REG: VALEUR INTROUVABLE.");
@@ -7855,24 +8776,39 @@ static void cmd_reg(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
-        if (idx < 0) {
-            if (reg_count >= REG_MAX) {
-                put_line("REG: TABLE PLEINE (32 VALEURS).");
-                serial_write("shell: reg add refused - table full\n");
+        int t = REG_SZ;
+        if (type_s != NULL) {
+            t = reg_type_parse(type_s);
+            if (t == 0) {
+                put_line("REG ADD: TYPE INCONNU (REG_SZ, REG_EXPAND_SZ, REG_DWORD).");
+                serial_write("shell: reg add refused - bad /t type\n");
                 shell_set_errorlevel(1);
                 return;
             }
-            idx = reg_count++;
-            int n = 0;
-            for (; key[n] && n < 47; n++) reg_key[idx][n] = key[n];
-            reg_key[idx][n] = '\0';
-            n = 0;
-            for (; name[n] && n < 23; n++) reg_name[idx][n] = name[n];
-            reg_name[idx][n] = '\0';
         }
-        int n = 0;
-        for (; val[n] && n < 47; n++) reg_val[idx][n] = val[n];
-        reg_val[idx][n] = '\0';
+        char vbuf[48];
+        int vn = 0;
+        if (t == REG_DWORD) {
+            unsigned u = 0;
+            if (!reg_parse_u32(val, &u)) {
+                put_line("REG ADD: REG_DWORD ATTEND UN NOMBRE (HEX 0x... OU DECIMAL).");
+                serial_write("shell: reg add refused - bad dword\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            reg_format_u32(u, vbuf, (int)sizeof vbuf);
+            vn = 0; while (vbuf[vn]) vn++;
+        } else {
+            for (; val[vn] && vn < 47; vn++) vbuf[vn] = val[vn];
+            vbuf[vn] = '\0';
+        }
+        if (idx < 0 && reg_count >= REG_MAX) {
+            put_line("REG: TABLE PLEINE (32 VALEURS).");
+            serial_write("shell: reg add refused - table full\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        reg_store(key, name, vbuf, t);
         reg_save();
         put_line("REG: VALEUR ECRITE DANS LA RUCHE DISQUE.");
         serial_write("shell: reg add ");
@@ -7880,8 +8816,12 @@ static void cmd_reg(int argc, const char *const *argv)
         serial_write(" /v ");
         serial_write(name);
         serial_write(" value=");
-        serial_write(val);
-        serial_write(" hive=" REG_HIVE "\n");
+        serial_write(vbuf);
+        serial_write(" hive=");
+        serial_write(reg_hive_path(key));
+        serial_write(" type=");
+        serial_write(reg_type_name(t));
+        serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -7896,6 +8836,7 @@ static void cmd_reg(int argc, const char *const *argv)
             memcpy(reg_key[i], reg_key[i + 1], sizeof reg_key[i]);
             memcpy(reg_name[i], reg_name[i + 1], sizeof reg_name[i]);
             memcpy(reg_val[i], reg_val[i + 1], sizeof reg_val[i]);
+            reg_type[i] = reg_type[i + 1];
         }
         reg_count--;
         reg_save();
@@ -8152,11 +9093,33 @@ static void cmd_schtasks(int argc, const char *const *argv)
         return;
     }
     if (ci_equal(op, "/run")) {
-        put_line("SCHTASKS /RUN: SIMULATION - AUCUNE EXECUTION PLANIFIEE.");
-        serial_write("shell: schtasks run simulate-noop task=");
+        if (name[0] == '\0') {
+            put_line("SCHTASKS /RUN: /TN REQUIS.");
+            serial_write("shell: schtasks run refused - missing tn\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        int idx = task_lookup(name);
+        if (idx < 0) {
+            put_line("SCHTASKS /RUN: TACHE INTROUVABLE.");
+            serial_write("shell: schtasks run missing task=");
+            serial_write(name);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        char tcmd[48];
+        int tl = 0;
+        for (; task_cmd[idx][tl] && tl < 47; tl++) tcmd[tl] = task_cmd[idx][tl];
+        tcmd[tl] = '\0';
+        serial_write("shell: schtasks run task=");
         serial_write(name);
-        serial_write("\n");
-        shell_set_errorlevel(1);
+        serial_write(" cmd=");
+        serial_write(tcmd);
+        serial_write(" real=1 hive=" TASK_HIVE "\n");
+        put_line("SCHTASKS: EXECUTION REELLE DE LA TACHE PAR LE SHELL.");
+        batch_run(tcmd, tl);
+        shell_set_errorlevel(last_errorlevel);
         return;
     }
     put_line("SCHTASKS: OPTION NON PRISE EN CHARGE - /QUERY, /CREATE, /DELETE.");
@@ -8164,14 +9127,315 @@ static void cmd_schtasks(int argc, const char *const *argv)
     shell_set_errorlevel(1);
 }
 
+#define NET_MAX 16
+#define NET_HIVE "/net.hive"
+static char net_user[NET_MAX][24];
+static char net_pass[NET_MAX][24];
+static int net_ucount;
+static char net_mem_grp[NET_MAX][20];
+static char net_mem_user[NET_MAX][24];
+static int net_mcount;
+static int net_loaded;
+
+static int net_group_known(const char *g)
+{
+    return ci_equal(g, "Administrators") || ci_equal(g, "Users") || ci_equal(g, "Guests");
+}
+
+static int net_user_lookup(const char *name)
+{
+    for (int i = 0; i < net_ucount; i++)
+        if (ci_equal(net_user[i], name)) return i;
+    return -1;
+}
+
+static int net_mem_lookup(const char *grp, const char *user)
+{
+    for (int i = 0; i < net_mcount; i++)
+        if (ci_equal(net_mem_grp[i], grp) && ci_equal(net_mem_user[i], user)) return i;
+    return -1;
+}
+
+static void net_save(void)
+{
+    int fd = vfs_open_flags(NET_HIVE, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    for (int i = 0; i < net_ucount; i++) {
+        char row[96];
+        int n = 0;
+        row[n++] = 'u'; row[n++] = '|';
+        for (int k = 0; net_user[i][k] && n < 70; k++) row[n++] = net_user[i][k];
+        row[n++] = '|';
+        for (int k = 0; net_pass[i][k] && n < 90; k++) row[n++] = net_pass[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    for (int i = 0; i < net_mcount; i++) {
+        char row[96];
+        int n = 0;
+        row[n++] = 'm'; row[n++] = '|';
+        for (int k = 0; net_mem_grp[i][k] && n < 70; k++) row[n++] = net_mem_grp[i][k];
+        row[n++] = '|';
+        for (int k = 0; net_mem_user[i][k] && n < 90; k++) row[n++] = net_mem_user[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    vfs_close(fd);
+    disk_save();
+}
+
+static void net_load(void)
+{
+    if (net_loaded)
+        return;
+    net_loaded = 1;
+    int fd = vfs_open(NET_HIVE);
+    if (fd < 0)
+        return;
+    static char buf[2048];
+    int got = (int)vfs_read(fd, buf, sizeof buf - 1);
+    vfs_close(fd);
+    if (got <= 0)
+        return;
+    buf[got] = '\0';
+    int pos = 0;
+    while (pos < got) {
+        int st = pos;
+        while (pos < got && buf[pos] != '\n') pos++;
+        int en = pos;
+        if (pos < got && buf[pos] == '\n') pos++;
+        if (en > st && buf[en - 1] == '\r') en--;
+        if (en - st < 4) continue;
+        int p1 = -1;
+        for (int i = st + 2; i < en; i++) {
+            if (buf[i] == '|') { p1 = i; break; }
+        }
+        if (buf[st + 1] != '|' || p1 < 0) continue;
+        int alen = p1 - (st + 2);
+        int blen = en - p1 - 1;
+        if (alen <= 0 || alen > 23 || blen <= 0 || blen > 23) continue;
+        if (buf[st] == 'u' && net_ucount < NET_MAX) {
+            int idx = net_ucount++;
+            for (int i = 0; i < alen; i++) net_user[idx][i] = buf[st + 2 + i];
+            net_user[idx][alen] = '\0';
+            for (int i = 0; i < blen; i++) net_pass[idx][i] = buf[p1 + 1 + i];
+            net_pass[idx][blen] = '\0';
+        } else if (buf[st] == 'm' && net_mcount < NET_MAX) {
+            int idx = net_mcount++;
+            for (int i = 0; i < alen; i++) net_mem_grp[idx][i] = buf[st + 2 + i];
+            net_mem_grp[idx][alen] = '\0';
+            for (int i = 0; i < blen; i++) net_mem_user[idx][i] = buf[p1 + 1 + i];
+            net_mem_user[idx][blen] = '\0';
+        }
+    }
+}
+
 static void cmd_net(int argc, const char *const *argv)
 {
     const char *sub = argc >= 2 ? argv[1] : "";
-    put_line("NET: SIMULATION LOCALE (PAS DE DOMAINE NI DE PARTAGE WINDOWS).");
+    net_load();
     if (ci_equal(sub, "user")) {
-        put_line("COMPTES LOCAUX : root, user (VFS /etc/accounts).");
-        serial_write("shell: net user simulate local-accounts\n");
-    } else if (ci_equal(sub, "start")) {
+        if (argc < 3) {
+            put_line("NET: COMPTES LOCAUX WINCLONE (TABLE PERSISTANTE /NET.HIVE).");
+            put_line("COMPTES LOCAUX : root, user (VFS /etc/accounts).");
+            serial_write("shell: net user simulate local-accounts\n");
+            for (int i = 0; i < net_ucount; i++) {
+                put_line(net_user[i]);
+                serial_write("shell: net user account name=");
+                serial_write(net_user[i]);
+                serial_write(" hive=" NET_HIVE "\n");
+            }
+            serial_write("shell: net user list count=");
+            serial_write_dec((uint64_t)net_ucount);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        const char *name = argv[2];
+        int add = 0, del = 0;
+        for (int i = 3; i < argc; i++) {
+            if (ci_equal(argv[i], "/add")) add = 1;
+            else if (ci_equal(argv[i], "/delete")) del = 1;
+        }
+        if (add) {
+            const char *pw = (argc >= 4 && argv[3][0] != '/') ? argv[3] : "";
+            int idx = net_user_lookup(name);
+            if (idx < 0) {
+                if (net_ucount >= NET_MAX) {
+                    put_line("NET USER: TABLE PLEINE.");
+                    serial_write("shell: net user add refused - table full\n");
+                    shell_set_errorlevel(1);
+                    return;
+                }
+                idx = net_ucount++;
+                int n = 0;
+                for (; name[n] && n < 23; n++) net_user[idx][n] = name[n];
+                net_user[idx][n] = '\0';
+            }
+            int n = 0;
+            for (; pw[n] && n < 23; n++) net_pass[idx][n] = pw[n];
+            net_pass[idx][n] = '\0';
+            net_save();
+            put_line("COMMANDE REUSSIE.");
+            serial_write("shell: net user add name=");
+            serial_write(name);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        if (del) {
+            int idx = net_user_lookup(name);
+            if (idx < 0) {
+                put_line("NET USER: COMPTE INTROUVABLE.");
+                serial_write("shell: net user delete missing name=");
+                serial_write(name);
+                serial_write("\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            for (int i = idx; i + 1 < net_ucount; i++) {
+                memcpy(net_user[i], net_user[i + 1], sizeof net_user[i]);
+                memcpy(net_pass[i], net_pass[i + 1], sizeof net_pass[i]);
+            }
+            net_ucount--;
+            for (int i = 0; i < net_mcount; ) {
+                if (ci_equal(net_mem_user[i], name)) {
+                    for (int k = i; k + 1 < net_mcount; k++) {
+                        memcpy(net_mem_grp[k], net_mem_grp[k + 1], sizeof net_mem_grp[k]);
+                        memcpy(net_mem_user[k], net_mem_user[k + 1], sizeof net_mem_user[k]);
+                    }
+                    net_mcount--;
+                } else i++;
+            }
+            net_save();
+            put_line("COMMANDE REUSSIE.");
+            serial_write("shell: net user delete name=");
+            serial_write(name);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        int idx = net_user_lookup(name);
+        if (idx < 0) {
+            put_line("NET USER: COMPTE INTROUVABLE.");
+            serial_write("shell: net user query missing name=");
+            serial_write(name);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        put_line(name);
+        put_line("Le mot de passe est enregistre dans la table simulee.");
+        serial_write("shell: net user query name=");
+        serial_write(name);
+        serial_write(" hive=" NET_HIVE "\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(sub, "localgroup")) {
+        if (argc < 3) {
+            put_line("GROUPES LOCAUX WINCLONE : Administrators, Users, Guests.");
+            for (int g = 0; g < 3; g++) {
+                const char *gn = g == 0 ? "Administrators" : (g == 1 ? "Users" : "Guests");
+                serial_write("shell: net localgroup list group=");
+                serial_write(gn);
+                serial_write(" hive=" NET_HIVE "\n");
+            }
+            shell_set_errorlevel(0);
+            return;
+        }
+        const char *grp = argv[2];
+        if (!net_group_known(grp)) {
+            put_line("NET LOCALGROUP: GROUPE INTROUVABLE.");
+            serial_write("shell: net localgroup missing group=");
+            serial_write(grp);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        const char *user = (argc >= 4 && argv[3][0] != '/') ? argv[3] : NULL;
+        int add = 0, del = 0;
+        for (int i = 3; i < argc; i++) {
+            if (ci_equal(argv[i], "/add")) add = 1;
+            else if (ci_equal(argv[i], "/delete")) del = 1;
+        }
+        if (add || del) {
+            if (user == NULL) {
+                put_line("NET LOCALGROUP: NOM D'UTILISATEUR REQUIS.");
+                shell_set_errorlevel(1);
+                return;
+            }
+            if (add) {
+                if (net_user_lookup(user) < 0) {
+                    put_line("NET LOCALGROUP: COMPTE INTROUVABLE.");
+                    serial_write("shell: net localgroup add refused - no user\n");
+                    shell_set_errorlevel(1);
+                    return;
+                }
+                if (net_mem_lookup(grp, user) < 0) {
+                    if (net_mcount >= NET_MAX) {
+                        put_line("NET LOCALGROUP: TABLE PLEINE.");
+                        shell_set_errorlevel(1);
+                        return;
+                    }
+                    int idx = net_mcount++;
+                    int n = 0;
+                    for (; grp[n] && n < 19; n++) net_mem_grp[idx][n] = grp[n];
+                    net_mem_grp[idx][n] = '\0';
+                    n = 0;
+                    for (; user[n] && n < 23; n++) net_mem_user[idx][n] = user[n];
+                    net_mem_user[idx][n] = '\0';
+                }
+                net_save();
+                put_line("COMMANDE REUSSIE.");
+                serial_write("shell: net localgroup add group=");
+                serial_write(grp);
+                serial_write(" user=");
+                serial_write(user);
+                serial_write(" hive=" NET_HIVE "\n");
+                shell_set_errorlevel(0);
+                return;
+            }
+            int idx = net_mem_lookup(grp, user);
+            if (idx < 0) {
+                put_line("NET LOCALGROUP: MEMBRE INTROUVABLE.");
+                serial_write("shell: net localgroup delete missing\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            for (int i = idx; i + 1 < net_mcount; i++) {
+                memcpy(net_mem_grp[i], net_mem_grp[i + 1], sizeof net_mem_grp[i]);
+                memcpy(net_mem_user[i], net_mem_user[i + 1], sizeof net_mem_user[i]);
+            }
+            net_mcount--;
+            net_save();
+            put_line("COMMANDE REUSSIE.");
+            serial_write("shell: net localgroup delete group=");
+            serial_write(grp);
+            serial_write(" user=");
+            serial_write(user);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        put_line(grp);
+        int found = 0;
+        for (int i = 0; i < net_mcount; i++) {
+            if (!ci_equal(net_mem_grp[i], grp)) continue;
+            put_line(net_mem_user[i]);
+            found++;
+        }
+        serial_write("shell: net localgroup query group=");
+        serial_write(grp);
+        serial_write(" members=");
+        serial_write_dec((uint64_t)found);
+        serial_write(" hive=" NET_HIVE "\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    put_line("NET: SIMULATION LOCALE (PAS DE DOMAINE NI DE PARTAGE WINDOWS).");
+    if (ci_equal(sub, "start")) {
         put_line("SERVICES ACTIFS : AudioSrv, Dhcp, WindCloneFS, WindMgr.");
         serial_write("shell: net start simulate list\n");
     } else if (ci_equal(sub, "stop")) {
@@ -8185,7 +9449,7 @@ static void cmd_net(int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     } else {
-        put_line("NET: SOUS-COMMANDES SIMULEES : USER, START, STOP, VIEW, SHARE.");
+        put_line("NET: SOUS-COMMANDES : USER, LOCALGROUP, START, STOP, VIEW, SHARE.");
         serial_write("shell: net unsupported simulate\n");
         shell_set_errorlevel(1);
         return;
@@ -8259,6 +9523,22 @@ static int do_setlocal(const char *work, const char *who)
     if (!is_word(work, "setlocal"))
         return 0;
     env_push(who);
+    /* SETLOCAL ENABLEDELAYEDEXPANSION / DISABLEDELAYEDEXPANSION */
+    for (const char *p = work + 8; *p != '\0'; ) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *s = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+        int n = (int)(p - s);
+        const char *en = "enabledelayedexpansion";
+        const char *dis = "disabledelayedexpansion";
+        int ok_en = (n == 22), ok_dis = (n == 23);
+        for (int i = 0; i < n; i++) {
+            if (ok_en && upper(s[i]) != upper(en[i])) ok_en = 0;
+            if (ok_dis && upper(s[i]) != upper(dis[i])) ok_dis = 0;
+        }
+        if (ok_en) { delayed_expand = 1; serial_write("shell: delayed expansion on\n"); }
+        else if (ok_dis) { delayed_expand = 0; serial_write("shell: delayed expansion off\n"); }
+    }
     return 1;
 }
 
@@ -9672,10 +10952,10 @@ static int ps_exec_line(char *line)
     serial_write("'\n");
 
     if (ps_ci(line, "exit") || ps_ci(line, "quit")) {
-        ps_mode = 0;
-        term_bg_color = 0x0C0C0C;
-        term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        term_profiles[term_tab_active] = 0;
+        term_apply_profile(0);
+        term_set_title(term_profile_title(0));
+        term_save();
         surf_clear(&term);
         put_line("PowerShell: fin de session.");
         serial_write("shell: powershell exit mode\n");
@@ -9705,10 +10985,10 @@ static void cmd_powershell_raw(const char *rest)
         rest++;
 
     if (*rest == '\0') {
-        ps_mode = 1;
-        term_bg_color = 0x012456;
-        term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("Windows PowerShell");
+        term_profiles[term_tab_active] = 1;
+        term_apply_profile(1);
+        term_set_title(term_profile_title(1));
+        term_save();
         surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
@@ -9740,10 +11020,10 @@ static void cmd_powershell_raw(const char *rest)
     }
 
     if (*rest == '\0') {
-        ps_mode = 1;
-        term_bg_color = 0x012456;
-        term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("Windows PowerShell");
+        term_profiles[term_tab_active] = 1;
+        term_apply_profile(1);
+        term_set_title(term_profile_title(1));
+        term_save();
         surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
@@ -10643,6 +11923,60 @@ static int for_word(const char *p, const char *kw)
  * character, so `%item%` is a variable reference and not a loop variable.
  * Returns the length written, or -1 when the result does not fit - a refusal
  * rather than a truncated command line. */
+/* Formate un element de FOR avec les modificateurs %~dpfnx (et ~s, traite
+ * comme ~f : le nom court n'existe pas dans le VFS WindClone). */
+static void for_path_mods(const char *item, const char *mods, int mn, char *out, int cap)
+{
+    char full[200]; int fn = 0;
+    if (item[0] == '/') {
+        full[fn++] = 'C'; full[fn++] = ':';
+        for (int q = 0; item[q] && fn < (int)sizeof full - 1; q++)
+            full[fn++] = item[q] == '/' ? '\\' : item[q];
+    } else {
+        char vp[160]; int vn = 0;
+        vp[vn++] = '/';
+        for (int q = 0; shell_cwd[q] && vn < (int)sizeof vp - 2; q++)
+            vp[vn++] = shell_cwd[q];
+        if (vn > 1 && vp[vn - 1] != '/') vp[vn++] = '/';
+        for (int q = 0; item[q] && vn < (int)sizeof vp - 1; q++)
+            vp[vn++] = item[q];
+        vp[vn] = '\0';
+        full[fn++] = 'C'; full[fn++] = ':';
+        for (int q = 0; vp[q] && fn < (int)sizeof full - 1; q++)
+            full[fn++] = vp[q] == '/' ? '\\' : vp[q];
+    }
+    full[fn] = '\0';
+    int slash = -1, dot = -1;
+    for (int q = 0; q < fn; q++) {
+        if (full[q] == '\\') slash = q;
+        if (full[q] == '.' && q > slash + 1) dot = q;
+    }
+    int pn = 0, full_done = 0;
+    for (int z = 0; z < mn; z++) {
+        char m = (char)upper(mods[z]);
+        if (m == 'F' || m == 'S') {
+            if (!full_done)
+                for (int q = 0; q < fn && pn < cap - 1; q++) out[pn++] = full[q];
+            full_done = 1;
+        } else if (m == 'D') {
+            if (fn >= 2 && full[1] == ':') { out[pn++] = full[0]; out[pn++] = ':'; }
+        } else if (m == 'P') {
+            int beg = (fn >= 2 && full[1] == ':') ? 2 : 0;
+            int end = slash < 0 ? beg : slash + 1;
+            if (end < beg) end = beg;
+            for (int q = beg; q < end && pn < cap - 1; q++) out[pn++] = full[q];
+        } else if (m == 'N') {
+            int st = slash + 1;
+            int en = dot < st ? fn : dot;
+            for (int q = st; q < en && pn < cap - 1; q++) out[pn++] = full[q];
+        } else if (m == 'X') {
+            int st = dot < slash + 1 ? fn : dot;
+            for (int q = st; q < fn && pn < cap - 1; q++) out[pn++] = full[q];
+        }
+    }
+    out[pn] = '\0';
+}
+
 static int for_subst(const char *body, char var, const char *item,
                      char *out, int cap)
 {
@@ -10652,15 +11986,39 @@ static int for_subst(const char *body, char var, const char *item,
             int k = i + 1;
             if (body[k] == '%')
                 k++;
+            const char *mods = NULL; int mn = 0;
+            if (body[k] == '~') {
+                int m0 = k + 1;
+                int m = m0;
+                while ((body[m] >= 'a' && body[m] <= 'z') ||
+                       (body[m] >= 'A' && body[m] <= 'Z')) m++;
+                if (m - m0 >= 2) {
+                    /* dernier caractere = variable, les precedents = mods */
+                    int okm = 1;
+                    for (int q = m0; q < m - 1; q++) {
+                        char c = (char)upper(body[q]);
+                        if (!(c == 'D' || c == 'P' || c == 'N' || c == 'F' || c == 'X' || c == 'S')) okm = 0;
+                    }
+                    if (okm && upper(body[m - 1]) == var) {
+                        mods = body + m0; mn = m - 1 - m0; k = m - 1;
+                    }
+                }
+            }
             char next = body[k + 1];
             int namechar = (next >= 'A' && next <= 'Z') ||
                            (next >= 'a' && next <= 'z') ||
                            (next >= '0' && next <= '9') || next == '_';
             if (upper(body[k]) == var && !namechar) {
-                for (int j = 0; item[j] != '\0'; j++) {
+                char produced[200];
+                const char *src = item;
+                if (mods != NULL) {
+                    for_path_mods(item, mods, mn, produced, sizeof produced);
+                    src = produced;
+                }
+                for (int j = 0; src[j] != '\0'; j++) {
                     if (n >= cap - 1)
                         return -1;
-                    out[n++] = item[j];
+                    out[n++] = src[j];
                 }
                 i = k + 1;
                 continue;
@@ -10752,6 +12110,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     char delims[16]; int dn = 0;
     delims[dn++] = ' '; delims[dn++] = '\t'; delims[dn] = '\0';
     int toks[8]; int ntoks = 1; toks[0] = 1;
+    int usebackq = 0, skip_left = 0, eol_c = ';';
     if (*p == '"') {
         p++;
         const char *ob = p;
@@ -10764,11 +12123,16 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int i = 0;
         while (i < on) {
             while (i < on && opt[i] == ' ') i++;
-            int k = for_ci_prefix(opt + i, "delims=");
+            int k = for_ci_prefix(opt + i, "usebackq");
+            if (k > 0 && (i + k == on || opt[i + k] == ' ')) {
+                usebackq = 1;
+                i += k;
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "delims=");
             if (k > 0) {
                 i += k; dn = 0;
                 while (i < on && opt[i] != ' ' && dn < 15) delims[dn++] = opt[i++];
-                if (dn == 0) { delims[dn++] = ' '; delims[dn++] = '\t'; }
                 delims[dn] = '\0';
                 continue;
             }
@@ -10782,6 +12146,21 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
                 tb[tn] = '\0';
                 ntoks = for_parse_tokens(tb, toks, 8);
                 i = j;
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "skip=");
+            if (k > 0) {
+                i += k;
+                int v = 0;
+                while (i < on && opt[i] >= '0' && opt[i] <= '9') v = v * 10 + (opt[i++] - '0');
+                skip_left = v;
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "eol=");
+            if (k > 0) {
+                i += k;
+                if (i < on && opt[i] != ' ') eol_c = opt[i++];
+                else eol_c = 0;
                 continue;
             }
             while (i < on && opt[i] != ' ') i++;
@@ -10799,11 +12178,18 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     p++;
     while (*p == ' ') p++;
     char fname[300]; int fn = 0, is_cmd = 0;
-    if (*p == '\'') {
+    if (*p == '\'' || *p == '`') {
+        char q = *p;
         is_cmd = 1;
         p++;
-        while (*p && *p != '\'' && fn < 299) fname[fn++] = *p++;
-        if (*p == '\'') p++;
+        while (*p && *p != q && fn < 299) fname[fn++] = *p++;
+        if (*p == q) p++;
+        fname[fn] = '\0';
+    } else if (*p == '"') {
+        /* Avec USEBACKQ, "fichier" est un fichier (sans guillemets). */
+        if (usebackq) p++;
+        while (*p && *p != '"' && *p != ')' && *p != ' ' && fn < 299) fname[fn++] = *p++;
+        if (usebackq && *p == '"') p++;
         fname[fn] = '\0';
     } else {
         while (*p && *p != ')' && *p != ' ' && fn < 299) fname[fn++] = *p++;
@@ -10879,6 +12265,10 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         if (i) serial_write(",");
         serial_write_dec((uint64_t)toks[i]);
     }
+    serial_write(" usebackq=");
+    serial_write_dec((uint64_t)usebackq);
+    serial_write(" skip=");
+    serial_write_dec((uint64_t)skip_left);
     serial_write("\n");
 
     int executed = 0, started = 0, pos = 0;
@@ -10890,6 +12280,8 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int en = pos;
         if (pos < got && fdata[pos] == '\n') pos++;
         if (en > st && fdata[en-1] == '\r') en--;
+        if (skip_left > 0) { skip_left--; continue; }
+        if (eol_c != 0 && en > st && fdata[st] == eol_c) continue;
         if (en == st) continue;
         /* split into fields on delimiters */
         char fields[32][64]; int fcount = 0;
@@ -11371,10 +12763,18 @@ static int do_for(char *work, int *len, const char *who,
  * reports), which is what `batch ran N commands` sums. */
 static int batch_for_body(char *line, int len);
 
-static int batch_run(char *work, int len)
+static int batch_run(char *work, int len);
+
+static int batch_one(char *work, int len)
 {
     if (bat_active && bat_exit_depth == bat_depth)
         return 0;
+    if (delayed_expand && !is_word(work, "for")) {
+        char dl[BAT_LINE_MAX];
+        int dln = delayed_expand_line(work, dl, sizeof dl);
+        for (int i = 0; i <= dln && i < BAT_LINE_MAX; i++) work[i] = dl[i];
+        len = dln;
+    }
     if (sh_try_raw(work, len, "from a batch file"))
         return 1;
     serial_write("shell: batch exec '");
@@ -11412,8 +12812,12 @@ static int batch_run(char *work, int len)
      * reader takes whole-line jumps before this dispatcher. Refuse it out loud
      * rather than letting it fall through as a program name. */
     if (is_word(work, "goto")) {
-        serial_write("shell: batch goto refused - must stand on its own line\n");
-        put_line("GOTO DOIT ETRE SEUL SUR SA LIGNE.");
+        /* Lot 8 : goto depuis une branche IF, un corps de FOR ou un bloc.
+         * Le lecteur applique la demande apres la commande en cours. */
+        int gi = 0;
+        for (; work[gi] != '\0' && gi < BAT_LINE_MAX - 1; gi++)
+            bat_goto_req[gi] = work[gi];
+        bat_goto_req[gi] = '\0';
         return 0;
     }
 
@@ -11434,6 +12838,18 @@ static int batch_run(char *work, int len)
         }
         bat_call_line(work);
         return 0;
+    }
+
+    /* SET /A contient des operateurs <<, | et & : il ne doit pas passer par
+     * le parseur de tubes et de redirections. */
+    if (is_word(work, "set")) {
+        const char *sa = work + 3;
+        while (*sa == ' ' || *sa == '\t') sa++;
+        if (sa[0] == '/' && (upper(sa[1]) == 'A' || upper(sa[1]) == 'P') &&
+            (sa[2] == ' ' || sa[2] == '\t' || sa[2] == '\0')) {
+            batch_builtin(work);
+            return 0;
+        }
     }
 
     /* The command the branch/loop actually chose may carry a redirect; it is
@@ -11483,6 +12899,79 @@ static int batch_for_body(char *line, int len)
 {
     return batch_run(line, len);
 }
+
+/* --- Lot 9 : chaines && et || avec propagation d'ERRORLEVEL -------------- */
+static int chain_has(const char *s, int len)
+{
+    int q = 0;
+    for (int i = 0; i + 1 < len; i++) {
+        if (s[i] == '"') { q = !q; continue; }
+        if (!q && ((s[i] == '&' && s[i + 1] == '&') ||
+                   (s[i] == '|' && s[i + 1] == '|')))
+            return 1;
+    }
+    return 0;
+}
+
+static void prompt_one(char *work, int len);
+
+static int chain_run(char *work, int len, int is_batch)
+{
+    int q = 0, i = 0, start = 0, run = 1, nseg = 0, nrun = 0;
+    while (i <= len) {
+        int delim = (i == len);
+        if (!delim && !q && i + 1 < len &&
+            ((work[i] == '&' && work[i + 1] == '&') ||
+             (work[i] == '|' && work[i + 1] == '|')))
+            delim = 1;
+        if (delim) {
+            int a = start, b = i;
+            while (a < b && (work[a] == ' ' || work[a] == '\t')) a++;
+            while (b > a && (work[b - 1] == ' ' || work[b - 1] == '\t')) b--;
+            char seg[BAT_LINE_MAX];
+            int sl = 0;
+            for (int k = a; k < b && sl < BAT_LINE_MAX - 1; k++) seg[sl++] = work[k];
+            seg[sl] = '\0';
+            if (sl > 0) {
+                serial_write("shell: chain seg ");
+                serial_write_dec((uint64_t)(nseg + 1));
+                serial_write(run ? " run '" : " skip '");
+                serial_write(seg);
+                serial_write("'\n");
+                if (run) {
+                    nrun++;
+                    if (is_batch) batch_one(seg, sl);
+                    else prompt_one(seg, sl);
+                }
+                nseg++;
+            }
+            if (i >= len) break;
+            int op = work[i] == '&' ? 1 : 2;
+            i += 2;
+            start = i;
+            run = (op == 1) ? (last_errorlevel == 0) : (last_errorlevel != 0);
+            continue;
+        }
+        if (work[i] == '"') q = !q;
+        i++;
+    }
+    serial_write("shell: chain done segs=");
+    serial_write_dec((uint64_t)nseg);
+    serial_write(" ran=");
+    serial_write_dec((uint64_t)nrun);
+    serial_write(" errorlevel=");
+    serial_write_dec((uint64_t)(last_errorlevel < 0 ? -last_errorlevel : last_errorlevel));
+    serial_write("\n");
+    return 1;
+}
+
+static int batch_run(char *work, int len)
+{
+    if (chain_has(work, len))
+        return chain_run(work, len, 1);
+    return batch_one(work, len);
+}
+
 
 /* --- GOTO: cmd's jump, and the labels it lands on ------------------------
  * A script that repeats has to be able to say "go back", and until now the
@@ -11885,6 +13374,8 @@ static int bat_block_lines(struct bat_span *spans, int n,
         }
 
         started += batch_run(work, wl);
+        if (bat_goto_req[0] != '\0')
+            break;
     }
     return started;
 }
@@ -12003,10 +13494,13 @@ static void bat_run_text(const char *path, char *text, const char *name,
     int saved_active = bat_active;
     int env_base = env_depth;
     int echo_saved = bat_echo_on;
+    int delayed_saved = delayed_expand;
     const char *p = text;
 
     bat_depth = depth;
     bat_active = 1;
+    bat_goto_req[0] = '\0';
+    bat_exit_req = 0;
     bat_args_init(&args, name, path, argc, argv);
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
@@ -12102,6 +13596,14 @@ static void bat_run_text(const char *path, char *text, const char *name,
             int g = bat_do_goto(work, text, &p, &jumps);
             if (g == 1)
                 continue;
+if (g == 2 && bat_exit_req) {
+            bat_exit_req = 0;
+            shell_set_errorlevel(bat_exit_code);
+            shell_hold_errorlevel();
+            serial_write("shell: batch exit /b ");
+            serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+            serial_write("\n");
+        }
             if (g == 2 && nret > 0) {
                 nret--;
                 p = rets[nret].at;
@@ -12194,6 +13696,41 @@ static void bat_run_text(const char *path, char *text, const char *name,
                 break;               /* the body could not be parsed: stop   */
             ran += br;
             if (bat_exit_depth == depth) break;
+            if (bat_goto_req[0] != '\0') {
+                char gline[BAT_LINE_MAX];
+                int gn = 0;
+                while (bat_goto_req[gn] != '\0' && gn < BAT_LINE_MAX - 1) { gline[gn] = bat_goto_req[gn]; gn++; }
+                gline[gn] = '\0';
+                bat_goto_req[0] = '\0';
+                int g = bat_do_goto(gline, text, &p, &jumps);
+                if (g == 1) continue;
+                if (g == 2 && bat_exit_req) {
+                    bat_exit_req = 0;
+                    shell_set_errorlevel(bat_exit_code);
+                    shell_hold_errorlevel();
+                    serial_write("shell: batch exit /b ");
+                    serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+                    serial_write("\n");
+                }
+if (g == 2 && bat_exit_req) {
+                bat_exit_req = 0;
+                shell_set_errorlevel(bat_exit_code);
+                shell_hold_errorlevel();
+                serial_write("shell: batch exit /b ");
+                serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+                serial_write("\n");
+            }
+                if (g == 2 && nret > 0) {
+                    nret--;
+                    p = rets[nret].at;
+                    args = rets[nret].args;
+                    serial_write("shell: batch return from :");
+                    serial_write(rets[nret].label);
+                    serial_write("\n");
+                    continue;
+                }
+                break;
+            }
             continue;
         }
 
@@ -12205,6 +13742,33 @@ static void bat_run_text(const char *path, char *text, const char *name,
          * the next iteration. */
         ran += batch_run(work, wl);
         if (bat_exit_depth == depth) break;
+        if (bat_goto_req[0] != '\0') {
+            char gline[BAT_LINE_MAX];
+            int gn = 0;
+            while (bat_goto_req[gn] != '\0' && gn < BAT_LINE_MAX - 1) { gline[gn] = bat_goto_req[gn]; gn++; }
+            gline[gn] = '\0';
+            bat_goto_req[0] = '\0';
+            int g = bat_do_goto(gline, text, &p, &jumps);
+            if (g == 1) continue;
+if (g == 2 && bat_exit_req) {
+            bat_exit_req = 0;
+            shell_set_errorlevel(bat_exit_code);
+            shell_hold_errorlevel();
+            serial_write("shell: batch exit /b ");
+            serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+            serial_write("\n");
+        }
+            if (g == 2 && nret > 0) {
+                nret--;
+                p = rets[nret].at;
+                args = rets[nret].args;
+                serial_write("shell: batch return from :");
+                serial_write(rets[nret].label);
+                serial_write("\n");
+                continue;
+            }
+            break;
+        }
     }
 
     if (bat_exit_depth == depth) {
@@ -12220,6 +13784,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
      * as cmd scopes it; the caller's echo state comes back too. */
     env_pop_to(env_base);
     bat_echo_on = echo_saved;
+    delayed_expand = delayed_saved;
 
     serial_write("shell: batch ran ");
     serial_write_dec((uint64_t)ran);
@@ -12385,7 +13950,7 @@ int shell_run_bat_file(const char *path)
  * and why a body cannot open a second FOR. */
 static int prompt_for_body(char *line, int len);
 
-static void prompt_run(char *work, int len)
+static void prompt_one(char *work, int len)
 {
     /* A POSIX-shell line carries its own operators and quotes; do not let the
      * cmd redirection/pipe scanner eat them before /bin/sh sees the script. */
@@ -12445,6 +14010,16 @@ static void prompt_run(char *work, int len)
         return;
     }
 
+    if (is_word(work, "set")) {
+        const char *sa = work + 3;
+        while (*sa == ' ' || *sa == '\t') sa++;
+        if (sa[0] == '/' && (upper(sa[1]) == 'A' || upper(sa[1]) == 'P') &&
+            (sa[2] == ' ' || sa[2] == '\t' || sa[2] == '\0')) {
+            batch_builtin(work);
+            return;
+        }
+    }
+
     int in = input_begin(work, &len);
     if (in < 0)
         return;
@@ -12469,6 +14044,16 @@ static void prompt_run(char *work, int len)
         run_line(work, len, "from the prompt");
     redir_end();
     input_end();
+}
+
+
+static void prompt_run(char *work, int len)
+{
+    if (chain_has(work, len)) {
+        chain_run(work, len, 0);
+        return;
+    }
+    prompt_one(work, len);
 }
 
 static int prompt_for_body(char *line, int len)
@@ -12673,8 +14258,16 @@ void shell_init(void)
     shell_cwd[ci] = '\0';
     env_depth = 0;
     env_count = 0;
+    delayed_expand = 0;
     {
-        int sn = settings_setx_count();
+        int sn = settings_setx_count_ex(1);
+        for (int i = 0; i < sn; i++) {
+            char nm[24], val[64];
+            if (!settings_setx_get_at_ex(1, i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
+            int nl = 0; while (nm[nl]) nl++;
+            env_set(nm, nl, val);
+        }
+        sn = settings_setx_count();
         for (int i = 0; i < sn; i++) {
             char nm[24], val[64];
             if (!settings_setx_get_at(i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
@@ -12705,6 +14298,12 @@ void shell_init(void)
     put_line("TAPE HELP POUR LA LISTE DES COMMANDES.");
     put_line("");
     term.dirty = 1;
+    term_tab_count = 1;
+    term_tab_active = 0;
+    term_profiles[0] = 0;
+    term_set_title(term_profile_title(0));
+    if (term_restore())
+        term.dirty = 1;
 }
 
 /* The caret, said out loud on the serial port. Every motion writes one of these
@@ -12895,6 +14494,14 @@ void shell_key(int c)
         return;
     }
 
+    if (c == 20) {                 /* Ctrl+T: new tab */
+        term_tab_new(0);
+        return;
+    }
+    if (c == 23) {                 /* Ctrl+W: close the active tab */
+        shell_term_close_active();
+        return;
+    }
     if (c == '\n') {
         hist_remember();
         execute();
@@ -12994,7 +14601,7 @@ void shell_key(int c)
         char cands[64][64];
         int ncand = 0;
         if (at_start) {
-            static const char *cmds[] = { "help", "dir", "cd", "md", "rd", "type", "copy", "del", "ren", "echo", "cls", "ver", "exit", "fat", "fatls", "fattest", "settings", "clear" };
+            static const char *cmds[] = { "help", "dir", "cd", "md", "rd", "type", "copy", "del", "ren", "echo", "cls", "ver", "exit", "fat", "fatls", "fattest", "settings", "clear", "wt" };
             int ncmds = (int)(sizeof cmds / sizeof cmds[0]);
             for (int i = 0; i < ncmds && ncand < 64; i++) {
                 /* prefix match */
