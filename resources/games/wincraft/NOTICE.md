@@ -20,6 +20,24 @@
 Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
 `src/kernel/ui/games/wctex_data.h`.
 
+## Sprites des mobs : peaux Rosources
+
+- Source : https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, auteur Richie Bendall
+  (GitHub `bshuler`), licence **CC0 1.0 Universal** (voir
+  `LICENCE-Rosources.txt`).
+- Fichiers de `mobs/` : copies des peaux d'origine du pack sous
+  `assets/minecraft/textures/entity/` : `creeper.png`
+  (`creeper/creeper.png`), `zombie.png` (`zombie/zombie.png`),
+  `skeleton.png` (`skeleton/skeleton.png`), `spider.png`
+  (`spider/spider.png`), `cow.png` (`cow/cow.png`), `pig.png`
+  (`pig/pig.png`), `chicken.png` (`chicken.png`), `sheep.png`
+  (`sheep/sheep.png`), `villager.png` (`villager/villager.png`).
+- `tools/assets/mkwcmobs.py` assemble ces peaux en neuf sprites 24×32
+  (`src/kernel/ui/games/wcmob_data.h`) : chaque partie du sprite est une face
+  réelle de la peau (tête, corps, jambes, bras) copiée au plus proche voisin.
+  Aucun dessin n'est refait.
+
 ## Sons : banques CC0 d'OpenGameArt
 
 Tous les échantillons sont des enregistrements publiés sous **CC0 1.0

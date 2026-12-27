@@ -4,6 +4,23 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : sprites des mobs depuis les peaux Rosources (CC0 1.0)
+
+- Source : **Rosources** de Richie Bendall (bshuler),
+  https://github.com/bshuler/Rosources, branche `development`, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, licence **CC0 1.0 Universal**
+  (même pack que les textures de blocs, texte dans
+  `resources/games/wincraft/LICENCE-Rosources.txt`).
+- Fichiers WindClone : `resources/games/wincraft/mobs/creeper.png`,
+  `zombie.png`, `skeleton.png`, `spider.png`, `cow.png`, `pig.png`,
+  `chicken.png`, `sheep.png`, `villager.png` (copies des peaux d'origine du
+  pack, `entity/*.png`), `src/kernel/ui/games/wcmob_data.h` (9 sprites
+  24×32) généré par `tools/assets/mkwcmobs.py`, et `gen_mob_sprites()` de
+  `src/kernel/ui/games/wincraft.c`. Chaque sprite est assemblé depuis les
+  faces réelles de la peau (tête de face, corps, jambes, bras), copiées au
+  plus proche voisin : aucun pixel n'est dessiné à la main.
+- Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
+
 ## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)
 
 - Banques : **100 CC0 SFX** (https://opengameart.org/content/100-cc0-sfx),

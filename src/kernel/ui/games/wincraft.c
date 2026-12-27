@@ -4,9 +4,10 @@
  * trees, water, sand, ores and underground caves. Rendering is a fixed-point
  * (Q16.16, no FPU) 3D DDA ray caster into a 256-column internal buffer that is
  * nearest-neighbour scaled to the window, with a depth buffer for the block
- * highlight outline and the mob billboards. Textures are 16x16 procedural
- * tiles (original artwork, no Mojang files), as are the mob sprites, the item
- * icons, the sounds and the soft background music.
+ * highlight outline and the mob billboards. Block, item, mob, sky, cloud,
+ * title and sound assets are the free CC0 files listed in
+ * resources/games/wincraft/NOTICE.md (no Mojang files), baked into tables by
+ * tools/assets/mkwc*.py.
  *
  * Menus, inventory, recipes, chest and HUD are in wincraft_ui.cpp (C++).
  * SPDX-License-Identifier: MIT
@@ -732,7 +733,6 @@ static void build_cloud_map(void);
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_BLOCK_COUNT) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
-static int thash(int x, int y, int s) { return (int)(hash_u32((uint32_t)x, (uint32_t)y, (uint32_t)s, 0x51ed270b) >> 24); }
 
 static void gen_textures(void)
 {
@@ -926,109 +926,22 @@ void wincraft_draw_item_icon(int item, int x, int y, int sz)
     }
 }
 
-/* ---- mob sprites (24x32 pixel art, original) -------------------------- */
+/* ---- mob sprites (24x32 images baked from the Rosources mob skins) ------ */
 #define MW 24
 #define MH 32
 #define MOB_TYPES 9
+#include "wcmob_data.h"
+typedef char wc_mob_count_check[(WCMOB_SPRITE_COUNT == MOB_TYPES &&
+                                 WCMOB_SPRITE_W == MW && WCMOB_SPRITE_H == MH) ? 1 : -1];
 static uint32_t mob_tex[MOB_TYPES][MW * MH];
 
-static void mrect(int t, int x0, int y0, int x1, int y1, int r, int g, int b)
-{
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > MW) x1 = MW;
-    if (y1 > MH) y1 = MH;
-    for (int y = y0; y < y1; y++)
-        for (int x = x0; x < x1; x++) {
-            int v = (thash(x, y, 200 + t) - 128) / 10;
-            mob_tex[t][y * MW + x] = ((uint32_t)clamp255(r + v) << 16) |
-                                     ((uint32_t)clamp255(g + v) << 8) |
-                                     (uint32_t)clamp255(b + v);
-        }
-}
-static void mpx(int t, int x, int y, int r, int g, int b)
-{
-    if (x < 0 || x >= MW || y < 0 || y >= MH) return;
-    mob_tex[t][y * MW + x] = ((uint32_t)clamp255(r) << 16) |
-                             ((uint32_t)clamp255(g) << 8) | (uint32_t)clamp255(b);
-}
-
+/* The sprites are real faces of the pack's mob skins (head, body, legs,
+ * arms) assembled by tools/assets/mkwcmobs.py; see wcmob_data.h. */
 static void gen_mob_sprites(void)
 {
-    for (int t = 0; t < MOB_TYPES; t++) for (int i = 0; i < MW * MH; i++) mob_tex[t][i] = 0;
-    /* creeper: green with dark creeper face */
-    mrect(0, 6, 2, 18, 12, 86, 168, 62);
-    mrect(0, 5, 12, 19, 29, 70, 152, 52);
-    mrect(0, 5, 27, 10, 32, 70, 152, 52);
-    mrect(0, 14, 27, 19, 32, 70, 152, 52);
-    mrect(0, 8, 5, 10, 8, 16, 22, 16); mrect(0, 14, 5, 16, 8, 16, 22, 16);
-    mrect(0, 10, 8, 14, 11, 16, 22, 16);
-    mrect(0, 8, 9, 10, 12, 16, 22, 16); mrect(0, 14, 9, 16, 12, 16, 22, 16);
-    /* zombie: green head, teal shirt, blue trousers */
-    mrect(1, 7, 1, 17, 10, 92, 150, 82);
-    mrect(1, 9, 4, 11, 6, 20, 26, 20); mrect(1, 13, 4, 15, 6, 20, 26, 20);
-    mrect(1, 10, 8, 14, 9, 30, 40, 30);
-    mrect(1, 5, 10, 19, 21, 40, 140, 150);
-    mrect(1, 1, 11, 5, 18, 92, 150, 82); mrect(1, 19, 11, 23, 18, 92, 150, 82);
-    mrect(1, 6, 21, 11, 32, 52, 66, 148); mrect(1, 13, 21, 18, 32, 52, 66, 148);
-    mrect(1, 6, 31, 11, 32, 60, 60, 60); mrect(1, 13, 31, 18, 32, 60, 60, 60);
-    /* skeleton: white bones, thin */
-    mrect(2, 8, 1, 16, 10, 220, 220, 214);
-    mrect(2, 10, 4, 11, 6, 20, 20, 20); mrect(2, 13, 4, 14, 6, 20, 20, 20);
-    mrect(2, 10, 8, 14, 9, 40, 40, 40);
-    mrect(2, 10, 10, 14, 20, 210, 210, 204);
-    for (int y = 12; y < 20; y += 1) { mpx(2, 9, y, 180, 180, 176); mpx(2, 15, y, 180, 180, 176); }
-    mrect(2, 6, 12, 10, 14, 210, 210, 204); mrect(2, 14, 12, 18, 14, 210, 210, 204);
-    mrect(2, 9, 20, 11, 32, 210, 210, 204); mrect(2, 13, 20, 15, 32, 210, 210, 204);
-    mrect(2, 17, 12, 22, 22, 120, 84, 40);  /* bow */
-    for (int i = 0; i < 8; i++) mpx(2, 22, 14 + i, 200, 200, 200);
-    /* spider: dark body, legs, red eyes */
-    mrect(3, 8, 12, 16, 22, 44, 34, 28);
-    mrect(3, 9, 9, 15, 13, 56, 42, 34);
-    mrect(3, 10, 11, 11, 12, 230, 30, 30); mrect(3, 13, 11, 14, 12, 230, 30, 30);
-    for (int s = 0; s < 3; s++) {
-        mrect(3, 1, 13 + s * 3, 8, 15 + s * 3, 36, 28, 24);
-        mrect(3, 16, 13 + s * 3, 23, 15 + s * 3, 36, 28, 24);
-        mrect(3, 1, 14 + s * 3, 3, 19 + s * 3, 36, 28, 24);
-        mrect(3, 21, 14 + s * 3, 23, 19 + s * 3, 36, 28, 24);
-    }
-    /* cow: brown with white patches */
-    mrect(4, 5, 12, 19, 24, 112, 74, 44);
-    mrect(4, 7, 13, 11, 18, 236, 232, 222); mrect(4, 14, 18, 19, 23, 236, 232, 222);
-    mrect(4, 7, 5, 17, 13, 108, 70, 42);
-    mrect(4, 8, 9, 16, 13, 214, 164, 150);
-    mpx(4, 9, 7, 20, 20, 20); mpx(4, 14, 7, 20, 20, 20);
-    mrect(4, 4, 6, 7, 9, 200, 196, 186); mrect(4, 17, 6, 20, 9, 200, 196, 186);
-    mrect(4, 6, 24, 9, 32, 92, 60, 36); mrect(4, 15, 24, 18, 32, 92, 60, 36);
-    /* pig: pink */
-    mrect(5, 5, 13, 19, 24, 236, 158, 164);
-    mrect(5, 7, 8, 17, 16, 240, 168, 172);
-    mrect(5, 9, 11, 15, 15, 214, 128, 136);
-    mpx(5, 10, 12, 80, 40, 44); mpx(5, 14, 12, 80, 40, 44);
-    mpx(5, 9, 9, 20, 20, 20); mpx(5, 15, 9, 20, 20, 20);
-    mrect(5, 6, 24, 9, 31, 224, 140, 148); mrect(5, 15, 24, 18, 31, 224, 140, 148);
-    /* chicken: white */
-    mrect(6, 8, 10, 16, 24, 240, 240, 236);
-    mrect(6, 9, 4, 16, 12, 248, 248, 244);
-    mrect(6, 7, 8, 9, 10, 240, 190, 50); mrect(6, 16, 8, 18, 10, 240, 190, 50);
-    mrect(6, 10, 8, 11, 9, 20, 20, 20); mrect(6, 14, 8, 15, 9, 20, 20, 20);
-    mrect(6, 11, 10, 14, 13, 236, 170, 50);
-    mrect(6, 11, 12, 13, 15, 210, 40, 40);
-    mrect(6, 10, 24, 11, 32, 236, 180, 50); mrect(6, 14, 24, 15, 32, 236, 180, 50);
-    /* sheep: wool body, dark face */
-    mrect(7, 4, 12, 20, 25, 238, 236, 228);
-    mrect(7, 7, 9, 17, 18, 236, 234, 226);
-    mrect(7, 8, 5, 16, 14, 96, 82, 70);
-    mpx(7, 10, 8, 230, 230, 230); mpx(7, 14, 8, 230, 230, 230);
-    mrect(7, 11, 11, 13, 13, 60, 50, 44);
-    mrect(7, 6, 25, 9, 32, 90, 76, 64); mrect(7, 15, 25, 18, 32, 90, 76, 64);
-    /* villager: brown robe, big nose, green eyes */
-    mrect(8, 5, 11, 19, 30, 128, 88, 54);
-    mrect(8, 8, 3, 16, 12, 176, 128, 104);
-    mrect(8, 10, 6, 14, 11, 150, 104, 84);
-    mpx(8, 9, 6, 40, 120, 50); mpx(8, 15, 6, 40, 120, 50);
-    mrect(8, 3, 13, 7, 22, 176, 128, 104); mrect(8, 17, 13, 21, 22, 176, 128, 104);
-    mrect(8, 7, 30, 10, 32, 90, 70, 44); mrect(8, 14, 30, 17, 32, 90, 70, 44);
+    for (int t = 0; t < MOB_TYPES; t++)
+        for (int i = 0; i < MW * MH; i++)
+            mob_tex[t][i] = wcmob_sprites[t][i];
 }
 
 /* ---- mobs -------------------------------------------------------------- */
