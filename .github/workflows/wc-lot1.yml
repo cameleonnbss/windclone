@@ -22,7 +22,6 @@ jobs:
           git config user.name 'Buffy'
           git config user.email 'cameleonbspro@gmail.com'
           git fetch /tmp/lot5.bundle refs/heads/freebuff/wincraft-rendu-nette:refs/remotes/bundle/lot5
-          git push origin refs/remotes/bundle/lot5:refs/heads/freebuff/wincraft-rendu-nette
           done_merge=0
           for try in 1 2 3 4; do
             git fetch origin main
@@ -48,8 +47,6 @@ jobs:
           done
           [ "$done_merge" = 1 ]
           git push origin --delete freebuff/wincraft-rendu-nette || true
-          git tag -f "v$nv"
-          git push -f origin "refs/tags/v$nv"
           ) > /tmp/ci.log 2>&1
           rc=$?
           cat /tmp/ci.log
