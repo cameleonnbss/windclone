@@ -28875,7 +28875,7 @@ def run_termwin_scenario(iso, shot=None):
         # opens tab 4/4, then wt --new hits the four-tab limit.
         mgx, mgy = tx + 200, ty + 120
         mon.right_click(mgx, mgy)
-        _settings_wait(log, r"wm: terminal menu new-tab close-tab paste select-all clear close", 10)
+        _settings_wait(log, r"wm: terminal menu new-tab close-tab copy paste split select-all clear close", 10)
         time.sleep(0.15)
         mon.click(mgx + 100, mgy + 15)
         _settings_wait(log, r"wm: terminal context action 0", 10)
@@ -28905,6 +28905,102 @@ def run_termwin_scenario(iso, shot=None):
         _wc_close(proc2, mon2)
     print("    ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver ; wt/onglets/profils, menu contextuel terminal, limite 4 onglets, fermeture, /term.ini restaure 3 onglets apres redemarrage")
 
+
+
+def run_termw11_scenario(iso, shot=None):
+    """Terminal Windows 11: Ctrl+Tab/Ctrl+Shift+Tab, custom profile, context
+    menu Copier/Diviser, real split pane and command history persisted."""
+    disk = _fresh_disk("termw11")
+    log, monp, qmpp = ("/tmp/wc-termw11.log", "/tmp/wc-termw11-mon", "/tmp/wc-termw11-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+
+        def send(cmd, pat, timeout=20):
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        # Custom profile: wt -p libre -> tab 2/2 custom.
+        mark = send("wt -p libre", r"shell: wt new tab profile=custom tabs=2", 20)
+        _settings_wait_after(log, mark, r"shell: tab new 2/2 custom", 20)
+        time.sleep(0.3)
+        # Ctrl+Tab cycles tabs; Ctrl+Shift+Tab comes back.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-tab")
+        _settings_wait_after(log, mark, r"shell: tab cycle next 1/2 cmd", 20)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-shift-tab")
+        _settings_wait_after(log, mark, r"shell: tab cycle prev 2/2 custom", 20)
+        time.sleep(0.2)
+        # History stored now, restored after reboot (cls is a built-in and opens no window).
+        mark = send("cls", r"shell: cls", 20)
+
+        # Context menu: row 2 Copier (no selection), row 4 Diviser.
+        mgx, mgy = tx + 160, ty + 150
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal menu new-tab close-tab copy paste split select-all clear close", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: terminal context action 2", 20)
+        _settings_wait_after(log, mark, r"shell: copy none", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 4 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: terminal context action 4", 20)
+        _settings_wait_after(log, mark, r"shell: split open", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+        # Commands run in the new active split pane.
+        send("ver", r"shell: ver 0\.1\.\d+", 20)
+        # Close split from the same menu row 4.
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 4 * 22 + 11)
+        _settings_wait_after(log, mark, r"shell: split close", 20)
+        time.sleep(0.3)
+    finally:
+        _wc_close(proc, mon)
+
+    # Reboot: two tabs, active custom, history restored and Up recalls it.
+    log2, monp2, qmpp2 = ("/tmp/wc-termw11b.log", "/tmp/wc-termw11b-mon", "/tmp/wc-termw11b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        if "shell: term restored tabs=2 active=2 hist=" not in txt2:
+            raise SystemExit("termw11 reboot: tabs/history not restored: " + txt2[-400:])
+        if "hist=0" in txt2.split("shell: term restored", 1)[1][:120]:
+            raise SystemExit("termw11 reboot: history count is zero")
+        tw = min(TERM_W, W2 - 40)
+        tx, ty = W2 - tw - 48, H2 - TASKBAR_H - TERM_H - 60
+        _ui_run_open(mon2, log2, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.3)
+        mon2.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = _log_size(log2)
+        mon2.key("up")
+        _settings_wait_after(log2, mark, r"shell: history 3/3", 20)
+        mark = _log_size(log2)
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"shell: ver 0\.1\.\d+", 20)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: termw11 -> Ctrl+Tab precedant/suivant, profil libre, menu Copier/Diviser, volet divise reel, historique /term.ini restaure apres redemarrage")
 
 
 def run_w11fid_scenario(iso, shot=None):
@@ -28992,6 +29088,9 @@ def main():
         return
     if sc == "w11fid":
         run_w11fid_scenario(iso, shot)
+        return
+    if sc == "termw11":
+        run_termw11_scenario(iso, shot)
         return
     if sc == "shelltree":
         run_shelltree_scenario(iso, shot)

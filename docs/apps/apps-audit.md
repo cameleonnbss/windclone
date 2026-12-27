@@ -1,0 +1,3 @@
+# Audit des applications WindClone (0.1.636)
+
+Le fichier de reference est `docs/apps/APPS-AUDIT.md`. Ce lot 0.1.636 (issue #96) livre le terminal Windows complet (Ctrl+Tab/Ctrl+Shift+Tab, profil libre, menu Copier/Coller/Diviser/Fermer, commande `wt`, volet divise reel, persistance des onglets et de l'historique dans `/term.ini`) et revalide sur l'ISO reelle : parametres persistants (`settings`), explorateur (`exribbon`), menu Demarrer (`start`, `startpin`), barre des taches (`taskgroup`, `w11fid`) et Mica/Acrylique reels (`wm: mica title blur real`, `wm: acrylic title blur real`). Captures : `captures/w11-636-*.png`. Preuves QEMU : `termw11`, `termwin`, `w11fid`, `settings`, `exribbon`, `start`, `startpin`, `taskgroup`.

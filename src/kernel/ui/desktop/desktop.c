@@ -6057,7 +6057,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_TEXT)
         return 4;
     if (ctx_kind == CTX_TERM)
-        return 6;
+        return 8;
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
@@ -6088,9 +6088,11 @@ static const char *ctx_label(int row)
         switch (row) {
         case 0: return "Nouvel onglet";
         case 1: return "Fermer l'onglet";
-        case 2: return "Coller";
-        case 3: return "Tout selectionner";
-        case 4: return "Effacer";
+        case 2: return "Copier";
+        case 3: return "Coller";
+        case 4: return "Diviser";
+        case 5: return "Tout selectionner";
+        case 6: return "Effacer";
         default: return "Fermer la fenetre";
         }
     }
@@ -6828,10 +6830,12 @@ static void ctx_act(int row, int W, int H)
         serial_write("\n");
         if (row == 0) shell_term_new_tab(0);
         else if (row == 1) shell_term_close_active();
-        else if (row == 2) shell_key(22);
-        else if (row == 3) shell_term_select_all();
-        else if (row == 4) shell_term_clear();
-        else if (row == 5 && id >= 0 && id < WIN_TOTAL) close_window(id);
+        else if (row == 2) shell_term_copy();
+        else if (row == 3) shell_key(22);
+        else if (row == 4) shell_term_split_toggle();
+        else if (row == 5) shell_term_select_all();
+        else if (row == 6) shell_term_clear();
+        else if (row == 7 && id >= 0 && id < WIN_TOTAL) close_window(id);
         painted_once = 0;
         return;
     }
@@ -7523,7 +7527,7 @@ static void handle_right_press(int mx, int my, int W, int H)
             ctx_place(mx, my, W, H);
             painted_once = 0;
             klog("wm: terminal context opened");
-            serial_write("wm: terminal menu new-tab close-tab paste select-all clear close\n");
+            serial_write("wm: terminal menu new-tab close-tab copy paste split select-all clear close\n");
             return;
         }
         return;
