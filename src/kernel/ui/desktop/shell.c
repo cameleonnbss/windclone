@@ -11553,7 +11553,9 @@ static int do_for(char *work, int *len, const char *who,
  * reports), which is what `batch ran N commands` sums. */
 static int batch_for_body(char *line, int len);
 
-static int batch_run(char *work, int len)
+static int batch_run(char *work, int len);
+
+static int batch_one(char *work, int len)
 {
     if (bat_active && bat_exit_depth == bat_depth)
         return 0;
@@ -11687,6 +11689,79 @@ static int batch_for_body(char *line, int len)
 {
     return batch_run(line, len);
 }
+
+/* --- Lot 9 : chaines && et || avec propagation d'ERRORLEVEL -------------- */
+static int chain_has(const char *s, int len)
+{
+    int q = 0;
+    for (int i = 0; i + 1 < len; i++) {
+        if (s[i] == '"') { q = !q; continue; }
+        if (!q && ((s[i] == '&' && s[i + 1] == '&') ||
+                   (s[i] == '|' && s[i + 1] == '|')))
+            return 1;
+    }
+    return 0;
+}
+
+static void prompt_one(char *work, int len);
+
+static int chain_run(char *work, int len, int is_batch)
+{
+    int q = 0, i = 0, start = 0, run = 1, nseg = 0, nrun = 0;
+    while (i <= len) {
+        int delim = (i == len);
+        if (!delim && !q && i + 1 < len &&
+            ((work[i] == '&' && work[i + 1] == '&') ||
+             (work[i] == '|' && work[i + 1] == '|')))
+            delim = 1;
+        if (delim) {
+            int a = start, b = i;
+            while (a < b && (work[a] == ' ' || work[a] == '\t')) a++;
+            while (b > a && (work[b - 1] == ' ' || work[b - 1] == '\t')) b--;
+            char seg[BAT_LINE_MAX];
+            int sl = 0;
+            for (int k = a; k < b && sl < BAT_LINE_MAX - 1; k++) seg[sl++] = work[k];
+            seg[sl] = '\0';
+            if (sl > 0) {
+                serial_write("shell: chain seg ");
+                serial_write_dec((uint64_t)(nseg + 1));
+                serial_write(run ? " run '" : " skip '");
+                serial_write(seg);
+                serial_write("'\n");
+                if (run) {
+                    nrun++;
+                    if (is_batch) batch_one(seg, sl);
+                    else prompt_one(seg, sl);
+                }
+                nseg++;
+            }
+            if (i >= len) break;
+            int op = work[i] == '&' ? 1 : 2;
+            i += 2;
+            start = i;
+            run = (op == 1) ? (last_errorlevel == 0) : (last_errorlevel != 0);
+            continue;
+        }
+        if (work[i] == '"') q = !q;
+        i++;
+    }
+    serial_write("shell: chain done segs=");
+    serial_write_dec((uint64_t)nseg);
+    serial_write(" ran=");
+    serial_write_dec((uint64_t)nrun);
+    serial_write(" errorlevel=");
+    serial_write_dec((uint64_t)(last_errorlevel < 0 ? -last_errorlevel : last_errorlevel));
+    serial_write("\n");
+    return 1;
+}
+
+static int batch_run(char *work, int len)
+{
+    if (chain_has(work, len))
+        return chain_run(work, len, 1);
+    return batch_one(work, len);
+}
+
 
 /* --- GOTO: cmd's jump, and the labels it lands on ------------------------
  * A script that repeats has to be able to say "go back", and until now the
@@ -12665,7 +12740,7 @@ int shell_run_bat_file(const char *path)
  * and why a body cannot open a second FOR. */
 static int prompt_for_body(char *line, int len);
 
-static void prompt_run(char *work, int len)
+static void prompt_one(char *work, int len)
 {
     /* A POSIX-shell line carries its own operators and quotes; do not let the
      * cmd redirection/pipe scanner eat them before /bin/sh sees the script. */
@@ -12759,6 +12834,16 @@ static void prompt_run(char *work, int len)
         run_line(work, len, "from the prompt");
     redir_end();
     input_end();
+}
+
+
+static void prompt_run(char *work, int len)
+{
+    if (chain_has(work, len)) {
+        chain_run(work, len, 0);
+        return;
+    }
+    prompt_one(work, len);
 }
 
 static int prompt_for_body(char *line, int len)

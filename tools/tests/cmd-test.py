@@ -359,6 +359,47 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot9(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot9")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot9\n")
+        wait_for(log, r"shell: batch file /tmp/lot9\.bat", 30, mark)
+        wait_for(log, r"LOT9-TERMINE", 60, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot9\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: chain seg 1 run 'sort /tmp/l9\.txt > /tmp/l9s\.txt'",
+                r"shell: batch exec 'echo REDIR-OK'",
+                r"shell: chain seg 1 run 'findstr alpha /tmp/l9\.txt'",
+                r"shell: batch exec 'echo CHAIN-AND-OK'",
+                r"shell: findstr exited with 1",
+                r"shell: batch exec 'echo CHAIN-OR-OK'",
+                r"shell: chain seg 2 skip 'echo CHAIN-AND-WRONG'",
+                r"shell: chain seg 2 skip 'echo CHAIN-OR-WRONG'",
+                r"shell: pipeline 2 stages",
+                r"shell: batch exec 'echo PIPE-AND-OK'",
+                r"shell: batch exec 'echo PIPE-OR-OK'",
+                r"shell: redirect '2>' -> /tmp/l9err\.txt",
+                r"shell: batch if true 'echo REDIR2-OK'",
+                r"shell: redirect '2>&1' -> stdout",
+                r"shell: batch exec 'echo MERGE21-OK'",
+                r"shell: redirect '>>' -> /tmp/l9\.txt"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot9: missing proof %r" % pat)
+        for wrong in (r"echo CHAIN-AND-WRONG", r"echo CHAIN-OR-WRONG"):
+            if re.search(r"shell: batch exec '" + wrong, text):
+                raise SystemExit("cmd-test lot9: wrong chain branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot9.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot9 -> redirections >, >>, <, 2>, 2>&1, tube |, chaines && et || "
+          "avec propagation d'errorlevel a chaque etape")
+
+
 def run_lot8(iso, shot=None):
     proc, mon, W, H, log = open_cmd(iso, "lot8")
     try:
@@ -531,6 +572,7 @@ SCENARIOS = {
     "lot6": run_lot6,
     "lot7": run_lot7,
     "lot8": run_lot8,
+    "lot9": run_lot9,
 }
 
 
