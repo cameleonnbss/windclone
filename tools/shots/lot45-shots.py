@@ -139,6 +139,16 @@ if step == "multi":
     m.right_click(148, 148)
     time.sleep(0.6)
     shot("desktop-menu-contextuel-multiple")
+elif step == "deskkbd":
+    # Clear any selection, then Ctrl+A: the after ISO selects every desktop
+    # item (arrows, F2, Delete, F5 and Enter are exercised by `deskkbd`).
+    qd._wc_clean_desktop(m, W, H)
+    time.sleep(0.3)
+    m.click(600, 400)
+    time.sleep(0.35)
+    m.key("ctrl-a")
+    time.sleep(0.6)
+    shot("desktop-raccourcis-clavier")
 
 cleanup()
 print("done", step, res, prefix, outdir, W, H)

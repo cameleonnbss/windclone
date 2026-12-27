@@ -8,7 +8,8 @@ TMP=$(mktemp -d /tmp/wc_toy_tests.XXXXXX) || exit 1
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 for n in xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp \
-         expand factor shuf free uptime printenv unlink clear usleep; do
+         expand factor shuf free uptime printenv unlink clear usleep \
+         hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32; do
     ln -sf "$B/tb_host" "$TMP/bin/$n"
 done
 TB="$TMP/bin"
@@ -69,4 +70,33 @@ chk uptime_p "$("$TB/uptime" -p | grep -c '^up ')" "1"
 "$TB/usleep" 1000; chk usleep "$?" "0"
 [ "$("$TB/clear" | wc -c)" -gt 0 ] && r=ok || r=bad
 chk clear "$r" "ok"
+# ---- lot 7: hexdump, unexpand, uuencode/uudecode, dos2unix, cksum (0.1.617)
+chk hexdump "$(printf 'simple\n' | "$TB/hexdump" | tr '\n' '|')" "0000000 6973 706d 656c 000a|0000007|"
+chk hexdump_b "$(printf 'ab' | "$TB/hexdump" -b | tr '\n' '|')" "0000000 141 142|0000002|"
+chk hexdump_d "$(printf 'simple\n' | "$TB/hexdump" -d | tr '\n' '|')" "0000000 26995 28781 25964 00010|0000007|"
+chk hexdump_n "$(printf 'simple\nsimple\n' | "$TB/hexdump" -n 10 | tr '\n' '|')" "0000000 6973 706d 656c 730a 6d69|000000a|"
+chk hd_line "$(printf 'simple\n' | "$TB/hd" | grep -c '^00000000  73 69 6d 70 6c 65 0a *|simple.|')" "1"
+chk hd_addr "$(printf 'simple\n' | "$TB/hd" | tail -n 1)" "00000007"
+chk hexdump_star "$(head -c 32 /dev/zero | "$TB/hexdump" | grep -c '^\*$')" "1"
+chk unexpand_lead "$(printf '        x\n' | "$TB/unexpand" | tr '\t\n' ':|')" ":x|"
+chk unexpand_all "$(printf 'a   b\n' | "$TB/unexpand" -a -t 4 | tr '\t\n' ':|')" "a:b|"
+chk uuencode "$(printf 'abc' | "$TB/uuencode" test | tr '\n' '|')" "begin 744 test|#86)C|end|"
+chk uuencode_m "$(printf 'abc' | "$TB/uuencode" -m test | tr '\n' '|')" "begin-base64 744 test|YWJj|====|"
+printf 'abc' | "$TB/uuencode" test > "$TMP/u.txt"
+"$TB/uudecode" -o "$TMP/u.out" "$TMP/u.txt"
+chk uudecode "$(cat "$TMP/u.out")" "abc"
+printf 'hello\n' | "$TB/uuencode" -m test > "$TMP/u64.txt"
+"$TB/uudecode" -o "$TMP/u64.out" "$TMP/u64.txt"
+chk uudecode_m "$(cat "$TMP/u64.out" | tr '\n' '|')" "hello|"
+chk dos2unix "$(printf 'a\r\nb\rc\r\n' | "$TB/dos2unix" | od -An -tx1 | tr -d ' \n')" "610a620d630a"
+chk unix2dos "$(printf 'a\r\nb\n' | "$TB/unix2dos" | od -An -tx1 | tr -d ' \n')" "610d0a620d0a"
+printf 'x\r\ny\n' > "$TMP/d2u.txt"
+"$TB/dos2unix" "$TMP/d2u.txt"
+chk dos2unix_file "$(od -An -tx1 "$TMP/d2u.txt" | tr -d ' \n')" "780a790a"
+chk cksum_hello "$(printf 'hello' | "$TB/cksum")" "3287646509 5"
+chk cksum_empty "$(printf '' | "$TB/cksum")" "4294967295 0"
+chk cksum_hex "$(printf 'hello' | "$TB/cksum" -H)" "c3f5812d 5"
+chk cksum_nolen "$(printf 'abc\003' | "$TB/cksum" -N)" "1219131554"
+chk cksum_abc "$(printf 'abc' | "$TB/cksum")" "1219131554 3"
+chk crc32 "$(printf 'hello' | "$TB/crc32")" "3610a686"
 if [ $fail = 0 ]; then echo "toybox_tests: $pass checks ok"; else echo "toybox_tests: $fail FAILURES ($pass ok)"; exit 1; fi

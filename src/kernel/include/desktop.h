@@ -49,6 +49,11 @@ int desktop_close_program_window(int pid);
  * Returns 1 (fullscreen on), 0 (restored) or -1 when no such window exists. */
 int desktop_toggle_fullscreen(int pid);
 
+/* Caption buttons of a frameless window (the browser draws its own Edge
+ * strip). action 0 minimises, 1 maximises or restores. Returns 0/1 or
+ * -WC_ENOENT when no live program window belongs to pid. */
+int desktop_window_caption(int pid, int action);
+
 struct wc_pointer_info;
 /* Copy the pointer snapshot for `pid`'s program window into `out`. 0 on
  * success, -WC_ENOENT when no live window is bound to that pid. */
@@ -199,6 +204,10 @@ void desktop_open_explorer(const char *path);
  * console can implement its own interrupt/paste policy. */
 int desktop_ctrl_shortcut_owned(void);
 int desktop_delete_shortcut_owned(void);
+/* True when no window is focused and the desktop has a selection that arrow
+ * keys, Enter and Ctrl+A should pilot instead of leaking to the console. */
+int desktop_selection_owned(void);
+int desktop_select_all_owned(void);
 
 #endif
 

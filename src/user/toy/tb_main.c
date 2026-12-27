@@ -36,6 +36,12 @@ int tb_printenv(int argc, char **argv);
 int tb_unlink(int argc, char **argv);
 int tb_clear(int argc, char **argv);
 int tb_usleep(int argc, char **argv);
+int tb_hexdump(int argc, char **argv);
+int tb_unexpand(int argc, char **argv);
+int tb_uuencode(int argc, char **argv);
+int tb_uudecode(int argc, char **argv);
+int tb_dos2unix(int argc, char **argv);
+int tb_cksum(int argc, char **argv);
 
 static const struct {
     const char *name;
@@ -62,6 +68,15 @@ static const struct {
     { "unlink", tb_unlink },
     { "clear", tb_clear },
     { "usleep", tb_usleep },
+    { "hexdump", tb_hexdump },
+    { "hd", tb_hexdump },
+    { "unexpand", tb_unexpand },
+    { "uuencode", tb_uuencode },
+    { "uudecode", tb_uudecode },
+    { "dos2unix", tb_dos2unix },
+    { "unix2dos", tb_dos2unix },
+    { "cksum", tb_cksum },
+    { "crc32", tb_cksum },
 };
 
 void _start(int argc, char **argv)

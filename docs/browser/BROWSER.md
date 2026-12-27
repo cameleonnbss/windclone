@@ -73,6 +73,22 @@ est visible.
   `Makefile` restructure et des ajouts cookies (`SYS_COOKIE_CTL 109`) dans
   les bons fichiers apres la fusion precedente.
 
+- 0.1.618 : fenetre navigateur sans cadre (cadre du gestionnaire de fenetres
+  retire pour le navigateur) : la barre d'onglets Edge, les boutons
+  reduire/agrandir/fermer dessines par le navigateur et la page occupent toute
+  la fenetre, sans double barre de titre. Nouvel appel noyau
+  `SYS_WM_CAPTION 110` (`desktop_window_caption`) : le bouton reduire minimise
+  la vraie fenetre, le bouton agrandir bascule maximiser/restaurer, la croix
+  ferme le processus ; le pointeur est remis a l'echelle du canvas 612x368
+  quand la fenetre est maximisée ou plein ecran. Scenario `edgechrome` repare
+  (chemin `tools/net/wcweb.py`) et etendu aux trois boutons ; capture
+  `captures/edge-noframe.png`. Moteur HTML/CSS maison conserve : le portage de
+  litehtml (BSD-3) reste bloque par son usage massif de la bibliotheque
+  standard C++ (std::string/vector/map/unordered_map/variant/optional,
+  std::mutex) absent du userland freestanding ; libcss/libdom/hubbub (MIT) ne
+  fournissent ni mise en page ni peinture. Evaluation inchangee, aucun code
+  tiers ajoute.
+
 ## Deja present avant ces lots (0.1.528 a 0.1.537)
 
 Chrome Edge (onglets, boutons retour/avance/recharger/arreter, favoris,

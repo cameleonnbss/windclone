@@ -807,9 +807,9 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   de mot de passe Unix, pas de groupes secondaires, pas de contrôle des
   répertoires, pas de `seteuid`/`setegid`.
 
-### Outils repris de toybox (`/bin/tb`, 0.1.614)
+### Outils repris de toybox (`/bin/tb`, 0.1.614 et 0.1.617)
 
-Le binaire multi-appels `/bin/tb` est installé sous 21 noms dans `/bin` (plus
+Le binaire multi-appels `/bin/tb` est installé sous 30 noms dans `/bin` (plus
 `/bin/tb` lui-même) et choisit son applet d'après `argv[0]`. Les sources `src/user/toy/tb_*.c` sont
 adaptées de **toybox 0.8.12** (licence 0BSD, voir `CREDITS.md` et
 `vendor/toybox/LICENSE.txt`) : appels wcabi à la place de la libc, glue
@@ -833,6 +833,21 @@ adaptées de **toybox 0.8.12** (licence 0BSD, voir `CREDITS.md` et
   `/proc/meminfo` et `/proc/uptime` ; `uptime` n'affiche ni sessions utmp ni
   charge moyenne), `printenv [-0] [NAME...]`, `unlink FILE`, `clear`,
   `usleep MICROSECONDES`.
+- `hexdump [-bcdCoxv] [-n LEN] [-s SKIP] [FILE...]` et `hd` (raccourci de
+  `hexdump -C`), adaptés de `toys/pending/hexdump.c` (Moritz Röhrich, 0BSD) :
+  formats octet/décimal/hexadécimal, canonique avec ASCII, écrasement des
+  lignes identiques par `*` sauf `-v`, pas de chaînes de format `-e/-f`.
+- `unexpand [-a] [-t N] [FILE...]` (original WindClone, MIT) : convertit les
+  espaces en tabulations aux arrêts de tabulation, en début de ligne ou partout
+  avec `-a`.
+- `uuencode [-m] [INFILE] NOM`, `uudecode [-o OUT] [INFILE]` (Erich Plondke,
+  0BSD) : uuencode classique et base64 (`-m`), écriture du fichier décodé
+  avec son mode.
+- `dos2unix [FILE...]`, `unix2dos [FILE...]` (Rob Landley, 0BSD) : conversion
+  des fins de ligne, sur stdin/stdout ou sur place via un fichier temporaire
+  voisin `NOM.d2u~` renommé ensuite.
+- `cksum [-HIPLN] [FILE...]` et `crc32 [FILE...]` (Rob Landley, 0BSD) : CRC
+  POSIX avec longueur incluse, inversions et boutien réglables.
 
 Preuve : `tests/host/toybox_tests.sh` (hôte, via `build/tb_host`) et
 `rootfs/tmp/toytest.sh` (ISO, scénario QEMU `toytools`).

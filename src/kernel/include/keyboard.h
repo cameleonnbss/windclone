@@ -122,6 +122,12 @@ enum {
     WC_SYS_MAGNIFY_IN,   /* Win+Plus: open magnifier / zoom in             */
     WC_SYS_MAGNIFY_OUT,  /* Win+Minus: zoom out / close magnifier          */
     WC_SYS_MAGNIFY_CLOSE,/* Win+Escape: close magnifier                    */
+    WC_SYS_SELECT_ALL,   /* Ctrl+A: select every item on the desktop       */
+    WC_SYS_OPEN,         /* Enter: open the selected desktop item          */
+    WC_SYS_DESK_UP,      /* Up: move the desktop selection upward          */
+    WC_SYS_DESK_DOWN,    /* Down: move it downward                        */
+    WC_SYS_DESK_LEFT,    /* Left: move it left                            */
+    WC_SYS_DESK_RIGHT,   /* Right: move it right                          */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */
