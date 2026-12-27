@@ -992,7 +992,9 @@ static void gen_mob_sprites(void)
 #define MAX_ARROWS 12
 struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
+    int moved;                      /* first displacement already logged */
     fix x, y, z, vx, vy, vz;
+    fix sx, sz;                     /* spawn position, for the move log */
 };
 struct arrow { int alive, life; fix x, y, z, vx, vy, vz; };
 static struct mob mobs[MAX_MOBS];
@@ -1713,6 +1715,7 @@ static void spawn_mob(int type, int dist)
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
     m->x = x << 16; m->y = (y + 1) << 16; m->z = z << 16;
+    m->sx = m->x; m->sz = m->z; m->moved = 0;
     m->vx = m->vy = m->vz = 0;
     serial_write("wincraft: mob spawn ");
     serial_write(mob_name(type));
@@ -2416,6 +2419,17 @@ static void update_mobs(fix dt)
         m->vy -= fmul(28 * FQ, dt);
         fix pvx_before = m->vx, pvz_before = m->vz;
         move_entity(&m->x, &m->y, &m->z, &m->vx, &m->vy, &m->vz, dt, 20000, d->height_q, &m->on_ground);
+        if (!m->moved) {
+            fix dx = m->x - m->sx, dz = m->z - m->sz;
+            if (dx < 0) dx = -dx;
+            if (dz < 0) dz = -dz;
+            if (dx + dz >= 32768) {
+                m->moved = 1;
+                serial_write("wincraft: mob move ");
+                serial_write(d->name);
+                serial_write("\n");
+            }
+        }
         /* spider climbs when its horizontal move gets blocked */
         if (m->type == 3 && (pvx_before != 0 || pvz_before != 0) && m->vx == 0 && m->vz == 0)
             m->vy = 3 * FQ;
