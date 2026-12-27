@@ -13,13 +13,15 @@ sharp at any GUI scale.
 
 Each glyph keeps 12 rows: row r is line row (r - TOP), so the 3 rows above the
 line hold what the font draws above the capitals (the accents of À É È Ê Î Ô
-Ù Û ... and of Œ, œ).  The libre font draws an accented capital one row lower
-than the plain one, with a two-row accent above it; here an accented capital
-is rebuilt the way the game draws it: the accent sits on line rows 0..1 (its
-lowest row just above the capital top), the letter body loses one of its
-repeated middle rows and sits on rows 2..6, so the bottom of the letter stays
-on the capital baseline (row 6) and nothing is drawn above the line cell
-(except the tall Œ/œ ligature, left as the font draws it).
+Ù Û ...).  The libre font draws an accented capital one row lower than the
+plain one, with a two-row accent above it; here an accented capital is rebuilt
+the way the game draws it: the accent sits on line rows 0..1 (its lowest row
+just above the capital top), the letter body loses one of its repeated middle
+rows and sits on rows 2..6, so the bottom of the letter stays on the capital
+baseline (row 6) and nothing is drawn above the line cell.  The four glyphs
+the OTF does not carry (Œ, œ, þ, ÿ: it draws a missing-glyph box) are drawn
+here pixel by pixel on the same grid, Œ and þ from row 1 (capital height),
+œ on the x-height rows and ÿ with its diaeresis on row 0 and the y descender.
 
 Run:  python3 tools/assets/mkwcfont.py        # writes src/kernel/ui/games/wcfont.c/.h
 """
@@ -36,11 +38,37 @@ ROWS = LINE + TOP
 
 CPS = list(range(0x20, 0x7F)) + list(range(0xA1, 0x100)) + [0x152, 0x153, 0x20AC]
 
+# Own pixel artwork for the glyphs missing from the OTF (it draws a box).
+# cp -> (advance, xoff, {line row: 8 columns '#'/'/'}).  All ink stays inside
+# the line cell (rows 0..8); capital-height letters start on row 1.
+CUSTOM = {
+    0x152: (9, 0, {              # Œ ligature: O on rows 1..6 beside an E
+        1: '.##..###', 2: '#..#.#..', 3: '#..#.##.',
+        4: '#..#.#..', 5: '#..#.#..', 6: '.##..###'}),
+    0x153: (8, 0, {              # œ ligature on the x-height rows 3..6
+        3: '.##..###', 4: '#..#.#..', 5: '#..#.##.', 6: '.##..###'}),
+    0xFE: (6, 0, {               # þ thorn: ascender from row 1, bowl rows 3..5
+        1: '#...', 2: '#...', 3: '####', 4: '#..#', 5: '####', 6: '#...'}),
+    0xFF: (6, 0, {               # ÿ: diaeresis on row 0, y body and descender
+        0: '.#.#', 3: '#...#', 4: '#...#', 5: '.####',
+        6: '....#', 7: '####.'}),
+}
+
 
 def glyph_bitmap(font, ch):
     """ROWS bytes per glyph: byte r is the row (r - TOP) of the 9-row cell, so
     byte 0..2 are the rows above the line (accents) and byte 3..11 the cell,
     8 bits per row, bit 7 = leftmost pixel."""
+    cp = ord(ch)
+    if cp in CUSTOM:
+        rows = [0] * ROWS
+        for lr, pat in CUSTOM[cp][2].items():
+            bits = 0
+            for i, c in enumerate(pat):
+                if c == '#':
+                    bits |= 0x80 >> i
+            rows[lr + TOP] = bits
+        return rows, CUSTOM[cp][1]
     img = Image.new("1", (64, 40), 0)
     d = ImageDraw.Draw(img)
     d.fontmode = "1"                 # monochrome: no antialiasing, pixel snapped
@@ -133,7 +161,7 @@ def main():
     for cp in CPS:
         ch = chr(cp)
         rows, xoff = glyph_bitmap(font, ch)
-        adv = max(1, int(round(font.getlength(ch))))
+        adv = CUSTOM[cp][0] if cp in CUSTOM else max(1, int(round(font.getlength(ch))))
         glyphs.append((cp, adv, xoff, rows))
 
     # sanity: every glyph without a raised accent must match PIL's own mono
@@ -146,8 +174,8 @@ def main():
         d.fontmode = "1"
         d.text((8, 16), chr(cp), font=font, fill=1)
         bb = img.getbbox()
-        if cp in REBUILT or (bb and bb[1] - 16 < 0):
-            continue                      # accented capitals are rebuilt on purpose
+        if cp in REBUILT or cp in CUSTOM or (bb and bb[1] - 16 < 0):
+            continue                      # rebuilt accents and own glyphs on purpose
         checked += 1
         ref = img.load()
         for r in range(ROWS):
@@ -167,18 +195,18 @@ def main():
 
     # layout check: rebuilt accented capitals end on the capital baseline (row
     # 6) and start on row 0 or 1: the accent never rises above the line cell;
-    # no other glyph except the tall OE ligature and the two letters the OTF
-    # draws higher (thorn, y with diaeresis) has ink above row 0
+    # NO glyph may have ink above row 0 (Œ, œ, þ, ÿ included: they are drawn
+    # inside the line cell on purpose, not exempted)
     over = []
     for cp, adv, xoff, rows in glyphs:
         ink = [r - TOP for r in range(ROWS) if rows[r]]
-        if not ink or chr(cp) in "Œœþÿ":
+        if not ink:
             continue
         if ink[0] < 0:
             over.append(chr(cp))
         if cp in REBUILT and (ink[-1] != CAP_BOTTOM or ink[-1] != 6):
             over.append(chr(cp) + "(baseline)")
-    print("accented capitals rebuilt: %d; glyphs above row 0 (outside OE, thorn, y-diaeresis): %s"
+    print("accented capitals rebuilt: %d; glyphs above row 0: %s"
           % (len(REBUILT), " ".join(over) if over else "none"))
     if over or bad:
         raise SystemExit("font layout check failed")
