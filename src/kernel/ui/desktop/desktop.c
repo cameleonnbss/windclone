@@ -1554,25 +1554,67 @@ static void wall_cover_rgb(const uint8_t *rgb, int sw, int sh, int W, int H)
     /* Walk the source grid with a fixed-point DDA instead of dividing by
      * `step` for every output pixel: the result is the same floor(x*65536/step)
      * index, but the hot loop under QEMU's emulated CPU has no integer divide
-     * per pixel. The wallpaper is 1024x768 and painted at boot, so skipping
-     * those 786k divides is a visible part of the first-frame cost. */
+     * per pixel. The maps are built once per call and reused by every row, so
+     * the 786k-pixel boot wallpaper inner loop is one table load and three
+     * byte loads: no clamp test, no DDA branch, no gfx_rgb call per pixel. */
     uint32_t q = 65536u / step;
     uint32_t r = 65536u % step;
     uint32_t iy = 0, rem_y = 0;
+    static uint16_t ymap[8192], xmap[8192];
+    static uint32_t out32[8192];      /* scratch row converted once */
+    if (W > 0 && W <= 8192 && H <= 8192 && sw <= 65535 && sh <= 65535) {
+        for (int y = 0; y < H; y++) {
+            int sy = off_y + (int)iy;
+            if (sy >= sh) sy = sh - 1;
+            ymap[y] = (uint16_t)sy;
+            iy += q;
+            rem_y += r;
+            if (rem_y >= step) { rem_y -= step; iy++; }
+        }
+        uint32_t ix = 0, rem_x = 0;
+        for (int x = 0; x < W; x++) {
+            int sx = off_x + (int)ix;
+            if (sx >= sw) sx = sw - 1;
+            xmap[x] = (uint16_t)sx;
+            ix += q;
+            rem_x += r;
+            if (rem_x >= step) { rem_x -= step; ix++; }
+        }
+        /* Convert each source row that is actually used to 32-bit pixels once,
+         * then copy the sampled pixels. With a 16:9 cover fit most source rows
+         * feed one or two output rows, so this still avoids doing the 24->32
+         * conversion twice for repeated rows. */
+        int last_sy = -1;
+        for (int y = 0; y < H; y++) {
+            int sy = (int)ymap[y];
+            if (sy != last_sy) {
+                const uint8_t *row = rgb + (size_t)sy * (size_t)sw * 3;
+                for (int x = 0; x < W; x++) {
+                    const uint8_t *p = row + (size_t)xmap[x] * 3;
+                    out32[x] = ((uint32_t)p[0] << 16) |
+                               ((uint32_t)p[1] << 8) | (uint32_t)p[2];
+                }
+                last_sy = sy;
+            }
+            uint32_t *dst = wall + (uint32_t)y * (uint32_t)W;
+            for (int x = 0; x < W; x++)
+                dst[x] = out32[x];
+        }
+        return;
+    }
+
+    iy = 0; rem_y = 0;
     for (int y = 0; y < H; y++) {
         int sy = off_y + (int)iy;
         if (sy >= sh) sy = sh - 1;
         uint32_t ix = 0, rem_x = 0;
-        const uint8_t *row = rgb + sy * sw * 3;
+        const uint8_t *row = rgb + (size_t)sy * (size_t)sw * 3;
         uint32_t *out = wall + (uint32_t)y * (uint32_t)W;
         for (int x = 0; x < W; x++) {
             int sx = off_x + (int)ix;
             if (sx >= sw) sx = sw - 1;
-            const uint8_t *p = row + sx * 3;
-            /* wall_render() has made `wall` the current target and the cover
-             * fills it edge to edge, so skip the per-pixel clip/target test
-             * of gfx_pixel() on the 786k-pixel boot wallpaper. */
-            out[x] = gfx_rgb(p[0], p[1], p[2]);
+            const uint8_t *p = row + (size_t)sx * 3;
+            out[x] = ((uint32_t)p[0] << 16) | ((uint32_t)p[1] << 8) | (uint32_t)p[2];
             ix += q;
             rem_x += r;
             if (rem_x >= step) { rem_x -= step; ix++; }

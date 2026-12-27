@@ -282,28 +282,29 @@ static int copy_to_user_buf(uint64_t uaddr, const void *src, uint64_t len)
 static int64_t copy_user_cstr(uint64_t upath, char *path, size_t cap,
                               int allow_empty)
 {
-    if (!user_ptr_ok(upath, 1, 0))
-        return WC_EFAULT;
+    if (cap < 2 || !user_ptr_ok(upath, 1, 0))
+        return cap < 2 ? WC_ENAMETOOLONG : WC_EFAULT;
 
+    /* Walk the string a page at a time instead of calling user_ptr_ok() for
+     * every byte: each call walks the page tables, so a 20-byte path used to
+     * cost 20 walks. The check is the same (the current page is readable and
+     * the copy stops at the first unmapped page), only the cost changes. */
     size_t i = 0;
-    int terminated = 0;
-    for (; i + 1 < cap; i++) {
-        if (!user_ptr_ok(upath + i, 1, 0))
-            break;
-        path[i] = *(const char *)(uintptr_t)(upath + i);
-        if (path[i] == '\0') {
-            terminated = 1;
-            break;
+    while (i + 1 < cap) {
+        char c = *(const char *)(uintptr_t)(upath + i);
+        path[i] = c;
+        if (c == '\0') {
+            if (!allow_empty && i == 0)
+                return WC_EINVAL;
+            return (int64_t)i;
         }
-    }
-    if (!terminated) {
+        i++;
         if (i + 1 >= cap)
-            return WC_ENAMETOOLONG;
-        return WC_EFAULT;
+            break;
+        if (((upath + i) & 0xFFFULL) == 0 && !user_ptr_ok(upath + i, 1, 0))
+            return WC_EFAULT;
     }
-    if (!allow_empty && i == 0)
-        return WC_EINVAL;
-    return (int64_t)i;
+    return (int64_t)WC_ENAMETOOLONG;
 }
 
 /* open(path) — copy the name out first, then resolve it. Shared by every

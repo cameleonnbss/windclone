@@ -72,3 +72,13 @@ résumé des derniers lots repris de code libre.
 - Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
 - Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
 - La version 0.1.618 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+- La version 0.1.616 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+- La version 0.1.615 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+
+## Optimisations noyau 0.1.625
+
+Optimisations écrites pour ce dépôt (MIT), aucun code tiers ajouté : allocateur
+buddy sans écriture dans les pages physiques libres, conversions de pixels
+sans division, copie de chaîne utilisateur page par page. L ʼidée du tableau de
+chaînage des blocs libres est classique (allocateurs buddy des noyaux libres) ;
+aucun fichier n ʼest recopié.

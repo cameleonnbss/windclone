@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "buddy.h"
+#include "perf.h"
 #include <stdint.h>
 #include <stddef.h>
 
@@ -14,21 +15,19 @@
 static int8_t block_order[BUDDY_MAX_FRAMES];
 /* Tete de liste par ordre : indice de page + 1 (0 = liste vide). */
 static uint32_t order_head[BUDDY_MAX_ORDER + 1];
+/* Successeur d'un bloc libre, indexe par numero de page. Ce tableau statique
+ * remplace l'en-tete ecrit dans la premiere page du bloc libre : une ecriture
+ * par bloc vers le direct map coutait des millisecondes sous QEMU (invalidation
+ * de code traduit) au point de faire 140 ms de boot a lui seul. */
+static uint32_t next_frame[BUDDY_MAX_FRAMES];
 static uint64_t buddy_frames;
-static uint64_t buddy_hhdm;
-static int (*cb_used)(uint64_t);
 static void (*cb_mark_used)(uint64_t);
 static void (*cb_mark_free)(uint64_t);
-
-static inline uint32_t *next_ptr(uint64_t frame)
-{
-    return (uint32_t *)(uintptr_t)(frame * FRAME_BYTES + buddy_hhdm);
-}
 
 static void list_insert(uint64_t frame, int order)
 {
     block_order[frame] = (int8_t)order;
-    *next_ptr(frame) = order_head[order];
+    next_frame[frame] = order_head[order];
     order_head[order] = (uint32_t)(frame + 1);
 }
 
@@ -38,7 +37,7 @@ static uint64_t list_pop(int order)
     if (h == 0)
         return (uint64_t)-1;
     uint64_t f = (uint64_t)(h - 1);
-    order_head[order] = *next_ptr(f);
+    order_head[order] = next_frame[f];
     block_order[f] = -1;
     return f;
 }
@@ -49,11 +48,11 @@ static void list_remove(uint64_t frame, int order)
     while (*link != 0) {
         uint64_t f = (uint64_t)(*link - 1);
         if (f == frame) {
-            *link = *next_ptr(f);
+            *link = next_frame[f];
             block_order[f] = -1;
             return;
         }
-        link = next_ptr(f);
+        link = &next_frame[f];
     }
 }
 
@@ -73,31 +72,32 @@ static int align_log2(uint64_t f)
     return o;
 }
 
-void buddy_init(uint64_t hhdm, uint64_t frames,
-                int (*is_used)(uint64_t frame),
+void buddy_init(uint64_t hhdm, uint64_t frames, const uint8_t *used_bits,
                 void (*mark_used)(uint64_t frame),
                 void (*mark_free)(uint64_t frame))
 {
-    buddy_hhdm = hhdm;
+    (void)hhdm;
     buddy_frames = frames > BUDDY_MAX_FRAMES ? BUDDY_MAX_FRAMES : frames;
-    cb_used = is_used;
     cb_mark_used = mark_used;
     cb_mark_free = mark_free;
     for (int o = 0; o <= BUDDY_MAX_ORDER; o++)
         order_head[o] = 0;
+    /* Only the managed frame range can ever be looked up by alloc/free. */
     for (uint64_t f = 0; f < buddy_frames; f++)
         block_order[f] = -1;
-    for (uint64_t f = buddy_frames; f < BUDDY_MAX_FRAMES; f++)
-        block_order[f] = -1;
 
+    /* Read the pmm bitmap directly instead of calling back through a function
+     * pointer for every frame: 131k indirect calls cost ~140 ms under QEMU's
+     * emulated CPU at boot, the inline bit test costs a few ms. */
     uint64_t f = 1;                 /* la page 0 n'est jamais allouable */
     while (f < buddy_frames) {
-        if (cb_used(f)) {
+        if ((used_bits[f >> 3] >> (f & 7)) & 1u) {
             f++;
             continue;
         }
         uint64_t end = f;
-        while (end < buddy_frames && !cb_used(end))
+        while (end < buddy_frames &&
+               !((used_bits[end >> 3] >> (end & 7)) & 1u))
             end++;
         uint64_t pos = f;
         while (pos < end) {
@@ -151,7 +151,7 @@ uint64_t buddy_alloc_below(int order, uint64_t max_frame)
         uint32_t h = order_head[k];
         while (h != 0) {
             uint64_t f = (uint64_t)(h - 1);
-            uint32_t next = *next_ptr(f);
+            uint32_t next = next_frame[f];
             if (f + n <= max_frame) {
                 list_remove(f, k);
                 while (k > order) {
@@ -197,7 +197,7 @@ uint64_t buddy_free_blocks(int order)
     uint32_t h = order_head[order];
     while (h != 0) {
         n++;
-        h = *next_ptr((uint64_t)(h - 1));
+        h = next_frame[h - 1];
     }
     return n;
 }

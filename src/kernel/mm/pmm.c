@@ -38,11 +38,6 @@ static inline void set_free(uint64_t f)
     }
 }
 
-static inline int is_used(uint64_t f)
-{
-    return (bitmap[f / 8] & (1u << (f % 8))) != 0;
-}
-
 void pmm_init(struct limine_memmap_response *memmap,
               uint64_t hhdm_offset,
               uint64_t kernel_virt_start, uint64_t kernel_virt_end)
@@ -97,7 +92,7 @@ void pmm_init(struct limine_memmap_response *memmap,
     /* Toutes les reservations sont posees : ranger les pages libres en
      * blocs buddy (ordre 0..BUDDY_MAX_ORDER). Le repere de pmm reste la
      * source de verite pour free_frames et pour pmm_free_frames(). */
-    buddy_init(hhdm, top_frame, is_used, set_used, set_free);
+    buddy_init(hhdm, top_frame, bitmap, set_used, set_free);
 
     serial_write("pmm: frames=");
     serial_write_dec(total_frames);
@@ -176,7 +171,7 @@ void pmm_range_stats(uint64_t lo_phys, uint64_t hi_phys,
     uint64_t t = hi > lo ? hi - lo : 0;
     uint64_t fr = 0;
     for (uint64_t f = lo; f < hi; f++)
-        if (!is_used(f))
+        if (!(bitmap[f / 8] & (1u << (f % 8))))
             fr++;
     if (total) *total = t;
     if (free_out) *free_out = fr;
