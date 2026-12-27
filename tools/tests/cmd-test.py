@@ -359,6 +359,62 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot12(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot12")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot12")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot12\n")
+        wait_for(log, r"LOT12-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: ipconfig ip ",
+                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0",
+                r"shell: ping simulate no-network host=example\.com icmp-real=0",
+                r"shell: net user add name=alice hive=/net\.hive",
+                r"shell: net user add name=bobby hive=/net\.hive",
+                r"shell: net user list count=2 hive=/net\.hive",
+                r"shell: net user query name=alice hive=/net\.hive",
+                r"shell: net localgroup add group=Administrators user=alice hive=/net\.hive",
+                r"shell: net localgroup query group=Administrators members=1 hive=/net\.hive",
+                r"shell: net localgroup query group=Users members=0 hive=/net\.hive",
+                r"shell: schtasks create task=Tache12 cmd=ipconfig hive=/schtasks\.hive",
+                r"shell: schtasks run task=Tache12 cmd=ipconfig real=1 hive=/schtasks\.hive",
+                r"shell: schtasks query task=Tache12 cmd=ipconfig hive=/schtasks\.hive",
+                r"shell: net user delete name=bobby hive=/net\.hive"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot12: missing proof %r" % pat)
+        runpos = text.find("shell: schtasks run task=Tache12 cmd=ipconfig real=1")
+        if runpos < 0 or not re.search(r"shell: ipconfig ip ", text[runpos:]):
+            raise SystemExit("cmd-test lot12: schtasks /run did not execute the stored command")
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-cmd-lot12.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot12b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot12b\n")
+        wait_for(log, r"LOT12B-TERMINE", 40, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: net user account name=alice hive=/net\.hive",
+                r"shell: net localgroup query group=Administrators members=1 hive=/net\.hive",
+                r"shell: schtasks run task=Tache12 cmd=ipconfig real=1 hive=/schtasks\.hive",
+                r"shell: schtasks delete task=Tache12 hive=/schtasks\.hive",
+                r"shell: net user delete name=alice hive=/net\.hive",
+                r"shell: net localgroup delete group=Administrators user=alice hive=/net\.hive"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot12 reboot: missing proof %r" % pat)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot12 -> ipconfig/ping simules documentes, net user/localgroup persistants, "
+          "schtasks /run execute la tache reelle apres redemarrage")
+
+
 def run_lot11(iso, shot=None):
     disk = qd._fresh_disk("cmdtest-lot11")
     proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot11")
@@ -665,6 +721,7 @@ SCENARIOS = {
     "lot9": run_lot9,
     "lot10": run_lot10,
     "lot11": run_lot11,
+    "lot12": run_lot12,
 }
 
 
