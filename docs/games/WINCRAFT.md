@@ -489,10 +489,10 @@ et [four](captures/wincraft-27-four-accentue.png) (« À cuire »). En 0.1.592 l
 mêmes écrans affichaient « Ã‰tabli (3×3) », « BÃ¢tons », « Ã€ cuire ».
 
 Captures du lot 0.1.615 (prises dans QEMU sur l'ISO 0.1.615, avec un pilote
-de capture jetable clavier/souris QMP retiré depuis ; la lave et la torche de
-plafond ont été approchées avec une aide de capture temporaire, une
-téléportation vers un lac de lave sec et un sous-bois, retirée avant la
-construction finale) :
+de capture jetable clavier/souris QMP retiré depuis ; la capture de lave a été
+approchée avec une aide de capture temporaire, une téléportation vers un lac
+de lave sec, retirée avant la construction finale ; la torche de plafond a été
+posée normalement, par clic droit sous les feuilles) :
 
 | Porte fermée, de face | Torche de plafond sous des feuilles |
 | --- | --- |
