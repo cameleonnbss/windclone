@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone package manager self-test (0.1.633).
+# WindClone package manager self-test (0.1.634).
 # Usage: sh /tmp/pkgmgr.sh http://10.0.2.2:PORT
 # $1 points to a host HTTP root with index + wed/wguess/wtool and bad/ with
 # a deliberately wrong SHA-256 index.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""WindClone - E2E QEMU check for apt, winget and .wcpkg (0.1.633).
+"""WindClone - E2E QEMU check for apt, winget and .wcpkg (0.1.634).
 
 Runs the `pkgmgr` scenario of tools/qemu/qemu-desktop.py: starts a local HTTP
 server with the generated repository and a bad-checksum mirror, boots the

@@ -492,7 +492,7 @@ build/cu_host_test: tests/cxx/cu_test.c src/user/cu_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cu_test.c
 
-# Host test for the .wcpkg package format core (0.1.633).
+# Host test for the .wcpkg package format core (0.1.634).
 build/wcpkg_host_test: tests/cxx/wcpkg_test.c src/user/wcpkg_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/wcpkg_test.c

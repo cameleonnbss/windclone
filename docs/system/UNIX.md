@@ -497,7 +497,7 @@ New Unix tools added by the Unix base:
   `rootfs/tmp/pkgtop.sh` (12 controles : depot, installation, execution du
   paquet, desinstallation, en-tetes `ps` et `top`).
 
-### Gestionnaire de paquets winget et apt (0.1.633)
+### Gestionnaire de paquets winget et apt (0.1.634)
 
 - Format `.wcpkg` v1, index `wcpkg-index-v1`, depot GitHub
   `packages/repo/` et depot Unix local `/var/lib/apt/repo/` : documentes dans

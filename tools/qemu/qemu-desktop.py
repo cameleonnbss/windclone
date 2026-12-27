@@ -15141,7 +15141,7 @@ def run_pkgtop_scenario(iso, shot=None):
 
 
 def run_pkgmgr_scenario(iso, shot=None):
-    """apt + winget + .wcpkg self-test (0.1.633): local HTTP repo on 10.0.2.2,
+    """apt + winget + .wcpkg self-test (0.1.634): local HTTP repo on 10.0.2.2,
     bad-checksum mirror, Start menu entry, cmd and PowerShell dispatch, then
     a real HTTPS attempt to raw.githubusercontent.com."""
     webdir = tempfile.mkdtemp(prefix="wc-pkgmgr-")
