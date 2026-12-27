@@ -1152,6 +1152,8 @@ uint64_t shell_input_read(void *dst, uint64_t len)
 static int  bat_depth;
 static int  bat_exit_depth = -1;     /* EXIT /B arme pour ce niveau de script  */
 static int  bat_exit_code = 0;
+static int  bat_exit_req = 0;        /* EXIT /B en attente de retour (call :label) */
+static char bat_goto_req[160];       /* goto demande par IF/FOR/bloc */
 static int  bat_active;              /* un script s'execute (meme au niveau 0) */
 static int  shell_pause_wait = 0;    /* PAUSE attend une touche                */
 static char more_buf[4096];
@@ -3872,7 +3874,14 @@ static void run_line(char *line, int len, const char *origin)
         serial_write("shell: exit /b ");
         serial_write_dec((uint64_t)(code < 0 ? -code : code));
         serial_write("\n");
-        if (bat_active) { bat_exit_code = code; bat_exit_depth = bat_depth; }
+        if (bat_active) {
+            bat_exit_code = code;
+            bat_exit_req = 1;
+            const char *g = "goto :eof";
+            int gi = 0;
+            while (g[gi] != '\0' && gi < 159) { bat_goto_req[gi] = g[gi]; gi++; }
+            bat_goto_req[gi] = '\0';
+        }
     }
     else if (ci_equal(argv[0], "ipconfig"))
         cmd_ipconfig(argc, argv);
@@ -4838,7 +4847,18 @@ static long long seta_primary(struct seta *c)
         long long out = 0;
         int sign = 1;
         const char *q = v;
+        while (*q == ' ' || *q == '\t') q++;
         if (*q == '-') { sign = -1; q++; }
+        else if (*q == '+') q++;
+        if (q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) {
+            q += 2;
+            while ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F')) {
+                int d = *q <= '9' ? *q - '0' : (*q <= 'F' ? *q - 'A' + 10 : *q - 'a' + 10);
+                out = out * 16 + d;
+                q++;
+            }
+            return sign * out;
+        }
         while (*q >= '0' && *q <= '9')
             out = out * 10 + (*q++ - '0');
         return sign * out;
@@ -4926,6 +4946,7 @@ static long long seta_expr(struct seta *c)
     long long v = seta_xor(c);
     for (;;) {
         seta_ws(c);
+        if (*c->p == ',') { c->p++; v = seta_xor(c); continue; }
         if (*c->p != '|' || c->p[1] == '|') break;
         c->p++;
         v = (long long)((int32_t)v | (int32_t)seta_xor(c));
@@ -11579,8 +11600,12 @@ static int batch_run(char *work, int len)
      * reader takes whole-line jumps before this dispatcher. Refuse it out loud
      * rather than letting it fall through as a program name. */
     if (is_word(work, "goto")) {
-        serial_write("shell: batch goto refused - must stand on its own line\n");
-        put_line("GOTO DOIT ETRE SEUL SUR SA LIGNE.");
+        /* Lot 8 : goto depuis une branche IF, un corps de FOR ou un bloc.
+         * Le lecteur applique la demande apres la commande en cours. */
+        int gi = 0;
+        for (; work[gi] != '\0' && gi < BAT_LINE_MAX - 1; gi++)
+            bat_goto_req[gi] = work[gi];
+        bat_goto_req[gi] = '\0';
         return 0;
     }
 
@@ -11601,6 +11626,18 @@ static int batch_run(char *work, int len)
         }
         bat_call_line(work);
         return 0;
+    }
+
+    /* SET /A contient des operateurs <<, | et & : il ne doit pas passer par
+     * le parseur de tubes et de redirections. */
+    if (is_word(work, "set")) {
+        const char *sa = work + 3;
+        while (*sa == ' ' || *sa == '\t') sa++;
+        if (sa[0] == '/' && (upper(sa[1]) == 'A' || upper(sa[1]) == 'P') &&
+            (sa[2] == ' ' || sa[2] == '\t' || sa[2] == '\0')) {
+            batch_builtin(work);
+            return 0;
+        }
     }
 
     /* The command the branch/loop actually chose may carry a redirect; it is
@@ -12052,6 +12089,8 @@ static int bat_block_lines(struct bat_span *spans, int n,
         }
 
         started += batch_run(work, wl);
+        if (bat_goto_req[0] != '\0')
+            break;
     }
     return started;
 }
@@ -12175,6 +12214,8 @@ static void bat_run_text(const char *path, char *text, const char *name,
 
     bat_depth = depth;
     bat_active = 1;
+    bat_goto_req[0] = '\0';
+    bat_exit_req = 0;
     bat_args_init(&args, name, path, argc, argv);
     bat_echo_on = 1;                 /* each script starts echoing, like cmd */
 
@@ -12270,6 +12311,14 @@ static void bat_run_text(const char *path, char *text, const char *name,
             int g = bat_do_goto(work, text, &p, &jumps);
             if (g == 1)
                 continue;
+if (g == 2 && bat_exit_req) {
+            bat_exit_req = 0;
+            shell_set_errorlevel(bat_exit_code);
+            shell_hold_errorlevel();
+            serial_write("shell: batch exit /b ");
+            serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+            serial_write("\n");
+        }
             if (g == 2 && nret > 0) {
                 nret--;
                 p = rets[nret].at;
@@ -12362,6 +12411,41 @@ static void bat_run_text(const char *path, char *text, const char *name,
                 break;               /* the body could not be parsed: stop   */
             ran += br;
             if (bat_exit_depth == depth) break;
+            if (bat_goto_req[0] != '\0') {
+                char gline[BAT_LINE_MAX];
+                int gn = 0;
+                while (bat_goto_req[gn] != '\0' && gn < BAT_LINE_MAX - 1) { gline[gn] = bat_goto_req[gn]; gn++; }
+                gline[gn] = '\0';
+                bat_goto_req[0] = '\0';
+                int g = bat_do_goto(gline, text, &p, &jumps);
+                if (g == 1) continue;
+                if (g == 2 && bat_exit_req) {
+                    bat_exit_req = 0;
+                    shell_set_errorlevel(bat_exit_code);
+                    shell_hold_errorlevel();
+                    serial_write("shell: batch exit /b ");
+                    serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+                    serial_write("\n");
+                }
+if (g == 2 && bat_exit_req) {
+                bat_exit_req = 0;
+                shell_set_errorlevel(bat_exit_code);
+                shell_hold_errorlevel();
+                serial_write("shell: batch exit /b ");
+                serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+                serial_write("\n");
+            }
+                if (g == 2 && nret > 0) {
+                    nret--;
+                    p = rets[nret].at;
+                    args = rets[nret].args;
+                    serial_write("shell: batch return from :");
+                    serial_write(rets[nret].label);
+                    serial_write("\n");
+                    continue;
+                }
+                break;
+            }
             continue;
         }
 
@@ -12373,6 +12457,33 @@ static void bat_run_text(const char *path, char *text, const char *name,
          * the next iteration. */
         ran += batch_run(work, wl);
         if (bat_exit_depth == depth) break;
+        if (bat_goto_req[0] != '\0') {
+            char gline[BAT_LINE_MAX];
+            int gn = 0;
+            while (bat_goto_req[gn] != '\0' && gn < BAT_LINE_MAX - 1) { gline[gn] = bat_goto_req[gn]; gn++; }
+            gline[gn] = '\0';
+            bat_goto_req[0] = '\0';
+            int g = bat_do_goto(gline, text, &p, &jumps);
+            if (g == 1) continue;
+if (g == 2 && bat_exit_req) {
+            bat_exit_req = 0;
+            shell_set_errorlevel(bat_exit_code);
+            shell_hold_errorlevel();
+            serial_write("shell: batch exit /b ");
+            serial_write_dec((uint64_t)(bat_exit_code < 0 ? -bat_exit_code : bat_exit_code));
+            serial_write("\n");
+        }
+            if (g == 2 && nret > 0) {
+                nret--;
+                p = rets[nret].at;
+                args = rets[nret].args;
+                serial_write("shell: batch return from :");
+                serial_write(rets[nret].label);
+                serial_write("\n");
+                continue;
+            }
+            break;
+        }
     }
 
     if (bat_exit_depth == depth) {
@@ -12612,6 +12723,16 @@ static void prompt_run(char *work, int len)
         }
         bat_call_line(work);
         return;
+    }
+
+    if (is_word(work, "set")) {
+        const char *sa = work + 3;
+        while (*sa == ' ' || *sa == '\t') sa++;
+        if (sa[0] == '/' && (upper(sa[1]) == 'A' || upper(sa[1]) == 'P') &&
+            (sa[2] == ' ' || sa[2] == '\t' || sa[2] == '\0')) {
+            batch_builtin(work);
+            return;
+        }
     }
 
     int in = input_begin(work, &len);

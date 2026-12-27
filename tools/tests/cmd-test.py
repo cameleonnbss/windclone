@@ -359,6 +359,61 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot8(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot8")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot8\n")
+        wait_for(log, r"shell: batch file /tmp/lot8\.bat", 30, mark)
+        wait_for(log, r"LOT8-TERMINE", 60, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot8\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch set SUM=11",
+                r"shell: batch exec 'echo PAREN=16'",
+                r"shell: batch set HEXVAR=17",
+                r"shell: batch set LITHEX=26",
+                r"shell: batch exec 'echo COMBO=3'",
+                r"shell: batch set BIT=19",
+                r"shell: batch if true 'echo DEFINED-OK'",
+                r"shell: batch if true 'echo NOTDEFINED-OK'",
+                r"shell: batch block lines 1, else 1 -> then",
+                r"shell: batch exec 'echo IF-ELSE-TRUE'",
+                r"shell: batch if true 'echo IF-NOT-OK'",
+                r"shell: batch if true 'echo IF-EXIST-OK'",
+                r"shell: batch goto 'CIBLE' -> line \d+",
+                r"shell: batch exec 'echo GOTO-IF-OK'",
+                r"shell: batch call :ADDITION -> line \d+",
+                r"shell: batch set RES=42",
+                r"shell: batch exec 'echo ADD=42'",
+                r"shell: batch call :SALUT -> line \d+",
+                r"shell: batch exec 'echo SALUT-WindClone'",
+                r"shell: batch call /tmp/lot8sub\.bat",
+                r"shell: batch set SUBVAR=depuis-sous",
+                r"shell: batch exit /b 7",
+                r"shell: batch exec 'echo ERREUR=7'",
+                r"shell: batch if true 'echo CALL-RETOUR-OK'",
+                r"shell: batch call :RETOUR -> line \d+",
+                r"shell: batch exec 'echo DANS-SOUS'",
+                r"shell: batch exit /b 3",
+                r"shell: batch exec 'echo RETOUR=3'",
+                r"LOT8-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot8: missing proof %r" % pat)
+        if re.search(r"GOTO-IF-WRONG", text):
+            raise SystemExit("cmd-test lot8: goto from if did not skip the next line")
+        if re.search(r"IF-ELSE-FALSE", text):
+            raise SystemExit("cmd-test lot8: else branch ran on a true if")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot8.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot8 -> set /a (operateurs, parentheses, hex), if exist/defined/errorlevel/not/else, "
+          "goto:label depuis if, call:label avec parametres, call d'un script et exit /b")
+
+
 def run_lot7(iso, shot=None):
     proc, mon, W, H, log = open_cmd(iso, "lot7")
     try:
@@ -475,6 +530,7 @@ SCENARIOS = {
     "lot5": run_lot5,
     "lot6": run_lot6,
     "lot7": run_lot7,
+    "lot8": run_lot8,
 }
 
 
