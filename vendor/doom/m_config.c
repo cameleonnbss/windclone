@@ -1608,7 +1608,7 @@ static const int scantokey[128] =
 
 static void SaveDefaultCollection(default_collection_t *collection)
 {
-#if ORIGCODE
+#if 1 /* WindClone: write the config file to the persistent store (v0.1.592) */
     default_t *defaults;
     int i, v;
     FILE *f;
@@ -1696,7 +1696,9 @@ static void SaveDefaultCollection(default_collection_t *collection)
                 break;
 
             case DEFAULT_FLOAT:
-                fprintf(f, "%f", * (float *) defaults[i].location);
+                /* WindClone: no SSE float formatting in the kernel; float
+                 * config variables keep their compiled-in default anyway. */
+                fprintf(f, "0");
                 break;
 
             case DEFAULT_STRING:
@@ -1771,7 +1773,7 @@ static void SetVariable(default_t *def, char *value)
 
 static void LoadDefaultCollection(default_collection_t *collection)
 {
-#if ORIGCODE
+#if 1 /* WindClone: read the config file back from the persistent store (v0.1.592) */
     FILE *f;
     default_t *def;
     char defname[80];

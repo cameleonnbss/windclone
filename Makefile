@@ -615,7 +615,8 @@ MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
 PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
-                 build/apps/HelloThreads.exe
+                 build/apps/HelloThreads.exe build/apps/HelloDelay.exe \
+                 build/apps/HelloProtect.exe build/apps/HelloNX.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -673,6 +674,26 @@ build/apps/HelloThreads.exe: tests/pe/hello_threads.c build/libkernel32.a build/
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_threads.c -o build/pe/hello_threads.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_threads.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Delay-load example (v0.1.591): GNU ld has no data directory 13, so the
+# reserved .diat/.delay sections are patched by make-pe-delay.py.
+build/apps/HelloDelay.exe: tests/pe/hello_delay.c build/libkernel32.a tools/assets/make-pe-delay.py
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_delay.c -o build/pe/hello_delay.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_delay.o build/libkernel32.a
+	python3 tools/assets/make-pe-delay.py $@
+
+# Section protection probes (v0.1.591): HelloProtect writes .text (fault),
+# HelloNX executes .data (NX fault); both prove the PTE flags in real QEMU.
+build/apps/HelloProtect.exe: tests/pe/hello_protect.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_protect.c -o build/pe/hello_protect.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_protect.o build/libkernel32.a
+
+build/apps/HelloNX.exe: tests/pe/hello_protect.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -DPROBE_EXEC -c tests/pe/hello_protect.c -o build/pe/hello_nx.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_nx.o build/libkernel32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 

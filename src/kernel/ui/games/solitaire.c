@@ -17,6 +17,9 @@
 #include "string.h"
 #include "timer.h"
 #include "win11.h"
+#include "vfs.h"
+#include "wcabi.h"
+#include "disk.h"
 
 #define CW 64                      /* card width  */
 #define CH 88                      /* card height */
@@ -42,6 +45,9 @@ static int sel_kind;               /* 0 none, 1 waste, 2..8 tableau column + 2 *
 static int sel_idx;
 static int won;
 static uint32_t rng;
+static int score, best_score;       /* persisted in /solitaire.save */
+static int games, wins;
+static int save_loaded;
 
 /* card byte: suit * 13 + (rank - 1); suit 0 spade, 1 heart, 2 diamond, 3 club */
 static int card_rank(uint8_t c) { return (c % 13) + 1; }
@@ -60,6 +66,111 @@ static void slog(const char *msg)
     serial_write("\n");
 }
 
+/* ---- disk save: /solitaire.save (v0.1.592) ------------------------------ */
+static int ssave_num(char *b, int n, int v)
+{
+    char t[12];
+    int k = 0;
+    if (v < 0) v = 0;
+    if (v == 0) t[k++] = '0';
+    while (v > 0) { t[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) b[n++] = t[--k];
+    return n;
+}
+
+static int ssave_find(const char *buf, const char *key)
+{
+    int kl = 0;
+    while (key[kl]) kl++;
+    for (int pos = 0; buf[pos]; ) {
+        int st = pos;
+        while (buf[pos] && buf[pos] != '\n') pos++;
+        int ok = 1;
+        for (int i = 0; i < kl; i++)
+            if (st + i >= pos || buf[st + i] != key[i]) { ok = 0; break; }
+        if (ok) {
+            int v = 0, any = 0, i = st + kl;
+            while (i < pos && buf[i] >= '0' && buf[i] <= '9') {
+                v = v * 10 + (buf[i++] - '0');
+                any = 1;
+            }
+            if (any) return v;
+        }
+        if (buf[pos] == '\n') pos++;
+    }
+    return -1;
+}
+
+static void solitaire_load_save(void)
+{
+    if (save_loaded)
+        return;
+    save_loaded = 1;
+    best_score = 0;
+    games = 0;
+    wins = 0;
+    int fd = vfs_open("/solitaire.save");
+    if (fd >= 0) {
+        char buf[160];
+        int got = (int)vfs_read(fd, buf, sizeof buf - 1);
+        vfs_close(fd);
+        if (got > 0) {
+            buf[got] = 0;
+            int v = ssave_find(buf, "best=");
+            if (v >= 0) best_score = v;
+            v = ssave_find(buf, "games=");
+            if (v >= 0) games = v;
+            v = ssave_find(buf, "wins=");
+            if (v >= 0) wins = v;
+        }
+    }
+    serial_write("solitaire: save loaded best=");
+    serial_write_dec((uint64_t)best_score);
+    serial_write(" games=");
+    serial_write_dec((uint64_t)games);
+    serial_write(" wins=");
+    serial_write_dec((uint64_t)wins);
+    serial_write("\n");
+}
+
+static void solitaire_save(const char *why)
+{
+    int fd = vfs_open_flags("/solitaire.save",
+                            WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        char b[128];
+        int n = 0;
+        b[n++] = 's'; b[n++] = 'c'; b[n++] = 'o'; b[n++] = 'r'; b[n++] = 'e'; b[n++] = '=';
+        n = ssave_num(b, n, score);
+        b[n++] = '\n';
+        b[n++] = 'b'; b[n++] = 'e'; b[n++] = 's'; b[n++] = 't'; b[n++] = '=';
+        n = ssave_num(b, n, best_score);
+        b[n++] = '\n';
+        b[n++] = 'g'; b[n++] = 'a'; b[n++] = 'm'; b[n++] = 'e'; b[n++] = 's'; b[n++] = '=';
+        n = ssave_num(b, n, games);
+        b[n++] = '\n';
+        b[n++] = 'w'; b[n++] = 'i'; b[n++] = 'n'; b[n++] = 's'; b[n++] = '=';
+        n = ssave_num(b, n, wins);
+        b[n++] = '\n';
+        vfs_write(fd, b, (uint64_t)n);
+        vfs_close(fd);
+        disk_save();
+    }
+    serial_write("solitaire: save score=");
+    serial_write_dec((uint64_t)score);
+    serial_write(" best=");
+    serial_write_dec((uint64_t)best_score);
+    serial_write(" games=");
+    serial_write_dec((uint64_t)games);
+    serial_write(" wins=");
+    serial_write_dec((uint64_t)wins);
+    if (why != NULL) {
+        serial_write(" on ");
+        serial_write(why);
+    }
+    serial_write("\n");
+}
+
 static uint32_t srand_next(void)
 {
     rng = rng * 1664525u + 1013904223u;
@@ -68,6 +179,8 @@ static uint32_t srand_next(void)
 
 static void deal(void)
 {
+    games++;
+    score = 0;
     for (int i = 0; i < 52; i++) stock[i] = (uint8_t)i;
     for (int i = 51; i > 0; i--) {
         int j = (int)(srand_next() % (uint32_t)(i + 1));
@@ -104,7 +217,16 @@ static int check_win(void)
     for (int s = 0; s < 4; s++) if (found[s] != 13) return 0;
     if (won) return 1;
     won = 1;
-    serial_write("solitaire: won score=52\n");
+    wins++;
+    if (score > best_score) best_score = score;
+    serial_write("solitaire: won score=");
+    serial_write_dec((uint64_t)score);
+    serial_write(" games=");
+    serial_write_dec((uint64_t)games);
+    serial_write(" wins=");
+    serial_write_dec((uint64_t)wins);
+    serial_write("\n");
+    solitaire_save("win");
     return 1;
 }
 
@@ -112,6 +234,7 @@ static void draw_from_stock(void)
 {
     if (stock_n > 0) {
         waste[waste_n++] = stock[--stock_n];
+        score += 1;                       /* +1 per card turned from stock */
         serial_write("solitaire: draw waste=");
         serial_write_dec((uint64_t)waste_n);
         serial_write(" stock=");
@@ -170,6 +293,7 @@ static void move_to_col(int c)
         after_remove(from);
     }
     sel_kind = 0;
+    score += 5;                           /* +5 per card moved to tableau */
     serial_write("solitaire: move ");
     serial_write_dec((uint64_t)count);
     serial_write(" col=");
@@ -197,6 +321,7 @@ static void move_to_foundation(void)
         serial_write("\n");
     }
     sel_kind = 0;
+    score += 10;                          /* +10 per card to foundation */
     check_win();
 }
 
@@ -401,6 +526,21 @@ void solitaire_draw(int x, int y, int w, int h)
         }
     }
 
+    /* score and persisted record along the bottom edge */
+    char sb[64];
+    int n = 0;
+    const char *p1 = "Score ";
+    for (int i = 0; p1[i]; i++) sb[n++] = p1[i];
+    n = ssave_num(sb, n, score);
+    sb[n] = 0;
+    gfx_text_ui_bold(x + MX, y + h - 26, sb, w11_ink());
+    n = 0;
+    const char *p2 = "Record ";
+    for (int i = 0; p2[i]; i++) sb[n++] = p2[i];
+    n = ssave_num(sb, n, best_score);
+    sb[n] = 0;
+    gfx_text_ui(x + MX + 150, y + h - 26, sb, w11_muted());
+
     if (won) {
         gfx_blend_rect(x, y, w, h, gfx_rgb(0, 0, 0), 140);
         int tw = gfx_text_ui_big_width("Gagne !");
@@ -414,6 +554,7 @@ void solitaire_draw(int x, int y, int w, int h)
 void solitaire_open(void)
 {
     active = 1;
+    solitaire_load_save();
     rng = (uint32_t)timer_ticks() * 2654435761u + 0x9E3779B9u;
     deal();
     slog("opened");
@@ -424,6 +565,8 @@ int solitaire_active(void) { return active; }
 void solitaire_close(void)
 {
     if (!active) return;
+    if (score > best_score) best_score = score;
+    solitaire_save("close");
     active = 0;
     slog("closed");
 }

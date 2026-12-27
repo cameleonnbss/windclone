@@ -57,8 +57,10 @@
 #define DIR_IMPORT   1
 #define DIR_BASEREL  5
 #define DIR_TLS      9
+#define DIR_DELAY    13
 
 #define IMAGE_FILE_DLL            0x2000
+#define IMAGE_SCN_MEM_EXECUTE     0x20000000u
 #define IMAGE_SCN_MEM_WRITE       0x80000000u
 #define IMAGE_REL_BASED_ABSOLUTE  0
 #define IMAGE_REL_BASED_HIGHLOW   3
@@ -348,13 +350,18 @@ static int relocate_image(struct pe_module *m, int *bad)
     return 0;
 }
 
-/* Apply final protections: writable only for sections that ask for it. */
+/* Apply final protections from the section flags (v0.1.591):
+ *   MEM_WRITE  -> RW (PTE_WRITE)
+ *   MEM_EXECUTE -> executable (no PTE_NX); every other page gets PTE_NX.
+ * A page shared by two sections takes the union of both flags; the PE headers
+ * page and holes between sections stay read-only and no-execute. */
 static void protect_image(const uint8_t *data, const struct pe_module *m)
 {
     unsigned pages = (m->image_size + 4095u) / 4096u;
+    unsigned n_rx = 0, n_rw = 0, n_ro = 0;
     for (unsigned p = 0; p < pages; p++) {
         uint64_t start = m->base + (uint64_t)p * 4096;
-        int writable = 0;
+        int writable = 0, exec = 0;
         for (unsigned i = 0; i < m->h.nsec; i++) {
             unsigned sh = m->h.sec_off + i * 40;
             uint32_t vsize = g32(data + sh + 8);
@@ -362,19 +369,37 @@ static void protect_image(const uint8_t *data, const struct pe_module *m)
             uint32_t rawsize = g32(data + sh + 16);
             uint32_t chars = g32(data + sh + 36);
             uint32_t span = vsize > rawsize ? vsize : rawsize;
-            if (!(chars & IMAGE_SCN_MEM_WRITE))
+            if (span == 0)
                 continue;
             uint64_t s0 = m->base + va;
             uint64_t s1 = s0 + span;
-            if (start + 4096 > s0 && start < s1)
+            if (start + 4096 <= s0 || start >= s1)
+                continue;
+            if (chars & IMAGE_SCN_MEM_WRITE)
                 writable = 1;
+            if (chars & IMAGE_SCN_MEM_EXECUTE)
+                exec = 1;
         }
         uint64_t phys = paging_translate(start);
         if (phys == 0)
             continue;
-        paging_map_page(start, phys & PTE_ADDR_MASK,
-                        PTE_USER | (writable ? PTE_WRITE : 0));
+        uint64_t flags = PTE_USER | (writable ? PTE_WRITE : 0) |
+                         (exec ? 0 : PTE_NX);
+        paging_map_page(start, phys & PTE_ADDR_MASK, flags);
+        if (exec && !writable)
+            n_rx++;
+        else if (writable && !exec)
+            n_rw++;
+        else
+            n_ro++;
     }
+    serial_write("pe: memory protections rx=");
+    serial_write_dec(n_rx);
+    serial_write(" rw=");
+    serial_write_dec(n_rw);
+    serial_write(" ro=" );
+    serial_write_dec(n_ro);
+    serial_write(" (nx=1)\n");
 }
 
 /* --- export table of WIN32.DLL --------------------------------------- */
@@ -474,6 +499,41 @@ static void pe_dyn_reset(void)
 }
 
 /* --- imports --------------------------------------------------------- */
+/* Resolve one import thunk (name or ordinal) against `ex`. Shared by normal
+ * imports, delay imports (0.1.591) and every DLL, so ordinal handling exists
+ * in one place. `img` is the mapped image being patched. */
+static int resolve_import(struct pe_module *mod, const struct pe_exports *ex,
+                          const char *dll, uint64_t val, uint64_t *addr)
+{
+    if (val & 0x8000000000000000ULL) {
+        unsigned ord = (unsigned)(val & 0xFFFF);
+        *addr = export_by_ordinal(ex, ord);
+        if (*addr == 0) {
+            serial_write("pe: unresolved import ordinal ");
+            serial_write(dll);
+            serial_write("#");
+            serial_write_dec(ord);
+            serial_write("\n");
+            return -1;
+        }
+        return 0;
+    }
+    uint32_t nr = (uint32_t)(val & 0x7FFFFFFFULL);
+    if ((uint64_t)nr + 2 >= mod->image_size)
+        return -1;
+    const char *fn = (const char *)(uintptr_t)(mod->base + nr + 2);
+    *addr = export_by_name(ex, fn);
+    if (*addr == 0) {
+        serial_write("pe: unresolved import ");
+        serial_write(dll);
+        serial_write("!");
+        serial_write(fn);
+        serial_write("\n");
+        return -1;
+    }
+    return 0;
+}
+
 static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex,
                         const char *who)
 {
@@ -514,32 +574,8 @@ static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex
             if (val == 0)
                 break;
             uint64_t addr;
-            if (val & 0x8000000000000000ULL) {
-                unsigned ord = (unsigned)(val & 0xFFFF);
-                addr = export_by_ordinal(ex, ord);
-                if (addr == 0) {
-                    serial_write("pe: unresolved import ordinal ");
-                    serial_write(dll);
-                    serial_write("#");
-                    serial_write_dec(ord);
-                    serial_write("\n");
-                    return -1;
-                }
-            } else {
-                uint32_t nr = (uint32_t)(val & 0x7FFFFFFFULL);
-                if ((uint64_t)nr + 2 >= exe->image_size)
-                    return -1;
-                const char *fn = (const char *)(uintptr_t)(exe->base + nr + 2);
-                addr = export_by_name(ex, fn);
-                if (addr == 0) {
-                    serial_write("pe: unresolved import ");
-                    serial_write(dll);
-                    serial_write("!");
-                    serial_write(fn);
-                    serial_write("\n");
-                    return -1;
-                }
-            }
+            if (resolve_import((struct pe_module *)mod, ex, dll, val, &addr) != 0)
+                return -1;
             uint64_t slot = (uint64_t)ft + j * 8;
             if (slot + 8 > exe->image_size)
                 return -1;
@@ -559,6 +595,94 @@ static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex
     serial_write(" from win32.dll at ");
     serial_write_hex(ex->base);
     serial_write("\n");
+    return 0;
+}
+
+/* --- delay-load imports (v0.1.591) ----------------------------------- */
+/* Data directory 13: an array of IMAGE_DELAYLOAD_DESCRIPTOR (32 bytes each).
+ * The fields are RVAs when Attributes bit 0 is set (the modern linker form,
+ * PE32+ included); old VA-based descriptors are refused explicitly. The
+ * loader binds the delay INT against WIN32.DLL right away and fills the delay
+ * IAT with the resolved addresses, so a genuine delay-import table (including
+ * ordinal entries) runs without needing a __delayLoadHelper2 stub. The
+ * module-handle slot, when present, receives the WIN32.DLL handle. */
+static int bind_delay_imports(struct pe_module *mod, const struct pe_exports *ex,
+                              const char *who)
+{
+    uint32_t drva = mod->h.dd[DIR_DELAY][0];
+    if (drva == 0)
+        return 0;
+    if (drva >= mod->image_size)
+        return -1;
+    uint8_t *img = (uint8_t *)(uintptr_t)mod->base;
+    unsigned total = 0, ndesc = 0;
+    for (unsigned d = 0; d < 64; d++) {
+        uint64_t at = (uint64_t)drva + d * 32;
+        if (at + 32 > mod->image_size)
+            return -1;
+        uint32_t attrs = g32(img + at);
+        uint32_t name_rva = g32(img + at + 4);
+        uint32_t modh_rva = g32(img + at + 8);
+        uint32_t iat_rva = g32(img + at + 12);
+        uint32_t int_rva = g32(img + at + 16);
+        if (attrs == 0 && name_rva == 0 && iat_rva == 0 && int_rva == 0)
+            break;
+        if (!(attrs & 1)) {
+            serial_write("pe: delay descriptor without RVA attributes\n");
+            return -1;
+        }
+        if (name_rva == 0 || name_rva >= mod->image_size ||
+            iat_rva == 0 || int_rva == 0)
+            return -1;
+        const char *dll = (const char *)(uintptr_t)(mod->base + name_rva);
+        int known = ci_eq(dll, "kernel32.dll") || ci_eq(dll, "user32.dll") ||
+                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "win32.dll");
+        if (!known) {
+            serial_write("pe: unsupported delay DLL ");
+            serial_write(dll);
+            serial_write("\n");
+            return -1;
+        }
+        for (unsigned j = 0; j < 512; j++) {
+            uint64_t t = (uint64_t)int_rva + j * 8;
+            if (t + 8 > mod->image_size)
+                return -1;
+            uint64_t val = g64(img + t);
+            if (val == 0)
+                break;
+            uint64_t addr;
+            if (resolve_import(mod, ex, dll, val, &addr) != 0)
+                return -1;
+            uint64_t slot = (uint64_t)iat_rva + j * 8;
+            if (slot + 8 > mod->image_size)
+                return -1;
+            p64(img + slot, addr);
+            total++;
+            if (total > PE_MAX_IMPORT_FUNCS)
+                return -1;
+        }
+        if (modh_rva != 0) {
+            if ((uint64_t)modh_rva + 8 > mod->image_size)
+                return -1;
+            p64(img + modh_rva, ex->base);
+        }
+        ndesc++;
+    }
+    serial_write("pe: delay imports ");
+    serial_write_dec(total);
+    serial_write(" from win32.dll");
+    if (who != NULL) {
+        serial_write(" for ");
+        serial_write(who);
+    }
+    serial_write(" at ");
+    serial_write_hex(ex->base);
+    serial_write(" (");
+    serial_write_dec(ndesc);
+    serial_write(" descriptor");
+    if (ndesc != 1)
+        serial_write("s");
+    serial_write(")\n");
     return 0;
 }
 
@@ -626,6 +750,12 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
         kfree(file);
         pe_unmap_range(base, PE_DLL_DYN_STRIDE);
         reject(path, "unresolved or unsupported import");
+        return 0;
+    }
+    if (bind_delay_imports(&m, &g_win_ex, path) != 0) {
+        kfree(file);
+        pe_unmap_range(base, PE_DLL_DYN_STRIDE);
+        reject(path, "unresolved or unsupported delay import");
         return 0;
     }
     if (read_exports(&m, &exp) != 0) {
@@ -931,6 +1061,13 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
         kfree(file);
         pe_unmap_all();
         reject(path, "unresolved or unsupported import");
+        return -1;
+    }
+    if (bind_delay_imports(&exe, &ex, path) != 0) {
+        kfree(dll_file);
+        kfree(file);
+        pe_unmap_all();
+        reject(path, "unresolved or unsupported delay import");
         return -1;
     }
 
