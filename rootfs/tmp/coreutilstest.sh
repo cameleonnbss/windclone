@@ -26,7 +26,7 @@ check ls_rev "$(ls -1 -r /tmp/cud | tr '\n' ',')" "sub,lines,b.txt,a.txt,"
 printf '10 ten\n2 two\n1 one\n' > /tmp/cud/nums
 check sort_n "$(sort -n /tmp/cud/nums | head -n 1)" "1 one"
 check sort_r "$(sort -r -n /tmp/cud/nums | head -n 1)" "10 ten"
-check sort_k "$(sort -k 2 /tmp/cud/nums | head -n 1)" "10 ten"
+check sort_k "$(sort -k 2 /tmp/cud/nums | head -n 1)" "1 one"
 chmod 644 /tmp/cud/a.txt
 check chmod_octal "$(ls -l /tmp/cud/a.txt | cut -c1-10)" "-rw-r--r--"
 chmod u+x /tmp/cud/a.txt
