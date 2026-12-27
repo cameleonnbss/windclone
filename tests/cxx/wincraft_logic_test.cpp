@@ -195,10 +195,11 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 56);
-    CHECK((int)WC_BLOCK_COUNT == 49);
-    // four wall torches (attached to the +x, -x, +z, -z neighbour) after the doors
+    CHECK((int)WC_ITEM_COUNT == 57);
+    CHECK((int)WC_BLOCK_COUNT == 50);
+    // four wall torches (+x, -x, +z, -z neighbour) then the ceiling torch
     CHECK((int)WC_B_TORCH_NZ == (int)WC_B_TORCH_PX + 3);
+    CHECK((int)WC_B_TORCH_CEIL == (int)WC_B_TORCH_NZ + 1);
 
     if (fails == 0) printf("wincraft_logic_test: OK\n");
     else printf("wincraft_logic_test: %d failure(s)\n", fails);

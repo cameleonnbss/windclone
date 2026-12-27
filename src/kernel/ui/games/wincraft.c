@@ -66,6 +66,7 @@ extern void wcui_opt_set(int dist, int sound, int sens, int fov);
 extern void wcui_opt_set_sound(int on);
 extern int  wcui_export(int *dst, int cap);
 extern int  wcui_import(const int *src, int n);
+extern int  wcui_import_v4(const int *src, int n);
 extern int  wcui_import_old(const int *src, int n);
 extern int  wcui_export_size(void);
 extern void wcui_set_biome(const char *name);
@@ -210,7 +211,9 @@ static const struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* TORCH_PX */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
     /* TORCH_NX */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
     /* TORCH_PZ */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
-    /* TORCH_NZ */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 }
+    /* TORCH_NZ */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
+    /* ceiling torch: hangs from the block above, no cube face */
+    /* TORCH_CEIL */   { T_TORCH, T_TORCH, T_TORCH, 0, 1 }
 };
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -1589,7 +1592,7 @@ static inline int is_door(int b)
 /* torches: the floor torch and the four wall torches (see draw_torch) */
 static inline int is_torch(int b)
 {
-    return b == WC_B_TORCH || (b >= WC_B_TORCH_PX && b <= WC_B_TORCH_NZ);
+    return b == WC_B_TORCH || (b >= WC_B_TORCH_PX && b <= WC_B_TORCH_CEIL);
 }
 
 /* door facing (see draw_door): the door turns to face the player, so its
@@ -1944,8 +1947,8 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 5 = door facing */
-    save_words[k++] = 5;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 6 = ceiling torch block id */
+    save_words[k++] = 6;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = px; save_words[k++] = py; save_words[k++] = pz;
@@ -2009,9 +2012,10 @@ static int load_world(void)
     if (k < words) {
         int blob = save_words[k++];
         if (blob > 0 && k + blob <= words) {
-            /* version 3 saves hold the item ids before the four wall torch
-             * blocks were added (wcui_import_old converts them) */
-            if (sver >= 4) wcui_import(save_words + k, blob);
+            /* older saves hold item ids before the wall torches (v3) or the
+             * ceiling torch (v4/v5) were added; the importers convert them */
+            if (sver >= 6) wcui_import(save_words + k, blob);
+            else if (sver >= 4) wcui_import_v4(save_words + k, blob);
             else wcui_import_old(save_words + k, blob);
         }
     }
@@ -2508,6 +2512,7 @@ static uint8_t drop_of(uint8_t b)
     case WC_B_BEDROCK: return WC_B_AIR;
     case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return WC_B_DOOR;
     case WC_B_TORCH_PX: case WC_B_TORCH_NX: case WC_B_TORCH_PZ: case WC_B_TORCH_NZ:
+    case WC_B_TORCH_CEIL:
         return WC_B_TORCH;
     default: return b;
     }
@@ -2679,13 +2684,16 @@ static void key_place_or_use(void)
     /* a torch clicked on a side face leans on that wall: the placed block
      * records which neighbour holds it. The face normal points from the wall
      * toward the new cell, so the wall is in the -normal direction. Clicked
-     * on a floor or a ceiling it stays the free-standing floor torch. */
+     * on the floor it stands upright; clicked on a ceiling (normal down) it
+     * hangs head down. */
     uint8_t place = (uint8_t)sel;
     if (sel == WC_B_TORCH && tny == 0) {
         if (tnx == -1) place = WC_B_TORCH_PX;
         else if (tnx == 1) place = WC_B_TORCH_NX;
         else if (tnz == -1) place = WC_B_TORCH_PZ;
         else if (tnz == 1) place = WC_B_TORCH_NZ;
+    } else if (sel == WC_B_TORCH && tny == -1) {
+        place = WC_B_TORCH_CEIL;
     }
     set_block_raw(nx, ny, nz, place);
     record_edit(nx, ny, nz, place);

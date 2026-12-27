@@ -133,9 +133,10 @@ static void fill_chunk(int cx, int cz)
                 if (is_torch(blk)) {
                     /* no cube face: a camera-facing sprite (draw_torch); kind 0
                      * stands on the floor, 1..4 lean on the wall in +x, -x,
-                     * +z, -z */
+                     * +z, -z, 5 hangs from the ceiling head down */
                     int tk = blk == WC_B_TORCH ? 0 : blk == WC_B_TORCH_PX ? 1 :
-                             blk == WC_B_TORCH_NX ? 2 : blk == WC_B_TORCH_PZ ? 3 : 4;
+                             blk == WC_B_TORCH_NX ? 2 : blk == WC_B_TORCH_PZ ? 3 :
+                             blk == WC_B_TORCH_NZ ? 4 : 5;
                     if (chunk_ntorch[ci] < TORCH_PER_CHUNK)
                         chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (tk << 12));
                     if (y < ymin) ymin = y;
@@ -657,8 +658,10 @@ static void raster_poly(const struct cpoly *cin)
  * wall torch leaning on the +x, -x, +z or -z wall: the quad starts at cell
  * centre + 2/16 toward the wall at by + 1/16 and goes up 11/16 while moving
  * 4/16 more toward the wall, so the top of the stick touches the wall face
- * and the flame sits above it. Full brightness, no fog, depth-tested like
- * the block faces. */
+ * and the flame sits above it. kind 5 is a ceiling torch: it hangs from the
+ * top of the cell down 12/16 and its texture is flipped vertically, so the
+ * flame is at the bottom, head down. Full brightness, no fog, depth-tested
+ * like the block faces. */
 static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
 {
     {
@@ -674,6 +677,9 @@ static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
     fix upx = 0, upy = 0, upz = 0;                /* base centre -> top centre */
     if (kind == 0) {
         upy = (fix)(FQ * 12 / 16);
+    } else if (kind == 5) {
+        cyp += (fix)FQ;                           /* attach under the ceiling */
+        upy = -(fix)(FQ * 12 / 16);
     } else {
         int sx = kind == 1 ? 1 : kind == 2 ? -1 : 0;
         int sz = kind == 3 ? 1 : kind == 4 ? -1 : 0;
@@ -684,10 +690,11 @@ static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
     fix hx = fmul(cam_rx, 32768), hz = fmul(cam_rz, 32768);
     struct cpoly in[4];
     const fix T16 = 16 * FQ;                      /* one tile = 16 texels */
-    in[0].x = cxp - hx; in[0].y = cyp; in[0].z = czp - hz; in[0].u = 0;   in[0].v = T16;
-    in[1].x = cxp + hx; in[1].y = cyp; in[1].z = czp + hz; in[1].u = T16; in[1].v = T16;
-    in[2].x = cxp + hx + upx; in[2].y = cyp + upy; in[2].z = czp + hz + upz; in[2].u = T16; in[2].v = 0;
-    in[3].x = cxp - hx + upx; in[3].y = cyp + upy; in[3].z = czp - hz + upz; in[3].u = 0;   in[3].v = 0;
+    fix vb = kind == 5 ? 0 : T16, vt = kind == 5 ? T16 : 0;
+    in[0].x = cxp - hx; in[0].y = cyp; in[0].z = czp - hz; in[0].u = 0;   in[0].v = vb;
+    in[1].x = cxp + hx; in[1].y = cyp; in[1].z = czp + hz; in[1].u = T16; in[1].v = vb;
+    in[2].x = cxp + hx + upx; in[2].y = cyp + upy; in[2].z = czp + hz + upz; in[2].u = T16; in[2].v = vt;
+    in[3].x = cxp - hx + upx; in[3].y = cyp + upy; in[3].z = czp - hz + upz; in[3].u = 0;   in[3].v = vt;
     for (int k = 0; k < 4; k++) {
         fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
         fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
