@@ -38,7 +38,7 @@ extern void wcui_set_screen(int s);
 extern void wcui_draw_screen(int screen, int x, int y, int w, int h,
                              int health, int hunger, int night);
 extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
-                          int night, int show_cross);
+                         int night, int show_cross, int air);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
 extern int  wcui_action_arg(void);
 extern int  wcui_try_craft(int idx);
@@ -2492,7 +2492,12 @@ void wincraft_draw(int x, int y, int w, int h)
     int show_cross = (g_state == WC_SC_PLAY);
     if (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE || g_state == WC_SC_DEAD)
         wincraft_draw_hand(x, y, w, h, wcui_selected_item());
-    wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross);
+    int air = 0;
+    if (g_state == WC_SC_PLAY) {
+        int ex = px >> 16, ey = (py + EYE_HEIGHT) >> 16, ez = pz >> 16;
+        if (get_block(ex, ey, ez) == WC_B_WATER) air = 10;
+    }
+    wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross, air);
     if (g_state == WC_SC_PAUSE) wcui_draw_screen(WC_SC_PAUSE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_DEAD) wcui_draw_screen(WC_SC_DEAD, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_INV) wcui_draw_screen(WC_SC_INV, x, y, w, h, health, hunger, is_night_now ? 1 : 0);

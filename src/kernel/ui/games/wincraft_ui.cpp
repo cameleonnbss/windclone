@@ -4,7 +4,8 @@
  * title screen (Solo / Options / Quitter, yellow splash), options (render
  * distance, sound, mouse sensitivity, FOV), pause, death, the inventory with
  * the 2x2 recipes, the crafting table's 3x3 recipes, the chest screen and the
- * survival HUD (hearts, hunger, hotbar with item icons, crosshair).
+ * survival HUD (hearts, hunger, air bubbles, experience bar, hotbar with item
+ * icons, crosshair).
  *
  * The world, textures and item icon drawing stay in wincraft.c (C); this file
  * only calls back into them through the C prototypes declared below.
@@ -16,6 +17,7 @@
 #include "wincraft_items.h"
 #include "wcfont.h"
 #include "version.h"
+#include "wchud_data.h"
 
 extern "C" {
 uint32_t gfx_rgb(uint8_t r, uint8_t g, uint8_t b);
@@ -645,54 +647,44 @@ static void draw_furnace(int x, int y, int w, int h)
 }
 
 /* ---- HUD --------------------------------------------------------------- */
-/* 9x9 pixel art hearts and drumsticks (original art, scale 2 = 18x18 px),
- * 10 each, 16 px apart, above a 364x44 hotbar with 9 slots of 40 px, like
- * the game at GUI scale 2. */
-static const char *heart_px9[9] = {
-    ".KKK.KKK.",
-    "KHRRKRRRK",
-    "KHRRRRRRK",
-    "KRRRRRRRK",
-    "KRRRRRRDK",
-    ".KRRRRDK.",
-    "..KRRDK..",
-    "...KDK...",
-    "....K...."
-};
-static const char *drum_px9[9] = {
-    "....KKKK.",
-    "...KMMMMK",
-    "..KMHMMMK",
-    "..KMMMMDK",
-    "..KMMMDK.",
-    ".KKKDKK..",
-    "KWWWK....",
-    "KWWK.....",
-    ".KK......"
-};
-
-/* fill: 2 = full, 1 = left half only, 0 = empty */
-static void hud_sprite9(const char *const *pat, int x, int y,
-                        uint32_t ck, uint32_t cm, uint32_t chi, uint32_t cdk,
-                        uint32_t cbone, uint32_t ckempty, uint32_t cempty, int fill)
+/* Real icons from the Rosources pack (gui/icons.png and gui/bars.png, CC0
+ * 1.0), baked by tools/assets/mkwchud.py into wchud_data.h: 9x9 hearts and
+ * drumsticks (empty, half, full), a 9x9 air bubble and the 182x5 green
+ * experience bar (background and fill). Drawn at 2x: one texel is a 2x2 px
+ * square (GUI scale 2), 10 icons per row, 16 px apart, above the 364x44
+ * hotbar. */
+static void hud_icon9(const uint32_t *tex, int x, int y)
 {
-    for (int r = 0; r < 9; r++)
-        for (int c = 0; c < 9; c++) {
-            char ch = pat[r][c];
-            if (ch == '.') continue;
-            int on = fill == 2 || (fill == 1 && c < 4);
-            uint32_t col;
-            if (!on) col = ch == 'K' ? ckempty : cempty;
-            else if (ch == 'H') col = chi;
-            else if (ch == 'D') col = cdk;
-            else if (ch == 'W' || ch == 'b') col = cbone;
-            else if (ch == 'K') col = ck;
-            else col = cm;
+    for (int r = 0; r < WCHUD_ICON_H; r++)
+        for (int c = 0; c < WCHUD_ICON_W; c++) {
+            uint32_t col = tex[r * WCHUD_ICON_W + c];
+            if (!col) continue;
             gfx_fill(x + c * 2, y + r * 2, 2, 2, col);
         }
 }
 
-static void draw_hud(int x, int y, int w, int h, int health, int hunger, int night)
+/* Experience bar: 182x5 texels at 2x = 364x10 px, directly above the hotbar.
+ * `fill` is the filled width in texels (0..182); WinCraft has no experience
+ * points yet, so the bar is drawn empty (background row of bars.png). */
+static void draw_xp_bar(int x, int y, int fill)
+{
+    if (fill < 0) fill = 0;
+    if (fill > WCHUD_XP_W) fill = WCHUD_XP_W;
+    for (int ty = 0; ty < WCHUD_XP_H; ty++) {
+        const uint32_t *bg = &wchud_xp[0][ty * WCHUD_XP_W];
+        const uint32_t *fg = &wchud_xp[1][ty * WCHUD_XP_W];
+        int tx = 0;
+        while (tx < WCHUD_XP_W) {
+            uint32_t c = tx < fill ? fg[tx] : bg[tx];
+            int t2 = tx + 1;
+            while (t2 < WCHUD_XP_W && (t2 < fill ? fg[t2] : bg[t2]) == c) t2++;
+            if (c) gfx_fill(x + tx * 2, y + ty * 2, (t2 - tx) * 2, 2, c);
+            tx = t2;
+        }
+    }
+}
+
+static void draw_hud(int x, int y, int w, int h, int health, int hunger, int night, int air)
 {
     (void)night;
     int barW = 364, barH = 44;
@@ -701,15 +693,19 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
     for (int i = 0; i < 10; i++) {
         int v = health - i * 2;
         int st = v >= 2 ? 2 : (v == 1 ? 1 : 0);
-        hud_sprite9(heart_px9, hx + i * 16, yh, gfx_rgb(0x14, 0x05, 0x05), gfx_rgb(0xE0, 0x1C, 0x1C),
-                    gfx_rgb(0xFF, 0x9C, 0x9C), gfx_rgb(0xA0, 0x0A, 0x0A), gfx_rgb(0xFF, 0xFF, 0xFF),
-                    gfx_rgb(0x1A, 0x06, 0x06), gfx_rgb(0x2E, 0x0B, 0x0B), st);
+        hud_icon9(wchud_heart[st], hx + i * 16, yh);
         int hv = hunger - (9 - i) * 2;
         int hs = hv >= 2 ? 2 : (hv == 1 ? 1 : 0);
-        hud_sprite9(drum_px9, hx + barW - 18 - (9 - i) * 16, yh, gfx_rgb(0x14, 0x0C, 0x06), gfx_rgb(0xB4, 0x6A, 0x2A),
-                    gfx_rgb(0xD8, 0x90, 0x50), gfx_rgb(0x7A, 0x42, 0x18), gfx_rgb(0xEE, 0xE2, 0xC8),
-                    gfx_rgb(0x12, 0x0A, 0x06), gfx_rgb(0x2A, 0x1A, 0x10), hs);
+        hud_icon9(wchud_food[hs], hx + barW - 18 - (9 - i) * 16, yh);
     }
+    /* air bubbles: one row above the hunger icons, shown while the eyes are
+     * under water (no drowning damage in WinCraft yet) */
+    if (air > 0) {
+        if (air > 10) air = 10;
+        for (int i = 0; i < air && i < 10; i++)
+            hud_icon9(wchud_bubble, hx + barW - 18 - (9 - i) * 16, yh - 20);
+    }
+    draw_xp_bar(hx, hy - 14, 0);
     gfx_blend_rect(hx, hy, barW, barH, gfx_rgb(0x00, 0x00, 0x00), 130);
     /* vanilla 182x22 gui px bar: 1 gui px (2 px) outer frame, light on the
      * top and left, dark on the bottom and right */
@@ -804,9 +800,9 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
 
 /* HUD is drawn by the C renderer after the 3D frame; this helper paints the
  * overlay widgets and crosshair. */
-void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger, int night, int show_cross)
+void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger, int night, int show_cross, int air)
 {
-    draw_hud(x, y, w, h, health, hunger, night);
+    draw_hud(x, y, w, h, health, hunger, night, air);
     if (show_cross) {
         int cx = x + w / 2, cy = y + h / 2;
         /* 18 px plus with 2 px arms (9 gui px), like the game */

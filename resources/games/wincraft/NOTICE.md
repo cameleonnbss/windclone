@@ -54,6 +54,18 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
   des nuages 64×64, soleil et pleine lune 32×32, carte d'étoiles 64×64,
   dégradé du ciel en 16 couleurs. Aucune image n'est redessinée.
 
+## Icônes du HUD : Rosources
+
+- `gui/icons.png` (`gui/icons.png` du pack) : cœurs (vide (16,0), demi
+  (61,0), plein (52,0)), faim (vide (16,27), demi (61,27), plein (52,27)) et
+  bulle d'air ((16,18)), cellules 9×9 ; `gui/bars.png` (`gui/bars.png` du
+  pack) : barre d'expérience verte 182×5 (fond lignes 30..34, remplissage
+  lignes 35..39). Copies des fichiers du pack **Rosources**
+  (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, Richie Bendall, CC0 1.0).
+- `tools/assets/mkwchud.py` écrit `src/kernel/ui/games/wchud_data.h` ;
+  aucune icône n'est redessinée.
+
 ## Panorama du menu titre : Rosources
 
 - `title/panorama_0.png` à `panorama_3.png` : copies des faces latérales

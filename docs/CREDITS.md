@@ -4,6 +4,22 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : icônes du HUD depuis Rosources (CC0 1.0)
+
+- Source : `gui/icons.png` (256×256) et `gui/bars.png` (256×256) du pack
+  **Rosources** de Richie Bendall (bshuler), https://github.com/bshuler/Rosources,
+  commit `34750d94af81dedf25aab2642b97da24f494e12e`, licence **CC0 1.0**.
+- Fichiers WindClone : `resources/games/wincraft/gui/icons.png` et `bars.png`
+  (copies des fichiers du pack) ; `tools/assets/mkwchud.py` écrit
+  `src/kernel/ui/games/wchud_data.h` : cœurs vide/demi/plein (cellules 9×9
+  (16,0), (61,0), (52,0)), faim vide/demi/plein ((16,27), (61,27),
+  (52,27)), bulle d'air ((16,18)), barre d'expérience verte 182×5 (fond
+  lignes 30..34, remplissage lignes 35..39). Les anciens cœurs et pilons
+  dessinés par programme (`heart_px9`, `drum_px9`, `hud_sprite9`) sont
+  supprimés ; la barre d'expérience et les bulles d'air (affichées quand
+  les yeux sont dans l'eau) sont ajoutées au HUD.
+- Trailer de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
+
 ## WinCraft : panorama du menu titre depuis Rosources (CC0 1.0)
 
 - Source : faces latérales `gui/title/background/panorama_0.png` à
