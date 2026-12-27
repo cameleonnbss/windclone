@@ -2763,16 +2763,21 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: at http://10\.0\.2\.2:8080/second\.html", timeout=60)
         time.sleep(0.4)
         mon.shot("/tmp/wc-edge-tabs.png")
-        # Three-dot menu (content x 586..602, y 4..7 -> window 748,111).
+        # Three-dot menu: toolbar row, content (576,45) -> window (731,151).
         mark = len(read_log())
-        mon.click(748, 111)
+        mon.click(731, 151)
         mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
         time.sleep(0.4)
         mon.shot("/tmp/wc-edge-menu.png")
-        # Item 5 = Mode lecture (content y = 12+4+4*21+10 = 110).
+        # Row 6 "Plus d'outils" (content y 196..217, x 400..606) opens the
+        # submenu; "Mode lecture" is submenu 1 row 0 (x 228..398, y 200..220).
         mark = len(read_log())
-        mon.click(655, 216)
-        mark, _ = wait_serial_after(mark, r"browser: menu click 5", timeout=15)
+        mon.click(655, 312)
+        mark, _ = wait_serial_after(mark, r"browser: menu submenu open", timeout=15)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.click(435, 316)
+        mark, _ = wait_serial_after(mark, r"browser: menu sub click 11", timeout=15)
         mark, _ = wait_serial_after(mark, r"browser: reader on blocks=[1-9]\d*", timeout=15)
         time.sleep(0.5)
         mon.shot("/tmp/wc-edge-reader.png")
@@ -2781,9 +2786,9 @@ def scenario_actions(sc, mon, W, H):
         mon.key("f9")
         mark, _ = wait_serial_after(mark, r"browser: reader off", timeout=15)
         time.sleep(0.5)
-        # Home button (row 1, columns 36-41 -> content x 228, y 16).
+        # Home button: toolbar, content (92,43) -> window (247,149).
         mark = len(read_log())
-        mon.click(383, 122)
+        mon.click(247, 149)
         mark, _ = wait_serial_after(mark, r"browser: home click", timeout=15)
         mark, _ = wait_serial_after(mark, r"browser: home about:home", timeout=20)
         # F11 fullscreen on/off: the 612x368 canvas must fill the whole 1024x768
@@ -2801,21 +2806,24 @@ def scenario_actions(sc, mon, W, H):
         def fspx(x, y):
             o = (y * fw + x) * 3
             return tuple(fsraw[o:o + 3])
+        # New-tab page (0.1.586+ Edge UI): dark chrome, light grey body
+        # #f3f3f3, dark 34 px sidebar on the left of the canvas.
         checks = {
-            "tabstrip right": ((900, 2), (0x18, 0x1c, 0x24)),
-            "toolbar right": ((1020, 30), (0x2b, 0x30, 0x3b)),
-            "body right": ((900, 300), (0x11, 0x15, 0x1d)),
-            "body bottom left": ((20, 750), (0x11, 0x15, 0x1d)),
-            "body bottom right": ((1000, 700), (0x11, 0x15, 0x1d)),
+            "tabstrip right": ((900, 2), (0x20, 0x20, 0x20)),
+            "toolbar right": ((1020, 100), (0x2b, 0x2b, 0x2b)),
+            "body right": ((900, 300), (0xf3, 0xf3, 0xf3)),
+            "body bottom left": ((100, 720), (0xf3, 0xf3, 0xf3)),
+            "body bottom right": ((1000, 700), (0xf3, 0xf3, 0xf3)),
         }
         for name, ((px_, py_), want) in checks.items():
             got = fspx(px_, py_)
             if got != want:
                 raise SystemExit("edgeui: fullscreen %s at (%d,%d) = %r, want %r"
                                  % (name, px_, py_, got, want))
-        # Clicks are mapped from screen to canvas: three-dot menu at canvas (592,5).
+        # Clicks are mapped from screen to canvas (x*1024/612, y*768/368):
+        # three-dot menu at content (576,45) -> screen (964,94).
         mark = len(read_log())
-        mon.click(990, 10)
+        mon.click(964, 94)
         mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
         mark = len(read_log())
         mon.key("esc")
@@ -2824,12 +2832,12 @@ def scenario_actions(sc, mon, W, H):
         mon.key("f11")
         mark, _ = wait_serial_after(mark, r"browser: fullscreen off", timeout=15)
         wait_serial_after(mark, r"wm: window fullscreen off", timeout=20)
-        # History page from the menu (item 3 = Historique, content y 68).
+        # History page from the menu (item 3 = Historique, content y 107..127).
         mark = len(read_log())
-        mon.click(748, 111)
+        mon.click(731, 151)
         mark, _ = wait_serial_after(mark, r"browser: menu open", timeout=15)
         mark = len(read_log())
-        mon.click(655, 174)
+        mon.click(655, 223)
         mark, _ = wait_serial_after(mark, r"browser: menu click 3", timeout=15)
         mark, _ = wait_serial_after(mark, r"browser: history page [1-9]\d*", timeout=15)
         time.sleep(0.5)
@@ -12220,9 +12228,9 @@ MARKERS = {
     "jsmodern": ["browser: rendered", "js: canvas create", "js: live callbacks",
                  "js: live dom", "js: fetch cors"],
     "edgeui": ["browser: suggestion click http://10.0.2.2:8080/rich.html",
-               "browser: menu open", "browser: menu click 5", "browser: reader on blocks=",
+               "browser: menu open", "browser: menu sub click 11", "browser: reader on blocks=",
                "browser: reader off", "browser: home click", "browser: fullscreen on",
-               "browser: fullscreen off", "browser: history page"],
+               "browser: fullscreen off", "browser: menu click 3", "browser: history page"],
     "youtubestep": ["browser: title YouTube - Accueil", "browser: youtube search never gonna give you up",
                     "browser: youtube video", "browser: yt innertube client=ANDROID",
                     "vidplay: url", "vidplay: audio url", "vidplay: first frame",
