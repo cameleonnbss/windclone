@@ -31,7 +31,6 @@ enum wc_icon {
     WC_ICON_CONTACTS,
     WC_ICON_PHONE,
     WC_ICON_TODO,
-    WC_ICON_CALC,
     WC_ICON_CALC_APP,
     WC_ICON_PAINT_APP,
     WC_ICON_SNIP_APP,

@@ -29,6 +29,19 @@ SIZES = (16, 24, 32, 48, 64, 256)
 
 # set -> [(output name, source file in sources/)]
 ICONS = {
+    "win11-theme": [
+        ("camera", "camera.svg"),
+        ("paint", "paint.svg"),
+        ("snip", "snip.svg"),
+        ("solitaire", "solitaire.svg"),
+        ("wincraft", "wincraft.svg"),
+    ],
+    "fluentui": [
+        ("contacts", "contacts.svg"),
+        ("phone", "phone.svg"),
+        ("tetris", "tetris.svg"),
+        ("todo", "todo.svg"),
+    ],
     "freedoom": [
         ("doom", "favicon.png"),
     ],

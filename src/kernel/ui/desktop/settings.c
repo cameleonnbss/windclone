@@ -862,7 +862,7 @@ static void apps_log_list(void)
 static enum wc_icon app_icon(const char *name)
 {
     if (strcmp(name, "note") == 0) return WC_ICON_NOTEPAD;
-    if (strcmp(name, "calc") == 0) return WC_ICON_CALC;
+    if (strcmp(name, "calc") == 0) return WC_ICON_CALC_APP;
     if (strcmp(name, "browser") == 0) return WC_ICON_BROWSER;
     if (strcmp(name, "view") == 0 || strcmp(name, "imgview") == 0) return WC_ICON_PHOTOS;
     if (strcmp(name, "audiotest") == 0) return WC_ICON_FILE_AUDIO;

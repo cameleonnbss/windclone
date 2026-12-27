@@ -14,7 +14,8 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` et icône libre DOOM `resources/icons/free/freedoom/doom.ico` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
 | Idrees Hassan (Minecraft-Font) | Police `resources/fonts/Minecraft.otf` et police pixel WinCraft (SIL OFL 1.1) | `Co-authored-by: Idrees Hassan <IdreesInc@users.noreply.github.com>` |
 | HaydenReeve (WindowsIcons) | Icônes `resources/icons/windows/` (42 fichiers ICO) | `Co-authored-by: HaydenReeve <HaydenReeve@users.noreply.github.com>` |
-| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
+| yeyushengfan258 (Win11-icon-theme) | Icônes libres `resources/icons/free/win11-theme/` (Paint, Outil Capture, Caméra, Solitaire, WinCraft ; GPL-3.0, thème dérivé entre autres de yaru-icon-theme) | `Co-authored-by: yeyushengfan258 <yeyushengfan258@users.noreply.github.com>` |
+| Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` ; icônes Fluent UI System Icons `resources/icons/free/fluentui/` (MIT) | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |
 | DejaVu (Bitstream/Vera) | Police `resources/fonts/DejaVuSansMono.ttf` | `Co-authored-by: DejaVu <dejavu-fonts@users.noreply.github.com>` |
 | JetBrains Mono | Police `resources/fonts/JetBrainsMono-Regular.ttf` | `Co-authored-by: JetBrains <JetBrains@users.noreply.github.com>` |
 | Yuri Kobets (litehtml) | Évaluation litehtml (BSD-3-Clause), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: Yuri Kobets <yurikobets@users.noreply.github.com>` |

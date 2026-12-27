@@ -104,5 +104,6 @@ Captures réelles (screendump QEMU 1024×768 réduit en 640×480 PNG 128 couleur
 
 Code et dessin écrits pour WindClone (MIT). Aucune ressource tierce nouvelle :
 l'application réutilise les icônes déjà créditées dans `ICONS.md`
-(Segoe Fluent Icons pour les glyphes, `resources/icons/windows/` pour les ICO) et
-la police Selawik du bureau (`CREDITS.md`).
+(Segoe Fluent Icons pour les glyphes de coque, `resources/icons/windows/` pour
+les ICO Windows, `resources/icons/free/` pour les icônes libres d'applications)
+et la police Selawik du bureau (`CREDITS.md`).

@@ -67,18 +67,17 @@ ICONS = [
     ("PHOTOS",      "ico", "applications/photos", "Photos"),
     ("STORE",       "ico", "applications/store", "Applications (Paramètres), Store"),
     ("CALENDAR",    "ico", "applications/calendar", "Calendrier, panneau de l'horloge"),
-    ("CAMERA",      "glyph", 0xE722, "Caméra : tuile du bureau, fenêtre, galerie"),
-    ("CONTACTS",    "glyph", 0xE77B, "Contacts : tuile du bureau, liste et fiche"),
-    ("PHONE",       "glyph", 0xE717, "Téléphone : tuile du bureau, appel et journal"),
-    ("TODO",        "glyph", 0xE9D5, "To Do : tuile du bureau, listes et tâches"),
-    ("CALC",        "ico", "applications/calculator", "Calculatrice"),
-    ("CALC_APP",    "glyph", 0xE8EF, "Calculatrice : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("PAINT_APP",   "glyph", 0xE790, "Paint : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("SNIP_APP",    "glyph", 0xF7ED, "Outil Capture : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("WINCRAFT_APP", "glyph", 0xE7FC, "WinCraft : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("CAMERA",      "free", "win11-theme/camera", "Caméra : recréation libre Win11-icon-theme (tuile du bureau, fenêtre, galerie)"),
+    ("CONTACTS",    "free", "fluentui/contacts", "Contacts : icône libre Fluent UI People (tuile du bureau, liste et fiche)"),
+    ("PHONE",       "free", "fluentui/phone", "Téléphone : icône libre Fluent UI Phone (tuile du bureau, appel et journal)"),
+    ("TODO",        "free", "fluentui/todo", "To Do : icône libre Fluent UI Clipboard Task (tuile du bureau, listes et tâches)"),
+    ("CALC_APP",    "ico", "applications/calculator", "Calculatrice : vraie icône Windows calculator.ico (bureau, Démarrer, fenêtre)"),
+    ("PAINT_APP",   "free", "win11-theme/paint", "Paint : recréation libre Win11-icon-theme (palette et pinceau ; bureau, Démarrer, fenêtre)"),
+    ("SNIP_APP",    "free", "win11-theme/snip", "Outil Capture : recréation libre Win11-icon-theme (ciseaux ; bureau, Démarrer, fenêtre)"),
+    ("WINCRAFT_APP", "free", "win11-theme/wincraft", "WinCraft : icône libre Win11-icon-theme (manette ; bureau, Démarrer, fenêtre)"),
     ("DOOM_APP",    "free", "freedoom/doom", "DOOM : icône libre Freedoom (tête du marine, favicon officiel), bureau, Démarrer, fenêtre"),
-    ("TETRIS_APP",  "glyph", 0xEA86, "Tetris : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
-    ("SOLITAIRE_APP", "glyph", 0xEB51, "Solitaire : icône Segoe Fluent (bureau, Démarrer, fenêtre)"),
+    ("TETRIS_APP",  "free", "fluentui/tetris", "Tetris : icône libre Fluent UI Puzzle Piece (bureau, Démarrer, fenêtre)"),
+    ("SOLITAIRE_APP", "free", "win11-theme/solitaire", "Solitaire : recréation libre Win11-icon-theme (cartes ; bureau, Démarrer, fenêtre)"),
     ("FOLDER",      "ico", "folders/folder",
      "Tout dossier, Nouveau dossier, volet de l'Explorateur"),
     ("FILE_TEXT",   "ico", "files/text", "Fichier texte, visionneuse"),
@@ -158,12 +157,17 @@ BLURB = {
     "TASKMGR": "Gestionnaire de tâches",
     "STORE": "Sac de courses",
     "CALENDAR": "Calendrier",
-    "CAMERA": "Appareil photo (U+E722)",
-    "CONTACTS": "Contact (U+E77B)",
-    "PHONE": "Combiné téléphonique (U+E717)",
-    "TODO": "Liste de tâches cochées (U+E9D5)",
-    "CALC_APP": "Calculatrice",
+    "CAMERA": "Appareil photo (recréation libre Win11-icon-theme)",
+    "CONTACTS": "Contacts (icône libre Fluent UI People)",
+    "PHONE": "Téléphone (icône libre Fluent UI Phone)",
+    "TODO": "To Do (icône libre Fluent UI Clipboard Task)",
+    "CALC_APP": "Calculatrice (vraie icône Windows calculator.ico)",
+    "PAINT_APP": "Paint, palette et pinceau (recréation libre Win11-icon-theme)",
+    "SNIP_APP": "Outil Capture, ciseaux (recréation libre Win11-icon-theme)",
+    "WINCRAFT_APP": "WinCraft, manette (icône libre Win11-icon-theme)",
     "DOOM_APP": "Tête du marine Freedoom (icône libre, BSD-3-Clause)",
+    "TETRIS_APP": "Tetris, pièce de puzzle (icône libre Fluent UI)",
+    "SOLITAIRE_APP": "Solitaire, cartes (recréation libre Win11-icon-theme)",
     "FOLDER": "Dossier",
     "FOLDER_USER": "Dossier du compte",
     "FILE_TEXT": "Feuille de texte",
@@ -472,7 +476,8 @@ def write_md(icons):
         for key, label, folder, rights in sources:
             n = counts.get(key, 0)
             if n:
-                f.write("| %s | %d ICO files, `%s` | %s |\n" % (label, n, folder, rights))
+                f.write("| %s | %d ICO file%s, `%s` | %s |\n"
+                        % (label, n, "" if n == 1 else "s", folder, rights))
         f.write("| Microsoft **Segoe Fluent Icons** (the Windows 11 symbol font) | "
                 "`resources/fonts/Segoe Fluent Icons.ttf` | Microsoft, EULA copied beside the font |\n\n"
                 "The Windows ICO pack has no Wi-Fi, Ethernet, caption-button, chevron or "

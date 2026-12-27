@@ -48,7 +48,42 @@ artwork. Their original files from GitHub are committed in
 `resources/icons/free/<set>/sources/`; `tools/assets/mkfreeicons.py` turns each
 one into a multi-frame ICO (16, 24, 32, 48, 64 and 256 px) in the same folder,
 and `tools/assets/mkicons.py` builds the kernel tables from those ICO files.
-Every icon is credited in `CREDITS.md`, `ICONS.md` and `docs/ICONES.md`.
+Every icon is credited in `CREDITS.md`, `ICONS.md` and `docs/ICONES.md`. No
+application or game icon is left as a Segoe Fluent replacement glyph: the
+glyphs that remain are shell symbols (notification area, window caption
+buttons, chevrons, arrows, Start menu).
+
+### Win11-icon-theme - Paint, Snipping Tool, Camera, Solitaire, WinCraft (`resources/icons/free/win11-theme/`)
+
+Five free recreations of Windows 11 style icons from
+https://github.com/yeyushengfan258/Win11-icon-theme (commit
+a5b460a407da143b32f19a503d7fcebb3edf2371), released under GPL-3.0: the
+licence is copied in the folder as `COPYING` and the project AUTHORS file as
+`AUTHORS` (it credits yaru-icon-theme, https://github.com/ubuntu/yaru, among
+its sources). The original SVG files are committed in `sources/`:
+
+| ICO | Original SVG (path in the theme repository) | Icon drawn |
+|---|---|---|
+| `paint.ico` | `src/apps/scalable/gnome-paint.svg` | Paint palette and brush (`WC_ICON_PAINT_APP`) |
+| `snip.ico` | `alternative/apps/scalable/accessories-screenshot.svg` | Snipping Tool scissors (`WC_ICON_SNIP_APP`) |
+| `camera.ico` | `alternative/apps/scalable/accessories-camera.svg` | Camera (`WC_ICON_CAMERA`) |
+| `solitaire.ico` | `src/apps/scalable/gnome-aisleriot.svg` | Solitaire playing cards (`WC_ICON_SOLITAIRE_APP`) |
+| `wincraft.ico` | `alternative/devices/scalable/input-gamepad.svg` | Gamepad for WinCraft (`WC_ICON_WINCRAFT_APP`) |
+
+### Fluent UI System Icons - Contacts, Phone, To Do, Tetris (`resources/icons/free/fluentui/`)
+
+Four colour icons from Microsoft's open-source Fluent UI System Icons:
+https://github.com/microsoft/fluentui-system-icons (commit
+acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331), MIT licence (copyright 2020
+Microsoft Corporation; `LICENSE` copied in the folder). The original SVGs are
+committed in `sources/`:
+
+| ICO | Original SVG (path in the Fluent repository) | Icon drawn |
+|---|---|---|
+| `contacts.ico` | `assets/People/SVG/ic_fluent_people_48_color.svg` | People (`WC_ICON_CONTACTS`) |
+| `phone.ico` | `assets/Phone/SVG/ic_fluent_phone_48_color.svg` | Phone (`WC_ICON_PHONE`) |
+| `todo.ico` | `assets/Clipboard Task/SVG/ic_fluent_clipboard_task_24_color.svg` | Clipboard Task (`WC_ICON_TODO`) |
+| `tetris.ico` | `assets/Puzzle Piece/SVG/ic_fluent_puzzle_piece_48_color.svg` | Puzzle Piece (`WC_ICON_TETRIS_APP`) |
 
 ### Freedoom - DOOM icon (`resources/icons/free/freedoom/`)
 

@@ -20,7 +20,7 @@ fichier d'asset. Tous les contenus sont générés par notre propre code.
 | Bruitages : casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine) | Synthèse PCM 8 bits par programme, à 8 000 Hz (`sfx_synth` et `sfx_defs` dans `wincraft.c`) ; créations originales, aucun échantillon de Mojang | MIT |
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
 | Musique douce (boucle pentatonique de 12 s, triangle, PCM 8 bits) | Composée et générée par programme (`build_music` dans `wincraft.c`) | MIT |
-| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Glyphe Segoe Fluent 0xE7FC (manette) rastérisé par `tools/assets/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Icône libre Win11-icon-theme (manette, `input-gamepad.svg`), convertie en ICO par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` | GPL-3.0 (Win11-icon-theme, yeyushengfan258 ; voir `resources/icons/NOTICE.md`) |
 
 « Minecraft » est une marque de Mojang Synergies AB. WindClone n'est ni affilié
 ni approuvé par Mojang ou Microsoft.
@@ -54,9 +54,29 @@ par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
 
 Jeux originaux de WindClone, écrits pour ce dépôt (MIT) : `src/kernel/ui/games/tetris.c`
 et `src/kernel/ui/games/solitaire.c` — règles, dessin, clavier et clics maison, aucune
-ressource externe. Icônes : glyphes Segoe Fluent 0xEA86 (pièce de puzzle) et
-0xEB51 (cœur) rastérisés par `tools/assets/mkicons.py`, utilisés comme le reste du
-bureau. Voir `docs/games/TETRIS.md` et `docs/games/SOLITAIRE.md`.
+ressource externe. Icônes libres : `WC_ICON_TETRIS_APP` = pièce de puzzle couleur
+Fluent UI System Icons (MIT, Microsoft), `WC_ICON_SOLITAIRE_APP` = cartes de
+Win11-icon-theme (GPL-3.0, yeyushengfan258), converties en ICO par
+`tools/assets/mkfreeicons.py`. Voir `docs/games/TETRIS.md` et
+`docs/games/SOLITAIRE.md`.
+
+## Icônes d'applications et de jeux
+
+Toutes les icônes d'applications et de jeux de WindClone sont désormais des
+fichiers d'icônes réels, crédités ci-dessous ; aucune n'est laissée en glyphe
+Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` et
+`ICONS.md`.
+
+| Icône | Source | Licence |
+| --- | --- | --- |
+| Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
+| Paint, Outil Capture, Caméra, Solitaire, WinCraft (`WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_WINCRAFT_APP`) | Recréations libres Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` | GPL-3.0 ; sources SVG et `COPYING` dans le dossier |
+| Contacts, Téléphone, To Do, Tetris (`WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`, `WC_ICON_TETRIS_APP`) | Fluent UI System Icons couleur (Microsoft), `resources/icons/free/fluentui/` | MIT (copyright 2020 Microsoft Corporation) |
+| DOOM (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel de Freedoom (`freedoom.github.io`), `resources/icons/free/freedoom/` | BSD-3-Clause (projet Freedoom) |
+
+Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
+(zone de notification, boutons de fenêtre, chevrons, flèches, menu Démarrer),
+pas des icônes d'application ou de jeu.
 
 ## Ressources libres du bureau
 
@@ -65,13 +85,14 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface), `DejaVuSansMono.ttf`, `JetBrainsMono-Regular.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1, licence DejaVu, EULA Microsoft — fichiers de licence à côté des polices |
-| `resources/icons/` | `windows/` (42 fichiers ICO) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, contours Microsoft | Voir `resources/icons/NOTICE.md` |
+| `resources/icons/` | `windows/` (42 ICO du pack Windows), `free/` (10 icônes libres : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT ; BSD-3-Clause) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Les atlas de glyphes et les tableaux d'icônes du noyau sont générés depuis ces
 fichiers par `tools/assets/mkfont.py`, `mkmonofont.py`, `mkgfxfont.py`,
-`mkwcfont.py`, `mkicons.py` et `mkwallpaper.py`. Voir aussi `ICONS.md` pour le
-détail des icônes et de leurs licences.
+`mkwcfont.py`, `mkfreeicons.py` (ICO libres depuis leurs SVG/PNG sources),
+`mkicons.py` et `mkwallpaper.py`. Voir aussi `ICONS.md` et `docs/ICONES.md`
+pour le détail des icônes et de leurs licences.
 
 ## Outils Unix ajoutés (noyau / base Unix)
 
