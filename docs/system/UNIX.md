@@ -482,21 +482,6 @@ New Unix tools added by the Unix base:
   avec `-DWC_HOST` et verifie chaque outil ; `rootfs/tmp/coreutilstest.sh`
   (18 controles) tourne dans l'ISO via le scenario QEMU `coreutils`.
 
-### Paquets et processus (0.1.597)
-
-- `pkg` garde son mode fenetre sans argument (`/net/fetched`) et ajoute une
-  interface en ligne de commande sur le depot VFS local
-  `/var/lib/pkg/repo/index` : `pkg list`, `pkg search MOT`, `pkg install NOM`
-  (copie le script du depot vers `/tmp/pkg/bin/NOM`, chmod 0755, journal
-  `/tmp/pkg/installed`), `pkg installed`, `pkg remove NOM`. Le depot livre
-  deux paquets d'exemple, `hello` et `demo`.
-- `top` (`top` ou `top -b -n N`) lit l'etat reel du noyau : `/proc/uptime`,
-  `/proc/meminfo`, table `proc_list` (PID, PPID, etat, nom) et affiche un
-  instantane (ou N avec une seconde d'intervalle). `ps` reste la liste de la
-  table des processus du noyau. Le scenario QEMU `pkgtop` execute
-  `rootfs/tmp/pkgtop.sh` (14 controles : depot, installation, execution du
-  paquet, desinstallation, en-tetes `ps` et `top`).
-
 - `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
   `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:
   creation walks directories recursively and stores files (type `0`),

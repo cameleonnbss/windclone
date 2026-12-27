@@ -7,6 +7,20 @@ static void put_text(const char *s)
     wc_write(STDOUT_FILENO, s, wc_strlen(s));
 }
 
+static void head_bytes(long fd, long want)
+{
+    char buf[512];
+    long left = want;
+    while (left > 0) {
+        long chunk = left < (long)sizeof buf ? left : (long)sizeof buf;
+        long n = wc_read(fd, buf, (unsigned long)chunk);
+        if (n <= 0)
+            break;
+        wc_write(STDOUT_FILENO, buf, (unsigned long)n);
+        left -= n;
+    }
+}
+
 static int head_stream(long fd, int want)
 {
     struct ut_reader r;
@@ -24,6 +38,8 @@ static int head_stream(long fd, int want)
 void _start(int argc, char **argv)
 {
     int want = 10;
+    int bytes_mode = 0;
+    long want_bytes = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
         if (wc_streq(argv[i], "--")) {
@@ -35,6 +51,18 @@ void _start(int argc, char **argv)
                 ut_err2("head: invalid number '", argv[i + 1]);
                 wc_exit(2);
             }
+            bytes_mode = 0;
+            i += 2;
+            continue;
+        }
+        if (wc_streq(argv[i], "-c") && i + 1 < argc) {
+            int v = 0;
+            if (ut_parse_uint(argv[i + 1], &v) != 0) {
+                ut_err2("head: invalid number '", argv[i + 1]);
+                wc_exit(2);
+            }
+            want_bytes = (long)v;
+            bytes_mode = 1;
             i += 2;
             continue;
         }
@@ -55,7 +83,10 @@ void _start(int argc, char **argv)
             ut_err("head: no input files, and stdin here is the keyboard\n");
             wc_exit(2);
         }
-        head_stream(STDIN_FILENO, want);
+        if (bytes_mode)
+            head_bytes(STDIN_FILENO, want_bytes);
+        else
+            head_stream(STDIN_FILENO, want);
         wc_exit(0);
     }
     int rc = 0, first = 1;
@@ -84,7 +115,10 @@ void _start(int argc, char **argv)
             put_text(" <==\n");
         }
         first = 0;
-        head_stream(fd, want);
+        if (bytes_mode)
+            head_bytes(fd, want_bytes);
+        else
+            head_stream(fd, want);
         if (fd != STDIN_FILENO)
             wc_close(fd);
     }
