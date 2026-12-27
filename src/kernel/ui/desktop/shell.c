@@ -7054,6 +7054,15 @@ static void xcopy_copy_attrs(const char *from, const char *to)
     vfs_set_archive(to, vfs_is_archive(from));
 }
 
+static uint64_t xcopy_file_bytes(const char *path)
+{
+    int fd = vfs_open(path);
+    if (fd < 0) return 0;
+    int64_t n = vfs_size(fd);
+    vfs_close(fd);
+    return n > 0 ? (uint64_t)n : 0;
+}
+
 static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs,
                        int mir, int date_mode, long long date_min,
                        int only_archive, int clear_archive, struct xcopy_stats *st)
@@ -7108,6 +7117,7 @@ static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs
             xcopy_copy_attrs(cf, ct);
             if (clear_archive) vfs_set_archive(cf, 0);
             st->files++;
+            st->bytes += xcopy_file_bytes(cf);
         }
         if (mir) xcopy_mirror(cf, ct);
     }
@@ -7201,6 +7211,7 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
             xcopy_copy_attrs(from, to);
             if (clear_archive) vfs_set_archive(from, 0);
             st.files = 1;
+            st.bytes = xcopy_file_bytes(from);
         }
     } else {
         vfs_mkdir(to);
@@ -7218,6 +7229,8 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
     serial_write(lto);
     serial_write(" files=");
     serial_write_dec((uint64_t)st.files);
+    serial_write(" bytes=");
+    serial_write_dec(st.bytes);
     serial_write(" e=");
     serial_write_dec((uint64_t)opt_e);
     serial_write(" mir=");
