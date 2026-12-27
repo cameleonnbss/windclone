@@ -547,7 +547,7 @@ build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c $< -o build/$*_host.o
 	$(CC) -o $@ build/$*_host.o build/wc_host.o build/sh_host_main.o
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -570,6 +570,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	sh tests/host/sh_tests.sh build/sh_host
 	sh tests/host/text_tests.sh build
 	sh tests/host/coreutils_tests.sh build
+	sh tests/host/toybox_tests.sh build
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -656,6 +657,40 @@ build/cu: build/cu.o linkers/user.ld
 
 $(CU_BINS): build/cu
 	@cp build/cu $@
+
+# Extra Unix tools adapted from toybox 0.8.12 (0BSD, 0.1.614): one multi-call
+# binary /bin/tb installed under each applet name, like /bin/cu.  Sources in
+# src/user/toy/ are freestanding ports (wcabi syscalls, no libc/malloc).
+TB_MULTI := xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp \
+            expand factor shuf free uptime printenv unlink clear usleep
+TB_BINS := $(addprefix build/,$(TB_MULTI))
+TB_SRC := src/user/toy/tb_main.c src/user/toy/tb_misc.c src/user/toy/tb_text.c \
+          src/user/toy/tb_base.c src/user/toy/tb_xxd.c src/user/toy/tb_readelf.c \
+          src/user/toy/tb_patch.c
+TB_OBJS := build/tb_main.o build/tb_misc.o build/tb_text.o build/tb_base.o \
+           build/tb_xxd.o build/tb_readelf.o build/tb_patch.o
+USER_BINS += $(TB_BINS)
+
+build/tb_%.o: src/user/toy/tb_%.c src/user/toy/toy_compat.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -c $< -o $@
+
+build/tb: $(TB_OBJS) linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ $(TB_OBJS)
+
+$(TB_BINS): build/tb
+	@cp build/tb $@
+
+# Host build of the toybox-derived /bin/tb multi-call binary (0.1.614).  The
+# applet symlinks point at build/tb_host so argv[0] selects the tool.
+build/tb_host: $(TB_SRC) src/user/toy/toy_compat.h tests/host/wc_host.c tests/host/argv_host.c $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/toy_wc_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/toy_argv_host.o
+	@set -e; for f in main misc text base xxd readelf patch; do \
+	    $(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/toy/tb_$$f.c -o build/toy_tb_$$f.o; \
+	done
+	$(CC) -o $@ build/toy_tb_main.o build/toy_tb_misc.o build/toy_tb_text.o build/toy_tb_base.o build/toy_tb_xxd.o build/toy_tb_readelf.o build/toy_tb_patch.o build/toy_wc_host.o build/toy_argv_host.o
 
 user: $(USER_BINS)
 

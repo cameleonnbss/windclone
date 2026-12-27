@@ -230,6 +230,9 @@ static int unix_only_bin(const char *base)
         "md5sum", "sha256sum", "top",
         "timeout", "file", "xargs",
         "id", "su", "login",
+        "xxd", "readelf", "patch", "base64", "base32", "rev", "tac", "nl",
+        "fold", "fmt", "strings", "cmp", "expand", "factor", "shuf", "free",
+        "uptime", "printenv", "unlink", "clear", "usleep",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (cmp_name(base, names[i]) == 0)

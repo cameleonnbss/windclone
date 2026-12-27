@@ -21,6 +21,7 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Yuri Kobets (litehtml) | Évaluation litehtml (BSD-3-Clause), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: Yuri Kobets <yurikobets@users.noreply.github.com>` |
 | NetSurf (libcss, libdom, libwapcaplet, libparserutils, hubbub) | Évaluation des bibliothèques (MIT), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: NetSurf <netsurf-browser@users.noreply.github.com>` |
 | Egalitarias (windows-clone / WinClone) | Idée du découpage chargeur PE noyau + `WIN32.DLL` (`docs/system/WIN32.md`) ; aucun fichier recopié | `Co-authored-by: Egalitarias <Egalitarias@users.noreply.github.com>` |
+| toybox (Rob Landley et contributeurs ; Android Open Source Project pour `xxd.c` / `readelf.c`) | Applets `/bin/tb` dans `src/user/toy/` (0BSD, voir `vendor/toybox/LICENSE.txt`) | `Co-authored-by: Rob Landley (toybox) <rob@landley.net>` |
 | Claude | Toujours ajouté comme co-auteur | `Co-authored-by: Claude <noreply@anthropic.com>` |
 
 Règle pour tout nouveau lot : si le commit touche du code ou des ressources

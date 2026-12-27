@@ -28,7 +28,11 @@
 #include "serial.h"
 
 #define TAR_BLOCK        512u
-#define INITRD_MAX_FILES 256u
+/* 512 entries: the 0.1.608 initrd carries 277 regular files (the rootfs
+ * plus the /bin userland, /lib, /games and now the 21 /bin/tb applets), which
+ * overflowed the old 256-entry table and silently dropped /tmp/toytest.sh and
+ * everything packed after it. */
+#define INITRD_MAX_FILES 512u
 
 struct tar_header {
     char name[100];
