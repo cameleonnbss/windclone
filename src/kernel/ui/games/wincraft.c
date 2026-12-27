@@ -2658,14 +2658,15 @@ static void key_place_or_use(void)
         return;
     }
     /* a torch clicked on a side face leans on that wall: the placed block
-     * records which neighbour holds it (the clicked face normal). Clicked on
-     * a floor or a ceiling it stays the free-standing floor torch. */
+     * records which neighbour holds it. The face normal points from the wall
+     * toward the new cell, so the wall is in the -normal direction. Clicked
+     * on a floor or a ceiling it stays the free-standing floor torch. */
     uint8_t place = (uint8_t)sel;
     if (sel == WC_B_TORCH && tny == 0) {
-        if (tnx == 1) place = WC_B_TORCH_PX;
-        else if (tnx == -1) place = WC_B_TORCH_NX;
-        else if (tnz == 1) place = WC_B_TORCH_PZ;
-        else if (tnz == -1) place = WC_B_TORCH_NZ;
+        if (tnx == -1) place = WC_B_TORCH_PX;
+        else if (tnx == 1) place = WC_B_TORCH_NX;
+        else if (tnz == -1) place = WC_B_TORCH_PZ;
+        else if (tnz == 1) place = WC_B_TORCH_NZ;
     }
     set_block_raw(nx, ny, nz, place);
     record_edit(nx, ny, nz, place);
