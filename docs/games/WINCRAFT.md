@@ -538,6 +538,19 @@ compilations en parallèle) avait échoué à la pose de la porte par
 désynchronisation des entrées puis à la reprise, sans que l'échec se
 reproduise sur cette passe finale.
 
+Le lot 0.1.627 (icônes du HUD, logo, contour de sélection et halo du soleil
+en vraies images, captures de preuve) est livré dans l'ISO 0.1.627, sans fusion
+avec main depuis 0.1.626 : `make` et `make test-cxx` sont verts
+(`toybox_tests: 60 checks ok`, tests WinCraft hôtes OK).
+Résultat E2E sur l'ISO 0.1.627 finale (2026-12-27) : 74 PASS / 2 échecs
+(`wincraft-test: 2 failure(s)`), tous deux dus à l'hôte partagé très lent
+(5 à 9 images/s pendant la passe) : `frame rate below 20 fps: [7, 9, 7, 6, 8,
+7, 5]` et `day/night cycle reaches night` (aucune ligne `wincraft: night` en
+70 s). Les 74 autres vérifications passent avec les nouvelles icônes, le
+nouveau logo, le contour et le halo : casse et pose de blocs, recettes,
+établi, coffre, four, porte, torche, sauvegarde et rechargement exact,
+plein écran, lancement depuis le menu Démarrer. Aucun seuil n'a été baissé.
+
 ## Captures
 
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
