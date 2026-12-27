@@ -47,8 +47,8 @@ The 0.1.430 set (beta):
 | `notepad.png` | Notepad |
 | `paint.png` | Paint |
 | `github.png` | Browser showing github.com over HTTPS with a verified certificate |
-| `youtube.png` | Browser showing the YouTube home page with its video grid |
-| `youtube-play.png` | Video player decoding a real YouTube DASH stream (H.264 video, separate AAC audio) |
+| `youtube.png` | Browser showing the YouTube home page with its video grid (real WindClone screen capture, `captures/youtube-home.png`) |
+| `youtube-play.png` | Browser showing the YouTube watch page with the decoded video picture and title (real WindClone screen capture, `captures/youtube-watch.png`) |
 | `installer-sans-disque.png` | Installer: no ATA/AHCI disk detected |
 | `installer-disque.png` | Installer: choosing the target disk |
 | `installer-termine.png` | Installer: installation complete, disk boots without the CD |

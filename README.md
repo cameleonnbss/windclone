@@ -103,8 +103,8 @@ until the first stable 1.0.
 | **Notepad** — open and save text files. | **Paint** — drawing canvas and tools. |
 | ![Browser showing github.com over HTTPS with a verified certificate](docs/screenshots/github.png) | ![Browser showing the YouTube home page with its video grid](docs/screenshots/youtube.png) |
 | **Browser** — github.com over HTTPS, certificate verified. | **Browser** — YouTube home page with video grid. |
-| ![Video player decoding a real YouTube DASH stream](docs/screenshots/youtube-play.png) | |
-| **Video player** — real YouTube DASH stream (H.264 video and separate AAC audio). | |
+| ![Browser showing the YouTube watch page with the video picture](docs/screenshots/youtube-play.png) | |
+| **Browser** — YouTube watch page: video picture, title and playback bar. | |
 
 ### Installer, accounts and security
 
