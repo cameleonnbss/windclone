@@ -272,23 +272,57 @@ the shared library loader, `/bin/texttest` covers `sed` and `grep`
 
 ## `/bin/sh`
 
-`src/user/sh.c` is a freestanding POSIX-style shell compiled like every other
-C program in userland. It supports:
+`src/user/sh.c` is a freestanding POSIX-style shell (0.1.594) compiled like
+every other C program in userland. It parses a script into an AST (fixed
+pools, no malloc) and runs it in the same process model (fork/exec/wait,
+pipes, process groups). It supports:
 
-- words and quoting (`'...'`, `"..."`, backslash);
-- variables, `$NAME`, `${NAME}`, `$?`, `$$`, `$0`, `$!`, and `export NAME=VALUE`;
-- `PATH` lookup with `fork`/`exec`/`wait`; environment passed to children;
-- redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1`;
-- pipelines up to 8 stages (`a | b | c`);
-- lists `;`, newline, `&&` and `||`;
-- `*` and `?` globbing through `readdir`;
+- if / elif / else / fi, brace groups `{ ...; }`, subshells `( ... )`;
+- `for name in words`, `while`, `until`, `break`, `continue`, `return`;
+- `case WORD in pat|pat) ... ;; esac` with `*`, `?`, `[..]` patterns;
+- functions `name() { ...; }` with positional parameters `$1`..`$9`, `$#`,
+  `$@`, `$*`, `shift`, `$0`, `$$`, `$!`, and `local NAME=VALUE` (saved and
+  restored on return, recursive calls up to depth 8);
+- quoting: `'...'`, `"..."`, backslash; field splitting of unquoted
+  expansions on spaces/tabs/newlines (the `IFS` variable is not consulted);
+  `*`, `?`, `[..]` globbing through `readdir`, sorted like POSIX shells;
+- expansions: `$NAME`, `${NAME}`, `${NAME:-def}`, `${NAME:=def}`,
+  `${NAME:+alt}`, `${NAME:?msg}`, `${#NAME}`, `${NAME#pat}`,
+  `${NAME##pat}`, `${NAME%pat}`, `${NAME%%pat}` (substring `${NAME:off:len}`
+  is not implemented), `$(...)` and backticks (run in a subshell, output captured through a
+  temporary file), `$((...))` arithmetic (decimal/octal/hex, `+ - * / %`,
+  comparisons, `&& || !`, bitwise/shift operators, ternary `?:`,
+  assignments `= += -= ...`, variables by name and `$`-prefixed values);
+- variables, `export NAME=VALUE`, `unset`, prefix assignments
+  `VAR=val cmd`, environment passed to children;
+- redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1` on simple commands,
+  functions, builtins, brace groups and subshells;
+- pipelines up to 8 stages (`a | b | c`) and lists `;`, newline, `&&`, `||`;
+- `set -e` (`errexit`, with the POSIX exceptions for conditions of
+  `if`/`while`/`until`, `&&`/`||` left operands and negated commands),
+  `set -x` traces if accepted by `set`, `$?` exit status of every command
+  and of command substitution assignments;
+- `exit [N]`, `eval`, `. file` / `source file` (read from the VFS);
+- `trap 'cmd' EXIT` (also INT/TERM/HUP handlers), run on shell exit and at
+  the end of a command-substitution subshell;
+- `read [-r] NAME...` and the built-ins `cd`, `pwd`, `export`, `echo`,
+  `exit`, `unset`, `true`, `false`, `:`, `umask`, `jobs`, `fg`, `bg`,
+  `wait`, `set`, `shift`, `trap`, `eval`, `source`, `.`;
 - job control in pipelines and interactive mode: `cmd &`, `jobs`, `fg [n]`,
   `bg [n]`; each job runs in its own process group and `Ctrl+C` in an
   interactive shell window sends `SIGINT` to the foreground group;
-- built-ins `cd`, `pwd`, `export`, `echo`, `exit`, `unset`, `true`, `false`,
-  `umask`, `jobs`, `fg`, `bg`;
 - modes: `-c "script"`, script file, piped/stdin script, interactive loop
   loading `/etc/profile`.
+
+Proof: the pure helpers (`src/user/sh_core.h`: wildcard matching, pattern
+trimming, arithmetic evaluator, field splitting) are covered by
+`tests/cxx/sh_core_test.c` (`sh_core_test`, 52 checks), and the complete shell
+binary is compiled a second time for the host (`-DWC_HOST`) with a POSIX
+syscall shim in `tests/host/wc_host.c` and launcher `tests/host/sh_host.c`;
+`tests/host/sh_tests.sh` runs 41 scripted cases against it (`make test-cxx`,
+target `build/sh_host`). `rootfs/tmp/shelltest.sh` exercises 22 checks inside
+the ISO through the QEMU scenario `shelltest` (`tools/qemu/qemu-desktop.py`,
+wrapper `tools/tests/shell-e2e.py`).
 
 ## Python: `/bin/mpy` (MicroPython 1.24.1)
 

@@ -257,6 +257,25 @@ static inline int cub_printf(char *out, int cap, const char *fmt,
     if (cap <= 0)
         return -1;
     for (const char *p = fmt; *p != '\0'; p++) {
+        if (*p == '\\') {
+            char e = p[1];
+            if (e == '\0') {
+                if (cub_putc(out, cap, &o, '\\') != 0) { out[o] = '\0'; return -1; }
+                break;
+            }
+            p++;
+            char c = e;
+            if (e == 'n') c = '\n';
+            else if (e == 't') c = '\t';
+            else if (e == 'r') c = '\r';
+            else if (e == 'a') c = '\a';
+            else if (e == 'b') c = '\b';
+            else if (e == 'f') c = '\f';
+            else if (e == 'v') c = '\v';
+            else if (e == 'e') c = 27;
+            if (cub_putc(out, cap, &o, c) != 0) { out[o] = '\0'; return -1; }
+            continue;
+        }
         if (*p != '%') {
             if (cub_putc(out, cap, &o, *p) != 0) { out[o] = '\0'; return -1; }
             continue;

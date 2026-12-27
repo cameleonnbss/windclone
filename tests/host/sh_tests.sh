@@ -1,0 +1,146 @@
+#!/bin/sh
+# Host functional tests for /bin/sh (0.1.593).
+# Usage: tests/host/sh_tests.sh [path-to-sh-host-binary]
+# Each case runs the shell under the host shim (tests/host/wc_host.c) and
+# compares stdout and exit status with the POSIX shell behaviour.
+SH=${1:-build/sh_host}
+case "$SH" in /*) ;; *) SH="$PWD/$SH" ;; esac
+TMP=${TMPDIR:-/tmp}/wc_sh_tests_$$
+mkdir -p "$TMP" || exit 1
+trap 'rm -rf "$TMP"' EXIT
+pass=0
+fail=0
+
+# run <name> <expected-status> <expected-stdout> <script>
+run() {
+    name=$1; est=$2; eout=$3; script=$4
+    out=$(PATH=/usr/bin:/bin "$SH" -c "$script" </dev/null 2>"$TMP/err")
+    st=$?
+    if [ "$st" != "$est" ] || [ "$out" != "$eout" ]; then
+        fail=$((fail + 1))
+        echo "FAIL $name: status=$st (want $est)"
+        echo "  got : $(printf '%s' "$out" | tr '\n' '|')"
+        echo "  want: $(printf '%s' "$eout" | tr '\n' '|')"
+        sed 's/^/  err : /' "$TMP/err"
+    else
+        pass=$((pass + 1))
+    fi
+}
+
+run if_elif 0 'big
+mid' 'x=5; if [ "$x" -gt 9 ]; then echo big; elif [ "$x" -gt 3 ]; then echo big; elif [ "$x" -gt 1 ]; then echo mid; else echo small; fi
+x=2; if [ "$x" -gt 9 ]; then echo big; elif [ "$x" -gt 3 ]; then echo big; elif [ "$x" -gt 1 ]; then echo mid; else echo small; fi'
+
+run for_list 0 'a
+b
+c' 'for x in a b c; do echo $x; done'
+
+run for_break_continue 0 'n1
+n3' 'for i in 1 2 3 4; do if [ $i = 2 ]; then continue; fi; if [ $i = 4 ]; then break; fi; echo n$i; done'
+
+run while_loop 0 'w0
+w1
+w2' 'i=0; while [ $i -lt 3 ]; do echo w$i; i=$((i+1)); done'
+
+run until_loop 0 'u0
+u1' 'i=0; until [ $i -ge 2 ]; do echo u$i; i=$((i+1)); done'
+
+run case_patterns 0 'A
+other
+dot' 'for x in alpha beta .hidden; do case $x in a*) echo A;; .*) echo dot;; *) echo other;; esac; done'
+
+run case_alt 0 'yes
+no' 'for x in 7 9; do case $x in 1|2|7) echo yes;; *) echo no;; esac; done'
+
+run func_params 0 '3 p1 p2 p3 p1 p2 p3' 'f() { echo $# $1 $2 $3 "$@"; }; f p1 p2 p3'
+
+run func_local_return 0 'in
+rc=3 x=out' 'f() { local x=in; echo $x; return 3; }; x=out; f; echo rc=$? x=$x'
+
+run func_recursive 0 '120' 'f() { if [ $1 -le 1 ]; then echo 1; return; fi; echo $(( $1 * $(f $(( $1 - 1 ))) )); }; f 5'
+
+run redir_write_append 0 'one
+two' 'echo one > '"$TMP"'/f1; echo two >> '"$TMP"'/f1; cat '"$TMP"'/f1'
+
+run redir_input 0 'hello' 'echo hello > '"$TMP"'/f2; cat < '"$TMP"'/f2'
+
+run redir_stderr 0 'CAT' 'cat /nonexistent_zzz 2>'"$TMP"'/f3; cat '"$TMP"'/f3 | tr a-z A-Z | cut -d: -f1'
+
+run redir_2to1 0 'merged' 'echo merged 2>&1 >'"$TMP"'/f4; cat '"$TMP"'/f4'
+
+run redir_2to1_both 0 'both' '{ echo both; cat /nonexistent_zzz; } >'"$TMP"'/f5 2>&1; cat '"$TMP"'/f5 | head -n 1'
+
+run pipe_two 0 'A B C' 'echo a b c | tr a-z A-Z | tr -d ""'
+
+run pipe_three 0 'HELLO' 'printf "hello\n" | tr a-z A-Z | head -n 1'
+
+run pipe_read 0 'La
+Lb' 'printf "a\nb\n" | while read w; do echo L$w; done'
+run read_file 0 'x1 y2' 'printf "x1 y2\n" > '"$TMP"'/rd; read a b < '"$TMP"'/rd; echo $a $b'
+
+run cmdsub 0 'a b
+c d' 'echo $(echo a b); echo "$(echo c d)"'
+
+run backticks 0 'abc' 'echo `echo abc`'
+
+run arith 0 '14
+7
+1' 'echo $((2+3*4)); echo $(( (2+5) )); echo $((10/10))'
+
+run arith_vars 0 '9' 'x=4; echo $((x + 5))'
+
+run param_default 0 'def val
+val' 'echo ${unset:-def} ${unset2:=val}; echo ${unset2}'
+
+run param_trim 0 'tar.gz gz file.tar file' 'v=file.tar.gz; echo ${v#*.} ${v##*.} ${v%.*} ${v%%.*}'
+
+run param_len 0 '3' 'v=abc; echo ${#v}'
+
+run quoting 0 'a b|c d|e f' 'x="c d"; echo "a b|$x|e f"'
+
+run field_split 0 '[a]
+[b]
+[c]
+<a b c>' 'x="a b c"; for w in $x; do echo "[$w]"; done; for w in "$x"; do echo "<$w>"; done'
+
+run set_e 1 '' 'set -e; false; echo NO'
+
+run set_e_cond 0 'AFTER' 'set -e; false && echo NO; echo AFTER'
+
+run status_var 0 '1
+0' 'false; echo $?; true; echo $?'
+
+run exit_code 7 '' 'exit 7'
+
+run exit_code_sub 0 'sub=7' '(exit 7); echo sub=$?'
+
+run trap_exit 0 'hi
+bye' 'trap "echo bye" EXIT; echo hi'
+
+run source_dot 0 'fromsrc=42
+sourced=42' 'printf "v=42\necho fromsrc=\$v\n" > '"$TMP"'/src.sh; . '"$TMP"'/src.sh; echo sourced=$v'
+
+run eval_builtin 0 'evaly=9
+y=9' 'eval "y=9; echo evaly=\$y"; echo y=9'
+
+run globbing 0 '1.txt 2.txt' 'mkdir '"$TMP"'/g; : > '"$TMP"'/g/1.txt; : > '"$TMP"'/g/2.txt; : > '"$TMP"'/g/z.log; cd '"$TMP"'/g; echo *.txt'
+
+
+run brace_group 0 'brace' 'true && { echo brace; }'
+
+run shift_args 0 'p2 1' 'set -- p1 p2; shift; echo $1 $#'
+
+run exit_status_pipe 0 '0' 'true | true; echo $?'
+
+# interactive-style stdin: script on stdin
+out=$(printf 'echo stdin-ok\nexit 0\n' | PATH=/usr/bin:/bin "$SH" 2>"$TMP/err")
+st=$?
+if [ "$st" = 0 ] && [ "$out" = "stdin-ok" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1))
+    echo "FAIL stdin_script: status=$st out=[$out]"
+fi
+
+echo "sh host tests: $pass passed, $fail failed"
+[ "$fail" = 0 ]

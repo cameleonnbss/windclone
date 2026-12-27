@@ -161,3 +161,7 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 ## Lot 0.1.592 (jeux : scores et sauvegardes disque)
 
 - Aucune ressource tierce ajoutee : sauvegarde `/tetris.save` et `/solitaire.save`, couche VFS d'ecriture/lecture des fichiers DOOM, test `games-save-test.py` et captures sont du code/produit WindClone (MIT). Le moteur DOOM (`vendor/doom`, GPL-2.0) et le WAD Freedoom (BSD modifiee) restent ceux credites plus haut ; `vendor/doom/m_config.c` (GPL-2.0) est modifie pour ecrire et relire le fichier de configuration sur le VFS persistant.
+
+## Lot 0.1.594 (shell POSIX)
+
+- Aucune ressource tierce ajoutee : le shell `/bin/sh` (analyseur AST, interpreteur, expansions, redirections, pipes, fonctions, trap, `read`), `src/user/sh_core.h`, le shim d'appels systeme hote `tests/host/wc_host.c`, les tests `tests/cxx/sh_core_test.c`, `tests/host/sh_tests.sh`, `rootfs/tmp/shelltest.sh` et le scenario QEMU `shelltest` sont du code original WindClone (MIT). Le comportement suit la specification POSIX (IEEE Std 1003.1) sans code copie ; l'applet `[` ajoutee a `src/user/cu.c` est egalement du code original (MIT).

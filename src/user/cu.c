@@ -1435,7 +1435,16 @@ void _start(int argc, char **argv)
     else if (wc_streq(name, "mktemp")) rc = t_mktemp(argc, argv);
     else if (wc_streq(name, "seq")) rc = t_seq(argc, argv);
     else if (wc_streq(name, "printf")) rc = t_printf(argc, argv);
-    else if (wc_streq(name, "test")) rc = t_test(argc, argv);
+    else if (wc_streq(name, "test") || wc_streq(name, "[")) {
+        if (wc_streq(name, "[")) {
+            if (argc < 2 || !wc_streq(argv[argc - 1], "]")) {
+                err("[: missing ]\n");
+                wc_exit(2);
+            }
+            argc--;
+        }
+        rc = t_test(argc, argv);
+    }
     else if (wc_streq(name, "uniq")) rc = t_uniq(argc, argv);
     else if (wc_streq(name, "cut")) rc = t_cut(argc, argv);
     else if (wc_streq(name, "tr")) rc = t_tr(argc, argv);
