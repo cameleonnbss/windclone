@@ -231,6 +231,7 @@ struct window {
     int pid;                   /* the launched program's pid (window marker) */
     int desktop;               /* virtual desktop index, -1 = all desktops    */
     int fullscreen;            /* true fullscreen program window (no chrome) */
+    int frameless;             /* browser window: draws its own Edge title strip */
     int fx, fy, fw, fh;        /* geometry saved while fullscreen            */
     int fs_prev_max;           /* maximised state before entering fullscreen */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
@@ -794,7 +795,7 @@ static void set_maximised(struct window *w, int on, int W, int H)
 static void program_content_rect(const struct window *w, int *x, int *y,
                                  int *cw, int *ch)
 {
-    if (w->fullscreen) {
+    if (w->fullscreen || w->frameless) {
         *x = w->x; *y = w->y; *cw = w->w; *ch = w->h;
     } else {
         *x = w->x + 14; *y = w->y + TITLE_H + 12;
@@ -939,6 +940,37 @@ int desktop_toggle_fullscreen(int pid)
         return on;
     }
     return -1;
+}
+
+static uint64_t anim_clock(void);
+
+int desktop_window_caption(int pid, int action)
+{
+    int W = gfx_width(), H = gfx_height();
+    for (int i = 0; i < WIN_TOTAL; i++) {
+        struct window *w = &wins[i];
+        if (!w->open || w->kind != WIN_PROGRAM || w->pid != pid)
+            continue;
+        if (action == 0) {
+            if (w->min) return 0;
+            w->min = 1;
+            w->anim_min = anim_clock();
+            w->paint_close = 0;
+            klog("wm: window minimised");
+            serial_write("wm: min start tick ");
+            serial_write_dec(w->anim_min);
+            serial_write("\n");
+            return 0;
+        }
+        if (action == 1) {
+            if (w->fullscreen)
+                desktop_toggle_fullscreen(pid);
+            else
+                set_maximised(w, !w->max, W, H);
+            return w->max ? 1 : 0;
+        }
+    }
+    return -WC_ENOENT;
 }
 
 int desktop_pointer_info(int pid, struct wc_pointer_info *out)
@@ -1344,7 +1376,7 @@ static int hover_resize_edge(int mx, int my)
             continue;
         if (w->max)
             return RS_NONE;
-        if (my < w->y + TITLE_H) {
+        if (!w->frameless && my < w->y + TITLE_H) {
             if (my < w->y + RESIZE_EDGE) {
                 int m = RS_TOP;
                 if (mx < w->x + RESIZE_EDGE)         m |= RS_LEFT;
@@ -3506,7 +3538,7 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
-    if (!w->fullscreen) {
+    if (!w->fullscreen && !w->frameless) {
         uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
                          : front ? C_ACCENT_DEEP : C_TITLE;
         /* Real Mica / Acrylic (0.1.605): the caption is not a flat slab. The
@@ -3620,9 +3652,9 @@ static void draw_window(const struct window *w, int front)
      * the body and put back afterwards, so a partial repaint still works. */
     int qx, qy, qw, qh;
     gfx_get_clip(&qx, &qy, &qw, &qh);
-    int bx0 = w->x + 1, by0 = w->fullscreen ? w->y : w->y + TITLE_H;
+    int bx0 = w->x + 1, by0 = (w->fullscreen || w->frameless) ? w->y : w->y + TITLE_H;
     int bx1 = w->x + w->w - 1, by1 = w->y + w->h - 1;
-    if (w->fullscreen) { bx0 = w->x; bx1 = w->x + w->w; }
+    if (w->fullscreen || w->frameless) { bx0 = w->x; bx1 = w->x + w->w; }
     if (bx0 < qx) bx0 = qx;
     if (by0 < qy) by0 = qy;
     if (bx1 > qx + qw) bx1 = qx + qw;
@@ -3710,6 +3742,8 @@ static void draw_window(const struct window *w, int front)
     else if (w->kind == WIN_PROGRAM) {
         int px, py, pw, ph;
         program_content_rect(w, &px, &py, &pw, &ph);
+        if (w->frameless)
+            gfx_fill(px, py, pw, ph, gfx_rgb(0x20, 0x20, 0x20));
         if (w->fullscreen)
             shell_program_draw_fill(w->slot, px, py, pw, ph);
         else
@@ -7355,7 +7389,7 @@ static void handle_right_press(int mx, int my, int W, int H)
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + w->h)
             continue;
-        if (my < w->y + TITLE_H) {
+        if (!w->frameless && my < w->y + TITLE_H) {
             id = order[i];
             if (title_button_at(w, mx, my) == BTN_MAX && !settings_mt_snap()) {
                 serial_write("wm: maximize right click\n");
@@ -12137,7 +12171,7 @@ static void handle_press(int mx, int my, int W, int H)
         struct window *w = &wins[id];
         if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
             continue;
-        if (w->fullscreen)
+        if (w->fullscreen || w->frameless)
             continue;
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + TITLE_H)
@@ -13036,6 +13070,7 @@ void wm_open_program(int slot, int pid)
     int n = id - WIN_FIXED;
     struct window *w = &wins[id];
 
+    w->frameless = 0;
     w->w = PROG_W;  w->h = PROG_H;
     /* The browser and the video player get a larger canvas: their images are
      * scaled into the window body, so a roomier window is a bigger picture. */
@@ -13044,13 +13079,18 @@ void wm_open_program(int slot, int pid)
         if (nm != NULL && strcmp(nm, "vidplay") == 0) {
             w->w = 560; w->h = 360;
         } else if (nm != NULL && strcmp(nm, "browser") == 0) {
-            w->w = 640; w->h = 420;
+            w->w = 612; w->h = 368; w->frameless = 1;
         }
     }
     if (w->w > W - 40) w->w = W - 40;
     if (w->h > H - TASKBAR_H - 20) w->h = H - TASKBAR_H - 20;
-    w->x = 150 + n * 24;
-    w->y = 56 + n * 22;
+    if (w->frameless) {
+        w->x = 150 + n * 24 + 14;
+        w->y = 56 + n * 22 + 50;
+    } else {
+        w->x = 150 + n * 24;
+        w->y = 56 + n * 22;
+    }
     clamp_to_desktop(w, W, H);
     w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
     w->title = shell_program_name(slot);
