@@ -67,6 +67,7 @@ static char shell_user[32];
 static char fat_cwd_path[96];
 static uint16_t fat_cwd_cluster = 0;
 static int shell_path(const char *in, char *out, int cap);
+static int batch_run(char *work, int len);
 static int  ps_mode;
 #define LINE_H     GFX_MONO_LINE_H
 #define GLYPH_W    GFX_MONO_ADVANCE  /* fixed 8 px cell of the monospace atlas */
@@ -8653,11 +8654,33 @@ static void cmd_schtasks(int argc, const char *const *argv)
         return;
     }
     if (ci_equal(op, "/run")) {
-        put_line("SCHTASKS /RUN: SIMULATION - AUCUNE EXECUTION PLANIFIEE.");
-        serial_write("shell: schtasks run simulate-noop task=");
+        if (name[0] == '\0') {
+            put_line("SCHTASKS /RUN: /TN REQUIS.");
+            serial_write("shell: schtasks run refused - missing tn\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        int idx = task_lookup(name);
+        if (idx < 0) {
+            put_line("SCHTASKS /RUN: TACHE INTROUVABLE.");
+            serial_write("shell: schtasks run missing task=");
+            serial_write(name);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        char tcmd[48];
+        int tl = 0;
+        for (; task_cmd[idx][tl] && tl < 47; tl++) tcmd[tl] = task_cmd[idx][tl];
+        tcmd[tl] = '\0';
+        serial_write("shell: schtasks run task=");
         serial_write(name);
-        serial_write("\n");
-        shell_set_errorlevel(1);
+        serial_write(" cmd=");
+        serial_write(tcmd);
+        serial_write(" real=1 hive=" TASK_HIVE "\n");
+        put_line("SCHTASKS: EXECUTION REELLE DE LA TACHE PAR LE SHELL.");
+        batch_run(tcmd, tl);
+        shell_set_errorlevel(last_errorlevel);
         return;
     }
     put_line("SCHTASKS: OPTION NON PRISE EN CHARGE - /QUERY, /CREATE, /DELETE.");
@@ -8665,14 +8688,315 @@ static void cmd_schtasks(int argc, const char *const *argv)
     shell_set_errorlevel(1);
 }
 
+#define NET_MAX 16
+#define NET_HIVE "/net.hive"
+static char net_user[NET_MAX][24];
+static char net_pass[NET_MAX][24];
+static int net_ucount;
+static char net_mem_grp[NET_MAX][20];
+static char net_mem_user[NET_MAX][24];
+static int net_mcount;
+static int net_loaded;
+
+static int net_group_known(const char *g)
+{
+    return ci_equal(g, "Administrators") || ci_equal(g, "Users") || ci_equal(g, "Guests");
+}
+
+static int net_user_lookup(const char *name)
+{
+    for (int i = 0; i < net_ucount; i++)
+        if (ci_equal(net_user[i], name)) return i;
+    return -1;
+}
+
+static int net_mem_lookup(const char *grp, const char *user)
+{
+    for (int i = 0; i < net_mcount; i++)
+        if (ci_equal(net_mem_grp[i], grp) && ci_equal(net_mem_user[i], user)) return i;
+    return -1;
+}
+
+static void net_save(void)
+{
+    int fd = vfs_open_flags(NET_HIVE, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    for (int i = 0; i < net_ucount; i++) {
+        char row[96];
+        int n = 0;
+        row[n++] = 'u'; row[n++] = '|';
+        for (int k = 0; net_user[i][k] && n < 70; k++) row[n++] = net_user[i][k];
+        row[n++] = '|';
+        for (int k = 0; net_pass[i][k] && n < 90; k++) row[n++] = net_pass[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    for (int i = 0; i < net_mcount; i++) {
+        char row[96];
+        int n = 0;
+        row[n++] = 'm'; row[n++] = '|';
+        for (int k = 0; net_mem_grp[i][k] && n < 70; k++) row[n++] = net_mem_grp[i][k];
+        row[n++] = '|';
+        for (int k = 0; net_mem_user[i][k] && n < 90; k++) row[n++] = net_mem_user[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    vfs_close(fd);
+    disk_save();
+}
+
+static void net_load(void)
+{
+    if (net_loaded)
+        return;
+    net_loaded = 1;
+    int fd = vfs_open(NET_HIVE);
+    if (fd < 0)
+        return;
+    static char buf[2048];
+    int got = (int)vfs_read(fd, buf, sizeof buf - 1);
+    vfs_close(fd);
+    if (got <= 0)
+        return;
+    buf[got] = '\0';
+    int pos = 0;
+    while (pos < got) {
+        int st = pos;
+        while (pos < got && buf[pos] != '\n') pos++;
+        int en = pos;
+        if (pos < got && buf[pos] == '\n') pos++;
+        if (en > st && buf[en - 1] == '\r') en--;
+        if (en - st < 4) continue;
+        int p1 = -1;
+        for (int i = st + 2; i < en; i++) {
+            if (buf[i] == '|') { p1 = i; break; }
+        }
+        if (buf[st + 1] != '|' || p1 < 0) continue;
+        int alen = p1 - (st + 2);
+        int blen = en - p1 - 1;
+        if (alen <= 0 || alen > 23 || blen <= 0 || blen > 23) continue;
+        if (buf[st] == 'u' && net_ucount < NET_MAX) {
+            int idx = net_ucount++;
+            for (int i = 0; i < alen; i++) net_user[idx][i] = buf[st + 2 + i];
+            net_user[idx][alen] = '\0';
+            for (int i = 0; i < blen; i++) net_pass[idx][i] = buf[p1 + 1 + i];
+            net_pass[idx][blen] = '\0';
+        } else if (buf[st] == 'm' && net_mcount < NET_MAX) {
+            int idx = net_mcount++;
+            for (int i = 0; i < alen; i++) net_mem_grp[idx][i] = buf[st + 2 + i];
+            net_mem_grp[idx][alen] = '\0';
+            for (int i = 0; i < blen; i++) net_mem_user[idx][i] = buf[p1 + 1 + i];
+            net_mem_user[idx][blen] = '\0';
+        }
+    }
+}
+
 static void cmd_net(int argc, const char *const *argv)
 {
     const char *sub = argc >= 2 ? argv[1] : "";
-    put_line("NET: SIMULATION LOCALE (PAS DE DOMAINE NI DE PARTAGE WINDOWS).");
+    net_load();
     if (ci_equal(sub, "user")) {
-        put_line("COMPTES LOCAUX : root, user (VFS /etc/accounts).");
-        serial_write("shell: net user simulate local-accounts\n");
-    } else if (ci_equal(sub, "start")) {
+        if (argc < 3) {
+            put_line("NET: COMPTES LOCAUX WINCLONE (TABLE PERSISTANTE /NET.HIVE).");
+            put_line("COMPTES LOCAUX : root, user (VFS /etc/accounts).");
+            serial_write("shell: net user simulate local-accounts\n");
+            for (int i = 0; i < net_ucount; i++) {
+                put_line(net_user[i]);
+                serial_write("shell: net user account name=");
+                serial_write(net_user[i]);
+                serial_write(" hive=" NET_HIVE "\n");
+            }
+            serial_write("shell: net user list count=");
+            serial_write_dec((uint64_t)net_ucount);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        const char *name = argv[2];
+        int add = 0, del = 0;
+        for (int i = 3; i < argc; i++) {
+            if (ci_equal(argv[i], "/add")) add = 1;
+            else if (ci_equal(argv[i], "/delete")) del = 1;
+        }
+        if (add) {
+            const char *pw = (argc >= 4 && argv[3][0] != '/') ? argv[3] : "";
+            int idx = net_user_lookup(name);
+            if (idx < 0) {
+                if (net_ucount >= NET_MAX) {
+                    put_line("NET USER: TABLE PLEINE.");
+                    serial_write("shell: net user add refused - table full\n");
+                    shell_set_errorlevel(1);
+                    return;
+                }
+                idx = net_ucount++;
+                int n = 0;
+                for (; name[n] && n < 23; n++) net_user[idx][n] = name[n];
+                net_user[idx][n] = '\0';
+            }
+            int n = 0;
+            for (; pw[n] && n < 23; n++) net_pass[idx][n] = pw[n];
+            net_pass[idx][n] = '\0';
+            net_save();
+            put_line("COMMANDE REUSSIE.");
+            serial_write("shell: net user add name=");
+            serial_write(name);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        if (del) {
+            int idx = net_user_lookup(name);
+            if (idx < 0) {
+                put_line("NET USER: COMPTE INTROUVABLE.");
+                serial_write("shell: net user delete missing name=");
+                serial_write(name);
+                serial_write("\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            for (int i = idx; i + 1 < net_ucount; i++) {
+                memcpy(net_user[i], net_user[i + 1], sizeof net_user[i]);
+                memcpy(net_pass[i], net_pass[i + 1], sizeof net_pass[i]);
+            }
+            net_ucount--;
+            for (int i = 0; i < net_mcount; ) {
+                if (ci_equal(net_mem_user[i], name)) {
+                    for (int k = i; k + 1 < net_mcount; k++) {
+                        memcpy(net_mem_grp[k], net_mem_grp[k + 1], sizeof net_mem_grp[k]);
+                        memcpy(net_mem_user[k], net_mem_user[k + 1], sizeof net_mem_user[k]);
+                    }
+                    net_mcount--;
+                } else i++;
+            }
+            net_save();
+            put_line("COMMANDE REUSSIE.");
+            serial_write("shell: net user delete name=");
+            serial_write(name);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        int idx = net_user_lookup(name);
+        if (idx < 0) {
+            put_line("NET USER: COMPTE INTROUVABLE.");
+            serial_write("shell: net user query missing name=");
+            serial_write(name);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        put_line(name);
+        put_line("Le mot de passe est enregistre dans la table simulee.");
+        serial_write("shell: net user query name=");
+        serial_write(name);
+        serial_write(" hive=" NET_HIVE "\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    if (ci_equal(sub, "localgroup")) {
+        if (argc < 3) {
+            put_line("GROUPES LOCAUX WINCLONE : Administrators, Users, Guests.");
+            for (int g = 0; g < 3; g++) {
+                const char *gn = g == 0 ? "Administrators" : (g == 1 ? "Users" : "Guests");
+                serial_write("shell: net localgroup list group=");
+                serial_write(gn);
+                serial_write(" hive=" NET_HIVE "\n");
+            }
+            shell_set_errorlevel(0);
+            return;
+        }
+        const char *grp = argv[2];
+        if (!net_group_known(grp)) {
+            put_line("NET LOCALGROUP: GROUPE INTROUVABLE.");
+            serial_write("shell: net localgroup missing group=");
+            serial_write(grp);
+            serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        const char *user = (argc >= 4 && argv[3][0] != '/') ? argv[3] : NULL;
+        int add = 0, del = 0;
+        for (int i = 3; i < argc; i++) {
+            if (ci_equal(argv[i], "/add")) add = 1;
+            else if (ci_equal(argv[i], "/delete")) del = 1;
+        }
+        if (add || del) {
+            if (user == NULL) {
+                put_line("NET LOCALGROUP: NOM D'UTILISATEUR REQUIS.");
+                shell_set_errorlevel(1);
+                return;
+            }
+            if (add) {
+                if (net_user_lookup(user) < 0) {
+                    put_line("NET LOCALGROUP: COMPTE INTROUVABLE.");
+                    serial_write("shell: net localgroup add refused - no user\n");
+                    shell_set_errorlevel(1);
+                    return;
+                }
+                if (net_mem_lookup(grp, user) < 0) {
+                    if (net_mcount >= NET_MAX) {
+                        put_line("NET LOCALGROUP: TABLE PLEINE.");
+                        shell_set_errorlevel(1);
+                        return;
+                    }
+                    int idx = net_mcount++;
+                    int n = 0;
+                    for (; grp[n] && n < 19; n++) net_mem_grp[idx][n] = grp[n];
+                    net_mem_grp[idx][n] = '\0';
+                    n = 0;
+                    for (; user[n] && n < 23; n++) net_mem_user[idx][n] = user[n];
+                    net_mem_user[idx][n] = '\0';
+                }
+                net_save();
+                put_line("COMMANDE REUSSIE.");
+                serial_write("shell: net localgroup add group=");
+                serial_write(grp);
+                serial_write(" user=");
+                serial_write(user);
+                serial_write(" hive=" NET_HIVE "\n");
+                shell_set_errorlevel(0);
+                return;
+            }
+            int idx = net_mem_lookup(grp, user);
+            if (idx < 0) {
+                put_line("NET LOCALGROUP: MEMBRE INTROUVABLE.");
+                serial_write("shell: net localgroup delete missing\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            for (int i = idx; i + 1 < net_mcount; i++) {
+                memcpy(net_mem_grp[i], net_mem_grp[i + 1], sizeof net_mem_grp[i]);
+                memcpy(net_mem_user[i], net_mem_user[i + 1], sizeof net_mem_user[i]);
+            }
+            net_mcount--;
+            net_save();
+            put_line("COMMANDE REUSSIE.");
+            serial_write("shell: net localgroup delete group=");
+            serial_write(grp);
+            serial_write(" user=");
+            serial_write(user);
+            serial_write(" hive=" NET_HIVE "\n");
+            shell_set_errorlevel(0);
+            return;
+        }
+        put_line(grp);
+        int found = 0;
+        for (int i = 0; i < net_mcount; i++) {
+            if (!ci_equal(net_mem_grp[i], grp)) continue;
+            put_line(net_mem_user[i]);
+            found++;
+        }
+        serial_write("shell: net localgroup query group=");
+        serial_write(grp);
+        serial_write(" members=");
+        serial_write_dec((uint64_t)found);
+        serial_write(" hive=" NET_HIVE "\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    put_line("NET: SIMULATION LOCALE (PAS DE DOMAINE NI DE PARTAGE WINDOWS).");
+    if (ci_equal(sub, "start")) {
         put_line("SERVICES ACTIFS : AudioSrv, Dhcp, WindCloneFS, WindMgr.");
         serial_write("shell: net start simulate list\n");
     } else if (ci_equal(sub, "stop")) {
@@ -8686,7 +9010,7 @@ static void cmd_net(int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     } else {
-        put_line("NET: SOUS-COMMANDES SIMULEES : USER, START, STOP, VIEW, SHARE.");
+        put_line("NET: SOUS-COMMANDES : USER, LOCALGROUP, START, STOP, VIEW, SHARE.");
         serial_write("shell: net unsupported simulate\n");
         shell_set_errorlevel(1);
         return;
