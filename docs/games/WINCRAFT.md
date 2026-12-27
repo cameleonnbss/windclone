@@ -142,7 +142,40 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
   plage de cases touchées : une case qui ne touche que le coin de la boîte
   n'est plus refusée, et une porte ne se ferme plus sur le joueur par erreur.
 
-### Inventaire à cases et fabrication (lot 0.1.615)
+### Porte orientée, glyphes, torche de plafond (lot 0.1.615)
+
+- **Porte selon le regard** : la pose retient la direction du regard du joueur
+  (deux bits par colonne, `door_dir`, `door_facing(yaw)` : 0 = +x, 1 = -x,
+  2 = +z, 3 = -z ; journal `wincraft: door facing N`). La porte fermée est un
+  panneau de 2/16 d'épaisseur contre le bord de la case opposé au joueur
+  (14/16 de large) ; ouverte, elle pivote de 90° autour de la charnière
+  réelle, l'arête verticale du panneau, et reste dans la case. Le rendu
+  (`draw_door`) choisit parmi huit segments (4 orientations × fermée ou
+  ouverte) et leur normale ; l'échange des U de la face arrière suit la
+  normale tournée avec le panneau, donc le texte et la poignée ne sont jamais
+  en miroir. La liste de chunk porte l'orientation dans le genre (`kind` :
+  moitié haute, ouverte, orientation sur 4 bits) et la sauvegarde passe en
+  version 5 : l'orientation est rangée dans les bits 28..29 de chaque édition
+  (0 pour les anciennes sauvegardes). Un défaut ancien du dessin est corrigé
+  au passage : le champ y de la porte n'était pas masqué (`(t >> 6) & 63`).
+  Captures : porte fermée de face (28), puis fermée et ouverte depuis deux
+  directions opposées (29 à 32).
+- **Glyphes Œ, œ, þ, ÿ** : la police libre ne les fournit pas (elle dessine
+  une boîte `.notdef`). `mkwcfont.py` les dessine lui-même (`CUSTOM`) :
+  Œ lignes 1..6, avance 9 ; œ lignes 3..6, avance 8 ; þ lignes 1..6 ; ÿ
+  diérèse ligne 0, y lignes 3..7. Le contrôle de mise en page est de nouveau
+  strict : aucun glyphe au-dessus de la ligne 0, sans exception.
+- **Torche de plafond** : un clic sur la face inférieure d'un bloc avec une
+  torche pose un nouveau bloc `WC_B_TORCH_CEIL` (50 blocs, 57 objets ;
+  sauvegarde version 6, conversions des versions 3, 4 et 5). `draw_torch`
+  genre 5 : la case est accrochée sous le bloc du dessus (`cyp += FQ`,
+  `upy = -FQ*12/16`) et l'axe V est retourné : le bâton touche le plafond, la
+  flamme est en bas. Lumière 14, retombe en torche au cassage. Capture :
+  torche accrochée sous des feuilles (33).
+- **Lave** : la capture 25 (grotte noyée, teinte bleue) est remplacée par la
+  capture 34, prise hors de l'eau au-dessus d'un lac de lave sec (cœur plein,
+  aucun dégât).
+### Inventaire à cases et fabrication (lot 0.1.616)
 
 - **Inventaire réel à 36 cases** : `src/kernel/include/wincraft_logic.hpp`
   range une pile `(id, n)` par case (`sid[36]`, `sn[36]`) : 27 cases de
@@ -208,12 +241,12 @@ au-dessus) ; le générateur reconstruit les 26 capitales accentuées comme dans
 le jeu : le corps perd une de ses deux lignes de hampe identiques (E, A, I,
 O, U, C…) et occupe les lignes 2..6, l'accent les lignes 0..1 (le rond de Å
 est ramené sur deux lignes). Le bas de la lettre est sur la ligne de base des
-capitales (ligne 6) et plus rien ne dépasse au-dessus de la ligne 0 ; seuls
-Œ/œ (ligature haute), þ et ÿ (dessinés plus haut par la police) restent comme
-la police les dessine. Contrôle du générateur : 163 glyphes identiques au
-rendu de la police, 0 écart, 26 capitales reconstruites, aucune encre
-au-dessus de la ligne 0 hors Œ/œ/þ/ÿ ; le générateur refuse d'écrire la police
-sinon. L'interface (`wct_px`, `wct`, `wct_rot`) lit 12 lignes et décale de
+capitales (ligne 6) et plus rien ne dépasse au-dessus de la ligne 0. Depuis
+0.1.615, Œ, œ, þ et ÿ (absents de la police libre, qui dessinait une boîte)
+sont dessinés par le générateur (`CUSTOM`) et le contrôle est strict : aucune
+encre au-dessus de la ligne 0, sans exception. Contrôle du générateur :
+163 glyphes identiques au rendu de la police, 0 écart, 26 capitales
+reconstruites ; le générateur refuse d'écrire la police sinon. L'interface (`wct_px`, `wct`, `wct_rot`) lit 12 lignes et décale de
 `WC_FONT_TOP`. Les chaînes de l'interface sont en UTF-8 et lues comme telles
 (`wct_next`) : un « É » (deux octets) donne le glyphe U+00C9 et non deux
 glyphes « Ã » + « ‰ » comme en 0.1.592 (défaut corrigé, visible sur les
@@ -467,7 +500,23 @@ est la mesure de cadence au démarrage (`frame rate below 20 fps`, il faut 3
 L'autre échec de la première passe (essences d'arbres : graine sans chêne dans
 l'échantillon, 19 arbres sur 20 requis) n'est pas réapparu à la seconde.
 
-Résultat sur l'ISO 0.1.615 (2026-12-27, hôte partagé lent, 9 à 13 images/s) :
+Le lot 0.1.615, fusionné avec main 0.1.614 (icônes libres, outils toybox
+`/bin/tb`, aucun fichier WinCraft), est livré dans l'ISO 0.1.615, reconstruite
+après la fusion ; `make test-cxx` y est vert (`wincraft_logic_test: OK`,
+`wincraft survival: OK`, `wincraft_biomes_test` 723 vérifications,
+`wincraft_caves_test` 88 vérifications, 0 échec).
+
+Résultat sur l'ISO 0.1.615 finale (2026-12-27) : 78 PASS / 2 échecs
+(`wincraft-test: 2 failure(s)`). Les deux échecs sont des mesures de cadence
+sur l'hôte partagé au même moment : `frame rate below 20 fps: [13, 13, 15, 16,
+13, 16, 19, 19]` et `night frame rate below 20 fps` (8 à 16 images/s). Les 78
+autres vérifications passent, dont la pose de la porte (`block placed 41`,
+`door facing`), son ouverture et sa fermeture (`door opened` / `door closed`,
+`sfx door_open` / `door_close`), la torche (lumière 14), la sauvegarde version
+6 et le rechargement exact du monde. Une passe antérieure sur l'ISO 0.1.615
+avant fusion (même code WinCraft) avait donné 80 PASS / 1 échec (cadence de
+démarrage seulement, `[12, 17, 18, 16, 18, 18, 20, 16]`).
+Résultat sur l'ISO 0.1.616 (2026-12-27, hôte partagé lent, 9 à 13 images/s) :
 88 PASS / 4 échecs. Les quatre échecs : cadence au démarrage (9-12 ips) et
 cadence de nuit (11-13 ips), contre le seuil de 20 ips inchangé ; le son de pas
 (trop peu de distance parcourue pendant la marche à 9 ips) ; la pose de torche
@@ -475,7 +524,7 @@ cadence de nuit (11-13 ips), contre le seuil de 20 ips inchangé ; le son de pas
 posée en torche murale 23/24 : `torch light 14` journalisé, motif du test
 corrigé ensuite pour 20 à 24). Tous les contrôles du lot passent : 2×2 et 3×3,
 recettes avec et sans forme, motif faux, glisser-déposer, clic droit, touches
-1-9, coffre, four (cuisson et sortie), sauvegarde version 5 et rechargement
+1-9, coffre, four (cuisson et sortie), sauvegarde version 6 (blob inventaire v5) et rechargement
 identiques (`saved` = `loaded` : edits=8 inv=17 chest=3 smelted=2).
 
 ## Captures
@@ -509,26 +558,51 @@ Captures du lot 0.1.593 (prises dans QEMU sur l'ISO 0.1.593 finale) :
 
 ![lave au fond d'une grotte noyée](captures/wincraft-25-lave.png)
 
-Lave : le joueur a creusé vers le bas jusqu'à y≈8 et est tombé dans une grotte
-noyée ; la lave (blocs à motif orange) apparaît au fond, à travers la teinte
-bleue de l'eau et le brouillard. C'est la première fois que la lave est vue à
-l'écran. Textes accentués après la lecture UTF-8 (défaut corrigé dans ce lot) :
+Lave (0.1.593) : le joueur a creusé vers le bas jusqu'à y≈8 et est tombé dans
+une grotte noyée ; la lave (blocs à motif orange) apparaît au fond, à travers
+la teinte bleue de l'eau et le brouillard. Cette capture est remplacée par la
+capture 34 du lot 0.1.615. Textes accentués après la lecture UTF-8 (défaut corrigé dans ce lot) :
 [établi](captures/wincraft-26-accentes.png) (« Établi (3×3) », « Bâtons », « Épée en bois »)
 et [four](captures/wincraft-27-four-accentue.png) (« À cuire »). En 0.1.592 les
 mêmes écrans affichaient « Ã‰tabli (3×3) », « BÃ¢tons », « Ã€ cuire ».
 
-Captures du lot 0.1.615 (prises dans QEMU sur l'ISO 0.1.615, vraies cases
+Captures du lot 0.1.615 (prises dans QEMU sur l'ISO 0.1.615, avec un pilote
+de capture jetable clavier/souris QMP retiré depuis ; la lave et la torche de
+plafond ont été approchées avec une aide de capture temporaire, une
+téléportation vers un lac de lave sec et un sous-bois, retirée avant la
+construction finale) :
+
+| Porte fermée, de face | Torche de plafond sous des feuilles |
+| --- | --- |
+| ![porte fermée de face](captures/wincraft-28-porte-fermee-face.png) | ![torche de plafond](captures/wincraft-33-torche-plafond.png) |
+
+| Direction A : porte ouverte | Direction A : porte fermée |
+| --- | --- |
+| ![porte ouverte A](captures/wincraft-29-porte-ouverte-direction-a.png) | ![porte fermée A](captures/wincraft-30-porte-fermee-direction-a.png) |
+
+| Direction B : porte ouverte | Direction B : porte fermée |
+| --- | --- |
+| ![porte ouverte B](captures/wincraft-31-porte-ouverte-direction-b.png) | ![porte fermée B](captures/wincraft-32-porte-fermee-direction-b.png) |
+
+![lave dans une caverne sèche](captures/wincraft-34-lave.png)
+
+Lave (0.1.615) : le joueur est dans une caverne sèche au-dessus d'un lac de
+lave, cœur plein, sans eau ni dégât ; le bleu au bord est la couleur d'horizon
+du brouillard. La torche de plafond (33) a le bâton contre les feuilles et la
+flamme en bas ; les deux torches murales voisines, elles, ont la flamme en
+haut.
+Captures du lot 0.1.616 (prises dans QEMU sur l'ISO 0.1.616, vraies cases
 remplies à la souris) :
 
 | Inventaire à cases, grille 2×2 | Pile tenue à la souris (table en barre rapide) |
 | --- | --- |
-| ![inventaire a cases](captures/wincraft-28-inventaire-cases.png) | ![pile tenue](captures/wincraft-29-inventaire-pile-tenue.png) |
+| ![inventaire a cases](captures/wincraft-35-inventaire-cases.png) | ![pile tenue](captures/wincraft-36-inventaire-pile-tenue.png) |
 | Établi, grille 3×3 | Coffre à cases |
-| ![etabli 3x3](captures/wincraft-30-etabli-3x3.png) | ![coffre a cases](captures/wincraft-31-coffre-cases.png) |
+| ![etabli 3x3](captures/wincraft-37-etabli-3x3.png) | ![coffre a cases](captures/wincraft-38-coffre-cases.png) |
 | Coffre après glisser-déposer | Four, entrée et combustible |
-| ![coffre 2](captures/wincraft-32-coffre-2.png) | ![four a cases](captures/wincraft-33-four-cases.png) |
+| ![coffre 2](captures/wincraft-39-coffre-2.png) | ![four a cases](captures/wincraft-40-four-cases.png) |
 
-![four, lingot de fer cuit](captures/wincraft-34-four-sortie.png)
+![four, lingot de fer cuit](captures/wincraft-41-four-sortie.png)
 
 | Avant (0.1.579) | Après (0.1.584) |
 | --- | --- |

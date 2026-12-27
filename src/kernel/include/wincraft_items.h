@@ -64,6 +64,8 @@ enum {
     WC_B_TORCH_NX,
     WC_B_TORCH_PZ,
     WC_B_TORCH_NZ,
+    /* ceiling torch: hangs from the solid block above, flame down */
+    WC_B_TORCH_CEIL,
     WC_BLOCK_COUNT
 };
 

@@ -15273,6 +15273,109 @@ def run_desktopselect_scenario(iso, shot=None):
     print("    ok: desktopselect -> no rectangle on press, 110x130 rectangle after drag")
 
 
+def _desk_mod_click(mon, qcode, x, y):
+    ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]
+    mon.qmp.cmd("input-send-event", events=ev(True))
+    time.sleep(0.15)
+    mon.click(x, y)
+    time.sleep(0.15)
+    mon.qmp.cmd("input-send-event", events=ev(False))
+    time.sleep(0.15)
+
+
+def run_deskgests_scenario(iso, shot=None):
+    """Windows 11 desktop gestures: right-click selects, Ctrl/Shift multiple
+    selection, multi-file drag on the desktop, context menu on a multi-selection
+    and multi-file delete."""
+    disk = _fresh_disk("deskgests")
+    log, monp, qmpp = ("/tmp/wc-deskgests.log", "/tmp/wc-deskgests-mon", "/tmp/wc-deskgests-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        for name in ("un.txt", "deux.txt", "trois.txt"):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo x > /Bureau/%s\n" % name)
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+            _settings_wait_after(log, mark, r"wm: bureau file %s at 108," % re.escape(name), 20)
+            time.sleep(0.35)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        # Right click on an unselected file selects it before opening the menu.
+        mark = _log_size(log)
+        mon.right_click(148, 68)
+        _settings_wait_after(log, mark, r"wm: desktop file select un\.txt right", 20)
+        _settings_wait_after(log, mark, r"wm: desktop context selection 1", 20)
+        mon.key("esc")
+        time.sleep(0.3)
+        # Ctrl+click toggles one file in and out.
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select un\.txt", 20)
+        mark = _log_size(log)
+        _desk_mod_click(mon, "ctrl", 148, 148)
+        _settings_wait_after(log, mark, r"wm: desktop file select deux\.txt added", 20)
+        mark = _log_size(log)
+        _desk_mod_click(mon, "ctrl", 148, 148)
+        _settings_wait_after(log, mark, r"wm: desktop file select deux\.txt removed", 20)
+        # Shift+click selects the range un.txt .. trois.txt (the image rootfs
+        # already fills /Bureau, so the range spans the files in between too).
+        mon.click(148, 68)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        _desk_mod_click(mon, "shift", 148, 228)
+        _settings_wait_after(log, mark, r"wm: desktop select range icons=\d+ files=5", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-deskgests-range.png")
+        if shot:
+            mon.shot(shot)
+        # Right click inside the selection keeps all selected files.
+        mark = _log_size(log)
+        mon.right_click(148, 148)
+        _settings_wait_after(log, mark, r"wm: desktop context selection \d+", 20)
+        tail = open(log, errors="replace").read()[mark:]
+        sel_n = int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1])
+        if sel_n < 5:
+            raise SystemExit("deskgests: right click lost the multi-selection (%d)" % sel_n)
+        mon.key("esc")
+        time.sleep(0.25)
+        # Dragging one selected file moves the whole selection (+400 px).
+        mark = _log_size(log)
+        mon.drag(148, 228, 400, 0)
+        _settings_wait_after(log, mark, r"wm: desktop files moved 5", 20)
+        tail = open(log, errors="replace").read()[mark:]
+        moved = {}
+        for name in ("un.txt", "deux.txt", "trois.txt"):
+            mm2 = re.search(r"wm: desktop file moved %s x=(\d+) y=(\d+)" % re.escape(name), tail)
+            if not mm2:
+                raise SystemExit("deskgests: %s missing from the moved group" % name)
+            moved[name] = (int(mm2.group(1)), int(mm2.group(2)))
+        dx = moved["un.txt"][0] - 108
+        dy = moved["un.txt"][1] - 28
+        if dx < 300:
+            raise SystemExit("deskgests: multi drag did not move far enough (%d,%d)" % (dx, dy))
+        for name in ("deux.txt", "trois.txt"):
+            if moved[name] != (moved["un.txt"][0], moved["un.txt"][1] + {"deux.txt": 80, "trois.txt": 160}[name]):
+                raise SystemExit("deskgests: group did not keep its relative layout %r" % moved)
+        time.sleep(0.35)
+        # Context menu on the still selected group deletes every selected file.
+        mark = _log_size(log)
+        deux_x, deux_y = moved["deux.txt"]
+        rx, ry = deux_x + 40, deux_y + 40
+        mon.right_click(rx, ry)
+        _settings_wait_after(log, mark, r"wm: desktop context selection \d+", 20)
+        tail = open(log, errors="replace").read()[mark:]
+        if int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1]) < 5:
+            raise SystemExit("deskgests: right click after drag lost the selection")
+        time.sleep(0.3)
+        mon.click(rx + 40, ry + 4 + 4 * 22 + 11)
+        time.sleep(0.8)
+        tail = open(log, errors="replace").read()[mark:]
+        for name in ("un.txt", "deux.txt", "trois.txt"):
+            if ("wm: desktop file deleted " + name) not in tail:
+                raise SystemExit("deskgests: %s not deleted with the group" % name)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: deskgests -> clic droit selectionne, Ctrl/Shift multi, glisser 3 fichiers, menu et suppression de groupe")
+
+
 def run_winkeys_scenario(iso, shot=None):
     disk = _fresh_disk("winkeys")
     log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
@@ -19842,7 +19945,7 @@ def run_edgechrome_scenario(iso, shot=None):
                  'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
                  '</style></head><body><p>Contenu de Page Deux.</p></body></html>')
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     disk = _fresh_disk("edgechrome")
@@ -19960,6 +20063,24 @@ def run_edgechrome_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: tab close click 3", 15)
         _settings_wait_after(log, mark, r"browser: tab close onglets 2", 20)
         time.sleep(0.5)
+        # 9. Fenetre sans cadre : les boutons Edge reduire/agrandir/fermer
+        #    sont dessines par le navigateur et pilotent la vraie fenetre.
+        mark = _log_size(log)
+        cclick(560, 14)
+        _settings_wait_after(log, mark, r"browser: caption max", 15)
+        _settings_wait_after(log, mark, r"wm: window maximised", 15)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(942, 20)                 # bouton agrandir, canvas mis a l'echelle
+        _settings_wait_after(log, mark, r"browser: caption max", 15)
+        _settings_wait_after(log, mark, r"wm: window restored", 15)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        cclick(528, 14)                    # bouton reduire
+        _settings_wait_after(log, mark, r"browser: caption min", 15)
+        _settings_wait_after(log, mark, r"wm: window minimised", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-edgechrome-minimised.png")
     finally:
         _wc_close(proc, mon)
         try:
@@ -19972,7 +20093,8 @@ def run_edgechrome_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: edgechrome -> nouvel onglet, barre laterale, menu, info-bulle, "
-          "menu contextuel et raccourcis Ctrl+T/W/Tab/L/D, F5")
+          "menu contextuel, raccourcis Ctrl+T/W/Tab/L/D, F5 et boutons de "
+          "fenetre sans cadre (agrandir/restaurer/reduire)")
 
 
 def run_edgenav_scenario(iso, shot=None):
@@ -28594,6 +28716,7 @@ def main():
             ("trashicon", run_trashicon_scenario),
             ("desktopselect", run_desktopselect_scenario),
             ("winkeys", run_winkeys_scenario),
+            ("deskgests", run_deskgests_scenario),
             ("desktodrop", run_desktodrop_scenario),
             ("taskbtnmenu", run_taskbtnmenu_scenario),
             ("powershell2", run_powershell2_scenario),

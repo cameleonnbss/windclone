@@ -49,6 +49,11 @@ int desktop_close_program_window(int pid);
  * Returns 1 (fullscreen on), 0 (restored) or -1 when no such window exists. */
 int desktop_toggle_fullscreen(int pid);
 
+/* Caption buttons of a frameless window (the browser draws its own Edge
+ * strip). action 0 minimises, 1 maximises or restores. Returns 0/1 or
+ * -WC_ENOENT when no live program window belongs to pid. */
+int desktop_window_caption(int pid, int action);
+
 struct wc_pointer_info;
 /* Copy the pointer snapshot for `pid`'s program window into `out`. 0 on
  * success, -WC_ENOENT when no live window is bound to that pid. */

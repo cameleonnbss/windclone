@@ -209,7 +209,7 @@ static const char *item_name(int id)
     case WC_B_REDSTONE_ORE: return "Minerai de redstone"; case WC_B_CRAFTING_TABLE: return "Table de craft";
     case WC_B_FURNACE: return "Four"; case WC_B_CHEST: return "Coffre";
     case WC_B_TORCH: case WC_B_TORCH_PX: case WC_B_TORCH_NX: case WC_B_TORCH_PZ:
-    case WC_B_TORCH_NZ: return "Torche"; case WC_B_GLASS: return "Verre";
+    case WC_B_TORCH_NZ: case WC_B_TORCH_CEIL: return "Torche"; case WC_B_GLASS: return "Verre";
     case WC_B_BRICK: return "Briques"; case WC_B_MOSSY_COBBLE: return "Cobblestone mousseux";
     case WC_B_SNOW: return "Neige"; case WC_B_ICE: return "Glace";
     case WC_B_CACTUS: return "Cactus"; case WC_B_TALL_GRASS: return "Grandes herbes";
@@ -1209,11 +1209,71 @@ int wcui_import(const int *src, int n)
 int wcui_export_size(void) { return 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4; }
 
 /* Save version 3 blob: 45 blocks then the seven non-block items, so every
- * item id from 45 up is four lower than today (four wall torch blocks were
- * added after the blocks). Convert it into the current layout. */
+ * item id from 45 up is four lower than version 4 (four wall torch blocks
+ * were added after the blocks), then one lower again in version 5 (the
+ * ceiling torch block). Convert it into the current layout. */
 static int wcui_old_item(int id)
 {
-    return (id >= 45 && id < 52) ? id + 4 : id;
+    if (id >= 45 && id < 52) id += 4;
+    if (id >= 49 && id < 56) id += 1;
+    return id;
+}
+
+/* Save version 4 blob: 49 blocks then the seven non-block items; version 5
+ * added the ceiling torch block after them, so item ids from 49 shift by 1. */
+static int wcui_v4_item(int id)
+{
+    return (id >= 49 && id < 56) ? id + 1 : id;
+}
+int wcui_import_v4(const int *src, int n)
+{
+    enum { V4_ITEMS = 56 };
+    int need = V4_ITEMS + WC_HOTBAR_N + 1 + V4_ITEMS + 4 + 5;
+    if (n < need || !src) return 0;
+    int k = 0;
+    int cnt[WC_ITEM_COUNT], hot[WC_HOTBAR_N], chest[WC_ITEM_COUNT];
+    for (int i = 0; i < WC_ITEM_COUNT; i++) cnt[i] = 0;
+    for (int i = 0; i < WC_ITEM_COUNT; i++) chest[i] = 0;
+    for (int i = 0; i < V4_ITEMS; i++) {
+        int id = wcui_v4_item(i);
+        if (id < WC_ITEM_COUNT) cnt[id] = src[k];
+        k++;
+    }
+    for (int i = 0; i < WC_HOTBAR_N; i++) {
+        int id = wcui_v4_item(src[k++]);
+        hot[i] = (id >= 0 && id < WC_ITEM_COUNT) ? id : 0;
+    }
+    int sel = src[k++];
+    for (int i = 0; i < V4_ITEMS; i++) {
+        int id = wcui_v4_item(i);
+        if (id < WC_ITEM_COUNT) chest[id] = src[k];
+        k++;
+    }
+    for (int i = 0; i < WC_ITEM_COUNT; i++) if (chest[i] < 0) chest[i] = 0;
+    int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
+    wcui_opt_set(d, so, se, f);
+    int fi = wcui_v4_item(src[k++]), fn = src[k++], fu = src[k++], fp = src[k++], fs = src[k++];
+    ui_from_counts(cnt, WC_ITEM_COUNT, hot, sel, 0, 0);
+    g_chest.clear();
+    for (int id = 1; id < WC_ITEM_COUNT; id++) {
+        int left = chest[id];
+        while (left > 0) {
+            int put = left > WC_STACK_MAX ? WC_STACK_MAX : left;
+            int placed = 0;
+            for (int s = 0; s < WC_CHEST_N && put > 0; s++)
+                if (g_chest.sid[s] == 0 || g_chest.sn[s] == 0) {
+                    int q = put > WC_STACK_MAX ? WC_STACK_MAX : put;
+                    g_chest.sid[s] = id; g_chest.sn[s] = q; put -= q; placed += q;
+                }
+            if (!placed) break;
+            left -= placed;
+        }
+    }
+    for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
+    g_cur_id = 0; g_cur_n = 0;
+    ui_fix_furnace_tail(fi, fn, fu, fp, fs);
+    ui_fix_state();
+    return need;
 }
 int wcui_import_old(const int *src, int n)
 {

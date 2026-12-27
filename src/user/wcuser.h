@@ -248,6 +248,12 @@ static inline long wc_wm_fullscreen(void)
     return wc_call1(SYS_WM_FULLSCREEN, 0);
 }
 
+/* Caption buttons for a frameless program window: 0 minimise, 1 max/restore. */
+static inline long wc_wm_caption(long action)
+{
+    return wc_call1(SYS_WM_CAPTION, action);
+}
+
 /* Pointer snapshot and click latch for this program's window. */
 static inline long wc_wm_pointer(struct wc_pointer_info *out)
 {
