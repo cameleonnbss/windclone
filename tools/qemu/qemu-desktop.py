@@ -2610,6 +2610,10 @@ def scenario_actions(sc, mon, W, H):
         keep = [l.strip() for l in tail.splitlines()
                 if l.strip().startswith(("browser:", "https:", "tls:", "http:"))]
         print("REALSEARCH: " + " | ".join(keep[-14:])[:600])
+        allog = read_log()
+        if "browser: title windows 11 at DuckDuckGo" not in allog:
+            raise SystemExit("realsearch: page de resultats DuckDuckGo non rendue")
+        print("REALSEARCH OK: page de resultats DuckDuckGo rendue")
 
     elif sc == "edgeui":
         # Edge-like UI: address suggestions from history/favorites, favicons
@@ -2739,9 +2743,11 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("youtubestep: home thumbnails not decoded (%d)" % home_thumbs)
         time.sleep(0.5)
         mon.shot("/tmp/wc-youtube-home.png")
-        # Click the painted search box (local 198..388 x 7..31 below toolbar).
+        # Click the painted search box: page body starts at canvas y=78 in the
+        # Edge chrome (0.1.586+), the box sits at local 198..388 x 7..31
+        # below the toolbar -> canvas (290, 78+17).
         mark = len(read_log())
-        mon.click(164 + 290, 106 + 55 + 19)
+        mon.click(164 + 290, 106 + 78 + 17)
         mark, _ = wait_serial_after(mark, r"browser: youtube search open", timeout=15)
         mon.type_text("never gonna give you up")
         mark = len(read_log())
@@ -11999,6 +12005,8 @@ MARKERS = {
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
                     "vidplay: url", "vidplay: stream final"],
+    "realsearch": ["browser: navigate https://html.duckduckgo.com/html/?q=windows+11",
+                   "browser: rendered", "browser: title windows 11 at DuckDuckGo"],
     "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
                   "vidplay: container mp4 frames 600", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "wm: power shutdown confirm",
