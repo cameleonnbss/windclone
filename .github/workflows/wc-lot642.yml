@@ -1,0 +1,37 @@
+name: wc-lot642
+on:
+  push:
+    paths:
+      - '.github/workflows/wc-lot642.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: merge bundle and tag
+        run: |
+          set -e
+          git config user.name "Buffy"
+          git config user.email "buffy@freebuff.local"
+          if ! git cat-file -e c31560eaa4050bc7d540608e6cdad1a287c9b697 2>/dev/null; then
+            curl -fsSL -m 120 -o /tmp/wc-lot642.bundle "https://filebin.net/sp7xtzgnjszxzsft/wc-lot642.bundle"
+            echo "0f5d1efe99cc656a19d1e4c484351eedd58e91860d075f8b467d2a98a4ad9d3c  /tmp/wc-lot642.bundle" | sha256sum -c -
+            git fetch origin main
+            git fetch /tmp/wc-lot642.bundle refs/heads/freebuff/navigateur-css-bearssl:refs/remotes/bundle/lot
+            git push origin refs/remotes/bundle/lot:refs/heads/freebuff/navigateur-css-bearssl || true
+            git merge --no-ff --no-edit -m "Fusion lot navigateur 0.1.642 (issue #100)" refs/remotes/bundle/lot
+            git push origin main
+            git tag v0.1.642
+            git push origin refs/tags/v0.1.642
+          fi
+          git rm -q --ignore-unmatch .github/workflows/wc-lot642.yml
+          if ! git diff --cached --quiet; then
+            git commit -q -m "chore: retirer le workflow temporaire wc-lot642"
+            git push origin main
+          fi
+          git push origin --delete freebuff/navigateur-css-bearssl || true
