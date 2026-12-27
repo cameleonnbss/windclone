@@ -1,0 +1,5 @@
+wcpkg-index-v1
+repo: windclone-main
+editor 1.0.0 12422 65b0f315aa988c028d569c216b1d4c949bc109fc8866cbc4c012b9c5f4eae3ab wed.wcpkg Editeur de texte Windle (wed)
+game 1.0.0 12037 09b07d25a165eecec3a9b437d21fc8e7fa9135d1e94a06147748ff19d4b7c733 wguess.wcpkg Jeu de devinette Windle (wguess)
+tool 1.0.0 12391 20d62d3df25582396e3e4e2dbed1a3c5c547c3e49b82a2c40d0fb1f55940aa01 wtool.wcpkg Outil empreinte SHA-256 et comptage (wtool)

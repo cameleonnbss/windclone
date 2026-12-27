@@ -483,3 +483,13 @@ l'hote via redirection de ports SLIRP, fermeture ordonnee, table vide).
 | Composant | Source | Licence | Role et modifications |
 | --- | --- | --- | --- |
 | gumbo-parser 0.10.1 | https://github.com/google/gumbo-parser (archive v0.10.1.tar.gz) | Apache-2.0, Copyright 2010 Google Inc. (texte dans `vendor/gumbo/COPYING`) | Analyseur HTML5 libre, copie non modifiee dans `vendor/gumbo/`. Portage freestanding : `src/browser/gumbo_port.c` (arene 512 Kio, malloc/free, chaines) et en-tetes de compatibilite `vendor/gumbo/shim/`. Utilise par `g_build_dom()` dans `src/browser/browser_gfx.c`. |
+## Gestionnaire de paquets .wcpkg, apt et winget (0.1.633)
+
+Format `.wcpkg` v1, coeur `src/user/wcpkg_core.h` (SHA-256 FIPS 180-4, base64,
+parseurs index/paquet, verification des sommes, installation avec rollback,
+desinstallation), `src/user/apt.c`, `src/user/winget.c`, `src/user/wcpkg_db.h`,
+`src/user/wcpkg_user.h`, les programmes des paquets `packages/src/wed.c`,
+`wguess.c`, `wtool.c`, `whello.c`, le generateur `tools/packages/build-repo.py`
+et les tests `tests/cxx/wcpkg_test.c`, `rootfs/tmp/pkgmgr.sh`,
+`tools/tests/pkgmgr-e2e.py` : ecrits pour ce depot (MIT), aucun code tiers
+ajoute. L'editeur `wed` est un programme original, pas une reprise de vi/ed.

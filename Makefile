@@ -53,7 +53,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top
+USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/apt build/winget
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -492,6 +492,11 @@ build/cu_host_test: tests/cxx/cu_test.c src/user/cu_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/cu_test.c
 
+# Host test for the .wcpkg package format core (0.1.633).
+build/wcpkg_host_test: tests/cxx/wcpkg_test.c src/user/wcpkg_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/wcpkg_test.c
+
 build/users_host_test: tests/cxx/users_test.c src/kernel/include/perm.h src/user/passwd_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -iquote src/kernel/include -o $@ tests/cxx/users_test.c
@@ -547,7 +552,7 @@ build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c $< -o build/$*_host.o
 	$(CC) -o $@ build/$*_host.o build/wc_host.o build/sh_host_main.o
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/wcpkg_host_test
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -566,6 +571,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/wincraft_caves_test
 	./build/cu_host_test
 	./build/users_host_test
+	./build/wcpkg_host_test
 	./build/sh_core_test
 	sh tests/host/sh_tests.sh build/sh_host
 	sh tests/host/text_tests.sh build

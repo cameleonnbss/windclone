@@ -185,7 +185,9 @@ static const char *display_name(const char *name, char *buf, int cap)
         { "ls", "Liste des fichiers" }, { "cat", "Afficher" },
         { "echo", "Écho" }, { "sort", "Trier" },
         { "where", "Où est" }, { "date", "Date" }, { "time", "Heure" },
-        { "pkg", "Paquets" }, { "copy", "Copier" },
+        { "pkg", "Paquets" }, { "apt", "Paquets (apt)" }, { "winget", "Paquets (winget)" },
+        { "wed", "Windle (éditeur)" }, { "wguess", "Windle (devinette)" },
+        { "wtool", "Outil Windle" }, { "copy", "Copier" },
         { "control", "Panneau de configuration" }, { "regedit", "Éditeur de registre" },
         { "snip", "Outil Capture d'écran" },
         { "calendar", "Calendrier" },
@@ -234,7 +236,7 @@ static int unix_only_bin(const char *base)
         "fold", "fmt", "strings", "cmp", "expand", "factor", "shuf", "free",
         "uptime", "printenv", "unlink", "clear", "usleep",
         "hexdump", "hd", "unexpand", "uuencode", "uudecode", "dos2unix",
-        "unix2dos", "cksum", "crc32",
+        "unix2dos", "cksum", "crc32", "apt", "winget",
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (cmp_name(base, names[i]) == 0)
@@ -1945,6 +1947,8 @@ static enum wc_icon program_icon(const char *name)
         { "time",     WC_ICON_CLOCK },
         { "whoami",   WC_ICON_USER },
         { "pkg",      WC_ICON_STORE },
+        { "apt",      WC_ICON_STORE },
+        { "winget",   WC_ICON_STORE },
         { "control",  WC_ICON_SETTINGS },
         { "regedit",  WC_ICON_FILE_GENERIC },
         { "snip",     WC_ICON_SNIP_APP },

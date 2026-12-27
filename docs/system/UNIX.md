@@ -497,6 +497,25 @@ New Unix tools added by the Unix base:
   `rootfs/tmp/pkgtop.sh` (12 controles : depot, installation, execution du
   paquet, desinstallation, en-tetes `ps` et `top`).
 
+### Gestionnaire de paquets winget et apt (0.1.633)
+
+- Format `.wcpkg` v1, index `wcpkg-index-v1`, depot GitHub
+  `packages/repo/` et depot Unix local `/var/lib/apt/repo/` : documentes dans
+  `docs/packages/WCPKG.md` avec tests hote (`tests/cxx/wcpkg_test.c`,
+  `make test-cxx`) et scenario QEMU `pkgmgr` (`rootfs/tmp/pkgmgr.sh`).
+- `winget` (`/bin/winget`) : `search`, `install`, `list`, `uninstall`,
+  source HTTPS par defaut, option `--source URL` ou `WINGET_SOURCE`, base
+  `/var/lib/winget/installed.db`. Les paquets s'installent dans `/bin`
+  (« Program Files » dans l'explorateur), donc apparaissent dans le menu
+  Demarrer et le panneau des applications installees ; la desinstallation
+  supprime les fichiers et la base. Commandes utilisables dans cmd et
+  PowerShell.
+- `apt` (`/bin/apt`) : `update`, `install`, `remove`, `list`, `search`,
+  sources `/etc/apt/sources.list` (`deb file ...` ou `deb http(s) ...`),
+  cache `/var/lib/apt/lists/packages`, base `/var/lib/apt/installed.db`.
+  `/bin/pkg` reste l'ancien gestionnaire du depot `/var/lib/pkg/repo`
+  (compatible `pkgtop`).
+
 - `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
   `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:
   creation walks directories recursively and stores files (type `0`),

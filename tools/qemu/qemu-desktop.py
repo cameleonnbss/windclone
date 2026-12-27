@@ -15140,6 +15140,85 @@ def run_pkgtop_scenario(iso, shot=None):
     print("    ok: pkgtop -> sh /tmp/pkgtop.sh (ALL OK)")
 
 
+def run_pkgmgr_scenario(iso, shot=None):
+    """apt + winget + .wcpkg self-test (0.1.633): local HTTP repo on 10.0.2.2,
+    bad-checksum mirror, Start menu entry, cmd and PowerShell dispatch, then
+    a real HTTPS attempt to raw.githubusercontent.com."""
+    import hashlib
+    webdir = tempfile.mkdtemp(prefix="wc-pkgmgr-")
+    src = os.path.join(ROOT, "packages", "repo")
+    for name in os.listdir(src):
+        shutil.copy(os.path.join(src, name), os.path.join(webdir, name))
+    bad = os.path.join(webdir, "bad")
+    os.makedirs(bad)
+    shutil.copy(os.path.join(ROOT, "rootfs", "var", "lib", "apt", "repo", "hello.wcpkg"),
+                os.path.join(bad, "hello.wcpkg"))
+    shutil.copy(os.path.join(src, "wed.wcpkg"), os.path.join(bad, "wed.wcpkg"))
+    zsha = "0" * 64
+    bh = open(os.path.join(bad, "hello.wcpkg"), "rb").read()
+    bw = open(os.path.join(bad, "wed.wcpkg"), "rb").read()
+    with open(os.path.join(bad, "index"), "w") as fh:
+        fh.write("wcpkg-index-v1\nrepo: bad\n")
+        fh.write("hello 1.0.0 %d %s hello.wcpkg Bad checksum hello\n" % (len(bh), zsha))
+        fh.write("editor 1.0.0 %d %s wed.wcpkg Bad checksum editor\n" % (len(bw), zsha))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "0", webdir],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    try:
+        line = web.stdout.readline().strip()
+        port = int(line.split()[1])
+        base = "http://10.0.2.2:%d" % port
+        disk = _fresh_disk("pkgmgr")
+        log, monp, qmpp = ("/tmp/wc-pkgmgr.log", "/tmp/wc-pkgmgr-mon",
+                           "/tmp/wc-pkgmgr-qmp")
+        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.3)
+            mark = len(read_log())
+            mon.type_text("sh /tmp/pkgmgr.sh %s\n" % base)
+            mark, _ = wait_serial_after(mark, r"pkgmgr: ALL OK \(\d+ checks\)", 300)
+            mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+            time.sleep(0.3)
+            # cmd direct dispatch: winget runs synchronously in this terminal.
+            mark = len(read_log())
+            mon.type_text("winget list\n")
+            wait_serial_after(mark, r"shell: running 'winget'", 20)
+            time.sleep(1.0)
+            # PowerShell dispatch: winget runs through the ps_run_stage branch.
+            mark = len(read_log())
+            mon.type_text('powershell -Command "winget --version"\n')
+            wait_serial_after(mark, r"shell: powershell package manager winget", 20)
+            time.sleep(1.0)
+            # Start menu scans /bin: the installed /bin/wed must be listed.
+            mon.click(*_wc_start_button(log, H))
+            _settings_wait(log, r"wm: start menu opened", 20)
+            _settings_wait(log, r"wm: anim menu done tick", 20)
+            time.sleep(0.2)
+            mon.click(menu_x() + MENU_W // 2, menu_all_button_y(H))
+            txt = _settings_wait(log, r"wm: menu rows (\d+), hidden (\d+)", 20)
+            names = [m.group(2) for m in re.finditer(r"wm: menu row (\d+) (\w+)", txt)]
+            hidden = [m.group(1) for m in re.finditer(r"wm: menu hidden (\w+)", txt)]
+            if "wed" not in names and "wed" not in hidden:
+                raise SystemExit("pkgmgr: installed /bin/wed missing from Start menu")
+            time.sleep(0.3)
+            if shot:
+                _shot_png(mon, shot)
+        finally:
+            _wc_close(proc, mon)
+    finally:
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except Exception:
+            web.kill()
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu widet, cmd/PS)")
+
+
 def run_unixshots_scenario(iso, shot=None):
     """Regenerate the four Unix base captures in docs/screenshots/."""
     disk = _fresh_disk("unixshots")
@@ -28950,6 +29029,9 @@ def main():
     if sc == "pkgtop":
         run_pkgtop_scenario(iso, shot)
         return
+    if sc == "pkgmgr":
+        run_pkgmgr_scenario(iso, shot)
+        return
     if sc == "unixshots":
         run_unixshots_scenario(iso, shot)
         return
@@ -29149,6 +29231,7 @@ def main():
             ("coreutils", run_coreutils_scenario),
             ("toytools", run_toytools_scenario),
             ("pkgtop", run_pkgtop_scenario),
+            ("pkgmgr", run_pkgmgr_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

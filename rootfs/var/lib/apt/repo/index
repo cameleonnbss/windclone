@@ -1,0 +1,4 @@
+wcpkg-index-v1
+repo: windclone-apt
+hello 1.0.0 11844 d487ef8a2fdbe7f5eabf41cf9a09464b4cfe3464a5e063ccda880f40b134d27d hello.wcpkg Outil de salutation WindClone
+wtool 1.0.0 12388 a72adb358258d970deea98b048f724dfa489227dee3feaaa5f962babe23e8a6c wtool.wcpkg Outil empreinte SHA-256 et comptage

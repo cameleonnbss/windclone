@@ -4344,7 +4344,12 @@ static void run_line(char *line, int len, const char *origin)
             return;
         }
     }
-    if (unix_direct_cmd(argv[0])) {
+    if (unix_direct_cmd(argv[0]) || ci_equal(argv[0], "winget") ||
+        ci_equal(argv[0], "apt")) {
+        if (ci_equal(argv[0], "winget"))
+            argv[0] = "winget";
+        else if (ci_equal(argv[0], "apt"))
+            argv[0] = "apt";
         run_unix_program(argc, argv, origin);
         return;
     }
@@ -10541,6 +10546,18 @@ static int ps_run_stage(const char *const *w, int n,
         return 1;
     out->n = 0;
 
+    if (ps_ci(w[0], "winget") || ps_ci(w[0], "apt")) {
+        const char *av[16];
+        int ac = 0;
+        av[ac++] = ps_ci(w[0], "apt") ? "apt" : "winget";
+        for (int i = 1; i < n && ac < 16; i++)
+            av[ac++] = w[i];
+        serial_write("shell: powershell package manager ");
+        serial_write(av[0]);
+        serial_write("\n");
+        int r = run_unix_program(ac, av, "from powershell");
+        return r == 0 ? 0 : 1;
+    }
     if (ps_ci(w[0], "Get-ChildItem") || ps_ci(w[0], "gci") ||
         ps_ci(w[0], "ls") || ps_ci(w[0], "dir"))
         return ps_get_child(w, n, out);
