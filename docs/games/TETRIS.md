@@ -46,10 +46,21 @@ redessine à 20 Hz tant que la fenêtre est ouverte. Le journal série note
 `tetris: clear K ...`, `tetris: level N`, `tetris: paused`, `tetris: resumed`,
 `tetris: restart score=0`, `tetris: game over ...`, `tetris: closed`.
 
+## Plein écran et perte de focus (0.1.590)
+
+Alt+Entrée (ou F11) met la fenêtre Tetris en plein écran simulé (rect
+0,0 1024×768, taskbar masquée) ; un second appui restaure le rect d'origine.
+La perte de focus (`tetris_focus_lost`) vide l'anneau de codes bruts, met le
+jeu en pause s'il était en cours et journalise `tetris: focus lost paused` ou
+`tetris: focus lost` ; le bureau sort alors du plein écran et journalise
+`wm: game focus lost`. Les clics en plein écran sont routés vers
+`tetris_click` avec le rect plein écran.
+
 ## Tests
 
 ```sh
 python3 tools/tests/games-test.py windclone.iso     # E2E QEMU (~2 min)
+python3 tools/tests/gameinput-test.py windclone.iso # plein écran, focus (~2 min)
 ```
 
 Le test ouvre Tetris depuis l'icône du bureau, déplace et tourne une pièce,

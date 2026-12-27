@@ -13,6 +13,7 @@ int  doom_active(void);
 int  doom_frame(void);
 int  doom_take_quit(void);
 void doom_close(void);
+void doom_focus_lost(void);   /* release keys/mouse when the window loses focus */
 void doom_draw(int x, int y, int w, int h);
 
 #ifdef __cplusplus

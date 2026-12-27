@@ -14,8 +14,11 @@
 #include "doom/doomkeys.h"
 #include "gfx.h"
 #include "keyboard.h"
+#include "mouse.h"
 #include "serial.h"
+#include "string.h"
 #include "timer.h"
+#include "doom.h"
 
 extern void *doom_jmp_buf[8];
 extern int doom_jmp_armed;
@@ -30,6 +33,7 @@ void doomgeneric_Tick(void);
 #define KEYQ_N 32
 static struct { unsigned char pressed, key; } keyq[KEYQ_N];
 static int keyq_head, keyq_tail;
+static unsigned char key_held[256];
 
 static void key_push(int pressed, unsigned char key)
 {
@@ -37,7 +41,59 @@ static void key_push(int pressed, unsigned char key)
     if (next == keyq_tail) return;
     keyq[keyq_head].pressed = (unsigned char)pressed;
     keyq[keyq_head].key = key;
+    key_held[key] = pressed ? 1 : 0;
     keyq_head = next;
+}
+
+/* ---- relative mouse queue (v0.1.590) ----------------------------------- */
+#define MQ_N 32
+static struct { int dx, dy; int buttons; } mq[MQ_N];
+static int mq_head, mq_tail;
+static int mouse_last_buttons;
+
+extern int usemouse;
+
+static int mouse_buttons(void)
+{
+    return (mouse_left() ? 1 : 0) | (mouse_right() ? 2 : 0) |
+           (mouse_middle() ? 4 : 0);
+}
+
+static void mouse_poll(void)
+{
+    int dx = 0, dy = 0;
+    mouse_take_delta(&dx, &dy);
+    int buttons = mouse_buttons();
+    if (dx == 0 && dy == 0 && buttons == mouse_last_buttons)
+        return;
+    mouse_last_buttons = buttons;
+    int next = (mq_head + 1) % MQ_N;
+    if (next != mq_tail) {
+        mq[mq_head].dx = dx;
+        mq[mq_head].dy = dy;
+        mq[mq_head].buttons = buttons;
+        mq_head = next;
+    }
+    if (dx || dy) {
+        serial_write("doom: mouse dx=");
+        serial_write_signed((int64_t)dx);
+        serial_write(" dy=");
+        serial_write_signed((int64_t)dy);
+        serial_write(" btn=");
+        serial_write_dec((uint64_t)buttons);
+        serial_write("\n");
+    }
+}
+
+int DG_GetMouse(int *dx, int *dy, int *buttons)
+{
+    if (mq_tail == mq_head)
+        return 0;
+    if (dx) *dx = mq[mq_tail].dx;
+    if (dy) *dy = mq[mq_tail].dy;
+    if (buttons) *buttons = mq[mq_tail].buttons;
+    mq_tail = (mq_tail + 1) % MQ_N;
+    return 1;
 }
 
 /* E0-prefixed scancode (arrows, keypad Enter, right Ctrl) -> DOOM key */
@@ -202,6 +258,10 @@ void doom_open(void)
     if (doom_running) return;
     doom_want_quit = 0;
     keyq_head = keyq_tail = 0;
+    mq_head = mq_tail = 0;
+    mouse_last_buttons = 0;
+    memset(key_held, 0, sizeof key_held);
+    usemouse = 1;
     while (keyboard_take_raw() >= 0) { }   /* drop keys typed before DOOM */
     doom_frames = 0;
     doom_last_state = -1;
@@ -244,6 +304,7 @@ int doom_frame(void)
 {
     if (!doom_running) return 0;
     doom_poll_keys();
+    mouse_poll();
     doom_jmp_armed = 1;
     if (__builtin_setjmp(doom_jmp_buf) == 0) {
         doomgeneric_Tick();
@@ -251,6 +312,32 @@ int doom_frame(void)
         doom_want_quit = 1;
     }
     return 1;
+}
+
+/* The desktop calls this when DOOM loses focus (focus moved to another window,
+ * the window closed, or the mouse capture was released). Held keys get their
+ * keyup so the engine cannot stick in a movement, the raw scancode ring is
+ * drained, and the relative mouse queue/buttons are reset. */
+void doom_focus_lost(void)
+{
+    if (!doom_running)
+        return;
+    for (int k = 0; k < 256; k++) {
+        if (key_held[k]) {
+            key_held[k] = 0;
+            int next = (keyq_head + 1) % KEYQ_N;
+            if (next != keyq_tail) {
+                keyq[keyq_head].pressed = 0;
+                keyq[keyq_head].key = (unsigned char)k;
+                keyq_head = next;
+            }
+        }
+    }
+    while (keyboard_take_raw() >= 0) { }
+    mq_head = mq_tail = 0;
+    mouse_last_buttons = 0;
+    mouse_capture(0);
+    doom_log("focus lost");
 }
 
 void doom_draw(int x, int y, int w, int h)

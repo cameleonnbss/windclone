@@ -50,10 +50,21 @@ Le journal série note `solitaire: opened`, `solitaire: dealt stock=24`,
 `solitaire: move N col=C`, `solitaire: foundation R`, `solitaire: won ...`,
 `solitaire: closed`.
 
+## Plein écran et perte de focus (0.1.590)
+
+Alt+Entrée (ou F11) met la fenêtre Solitaire en plein écran simulé (rect
+0,0 écran entier, taskbar masquée) ; un second appui restaure le rect exact.
+Les clics en plein écran sont routés vers `solitaire_click` avec les
+coordonnées client plein écran (ex. pioche à 82,60). La perte de focus
+(`solitaire_focus_lost`) annule la sélection, vide l'anneau de codes bruts et
+journalise `solitaire: focus lost` ; le bureau sort du plein écran
+(`wm: fullscreen off`, `wm: game fullscreen off`, `wm: game focus lost`).
+
 ## Tests
 
 ```sh
 python3 tools/tests/games-test.py windclone.iso     # E2E QEMU (~2 min)
+python3 tools/tests/gameinput-test.py windclone.iso # plein écran, focus (~2 min)
 ```
 
 Le test ouvre Solitaire depuis l'icône du bureau, vérifie la distribution,

@@ -46,6 +46,13 @@ int  mouse_y(void);
 /* Move the pointer in software (clamped to the screen). Games use it to
  * recentre the cursor after reading a relative look delta. */
 void mouse_warp(int x, int y);
+
+/* Relative deltas accumulated by the IRQ since the last call (v0.1.590).
+ * The desktop drains them for a captured game (DOOM) and then recentres the
+ * pointer with mouse_warp(); 1 when at least one axis moved. */
+int  mouse_take_delta(int *dx, int *dy);
+void mouse_capture(int on); /* 1 = relative capture mode (game has the mouse) */
+int  mouse_captured(void);
 int  mouse_left(void);      /* left button currently down */
 int  mouse_right(void);     /* right button currently down */
 int  mouse_middle(void);    /* middle button currently down */

@@ -40,6 +40,9 @@ void DG_DrawFrame();
 void DG_SleepMs(uint32_t ms);
 uint32_t DG_GetTicksMs();
 int DG_GetKey(int* pressed, unsigned char* key);
+/* WindClone v0.1.590: queued relative mouse event (dx/dy screen deltas,
+ * buttons bit0 left, bit1 right, bit2 middle). 1 = one event consumed. */
+int DG_GetMouse(int* dx, int* dy, int* buttons);
 void DG_SetWindowTitle(const char * title);
 
 #ifdef __cplusplus

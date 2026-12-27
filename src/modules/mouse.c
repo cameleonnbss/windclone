@@ -58,6 +58,11 @@ static int      packet_len;
 static int      initialised;
 static int      wheel_mode;
 static int      wheel_delta;
+/* Relative motion for a captured game (v0.1.590): every packet adds its raw
+ * signed dx/dy before the screen clamp, so recentring the pointer cannot lose
+ * a slow turn. Screen y is down-positive; PS/2 y is up-positive. */
+static volatile int rel_dx, rel_dy;
+static int      captured;
 
 /* A byte the firmware (or the keyboard) left in the output buffer looks
  * exactly like the answer to our next command, so drain before asking. */
@@ -234,6 +239,9 @@ void mouse_irq(void)
     if (flags & 0x40) dx = 0;
     if (flags & 0x80) dy = 0;
 
+    rel_dx += dx;
+    rel_dy -= dy;
+
     cursor_x += dx;
     cursor_y -= dy;             /* PS/2 y is up-positive */
 
@@ -322,6 +330,36 @@ int mouse_take_wheel(void)
 
 int mouse_x(void) { return cursor_x; }
 int mouse_y(void) { return cursor_y; }
+
+int mouse_take_delta(int *dx, int *dy)
+{
+    unsigned long flags;
+    __asm__ volatile("pushfq; pop %0" : "=r"(flags));
+    __asm__ volatile("cli" ::: "memory");
+    int x = rel_dx, y = rel_dy;
+    rel_dx = 0;
+    rel_dy = 0;
+    if (flags & 0x200)
+        __asm__ volatile("sti" ::: "memory");
+    if (dx) *dx = x;
+    if (dy) *dy = y;
+    return (x != 0 || y != 0) ? 1 : 0;
+}
+
+void mouse_capture(int on)
+{
+    if (on) {
+        rel_dx = 0;
+        rel_dy = 0;
+    }
+    if (captured != on) {
+        captured = on ? 1 : 0;
+        serial_write(captured ? "mouse: relative capture on\n"
+                              : "mouse: relative capture off\n");
+    }
+}
+
+int mouse_captured(void) { return captured; }
 
 void mouse_warp(int x, int y)
 {

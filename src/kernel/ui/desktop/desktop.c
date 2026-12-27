@@ -646,6 +646,45 @@ static void toggle_wincraft_fullscreen(int id)
     klog("wm: wincraft fullscreen %s", w->fullscreen ? "on" : "off");
 }
 
+/* ---- game fullscreen + relative mouse capture (v0.1.590) ------------- */
+static int is_game_kind(int kind)
+{
+    return kind == WIN_DOOM || kind == WIN_TETRIS || kind == WIN_SOLITAIRE;
+}
+
+static int fullscreen_game_active(void)
+{
+    int id = focused();
+    return id >= 0 && wins[id].open && !wins[id].min &&
+           is_game_kind(wins[id].kind) && wins[id].fullscreen;
+}
+
+/* Alt+Enter / F11 on a game window: the same simulated fullscreen WinCraft
+ * already has, with the window rect saved so a second chord (or a focus loss)
+ * restores it exactly. */
+static void toggle_game_fullscreen(int id)
+{
+    struct window *w = &wins[id];
+    int W = gfx_width(), H = gfx_height();
+    if (!w->fullscreen) {
+        w->fx = w->x; w->fy = w->y; w->fw = w->w; w->fh = w->h;
+        w->fs_prev_max = w->max;
+        w->max = 0; w->snap = SNAP_NONE;
+        w->fullscreen = 1;
+        w->x = 0; w->y = 0; w->w = W; w->h = H;
+    } else {
+        w->fullscreen = 0;
+        w->x = w->fx; w->y = w->fy; w->w = w->fw; w->h = w->fh;
+        w->max = w->fs_prev_max;
+    }
+    painted_once = 0;
+    serial_write(w->fullscreen ? "wm: fullscreen on\n" : "wm: fullscreen off\n");
+    serial_write(w->fullscreen ? "wm: game fullscreen on\n" : "wm: game fullscreen off\n");
+    klog("wm: game fullscreen %s", w->fullscreen ? "on" : "off");
+}
+
+static int game_mouse_capture;
+
 /* Who should the keyboard go to, in the window manager's opinion: the pid of the
  * program whose window is on top, or 0 for the console.
  *
@@ -3358,12 +3397,24 @@ static void draw_window(const struct window *w, int front)
         else
             wincraft_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     }
-    else if (w->kind == WIN_DOOM)
-        doom_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
-    else if (w->kind == WIN_TETRIS)
-        tetris_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
-    else if (w->kind == WIN_SOLITAIRE)
-        solitaire_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    else if (w->kind == WIN_DOOM) {
+        if (w->fullscreen)
+            doom_draw(w->x, w->y, w->w, w->h);
+        else
+            doom_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    }
+    else if (w->kind == WIN_TETRIS) {
+        if (w->fullscreen)
+            tetris_draw(w->x, w->y, w->w, w->h);
+        else
+            tetris_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    }
+    else if (w->kind == WIN_SOLITAIRE) {
+        if (w->fullscreen)
+            solitaire_draw(w->x, w->y, w->w, w->h);
+        else
+            solitaire_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
+    }
     else if (w->kind == WIN_CALC)
         calcwin_draw(w->x + 1, w->y + TITLE_H, w->w - 2, w->h - TITLE_H - 1);
     else if (w->kind == WIN_NOTE)
@@ -8727,12 +8778,20 @@ static void close_window_now(int id)
         wincraft_close();
     }
     if (w->kind == WIN_DOOM) {
+        if (game_mouse_capture) {
+            game_mouse_capture = 0;
+            mouse_capture(0);
+            serial_write("wm: doom mouse capture off\n");
+        }
+        doom_focus_lost();
         doom_close();
     }
     if (w->kind == WIN_TETRIS) {
+        tetris_focus_lost();
         tetris_close();
     }
     if (w->kind == WIN_SOLITAIRE) {
+        solitaire_focus_lost();
         solitaire_close();
     }
     if (w->kind == WIN_PROGRAM) {
@@ -9359,6 +9418,10 @@ void desktop_key(int ev)
     case WC_SYS_PROPERTIES: {
         serial_write("wm: shortcut Alt+Entree\n");
         int fid = focused();
+        if (fid >= 0 && is_game_kind(wins[fid].kind)) {
+            toggle_game_fullscreen(fid);
+            break;
+        }
         if (win_is_explorer(fid)) {
             explorer_show_properties_selected_inst(wins[fid].ex_inst);
             painted_once = 0;
@@ -9611,6 +9674,10 @@ void desktop_key(int ev)
     }
 
     case WC_SYS_FULLSCREEN: {
+        if (focused() >= 0 && is_game_kind(wins[focused()].kind)) {
+            toggle_game_fullscreen(focused());
+            break;
+        }
         if (fullscreen_wincraft_active() ||
             (focused() >= 0 && wins[focused()].kind == WIN_WINCRAFT)) {
             toggle_wincraft_fullscreen(focused());
@@ -11463,6 +11530,19 @@ static void handle_press(int mx, int my, int W, int H)
         return;
     }
 
+    /* A fullscreen game owns the whole screen: clicks are game clicks. */
+    if (fullscreen_game_active()) {
+        int fsid = focused();
+        struct window *fw = &wins[fsid];
+        if (fw->kind == WIN_SOLITAIRE)
+            solitaire_click(mx, my, 1, fw->x, fw->y, fw->w, fw->h);
+        else if (fw->kind == WIN_TETRIS)
+            tetris_click(mx, my, 1, fw->x, fw->y, fw->w, fw->h);
+        sel_icon = -1;
+        painted_once = 0;
+        return;
+    }
+
     /* A fullscreen program owns the whole screen: its clicks are body clicks,
      * not taskbar presses and not title-bar drags, because neither is drawn. */
     if (fullscreen_program_active()) {
@@ -11900,13 +11980,19 @@ static void handle_press(int mx, int my, int W, int H)
             painted_once = 0;
         }
         else if (w->kind == WIN_SOLITAIRE) {
-            solitaire_click(mx, my, 1, w->x + 1, w->y + TITLE_H, w->w - 2,
-                            w->h - TITLE_H - 1);
+            solitaire_click(mx, my, 1,
+                            w->x + (w->fullscreen ? 0 : 1),
+                            w->y + (w->fullscreen ? 0 : TITLE_H),
+                            w->w - (w->fullscreen ? 0 : 2),
+                            w->h - (w->fullscreen ? 0 : TITLE_H + 1));
             painted_once = 0;
         }
         else if (w->kind == WIN_TETRIS) {
-            tetris_click(mx, my, 1, w->x + 1, w->y + TITLE_H, w->w - 2,
-                         w->h - TITLE_H - 1);
+            tetris_click(mx, my, 1,
+                         w->x + (w->fullscreen ? 0 : 1),
+                         w->y + (w->fullscreen ? 0 : TITLE_H),
+                         w->w - (w->fullscreen ? 0 : 2),
+                         w->h - (w->fullscreen ? 0 : TITLE_H + 1));
             painted_once = 0;
         }
         return;
@@ -14291,6 +14377,32 @@ void desktop_frame(void)
     if (!laid_out)
         layout();
 
+    /* Game focus tracking (v0.1.590): when the focused window stops being a
+     * game, release its keys and relative mouse capture, and drop simulated
+     * fullscreen so the desktop is usable again without a hidden modal state. */
+    {
+        static int prev_focus = -2;
+        int focus_now = focused();
+        if (prev_focus == -2)
+            prev_focus = focus_now;
+        if (focus_now != prev_focus) {
+            int oldf = prev_focus;
+            if (oldf >= 0 && oldf < WIN_TOTAL && wins[oldf].open &&
+                is_game_kind(wins[oldf].kind)) {
+                if (wins[oldf].fullscreen)
+                    toggle_game_fullscreen(oldf);
+                if (wins[oldf].kind == WIN_DOOM)
+                    doom_focus_lost();
+                else if (wins[oldf].kind == WIN_TETRIS)
+                    tetris_focus_lost();
+                else if (wins[oldf].kind == WIN_SOLITAIRE)
+                    solitaire_focus_lost();
+                serial_write("wm: game focus lost\n");
+            }
+            prev_focus = focus_now;
+        }
+    }
+
     /* Full-screen snipping capture: one frame was painted without the tool
      * window, so the back buffer holds the clean desktop. Save it now. */
     if (snip_full_stage == 2) {
@@ -15064,14 +15176,39 @@ void desktop_frame(void)
                                      cl, ct, cww, chh);
         if (wincraft_take_quit()) { close_window(wi); wc_changed = 1; }
     }
+    int doom_focus = 0;
     for (int wi = 0; wi < WIN_TOTAL; wi++) {
         struct window *dw = &wins[wi];
         if (!dw->open || dw->min || dw->kind != WIN_DOOM) continue;
         if (dw->desktop != -1 && dw->desktop != current_desktop) continue;
         if (focused() != wi) continue;      /* pauses when not focused, keeps the raw keys for others */
+        if (!game_mouse_capture) {
+            game_mouse_capture = 1;
+            mouse_capture(1);
+            mouse_warp(W / 2, H / 2);
+            int ddx = 0, ddy = 0;
+            mouse_take_delta(&ddx, &ddy);
+            serial_write("wm: doom mouse capture on\n");
+            serial_write("wm: doom mouse recenter x=");
+            serial_write_dec((uint64_t)mouse_x());
+            serial_write(" y=");
+            serial_write_dec((uint64_t)mouse_y());
+            serial_write("\n");
+        }
         wc_changed = 1;
         doom_frame();
-        if (doom_take_quit()) { close_window(wi); }
+        if (doom_take_quit()) {
+            close_window(wi);
+        } else {
+            doom_focus = 1;
+            if (game_mouse_capture)
+                mouse_warp(W / 2, H / 2);   /* recentre after reading deltas */
+        }
+    }
+    if (!doom_focus && game_mouse_capture) {
+        game_mouse_capture = 0;
+        mouse_capture(0);
+        serial_write("wm: doom mouse capture off\n");
     }
     for (int wi = 0; wi < WIN_TOTAL; wi++) {
         struct window *tw = &wins[wi];
@@ -15522,7 +15659,8 @@ void desktop_frame(void)
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
-    if (!fullscreen_program_active() && !fullscreen_photo_active() && !fullscreen_wincraft_active()) {
+    if (!fullscreen_program_active() && !fullscreen_photo_active() &&
+        !fullscreen_wincraft_active() && !fullscreen_game_active()) {
         sticky_draw(mx, my, W, H);
         draw_taskbar(W, H);
     }
