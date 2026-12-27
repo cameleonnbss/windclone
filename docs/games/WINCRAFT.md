@@ -384,8 +384,8 @@ puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.
 
 Le lot a été développé et vérifié sur l'ISO 0.1.593 (captures et E2E ci-dessous) ;
-fusionné avec main 0.1.594 (shell POSIX, aucun fichier WinCraft), il est livré
-dans l'ISO 0.1.595, reconstruite après la fusion.
+fusionné avec main 0.1.594 (shell POSIX) puis main 0.1.595 (texttools sed/grep/awk),
+aucun fichier WinCraft, il est livré dans l'ISO 0.1.596, reconstruite après la fusion.
 
 Résultat sur l'ISO 0.1.593 finale (2026-12-27, deux passes) : 78 PASS / 2 échecs,
 puis 79 PASS / 1 échec (`wincraft-test: 1 failure(s)`). L'échec des deux passes
