@@ -327,6 +327,35 @@ maintenant dans `main` et dans l'ISO :
 - **Limites du lot** : pas de filtrage anisotrope ni d'anti-crénelage des
   arêtes de blocs ; sprites de mobs (24×32 Rosources) et main inchangés.
 
+### Correctifs et résultat E2E du lot 0.1.632
+
+- **Sources près du joueur** : les sources d'eau et de lave étaient posées
+  au centre de la carte alors que le joueur apparaît à 10-30 blocs de là,
+  hors du rayon d'écoulement de 8 blocs ; elles sont maintenant posées sur
+  la colonne du point d'apparition (`put_springs(px >> 16, pz >> 16)` après
+  `respawn_player()`), puis les faces sont reconstruites.
+- **Distance des mobs en 64 bits** : `(int64_t)dx * dx + (int64_t)dz * dz`
+  ne débordait plus en `fix` 32 bits (l'ancien carré 32 bits débordait dès
+  0,7 bloc, les mobs hostiles frappaient de loin et ne bougeaient pas
+  vraiment) ; les mobs approchent, se déplacent (`mob move`) et frappent à
+  portée.
+- **Harnais E2E** : chaque échec de la campagne 0.1.632 venait d'une attente
+  fixe ou d'une cible encombrée, pas du jeu : pose du four et pose en
+  créatif en regardant le sol libre avec plusieurs essais, torche reconnue
+  par `block placed <id>` (identifiant 47 dans `main`), seconde pose en
+  créatif avec plusieurs essais, ordre `mining block` puis `block broken`
+  relu dans le journal, `creative fall ignored` attendu jusqu'à 40 s,
+  réapparition après une mort la nuit avant les contrôles de pause.
+- **Résultat E2E (ISO 0.1.632, QEMU réel, hôte partagé lent)** :
+  `WINCRAFT TEST OK`, 108 PASS / 0 échec, code de sortie 0. Journal :
+  `water flow` et `lava flow` près de l'apparition, inventaire et
+  fabrication (36 cases, 2×2, 3×3, coffre, four, sauvegarde v5 rechargée
+  exactement), créatif (`gamemode creative`, `creative fly up`,
+  `creative fall ignored`, deux `creative place 10 count=3`),
+  `gamemode survival`, `night`, `mob spawn` (cow, creeper, villager,
+  zombie), `mob move`, `sfx mob_*`, `mob defeated`/`mob killed`, pause,
+  fermeture propre et relance depuis le menu Démarrer.
+
 ### Interface et police
 
 Tout le texte de l'interface utilise une police pixel sur grille de 8 px
