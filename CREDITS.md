@@ -106,7 +106,8 @@ pour le détail des icônes et de leurs licences.
 | `src/user/cu_core.h`, `src/user/cu.c` (`/bin/true`, `false`, `yes`, `basename`, `dirname`, `realpath`, `mktemp`, `seq`, `printf`, `test`, `uniq`, `cut`, `tr`, `paste`, `comm`, `join`, `split`, `dd`, `od`, `diff`, `timeout`, `file`, `xargs`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/kernel/include/perm.h`, `src/user/passwd_core.h`, `src/user/account.h`, `src/user/id.c`, `src/user/su.c`, `src/user/login.c`, `src/user/whoami.c` (`/bin/id`, `/bin/su`, `/bin/login`, `/bin/whoami`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/awk_core.h`, `src/user/awk.c` ; `src/user/tar_core.h`, `src/user/tar.c` | Équipe WindClone, écrit pour ce dépôt | MIT |
-| `src/user/toy/` : applets `/bin/tb` (`xxd`, `readelf`, `patch`, `base64`, `base32`, `rev`, `tac`, `nl`, `fold`, `fmt`, `strings`, `cmp`, `expand`, `factor`, `shuf`, `free`, `uptime`, `printenv`, `unlink`, `clear`, `usleep`) dans le binaire multi-appels `/bin/tb` | **toybox 0.8.12** (https://landley.net/toybox), Copyright (C) 2006-2023 Rob Landley et contributeurs : `toys/other/xxd.c` et `toys/other/readelf.c` (The Android Open Source Project, 2015/2019), `lib/elf.c`, `toys/posix/patch.c`, `factor.c`, `shuf.c`, `free.c`, `uptime.c`, `printenv.c`, `unlink.c`, `clear.c`, `usleep.c`, `rev.c`, `tac.c`, `nl.c`, `fold.c`, `fmt.c`, `strings.c`, `cmp.c`, `expand.c`, `base64.c`, `base32.c` (Rob Landley et contributeurs). Adaptés pour WindClone par l'équipe WindClone (glue `toy_compat.h` et `tb_main.c` original, appels wcabi sans libc, tampons statiques, options réduites comme documenté dans `docs/system/UNIX.md`). | **0BSD** (texte exact dans `vendor/toybox/LICENSE.txt`) |
+| `src/user/toy/` : applets `/bin/tb` (`xxd`, `readelf`, `patch`, `base64`, `base32`, `rev`, `tac`, `nl`, `fold`, `fmt`, `strings`, `cmp`, `expand`, `factor`, `shuf`, `free`, `uptime`, `printenv`, `unlink`, `clear`, `usleep`, `hexdump`, `hd`, `uuencode`, `uudecode`, `dos2unix`, `unix2dos`, `cksum`, `crc32`) dans le binaire multi-appels `/bin/tb` | **toybox 0.8.12** (https://landley.net/toybox), Copyright (C) 2006-2023 Rob Landley et contributeurs : `toys/other/xxd.c` et `toys/other/readelf.c` (The Android Open Source Project, 2015/2019), `lib/elf.c`, `toys/posix/patch.c`, `factor.c`, `shuf.c`, `free.c`, `uptime.c`, `printenv.c`, `unlink.c`, `clear.c`, `usleep.c`, `rev.c`, `tac.c`, `nl.c`, `fold.c`, `fmt.c`, `strings.c`, `cmp.c`, `expand.c`, `base64.c`, `base32.c`, `toys/pending/hexdump.c` (Copyright 2021 Moritz Röhrich), `toys/posix/uuencode.c` et `uudecode.c` (Copyright 2013 Erich Plondke), `toys/other/dos2unix.c`, `toys/posix/cksum.c` (Copyright Rob Landley ; table CRC de `lib/lib.c`). Adaptés pour WindClone par l'équipe WindClone (glue `toy_compat.h` et `tb_main.c` original, appels wcabi sans libc, tampons statiques, options réduites comme documenté dans `docs/system/UNIX.md`). | **0BSD** (texte exact dans `vendor/toybox/LICENSE.txt`) |
+| `src/user/toy/tb_more.c` : applet `unexpand` (et `tb_unexpand`) | Équipe WindClone, écrit pour ce dépôt (inspiré de la sémantique de `toys/posix/expand.c`, aucun code copié) | MIT |
 
 ## Idées reprises de Linux et BSD
 
@@ -227,3 +228,11 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 - Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
 - Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
 - La version 0.1.615 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+
+## Lot 0.1.618 (fenetre navigateur sans cadre)
+
+- Aucune ressource tierce ajoutee : le champ `frameless` des fenetres
+  programme, l'appel `SYS_WM_CAPTION 110`, le dessin Edge des boutons de
+  fenetre et le scenario `edgechrome` etendu sont du code original WindClone
+  (MIT). litehtml (BSD-3-Clause, Yuri Kobets) et les bibliotheques NetSurf
+  (MIT) restent evalues sans code vendu dans le depot.

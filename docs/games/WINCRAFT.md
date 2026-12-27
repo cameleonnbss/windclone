@@ -175,7 +175,7 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
 - **Lave** : la capture 25 (grotte noyée, teinte bleue) est remplacée par la
   capture 34, prise hors de l'eau au-dessus d'un lac de lave sec (cœur plein,
   aucun dégât).
-### Inventaire à cases et fabrication (lot 0.1.616)
+### Inventaire à cases et fabrication (lot 0.1.621)
 
 - **Inventaire réel à 36 cases** : `src/kernel/include/wincraft_logic.hpp`
   range une pile `(id, n)` par case (`sid[36]`, `sn[36]`) : 27 cases de
@@ -223,7 +223,7 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
   coffre et four ; la pile tenue suit la souris avec son compteur, et le bas
   du panneau rappelle les commandes.
 
-### Mobs en 16×16 (lot 0.1.616)
+### Mobs en 16×16 (lot 0.1.621)
 
 - **Sprites 16×16** : `gen_mob_sprites` dessine les neuf mobs (creeper, zombie,
   squelette, araignée, vache, cochon, poule, mouton, villageois) sur une
@@ -402,7 +402,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
   (tire des flèches), araignée (saute et grimpe), vache, cochon, poule, mouton,
   villageois (se promènent). Les hostiles apparaissent la nuit et disparaissent
   le jour hors de portée. Chaque mob a un sprite original de 16×16 texels
-  (lot 0.1.616, voir ci-dessous), une vie propre (cochon 10, vache 10, mouton
+  (lot 0.1.621, voir ci-dessous), une vie propre (cochon 10, vache 10, mouton
   8, zombie 20, squelette 20, creeper 20, araignée 16, poule 4, villageois 20)
   et un journal de définition `wincraft: mobdef <nom> hp=<n> hostile=<0|1>
   sprite=16x16`.
@@ -545,7 +545,7 @@ autres vérifications passent, dont la pose de la porte (`block placed 41`,
 6 et le rechargement exact du monde. Une passe antérieure sur l'ISO 0.1.615
 avant fusion (même code WinCraft) avait donné 80 PASS / 1 échec (cadence de
 démarrage seulement, `[12, 17, 18, 16, 18, 18, 20, 16]`).
-Résultat sur l'ISO 0.1.616 (2026-12-27, hôte partagé lent, 9 à 13 images/s) :
+Résultat sur l'ISO 0.1.621 (2026-12-27, hôte partagé lent, 9 à 13 images/s) :
 88 PASS / 4 échecs. Les quatre échecs : cadence au démarrage (9-12 ips) et
 cadence de nuit (11-13 ips), contre le seuil de 20 ips inchangé ; le son de pas
 (trop peu de distance parcourue pendant la marche à 9 ips) ; la pose de torche
@@ -556,7 +556,7 @@ recettes avec et sans forme, motif faux, glisser-déposer, clic droit, touches
 1-9, coffre, four (cuisson et sortie), sauvegarde version 6 (blob inventaire v5) et rechargement
 identiques (`saved` = `loaded` : edits=8 inv=17 chest=3 smelted=2).
 
-Résultat sur l'ISO 0.1.616 (2026-12-27, hôte partagé très lent, 7 à 10
+Résultat sur l'ISO 0.1.621 (2026-12-27, hôte partagé très lent, 7 à 10
 images/s) : 95 PASS / 3 échecs. Deux échecs sont les mesures de cadence
 (démarrage 7-8 ips, nuit 9-10 ips, seuil 20 ips inchangé, même comportement
 que sur l'ISO 0.1.615 du lot voisin). Le troisième est la pose de torche : le
@@ -608,10 +608,10 @@ et [four](captures/wincraft-27-four-accentue.png) (« À cuire »). En 0.1.592 l
 mêmes écrans affichaient « Ã‰tabli (3×3) », « BÃ¢tons », « Ã€ cuire ».
 
 Captures du lot 0.1.615 (prises dans QEMU sur l'ISO 0.1.615, avec un pilote
-de capture jetable clavier/souris QMP retiré depuis ; la lave et la torche de
-plafond ont été approchées avec une aide de capture temporaire, une
-téléportation vers un lac de lave sec et un sous-bois, retirée avant la
-construction finale) :
+de capture jetable clavier/souris QMP retiré depuis ; la capture de lave a été
+approchée avec une aide de capture temporaire, une téléportation vers un lac
+de lave sec, retirée avant la construction finale ; la torche de plafond a été
+posée normalement, par clic droit sous les feuilles) :
 
 | Porte fermée, de face | Torche de plafond sous des feuilles |
 | --- | --- |
@@ -632,7 +632,7 @@ lave, cœur plein, sans eau ni dégât ; le bleu au bord est la couleur d'horizo
 du brouillard. La torche de plafond (33) a le bâton contre les feuilles et la
 flamme en bas ; les deux torches murales voisines, elles, ont la flamme en
 haut.
-Captures du lot 0.1.616 (prises dans QEMU sur l'ISO 0.1.616, vraies cases
+Captures du lot 0.1.621 (prises dans QEMU sur l'ISO 0.1.621, vraies cases
 remplies à la souris) :
 
 | Inventaire à cases, grille 2×2 | Pile tenue à la souris (table en barre rapide) |

@@ -1,0 +1,50 @@
+name: coordination navigateur
+on:
+  push:
+    paths: ['.github/workflows/__coord_nav.yml']
+permissions:
+  contents: write
+jobs:
+  doc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: append
+        run: |
+          set -euo pipefail
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          python3 - <<'PY'
+          block = '''
+          | 2026-12-27 | Buffy (navigateur) | Issue #81 — fenetre navigateur sans cadre : suppression du cadre du gestionnaire de fenetres pour le navigateur (plus de double barre de titre), boutons Edge reduire/agrandir/fermer fonctionnels via `SYS_WM_CAPTION 110` (`desktop_window_caption`), pointeur remis a l'echelle du canvas quand la fenetre est maximisee/plein ecran, scenario `edgechrome` repare (`tools/net/wcweb.py`) et etendu aux boutons de fenetre | `src/kernel/ui/desktop/desktop.c` (champ `frameless`, `program_content_rect`, `draw_window`, `desktop_window_caption`), `src/kernel/include/desktop.h`, `src/kernel/include/wcabi.h` (`SYS_WM_CAPTION 110`), `src/kernel/kernel/syscall.c`, `src/user/wcuser.h` (`wc_wm_caption`), `src/browser/browser.c`, `tools/qemu/qemu-desktop.py`, `docs/browser/BROWSER.md`, `captures/edge-noframe.png`, `src/kernel/include/version.h` | 0.1.618 | livre sur `main` : build `make -j4` vert, scenario QEMU `edgechrome` vert sur l'ISO 0.1.618 (boutons agrandir/restaurer/reduire, nouvel onglet, barre laterale, menu, info-bulle, menu contextuel, raccourcis), capture reelle `captures/edge-noframe.png` ; moteur litehtml non porte (bloque par la bibliotheque standard C++ absente du userland freestanding), evaluation documentee dans `docs/browser/BROWSER.md` |
+
+          ## Reste a faire (navigateur, 0.1.618)
+
+          - Moteur de rendu : le portage d'un moteur libre (litehtml + gumbo ou
+            libcss/libdom/hubbub) n'est pas commence ; il demande d'abord une couche
+            STL/libc++ freestanding pour litehtml, ou libcss + libdom + hubbub + une
+            mise en page et une peinture ecrites a la main. Le moteur maison reste celui
+            qui rend les pages.
+          - Le scenario `edgefin` (0.1.585) n'a pas ete rejoue ; ses coordonnees datent
+            de l'ancienne barre d'outils.
+          - Les workflows GitHub Actions `build` : le run du 2026-12-27 07:32 sur
+            `main` passe "Build kernel + ISO" et "Language component tests" ; les echecs
+            precedents (0.1.597) venaient de "Language component tests" apres les lots
+            shell/coreutils, pas du navigateur. A suivre sur le run de fusion 0.1.618.
+          '''
+          p = 'docs/dev/COORDINATION.md'
+          s = open(p, encoding='utf-8').read()
+          if 'Issue #81' not in s:
+              if not s.endswith('\n'):
+                  s += '\n'
+              s += '\n' + block.strip('\n') + '\n'
+              open(p, 'w', encoding='utf-8').write(s)
+          PY
+          rm -f .github/workflows/__coord_nav.yml
+          git add -A
+          git commit -m "navigateur : coordination du lot 0.1.618" -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git pull --rebase origin main
+          git push origin HEAD:main

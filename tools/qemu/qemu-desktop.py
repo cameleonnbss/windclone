@@ -15376,6 +15376,113 @@ def run_deskgests_scenario(iso, shot=None):
     print("    ok: deskgests -> clic droit selectionne, Ctrl/Shift multi, glisser 3 fichiers, menu et suppression de groupe")
 
 
+def _desk_mod_key(mon, qcode, key):
+    ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]
+    mon.qmp.cmd("input-send-event", events=ev(True))
+    time.sleep(0.15)
+    mon.key(key)
+    time.sleep(0.2)
+    mon.qmp.cmd("input-send-event", events=ev(False))
+    time.sleep(0.15)
+
+
+def run_deskkbd_scenario(iso, shot=None):
+    """Desktop keyboard shortcuts: arrows (with Shift range), Ctrl+A/C/X,
+    F2 rename, Delete to trash, F5 refresh and Enter to open."""
+    disk = _fresh_disk("deskkbd")
+    log, monp, qmpp = ("/tmp/wc-deskkbd.log", "/tmp/wc-deskkbd-mon", "/tmp/wc-deskkbd-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        # Two writable files first in the desktop order, then the rootfs ones:
+        # un.txt 108,28; deux.txt 108,108; script.bat 108,188; notes.txt 108,268;
+        # image.png 108,348.
+        for fn in ("un.txt", "deux.txt"):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo x > /Bureau/%s\n" % fn)
+            _settings_wait_after(log, mark, r"wm: bureau file %s at " % fn.replace(".", r"\."), 25)
+            time.sleep(0.25)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.5)
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select un\.txt", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: desktop nav down file deux\.txt", 20)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"wm: desktop nav up file un\.txt", 20)
+        # Shift+Down extends the range from un.txt to deux.txt.
+        mark = _log_size(log)
+        _desk_mod_key(mon, "shift", "down")
+        _settings_wait_after(log, mark, r"wm: desktop nav down file deux\.txt extend", 20)
+        _settings_wait_after(log, mark, r"wm: desktop select range icons=\d+ files=3", 20)
+        # Ctrl+A selects all desktop icons and files (5 files on the fresh image).
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+A", 20)
+        _settings_wait_after(log, mark, r"wm: desktop select all icons=\d+ files=5", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+        # F2 renames the selected writable file, with a fresh name buffer.
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select un\.txt", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: shortcut F2", 20)
+        _settings_wait_after(log, mark, r"wm: desktop file rename un\.txt", 20)
+        mon.type_text("renome.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: bureau file renome\.txt at 108,28", 20)
+        time.sleep(0.4)
+        # Clear the multi-selection left by Ctrl+A, then test single Delete.
+        mon.click(600, 400)
+        time.sleep(0.35)
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select renome\.txt", 20)
+        mark = _log_size(log)
+        mon.key("delete")
+        _settings_wait_after(log, mark, r"wm: shortcut Delete", 20)
+        _settings_wait_after(log, mark, r"trash: file listed", 20)
+        _settings_wait_after(log, mark, r"wm: bureau file deux\.txt at 108,28", 20)
+        time.sleep(0.5)
+        after_del = open(log, errors="replace").read()[mark:]
+        if "wm: bureau file renome.txt at" in after_del:
+            raise SystemExit("deskkbd: renome.txt still on the desktop after Delete")
+        # F5 refreshes the desktop view.
+        mark = _log_size(log)
+        mon.key("f5")
+        _settings_wait_after(log, mark, r"wm: function key F5", 20)
+        _settings_wait_after(log, mark, r"wm: refresh", 20)
+        _settings_wait_after(log, mark, r"wm: desktop refresh", 20)
+        # Ctrl+A then clipboard shortcuts on the remaining 4 files.
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: desktop select all icons=\d+ files=4", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 20)
+        _settings_wait_after(log, mark, r"desk: copy", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
+        _settings_wait_after(log, mark, r"desk: cut", 20)
+        # Enter opens the selected image with its association.
+        mon.click(148, 308)
+        _settings_wait(log, r"wm: desktop file select image\.png", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut Enter open", 20)
+        _settings_wait_after(log, mark, r"wm: assoc image viewer /Bureau/image\.png", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: deskkbd -> fleches + Maj plage, Ctrl+A/C/X, F2, Suppr, F5, Entree")
+
 def run_winkeys_scenario(iso, shot=None):
     disk = _fresh_disk("winkeys")
     log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
@@ -28717,6 +28824,7 @@ def main():
             ("desktopselect", run_desktopselect_scenario),
             ("winkeys", run_winkeys_scenario),
             ("deskgests", run_deskgests_scenario),
+            ("deskkbd", run_deskkbd_scenario),
             ("desktodrop", run_desktodrop_scenario),
             ("taskbtnmenu", run_taskbtnmenu_scenario),
             ("powershell2", run_powershell2_scenario),

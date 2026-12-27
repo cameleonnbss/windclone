@@ -742,7 +742,7 @@ int desktop_ctrl_shortcut_owned(void)
 {
     int id = focused();
     if (id < 0)
-        return 0;
+        return 1;   /* bare desktop owns Ctrl+C/X/V for its file selection */
     int k = wins[id].kind;
     return k == WIN_EXPLORER || k == WIN_WORDPAD || k == WIN_NOTE || k == WIN_PAINT;
 }
@@ -2502,6 +2502,54 @@ static void desk_select_range(int kind, int idx)
     serial_write_dec((uint64_t)ni);
     serial_write(" files=");
     serial_write_dec((uint64_t)nf);
+    serial_write("\n");
+    painted_once = 0;
+}
+
+static void desk_nav_move(int dir, int extend)
+{
+    struct desk_ord_item it[SHELL_ICON_N + DESKTOP_FILE_MAX];
+    int n = desk_order_build(it, SHELL_ICON_N + DESKTOP_FILE_MAX);
+    if (n <= 0) return;
+    int ck = -1, ci = -1;
+    if (sel_icon >= 0) { ck = 0; ci = sel_icon; }
+    else if (sel_desktop_file >= 0) { ck = 1; ci = sel_desktop_file; }
+    else if (desk_anchor_kind >= 0) { ck = desk_anchor_kind; ci = desk_anchor_idx; }
+    int cur = -1;
+    for (int k = 0; k < n; k++)
+        if (it[k].kind == ck && it[k].idx == ci) { cur = k; break; }
+    if (cur < 0) return;
+    long best = -1;
+    int bi = -1;
+    for (int k = 0; k < n; k++) {
+        if (k == cur) continue;
+        int dx = it[k].x - it[cur].x;
+        int dy = it[k].y - it[cur].y;
+        int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        int prim, sec;
+        if (dir == 0) { if (dy > -8) continue; prim = ady; sec = adx; }
+        else if (dir == 1) { if (dy < 8) continue; prim = ady; sec = adx; }
+        else if (dir == 2) { if (dx > -8) continue; prim = adx; sec = ady; }
+        else { if (dx < 8) continue; prim = adx; sec = ady; }
+        long score = (long)prim * 4 + sec;
+        if (best < 0 || score < best) { best = score; bi = k; }
+    }
+    if (bi < 0) return;
+    int kind = it[bi].kind, idx = it[bi].idx;
+    if (extend && desk_anchor_kind >= 0) {
+        desk_select_range(kind, idx);
+    } else {
+        desk_clear_sel();
+        if (kind == 0) { sel_icon = idx; icon_sel_multi[idx] = 1; }
+        else { sel_desktop_file = idx; desktop_file_sel[idx] = 1; }
+        desk_anchor_kind = kind; desk_anchor_idx = idx;
+    }
+    const char *dn = dir == 0 ? "up" : dir == 1 ? "down" : dir == 2 ? "left" : "right";
+    serial_write("wm: desktop nav ");
+    serial_write(dn);
+    serial_write(kind == 0 ? " icon " : " file ");
+    serial_write(kind == 0 ? icons[idx].label : desktop_files[idx].name);
+    if (extend) serial_write(" extend");
     serial_write("\n");
     painted_once = 0;
 }
@@ -8215,6 +8263,20 @@ int desktop_typing(void)
                            fileclip_modal() || uac_open || app);
 }
 
+int desktop_selection_owned(void)
+{
+    if (focused() >= 0) return 0;
+    if (desktop_typing()) return 0;
+    if (ctx_open || notif_open) return 0;
+    return sel_icon >= 0 || sel_desktop_file >= 0 || desk_selected_count() > 0;
+}
+
+int desktop_select_all_owned(void)
+{
+    int id = focused();
+    return id < 0 || win_is_explorer(id);
+}
+
 int desktop_key_char(int ch)
 {
     if (snip_mode) return 0;
@@ -9799,6 +9861,10 @@ void desktop_key(int ev)
         if (wins[WIN_EXPLORER].open && !wins[WIN_EXPLORER].min) {
             explorer_refresh();
             painted_once = 0;
+        } else if (focused() < 0 && !desktop_typing()) {
+            desktop_scan_bureau();
+            serial_write("wm: desktop refresh\n");
+            painted_once = 0;
         }
         break;
 
@@ -10024,22 +10090,36 @@ void desktop_key(int ev)
     case WC_SYS_RENAME:
         serial_write("wm: shortcut F2\n");
         if (win_is_explorer(focused())) explorer_rename_selected_inst(wins[focused()].ex_inst);
-        else if (sel_icon >= 0 && !icon_renaming) {
-            icon_renaming = 1;
-            icon_rename_idx = sel_icon;
-            int i = 0;
-            while (icons[sel_icon].label[i] && i < 31) { icon_rename_buf[i] = icons[sel_icon].label[i]; i++; }
-            icon_rename_buf[i] = '\0';
-            icon_rename_len = i;
-            painted_once = 0;
-        } else if (sel_desktop_file >= 0 && !desktop_file_renaming) {
-            desktop_file_renaming = 1;
-            desktop_file_rename_idx = sel_desktop_file;
-            int i = 0;
-            while (desktop_files[sel_desktop_file].name[i] && i < 63) { desktop_file_rename_buf[i] = desktop_files[sel_desktop_file].name[i]; i++; }
-            desktop_file_rename_buf[i] = '\0';
-            desktop_file_rename_len = i;
-            painted_once = 0;
+        else {
+            if (sel_icon < 0 && sel_desktop_file < 0) {
+                for (int k = 0; k < desktop_file_count; k++)
+                    if (desktop_file_sel[k]) { sel_desktop_file = k; break; }
+            }
+            if (sel_icon < 0 && sel_desktop_file < 0) {
+                for (int k = 0; k < SHELL_ICON_N; k++)
+                    if (icon_sel_multi[k] && !icon_removed[k]) { sel_icon = k; break; }
+            }
+            if (sel_icon >= 0 && !icon_renaming) {
+                icon_renaming = 1;
+                icon_rename_idx = sel_icon;
+                int i = 0;
+                while (icons[sel_icon].label[i] && i < 31) { icon_rename_buf[i] = icons[sel_icon].label[i]; i++; }
+                icon_rename_buf[i] = '\0';
+                icon_rename_len = i;
+                painted_once = 0;
+            } else if (sel_desktop_file >= 0 && !desktop_file_renaming) {
+                desktop_file_renaming = 1;
+                desktop_file_rename_idx = sel_desktop_file;
+                desktop_file_rename_fresh = 1;
+                int i = 0;
+                while (desktop_files[sel_desktop_file].name[i] && i < 63) { desktop_file_rename_buf[i] = desktop_files[sel_desktop_file].name[i]; i++; }
+                desktop_file_rename_buf[i] = '\0';
+                desktop_file_rename_len = i;
+                serial_write("wm: desktop file rename ");
+                serial_write(desktop_files[sel_desktop_file].name);
+                serial_write("\n");
+                painted_once = 0;
+            }
         }
         break;
 
@@ -10060,7 +10140,8 @@ void desktop_key(int ev)
                     if (explorer_drop_recycle(path)) serial_write("trash: file listed\n");
                 }
                 desktop_scan_bureau();
-                for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
+                desk_clear_sel();
+                desk_anchor_kind = -1; desk_anchor_idx = -1;
                 painted_once = 0;
                 return;
             }
@@ -10073,10 +10154,63 @@ void desktop_key(int ev)
             path[pi] = '\0';
             if (explorer_drop_recycle(path)) serial_write("trash: file listed\n");
             desktop_scan_bureau();
-            sel_desktop_file = -1;
+            desk_clear_sel();
+            desk_anchor_kind = -1; desk_anchor_idx = -1;
             painted_once = 0;
         }
         break;
+
+    case WC_SYS_SELECT_ALL:
+        serial_write("wm: shortcut Ctrl+A\n");
+        if (win_is_explorer(focused())) {
+            explorer_select_all_inst(wins[focused()].ex_inst);
+            painted_once = 0;
+        } else if (focused() < 0) {
+            desk_clear_sel();
+            int ni = 0, nf = 0;
+            for (int k = 0; k < SHELL_ICON_N; k++)
+                if (!icon_removed[k]) { icon_sel_multi[k] = 1; ni++; }
+            for (int k = 0; k < desktop_file_count; k++) { desktop_file_sel[k] = 1; nf++; }
+            if (nf > 0) { sel_desktop_file = 0; desk_anchor_kind = 1; desk_anchor_idx = 0; }
+            else if (ni > 0) {
+                for (int k = 0; k < SHELL_ICON_N; k++)
+                    if (icon_sel_multi[k]) { sel_icon = k; break; }
+                desk_anchor_kind = 0; desk_anchor_idx = sel_icon;
+            }
+            serial_write("wm: desktop select all icons=");
+            serial_write_dec((uint64_t)ni);
+            serial_write(" files=");
+            serial_write_dec((uint64_t)nf);
+            serial_write("\n");
+            painted_once = 0;
+        }
+        break;
+
+    case WC_SYS_OPEN:
+        serial_write("wm: shortcut Enter open\n");
+        if (focused() < 0 && desktop_selection_owned()) {
+            if (sel_desktop_file < 0 && sel_icon < 0) {
+                for (int k = 0; k < desktop_file_count; k++)
+                    if (desktop_file_sel[k]) { sel_desktop_file = k; break; }
+            }
+            if (sel_desktop_file < 0 && sel_icon < 0) {
+                for (int k = 0; k < SHELL_ICON_N; k++)
+                    if (icon_sel_multi[k] && !icon_removed[k]) { sel_icon = k; break; }
+            }
+            desktop_key_char('\n');
+        }
+        break;
+
+    case WC_SYS_DESK_UP:
+    case WC_SYS_DESK_DOWN:
+    case WC_SYS_DESK_LEFT:
+    case WC_SYS_DESK_RIGHT: {
+        int dir = ev == WC_SYS_DESK_UP ? 0 : ev == WC_SYS_DESK_DOWN ? 1 :
+                  ev == WC_SYS_DESK_LEFT ? 2 : 3;
+        if (focused() < 0 && desktop_selection_owned())
+            desk_nav_move(dir, keyboard_shift_down());
+        break;
+    }
 
     case WC_SYS_NEWFOLDER:
         serial_write("wm: shortcut Ctrl+Shift+N new folder\n");
