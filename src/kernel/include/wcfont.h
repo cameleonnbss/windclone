@@ -11,11 +11,14 @@ struct wc_glyph {
     uint16_t cp;      /* code point */
     uint8_t adv;      /* pen advance in pixels */
     int8_t xoff;      /* ink offset from the pen */
-    uint8_t rows[9];  /* one byte per row, bit 7 = leftmost pixel */
+    uint8_t rows[12]; /* row r is line row r - 3 (the first 3 rows are
+                         above the line: accents of the capitals), bit 7 = left */
 };
 
 extern const struct wc_glyph wcfont_glyphs[];
 extern const int wcfont_count;
 #define WC_FONT_LINE_HEIGHT 9
+#define WC_FONT_TOP 3       /* rows in rows[] above the top of the line */
+#define WC_FONT_ROWS 12
 
 #endif

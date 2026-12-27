@@ -11,6 +11,12 @@ draw text with whole-pixel scaling only: one glyph pixel becomes an N x N
 square, never a filtered pixel.  That is what keeps the WinCraft menus and HUD
 sharp at any GUI scale.
 
+Each glyph keeps 12 rows: row r is line row (r - TOP), so the 3 rows above the
+line hold what the font draws above the capitals (the accents of À É È Ê Î Ô
+Ù Û ... and of Œ, œ).  The libre font draws an accented capital one row lower
+than the plain one, with a two-row accent above it; it is shifted up by one
+row so the letter body sits on rows 1..6 like the plain capitals.
+
 Run:  python3 tools/assets/mkwcfont.py        # writes src/kernel/ui/games/wcfont.c/.h
 """
 import os
@@ -21,34 +27,41 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 FONT = os.path.join(ROOT, "resources/fonts/Minecraft.otf")
 SIZE = 8          # native pixel grid of the font
 LINE = 9          # rows of the text cell (8 px ascent + descenders)
+TOP = 3           # rows kept above the cell: accents of the capitals, OE
+ROWS = LINE + TOP
 
 CPS = list(range(0x20, 0x7F)) + list(range(0xA1, 0x100)) + [0x152, 0x153, 0x20AC]
 
 
 def glyph_bitmap(font, ch):
-    """Rows 0..7 (top of the line to bottom), 8 bits per row, bit 7 = left."""
-    img = Image.new("1", (48, 32), 0)
+    """ROWS bytes per glyph: byte r is the row (r - TOP) of the 9-row cell, so
+    byte 0..2 are the rows above the line (accents) and byte 3..11 the cell,
+    8 bits per row, bit 7 = leftmost pixel."""
+    img = Image.new("1", (64, 40), 0)
     d = ImageDraw.Draw(img)
     d.fontmode = "1"                 # monochrome: no antialiasing, pixel snapped
-    d.text((8, 9), ch, font=font, fill=1)
+    BASE = 16
+    d.text((8, BASE), ch, font=font, fill=1)
     bb = img.getbbox()
-    rows = [0] * LINE
+    rows = [0] * ROWS
     xoff = 0
     if bb:
         x0, y0, x1, y1 = bb
+        shift = -1 if y0 - BASE < 0 else 0   # accented capital: cap back on row 1
         xoff = x0 - 8
-        if xoff < 0 or x1 - 8 > 8 or y0 - 9 < 0 or y1 - 9 > LINE:
-            # accented capitals sit one row above the cell; the UI text is
-            # ASCII, so keep the advance and leave the bitmap empty
+        top = y0 - BASE + shift
+        bot = y1 - BASE + shift
+        if xoff < 0 or x1 - 8 > 8 or top < -TOP or bot > LINE:
             print("skip %r (box %r)" % (ch, bb))
             return rows, 0
         px = img.load()
         for y in range(y0, y1):
+            r = y - BASE + shift + TOP
             bits = 0
             for x in range(x0, x1):
                 if px[x, y]:
                     bits |= 0x80 >> (x - 8)
-            rows[y - 9] = bits
+            rows[r] = bits
     return rows, xoff
 
 
@@ -61,26 +74,34 @@ def main():
         adv = max(1, int(round(font.getlength(ch))))
         glyphs.append((cp, adv, xoff, rows))
 
-    # sanity: composing glyphs with integer advances matches PIL's own mono
-    # rendering of a full line, pixel for pixel
-    sample = "WINDCRAFT Solo Options Quitter 0123456789 e/e : fermer"
-    img = Image.new("1", (700, 24), 0)
-    d = ImageDraw.Draw(img)
-    d.fontmode = "1"
-    d.text((0, 5), sample, font=font, fill=1)
-    ref = img.load()
-    by_cp = {g[0]: g for g in glyphs}
-    pen = 0
-    for ch in sample:
-        cp, adv, xoff, rows = by_cp[ord(ch)]
-        for r in range(LINE):
-            bits = rows[r]
+    # sanity: every glyph without a raised accent must match PIL's own mono
+    # rendering of that single character, pixel for pixel
+    bad = 0
+    checked = 0
+    for cp, adv, xoff, rows in glyphs:
+        img = Image.new("1", (64, 40), 0)
+        d = ImageDraw.Draw(img)
+        d.fontmode = "1"
+        d.text((8, 16), chr(cp), font=font, fill=1)
+        bb = img.getbbox()
+        if bb and bb[1] - 16 < 0:
+            continue                      # accented capital, shifted up on purpose
+        checked += 1
+        ref = img.load()
+        for r in range(ROWS):
             for c in range(8):
-                if bits & (0x80 >> c) and 0 <= pen + xoff + c < 700:
-                    if not ref[pen + xoff + c, 5 + r]:
-                        print("check: pixel mismatch at %r col %d" % (ch, c))
-        pen += adv
-    print("line check: width %d px, %d glyphs" % (pen, len(glyphs)))
+                on = bool(rows[r] & (0x80 >> c))
+                want = bool(ref[8 + c, 16 + r - TOP]) if bb else False
+                if on != want:
+                    bad += 1
+    print("glyph check: %d glyphs compared, %d mismatches" % (checked, bad))
+    by_cp = {g[0]: g for g in glyphs}
+    for ch in "ÀÂÉÈÊÎÔÙÛÄËÏÖÜÇŒœ":
+        cp, adv, xoff, rows = by_cp[ord(ch)]
+        ink = sum(bin(b).count("1") for b in rows)
+        first = next((r - TOP for r in range(ROWS) if rows[r]), 0)
+        last = next((r - TOP for r in range(ROWS - 1, -1, -1) if rows[r]), 0)
+        print("  %s adv %d ink %d rows %d..%d" % (ch, adv, ink, first, last))
 
     hpath = os.path.join(ROOT, "src/kernel/include/wcfont.h")
     cpath = os.path.join(ROOT, "src/kernel/ui/games/wcfont.c")
@@ -95,11 +116,14 @@ def main():
                 "    uint16_t cp;      /* code point */\n"
                 "    uint8_t adv;      /* pen advance in pixels */\n"
                 "    int8_t xoff;      /* ink offset from the pen */\n"
-                "    uint8_t rows[9];  /* one byte per row, bit 7 = leftmost pixel */\n"
+                "    uint8_t rows[12]; /* row r is line row r - 3 (the first 3 rows are\n"
+                "                         above the line: accents of the capitals), bit 7 = left */\n"
                 "};\n\n")
         f.write("extern const struct wc_glyph wcfont_glyphs[];\n")
         f.write("extern const int wcfont_count;\n")
-        f.write("#define WC_FONT_LINE_HEIGHT 9\n\n")
+        f.write("#define WC_FONT_LINE_HEIGHT 9\n")
+        f.write("#define WC_FONT_TOP 3       /* rows in rows[] above the top of the line */\n")
+        f.write("#define WC_FONT_ROWS 12\n\n")
         f.write("#endif\n")
     with open(cpath, "w") as f:
         f.write("/* Generated by tools/assets/mkwcfont.py - do not edit.\n"

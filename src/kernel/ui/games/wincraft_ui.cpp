@@ -57,13 +57,19 @@ static int wct_w(const char *s, int sc)
     return pen ? pen * sc - sc : 0;
 }
 
+static uint32_t wct_shadow(uint32_t rgb)
+{
+    return gfx_rgb((uint8_t)(((rgb >> 16) & 255) >> 2), (uint8_t)(((rgb >> 8) & 255) >> 2),
+                   (uint8_t)((rgb & 255) >> 2));
+}
+
 static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
 {
     int pen = x;
     for (; *s; s++) {
         const struct wc_glyph *g = wct_glyph((unsigned char)*s);
         if (!g) continue;
-        for (int r = 0; r < WC_FONT_LINE_HEIGHT; r++) {
+        for (int r = 0; r < WC_FONT_ROWS; r++) {
             unsigned bits = g->rows[r];
             if (!bits) continue;
             int c = 0;
@@ -72,17 +78,56 @@ static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
                 int c0 = c;
                 while (c < 8 && (bits & (0x80u >> c))) c++;
                 if (c > c0)
-                    gfx_fill(pen + (g->xoff + c0) * sc, y + r * sc, (c - c0) * sc, sc, rgb);
+                    gfx_fill(pen + (g->xoff + c0) * sc, y + (r - WC_FONT_TOP) * sc, (c - c0) * sc, sc, rgb);
             }
         }
         pen += g->adv * sc;
     }
 }
 
-static uint32_t wct_shadow(uint32_t rgb)
+/* Stack counts: same 2x pixel font, plus 1 gui px (2 px) after a digit '1'
+ * that is followed by another digit. The '1' has a narrow body; without the
+ * extra gap its serif foot comes up against the next digit. The width helper
+ * counts the gap so the count stays right-aligned on the vanilla anchor. */
+static int wct_cnt_w(const char *s)
 {
-    return gfx_rgb((uint8_t)(((rgb >> 16) & 255) >> 2), (uint8_t)(((rgb >> 8) & 255) >> 2),
-                   (uint8_t)((rgb & 255) >> 2));
+    int pen = 0;
+    for (const char *p = s; *p; p++) {
+        const struct wc_glyph *g = wct_glyph((unsigned char)*p);
+        if (!g) continue;
+        pen += g->adv * 2;
+        if (*p == '1' && p[1] >= '0' && p[1] <= '9') pen += 2;
+    }
+    return pen ? pen - 2 : 0;
+}
+
+static void wct_cnt_px(int x, int y, const char *s, uint32_t rgb)
+{
+    int pen = x;
+    for (const char *p = s; *p; p++) {
+        const struct wc_glyph *g = wct_glyph((unsigned char)*p);
+        if (!g) continue;
+        for (int r = 0; r < WC_FONT_ROWS; r++) {
+            unsigned bits = g->rows[r];
+            if (!bits) continue;
+            int c = 0;
+            while (c < 8) {
+                while (c < 8 && !(bits & (0x80u >> c))) c++;
+                int c0 = c;
+                while (c < 8 && (bits & (0x80u >> c))) c++;
+                if (c > c0)
+                    gfx_fill(pen + (g->xoff + c0) * 2, y + (r - WC_FONT_TOP) * 2, (c - c0) * 2, 2, rgb);
+            }
+        }
+        pen += g->adv * 2;
+        if (*p == '1' && p[1] >= '0' && p[1] <= '9') pen += 2;
+    }
+}
+
+static void wct_cnt(int x, int y, const char *s, uint32_t rgb)
+{
+    wct_cnt_px(x + 2, y + 2, s, wct_shadow(rgb));
+    wct_cnt_px(x, y, s, rgb);
 }
 
 /* UI text: GUI scale 2 (18 px line), white style drop shadow */
@@ -137,8 +182,8 @@ static const char *item_name(int id)
     switch (id) {
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
-    case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Gres";
-    case WC_B_GRAVEL: return "Gravier"; case WC_B_OAK_LOG: return "Buche de chene";
+    case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
+    case WC_B_GRAVEL: return "Gravier"; case WC_B_OAK_LOG: return "Bûche de chêne";
     case WC_B_OAK_LEAVES: return "Feuilles"; case WC_B_PLANKS: return "Planches";
     case WC_B_WATER: return "Eau"; case WC_B_LAVA: return "Lave"; case WC_B_BEDROCK: return "Bedrock";
     case WC_B_COAL_ORE: return "Minerai de charbon"; case WC_B_IRON_ORE: return "Minerai de fer";
@@ -150,10 +195,10 @@ static const char *item_name(int id)
     case WC_B_SNOW: return "Neige"; case WC_B_ICE: return "Glace";
     case WC_B_CACTUS: return "Cactus"; case WC_B_TALL_GRASS: return "Grandes herbes";
     case WC_B_FLOWER: return "Fleur"; case WC_B_WHITE_WOOL: return "Laine blanche";
-    case WC_B_BOOKSHELF: return "Bibliotheque"; case WC_B_TNT: return "TNT";
+    case WC_B_BOOKSHELF: return "Bibliothèque"; case WC_B_TNT: return "TNT";
     case WC_B_PUMPKIN: return "Citrouille";
-    case WC_I_STICK: return "Batons"; case WC_I_WOOD_PICKAXE: return "Pioche en bois";
-    case WC_I_WOOD_SWORD: return "Epee en bois"; case WC_I_BREAD: return "Pain";
+    case WC_I_STICK: return "Bâtons"; case WC_I_WOOD_PICKAXE: return "Pioche en bois";
+    case WC_I_WOOD_SWORD: return "Épée en bois"; case WC_I_BREAD: return "Pain";
     case WC_I_COAL: return "Charbon";
     case WC_I_IRON_INGOT: return "Lingot de fer"; case WC_I_GOLD_INGOT: return "Lingot d'or";
     default: return "Objet";
@@ -260,8 +305,10 @@ static void item_cell(int x, int y, int sz, int id, int count, int hot)
         while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
         while (tn > 0) num[n++] = t[--tn];
         num[n] = 0;
-        int tw = wct_tw(num);
-        wct(x + sz - tw - 2, y + sz - 21, num, gfx_rgb(0xFF, 0xFF, 0xFF));
+        /* vanilla anchor: right edge 17 gui px from the item corner, top 9
+         * gui px below it (the 16x16 item sits at +2, +2 in the 18 gui slot) */
+        int tw = wct_cnt_w(num);
+        wct_cnt(x + 36 - tw, y + 20, num, gfx_rgb(0xFF, 0xFF, 0xFF));
     }
 }
 
@@ -271,16 +318,16 @@ static void item_cell(int x, int y, int sz, int id, int count, int hot)
  * font pixel drawn as a 2x2 square, dark drop shadow first */
 static void wct_rot(const char *s, int cx, int cy, uint32_t rgb)
 {
-    enum { RBW = 80 };
-    uint8_t bits[9 * RBW];
+    enum { RBW = 80, RBH = WC_FONT_ROWS };
+    uint8_t bits[RBH * RBW];
     int tw = wct_w(s, 1);
     if (tw > RBW - 1) tw = RBW - 1;
-    for (int i = 0; i < 9 * RBW; i++) bits[i] = 0;
+    for (int i = 0; i < RBH * RBW; i++) bits[i] = 0;
     int pen = 0;
     for (const char *p = s; *p; p++) {
         const struct wc_glyph *g = wct_glyph((unsigned char)*p);
         if (!g) continue;
-        for (int r = 0; r < 9; r++) {
+        for (int r = 0; r < RBH; r++) {
             unsigned b = g->rows[r];
             for (int c = 0; c < 8; c++) {
                 int px = pen + g->xoff + c;
@@ -297,8 +344,8 @@ static void wct_rot(const char *s, int cx, int cy, uint32_t rgb)
         for (int dy = -ey; dy <= ey; dy++)
             for (int dx = -ex; dx <= ex; dx++) {
                 int sx = ((dx * CO - dy * SI) >> 16) + tw / 2;
-                int sy = ((dx * SI + dy * CO) >> 16) + 4;
-                if (sx < 0 || sx >= RBW || sy < 0 || sy >= 9) continue;
+                int sy = ((dx * SI + dy * CO) >> 16) + 4 + WC_FONT_TOP;
+                if (sx < 0 || sx >= RBW || sy < 0 || sy >= RBH) continue;
                 if (!bits[sy * RBW + sx]) continue;
                 gfx_fill(cx + dx * 2 + ox, cy + dy * 2 + oy, 2, 2, col);
             }
@@ -341,7 +388,7 @@ static void draw_options(int x, int y, int w, int h)
     gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 110);
     const char *title = "Options";
     wct_big(x + (w - wct_bigw(title)) / 2, y + 20, title, gfx_rgb(0xFF, 0xFF, 0xFF));
-    const char *names[4] = { "Distance d'affichage", "Sensibilite souris", "Sons", "Champ de vision" };
+    const char *names[4] = { "Distance d'affichage", "Sensibilité souris", "Sons", "Champ de vision" };
     char vals[4][16];
     int n = 0; vals[0][n++] = (char)('0' + (g_opt.render_distance / 8) / 10);
     vals[0][n++] = (char)('0' + (g_opt.render_distance / 8) % 10); vals[0][n++] = ' '; vals[0][n++] = 'c'; vals[0][n++] = 0;
@@ -384,11 +431,11 @@ static void draw_pause(int x, int y, int w, int h)
 static void draw_dead(int x, int y, int w, int h)
 {
     gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x60, 0x00, 0x00), 150);
-    const char *title = "VOUS ETES MORT";
+    const char *title = "VOUS ÊTES MORT";
     wct_big(x + (w - wct_bigw(title)) / 2, y + h / 2 - 110, title, gfx_rgb(0xFF, 0x55, 0x55));
     int bw = 400, bh = 40, gap = 8;
     int bx = x + (w - bw) / 2, by = y + h / 2 - 30;
-    button(bx, by, bw, bh, "Reapparaitre", hit(g_mx, g_my, bx, by, bw, bh));
+    button(bx, by, bw, bh, "Réapparaître", hit(g_mx, g_my, bx, by, bw, bh));
     button(bx, by + bh + gap, bw, bh, "Retour au titre", hit(g_mx, g_my, bx, by + bh + gap, bw, bh));
 }
 
@@ -466,7 +513,7 @@ static void draw_crafting(int x, int y, int w, int h)
     int pw = 420, ph = 492;
     int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
     mc_bevel(px, py, pw, ph);
-    wct(px + 16, py + 12, "Etabli (3x3)", gfx_rgb(0x40, 0x40, 0x40));
+    wct(px + 16, py + 12, "Établi (3x3)", gfx_rgb(0x40, 0x40, 0x40));
     wct(px + pw - 16 - wct_tw("Clic : fabriquer"), py + 12, "Clic : fabriquer", gfx_rgb(0x58, 0x58, 0x58));
     recipe_list(px + 16, py + 42, pw - 32, 12, 1);
 }
@@ -505,7 +552,7 @@ static void draw_chest(int x, int y, int w, int h)
             else { mc_slot(cx, cy, 36); if (hov) frame2(cx, cy, 36, 36, gfx_rgb(0xFF, 0xFF, 0xFF)); }
         }
     }
-    wct(px + 16, py + 310 - 30, "E / Echap : fermer le coffre", gfx_rgb(0x50, 0x50, 0x50));
+    wct(px + 16, py + 310 - 30, "E / Échap : fermer le coffre", gfx_rgb(0x50, 0x50, 0x50));
 }
 
 /* ---- furnace: 460x330 panel, input + flame/arrow + output, 5x3 slots - */
@@ -525,7 +572,7 @@ static void draw_furnace(int x, int y, int w, int h)
     wct(px + 16, py + 12, "Four", gfx_rgb(0x40, 0x40, 0x40));
     int gx = px + 16, gy = py + 72;
     int bx = gx + 222;
-    wct(gx, gy - 24, "A cuire", gfx_rgb(0x40, 0x40, 0x40));
+    wct(gx, gy - 24, "À cuire", gfx_rgb(0x40, 0x40, 0x40));
     wct(bx, gy - 24, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
     int cx = gx, cy = gy;
     if (g_furnace.in_n > 0) item_cell(cx, cy, 36, g_furnace.in_id, g_furnace.in_n, 0);
@@ -641,17 +688,19 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
                     gfx_rgb(0x12, 0x0A, 0x06), gfx_rgb(0x2A, 0x1A, 0x10), hs);
     }
     gfx_blend_rect(hx, hy, barW, barH, gfx_rgb(0x00, 0x00, 0x00), 130);
-    /* outer frame: light top/left, dark bottom/right, 2 px */
+    /* vanilla 182x22 gui px bar: 1 gui px (2 px) outer frame, light on the
+     * top and left, dark on the bottom and right */
     gfx_fill(hx, hy, barW, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
     gfx_fill(hx, hy, 2, barH, gfx_rgb(0x8B, 0x8B, 0x8B));
     gfx_fill(hx, hy + barH - 2, barW, 2, gfx_rgb(0x2E, 0x2E, 0x2E));
     gfx_fill(hx + barW - 2, hy, 2, barH, gfx_rgb(0x2E, 0x2E, 0x2E));
     for (int i = 0; i < WC_HOTBAR_N; i++) {
         int sx = hx + 2 + i * 40, sy = hy + 2;
-        gfx_fill(sx, sy, 40, 2, gfx_rgb(0x2E, 0x2E, 0x2E));
-        gfx_fill(sx, sy, 2, 40, gfx_rgb(0x2E, 0x2E, 0x2E));
-        gfx_fill(sx, sy + 38, 40, 2, gfx_rgb(0x7A, 0x7A, 0x7A));
-        gfx_fill(sx + 38, sy, 2, 40, gfx_rgb(0x7A, 0x7A, 0x7A));
+        /* one dark 1 gui px (2 px) separator on the right and bottom edge of
+         * each 20x20 gui px cell, inside the cell: the 9 cells fill the 360 px
+         * interior (9 x 40) exactly, with no double line between two slots */
+        gfx_fill(sx + 38, sy, 2, 40, gfx_rgb(0x2E, 0x2E, 0x2E));
+        gfx_fill(sx, sy + 38, 40, 2, gfx_rgb(0x2E, 0x2E, 0x2E));
         int id = g_inv.hotbar[i];
         if (id > 0) wincraft_draw_item_icon(id, sx + 4, sy + 4, 32);
         int cnt = id > 0 ? g_inv.count(id) : 0;
@@ -660,10 +709,16 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
             while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
             while (tn > 0) num[n++] = t[--tn];
             num[n] = 0;
-            int nw = wct_tw(num);
-            wct(sx + 40 - nw - 3, sy + 40 - 19, num, gfx_rgb(0xFF, 0xFF, 0xFF));
+            int nw = wct_cnt_w(num);
+            wct_cnt(sx + 38 - nw, sy + 22, num, gfx_rgb(0xFF, 0xFF, 0xFF));
         }
-        if (i == g_inv.sel) frame2(sx - 2, sy - 2, 44, 44, gfx_rgb(0xFF, 0xFF, 0xFF));
+    }
+    /* selected slot: 24x24 gui px frame (48 px) over the 20x20 cell, black
+     * outer line, white inner line, drawn last so it covers the neighbours */
+    {
+        int sx = hx + 2 + g_inv.sel * 40, sy = hy + 2;
+        frame2(sx - 4, sy - 4, 48, 48, gfx_rgb(0x18, 0x18, 0x18));
+        frame2(sx - 2, sy - 2, 44, 44, gfx_rgb(0xFF, 0xFF, 0xFF));
     }
 }
 
