@@ -10,7 +10,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales (torche, eau et lave animées, portes), joueur, collisions, mobs, sons PCM synthétisés (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales (torche, eau et lave animées, portes, mobs 16×16), joueur, collisions, mobs (sprites 16×16, vie, distance d'apparition et de disparition), sons PCM synthétisés (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, conteneurs à cases (panneau 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
 | `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
@@ -223,6 +223,31 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
   coffre et four ; la pile tenue suit la souris avec son compteur, et le bas
   du panneau rappelle les commandes.
 
+### Mobs en 16×16 (lot 0.1.616)
+
+- **Sprites 16×16** : `gen_mob_sprites` dessine les neuf mobs (creeper, zombie,
+  squelette, araignée, vache, cochon, poule, mouton, villageois) sur une
+  grille de 16×16 texels (`MW 16`, `MH 16`), au lieu de 24×32 auparavant, avec
+  les mêmes règles que les blocs et les objets. Chaque texel est écrit par
+  `mrect` (aplat bruité par `thash`) ou `mpx` (détail : yeux, nez, museau,
+  bouche, ceinture, flèche, arc). Le dessin garde la silhouette 3/4 du mob
+  (`wp = hp * 3 / 4`) pour un sprite carré.
+- **Journal des types** : au premier démarrage d'un monde, le jeu écrit une
+  ligne `wincraft: mobdef <nom> hp=<n> hostile=<0|1> sprite=16x16` par type ;
+  le test E2E y vérifie le cochon (10, passif), la vache (10, passif), le
+  mouton (8, passif) et le zombie (20, hostile).
+- **Apparition, disparition, vie, dégâts** : les mobs passifs apparaissent le
+  jour à 16 à 36 blocs, les hostiles la nuit à 12 à 28 blocs (`mob spawn
+  <type> dist=<n>`) ; un mob disparaît au-delà de 64 blocs, et un hostile
+  disparaît le jour au-delà de 32 blocs (`mob despawn <type>`). Chaque mob a
+  ses points de vie, subit les coups du joueur (épée, main) et meurt à zéro
+  (`mob killed <type>`). La nuit, le zombie poursuit et frappe (3 dégâts,
+  `zombie hit`, `hurt`, `sfx hurt`), l'araignée saute et mord, le squelette
+  tire des flèches, le creeper approche et explose.
+- **Corrections de fusion** : `wcui_import_v4` (sauvegarde version 4 de
+  0.1.615, compteurs par objet) est converti vers les cases réelles par
+  `ui_from_counts`, comme les versions 3 et 5.
+
 ### Interface et police
 
 Tout le texte de l'interface utilise une police pixel sur grille de 8 px
@@ -376,7 +401,11 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 - Mobs : creeper (approche et explose), zombie (poursuit et frappe), squelette
   (tire des flèches), araignée (saute et grimpe), vache, cochon, poule, mouton,
   villageois (se promènent). Les hostiles apparaissent la nuit et disparaissent
-  le jour hors de portée.
+  le jour hors de portée. Chaque mob a un sprite original de 16×16 texels
+  (lot 0.1.616, voir ci-dessous), une vie propre (cochon 10, vache 10, mouton
+  8, zombie 20, squelette 20, creeper 20, araignée 16, poule 4, villageois 20)
+  et un journal de définition `wincraft: mobdef <nom> hp=<n> hostile=<0|1>
+  sprite=16x16`.
 - Sauvegarde : `/Users/user/WinCraft/world.wcd` version 5 (159 entiers : monde,
   joueur, 36 cases de l'inventaire avec leurs piles, case sélectionnée, grille
   de fabrication, pile tenue, 27 cases du coffre, four avec sortie et
@@ -526,6 +555,18 @@ corrigé ensuite pour 20 à 24). Tous les contrôles du lot passent : 2×2 et 3�
 recettes avec et sans forme, motif faux, glisser-déposer, clic droit, touches
 1-9, coffre, four (cuisson et sortie), sauvegarde version 6 (blob inventaire v5) et rechargement
 identiques (`saved` = `loaded` : edits=8 inv=17 chest=3 smelted=2).
+
+Résultat sur l'ISO 0.1.616 (2026-12-27, hôte partagé très lent, 7 à 10
+images/s) : 95 PASS / 3 échecs. Deux échecs sont les mesures de cadence
+(démarrage 7-8 ips, nuit 9-10 ips, seuil 20 ips inchangé, même comportement
+que sur l'ISO 0.1.615 du lot voisin). Le troisième est la pose de torche : le
+test n'acceptait que les identifiants 20 à 24 alors que la torche a été posée
+en torche de plafond (identifiant 25, `torch light 14` journalisé) ; le motif
+du test accepte maintenant 20 à 25. Les quatre mobs demandés passent
+(`pig`, `cow`, `sheep`, `zombie` : sprite 16x16, vie, hostilité) ; la nuit,
+`mobs spawned (sheep, spider)`, comportement hostile, `hurt` et sons par mob
+sont vérifiés ; la sauvegarde version 6 (blob inventaire v5) se recharge à
+l'identique (`edits=8 inv=17 chest=3 smelted=2`).
 
 ## Captures
 

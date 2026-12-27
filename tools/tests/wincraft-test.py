@@ -736,7 +736,7 @@ def run(proc):
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
-        if re.search(r"block placed 2[0-4] ", new):
+        if re.search(r"block placed 2[0-5] ", new):
             torched = True
             tpos = prev
             break
