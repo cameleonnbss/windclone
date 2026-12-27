@@ -8606,6 +8606,12 @@ def scenario_actions(sc, mon, W, H):
         m, _ = wait_serial_after(m, r"badptr: udp recv bad -> -14", timeout=10)
         m, _ = wait_serial_after(m, r"badptr: audio info bad -> -14", timeout=10)
         m, _ = wait_serial_after(m, r"badptr: proc info bad -> -14", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: write high fd -> -9", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: close high fd -> -9", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: lseek high fd -> -9", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: dup high fd -> -9", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: fcntl high fd -> -9", timeout=10)
+        m, _ = wait_serial_after(m, r"badptr: getenv_at high index -> -22", timeout=10)
         m, _ = wait_serial_after(
             m, r"proc: pid \d+ /bin/badptr faulted at 0x[0-9a-f]+, rip 0x[0-9a-f]+ - "
                r"killed with signal 11 \(code -11\)", timeout=15)

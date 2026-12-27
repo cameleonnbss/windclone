@@ -38,6 +38,15 @@ void _start(int argc, char **argv)
     res("audio info bad", wc_audio_info((struct wc_audio_info *)0xffffffff80000000ULL));
     res("audio wav bad", wc_audio_play_wav((const void *)0xffffffff80000000ULL, 64));
     res("proc info bad", wc_proc_info(0, (struct wc_proc_info *)0xffffffff80000000ULL));
+    /* 64-bit register arguments must not narrow to a valid descriptor or
+     * env slot: 0x100000000 aliased fd 0 and slot 0 before the border check. */
+    res("write high fd", wc_write(0x100000000L, "x", 1));
+    res("close high fd", wc_close(0x100000000L));
+    res("lseek high fd", wc_lseek(0x100000000L, 0, 0));
+    res("dup high fd", wc_dup(0x100000000L));
+    res("fcntl high fd", wc_fcntl(0x100000000L, WC_F_GETFD, 0));
+    char envbuf[64];
+    res("getenv_at high index", wc_getenv_at(0x100000000L, envbuf, sizeof envbuf));
 
     wc_puts("badptr: reading kernel memory from ring 3\n");
     volatile unsigned long *k = (volatile unsigned long *)0xffffffff80000000ULL;

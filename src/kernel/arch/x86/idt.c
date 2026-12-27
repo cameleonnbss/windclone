@@ -26,6 +26,7 @@
 
 /* Framebuffer panic screen, defined in kernel.c next to panic(). */
 void kpanic_screen(const char *why);
+void panic(const char *why);
 
 /* --- IDT descriptor layout (AMD64 vol.2, "Interrupt Descriptor") ---- */
 
@@ -137,14 +138,50 @@ void pic_remap(void)
 
 void pic_mask(uint8_t irq)
 {
+    if (irq >= 16)
+        return;
     uint16_t port = (irq < 8) ? PIC1_DATA : PIC2_DATA;
     outb(port, inb(port) | (1 << (irq & 7)));
+    /* IRQ 8..15 reach the CPU only through the master cascade line IR2.
+     * Mask IR2 once every slave line is masked, so a silent slave is truly
+     * silent instead of holding the cascade open for nothing. */
+    if (irq >= 8 && (inb(PIC2_DATA) & 0xFF) == 0xFF)
+        outb(PIC1_DATA, inb(PIC1_DATA) | (1 << 2));
 }
 
 void pic_unmask(uint8_t irq)
 {
+    if (irq >= 16)
+        return;
     uint16_t port = (irq < 8) ? PIC1_DATA : PIC2_DATA;
     outb(port, inb(port) & ~(1 << (irq & 7)));
+    /* Unmasking a slave device without opening IR2 on the master is a
+     * device that can never interrupt: the CPU never sees the edge. That was
+     * the case for IRQ 8..15 until now, a silent hang for any such driver. */
+    if (irq >= 8)
+        outb(PIC1_DATA, inb(PIC1_DATA) & ~(1 << 2));
+}
+
+/* Boot self-test for the cascade rule above: save the masks, unmask a slave
+ * line (IRQ 12), require both the slave line and master IR2 to open, mask it
+ * back and require the cascade to close again when the slave is fully masked,
+ * then restore the masks timer_init/keyboard_init expect. */
+void irq_selftest(void)
+{
+    uint8_t save1 = inb(PIC1_DATA), save2 = inb(PIC2_DATA);
+    pic_unmask(12);
+    uint8_t open1 = inb(PIC1_DATA), open2 = inb(PIC2_DATA);
+    int ok = ((open1 & (1u << 2)) == 0) && ((open2 & (1u << 4)) == 0);
+    pic_mask(12);
+    uint8_t shut1 = inb(PIC1_DATA), shut2 = inb(PIC2_DATA);
+    ok = ok && ((shut2 & (1u << 4)) != 0) && ((shut1 & (1u << 2)) != 0);
+    outb(PIC1_DATA, save1);
+    outb(PIC2_DATA, save2);
+    if (!ok) {
+        serial_write("irq: pic_unmask slave cascade selftest FAILED\n");
+        panic("irq: pic_unmask(12) did not open the master cascade IR2");
+    }
+    serial_write("irq: pic_unmask slave cascade selftest ok\n");
 }
 
 static void pic_eoi(uint8_t irq)

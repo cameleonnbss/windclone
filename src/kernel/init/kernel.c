@@ -467,6 +467,7 @@ void kmain_c(void)
 
     idt_init();
     serial_write("step: idt loaded, pic remapped\n");
+    irq_selftest();
 
     /* The one gate ring 3 is allowed to call. */
     syscall_init();
