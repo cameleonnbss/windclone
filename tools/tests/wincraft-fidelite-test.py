@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""WinCraft fidelity E2E test inside QEMU (ISO boot, real PS/2 input only).
+
+    python3 tools/tests/wincraft-fidelite-test.py [iso]
+
+One short scenario for the 0.1.640 lot:
+  - renderer: edge anti-aliasing (FXAA-like post pass) + anisotropic filtering
+    announced, frames keep coming
+  - mobs and hand: 3D box models from the CC0 skins, /mob cow and /mob pig in
+    front of the player, close-up captures
+  - survival: fall damage (/tp high), drowning (teleport into deep water,
+    bubbles then hurt drown), lava burning (hurt fire), death screen,
+    inventory lost on death, respawn at the world spawn
+  - sounds: splash on entering water, hurt sound
+Screenshots go to /tmp/wc-fid-*.ppm.
+"""
+import importlib.util
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+LOG = "/tmp/wc-fid-test.log"
+MON = "/tmp/wc-fid-test-mon"
+QMP = "/tmp/wc-fid-test-qmp"
+QOUT = "/tmp/wc-fid-test-qemu.out"
+
+spec = importlib.util.spec_from_file_location("qd", os.path.join(os.path.dirname(HERE), "qemu", "qemu-desktop.py"))
+qd = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qd)
+
+fails = []
+
+
+def fail(msg):
+    print("FAIL:", msg)
+    fails.append(msg)
+
+
+def log_text():
+    try:
+        with open(LOG, errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def wait_for(pattern, timeout=20.0, start=0):
+    deadline = time.time() + timeout
+    rx = re.compile(pattern)
+    while time.time() < deadline:
+        txt = log_text()[start:]
+        m = rx.search(txt)
+        if m:
+            return m
+        time.sleep(0.15)
+    raise RuntimeError("timeout waiting for %r (last log: %r)" % (pattern, log_text()[-400:]))
+
+
+def check(pattern, msg, timeout=15.0, start=0):
+    try:
+        m = wait_for(pattern, timeout, start)
+        print("PASS:", msg)
+        return m
+    except RuntimeError:
+        fail(msg + " (missing %r)" % pattern)
+        return None
+
+
+def stop_qemu():
+    if os.path.exists(MON):
+        try:
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(2)
+            s.connect(MON)
+            s.sendall(b"quit\n")
+            time.sleep(0.4)
+            s.close()
+        except OSError:
+            pass
+    time.sleep(1.0)
+
+
+def main():
+    iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
+    stop_qemu()
+    for f in (LOG, MON, QMP, QOUT):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+    cmd = ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
+           "-no-reboot", "-accel", "tcg,thread=multi",
+           "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+           "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+           "-serial", "file:" + LOG, "-monitor", "unix:" + MON + ",server,nowait",
+           "-qmp", "unix:" + QMP + ",server,nowait"]
+    qdd = os.environ.get("QEMU_DATA_DIR", "")
+    if qdd:
+        cmd[1:1] = ["-L", qdd]
+    qout = open(QOUT, "wb")
+    proc = subprocess.Popen(cmd, stdout=qout, stderr=subprocess.STDOUT)
+    try:
+        run(proc)
+    finally:
+        stop_qemu()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+        qout.close()
+    if fails:
+        print("wincraft-fidelite-test: %d failure(s)" % len(fails))
+        sys.exit(1)
+    print("WINCRAFT FIDELITE TEST OK")
+
+
+def run(proc):
+    wait_for(r"boot: desktop ready", 90)
+    if "wm: login ready" in log_text():
+        m = qd.Monitor(MON, LOG)
+        m.qmp = qd.Qmp(QMP)
+        m.qmp.chord("ret")
+        wait_for(r"wm: unlocked|wm: login session", 15)
+    m = qd.Monitor(MON, LOG)
+    m.qmp = qd.Qmp(QMP)
+    time.sleep(1.5)
+    if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
+        m.qmp.chord("ret")
+        wait_for(r"wm: oobe complete user=", 15)
+        time.sleep(1.0)
+
+    m.double_click(374, 534)
+    check(r"wincraft: opened", "WinCraft opens from the desktop icon")
+    check(r"wincraft: title ready", "title screen ready")
+    time.sleep(0.6)
+    m.shot("/tmp/wc-fid-title.ppm")
+    m.click(512, 333)  # Solo
+    check(r"wincraft: world created seed=\d+", "Solo generates a world", 30)
+    check(r"wincraft: render native filter bilinear mips 3", "renderer line")
+    check(r"wincraft: render aa fxaa aniso on", "renderer: edge anti-aliasing and anisotropic filtering", 5)
+    for line, label in [
+        (r"wincraft: mobdef cow hp=10 hostile=0 model=3d tex=16x16", "cow: 3D model, 16x16 face textures"),
+        (r"wincraft: mobdef pig hp=10 hostile=0 model=3d tex=16x16", "pig: 3D model"),
+        (r"wincraft: mobdef zombie hp=20 hostile=1 model=3d tex=16x16", "zombie: 3D model, hostile"),
+    ]:
+        check(line, label)
+    sp = check(r"wincraft: world spawn x=(\d+) y=(\d+) z=(\d+)", "world spawn point is logged", 10, 0)
+    wx = wy = wz = None
+    if sp:
+        sx, sy, sz = int(sp.group(1)), int(sp.group(2)), int(sp.group(3))
+        print("world spawn:", sx, sy, sz)
+    wt = check(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", "a deep water column is logged for the drowning test", 10, 0)
+    if wt:
+        wx, wy, wz = int(wt.group(1)), int(wt.group(2)), int(wt.group(3))
+        print("test water:", wx, wy, wz)
+    lf = check(r"wincraft: test lava x=(\d+) y=(\d+) z=(\d+)", "a lava cell is logged for the burning test", 10, 0)
+    if lf:
+        lx, ly, lz = int(lf.group(1)), int(lf.group(2)), int(lf.group(3))
+        print("test lava:", lx, ly, lz)
+    time.sleep(5.0)
+    m.shot("/tmp/wc-fid-play.ppm")
+    # wait for a few more 1-second samples; the first seconds after world
+    # generation on the shared VM are slower (world build, first frames)
+    deadline = time.time() + 25
+    while time.time() < deadline and len(re.findall(r"wincraft: fps (\d+)", log_text())) < 9:
+        time.sleep(0.3)
+    fps = [int(x) for x in re.findall(r"wincraft: fps (\d+)", log_text())][2:]
+    print("fps samples:", fps)
+    med = sorted(fps)[len(fps) // 2] if fps else 0
+    if len(fps) >= 5 and med >= 3:
+        print("PASS: frames rendered continuously with AA (%d samples, median %d fps on the shared VM)" % (len(fps), med))
+    else:
+        fail("rendering stalled or too slow with AA: median %r fps, samples %r" % (med, fps))
+
+    # ---- 3D mobs close up (cheat /mob) ----------------------------------
+    pos = len(log_text())
+    # the world spawn sits on a flat 3x3 patch, so 2 blocks ahead is always
+    # the same ground level: a close, clear view of the model
+    m.type_text("/mob cow 2\n")
+    check(r"wincraft: cheat mob cow dist=2", "/mob cow spawns a cow 2 blocks ahead", 8, pos)
+    check(r"wincraft: mob spawn cow dist=2", "cow spawn logged", 5, pos)
+    time.sleep(1.2)
+    m.shot("/tmp/wc-fid-mob-cow.ppm")
+    pos = len(log_text())
+    m.type_text("/mob pig 3\n")
+    check(r"wincraft: cheat mob pig dist=3", "/mob pig spawns a pig 3 blocks ahead", 8, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-fid-mob-pig.ppm")
+    pos = len(log_text())
+    m.type_text("/mob creeper 4\n")
+    check(r"wincraft: cheat mob creeper dist=4", "/mob creeper spawns a creeper 4 blocks ahead", 8, pos)
+    time.sleep(0.8)
+    m.shot("/tmp/wc-fid-mob-creeper.ppm")
+
+    # ---- fall damage -----------------------------------------------------
+    if sp:
+        pos = len(log_text())
+        m.type_text("/tp %d %d %d\n" % (sx, min(60, sy + 16), sz))
+        check(r"wincraft: cheat tp %d,%d,%d" % (sx, min(60, sy + 16), sz), "/tp high above spawn", 8, pos)
+        check(r"wincraft: hurt fall health=\d+", "fall damage after a 16 block drop", 20, pos)
+        m.shot("/tmp/wc-fid-fall.ppm")
+        pos = len(log_text())
+        m.type_text("/heal\n")
+        check(r"wincraft: cheat heal health=20", "/heal after the fall", 8, pos)
+
+    # ---- drowning --------------------------------------------------------
+    if wt:
+        # stand on dry land first so the water entry is a real 0 -> 1 change
+        # (the game logs 'entered water' once per entry)
+        if sp:
+            m.type_text("/tp %d %d %d\n" % (sx, sy, sz))
+            try:
+                wait_for(r"wincraft: cheat tp %d,%d,%d" % (sx, sy, sz), 8)
+            except RuntimeError:
+                pass
+            time.sleep(1.2)
+        pos = len(log_text())
+        # two blocks under the logged water surface so the eyes start well
+        # under water (feet at wy-2, eyes at wy-0.38 -> cell wy-1)
+        ty = max(1, wy - 2)
+        m.type_text("/tp %d %d %d\n" % (wx, ty, wz))
+        check(r"wincraft: cheat tp %d,%d,%d" % (wx, ty, wz), "/tp into the deep water column", 8, pos)
+        check(r"wincraft: entered water", "entering water is detected", 12, pos)
+        check(r"wincraft: sfx splash", "splash sound fires on entering water", 5, pos)
+        time.sleep(3.0)
+        m.shot("/tmp/wc-fid-drown.ppm")
+        check(r"wincraft: drowning", "air runs out: drowning starts", 45, pos)
+        check(r"wincraft: hurt drown health=\d+", "drowning damage is applied", 8, pos)
+        m.shot("/tmp/wc-fid-drown-hurt.ppm")
+        # climb out to the world spawn and heal
+        if sp:
+            pos = len(log_text())
+            m.type_text("/tp %d %d %d\n" % (sx, sy, sz))
+            check(r"wincraft: cheat tp %d,%d,%d" % (sx, sy, sz), "/tp back to spawn after drowning", 8, pos)
+        pos = len(log_text())
+        m.type_text("/heal\n")
+        check(r"wincraft: cheat heal health=20", "/heal after drowning", 8, pos)
+
+    # ---- lava / fire -----------------------------------------------------
+    if lf:
+        pos = len(log_text())
+        m.type_text("/tp %d %d %d\n" % (lx, ly, lz))
+        check(r"wincraft: cheat tp %d,%d,%d" % (lx, ly, lz), "/tp into the lava flow", 8, pos)
+        check(r"wincraft: in lava", "standing in lava is detected", 8, pos)
+        check(r"wincraft: hurt fire health=\d+", "burning damage from lava", 10, pos)
+        time.sleep(0.5)
+        m.shot("/tmp/wc-fid-lava.ppm")
+        if sp:
+            pos = len(log_text())
+            m.type_text("/tp %d %d %d\n" % (sx, sy, sz))
+            check(r"wincraft: cheat tp %d,%d,%d" % (sx, sy, sz), "/tp back to spawn after lava", 8, pos)
+        pos = len(log_text())
+        m.type_text("/heal\n")
+        check(r"wincraft: cheat heal health=20", "/heal after lava", 8, pos)
+
+    # ---- death: inventory lost, respawn at the world spawn --------------
+    pos = len(log_text())
+    m.type_text("/give planks 5\n")
+    check(r"wincraft: cheat give 10 5", "5 planks given before dying", 8, pos)
+    pos = len(log_text())
+    m.type_text("/kill\n")
+    check(r"wincraft: cheat kill", "/kill kills the player", 8, pos)
+    check(r"wincraft: player died", "death screen opens", 6, pos)
+    time.sleep(0.8)
+    m.shot("/tmp/wc-fid-dead.ppm")
+    m.click(512, 353)  # Réapparaître
+    lost = check(r"wincraft: inventory lost count=(\d+)", "inventory is lost on death", 10, pos)
+    if lost:
+        n = int(lost.group(1))
+        print("inventory lost count:", n)
+        if n >= 5:
+            print("PASS: the given stack was in the inventory when the player died (%d items lost)" % n)
+        else:
+            fail("inventory lost count too small: %d" % n)
+    check(r"wincraft: respawn\b", "respawn after death", 10, pos)
+    rv = check(r"wincraft: respawn view x=(-?\d+)", "respawn position is logged", 5, pos)
+    if sp and rv:
+        rx, ry = int(rv.group(1)), None
+        m2 = re.search(r"wincraft: respawn view x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text()[pos:])
+        if m2:
+            rx, ry, rz = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
+            if (rx, rz) == (sx, sz):
+                print("PASS: respawned at the world spawn (%d,%d,%d)" % (rx, ry, rz))
+            else:
+                fail("respawned at (%d,%d,%d), world spawn is (%d,%d,%d)" % (rx, ry, rz, sx, sy, sz))
+    time.sleep(0.8)
+    m.shot("/tmp/wc-fid-respawn.ppm")
+    pos = len(log_text())
+    m.type_text("e\n")
+    check(r"wincraft: inventory opened", "inventory opens after respawn", 6, pos)
+    time.sleep(0.5)
+    m.shot("/tmp/wc-fid-inventory-empty.ppm")
+    m.type_text("e\n")
+    time.sleep(0.5)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
+    main()

@@ -135,6 +135,12 @@ def run(proc):
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 30)
     time.sleep(1.5)
 
+    # /mob spawns a mob right in front of the player (0.1.640)
+    pos = len(log_text())
+    m.type_text("/mob cow 2\n")
+    check(r"wincraft: cheat mob cow dist=2", "/mob cow 2 spawns a cow 2 blocks ahead", 8, pos)
+    check(r"wincraft: mob spawn cow dist=2", "the cow spawn is logged", 5, pos)
+
     # T opens the cheat prompt (no leading slash needed).
     pos = len(log_text())
     m.type_text("t")

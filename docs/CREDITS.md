@@ -15,8 +15,8 @@ fichier d'asset. Le code du jeu est le nôtre ; les images viennent du pack libr
 | Code du moteur (`src/kernel/ui/games/wincraft.c`), du monde, du rendu, des mobs, du son et de la sauvegarde | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Interface et écrans (`src/kernel/ui/games/wincraft_ui.cpp`), règles (`src/kernel/include/wincraft_logic.hpp`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Textures 16×16 des blocs, eau et lave animées (8 images chacune), torche et icônes d'objets (16×16) | Pack **Rosources** de Richie Bendall (bshuler), https://github.com/bshuler/Rosources, commit `34750d94` ; fichiers PNG 16×16 d'origine dans `resources/games/wincraft/textures/` (le coffre est recomposé depuis `entity/chest/normal.png` du pack), copiés dans les tableaux du noyau par `tools/assets/mkwctex.py` ; licence CC0 1.0 (`resources/games/wincraft/LICENCE-Rosources.txt`, `resources/games/wincraft/NOTICE.md`) | CC0 1.0 |
-| Sprites des mobs (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois), 24×32 | Peaux du pack **Rosources** de Richie Bendall (bshuler), https://github.com/bshuler/Rosources, commit `34750d94` : fichiers `entity/*.png` d'origine dans `resources/games/wincraft/mobs/` ; chaque sprite 24×32 est assemblé texel pour texel depuis les faces réelles de la peau (tête, corps, jambes, bras) par `tools/assets/mkwcmobs.py` (`wcmob_data.h`), rien n'est redessiné ; licence CC0 1.0 (`resources/games/wincraft/LICENCE-Rosources.txt`, `resources/games/wincraft/NOTICE.md`) | CC0 1.0 |
-| Main du joueur en vue subjective (manche de chemise et peau, 4×12 texels) | Face avant du bras droit de la peau `entity/steve.png` du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`), copiée dans `resources/games/wincraft/mobs/steve.png` et dans `wchand_arm` (`wcmob_data.h`) par `tools/assets/mkwcmobs.py` ; dessinée par `wincraft_draw_hand` dans `wincraft.c` | CC0 1.0 |
+| Mobs en modèles 3D (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois) : 4 tuiles de face 16×16 par mob (tête, corps, jambe, bras) | Peaux du pack **Rosources** de Richie Bendall (bshuler), https://github.com/bshuler/Rosources, commit `34750d94` : fichiers `entity/*.png` d'origine dans `resources/games/wincraft/mobs/` ; depuis 0.1.640 chaque tuile 16×16 est la face réelle de la peau (tête, corps, jambe, bras) copiée texel pour texel au plus proche voisin par `tools/assets/mkwcmobs.py` (`wcmob_tex[9][4][256]` dans `wcmob_data.h`), rien n'est redessiné ; `draw_mob_model()` (`wincraft_draw.inc`) en habille des boîtes 3D ; licence CC0 1.0 (`resources/games/wincraft/LICENCE-Rosources.txt`, `resources/games/wincraft/NOTICE.md`) | CC0 1.0 |
+| Main du joueur en vue subjective (manche de chemise et peau, 4×12 texels dans une tuile 16×16) | Face avant du bras droit de la peau `entity/steve.png` du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`), copiée dans `resources/games/wincraft/mobs/steve.png` et dans `wchand_arm` (`wcmob_data.h`) par `tools/assets/mkwcmobs.py` ; dessinée en deux quads 3D en espace caméra par `draw_arm_view()` (`wincraft_draw.inc`) depuis 0.1.640 | CC0 1.0 |
 | Ciel et nuages : carte des nuages 64×64, soleil 32×32, halo du soleil 32×32, lune 32×32, étoiles 64×64, dégradé du ciel 16 couleurs | Nuages, soleil, lune et étoiles : fichiers `environment/clouds.png`, `sun.png`, `moon_phases.png`, `end_sky.png` du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`) copiés dans `resources/games/wincraft/environment/` ; dégradé : **Sky** de chasersgaming (OpenGameArt, https://opengameart.org/content/sky-1, CC0 1.0), `resources/games/wincraft/sky/sky_gradient.png`. `tools/assets/mkwcenv.py` écrit `wcenv_data.h` (densité des nuages, cœur lumineux du soleil et de la pleine lune mis à 32×32 au plus proche voisin, halo = image `sun.png` complète 32×32 `wcenv_sun_glow` ajoutée en additif au ciel, carte d'étoiles, 16 couleurs du dégradé), utilisé par `compute_sky()` et `sky_pixel_color()` | CC0 1.0 |
 | Contour de sélection du bloc ciblé | Image libre `resources/games/wincraft/selection/panel-border-015.png` (cadre carré blanc 2 px, 48×48) de **Kenney**, pack « Fantasy UI Borders » 1.0 (https://kenney.nl, CC0 1.0, `selection/License.txt`), recomposée en tuile 16×16 par `tools/assets/mkwchud.py` (`wcsel_frame` dans `src/kernel/ui/games/wcsel_data.h`) ; `draw_selection_box()` dans `wincraft_draw.inc` texture les 6 faces du cube ciblé avec ce cadre (l'ancien tracé d'arêtes `outline_seg()` est supprimé) | CC0 1.0 |
 | Panorama défilant du menu titre (1024×256, un tour complet, répété horizontalement) | Quatre faces latérales `gui/title/background/panorama_0.png` à `panorama_3.png` (256×256 chacune) du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`), copiées dans `resources/games/wincraft/title/` ; `tools/assets/mkwcpano.py` les joint en une bande 1024×256 RVB565 (`wcpano_data.h`), dessinée et mise en défilement par `wincraft_draw_title_bg()` dans `wincraft.c` | CC0 1.0 |
@@ -25,6 +25,7 @@ fichier d'asset. Le code du jeu est le nôtre ; les images viennent du pack libr
 | Icônes d'objets et de blocs | Générées par programme dans `wincraft.c` | MIT |
 | Bruitages : casser, poser, dégât, explosion, fabrication, clic, mobs (9 types), manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine, planches, briques, verre, terre) | Banques libres **OpenGameArt CC0 1.0** de rubberduck (« 100 CC0 SFX », « 100 CC0 SFX #2 », « 75 CC0 breaking / falling / hit sfx », « 100 CC0 metal and wood SFX », « 80 CC0 RPG SFX ») ; fichiers `.ogg` d'origine dans `resources/games/wincraft/sounds/`, convertis en PCM 8 bits 8 000 Hz par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`) ; correspondance fichier par fichier dans `resources/games/wincraft/NOTICE.md` | CC0 1.0 |
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
+| Son d'éclaboussure `splash` (entrée dans l'eau, 0.1.640) | Réutilise `sfx100v2_footstep_wet_03.ogg` de la banque **100 CC0 SFX #2** de rubberduck (OpenGameArt, CC0 1.0, https://opengameart.org/content/100-cc0-sfx-2), déjà présente dans `resources/games/wincraft/sounds/` ; converti par `tools/assets/mkwcsfx.py` (`wcsfx_splash` dans `wcsfx_data.h`) | CC0 1.0 |
 | Ambiance de fond (grillons, boucle de 8 s, PCM 8 bits 8 000 Hz) | Enregistrement libre **Crickets Ambient Noise - loopable** de wolfgang (OpenGameArt, https://opengameart.org/content/crickets-ambient-noise-loopable), `resources/games/wincraft/sounds/crickets_1.mp3`, bouclé par `tools/assets/mkwcsfx.py` (`wcmusic_data` dans `wcsfx_data.h`) | CC0 1.0 |
 | Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Icône libre Win11-icon-theme (manette, `input-gamepad.svg`), convertie en ICO par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` | GPL-3.0 (Win11-icon-theme, yeyushengfan258 ; voir `resources/icons/NOTICE.md`) |
 
@@ -346,7 +347,7 @@ ChaCha20 sont omis.
   et `Co-authored-by: chasersgaming (OpenGameArt) <chasersgaming@opengameart.org>`
   (adresse de convention, OpenGameArt ne publiant pas d'e-mail).
 
-## WinCraft : sprites des mobs depuis les peaux Rosources (CC0 1.0)
+## WinCraft : modèles 3D des mobs depuis les peaux Rosources (CC0 1.0, 0.1.640)
 
 - Source : **Rosources** de Richie Bendall (bshuler),
   https://github.com/bshuler/Rosources, branche `development`, commit
@@ -356,16 +357,20 @@ ChaCha20 sont omis.
 - Fichiers WindClone : `resources/games/wincraft/mobs/creeper.png`,
   `zombie.png`, `skeleton.png`, `spider.png`, `cow.png`, `pig.png`,
   `chicken.png`, `sheep.png`, `villager.png` (copies des peaux d'origine du
-  pack, `entity/*.png`), `src/kernel/ui/games/wcmob_data.h` (9 sprites
-  24×32) généré par `tools/assets/mkwcmobs.py`, et `gen_mob_sprites()` de
-  `src/kernel/ui/games/wincraft.c`. Chaque sprite est assemblé depuis les
-  faces réelles de la peau (tête de face, corps, jambes, bras), copiées au
-  plus proche voisin : aucun pixel n'est dessiné à la main.
+  pack, `entity/*.png`), `src/kernel/ui/games/wcmob_data.h` (9 × 4 tuiles de
+  face 16×16 : `wcmob_tex[9][4][256]`) généré par `tools/assets/mkwcmobs.py`,
+  `gen_mob_sprites()` de `src/kernel/ui/games/wincraft.c` (recopie les
+  tuiles) et `draw_mob_model()` de `src/kernel/ui/games/wincraft_draw.inc`
+  (boîtes 3D tête, corps, jambes, bras). Chaque tuile est la face réelle de
+  la peau (tête de face, corps, jambe, bras) copiée au plus proche voisin :
+  aucun pixel n'est dessiné à la main. Les anciens sprites 24×32 (0.1.621 à
+  0.1.639) sont remplacés.
 - Main du joueur : `resources/games/wincraft/mobs/steve.png` (peau
   `entity/steve.png` du même pack Rosources, CC0 1.0) ; la face avant du bras
   droit (4×12 texels : manche bleue puis peau) est copiée dans `wchand_arm`
-  (`wcmob_data.h`) par `tools/assets/mkwcmobs.py` et dessinée par
-  `wincraft_draw_hand()` de `src/kernel/ui/games/wincraft.c`.
+  (tuile 16×16, `wcmob_data.h`) par `tools/assets/mkwcmobs.py` et dessinée en
+  deux quads 3D en espace caméra par `draw_arm_view()` de
+  `src/kernel/ui/games/wincraft_draw.inc` (0.1.640).
 - Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
 ## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)

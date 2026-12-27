@@ -6,7 +6,8 @@
  *   /heal                        /tp <x> <y> <z>
  *   /seed                        /god
  *   /fly                         /gamemode creative|survival
- *   /kill                        /help
+ *   /mob <name> [dist]           /kill
+ *   /help
  *
  * No allocation, no libc. SPDX-License-Identifier: MIT
  */
@@ -26,6 +27,7 @@ enum {
     WC_CHEAT_GOD,
     WC_CHEAT_FLY,
     WC_CHEAT_GAMEMODE,
+    WC_CHEAT_MOB,
     WC_CHEAT_KILL,
     WC_CHEAT_HELP
 };
@@ -75,6 +77,20 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         int j = 0;
         while (j < n && a[j] && a[j] == name[j]) j++;
         if (j == n && a[j] == 0) return tab[i].id;
+    }
+    return -1;
+}
+
+/* Mob names for /mob, same order as MOB_TYPES in wincraft.c. */
+static inline int wc_cheat_mob_id(const char *name, int n)
+{
+    static const char *const tab[] = { "creeper", "zombie", "skeleton", "spider", "cow",
+                                       "pig", "chicken", "sheep", "villager" };
+    for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
+        const char *a = tab[i];
+        int j = 0;
+        while (j < n && a[j] && a[j] == name[j]) j++;
+        if (j == n && a[j] == 0) return (int)i;
     }
     return -1;
 }
@@ -201,6 +217,18 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         else if (t1[0] == 's' && t1[1] == 'u' && t1[2] == 'r' && t1[3] == 'v' &&
                  t1[4] == 'i' && t1[5] == 'v' && t1[6] == 'a' && t1[7] == 'l' && t1[8] == 0) out->a = 0;
         else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'm' && cmd[1] == 'o' && cmd[2] == 'b' && cmd[3] == 0) {
+        out->kind = WC_CHEAT_MOB;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        int len = 0; while (t1[len]) len++;
+        out->item = wc_cheat_mob_id(t1, len);
+        if (out->item < 0) return 3;
+        out->count = 4;
+        if (wc_cheat_tok(line, &pos, t2, sizeof t2)) {
+            if (!wc_cheat_int(t2, &out->count) || out->count < 2 || out->count > 24) return 2;
+        }
         return 0;
     }
     if (cmd[0] == 'k' && cmd[1] == 'i' && cmd[2] == 'l' && cmd[3] == 'l' && cmd[4] == 0) {

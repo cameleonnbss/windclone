@@ -76,6 +76,7 @@ extern int  wcui_import_old(const int *src, int n);
 extern int  wcui_export_size(void);
 extern void wcui_set_biome(const char *name);
 extern int  wcui_inv_total(void);
+extern void wcui_inv_clear(void);
 extern int  wcui_chest_total(void);
 extern int  wcui_furnace_smelted(void);
 
@@ -854,15 +855,18 @@ static void gen_textures(void)
                 }
     tex_mips_build();
     serial_write("wincraft: render native filter bilinear mips 3\n");
+    serial_write("wincraft: render aa fxaa aniso on\n");
 }
 
 /* rendered frame (see wincraft_draw.inc) */
-#define MAX_RW 1024
+#define MAX_RW 1024                /* rendered frame, 1 pixel per window pixel */
 #define MAX_RH 768
 static uint32_t view_fb[MAX_RW * MAX_RH];
 static uint32_t view_zb[MAX_RW * MAX_RH];   /* 1/z in Q16 (0 = sky) */
 static uint32_t view_lzb[MAX_RW * MAX_RH];  /* z of the nearest blended liquid (0 = none) */
-static int view_w, view_h;
+static uint32_t view_out[MAX_RW * MAX_RH];  /* anti-aliased frame that is blitted */
+static int view_w, view_h;      /* output size (blitted 1:1) */
+static int view_rw, view_rh;    /* rendered size (rasterizer bounds) */
 static int view_valid;
 /* sun / moon frame and per-row sky helpers (computed by compute_sky) */
 static fix sun_ax, sun_ay, sun_az, sun_bx, sun_by, sun_bz;
@@ -972,22 +976,23 @@ void wincraft_draw_item_icon(int item, int x, int y, int sz)
     }
 }
 
-/* ---- mob sprites (24x32 images baked from the Rosources mob skins) ------ */
-#define MW 24
-#define MH 32
+/* ---- mob face textures (16x16 per part, from the Rosources mob skins) --- */
 #define MOB_TYPES 9
 #include "wcmob_data.h"
-typedef char wc_mob_count_check[(WCMOB_SPRITE_COUNT == MOB_TYPES &&
-                                 WCMOB_SPRITE_W == MW && WCMOB_SPRITE_H == MH) ? 1 : -1];
-static uint32_t mob_tex[MOB_TYPES][MW * MH];
+typedef char wc_mob_count_check[(WCMOB_TEX_COUNT == MOB_TYPES &&
+                                 WCMOB_PART_COUNT == 4 &&
+                                 WCMOB_TEX_W == 16 && WCMOB_TEX_H == 16) ? 1 : -1];
+static uint32_t mob_tex[MOB_TYPES][4][256];
 
-/* The sprites are real faces of the pack's mob skins (head, body, legs,
- * arms) assembled by tools/assets/mkwcmobs.py; see wcmob_data.h. */
+/* The face textures are real faces of the pack's mob skins (head, body, leg,
+ * arm) sampled by tools/assets/mkwcmobs.py; see wcmob_data.h. The mobs are
+ * drawn as 3D boxes assembled from them (mob_models[] in wincraft_draw.inc). */
 static void gen_mob_sprites(void)
 {
     for (int t = 0; t < MOB_TYPES; t++)
-        for (int i = 0; i < MW * MH; i++)
-            mob_tex[t][i] = wcmob_sprites[t][i];
+        for (int p = 0; p < 4; p++)
+            for (int i = 0; i < 256; i++)
+                mob_tex[t][p][i] = wcmob_tex[t][p][i];
 }
 
 /* ---- mobs -------------------------------------------------------------- */
@@ -995,6 +1000,7 @@ static void gen_mob_sprites(void)
 #define MAX_ARROWS 12
 struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
+    int yaw;                        /* facing: model boxes rotate by it */
     int moved;                      /* first displacement already logged */
     fix x, y, z, vx, vy, vz;
     fix sx, sz;                     /* spawn position, for the move log */
@@ -1025,7 +1031,7 @@ static void log_mob_defs(void)
         serial_write_dec((uint64_t)mobdefs[t].hp);
         serial_write(" hostile=");
         serial_write_dec((uint64_t)mobdefs[t].hostile);
-        serial_write(" sprite=24x32\n");
+        serial_write(" model=3d tex=16x16\n");
     }
 }
 
@@ -1053,6 +1059,10 @@ static fix step_x, step_z, step_acc;
 static int step_init;
 static int health = 20, hunger = 20;
 static int hunger_timer, regen_timer, hurt_flash;
+/* survival: air bubbles (drowning), fire ticks (lava/fire), world spawn */
+static int air_meter = WC_SURV_AIR_MAX, air_timer, burn_ticks, burn_timer, was_in_water;
+static fix spawn_px, spawn_py, spawn_pz;
+static int spawn_yaw, spawn_set;
 static int day_time = 4800;      /* 0.20 of the cycle: morning */
 /* cheat commands (see wincraft_cheats.h); not saved in world.wcd */
 static char cheat_buf[96];
@@ -1296,12 +1306,14 @@ static int good_spawn_column(int x, int z)
         uint8_t tb = world[widx(x, t, z)];
         if (tb == WC_B_SNOW || tb == WC_B_ICE) return 0;   /* no spawn on the ice cap */
     }
-    /* a flat 3x3 dry patch: no shoreline, no cliff right beside the spawn */
+    /* a flat 3x3 dry patch at one height: no shoreline, no wall right in
+     * front of the spawn (a one block step there hides the horizon and the
+     * mobs spawned ahead) */
     for (int dx = -1; dx <= 1; dx++)
         for (int dz = -1; dz <= 1; dz++) {
             int nt;
             if (!dry_ground(x + dx, z + dz, &nt)) return 0;
-            if (nt < t - 1 || nt > t + 1) return 0;
+            if (nt != t) return 0;
         }
     return 1;
 }
@@ -1328,7 +1340,10 @@ static int spawn_forward_land(int x, int z, int yaw_a)
     return total ? (land * 100) / total : 0;
 }
 
-static void respawn_player(void)
+/* World spawn point: the flat dry spot chosen around the middle of the map
+ * (see respawn_player). Computed once per world and reused by every respawn
+ * after a death, so the player always comes back to the same place. */
+static void compute_spawn(fix *ox, fix *oy, fix *oz, int *oyaw)
 {
     int cx = WX / 2, cz = WZ / 2, x = cx, z = cz, found = 0;
     /* first choice: a flat spot 10..30 blocks from the middle, a few blocks
@@ -1359,12 +1374,24 @@ static void respawn_player(void)
         }
     }
     int y = find_spawn_y(x, z);
-    px = (x << 16) + FQ / 2; py = y << 16; pz = (z << 16) + FQ / 2;
+    *ox = (x << 16) + FQ / 2; *oy = y << 16; *oz = (z << 16) + FQ / 2;
+    *oyaw = atan2_1024(cx - x, -(cz - z));  /* face the middle of the map */
+    (void)found;
+}
+
+static void respawn_player(void)
+{
+    if (!spawn_set) {
+        compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+        spawn_set = 1;
+    }
+    px = spawn_px; py = spawn_py; pz = spawn_pz;
     pvx = pvy = pvz = 0;
-    yaw = atan2_1024(cx - x, -(cz - z));    /* face the middle of the map */
+    yaw = spawn_yaw;
     pitch = -78;                            /* about 14 degrees down: ground and horizon */
     on_ground = 1; fall_peak = py;
     health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0;
+    air_meter = WC_SURV_AIR_MAX; air_timer = 0; burn_ticks = 0; burn_timer = 0; was_in_water = 0;
 }
 
 /* ---- save / load ------------------------------------------------------- */
@@ -1539,6 +1566,7 @@ enum {
     SFX_STEP_GRASS, SFX_STEP_STONE, SFX_STEP_SAND, SFX_STEP_GRAVEL, SFX_STEP_WOOD,
     SFX_STEP_SNOW, SFX_STEP_WOOL,
     SFX_STEP_PLANKS, SFX_STEP_BRICK, SFX_STEP_GLASS, SFX_STEP_DIRT,
+    SFX_SPLASH,
     SFX_KIND_COUNT
 };
 struct sfxdef { const char *name; uint16_t hz; uint16_t ms; uint8_t wave; };
@@ -1566,7 +1594,8 @@ static const struct sfxdef sfx_defs[SFX_KIND_COUNT] = {
     { "step_planks", 330, 70, 5 },    /* hollow wooden knock, higher than logs */
     { "step_brick", 1350, 45, 1 },   /* short dry clack on stone bricks */
     { "step_glass", 1750, 28, 0 },   /* bright short clink */
-    { "step_dirt", 170, 100, 1 }     /* soft dull thud */
+    { "step_dirt", 170, 100, 1 },    /* soft dull thud */
+    { "splash", 310, 160, 1 }        /* entering water: longer wet splash */
 };
 typedef char wc_sfx_count_check[(WCSFX_KIND_COUNT == SFX_KIND_COUNT) ? 1 : -1];
 typedef char wc_mob_count_check[(WCSFX_MOB_COUNT == MOB_TYPES) ? 1 : -1];
@@ -1686,6 +1715,55 @@ static void serial_write_int(int v)
     else serial_write_dec((uint64_t)v);
 }
 
+/* Nearest deep water column to the player (top two cells under the surface
+ * are water), logged at world start so a scenario can teleport there and
+ * check the drowning rules. */
+static void log_water_example(void)
+{
+    int bx = px >> 16, bz = pz >> 16;
+    for (int r = 3; r <= 56; r++)
+        for (int dz = -r; dz <= r; dz++)
+            for (int dx = -r; dx <= r; dx++) {
+                if (dx != -r && dx != r && dz != -r && dz != r) continue;
+                int x = bx + dx, z = bz + dz;
+                if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
+                int y = WY - 1;
+                while (y > 0 && world[widx(x, y, z)] == WC_B_AIR) y--;
+                if (world[widx(x, y, z)] != WC_B_WATER) continue;
+                if (y < 3 || world[widx(x, y - 1, z)] != WC_B_WATER || world[widx(x, y - 2, z)] != WC_B_WATER) continue;
+                serial_write("wincraft: test water x="); serial_write_dec((uint64_t)x);
+                serial_write(" y="); serial_write_dec((uint64_t)y);
+                serial_write(" z="); serial_write_dec((uint64_t)z);
+                serial_write("\n");
+                goto find_lava;
+            }
+    serial_write("wincraft: test water none\n");
+find_lava:
+    /* nearest lava cell with air above it, at the player's height +-8 */
+    {
+        int by = (py >> 16);
+        for (int r = 2; r <= 60; r++)
+            for (int dz = -r; dz <= r; dz++)
+                for (int dx = -r; dx <= r; dx++) {
+                    if (dx != -r && dx != r && dz != -r && dz != r) continue;
+                    int x = bx + dx, z = bz + dz;
+                    if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
+                    for (int y = by - 8; y <= by + 6; y++) {
+                        if (y < 2 || y >= WY - 2) continue;
+                        if (world[widx(x, y, z)] != WC_B_LAVA) continue;
+                        uint8_t ab = world[widx(x, y + 1, z)];
+                        if (ab != WC_B_AIR) continue;
+                        serial_write("wincraft: test lava x="); serial_write_dec((uint64_t)x);
+                        serial_write(" y="); serial_write_dec((uint64_t)y);
+                        serial_write(" z="); serial_write_dec((uint64_t)z);
+                        serial_write("\n");
+                        return;
+                    }
+                }
+        serial_write("wincraft: test lava none\n");
+    }
+}
+
 /* Player cell, view direction (for capture scripts and bug reports). */
 static void log_view(const char *tag)
 {
@@ -1698,21 +1776,36 @@ static void log_view(const char *tag)
     serial_write("\n");
 }
 
-static void spawn_mob(int type, int dist)
+static void spawn_mob_dir(int type, int dist, int ang)
 {
     int slot = -1;
     for (int i = 0; i < MAX_MOBS; i++) if (!mobs[i].alive) { slot = i; break; }
     if (slot < 0) return;
     uint32_t r = hash_u32((uint32_t)day_time, (uint32_t)(timer_ticks() & 0xffff), (uint32_t)type, world_seed);
-    int ang = (int)(r & 1023);
+    if (ang < 0) ang = (int)(r & 1023);
+    /* same heading convention as the player: forward = (sin yaw, -cos yaw) */
     int dx = fmul(qsin(ang), dist << 16) >> 16;
-    int dz = fmul(qcos(ang), dist << 16) >> 16;
+    int dz = -(fmul(qcos(ang), dist << 16) >> 16);
     int x = (px >> 16) + dx, z = (pz >> 16) + dz;
     if (x < 4) x = 4;
     if (x >= WX - 4) x = WX - 5;
     if (z < 4) z = 4;
     if (z >= WZ - 4) z = WZ - 5;
-    int y = find_spawn_y(x, z);
+    /* ground at the player's own level first (not on a tree top or a cliff
+     * above): a solid floor with two free cells; try level, +1, -1, +2, ... */
+    int y = -1, yh = py >> 16;
+    for (int d = 0; d <= 10 && y < 0; d++) {
+        for (int s = 0; s < 2 && y < 0; s++) {
+            int yy = s ? yh - d : yh + d;
+            if (d == 0 && s) break;
+            if (yy < 2 || yy >= WY - 3) continue;
+            uint8_t below = get_block(x, yy - 1, z);
+            if (bdef[below].solid && below != WC_B_OAK_LOG && below != WC_B_BIRCH_LOG &&
+                below != WC_B_SPRUCE_LOG && below != WC_B_ACACIA_LOG &&
+                get_block(x, yy, z) == WC_B_AIR && get_block(x, yy + 1, z) == WC_B_AIR) y = yy;
+        }
+    }
+    if (y < 0) y = find_spawn_y(x, z);
     if (get_block(x, y, z) == WC_B_WATER || get_block(x, y, z) == WC_B_LAVA || get_block(x, y, z) == WC_B_AIR) {
         /* ensure we are on a real floor */
         if (get_block(x, y - 1, z) == WC_B_WATER) return;
@@ -1720,9 +1813,10 @@ static void spawn_mob(int type, int dist)
     struct mob *m = &mobs[slot];
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
-    m->x = x << 16; m->y = (y + 1) << 16; m->z = z << 16;
+    m->x = x << 16; m->y = y << 16; m->z = z << 16;
     m->sx = m->x; m->sz = m->z; m->moved = 0;
     m->vx = m->vy = m->vz = 0;
+    m->yaw = atan2_1024(px - m->x, -(pz - m->z));   /* face the player */
     serial_write("wincraft: mob spawn ");
     serial_write(mob_name(type));
     serial_write(" dist=");
@@ -1737,6 +1831,11 @@ static void spawn_mob(int type, int dist)
     serial_write(" pitch="); serial_write_int(pitch);
     serial_write("\n");
     sfx_mob(type);
+}
+
+static void spawn_mob(int type, int dist)
+{
+    spawn_mob_dir(type, dist, -1);
 }
 
 static int mob_count(int hostile)
@@ -2234,7 +2333,7 @@ static void flow_tick(void)
     }
 }
 
-static void update_player(fix dt)
+static void update_player(fix dt, int steps)
 {
     if (cheat_open) { pvx = pvz = 0; pvy = 0; return; }
     int fwd_key = keyboard_scancode_down(0x11) || keyboard_scancode_down(0x2C); /* W / Z */
@@ -2255,6 +2354,16 @@ static void update_player(fix dt)
         fix len = (fix)isqrt64((uint64_t)((int64_t)dx * dx + (int64_t)dz * dz));
         if (len > 0) { want_x = fdiv(fmul(dx, spd), len); want_z = fdiv(fmul(dz, spd), len); }
     }
+    /* water and lava at the player's feet / waist */
+    int pbx = px >> 16, pbz = pz >> 16;
+    int feet_b = get_block(pbx, py >> 16, pbz);
+    int waist_b = get_block(pbx, (py + FQ) >> 16, pbz);
+    int in_water = feet_b == WC_B_WATER || waist_b == WC_B_WATER;
+    int in_lava = feet_b == WC_B_LAVA || waist_b == WC_B_LAVA;
+    if (in_water) {                 /* wading / swimming: slower, buoyant */
+        want_x = fmul(want_x, 39322);
+        want_z = fmul(want_z, 39322);
+    }
     pvx = want_x; pvz = want_z;
     if (creative || cheat_fly) {
         /* creative / cheat flight: space climbs, shift descends, otherwise a
@@ -2265,6 +2374,11 @@ static void update_player(fix dt)
         if (creative && jump_key && !fly_was_up) { fly_was_up = 1; wincraft_log("creative fly up"); }
         if (!jump_key) fly_was_up = 0;
         if (cheat_fly) on_ground = 0;
+    } else if (in_water) {
+        /* swimming: light drag, space swims up, the body sinks slowly */
+        pvy -= fmul(9 * FQ, dt);
+        if (pvy < -3 * FQ) pvy = -3 * FQ;
+        if (jump_key) pvy = 4 * FQ;
     } else {
         pvy -= fmul(28 * FQ, dt);
         if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
@@ -2306,11 +2420,31 @@ static void update_player(fix dt)
     } else {
         step_x = px; step_z = pz; step_init = 1;
     }
-    /* hunger, natural regeneration, starvation: see wincraft_survival.h */
+    /* survival clocks, one step per 100 Hz tick (see wincraft_survival.h):
+     * hunger, regeneration, starvation, air bubbles / drowning, burning */
     {
-        int regen = 0;
-        int starve = wc_surv_step(&health, &hunger, &hunger_timer, &regen_timer, &regen);
-        if (starve) hurt_player(starve, "hunger");
+        int ex = px >> 16, ey = (py + EYE_HEIGHT) >> 16, ez = pz >> 16;
+        int submerged = get_block(ex, ey, ez) == WC_B_WATER;
+        int wet = in_water || submerged;
+        if (in_water && !was_in_water) { sfx(SFX_SPLASH); wincraft_log("entered water"); }
+        was_in_water = in_water;
+        int drown_logged = 0, lava_logged = 0;
+        if (steps < 1) steps = 1;
+        if (steps > 10) steps = 10;
+        for (int t = 0; t < steps; t++) {
+            int regen = 0;
+            int starve = wc_surv_step(&health, &hunger, &hunger_timer, &regen_timer, &regen);
+            if (starve) hurt_player(starve, "hunger");
+            int dd = wc_surv_air_step(&air_meter, &air_timer, submerged);
+            if (dd > 0) {
+                if (!drown_logged) { wincraft_log("drowning"); drown_logged = 1; }
+                hurt_player(dd, "drown");
+            }
+            if (in_lava && !lava_logged) { wincraft_log("in lava"); lava_logged = 1; }
+            int bd = wc_surv_burn_step(&burn_ticks, &burn_timer, wet, in_lava);
+            if (bd > 0) hurt_player(bd, "fire");
+            if (g_state != WC_SC_PLAY) break;
+        }
     }
     if (hurt_flash > 0) hurt_flash--;
 }
@@ -2361,6 +2495,10 @@ static void update_mobs(fix dt)
         int64_t dist2 = (int64_t)dx * dx + (int64_t)dz * dz;
         fix dist = (fix)isqrt64((uint64_t)dist2);
         fix distb = dist >> 16;
+        /* the model boxes turn toward the player (hostile and near passive
+         * mobs) or toward the walk direction */
+        if (d->hostile || dist < 8 * FQ) m->yaw = atan2_1024(dx, -dz);
+        else if (m->vx || m->vz) m->yaw = atan2_1024(m->vx, -m->vz);
         if (distb > 64) {  /* outside the loaded area: despawn */
             m->alive = 0;
             log_mob("mob despawn", m->type);
@@ -2494,6 +2632,7 @@ static void start_solo(void)
     pano_mode = 0;
     wcui_set_screen(WC_SC_PLAY);
     g_state = WC_SC_PLAY; need_recenter = 1;
+    spawn_set = 0;
     if (load_world()) {
         wcui_set_screen(WC_SC_PLAY);
         wincraft_log("world loaded");
@@ -2518,6 +2657,16 @@ static void start_solo(void)
         log_trees();
         log_view("wincraft: view");
     }
+    if (!spawn_set) {
+        compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+        spawn_set = 1;
+    }
+    serial_write("wincraft: world spawn x="); serial_write_int(spawn_px >> 16);
+    serial_write(" y="); serial_write_int(spawn_py >> 16);
+    serial_write(" z="); serial_write_int(spawn_pz >> 16);
+    serial_write(" yaw="); serial_write_int(spawn_yaw);
+    serial_write("\n");
+    log_water_example();
     cheat_open = 0; cheat_len = 0; cheat_god = 0; cheat_fly = 0; cheat_mode = 0;
     light_rebuild_all();
     compute_sky();
@@ -2676,26 +2825,12 @@ static void draw_held_cube(int cx, int cy, int s, int tile_top, int tile_side)
     }
 }
 
-/* Blocky arm coming in from the bottom-right corner, plus the held item.
- * The arm is the real right arm of the pack's steve.png skin (4x12 texels:
- * blue sleeve on the shoulder side, skin toward the hand), sampled texel by
- * texel with gfx_fill runs: one run per texel of the arm width. */
+/* The arm itself is drawn in 3D inside the view by draw_arm_view()
+ * (wincraft_draw.inc): two textured quads using the 16x16 wchand_arm tile.
+ * This function only draws the held item over the arm, from the gfx side. */
 void wincraft_draw_hand(int x, int y, int w, int h, int item)
 {
-    int len = 150;
     int right = x + w - 1, bot = y + h - 1;
-    for (int dx = 0; dx < len; dx++) {
-        int top = bot - 16 - (dx * 170) / len;
-        int px = right - dx;
-        int span = bot - top + 1;
-        int tv = dx * WCHAND_ARM_H / len;       /* 0 = sleeve, 11 = hand */
-        for (int k = 0; k < WCHAND_ARM_W; k++) {
-            int ya = top + span * k / WCHAND_ARM_W;
-            int yb = top + span * (k + 1) / WCHAND_ARM_W;
-            if (yb > ya)
-                gfx_fill(px, ya, 1, yb - ya, wchand_arm[tv * WCHAND_ARM_W + k]);
-        }
-    }
     if (item <= 0) return;
     if (item < WC_BLOCK_COUNT && bdef[item].solid && item != WC_B_TALL_GRASS &&
         item != WC_B_FLOWER && item != WC_B_TORCH && item != WC_B_WATER &&
@@ -2716,14 +2851,14 @@ void wincraft_draw(int x, int y, int w, int h)
     }
     if (!view_valid) render_world(w, h);
     if (view_valid && g_state != WC_SC_TITLE)
-        gfx_blit_surface(view_fb, x, y, view_w, view_h, view_w);
+        gfx_blit_surface(view_out, x, y, view_w, view_h, view_w);
     int show_cross = (g_state == WC_SC_PLAY);
     if (g_state == WC_SC_PLAY || g_state == WC_SC_PAUSE || g_state == WC_SC_DEAD)
         wincraft_draw_hand(x, y, w, h, wcui_selected_item());
     int air = 0;
     if (g_state == WC_SC_PLAY) {
         int ex = px >> 16, ey = (py + EYE_HEIGHT) >> 16, ez = pz >> 16;
-        if (get_block(ex, ey, ez) == WC_B_WATER) air = 10;
+        if (get_block(ex, ey, ez) == WC_B_WATER) air = air_meter;   /* bubbles left */
     }
     wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross, air);
     if (g_state == WC_SC_PAUSE) wcui_draw_screen(WC_SC_PAUSE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
@@ -2801,13 +2936,23 @@ static void apply_cheat_line(const char *line)
         cheat_god = cheat_fly = c.a ? 1 : 0;
         serial_write(cheat_mode ? "wincraft: cheat gamemode creative\n" : "wincraft: cheat gamemode survival\n");
         break;
+    case WC_CHEAT_MOB:
+        /* a mob right in front of the player, facing the camera */
+        spawn_mob_dir(c.item, c.count, yaw);
+        serial_write("wincraft: cheat mob ");
+        serial_write(mob_name(c.item));
+        serial_write(" dist=");
+        serial_write_dec((uint64_t)c.count);
+        serial_write("\n");
+        break;
     case WC_CHEAT_KILL:
         health = 0; hurt_flash = 0;
         g_state = WC_SC_DEAD; wcui_set_screen(WC_SC_DEAD);
+        wincraft_log("player died");
         serial_write("wincraft: cheat kill\n");
         break;
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|god|fly|gamemode|kill\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|god|fly|gamemode|mob|kill\n");
         break;
     default:
         break;
@@ -2945,11 +3090,20 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             start_panorama();
             wincraft_log("title");
             break;
-        case WC_ACT_DEAD_RESPAWN:
+        case WC_ACT_DEAD_RESPAWN: {
+            /* Minecraft rule: the inventory (36 slots and the crafting grid,
+             * cursor stack) is lost on death; chest and furnace keep theirs */
+            int lost = wcui_inv_total();
+            wcui_inv_clear();
             respawn_player();
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
+            serial_write("wincraft: inventory lost count=");
+            serial_write_dec((uint64_t)lost);
+            serial_write("\n");
             wincraft_log("respawn");
+            log_view("wincraft: respawn view");
             break;
+        }
         case WC_ACT_DEAD_TITLE:
             save_world();
             g_state = WC_SC_TITLE; wcui_set_screen(WC_SC_TITLE);
@@ -3053,7 +3207,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     }
     update_day(steps);
     if (g_state == WC_SC_PLAY) {
-        update_player(dt);
+        update_player(dt, steps);
         update_mobs(dt);
         wcui_furnace_tick(steps);
         update_biome_hud();

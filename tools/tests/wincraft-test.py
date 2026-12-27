@@ -221,12 +221,12 @@ def run(proc):
             fail("tree kinds missing: %r" % tc)
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
     check(r"wincraft: render native filter bilinear mips 3", "renderer: native resolution, bilinear filter, mipmaps 3 levels", 5, 0)
-    # ---- mobs: Rosources sprites 24x32, health, hostile zombie ------------
+    # ---- mobs: 3D box models from the CC0 Rosources skins, health, zombie --
     for line, label in [
-        (r"wincraft: mobdef pig hp=10 hostile=0 sprite=24x32", "pig: 24x32 Rosources sprite, 10 health, passive"),
-        (r"wincraft: mobdef cow hp=10 hostile=0 sprite=24x32", "cow: 24x32 Rosources sprite, 10 health, passive"),
-        (r"wincraft: mobdef sheep hp=8 hostile=0 sprite=24x32", "sheep: 24x32 Rosources sprite, 8 health, passive"),
-        (r"wincraft: mobdef zombie hp=20 hostile=1 sprite=24x32", "zombie: 24x32 Rosources sprite, 20 health, hostile"),
+        (r"wincraft: mobdef pig hp=10 hostile=0 model=3d tex=16x16", "pig: 3D model from CC0 skin texels, 10 health, passive"),
+        (r"wincraft: mobdef cow hp=10 hostile=0 model=3d tex=16x16", "cow: 3D model from CC0 skin texels, 10 health, passive"),
+        (r"wincraft: mobdef sheep hp=8 hostile=0 model=3d tex=16x16", "sheep: 3D model from CC0 skin texels, 8 health, passive"),
+        (r"wincraft: mobdef zombie hp=20 hostile=1 model=3d tex=16x16", "zombie: 3D model from CC0 skin texels, 20 health, hostile"),
     ]:
         check(line, label)
     check(r"wincraft: music enabled", "soft music is requested")

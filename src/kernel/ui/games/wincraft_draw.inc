@@ -404,6 +404,29 @@ static int clip_side(const struct pvert *in, int n, struct pvert *out,
 static const uint32_t *r_tex;
 static int r_tile;         /* atlas tile of r_tex, selects the mip chain */
 
+/* Bilinear sample of a mip level (8x8, 4x4 or 2x2) at tu, tv, the same
+ * texel coordinates the nearest path uses. Returns 0 only for an all-black
+ * sample of a cut-out tile. */
+static inline uint32_t mip_bilin(const uint32_t *mt, int lv, int32_t tu, int32_t tv)
+{
+    int n = 8 >> (lv - 1);
+    int sh = 3 - (lv - 1);
+    int fx = (tu >> 8) * n, fy = (tv >> 8) * n;
+    int x0 = (fx >> 8) & (n - 1), y0 = (fy >> 8) & (n - 1);
+    int x1 = (x0 + 1) & (n - 1), y1 = (y0 + 1) & (n - 1);
+    int ax = fx & 255, ay = fy & 255, iax = 256 - ax, iay = 256 - ay;
+    uint32_t c00 = mt[(y0 << sh) | x0], c01 = mt[(y0 << sh) | x1];
+    uint32_t c10 = mt[(y1 << sh) | x0], c11 = mt[(y1 << sh) | x1];
+    int rr = (((((int)((c00 >> 16) & 255) * iax + (int)((c01 >> 16) & 255) * ax) >> 8) * iay +
+               (((int)((c10 >> 16) & 255) * iax + (int)((c11 >> 16) & 255) * ax) >> 8) * ay) >> 8);
+    int gg = (((((int)((c00 >> 8) & 255) * iax + (int)((c01 >> 8) & 255) * ax) >> 8) * iay +
+               (((int)((c10 >> 8) & 255) * iax + (int)((c11 >> 8) & 255) * ax) >> 8) * ay) >> 8);
+    int bb = (((((int)(c00 & 255) * iax + (int)(c01 & 255) * ax) >> 8) * iay +
+               (((int)(c10 & 255) * iax + (int)(c11 & 255) * ax) >> 8) * ay) >> 8);
+    uint32_t tc = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+    return tc ? tc : 1;
+}
+
 /* Reciprocal table for the pixel loop: z_Q8 = 256 * 65536 / ciz, linear
  * interpolation over 64-unit steps (relative error below 0.01%). It turns
  * 1/z into three 32-bit multiplies per pixel: no 64-bit multiply and no
@@ -450,7 +473,10 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
     int ry0 = (y0 + 32768) >> 16;
     int ry1 = (y2 - 32768) >> 16;
     if (ry0 < 0) ry0 = 0;
-    if (ry1 > view_h - 1) ry1 = view_h - 1;
+    if (ry1 > view_rh - 1) ry1 = view_rh - 1;
+    /* texture gradient along y at the left (ac) and right (ab or bc) edge:
+     * used for the anisotropic footprint (see the pixel loop) */
+    int32_t say = (int32_t)su_ac, sby = 0, svay = (int32_t)sv_ac, svby = 0;
 
     for (int ry = ry0; ry <= ry1; ry++) {
         int64_t yc = ((int64_t)ry << 16) + 32768;
@@ -465,21 +491,25 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
             ib = (int64_t)a.invz + ((si_ab * d0) >> 16);
             ub = (int64_t)a.tu + ((su_ab * d0) >> 16);
             vb = (int64_t)a.tv + ((sv_ab * d0) >> 16);
+            sby = (int32_t)su_ab; svby = (int32_t)sv_ab;
         } else {
             int64_t d1 = yc - y1;
             xb = (int64_t)b.x + ((sx_bc * d1) >> 16);
             ib = (int64_t)b.invz + ((si_bc * d1) >> 16);
             ub = (int64_t)b.tu + ((su_bc * d1) >> 16);
             vb = (int64_t)b.tv + ((sv_bc * d1) >> 16);
+            sby = (int32_t)su_bc; svby = (int32_t)sv_bc;
         }
         int64_t xl = xa, xr = xb, il = ia, ir = ib, ul = ua, ur = ub, vl = va, vr = vb;
+        int32_t syl = say, syr = sby, svyl = svay, svyr = svby;
         if (xa > xb) {
             xl = xb; xr = xa; il = ib; ir = ia; ul = ub; ur = ua; vl = vb; vr = va;
+            syl = sby; syr = say; svyl = svby; svyr = svay;
         }
         int px0 = (int)((xl + 65535) >> 16);
         int px1 = (int)(xr >> 16);
         if (px0 < 0) px0 = 0;
-        if (px1 > view_w - 1) px1 = view_w - 1;
+        if (px1 > view_rw - 1) px1 = view_rw - 1;
         if (px0 > px1) continue;
         int64_t dx = xr - xl;
         if (dx <= 0) dx = 1;
@@ -493,7 +523,11 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         int32_t ctu = (int32_t)(ul + ((du * off) >> 16));
         int32_t ctv = (int32_t)(vl + ((dv * off) >> 16));
         int32_t di32 = (int32_t)di, du32 = (int32_t)du, dv32 = (int32_t)dv;
-        int row = ry * view_w;
+        /* weight of the right edge at the first pixel, Q16; step per pixel */
+        int32_t cw = (int32_t)(((int64_t)off * inv_dx) >> 16);
+        int32_t dw32 = (int32_t)inv_dx;
+        int32_t dsy = syr - syl, dsvy = svyr - svyl;
+        int row = ry * view_rw;
         uint32_t *zrow = &view_zb[row];
         uint32_t *frow = &view_fb[row];
         int fog_on = r_fog_on, fogst = r_fogstart >> 8, fogk = r_fogk >> 8;
@@ -513,37 +547,49 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int32_t tu = ((ctu >> 8) * zq8) >> 8;
                     int32_t tv = ((ctv >> 8) * zq8) >> 8;
                     uint32_t tc;
-                    /* mip level from the screen-space texel step: level 0
-                     * (nearest, crisp texels) close up, then 8x8, 4x4 and
-                     * 2x2 mips filtered bilinearly once a texel covers two
-                     * pixels or more; cut-out tiles stay on nearest */
-                    int ts = rcut ? 0 : (int)(((int64_t)tstep * zq8) >> 16);
-                    if (ts < 2) {
+                    /* Footprint of one rendered pixel in texture space: tsx
+                     * along x (known from du/dv) and tsy along y (from the
+                     * interpolated du/dy and dv/dy). Level 0 (nearest, crisp
+                     * texels) close up; above that the mip chain is filtered
+                     * bilinearly, and when the footprint is stretched more
+                     * than 2:1 (grazing ground, far walls) the mip is picked
+                     * from the SHORT axis and two taps are averaged along
+                     * the LONG axis: anisotropic filtering. Cut-out tiles
+                     * stay on nearest. */
+                    int tsx = rcut ? 0 : (int)(((int64_t)tstep * zq8) >> 16);
+                    int32_t duy = syl + (int32_t)fmul((fix)cw, (fix)dsy);
+                    int32_t dvy = svyl + (int32_t)fmul((fix)cw, (fix)dsvy);
+                    int32_t suy = duy < 0 ? -duy : duy, svy = dvy < 0 ? -dvy : dvy;
+                    int32_t tstepy = (suy > svy ? suy : svy) >> 8;
+                    int tsy = rcut ? 0 : (int)(((int64_t)tstepy * zq8) >> 16);
+                    int tsmin = tsx < tsy ? tsx : tsy, tsmax = tsx > tsy ? tsx : tsy;
+                    if (tsmax < 2) {
                         tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
-                    } else {
-                        int lv = ts < 4 ? 1 : ts < 8 ? 2 : 3;
-                        int n = 8 >> (lv - 1);
-                        int sh = 3 - (lv - 1);
+                    } else if (tsmin > 0 && tsmax >= 2 * tsmin) {
+                        /* anisotropic: 2 taps along the long axis, mip of the short one */
+                        int lod = tsmin;
+                        int lv = lod < 4 ? 1 : lod < 8 ? 2 : 3;
                         const uint32_t *mt = lv == 1 ? tex_m1[rtl] : lv == 2 ? tex_m2[rtl] : tex_m3[rtl];
-                        int fx = (tu >> 8) * n, fy = (tv >> 8) * n;
-                        int x0 = (fx >> 8) & (n - 1), y0 = (fy >> 8) & (n - 1);
-                        int x1 = (x0 + 1) & (n - 1), y1 = (y0 + 1) & (n - 1);
-                        int ax = fx & 255, ay = fy & 255, iax = 256 - ax, iay = 256 - ay;
-                        uint32_t c00 = mt[(y0 << sh) | x0], c01 = mt[(y0 << sh) | x1];
-                        uint32_t c10 = mt[(y1 << sh) | x0], c11 = mt[(y1 << sh) | x1];
-                        int r0 = (((int)((c00 >> 16) & 255) * iax + (int)((c01 >> 16) & 255) * ax) >> 8);
-                        int g0 = (((int)((c00 >> 8) & 255) * iax + (int)((c01 >> 8) & 255) * ax) >> 8);
-                        int b0 = (((int)(c00 & 255) * iax + (int)(c01 & 255) * ax) >> 8);
-                        int r1 = (((int)((c10 >> 16) & 255) * iax + (int)((c11 >> 16) & 255) * ax) >> 8);
-                        int g1 = (((int)((c10 >> 8) & 255) * iax + (int)((c11 >> 8) & 255) * ax) >> 8);
-                        int b1 = (((int)(c10 & 255) * iax + (int)(c11 & 255) * ax) >> 8);
-                        int rr = (r0 * iay + r1 * ay) >> 8;
-                        int gg = (g0 * iay + g1 * ay) >> 8;
-                        int bb = (b0 * iay + b1 * ay) >> 8;
-                        tc = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
-                        if (tc == 0) tc = 1;
+                        int32_t ou, ov;
+                        if (tsx >= tsy) {
+                            ou = (int32_t)(((int64_t)du32 * zq8) >> 9);
+                            ov = (int32_t)(((int64_t)dv32 * zq8) >> 9);
+                        } else {
+                            ou = (int32_t)(((int64_t)duy * zq8) >> 9);
+                            ov = (int32_t)(((int64_t)dvy * zq8) >> 9);
+                        }
+                        uint32_t c0 = mip_bilin(mt, lv, tu - ou, tv - ov);
+                        uint32_t c1 = mip_bilin(mt, lv, tu + ou, tv + ov);
+                        int r_ = (int)((c0 >> 16) & 255) + (int)((c1 >> 16) & 255);
+                        int g_ = (int)((c0 >> 8) & 255) + (int)((c1 >> 8) & 255);
+                        int b_ = (int)(c0 & 255) + (int)(c1 & 255);
+                        tc = ((uint32_t)(r_ >> 1) << 16) | ((uint32_t)(g_ >> 1) << 8) | (uint32_t)(b_ >> 1);
+                    } else {
+                        int lv = tsmax < 4 ? 1 : tsmax < 8 ? 2 : 3;
+                        const uint32_t *mt = lv == 1 ? tex_m1[rtl] : lv == 2 ? tex_m2[rtl] : tex_m3[rtl];
+                        tc = mip_bilin(mt, lv, tu, tv);
                     }
-                    if (rcut && tc == 0) { ciz += di32; ctu += du32; ctv += dv32; continue; }
+                    if (rcut && tc == 0) { ciz += di32; ctu += du32; ctv += dv32; cw += dw32; continue; }
                     int r = (int)(((tc >> 16) & 255) * rm) >> 8;
                     int g = (int)(((tc >> 8) & 255) * rm) >> 8;
                     int b = (int)((tc & 255) * rm) >> 8;
@@ -562,7 +608,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                          * (out of order) is refused: a farther liquid face
                          * is never drawn over a nearer one */
                         uint32_t *lzp = &view_lzb[row + px];
-                        if ((uint32_t)ciz <= *lzp) { ciz += di32; ctu += du32; ctv += dv32; continue; }
+                        if ((uint32_t)ciz <= *lzp) { ciz += di32; ctu += du32; ctv += dv32; cw += dw32; continue; }
                         uint32_t dst = frow[px];
                         int ia = 256 - rblend;
                         r = (r * rblend + (int)((dst >> 16) & 255) * ia) >> 8;
@@ -575,7 +621,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     frow[px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
                 }
             }
-            ciz += di32; ctu += du32; ctv += dv32;
+            ciz += di32; ctu += du32; ctv += dv32; cw += dw32;
         }
     }
 }
@@ -690,15 +736,15 @@ static void raster_poly(const struct cpoly *cin)
     for (int i = 0; i < n; i++) {
         fix inv = rcp16(src[i].z);
         fix f = fmul(cam_focal_q, inv);
-        pv[i].sx = ((int64_t)view_w << 15) + (((int64_t)src[i].x * f) >> 16);
-        pv[i].sy = ((int64_t)view_h << 15) - (((int64_t)src[i].y * f) >> 16);
+        pv[i].sx = ((int64_t)view_rw << 15) + (((int64_t)src[i].x * f) >> 16);
+        pv[i].sy = ((int64_t)view_rh << 15) - (((int64_t)src[i].y * f) >> 16);
         pv[i].invz = inv;
         pv[i].tu = fmul(src[i].u, inv);
         pv[i].tv = fmul(src[i].v, inv);
     }
     /* screen guard band clip */
-    int64_t limx = (int64_t)(view_w + GUARD_PX) << 16;
-    int64_t limy = (int64_t)(view_h + GUARD_PX) << 16;
+    int64_t limx = (int64_t)(view_rw + GUARD_PX) << 16;
+    int64_t limy = (int64_t)(view_rh + GUARD_PX) << 16;
     struct pvert *q = pv, *t = pv2;
     n = clip_side(q, n, t, 0, limx, 1); if (n < 3) return;
     { struct pvert *s = q; q = t; t = s; }
@@ -894,6 +940,185 @@ static void draw_selection_box(void)
     r_m = save_m; r_cut = save_cut; r_fog_on = save_fog; r_blend = save_blend;
 }
 
+static inline int aa_lum(uint32_t c)
+{
+    return ((int)((c >> 16) & 255) * 77 + (int)((c >> 8) & 255) * 150 + (int)(c & 255) * 29) >> 8;
+}
+
+/* ---- mob models: textured boxes from the CC0 skin faces ----------------
+ * One box per body part, in 1/16 block units: x right, y up from the feet,
+ * z forward (the side the mob faces). part: 0 head, 1 body, 2 leg, 3 arm
+ * into wcmob_tex[type][] (16x16 face textures, tools/assets/mkwcmobs.py). */
+struct mobpart { int8_t part, x0, y0, z0, x1, y1, z1; };
+static const struct mobpart mm_creeper[] = {
+    { 2, -4, 0, -5, -1, 6, -2 }, { 2, 1, 0, -5, 4, 6, -2 },
+    { 2, -4, 0, 2, -1, 6, 5 },   { 2, 1, 0, 2, 4, 6, 5 },
+    { 1, -4, 6, -5, 4, 18, 5 },  { 0, -4, 18, -4, 4, 27, 4 },
+};
+static const struct mobpart mm_zombie[] = {
+    { 2, -4, 0, -2, 0, 11, 2 },  { 2, 0, 0, -2, 4, 11, 2 },
+    { 1, -4, 11, -2, 4, 22, 2 },
+    { 3, -8, 11, -2, -4, 21, 2 }, { 3, 4, 11, -2, 8, 21, 2 },
+    { 0, -4, 22, -4, 4, 30, 4 },
+};
+static const struct mobpart mm_skeleton[] = {
+    { 2, -4, 0, -2, -1, 11, 2 }, { 2, 1, 0, -2, 4, 11, 2 },
+    { 1, -4, 11, -2, 4, 22, 2 },
+    { 3, -7, 11, -2, -4, 21, 2 }, { 3, 4, 11, -2, 7, 21, 2 },
+    { 0, -4, 22, -4, 4, 30, 4 },
+};
+static const struct mobpart mm_spider[] = {
+    { 1, -6, 4, -9, 6, 11, 3 },  { 0, -4, 4, 3, 4, 10, 8 },
+    { 2, 6, 4, -7, 14, 6, -5 },  { 2, -14, 4, -7, -6, 6, -5 },
+    { 2, 6, 4, -3, 14, 6, -1 },  { 2, -14, 4, -3, -6, 6, -1 },
+    { 2, 6, 4, 1, 14, 6, 3 },    { 2, -14, 4, 1, -6, 6, 3 },
+    { 2, 6, 4, 5, 14, 6, 7 },    { 2, -14, 4, 5, -6, 6, 7 },
+};
+static const struct mobpart mm_cow[] = {
+    { 2, -4, 0, -7, -1, 9, -4 }, { 2, 1, 0, -7, 4, 9, -4 },
+    { 2, -4, 0, 3, -1, 9, 6 },   { 2, 1, 0, 3, 4, 9, 6 },
+    { 1, -5, 9, -8, 5, 18, 7 },
+    { 0, -3, 12, 7, 3, 21, 12 },
+};
+static const struct mobpart mm_pig[] = {
+    { 2, -3, 0, -5, -1, 4, -3 }, { 2, 1, 0, -5, 3, 4, -3 },
+    { 2, -3, 0, 2, -1, 4, 4 },   { 2, 1, 0, 2, 3, 4, 4 },
+    { 1, -4, 4, -7, 4, 10, 5 },
+    { 0, -3, 5, 5, 3, 13, 10 },
+};
+static const struct mobpart mm_chicken[] = {
+    { 2, -2, 0, -1, -1, 3, 1 },  { 2, 1, 0, -1, 2, 3, 1 },
+    { 1, -3, 3, -4, 3, 8, 4 },
+    { 0, -2, 6, 2, 2, 10, 6 },
+};
+static const struct mobpart mm_sheep[] = {
+    { 2, -3, 0, -6, -1, 8, -4 }, { 2, 1, 0, -6, 3, 8, -4 },
+    { 2, -3, 0, 3, -1, 8, 5 },   { 2, 1, 0, 3, 3, 8, 5 },
+    { 1, -5, 8, -7, 5, 16, 6 },
+    { 0, -3, 11, 6, 3, 20, 10 },
+};
+static const struct mobpart mm_villager[] = {
+    { 2, -4, 0, -2, 0, 12, 2 },  { 2, 0, 0, -2, 4, 12, 2 },
+    { 1, -4, 12, -2, 4, 23, 2 },
+    { 3, -8, 12, -2, -4, 22, 2 }, { 3, 4, 12, -2, 8, 22, 2 },
+    { 0, -4, 23, -4, 4, 31, 4 },
+};
+static const struct mobpart *const mob_models[MOB_TYPES] = {
+    mm_creeper, mm_zombie, mm_skeleton, mm_spider, mm_cow, mm_pig, mm_chicken, mm_sheep, mm_villager
+};
+static const uint8_t mob_model_n[MOB_TYPES] = { 6, 6, 6, 10, 6, 6, 4, 6, 6 };
+
+/* One textured box of a mob model: 6 faces, back faces culled, depth-tested
+ * in the same z-buffer as the world, lit by the cell light of the mob. */
+static void draw_mob_box(const uint32_t *tex, fix mx, fix my, fix mz,
+                         fix x0, fix y0, fix z0, fix x1, fix y1, fix z1,
+                         int cs, int sn, int light)
+{
+    static const int8_t bn[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+    static const int bshade[6] = { 153, 153, 256, 128, 204, 204 };
+    for (int dir = 0; dir < 6; dir++) {
+        fix fcx = dir == 0 ? x1 : dir == 1 ? x0 : (x0 + x1) >> 1;
+        fix fcy = dir == 2 ? y1 : dir == 3 ? y0 : (y0 + y1) >> 1;
+        fix fcz = dir == 4 ? z1 : dir == 5 ? z0 : (z0 + z1) >> 1;
+        fix wx = mx + fmul(fcx, cs) + fmul(fcz, sn);
+        fix wz = mz + fmul(fcx, sn) - fmul(fcz, cs);
+        fix wy = my + fcy;
+        fix wnx = (fix)((int64_t)bn[dir][0] << 16), wny = (fix)((int64_t)bn[dir][1] << 16), wnz = (fix)((int64_t)bn[dir][2] << 16);
+        fix nx = fmul(wnx, cs) + fmul(wnz, sn);
+        fix nz = fmul(wnx, sn) - fmul(wnz, cs);
+        fix vx = cam_ox - wx, vy = cam_oy - wy, vz = cam_oz - wz;
+        if (fmul(vx, nx) + fmul(vy, wny) + fmul(vz, nz) <= 0) continue;
+        struct cpoly in[4];
+        for (int k = 0; k < 4; k++) {
+            const struct fcorner *c = &fcorn[dir][k];
+            fix lx = c->dx ? x1 : x0, ly = c->dy ? y1 : y0, lz = c->dz ? z1 : z0;
+            fix px_ = mx + fmul(lx, cs) + fmul(lz, sn);
+            fix pz_ = mz + fmul(lx, sn) - fmul(lz, cs);
+            fix py_ = my + ly;
+            fix dx = px_ - cam_ox, dy = py_ - cam_oy, dz = pz_ - cam_oz;
+            in[k].x = fmul(dx, cam_rx) + fmul(dz, cam_rz);
+            in[k].y = fmul(dx, cam_ux) + fmul(dy, cam_uy) + fmul(dz, cam_uz);
+            in[k].z = fmul(dx, cam_fx) + fmul(dy, cam_fy) + fmul(dz, cam_fz);
+            in[k].u = (fix)c->u << 20;
+            in[k].v = (fix)c->v << 20;
+        }
+        r_tex = tex;
+        r_m = (bshade[dir] * light) >> 8;
+        r_cut = 1;                     /* nearest texels, no mip chain */
+        r_fog_on = 1;
+        r_blend = 0;
+        r_tile = 0;
+        raster_poly(in);
+    }
+}
+
+static void draw_mob_model(struct mob *m)
+{
+    int cs = qcos(m->yaw), sn = qsin(m->yaw);
+    int lr, lg, lb;
+    light_sample(m->x >> 16, (m->y >> 16) + 1, m->z >> 16, &lr, &lg, &lb);
+    int light = (lr * 2 + lg * 3 + lb) / 6;
+    if (light > 255) light = 255;
+    if (light < 24) light = 24;
+    const struct mobpart *pp = mob_models[m->type];
+    int n = mob_model_n[m->type];
+    for (int i = 0; i < n; i++) {
+        draw_mob_box(mob_tex[m->type][pp[i].part], m->x, m->y, m->z,
+                     (fix)pp[i].x0 << 12, (fix)pp[i].y0 << 12, (fix)pp[i].z0 << 12,
+                     (fix)pp[i].x1 << 12, (fix)pp[i].y1 << 12, (fix)pp[i].z1 << 12,
+                     cs, sn, light);
+    }
+}
+
+/* First-person arm: two textured quads in camera space (top and inner face of
+ * a blocky arm entering from the bottom right), texture wchand_arm (16x16:
+ * the sleeve then the skin of steve.png's right arm, CC0 Rosources). */
+static void draw_arm_view(void)
+{
+    /* camera-space coordinates in blocks Q16: a slab arm running from off
+     * the bottom-right corner (shoulder, P0) up and left (hand tip, P1) at
+     * about half a block in front of the eye; U thickens it upward, V is its
+     * depth. Front face (toward the eye) shows the sleeve then skin along
+     * the arm, the top face adds the lit upper surface of the slab. */
+    const fix P0x = 30802, P0y = -23593, P0z = 28836;      /* shoulder (0.47,-0.36,0.44) */
+    const fix P1x = 17039, P1y = -12452, P1z = 32768;      /* hand (0.26,-0.19,0.50) */
+    const fix Uy = 5243;                                   /* thickness 0.08 up */
+    const fix Vx = 1966, Vz = 2621;                        /* depth (0.03, 0.04) */
+    r_tex = wchand_arm;
+    r_cut = 1;
+    r_fog_on = 0;
+    r_blend = 0;
+    r_tile = 0;
+    for (int face = 0; face < 2; face++) {
+        fix px[4], py[4], pz[4], uu[4], vv[4];
+        if (face == 0) {
+            /* front face: P0 (u0 v0), P0+U (u16 v0), P1+U (u16 v16), P1 */
+            px[0] = P0x;       py[0] = P0y;       pz[0] = P0z;
+            px[1] = P0x;       py[1] = P0y + Uy;  pz[1] = P0z;
+            px[2] = P1x;       py[2] = P1y + Uy;  pz[2] = P1z;
+            px[3] = P1x;       py[3] = P1y;       pz[3] = P1z;
+            uu[0] = 0; uu[1] = 16 * FQ; uu[2] = 16 * FQ; uu[3] = 0;
+            vv[0] = 0; vv[1] = 0;       vv[2] = 16 * FQ; vv[3] = 16 * FQ;
+            r_m = 232;
+        } else {
+            /* top face: P0+U, P0+U+V, P1+U+V, P1+U */
+            px[0] = P0x;       py[0] = P0y + Uy; pz[0] = P0z;
+            px[1] = P0x + Vx;  py[1] = P0y + Uy; pz[1] = P0z + Vz;
+            px[2] = P1x + Vx;  py[2] = P1y + Uy; pz[2] = P1z + Vz;
+            px[3] = P1x;       py[3] = P1y + Uy; pz[3] = P1z;
+            uu[0] = 0; uu[1] = 16 * FQ; uu[2] = 16 * FQ; uu[3] = 0;
+            vv[0] = 0; vv[1] = 0;       vv[2] = 16 * FQ; vv[3] = 16 * FQ;
+            r_m = 252;
+        }
+        struct cpoly in[4];
+        for (int k = 0; k < 4; k++) {
+            in[k].x = px[k]; in[k].y = py[k]; in[k].z = pz[k];
+            in[k].u = uu[k]; in[k].v = vv[k];
+        }
+        raster_poly(in);
+    }
+}
+
 /* Panorama camera (title screen): the world seen from a slowly turning point. */
 static int pano_mode;
 static fix pano_x, pano_y, pano_z;
@@ -901,14 +1126,17 @@ static int pano_yaw, pano_pitch;
 
 static void render_world(int ww, int wh)
 {
-    /* one internal pixel per window pixel: the frame is blitted 1:1, never
-     * stretched, so every texel and every glyph pixel stays sharp */
-    int rw = ww, rh = wh;
-    if (rw < 1) rw = 1;
-    if (rh < 1) rh = 1;
-    if (rw > MAX_RW) rw = MAX_RW;
-    if (rh > MAX_RH) rh = MAX_RH;
-    view_w = rw; view_h = rh;
+    /* One internal pixel per window pixel (blitted 1:1, no stretching); edge
+     * anti-aliasing is a post pass (see the end of this function) that runs
+     * on the rendered frame into view_out. */
+    int ow = ww, oh = wh;
+    if (ow < 1) ow = 1;
+    if (oh < 1) oh = 1;
+    if (ow > MAX_RW) ow = MAX_RW;
+    if (oh > MAX_RH) oh = MAX_RH;
+    int rw = ow, rh = oh;
+    view_w = ow; view_h = oh;
+    view_rw = rw; view_rh = rh;
     rcp8_init();
     r_blend = 0;
     /* water and lava animation: 8 frames each, about 25 frames per second */
@@ -1141,7 +1369,7 @@ static void render_world(int ww, int wh)
     /* --- crosshair target outline: textured frame over the targeted block -- */
     if (target_valid && !pano_mode) draw_selection_box();
 
-    /* --- mobs (billboards), far to near ----------------------------------- */
+    /* --- mobs: 3D box models, far to near ---------------------------------- */
     if (!pano_mode) {
         fix focalXs = cam_focal_q;
         int order[MAX_MOBS]; fix dzs[MAX_MOBS]; int count = 0;
@@ -1155,41 +1383,15 @@ static void render_world(int ww, int wh)
         for (int a = 0; a < count; a++)
             for (int b = a + 1; b < count; b++)
                 if (dzs[b] > dzs[a]) { fix t = dzs[a]; dzs[a] = dzs[b]; dzs[b] = t; int q = order[a]; order[a] = order[b]; order[b] = q; }
-        int light = (int)(day_light >> 16);
         for (int k = 0; k < count; k++) {
             struct mob *m = &mobs[order[k]];
             fix vx = m->x - cam_ox, vy = (m->y + (mobdefs[m->type].height_q / 2)) - cam_oy, vz = m->z - cam_oz;
-            fix camx = fmul(vx, cam_rx) + fmul(vz, cam_rz);
-            fix camy = fmul(vx, cam_ux) + fmul(vy, cam_uy) + fmul(vz, cam_uz);
             fix camz = fmul(vx, cam_fx) + fmul(vy, cam_fy) + fmul(vz, cam_fz);
             if (camz < 1 * FQ) continue;
             if (camz > max_t) continue;
-            fix inv = rcp16(camz);
-            fix fc = fmul(focalXs, inv);
-            int cx = rw / 2 + (int)(((int64_t)camx * fc) >> 32);
-            int cy = rh / 2 - (int)(((int64_t)camy * fc) >> 32);
-            int hp = (int)(((int64_t)mobdefs[m->type].height_q * fc) >> 32);
-            if (hp < 4 || hp > rh * 3) continue;
-            int wp = hp * MW / MH;
-            int left = cx - wp / 2, top = cy - hp / 2;
-            uint32_t invb = (uint32_t)rcp16(camz);
-            for (int yy = 0; yy < hp; yy++) {
-                int py2 = top + yy;
-                if (py2 < 0 || py2 >= rh) continue;
-                int ty2 = yy * MH / hp;
-                for (int xx = 0; xx < wp; xx++) {
-                    int px2 = left + xx;
-                    if (px2 < 0 || px2 >= rw) continue;
-                    uint32_t c = mob_tex[m->type][ty2 * MW + (xx * MW / wp)];
-                    if (!c) continue;
-                    if (invb <= view_zb[py2 * rw + px2]) continue;
-                    int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
-                    r = r * light / 255; g = g * light / 255; b = b * light / 255;
-                    if (m->hurt > 0) { r = (r + 255) / 2; g = g / 2; b = b / 2; }
-                    view_fb[py2 * rw + px2] = pack_rgb(r, g, b);
-                }
-            }
+            draw_mob_model(m);
         }
+        draw_arm_view();
         for (int i = 0; i < MAX_ARROWS; i++) {
             if (!arrows[i].alive) continue;
             struct arrow *a = &arrows[i];
@@ -1209,6 +1411,44 @@ static void render_world(int ww, int wh)
                     if (invb <= view_zb[y2 * rw + x2]) continue;
                     view_fb[y2 * rw + x2] = 0xD8D0B8;
                 }
+        }
+    }
+    /* Edge anti-aliasing (FXAA-like, one pass at output resolution, no extra
+     * framebuffer): at a pixel whose luminance jumps against its 4 neighbours
+     * the edge axis is the one with the larger luminance step; the pixel is
+     * then blended half way with the two neighbours ON that edge (the other
+     * axis), which smooths stair-stepped block silhouettes, water edges and
+     * thin sprites while flat areas and texels keep their exact colour. */
+    for (int y = 0; y < oh; y++) {
+        int y0 = y > 0 ? y - 1 : 0, y1 = y + 1 < rh ? y + 1 : rh - 1;
+        const uint32_t *row = &view_fb[y * rw];
+        const uint32_t *rown = &view_fb[y0 * rw];
+        const uint32_t *rows = &view_fb[y1 * rw];
+        uint32_t *d = &view_out[y * ow];
+        for (int x = 0; x < ow; x++) {
+            int x0 = x > 0 ? x - 1 : 0, x1 = x + 1 < rw ? x + 1 : rw - 1;
+            uint32_t c = row[x];
+            uint32_t nc = rown[x], sc = rows[x], wc = row[x0], ec = row[x1];
+            int lc = aa_lum(c), ln = aa_lum(nc), ls = aa_lum(sc), lw = aa_lum(wc), le = aa_lum(ec);
+            int lo = lc, hi = lc;
+            if (ln < lo) lo = ln; else if (ln > hi) hi = ln;
+            if (ls < lo) lo = ls; else if (ls > hi) hi = ls;
+            if (lw < lo) lo = lw; else if (lw > hi) hi = lw;
+            if (le < lo) lo = le; else if (le > hi) hi = le;
+            if (hi - lo > 28) {
+                int dh = ln - ls; if (dh < 0) dh = -dh;
+                int dv = lw - le; if (dv < 0) dv = -dv;
+                uint32_t a, b; int la, lb;
+                if (dh >= dv) { a = wc; b = ec; la = lw; lb = le; }   /* horizontal edge: blend along x */
+                else { a = nc; b = sc; la = ln; lb = ls; }
+                int ld = la - lb; if (ld < 0) ld = -ld;
+                if (ld < hi - lo) {
+                    int r = ((int)((c >> 16) & 255) * 2 + (int)((a >> 16) & 255) + (int)((b >> 16) & 255)) >> 2;
+                    int g = ((int)((c >> 8) & 255) * 2 + (int)((a >> 8) & 255) + (int)((b >> 8) & 255)) >> 2;
+                    int bl = ((int)(c & 255) * 2 + (int)(a & 255) + (int)(b & 255)) >> 2;
+                    d[x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+                } else d[x] = c;
+            } else d[x] = c;
         }
     }
     view_valid = 1;
