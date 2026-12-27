@@ -18,10 +18,14 @@
 #include "wcfont.h"
 #include "version.h"
 #include "wchud_data.h"
+#include "wcgui_data.h"
 
 extern "C" {
 uint32_t gfx_rgb(uint8_t r, uint8_t g, uint8_t b);
+uint32_t gfx_read_pixel(int x, int y);
 void gfx_fill(int x, int y, int w, int h, uint32_t rgb);
+void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int stride);
+void gfx_blit_surface_key(const uint32_t *src, int x, int y, int w, int h, int stride);
 void gfx_frame(int x, int y, int w, int h, uint32_t rgb);
 void gfx_round_rect(int x, int y, int w, int h, int r, uint32_t rgb);
 void gfx_blend_rect(int x, int y, int w, int h, uint32_t rgb, int alpha);
@@ -250,81 +254,89 @@ static int hit(int mx, int my, int x, int y, int w, int h)
     return mx >= x && mx < x + w && my >= y && my < y + h;
 }
 
-/* ---- Minecraft look helpers (GUI scale 2: 1 gui px = 2 screen px) ------ */
-
-static void frame2(int x, int y, int w, int h, uint32_t c)
+/* ---- real GUI images (tools/assets/mkwcgui.py, Rosources CC0 1.0) -------
+ * One texture texel is a 2x2 px square (GUI scale 2), like the HUD icons.
+ * Table pixels are 0xAARRGGBB, 0 = transparent. */
+static uint32_t img_rgb(uint32_t v)
 {
-    gfx_fill(x, y, w, 2, c);
-    gfx_fill(x, y + h - 2, w, 2, c);
-    gfx_fill(x, y, 2, h, c);
-    gfx_fill(x + w - 2, y, 2, h, c);
+    return gfx_rgb((uint8_t)((v >> 16) & 255), (uint8_t)((v >> 8) & 255), (uint8_t)(v & 255));
 }
 
-/* light grey panel: black outline, white top/left highlight, dark grey
- * bottom/right shadow (the vanilla container panel) */
-static void mc_bevel(int x, int y, int w, int h)
-{
-    gfx_fill(x, y, w, h, gfx_rgb(0xC6, 0xC6, 0xC6));
-    gfx_fill(x, y, w, 2, gfx_rgb(0x00, 0x00, 0x00));
-    gfx_fill(x, y + h - 2, w, 2, gfx_rgb(0x00, 0x00, 0x00));
-    gfx_fill(x, y, 2, h, gfx_rgb(0x00, 0x00, 0x00));
-    gfx_fill(x + w - 2, y, 2, h, gfx_rgb(0x00, 0x00, 0x00));
-    gfx_fill(x + 2, y + 2, w - 4, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_fill(x + 2, y + 2, 2, h - 4, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_fill(x + 2, y + h - 4, w - 4, 2, gfx_rgb(0x55, 0x55, 0x55));
-    gfx_fill(x + w - 4, y + 2, 2, h - 4, gfx_rgb(0x55, 0x55, 0x55));
-}
+static int img_alpha(uint32_t v) { return (int)((v >> 24) & 255); }
 
-/* inset slot: grey floor, dark top/left wall, white bottom/right lip */
-static void mc_slot(int x, int y, int sz)
+/* Opaque image (alpha < 128 = transparent) at whole scale: one gfx_fill per
+ * horizontal run of one colour, never filtered. clip_w limits the number of
+ * source texels drawn (used to clip the furnace arrow to its progress). */
+static void img_opaque(const uint32_t *src, int sw, int sh, int x, int y, int sc, int clip_w)
 {
-    gfx_fill(x, y, sz, sz, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(x, y, sz, 2, gfx_rgb(0x37, 0x37, 0x37));
-    gfx_fill(x, y, 2, sz, gfx_rgb(0x37, 0x37, 0x37));
-    gfx_fill(x, y + sz - 2, sz, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
-    gfx_fill(x + sz - 2, y, 2, sz - 2, gfx_rgb(0xFF, 0xFF, 0xFF));
-}
-
-/* stone-grey button face: hash noise per 2x2 texel block, black outline,
- * light bevel top/left, dark bevel bottom/right; hovered buttons take the
- * pale blue tint of the game. Original texture, same construction. */
-static uint32_t btn_hash(int bx, int by)
-{
-    uint32_t h = (uint32_t)bx * 374761393u + (uint32_t)by * 668265263u + 0x9E3779B9u;
-    h = (h ^ (h >> 13)) * 1274126177u;
-    return h ^ (h >> 16);
-}
-
-static void mc_button_face(int x, int y, int w, int h, int hot)
-{
-    gfx_fill(x, y, w, h, gfx_rgb(0x00, 0x00, 0x00));
-    int cols = w / 2 - 2, rows = h / 2 - 2;
-    for (int by = 0; by < rows; by++)
-        for (int bx = 0; bx < cols; bx++) {
-            int n = (int)(btn_hash(bx, by) % 9) - 4;
-            int r = (hot ? 0x84 : 0x6E) + n, g = (hot ? 0x90 : 0x6E) + n, b = (hot ? 0xBC : 0x6E) + n;
-            gfx_fill(x + 2 + bx * 2, y + 2 + by * 2, 2, 2, gfx_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b));
+    if (clip_w > sw) clip_w = sw;
+    for (int r = 0; r < sh; r++) {
+        int c = 0;
+        while (c < clip_w) {
+            uint32_t v = src[r * sw + c];
+            if (!v || img_alpha(v) < 128) { c++; continue; }
+            int c2 = c + 1;
+            while (c2 < clip_w) {
+                uint32_t v2 = src[r * sw + c2];
+                if (!v2 || img_alpha(v2) < 128 || (v2 & 0xFFFFFFu) != (v & 0xFFFFFFu)) break;
+                c2++;
+            }
+            gfx_fill(x + c * sc, y + r * sc, (c2 - c) * sc, sc, img_rgb(v));
+            c = c2;
         }
-    uint32_t li = hot ? gfx_rgb(0xC4, 0xCC, 0xEC) : gfx_rgb(0xA8, 0xA8, 0xA8);
-    uint32_t da = hot ? gfx_rgb(0x56, 0x5E, 0x7C) : gfx_rgb(0x48, 0x48, 0x48);
-    gfx_fill(x + 2, y + 2, w - 4, 2, li);
-    gfx_fill(x + 2, y + 2, 2, h - 4, li);
-    gfx_fill(x + 2, y + h - 4, w - 4, 2, da);
-    gfx_fill(x + w - 4, y + 2, 2, h - 4, da);
+    }
 }
 
+/* Image with its own alpha: semi-transparent texels are blended. */
+static void img_alpha(const uint32_t *src, int sw, int sh, int x, int y, int sc)
+{
+    for (int r = 0; r < sh; r++) {
+        int c = 0;
+        while (c < sw) {
+            uint32_t v = src[r * sw + c];
+            int a = img_alpha(v);
+            int c2 = c + 1;
+            while (c2 < sw && src[r * sw + c2] == v) c2++;
+            if (a > 0) gfx_blend_rect(x + c * sc, y + r * sc, (c2 - c) * sc, sc, img_rgb(v), a);
+            c = c2;
+        }
+    }
+}
+
+/* Real 200x20 button from gui/widgets.png at 2x (40 px high): the 8 left and
+ * 8 right gui px are copied texel for texel, the middle is stretched, so the
+ * 1-texel bevel stays sharp at 400x40, 140x40 and 40x40. The normal face is
+ * row 66, the hovered blue face row 86. */
 static void button(int x, int y, int w, int h, const char *label, int hot)
 {
-    mc_button_face(x, y, w, h, hot);
+    (void)h;
+    if (w < 32) w = 32;
+    if (w > 400) w = 400;
+    const uint32_t *src = wcgui_button[hot ? WCGUI_BTN_HOVER : WCGUI_BTN_NORMAL];
+    static uint32_t cache[400 * 40];
+    int dt = w / 2, mid = dt - 16, smid = WCGUI_BTN_W - 16;
+    for (int r = 0; r < WCGUI_BTN_H; r++) {
+        for (int c = 0; c < dt; c++) {
+            int sc;
+            if (c < 8) sc = c;
+            else if (c >= dt - 8) sc = WCGUI_BTN_W - (dt - c);
+            else sc = 8 + ((mid > 0 ? (c - 8) * smid / mid : 0));
+            if (sc >= WCGUI_BTN_W) sc = WCGUI_BTN_W - 1;
+            uint32_t col = img_rgb(src[r * WCGUI_BTN_W + sc]);
+            cache[(r * 2) * w + c * 2] = col;
+            cache[(r * 2) * w + c * 2 + 1] = col;
+            cache[(r * 2 + 1) * w + c * 2] = col;
+            cache[(r * 2 + 1) * w + c * 2 + 1] = col;
+        }
+    }
+    gfx_blit_surface(cache, x, y, w, 40, w);
     int tw = wct_tw(label);
-    wct(x + (w - tw) / 2, y + (h - 18) / 2, label, gfx_rgb(0xFF, 0xFF, 0xFF));
+    wct(x + (w - tw) / 2, y + (40 - 18) / 2, label, gfx_rgb(0xFF, 0xFF, 0xFF));
 }
 
 /* ---- slot content ------------------------------------------------------ */
-static void item_cell(int x, int y, int sz, int id, int count, int hot)
+static void item_cell(int x, int y, int sz, int id, int count)
 {
-    mc_slot(x, y, sz);
-    if (hot) gfx_fill(x + 2, y + 2, sz - 4, sz - 4, gfx_rgb(0xB8, 0xC4, 0xE0));
     if (id > 0) wincraft_draw_item_icon(id, x + 2, y + 2, sz - 4);
     if (count > 1) {
         char num[8]; int n = 0; int v = count; char t[8]; int tn = 0;
@@ -486,8 +498,22 @@ static void add_slot(int kind, int idx, int x, int y)
 
 static int grid_size(void) { return g_screen == WC_SC_CRAFT ? 3 : 2; }
 
-/* Lay the current container screen out as a 176x166 gui panel at scale 2
- * (352x332 px), the vanilla inventory layout. */
+/* Lay the current container screen out as the real 176x166 gui panel at
+ * scale 2 (352x332 px). The slot floors of the pack's panel images sit at
+ * these gui coordinates; a cell starts one gui px before the floor so the
+ * 16x16 item icon (drawn at cell+2) lands on the floor. */
+static void add_cell(int kind, int idx, int px, int py, int fx, int fy)
+{
+    add_slot(kind, idx, px + (fx - 1) * 2, py + (fy - 1) * 2);
+}
+
+/* Output slot of crafting_table.png / furnace.png / inventory.png: the icon
+ * is centred on the slot floor at (cx, cy) gui px. */
+static void add_centered(int kind, int idx, int px, int py, int cx, int cy)
+{
+    add_slot(kind, idx, px + cx * 2 - 18, py + cy * 2 - 18);
+}
+
 static void container_layout(int x, int y, int w, int h)
 {
     g_nslots = 0;
@@ -500,33 +526,35 @@ static void container_layout(int x, int y, int w, int h)
     g_px = px; g_py = py;
     int i;
     if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT) {
-        int n = grid_size();
-        int gx = px + 30, gy = py + 62;
-        for (i = 0; i < n * n; i++)
-            add_slot(SK_GRID, (i / n) * 3 + (i % n), gx + (i % n) * 36, gy + (i / n) * 36);
-        int ox = px + 30 + n * 36 + 36;
-        int oy = gy + (n == 2 ? 36 : 72);
-        add_slot(SK_OUT, 0, ox, oy);
-        for (i = 0; i < 27; i++)
-            add_slot(SK_INV, i, px + 16 + (i % 9) * 36, py + 170 + (i / 9) * 36);
-        for (i = 0; i < 9; i++)
-            add_slot(SK_INV, 27 + i, px + 16 + i * 36, py + 286);
+        if (g_screen == WC_SC_INV) {
+            /* inventory.png: 2x2 grid floors (98,18) (116,18) (98,36) (116,36),
+             * output floor (154,28) */
+            for (i = 0; i < 4; i++)
+                add_cell(SK_GRID, (i / 2) * 3 + (i % 2), px, py, 98 + (i % 2) * 18, 18 + (i / 2) * 18);
+            add_centered(SK_OUT, 0, px, py, 162, 36);
+        } else {
+            /* crafting_table.png: 3x3 grid floors (30,17) (48,17) (66,17)...,
+             * output floor (120,31) 24x24 */
+            for (i = 0; i < 9; i++)
+                add_cell(SK_GRID, i, px, py, 30 + (i % 3) * 18, 17 + (i / 3) * 18);
+            add_centered(SK_OUT, 0, px, py, 132, 43);
+        }
     } else if (g_screen == WC_SC_CHEST) {
+        /* generic_54.png chest rows: floors (8,18) (26,18)... */
         for (i = 0; i < 27; i++)
-            add_slot(SK_CHEST, i, px + 16 + (i % 9) * 36, py + 50 + (i / 9) * 36);
-        for (i = 0; i < 27; i++)
-            add_slot(SK_INV, i, px + 16 + (i % 9) * 36, py + 170 + (i / 9) * 36);
-        for (i = 0; i < 9; i++)
-            add_slot(SK_INV, 27 + i, px + 16 + i * 36, py + 286);
+            add_cell(SK_CHEST, i, px, py, 8 + (i % 9) * 18, 18 + (i / 9) * 18);
     } else if (g_screen == WC_SC_FURNACE) {
-        add_slot(SK_FIN, 0, px + 64, py + 62);
-        add_slot(SK_FFUEL, 0, px + 64, py + 128);
-        add_slot(SK_FOUT, 0, px + 208, py + 92);
-        for (i = 0; i < 27; i++)
-            add_slot(SK_INV, i, px + 16 + (i % 9) * 36, py + 170 + (i / 9) * 36);
-        for (i = 0; i < 9; i++)
-            add_slot(SK_INV, 27 + i, px + 16 + i * 36, py + 286);
+        /* furnace.png: input (56,17), fuel (56,53), output (112,31) 24x24 */
+        add_cell(SK_FIN, 0, px, py, 56, 17);
+        add_cell(SK_FFUEL, 0, px, py, 56, 53);
+        add_centered(SK_FOUT, 0, px, py, 124, 43);
     }
+    /* player inventory and hotbar shared by all four panels: floors
+     * (8,84)..(152,84), rows every 18, hotbar at y=142 */
+    for (i = 0; i < 27; i++)
+        add_cell(SK_INV, i, px, py, 8 + (i % 9) * 18, 84 + (i / 9) * 18);
+    for (i = 0; i < 9; i++)
+        add_cell(SK_INV, 27 + i, px, py, 8 + i * 18, 142);
 }
 
 static int slot_at(int mx, int my)
@@ -669,18 +697,19 @@ static void draw_slot_cell(const UiSlot *s, int id, int n, int selected)
 {
     if (!s) return;
     int hov = hit(g_mx, g_my, s->x, s->y, s->sz, s->sz);
-    if (id > 0) item_cell(s->x, s->y, s->sz, id, n, hov);
-    else { mc_slot(s->x, s->y, s->sz); if (hov) frame2(s->x, s->y, s->sz, s->sz, gfx_rgb(0xFF, 0xFF, 0xFF)); }
-    if (selected) frame2(s->x - 2, s->y - 2, s->sz + 4, s->sz + 4, gfx_rgb(0xFF, 0xFF, 0xFF));
+    /* hover / selected highlight: a light translucent veil over the real
+     * slot (the slot itself is part of the panel image) */
+    if (hov || selected)
+        gfx_blend_rect(s->x + 2, s->y + 2, s->sz - 4, s->sz - 4, gfx_rgb(0xFF, 0xFF, 0xFF), 80);
+    if (id > 0) item_cell(s->x, s->y, s->sz, id, n);
 }
 
-static void draw_arrow(int x, int y)
+/* Real 176x166 panel image (inventory/crafting/chest/furnace) at 2x.
+ * img_opaque skips the transparent round corners and draws pure black
+ * texels (the player preview box of inventory.png) opaque. */
+static void draw_panel(const uint32_t *tex, int px, int py)
 {
-    uint32_t c = gfx_rgb(0x55, 0x55, 0x55);
-    gfx_fill(x, y + 10, 26, 4, c);
-    gfx_fill(x + 22, y + 4, 4, 16, c);
-    gfx_fill(x + 18, y + 6, 4, 12, c);
-    gfx_fill(x + 14, y + 8, 4, 8, c);
+    img_opaque(tex, WCGUI_PANEL_W, WCGUI_PANEL_H, px, py, 2, WCGUI_PANEL_W);
 }
 
 static void draw_container(int x, int y, int w, int h)
@@ -693,40 +722,40 @@ static void draw_container(int x, int y, int w, int h)
         for (k = 0; k < g_nslots; k++) { g_slots[k].x += x; g_slots[k].y += y; }
     }
     int px = g_px, py = g_py;
-    mc_bevel(px, py, 352, 332);
+    const uint32_t *panel = g_screen == WC_SC_INV ? wcgui_inventory :
+                            g_screen == WC_SC_CRAFT ? wcgui_crafting :
+                            g_screen == WC_SC_CHEST ? wcgui_chest : wcgui_furnace;
+    draw_panel(panel, px, py);
     const char *title = g_screen == WC_SC_INV ? "Inventaire" :
                         g_screen == WC_SC_CRAFT ? "Établi" :
                         g_screen == WC_SC_CHEST ? "Coffre" : "Four";
-    wct(px + 16, py + 12, title, gfx_rgb(0x40, 0x40, 0x40));
+    /* inventory.png has armor slots in its top-left corner, so the title of
+     * the inventory sits above the 2x2 grid (gui x=86): the other three
+     * panels have a free label area at the top left. */
+    wct(px + (g_screen == WC_SC_INV ? 172 : 16), py + 12, title, gfx_rgb(0x40, 0x40, 0x40));
     int i;
     if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT) {
         int n = grid_size();
-        int gx = px + 30, gy = py + 62;
-        wct(px + 30 + n * 36 + 4, py + 34, "Fabrication", gfx_rgb(0x40, 0x40, 0x40));
         const UiSlot *so = slot_find(SK_OUT, 0);
-        if (n == 2) draw_arrow(gx + 2 * 36 + 4, gy + 54);
-        else draw_arrow(gx + 3 * 36 + 4, gy + 90);
         int oid = 0, on = 0, ri = -1;
         if (g_craft.match_grid(g_grid_id, g_grid_n, n, &oid, &on, &ri))
             draw_slot_cell(so, oid, on, 0);
         else draw_slot_cell(so, 0, 0, 0);
     }
     if (g_screen == WC_SC_CHEST) {
-        wct(px + 16, py + 34, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
+        /* the player inventory label sits just above the 3 inventory rows
+         * (gui y=73), as in generic_54.png */
+        wct(px + 16, py + 146, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
     }
     if (g_screen == WC_SC_FURNACE) {
-        /* arrow between input and output, flame and cooking bar */
-        uint32_t c = gfx_rgb(0x55, 0x55, 0x55);
-        gfx_fill(px + 112, py + 108, 88, 4, c);
-        gfx_fill(px + 192, py + 100, 4, 20, c);
-        gfx_fill(px + 188, py + 102, 4, 16, c);
-        gfx_fill(px + 184, py + 104, 4, 12, c);
-        gfx_fill(px + 180, py + 106, 4, 8, c);
-        mc_slot(px + 112, py + 118, 10);
-        gfx_fill(px + 114, py + 120, 84, 6, gfx_rgb(0x3A, 0x3A, 0x3A));
-        int pr = g_furnace.progress * 84 / WC_COOK_TICKS;
-        if (pr > 0) gfx_fill(px + 114, py + 120, pr, 6, gfx_rgb(0xF0, 0x9A, 0x28));
-        if (g_furnace.fuel > 0) gfx_fill(px + 76, py + 164, 12, 6, gfx_rgb(0xF0, 0x9A, 0x28));
+        /* real lit flame (176,0 14x14) over the empty flame at (56,36) and
+         * the full arrow (176,14 24x17) at (79,34) clipped to the cooking
+         * progress, both from furnace.png */
+        if (g_furnace.fuel > 0)
+            img_opaque(wcgui_flame_lit, WCGUI_FLAME_W, WCGUI_FLAME_H, px + 112, py + 72, 2, WCGUI_FLAME_W);
+        int pr = g_furnace.progress * WCGUI_ARROW_W / WC_COOK_TICKS;
+        if (pr > 0)
+            img_opaque(wcgui_arrow_full, WCGUI_ARROW_W, WCGUI_ARROW_H, px + 158, py + 68, 2, pr);
     }
     for (i = 0; i < g_nslots; i++) {
         const UiSlot *s = &g_slots[i];
@@ -739,7 +768,7 @@ static void draw_container(int x, int y, int w, int h)
     /* stack held by the mouse */
     if (g_cur_id > 0) {
         int sz = 36;
-        item_cell(g_mx - sz / 2, g_my - sz / 2, sz, g_cur_id, g_cur_n, 0);
+        item_cell(g_mx - sz / 2, g_my - sz / 2, sz, g_cur_id, g_cur_n);
     }
     const char *foot = "Clic droit : 1 objet   Glisser : deplacer   E : fermer";
     wct_ell(px + 8, py + 338, foot, 336, gfx_rgb(0xE8, 0xE8, 0xE8));
@@ -788,6 +817,36 @@ static void draw_xp_bar(int x, int y, int fill)
     }
 }
 
+/* Real 182x22 hotbar from gui/widgets.png at 2x (364x44 px). The slot floors
+ * are semi-transparent in the PNG (alpha 186), so every texel is composited
+ * over the frame already in the framebuffer (gfx_read_pixel) into a cache
+ * and blitted in one call. */
+static void draw_hotbar_bg(int hx, int hy)
+{
+    static uint32_t cache[WCGUI_HOTBAR_W * 2 * WCGUI_HOTBAR_H * 2];
+    int w = WCGUI_HOTBAR_W * 2, h = WCGUI_HOTBAR_H * 2;
+    for (int r = 0; r < h; r++) {
+        int tr = r >> 1;
+        for (int c = 0; c < w; c++) {
+            uint32_t v = wcgui_hotbar[tr * WCGUI_HOTBAR_W + (c >> 1)];
+            int a = img_alpha(v);
+            uint32_t out;
+            if (a == 0) out = gfx_read_pixel(hx + c, hy + r);
+            else if (a >= 255) out = img_rgb(v);
+            else {
+                uint32_t d = gfx_read_pixel(hx + c, hy + r);
+                int sr = (int)((v >> 16) & 255), sg = (int)((v >> 8) & 255), sb = (int)(v & 255);
+                int dr = (int)((d >> 16) & 255), dg = (int)((d >> 8) & 255), db = (int)(d & 255);
+                out = gfx_rgb((uint8_t)((dr * (255 - a) + sr * a + 127) / 255),
+                              (uint8_t)((dg * (255 - a) + sg * a + 127) / 255),
+                              (uint8_t)((db * (255 - a) + sb * a + 127) / 255));
+            }
+            cache[r * w + c] = out;
+        }
+    }
+    gfx_blit_surface(cache, hx, hy, w, h, w);
+}
+
 static void draw_hud(int x, int y, int w, int h, int health, int hunger, int night, int air)
 {
     (void)night;
@@ -810,20 +869,9 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
             hud_icon9(wchud_bubble, hx + barW - 18 - (9 - i) * 16, yh - 20);
     }
     draw_xp_bar(hx, hy - 14, 0);
-    gfx_blend_rect(hx, hy, barW, barH, gfx_rgb(0x00, 0x00, 0x00), 130);
-    /* vanilla 182x22 gui px bar: 1 gui px (2 px) outer frame, light on the
-     * top and left, dark on the bottom and right */
-    gfx_fill(hx, hy, barW, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(hx, hy, 2, barH, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(hx, hy + barH - 2, barW, 2, gfx_rgb(0x2E, 0x2E, 0x2E));
-    gfx_fill(hx + barW - 2, hy, 2, barH, gfx_rgb(0x2E, 0x2E, 0x2E));
+    draw_hotbar_bg(hx, hy);
     for (int i = 0; i < WC_HOTBAR_N; i++) {
         int sx = hx + 2 + i * 40, sy = hy + 2;
-        /* one dark 1 gui px (2 px) separator on the right and bottom edge of
-         * each 20x20 gui px cell, inside the cell: the 9 cells fill the 360 px
-         * interior (9 x 40) exactly, with no double line between two slots */
-        gfx_fill(sx + 38, sy, 2, 40, gfx_rgb(0x2E, 0x2E, 0x2E));
-        gfx_fill(sx, sy + 38, 40, 2, gfx_rgb(0x2E, 0x2E, 0x2E));
         int id = g_inv.hotbar_item(i);
         if (id > 0) wincraft_draw_item_icon(id, sx + 4, sy + 4, 32);
         int cnt = id > 0 ? g_inv.hotbar_count(i) : 0;
@@ -836,13 +884,9 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
             wct_cnt(sx + 38 - nw, sy + 22, num, gfx_rgb(0xFF, 0xFF, 0xFF));
         }
     }
-    /* selected slot: 24x24 gui px frame (48 px) over the 20x20 cell, black
-     * outer line, white inner line, drawn last so it covers the neighbours */
-    {
-        int sx = hx + 2 + g_inv.sel * 40, sy = hy + 2;
-        frame2(sx - 4, sy - 4, 48, 48, gfx_rgb(0x18, 0x18, 0x18));
-        frame2(sx - 2, sy - 2, 44, 44, gfx_rgb(0xFF, 0xFF, 0xFF));
-    }
+    /* selected slot: the real 24x24 frame from gui/widgets.png (0,22), drawn
+     * at 2x over the 20x20 cell (transparent centre, blended edge). */
+    img_alpha(wcgui_sel, WCGUI_SEL_W, WCGUI_SEL_H, hx + g_inv.sel * 40 - 2, hy - 2, 2);
 }
 
 /* ---- public C surface -------------------------------------------------- */
@@ -901,6 +945,11 @@ void wcui_set_screen(int s) { g_screen = s; }
 void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hunger, int night)
 {
     (void)health; (void)hunger; (void)night;
+    /* g_mx/g_my are client-relative, while the widgets below are drawn (and
+     * their hit boxes laid out) at the window's absolute position (x, y):
+     * shift the mouse for the hover tests, then restore it for the clicks. */
+    int lmx = g_mx, lmy = g_my;
+    g_mx += x; g_my += y;
     switch (screen) {
     case WC_SC_TITLE: draw_title(x, y, w, h); break;
     case WC_SC_OPTIONS: draw_options(x, y, w, h); break;
@@ -912,6 +961,7 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_FURNACE: g_screen = WC_SC_FURNACE; draw_container(x, y, w, h); break;
     default: break;
     }
+    g_mx = lmx; g_my = lmy;
 }
 
 /* HUD is drawn by the C renderer after the 3D frame; this helper paints the
@@ -921,12 +971,26 @@ void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger, int night
     draw_hud(x, y, w, h, health, hunger, night, air);
     if (show_cross) {
         int cx = x + w / 2, cy = y + h / 2;
-        /* 18 px plus with 2 px arms (9 gui px), like the game */
-        gfx_fill(cx - 9, cy - 1, 18, 2, gfx_rgb(0xE8, 0xE8, 0xE8));
-        gfx_fill(cx - 1, cy - 9, 2, 18, gfx_rgb(0xE8, 0xE8, 0xE8));
-        gfx_fill(cx - 9, cy + 1, 18, 1, gfx_rgb(0x18, 0x18, 0x18));
-        gfx_fill(cx + 1, cy - 9, 1, 18, gfx_rgb(0x18, 0x18, 0x18));
+        /* real 9x9 white plus from gui/widgets.png (243,3) at 2x: 18x18 px */
+        img_opaque(wcgui_cross, WCGUI_CROSS_W, WCGUI_CROSS_H, cx - 9, cy - 9, 2, WCGUI_CROSS_W);
     }
+}
+
+/* Hurt flash: the red tile gui/redstone_block.png (Rosources CC0 1.0) tiled
+ * in 16 px squares over the client area and blended with `strength` alpha
+ * (0..255). The caller passes hurt_flash * 5 (max 90). */
+void wcui_damage_flash(int x, int y, int w, int h, int strength)
+{
+    if (strength <= 0) return;
+    if (strength > 255) strength = 255;
+    for (int by = 0; by < h; by += 16)
+        for (int bx = 0; bx < w; bx += 16) {
+            uint32_t v = wcgui_flash[((by >> 4) & (WCGUI_FLASH_H - 1)) * WCGUI_FLASH_W +
+                                      ((bx >> 4) & (WCGUI_FLASH_W - 1))];
+            int rw = w - bx < 16 ? w - bx : 16;
+            int rh = h - by < 16 ? h - by : 16;
+            gfx_blend_rect(x + bx, y + by, rw, rh, img_rgb(v), strength);
+        }
 }
 
 /* Click on the current screen. Returns a WC_ACT_* value; arguments land in

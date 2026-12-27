@@ -88,6 +88,22 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
 - `tools/assets/mkwchud.py` écrit `src/kernel/ui/games/wchud_data.h` ;
   aucune icône n'est redessinée.
 
+## Interface (panneaux, barre rapide, boutons, réticule, flash) : Rosources
+
+- `gui/container/inventory.png`, `gui/container/crafting_table.png`,
+  `gui/container/furnace.png`, `gui/container/generic_54.png`,
+  `gui/widgets.png` et `textures/blocks/redstone_block.png` du pack
+  **Rosources** (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, Richie Bendall, CC0 1.0,
+  `LICENCE-Rosources.txt`) : copies dans `gui/` sous les noms `inventory.png`,
+  `crafting_table.png`, `furnace.png`, `generic_54.png`, `widgets.png` et
+  `redstone_block.png`.
+- `tools/assets/mkwcgui.py` écrit `src/kernel/ui/games/wcgui_data.h` :
+  panneaux 176×166, boutons 200×20 normal et survolé, barre rapide 182×22,
+  cadre sélectionné 24×24, réticule 9×9, flamme et flèche du four, tuile de
+  flash 16×16. Tous les texels sont copiés tels quels ; le panneau du coffre
+  est `generic_54.png` sans la partie médiane inutilisée.
+
 ## Panorama du menu titre : Rosources
 
 - `title/panorama_0.png` à `panorama_3.png` : copies des faces latérales

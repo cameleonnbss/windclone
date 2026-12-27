@@ -13,7 +13,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 16×16 du pack Rosources (`wctex_data.h`), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
 | `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures 16×16 (56 tuiles, eau, lave, torche, 7 objets), sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
-| `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, conteneurs à cases (panneau 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
+| `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 image Rosources), options, pause, mort, conteneurs à cases (panneaux image 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie avec flamme et flèche en image), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre d'expérience, barre rapide 364×44 en image à 9 cases de 40 px, réticule « + » 18×18 en image, flash de dégât en tuile rouge) |
+| `src/kernel/ui/games/wcgui_data.h` | C généré | Panneaux 176×166, boutons 200×20, barre rapide 182×22, cadre sélectionné 24×24, réticule 9×9, flamme et flèche du four, tuile de flash 16×16, sortis par `tools/assets/mkwcgui.py` depuis les PNG de `resources/games/wincraft/gui/` |
 | `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `docs/CREDITS.md`) |
 | `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/ui/games/wcfont.c/.h` |
 | `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire à 36 cases (27 + barre rapide, une pile par case), recettes avec forme (motif normalisé) et sans forme, coffre 27 cases, four (entrée, combustible, sortie), options |
@@ -570,10 +571,42 @@ CC0 de Rosources (même dépôt, même licence) et d'OpenGameArt :
   recomposé en tuile 16×16 `wcsel_frame` (`wcsel_data.h`) ; `draw_selection_box()`
   texture les 6 faces du cube ciblé, dilaté de 1/128 bloc, avec ce cadre.
 
-Ne restent dessinés par programme que les cadres et fonds de l'interface
-(barre rapide, inventaire, établi, coffre, four, barre de cuisson et flèche,
-boutons des menus), le réticule, le texte (glyphes de Minecraft-Font assemblés
-en pixels) et les effets (flash de dégât, survol des boutons).
+Depuis le lot 0.1.633, l'interface elle-même vient aussi des images libres
+CC0 de Rosources (même dépôt, même licence) :
+
+- **Panneaux des conteneurs** : `gui/container/inventory.png`,
+  `crafting_table.png`, `furnace.png` et `generic_54.png` (coffre : les 3
+  rangées de coffre + l'inventaire + la barre rapide, sans la partie médiane
+  inutilisée), copiés dans `resources/games/wincraft/gui/` et cuits en
+  panneaux 176×166 par `tools/assets/mkwcgui.py` (`wcgui_data.h`). Chaque
+  panneau est affiché à 2× (352×332 px, un texel = 2×2 px, coins ronds
+  transparents) ; les cases de clic tombent sur les cases réelles de l'image
+  (grille 2×2 de l'inventaire, grille 3×3 de l'établi, 27 cases du coffre,
+  entrée / combustible / sortie du four, inventaire et barre rapide).
+- **Barre rapide et case sélectionnée** : `gui/widgets.png` (0,0) 182×22 à
+  2× (364×44 px ; les fonds de cases semi-transparents, alpha 186, sont
+  mélangés à l'image du monde) et cadre 24×24 (0,22) à 2× dessiné sur la case
+  tenue. Les icônes d'objets et les compteurs restent dessinés par-dessus.
+- **Boutons des menus** : `gui/widgets.png` (0,66) normal et (0,86) survolé,
+  200×20 à 2× ; les boutons 400×40 sont copiés 1:1, les 140×40 et 40×40
+  utilisent 8 texels fixes à gauche et à droite avec le milieu étiré, pour
+  garder un biseau net d'un texel.
+- **Four** : la flamme allumée `furnace.png` (176,0) 14×14 remplace la flamme
+  éteinte du panneau quand le combustible brûle ; la flèche pleine (176,14)
+  24×17 est posée sur la flèche vide, coupée à la largeur de la progression
+  de cuisson. L'ancienne barre de cuisson orange et la flèche dessinées par
+  programme sont supprimées.
+- **Réticule** : le « + » blanc 9×9 de `gui/widgets.png` (243,3), affiché à
+  2× (18×18 px) au centre de l'écran.
+- **Flash de dégât** : tuile rouge 16×16 `redstone_block.png`
+  (`blocks/redstone_block.png` du pack) appelée par `wcui_damage_flash()` en
+  carrés de 16 px mélangés à l'image courante (alpha 0 à 90 selon la durée du
+  flash), au lieu de l'ancien voile rouge uni.
+
+Ne restent dessinés par programme que le texte (glyphes de Minecraft-Font
+assemblés en pixels, police pixel déjà créditée), les voiles d'assombrissement
+noir des écrans de conteneur, des options et de la pause, et le surlignage
+translucide blanc d'une case survolée ou de la case de barre rapide tenue.
 
 ## Sons
 
@@ -1075,11 +1108,11 @@ rangées dans `docs/screenshots/` :
 
 Ce qui restait dessiné par programme au lot précédent (logo en glyphes, cœurs
 et faim, contour de sélection en arêtes, halo du soleil en dégradé) vient
-maintenant des images libres créditées ci-dessus. Ne restent dessinés par
-programme que les cadres et fonds de l'interface (barre rapide, inventaire,
-établi, coffre, four, barre de cuisson et flèche, boutons des menus), le
-réticule, le texte (glyphes de Minecraft-Font assemblés en pixels) et les
-effets (flash de dégât, survol des boutons).
+maintenant des images libres créditées ci-dessus. Les cadres et fonds de
+l'interface, le réticule, le flash de dégât et le survol des boutons ont été
+convertis en vraies images (lot 0.1.633, fusionné sur main 0.1.640) ; il ne reste
+que le texte (glyphes de Minecraft-Font), les voiles d'assombrissement et les
+surlignages translucides des cases.
 
 ## Commandes de triche (lot 0.1.637, issue #76)
 
@@ -1113,3 +1146,52 @@ commandes au clavier PS/2, vérification du journal). `make test-cxx` est vert
 (parseur de triche inclus). Captures : `captures/wincraft-35-triche.png`
 (retour au jour après `/time set day`) et `captures/wincraft-36-triche-kill.png`
 (écran de mort après `/kill`).
+### Interface, réticule et effets en vraies images (lot 0.1.633)
+
+Captures prises dans QEMU sur l'ISO du lot par `tools/tests/wincraft-test.py`
+(vraies entrées PS/2, éléments placés et ouverts en jeu ; zone cliente 818×581),
+rangées dans `docs/screenshots/` :
+
+| Fichier | Ce qu'elle montre |
+| --- | --- |
+| [wincraft-52-inventaire.png](../screenshots/wincraft-52-inventaire.png) | Inventaire ouvert : panneau `inventory.png` Rosources (cases vides, coffre de prévisualisation noir, grille 2×2, flèche et case de sortie), objets du kit dans les cases réelles, barre rapide et HUD en images. |
+| [wincraft-53-etabli.png](../screenshots/wincraft-53-etabli.png) | Établi ouvert : panneau `crafting_table.png` Rosources (grille 3×3, flèche et case de résultat), inventaire et barre rapide remplis. |
+
+![inventaire ouvert avec le panneau Rosources](../screenshots/wincraft-52-inventaire.png)
+
+![établi ouvert avec le panneau Rosources](../screenshots/wincraft-53-etabli.png)
+
+Ce lot supprime les derniers dessins par programme de l'interface : panneaux,
+barre rapide, cadre de case tenue, boutons des menus (normal et survol),
+réticule, flamme et flèche du four, flash de dégât viennent des images Rosources
+décrites dans la section Textures. Le texte reste la police pixel
+Minecraft-Font ; les voiles d'assombrissement et le surlignage translucide
+d'une case survolée restent de simples mélanges de couleur.
+
+Le harnais E2E `tools/tests/wincraft-test.py` lit les cases aux coordonnées
+réelles des panneaux (inventaire 2×2 à (98,18), établi 3×3 à (30,17), coffre à
+(8,18), four entrée (56,17), combustible (56,53), sortie centrée sur (124,43))
+et garde toutes ses vérifications : inventaire, fabrication 2×2 et 3×3,
+coffre, four, créatif, mort et réapparition, nuit et mobs. Le placement des
+sources d'eau et de lave (`put_springs`) choisit maintenant une case plate
+valide dans un rayon de 8 blocs autour de l'apparition si les 8 positions
+préférées tombent sur de l'eau ou une pente : les deux sources existent à
+chaque graine et le test ne dépend plus du relief tiré au sort.
+
+Résultat du harnais E2E sur le lot : **108 PASS, 0 FAIL** (monde, biomes,
+grottes, minerais, arbres, eau et lave, rupture et pose, inventaire à cases,
+fabrication 2×2 et 3×3, coffre, four, porte, créatif avec vol, chute sans
+dégât et blocs infinis, sauvegarde et rechargement, nuit, mobs et leurs
+déplacements, sons, plein écran, menu Démarrer). Le survol a été contrôlé à
+part en QEMU : le bouton Solo survolé passe bien sur la face bleue Rosources
+(126,136,191) au lieu du gris (111,111,111) ; le décalage souris/coordonnées
+écran qui bloquait ce survol est corrigé dans `wcui_draw_screen()`.
+
+Le lot est fusionné sur main 0.1.640 (version gérée par les autres agents).
+Après la fusion, `make -j8` et `make test-cxx` sont verts ; le harnais E2E
+adapté (clics maintenus 0,6 s pour un hôte à 2-3 images/s, coordonnées des
+cases réelles) a passé 70 vérifications sans échec avant l'arrêt du tour.
+La fusion 0.1.640 remettait `fall_peak` à chaque image en créatif : la chute
+ne journalisait plus `creative fall ignored`. Corrigé dans `wincraft.c` (le
+sommet de chute est suivi en créatif, sans dégât) ; les captures 52 et 53
+ci-dessous viennent de l'ISO 0.1.640.

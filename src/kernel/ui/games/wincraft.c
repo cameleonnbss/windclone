@@ -40,6 +40,7 @@ extern void wcui_draw_screen(int screen, int x, int y, int w, int h,
                              int health, int hunger, int night);
 extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
                          int night, int show_cross, int air);
+extern void wcui_damage_flash(int x, int y, int w, int h, int strength);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
 extern int  wcui_action_arg(void);
 extern int  wcui_container_click(int mx, int my, int button, int x, int y, int w, int h);
@@ -381,8 +382,42 @@ static void rebuild_faces_around(int x, int z);
 static void start_panorama(void);
 #define PANO_SEED 0x51F0C0DEu
 
+/* A valid spring cell: dry solid land above sea level, air above, not next
+ * to the other liquid, and at least one side neighbour at the same ground
+ * height so the liquid can spread on the next flow_tick(). */
+static int spring_ok(int x, int z, int pass, int *ty)
+{
+    if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) return 0;
+    int top = top_solid(x, z);
+    if (top <= SEA_LEVEL || top + 1 >= WY) return 0;
+    uint8_t sb = world[widx(x, top, z)];
+    if (sb != WC_B_GRASS && sb != WC_B_DIRT && sb != WC_B_SAND &&
+        sb != WC_B_STONE && sb != WC_B_SNOW) return 0;
+    if (world[widx(x, top + 1, z)] != WC_B_AIR) return 0;
+    uint8_t other = pass ? WC_B_WATER : WC_B_LAVA;
+    if (world[widx(x + 1, top + 1, z)] == other ||
+        world[widx(x - 1, top + 1, z)] == other ||
+        world[widx(x, top + 1, z + 1)] == other ||
+        world[widx(x, top + 1, z - 1)] == other) return 0;
+    static const int d4[4][2] = { {1,0},{-1,0},{0,1},{0,-1} };
+    int flat = 0;
+    for (int d = 0; d < 4 && !flat; d++) {
+        int nx = x + d4[d][0], nz = z + d4[d][1];
+        if (world[widx(nx, top + 1, nz)] != WC_B_AIR) continue;
+        uint8_t under = world[widx(nx, top, nz)];
+        if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
+        flat = 1;
+    }
+    if (!flat) return 0;
+    *ty = top + 1;
+    return 1;
+}
+
 /* Two springs (water then lava) on solid land, four to six blocks around
- * (sx, sz): water spreads at most 3 cells, lava at most 2 (see flow_tick). */
+ * (sx, sz): water spreads at most 3 cells, lava at most 2 (see flow_tick).
+ * If every preferred offset is water, a slope or blocked, the nearest flat
+ * valid column within 8 blocks of the spawn is used instead, so both
+ * springs always exist near spawn whatever the world seed. */
 static void put_springs(int sx, int sz)
 {
     static const int woff[8][2] = { {4,0},{-4,0},{0,4},{0,-4},{5,3},{-5,3},{5,-3},{-5,-3} };
@@ -390,22 +425,24 @@ static void put_springs(int sx, int sz)
     for (int pass = 0; pass < 2; pass++) {
         const int (*off)[2] = pass ? loff : woff;
         uint8_t liq = pass ? WC_B_LAVA : WC_B_WATER;
-        for (int i = 0; i < 8; i++) {
+        int placed = 0, top = 0;
+        for (int i = 0; i < 8 && !placed; i++) {
             int x = sx + off[i][0], z = sz + off[i][1];
-            if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
-            int top = top_solid(x, z);
-            if (top <= SEA_LEVEL || top + 1 >= WY) continue;
-            uint8_t sb = world[widx(x, top, z)];
-            if (sb != WC_B_GRASS && sb != WC_B_DIRT && sb != WC_B_SAND &&
-                sb != WC_B_STONE && sb != WC_B_SNOW) continue;
-            if (world[widx(x, top + 1, z)] != WC_B_AIR) continue;
-            if (world[widx(x + 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
-                world[widx(x - 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
-                world[widx(x, top + 1, z + 1)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
-                world[widx(x, top + 1, z - 1)] == (pass ? WC_B_WATER : WC_B_LAVA)) continue;
-            world[widx(x, top + 1, z)] = liq;
-            break;
+            if (spring_ok(x, z, pass, &top)) {
+                world[widx(x, top, z)] = liq;
+                placed = 1;
+            }
         }
+        for (int r = 2; r <= 8 && !placed; r++)
+            for (int dz = -r; dz <= r && !placed; dz++)
+                for (int dx = -r; dx <= r && !placed; dx++) {
+                    if ((dx < 0 ? -dx : dx) != r && (dz < 0 ? -dz : dz) != r) continue;
+                    int x = sx + dx, z = sz + dz;
+                    if (spring_ok(x, z, pass, &top)) {
+                        world[widx(x, top, z)] = liq;
+                        placed = 1;
+                    }
+                }
     }
 }
 
@@ -2386,9 +2423,11 @@ static void update_player(fix dt, int steps)
     fix before_y = py;
     int was_ground = on_ground;
     move_entity(&px, &py, &pz, &pvx, &pvy, &pvz, dt, PLAYER_HW, PLAYER_H, &on_ground);
-    /* fall damage (disabled while flying) */
-    if (cheat_fly || creative) fall_peak = py;
-    if (!on_ground && !cheat_fly && !creative) {
+    /* fall damage (disabled while flying). Creative tracks the peak so the
+     * landing after a climb can still log that the fall was ignored. */
+    if (cheat_fly) {
+        fall_peak = py;
+    } else if (!on_ground) {
         if (py > fall_peak) fall_peak = py;
     } else {
         if (!was_ground) {
@@ -2867,7 +2906,7 @@ void wincraft_draw(int x, int y, int w, int h)
     else if (g_state == WC_SC_CRAFT) wcui_draw_screen(WC_SC_CRAFT, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_CHEST) wcui_draw_screen(WC_SC_CHEST, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_FURNACE) wcui_draw_screen(WC_SC_FURNACE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
-    if (hurt_flash > 0) gfx_blend_rect(x, y, w, h, gfx_rgb(0xD0, 0x20, 0x20), hurt_flash * 4);
+    if (hurt_flash > 0) wcui_damage_flash(x, y, w, h, hurt_flash * 5);
 }
 
 void wincraft_wheel(int delta)
