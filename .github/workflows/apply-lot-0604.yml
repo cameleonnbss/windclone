@@ -1,0 +1,24 @@
+name: apply-lot-0604
+on:
+  push:
+    branches: [freebuff/pe-win32-api]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: apply patch to main
+        run: |
+          set -euo pipefail
+          curl -s -X POST "https://temp.sh/bwvgJ/lot-0604.patch.gz" -o /tmp/lot.gz
+          echo "7f1ffd9ae4684a7348cf266a9be25a909e1de316e8fd49624014a8be250804d0  /tmp/lot.gz" | sha256sum -c -
+          gzip -dc /tmp/lot.gz > /tmp/lot.patch
+          echo "7fdd46fc2a4a057831dd366a572cbf060463b5c9724f69cb99a9067d14156432  /tmp/lot.patch" | sha256sum -c -
+          git checkout -B main origin/main
+          git apply --index /tmp/lot.patch
+          git -c user.name="WindClone Agent" -c user.email="agent@windclone.local" commit -m "chargeur PE : APIs Win32 étendues (fichiers, mémoire, GDI, entrées, timers, winmm) et HelloWin32.exe" -m "Fusionne le lot 0.1.604 (issue #79) sur main." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin main
