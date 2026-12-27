@@ -4245,10 +4245,13 @@ struct env_frame {
     char val[BAT_ENV_MAX][BAT_ENV_VAL];
     char cwd[SHELL_CWD_MAX];
     int  echo_on;
+    int  delayed;
 };
 
 static struct env_frame env_stack[ENV_STACK_MAX];
 static int env_depth;
+/* Lot 7 : expansion retardee !VAR! (setlocal enabledelayedexpansion). */
+static int delayed_expand;
 
 static void env_push(const char *who)
 {
@@ -4263,6 +4266,7 @@ static void env_push(const char *who)
     struct env_frame *f = &env_stack[env_depth++];
     f->count = env_count;
     f->echo_on = bat_echo_on;
+    f->delayed = delayed_expand;
     for (int i = 0; i < env_count; i++) {
         memset(f->name[i], 0, BAT_ENV_NAME);
         memset(f->val[i], 0, BAT_ENV_VAL);
@@ -4298,6 +4302,7 @@ static void env_pop(const char *who)
     struct env_frame *f = &env_stack[--env_depth];
     env_count = f->count;
     bat_echo_on = f->echo_on;
+    delayed_expand = f->delayed;
     for (int i = 0; i < env_count; i++) {
         memcpy(env_name[i], f->name[i], BAT_ENV_NAME);
         memcpy(env_val[i], f->val[i], BAT_ENV_VAL);
@@ -4658,6 +4663,34 @@ static int bat_expand(const char *in, char *out, int cap,
         if (n < cap - 1)
             out[n++] = in[i];
         i++;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+/* Lot 7 : expansion retardee !NAME! (setlocal enabledelayedexpansion).
+ * Appliquee par batch_run() sur la ligne deja %-etendue, donc a chaque
+ * iteration d'un FOR et a chaque ligne d'un bloc, comme cmd. */
+static int delayed_expand_line(const char *in, char *out, int cap)
+{
+    int n = 0;
+    for (int i = 0; in[i] != '\0' && n < cap - 1; ) {
+        if (in[i] == '!' && delayed_expand) {
+            int j = i + 1;
+            while (in[j] != '\0' && in[j] != '!') j++;
+            if (in[j] == '!' && j > i + 1) {
+                char nm[BAT_ENV_NAME];
+                int nl = j - i - 1;
+                if (nl >= BAT_ENV_NAME) nl = BAT_ENV_NAME - 1;
+                upper_word(nm, sizeof nm, in + i + 1, nl);
+                const char *v = env_get(nm);
+                if (v != NULL)
+                    for (int k = 0; v[k] != '\0' && n < cap - 1; k++) out[n++] = v[k];
+                i = j + 1;
+                continue;
+            }
+        }
+        out[n++] = in[i++];
     }
     out[n] = '\0';
     return n;
@@ -8259,6 +8292,22 @@ static int do_setlocal(const char *work, const char *who)
     if (!is_word(work, "setlocal"))
         return 0;
     env_push(who);
+    /* SETLOCAL ENABLEDELAYEDEXPANSION / DISABLEDELAYEDEXPANSION */
+    for (const char *p = work + 8; *p != '\0'; ) {
+        while (*p == ' ' || *p == '\t') p++;
+        const char *s = p;
+        while (*p != '\0' && *p != ' ' && *p != '\t') p++;
+        int n = (int)(p - s);
+        const char *en = "enabledelayedexpansion";
+        const char *dis = "disabledelayedexpansion";
+        int ok_en = (n == 22), ok_dis = (n == 23);
+        for (int i = 0; i < n; i++) {
+            if (ok_en && upper(s[i]) != upper(en[i])) ok_en = 0;
+            if (ok_dis && upper(s[i]) != upper(dis[i])) ok_dis = 0;
+        }
+        if (ok_en) { delayed_expand = 1; serial_write("shell: delayed expansion on\n"); }
+        else if (ok_dis) { delayed_expand = 0; serial_write("shell: delayed expansion off\n"); }
+    }
     return 1;
 }
 
@@ -10643,6 +10692,60 @@ static int for_word(const char *p, const char *kw)
  * character, so `%item%` is a variable reference and not a loop variable.
  * Returns the length written, or -1 when the result does not fit - a refusal
  * rather than a truncated command line. */
+/* Formate un element de FOR avec les modificateurs %~dpfnx (et ~s, traite
+ * comme ~f : le nom court n'existe pas dans le VFS WindClone). */
+static void for_path_mods(const char *item, const char *mods, int mn, char *out, int cap)
+{
+    char full[200]; int fn = 0;
+    if (item[0] == '/') {
+        full[fn++] = 'C'; full[fn++] = ':';
+        for (int q = 0; item[q] && fn < (int)sizeof full - 1; q++)
+            full[fn++] = item[q] == '/' ? '\\' : item[q];
+    } else {
+        char vp[160]; int vn = 0;
+        vp[vn++] = '/';
+        for (int q = 0; shell_cwd[q] && vn < (int)sizeof vp - 2; q++)
+            vp[vn++] = shell_cwd[q];
+        if (vn > 1 && vp[vn - 1] != '/') vp[vn++] = '/';
+        for (int q = 0; item[q] && vn < (int)sizeof vp - 1; q++)
+            vp[vn++] = item[q];
+        vp[vn] = '\0';
+        full[fn++] = 'C'; full[fn++] = ':';
+        for (int q = 0; vp[q] && fn < (int)sizeof full - 1; q++)
+            full[fn++] = vp[q] == '/' ? '\\' : vp[q];
+    }
+    full[fn] = '\0';
+    int slash = -1, dot = -1;
+    for (int q = 0; q < fn; q++) {
+        if (full[q] == '\\') slash = q;
+        if (full[q] == '.' && q > slash + 1) dot = q;
+    }
+    int pn = 0, full_done = 0;
+    for (int z = 0; z < mn; z++) {
+        char m = (char)upper(mods[z]);
+        if (m == 'F' || m == 'S') {
+            if (!full_done)
+                for (int q = 0; q < fn && pn < cap - 1; q++) out[pn++] = full[q];
+            full_done = 1;
+        } else if (m == 'D') {
+            if (fn >= 2 && full[1] == ':') { out[pn++] = full[0]; out[pn++] = ':'; }
+        } else if (m == 'P') {
+            int beg = (fn >= 2 && full[1] == ':') ? 2 : 0;
+            int end = slash < 0 ? beg : slash + 1;
+            if (end < beg) end = beg;
+            for (int q = beg; q < end && pn < cap - 1; q++) out[pn++] = full[q];
+        } else if (m == 'N') {
+            int st = slash + 1;
+            int en = dot < st ? fn : dot;
+            for (int q = st; q < en && pn < cap - 1; q++) out[pn++] = full[q];
+        } else if (m == 'X') {
+            int st = dot < slash + 1 ? fn : dot;
+            for (int q = st; q < fn && pn < cap - 1; q++) out[pn++] = full[q];
+        }
+    }
+    out[pn] = '\0';
+}
+
 static int for_subst(const char *body, char var, const char *item,
                      char *out, int cap)
 {
@@ -10652,15 +10755,39 @@ static int for_subst(const char *body, char var, const char *item,
             int k = i + 1;
             if (body[k] == '%')
                 k++;
+            const char *mods = NULL; int mn = 0;
+            if (body[k] == '~') {
+                int m0 = k + 1;
+                int m = m0;
+                while ((body[m] >= 'a' && body[m] <= 'z') ||
+                       (body[m] >= 'A' && body[m] <= 'Z')) m++;
+                if (m - m0 >= 2) {
+                    /* dernier caractere = variable, les precedents = mods */
+                    int okm = 1;
+                    for (int q = m0; q < m - 1; q++) {
+                        char c = (char)upper(body[q]);
+                        if (!(c == 'D' || c == 'P' || c == 'N' || c == 'F' || c == 'X' || c == 'S')) okm = 0;
+                    }
+                    if (okm && upper(body[m - 1]) == var) {
+                        mods = body + m0; mn = m - 1 - m0; k = m - 1;
+                    }
+                }
+            }
             char next = body[k + 1];
             int namechar = (next >= 'A' && next <= 'Z') ||
                            (next >= 'a' && next <= 'z') ||
                            (next >= '0' && next <= '9') || next == '_';
             if (upper(body[k]) == var && !namechar) {
-                for (int j = 0; item[j] != '\0'; j++) {
+                char produced[200];
+                const char *src = item;
+                if (mods != NULL) {
+                    for_path_mods(item, mods, mn, produced, sizeof produced);
+                    src = produced;
+                }
+                for (int j = 0; src[j] != '\0'; j++) {
                     if (n >= cap - 1)
                         return -1;
-                    out[n++] = item[j];
+                    out[n++] = src[j];
                 }
                 i = k + 1;
                 continue;
@@ -10752,6 +10879,7 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     char delims[16]; int dn = 0;
     delims[dn++] = ' '; delims[dn++] = '\t'; delims[dn] = '\0';
     int toks[8]; int ntoks = 1; toks[0] = 1;
+    int usebackq = 0, skip_left = 0, eol_c = ';';
     if (*p == '"') {
         p++;
         const char *ob = p;
@@ -10764,11 +10892,16 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int i = 0;
         while (i < on) {
             while (i < on && opt[i] == ' ') i++;
-            int k = for_ci_prefix(opt + i, "delims=");
+            int k = for_ci_prefix(opt + i, "usebackq");
+            if (k > 0 && (i + k == on || opt[i + k] == ' ')) {
+                usebackq = 1;
+                i += k;
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "delims=");
             if (k > 0) {
                 i += k; dn = 0;
                 while (i < on && opt[i] != ' ' && dn < 15) delims[dn++] = opt[i++];
-                if (dn == 0) { delims[dn++] = ' '; delims[dn++] = '\t'; }
                 delims[dn] = '\0';
                 continue;
             }
@@ -10782,6 +10915,21 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
                 tb[tn] = '\0';
                 ntoks = for_parse_tokens(tb, toks, 8);
                 i = j;
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "skip=");
+            if (k > 0) {
+                i += k;
+                int v = 0;
+                while (i < on && opt[i] >= '0' && opt[i] <= '9') v = v * 10 + (opt[i++] - '0');
+                skip_left = v;
+                continue;
+            }
+            k = for_ci_prefix(opt + i, "eol=");
+            if (k > 0) {
+                i += k;
+                if (i < on && opt[i] != ' ') eol_c = opt[i++];
+                else eol_c = 0;
                 continue;
             }
             while (i < on && opt[i] != ' ') i++;
@@ -10799,11 +10947,18 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
     p++;
     while (*p == ' ') p++;
     char fname[300]; int fn = 0, is_cmd = 0;
-    if (*p == '\'') {
+    if (*p == '\'' || *p == '`') {
+        char q = *p;
         is_cmd = 1;
         p++;
-        while (*p && *p != '\'' && fn < 299) fname[fn++] = *p++;
-        if (*p == '\'') p++;
+        while (*p && *p != q && fn < 299) fname[fn++] = *p++;
+        if (*p == q) p++;
+        fname[fn] = '\0';
+    } else if (*p == '"') {
+        /* Avec USEBACKQ, "fichier" est un fichier (sans guillemets). */
+        if (usebackq) p++;
+        while (*p && *p != '"' && *p != ')' && *p != ' ' && fn < 299) fname[fn++] = *p++;
+        if (usebackq && *p == '"') p++;
         fname[fn] = '\0';
     } else {
         while (*p && *p != ')' && *p != ' ' && fn < 299) fname[fn++] = *p++;
@@ -10879,6 +11034,10 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         if (i) serial_write(",");
         serial_write_dec((uint64_t)toks[i]);
     }
+    serial_write(" usebackq=");
+    serial_write_dec((uint64_t)usebackq);
+    serial_write(" skip=");
+    serial_write_dec((uint64_t)skip_left);
     serial_write("\n");
 
     int executed = 0, started = 0, pos = 0;
@@ -10890,6 +11049,8 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         int en = pos;
         if (pos < got && fdata[pos] == '\n') pos++;
         if (en > st && fdata[en-1] == '\r') en--;
+        if (skip_left > 0) { skip_left--; continue; }
+        if (eol_c != 0 && en > st && fdata[st] == eol_c) continue;
         if (en == st) continue;
         /* split into fields on delimiters */
         char fields[32][64]; int fcount = 0;
@@ -11375,6 +11536,12 @@ static int batch_run(char *work, int len)
 {
     if (bat_active && bat_exit_depth == bat_depth)
         return 0;
+    if (delayed_expand && !is_word(work, "for")) {
+        char dl[BAT_LINE_MAX];
+        int dln = delayed_expand_line(work, dl, sizeof dl);
+        for (int i = 0; i <= dln && i < BAT_LINE_MAX; i++) work[i] = dl[i];
+        len = dln;
+    }
     if (sh_try_raw(work, len, "from a batch file"))
         return 1;
     serial_write("shell: batch exec '");
@@ -12003,6 +12170,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
     int saved_active = bat_active;
     int env_base = env_depth;
     int echo_saved = bat_echo_on;
+    int delayed_saved = delayed_expand;
     const char *p = text;
 
     bat_depth = depth;
@@ -12220,6 +12388,7 @@ static void bat_run_text(const char *path, char *text, const char *name,
      * as cmd scopes it; the caller's echo state comes back too. */
     env_pop_to(env_base);
     bat_echo_on = echo_saved;
+    delayed_expand = delayed_saved;
 
     serial_write("shell: batch ran ");
     serial_write_dec((uint64_t)ran);
@@ -12673,6 +12842,7 @@ void shell_init(void)
     shell_cwd[ci] = '\0';
     env_depth = 0;
     env_count = 0;
+    delayed_expand = 0;
     {
         int sn = settings_setx_count();
         for (int i = 0; i < sn; i++) {

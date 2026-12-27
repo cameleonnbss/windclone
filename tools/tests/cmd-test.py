@@ -359,6 +359,50 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot7(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot7")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot7\n")
+        wait_for(log, r"shell: batch file /tmp/lot7\.bat", 30, mark)
+        wait_for(log, r"LOT7-TERMINE", 60, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot7\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: delayed expansion on",
+                r"shell: batch exec 'set /a TOTAL=0\+1'",
+                r"shell: batch set TOTAL=1",
+                r"shell: batch set TOTAL=10",
+                r"shell: batch exec 'echo TOTAL=10'",
+                r"shell: batch exec 'echo ITEM=rouge'",
+                r"shell: batch exec 'echo ITEM=bleu'",
+                r"shell: batch exec 'echo NX=a\.txt DP=C:\\tmp\\l7\\ FS=C:\\tmp\\l7\\a\.txt'",
+                r"shell: batch for /r ran 2 commands base=tmp/l7/d1 pattern=\*\.txt",
+                r"shell: batch exec 'echo REC=/tmp/l7/d1/sub/y\.txt'",
+                r"shell: batch for /f file=tmp/l7/f\.txt lines=3 delims=: tokens=2 usebackq=0 skip=0",
+                r"shell: batch exec 'echo EOL=un,deux'",
+                r"shell: batch exec 'echo EOL=trois,quatre'",
+                r"shell: batch for /f file=tmp/l7/f\.txt lines=3 delims=: tokens=2 usebackq=0 skip=2",
+                r"shell: batch exec 'echo SKIP=trois,quatre'",
+                r"shell: batch for /f source=command lines=1 delims= tokens=1 usebackq=1 skip=0",
+                r"shell: batch exec 'echo BQ=USEBQ-OK'",
+                r"shell: batch endlocal depth 0"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot7: missing proof %r" % pat)
+        if re.search(r"shell: batch exec 'echo EOL=commentaire'", text):
+            raise SystemExit("cmd-test lot7: eol=; did not skip the comment line")
+        if re.search(r"shell: batch exec 'echo SKIP=un,deux'", text):
+            raise SystemExit("cmd-test lot7: skip=2 did not skip the first two lines")
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot7.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot7 -> for /f usebackq/delims/tokens/skip/eol, for /l/r/liste, "
+          "%~nx/%~dp/%~fs, expansion retardee !var! dans une boucle")
+
+
 def run_lot6(iso, shot=None):
     disk = qd._fresh_disk("cmdtest-lot6")
     proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot6")
@@ -430,6 +474,7 @@ SCENARIOS = {
     "lot4": run_lot4,
     "lot5": run_lot5,
     "lot6": run_lot6,
+    "lot7": run_lot7,
 }
 
 
