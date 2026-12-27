@@ -85,6 +85,23 @@ def stop_qemu():
     time.sleep(1.0)
 
 
+SCREEN_OPEN_RE = r"wincraft: (?:inventory|chest|crafting table|furnace) opened"
+
+
+def overlay_open():
+    txt = log_text()
+    return len(re.findall(SCREEN_OPEN_RE, txt)) > len(re.findall(r"wincraft: inventory closed", txt))
+
+
+def close_overlay(m):
+    """Press E until no WinCraft screen stays open (chest, table, furnace)."""
+    for _ in range(4):
+        if not overlay_open():
+            return
+        m.qmp.chord("e")
+        time.sleep(0.55)
+
+
 def main():
     iso = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
     stop_qemu()
@@ -120,7 +137,7 @@ def main():
 
 
 def run(proc):
-    wait_for(r"boot: desktop ready", 60)
+    wait_for(r"boot: desktop ready", 90)   # slow shared VM: boot can exceed 60 s
     if "wm: login ready" in log_text():
         m = qd.Monitor(MON, LOG)
         m.qmp = qd.Qmp(QMP)
@@ -550,12 +567,12 @@ def run(proc):
             tpos = prev
             break
         if "opened" in new:
-            m.qmp.chord("e")
-            time.sleep(0.45)
+            close_overlay(m)
             m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
-            time.sleep(0.2)
+            time.sleep(0.25)
         m.move_rel(120, 0)
-        time.sleep(0.35)
+        time.sleep(0.4)
+    close_overlay(m)
     if torched:
         print("PASS: right click places a torch")
     else:
@@ -604,12 +621,12 @@ def run(proc):
             dpos = prev
             break
         if "opened" in new:
-            m.qmp.chord("e")
-            time.sleep(0.45)
+            close_overlay(m)
             m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
-            time.sleep(0.2)
-        m.move_rel(130, 0)
-        time.sleep(0.35)
+            time.sleep(0.25)
+        m.move_rel(130, 50 if attempt % 2 else -30)
+        time.sleep(0.4)
+    close_overlay(m)
     if doored:
         print("PASS: right click places a door")
     else:
