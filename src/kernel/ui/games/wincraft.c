@@ -2661,7 +2661,11 @@ static void key_place_or_use(void)
         uint8_t above = get_block(nx, ny + 1, nz);
         if (above != WC_B_AIR && above != WC_B_TALL_GRASS && above != WC_B_FLOWER) return;
         if (cell_hits_player(nx, ny, nz) || cell_hits_player(nx, ny + 1, nz)) return;
-        door_dir[nx + nz * WX] = (uint8_t)door_facing(yaw);
+        int df = door_facing(yaw);
+        door_dir[nx + nz * WX] = (uint8_t)df;
+        serial_write("wincraft: door facing ");
+        serial_write_dec((uint64_t)df);
+        serial_write("\n");
         set_block_raw(nx, ny, nz, WC_B_DOOR);
         record_edit(nx, ny, nz, WC_B_DOOR);
         set_block_raw(nx, ny + 1, nz, WC_B_DOOR_UP);
