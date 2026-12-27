@@ -734,6 +734,7 @@ static uint32_t title_bg[256 * 256];
  * mkwcmobs.py, mkwcenv.py and mkwcpano.py). */
 #include "wctex_data.h"
 #include "wcenv_data.h"
+#include "wcsel_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_BLOCK_COUNT) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }

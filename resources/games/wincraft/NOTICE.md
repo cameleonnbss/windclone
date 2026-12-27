@@ -51,8 +51,18 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
 - `sky/sky_gradient.png` : image « SS SKy Gradient 4 - 8.png » de **Sky** par
   chasersgaming, https://opengameart.org/content/sky-1, licence **CC0 1.0**.
 - `tools/assets/mkwcenv.py` écrit `src/kernel/ui/games/wcenv_data.h` : carte
-  des nuages 64×64, soleil et pleine lune 32×32, carte d'étoiles 64×64,
-  dégradé du ciel en 16 couleurs. Aucune image n'est redessinée.
+  des nuages 64×64, soleil et pleine lune 32×32, halo du soleil = image
+  `sun.png` complète 32×32 (`wcenv_sun_glow`, cœur + halo) ajoutée en additif
+  au ciel, carte d'étoiles 64×64, dégradé du ciel en 16 couleurs. Aucune
+  image n'est redessinée.
+
+## Contour de sélection de bloc : Kenney
+
+- `selection/panel-border-015.png` (48×48, cadre carré blanc 2 px, intérieur
+  transparent) du pack **Fantasy UI Borders (1.0)** de Kenney
+  (https://kenney.nl, CC0 1.0, licence `selection/License.txt`). Copie du
+  fichier du pack. `tools/assets/mkwchud.py` en tire la tuile 16×16
+  `wcsel_frame` (`wcsel_data.h`), utilisée par `draw_selection_box()`.
 
 ## Logo du menu titre : Minecraft-Font + Rosources
 

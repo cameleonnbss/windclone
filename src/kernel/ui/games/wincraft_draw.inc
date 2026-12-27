@@ -256,7 +256,22 @@ static uint32_t sky_pixel_color(fix dx, fix dz, int x)
                     g = (int)((t >> 8) & 255) << 16;
                     b = (int)(t & 255) << 16;
                 } else if (ra > -8200 && ra < 8200 && rb > -8200 && rb < 8200) {
-                    r += ((255 << 16) - r) >> 2; g += ((246 << 16) - g) >> 2; b += ((190 << 16) - b) >> 2;
+                    /* halo: full sun.png (wcenv_sun_glow, core + halo) added
+                     * to the sky; its black corners add nothing, so the halo
+                     * fades out with no visible square edge */
+                    int gu = (int)(((int64_t)(ra + 8200) * WCENV_SUN_W) / 16400);
+                    int gv = (int)(((int64_t)(rb + 8200) * WCENV_SUN_H) / 16400);
+                    if (gu < 0) gu = 0;
+                    if (gu >= WCENV_SUN_W) gu = WCENV_SUN_W - 1;
+                    if (gv < 0) gv = 0;
+                    if (gv >= WCENV_SUN_H) gv = WCENV_SUN_H - 1;
+                    uint32_t t = wcenv_sun_glow[gv * WCENV_SUN_W + gu];
+                    r += (int)((t >> 16) & 255) << 16;
+                    g += (int)((t >> 8) & 255) << 16;
+                    b += (int)(t & 255) << 16;
+                    if (r > 255 << 16) r = 255 << 16;
+                    if (g > 255 << 16) g = 255 << 16;
+                    if (b > 255 << 16) b = 255 << 16;
                 }
             }
         } else if (dot < -63000) {
@@ -806,35 +821,41 @@ static void draw_door(int bx, int by, int bz, int kind)
     raster_poly(in);
 }
 
-/* Outline edge of the targeted block: clip to the frame, then walk it.
- * Clipping first matters: a block at the player's feet projects far outside
- * the frame, and walking the unclipped segment costs a second per frame. */
-static void outline_seg(int x0, int y0, int x1, int y1, int rw, int rh, fix target_dist)
+/* Selected block outline: the real frame image from Kenney's "Fantasy UI
+ * Borders" panel-border-015.png (CC0 1.0), recomposed to the 16x16 tile
+ * wcsel_frame (white 1-texel ring, transparent inside; tools/assets/
+ * mkwchud.py). The 6 faces of the targeted cube are drawn slightly dilated
+ * (1/128 block) over the world with the block rasterizer: the transparent
+ * interior keeps the block visible and the ring frames every visible face. */
+static void draw_selection_box(void)
 {
-    int64_t dx = (int64_t)x1 - x0, dy = (int64_t)y1 - y0;
-    fix t0 = 0, t1 = FQ;
-    int64_t p[4] = { -dx, dx, -dy, dy };
-    int64_t q[4] = { x0, (rw - 1) - x0, y0, (rh - 1) - y0 };
-    for (int i = 0; i < 4; i++) {
-        if (p[i] == 0) { if (q[i] < 0) return; continue; }
-        int64_t t = (q[i] << 16) / p[i];
-        if (p[i] < 0) { if (t > t0) t0 = (fix)t; }
-        else { if (t < t1) t1 = (fix)t; }
-        if (t0 > t1) return;
+    const fix eps = FQ / 128;
+    fix lo[3], hi[3];
+    lo[0] = (fix)(tx_b << 16) - eps; hi[0] = (fix)((tx_b + 1) << 16) + eps;
+    lo[1] = (fix)(ty_b << 16) - eps; hi[1] = (fix)((ty_b + 1) << 16) + eps;
+    lo[2] = (fix)(tz_b << 16) - eps; hi[2] = (fix)((tz_b + 1) << 16) + eps;
+    int save_m = r_m, save_cut = r_cut, save_fog = r_fog_on, save_blend = r_blend;
+    r_tex = wcsel_frame;
+    r_m = 256;
+    r_cut = 1;
+    r_fog_on = 0;
+    r_blend = 0;
+    for (int dir = 0; dir < 6; dir++) {
+        struct cpoly in[4];
+        for (int k = 0; k < 4; k++) {
+            const struct fcorner *c = &fcorn[dir][k];
+            fix wx = (c->dx ? hi[0] : lo[0]) - cam_ox;
+            fix wy = (c->dy ? hi[1] : lo[1]) - cam_oy;
+            fix wz = (c->dz ? hi[2] : lo[2]) - cam_oz;
+            in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+            in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+            in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+            in[k].u = (fix)c->u << 20;
+            in[k].v = (fix)c->v << 20;
+        }
+        raster_poly(in);
     }
-    int ax = x0 + (int)((dx * t0) >> 16), ay = y0 + (int)((dy * t0) >> 16);
-    int bx = x0 + (int)((dx * t1) >> 16), by = y0 + (int)((dy * t1) >> 16);
-    int steps = (bx - ax < 0 ? ax - bx : bx - ax) + (by - ay < 0 ? ay - by : by - ay);
-    if (steps < 1) return;
-    uint32_t invt = (uint32_t)rcp16(target_dist);
-    for (int s = 0; s <= steps; s++) {
-        int xx = ax + (bx - ax) * s / steps;
-        int yy = ay + (by - ay) * s / steps;
-        if (xx < 1 || yy < 1 || xx >= rw - 1 || yy >= rh - 1) continue;
-        if (view_zb[yy * rw + xx] > invt + invt / 8) continue;   /* hidden behind nearer blocks */
-        /* thin dark frame like the block highlight in Minecraft */
-        view_fb[yy * rw + xx] = 0x101010;
-    }
+    r_m = save_m; r_cut = save_cut; r_fog_on = save_fog; r_blend = save_blend;
 }
 
 /* Panorama camera (title screen): the world seen from a slowly turning point. */
@@ -1079,43 +1100,8 @@ static void render_world(int ww, int wh)
         }
     }
 
-    /* --- crosshair target outline: project the 8 corners of the block ----- */
-    if (target_valid && !pano_mode) {
-        fix fpx = cam_focal_q;
-        int sx[8], sy[8], ok[8], near = 0;
-        for (int i = 0; i < 8; i++) {
-            fix wx = (fix)((tx_b + ((i & 1) ? 1 : 0)) << 16) - cam_ox;
-            fix wy = (fix)((ty_b + ((i & 2) ? 1 : 0)) << 16) - cam_oy;
-            fix wz = (fix)((tz_b + ((i & 4) ? 1 : 0)) << 16) - cam_oz;
-            fix camx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
-            fix camy = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
-            fix camz = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
-            /* a corner at arm's length projects far outside the frame: the
-             * outline would cross the whole view, so skip it entirely */
-            if (camz < 3 * FQ / 4) { near = 1; break; }
-            fix inv = rcp16(camz);
-            fix fc = fmul(fpx, inv);
-            int64_t px_ = (int64_t)rw / 2 + (((int64_t)camx * fc) >> 32);
-            int64_t py_ = (int64_t)rh / 2 - (((int64_t)camy * fc) >> 32);
-            if (px_ < -1000000) px_ = -1000000;
-            if (px_ > 1000000) px_ = 1000000;
-            if (py_ < -1000000) py_ = -1000000;
-            if (py_ > 1000000) py_ = 1000000;
-            sx[i] = (int)px_;
-            sy[i] = (int)py_;
-            ok[i] = 1;
-        }
-        static const int edges[12][2] = {
-            {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7}
-        };
-        if (!near) {
-            for (int e = 0; e < 12; e++) {
-                int a = edges[e][0], b = edges[e][1];
-                if (!ok[a] || !ok[b]) continue;
-                outline_seg(sx[a], sy[a], sx[b], sy[b], rw, rh, target_dist);
-            }
-        }
-    }
+    /* --- crosshair target outline: textured frame over the targeted block -- */
+    if (target_valid && !pano_mode) draw_selection_box();
 
     /* --- mobs (billboards), far to near ----------------------------------- */
     if (!pano_mode) {

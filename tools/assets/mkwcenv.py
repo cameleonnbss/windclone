@@ -12,6 +12,8 @@ Writes src/kernel/ui/games/wcenv_data.h:
   wcenv_clouds[64*64]   cloud density map: share of opaque texels in each
                         4x4 block of clouds.png alpha (0..255).
   wcenv_sun[32*32]      bright core of sun.png, nearest-scaled to 32x32 RGB.
+  wcenv_sun_glow[32*32] full image sun.png (core + halo), 32x32 RGB: added
+                        to the sky to make the halo of the sun.
   wcenv_moon[32*32]     bright core of the full moon (first 32x32 face of
                         moon_phases.png), nearest-scaled to 32x32 RGB.
   wcenv_stars[64*64]    star brightness: min channel of end_sky.png, max over
@@ -76,6 +78,17 @@ def sprite(filename, crop=None, scale=32):
     return out
 
 
+def raw_sprite(filename):
+    """Whole small sky image (core + halo), nearest-scaled to 32x32 RGB."""
+    im = Image.open(os.path.join(ENV, filename)).convert("RGB")
+    w, h = im.size
+    out = []
+    for y in range(32):
+        for x in range(32):
+            out.append(pack(*im.getpixel((x * w // 32, y * h // 32))))
+    return out
+
+
 def star_map():
     im = Image.open(os.path.join(ENV, "end_sky.png")).convert("RGB")
     if im.size != (128, 128):
@@ -116,6 +129,7 @@ def emit(out, decl, rows, per_line, fmt, indent="    "):
 def main():
     clouds = cloud_map()
     sun = sprite("sun.png")
+    sun_glow = raw_sprite("sun.png")
     moon = sprite("moon_phases.png", crop=(0, 0, 32, 32))
     stars = star_map()
     grad = sky_grad()
@@ -141,6 +155,8 @@ def main():
     lines.append("")
     emit(lines, "static const uint32_t wcenv_sun[WCENV_SUN_W * WCENV_SUN_H]", [sun], 16, "0x%06X")
     lines.append("")
+    emit(lines, "static const uint32_t wcenv_sun_glow[WCENV_SUN_W * WCENV_SUN_H]", [sun_glow], 16, "0x%06X")
+    lines.append("")
     emit(lines, "static const uint32_t wcenv_moon[WCENV_MOON_W * WCENV_MOON_H]", [moon], 16, "0x%06X")
     lines.append("")
     emit(lines, "static const uint8_t wcenv_stars[WCENV_STAR_W * WCENV_STAR_H]", [stars], 16, "0x%02X")
@@ -156,7 +172,7 @@ def main():
         print("wcenv_data.h: up to date")
         return
     open(DST, "w").write(text)
-    print("wcenv_data.h: clouds 64x64, sun 32x32, moon 32x32, stars 64x64, sky gradient 16")
+    print("wcenv_data.h: clouds 64x64, sun 32x32, sun glow 32x32, moon 32x32, stars 64x64, sky gradient 16")
 
 
 if __name__ == "__main__":

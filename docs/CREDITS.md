@@ -4,6 +4,22 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : contour de sélection de bloc depuis Kenney (CC0 1.0)
+
+- Source : `PNG/Default/Border/panel-border-015.png` (48×48, cadre carré
+  blanc de 2 px, intérieur transparent) du pack **Fantasy UI Borders (1.0)**
+  de Kenney, https://kenney.nl, licence **CC0 1.0**
+  (`resources/games/wincraft/selection/License.txt`).
+- Fichiers WindClone : `resources/games/wincraft/selection/panel-border-015.png`
+  et `License.txt` ; `tools/assets/mkwchud.py` en extrait la tuile 16×16
+  `wcsel_frame` (`src/kernel/ui/games/wcsel_data.h`) : anneau extérieur d'un
+  texel blanc, intérieur transparent. `draw_selection_box()`
+  (`wincraft_draw.inc`) dessine les 6 faces du cube ciblé, dilaté de 1/128
+  bloc, avec cette texture : l'anneau encadre chaque face visible, l'intérieur
+  laisse voir le bloc. L'ancien contour dessiné par programme (`outline_seg()`
+  et ses 12 arêtes projetées) est supprimé.
+- Trailer de commit : `Co-authored-by: Kenney (kenney.nl) <kenney@kenney.nl>`.
+
 ## WinCraft : logo du menu titre (Minecraft-Font + Rosources)
 
 - Police : `resources/fonts/Minecraft.otf` (Minecraft-Font par Idrees
@@ -69,7 +85,10 @@ résumé des derniers lots repris de code libre.
   `tools/assets/mkwcenv.py` — carte des nuages 64×64 (part de texels opaques
   dans chaque bloc 4×4 de `clouds.png`), soleil et pleine lune 32×32 (cœur
   lumineux de `sun.png` et de la première face de `moon_phases.png`, mis à
-  32×32 au plus proche voisin), carte d'étoiles 64×64 (`end_sky.png`),
+  32×32 au plus proche voisin), halo du soleil = image `sun.png` complète
+  32×32 (`wcenv_sun_glow`, cœur + halo) ajoutée en additif au ciel à la place
+  de l'ancien halo dégradé dessiné par programme, carte d'étoiles 64×64
+  (`end_sky.png`),
   dégradé de 16 couleurs (colonne de `sky_gradient.png`). Utilisé par
   `compute_sky()`, `gen_textures()`, `sky_pixel_color()` et `wincraft.c`.
   La carte des nuages et le dégradé ne sont plus dessinés par programme.
