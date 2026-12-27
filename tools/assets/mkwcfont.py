@@ -14,8 +14,12 @@ sharp at any GUI scale.
 Each glyph keeps 12 rows: row r is line row (r - TOP), so the 3 rows above the
 line hold what the font draws above the capitals (the accents of À É È Ê Î Ô
 Ù Û ... and of Œ, œ).  The libre font draws an accented capital one row lower
-than the plain one, with a two-row accent above it; it is shifted up by one
-row so the letter body sits on rows 1..6 like the plain capitals.
+than the plain one, with a two-row accent above it; here an accented capital
+is rebuilt the way the game draws it: the accent sits on line rows 0..1 (its
+lowest row just above the capital top), the letter body loses one of its
+repeated middle rows and sits on rows 2..6, so the bottom of the letter stays
+on the capital baseline (row 6) and nothing is drawn above the line cell
+(except the tall Œ/œ ligature, left as the font draws it).
 
 Run:  python3 tools/assets/mkwcfont.py        # writes src/kernel/ui/games/wcfont.c/.h
 """
@@ -47,26 +51,84 @@ def glyph_bitmap(font, ch):
     xoff = 0
     if bb:
         x0, y0, x1, y1 = bb
-        shift = -1 if y0 - BASE < 0 else 0   # accented capital: cap back on row 1
         xoff = x0 - 8
-        top = y0 - BASE + shift
-        bot = y1 - BASE + shift
-        if xoff < 0 or x1 - 8 > 8 or top < -TOP or bot > LINE:
-            print("skip %r (box %r)" % (ch, bb))
-            return rows, 0
         px = img.load()
+        raw = {}
         for y in range(y0, y1):
-            r = y - BASE + shift + TOP
             bits = 0
             for x in range(x0, x1):
                 if px[x, y]:
                     bits |= 0x80 >> (x - 8)
-            rows[r] = bits
+            if bits:
+                raw[y - BASE] = bits
+        top, bot = min(raw), max(raw)
+        if xoff < 0 or x1 - 8 > 8 or top < -TOP or bot > LINE:
+            print("skip %r (box %r)" % (ch, bb))
+            return rows, 0
+        # the OTF draws every accented capital one row lower than the plain
+        # capitals (body on rows 2..7) with its accent above; only those are
+        # rebuilt, so lowercase letters with descenders are left alone
+        if [r for r in sorted(raw) if r >= 2] == list(range(2, 8)) and min(raw) < 2:
+            raw = accent_capital(raw, ch, CAP_BOTTOM)
+            REBUILT.add(ord(ch))
+        for r_line, bits in raw.items():
+            if -TOP <= r_line < LINE:
+                rows[r_line + TOP] = bits
     return rows, xoff
+
+
+CAP_BOTTOM = 6      # last row of a plain capital in the 9-row line cell
+REBUILT = set()     # code points rebuilt by accent_capital (not raw OTF pixels)
+
+
+def accent_capital(raw, ch, cap_bottom):
+    """Accented capital: the letter body loses one of two identical adjacent
+    rows (the straight stems of E, A, I, O, U ...) and sits on rows
+    cap_bottom-4..cap_bottom (2..6), the accent on rows 0..1 above it.  The
+    ring of A-ring has three rows: its top row goes to row 0, the other two
+    are merged on row 1.  Returns the glyph unchanged when that cannot fit in
+    the line cell (never drawn above row 0)."""
+    acc = [r for r in sorted(raw) if r < 2]
+    body = [r for r in sorted(raw) if r >= 2]
+    drop = None
+    mid = len(body) // 2
+    for d in range(len(body)):
+        i = (mid + (d + 1) // 2) if d % 2 == 0 else (mid - (d + 1) // 2)
+        if 0 <= i < len(body) and (
+                (i > 0 and raw[body[i]] == raw[body[i - 1]]) or
+                (i + 1 < len(body) and raw[body[i]] == raw[body[i + 1]])):
+            drop = i
+            break
+    out = {}
+    if len(acc) == 1:
+        out[1] = raw[acc[0]]
+    elif len(acc) == 2:
+        out[0] = raw[acc[0]]
+        out[1] = raw[acc[1]]
+    elif len(acc) == 3:
+        out[0] = raw[acc[0]]
+        out[1] = raw[acc[1]] | raw[acc[2]]
+    else:
+        print("accented glyph %r kept as drawn (%d accent rows)" % (ch, len(acc)))
+        return dict(raw)
+    if drop is None:
+        print("accented glyph %r kept as drawn (no repeated body row)" % ch)
+        return dict(raw)
+    rest = [raw[r] for i, r in enumerate(body) if i != drop]
+    for k, bits in enumerate(rest):
+        out[cap_bottom - (len(rest) - 1 - k)] = bits
+    return out
 
 
 def main():
     font = ImageFont.truetype(FONT, SIZE)
+    REBUILT.clear()
+    # capital baseline: last inked row of the plain capitals (the OTF draws
+    # the accented capitals one row lower, the transform puts them back)
+    cap_rows = [glyph_bitmap(font, c)[0] for c in "AEIOU"]
+    global CAP_BOTTOM
+    CAP_BOTTOM = max(r - TOP for rows in cap_rows for r in range(ROWS) if rows[r])
+    REBUILT.clear()
     glyphs = []
     for cp in CPS:
         ch = chr(cp)
@@ -84,8 +146,8 @@ def main():
         d.fontmode = "1"
         d.text((8, 16), chr(cp), font=font, fill=1)
         bb = img.getbbox()
-        if bb and bb[1] - 16 < 0:
-            continue                      # accented capital, shifted up on purpose
+        if cp in REBUILT or (bb and bb[1] - 16 < 0):
+            continue                      # accented capitals are rebuilt on purpose
         checked += 1
         ref = img.load()
         for r in range(ROWS):
@@ -102,6 +164,24 @@ def main():
         first = next((r - TOP for r in range(ROWS) if rows[r]), 0)
         last = next((r - TOP for r in range(ROWS - 1, -1, -1) if rows[r]), 0)
         print("  %s adv %d ink %d rows %d..%d" % (ch, adv, ink, first, last))
+
+    # layout check: rebuilt accented capitals end on the capital baseline (row
+    # 6) and start on row 0 or 1: the accent never rises above the line cell;
+    # no other glyph except the tall OE ligature and the two letters the OTF
+    # draws higher (thorn, y with diaeresis) has ink above row 0
+    over = []
+    for cp, adv, xoff, rows in glyphs:
+        ink = [r - TOP for r in range(ROWS) if rows[r]]
+        if not ink or chr(cp) in "Œœþÿ":
+            continue
+        if ink[0] < 0:
+            over.append(chr(cp))
+        if cp in REBUILT and (ink[-1] != CAP_BOTTOM or ink[-1] != 6):
+            over.append(chr(cp) + "(baseline)")
+    print("accented capitals rebuilt: %d; glyphs above row 0 (outside OE, thorn, y-diaeresis): %s"
+          % (len(REBUILT), " ".join(over) if over else "none"))
+    if over or bad:
+        raise SystemExit("font layout check failed")
 
     hpath = os.path.join(ROOT, "src/kernel/include/wcfont.h")
     cpath = os.path.join(ROOT, "src/kernel/ui/games/wcfont.c")
