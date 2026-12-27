@@ -975,7 +975,7 @@ static void page_apps(int x, int y, int w, int h)
     int pages = (app_count + 25) / 26;
     if (pages < 1) pages = 1;
     if (app_page >= pages) app_page = pages - 1;
-    heading(x, y, "Applications", tr("programmes_et_fonctionnalites"));
+    heading(x, y, tr("applications_installees"), tr("programmes_et_fonctionnalites"));
 
     char line[64]; int o = 0;
     const char *p = tr("programmes_installes__");
