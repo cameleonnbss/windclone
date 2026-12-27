@@ -5319,6 +5319,12 @@ static int do_setx(const char *work, const char *who)
         return 0;
     const char *arg = work + 4;
     while (*arg == ' ') arg++;
+    int sx_sys = 0;
+    if ((arg[0] == '/' && (arg[1] == 'm' || arg[1] == 'M') && (arg[2] == ' ' || arg[2] == '\t'))) {
+        sx_sys = 1;
+        arg += 3;
+        while (*arg == ' ' || *arg == '\t') arg++;
+    }
     if (*arg == '\0') {
         int n = settings_setx_count();
         serial_write("shell: ");
@@ -5371,10 +5377,11 @@ static int do_setx(const char *work, const char *who)
     name[k] = '\0';
     char folded[BAT_ENV_NAME];
     upper_word(folded, sizeof folded, name, nlen);
-    if (settings_setx_set(folded, val) && env_set(name, nlen, val)) {
+    if (settings_setx_set_ex(folded, val, sx_sys) && env_set(name, nlen, val)) {
         serial_write("shell: ");
         serial_write(who);
         serial_write(" setx ");
+        if (sx_sys) serial_write("/m ");
         serial_write(folded);
         serial_write("=");
         serial_write(val);
@@ -7882,38 +7889,106 @@ static void cmd_ping(int argc, const char *const *argv)
  * `shell: ...` donnent la preuve de chaque appel. */
 #define REG_MAX 32
 #define REG_HIVE "/registry.hive"
+#define REG_HIVE_HKCU "/registry-hkcu.hive"
+#define REG_SZ 1
+#define REG_EXPAND_SZ 2
+#define REG_DWORD 3
 static char reg_key[REG_MAX][48];
 static char reg_name[REG_MAX][24];
 static char reg_val[REG_MAX][48];
+static uint8_t reg_type[REG_MAX];
 static int reg_count;
 static int reg_loaded;
 
+static const char *reg_type_name(int t)
+{
+    if (t == REG_DWORD) return "REG_DWORD";
+    if (t == REG_EXPAND_SZ) return "REG_EXPAND_SZ";
+    return "REG_SZ";
+}
+
+static int reg_type_parse(const char *s)
+{
+    if (ci_equal(s, "REG_DWORD")) return REG_DWORD;
+    if (ci_equal(s, "REG_EXPAND_SZ")) return REG_EXPAND_SZ;
+    if (ci_equal(s, "REG_SZ")) return REG_SZ;
+    return 0;
+}
+
+static int reg_is_hkcu(const char *key)
+{
+    static const char pfx[] = "HKCU";
+    for (int i = 0; i < 4; i++) {
+        char c = key[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        if (c != pfx[i]) return 0;
+    }
+    return key[4] == 0 || key[4] == 92;
+}
+
+static const char *reg_hive_path(const char *key)
+{
+    return reg_is_hkcu(key) ? REG_HIVE_HKCU : REG_HIVE;
+}
+
+static int reg_parse_u32(const char *v, unsigned *out)
+{
+    if (v == NULL || v[0] == '\0') return 0;
+    int base = 10;
+    if (v[0] == '0' && (v[1] == 'x' || v[1] == 'X')) { base = 16; v += 2; }
+    unsigned u = 0; int any = 0;
+    for (; *v; v++) {
+        int d;
+        if (*v >= '0' && *v <= '9') d = *v - '0';
+        else if (base == 16 && ((*v | 32) >= 'a' && (*v | 32) <= 'f')) d = (*v | 32) - 'a' + 10;
+        else return 0;
+        u = u * (unsigned)base + (unsigned)d;
+        any = 1;
+    }
+    if (!any) return 0;
+    *out = u;
+    return 1;
+}
+
+static void reg_format_u32(unsigned u, char *out, int cap)
+{
+    char tmp[16]; int n = 0;
+    if (u == 0) tmp[n++] = '0';
+    while (u > 0 && n < 15) { tmp[n++] = (char)('0' + (u % 10)); u /= 10; }
+    int k = 0;
+    for (int i = n - 1; i >= 0 && k < cap - 1; i--) out[k++] = tmp[i];
+    out[k] = '\0';
+}
+
 static void reg_save(void)
 {
-    int fd = vfs_open_flags(REG_HIVE, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0)
-        return;
-    for (int i = 0; i < reg_count; i++) {
-        char row[140];
-        int n = 0;
-        for (int k = 0; reg_key[i][k] && n < 130; k++) row[n++] = reg_key[i][k];
-        row[n++] = '|';
-        for (int k = 0; reg_name[i][k] && n < 130; k++) row[n++] = reg_name[i][k];
-        row[n++] = '|';
-        for (int k = 0; reg_val[i][k] && n < 130; k++) row[n++] = reg_val[i][k];
-        row[n++] = '\n';
-        vfs_write(fd, row, (uint64_t)n);
+    for (int pass = 0; pass < 2; pass++) {
+        const char *hp = pass ? REG_HIVE_HKCU : REG_HIVE;
+        int fd = vfs_open_flags(hp, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            continue;
+        for (int i = 0; i < reg_count; i++) {
+            if ((reg_is_hkcu(reg_key[i]) ? 1 : 0) != pass) continue;
+            char row[140];
+            int n = 0;
+            for (int k = 0; reg_key[i][k] && n < 120; k++) row[n++] = reg_key[i][k];
+            row[n++] = '|';
+            for (int k = 0; reg_name[i][k] && n < 125; k++) row[n++] = reg_name[i][k];
+            row[n++] = '|';
+            for (int k = 0; reg_val[i][k] && n < 128; k++) row[n++] = reg_val[i][k];
+            row[n++] = '|';
+            row[n++] = (char)('0' + (reg_type[i] ? reg_type[i] : REG_SZ));
+            row[n++] = '\n';
+            vfs_write(fd, row, (uint64_t)n);
+        }
+        vfs_close(fd);
     }
-    vfs_close(fd);
     disk_save();
 }
 
-static void reg_load(void)
+static void reg_load_one(const char *hp)
 {
-    if (reg_loaded)
-        return;
-    reg_loaded = 1;
-    int fd = vfs_open(REG_HIVE);
+    int fd = vfs_open(hp);
     if (fd < 0)
         return;
     static char buf[4096];
@@ -7930,13 +8005,16 @@ static void reg_load(void)
         if (pos < got && buf[pos] == '\n') pos++;
         if (en > st && buf[en - 1] == '\r') en--;
         if (en == st) continue;
-        int p1 = -1, p2 = -1;
+        int p1 = -1, p2 = -1, p3 = -1;
         for (int i = st; i < en; i++) {
             if (buf[i] == '|' && p1 < 0) p1 = i;
             else if (buf[i] == '|' && p2 < 0) p2 = i;
+            else if (buf[i] == '|' && p3 < 0) p3 = i;
         }
-        if (p1 < 0 || p2 < 0 || p1 - st > 47 || p2 - p1 - 1 > 23 || en - p2 - 1 > 47)
+        if (p1 < 0 || p2 < 0 || p1 - st > 47 || p2 - p1 - 1 > 23 || p3 - p1 - 1 > 143)
             continue;
+        int vend = (p3 >= 0) ? p3 : en;
+        if (vend - p2 - 1 > 47) continue;
         int idx = reg_count++;
         int n = 0;
         for (int i = st; i < p1; i++) reg_key[idx][n++] = buf[i];
@@ -7945,10 +8023,26 @@ static void reg_load(void)
         for (int i = p1 + 1; i < p2; i++) reg_name[idx][n++] = buf[i];
         reg_name[idx][n] = '\0';
         n = 0;
-        for (int i = p2 + 1; i < en; i++) reg_val[idx][n++] = buf[i];
+        for (int i = p2 + 1; i < vend; i++) reg_val[idx][n++] = buf[i];
         reg_val[idx][n] = '\0';
+        int t = REG_SZ;
+        if (p3 >= 0 && p3 + 1 < en) {
+            char tc = buf[p3 + 1];
+            if (tc >= '1' && tc <= '3') t = tc - '0';
+        }
+        reg_type[idx] = (uint8_t)t;
     }
 }
+
+static void reg_load(void)
+{
+    if (reg_loaded)
+        return;
+    reg_loaded = 1;
+    reg_load_one(REG_HIVE);
+    reg_load_one(REG_HIVE_HKCU);
+}
+
 static int reg_lookup(const char *key, const char *name)
 {
     for (int i = 0; i < reg_count; i++)
@@ -7957,10 +8051,30 @@ static int reg_lookup(const char *key, const char *name)
     return -1;
 }
 
+static int reg_store(const char *key, const char *name, const char *val, int type)
+{
+    int idx = reg_lookup(key, name);
+    if (idx < 0) {
+        if (reg_count >= REG_MAX) return -1;
+        idx = reg_count++;
+        int n = 0;
+        for (; key[n] && n < 47; n++) reg_key[idx][n] = key[n];
+        reg_key[idx][n] = '\0';
+        n = 0;
+        for (; name[n] && n < 23; n++) reg_name[idx][n] = name[n];
+        reg_name[idx][n] = '\0';
+    }
+    int n = 0;
+    for (; val[n] && n < 47; n++) reg_val[idx][n] = val[n];
+    reg_val[idx][n] = '\0';
+    reg_type[idx] = (uint8_t)type;
+    return idx;
+}
+
 static void cmd_reg(int argc, const char *const *argv)
 {
     if (argc < 3) {
-        put_line("USAGE: REG QUERY|ADD|DELETE <CLE> [/V NOM] [/D VALEUR]");
+        put_line("USAGE: REG QUERY|ADD|DELETE|EXPORT|IMPORT <CLE> [/V NOM] [/D VALEUR] [/T TYPE]");
         shell_set_errorlevel(1);
         return;
     }
@@ -7968,10 +8082,20 @@ static void cmd_reg(int argc, const char *const *argv)
     const char *key = argv[2];
     const char *name = "(Default)";
     const char *val = "";
+    const char *type_s = NULL;
     int have_v = 0;
     for (int i = 3; i < argc; i++) {
         if (ci_equal(argv[i], "/v") && i + 1 < argc) { name = argv[++i]; have_v = 1; }
         else if (ci_equal(argv[i], "/d") && i + 1 < argc) val = argv[++i];
+        else if (ci_equal(argv[i], "/t") && i + 1 < argc) type_s = argv[++i];
+    }
+    char vnorm[96];
+    if (val[0] == '"') {
+        int n = 0;
+        for (int i = 1; val[i] && val[i] != '"' && n < (int)sizeof vnorm - 1; i++)
+            vnorm[n++] = val[i];
+        vnorm[n] = '\0';
+        val = vnorm;
     }
     reg_load();
     if (ci_equal(op, "export")) {
@@ -7982,7 +8106,7 @@ static void cmd_reg(int argc, const char *const *argv)
         }
         char path[160];
         const char *dest = argv[3];
-        if (shell_path(dest, path, (int)sizeof path) == 0)
+        if (dest[0] != '/' && shell_path(dest, path, (int)sizeof path) == 0)
             dest = path;
         int fd = vfs_open_flags(dest, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
         if (fd < 0) {
@@ -7999,13 +8123,32 @@ static void cmd_reg(int argc, const char *const *argv)
         int count = 0;
         for (int i = 0; i < reg_count; i++) {
             if (!ci_equal(reg_key[i], key)) continue;
-            char row[140];
+            char row[160];
             int n = 0;
             row[n++] = '"';
-            for (int k = 0; reg_name[i][k] && n < 130; k++) row[n++] = reg_name[i][k];
-            row[n++] = '"'; row[n++] = '='; row[n++] = '"';
-            for (int k = 0; reg_val[i][k] && n < 130; k++) row[n++] = reg_val[i][k];
-            row[n++] = '"'; row[n++] = '\n';
+            for (int k = 0; reg_name[i][k] && n < 110; k++) row[n++] = reg_name[i][k];
+            row[n++] = '"'; row[n++] = '=';
+            int t = reg_type[i] ? reg_type[i] : REG_SZ;
+            if (t == REG_DWORD) {
+                unsigned u = 0;
+                reg_parse_u32(reg_val[i], &u);
+                const char *pre = "dword:";
+                for (int k = 0; pre[k] && n < 140; k++) row[n++] = pre[k];
+                for (int sh = 28; sh >= 0 && n < 150; sh -= 4) {
+                    int d = (int)((u >> sh) & 0xF);
+                    row[n++] = (char)(d < 10 ? '0' + d : 'A' + d - 10);
+                }
+                row[n++] = '\n';
+            } else {
+                if (t == REG_EXPAND_SZ) {
+                    const char *pre = "hex(2):";
+                    for (int k = 0; pre[k] && n < 130; k++) row[n++] = pre[k];
+                }
+                row[n++] = '"';
+                for (int k = 0; reg_val[i][k] && n < 148; k++) row[n++] = reg_val[i][k];
+                row[n++] = '"';
+                row[n++] = '\n';
+            }
             vfs_write(fd, row, (uint64_t)n);
             count++;
         }
@@ -8018,14 +8161,16 @@ static void cmd_reg(int argc, const char *const *argv)
         serial_write(dest);
         serial_write(" count=");
         serial_write_dec((uint64_t)count);
-        serial_write(" hive=" REG_HIVE "\n");
+        serial_write(" hive=");
+        serial_write(reg_hive_path(key));
+        serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
     if (ci_equal(op, "import")) {
         char path[160];
         const char *src = argv[2];
-        if (shell_path(src, path, (int)sizeof path) == 0)
+        if (src[0] != '/' && shell_path(src, path, (int)sizeof path) == 0)
             src = path;
         int fd = vfs_open(src);
         if (fd < 0) {
@@ -8042,6 +8187,7 @@ static void cmd_reg(int argc, const char *const *argv)
         if (got < 0) got = 0;
         ibuf[got] = '\0';
         char cur_key[48]; cur_key[0] = '\0';
+        char hive_key[48]; hive_key[0] = '\0';
         int count = 0, pos = 0;
         while (pos < got) {
             int st = pos;
@@ -8054,40 +8200,62 @@ static void cmd_reg(int argc, const char *const *argv)
                 int n = 0;
                 for (int i = st + 1; i < en - 1 && n < 47; i++) cur_key[n++] = ibuf[i];
                 cur_key[n] = '\0';
+                if (hive_key[0] == '\0') {
+                    int k = 0;
+                    for (; cur_key[k] && k < 47; k++) hive_key[k] = cur_key[k];
+                    hive_key[k] = '\0';
+                }
                 continue;
             }
             if (cur_key[0] == '\0' || ibuf[st] != '"')
                 continue;
             int q1 = -1;
             for (int i = st + 1; i < en; i++) if (ibuf[i] == '"') { q1 = i; break; }
-            if (q1 < 0 || q1 + 2 >= en || ibuf[q1 + 1] != '=' || ibuf[q1 + 2] != '"')
+            if (q1 < 0 || q1 + 1 >= en || ibuf[q1 + 1] != '=')
                 continue;
             int nlen = q1 - st - 1;
             if (nlen > 23) nlen = 23;
-            int vq = -1;
-            for (int i = en - 1; i > q1 + 2; i--) if (ibuf[i] == '"') { vq = i; break; }
-            if (vq < 0) continue;
-            int vlen = vq - (q1 + 3);
-            if (vlen > 47) vlen = 47;
-            char nm[24], vv[48];
+            char nm[24];
             for (int i = 0; i < nlen; i++) nm[i] = ibuf[st + 1 + i];
             nm[nlen] = '\0';
-            for (int i = 0; i < vlen; i++) vv[i] = ibuf[q1 + 3 + i];
-            vv[vlen] = '\0';
-            int idx = reg_lookup(cur_key, nm);
-            if (idx < 0) {
-                if (reg_count >= REG_MAX) break;
-                idx = reg_count++;
-                int n = 0;
-                for (; cur_key[n] && n < 47; n++) reg_key[idx][n] = cur_key[n];
-                reg_key[idx][n] = '\0';
-                n = 0;
-                for (; nm[n] && n < 23; n++) reg_name[idx][n] = nm[n];
-                reg_name[idx][n] = '\0';
+            int p = q1 + 2;
+            char vv[48]; int vlen = 0; int t = REG_SZ;
+            if (p + 6 <= en && ibuf[p] == 'd' && ibuf[p + 1] == 'w' && ibuf[p + 2] == 'o' &&
+                ibuf[p + 3] == 'r' && ibuf[p + 4] == 'd' && ibuf[p + 5] == ':') {
+                p += 6;
+                unsigned u = 0;
+                int any = 0;
+                for (; p < en; p++) {
+                    char c = ibuf[p]; int d;
+                    if (c >= '0' && c <= '9') d = c - '0';
+                    else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                    else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                    else break;
+                    u = u * 16u + (unsigned)d; any = 1;
+                }
+                if (!any) continue;
+                reg_format_u32(u, vv, (int)sizeof vv);
+                vlen = 0; while (vv[vlen]) vlen++;
+                t = REG_DWORD;
+            } else {
+                if (p + 8 <= en && ibuf[p] == 'h' && ibuf[p + 1] == 'e' && ibuf[p + 2] == 'x' &&
+                    ibuf[p + 3] == '(' && ibuf[p + 4] == '2' && ibuf[p + 5] == ')' &&
+                    ibuf[p + 6] == ':') {
+                    t = REG_EXPAND_SZ;
+                    p += 7;
+                }
+                if (p >= en || ibuf[p] != '"') continue;
+                p++;
+                int vq = -1;
+                for (int i = p; i < en; i++) if (ibuf[i] == '"') { vq = i; break; }
+                if (vq < 0) continue;
+                vlen = vq - p;
+                if (vlen > 47) vlen = 47;
+                for (int i = 0; i < vlen; i++) vv[i] = ibuf[p + i];
+                vv[vlen] = '\0';
             }
-            int n = 0;
-            for (; vv[n] && n < 47; n++) reg_val[idx][n] = vv[n];
-            reg_val[idx][n] = '\0';
+            if (reg_lookup(cur_key, nm) < 0 && reg_count >= REG_MAX) break;
+            reg_store(cur_key, nm, vv, t);
             count++;
         }
         reg_save();
@@ -8096,7 +8264,9 @@ static void cmd_reg(int argc, const char *const *argv)
         serial_write(src);
         serial_write(" count=");
         serial_write_dec((uint64_t)count);
-        serial_write(" hive=" REG_HIVE "\n");
+        serial_write(" hive=");
+        serial_write(reg_hive_path(hive_key[0] ? hive_key : key));
+        serial_write("\n");
         shell_set_errorlevel(count > 0 ? 0 : 1);
         return;
     }
@@ -8114,7 +8284,11 @@ static void cmd_reg(int argc, const char *const *argv)
                 serial_write(reg_name[i]);
                 serial_write(" value=");
                 serial_write(reg_val[i]);
-                serial_write(" hive=" REG_HIVE "\n");
+                serial_write(" hive=");
+                serial_write(reg_hive_path(key));
+                serial_write(" type=");
+                serial_write(reg_type_name(reg_type[i]));
+                serial_write("\n");
             }
             if (found == 0) {
                 put_line("REG: CLE INTROUVABLE.");
@@ -8140,7 +8314,11 @@ static void cmd_reg(int argc, const char *const *argv)
             serial_write(name);
             serial_write(" value=");
             serial_write(reg_val[idx]);
-            serial_write(" hive=" REG_HIVE "\n");
+            serial_write(" hive=");
+            serial_write(reg_hive_path(key));
+            serial_write(" type=");
+            serial_write(reg_type_name(reg_type[idx]));
+            serial_write("\n");
             shell_set_errorlevel(0);
         } else {
             put_line("REG: VALEUR INTROUVABLE.");
@@ -8158,24 +8336,39 @@ static void cmd_reg(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
-        if (idx < 0) {
-            if (reg_count >= REG_MAX) {
-                put_line("REG: TABLE PLEINE (32 VALEURS).");
-                serial_write("shell: reg add refused - table full\n");
+        int t = REG_SZ;
+        if (type_s != NULL) {
+            t = reg_type_parse(type_s);
+            if (t == 0) {
+                put_line("REG ADD: TYPE INCONNU (REG_SZ, REG_EXPAND_SZ, REG_DWORD).");
+                serial_write("shell: reg add refused - bad /t type\n");
                 shell_set_errorlevel(1);
                 return;
             }
-            idx = reg_count++;
-            int n = 0;
-            for (; key[n] && n < 47; n++) reg_key[idx][n] = key[n];
-            reg_key[idx][n] = '\0';
-            n = 0;
-            for (; name[n] && n < 23; n++) reg_name[idx][n] = name[n];
-            reg_name[idx][n] = '\0';
         }
-        int n = 0;
-        for (; val[n] && n < 47; n++) reg_val[idx][n] = val[n];
-        reg_val[idx][n] = '\0';
+        char vbuf[48];
+        int vn = 0;
+        if (t == REG_DWORD) {
+            unsigned u = 0;
+            if (!reg_parse_u32(val, &u)) {
+                put_line("REG ADD: REG_DWORD ATTEND UN NOMBRE (HEX 0x... OU DECIMAL).");
+                serial_write("shell: reg add refused - bad dword\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            reg_format_u32(u, vbuf, (int)sizeof vbuf);
+            vn = 0; while (vbuf[vn]) vn++;
+        } else {
+            for (; val[vn] && vn < 47; vn++) vbuf[vn] = val[vn];
+            vbuf[vn] = '\0';
+        }
+        if (idx < 0 && reg_count >= REG_MAX) {
+            put_line("REG: TABLE PLEINE (32 VALEURS).");
+            serial_write("shell: reg add refused - table full\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        reg_store(key, name, vbuf, t);
         reg_save();
         put_line("REG: VALEUR ECRITE DANS LA RUCHE DISQUE.");
         serial_write("shell: reg add ");
@@ -8183,8 +8376,12 @@ static void cmd_reg(int argc, const char *const *argv)
         serial_write(" /v ");
         serial_write(name);
         serial_write(" value=");
-        serial_write(val);
-        serial_write(" hive=" REG_HIVE "\n");
+        serial_write(vbuf);
+        serial_write(" hive=");
+        serial_write(reg_hive_path(key));
+        serial_write(" type=");
+        serial_write(reg_type_name(t));
+        serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -8199,6 +8396,7 @@ static void cmd_reg(int argc, const char *const *argv)
             memcpy(reg_key[i], reg_key[i + 1], sizeof reg_key[i]);
             memcpy(reg_name[i], reg_name[i + 1], sizeof reg_name[i]);
             memcpy(reg_val[i], reg_val[i + 1], sizeof reg_val[i]);
+            reg_type[i] = reg_type[i + 1];
         }
         reg_count--;
         reg_save();
@@ -13299,7 +13497,14 @@ void shell_init(void)
     env_count = 0;
     delayed_expand = 0;
     {
-        int sn = settings_setx_count();
+        int sn = settings_setx_count_ex(1);
+        for (int i = 0; i < sn; i++) {
+            char nm[24], val[64];
+            if (!settings_setx_get_at_ex(1, i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
+            int nl = 0; while (nm[nl]) nl++;
+            env_set(nm, nl, val);
+        }
+        sn = settings_setx_count();
         for (int i = 0; i < sn; i++) {
             char nm[24], val[64];
             if (!settings_setx_get_at(i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
