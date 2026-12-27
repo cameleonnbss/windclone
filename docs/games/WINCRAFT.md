@@ -177,6 +177,38 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
   capture 34, prise hors de l'eau au-dessus d'un lac de lave sec (cœur plein,
   aucun dégât).
 
+### Rendu net : mipmaps et filtrage bilinéaire (lot 0.1.630)
+
+Constat après le verdict « trop pixelisé » : depuis 0.1.591 le rendu n'est plus
+étiré du tout (tampon natif 818×581 blitté 1:1, un pixel du monde = un pixel de
+l'écran) et depuis 0.1.623 les 56 tuiles de blocs et d'objets viennent du pack
+libre Rosources (CC0 1.0, Richie Bendall, voir `CREDITS.md` et
+`resources/games/wincraft/NOTICE.md`), plus aucune texture de bloc n'est
+dessinée par programme. Il restait deux défauts : le scintillement des
+textures lointaines et les texels sautillants quand un bloc lointain fait
+moins d'un texel par pixel.
+
+- **Chaîne de mipmaps** (`wincraft.c`, `tex_mip_build`) : chaque tuile 16×16 a
+  trois niveaux réduits (8×8, 4×4, 2×2), chaque texel étant la moyenne 2×2 du
+  niveau au-dessus (mémoire : 56 × (64 + 16 + 4) × 4 octets ≈ 19 Ko). La
+  chaîne est construite avec l'atlas, et reconstruite pour l'eau et la lave
+  à chaque image d'animation.
+- **Sélection du niveau** (`wincraft_draw.inc`, `raster_tri`) : le pas de
+  texture par pixel de la scanline (`tstep`, dérivé de du/dv et de 1/z) donne
+  le nombre de texels couverts par un pixel ; en dessous de 2, le niveau 0
+  reste échantillonné au plus proche voisin (textures nettes de près), puis
+  8×8, 4×4 et 2×2 au-delà.
+- **Filtrage bilinéaire** : dans les niveaux réduits, les quatre texels
+  voisins sont mélangés (poids 8 bits) au lieu d'un seul : les textures
+  lointaines sont lisses et ne scintillent plus. Les tuiles découpées
+  (feuilles, herbe haute, fleur, torche, contour de sélection) restent au
+  plus proche voisin, sans halo.
+- **Journal** : `wincraft: render native filter bilinear mips 3`, vérifié par
+  le test E2E.
+- **Limites** : pas de filtrage anisotrope ni de suréchantillonnage des
+  arêtes (les bords des blocs restent des arêtes de pixels) ; les sprites des
+  mobs et la main gardent leur échantillonnage d'origine.
+
 ### Interface et police
 
 Tout le texte de l'interface utilise une police pixel sur grille de 8 px
