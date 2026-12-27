@@ -1,0 +1,59 @@
+name: wc-lot1
+on:
+  push:
+    paths:
+      - '.github/workflows/wc-lot1.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Appliquer le lot WinCraft 0.1.631
+        run: |
+          set +e
+          (
+          set -ex
+          curl -fsSL -o /tmp/lot631.bundle https://filebin.net/wc-lot631/lot631.bundle
+          echo 'ce2494e76f32766476f874ca800963b2d170fca52d23fef8532ee6eefaffcaf0  /tmp/lot631.bundle' | sha256sum -c -
+          git config user.name 'Buffy'
+          git config user.email 'cameleonbspro@gmail.com'
+          git fetch /tmp/lot631.bundle HEAD:refs/remotes/bundle/lot631
+          done_merge=0
+          for try in 1 2 3 4; do
+            git fetch origin main
+            git checkout -B main origin/main
+            if git merge --no-ff -X ours -m 'Fusion lot WinCraft 0.1.631 : inventaire a cases, mobs 24x32 et journal mob move, mode creatif, eau et lave qui s ecoulent, harnais E2E adapte (issues #75 #91 #92)' refs/remotes/bundle/lot631; then
+              v=$(grep -oE 'WC_VERSION "[0-9.]+"' src/kernel/include/version.h | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+              mv=$(git show origin/main:src/kernel/include/version.h | grep -oE 'WC_VERSION "[0-9.]+"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+              if printf '%s\n%s\n' "$v" "$mv" | sort -V | tail -1 | grep -qx "$v"; then
+                if [ "$v" = "$mv" ]; then IFS=. read a b c <<< "$mv"; nv="$a.$b.$((c+1))"; else nv="$v"; fi
+              else
+                IFS=. read a b c <<< "$mv"; nv="$a.$b.$((c+1))"
+              fi
+              echo "version $v main $mv -> $nv"
+              sed -i -E "s/WC_VERSION \"[0-9.]+\"/WC_VERSION \"$nv\"/" src/kernel/include/version.h
+              if [ "$nv" != "0.1.631" ]; then sed -i "s/0\.1\.631/$nv/g" docs/games/WINCRAFT.md docs/dev/COORDINATION.md; fi
+              git rm -q .github/workflows/wc-lot1.yml
+              git add -A
+              git commit -m "chore: version $nv et retrait du workflow temporaire WinCraft"
+              if git push origin main; then done_merge=1; break; fi
+            fi
+            sleep 6
+          done
+          [ "$done_merge" = 1 ]
+          ) > /tmp/ci.log 2>&1
+          rc=$?
+          cat /tmp/ci.log
+          if [ $rc -ne 0 ]; then
+            mkdir -p ci
+            cp /tmp/ci.log ci/last.log
+            git checkout -B ci-log || true
+            git add -f ci/last.log || true
+            git commit -m "ci: journal d'echec" || true
+            git push -f origin ci-log || echo PUSHLOGFAIL
+          fi
+          exit $rc
