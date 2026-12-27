@@ -20,6 +20,7 @@ struct tfile {
     uint64_t size;
     uint64_t mtime;      /* Unix seconds: source date kept across a copy */
     uint64_t ctime;      /* Unix seconds: creation date, kept across a copy */
+    uint64_t atime;      /* Unix seconds: last read                         */
     uint8_t  hidden;     /* set by ATTRIB +H */
     uint8_t  readonly;   /* attributes dialog: refuse writes */
     uint8_t  system;     /* set by ATTRIB +S */
@@ -179,6 +180,7 @@ int tmpfs_create(const char *name)
         pool[i].gid = normal_user ? 1000u : 0u;
         pool[i].mtime = rtc_unix_now();
         pool[i].ctime = pool[i].mtime;
+        pool[i].atime = pool[i].mtime;
         live++;
         return i;
     }
@@ -407,6 +409,7 @@ int64_t tmpfs_resize(int idx, uint64_t len)
         memset(base + len, 0, (size_t)(f->size - len));
     f->size = len;
     f->mtime = rtc_unix_now();
+    f->atime = f->mtime;
     return 0;
 }
 
@@ -450,6 +453,19 @@ void tmpfs_set_ctime(int idx, uint64_t ctime)
     struct tfile *f = slot(idx);
     if (f)
         f->ctime = ctime;
+}
+
+uint64_t tmpfs_atime(int idx)
+{
+    const struct tfile *f = slot(idx);
+    return f ? f->atime : 0;
+}
+
+void tmpfs_touch_atime(int idx)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->atime = rtc_unix_now();
 }
 
 void tmpfs_set_hidden(int idx, int hidden)
@@ -576,6 +592,7 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
         f->size = end;
     if (n > 0)
         f->mtime = rtc_unix_now();
+    f->atime = f->mtime;
     return (int64_t)n;
 }
 

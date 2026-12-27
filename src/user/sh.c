@@ -10,7 +10,9 @@
  *   ${VAR%pat} ${VAR%%pat} ${#VAR}, single/double quoting, globbing,
  *   > >> < 2> 2>> 2>&1 pipes, && || ; & background, job control,
  *   builtins: cd pwd export unset echo exit return break continue local set
- *   shift source eval trap true false : umask jobs fg bg wait
+ *   shift source eval trap true false : umask jobs fg bg wait, plus
+ *   alias/unalias, type, command, exec and set -o pipefail (0.1.606);
+ *   field splitting follows IFS
  *
  * Modes: sh -c "script", sh script, or interactive / stdin script.
  * No malloc, no libc: fixed static pools sized for shell scripts.
@@ -147,6 +149,81 @@ static long shell_pgid;
 static long last_bg_pid;
 
 static int errexit;
+static int pipefail_flag;
+
+#define SH_ALIAS_MAX 32
+struct sh_alias {
+    int used;
+    char name[VAR_NAME];
+    char val[SH_FIELD_MAX];
+};
+static struct sh_alias aliases[SH_ALIAS_MAX];
+static int alias_find(const char *name)
+{
+    for (int i = 0; i < SH_ALIAS_MAX; i++)
+        if (aliases[i].used && wc_streq(aliases[i].name, name))
+            return i;
+    return -1;
+}
+static int alias_set(const char *name, const char *val)
+{
+    if (name == 0 || name[0] == '\0' || wc_strlen(name) >= VAR_NAME)
+        return -1;
+    int i = alias_find(name);
+    if (i < 0) {
+        for (int k = 0; k < SH_ALIAS_MAX; k++)
+            if (!aliases[k].used) { i = k; break; }
+        if (i < 0)
+            return -1;
+        aliases[i].used = 1;
+        int nn = 0;
+        while (name[nn] != '\0' && nn < VAR_NAME - 1) { aliases[i].name[nn] = name[nn]; nn++; }
+        aliases[i].name[nn] = '\0';
+    }
+    int vn = 0;
+    while (val[vn] != '\0' && vn < SH_FIELD_MAX - 1) { aliases[i].val[vn] = val[vn]; vn++; }
+    aliases[i].val[vn] = '\0';
+    return 0;
+}
+static void alias_remove(const char *name)
+{
+    int i = alias_find(name);
+    if (i >= 0) {
+        aliases[i].used = 0;
+        aliases[i].name[0] = '\0';
+        aliases[i].val[0] = '\0';
+    }
+}
+/* Resolve a leading alias, following chains of alias names up to depth 8. */
+static int alias_lookup_resolve(const char *name, char *out, int cap, int depth)
+{
+    int i = alias_find(name);
+    if (i < 0 || depth >= 8)
+        return 0;
+    const char *v = aliases[i].val;
+    int tl = 0;
+    while (v[tl] != '\0' && v[tl] != ' ' && v[tl] != '\t' && v[tl] != '\n')
+        tl++;
+    if (tl > 0 && tl < VAR_NAME && v[tl] != '\0') {
+        char first[VAR_NAME];
+        for (int k = 0; k < tl; k++) first[k] = v[k];
+        first[tl] = '\0';
+        char sub[SH_FIELD_MAX];
+        if (alias_lookup_resolve(first, sub, (int)sizeof sub, depth + 1)) {
+            int o = 0;
+            while (sub[o] != '\0' && o < cap - 1) { out[o] = sub[o]; o++; }
+            const char *rest = v + tl;
+            while (*rest != '\0' && o < cap - 1) out[o++] = *rest++;
+            out[o] = '\0';
+            return 1;
+        }
+    }
+    int o = 0;
+    while (v[o] != '\0' && o < cap - 1) { out[o] = v[o]; o++; }
+    out[o] = '\0';
+    return 1;
+}
+
 static int break_count;
 static int continue_count;
 static int return_flag;
@@ -1609,6 +1686,15 @@ static int run_cmdsub(const char *cmd)
 static int expand_word_mode(const char *raw, struct xw *x, int nosplit);
 static int expand_single(const char *raw, char *out, int cap);
 
+/* Split on the current IFS value (default space/tab/newline when unset). */
+static int split_ifs_fields(const char *val, char *out, int stride, int max)
+{
+    const char *ifs = var_get("IFS");
+    if (ifs == 0)
+        ifs = " \t\n";
+    return shc_split_ifs(val, ifs, out, stride, max);
+}
+
 static void append_value(struct expstate *e, struct xw *x, struct expbuf *b,
                          const char *val)
 {
@@ -1617,7 +1703,7 @@ static void append_value(struct expstate *e, struct xw *x, struct expbuf *b,
         exp_apps(e, b, val);
         return;
     }
-    int n = shc_split_fields(val, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+    int n = split_ifs_fields(val, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
     for (int k = 0; k < n; k++) {
         exp_apps(e, b, split_buf[k]);
         e->started = 1;
@@ -1965,7 +2051,7 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
         if (e->quoted || e->nosplit) {
             exp_apps(e, b, csub_buf);
         } else {
-            int n = shc_split_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+            int n = split_ifs_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
             for (int q = 0; q < n; q++) {
                 exp_apps(e, b, split_buf[q]);
                 e->started = 1;
@@ -2104,7 +2190,7 @@ static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
         for (int n = 1; n <= npos; n++) {
             const char *pv = param_get(n);
             if (e->o > 0 || e->started) {
-                int nf = shc_split_fields(pv, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+                int nf = split_ifs_fields(pv, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
                 for (int q = 0; q < nf; q++) {
                     exp_apps(e, b, split_buf[q]);
                     e->started = 1;
@@ -2250,7 +2336,7 @@ static int expand_word_mode(const char *raw, struct xw *x, int nosplit)
             if (e.nosplit) {
                 exp_apps(&e, &b, csub_buf);
             } else {
-                int n = shc_split_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+                int n = split_ifs_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
                 for (int q = 0; q < n; q++) {
                     exp_apps(&e, &b, split_buf[q]);
                     e.started = 1;
@@ -2409,12 +2495,292 @@ struct applied_redirs {
     int active;
 };
 
+/* --- here-documents (0.1.634) ----------------------------------------- */
+#define HD_MAX 16
+#define HD_BODY_MAX 2048
+static char hd_body[HD_MAX][HD_BODY_MAX];
+static char hd_path[HD_MAX][64];
+static int hd_quoted[HD_MAX];
+static int hd_count;
+static char hd_src[SH_SCRIPT_MAX + 1];
+
+static int hd_path_for(int id, char *out, int cap)
+{
+    int pid = (int)wc_getpid();
+    int o = 0;
+    app_strn(out, &o, cap, "/tmp/.wc_hd_");
+    app_num(out, &o, cap, pid);
+    app_ch(out, &o, cap, '_');
+    app_num(out, &o, cap, id);
+    out[o] = '\0';
+    return o;
+}
+
+static int hd_write(int id)
+{
+    long fd = wc_open_flags(hd_path[id], WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return -1;
+    int n = 0;
+    while (hd_body[id][n] != '\0') n++;
+    int off = 0;
+    while (off < n) {
+        long w = wc_write(fd, hd_body[id] + off, (unsigned long)(n - off));
+        if (w <= 0) break;
+        off += (int)w;
+    }
+    wc_close(fd);
+    return 0;
+}
+
+static int hd_find_path(const char *p)
+{
+    for (int i = 0; i < hd_count; i++)
+        if (wc_streq(hd_path[i], p))
+            return i;
+    return -1;
+}
+
+/* Expand $VAR, ${...}, $(...), `...` and backslash escapes in a here-doc
+ * body while keeping newlines and spaces intact. */
+static void hd_expand(const char *in, char *out, int cap)
+{
+    int o = 0;
+    const char *p = in;
+    while (*p != '\0' && o < cap - 1) {
+        if (*p == '\\' && (p[1] == '$' || p[1] == '`' || p[1] == '\\' || p[1] == '\n')) {
+            p++;
+            if (*p == '\n') { p++; continue; }
+            out[o++] = *p++;
+            continue;
+        }
+        if (*p == '$' || *p == '`') {
+            char tok[SH_WORD_MAX];
+            const char *start = p;
+            if (*p == '`') {
+                p++;
+                while (*p != '\0' && *p != '`') {
+                    if (*p == '\\' && p[1] != '\0') p++;
+                    p++;
+                }
+                if (*p == '`') p++;
+            } else if (p[1] == '{') {
+                p += 2; int depth = 1;
+                while (*p != '\0' && depth > 0) {
+                    if (*p == '{') depth++;
+                    else if (*p == '}') depth--;
+                    if (depth > 0) p++;
+                }
+                if (*p == '}') p++;
+            } else if (p[1] == '(') {
+                p += 2; int depth = 1;
+                while (*p != '\0' && depth > 0) {
+                    if (*p == '(') depth++;
+                    else if (*p == ')') depth--;
+                    if (depth > 0) p++;
+                }
+                if (*p == ')') p++;
+            } else if (p[1] != '\0' && (sh_isname((unsigned char)p[1]) ||
+                       sh_isdigit((unsigned char)p[1]) || p[1] == '?' ||
+                       p[1] == '#' || p[1] == '$' || p[1] == '!' || p[1] == '@' ||
+                       p[1] == '*')) {
+                p++;
+                if (sh_isdigit((unsigned char)*p) ||
+                    *p == '?' || *p == '#' || *p == '$' || *p == '!' ||
+                    *p == '@' || *p == '*')
+                    p++;
+                else
+                    while (sh_isname((unsigned char)*p)) p++;
+            } else {
+                out[o++] = *p++;
+                continue;
+            }
+            int tl = (int)(p - start);
+            if (tl >= (int)sizeof tok) tl = (int)sizeof tok - 1;
+            for (int k = 0; k < tl; k++) tok[k] = start[k];
+            tok[tl] = '\0';
+            char val[SH_FIELD_MAX];
+            val[0] = '\0';
+            expand_single(tok, val, (int)sizeof val);
+            for (int k = 0; val[k] != '\0' && o < cap - 1; k++)
+                out[o++] = val[k];
+            continue;
+        }
+        out[o++] = *p++;
+    }
+    out[o] = '\0';
+}
+
+/* Rewrite `<<EOF`, `<<-EOF`, `<<'EOF'` and `<<"EOF"` into an input redirection
+ * to a private tmpfs file and consume the body lines after the command's
+ * newline.  Returns 0 on success, -1 on an unterminated body. */
+static int hd_prepare(const char *in, char *out, int cap)
+{
+    int o = 0;
+    int pend_id[8], pend_strip[8], np = 0;
+    char pend_delim[8][64];
+    const char *p = in;
+    int quote = 0;
+    while (*p != '\0') {
+        char c = *p;
+        if (quote) {
+            if (o < cap - 1) out[o++] = c;
+            if (c == '\\' && quote == '"' && p[1] != '\0') {
+                p++;
+                if (o < cap - 1) out[o++] = *p;
+                p++;
+                continue;
+            }
+            if ((quote == '\'' && c == '\'') || (quote == '"' && c == '"'))
+                quote = 0;
+            p++;
+            continue;
+        }
+        if (c == '\\' && p[1] != '\0') {
+            if (o < cap - 1) out[o++] = c;
+            p++;
+            if (o < cap - 1) out[o++] = *p;
+            p++;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            if (o < cap - 1) out[o++] = c;
+            p++;
+            continue;
+        }
+        if (c == '#' && (p == in || p[-1] == ' ' || p[-1] == '\t' ||
+                         p[-1] == '\n' || p[-1] == ';' || p[-1] == '&' ||
+                         p[-1] == '|')) {
+            while (*p != '\0' && *p != '\n') {
+                if (o < cap - 1) out[o++] = *p;
+                p++;
+            }
+            continue;
+        }
+        if (c == '<' && p[1] == '<' && p[2] != '<') {
+            const char *q = p + 2;
+            int strip = 0;
+            if (*q == '-') { strip = 1; q++; }
+            while (*q == ' ' || *q == '\t') q++;
+            char delim[64]; int dl = 0; int quoted = 0;
+            while (*q != '\0' && *q != ' ' && *q != '\t' && *q != '\n' &&
+                   *q != ';' && *q != '&' && *q != '|' && *q != '<' && *q != '>') {
+                if (*q == '\'' || *q == '"') {
+                    char qc = *q++;
+                    quoted = 1;
+                    while (*q != '\0' && *q != qc) {
+                        if (dl < 63) delim[dl++] = *q;
+                        q++;
+                    }
+                    if (*q == qc) q++;
+                } else if (*q == '\\' && q[1] != '\0') {
+                    quoted = 1; q++;
+                    if (dl < 63) delim[dl++] = *q;
+                    q++;
+                } else {
+                    if (dl < 63) delim[dl++] = *q;
+                    q++;
+                }
+            }
+            delim[dl] = '\0';
+            if (dl == 0 || hd_count >= HD_MAX) {
+                /* leave the operator untouched; the normal parser reports it */
+                while (p < q && o < cap - 1) out[o++] = *p++;
+                continue;
+            }
+            int id = hd_count++;
+            hd_path_for(id, hd_path[id], (int)sizeof hd_path[id]);
+            hd_body[id][0] = '\0';
+            hd_quoted[id] = quoted;
+            if (np < 8) {
+                pend_id[np] = id;
+                pend_strip[np] = strip;
+                int z = 0;
+                while (delim[z] && z < 63) { pend_delim[np][z] = delim[z]; z++; }
+                pend_delim[np][z] = '\0';
+                np++;
+            }
+            /* redirect to the private body file */
+            if (o < cap - 2) { out[o++] = '<'; out[o++] = ' '; }
+            for (int z = 0; hd_path[id][z] && o < cap - 1; z++) out[o++] = hd_path[id][z];
+            p = q;
+            continue;
+        }
+        if (o < cap - 1) out[o++] = c;
+        if (c == '\n' && np > 0) {
+            /* bodies follow this line, in declaration order */
+            for (int k = 0; k < np; k++) {
+                int id = pend_id[k];
+                for (;;) {
+                    if (*p == '\0') {
+                        hd_body[id][wc_strlen(hd_body[id])] = '\0';
+                        hd_write(id);
+                        out[o] = '\0';
+                        return -1;
+                    }
+                    const char *ls = p;
+                    while (*p != '\0' && *p != '\n') p++;
+                    int ll = (int)(p - ls);
+                    const char *lcheck = ls;
+                    int lclen = ll;
+                    if (pend_strip[k]) {
+                        while (lclen > 0 && *lcheck == '\t') { lcheck++; lclen--; }
+                    }
+                    int pdl = (int)wc_strlen(pend_delim[k]);
+                    int is_end = (lclen == pdl);
+                    for (int z = 0; is_end && z < pdl; z++)
+                        if (lcheck[z] != pend_delim[k][z]) is_end = 0;
+                    if (is_end) {
+                        if (*p == '\n') p++;
+                        break;
+                    }
+                    int bl = (int)wc_strlen(hd_body[id]);
+                    const char *bc = ls;
+                    int bcl = ll;
+                    if (pend_strip[k]) {
+                        while (bcl > 0 && *bc == '\t') { bc++; bcl--; }
+                    }
+                    for (int z = 0; z < bcl && bl < HD_BODY_MAX - 2; z++)
+                        hd_body[id][bl++] = bc[z];
+                    if (*p == '\n' && bl < HD_BODY_MAX - 2)
+                        hd_body[id][bl++] = '\n';
+                    hd_body[id][bl] = '\0';
+                    if (*p == '\n') p++;
+                    if (*p == '\0') {
+                        hd_write(id);
+                        out[o] = '\0';
+                        return -1;
+                    }
+                }
+                hd_write(id);
+            }
+            np = 0;
+        }
+        p++;
+    }
+    out[o] = '\0';
+    if (np > 0)
+        return -1;
+    return 0;
+}
+
 static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD_MAX])
 {
     for (int i = 0; i < nr; i++) {
         const char *t = targets[i];
         switch (rs[i].type) {
         case R_IN: {
+            int hdi = hd_find_path(t);
+            if (hdi >= 0 && !hd_quoted[hdi]) {
+                static char hdexp[HD_BODY_MAX];
+                hd_expand(hd_body[hdi], hdexp, (int)sizeof hdexp);
+                int hl = (int)wc_strlen(hdexp);
+                for (int z = 0; z < hl && z < HD_BODY_MAX - 1; z++)
+                    hd_body[hdi][z] = hdexp[z];
+                hd_body[hdi][hl < HD_BODY_MAX ? hl : HD_BODY_MAX - 1] = '\0';
+                hd_write(hdi);
+            }
             long fd = wc_open(t);
             if (fd < 0) {
                 err2("sh: ", t, ": cannot open");
@@ -2746,6 +3112,16 @@ static int builtin_set(int argc, char **argv)
     for (; i < argc; i++) {
         if (wc_streq(argv[i], "-e")) errexit = 1;
         else if (wc_streq(argv[i], "+e")) errexit = 0;
+        else if ((wc_streq(argv[i], "-o") || wc_streq(argv[i], "+o")) && i + 1 < argc) {
+            int on = wc_streq(argv[i], "-o");
+            const char *opt = argv[++i];
+            if (wc_streq(opt, "pipefail")) pipefail_flag = on;
+            else if (wc_streq(opt, "errexit")) errexit = on;
+            else {
+                err2("sh: set: invalid option name: ", opt, "");
+                return 2;
+            }
+        }
         else if (wc_streq(argv[i], "-u")) { /* accepted */ }
         else if (wc_streq(argv[i], "+u")) { /* accepted */ }
         else if (wc_streq(argv[i], "--")) {
@@ -3104,6 +3480,168 @@ static int builtin_source(int argc, char **argv)
     return run_script_text(scratch);
 }
 
+static int is_builtin_forward(const char *name);
+static int lookup_function_forward(const char *name);
+
+static int builtin_alias(int argc, char **argv)
+{
+    if (argc < 2) {
+        for (int i = 0; i < SH_ALIAS_MAX; i++) {
+            if (!aliases[i].used)
+                continue;
+            out_str(STDOUT_FILENO, aliases[i].name);
+            out_str(STDOUT_FILENO, "='");
+            out_str(STDOUT_FILENO, aliases[i].val);
+            out_str(STDOUT_FILENO, "'\n");
+        }
+        return 0;
+    }
+    int rc = 0;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        const char *eq = find_ch(a, '=');
+        if (eq != 0) {
+            char nm[VAR_NAME];
+            int l = (int)(eq - a);
+            if (l <= 0 || l >= VAR_NAME) {
+                err2("sh: alias: invalid name: ", a, "");
+                rc = 1;
+                continue;
+            }
+            for (int k = 0; k < l; k++) nm[k] = a[k];
+            nm[l] = '\0';
+            if (alias_set(nm, eq + 1) != 0) {
+                err_str("sh: alias: table full\n");
+                rc = 1;
+            }
+        } else {
+            int idx = alias_find(a);
+            if (idx < 0) {
+                err2("sh: alias: ", a, ": not found");
+                rc = 1;
+            } else {
+                out_str(STDOUT_FILENO, aliases[idx].name);
+                out_str(STDOUT_FILENO, "='");
+                out_str(STDOUT_FILENO, aliases[idx].val);
+                out_str(STDOUT_FILENO, "'\n");
+            }
+        }
+    }
+    return rc;
+}
+
+static int builtin_unalias(int argc, char **argv)
+{
+    if (argc < 2) {
+        err_str("sh: unalias: usage: unalias [-a] NAME...\n");
+        return 2;
+    }
+    int rc = 0;
+    for (int i = 1; i < argc; i++) {
+        if (wc_streq(argv[i], "-a")) {
+            for (int k = 0; k < SH_ALIAS_MAX; k++) {
+                aliases[k].used = 0;
+                aliases[k].name[0] = '\0';
+                aliases[k].val[0] = '\0';
+            }
+            continue;
+        }
+        if (alias_find(argv[i]) < 0) {
+            err2("sh: unalias: ", argv[i], ": not found");
+            rc = 1;
+        } else {
+            alias_remove(argv[i]);
+        }
+    }
+    return rc;
+}
+
+static int find_in_path(const char *name, char *out, int cap)
+{
+    if (name == 0 || name[0] == '\0')
+        return 0;
+    if (find_ch(name, '/') != 0) {
+        if (wc_access(name, WC_X_OK) != 0)
+            return 0;
+        copy_bounded(out, cap, name);
+        return 1;
+    }
+    const char *path = var_get("PATH");
+    if (path == 0 || path[0] == '\0')
+        path = "/bin:/sbin:/usr/bin:/usr/sbin";
+    const char *p = path;
+    while (*p != '\0') {
+        const char *colon = find_ch(p, ':');
+        int dl = colon ? (int)(colon - p) : (int)wc_strlen(p);
+        char cand[SH_WORD_MAX];
+        int o = 0;
+        if (dl == 0) {
+            cand[o++] = '.';
+            cand[o++] = '/';
+        } else {
+            for (int k = 0; k < dl && o < SH_WORD_MAX - 2; k++)
+                cand[o++] = p[k];
+            if (o == 0 || cand[o - 1] != '/')
+                cand[o++] = '/';
+        }
+        for (const char *s = name; *s != '\0' && o < SH_WORD_MAX - 1; s++)
+            cand[o++] = *s;
+        cand[o] = '\0';
+        if (wc_access(cand, WC_X_OK) == 0) {
+            copy_bounded(out, cap, cand);
+            return 1;
+        }
+        if (colon == 0)
+            break;
+        p = colon + 1;
+    }
+    return 0;
+}
+
+static int builtin_type(int argc, char **argv)
+{
+    int rc = 0;
+    for (int i = 1; i < argc; i++) {
+        const char *n = argv[i];
+        int ai = alias_find(n);
+        if (ai >= 0) {
+            out_str(STDOUT_FILENO, n);
+            out_str(STDOUT_FILENO, " is aliased to '");
+            out_str(STDOUT_FILENO, aliases[ai].val);
+            out_str(STDOUT_FILENO, "'\n");
+        } else if (lookup_function_forward(n) >= 0) {
+            out_str(STDOUT_FILENO, n);
+            out_str(STDOUT_FILENO, " is a shell function\n");
+        } else if (is_builtin_forward(n)) {
+            out_str(STDOUT_FILENO, n);
+            out_str(STDOUT_FILENO, " is a shell builtin\n");
+        } else {
+            char path[SH_WORD_MAX];
+            if (find_in_path(n, path, (int)sizeof path)) {
+                out_str(STDOUT_FILENO, n);
+                out_str(STDOUT_FILENO, " is ");
+                out_str(STDOUT_FILENO, path);
+                out_str(STDOUT_FILENO, "\n");
+            } else {
+                err2("sh: type: ", n, ": not found");
+                rc = 1;
+            }
+        }
+    }
+    return rc;
+}
+
+static void exec_external(int argc, char **argv);
+
+static int builtin_exec(int argc, char **argv)
+{
+    if (argc < 2)
+        return 0;
+    exec_external(argc - 1, argv + 1);
+    return 127;
+}
+
+static int is_builtin_forward(const char *name);
 static int is_builtin(const char *name)
 {
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
@@ -3117,7 +3655,15 @@ static int is_builtin(const char *name)
            wc_streq(name, "continue") || wc_streq(name, "set") ||
            wc_streq(name, "shift") || wc_streq(name, "trap") ||
            wc_streq(name, "eval") || wc_streq(name, "source") ||
-           wc_streq(name, ".") || wc_streq(name, "wait");
+           wc_streq(name, ".") || wc_streq(name, "wait") ||
+           wc_streq(name, "alias") || wc_streq(name, "unalias") ||
+           wc_streq(name, "type") || wc_streq(name, "command") ||
+           wc_streq(name, "exec");
+}
+
+static int is_builtin_forward(const char *name)
+{
+    return is_builtin(name);
 }
 
 static int run_builtin(int argc, char **argv)
@@ -3146,6 +3692,37 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "eval")) return builtin_eval(argc, argv);
     if (wc_streq(n, "source") || wc_streq(n, ".")) return builtin_source(argc, argv);
     if (wc_streq(n, "wait")) return builtin_wait(argc, argv);
+    if (wc_streq(n, "alias")) return builtin_alias(argc, argv);
+    if (wc_streq(n, "unalias")) return builtin_unalias(argc, argv);
+    if (wc_streq(n, "type")) return builtin_type(argc, argv);
+    if (wc_streq(n, "exec")) return builtin_exec(argc, argv);
+    if (wc_streq(n, "command")) {
+        if (argc >= 2 && wc_streq(argv[1], "-v")) {
+            int rc = 0;
+            for (int i = 2; i < argc; i++) {
+                const char *cn = argv[i];
+                int ai = alias_find(cn);
+                char path[SH_WORD_MAX];
+                if (ai >= 0) {
+                    out_str(STDOUT_FILENO, "alias ");
+                    out_str(STDOUT_FILENO, cn);
+                    out_str(STDOUT_FILENO, "='");
+                    out_str(STDOUT_FILENO, aliases[ai].val);
+                    out_str(STDOUT_FILENO, "'\n");
+                } else if (is_builtin(cn) || lookup_function_forward(cn) >= 0) {
+                    out_str(STDOUT_FILENO, cn);
+                    out_str(STDOUT_FILENO, "\n");
+                } else if (find_in_path(cn, path, (int)sizeof path)) {
+                    out_str(STDOUT_FILENO, path);
+                    out_str(STDOUT_FILENO, "\n");
+                } else {
+                    rc = 1;
+                }
+            }
+            return rc;
+        }
+        return 0;
+    }
     return 127;
 }
 
@@ -3255,6 +3832,7 @@ static void check_pending_signal(void)
     }
 }
 
+static int lookup_function_forward(const char *name);
 static int lookup_function(const char *name)
 {
     return func_find(name);
@@ -3317,6 +3895,11 @@ struct asg {
     char val[SH_FIELD_MAX];
 };
 
+static int lookup_function_forward(const char *name)
+{
+    return lookup_function(name);
+}
+
 static int exec_simple(int si, int cond_mode)
 {
     had_cmdsub = 0;
@@ -3339,6 +3922,22 @@ static int exec_simple(int si, int cond_mode)
                     expand_single(vraw, asgs[nasg].val, SH_FIELD_MAX);
                     nasg++;
                 }
+                continue;
+            }
+            char atext[SH_FIELD_MAX];
+            if (valid_name(raw) && alias_lookup_resolve(raw, atext, (int)sizeof atext, 0)) {
+                static char atoks[16][SH_FIELD_MAX];
+                int nt = shc_split_fields(atext, &atoks[0][0], SH_FIELD_MAX, 16);
+                for (int t = 0; t < nt; t++) {
+                    expand_word_mode(atoks[t], &xw_tmp, 0);
+                    for (int k = 0; k < xw_tmp.n; k++) {
+                        if (xw_tmp.f[k].glob && has_glob_chars(xw_tmp.f[k].s))
+                            cmd_add_glob(argv, &argc, SH_ARGS_MAX, xw_tmp.f[k].s);
+                        else
+                            cmd_add_arg(argv, &argc, SH_ARGS_MAX, xw_tmp.f[k].s);
+                    }
+                }
+                saw_cmd = 1;
                 continue;
             }
         }
@@ -3379,7 +3978,19 @@ static int exec_simple(int si, int cond_mode)
         return status;
     }
 
-    int isfn = lookup_function(argv[0]);
+    int skip_fn = 0;
+    if (wc_streq(argv[0], "command")) {
+        if (argc >= 2 && wc_streq(argv[1], "-v"))
+            return run_builtin(argc, argv);
+        if (argc < 2)
+            return 0;
+        for (int k = 1; k < argc; k++)
+            argv[k - 1] = argv[k];
+        argc--;
+        argv[argc] = 0;
+        skip_fn = 1;
+    }
+    int isfn = skip_fn ? -1 : lookup_function(argv[0]);
     int isbi = is_builtin(argv[0]);
 
     if (isfn >= 0) {
@@ -3540,6 +4151,7 @@ static int exec_pipeline(int ni, int cond_mode)
     if (interactive_shell)
         (void)wc_tcsetpgrp(0, first_pid);
     int last_code = 0;
+    int codes[SH_MAX_STAGES];
     for (int k = 0; k < ns; k++) {
         int code = 0;
         long r;
@@ -3548,12 +4160,19 @@ static int exec_pipeline(int ni, int cond_mode)
         } while (r == WC_EAGAIN);
         if (r == pids[ns - 1] || k == ns - 1)
             last_code = code;
+        codes[k] = status_from_code(code);
     }
     if (interactive_shell)
         (void)wc_tcsetpgrp(0, shell_pgid);
     if (last_code < 0)
         out_str(STDOUT_FILENO, "\n");
-    return status_from_code(last_code);
+    int ret = status_from_code(last_code);
+    if (pipefail_flag) {
+        for (int k = 0; k < ns; k++)
+            if (codes[k] != 0)
+                ret = codes[k];
+    }
+    return ret;
 }
 
 static int exec_background(int ni)
@@ -3864,7 +4483,15 @@ static int run_script_text(const char *text)
     int saved_ncitems = ncitems;
     int saved_ngredirs = ngredirs;
     int saved_nspool = nspool;
-    int root = parse_script_text(text);
+    int saved_hd = hd_count;
+    int root;
+    int hd_bad = 0;
+    if (hd_prepare(text, hd_src, (int)sizeof hd_src) < 0) {
+        root = -1;
+        hd_bad = 1;
+    } else {
+        root = parse_script_text(hd_src);
+    }
     if (root < 0) {
         nnodes = saved_nnodes;
         nscmds = saved_nscmds;
@@ -3873,7 +4500,12 @@ static int run_script_text(const char *text)
         ncitems = saved_ncitems;
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
+        for (int h = saved_hd; h < hd_count; h++)
+            wc_unlink(hd_path[h]);
+        hd_count = saved_hd;
         last_status = 2;
+        if (hd_bad)
+            err_str("sh: syntax error: unterminated here-document\n");
         return 2;
     }
     int st = exec_node(root, 0);
@@ -3889,6 +4521,9 @@ static int run_script_text(const char *text)
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
     }
+    for (int h = saved_hd; h < hd_count; h++)
+        wc_unlink(hd_path[h]);
+    hd_count = saved_hd;
     return st;
 }
 

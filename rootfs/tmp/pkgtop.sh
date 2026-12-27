@@ -29,6 +29,32 @@ check top_header "$(head -n 1 /tmp/top.out)" "top - WindClone"
 check top_uptime "$(grep -c uptime: /tmp/top.out)" 1
 check top_proc "$(tail -n 1 /tmp/top.out | cut -d' ' -f1)" "top:"
 check top_processes "$(grep -c processes /tmp/top.out)" 1
+check ps_cpu_col "$(grep -c '%CPU' /tmp/ps.out)" 1
+check ps_rss_col "$(grep -c 'RSS' /tmp/ps.out)" 1
+cpuhog > /tmp/hog.out 2>&1 &
+hogpid=$!
+sleep 2
+ps > /tmp/ps2.out
+top -b -n 2 -d 1 > /tmp/top2.out
+kill -9 $hogpid 2>/dev/null
+v=$(awk '$7=="cpuhog"{exit}' /tmp/ps2.out)
+r=$(awk '$7=="cpuhog"{print $5" "$6}' /tmp/ps2.out | head -n 1)
+echo "pkgtop: ps cpuhog [%CPU RSS]=[$r]"
+p=${r%% *}
+m=${r##* }
+case "$p" in ""|0|0.0) r=zero;; *) r=nonzero;; esac
+check ps_cpu_live "$r" nonzero
+case "$m" in ""|0) r=zero;; *) r=nonzero;; esac
+check ps_rss_live "$r" nonzero
+r=$(awk '$7=="cpuhog"{print $5" "$6}' /tmp/top2.out | tail -n 1)
+echo "pkgtop: top cpuhog [%CPU RSS]=[$r]"
+p=${r%% *}
+m=${r##* }
+case "$p" in ""|0|0.0) r=zero;; *) r=nonzero;; esac
+check top_cpu_live "$r" nonzero
+case "$m" in ""|0) r=zero;; *) r=nonzero;; esac
+check top_rss_live "$r" nonzero
+check top_second_header "$(grep -c 'top - WindClone' /tmp/top2.out)" 2
 if [ $bad = 0 ]; then
     echo "pkgtop: ALL OK ($ok checks)"
 else

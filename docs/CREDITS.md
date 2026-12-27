@@ -483,6 +483,15 @@ l'hote via redirection de ports SLIRP, fermeture ordonnee, table vide).
 | Composant | Source | Licence | Role et modifications |
 | --- | --- | --- | --- |
 | gumbo-parser 0.10.1 | https://github.com/google/gumbo-parser (archive v0.10.1.tar.gz) | Apache-2.0, Copyright 2010 Google Inc. (texte dans `vendor/gumbo/COPYING`) | Analyseur HTML5 libre, copie non modifiee dans `vendor/gumbo/`. Portage freestanding : `src/browser/gumbo_port.c` (arene 512 Kio, malloc/free, chaines) et en-tetes de compatibilite `vendor/gumbo/shim/`. Utilise par `g_build_dom()` dans `src/browser/browser_gfx.c`. |
+
+## Base Unix 0.1.635
+
+Aucun code tiers nouveau n'est ajoute dans ce lot. Les modifications de
+`top`, `ps`, `find`, `sh`, du VFS/montages et les commandes `sha1sum`, `cal`,
+`nohup`, `mount`, `umount`, `sort -h` sont ecrites pour ce depot (MIT) ou
+reprises du propre code MIT WindClone des branches locales precedentes. Les
+applets toybox 0.8.12 (0BSD) de `/bin/tb` et les composants deja credites
+restent inchanges et couverts par les sections precedentes.
 ## Gestionnaire de paquets .wcpkg, apt et winget (0.1.634)
 
 Format `.wcpkg` v1, coeur `src/user/wcpkg_core.h` (SHA-256 FIPS 180-4, base64,

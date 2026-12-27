@@ -77,7 +77,7 @@ Virtual files and directories generated on every read from live kernel state
 | `/proc/self` | Dynamic symbolic link to `/proc/<current pid>`; `/proc/self/status`, `/proc/self/cmdline` etc. work through it |
 | `/proc/version` | Kernel name and WindClone version |
 | `/proc/filesystems` | Filesystem names understood by the VFS |
-| `/proc/mounts` | Mount table: `tmpfs / tmpfs rw`, `initrd / initrd ro`, `proc /proc proc rw`, `sysfs /sys sysfs rw`, plus one `/dev/fatN <letter>:/ <fat type> rw` line per mounted FAT volume |
+| `/proc/mounts` | Mount table: `tmpfs / tmpfs rw`, `initrd / initrd ro`, `proc /proc proc rw`, `sysfs /sys sysfs rw`, `/tmp` (`tmpfs`), `/dev` (`devtmpfs`), one `/dev/fatN <letter>:/ <fat type> rw` line per mounted FAT volume, plus the live runtime tmpfs mounts added by `mount` (0.1.635) |
 | `/proc/processes` | Snapshot table: PID, PPID, state and name |
 | `/proc/<pid>/` | One directory per live process, listed with `/proc/*` |
 | `/proc/<pid>/status` | Name, state, pid, ppid, group, uid/gid, VmSize/VmRSS |
@@ -272,8 +272,8 @@ the shared library loader, `/bin/texttest` covers `sed` and `grep`
 
 ## `/bin/sh`
 
-`src/user/sh.c` is a freestanding POSIX-style shell (0.1.594) compiled like
-every other C program in userland. It parses a script into an AST (fixed
+`src/user/sh.c` is a freestanding POSIX-style shell (0.1.594, completed in
+0.1.635) compiled like every other C program in userland. It parses a script into an AST (fixed
 pools, no malloc) and runs it in the same process model (fork/exec/wait,
 pipes, process groups). It supports:
 
@@ -284,7 +284,8 @@ pipes, process groups). It supports:
   `$@`, `$*`, `shift`, `$0`, `$$`, `$!`, and `local NAME=VALUE` (saved and
   restored on return, recursive calls up to depth 8);
 - quoting: `'...'`, `"..."`, backslash; field splitting of unquoted
-  expansions on spaces/tabs/newlines (the `IFS` variable is not consulted);
+  expansions follows `IFS` (spaces/tabs/newlines by default, empty `IFS` keeps
+  the expansion whole, Ascii `IFS=:` splits on colons; 0.1.635);
   `*`, `?`, `[..]` globbing through `readdir`, sorted like POSIX shells;
 - expansions: `$NAME`, `${NAME}`, `${NAME:-def}`, `${NAME:=def}`,
   `${NAME:+alt}`, `${NAME:?msg}`, `${#NAME}`, `${NAME#pat}`,
@@ -295,13 +296,20 @@ pipes, process groups). It supports:
   assignments `= += -= ...`, variables by name and `$`-prefixed values);
 - variables, `export NAME=VALUE`, `unset`, prefix assignments
   `VAR=val cmd`, environment passed to children;
-- redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1` on simple commands,
-  functions, builtins, brace groups and subshells;
+- redirections `>`, `>>`, `<`, `2>`, `2>>`, `2>&1` and here-documents
+  (`<<EOF`, `<<-EOF`, quoted delimiter `<<'EOF'`; 0.1.635) on simple commands,
+  functions, builtins, brace groups and subshells. A here-document body is
+  stored during script preprocessing (up to 16 bodies of 2048 bytes each) and
+  expanded at redirection time when the delimiter is unquoted; `<<-` strips
+  leading tabs;
 - pipelines up to 8 stages (`a | b | c`) and lists `;`, newline, `&&`, `||`;
 - `set -e` (`errexit`, with the POSIX exceptions for conditions of
   `if`/`while`/`until`, `&&`/`||` left operands and negated commands),
-  `set -x` traces if accepted by `set`, `$?` exit status of every command
-  and of command substitution assignments;
+  `set -o pipefail` (pipeline status is the last non-zero stage), `set -x`
+  traces if accepted by `set`, `$?` exit status of every command and of
+  command substitution assignments;
+- aliases (`alias NAME=VALUE`, `alias`, `unalias NAME`), `type`, `command`,
+  `exec` (0.1.606, kept in 0.1.635);
 - `exit [N]`, `eval`, `. file` / `source file` (read from the VFS);
 - `trap 'cmd' EXIT` (also INT/TERM/HUP handlers), run on shell exit and at
   the end of a command-substitution subshell;
@@ -315,14 +323,21 @@ pipes, process groups). It supports:
   loading `/etc/profile`.
 
 Proof: the pure helpers (`src/user/sh_core.h`: wildcard matching, pattern
-trimming, arithmetic evaluator, field splitting) are covered by
-`tests/cxx/sh_core_test.c` (`sh_core_test`, 52 checks), and the complete shell
+trimming, arithmetic evaluator, IFS field splitting) are covered by
+`tests/cxx/sh_core_test.c` (`sh_core_test`, 57 checks), and the complete shell
 binary is compiled a second time for the host (`-DWC_HOST`) with a POSIX
 syscall shim in `tests/host/wc_host.c` and launcher `tests/host/sh_host.c`;
-`tests/host/sh_tests.sh` runs 41 scripted cases against it (`make test-cxx`,
-target `build/sh_host`). `rootfs/tmp/shelltest.sh` exercises 22 checks inside
+`tests/host/sh_tests.sh` runs 57 scripted cases against it (`make test-cxx`,
+target `build/sh_host`). `rootfs/tmp/shelltest.sh` exercises 31 checks inside
 the ISO through the QEMU scenario `shelltest` (`tools/qemu/qemu-desktop.py`,
-wrapper `tools/tests/shell-e2e.py`).
+capture `captures/shelltest-0.1.635.png`). The kernel executes `#!` scripts
+directly (one optional interpreter argument, 126-byte line limit).
+
+Limits: here-documents are prepared by script preprocessing, so an
+interactive shell waits for the body only inside `sh -c`, a script file or
+stdin input; `<<EOF` bodies are limited to 2048 bytes and 16 pending bodies.
+The shell does not implement `${NAME:off:len}`, full POSIX job notifications
+or locale-aware character classes.
 
 ## Python: `/bin/mpy` (MicroPython 1.24.1)
 
@@ -411,7 +426,8 @@ New Unix tools added by the Unix base:
   rewrites each named file in place through a temporary sibling (up to
   256 KiB, tmpfs files only; read-only initrd files fail with an error and
   stay untouched)
-- `ps` (PID, PPID, state, name), `kill [-SIGNAL] PID...`
+- `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
+  KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
   is a real pattern-action language (0.1.545), not a wrapper around another
   tool: the engine is `src/user/awk_core.h` and the command wrapper is
@@ -472,10 +488,16 @@ New Unix tools added by the Unix base:
   par virgules, avec `-R`) en plus de l'octal.
 - `date +FORMAT` implemente `%Y %y %m %d %e %H %M %S %j %A %a %B %b %u %w
   %F %T %D %% %n %t`.
-- `find` gagne un mode POSIX : `find CHEMIN... [-name GLOB] [-type f|d|l]
-  [-mtime N] [-print] [-exec CMD... \;]` (parcours recursif trie, jusqu'a
-  8 niveaux) ; sans option ni chemin, l'ancien `find [/i] [/n] [/v] chaine`
-  de cmd reste intact.
+- `find` (0.1.635) : mode POSIX complet `find CHEMIN... [predicats]` avec
+  `-name/-iname/-path` (motifs `* ? [...]`), `-type f|d|l`, `-mtime`/`-atime`
+  (`N`, `+N`, `-N` en jours, lus dans `wc_stat.mtime`/`atime`), `-newer REF`,
+  `-perm` (octal, `-MODE`, `/MODE`), `-size` (`c`, `b`, `k`, `M`, `+/-`),
+  `-empty`, `-maxdepth`, `-mindepth`, `-not`/`!`, `-o`, `-exec CMD... ;`
+  (fork/exec, `{}` remplace le chemin), `-print`, `-print0` ; parcours trie,
+  11 niveaux, 64 entrees par repertoire. Un premier operande qui est un
+  repertoire existant, `.` ou toute option `-...` selectionne le mode POSIX.
+  L'ancien `find [/i] [/n] [/v] chaine [fichiers...]` de cmd reste intact,
+  y compris sur stdin (`... | find motif`).
 - `md5sum` et `sha256sum` (applets du binaire multi-appels `cu`) calculent
   l'empreinte en flux et affichent `<hex>  <fichier>` (ou `-` pour stdin).
   `tests/host/coreutils_tests.sh` (20 controles) compile les memes sources
@@ -490,12 +512,15 @@ New Unix tools added by the Unix base:
   (copie le script du depot vers `/tmp/pkg/bin/NOM`, chmod 0755, journal
   `/tmp/pkg/installed`), `pkg installed`, `pkg remove NOM`. Le depot livre
   deux paquets d'exemple, `hello` et `demo`.
-- `top` (`top` ou `top -b -n N`) lit l'etat reel du noyau : `/proc/uptime`,
-  `/proc/meminfo`, table `proc_list` (PID, PPID, etat, nom) et affiche un
-  instantane (ou N avec une seconde d'intervalle). `ps` reste la liste de la
-  table des processus du noyau. Le scenario QEMU `pkgtop` execute
-  `rootfs/tmp/pkgtop.sh` (12 controles : depot, installation, execution du
-  paquet, desinstallation, en-tetes `ps` et `top`).
+- `top` (0.1.635) lit l'etat reel du noyau : `/proc/uptime`, `/proc/meminfo`,
+  `SYS_PROC_LIST`, `SYS_PROC_INFO` (`cpu_ticks`, pages mappees) et
+  `SYS_TICKS`. Chaque ligne donne PID, PPID, etat, priorite, `%CPU` calcule
+  entre deux echantillons (ou depuis le demarrage au premier) et RSS en Kio
+  (`pages * 4`). Options `-b`, `-n N` (1..50), `-d SEC` (1..60),
+  `-o cpu|mem|pid|name`, `-r`. `ps` affiche les memes valeurs live
+  (`  PID  PPID STAT PRI  %CPU    RSS NAME`). Le scenario QEMU `pkgtop`
+  execute `rootfs/tmp/pkgtop.sh` (19 controles : depot, paquet, en-tetes et
+  valeurs non nulles de `cpuhog` vues par `ps` et `top -n 2 -d 1`).
 
 ### Gestionnaire de paquets winget et apt (0.1.634)
 
@@ -870,6 +895,62 @@ adaptées de **toybox 0.8.12** (licence 0BSD, voir `docs/CREDITS.md` et
 
 Preuve : `tests/host/toybox_tests.sh` (hôte, via `build/tb_host`) et
 `rootfs/tmp/toytest.sh` (ISO, scénario QEMU `toytools`).
+
+## Base Unix 0.1.635 (issue #95)
+
+Lot coherent, sans code tiers nouveau (tout est MIT WindClone ; les applets
+toybox 0.8.12 de `/bin/tb` restent creditees plus bas).
+
+- **Processus** : `top` et `ps` affichent le `%CPU` (tics noyau
+  `cpu_ticks` / `wc_ticks()`) et le RSS (pages mappees * 4 Kio) reels, jamais
+  des constantes. `top_core.h` isole le calcul et le tri, verifie par
+  `tests/cxx/top_test.c` (15 controles).
+- **`find`** : tous les predicats demandes (`-mtime`, `-atime`, `-newer`,
+  `-perm`, `-type`, `-size`, `-exec`, `-print0`, plus `-name/-iname/-path`,
+  `-empty`, `-not`, `-o`, `-maxdepth/-mindepth`). `wc_stat` porte maintenant
+  un vrai champ `atime` (tmpfs, initrd, `stat` hote), mis a jour a chaque
+  lecture dans le VFS.
+- **`/bin/sh`** : ici-documents (`<<EOF`, `<<-EOF`, delimiteur cite ou non,
+  expansion au moment de la redirection), `IFS`, alias/`unalias`, `type`,
+  `command`, `exec`, `set -o pipefail`, taches en arriere-plan (`&`, `$!`,
+  `jobs`, `fg`, `bg`, `wait`), `trap`, codes de retour, `set -e`. Le noyau
+  reconnait `#!` pour executer directement un script executable.
+- **Systeme de fichiers** : `/dev/null`, `/dev/zero`, `/dev/full`,
+  `/dev/random`, `/dev/urandom` (noeuds caracteres virtuels : ecriture
+  ignoree pour null, lecture infinie pour zero, ENOSPC pour full, octets du
+  generateur noyau pour random/urandom) ; liens durs et symboliques ; le
+  noyau applique modes et uid/gid (un fichier `000` est refuse en lecture au
+  compte normal) ; `/proc/mounts` liste `/tmp` (tmpfs) et `/dev`
+  (devtmpfs) en plus des montages FAT existants. `mount -t tmpfs [SOURCE]
+  CIBLE` ajoute un point de montage reel dans la table du noyau
+  (`SYS_MOUNT` 111), `umount CIBLE` (`SYS_UMOUNT` 112) retire l'entree et
+  purge les fichiers situes sous le point de montage.
+- **Commandes ajoutees** : `sha1sum` (empreinte SHA-1 en flux, attendu
+  `a9993e36...d89d` pour `abc`), `cal [MOIS ANNEE]` (calendrier gregorien
+  avec annees bissextiles), `nohup` (ignore SIGHUP, ajoute la sortie a
+  `nohup.out`), `sort -h` (tri par taille lisible `9K < 10K < 1M`), plus
+  `mount` et `umount`. Les applets toybox et `cu` de main restent presents.
+
+Preuves QEMU sur l'ISO `windclone-0.1.635.iso` :
+`coreutils` -> `rootfs/tmp/coreutilstest.sh` 49 controles `ALL OK`
+(`captures/coreutils-0.1.635.png` et `.log`), `pkgtop` ->
+`rootfs/tmp/pkgtop.sh` 19 controles `ALL OK`, avec `ps cpuhog [%CPU RSS]`
+et `top cpuhog [%CPU RSS]` non nuls dans le journal
+(`captures/pkgtop-0.1.635.png` et `.log`), `shelltest` ->
+`rootfs/tmp/shelltest.sh` 31 controles `ALL OK`
+(`captures/shelltest-0.1.635.png` et `.log`). `make test-cxx` et
+`tests/host/coreutils_tests.sh` (20 controles) sont verts.
+
+Limites honnetes : les montages runtime partagent le meme magasin tmpfs du
+noyau ; la table de montages ajoute un nom et `umount` purge les entrees sous
+le point de montage, ce n'est pas une instance de systeme de fichiers
+separee avec quota propre. `mount` n'accepte que `tmpfs` (et liste tout via
+`/proc/mounts`), `umount` ne connait ni `-l` reel ni monteur paresseux.
+`nohup` redirige toujours vers `nohup.out` dans le repertoire courant. Les
+ici-documents ne poursuivent pas encore la saisie interactive apres une
+ligne `<<EOF` tapee au clavier. `find` s'arrete a 11 niveaux et 64 entrees
+par repertoire ; les motifs `[...]` gerent plages et negation mais pas les
+classes POSIX `[[:alpha:]]`.
 
 ## What remains
 

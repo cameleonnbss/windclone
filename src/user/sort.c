@@ -37,6 +37,7 @@
  */
 #include "wcstr.h"
 #include "utools.h"
+#include "cu_core.h"
 
 #define SORT_MAX        32768
 #define SORT_PATH_MAX   40
@@ -296,7 +297,7 @@ void _start(int argc, char **argv)
     /* POSIX mode when any option or a non-absolute operand is given:
      * sort [-n] [-r] [-u] [-k N] [FILE...] over lines up to 160 bytes. */
     {
-        int posix = 0, pn = 0, pr = 0, pu = 0, pk = 0;
+        int posix = 0, pn = 0, pr = 0, pu = 0, pk = 0, ph = 0;
         for (int a = 1; a < argc; a++) {
             if (argv[a][0] == '-' && argv[a][1] != '\0') posix = 1;
             else if (argv[a][0] != '/') posix = 1;
@@ -314,6 +315,7 @@ void _start(int argc, char **argv)
                     if (c == 'n') pn = 1;
                     else if (c == 'r') pr = 1;
                     else if (c == 'u') pu = 1;
+                    else if (c == 'h') ph = 1;
                     else if (c == 'k') {
                         pk = 1;
                         if (argv[a][k + 1]) {
@@ -395,7 +397,10 @@ void _start(int argc, char **argv)
                             f++;
                         }
                     }
-                    if (pn) {
+                    if (ph) {
+                        long xv = cub_human_key(x), yv = cub_human_key(y);
+                        c = xv < yv ? -1 : xv > yv ? 1 : 0;
+                    } else if (pn) {
                         long xv = 0, yv = 0;
                         int xs = 1, ys = 1;
                         if (*x == '-') { xs = -1; x++; }

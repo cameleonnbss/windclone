@@ -9,6 +9,7 @@
 #include "procfs.h"
 #include "wcabi.h"
 #include "proc.h"
+#include "mount.h"
 #include "pmm.h"
 #include "timer.h"
 #include "version.h"
@@ -820,9 +821,23 @@ static unsigned generate(char *out, unsigned cap, const char *path)
          * store the VFS can answer from; FAT volumes use their drive path
          * (for example D:/) as the mount point. */
         sj(&b, "tmpfs / tmpfs rw 0 0\n");
+        sj(&b, "tmpfs /tmp tmpfs rw 0 0\n");
         sj(&b, "initrd / initrd ro 0 0\n");
         sj(&b, "proc /proc proc rw 0 0\n");
         sj(&b, "sysfs /sys sysfs rw 0 0\n");
+        sj(&b, "devtmpfs /dev devtmpfs rw 0 0\n");
+        for (int mi = 0; mi < mount_count(); mi++) {
+            const struct wc_mount *mm = mount_at(mi);
+            if (mm == NULL || strcmp(mm->path, "/") == 0 ||
+                strcmp(mm->path, "/tmp") == 0)
+                continue;
+            sj(&b, mm->type);
+            sj(&b, " ");
+            sj(&b, mm->path);
+            sj(&b, " ");
+            sj(&b, mm->type);
+            sj(&b, mm->readonly ? " ro 0 0\n" : " rw 0 0\n");
+        }
         int nv = volume_count();
         for (int i = 0; i < nv; i++) {
             struct wc_volume_info vi;

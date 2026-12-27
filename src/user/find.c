@@ -127,6 +127,11 @@ static void say_pid(unsigned n)
  * set. Empty pattern or one longer than the line can never match, so those
  * short-circuit — a zero-length search string would otherwise "match" every
  * line, which is not what anyone typing `find ""` means. */
+static void f_err(const char *s)
+{
+    wc_write(STDERR_FILENO, s, (unsigned long)wc_strlen(s));
+}
+
 static int line_has(unsigned start, unsigned len)
 {
     unsigned i, j;
@@ -337,180 +342,453 @@ static unsigned long scan_one(unsigned long len)
     return printed;
 }
 
+/* --- complete POSIX find mode (0.1.634) -------------------------------- */
+enum fkind {
+    FK_NAME = 1, FK_INAME, FK_PATH, FK_TYPE, FK_MTIME, FK_ATIME, FK_NEWER,
+    FK_PERM, FK_SIZE, FK_EMPTY, FK_PRINT, FK_PRINT0, FK_EXEC
+};
+struct fpoint { int neg; int kind; const char *arg; long num; int cmp; int exec_a, exec_e; };
+#define FP_FACTORS 16
+#define FP_CLAUSES 8
+struct fclause { int n; struct fpoint f[FP_FACTORS]; };
+struct fopts {
+    struct fclause c[FP_CLAUSES];
+    int nc;
+    int maxdepth, mindepth;
+    int actions;
+    int rc;
+};
+static struct fopts fopt;
+static long fnow;
+static char fnames[12][64][64];
+
+static void f_zero(void *p, unsigned n)
+{
+    char *z = (char *)p;
+    for (unsigned i = 0; i < n; i++) z[i] = 0;
+}
+
+static long find_now(void)
+{
+    struct wc_rtc r;
+    if (wc_rtc(&r) != 0)
+        return 0;
+    int yr = r.year2 <= 69 ? 2000 + r.year2 : 1900 + r.year2;
+    long days = 0;
+    for (int y = 1970; y < yr; y++)
+        days += (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
+    static const int md[12] = {0,31,59,90,120,151,181,212,243,273,304,334};
+    days += md[(r.month > 0 && r.month <= 12) ? r.month - 1 : 0] + r.day - 1;
+    if (yr % 4 == 0 && r.month > 2) days++;
+    return days * 86400L + r.hour * 3600L + r.minute * 60L + r.second;
+}
+
+static int f_strcmp(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static int f_glob(const char *pat, const char *s, int fold)
+{
+    const char *star = 0, *ss = 0;
+    while (*s != '\0') {
+        char pc = *pat, sc = *s;
+        if (fold) {
+            if (pc >= 'A' && pc <= 'Z') pc = (char)(pc + 32);
+            if (sc >= 'A' && sc <= 'Z') sc = (char)(sc + 32);
+        }
+        if (*pat == '?') { s++; pat++; }
+        else if (*pat == '[') {
+            int neg = 0, hit = 0;
+            const char *q = pat + 1;
+            if (*q == '!' || *q == '^') { neg = 1; q++; }
+            while (*q != '\0' && *q != ']') {
+                char a = *q, b = a;
+                if (q[1] == '-' && q[2] != '\0' && q[2] != ']') {
+                    b = q[2]; q += 2;
+                }
+                char cc = *s;
+                if (fold) {
+                    if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                    if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+                    if (cc >= 'A' && cc <= 'Z') cc = (char)(cc + 32);
+                }
+                if (cc >= a && cc <= b) hit = 1;
+                q++;
+            }
+            if (*q == ']') q++;
+            if (hit == neg) return 0;
+            s++; pat = q;
+        }
+        else if (*pat == '*') { star = pat++; ss = s; }
+        else if (*pat != '\0' && pc == sc) { pat++; s++; }
+        else if (star) { pat = star + 1; s = ++ss; }
+        else return 0;
+    }
+    while (*pat == '*') pat++;
+    return *pat == '\0';
+}
+
+static int f_is_empty_dir(const char *path)
+{
+    struct wc_dirent de;
+    for (unsigned long i = 0; i < 512; i++) {
+        if (wc_readdir(path, i, &de) != 0) break;
+        if (de.name[0] == '\0' || wc_streq(de.name, ".") || wc_streq(de.name, ".."))
+            continue;
+        return 0;
+    }
+    return 1;
+}
+
+static int f_exec(const char *cur, int a, int e, char **argv)
+{
+    static char cmdpath[UT_PATH_MAX];
+    static char args[32][UT_PATH_MAX];
+    char *ea[34];
+    int n = 0;
+    for (int k = a; k < e && n < 32; k++) {
+        const char *src = argv[k];
+        if (wc_streq(src, "{}")) {
+            args[n][0] = '\0';
+            int o = 0;
+            while (cur[o] && o < UT_PATH_MAX - 1) { args[n][o] = cur[o]; o++; }
+            args[n][o] = '\0';
+        } else {
+            int o = 0;
+            for (int p = 0; src[p] && o < UT_PATH_MAX - 4; p++) {
+                if (src[p] == '{' && src[p + 1] == '}') {
+                    for (int q = 0; cur[q] && o < UT_PATH_MAX - 1; q++)
+                        args[n][o++] = cur[q];
+                    p++;
+                } else {
+                    args[n][o++] = src[p];
+                }
+            }
+            args[n][o] = '\0';
+        }
+        ea[n] = args[n];
+        n++;
+    }
+    if (n == 0) return 0;
+    ea[n] = 0;
+    const char *cmd = ea[0];
+    if (cmd[0] != '/') {
+        ut_join(cmdpath, sizeof cmdpath, "/bin", cmd);
+        cmd = cmdpath;
+    }
+    long pid = wc_fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        wc_exec(cmd, n, ea, 0);
+        wc_exit(127);
+    }
+    int code = 0;
+    while (wc_waitpid(pid, &code, 0) == WC_EAGAIN)
+        ;
+    return 1;
+}
+
+static int f_perm_match(const struct wc_stat *st, const char *spec)
+{
+    unsigned mode = st->mode & 07777u;
+    int kind = 0;
+    if (*spec == '-') { kind = 1; spec++; }
+    else if (*spec == '/') { kind = 2; spec++; }
+    unsigned m = 0;
+    int any = 0;
+    while (*spec >= '0' && *spec <= '7') {
+        m = (m << 3) | (unsigned)(*spec - '0');
+        spec++;
+        any = 1;
+    }
+    if (!any) return 0;
+    if (kind == 1) return (mode & m) == m;
+    if (kind == 2) return (mode & m) != 0;
+    return mode == m;
+}
+
+static int f_size_match(const struct wc_stat *st, const char *spec)
+{
+    int cmp = 0;
+    if (*spec == '+') { cmp = 1; spec++; }
+    else if (*spec == '-') { cmp = -1; spec++; }
+    long n = 0; int digits = 0;
+    while (*spec >= '0' && *spec <= '9') { n = n * 10 + (*spec - '0'); spec++; digits++; }
+    if (!digits) return 0;
+    unsigned long unit = 512;
+    if (*spec == 'c') unit = 1;
+    else if (*spec == 'k') unit = 1024;
+    else if (*spec == 'M') unit = 1024 * 1024;
+    else if (*spec == 'b') unit = 512;
+    unsigned long long val = unit == 1 ? st->size
+        : (st->size + unit - 1) / unit;
+    if (cmp > 0) return val > (unsigned long long)n;
+    if (cmp < 0) return val < (unsigned long long)n;
+    return val == (unsigned long long)n;
+}
+
+static int f_time_match(uint64_t when, const char *spec)
+{
+    int cmp = 0;
+    if (*spec == '+') { cmp = 1; spec++; }
+    else if (*spec == '-') { cmp = -1; spec++; }
+    long n = 0; int digits = 0;
+    while (*spec >= '0' && *spec <= '9') { n = n * 10 + (*spec - '0'); spec++; digits++; }
+    if (!digits) return 0;
+    long age = fnow - (long)when;
+    if (age < 0) age = 0;
+    long days = age / 86400L;
+    if (cmp > 0) return days > n;
+    if (cmp < 0) return days < n;
+    return days == n;
+}
+
+static int f_eval_clause(const struct fclause *cl, const char *path,
+                         const char *base, const struct wc_stat *st,
+                         char **argv)
+{
+    for (int i = 0; i < cl->n; i++) {
+        const struct fpoint *p = &cl->f[i];
+        int r = 1;
+        unsigned t = st->mode & 0170000;
+        switch (p->kind) {
+        case FK_NAME: r = f_glob(p->arg, base, 0); break;
+        case FK_INAME: r = f_glob(p->arg, base, 1); break;
+        case FK_PATH: r = f_glob(p->arg, path, 0); break;
+        case FK_TYPE: r = (p->arg[0] == 'f' && t == 0100000) ||
+                          (p->arg[0] == 'd' && t == 0040000) ||
+                          (p->arg[0] == 'l' && t == 0120000); break;
+        case FK_MTIME: r = f_time_match(st->mtime, p->arg); break;
+        case FK_ATIME: r = f_time_match(st->atime, p->arg); break;
+        case FK_NEWER: r = (long)st->mtime > p->num; break;
+        case FK_PERM: r = f_perm_match(st, p->arg); break;
+        case FK_SIZE: r = f_size_match(st, p->arg); break;
+        case FK_EMPTY: r = (t == 0100000 && st->size == 0) ||
+                           (t == 0040000 && f_is_empty_dir(path)); break;
+        case FK_PRINT:
+            wc_write(STDOUT_FILENO, path, (unsigned long)wc_strlen(path));
+            wc_write(STDOUT_FILENO, "\n", 1);
+            r = 1; break;
+        case FK_PRINT0:
+            wc_write(STDOUT_FILENO, path, (unsigned long)wc_strlen(path));
+            wc_write(STDOUT_FILENO, "\0", 1);
+            r = 1; break;
+        case FK_EXEC:
+            r = f_exec(path, p->exec_a, p->exec_e, argv);
+            break;
+        }
+        if (p->neg) r = !r;
+        if (!r) return 0;
+    }
+    return 1;
+}
+
+static void f_eval(const struct fopts *o, const char *path,
+                   const struct wc_stat *st, char **argv)
+{
+    const char *base = path;
+    for (const char *q = path; *q; q++)
+        if (*q == '/') base = q + 1;
+    int any = 0;
+    for (int i = 0; i < o->nc; i++) {
+        if (f_eval_clause(&o->c[i], path, base, st, argv)) { any = 1; break; }
+    }
+    (void)any;
+}
+
+static void f_walk(struct fopts *o, const char *path, int depth, char **argv)
+{
+    struct wc_stat st;
+    if (wc_lstat(path, &st) != 0) {
+        f_err("find: cannot stat '");
+        f_err(path);
+        f_err("'\n");
+        o->rc = 1;
+        return;
+    }
+    if (depth >= o->mindepth)
+        f_eval(o, path, &st, argv);
+    if ((st.mode & 0170000) != 0040000 || depth >= o->maxdepth || depth >= 11)
+        return;
+    int n = 0;
+    struct wc_dirent de;
+    for (unsigned long i = 0; i < 512 && n < 64; i++) {
+        if (wc_readdir(path, i, &de) != 0) break;
+        if (de.name[0] == '\0' || wc_streq(de.name, ".") || wc_streq(de.name, ".."))
+            continue;
+        int k = 0;
+        while (de.name[k] && k < 63) { fnames[depth][n][k] = de.name[k]; k++; }
+        fnames[depth][n][k] = '\0';
+        n++;
+    }
+    for (int i = 1; i < n; i++) {
+        char key[64];
+        int z = 0;
+        while (fnames[depth][i][z]) { key[z] = fnames[depth][i][z]; z++; }
+        key[z] = '\0';
+        int j = i - 1;
+        while (j >= 0 && f_strcmp(fnames[depth][j], key) > 0) {
+            z = 0;
+            while (fnames[depth][j][z]) { fnames[depth][j + 1][z] = fnames[depth][j][z]; z++; }
+            fnames[depth][j + 1][z] = '\0';
+            j--;
+        }
+        z = 0;
+        while (key[z]) { fnames[depth][j + 1][z] = key[z]; z++; }
+        fnames[depth][j + 1][z] = '\0';
+    }
+    for (int i = 0; i < n; i++) {
+        char child[UT_PATH_MAX];
+        ut_join(child, sizeof child, path, fnames[depth][i]);
+        f_walk(o, child, depth + 1, argv);
+    }
+}
+
+static int f_parse_sign(const char *s, long *num)
+{
+    int sign = 0;
+    if (*s == '+') { sign = 1; s++; }
+    else if (*s == '-') { sign = -1; s++; }
+    long v = 0; int any = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; any = 1; }
+    if (!any) return 0;
+    *num = v;
+    return sign;
+}
+
+static int find_posix_main(int argc, char **argv)
+{
+    f_zero(&fopt, (unsigned)sizeof fopt);
+    fopt.maxdepth = 11;
+    fnow = find_now();
+    int ai = 1;
+    while (ai < argc && argv[ai][0] != '-' && !wc_streq(argv[ai], "!"))
+        ai++;
+    int path_end = ai;
+    int ci = 0;
+    struct fclause *cl = &fopt.c[0];
+    cl->n = 0;
+    int expect_term = 1;
+    while (ai < argc) {
+        const char *a = argv[ai];
+        if (wc_streq(a, "-o") || wc_streq(a, "-or")) {
+            ci++;
+            if (ci >= FP_CLAUSES) { f_err("find: expression too complex\n"); return 2; }
+            cl = &fopt.c[ci];
+            cl->n = 0;
+            expect_term = 1;
+            ai++;
+            continue;
+        }
+        if (wc_streq(a, "-a") || wc_streq(a, "-and")) { expect_term = 1; ai++; continue; }
+        int neg = 0;
+        if (wc_streq(a, "!") || wc_streq(a, "-not")) { neg = 1; ai++; a = argv[ai]; if (!a) break; }
+        if (wc_streq(a, "-maxdepth") && ai + 1 < argc) {
+            long v = 0; if (f_parse_sign(argv[ai + 1], &v) >= 0) fopt.maxdepth = (int)v;
+            ai += 2; continue;
+        }
+        if (wc_streq(a, "-mindepth") && ai + 1 < argc) {
+            long v = 0; if (f_parse_sign(argv[ai + 1], &v) >= 0) fopt.mindepth = (int)v;
+            ai += 2; continue;
+        }
+        if (wc_streq(a, "(") || wc_streq(a, ")")) { ai++; continue; }
+        struct fpoint fp;
+        f_zero(&fp, (unsigned)sizeof fp);
+        fp.neg = neg;
+        if (wc_streq(a, "-name") && ai + 1 < argc) { fp.kind = FK_NAME; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-iname") && ai + 1 < argc) { fp.kind = FK_INAME; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-path") && ai + 1 < argc) { fp.kind = FK_PATH; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-type") && ai + 1 < argc) { fp.kind = FK_TYPE; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-mtime") && ai + 1 < argc) { fp.kind = FK_MTIME; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-atime") && ai + 1 < argc) { fp.kind = FK_ATIME; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-newer") && ai + 1 < argc) {
+            struct wc_stat rst;
+            if (wc_stat(argv[ai + 1], &rst) != 0) {
+                f_err("find: cannot stat '-newer' file\n");
+                return 2;
+            }
+            fp.kind = FK_NEWER; fp.num = (long)rst.mtime; ai += 2;
+        }
+        else if (wc_streq(a, "-perm") && ai + 1 < argc) { fp.kind = FK_PERM; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-size") && ai + 1 < argc) { fp.kind = FK_SIZE; fp.arg = argv[ai + 1]; ai += 2; }
+        else if (wc_streq(a, "-empty")) { fp.kind = FK_EMPTY; ai++; }
+        else if (wc_streq(a, "-print")) { fp.kind = FK_PRINT; fopt.actions = 1; ai++; }
+        else if (wc_streq(a, "-print0")) { fp.kind = FK_PRINT0; fopt.actions = 1; ai++; }
+        else if (wc_streq(a, "-exec")) {
+            int ea = ai + 1, ee = ea;
+            while (ee < argc && !wc_streq(argv[ee], ";")) ee++;
+            if (ee >= argc) { f_err("find: -exec needs ';'\n"); return 2; }
+            fp.kind = FK_EXEC; fp.exec_a = ea; fp.exec_e = ee; fopt.actions = 1;
+            ai = ee + 1;
+        }
+        else {
+            f_err("find: unknown predicate '");
+            f_err(a);
+            f_err("'\n");
+            return 2;
+        }
+        if (cl->n >= FP_FACTORS) { f_err("find: expression too complex\n"); return 2; }
+        cl->f[cl->n] = fp;
+        cl->n++;
+        expect_term = 0;
+        (void)expect_term;
+    }
+    fopt.nc = ci + 1;
+    for (int i = 0; i < fopt.nc; i++) {
+        if (fopt.c[i].n == 0) fopt.c[i].n = 1, fopt.c[i].f[0].kind = 1, fopt.c[i].f[0].arg = "";
+    }
+    if (!fopt.actions) {
+        struct fclause *last = &fopt.c[fopt.nc - 1];
+        if (last->n >= FP_FACTORS) { f_err("find: expression too complex\n"); return 2; }
+        f_zero(&last->f[last->n], (unsigned)sizeof last->f[0]);
+        last->f[last->n].kind = FK_PRINT;
+        last->n++;
+        fopt.actions = 1;
+    }
+    if (path_end == 1) {
+        /* No path operand: search "." like POSIX find. */
+        f_walk(&fopt, ".", 0, argv);
+    } else {
+        for (int i = 1; i < path_end; i++) {
+            struct wc_stat st;
+            if (wc_lstat(argv[i], &st) != 0) {
+                f_err("find: '");
+                f_err(argv[i]);
+                f_err("': No such file or directory\n");
+                fopt.rc = 1;
+                continue;
+            }
+            f_walk(&fopt, argv[i], 0, argv);
+        }
+    }
+    return fopt.rc;
+}
+
 void _start(int argc, char **argv)
 {
-    /* POSIX mode: find PATH... [-name GLOB] [-type f|d|l] [-mtime N] [-exec CMD... ;] */
+    /* POSIX mode detection (0.1.634): options, paths or '.' select it. */
     {
         int posix = 0;
         for (int a = 1; a < argc; a++)
-            if (argv[a][0] == '-')
+            if (argv[a][0] == '-' || wc_streq(argv[a], "!"))
                 posix = 1;
-        if (argc > 1 && (argv[1][0] == '.' && argv[1][1] == '\0'))
+        if (argc > 1 && argv[1][0] == '.' && argv[1][1] == '\0')
             posix = 1;
-        if (argc > 1 && argv[1][0] == '/' && !wc_streq(argv[1], "/i") &&
-            !wc_streq(argv[1], "/n") && !wc_streq(argv[1], "/v")) {
+        /* A leading operand that is an existing directory selects POSIX find;
+         * anything else (a bare pattern or /i /n /v) stays in the legacy cmd
+         * mode, so `find beta rel.txt` and `find answer /src/hello.c` keep
+         * working.  Any '-' or '!' operand above already selected POSIX mode. */
+        if (argc > 1 && !posix && argv[1][0] != '-' &&
+            !wc_streq(argv[1], "/i") && !wc_streq(argv[1], "/n") &&
+            !wc_streq(argv[1], "/v")) {
             struct wc_stat pst;
             if (wc_stat(argv[1], &pst) == 0 && (pst.mode & 0170000) == 0040000)
                 posix = 1;
         }
-        if (argc > 1 && posix) {
-            static int unused_posix;
-            (void)unused_posix;
-            int a = 1;
-            while (a < argc && argv[a][0] != '-') a++;
-            if (a == 1) { argv[0] = argv[0]; }
-            /* parse predicates once */
-            const char *npat = 0;
-            char typ = 0;
-            int mtime_days = -999;
-            int exec_at = -1, exec_end = -1;
-            for (int q = a; q < argc; q++) {
-                if (wc_streq(argv[q], "-name") && q + 1 < argc) { npat = argv[++q]; }
-                else if (wc_streq(argv[q], "-type") && q + 1 < argc) { typ = argv[++q][0]; }
-                else if (wc_streq(argv[q], "-mtime") && q + 1 < argc) {
-                    int v = 0; ut_parse_uint(argv[++q], &v); mtime_days = v;
-                } else if (wc_streq(argv[q], "-print")) { }
-                else if (wc_streq(argv[q], "-exec")) {
-                    exec_at = q + 1;
-                    int e = exec_at;
-                    while (e < argc && !wc_streq(argv[e], ";")) e++;
-                    exec_end = e;
-                    q = e;
-                }
-            }
-            (void)exec_at; (void)exec_end;
-            /* walk each path operand; pure recursion with a small depth cap */
-            struct { const char *path; int depth; } stack[64];
-            int sp = 0;
-            for (int q = 1; q < a; q++) {
-                char full[UT_PATH_MAX];
-                const char *p0 = argv[q];
-                int k = 0;
-                while (p0[k] && k < (int)sizeof full - 1) { full[k] = p0[k]; k++; }
-                full[k] = 0;
-                if (sp < 64) { stack[sp].path = argv[q]; stack[sp].depth = 0; sp++; }
-            }
-            while (sp > 0) {
-                sp--;
-                const char *cur = stack[sp].path;
-                int depth = stack[sp].depth;
-                struct wc_stat st;
-                if (wc_lstat(cur, &st) != 0)
-                    continue;
-                const char *base = cur;
-                for (int k = 0; cur[k]; k++) if (cur[k] == '/') base = cur + k + 1;
-                int ok = 1;
-                if (npat) {
-                    /* glob: * any run, ? one char */
-                    const char *s = base, *p = npat;
-                    const char *star = 0, *ss = 0;
-                    while (*s) {
-                        if (*p == '?' || *p == *s) { s++; p++; }
-                        else if (*p == '*') { star = p++; ss = s; }
-                        else if (star) { p = star + 1; s = ++ss; }
-                        else { ok = 0; break; }
-                    }
-                    while (ok && *p == '*') p++;
-                    if (ok && *p) ok = 0;
-                }
-                unsigned t = st.mode & 0170000;
-                if (typ == 'f' && t != 0100000) ok = 0;
-                if (typ == 'd' && t != 0040000) ok = 0;
-                if (typ == 'l' && t != 0120000) ok = 0;
-                if (mtime_days != -999) {
-                    struct wc_rtc r;
-                    if (wc_rtc(&r) == 0) {
-                        int yr = r.year2 <= 69 ? 2000 + r.year2 : 1900 + r.year2;
-                        long days = 0;
-                        for (int y = 1970; y < yr; y++)
-                            days += (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) ? 366 : 365;
-                        static const int md[12] = {0,31,59,90,120,151,181,212,243,273,304,334};
-                        days += md[(r.month > 0 && r.month <= 12) ? r.month - 1 : 0] + r.day - 1;
-                        if (yr % 4 == 0 && r.month > 2) days++;
-                        long now = days * 86400L + r.hour * 3600L + r.minute * 60L + r.second;
-                        long age = now - st.mtime;
-                        if (age < 0) age = 0;
-                        if ((int)(age / 86400L) != mtime_days) ok = 0;
-                    } else {
-                        ok = 0;
-                    }
-                }
-                if (ok) {
-                    if (exec_at >= 0 && exec_end > exec_at) {
-                        static char cmdpath[UT_PATH_MAX];
-                        static char *eargv[32];
-                        int en = 0;
-                        for (int e = exec_at; e < exec_end && en < 30; e++)
-                            eargv[en++] = wc_streq(argv[e], "{}") ? (char *)cur : argv[e];
-                        eargv[en] = 0;
-                        const char *cmd = eargv[0];
-                        if (cmd[0] != '/') {
-                            ut_join(cmdpath, sizeof cmdpath, "/bin", cmd);
-                            cmd = cmdpath;
-                        }
-                        long pid = wc_spawn_args(cmd, en, eargv);
-                        if (pid > 0) {
-                            int code = 0;
-                            wc_waitpid(pid, &code, 0);
-                        }
-                    } else {
-                        wc_write(STDOUT_FILENO, cur, (unsigned long)wc_strlen(cur));
-                        wc_write(STDOUT_FILENO, "\n", 1);
-                    }
-                }
-                if (t == 0040000 && depth < 8) {
-                    /* collect children via readdir; push in reverse so output is sorted */
-                    static char found_paths[64][UT_PATH_MAX];
-                    int nc = 0;
-                    struct wc_dirent de;
-                    for (unsigned long i = 0; i < 512 && nc < 64; i++) {
-                        if (wc_readdir(cur, i, &de) != 0)
-                            break;
-                        if (de.name[0] == '\0') continue;
-                        if (de.name[0] == '.' && (de.name[1] == '\0' ||
-                            (de.name[1] == '.' && de.name[2] == '\0'))) continue;
-                        ut_join(found_paths[nc], UT_PATH_MAX, cur, de.name);
-                        nc++;
-                    }
-                    /* simple alphabetical order of children */
-                    for (int x = 1; x < nc; x++) {
-                        char key[UT_PATH_MAX];
-                        int kl = 0;
-                        while (found_paths[x][kl] && kl < UT_PATH_MAX - 1) { key[kl] = found_paths[x][kl]; kl++; }
-                        key[kl] = 0;
-                        int y = x - 1;
-                        while (y >= 0) {
-                            int cmp = 0, cz = 0;
-                            while (found_paths[y][cz] && found_paths[y][cz] == key[cz]) cz++;
-                            cmp = (unsigned char)found_paths[y][cz] - (unsigned char)key[cz];
-                            if (cmp <= 0) break;
-                            int z = 0;
-                            while (found_paths[y][z]) { found_paths[y + 1][z] = found_paths[y][z]; z++; }
-                            found_paths[y + 1][z] = 0;
-                            y--;
-                        }
-                        int z = 0;
-                        while (key[z]) { found_paths[y + 1][z] = key[z]; z++; }
-                        found_paths[y + 1][z] = 0;
-                    }
-                    /* need persistent strings for stack entries; copy into static table */
-                    static char pool[64][UT_PATH_MAX];
-                    static int pool_n;
-                    if (pool_n + nc > 64) pool_n = 0;
-                    for (int x = nc - 1; x >= 0 && sp < 64; x--) {
-                        if (pool_n >= 64) break;
-                        int z = 0;
-                        while (found_paths[x][z]) { pool[pool_n][z] = found_paths[x][z]; z++; }
-                        pool[pool_n][z] = 0;
-                        stack[sp].path = pool[pool_n];
-                        stack[sp].depth = depth + 1;
-                        sp++;
-                        pool_n++;
-                    }
-                }
-            }
-            wc_exit(0);
-        }
+        if (argc > 1 && posix)
+            wc_exit(find_posix_main(argc, argv));
     }
 
     int i;

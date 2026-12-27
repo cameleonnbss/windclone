@@ -363,4 +363,60 @@ static inline int cub_printf(char *out, int cap, const char *fmt,
     return o;
 }
 
+/* ---- human sizes (sort -h, 0.1.605) ----------------------------------- */
+/* Parse a GNU sort -h number: optional sign, digits with optional decimal
+ * part, optional K/M/G/T suffix (1024-based). Returns the value in tenths of
+ * a byte so 1.5K and 1536 compare exactly. Non-numeric input returns 0. */
+static inline long cub_human_key(const char *s)
+{
+    while (*s == ' ' || *s == '\t')
+        s++;
+    int neg = 0;
+    if (*s == '-') { neg = 1; s++; }
+    else if (*s == '+') s++;
+    long whole = 0;
+    while (*s >= '0' && *s <= '9') { whole = whole * 10 + (*s - '0'); s++; }
+    long frac = 0;
+    if (*s == '.') {
+        s++;
+        if (*s >= '0' && *s <= '9') { frac = *s - '0'; s++; }
+    }
+    long mult = 10;                 /* tenths per unit */
+    if (*s == 'K' || *s == 'k') mult *= 1024L;
+    else if (*s == 'M' || *s == 'm') mult *= 1024L * 1024L;
+    else if (*s == 'G' || *s == 'g') mult *= 1024L * 1024L * 1024L;
+    else if (*s == 'T' || *s == 't') mult *= 1024L * 1024L * 1024L * 1024L;
+    long v = whole * mult + (frac * mult) / 10;
+    return neg ? -v : v;
+}
+
+/* ---- calendar helpers (cal, 0.1.605) ---------------------------------- */
+static inline int cub_is_leap(int y)
+{
+    return (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0));
+}
+
+static inline int cub_month_days(int y, int m)
+{
+    static const int md[12] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+    if (m < 1 || m > 12)
+        return 0;
+    if (m == 2 && cub_is_leap(y))
+        return 29;
+    return md[m - 1];
+}
+
+/* Weekday of a Gregorian date, 0 = Sunday .. 6 = Saturday (Sakamoto). */
+static inline int cub_weekday(int y, int m, int d)
+{
+    static const int t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    if (m < 3)
+        y--;
+    int h = (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+    if (h < 0)
+        h += 7;
+    return h;                        /* 0 = Sunday */
+}
+
+
 #endif

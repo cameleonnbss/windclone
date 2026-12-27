@@ -314,6 +314,8 @@
  * "name\tvalue\tdomain\n", 2 delete(idx), 3 clear site(host), 4 clear all. */
 #define SYS_COOKIE_CTL 109  /* (op, a, b, c) -> count/bytes/1/0/-err          */
 #define SYS_WM_CAPTION 110 /* (action) 0 minimise, 1 maximise/restore -> 0/1/-err */
+#define SYS_MOUNT      111 /* (source, target, fstype) -> 0 or -err          */
+#define SYS_UMOUNT     112 /* (target) -> 0 or -err                          */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -412,6 +414,7 @@ struct wc_timeval {
 #define WC_S_IFDIR 0040000u
 #define WC_S_IFREG 0100000u
 #define WC_S_IFLNK 0120000u
+#define WC_S_IFCHR 0020000u
 
 struct wc_stat {
     uint64_t size;
@@ -421,6 +424,7 @@ struct wc_stat {
     uint32_t type;                  /* 0 regular, WC_ENTRY_DIR directory      */
     uint32_t uid;                   /* owner uid (chown)                      */
     uint32_t gid;                   /* owner gid (chown)                      */
+    uint64_t atime;                 /* last access time (Unix seconds)        */
 };
 
 /* File system counters filled by SYS_STATFS (statfs).  Mirrors the fields of

@@ -130,6 +130,8 @@ uint32_t    tmpfs_mode(int idx);
 void        tmpfs_set_mode(int idx, uint32_t mode);
 uint64_t    tmpfs_ctime(int idx);
 void        tmpfs_set_ctime(int idx, uint64_t ctime);
+uint64_t    tmpfs_atime(int idx);
+void        tmpfs_touch_atime(int idx);
 
 /* Numeric owner and group of an entry (chown). */
 uint32_t    tmpfs_uid(int idx);

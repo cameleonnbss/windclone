@@ -9,6 +9,9 @@
 #include "string.h"
 
 static struct wc_mount mounts[WC_MOUNT_MAX];
+static char m_paths[WC_MOUNT_MAX][64];
+static char m_types[WC_MOUNT_MAX][24];
+static char m_devs[WC_MOUNT_MAX][40];
 static int n_mounts;
 static struct wc_inode inodes[WC_INODE_MAX];
 static uint64_t next_ino = 1;
@@ -16,6 +19,9 @@ static uint64_t next_ino = 1;
 void mounts_init(void)
 {
     memset(mounts, 0, sizeof mounts);
+    memset(m_paths, 0, sizeof m_paths);
+    memset(m_types, 0, sizeof m_types);
+    memset(m_devs, 0, sizeof m_devs);
     memset(inodes, 0, sizeof inodes);
     n_mounts = 0;
     next_ino = 1;
@@ -24,17 +30,57 @@ void mounts_init(void)
 int mount_add(const char *path, const char *type, const char *device,
               int readonly)
 {
-    if (path == NULL || type == NULL || n_mounts >= WC_MOUNT_MAX)
+    if (path == NULL || type == NULL)
         return -1;
-    for (int i = 0; i < n_mounts; i++)
+    for (int i = 0; i < WC_MOUNT_MAX; i++)
         if (mounts[i].used && strcmp(mounts[i].path, path) == 0)
             return -1;
-    struct wc_mount *m = &mounts[n_mounts++];
-    m->path = path;
-    m->type = type;
-    m->device = device != NULL ? device : "";
-    m->readonly = readonly;
-    m->used = 1;
+    for (int i = 0; i < WC_MOUNT_MAX; i++) {
+        if (mounts[i].used)
+            continue;
+        struct wc_mount *m = &mounts[i];
+        size_t n = strlen(path);
+        if (n >= sizeof m_paths[i]) n = sizeof m_paths[i] - 1;
+        memcpy(m_paths[i], path, n); m_paths[i][n] = '\0';
+        n = strlen(type);
+        if (n >= sizeof m_types[i]) n = sizeof m_types[i] - 1;
+        memcpy(m_types[i], type, n); m_types[i][n] = '\0';
+        const char *dv = device != NULL ? device : "";
+        n = strlen(dv);
+        if (n >= sizeof m_devs[i]) n = sizeof m_devs[i] - 1;
+        memcpy(m_devs[i], dv, n); m_devs[i][n] = '\0';
+        m->path = m_paths[i];
+        m->type = m_types[i];
+        m->device = m_devs[i];
+        m->readonly = readonly;
+        m->used = 1;
+        n_mounts++;
+        return 0;
+    }
+    return -1;
+}
+
+int mount_remove(const char *path)
+{
+    if (path == NULL)
+        return -1;
+    for (int i = 0; i < WC_MOUNT_MAX; i++) {
+        if (mounts[i].used && strcmp(mounts[i].path, path) == 0) {
+            mounts[i].used = 0;
+            if (n_mounts > 0) n_mounts--;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int mount_exact(const char *path)
+{
+    if (path == NULL)
+        return 0;
+    for (int i = 0; i < WC_MOUNT_MAX; i++)
+        if (mounts[i].used && strcmp(mounts[i].path, path) == 0)
+            return 1;
     return 0;
 }
 
@@ -44,7 +90,14 @@ const struct wc_mount *mount_at(int i)
 {
     if (i < 0 || i >= n_mounts)
         return NULL;
-    return &mounts[i];
+    int seen = 0;
+    for (int k = 0; k < WC_MOUNT_MAX; k++) {
+        if (!mounts[k].used)
+            continue;
+        if (seen++ == i)
+            return &mounts[k];
+    }
+    return NULL;
 }
 
 /* Montage le plus specifique qui couvre `path` (prefixe le plus long). */
@@ -54,7 +107,9 @@ const struct wc_mount *mount_lookup(const char *path)
         return NULL;
     const struct wc_mount *best = NULL;
     size_t best_len = 0;
-    for (int i = 0; i < n_mounts; i++) {
+    for (int i = 0; i < WC_MOUNT_MAX; i++) {
+        if (!mounts[i].used)
+            continue;
         const char *mp = mounts[i].path;
         size_t ml = strlen(mp);
         if (ml == 1 && mp[0] == '/') {
@@ -86,12 +141,7 @@ void mounts_register_fat(void)
         pathbuf[0] = '/'; pathbuf[1] = 'f'; pathbuf[2] = 'a';
         pathbuf[3] = 't'; pathbuf[4] = (char)('0' + i);
         pathbuf[5] = '\0';
-        size_t plen = strlen(pathbuf) + 1;
-        char *pp = (char *)kmalloc(plen);
-        if (pp == NULL)
-            continue;
-        memcpy(pp, pathbuf, plen);
-        mount_add(pp, "fat16", label, 0);
+        mount_add(pathbuf, "fat16", label, 0);
     }
 }
 
@@ -150,7 +200,9 @@ void inode_stats(uint64_t *live, uint64_t *cached)
 
 void mounts_list(void)
 {
-    for (int i = 0; i < n_mounts; i++) {
+    for (int i = 0; i < WC_MOUNT_MAX; i++) {
+        if (!mounts[i].used)
+            continue;
         const struct wc_mount *m = &mounts[i];
         serial_write("mounts: ");
         serial_write(m->path);

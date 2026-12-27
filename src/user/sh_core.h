@@ -554,4 +554,68 @@ static inline int shc_split_fields(const char *val, char *out, int stride, int m
     return n;
 }
 
+/* Field splitting with a caller-supplied IFS string (0.1.606). IFS whitespace
+ * (space, tab, newline present in ifs) collapses and is ignored at the ends;
+ * any other IFS byte is a hard delimiter and adjacent ones produce empty
+ * fields. An empty ifs means no splitting: the whole value is one field. */
+static inline int shc_ifs_member(char c, const char *ifs)
+{
+    for (; *ifs != '\0'; ifs++)
+        if (*ifs == c)
+            return 1;
+    return 0;
+}
+
+static inline int shc_ifs_ws(char c, const char *ifs)
+{
+    if (!shc_ifs_member(c, ifs))
+        return 0;
+    return c == ' ' || c == '\t' || c == '\n';
+}
+
+static inline int shc_split_ifs(const char *val, const char *ifs, char *out,
+                                int stride, int max)
+{
+    if (ifs == 0 || ifs[0] == '\0') {
+        if (max <= 0)
+            return 0;
+        int o = 0;
+        while (val[o] != '\0' && o < stride - 1) {
+            out[o] = val[o];
+            o++;
+        }
+        out[o] = '\0';
+        return 1;
+    }
+    int n = 0;
+    const char *p = val;
+    while (*p != '\0' && shc_ifs_ws(*p, ifs))
+        p++;
+    while (*p != '\0' && n < max) {
+        int o = 0;
+        char *dst = out + n * stride;
+        while (*p != '\0' && !shc_ifs_member(*p, ifs)) {
+            if (o < stride - 1)
+                dst[o++] = *p;
+            p++;
+        }
+        dst[o] = '\0';
+        n++;
+        int had_hard = 0;
+        while (*p != '\0' && shc_ifs_ws(*p, ifs))
+            p++;
+        if (*p != '\0' && shc_ifs_member(*p, ifs)) {
+            had_hard = 1;
+            p++;
+            while (*p != '\0' && shc_ifs_ws(*p, ifs))
+                p++;
+        }
+        if (*p == '\0' && had_hard && n < max) {
+            out[n * stride] = '\0';
+            n++;
+        }
+    }
+    return n;
+}
+
 #endif
