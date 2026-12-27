@@ -197,6 +197,8 @@ def run(proc):
             print("PASS: underground caves and lava lakes generated")
         else:
             fail("caves or lava missing: %r" % cv)
+    check(r"wincraft: water flow \d+,\d+,\d+", "water flows from a spring near spawn", 14, pos)
+    check(r"wincraft: lava flow \d+,\d+,\d+", "lava flows from a spring near spawn", 14, pos)
     if check(r"wincraft: ores(?: \w+=\d+)+", "world logs its ores", 5, pos):
         m2 = wait_for(r"wincraft: ores(?: \w+=\d+)+", 5, pos)
         oc = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", m2.group(0))}

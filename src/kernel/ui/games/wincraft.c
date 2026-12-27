@@ -131,6 +131,10 @@ static uint64_t isqrt64(uint64_t n)
 #define WY 64
 #define SEA_LEVEL 22
 static uint8_t world[WX * WY * WZ];
+/* flowing water and lava: 0 for a source cell, n = steps from the source;
+ * cells are created around the player by flow_tick() */
+static uint8_t flow_lvl[WX * WY * WZ];
+static uint32_t flow_acc;
 static uint8_t biome_map[WX * WZ];       /* biome id per column (step 13) */
 /* door facing per column: direction the player looked when placing the door
  * (0 +x, 1 -x, 2 +z, 3 -z); the two halves of a door share the column */
@@ -484,6 +488,35 @@ static void gen_world(uint32_t seed)
             }
         }
     }
+    /* two springs near the centre of the map: water (max 2 blocks of
+     * horizontal spread) and lava (max 1), so flowing is visible from spawn */
+    {
+        int sx = WX / 2, sz = WZ / 2;
+        static const int woff[8][2] = { {4,0},{-4,0},{0,4},{0,-4},{5,3},{-5,3},{5,-3},{-5,-3} };
+        static const int loff[8][2] = { {0,5},{5,4},{-5,4},{0,-5},{4,-5},{-4,5},{6,0},{-6,0} };
+        for (int pass = 0; pass < 2; pass++) {
+            const int (*off)[2] = pass ? loff : woff;
+            uint8_t liq = pass ? WC_B_LAVA : WC_B_WATER;
+            for (int i = 0; i < 8; i++) {
+                int x = sx + off[i][0], z = sz + off[i][1];
+                if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
+                int top = top_solid(x, z);
+                if (top <= SEA_LEVEL || top + 1 >= WY) continue;
+                uint8_t sb = world[widx(x, top, z)];
+                if (sb != WC_B_GRASS && sb != WC_B_DIRT && sb != WC_B_SAND &&
+                    sb != WC_B_STONE && sb != WC_B_SNOW) continue;
+                if (world[widx(x, top + 1, z)] != WC_B_AIR) continue;
+                if (world[widx(x + 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                    world[widx(x - 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                    world[widx(x, top + 1, z + 1)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                    world[widx(x, top + 1, z - 1)] == (pass ? WC_B_WATER : WC_B_LAVA)) continue;
+                world[widx(x, top + 1, z)] = liq;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < WX * WY * WZ; i++) flow_lvl[i] = 0;
+    flow_acc = 0;
     rebuild_all_faces();
 }
 
@@ -551,6 +584,8 @@ static uint32_t world_seed = 12345;
 
 static void record_edit(int x, int y, int z, uint8_t b)
 {
+    if (x >= 0 && x < WX && y >= 0 && y < WY && z >= 0 && z < WZ)
+        flow_lvl[widx(x, y, z)] = 0;
     for (int i = 0; i < edit_count; i++)
         if (edits[i].x == x && edits[i].y == y && edits[i].z == z) { edits[i].b = b; return; }
     if (edit_count >= MAX_EDITS) edit_count = MAX_EDITS - 1;
@@ -2125,6 +2160,70 @@ static void key_place_or_use(void)
     compute_target();
 }
 
+/* One flow step: water and lava cells within 8 blocks of the player fall
+ * into the air below them, and spread sideways onto solid ground while
+ * their distance from the source stays small (water 3 levels, lava 2).
+ * Every new cell is logged: "wincraft: water flow x,y,z" (or lava). */
+static void flow_tick(void)
+{
+    int pcx = px >> 16, pcz = pz >> 16;
+    int x0 = pcx - 8, x1 = pcx + 8, z0 = pcz - 8, z1 = pcz + 8;
+    if (x0 < 1) x0 = 1;
+    if (z0 < 1) z0 = 1;
+    if (x1 > WX - 2) x1 = WX - 2;
+    if (z1 > WZ - 2) z1 = WZ - 2;
+    int changes = 0;
+    static const int dxs[4] = { 1, -1, 0, 0 };
+    static const int dzs[4] = { 0, 0, 1, -1 };
+    for (int y = 1; y < WY - 1 && changes < 8; y++) {
+        for (int z = z0; z <= z1 && changes < 8; z++) {
+            for (int x = x0; x <= x1 && changes < 8; x++) {
+                int idx = widx(x, y, z);
+                uint8_t b = world[idx];
+                if (b != WC_B_WATER && b != WC_B_LAVA) continue;
+                int lv = flow_lvl[idx];
+                int maxlv = (b == WC_B_WATER) ? 2 : 1;
+                if (lv > maxlv) continue;
+                uint8_t below = world[widx(x, y - 1, z)];
+                if (below == WC_B_AIR) {
+                    /* fall straight down; a falling cell keeps its level */
+                    if (cell_hits_player(x, y - 1, z)) continue;
+                    world[widx(x, y - 1, z)] = b;
+                    flow_lvl[widx(x, y - 1, z)] = (uint8_t)lv;
+                    record_edit(x, y - 1, z, b);
+                    serial_write(b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow ");
+                    serial_write_dec((uint64_t)x); serial_write(",");
+                    serial_write_dec((uint64_t)(y - 1)); serial_write(",");
+                    serial_write_dec((uint64_t)z); serial_write("\n");
+                    rebuild_faces_around(x, z);
+                    light_update_at(x, z);
+                    changes++;
+                    continue;   /* falls first, spreads sideways only when supported */
+                }
+                if (lv >= maxlv) continue;
+                for (int d = 0; d < 4 && changes < 8; d++) {
+                    int nx = x + dxs[d], nz = z + dzs[d];
+                    if (nx < 1 || nx >= WX - 1 || nz < 1 || nz >= WZ - 1) continue;
+                    if (world[widx(nx, y, nz)] != WC_B_AIR) continue;
+                    uint8_t under = world[widx(nx, y - 1, nz)];
+                    if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
+                    if (cell_hits_player(nx, y, nz)) continue;
+                    world[widx(nx, y, nz)] = b;
+                    flow_lvl[widx(nx, y, nz)] = (uint8_t)(lv + 1);
+                    record_edit(nx, y, nz, b);
+                    serial_write(b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow ");
+                    serial_write_dec((uint64_t)nx); serial_write(",");
+                    serial_write_dec((uint64_t)y); serial_write(",");
+                    serial_write_dec((uint64_t)nz); serial_write("\n");
+                    rebuild_faces_around(nx, nz);
+                    light_update_at(nx, nz);
+                    changes++;
+                }
+            }
+        }
+    }
+}
+
 static void update_player(fix dt)
 {
     int fwd_key = keyboard_scancode_down(0x11) || keyboard_scancode_down(0x2C); /* W / Z */
@@ -2175,6 +2274,9 @@ static void update_player(fix dt)
     }
     if (py < 0) { py = 0; pvy = 0; }
     (void)before_y;
+    /* flowing water and lava: one step every 0.4 s */
+    flow_acc += (uint32_t)dt;
+    if (flow_acc >= 26214) { flow_acc = 0; flow_tick(); }
     /* footsteps: one per 1.75 blocks walked on the ground, sound chosen from
      * the block under the feet (step_sound) */
     if (on_ground) {
