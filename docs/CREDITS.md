@@ -502,3 +502,10 @@ desinstallation), `src/user/apt.c`, `src/user/winget.c`, `src/user/wcpkg_db.h`,
 et les tests `tests/cxx/wcpkg_test.c`, `rootfs/tmp/pkgmgr.sh`,
 `tools/tests/pkgmgr-e2e.py` : ecrits pour ce depot (MIT), aucun code tiers
 ajoute. L'editeur `wed` est un programme original, pas une reprise de vi/ed.
+
+
+## Lot Windows 11 0.1.636 (issue #96)
+
+- Aucune nouvelle ressource tierce n'a ete telechargee pour ce lot. Toute l'implementation (Ctrl+Tab, profil libre, volet divise, menu contextuel, persistance /term.ini, scenarios QEMU `termw11`/`termwin` et captures) est du code original WindClone sous licence MIT.
+- Les captures `captures/w11-636-*.png` sont des copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.636 construite localement, converties du PPM brut en PNG par un script original.
+- Les icones et polices de l'interface restent celles deja creditees plus haut ; aucune ressource proprietaire Microsoft ni fichier Mojang n'a ete ajoute.

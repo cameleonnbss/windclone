@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.618)
+# Audit des applications WindClone (0.1.636)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -323,3 +323,13 @@ Sous-lots livrés sur `main`, un par point, avec issue et branche `freebuff/...`
 - **0.1.613 — Barre des tâches (#82)** : ajout d'un bouton Widgets à gauche de la barre et d'un panneau acrylique réel (horloge et date RTC, ville météo configurée, agenda vide), fermeture au clic extérieur. La barre de recherche, les notifications, la zone de notification avec horloge RTC et l'aperçu réel des fenêtres au survol existaient déjà ; validés par `w11fid` (aperçu `wm: tasktip show` + `wm: thumbnail preview win=`) et `lot44keys` (Alt+Tab, Win+D, Win+E, Ctrl+Shift+Esc, Win+L).
 
 Captures réelles de ce lot (QEMU 1024x768, converties en PNG depuis les captures brutes) : `captures/w11-terminal-onglets.png`, `captures/w11-widgets.png`, `captures/w11-barre-apercu.png`, `captures/w11-menu-bureau.png`, `captures/w11-parametres.png`, `captures/w11-explorateur-ruban.png`, `captures/w11-start.png`, `captures/w11-alt-tab.png`.
+
+
+## Lot Windows 11 0.1.636 (issue #96)
+
+- Terminal Windows : onglets multiples, Ctrl+Tab et Ctrl+Shift+Tab, commande `wt`, profils `cmd`, `powershell` et `libre` (custom), menu contextuel complet (Nouvel onglet, Fermer l'onglet, Copier, Coller, Diviser, Tout selectionner, Effacer, Fermer la fenetre), volet divise reel avec deux surfaces independantes, persistance des onglets et de l'historique des commandes dans `/term.ini`. Preuve QEMU : nouveau scenario `termw11` sur l'ISO 0.1.636, deux demarrages, `shell: split open`, `shell: copy none`, `shell: tab cycle next 1/2 cmd`, `shell: tab cycle prev 2/2 custom`, `shell: term restored tabs=2 active=2 hist=3` puis Up/Entree rejoue la commande restauree. Scenario `termwin` rejoue vert.
+- Parametres : pages reelles persistantes (theme, accent, taille d'icones, format d'heure, reseau, comptes, applications, heure et langue) deja presentes ; `settings` rejoue vert sur l'ISO 0.1.636 (theme/accent/taille/format conserves apres redemarrage). La capture `captures/w11-636-parametres.png` montre la fenetre Parametres reelle.
+- Explorateur : navigation, ruban, adresse, tri, copier/couper/coller, renommer, supprimer, corbeille et lecteurs deja presents ; `exribbon` rejoue vert (copie, coupe, collage, renommage, suppression, nouveau dossier, actualisation, tri et affichage). Capture `captures/w11-636-explorateur.png`.
+- Menu Demarrer et barre des taches : epinglage/reepinglage et tuiles persistants (`startpin` vert), menu Demarrer avec recherche et epingles (`start` vert), fenetres groupees et menu de groupe (`taskgroup` vert), apercus au survol et widgets (`w11fid` vert), zone de notification avec horloge RTC et icones. Captures `captures/w11-636-start.png`, `captures/w11-636-taches-groupees.png`, `captures/w11-636-mica-barre.png`.
+- Mica et ombres : la bande de titre blitte le fond d'ecran et applique un flou reel (`gfx_blur_rect`, deux passes) avec teinte Mica/Acrylique ; preuve journal `wm: mica title blur real` et `wm: acrylic title blur real` dans `w11fid`. Les ombres de fenetres existantes sont conservees. Limite honnete : le flou est local a la bande de titre, pas un flou gaussien de toute la surface de la fenetre.
+- Captures reelles du lot : `captures/w11-636-terminal.png`, `captures/w11-636-terminal-onglets.png`, `captures/w11-636-mica-barre.png`, `captures/w11-636-parametres.png`, `captures/w11-636-explorateur.png`, `captures/w11-636-start.png`, `captures/w11-636-taches-groupees.png`.

@@ -75,6 +75,10 @@ void shell_term_close_tab(int i);
 void shell_term_close_active(void);
 void shell_term_clear(void);
 void shell_term_select_all(void);
+void shell_term_cycle(int dir);
+int  shell_term_copy(void);
+void shell_term_split_toggle(void);
+int  shell_term_split_open(void);
 
 /* True when the shell changed something (so the compositor can redraw). */
 int  shell_dirty(void);
