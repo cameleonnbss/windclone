@@ -1974,7 +1974,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"paint: stroke \d+ pixels")
         mon.key("s")                      # save (save-as dialog)
         wait_serial(r"paint: save as \(type name, Enter\)")
-        mon.type_text("test.png")
+        mon.type_text("/docs/test.png")
         mon.key("ret")
         wait_serial(r"paint: png verified sig=89504e47 size=\d+ pixel\(10,10\)=ff0000")
         wait_serial(r"paint: saved docs/test.png \(png\)")
