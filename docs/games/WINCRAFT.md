@@ -756,6 +756,20 @@ barre rapide et HUD ; les textures lointaines passent par les mipmaps fondus.
 
 ![rendu net 0.1.630](captures/wincraft-47-rendu-mipmaps.png)
 
+Captures du lot 0.1.632 (QEMU réel, ISO 0.1.632, converties du PPM 1024×768 par
+`tools/shots/wc-ppm2png.py`) :
+
+- inventaire ouvert (36 cases, grille de fabrication 2×2, curseur sur une
+  pile) : [inventaire à cases](captures/wincraft-48-inventaire-cases.png) ;
+- mode créatif : le joueur vole au-dessus du terrain à la nuit tombée
+  ([vol en créatif](captures/wincraft-49-creatif-vol.png)) ;
+- eau qui s'écoule d'une source près du joueur
+  ([eau](captures/wincraft-50-eau-qui-coule.png)) ;
+- nuit avec la lave qui s'écoule et se propage sur le sol
+  ([nuit et lave](captures/wincraft-51-nuit-lave-mobs.png)) ; les mobs de
+  cette nuit-là sont prouvés par le journal (`mob spawn`, `mob move`), pas
+  par une capture où ils seraient reconnaissables.
+
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
 prises par `tools/tests/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
