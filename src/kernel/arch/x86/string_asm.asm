@@ -113,16 +113,32 @@ memmove:
     lea rcx, [rsi + rdx]
     cmp rdi, rcx
     jae memcpy              ; dst starts at or after src+n
-    ; Overlapping with dst > src: copy backward from the end.
+    ; Overlapping with dst > src: copy backward from the end, 8 bytes at a
+    ; time (v0.1.644). The old byte loop cost ~1 cycle per byte under
+    ; emulation; the qword loop is safe for any distance >= 1 because each
+    ; load happens before the store that overwrites only higher addresses.
     add rsi, rdx
     add rdi, rdx
-.back:
+    cmp rdx, 8
+    jb .back1
+.back8:
+    sub rsi, 8
+    sub rdi, 8
+    mov r8, [rsi]
+    mov [rdi], r8
+    sub rdx, 8
+    cmp rdx, 8
+    jae .back8
+.back1:
+    test rdx, rdx
+    jz .done
+.back_byte:
     dec rsi
     dec rdi
     mov cl, [rsi]
     mov [rdi], cl
     dec rdx
-    jnz .back
+    jnz .back_byte
 .done:
     ret
 

@@ -30,6 +30,15 @@ struct ab_ctx { uint64_t w[22]; };
 static struct ab_ctx ab_ctx_src, ab_ctx_dst;
 extern void ctx_copy_asm(void *dst, const void *src);
 
+/* Reference implementation of the overwriting backward copy (the old C /
+ * byte-loop shape) so the boot log shows the measured gain of the asm path. */
+static void memmove_ref_back(void *dst, const void *src, unsigned n)
+{
+    unsigned char *d = (unsigned char *)dst + n;
+    const unsigned char *s = (const unsigned char *)src + n;
+    while (n--) *--d = *--s;
+}
+
 static void ab_fail(const char *what, unsigned a, unsigned b)
 {
     serial_write("asmbench: FAIL ");
@@ -73,6 +82,16 @@ static void ab_selftest(void)
                 for (unsigned i = 0; i < n; i++)
                     if (ab_src[so + i] != (uint8_t)(i * 17u + 3u))
                         ab_fail("memmove backward", n, i);
+                /* and a 5-byte overlap, so the qword backward path is exercised
+                 * with a distance smaller than one qword. */
+                if (n >= 5) {
+                    for (unsigned i = 0; i < n; i++)
+                        ab_src[so + 5 + i] = (uint8_t)(i * 19u + 11u);
+                    memmove(ab_src + so, ab_src + so + 5, n - 5);
+                    for (unsigned i = 0; i < n - 5; i++)
+                        if (ab_src[so + i] != (uint8_t)(i * 19u + 11u))
+                            ab_fail("memmove backward 5", n, i);
+                }
                 (void)want;
                 /* memset must fill exactly n bytes, no more. */
                 for (unsigned i = 0; i < n + 16; i++)
@@ -197,6 +216,34 @@ void asmproof_boot(void)
     }
     t1 = perf_rdtsc();
     bench_line("ctxcopy", (unsigned)sizeof ab_ctx_src, 4096, t1 - t0);
+
+    /* Overlapping backward copy (scrollback / VFS move): old byte loop vs the
+     * new qword asm path, in the same run. */
+    for (unsigned i = 0; i < 4096; i++) ab_src[i] = (uint8_t)i;
+    t0 = perf_rdtsc();
+    for (int i = 0; i < 256; i++) {
+        memmove_ref_back(ab_src + 1, ab_src, 4096);
+        sink += ab_src[i & 4095];
+    }
+    t1 = perf_rdtsc();
+    uint64_t ref_cyc = t1 - t0;
+    t0 = perf_rdtsc();
+    for (int i = 0; i < 256; i++) {
+        memmove(ab_src + 1, ab_src, 4096);
+        sink += ab_src[i & 4095];
+    }
+    t1 = perf_rdtsc();
+    uint64_t asm_cyc = t1 - t0;
+    serial_write("asmbench: memmove 4096B x256 ref=");
+    serial_write_dec(ref_cyc / 256);
+    serial_write(" cycles/call asm=");
+    serial_write_dec(asm_cyc / 256);
+    serial_write(" cycles/call gain=");
+    if (asm_cyc > 0)
+        serial_write_dec((ref_cyc > asm_cyc ? (ref_cyc - asm_cyc) * 100 / ref_cyc : 0));
+    else
+        serial_write_dec(0);
+    serial_write("%\n");
 
     if (sink == 0x123456789ULL)  /* keep the volatile sink alive */
         serial_write("");

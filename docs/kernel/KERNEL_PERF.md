@@ -702,3 +702,19 @@ Les scripts outils vivent dans `/lib/js` (copiés par `mkinitrd.sh`) :
 `findword.js` (recherche de lignes) et `stats.js` (lignes/mots/octets).
 Le boot les lance via `/bin/sh` (`PYTEST js: 42`, `js stats:`, `js findword:`,
 `js jsonfmt: ok`), marqueurs ajoutés à `tools/tests/test-python.py`.
+
+## Lot 7 — assembleur : memmove arrière sur les chemins critiques (0.1.644)
+
+Les chemins critiques restent en assembleur : démarrage et chargement GDT/TSS,
+saut ring 3, entrées d'interruptions et d'exceptions et chemin rapide des
+appels système (`stubs.asm`), copie de cadre de commutation de contexte
+(`context_asm.asm`) et primitives mémoire (`string_asm.asm`). Le test de
+démarrage vérifie et mesure ces routines.
+
+Dans `string_asm.asm`, `memmove` avec chevauchement arrière (`dst > src`)
+copie désormais par mots de 8 octets au lieu d'octets, avec une queue d'octets
+inchangée. Le boot mesure les deux implémentations dans le même lancement
+(`asmproof.c`) : sur QEMU, copie de 4096 octets décalée de 1 octet, 53487
+cycles/appel pour la boucle d'octets contre 8672 pour la nouvelle version,
+soit 83 % de gain (`asmbench: memmove 4096B ... gain=83%`). Le selftest couvre
+tous les chevauchements de 0 à 257 octets et un décalage de 5 octets.
