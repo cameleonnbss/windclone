@@ -228,3 +228,11 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 - Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
 - Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
 - La version 0.1.615 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+
+## Lot 0.1.618 (fenetre navigateur sans cadre)
+
+- Aucune ressource tierce ajoutee : le champ `frameless` des fenetres
+  programme, l'appel `SYS_WM_CAPTION 110`, le dessin Edge des boutons de
+  fenetre et le scenario `edgechrome` etendu sont du code original WindClone
+  (MIT). litehtml (BSD-3-Clause, Yuri Kobets) et les bibliotheques NetSurf
+  (MIT) restent evalues sans code vendu dans le depot.
