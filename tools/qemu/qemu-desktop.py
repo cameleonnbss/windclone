@@ -2557,12 +2557,59 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(2.0)
         mon.shot("/tmp/wc-youtube-play-1.png")
         # Wait for continuous playback to finish (streaming, bounded memory).
+        # The stream engine ends with "vidplay: stream final ...", the file
+        # engine (local fallback) with "vidplay: done frames=": accept both.
         try:
-            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
+            mark, _ = wait_serial_after(mark, r"vidplay: (done frames=|stream final)", timeout=600)
         except Exception:
             pass
+        time.sleep(0.6)
         mon.shot("/tmp/wc-youtube-play-2.png")
-        print("YOUTUBEPLAY DONE")
+        text = read_log()
+        mfin = re.findall(r"vidplay: stream final pos_ms=(\d+) images=(\d+) decoded=(\d+) audio_samples=(\d+)", text)
+        mdone = re.findall(r"vidplay: done frames=(\d+)", text)
+        if mfin:
+            pos, images, decoded, samples = (int(x) for x in mfin[-1])
+            if pos < 200000 or images < 5000 or decoded != images:
+                raise SystemExit("youtubeplay: flux incomplet pos_ms=%d images=%d decoded=%d"
+                                 % (pos, images, decoded))
+            print("YOUTUBEPLAY OK: flux complet pos_ms=%d images=%d audio_samples=%d"
+                  % (pos, images, samples))
+        elif mdone:
+            print("YOUTUBEPLAY OK: done frames=%s" % mdone[-1])
+        else:
+            raise SystemExit("youtubeplay: ni stream final ni done frames")
+
+    elif sc == "realsearch":
+        # Real search engine results page in the browser window.
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.5)
+        mark = len(read_log())
+        url = "https://html.duckduckgo.com/html/?q=windows+11"
+        mon.type_text(url)
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: navigate " + re.escape(url), timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: (rendered|error|title )", timeout=150)
+        time.sleep(2.5)
+        mon.shot("/tmp/wc-search.png")
+        tail = read_log()[mark:]
+        keep = [l.strip() for l in tail.splitlines()
+                if l.strip().startswith(("browser:", "https:", "tls:", "http:"))]
+        print("REALSEARCH: " + " | ".join(keep[-14:])[:600])
 
     elif sc == "edgeui":
         # Edge-like UI: address suggestions from history/favorites, favicons
@@ -11951,7 +11998,7 @@ MARKERS = {
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
-                    "vidplay: url", "vidplay: done frames="],
+                    "vidplay: url", "vidplay: stream final"],
     "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
                   "vidplay: container mp4 frames 600", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "wm: power shutdown confirm",
@@ -20227,7 +20274,10 @@ def run_edgenav_scenario(iso, shot=None):
     log, monp, qmpp = ("/tmp/wc-edgenav.log", "/tmp/wc-edgenav-mon", "/tmp/wc-edgenav-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64
+    # Edge chrome (0.1.586): tabs 0..26, toolbar 26..60, favourites 60..78,
+    # then the 34px sidebar rail on the left of the page area. The first link
+    # line sits at page y ~22, i.e. canvas (70, 100).
+    lx, ly = ox + 70, oy + 100
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -20253,28 +20303,39 @@ def run_edgenav_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: title Page Un", 60)
         _settings_wait_after(log, mark, r"browser: tab background 2/2", 30)
         _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page Deux", 40)
-        time.sleep(0.5)
+        # The relaunched window slides in (wm: anim open <pid> done): wait for
+        # the animation to finish before clicking inside it.
+        _settings_wait_after(log, mark, r"wm: anim open \d+ done", 30)
+        time.sleep(0.6)
         _shot_png(mon, "/tmp/wc-edgenav-restored.png")
-        # Open the Edge menu (three dots), click Historique (item 3).
+        # Ctrl+Q exits the browser process; its window stays open in the WM
+        # and the relaunched browser opens a cascaded window (+21,+18).
+        ox2, oy2 = ox + 21, oy + 18
+        # Open the Edge menu (three dots, canvas 574,43), click Historique
+        # (row 3 of the menu, canvas 450,117).
         mark = _log_size(log)
-        mon.click(779, 134)
+        mon.click(ox2 + 574, oy2 + 43)
         _settings_wait_after(log, mark, r"browser: menu open", 15)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(686, 197)
+        mon.click(ox2 + 450, oy2 + 117)
         _settings_wait_after(log, mark, r"browser: menu click 3", 15)
         _settings_wait_after(log, mark, r"browser: history page [1-9]", 20)
         time.sleep(0.5)
         _shot_png(mon, "/tmp/wc-edgenav-history.png")
-        # Click the "Effacer l'historique" link (find its line by probing).
+        # Click the "Effacer" link at the top of the history page (page body
+        # starts at canvas y=78; the rail hides page x 0..33, so probe x 44/56).
         cleared = False
-        for dy in range(56, 220, 8):
-            mark = _log_size(log)
-            mon.click(ox + 50, oy + dy)
-            time.sleep(0.5)
-            txt = open(log, "rb").read()[mark:].decode(errors="replace")
-            if "browser: history page 0" in txt:
-                cleared = True
+        for dx in (44, 56):
+            for dy in range(84, 220, 6):
+                mark = _log_size(log)
+                mon.click(ox2 + dx, oy2 + dy)
+                time.sleep(0.4)
+                txt = open(log, "rb").read()[mark:].decode(errors="replace")
+                if "browser: history page 0" in txt:
+                    cleared = True
+                    break
+            if cleared:
                 break
         if not cleared:
             raise SystemExit("edgenav: clear-history link not found")
@@ -29161,7 +29222,7 @@ def main():
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
               "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep",
-              "youtubeplay"):
+              "youtubeplay", "realsearch"):
         # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
         # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
         rtc_base = "2025-01-01T00:00:00"

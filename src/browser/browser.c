@@ -7062,6 +7062,13 @@ static int fetch_url(const char *input, int kind)
         wc_cookie_ctl(3, (long)chost, 0, 0);
         say_url("browser: cookies blocked ", chost);
     }
+    /* Log the navigation kind before the cache lookup: a cached page returns
+     * early below, and back/forward/reload to a cached URL must still say so
+     * (browserreal waits for `browser: back <url>` on a cached page). */
+    if (kind == 0) say_url("browser: navigate ", full);
+    else if (kind == 1) say_url("browser: back ", full);
+    else if (kind == 2) say_url("browser: forward ", full);
+    else say_url("browser: reload ", full);
     if (kind == 3)
         say_url("browser: cache bypass ", full);
     else if (!is_yt && starts(full, "http://") && cache_lookup(full)) {
@@ -7074,10 +7081,6 @@ static int fetch_url(const char *input, int kind)
         cache_reading = 0;
         return 0;
     }
-    if (kind == 0) say_url("browser: navigate ", full);
-    else if (kind == 1) say_url("browser: back ", full);
-    else if (kind == 2) say_url("browser: forward ", full);
-    else say_url("browser: reload ", full);
 
     nav_loading = 1;
     scopy(status, sizeof status, "CHARGEMENT...");
@@ -8251,23 +8254,29 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
         click_mods = 0;
         return;
     }
-    click_mods = 0;
     if (!img_mode) {
         if (y >= GFX_BODY_Y) {
             if (x < 34 || (ui_sidebar && x < 250)) {
-                if (gfx_sidebar_click(x, y)) return;
+                if (gfx_sidebar_click(x, y)) { click_mods = 0; return; }
             }
         }
         if (ui_newtab) {
             if (addr_edit && addr[0] && y >= 192) {
-                if (gfx_sug_click(x, y)) return;
+                if (gfx_sug_click(x, y)) { click_mods = 0; return; }
             }
             gfx_newtab_click(x, y);
+            click_mods = 0;
             return;
         }
     }
-    if (!img_mode && gfx_click(x, y))
-        return;
+    /* click_mods (Ctrl / Shift bits) must stay set for the page's link
+     * handler: Ctrl+click opens a background tab, Shift+click a new window. */
+    {
+        int page_hit = (!img_mode && gfx_click(x, y));
+        click_mods = 0;
+        if (page_hit)
+            return;
+    }
     if (!page_mode || addr_edit || img_mode)
         return;
     if (video_url[0] == '\0' && yt_stream[0] == '\0')
