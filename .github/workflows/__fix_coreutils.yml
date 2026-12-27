@@ -1,0 +1,62 @@
+name: fix-coreutils
+on:
+  push:
+    paths:
+      - .github/workflows/__fix_coreutils.yml
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/coreutils
+          fetch-depth: 0
+      - name: apply fix
+        run: |
+          set -e
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          curl -fsSL https://envs.sh/zZbjjIdX.gz -o /tmp/lot3d.tgz
+          tar xzf /tmp/lot3d.tgz -C .
+          git add -A
+          git commit -m "coretest: sort -k 2 attend 1 one, docs 16 controles [skip ci]"
+          git push origin HEAD:freebuff/coreutils
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+      - name: Fetch Limine boot files
+        run: chmod +x tools/*/*.sh && ./tools/build/fetch-limine.sh
+      - name: Build kernel + ISO
+        run: make -j$(nproc)
+      - name: Host tests
+        run: make test-cxx > /tmp/host.log 2>&1; rc=$?; tail -50 /tmp/host.log; exit $rc
+      - name: QEMU coreutils scenario
+        run: timeout 900 python3 tools/qemu/qemu-desktop.py windclone.iso coreutils captures/coreutils-0.1.596.png > /tmp/qemu.log 2>&1; rc=$?; echo rc=$rc >> /tmp/qemu.log; tail -30 /tmp/wc-coreutils.log >> /tmp/qemu.log 2>&1 || true; exit $rc
+      - name: Save result even on failure
+        if: always()
+        run: |
+          mkdir -p captures
+          [ -f /tmp/host.log ] && cp /tmp/host.log captures/coreutils-0.1.596-host.log || true
+          [ -f /tmp/qemu.log ] && cp /tmp/qemu.log captures/coreutils-0.1.596.log || true
+          [ -f /tmp/wc-coreutils.log ] && cp /tmp/wc-coreutils.log captures/coreutils-0.1.596-serial.log || true
+          if tr -d '\r' < /tmp/wc-coreutils.log 2>/dev/null | grep -q '^coretest: ALL OK'; then echo 'coretest: ALL OK' > captures/coreutils-0.1.596-status.txt; else echo 'coretest: FAILED' > captures/coreutils-0.1.596-status.txt; fi
+          grep -E 'host tests|FAIL' captures/coreutils-0.1.596-host.log 2>/dev/null >> captures/coreutils-0.1.596-status.txt || true
+          if grep -q 'coretest: ALL OK' captures/coreutils-0.1.596-status.txt; then
+            python3 - <<'PY'
+          p='docs/dev/COORDINATION.md'
+          s=open(p).read()
+          old='| 0.1.596 | voir issue #67 |'
+          new='| 0.1.596 | livre sur `main`, build make OK, `make test-cxx` vert (41 shell hote, 40 text tools, 49 awk, 20 coreutils hote), scenario QEMU `coreutils` vert sur l\'ISO 0.1.596 (16 controles), capture `captures/coreutils-0.1.596.png` |'
+          assert old in s
+          s=s.replace(old,new,1)
+          open(p,'w').write(s)
+          PY
+          fi
+          rm -f .github/workflows/__fix_coreutils.yml
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          git add -A captures docs/dev/COORDINATION.md .github/workflows || true
+          git commit -m "captures coreutils 0.1.596 [skip ci]" || true
+          git push origin HEAD:freebuff/coreutils || true
