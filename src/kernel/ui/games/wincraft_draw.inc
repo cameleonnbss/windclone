@@ -1008,7 +1008,7 @@ static void render_world(int ww, int wh)
         int nd = chunk_ndoor[ci];
         for (int i = 0; i < nd; i++) {
             uint16_t t = chunk_door[ci][i];
-            draw_door(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), (int)(t >> 12) & 15);
+            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)(t >> 12) & 15);
         }
     }
 
