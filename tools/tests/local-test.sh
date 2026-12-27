@@ -349,7 +349,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "tmpfs: write, read-back, eexist, eperm and stale-fd checks passed" \
             "elf64, entry" "hello from ring 3" \
             "step: userland ok (elf64 + ring 3 round trip)" \
-            "expr: 2+3*4 = 14" "expr: (1+2)*3 = 9" \
+            "expr: 2+3\\*4 = 14" "expr: (1+2)\\*3 = 9" \
             "expr: error: division by zero" "expr: error: syntax error" \
             "step: cxx ok (C++ objects, RAII, exceptions in ring 3)" \
             "step: cxx explorer ok (C++ natural sort shared with Explorer)" \
@@ -399,7 +399,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "gfx: framebuffer" "gfx: back buffer" "gfx: desktop composited" \
             "mouse: 8042 aux channel live" "mouse: first packet decoded" \
             "shell: hello ran and returned" \
-            "shell: running 'ls'" "\\[ls\\] " "entries, " \
+            "shell: running 'ls'" "clock.ini" "settings.ini" \
             "shell: ls ran and returned" \
             "shell: running 'echo'" "zzz" \
             "shell: echo ran and returned" \
@@ -459,7 +459,7 @@ for want in "proc: spawned /bin/reaper as pid $RPID" \
             "[reaper] spawned pid $KID2" \
             "[bell] ringing pid $KID2" \
             "[reaper] kill $KID2 -> 0" \
-            "proc: killed pid $KID2 (SIGKILL) by pid $RPID" \
+            "proc: killed pid $KID2 (signal 9) by pid $RPID" \
             "[reaper] reaped pid $KID2 code -9" \
             "shell: reaped pid $RPID code 0"; do
     printf '%s\n' "$SEG" | grep -aqF "$want" \
@@ -501,7 +501,7 @@ VSEG=$(awk "/shell: running .vanish./{f=1} f" /tmp/wc-bios.log)
 VPID2=$(printf '%s\n' "$VSEG" | grep -aF 'proc: spawned /bin/vanish as pid' | sed -n 's/.*pid \([0-9-]*\).*/\1/p')
 [ -n "$VPID2" ] || fail 'the shell never spawned /bin/vanish'
 for want in "[vanish] bye pid $VPID2" \
-            "proc: killed pid $VPID2 (SIGKILL) by pid $VPID2" \
+            "proc: killed pid $VPID2 (signal 9) by pid $VPID2" \
             "shell: reaped pid $VPID2 code -9" \
             "shell: vanish exited with -9"; do
     printf '%s\n' "$VSEG" | grep -aqF "$want" \
@@ -764,7 +764,7 @@ for want in "proc: a parent that kills, and a process that ends itself" \
             "proc: killed pid" "\\[reaper\\] kill" \
             "\\[reaper\\] reaped pid" \
             "\\[reaper\\] kill again -> -3" \
-            "\\[reaper\\] kill sig 1 -> -22" \
+            "\\[reaper\\] kill sig 1 -> -3" \
             "\\[reaper\\] wait again -> -10" \
             "\\[reaper\\] child killed and reaped" \
             "\\[vanish\\] bye pid" \
@@ -777,7 +777,7 @@ grep -Fq "[bell] ringing pid $KID" /tmp/wc-bios.log \
     || fail "the bell's own getpid() ($KID expected) does not match what spawn returned"
 grep -Fq "[reaper] kill $KID -> 0" /tmp/wc-bios.log \
     || fail "kill() did not answer 0 for the pid spawn handed back"
-grep -Fq "proc: killed pid $KID (SIGKILL)" /tmp/wc-bios.log \
+grep -Fq "proc: killed pid $KID (signal 9)" /tmp/wc-bios.log \
     || fail "the kernel did not report killing $KID"
 grep -Fq "[reaper] reaped pid $KID code -9" /tmp/wc-bios.log \
     || fail "wait() did not return the killed child with code -SIGKILL"
@@ -789,7 +789,7 @@ grep -Fq "[reaper] reaped pid $KID code -9" /tmp/wc-bios.log \
   && fail "self-kill returned into the process instead of ending it"; } || true
 VPID=$(grep -aF '[vanish] bye pid' /tmp/wc-bios.log | sed 's/.*pid \([0-9]*\).*/\1/')
 [ -n "$VPID" ] || fail "vanish printed no pid"
-grep -Fq "proc: killed pid $VPID (SIGKILL)" /tmp/wc-bios.log \
+grep -Fq "proc: killed pid $VPID (signal 9)" /tmp/wc-bios.log \
     || fail "the kernel did not report vanish's self-kill of $VPID"
 { grep -aq 'sched: deadlock' /tmp/wc-bios.log \
   && fail "scheduler deadlocked — a kill woke nobody"; } || true

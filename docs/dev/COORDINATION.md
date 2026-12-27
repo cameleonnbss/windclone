@@ -229,3 +229,4 @@ correspondants (forme valide git : `Nom <email>` ou
   `main` passe "Build kernel + ISO" et "Language component tests" ; les echecs
   precedents (0.1.597) venaient de "Language component tests" apres les lots
   shell/coreutils, pas du navigateur. A suivre sur le run de fusion 0.1.618.
+| 2026-12-27 | Buffy (noyau) | Suite noyau 0.1.629 : realignement des attentes obsoletes de `local-test.sh` (sortie de `ls`, libelle `(signal 9)`, code `kill sig 1 -> -3`, motif `expr` echappe) ; controles BIOS/MBR et CI core 15/15 verts ; la suite complete s'arrete sur le scenario bureau `filewrite` (attente obsolete de 2 fichiers dans `/tmp`, 45 fichiers avec les fixtures `rootfs/tmp`), hors lot noyau | `tools/tests/local-test.sh`, `docs/dev/COORDINATION.md` | 0.1.629 | Verifie : `tools/tests/local-test.sh --ci-core` vert, scenarios `entropy` et `tcpmulti` verts, `boot-check` BIOS vert |
