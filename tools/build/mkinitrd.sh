@@ -29,7 +29,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/bin"
 cp -a "$ROOT"/. "$STAGE"/
 # Free resources that are not part of rootfs/: the Freedoom IWAD ships in
-# the initrd as /games/freedoom1.wad (see resources/ and CREDITS.md).
+# the initrd as /games/freedoom1.wad (see resources/ and docs/CREDITS.md).
 if [ -f resources/games/freedoom1.wad ]; then
     mkdir -p "$STAGE/games"
     cp resources/games/freedoom1.wad "$STAGE/games/freedoom1.wad"

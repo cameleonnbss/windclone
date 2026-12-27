@@ -1,7 +1,7 @@
 # Contributeurs et co-auteurs
 
 Ce fichier liste les auteurs et projets dont du code ou des ressources viennent
-dans WindClone (voir `CREDITS.md` pour le détail des licences). Chaque commit qui
+dans WindClone (voir `docs/CREDITS.md` pour le détail des licences). Chaque commit qui
 touche leur code ou leurs ressources ajoute les trailers `Co-authored-by`
 correspondants, plus toujours Claude (voir `docs/dev/COORDINATION.md`).
 

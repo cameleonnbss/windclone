@@ -14,7 +14,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures 16×16 (56 tuiles, eau, lave, torche, 7 objets), sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, conteneurs à cases (panneau 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
-| `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
+| `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `docs/CREDITS.md`) |
 | `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/ui/games/wcfont.c/.h` |
 | `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire à 36 cases (27 + barre rapide, une pile par case), recettes avec forme (motif normalisé) et sans forme, coffre 27 cases, four (entrée, combustible, sortie), options |
 | `src/kernel/include/wincraft_items.h` | C | Identifiants des blocs (48 blocs plus l'air : 4 moitiés de porte, 4 torches murales), des 7 objets (56 identifiants au total), des écrans et des actions |
@@ -549,7 +549,7 @@ en pixels) et les effets (flash de dégât, survol des boutons).
 ## Sons
 
 Depuis 0.1.621, les bruitages sont de vrais enregistrements libres **CC0 1.0**
-pris sur OpenGameArt (auteurs rubberduck et wolfgang, voir `CREDITS.md` et
+pris sur OpenGameArt (auteurs rubberduck et wolfgang, voir `docs/CREDITS.md` et
 `resources/games/wincraft/NOTICE.md`). Les fichiers d'origine sont dans
 `resources/games/wincraft/sounds/` ; `tools/assets/mkwcsfx.py` les décode en
 PCM 8 bits non signé, mono, 8 000 Hz (silences de tête et de queue retirés,
@@ -848,7 +848,7 @@ Autres écrans : [options](captures/wincraft-02-options.png),
 
 ## Licence
 
-Code et contenus WinCraft : MIT. Voir `CREDITS.md`. Aucun fichier de Mojang
+Code et contenus WinCraft : MIT. Voir `docs/CREDITS.md`. Aucun fichier de Mojang
 n'est utilisé.
 
 ### Lot 0.1.621 : textures libres Rosources (avant / après)
@@ -880,7 +880,7 @@ Au moment de ce lot, restaient dessinés par programme les sprites des mobs
 (`build_pano`), la main du joueur et le ciel ; ils viennent maintenant des
 images libres CC0 décrites plus haut (Rosources et Sky de chasersgaming).
 Aucun son de Mojang, aucun PNG de Mojang : tout vient des packs CC0 cités dans
-`CREDITS.md`.
+`docs/CREDITS.md`.
 
 ### Lot 0.1.627 : HUD, logo, contour et halo en vraies images
 

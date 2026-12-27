@@ -6,7 +6,7 @@
  * HHDM, donc aucun tableau de listes n'est alloue. Les blocs liberes sont
  * fusionnes avec leur jumeau ("buddy") tant qu'il est libre.
  *
- * Voir CREDITS.md (idees Linux/BSD).
+ * Voir docs/CREDITS.md (idees Linux/BSD).
  *
  * SPDX-License-Identifier: MIT
  */

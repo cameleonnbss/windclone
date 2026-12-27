@@ -2,7 +2,7 @@
  *
  * L'ordonnanceur range les taches PRETES dans un arbre rouge-noir cle
  * (vruntime, ordre de scan depuis le curseur). Le minimum est la tache a
- * elire. Voir include/rbtree.h et CREDITS.md (idee Linux).
+ * elire. Voir include/rbtree.h et docs/CREDITS.md (idee Linux).
  *
  * SPDX-License-Identifier: MIT
  */

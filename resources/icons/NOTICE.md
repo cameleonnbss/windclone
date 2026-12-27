@@ -12,7 +12,7 @@ programs and the status badges all come from these files.
 `tools/assets/mkicons.py` converts them into the kernel's ARGB arrays at 16, 24, 32,
 48 and 64 px, using the ICO's own frame whenever it exists at that size, so a
 16 px icon is Windows' 16 px art and not a resample of the 256 px one.
-`ICONS.md` lists every icon with its file and the places it is drawn.
+`docs/ICONS.md` lists every icon with its file and the places it is drawn.
 
 ## Icons: the Windows 11 symbol font
 
@@ -48,7 +48,7 @@ artwork. Their original files from GitHub are committed in
 `resources/icons/free/<set>/sources/`; `tools/assets/mkfreeicons.py` turns each
 one into a multi-frame ICO (16, 24, 32, 48, 64 and 256 px) in the same folder,
 and `tools/assets/mkicons.py` builds the kernel tables from those ICO files.
-Every icon is credited in `CREDITS.md`, `ICONS.md` and `docs/ICONES.md`. No
+Every icon is credited in `docs/CREDITS.md`, `docs/ICONS.md` and `docs/ICONES.md`. No
 application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).

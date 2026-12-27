@@ -67,7 +67,7 @@ est visible.
   `captures/edge-sidebar.png`, `captures/edge-menu.png`,
   `captures/edge-submenu.png`, `captures/edge-tooltip.png`,
   `captures/edge-context.png`. Moteur HTML/CSS maison conserve ; evaluation
-  de litehtml et des bibliotheques NetSurf dans `CREDITS.md`.
+  de litehtml et des bibliotheques NetSurf dans `docs/CREDITS.md`.
 - 0.1.586 (correctif d'integration) : remise en place de l'arborescence
   noyau (`src/kernel/include`, `src/kernel/net`, `src/kernel/kernel`), du
   `Makefile` restructure et des ajouts cookies (`SYS_COOKIE_CTL 109`) dans

@@ -22,7 +22,7 @@ Three sources, all committed in this repository:
      glyphs Windows 11 draws in those places.
 
 Run: python3 tools/assets/mkicons.py
-Output: src/kernel/ui/icons_data.c, src/kernel/include/icons.h and ICONS.md.
+Output: src/kernel/ui/desktop/icons_data.c, src/kernel/include/icons.h and docs/ICONS.md.
 
 Requires Pillow (python3 -m pip install Pillow).
 """
@@ -39,14 +39,14 @@ FREE = os.path.join(ROOT, "resources/icons/free")
 FONT = os.path.join(ROOT, "resources/fonts/Segoe Fluent Icons.ttf")
 OUT_C = os.path.join(ROOT, "src/kernel/ui/desktop/icons_data.c")
 OUT_H = os.path.join(ROOT, "src/kernel/include/icons.h")
-OUT_MD = os.path.join(ROOT, "ICONS.md")
+OUT_MD = os.path.join(ROOT, "docs/ICONS.md")
 SIZES = (16, 24, 32, 48, 64)
 
 # id -> (kind, source, what the interface uses it for)
 #   kind "ico"   : source is a path below resources/icons/windows
 #   kind "free"  : source is a path below resources/icons/free
 #   kind "glyph" : source is the Segoe Fluent Icons code point
-# The usage string is documentation; ICONS.md adds the real call sites it
+# The usage string is documentation; docs/ICONS.md adds the real call sites it
 # finds in src/ next to it, and tools/ci/check-icons.py fails if an icon in the
 # enum is never used by the interface.
 ICONS = [
@@ -143,7 +143,7 @@ ICONS = [
     ("PROJECT",       "glyph", 0xE8DD, "Réglages rapides : projeter"),
 ]
 
-# The description column of ICONS.md: what the icon shows.
+# The description column of docs/ICONS.md: what the icon shows.
 BLURB = {
     "PC": "Tour PC",
     "EXPLORER": "Dossier Explorateur (jaune)",
@@ -294,7 +294,7 @@ def glyph(cp, size):
     return out
 
 
-# The audit of every application and game icon, rendered into ICONS.md and
+# The audit of every application and game icon, rendered into docs/ICONS.md and
 # mirrored with full notes in docs/ICONES.md:
 # (icon id, before, after, note).
 BEFORE_AFTER = [
@@ -388,7 +388,7 @@ def write_header(ids):
             " * resources/icons/windows/ (catalogue source: HaydenReeve/WindowsIcons),\n"
             " * the free icons in resources/icons/free/ (see resources/icons/NOTICE.md)\n"
             " * and from Microsoft's Segoe Fluent Icons font for the remaining shell\n"
-            " * glyphs. See ICONS.md and resources/icons/NOTICE.md.\n"
+            " * glyphs. See docs/ICONS.md and resources/icons/NOTICE.md.\n"
             " * Pixels are 0xAARRGGBB, top row first. */\n"
             "#ifndef WINDCLONE_ICONS_H\n#define WINDCLONE_ICONS_H\n\n"
             "#include <stdint.h>\n\n"
@@ -409,7 +409,7 @@ def write_header(ids):
                 " * the same size, which is itself one of the real ICO files. */\n"
                 "const uint32_t *wc_icon_pixels(enum wc_icon id, int size);\n\n"
                 "/* Its committed path in resources/icons/, or its glyph code point\n"
-                " * as \"U+E701\". Used by the boot self-check and by ICONS.md. */\n"
+                " * as \"U+E701\". Used by the boot self-check and by docs/ICONS.md. */\n"
                 "const char *wc_icon_source(enum wc_icon id);\n"
                 "const char *wc_icon_name(enum wc_icon id);\n\n"
                 "/* 1 when the pixels are an alpha mask to be tinted (a Fluent\n"
@@ -542,7 +542,7 @@ def write_md(icons):
                 "the pack lacks are free recreations or free artwork from Win11-icon-theme, "
                 "Fluent UI System Icons and Freedoom; no application or game icon is left as "
                 "a Segoe Fluent replacement glyph. Nothing on this list is drawn by hand or "
-                "invented. Credits are in `CREDITS.md` and `resources/icons/NOTICE.md`.\n\n"
+                "invented. Credits are in `docs/CREDITS.md` and `resources/icons/NOTICE.md`.\n\n"
                 "## Sizes\n\n")
         f.write("Frames stored: " + ", ".join("%d" % s for s in SIZES) + " px.\n"
                 "A size the ICO already carries is used as-is (Windows' own pixels); "
@@ -564,7 +564,7 @@ def write_md(icons):
                        ", ".join("%d" % s for s in SIZES), where))
         f.write("\n## Before / after: application and game icons\n\n"
                 "Audit of every application and game icon in this file. Full notes and "
-                "licences are in `docs/ICONES.md` and `CREDITS.md`: no application or "
+                "licences are in `docs/ICONES.md` and `docs/CREDITS.md`: no application or "
                 "game icon is left as a Segoe Fluent replacement glyph; the glyphs "
                 "that remain are shell symbols.\n\n"
                 "| Icon | Before | After | Note |\n|---|---|---|---|\n")

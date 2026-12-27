@@ -1,7 +1,7 @@
 #!/bin/sh
 # WindClone — build one freestanding Rust user component for the Unix base.
 #
-# Usage: tools/build-rust.sh <source.rs> <output-elf>
+# Usage: tools/build/build-rust.sh <source.rs> <output-elf>
 #
 # The component is a normal ring-3 ELF64 for x86_64-unknown-none, linked at
 # 0x400000 by linkers/user.ld so the WindClone ELF loader runs it like the C
@@ -13,7 +13,7 @@
 #   1. create src/rust/<name>.rs with #![no_std] #![no_main], a panic
 #      handler, and #[no_mangle] pub extern "C" fn _start(argc, argv) -> !;
 #   2. add a build/<name> rule to the Makefile that calls this script;
-#   3. add the binary to tools/mkinitrd.sh (if it is Unix-only, add its name
+#   3. add the binary to tools/build/mkinitrd.sh (if it is Unix-only, add its name
 #      to unix_only_bin() in src/kernel/ui/desktop/startmenu.c so the Windows app menu
 #      stays unchanged).
 #

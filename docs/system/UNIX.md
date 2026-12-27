@@ -811,7 +811,7 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
 
 Le binaire multi-appels `/bin/tb` est installé sous 30 noms dans `/bin` (plus
 `/bin/tb` lui-même) et choisit son applet d'après `argv[0]`. Les sources `src/user/toy/tb_*.c` sont
-adaptées de **toybox 0.8.12** (licence 0BSD, voir `CREDITS.md` et
+adaptées de **toybox 0.8.12** (licence 0BSD, voir `docs/CREDITS.md` et
 `vendor/toybox/LICENSE.txt`) : appels wcabi à la place de la libc, glue
 `toy_compat.h`, tampons statiques, aucune allocation dynamique.
 

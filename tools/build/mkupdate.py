@@ -12,11 +12,11 @@ The package format is described in src/kernel/include/update.h:
 
 The payload carries the files the boot-time installer (src/kernel/ui/desktop/update.c)
 extracts into the persistent store. This tool is used by the CI update
-scenario and can seed any static HTTP server (tools/wcweb.py).
+scenario and can seed any static HTTP server (tools/net/wcweb.py).
 
 Usage:
-  tools/mkupdate.py --version 0.1.447 --outdir /tmp/update-repo
-  tools/mkupdate.py --version 0.1.447 --outdir DIR --corrupt-hash
+  tools/build/mkupdate.py --version 0.1.447 --outdir /tmp/update-repo
+  tools/build/mkupdate.py --version 0.1.447 --outdir DIR --corrupt-hash
 SPDX-License-Identifier: MIT
 """
 import argparse

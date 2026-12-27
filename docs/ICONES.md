@@ -1,12 +1,12 @@
 # Icônes d'applications et de jeux : audit avant / après
 
-Ce document accompagne `ICONS.md` (inventaire généré par
+Ce document accompagne `docs/ICONS.md` (inventaire généré par
 `tools/assets/mkicons.py`) et `resources/icons/NOTICE.md`. Il liste, pour
 chaque icône d'application et de jeu, ce qu'elle était avant le lot icônes et
 ce qu'elle est devenue.
 
 Résultat : aucune icône d'application ou de jeu n'est laissée en glyphe Segoe
-Fluent de remplacement. Les glyphes Segoe Fluent qui restent dans `ICONS.md`
+Fluent de remplacement. Les glyphes Segoe Fluent qui restent dans `docs/ICONS.md`
 sont des symboles de coque (zone de notification, boutons de fenêtre,
 chevrons, flèches, menu Démarrer), pas des icônes d'application ou de jeu.
 
@@ -14,17 +14,17 @@ chevrons, flèches, menu Démarrer), pas des icônes d'application ou de jeu.
 
 | Source | Dossier | Licence | Crédit |
 | --- | --- | --- | --- |
-| Pack HaydenReeve/WindowsIcons (42 ICO) | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Recréations Win11-icon-theme (yeyushengfan258) : Paint, Outil Capture, Caméra, Solitaire, WinCraft | `resources/icons/free/win11-theme/` (ICO, `sources/*.svg`, `COPYING` GPL-3.0, `AUTHORS`) | GPL-3.0 | `CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Fluent UI System Icons couleur (Microsoft) : Contacts, Téléphone, To Do, Tetris | `resources/icons/free/fluentui/` (ICO, `sources/*.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Favicon officiel du site Freedoom : DOOM | `resources/icons/free/freedoom/` (ICO, `sources/favicon.png`, `COPYING.md` BSD-3-Clause) | BSD-3-Clause, projet Freedoom | `CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Pack HaydenReeve/WindowsIcons (42 ICO) | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Recréations Win11-icon-theme (yeyushengfan258) : Paint, Outil Capture, Caméra, Solitaire, WinCraft | `resources/icons/free/win11-theme/` (ICO, `sources/*.svg`, `COPYING` GPL-3.0, `AUTHORS`) | GPL-3.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Fluent UI System Icons couleur (Microsoft) : Contacts, Téléphone, To Do, Tetris | `resources/icons/free/fluentui/` (ICO, `sources/*.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Favicon officiel du site Freedoom : DOOM | `resources/icons/free/freedoom/` (ICO, `sources/favicon.png`, `COPYING.md` BSD-3-Clause) | BSD-3-Clause, projet Freedoom | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 
 Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub) sont
 committés à côté des ICO. `tools/assets/mkfreeicons.py` reconstruit chaque ICO
 multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 `tools/assets/mkicons.py` génère les tableaux du noyau
 (`src/kernel/ui/desktop/icons_data.c`, `src/kernel/include/icons.h`) et
-`ICONS.md`.
+`docs/ICONS.md`.
 
 ## Liste avant / après
 
@@ -59,6 +59,6 @@ make -j4                          # construit l'ISO avec les nouveaux tableaux
 
 `check-icons.py` exige que chaque `WC_ICON_*` de l'interface existe, ait des
 pixels réels aux cinq tailles, ne soit pas un aplat ni un doublon, que chaque
-ICO cité soit présent et que `ICONS.md` corresponde aux sources. Avec ce lot :
+ICO cité soit présent et que `docs/ICONS.md` corresponde aux sources. Avec ce lot :
 74 identifiants, 370 tableaux (16/24/32/48/64 px), aucun placeholder, aucun
 doublon.

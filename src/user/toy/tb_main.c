@@ -1,6 +1,6 @@
 /* WindClone — /bin/tb, the multi-call binary for the toybox-derived tools.
  *
- * Part of the toybox 0.8.12 port (0BSD, see CREDITS.md and
+ * Part of the toybox 0.8.12 port (0BSD, see docs/CREDITS.md and
  * vendor/toybox/LICENSE.txt).  The program picks its applet from argv[0], the
  * same way /bin/cu carries the extra coreutils.  Each applet lives in its own
  * C file and keeps the copyright and licence of the toybox source it was

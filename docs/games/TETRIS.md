@@ -85,4 +85,4 @@ Démarrer. Captures : `captures/tetris-01-jeu.png`, `captures/tetris-02-pause.pn
 
 ## Licence
 
-MIT. Voir `CREDITS.md`.
+MIT. Voir `docs/CREDITS.md`.

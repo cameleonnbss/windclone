@@ -8,7 +8,7 @@
  * reporting over the wcabi system calls.  Everything is static inline or
  * static so each applet that includes it keeps only what it uses.
  *
- * Modifications for WindClone are documented in CREDITS.md; the applet
+ * Modifications for WindClone are documented in docs/CREDITS.md; the applet
  * sources keep their original copyright and 0BSD notice.
  *
  * SPDX-License-Identifier: 0BSD

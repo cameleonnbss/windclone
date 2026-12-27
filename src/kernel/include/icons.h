@@ -3,7 +3,7 @@
  * resources/icons/windows/ (catalogue source: HaydenReeve/WindowsIcons),
  * the free icons in resources/icons/free/ (see resources/icons/NOTICE.md)
  * and from Microsoft's Segoe Fluent Icons font for the remaining shell
- * glyphs. See ICONS.md and resources/icons/NOTICE.md.
+ * glyphs. See docs/ICONS.md and resources/icons/NOTICE.md.
  * Pixels are 0xAARRGGBB, top row first. */
 #ifndef WINDCLONE_ICONS_H
 #define WINDCLONE_ICONS_H
@@ -104,7 +104,7 @@ int wc_icon_side(int size);
 const uint32_t *wc_icon_pixels(enum wc_icon id, int size);
 
 /* Its committed path in resources/icons/, or its glyph code point
- * as "U+E701". Used by the boot self-check and by ICONS.md. */
+ * as "U+E701". Used by the boot self-check and by docs/ICONS.md. */
 const char *wc_icon_source(enum wc_icon id);
 const char *wc_icon_name(enum wc_icon id);
 

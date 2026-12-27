@@ -4,7 +4,7 @@ But final : le jeu le plus proche possible de Minecraft dans WindClone, en
 application Windows 11 (fenêtre, icône libre Win11-icon-theme, menu Démarrer,
 bureau, plein écran F11). Un commit vert par étape, une capture par étape dans
 `captures/wincraft-*.png`. Aucun fichier de Mojang : textures, sons et musique
-sont refaits par notre code (voir `CREDITS.md`).
+sont refaits par notre code (voir `docs/CREDITS.md`).
 
 Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 

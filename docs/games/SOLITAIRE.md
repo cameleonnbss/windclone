@@ -90,4 +90,4 @@ nouvelle partie avec N, ferme par la croix. Captures :
 
 ## Licence
 
-MIT. Voir `CREDITS.md`.
+MIT. Voir `docs/CREDITS.md`.

@@ -23,7 +23,7 @@ the OTF does not carry (Œ, œ, þ, ÿ: it draws a missing-glyph box) are drawn
 here pixel by pixel on the same grid, Œ and þ from row 1 (capital height),
 œ on the x-height rows and ÿ with its diaeresis on row 0 and the y descender.
 
-Run:  python3 tools/assets/mkwcfont.py        # writes src/kernel/ui/games/wcfont.c/.h
+Run:  python3 tools/assets/mkwcfont.py        # writes src/kernel/ui/games/wcfont.c and src/kernel/include/wcfont.h
 """
 import os
 

@@ -244,7 +244,7 @@ build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) 
 
 kernel: build/kernel.elf
 
-# ---- initrd (tar module, parsed in place by src/kernel/initrd.c) -----
+# ---- initrd (tar module, parsed in place by src/kernel/fs/initrd.c) -----
 
 # Each program is two steps: an object, then a link against the userland
 # script. -nostdlib means what it says - there is no crt1.o and no libgcc, so

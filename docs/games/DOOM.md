@@ -115,4 +115,4 @@ frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`.
 ## Licence
 
 Moteur : GPL-2.0 (`vendor/doom/LICENSE`). Données : Freedoom, BSD modifiée.
-Portage WindClone : MIT. Voir `CREDITS.md`.
+Portage WindClone : MIT. Voir `docs/CREDITS.md`.

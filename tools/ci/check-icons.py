@@ -10,13 +10,13 @@ Checks, in order:
   1. every WC_ICON_* the interface mentions exists in the enum and has pixel
      arrays at every stored size (16, 24, 32, 48, 64);
   2. every icon in the enum is used somewhere - a dead entry is a promise the
-     shell does not keep, and it would make ICONS.md a lie;
+     shell does not keep, and it would make docs/ICONS.md a lie;
   3. no icon is a placeholder: a solid square, a single colour with no
      transparency, or a blank array fails;
   4. no two icons are the same pixels (copy-paste instead of a real asset);
   5. every ICO the generator names is committed, is a real .ico file and
      carries a 256 px frame (the original art stays in the repository);
-  6. ICONS.md lists exactly the enum, with the source the generator writes.
+  6. docs/ICONS.md lists exactly the enum, with the source the generator writes.
 
 Run: python3 tools/ci/check-icons.py   (exit 0 = the shell's icons are real)
 No Pillow needed: the arrays are parsed from the generated C.
@@ -28,7 +28,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 ICONS_C = os.path.join(ROOT, "src/kernel/ui/desktop/icons_data.c")
 ICONS_H = os.path.join(ROOT, "src/kernel/include/icons.h")
-ICONS_MD = os.path.join(ROOT, "ICONS.md")
+ICONS_MD = os.path.join(ROOT, "docs/ICONS.md")
 SIZES = (16, 24, 32, 48, 64)
 
 errors = []
@@ -200,21 +200,21 @@ def main():
         if not any(w >= 256 for w, _h in frames):
             notes.append("%s has no 256 px frame" % src)
 
-    # 6. ICONS.md is the same list.
+    # 6. docs/ICONS.md is the same list.
     if not os.path.exists(ICONS_MD):
-        fail("ICONS.md is missing")
+        fail("docs/ICONS.md is missing")
     else:
         md = read(ICONS_MD)
         for name in ids:
             if "`WC_ICON_%s`" % name not in md:
-                fail("ICONS.md does not list WC_ICON_%s" % name)
+                fail("docs/ICONS.md does not list WC_ICON_%s" % name)
             if "**UNUSED**" in md:
                 row = [l for l in md.splitlines() if "`WC_ICON_%s`" % name in l]
                 if row and "**UNUSED**" in row[0]:
-                    fail("ICONS.md marks WC_ICON_%s as unused" % name)
+                    fail("docs/ICONS.md marks WC_ICON_%s as unused" % name)
         for listed in set(re.findall(r"`WC_ICON_([A-Z0-9_]+)`", md)):
             if is_icon(listed) and listed not in ids:
-                fail("ICONS.md lists WC_ICON_%s but it is not in the enum" % listed)
+                fail("docs/ICONS.md lists WC_ICON_%s but it is not in the enum" % listed)
 
     report(len(ids), len(data))
 

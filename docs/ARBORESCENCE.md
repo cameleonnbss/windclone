@@ -14,8 +14,6 @@ windclone/
 ├── Makefile                  construction du noyau, de l'utilisateur, de l'initrd et de l'ISO
 ├── README.md, README.fr.md   présentation du projet
 ├── LICENSE                   licence MIT
-├── CREDITS.md                crédits, licences et ressources tierces
-├── ICONS.md                  inventaire généré des icônes du bureau
 ├── REQUIREMENTS.md           prérequis de construction
 ├── compile_flags.txt         options pour les outils d'analyse C/C++
 ├── limine.conf               configuration Limine de l'ISO
@@ -86,13 +84,13 @@ compilées en `build/<dossier>/<fichier>.o` par le `Makefile`.
 ## Ressources libres : `resources/`
 
 Les œuvres tierces utilisées pour construire l'image sont regroupées ici, avec
-leurs licences et les crédits dans `CREDITS.md`.
+leurs licences et les crédits dans `docs/CREDITS.md`.
 
 | Dossier | Contenu |
 | --- | --- |
 | `resources/fonts/` | Polices libres et licences : Selawik (interface), DejaVu Sans Mono, JetBrains Mono, Minecraft-Font, Segoe Fluent Icons (EULA). |
 | `resources/icons/` | Icônes ICO : pack Windows (`windows/`), icônes libres d'applications et de jeux (`free/` : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` (origine et droits). |
-| `resources/games/` | `freedoom1.wad` (Freedoom phase 1), copié dans l'initrd sous `/games/freedoom1.wad`. |
+| `resources/games/` | `freedoom1.wad` (Freedoom phase 1), copié dans l'initrd sous `/games/freedoom1.wad`, et sources libres de WinCraft (`wincraft/` : Rosources CC0, Kenney CC0, OpenGameArt CC0, Sky CC0) avec leurs fichiers de licence et `NOTICE.md`. |
 
 Les scripts de `tools/assets/` transforment ces ressources en tableaux C
 compilés dans le noyau (`uifont.c`, `monofont.c`, `gfxfont.c`, `wcfont.c`,
@@ -119,6 +117,8 @@ scripts de test.
 | Dossier | Rôle |
 | --- | --- |
 | `docs/ARBORESCENCE.md` | Ce document. |
+| `docs/CREDITS.md` | Crédits, licences, ressources tierces et provenance de chaque lot. |
+| `docs/ICONS.md` | Inventaire généré des icônes du bureau (`tools/assets/mkicons.py`). |
 | `docs/ICONES.md` | Audit avant/après des icônes d'applications et de jeux (sources, licences, crédits). |
 | `docs/kernel/` | `KERNEL_STRUCTURE.md` (rôle des dossiers du noyau) et `KERNEL_PERF.md` (mesures de boot et de coût). |
 | `docs/browser/` | `BROWSER.md` (navigateur, fonctionnalités et limites) et `youtube-replay.md` (rejeu YouTube réel). |

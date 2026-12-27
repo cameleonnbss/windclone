@@ -30,7 +30,7 @@ le fait Linux.
 
 Le pilote souris PS/2 vit dans `src/modules/mouse.c`, compile en
 `build/mouse.wcm` et charge au demarrage par `kernel/module.c`. Voir
-`docs/kernel/KERNEL_STRUCTURE.md` et `CREDITS.md`.
+`docs/kernel/KERNEL_STRUCTURE.md` et `docs/CREDITS.md`.
 
 ## Construction
 
@@ -42,4 +42,4 @@ d'en-tetes. Les chemins sont relatifs a la racine du depot.
 
 Les idees reprises de Linux et BSD (arbre rouge-noir, listes circulaires
 intrusives, allocateur buddy) et les composants libres vendores sont credites
-dans `CREDITS.md`.
+dans `docs/CREDITS.md`.

@@ -1,14 +1,14 @@
 #!/bin/sh
 # WindClone — build a bootable USB disk image from the hybrid ISO.
 #
-# The ISO produced by tools/build-iso.sh already carries the Limine BIOS MBR
+# The ISO produced by tools/build/build-iso.sh already carries the Limine BIOS MBR
 # (bios-install) and the UEFI El Torito image, so it boots both as a CD-ROM
 # and as a raw disk (USB stick or QEMU -drive). This script copies it to
 # windclone-<version>-usb.img, makes sure the first MBR entry is marked
 # bootable (0x80) with the 0x55AA signature, checks the result and writes
 # build/usb-manifest.txt. `windclone-usb.img` is a symlink for scripts/tests.
 #
-# Usage: make usb   (or ./tools/build-usb.sh)
+# Usage: make usb   (or ./tools/build/build-usb.sh)
 # Write to a USB stick with: dd if=windclone-<version>-usb.img of=/dev/sdX bs=4M
 # SPDX-License-Identifier: MIT
 set -eu
