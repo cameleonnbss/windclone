@@ -1,0 +1,41 @@
+name: merge main into edge-noframe
+on:
+  push:
+    branches: [ freebuff/edge-noframe ]
+permissions:
+  contents: write
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/edge-noframe
+          fetch-depth: 0
+      - name: merge
+        run: |
+          set -euo pipefail
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git fetch origin main
+          git merge origin/main --no-edit || true
+          if [ -f .git/MERGE_HEAD ]; then
+            git checkout --ours src/kernel/include/version.h
+            python3 - <<'PY'
+          import re
+          p='docs/dev/COORDINATION.md'; s=open(p).read()
+          def f(m):
+              return m.group(2).rstrip('\n')+''+chr(10)+m.group(1)
+          s=re.sub(r'<<<<<<< HEAD\n(.*?)=======\n(.*?)>>>>>>> origin/main\n', f, s, flags=re.S)
+          assert '<<<<<<<' not in s
+          open(p,'w').write(s)
+          PY
+            rm -f .github/workflows/__merge_main_edge_noframe.yml
+            git add -A
+            git commit --no-edit
+          else
+            rm -f .github/workflows/__merge_main_edge_noframe.yml
+            git add -A
+            git commit -m "ci: retirer le workflow de fusion temporaire"
+          fi
+          git push origin HEAD:freebuff/edge-noframe
