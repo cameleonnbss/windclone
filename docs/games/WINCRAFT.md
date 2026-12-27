@@ -9,13 +9,13 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales, joueur, collisions, mobs, son, sauvegarde, API pour le bureau |
-| `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, ciel dégradé, soleil, lune, nuages, panorama du titre |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales (torche, eau et lave animées, portes), joueur, collisions, mobs, sons PCM synthétisés (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, inventaire (panneau 352×332, grille 3×9 puis barre rapide, panneau de recettes 294 px), établi, coffre, four, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
 | `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
 | `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/ui/games/wcfont.c/.h` |
 | `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
-| `src/kernel/include/wincraft_items.h` | C | Identifiants des 34 blocs, des 8 objets (42 au total avec les variantes), des écrans et des actions |
+| `src/kernel/include/wincraft_items.h` | C | Identifiants des blocs (44 blocs plus l'air, dont 4 moitiés de porte), des 7 objets (52 identifiants au total), des écrans et des actions |
 | `src/kernel/include/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
 | `src/kernel/include/wincraft_caves.h` | C | Étape 14 : règles pures des grottes (cavernes + tunnels, plafond fermé, lave sous Y ≤ 7), minerais par profondeur (charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant Y ≤ 8) et niveau d'émission des sources de lumière, partagées jeu / test hôte |
 | `tests/cxx/wincraft_caves_test.cpp` | C++ | Test hôte des grottes, minerais et lumière (77 vérifications) |
@@ -64,6 +64,42 @@ aucune multiplication 64 bits ni division par pixel. Mesuré dans QEMU (TCG) :
 le rendu du monde et le HUD prennent 1 à 2 ms par image, le compositing du
 bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
 
+### Fidélité du rendu (lot 0.1.588)
+
+- **Textures réellement affichées (0.1.588)** : depuis 0.1.546 chaque face
+  n'échantillonnait qu'un seul texel (couleur plate) — les coordonnées de
+  texture étaient en 0..1 alors que le rasteriseur lit des texels
+  `(tu >> 8) & 15` avec `tu = u * 256`. `draw_face` passe maintenant
+  `u << 20` (0..16 texels) et `draw_torch` écrit `16 * FQ`. Toutes les
+  textures 16×16 procédurales (déjà en place) apparaissent enfin : herbe,
+  terre, pierre, sable, bois, feuilles, minerais, etc.
+- **Torches en volume** : une torche n'est plus un cube à face plate mais un
+  billboard 3D face à la caméra (`draw_torch`, listes `chunk_torch`), un bloc
+  de haut, texture découpée 16×16 (bâton de 2 px, flamme elliptique), 4
+  images de flamme animées (`torch_anim`, 4 ticks par image), pleine
+  luminance, sans brouillard, testée au z-buffer comme les faces. L'icône de
+  torche de l'inventaire montre le bâton et la flamme.
+- **Eau et lave transparentes et animées** : `is_liquid` et
+  `face_transparent` réécrits — une face solide voisine d'un liquide reste
+  visible (on voit le fond sableux à travers l'eau), une face de liquide
+  contre un solide est cachée, une face d'eau contre de la lave reste
+  dessinée. Les faces de liquide sont listées à part (`chunk_tfaces`) et
+  dessinées dans une seconde passe après les faces opaques et les torches,
+  triées du plus loin au plus près, sans écriture au z-buffer : chaque pixel
+  est testé contre le z-buffer opaque puis mélangé (eau alpha 170, lave 232)
+  sur la couleur déjà présente, brouillard appliqué avant le mélange.
+  `water_anim` et `lava_anim` (8 images chacune) sont recopiées dans
+  `tex_atlas` toutes les 4 ticks.
+- **Portes** : nouveau bloc sur deux cases (`WC_B_DOOR` / `WC_B_DOOR_UP`,
+  passable une fois ouverte : `WC_B_DOOR_OPEN` / `WC_B_DOOR_UP_OPEN`),
+  fabriqué à l'établi (6 planches → 3 portes). Rendu par un quad à deux
+  faces dans la case (`draw_door`), plan à x = +8/16 fermé, à z = +8/16
+  ouvert ; texture 16×16 propre (planches, cadre sombre, panneaux creusés,
+  fenêtre à barreaux en haut, poignée en bas). Clic droit : ouvre ou ferme
+  les deux moitiés (refusé si le joueur occupe la case), journal
+  `wincraft: door opened` / `door closed` ; casser une moitié casse la porte
+  entière et rend une porte.
+
 ### Interface et police
 
 Tout le texte de l'interface utilise une police pixel sur grille de 8 px
@@ -73,6 +109,20 @@ portée sombre décalée de 2 (ou 3) pixels comme dans le jeu. Les glyphes
 viennent de `resources/fonts/Minecraft.otf` (Idrees Hassan, SIL OFL 1.1),
 rastérisés en 1 bit par `tools/assets/mkwcfont.py` ; il n'y a aucun appel à la police
 Selawik (texte d'interface `gfx_text_ui*`) dans `wincraft_ui.cpp`.
+
+Capitales accentuées (lot 0.1.588) : chaque glyphe occupe 12 lignes
+(`WC_FONT_ROWS`, ligne `r` = ligne `r - WC_FONT_TOP` de la cellule de 9
+lignes, `WC_FONT_TOP` = 3). Les 3 lignes au-dessus de la cellule portent ce
+que la police dessine au-dessus des capitales : À Â Ä É È Ê Ë Î Ï Ô Ö Ù Û Ü
+et Œ, œ. La police libre dessine une capitale accentuée une ligne plus bas que
+la capitale simple ; le générateur la remonte d'une ligne pour que le corps de
+la lettre reste sur les lignes 1..6 et que seul l'accent dépasse. Le contrôle
+par glyphe du générateur compare 169 glyphes sans écart ; l'interface
+(`wct_px`, `wct`, `wct_rot`) lit 12 lignes et décale de `WC_FONT_TOP`. Textes
+accentués : « VOUS ÊTES MORT », « Réapparaître », « Échap », « Établi (3×3) »,
+« À cuire », « Sensibilité souris », « Grès », « Bûche de chêne », « Épée en
+bois », « Bibliothèque », « Bâtons », noms des essences de bois. Les noms
+journalisés `Torche`, `Coffre`, `Four` restent sans accent.
 
 L'interface suit l'échelle 2 de Minecraft (1 pixel d'interface = 2 pixels
 d'écran) :
@@ -85,9 +135,18 @@ d'écran) :
   clair au survol ; texte d'aide en bas, version en bas à gauche ;
 - HUD : 10 cœurs à gauche et 10 cuisses de poulet à droite (art pixel 9×9
   original, 18×18 à l'écran, pas de 16 px), à 2 px au-dessus d'une barre
-  rapide 364×44 posée au bord bas, 9 cases de 40 px à bord clair/sombre, cadre
-  blanc de 2 px sur la case choisie, icônes d'objets 32×32 (16 texels de 2×2
-  pixels, échelle entière exacte), compteurs en police pixel ; croix de 18 px ;
+  rapide 364×44 posée au bord bas, cadre extérieur de 2 px (clair en haut à
+  gauche, sombre en bas à droite) et un seul séparateur sombre de
+  2 px sur le bord droit et le bord bas de chacune des 9 cases de 40 px
+  (9 × 40 = 360 px intérieurs au pixel près, pas de double ligne entre deux
+  cases), cadre 48×48 de la case choisie (noir dehors, blanc dedans, dessiné
+  par-dessus les voisines), icônes d'objets 32×32 (16 texels de 2×2 pixels,
+  échelle entière exacte), compteurs de pile en police pixel ancrés comme dans
+  le jeu (bord droit à 17 pixels d'interface du coin de l'icône 16×16, haut à
+  9 pixels d'interface sous ce coin) avec 2 px d'écart en plus après un chiffre
+  `1` suivi d'un autre chiffre (le pied étroit du 1 ne touche plus le chiffre
+  suivant, et la largeur du texte compte cet écart pour l'alignement à
+  droite) ; croix de 18 px ;
 - inventaire : panneau 352×332 pixels (176×166 pixels d'interface) à contour
   noir, liseré blanc en haut à gauche et gris foncé en bas à droite, titre
   « Inventaire » en haut à gauche, grille de stockage 3×9 de cases 36×36 puis
@@ -149,13 +208,13 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
   ciel atténuée la nuit, mobs éclairés par leur case ; recalcul local (marge
   de 16 blocs) après pose, casse ou explosion. Journal à la pose d'une
   torche : `wincraft: torch light 14 at x,y,z`.
-- 34 blocs (dont la lave des grottes), 45 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
+- 44 blocs (dont la lave des grottes et les 4 moitiés de porte), 47 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
 - Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 240 s.
   Lave dans les grottes, panorama 512×256 défilant derrière le menu titre.
-- Kit de départ : 5 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
+- Kit de départ : 7 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
   2 charbons, 2 minerais de fer, 2 sables.
 - Fabrication : planches, bâtons, table de craft, torche (2×2) ; pioche en bois,
-  épée en bois, four, coffre (table 3×3).
+  épée en bois, four, coffre, porte (6 planches → 3, table 3×3) : 12 recettes.
 - Casse : maintenir le clic gauche ; le temps dépend de la dureté du bloc
   (herbe 0,36 s, pierre 0,9 s à la main) et la pioche en bois divise par 3 le
   temps des blocs durs. Le bloc visé s'assombrit pendant la casse.
@@ -190,10 +249,35 @@ Les bruitages et la musique sont synthétisés par programme et envoyés au
 contrôleur audio (SB16 quand il est présent ; en QEMU sans SB16 le jeu note
 `music enabled (SB16 absent)` et continue sans bloquer).
 
-Chaque mob a sa propre voix : fréquence et durée par type (poule, vache,
-cochon, mouton, villageois, creeper, zombie, squelette, araignée), jouée à
-l'apparition et à chaque dégât reçu ; le journal série note
-`wincraft: sfx mob_<nom>`.
+Depuis le lot 0.1.588, chaque bruitage est une onde PCM 8 bits à 8 000 Hz
+calculée à la demande (`sfx_synth`, 0,03 à 0,26 s, table `sfx_defs` :
+pitch ou brillance du bruit, durée, forme d'onde) et envoyée par
+`audio_queue_pcm` (repli sur `audio_queue_beep` si le contrôleur refuse) :
+ton carré (fabrication, clic, flèche), bruit filtré décroissant (casser,
+poser, manger, pas), plainte descendante (dégât), grondement (explosion),
+grincement (ouverture de porte, de coffre), sourd (fermeture de porte, de
+coffre, pas sur le bois). Aucun échantillon enregistré : uniquement des
+créations originales (voir `CREDITS.md`). Chaque bruitage écrit
+`wincraft: sfx <nom>` dans le journal série.
+
+- **Pas par matière** : un pas tous les 1,75 bloc parcouru sur le sol (et en
+  courant), choisi d'après le bloc sous les pieds (`step_sound`) :
+  `step_grass` (herbe, terre grasse, feuilles, fleurs, herbe haute),
+  `step_stone` (pierre, cobblestone, minerais, briques, four, verre, bedrock,
+  pierre moussue), `step_sand` (sable), `step_gravel` (gravier, terre),
+  `step_wood` (bûches, planches, établi, coffre, bibliothèque, TNT,
+  citrouille, grès, portes), `step_snow` (neige, glace), `step_wool` (laine,
+  cactus). Un pas ne coupe pas la musique : il emprunte brièvement la seule
+  voix audio, la musique reprend à l'image suivante.
+- **Porte** : `door_open` (grincement) et `door_close` (sourd) au clic droit.
+- **Coffre** : `chest_open` à l'ouverture, `chest_close` à la fermeture
+  (E ou Échap).
+- **Dégâts** : `hurt` (plainte descendante) à chaque blessure : chute, faim,
+  explosion, flèche, coup de mob.
+- **Mobs** : chaque mob a sa propre voix : fréquence et durée par type (poule,
+  vache, cochon, mouton, villageois, creeper, zombie, squelette, araignée),
+  jouée à l'apparition et à chaque dégât reçu ; le journal série note
+  `wincraft: sfx mob_<nom>`.
 
 - Variantes de bois (étape 15) : trois essences en plus du chêne — bouleau
   (écorce blanche à marques sombres, feuillage clair, tronc fin), sapin
@@ -235,10 +319,15 @@ python3 tools/tests/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
 monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes, les 5 minerais, les essences d'arbres et le HUD biome), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
-ouvre la table (recettes 3×3), place un coffre et y dépose un objet, fabrique
-un four, y fait fondre du fer, de l'or, du sable et de la pierre, pose une torche (lumière 14 journalisée), sauvegarde
+ouvre la table (recettes 3×3), place un coffre et y dépose un objet (sons
+`sfx chest_open` / `sfx chest_close` vérifiés), fabrique
+un four, y fait fondre du fer, de l'or, du sable et de la pierre, fabrique une
+porte (rangée 11 de l'établi), la pose (clic droit), l'ouvre et la referme
+(`wincraft: door opened` / `door closed`, `sfx door_open` / `sfx door_close`),
+pose une torche (lumière 14 journalisée), vérifie les sons de pas
+(`sfx step_*`) et de casse, sauvegarde
 et recharge le monde (mêmes blocs, inventaire, coffre et four vérifiés), passe en plein écran, attend la nuit et les mobs (et
-leurs sons), quitte,
+leurs sons, plus `sfx hurt` si le joueur est touché), quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.
 
@@ -247,7 +336,23 @@ puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
 prises par `tools/tests/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
-étiré, police Selawik anticrénelée, boutons et HUD maison.
+étiré, police Selawik anticrénelée, boutons et HUD maison. Les fichiers
+`*-avant-lot-*` sont l'état avant le lot fidélité 0.1.588 (version 0.1.586 :
+monde en couleurs plates, pas de torche en volume, eau opaque, police sans
+capitales accentuées).
+
+| Avant le lot (0.1.586) | Après le lot (0.1.588) |
+| --- | --- |
+| ![titre avant lot](captures/wincraft-avant-lot-01-titre.png) | ![titre](captures/wincraft-01-titre.png) |
+| ![jeu avant lot](captures/wincraft-avant-lot-03-jeu.png) | ![jeu](captures/wincraft-03-jeu.png) |
+| ![inventaire avant lot](captures/wincraft-avant-lot-05-inventaire.png) | ![inventaire](captures/wincraft-05-inventaire.png) |
+| ![etabli avant lot](captures/wincraft-avant-lot-06-table-craft.png) | ![etabli](captures/wincraft-06-table-craft.png) |
+| ![coffre avant lot](captures/wincraft-avant-lot-07-coffre.png) | ![coffre](captures/wincraft-07-coffre.png) |
+| ![nuit avant lot](captures/wincraft-avant-lot-10-nuit.png) | ![nuit](captures/wincraft-10-nuit.png) |
+
+Nouvelles captures du lot 0.1.588 : [torche en volume](captures/wincraft-21-torche.png),
+[porte posée et fermée](captures/wincraft-22-porte.png), et les écrans après la passe « rendu net »
+(0.1.579 → 0.1.584) :
 
 | Avant (0.1.579) | Après (0.1.584) |
 | --- | --- |
@@ -257,7 +362,7 @@ l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
 | ![inventaire avant](captures/wincraft-avant-05-inventaire.png) | ![inventaire apres](captures/wincraft-05-inventaire.png) |
 | ![pause avant](captures/wincraft-avant-08-pause.png) | ![pause apres](captures/wincraft-08-pause.png) |
 
-Autres écrans après la passe : [options](captures/wincraft-02-options.png),
+Autres écrans : [options](captures/wincraft-02-options.png),
 [établi](captures/wincraft-06-table-craft.png),
 [coffre](captures/wincraft-07-coffre.png),
 [four](captures/wincraft-13-four.png),

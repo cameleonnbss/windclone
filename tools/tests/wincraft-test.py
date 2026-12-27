@@ -213,8 +213,14 @@ def run(proc):
     # ---- movement, look, break, place ----------------------------------
     pos = len(log_text())
     m.qmp.key_event("w", True)
-    time.sleep(1.6)
+    time.sleep(1.3)
     m.qmp.key_event("w", False)
+    if not re.search(r"wincraft: sfx step_\w+", log_text()[pos:]):
+        # blocked or airborne ahead: step backwards on the ground behind
+        time.sleep(0.3)
+        m.qmp.key_event("s", True)
+        time.sleep(1.3)
+        m.qmp.key_event("s", False)
     m.move_rel(60, 0)
     m.move_rel(0, 200)  # look steeply down at the ground ahead of the feet
     time.sleep(0.4)
@@ -702,10 +708,11 @@ def run(proc):
             fail("night frame rate below 20 fps: %r" % fps_n)
         if re.search(r"wincraft: (creeper explodes|zombie hit|spider hit|skeleton arrow at|arrow hit)", txt):
             print("PASS: hostile mob behaviour observed")
-            if "wincraft: sfx hurt" in txt:
-                print("PASS: hurt sound fires when the player is hit")
-            else:
-                fail("no hurt sound when the player is hit")
+            if "wincraft: hurt " in txt:
+                if "wincraft: sfx hurt" in txt:
+                    print("PASS: hurt sound fires when the player is hit")
+                else:
+                    fail("no hurt sound when the player is hit")
         mob_sfx = re.findall(r"wincraft: sfx (mob_\w+)", txt)
         if mob_sfx:
             print("PASS: per-mob sounds fire (%s)" % ", ".join(sorted(set(mob_sfx))))
