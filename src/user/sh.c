@@ -1,41 +1,76 @@
-/* WindClone — /bin/sh: a small POSIX-style shell in freestanding C.
+/* WindClone — /bin/sh: a POSIX-style shell in freestanding C (0.1.593).
  *
- * Language subset:
- *   NAME=value, $NAME, ${NAME}, $?, $$, $0
- *   quoting '...' "..." and backslash
- *   > >> < redirections, 2> 2>> 2>&1
- *   | pipes, && and || lists, ; and newline separators
- *   * and ? pathname globbing from readdir()
- *   builtins: cd, pwd, export, echo, exit, unset, umask, jobs, fg, bg,
- *             true, false
- *   job control: cmd &, jobs, fg, bg, process groups and Ctrl+C
+ * Language:
+ *   if / elif / else / fi, for .. in .. do .. done, while, until,
+ *   case .. in pat) .. ;; esac, brace groups { }, subshells ( ),
+ *   functions name() { ... } with $1..$9, $@, $#, $*, $?, $$, $!, $0,
+ *   local, return, break, continue, shift, set -e, exit, trap, eval,
+ *   . / source, command substitution $(...) and `...`, arithmetic $((...)),
+ *   ${VAR:-def} ${VAR:=def} ${VAR:?msg} ${VAR:+alt} ${VAR#pat} ${VAR##pat}
+ *   ${VAR%pat} ${VAR%%pat} ${#VAR}, single/double quoting, globbing,
+ *   > >> < 2> 2>> 2>&1 pipes, && || ; & background, job control,
+ *   builtins: cd pwd export unset echo exit return break continue local set
+ *   shift source eval trap true false : umask jobs fg bg wait
  *
  * Modes: sh -c "script", sh script, or interactive / stdin script.
- * No malloc, no libc: fixed static pools sized for shell command lines.
+ * No malloc, no libc: fixed static pools sized for shell scripts.
  *
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "sh_core.h"
 
-#define SH_LINE_MAX     8192
-#define SH_TOK_MAX      192
-#define SH_WORD_MAX     192
-#define SH_ARGS_MAX     32
-#define SH_WORDS_POOL   64
-#define SH_MAX_STAGES   8
+#define SH_SCRIPT_MAX  32768
+#define SH_WORD_MAX    1024
+#define SH_FIELD_MAX   384
+#define SH_ARGS_MAX    32
+#define SH_MAX_FIELDS  24
+#define SH_MAX_STAGES  8
+#define SH_LINE_MAX    8192
 
-#define VAR_MAX         64
-#define VAR_NAME        24
-#define VAR_VALUE       180
-#define ENV_LINE_MAX    131
+#define VAR_MAX        256
+#define VAR_NAME       32
+#define VAR_VALUE      512
+#define ENV_LINE_MAX   131
 
+#define SH_MAX_POS     16
+#define SH_PARAM_MAX   384
+#define SH_FUNC_MAX    32
+#define SH_FUNC_DEPTH  8
+#define SH_LOCAL_MAX   128
+
+#define SH_MAX_NODES   3072
+#define SH_MAX_SCMDS   768
+#define SH_MAX_LISTS   64
+#define SH_LIST_ITEMS  256
+#define SH_MAX_WLISTS  64
+#define SH_WLISTS_MAX  32
+#define SH_MAX_CITEMS  128
+#define SH_CITEM_PATS  8
+#define SH_MAX_GREDIRS 1536
+#define SH_SPOOL_SIZE  196608
+
+/* tokens */
 enum {
-    T_WORD = 1, T_PIPE, T_AND, T_OR, T_SEMI, T_BG,
-    T_GT, T_GTGT, T_LT, T_2GT, T_2GTGT, T_2GTA1,
+    T_EOF = 0, T_WORD, T_SEMI, T_PIPE, T_AND, T_OR, T_BG,
+    T_LT, T_GT, T_GTGT, T_2GT, T_2GTGT, T_2GTA1,
+    T_LPAREN, T_RPAREN, T_DSEMI,
+};
+
+/* AST node kinds */
+enum {
+    N_SIMPLE = 1, N_PIPE, N_AND, N_OR, N_LIST, N_BG, N_IF, N_WHILE,
+    N_FOR, N_CASE, N_FUNC, N_BRACE, N_SUBSHELL, N_REDIR, N_NOT,
+};
+
+/* redirection kinds */
+enum {
+    R_IN = 1, R_OUT, R_APPEND, R_ERR, R_ERRAPPEND, R_ERRTOOUT,
 };
 
 struct sh_token {
     int type;
+    int quoted;
     char raw[SH_WORD_MAX];
 };
 
@@ -46,27 +81,61 @@ struct sh_var {
     char val[VAR_VALUE];
 };
 
-struct stage_cmd {
-    int argc;
-    char *argv[SH_ARGS_MAX];
-    const char *redir_in;
-    const char *redir_out;
-    const char *redir_err;
-    int append_out;
-    int append_err;
-    int err_to_out;
-    char assign_names[8][VAR_NAME];
-    int assign_count;
+struct node {
+    int type;
+    int a, b, c, d;
+    int next;
 };
 
-static struct sh_token toks[SH_TOK_MAX];
-static int ntok;
-static char wordpool[SH_WORDS_POOL][SH_WORD_MAX];
-static int wordpool_used;
+struct scmd {
+    int nw;
+    int woff[SH_ARGS_MAX + 8];
+    int nr;
+    int roff;
+};
+
+struct wlist {
+    int n;
+    int off[SH_WLISTS_MAX];
+};
+
+struct citem {
+    int npat;
+    int pat[SH_CITEM_PATS];
+    int body;
+};
+
+struct gredir {
+    int type;
+    int target;      /* spool offset of raw target, or -1 */
+};
+
+struct listpool {
+    int n;
+    int items[SH_LIST_ITEMS];
+};
+
+/* --- global state ----------------------------------------------------- */
+
+static struct node nodes[SH_MAX_NODES];
+static int nnodes = 1;
+static struct scmd scmds[SH_MAX_SCMDS];
+static int nscmds;
+static struct listpool lsts[SH_MAX_LISTS];
+static int nlsts;
+static struct wlist wlists[SH_MAX_WLISTS];
+static int nwlists;
+static struct citem citems[SH_MAX_CITEMS];
+static int ncitems;
+static struct gredir gredirs[SH_MAX_GREDIRS];
+static int ngredirs;
+static char spool[SH_SPOOL_SIZE];
+static int nspool;
+
 static struct sh_var vars[VAR_MAX];
 static char env_store[VAR_MAX][ENV_LINE_MAX + 2];
 static char *env_ptrs[VAR_MAX + 1];
-static char filebuf[SH_LINE_MAX + 1];
+static char filebuf[SH_SCRIPT_MAX + 1];
 
 static int last_status;
 static int shell_exit_flag;
@@ -76,6 +145,47 @@ static const char *shell_name = "sh";
 static int interactive_shell;
 static long shell_pgid;
 static long last_bg_pid;
+
+static int errexit;
+static int break_count;
+static int continue_count;
+static int return_flag;
+static int return_code;
+static int func_depth;
+static int loop_depth;
+
+/* positional parameters and function call frames */
+static int npos;
+static char pos_params[SH_MAX_POS][SH_PARAM_MAX];
+struct pos_save {
+    int npos;
+    char params[SH_MAX_POS][SH_PARAM_MAX];
+};
+static struct pos_save pos_stack[SH_FUNC_DEPTH];
+
+struct local_save {
+    int used;
+    int exported;
+    char name[VAR_NAME];
+    char val[VAR_VALUE];
+};
+static struct local_save locals[SH_LOCAL_MAX];
+static int nlocals;
+static int local_base[SH_FUNC_DEPTH];
+
+struct sh_func {
+    int used;
+    int body;
+    char name[VAR_NAME];
+};
+static struct sh_func funcs[SH_FUNC_MAX];
+
+static char trap_exit[SH_WORD_MAX];
+static char trap_int[SH_WORD_MAX];
+static char trap_term[SH_WORD_MAX];
+static char trap_hup[SH_WORD_MAX];
+static volatile int sig_pending;
+static int andor_skipped;
 
 #define SH_JOB_MAX 8
 struct sh_job {
@@ -90,6 +200,19 @@ struct sh_job {
 };
 static struct sh_job jobs[SH_JOB_MAX];
 static int status_from_code(int code);
+
+/* reusable expansion buffers (single-threaded per process) */
+struct xw {
+    int n;
+    struct { char s[SH_FIELD_MAX]; int glob; } f[SH_MAX_FIELDS];
+};
+
+static struct xw xw_tmp;
+static char argstore[SH_ARGS_MAX][SH_FIELD_MAX];
+static char redir_targets[8][SH_FIELD_MAX];
+static char csub_buf[6144];
+static char split_buf[SH_MAX_FIELDS][SH_FIELD_MAX];
+static char scratch[SH_SCRIPT_MAX + 1];
 
 /* --- small helpers ---------------------------------------------------- */
 
@@ -159,7 +282,7 @@ static void app_ch(char *out, int *o, int cap, char c)
 
 static void app_strn(char *out, int *o, int cap, const char *s)
 {
-    while (*s != '\0')
+    while (s != 0 && *s != '\0')
         app_ch(out, o, cap, *s++);
 }
 
@@ -184,6 +307,21 @@ static void app_num(char *out, int *o, int cap, long v)
     }
     while (n > 0)
         app_ch(out, o, cap, d[--n]);
+}
+
+static long parse_long(const char *s)
+{
+    long v = 0;
+    int sign = 1;
+    while (*s == ' ' || *s == '\t')
+        s++;
+    if (*s == '-') { sign = -1; s++; }
+    else if (*s == '+') s++;
+    while (sh_isdigit((unsigned char)*s)) {
+        v = v * 10 + (*s - '0');
+        s++;
+    }
+    return v * sign;
 }
 
 /* --- variables -------------------------------------------------------- */
@@ -254,7 +392,7 @@ static void var_init(char **envp)
     }
     if (envp == 0)
         return;
-    for (int n = 0; n < VAR_MAX && envp[n] != 0; n++) {
+    for (int n = 0; n < VAR_MAX - 32 && envp[n] != 0; n++) {
         const char *s = envp[n];
         const char *eq = find_ch(s, '=');
         if (eq == 0 || eq == s)
@@ -276,8 +414,6 @@ static void ensure_default(const char *name, const char *val)
         var_set(name, val, 1);
 }
 
-/* Build envp[] from exported variables. The kernel copies each string into a
- * 138-byte slot, so long lines are clipped to ENV_LINE_MAX. */
 static void build_env_ptrs(void)
 {
     int n = 0;
@@ -300,285 +436,1881 @@ static void build_env_ptrs(void)
     env_ptrs[n] = 0;
 }
 
-/* --- lexer ------------------------------------------------------------ */
+/* --- spool ------------------------------------------------------------ */
 
-static void emit_token(int type, const char *s, int len)
+static int spool_add(const char *s, int len)
 {
-    if (ntok >= SH_TOK_MAX)
-        return;
-    toks[ntok].type = type;
-    if (s == 0) {
-        toks[ntok].raw[0] = '\0';
-    } else {
-        int k = 0;
-        while (k < len && k + 1 < SH_WORD_MAX) {
-            toks[ntok].raw[k] = s[k];
-            k++;
-        }
-        toks[ntok].raw[k] = '\0';
-    }
-    ntok++;
+    if (len < 0)
+        len = (int)wc_strlen(s);
+    if (nspool + len + 1 > SH_SPOOL_SIZE)
+        return -1;
+    int off = nspool;
+    for (int i = 0; i < len; i++)
+        spool[off + i] = s[i];
+    spool[off + len] = '\0';
+    nspool += len + 1;
+    return off;
 }
 
-static void lex_script(const char *s)
+static const char *spool_get(int off)
 {
-    ntok = 0;
-    int i = 0;
-    while (s[i] != '\0') {
-        char c = s[i];
-        if (c == ' ' || c == '\t' || c == '\r') {
-            i++;
+    return off >= 0 && off < SH_SPOOL_SIZE ? spool + off : "";
+}
+
+/* --- tokenizer -------------------------------------------------------- */
+
+struct lexer {
+    const char *s;
+    int i;
+};
+
+static void copy_seq_balanced(struct lexer *lx, struct sh_token *t, int *o, int open,
+                              int close)
+{
+    /* lx->i points at the opening char. Copy through the matching close,
+     * skipping over quoted runs and nested pairs. */
+    int depth = 0;
+    while (lx->s[lx->i] != '\0') {
+        char c = lx->s[lx->i];
+        if (c == '\\' && lx->s[lx->i + 1] != '\0') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+            lx->i++;
             continue;
         }
-        if (c == '\n' || c == ';') {
-            emit_token(T_SEMI, 0, 0);
-            i++;
+        if (c == '\'') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '\'') {
+                app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == '\'') {
+                app_ch(t->raw, o, SH_WORD_MAX, '\'');
+                lx->i++;
+            }
+            continue;
+        }
+        if (c == '"') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '"') {
+                if (lx->s[lx->i] == '\\' && lx->s[lx->i + 1] != '\0') {
+                    app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                    lx->i++;
+                }
+                app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == '"') {
+                app_ch(t->raw, o, SH_WORD_MAX, '"');
+                lx->i++;
+            }
+            continue;
+        }
+        if (c == '`') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '`') {
+                if (lx->s[lx->i] == '\\' && lx->s[lx->i + 1] != '\0') {
+                    app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                    lx->i++;
+                }
+                app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == '`') {
+                app_ch(t->raw, o, SH_WORD_MAX, '`');
+                lx->i++;
+            }
+            continue;
+        }
+        if (c == open) {
+            depth++;
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            continue;
+        }
+        if (c == close) {
+            depth--;
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            if (depth == 0)
+                return;
+            continue;
+        }
+        app_ch(t->raw, o, SH_WORD_MAX, c);
+        lx->i++;
+    }
+}
+
+/* Braces inside ${...}: copy through matching '}', skipping nested ${...}
+ * and quoted runs. Also handles $(...) inside. */
+static void copy_brace(struct lexer *lx, struct sh_token *t, int *o)
+{
+    int depth = 0;
+    while (lx->s[lx->i] != '\0') {
+        char c = lx->s[lx->i];
+        if (c == '\\' && lx->s[lx->i + 1] != '\0') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+            lx->i++;
+            continue;
+        }
+        if (c == '$' && lx->s[lx->i + 1] == '(') {
+            app_ch(t->raw, o, SH_WORD_MAX, '$');
+            lx->i++;
+            copy_seq_balanced(lx, t, o, '(', ')');
+            continue;
+        }
+        if (c == '{') {
+            depth++;
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            continue;
+        }
+        if (c == '}') {
+            depth--;
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            if (depth == 0)
+                return;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            char q = c;
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != q) {
+                if (q == '"' && lx->s[lx->i] == '\\' && lx->s[lx->i + 1] != '\0') {
+                    app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                    lx->i++;
+                }
+                app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == q) {
+                app_ch(t->raw, o, SH_WORD_MAX, q);
+                lx->i++;
+            }
+            continue;
+        }
+        app_ch(t->raw, o, SH_WORD_MAX, c);
+        lx->i++;
+    }
+}
+
+static void copy_dquote(struct lexer *lx, struct sh_token *t, int *o)
+{
+    /* lx->i points at the opening '"'. */
+    app_ch(t->raw, o, SH_WORD_MAX, '"');
+    lx->i++;
+    while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '"') {
+        char c = lx->s[lx->i];
+        if (c == '\\' && lx->s[lx->i + 1] != '\0') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+            lx->i++;
+            continue;
+        }
+        if (c == '$' && lx->s[lx->i + 1] == '(') {
+            app_ch(t->raw, o, SH_WORD_MAX, '$');
+            lx->i++;
+            copy_seq_balanced(lx, t, o, '(', ')');
+            continue;
+        }
+        if (c == '$' && lx->s[lx->i + 1] == '{') {
+            app_ch(t->raw, o, SH_WORD_MAX, '$');
+            lx->i++;
+            copy_brace(lx, t, o);
+            continue;
+        }
+        if (c == '`') {
+            app_ch(t->raw, o, SH_WORD_MAX, c);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '`') {
+                if (lx->s[lx->i] == '\\' && lx->s[lx->i + 1] != '\0') {
+                    app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                    lx->i++;
+                }
+                app_ch(t->raw, o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == '`') {
+                app_ch(t->raw, o, SH_WORD_MAX, '`');
+                lx->i++;
+            }
+            continue;
+        }
+        app_ch(t->raw, o, SH_WORD_MAX, c);
+        lx->i++;
+    }
+    if (lx->s[lx->i] == '"') {
+        app_ch(t->raw, o, SH_WORD_MAX, '"');
+        lx->i++;
+    }
+}
+
+static void lex_token(struct lexer *lx, struct sh_token *t)
+{
+    t->type = T_EOF;
+    t->quoted = 0;
+    t->raw[0] = '\0';
+    for (;;) {
+        char c = lx->s[lx->i];
+        if (c == ' ' || c == '\t' || c == '\r') {
+            lx->i++;
             continue;
         }
         if (c == '#') {
-            while (s[i] != '\0' && s[i] != '\n')
-                i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '\n')
+                lx->i++;
             continue;
         }
-        if (c == '&' && s[i + 1] == '&') {
-            emit_token(T_AND, 0, 0);
-            i += 2;
-            continue;
-        }
-        if (c == '|' && s[i + 1] == '|') {
-            emit_token(T_OR, 0, 0);
-            i += 2;
-            continue;
-        }
-        if (c == '|') {
-            emit_token(T_PIPE, 0, 0);
-            i++;
-            continue;
-        }
-        if (c == '>') {
-            if (s[i + 1] == '>') { emit_token(T_GTGT, 0, 0); i += 2; }
-            else { emit_token(T_GT, 0, 0); i++; }
-            continue;
-        }
-        if (c == '<') {
-            emit_token(T_LT, 0, 0);
-            i++;
-            continue;
-        }
-        if (c == '2' && s[i + 1] == '>') {
-            if (s[i + 2] == '>' && s[i + 3] == '&' && s[i + 4] == '1') {
-                emit_token(T_2GTGT, 0, 0); i += 5; continue;
-            }
-            if (s[i + 2] == '>') { emit_token(T_2GTGT, 0, 0); i += 3; continue; }
-            if (s[i + 2] == '&' && s[i + 3] == '1') { emit_token(T_2GTA1, 0, 0); i += 4; continue; }
-            emit_token(T_2GT, 0, 0); i += 2; continue;
-        }
-        if (c == '&') {
-            emit_token(T_BG, 0, 0);
-            i++;
-            continue;
-        }
-
-        char raw[SH_WORD_MAX];
-        int o = 0;
-        char quote = 0;
-        while (s[i] != '\0') {
-            char ch = s[i];
-            if (quote != 0) {
-                if (o + 1 >= SH_WORD_MAX) { i++; continue; }
-                raw[o++] = ch;
-                i++;
-                if (ch == quote)
-                    quote = 0;
-                continue;
-            }
-            if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
-                ch == ';' || ch == '&' || ch == '|' || ch == '<' || ch == '>')
-                break;
-            if (ch == '\'' || ch == '"') {
-                quote = ch;
-                if (o + 1 < SH_WORD_MAX) raw[o++] = ch;
-                i++;
-                continue;
-            }
-            if (ch == '\\' && s[i + 1] != '\0') {
-                if (o + 2 < SH_WORD_MAX) { raw[o++] = ch; raw[o++] = s[i + 1]; }
-                i += 2;
-                continue;
-            }
-            if (o + 1 >= SH_WORD_MAX) { i++; continue; }
-            raw[o++] = ch;
-            i++;
-        }
-        raw[o] = '\0';
-        if (o > 0)
-            emit_token(T_WORD, raw, o);
+        break;
     }
+    char c = lx->s[lx->i];
+    if (c == '\0')
+        return;
+    if (c == '\n' || c == ';') {
+        if (c == ';' && lx->s[lx->i + 1] == ';') {
+            lx->i += 2;
+            t->type = T_DSEMI;
+            return;
+        }
+        lx->i++;
+        t->type = T_SEMI;
+        return;
+    }
+    if (c == '&' && lx->s[lx->i + 1] == '&') { lx->i += 2; t->type = T_AND; return; }
+    if (c == '|' && lx->s[lx->i + 1] == '|') { lx->i += 2; t->type = T_OR; return; }
+    if (c == '|') { lx->i++; t->type = T_PIPE; return; }
+    if (c == '&') { lx->i++; t->type = T_BG; return; }
+    if (c == '(') { lx->i++; t->type = T_LPAREN; return; }
+    if (c == ')') { lx->i++; t->type = T_RPAREN; return; }
+    if (c == '<') { lx->i++; t->type = T_LT; return; }
+    if (c == '>') {
+        if (lx->s[lx->i + 1] == '>') { lx->i += 2; t->type = T_GTGT; }
+        else { lx->i++; t->type = T_GT; }
+        return;
+    }
+    if (c == '2' && lx->s[lx->i + 1] == '>') {
+        if (lx->s[lx->i + 2] == '>' && lx->s[lx->i + 3] == '&' &&
+            lx->s[lx->i + 4] == '1') {
+            lx->i += 5;
+            t->type = T_2GTGT;
+            return;
+        }
+        if (lx->s[lx->i + 2] == '>') { lx->i += 3; t->type = T_2GTGT; return; }
+        if (lx->s[lx->i + 2] == '&' && lx->s[lx->i + 3] == '1') {
+            lx->i += 4;
+            t->type = T_2GTA1;
+            return;
+        }
+        lx->i += 2;
+        t->type = T_2GT;
+        return;
+    }
+
+    int o = 0;
+    t->type = T_WORD;
+    while (lx->s[lx->i] != '\0') {
+        char ch = lx->s[lx->i];
+        if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' ||
+            ch == ';' || ch == '&' || ch == '|' || ch == '<' || ch == '>' ||
+            ch == '(' || ch == ')')
+            break;
+        if (ch == '\\' && lx->s[lx->i + 1] != '\0') {
+            t->quoted = 1;
+            app_ch(t->raw, &o, SH_WORD_MAX, ch);
+            lx->i++;
+            app_ch(t->raw, &o, SH_WORD_MAX, lx->s[lx->i]);
+            lx->i++;
+            continue;
+        }
+        if (ch == '\'') {
+            t->quoted = 1;
+            app_ch(t->raw, &o, SH_WORD_MAX, ch);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '\'') {
+                app_ch(t->raw, &o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == '\'') {
+                app_ch(t->raw, &o, SH_WORD_MAX, '\'');
+                lx->i++;
+            }
+            continue;
+        }
+        if (ch == '"') {
+            t->quoted = 1;
+            copy_dquote(lx, t, &o);
+            continue;
+        }
+        if (ch == '$' && lx->s[lx->i + 1] == '(') {
+            app_ch(t->raw, &o, SH_WORD_MAX, '$');
+            lx->i++;
+            copy_seq_balanced(lx, t, &o, '(', ')');
+            continue;
+        }
+        if (ch == '$' && lx->s[lx->i + 1] == '{') {
+            app_ch(t->raw, &o, SH_WORD_MAX, '$');
+            lx->i++;
+            copy_brace(lx, t, &o);
+            continue;
+        }
+        if (ch == '`') {
+            app_ch(t->raw, &o, SH_WORD_MAX, ch);
+            lx->i++;
+            while (lx->s[lx->i] != '\0' && lx->s[lx->i] != '`') {
+                if (lx->s[lx->i] == '\\' && lx->s[lx->i + 1] != '\0') {
+                    app_ch(t->raw, &o, SH_WORD_MAX, lx->s[lx->i]);
+                    lx->i++;
+                }
+                app_ch(t->raw, &o, SH_WORD_MAX, lx->s[lx->i]);
+                lx->i++;
+            }
+            if (lx->s[lx->i] == '`') {
+                app_ch(t->raw, &o, SH_WORD_MAX, '`');
+                lx->i++;
+            }
+            continue;
+        }
+        app_ch(t->raw, &o, SH_WORD_MAX, ch);
+        lx->i++;
+    }
+    t->raw[o] = '\0';
+}
+
+/* --- parser ----------------------------------------------------------- */
+
+struct parser {
+    struct lexer lx;
+    struct sh_token cur;
+    int err;
+    int depth;
+};
+
+static int node_new(int type, int a, int b, int c)
+{
+    if (nnodes >= SH_MAX_NODES)
+        return -1;
+    int i = nnodes++;
+    nodes[i].type = type;
+    nodes[i].a = a;
+    nodes[i].b = b;
+    nodes[i].c = c;
+    nodes[i].d = 0;
+    nodes[i].next = 0;
+    return i;
+}
+
+static void par_advance(struct parser *p)
+{
+    lex_token(&p->lx, &p->cur);
+}
+
+static int tok_is_word(const struct sh_token *t, const char *s)
+{
+    return t->type == T_WORD && !t->quoted && wc_streq(t->raw, s);
+}
+
+static int in_stops(const struct sh_token *t, const char *const *stops, int n)
+{
+    for (int i = 0; i < n; i++)
+        if (tok_is_word(t, stops[i]))
+            return 1;
+    return 0;
+}
+
+static void par_err(struct parser *p, const char *what)
+{
+    if (!p->err) {
+        p->err = 1;
+        err2("sh: syntax error near '", what, "'");
+    }
+}
+
+static int parse_list(struct parser *p, const char *const *stops, int nstops);
+static int parse_command(struct parser *p);
+
+static int is_redir_token(int type)
+{
+    return type == T_LT || type == T_GT || type == T_GTGT || type == T_2GT ||
+           type == T_2GTGT || type == T_2GTA1;
+}
+
+static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
+{
+    while (is_redir_token(p->cur.type)) {
+        if (ngredirs >= SH_MAX_GREDIRS) {
+            par_err(p, "too many redirections");
+            return;
+        }
+        struct gredir r;
+        int tp = p->cur.type;
+        r.target = -1;
+        if (tp == T_LT) r.type = R_IN;
+        else if (tp == T_GT) r.type = R_OUT;
+        else if (tp == T_GTGT) r.type = R_APPEND;
+        else if (tp == T_2GT || tp == T_2GTGT || tp == T_2GTA1) {
+            if (tp == T_2GT) r.type = R_ERR;
+            else if (tp == T_2GTGT) r.type = R_ERRAPPEND;
+            else r.type = R_ERRTOOUT;
+        } else {
+            r.type = R_IN;
+        }
+        par_advance(p);
+        if (r.type != R_ERRTOOUT) {
+            if (p->cur.type != T_WORD) {
+                par_err(p, "redirection");
+                return;
+            }
+            r.target = spool_add(p->cur.raw, -1);
+            if (r.target < 0) {
+                par_err(p, "script too long");
+                return;
+            }
+            par_advance(p);
+        }
+        if (*rcount == 0)
+            *rstart = ngredirs;
+        gredirs[ngredirs++] = r;
+        (*rcount)++;
+        if (p->cur.type == T_EOF)
+            break;
+    }
+}
+
+static int parse_simple(struct parser *p)
+{
+    if (nscmds >= SH_MAX_SCMDS) {
+        par_err(p, "too many commands");
+        return -1;
+    }
+    int si = nscmds++;
+    struct scmd *c = &scmds[si];
+    c->nw = 0;
+    c->nr = 0;
+    c->roff = 0;
+    int rstart = 0, rcount = 0;
+    while (p->cur.type == T_WORD || is_redir_token(p->cur.type)) {
+        if (p->cur.type == T_WORD) {
+            if (c->nw >= SH_ARGS_MAX + 8) {
+                par_err(p, "too many arguments");
+                return -1;
+            }
+            int off = spool_add(p->cur.raw, -1);
+            if (off < 0) {
+                par_err(p, "script too long");
+                return -1;
+            }
+            c->woff[c->nw++] = off;
+            par_advance(p);
+        } else {
+            parse_redir_into(p, &rstart, &rcount);
+            if (p->err)
+                return -1;
+        }
+    }
+    if (c->nw == 0 && rcount == 0) {
+        par_err(p, "command");
+        return -1;
+    }
+    if (rcount > 0) {
+        c->roff = rstart;
+        c->nr = rcount;
+    }
+    int ni = node_new(N_SIMPLE, si, 0, 0);
+    if (ni < 0) {
+        par_err(p, "too complex");
+        return -1;
+    }
+    return ni;
+}
+
+static int valid_name(const char *s)
+{
+    if (!sh_isname_start((unsigned char)s[0]))
+        return 0;
+    for (int i = 1; s[i] != '\0'; i++)
+        if (!sh_isname((unsigned char)s[i]))
+            return 0;
+    return 1;
+}
+
+static int parse_if_tail(struct parser *p);
+
+static int finish_compound(struct parser *p, int n)
+{
+    if (n < 0) {
+        par_err(p, "too complex");
+        return -1;
+    }
+    int rstart = 0, rcount = 0;
+    parse_redir_into(p, &rstart, &rcount);
+    if (p->err)
+        return -1;
+    if (rcount > 0) {
+        int w = node_new(N_REDIR, n, rstart, rcount);
+        if (w < 0) {
+            par_err(p, "too complex");
+            return -1;
+        }
+        return w;
+    }
+    return n;
+}
+
+static int parse_compound(struct parser *p)
+{
+    if (p->cur.type == T_LPAREN) {
+        par_advance(p);
+        int body = parse_list(p, 0, 0);
+        if (p->err)
+            return -1;
+        if (p->cur.type != T_RPAREN) {
+            par_err(p, ")");
+            return -1;
+        }
+        par_advance(p);
+        return finish_compound(p, node_new(N_SUBSHELL, body, 0, 0));
+    }
+    if (tok_is_word(&p->cur, "if")) {
+        par_advance(p);
+        static const char *const st_then[] = { "then" };
+        static const char *const st_body[] = { "elif", "else", "fi" };
+        int cond = parse_list(p, st_then, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "then")) {
+            par_err(p, "then");
+            return -1;
+        }
+        par_advance(p);
+        int body = parse_list(p, st_body, 3);
+        if (p->err)
+            return -1;
+        int tail = parse_if_tail(p);
+        if (p->err)
+            return -1;
+        return finish_compound(p, node_new(N_IF, cond, body, tail));
+    }
+    if (tok_is_word(&p->cur, "for")) {
+        par_advance(p);
+        if (p->cur.type != T_WORD || !valid_name(p->cur.raw)) {
+            par_err(p, "for");
+            return -1;
+        }
+        int nameoff = spool_add(p->cur.raw, -1);
+        if (nameoff < 0) {
+            par_err(p, "script too long");
+            return -1;
+        }
+        par_advance(p);
+        int wi = -1;
+        if (tok_is_word(&p->cur, "in")) {
+            par_advance(p);
+            if (nwlists >= SH_MAX_WLISTS) {
+                par_err(p, "too many for lists");
+                return -1;
+            }
+            wi = nwlists++;
+            wlists[wi].n = 0;
+            while (p->cur.type == T_WORD) {
+                if (wlists[wi].n >= SH_WLISTS_MAX) {
+                    par_err(p, "too many for words");
+                    return -1;
+                }
+                int off = spool_add(p->cur.raw, -1);
+                if (off < 0) {
+                    par_err(p, "script too long");
+                    return -1;
+                }
+                wlists[wi].off[wlists[wi].n++] = off;
+                par_advance(p);
+            }
+        }
+        while (p->cur.type == T_SEMI)
+            par_advance(p);
+        if (!tok_is_word(&p->cur, "do")) {
+            par_err(p, "do");
+            return -1;
+        }
+        par_advance(p);
+        static const char *const st_done[] = { "done" };
+        int body = parse_list(p, st_done, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "done")) {
+            par_err(p, "done");
+            return -1;
+        }
+        par_advance(p);
+        return finish_compound(p, node_new(N_FOR, body, wi, nameoff));
+    }
+    if (tok_is_word(&p->cur, "while") || tok_is_word(&p->cur, "until")) {
+        int until = tok_is_word(&p->cur, "until");
+        par_advance(p);
+        static const char *const st_do[] = { "do" };
+        static const char *const st_done[] = { "done" };
+        int cond = parse_list(p, st_do, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "do")) {
+            par_err(p, "do");
+            return -1;
+        }
+        par_advance(p);
+        int body = parse_list(p, st_done, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "done")) {
+            par_err(p, "done");
+            return -1;
+        }
+        par_advance(p);
+        return finish_compound(p, node_new(N_WHILE, cond, body, until));
+    }
+    if (tok_is_word(&p->cur, "case")) {
+        par_advance(p);
+        if (p->cur.type != T_WORD) {
+            par_err(p, "case");
+            return -1;
+        }
+        int woff = spool_add(p->cur.raw, -1);
+        if (woff < 0) {
+            par_err(p, "script too long");
+            return -1;
+        }
+        par_advance(p);
+        while (p->cur.type == T_SEMI)
+            par_advance(p);
+        if (!tok_is_word(&p->cur, "in")) {
+            par_err(p, "in");
+            return -1;
+        }
+        par_advance(p);
+        int first = ncitems;
+        static const char *const st_esac[] = { "esac" };
+        for (;;) {
+            while (p->cur.type == T_SEMI)
+                par_advance(p);
+            if (p->cur.type == T_EOF)
+                break;
+            if (tok_is_word(&p->cur, "esac"))
+                break;
+            if (ncitems >= SH_MAX_CITEMS) {
+                par_err(p, "too many case items");
+                return -1;
+            }
+            int ci = ncitems++;
+            citems[ci].npat = 0;
+            citems[ci].body = 0;
+            if (p->cur.type == T_LPAREN)
+                par_advance(p);
+            for (;;) {
+                if (p->cur.type != T_WORD) {
+                    par_err(p, "case pattern");
+                    return -1;
+                }
+                if (citems[ci].npat >= SH_CITEM_PATS) {
+                    par_err(p, "too many case patterns");
+                    return -1;
+                }
+                int poff = spool_add(p->cur.raw, -1);
+                if (poff < 0) {
+                    par_err(p, "script too long");
+                    return -1;
+                }
+                citems[ci].pat[citems[ci].npat++] = poff;
+                par_advance(p);
+                if (p->cur.type == T_PIPE) {
+                    par_advance(p);
+                    continue;
+                }
+                break;
+            }
+            if (p->cur.type != T_RPAREN) {
+                par_err(p, ")");
+                return -1;
+            }
+            par_advance(p);
+            int body = parse_list(p, st_esac, 1);
+            if (p->err)
+                return -1;
+            citems[ci].body = body;
+            if (p->cur.type == T_DSEMI) {
+                par_advance(p);
+                continue;
+            }
+            break;
+        }
+        if (!tok_is_word(&p->cur, "esac")) {
+            par_err(p, "esac");
+            return -1;
+        }
+        par_advance(p);
+        return finish_compound(p, node_new(N_CASE, woff, first, ncitems - first));
+    }
+    if (tok_is_word(&p->cur, "{")) {
+        par_advance(p);
+        static const char *const st_brace[] = { "}" };
+        int body = parse_list(p, st_brace, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "}")) {
+            par_err(p, "}");
+            return -1;
+        }
+        par_advance(p);
+        return finish_compound(p, node_new(N_BRACE, body, 0, 0));
+    }
+    par_err(p, "command");
+    return -1;
+}
+
+static int parse_if_tail(struct parser *p)
+{
+    if (tok_is_word(&p->cur, "elif")) {
+        par_advance(p);
+        static const char *const st_then[] = { "then" };
+        static const char *const st_body[] = { "elif", "else", "fi" };
+        int cond = parse_list(p, st_then, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "then")) {
+            par_err(p, "then");
+            return -1;
+        }
+        par_advance(p);
+        int body = parse_list(p, st_body, 3);
+        if (p->err)
+            return -1;
+        int tail = parse_if_tail(p);
+        if (p->err)
+            return -1;
+        int n = node_new(N_IF, cond, body, tail);
+        if (n < 0) {
+            par_err(p, "too complex");
+            return -1;
+        }
+        return n;
+    }
+    if (tok_is_word(&p->cur, "else")) {
+        par_advance(p);
+        static const char *const st_fi[] = { "fi" };
+        int body = parse_list(p, st_fi, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "fi")) {
+            par_err(p, "fi");
+            return -1;
+        }
+        par_advance(p);
+        return body;
+    }
+    if (tok_is_word(&p->cur, "fi")) {
+        par_advance(p);
+        return 0;
+    }
+    par_err(p, "fi");
+    return -1;
+}
+
+static int parse_command(struct parser *p)
+{
+    if (p->depth > 48) {
+        par_err(p, "nesting too deep");
+        return -1;
+    }
+    p->depth++;
+    int result = -1;
+    if (p->cur.type == T_LPAREN || tok_is_word(&p->cur, "if") ||
+        tok_is_word(&p->cur, "for") || tok_is_word(&p->cur, "while") ||
+        tok_is_word(&p->cur, "until") || tok_is_word(&p->cur, "case") ||
+        tok_is_word(&p->cur, "{")) {
+        result = parse_compound(p);
+        p->depth--;
+        return result;
+    }
+    /* function definition: NAME ( ) compound */
+    if (p->cur.type == T_WORD && valid_name(p->cur.raw)) {
+        struct lexer lx2 = p->lx;
+        struct sh_token t2;
+        lex_token(&lx2, &t2);
+        if (t2.type == T_LPAREN) {
+            int nameoff = spool_add(p->cur.raw, -1);
+            if (nameoff < 0) {
+                par_err(p, "script too long");
+                p->depth--;
+                return -1;
+            }
+            par_advance(p); /* name */
+            par_advance(p); /* ( */
+            if (p->cur.type != T_RPAREN) {
+                par_err(p, ")");
+                p->depth--;
+                return -1;
+            }
+            par_advance(p);
+            int body = parse_command(p);
+            if (p->err) {
+                p->depth--;
+                return -1;
+            }
+            int n = node_new(N_FUNC, body, nameoff, 0);
+            if (n < 0) {
+                par_err(p, "too complex");
+                p->depth--;
+                return -1;
+            }
+            p->depth--;
+            return n;
+        }
+    }
+    result = parse_simple(p);
+    p->depth--;
+    return result;
+}
+
+static int parse_pipeline(struct parser *p)
+{
+    if (tok_is_word(&p->cur, "!")) {
+        par_advance(p);
+        int inner = parse_pipeline(p);
+        if (p->err)
+            return -1;
+        int n = node_new(N_NOT, inner, 0, 0);
+        if (n < 0) {
+            par_err(p, "too complex");
+            return -1;
+        }
+        return n;
+    }
+    int stages[SH_MAX_STAGES];
+    int ns = 0;
+    int first = parse_command(p);
+    if (p->err)
+        return -1;
+    stages[ns++] = first;
+    while (p->cur.type == T_PIPE) {
+        par_advance(p);
+        if (ns >= SH_MAX_STAGES) {
+            par_err(p, "too many pipeline stages");
+            return -1;
+        }
+        int nxt = parse_command(p);
+        if (p->err)
+            return -1;
+        stages[ns++] = nxt;
+    }
+    if (ns == 1)
+        return first;
+    for (int k = 0; k < ns - 1; k++)
+        nodes[stages[k]].next = stages[k + 1];
+    int n = node_new(N_PIPE, stages[0], ns, 0);
+    if (n < 0) {
+        par_err(p, "too complex");
+        return -1;
+    }
+    return n;
+}
+
+static int parse_andor(struct parser *p)
+{
+    int left = parse_pipeline(p);
+    if (p->err)
+        return -1;
+    while (p->cur.type == T_AND || p->cur.type == T_OR) {
+        int op = p->cur.type == T_AND ? N_AND : N_OR;
+        par_advance(p);
+        int right = parse_pipeline(p);
+        if (p->err)
+            return -1;
+        int n = node_new(op, left, right, 0);
+        if (n < 0) {
+            par_err(p, "too complex");
+            return -1;
+        }
+        left = n;
+    }
+    return left;
+}
+
+static int parse_list(struct parser *p, const char *const *stops, int nstops)
+{
+    if (nlsts >= SH_MAX_LISTS) {
+        par_err(p, "too many lists");
+        return -1;
+    }
+    int li = nlsts++;
+    lsts[li].n = 0;
+    int any = 0;
+    for (;;) {
+        while (p->cur.type == T_SEMI)
+            par_advance(p);
+        if (p->cur.type == T_EOF || p->cur.type == T_RPAREN ||
+            p->cur.type == T_DSEMI)
+            break;
+        if (p->cur.type == T_WORD && !p->cur.quoted &&
+            in_stops(&p->cur, stops, nstops))
+            break;
+        int item = parse_andor(p);
+        if (p->err)
+            return -1;
+        if (p->cur.type == T_BG) {
+            par_advance(p);
+            int b = node_new(N_BG, item, 0, 0);
+            if (b < 0) {
+                par_err(p, "too complex");
+                return -1;
+            }
+            item = b;
+        }
+        if (lsts[li].n >= SH_LIST_ITEMS) {
+            par_err(p, "list too long");
+            return -1;
+        }
+        lsts[li].items[lsts[li].n++] = item;
+        any = 1;
+        if (p->cur.type == T_SEMI) {
+            par_advance(p);
+            continue;
+        }
+        if (p->cur.type == T_EOF || p->cur.type == T_RPAREN ||
+            p->cur.type == T_DSEMI)
+            break;
+        if (p->cur.type == T_WORD && !p->cur.quoted &&
+            in_stops(&p->cur, stops, nstops))
+            break;
+    }
+    if (!any)
+        return 0;
+    int n = node_new(N_LIST, li, 0, 0);
+    if (n < 0) {
+        par_err(p, "too complex");
+        return -1;
+    }
+    return n;
+}
+
+static int parse_script_text(const char *text)
+{
+    struct parser p;
+    p.lx.s = text;
+    p.lx.i = 0;
+    p.err = 0;
+    p.depth = 0;
+    par_advance(&p);
+    int root = parse_list(&p, 0, 0);
+    if (!p.err && p.cur.type != T_EOF)
+        par_err(&p, p.cur.type == T_WORD ? p.cur.raw : "end");
+    if (p.err)
+        return -1;
+    return root;
+}
+
+/* --- functions table -------------------------------------------------- */
+
+static int func_find(const char *name)
+{
+    for (int i = 0; i < SH_FUNC_MAX; i++)
+        if (funcs[i].used && wc_streq(funcs[i].name, name))
+            return i;
+    return -1;
+}
+
+static int func_define(const char *name, int body)
+{
+    int i = func_find(name);
+    if (i < 0) {
+        for (int k = 0; k < SH_FUNC_MAX; k++)
+            if (!funcs[k].used) { i = k; break; }
+        if (i < 0)
+            return -1;
+        funcs[i].used = 1;
+        copy_bounded(funcs[i].name, VAR_NAME, name);
+    }
+    funcs[i].body = body;
+    return 0;
 }
 
 /* --- expansion -------------------------------------------------------- */
 
-static void expand_dollar(const char *raw, int *ip, char *out, int *o, int cap)
+struct expstate {
+    const char *s;
+    int i;
+    int quoted;     /* "$..." context: no splitting, no globbing */
+    int nosplit;    /* assignment/redirection/pattern context */
+    int o;
+    int started;
+    int glob;
+};
+
+static void xw_add(struct xw *x, const char *s, int glob)
 {
-    int j = *ip + 1;
-    if (raw[j] == '\0') {
-        app_ch(out, o, cap, '$');
-        *ip = j;
+    if (x->n >= SH_MAX_FIELDS)
         return;
-    }
-    if (raw[j] == '{') {
-        j++;
-        char nm[VAR_NAME];
-        int k = 0;
-        while (raw[j] != '\0' && raw[j] != '}') {
-            if (k + 1 < VAR_NAME) nm[k++] = raw[j];
-            j++;
-        }
-        nm[k] = '\0';
-        if (raw[j] == '}') j++;
-        const char *v = k > 0 ? var_get(nm) : 0;
-        if (v) app_strn(out, o, cap, v);
-        *ip = j;
-        return;
-    }
-    if (raw[j] == '?') {
-        app_num(out, o, cap, last_status);
-        *ip = j + 1;
-        return;
-    }
-    if (raw[j] == '$') {
-        app_num(out, o, cap, wc_getpid());
-        *ip = j + 1;
-        return;
-    }
-    if (raw[j] == '!') {
-        app_num(out, o, cap, last_bg_pid);
-        *ip = j + 1;
-        return;
-    }
-    if (raw[j] == '0') {
-        app_strn(out, o, cap, shell_name);
-        *ip = j + 1;
-        return;
-    }
-    if (raw[j] == '#') {
-        app_num(out, o, cap, 0);
-        *ip = j + 1;
-        return;
-    }
-    if (!sh_isname_start((unsigned char)raw[j])) {
-        app_ch(out, o, cap, '$');
-        *ip = j;
-        return;
-    }
-    char nm[VAR_NAME];
-    int k = 0;
-    while (sh_isname((unsigned char)raw[j])) {
-        if (k + 1 < VAR_NAME) nm[k++] = raw[j];
-        j++;
-    }
-    nm[k] = '\0';
-    const char *v = var_get(nm);
-    if (v) app_strn(out, o, cap, v);
-    *ip = j;
+    copy_bounded(x->f[x->n].s, SH_FIELD_MAX, s);
+    x->f[x->n].glob = glob;
+    x->n++;
 }
 
-static void expand_word(const char *raw, char *out, int cap, int *has_glob)
+/* Expansion writes its current field into a dedicated buffer carried in
+ * the state so flush can copy it to the output word list. */
+struct expbuf {
+    char cur[SH_FIELD_MAX];
+};
+
+static void exp_flush(struct expstate *e, struct xw *x, struct expbuf *b, int force)
 {
-    int i = 0, o = 0;
-    *has_glob = 0;
-    while (raw[i] != '\0') {
-        char c = raw[i];
-        if (c == '\'') {
-            i++;
-            while (raw[i] != '\0' && raw[i] != '\'')
-                app_ch(out, &o, cap, raw[i++]);
-            if (raw[i] == '\'') i++;
-            continue;
+    if (force || e->started || e->o > 0) {
+        b->cur[e->o] = '\0';
+        xw_add(x, b->cur, e->glob);
+    }
+    e->o = 0;
+    e->started = 0;
+    e->glob = 0;
+}
+
+static void exp_app(struct expstate *e, struct expbuf *b, char c)
+{
+    if (e->o + 1 < SH_FIELD_MAX)
+        b->cur[e->o++] = c;
+}
+
+static void exp_apps(struct expstate *e, struct expbuf *b, const char *s)
+{
+    while (s != 0 && *s != '\0')
+        exp_app(e, b, *s++);
+}
+
+static int arith_depth;
+static long arith_get(const char *name, void *ctx);
+static void arith_set(const char *name, long value, void *ctx);
+
+static int eval_arith(const char *expr, long *out)
+{
+    int ok = 0;
+    if (arith_depth > 8) {
+        *out = 0;
+        return -1;
+    }
+    arith_depth++;
+    long v = shc_arith_eval(expr, arith_get, arith_set, 0, &ok);
+    arith_depth--;
+    *out = v;
+    return ok ? 0 : -1;
+}
+
+static long arith_get(const char *name, void *ctx)
+{
+    (void)ctx;
+    if (wc_streq(name, "#")) {
+        return npos;
+    }
+    if (name[0] == '?' && name[1] == '\0')
+        return last_status;
+    const char *val = var_get(name);
+    if (val == 0 || val[0] == '\0')
+        return 0;
+    if (arith_depth < 8) {
+        long v = 0;
+        if (eval_arith(val, &v) == 0)
+            return v;
+    }
+    return parse_long(val);
+}
+
+static void arith_set(const char *name, long value, void *ctx)
+{
+    (void)ctx;
+    char buf[32];
+    int o = 0;
+    app_num(buf, &o, sizeof buf, value);
+    buf[o] = '\0';
+    var_set(name, buf, 0);
+}
+
+static const char *param_get(int n)
+{
+    if (n == 0)
+        return shell_name;
+    if (n < 1 || n > npos)
+        return "";
+    return pos_params[n - 1];
+}
+
+static int run_script_text(const char *text);
+static void shell_finish(int code);
+static int had_cmdsub;
+static int cmdsub_status;
+
+static int run_cmdsub(const char *cmd)
+{
+    char path[64];
+    int o = 0;
+    app_strn(path, &o, sizeof path, "/tmp/.shc");
+    app_num(path, &o, sizeof path, wc_getpid());
+    app_num(path, &o, sizeof path, npos + nnodes);
+    path[o] = '\0';
+    long pid = wc_fork();
+    if (pid == 0) {
+        long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd >= 0) {
+            wc_dup2(fd, STDOUT_FILENO);
+            if (fd != STDOUT_FILENO)
+                wc_close(fd);
         }
-        if (c == '"') {
-            i++;
-            while (raw[i] != '\0' && raw[i] != '"') {
-                if (raw[i] == '\\' && raw[i + 1] != '\0' &&
-                    (raw[i + 1] == '"' || raw[i + 1] == '\\' ||
-                     raw[i + 1] == '$' || raw[i + 1] == '`')) {
-                    i++;
-                    app_ch(out, &o, cap, raw[i++]);
-                } else if (raw[i] == '$') {
-                    expand_dollar(raw, &i, out, &o, cap);
-                } else {
-                    app_ch(out, &o, cap, raw[i++]);
-                }
+        in_child_process = 1;
+        /* A command substitution is a subshell: traps of the parent do not
+         * apply, and its own EXIT trap runs before it returns. */
+        trap_exit[0] = '\0';
+        trap_int[0] = '\0';
+        trap_term[0] = '\0';
+        trap_hup[0] = '\0';
+        int st = run_script_text(cmd);
+        if (shell_exit_flag)
+            st = shell_exit_code;
+        shell_finish(st);
+    }
+    if (pid < 0)
+        return -1;
+    int code = 0;
+    long r;
+    do {
+        r = wc_waitpid(pid, &code, 0);
+    } while (r == -WC_EAGAIN);
+    last_status = status_from_code(code);
+    cmdsub_status = last_status;
+    had_cmdsub = 1;
+    long fd = wc_open(path);
+    if (fd < 0)
+        return 0;
+    int n = 0;
+    while (n < (int)sizeof csub_buf - 1) {
+        long got = wc_read(fd, csub_buf + n, (unsigned long)(sizeof csub_buf - 1 - n));
+        if (got <= 0)
+            break;
+        n += (int)got;
+    }
+    wc_close(fd);
+    wc_unlink(path);
+    while (n > 0 && (csub_buf[n - 1] == '\n' || csub_buf[n - 1] == '\r'))
+        n--;
+    csub_buf[n] = '\0';
+    return n;
+}
+
+static int expand_word_mode(const char *raw, struct xw *x, int nosplit);
+static int expand_single(const char *raw, char *out, int cap);
+
+static void append_value(struct expstate *e, struct xw *x, struct expbuf *b,
+                         const char *val)
+{
+    if (e->quoted || e->nosplit) {
+        e->started = 1;
+        exp_apps(e, b, val);
+        return;
+    }
+    int n = shc_split_fields(val, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+    for (int k = 0; k < n; k++) {
+        exp_apps(e, b, split_buf[k]);
+        e->started = 1;
+        if (k < n - 1)
+            exp_flush(e, x, b, 1);
+    }
+}
+
+static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b);
+
+static void append_param(struct expstate *e, struct xw *x, struct expbuf *b, int n)
+{
+    append_value(e, x, b, param_get(n));
+}
+
+static void expand_braces(struct expstate *e, struct xw *x, struct expbuf *b,
+                          const char *content)
+{
+    const char *p = content;
+    int show_len = 0;
+    if (*p == '#' && p[1] != '\0') {
+        show_len = 1;
+        p++;
+    }
+    char name[VAR_NAME];
+    int k = 0;
+    int posnum = -1;
+    if (sh_isdigit((unsigned char)*p)) {
+        int num = 0;
+        while (sh_isdigit((unsigned char)*p)) {
+            num = num * 10 + (*p - '0');
+            p++;
+        }
+        posnum = num;
+    } else {
+        while (sh_isname((unsigned char)*p)) {
+            if (k < VAR_NAME - 1)
+                name[k++] = *p;
+            p++;
+        }
+        name[k] = '\0';
+        if (k == 0) {
+            err2("sh: bad substitution: ", content, "");
+            return;
+        }
+    }
+    const char *val;
+    int is_set;
+    if (posnum >= 0) {
+        val = param_get(posnum);
+        is_set = (posnum == 0) || (posnum >= 1 && posnum <= npos);
+    } else {
+        val = var_get(name);
+        is_set = val != 0;
+    }
+    int is_nonempty = is_set && val[0] != '\0';
+    if (show_len) {
+        char nb[24];
+        int o = 0;
+        long l = is_set ? (long)wc_strlen(val) : 0;
+        app_num(nb, &o, sizeof nb, l);
+        nb[o] = '\0';
+        append_value(e, x, b, nb);
+        return;
+    }
+    if (*p == '\0') {
+        append_value(e, x, b, is_set ? val : "");
+        return;
+    }
+    int colon = 0;
+    if (*p == ':') {
+        colon = 1;
+        p++;
+    }
+    char op[3];
+    op[0] = *p;
+    op[1] = '\0';
+    if (op[0] == '\0') {
+        append_value(e, x, b, is_set ? val : "");
+        return;
+    }
+    p++;
+    if ((op[0] == '#' || op[0] == '%') && *p == op[0] && colon == 0) {
+        op[1] = op[0];
+        p++;
+    }
+    char word[SH_FIELD_MAX];
+    int wlen = 0;
+    while (*p != '\0' && wlen < SH_FIELD_MAX - 1)
+        word[wlen++] = *p++;
+    word[wlen] = '\0';
+    char use_default = (colon ? !is_nonempty : !is_set);
+
+    if (op[0] == '-' || op[0] == '=' || op[0] == '?' || op[0] == '+') {
+        if (op[0] == '+')
+            use_default = !use_default;
+        if (use_default) {
+            char ex[SH_FIELD_MAX];
+            expand_single(word, ex, sizeof ex);
+            if (op[0] == '=') {
+                var_set(name, ex, 0);
+                append_value(e, x, b, ex);
+            } else if (op[0] == '?') {
+                err2("sh: ", name, ": parameter null or not set");
+                shell_exit_flag = 1;
+                shell_exit_code = 1;
+                append_value(e, x, b, "");
+            } else {
+                append_value(e, x, b, ex);
             }
-            if (raw[i] == '"') i++;
-            continue;
+        } else {
+            append_value(e, x, b, is_set ? val : "");
         }
-        if (c == '\\') {
+        return;
+    }
+    if (op[0] == '#') {
+        char pat[SH_FIELD_MAX], out[SH_FIELD_MAX];
+        expand_single(word, pat, sizeof pat);
+        if (shc_trim_pattern(is_set ? val : "", pat,
+                             op[1] == '#' ? 1 : 0, out, sizeof out) == 0)
+            append_value(e, x, b, out);
+        else
+            append_value(e, x, b, is_set ? val : "");
+        return;
+    }
+    if (op[0] == '%') {
+        char pat[SH_FIELD_MAX], out[SH_FIELD_MAX];
+        expand_single(word, pat, sizeof pat);
+        if (shc_trim_pattern(is_set ? val : "", pat,
+                             2 | (op[1] == '%' ? 1 : 0), out, sizeof out) == 0)
+            append_value(e, x, b, out);
+        else
+            append_value(e, x, b, is_set ? val : "");
+        return;
+    }
+    append_value(e, x, b, is_set ? val : "");
+}
+
+/* Expand $name/$N/$(...) inside an arithmetic expression, leaving plain
+ * variable names for shc_arith_eval. */
+static void preprocess_arith(const char *in, char *out, int cap)
+{
+    int o = 0;
+    int i = 0;
+    while (in[i] != '\0') {
+        char c = in[i];
+        if (c != '$') {
+            app_ch(out, &o, cap, c);
             i++;
-            if (raw[i] != '\0')
-                app_ch(out, &o, cap, raw[i++]);
             continue;
         }
-        if (c == '$') {
-            expand_dollar(raw, &i, out, &o, cap);
-            continue;
-        }
-        if (c == '*' || c == '?')
-            *has_glob = 1;
-        app_ch(out, &o, cap, c);
         i++;
+        if (in[i] == '(') {
+            int depth = 0;
+            int k = i + 1;
+            char iq = 0;
+            while (in[k] != '\0') {
+                char ch = in[k];
+                if (iq != 0) {
+                    if (ch == '\\' && iq == '"' && in[k + 1] != '\0') k++;
+                    else if (ch == iq) iq = 0;
+                    k++;
+                    continue;
+                }
+                if (ch == '\\' && in[k + 1] != '\0') { k += 2; continue; }
+                if (ch == '\'' || ch == '"') { iq = ch; k++; continue; }
+                if (ch == '(') depth++;
+                else if (ch == ')') {
+                    if (depth == 0) break;
+                    depth--;
+                }
+                k++;
+            }
+            if (in[k] != ')') { i = k; continue; }
+            char cmd[SH_WORD_MAX];
+            int cl = k - (i + 1);
+            if (cl >= (int)sizeof cmd) cl = (int)sizeof cmd - 1;
+            for (int q = 0; q < cl; q++) cmd[q] = in[i + 1 + q];
+            cmd[cl] = '\0';
+            int sv = last_status;
+            run_cmdsub(cmd);
+            last_status = sv;
+            app_strn(out, &o, cap, csub_buf);
+            i = k + 1;
+            continue;
+        }
+        if (in[i] == '{') {
+            int k = i + 1;
+            while (in[k] != '\0' && in[k] != '}') k++;
+            char content[SH_WORD_MAX];
+            int cl = k - (i + 1);
+            if (cl < 0) cl = 0;
+            if (cl >= (int)sizeof content) cl = (int)sizeof content - 1;
+            for (int q = 0; q < cl; q++) content[q] = in[i + 1 + q];
+            content[cl] = '\0';
+            const char *v = "";
+            if (sh_isdigit((unsigned char)content[0])) {
+                int n = 0, q = 0;
+                while (sh_isdigit((unsigned char)content[q])) { n = n * 10 + (content[q] - '0'); q++; }
+                v = param_get(n);
+            } else {
+                const char *gv = var_get(content);
+                if (gv != 0) v = gv;
+            }
+            app_strn(out, &o, cap, v[0] != '\0' ? v : "0");
+            i = (in[k] == '}') ? k + 1 : k;
+            continue;
+        }
+        if (in[i] == '?') { char nb[24]; int no = 0; app_num(nb, &no, sizeof nb, last_status); nb[no] = 0; app_strn(out, &o, cap, nb); i++; continue; }
+        if (in[i] == '#') { char nb[24]; int no = 0; app_num(nb, &no, sizeof nb, npos); nb[no] = 0; app_strn(out, &o, cap, nb); i++; continue; }
+        if (sh_isdigit((unsigned char)in[i])) {
+            int n = 0;
+            while (sh_isdigit((unsigned char)in[i])) { n = n * 10 + (in[i] - '0'); i++; }
+            const char *v = param_get(n);
+            app_strn(out, &o, cap, v[0] != '\0' ? v : "0");
+            continue;
+        }
+        if (sh_isname_start((unsigned char)in[i])) {
+            char nm[VAR_NAME];
+            int k = 0;
+            while (sh_isname((unsigned char)in[i])) {
+                if (k < VAR_NAME - 1) nm[k++] = in[i];
+                i++;
+            }
+            nm[k] = '\0';
+            const char *v = var_get(nm);
+            app_strn(out, &o, cap, v != 0 && v[0] != '\0' ? v : "0");
+            continue;
+        }
+        app_ch(out, &o, cap, '$');
     }
     out[o] = '\0';
 }
 
+static void expand_dollar(struct expstate *e, struct xw *x, struct expbuf *b)
+{
+    const char *s = e->s;
+    int j = e->i + 1;
+    char c = s[j];
+    if (c == '\0') {
+        exp_app(e, b, '$');
+        e->i = j;
+        return;
+    }
+    if (c == '(') {
+        if (s[j + 1] == '(') {
+            /* arithmetic $(( ... )) */
+            int depth = 0;
+            int k = j + 2;
+            int last_close = -1;
+            while (s[k] != '\0') {
+                if (s[k] == '(')
+                    depth++;
+                else if (s[k] == ')') {
+                    if (depth == 0) {
+                        last_close = k;
+                        break;
+                    }
+                    depth--;
+                }
+                k++;
+            }
+            if (last_close < 0) {
+                err_str("sh: syntax error: missing ))\n");
+                e->i = j + 1;
+                return;
+            }
+            /* require the next ')' too */
+            int end = last_close;
+            char expr[SH_WORD_MAX];
+            int el = end - (j + 2);
+            if (el < 0) el = 0;
+            if (el >= (int)sizeof expr) el = (int)sizeof expr - 1;
+            for (int q = 0; q < el; q++)
+                expr[q] = s[j + 2 + q];
+            expr[el] = '\0';
+            char pexpr[SH_WORD_MAX];
+            preprocess_arith(expr, pexpr, sizeof pexpr);
+            long v = 0;
+            if (eval_arith(pexpr, &v) != 0) {
+                err2("sh: arithmetic error: ", expr, "");
+                v = 0;
+            }
+            char nb[32];
+            int no = 0;
+            app_num(nb, &no, sizeof nb, v);
+            nb[no] = '\0';
+            e->started = 1;
+            exp_apps(e, b, nb);
+            e->i = last_close + 2;
+            if (s[last_close + 1] != ')') {
+                /* tolerate missing second ')' */
+                e->i = last_close + 1;
+            }
+            return;
+        }
+        /* command substitution $( ... ) */
+        int depth = 0;
+        int k = j + 1;
+        char in_quote = 0;
+        while (s[k] != '\0') {
+            char ch = s[k];
+            if (in_quote != 0) {
+                if (ch == '\\' && in_quote == '"' && s[k + 1] != '\0')
+                    k++;
+                else if (ch == in_quote)
+                    in_quote = 0;
+                k++;
+                continue;
+            }
+            if (ch == '\\' && s[k + 1] != '\0') {
+                k += 2;
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                in_quote = ch;
+                k++;
+                continue;
+            }
+            if (ch == '(')
+                depth++;
+            else if (ch == ')') {
+                if (depth == 0)
+                    break;
+                depth--;
+            }
+            k++;
+        }
+        if (s[k] != ')') {
+            err_str("sh: syntax error: missing )\n");
+            e->i = j + 1;
+            return;
+        }
+        char cmd[SH_WORD_MAX];
+        int cl = k - (j + 1);
+        if (cl >= (int)sizeof cmd) cl = (int)sizeof cmd - 1;
+        for (int q = 0; q < cl; q++)
+            cmd[q] = s[j + 1 + q];
+        cmd[cl] = '\0';
+        int save_status = last_status;
+        run_cmdsub(cmd);
+        last_status = save_status;
+        e->i = k + 1;
+        e->started = 1;
+        if (e->quoted || e->nosplit) {
+            exp_apps(e, b, csub_buf);
+        } else {
+            int n = shc_split_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+            for (int q = 0; q < n; q++) {
+                exp_apps(e, b, split_buf[q]);
+                e->started = 1;
+                if (q < n - 1)
+                    exp_flush(e, x, b, 1);
+            }
+            if (n == 0)
+                e->started = 1;
+        }
+        return;
+    }
+    if (c == '{') {
+        int depth = 0;
+        int k = j;
+        char in_quote = 0;
+        while (s[k] != '\0') {
+            char ch = s[k];
+            if (in_quote != 0) {
+                if (ch == '\\' && in_quote == '"' && s[k + 1] != '\0')
+                    k++;
+                else if (ch == in_quote)
+                    in_quote = 0;
+                k++;
+                continue;
+            }
+            if (ch == '\\' && s[k + 1] != '\0') {
+                k += 2;
+                continue;
+            }
+            if (ch == '\'' || ch == '"') {
+                in_quote = ch;
+                k++;
+                continue;
+            }
+            if (ch == '{')
+                depth++;
+            else if (ch == '}') {
+                depth--;
+                if (depth == 0)
+                    break;
+            }
+            k++;
+        }
+        if (s[k] != '}') {
+            err_str("sh: syntax error: missing }\n");
+            e->i = j + 1;
+            return;
+        }
+        char content[SH_WORD_MAX];
+        int cl = k - (j + 1);
+        if (cl >= (int)sizeof content) cl = (int)sizeof content - 1;
+        for (int q = 0; q < cl; q++)
+            content[q] = s[j + 1 + q];
+        content[cl] = '\0';
+        e->i = k + 1;
+        e->started = 1;
+        expand_braces(e, x, b, content);
+        return;
+    }
+    if (c == '?') {
+        char nb[24];
+        int no = 0;
+        app_num(nb, &no, sizeof nb, last_status);
+        nb[no] = '\0';
+        e->started = 1;
+        exp_apps(e, b, nb);
+        e->i = j + 1;
+        return;
+    }
+    if (c == '$') {
+        char nb[24];
+        int no = 0;
+        app_num(nb, &no, sizeof nb, wc_getpid());
+        nb[no] = '\0';
+        e->started = 1;
+        exp_apps(e, b, nb);
+        e->i = j + 1;
+        return;
+    }
+    if (c == '!') {
+        char nb[24];
+        int no = 0;
+        app_num(nb, &no, sizeof nb, last_bg_pid);
+        nb[no] = '\0';
+        e->started = 1;
+        exp_apps(e, b, nb);
+        e->i = j + 1;
+        return;
+    }
+    if (c == '#') {
+        char nb[24];
+        int no = 0;
+        app_num(nb, &no, sizeof nb, npos);
+        nb[no] = '\0';
+        e->started = 1;
+        exp_apps(e, b, nb);
+        e->i = j + 1;
+        return;
+    }
+    if (c == '0') {
+        e->started = 1;
+        exp_apps(e, b, shell_name);
+        e->i = j + 1;
+        return;
+    }
+    if (c == '@' || c == '*') {
+        e->i = j + 1;
+        if (c == '*') {
+            char joined[SH_PARAM_MAX * 2];
+            int o = 0;
+            for (int n = 1; n <= npos; n++) {
+                if (n > 1)
+                    app_ch(joined, &o, sizeof joined, ' ');
+                app_strn(joined, &o, sizeof joined, param_get(n));
+            }
+            joined[o] = '\0';
+            e->started = 1;
+            append_value(e, x, b, joined);
+            return;
+        }
+        if (npos == 0) {
+            if (e->quoted)
+                e->started = 1;
+            return;
+        }
+        if (e->quoted || e->nosplit) {
+            for (int n = 1; n <= npos; n++) {
+                exp_apps(e, b, param_get(n));
+                e->started = 1;
+                if (n < npos)
+                    exp_flush(e, x, b, 1);
+            }
+            return;
+        }
+        /* unquoted $@: each parameter becomes its own words */
+        for (int n = 1; n <= npos; n++) {
+            const char *pv = param_get(n);
+            if (e->o > 0 || e->started) {
+                int nf = shc_split_fields(pv, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+                for (int q = 0; q < nf; q++) {
+                    exp_apps(e, b, split_buf[q]);
+                    e->started = 1;
+                    if (q < nf - 1 || n < npos)
+                        exp_flush(e, x, b, 1);
+                }
+            } else {
+                xw_add(x, pv, 0);
+            }
+        }
+        return;
+    }
+    if (sh_isdigit((unsigned char)c)) {
+        int n = c - '0';
+        e->i = j + 1;
+        e->started = 1;
+        append_param(e, x, b, n);
+        return;
+    }
+    if (!sh_isname_start((unsigned char)c)) {
+        exp_app(e, b, '$');
+        e->i = j;
+        return;
+    }
+    char nm[VAR_NAME];
+    int k = 0;
+    int q = j;
+    while (sh_isname((unsigned char)s[q])) {
+        if (k < VAR_NAME - 1)
+            nm[k++] = s[q];
+        q++;
+    }
+    nm[k] = '\0';
+    e->i = q;
+    e->started = 1;
+    append_value(e, x, b, var_get(nm) != 0 ? var_get(nm) : "");
+}
+
+static const char *backtick_body(const char *s, int *ip, char *out, int cap)
+{
+    /* s[*ip] is the opening backtick; copy body, unescape \` \\ \$, return
+     * position after closing backtick via *ip. */
+    int i = *ip + 1;
+    int o = 0;
+    while (s[i] != '\0' && s[i] != '`') {
+        if (s[i] == '\\' && s[i + 1] != '\0' &&
+            (s[i + 1] == '`' || s[i + 1] == '\\' || s[i + 1] == '$')) {
+            i++;
+        }
+        if (o + 1 < cap)
+            out[o++] = s[i];
+        i++;
+    }
+    out[o] = '\0';
+    if (s[i] == '`')
+        i++;
+    *ip = i;
+    return out;
+}
+
+static int expand_word_mode(const char *raw, struct xw *x, int nosplit)
+{
+    x->n = 0;
+    struct expstate e;
+    struct expbuf b;
+    e.s = raw;
+    e.i = 0;
+    e.quoted = 0;
+    e.nosplit = nosplit;
+    e.o = 0;
+    e.started = 0;
+    e.glob = 0;
+    b.cur[0] = '\0';
+    while (raw[e.i] != '\0') {
+        char c = raw[e.i];
+        if (c == '\'') {
+            e.i++;
+            e.started = 1;
+            while (raw[e.i] != '\0' && raw[e.i] != '\'')
+                exp_app(&e, &b, raw[e.i++]);
+            if (raw[e.i] == '\'')
+                e.i++;
+            continue;
+        }
+        if (c == '"') {
+            e.i++;
+            e.quoted = 1;
+            e.started = 1;
+            while (raw[e.i] != '\0' && raw[e.i] != '"') {
+                char ch = raw[e.i];
+                if (ch == '\\' && raw[e.i + 1] != '\0' &&
+                    (raw[e.i + 1] == '"' || raw[e.i + 1] == '\\' ||
+                     raw[e.i + 1] == '$' || raw[e.i + 1] == '`')) {
+                    e.i++;
+                    exp_app(&e, &b, raw[e.i++]);
+                } else if (ch == '$') {
+                    expand_dollar(&e, x, &b);
+                } else if (ch == '`') {
+                    int pos = e.i;
+                    char tmp[SH_WORD_MAX];
+                    backtick_body(raw, &pos, tmp, sizeof tmp);
+                    e.i = pos;
+                    int sv = last_status;
+                    run_cmdsub(tmp);
+                    last_status = sv;
+                    e.started = 1;
+                    exp_apps(&e, &b, csub_buf);
+                } else {
+                    exp_app(&e, &b, ch);
+                    e.i++;
+                }
+            }
+            if (raw[e.i] == '"')
+                e.i++;
+            e.quoted = 0;
+            continue;
+        }
+        if (c == '\\') {
+            e.i++;
+            if (raw[e.i] == '\n') {
+                e.i++;
+                continue;
+            }
+            if (raw[e.i] != '\0') {
+                e.started = 1;
+                exp_app(&e, &b, raw[e.i++]);
+            }
+            continue;
+        }
+        if (c == '$') {
+            expand_dollar(&e, x, &b);
+            continue;
+        }
+        if (c == '`') {
+            int pos = e.i;
+            char tmp[SH_WORD_MAX];
+            backtick_body(raw, &pos, tmp, sizeof tmp);
+            e.i = pos;
+            int sv = last_status;
+            run_cmdsub(tmp);
+            last_status = sv;
+            e.started = 1;
+            if (e.nosplit) {
+                exp_apps(&e, &b, csub_buf);
+            } else {
+                int n = shc_split_fields(csub_buf, &split_buf[0][0], SH_FIELD_MAX, SH_MAX_FIELDS);
+                for (int q = 0; q < n; q++) {
+                    exp_apps(&e, &b, split_buf[q]);
+                    e.started = 1;
+                    if (q < n - 1)
+                        exp_flush(&e, x, &b, 1);
+                }
+            }
+            continue;
+        }
+        if (c == '*' || c == '?' || c == '[')
+            if (!e.quoted && !nosplit)
+                e.glob = 1;
+        e.started = 1;
+        exp_app(&e, &b, c);
+        e.i++;
+    }
+    exp_flush(&e, x, &b, e.started || e.o > 0);
+    return x->n;
+}
+
+static int expand_single(const char *raw, char *out, int cap)
+{
+    struct xw tmp;
+    expand_word_mode(raw, &tmp, 1);
+    if (tmp.n == 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    int o = 0;
+    for (int k = 0; k < tmp.n; k++) {
+        if (k > 0)
+            app_ch(out, &o, cap, ' ');
+        app_strn(out, &o, cap, tmp.f[k].s);
+    }
+    out[o] = '\0';
+    return o;
+}
+
 /* --- globbing --------------------------------------------------------- */
 
-static int wild_match(const char *pat, const char *str)
+static int cmd_add_arg(char **argv, int *argc, int max, const char *s)
 {
-    while (*pat != '\0') {
-        if (*pat == '*') {
-            while (*pat == '*') pat++;
-            if (*pat == '\0') return 1;
-            for (const char *s = str; ; s++) {
-                if (wild_match(pat, s)) return 1;
-                if (*s == '\0') break;
-            }
-            return 0;
-        }
-        if (*pat == '?' || *pat == *str) {
-            if (*str == '\0') return 0;
-            pat++;
-            str++;
-        } else {
-            return 0;
-        }
-    }
-    return *str == '\0';
-}
-
-static int add_word(const char *s)
-{
-    if (wordpool_used >= SH_WORDS_POOL)
+    if (*argc >= max)
         return -1;
-    copy_bounded(wordpool[wordpool_used], SH_WORD_MAX, s);
-    return wordpool_used++;
-}
-
-static int cmd_add_arg(struct stage_cmd *c, const char *s)
-{
-    if (c->argc >= SH_ARGS_MAX)
-        return -1;
-    int idx = add_word(s);
-    if (idx < 0)
-        return -1;
-    c->argv[c->argc++] = wordpool[idx];
+    copy_bounded(argstore[*argc], SH_FIELD_MAX, s);
+    argv[*argc] = argstore[*argc];
+    (*argc)++;
     return 0;
 }
 
-static void cmd_add_glob(struct stage_cmd *c, const char *pat)
+static int sh_strcmp(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) { a++; b++; }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static void cmd_add_glob(char **argv, int *argc, int max, const char *pat)
 {
     const char *slash = last_ch(pat, '/');
-    char dir[SH_WORD_MAX];
+    char dir[SH_FIELD_MAX];
     const char *filepat;
     int had_slash = slash != 0;
     if (had_slash) {
@@ -586,8 +2318,9 @@ static void cmd_add_glob(struct stage_cmd *c, const char *pat)
         if (dl == 0) {
             copy_bounded(dir, sizeof dir, "/");
         } else {
-            if (dl >= SH_WORD_MAX) dl = SH_WORD_MAX - 1;
-            for (int i = 0; i < dl; i++) dir[i] = pat[i];
+            if (dl >= (int)sizeof dir) dl = (int)sizeof dir - 1;
+            for (int i = 0; i < dl; i++)
+                dir[i] = pat[i];
             dir[dl] = '\0';
         }
         filepat = slash + 1;
@@ -596,20 +2329,32 @@ static void cmd_add_glob(struct stage_cmd *c, const char *pat)
         filepat = pat;
     }
     if (filepat[0] == '\0') {
-        cmd_add_arg(c, pat);
+        cmd_add_arg(argv, argc, max, pat);
         return;
     }
-
-    int matches = 0;
+    int room = max - *argc;
+    if (room > SH_ARGS_MAX) room = SH_ARGS_MAX;
+    if (room < 0) room = 0;
+    static char m[SH_ARGS_MAX][SH_FIELD_MAX];
+    int nm = 0;
     for (unsigned long idx = 0; ; idx++) {
         struct wc_dirent de;
         if (wc_readdir(dir, idx, &de) < 0)
             break;
+        unsigned long nl = wc_strnlen(de.name, sizeof de.name);
+        if (nl == 0)
+            continue;
         if (de.name[0] == '.' && filepat[0] != '.')
             continue;
-        if (!wild_match(filepat, de.name))
+        char name[128];
+        for (unsigned long k = 0; k < nl && k < sizeof name - 1; k++)
+            name[k] = de.name[k];
+        name[nl < sizeof name ? nl : sizeof name - 1] = '\0';
+        if (!shc_wild_match(filepat, name))
             continue;
-        char full[SH_WORD_MAX];
+        if (nm >= room)
+            break;
+        char full[SH_FIELD_MAX];
         int o = 0;
         if (had_slash) {
             int dl = (int)(slash - pat);
@@ -621,128 +2366,33 @@ static void cmd_add_glob(struct stage_cmd *c, const char *pat)
                 app_ch(full, &o, sizeof full, '/');
             }
         }
-        app_strn(full, &o, sizeof full, de.name);
+        app_strn(full, &o, sizeof full, name);
         full[o] = '\0';
-        if (cmd_add_arg(c, full) < 0)
-            break;
-        matches++;
+        copy_bounded(m[nm], SH_FIELD_MAX, full);
+        nm++;
     }
-    if (matches == 0)
-        cmd_add_arg(c, pat);
+    /* POSIX shells return glob matches sorted. */
+    for (int i = 1; i < nm; i++) {
+        char key[SH_FIELD_MAX];
+        copy_bounded(key, sizeof key, m[i]);
+        int j = i - 1;
+        while (j >= 0 && sh_strcmp(m[j], key) > 0) {
+            copy_bounded(m[j + 1], SH_FIELD_MAX, m[j]);
+            j--;
+        }
+        copy_bounded(m[j + 1], SH_FIELD_MAX, key);
+    }
+    for (int i = 0; i < nm; i++)
+        cmd_add_arg(argv, argc, max, m[i]);
+    if (nm == 0)
+        cmd_add_arg(argv, argc, max, pat);
 }
 
-/* --- stage parsing ---------------------------------------------------- */
-
-static int split_assignment(const char *s, char *name, int ncap, const char **val_out)
+static int has_glob_chars(const char *s)
 {
-    const char *eq = find_ch(s, '=');
-    if (eq == 0 || eq == s)
-        return 0;
-    if (!sh_isname_start((unsigned char)s[0]))
-        return 0;
-    for (const char *p = s; p < eq; p++)
-        if (!sh_isname((unsigned char)*p))
-            return 0;
-    unsigned long len = (unsigned long)(eq - s);
-    if (len >= (unsigned long)ncap)
-        return 0;
-    for (unsigned long k = 0; k < len; k++)
-        name[k] = s[k];
-    name[len] = '\0';
-    *val_out = eq + 1;
-    return 1;
-}
-
-static int parse_redir_target(struct stage_cmd *c, int ti, char *out, int cap)
-{
-    (void)c;
-    if (ti >= ntok || toks[ti].type != T_WORD) {
-        err_str("sh: syntax error: missing redirection target\n");
-        return -1;
-    }
-    int glob = 0;
-    expand_word(toks[ti].raw, out, cap, &glob);
-    (void)glob;
-    return 0;
-}
-
-static int parse_stage(int ts, int te, struct stage_cmd *c)
-{
-    c->argc = 0;
-    c->redir_in = 0;
-    c->redir_out = 0;
-    c->redir_err = 0;
-    c->append_out = 0;
-    c->append_err = 0;
-    c->err_to_out = 0;
-    c->assign_count = 0;
-    wordpool_used = 0;
-
-    for (int i = ts; i < te; i++) {
-        int tp = toks[i].type;
-        if (tp == T_WORD) {
-            char exp[SH_WORD_MAX];
-            int glob = 0;
-            expand_word(toks[i].raw, exp, sizeof exp, &glob);
-            if (c->argc == 0) {
-                char nm[VAR_NAME];
-                const char *val = 0;
-                if (split_assignment(exp, nm, VAR_NAME, &val)) {
-                    var_set(nm, val, 0);
-                    if (c->assign_count < 8) {
-                        copy_bounded(c->assign_names[c->assign_count], VAR_NAME, nm);
-                        c->assign_count++;
-                    }
-                    continue;
-                }
-            }
-            if (glob && (find_ch(exp, '*') || find_ch(exp, '?')))
-                cmd_add_glob(c, exp);
-            else if (cmd_add_arg(c, exp) < 0)
-                return -1;
-            continue;
-        }
-        if (tp == T_GT || tp == T_GTGT) {
-            char target[SH_WORD_MAX];
-            if (i + 1 >= te || parse_redir_target(c, i + 1, target, sizeof target) < 0)
-                return -1;
-            int idx = add_word(target);
-            if (idx < 0) return -1;
-            c->redir_out = wordpool[idx];
-            c->append_out = (tp == T_GTGT);
-            i++;
-            continue;
-        }
-        if (tp == T_2GT || tp == T_2GTGT) {
-            char target[SH_WORD_MAX];
-            if (i + 1 >= te || parse_redir_target(c, i + 1, target, sizeof target) < 0)
-                return -1;
-            int idx = add_word(target);
-            if (idx < 0) return -1;
-            c->redir_err = wordpool[idx];
-            c->append_err = (tp == T_2GTGT);
-            i++;
-            continue;
-        }
-        if (tp == T_2GTA1) {
-            c->err_to_out = 1;
-            continue;
-        }
-        if (tp == T_LT) {
-            char target[SH_WORD_MAX];
-            if (i + 1 >= te || parse_redir_target(c, i + 1, target, sizeof target) < 0)
-                return -1;
-            int idx = add_word(target);
-            if (idx < 0) return -1;
-            c->redir_in = wordpool[idx];
-            i++;
-            continue;
-        }
-    }
-
-    if (c->argc > 0)
-        for (int k = 0; k < c->assign_count; k++)
-            var_export(c->assign_names[k]);
+    for (; *s != '\0'; s++)
+        if (*s == '*' || *s == '?' || *s == '[')
+            return 1;
     return 0;
 }
 
@@ -754,66 +2404,97 @@ static long open_out(const char *path, int append)
     return wc_open_flags(path, flags);
 }
 
-static int apply_redirs(const struct stage_cmd *c)
+struct applied_redirs {
+    int saved[3];
+    int active;
+};
+
+static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD_MAX])
 {
-    if (c->redir_in != 0) {
-        long fd = wc_open(c->redir_in);
-        if (fd < 0) {
-            err2("sh: ", c->redir_in, ": cannot open");
-            return -1;
+    for (int i = 0; i < nr; i++) {
+        const char *t = targets[i];
+        switch (rs[i].type) {
+        case R_IN: {
+            long fd = wc_open(t);
+            if (fd < 0) {
+                err2("sh: ", t, ": cannot open");
+                return -1;
+            }
+            if (fd != STDIN_FILENO) {
+                wc_dup2(fd, STDIN_FILENO);
+                wc_close(fd);
+            }
+            break;
         }
-        if (fd != STDIN_FILENO) {
-            wc_dup2(fd, STDIN_FILENO);
-            wc_close(fd);
+        case R_OUT:
+        case R_APPEND: {
+            long fd = open_out(t, rs[i].type == R_APPEND);
+            if (fd < 0) {
+                err2("sh: ", t, ": cannot write");
+                return -1;
+            }
+            if (fd != STDOUT_FILENO) {
+                wc_dup2(fd, STDOUT_FILENO);
+                wc_close(fd);
+            }
+            break;
+        }
+        case R_ERR:
+        case R_ERRAPPEND: {
+            long fd = open_out(t, rs[i].type == R_ERRAPPEND);
+            if (fd < 0) {
+                err2("sh: ", t, ": cannot write");
+                return -1;
+            }
+            if (fd != STDERR_FILENO) {
+                wc_dup2(fd, STDERR_FILENO);
+                wc_close(fd);
+            }
+            break;
+        }
+        case R_ERRTOOUT:
+            wc_dup2(STDOUT_FILENO, STDERR_FILENO);
+            break;
         }
     }
-    if (c->redir_out != 0) {
-        long fd = open_out(c->redir_out, c->append_out);
-        if (fd < 0) {
-            err2("sh: ", c->redir_out, ": cannot write");
-            return -1;
-        }
-        if (fd != STDOUT_FILENO) {
-            wc_dup2(fd, STDOUT_FILENO);
-            wc_close(fd);
-        }
-    }
-    if (c->redir_err != 0) {
-        long fd = open_out(c->redir_err, c->append_err);
-        if (fd < 0) {
-            err2("sh: ", c->redir_err, ": cannot write");
-            return -1;
-        }
-        if (fd != STDERR_FILENO) {
-            wc_dup2(fd, STDERR_FILENO);
-            wc_close(fd);
-        }
-    }
-    if (c->err_to_out)
-        wc_dup2(STDOUT_FILENO, STDERR_FILENO);
     return 0;
 }
 
-static int has_redirs(const struct stage_cmd *c)
+static void save_fds(int saved[3])
 {
-    return c->redir_in != 0 || c->redir_out != 0 || c->redir_err != 0 ||
-           c->err_to_out;
+    for (int f = 0; f < 3; f++)
+        saved[f] = (int)wc_dup(f);
+}
+
+static void restore_fds(int saved[3])
+{
+    for (int f = 0; f < 3; f++) {
+        if (saved[f] >= 0) {
+            wc_dup2(saved[f], f);
+            wc_close(saved[f]);
+            saved[f] = -1;
+        }
+    }
+}
+
+static int expand_redir_targets(const struct gredir *rs, int nr,
+                                char targets[8][SH_FIELD_MAX])
+{
+    for (int i = 0; i < nr; i++) {
+        targets[i][0] = '\0';
+        if (rs[i].type == R_ERRTOOUT)
+            continue;
+        const char *raw = spool_get(rs[i].target);
+        if (expand_single(raw, targets[i], SH_FIELD_MAX) == 0 && raw[0] != '\0') {
+            /* keep empty name as error at open time */
+        }
+    }
+    return 0;
 }
 
 /* --- builtins --------------------------------------------------------- */
 
-static long parse_long(const char *s)
-{
-    long v = 0;
-    int sign = 1;
-    if (*s == '-') { sign = -1; s++; }
-    else if (*s == '+') s++;
-    while (sh_isdigit((unsigned char)*s)) {
-        v = v * 10 + (*s - '0');
-        s++;
-    }
-    return v * sign;
-}
+static void reap_jobs(void);
 
 static int builtin_cd(int argc, char **argv)
 {
@@ -888,7 +2569,8 @@ static int builtin_export(int argc, char **argv)
                 err2("sh: export: ", argv[a], ": invalid name");
                 continue;
             }
-            for (unsigned long k = 0; k < len; k++) nm[k] = argv[a][k];
+            for (unsigned long k = 0; k < len; k++)
+                nm[k] = argv[a][k];
             nm[len] = '\0';
             var_set(nm, eq + 1, 1);
             (void)wc_setenv(nm, eq + 1);
@@ -915,12 +2597,186 @@ static int builtin_echo(int argc, char **argv)
     return 0;
 }
 
+static int builtin_read(int argc, char **argv)
+{
+    int raw = 0;
+    int a = 1;
+    while (a < argc && argv[a][0] == '-' && argv[a][1] != '\0') {
+        for (int k = 1; argv[a][k] != '\0'; k++)
+            if (argv[a][k] == 'r') raw = 1;
+        a++;
+    }
+    char line[SH_LINE_MAX];
+    int n = 0;
+    int got = 0;
+    while (1) {
+        char ch = 0;
+        long r = wc_read(STDIN_FILENO, &ch, 1);
+        if (r <= 0)
+            break;
+        got = 1;
+        if (ch == '\n')
+            break;
+        if (!raw && ch == '\\') {
+            long r2 = wc_read(STDIN_FILENO, &ch, 1);
+            if (r2 <= 0)
+                break;
+            if (ch == '\n')
+                continue;
+            if (n + 1 < SH_LINE_MAX) line[n++] = ch;
+            continue;
+        }
+        if (n + 1 < SH_LINE_MAX) line[n++] = ch;
+    }
+    line[n] = '\0';
+    if (!got) {
+        for (int i = a; i < argc; i++)
+            var_set(argv[i], "", 1);
+        return 1;
+    }
+    char *names[SH_ARGS_MAX];
+    int nv = 0;
+    for (int i = a; i < argc && nv < SH_ARGS_MAX; i++)
+        names[nv++] = argv[i];
+    static char default_name[8] = "REPLY";
+    if (nv == 0)
+        names[nv++] = default_name;
+    const char *p = line;
+    for (int i = 0; i < nv; i++) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        char val[SH_FIELD_MAX];
+        int o = 0;
+        if (i == nv - 1) {
+            while (*p != '\0' && o + 1 < (int)sizeof val) val[o++] = *p++;
+        } else {
+            while (*p != '\0' && *p != ' ' && *p != '\t' && o + 1 < (int)sizeof val) val[o++] = *p++;
+        }
+        val[o] = '\0';
+        var_set(names[i], val, 1);
+    }
+    return 0;
+}
+
 static int builtin_unset(int argc, char **argv)
 {
     for (int a = 1; a < argc; a++) {
         var_unset(argv[a]);
         (void)wc_setenv(argv[a], 0);
     }
+    return 0;
+}
+
+static int builtin_local(int argc, char **argv)
+{
+    for (int a = 1; a < argc; a++) {
+        char nm[VAR_NAME];
+        const char *val = "";
+        const char *eq = find_ch(argv[a], '=');
+        if (eq != 0) {
+            unsigned long len = (unsigned long)(eq - argv[a]);
+            if (len == 0 || len >= VAR_NAME)
+                continue;
+            for (unsigned long k = 0; k < len; k++)
+                nm[k] = argv[a][k];
+            nm[len] = '\0';
+            val = eq + 1;
+        } else {
+            if (wc_strlen(argv[a]) >= VAR_NAME)
+                continue;
+            copy_bounded(nm, sizeof nm, argv[a]);
+        }
+        if (!valid_name(nm)) {
+            err2("sh: local: ", nm, ": invalid name");
+            return 1;
+        }
+        if (nlocals < SH_LOCAL_MAX) {
+            int idx = var_find(nm);
+            struct local_save *ls = &locals[nlocals++];
+            ls->used = 0;
+            ls->exported = 0;
+            copy_bounded(ls->name, VAR_NAME, nm);
+            if (idx >= 0) {
+                ls->used = vars[idx].used;
+                ls->exported = vars[idx].exported;
+                copy_bounded(ls->val, VAR_VALUE, vars[idx].val);
+            }
+        }
+        int idx = var_find(nm);
+        if (eq == 0 && idx >= 0)
+            continue;
+        var_set(nm, val, 0);
+    }
+    return 0;
+}
+
+static void restore_locals(int base)
+{
+    while (nlocals > base) {
+        struct local_save *ls = &locals[--nlocals];
+        int idx = var_find(ls->name);
+        if (!ls->used) {
+            if (idx >= 0)
+                var_unset(ls->name);
+            continue;
+        }
+        if (idx < 0) {
+            var_set(ls->name, ls->val, 0);
+            idx = var_find(ls->name);
+        } else {
+            copy_bounded(vars[idx].val, VAR_VALUE, ls->val);
+        }
+        if (idx >= 0) {
+            vars[idx].used = 1;
+            vars[idx].exported = ls->exported;
+        }
+    }
+}
+
+static int builtin_set(int argc, char **argv)
+{
+    int i = 1;
+    if (i < argc && wc_streq(argv[i], "--")) {
+        i++;
+        npos = 0;
+        for (; i < argc && npos < SH_MAX_POS; i++)
+            copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+        return 0;
+    }
+    for (; i < argc; i++) {
+        if (wc_streq(argv[i], "-e")) errexit = 1;
+        else if (wc_streq(argv[i], "+e")) errexit = 0;
+        else if (wc_streq(argv[i], "-u")) { /* accepted */ }
+        else if (wc_streq(argv[i], "+u")) { /* accepted */ }
+        else if (wc_streq(argv[i], "--")) {
+            i++;
+            npos = 0;
+            for (; i < argc && npos < SH_MAX_POS; i++)
+                copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+            return 0;
+        } else if (argv[i][0] != '-' && argv[i][0] != '+') {
+            /* positional parameter list */
+            npos = 0;
+            for (; i < argc && npos < SH_MAX_POS; i++)
+                copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static int builtin_shift(int argc, char **argv)
+{
+    int n = 1;
+    if (argc > 1)
+        n = (int)parse_long(argv[1]);
+    if (n < 0 || n > npos) {
+        err_str("sh: shift: bad count\n");
+        return 1;
+    }
+    for (int i = n; i < npos; i++)
+        copy_bounded(pos_params[i - n], SH_PARAM_MAX, pos_params[i]);
+    npos -= n;
     return 0;
 }
 
@@ -979,7 +2835,8 @@ static void job_print(int j, const char *state)
 
 static int builtin_jobs(int argc, char **argv)
 {
-    (void)argc; (void)argv;
+    (void)argc;
+    (void)argv;
     reap_jobs();
     for (int j = 0; j < SH_JOB_MAX; j++) {
         if (!jobs[j].used)
@@ -1046,6 +2903,25 @@ static int builtin_bg(int argc, char **argv)
     return 0;
 }
 
+static int builtin_wait(int argc, char **argv)
+{
+    (void)argc;
+    (void)argv;
+    int code = 0;
+    for (;;) {
+        int st = 0;
+        long r = wc_waitpid(-1, &st, 0);
+        if (r <= 0) {
+            if (r == -WC_EAGAIN)
+                continue;
+            break;
+        }
+        code = status_from_code(st);
+    }
+    reap_jobs();
+    return code;
+}
+
 static int builtin_umask(int argc, char **argv)
 {
     if (argc <= 1) {
@@ -1094,41 +2970,188 @@ static int builtin_exit(int argc, char **argv)
     return code;
 }
 
+static int builtin_return(int argc, char **argv)
+{
+    int code = last_status;
+    if (argc > 1)
+        code = (int)parse_long(argv[1]);
+    return_flag = 1;
+    return_code = code & 0xFF;
+    return return_code;
+}
+
+static int builtin_break_continue(int argc, char **argv, int is_break)
+{
+    int n = 1;
+    if (argc > 1) {
+        n = (int)parse_long(argv[1]);
+        if (n < 1)
+            n = 1;
+    }
+    if (loop_depth <= 0) {
+        err_str(is_break ? "sh: break: only meaningful in a loop\n"
+                         : "sh: continue: only meaningful in a loop\n");
+        return 0;
+    }
+    if (is_break)
+        break_count = n;
+    else
+        continue_count = n;
+    return 0;
+}
+
+static long read_file_into(const char *path, char *buf, int cap)
+{
+    long fd = wc_open(path);
+    if (fd < 0)
+        return fd;
+    long n = 0;
+    while (n < cap) {
+        long r = wc_read(fd, buf + n, (unsigned long)(cap - n));
+        if (r <= 0)
+            break;
+        n += r;
+    }
+    wc_close(fd);
+    buf[n] = '\0';
+    return n;
+}
+
+static void sh_sig_handler(int sig)
+{
+    sig_pending = sig;
+}
+
+static void set_sig(int sig, uint64_t handler)
+{
+    struct wc_sigaction sa;
+    sa.handler = handler;
+    sa.mask = 0;
+    sa.flags = 0;
+    sa.reserved = 0;
+    (void)wc_sigaction(sig, &sa, 0);
+}
+
+static char *trap_slot(int sig)
+{
+    if (sig == 1) return trap_hup;
+    if (sig == 2) return trap_int;
+    if (sig == 15) return trap_term;
+    return 0;
+}
+
+static int builtin_trap(int argc, char **argv)
+{
+    if (argc < 2)
+        return 0;
+    const char *cmd = argv[1];
+    for (int a = 2; a < argc; a++) {
+        const char *sig = argv[a];
+        if (wc_streq(sig, "EXIT") || wc_streq(sig, "0")) {
+            if (wc_streq(cmd, "-")) {
+                trap_exit[0] = '\0';
+            } else {
+                copy_bounded(trap_exit, sizeof trap_exit, cmd);
+            }
+            continue;
+        }
+        int sn = 0;
+        if (wc_streq(sig, "INT")) sn = 2;
+        else if (wc_streq(sig, "TERM")) sn = 15;
+        else if (wc_streq(sig, "HUP")) sn = 1;
+        else if (sh_isdigit((unsigned char)sig[0])) sn = (int)parse_long(sig);
+        char *slot = trap_slot(sn);
+        if (slot == 0)
+            continue;
+        if (wc_streq(cmd, "-")) {
+            slot[0] = '\0';
+            set_sig(sn, WC_SIG_DFL);
+        } else {
+            copy_bounded(slot, SH_WORD_MAX, cmd);
+            if (cmd[0] == '\0')
+                set_sig(sn, WC_SIG_IGN);
+            else
+                set_sig(sn, (uint64_t)sh_sig_handler);
+        }
+    }
+    return 0;
+}
+
+static int builtin_eval(int argc, char **argv)
+{
+    char joined[SH_WORD_MAX];
+    int o = 0;
+    for (int a = 1; a < argc; a++) {
+        if (a > 1)
+            app_ch(joined, &o, sizeof joined, ' ');
+        app_strn(joined, &o, sizeof joined, argv[a]);
+    }
+    joined[o] = '\0';
+    return run_script_text(joined);
+}
+
+static int builtin_source(int argc, char **argv)
+{
+    if (argc < 2) {
+        err_str("sh: source: filename argument required\n");
+        return 2;
+    }
+    long n = read_file_into(argv[1], scratch, SH_SCRIPT_MAX);
+    if (n < 0) {
+        err2("sh: ", argv[1], ": cannot open");
+        return 1;
+    }
+    return run_script_text(scratch);
+}
+
 static int is_builtin(const char *name)
 {
     return wc_streq(name, "cd") || wc_streq(name, "pwd") ||
            wc_streq(name, "export") || wc_streq(name, "echo") ||
            wc_streq(name, "exit") || wc_streq(name, "unset") ||
            wc_streq(name, "umask") || wc_streq(name, "jobs") ||
-           wc_streq(name, "fg") || wc_streq(name, "bg") ||
-           wc_streq(name, "true") || wc_streq(name, "false");
+           wc_streq(name, "fg") || wc_streq(name, "bg") || wc_streq(name, "read") ||
+           wc_streq(name, "true") || wc_streq(name, "false") ||
+           wc_streq(name, ":") || wc_streq(name, "local") ||
+           wc_streq(name, "return") || wc_streq(name, "break") ||
+           wc_streq(name, "continue") || wc_streq(name, "set") ||
+           wc_streq(name, "shift") || wc_streq(name, "trap") ||
+           wc_streq(name, "eval") || wc_streq(name, "source") ||
+           wc_streq(name, ".") || wc_streq(name, "wait");
 }
 
-static int run_builtin(struct stage_cmd *c, int child)
+static int run_builtin(int argc, char **argv)
 {
-    in_child_process = child;
-    const char *n = c->argv[0];
-    if (wc_streq(n, "cd")) return builtin_cd(c->argc, c->argv);
+    const char *n = argv[0];
+    if (wc_streq(n, "cd")) return builtin_cd(argc, argv);
     if (wc_streq(n, "pwd")) return builtin_pwd();
-    if (wc_streq(n, "export")) return builtin_export(c->argc, c->argv);
-    if (wc_streq(n, "echo")) return builtin_echo(c->argc, c->argv);
-    if (wc_streq(n, "exit")) return builtin_exit(c->argc, c->argv);
-    if (wc_streq(n, "unset")) return builtin_unset(c->argc, c->argv);
-    if (wc_streq(n, "umask")) return builtin_umask(c->argc, c->argv);
-    if (wc_streq(n, "jobs")) return builtin_jobs(c->argc, c->argv);
-    if (wc_streq(n, "fg")) return builtin_fg(c->argc, c->argv);
-    if (wc_streq(n, "bg")) return builtin_bg(c->argc, c->argv);
-    if (wc_streq(n, "true")) return 0;
+    if (wc_streq(n, "export")) return builtin_export(argc, argv);
+    if (wc_streq(n, "echo")) return builtin_echo(argc, argv);
+    if (wc_streq(n, "exit")) return builtin_exit(argc, argv);
+    if (wc_streq(n, "unset")) return builtin_unset(argc, argv);
+    if (wc_streq(n, "umask")) return builtin_umask(argc, argv);
+    if (wc_streq(n, "jobs")) return builtin_jobs(argc, argv);
+    if (wc_streq(n, "fg")) return builtin_fg(argc, argv);
+    if (wc_streq(n, "bg")) return builtin_bg(argc, argv);
+    if (wc_streq(n, "read")) return builtin_read(argc, argv);
+    if (wc_streq(n, "true") || wc_streq(n, ":")) return 0;
     if (wc_streq(n, "false")) return 1;
+    if (wc_streq(n, "local")) return builtin_local(argc, argv);
+    if (wc_streq(n, "return")) return builtin_return(argc, argv);
+    if (wc_streq(n, "break")) return builtin_break_continue(argc, argv, 1);
+    if (wc_streq(n, "continue")) return builtin_break_continue(argc, argv, 0);
+    if (wc_streq(n, "set")) return builtin_set(argc, argv);
+    if (wc_streq(n, "shift")) return builtin_shift(argc, argv);
+    if (wc_streq(n, "trap")) return builtin_trap(argc, argv);
+    if (wc_streq(n, "eval")) return builtin_eval(argc, argv);
+    if (wc_streq(n, "source") || wc_streq(n, ".")) return builtin_source(argc, argv);
+    if (wc_streq(n, "wait")) return builtin_wait(argc, argv);
     return 127;
 }
 
 /* --- external command execution --------------------------------------- */
 
-/* A script whose first line is #!/bin/mpy runs on the embedded interpreter.
- * Returns 1 when the file was such a script and wc_exec was attempted, so
- * the caller reports the usual "cannot execute" only if the exec failed. */
-static int try_mpy_script(struct stage_cmd *c, const char *path, char **envp)
+static int try_mpy_script(int argc, char **argv, const char *path, char **envp)
 {
     long fd = wc_open(path);
     if (fd < 0)
@@ -1155,20 +3178,20 @@ static int try_mpy_script(struct stage_cmd *c, const char *path, char **envp)
     int na = 0;
     nargv[na++] = (char *)"/bin/mpy";
     nargv[na++] = (char *)path;
-    for (int k = 1; k < c->argc && na < SH_ARGS_MAX + 1; k++)
-        nargv[na++] = c->argv[k];
+    for (int k = 1; k < argc && na < SH_ARGS_MAX + 1; k++)
+        nargv[na++] = argv[k];
     nargv[na] = 0;
     wc_exec("/bin/mpy", na, nargv, envp);
     return 1;
 }
 
-static void exec_external(struct stage_cmd *c)
+static void exec_external(int argc, char **argv)
 {
     build_env_ptrs();
-    const char *name = c->argv[0];
+    const char *name = argv[0];
     if (find_ch(name, '/') != 0) {
-        if (!try_mpy_script(c, name, env_ptrs))
-            wc_exec(name, c->argc, c->argv, env_ptrs);
+        if (!try_mpy_script(argc, argv, name, env_ptrs))
+            wc_exec(name, argc, argv, env_ptrs);
         err2("sh: ", name, ": cannot execute");
         wc_exit(127);
     }
@@ -1192,8 +3215,9 @@ static void exec_external(struct stage_cmd *c)
             cand[o++] = '/';
             cand[o] = '\0';
             app_strn(cand, &o, sizeof cand, name);
-            if (!try_mpy_script(c, cand, env_ptrs))
-                wc_exec(cand, c->argc, c->argv, env_ptrs);
+            cand[o] = '\0';
+            if (!try_mpy_script(argc, argv, cand, env_ptrs))
+                wc_exec(cand, argc, argv, env_ptrs);
         }
         if (colon == 0)
             break;
@@ -1210,69 +3234,194 @@ static int status_from_code(int code)
     return code & 0xFF;
 }
 
-/* --- pipeline / list execution ---------------------------------------- */
+/* --- execution -------------------------------------------------------- */
 
-static int run_single_stage(int ts, int te)
+static int exec_node(int ni, int cond_mode);
+static int exec_in_child(int ni);
+
+static void check_pending_signal(void)
 {
-    struct stage_cmd c;
-    if (parse_stage(ts, te, &c) < 0)
-        return 2;
+    int sig = sig_pending;
+    if (sig == 0)
+        return;
+    sig_pending = 0;
+    char *slot = trap_slot(sig);
+    if (slot != 0 && slot[0] != '\0') {
+        int saved = last_status;
+        char cmd[SH_WORD_MAX];
+        copy_bounded(cmd, sizeof cmd, slot);
+        (void)run_script_text(cmd);
+        last_status = saved;
+    }
+}
 
-    if (c.argc == 0) {
-        /* Assignments and/or redirections only. */
-        int saved[3] = { -1, -1, -1 };
-        int r = 0;
-        if (has_redirs(&c)) {
-            saved[0] = (int)wc_dup(0);
-            saved[1] = (int)wc_dup(1);
-            saved[2] = (int)wc_dup(2);
-            if (apply_redirs(&c) < 0)
-                r = 1;
-            for (int f = 0; f < 3; f++) {
-                if (saved[f] >= 0) {
-                    wc_dup2(saved[f], f);
-                    wc_close(saved[f]);
+static int lookup_function(const char *name)
+{
+    return func_find(name);
+}
+
+static int call_function(int fi, int argc, char **argv, int cond_mode)
+{
+    if (func_depth >= SH_FUNC_DEPTH) {
+        err_str("sh: function nesting too deep\n");
+        return 1;
+    }
+    if (fi < 0 || fi >= SH_FUNC_MAX || !funcs[fi].used)
+        return 1;
+    int fdepth = func_depth;
+    struct pos_save *ps = &pos_stack[fdepth];
+    ps->npos = npos;
+    for (int i = 0; i < npos; i++)
+        copy_bounded(ps->params[i], SH_PARAM_MAX, pos_params[i]);
+    npos = 0;
+    for (int i = 1; i < argc && npos < SH_MAX_POS; i++)
+        copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+    local_base[fdepth] = nlocals;
+    func_depth++;
+    int body = funcs[fi].body;
+    int st = exec_node(body, cond_mode);
+    func_depth--;
+    if (return_flag) {
+        return_flag = 0;
+        st = return_code;
+    }
+    restore_locals(local_base[fdepth]);
+    npos = ps->npos;
+    for (int i = 0; i < npos; i++)
+        copy_bounded(pos_params[i], SH_PARAM_MAX, ps->params[i]);
+    return st;
+}
+
+static int split_assignment_raw(const char *raw, char *name, int ncap,
+                                const char **valraw)
+{
+    /* raw is the unexpanded token; name must be plain characters, then '=' */
+    int i = 0;
+    if (!sh_isname_start((unsigned char)raw[0]))
+        return 0;
+    while (sh_isname((unsigned char)raw[i])) {
+        if (i >= ncap - 1)
+            return 0;
+        name[i] = raw[i];
+        i++;
+    }
+    if (raw[i] != '=')
+        return 0;
+    name[i] = '\0';
+    *valraw = raw + i + 1;
+    return 1;
+}
+
+struct asg {
+    char name[VAR_NAME];
+    char val[SH_FIELD_MAX];
+};
+
+static int exec_simple(int si, int cond_mode)
+{
+    had_cmdsub = 0;
+    struct scmd *c = &scmds[si];
+    char *argv[SH_ARGS_MAX + 1];
+    int argc = 0;
+    struct asg asgs[8];
+    int nasg = 0;
+    int saw_cmd = 0;
+    int status = 0;
+
+    for (int w = 0; w < c->nw; w++) {
+        const char *raw = spool_get(c->woff[w]);
+        if (!saw_cmd && argc == 0) {
+            char nm[VAR_NAME];
+            const char *vraw = 0;
+            if (split_assignment_raw(raw, nm, VAR_NAME, &vraw)) {
+                if (nasg < 8) {
+                    copy_bounded(asgs[nasg].name, VAR_NAME, nm);
+                    expand_single(vraw, asgs[nasg].val, SH_FIELD_MAX);
+                    nasg++;
                 }
+                continue;
             }
         }
-        return r;
+        saw_cmd = 1;
+        expand_word_mode(raw, &xw_tmp, 0);
+        for (int k = 0; k < xw_tmp.n; k++) {
+            if (xw_tmp.f[k].glob && has_glob_chars(xw_tmp.f[k].s))
+                cmd_add_glob(argv, &argc, SH_ARGS_MAX, xw_tmp.f[k].s);
+            else
+                cmd_add_arg(argv, &argc, SH_ARGS_MAX, xw_tmp.f[k].s);
+        }
+    }
+    argv[argc] = 0;
+
+    /* Redirection targets. */
+    if (c->nr > 0)
+        expand_redir_targets(&gredirs[c->roff], c->nr, redir_targets);
+
+    /* Prefix assignments. */
+    for (int a = 0; a < nasg; a++) {
+        int export_it = argc > 0 ? 1 : 0;
+        var_set(asgs[a].name, asgs[a].val, export_it);
+        if (export_it)
+            (void)wc_setenv(asgs[a].name, asgs[a].val);
+    }
+    if (argc == 0) {
+        /* Assignments and/or redirections only: the exit status is that of
+         * the last command substitution, if any. */
+        if (had_cmdsub)
+            status = cmdsub_status;
+        if (c->nr > 0) {
+            int saved[3];
+            save_fds(saved);
+            if (apply_redirs(&gredirs[c->roff], c->nr, redir_targets) < 0)
+                status = 1;
+            restore_fds(saved);
+        }
+        return status;
     }
 
-    if (is_builtin(c.argv[0])) {
-        int saved[3] = { -1, -1, -1 };
-        if (has_redirs(&c)) {
-            saved[0] = (int)wc_dup(0);
-            saved[1] = (int)wc_dup(1);
-            saved[2] = (int)wc_dup(2);
-            if (apply_redirs(&c) < 0) {
-                for (int f = 0; f < 3; f++) {
-                    if (saved[f] >= 0) {
-                        wc_dup2(saved[f], f);
-                        wc_close(saved[f]);
-                    }
-                }
+    int isfn = lookup_function(argv[0]);
+    int isbi = is_builtin(argv[0]);
+
+    if (isfn >= 0) {
+        int saved[3];
+        int has_red = c->nr > 0;
+        if (has_red) {
+            save_fds(saved);
+            if (apply_redirs(&gredirs[c->roff], c->nr, redir_targets) < 0) {
+                restore_fds(saved);
                 return 1;
             }
         }
-        int st = run_builtin(&c, 0);
-        in_child_process = 0;
-        if (has_redirs(&c)) {
-            for (int f = 0; f < 3; f++) {
-                if (saved[f] >= 0) {
-                    wc_dup2(saved[f], f);
-                    wc_close(saved[f]);
-                }
+        status = call_function(isfn, argc, argv, cond_mode);
+        if (has_red)
+            restore_fds(saved);
+        return status;
+    }
+    if (isbi) {
+        int saved[3];
+        int has_red = c->nr > 0;
+        if (has_red) {
+            save_fds(saved);
+            if (apply_redirs(&gredirs[c->roff], c->nr, redir_targets) < 0) {
+                restore_fds(saved);
+                return 1;
             }
         }
-        return st;
+        status = run_builtin(argc, argv);
+        if (has_red)
+            restore_fds(saved);
+        return status;
     }
 
     long pid = wc_fork();
     if (pid == 0) {
+        in_child_process = 1;
         (void)wc_setpgid(0, 0);
-        if (has_redirs(&c) && apply_redirs(&c) < 0)
+        if (c->nr > 0 && apply_redirs(&gredirs[c->roff], c->nr, redir_targets) < 0)
             wc_exit(1);
-        exec_external(&c);
+        if (isfn >= 0)
+            wc_exit(call_function(isfn, argc, argv, 0) & 0xFF);
+        exec_external(argc, argv);
         wc_exit(127);
     }
     if (pid < 0) {
@@ -1296,116 +3445,7 @@ static int run_single_stage(int ts, int te)
     return status_from_code(code);
 }
 
-static int exec_pipeline_range(int start, int stop)
-{
-    int stages = 0;
-    int starts[SH_MAX_STAGES], ends[SH_MAX_STAGES];
-    int s = start;
-    for (int i = start; i <= stop; i++) {
-        if (i == stop || toks[i].type == T_PIPE) {
-            if (stages >= SH_MAX_STAGES) {
-                err_str("sh: too many pipeline stages\n");
-                return 2;
-            }
-            starts[stages] = s;
-            ends[stages] = i;
-            stages++;
-            s = i + 1;
-        }
-    }
-    for (int k = 0; k < stages; k++) {
-        if (starts[k] >= ends[k]) {
-            err_str("sh: syntax error near '|'\n");
-            return 2;
-        }
-    }
-    if (stages == 1)
-        return run_single_stage(starts[0], ends[0]);
-
-    int pipes[SH_MAX_STAGES - 1][2];
-    for (int k = 0; k < stages - 1; k++) {
-        if (wc_pipe(pipes[k]) < 0) {
-            err_str("sh: pipe failed\n");
-            for (int j = 0; j < k; j++) {
-                wc_close(pipes[j][0]);
-                wc_close(pipes[j][1]);
-            }
-            return 1;
-        }
-    }
-
-    long pids[SH_MAX_STAGES];
-    long first_pid = 0;
-    for (int k = 0; k < stages; k++) {
-        long pid = wc_fork();
-        if (pid == 0) {
-            in_child_process = 1;
-            (void)wc_setpgid(0, k == 0 ? 0 : first_pid);
-            if (k > 0)
-                wc_dup2(pipes[k - 1][0], STDIN_FILENO);
-            if (k < stages - 1)
-                wc_dup2(pipes[k][1], STDOUT_FILENO);
-            for (int j = 0; j < stages - 1; j++) {
-                wc_close(pipes[j][0]);
-                wc_close(pipes[j][1]);
-            }
-            struct stage_cmd c;
-            if (parse_stage(starts[k], ends[k], &c) < 0)
-                wc_exit(2);
-            if (has_redirs(&c) && apply_redirs(&c) < 0)
-                wc_exit(1);
-            if (c.argc == 0)
-                wc_exit(0);
-            if (is_builtin(c.argv[0])) {
-                int st = run_builtin(&c, 1);
-                wc_exit(st);
-            }
-            exec_external(&c);
-            wc_exit(127);
-        }
-        if (pid < 0) {
-            err_str("sh: fork failed\n");
-            for (int j = 0; j < stages - 1; j++) {
-                wc_close(pipes[j][0]);
-                wc_close(pipes[j][1]);
-            }
-            for (int j = 0; j < k; j++) {
-                int dummy;
-                (void)wc_waitpid(pids[j], &dummy, 0);
-            }
-            return 1;
-        }
-        if (k == 0)
-            first_pid = pid;
-        (void)wc_setpgid(pid, first_pid);
-        pids[k] = pid;
-    }
-
-    for (int k = 0; k < stages - 1; k++) {
-        wc_close(pipes[k][0]);
-        wc_close(pipes[k][1]);
-    }
-    if (interactive_shell)
-        (void)wc_tcsetpgrp(0, first_pid);
-
-    int last_code = 0;
-    for (int k = 0; k < stages; k++) {
-        int code = 0;
-        long r;
-        do {
-            r = wc_waitpid(pids[k], &code, 0);
-        } while (r == -WC_EAGAIN);
-        if (r == pids[stages - 1])
-            last_code = code;
-    }
-    if (interactive_shell)
-        (void)wc_tcsetpgrp(0, shell_pgid);
-    if (last_code < 0)
-        out_str(STDOUT_FILENO, "\n");
-    return status_from_code(last_code);
-}
-
-static int job_add(long pgid, const long *pids, int npids, int start, int stop)
+static int job_add(long pgid, const long *pids, int npids, int node)
 {
     int slot = -1;
     for (int j = 0; j < SH_JOB_MAX; j++)
@@ -1422,13 +3462,14 @@ static int job_add(long pgid, const long *pids, int npids, int start, int stop)
     for (int k = 0; k < npids && k < SH_MAX_STAGES; k++)
         jb->pids[k] = (int)pids[k];
     int o = 0;
-    for (int t = start; t < stop && o + 2 < (int)sizeof jb->cmd; t++) {
-        const char *s = toks[t].raw;
-        if (o > 0)
-            jb->cmd[o++] = ' ';
-        for (int k = 0; s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
-            jb->cmd[o++] = s[k];
+    const char *s = "job";
+    if (node >= 0 && node < nnodes && nodes[node].type == N_SIMPLE) {
+        struct scmd *sc = &scmds[nodes[node].a];
+        if (sc->nw > 0)
+            s = spool_get(sc->woff[0]);
     }
+    for (int k = 0; s != 0 && s[k] != '\0' && o + 2 < (int)sizeof jb->cmd; k++)
+        jb->cmd[o++] = s[k];
     if (o + 2 < (int)sizeof jb->cmd) {
         jb->cmd[o++] = ' ';
         jb->cmd[o++] = '&';
@@ -1437,31 +3478,96 @@ static int job_add(long pgid, const long *pids, int npids, int start, int stop)
     return slot;
 }
 
-static int exec_pipeline_background(int start, int stop)
+static int exec_pipeline(int ni, int cond_mode)
 {
-    int stages = 0;
-    int starts[SH_MAX_STAGES], ends[SH_MAX_STAGES];
-    int s = start;
-    for (int i = start; i <= stop; i++) {
-        if (i == stop || toks[i].type == T_PIPE) {
-            if (stages >= SH_MAX_STAGES) {
-                err_str("sh: too many pipeline stages\n");
-                return 2;
+    int stages[SH_MAX_STAGES];
+    int ns = 0;
+    for (int k = nodes[ni].a; k > 0 && ns < SH_MAX_STAGES; k = nodes[k].next)
+        stages[ns++] = k;
+    if (ns == 1)
+        return exec_node(stages[0], cond_mode);
+
+    int pipes[SH_MAX_STAGES - 1][2];
+    for (int k = 0; k < ns - 1; k++) {
+        if (wc_pipe(pipes[k]) < 0) {
+            err_str("sh: pipe failed\n");
+            for (int j = 0; j < k; j++) {
+                wc_close(pipes[j][0]);
+                wc_close(pipes[j][1]);
             }
-            starts[stages] = s;
-            ends[stages] = i;
-            stages++;
-            s = i + 1;
+            return 1;
         }
     }
-    for (int k = 0; k < stages; k++) {
-        if (starts[k] >= ends[k]) {
-            err_str("sh: syntax error near '|'\n");
-            return 2;
+    long pids[SH_MAX_STAGES];
+    long first_pid = 0;
+    for (int k = 0; k < ns; k++) {
+        long pid = wc_fork();
+        if (pid == 0) {
+            in_child_process = 1;
+            (void)wc_setpgid(0, k == 0 ? 0 : first_pid);
+            if (k > 0)
+                wc_dup2(pipes[k - 1][0], STDIN_FILENO);
+            if (k < ns - 1)
+                wc_dup2(pipes[k][1], STDOUT_FILENO);
+            for (int j = 0; j < ns - 1; j++) {
+                wc_close(pipes[j][0]);
+                wc_close(pipes[j][1]);
+            }
+            int st = exec_in_child(stages[k]);
+            wc_exit(st & 0xFF);
         }
+        if (pid < 0) {
+            err_str("sh: fork failed\n");
+            for (int j = 0; j < ns - 1; j++) {
+                wc_close(pipes[j][0]);
+                wc_close(pipes[j][1]);
+            }
+            for (int j = 0; j < k; j++) {
+                int dummy;
+                (void)wc_waitpid(pids[j], &dummy, 0);
+            }
+            return 1;
+        }
+        if (k == 0)
+            first_pid = pid;
+        (void)wc_setpgid(pid, first_pid);
+        pids[k] = pid;
+    }
+    for (int k = 0; k < ns - 1; k++) {
+        wc_close(pipes[k][0]);
+        wc_close(pipes[k][1]);
+    }
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, first_pid);
+    int last_code = 0;
+    for (int k = 0; k < ns; k++) {
+        int code = 0;
+        long r;
+        do {
+            r = wc_waitpid(pids[k], &code, 0);
+        } while (r == -WC_EAGAIN);
+        if (r == pids[ns - 1] || k == ns - 1)
+            last_code = code;
+    }
+    if (interactive_shell)
+        (void)wc_tcsetpgrp(0, shell_pgid);
+    if (last_code < 0)
+        out_str(STDOUT_FILENO, "\n");
+    return status_from_code(last_code);
+}
+
+static int exec_background(int ni)
+{
+    int stages[SH_MAX_STAGES];
+    int ns = 0;
+    if (nodes[ni].type == N_PIPE) {
+        for (int k = nodes[ni].a; k > 0 && ns < SH_MAX_STAGES; k = nodes[k].next)
+            stages[ns++] = k;
+    } else {
+        stages[ns++] = ni;
     }
     int pipes[SH_MAX_STAGES - 1][2];
-    for (int k = 0; k < stages - 1; k++) {
+    for (int k = 0; k < ns - 1; k++) {
         if (wc_pipe(pipes[k]) < 0) {
             err_str("sh: pipe failed\n");
             for (int j = 0; j < k; j++) {
@@ -1473,36 +3579,29 @@ static int exec_pipeline_background(int start, int stop)
     }
     long pids[SH_MAX_STAGES];
     long pgid = 0;
-    for (int k = 0; k < stages; k++) {
+    for (int k = 0; k < ns; k++) {
         long pid = wc_fork();
         if (pid == 0) {
             in_child_process = 1;
-            (void)wc_setpgid(0, k == 0 ? 0 : pgid);
-            if (k > 0)
-                wc_dup2(pipes[k - 1][0], STDIN_FILENO);
-            if (k < stages - 1)
-                wc_dup2(pipes[k][1], STDOUT_FILENO);
-            for (int j = 0; j < stages - 1; j++) {
-                wc_close(pipes[j][0]);
-                wc_close(pipes[j][1]);
+            if (ns > 1) {
+                (void)wc_setpgid(0, k == 0 ? 0 : pgid);
+                if (k > 0)
+                    wc_dup2(pipes[k - 1][0], STDIN_FILENO);
+                if (k < ns - 1)
+                    wc_dup2(pipes[k][1], STDOUT_FILENO);
+                for (int j = 0; j < ns - 1; j++) {
+                    wc_close(pipes[j][0]);
+                    wc_close(pipes[j][1]);
+                }
+            } else {
+                (void)wc_setpgid(0, 0);
             }
-            struct stage_cmd c;
-            if (parse_stage(starts[k], ends[k], &c) < 0)
-                wc_exit(2);
-            if (has_redirs(&c) && apply_redirs(&c) < 0)
-                wc_exit(1);
-            if (c.argc == 0)
-                wc_exit(0);
-            if (is_builtin(c.argv[0])) {
-                int st = run_builtin(&c, 1);
-                wc_exit(st);
-            }
-            exec_external(&c);
-            wc_exit(127);
+            int st = exec_in_child(stages[k]);
+            wc_exit(st & 0xFF);
         }
         if (pid < 0) {
             err_str("sh: fork failed\n");
-            for (int j = 0; j < stages - 1; j++) {
+            for (int j = 0; j < ns - 1; j++) {
                 wc_close(pipes[j][0]);
                 wc_close(pipes[j][1]);
             }
@@ -1517,11 +3616,11 @@ static int exec_pipeline_background(int start, int stop)
             pgid = pid;
         (void)wc_setpgid(pid, pgid);
     }
-    for (int k = 0; k < stages - 1; k++) {
+    for (int k = 0; k < ns - 1; k++) {
         wc_close(pipes[k][0]);
         wc_close(pipes[k][1]);
     }
-    int slot = job_add(pgid, pids, stages, start, stop);
+    int slot = job_add(pgid, pids, ns, stages[0]);
     if (slot < 0) {
         err_str("sh: too many jobs\n");
         return 1;
@@ -1535,106 +3634,274 @@ static int exec_pipeline_background(int start, int stop)
     return 0;
 }
 
-static int skip_pipeline(int *pos, int end)
+static int exec_in_child(int ni)
 {
-    int stop = *pos;
-    while (stop < end && toks[stop].type != T_AND &&
-           toks[stop].type != T_OR && toks[stop].type != T_SEMI &&
-           toks[stop].type != T_BG)
-        stop++;
-    *pos = stop;
-    return last_status;
-}
-
-static int exec_pipeline_advance(int *pos, int end)
-{
-    int start = *pos;
-    int stop = start;
-    while (stop < end && toks[stop].type != T_AND &&
-           toks[stop].type != T_OR && toks[stop].type != T_SEMI &&
-           toks[stop].type != T_BG)
-        stop++;
-    *pos = stop;
-    int bg = (stop < end && toks[stop].type == T_BG);
-    int st = bg ? exec_pipeline_background(start, stop)
-                : exec_pipeline_range(start, stop);
-    last_status = st;
+    in_child_process = 1;
+    int st = exec_node(ni, 1);
+    if (shell_exit_flag)
+        st = shell_exit_code;
     return st;
 }
 
-static int exec_and_or(int *pos, int end)
+static int exec_list(int li, int cond_mode)
 {
-    int status = exec_pipeline_advance(pos, end);
-    while (*pos < end && (toks[*pos].type == T_AND || toks[*pos].type == T_OR)) {
-        int op = toks[*pos].type;
-        (*pos)++;
-        if ((op == T_AND && status != 0) || (op == T_OR && status == 0)) {
-            skip_pipeline(pos, end);
-        } else {
-            status = exec_pipeline_advance(pos, end);
-        }
-        if (shell_exit_flag)
+    int status = 0;
+    for (int k = 0; k < lsts[li].n; k++) {
+        andor_skipped = 0;
+        status = exec_node(lsts[li].items[k], cond_mode);
+        last_status = status;
+        check_pending_signal();
+        if (shell_exit_flag || return_flag || break_count > 0 ||
+            continue_count > 0)
             break;
+        if (errexit && !cond_mode && status != 0 && !andor_skipped) {
+            shell_exit_flag = 1;
+            shell_exit_code = status & 0xFF;
+            break;
+        }
     }
-    last_status = status;
     return status;
 }
 
-static int exec_sequence(int *pos, int end)
+static int exec_for(int ni, int cond_mode)
 {
-    int status = last_status;
-    while (*pos < end) {
-        while (*pos < end && (toks[*pos].type == T_SEMI || toks[*pos].type == T_BG))
-            (*pos)++;
-        if (*pos >= end)
-            break;
-        status = exec_and_or(pos, end);
-        last_status = status;
-        if (shell_exit_flag)
-            break;
-        if (*pos < end && toks[*pos].type == T_SEMI)
-            (*pos)++;
-        else if (*pos < end && toks[*pos].type != T_AND &&
-                 toks[*pos].type != T_OR && toks[*pos].type != T_BG)
-            (*pos)++;
+    int body = nodes[ni].a;
+    int wi = nodes[ni].b;
+    const char *name = spool_get(nodes[ni].c);
+    char values[64][SH_FIELD_MAX];
+    int nvals = 0;
+    if (wi < 0) {
+        for (int i = 0; i < npos && nvals < 64; i++)
+            copy_bounded(values[nvals++], SH_FIELD_MAX, pos_params[i]);
+    } else {
+        for (int w = 0; w < wlists[wi].n; w++) {
+            expand_word_mode(spool_get(wlists[wi].off[w]), &xw_tmp, 0);
+            for (int k = 0; k < xw_tmp.n && nvals < 64; k++)
+                copy_bounded(values[nvals++], SH_FIELD_MAX, xw_tmp.f[k].s);
+        }
     }
+    int status = 0;
+    loop_depth++;
+    for (int v = 0; v < nvals; v++) {
+        var_set(name, values[v], 0);
+        status = exec_node(body, cond_mode);
+        last_status = status;
+        if (shell_exit_flag || return_flag)
+            break;
+        if (break_count > 0) {
+            break_count--;
+            break;
+        }
+        if (continue_count > 0) {
+            continue_count--;
+            if (continue_count > 0)
+                break;
+        }
+    }
+    loop_depth--;
     return status;
+}
+
+static int exec_while(int ni, int cond_mode)
+{
+    int cond = nodes[ni].a;
+    int body = nodes[ni].b;
+    int until = nodes[ni].c;
+    int status = 0;
+    loop_depth++;
+    for (;;) {
+        int cs = exec_node(cond, 1);
+        if (shell_exit_flag || return_flag)
+            break;
+        if (until ? (cs == 0) : (cs != 0))
+            break;
+        status = exec_node(body, cond_mode);
+        last_status = status;
+        if (shell_exit_flag || return_flag)
+            break;
+        if (break_count > 0) {
+            break_count--;
+            break;
+        }
+        if (continue_count > 0) {
+            continue_count--;
+            if (continue_count > 0)
+                break;
+        }
+    }
+    loop_depth--;
+    return status;
+}
+
+static int exec_case(int ni, int cond_mode)
+{
+    char subject[SH_FIELD_MAX];
+    expand_single(spool_get(nodes[ni].a), subject, sizeof subject);
+    int first = nodes[ni].b;
+    int n = nodes[ni].c;
+    for (int k = 0; k < n; k++) {
+        struct citem *ci = &citems[first + k];
+        for (int p = 0; p < ci->npat; p++) {
+            char pat[SH_FIELD_MAX];
+            expand_single(spool_get(ci->pat[p]), pat, sizeof pat);
+            if (shc_wild_match(pat, subject)) {
+                if (ci->body == 0)
+                    return 0;
+                return exec_node(ci->body, cond_mode);
+            }
+        }
+    }
+    return 0;
+}
+
+static int exec_node(int ni, int cond_mode)
+{
+    if (ni <= 0 || ni >= nnodes)
+        return 0;
+    struct node *n = &nodes[ni];
+    switch (n->type) {
+    case N_SIMPLE:
+        return exec_simple(n->a, cond_mode);
+    case N_LIST:
+        return exec_list(n->a, cond_mode);
+    case N_PIPE:
+        return exec_pipeline(ni, cond_mode);
+    case N_AND: {
+        int a = exec_node(n->a, 1);
+        if (a != 0) {
+            andor_skipped = 1;
+            return a;
+        }
+        andor_skipped = 0;
+        return exec_node(n->b, cond_mode);
+    }
+    case N_OR: {
+        int a = exec_node(n->a, 1);
+        if (a == 0) {
+            andor_skipped = 1;
+            return 0;
+        }
+        andor_skipped = 0;
+        return exec_node(n->b, cond_mode);
+    }
+    case N_BG:
+        return exec_background(n->a);
+    case N_NOT:
+        return exec_node(n->a, 1) == 0 ? 1 : 0;
+    case N_IF: {
+        int c = exec_node(n->a, 1);
+        if (shell_exit_flag || return_flag)
+            return c;
+        if (c == 0) {
+            if (n->b == 0)
+                return 0;
+            return exec_node(n->b, cond_mode);
+        }
+        if (n->c != 0)
+            return exec_node(n->c, cond_mode);
+        return 0;
+    }
+    case N_WHILE:
+        return exec_while(ni, cond_mode);
+    case N_FOR:
+        return exec_for(ni, cond_mode);
+    case N_CASE:
+        return exec_case(ni, cond_mode);
+    case N_FUNC:
+        if (func_define(spool_get(n->b), n->a) != 0) {
+            err_str("sh: too many functions\n");
+            return 1;
+        }
+        return 0;
+    case N_BRACE:
+        if (n->a == 0)
+            return 0;
+        return exec_node(n->a, cond_mode);
+    case N_SUBSHELL: {
+        long pid = wc_fork();
+        if (pid == 0) {
+            in_child_process = 1;
+            int st = n->a != 0 ? exec_node(n->a, 0) : 0;
+            if (shell_exit_flag)
+                st = shell_exit_code;
+            wc_exit(st & 0xFF);
+        }
+        if (pid < 0) {
+            err_str("sh: fork failed\n");
+            return 1;
+        }
+        int code = 0;
+        long r;
+        do {
+            r = wc_waitpid(pid, &code, 0);
+        } while (r == -WC_EAGAIN);
+        return r < 0 ? 127 : status_from_code(code);
+    }
+    case N_REDIR: {
+        int saved[3];
+        save_fds(saved);
+        char targets[8][SH_FIELD_MAX];
+        expand_redir_targets(&gredirs[n->b], n->c, targets);
+        if (apply_redirs(&gredirs[n->b], n->c, targets) < 0) {
+            restore_fds(saved);
+            return 1;
+        }
+        int st = exec_node(n->a, cond_mode);
+        restore_fds(saved);
+        return st;
+    }
+    default:
+        return 0;
+    }
 }
 
 static int run_script_text(const char *text)
 {
-    lex_script(text);
-    int pos = 0;
-    return exec_sequence(&pos, ntok);
+    int saved_nnodes = nnodes;
+    int saved_nscmds = nscmds;
+    int saved_nlsts = nlsts;
+    int saved_nwlists = nwlists;
+    int saved_ncitems = ncitems;
+    int saved_ngredirs = ngredirs;
+    int saved_nspool = nspool;
+    int root = parse_script_text(text);
+    if (root < 0) {
+        nnodes = saved_nnodes;
+        nscmds = saved_nscmds;
+        nlsts = saved_nlsts;
+        nwlists = saved_nwlists;
+        ncitems = saved_ncitems;
+        ngredirs = saved_ngredirs;
+        nspool = saved_nspool;
+        last_status = 2;
+        return 2;
+    }
+    int st = exec_node(root, 0);
+    /* Functions defined by the sourced/eval'd script must keep their body
+     * nodes alive, so the arena is only rolled back when nothing lasting was
+     * defined.  Keeping it is safe and bounded by SH_MAX_NODES. */
+    if (nspool > SH_SPOOL_SIZE - 2048 || nnodes > SH_MAX_NODES - 128) {
+        nnodes = saved_nnodes;
+        nscmds = saved_nscmds;
+        nlsts = saved_nlsts;
+        nwlists = saved_nwlists;
+        ncitems = saved_ncitems;
+        ngredirs = saved_ngredirs;
+        nspool = saved_nspool;
+    }
+    return st;
 }
 
 /* --- scripts and interactive mode ------------------------------------- */
 
-static long read_file_text(const char *path)
-{
-    long fd = wc_open(path);
-    if (fd < 0)
-        return fd;
-    long n = 0;
-    while (n < SH_LINE_MAX) {
-        long r = wc_read(fd, filebuf + n, (unsigned long)(SH_LINE_MAX - n));
-        if (r <= 0)
-            break;
-        n += r;
-    }
-    wc_close(fd);
-    filebuf[n] = '\0';
-    return n;
-}
-
 static void load_profile(void)
 {
-    long n = read_file_text("/etc/profile");
+    long n = read_file_into("/etc/profile", scratch, SH_SCRIPT_MAX);
     if (n > 0) {
         int saved_flag = shell_exit_flag;
         int saved_code = shell_exit_code;
         shell_exit_flag = 0;
-        (void)run_script_text(filebuf);
+        (void)run_script_text(scratch);
         shell_exit_flag = saved_flag;
         shell_exit_code = saved_code;
     }
@@ -1643,9 +3910,9 @@ static void load_profile(void)
 static void run_stdin_all(void)
 {
     long n = 0;
-    while (n < SH_LINE_MAX) {
+    while (n < SH_SCRIPT_MAX) {
         long r = wc_read(STDIN_FILENO, filebuf + n,
-                         (unsigned long)(SH_LINE_MAX - n));
+                         (unsigned long)(SH_SCRIPT_MAX - n));
         if (r <= 0)
             break;
         n += r;
@@ -1654,22 +3921,38 @@ static void run_stdin_all(void)
     (void)run_script_text(filebuf);
 }
 
+static void shell_finish(int code)
+{
+    if (trap_exit[0] != '\0') {
+        char cmd[SH_WORD_MAX];
+        copy_bounded(cmd, sizeof cmd, trap_exit);
+        trap_exit[0] = '\0';
+        (void)run_script_text(cmd);
+    }
+    wc_exit(code & 0xFF);
+}
+
 static void interactive_loop(void)
 {
     interactive_shell = 1;
     shell_pgid = wc_getpid();
     (void)wc_setpgid(0, shell_pgid);
     (void)wc_tcsetpgrp(0, shell_pgid);
-    char line[1024];
+    char line[SH_LINE_MAX];
+    char acc[SH_SCRIPT_MAX];
+    int alen = 0;
     for (;;) {
         reap_jobs();
         out_str(STDOUT_FILENO, "$ ");
         int len = 0;
+        int eof = 0;
         for (;;) {
             char ch;
             long r = wc_read(STDIN_FILENO, &ch, 1);
-            if (r <= 0)
-                goto done;
+            if (r <= 0) {
+                eof = 1;
+                break;
+            }
             if (ch == '\r' || ch == '\n') {
                 out_str(STDOUT_FILENO, "\n");
                 break;
@@ -1687,15 +3970,38 @@ static void interactive_loop(void)
             }
         }
         line[len] = '\0';
+        if (eof && len == 0)
+            break;
         if (len == 0)
             continue;
+        /* line continuation with trailing backslash */
+        while (len > 0 && line[len - 1] == '\\' && alen + len < (int)sizeof acc) {
+            for (int k = 0; k < len - 1; k++)
+                acc[alen++] = line[k];
+            len = 0;
+            long r = wc_read(STDIN_FILENO, &line[0], 1);
+            while (r > 0 && (line[0] == '\n' || line[0] == '\r'))
+                r = wc_read(STDIN_FILENO, &line[0], 1);
+            out_str(STDOUT_FILENO, "> ");
+            while (r > 0 && line[len] != '\n' && line[len] != '\r' &&
+                   len + 1 < (int)sizeof line) {
+                len++;
+                r = wc_read(STDIN_FILENO, &line[len], 1);
+            }
+            line[len] = '\0';
+        }
+        for (int k = 0; k < len && alen + 1 < (int)sizeof acc; k++)
+            acc[alen++] = line[k];
+        acc[alen++] = '\n';
+        acc[alen] = '\0';
         shell_exit_flag = 0;
-        (void)run_script_text(line);
+        (void)run_script_text(acc);
+        check_pending_signal();
+        alen = 0;
         if (shell_exit_flag)
             break;
     }
-done:
-    wc_exit(shell_exit_flag ? shell_exit_code : last_status);
+    shell_finish(shell_exit_flag ? shell_exit_code : last_status);
 }
 
 void _start(int argc, char **argv)
@@ -1709,6 +4015,7 @@ void _start(int argc, char **argv)
     ensure_default("USER", "user");
     ensure_default("SHELL", "/bin/sh");
     ensure_default("TERM", "windclone");
+    ensure_default("IFS", " \t\n");
     char cwd[128];
     if (wc_getcwd(cwd, sizeof cwd) == 0) {
         var_set("PWD", cwd, 1);
@@ -1720,28 +4027,44 @@ void _start(int argc, char **argv)
             err_str("sh: -c requires a command string\n");
             wc_exit(2);
         }
+        npos = 0;
+        for (int i = 4; i < argc && npos < SH_MAX_POS; i++)
+            copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+        if (argc >= 4)
+            shell_name = argv[3];
         int code = run_script_text(argv[2]);
+        if (return_flag) {
+            return_flag = 0;
+            code = return_code;
+        }
         if (shell_exit_flag)
             code = shell_exit_code;
-        wc_exit(code & 0xFF);
+        shell_finish(code & 0xFF);
     }
 
     if (argc >= 2) {
-        long n = read_file_text(argv[1]);
+        npos = 0;
+        for (int i = 2; i < argc && npos < SH_MAX_POS; i++)
+            copy_bounded(pos_params[npos++], SH_PARAM_MAX, argv[i]);
+        long n = read_file_into(argv[1], filebuf, SH_SCRIPT_MAX);
         if (n < 0) {
             err2("sh: ", argv[1], ": cannot open");
             wc_exit(127);
         }
         int code = run_script_text(filebuf);
+        if (return_flag) {
+            return_flag = 0;
+            code = return_code;
+        }
         if (shell_exit_flag)
             code = shell_exit_code;
-        wc_exit(code & 0xFF);
+        shell_finish(code & 0xFF);
     }
 
     shell_pgid = wc_getpid();
     if (wc_stdin_piped()) {
         run_stdin_all();
-        wc_exit((shell_exit_flag ? shell_exit_code : last_status) & 0xFF);
+        shell_finish(shell_exit_flag ? shell_exit_code : last_status);
     }
 
     load_profile();

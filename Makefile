@@ -496,7 +496,20 @@ build/users_host_test: tests/cxx/users_test.c src/kernel/include/perm.h src/user
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -iquote src/kernel/include -o $@ tests/cxx/users_test.c
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test
+# Host tests for /bin/sh (0.1.594): pure helpers and the full shell under a
+# POSIX syscall shim (tests/host/wc_host.c) with scripted cases.
+build/sh_core_test: tests/cxx/sh_core_test.c src/user/sh_core.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/sh_core_test.c
+
+build/sh_host: tests/host/wc_host.c tests/host/sh_host.c src/user/sh.c src/user/wcuser.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/wc_host.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/sh.c -o build/sh_host_sh.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/sh_host.c -o build/sh_host_main.o
+	$(CC) -o $@ build/sh_host_sh.o build/wc_host.o build/sh_host_main.o
+
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -515,6 +528,8 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/wincraft_caves_test
 	./build/cu_host_test
 	./build/users_host_test
+	./build/sh_core_test
+	sh tests/host/sh_tests.sh build/sh_host
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -590,7 +605,7 @@ build/gunzip: build/gzip
 
 # Extra coreutils (0.1.575): one multi-call binary installed under 23 names;
 # argv[0] selects the tool. The copies are real files so mkinitrd packs them.
-CU_MULTI := true false yes basename dirname realpath mktemp seq printf test \
+CU_MULTI := true false yes basename dirname realpath mktemp seq printf test [ \
             uniq cut tr paste comm join split dd od diff timeout file xargs
 CU_BINS := $(addprefix build/,$(CU_MULTI))
 USER_BINS += $(CU_BINS)

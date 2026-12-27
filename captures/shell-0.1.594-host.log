@@ -1,0 +1,264 @@
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/expr_host_test tests/cxx/expr_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/explorer_nat_test tests/cxx/explorer_nat_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/explorer_filter_test tests/cxx/explorer_filter_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/explorer_detail_test tests/cxx/explorer_detail_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/notewin_layout_test tests/cxx/notewin_layout_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/browser_layout_test tests/cxx/browser_layout_test.cpp src/browser/browser_layout.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/taskmgr_model_test tests/cxx/taskmgr_model_test.cpp src/kernel/ui/desktop/taskmgr_model.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/wincraft_logic_test tests/cxx/wincraft_logic_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/wincraft_survival_test tests/cxx/wincraft_survival_test.cpp
+cc -O2 -Wall -Wextra -Werror -iquote src/kernel/include -Isrc/user -o build/awk_host_test tests/cxx/awk_test.c
+cc -O2 -Wall -Wextra -Werror -Isrc/user -o build/tar_host_test tests/cxx/tar_test.c
+cc -O2 -Wall -Wextra -Werror -iquote src/user -o build/cron_host_test tests/cxx/cron_test.c
+cc -O2 -Wall -Wextra -Werror -iquote src/user -o build/dfdu_host_test tests/cxx/dfdu_test.c
+cc -O2 -Wall -Wextra -Werror -iquote src/user -o build/locale_host_test tests/cxx/locale_test.c
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/wincraft_biomes_test tests/cxx/wincraft_biomes_test.cpp
+g++ -std=c++17 -O2 -Wall -Wextra -Werror -o build/wincraft_caves_test tests/cxx/wincraft_caves_test.cpp
+cc -O2 -Wall -Wextra -Werror -iquote src/user -o build/cu_host_test tests/cxx/cu_test.c
+cc -O2 -Wall -Wextra -Werror -iquote src/user -iquote src/kernel/include -o build/users_host_test tests/cxx/users_test.c
+cc -O2 -Wall -Wextra -Werror -iquote src/user -o build/sh_core_test tests/cxx/sh_core_test.c
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/wc_host.o
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/sh.c -o build/sh_host_sh.o
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/sh_host.c -o build/sh_host_main.o
+cc -o build/sh_host build/sh_host_sh.o build/wc_host.o build/sh_host_main.o
+./build/expr_host_test
+ok   value 2+3*4                    = 14
+ok   value (1+2)*3                  = 9
+ok   value  7 - 10 / 2              = 2
+ok   value 2*(3+4)-5                = 9
+ok   value -5 + 12                  = 7
+ok   value --4                      = 4
+ok   value 17 % 5                   = 2
+ok   value 0                        = 0
+ok   value 1000000*1000000          = 1000000000000
+ok   error 10/0                     kind=2 pos=0
+ok   error 10 % (2-2)               kind=2 pos=0
+ok   error 1+                       kind=0 pos=2
+ok   error (1+2                     kind=0 pos=4
+ok   error 1 2                      kind=0 pos=2
+ok   error 2^3                      kind=1 pos=1
+ok   error 99999999999999999999     kind=3 pos=0
+ok   error                          kind=0 pos=0
+CXX EXPR TEST OK
+./build/explorer_nat_test
+ok   f2 before f10          f2 vs f10 -> -1
+ok   f10 after f2           f10 vs f2 -> 1
+ok   case-insensitive       ReadMe.txt vs readme.txt -> -1
+ok   digits mid-name        a2b vs a10b -> -1
+ok   leading zeros          f02 vs f2 -> -1
+ok   equal                  alpha vs alpha -> 0
+ok   prefix shorter         file vs file2 -> -1
+ok   extension numeric      a.txt vs a2.txt -> -1
+ok   digits big             x999999999 vs x1000000000 -> -1
+ok   zero vs zero           0 vs 00 -> -1
+ok   empty prefix            vs a -> -1
+ok   natural chain          img12 vs img2 -> 1
+ok   case tie raw           Abc vs abc -> -1
+CXX EXPLORER NAT TEST OK
+./build/explorer_filter_test
+ok   substring case         1
+ok   substring miss         0
+ok   empty query            1
+ok   wildcard ext           1
+ok   wildcard miss          0
+ok   wildcard ?             1
+ok   wildcard mid           1
+ok   tokens AND             1
+ok   tokens AND miss        0
+ok   exclude -              1
+ok   exclude hit            0
+ok   exclude !              0
+ok   null query             1
+ok   whitespace query       1
+ok   star only              1
+ok   all pass               1
+ok   type dirs              1
+ok   type dirs file         0
+ok   type docs txt          1
+ok   type docs pdf          1
+ok   type docs png          0
+ok   type docs dir          0
+ok   type images            1
+ok   type archives          1
+ok   type archives miss     0
+ok   type apps              1
+ok   type apps bat          1
+ok   date today             1
+ok   date yesterday         0
+ok   date unknown           0
+ok   date 7d in             1
+ok   date 7d out            0
+ok   date 30d in            1
+ok   date 30d out           0
+ok   size small             1
+ok   size small out         0
+ok   size medium            1
+ok   size medium out        0
+ok   size large             1
+ok   combined pass          1
+ok   combined miss          0
+CXX EXPLORER FILTER TEST OK
+./build/explorer_detail_test
+ok   normal column count          4
+ok   normal key 0                 0
+ok   normal key 1                 3
+ok   normal key 2                 2
+ok   normal key 3                 1
+ok   normal title name            0
+ok   normal title size            0
+ok   normal title type            0
+ok   normal title date            0
+ok   normal x name                44
+ok   normal x size                178
+ok   normal x type                250
+ok   normal x date                360
+ok   bin column count             4
+ok   bin key 0                    0
+ok   bin key 1                    4
+ok   bin key 2                    1
+ok   bin key 3                    3
+ok   bin title orig               0
+ok   bin title del                0
+ok   hit normal 8                 0
+ok   hit normal 177               0
+ok   hit normal 178               3
+ok   hit normal 249               3
+ok   hit normal 250               2
+ok   hit normal 359               2
+ok   hit normal 360               1
+ok   hit normal 900               1
+ok   hit bin 171                  0
+ok   hit bin 172                  4
+ok   hit bin 343                  4
+ok   hit bin 344                  1
+ok   hit bin 481                  1
+ok   hit bin 482                  3
+ok   name asc pos0                0
+ok   name asc pos1                1
+ok   name asc pos2                4
+ok   name asc pos3                2
+ok   name asc pos4                3
+ok   name desc dirs still first   1
+ok   name desc folder10 first     1
+ok   name desc f10 before f2      3
+ok   name desc a.zip last         4
+ok   size asc pos0 dir            1
+ok   size asc pos2                10
+ok   size asc pos3                50
+ok   size asc pos4                400
+ok   size desc dir first          1
+ok   size desc largest            4
+ok   size desc smallest last      3
+ok   date asc dirs first          1
+ok   date asc oldest file         2
+ok   date asc newest file         3
+ok   type asc archive             4
+ok   type asc doc last            3
+ok   orig asc empty before docs   4
+ok   compare equal                0
+ok   compare dir over file        1
+ok   zero rows                    1
+CXX EXPLORER DETAIL TEST OK
+./build/notewin_layout_test
+ok   ribbon count                   12
+ok   label 0 Nouveau                0
+ok   label 6 Police                 0
+ok   label 11 Apercu                0
+ok   b0 x                           104
+ok   b0 y                           52
+ok   b0 w                           57
+ok   b0 text fits                   1
+ok   b1 x gap                       165
+ok   hit b0                         0
+ok   hit b0 end                     0
+ok   miss gap                       -1
+ok   miss above                     -1
+ok   police anchor                  526
+ok   format anchor                  580
+ok   hit police                     6
+ok   hit format                     7
+ok   font menu x                    526
+ok   font menu y                    76
+ok   font menu w                    170
+ok   font menu h                    80
+ok   font item 0                    0
+ok   font item 1                    1
+ok   font item 2                    2
+ok   font item padding              3
+ok   font item out                  -1
+ok   format menu x                  580
+ok   format menu y                  76
+ok   format menu w                  250
+ok   format menu h                  32
+ok   tab w                          160
+ok   tab0 x                         14
+ok   tab0 y                         45
+ok   tab0 w                         158
+ok   tab0 h                         21
+ok   tab2 x                         334
+ok   tab hit 0                      0
+ok   tab hit 1                      1
+ok   tab hit close 2                -102
+ok   tab miss gap                   -1
+ok   tab miss strip                 -1
+ok   plus x                         654
+ok   plus w                         24
+ok   plus hit                       -2
+ok   plus tail                      -1
+ok   plus fits                      1
+ok   tab max width                  160
+ok   tab min width                  60
+ok   narrow plus hidden             0
+ok   narrow plus miss               -1
+ok   tab one tab                    160
+ok   line normal                    14
+ok   line big                       24
+ok   line bold                      14
+ok   line zoom 75                   10
+ok   line zoom 200 big              48
+ok   line floor                     8
+ok   wrap normal                    12
+ok   wrap min                       4
+ok   wrap bad cw                    100
+ok   caret 0                        0
+ok   caret 1                        1
+ok   caret 2                        2
+ok   caret end                      3
+ok   caret empty                    0
+ok   caret fixed                    2
+CXX NOTEWIN LAYOUT TEST OK
+./build/browser_layout_test
+browser_layout: 28 checks ok
+./build/taskmgr_model_test
+taskmgr_model: 23 checks ok
+./build/wincraft_logic_test
+wincraft_logic_test: OK
+./build/wincraft_survival_test
+wincraft survival: OK
+./build/awk_host_test
+awk_host_test: 45 checks, 0 failures
+./build/tar_host_test
+tar_host_test: 37 checks, 0 failures
+./build/cron_host_test
+cron_host_test: 92/92 checks passed
+./build/dfdu_host_test
+dfdu_test: 47 checks, 0 failures
+./build/locale_host_test
+locale_host_test: 105/105 checks passed
+./build/wincraft_biomes_test
+wincraft_biomes_test: 723 checks ok
+./build/wincraft_caves_test
+coal: 14476 blocks
+iron: 5138 blocks
+gold: 489 blocks
+diamond: 124 blocks
+redstone: 968 blocks
+87 checks, 0 failures
+./build/cu_host_test
+cu_test: 39 checks, 0 failures
+./build/users_host_test
+users_test: 58 checks, 0 failures
+./build/sh_core_test
+sh_core_test: 52 checks, 0 failures
+sh tests/host/sh_tests.sh build/sh_host
+sh host tests: 41 passed, 0 failed
