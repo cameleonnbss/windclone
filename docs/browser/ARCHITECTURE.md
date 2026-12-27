@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.641 (moteur CSS libcss et TLS BearSSL).
+Mise a jour : lot 0.1.642 (moteur CSS libcss et TLS BearSSL, correctif build propre).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -87,8 +87,8 @@ Mise a jour : lot 0.1.641 (moteur CSS libcss et TLS BearSSL).
 - Preuve : scenarios QEMU `edgecss` et `edgechrome` verts sur l'ISO 0.1.640
   reconstruite avec libcss (journal `browser: gfx modern ... css=libcss
   sheets=3 nodes=22 arena=282864`), captures reelles
-  `captures/navigateur-0.1.641-edgecss-libcss.png` et
-  `captures/navigateur-0.1.641-edgechrome-libcss.png`.
+  `captures/navigateur-0.1.642-edgecss-libcss.png` et
+  `captures/navigateur-0.1.642-edgechrome-libcss.png`.
 
 ## Brique integree : BearSSL (TLS libre)
 
