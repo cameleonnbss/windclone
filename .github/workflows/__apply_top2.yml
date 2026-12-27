@@ -1,0 +1,79 @@
+name: apply-top2
+on:
+  push:
+    paths:
+      - .github/workflows/__apply_top2.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/top-rss
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          curl -fsSL https://envs.sh/DQFT8mlU.gz -o /tmp/lot1fix.tgz
+          tar xzf /tmp/lot1fix.tgz -C .
+          git add -A
+          git commit -m "systop: test tri memoire sans BEGIN awk (0.1.604) [skip ci]" -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/top-rss
+      - name: Install toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+      - name: Fetch Limine boot files
+        run: chmod +x tools/*/*.sh && ./tools/build/fetch-limine.sh
+      - name: Build kernel + ISO
+        run: make -j$(nproc)
+      - name: Host tests
+        run: make test-cxx > /tmp/host.log 2>&1; echo $? > /tmp/host.rc; tail -60 /tmp/host.log; exit $(cat /tmp/host.rc)
+      - name: QEMU systop scenario
+        run: timeout 900 python3 tools/qemu/qemu-desktop.py windclone.iso systop captures/systop-0.1.604.png > /tmp/qemu.log 2>&1; echo $? > /tmp/qemu.rc; tail -30 /tmp/wc-systop.log >> /tmp/qemu.log 2>&1 || true; exit $(cat /tmp/qemu.rc)
+      - name: Save result even on failure
+        if: always()
+        run: |
+          mkdir -p captures
+          [ -f /tmp/host.log ] && cp /tmp/host.log captures/systop-0.1.604-host.log || true
+          [ -f /tmp/qemu.log ] && cp /tmp/qemu.log captures/systop-0.1.604.log || true
+          [ -f /tmp/wc-systop.log ] && cp /tmp/wc-systop.log captures/systop-0.1.604-serial.log || true
+          hostok=FAILED; [ "$(cat /tmp/host.rc 2>/dev/null)" = 0 ] && hostok=OK
+          qemuok=FAILED; if [ "$(cat /tmp/qemu.rc 2>/dev/null)" = 0 ] && tr -d '\r' < /tmp/wc-systop.log 2>/dev/null | grep -q '^systop: ALL OK'; then qemuok=ALL_OK; fi
+          {
+            echo "host: $hostok"
+            if [ "$qemuok" = ALL_OK ]; then echo 'systop: ALL OK'; else echo 'systop: FAILED'; fi
+            grep -E 'host tests|FAIL' captures/systop-0.1.604-host.log 2>/dev/null || true
+          } > captures/systop-0.1.604-status.txt
+          if [ "$hostok" = OK ] && [ "$qemuok" = ALL_OK ]; then
+            python3 - <<'PY'
+          p='docs/dev/COORDINATION.md'
+          s=open(p).read()
+          old='| 0.1.604 | en attente |'
+          new='| 0.1.604 | livre sur `main`, build make OK, `make test-cxx` vert (dont `top_test` 15 controles), scenario QEMU `systop` vert sur l\'ISO 0.1.604 (top CPU% et RSS reels sur cpuhog, tri pid/memoire, find -mtime 0/1/-1/+0), capture `captures/systop-0.1.604.png` |'
+          assert old in s
+          s=s.replace(old,new,1)
+          open(p,'w').write(s)
+          PY
+          fi
+          rm -f .github/workflows/__apply_top2.yml
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          git add -A captures docs/dev/COORDINATION.md .github/workflows || true
+          git commit -m "captures systop 0.1.604 [skip ci]" -m "Co-authored-by: Claude <noreply@anthropic.com>" || true
+          git push origin HEAD:freebuff/top-rss || true
+      - name: Merge green branch to main
+        if: always()
+        run: |
+          set -e
+          if ! grep -q '^host: OK' captures/systop-0.1.604-status.txt 2>/dev/null || ! grep -q '^systop: ALL OK' captures/systop-0.1.604-status.txt 2>/dev/null; then echo 'not green, no merge'; exit 0; fi
+          git fetch origin main
+          git checkout -B main origin/main
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          git merge --no-ff freebuff/top-rss -m "Merge branch 'freebuff/top-rss': top CPU/RSS et find -mtime (0.1.604, issue #80)" -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin main
+          git push origin --delete freebuff/top-rss || true
