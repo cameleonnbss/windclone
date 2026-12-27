@@ -217,3 +217,13 @@ ajoute. Le coeur ChaCha20 de Monocypher 4.0.2 (Loup Vaillant, BSD-2-Clause OR
 CC0-1.0, `vendor/monocypher/LICENCE.md`) est inchange et sert toujours de
 repli ; desormais il est graine et re-cle par l'entropie materielle quand elle
 existe. Trailer de commit : `Co-authored-by: Loup Vaillant (Monocypher) <LoupVaillant@users.noreply.github.com>`.
+
+## TCP multi-connexions et sockets en ecoute (0.1.629)
+
+Table de connexions TCP (`src/kernel/net/tcp.c`, 8 connexions independantes,
+client et ecoute avec accept), couche sockets multi-sockets
+(`src/kernel/net/socket.c` : bind/listen/accept/close propres) et builtin shell
+`tcpmulti` : ecrits pour ce depot (MIT), aucun code tiers ajoute. Tests :
+auto-test boot des sockets, scenario QEMU `tcpmulti` (deux clients HTTP sur
+8080/8081 et deux sockets en ecoute sur 9123/9124 en meme temps, echo par
+l'hote via redirection de ports SLIRP, fermeture ordonnee, table vide).

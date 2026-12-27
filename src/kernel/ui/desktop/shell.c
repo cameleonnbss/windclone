@@ -2877,6 +2877,25 @@ static void cmd_fetch(int argc, const char *const *argv)
     serial_write(" - navigating over tcp\n");
 }
 
+/* `tcpmulti` — auto-test reseau reel des sockets multi-connexions : deux
+ * clients HTTP sur 8080/8081 et deux sockets en ecoute sur 9123/9124 en meme
+ * temps, accept/echo des connexions de l'hote, fermeture ordonnee, table vide.
+ * Lance depuis le shell pour que l'hote (scenario QEMU) ait le temps de se
+ * connecter aux ports rediriges pendant que la boucle pompe tcp_poll(). */
+static void cmd_tcpmulti(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    serial_write("shell: tcpmulti start\n");
+    int r = sockets_multi_selftest();
+    if (r == 0) {
+        put_line("TCPMULTI: OK");
+        serial_write("shell: tcpmulti ok\n");
+    } else {
+        put_line("TCPMULTI: ECHEC");
+        serial_write("shell: tcpmulti failed\n");
+    }
+}
+
 /* `https /secure.html` — the same navigation, one port over and behind a real
  * handshake. It is a separate verb rather than a URL parser because this shell
  * has no URL parser and an honest command is better than a half one: the whole
@@ -4400,6 +4419,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_ipconfig(argc, argv);
     else if (ci_equal(argv[0], "ping"))
         cmd_ping(argc, argv);
+    else if (ci_equal(argv[0], "tcpmulti"))
+        cmd_tcpmulti(argc, argv);
     else if (ci_equal(argv[0], "dns"))
         cmd_dns(argc, argv);
     else if (ci_equal(argv[0], "beep"))

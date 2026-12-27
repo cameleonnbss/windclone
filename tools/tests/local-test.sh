@@ -339,6 +339,8 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "irq: pic_unmask slave cascade selftest ok" \
             "rand: chacha20 selftest ok" \
             "rand: hw selftest skipped (no hardware source)" \
+            "sockets: 4 concurrent tcp sockets table ok" \
+            "sockets: selftest ok" \
             "vfs: descriptor table live" "step: vfs ok" \
             "vfs: read-back, offset, ebadf and enoent checks passed" \
             "vfs: exists + dirent enumeration matches the archive" \
@@ -992,7 +994,7 @@ if [ "$CI_CORE" = "1" ]; then
   exit 0
 fi
 
-WEB_SCENARIOS="chrome net netcache pkg browser tls tlscert vidplaytest browsertest browserlive vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserjs browserreal browserhttp browserhttps browserca browserlarge browsertabs tabs navbar history favoris barrefavoris telechargements findpage zoom youtubelocal youtubelong youtubefast githubpages youtubelogin ytstream clocknet heavyjs downloads googleauth ytcontrols"
+WEB_SCENARIOS="chrome tcpmulti net netcache pkg browser tls tlscert vidplaytest browsertest browserlive vidplayhd vidplaybig vidplayh264 vidplayaudio browserfeatures browserjs browserreal browserhttp browserhttps browserca browserlarge browsertabs tabs navbar history favoris barrefavoris telechargements findpage zoom youtubelocal youtubelong youtubefast githubpages youtubelogin ytstream clocknet heavyjs downloads googleauth ytcontrols"
 run_desktop_parallel
 
 echo '==> web scenarios (sequential: shared port 8080)'

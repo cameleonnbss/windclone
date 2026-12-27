@@ -707,35 +707,30 @@ int net_udp_send(int sock, int pid, uint32_t dst_ip, uint16_t dst_port,
     return (int)len;
 }
 
-/* Drain up to four received frames and route UDP datagrams to the socket bound
- * to their destination port. Called only when no navigation or DNS lookup owns
- * the network pump, so TCP traffic is never stolen from tcp_visit(). */
-static void udp_poll(void)
+/* One received frame for the UDP socket layer: route a datagram to the socket
+ * bound to its destination port. The idle pump hands non-TCP frames here. */
+static void udp_input(const uint8_t *f, int n)
 {
-    uint8_t f[1600];
-    for (int drained = 0; drained < 4; drained++) {
-        int n = e1000_rx(f, (int)sizeof f);
-        if (n <= 0)
-            break;
+    {
         if (n < 14 + 20 + 8)
-            continue;
+            return;
         if (f[12] != 0x08 || f[13] != 0x00)
-            continue;
+            return;
         const uint8_t *ip = f + 14;
         if ((ip[0] >> 4) != 4)
-            continue;
+            return;
         int ihl = (ip[0] & 0x0F) * 4;
         if (ihl < 20 || n < 14 + ihl + 8)
-            continue;
+            return;
         if (ip[9] != 17)
-            continue;
+            return;
         int total = (int)(((uint16_t)ip[2] << 8) | ip[3]);
         if (total < ihl + 8 || 14 + total > n)
-            continue;
+            return;
         const uint8_t *udp = ip + ihl;
         int ulen = (int)(((uint16_t)udp[4] << 8) | udp[5]);
         if (ulen < 8 || ihl + ulen > total)
-            continue;
+            return;
         uint16_t sport = (uint16_t)((udp[0] << 8) | udp[1]);
         uint16_t dport = (uint16_t)((udp[2] << 8) | udp[3]);
         int plen = ulen - 8;
@@ -745,7 +740,7 @@ static void udp_poll(void)
         for (int i = 0; i < NET_UDP_SOCKS; i++)
             if (usocks[i].used && usocks[i].port == dport) { match = i; break; }
         if (match < 0)
-            continue;                 /* not ours: DHCP/DNS/other traffic */
+            return;                   /* not ours: DHCP/DNS/other traffic */
         struct udp_sock *u = &usocks[match];
         uint32_t sip = ((uint32_t)ip[12] << 24) | ((uint32_t)ip[13] << 16) |
                        ((uint32_t)ip[14] << 8) | ip[15];
@@ -777,6 +772,25 @@ static void udp_poll(void)
         serial_write_dec((uint64_t)plen);
         serial_write(" bytes\n");
     }
+}
+
+/* Drain up to eight frames on the idle path: TCP frames go to the
+ * multi-connection transport, everything else to the UDP socket layer.
+ * Called only when no navigation or DNS lookup owns the network pump. */
+static void net_idle_rx(void)
+{
+    uint8_t f[1600];
+    for (int drained = 0; drained < 8; drained++) {
+        int n = e1000_rx(f, (int)sizeof f);
+        if (n <= 0)
+            break;
+        if (n >= 14 + 20 && f[12] == 0x08 && f[13] == 0x00 &&
+            (f[14] >> 4) == 4 && f[14 + 9] == 6)
+            tcp_input(f, n);
+        else
+            udp_input(f, n);
+    }
+    tcp_pump_all();
 }
 
 int net_udp_recv(int sock, int pid, uint8_t *out, uint32_t cap,
@@ -1410,7 +1424,7 @@ void net_visit(void)
      * where bound UDP sockets receive their datagrams. */
     if (state == NET_DONE) {
         if (!req_busy && !req_pending && !dns_busy())
-            udp_poll();
+            net_idle_rx();
         return;
     }
 

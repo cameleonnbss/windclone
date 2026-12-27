@@ -1,8 +1,10 @@
 /* WindClone — sockets BSD au-dessus de la pile TCP/IP (net/).
  *
  * socket(AF_INET, SOCK_DGRAM) s'appuie sur net_udp_* (datagrammes IPv4/UDP),
- * socket(AF_INET, SOCK_STREAM) sur tcp_* (flux TCP). Les descripteurs de
- * socket sont distincts des fichiers : table fixe, proprietaire = pid courant.
+ * socket(AF_INET, SOCK_STREAM) sur tcp_* (flux TCP multi-connexions). Chaque
+ * socket TCP garde son propre handle de connexion : plusieurs sockets client
+ * et plusieurs sockets en ecoute (bind + listen + accept) coexistent dans la
+ * meme table, chaque accept rend une nouvelle socket independante.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -25,6 +27,8 @@ struct wc_sockaddr {
 void sockets_init(void);
 int  wc_socket(int domain, int type, int protocol);
 int  wc_bind(int fd, uint16_t port);
+int  wc_listen(int fd, int backlog);
+int  wc_accept(int fd, struct wc_sockaddr *peer);
 int  wc_connect(int fd, uint32_t ip, uint16_t port);
 int  wc_send(int fd, const void *data, int len);
 int  wc_recv(int fd, void *buf, int cap);
@@ -35,5 +39,11 @@ int  wc_getsockname(int fd, struct wc_sockaddr *out);
 int  sockets_count(void);
 void sockets_list(void);
 void sockets_selftest(void);
+
+/* Auto-test reseau reel (invoke par le builtin shell `tcpmulti`) : deux
+ * sockets clientes et deux sockets en ecoute simultanees, telechargements
+ * HTTP concurrents sur deux ports, accept/echo des connexions entrantes,
+ * fermeture ordonnee et table vide a la fin. Retourne 0 si tout passe. */
+int  sockets_multi_selftest(void);
 
 #endif

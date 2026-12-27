@@ -42,7 +42,9 @@ rangée par responsabilité dans `src/kernel/` :
 - `module: loaded /modules/mouse.wcm name=ps2mouse license=MIT ...`,
   `module: ps2mouse init=ok`, `mouse: 8042 aux channel live` (via module).
 - `sockets: udp bind/getsockname/close ok`, `sockets: tcp open/send/close ok`,
-  `sockets: selftest ok`.
+  `sockets: 4 concurrent tcp sockets table ok`, `sockets: selftest ok`.
+- `rand: rdseed available`, `rand: virtio-rng available`, `rand: rdrand available`
+  puis `rand: hw selftest ok` (ou `rand: hw selftest skipped (no hardware source)`).
 
 ## Modules `.wcm`
 

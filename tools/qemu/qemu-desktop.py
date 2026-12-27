@@ -8591,6 +8591,60 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.2)
         print("SOUNDAPI OK: info/WAV/PCM/stop/PCM16/badptr/beep passed")
 
+    elif sc == "tcpmulti":
+        # TCP multi-connexions: deux sockets clientes (HTTP sur 8080/8081) et
+        # deux sockets en ecoute (9123/9124) ouvertes en meme temps. L'hote se
+        # connecte aux ports rediriges, chaque cote recoit sa propre reponse,
+        # la fermeture de A laisse B etablie, puis la table revient a zero.
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        start = len(read_log())
+        mon.type_text("tcpmulti\n")
+        wait_serial(r"sockets: listening on port 9123", timeout=25)
+        wait_serial(r"sockets: listening on port 9124", timeout=10)
+        wait_serial(r"sockets: multi open 4 \(2 client, 2 listening\) count 4",
+                    timeout=10)
+        h0 = socket.create_connection(("127.0.0.1", 18123), timeout=10)
+        h1 = socket.create_connection(("127.0.0.1", 18124), timeout=10)
+        h0.sendall(b"listen-alpha")
+        h1.sendall(b"listen-beta")
+        h0.settimeout(15); h1.settimeout(15)
+        d0 = b""; d1 = b""
+        while len(d0) < len(b"listen-alpha"):
+            c = h0.recv(64)
+            if not c:
+                break
+            d0 += c
+        while len(d1) < len(b"listen-beta"):
+            c = h1.recv(64)
+            if not c:
+                break
+            d1 += c
+        if d0 != b"listen-alpha" or d1 != b"listen-beta":
+            raise SystemExit("tcpmulti: listen echo mismatch A=%r B=%r" % (d0, d1))
+        h0.close(); h1.close()
+        wait_serial(r"sockets: accept A", timeout=20)
+        wait_serial(r"sockets: accept B", timeout=20)
+        wait_serial(r"sockets: listen A echo 12 bytes", timeout=20)
+        wait_serial(r"sockets: listen B echo 11 bytes", timeout=20)
+        wait_serial(r"sockets: multi conn A closed", timeout=20)
+        wait_serial(r"sockets: multi conn B closed", timeout=20)
+        wait_serial(r"sockets: multi table sockets=0 tcp=0", timeout=20)
+        wait_serial(r"sockets: multi selftest ok", timeout=10)
+        wait_serial(r"shell: tcpmulti ok", timeout=10)
+        text = read_log()
+        if "sockets: multi selftest FAIL" in text:
+            raise SystemExit("tcpmulti: selftest reported failure")
+        if "sockets: multi conn A wrong body" in text:
+            raise SystemExit("tcpmulti: conn A got the wrong body")
+        if "sockets: multi conn B wrong body" in text:
+            raise SystemExit("tcpmulti: conn B got the wrong body")
+        if text.count("tcp: syn-ack received - connection established") < 3:
+            # boot fetch + two client connections in this test
+            raise SystemExit("tcpmulti: expected at least 3 TCP handshakes")
+        print("TCPMULTI OK: 2 client + 2 listening sockets, echo, clean close")
+
     elif sc == "entropy":
         # Hardware entropy: virtio-rng exposes host entropy and -cpu max gives
         # RDSEED/RDRAND. RDSEED is preferred, virtio-rng is tested too, and the
@@ -12517,6 +12571,16 @@ MARKERS = {
                   "procinfo: missing pid -> -3",
                   "procinfo: done",
                   "shell: procinfo exited with 0"],
+    "tcpmulti":  ["sockets: multi open 4 (2 client, 2 listening) count 4",
+                  "sockets: listening on port 9123",
+                  "sockets: listening on port 9124",
+                  "sockets: accept A", "sockets: accept B",
+                  "sockets: listen A echo 12 bytes",
+                  "sockets: listen B echo 11 bytes",
+                  "sockets: multi conn A closed", "sockets: multi conn B closed",
+                  "sockets: multi table sockets=0 tcp=0",
+                  "sockets: multi selftest ok",
+                  "shell: tcpmulti ok"],
     "entropy":   ["rand: virtio-rng available - host entropy device",
                   "rand: rdseed available - hardware entropy for tls",
                   "rand: rdrand available - hardware random for tls",
@@ -29178,7 +29242,7 @@ def main():
     web2 = None
     tlsweb = None
     webdir = None
-    if sc in ("net", "netcache", "pkg", "browser", "tls", "tlscert", "vidplaytest",
+    if sc in ("tcpmulti", "net", "netcache", "pkg", "browser", "tls", "tlscert", "vidplaytest",
               "browsertest", "browservideo", "vidplayshot", "githubshot", "youtubeshot",
               "vidplayhd", "vidplaybig", "vidplayh264", "browserfeatures",
               "browserlarge", "browsertabs", "tabs", "navbar", "history",
@@ -29277,7 +29341,7 @@ def main():
         web = subprocess.Popen(
             [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if sc in ("browserjs", "jsmodern"):
+        if sc in ("browserjs", "jsmodern", "tcpmulti"):
             web2 = subprocess.Popen(
                 [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8081", webdir],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -29360,6 +29424,12 @@ def main():
         rtc_base = "2025-01-01T00:00:00"
     elif sc in ("browserhttps", "browserca", "https_real", "tls", "tlscert"):
         rtc_base = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    netdev_user = "user,id=n0"
+    if sc == "tcpmulti":
+        # Forward two host ports to the two guest listening sockets so the
+        # scenario can open real inbound TCP connections through SLIRP.
+        netdev_user = ("user,id=n0,hostfwd=tcp:127.0.0.1:18123-:9123,"
+                       "hostfwd=tcp:127.0.0.1:18124-:9124")
     def launch_qemu():
         for path in (LOG, MON, QMP):
             try:
@@ -29369,7 +29439,7 @@ def main():
         return subprocess.Popen(
             ["qemu-system-x86_64", "-cdrom", iso, "-m", "512", "-display", "none",
              "-rtc", "base=%s,clock=vm" % rtc_base,
-             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+             "-device", "e1000,netdev=n0", "-netdev", netdev_user,
              "-no-reboot", "-serial", "file:%s" % LOG,
              "-monitor", "unix:%s,server,nowait" % MON,
              "-qmp", "unix:%s,server,nowait" % QMP] + qemu_extra,

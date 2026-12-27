@@ -1,7 +1,13 @@
-/* WindClone — a TCP client that carries a byte stream.
+/* WindClone — TCP : plusieurs connexions simultanees et sockets en ecoute.
  *
- * See tcp.c for the design. The short version: http.c and tls.c build their
- * protocols out of tcp_send()/tcp_read() and never see an IP header.
+ * Le client historique (http.c, tls.c) garde son API globale :
+ * tcp_connect()/tcp_send()/tcp_read()/tcp_close() pilotent la connexion par
+ * defaut. La couche sockets (socket.c) utilise l'API par handle : tcp_open()
+ * pour un client, tcp_listen_open()/tcp_listen_accept() pour un serveur, et
+ * tcp_send_conn()/tcp_read_conn()/tcp_close_conn()/tcp_release() par
+ * connexion. Chaque connexion a son propre numero de sequence, ses anneaux
+ * d'emission/reception et son port local ; tcp_input() demultiplexe une
+ * trame par (port local, IP/port distants) ou par port d'ecoute.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -10,37 +16,66 @@
 
 #include <stdint.h>
 
-/* Open a connection to `dst_ip`:`port` from the leased address, routing
- * through `gw_mac`. `dst_ip` may be any IPv4 address the caller resolved
- * (including 10.0.2.2); the transport no longer assumes the gateway. */
+#define TCP_MAX_CONN 8
+
+/* --- API historique (connexion par defaut) ----------------------------- */
+
+/* Ouvre une connexion vers `dst_ip`:`port` depuis l'adresse source, via
+ * `gw_mac`. Remplace la connexion par defaut precedente. */
 void tcp_connect(const uint8_t *src_ip, const uint8_t *dst_ip,
                  const uint8_t *gw_mac, uint16_t port);
 
-/* 1 once the three-way handshake completed. */
 int tcp_connected(void);
-
-/* 1 when the connection failed (reset, or no answer after the retry budget). */
 int tcp_failed(void);
-
-/* 1 when the peer has closed its direction. Bytes that arrived before the FIN
- * are still readable; tcp_read() reports -1 only when they are gone too. */
 int tcp_peer_closed(void);
-
-/* The port this connection talks to, for log lines written by its customer. */
 uint16_t tcp_port(void);
-
-/* Queue bytes for transmission. Returns how many were accepted; a caller with
- * more bytes sends the rest on a later visit. */
 int tcp_send(const uint8_t *data, int len);
-
-/* Pull received bytes: >0 data, 0 nothing yet, -1 closed and drained, -2 the
- * connection failed. */
 int tcp_read(uint8_t *out, int cap);
-
-/* Ask for a polite close once the queue is empty. */
 void tcp_close(void);
-
-/* Drive the connection once. Returns 1 when it is over (closed or failed). */
 int tcp_visit(void);
+
+/* --- API par handle (multi-connexions) --------------------------------- */
+
+/* Ouvre une connexion cliente. Retourne un handle 0..TCP_MAX_CONN-1 ou -1
+ * quand la table est pleine. */
+int tcp_open(const uint8_t *src_ip, const uint8_t *dst_ip,
+             const uint8_t *gw_mac, uint16_t port);
+
+/* Ouvre une socket en ecoute sur `port`. Retourne un handle ou -1 (table
+ * pleine) / -98 (port deja ecoute). */
+int tcp_listen_open(const uint8_t *src_ip, uint16_t port);
+
+/* Prend une connexion etablie sur la socket d'ecoute `listen_id`. Retourne
+ * son handle et son pair, ou -11 (EAGAIN) quand aucune n'est prete, -9/-22
+ * pour un handle qui n'ecoute pas. */
+int tcp_listen_accept(int listen_id, uint8_t peer_ip[4], uint16_t *peer_port);
+
+int  tcp_connected_conn(int h);
+int  tcp_failed_conn(int h);
+int  tcp_peer_closed_conn(int h);
+uint16_t tcp_local_port_conn(int h);
+int  tcp_send_conn(int h, const uint8_t *data, int len);
+int  tcp_read_conn(int h, uint8_t *out, int cap);
+void tcp_close_conn(int h);
+
+/* Demande la fermeture puis libere le handle des que la connexion est finie
+ * (FIN envoye, ou abandon). Immediate pour une socket en ecoute ou une
+ * connexion jamais etablie. */
+void tcp_release(int h);
+
+/* Nombre de connexions vivantes dans la table (y compris en fermeture). */
+int tcp_active_count(void);
+
+/* --- Pompe ------------------------------------------------------------- */
+
+/* Consomme une trame recue (Ethernet/IPv4/TCP) : la demultiplexe et la traite. */
+void tcp_input(const uint8_t *frame, int n);
+
+/* Envoie ce qui est du pour toutes les connexions (SYN, donnees, FIN, retrans). */
+void tcp_pump_all(void);
+
+/* tcp_input + tcp_pump_all en bouclant sur e1000_rx, pour les tests et le
+ * chemin HTTP/TLS. */
+void tcp_poll(void);
 
 #endif
