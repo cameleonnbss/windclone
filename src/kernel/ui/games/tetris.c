@@ -17,6 +17,9 @@
 #include "string.h"
 #include "timer.h"
 #include "win11.h"
+#include "vfs.h"
+#include "wcabi.h"
+#include "disk.h"
 
 #define BW 10
 #define BH 20
@@ -27,6 +30,8 @@ static int state;                 /* 0 playing, 1 paused, 2 game over */
 static uint8_t board[BH][BW];     /* 0 empty, 1..7 piece colour */
 static int px, py, prot, ptype, pnext;
 static int score, lines, level;
+static int best_score, best_lines;   /* persisted in /tetris.save */
+static int save_loaded;
 static uint32_t rng = 0x1234567u;
 static uint64_t last_drop;
 static int frame_mark = -1;
@@ -58,6 +63,96 @@ static void tlog(const char *msg)
 {
     serial_write("tetris: ");
     serial_write(msg);
+    serial_write("\n");
+}
+
+/* ---- disk save: /tetris.save (v0.1.592) --------------------------------- */
+static int save_num(char *b, int n, int v)
+{
+    char t[12];
+    int k = 0;
+    if (v < 0) v = 0;
+    if (v == 0) t[k++] = '0';
+    while (v > 0) { t[k++] = (char)('0' + v % 10); v /= 10; }
+    while (k > 0) b[n++] = t[--k];
+    return n;
+}
+
+static int save_find(const char *buf, const char *key)
+{
+    int kl = 0;
+    while (key[kl]) kl++;
+    for (int pos = 0; buf[pos]; ) {
+        int st = pos;
+        while (buf[pos] && buf[pos] != '\n') pos++;
+        int ok = 1;
+        for (int i = 0; i < kl; i++)
+            if (st + i >= pos || buf[st + i] != key[i]) { ok = 0; break; }
+        if (ok) {
+            int v = 0, any = 0, i = st + kl;
+            while (i < pos && buf[i] >= '0' && buf[i] <= '9') {
+                v = v * 10 + (buf[i++] - '0');
+                any = 1;
+            }
+            if (any) return v;
+        }
+        if (buf[pos] == '\n') pos++;
+    }
+    return -1;
+}
+
+static void tetris_load_save(void)
+{
+    if (save_loaded)
+        return;
+    save_loaded = 1;
+    best_score = 0;
+    best_lines = 0;
+    int fd = vfs_open("/tetris.save");
+    if (fd >= 0) {
+        char buf[128];
+        int got = (int)vfs_read(fd, buf, sizeof buf - 1);
+        vfs_close(fd);
+        if (got > 0) {
+            buf[got] = 0;
+            int v = save_find(buf, "best=");
+            if (v >= 0) best_score = v;
+            v = save_find(buf, "lines=");
+            if (v >= 0) best_lines = v;
+        }
+    }
+    serial_write("tetris: save loaded best=");
+    serial_write_dec((uint64_t)best_score);
+    serial_write(" lines=");
+    serial_write_dec((uint64_t)best_lines);
+    serial_write("\n");
+}
+
+static void tetris_save(const char *why)
+{
+    int fd = vfs_open_flags("/tetris.save",
+                            WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        char b[96];
+        int n = 0;
+        b[n++] = 'b'; b[n++] = 'e'; b[n++] = 's'; b[n++] = 't'; b[n++] = '=';
+        n = save_num(b, n, best_score);
+        b[n++] = '\n';
+        b[n++] = 'l'; b[n++] = 'i'; b[n++] = 'n'; b[n++] = 'e'; b[n++] = 's'; b[n++] = '=';
+        n = save_num(b, n, best_lines);
+        b[n++] = '\n';
+        vfs_write(fd, b, (uint64_t)n);
+        vfs_close(fd);
+        disk_save();
+    }
+    serial_write("tetris: save best=");
+    serial_write_dec((uint64_t)best_score);
+    serial_write(" lines=");
+    serial_write_dec((uint64_t)best_lines);
+    if (why != NULL) {
+        serial_write(" on ");
+        serial_write(why);
+    }
     serial_write("\n");
 }
 
@@ -117,11 +212,13 @@ static void spawn(void)
     py = 0;
     if (collides(ptype, prot, px, py)) {
         state = 2;
+        if (score > best_score) { best_score = score; best_lines = lines; }
         serial_write("tetris: game over score=");
         serial_write_dec((uint64_t)score);
         serial_write(" lines=");
         serial_write_dec((uint64_t)lines);
         serial_write("\n");
+        tetris_save("game over");
     }
     dirty = 1;
 }
@@ -164,10 +261,13 @@ static void lock_piece(void)
             serial_write("\n");
         }
     }
+    if (score > best_score) { best_score = score; best_lines = lines; }
     serial_write("tetris: lock score=");
     serial_write_dec((uint64_t)score);
     serial_write(" lines=");
     serial_write_dec((uint64_t)lines);
+    serial_write(" best=");
+    serial_write_dec((uint64_t)best_score);
     serial_write("\n");
     spawn();
 }
@@ -202,7 +302,9 @@ static void try_rotate(void)
 
 static void hard_drop(void)
 {
-    while (!collides(ptype, prot, px, py + 1)) py++;
+    int dist = 0;
+    while (!collides(ptype, prot, px, py + 1)) { py++; dist++; }
+    score += dist * 2;              /* hard drop: 2 points per cell */
     lock_piece();
 }
 
@@ -229,6 +331,7 @@ void tetris_open(void)
     active = 1;
     frame_mark = -1;
     while (keyboard_take_raw() >= 0) { }   /* drop keys typed before */
+    tetris_load_save();
     tlog("opened");
     reset_game();
 }
@@ -238,6 +341,8 @@ int tetris_active(void) { return active; }
 void tetris_close(void)
 {
     if (!active) return;
+    if (score > best_score) { best_score = score; best_lines = lines; }
+    tetris_save("close");
     active = 0;
     tlog("closed");
 }
@@ -289,7 +394,7 @@ static void handle_scancode(int base, int ext)
     if (base == 0x48 || base == 0x2C || base == 0x11) { try_rotate(); return; }   /* Up, Z, W */
     if (base == 0x4B || base == 0x10 || base == 0x1E) { try_move(-1); return; }   /* Left, Q, A */
     if (base == 0x4D || base == 0x20) { try_move(1); return; }   /* Right, D */
-    if (base == 0x50 || base == 0x1F) { step_down(); return; }   /* Down, S */
+    if (base == 0x50 || base == 0x1F) { score += 1; step_down(); return; }   /* Down, S: soft drop +1 */
     (void)ext;
 }
 
@@ -415,7 +520,7 @@ void tetris_draw(int x, int y, int w, int h)
     gfx_text_ui(panel_x + 10, by + 4, "Suivant", w11_muted());
     draw_piece_preview(panel_x + panel_w / 2, by + 56, cell > 14 ? 14 : cell, pnext);
 
-    w11_panel(panel_x, by + 94, panel_w, 150, 8);
+    w11_panel(panel_x, by + 94, panel_w, 192, 8);
     char num[24];
     gfx_text_ui(panel_x + 10, by + 102, "Score", w11_muted());
     num_str(num, score);
@@ -426,8 +531,11 @@ void tetris_draw(int x, int y, int w, int h)
     gfx_text_ui(panel_x + 10, by + 196, "Lignes", w11_muted());
     num_str(num, lines);
     gfx_text_ui_bold(panel_x + 10, by + 214, num, w11_ink());
+    gfx_text_ui(panel_x + 10, by + 242, "Record", w11_muted());
+    num_str(num, best_score);
+    gfx_text_ui_bold(panel_x + 10, by + 260, num, w11_ink());
 
-    int hy = by + 262;
+    int hy = by + 302;
     gfx_text_ui(panel_x, hy, "Fleches", w11_muted());
     gfx_text_ui(panel_x, hy + 20, "deplacer", w11_ink());
     gfx_text_ui(panel_x, hy + 44, "Haut/Z", w11_muted());

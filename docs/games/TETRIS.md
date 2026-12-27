@@ -38,6 +38,7 @@ par la commande `tetris` du terminal ou par la boîte Exécuter.
 | `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `tetris` |
 | `tools/assets/mkicons.py` | Icône `WC_ICON_TETRIS_APP` (glyphe Segoe Fluent 0xEA86) |
 | `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
+| `tools/tests/games-save-test.py` | Test QEMU sauvegardes disque + redémarrage (3 jeux) |
 
 Le clavier passe par l'anneau de codes bruts (`keyboard_take_raw`, le même que
 DOOM) : chaque appui est pris même entre deux images du bureau. Le plateau se
@@ -56,10 +57,23 @@ jeu en pause s'il était en cours et journalise `tetris: focus lost paused` ou
 `wm: game focus lost`. Les clics en plein écran sont routés vers
 `tetris_click` avec le rect plein écran.
 
+## Scores et sauvegarde disque (0.1.592)
+
+Le score augmente de 1 point par case en descente douce (flèche bas / S) et
+de 2 points par case en chute libre (Espace). Le panneau affiche Score, Niveau,
+Lignes et Record. Le record et les lignes du record sont écrits dans
+`/tetris.save` sur le disque persistant (`best=N`, `lines=N`) à la fermeture,
+autour d'un game over, via `vfs_open_flags`, `vfs_write`, `disk_save()` ; ils
+sont relus à l'ouverture. Journal : `tetris: save loaded best=N lines=N`,
+`tetris: save best=N lines=N on close`. Test : `tools/tests/games-save-test.py`
+(partie réelle, fermeture, redémarrage sur le même disque). Capture :
+`captures/tetris-lot4.png`.
+
 ## Tests
 
 ```sh
 python3 tools/tests/games-test.py windclone.iso     # E2E QEMU (~2 min)
+python3 tools/tests/games-save-test.py windclone.iso # sauvegarde + redémarrage (~3 min)
 python3 tools/tests/gameinput-test.py windclone.iso # plein écran, focus (~2 min)
 ```
 

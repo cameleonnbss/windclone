@@ -43,6 +43,7 @@ Exécuter.
 | `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `solitaire` |
 | `tools/assets/mkicons.py` | Icône `WC_ICON_SOLITAIRE_APP` (glyphe Segoe Fluent 0xEB51) |
 | `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
+| `tools/tests/games-save-test.py` | Test QEMU sauvegardes disque + redémarrage (3 jeux) |
 
 Le journal série note `solitaire: opened`, `solitaire: dealt stock=24`,
 `solitaire: draw waste=1 stock=23`, `solitaire: recycle ...`,
@@ -60,10 +61,23 @@ coordonnées client plein écran (ex. pioche à 82,60). La perte de focus
 journalise `solitaire: focus lost` ; le bureau sort du plein écran
 (`wm: fullscreen off`, `wm: game fullscreen off`, `wm: game focus lost`).
 
+## Scores et sauvegarde disque (0.1.592)
+
+Score : +1 par carte retournée de la pioche, +5 par carte déplacée vers une
+colonne, +10 par carte posée sur une fondation. Score et Record sont affichés
+en bas de la fenêtre. `/solitaire.save` sur le disque persistant contient
+`score=N`, `best=N`, `games=N`, `wins=N` ; il est écrit à la fermeture et à la
+victoire (`vfs_open_flags`, `vfs_write`, `disk_save()`) et relu à l'ouverture.
+Journal : `solitaire: save loaded best=N games=N wins=N`, `solitaire: save
+score=N best=N games=N wins=N on close`. Test : `tools/tests/games-save-test.py`
+(tourner 3 cartes, fermer, redémarrer sur le même disque). Capture :
+`captures/solitaire-lot4.png`.
+
 ## Tests
 
 ```sh
 python3 tools/tests/games-test.py windclone.iso     # E2E QEMU (~2 min)
+python3 tools/tests/games-save-test.py windclone.iso # sauvegarde + redémarrage (~3 min)
 python3 tools/tests/gameinput-test.py windclone.iso # plein écran, focus (~2 min)
 ```
 

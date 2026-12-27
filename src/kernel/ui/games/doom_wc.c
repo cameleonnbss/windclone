@@ -291,9 +291,13 @@ int doom_take_quit(void)
     return q;
 }
 
+extern void M_SaveDefaults(void);
+
 void doom_close(void)
 {
     if (!doom_running) return;
+    /* closing with the window's X must persist the config too (v0.1.592) */
+    M_SaveDefaults();
     doom_running = 0;
     doom_log("closed");
 }

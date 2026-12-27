@@ -156,6 +156,8 @@ aucun force push.
 
 | 2026-12-26 | Buffy (WinCraft rendu) | Rendu 3D en perspective : rasterizer de voxels (z-buffer 1/z, textures 16×16 par face, éclairage par face + lumière des blocs, brouillard, arbres en volume), ciel et nuages, HUD Minecraft (barre rapide, cœurs, faim, croix), main et objet tenu, logo en pierre ; fusionné avec les lots 13-16 | `src/kernel/ui/games/wincraft_draw.inc`, `wincraft.c`, `wincraft_ui.cpp`, `docs/games/WINCRAFT.md`, `captures/wincraft-*`, `tools/shots/wincraft-shot.py` | 0.1.576 | Fusionné sur `main` |
 
+| 2026-12-27 | Buffy (jeux) | Scores et sauvegardes disque : Tetris (`/tetris.save`, record), Solitaire (`/solitaire.save`, score/record/parties/victoires), DOOM (écriture VFS réelle de `.default.cfg`, `.doomgenericdoom.cfg` et `.savegame/doomsavN.dsg`, relecture au lancement) ; test QEMU avec redémarrage sur le même disque `games-save-test.py` vert ; captures `captures/*-lot4.png` | `src/kernel/ui/games/{tetris,solitaire,doom_libc,doom_wc}.c`, `vendor/doom/m_config.c` (config écrite/relue), `tools/tests/games-save-test.py`, `docs/games/*.md`, `captures/{tetris,solitaire,doom}-lot4.png` | 0.1.592 | Fusionné sur `main` (issue #64) |
+
 ## Reste à faire (WinCraft)
 
 - Étape 15 : variantes de bois (chêne, bouleau, sapin) et arbres par biome, HUD avec le biome courant.

@@ -76,11 +76,29 @@ souris, relâche les boutons et la capture (`doom: focus lost`,
 `wm: game focus lost`, `wm: doom mouse capture off`), et la fenêtre sort du
 plein écran (`wm: fullscreen off`, `wm: game fullscreen off`).
 
+## Sauvegarde disque (0.1.592)
+
+Les écritures et relectures de fichiers DOOM passent par le VFS persistant
+(`doom_libc.c`) : `.default.cfg` → `/Doom/.default.cfg`, `.doomgenericdoom.cfg`
+→ `/Doom/.doomgenericdoom.cfg`, `.savegame/doomsavN.dsg` →
+`/Doom/.savegame/doomsavN.dsg`. `fopen("w"/"wb")` crée/écrase sur le VFS,
+`fprintf`/`fwrite` écrivent réellement, `fclose` appelle `disk_save()` ; les
+lectures retrouvent ces fichiers via le VFS après le WAD de l'initrd.
+`remove`/`rename` sont mappés (`vfs_remove`, `vfs_rename`). La configuration
+est écrite à la sortie propre par le menu Quitter et à la fermeture de la
+fenêtre ; elle est relue au lancement suivant (`M_LoadDefaults`). Les variables
+flottantes de config gardent leur valeur compilée (pas de SSE dans le noyau).
+Journal : `doom: saved /Doom/... bytes=N`, `doom: renamed ...`,
+`doom: vfs read /Doom/... bytes=N`. Test : `tools/tests/games-save-test.py`
+(sauvegarde du slot 0, config, redémarrage sur le même disque, relecture de la
+config et du slot 0). Capture : `captures/doom-lot4.png`.
+
 ## Tests
 
 ```sh
 . ~/os-tools/env.sh && make -j4
 python3 tools/tests/doom-test.py windclone.iso     # test E2E QEMU (~3 min)
+python3 tools/tests/games-save-test.py windclone.iso # sauvegarde + redémarrage (~3 min)
 python3 tools/tests/gameinput-test.py windclone.iso # souris, fullscreen, focus (~2 min)
 ```
 
