@@ -1420,6 +1420,199 @@ static int t_file(int argc, char **argv)
     return rc;
 }
 
+
+/* ---- md5sum / sha256sum ----------------------------------------------- */
+
+static const char hexdig[] = "0123456789abcdef";
+
+/* MD5 */
+static unsigned md5_a, md5_b, md5_c, md5_d;
+static unsigned char md5_blk[64];
+static unsigned md5_blen;
+static unsigned long long md5_total;
+
+static unsigned rotl(unsigned x, unsigned n) { return (x << n) | (x >> (32 - n)); }
+
+static void md5_transform(const unsigned char *p)
+{
+    static const unsigned K[64] = {
+        0xd76aa478u,0xe8c7b756u,0x242070dbu,0xc1bdceeeu,0xf57c0fafu,0x4787c62au,0xa8304613u,0xfd469501u,
+        0x698098d8u,0x8b44f7afu,0xffff5bb1u,0x895cd7beu,0x6b901122u,0xfd987193u,0xa679438eu,0x49b40821u,
+        0xf61e2562u,0xc040b340u,0x265e5a51u,0xe9b6c7aau,0xd62f105du,0x02441453u,0xd8a1e681u,0xe7d3fbc8u,
+        0x21e1cde6u,0xc33707d6u,0xf4d50d87u,0x455a14edu,0xa9e3e905u,0xfcefa3f8u,0x676f02d9u,0x8d2a4c8au,
+        0xfffa3942u,0x8771f681u,0x6d9d6122u,0xfde5380cu,0xa4beea44u,0x4bdecfa9u,0xf6bb4b60u,0xbebfbc70u,
+        0x289b7ec6u,0xeaa127fau,0xd4ef3085u,0x04881d05u,0xd9d4d039u,0xe6db99e5u,0x1fa27cf8u,0xc4ac5665u,
+        0xf4292244u,0x432aff97u,0xab9423a7u,0xfc93a039u,0x655b59c3u,0x8f0ccc92u,0xffeff47du,0x85845dd1u,
+        0x6fa87e4fu,0xfe2ce6e0u,0xa3014314u,0x4e0811a1u,0xf7537e82u,0xbd3af235u,0x2ad7d2bbu,0xeb86d391u};
+    static const unsigned R[64] = {
+        7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+        5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+        4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+        6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21};
+    unsigned M[16];
+    for (int i = 0; i < 16; i++)
+        M[i] = (unsigned)p[i*4] | ((unsigned)p[i*4+1] << 8) |
+               ((unsigned)p[i*4+2] << 16) | ((unsigned)p[i*4+3] << 24);
+    unsigned A = md5_a, B = md5_b, C = md5_c, D = md5_d;
+    for (int i = 0; i < 64; i++) {
+        unsigned F, g;
+        if (i < 16) { F = (B & C) | (~B & D); g = (unsigned)i; }
+        else if (i < 32) { F = (D & B) | (~D & C); g = (unsigned)(5*i + 1) & 15; }
+        else if (i < 48) { F = B ^ C ^ D; g = (unsigned)(3*i + 5) & 15; }
+        else { F = C ^ (B | ~D); g = (unsigned)(7*i) & 15; }
+        unsigned tmp = D; D = C; C = B;
+        B = B + rotl(A + F + K[i] + M[g], R[i]);
+        A = tmp;
+    }
+    md5_a += A; md5_b += B; md5_c += C; md5_d += D;
+}
+
+static void md5_update(const unsigned char *p, unsigned long n)
+{
+    md5_total += n;
+    while (n--) {
+        md5_blk[md5_blen++] = *p++;
+        if (md5_blen == 64) { md5_transform(md5_blk); md5_blen = 0; }
+    }
+}
+
+static void md5_final(unsigned char out[16])
+{
+    unsigned long long bits = md5_total * 8ULL;
+    unsigned char pad[72];
+    for (int i = 0; i < 72; i++) pad[i] = 0;
+    pad[0] = 0x80;
+    unsigned need = md5_blen < 56 ? 56 - md5_blen : 120 - md5_blen;
+    md5_update(pad, need);
+    unsigned char len[8];
+    for (int i = 0; i < 8; i++) len[i] = (unsigned char)(bits >> (8 * i));
+    md5_update(len, 8);
+    unsigned st[4] = {md5_a, md5_b, md5_c, md5_d};
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++)
+            out[i*4+j] = (unsigned char)(st[i] >> (8 * j));
+}
+
+/* SHA-256 */
+static unsigned sh_h[8];
+static unsigned char sh_blk[64];
+static unsigned sh_blen;
+static unsigned long long sh_total;
+static unsigned sh_ror(unsigned x, unsigned n) { return (x >> n) | (x << (32 - n)); }
+
+static void sha_transform(const unsigned char *p)
+{
+    static const unsigned K[64] = {
+        0x428a2f98u,0x71374491u,0xb5c0fbcfu,0xe9b5dba5u,0x3956c25bu,0x59f111f1u,0x923f82a4u,0xab1c5ed5u,
+        0xd807aa98u,0x12835b01u,0x243185beu,0x550c7dc3u,0x72be5d74u,0x80deb1feu,0x9bdc06a7u,0xc19bf174u,
+        0xe49b69c1u,0xefbe4786u,0x0fc19dc6u,0x240ca1ccu,0x2de92c6fu,0x4a7484aau,0x5cb0a9dcu,0x76f988dau,
+        0x983e5152u,0xa831c66du,0xb00327c8u,0xbf597fc7u,0xc6e00bf3u,0xd5a79147u,0x06ca6351u,0x14292967u,
+        0x27b70a85u,0x2e1b2138u,0x4d2c6dfcu,0x53380d13u,0x650a7354u,0x766a0abbu,0x81c2c92eu,0x92722c85u,
+        0xa2bfe8a1u,0xa81a664bu,0xc24b8b70u,0xc76c51a3u,0xd192e819u,0xd6990624u,0xf40e3585u,0x106aa070u,
+        0x19a4c116u,0x1e376c08u,0x2748774cu,0x34b0bcb5u,0x391c0cb3u,0x4ed8aa4au,0x5b9cca4fu,0x682e6ff3u,
+        0x748f82eeu,0x78a5636fu,0x84c87814u,0x8cc70208u,0x90befffau,0xa4506cebu,0xbef9a3f7u,0xc67178f2u};
+    unsigned w[64];
+    for (int t = 0; t < 16; t++)
+        w[t] = ((unsigned)p[t*4] << 24) | ((unsigned)p[t*4+1] << 16) |
+               ((unsigned)p[t*4+2] << 8) | (unsigned)p[t*4+3];
+    for (int t = 16; t < 64; t++) {
+        unsigned s0 = sh_ror(w[t-15],7) ^ sh_ror(w[t-15],18) ^ (w[t-15] >> 3);
+        unsigned s1 = sh_ror(w[t-2],17) ^ sh_ror(w[t-2],19) ^ (w[t-2] >> 10);
+        w[t] = w[t-16] + s0 + w[t-7] + s1;
+    }
+    unsigned a = sh_h[0], b = sh_h[1], c = sh_h[2], d = sh_h[3];
+    unsigned e = sh_h[4], f = sh_h[5], g = sh_h[6], hh = sh_h[7];
+    for (int t = 0; t < 64; t++) {
+        unsigned S1 = sh_ror(e,6) ^ sh_ror(e,11) ^ sh_ror(e,25);
+        unsigned ch = (e & f) ^ (~e & g);
+        unsigned t1 = hh + S1 + ch + K[t] + w[t];
+        unsigned S0 = sh_ror(a,2) ^ sh_ror(a,13) ^ sh_ror(a,22);
+        unsigned maj = (a & b) ^ (a & c) ^ (b & c);
+        unsigned t2 = S0 + maj;
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    sh_h[0] += a; sh_h[1] += b; sh_h[2] += c; sh_h[3] += d;
+    sh_h[4] += e; sh_h[5] += f; sh_h[6] += g; sh_h[7] += hh;
+}
+
+static void sha_update(const unsigned char *p, unsigned long n)
+{
+    sh_total += n;
+    while (n--) {
+        sh_blk[sh_blen++] = *p++;
+        if (sh_blen == 64) { sha_transform(sh_blk); sh_blen = 0; }
+    }
+}
+
+static void sha_final(unsigned char out[32])
+{
+    unsigned long long bits = sh_total * 8ULL;
+    unsigned char pad[72];
+    for (int i = 0; i < 72; i++) pad[i] = 0;
+    pad[0] = 0x80;
+    unsigned need = sh_blen < 56 ? 56 - sh_blen : 120 - sh_blen;
+    sha_update(pad, need);
+    unsigned char len[8];
+    for (int i = 0; i < 8; i++) len[i] = (unsigned char)(bits >> (56 - 8 * i));
+    sha_update(len, 8);
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 4; j++)
+            out[i*4+j] = (unsigned char)(sh_h[i] >> (24 - 8 * j));
+}
+
+static int hash_file(const char *path, int is_sha)
+{
+    long fd = open_in(path);
+    if (fd < 0) {
+        err((is_sha ? "sha256sum: cannot open " : "md5sum: cannot open "));
+        err(path);
+        err("\n");
+        return 1;
+    }
+    if (is_sha) {
+        sh_h[0]=0x6a09e667u; sh_h[1]=0xbb67ae85u; sh_h[2]=0x3c6ef372u; sh_h[3]=0xa54ff53au;
+        sh_h[4]=0x510e527fu; sh_h[5]=0x9b05688cu; sh_h[6]=0x1f83d9abu; sh_h[7]=0x5be0cd19u;
+        sh_blen = 0; sh_total = 0;
+    } else {
+        md5_a=0x67452301u; md5_b=0xefcdab89u; md5_c=0x98badcfeu; md5_d=0x10325476u;
+        md5_blen = 0; md5_total = 0;
+    }
+    unsigned char buf[256];
+    for (;;) {
+        long r = wc_read(fd, buf, sizeof buf);
+        if (r <= 0) break;
+        if (is_sha) sha_update(buf, (unsigned long)r);
+        else md5_update(buf, (unsigned long)r);
+    }
+    close_in(fd);
+    unsigned char dig[32];
+    int n = is_sha ? 32 : 16;
+    if (is_sha) sha_final(dig); else md5_final(dig);
+    char line[80];
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        line[k++] = hexdig[dig[i] >> 4];
+        line[k++] = hexdig[dig[i] & 15];
+    }
+    line[k++] = ' ';
+    line[k++] = ' ';
+    for (int i = 0; path[i] && k < 76; i++) line[k++] = path[i];
+    line[k++] = '\n';
+    wc_write(STDOUT_FILENO, line, (unsigned long)k);
+    return 0;
+}
+
+static int t_hash(int argc, char **argv, int is_sha)
+{
+    if (argc < 2)
+        return hash_file("-", is_sha);
+    int rc = 0;
+    for (int i = 1; i < argc; i++)
+        if (hash_file(argv[i], is_sha) != 0)
+            rc = 1;
+    return rc;
+}
+
 /* ---- dispatch --------------------------------------------------------- */
 
 void _start(int argc, char **argv)
@@ -1458,6 +1651,8 @@ void _start(int argc, char **argv)
     else if (wc_streq(name, "timeout")) rc = t_timeout(argc, argv);
     else if (wc_streq(name, "xargs")) rc = t_xargs(argc, argv);
     else if (wc_streq(name, "file")) rc = t_file(argc, argv);
+    else if (wc_streq(name, "md5sum")) rc = t_hash(argc, argv, 0);
+    else if (wc_streq(name, "sha256sum")) rc = t_hash(argc, argv, 1);
     else err("cu: unknown tool\n");
     wc_exit(rc);
 }

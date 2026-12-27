@@ -18,6 +18,69 @@ static int parse_octal(const char *s, long *out)
     return 0;
 }
 
+/* Apply one symbolic clause such as u+x, go-w, a=r or +x to a mode. */
+static int apply_clause(long cur, const char *cl, long *out)
+{
+    int who = 0;
+    int k = 0;
+    while (cl[k] == 'u' || cl[k] == 'g' || cl[k] == 'o' || cl[k] == 'a') {
+        if (cl[k] == 'u') who |= 0700;
+        else if (cl[k] == 'g') who |= 0070;
+        else if (cl[k] == 'o') who |= 0007;
+        else who |= 0777;
+        k++;
+    }
+    if (who == 0)
+        who = 0777;
+    char op = cl[k];
+    if (op != '+' && op != '-' && op != '=')
+        return -1;
+    k++;
+    long bits = 0;
+    while (cl[k] != '\0') {
+        char c = cl[k++];
+        if (c == 'r') bits |= 0444;
+        else if (c == 'w') bits |= 0222;
+        else if (c == 'x' || c == 'X') bits |= 0111;
+        else return -1;
+    }
+    long m = cur & 07777;
+    if (op == '=') {
+        m &= ~who;
+        m |= bits & who;
+    } else if (op == '+') {
+        m |= bits & who;
+    } else {
+        m &= ~(bits & who);
+    }
+    *out = m;
+    return 0;
+}
+
+static int parse_symbolic(const char *spec, long cur, long *out)
+{
+    long m = cur & 07777;
+    int start = 0;
+    for (int i = 0; ; i++) {
+        if (spec[i] == ',' || spec[i] == '\0') {
+            char clause[32];
+            int n = i - start;
+            if (n <= 0 || n >= (int)sizeof clause)
+                return -1;
+            for (int k = 0; k < n; k++)
+                clause[k] = spec[start + k];
+            clause[n] = '\0';
+            if (apply_clause(m, clause, &m) != 0)
+                return -1;
+            if (spec[i] == '\0')
+                break;
+            start = i + 1;
+        }
+    }
+    *out = m;
+    return 0;
+}
+
 static int apply_tree(const char *path, long mode, int recursive)
 {
     int rc = 0;
@@ -65,17 +128,33 @@ void _start(int argc, char **argv)
         i++;
     }
     if (argc - i < 2) {
-        wc_puts("usage: chmod [-R] MODE FILE...\n");
+        wc_puts("usage: chmod [-R] MODE FILE...  (octal or symbolic u/g/o/a +-= rwx)\n");
         wc_exit(2);
     }
     long mode = 0;
-    if (parse_octal(argv[i], &mode) != 0) {
-        ut_err2("chmod: invalid mode '", argv[i]);
-        wc_exit(2);
-    }
+    int symbolic = parse_octal(argv[i], &mode) != 0;
     int rc = 0;
-    for (i++; i < argc; i++)
-        if (apply_tree(argv[i], mode, recursive) != 0)
-            rc = 1;
+    if (!symbolic) {
+        for (i++; i < argc; i++)
+            if (apply_tree(argv[i], mode, recursive) != 0)
+                rc = 1;
+    } else {
+        /* Symbolic modes are relative to each file's current mode. */
+        for (int a = i + 1; a < argc; a++) {
+            struct wc_stat st;
+            if (wc_stat(argv[a], &st) != 0) {
+                ut_err2("chmod: cannot change mode of '", argv[a]);
+                rc = 1;
+                continue;
+            }
+            long nm = 0;
+            if (parse_symbolic(argv[i], (long)(st.mode & 07777), &nm) != 0) {
+                ut_err2("chmod: invalid mode '", argv[i]);
+                wc_exit(2);
+            }
+            if (apply_tree(argv[a], nm, recursive) != 0)
+                rc = 1;
+        }
+    }
     wc_exit(rc);
 }

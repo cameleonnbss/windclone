@@ -547,7 +547,7 @@ build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c $< -o build/$*_host.o
 	$(CC) -o $@ build/$*_host.o build/wc_host.o build/sh_host_main.o
 
-test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin
+test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin
 	./build/expr_host_test
 	./build/explorer_nat_test
 	./build/explorer_filter_test
@@ -569,6 +569,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 	./build/sh_core_test
 	sh tests/host/sh_tests.sh build/sh_host
 	sh tests/host/text_tests.sh build
+	sh tests/host/coreutils_tests.sh build
 
 # Verify the Python scripts in the built ISO: boot headless, run /bin/sh -
 # c "/bin/mpy ..." (the kernel boot self-test does this) and check the script
@@ -645,7 +646,8 @@ build/gunzip: build/gzip
 # Extra coreutils (0.1.575): one multi-call binary installed under 23 names;
 # argv[0] selects the tool. The copies are real files so mkinitrd packs them.
 CU_MULTI := true false yes basename dirname realpath mktemp seq printf test [ \
-            uniq cut tr paste comm join split dd od diff timeout file xargs
+            uniq cut tr paste comm join split dd od diff timeout file xargs \
+            md5sum sha256sum
 CU_BINS := $(addprefix build/,$(CU_MULTI))
 USER_BINS += $(CU_BINS)
 

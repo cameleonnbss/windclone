@@ -174,6 +174,3 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 
 - Aucune ressource tierce ajoutee : `head -c`/`tail -c`, `ls` POSIX, `sort -n/-r/-u/-k`, `chmod` symbolique, `date +FORMAT`, `find` POSIX et les applets `md5sum`/`sha256sum` (MD5 et SHA-256 implementes en C original WindClone, constants conformes aux specifications RFC 1321 et FIPS 180-4, sans code copie), tests `tests/host/coreutils_tests.sh` et `rootfs/tmp/coreutilstest.sh`, sont du code original WindClone (MIT).
 
-## Lot 0.1.597 (pkg et top)
-
-- Aucune ressource tierce ajoutee : l'interface en ligne de commande de `pkg` sur le depot VFS local, les paquets d'exemple `hello`/`demo` de `rootfs/var/lib/pkg/repo`, `src/user/top.c`, le test `rootfs/tmp/pkgtop.sh` et le scenario QEMU `pkgtop` sont du code original WindClone (MIT).

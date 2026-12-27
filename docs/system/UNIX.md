@@ -480,7 +480,7 @@ New Unix tools added by the Unix base:
   l'empreinte en flux et affichent `<hex>  <fichier>` (ou `-` pour stdin).
   `tests/host/coreutils_tests.sh` (20 controles) compile les memes sources
   avec `-DWC_HOST` et verifie chaque outil ; `rootfs/tmp/coreutilstest.sh`
-  (18 controles) tourne dans l'ISO via le scenario QEMU `coreutils`.
+  (16 controles) tourne dans l'ISO via le scenario QEMU `coreutils`.
 
 ### Paquets et processus (0.1.597)
 

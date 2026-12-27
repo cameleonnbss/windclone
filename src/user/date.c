@@ -146,6 +146,80 @@ static void print_date(const struct wc_rtc *r)
     emit_line();
 }
 
+
+/* POSIX date +FORMAT over the RTC fields. */
+static int wd_of(int y, int m, int d)
+{
+    static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 3) y -= 1;
+    int w = (y + y / 4 - y / 100 + y / 400 + t[(m >= 1 && m <= 12) ? m - 1 : 0] + d) % 7;
+    return w < 0 ? w + 7 : w;   /* 0 = Sunday */
+}
+
+static void df_append(char *out, int *n, const char *s)
+{
+    while (*s && *n < 140) out[(*n)++] = *s++;
+}
+
+static void df_num(char *out, int *n, int v, int width)
+{
+    char b[12];
+    int k = 0;
+    if (v < 0) v = 0;
+    do { b[k++] = (char)('0' + v % 10); v /= 10; } while (v && k < 11);
+    while (k < width && k < 11) b[k++] = '0';
+    while (k > 0 && *n < 140) out[(*n)++] = b[--k];
+}
+
+static void print_format(const struct wc_rtc *r, const char *fmt)
+{
+    static const char *dn[] = {"Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"};
+    static const char *ds[] = {"Sun","Mon","Tue","Wed","Thu","Fri","Sat"};
+    static const char *mn[] = {"January","February","March","April","May","June","July",
+                               "August","September","October","November","December"};
+    static const char *ms[] = {"Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"};
+    static const int cum[] = {0,31,59,90,120,151,181,212,243,273,304,334};
+    int year = r->year2 <= 69 ? 2000 + r->year2 : 1900 + r->year2;
+    int mo = r->month >= 1 && r->month <= 12 ? r->month : 1;
+    int day = r->day >= 1 ? r->day : 1;
+    int wd = wd_of(year, mo, day);
+    int yday = cum[mo - 1] + day;
+    if ((year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) && mo > 2) yday++;
+    char out[160];
+    int n = 0;
+    for (const char *p = fmt; *p && n < 140; p++) {
+        if (*p != '%') { out[n++] = *p; continue; }
+        p++;
+        if (!*p) break;
+        switch (*p) {
+        case 'Y': df_num(out, &n, year, 4); break;
+        case 'y': df_num(out, &n, year % 100, 2); break;
+        case 'm': df_num(out, &n, mo, 2); break;
+        case 'd': df_num(out, &n, day, 2); break;
+        case 'e': df_num(out, &n, day, 2); break;
+        case 'H': df_num(out, &n, r->hour, 2); break;
+        case 'M': df_num(out, &n, r->minute, 2); break;
+        case 'S': df_num(out, &n, r->second, 2); break;
+        case 'j': df_num(out, &n, yday, 3); break;
+        case 'A': df_append(out, &n, dn[wd]); break;
+        case 'a': df_append(out, &n, ds[wd]); break;
+        case 'B': df_append(out, &n, mn[mo - 1]); break;
+        case 'b': case 'h': df_append(out, &n, ms[mo - 1]); break;
+        case 'u': df_num(out, &n, wd == 0 ? 7 : wd, 1); break;
+        case 'w': df_num(out, &n, wd, 1); break;
+        case 'F': df_num(out, &n, year, 4); out[n++] = '-'; df_num(out, &n, mo, 2); out[n++] = '-'; df_num(out, &n, day, 2); break;
+        case 'T': df_num(out, &n, r->hour, 2); out[n++] = ':'; df_num(out, &n, r->minute, 2); out[n++] = ':'; df_num(out, &n, r->second, 2); break;
+        case 'D': df_num(out, &n, mo, 2); out[n++] = '/'; df_num(out, &n, day, 2); out[n++] = '/'; df_num(out, &n, year % 100, 2); break;
+        case '%': out[n++] = '%'; break;
+        case 'n': out[n++] = '\n'; break;
+        case 't': out[n++] = '\t'; break;
+        default: out[n++] = '%'; out[n++] = *p; break;
+        }
+    }
+    out[n++] = '\n';
+    wc_write(STDOUT_FILENO, out, (unsigned long)n);
+}
+
 void _start(int argc, char **argv)
 {
     struct wc_rtc r;
@@ -171,6 +245,10 @@ void _start(int argc, char **argv)
         wc_exit(DT_EXIT_REFUSED);
     }
 
+    if (argc > 1 && argv[1][0] == '+') {
+        print_format(&r, argv[1] + 1);
+        wc_exit(DT_EXIT_OK);
+    }
     if (!print_date_localized(&r))
         print_date(&r);
     if (argc > 1 && !ci_eq(argv[1], "/t")) {

@@ -36,6 +36,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "utools.h"
 
 #define SORT_MAX        4096
 #define SORT_PATH_MAX   40
@@ -292,6 +293,143 @@ static long split_lines(unsigned long len)
 
 void _start(int argc, char **argv)
 {
+    /* POSIX mode when any option or a non-absolute operand is given:
+     * sort [-n] [-r] [-u] [-k N] [FILE...] over lines up to 160 bytes. */
+    {
+        int posix = 0, pn = 0, pr = 0, pu = 0, pk = 0;
+        for (int a = 1; a < argc; a++) {
+            if (argv[a][0] == '-' && argv[a][1] != '\0') posix = 1;
+            else if (argv[a][0] != '/') posix = 1;
+        }
+        if (posix) {
+            static char sbuf[65536];
+            static char slines[512][160];
+            int slen[512];
+            int nl = 0;
+            int a = 1;
+            while (a < argc && argv[a][0] == '-' && argv[a][1] != '\0') {
+                if (wc_streq(argv[a], "--")) { a++; break; }
+                for (int k = 1; argv[a][k]; k++) {
+                    char c = argv[a][k];
+                    if (c == 'n') pn = 1;
+                    else if (c == 'r') pr = 1;
+                    else if (c == 'u') pu = 1;
+                    else if (c == 'k') {
+                        pk = 1;
+                        if (argv[a][k + 1]) {
+                            int v = 0;
+                            while (argv[a][k + 1] >= '0' && argv[a][k + 1] <= '9') {
+                                v = v * 10 + (argv[a][k + 1] - '0');
+                                k++;
+                            }
+                            if (v > 0) pk = v;
+                        } else if (a + 1 < argc) {
+                            int v = 0;
+                            ut_parse_uint(argv[++a], &v);
+                            pk = v > 0 ? v : 1;
+                            break;
+                        }
+                    } else {
+                        ut_err2("sort: invalid option '", argv[a]);
+                        wc_exit(2);
+                    }
+                }
+                a++;
+            }
+            long total = 0;
+            int have_file = a < argc;
+            for (; a < argc; a++) {
+                long fd = (argv[a][0] == '-' && argv[a][1] == '\0') ? 0 : wc_open(argv[a]);
+                if (fd < 0) {
+                    ut_err2("sort: cannot open '", argv[a]);
+                    wc_exit(2);
+                }
+                char tmp[512];
+                long got;
+                while ((got = wc_read(fd, tmp, sizeof tmp)) > 0) {
+                    for (long q = 0; q < got && total < (long)sizeof sbuf; q++)
+                        sbuf[total++] = tmp[q];
+                }
+                if (fd > 0) wc_close(fd);
+            }
+            if (!have_file) {
+                if (!wc_stdin_piped()) {
+                    ut_err("sort: usage sort [-n] [-r] [-u] [-k N] [FILE...]\n");
+                    wc_exit(2);
+                }
+                char tmp[512];
+                long got;
+                while ((got = wc_read(0, tmp, sizeof tmp)) > 0)
+                    for (long q = 0; q < got && total < (long)sizeof sbuf; q++)
+                        sbuf[total++] = tmp[q];
+            }
+            long p = 0;
+            while (p < total && nl < 512) {
+                long e = p;
+                while (e < total && sbuf[e] != '\n') e++;
+                long len = e - p;
+                if (len > 0 && sbuf[e - 1] == '\r') len--;
+                if (len > 159) len = 159;
+                for (long q = 0; q < len; q++) slines[nl][q] = sbuf[p + q];
+                slines[nl][len] = '\0';
+                slen[nl] = (int)len;
+                nl++;
+                p = e < total ? e + 1 : total;
+            }
+            /* insertion sort of line indices */
+            static int idx[512];
+            for (int i = 0; i < nl; i++) idx[i] = i;
+            for (int i = 1; i < nl; i++) {
+                int key = idx[i], j = i - 1;
+                while (j >= 0) {
+                    const char *x = slines[idx[j]];
+                    const char *y = slines[key];
+                    int c = 0;
+                    if (pk > 0) {
+                        int f = 1;
+                        while (f < pk && *x && *y) {
+                            while (*x && *x != ' ' && *x != '\t') x++;
+                            while (*y && *y != ' ' && *y != '\t') y++;
+                            while (*x == ' ' || *x == '\t') x++;
+                            while (*y == ' ' || *y == '\t') y++;
+                            f++;
+                        }
+                    }
+                    if (pn) {
+                        long xv = 0, yv = 0;
+                        int xs = 1, ys = 1;
+                        if (*x == '-') { xs = -1; x++; }
+                        if (*y == '-') { ys = -1; y++; }
+                        while (*x >= '0' && *x <= '9') { xv = xv * 10 + (*x - '0'); x++; }
+                        while (*y >= '0' && *y <= '9') { yv = yv * 10 + (*y - '0'); y++; }
+                        xv *= xs; yv *= ys;
+                        c = xv < yv ? -1 : xv > yv ? 1 : 0;
+                    } else {
+                        while (*x && *x == *y) { x++; y++; }
+                        c = (int)(unsigned char)*x - (int)(unsigned char)*y;
+                    }
+                    if (pr) c = -c;
+                    if (c > 0) { idx[j + 1] = idx[j]; j--; }
+                    else break;
+                }
+                idx[j + 1] = key;
+            }
+            for (int i = 0; i < nl; i++) {
+                int li = idx[i];
+                if (pu && i > 0 && slen[li] == slen[idx[i - 1]]) {
+                    int eq = 1;
+                    for (int q = 0; q < slen[li]; q++)
+                        if (slines[li][q] != slines[idx[i - 1]][q]) { eq = 0; break; }
+                    if (eq)
+                        continue;
+                }
+                wc_write(STDOUT_FILENO, slines[li], (unsigned long)slen[li]);
+                wc_write(STDOUT_FILENO, "\n", 1);
+            }
+            wc_exit(0);
+        }
+    }
+
     int i;
     int from_stdin = 0;
     long flen, nl;

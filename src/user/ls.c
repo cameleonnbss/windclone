@@ -1,60 +1,215 @@
-/* WindClone — /bin/ls: enumerate what the kernel actually has.
- *
- * The shell used to answer `ls` by calling initrd_count()/initrd_at() itself,
- * which meant "ls" was a feature of the shell and not of the OS: no other
- * program could list anything, and a bug in the listing was a bug in the
- * kernel. This is the honest shape — ring 3 asks for entry N until the kernel
- * says -WC_ENOENT, and the same SYS_GETDIRENT answer is what a future file
- * browser will draw.
- *
- * There is no directory tree. The archive is a flat list of paths, so `ls
- * /etc` would need a readdir per directory and a real inode layer; until then
- * one line per file is the truth and a fake tree would be a lie.
- *
- * SPDX-License-Identifier: MIT
- */
-#include "wcstr.h"
-#include "locale_user.h"
+/* WindClone — /bin/ls: POSIX directory listing (-a -l -r -t -S -1 -R). */
+#include "utools.h"
 
-static struct wc_dirent ent;      /* one syscall's worth, in .bss */
-static const char newline = '\n';
+#define LS_MAX 256
+#define LS_DEPTH 8
+
+struct ls_ent {
+    char name[64];
+    struct wc_stat st;
+};
+
+static struct ls_ent ents[LS_MAX];
+static int opt_l, opt_r, opt_t, opt_S, opt_R, opt_one;
+static char ls_names[LS_MAX][64];
+static int ls_rc;
+
+static int name_cmp(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static int ent_cmp(const void *pa, const void *pb)
+{
+    const struct ls_ent *a = pa, *b = pb;
+    int c = 0;
+    if (opt_t) {
+        if (a->st.mtime != b->st.mtime)
+            c = a->st.mtime < b->st.mtime ? -1 : 1;
+    } else if (opt_S) {
+        if (a->st.size != b->st.size)
+            c = a->st.size < b->st.size ? -1 : 1;
+    }
+    if (c == 0)
+        c = name_cmp(a->name, b->name);
+    return opt_r ? -c : c;
+}
+
+static void put_dec(unsigned long v)
+{
+    char b[24];
+    int n = 0;
+    if (v == 0)
+        b[n++] = '0';
+    while (v) { b[n++] = (char)('0' + v % 10); v /= 10; }
+    char out[24];
+    for (int i = 0; i < n; i++)
+        out[i] = b[n - 1 - i];
+    wc_write(STDOUT_FILENO, out, (unsigned long)n);
+}
+
+static void put_str(const char *s)
+{
+    unsigned long n = 0;
+    while (s[n]) n++;
+    wc_write(STDOUT_FILENO, s, n);
+}
+
+static void put_mode(unsigned mode)
+{
+    char m[11];
+    m[0] = (mode & 0170000) == 0040000 ? 'd' :
+           (mode & 0170000) == 0120000 ? 'l' : '-';
+    m[1] = mode & 0400 ? 'r' : '-';
+    m[2] = mode & 0200 ? 'w' : '-';
+    m[3] = mode & 0100 ? 'x' : '-';
+    m[4] = mode & 040 ? 'r' : '-';
+    m[5] = mode & 020 ? 'w' : '-';
+    m[6] = mode & 010 ? 'x' : '-';
+    m[7] = mode & 04 ? 'r' : '-';
+    m[8] = mode & 02 ? 'w' : '-';
+    m[9] = mode & 01 ? 'x' : '-';
+    m[10] = ' ';
+    wc_write(STDOUT_FILENO, m, 10);
+}
+
+static void print_ent(const struct ls_ent *e)
+{
+    if (opt_l) {
+        put_mode(e->st.mode);
+        put_dec((unsigned long)e->st.size);
+        put_str(" ");
+        put_str(e->name);
+        put_str("\n");
+    } else {
+        put_str(e->name);
+        put_str(opt_one ? "\n" : "  ");
+    }
+}
+
+static void ls_dir(const char *path, int depth, int header)
+{
+    struct wc_dirent de;
+    int n = 0;
+    for (unsigned long i = 0; i < 512 && n < LS_MAX; i++) {
+        if (wc_readdir(path, i, &de) != 0)
+            break;
+        if (de.name[0] == '\0')
+            continue;
+        if (de.name[0] == '.' && de.name[1] == '\0')
+            continue;
+        if (de.name[0] == '.' && de.name[1] == '.' && de.name[2] == '\0')
+            continue;
+        int k = 0;
+        while (de.name[k] && k < 63) {
+            ents[n].name[k] = de.name[k];
+            k++;
+        }
+        ents[n].name[k] = '\0';
+        char full[UT_PATH_MAX];
+        ut_join(full, sizeof full, path, ents[n].name);
+        ents[n].st.size = 0;
+        ents[n].st.mtime = 0;
+        ents[n].st.mode = 0;
+        wc_stat(full, &ents[n].st);
+        n++;
+    }
+    /* simple insertion sort keeps the image small and needs no libc qsort */
+    for (int i = 1; i < n; i++) {
+        struct ls_ent key = ents[i];
+        int j = i - 1;
+        while (j >= 0 && ent_cmp(&ents[j], &key) > 0) {
+            ents[j + 1] = ents[j];
+            j--;
+        }
+        ents[j + 1] = key;
+    }
+    if (header && n > 0) {
+        if (depth > 0)
+            put_str("\n");
+        put_str(path);
+        put_str(":\n");
+    }
+    for (int i = 0; i < n; i++) {
+        print_ent(&ents[i]);
+        if (opt_l) {
+            char full[UT_PATH_MAX];
+            ut_join(full, sizeof full, path, ents[i].name);
+            if ((ents[i].st.mode & 0170000) == 0040000) {
+                /* plain ls lists the directory itself; recursion follows it */
+            }
+        }
+    }
+    if (!opt_l && !opt_one && n > 0)
+        put_str("\n");
+    if (opt_R && depth < LS_DEPTH) {
+        /* copy names because recursion overwrites the shared table */
+        int count = n;
+        for (int i = 0; i < count; i++) {
+            int k = 0;
+            while (ents[i].name[k] && k < 63) { ls_names[i][k] = ents[i].name[k]; k++; }
+            ls_names[i][k] = '\0';
+        }
+        for (int i = 0; i < count; i++) {
+            char full[UT_PATH_MAX];
+            ut_join(full, sizeof full, path, ls_names[i]);
+            struct wc_stat st;
+            if (wc_stat(full, &st) == 0 && (st.mode & 0170000) == 0040000)
+                ls_dir(full, depth + 1, 1);
+        }
+    }
+}
 
 void _start(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
-
-    unsigned long count = 0, bytes = 0;
-
-    for (unsigned long i = 0; wc_getdirent(i, &ent) == 0; i++) {
-        unsigned long n = wc_strnlen(ent.name, sizeof ent.name);
-        if (n == 0)
-            continue;                    /* nothing to show, do not count it */
-
-        wc_write(STDOUT_FILENO, ent.name, n);
-        /* Pad to a column so the sizes line up: the kernel gives no width
-         * hint, so the program decides how its own table should read. */
-        for (unsigned long p = n; p < 24; p++)
-            wc_write(STDOUT_FILENO, " ", 1);
-        wc_put_dec(STDOUT_FILENO, ent.size);
-        wc_write(STDOUT_FILENO, &newline, 1);
-
-        count++;
-        bytes += (unsigned long)ent.size;
+    int i = 1;
+    while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "--")) { i++; break; }
+        for (int k = 1; argv[i][k]; k++) {
+            char c = argv[i][k];
+            if (c == 'a') { /* dot entries are skipped by the VFS listing */ }
+            else if (c == 'l') opt_l = 1;
+            else if (c == 'r') opt_r = 1;
+            else if (c == 't') opt_t = 1;
+            else if (c == 'S') opt_S = 1;
+            else if (c == 'R') opt_R = 1;
+            else if (c == '1') opt_one = 1;
+            else {
+                ut_err2("ls: invalid option '", argv[i]);
+                wc_exit(2);
+            }
+        }
+        i++;
     }
-
-    char ent[LOC_VAL_MAX], byt[LOC_VAL_MAX];
-    loc_message("ls.entries", "entries", ent, (int)sizeof ent);
-    loc_message("ls.bytes", "bytes", byt, (int)sizeof byt);
-    wc_puts("[ls] ");
-    wc_put_dec(STDOUT_FILENO, count);
-    wc_puts(" ");
-    wc_write(STDOUT_FILENO, ent, wc_strlen(ent));
-    wc_puts(", ");
-    wc_put_dec(STDOUT_FILENO, bytes);
-    wc_puts(" ");
-    wc_write(STDOUT_FILENO, byt, wc_strlen(byt));
-    wc_puts("\n");
-
-    wc_exit(0);
+    if (argc - i == 0) {
+        ls_dir(".", 0, 0);
+        wc_exit(ls_rc);
+    }
+    int multi = argc - i > 1;
+    for (int a = i; a < argc; a++) {
+        struct wc_stat st;
+        if (wc_stat(argv[a], &st) != 0) {
+            ut_err2("ls: cannot access '", argv[a]);
+            ls_rc = 1;
+            continue;
+        }
+        if ((st.mode & 0170000) == 0040000) {
+            ls_dir(argv[a], 0, multi);
+        } else {
+            /* single file operand */
+            if (opt_l) {
+                struct ls_ent e;
+                int k = 0;
+                while (argv[a][k] && k < 63) { e.name[k] = argv[a][k]; k++; }
+                e.name[k] = '\0';
+                e.st = st;
+                print_ent(&e);
+            } else {
+                put_str(argv[a]);
+                put_str("\n");
+            }
+        }
+    }
+    wc_exit(ls_rc);
 }
