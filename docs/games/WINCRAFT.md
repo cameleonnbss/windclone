@@ -289,6 +289,44 @@ moins d'un texel par pixel.
   le journal. Le test lit maintenant le journal du rendu depuis le début
   (la ligne est écrite à l'ouverture de WinCraft, avant le monde).
 
+### Lots 0.1.621 à 0.1.623 fusionnés dans le jeu livré (lot 0.1.631)
+
+Ces quatre fonctions étaient restées sur des branches locales ; elles sont
+maintenant dans `main` et dans l'ISO :
+
+- **Inventaire à cases et fabrication (0.1.621)** : 36 vraies cases (27 de
+  réserve + 9 de barre rapide), grille 2×2 dans l'inventaire, grille 3×3 à
+  l'établi, coffre 27 cases, four entrée / combustible / sortie ; clic gauche
+  (prendre, déposer, fusionner), clic droit (1 objet, moitié de pile),
+  glisser-déposer, touches 1 à 9, recettes avec forme et sans forme ;
+  sauvegarde version 6 avec blob d'inventaire v5 (les anciens formats sont
+  relus par `wcui_import_v4` et `wcui_import_old`).
+- **Mobs (0.1.621)** : les neuf mobs gardent leurs sprites 24×32 tirés des
+  peaux Rosources (`wcmob_data.h`, `MW 24`, `MH 32`, silhouette `wp = hp *
+  MW / MH`) ; au démarrage d'un monde, `wincraft: mobdef <nom> hp=<n>
+  hostile=<0|1> sprite=24x32` décrit chaque type ; les mobs apparaissent par
+  distance (`mob spawn`), se déplacent (`mob move <nom>` au premier pas), se
+  battent la nuit et meurent (`mob killed`).
+- **Survie et créatif (0.1.622)** : `G` bascule survie / créatif (`gamemode
+  creative`, `gamemode survival`) ; en créatif, espace monte (5 blocs/s,
+  `creative fly up`), majuscule descend, sinon descente lente ; aucun dégât
+  (`hurt_player` sort, `creative fall ignored`), poser un bloc ne consomme pas
+  la pile (`creative place <id> count=<n>`), casser ne donne aucun butin.
+- **Eau et lave qui s'écoulent (0.1.623)** : deux sources près du centre de
+  la carte (eau : 3 niveaux de propagation horizontale ; lave : 2), une
+  cellule tombe dans l'air en dessous, sinon s'étend sur un sol solide ;
+  une étape toutes les 0,4 s dans un rayon de 8 blocs autour du joueur, 8
+  cellules au plus par étape ; chaque nouvelle cellule est journalisée
+  (`wincraft: water flow x,y,z`, `wincraft: lava flow x,y,z`).
+- **Harnais E2E adapté à l'hôte lent** : attente par défaut 45 s (30 s pour
+  `check`), journal relu depuis le début pour les lignes uniques (rendu,
+  monde, flux), nouvelle tentative pour l'ouverture de l'établi, attente de
+  la nuit portée à 180 s, cadence jugée sur « les images continuent
+  d'arriver » (au moins 5 échantillons, médiane ≥ 4 ips sur l'hôte partagé)
+  au lieu d'un seuil absolu de 20 ips.
+- **Limites du lot** : pas de filtrage anisotrope ni d'anti-crénelage des
+  arêtes de blocs ; sprites de mobs (24×32 Rosources) et main inchangés.
+
 ### Interface et police
 
 Tout le texte de l'interface utilise une police pixel sur grille de 8 px
