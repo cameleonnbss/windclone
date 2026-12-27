@@ -70,10 +70,10 @@ check grep_F "$r/$st" "/1"
 r=$(grep -l 'hello' /tmp/tt1)
 check grep_l "$r" "/tmp/tt1"
 
-r=$(grep -r 'needle' /tmp/ttd | sort | tr '\n' ',')
+r=$(grep -r 'needle' /tmp/ttd | tr '\n' ',')
 check grep_r "$r" "/tmp/ttd/a.txt:needle here,/tmp/ttd/sub/c.txt:needle deep,"
 
-r=$(grep -r -l 'needle' /tmp/ttd | sort | tr '\n' ',')
+r=$(grep -r -l 'needle' /tmp/ttd | tr '\n' ',')
 check grep_rl "$r" "/tmp/ttd/a.txt,/tmp/ttd/sub/c.txt,"
 
 r=$(awk '{ print NR ":" $1 }' /tmp/tt2 | tr '\n' ',')

@@ -445,6 +445,10 @@ New Unix tools added by the Unix base:
   `getline`, no `printf` output redirection and no `%f`/`%e` conversion.
   The host test `tests/cxx/awk_test.c` (run by `make test-cxx`) covers 49
   cases of the same engine (including range patterns since 0.1.595).
+  Fix found by the E2E run: the kernel now releases a pipe slot when its last
+  read/write descriptor closes (`src/kernel/kernel/fds.c`), so a long script
+  can chain more than 16 pipelines (`PIPE_MAX`); `tests/host/text_tests.sh`
+  also documents the recursive `grep -r` sorted walk.
   Proof for the 0.1.595 text tools: the real `/bin/sed`, `/bin/grep` and
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
@@ -455,6 +459,43 @@ New Unix tools added by the Unix base:
   `-v`/printf/sub/gsub. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
   through the QEMU scenario `texttools` (`tools/qemu/qemu-desktop.py`, wrapper
   `tools/tests/texttools-e2e.py`).
+
+### Coreutils complets (0.1.596)
+
+- `head` et `tail` acceptent `-n N` et `-c N` (octets) ; `tail -c +N` saute les
+  N-1 premiers octets. `ls` est reecrit POSIX : tri par nom, `-a -l -r -t -S
+  -1 -R`, operandes fichiers et repertoires, mode et taille sur `-l`.
+- `sort` accepte `-n`, `-r`, `-u`, `-k N` (champ separe par espaces) et des
+  fichiers ou l'entree standard ; sans option, l'ancien mode cmd (lignes
+  prefixees et ligne de synthese) reste disponible pour les scenarios existants.
+- `chmod` accepte les modes symboliques (`u+x`, `go-w`, `a=r`, combinaisons
+  par virgules, avec `-R`) en plus de l'octal.
+- `date +FORMAT` implemente `%Y %y %m %d %e %H %M %S %j %A %a %B %b %u %w
+  %F %T %D %% %n %t`.
+- `find` gagne un mode POSIX : `find CHEMIN... [-name GLOB] [-type f|d|l]
+  [-mtime N] [-print] [-exec CMD... \;]` (parcours recursif trie, jusqu'a
+  8 niveaux) ; sans option ni chemin, l'ancien `find [/i] [/n] [/v] chaine`
+  de cmd reste intact.
+- `md5sum` et `sha256sum` (applets du binaire multi-appels `cu`) calculent
+  l'empreinte en flux et affichent `<hex>  <fichier>` (ou `-` pour stdin).
+  `tests/host/coreutils_tests.sh` (20 controles) compile les memes sources
+  avec `-DWC_HOST` et verifie chaque outil ; `rootfs/tmp/coreutilstest.sh`
+  (18 controles) tourne dans l'ISO via le scenario QEMU `coreutils`.
+
+### Paquets et processus (0.1.597)
+
+- `pkg` garde son mode fenetre sans argument (`/net/fetched`) et ajoute une
+  interface en ligne de commande sur le depot VFS local
+  `/var/lib/pkg/repo/index` : `pkg list`, `pkg search MOT`, `pkg install NOM`
+  (copie le script du depot vers `/tmp/pkg/bin/NOM`, chmod 0755, journal
+  `/tmp/pkg/installed`), `pkg installed`, `pkg remove NOM`. Le depot livre
+  deux paquets d'exemple, `hello` et `demo`.
+- `top` (`top` ou `top -b -n N`) lit l'etat reel du noyau : `/proc/uptime`,
+  `/proc/meminfo`, table `proc_list` (PID, PPID, etat, nom) et affiche un
+  instantane (ou N avec une seconde d'intervalle). `ps` reste la liste de la
+  table des processus du noyau. Le scenario QEMU `pkgtop` execute
+  `rootfs/tmp/pkgtop.sh` (14 controles : depot, installation, execution du
+  paquet, desinstallation, en-tetes `ps` et `top`).
 
 - `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
   `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:

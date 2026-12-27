@@ -168,7 +168,7 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 
 ## Lot 0.1.595 (sed, grep et awk utilisables)
 
-- Aucune ressource tierce ajoutee : `grep -r/-R` (parcours recursif trie, `src/user/grep.c`), `sed -i` (remplacement en place par fichier temporaire, `src/user/sed.c`), les plages `pat1,pat2` d'`awk` (`src/user/awk_core.h`), les tests `tests/host/text_tests.sh`, `rootfs/tmp/texttest.sh`, le scenario QEMU `texttools` et son wrapper sont du code original WindClone (MIT).
+- Aucune ressource tierce ajoutee : `grep -r/-R` (parcours recursif trie, `src/user/grep.c`), `sed -i` (remplacement en place par fichier temporaire, `src/user/sed.c`), les plages `pat1,pat2` d'`awk` (`src/user/awk_core.h`), la liberation des slots de pipe a la fermeture du dernier descripteur (`src/kernel/kernel/fds.c`), les tests `tests/host/text_tests.sh`, `rootfs/tmp/texttest.sh`, le scenario QEMU `texttools` et son wrapper sont du code original WindClone (MIT).
 
 ## Lot 0.1.596 (coreutils complets)
 
