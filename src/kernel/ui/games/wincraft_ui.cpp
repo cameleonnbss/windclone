@@ -945,6 +945,11 @@ void wcui_set_screen(int s) { g_screen = s; }
 void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hunger, int night)
 {
     (void)health; (void)hunger; (void)night;
+    /* g_mx/g_my are client-relative, while the widgets below are drawn (and
+     * their hit boxes laid out) at the window's absolute position (x, y):
+     * shift the mouse for the hover tests, then restore it for the clicks. */
+    int lmx = g_mx, lmy = g_my;
+    g_mx += x; g_my += y;
     switch (screen) {
     case WC_SC_TITLE: draw_title(x, y, w, h); break;
     case WC_SC_OPTIONS: draw_options(x, y, w, h); break;
@@ -956,6 +961,7 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_FURNACE: g_screen = WC_SC_FURNACE; draw_container(x, y, w, h); break;
     default: break;
     }
+    g_mx = lmx; g_my = lmy;
 }
 
 /* HUD is drawn by the C renderer after the 3D frame; this helper paints the
