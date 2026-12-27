@@ -1,4 +1,4 @@
-name: apply-lot-0604
+name: apply-lot1-pe
 on:
   push:
     branches: [freebuff/pe-win32-api]
@@ -14,11 +14,10 @@ jobs:
       - name: apply patch to main
         run: |
           set -euo pipefail
-          curl -s -X POST "https://temp.sh/krIvs/lot-0604.patch.gz" -o /tmp/lot.gz
-          echo "0521d928be3de08df6c36e28b33776edd02cfbd8dde930ccadfb6cf7e60be49d  /tmp/lot.gz" | sha256sum -c -
+          curl -s -X POST "https://temp.sh/hWiVe/lot1.patch.gz" -o /tmp/lot.gz
+          echo "4b4057953b74e27298d66616bbd61f194ced0c096141f8a2ba85d43ea690eb10  /tmp/lot.gz" | sha256sum -c -
           gzip -dc /tmp/lot.gz > /tmp/lot.patch
-          echo "4b0b7a9f282007df59c83f28da7c1c0295b5066cafca355cbf38ceb117e2c4c4  /tmp/lot.patch" | sha256sum -c -
+          echo "ab4856ebfa4f4937b6d47a09f8c36a7782bac6ee537ccfd617783639bcd6062c  /tmp/lot.patch" | sha256sum -c -
           git checkout -B main origin/main
-          git apply --index /tmp/lot.patch
-          git -c user.name="WindClone Agent" -c user.email="agent@windclone.local" commit -m "chargeur PE : APIs Win32 étendues (fichiers, mémoire, GDI, entrées, timers, winmm) et HelloWin32.exe" -m "Lot 0.1.604, publié en 0.1.608 (numéros 0.1.604 à 0.1.607 pris par d'autres lots). Issue #79." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git -c user.name="WindClone Agent" -c user.email="agent@windclone.local" am /tmp/lot.patch
           git push origin main
