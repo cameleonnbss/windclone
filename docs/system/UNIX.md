@@ -558,22 +558,22 @@ New Unix tools added by the Unix base:
   no hardlink creation, type `1` entries are skipped on extraction), no gzip
   (`-z`), uid/gid/mtime are stored but not restored (the VFS has no utime).
 
-- `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547)
-  are a real gzip implementation: DEFLATE compression (LZ77, 32 KiB window,
-  hash chains, fixed Huffman blocks) and complete DEFLATE decompression
-  (stored, fixed and dynamic Huffman blocks, code-length repeats 16/17/18)
-  with the gzip header flags FEXTRA/FNAME/FCOMMENT/FHCRC and CRC32/ISIZE
-  verification. `-c` writes to stdout, `-d` decompresses (default for
+- `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
+  moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:
+  compression and decompression use **miniz 3.0.2** (MIT, `vendor/miniz/`,
+  adapté sans libc dans `src/user/miniz_wc.c` avec une arène statique), avec
+  les en-têtes gzip et les vérifications CRC32/ISIZE de `src/user/gzip_core.h`. `-c` writes to stdout, `-d` decompresses (default for
   `/bin/gunzip`, which is the same binary), `-k` keeps the input, `-f`
   overwrites an existing output, `-t` tests integrity, `-1..-9` are accepted;
   without files it reads stdin and writes stdout. Exit status is 0 on success
   and 1 on any error (bad gzip data, CRC mismatch, missing file, refused
   overwrite). The source file is removed after success unless `-k`, `-c` or
-  `-t` is given. Engine: `src/user/gzip_core.h`; CLI/VFS side:
-  `src/user/gzip.c`. Limits: buffers cap input at 1 MiB and output at 1.25 MiB
-  (tmpfs files are capped at 512 KiB); compression uses one fixed-Huffman
-  level, so `-1..-9` do not change the ratio; concatenated gzip members and
-  pipes larger than the buffers are not supported. Host test:
+  `-t` is given. Engine: `src/user/gzip_core.h` + `src/user/miniz_wc.c`
+  (miniz) ; CLI/VFS side: `src/user/gzip.c`. Limits: buffers cap input at
+  1 MiB and output at 1.25 MiB (tmpfs files are capped at 512 KiB);
+  compression uses level 6, so `-1..-9` are accepted but do not change the
+  ratio; concatenated gzip members and pipes larger than the buffers are not
+  supported. Host test:
   `tests/cxx/gzip_test.c` (`make test-cxx`) checks text/binary round-trips,
   empty and incompressible inputs, far matches, streams produced by GNU gzip
   (dynamic Huffman), header flags, stored blocks, CRC32 vectors and

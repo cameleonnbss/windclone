@@ -114,7 +114,7 @@ pour le détail des icônes et de leurs licences.
 | `src/user/cu_core.h`, `src/user/cu.c` (`/bin/true`, `false`, `yes`, `basename`, `dirname`, `realpath`, `mktemp`, `seq`, `printf`, `test`, `uniq`, `cut`, `tr`, `paste`, `comm`, `join`, `split`, `dd`, `od`, `diff`, `timeout`, `file`, `xargs`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/kernel/include/perm.h`, `src/user/passwd_core.h`, `src/user/account.h`, `src/user/id.c`, `src/user/su.c`, `src/user/login.c`, `src/user/whoami.c` (`/bin/id`, `/bin/su`, `/bin/login`, `/bin/whoami`) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | `src/user/awk_core.h`, `src/user/awk.c` ; `src/user/tar_core.h`, `src/user/tar.c` | Équipe WindClone, écrit pour ce dépôt | MIT |
-| `src/user/toy/` : applets `/bin/tb` (`xxd`, `readelf`, `patch`, `base64`, `base32`, `rev`, `tac`, `nl`, `fold`, `fmt`, `strings`, `cmp`, `expand`, `factor`, `shuf`, `free`, `uptime`, `printenv`, `unlink`, `clear`, `usleep`) dans le binaire multi-appels `/bin/tb` | **toybox 0.8.12** (https://landley.net/toybox), Copyright (C) 2006-2023 Rob Landley et contributeurs : `toys/other/xxd.c` et `toys/other/readelf.c` (The Android Open Source Project, 2015/2019), `lib/elf.c`, `toys/posix/patch.c`, `factor.c`, `shuf.c`, `free.c`, `uptime.c`, `printenv.c`, `unlink.c`, `clear.c`, `usleep.c`, `rev.c`, `tac.c`, `nl.c`, `fold.c`, `fmt.c`, `strings.c`, `cmp.c`, `expand.c`, `base64.c`, `base32.c` (Rob Landley et contributeurs). Adaptés pour WindClone par l'équipe WindClone (glue `toy_compat.h` et `tb_main.c` original, appels wcabi sans libc, tampons statiques, options réduites comme documenté dans `docs/system/UNIX.md`). | **0BSD** (texte exact dans `vendor/toybox/LICENSE.txt`) |
+| `src/user/toy/` : applets `/bin/tb` (`xxd`, `readelf`, `patch`, `base64`, `base32`, `rev`, `tac`, `nl`, `fold`, `fmt`, `strings`, `cmp`, `expand`, `factor`, `shuf`, `free`, `uptime`, `printenv`, `unlink`, `clear`, `usleep`, `hexdump`, `hd`, `uuencode`, `uudecode`, `dos2unix`, `unix2dos`, `cksum`, `crc32`, plus les applets ajoutés depuis 0.1.617) dans le binaire multi-appels `/bin/tb` | **toybox 0.8.12** (https://landley.net/toybox), Copyright (C) 2006-2023 Rob Landley et contributeurs : `toys/other/xxd.c` et `toys/other/readelf.c` (The Android Open Source Project, 2015/2019), `lib/elf.c`, `toys/posix/patch.c`, `factor.c`, `shuf.c`, `free.c`, `uptime.c`, `printenv.c`, `unlink.c`, `clear.c`, `usleep.c`, `rev.c`, `tac.c`, `nl.c`, `fold.c`, `fmt.c`, `strings.c`, `cmp.c`, `expand.c`, `base64.c`, `base32.c`, `toys/pending/hexdump.c` (Copyright 2021 Moritz Röhrich), `toys/posix/uuencode.c` et `uudecode.c` (Copyright 2013 Erich Plondke), `toys/other/dos2unix.c`, `toys/posix/cksum.c` (Rob Landley ; table CRC de `lib/lib.c`) (Rob Landley et contributeurs). Adaptés pour WindClone par l'équipe WindClone (glue `toy_compat.h` et `tb_main.c` original, appels wcabi sans libc, tampons statiques, options réduites comme documenté dans `docs/system/UNIX.md`). | **0BSD** (texte exact dans `vendor/toybox/LICENSE.txt`) |
 
 ## Idées reprises de Linux et BSD
 
@@ -445,8 +445,25 @@ ChaCha20 sont omis.
   `src/kernel/ui/games/wincraft.c` qui les charge.
 - Trailer de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
-## Outils Unix repris de toybox (0.1.614 et 0.1.617)
-## Outils Unix repris de toybox (0.1.614)
+## Moteur DEFLATE miniz (0.1.648)
+
+- Projet : **miniz 3.0.2** — https://github.com/richgel999/miniz
+- Licence exacte : **MIT** (texte dans `vendor/miniz/LICENSE`) : Copyright
+  2013-2014 RAD Game Tools and Valve Software, Copyright 2010-2014 Rich
+  Geldreich and Tenacious Software LLC.
+- Auteurs crédités : Rich Geldreich, Tenacious Software LLC, RAD Game Tools
+  et Valve Software.
+- Fichiers WindClone : `vendor/miniz/miniz.c`, `vendor/miniz/miniz.h`,
+  `vendor/miniz/LICENSE` (source amont non modifiée), adaptation
+  `src/user/miniz_wc.c` et `src/user/miniz_wc.h` (arène statique à la place de
+  malloc, pas de stdio/temps/archive, `memset/memcpy/memcmp/strlen` locaux),
+  branchée dans `src/user/gzip_core.h` pour `/bin/gzip` et `/bin/gunzip` ;
+  tests `tests/cxx/gzip_test.c` (`build/gzip_host_test`, 96 contrôles) et
+  contrôle gzip dans `rootfs/tmp/toytest.sh`.
+- Trailers de commit : `Co-authored-by: Rich Geldreich (miniz) <richgel99@gmail.com>`
+  et `Co-authored-by: Claude <noreply@anthropic.com>`.
+
+## Outils Unix repris de toybox (0.1.614, 0.1.617 et 0.1.648)
 
 - Projet : **toybox 0.8.12** — https://landley.net/toybox
 - Licence exacte : **0BSD** (BSD zéro clause), texte dans
@@ -454,14 +471,23 @@ ChaCha20 sont omis.
   <rob@landley.net> » ; permissions d'utiliser, copier, modifier et distribuer
   sans condition de redevance, logiciel fourni « AS IS ».
 - Auteurs crédités : Rob Landley et les contributeurs de toybox ; pour
-  `xxd.c` et `readelf.c`, The Android Open Source Project (2015, 2019).
+  `xxd.c` et `readelf.c`, The Android Open Source Project (2015, 2019) ; pour
+  `toys/pending/hexdump.c`, Moritz Röhrich (2021) ; pour
+  `toys/posix/uuencode.c` et `uudecode.c`, Erich Plondke (2013).
 - Fichiers WindClone : `src/user/toy/tb_*.c`, `src/user/toy/toy_compat.h`,
   binaire multi-appels `/bin/tb` (`xxd`, `readelf`, `patch`, `base64`,
   `base32`, `rev`, `tac`, `nl`, `fold`, `fmt`, `strings`, `cmp`, `expand`,
   `factor`, `shuf`, `free`, `uptime`, `printenv`, `unlink`, `clear`,
-  `usleep`), tests `tests/host/toybox_tests.sh`, `rootfs/tmp/toytest.sh`.
-- Trailers de commit : `Co-authored-by: Rob Landley (toybox) <rob@landley.net>`
-  et `Co-authored-by: Claude <noreply@anthropic.com>`.
+  `usleep`, `hexdump`, `hd`, `uuencode`, `uudecode`, `dos2unix`, `unix2dos`,
+  `cksum`, `crc32`), tests `tests/host/toybox_tests.sh`,
+  `rootfs/tmp/toytest.sh`.
+- Applet `unexpand` : code original WindClone (MIT), dans
+  `src/user/toy/tb_more.c`, inspiré de la sémantique de toybox `expand.c` sans
+  code copié.
+- Trailers de commit : `Co-authored-by: Rob Landley (toybox) <rob@landley.net>`,
+  `Co-authored-by: Moritz Röhrich <moritz@ildefons.de>`,
+  `Co-authored-by: Erich Plondke <toybox@erich.wreck.org>` et
+  `Co-authored-by: Claude <noreply@anthropic.com>` (selon les fichiers touchés).
 
 
 ## Lots applis et fidélité Windows 11 (0.1.608 à 0.1.618)

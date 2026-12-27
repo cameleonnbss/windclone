@@ -528,10 +528,20 @@ build/make_host_test: tests/cxx/make_test.c src/user/make_core.h
 	@mkdir -p build
 	$(CC) -O2 -Wall -Wextra -Werror -iquote src/user -o $@ tests/cxx/make_test.c
 
-# Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547).
-build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h $(USER_HDRS)
+# miniz 3.0.2 (MIT, vendor/miniz/) adapté en freestanding pour /bin/gzip
+# (0.1.648) : arène statique, pas de stdio, mêmes règles que le userland.
+build/miniz_wc.o: src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h
 	@mkdir -p build
-	$(CC) -O2 -Wall -Wextra -Werror -iquote src/kernel/include -Isrc/user -o $@ tests/cxx/gzip_test.c
+	$(CC) $(UCFLAGS) -c $< -o $@
+
+build/gzip: build/gzip.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/gzip.o build/miniz_wc.o
+
+# Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547 ;
+# moteur miniz depuis 0.1.648).
+build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -o $@ tests/cxx/gzip_test.c src/user/miniz_wc.c
 
 # Host test for the ustar header core (/bin/tar, 0.1.546).
 build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h

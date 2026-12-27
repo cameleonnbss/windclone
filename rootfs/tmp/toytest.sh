@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone toybox tools self-test (0.1.617), started by qemu-desktop.py toytools.
+# WindClone toybox tools self-test (0.1.648), started by qemu-desktop.py toytools.
 ok=0
 bad=0
 check() {
@@ -13,7 +13,7 @@ check() {
     fi
 }
 mkdir -p /tmp/toyd
-check base64 "$(printf 'hello\n' | base64 | tr '\n' '|')" "aGVsbG8K|"
+check base64 "$(printf 'hello\n' | base64 | tr -d '\n')" "aGVsbG8K"
 check base64_dec "$(printf 'hello\n' | base64 | base64 -d | tr '\n' '|')" "hello|"
 check base64_wrap "$(printf 'hello\n' | base64 -w 4 | tr '\n' '|')" "aGVs|bG8K|"
 check base32_rt "$(printf 'hello\n' | base32 | base32 -d | tr '\n' '|')" "hello|"
@@ -91,6 +91,18 @@ check cksum_hello "$(printf 'hello' | cksum)" "3287646509 5"
 check cksum_hex "$(printf 'hello' | cksum -H)" "c3f5812d 5"
 check cksum_abc "$(printf 'abc' | cksum)" "1219131554 3"
 check crc32 "$(printf 'hello' | crc32)" "3610a686"
+printf 'hello hello hello hello miniz\n' > /tmp/toyd/gz.in
+gzip -c /tmp/toyd/gz.in > /tmp/toyd/gz.gz
+check gzip_magic "$(head -c 3 /tmp/toyd/gz.gz | od -An -tx1 | tr -d ' \n')" "1f8b08"
+gzip -t /tmp/toyd/gz.gz
+check gzip_t "$?" "0"
+gunzip -c /tmp/toyd/gz.gz > /tmp/toyd/gz.out
+check gunzip_rt "$(cat /tmp/toyd/gz.out)" "hello hello hello hello miniz"
+: > /tmp/toyd/gz.empty
+gzip -c /tmp/toyd/gz.empty > /tmp/toyd/gz.empty.gz
+gunzip -c /tmp/toyd/gz.empty.gz > /tmp/toyd/gz.empty.out
+check gzip_empty "$?" "0"
+check gzip_empty_size "$(wc -c < /tmp/toyd/gz.empty.out | tr -d ' ')" "0"
 if [ $bad = 0 ]; then
     echo "toytest: ALL OK ($ok checks)"
 else

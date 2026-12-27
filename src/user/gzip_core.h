@@ -7,14 +7,18 @@
  * blocks and dynamic Huffman blocks (code-length tree, repeats 16/17/18),
  * gzip header flags FEXTRA/FNAME/FCOMMENT/FHCRC and CRC32/ISIZE checks.
  *
- * Pure C, no libc and no syscalls (freestanding userland is built with
- * -mno-sse and no libc).  All memory is caller-provided; the compressor uses
- * two static 32 KiB tables.
+ * Le moteur DEFLATE (compression et décompression brutes) est désormais
+ * celui de miniz 3.0.2 (MIT, vendor/miniz/, adapté sans libc dans
+ * src/user/miniz_wc.c) ; ce fichier garde l'en-tête, les drapeaux gzip et
+ * les vérifications CRC32/ISIZE, et les anciens helpers purs C restent
+ * disponibles pour référence (non utilisés par gz_compress/gz_decompress).
  *
  * SPDX-License-Identifier: MIT
  */
 #ifndef WINDCLONE_GZIP_CORE_H
 #define WINDCLONE_GZIP_CORE_H
+
+#include "miniz_wc.h"
 
 #define GZ_OK          0
 #define GZ_ERR_FORMAT  (-1)
@@ -347,61 +351,14 @@ static inline int gz_decompress(const unsigned char *in, unsigned long len,
         pos += 2;
     }
 
-    struct gz_br br;
-    br.in = in;
-    br.len = len;
-    br.pos = pos;
-    br.bitbuf = 0;
-    br.bitcnt = 0;
-
-    int final = 0;
-    while (!final) {
-        unsigned int v = 0;
-        int r = gz_br_bits(&br, 1, &v);
-        if (r != GZ_OK) return r;
-        final = (int)v;
-        r = gz_br_bits(&br, 2, &v);
-        if (r != GZ_OK) return r;
-        int btype = (int)v;
-        if (btype == 0) {
-            gz_br_align(&br);
-            if (br.pos + 4 > br.len)
-                return GZ_ERR_TRUNC;
-            unsigned int slen = (unsigned int)in[br.pos] |
-                                ((unsigned int)in[br.pos + 1] << 8);
-            unsigned int nlen = (unsigned int)in[br.pos + 2] |
-                                ((unsigned int)in[br.pos + 3] << 8);
-            br.pos += 4;
-            if ((slen ^ 0xFFFFu) != nlen)
-                return GZ_ERR_FORMAT;
-            if (br.pos + slen > br.len)
-                return GZ_ERR_TRUNC;
-            if (total + slen > cap)
-                return GZ_ERR_OUTPUT;
-            for (unsigned int k = 0; k < slen; k++)
-                out[total++] = in[br.pos++];
-        } else if (btype == 1) {
-            unsigned char lit_len[288], dist_len[32];
-            struct gz_huff lit, dist;
-            gz_fixed_lengths(lit_len, dist_len);
-            int r2 = gz_huff_build(&lit, lit_len, 288);
-            if (r2 != GZ_OK) return r2;
-            r2 = gz_huff_build(&dist, dist_len, 32);
-            if (r2 != GZ_OK) return r2;
-            r2 = gz_inflate_codes(&br, &lit, &dist, out, cap, &total);
-            if (r2 != GZ_OK) return r2;
-        } else if (btype == 2) {
-            struct gz_huff lit, dist;
-            int r2 = gz_read_dynamic(&br, &lit, &dist);
-            if (r2 != GZ_OK) return r2;
-            r2 = gz_inflate_codes(&br, &lit, &dist, out, cap, &total);
-            if (r2 != GZ_OK) return r2;
-        } else {
-            return GZ_ERR_FORMAT;
-        }
-    }
-    gz_br_align(&br);
-    pos = br.pos;
+    unsigned long consumed = 0;
+    int irc = wc_miniz_inflate(in + pos, len - pos, out, cap, &total,
+                               &consumed);
+    if (irc == -1)
+        return GZ_ERR_OUTPUT;
+    if (irc != 0)
+        return GZ_ERR_FORMAT;
+    pos += consumed;
     if (pos + 8 > len)
         return GZ_ERR_TRUNC;
     unsigned long want_crc = gz_le32(in + pos);
@@ -521,121 +478,28 @@ static inline int gz_compress(const unsigned char *in, unsigned long len,
                               unsigned char *out, unsigned long cap,
                               unsigned long *outlen)
 {
-    static int head[32768];
-    static int prev[32768];
-
-    for (int i = 0; i < 32768; i++)
-        head[i] = -1;
-    for (int i = 0; i < 32768; i++)
-        prev[i] = 0;
-
-    struct gz_bw w;
-    w.out = out;
-    w.cap = cap;
-    w.len = 0;
-    w.bitbuf = 0;
-    w.bitcnt = 0;
-    w.err = 0;
-
-    /* gzip header: ID1 ID2 CM FLG MTIME(4) XFL OS */
-    gz_bw_byte(&w, 0x1f);
-    gz_bw_byte(&w, 0x8b);
-    gz_bw_byte(&w, 8);
-    gz_bw_byte(&w, 0);
-    for (int i = 0; i < 4; i++)
-        gz_bw_byte(&w, 0);
-    gz_bw_byte(&w, 0);
-    gz_bw_byte(&w, 3);
-
-    /* one final fixed-Huffman block */
-    gz_bw_put(&w, 1, 1);         /* BFINAL */
-    gz_bw_put(&w, 1, 2);         /* BTYPE = 01 (fixed) */
-
-    unsigned long pos = 0;
-    while (pos < len) {
-        int best_len = 0;
-        int best_dist = 0;
-        if (pos + 2 < len) {
-            unsigned int h = (((unsigned int)in[pos] << 10) ^
-                              ((unsigned int)in[pos + 1] << 5) ^
-                              (unsigned int)in[pos + 2]) & 32767u;
-            int cand = head[h];
-            int attempts = 32;
-            unsigned long maxlen = len - pos;
-            if (maxlen > 258)
-                maxlen = 258;
-            while (cand >= 0 && attempts-- > 0) {
-                unsigned long dist = pos - (unsigned long)cand;
-                if (dist == 0 || dist > 32768)
-                    break;
-                if (maxlen >= 3 &&
-                    in[cand] == in[pos] &&
-                    in[cand + 1] == in[pos + 1] &&
-                    in[cand + 2] == in[pos + 2]) {
-                    unsigned long ml = 3;
-                    while (ml < maxlen &&
-                           in[(unsigned long)cand + ml] == in[pos + ml])
-                        ml++;
-                    if ((int)ml > best_len) {
-                        best_len = (int)ml;
-                        best_dist = (int)dist;
-                        if (ml == maxlen)
-                            break;
-                    }
-                }
-                int next = prev[(unsigned int)cand & 32767u];
-                if (next >= cand)
-                    break;
-                cand = next;
-            }
-            /* insert current position */
-            prev[(unsigned int)pos & 32767u] = head[h];
-            head[h] = (int)pos;
-        }
-        if (best_len >= 3) {
-            int li = gz_len_index((unsigned long)best_len);
-            gz_emit_lit(&w, 257 + li);
-            gz_bw_put(&w, (unsigned int)((unsigned long)best_len -
-                                         (unsigned long)gz_len_base[li]),
-                      gz_len_extra[li]);
-            int di = gz_dist_index((unsigned long)best_dist);
-            gz_bw_put(&w, gz_rev((unsigned int)di, 5), 5);
-            gz_bw_put(&w, (unsigned int)((unsigned long)best_dist -
-                                         (unsigned long)gz_dist_base[di]),
-                      gz_dist_extra[di]);
-            /* insert skipped positions so later matches can find them */
-            for (int k = 1; k < best_len; k++) {
-                unsigned long p = pos + (unsigned long)k;
-                if (p + 2 >= len)
-                    break;
-                unsigned int h = (((unsigned int)in[p] << 10) ^
-                                  ((unsigned int)in[p + 1] << 5) ^
-                                  (unsigned int)in[p + 2]) & 32767u;
-                prev[p & 32767u] = head[h];
-                head[h] = (int)p;
-            }
-            pos += (unsigned long)best_len;
-        } else {
-            gz_emit_lit(&w, in[pos]);
-            pos++;
-        }
-        if (w.err)
-            return GZ_ERR_OUTPUT;
-    }
-    gz_emit_lit(&w, 256);        /* end of block */
-    gz_bw_flush(&w);
-    if (w.err)
+    if (cap < 18)
         return GZ_ERR_OUTPUT;
-
+    /* En-tête gzip minimal : magic, DEFLATE, pas de drapeaux, MTIME 0,
+     * XFL 0, OS 3 (Unix). */
+    static const unsigned char hdr[10] = {
+        0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03
+    };
+    for (int i = 0; i < 10; i++)
+        out[i] = hdr[i];
+    unsigned long body = 0;
+    if (wc_miniz_deflate(in, len, out + 10, cap - 18, &body, 6) != 0)
+        return GZ_ERR_OUTPUT;
+    unsigned long pos = 10 + body;
+    if (pos + 8 > cap)
+        return GZ_ERR_OUTPUT;
     unsigned long crc = gz_crc32(in, len);
     unsigned long isize = len & 0xFFFFFFFFUL;
     for (int i = 0; i < 4; i++)
-        gz_bw_byte(&w, (crc >> (8 * i)) & 0xFFu);
+        out[pos + i] = (unsigned char)((crc >> (8 * i)) & 0xFFu);
     for (int i = 0; i < 4; i++)
-        gz_bw_byte(&w, (isize >> (8 * i)) & 0xFFu);
-    if (w.err)
-        return GZ_ERR_OUTPUT;
-    *outlen = w.len;
+        out[pos + 4 + i] = (unsigned char)((isize >> (8 * i)) & 0xFFu);
+    *outlen = pos + 8;
     return GZ_OK;
 }
 
