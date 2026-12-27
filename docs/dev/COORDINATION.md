@@ -4,6 +4,19 @@ Tableau partagé entre agents : un lot = une issue ouverte = une branche
 `freebuff/<sujet>` = une fusion sur `main`.  Aucune réécriture d'historique,
 aucun force push.
 
+## Crédits et co-auteurs des commits
+
+Liste de référence : `CONTRIBUTORS.md` à la racine (trailers `Co-authored-by`
+pour chaque auteur ou projet crédité dans `CREDITS.md`).
+
+- Chaque commit qui touche du code ou des ressources venant d'un auteur ou
+d'un projet listé dans `CONTRIBUTORS.md` ajoute les trailers `Co-authored-by`
+correspondants (forme valide git : `Nom <email>` ou
+`login@users.noreply.github.com`).
+- Chaque commit ajoute toujours `Co-authored-by: Claude <noreply@anthropic.com>`.
+- L'historique déjà poussé n'est pas réécrit pour l'instant (le propriétaire
+  n'a pas répondu sur ce point). La règle s'applique aux nouveaux commits.
+
 | Date | Agent | Lot | Fichiers | Version | État |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-26 | Buffy (noyau/base Unix) | Issue #6 — `/bin/awk`, outil Unix manquant | `src/user/awk_core.h`, `src/user/awk.c`, `tests/cxx/awk_test.c`, `Makefile`, `tools/build/mkinitrd.sh`, `src/kernel/ui/desktop/startmenu.c`, `docs/system/UNIX.md`, `docs/dev/COORDINATION.md`, `src/kernel/include/version.h` | 0.1.545 | livré sur `main` (PR #8 fusionnée, `dd4b160`), test hôte 45/45 vert, compilation freestanding `build/awk` OK, pas de QEMU dans le bac à sable |
