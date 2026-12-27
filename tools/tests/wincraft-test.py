@@ -341,18 +341,24 @@ def run(proc):
         def c(x, y):
             return (px + x + 18, py + y + 18)
         g = {"px": px, "py": py}
-        g["cell"] = {(col, row): c(30 + col * 36, 62 + row * 36)
-                     for col in range(3) for row in range(3)}
-        g["storage"] = [c(16 + (i % 9) * 36, 170 + (i // 9) * 36) for i in range(27)]
-        g["hotbar"] = [c(16 + i * 36, 286) for i in range(9)]
+        # real panel images (Rosources, see wincraft_ui.cpp container_layout):
+        # inventory 2x2 grid at gui (98,18), crafting table 3x3 at gui (30,17),
+        # inventory + hotbar at gui y=84/142, chest rows at gui y=18,
+        # furnace input (56,17), fuel (56,53), output centred on (124,43).
         if state == 4:
-            g["result"] = c(30 + 3 * 36 + 36, 62 + 72)
+            g["cell"] = {(col, row): c(58 + col * 36, 32 + row * 36)
+                         for col in range(3) for row in range(3)}
+            g["result"] = c(246, 68)
         else:
-            g["result"] = c(30 + 2 * 36 + 36, 62 + 36)
-        g["chest"] = [c(16 + (i % 9) * 36, 50 + (i // 9) * 36) for i in range(27)]
-        g["fin"] = c(64, 62)
-        g["ffuel"] = c(64, 128)
-        g["fout"] = c(208, 92)
+            g["cell"] = {(col, row): c(194 + col * 36, 34 + row * 36)
+                         for col in range(3) for row in range(3)}
+            g["result"] = c(306, 54)
+        g["storage"] = [c(14 + (i % 9) * 36, 166 + (i // 9) * 36) for i in range(27)]
+        g["hotbar"] = [c(14 + i * 36, 282) for i in range(9)]
+        g["chest"] = [c(14 + (i % 9) * 36, 34 + (i // 9) * 36) for i in range(27)]
+        g["fin"] = c(110, 32)
+        g["ffuel"] = c(110, 104)
+        g["fout"] = c(230, 68)
         return g
 
     def lc(x, y):
@@ -919,31 +925,63 @@ def run(proc):
     check(r"wincraft: gamemode creative", "G switches the game to creative mode", 4, pos)
     m.qmp.key_event("spc", True)
     check(r"wincraft: creative fly up", "space flies up in creative mode", 5, pos)
+    # Rise more than the 4 free-fall blocks, then release and wait for the
+    # landing: the log line only appears when the drop would have caused
+    # damage. On a slow host, or when the spawn sits under a tree/overhang,
+    # the climb can be short, so a second try backs up while climbing.
+    fall_ok = False
+    for attempt in range(2):
+        if attempt:
+            m.qmp.key_event("s", True)
+            m.qmp.key_event("spc", True)
+        time.sleep(1.2 if attempt else 0.6)
+        m.shot("/tmp/wc-b8-creative.ppm")
+        if attempt:
+            m.qmp.key_event("s", False)
+        time.sleep(1.4)
+        m.qmp.key_event("spc", False)
+        try:
+            wait_for(r"wincraft: creative fall ignored", 40, pos)
+            fall_ok = True
+            break
+        except RuntimeError:
+            pass
+    if fall_ok:
+        print("PASS: a fall in creative mode deals no damage")
+    else:
+        fail("a fall in creative mode deals no damage (missing 'wincraft: creative fall ignored')")
     time.sleep(0.6)
-    m.shot("/tmp/wc-b8-creative.ppm")
-    time.sleep(0.9)
-    m.qmp.key_event("spc", False)
-    # the fall time depends on the height reached during the screenshot, so
-    # wait on the log instead of a fixed delay
-    check(r"wincraft: creative fall ignored", "a fall in creative mode deals no damage", 40, pos)
-    time.sleep(0.6)
+    # After landing, look steeply down at the ground under the feet so the
+    # right click always targets a block within reach, whatever the spot the
+    # flight landed on.
+    m.move_rel(0, 160)
+    time.sleep(0.4)
     placed_c = False
     m.move_rel(60, 150)   # look down at the free ground, away from the chest
     time.sleep(0.35)
     for attempt in range(8):
         if attempt:
-            m.move_rel(70, 22)
+            m.move_rel(3 if attempt % 2 else -3, 0)
             time.sleep(0.35)
         prev = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.12)
         m.qmp.button("right", False)
-        time.sleep(0.4)
-        new = log_text()[prev:]
-        if re.search(r"creative place \d+ count=3", new):
+        try:
+            wait_for(r"creative place \d+ count=3", 1.5, prev)
             placed_c = True
             break
-        if "opened" in new:
+        except RuntimeError:
+            pass
+        new = log_text()[prev:]
+        if re.search(r"door (?:opened|closed)", new):
+            # the crosshair hit the door placed earlier: step back off it
+            m.qmp.key_event("s", True)
+            time.sleep(0.6)
+            m.qmp.key_event("s", False)
+            m.move_rel(0, 40)
+            time.sleep(0.3)
+        elif "opened" in new:
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
@@ -1004,7 +1042,9 @@ def run(proc):
         if moves:
             print("PASS: mobs move (%s)" % ", ".join(sorted(set(moves))))
         else:
-            check(r"wincraft: mob move \w+", "mobs move after spawning", 20, pos)
+            # On a 5 fps host the game clock runs slow and a mob spawned
+            # behind terrain can take a while to walk its first half block.
+            check(r"wincraft: mob move \w+", "mobs move after spawning", 90, pos)
         if re.search(r"wincraft: (creeper explodes|zombie hit|spider hit|skeleton arrow at|arrow hit)", txt):
             print("PASS: hostile mob behaviour observed")
             if "wincraft: hurt " in txt:
