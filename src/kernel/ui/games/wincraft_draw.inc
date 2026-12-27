@@ -243,8 +243,19 @@ static uint32_t sky_pixel_color(fix dx, fix dz, int x)
             if (dot > 63000) {
                 fix ra = fmul(dx, sun_ax) + fmul(dy, sun_ay) + fmul(dz, sun_az);
                 fix rb = fmul(dx, sun_bx) + fmul(dy, sun_by) + fmul(dz, sun_bz);
-                if (ra > -4800 && ra < 4800 && rb > -4800 && rb < 4800) { r = 255 << 16; g = 246 << 16; b = 190 << 16; }
-                else if (ra > -8200 && ra < 8200 && rb > -8200 && rb < 8200) {
+                if (ra > -4800 && ra < 4800 && rb > -4800 && rb < 4800) {
+                    /* sun sprite: wcenv_sun (bright core of sun.png), 32x32 */
+                    int su = (int)(((int64_t)(ra + 4800) * WCENV_SUN_W) / 9600);
+                    int sv = (int)(((int64_t)(rb + 4800) * WCENV_SUN_H) / 9600);
+                    if (su < 0) su = 0;
+                    if (su >= WCENV_SUN_W) su = WCENV_SUN_W - 1;
+                    if (sv < 0) sv = 0;
+                    if (sv >= WCENV_SUN_H) sv = WCENV_SUN_H - 1;
+                    uint32_t t = wcenv_sun[sv * WCENV_SUN_W + su];
+                    r = (int)((t >> 16) & 255) << 16;
+                    g = (int)((t >> 8) & 255) << 16;
+                    b = (int)(t & 255) << 16;
+                } else if (ra > -8200 && ra < 8200 && rb > -8200 && rb < 8200) {
                     r += ((255 << 16) - r) >> 2; g += ((246 << 16) - g) >> 2; b += ((190 << 16) - b) >> 2;
                 }
             }
@@ -252,22 +263,29 @@ static uint32_t sky_pixel_color(fix dx, fix dz, int x)
             fix ra = fmul(dx, sun_ax) + fmul(dy, sun_ay) + fmul(dz, sun_az);
             fix rb = fmul(dx, sun_bx) + fmul(dy, sun_by) + fmul(dz, sun_bz);
             if (ra > -4300 && ra < 4300 && rb > -4300 && rb < 4300) {
-                int wedge = (ra + rb > 2400);
-                r = wedge ? (200 << 16) : (232 << 16);
-                g = wedge ? (208 << 16) : (234 << 16);
-                b = wedge ? (224 << 16) : (244 << 16);
+                /* moon sprite: wcenv_moon (full moon face of moon_phases.png) */
+                int mu = (int)(((int64_t)(ra + 4300) * WCENV_MOON_W) / 8600);
+                int mv = (int)(((int64_t)(rb + 4300) * WCENV_MOON_H) / 8600);
+                if (mu < 0) mu = 0;
+                if (mu >= WCENV_MOON_W) mu = WCENV_MOON_W - 1;
+                if (mv < 0) mv = 0;
+                if (mv >= WCENV_MOON_H) mv = WCENV_MOON_H - 1;
+                uint32_t t = wcenv_moon[mv * WCENV_MOON_W + mu];
+                r = (int)((t >> 16) & 255) << 16;
+                g = (int)((t >> 8) & 255) << 16;
+                b = (int)(t & 255) << 16;
             }
         }
     }
     if (sky_row_fade) {
         int ix = ((sky_row_cx0 + ((x * sky_row_dcx) >> 7)) >> 16) & 63;
         int iz = ((sky_row_cz0 + ((x * sky_row_dcz) >> 7)) >> 16) & 63;
-        int d = cloud_map[(iz << 6) | ix];
+        int d = wcenv_clouds[(iz << 6) | ix];
         if (d > 124) {
             int al = (d - 124) * 4;
             if (al > 170) al = 170;
             al = (al * sky_row_fade) >> 8;
-            int e = cloud_map[(iz << 6) | ((ix + 1) & 63)] + cloud_map[(((iz + 1) & 63) << 6) | ix];
+            int e = wcenv_clouds[(iz << 6) | ((ix + 1) & 63)] + wcenv_clouds[(((iz + 1) & 63) << 6) | ix];
             int lv = d - (e >> 1);
             int sh = 206 + (lv > 0 ? lv / 2 : lv / 4);
             if (sh < 150) sh = 150;
@@ -279,9 +297,10 @@ static uint32_t sky_pixel_color(fix dx, fix dz, int x)
         }
     }
     if (sky_row_stars) {
-        uint32_t h = (uint32_t)(dx >> 9) * 73856093u ^ (uint32_t)(dz >> 9) * 19349663u ^
-                     (uint32_t)(dy >> 9) * 83492791u;
-        if ((h & 1023) < 3) { r = 220 << 16; g = 220 << 16; b = 235 << 16; }
+        /* star map: wcenv_stars (end_sky.png), 64x64, fixed on the sky dome */
+        int su = (int)((uint32_t)(dx >> 10) & (WCENV_STAR_W - 1));
+        int sv = (int)((((uint32_t)(dz >> 10)) + (uint32_t)(dy >> 11)) & (WCENV_STAR_H - 1));
+        if (wcenv_stars[sv * WCENV_STAR_W + su] > 165) { r = 224 << 16; g = 224 << 16; b = 238 << 16; }
     }
     return pack_rgb(r >> 16, g >> 16, b >> 16);
 }

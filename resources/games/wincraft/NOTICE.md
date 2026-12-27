@@ -40,6 +40,20 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
 - `steve.png` (`entity/steve.png` du pack) fournit la face avant du bras droit
   (4×12 texels, `wchand_arm` dans `wcmob_data.h`) pour la main du joueur.
 
+## Ciel et nuages : Rosources et OpenGameArt
+
+- `environment/clouds.png` (`environment/clouds.png` du pack),
+  `environment/sun.png` (`environment/sun.png`), `environment/moon_phases.png`
+  (`environment/moon_phases.png`), `environment/end_sky.png`
+  (`environment/end_sky.png`) : copies des fichiers du pack **Rosources**
+  (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, Richie Bendall, CC0 1.0).
+- `sky/sky_gradient.png` : image « SS SKy Gradient 4 - 8.png » de **Sky** par
+  chasersgaming, https://opengameart.org/content/sky-1, licence **CC0 1.0**.
+- `tools/assets/mkwcenv.py` écrit `src/kernel/ui/games/wcenv_data.h` : carte
+  des nuages 64×64, soleil et pleine lune 32×32, carte d'étoiles 64×64,
+  dégradé du ciel en 16 couleurs. Aucune image n'est redessinée.
+
 ## Sons : banques CC0 d'OpenGameArt
 
 Tous les échantillons sont des enregistrements publiés sous **CC0 1.0

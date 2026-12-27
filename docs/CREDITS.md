@@ -4,6 +4,30 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : ciel et nuages depuis des images CC0 (Rosources, OpenGameArt)
+
+- Nuages, soleil, lune, étoiles : **Rosources** de Richie Bendall (bshuler),
+  https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, licence **CC0 1.0**.
+  Fichiers `environment/clouds.png` (256×256), `environment/sun.png` (32×32),
+  `environment/moon_phases.png` (128×64), `environment/end_sky.png` (128×128)
+  copiés dans `resources/games/wincraft/environment/`.
+- Dégradé du ciel : **Sky** de chasersgaming,
+  https://opengameart.org/content/sky-1 (page sous CC0 1.0), image
+  `SS SKy Gradient 4 - 8.png` (256×96) copiée dans
+  `resources/games/wincraft/sky/sky_gradient.png`.
+- Fichiers WindClone : `src/kernel/ui/games/wcenv_data.h` généré par
+  `tools/assets/mkwcenv.py` — carte des nuages 64×64 (part de texels opaques
+  dans chaque bloc 4×4 de `clouds.png`), soleil et pleine lune 32×32 (cœur
+  lumineux de `sun.png` et de la première face de `moon_phases.png`, mis à
+  32×32 au plus proche voisin), carte d'étoiles 64×64 (`end_sky.png`),
+  dégradé de 16 couleurs (colonne de `sky_gradient.png`). Utilisé par
+  `compute_sky()`, `gen_textures()`, `sky_pixel_color()` et `wincraft.c`.
+  La carte des nuages et le dégradé ne sont plus dessinés par programme.
+- Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`
+  et `Co-authored-by: chasersgaming (OpenGameArt) <chasersgaming@opengameart.org>`
+  (adresse de convention, OpenGameArt ne publiant pas d'e-mail).
+
 ## WinCraft : sprites des mobs depuis les peaux Rosources (CC0 1.0)
 
 - Source : **Rosources** de Richie Bendall (bshuler),

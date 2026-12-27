@@ -722,14 +722,16 @@ static uint32_t title_bg[256 * 256];
 #define PANO_H 256
 static uint32_t pano_bg[PANO_W * PANO_H];
 static void build_pano(void);
-static void build_cloud_map(void);
 
 /* Textures: 16x16 tiles from the Rosources texture pack (CC0 1.0, see
  * resources/games/wincraft/NOTICE.md), baked into wctex_data.h by
  * tools/assets/mkwctex.py. A texel is 0xRRGGBB, 0 = transparent. Water,
  * lava and the torch use the pack's frames; the title backdrop reuses the
- * pack's dirt tile. Mobs, clouds and the panorama keep their own drawing. */
+ * pack's dirt tile. Mob sprites and the hand come from wcmob_data.h, clouds,
+ * sun, moon, stars and the sky gradient from wcenv_data.h (tools/assets/
+ * mkwcmobs.py and mkwcenv.py). */
 #include "wctex_data.h"
+#include "wcenv_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_BLOCK_COUNT) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
@@ -767,7 +769,6 @@ static void gen_textures(void)
                     title_bg[(ty * 16 + y) * 256 + tx * 16 + x] =
                         ((uint32_t)r << 16) | ((uint32_t)g << 8) | ((uint32_t)b);
                 }
-    build_cloud_map();
     build_pano();
 }
 
@@ -1146,21 +1147,7 @@ static uint32_t pack_rgb(int r, int g, int b)
 #define CLOUDS_ON 1
 static fix cloud_x, cloud_z;
 static fix cloud_cr, cloud_cg, cloud_cb;
-static uint8_t cloud_map[64 * 64];
-static void build_cloud_map(void)
-{
-    for (int j = 0; j < 64; j++)
-        for (int i = 0; i < 64; i++) {
-            /* two scales: 4-block puffs inside 8-block banks */
-            int big = (int)(hash_u32((uint32_t)(i >> 2), (uint32_t)(j >> 2), 3u, 0xC10Du) & 255);
-            int mid = (int)(hash_u32((uint32_t)(i >> 1), (uint32_t)(j >> 1), 5u, 0xC10Du) & 127);
-            int small = (int)(hash_u32((uint32_t)i, (uint32_t)j, 9u, 0xC10Du) & 31);
-            int d = big + mid / 2 + small / 4 - 40;
-            if (d < 0) d = 0;
-            if (d > 255) d = 255;
-            cloud_map[(j << 6) | i] = (uint8_t)d;
-        }
-}
+/* Cloud density map: wcenv_clouds (64x64), baked from clouds.png. */
 static void compute_sky(void)
 {
     cloud_x = (fix)((int64_t)day_time * 540);
@@ -1192,15 +1179,22 @@ static void compute_sky(void)
     int l = 18 + (int)(((int64_t)(elev > 0 ? elev : 0) * 237) / 65536);
     if (l > 255) l = 255;
     day_light = l << 16;
-    int night[3] = { 8, 10, 28 }, day[3] = { 112, 170, 255 };
-    int dusk = 0;
-    if (elev > -18000 && elev < 18000) dusk = 1;
+    /* Sky colours: the 16 real colours of wcsky_grad (sky_gradient.png),
+     * zenith first and horizon last, darkened by the daylight factor. Near
+     * sunrise and sunset the horizon gets a warm tint (+50 red and green,
+     * -60 blue). */
+    int dusk = (elev > -18000 && elev < 18000);
+    uint32_t top = wcsky_grad[0], hor = wcsky_grad[WCSKY_GRAD_COUNT - 1];
     for (int i = 0; i < 3; i++) {
-        int v = night[i] + ((day[i] - night[i]) * l) / 255;
-        int hv = v + (dusk ? 50 : 0) - (dusk && i == 2 ? 60 : 0);
-        if (i == 0) { sky_r = v << 16; horizon_r = hv << 16; }
-        if (i == 1) { sky_g = v << 16; horizon_g = hv << 16; }
-        if (i == 2) { sky_b = v << 16; horizon_b = hv << 16; }
+        int sh = i == 0 ? 16 : (i == 1 ? 8 : 0);
+        int tv = (int)(((top >> sh) & 255) * l / 255);
+        int hv = (int)(((hor >> sh) & 255) * l / 255);
+        if (dusk) hv += (i == 2) ? -60 : 50;
+        if (hv < 0) hv = 0;
+        if (hv > 255) hv = 255;
+        if (i == 0) { sky_r = tv << 16; horizon_r = hv << 16; }
+        if (i == 1) { sky_g = tv << 16; horizon_g = hv << 16; }
+        if (i == 2) { sky_b = tv << 16; horizon_b = hv << 16; }
     }
 }
 
