@@ -177,3 +177,16 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 ## Lot 0.1.597 (pkg et top)
 
 - Aucune ressource tierce ajoutee : l'interface en ligne de commande de `pkg` sur le depot VFS local, les paquets d'exemple `hello`/`demo` de `rootfs/var/lib/pkg/repo`, `src/user/top.c`, le test `rootfs/tmp/pkgtop.sh` et le scenario QEMU `pkgtop` sont du code original WindClone (MIT).
+
+
+## Lots 0.1.598 à 0.1.603 (cmd/batch, for/set/redirections/fichiers/registre/reseau)
+
+- Aucune ressource tierce ajoutee : l'extension de `src/kernel/ui/desktop/shell.c`
+  (interpréteur cmd/batch : `for /f`, expansion retardée, `set /a`, `goto`,
+  `call`, `exit /b`, chaînes `&&`/`||`, `attrib +A`, `xcopy`/`robocopy`,
+  `findstr /r`, `type` multi-fichiers, `reg` typé et ruche HKCU séparée,
+  `setx /m`, `net user`/`net localgroup`, `schtasks /run`), les attributs
+  archive de `tmpfs`/`vfs`/`disk`, les variables système de `settings.c`, les
+  scripts `rootfs/tmp/lot7..12*.bat`, les scénarios QEMU `lot7` à `lot12` de
+  `tools/tests/cmd-test.py` et la documentation `docs/system/CMD.md` sont du
+  code original WindClone (MIT).
