@@ -211,3 +211,10 @@ The repository root `CREDITS.md` keeps the general WindClone credits
   scripts `rootfs/tmp/lot7..12*.bat`, les scénarios QEMU `lot7` à `lot12` de
   `tools/tests/cmd-test.py` et la documentation `docs/system/CMD.md` sont du
   code original WindClone (MIT).
+
+
+## Lots applis et fidélité Windows 11 (0.1.608 à 0.1.613)
+
+- Aucune ressource propriétaire Microsoft ajoutée. Le code des onglets/profils du terminal, du flou Mica/Acrylique sur la bande de titre, du menu contextuel du bureau, du panneau Widgets et les scénarios QEMU `termwin`/`w11fid` sont des créations originales WindClone (MIT).
+- Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
+- Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
