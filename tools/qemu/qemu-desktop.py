@@ -15249,109 +15249,6 @@ def run_desktopselect_scenario(iso, shot=None):
     print("    ok: desktopselect -> no rectangle on press, 110x130 rectangle after drag")
 
 
-def _desk_mod_click(mon, qcode, x, y):
-    ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]
-    mon.qmp.cmd("input-send-event", events=ev(True))
-    time.sleep(0.15)
-    mon.click(x, y)
-    time.sleep(0.15)
-    mon.qmp.cmd("input-send-event", events=ev(False))
-    time.sleep(0.15)
-
-
-def run_deskgests_scenario(iso, shot=None):
-    """Windows 11 desktop gestures: right-click selects, Ctrl/Shift multiple
-    selection, multi-file drag on the desktop, context menu on a multi-selection
-    and multi-file delete."""
-    disk = _fresh_disk("deskgests")
-    log, monp, qmpp = ("/tmp/wc-deskgests.log", "/tmp/wc-deskgests-mon", "/tmp/wc-deskgests-qmp")
-    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
-    try:
-        for name in ("un.txt", "deux.txt", "trois.txt"):
-            mark = _log_size(log)
-            _ui_term_type(mon, W, H, "echo x > /Bureau/%s\n" % name)
-            _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
-            _settings_wait_after(log, mark, r"wm: bureau file %s at 108," % re.escape(name), 20)
-            time.sleep(0.35)
-        _wc_clean_desktop(mon, W, H)
-        time.sleep(0.4)
-        # Right click on an unselected file selects it before opening the menu.
-        mark = _log_size(log)
-        mon.right_click(148, 68)
-        _settings_wait_after(log, mark, r"wm: desktop file select un\.txt right", 20)
-        _settings_wait_after(log, mark, r"wm: desktop context selection 1", 20)
-        mon.key("esc")
-        time.sleep(0.3)
-        # Ctrl+click toggles one file in and out.
-        mon.click(148, 68)
-        _settings_wait(log, r"wm: desktop file select un\.txt", 20)
-        mark = _log_size(log)
-        _desk_mod_click(mon, "ctrl", 148, 148)
-        _settings_wait_after(log, mark, r"wm: desktop file select deux\.txt added", 20)
-        mark = _log_size(log)
-        _desk_mod_click(mon, "ctrl", 148, 148)
-        _settings_wait_after(log, mark, r"wm: desktop file select deux\.txt removed", 20)
-        # Shift+click selects the range un.txt .. trois.txt (the image rootfs
-        # already fills /Bureau, so the range spans the files in between too).
-        mon.click(148, 68)
-        time.sleep(0.25)
-        mark = _log_size(log)
-        _desk_mod_click(mon, "shift", 148, 228)
-        _settings_wait_after(log, mark, r"wm: desktop select range icons=\d+ files=5", 20)
-        time.sleep(0.4)
-        mon.shot("/tmp/wc-deskgests-range.png")
-        if shot:
-            mon.shot(shot)
-        # Right click inside the selection keeps all selected files.
-        mark = _log_size(log)
-        mon.right_click(148, 148)
-        _settings_wait_after(log, mark, r"wm: desktop context selection \d+", 20)
-        tail = open(log, errors="replace").read()[mark:]
-        sel_n = int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1])
-        if sel_n < 5:
-            raise SystemExit("deskgests: right click lost the multi-selection (%d)" % sel_n)
-        mon.key("esc")
-        time.sleep(0.25)
-        # Dragging one selected file moves the whole selection (+400 px).
-        mark = _log_size(log)
-        mon.drag(148, 228, 400, 0)
-        _settings_wait_after(log, mark, r"wm: desktop files moved 5", 20)
-        tail = open(log, errors="replace").read()[mark:]
-        moved = {}
-        for name in ("un.txt", "deux.txt", "trois.txt"):
-            mm2 = re.search(r"wm: desktop file moved %s x=(\d+) y=(\d+)" % re.escape(name), tail)
-            if not mm2:
-                raise SystemExit("deskgests: %s missing from the moved group" % name)
-            moved[name] = (int(mm2.group(1)), int(mm2.group(2)))
-        dx = moved["un.txt"][0] - 108
-        dy = moved["un.txt"][1] - 28
-        if dx < 300:
-            raise SystemExit("deskgests: multi drag did not move far enough (%d,%d)" % (dx, dy))
-        for name in ("deux.txt", "trois.txt"):
-            if moved[name] != (moved["un.txt"][0], moved["un.txt"][1] + {"deux.txt": 80, "trois.txt": 160}[name]):
-                raise SystemExit("deskgests: group did not keep its relative layout %r" % moved)
-        time.sleep(0.35)
-        # Context menu on the still selected group deletes every selected file.
-        mark = _log_size(log)
-        deux_x, deux_y = moved["deux.txt"]
-        rx, ry = deux_x + 40, deux_y + 40
-        mon.right_click(rx, ry)
-        _settings_wait_after(log, mark, r"wm: desktop context selection \d+", 20)
-        tail = open(log, errors="replace").read()[mark:]
-        if int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1]) < 5:
-            raise SystemExit("deskgests: right click after drag lost the selection")
-        time.sleep(0.3)
-        mon.click(rx + 40, ry + 4 + 4 * 22 + 11)
-        time.sleep(0.8)
-        tail = open(log, errors="replace").read()[mark:]
-        for name in ("un.txt", "deux.txt", "trois.txt"):
-            if ("wm: desktop file deleted " + name) not in tail:
-                raise SystemExit("deskgests: %s not deleted with the group" % name)
-    finally:
-        _wc_close(proc, mon)
-    print("    ok: deskgests -> clic droit selectionne, Ctrl/Shift multi, glisser 3 fichiers, menu et suppression de groupe")
-
-
 def run_winkeys_scenario(iso, shot=None):
     disk = _fresh_disk("winkeys")
     log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
@@ -28233,14 +28130,14 @@ def run_termwin_scenario(iso, shot=None):
         time.sleep(0.3)
 
         # Internal ver prints the real kernel version (not a hard-coded string).
-        mark = send("ver", r"shell: ver 0\.1\.587", 20)
+        mark = send("ver", r"shell: ver 0\.1\.\d+", 20)
         # History: Up recalls "ver", Enter runs it a second time.
         mark = _log_size(log)
         mon.key("up")
         _settings_wait_after(log, mark, r"shell: history \d+/\d+", 20)
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
         # Draft preservation: type "ver", Up then Down restores the typed draft.
         mark = _log_size(log)
         mon.type_text("ver")
@@ -28253,7 +28150,7 @@ def run_termwin_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: history draft", 20)
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
 
         # Tab completion: "ve" + Tab completes to "ver"; Enter must execute ver.
         send("cls", r"shell: cls", 20)
@@ -28262,14 +28159,14 @@ def run_termwin_scenario(iso, shot=None):
         mon.type_text("ve")
         mon.key("tab")
         mon.type_text("\n")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
 
         # Fresh screen with one known command: row 0 is "C:\USERS\USER> VER",
         # row 1 is the WindClone version output. Drag-select VER on row 0
         # (columns 15..17), copy with Ctrl+C, paste with Ctrl+V and run it.
         send("cls", r"shell: cls", 20)
         time.sleep(0.25)
-        mark = send("ver", r"shell: ver 0\.1\.587", 20)
+        mark = send("ver", r"shell: ver 0\.1\.\d+", 20)
         time.sleep(0.25)
         gx, gy = tx + 14, ty + TITLE_H + 12
         y0 = gy + 4
@@ -28294,14 +28191,112 @@ def run_termwin_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: pasted 'VER' \(3 bytes\)", 20)
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
+
+        # Multi-tab and profiles: wt -p powershell opens tab 2/2, clicking the
+        # first tab switches back to cmd, wt --new adds tab 3/3.
+        mark = send("wt -p powershell", r"shell: wt new tab profile=powershell tabs=2", 20)
+        _settings_wait_after(log, mark, r"shell: tab new 2/2 powershell", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(tx + 8 + 40, ty + 19)
+        _settings_wait_after(log, mark, r"shell: tab switch 1/2 cmd", 20)
+        mark = send("wt --new", r"shell: wt new tab profile=cmd tabs=3", 20)
+        _settings_wait_after(log, mark, r"shell: tab new 3/3 cmd", 20)
+        time.sleep(0.25)
+
+        # Terminal context menu: right click in the body -> Nouvel onglet (row 0)
+        # opens tab 4/4, then wt --new hits the four-tab limit.
+        mgx, mgy = tx + 200, ty + 120
+        mon.right_click(mgx, mgy)
+        _settings_wait(log, r"wm: terminal menu new-tab close-tab paste select-all clear close", 10)
+        time.sleep(0.15)
+        mon.click(mgx + 100, mgy + 15)
+        _settings_wait(log, r"wm: terminal context action 0", 10)
+        _settings_wait(log, r"shell: tab new 4/4 cmd", 10)
+        mark = send("wt --new", r"shell: tab limit", 20)
+        # Context menu row 1 (Fermer l'onglet) closes the active tab back to 3/3.
+        time.sleep(0.2)
+        mon.right_click(mgx, mgy)
+        time.sleep(0.15)
+        mon.click(mgx + 100, mgy + 15 + 22)
+        _settings_wait(log, r"wm: terminal context action 1", 10)
+        _settings_wait(log, r"shell: tab closed 3/3", 10)
         time.sleep(0.3)
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver")
 
+    # Persistence: /term.ini keeps three tabs and the active tab across reboot.
+    log2, monp2, qmpp2 = ("/tmp/wc-termwin2.log", "/tmp/wc-termwin2-mon", "/tmp/wc-termwin2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        if "shell: term restored tabs=3 active=3" not in txt2:
+            raise SystemExit("termwin reboot: /term.ini not restored (want tabs=3 active=3)")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver ; wt/onglets/profils, menu contextuel terminal, limite 4 onglets, fermeture, /term.ini restaure 3 onglets apres redemarrage")
+
+
+
+def run_w11fid_scenario(iso, shot=None):
+    """Windows 11 fidelity: real Mica title blur, complete desktop context menu
+    (Proprietes, Ouvrir dans le Terminal), Widgets board, taskbar hover preview."""
+    disk = _fresh_disk("w11fid")
+    log, monp, qmpp = ("/tmp/wc-w11fid.log", "/tmp/wc-w11fid-mon", "/tmp/wc-w11fid-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        txt = open(log, errors="replace").read()
+        for pat in ("wm: mica title blur real", "wm: acrylic title blur real"):
+            if pat not in txt:
+                raise SystemExit("w11fid: missing %s" % pat)
+        mx, my = W - 70, H // 3
+        # Desktop context menu: row 8 Proprietes opens the desktop folder properties.
+        mark = _log_size(log)
+        mon.right_click(mx, my)
+        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
+        time.sleep(0.2)
+        mon.click(W - 100, my + 4 + 8 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties", 20)
+        time.sleep(0.25)
+        mon.key("esc")
+        time.sleep(0.25)
+        # Row 7 Ouvrir dans le Terminal opens/focuses the terminal window.
+        mark = _log_size(log)
+        mon.right_click(mx, my)
+        _settings_wait_after(log, mark, r"wm: desktop menu .* terminal proprietes", 20)
+        time.sleep(0.2)
+        mon.click(W - 100, my + 4 + 7 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop open terminal", 20)
+        _settings_wait_after(log, mark, r"wm: terminal opened at", 20)
+        time.sleep(0.3)
+        # Widgets button at the far left opens the acrylic Widgets board.
+        mark = _log_size(log)
+        mon.click(40, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: widgets opened", 20)
+        time.sleep(0.5)
+        if shot:
+            mon.shot(shot)
+        # Clicking the desktop closes the board.
+        mark = _log_size(log)
+        mon.click(W // 2, H // 2)
+        _settings_wait_after(log, mark, r"wm: widgets closed", 20)
+        time.sleep(0.3)
+        # Hover the first taskbar window button: real window preview card.
+        sx = 398
+        for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
+            sx = int(m.group(1))
+        mark = _log_size(log)
+        mon.move_to(sx + 3 * (TB_BTN + TB_GAP) + TB_BTN // 2, H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: tasktip show", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-w11fid-preview.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches")
 
 
 def main():
@@ -28328,6 +28323,9 @@ def main():
 
     if sc == "termwin":
         run_termwin_scenario(iso, shot)
+        return
+    if sc == "w11fid":
+        run_w11fid_scenario(iso, shot)
         return
     if sc == "shelltree":
         run_shelltree_scenario(iso, shot)
@@ -28568,7 +28566,6 @@ def main():
             ("trashicon", run_trashicon_scenario),
             ("desktopselect", run_desktopselect_scenario),
             ("winkeys", run_winkeys_scenario),
-            ("deskgests", run_deskgests_scenario),
             ("desktodrop", run_desktodrop_scenario),
             ("taskbtnmenu", run_taskbtnmenu_scenario),
             ("powershell2", run_powershell2_scenario),

@@ -62,6 +62,20 @@ int shell_set_cwd(const char *path);
 /* Paint the grid at (x,y); `width` is for wrapping the input line. */
 void shell_draw(int x, int y, int width);
 
+/* Terminal tabs and profiles (0.1.604): up to four tabs with their own grid,
+ * title and profile (cmd / powershell), persisted in /term.ini. */
+int  shell_term_tab_count(void);
+int  shell_term_tab_active(void);
+const char *shell_term_tab_title(int i);
+int  shell_term_tab_width(int i);
+int  shell_term_tab_hit(int mx, int my, int left, int top, int right);
+void shell_term_tab_select(int i);
+void shell_term_new_tab(int profile);
+void shell_term_close_tab(int i);
+void shell_term_close_active(void);
+void shell_term_clear(void);
+void shell_term_select_all(void);
+
 /* True when the shell changed something (so the compositor can redraw). */
 int  shell_dirty(void);
 void shell_clear_dirty(void);

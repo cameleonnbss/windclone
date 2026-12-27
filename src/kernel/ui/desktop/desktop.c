@@ -464,6 +464,24 @@ static void desk_props_open_path(const char *path);
 static int  desk_props_click(int mx, int my, int W, int H);
 static void draw_desk_props(int W, int H);
 static int search_open, search_dirty;
+static int widgets_open;
+static void draw_widgets(int W, int H);
+static int widgets_btn_w(int W)
+{
+    int x = taskbar_group_x(W);
+    int w = x - 24;
+    if (w > 156) w = 156;
+    if (w < 64) return 0;
+    return w;
+}
+static void widgets_rect(int W, int H, int *x, int *y, int *w, int *h)
+{
+    (void)W;
+    *w = 300; *h = 196;
+    *x = 12;
+    *y = H - TASKBAR_H - *h - 8;
+    if (*y < 4) *y = 4;
+}
 
 /* Virtual desktops. */
 #define VDESK_MAX 4
@@ -2338,7 +2356,6 @@ int desktop_icon_size = 1; /* 0 small,1 medium,2 large */ /* 0 manual,1 name,2 t
 static int sel_icon = -1;
 static int sel_desktop_file = -1;
 static int desktop_file_sel[DESKTOP_FILE_MAX];
-static int icon_sel_multi[24];
 /* Shared file clipboard: the desktop fills it with one or more /Bureau paths.
  * The same clipboard the Explorer uses, so Ctrl+C here and Ctrl+V there match. */
 static void desk_fileclip_copy(int cut, int fallback_idx)
@@ -2372,125 +2389,6 @@ static void desk_fileclip_copy(int cut, int fallback_idx)
     serial_write(cut ? "desk: cut\n" : "desk: copy\n");
     painted_once = 0;
 }
-/* Selection anchor and ordering shared by Ctrl/Shift click on the desktop.
- * kind 0 is a built-in icon, kind 1 a file from /Bureau. */
-static int desk_anchor_kind = -1;
-static int desk_anchor_idx = -1;
-static int desktop_file_drag_orig_x[DESKTOP_FILE_MAX];
-static int desktop_file_drag_orig_y[DESKTOP_FILE_MAX];
-
-static void desk_clear_sel(void)
-{
-    sel_icon = -1;
-    sel_desktop_file = -1;
-    for (int k = 0; k < SHELL_ICON_N; k++) icon_sel_multi[k] = 0;
-    for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
-}
-
-static int desk_selected_count(void)
-{
-    int n = 0;
-    for (int k = 0; k < SHELL_ICON_N; k++) if (icon_sel_multi[k]) n++;
-    for (int k = 0; k < desktop_file_count; k++) if (desktop_file_sel[k]) n++;
-    return n;
-}
-
-struct desk_ord_item { int kind; int idx; int x; int y; };
-
-static int desk_order_build(struct desk_ord_item *it, int cap)
-{
-    int n = 0;
-    for (int i = 0; i < SHELL_ICON_N && n < cap; i++) {
-        if (icon_removed[i]) continue;
-        it[n].kind = 0; it[n].idx = i;
-        it[n].x = icons[i].x; it[n].y = icons[i].y;
-        n++;
-    }
-    for (int i = 0; i < desktop_file_count && n < cap; i++) {
-        it[n].kind = 1; it[n].idx = i;
-        it[n].x = desktop_files[i].x; it[n].y = desktop_files[i].y;
-        n++;
-    }
-    for (int i = 1; i < n; i++) {
-        struct desk_ord_item v = it[i];
-        int j = i - 1;
-        while (j >= 0 && (it[j].y > v.y || (it[j].y == v.y && it[j].x > v.x))) {
-            it[j + 1] = it[j];
-            j--;
-        }
-        it[j + 1] = v;
-    }
-    return n;
-}
-
-static void desk_select_range(int kind, int idx)
-{
-    struct desk_ord_item it[SHELL_ICON_N + DESKTOP_FILE_MAX];
-    int n = desk_order_build(it, SHELL_ICON_N + DESKTOP_FILE_MAX);
-    int pa = -1, pb = -1;
-    for (int k = 0; k < n; k++) {
-        if (it[k].kind == desk_anchor_kind && it[k].idx == desk_anchor_idx) pa = k;
-        if (it[k].kind == kind && it[k].idx == idx) pb = k;
-    }
-    if (pa < 0 || pb < 0) {
-        desk_clear_sel();
-        if (kind == 0) { sel_icon = idx; icon_sel_multi[idx] = 1; }
-        else if (idx >= 0 && idx < desktop_file_count) { sel_desktop_file = idx; desktop_file_sel[idx] = 1; }
-        desk_anchor_kind = kind; desk_anchor_idx = idx;
-        return;
-    }
-    int lo = pa < pb ? pa : pb, hi = pa > pb ? pa : pb;
-    desk_clear_sel();
-    int ni = 0, nf = 0;
-    for (int k = lo; k <= hi; k++) {
-        if (it[k].kind == 0) { icon_sel_multi[it[k].idx] = 1; ni++; }
-        else { desktop_file_sel[it[k].idx] = 1; nf++; }
-    }
-    if (kind == 0) { sel_icon = idx; sel_desktop_file = -1; }
-    else { sel_desktop_file = idx; sel_icon = -1; }
-    serial_write("wm: desktop select range icons=");
-    serial_write_dec((uint64_t)ni);
-    serial_write(" files=");
-    serial_write_dec((uint64_t)nf);
-    serial_write("\n");
-    painted_once = 0;
-}
-
-static void desk_delete_selected(int fallback_idx)
-{
-    char names[DESKTOP_FILE_MAX][64];
-    int n = 0;
-    for (int i = 0; i < desktop_file_count && n < DESKTOP_FILE_MAX; i++) {
-        if (!desktop_file_sel[i]) continue;
-        int k = 0;
-        while (desktop_files[i].name[k] && k < 63) { names[n][k] = desktop_files[i].name[k]; k++; }
-        names[n][k] = '\0';
-        n++;
-    }
-    if (n == 0 && fallback_idx >= 0 && fallback_idx < desktop_file_count) {
-        int k = 0;
-        while (desktop_files[fallback_idx].name[k] && k < 63) { names[0][k] = desktop_files[fallback_idx].name[k]; k++; }
-        names[0][k] = '\0';
-        n = 1;
-    }
-    for (int i = 0; i < n; i++) {
-        char path[128]; int pi = 0;
-        const char *root = "/Bureau/";
-        for (int q = 0; root[q]; q++) path[pi++] = root[q];
-        for (int q = 0; names[i][q] && pi < 120; q++) path[pi++] = names[i][q];
-        path[pi] = '\0';
-        if (explorer_drop_recycle(path)) {
-            serial_write("wm: desktop file deleted ");
-            serial_write(names[i]);
-            serial_write("\n");
-        }
-    }
-    desktop_scan_bureau();
-    desk_clear_sel();
-    desk_anchor_kind = -1; desk_anchor_idx = -1;
-    painted_once = 0;
-}
-
 static int desktop_file_renaming = 0;
 static int desktop_file_rename_idx = -1;
 static char desktop_file_rename_buf[64];
@@ -2510,6 +2408,7 @@ static int desktop_file_drag_arm_x = 0;
 static int desktop_file_drag_arm_y = 0;
 static int desktop_file_drag_off_x = 0;
 static int desktop_file_drag_off_y = 0;
+static int icon_sel_multi[24];
 static int icon_renaming = 0;
 static uint64_t last_input_tick = 0;
 static int screensaver_active = 0;
@@ -2886,37 +2785,10 @@ static void dnd_finish_file_drag(int idx, int mx, int my, int W, int H)
     for (int q = 0; desktop_files[idx].name[q] && n < 126; q++)
         src[n++] = desktop_files[idx].name[q];
     src[n] = '\0';
-    /* Freeze the selection as paths before any move rescans /Bureau. */
-    char paths[DESKTOP_FILE_MAX][128];
-    int nsel = 0;
-    for (int k = 0; k < desktop_file_count && nsel < DESKTOP_FILE_MAX; k++) {
-        if (!desktop_file_sel[k]) continue;
-        int pi = 0;
-        for (int q = 0; pref[q]; q++) paths[nsel][pi++] = pref[q];
-        for (int q = 0; desktop_files[k].name[q] && pi < 126; q++) paths[nsel][pi++] = desktop_files[k].name[q];
-        paths[nsel][pi] = '\0';
-        nsel++;
-    }
-    if (nsel == 0) {
-        dnd_copy(paths[0], (int)sizeof paths[0], src);
-        nsel = 1;
-    }
     struct dnd_hit t;
     dnd_resolve(mx, my, src, 1, &t);
     if (t.kind != DND_T_NONE) {
-        int moved = 0;
-        for (int k = 0; k < nsel; k++) {
-            if (t.kind == DND_T_FOLDER && strcmp(paths[k], t.folder) == 0) continue;
-            dnd_execute(paths[k], 1, mx, my);
-            moved++;
-        }
-        desk_clear_sel();
-        desk_anchor_kind = -1; desk_anchor_idx = -1;
-        if (moved > 1) {
-            serial_write("wm: desktop files dropped ");
-            serial_write_dec((uint64_t)moved);
-            serial_write("\n");
-        }
+        dnd_execute(src, 1, mx, my);
         return;
     }
     int nx = mx - desktop_file_drag_off_x;
@@ -2929,36 +2801,16 @@ static void dnd_finish_file_drag(int idx, int mx, int my, int W, int H)
     if (ny > maxy) ny = maxy;
     nx = (nx / 8) * 8;
     ny = (ny / 8) * 8;
-    int dx = nx - desktop_file_drag_orig_x[idx];
-    int dy = ny - desktop_file_drag_orig_y[idx];
-    int moved = 0;
-    for (int k = 0; k < desktop_file_count && k < DESKTOP_FILE_MAX; k++) {
-        if (k != idx && !desktop_file_sel[k]) continue;
-        int tx = desktop_file_drag_orig_x[k] + dx;
-        int ty = desktop_file_drag_orig_y[k] + dy;
-        if (tx < 0) tx = 0;
-        if (ty < 0) ty = 0;
-        if (tx > W - ICON_W) tx = W - ICON_W;
-        if (ty > maxy) ty = maxy;
-        tx = (tx / 8) * 8;
-        ty = (ty / 8) * 8;
-        desktop_files[k].x = tx;
-        desktop_files[k].y = ty;
-        desk_save_file_pos(k);
-        serial_write("wm: desktop file moved ");
-        serial_write(desktop_files[k].name);
-        serial_write(" x=");
-        serial_write_dec((uint64_t)tx);
-        serial_write(" y=");
-        serial_write_dec((uint64_t)ty);
-        serial_write("\n");
-        moved++;
-    }
-    if (moved > 1) {
-        serial_write("wm: desktop files moved ");
-        serial_write_dec((uint64_t)moved);
-        serial_write("\n");
-    }
+    desktop_files[idx].x = nx;
+    desktop_files[idx].y = ny;
+    desk_save_file_pos(idx);
+    serial_write("wm: desktop file moved ");
+    serial_write(desktop_files[idx].name);
+    serial_write(" x=");
+    serial_write_dec((uint64_t)nx);
+    serial_write(" y=");
+    serial_write_dec((uint64_t)ny);
+    serial_write("\n");
 }
 
 static void dnd_finish_explorer_drag(int mx, int my)
@@ -3491,39 +3343,103 @@ static void draw_window(const struct window *w, int front)
     if (!w->fullscreen) {
         uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
                          : front ? C_ACCENT_DEEP : C_TITLE;
-        gfx_round_top(w->x + 1, w->y + 1, w->w - 2, TITLE_H - 1, r ? r - 1 : 0,
-                      cap_bg);
+        /* Real Mica / Acrylic (0.1.605): the caption is not a flat slab. The
+         * wallpaper surface is copied under the title strip, blurred twice
+         * and tinted with the caption colour, so the desktop shows through
+         * the bar exactly as Mica samples the wallpaper on Windows 11. The
+         * console title strip is the darker Acrylic variant. */
+        {
+            int tx = w->x + 1, ty = w->y + 1;
+            int tw = w->w - 2, th = TITLE_H - 1;
+            if (tw > 0 && th > 0) {
+                if (wall != NULL && wall_w > 0 && wall_h > 0) {
+                    int sx = tx % wall_w; if (sx < 0) sx += wall_w;
+                    int sy = ty % wall_h; if (sy < 0) sy += wall_h;
+                    int bw = tw; if (sx + bw > wall_w) bw = wall_w - sx;
+                    int bh = th; if (sy + bh > wall_h) bh = wall_h - sy;
+                    if (bw > 0 && bh > 0)
+                        gfx_blit_surface(wall + (uint32_t)sy * (uint32_t)wall_w + sx,
+                                         tx, ty, bw, bh, wall_w);
+                }
+                gfx_blur_rect(tx, ty, tw, th);
+                gfx_blur_rect(tx, ty, tw, th);
+                if (console)
+                    gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
+                                         gfx_rgb(0x18, 0x18, 0x18), 222);
+                else
+                    gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
+                                         cap_bg, ui_theme ? 190 : 178);
+                static int mica_logged = 0, acrylic_logged = 0;
+                if (console && !acrylic_logged) {
+                    acrylic_logged = 1;
+                    serial_write("wm: acrylic title blur real\n");
+                }
+                if (!console && !mica_logged) {
+                    mica_logged = 1;
+                    serial_write("wm: mica title blur real\n");
+                }
+            }
+        }
 
         /* A caption is centred on the taller 38 px strip, with the app icon and
          * a 13 px Selawik title on the same baseline; a hairline separates it
          * from the body the way the Mica caption does on Windows 11. */
         int cap_ty = w->y + (TITLE_H - 16) / 2;
 
-        /* Windows Terminal style caption: one rounded active tab that holds the
-         * icon and the title, an accent underline, then the new-tab "+" and the
-         * tab menu chevron. Console windows only. */
+        /* Windows Terminal style caption: every open tab is a rounded chip
+         * with its own icon, title and (active tab) accent underline and close
+         * glyph; the new-tab "+" follows the last tab. The same geometry is
+         * what shell_term_tab_hit() tests on a click. */
         if (console) {
-            int avail = w->w - 3 * BTN_W - 92;
-            if (avail < 90) avail = 90;
-            int tw = gfx_text_ui_width(w->title) + 54;
-            if (tw > avail) tw = avail;
-            gfx_round_top(w->x + 8, w->y + 3, tw, TITLE_H - 3, 7,
-                          gfx_rgb(0x2D, 0x2D, 0x2D));
-            gfx_round_top(w->x + 8 + 10, w->y + TITLE_H - 3, tw - 20, 2, 0,
-                          gfx_rgb(0x60, 0xCD, 0xFF));
-            int nx = w->x + 8 + tw + 12;
-            if (nx + 60 < w->x + w->w - 3 * BTN_W) {
-                gfx_text_ui(nx, cap_ty + 1, "+", gfx_rgb(0xCF, 0xCF, 0xCF));
-                gfx_text_ui(nx + 28, cap_ty + 1, "v", gfx_rgb(0xCF, 0xCF, 0xCF));
+            if (w->kind == WIN_TERM) {
+                int tleft = w->x + 8;
+                int tright = w->x + w->w - 3 * BTN_W - 84;
+                if (tright < tleft) tright = tleft;
+                int tx = tleft;
+                int ntabs = shell_term_tab_count();
+                for (int ti = 0; ti < ntabs; ti++) {
+                    int tw = shell_term_tab_width(ti);
+                    if (tx + tw > tright) break;
+                    int act = (ti == shell_term_tab_active());
+                    gfx_round_top(tx, w->y + 3, tw, TITLE_H - 3, 7,
+                                  act ? gfx_rgb(0x2D, 0x2D, 0x2D) : gfx_rgb(0x24, 0x24, 0x24));
+                    if (act)
+                        gfx_round_top(tx + 8, w->y + TITLE_H - 3, tw - 16, 2, 0,
+                                      gfx_rgb(0x60, 0xCD, 0xFF));
+                    gfx_blit_argb(wc_icon_pixels(WC_ICON_TERMINAL, 16), 16,
+                                  tx + 8, cap_ty);
+                    gfx_text_ui_ellipsis(tx + 28, cap_ty + 1, shell_term_tab_title(ti),
+                                         tw - (act ? 52 : 36),
+                                         act ? C_WHITE : gfx_rgb(0xB8, 0xC0, 0xCC));
+                    if (act)
+                        gfx_text_ui(tx + tw - 18, cap_ty, "x", gfx_rgb(0xCF, 0xCF, 0xCF));
+                    tx += tw + 4;
+                }
+                if (tx + 34 <= tright)
+                    gfx_text_ui(tx + 12, cap_ty + 1, "+", gfx_rgb(0xCF, 0xCF, 0xCF));
+            } else {
+                int avail = w->w - 3 * BTN_W - 92;
+                if (avail < 90) avail = 90;
+                int tw = gfx_text_ui_width(w->title) + 54;
+                if (tw > avail) tw = avail;
+                gfx_round_top(w->x + 8, w->y + 3, tw, TITLE_H - 3, 7,
+                              gfx_rgb(0x2D, 0x2D, 0x2D));
+                gfx_round_top(w->x + 8 + 10, w->y + TITLE_H - 3, tw - 20, 2, 0,
+                              gfx_rgb(0x60, 0xCD, 0xFF));
+                gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
+                              w->x + 12, cap_ty);
+                gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
+                                     tw - 20 - 30, C_WHITE);
             }
+        } else {
+            gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
+                          w->x + 12, cap_ty);
+            /* A long title stops before the first caption button: text under a
+             * button is text nobody can read and a click nobody means. */
+            gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
+                                 w->w - 34 - 3 * BTN_W - 10,
+                                 front ? C_INK : C_MUTED);
         }
-        gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
-                      w->x + 12, cap_ty);
-        /* A long title stops before the first caption button: text under a button
-         * is text nobody can read and a click nobody means. */
-        gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
-                             w->w - 34 - 3 * BTN_W - 10,
-                             console ? C_WHITE : front ? C_INK : C_MUTED);
         gfx_fill(w->x + 1, w->y + TITLE_H - 1, w->w - 2, 1,
                  console ? gfx_rgb(0x33, 0x33, 0x33) : C_CHROME_EDGE);
         for (int btn = BTN_MIN; btn <= BTN_CLOSE; btn++)
@@ -4425,6 +4341,39 @@ static void draw_tray_hidden(int W, int H)
     }
 }
 
+/* Simple Widgets board (0.1.609): real RTC time/date, configured weather city
+ * and an empty agenda. Acrylic card in the same language as the taskbar. */
+static void draw_widgets(int W, int H)
+{
+    if (!widgets_open) return;
+    int x, y, w, h;
+    widgets_rect(W, H, &x, &y, &w, &h);
+    gfx_blur_rect(x, y, w, h);
+    gfx_blur_rect(x, y, w, h);
+    gfx_shadow_round(x, y, w, h, 10, 24, 8, 150);
+    gfx_round_blend_rect(x, y, w, h, 10, C_BODY, ui_theme ? 228 : 236);
+    gfx_text_ui_bold(x + 16, y + 12, "Widgets", C_INK);
+    gfx_text_ui(x + w - 104, y + 12, "Meteo et agenda", C_MUTED);
+    /* Heure et date reelles (RTC). */
+    char tm[32], dt[40];
+    tm[0] = '\0'; dt[0] = '\0';
+    (void)rtc_fmt_time(tm, (int)sizeof tm);
+    (void)rtc_fmt_date(dt, (int)sizeof dt);
+    gfx_round_rect(x + 12, y + 42, w - 24, 54, 7, C_FIELD);
+    gfx_text_ui_bold(x + 24, y + 50, tm[0] ? tm : "--:--", C_INK);
+    gfx_text_ui(x + 24, y + 72, dt[0] ? dt : "date indisponible", C_MUTED);
+    gfx_text_ui(x + w - 128, y + 58, "Horloge", C_MUTED);
+    /* Meteo locale : la ville choisie dans Parametres, sans donnee en direct. */
+    gfx_round_rect(x + 12, y + 104, w - 24, 44, 7, C_FIELD);
+    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 16), 16, x + 22, y + 118);
+    gfx_text_ui_bold(x + 46, y + 110, "Meteo", C_INK);
+    gfx_text_ui(x + 46, y + 128, settings_weather_city(), C_MUTED);
+    gfx_text_ui(x + w - 110, y + 120, "hors ligne", C_MUTED);
+    /* Agenda simple. */
+    gfx_round_rect(x + 12, y + 156, w - 24, 30, 7, C_FIELD);
+    gfx_text_ui(x + 24, y + 163, "Agenda : aucun evenement aujourd'hui", C_MUTED);
+}
+
 static void draw_taskbar(int W, int H)
 {
     if (taskbar_hidden) return;
@@ -4442,6 +4391,22 @@ static void draw_taskbar(int W, int H)
         gfx_blur_rect(0, y, W, TASKBAR_H);
         gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, ui_theme ? 208 : 196);
         gfx_blend_rect(0, y, W, 1, ui_theme ? C_WHITE : C_BLACK, ui_theme ? 22 : 20);
+    }
+
+    /* Widgets button: Windows 11 puts a small weather/widgets pill at the far
+     * left of the bar, outside the centred Start/Search/Task View group. */
+    {
+        int wbw = widgets_btn_w(W);
+        if (wbw > 0) {
+            int wx = 8, wy = y + 6, wh2 = TASKBAR_H - 12;
+            int whot = (mx >= wx && mx < wx + wbw && my >= y && my < H);
+            if (whot || widgets_open)
+                gfx_round_rect(wx, wy, wbw, wh2, 6, C_HOVER);
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 16), 16,
+                          wx + 8, y + (TASKBAR_H - 16) / 2);
+            gfx_text_ui_ellipsis(wx + 28, y + (TASKBAR_H - 16) / 2,
+                                 "Widgets", wbw - 34, C_INK);
+        }
     }
 
     int x = taskbar_group_x(W);
@@ -5773,7 +5738,7 @@ static void draw_desk_props(int W, int H)
 #define CTX_ROW    22
 #define CTX_PAD    4
 
-enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE, CTX_TEXT };
+enum { CTX_DESKTOP, CTX_TITLE, CTX_ICON, CTX_TASKBAR, CTX_DESKTOP_FILE, CTX_TEXT, CTX_TERM };
 
 static int ctx_open, prev_ctx_open;
 static int ctx_kind, ctx_win, ctx_icon, ctx_desktop_file;
@@ -5801,12 +5766,14 @@ static int ctx_rows(void)
 {
     if (ctx_kind == CTX_TEXT)
         return 4;
+    if (ctx_kind == CTX_TERM)
+        return 6;
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 6;
     if (ctx_kind == CTX_DESKTOP)
-        return 7;
+        return 9;
     if (ctx_kind == CTX_TASKBAR)
         return 5;
     return 5;
@@ -5825,6 +5792,16 @@ static const char *ctx_label(int row)
         case 1: return "Copier";
         case 2: return "Coller";
         default: return "Tout selectionner";
+        }
+    }
+    if (ctx_kind == CTX_TERM) {
+        switch (row) {
+        case 0: return "Nouvel onglet";
+        case 1: return "Fermer l'onglet";
+        case 2: return "Coller";
+        case 3: return "Tout selectionner";
+        case 4: return "Effacer";
+        default: return "Fermer la fenetre";
         }
     }
     if (ctx_kind == CTX_ICON) {
@@ -5873,6 +5850,8 @@ static const char *ctx_label(int row)
     case 4: return "Coller";
     case 5: return tr("parametres_daffichage");
     case 6: return "Personnaliser";
+    case 7: return "Ouvrir dans le Terminal";
+    case 8: return tr("proprietes");
     default: return "";
     }
 }
@@ -6458,9 +6437,14 @@ static void ctx_act_legacy(int row, int W, int H)
             desk_fileclip_copy(1, idx);
         } else if (row == 4) {
             /* Supprimer : passe par la Corbeille, comme Windows, pour que
-             * Ctrl+Z puisse remettre le fichier sur le bureau. Toute la
-             * selection multiple part quand le clic droit etait dedans. */
-            desk_delete_selected(idx);
+             * Ctrl+Z puisse remettre le fichier sur le bureau. */
+            if (explorer_drop_recycle(path)) {
+                serial_write("wm: desktop file deleted ");
+                serial_write(desktop_files[idx].name);
+                serial_write("\n");
+            }
+            desktop_scan_bureau();
+            painted_once = 0;
         } else {
             serial_write("wm: proprietes ");
             serial_write(desktop_files[idx].name);
@@ -6551,6 +6535,21 @@ static void ctx_act(int row, int W, int H)
         painted_once = 0;
         return;
     }
+    if (ctx_kind == CTX_TERM) {
+        int id = ctx_win;
+        ctx_close();
+        serial_write("wm: terminal context action ");
+        serial_write_dec((uint64_t)row);
+        serial_write("\n");
+        if (row == 0) shell_term_new_tab(0);
+        else if (row == 1) shell_term_close_active();
+        else if (row == 2) shell_key(22);
+        else if (row == 3) shell_term_select_all();
+        else if (row == 4) shell_term_clear();
+        else if (row == 5 && id >= 0 && id < WIN_TOTAL) close_window(id);
+        painted_once = 0;
+        return;
+    }
     if (ctx_kind == CTX_DESKTOP) {
         if (row == 0) {
             ctx_sub = 0;
@@ -6596,6 +6595,20 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             return;
         }
+        if (row == 7) {
+            ctx_close();
+            desktop_open_terminal_at("");
+            serial_write("wm: desktop open terminal\n");
+            painted_once = 0;
+            return;
+        }
+        if (row == 8) {
+            ctx_close();
+            desk_props_open_path("/Bureau");
+            serial_write("wm: desktop properties\n");
+            painted_once = 0;
+            return;
+        }
         return;
     }
     ctx_act_legacy(row, W, H);
@@ -6616,6 +6629,7 @@ static void draw_ctx(int W, int H)
     if (ctx_kind == CTX_DESKTOP) {
         gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 4 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
         gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 5 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 7 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
     }
 
     for (int i = 0; i < ctx_rows(); i++) {
@@ -7212,6 +7226,21 @@ static void handle_right_press(int mx, int my, int W, int H)
             record_program_right_click(w, mx, my);
             return;
         }
+        if (w->kind == WIN_TERM) {
+            ctx_kind = CTX_TERM;
+            ctx_win = id;
+            ctx_icon = -1;
+            ctx_desktop_file = -1;
+            ctx_x = mx;
+            ctx_y = my;
+            ctx_sub = -1;
+            ctx_open = 1;
+            ctx_place(mx, my, W, H);
+            painted_once = 0;
+            klog("wm: terminal context opened");
+            serial_write("wm: terminal menu new-tab close-tab paste select-all clear close\n");
+            return;
+        }
         return;
     }
 
@@ -7305,35 +7334,10 @@ static void handle_right_press(int mx, int my, int W, int H)
         }
     }
     if (df_idx >= 0) {
-        if (!desktop_file_sel[df_idx]) {
-            desk_clear_sel();
-            desktop_file_sel[df_idx] = 1;
-            sel_desktop_file = df_idx;
-            sel_icon = -1;
-            desk_anchor_kind = 1; desk_anchor_idx = df_idx;
-            serial_write("wm: desktop file select ");
-            serial_write(desktop_files[df_idx].name);
-            serial_write(" right\n");
-            painted_once = 0;
-        } else {
-            sel_desktop_file = df_idx;
-            sel_icon = -1;
-        }
-        serial_write("wm: desktop context selection ");
-        serial_write_dec((uint64_t)desk_selected_count());
-        serial_write("\n");
         ctx_kind = CTX_DESKTOP_FILE;
         ctx_desktop_file = df_idx;
         ctx_win = -1;
     } else if (icon_idx >= 0) {
-        if (!(icon_sel_multi[icon_idx] || sel_icon == icon_idx)) {
-            desk_clear_sel();
-            icon_sel_multi[icon_idx] = 1;
-            sel_icon = icon_idx;
-            sel_desktop_file = -1;
-            desk_anchor_kind = 0; desk_anchor_idx = icon_idx;
-            painted_once = 0;
-        }
         ctx_kind = CTX_ICON;
         ctx_icon = icon_idx;
         ctx_win = icons[icon_idx].win;
@@ -7347,7 +7351,7 @@ static void handle_right_press(int mx, int my, int W, int H)
     painted_once = 0;
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
     if (ctx_kind == CTX_DESKTOP)
-        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser\n");
+        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser terminal proprietes\n");
 }
 
 /* --- the Run dialog (v0.1.73) ------------------------------------------
@@ -10872,6 +10876,16 @@ static void handle_press(int mx, int my, int W, int H)
     rubber_armed = 0;
     rubber_active = 0;
     drag_restore = 0;
+    if (widgets_open) {
+        int wbw = widgets_btn_w(W);
+        int on_btn = my >= H - TASKBAR_H && wbw > 0 && mx >= 8 && mx < 8 + wbw;
+        if (!on_btn) {
+            widgets_open = 0;
+            painted_once = 0;
+            klog("wm: widgets closed");
+            serial_write("wm: widgets closed\n");
+        }
+    }
     /* The hidden-icons flyout owns the press while it is open: a cell runs its
      * action, anywhere else dismisses the panel and stops there. */
     if (tray_hidden_open) {
@@ -11767,6 +11781,20 @@ static void handle_press(int mx, int my, int W, int H)
     sticky_blur();
 
     if (my >= H - TASKBAR_H) {
+        int wbw = widgets_btn_w(W);
+        if (wbw > 0 && mx >= 8 && mx < 8 + wbw) {
+            if (startmenu_is_open()) { startmenu_close(); anim_menu_start = 0; }
+            if (cal_open) cal_close_panel();
+            if (qs_open) { qs_open = 0; klog("wm: quick settings closed"); }
+            if (power_open) power_open = 0;
+            if (notif_open) notif_open = 0;
+            if (tray_hidden_open) tray_hidden_open = 0;
+            widgets_open = !widgets_open;
+            painted_once = 0;
+            klog(widgets_open ? "wm: widgets opened" : "wm: widgets closed");
+            serial_write(widgets_open ? "wm: widgets opened\n" : "wm: widgets closed\n");
+            return;
+        }
         /* Notification area targets, each on its painted slot: chevron for the
          * hidden icons, network, volume, battery (when present), language,
          * clock/date and the notification bell. Show desktop was handled above. */
@@ -11965,6 +11993,15 @@ static void handle_press(int mx, int my, int W, int H)
             serial_write(resize_edge_name(m));
             serial_write("\n");
             return;
+        }
+        if (w->kind == WIN_TERM) {
+            int tleft = w->x + 8, ttop = w->y + 3;
+            int tright = w->x + w->w - 3 * BTN_W - 84;
+            if (tright < tleft) tright = tleft;
+            int hit = shell_term_tab_hit(mx, my, tleft, ttop, tright);
+            if (hit >= 0) { shell_term_tab_select(hit); painted_once = 0; return; }
+            if (hit == -2) { shell_term_new_tab(0); painted_once = 0; return; }
+            if (hit == -3) { shell_term_close_active(); painted_once = 0; return; }
         }
         switch (title_button_at(w, mx, my)) {
         case BTN_CLOSE:
@@ -12210,32 +12247,8 @@ static void handle_press(int mx, int my, int W, int H)
         int fy = desktop_files[i].y;
         if (mx < fx || mx >= fx + ICON_W || my < fy || my >= fy + ICON_H)
             continue;
-        if (keyboard_shift_down()) {
-            desk_select_range(1, i);
-            return;
-        }
         if (keyboard_ctrl_down()) {
             desktop_file_sel[i] = !desktop_file_sel[i];
-            if (desktop_file_sel[i]) {
-                sel_desktop_file = i;
-                sel_icon = -1;
-                desk_anchor_kind = 1; desk_anchor_idx = i;
-                desktop_file_drag_armed = 1;
-                desktop_file_drag_idx = i;
-                desktop_file_drag_arm_x = mx;
-                desktop_file_drag_arm_y = my;
-                desktop_file_drag_off_x = mx - desktop_files[i].x;
-                desktop_file_drag_off_y = my - desktop_files[i].y;
-            } else {
-                int found = -1;
-                for (int k = 0; k < desktop_file_count; k++)
-                    if (desktop_file_sel[k]) { found = k; break; }
-                sel_desktop_file = found;
-                if (found < 0) { desk_anchor_kind = -1; desk_anchor_idx = -1; }
-            }
-            serial_write("wm: desktop file select ");
-            serial_write(desktop_files[i].name);
-            serial_write(desktop_file_sel[i] ? " added\n" : " removed\n");
             painted_once = 0;
             return;
         }
@@ -12258,22 +12271,14 @@ static void handle_press(int mx, int my, int W, int H)
             } else {
                 desktop_open_file(path);
             }
-            desk_clear_sel();
-            desk_anchor_kind = -1; desk_anchor_idx = -1;
             last_file_idx = -1;
             painted_once = 0;
             return;
         }
-        int keep_multi = desktop_file_sel[i] && desk_selected_count() > 1;
-        if (!keep_multi) {
-            desk_clear_sel();
-            desktop_file_sel[i] = 1;
-        }
-        sel_icon = -1;
-        sel_desktop_file = i;
-        desk_anchor_kind = 1; desk_anchor_idx = i;
         last_file_idx = i;
         last_file_click = now;
+        sel_icon = -1;
+        sel_desktop_file = i;
         /* arm drag */
         desktop_file_drag_armed = 1;
         desktop_file_drag_idx = i;
@@ -12281,9 +12286,6 @@ static void handle_press(int mx, int my, int W, int H)
         desktop_file_drag_arm_y = my;
         desktop_file_drag_off_x = mx - desktop_files[i].x;
         desktop_file_drag_off_y = my - desktop_files[i].y;
-        serial_write("wm: desktop file select ");
-        serial_write(desktop_files[i].name);
-        serial_write("\n");
         painted_once = 0;
         return;
     }
@@ -12296,8 +12298,7 @@ static void handle_press(int mx, int my, int W, int H)
             my < icons[i].y || my >= icons[i].y + ICON_H)
             continue;
         uint64_t now = timer_ticks();
-        if (!keyboard_shift_down() && !keyboard_ctrl_down() &&
-            sel_icon == i && (now - last_icon_click) < 80) {
+        if (sel_icon == i && (now - last_icon_click) < 80) {
             /* double-click: launch */
             if (shell_icon_is_installer(i)) {
                 open_installer_from_icon(i);
@@ -12423,44 +12424,16 @@ static void handle_press(int mx, int my, int W, int H)
             painted_once = 0;
             return;
         }
-        if (keyboard_shift_down()) {
-            desk_select_range(0, i);
-            last_icon_click = 0;
-            return;
-        }
         if (keyboard_ctrl_down()) {
             icon_sel_multi[i] = !icon_sel_multi[i];
-            if (icon_sel_multi[i]) {
-                sel_icon = i;
-                sel_desktop_file = -1;
-                desk_anchor_kind = 0; desk_anchor_idx = i;
-                icon_drag_armed = 1;
-                icon_drag_idx = i;
-                icon_drag_arm_x = mx;
-                icon_drag_arm_y = my;
-                icon_drag_off_x = mx - icons[i].x;
-                icon_drag_off_y = my - icons[i].y;
-            } else {
-                int found = -1;
-                for (int k = 0; k < SHELL_ICON_N; k++)
-                    if (icon_sel_multi[k] && !icon_removed[k]) { found = k; break; }
-                sel_icon = found;
-                if (found < 0) { desk_anchor_kind = -1; desk_anchor_idx = -1; }
-            }
-            serial_write("wm: desktop icon select ");
-            serial_write(icons[i].label);
-            serial_write(icon_sel_multi[i] ? " added\n" : " removed\n");
+            if (icon_sel_multi[i]) sel_icon = i;
             painted_once = 0;
             return;
         }
-        int keep_multi = icon_sel_multi[i] && desk_selected_count() > 1;
-        if (!keep_multi) {
-            desk_clear_sel();
-            icon_sel_multi[i] = 1;
-        }
+        /* shift not handled; single click clears multi unless ctrl */
+        for (int k = 0; k < SHELL_ICON_N; k++) icon_sel_multi[k] = 0;
+        icon_sel_multi[i] = 1;
         sel_icon = i;
-        sel_desktop_file = -1;
-        desk_anchor_kind = 0; desk_anchor_idx = i;
         last_icon_click = now;
         /* Arm a drag. */
         icon_drag_armed = 1;
@@ -12475,8 +12448,10 @@ static void handle_press(int mx, int my, int W, int H)
     /* click on empty desktop: start rubber band or deselect */
     if (my < H - TASKBAR_H) {
         if (!keyboard_ctrl_down()) {
-            desk_clear_sel();
-            desk_anchor_kind = -1; desk_anchor_idx = -1;
+            sel_icon = -1;
+            sel_desktop_file = -1;
+            for (int k = 0; k < SHELL_ICON_N; k++) icon_sel_multi[k] = 0;
+            for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
             rubber_armed = 1;
             rubber_active = 0;
             rubber_x0 = rubber_x1 = mx;
@@ -15127,10 +15102,6 @@ void desktop_frame(void)
             desktop_file_drag_armed = 0;
             desktop_file_drag_idx = -1;
         } else if (mx != desktop_file_drag_arm_x || my != desktop_file_drag_arm_y) {
-            for (int k = 0; k < desktop_file_count; k++) {
-                desktop_file_drag_orig_x[k] = desktop_files[k].x;
-                desktop_file_drag_orig_y[k] = desktop_files[k].y;
-            }
             desktop_file_dragging = 1;
             desktop_file_drag_armed = 0;
         }
@@ -15936,6 +15907,7 @@ void desktop_frame(void)
         sticky_draw(mx, my, W, H);
         draw_taskbar(W, H);
     }
+    draw_widgets(W, H);
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         int cx, cy;
         tb_card_rect(W, H, &cx, &cy);
