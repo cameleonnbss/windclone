@@ -41,6 +41,12 @@ for prog in js hello motd ls cat echo tick spin exit waiter bell reaper vanish w
     fi
     cp "build/$prog" "$STAGE/bin/$prog"
 done
+# /bin/java is built as build/jvm (the source file is jvm.cpp).
+if [ -f build/jvm ]; then
+    cp build/jvm "$STAGE/bin/java"
+else
+    echo "[mkinitrd] WARNING: build/jvm is missing, /bin/java will not exist" >&2
+fi
 
 # Shared library loaded by the kernel at startup (v0.1.514).
 mkdir -p "$STAGE/lib"
@@ -87,6 +93,10 @@ fi
 if [ -d lib/js ]; then
     mkdir -p "$STAGE/lib/js"
     cp lib/js/*.js "$STAGE/lib/js/"
+fi
+if [ -d lib/java ]; then
+    mkdir -p "$STAGE/lib/java"
+    cp lib/java/*.jar "$STAGE/lib/java/"
 fi
 if [ -d lib/python ]; then
     mkdir -p "$STAGE/lib/python"

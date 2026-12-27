@@ -592,3 +592,22 @@ minimales), `tools/assets/mkbearssl_roots.py`, regles Makefile
 Les captures `captures/navigateur-0.1.642-*.png` et le journal
 `captures/navigateur-0.1.642-qemu-journal.txt` proviennent de QEMU sur l'ISO
 0.1.640 reconstruite avec ces composants.
+
+## Lot 7 Langages (0.1.641 à 0.1.645)
+
+Tout le code de ce lot est écrit pour ce dépôt (MIT), sauf les composants déjà
+crédités ci-dessus qui sont réutilisés tels quels :
+
+| Contenu | Origine | Licence |
+| --- | --- | --- |
+| `src/kernel/rust/wc_css.rs` (sélecteurs, couleurs, entités HTML), thème `/etc/theme.css` | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/kernel/include/htmlui.hpp`, `src/kernel/ui/desktop/htmlui.cpp`, `htmlui_kernel.cpp` : moteur HTML/CSS C++ (HtmlDoc) pour connexion, Paramètres, widgets et aide HTML | Équipe WindClone, écrit pour ce dépôt | MIT |
+| `src/user/js.c` (`/bin/js`), `lib/js/*.js` (jsonfmt, findword, stats) | Équipe WindClone ; moteur **Duktape** déjà crédité ci-dessus (déjà embarqué pour le navigateur), portage freestanding et scripts outils maison | MIT |
+| `src/kernel/arch/x86/string_asm.asm` (memmove arrière par mots de 8 octets) et mesure `src/kernel/arch/x86/asmproof.c` | Équipe WindClone | MIT |
+| `src/user/jvm.cpp` (`/bin/java`) : machine Java libre maison (lecture ZIP/JAR via `src/user/inflate.h` maison, pool de constantes, interpréteur de bytecode, natifs System.out/PrintStream/StringBuilder, concat `makeConcatWithConstants`, arguments) | Équipe WindClone, écrit pour ce dépôt ; aucune ligne reprise d'OpenJDK ou d'une autre JVM | MIT |
+| `tools/java/PrimeCount.java`, `tools/java/ArgsInfo.java` et jars `lib/java/primecount.jar`, `lib/java/argsinfo.jar` (outils internes en Java) | Sources WindClone (MIT) compilées avec **Eclipse Temurin JDK 17** (`javac`/`jar`), outil de compilation uniquement, non distribué dans l'ISO ; les jars livrés contiennent uniquement nos classes (pas de bibliothèque tierce) | MIT |
+| Fichiers de test `rootfs/etc/wc-langues.json` | Équipe WindClone | MIT |
+
+Aucune bibliothèque tierce nouvelle n'est ajoutée à l'ISO pour ce lot : le
+moteur JavaScript est Duktape (déjà crédité), le décodeur DEFLATE des jars est
+`src/user/inflate.h` (code maison), et la JVM est un interpréteur original.

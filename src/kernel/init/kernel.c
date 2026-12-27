@@ -1182,6 +1182,18 @@ void kmain_c(void)
                         panic("js: cannot create /bin/sh process (js tools)");
                     proc_run_all();
                     serial_write("step: js ok (Duktape /bin/js tool scripts: stats, findword, jsonfmt)\n");
+                    /* Java: /bin/java is a small free JVM in C++ that runs
+                     * real javac/jar .jar archives from /lib/java. */
+                    serial_write("java: machine Java libre (classfile + jar) via /bin/java\n");
+                    const char *sh6_argv[3] = {
+                        "sh", "-c",
+                        "/bin/java -jar /lib/java/primecount.jar"
+                        " && /bin/java -jar /lib/java/argsinfo.jar WindClone Java"
+                    };
+                    if (proc_create("/bin/sh", 3, sh6_argv, 0) < 0)
+                        panic("java: cannot create /bin/sh process (java tools)");
+                    proc_run_all();
+                    serial_write("step: java ok (JVM /bin/java, jars primecount et argsinfo)\n");
                 }
 
                 /* Phase 5's real prize: two programs alive at the same time.

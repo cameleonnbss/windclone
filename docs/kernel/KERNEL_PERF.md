@@ -718,3 +718,20 @@ inchangée. Le boot mesure les deux implémentations dans le même lancement
 cycles/appel pour la boucle d'octets contre 8672 pour la nouvelle version,
 soit 83 % de gain (`asmbench: memmove 4096B ... gain=83%`). Le selftest couvre
 tous les chevauchements de 0 à 257 octets et un décalage de 5 octets.
+
+## Lot 7 — Java : /bin/java, machine libre maison (0.1.645)
+
+`src/user/jvm.cpp` est une petite machine Java en C++ freestanding, liée comme
+programme utilisateur C++ (`/bin/java`). Elle lit les vrais `.jar` produits par
+`javac`/`jar` (répertoire central ZIP, entrées STORED et DEFLATED via
+`inflate.h`), lit `Main-Class` dans `META-INF/MANIFEST.MF`, analyse le
+classfile (pool de constantes, méthodes, attribut `Code`, `BootstrapMethods`),
+et interprète le sous-ensemble bytecode des outils : entiers, comparaisons et
+branches, boucles, `invokestatic` dans la classe principale, `getstatic
+System.out`, `PrintStream.print/println`, `StringBuilder`, `arraylength`/
+`aaload`, et la concaténation moderne `invokedynamic makeConcatWithConstants`.
+Les jars livrés dans `/lib/java` sont `primecount.jar` (46 nombres premiers
+jusqu'à 200) et `argsinfo.jar` (affiche les arguments), compilés avec le JDK 17
+puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
+`java argsinfo: argc = 2`, `arg: WindClone`, `arg: Java`, marqueurs ajoutés à
+`tools/tests/test-python.py`.

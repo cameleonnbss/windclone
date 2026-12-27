@@ -53,7 +53,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/js build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget
+USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -434,6 +434,15 @@ build/expr.o: src/user/expr.cpp src/user/cxx/runtime.hpp src/user/cxx/expr_core.
 
 build/expr: build/expr.o build/cxx_runtime.o linkers/user.ld
 	$(CXX) $(ULDFLAGS) -o $@ build/expr.o build/cxx_runtime.o \
+	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
+
+# /bin/java (v0.1.645): machine Java libre en C++ (classfile + jar, userland).
+build/jvm.o: src/user/jvm.cpp src/user/inflate.h src/user/cxx/runtime.hpp $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+build/jvm: build/jvm.o build/cxx_runtime.o linkers/user.ld
+	$(CXX) $(ULDFLAGS) -o $@ build/jvm.o build/cxx_runtime.o \
 	    $(CXX_SUPCXX) $(CXX_EH) $(CXX_LIBGCC)
 
 # MicroPython (vendored, MIT) for ring-3 Python scripts: /bin/mpy. The
@@ -890,7 +899,7 @@ test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/ci/boot-check.py windclone.iso 120
 
-build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py) $(wildcard lib/js/*.js) $(wildcard lib/java/*.jar)
 	@mkdir -p build
 	./tools/build/mkinitrd.sh $(INITRD)
 
