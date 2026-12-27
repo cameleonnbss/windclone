@@ -89,6 +89,36 @@ est visible.
   fournissent ni mise en page ni peinture. Evaluation inchangee, aucun code
   tiers ajoute.
 
+- 0.1.621 : rejeu des dix scenarios navigateur sur `main` (0.1.603) et
+  correction des ecarts reels, sans baisser aucun seuil :
+  `browser: navigate/back/forward/reload` sont journalises avant la lecture
+  du cache disque (un retour vers une page en cache ne disait plus
+  `browser: back`, scenario `browserreal` desormais vert) ; Ctrl+clic et
+  Maj+clic sur un lien ouvrent de nouveau un onglet d'arriere-plan / une
+  nouvelle fenetre (`click_mods` etait remis a zero avant `gfx_click` depuis
+  la refonte 0.1.586) ; la lecture en flux YouTube ne brule plus le budget
+  CPU du processus. Cause principale : le filtre serie du noyau
+  (`serial_filtered`, `src/kernel/fs/vfs.c`) parcourait chaque octet RGB24
+  des trames d'image a chaque `write(1)` (7,6 Mo/s a 25 i/s) et ce temps
+  etait charge a l'auteur de l'ecriture ; il saute desormais le corps d'une
+  image en un pas, ce qui fait tomber le CPU charge au navigateur de ~27 a
+  ~1 tick/s (`cpu_ticks=` publie dans chaque ligne `vidplay: stream stats`).
+  S'y ajoutent : `sp_wait_idle` et la boucle de `vp_stream_play` attendent
+  en dormant (`wc_sleep`, jusqu'a la prochaine image due) au lieu de tourner
+  en ring 3, copies d'anneaux video/audio et NAL en `memcpy` (plus de modulo
+  par octet), conversion YUV->RGB par tables (deux pixels par paire chroma),
+  journal de stats agrandi a 640 o avec `cpu_ticks=` et
+  `prof_decode/emit/audio/proc/fetch`. Sans cela le noyau tuait le navigateur
+  a 6000 ticks (60 s) vers 2 min 50 de video (`proc: pid N exceeded the
+  per-process CPU limit`). Harnais : `edgenav`
+  vise la barre Edge (menu trois points, ligne Historique), attend la fin de
+  l'animation de la fenetre restauree en cascade apres Ctrl+Q ; `youtubeplay`
+  accepte `vidplay: stream final` et exige position >= 200 s, plus de 5000
+  images decodees, `decoded == images` et un flux audio non silencieux.
+  Scenarios verts : `tabs`, `dlprogress`, `edgenav`, `youtubeplay`,
+  `browserjs`, `browsertabs`, `browserreal`, `youtubelocal`, `vidplayh264`,
+  `vidplayaudio`. Capture rafraichie : `captures/edge-nav.png`.
+
 ## Deja present avant ces lots (0.1.528 a 0.1.537)
 
 Chrome Edge (onglets, boutons retour/avance/recharger/arreter, favoris,

@@ -76,7 +76,7 @@ static long     aac_total_samples = 0;
 static int      v_w, v_h;
 static const char *v_kind = "raw";
 static char     url[VIDEO_PATH_MAX];
-static char     logline[256];
+static char     logline[640];
 static char     textbuf[512];
 
 /* --- small helpers ------------------------------------------------------ */
@@ -1076,8 +1076,11 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
         annexb_buf[ab_pos++] = 0;
         annexb_buf[ab_pos++] = 0;
         annexb_buf[ab_pos++] = 1;
-        for (unsigned int i = 0; i < nl && ab_pos < (int)sizeof(annexb_buf) - 4; i++) {
-            annexb_buf[ab_pos++] = data[pos + i];
+        if (ab_pos < (int)sizeof(annexb_buf) - 4) {
+            unsigned int room = (unsigned int)((int)sizeof(annexb_buf) - 4 - ab_pos);
+            unsigned int take = nl < room ? nl : room;
+            memcpy(annexb_buf + ab_pos, data + pos, take);
+            ab_pos += (int)take;
         }
         pos += (int)nl;
     }
@@ -1151,27 +1154,58 @@ static int h264bsd_decode_frame(const unsigned char *data, int len, int nal_len_
     unsigned char *dst = out;
     int cw = (int)w / 2;
     if (dw == (int)w && dh == (int)h) {
-        /* Fast path: no scaling */
+        /* Fast path: no scaling. Two pixels share one chroma pair and the
+         * multiplies of the YUV conversion are precomputed in five tables,
+         * so each pixel is a few additions and compares. Same integer math
+         * as the scaled path below; keeps the per-frame CPU of a stream low
+         * enough for the per-process budget during a whole video. */
+        static int ytab_ready;
+        static int tab_yr[256], tab_vr[256], tab_ug[256], tab_vg[256], tab_ub[256];
+        if (!ytab_ready) {
+            for (int i = 0; i < 256; i++) {
+                tab_yr[i] = 76284 * i;
+                tab_vr[i] = 104595 * (i - 128);
+                tab_ug[i] = -25690 * (i - 128);
+                tab_vg[i] = -53281 * (i - 128);
+                tab_ub[i] = 132186 * (i - 128);
+            }
+            ytab_ready = 1;
+        }
         int chroma_stride = cw;
         for (int yy = 0; yy < dh; yy++) {
             int sy = yy;
             unsigned char *yrow = (unsigned char *)yuv + sy * (int)w;
             unsigned char *urow = (unsigned char *)yuv + (int)w * (int)h + (sy/2) * chroma_stride;
             unsigned char *vrow = (unsigned char *)yuv + (int)w * (int)h + (int)w*(int)h/4 + (sy/2) * chroma_stride;
-            for (int xx = 0; xx < dw; xx++) {
-                int y = yrow[xx];
-                int u = urow[xx/2] - 128;
-                int v = vrow[xx/2] - 128;
-                int yv = y - 16;
+            for (int xx = 0; xx < dw; xx += 2) {
+                int ci = xx >> 1;
+                int u = urow[ci];
+                int v = vrow[ci];
+                int ug = tab_ug[u], vg = tab_vg[v], ub = tab_ub[u], vr = tab_vr[v];
+                int yv = yrow[xx] - 16;
                 if (yv < 0) yv = 0;
-                int r = (76284 * yv + 104595 * v) >> 16;
-                int g = (76284 * yv - 25690 * u - 53281 * v) >> 16;
-                int b = (76284 * yv + 132186 * u) >> 16;
+                int yb = tab_yr[yv];
+                int r = (yb + vr) >> 16;
+                int g = (yb + ug + vg) >> 16;
+                int b = (yb + ub) >> 16;
                 if (r < 0) r = 0; else if (r > 255) r = 255;
                 if (g < 0) g = 0; else if (g > 255) g = 255;
                 if (b < 0) b = 0; else if (b > 255) b = 255;
                 dst[0] = (unsigned char)r; dst[1] = (unsigned char)g; dst[2] = (unsigned char)b;
                 dst += 3;
+                if (xx + 1 < dw) {
+                    yv = yrow[xx + 1] - 16;
+                    if (yv < 0) yv = 0;
+                    yb = tab_yr[yv];
+                    r = (yb + vr) >> 16;
+                    g = (yb + ug + vg) >> 16;
+                    b = (yb + ub) >> 16;
+                    if (r < 0) r = 0; else if (r > 255) r = 255;
+                    if (g < 0) g = 0; else if (g > 255) g = 255;
+                    if (b < 0) b = 0; else if (b > 255) b = 255;
+                    dst[0] = (unsigned char)r; dst[1] = (unsigned char)g; dst[2] = (unsigned char)b;
+                    dst += 3;
+                }
             }
         }
     } else {

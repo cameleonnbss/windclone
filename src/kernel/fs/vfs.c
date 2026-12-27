@@ -847,6 +847,20 @@ static void serial_filtered(const char *buf, size_t len)
     char out[256];
     size_t on = 0;
     for (size_t i = 0; i < len; i++) {
+        /* Payload of a picture record: drop it in one jump instead of
+         * stepping on every RGB byte. A 25 fps player writes megabytes of
+         * pixels per second and the per-byte walk cost more than the decode
+         * itself, all of it charged to the process that called write(). */
+        if (ser_stage == 3) {
+            size_t left = len - i;
+            size_t skip = (size_t)ser_rem < left ? (size_t)ser_rem : left;
+            ser_rem -= (int)skip;
+            i += skip;
+            if (ser_rem <= 0) ser_stage = 0;
+            if (i >= len) break;
+            i--;                       /* the loop's ++ consumes the next byte */
+            continue;
+        }
         unsigned char c = (unsigned char)buf[i];
         if (ser_stage == 0) {
             if (c == 0x1E) ser_stage = 1;
@@ -883,9 +897,6 @@ static void serial_filtered(const char *buf, size_t len)
                     ser_stage = 0;
                 }
             }
-        } else {
-            if (--ser_rem <= 0)
-                ser_stage = 0;
         }
         if (on >= sizeof out - 1) {
             serial_write_len(out, on);

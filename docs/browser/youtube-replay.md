@@ -89,3 +89,37 @@ La regex du scénario accepte désormais `vidplay: (done frames=|stream final)`.
    local, par exemple `yt-dlp -f 18 -o web/youtube.mp4 <url>` puis ouverture
    de `http://10.0.2.2:8080/youtube.mp4` dans le navigateur). Rien de tout
    cela n'est requis quand Google répond, comme lors du rejeu ci-dessus.
+
+## Rejeu sur `main` (0.1.603 -> 0.1.621, 27/12/2026)
+
+Sur `main` a jour (0.1.603), `youtubeplay` n'aboutissait plus : le noyau tuait
+le navigateur a 6000 ticks (60 s de CPU) vers 2 min 50 de video
+(`proc: pid 36 exceeded the per-process CPU limit (6000 ticks) - killed`),
+la lecture s'arretait a `pos_ms=169020 images=4226`.
+
+Cause et correctifs (0.1.621) :
+
+- Le filtre serie du noyau (`serial_filtered`, `src/kernel/fs/vfs.c`)
+  parcourait chaque octet RGB24 des trames envoyees par le lecteur a chaque
+  `write(1)` (7,6 Mo/s a 25 i/s) et ce temps etait charge au processus
+  appelant. Il saute maintenant le corps d'une image (W*H*3 octets) en un
+  pas. Mesure dans `vidplay: stream stats` : `cpu_ticks` passe de ~27
+  ticks/s a ~0,5 tick/s (`prof_emit` de 824 a 35 ticks pour 1000 images).
+- `sp_wait_idle` et la boucle de `vp_stream_play` attendent en dormant
+  (`wc_sleep`) au lieu de tourner en ring 3 ; copies d'anneaux video/audio
+  et NAL en `memcpy` ; conversion YUV->RGB par tables (2 pixels par paire
+  chroma) ; journal de stats agrandi a 640 o avec `cpu_ticks=` et
+  `prof_decode/emit/audio/proc/fetch`.
+- Harnais : `youtubeplay` accepte `vidplay: (done frames=|stream final)`,
+  exige `pos_ms >= 200000`, `images >= 5000`, `decoded == images` et un flux
+  audio non silencieux.
+
+Resultat du rejeu vert sur l'ISO 0.1.621 :
+
+```
+YOUTUBEPLAY OK: flux complet pos_ms=213020 images=5326 audio_samples=9397248
+vidplay: stream final pos_ms=213020 images=5326 decoded=5326 audio_samples=9397248 audio_skipped=0 audio_decoded=9397248 vbuf_ms=0 abuf_ms=0 bytes_v=4310122 bytes_a=3449447 elapsed_ms=271690 prof_decode=794 prof_emit=303 prof_audio=56 prof_proc=277 ...
+```
+
+(rc=0, ~5 min 40 ; compte rendu complet :
+`ok: youtubeplay -> browser: youtube video | browser: youtube real page | vidplay: url | vidplay: stream final`.)

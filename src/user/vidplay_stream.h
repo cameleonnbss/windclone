@@ -88,14 +88,21 @@ static void sp_pend_drop(struct sp_stream *s, unsigned long n)
     s->pend_len -= n;
 }
 
+/* Ring-3 time spent per phase, in 100 Hz ticks. Diagnostic only: the stats
+ * line prints them so a slow stream shows where the CPU budget goes. */
+static uint64_t sp_prof_decode, sp_prof_emit, sp_prof_audio, sp_prof_fetch, sp_prof_proc;
+
 static int sp_wait_idle(void)
 {
-    unsigned long spins = 0;
-    while (wc_net_busy() && spins < 50000000UL) {
-        wc_sched_yield();
-        spins++;
+    /* Sleep between polls instead of spinning in ring 3: the kernel pumps
+     * the transfer from its idle loop (net_visit), while a busy yield loop
+     * was charged the per-process CPU budget and got long videos killed. */
+    uint64_t t0 = wc_ticks();
+    while (wc_net_busy()) {
+        if (wc_ticks() - t0 > 9000ULL) return -1;
+        wc_sleep(1);
     }
-    return wc_net_busy() ? -1 : 0;
+    return 0;
 }
 
 static int sp_fetch_chunk(struct sp_stream *s, const char *what)
@@ -180,9 +187,13 @@ static int sp_vs_push(const unsigned char *data, uint32_t sz, uint32_t dur)
 {
     if (sz == 0 || sz > SP_VS_CAP) return 0;
     if (SP_VS_CAP - sp_vs_used < sz || sp_vs_count >= SP_VS_DESC) return 0;
-    uint32_t i;
-    for (i = 0; i < sz; i++) {
-        vb_ring[(sp_vs_w + i) % SP_VS_CAP] = (char)data[i];
+    /* Copy the NAL in at most two memcpy runs (ring wrap) instead of one
+     * modulo per byte: the copy runs for every frame of the video. */
+    {
+        uint32_t first = sz;
+        if (first > (uint32_t)(SP_VS_CAP - sp_vs_w)) first = (uint32_t)(SP_VS_CAP - sp_vs_w);
+        memcpy(vb_ring + sp_vs_w, data, first);
+        if (first < sz) memcpy(vb_ring, data + first, sz - first);
     }
     sp_vs_w = (sp_vs_w + sz) % SP_VS_CAP;
     sp_vs_used += sz;
@@ -205,9 +216,13 @@ static int sp_audio_push_pcm(const int16_t *pcm, int n)
 {
     if (n <= 0) return 0;
     if (SP_APCM_CAP - sp_alen < (uint32_t)n) return 0;
-    for (int i = 0; i < n; i++) {
-        sp_apcm[sp_aw] = pcm[i];
-        sp_aw = (sp_aw + 1) % SP_APCM_CAP;
+    {
+        uint32_t first = (uint32_t)n;
+        if (first > (uint32_t)(SP_APCM_CAP - sp_aw)) first = (uint32_t)(SP_APCM_CAP - sp_aw);
+        memcpy(sp_apcm + sp_aw, pcm, first * sizeof(int16_t));
+        if (first < (uint32_t)n)
+            memcpy(sp_apcm, pcm + first, ((uint32_t)n - first) * sizeof(int16_t));
+        sp_aw = (sp_aw + (uint32_t)n) % (uint32_t)SP_APCM_CAP;
     }
     sp_alen += (uint32_t)n;
     sp_a_decoded_total += (unsigned long long)n;
@@ -412,8 +427,13 @@ static int sp_video_decode_front(int *pts_out)
     struct sp_vdesc *d = &sp_vd[sp_vs_head];
     if (d->size == 0 || d->size > 65536) return -1;
     static unsigned char sbuf[65536];
-    for (uint32_t i = 0; i < d->size; i++)
-        sbuf[i] = (unsigned char)vb_ring[(d->pos + i) % SP_VS_CAP];
+    {
+        uint32_t pos = d->pos % (uint32_t)SP_VS_CAP;
+        uint32_t first = d->size;
+        if (first > (uint32_t)SP_VS_CAP - pos) first = (uint32_t)SP_VS_CAP - pos;
+        memcpy(sbuf, vb_ring + pos, first);
+        if (first < d->size) memcpy(sbuf + first, vb_ring, d->size - first);
+    }
     int w = 0, h = 0;
     int r = h264_decode_frame(sbuf, (int)d->size, h264_nal_len, rgb,
                               (int)sizeof rgb, JPEG_MAX_W, JPEG_MAX_H, &w, &h);
@@ -520,6 +540,25 @@ static void sp_log_stats(const char *tag, uint64_t play_ms, uint64_t start_tick)
     n = sp_put_u64(logline, n, sp_a.fetched, sizeof logline);
     n = app_str(logline, n, " elapsed_ms=", sizeof logline);
     n = sp_put_u64(logline, n, (unsigned long long)(wc_ticks() - start_tick) * 10ULL, sizeof logline);
+    n = app_str(logline, n, " prof_decode=", sizeof logline);
+    n = sp_put_u64(logline, n, sp_prof_decode, sizeof logline);
+    n = app_str(logline, n, " prof_emit=", sizeof logline);
+    n = sp_put_u64(logline, n, sp_prof_emit, sizeof logline);
+    n = app_str(logline, n, " prof_audio=", sizeof logline);
+    n = sp_put_u64(logline, n, sp_prof_audio, sizeof logline);
+    n = app_str(logline, n, " prof_proc=", sizeof logline);
+    n = sp_put_u64(logline, n, sp_prof_proc, sizeof logline);
+    n = app_str(logline, n, " prof_fetch=", sizeof logline);
+    n = sp_put_u64(logline, n, sp_prof_fetch, sizeof logline);
+    /* CPU ticks charged to this task (limit 6000): shows how much of the
+     * per-process budget a stream has spent, whichever program plays it. */
+    {
+        struct wc_proc_info pinfo;
+        if (wc_proc_info(0, &pinfo) == 0) {
+            n = app_str(logline, n, " cpu_ticks=", sizeof logline);
+            n = sp_put_u64(logline, n, pinfo.cpu_ticks, sizeof logline);
+        }
+    }
     logline_emit(n);
 }
 
@@ -724,8 +763,12 @@ static int vp_stream_play(const char *vurl, const char *aurl)
         }
         if (!running) break;
 
-        sp_process_video();
-        sp_process_audio();
+        {
+            uint64_t pp0 = wc_ticks();
+            sp_process_video();
+            sp_process_audio();
+            sp_prof_proc += wc_ticks() - pp0;
+        }
 
         if (!paused) {
             uint64_t dt = now - last_tick;
@@ -734,7 +777,10 @@ static int vp_stream_play(const char *vurl, const char *aurl)
             int emitted = 0;
             while (sp_vs_count > 0 &&
                    (uint64_t)sp_vd[sp_vs_head].pts_ms <= play_ms + 5ULL) {
-                if (sp_video_decode_front(0) != 0) {
+                uint64_t pd0 = wc_ticks();
+                int pdr = sp_video_decode_front(0);
+                sp_prof_decode += wc_ticks() - pd0;
+                if (pdr != 0) {
                     log_str("vidplay: stream stopping on decode error", "");
                     running = 0;
                     break;
@@ -745,8 +791,16 @@ static int vp_stream_play(const char *vurl, const char *aurl)
                 vp_cur_frame = (int)sp_images_shown;
                 vp_play_ms = (unsigned long)play_ms;
             }
-            if (emitted) vp_emit_raster(v_w, v_h);
-            sp_audio_pump(play_ms);
+            if (emitted) {
+                uint64_t pe0 = wc_ticks();
+                vp_emit_raster(v_w, v_h);
+                sp_prof_emit += wc_ticks() - pe0;
+            }
+            {
+                uint64_t pa0 = wc_ticks();
+                sp_audio_pump(play_ms);
+                sp_prof_audio += wc_ticks() - pa0;
+            }
             if (play_ms >= next_stats) {
                 sp_log_stats("stats", play_ms, start_tick);
                 next_stats += 1000;
@@ -802,7 +856,23 @@ static int vp_stream_play(const char *vurl, const char *aurl)
         /* Do not count network wait in the playback clock; decoding and
          * painting time does count, so video and audio stay on the same clock. */
         last_tick = now + (wc_ticks() - fetch_t0);
-        wc_sched_yield();
+        sp_prof_fetch += wc_ticks() - fetch_t0;
+        /* Sleep until the next frame is due (at most 4 ms) rather than
+         * spinning: an idle ring-3 loop burns the per-process CPU budget. */
+        {
+            uint64_t wait_ms = 4;
+            if (!paused && sp_vs_count > 0 && v_fps > 0) {
+                uint64_t due = (uint64_t)sp_vd[sp_vs_head].pts_ms;
+                if (due > play_ms + 5ULL) {
+                    uint64_t d = due - (play_ms + 5ULL);
+                    if (d < wait_ms) wait_ms = d;
+                } else {
+                    wait_ms = 1;
+                }
+            }
+            if (wait_ms < 1) wait_ms = 1;
+            wc_sleep((unsigned long)wait_ms);
+        }
     }
     sp_log_stats("final", play_ms, start_tick);
     if (vp_embedded) {
