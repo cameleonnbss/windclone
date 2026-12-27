@@ -472,6 +472,29 @@ autres vérifications passent, dont la pose de la porte (`block placed 41`,
 avant fusion (même code WinCraft) avait donné 80 PASS / 1 échec (cadence de
 démarrage seulement, `[12, 17, 18, 16, 18, 18, 20, 16]`).
 
+Le lot 0.1.621 (textures du pack Rosources et sons CC0 d'OpenGameArt) est
+fusionné avec main : version 0.1.623 dans `src/kernel/include/version.h`.
+Aucun morceau de code libre n'a été repris pour ce lot (le topic GitHub
+`hobby-os` a été regardé : brutal, moros, WingOS, opuntiaOS, duckOS,
+RetrOS-32, pdoane/osdev — le code WinCraft était complet, seuls les assets
+manquaient). La fusion a aussi restauré trois fonctions de `desktop.c`
+(`desktop_window_caption`, `desktop_selection_owned`,
+`desktop_select_all_owned`) que le commit distant `ea0f0c0` avait retirées
+alors que `keyboard.c` et `syscall.c` les appelaient encore : sans elles le
+noyau ne se liait plus.
+
+Résultat sur l'ISO 0.1.623 finale (2026-12-27) : 79 PASS / 2 échecs
+(`wincraft-test: 2 failure(s)`). Les deux échecs sont encore les mesures de
+cadence sur l'hôte partagé : `frame rate below 20 fps: [13, 12, 12, 12, 12, 10,
+10, 12]` et `night frame rate below 20 fps` (5 à 12 images/s). Les 79 autres
+vérifications passent avec les nouvelles textures et les nouveaux sons : pose,
+ouverture et fermeture de porte avec `sfx door_open` / `door_close`, coffre,
+four, torche (lumière 14), pas (`sfx step_*`), sauvegarde et rechargement du
+monde. Une passe précédente sur le même code (hôte très chargé par des
+compilations en parallèle) avait échoué à la pose de la porte par
+désynchronisation des entrées puis à la reprise, sans que l'échec se
+reproduise sur cette passe finale.
+
 ## Captures
 
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
@@ -556,3 +579,32 @@ Autres écrans : [options](captures/wincraft-02-options.png),
 
 Code et contenus WinCraft : MIT. Voir `CREDITS.md`. Aucun fichier de Mojang
 n'est utilisé.
+
+### Lot 0.1.621 : textures libres Rosources (avant / après)
+
+Les captures `wincraft-35-*` à `wincraft-46-*` sont prises par
+`tools/tests/wincraft-test.py` dans QEMU sur l'ISO 0.1.623 finale (textures du
+pack Rosources, sons CC0, zone cliente 818×581 de la fenêtre WinCraft). Les
+captures « avant » sont les dernières captures du dépôt faites avec les
+textures dessinées par programme (lot 0.1.615, même zone cliente).
+
+| Avant (textures procédurales, 0.1.615) | Après (pack Rosources, 0.1.623) |
+| --- | --- |
+| ![titre avant](captures/wincraft-avant-lot-01-titre.png) | ![titre après](captures/wincraft-35-titre.png) |
+| ![jeu avant](captures/wincraft-avant-lot-03-jeu.png) | ![jeu après](captures/wincraft-36-jeu.png) |
+| ![inventaire avant](captures/wincraft-avant-lot-05-inventaire.png) | ![inventaire après](captures/wincraft-38-inventaire.png) |
+| ![table avant](captures/wincraft-avant-lot-06-table-craft.png) | ![table après](captures/wincraft-37-table-craft.png) |
+| ![coffre avant](captures/wincraft-avant-lot-07-coffre.png) | ![coffre après](captures/wincraft-39-coffre.png) |
+| ![nuit avant](captures/wincraft-avant-lot-10-nuit.png) | ![nuit après](captures/wincraft-44-nuit.png) |
+
+Nouvelles captures de la même passe : [four](captures/wincraft-40-four.png),
+[torche posée](captures/wincraft-41-torche.png),
+[porte ouverte](captures/wincraft-42-porte.png),
+[porte vue de côté](captures/wincraft-43-porte-vue.png),
+[mobs](captures/wincraft-45-mobs.png),
+[cassage en cours](captures/wincraft-46-cassage.png).
+
+Ce qui reste dessiné par programme : les sprites des mobs (`build_mob_sprites`),
+le nuage (`build_cloud_map`), le panorama du menu titre (`build_pano`), la main
+du joueur et le ciel. Aucun son de Mojang, aucun PNG de Mojang : tout vient des
+packs CC0 cités dans `CREDITS.md`.
