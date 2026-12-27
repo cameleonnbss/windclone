@@ -1,0 +1,38 @@
+# Gestes et raccourcis Windows 11 (lot 45)
+
+Ce document recense les points de fidélité gestes/raccourcis livrés après le
+lot 44, avec les journaux série vérifiés par les scénarios QEMU et les
+captures avant/après dans `captures/apps-look/lot45/`.
+
+## Sélection multiple et clic droit sur le bureau
+
+- Clic simple : sélectionne un fichier ou une icône, efface le reste, et
+  l'affiche en surbrillance (y compris pour les fichiers de `/Bureau`).
+- Ctrl+clic : ajoute/retire un élément de la sélection
+  (`wm: desktop file select <nom> added|removed`,
+  `wm: desktop icon select <nom> added|removed`).
+- Maj+clic : sélectionne la plage entre l'ancre et l'élément cliqué, dans
+  l'ordre de lecture (haut puis gauche), icônes et fichiers compris
+  (`wm: desktop select range icons=<n> files=<n>`).
+- Clic sur une zone vide : efface la sélection et arme le rectangle de
+  sélection (comportement existant, seuil inchangé).
+- Clic droit sur un fichier non sélectionné : le sélectionne d'abord
+  (`wm: desktop file select <nom> right`).
+- Clic droit dans une sélection multiple : la conserve et toutes les actions
+  Copier / Couper / Supprimer du menu s'appliquent au groupe
+  (`wm: desktop context selection <n>`).
+- Glisser un élément déjà sélectionné déplace toute la sélection (fichiers et
+  icônes) avec le même delta, en conservant les positions relatives
+  (`wm: desktop files moved <n>`).
+- Déposer une sélection sur un dossier ou la Corbeille applique le geste à
+  chaque fichier sélectionné (`wm: desktop files dropped <n>`).
+- Suppression de groupe : chaque fichier passe par la Corbeille et journalise
+  `wm: desktop file deleted <nom>`.
+
+Captures avant/après (`1024x768` et `1920x1080`) :
+`captures/apps-look/lot45/{before,after}/<before|after>-<res>-desktop-selection-multiple.png`
+et `...-desktop-menu-contextuel-multiple.png`.
+
+Scénario QEMU `deskgests` (`tools/qemu/qemu-desktop.py`) : crée trois fichiers
+sur le bureau, vérifie clic droit sélectif, Ctrl+clic, Maj+clic, le glisser
+groupé et la suppression groupée par le menu contextuel.
