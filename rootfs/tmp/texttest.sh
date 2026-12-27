@@ -1,0 +1,105 @@
+#!/bin/sh
+# WindClone sed/grep/awk self-test (0.1.595), started by the QEMU scenario
+# "texttools". Prints one marker per feature and a final ALL OK.
+ok=0
+bad=0
+check() {
+    name=$1 got=$2 want=$3
+    if [ "$got" = "$want" ]; then
+        echo "texttest: $name ok"
+        ok=$((ok + 1))
+    else
+        echo "texttest: $name FAIL got=[$got] want=[$want]"
+        bad=$((bad + 1))
+    fi
+}
+
+printf 'foo bar\nFOO baz\nhello world 42\nlast line\n' > /tmp/tt1
+printf 'one 1\ntwo 2\nthree 3\n' > /tmp/tt2
+printf 'a:b:c\nd:e:f\n' > /tmp/tt3
+mkdir -p /tmp/ttd/sub
+printf 'needle here\n' > /tmp/ttd/a.txt
+printf 'nothing\n' > /tmp/ttd/b.txt
+printf 'needle deep\n' > /tmp/ttd/sub/c.txt
+
+r=$(sed 's/foo/bar/' /tmp/tt1 | head -n 1)
+check sed_sub "$r" "bar bar"
+
+r=$(sed 's/o/0/g' /tmp/tt1 | head -n 1)
+check sed_global "$r" "f00 bar"
+
+r=$(sed -n '/FOO/p' /tmp/tt1)
+check sed_n_p "$r" "FOO baz"
+
+r=$(sed '/foo/d' /tmp/tt1 | head -n 1)
+check sed_d "$r" "FOO baz"
+
+printf 'a\nb\nc\nd\ne\n' > /tmp/tt4
+r=$(sed -n '/b/,/d/p' /tmp/tt4 | tr '\n' ',')
+check sed_range "$r" "b,c,d,"
+
+r=$(sed 's/\(foo\) \(bar\)/\2:\1/' /tmp/tt1 | head -n 1)
+check sed_backref "$r" "bar:foo"
+
+printf 'x y\n' > /tmp/tt5
+sed -i 's/x/X/' /tmp/tt5
+check sed_inplace "$(cat /tmp/tt5 | tr -d '\n')" "X y"
+
+r=$(grep -i '^foo' /tmp/tt1 | tr '\n' ',')
+check grep_i "$r" "foo bar,FOO baz,"
+
+r=$(grep -v '^foo' /tmp/tt1 | tr '\n' ',')
+check grep_v "$r" "FOO baz,hello world 42,last line,"
+
+r=$(grep -n 'hello' /tmp/tt1)
+check grep_n "$r" "3:hello world 42"
+
+r=$(grep -c 'foo' /tmp/tt1)
+check grep_c "$r" "1"
+
+r=$(grep -E '^foo|^FOO' /tmp/tt1 | tr '\n' ',')
+check grep_alt "$r" "foo bar,FOO baz,"
+
+r=$(grep 'line$' /tmp/tt1)
+check grep_anchor "$r" "last line"
+
+r=$(grep -F 'f.o' /tmp/tt1)
+st=$?
+check grep_F "$r/$st" "/1"
+
+r=$(grep -l 'hello' /tmp/tt1)
+check grep_l "$r" "/tmp/tt1"
+
+r=$(grep -r 'needle' /tmp/ttd | tr '\n' ',')
+check grep_r "$r" "/tmp/ttd/a.txt:needle here,/tmp/ttd/sub/c.txt:needle deep,"
+
+r=$(grep -r -l 'needle' /tmp/ttd | tr '\n' ',')
+check grep_rl "$r" "/tmp/ttd/a.txt,/tmp/ttd/sub/c.txt,"
+
+r=$(awk '{ print NR ":" $1 }' /tmp/tt2 | tr '\n' ',')
+check awk_fields "$r" "1:one,2:two,3:three,"
+
+r=$(awk -F: '{ print $2 }' /tmp/tt3 | tr '\n' ',')
+check awk_F "$r" "b,e,"
+
+r=$(awk '{ s += $2 } END { print "sum=" s; print "total=" NR }' /tmp/tt2 | tr '\n' ',')
+check awk_begin_end "$r" "sum=6,total=3,"
+
+r=$(awk '/^two/ { print $1, $2 }' /tmp/tt2)
+check awk_pattern "$r" "two 2"
+
+r=$(awk 'BEGIN { printf "%s %d\n", "alpha", 3 }')
+check awk_printf "$r" "alpha 3"
+
+printf 'start\nmid\nend\nafter\n' > /tmp/tt6
+r=$(awk '/start/,/end/ { print }' /tmp/tt6 | tr '\n' ',')
+check awk_range "$r" "start,mid,end,"
+
+r=$(awk -v x=5 'BEGIN { y = x + 2; print "x=" x, "y=" y }')
+check awk_vars "$r" "x=5 y=7"
+
+if [ $bad = 0 ]; then
+    echo "texttest: ALL OK ($ok checks)"
+else
+    echo "texttest: $bad FAILURES"
+fi

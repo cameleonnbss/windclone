@@ -87,7 +87,9 @@ struct aw_stmt {
 struct aw_rule {
     unsigned char kind;
     int pat;                  /* node index or -1 (always true) */
+    int pat2;                 /* range end node or -1 (single pattern) */
     int action;               /* stmt index or -1 (default print $0) */
+    unsigned char in_range;   /* pat,pat2 range is currently open */
 };
 
 struct aw_var {
@@ -1713,16 +1715,36 @@ static inline int aw_parse_rules(struct aw_engine *e)
             pat = aw_parse_expr(e);
             if (pat < 0)
                 return -1;
+            int pat2 = -1;
+            if (aw_cur(e) == T_COMMA) {
+                aw_advance(e);
+                aw_skip_nl(e);
+                pat2 = aw_parse_expr(e);
+                if (pat2 < 0)
+                    return -1;
+            }
             if (aw_cur(e) == T_LBRACE) {
                 action = aw_parse_block(e);
                 if (action < 0)
                     return -1;
             }
+            struct aw_rule *rr = &e->rules[e->nrules++];
+            rr->kind = (unsigned char)kind;
+            rr->pat = pat;
+            rr->pat2 = pat2;
+            rr->action = action;
+            rr->in_range = 0;
+            int kk = aw_cur(e);
+            if (action < 0 && kk != T_NL && kk != T_SEMI && kk != T_EOF)
+                return aw_errcpy(e, "unexpected token after rule");
+            continue;
         }
         struct aw_rule *r = &e->rules[e->nrules++];
         r->kind = (unsigned char)kind;
         r->pat = pat;
+        r->pat2 = -1;
         r->action = action;
+        r->in_range = 0;
         int k = aw_cur(e);
         /* A pattern with no action must end at a separator; a rule with an
          * action ends at its closing '}', so the next rule may start at
@@ -2681,8 +2703,25 @@ static inline int aw_run_record(struct aw_engine *e, const char *line,
             struct aw_val pv;
             if (aw_eval(e, rule->pat, &pv) < 0)
                 return -1;
-            if (!aw_truth(pv.s))
+            if (rule->pat2 >= 0) {
+                /* Range pattern pat1,pat2: starts when pat1 is true and keeps
+                 * matching until pat2 is true on the same or a later record. */
+                int on = aw_truth(pv.s);
+                if (!rule->in_range) {
+                    if (!on)
+                        continue;
+                    rule->in_range = 1;
+                }
+                if (rule->in_range) {
+                    struct aw_val pv2;
+                    if (aw_eval(e, rule->pat2, &pv2) < 0)
+                        return -1;
+                    if (aw_truth(pv2.s))
+                        rule->in_range = 0;
+                }
+            } else if (!aw_truth(pv.s)) {
                 continue;
+            }
         }
         int r = rule->action >= 0 ? aw_exec_stmt(e, rule->action)
                                   : aw_print_record(e);

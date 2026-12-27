@@ -574,9 +574,68 @@ static int read_script_file(const char *path, char *buf, int cap)
     return 0;
 }
 
+/* sed -i (0.1.595): process the file into a temporary sibling, then copy it
+ * back over the original.  Works on tmpfs files; read-only initrd files fail
+ * cleanly with an error and the original is untouched. */
+static int sed_inplace(const char *path, struct sed_prog *p, int quiet)
+{
+    long fd = wc_open(path);
+    if (fd < 0) {
+        ut_err2("sed: cannot open '", path);
+        return 1;
+    }
+    char tmp[400];
+    int n = 0;
+    for (int k = 0; path[k] != '\0' && n < (int)sizeof tmp - 16; k++)
+        tmp[n++] = path[k];
+    const char *suf = ".sedtmp";
+    for (int k = 0; suf[k] != '\0'; k++)
+        tmp[n++] = suf[k];
+    tmp[n] = '\0';
+    long out = wc_open_flags(tmp, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        wc_close(fd);
+        ut_err2("sed: cannot write '", tmp);
+        return 1;
+    }
+    long saved = wc_dup(STDOUT_FILENO);
+    wc_dup2(out, STDOUT_FILENO);
+    sed_stream(fd, p, quiet);
+    wc_dup2(saved, STDOUT_FILENO);
+    wc_close(saved);
+    wc_close(out);
+    wc_close(fd);
+    long tmpfd = wc_open(tmp);
+    if (tmpfd < 0) {
+        ut_err2("sed: cannot read '", tmp);
+        wc_unlink(tmp);
+        return 1;
+    }
+    static char buf[262144];
+    long got = ut_read_fd(tmpfd, buf, (int)sizeof buf);
+    wc_close(tmpfd);
+    wc_unlink(tmp);
+    if (got < 0)
+        got = 0;
+    long dst = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (dst < 0) {
+        ut_err2("sed: cannot replace '", path);
+        return 1;
+    }
+    long off = 0;
+    while (off < got) {
+        long w = wc_write(dst, buf + off, (unsigned long)(got - off));
+        if (w <= 0)
+            break;
+        off += w;
+    }
+    wc_close(dst);
+    return off == got ? 0 : 1;
+}
+
 void _start(int argc, char **argv)
 {
-    int quiet = 0, ere = 0;
+    int quiet = 0, ere = 0, inplace = 0;
     char scriptbuf[SED_SCRIPT_MAX];
     const char *script = NULL;
     scriptbuf[0] = '\0';
@@ -593,6 +652,11 @@ void _start(int argc, char **argv)
         }
         if (wc_streq(argv[i], "-E") || wc_streq(argv[i], "-r")) {
             ere = 1;
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "-i")) {
+            inplace = 1;
             i++;
             continue;
         }
@@ -627,7 +691,7 @@ void _start(int argc, char **argv)
     }
     if (script == NULL) {
         if (i >= argc) {
-            wc_puts("usage: sed [-n] [-e] SCRIPT [FILE...]\n");
+            wc_puts("usage: sed [-n] [-E] [-i] [-e SCRIPT] [SCRIPT] [FILE...]\n");
             wc_exit(2);
         }
         script = argv[i++];
@@ -679,12 +743,28 @@ void _start(int argc, char **argv)
             }
             fd = STDIN_FILENO;
         } else {
+            if (inplace) {
+                if (sed_inplace(argv[i], &p, quiet) != 0)
+                    rc = 1;
+                continue;
+            }
             fd = wc_open(argv[i]);
             if (fd < 0) {
                 ut_err2("sed: cannot open '", argv[i]);
                 rc = 1;
                 continue;
             }
+        }
+        if (inplace) {
+            if (fd == STDIN_FILENO) {
+                ut_err("sed: -i needs a file, not stdin\n");
+                rc = 1;
+            } else {
+                wc_close(fd);
+                if (sed_inplace(argv[i], &p, quiet) != 0)
+                    rc = 1;
+            }
+            continue;
         }
         sed_stream(fd, &p, quiet);
         if (fd != STDIN_FILENO)
