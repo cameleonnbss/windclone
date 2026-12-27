@@ -64,9 +64,9 @@ aucune multiplication 64 bits ni division par pixel. Mesuré dans QEMU (TCG) :
 le rendu du monde et le HUD prennent 1 à 2 ms par image, le compositing du
 bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
 
-### Fidélité du rendu (lot 0.1.588)
+### Fidélité du rendu (lot 0.1.591)
 
-- **Textures réellement affichées (0.1.588)** : depuis 0.1.546 chaque face
+- **Textures réellement affichées (0.1.591)** : depuis 0.1.546 chaque face
   n'échantillonnait qu'un seul texel (couleur plate) — les coordonnées de
   texture étaient en 0..1 alors que le rasteriseur lit des texels
   `(tu >> 8) & 15` avec `tu = u * 256`. `draw_face` passe maintenant
@@ -110,7 +110,7 @@ viennent de `resources/fonts/Minecraft.otf` (Idrees Hassan, SIL OFL 1.1),
 rastérisés en 1 bit par `tools/assets/mkwcfont.py` ; il n'y a aucun appel à la police
 Selawik (texte d'interface `gfx_text_ui*`) dans `wincraft_ui.cpp`.
 
-Capitales accentuées (lot 0.1.588) : chaque glyphe occupe 12 lignes
+Capitales accentuées (lot 0.1.591) : chaque glyphe occupe 12 lignes
 (`WC_FONT_ROWS`, ligne `r` = ligne `r - WC_FONT_TOP` de la cellule de 9
 lignes, `WC_FONT_TOP` = 3). Les 3 lignes au-dessus de la cellule portent ce
 que la police dessine au-dessus des capitales : À Â Ä É È Ê Ë Î Ï Ô Ö Ù Û Ü
@@ -249,7 +249,7 @@ Les bruitages et la musique sont synthétisés par programme et envoyés au
 contrôleur audio (SB16 quand il est présent ; en QEMU sans SB16 le jeu note
 `music enabled (SB16 absent)` et continue sans bloquer).
 
-Depuis le lot 0.1.588, chaque bruitage est une onde PCM 8 bits à 8 000 Hz
+Depuis le lot 0.1.591, chaque bruitage est une onde PCM 8 bits à 8 000 Hz
 calculée à la demande (`sfx_synth`, 0,03 à 0,26 s, table `sfx_defs` :
 pitch ou brillance du bruit, durée, forme d'onde) et envoyée par
 `audio_queue_pcm` (repli sur `audio_queue_beep` si le contrôleur refuse) :
@@ -337,11 +337,11 @@ Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
 prises par `tools/tests/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
 étiré, police Selawik anticrénelée, boutons et HUD maison. Les fichiers
-`*-avant-lot-*` sont l'état avant le lot fidélité 0.1.588 (version 0.1.586 :
+`*-avant-lot-*` sont l'état avant le lot fidélité 0.1.591 (version 0.1.586 :
 monde en couleurs plates, pas de torche en volume, eau opaque, police sans
 capitales accentuées).
 
-| Avant le lot (0.1.586) | Après le lot (0.1.588) |
+| Avant le lot (0.1.586) | Après le lot (0.1.591) |
 | --- | --- |
 | ![titre avant lot](captures/wincraft-avant-lot-01-titre.png) | ![titre](captures/wincraft-01-titre.png) |
 | ![jeu avant lot](captures/wincraft-avant-lot-03-jeu.png) | ![jeu](captures/wincraft-03-jeu.png) |
@@ -350,7 +350,7 @@ capitales accentuées).
 | ![coffre avant lot](captures/wincraft-avant-lot-07-coffre.png) | ![coffre](captures/wincraft-07-coffre.png) |
 | ![nuit avant lot](captures/wincraft-avant-lot-10-nuit.png) | ![nuit](captures/wincraft-10-nuit.png) |
 
-Nouvelles captures du lot 0.1.588 : [torche en volume](captures/wincraft-21-torche.png),
+Nouvelles captures du lot 0.1.591 : [torche en volume](captures/wincraft-21-torche.png),
 [porte posée et fermée](captures/wincraft-22-porte.png), et les écrans après la passe « rendu net »
 (0.1.579 → 0.1.584) :
 
