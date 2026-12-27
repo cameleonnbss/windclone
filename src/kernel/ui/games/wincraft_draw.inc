@@ -65,7 +65,7 @@ static int r_blend;
 /* plants: crossed cut-out quads, they never hide a neighbouring face */
 static inline int is_plant(int b)
 {
-    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || b == WC_B_TORCH;
+    return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || is_torch(b);
 }
 
 /* is_door() comes from wincraft.c (also used by the ray cast) */
@@ -126,10 +126,14 @@ static void fill_chunk(int cx, int cz)
             for (int y = hi; y >= 0; y--) {
                 uint8_t blk = world[widx(x, y, z)];
                 if (blk == WC_B_AIR) continue;
-                if (blk == WC_B_TORCH) {
-                    /* no cube face: a billboard is drawn facing the camera */
+                if (is_torch(blk)) {
+                    /* no cube face: a camera-facing sprite (draw_torch); kind 0
+                     * stands on the floor, 1..4 lean on the wall in +x, -x,
+                     * +z, -z */
+                    int tk = blk == WC_B_TORCH ? 0 : blk == WC_B_TORCH_PX ? 1 :
+                             blk == WC_B_TORCH_NX ? 2 : blk == WC_B_TORCH_PZ ? 3 : 4;
                     if (chunk_ntorch[ci] < TORCH_PER_CHUNK)
-                        chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6));
+                        chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (tk << 12));
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
                     continue;
@@ -633,10 +637,17 @@ static void raster_poly(const struct cpoly *cin)
         raster_tri(sv[0], sv[i], sv[i + 1]);
 }
 
-/* Torch billboard: one camera-facing quad (right = camera right, up = world
- * up) one block tall; the 16x16 cut-out texture holds the 2 px stick and the
- * flame frame. Full brightness, no fog, depth-tested like the block faces. */
-static void draw_torch(int bx, int by, int bz, const uint32_t *tex)
+/* Torch sprite: one camera-facing cut-out quad (right = camera right) whose
+ * axis is the torch itself; the 16x16 cut-out texture holds the 2 px stick
+ * (rows 7..15) and the flame frame (rows 1..6). kind 0 is a floor torch: a
+ * vertical quad 12/16 block high anchored at the cell bottom (the ink is
+ * then 0.70 block tall, the stick standing on the ground). kind 1..4 is a
+ * wall torch leaning on the +x, -x, +z or -z wall: the quad starts at cell
+ * centre + 2/16 toward the wall at by + 1/16 and goes up 11/16 while moving
+ * 4/16 more toward the wall, so the top of the stick touches the wall face
+ * and the flame sits above it. Full brightness, no fog, depth-tested like
+ * the block faces. */
+static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
 {
     {
         int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
@@ -647,14 +658,24 @@ static void draw_torch(int bx, int by, int bz, const uint32_t *tex)
     r_m = 256;
     r_cut = 1;
     r_fog_on = 0;
-    fix cx = (fix)((bx << 16) + 32768), cy = (fix)((by << 16) + 32768), cz = (fix)((bz << 16) + 32768);
+    fix cxp = (fix)((bx << 16) + 32768), cyp = (fix)(by << 16), czp = (fix)((bz << 16) + 32768);
+    fix upx = 0, upy = 0, upz = 0;                /* base centre -> top centre */
+    if (kind == 0) {
+        upy = (fix)(FQ * 12 / 16);
+    } else {
+        int sx = kind == 1 ? 1 : kind == 2 ? -1 : 0;
+        int sz = kind == 3 ? 1 : kind == 4 ? -1 : 0;
+        fix off = (fix)(FQ * 2 / 16), lean = (fix)(FQ * 4 / 16);
+        cxp += sx * off; czp += sz * off; cyp += (fix)(FQ / 16);
+        upx = sx * lean; upz = sz * lean; upy = (fix)(FQ * 11 / 16);
+    }
     fix hx = fmul(cam_rx, 32768), hz = fmul(cam_rz, 32768);
     struct cpoly in[4];
     const fix T16 = 16 * FQ;                      /* one tile = 16 texels */
-    in[0].x = cx - hx; in[0].y = cy - 32768; in[0].z = cz - hz; in[0].u = 0;   in[0].v = T16;
-    in[1].x = cx + hx; in[1].y = cy - 32768; in[1].z = cz + hz; in[1].u = T16; in[1].v = T16;
-    in[2].x = cx + hx; in[2].y = cy + 32768; in[2].z = cz + hz; in[2].u = T16; in[2].v = 0;
-    in[3].x = cx - hx; in[3].y = cy + 32768; in[3].z = cz - hz; in[3].u = 0;   in[3].v = 0;
+    in[0].x = cxp - hx; in[0].y = cyp; in[0].z = czp - hz; in[0].u = 0;   in[0].v = T16;
+    in[1].x = cxp + hx; in[1].y = cyp; in[1].z = czp + hz; in[1].u = T16; in[1].v = T16;
+    in[2].x = cxp + hx + upx; in[2].y = cyp + upy; in[2].z = czp + hz + upz; in[2].u = T16; in[2].v = 0;
+    in[3].x = cxp - hx + upx; in[3].y = cyp + upy; in[3].z = czp - hz + upz; in[3].u = 0;   in[3].v = 0;
     for (int k = 0; k < 4; k++) {
         fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
         fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
@@ -939,7 +960,8 @@ static void render_world(int ww, int wh)
         int nt = chunk_ntorch[ci];
         for (int i = 0; i < nt; i++) {
             uint16_t t = chunk_torch[ci][i];
-            draw_torch(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), ttex);
+            draw_torch(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7),
+                       (int)((t >> 12) & 7), ttex);
         }
         int nd = chunk_ndoor[ci];
         for (int i = 0; i < nd; i++) {

@@ -58,6 +58,12 @@ enum {
     WC_B_DOOR_UP,
     WC_B_DOOR_OPEN,
     WC_B_DOOR_UP_OPEN,
+    /* wall torches: attached to the solid neighbour in the named direction
+     * (PX = +x, NX = -x, PZ = +z, NZ = -z); placed from the torch item */
+    WC_B_TORCH_PX,
+    WC_B_TORCH_NX,
+    WC_B_TORCH_PZ,
+    WC_B_TORCH_NZ,
     WC_BLOCK_COUNT
 };
 

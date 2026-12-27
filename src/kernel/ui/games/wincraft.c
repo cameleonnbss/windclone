@@ -66,6 +66,7 @@ extern void wcui_opt_set(int dist, int sound, int sens, int fov);
 extern void wcui_opt_set_sound(int on);
 extern int  wcui_export(int *dst, int cap);
 extern int  wcui_import(const int *src, int n);
+extern int  wcui_import_old(const int *src, int n);
 extern int  wcui_export_size(void);
 extern void wcui_set_biome(const char *name);
 extern int  wcui_inv_total(void);
@@ -201,7 +202,12 @@ static const struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* DOOR */          { T_DOOR_LOW, T_DOOR_LOW, T_DOOR_LOW, 1, 6 },
     /* DOOR_UP */       { T_DOOR_UP, T_DOOR_UP, T_DOOR_UP, 1, 6 },
     /* DOOR_OPEN */     { T_DOOR_LOW, T_DOOR_LOW, T_DOOR_LOW, 0, 6 },
-    /* DOOR_UP_OPEN */  { T_DOOR_UP, T_DOOR_UP, T_DOOR_UP, 0, 6 }
+    /* DOOR_UP_OPEN */  { T_DOOR_UP, T_DOOR_UP, T_DOOR_UP, 0, 6 },
+    /* wall torches: same sprite as the floor torch, no cube face */
+    /* TORCH_PX */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
+    /* TORCH_NX */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
+    /* TORCH_PZ */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 },
+    /* TORCH_NZ */     { T_TORCH, T_TORCH, T_TORCH, 0, 1 }
 };
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -1575,6 +1581,12 @@ static inline int is_door(int b)
     return b == WC_B_DOOR || b == WC_B_DOOR_UP || b == WC_B_DOOR_OPEN || b == WC_B_DOOR_UP_OPEN;
 }
 
+/* torches: the floor torch and the four wall torches (see draw_torch) */
+static inline int is_torch(int b)
+{
+    return b == WC_B_TORCH || (b >= WC_B_TORCH_PX && b <= WC_B_TORCH_NZ);
+}
+
 static int solid_at(int x, int y, int z)
 {
     if (y < 0) return 1;
@@ -1916,8 +1928,8 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 3 since step 16 */
-    save_words[k++] = 3;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 4 = wall torch block ids */
+    save_words[k++] = 4;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = px; save_words[k++] = py; save_words[k++] = pz;
@@ -1977,7 +1989,12 @@ static int load_world(void)
     rebuild_all_faces();
     if (k < words) {
         int blob = save_words[k++];
-        if (blob > 0 && k + blob <= words) wcui_import(save_words + k, blob);
+        if (blob > 0 && k + blob <= words) {
+            /* version 3 saves hold the item ids before the four wall torch
+             * blocks were added (wcui_import_old converts them) */
+            if (sver >= 4) wcui_import(save_words + k, blob);
+            else wcui_import_old(save_words + k, blob);
+        }
     }
     if (health <= 0) health = 20;
     if (hunger < 0 || hunger > 20) hunger = 20;
@@ -2463,6 +2480,8 @@ static uint8_t drop_of(uint8_t b)
     case WC_B_LAVA: return WC_B_AIR;
     case WC_B_BEDROCK: return WC_B_AIR;
     case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return WC_B_DOOR;
+    case WC_B_TORCH_PX: case WC_B_TORCH_NX: case WC_B_TORCH_PZ: case WC_B_TORCH_NZ:
+        return WC_B_TORCH;
     default: return b;
     }
 }
@@ -2626,12 +2645,22 @@ static void key_place_or_use(void)
         compute_target();
         return;
     }
-    set_block_raw(nx, ny, nz, (uint8_t)sel);
-    record_edit(nx, ny, nz, (uint8_t)sel);
+    /* a torch clicked on a side face leans on that wall: the placed block
+     * records which neighbour holds it (the clicked face normal). Clicked on
+     * a floor or a ceiling it stays the free-standing floor torch. */
+    uint8_t place = (uint8_t)sel;
+    if (sel == WC_B_TORCH && tny == 0) {
+        if (tnx == 1) place = WC_B_TORCH_PX;
+        else if (tnx == -1) place = WC_B_TORCH_NX;
+        else if (tnz == 1) place = WC_B_TORCH_PZ;
+        else if (tnz == -1) place = WC_B_TORCH_NZ;
+    }
+    set_block_raw(nx, ny, nz, place);
+    record_edit(nx, ny, nz, place);
     rebuild_faces_around(nx, nz);
     wcui_inv_take(sel, 1);
     serial_write("wincraft: block placed ");
-    serial_write_dec((uint64_t)sel);
+    serial_write_dec((uint64_t)place);
     serial_write(" at ");
     serial_write_dec((uint64_t)nx); serial_write(",");
     serial_write_dec((uint64_t)ny); serial_write(",");

@@ -88,7 +88,7 @@ static inline int wc_cave_carve(int cheese, int t1, int t2, int y, int h)
 /* Light sources: emission level 0..15 per block. */
 static inline int wc_light_emit(int block)
 {
-    if (block == WC_B_TORCH) return 14;
+    if (block == WC_B_TORCH || (block >= WC_B_TORCH_PX && block <= WC_B_TORCH_NZ)) return 14;
     if (block == WC_B_LAVA) return 15;
     return 0;
 }

@@ -122,11 +122,15 @@ int main(void)
 
     /* ---- light emission ---- */
     ck(wc_light_emit(WC_B_TORCH) == 14, "torch emits light 14");
+    ck(wc_light_emit(WC_B_TORCH_PX) == 14 && wc_light_emit(WC_B_TORCH_NX) == 14 &&
+       wc_light_emit(WC_B_TORCH_PZ) == 14 && wc_light_emit(WC_B_TORCH_NZ) == 14,
+       "wall torches emit light 14");
     ck(wc_light_emit(WC_B_LAVA) == 15, "lava emits light 15");
     ck(wc_light_emit(WC_B_AIR) == 0, "air emits no light");
     ck(wc_light_emit(WC_B_STONE) == 0, "stone emits no light");
     for (int b = 0; b < WC_BLOCK_COUNT; b++)
-        if (b != WC_B_TORCH && b != WC_B_LAVA)
+        if (b != WC_B_TORCH && b != WC_B_LAVA &&
+            !(b >= WC_B_TORCH_PX && b <= WC_B_TORCH_NZ))
             ck(wc_light_emit(b) == 0, "only torch and lava emit light");
 
     printf("%d checks, %d failures\n", checks, fails);
