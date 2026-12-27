@@ -23,6 +23,16 @@
 
 #include "wcabi.h"
 
+#ifdef WC_HOST
+long wc_call1(long nr, long a0);
+long wc_call2(long nr, long a0, long a1);
+long wc_call3(long nr, long a0, long a1, long a2);
+long wc_call4(long nr, long a0, long a1, long a2, long a3);
+long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4);
+long wc_call6(long nr, long a0, long a1, long a2, long a3, long a4, long a5);
+#endif
+
+#ifndef WC_HOST
 static inline long wc_call1(long nr, long a0)
 {
     long ret;
@@ -32,7 +42,9 @@ static inline long wc_call1(long nr, long a0)
                      : "memory");
     return ret;
 }
+#endif
 
+#ifndef WC_HOST
 static inline long wc_call2(long nr, long a0, long a1)
 {
     long ret;
@@ -42,7 +54,9 @@ static inline long wc_call2(long nr, long a0, long a1)
                      : "memory");
     return ret;
 }
+#endif
 
+#ifndef WC_HOST
 static inline long wc_call3(long nr, long a0, long a1, long a2)
 {
     long ret;
@@ -52,6 +66,7 @@ static inline long wc_call3(long nr, long a0, long a1, long a2)
                      : "memory");
     return ret;
 }
+#endif
 
 static inline long wc_write(long fd, const void *buf, unsigned long len)
 {
@@ -163,6 +178,7 @@ static inline long wc_fetch(const char *url, long secure)
     return wc_call2(SYS_FETCH, (long)url, secure ? 1 : 0);
 }
 
+#ifndef WC_HOST
 static inline long wc_call5(long nr, long a0, long a1, long a2, long a3,
                             long a4)
 {
@@ -176,7 +192,9 @@ static inline long wc_call5(long nr, long a0, long a1, long a2, long a3,
                      : "memory");
     return ret;
 }
+#endif
 
+#ifndef WC_HOST
 static inline long wc_call6(long nr, long a0, long a1, long a2, long a3,
                             long a4, long a5)
 {
@@ -191,7 +209,9 @@ static inline long wc_call6(long nr, long a0, long a1, long a2, long a3,
                      : "memory");
     return ret;
 }
+#endif
 
+#ifndef WC_HOST
 static inline long wc_call4(long nr, long a0, long a1, long a2, long a3)
 {
     register long r10 __asm__("r10") = a3;
@@ -202,6 +222,7 @@ static inline long wc_call4(long nr, long a0, long a1, long a2, long a3)
                      : "memory");
     return ret;
 }
+#endif
 
 /* Range GET through the kernel HTTP/TLS client. `start` and `end` are byte
  * offsets, inclusive. The selected body lands in /net/fetched. */

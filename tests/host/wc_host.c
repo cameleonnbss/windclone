@@ -1,0 +1,315 @@
+/* WindClone — host syscall emulation for userland tests (WC_HOST).
+ *
+ * Maps the windclone syscall numbers and argument conventions to the host
+ * POSIX calls so a freestanding userland program (compiled with -DWC_HOST)
+ * can be exercised on the build machine.  Used by build/sh_host and the host
+ * shell test script; it is NOT part of the kernel or the initrd.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#define _GNU_SOURCE
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <time.h>
+
+#include "wcuser.h"
+
+static long neg_errno(void)
+{
+    return -errno;
+}
+
+static long host_open(const char *path, long flags)
+{
+    int f = 0;
+    long acc = flags & WC_O_ACCMODE;
+    if (acc == WC_O_WRONLY) f |= O_WRONLY;
+    else if (acc == WC_O_RDWR) f |= O_RDWR;
+    else f |= O_RDONLY;
+    if (flags & WC_O_CREAT) f |= O_CREAT;
+    if (flags & WC_O_TRUNC) f |= O_TRUNC;
+    if (flags & WC_O_EXCL) f |= O_EXCL;
+    if (flags & WC_O_APPEND) f |= O_APPEND;
+    return open(path, f, 0644);
+}
+
+static long host_stat_common(const char *path, struct wc_stat *out, int follow)
+{
+    struct stat st;
+    int r = follow ? stat(path, &st) : lstat(path, &st);
+    if (r < 0)
+        return neg_errno();
+    memset(out, 0, sizeof *out);
+    out->size = (uint64_t)st.st_size;
+    out->mtime = (uint64_t)st.st_mtime;
+    out->ctime = (uint64_t)st.st_ctime;
+    out->mode = (uint32_t)st.st_mode;
+    out->uid = (uint32_t)st.st_uid;
+    out->gid = (uint32_t)st.st_gid;
+    if (S_ISDIR(st.st_mode))
+        out->type = WC_ENTRY_DIR;
+    else if (S_ISLNK(st.st_mode))
+        out->type = WC_ENTRY_LINK;
+    else
+        out->type = 0;
+    return 0;
+}
+
+static long host_readdir(const char *path, unsigned long index,
+                         struct wc_dirent *out)
+{
+    DIR *d = opendir(path);
+    if (d == NULL)
+        return neg_errno();
+    struct dirent *de;
+    unsigned long i = 0;
+    while ((de = readdir(d)) != NULL) {
+        if (i == index) {
+            struct stat st;
+            char full[4096];
+            memset(out, 0, sizeof *out);
+            snprintf(full, sizeof full, "%s/%s", path, de->d_name);
+            int ok = stat(full, &st) == 0;
+            if (ok && S_ISDIR(st.st_mode))
+                out->flags = WC_ENTRY_DIR;
+            size_t n = strlen(de->d_name);
+            if (n >= sizeof out->name)
+                n = sizeof out->name - 1;
+            memcpy(out->name, de->d_name, n);
+            out->name[n] = '\0';
+            out->namelen = n;
+            out->size = ok ? (uint64_t)st.st_size : 0;
+            closedir(d);
+            return 0;
+        }
+        i++;
+    }
+    closedir(d);
+    return -ENOENT;
+}
+
+static void host_sig_handler(int sig)
+{
+    /* nothing: wc_sigaction installed a real handler through a trampoline */
+    (void)sig;
+}
+
+static struct sigaction g_sa[65];
+static int g_sig_installed[65];
+
+static void host_dispatch(int sig)
+{
+    struct sigaction *sa = &g_sa[sig];
+    if (sa->sa_handler != SIG_DFL && sa->sa_handler != SIG_IGN) {
+        void (*fn)(int) = (void (*)(int))(uintptr_t)sa->sa_handler;
+        fn(sig);
+    }
+}
+
+long wc_call1(long nr, long a0)
+{
+    return wc_call2(nr, a0, 0);
+}
+
+long wc_call2(long nr, long a0, long a1)
+{
+    return wc_call3(nr, a0, a1, 0);
+}
+
+long wc_call3(long nr, long a0, long a1, long a2)
+{
+    return wc_call4(nr, a0, a1, a2, 0);
+}
+
+long wc_call4(long nr, long a0, long a1, long a2, long a3)
+{
+    return wc_call5(nr, a0, a1, a2, a3, 0);
+}
+
+long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
+{
+    (void)a4;
+    switch (nr) {
+    case SYS_WRITE:
+        return (long)write((int)a0, (const void *)a1, (size_t)a2);
+    case SYS_READ:
+        return (long)read((int)a0, (void *)a1, (size_t)a2);
+    case SYS_EXIT:
+        _exit((int)a0);
+    case SYS_OPEN:
+        return host_open((const char *)a0, 0);
+    case SYS_OPEN2:
+        return host_open((const char *)a0, a1);
+    case SYS_CLOSE:
+        return close((int)a0) < 0 ? neg_errno() : 0;
+    case SYS_GETPID:
+        return (long)getpid();
+    case SYS_GETPPID:
+        return (long)getppid();
+    case SYS_FORK:
+        return (long)fork();
+    case SYS_EXEC: {
+        const char *path = (const char *)a0;
+        char **argv = (char **)a2;
+        char **envp = (char **)a3;
+        execve(path, argv, envp);
+        return -errno;
+    }
+    case SYS_PIPE: {
+        int fds[2];
+        if (pipe(fds) < 0)
+            return neg_errno();
+        ((int *)a0)[0] = fds[0];
+        ((int *)a0)[1] = fds[1];
+        return 0;
+    }
+    case SYS_DUP:
+        return (long)dup((int)a0);
+    case SYS_DUP2:
+        return dup2((int)a0, (int)a1) < 0 ? neg_errno() : a1;
+    case SYS_STAT:
+        return host_stat_common((const char *)a0, (struct wc_stat *)a1, 1);
+    case SYS_LSTAT:
+        return host_stat_common((const char *)a0, (struct wc_stat *)a1, 0);
+    case SYS_READDIR:
+        return host_readdir((const char *)a0, (unsigned long)a1,
+                            (struct wc_dirent *)a2);
+    case SYS_MKDIR:
+        return mkdir((const char *)a0, (mode_t)a1) < 0 ? neg_errno() : 0;
+    case SYS_RMDIR:
+        return rmdir((const char *)a0) < 0 ? neg_errno() : 0;
+    case SYS_UNLINK:
+        return unlink((const char *)a0) < 0 ? neg_errno() : 0;
+    case SYS_RENAME:
+        return rename((const char *)a0, (const char *)a1) < 0 ? neg_errno() : 0;
+    case SYS_CHMOD:
+        return chmod((const char *)a0, (mode_t)a1) < 0 ? neg_errno() : 0;
+    case SYS_CHOWN:
+        return chown((const char *)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
+    case SYS_UMASK:
+        if ((unsigned long)a0 == ~0UL)
+            return umask(0);
+        {
+            mode_t old = umask((mode_t)a0 & 0777);
+            return (long)old;
+        }
+    case SYS_ACCESS:
+        return access((const char *)a0, (int)a1) < 0 ? neg_errno() : 0;
+    case SYS_GETENV: {
+        const char *v = getenv((const char *)a0);
+        if (v == NULL)
+            return -ENOENT;
+        size_t len = strlen(v);
+        if (len + 1 > (size_t)a2)
+            return -ERANGE;
+        memcpy((char *)a1, v, len + 1);
+        return 0;
+    }
+    case SYS_SETENV:
+        if (a1 == 0) {
+            unsetenv((const char *)a0);
+            return 0;
+        }
+        return setenv((const char *)a0, (const char *)a1, 1) < 0 ? neg_errno() : 0;
+    case SYS_SLEEP:
+        usleep((useconds_t)(a0 * 1000));
+        return 0;
+    case SYS_CHDIR:
+        return chdir((const char *)a0) < 0 ? neg_errno() : 0;
+    case SYS_GETCWD:
+        if (getcwd((char *)a0, (size_t)a1) == NULL)
+            return neg_errno();
+        return 0;
+    case SYS_STDIN:
+        return !isatty(0);
+    case SYS_WAITPID: {
+        int st = 0;
+        int opts = (int)a2;
+        int wopts = 0;
+        if (opts & WC_WNOHANG)
+            wopts |= WNOHANG;
+        long r;
+        do {
+            r = (long)waitpid((pid_t)a0, &st, wopts);
+        } while (r < 0 && errno == EINTR);
+        if (r < 0)
+            return neg_errno();
+        if (r == 0)
+            return 0;
+        if (a1 != 0) {
+            if (WIFEXITED(st))
+                *(int *)a1 = WEXITSTATUS(st);
+            else if (WIFSIGNALED(st))
+                *(int *)a1 = -WTERMSIG(st);
+            else
+                *(int *)a1 = 0;
+        }
+        return r;
+    }
+    case SYS_KILL:
+        return kill((pid_t)a0, (int)a1) < 0 ? neg_errno() : 0;
+    case SYS_SETPGID:
+        return setpgid((pid_t)a0, (pid_t)a1) < 0 ? neg_errno() : 0;
+    case SYS_GETPGID:
+        return (long)getpgid((pid_t)a0);
+    case SYS_TCSETPGRP:
+        return 0;
+    case SYS_SIGACTION: {
+        int sig = (int)a0;
+        const struct wc_sigaction *act = (const struct wc_sigaction *)a1;
+        if (sig <= 0 || sig > 64 || act == 0)
+            return -EINVAL;
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        if (act->handler == WC_SIG_IGN) {
+            sa.sa_handler = SIG_IGN;
+            g_sa[sig].sa_handler = SIG_IGN;
+        } else if (act->handler == WC_SIG_DFL) {
+            sa.sa_handler = SIG_DFL;
+            g_sa[sig].sa_handler = SIG_DFL;
+        } else {
+            g_sa[sig].sa_handler = (void (*)(int))(uintptr_t)act->handler;
+            sa.sa_handler = host_dispatch;
+            g_sig_installed[sig] = 1;
+        }
+        sigemptyset(&sa.sa_mask);
+        sa.sa_flags = SA_RESTART;
+        sigaction(sig, &sa, NULL);
+        (void)host_sig_handler;
+        return 0;
+    }
+    case SYS_SYMLINK:
+        return symlink((const char *)a0, (const char *)a1) < 0 ? neg_errno() : 0;
+    case SYS_READLINK: {
+        ssize_t r = readlink((const char *)a0, (char *)a1, (size_t)a2);
+        return r < 0 ? neg_errno() : (long)r;
+    }
+    case SYS_LINK:
+        return link((const char *)a0, (const char *)a1) < 0 ? neg_errno() : 0;
+    case SYS_TRUNCATE:
+        return truncate((const char *)a0, (off_t)a1) < 0 ? neg_errno() : 0;
+    case SYS_LSEEK:
+        return (long)lseek((int)a0, (off_t)a1, (int)a2);
+    case SYS_SCHED_YIELD:
+        return 0;
+    case SYS_TICKS:
+        return (long)(time(NULL) * 1000);
+    default:
+        return -38; /* ENOSYS, as the kernel would answer */
+    }
+}
+
+long wc_call6(long nr, long a0, long a1, long a2, long a3, long a4, long a5)
+{
+    (void)a5;
+    return wc_call5(nr, a0, a1, a2, a3, a4);
+}
