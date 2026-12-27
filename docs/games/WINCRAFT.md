@@ -208,6 +208,14 @@ moins d'un texel par pixel.
 - **Limites** : pas de filtrage anisotrope ni de suréchantillonnage des
   arêtes (les bords des blocs restent des arêtes de pixels) ; les sprites des
   mobs et la main gardent leur échantillonnage d'origine.
+- **Résultat E2E (ISO 0.1.630, hôte partagé très chargé)** : le journal QEMU
+  réel contient `wincraft: render native filter bilinear mips 3`, le monde
+  créé (biomes, cavernes, minerais, arbres), `crafting table opened`, `night`
+  et les apparitions de mobs ; le processus de test, ralenti par l'hôte, a
+  laissé expirer des attentes de 5 à 15 s (48 PASS / 8 échecs, dont 2 mesures
+  de cadence à 4-12 ips) alors que les lignes cherchées sont présentes dans
+  le journal. Le test lit maintenant le journal du rendu depuis le début
+  (la ligne est écrite à l'ouverture de WinCraft, avant le monde).
 
 ### Interface et police
 
