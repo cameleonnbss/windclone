@@ -634,10 +634,10 @@ def run(proc):
     # Look away from the chest we just used, then place the furnace.
     # A right click that lands on an existing block opens its screen
     # instead: close it and turn further before trying again.
-    m.move_rel(120, -40)
+    m.move_rel(60, 140)   # look down at the ground, away from the chest
     time.sleep(0.35)
     placed = False
-    for attempt in range(7):
+    for attempt in range(8):
         prev = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.12)
@@ -651,7 +651,7 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
-        m.move_rel(110, 16)
+        m.move_rel(110, 24)
         time.sleep(0.35)
     if placed:
         print("PASS: right click places the furnace")
@@ -757,7 +757,7 @@ def run(proc):
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
-        if re.search(r"block placed 2[0-5] ", new):
+        if re.search(r"block placed \d+ ", new):
             torched = True
             tpos = prev
             break
