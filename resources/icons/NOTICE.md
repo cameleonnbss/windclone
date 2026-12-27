@@ -41,6 +41,25 @@ Windows 11 uses in those places:
 These are masks: the shell tints them, so the same file is black on a light
 title bar and white on the red close button.
 
+## Free application and game icons
+
+The application and game icons the Windows pack does not contain are free
+artwork. Their original files from GitHub are committed in
+`resources/icons/free/<set>/sources/`; `tools/assets/mkfreeicons.py` turns each
+one into a multi-frame ICO (16, 24, 32, 48, 64 and 256 px) in the same folder,
+and `tools/assets/mkicons.py` builds the kernel tables from those ICO files.
+Every icon is credited in `CREDITS.md`, `ICONS.md` and `docs/ICONES.md`.
+
+### Freedoom - DOOM icon (`resources/icons/free/freedoom/`)
+
+`doom.ico` (drawn by `WC_ICON_DOOM_APP`) is the Freedoom marine face, taken
+from the official Freedoom website favicon:
+https://github.com/freedoom/freedoom.github.io (`favicon.png`, commit
+19366ab56fdb2b7aafe16f9886078d1a0a180eff). It is original Freedoom artwork
+(copyright 2001-2027 the Freedoom project contributors), released under the
+modified 3-clause BSD licence; `COPYING.md` from the Freedoom repository is
+copied in the folder. No id Software resource or artwork is used.
+
 ## Rights
 
 The artwork is Microsoft's and keeps its original rights. It is included

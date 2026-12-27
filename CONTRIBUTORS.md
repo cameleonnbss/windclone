@@ -11,7 +11,7 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Auteur / projet | Origine dans WindClone | Trailer `Co-authored-by` |
 | --- | --- | --- |
 | doomgeneric / ozkl (id Software, Chocolate Doom) | Moteur DOOM `vendor/doom/` (GPL-2.0) | `Co-authored-by: ozkl (doomgeneric) <ozkl@users.noreply.github.com>` |
-| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
+| Projet Freedoom | Données de jeu `resources/games/freedoom1.wad` et icône libre DOOM `resources/icons/free/freedoom/doom.ico` (BSD modifiée) | `Co-authored-by: Projet Freedoom <freedoom@users.noreply.github.com>` |
 | Idrees Hassan (Minecraft-Font) | Police `resources/fonts/Minecraft.otf` et police pixel WinCraft (SIL OFL 1.1) | `Co-authored-by: Idrees Hassan <IdreesInc@users.noreply.github.com>` |
 | HaydenReeve (WindowsIcons) | Icônes `resources/icons/windows/` (42 fichiers ICO) | `Co-authored-by: HaydenReeve <HaydenReeve@users.noreply.github.com>` |
 | Microsoft | Polices `resources/fonts/selawk.ttf` (Selawik) et `Segoe Fluent Icons.ttf` | `Co-authored-by: Microsoft <microsoft@users.noreply.github.com>` |

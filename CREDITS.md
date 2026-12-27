@@ -39,7 +39,7 @@ Voir `docs/games/DOOM.md`.
 | Données de jeu (`resources/games/freedoom1.wad`, 28 Mo, phases 1) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
 | Portage WindClone (`src/kernel/ui/games/doom_wc.c` : clavier, trame, temps ; `src/kernel/ui/games/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Intégration au bureau (`src/kernel/ui/desktop/desktop.c`, `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
-| Icône d'application (`WC_ICON_DOOM_APP`) | Glyphe Segoe Fluent 0xE99A rastérisé par `tools/assets/mkicons.py` | MIT (police : glyphes Segoe Fluent, Microsoft, utilisés comme dans le reste du bureau) |
+| Icône d'application (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel du site Freedoom (`freedoom.github.io/favicon.png`, projet Freedoom), convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` ; aucune ressource ni artwork de id Software | BSD-3-Clause (`resources/icons/free/freedoom/COPYING.md`) |
 | Test de bout en bout (`tools/tests/doom-test.py`) | Équipe WindClone | MIT |
 
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est

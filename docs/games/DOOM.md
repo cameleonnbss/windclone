@@ -1,9 +1,10 @@
 # DOOM
 
 DOOM tourne dans WindClone comme une application du bureau : fenêtre Windows 11,
-icône Segoe Fluent sur le bureau et dans le menu Démarrer, lancement par
-l'icône, par la recherche du menu Démarrer (« doom »), par la commande `doom`
-du terminal ou par la boîte Exécuter.
+icône libre Freedoom (tête du marine, artwork du projet Freedoom sous licence
+BSD-3-Clause) sur le bureau et dans le menu Démarrer, lancement par l'icône,
+par la recherche du menu Démarrer (« doom »), par la commande `doom` du
+terminal ou par la boîte Exécuter.
 
 Le moteur est **doomgeneric**, portage libre de Chocolate Doom / id Software
 (GPL-2.0), versionné dans `vendor/doom/`. Les données de jeu sont **Freedoom
@@ -22,7 +23,8 @@ démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 | `src/kernel/include/doom.h` | API C pour le bureau |
 | `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_DOOM` (660×446), icône du bureau (348,586), dessin de la trame 640×400 étirée dans la zone client, une passe de jeu par image du bureau, fermeture par la croix (ou Échap ne ferme pas : Échap est le menu du jeu) |
 | `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `doom`, boîte Exécuter |
-| `tools/assets/mkicons.py` | Icône `WC_ICON_DOOM_APP` (glyphe Segoe Fluent 0xE99A) |
+| `resources/icons/free/freedoom/` | Icône libre du jeu : `doom.ico` (tête du marine du favicon officiel `freedoom.github.io`, BSD-3-Clause, `COPYING.md`) et sa source `sources/favicon.png`, convertie par `tools/assets/mkfreeicons.py` |
+| `tools/assets/mkicons.py` | Tableau noyau de `WC_ICON_DOOM_APP` à partir de `resources/icons/free/freedoom/doom.ico` (plus de glyphe de remplacement) |
 | `tools/tests/doom-test.py` | Test de bout en bout dans QEMU |
 
 ## Comment le moteur est construit
