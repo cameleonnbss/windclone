@@ -189,3 +189,19 @@ correspondants (forme valide git : `Nom <email>` ou
 | 2026-12-27 | Buffy (cmd/batch) | Lot 10 (0.1.601) : `attrib` `+A/-A` (bit archive tmpfs/disk), `/S`, `/D` ; `xcopy`/`robocopy` `/E`, `/MIR`, `/D` date ; `findstr /R` ; `type` multi-fichiers | `src/kernel/ui/desktop/shell.c`, `src/kernel/fs/{tmpfs,vfs}.c`, `src/kernel/include/{tmpfs,vfs}.h`, `src/kernel/drivers/disk.c`, `rootfs/tmp/lot10.bat`, `tools/tests/cmd-test.py`, `docs/system/CMD.md`, `captures/cmd-lot10.png` | 0.1.601 | livré sur `main`, build make OK, scénario QEMU `lot10` vert sur l'ISO 0.1.601, capture réelle |
 | 2026-12-27 | Buffy (cmd/batch) | Lot 11 (0.1.602) : `reg` types `REG_SZ`/`REG_EXPAND_SZ`/`REG_DWORD` (hex), ruche `HKCU` isolée `/registry-hkcu.hive`, export/import typé, `setx /m` système séparé | `src/kernel/ui/desktop/{shell,settings}.c`, `src/kernel/include/{version,settings}.h`, `rootfs/tmp/lot11.bat`, `rootfs/tmp/lot11b.bat`, `tools/tests/cmd-test.py`, `docs/system/CMD.md`, `captures/cmd-lot11.png` | 0.1.602 | livré sur `main`, build make OK, scénario QEMU `lot11` (deux boots) vert sur l'ISO 0.1.602, capture réelle |
 | 2026-12-27 | Buffy (cmd/batch) | Lot 12 (0.1.603) : `ipconfig`/`ping` simulés documentés, `net user`/`net localgroup` persistants `/net.hive`, `schtasks /run` exécute réellement la tâche stockée | `src/kernel/ui/desktop/shell.c`, `src/kernel/include/version.h`, `rootfs/tmp/lot12.bat`, `rootfs/tmp/lot12b.bat`, `tools/tests/cmd-test.py`, `docs/system/CMD.md`, `captures/cmd-lot12.png` | 0.1.603 | livré sur `main`, build make OK, scénario QEMU `lot12` (deux boots) vert sur l'ISO 0.1.603, capture réelle |
+
+| 2026-12-27 | Buffy (navigateur) | Issue #81 — fenetre navigateur sans cadre : suppression du cadre du gestionnaire de fenetres pour le navigateur (plus de double barre de titre), boutons Edge reduire/agrandir/fermer fonctionnels via `SYS_WM_CAPTION 110` (`desktop_window_caption`), pointeur remis a l'echelle du canvas quand la fenetre est maximisee/plein ecran, scenario `edgechrome` repare (`tools/net/wcweb.py`) et etendu aux boutons de fenetre | `src/kernel/ui/desktop/desktop.c` (champ `frameless`, `program_content_rect`, `draw_window`, `desktop_window_caption`), `src/kernel/include/desktop.h`, `src/kernel/include/wcabi.h` (`SYS_WM_CAPTION 110`), `src/kernel/kernel/syscall.c`, `src/user/wcuser.h` (`wc_wm_caption`), `src/browser/browser.c`, `tools/qemu/qemu-desktop.py`, `docs/browser/BROWSER.md`, `captures/edge-noframe.png`, `src/kernel/include/version.h` | 0.1.608 | livre sur `main` : build `make -j4` vert, scenario QEMU `edgechrome` vert sur l'ISO 0.1.608 (boutons agrandir/restaurer/reduire, nouvel onglet, barre laterale, menu, info-bulle, menu contextuel, raccourcis), capture reelle `captures/edge-noframe.png` ; moteur litehtml non porte (bloque par la bibliotheque standard C++ absente du userland freestanding), evaluation documentee dans `docs/browser/BROWSER.md` |
+
+## Reste a faire (navigateur, 0.1.608)
+
+- Moteur de rendu : le portage d'un moteur libre (litehtml + gumbo ou
+  libcss/libdom/hubbub) n'est pas commence ; il demande d'abord une couche
+  STL/libc++ freestanding pour litehtml, ou libcss + libdom + hubbub + une
+  mise en page et une peinture ecrites a la main. Le moteur maison reste celui
+  qui rend les pages.
+- Le scenario `edgefin` (0.1.585) n'a pas ete rejoue ; ses coordonnees datent
+  de l'ancienne barre d'outils.
+- Les workflows GitHub Actions `build` : le run du 2026-12-27 07:32 sur
+  `main` passe "Build kernel + ISO" et "Language component tests" ; les echecs
+  precedents (0.1.597) venaient de "Language component tests" apres les lots
+  shell/coreutils, pas du navigateur. A suivre sur le run de fusion 0.1.608.

@@ -8045,9 +8045,13 @@ static int browser_chrome_click(int x, int y)
 {
     if (y < CH_TABS_H) {
         if (x >= 512) {
-            if (x < 544) log_str("browser: caption min", "");
-            else if (x < 574) log_str("browser: caption max", "");
-            else {
+            if (x < 544) {
+                log_str("browser: caption min", "");
+                wc_wm_caption(0);
+            } else if (x < 574) {
+                wc_wm_caption(1);
+                log_str("browser: caption max", "");
+            } else {
                 log_str("browser: caption close", "");
                 render_screen();
                 wc_exit(0);
@@ -8199,7 +8203,7 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
  * click at screen (x,y) lands on canvas (x*612/W, y*368/H). */
 static void browser_pointer_map(struct wc_pointer_info *pi)
 {
-    if (!pi->fullscreen || pi->width <= 0 || pi->height <= 0)
+    if (pi->width <= 0 || pi->height <= 0)
         return;
     if (pi->width != GFX_W) {
         if (pi->x >= 0) pi->x = pi->x * GFX_W / pi->width;

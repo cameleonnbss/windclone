@@ -1880,6 +1880,10 @@ void syscall_handler(struct syscall_frame *f)
         f->rax = (uint64_t)desktop_toggle_fullscreen((int)proc_current_pid());
         break;
 
+    case SYS_WM_CAPTION:
+        f->rax = (uint64_t)desktop_window_caption((int)proc_current_pid(), (int)f->rdi);
+        break;
+
     case SYS_WM_POINTER: {
         struct wc_pointer_info pi;
         if (!user_ptr_ok(f->rdi, sizeof pi, 1)) {

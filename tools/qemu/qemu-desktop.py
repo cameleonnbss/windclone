@@ -19818,7 +19818,7 @@ def run_edgechrome_scenario(iso, shot=None):
                  'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
                  '</style></head><body><p>Contenu de Page Deux.</p></body></html>')
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     disk = _fresh_disk("edgechrome")
@@ -19936,6 +19936,24 @@ def run_edgechrome_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: tab close click 3", 15)
         _settings_wait_after(log, mark, r"browser: tab close onglets 2", 20)
         time.sleep(0.5)
+        # 9. Fenetre sans cadre : les boutons Edge reduire/agrandir/fermer
+        #    sont dessines par le navigateur et pilotent la vraie fenetre.
+        mark = _log_size(log)
+        cclick(560, 14)
+        _settings_wait_after(log, mark, r"browser: caption max", 15)
+        _settings_wait_after(log, mark, r"wm: window maximised", 15)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(942, 20)                 # bouton agrandir, canvas mis a l'echelle
+        _settings_wait_after(log, mark, r"browser: caption max", 15)
+        _settings_wait_after(log, mark, r"wm: window restored", 15)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        cclick(528, 14)                    # bouton reduire
+        _settings_wait_after(log, mark, r"browser: caption min", 15)
+        _settings_wait_after(log, mark, r"wm: window minimised", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-edgechrome-minimised.png")
     finally:
         _wc_close(proc, mon)
         try:
@@ -19948,7 +19966,8 @@ def run_edgechrome_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: edgechrome -> nouvel onglet, barre laterale, menu, info-bulle, "
-          "menu contextuel et raccourcis Ctrl+T/W/Tab/L/D, F5")
+          "menu contextuel, raccourcis Ctrl+T/W/Tab/L/D, F5 et boutons de "
+          "fenetre sans cadre (agrandir/restaurer/reduire)")
 
 
 def run_edgenav_scenario(iso, shot=None):

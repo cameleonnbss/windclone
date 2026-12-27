@@ -211,3 +211,11 @@ The repository root `CREDITS.md` keeps the general WindClone credits
   scripts `rootfs/tmp/lot7..12*.bat`, les scénarios QEMU `lot7` à `lot12` de
   `tools/tests/cmd-test.py` et la documentation `docs/system/CMD.md` sont du
   code original WindClone (MIT).
+
+## Lot 0.1.608 (fenetre navigateur sans cadre)
+
+- Aucune ressource tierce ajoutee : le champ `frameless` des fenetres
+  programme, l'appel `SYS_WM_CAPTION 110`, le dessin Edge des boutons de
+  fenetre et le scenario `edgechrome` etendu sont du code original WindClone
+  (MIT). litehtml (BSD-3-Clause, Yuri Kobets) et les bibliotheques NetSurf
+  (MIT) restent evalues sans code vendu dans le depot.
