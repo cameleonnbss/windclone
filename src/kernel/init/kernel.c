@@ -805,6 +805,8 @@ void kmain_c(void)
     wc_rand_init();
     if (rand_selftest() != 0)
         panic("rand: chacha20 selftest failed");
+    if (rand_hw_selftest() != 0)
+        panic("rand: hardware entropy selftest failed");
     if (gfx_up) perf_mark("rand");
     if (gfx_up) {
         perf_bench();

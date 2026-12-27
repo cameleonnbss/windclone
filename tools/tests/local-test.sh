@@ -338,6 +338,7 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "gdt: our own table live" "syscall: int 0x80 gate installed" \
             "irq: pic_unmask slave cascade selftest ok" \
             "rand: chacha20 selftest ok" \
+            "rand: hw selftest skipped (no hardware source)" \
             "vfs: descriptor table live" "step: vfs ok" \
             "vfs: read-back, offset, ebadf and enoent checks passed" \
             "vfs: exists + dirent enumeration matches the archive" \
@@ -985,7 +986,7 @@ run_desktop_parallel() {
 # and multi-disk suites below stay in the full local run.
 if [ "$CI_CORE" = "1" ]; then
   echo '==> CI core scenarios (parallel pairs)'
-  DESKTOP_SCENARIOS="typing cmdpaste fault proctools stacks schedfair security soundapi procinfo udp audio multitask"
+  DESKTOP_SCENARIOS="typing cmdpaste fault proctools stacks schedfair security entropy soundapi procinfo udp audio multitask"
   run_desktop_parallel
   echo 'CI core scenarios passed'
   exit 0

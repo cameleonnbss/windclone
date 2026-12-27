@@ -6,27 +6,29 @@
  * be able to guess. The second one is the whole security of the key exchange,
  * so the source has to be named rather than assumed.
  *
- * Two sources exist here:
+ * Hardware sources, in the order the log names the live one:
  *
- * 1) RDRAND, when the CPU advertises it. It is a hardware generator inside the
- *    core, reseeded from its own entropy source, and it is what a modern CPU
- *    has instead of a dedicated chip. We check CPUID leaf 1, ECX bit 30, and
- *    only then issue the instruction - on a CPU without it, the opcode is an
- *    invalid instruction and would fault in ring 0 with no help in sight.
+ * 1) RDSEED, when CPUID leaf 7 subleaf 0 EBX bit 18 says the CPU has it.
+ *    RDSEED draws from the hardware entropy source itself; the instruction
+ *    reports failure through CF=0.
  *
- * 2) When RDRAND is absent (QEMU's default qemu64 CPU model does not have it,
- *    so this is the path the test suite runs), a ChaCha20 generator: the
- *    proven free ChaCha20 core from Monocypher 4.0.2 (Loup Vaillant, BSD-2-
- *    Clause OR CC0-1.0, see vendor/monocypher/LICENCE.md) keyed with the
- *    previous block mixed with the TSC, the PIT tick count, the CMOS clock
- *    and a counter. This replaces the earlier hand-written SHA-256 counter
- *    loop: the mixing and the keystream now come from audited free code, and
- *    rand_selftest() checks the published RFC 8439 vector at every boot. Its
- *    output is still only as unpredictable as those inputs are; the boot log
- *    says which path is live rather than pretending the two are the same. A
- *    machine that needs a strong TLS client needs a real entropy source
- *    (RDRAND/RDSEED, or a virtio-rng device), and that is the follow-up this
- *    file points at.
+ * 2) virtio-rng (PCI 1af4:1005), when the emulator or hypervisor exposes the
+ *    device (see drivers/virtio_rng.c). It hands out host entropy over a
+ *    virtqueue and is independent of the CPU model.
+ *
+ * 3) RDRAND (CPUID leaf 1 ECX bit 30), a hardware generator inside the core.
+ *
+ * 4) When none of the above works (QEMU's default qemu64 model has neither
+ *    instruction and no rng device, so this is the path most of the test
+ *    suite runs), a ChaCha20 generator: the proven free ChaCha20 core from
+ *    Monocypher 4.0.2 (Loup Vaillant, BSD-2-Clause OR CC0-1.0, see
+ *    vendor/monocypher/LICENCE.md) keyed with the previous block mixed with
+ *    the TSC, the PIT tick count, the CMOS clock and a counter. When a
+ *    hardware source is present it also seeds the pool and is folded into
+ *    every ChaCha20 rekey, so the software path is never a pure function of a
+ *    clock an observer could know. rand_selftest() checks the published RFC
+ *    8439 vector at every boot, and rand_hw_selftest() exercises every
+ *    hardware source that was detected.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -34,6 +36,7 @@
 #include <stddef.h>
 
 #include "rand.h"
+#include "virtio_rng.h"
 #include "timer.h"
 #include "rtc.h"
 #include "serial.h"
@@ -41,15 +44,20 @@
 
 #define DRBG_POOL 32
 
+enum { SRC_NONE, SRC_RDSEED, SRC_VRNG, SRC_RDRAND };
+
+static int      have_rdseed;       /* CPUID said yes and one call worked     */
 static int      have_rdrand;       /* CPUID said yes and one call worked     */
+static int      have_vrng;         /* virtio-rng device ready                */
+static int      source;            /* SRC_* currently preferred              */
 static int      probed;
 static uint8_t  pool[DRBG_POOL];   /* last block: feeds the next one         */
 static uint64_t counter;
 static uint64_t seed_mix;
 
-/* CPUID leaf 1, ECX bit 30 = RDRAND. The inline asm is the only way to ask;
- * there is no intrinsic in a freestanding build. `volatile` matters: gcc would
- * otherwise be free to fold the two reads into one. */
+/* CPUID leaf 1, ECX bit 30 = RDRAND; leaf 7 subleaf 0, EBX bit 18 = RDSEED.
+ * There is no intrinsic in a freestanding build, and we only issue an
+ * instruction after its CPUID bit said it exists. */
 static int cpu_has_rdrand(void)
 {
     uint32_t eax, ebx, ecx, edx;
@@ -61,6 +69,21 @@ static int cpu_has_rdrand(void)
     (void)ebx;
     (void)edx;
     return (ecx & (1u << 30)) != 0;
+}
+
+static int cpu_has_rdseed(void)
+{
+    uint32_t eax, ebx, ecx, edx;
+
+    eax = 7;
+    ecx = 0;
+    __asm__ volatile("cpuid"
+                     : "=a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx)
+                     : "a"(eax), "c"(ecx));
+    (void)eax;
+    (void)ecx;
+    (void)edx;
+    return (ebx & (1u << 18)) != 0;
 }
 
 /* One 64-bit RDRAND, retried the number of times Intel's manual suggests.
@@ -79,6 +102,26 @@ static int rdrand64(uint64_t *out)
             *out = v;
             return 1;
         }
+    }
+    return 0;
+}
+
+/* One 64-bit RDSEED. RDSEED can fail more often than RDRAND while the
+ * hardware pool refills, so it gets a wider retry budget with a pause. */
+static int rdseed64(uint64_t *out)
+{
+    uint64_t v;
+    unsigned char ok;
+
+    for (int i = 0; i < 64; i++) {
+        __asm__ volatile("rdseed %0; setc %1"
+                         : "=r"(v), "=qm"(ok)
+                         : : "cc");
+        if (ok) {
+            *out = v;
+            return 1;
+        }
+        __asm__ volatile("pause");
     }
     return 0;
 }
@@ -234,9 +277,88 @@ int rand_selftest(void)
     return 0;
 }
 
+/* Fill out[0..len) from one specific hardware source. Returns the number of
+ * bytes filled; 0 when that source is absent or failed. */
+static int read_rdseed(uint8_t *out, int len)
+{
+    if (!have_rdseed)
+        return 0;
+    int i = 0;
+    while (i < len) {
+        uint64_t v = 0;
+        if (!rdseed64(&v)) {
+            have_rdseed = 0;
+            break;
+        }
+        for (int b = 0; b < 8 && i < len; b++, i++)
+            out[i] = (uint8_t)(v >> (b * 8));
+    }
+    return i;
+}
+
+static int read_vrng(uint8_t *out, int len)
+{
+    if (!have_vrng)
+        return 0;
+    int r = virtio_rng_bytes(out, len);
+    if (r < 0) {
+        have_vrng = 0;
+        return 0;
+    }
+    return r;
+}
+
+static int read_rdrand(uint8_t *out, int len)
+{
+    if (!have_rdrand)
+        return 0;
+    int i = 0;
+    while (i < len) {
+        uint64_t v = 0;
+        if (!rdrand64(&v)) {
+            have_rdrand = 0;
+            break;
+        }
+        for (int b = 0; b < 8 && i < len; b++, i++)
+            out[i] = (uint8_t)(v >> (b * 8));
+    }
+    return i;
+}
+
+/* Fill from the preferred live hardware source, falling through when one
+ * stops answering. Returns how many bytes were filled. */
+static int hw_fill(uint8_t *out, int len)
+{
+    int done = 0;
+    while (done < len) {
+        int n = 0;
+        if (have_rdseed)      n = read_rdseed(out + done, len - done);
+        if (n <= 0 && have_vrng) n = read_vrng(out + done, len - done);
+        if (n <= 0 && have_rdrand) n = read_rdrand(out + done, len - done);
+        if (n <= 0)
+            break;
+        done += n;
+    }
+    return done;
+}
+
+const char *rand_source_name(void)
+{
+    if (have_rdseed) return "rdseed";
+    if (have_vrng)   return "virtio-rng";
+    if (have_rdrand) return "rdrand";
+    return "chacha20";
+}
+
+int rand_hw_available(void)
+{
+    return have_rdseed || have_vrng || have_rdrand;
+}
+
 /* The fallback block: everything cheap that changes between two calls, hashed
- * together with the previous block so the sequence is not a pure function of
- * a counter an observer could know. */
+ * together with the previous block and with hardware entropy whenever a source
+ * is live, so the sequence is not a pure function of whatever an observer
+ * could know. */
 static void drbg_block(uint8_t out[DRBG_POOL])
 {
     u8 key[DRBG_POOL], nonce[8];
@@ -254,9 +376,15 @@ static void drbg_block(uint8_t out[DRBG_POOL])
                     ((uint64_t)s << 32) ^ ((uint64_t)d << 24) ^
                     ((uint64_t)mo << 16) ^ (uint64_t)y ^ counter;
     uint64_t words[4] = { t, tick, cmos, seed_mix };
+    uint64_t hw[4] = { 0, 0, 0, 0 };
+    if (hw_fill((uint8_t *)hw, (int)sizeof hw) == (int)sizeof hw) {
+        words[0] ^= hw[0]; words[1] ^= hw[1];
+        words[2] ^= hw[2]; words[3] ^= hw[3];
+    }
     for (int i = 0; i < DRBG_POOL; i++)
         key[i] = pool[i] ^ (uint8_t)(words[i >> 3] >> ((i & 7) * 8));
-    uint64_t nmix = t ^ (tick << 17) ^ (seed_mix << 7) ^ counter;
+    uint64_t nmix = t ^ (tick << 17) ^ (seed_mix << 7) ^ counter ^
+                    hw[0] ^ (hw[1] << 13) ^ (hw[2] << 29) ^ (hw[3] << 47);
     for (int i = 0; i < 8; i++)
         nonce[i] = (uint8_t)(nmix >> (i * 8));
 
@@ -265,7 +393,8 @@ static void drbg_block(uint8_t out[DRBG_POOL])
         key[i] = 0;
     for (int i = 0; i < DRBG_POOL; i++)
         pool[i] = out[i];
-    seed_mix = seed_mix * 6364136223846793005ull + 1442695040888963407ull;
+    seed_mix = (seed_mix * 6364136223846793005ull +
+                1442695040888963407ull) ^ hw[1] ^ (hw[3] << 21);
 }
 
 void wc_rand_init(void)
@@ -282,13 +411,85 @@ void wc_rand_init(void)
         pool[i] = (uint8_t)(rdtsc() >> ((i & 7) * 8));
     seed_mix = rdtsc() ^ timer_ticks();
 
+    have_vrng = virtio_rng_init();
+    if (have_vrng)
+        serial_write("rand: virtio-rng available - host entropy device\n");
+    have_rdseed = cpu_has_rdseed() && rdseed64(&probe);
+    if (have_rdseed)
+        serial_write("rand: rdseed available - hardware entropy for tls\n");
     have_rdrand = cpu_has_rdrand() && rdrand64(&probe);
-    if (have_rdrand) {
+    if (have_rdrand)
         serial_write("rand: rdrand available - hardware random for tls\n");
+
+    if (have_rdseed)      source = SRC_RDSEED;
+    else if (have_vrng)   source = SRC_VRNG;
+    else if (have_rdrand) source = SRC_RDRAND;
+    else                  source = SRC_NONE;
+
+    if (source != SRC_NONE) {
+        /* Seed the ChaCha20 pool from hardware right away so even a later
+         * fallback carries the hardware entropy into its next block. */
+        uint8_t seed[DRBG_POOL];
+        if (hw_fill(seed, DRBG_POOL) == DRBG_POOL) {
+            for (int i = 0; i < DRBG_POOL; i++)
+                pool[i] ^= seed[i];
+            seed_mix ^= ((uint64_t)seed[0] << 56) ^ ((uint64_t)seed[7] << 32) ^
+                        ((uint64_t)seed[15] << 16) ^ seed[31];
+        }
+        for (int i = 0; i < DRBG_POOL; i++)
+            seed[i] = 0;
+        serial_write("rand: entropy source ");
+        serial_write(rand_source_name());
+        serial_write(" (chacha20 pool seeded too)\n");
     } else {
-        serial_write("rand: no rdrand - chacha20 drbg from tsc, "
+        serial_write("rand: no hardware entropy - chacha20 drbg from tsc, "
                      "tick count and cmos (weaker, see rand.c)\n");
     }
+}
+
+/* Exercise every hardware source that was detected: two 32-byte draws must
+ * both succeed and differ. With no hardware source this is a no-op that
+ * reports why, not a failure: the ChaCha20 path has its own RFC 8439 test. */
+int rand_hw_selftest(void)
+{
+    int any = 0, bad = 0;
+    uint8_t a[DRBG_POOL], b[DRBG_POOL];
+
+    if (have_rdseed) {
+        any = 1;
+        int ok = read_rdseed(a, DRBG_POOL) == DRBG_POOL &&
+                 read_rdseed(b, DRBG_POOL) == DRBG_POOL &&
+                 memcmp(a, b, DRBG_POOL) != 0;
+        if (ok) serial_write("rand: rdseed selftest ok\n");
+        else { bad = 1; serial_write("rand: rdseed selftest FAILED\n"); }
+    }
+    if (have_vrng) {
+        any = 1;
+        int ok = read_vrng(a, DRBG_POOL) == DRBG_POOL &&
+                 read_vrng(b, DRBG_POOL) == DRBG_POOL &&
+                 memcmp(a, b, DRBG_POOL) != 0;
+        if (ok) serial_write("rand: virtio-rng selftest ok\n");
+        else { bad = 1; serial_write("rand: virtio-rng selftest FAILED\n"); }
+    }
+    if (have_rdrand) {
+        any = 1;
+        int ok = read_rdrand(a, DRBG_POOL) == DRBG_POOL &&
+                 read_rdrand(b, DRBG_POOL) == DRBG_POOL &&
+                 memcmp(a, b, DRBG_POOL) != 0;
+        if (ok) serial_write("rand: rdrand selftest ok\n");
+        else { bad = 1; serial_write("rand: rdrand selftest FAILED\n"); }
+    }
+    for (int i = 0; i < DRBG_POOL; i++) { a[i] = 0; b[i] = 0; }
+    if (!any) {
+        serial_write("rand: hw selftest skipped (no hardware source)\n");
+        return 0;
+    }
+    if (bad) {
+        serial_write("rand: hw selftest FAILED\n");
+        return -1;
+    }
+    serial_write("rand: hw selftest ok\n");
+    return 0;
 }
 
 void wc_rand_bytes(uint8_t *out, int len)
@@ -298,28 +499,19 @@ void wc_rand_bytes(uint8_t *out, int len)
     if (out == 0 || len <= 0)
         return;
 
-    /* RDRAND first, in 8-byte pieces; a failed call falls back to the hash
-     * generator for the rest of this request rather than leaving zeros. */
-    if (have_rdrand) {
-        int i = 0;
-        while (i < len) {
-            uint64_t v = 0;
-            if (!rdrand64(&v)) {
-                have_rdrand = 0;
-                break;
-            }
-            for (int b = 0; b < 8 && i < len; b++, i++)
-                out[i] = (uint8_t)(v >> (b * 8));
-        }
-        if (i == len)
-            return;
-    }
+    /* Hardware first; whatever it could not fill comes from the ChaCha20 DRBG
+     * rather than leaving zeros or a half-filled buffer. */
+    int got = hw_fill(out, len);
+    if (got == len)
+        return;
 
-    int pos = 0;
+    int pos = got;
     while (pos < len) {
-        drbg_block(pool);
+        uint8_t block[DRBG_POOL];
+        drbg_block(block);
         int take = len - pos < DRBG_POOL ? len - pos : DRBG_POOL;
-        memcpy(out + pos, pool, (size_t)take);
+        memcpy(out + pos, block, (size_t)take);
+        for (int i = 0; i < DRBG_POOL; i++) block[i] = 0;
         pos += take;
     }
 }

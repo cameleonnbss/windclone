@@ -207,3 +207,13 @@ copié depuis `src/monocypher.c`, sous licence **BSD-2-Clause OR CC0-1.0**
 précédent mélangé au TSC, au compteur PIT, à l'horloge CMOS et au compteur)
 et l'auto-test `rand_selftest()` (vecteur publié RFC 8439 §2.3.2, exécuté au
 boot) sont écrits pour ce dépôt (MIT).
+
+## Entropie materielle 0.1.628
+
+Pilote `src/kernel/drivers/virtio_rng.c` (virtio 0.9.5 legacy, PCI
+1af4:1005), detection CPUID RDSEED/RDRAND et auto-tests dans
+`src/kernel/crypto/rand.c` : ecrits pour ce depot (MIT), aucun code tiers
+ajoute. Le coeur ChaCha20 de Monocypher 4.0.2 (Loup Vaillant, BSD-2-Clause OR
+CC0-1.0, `vendor/monocypher/LICENCE.md`) est inchange et sert toujours de
+repli ; desormais il est graine et re-cle par l'entropie materielle quand elle
+existe. Trailer de commit : `Co-authored-by: Loup Vaillant (Monocypher) <LoupVaillant@users.noreply.github.com>`.

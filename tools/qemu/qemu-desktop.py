@@ -8591,6 +8591,27 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(0.2)
         print("SOUNDAPI OK: info/WAV/PCM/stop/PCM16/badptr/beep passed")
 
+    elif sc == "entropy":
+        # Hardware entropy: virtio-rng exposes host entropy and -cpu max gives
+        # RDSEED/RDRAND. RDSEED is preferred, virtio-rng is tested too, and the
+        # ChaCha20 fallback is still checked against RFC 8439 on the same boot.
+        wait_serial(r"rand: virtio-rng available - host entropy device")
+        wait_serial(r"rand: rdseed available - hardware entropy for tls")
+        wait_serial(r"rand: rdrand available - hardware random for tls")
+        wait_serial(r"rand: entropy source rdseed \(chacha20 pool seeded too\)")
+        wait_serial(r"rand: chacha20 selftest ok")
+        wait_serial(r"rand: rdseed selftest ok")
+        wait_serial(r"rand: virtio-rng selftest ok")
+        wait_serial(r"rand: rdrand selftest ok")
+        wait_serial(r"rand: hw selftest ok")
+        text = read_log()
+        if "rand: hw selftest FAILED" in text:
+            raise SystemExit("an entropy selftest reported failure")
+        if "virtio-rng: device 1af4:1005 ready at io" not in text:
+            raise SystemExit("virtio-rng device was not initialised")
+        print("ENTROPY OK: rdseed + virtio-rng + rdrand detected, selftested, "
+              "chaCha20 fallback verified")
+
     elif sc == "security":
         # Hostile pointers from ring 3 must come back as -EFAULT, then a direct
         # read of kernel memory must kill only badptr with SIGSEGV. An image
@@ -12496,6 +12517,15 @@ MARKERS = {
                   "procinfo: missing pid -> -3",
                   "procinfo: done",
                   "shell: procinfo exited with 0"],
+    "entropy":   ["rand: virtio-rng available - host entropy device",
+                  "rand: rdseed available - hardware entropy for tls",
+                  "rand: rdrand available - hardware random for tls",
+                  "rand: entropy source rdseed (chacha20 pool seeded too)",
+                  "rand: chacha20 selftest ok",
+                  "rand: rdseed selftest ok",
+                  "rand: virtio-rng selftest ok",
+                  "rand: rdrand selftest ok",
+                  "rand: hw selftest ok"],
     "udp":       ["udptest: open socket 0 id",
                   "udp: socket 0 bound port",
                   "udp: socket 3 bound port",
@@ -29270,6 +29300,10 @@ def main():
         time.sleep(1.0)
 
     qemu_extra = []
+    if sc == "entropy":
+        # A CPU that advertises RDSEED/RDRAND plus the host entropy device:
+        # both hardware paths must be detected and pass their boot selftests.
+        qemu_extra += ["-cpu", "max", "-device", "virtio-rng-pci"]
     if bootfast_disk:
         qemu_extra += ["-boot", "d",
                        "-drive", "file=%s,format=raw" % bootfast_disk]
