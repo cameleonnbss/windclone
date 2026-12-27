@@ -1103,7 +1103,7 @@ static void render_world(int ww, int wh)
             int cy = rh / 2 - (int)(((int64_t)camy * fc) >> 32);
             int hp = (int)(((int64_t)mobdefs[m->type].height_q * fc) >> 32);
             if (hp < 4 || hp > rh * 3) continue;
-            int wp = hp * MW / MH;
+            int wp = hp * 3 / 4;   /* 16x16 sprite drawn with a mob silhouette */
             int left = cx - wp / 2, top = cy - hp / 2;
             uint32_t invb = (uint32_t)rcp16(camz);
             for (int yy = 0; yy < hp; yy++) {

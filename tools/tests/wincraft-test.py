@@ -218,6 +218,14 @@ def run(proc):
         else:
             fail("tree kinds missing: %r" % tc)
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
+    # ---- mobs: 16x16 sprites, health, hostile zombie ---------------------
+    for line, label in [
+        (r"wincraft: mobdef pig hp=10 hostile=0 sprite=16x16", "pig: 16x16 sprite, 10 health, passive"),
+        (r"wincraft: mobdef cow hp=10 hostile=0 sprite=16x16", "cow: 16x16 sprite, 10 health, passive"),
+        (r"wincraft: mobdef sheep hp=8 hostile=0 sprite=16x16", "sheep: 16x16 sprite, 8 health, passive"),
+        (r"wincraft: mobdef zombie hp=20 hostile=1 sprite=16x16", "zombie: 16x16 sprite, 20 health, hostile"),
+    ]:
+        check(line, label)
     check(r"wincraft: music enabled", "soft music is requested")
     time.sleep(7.0)
     m.shot("/tmp/wc-b8-play.ppm")
