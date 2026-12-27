@@ -593,6 +593,12 @@ plein écran, lancement depuis le menu Démarrer. Aucun seuil n'a été baissé.
 
 ## Captures
 
+Capture du lot 0.1.630 (QEMU réel, ISO 0.1.630, convertie du PPM 1024×768 par
+`tools/shots/wc-ppm2png.py`) : bloc de pierre visé, torche de plafond posée,
+barre rapide et HUD ; les textures lointaines passent par les mipmaps fondus.
+
+![rendu net 0.1.630](captures/wincraft-47-rendu-mipmaps.png)
+
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
 prises par `tools/tests/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
