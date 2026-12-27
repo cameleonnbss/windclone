@@ -1168,6 +1168,20 @@ void kmain_c(void)
                         panic("py: cannot create /bin/sh process (restored/findpkg)");
                     proc_run_all();
                     serial_write("step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)\n");
+                    /* JavaScript tool scripts outside the browser: /bin/js runs
+                     * Duktape scripts from /lib/js (JSON, search, stats). */
+                    serial_write("js: Duktape tool scripts via /bin/js\n");
+                    const char *sh5_argv[3] = {
+                        "sh", "-c",
+                        "/bin/js -e \"print('PYTEST js:', 6*7)\""
+                        " && /bin/js /lib/js/stats.js /etc/motd"
+                        " && /bin/js /lib/js/findword.js WindClone /etc/motd"
+                        " && /bin/js /lib/js/jsonfmt.js /etc/wc-langues.json"
+                    };
+                    if (proc_create("/bin/sh", 3, sh5_argv, 0) < 0)
+                        panic("js: cannot create /bin/sh process (js tools)");
+                    proc_run_all();
+                    serial_write("step: js ok (Duktape /bin/js tool scripts: stats, findword, jsonfmt)\n");
                 }
 
                 /* Phase 5's real prize: two programs alive at the same time.

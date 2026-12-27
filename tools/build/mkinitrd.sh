@@ -34,7 +34,7 @@ if [ -f resources/games/freedoom1.wad ]; then
     mkdir -p "$STAGE/games"
     cp resources/games/freedoom1.wad "$STAGE/games/freedoom1.wad"
 fi
-for prog in hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami id su login orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest awk tar gzip gunzip make crond crontab locale localedef df du mpy true false yes basename dirname realpath mktemp seq printf test [ uniq cut tr paste comm join split dd od diff timeout file xargs md5sum sha256sum sha1sum cal nohup top tb xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp expand factor shuf free uptime printenv unlink clear usleep hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 mount umount apt winget; do
+for prog in js hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami id su login orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest awk tar gzip gunzip make crond crontab locale localedef df du mpy true false yes basename dirname realpath mktemp seq printf test [ uniq cut tr paste comm join split dd od diff timeout file xargs md5sum sha256sum sha1sum cal nohup top tb xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp expand factor shuf free uptime printenv unlink clear usleep hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 mount umount apt winget; do
     if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue
@@ -84,6 +84,10 @@ if [ -d tests/python ]; then
     cp tests/python/*.py "$STAGE/tests/python/"
 fi
 # Embedded Python standard library / OS utilities (/lib/python on sys.path).
+if [ -d lib/js ]; then
+    mkdir -p "$STAGE/lib/js"
+    cp lib/js/*.js "$STAGE/lib/js/"
+fi
 if [ -d lib/python ]; then
     mkdir -p "$STAGE/lib/python"
     cp lib/python/*.py "$STAGE/lib/python/"

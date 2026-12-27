@@ -691,3 +691,14 @@ la feuille de style. Utilisations réelles : bandeau de l'écran de connexion
 Widgets (`widgets.html`) et fenêtre d'aide HTML (`helphtml`/`aide` -> commandes
 `/docs/aide/*.html`). Test hôte `tests/cxx/htmlui_test.cpp` dans
 `make test-cxx`, auto-test au boot (`step: cxx htmlui ok ...`).
+
+## Lot 7 — JavaScript hors navigateur : /bin/js et outils /lib/js (0.1.643)
+
+`/bin/js` (`src/user/js.c`) est le moteur Duktape du navigateur réutilisé comme
+outil système : il expose `print`, `console.log`, `readFile`, `writeFile`,
+`exit`, `scriptArgs` et les objets intégrés (`JSON`, `Math`, `String`, ...).
+Les scripts outils vivent dans `/lib/js` (copiés par `mkinitrd.sh`) :
+`jsonfmt.js` (relecture/formatage JSON via `JSON.parse`/`stringify`),
+`findword.js` (recherche de lignes) et `stats.js` (lignes/mots/octets).
+Le boot les lance via `/bin/sh` (`PYTEST js: 42`, `js stats:`, `js findword:`,
+`js jsonfmt: ok`), marqueurs ajoutés à `tools/tests/test-python.py`.

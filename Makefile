@@ -53,7 +53,7 @@ INITRD       := build/initrd.tar
 # linkers/user.ld and mapped segment by segment by src/kernel/kernel/elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
-USER_BINS := build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget
+USER_BINS := build/js build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget
 USER_HDRS := $(wildcard src/user/*.h) src/kernel/include/wcabi.h
 
 # Optional Rust component: built only when rustc and the bare-metal target
@@ -310,6 +310,14 @@ build/rusthello: src/rust/rusthello.rs tools/build/build-rust.sh linkers/user.ld
 build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktape/duk_config.h
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
+
+# /bin/js (v0.1.643): Duktape runner for tool scripts outside the browser.
+build/js.o: src/user/js.c src/browser/duk_port.h vendor/duktape/duktape.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -Ivendor/duktape -Isrc/browser -c $< -o $@
+
+build/js: build/js.o build/duktape.o build/duk_port.o build/duk_asm.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/js.o build/duktape.o build/duk_port.o build/duk_asm.o
 
 build/browser_js.o: src/browser/browser_js.c src/browser/browser_js.h src/browser/duk_port.h $(USER_HDRS)
 	@mkdir -p build
