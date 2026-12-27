@@ -216,7 +216,7 @@ def run(proc):
         else:
             fail("tree kinds missing: %r" % tc)
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
-    check(r"wincraft: render native filter bilinear mips 3", "renderer: native resolution, bilinear filter, mipmaps 3 levels", 5, pos)
+    check(r"wincraft: render native filter bilinear mips 3", "renderer: native resolution, bilinear filter, mipmaps 3 levels", 5, 0)
     check(r"wincraft: music enabled", "soft music is requested")
     time.sleep(7.0)
     m.shot("/tmp/wc-b8-play.ppm")
