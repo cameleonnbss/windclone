@@ -7571,10 +7571,10 @@ static void cmd_ping(int argc, const char *const *argv)
 }
 
 /* --- Commandes systeme (lot 3) ------------------------------------------
- * REG, SC, SCHTASKS, NET et CHKDSK sont des builtins du shell. Chacun dit
- * exactement ce qu'il fait : le registre et les taches sont des tables en
- * memoire (volatiles, pas une ruche Windows) ; SC et NET ne pilotent aucun
- * service ni domaine Windows ; CHKDSK est en lecture seule et ne verifie
+ * REG, SC, SCHTASKS, NET et CHKDSK sont des builtins du shell. Depuis 0.1.589
+ * le registre (/registry.hive) et les taches (/schtasks.hive) sont persistes
+ * sur le disque de donnees, et SC interroge l'etat reel des sous-systemes ;
+ * NET ne pilote aucun domaine Windows ; CHKDSK est en lecture seule et ne verifie
  * aucun bloc disque (le VFS WindClone est en RAM). Les lignes serie
  * `shell: ...` donnent la preuve de chaque appel. */
 #define REG_MAX 32
@@ -7912,29 +7912,48 @@ static void cmd_reg(int argc, const char *const *argv)
     shell_set_errorlevel(1);
 }
 
+/* 0.1.589 : la table des services n'est plus une liste figee. Chaque ligne
+ * interroge le sous-systeme reel : le controleur audio detecte (audio_present),
+ * le lien reseau (net_link_up), le disque de donnees monte (disk_present) et le
+ * gestionnaire de bureau (boucle noyau toujours active). Un service sans
+ * materiel ou sans disque repond donc STOPPED, pas RUNNING. */
+static int sc_state(int i)
+{
+    if (i == 0) return audio_present() ? 1 : 0;      /* AudioSrv      */
+    if (i == 1) return net_link_up() ? 1 : 0;        /* Dhcp          */
+    if (i == 2) return disk_present() ? 1 : 0;       /* WindCloneFS   */
+    if (i == 3) return 1;                            /* WindMgr       */
+    return 0;
+}
+
 static void cmd_sc(int argc, const char *const *argv)
 {
+    static const char *svc[] = { "AudioSrv", "Dhcp", "WindCloneFS", "WindMgr" };
     const char *op = argc >= 2 ? argv[1] : "query";
     const char *name = argc >= 3 ? argv[2] : "";
     if (ci_equal(op, "query")) {
-        static const char *svc[] = { "AudioSrv", "Dhcp", "WindCloneFS", "WindMgr" };
         if (name[0] == '\0') {
             put_line("SERVICES WINCLONE (ETAT REEL DES SOUS-SYSTEMES):");
             for (int i = 0; i < 4; i++) {
+                int st = sc_state(i);
                 char row[SHELL_COLS + 1];
                 int n = 0;
                 for (int j = 0; svc[i][j] && n < SHELL_COLS; j++) row[n++] = svc[i][j];
-                const char *tail = "  RUNNING";
+                const char *tail = st ? "  RUNNING" : "  STOPPED";
                 for (int j = 0; tail[j] && n < SHELL_COLS; j++) row[n++] = tail[j];
                 row[n] = '\0';
                 put_line(row);
+                serial_write("shell: sc query ");
+                serial_write(svc[i]);
+                serial_write(st ? " state=RUNNING real=1\n" : " state=STOPPED real=1\n");
             }
-            serial_write("shell: sc query all simulated state=RUNNING\n");
+            serial_write("shell: sc query all real=1\n");
             shell_set_errorlevel(0);
             return;
         }
         for (int i = 0; i < 4; i++) {
             if (ci_equal(svc[i], name)) {
+                int st = sc_state(i);
                 char row[SHELL_COLS + 1];
                 int n = 0;
                 const char *pre = "SERVICE_NAME: ";
@@ -7942,11 +7961,12 @@ static void cmd_sc(int argc, const char *const *argv)
                 for (int j = 0; svc[i][j] && n < SHELL_COLS; j++) row[n++] = svc[i][j];
                 row[n] = '\0';
                 put_line(row);
-                put_line("        TYPE : SIMULE (sous-systeme noyau)");
-                put_line("        STATE : 4  RUNNING");
+                put_line("        TYPE : SOUS-SYSTEME NOYAU WINCLONE");
+                put_line(st ? "        STATE : 4  RUNNING"
+                            : "        STATE : 1  STOPPED");
                 serial_write("shell: sc query ");
                 serial_write(svc[i]);
-                serial_write(" state=RUNNING simulated=1\n");
+                serial_write(st ? " state=RUNNING real=1\n" : " state=STOPPED real=1\n");
                 shell_set_errorlevel(0);
                 return;
             }
@@ -7959,29 +7979,84 @@ static void cmd_sc(int argc, const char *const *argv)
         return;
     }
     if (ci_equal(op, "start") || ci_equal(op, "stop")) {
-        put_line("SC: SIMULATION - AUCUN GESTIONNAIRE DE SERVICES; ETAT INCHANGE.");
-        serial_write("shell: sc simulate ");
+        put_line("SC: AUCUN GESTIONNAIRE DE SERVICES - ETAT INCHANGE.");
+        serial_write("shell: sc refuse ");
         serial_write(op);
         serial_write(" ");
         serial_write(name);
-        serial_write(" no-op\n");
+        serial_write(" no-manager\n");
         shell_set_errorlevel(1);
         return;
     }
-    put_line("SC: COMMANDE SIMULEE - UTILISER QUERY.");
-    serial_write("shell: sc unsupported simulate\n");
+    put_line("SC: COMMANDE NON PRISE EN CHARGE - UTILISER QUERY.");
+    serial_write("shell: sc unsupported real=1\n");
     shell_set_errorlevel(1);
 }
 
-#define TASK_MAX 4
+#define TASK_MAX 8
+#define TASK_HIVE "/schtasks.hive"
 static char task_name[TASK_MAX][24];
 static char task_cmd[TASK_MAX][48];
 static int task_count;
+static int task_loaded;
 static int task_lookup(const char *name)
 {
     for (int i = 0; i < task_count; i++)
         if (ci_equal(task_name[i], name)) return i;
     return -1;
+}
+static void task_save(void)
+{
+    int fd = vfs_open_flags(TASK_HIVE, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    for (int i = 0; i < task_count; i++) {
+        char row[96];
+        int n = 0;
+        for (int k = 0; task_name[i][k] && n < 70; k++) row[n++] = task_name[i][k];
+        row[n++] = '|';
+        for (int k = 0; task_cmd[i][k] && n < 90; k++) row[n++] = task_cmd[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    vfs_close(fd);
+    disk_save();
+}
+static void task_load(void)
+{
+    if (task_loaded)
+        return;
+    task_loaded = 1;
+    int fd = vfs_open(TASK_HIVE);
+    if (fd < 0)
+        return;
+    static char buf[2048];
+    int got = (int)vfs_read(fd, buf, sizeof buf - 1);
+    vfs_close(fd);
+    if (got <= 0)
+        return;
+    buf[got] = '\0';
+    int pos = 0;
+    while (pos < got && task_count < TASK_MAX) {
+        int st = pos;
+        while (pos < got && buf[pos] != '\n') pos++;
+        int en = pos;
+        if (pos < got && buf[pos] == '\n') pos++;
+        if (en > st && buf[en - 1] == '\r') en--;
+        if (en == st) continue;
+        int bar = -1;
+        for (int i = st; i < en; i++)
+            if (buf[i] == '|') { bar = i; break; }
+        if (bar < 0 || bar - st > 23 || en - bar - 1 > 47)
+            continue;
+        int idx = task_count++;
+        int n = 0;
+        for (int i = st; i < bar; i++) task_name[idx][n++] = buf[i];
+        task_name[idx][n] = '\0';
+        n = 0;
+        for (int i = bar + 1; i < en; i++) task_cmd[idx][n++] = buf[i];
+        task_cmd[idx][n] = '\0';
+    }
 }
 static void cmd_schtasks(int argc, const char *const *argv)
 {
@@ -7992,20 +8067,33 @@ static void cmd_schtasks(int argc, const char *const *argv)
         if (ci_equal(argv[i], "/tn") && i + 1 < argc) name = argv[++i];
         else if (ci_equal(argv[i], "/tr") && i + 1 < argc) tr = argv[++i];
     }
+    task_load();
     if (ci_equal(op, "/query")) {
-        put_line("PLANIFICATEUR WINCLONE (TACHES EN MEMOIRE VOLATILE):");
+        put_line("PLANIFICATEUR WINCLONE (TACHES PERSISTANTES /SCHTASKS.HIVE):");
         if (task_count == 0) put_line("AUCUNE TACHE.");
+        int shown = 0;
         for (int i = 0; i < task_count; i++) {
+            if (name[0] != '\0' && !ci_equal(task_name[i], name))
+                continue;
             put_line(task_name[i]);
             serial_write("shell: schtasks query task=");
             serial_write(task_name[i]);
             serial_write(" cmd=");
             serial_write(task_cmd[i]);
+            serial_write(" hive=" TASK_HIVE "\n");
+            shown++;
+        }
+        if (name[0] != '\0' && shown == 0) {
+            put_line("SCHTASKS /QUERY: TACHE INTROUVABLE.");
+            serial_write("shell: schtasks query missing task=");
+            serial_write(name);
             serial_write("\n");
+            shell_set_errorlevel(1);
+            return;
         }
         serial_write("shell: schtasks query count=");
-        serial_write_dec((uint64_t)task_count);
-        serial_write("\n");
+        serial_write_dec((uint64_t)shown);
+        serial_write(" hive=" TASK_HIVE "\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -8019,7 +8107,7 @@ static void cmd_schtasks(int argc, const char *const *argv)
         int idx = task_lookup(name);
         if (idx < 0) {
             if (task_count >= TASK_MAX) {
-                put_line("SCHTASKS: TABLE PLEINE (4 TACHES).");
+                put_line("SCHTASKS: TABLE PLEINE (8 TACHES).");
                 serial_write("shell: schtasks create refused - table full\n");
                 shell_set_errorlevel(1);
                 return;
@@ -8032,12 +8120,13 @@ static void cmd_schtasks(int argc, const char *const *argv)
         int n = 0;
         for (; tr[n] && n < 47; n++) task_cmd[idx][n] = tr[n];
         task_cmd[idx][n] = '\0';
-        put_line("SCHTASKS: TACHE ENREGISTREE (SIMULEE, NON PLANIFIEE).");
+        task_save();
+        put_line("SCHTASKS: TACHE ENREGISTREE DANS LA RUCHE DISQUE.");
         serial_write("shell: schtasks create task=");
         serial_write(name);
         serial_write(" cmd=");
         serial_write(tr);
-        serial_write(" simulate=1\n");
+        serial_write(" hive=" TASK_HIVE "\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -8054,10 +8143,11 @@ static void cmd_schtasks(int argc, const char *const *argv)
             memcpy(task_cmd[i], task_cmd[i + 1], sizeof task_cmd[i]);
         }
         task_count--;
-        put_line("SCHTASKS: TACHE SUPPRIMEE.");
+        task_save();
+        put_line("SCHTASKS: TACHE SUPPRIMEE DE LA RUCHE DISQUE.");
         serial_write("shell: schtasks delete task=");
         serial_write(name);
-        serial_write("\n");
+        serial_write(" hive=" TASK_HIVE "\n");
         shell_set_errorlevel(0);
         return;
     }
@@ -8069,8 +8159,8 @@ static void cmd_schtasks(int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     }
-    put_line("SCHTASKS: OPTION SIMULEE - /QUERY, /CREATE, /DELETE.");
-    serial_write("shell: schtasks unsupported simulate\n");
+    put_line("SCHTASKS: OPTION NON PRISE EN CHARGE - /QUERY, /CREATE, /DELETE.");
+    serial_write("shell: schtasks unsupported\n");
     shell_set_errorlevel(1);
 }
 

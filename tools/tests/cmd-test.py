@@ -167,10 +167,10 @@ def run_lot3(iso, shot=None):
                 r"shell: reg add HKLM\\Software\\WindClone /v Version value=0\.1\.579",
                 r"shell: reg query HKLM\\Software\\WindClone /v Version value=0\.1\.579",
                 r"shell: reg delete HKLM\\Software\\WindClone /v Version",
-                r"shell: sc query AudioSrv state=RUNNING simulated=1",
-                r"shell: schtasks create task=Backup cmd=echo simulate=1",
-                r"shell: schtasks query task=Backup",
-                r"shell: schtasks delete task=Backup",
+                r"shell: sc query AudioSrv state=(RUNNING|STOPPED) real=1",
+                r"shell: schtasks create task=Backup cmd=echo hive=/schtasks\.hive",
+                r"shell: schtasks query task=Backup cmd=echo hive=/schtasks\.hive",
+                r"shell: schtasks delete task=Backup hive=/schtasks\.hive",
                 r"shell: net user simulate local-accounts",
                 r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0",
                 r"shell: ping simulate no-network host=example\.com icmp-real=0",
@@ -359,12 +359,77 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot6(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot6")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot6")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("run sleep 30\n")
+        wait_for(log, r"proc: spawned /bin/sleep as pid", 25, mark)
+        time.sleep(0.5)
+        m = re.search(r"proc: spawned /bin/sleep as pid (\d+)", read_log(log)[mark:])
+        spid = int(m.group(1))
+        mark = len(read_log(log))
+        mon.type_fast("bat lot6\n")
+        wait_for(log, r"LOT6-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg add HKLM\\Software\\WindClone /v Persist value=oui hive=/registry\.hive",
+                r"shell: schtasks create task=Tache6 cmd=echo hive=/schtasks\.hive",
+                r"shell: sc query AudioSrv state=(RUNNING|STOPPED) real=1",
+                r"shell: sc query WindCloneFS state=RUNNING real=1",
+                r"shell: sc query WindMgr state=RUNNING real=1",
+                r"shell: sc query Dhcp state=(RUNNING|STOPPED) real=1",
+                r"tasklist: windclone-shell\s+1 ",
+                r"tasklist: sleep\s+%d " % spid):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot6: missing proof %r" % pat)
+        mark = len(read_log(log))
+        mon.type_fast("taskkill /f /pid %d\n" % spid)
+        wait_for(log, r"shell: taskkill killed pid %d" % spid, 20, mark)
+        time.sleep(0.4)
+        mark = len(read_log(log))
+        mon.type_fast("tasklist\n")
+        wait_for(log, r"shell: tasklist \d+ processes", 20, mark)
+        if re.search(r"tasklist: sleep\s+%d " % spid, read_log(log)[mark:]):
+            raise SystemExit("cmd-test lot6: taskkill /f /pid did not remove the process")
+        if not re.search(r"tasklist: windclone-shell\s+1 ", read_log(log)[mark:]):
+            raise SystemExit("cmd-test lot6: tasklist lost its real columns")
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-cmd-lot6.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot6b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot6b\n")
+        wait_for(log, r"LOT6B-TERMINE", 40, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg query HKLM\\Software\\WindClone /v Persist value=oui hive=/registry\.hive",
+                r"shell: schtasks query task=Tache6 cmd=echo hive=/schtasks\.hive",
+                r"shell: schtasks delete task=Tache6 hive=/schtasks\.hive",
+                r"shell: reg delete HKLM\\Software\\WindClone /v Persist"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot6 reboot: missing proof %r" % pat)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-cmd-lot6b.png")
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot6 -> tasklist reel, taskkill /f /pid reel, sc query etat reel, "
+          "reg et schtasks persistants apres redemarrage")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
     "lot3": run_lot3,
     "lot4": run_lot4,
     "lot5": run_lot5,
+    "lot6": run_lot6,
 }
 
 

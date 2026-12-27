@@ -139,6 +139,7 @@ aucun force push.
   `CREDITS.md`, port non commence.
 
 | 2026-12-27 | Buffy (jeux/.exe) | Issue #60 — chargeur PE/Win32 : `GetLastError`/`SetLastError`, `LoadLibraryA` sur DLL système (kernel32/user32/gdi32 -> handle WIN32.DLL 0x50000000), `GetProcAddress` par nom et par ordinal sur ce handle, `FreeLibrary` système sans démontage, codes 126/127/2/6 ; exemple `HelloDynamic.exe` étendu et vérifié par `tests/test-pe.py` | `src/kernel/include/win32_api.h`, `src/kernel/kernel/pe_run.c`, `src/kernel/kernel/win32.c`, `tests/pe/hello_dynamic.c`, `tests/test-pe.py`, `docs/system/WIN32.md`, `docs/dev/COORDINATION.md`, `CREDITS.md`, `src/kernel/include/version.h` | 0.1.588 | livré sur `main`, build make OK, `tests/test-pe.py` vert sur l'ISO 0.1.588, capture réelle `captures/pe-dll-01.png` |
+| 2026-12-27 | Buffy (jeux/.exe) | Issue #61 — outils système réels : `sc query` lit l'état réel (`audio_present`, `net_link_up`, `disk_present`, boucle bureau) avec `real=1`, `schtasks` persistant dans `/schtasks.hive` (8 tâches, relecture au boot), `tasklist`/`taskkill /f /pid`/`reg` vérifiés par scénario QEMU `lot6` avec redémarrage | `src/kernel/ui/desktop/shell.c`, `src/kernel/include/version.h`, `rootfs/tmp/lot6.bat`, `rootfs/tmp/lot6b.bat`, `tools/tests/cmd-test.py`, `docs/system/CMD.md`, `docs/dev/COORDINATION.md` | 0.1.589 | livré sur `main`, build make OK, `cmd-test.py lot3 lot6` verts sur l'ISO 0.1.589, capture réelle `captures/cmd-lot6.png` |
 
 ## Reste à faire (jeux / .exe)
 
