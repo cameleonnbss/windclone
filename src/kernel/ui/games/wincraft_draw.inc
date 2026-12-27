@@ -83,7 +83,11 @@ static inline int face_transparent(int nb, int blk)
      * a solid face next to a liquid stays visible (seabed seen through the
      * water), a liquid face against a solid block is hidden, and a water
      * face next to lava (or the reverse) is kept */
-    if (is_liquid(blk)) return !bdef[nb].solid;
+    if (is_liquid(blk)) {
+        if (nb == blk) return 0;      /* same liquid on both sides: no face */
+        if (is_liquid(nb)) return blk == WC_B_WATER;   /* water/lava boundary: one face */
+        return !bdef[nb].solid;
+    }
     if (is_liquid(nb)) return 1;
     return !bdef[nb].solid;
 }
@@ -482,12 +486,19 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     }
                     if (rblend) {
                         /* water / lava pass: blend over what is already
-                         * there, do not write the z-buffer */
+                         * there, do not write the block z-buffer; view_lzb
+                         * keeps the depth of the nearest liquid blended at
+                         * this pixel, so a fragment that arrives behind it
+                         * (out of order) is refused: a farther liquid face
+                         * is never drawn over a nearer one */
+                        uint32_t *lzp = &view_lzb[row + px];
+                        if ((uint32_t)ciz <= *lzp) { ciz += di32; ctu += du32; ctv += dv32; continue; }
                         uint32_t dst = frow[px];
                         int ia = 256 - rblend;
                         r = (r * rblend + (int)((dst >> 16) & 255) * ia) >> 8;
                         g = (g * rblend + (int)((dst >> 8) & 255) * ia) >> 8;
                         b = (b * rblend + (int)(dst & 255) * ia) >> 8;
+                        *lzp = (uint32_t)ciz;
                     } else {
                         *zp = (uint32_t)ciz;
                     }
@@ -899,6 +910,7 @@ static void render_world(int ww, int wh)
         }
     }
     memset(view_zb, 0, (size_t)rw * rh * 4);
+    memset(view_lzb, 0, (size_t)rw * rh * 4);
 
     /* --- block faces: walk the visible chunks ----------------------------- */
     fix limx = fmul(aspect, tanh);
@@ -974,8 +986,11 @@ static void render_world(int ww, int wh)
      * Nothing was written to the z-buffer for them: each pixel is depth-tested
      * against the opaque geometry only (hidden under a nearer block, drawn
      * in front of a farther seabed) and blended with the pixel already in
-     * the frame. Sorting the faces far to near makes a water surface over a
-     * water side composite in the right order. */
+     * the frame. The faces are sorted by depth along the view axis (farthest
+     * first), and view_lzb refuses any liquid fragment that would land behind
+     * one already blended at that pixel, so liquid faces always composite
+     * from the far one to the near one. Faces between two cells of the same
+     * liquid do not exist (face_transparent). */
     {
         enum { MAX_TF = 1536, WATER_ALPHA = 170, LAVA_ALPHA = 232 };
         static int16_t tf_x0[MAX_TF], tf_z0[MAX_TF];
@@ -995,8 +1010,8 @@ static void render_world(int ww, int wh)
                 int dz = z0 + (int)((f >> 3) & 7) - (cam_oz >> 16);
                 int q = ntf++;
                 tf_f[q] = f; tf_x0[q] = (int16_t)x0; tf_z0[q] = (int16_t)z0;
-                tf_d[q] = dx * dx + dy * dy + dz * dz;
-                while (q > 0 && tf_d[q - 1] < tf_d[q]) {      /* farthest first */
+                tf_d[q] = fmul(dx * FQ, cam_fx) + fmul(dy * FQ, cam_fy) + fmul(dz * FQ, cam_fz);
+                while (q > 0 && tf_d[q - 1] < tf_d[q]) {      /* farthest first along the view axis */
                     int32_t td = tf_d[q - 1]; tf_d[q - 1] = tf_d[q]; tf_d[q] = td;
                     uint32_t tff = tf_f[q - 1]; tf_f[q - 1] = tf_f[q]; tf_f[q] = tff;
                     int16_t tx = tf_x0[q - 1]; tf_x0[q - 1] = tf_x0[q]; tf_x0[q] = tx;

@@ -1326,6 +1326,7 @@ static void build_pano(void)
 #define MAX_RH 768
 static uint32_t view_fb[MAX_RW * MAX_RH];
 static uint32_t view_zb[MAX_RW * MAX_RH];   /* 1/z in Q16 (0 = sky) */
+static uint32_t view_lzb[MAX_RW * MAX_RH];  /* z of the nearest blended liquid (0 = none) */
 static int view_w, view_h;
 static int view_valid;
 /* sun / moon frame and per-row sky helpers (computed by compute_sky) */
