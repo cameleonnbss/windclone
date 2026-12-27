@@ -359,6 +359,54 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot11(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot11")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot11")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot11\n")
+        wait_for(log, r"LOT11-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg add HKLM\\Software\\WCLot11 /v T1 value=bonjour hive=/registry\.hive type=REG_SZ",
+                r"shell: reg add HKLM\\Software\\WCLot11 /v T2 value=C:\\outils hive=/registry\.hive type=REG_EXPAND_SZ",
+                r"shell: reg add HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
+                r"shell: reg query HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
+                r"shell: reg add HKCU\\Software\\WCLot11 /v U2 value=16 hive=/registry-hkcu\.hive type=REG_DWORD",
+                r"shell: reg export HKCU\\Software\\WCLot11 -> /tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
+                r"shell: reg import /tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
+                r"shell: reg query HKCU\\Software\\WCLot11 /v U1 value=utilisateur hive=/registry-hkcu\.hive type=REG_SZ",
+                r"shell: reg query HKLM\\Software\\WCLot11 missing",
+                r"shell: batch setx WCL11=user-val",
+                r"shell: batch setx /m WCSYS11=sys-val",
+                r"shell: batch exec 'echo U=user-val S=sys-val'"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot11: missing proof %r" % pat)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-cmd-lot11.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot11b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot11b\n")
+        wait_for(log, r"LOT11B-TERMINE", 40, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: reg query HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
+                r"shell: reg query HKCU\\Software\\WCLot11 /v U1 value=utilisateur hive=/registry-hkcu\.hive type=REG_SZ",
+                r"shell: batch exec 'echo U=user-val S=sys-val'"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot11 reboot: missing proof %r" % pat)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot11 -> reg REG_SZ/REG_EXPAND_SZ/REG_DWORD (hex), ruche HKCU separee "
+          "et persistante, export/import type, setx utilisateur et /m systeme persistants")
+
+
 def run_lot10(iso, shot=None):
     proc, mon, W, H, log = open_cmd(iso, "lot10")
     try:
@@ -616,6 +664,7 @@ SCENARIOS = {
     "lot8": run_lot8,
     "lot9": run_lot9,
     "lot10": run_lot10,
+    "lot11": run_lot11,
 }
 
 
