@@ -67,7 +67,7 @@ def check(pattern, msg, timeout=30.0, start=0):
         return False
 
 
-def click_hold(m, x, y, hold=0.35):
+def click_hold(m, x, y, hold=0.6):
     # Hold through at least one slow frame (4 fps = 250 ms) so the game
     # sees the press even when the shared VM renders at 2-3 fps.
     m.move_to(x, y)
@@ -305,7 +305,7 @@ def run(proc):
             continue
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 1.6, prev)
@@ -378,7 +378,7 @@ def run(proc):
         m.move_to(x, y)
         time.sleep(0.1)
         m.qmp.button("right", True)
-        time.sleep(0.3)
+        time.sleep(0.5)
         m.qmp.button("right", False)
         time.sleep(0.18)
 
@@ -491,7 +491,7 @@ def run(proc):
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         time.sleep(0.35)
         new = log_text()[prev:]
@@ -596,7 +596,7 @@ def run(proc):
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         time.sleep(0.35)
         new = log_text()[prev:]
@@ -614,7 +614,7 @@ def run(proc):
     time.sleep(0.5)
     pos = len(log_text())
     m.qmp.button("right", True)
-    time.sleep(0.35)
+    time.sleep(0.6)
     m.qmp.button("right", False)
     if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
         check(r"wincraft: sfx chest_open", "opening the chest plays the chest sound", 2, pos)
@@ -664,7 +664,7 @@ def run(proc):
     for attempt in range(8):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
@@ -687,7 +687,7 @@ def run(proc):
     for attempt in range(4):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: furnace opened", 1.8, prev)
@@ -729,7 +729,7 @@ def run(proc):
         for attempt in range(4):
             prev = len(log_text())
             m.qmp.button("right", True)
-            time.sleep(0.35)
+            time.sleep(0.6)
             m.qmp.button("right", False)
             try:
                 wait_for(r"wincraft: furnace opened", 1.8, prev)
@@ -777,7 +777,7 @@ def run(proc):
     for attempt in range(8):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
@@ -822,7 +822,7 @@ def run(proc):
     for attempt in range(12):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)     # hold through at least one 4 fps frame
+        time.sleep(0.6)     # hold through at least one 4 fps frame
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: block placed 41 ", 1.5, prev)
@@ -846,7 +846,7 @@ def run(proc):
     time.sleep(0.4)
     pos = len(log_text())
     m.qmp.button("right", True)
-    time.sleep(0.35)
+    time.sleep(0.6)
     m.qmp.button("right", False)
     if check(r"wincraft: door opened", "right click opens the door", 5, pos):
         check(r"wincraft: sfx door_open", "opening the door plays the door sound", 2, pos)
@@ -854,7 +854,7 @@ def run(proc):
         m.shot("/tmp/wc-b8-door.ppm")
         pos = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         if check(r"wincraft: door closed", "right click closes the door again", 5, pos):
             check(r"wincraft: sfx door_close", "closing the door plays the door sound", 2, pos)
@@ -974,7 +974,7 @@ def run(proc):
             time.sleep(0.35)
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.35)
+        time.sleep(0.6)
         m.qmp.button("right", False)
         try:
             wait_for(r"creative place \d+ count=3", 1.5, prev)
@@ -1002,7 +1002,7 @@ def run(proc):
                 time.sleep(0.35)
             prev = len(log_text())
             m.qmp.button("right", True)
-            time.sleep(0.35)
+            time.sleep(0.6)
             m.qmp.button("right", False)
             time.sleep(0.5)
             new = log_text()[p2:]
