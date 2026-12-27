@@ -1,0 +1,75 @@
+/* WindClone — freestanding libc subset and arena for gumbo-parser (Apache-2.0).
+ * The parser only needs malloc/free and a few string helpers; the arena is
+ * reset after each parsed page, so no allocator metadata is required. */
+#include <stddef.h>
+#include <stdint.h>
+#include <stdarg.h>
+#include "gumbo_port.h"
+
+#define WC_GUMBO_ARENA (512 * 1024)
+static unsigned char arena[WC_GUMBO_ARENA];
+static size_t arena_used;
+
+void wc_gumbo_reset(void) { arena_used = 0; }
+
+void *wc_gumbo_alloc(void *ud, size_t size)
+{
+    (void)ud;
+    size = (size + 15u) & ~(size_t)15u;
+    if (size == 0) size = 16;
+    if (arena_used + size > WC_GUMBO_ARENA) return 0;
+    void *p = &arena[arena_used];
+    arena_used += size;
+    return p;
+}
+
+void wc_gumbo_free(void *ud, void *ptr) { (void)ud; (void)ptr; }
+
+void *malloc(size_t n) { return wc_gumbo_alloc(0, n); }
+void *calloc(size_t n, size_t sz)
+{
+    size_t total = n * sz;
+    void *p = wc_gumbo_alloc(0, total);
+    if (!p) return 0;
+    unsigned char *b = (unsigned char *)p;
+    for (size_t i = 0; i < total; i++) b[i] = 0;
+    return p;
+}
+void *realloc(void *p, size_t n)
+{
+    if (!p) return wc_gumbo_alloc(0, n);
+    void *q = wc_gumbo_alloc(0, n);
+    if (!q) return 0;
+    /* Old block size is unknown here; copy at most n bytes. Gumbo's vectors
+     * do their own allocate+copy, so this path is only a safety net. */
+    unsigned char *d = (unsigned char *)q, *s = (unsigned char *)p;
+    for (size_t i = 0; i < n; i++) d[i] = s[i];
+    return q;
+}
+void free(void *p) { (void)p; }
+void abort(void) { for (;;) { } }
+
+char *strcpy(char *d, const char *s)
+{
+    char *r = d;
+    while ((*d++ = *s++) != 0) { }
+    return r;
+}
+static int lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+int strcasecmp(const char *a, const char *b)
+{
+    while (*a && lower((unsigned char)*a) == lower((unsigned char)*b)) { a++; b++; }
+    return lower((unsigned char)*a) - lower((unsigned char)*b);
+}
+int strncasecmp(const char *a, const char *b, size_t n)
+{
+    while (n && *a && lower((unsigned char)*a) == lower((unsigned char)*b)) { a++; b++; n--; }
+    return n ? lower((unsigned char)*a) - lower((unsigned char)*b) : 0;
+}
+int printf(const char *fmt, ...) { (void)fmt; return 0; }
+int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap)
+{
+    (void)fmt; (void)ap;
+    if (n) buf[0] = 0;
+    return 0;
+}

@@ -624,8 +624,20 @@ build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os
 build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/browser_layout.h
 build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
 
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o
+GUMBO_SRC := $(wildcard vendor/gumbo/*.c)
+GUMBO_OBJ := $(patsubst vendor/gumbo/%.c,build/gumbo_%.o,$(GUMBO_SRC)) build/gumbo_port.o
+GUMBO_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
+                -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+                -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+                -Ivendor/gumbo/shim -Ivendor/gumbo -Isrc/kernel/include -Isrc/user -Isrc
+build/gumbo_%.o: vendor/gumbo/%.c
+	@mkdir -p build
+	$(CC) $(GUMBO_CFLAGS) -c $< -o $@
+build/gumbo_port.o: src/browser/gumbo_port.c src/browser/gumbo_port.h
+	@mkdir -p build
+	$(CC) $(GUMBO_CFLAGS) -c $< -o $@
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ) linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ)
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h

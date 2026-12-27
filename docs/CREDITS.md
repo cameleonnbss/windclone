@@ -477,3 +477,9 @@ client et ecoute avec accept), couche sockets multi-sockets
 auto-test boot des sockets, scenario QEMU `tcpmulti` (deux clients HTTP sur
 8080/8081 et deux sockets en ecoute sur 9123/9124 en meme temps, echo par
 l'hote via redirection de ports SLIRP, fermeture ordonnee, table vide).
+
+## Lot 0.1.633 (gumbo-parser HTML5)
+
+| Composant | Source | Licence | Role et modifications |
+| --- | --- | --- | --- |
+| gumbo-parser 0.10.1 | https://github.com/google/gumbo-parser (archive v0.10.1.tar.gz) | Apache-2.0, Copyright 2010 Google Inc. (texte dans `vendor/gumbo/COPYING`) | Analyseur HTML5 libre, copie non modifiee dans `vendor/gumbo/`. Portage freestanding : `src/browser/gumbo_port.c` (arene 512 Kio, malloc/free, chaines) et en-tetes de compatibilite `vendor/gumbo/shim/`. Utilise par `g_build_dom()` dans `src/browser/browser_gfx.c`. |
