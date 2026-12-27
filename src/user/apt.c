@@ -341,6 +341,7 @@ static int apt_update(void)
         err("apt: cannot write package cache ", APT_LIST_CACHE);
         return 1;
     }
+    wc_disk_sync();
     say_num("apt: updated ", (unsigned long)ent_count, " packages from ");
     say_num("", (unsigned long)nsrc, " source(s)\n");
     return 0;
@@ -405,6 +406,7 @@ static int apt_install(const char *name)
         err("apt: cannot save installed database", "");
         return 1;
     }
+    wc_disk_sync();
     say2("apt: installed ", name);
     say(" ");
     say(en->version);
@@ -430,6 +432,7 @@ static int apt_remove(const char *name)
         err("apt: cannot save installed database", "");
         return 1;
     }
+    wc_disk_sync();
     if (bad) {
         err("apt: some files could not be removed for ", name);
         return 1;

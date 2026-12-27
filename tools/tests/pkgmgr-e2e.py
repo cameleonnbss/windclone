@@ -19,6 +19,7 @@ import sys
 ISO = sys.argv[1] if len(sys.argv) > 1 else "windclone.iso"
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = "/tmp/wc-pkgmgr.log"
+LOG2 = "/tmp/wc-pkgmgr2.log"
 
 
 def main():
@@ -32,15 +33,20 @@ def main():
     if os.path.exists(LOG):
         with open(LOG, errors="replace") as fh:
             text = fh.read()
-    failed = [ln for ln in text.splitlines() if "FAIL" in ln and "pkgmgr" in ln]
-    ok = "pkgmgr: ALL OK" in text
+    text2 = ""
+    if os.path.exists(LOG2):
+        with open(LOG2, errors="replace") as fh:
+            text2 = fh.read()
+    alltext = text + "\n" + text2
+    failed = [ln for ln in alltext.splitlines() if "FAIL" in ln and "pkgmgr" in ln]
+    ok = "pkgmgr: ALL OK" in text and "pkgmgr: PERSIST OK" in text2
     if proc.returncode != 0 or failed or not ok:
         print("pkgmgr-e2e: FAILED (rc=%d, failed=%s)" % (proc.returncode, failed[:8]))
         print((proc.stdout or "")[-1600:])
         print((proc.stderr or "")[-1600:])
         raise SystemExit(1)
     https = "ok" if "pkgmgr: https github ok" in text else "not reached"
-    print("pkgmgr-e2e: OK (apt + winget HTTP local checks, https github: %s)" % https)
+    print("pkgmgr-e2e: OK (apt + winget HTTP local checks, reboot persist, https github: %s)" % https)
 
 
 if __name__ == "__main__":

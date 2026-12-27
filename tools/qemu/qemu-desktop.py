@@ -15336,6 +15336,24 @@ def run_pkgmgr_scenario(iso, shot=None):
                 _shot_png(mon, shot)
         finally:
             _wc_close(proc, mon)
+        # Reboot on the same data disk: packages, the apt cache and both
+        # installed databases must come back from the WindClone store.
+        log2, monp2, qmpp2 = ("/tmp/wc-pkgmgr2.log", "/tmp/wc-pkgmgr2-mon",
+                              "/tmp/wc-pkgmgr2-qmp")
+        proc, mon, W, H = _wc_boot(iso, disk, log2, monp2, qmpp2, real_rtc=True)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.3)
+            mark = len(read_log())
+            mon.type_text("sh /tmp/pkgmgr_persist.sh\n")
+            mark, _ = wait_serial_after(mark, r"pkgmgr: PERSIST OK \(\d+ checks\)", 120)
+            mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+            time.sleep(0.3)
+        finally:
+            _wc_close(proc, mon)
     finally:
         web.terminate()
         try:
@@ -15343,7 +15361,7 @@ def run_pkgmgr_scenario(iso, shot=None):
         except Exception:
             web.kill()
         shutil.rmtree(webdir, ignore_errors=True)
-    print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu wed, cmd/PS)")
+    print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu wed, cmd/PS, reboot PERSIST OK)")
 
 
 def run_unixshots_scenario(iso, shot=None):
