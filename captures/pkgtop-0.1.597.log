@@ -1,1 +1,32 @@
-serial never said pkgtop: ALL OK after byte 53337 (/tmp/wc-pkgtop.log)
+    ok: pkgtop -> sh /tmp/pkgtop.sh (ALL OK)
+rc=0
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+uptime: 24s (ticks 2416)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+uptime: 25s (ticks 2516)
+log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+
