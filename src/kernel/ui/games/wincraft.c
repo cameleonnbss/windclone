@@ -1551,47 +1551,15 @@ static int load_world(void)
 }
 
 /* ---- sounds / music ---------------------------------------------------- */
-#define MUSIC_RATE 11025
-#define MUSIC_SEC 12
-#define MUSIC_LEN (MUSIC_RATE * MUSIC_SEC)
-static uint8_t music_buf[MUSIC_LEN];
+/* Samples: CC0 1.0 recordings from OpenGameArt (see NOTICE.md), baked to
+ * 8-bit PCM at 8 kHz in wcsfx_data.h by tools/assets/mkwcsfx.py. The
+ * ambience loop (wcmusic_data) replays while no other sound is playing. */
+#include "wcsfx_data.h"
 static int music_tried, music_playing, music_resume_tick, music_announced;
 
-static void gen_music(void)
-{
-    /* gentle pentatonic melody over a slow pad, triangle waves, original */
-    static const int notes[24] = {
-        262, 330, 392, 440, 392, 330, 294, 330, 262, 294, 330, 392,
-        330, 294, 262, 220, 262, 294, 330, 294, 262, 220, 196, 220
-    };
-    int half = MUSIC_RATE / 2;   /* one note every 0.5 s */
-    for (int i = 0; i < MUSIC_LEN; i++) {
-        int ni = (i / half) % 24;
-        int t = i % half;
-        int f = notes[ni];
-        int period = MUSIC_RATE / f; if (period < 2) period = 2;
-        int ph = t % period;
-        int tri = ph < period / 2 ? (ph * 4 * 50 / period - 50) : (200 - ph * 4 * 50 / period - 50);
-        /* soft attack / release */
-        int env = 110;
-        if (t < 900) env = t * 110 / 900;
-        if (t > half - 1400) env = (half - t) * 110 / 1400;
-        int padf = notes[(ni / 4) * 4] / 2;
-        int pperiod = MUSIC_RATE / padf; if (pperiod < 2) pperiod = 2;
-        int pph = i % pperiod;
-        int pad = pph < pperiod / 2 ? 22 : -22;
-        int v = 128 + (tri * env / 110) * 2 / 3 + pad;
-        if (v < 0) v = 0;
-        if (v > 255) v = 255;
-        music_buf[i] = (uint8_t)v;
-    }
-}
-
-/* Sound effects: short 8-bit PCM waves synthesized here (own creation, no
- * sample files). wave: 0 square tone, 1 filtered noise burst, 2 falling
- * groan (hurt), 3 rumble (explosion), 4 creak (door / chest opening),
- * 5 thump (door / chest closing, wood block). hz = pitch or noise
- * brightness, ms = length. */
+/* Sound effects: each kind maps to a CC0 recording in wcsfx_table[]. hz and
+ * ms are kept for the beep fallback (when the audio card refuses PCM) and
+ * wave is no longer read. Names are logged as `wincraft: sfx <name>`. */
 enum {
     SFX_BREAK, SFX_PLACE, SFX_HURT, SFX_EXPLODE, SFX_CRAFT, SFX_CLICK, SFX_MOB, SFX_EAT, SFX_ARROW,
     SFX_DOOR_OPEN, SFX_DOOR_CLOSE, SFX_CHEST_OPEN, SFX_CHEST_CLOSE,
@@ -1627,58 +1595,8 @@ static const struct sfxdef sfx_defs[SFX_KIND_COUNT] = {
     { "step_glass", 1750, 28, 0 },   /* bright short clink */
     { "step_dirt", 170, 100, 1 }     /* soft dull thud */
 };
-static uint8_t sfx_buf[2048];
-static uint16_t sfx_buf_len;
-
-static void sfx_synth(int kind, int wave, int hz, int ms)
-{
-    const int rate = 8000;
-    int n = rate * ms / 1000;
-    if (n > (int)sizeof(sfx_buf)) n = (int)sizeof(sfx_buf);
-    uint32_t rnd = 0x9E3779B9u ^ ((uint32_t)kind * 2654435761u);
-    int lp = 0, ph = 0;
-    int shift = 1 + hz / 180;
-    if (shift > 6) shift = 6;
-    for (int i = 0; i < n; i++) {
-        int t = i * 1000 / rate;
-        int left = ms - t;
-        if (left < 0) left = 0;
-        rnd = rnd * 1664525u + 1013904223u;
-        int nz = (int)((rnd >> 16) & 255) - 128;
-        lp += (nz - lp) / (1 << shift);
-        int v = 0;
-        if (wave == 0) {                          /* square tone */
-            ph += hz * 64; if (ph >= rate * 64) ph -= rate * 64;
-            v = (ph < rate * 32 ? 1 : -1) * (left * 46 / ms);
-        } else if (wave == 1) {                   /* noise burst, decaying */
-            v = lp * 2 * left / ms;
-        } else if (wave == 2) {                   /* falling groan */
-            int f = hz - (hz / 2) * t / ms;
-            ph += f * 64; if (ph >= rate * 64) ph -= rate * 64;
-            int sq = ph < rate * 32 ? 1 : -1;
-            v = sq * (left * 40 / ms) + lp / 3;
-        } else if (wave == 3) {                   /* low rumble */
-            ph += 50 * 64; if (ph >= rate * 64) ph -= rate * 64;
-            v = lp * 2 * left / ms + (ph < rate * 32 ? 30 : -30) * left / ms;
-        } else if (wave == 4) {                   /* creak: wobbling tone + noise */
-            int wob = ((i / 240) & 1) ? 1 : 2;
-            int f = hz + (hz / 2) * wob;
-            ph += f * 64; if (ph >= rate * 64) ph -= rate * 64;
-            int env = t < ms / 4 ? t * 100 / (ms / 4 + 1) : left * 100 / (ms * 3 / 4 + 1);
-            int sq = ph < rate * 32 ? 1 : -1;
-            v = (sq * 26 + lp / 3) * env / 100;
-        } else {                                  /* thump: low square, quick click */
-            ph += hz * 64; if (ph >= rate * 64) ph -= rate * 64;
-            int sq = ph < rate * 32 ? 1 : -1;
-            v = sq * (left * left * 100 / (ms * ms + 1)) / 2 + (t < 12 ? lp : 0);
-        }
-        v += 128;
-        if (v < 0) v = 0;
-        if (v > 255) v = 255;
-        sfx_buf[i] = (uint8_t)v;
-    }
-    sfx_buf_len = (uint16_t)n;
-}
+typedef char wc_sfx_count_check[(WCSFX_KIND_COUNT == SFX_KIND_COUNT) ? 1 : -1];
+typedef char wc_mob_count_check[(WCSFX_MOB_COUNT == MOB_TYPES) ? 1 : -1];
 
 static void sfx(int kind)
 {
@@ -1688,21 +1606,22 @@ static void sfx(int kind)
     serial_write("wincraft: sfx ");
     serial_write(sfx_defs[kind].name);
     serial_write("\n");
-    int hz = sfx_defs[kind].hz, ms = sfx_defs[kind].ms;
+    const uint8_t *pcm = wcsfx_table[kind].pcm;
+    int len = wcsfx_table[kind].len;
+    int ms = len * 1000 / WCSFX_RATE;
+    int hz = sfx_defs[kind].hz, bms = sfx_defs[kind].ms;
     if (kind >= SFX_STEP_GRASS) {
-        /* footsteps never stop the music: the short step just takes over the
-         * single audio voice, the music restarts on the next frame */
+        /* footsteps never stop the ambience: the short step just takes over
+         * the single audio voice, the ambience restarts on the next frame */
         if (audio_present()) {
-            sfx_synth(kind, sfx_defs[kind].wave, hz, ms);
-            if (audio_queue_pcm(sfx_buf, sfx_buf_len, 8000) != 0) audio_queue_beep(hz, ms);
+            if (audio_queue_pcm((uint8_t *)pcm, len, WCSFX_RATE) != 0) audio_queue_beep(hz, bms);
         }
         return;
     }
     music_playing = 0;
     music_resume_tick = (int)timer_ticks() + (ms / 10) + 8;
     if (audio_present()) {
-        sfx_synth(kind, sfx_defs[kind].wave, hz, ms);
-        if (audio_queue_pcm(sfx_buf, sfx_buf_len, 8000) != 0) audio_queue_beep(hz, ms);
+        if (audio_queue_pcm((uint8_t *)pcm, len, WCSFX_RATE) != 0) audio_queue_beep(hz, bms);
     }
 }
 
@@ -1747,9 +1666,13 @@ static void sfx_mob(int type)
     serial_write("wincraft: sfx ");
     serial_write(mob_sfx_names[type]);
     serial_write("\n");
+    int len = wcsfx_mobs[type].len;
     music_playing = 0;
-    music_resume_tick = (int)timer_ticks() + (mob_sfx_ms[type] / 10) + 8;
-    if (audio_present()) audio_queue_beep(mob_sfx_hz[type], mob_sfx_ms[type]);
+    music_resume_tick = (int)timer_ticks() + (len * 1000 / WCSFX_RATE / 10) + 8;
+    if (audio_present()) {
+        if (audio_queue_pcm((uint8_t *)wcsfx_mobs[type].pcm, len, WCSFX_RATE) != 0)
+            audio_queue_beep(mob_sfx_hz[type], mob_sfx_ms[type]);
+    }
 }
 
 static void music_update(void)
@@ -1761,7 +1684,7 @@ static void music_update(void)
         return;
     }
     if (now < music_resume_tick) return;
-    if (audio_present() && audio_queue_pcm(music_buf, MUSIC_LEN, MUSIC_RATE) == 0) {
+    if (audio_present() && audio_queue_pcm((uint8_t *)wcmusic_data, WCMUSIC_LEN, WCMUSIC_RATE) == 0) {
         music_playing = 1;
         if (!music_announced) { music_announced = 1; wincraft_log("music playing"); }
     } else {
@@ -2508,7 +2431,6 @@ void wincraft_open(void)
     if (!textures_ready) {
         gen_textures();
         gen_mob_sprites();
-        gen_music();
         textures_ready = 1;
     }
     load_options();

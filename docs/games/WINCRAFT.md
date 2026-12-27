@@ -344,21 +344,30 @@ du menu titre, la main du joueur et le ciel.
 
 ## Sons
 
-Les bruitages et la musique sont synthétisés par programme et envoyés au
-contrôleur audio (SB16 quand il est présent ; en QEMU sans SB16 le jeu note
-`music enabled (SB16 absent)` et continue sans bloquer).
+Depuis 0.1.621, les bruitages sont de vrais enregistrements libres **CC0 1.0**
+pris sur OpenGameArt (auteurs rubberduck et wolfgang, voir `CREDITS.md` et
+`resources/games/wincraft/NOTICE.md`). Les fichiers d'origine sont dans
+`resources/games/wincraft/sounds/` ; `tools/assets/mkwcsfx.py` les décode en
+PCM 8 bits non signé, mono, 8 000 Hz (silences de tête et de queue retirés,
+pointe normalisée, petits fondus) et écrit `src/kernel/ui/games/wcsfx_data.h`.
+Chaque bruitage est envoyé par `audio_queue_pcm` (repli sur
+`audio_queue_beep` avec le ton et la durée de `sfx_defs` si le contrôleur
+audio refuse le PCM) ; `audio_present()` faux (QEMU sans SB16) note
+`music enabled (SB16 absent)` et le jeu continue sans bloquer. Chaque
+bruitage écrit `wincraft: sfx <nom>` dans le journal série.
 
-Depuis le lot 0.1.591, chaque bruitage est une onde PCM 8 bits à 8 000 Hz
-calculée à la demande (`sfx_synth`, 0,03 à 0,26 s, table `sfx_defs` :
-pitch ou brillance du bruit, durée, forme d'onde) et envoyée par
-`audio_queue_pcm` (repli sur `audio_queue_beep` si le contrôleur refuse) :
-ton carré (fabrication, clic, flèche), bruit filtré décroissant (casser,
-poser, manger, pas), plainte descendante (dégât), grondement (explosion),
-grincement (ouverture de porte, de coffre), sourd (fermeture de porte, de
-coffre, pas sur le bois). Aucun échantillon enregistré : uniquement des
-créations originales (voir `CREDITS.md`). Chaque bruitage écrit
-`wincraft: sfx <nom>` dans le journal série.
-
+- **Table** : `wcsfx_table[SFX_KIND_COUNT]` suit l'énumération `SFX_*` :
+  `break` (roche brisée), `place` (coup sourd), `hurt` (cri de créature),
+  `explode`, `craft` (objet manipulé), `click` (interrupteur), `eat`
+  (croquant), `arrow` (sifflement de lame), `door_open`, `door_close`,
+  `chest_open` (boîte en bois ouverte), `chest_close`, puis les pas.
+- **Mobs** : `wcsfx_mobs[MOB_TYPES]` donne un échantillon propre à chaque
+  mob (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton,
+  villageois) ; `wincraft: sfx mob_<type>` est inchangé.
+- **Ambiance** : `wcmusic_data` est une boucle de 8 s de grillons
+  (`crickets_1.mp3` de wolfgang, CC0) avec fondu croisé de 0,4 s ; elle
+  remplace l'ancienne mélodie synthétisée et rejoue dès que la voix audio
+  est libre (elle ne coupe pas les pas).
 - **Pas par matière** : un pas tous les 1,75 bloc parcouru sur le sol (et en
   courant), choisi d'après le bloc sous les pieds (`step_sound`) :
   `step_grass` (herbe, herbe haute, fleurs, feuilles des quatre essences),

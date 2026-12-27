@@ -8,7 +8,7 @@ WindClone est publié sous licence MIT (voir `LICENSE`). Ce fichier liste les
 WinCraft est un jeu original de WindClone. Il s'inspire des mécaniques de jeu
 de survie voxel (blocs, fabrication, mobs, jour/nuit) mais **aucun fichier de
 Mojang ou de Microsoft n'est utilisé** : ni texture, ni son, ni code, ni nom de
-fichier d'asset. Le code du jeu est le nôtre ; les textures viennent du pack libre Rosources (CC0 1.0) et les sons de banques CC0 (voir ci-dessous).
+fichier d'asset. Le code du jeu est le nôtre ; les textures viennent du pack libre Rosources (CC0 1.0) et les sons de banques CC0 d'OpenGameArt (voir ci-dessous).
 
 | Contenu | Origine | Licence |
 | --- | --- | --- |
@@ -17,9 +17,9 @@ fichier d'asset. Le code du jeu est le nôtre ; les textures viennent du pack li
 | Textures 16×16 des blocs, eau et lave animées (8 images chacune), torche et icônes d'objets (16×16) | Pack **Rosources** de Richie Bendall (bshuler), https://github.com/bshuler/Rosources, commit `34750d94` ; fichiers PNG 16×16 d'origine dans `resources/games/wincraft/textures/` (le coffre est recomposé depuis `entity/chest/normal.png` du pack), copiés dans les tableaux du noyau par `tools/assets/mkwctex.py` ; licence CC0 1.0 (`resources/games/wincraft/LICENCE-Rosources.txt`, `resources/games/wincraft/NOTICE.md`) | CC0 1.0 |
 | Sprites des mobs (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois) | Générés par programme (`build_mob_sprites` dans `wincraft.c`) | MIT |
 | Icônes d'objets et de blocs, panorama défilant du menu titre (512×256), carte des nuages | Générées par programme dans `wincraft.c` | MIT |
-| Bruitages : casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine) | Synthèse PCM 8 bits par programme, à 8 000 Hz (`sfx_synth` et `sfx_defs` dans `wincraft.c`) ; créations originales, aucun échantillon de Mojang | MIT |
+| Bruitages : casser, poser, dégât, explosion, fabrication, clic, mobs (9 types), manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine, planches, briques, verre, terre) | Banques libres **OpenGameArt CC0 1.0** de rubberduck (« 100 CC0 SFX », « 100 CC0 SFX #2 », « 75 CC0 breaking / falling / hit sfx », « 100 CC0 metal and wood SFX », « 80 CC0 RPG SFX ») ; fichiers `.ogg` d'origine dans `resources/games/wincraft/sounds/`, convertis en PCM 8 bits 8 000 Hz par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`) ; correspondance fichier par fichier dans `resources/games/wincraft/NOTICE.md` | CC0 1.0 |
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
-| Musique douce (boucle pentatonique de 12 s, triangle, PCM 8 bits) | Composée et générée par programme (`build_music` dans `wincraft.c`) | MIT |
+| Ambiance de fond (grillons, boucle de 8 s, PCM 8 bits 8 000 Hz) | Enregistrement libre **Crickets Ambient Noise - loopable** de wolfgang (OpenGameArt, https://opengameart.org/content/crickets-ambient-noise-loopable), `resources/games/wincraft/sounds/crickets_1.mp3`, bouclé par `tools/assets/mkwcsfx.py` (`wcmusic_data` dans `wcsfx_data.h`) | CC0 1.0 |
 | Icône d'application dans le menu Démarrer (`WC_ICON_WINCRAFT_APP`) | Icône libre Win11-icon-theme (manette, `input-gamepad.svg`), convertie en ICO par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` | GPL-3.0 (Win11-icon-theme, yeyushengfan258 ; voir `resources/icons/NOTICE.md`) |
 
 « Minecraft » est une marque de Mojang Synergies AB. WindClone n'est ni affilié

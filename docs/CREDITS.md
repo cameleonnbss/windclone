@@ -4,6 +4,31 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)
+
+- Banques : **100 CC0 SFX** (https://opengameart.org/content/100-cc0-sfx),
+  **100 CC0 SFX #2** (https://opengameart.org/content/100-cc0-sfx-2),
+  **75 CC0 breaking / falling / hit sfx**
+  (https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx),
+  **100 CC0 metal and wood SFX**
+  (https://opengameart.org/content/100-cc0-metal-and-wood-sfx) et
+  **80 CC0 RPG SFX** (https://opengameart.org/content/80-cc0-rpg-sfx), toutes
+  de rubberduck, publiées sous **CC0 1.0 Universal** (les pages portent le
+  lien `creativecommons.org/publicdomain/zero/1.0/`).
+- Ambiance : **Crickets Ambient Noise - loopable** de wolfgang,
+  https://opengameart.org/content/crickets-ambient-noise-loopable, CC0 1.0.
+- Fichiers WindClone : `resources/games/wincraft/sounds/*.ogg` et
+  `crickets_1.mp3` (copies des fichiers d'origine, liste et correspondance
+  dans `resources/games/wincraft/NOTICE.md`), tableaux générés
+  `src/kernel/ui/games/wcsfx_data.h` par `tools/assets/mkwcsfx.py` (PCM
+  8 bits mono 8 000 Hz, silences retirés, pointe normalisée), et le bloc
+  sons de `src/kernel/ui/games/wincraft.c` (`sfx`, `sfx_mob`,
+  `music_update`). Aucun échantillon de Mojang.
+- Trailers de commit : `Co-authored-by: rubberduck (OpenGameArt) <rubberduck@opengameart.org>`
+  et `Co-authored-by: wolfgang (OpenGameArt) <wolfgang@opengameart.org>`
+  (adresses de convention, OGA ne publiant pas d'e-mail ; auteurs cités
+  sous leur nom de compte OpenGameArt).
+
 ## WinCraft : textures du pack Rosources (0.1.621)
 
 - Projet : **Rosources** — https://github.com/bshuler/Rosources (branche
