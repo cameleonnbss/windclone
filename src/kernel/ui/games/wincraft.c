@@ -693,6 +693,8 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
 /* ---- procedural textures ---------------------------------------------- */
 static uint32_t tex_atlas[TEX_COUNT][256];
 static uint32_t torch_anim[4][256];    /* torch sprite, 4 flame frames (0 = transparent) */
+static uint32_t water_anim[8][256];    /* water tiles, 8 scrolling frames */
+static uint32_t lava_anim[8][256];     /* lava tiles, 8 flowing frames */
 static uint32_t item_tex[8][256];      /* 0 = transparent */
 static uint32_t title_bg[256 * 256];
 #define PANO_W 512
@@ -940,22 +942,40 @@ static void gen_textures(void)
             else if (ly == 1) { r += 12; g += 12; b += 10; }
             tset(T_PLANKS, x, y, r, g, b);
         }
-    /* water and lava */
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++) {
-            int w = qsin((x * 40 + y * 70) & 1023) / 65536;
-            int v = w * 10 + TN(x, y, 29) / 14;
-            tset(T_WATER, x, y, 50 + v, 98 + v, 214 + v);
-            if (w > 6) tlight(T_WATER, x, y, 18);
-        }
-    for (int y = 0; y < 16; y++)
-        for (int x = 0; x < 16; x++) {
-            int h = TN(x, y, 30) / 4 + TN(x / 2, y / 2, 31) / 6;
-            if (h > 26) tset(T_LAVA, x, y, 255, 206 + TN(x, y, 32) / 9, 64);
-            else if (h > 0) tset(T_LAVA, x, y, 232, 110 + h, 20);
-            else if (h > -24) tset(T_LAVA, x, y, 198, 70, 14);
-            else tset(T_LAVA, x, y, 126, 34, 8);
-        }
+    /* water and lava: 8 animation frames each, coded in the texture so the
+     * renderer only has to pick a frame (render_world copies it into
+     * tex_atlas[T_WATER] / tex_atlas[T_LAVA]). Water: diagonal wave lines
+     * sliding one full period over the 8 frames; lava: bright cells drifting
+     * sideways with a slower second octave. */
+    for (int f = 0; f < 8; f++) {
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                int w = qsin((x * 40 + y * 70 + f * 128) & 1023) / 65536;
+                int v = w * 10 + TN(x, y, 29) / 14;
+                int r = clamp255(44 + v), g = clamp255(92 + v), b = clamp255(206 + v);
+                if (w > 6) { r += 12; g += 12; b += 14; }
+                water_anim[f][y * 16 + x] = ((uint32_t)clamp255(r) << 16) |
+                                            ((uint32_t)clamp255(g) << 8) | (uint32_t)clamp255(b);
+            }
+    }
+    for (int f = 0; f < 8; f++) {
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++) {
+                int xs = (x + f * 2) & 15, ys = (y + f / 2) & 15;
+                int h = TN(xs, y, 30) / 4 + TN(x / 2, (y + f) & 15, 31) / 6;
+                uint32_t c;
+                if (h > 26) c = ((uint32_t)255 << 16) | ((uint32_t)clamp255(206 + TN(x, y, 32) / 9) << 8) | 64u;
+                else if (h > 0) c = ((uint32_t)232 << 16) | ((uint32_t)clamp255(110 + h) << 8) | 20u;
+                else if (h > -24) c = ((uint32_t)198 << 16) | ((uint32_t)70 << 8) | 14u;
+                else c = ((uint32_t)126 << 16) | ((uint32_t)34 << 8) | 8u;
+                lava_anim[f][y * 16 + x] = c;
+                (void)ys;
+            }
+    }
+    for (int i = 0; i < 256; i++) {
+        tex_atlas[T_WATER][i] = water_anim[0][i];
+        tex_atlas[T_LAVA][i] = lava_anim[0][i];
+    }
     /* ores: stone with a cluster of coloured specks */
     tex_ore(T_COAL_ORE, 26, 26, 28);
     tex_ore(T_IRON_ORE, 202, 168, 132);

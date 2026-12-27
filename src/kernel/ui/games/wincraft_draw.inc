@@ -50,6 +50,12 @@ static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
 #define TORCH_PER_CHUNK 32
 static uint16_t chunk_torch[NCH][TORCH_PER_CHUNK];
 static uint8_t chunk_ntorch[NCH];
+/* water and lava faces: drawn after the opaque ones, blended, far to near */
+#define TFACES_PER_CHUNK 512
+static uint32_t chunk_tfaces[NCH][TFACES_PER_CHUNK];
+static uint16_t chunk_ntfaces[NCH];
+/* alpha of the blended pass in 0..255; 0 = opaque pass (writes the z-buffer) */
+static int r_blend;
 
 /* plants: crossed cut-out quads, they never hide a neighbouring face */
 static inline int is_plant(int b)
@@ -57,15 +63,22 @@ static inline int is_plant(int b)
     return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || b == WC_B_TORCH;
 }
 
+static inline int is_liquid(int b)
+{
+    return b == WC_B_WATER || b == WC_B_LAVA;
+}
+
 static inline int face_transparent(int nb, int blk)
 {
     if (nb == WC_B_AIR) return 1;
-    if (nb == blk) return 0;          /* one shell of faces per canopy */
+    if (nb == blk) return 0;          /* one shell of faces per canopy / liquid body */
     if (is_plant(nb)) return 1;
-    /* water and lava are drawn opaque: a solid face against them is hidden,
-     * and a water face against a solid block is hidden too */
-    if (nb == WC_B_WATER || nb == WC_B_LAVA)
-        return (blk == WC_B_WATER || blk == WC_B_LAVA) ? 1 : 0;
+    /* water and lava are drawn in a second, blended pass (see render_world):
+     * a solid face next to a liquid stays visible (seabed seen through the
+     * water), a liquid face against a solid block is hidden, and a water
+     * face next to lava (or the reverse) is kept */
+    if (is_liquid(blk)) return !bdef[nb].solid;
+    if (is_liquid(nb)) return 1;
     return !bdef[nb].solid;
 }
 
@@ -73,6 +86,7 @@ static void fill_chunk(int cx, int cz)
 {
     int ci = cz * NCX + cx;
     int n = 0;
+    int tn = 0;
     int ymin = WY, ymax = 0;
     chunk_ntorch[ci] = 0;
     /* terrain surface (top solid block, tree canopies ignored) of each
@@ -114,9 +128,12 @@ static void fill_chunk(int cx, int cz)
                     continue;
                 }
                 if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA)) {
-                    /* tall grass, flower, torch: two crossed cut-out quads */
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
+                    /* tall grass, flower: two crossed cut-out quads (torches
+                     * took the billboard branch above) */
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
                     continue;
@@ -124,27 +141,33 @@ static void fill_chunk(int cx, int cz)
                 int lit = (blk == WC_B_LAVA || blk == WC_B_TORCH);
                 if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk))) {
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk))) {
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx + 2] - 3) &&
                     x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx] - 3) &&
                     x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 2][lx + 1] - 3) &&
                     z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz][lx + 1] - 3) &&
                     z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
-                    if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
+                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
+                    else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
                 }
                 if (y < ymin) ymin = y;
                 if (y > ymax) ymax = y;
@@ -152,6 +175,7 @@ static void fill_chunk(int cx, int cz)
         }
     }
     chunk_nfaces[ci] = (uint16_t)n;
+    chunk_ntfaces[ci] = (uint16_t)tn;
     if (ymax < ymin) { ymin = 0; ymax = 0; }
     chunk_ymin[ci] = (uint8_t)ymin;
     chunk_ymax[ci] = (uint8_t)ymax;
@@ -411,7 +435,7 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         uint32_t *zrow = &view_zb[row];
         uint32_t *frow = &view_fb[row];
         int fog_on = r_fog_on, fogst = r_fogstart >> 8, fogk = r_fogk >> 8;
-        int rm = r_m, rcut = r_cut;
+        int rm = r_m, rcut = r_cut, rblend = r_blend;
         for (int px = px0; px <= px1; px++) {
             if (ciz > 0) {
                 uint32_t *zp = &zrow[px];
@@ -435,7 +459,17 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                         g += ((r_fg - g) * f) >> 8;
                         b += ((r_fb - b) * f) >> 8;
                     }
-                    *zp = (uint32_t)ciz;
+                    if (rblend) {
+                        /* water / lava pass: blend over what is already
+                         * there, do not write the z-buffer */
+                        uint32_t dst = frow[px];
+                        int ia = 256 - rblend;
+                        r = (r * rblend + (int)((dst >> 16) & 255) * ia) >> 8;
+                        g = (g * rblend + (int)((dst >> 8) & 255) * ia) >> 8;
+                        b = (b * rblend + (int)(dst & 255) * ia) >> 8;
+                    } else {
+                        *zp = (uint32_t)ciz;
+                    }
                     frow[px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
                 }
             }
@@ -661,6 +695,15 @@ static void render_world(int ww, int wh)
     if (rh > MAX_RH) rh = MAX_RH;
     view_w = rw; view_h = rh;
     rcp8_init();
+    r_blend = 0;
+    /* water and lava animation: 8 frames each, about 25 frames per second */
+    {
+        int af = (int)((timer_ticks() >> 2) & 7);
+        for (int i = 0; i < 256; i++) {
+            tex_atlas[T_WATER][i] = water_anim[af][i];
+            tex_atlas[T_LAVA][i] = lava_anim[af][i];
+        }
+    }
 
     compute_sky();
     {
@@ -820,6 +863,51 @@ static void render_world(int ww, int wh)
         for (int i = 0; i < nt; i++) {
             uint16_t t = chunk_torch[ci][i];
             draw_torch(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), ttex);
+        }
+    }
+
+    /* --- water and lava: blended pass, far to near -------------------------
+     * Nothing was written to the z-buffer for them: each pixel is depth-tested
+     * against the opaque geometry only (hidden under a nearer block, drawn
+     * in front of a farther seabed) and blended with the pixel already in
+     * the frame. Sorting the faces far to near makes a water surface over a
+     * water side composite in the right order. */
+    {
+        enum { MAX_TF = 1536, WATER_ALPHA = 170, LAVA_ALPHA = 232 };
+        static int16_t tf_x0[MAX_TF], tf_z0[MAX_TF];
+        static int32_t tf_d[MAX_TF];
+        static uint32_t tf_f[MAX_TF];
+        int ntf = 0;
+        for (int k = 0; k < nc; k++) {
+            int ci = clist[k];
+            int nt = chunk_ntfaces[ci];
+            if (!nt) continue;
+            int x0 = (ci % NCX) * CH, z0 = (ci / NCX) * CH;
+            const uint32_t *fl = chunk_tfaces[ci];
+            for (int i = 0; i < nt && ntf < MAX_TF; i++) {
+                uint32_t f = fl[i];
+                int dx = x0 + (int)(f & 7) - (cam_ox >> 16);
+                int dy = (int)((f >> 6) & 63) - (cam_oy >> 16);
+                int dz = z0 + (int)((f >> 3) & 7) - (cam_oz >> 16);
+                int q = ntf++;
+                tf_f[q] = f; tf_x0[q] = (int16_t)x0; tf_z0[q] = (int16_t)z0;
+                tf_d[q] = dx * dx + dy * dy + dz * dz;
+                while (q > 0 && tf_d[q - 1] < tf_d[q]) {      /* farthest first */
+                    int32_t td = tf_d[q - 1]; tf_d[q - 1] = tf_d[q]; tf_d[q] = td;
+                    uint32_t tff = tf_f[q - 1]; tf_f[q - 1] = tf_f[q]; tf_f[q] = tff;
+                    int16_t tx = tf_x0[q - 1]; tf_x0[q - 1] = tf_x0[q]; tf_x0[q] = tx;
+                    int16_t tz = tf_z0[q - 1]; tf_z0[q - 1] = tf_z0[q]; tf_z0[q] = tz;
+                    q--;
+                }
+            }
+        }
+        for (int k = 0; k < ntf; k++) {
+            uint32_t f = tf_f[k];
+            int blk = (int)((f >> 15) & 63);
+            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : LAVA_ALPHA;
+            draw_face(tf_x0[k] + (int)(f & 7), (int)((f >> 6) & 63), tf_z0[k] + (int)((f >> 3) & 7),
+                      (int)((f >> 12) & 7), blk);
+            r_blend = 0;
         }
     }
 
