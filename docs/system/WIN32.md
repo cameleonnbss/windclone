@@ -222,6 +222,26 @@ contention sur une seconde section prouvent le blocage réel dans
 `EnterCriticalSection`. La fenêtre `Win32 Threads PE` 320x160 affiche les
 résultats ; la capture réelle est écrite dans `captures/pe-threads-01.png`.
 
+La section [6] lance `perun /apps/HelloDelay.exe` : le PE porte un vrai
+répertoire d'imports retardés (data directory 13) construit par
+`tools/assets/make-pe-delay.py` dans les sections réservées `.delay` et
+`.diat`. Le journal montre `pe: delay imports 2 from win32.dll for
+/apps/HelloDelay.exe at 0x50000000 (1 descriptor)`, la delay IAT est déjà
+remplie à l'entrée (`pe-delay: delay IAT before call slot0=1 slot1=1`), le
+programme appelle `GetTickCount` par nom et `Sleep` par ordinal 11, puis
+sort avec 0. La capture réelle du terminal est `captures/pe-delay-01.png`.
+
+Les sections [7] et [8] prouvent les protections mémoire par le matériel :
+`HelloProtect.exe` écrit d'abord un global `.data` (autorisé), puis écrit un
+octet dans sa propre fonction `.text` : le CPU lève un page fault ring 3 avec
+`cr2` égal à l'adresse exacte imprimée par le programme, et le processus est
+terminé par le signal 11 (`user: faulted - back to ring 0 with code -11`).
+`HelloNX.exe` saute ensuite dans un tampon `.data` contenant `ret` : le bit
+NX (PTE_NX, EFER.NXE) lève un page fault ring 3 au même adresse et le
+processus meurt de la même façon. Le bureau et le terminal restent vivants
+après les deux fautes, ce qui prouve que les pages sont réellement RX et
+RW+NX.
+
 ## Limites actuelles
 
 - Un seul programme Win32 à la fois, exécuté de façon synchrone; pas de
@@ -285,6 +305,48 @@ système n'est jamais démontée.
 `GetLastError`, DLL absente -> 126, `kernel32.dll` -> `GetTickCount` par nom
 et par ordinal 12, export absent -> 127, fichier absent -> 2, `FreeLibrary`
 système -> 1) et `tests/test-pe.py` exige les lignes du journal. Limites
-assumées : pas de delay-load ni de SEH dans ce lot ; les exports forwarder
-restent refusés ; les codes d'erreur des autres API ne sont pas encore tous
-renseignés.
+assumées : pas de delay-load à ce stade (livré en 0.1.591) ni de SEH ; les
+exports forwarder restent refusés ; les codes d'erreur des autres API ne sont
+pas encore tous renseignés.
+
+## Delay-load, relocations et protections mémoire (v0.1.591)
+
+**Imports retardés.** `bind_delay_imports` lit le data directory 13 comme une
+suite de descripteurs `IMAGE_DELAYLOAD_DESCRIPTOR` de 32 octets (terminateur
+nul). Les champs doivent être des RVA (`Attributes` bit 0 = 1, forme des
+éditeurs de liens modernes, PE32+ compris) ; un descripteur à adresses
+absolues (ancienne forme VA) est refusé avec
+`pe: delay descriptor without RVA attributes`. Pour chaque DLL système admise
+(`kernel32.dll`, `user32.dll`, `gdi32.dll`, `win32.dll`), la table INT est
+résolue contre les exports de `WIN32.DLL` par nom ou par ordinal avec la même
+fonction `resolve_import` que les imports normaux, puis les adresses sont
+écrites dans la delay IAT (8 octets par entrée en PE32+) et le handle
+`WIN32.DLL` est écrit dans le slot module-handle s'il est non nul. Le
+chargement est fait au démarrage du programme (pas d'appel paresseux à
+`__delayLoadHelper2`) ; une delay IAT ainsi remplie fonctionne avec un vrai
+tableau de delay-load sans fournir de stub `__delayLoadHelper2`.
+
+**Relocations de base.** `relocate_image` applique les blocs de base
+relocations (type 3 HIGHLOW et type 10 DIR64, entrées ABSOLUTE ignorées)
+quand la base réelle diffère de l'`ImageBase` préférée. C'était déjà le cas
+pour `HelloDll.dll` (préférée `0x180000000`, mappée à `0x51000000`, 1
+relocation) ; le test réel le vérifie toujours. `HelloDelay.exe` ajoute un
+pointeur absolu volatil dans `.data` pour forcer une relocation DIR64 et
+être relogé de `0x140000000` à `0x40000000`. Un delta non nul sans table de
+relocations est refusé (`needs relocation but has none`).
+
+**Protections mémoire.** Après imports, TLS et liaison, `protect_image`
+reconfigure chaque page 4 Kio : `IMAGE_SCN_MEM_WRITE` donne `PTE_WRITE`
+(section `.data` : RW), `IMAGE_SCN_MEM_EXECUTE` enlève `PTE_NX` (section
+`.text` : RX), toute autre page (en-têtes, trous, sections en lecture seule)
+reste sans écriture et avec `PTE_NX`. Une page partagée par deux sections
+prend l'union des droits. Le journal résume le résultat :
+`pe: memory protections rx=1 rw=4 ro=5 (nx=1)`. Les preuves d'exécution
+sont les fautes réelles décrites ci-dessus (écriture `.text` et saut `.data`),
+avec `cr2` comparé à l'adresse imprimée par le programme.
+
+Limites : seuls les delay-loads de DLL système sont admis (pas de chargement
+paresseux d'une DLL utilisateur via delay-load), les descripteurs VA
+(Attributes bit 0 = 0) sont refusés, et une DLL importée uniquement en
+delay-load doit déjà être `WIN32.DLL` ; les imports normaux et retardés
+partagent la résolution par nom et par ordinal.

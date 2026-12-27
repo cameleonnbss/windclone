@@ -153,3 +153,7 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 ## Lot 0.1.590 (entrees jeux : souris relative, plein ecran, focus)
 
 - Aucune ressource tierce ajoutee : capture souris relative PS/2, recentrage, plein ecran simule des fenetres de jeu et gestion de la perte de focus sont du code original WindClone (MIT). Le moteur DOOM (`vendor/doom`, GPL-2.0) et le WAD Freedoom (BSD modifiee) restent ceux credites plus haut.
+
+## Lot 0.1.591 (chargeur PE : delay-load, relocations, protections memoire)
+
+- Aucune ressource tierce ajoutee : lecture du data directory 13, resolution des imports retardes par nom et par ordinal, protections RX/RW/NX des sections, exemples `HelloDelay.exe`, `HelloProtect.exe`, `HelloNX.exe` et script `make-pe-delay.py` sont du code original WindClone (MIT). Les exemples sont compiles avec mingw-w64 (GCC, GPL-3.0 avec exception de bibliotheque, outil de compilation uniquement, non distribue dans l'ISO) comme les autres exemples PE du depot.

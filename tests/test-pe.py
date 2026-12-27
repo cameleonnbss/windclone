@@ -425,9 +425,72 @@ def main():
                       165, 75, 560, 330)
         print("  ok  capture: captures/pe-threads-01.png")
 
+        # ---- 6. delay-load imports (v0.1.591) -----------------------------
+        print("[6] perun /apps/HelloDelay.exe (delay-load directory 13)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloDelay.exe\n")
+        require(r"pe: delay imports 2 from win32\.dll for /apps/HelloDelay\.exe "
+                r"at 0x50000000 \(1 descriptor\)", start=mark, timeout=40.0,
+                what="delay-import descriptor parsed, name + ordinal bound")
+        require(r"pe: memory protections rx=\d+ rw=\d+ ro=\d+ \(nx=1\)",
+                start=mark, what="section protections applied (RX/RW/NX)")
+        require(r"pe-delay: delay IAT before call slot0=1 slot1=1", start=mark,
+                what="delay IAT filled before entry (no lazy helper needed)")
+        require(r"pe-delay: GetTickCount by name ok", start=mark,
+                what="delay import by name executed")
+        md = require(r"pe-delay: Sleep by ordinal ok, elapsed=(\d+) ms", start=mark,
+                     what="delay import by ordinal executed")
+        if int(md.group(1)) < 10:
+            raise SystemExit("test-pe: delayed Sleep(20) elapsed only %s ms" % md.group(1))
+        require(r"pe-delay: done", start=mark, what="delay example done")
+        require(r"pe: exit=0", start=mark, what="delay example exit=0")
+        shot_crop_png(mon, os.path.join(h.CAPTURES, "pe-delay-01.png"),
+                      tx, ty, tw, qd.TERM_H)
+        print("  ok  capture: captures/pe-delay-01.png")
+
+        # ---- 7. section protections enforced by the MMU (v0.1.591) --------
+        print("[7] perun /apps/HelloProtect.exe (write .text must fault)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloProtect.exe\n")
+        mt = require(r"pe-protect: writing \.text at 0x([0-9a-f]+)", start=mark,
+                     timeout=40.0, what="program reached the .text write probe")
+        target = int(mt.group(1), 16)
+        require(r"CPU EXCEPTION: page fault \(ring 3\)", start=mark,
+                what="write to RX .text raised a ring-3 page fault")
+        mc = require(r"(?:FAULT usermode vector 14 sig 11 cr2|cr2=)0x([0-9a-f]+)",
+                     start=mark, what="page fault reports the faulting address")
+        cr2 = int(mc.group(1), 16)
+        if cr2 != target:
+            raise SystemExit("test-pe: write fault cr2 0x%x != .text 0x%x"
+                             % (cr2, target))
+        require(r"user: faulted - back to ring 0 with code -11", start=mark,
+                what="process terminated by signal 11, machine kept running")
+        if re.search(r"pe-protect: FAIL \.text write allowed", log_text()[mark:]):
+            raise SystemExit("test-pe: .text write unexpectedly succeeded")
+
+        print("[8] perun /apps/HelloNX.exe (execute .data must fault)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloNX.exe\n")
+        mt = require(r"pe-nx: data exec at 0x([0-9a-f]+)", start=mark,
+                     timeout=40.0, what="program reached the .data exec probe")
+        target = int(mt.group(1), 16)
+        require(r"CPU EXCEPTION: page fault \(ring 3\)", start=mark,
+                what="jump into NX .data raised a ring-3 page fault")
+        mc = require(r"(?:FAULT usermode vector 14 sig 11 cr2|cr2=)0x([0-9a-f]+)",
+                     start=mark, what="NX fault reports the faulting address")
+        cr2 = int(mc.group(1), 16)
+        if cr2 != target:
+            raise SystemExit("test-pe: exec fault cr2 0x%x != .data 0x%x"
+                             % (cr2, target))
+        require(r"user: faulted - back to ring 0 with code -11", start=mark,
+                what="NX process terminated by signal 11, machine kept running")
+        if re.search(r"pe-nx: FAIL \.data execution allowed", log_text()[mark:]):
+            raise SystemExit("test-pe: .data execution unexpectedly succeeded")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
-              "Win32 threads run/join in order, all through WIN32.DLL")
+              "Win32 threads run/join in order, delay-load name+ordinal, "
+              "RX .text / RW+NX .data enforced, all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below
