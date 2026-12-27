@@ -67,6 +67,16 @@ def check(pattern, msg, timeout=30.0, start=0):
         return False
 
 
+def click_hold(m, x, y, hold=0.35):
+    # Hold through at least one slow frame (4 fps = 250 ms) so the game
+    # sees the press even when the shared VM renders at 2-3 fps.
+    m.move_to(x, y)
+    time.sleep(0.25)
+    m.qmp.button("left", True)
+    time.sleep(hold)
+    m.qmp.button("left", False)
+    time.sleep(0.15)
+
 def fps_values(txt):
     return [int(x) for x in re.findall(r"wincraft: fps (\d+)", txt)]
 
@@ -160,25 +170,25 @@ def run(proc):
     m.shot("/tmp/wc-b8-title.ppm")
 
     # ---- options -------------------------------------------------------
-    m.click(512, 381)  # Options
+    click_hold(m, 512, 381)  # Options
     check(r"wincraft: options opened", "Options screen opens")
-    m.click(825, 192)  # distance +
+    click_hold(m, 825, 192)  # distance +
     check(r"wincraft: option distance=32", "render distance option changes")
-    m.click(825, 246)  # sensitivity +
+    click_hold(m, 825, 246)  # sensitivity +
     check(r"wincraft: option sensitivity=6", "sensitivity option changes")
-    m.click(731, 300)  # sound toggle off
+    click_hold(m, 731, 300)  # sound toggle off
     check(r"wincraft: option sound=off", "sound option turns off")
-    m.click(731, 300)  # sound toggle on
+    click_hold(m, 731, 300)  # sound toggle on
     check(r"wincraft: option sound=on", "sound option turns on")
-    m.click(681, 192)  # distance back to 24 for frame rate
+    click_hold(m, 681, 192)  # distance back to 24 for frame rate
     check(r"wincraft: option distance=24", "render distance goes back down")
     m.shot("/tmp/wc-b8-options.ppm")
-    m.click(512, 501)  # Retour
+    click_hold(m, 512, 501)  # Retour
     check(r"wincraft: options saved", "options saved, back to title")
 
     # ---- new world -----------------------------------------------------
     pos = len(log_text())
-    m.click(512, 333)  # Solo
+    click_hold(m, 512, 333)  # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 20)
     if check(r"wincraft: biomes(?: \w+=\d+)+", "world logs its biome map", 25, 0):
         line = wait_for(r"wincraft: biomes(?: \w+=\d+)+", 5, pos).group(0)
@@ -295,7 +305,7 @@ def run(proc):
             continue
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 1.6, prev)
@@ -362,13 +372,13 @@ def run(proc):
         return g
 
     def lc(x, y):
-        m.click(x, y)
+        click_hold(m, x, y)
 
     def rc(x, y):
         m.move_to(x, y)
         time.sleep(0.1)
         m.qmp.button("right", True)
-        time.sleep(0.1)
+        time.sleep(0.3)
         m.qmp.button("right", False)
         time.sleep(0.18)
 
@@ -481,7 +491,7 @@ def run(proc):
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         time.sleep(0.35)
         new = log_text()[prev:]
@@ -586,7 +596,7 @@ def run(proc):
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         time.sleep(0.35)
         new = log_text()[prev:]
@@ -604,7 +614,7 @@ def run(proc):
     time.sleep(0.5)
     pos = len(log_text())
     m.qmp.button("right", True)
-    time.sleep(0.12)
+    time.sleep(0.35)
     m.qmp.button("right", False)
     if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
         check(r"wincraft: sfx chest_open", "opening the chest plays the chest sound", 2, pos)
@@ -654,7 +664,7 @@ def run(proc):
     for attempt in range(8):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
@@ -677,7 +687,7 @@ def run(proc):
     for attempt in range(4):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: furnace opened", 1.8, prev)
@@ -719,7 +729,7 @@ def run(proc):
         for attempt in range(4):
             prev = len(log_text())
             m.qmp.button("right", True)
-            time.sleep(0.12)
+            time.sleep(0.35)
             m.qmp.button("right", False)
             try:
                 wait_for(r"wincraft: furnace opened", 1.8, prev)
@@ -767,7 +777,7 @@ def run(proc):
     for attempt in range(8):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
@@ -836,7 +846,7 @@ def run(proc):
     time.sleep(0.4)
     pos = len(log_text())
     m.qmp.button("right", True)
-    time.sleep(0.12)
+    time.sleep(0.35)
     m.qmp.button("right", False)
     if check(r"wincraft: door opened", "right click opens the door", 5, pos):
         check(r"wincraft: sfx door_open", "opening the door plays the door sound", 2, pos)
@@ -844,7 +854,7 @@ def run(proc):
         m.shot("/tmp/wc-b8-door.ppm")
         pos = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         if check(r"wincraft: door closed", "right click closes the door again", 5, pos):
             check(r"wincraft: sfx door_close", "closing the door plays the door sound", 2, pos)
@@ -858,7 +868,7 @@ def run(proc):
     check(r"wincraft: pause", "Escape opens the pause screen", 6, pos)
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-pause.ppm")
-    m.click(512, 340)  # Sauvegarder
+    click_hold(m, 512, 340)  # Sauvegarder
     ok_save = check(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
                     "pause saves the full world state in /Users/user/WinCraft", 8, pos)
     saved = {}
@@ -870,10 +880,10 @@ def run(proc):
             print("PASS: save holds blocks, inventory, chest and furnace")
         else:
             fail("incomplete save state: %r" % saved)
-    m.click(512, 436)  # Retour au titre
+    click_hold(m, 512, 436)  # Retour au titre
     check(r"wincraft: title\n", "back to the title screen", 6, pos)
     time.sleep(0.5)
-    m.click(512, 333)  # Solo again -> loads the save
+    click_hold(m, 512, 333)  # Solo again -> loads the save
     ok_load = check(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
                     "Solo reloads the saved world", 8, pos)
     if ok_load and saved:
@@ -891,9 +901,9 @@ def run(proc):
     pos = len(log_text())
     m.qmp.chord("esc")
     wait_for(r"wincraft: pause", 6, pos)
-    m.click(512, 388)  # Options
+    click_hold(m, 512, 388)  # Options
     check(r"wincraft: options opened", "options reachable from pause", 6, pos)
-    m.click(512, 501)  # Retour
+    click_hold(m, 512, 501)  # Retour
     wait_for(r"wincraft: options saved", 6, pos)
     m.qmp.chord("esc")  # resume
     check(r"wincraft: resume", "Escape resumes the game", 6, pos)
@@ -1028,9 +1038,17 @@ def run(proc):
             print("PASS: mobs spawned (%s)" % ", ".join(sorted(set(spawns))))
         else:
             fail("no mob spawned around nightfall")
-        fps_n = fps_values(log_text()[pos:])
+        # Sample until the steady frame rate is measured: a momentary dip on
+        # the shared VM is not a stall. The 4 fps threshold is unchanged.
+        fps_n = []
+        end = time.time() + 25
+        while time.time() < end:
+            fps_n = fps_values(log_text()[pos:])
+            if len(fps_n) >= 5 and sorted(fps_n)[len(fps_n) // 2] >= 4:
+                break
+            time.sleep(1.5)
         med_n = sorted(fps_n)[len(fps_n) // 2] if fps_n else 0
-        if len(fps_n) >= 3 and med_n >= 4:
+        if len(fps_n) >= 5 and med_n >= 4:
             print("PASS: night frames rendered continuously (%d samples, median %d fps on the shared VM)" % (len(fps_n), med_n))
         else:
             fail("night rendering stalled or too slow: median %r fps, samples %r" % (med_n, fps_n))
@@ -1059,7 +1077,7 @@ def run(proc):
     # hostile mobs can kill the player during the night: click the
     # "Réapparaître" button of the death screen before the pause checks
     if "wincraft: player died" in log_text()[pos:]:
-        m.click(512, 353)
+        click_hold(m, 512, 353)
         check(r"wincraft: respawn", "respawn after death at night", 30, pos)
         time.sleep(0.8)
         m.shot("/tmp/wc-b8-respawn.ppm")
@@ -1068,13 +1086,13 @@ def run(proc):
     pos = len(log_text())
     m.qmp.chord("esc")
     check(r"wincraft: pause", "Escape opens the pause screen", 25, pos)
-    m.click(512, 436)  # Retour au titre
+    click_hold(m, 512, 436)  # Retour au titre
     try:
         wait_for(r"wincraft: title\n", 30, pos)
     except RuntimeError:
         fail("Retour au titre returns to the title screen")
     time.sleep(0.6)
-    m.click(512, 429)  # Quitter
+    click_hold(m, 512, 429)  # Quitter
     check(r"wm: window closed", "Quitter closes the WinCraft window", 20, pos)
     check(r"wincraft: closed", "WinCraft closes cleanly")
     check(r"wincraft: saved", "closing saves the world")
@@ -1082,7 +1100,7 @@ def run(proc):
 
     # Start menu: open, search "wincraft", Enter
     pos = len(log_text())
-    m.click(14, 744)
+    click_hold(m, 14, 744)
     time.sleep(1.2)
     m.type_text("wincraft")
     time.sleep(0.8)
