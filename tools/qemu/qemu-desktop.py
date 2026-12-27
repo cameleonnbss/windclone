@@ -14638,7 +14638,7 @@ def run_safemode_scenario(iso, shot=None):
     skipped. The temporary ISO variant puts the safe mode entry first so the
     real menu entry is the one booted."""
     variant = "/tmp/wc-safemode.iso"
-    subprocess.run([os.path.join(ROOT, "tools", "build", "mkiso-variant.sh"), variant, "mode sans echec"],
+    subprocess.run([os.path.join(ROOT, "tools", "mkiso-variant.sh"), variant, "mode sans echec"],
                    cwd=ROOT, check=True)
     log, monp, qmpp = ("/tmp/wc-safemode-scenario.log",
                        "/tmp/wc-safemode-scenario-mon",
@@ -19720,7 +19720,7 @@ def run_edgechrome_scenario(iso, shot=None):
                  'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
                  '</style></head><body><p>Contenu de Page Deux.</p></body></html>')
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
+        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     disk = _fresh_disk("edgechrome")
@@ -27992,6 +27992,104 @@ def run_lot44keys_scenario(iso, shot=None):
     print("    ok: lot44keys -> Alt+Tab apercu reel, Win+D, Win+E, Ctrl+Shift+Esc, Win+L")
 
 
+
+def run_termwin_scenario(iso, shot=None):
+    """Terminal Windows: prompt, history/draft, Tab completion, internal command
+    (ver reports the real kernel version), mouse selection, Ctrl+C copy, Ctrl+V paste."""
+    disk = _fresh_disk("termwin")
+    log, monp, qmpp = ("/tmp/wc-termwin.log", "/tmp/wc-termwin-mon", "/tmp/wc-termwin-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.15)
+
+        def send(cmd, pat, timeout=20):
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        # Internal cls clears the terminal grid and logs shell: cls.
+        send("cls", r"shell: cls", 20)
+        time.sleep(0.3)
+
+        # Internal ver prints the real kernel version (not a hard-coded string).
+        mark = send("ver", r"shell: ver 0\.1\.587", 20)
+        # History: Up recalls "ver", Enter runs it a second time.
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"shell: history \d+/\d+", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        # Draft preservation: type "ver", Up then Down restores the typed draft.
+        mark = _log_size(log)
+        mon.type_text("ver")
+        time.sleep(0.15)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"shell: history \d+/\d+", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"shell: history draft", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+
+        # Tab completion: "ve" + Tab completes to "ver"; Enter must execute ver.
+        send("cls", r"shell: cls", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.type_text("ve")
+        mon.key("tab")
+        mon.type_text("\n")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+
+        # Fresh screen with one known command: row 0 is "C:\USERS\USER> VER",
+        # row 1 is the WindClone version output. Drag-select VER on row 0
+        # (columns 15..17), copy with Ctrl+C, paste with Ctrl+V and run it.
+        send("cls", r"shell: cls", 20)
+        time.sleep(0.25)
+        mark = send("ver", r"shell: ver 0\.1\.587", 20)
+        time.sleep(0.25)
+        gx, gy = tx + 14, ty + TITLE_H + 12
+        y0 = gy + 4
+        x0, x1 = gx + 15 * 8 + 2, gx + 17 * 8 + 5
+        mon.move_to(x0, y0)
+        time.sleep(0.2)
+        mon.qmp.button("left", True)
+        mon.wait_frames(2)
+        mon.move_to(x1, y0)
+        mon.wait_frames(2)
+        if shot:
+            mon.shot("/tmp/wc-termwin-selection.png")
+        mon.qmp.button("left", False)
+        mon.wait_frames(2)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _, mm = _settings_wait_after(log, mark, r"shell: selection copied (\d+) bytes", 20)
+        if mm.group(1) != "3":
+            raise SystemExit("termwin: selection copied %s bytes, want 3 (VER)" % mm.group(1))
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"shell: pasted 'VER' \(3 bytes\)", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.587", 20)
+        time.sleep(0.3)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver")
+
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -28014,6 +28112,9 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "termwin":
+        run_termwin_scenario(iso, shot)
+        return
     if sc == "shelltree":
         run_shelltree_scenario(iso, shot)
         return

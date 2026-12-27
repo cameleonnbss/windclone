@@ -22,6 +22,8 @@ void shell_set_user(const char *name);
 
 /* Feed one key from keyboard_take_char(). */
 void shell_key(int c);
+void shell_sel_begin(int mx, int my, int gx, int gy);
+void shell_sel_tick(int down, int mx, int my);
 
 /* Run one whole command line as if it had been typed at the prompt and Enter
  * pressed: `%VAR%` expansion, IF/FOR, the built-ins and the /bin lookup all

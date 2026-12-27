@@ -150,6 +150,75 @@ struct surface {
 
 static struct surface term;           /* the shell's own window */
 
+/* Mouse text selection in the terminal grid (0.1.587): drag over cells,
+ * Ctrl+C copies the selected text to the shared clipboard, Ctrl+V pastes it
+ * back into the prompt. Coordinates are screen pixels converted against the
+ * grid origin recorded when the drag starts. */
+static int sel_active, sel_drag, sel_r0, sel_c0, sel_r1, sel_c1, sel_gx, sel_gy;
+static int sel_was_down;
+static void sel_cell(int mx, int my, int *r, int *c)
+{
+    int rr = (my - sel_gy) / LINE_H;
+    int cc = (mx - sel_gx) / GLYPH_W;
+    if (rr < 0) rr = 0;
+    if (rr >= SHELL_ROWS) rr = SHELL_ROWS - 1;
+    if (cc < 0) cc = 0;
+    if (cc >= SHELL_COLS) cc = SHELL_COLS - 1;
+    *r = rr; *c = cc;
+}
+void shell_sel_begin(int mx, int my, int gx, int gy)
+{
+    sel_gx = gx; sel_gy = gy;
+    sel_active = 1; sel_drag = 0;
+    sel_cell(mx, my, &sel_r0, &sel_c0);
+    sel_r1 = sel_r0; sel_c1 = sel_c0;
+    term.dirty = 1;
+}
+void shell_sel_tick(int down, int mx, int my)
+{
+    if (sel_active && down && sel_was_down) {
+        int r, c; sel_cell(mx, my, &r, &c);
+        if (r != sel_r1 || c != sel_c1) {
+            sel_r1 = r; sel_c1 = c; sel_drag = 1; term.dirty = 1;
+        }
+    }
+    if (sel_active && sel_was_down && !down) {
+        if (!sel_drag) { sel_active = 0; serial_write("shell: selection cleared\n"); }
+        term.dirty = 1;
+    }
+    sel_was_down = down;
+}
+static int shell_sel_copy(void)
+{
+    if (!sel_active || !sel_drag) return 0;
+    int ar = sel_r0, ac = sel_c0, br = sel_r1, bc = sel_c1;
+    if (ar > br || (ar == br && ac > bc)) {
+        int tr = ar; ar = br; br = tr;
+        int tc = ac; ac = bc; bc = tc;
+    }
+    int n = 0;
+    for (int r = ar; r <= br && n < 2047; r++) {
+        int cs = (r == ar) ? ac : 0, ce = (r == br) ? bc : SHELL_COLS - 1;
+        int len = 0;
+        while (len < SHELL_COLS && term.rows[r][len] != '\0') len++;
+        if (ce >= len) ce = len - 1;
+        for (int c = cs; c <= ce && n < 2047; c++)
+            wc_clip[n++] = term.rows[r][c];
+        if (r < br && n < 2047) wc_clip[n++] = '\n';
+    }
+    while (n > 0 && (wc_clip[n - 1] == ' ' || wc_clip[n - 1] == '\n')) n--;
+    wc_clip[n] = '\0';
+    wc_clip_len = n;
+    if (n > 0) desktop_clipboard_history_push(wc_clip, wc_clip_len);
+    serial_write("shell: selection copied ");
+    serial_write_dec((uint64_t)n);
+    serial_write(" bytes\n");
+    sel_active = 0; sel_drag = 0;
+    term.dirty = 1;
+    return n;
+}
+
+
 /* The eight inks a program may name. Index 0 is the green every cell starts in
  * — the same 0x22C55E this OS has drawn its text with since the first window —
  * so a program that never mentions a colour paints exactly the screen it
@@ -399,6 +468,19 @@ static void surf_draw_ex(const struct surface *s, int x, int y,
     }
 
     for (int r = 0; r < SHELL_ROWS; r++) {
+        if (s == &term && sel_active && sel_drag) {
+            int ar = sel_r0, ac = sel_c0, br = sel_r1, bc = sel_c1;
+            if (ar > br || (ar == br && ac > bc)) {
+                int tr = ar; ar = br; br = tr;
+                int tc = ac; ac = bc; bc = tc;
+            }
+            if (r >= ar && r <= br) {
+                int cs = (r == ar) ? ac : 0, ce = (r == br) ? bc : SHELL_COLS - 1;
+                if (ce >= cs)
+                    gfx_fill(x + cs * GLYPH_W, y + yoff + r * LINE_H,
+                             (ce - cs + 1) * GLYPH_W, LINE_H, gfx_rgb(0x26, 0x4F, 0x78));
+            }
+        }
         if (s->rows[r][0] == '\0')
             continue;
 
@@ -7178,7 +7260,10 @@ static void cmd_title(int argc, const char *const *argv)
 static void cmd_ver(int argc, const char *const *argv)
 {
     (void)argc; (void)argv;
-    put_line("WindClone [Version 0.1.99]");
+    put_line("WindClone [Version " WC_VERSION "]");
+    serial_write("shell: ver ");
+    serial_write(WC_VERSION);
+    serial_write("\n");
 }
 
 static int tree_ci_cmp(const char *a, const char *b)
@@ -12745,6 +12830,10 @@ void shell_key(int c)
          * current input line when it is empty. The control byte only reaches
          * this function for the console; programs and built-in editors handle
          * their own Ctrl+C/V/X. */
+        if (c == 3 && sel_active && sel_drag) {
+            shell_sel_copy();
+            return;
+        }
         char buf[4096];
         int got = clipboard_get_kernel(buf, sizeof buf - 1);
         if (c == 3 && got <= 0) {
