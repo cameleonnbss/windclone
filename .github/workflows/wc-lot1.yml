@@ -1,0 +1,39 @@
+name: wc-lot1
+on:
+  push:
+    paths:
+      - '.github/workflows/wc-lot1.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Appliquer le lot 1
+        run: |
+          set -eux
+          curl -fsSL -o /tmp/lot1.bundle https://filebin.net/wc-lot1b-0615/lot1.bundle
+          echo '61645f2430dcfec5280a33fb94a2c3f64f85c9b0be61118432da4d418a6b1e76  /tmp/lot1.bundle' | sha256sum -c -
+          git config user.name 'Buffy'
+          git config user.email 'cameleonbspro@gmail.com'
+          git fetch /tmp/lot1.bundle refs/heads/freebuff/wincraft-inventaire-cases:refs/remotes/bundle/lot1
+          git push origin refs/remotes/bundle/lot1:refs/heads/freebuff/wincraft-inventaire-cases
+          for try in 1 2 3 4; do
+            git fetch origin main
+            git checkout -B main origin/main
+            if git merge --no-ff -X ours -m 'Fusion lot WinCraft : inventaire a cases et fabrication (issue #75)' refs/remotes/bundle/lot1; then
+              v=$(grep -oE 'WC_VERSION "[0-9.]+"' src/kernel/include/version.h | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+              IFS=. read a b c <<< "$v"; nv="$a.$b.$((c+1))"
+              sed -i -E "s/WC_VERSION \"[0-9.]+\"/WC_VERSION \"$nv\"/" src/kernel/include/version.h
+              sed -i "s/0\.1\.615/$nv/g" docs/games/WINCRAFT.md docs/dev/COORDINATION.md || true
+              git rm -q .github/workflows/wc-lot1.yml
+              git add -A
+              git commit -m "chore: version $nv et retrait du workflow temporaire du lot 1"
+              if git push origin main; then break; fi
+            fi
+            sleep 6
+          done
+          git push origin --delete freebuff/wincraft-inventaire-cases || true
