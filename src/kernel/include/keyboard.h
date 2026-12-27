@@ -128,6 +128,7 @@ enum {
     WC_SYS_DESK_DOWN,    /* Down: move it downward                        */
     WC_SYS_DESK_LEFT,    /* Left: move it left                            */
     WC_SYS_DESK_RIGHT,   /* Right: move it right                          */
+    WC_SYS_DELETE_PERMANENT, /* Shift+Delete: delete without Recycle Bin   */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */

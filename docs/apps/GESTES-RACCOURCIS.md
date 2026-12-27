@@ -64,3 +64,29 @@ Captures avant/après (`1024x768` et `1920x1080`) :
 Scénario QEMU `deskkbd` (`tools/qemu/qemu-desktop.py`) : vérifie flèches
 haut/bas, Maj+flèche (plage), Ctrl+A, Ctrl+C, Ctrl+X, F2 (renommage),
 Suppr (Corbeille), F5 et Entrée (ouverture).
+
+## Étape 3 — raccourcis clavier de l'Explorateur
+
+Quand la liste des fichiers a le focus (après un clic sur une ligne, ou
+Ctrl+A) et que l'arbre de navigation n'est pas ciblé :
+
+- **flèches haut/bas** : déplacent la sélection d'une ligne dans la liste ;
+  **Maj+flèche** étend la plage depuis l'ancre (sélection multiple) ;
+- **Entrée** : ouvre l'élément sélectionné avec son association ;
+- **Maj+Suppr** : supprime définitivement la sélection sans passer par la
+  Corbeille, après la boîte de confirmation « Supprimer definitivement ? ».
+  Sur le bureau, Maj+Suppr supprime aussi les fichiers sélectionnés sans
+  Corbeille (`wm: desktop permanently deleted <nom>`).
+
+Les journaux série associés sont `wm: explorer list nav up|down <nom> [extend]`,
+`wm: explorer open selected <nom>`, `wm: shortcut Shift+Delete`,
+`wm: explorer permanent delete confirm`, `wm: explorer permanent delete
+confirmed` et `wm: explorer permanent delete <chemin>`.
+
+Captures avant/après (`1024x768` et `1920x1080`) :
+`captures/apps-look/lot45/{before,after}/<before|after>-<res>-explorer-selection-plage.png`.
+
+Scénario QEMU `exkbd` (`tools/qemu/qemu-desktop.py`) : crée quatre fichiers
+dans Documents, vérifie flèches bas/haut, Maj+flèche (plage), Entrée
+(ouverture) et Maj+Suppr (confirmation puis suppression définitive, sans
+Corbeille).

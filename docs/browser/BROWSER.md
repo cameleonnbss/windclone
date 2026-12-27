@@ -119,6 +119,38 @@ est visible.
   `browserjs`, `browsertabs`, `browserreal`, `youtubelocal`, `vidplayh264`,
   `vidplayaudio`. Capture rafraichie : `captures/edge-nav.png`.
 
+- 0.1.623 : vrai web teste sur les ISO 0.1.621 et 0.1.622 (fenetre Edge
+  sans cadre), dans
+  l'ordre demande, avec captures :
+  - depot GitHub (`githubpages`, vert) : github.com/psf/requests, /issues,
+    /releases et le README s'affichent avec l'en-tete, les onglets, la liste
+    des fichiers racine, les issues numerotees avec leur libelle et les
+    versions ; clic sur une issue OK. Captures `captures/web-github.png`,
+    `captures/web-github-issues.png`.
+  - page de recherche (`realsearch`, nouveau) : la vraie page de resultats
+    DuckDuckGo HTML (`https://html.duckduckgo.com/html/?q=windows+11`) se
+    charge en HTTPS (titre « windows 11 at DuckDuckGo »), rendue en mode
+    lecteur pagine (`LECTEUR 1/4 - [ ] PAGINER`, espace pour la suite) : zone
+    de recherche, bouton Submit, extrait « Windows 11 is the current major
+    release of Microsoft's Windows NT ». Capture `captures/web-search.png`.
+  - page YouTube (`youtubestep`, harnais corrige) : accueil YouTube reel avec
+    logo, champ « Rechercher », bouton « Se connecter », rangee de chips et
+    vignettes JPEG decodees ; le harnais clique la barre de recherche a la
+    nouvelle position (canvas y=78+17 au lieu de 55+19, le clic tombait sur
+    la barre de favoris depuis la refonte 0.1.586). Capture
+    `captures/web-youtube.png`.
+  - page de lecture (`youtubestep` puis `youtubeplay`) : la page watch donne
+    le titre et la vignette, `v` lance la lecture en flux (H.264 240p +
+    AAC), 213 s lues en entier (voir 0.1.621).
+  Ce qui reste casse, page par page : le rail lateral Edge (34 px, opaque)
+  recouvre le bord gauche de toutes les pages (onglet « Code » -> « de »,
+  « requests » -> « equests », « Windows 11 » -> « indows 11 », chip « Tous »
+  -> « us », debut du titre de la premiere video) ; pas de defilement
+  horizontal (les lignes longues de code sont coupees a droite) ; les pages
+  de plus de 16 ko sans chemin dedie (recherche) ne montrent qu'un morceau
+  de 12 000 octets a la fois, a paginer avec espace ; pas de polices web ni
+  de `background-image`.
+
 ## Deja present avant ces lots (0.1.528 a 0.1.537)
 
 Chrome Edge (onglets, boutons retour/avance/recharger/arreter, favoris,

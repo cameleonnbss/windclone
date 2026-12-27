@@ -435,6 +435,13 @@ static void keyboard_decode(uint8_t sc)
             sys_push(WC_SYS_DELETE);
             return;
         }
+        /* Shift+Delete: permanent delete, still owned by Explorer/desktop. */
+        if ((sc & 0x7F) == 0x53 && !ctrl_down && !alt_down && shift_down &&
+            !win_down && !(sc & 0x80) && desktop_delete_shortcut_owned() &&
+            !desktop_typing()) {
+            sys_push(WC_SYS_DELETE_PERMANENT);
+            return;
+        }
         /* Ctrl+Alt+Del is the one extended chord the desktop owns: the
          * Delete key is E0 53, so it never reaches the normal (non-extended)
          * handler where the other chords are claimed. Claim it here before it

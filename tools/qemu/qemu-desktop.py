@@ -2557,12 +2557,63 @@ def scenario_actions(sc, mon, W, H):
         time.sleep(2.0)
         mon.shot("/tmp/wc-youtube-play-1.png")
         # Wait for continuous playback to finish (streaming, bounded memory).
+        # The stream engine ends with "vidplay: stream final ...", the file
+        # engine (local fallback) with "vidplay: done frames=": accept both.
         try:
-            mark, _ = wait_serial_after(mark, r"vidplay: done frames=", timeout=900)
+            mark, _ = wait_serial_after(mark, r"vidplay: (done frames=|stream final)", timeout=600)
         except Exception:
             pass
+        time.sleep(0.6)
         mon.shot("/tmp/wc-youtube-play-2.png")
-        print("YOUTUBEPLAY DONE")
+        text = read_log()
+        mfin = re.findall(r"vidplay: stream final pos_ms=(\d+) images=(\d+) decoded=(\d+) audio_samples=(\d+)", text)
+        mdone = re.findall(r"vidplay: done frames=(\d+)", text)
+        if mfin:
+            pos, images, decoded, samples = (int(x) for x in mfin[-1])
+            if pos < 200000 or images < 5000 or decoded != images:
+                raise SystemExit("youtubeplay: flux incomplet pos_ms=%d images=%d decoded=%d"
+                                 % (pos, images, decoded))
+            print("YOUTUBEPLAY OK: flux complet pos_ms=%d images=%d audio_samples=%d"
+                  % (pos, images, samples))
+        elif mdone:
+            print("YOUTUBEPLAY OK: done frames=%s" % mdone[-1])
+        else:
+            raise SystemExit("youtubeplay: ni stream final ni done frames")
+
+    elif sc == "realsearch":
+        # Real search engine results page in the browser window.
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        mon.key("ctrl-l")
+        time.sleep(0.5)
+        mark = len(read_log())
+        url = "https://html.duckduckgo.com/html/?q=windows+11"
+        mon.type_text(url)
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"browser: navigate " + re.escape(url), timeout=30)
+        mark, _ = wait_serial_after(mark, r"browser: (rendered|error|title )", timeout=150)
+        time.sleep(2.5)
+        mon.shot("/tmp/wc-search.png")
+        tail = read_log()[mark:]
+        keep = [l.strip() for l in tail.splitlines()
+                if l.strip().startswith(("browser:", "https:", "tls:", "http:"))]
+        print("REALSEARCH: " + " | ".join(keep[-14:])[:600])
+        allog = read_log()
+        if "browser: title windows 11 at DuckDuckGo" not in allog:
+            raise SystemExit("realsearch: page de resultats DuckDuckGo non rendue")
+        print("REALSEARCH OK: page de resultats DuckDuckGo rendue")
 
     elif sc == "edgeui":
         # Edge-like UI: address suggestions from history/favorites, favicons
@@ -2692,9 +2743,11 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("youtubestep: home thumbnails not decoded (%d)" % home_thumbs)
         time.sleep(0.5)
         mon.shot("/tmp/wc-youtube-home.png")
-        # Click the painted search box (local 198..388 x 7..31 below toolbar).
+        # Click the painted search box: page body starts at canvas y=78 in the
+        # Edge chrome (0.1.586+), the box sits at local 198..388 x 7..31
+        # below the toolbar -> canvas (290, 78+17).
         mark = len(read_log())
-        mon.click(164 + 290, 106 + 55 + 19)
+        mon.click(164 + 290, 106 + 78 + 17)
         mark, _ = wait_serial_after(mark, r"browser: youtube search open", timeout=15)
         mon.type_text("never gonna give you up")
         mark = len(read_log())
@@ -11951,7 +12004,9 @@ MARKERS = {
     "youtubeshot": ["browser: rendered", "browser: youtube video",
                     "browser: youtube real page"],
     "youtubeplay": ["browser: youtube video", "browser: youtube real page",
-                    "vidplay: url", "vidplay: done frames="],
+                    "vidplay: url", "vidplay: stream final"],
+    "realsearch": ["browser: navigate https://html.duckduckgo.com/html/?q=windows+11",
+                   "browser: rendered", "browser: title windows 11 at DuckDuckGo"],
     "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
                   "vidplay: container mp4 frames 600", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "wm: power shutdown confirm",
@@ -15376,6 +15431,126 @@ def run_deskgests_scenario(iso, shot=None):
     print("    ok: deskgests -> clic droit selectionne, Ctrl/Shift multi, glisser 3 fichiers, menu et suppression de groupe")
 
 
+def _desk_mod_key(mon, qcode, key):
+    ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]
+    mon.qmp.cmd("input-send-event", events=ev(True))
+    time.sleep(0.15)
+    mon.key(key)
+    time.sleep(0.2)
+    mon.qmp.cmd("input-send-event", events=ev(False))
+    time.sleep(0.15)
+
+
+def _desk_mod_key_wait(mon, qcode, key, log, pattern, timeout=20):
+    """Hold a modifier across a key press until the serial log confirms it."""
+    ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": qcode}}}]
+    mon.qmp.cmd("input-send-event", events=ev(True))
+    time.sleep(0.15)
+    mark = _log_size(log)
+    mon.key(key)
+    _settings_wait_after(log, mark, pattern, timeout)
+    mon.qmp.cmd("input-send-event", events=ev(False))
+    time.sleep(0.15)
+    return mark
+
+
+def run_deskkbd_scenario(iso, shot=None):
+    """Desktop keyboard shortcuts: arrows (with Shift range), Ctrl+A/C/X,
+    F2 rename, Delete to trash, F5 refresh and Enter to open."""
+    disk = _fresh_disk("deskkbd")
+    log, monp, qmpp = ("/tmp/wc-deskkbd.log", "/tmp/wc-deskkbd-mon", "/tmp/wc-deskkbd-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        # Two writable files first in the desktop order, then the rootfs ones:
+        # un.txt 108,28; deux.txt 108,108; script.bat 108,188; notes.txt 108,268;
+        # image.png 108,348.
+        for fn in ("un.txt", "deux.txt"):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo x > /Bureau/%s\n" % fn)
+            _settings_wait_after(log, mark, r"wm: bureau file %s at " % fn.replace(".", r"\."), 25)
+            time.sleep(0.25)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.5)
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select un\.txt", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: desktop nav down file deux\.txt", 20)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"wm: desktop nav up file un\.txt", 20)
+        # Shift+Down extends the range from un.txt to deux.txt.
+        mark = _log_size(log)
+        _desk_mod_key(mon, "shift", "down")
+        _settings_wait_after(log, mark, r"wm: desktop nav down file deux\.txt extend", 20)
+        _settings_wait_after(log, mark, r"wm: desktop select range icons=\d+ files=3", 20)
+        # Ctrl+A selects all desktop icons and files (5 files on the fresh image).
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+A", 20)
+        _settings_wait_after(log, mark, r"wm: desktop select all icons=\d+ files=5", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+        # F2 renames the selected writable file, with a fresh name buffer.
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select un\.txt", 20)
+        mark = _log_size(log)
+        mon.key("f2")
+        _settings_wait_after(log, mark, r"wm: shortcut F2", 20)
+        _settings_wait_after(log, mark, r"wm: desktop file rename un\.txt", 20)
+        mon.type_text("renome.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: bureau file renome\.txt at 108,28", 20)
+        time.sleep(0.4)
+        # Clear the multi-selection left by Ctrl+A, then test single Delete.
+        mon.click(600, 400)
+        time.sleep(0.35)
+        mon.click(148, 68)
+        _settings_wait(log, r"wm: desktop file select renome\.txt", 20)
+        mark = _log_size(log)
+        mon.key("delete")
+        _settings_wait_after(log, mark, r"wm: shortcut Delete", 20)
+        _settings_wait_after(log, mark, r"trash: file listed", 20)
+        _settings_wait_after(log, mark, r"wm: bureau file deux\.txt at 108,28", 20)
+        time.sleep(0.5)
+        after_del = open(log, errors="replace").read()[mark:]
+        if "wm: bureau file renome.txt at" in after_del:
+            raise SystemExit("deskkbd: renome.txt still on the desktop after Delete")
+        # F5 refreshes the desktop view.
+        mark = _log_size(log)
+        mon.key("f5")
+        _settings_wait_after(log, mark, r"wm: function key F5", 20)
+        _settings_wait_after(log, mark, r"wm: refresh", 20)
+        _settings_wait_after(log, mark, r"wm: desktop refresh", 20)
+        # Ctrl+A then clipboard shortcuts on the remaining 4 files.
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: desktop select all icons=\d+ files=4", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 20)
+        _settings_wait_after(log, mark, r"desk: copy", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
+        _settings_wait_after(log, mark, r"desk: cut", 20)
+        # Enter opens the selected image with its association.
+        mon.click(148, 308)
+        _settings_wait(log, r"wm: desktop file select image\.png", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: shortcut Enter open", 20)
+        _settings_wait_after(log, mark, r"wm: assoc image viewer /Bureau/image\.png", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: deskkbd -> fleches + Maj plage, Ctrl+A/C/X, F2, Suppr, F5, Entree")
+
 def run_winkeys_scenario(iso, shot=None):
     disk = _fresh_disk("winkeys")
     log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
@@ -15889,6 +16064,76 @@ def run_exkeys_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: exkeys -> F2 renomme, Ctrl+A selectionne tout, Suppr confirme puis Corbeille")
+
+
+def run_exkbd_scenario(iso, shot=None):
+    """Explorer keyboard fidelity: arrow keys move the file selection after a
+    list click, Shift+Down extends the range, Enter opens the selected item,
+    and Shift+Delete asks then permanently removes the file."""
+    disk = _fresh_disk("exkbd")
+    log, monp, qmpp = ("/tmp/wc-exkbd.log", "/tmp/wc-exkbd-mon", "/tmp/wc-exkbd-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        for fn in ("a1.txt", "a2.txt", "a3.txt", "a4.txt"):
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo x > /docs/%s\n" % fn)
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 25)
+            time.sleep(0.25)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-e")
+        _settings_wait_after(log, mark, r"wm: explorer opened", 25)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 25)
+        time.sleep(0.6)
+        # First row is a1.txt (alphabetical order in Documents).
+        mon.click(400, 245)
+        _settings_wait(log, r"wm: explorer select a1\.txt", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer list nav down a2\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer select a2\.txt", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: explorer list nav down a3\.txt", 20)
+        mark = _log_size(log)
+        _desk_mod_key(mon, "shift", "down")
+        _settings_wait_after(log, mark, r"wm: explorer list nav down a4\.txt extend", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("up")
+        _settings_wait_after(log, mark, r"wm: explorer list nav up a3\.txt", 20)
+        # Enter opens the selected a3.txt with the text association.
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer open selected a3\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer open docs/a3\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.5)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.5)
+        # Shift+Delete on a4.txt: confirmation, then permanent removal (no trash).
+        mon.click(400, 323)
+        _settings_wait(log, r"wm: explorer select a4\.txt", 20)
+        mark = _desk_mod_key_wait(mon, "shift", "delete", log,
+                                  r"wm: explorer permanent delete confirm", 20)
+        _settings_wait_after(log, mark, r"wm: shortcut Shift\+Delete", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+        mark2 = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark2, r"wm: explorer permanent delete confirmed", 20)
+        _settings_wait_after(log, mark2, r"wm: explorer permanent delete docs/a4\.txt", 20)
+        time.sleep(0.4)
+        after = open(log, errors="replace").read()[mark2:]
+        if "wm: explorer recycle docs/a4.txt" in after:
+            raise SystemExit("exkbd: Shift+Delete moved a4.txt to the Recycle Bin")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: exkbd -> fleches + Maj plage dans la liste, Entree ouvre, Maj+Suppr supprime definitivement")
 
 
 def run_datelangue_scenario(iso, shot=None):
@@ -19945,7 +20190,7 @@ def run_edgechrome_scenario(iso, shot=None):
                  'body{margin:0;padding:0}p{margin:0;padding:0;font-size:24px}'
                  '</style></head><body><p>Contenu de Page Deux.</p></body></html>')
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "wcweb.py"), "8080", webdir],
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
     disk = _fresh_disk("edgechrome")
@@ -20063,6 +20308,24 @@ def run_edgechrome_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: tab close click 3", 15)
         _settings_wait_after(log, mark, r"browser: tab close onglets 2", 20)
         time.sleep(0.5)
+        # 9. Fenetre sans cadre : les boutons Edge reduire/agrandir/fermer
+        #    sont dessines par le navigateur et pilotent la vraie fenetre.
+        mark = _log_size(log)
+        cclick(560, 14)
+        _settings_wait_after(log, mark, r"browser: caption max", 15)
+        _settings_wait_after(log, mark, r"wm: window maximised", 15)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(942, 20)                 # bouton agrandir, canvas mis a l'echelle
+        _settings_wait_after(log, mark, r"browser: caption max", 15)
+        _settings_wait_after(log, mark, r"wm: window restored", 15)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        cclick(528, 14)                    # bouton reduire
+        _settings_wait_after(log, mark, r"browser: caption min", 15)
+        _settings_wait_after(log, mark, r"wm: window minimised", 15)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-edgechrome-minimised.png")
     finally:
         _wc_close(proc, mon)
         try:
@@ -20075,7 +20338,8 @@ def run_edgechrome_scenario(iso, shot=None):
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
     print("    ok: edgechrome -> nouvel onglet, barre laterale, menu, info-bulle, "
-          "menu contextuel et raccourcis Ctrl+T/W/Tab/L/D, F5")
+          "menu contextuel, raccourcis Ctrl+T/W/Tab/L/D, F5 et boutons de "
+          "fenetre sans cadre (agrandir/restaurer/reduire)")
 
 
 def run_edgenav_scenario(iso, shot=None):
@@ -20101,7 +20365,10 @@ def run_edgenav_scenario(iso, shot=None):
     log, monp, qmpp = ("/tmp/wc-edgenav.log", "/tmp/wc-edgenav-mon", "/tmp/wc-edgenav-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64
+    # Edge chrome (0.1.586): tabs 0..26, toolbar 26..60, favourites 60..78,
+    # then the 34px sidebar rail on the left of the page area. The first link
+    # line sits at page y ~22, i.e. canvas (70, 100).
+    lx, ly = ox + 70, oy + 100
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -20127,28 +20394,39 @@ def run_edgenav_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"browser: title Page Un", 60)
         _settings_wait_after(log, mark, r"browser: tab background 2/2", 30)
         _settings_wait_after(log, mark, r"browser: tab loaded 2/2 Page Deux", 40)
-        time.sleep(0.5)
+        # The relaunched window slides in (wm: anim open <pid> done): wait for
+        # the animation to finish before clicking inside it.
+        _settings_wait_after(log, mark, r"wm: anim open \d+ done", 30)
+        time.sleep(0.6)
         _shot_png(mon, "/tmp/wc-edgenav-restored.png")
-        # Open the Edge menu (three dots), click Historique (item 3).
+        # Ctrl+Q exits the browser process; its window stays open in the WM
+        # and the relaunched browser opens a cascaded window (+21,+18).
+        ox2, oy2 = ox + 21, oy + 18
+        # Open the Edge menu (three dots, canvas 574,43), click Historique
+        # (row 3 of the menu, canvas 450,117).
         mark = _log_size(log)
-        mon.click(779, 134)
+        mon.click(ox2 + 574, oy2 + 43)
         _settings_wait_after(log, mark, r"browser: menu open", 15)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(686, 197)
+        mon.click(ox2 + 450, oy2 + 117)
         _settings_wait_after(log, mark, r"browser: menu click 3", 15)
         _settings_wait_after(log, mark, r"browser: history page [1-9]", 20)
         time.sleep(0.5)
         _shot_png(mon, "/tmp/wc-edgenav-history.png")
-        # Click the "Effacer l'historique" link (find its line by probing).
+        # Click the "Effacer" link at the top of the history page (page body
+        # starts at canvas y=78; the rail hides page x 0..33, so probe x 44/56).
         cleared = False
-        for dy in range(56, 220, 8):
-            mark = _log_size(log)
-            mon.click(ox + 50, oy + dy)
-            time.sleep(0.5)
-            txt = open(log, "rb").read()[mark:].decode(errors="replace")
-            if "browser: history page 0" in txt:
-                cleared = True
+        for dx in (44, 56):
+            for dy in range(84, 220, 6):
+                mark = _log_size(log)
+                mon.click(ox2 + dx, oy2 + dy)
+                time.sleep(0.4)
+                txt = open(log, "rb").read()[mark:].decode(errors="replace")
+                if "browser: history page 0" in txt:
+                    cleared = True
+                    break
+            if cleared:
                 break
         if not cleared:
             raise SystemExit("edgenav: clear-history link not found")
@@ -28698,6 +28976,7 @@ def main():
             ("desktopselect", run_desktopselect_scenario),
             ("winkeys", run_winkeys_scenario),
             ("deskgests", run_deskgests_scenario),
+            ("deskkbd", run_deskkbd_scenario),
             ("desktodrop", run_desktodrop_scenario),
             ("taskbtnmenu", run_taskbtnmenu_scenario),
             ("powershell2", run_powershell2_scenario),
@@ -28705,6 +28984,7 @@ def main():
             ("paintools", run_paintools_scenario),
             ("calchistory", run_calchistory_scenario),
             ("exkeys", run_exkeys_scenario),
+            ("exkbd", run_exkbd_scenario),
             ("datelangue", run_datelangue_scenario),
             ("tasktooltip", run_tasktooltip_scenario),
             ("taskgroup", run_taskgroup_scenario),
@@ -29034,7 +29314,7 @@ def main():
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
               "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep",
-              "youtubeplay"):
+              "youtubeplay", "realsearch"):
         # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
         # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
         rtc_base = "2025-01-01T00:00:00"
