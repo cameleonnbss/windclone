@@ -15,7 +15,10 @@ jobs:
       - name: apply
         run: |
           set -euo pipefail
-          curl -sL "https://tmpfiles.org/dl/w7AbxsTXE0Tu/edge-noframe.tgz" -o /tmp/x.tgz
+          page=$(curl -sL "https://tmpfiles.org/w7AbxsTXE0Tu/edge-noframe.tgz")
+          url=$(printf '%s' "$page" | grep -oE 'https://tmpfiles.org/dl/[0-9.a-z]+/w7AbxsTXE0Tu/edge-noframe.tgz' | head -1)
+          echo "url=$url"
+          curl -sL "$url" -o /tmp/x.tgz
           echo "f1dc8cd4634e2e81337d1b79af91aa8eec33e6c1f9d37aede78ab46934a86334  /tmp/x.tgz" | sha256sum -c -
           tar xzf /tmp/x.tgz
           rm -f .github/workflows/__apply_edge_noframe.yml
