@@ -2064,6 +2064,7 @@ enum {
     SFX_DOOR_OPEN, SFX_DOOR_CLOSE, SFX_CHEST_OPEN, SFX_CHEST_CLOSE,
     SFX_STEP_GRASS, SFX_STEP_STONE, SFX_STEP_SAND, SFX_STEP_GRAVEL, SFX_STEP_WOOD,
     SFX_STEP_SNOW, SFX_STEP_WOOL,
+    SFX_STEP_PLANKS, SFX_STEP_BRICK, SFX_STEP_GLASS, SFX_STEP_DIRT,
     SFX_KIND_COUNT
 };
 struct sfxdef { const char *name; uint16_t hz; uint16_t ms; uint8_t wave; };
@@ -2087,7 +2088,11 @@ static const struct sfxdef sfx_defs[SFX_KIND_COUNT] = {
     { "step_gravel", 560, 90, 1 },
     { "step_wood", 260, 80, 5 },
     { "step_snow", 380, 110, 1 },
-    { "step_wool", 200, 100, 1 }
+    { "step_wool", 200, 100, 1 },
+    { "step_planks", 330, 70, 5 },    /* hollow wooden knock, higher than logs */
+    { "step_brick", 1350, 45, 1 },   /* short dry clack on stone bricks */
+    { "step_glass", 1750, 28, 0 },   /* bright short clink */
+    { "step_dirt", 170, 100, 1 }     /* soft dull thud */
 };
 static uint8_t sfx_buf[2048];
 static uint16_t sfx_buf_len;
@@ -2177,16 +2182,19 @@ static int step_sound(uint8_t b)
         return SFX_STEP_GRASS;
     case WC_B_STONE: case WC_B_COBBLESTONE: case WC_B_BEDROCK: case WC_B_COAL_ORE:
     case WC_B_IRON_ORE: case WC_B_GOLD_ORE: case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE:
-    case WC_B_MOSSY_COBBLE: case WC_B_BRICK: case WC_B_FURNACE: case WC_B_GLASS:
+    case WC_B_MOSSY_COBBLE: case WC_B_FURNACE:
         return SFX_STEP_STONE;
+    case WC_B_BRICK: case WC_B_SANDSTONE: return SFX_STEP_BRICK;
+    case WC_B_GLASS: case WC_B_ICE: return SFX_STEP_GLASS;
     case WC_B_SAND: return SFX_STEP_SAND;
-    case WC_B_DIRT: case WC_B_GRAVEL: return SFX_STEP_GRAVEL;
-    case WC_B_SNOW: case WC_B_ICE: return SFX_STEP_SNOW;
+    case WC_B_DIRT: return SFX_STEP_DIRT;
+    case WC_B_GRAVEL: return SFX_STEP_GRAVEL;
+    case WC_B_SNOW: return SFX_STEP_SNOW;
     case WC_B_WHITE_WOOL: case WC_B_CACTUS: return SFX_STEP_WOOL;
-    case WC_B_OAK_LOG: case WC_B_PLANKS: case WC_B_CRAFTING_TABLE: case WC_B_CHEST:
+    case WC_B_PLANKS: return SFX_STEP_PLANKS;
+    case WC_B_OAK_LOG: case WC_B_CRAFTING_TABLE: case WC_B_CHEST:
     case WC_B_BOOKSHELF: case WC_B_TNT: case WC_B_PUMPKIN:
     case WC_B_BIRCH_LOG: case WC_B_SPRUCE_LOG: case WC_B_ACACIA_LOG:
-    case WC_B_SANDSTONE:
     case WC_B_DOOR: case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN:
         return SFX_STEP_WOOD;
     default: return SFX_STEP_GRASS;
@@ -2546,6 +2554,17 @@ static void update_mining(int left, int steps)
     if (mine_prog >= need) break_target(tx_b, ty_b, tz_b);
 }
 
+/* does the unit cell (cx, cy, cz) overlap the player's box?  Real box
+ * overlap, not the range of touched cells: a cell that only meets the
+ * corner of the 0.6 wide player box is free to build in. */
+static int cell_hits_player(int cx, int cy, int cz)
+{
+    fix x0 = (fix)(cx << 16), y0 = (fix)(cy << 16), z0 = (fix)(cz << 16);
+    return x0 < px + PLAYER_HW && x0 + FQ > px - PLAYER_HW &&
+           y0 < py + PLAYER_H && y0 + FQ > py &&
+           z0 < pz + PLAYER_HW && z0 + FQ > pz - PLAYER_HW;
+}
+
 static void key_place_or_use(void)
 {
     int sel = wcui_selected_item();
@@ -2568,11 +2587,7 @@ static void key_place_or_use(void)
             int open = (tb == WC_B_DOOR || tb == WC_B_DOOR_UP);
             if (!open) {
                 /* never close a door on the player */
-                int qx0 = (px - PLAYER_HW) >> 16, qx1 = (px + PLAYER_HW) >> 16;
-                int qy0 = py >> 16, qy1 = (py + PLAYER_H) >> 16;
-                int qz0 = (pz - PLAYER_HW) >> 16, qz1 = (pz + PLAYER_HW) >> 16;
-                if (tx_b >= qx0 && tx_b <= qx1 && tz_b >= qz0 && tz_b <= qz1 &&
-                    lower_y + 1 >= qy0 && lower_y <= qy1) return;
+                if (cell_hits_player(tx_b, lower_y, tz_b) || cell_hits_player(tx_b, lower_y + 1, tz_b)) return;
             }
             uint8_t nlo = open ? WC_B_DOOR_OPEN : WC_B_DOOR;
             uint8_t nup = open ? WC_B_DOOR_UP_OPEN : WC_B_DOOR_UP;
@@ -2616,17 +2631,13 @@ static void key_place_or_use(void)
     if (cur != WC_B_AIR && cur != WC_B_WATER && cur != WC_B_LAVA &&
         cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER) return;   /* plants are replaced */
     /* do not place a solid block inside the player */
-    int px0 = (px - PLAYER_HW) >> 16, px1 = (px + PLAYER_HW) >> 16;
-    int py0 = py >> 16, py1 = (py + PLAYER_H) >> 16;
-    int pz0 = (pz - PLAYER_HW) >> 16, pz1 = (pz + PLAYER_HW) >> 16;
-    if (bdef[sel].solid && nx >= px0 && nx <= px1 && ny >= py0 && ny <= py1 && nz >= pz0 && nz <= pz1)
-        return;
+    if (bdef[sel].solid && cell_hits_player(nx, ny, nz)) return;
     if (sel == WC_B_DOOR) {
         /* a door takes two cells: the lower half here, the upper half above */
         if (ny + 1 >= WY) return;
         uint8_t above = get_block(nx, ny + 1, nz);
         if (above != WC_B_AIR && above != WC_B_TALL_GRASS && above != WC_B_FLOWER) return;
-        if (nx >= px0 && nx <= px1 && ny + 1 >= py0 && ny + 1 <= py1 && nz >= pz0 && nz <= pz1) return;
+        if (cell_hits_player(nx, ny, nz) || cell_hits_player(nx, ny + 1, nz)) return;
         set_block_raw(nx, ny, nz, WC_B_DOOR);
         record_edit(nx, ny, nz, WC_B_DOOR);
         set_block_raw(nx, ny + 1, nz, WC_B_DOOR_UP);

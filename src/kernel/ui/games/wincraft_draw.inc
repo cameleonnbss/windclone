@@ -743,7 +743,13 @@ static void draw_door(int bx, int by, int bz, int kind)
         wx[3] = x0 + INS; wy[3] = y0 + FQ; wz[3] = z;
     }
     const fix T16 = 16 * FQ;
-    fix us[4]; us[0] = 0; us[1] = T16; us[2] = T16; us[3] = 0;
+    /* The door is one quad seen from both sides. On the back side the U
+     * coordinates are swapped, so the artwork (panels, window, handle) keeps
+     * its true orientation from either side instead of a mirror image. */
+    int back = open ? (cam_oz > z0 + 8 * INS) : (cam_ox > x0 + 8 * INS);
+    fix us[4];
+    if (back) { us[0] = T16; us[1] = 0; us[2] = 0; us[3] = T16; }
+    else { us[0] = 0; us[1] = T16; us[2] = T16; us[3] = 0; }
     fix vs[4]; vs[0] = T16; vs[1] = T16; vs[2] = 0; vs[3] = 0;
     struct cpoly in[4];
     for (int k = 0; k < 4; k++) {
