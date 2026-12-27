@@ -703,6 +703,7 @@ static int vp_stream_play(const char *vurl, const char *aurl)
     int paused = 0;
     int step_req = 0;
     int esc_state = 0;
+    uint64_t esc_tick = 0;
     if (vp_embedded) {
         if (wc_wm_pointer(&pi) == 0) {
             vp_cw = pi.width; vp_ch = pi.height;
@@ -748,7 +749,7 @@ static int vp_stream_play(const char *vurl, const char *aurl)
                     else if (c == 'B') vp_do_volume(-10);
                     continue;
                 }
-                if (c == 27) { esc_state = 1; continue; }
+                if (c == 27) { esc_state = 1; esc_tick = now; continue; }
                 if (c == 3 || c == 'q' || c == 'Q') running = 0;
                 else if (c == 'f' || c == 'F') vp_do_fullscreen();
                 else if (c == ' ' || c == 'p' || c == 'P') {
@@ -760,6 +761,12 @@ static int vp_stream_play(const char *vurl, const char *aurl)
                 else if (c == '+' || c == '=') vp_do_volume(10);
                 else if (c == '-') vp_do_volume(-10);
             }
+        }
+        /* Escape alone (no '[' behind it): back to the page, as the control
+         * bar says ("ESC RETOUR"). 5 ticks = 50 ms. */
+        if (esc_state == 1 && now - esc_tick >= 5) {
+            esc_state = 0;
+            running = 0;
         }
         if (!running) break;
 

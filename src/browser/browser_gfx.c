@@ -400,9 +400,12 @@ static int gf_parse_color(const char *s, uint32_t *out)
 }
 
 /* --- DOM pool --------------------------------------------------------- */
-#define GD_MAX 2048
-#define GD_TXT_MAX (112 * 1024)
-#define GD_ATTR_MAX (64 * 1024)
+/* Sized for a 400 Kio real page (Wikipedia Windows 11, measured): 4288
+ * elements + 2642 text nodes = 8760 nodes, 44 Kio of text, 430 Kio of
+ * attributes (raw attribute strings + copies of id/class/style/href/src/alt). */
+#define GD_MAX 12288
+#define GD_TXT_MAX (160 * 1024)
+#define GD_ATTR_MAX (640 * 1024)
 #define GD_DEPTH 48
 
 struct gd_node {
@@ -411,7 +414,7 @@ struct gd_node {
     int16_t parent, first, last, next;
     uint32_t toff;
     uint16_t tlen;
-    uint16_t id_off, cls_off, style_off, href_off, src_off, alt_off;
+    uint32_t id_off, cls_off, style_off, href_off, src_off, alt_off;
     uint32_t aoff;
     uint16_t alen;
     int16_t field;           /* input field index, -1 none */
@@ -419,6 +422,7 @@ struct gd_node {
 
 static struct gd_node gd[GD_MAX];
 static int gd_n, gd_root;
+static int g_dom_gumbo;       /* 1 when the DOM comes from gumbo-parser */
 static char gd_txt[GD_TXT_MAX];
 static unsigned gd_txt_n;
 static char gd_attr[GD_ATTR_MAX];
@@ -706,6 +710,15 @@ static struct g_rule g_rules[GR_MAX];
 static int g_rules_n;
 static int g_css_order;
 static const char *g_extra_css;
+
+/* Built-in base rules, parsed before the page own CSS. Modern sites hide
+ * menus inside checkbox-driven drawers and rely on CSS sibling selectors
+ * (:checked) to open them; on Wikipedia (Vector 2022) the interlanguage
+ * list is such a drawer and would otherwise fill the page. */
+static const char g_ua_css[] =
+    ".vector-dropdown-content{display:none}"
+    ".vector-dropdown-checkbox{display:none}"
+    "[hidden]{display:none}";
 
 /* Counters for the modern-CSS log line and hover/transition state. */
 static int g_n_flex, g_n_grid, g_n_flex_items, g_n_grid_items;
@@ -2539,8 +2552,10 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
 }
 
 /* --- display list ----------------------------------------------------- */
-#define GI_MAX 5200
-#define GP_MAX (80 * 1024)
+/* GI_MAX: a 400 Kio page lays out up to ~9000 boxes. GP_MAX: item text
+ * offsets are 16-bit (it.off), so the text pool must stay under 64 KiB. */
+#define GI_MAX 12000
+#define GP_MAX (65280)
 #define GH_MAX 96
 #define GL_MAX 96
 
@@ -4305,7 +4320,7 @@ static void g_log_modern(void)
     /* Appended last so existing readers of the prefix (… fontface=N items=M
      * h=H) keep matching the same positions. */
     p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
-    p = g_log_txt(p, " html5=gumbo");
+    p = g_log_txt(p, g_dom_gumbo ? " html5=gumbo" : " html5=legacy");
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -4375,17 +4390,17 @@ static void g_parse_attrs(int ni, const char *s, int len)
         int val_len = hasval ? ve - vs : 0;
         const char *val = hasval ? s + vs : "";
         if (seq(an, "style") && val_len > 0) {
-            gd[ni].style_off = (uint16_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
+            gd[ni].style_off = (uint32_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
         } else if (seq(an, "id") && val_len > 0) {
-            gd[ni].id_off = (uint16_t)gd_attr_store(val, val_len > 60 ? 60 : val_len);
+            gd[ni].id_off = (uint32_t)gd_attr_store(val, val_len > 60 ? 60 : val_len);
         } else if (seq(an, "class") && val_len > 0) {
-            gd[ni].cls_off = (uint16_t)gd_attr_store(val, val_len > 120 ? 120 : val_len);
+            gd[ni].cls_off = (uint32_t)gd_attr_store(val, val_len > 120 ? 120 : val_len);
         } else if (seq(an, "href") && val_len > 0) {
             gd[ni].href_off = (uint16_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
         } else if (seq(an, "src") && val_len > 0) {
-            gd[ni].src_off = (uint16_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
+            gd[ni].src_off = (uint32_t)gd_attr_store(val, val_len > 300 ? 300 : val_len);
         } else if (seq(an, "alt") && val_len > 0) {
-            gd[ni].alt_off = (uint16_t)gd_attr_store(val, val_len > 100 ? 100 : val_len);
+            gd[ni].alt_off = (uint32_t)gd_attr_store(val, val_len > 100 ? 100 : val_len);
         }
     }
 }
@@ -4673,22 +4688,22 @@ static void g_gumbo_attrs(int ni, const GumboElement *el)
         if (o < cap - 1) raw[o++] = q;
         if (strcasecmp(an, "style") == 0 && val[0]) {
             int l = slen(val); if (l > 300) l = 300;
-            gd[ni].style_off = (uint16_t)gd_attr_store(val, l);
+            gd[ni].style_off = (uint32_t)gd_attr_store(val, l);
         } else if (strcasecmp(an, "id") == 0 && val[0]) {
             int l = slen(val); if (l > 60) l = 60;
-            gd[ni].id_off = (uint16_t)gd_attr_store(val, l);
+            gd[ni].id_off = (uint32_t)gd_attr_store(val, l);
         } else if (strcasecmp(an, "class") == 0 && val[0]) {
             int l = slen(val); if (l > 120) l = 120;
-            gd[ni].cls_off = (uint16_t)gd_attr_store(val, l);
+            gd[ni].cls_off = (uint32_t)gd_attr_store(val, l);
         } else if (strcasecmp(an, "href") == 0 && val[0]) {
-            int l = slen(val); if (l > 300) l = 300;
-            gd[ni].href_off = (uint16_t)gd_attr_store(val, l);
+            int l = slen(val); if (l > 500) l = 500;
+            gd[ni].href_off = (uint32_t)gd_attr_store(val, l);
         } else if (strcasecmp(an, "src") == 0 && val[0]) {
             int l = slen(val); if (l > 300) l = 300;
-            gd[ni].src_off = (uint16_t)gd_attr_store(val, l);
+            gd[ni].src_off = (uint32_t)gd_attr_store(val, l);
         } else if (strcasecmp(an, "alt") == 0 && val[0]) {
             int l = slen(val); if (l > 100) l = 100;
-            gd[ni].alt_off = (uint16_t)gd_attr_store(val, l);
+            gd[ni].alt_off = (uint32_t)gd_attr_store(val, l);
         }
     }
     raw[o] = '\0';
@@ -4779,6 +4794,7 @@ static void g_gumbo_walk(const GumboNode *node, int par, int depth, int no_text)
 static void g_build_dom(const char *s, int len)
 {
     int fseq = 0;
+    g_dom_gumbo = 0;
     wc_gumbo_reset();
     GumboOptions opts = kGumboDefaultOptions;
     opts.allocator = wc_gumbo_alloc;
@@ -4791,6 +4807,7 @@ static void g_build_dom(const char *s, int len)
         g_build_dom_legacy(s, len);
         return;
     }
+    g_dom_gumbo = 1;
     gd_root = gd_new(1, "document", 8, -1);
     g_gumbo_walk(out->document, gd_root, 0, 0);
     gumbo_destroy_output(&opts, out);
@@ -4875,8 +4892,9 @@ static void gfx_rebuild(void)
     g_frame_reset();
     g_zoom = zoom_pct;
     int len = (int)last_html_len;
-    if (len > 200000) len = 200000;
+    if (len > 400000) len = 400000;
     if (len < 0) len = 0;
+    g_css_parse(g_ua_css, slen(g_ua_css), 0);
     if (g_extra_css) g_css_parse(g_extra_css, slen(g_extra_css), 0);
     int base_order = g_rules_n;
     g_build_dom(s, len);

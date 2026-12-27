@@ -8,6 +8,9 @@
  * used to resolve relative links and block cross-origin fetches. */
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap);
+/* 1 when the page did not fit in the JS DOM (JS_NODE_MAX nodes): the
+ * serialized DOM is then only the start of the document. */
+int br_js_dom_truncated(void);
 
 /* URL requested by the page (location.href / location.assign / form.submit).
  * Returns its length, or 0. The pending request is cleared. */

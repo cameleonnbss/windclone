@@ -6,7 +6,10 @@
 #include <stdarg.h>
 #include "gumbo_port.h"
 
-#define WC_GUMBO_ARENA (512 * 1024)
+/* Big real pages need several MiB: the Wikipedia article Windows 11
+ * (400 Kio of HTML) uses 4,645,920 bytes of arena with this bump allocator.
+ * The arena is only touched as gumbo allocates, and reset before each page. */
+#define WC_GUMBO_ARENA (5632 * 1024)
 static unsigned char arena[WC_GUMBO_ARENA];
 static size_t arena_used;
 

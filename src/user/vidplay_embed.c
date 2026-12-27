@@ -1300,11 +1300,20 @@ static int poll_action(void)
 {
     static int esc;
     static int esc_num;
+    static unsigned long esc_tick;
     unsigned char buf[32];
     long got = wc_read_nb(0, buf, sizeof buf);
     int act = ACT_NONE;
-    if (got <= 0)
+    if (got <= 0) {
+        /* Escape alone (no '[' behind it): return to the page, as the
+         * control bar says ("ESC RETOUR"). 5 ticks = 50 ms without the
+         * rest of an escape sequence. */
+        if (esc == 1 && wc_ticks() - esc_tick >= 5) {
+            esc = 0;
+            return ACT_QUIT;
+        }
         return ACT_NONE;
+    }
     for (long i = 0; i < got; i++) {
         unsigned char c = buf[i];
         if (esc == 1) {
@@ -1326,7 +1335,7 @@ static int poll_action(void)
             }
             esc = 0;
         }
-        if (c == 27) { esc = 1; esc_num = 0; continue; }
+        if (c == 27) { esc = 1; esc_num = 0; esc_tick = wc_ticks(); continue; }
         if (c == 3 || c == 'q' || c == 'Q')
             act = ACT_QUIT;
         else if (c == ' ' || c == 'p' || c == 'P')

@@ -29,7 +29,9 @@
 #define BR_COLS        60
 #define BR_ROWS        17
 #define BR_BODY        10
-#define BR_URL_MAX     128
+/* 512: real URLs do not fit in 128 bytes (Wikipedia stylesheet link 393
+ * bytes, image thumbnails with query strings over 200 bytes). */
+#define BR_URL_MAX     512
 #define YT_URL_MAX     2048
 #define BR_TITLE_MAX   80
 #define BR_LINK_MAX    9
@@ -1329,9 +1331,13 @@ static void resolve_link(const char *href, char *out)
         return;
     }
     if (href[0] == '/' && href[1] == '/') {
+        /* Protocol-relative URL: keep the scheme of the current page with
+         * its colon ("https:" + "//thumb.wikimedia.org/..."), which is what
+         * Wikipedia uses for every article image. */
         int n = 0;
-        for (int i = 0; i < ol && base[i] != ':' && n < BR_URL_MAX - 1; i++)
+        for (int i = 0; i < ol && base[i] != ':' && n < BR_URL_MAX - 4; i++)
             out[n++] = base[i];
+        out[n++] = ':';
         for (int i = 0; href[i] && n < BR_URL_MAX - 1; i++)
             out[n++] = href[i];
         out[n] = '\0';
@@ -6524,7 +6530,10 @@ static void load_fetched(void)
          * instead of running the DOM serializer over the form controls. */
         br_js_live_reset();
         unsigned nlen = (google_login_mode || yt_fb == 2) ? 0 : br_js_run_page(page, plen, js_url, BR_PAGE_MAX);
-        if (nlen != 0)
+        /* The JS DOM holds JS_NODE_MAX nodes. On a big real page (Wikipedia:
+         * 400 Kio) its serialization is only the start of the document (the
+         * sidebar menu), so keep the full HTML when the DOM overflowed. */
+        if (nlen != 0 && !br_js_dom_truncated())
             plen = nlen;
         {
             char jsnav[BR_URL_MAX], jspush[BR_URL_MAX];
@@ -9254,7 +9263,7 @@ void _start(int argc, char **argv)
             int delta = (int)wd;
             int before = scroll;
             if (page_mode && !addr_edit && !img_mode && !field_active) {
-                scroll -= delta * 3;
+                scroll -= delta * 6;   /* 6 lines x 11 px = 66 px par cran */
                 int max_scroll = nlines - BR_BODY;
                 if (max_scroll < 0) max_scroll = 0;
                 if (scroll < 0) scroll = 0;

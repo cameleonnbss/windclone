@@ -24,7 +24,9 @@
 #define JS_ATTR_MAX      200
 #define JS_TEXT_MAX      768
 #define JS_SCRIPT_MAX    64
-#define JS_SCRIPT_LIMIT  (8u * 1024u * 1024u)
+/* 5 Mio: netbuf, module_buf and xform_buf each hold one script; the browser
+ * must stay under the 64 MiB per-process limit of the kernel. */
+#define JS_SCRIPT_LIMIT  (5u * 1024u * 1024u)
 #define JS_TOTAL_BUDGET  (32u * 1024u * 1024u)
 #define JS_NET_MAX       (JS_SCRIPT_LIMIT + 16u)
 #define JS_XFORM_MAX     (JS_SCRIPT_LIMIT + 64u)
@@ -74,6 +76,8 @@ static char ser_tmp[JS_SER_MAX];
 static char *ser_out;
 static unsigned ser_cap, ser_len;
 static int dom_dirty;
+/* 1 when the page HTML overflowed the small JS DOM (JS_NODE_MAX nodes). */
+static int dom_truncated;
 static const char *base_url = "";
 static duk_context *g_ctx;
 
@@ -552,8 +556,10 @@ static int jseq_ci(const char *a, const char *b)
 
 static int new_node(int type, const char *tag)
 {
-    if (node_count >= JS_NODE_MAX)
+    if (node_count >= JS_NODE_MAX) {
+        dom_truncated = 1;
         return -1;
+    }
     int id = node_count++;
     struct js_node *n = &nodes[id];
     jzero(n, sizeof *n);
@@ -3895,7 +3901,7 @@ static int run_module_source(const char *source, unsigned len, const char *base,
 {
     if (len > JS_SCRIPT_LIMIT) {
         log_script_skip(idx, "script trop volumineux", (unsigned long)len,
-                        "8 Mio", src_name, line_base);
+                        "5 Mio", src_name, line_base);
         return 1;
     }
     if (wc_ticks() > page_deadline) {
@@ -3922,7 +3928,7 @@ static int run_module_source(const char *source, unsigned len, const char *base,
         if (!fetch_url_resolved("GET", full, secure, "", netbuf, sizeof netbuf)) {
             if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
                 log_script_skip(idx, "module trop volumineux", fetch_total_size,
-                                "8 Mio", full, 0);
+                                "5 Mio", full, 0);
             else
                 log_js_error(idx, "module import introuvable", full, 0);
             continue;
@@ -4004,6 +4010,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     body_id = head_id = html_id = title_id = -1;
     script_count = 0;
     dom_dirty = 0;
+    dom_truncated = 0;
     base_url = url ? url : "";
     js_nav_url[0] = '\0';
     js_push_url[0] = '\0';
@@ -4078,7 +4085,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                                full, sizeof full, &secure)) {
                 if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
                     log_script_skip(i + 1, "script trop volumineux",
-                                    fetch_total_size, "8 Mio", full, 0);
+                                    fetch_total_size, "5 Mio", full, 0);
                 else
                     log_js_error(i + 1, "script externe introuvable", full, 0);
                 errors++;
@@ -4102,7 +4109,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
         }
         if ((unsigned long)len > JS_SCRIPT_LIMIT) {
             log_script_skip(i + 1, "script trop volumineux",
-                            (unsigned long)len, "8 Mio", src_name, line_base);
+                            (unsigned long)len, "5 Mio", src_name, line_base);
             errors++;
             continue;
         }
@@ -4186,6 +4193,11 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     if (!dom_dirty)
         return 0;
     dom_dirty = 0;
+    /* The JS DOM holds only JS_NODE_MAX nodes. On a big real page its
+     * serialization is just the start of the document (Wikipedia: the
+     * sidebar menu), so do not overwrite the raw HTML in pagebuf with it. */
+    if (dom_truncated)
+        return 0;
 
     ser_reset(pagebuf, cap);
     serialize_children(root);
@@ -4195,6 +4207,13 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     }
     pagebuf[cap ? cap - 1 : 0] = '\0';
     return cap ? cap - 1 : 0;
+}
+
+/* 1 when the page HTML did not fit in the JS DOM: its serialization is then
+ * only the first JS_NODE_MAX nodes of the document. */
+int br_js_dom_truncated(void)
+{
+    return dom_truncated;
 }
 
 unsigned br_js_take_navigation(char *out, unsigned cap)
@@ -4324,6 +4343,12 @@ unsigned br_js_live_pump(char *pagebuf, unsigned cap)
     }
     if (dom_dirty) {
         dom_dirty = 0;
+        if (dom_truncated) {
+            /* Big page: the live DOM is only its start, never overwrite the
+             * real HTML with this partial copy. */
+            wc_write(1, "js: live dom ignore page trop grande\n", 37);
+            return 0;
+        }
         ser_reset(pagebuf, cap);
         serialize_children(live_root);
         unsigned nl = ser_len < cap ? (unsigned)ser_len : (cap ? cap - 1 : 0);

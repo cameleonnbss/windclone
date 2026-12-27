@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.633 (gumbo-parser).
+Mise a jour : lot 0.1.638 (vrai web : pages reelles, images, lecture video).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -20,12 +20,22 @@ Mise a jour : lot 0.1.633 (gumbo-parser).
 - Portage freestanding : `src/browser/gumbo_port.c` et
   `vendor/gumbo/shim/` fournissent un sous-ensemble minimal de libc
   (`malloc`/`free`, `strcasecmp`, `vsnprintf` nul, `assert` vide) et une
-  arene statique de 512 Kio, remise a zero apres chaque page analysee.
+  arene statique de 5,5 Mio (5 632 Kio), remise a zero apres chaque page
+  analysee. Mesure : la page `fr.wikipedia.org/wiki/Windows_11` (400 914
+  octets, 4 288 elements) demande 4 645 920 octets d'arene ; 512 Kio (0.1.633)
+  puis 4 Mio ne suffisaient pas (echec de l'analyse, repli sur l'ancien
+  analyseur).
   Aucun code n'est modifie dans le parseur lui-meme ; les en-tetes de
   compatibilite sont dans `vendor/gumbo/shim/`.
+- Pools DOM dimensionnes pour une page de 400 Kio : 12 288 noeuds
+  (`GD_MAX`), 160 Kio de texte (`GD_TXT_MAX`), 640 Kio d'attributs
+  (`GD_ATTR_MAX`, offsets 32 bits), 12 000 boites (`GI_MAX`), 65 280 octets
+  de texte de boites (`GP_MAX`, offsets 16 bits).
 - Preuve : la ligne de journal
-  `browser: gfx modern ... html5=gumbo` est emise apres chaque rendu ;
-  scenario `edgechrome`, ISO 0.1.633, capture `captures/edge-gumbo.png`.
+  `browser: gfx modern ... html5=gumbo` (ou `html5=legacy` si l'analyse a
+  echoue et que l'ancien analyseur a servi) est emise apres chaque rendu ;
+  scenarios `edgechrome` (0.1.633, capture `captures/edge-gumbo.png`) et
+  `realweb` (0.1.638, capture `docs/screenshots/web-wikipedia-article.png`).
 
 ## Ce qui reste maison
 

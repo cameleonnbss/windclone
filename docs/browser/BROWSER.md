@@ -198,3 +198,63 @@ persistants, formulaires POST, historique et favoris persistants dans
   `captures/edge-gumbo.png`. Le CSS, la cascade, le layout et la peinture
   restent WindClone ; TLS reste le client du noyau (pas de mbedTLS/BearSSL).
   Details : `docs/browser/ARCHITECTURE.md`.
+
+- 0.1.638 : lot « vrai web » : pages reelles rendues par le moteur gfx et
+  lecture video, verifies sur l'ISO 0.1.638 par le nouveau scenario `realweb`
+  (ordre demande : GitHub, Google, YouTube + lecture, Wikipedia).
+  - gumbo-parser : arene 512 Kio -> 5,5 Mio. Mesure sur
+    `fr.wikipedia.org/wiki/Windows_11` (400 914 octets d'HTML, 4 288 elements,
+    2 642 textes, 9 476 attributs) : l'analyse demande 4 645 920 octets ;
+    avec 4 Mio l'analyse echouait et l'ancien analyseur tronquait la page.
+    Pools DOM agrandis en consequence : 12 288 noeuds, 160 Kio de texte,
+    640 Kio d'attributs (offsets `id/class/style/href/src/alt` passes en
+    32 bits), 12 000 boites en liste d'affichage, texte des boites 65 280 o
+    (offsets 16 bits). Le journal dit maintenant `html5=gumbo` ou
+    `html5=legacy` selon l'analyseur qui a vraiment servi.
+  - DOM JavaScript : quand le DOM JS (1 024 noeuds) deborde, sa
+    serialisation n'ecrase plus le HTML brut dans `page` (sur Wikipedia elle
+    ne contenait que le menu lateral : 37 Ko au lieu de 400 Ko). Le HTML
+    complet est garde et rendu. `JS_SCRIPT_LIMIT` 8 -> 5 Mio (trois tampons
+    de 5 Mio au lieu de 8) pour rester sous la limite memoire de 64 Mio par
+    processus du noyau : binaire `browser` dec 62,9 Mo (limite 65 568 Kio).
+  - URL : `BR_URL_MAX` 128 -> 512 octets (le lien de feuille de style de
+    Wikipedia fait 393 octets, il etait coupe a 127 et la feuille demandee
+    etait incomplete) ; `href` garde jusqu'a 500 octets ; les URL relatives
+    au protocole (`//thumb.wikimedia.org/...`, toutes les images Wikipedia)
+    donnent `https://...` et non plus `https//...` : les vignettes PNG de
+    `thumb.wikimedia.org` se chargent (logo Windows 11 244x46, icones).
+  - CSS de base avant celui de la page : `.vector-dropdown-content`,
+    `.vector-dropdown-checkbox` et `[hidden]` masques (menus deroulants a
+    case a cocher que le moteur n'ouvre pas faute de `:checked` ; sans cela
+    la liste des 170 langues de Wikipedia remplissait deux ecrans).
+  - Molette : 6 lignes (66 px) par cran au lieu de 3 (33 px).
+  - Lecteur integre : Echap seul revient a la page, comme l'annonce le bas du
+    lecteur (« ESC RETOUR ») ; la lecture en flux ignorait Echap
+    (`vidplay_stream.h`) et la lecture de fichier attendait une suite de
+    sequence (`vidplay_embed.c`). La page Wikipedia est ensuite atteinte dans
+    le meme scenario.
+  - Scenario `realweb` : depot `github.com/cameleonnbss/windclone`, recherche
+    Google `search?q=windclone`, accueil YouTube, `watch?v=dQw4w9WgXcQ`
+    (vignette + titre), touche `v` (lecture en flux : images decodees, audio,
+    `stream stats pos_ms` > 0), Echap, `fr.wikipedia.org/wiki/Windows_11`
+    (titre « Windows 11 — Wikipedia », 6 960 boites, 21 761 px de haut),
+    48 crans de molette. Rapport `/tmp/wc-realweb.txt`, captures
+    `docs/screenshots/web-github-windclone.png`, `web-google-consentement.png`,
+    `web-youtube-accueil.png`, `web-youtube-lecture.png`, `web-wikipedia.png`
+    (en-tete, logo, champ Rechercher), `web-wikipedia-sommaire.png` (sommaire,
+    infobox), `web-wikipedia-article.png` (corps de l'article, liens bleus).
+  - Ce qui s'affiche vraiment : GitHub (en-tete, onglets, fichiers, bouton
+    Code), YouTube accueil (vignettes reelles) et watch (miniature + titre),
+    lecture video (flux), Wikipedia (logo, recherche, sommaire, article).
+    Google : seule la page de consentement (« Avant d'acceder a la recherche
+    Google ») s'affiche ; la recherche elle-meme exige JavaScript (page
+    « Activez JavaScript pour utiliser la recherche ») et n'est pas rendue.
+  - Ce qui reste casse : bord gauche des pages sous le rail Edge de 34 px
+    (titres et libelles commences coupes) ; pas de grille CSS (sur Wikipedia
+    barre laterale, sommaire et infobox s'empilent avant l'article, il faut
+    defiler) ; espaces parfois perdues entre segments en ligne
+    (« nouvellegenerationde ») ; images WebP non decodees (placeholders
+    « image » dans l'infobox) ; feuilles de style plafonnees a 160 regles et
+    40 Kio, flex/grid partiels, pas de `background-image` ni de polices web ;
+    DOM JavaScript limite a 1 024 noeuds (les scripts ne modifient pas une
+    grande page) ; pas de resultats Google.

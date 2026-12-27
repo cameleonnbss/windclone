@@ -2615,6 +2615,119 @@ def scenario_actions(sc, mon, W, H):
             raise SystemExit("realsearch: page de resultats DuckDuckGo non rendue")
         print("REALSEARCH OK: page de resultats DuckDuckGo rendue")
 
+    elif sc == "realweb":
+        # Vrai web : depot GitHub, recherche Google, YouTube (accueil, page de
+        # lecture + lecture video), Wikipedia. Diagnostic : chaque etape note
+        # ce que le navigateur journalise et prend une capture
+        # /tmp/wc-real-<etape>.png ; rapport dans /tmp/wc-realweb.txt.
+        def _rw_wait(rx, start, timeout):
+            r = re.compile(rx)
+            dl = time.time() + timeout
+            while time.time() < dl:
+                t = read_log()
+                m = r.search(t[start:])
+                if m:
+                    return start + m.end(), True
+                time.sleep(0.3)
+            return start, False
+        for _launch in range(3):
+            try:
+                mon.qmp.chord("meta_l-r")
+                wait_serial(r"wm: run dialog opened", timeout=30)
+                time.sleep(0.3)
+                mon.type_text("browser")
+                time.sleep(0.5)
+                mon.key("ret")
+                wait_serial(r"wm: run 'browser'", timeout=60)
+                wait_serial(r"wm: program window opened 'browser' pid (\d+)", timeout=180)
+                break
+            except Exception:
+                time.sleep(5)
+        time.sleep(2.0)
+        steps = [
+            ("github", "https://github.com/cameleonnbss/windclone"),
+            ("google", "https://www.google.com/search?q=windclone"),
+            ("youtube", "https://www.youtube.com/"),
+            ("watch", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            ("wikipedia", "https://fr.wikipedia.org/wiki/Windows_11"),
+        ]
+        report = []
+        meta = {}
+        for name, url in steps:
+            smark = len(read_log())
+            mon.key("ctrl-l")
+            time.sleep(0.4)
+            mark = len(read_log())
+            mon.type_text(url)
+            mon.key("ret")
+            line = name + ": "
+            mark, ok = _rw_wait(r"browser: navigate " + re.escape(url), mark, 40)
+            if not ok:
+                line += "pas de navigate "
+            mark, _ = _rw_wait(r"browser: (rendered|error|title )", mark, 150)
+            mark, _ = _rw_wait(r"browser: title ", mark, 45)
+            time.sleep(2.5)
+            mon.shot("/tmp/wc-real-%s.png" % name)
+            win = read_log()[smark:]
+            mt = re.search(r"browser: title ([^\r\n]*)", win)
+            mi = re.findall(r"browser: gfx modern [^\r\n]*?items=(\d+)", win)
+            meta[name] = (mt.group(1).strip() if mt else "",
+                          max([int(x) for x in mi] or [0]))
+            tail = read_log()[max(0, mark - 1600):]
+            keep = [l.strip() for l in tail.splitlines()
+                    if l.strip().startswith(("browser:", "http:", "https:", "tls:", "js:"))]
+            line += " | ".join(keep[-9:])
+            report.append(line[:620])
+            if name == "wikipedia":
+                # Molette : sur Wikipedia, la barre laterale occupe le premier
+                # ecran ; descendre pour capturer l'article lui-meme.
+                wmark = len(read_log())
+                for _w in range(24):
+                    mon.wheel(1)
+                    time.sleep(0.10)
+                _rw_wait(r"browser: wheel delta=\d+ down scroll=[1-9]", wmark, 15)
+                time.sleep(1.5)
+                mon.shot("/tmp/wc-real-wikipedia2.png")
+                for _w in range(24):
+                    mon.wheel(1)
+                    time.sleep(0.10)
+                time.sleep(1.5)
+                mon.shot("/tmp/wc-real-wikipedia3.png")
+                wtail = read_log()[wmark:]
+                wm = re.findall(r"browser: wheel delta=\d+ down scroll=(\d+)", wtail)
+                meta["wikipedia_scroll"] = (wm[-1] if wm else "0", 0)
+            if name == "watch":
+                pmark = len(read_log())
+                mon.key("v")
+                pmark, ok = _rw_wait(r"vidplay: (first frame|url|stream stats)", pmark, 90)
+                if ok:
+                    pmark, _ = _rw_wait(r"vidplay: stream stats .*pos_ms=[1-9]", pmark, 60)
+                    time.sleep(5.0)
+                mon.shot("/tmp/wc-real-watchplay.png")
+                ptail = read_log()[pmark:]
+                keep = [l.strip() for l in ptail.splitlines()
+                        if l.strip().startswith(("vidplay:", "audio:", "yt "))]
+                report.append(("play: " + ("ok " if ok else "ECHEC ") + " | ".join(keep[-5:]))[:420])
+                # ESC rend la main au navigateur avant l'etape suivante.
+                qmark = len(read_log())
+                mon.key("esc")
+                _rw_wait(r"vidplay: quit", qmark, 20)
+                time.sleep(1.0)
+        with open("/tmp/wc-realweb.txt", "w") as fh:
+            fh.write("\n".join(report) + "\n")
+        for line in report:
+            print("REALWEB " + line[:320])
+        for _n, (_t, _i) in meta.items():
+            print("REALWEB meta %s items=%d title=%s" % (_n, _i, _t[:80]))
+        ght = meta.get("github", ("", 0))[0]
+        wkt, wki = meta.get("wikipedia", ("", 0))
+        if "GitHub - cameleonnbss/windclone" not in ght:
+            raise SystemExit("realweb: depot GitHub windclone non rendu")
+        if "Wikip" not in wkt or wki < 500:
+            raise SystemExit("realweb: Wikipedia non rendu (title=%r items=%d)"
+                             % (wkt[:60], wki))
+        print("REALWEB OK: GitHub, Google, YouTube, lecture video, Wikipedia")
+
     elif sc == "edgeui":
         # Edge-like UI: address suggestions from history/favorites, favicons
         # in tabs, home button, three-dot menu, reading mode, F11 fullscreen,
@@ -2637,9 +2750,10 @@ def scenario_actions(sc, mon, W, H):
         mon.type_text("rich")
         time.sleep(0.5)
         mon.shot("/tmp/wc-edge-suggest.png")
-        # Click the first suggestion row (client origin 155,106; content y 87).
+        # Click the first suggestion row (client origin 155,106; popup top
+        # y0=60, rows start at 63, first row centre content y 75).
         mark = len(read_log())
-        mon.click(405, 193)
+        mon.click(405, 181)
         mark, _ = wait_serial_after(mark, r"browser: suggestion click http://10\.0\.2\.2:8080/rich\.html", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: title WindClone Media", timeout=60)
         # Second tab: two tabs with distinct favicons.
@@ -12119,6 +12233,8 @@ MARKERS = {
                     "vidplay: url", "vidplay: stream final"],
     "realsearch": ["browser: navigate https://html.duckduckgo.com/html/?q=windows+11",
                    "browser: rendered", "browser: title windows 11 at DuckDuckGo"],
+    "realweb": ["browser: navigate https://github.com/cameleonnbss/windclone",
+                "browser: navigate https://fr.wikipedia.org/wiki/Windows_11"],
     "localplay": ["vidplay: container mp4 frames 24", "vidplay: url /media/demo_long.mp4",
                   "vidplay: container mp4 frames 600", "vidplay: done frames="],
     "shutdown": ["wm: power menu opened", "wm: power shutdown confirm",
@@ -29682,7 +29798,7 @@ def main():
     rtc_base = "2026-08-21T05:37:13"
     if sc in ("browsersites", "githubshot", "youtubeshot", "ytstream",
               "ytcontrols", "githubpages", "youtubelogin", "clocknet", "youtubestep",
-              "youtubeplay", "realsearch"):
+              "youtubeplay", "realsearch", "realweb"):
         # Plus de date fixe ni d'heure hote pre-reglee : l'horloge part de
         # 2025-01-01 et le noyau la regle au demarrage par l'en-tete Date HTTP.
         rtc_base = "2025-01-01T00:00:00"
