@@ -69,6 +69,42 @@ int main()
     for (int i = 0; i < 400 * 2; i++) CHECK(wc_surv_step(&health, &hunger, &ht, &rt, &regen) == 0);
     CHECK(health == 1);
 
+    /* Air meter: 10 bubbles, one bubble lost per 100 ticks under water,
+     * then 2 damage every 100 ticks; surfacing refills at once. */
+    int air = WC_SURV_AIR_MAX, at = 0, dmg = 0;
+    for (int i = 0; i < WC_SURV_AIR_TICKS - 1; i++) dmg += wc_surv_air_step(&air, &at, 1);
+    CHECK(air == 10 && dmg == 0);
+    dmg += wc_surv_air_step(&air, &at, 1);
+    CHECK(air == 9 && dmg == 0);
+    for (int i = 0; i < WC_SURV_AIR_TICKS * 9; i++) dmg += wc_surv_air_step(&air, &at, 1);
+    CHECK(air == 0 && dmg == 0);      /* 10 bubbles gone, no damage yet */
+    for (int i = 0; i < WC_SURV_AIR_TICKS - 1; i++) dmg += wc_surv_air_step(&air, &at, 1);
+    CHECK(dmg == 0);
+    dmg += wc_surv_air_step(&air, &at, 1);
+    CHECK(dmg == WC_SURV_DROWN_DMG);  /* first drowning hit after 10 s */
+    /* 20 health at 2 per second: 10 hits to die */
+    health = 20; dmg = 0;
+    for (int i = 0; i < WC_SURV_AIR_TICKS * 10; i++) { int d = wc_surv_air_step(&air, &at, 1); health = wc_surv_hurt(health, d); }
+    CHECK(health == 0);
+    CHECK(wc_surv_air_step(&air, &at, 0) == 0 && air == WC_SURV_AIR_MAX && at == 0);
+
+    /* Fire: lava ignites for 80*5 ticks, one damage per second, water puts
+     * it out; a burning player out of the lava keeps burning then stops. */
+    int burn = 0, bt = 0;
+    CHECK(wc_surv_burn_step(&burn, &bt, 0, 0) == 0 && burn == 0);
+    int fire = 0;
+    for (int i = 0; i < WC_SURV_BURN_HURT_TICKS - 1; i++) fire += wc_surv_burn_step(&burn, &bt, 0, 1);
+    CHECK(fire == 0 && burn == WC_SURV_BURN_TICKS - 1 && bt == WC_SURV_BURN_HURT_TICKS - 1);
+    fire += wc_surv_burn_step(&burn, &bt, 0, 1);
+    CHECK(fire == 1);                 /* 1 s in lava: one point */
+    for (int i = 0; i < WC_SURV_BURN_HURT_TICKS * 2; i++) fire += wc_surv_burn_step(&burn, &bt, 0, 0);
+    CHECK(fire == 3);                 /* 3 s: three points */
+    CHECK(wc_surv_burn_step(&burn, &bt, 1, 0) == 0 && burn == 0 && bt == 0);  /* water */
+    burn = 50; bt = 0;
+    CHECK(wc_surv_burn_step(&burn, &bt, 0, 0) == 0 && burn == 49);
+    burn = 0; bt = WC_SURV_BURN_HURT_TICKS - 1;
+    CHECK(wc_surv_burn_step(&burn, &bt, 0, 0) == 0 && bt == 0);  /* no burn, no hit */
+
     if (fails) { printf("wincraft survival: %d failure(s)\n", fails); return 1; }
     printf("wincraft survival: OK\n");
     return 0;

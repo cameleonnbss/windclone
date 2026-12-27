@@ -799,6 +799,130 @@ Captures du lot 0.1.632 (QEMU réel, ISO 0.1.632, converties du PPM 1024×768 pa
   cette nuit-là sont prouvés par le journal (`mob spawn`, `mob move`), pas
   par une capture où ils seraient reconnaissables.
 
+## Lot 0.1.640 : fidélité du rendu, mobs 3D, main, survie (issue #99)
+
+Tous les points laissés de côté aux lots 0.1.630 / 0.1.632 sont traités.
+Aucun fichier Mojang : les textures des mobs et la manche viennent des peaux
+Rosources (CC0 1.0), le son d'éclaboussure de la banque CC0 déjà créditée
+(voir `docs/CREDITS.md` et `resources/games/wincraft/NOTICE.md`).
+
+### Arêtes lissées et filtrage anisotrope
+
+- **Anticrénelage des arêtes** (`wincraft_draw.inc`, fin de `render_world`) :
+  passe unique à la résolution de sortie, avant le blit. Pour chaque pixel,
+  la luminance est comparée à ses quatre voisins ; si l'écart dépasse 28, on
+  choisit l'axe d'arête (le plus grand écart de luminance) et le pixel est
+  mélangé à moitié avec les deux voisins *le long* de cette arête (l'autre
+  axe), à condition qu'ils soient de part et d'autre. Les aplats et les
+  texels gardent leur couleur exacte ; les silhouettes de blocs, les bords
+  d'eau et les sprites fins ne sont plus en escalier.
+- **Suréchantillonnage 2×2 abandonné** : essayé d'abord (rendu interne 2× la
+  fenêtre puis moyenne 2×2), il donnait de belles arêtes mais la cadence
+  mesurée tombait à 2 images/s médiane sur l'hôte partagé ; la passe par
+  filtre d'arête donne 5 à 9 images/s médiane (mesure QEMU réelle), donc
+  elle seule est livrée. Ce n'est pas un MSAA matériel : c'est un filtre
+  d'arête (même famille que FXAA).
+- **Filtrage anisotrope** (`raster_tri`, `mip_bilin`) : quand la surface est
+  rasante (le pas de texture le long de l'axe long dépasse le pas de l'axe
+  court), deux échantillons du niveau de mip de l'axe court sont pris le long
+  de l'axe long, à ±1/4 du centre, puis mélangés : les textures lointaines
+  en perspective (sol, ciel de blocs) restent nettes au lieu de baver. Les
+  tuiles découpées (feuilles, herbe, fleur, torche, contour) restent au plus
+  proche voisin.
+- **Journal** : `wincraft: render aa fxaa aniso on` (remplace
+  l'ancien `render native filter bilinear mips 3`, qui reste écrit avant).
+- **Limites** : pas de MSAA ; anisotropie limitée à 2 échantillons ; pas de
+  post-traitement de couleur (ton, ombres).
+
+### Mobs en modèles 3D et main du joueur
+
+- **Modèles** : plus de panneau 24×32 ; chaque mob est un assemblage de
+  boîtes texturées (tête, corps, jambes, bras) défini par `mob_models[]`
+  (`wincraft_draw.inc`) ; chaque boîte prend sa texture dans une tuile 16×16
+  échantillonnée texel pour texel depuis la face réelle de la peau Rosources
+  du mob (`wcmob_tex[9][4][256]`, `tools/assets/mkwcmobs.py`) : rien n'est
+  redessiné. Le mob regarde le joueur (`yaw`), son éclairage est celui de la
+  cellule où il se tient ; ses faces sont au plus proche voisin (nettes).
+- **Journal** : `wincraft: mobdef <nom> hp=<n> hostile=<0|1> model=3d
+  tex=16x16` remplace `sprite=24x32` ; le test hôte `wincraft-test.py` a été
+  mis à jour.
+- **Main** : `draw_arm_view()` dessine en espace caméra une manche et une
+  main en deux quads texturés (face avant et dessus) avec la face avant du
+  bras droit de `steve.png` (manche bleue au bas à droite, peau vers le haut
+  à gauche) ; l'objet tenu reste dessiné par `wincraft_draw_hand`.
+- **Captures** : `captures/wincraft-53-vache-proche.png` (vache à 2 blocs,
+  via `/mob cow 2`, tête, yeux, oreille rose, corps et pattes visibles),
+  `captures/wincraft-60-cochon-proche.png` (cochon rose derrière la vache),
+  `captures/wincraft-54-reapparition.png` (vache et creeper de près à
+  l'apparition du monde, barre rapide vide), `captures/wincraft-52-rendu-lisse.png`
+  (bords lissés, main et établi tenu en bas à droite).
+
+### Survie complète
+
+Règles pures dans `src/kernel/include/wincraft_survival.h` (test hôte
+`tests/cxx/wincraft_survival_test.cpp`, `wincraft survival: OK`) :
+
+- **Faim** : un point de faim perdu toutes les 2500 ticks (25 s), régénération
+  d'un demi-cœur tous les 400 ticks au-dessus de 16 de faim, famine à 0
+  (perte d'un point toutes les 400 ticks) — inchangé, désormais appliqué à
+  chaque tick par `wc_surv_step`.
+- **Chute** : 1 point de dégât par bloc au-delà de 4 (`hurt fall`, déjà là).
+- **Noyade** : bulle d'air perdue par seconde sous l'eau (réserve de 10,
+  affichée par la jauge de bulles), puis 2 points de dégât par seconde
+  (`drowning`, `hurt drown health=<n>`). Entrer dans l'eau journalise
+  `entered water` et joue `sfx splash` (échantillon `sfx100v2_footstep_wet_03`
+  de la banque CC0 déjà créditée, aucun son nouveau téléchargé).
+- **Feu** : toucher la lave ou une flamme enflamme 400 ticks (4 s) ; un point
+  de dégât par seconde (`in lava`, `hurt fire health=<n>`) ; l'eau éteint.
+- **Réapparition** : le point d'apparition du monde est calculé une fois
+  (sol sec, 3×3 exactement plat, sans mur devant, vue vers le milieu de la
+  carte), journalisé `wincraft: world spawn x= y= z= yaw=` et réutilisé à
+  chaque réapparition (`respawn position`, `respawned at the world spawn`).
+- **Inventaire perdu à la mort** : au clic Réapparaître, l'inventaire est
+  vidé (`wcui_inv_clear`) et le jeu journalise `wincraft: inventory lost
+  count=<n>`.
+- **Aide au test** : le démarrage journalise aussi `wincraft: test water
+  x= y= z=` (colonne d'eau profonde) et `wincraft: test lava x= y= z=`
+  (case de lave avec de l'air au-dessus).
+
+### Tests et preuves (ISO 0.1.640)
+
+- Hôte : `make test-cxx` vert (`wincraft survival: OK`, `wincraft logic
+  test: OK`).
+- QEMU réel : `python3 tools/tests/wincraft-fidelite-test.py
+  windclone.iso` — voir le résultat final dans `docs/dev/COORDINATION.md`.
+- `wincraft-test.py` et `wincraft-cheats-test.py` adaptés au nouveau journal
+  (`model=3d tex=16x16`, `/mob`).
+- **Résultat du run final (ISO 0.1.640, journal `captures/wincraft-0.1.640-qemu-journal.txt`,
+  résumé `captures/wincraft-0.1.640-qemu.log`)** : `WINCRAFT FIDELITE TEST
+  OK`, 40 PASS / 0 échec. Mesuré dans ce run : cadence 4 à 9 images/s
+  médiane selon la charge de l'hôte partagé (`fps samples: [4, 5, 5, 4, 4, 5, 4]`
+  au dernier run), `render aa fxaa aniso on`, `mobdef ... model=3d
+  tex=16x16`, `cheat mob cow dist=2` + `mob spawn cow dist=2`, chute
+  (`hurt fall`), eau (`entered water`, `sfx splash`), noyade (`drowning`,
+  `hurt drown`), lave (`in lava`, `hurt fire`), mort (`cheat kill`, écran de
+  mort), `inventory lost count=30`, réapparition au point d'apparition
+  (`respawn position`, `respawned at the world spawn`), inventaire rouvert
+  vide.
+- **Captures du lot** (QEMU réel, ISO 0.1.640, converties du PPM par
+  `tools/shots/wc-ppm2png.py`) :
+  [rendu lissé et main](captures/wincraft-52-rendu-lisse.png),
+  [vache de près](captures/wincraft-53-vache-proche.png),
+  [réapparition](captures/wincraft-54-reapparition.png),
+  [noyade, bulles](captures/wincraft-55-noyade-bulles.png),
+  [noyade, dégâts](captures/wincraft-56-noyade-degats.png),
+  [lave](captures/wincraft-57-lave-feu.png),
+  [écran de mort](captures/wincraft-58-mort.png),
+  [inventaire vide](captures/wincraft-59-inventaire-vide.png),
+  [cochon](captures/wincraft-60-cochon-proche.png).
+- **Ce qui reste non fait** : pas de MSAA, anisotropie à 2 échantillons
+  seulement, pas de capture où trois types de mobs sont entièrement visibles
+  ensemble (le cochon est derrière la vache) ; `wincraft-test.py` (campagne
+  longue) et `wincraft-cheats-test.py` ont été adaptés mais pas rejoués en
+  entier sur cette ISO ; `make test-cxx` n'a pas été relancé sur cet arbre
+  après les dernières retouches du test E2E (le code noyau n'a pas changé
+  depuis le run vert `wincraft survival: OK`).
+
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
 prises par `tools/tests/wincraft-test.py` dans QEMU. Les fichiers `*-avant-*` sont
 l'état avant la passe « rendu net » (version 0.1.579) : tampon de 232 pixels
@@ -978,6 +1102,7 @@ n'affiche pas de ligne à l'écran, seuls les effets et le journal changent.
 | `/fly` | active/désactive le vol (Espace monte, Maj ou Ctrl descend, sans dégâts de chute) |
 | `/gamemode creative|survival` | créatif = dieu + vol ; survie = les deux désactivés |
 | `/kill` | tue le joueur (écran de mort, réapparition normale) |
+| `/mob <nom> [distance 2..24]` | (0.1.640) fait apparaître un mob devant le joueur, face caméra, à 4 blocs par défaut (noms : `cow`, `pig`, `creeper`, `zombie`, `skeleton`, `spider`, `sheep`, `chicken`, `villager`) |
 | `/help` | rappelle la liste des commandes |
 
 Les triches ne sont pas enregistrées dans `world.wcd` et sont remises à zéro au

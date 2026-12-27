@@ -50,6 +50,7 @@ SFX = [
     ("step_brick", "sfx100v2_stones_03.ogg", 400),
     ("step_glass", "bfh1_glass_hit_01.ogg", 350),
     ("step_dirt", "sfx100v2_footstep_wet_02.ogg", 400),
+    ("splash", "sfx100v2_footstep_wet_03.ogg", 520),  # entering water
 ]
 # Same order as the mob types of wincraft.c (mob_sfx_names).
 MOBS = [

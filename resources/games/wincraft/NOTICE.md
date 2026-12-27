@@ -33,12 +33,14 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
   (`spider/spider.png`), `cow.png` (`cow/cow.png`), `pig.png`
   (`pig/pig.png`), `chicken.png` (`chicken.png`), `sheep.png`
   (`sheep/sheep.png`), `villager.png` (`villager/villager.png`).
-- `tools/assets/mkwcmobs.py` assemble ces peaux en neuf sprites 24×32
-  (`src/kernel/ui/games/wcmob_data.h`) : chaque partie du sprite est une face
-  réelle de la peau (tête, corps, jambes, bras) copiée au plus proche voisin.
-  Aucun dessin n'est refait.
+- `tools/assets/mkwcmobs.py` en extrait quatre tuiles de face 16×16 par mob
+  (tête, corps, jambe, bras ; `wcmob_tex[9][4][256]` dans
+  `src/kernel/ui/games/wcmob_data.h`, 0.1.640) : chaque tuile est la face
+  réelle de la peau copiée au plus proche voisin. Aucun dessin n'est refait.
+  Le jeu en habille des boîtes 3D (`mob_models[]`, `wincraft_draw.inc`).
 - `steve.png` (`entity/steve.png` du pack) fournit la face avant du bras droit
-  (4×12 texels, `wchand_arm` dans `wcmob_data.h`) pour la main du joueur.
+  (4×12 texels dans une tuile 16×16, `wchand_arm` dans `wcmob_data.h`) pour la
+  main du joueur (0.1.640).
 
 ## Ciel et nuages : Rosources et OpenGameArt
 

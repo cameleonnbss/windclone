@@ -876,6 +876,15 @@ int wcui_inv_total(void)
     for (int i = 1; i < WC_ITEM_COUNT; i++) t += g_inv.count(i);
     return t;
 }
+/* Death: the whole inventory (36 slots, hotbar included) and the crafting
+ * grid with the stack held by the mouse are lost. Chest and furnace stay. */
+void wcui_inv_clear(void)
+{
+    g_inv.clear();
+    for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
+    g_cur_id = 0; g_cur_n = 0;
+    g_drag_on = 0; g_drag_from = -1;
+}
 int wcui_chest_total(void) { return g_chest.total(); }
 int wcui_furnace_smelted(void) { return g_furnace.smelted; }
 void wcui_set_biome(const char *name)
