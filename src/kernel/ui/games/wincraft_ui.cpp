@@ -463,185 +463,288 @@ static void draw_dead(int x, int y, int w, int h)
 }
 
 /* ---- recipe rows (36 px pitch, 32 px icon at exact 2x) ----------------- */
-static void recipe_list(int x, int y, int w, int maxrows, int table)
+/* ---- container screens: real slots, cursor stack, drag and drop -------- */
+enum { SK_INV = 0, SK_GRID, SK_OUT, SK_CHEST, SK_FIN, SK_FFUEL, SK_FOUT };
+struct UiSlot { int kind, idx, x, y, sz; };
+#define MAX_UI_SLOTS 64
+static UiSlot g_slots[MAX_UI_SLOTS];
+static int g_nslots;
+static int g_grid_id[9], g_grid_n[9];
+static int g_cur_id = 0, g_cur_n = 0;   /* stack held by the mouse */
+static int g_drag_on = 0, g_drag_from = -1, g_drag_right = 0;
+static int g_px = 0, g_py = 0;          /* panel origin, filled by the layout */
+
+static void add_slot(int kind, int idx, int x, int y)
 {
-    int row = 0;
-    for (int i = 0; i < g_craft.n && row < maxrows; i++) {
-        if (!table && g_craft.r[i].table_only) continue;
-        int yy = y + row * 36;
-        int ok = g_craft.can(g_inv, i);
-        int hot = hit(g_mx, g_my, x, yy, w, 36);
-        gfx_fill(x, yy, w, 36, hot ? gfx_rgb(0xB8, 0xC4, 0xE0) : gfx_rgb(0x8B, 0x8B, 0x8B));
-        gfx_fill(x, yy, w, 2, gfx_rgb(0x37, 0x37, 0x37));
-        gfx_fill(x, yy, 2, 36, gfx_rgb(0x37, 0x37, 0x37));
-        gfx_fill(x, yy + 34, w, 2, gfx_rgb(0xFF, 0xFF, 0xFF));
-        gfx_fill(x + w - 2, yy, 2, 36, gfx_rgb(0xFF, 0xFF, 0xFF));
-        wincraft_draw_item_icon(g_craft.r[i].out_id, x + 6, yy + 2, 32);
-        wct_ell(x + 44, yy + 9, g_craft.r[i].name, w - 116,
-                ok ? gfx_rgb(0x1E, 0x5A, 0x1E) : gfx_rgb(0x4A, 0x4A, 0x4A));
-        char cnt[16]; int n = 0; scat(cnt, 16, &n, "x");
-        int v = g_craft.r[i].out_count;
-        if (v >= 10) cnt[n++] = (char)('0' + v / 10);
-        cnt[n++] = (char)('0' + v % 10); cnt[n] = 0;
-        wct(x + w - 12 - wct_tw(cnt), yy + 9, cnt, gfx_rgb(0x30, 0x30, 0x30));
-        row++;
+    if (g_nslots >= MAX_UI_SLOTS) return;
+    UiSlot &s = g_slots[g_nslots++];
+    s.kind = kind; s.idx = idx; s.x = x; s.y = y; s.sz = 36;
+}
+
+static int grid_size(void) { return g_screen == WC_SC_CRAFT ? 3 : 2; }
+
+/* Lay the current container screen out as a 176x166 gui panel at scale 2
+ * (352x332 px), the vanilla inventory layout. */
+static void container_layout(int x, int y, int w, int h)
+{
+    g_nslots = 0;
+    /* slots are always stored in client-relative coordinates so hit tests
+     * do not depend on where the last draw pass put the window */
+    (void)x; (void)y;
+    int px = (w - 352) / 2, py = (h - 332) / 2;
+    if (px < 4) px = 4;
+    if (py < 4) py = 4;
+    g_px = px; g_py = py;
+    int i;
+    if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT) {
+        int n = grid_size();
+        int gx = px + 30, gy = py + 62;
+        for (i = 0; i < n * n; i++)
+            add_slot(SK_GRID, (i / n) * 3 + (i % n), gx + (i % n) * 36, gy + (i / n) * 36);
+        int ox = px + 30 + n * 36 + 36;
+        int oy = gy + (n == 2 ? 36 : 72);
+        add_slot(SK_OUT, 0, ox, oy);
+        for (i = 0; i < 27; i++)
+            add_slot(SK_INV, i, px + 16 + (i % 9) * 36, py + 170 + (i / 9) * 36);
+        for (i = 0; i < 9; i++)
+            add_slot(SK_INV, 27 + i, px + 16 + i * 36, py + 286);
+    } else if (g_screen == WC_SC_CHEST) {
+        for (i = 0; i < 27; i++)
+            add_slot(SK_CHEST, i, px + 16 + (i % 9) * 36, py + 50 + (i / 9) * 36);
+        for (i = 0; i < 27; i++)
+            add_slot(SK_INV, i, px + 16 + (i % 9) * 36, py + 170 + (i / 9) * 36);
+        for (i = 0; i < 9; i++)
+            add_slot(SK_INV, 27 + i, px + 16 + i * 36, py + 286);
+    } else if (g_screen == WC_SC_FURNACE) {
+        add_slot(SK_FIN, 0, px + 64, py + 62);
+        add_slot(SK_FFUEL, 0, px + 64, py + 128);
+        add_slot(SK_FOUT, 0, px + 208, py + 92);
+        for (i = 0; i < 27; i++)
+            add_slot(SK_INV, i, px + 16 + (i % 9) * 36, py + 170 + (i / 9) * 36);
+        for (i = 0; i < 9; i++)
+            add_slot(SK_INV, 27 + i, px + 16 + i * 36, py + 286);
     }
 }
 
-/* ---- inventory (176x166 gui px = 352x332 px) + recipe panel 294 px ---- */
-static void inv_geom(int x, int y, int w, int h, int *rx, int *ix, int *iy)
+static int slot_at(int mx, int my)
 {
-    int rx0 = x + (w - (294 + 12 + 352)) / 2;
-    if (rx0 < x + 6) rx0 = x + 6;
-    *rx = rx0;
-    *ix = rx0 + 294 + 12;
-    *iy = y + (h - 332) / 2;
-    if (*iy < y + 6) *iy = y + 6;
+    for (int i = 0; i < g_nslots; i++)
+        if (hit(mx, my, g_slots[i].x, g_slots[i].y, g_slots[i].sz, g_slots[i].sz)) return i;
+    return -1;
 }
-
-static void draw_inventory(int x, int y, int w, int h)
+static const UiSlot *slot_find(int kind, int idx)
 {
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 150);
-    int rx, ix, iy;
-    inv_geom(x, y, w, h, &rx, &ix, &iy);
-    mc_bevel(rx, iy, 294, 332);
-    wct(rx + 16, iy + 12, "Fabrication", gfx_rgb(0x40, 0x40, 0x40));
-    recipe_list(rx + 12, iy + 44, 270, 7, 0);
-    mc_bevel(ix, iy, 352, 332);
-    wct(ix + 16, iy + 12, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
-    /* storage: 3 rows of 9 slots, then the hotbar row, like the game */
-    for (int i = 0; i < 27; i++) {
-        int cx = ix + 16 + (i % 9) * 36, cy = iy + 170 + (i / 9) * 36;
-        int id = g_inv.owned_nth(i);
-        int hov = hit(g_mx, g_my, cx, cy, 36, 36);
-        if (id > 0) item_cell(cx, cy, 36, id, g_inv.count(id), hov);
-        else { mc_slot(cx, cy, 36); if (hov) frame2(cx, cy, 36, 36, gfx_rgb(0xFF, 0xFF, 0xFF)); }
+    for (int i = 0; i < g_nslots; i++)
+        if (g_slots[i].kind == kind && g_slots[i].idx == idx) return &g_slots[i];
+    return 0;
+}
+static void slot_get(const UiSlot *s, int *id, int *n)
+{
+    *id = 0; *n = 0;
+    if (!s) return;
+    switch (s->kind) {
+    case SK_INV: *id = g_inv.sid[s->idx]; *n = g_inv.sn[s->idx]; break;
+    case SK_GRID: *id = g_grid_id[s->idx]; *n = g_grid_n[s->idx]; break;
+    case SK_CHEST: *id = g_chest.sid[s->idx]; *n = g_chest.sn[s->idx]; break;
+    case SK_FIN: *id = g_furnace.in_id; *n = g_furnace.in_n; break;
+    case SK_FFUEL: *id = g_furnace.fuel > 0 ? WC_I_COAL : 0; *n = g_furnace.fuel > 0 ? 1 : 0; break;
+    case SK_FOUT: *id = g_furnace.out_id; *n = g_furnace.out_n; break;
+    default: break;
     }
-    for (int i = 0; i < WC_HOTBAR_N; i++) {
-        int cx = ix + 16 + i * 36, cy = iy + 286;
-        int id = g_inv.hotbar[i];
-        int hov = hit(g_mx, g_my, cx, cy, 36, 36);
-        if (id > 0) item_cell(cx, cy, 36, id, g_inv.count(id), hov);
-        else { mc_slot(cx, cy, 36); if (hov) frame2(cx, cy, 36, 36, gfx_rgb(0xFF, 0xFF, 0xFF)); }
-        if (i == g_inv.sel) frame2(cx - 2, cy - 2, 40, 40, gfx_rgb(0xFF, 0xFF, 0xFF));
+}
+static void slot_set(const UiSlot *s, int id, int n)
+{
+    if (!s) return;
+    if (id <= 0 || n <= 0) { id = 0; n = 0; }
+    switch (s->kind) {
+    case SK_INV: g_inv.sid[s->idx] = id; g_inv.sn[s->idx] = n; break;
+    case SK_GRID: g_grid_id[s->idx] = id; g_grid_n[s->idx] = n; break;
+    case SK_CHEST: g_chest.sid[s->idx] = id; g_chest.sn[s->idx] = n; break;
+    case SK_FIN: g_furnace.in_id = id; g_furnace.in_n = n; break;
+    case SK_FOUT: g_furnace.out_id = id; g_furnace.out_n = n; break;
+    default: break;
     }
-    const char *foot = "Clic : choisir l'objet ou fabriquer   E / Echap : fermer";
-    wct(x + (w - wct_tw(foot)) / 2, iy + 338, foot, gfx_rgb(0xE8, 0xE8, 0xE8));
+}
+static void take_from_stack(int *idp, int *np, int right)
+{
+    if (*np <= 0 || *idp <= 0) return;
+    int have = *np;
+    int take = right ? (have + 1) / 2 : have;
+    g_cur_id = *idp; g_cur_n = take;
+    *np -= take;
+    if (*np <= 0) { *np = 0; *idp = 0; }
+}
+static void put_one_or_all(int *id, int *n, int right)
+{
+    int want = right ? 1 : g_cur_n;
+    if (*id == 0 || *n <= 0) {
+        int put = want > WC_STACK_MAX ? WC_STACK_MAX : want;
+        *id = g_cur_id; *n = put;
+        g_cur_n -= put;
+    } else if (*id == g_cur_id) {
+        int room = WC_STACK_MAX - *n;
+        int put = want > room ? room : want;
+        *n += put; g_cur_n -= put;
+    } else {
+        /* different item: swap the cursor stack with the slot stack */
+        int sid = *id, sn = *n;
+        if (*n > WC_STACK_MAX || *n < 0) sn = *n;
+        *id = g_cur_id; *n = g_cur_n;
+        g_cur_id = sid; g_cur_n = sn;
+        return;
+    }
+    if (g_cur_n <= 0) { g_cur_n = 0; g_cur_id = 0; }
 }
 
-/* ---- crafting table: one 420x492 panel, 12 recipe rows of 36 px ------ */
-static void draw_crafting(int x, int y, int w, int h)
+/* One click on a slot: returns 1 when the click crafted something. */
+static int act_slot(const UiSlot *s, int right)
 {
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 150);
-    int pw = 420, ph = 492;
-    int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
-    mc_bevel(px, py, pw, ph);
-    wct(px + 16, py + 12, "Établi (3x3)", gfx_rgb(0x40, 0x40, 0x40));
-    wct(px + pw - 16 - wct_tw("Clic : fabriquer"), py + 12, "Clic : fabriquer", gfx_rgb(0x58, 0x58, 0x58));
-    recipe_list(px + 16, py + 42, pw - 32, 12, 1);
-}
-
-/* ---- chest: 380x310 panel, 4x3 slots per side ------------------------- */
-static void chest_geom(int x, int y, int w, int h, int *px, int *py)
-{
-    int pw = 380, ph = 310;
-    *px = x + (w - pw) / 2;
-    *py = y + (h - ph) / 2;
-}
-
-static void draw_chest(int x, int y, int w, int h)
-{
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 150);
-    int px, py;
-    chest_geom(x, y, w, h, &px, &py);
-    mc_bevel(px, py, 380, 310);
-    int colw = 166;
-    int gx = px + 16, gy = py + 72;
-    wct(gx, py + 12, "Coffre", gfx_rgb(0x40, 0x40, 0x40));
-    wct(gx + colw + 16, py + 12, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
-    for (int pass = 0; pass < 2; pass++) {
-        int bx = pass ? gx + colw + 16 : gx;
-        for (int i = 0; i < 12; i++) {
-            int id = 0;
-            if (!pass) {
-                int k = i;
-                for (int t = 1; t < WC_ITEM_COUNT; t++)
-                    if (g_chest.count(t) > 0) { if (k == 0) { id = t; break; } k--; }
-            } else id = g_inv.owned_nth(i);
-            int cx = bx + (i % 4) * 40;
-            int cy = gy + (i / 4) * 40;
-            int hov = hit(g_mx, g_my, cx, cy, 36, 36);
-            if (id > 0) item_cell(cx, cy, 36, id, pass ? g_inv.count(id) : g_chest.count(id), hov);
-            else { mc_slot(cx, cy, 36); if (hov) frame2(cx, cy, 36, 36, gfx_rgb(0xFF, 0xFF, 0xFF)); }
+    if (!s) return 0;
+    if (s->kind == SK_OUT) {
+        int size = grid_size();
+        int oid = 0, on = 0, ri = -1;
+        if (!g_craft.match_grid(g_grid_id, g_grid_n, size, &oid, &on, &ri)) return 0;
+        if (g_cur_id == 0) { g_cur_id = oid; g_cur_n = on; }
+        else if (g_cur_id == oid && g_cur_n + on <= WC_STACK_MAX) g_cur_n += on;
+        else return 0;
+        g_craft.take_grid(g_grid_id, g_grid_n, size, ri, 0, 0);
+        slog_item("crafted ", oid);
+        return 1;
+    }
+    if (s->kind == SK_FFUEL) {
+        if (g_cur_id == 0) return 0;   /* fuel slot only accepts coal */
+        int put = right ? 1 : g_cur_n;
+        int moved = g_furnace.add_fuel_items(g_cur_id, put);
+        if (moved > 0) {
+            slog_item("furnace fuel ", g_cur_id);
+            g_cur_n -= moved;
+            if (g_cur_n <= 0) { g_cur_n = 0; g_cur_id = 0; }
         }
+        return 0;
     }
-    wct(px + 16, py + 310 - 30, "E / Échap : fermer le coffre", gfx_rgb(0x50, 0x50, 0x50));
+    if (s->kind == SK_FIN) {
+        if (g_cur_id == 0) {
+            if (g_furnace.in_n <= 0) return 0;
+            take_from_stack(&g_furnace.in_id, &g_furnace.in_n, right);
+            if (g_cur_id > 0) slog_item("picked ", g_cur_id);
+            return 0;
+        }
+        if (g_furnace.in_n > 0 && g_furnace.in_id != g_cur_id) return 0;
+        int put = right ? 1 : g_cur_n;
+        int moved = g_furnace.deposit_stack(g_cur_id, put);
+        if (moved > 0) {
+            slog_item("furnace deposit ", g_cur_id);
+            g_cur_n -= moved;
+            if (g_cur_n <= 0) { g_cur_n = 0; g_cur_id = 0; }
+        }
+        return 0;
+    }
+    if (s->kind == SK_FOUT) {
+        if (g_cur_id != 0 || g_furnace.out_n <= 0) return 0;
+        take_from_stack(&g_furnace.out_id, &g_furnace.out_n, right);
+        if (g_cur_id > 0) slog_item("furnace take ", g_cur_id);
+        return 0;
+    }
+    int id, n;
+    slot_get(s, &id, &n);
+    if (g_cur_id == 0) {
+        if (id <= 0 || n <= 0) return 0;
+        take_from_stack(&id, &n, right);
+        slot_set(s, id, n);
+        if (s->kind == SK_CHEST) slog_item("chest withdraw ", g_cur_id);
+        else if (g_cur_id > 0) slog_item("picked ", g_cur_id);
+        return 0;
+    }
+    /* cursor holds a stack: place it, merge it or swap */
+    put_one_or_all(&id, &n, right);
+    slot_set(s, id, n);
+    if (s->kind == SK_CHEST && id > 0) slog_item("chest deposit ", id);
+    return 0;
 }
 
-/* ---- furnace: 460x330 panel, input + flame/arrow + output, 5x3 slots - */
-static void furnace_geom(int x, int y, int w, int h, int *px, int *py)
+static void draw_slot_cell(const UiSlot *s, int id, int n, int selected)
 {
-    int pw = 460, ph = 330;
-    *px = x + (w - pw) / 2;
-    *py = y + (h - ph) / 2;
+    if (!s) return;
+    int hov = hit(g_mx, g_my, s->x, s->y, s->sz, s->sz);
+    if (id > 0) item_cell(s->x, s->y, s->sz, id, n, hov);
+    else { mc_slot(s->x, s->y, s->sz); if (hov) frame2(s->x, s->y, s->sz, s->sz, gfx_rgb(0xFF, 0xFF, 0xFF)); }
+    if (selected) frame2(s->x - 2, s->y - 2, s->sz + 4, s->sz + 4, gfx_rgb(0xFF, 0xFF, 0xFF));
 }
 
-static void draw_furnace(int x, int y, int w, int h)
+static void draw_arrow(int x, int y)
+{
+    uint32_t c = gfx_rgb(0x55, 0x55, 0x55);
+    gfx_fill(x, y + 10, 26, 4, c);
+    gfx_fill(x + 22, y + 4, 4, 16, c);
+    gfx_fill(x + 18, y + 6, 4, 12, c);
+    gfx_fill(x + 14, y + 8, 4, 8, c);
+}
+
+static void draw_container(int x, int y, int w, int h)
 {
     gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 150);
-    int px, py;
-    furnace_geom(x, y, w, h, &px, &py);
-    mc_bevel(px, py, 460, 330);
-    wct(px + 16, py + 12, "Four", gfx_rgb(0x40, 0x40, 0x40));
-    int gx = px + 16, gy = py + 72;
-    int bx = gx + 222;
-    wct(gx, gy - 24, "À cuire", gfx_rgb(0x40, 0x40, 0x40));
-    wct(bx, gy - 24, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
-    int cx = gx, cy = gy;
-    if (g_furnace.in_n > 0) item_cell(cx, cy, 36, g_furnace.in_id, g_furnace.in_n, 0);
-    else mc_slot(cx, cy, 36);
-    int ox = cx + 120;
-    int res = Furnace::result_of(g_furnace.in_id);
-    if (res) item_cell(ox, cy, 36, res, g_furnace.smelted > 99 ? 99 : g_furnace.smelted, 0);
-    else mc_slot(ox, cy, 36);
-    /* arrow between input and result */
-    gfx_fill(cx + 46, cy + 17, 66, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 11, 8, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 13, 6, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 15, 4, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 17, 8, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 19, 4, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 21, 6, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    gfx_fill(cx + 104, cy + 23, 8, 2, gfx_rgb(0x8B, 0x8B, 0x8B));
-    /* cooking progress: inset bar, orange fill from the left */
-    int barx = cx, bary = cy + 52, barw = 156;
-    mc_slot(barx, bary, 14);
-    gfx_fill(barx + 2, bary + 2, barw - 4, 10, gfx_rgb(0x3A, 0x3A, 0x3A));
-    int pr = g_furnace.progress * (barw - 4) / WC_COOK_TICKS;
-    if (pr > 0) gfx_fill(barx + 2, bary + 2, pr, 10, gfx_rgb(0xF0, 0x9A, 0x28));
-    char fl[32]; int n = 0;
-    scat(fl, sizeof fl, &n, "Charbon : ");
-    int v = g_inv.count(WC_I_COAL);
-    if (v >= 10) fl[n++] = (char)('0' + (v / 10) % 10);
-    fl[n++] = (char)('0' + v % 10);
-    fl[n] = 0;
-    wct(gx, bary + 24, fl, gfx_rgb(0x40, 0x40, 0x40));
-    n = 0;
-    scat(fl, sizeof fl, &n, "Feux : ");
-    v = g_furnace.fuel;
-    if (v >= 10) fl[n++] = (char)('0' + (v / 10) % 10);
-    fl[n++] = (char)('0' + v % 10);
-    fl[n] = 0;
-    wct(gx, bary + 44, fl, gfx_rgb(0x40, 0x40, 0x40));
-    /* right column: 15 inventory slots, 5 x 3 */
-    for (int i = 0; i < 15; i++) {
-        int id = g_inv.owned_nth(i);
-        int cxx = bx + (i % 5) * 40, cyy = gy + (i / 5) * 40;
-        int hov = hit(g_mx, g_my, cxx, cyy, 36, 36);
-        if (id > 0) item_cell(cxx, cyy, 36, id, g_inv.count(id), hov);
-        else { mc_slot(cxx, cyy, 36); if (hov) frame2(cxx, cyy, 36, 36, gfx_rgb(0xFF, 0xFF, 0xFF)); }
+    container_layout(0, 0, w, h);
+    {   /* translate the local layout to the window position for drawing */
+        int k;
+        g_px += x; g_py += y;
+        for (k = 0; k < g_nslots; k++) { g_slots[k].x += x; g_slots[k].y += y; }
     }
-    wct(px + 16, py + 330 - 30, "Clic : cuire  Charbon : feu  E : fermer", gfx_rgb(0x50, 0x50, 0x50));
+    int px = g_px, py = g_py;
+    mc_bevel(px, py, 352, 332);
+    const char *title = g_screen == WC_SC_INV ? "Inventaire" :
+                        g_screen == WC_SC_CRAFT ? "Établi" :
+                        g_screen == WC_SC_CHEST ? "Coffre" : "Four";
+    wct(px + 16, py + 12, title, gfx_rgb(0x40, 0x40, 0x40));
+    int i;
+    if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT) {
+        int n = grid_size();
+        int gx = px + 30, gy = py + 62;
+        wct(px + 30 + n * 36 + 4, py + 34, "Fabrication", gfx_rgb(0x40, 0x40, 0x40));
+        const UiSlot *so = slot_find(SK_OUT, 0);
+        if (n == 2) draw_arrow(gx + 2 * 36 + 4, gy + 54);
+        else draw_arrow(gx + 3 * 36 + 4, gy + 90);
+        int oid = 0, on = 0, ri = -1;
+        if (g_craft.match_grid(g_grid_id, g_grid_n, n, &oid, &on, &ri))
+            draw_slot_cell(so, oid, on, 0);
+        else draw_slot_cell(so, 0, 0, 0);
+    }
+    if (g_screen == WC_SC_CHEST) {
+        wct(px + 16, py + 34, "Inventaire", gfx_rgb(0x40, 0x40, 0x40));
+    }
+    if (g_screen == WC_SC_FURNACE) {
+        /* arrow between input and output, flame and cooking bar */
+        uint32_t c = gfx_rgb(0x55, 0x55, 0x55);
+        gfx_fill(px + 112, py + 108, 88, 4, c);
+        gfx_fill(px + 192, py + 100, 4, 20, c);
+        gfx_fill(px + 188, py + 102, 4, 16, c);
+        gfx_fill(px + 184, py + 104, 4, 12, c);
+        gfx_fill(px + 180, py + 106, 4, 8, c);
+        mc_slot(px + 112, py + 118, 10);
+        gfx_fill(px + 114, py + 120, 84, 6, gfx_rgb(0x3A, 0x3A, 0x3A));
+        int pr = g_furnace.progress * 84 / WC_COOK_TICKS;
+        if (pr > 0) gfx_fill(px + 114, py + 120, pr, 6, gfx_rgb(0xF0, 0x9A, 0x28));
+        if (g_furnace.fuel > 0) gfx_fill(px + 76, py + 164, 12, 6, gfx_rgb(0xF0, 0x9A, 0x28));
+    }
+    for (i = 0; i < g_nslots; i++) {
+        const UiSlot *s = &g_slots[i];
+        int id, n;
+        slot_get(s, &id, &n);
+        int sel = 0;
+        if (s->kind == SK_INV && s->idx >= 27 && s->idx - 27 == g_inv.sel) sel = 1;
+        draw_slot_cell(s, id, n, sel);
+    }
+    /* stack held by the mouse */
+    if (g_cur_id > 0) {
+        int sz = 36;
+        item_cell(g_mx - sz / 2, g_my - sz / 2, sz, g_cur_id, g_cur_n, 0);
+    }
+    const char *foot = "Clic droit : 1 objet   Glisser : deplacer   E : fermer";
+    wct_ell(px + 8, py + 338, foot, 336, gfx_rgb(0xE8, 0xE8, 0xE8));
+    {   /* back to client-relative coordinates for hit tests */
+        int k;
+        g_px -= x; g_py -= y;
+        for (k = 0; k < g_nslots; k++) { g_slots[k].x -= x; g_slots[k].y -= y; }
+    }
 }
 
 /* ---- HUD --------------------------------------------------------------- */
@@ -724,9 +827,9 @@ static void draw_hud(int x, int y, int w, int h, int health, int hunger, int nig
          * interior (9 x 40) exactly, with no double line between two slots */
         gfx_fill(sx + 38, sy, 2, 40, gfx_rgb(0x2E, 0x2E, 0x2E));
         gfx_fill(sx, sy + 38, 40, 2, gfx_rgb(0x2E, 0x2E, 0x2E));
-        int id = g_inv.hotbar[i];
+        int id = g_inv.hotbar_item(i);
         if (id > 0) wincraft_draw_item_icon(id, sx + 4, sy + 4, 32);
-        int cnt = id > 0 ? g_inv.count(id) : 0;
+        int cnt = id > 0 ? g_inv.hotbar_count(i) : 0;
         if (cnt > 1) {
             char num[8]; int n = 0; int v = cnt; char t[8]; int tn = 0;
             while (v > 0 && tn < 7) { t[tn++] = (char)('0' + v % 10); v /= 10; }
@@ -761,19 +864,22 @@ void wcui_init(void)
     g_return_screen = WC_SC_TITLE;
 }
 
-void wcui_reset_kit(void) { g_inv.give_kit(); }
+void wcui_reset_kit(void)
+{
+    g_inv.give_kit();
+    g_chest.clear();
+    g_furnace.clear();
+    for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
+    g_cur_id = 0; g_cur_n = 0;
+    g_drag_on = 0; g_drag_from = -1;
+}
 int wcui_inv_total(void)
 {
     int t = 0;
-    for (int i = 1; i < WC_ITEM_COUNT; i++) t += g_inv.counts[i];
+    for (int i = 1; i < WC_ITEM_COUNT; i++) t += g_inv.count(i);
     return t;
 }
-int wcui_chest_total(void)
-{
-    int t = 0;
-    for (int i = 1; i < WC_ITEM_COUNT; i++) t += g_chest.counts[i];
-    return t;
-}
+int wcui_chest_total(void) { return g_chest.total(); }
 int wcui_furnace_smelted(void) { return g_furnace.smelted; }
 void wcui_set_biome(const char *name)
 {
@@ -794,10 +900,10 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     case WC_SC_OPTIONS: draw_options(x, y, w, h); break;
     case WC_SC_PAUSE: draw_pause(x, y, w, h); break;
     case WC_SC_DEAD: draw_dead(x, y, w, h); break;
-    case WC_SC_INV: draw_inventory(x, y, w, h); break;
-    case WC_SC_CRAFT: draw_crafting(x, y, w, h); break;
-    case WC_SC_CHEST: draw_chest(x, y, w, h); break;
-    case WC_SC_FURNACE: draw_furnace(x, y, w, h); break;
+    case WC_SC_INV: g_screen = WC_SC_INV; draw_container(x, y, w, h); break;
+    case WC_SC_CRAFT: g_screen = WC_SC_CRAFT; draw_container(x, y, w, h); break;
+    case WC_SC_CHEST: g_screen = WC_SC_CHEST; draw_container(x, y, w, h); break;
+    case WC_SC_FURNACE: g_screen = WC_SC_FURNACE; draw_container(x, y, w, h); break;
     default: break;
     }
 }
@@ -876,91 +982,19 @@ int wcui_click(int mx, int my, int button, int x, int y, int w, int h)
         if (hit(mx, my, bx, by + bh + gap, bw, bh)) return WC_ACT_DEAD_TITLE;
         return WC_ACT_NONE;
     }
-    if (g_screen == WC_SC_INV) {
-        int rx, ix, iy;
-        inv_geom(x, y, w, h, &rx, &ix, &iy);
-        for (int i = 0; i < 27; i++) {
-            int id = g_inv.owned_nth(i);
-            int cx = ix + 16 + (i % 9) * 36, cy = iy + 170 + (i / 9) * 36;
-            if (id > 0 && hit(mx, my, cx, cy, 36, 36)) {
-                g_act_arg = id;
-                return WC_ACT_INV_ITEM;
-            }
+    if (g_screen == WC_SC_INV || g_screen == WC_SC_CRAFT || g_screen == WC_SC_CHEST ||
+        g_screen == WC_SC_FURNACE) {
+        container_layout(x, y, w, h);
+        int idx = slot_at(mx, my);
+        if (idx < 0) return WC_ACT_NONE;
+        int crafted = act_slot(&g_slots[idx], button == 2);
+        if (!crafted && g_cur_id != 0 && g_slots[idx].kind != SK_OUT) {
+            /* a press that picked up a stack may start a drag-and-drop */
+            g_drag_on = 1; g_drag_from = idx; g_drag_right = button == 2;
+        } else {
+            g_drag_on = 0; g_drag_from = -1;
         }
-        int row = 0;
-        for (int i = 0; i < g_craft.n && row < 7; i++) {
-            if (g_craft.r[i].table_only) continue;
-            int yy = iy + 44 + row * 36;
-            if (hit(mx, my, rx + 12, yy, 270, 36)) {
-                g_act_arg = i;
-                return WC_ACT_CRAFT_RECIPE;
-            }
-            row++;
-        }
-        for (int i = 0; i < WC_HOTBAR_N; i++) {
-            int cx = ix + 16 + i * 36;
-            if (hit(mx, my, cx, iy + 286, 36, 36)) { g_act_arg = i; return WC_ACT_HOTBAR; }
-        }
-        return WC_ACT_NONE;
-    }
-    if (g_screen == WC_SC_CRAFT) {
-        int pw = 420, ph = 492;
-        int px = x + (w - pw) / 2, py = y + (h - ph) / 2;
-        for (int i = 0; i < g_craft.n && i < 12; i++) {
-            int yy = py + 42 + i * 36;
-            if (hit(mx, my, px + 16, yy, pw - 32, 36)) { g_act_arg = i; return WC_ACT_CRAFT_RECIPE; }
-        }
-        return WC_ACT_NONE;
-    }
-    if (g_screen == WC_SC_CHEST) {
-        int px, py;
-        chest_geom(x, y, w, h, &px, &py);
-        int colw = 166;
-        int gx = px + 16, gy = py + 72;
-        for (int pass = 0; pass < 2; pass++) {
-            int bx = pass ? gx + colw + 16 : gx;
-            for (int i = 0; i < 12; i++) {
-                int id = 0;
-                if (!pass) {
-                    int k = i;
-                    for (int t = 1; t < WC_ITEM_COUNT; t++)
-                        if (g_chest.count(t) > 0) { if (k == 0) { id = t; break; } k--; }
-                } else id = g_inv.owned_nth(i);
-                int cx = bx + (i % 4) * 40;
-                int cy = gy + (i / 4) * 40;
-                if (id > 0 && hit(mx, my, cx, cy, 36, 36)) {
-                    if (pass == 0) {
-                        int moved = g_chest.withdraw(g_inv, id, 16);
-                        slog_item("chest withdraw ", id);
-                        (void)moved;
-                    } else {
-                        g_chest.deposit(g_inv, id, 16);
-                        slog_item("chest deposit ", id);
-                    }
-                    return WC_ACT_NONE;
-                }
-            }
-        }
-        return WC_ACT_NONE;
-    }
-    if (g_screen == WC_SC_FURNACE) {
-        int px, py;
-        furnace_geom(x, y, w, h, &px, &py);
-        int gx = px + 16, gy = py + 72;
-        int bx = gx + 222;
-        for (int i = 0; i < 15; i++) {
-            int id = g_inv.owned_nth(i);
-            if (id <= 0) continue;
-            int cxx = bx + (i % 5) * 40, cyy = gy + (i / 5) * 40;
-            if (!hit(mx, my, cxx, cyy, 36, 36)) continue;
-            if (Furnace::result_of(id)) {
-                if (g_furnace.deposit(g_inv, id, 16) > 0) slog_item("furnace deposit ", id);
-            } else if (Furnace::fuel_of(id)) {
-                if (g_furnace.add_fuel(g_inv, 8) > 0) slog_item("furnace fuel ", id);
-            }
-            return WC_ACT_NONE;
-        }
-        return WC_ACT_NONE;
+        return crafted ? WC_ACT_CRAFT_RECIPE : WC_ACT_NONE;
     }
     return WC_ACT_NONE;
 }
@@ -969,41 +1003,34 @@ int wcui_action_arg(void) { return g_act_arg; }
 
 int wcui_try_craft(int idx)
 {
-    int oid = 0, on = 0;
-    if (!g_craft.craft(g_inv, idx, &oid, &on)) {
-        char b[96]; int n = 0;
-        scat(b, sizeof b, &n, "craft refused ");
-        scat(b, sizeof b, &n, (idx >= 0 && idx < g_craft.n) ? g_craft.r[idx].name : "?");
-        wincraft_log(b);
-        return 0;
-    }
-    char b[96]; int n = 0;
-    scat(b, sizeof b, &n, "crafted ");
-    scat(b, sizeof b, &n, g_craft.r[idx].name);
-    wincraft_log(b);
-    return 1;
+    (void)idx;
+    return 0;
 }
 
-int wcui_can_craft(int idx) { return g_craft.can(g_inv, idx) ? 1 : 0; }
+int wcui_can_craft(int idx) { (void)idx; return 0; }
 int wcui_recipe_count(void) { return g_craft.n; }
 const char *wcui_recipe_name(int idx) { return (idx >= 0 && idx < g_craft.n) ? g_craft.r[idx].name : ""; }
 
 int  wcui_inv_count(int id) { return g_inv.count(id); }
 void wcui_inv_add(int id, int n) { g_inv.give(id, n); }
 int  wcui_inv_take(int id, int n) { return g_inv.take(id, n) ? 1 : 0; }
-int  wcui_hotbar_item(int i) { return (i >= 0 && i < WC_HOTBAR_N) ? g_inv.hotbar[i] : 0; }
+int  wcui_hotbar_item(int i) { return g_inv.hotbar_item(i); }
 int  wcui_hotbar_sel(void) { return g_inv.sel; }
 void wcui_select_slot(int i) { g_inv.select(i); }
 void wcui_wheel(int d) { g_inv.wheel(d); }
 int  wcui_selected_item(void) { return g_inv.selected_item(); }
 void wcui_select_item_for_slot(int item)
 {
-    int old = g_inv.hotbar[g_inv.sel];
     if (item <= 0 || g_inv.count(item) <= 0) return;
-    /* swap with the slot that already holds it, if any */
-    for (int i = 0; i < WC_HOTBAR_N; i++)
-        if (g_inv.hotbar[i] == item) { g_inv.hotbar[i] = old; g_inv.hotbar[g_inv.sel] = item; return; }
-    g_inv.hotbar[g_inv.sel] = item;
+    int dst = 27 + g_inv.sel;
+    if (g_inv.sid[dst] == item) return;
+    for (int i = 0; i < WC_INV_SLOTS; i++)
+        if (g_inv.sid[i] == item) {
+            int ti = g_inv.sid[dst], tn = g_inv.sn[dst];
+            g_inv.sid[dst] = g_inv.sid[i]; g_inv.sn[dst] = g_inv.sn[i];
+            g_inv.sid[i] = ti; g_inv.sn[i] = tn;
+            return;
+        }
 }
 int wcui_eat_selected(void)
 {
@@ -1018,7 +1045,7 @@ void wcui_chest_clear(void) { g_chest.clear(); }
 int wcui_furnace_tick(int steps)
 {
     int id = g_furnace.in_id;
-    int made = g_furnace.tick(g_inv, steps);
+    int made = g_furnace.tick_to_out(steps);
     for (int i = 0; i < made; i++) {
         int out = Furnace::result_of(id);
         slog_item("furnace smelted ", out ? out : id);
@@ -1043,53 +1070,143 @@ void wcui_opt_set(int dist, int sound, int sens, int fov)
 }
 void wcui_opt_set_sound(int on) { g_opt.sound = on ? 1 : 0; }
 
-/* Export/import the persistent UI state (inventory, hotbar, chest, options)
- * as a flat int32 blob so wincraft.c can append it to the world file. */
-int wcui_export(int *dst, int cap)
+/* Export/import the persistent UI state as a flat int32 blob:
+ * version, 36 inventory slots (id,count), selected hotbar slot, 9 grid slots
+ * (id,count), cursor stack (id,count), 27 chest slots (id,count), furnace
+ * (in_id,in_n,fuel,progress,smelted,out_id,out_n), options (4). */
+static int ui_blob_write(int *dst, int k)
 {
-    int need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
-    if (cap < need || !dst) return 0;
-    int k = 0;
-    for (int i = 0; i < WC_ITEM_COUNT; i++) dst[k++] = g_inv.counts[i];
-    for (int i = 0; i < WC_HOTBAR_N; i++) dst[k++] = g_inv.hotbar[i];
+    dst[k++] = 5;
+    for (int i = 0; i < WC_INV_SLOTS; i++) { dst[k++] = g_inv.sid[i]; dst[k++] = g_inv.sn[i]; }
     dst[k++] = g_inv.sel;
-    for (int i = 0; i < WC_ITEM_COUNT; i++) dst[k++] = g_chest.counts[i];
-    dst[k++] = g_opt.render_distance;
-    dst[k++] = g_opt.sound;
-    dst[k++] = g_opt.sensitivity;
-    dst[k++] = g_opt.fov;
-    dst[k++] = g_furnace.in_id;
-    dst[k++] = g_furnace.in_n;
-    dst[k++] = g_furnace.fuel;
-    dst[k++] = g_furnace.progress;
-    dst[k++] = g_furnace.smelted;
+    for (int i = 0; i < 9; i++) { dst[k++] = g_grid_id[i]; dst[k++] = g_grid_n[i]; }
+    dst[k++] = g_cur_id; dst[k++] = g_cur_n;
+    for (int i = 0; i < WC_CHEST_N; i++) { dst[k++] = g_chest.sid[i]; dst[k++] = g_chest.sn[i]; }
+    dst[k++] = g_furnace.in_id; dst[k++] = g_furnace.in_n;
+    dst[k++] = g_furnace.fuel; dst[k++] = g_furnace.progress; dst[k++] = g_furnace.smelted;
+    dst[k++] = g_furnace.out_id; dst[k++] = g_furnace.out_n;
+    dst[k++] = g_opt.render_distance; dst[k++] = g_opt.sound;
+    dst[k++] = g_opt.sensitivity; dst[k++] = g_opt.fov;
     return k;
 }
-int wcui_import(const int *src, int n)
+static int ui_valid_item(int id) { return id > 0 && id < WC_ITEM_COUNT; }
+int wcui_export(int *dst, int cap)
 {
-    int need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
-    if (n < need || !src) return 0;
-    int k = 0;
-    for (int i = 0; i < WC_ITEM_COUNT; i++) g_inv.counts[i] = src[k++];
-    for (int i = 0; i < WC_HOTBAR_N; i++) g_inv.hotbar[i] = src[k++];
-    g_inv.sel = src[k++];
+    int need = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
+    if (cap < need || !dst) return 0;
+    return ui_blob_write(dst, 0);
+}
+static void ui_fix_state(void)
+{
     if (g_inv.sel < 0 || g_inv.sel >= WC_HOTBAR_N) g_inv.sel = 0;
-    for (int i = 0; i < WC_ITEM_COUNT; i++) g_chest.counts[i] = src[k++];
-    int d = src[k++], s = src[k++], se = src[k++], f = src[k++];
-    wcui_opt_set(d, s, se, f);
-    g_furnace.in_id = src[k++];
-    g_furnace.in_n = src[k++];
-    g_furnace.fuel = src[k++];
-    g_furnace.progress = src[k++];
-    g_furnace.smelted = src[k++];
-    if (g_furnace.in_id < 0 || g_furnace.in_id >= WC_ITEM_COUNT) g_furnace.in_id = 0;
-    if (g_furnace.in_n < 0 || g_furnace.in_n > 16) g_furnace.in_n = 0;
+    for (int i = 0; i < WC_INV_SLOTS; i++) {
+        if (!ui_valid_item(g_inv.sid[i]) || g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; }
+        if (g_inv.sn[i] > WC_STACK_MAX) g_inv.sn[i] = WC_STACK_MAX;
+    }
+    for (int i = 0; i < 9; i++) {
+        if (g_grid_id[i] <= 0 || g_grid_n[i] <= 0) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
+        if (g_grid_n[i] > WC_STACK_MAX) g_grid_n[i] = WC_STACK_MAX;
+    }
+    if (!ui_valid_item(g_cur_id) || g_cur_n <= 0) { g_cur_id = 0; g_cur_n = 0; }
+    for (int i = 0; i < WC_CHEST_N; i++) {
+        if (!ui_valid_item(g_chest.sid[i]) || g_chest.sn[i] <= 0) { g_chest.sid[i] = 0; g_chest.sn[i] = 0; }
+        if (g_chest.sn[i] > WC_STACK_MAX) g_chest.sn[i] = WC_STACK_MAX;
+    }
+    if (!ui_valid_item(g_furnace.in_id) || g_furnace.in_n <= 0) { g_furnace.in_id = 0; g_furnace.in_n = 0; }
     if (g_furnace.fuel < 0 || g_furnace.fuel > 64) g_furnace.fuel = 0;
     if (g_furnace.progress < 0 || g_furnace.progress >= WC_COOK_TICKS) g_furnace.progress = 0;
     if (g_furnace.smelted < 0) g_furnace.smelted = 0;
-    return need;
+    if (!ui_valid_item(g_furnace.out_id) || g_furnace.out_n <= 0) { g_furnace.out_id = 0; g_furnace.out_n = 0; }
 }
-int wcui_export_size(void) { return WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5; }
+static void ui_fix_furnace_tail(int in_id, int in_n, int fuel, int progress, int smelted)
+{
+    g_furnace.in_id = in_id; g_furnace.in_n = in_n;
+    g_furnace.fuel = fuel; g_furnace.progress = progress; g_furnace.smelted = smelted;
+    g_furnace.out_id = 0; g_furnace.out_n = 0;
+    if (g_furnace.in_id < 0 || g_furnace.in_id >= WC_ITEM_COUNT) g_furnace.in_id = 0;
+    if (g_furnace.in_n < 0 || g_furnace.in_n > WC_STACK_MAX) g_furnace.in_n = 0;
+}
+/* convert the old aggregate counts + hotbar ids into real slots */
+static void ui_from_counts(const int *cnt, int cntn, const int *hot, int sel,
+                           int (*map)(int), int oldchest_off_ok)
+{
+    (void)oldchest_off_ok;
+    int counts[WC_ITEM_COUNT];
+    for (int i = 0; i < WC_ITEM_COUNT; i++) counts[i] = i < cntn ? cnt[i] : 0;
+    g_inv.clear();
+    g_inv.sel = (sel >= 0 && sel < WC_HOTBAR_N) ? sel : 0;
+    for (int i = 0; i < 9; i++) {
+        int id = hot ? hot[i] : 0;
+        if (map) id = map(id);
+        if (!ui_valid_item(id)) continue;
+        int n = counts[id];
+        if (n > WC_STACK_MAX) n = WC_STACK_MAX;
+        if (n > 0) { g_inv.sid[27 + i] = id; g_inv.sn[27 + i] = n; counts[id] -= n; }
+    }
+    for (int id = 1; id < WC_ITEM_COUNT; id++) {
+        int n = counts[id];
+        if (n <= 0) continue;
+        while (n > 0) {
+            int put = n > WC_STACK_MAX ? WC_STACK_MAX : n;
+            if (g_inv.give(id, put) > 0) break;
+            n -= put;
+        }
+    }
+}
+int wcui_import(const int *src, int n)
+{
+    if (!src) return 0;
+    int old_need = WC_ITEM_COUNT + WC_HOTBAR_N + 1 + WC_ITEM_COUNT + 4 + 5;
+    int need = 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4;
+    if (n >= need && src[0] == 5) {
+        int k = 1;
+        for (int i = 0; i < WC_INV_SLOTS; i++) { g_inv.sid[i] = src[k++]; g_inv.sn[i] = src[k++]; }
+        g_inv.sel = src[k++];
+        for (int i = 0; i < 9; i++) { g_grid_id[i] = src[k++]; g_grid_n[i] = src[k++]; }
+        g_cur_id = src[k++]; g_cur_n = src[k++];
+        for (int i = 0; i < WC_CHEST_N; i++) { g_chest.sid[i] = src[k++]; g_chest.sn[i] = src[k++]; }
+        g_furnace.in_id = src[k++]; g_furnace.in_n = src[k++];
+        g_furnace.fuel = src[k++]; g_furnace.progress = src[k++]; g_furnace.smelted = src[k++];
+        g_furnace.out_id = src[k++]; g_furnace.out_n = src[k++];
+        int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
+        wcui_opt_set(d, so, se, f);
+        ui_fix_state();
+        return need;
+    }
+    if (n < old_need) return 0;
+    /* legacy aggregate blob (save version 4) */
+    int k = 0;
+    int cnt[WC_ITEM_COUNT], hot[WC_HOTBAR_N], chest[WC_ITEM_COUNT];
+    for (int i = 0; i < WC_ITEM_COUNT; i++) cnt[i] = src[k++];
+    for (int i = 0; i < WC_HOTBAR_N; i++) hot[i] = src[k++];
+    int sel = src[k++];
+    for (int i = 0; i < WC_ITEM_COUNT; i++) chest[i] = src[k++];
+    int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
+    wcui_opt_set(d, so, se, f);
+    int fi = src[k++], fn = src[k++], fu = src[k++], fp = src[k++], fs = src[k++];
+    ui_from_counts(cnt, WC_ITEM_COUNT, hot, sel, 0, 0);
+    g_chest.clear();
+    for (int id = 1; id < WC_ITEM_COUNT; id++) {
+        int left = chest[id];
+        while (left > 0) {
+            int put = left > WC_STACK_MAX ? WC_STACK_MAX : left;
+            int placed = 0;
+            for (int s = 0; s < WC_CHEST_N && put > 0; s++)
+                if (g_chest.sid[s] == 0 || g_chest.sn[s] == 0) {
+                    int q = put > WC_STACK_MAX ? WC_STACK_MAX : put;
+                    g_chest.sid[s] = id; g_chest.sn[s] = q; put -= q; placed += q;
+                }
+            if (!placed) break;
+            left -= placed;
+        }
+    }
+    for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
+    g_cur_id = 0; g_cur_n = 0;
+    ui_fix_furnace_tail(fi, fn, fu, fp, fs);
+    ui_fix_state();
+    return old_need;
+}
+int wcui_export_size(void) { return 1 + WC_INV_SLOTS * 2 + 1 + 18 + 2 + WC_CHEST_N * 2 + 7 + 4; }
 
 /* Save version 3 blob: 45 blocks then the seven non-block items, so every
  * item id from 45 up is four lower than today (four wall torch blocks were
@@ -1104,35 +1221,107 @@ int wcui_import_old(const int *src, int n)
     int need = OLD_ITEMS + WC_HOTBAR_N + 1 + OLD_ITEMS + 4 + 5;
     if (n < need || !src) return 0;
     int k = 0;
+    int cnt[WC_ITEM_COUNT], hot[WC_HOTBAR_N], chest[WC_ITEM_COUNT];
+    for (int i = 0; i < WC_ITEM_COUNT; i++) cnt[i] = 0;
+    for (int i = 0; i < WC_ITEM_COUNT; i++) chest[i] = 0;
     for (int i = 0; i < OLD_ITEMS; i++) {
         int id = wcui_old_item(i);
-        if (id < WC_ITEM_COUNT) g_inv.counts[id] = src[k];
+        if (id < WC_ITEM_COUNT) cnt[id] = src[k];
         k++;
     }
     for (int i = 0; i < WC_HOTBAR_N; i++) {
         int id = wcui_old_item(src[k++]);
-        g_inv.hotbar[i] = (id >= 0 && id < WC_ITEM_COUNT) ? id : 0;
+        hot[i] = (id >= 0 && id < WC_ITEM_COUNT) ? id : 0;
     }
-    g_inv.sel = src[k++];
-    if (g_inv.sel < 0 || g_inv.sel >= WC_HOTBAR_N) g_inv.sel = 0;
+    int sel = src[k++];
     for (int i = 0; i < OLD_ITEMS; i++) {
         int id = wcui_old_item(i);
-        if (id < WC_ITEM_COUNT) g_chest.counts[id] = src[k];
+        if (id < WC_ITEM_COUNT) chest[id] = src[k];
         k++;
     }
-    int d = src[k++], s = src[k++], se = src[k++], f = src[k++];
-    wcui_opt_set(d, s, se, f);
-    g_furnace.in_id = wcui_old_item(src[k++]);
-    g_furnace.in_n = src[k++];
-    g_furnace.fuel = src[k++];
-    g_furnace.progress = src[k++];
-    g_furnace.smelted = src[k++];
-    if (g_furnace.in_id < 0 || g_furnace.in_id >= WC_ITEM_COUNT) g_furnace.in_id = 0;
-    if (g_furnace.in_n < 0 || g_furnace.in_n > 16) g_furnace.in_n = 0;
-    if (g_furnace.fuel < 0 || g_furnace.fuel > 64) g_furnace.fuel = 0;
-    if (g_furnace.progress < 0 || g_furnace.progress >= WC_COOK_TICKS) g_furnace.progress = 0;
-    if (g_furnace.smelted < 0) g_furnace.smelted = 0;
+    for (int i = 0; i < WC_ITEM_COUNT; i++) if (chest[i] < 0) chest[i] = 0;
+    int d = src[k++], so = src[k++], se = src[k++], f = src[k++];
+    wcui_opt_set(d, so, se, f);
+    int fi = wcui_old_item(src[k++]), fn = src[k++], fu = src[k++], fp = src[k++], fs = src[k++];
+    ui_from_counts(cnt, WC_ITEM_COUNT, hot, sel, 0, 0);
+    g_chest.clear();
+    for (int id = 1; id < WC_ITEM_COUNT; id++) {
+        int left = chest[id];
+        while (left > 0) {
+            int put = left > WC_STACK_MAX ? WC_STACK_MAX : left;
+            int placed = 0;
+            for (int s = 0; s < WC_CHEST_N && put > 0; s++)
+                if (g_chest.sid[s] == 0 || g_chest.sn[s] == 0) {
+                    int q = put > WC_STACK_MAX ? WC_STACK_MAX : put;
+                    g_chest.sid[s] = id; g_chest.sn[s] = q; put -= q; placed += q;
+                }
+            if (!placed) break;
+            left -= placed;
+        }
+    }
+    for (int i = 0; i < 9; i++) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
+    g_cur_id = 0; g_cur_n = 0;
+    ui_fix_furnace_tail(fi, fn, fu, fp, fs);
+    ui_fix_state();
     return need;
+}
+
+/* Mouse press inside a container screen: pick / place / craft / start drag.
+ * Returns WC_ACT_CRAFT_RECIPE when the click took a crafting result. */
+int wcui_container_click(int mx, int my, int button, int x, int y, int w, int h)
+{
+    int right = (button == 2);
+    g_mx = mx; g_my = my;
+    container_layout(x, y, w, h);
+    int idx = slot_at(mx, my);
+    if (idx < 0) return WC_ACT_NONE;
+    int crafted = act_slot(&g_slots[idx], right);
+    if (!crafted && g_slots[idx].kind != SK_OUT && g_slots[idx].kind != SK_FFUEL &&
+        g_slots[idx].kind != SK_FIN && g_slots[idx].kind != SK_FOUT) {
+        g_drag_on = 1; g_drag_from = idx; g_drag_right = right;
+    } else {
+        g_drag_on = 0; g_drag_from = -1;
+    }
+    return crafted ? WC_ACT_CRAFT_RECIPE : WC_ACT_NONE;
+}
+
+/* Called from the kernel frame loop while a container screen is open. */
+void wcui_mouse_frame(int mx, int my, int left, int right)
+{
+    g_mx = mx; g_my = my;
+    if (g_drag_on && !left && !right) {
+        g_drag_on = 0;
+        int idx = slot_at(mx, my);
+        if (idx >= 0 && idx != g_drag_from && g_cur_id != 0) {
+            int before_id = g_cur_id, before_n = g_cur_n;
+            act_slot(&g_slots[idx], g_drag_right);
+            if (g_cur_n != before_n || g_cur_id != before_id) slog_item("drag drop ", before_id);
+        } else if (idx >= 0 && idx == g_drag_from) {
+            /* released on the same slot: nothing to do, keep the stack held */
+        }
+        g_drag_from = -1;
+    }
+}
+
+/* Keyboard inside a container screen: 1-9 send the held stack to the hotbar
+ * (or select the hotbar slot when the cursor is empty). */
+void wcui_key(int ch)
+{
+    if (g_screen != WC_SC_INV && g_screen != WC_SC_CRAFT && g_screen != WC_SC_CHEST &&
+        g_screen != WC_SC_FURNACE) return;
+    if (ch >= '1' && ch <= '9') {
+        int i = ch - '1';
+        if (g_cur_id > 0) {
+            int dst = 27 + i;
+            int tid = g_inv.sid[dst], tn = g_inv.sn[dst];
+            g_inv.sid[dst] = g_cur_id; g_inv.sn[dst] = g_cur_n;
+            g_cur_id = tid; g_cur_n = tn;
+            if (g_cur_n <= 0) { g_cur_n = 0; g_cur_id = 0; }
+            slog_item("hotbar slot ", g_inv.sid[dst]);
+        } else {
+            g_inv.select(i);
+        }
+    }
 }
 
 } /* extern "C" */

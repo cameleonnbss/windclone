@@ -1,5 +1,6 @@
-// Host unit test for the WinCraft game classes (inventory, crafting, chest,
-// options). Same header as the kernel interface. SPDX-License-Identifier: MIT
+// Host unit test for the WinCraft game classes (slot inventory, shaped and
+// shapeless crafting grids, chest slots, furnace slots, options).
+// SPDX-License-Identifier: MIT
 extern "C" int printf(const char *fmt, ...);
 #include "../../src/kernel/include/wincraft_logic.hpp"
 
@@ -8,148 +9,137 @@ using namespace wc;
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 
+static void clear_grid(int *id, int *n) { for (int i = 0; i < 9; i++) { id[i] = 0; n[i] = 0; } }
+
 int main()
 {
     Crafting c;
     c.init();
     CHECK(c.n == 12);
-    CHECK(recipe_index(c, WC_B_PLANKS) == 0);
-    CHECK(recipe_index(c, WC_I_WOOD_PICKAXE) == 4);
-    CHECK(recipe_index(c, WC_B_FURNACE) == 6);
-    CHECK(recipe_index(c, WC_B_CHEST) == 7);
-    CHECK(recipe_index(c, WC_B_DOOR) == 11);
-    CHECK(c.r[11].table_only == 1);
-    // step 15: planks from the three new log kinds.
-    {
-        Inventory w;
-        w.give(WC_B_BIRCH_LOG, 1);
-        int id0 = 0, n0 = 0;
-        CHECK(c.craft(w, 8, &id0, &n0) && id0 == WC_B_PLANKS && n0 == 4);
-        w.give(WC_B_SPRUCE_LOG, 1);
-        CHECK(c.craft(w, 9, &id0, &n0) && id0 == WC_B_PLANKS && n0 == 4);
-        w.give(WC_B_ACACIA_LOG, 1);
-        CHECK(c.craft(w, 10, &id0, &n0) && id0 == WC_B_PLANKS && n0 == 4);
-        CHECK(w.count(WC_I_STICK) == 0);
-    }
+    int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
+    // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
     Inventory inv;
+    inv.clear();
+    CHECK(inv.sel == 0 && inv.count(WC_B_OAK_LOG) == 0);
+    inv.give(WC_B_OAK_LOG, 5);
+    CHECK(inv.count(WC_B_OAK_LOG) == 5 && inv.sid[0] == WC_B_OAK_LOG && inv.sn[0] == 5);
+    inv.give(WC_B_OAK_LOG, 60);
+    CHECK(inv.count(WC_B_OAK_LOG) == 65);                      // 64 in slot 0, 1 in slot 1
+    CHECK(inv.sid[0] == WC_B_OAK_LOG && inv.sn[0] == 64 && inv.sn[1] == 1);
+    CHECK(inv.take(WC_B_OAK_LOG, 2) && inv.count(WC_B_OAK_LOG) == 63);
+    CHECK(inv.take_slot(0, 60) && inv.sn[0] == 2 && inv.sn[1] == 1);
+    CHECK(!inv.take_slot(0, 5) && inv.sn[0] == 2);
+    inv.clear();
     inv.give_kit();
-    CHECK(inv.count(WC_B_OAK_LOG) == 7);
-    CHECK(inv.count(WC_B_COBBLESTONE) == 8);
-    CHECK(inv.count(WC_B_CRAFTING_TABLE) == 1);
-    CHECK(inv.count(WC_B_TORCH) == 1);
-    CHECK(inv.count(WC_I_BREAD) == 2);
-    CHECK(inv.count(WC_I_COAL) == 2);
-    CHECK(inv.count(WC_B_IRON_ORE) == 2);
-    CHECK(inv.count(WC_B_SAND) == 2);
+    CHECK(inv.hotbar_item(0) == WC_B_CRAFTING_TABLE && inv.hotbar_count(0) == 1);
+    CHECK(inv.hotbar_item(1) == WC_B_OAK_LOG && inv.hotbar_count(1) == 7);
+    CHECK(inv.hotbar_item(2) == WC_B_TORCH && inv.hotbar_item(3) == WC_I_BREAD);
+    CHECK(inv.hotbar_item(4) == WC_B_COBBLESTONE && inv.hotbar_count(4) == 8);
+    CHECK(inv.hotbar_item(5) == WC_I_COAL && inv.hotbar_item(6) == WC_B_IRON_ORE);
+    CHECK(inv.hotbar_item(7) == WC_B_SAND && inv.hotbar_item(8) == 0);
+    CHECK(inv.count(WC_B_OAK_LOG) == 7 && inv.count(WC_I_COAL) == 2);
     CHECK(inv.selected_item() == WC_B_CRAFTING_TABLE);
+    inv.wheel(1); CHECK(inv.sel == 1 && inv.selected_item() == WC_B_OAK_LOG);
+    inv.wheel(-1); inv.wheel(-1); CHECK(inv.sel == 8);
+    inv.select(2); CHECK(inv.selected_item() == WC_B_TORCH);
+    // 27 storage slots then hotbar: 36 slots total, 9 per row
+    CHECK(sizeof(inv.sid) / sizeof(inv.sid[0]) == 36);
+    inv.clear();
+    inv.give(WC_B_DIRT, 64 * 36 + 1);
+    CHECK(inv.count(WC_B_DIRT) == 64 * 36);                    // 37th stack does not fit
 
-    // 2x2 recipes available from the kit: planks, sticks, crafting table, torch.
-    CHECK(c.can(inv, 0));   // planks from logs
-    CHECK(!c.can(inv, 1));  // sticks need planks first
-    CHECK(!c.can(inv, 2));  // table needs 4 planks
-    CHECK(!c.can(inv, 3));  // torch needs a stick
-    CHECK(!c.can(inv, 4));  // table-only recipes refused without a table
-    CHECK(c.can(inv, 6));   // furnace needs 8 cobblestone, which the kit has
-    CHECK(c.r[4].table_only == 1 && c.r[6].table_only == 1 && c.r[7].table_only == 1);
-    CHECK(c.r[0].table_only == 0 && c.r[3].table_only == 0);
+    // ---- 2x2 grid: shapeless planks from any log --------------------------
+    clear_grid(gid, gn); gid[4] = WC_B_OAK_LOG; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS && on == 4);
+    c.take_grid(gid, gn, 2, ri, 0, 0);
+    CHECK(gid[4] == 0 && gn[4] == 0);
+    clear_grid(gid, gn); gid[0] = WC_B_BIRCH_LOG; gn[0] = 2;   // birch log stack: same planks
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS);
+    clear_grid(gid, gn); gid[0] = WC_B_BIRCH_LOG; gn[0] = 1; gid[4] = WC_B_OAK_LOG; gn[4] = 1;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));          // two kinds of log: no recipe
+    clear_grid(gid, gn); gid[0] = WC_B_OAK_LOG; gn[0] = 1; gid[1] = WC_B_OAK_LOG; gn[1] = 1;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));          // two separate cells: no
+    // a stack of 3 logs still gives one planks craft per click (1 log per craft)
+    clear_grid(gid, gn); gid[0] = WC_B_OAK_LOG; gn[0] = 3;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS && on == 4);
+    c.take_grid(gid, gn, 2, ri, 0, 0);
+    CHECK(gid[0] == WC_B_OAK_LOG && gn[0] == 2);
 
-    int oid = 0, on = 0;
-    CHECK(c.craft(inv, 0, &oid, &on));
-    CHECK(oid == WC_B_PLANKS && on == 4);
-    CHECK(inv.count(WC_B_OAK_LOG) == 6);
-    CHECK(inv.count(WC_B_PLANKS) == 4);
-    CHECK(c.craft(inv, 0, &oid, &on));
-    CHECK(inv.count(WC_B_PLANKS) == 8);
+    // ---- 2x2 grid: shaped recipes -----------------------------------------
+    // sticks: two planks stacked vertically; horizontal is wrong
+    clear_grid(gid, gn); gid[0] = WC_B_PLANKS; gn[0] = 1; gid[1] = WC_B_PLANKS; gn[1] = 1;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    clear_grid(gid, gn); gid[1] = WC_B_PLANKS; gn[1] = 1; gid[4] = WC_B_PLANKS; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_I_STICK && on == 4);
+    c.take_grid(gid, gn, 2, ri, 0, 0);
+    CHECK(gid[1] == 0 && gid[4] == 0 && gn[1] == 0 && gn[4] == 0);
+    // a stack of 2 planks in one cell is not the stick shape
+    clear_grid(gid, gn); gid[0] = WC_B_PLANKS; gn[0] = 2;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    // crafting table: 2x2 filled with planks
+    clear_grid(gid, gn);
+    int sq[4] = { 0, 1, 3, 4 };
+    for (int k = 0; k < 4; k++) { gid[sq[k]] = WC_B_PLANKS; gn[sq[k]] = 1; }
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_CRAFTING_TABLE && on == 1);
+    // torch: coal above stick in the left column (shaped, 1x2)
+    clear_grid(gid, gn); gid[0] = WC_I_COAL; gn[0] = 1; gid[3] = WC_I_STICK; gn[3] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_TORCH && on == 4);
+    // displaced: coal at cell 1, stick at cell 3 (same shape, right column)
+    clear_grid(gid, gn); gid[1] = WC_I_COAL; gn[1] = 1; gid[4] = WC_I_STICK; gn[4] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_TORCH);
+    // wrong order: stick above coal
+    clear_grid(gid, gn); gid[0] = WC_I_STICK; gn[0] = 1; gid[3] = WC_I_COAL; gn[3] = 1;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
 
-    // Sticks, then torch.
-    CHECK(c.craft(inv, 1, &oid, &on));
-    CHECK(inv.count(WC_I_STICK) == 4 && inv.count(WC_B_PLANKS) == 6);
-    CHECK(c.craft(inv, 3, &oid, &on));
-    CHECK(inv.count(WC_B_TORCH) == 5 && inv.count(WC_I_STICK) == 3 && inv.count(WC_I_COAL) == 1);
+    // ---- 3x3 grid: shapes larger than 2x2 are table only ------------------
+    clear_grid(gid, gn);
+    gid[0] = gid[1] = gid[2] = WC_B_PLANKS; gn[0] = gn[1] = gn[2] = 1;
+    gid[4] = gid[7] = WC_I_STICK; gn[4] = gn[7] = 1;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));          // not in the 2x2 grid
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_WOOD_PICKAXE);
+    c.take_grid(gid, gn, 3, ri, 0, 0);
+    for (int k = 0; k < 9; k++) CHECK(gid[k] == 0 && gn[k] == 0);
+    // furnace: 8 cobblestone ring around an empty centre
+    clear_grid(gid, gn);
+    for (int k = 0; k < 9; k++) if (k != 4) { gid[k] = WC_B_COBBLESTONE; gn[k] = 1; }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_FURNACE);
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));          // ring cannot fit 2x2
+    // chest: 8 planks ring; centre filled is wrong
+    clear_grid(gid, gn);
+    for (int k = 0; k < 9; k++) if (k != 4) { gid[k] = WC_B_PLANKS; gn[k] = 1; }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_CHEST);
+    gid[4] = WC_B_PLANKS; gn[4] = 1;
+    CHECK(!c.match_grid(gid, gn, 3, &oid, &on, &ri));
+    // door: 2x3 planks (table only)
+    clear_grid(gid, gn);
+    for (int r = 0; r < 3; r++) for (int col = 0; col < 2; col++) { gid[r * 3 + col] = WC_B_PLANKS; gn[r * 3 + col] = 1; }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_DOOR && on == 3);
+    // sword: planks diagonal, stick at bottom right (table only)
+    clear_grid(gid, gn); gid[0] = WC_B_PLANKS; gn[0] = 1; gid[4] = WC_B_PLANKS; gn[4] = 1; gid[8] = WC_I_STICK; gn[8] = 1;
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_WOOD_SWORD);
+    // empty grid never matches
+    clear_grid(gid, gn);
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    CHECK(!c.match_grid(gid, gn, 3, &oid, &on, &ri));
+    // recipe availability helper still counts what the inventory can make
+    inv.clear(); inv.give(WC_B_OAK_LOG, 1);
+    CHECK(c.available(inv, 0) >= 1);                           // planks from the log
+    inv.clear(); inv.give(WC_B_COBBLESTONE, 8);
+    CHECK(c.available(inv, 0) == 0);                           // furnace needs a table
+    CHECK(c.available(inv, 1) >= 1);
 
-    // Crafting table only recipe: wood pickaxe (3 planks + 2 sticks).
-    CHECK(c.craft(inv, 4, &oid, &on));
-    CHECK(oid == WC_I_WOOD_PICKAXE && on == 1);
-    CHECK(inv.count(WC_B_PLANKS) == 3 && inv.count(WC_I_STICK) == 1);
-
-    // Wood sword needs 2 planks + 1 stick: works, then nothing left for furnace.
-    CHECK(c.craft(inv, 5, &oid, &on));
-    CHECK(inv.count(WC_B_PLANKS) == 1 && inv.count(WC_I_STICK) == 0);
-    CHECK(!c.craft(inv, 5, &oid, &on));        // refused now
-    CHECK(c.craft(inv, 6, &oid, &on));         // furnace from 8 cobblestone
-    CHECK(inv.count(WC_B_FURNACE) == 1 && inv.count(WC_B_COBBLESTONE) == 0);
-    CHECK(!c.craft(inv, 7, &oid, &on));        // chest needs 8 planks
-    inv.give(WC_B_PLANKS, 7);
-    CHECK(c.craft(inv, 7, &oid, &on));
-    CHECK(inv.count(WC_B_CHEST) == 1);
-
-    // Door: 6 planks for 3 doors, crafting table only (step 4).
-    inv.give(WC_B_PLANKS, 6);
-    CHECK(c.craft(inv, 11, &oid, &on));
-    CHECK(oid == WC_B_DOOR && on == 3);
-    CHECK(inv.count(WC_B_DOOR) == 3 && inv.count(WC_B_PLANKS) == 0);
-
-    // available() with and without a table.
-    Inventory fresh;
-    fresh.give_kit();
-    int no_table = c.available(fresh, 0);
-    int with_table = c.available(fresh, 1);
-    CHECK(no_table == 1);              // planks only (table recipe listed but not craftable yet)
-    CHECK(with_table >= no_table);
-
-    // Hotbar: give fills empty slots, select/wheel wrap, take clears the slot.
-    CHECK(inv.hotbar[0] == WC_B_CRAFTING_TABLE);
-    int slot_before = inv.sel;
-    inv.select(0);
-    inv.wheel(-1);
-    CHECK(inv.sel == WC_HOTBAR_N - 1);
-    inv.wheel(1);
-    CHECK(inv.sel == 0);
-    inv.select(slot_before);
-    inv.select(99);                    // out of range ignored
-    CHECK(inv.sel == slot_before);
-    int wood_pick_slot = -1, free_slots = 0;
-    for (int i = 0; i < WC_HOTBAR_N; i++) {
-        if (inv.hotbar[i] == WC_I_WOOD_PICKAXE) wood_pick_slot = i;
-        if (inv.hotbar[i] == 0) free_slots++;
-    }
-    CHECK(inv.count(WC_I_WOOD_PICKAXE) == 1);
-    CHECK(wood_pick_slot >= 0 || free_slots == 0);   // in the hotbar unless all 9 slots are taken
-    CHECK(inv.take(WC_B_TORCH, inv.count(WC_B_TORCH)));
-    for (int i = 0; i < WC_HOTBAR_N; i++) CHECK(inv.hotbar[i] != WC_B_TORCH);
-    CHECK(!inv.take(WC_B_TORCH, 1));
-
-    // owned_nth lists every owned item once in id order.
-    int prev = 0, seen = 0;
-    for (int i = 0; i < WC_ITEM_COUNT; i++) {
-        int id = inv.owned_nth(i);
-        if (!id) break;
-        CHECK(id > prev);
-        CHECK(inv.count(id) > 0);
-        prev = id; seen++;
-    }
-    int owned = 0;
-    for (int i = 1; i < WC_ITEM_COUNT; i++) if (inv.count(i) > 0) owned++;
-    CHECK(seen == owned);
-
-    // Chest deposit / withdraw.
+    // ---- chest: 27 slots, stack counts ------------------------------------
     ChestStore ch;
     ch.clear();
-    Inventory pinv;
-    pinv.clear();
-    pinv.give(WC_B_COBBLESTONE, 10);
-    ch.deposit(pinv, WC_B_COBBLESTONE, 6);
-    CHECK(ch.count(WC_B_COBBLESTONE) == 6 && pinv.count(WC_B_COBBLESTONE) == 4);
-    CHECK(ch.withdraw(pinv, WC_B_COBBLESTONE, 4) == 4);
-    CHECK(ch.count(WC_B_COBBLESTONE) == 2 && pinv.count(WC_B_COBBLESTONE) == 8);
-    CHECK(ch.withdraw(pinv, WC_B_COBBLESTONE, 99) == 2);
-    CHECK(ch.count(WC_B_COBBLESTONE) == 0);
-    ch.deposit(pinv, 0, 3);            // invalid ids are ignored
-    ch.deposit(pinv, WC_ITEM_COUNT, 3);
+    CHECK(ch.count(WC_B_DIRT) == 0 && ch.total() == 0 && ch.sid[0] == 0);
+    ch.sid[0] = WC_B_DIRT; ch.sn[0] = 12;
+    ch.sid[1] = WC_B_DIRT; ch.sn[1] = 4;
+    ch.sid[2] = WC_B_SAND; ch.sn[2] = 3;
+    CHECK(ch.count(WC_B_DIRT) == 16 && ch.count(WC_B_SAND) == 3 && ch.total() == 19);
     CHECK(ch.count(0) == 0);
 
-    // Furnace: only smeltable input, one stack at a time, coal is fuel.
+    // ---- furnace: input slot, fuel slot, output slot ----------------------
     CHECK(Furnace::result_of(WC_B_IRON_ORE) == WC_I_IRON_INGOT);
     CHECK(Furnace::result_of(WC_B_GOLD_ORE) == WC_I_GOLD_INGOT);
     CHECK(Furnace::result_of(WC_B_SAND) == WC_B_GLASS);
@@ -157,26 +147,25 @@ int main()
     CHECK(Furnace::result_of(WC_B_DIRT) == 0);
     Furnace f;
     f.clear();
-    Inventory finv;
-    finv.clear();
-    finv.give(WC_B_IRON_ORE, 3);
-    finv.give(WC_I_COAL, 1);
-    finv.give(WC_B_SAND, 2);
-    CHECK(f.deposit(finv, WC_B_DIRT, 1) == 0);           // not smeltable
-    CHECK(f.deposit(finv, WC_B_IRON_ORE, 16) == 3);
-    CHECK(f.in_id == WC_B_IRON_ORE && f.in_n == 3 && finv.count(WC_B_IRON_ORE) == 0);
-    CHECK(f.deposit(finv, WC_B_SAND, 1) == 0);            // input stack already full of another item
-    CHECK(f.add_fuel(finv, 8) == 1 && f.fuel == 8 && finv.count(WC_I_COAL) == 0);
-    CHECK(f.tick(finv, 10) == 0 && f.progress == 10);
-    CHECK(f.tick(finv, WC_COOK_TICKS - 10) == 1);         // first ingot after one full cook
-    CHECK(finv.count(WC_I_IRON_INGOT) == 1 && f.in_n == 2 && f.fuel == 7 && f.progress == 0);
-    CHECK(f.tick(finv, WC_COOK_TICKS * 4) == 2);          // the two left, then fuel runs out
-    CHECK(finv.count(WC_I_IRON_INGOT) == 3 && f.in_n == 0 && f.in_id == 0 && f.smelted == 3);
-    CHECK(f.tick(finv, 50) == 0);                         // nothing left to cook
-    CHECK(f.deposit(finv, WC_B_SAND, 2) == 2 && f.in_id == WC_B_SAND && f.in_n == 2);
-    CHECK(f.add_fuel(finv, 1) == 0 && f.fuel == 5);       // no coal left: fuel unchanged
-    CHECK(f.tick(finv, WC_COOK_TICKS * 2) == 2);          // two glass from the remaining fuel
-    CHECK(finv.count(WC_B_GLASS) == 2 && f.fuel == 3 && f.smelted == 5);
+    CHECK(f.deposit_stack(WC_B_DIRT, 1) == 0);                 // not smeltable
+    CHECK(f.deposit_stack(WC_B_IRON_ORE, 3) == 3);
+    CHECK(f.in_id == WC_B_IRON_ORE && f.in_n == 3);
+    CHECK(f.deposit_stack(WC_B_SAND, 1) == 0);                 // input holds another item
+    CHECK(f.add_fuel_items(WC_B_IRON_ORE, 1) == 0);            // not fuel
+    CHECK(f.add_fuel_items(WC_I_COAL, 1) == 1 && f.fuel == 8);
+    CHECK(f.tick_to_out(10) == 0 && f.progress == 10 && f.out_n == 0);
+    CHECK(f.tick_to_out(WC_COOK_TICKS - 10) == 1);             // first ingot in the output slot
+    CHECK(f.out_id == WC_I_IRON_INGOT && f.out_n == 1 && f.in_n == 2 && f.fuel == 7 && f.progress == 0);
+    CHECK(f.tick_to_out(WC_COOK_TICKS * 4) == 2);              // the two left, then fuel runs out
+    CHECK(f.out_n == 3 && f.in_n == 0 && f.in_id == 0 && f.smelted == 3);
+    CHECK(f.tick_to_out(50) == 0);                             // nothing left to cook
+    // output slot full blocks cooking until the player takes the output
+    f.clear();
+    CHECK(f.deposit_stack(WC_B_SAND, 1) == 1 && f.add_fuel_items(WC_I_COAL, 1) == 1);
+    f.out_id = WC_B_GLASS; f.out_n = 64;
+    CHECK(f.tick_to_out(WC_COOK_TICKS) == 0 && f.in_n == 1 && f.progress == 0);
+    f.out_n = 63;
+    CHECK(f.tick_to_out(WC_COOK_TICKS) == 1 && f.out_n == 64 && f.in_n == 0 && f.smelted == 1);
 
     // Mining: hardness gives the hold time, the wood pickaxe speeds hard blocks.
     CHECK(mine_ticks(-1, 0) == -1);              // bedrock: never breaks
