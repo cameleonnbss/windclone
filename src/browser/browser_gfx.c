@@ -18,6 +18,9 @@
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #include "gfxfont.h"
 #include "browser_layout.h"
+#include "../../vendor/gumbo/gumbo.h"
+#include "gumbo_port.h"
+int strcasecmp(const char *a, const char *b);
 
 #define GFX_W 612
 #define GFX_H 368
@@ -4302,6 +4305,7 @@ static void g_log_modern(void)
     /* Appended last so existing readers of the prefix (… fontface=N items=M
      * h=H) keep matching the same positions. */
     p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
+    p = g_log_txt(p, " html5=gumbo");
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -4309,7 +4313,7 @@ static void g_log_modern(void)
 static void g_frame_reset(void)
 {
     g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
-    gd_n = 0; gd_txt_n = 0; gd_attr_n = 0;
+    gd_n = 0; gd_txt_n = 0; gd_attr_n = 1; gd_attr[0] = 0;
     g_pending_n = 0;
     g_css_links_n = 0;
     g_page_h = 0;
@@ -4399,7 +4403,7 @@ static const char *g_tag_end(const char *p)
     return p;
 }
 
-static void g_build_dom(const char *s, int len)
+static void g_build_dom_legacy(const char *s, int len)
 {
     static int stack[GD_DEPTH];
     int sp = 0;
@@ -4601,6 +4605,208 @@ static void g_build_dom(const char *s, int len)
         gd[k].field = (int16_t)(fseq < BR_FIELD_MAX ? fseq : -1);
         fseq++;
     }
+}
+
+
+/* --- Gumbo HTML5 tree builder ----------------------------------------
+ * The page bytes are parsed by the vendored gumbo-parser (Apache-2.0)
+ * instead of the hand-written tag scanner kept as g_build_dom_legacy.
+ * The resulting HTML5 tree is copied into the existing DOM pool; CSS
+ * cascade, layout and paint below stay WindClone code. */
+static void g_gumbo_tag_name(const GumboNode *node, char *nm, int cap)
+{
+    const GumboElement *el = &node->v.element;
+    const char *t = gumbo_normalized_tagname(el->tag);
+    if (!t || !t[0]) {
+        const char *d = el->original_tag.data;
+        int n = (int)el->original_tag.length;
+        int i = 0;
+        if (n > 0 && d[0] == '<') i = 1;
+        if (n > 1 && d[0] == '<' && d[1] == '/') i = 2;
+        int o = 0;
+        while (i < n && o < cap - 1 && d[i] != ' ' && d[i] != '\t' && d[i] != '\n' &&
+               d[i] != '\r' && d[i] != '/' && d[i] != '>') {
+            char c = d[i++];
+            if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+            nm[o++] = c;
+        }
+        nm[o] = '\0';
+        if (o == 0) {
+            const char *u = "unknown";
+            o = 0;
+            while (u[o] && o < cap - 1) { nm[o] = u[o]; o++; }
+            nm[o] = '\0';
+        }
+        return;
+    }
+    int o = 0;
+    while (t[o] && o < cap - 1) {
+        char c = t[o];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        nm[o] = c;
+        o++;
+    }
+    nm[o] = '\0';
+}
+
+static void g_gumbo_attrs(int ni, const GumboElement *el)
+{
+    if (ni < 0) return;
+    char raw[640];
+    int o = 0;
+    int cap = (int)sizeof raw;
+    const GumboVector *av = &el->attributes;
+    for (unsigned i = 0; i < av->length; i++) {
+        const GumboAttribute *a = (const GumboAttribute *)av->data[i];
+        const char *an = a->name ? a->name : "";
+        const char *val = a->value ? a->value : "";
+        char q = '\"';
+        for (const char *p = val; *p; p++) if (*p == '\"') { q = '\''; break; }
+        if (o < cap - 1) raw[o++] = ' ';
+        for (const char *p = an; *p && o < cap - 1; p++) raw[o++] = *p;
+        if (o < cap - 1) raw[o++] = '=';
+        if (o < cap - 1) raw[o++] = q;
+        for (const char *p = val; *p && o < cap - 1; p++) {
+            if (*p == q) raw[o++] = ' ';
+            else raw[o++] = *p;
+        }
+        if (o < cap - 1) raw[o++] = q;
+        if (strcasecmp(an, "style") == 0 && val[0]) {
+            int l = slen(val); if (l > 300) l = 300;
+            gd[ni].style_off = (uint16_t)gd_attr_store(val, l);
+        } else if (strcasecmp(an, "id") == 0 && val[0]) {
+            int l = slen(val); if (l > 60) l = 60;
+            gd[ni].id_off = (uint16_t)gd_attr_store(val, l);
+        } else if (strcasecmp(an, "class") == 0 && val[0]) {
+            int l = slen(val); if (l > 120) l = 120;
+            gd[ni].cls_off = (uint16_t)gd_attr_store(val, l);
+        } else if (strcasecmp(an, "href") == 0 && val[0]) {
+            int l = slen(val); if (l > 300) l = 300;
+            gd[ni].href_off = (uint16_t)gd_attr_store(val, l);
+        } else if (strcasecmp(an, "src") == 0 && val[0]) {
+            int l = slen(val); if (l > 300) l = 300;
+            gd[ni].src_off = (uint16_t)gd_attr_store(val, l);
+        } else if (strcasecmp(an, "alt") == 0 && val[0]) {
+            int l = slen(val); if (l > 100) l = 100;
+            gd[ni].alt_off = (uint16_t)gd_attr_store(val, l);
+        }
+    }
+    raw[o] = '\0';
+    if (o > 0) {
+        int off = gd_attr_store(raw, o);
+        gd[ni].aoff = (uint32_t)off;
+        gd[ni].alen = (uint16_t)o;
+    }
+}
+
+static void g_gumbo_walk(const GumboNode *node, int par, int depth, int no_text)
+{
+    if (!node || depth > GD_DEPTH) return;
+    if (node->type == GUMBO_NODE_DOCUMENT) {
+        const GumboVector *cv = &node->v.document.children;
+        for (unsigned i = 0; i < cv->length; i++)
+            g_gumbo_walk((const GumboNode *)cv->data[i], par, depth + 1, no_text);
+        return;
+    }
+    if (node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_TEMPLATE) {
+        const GumboElement *el = &node->v.element;
+        char nm[16];
+        g_gumbo_tag_name(node, nm, (int)sizeof nm);
+        int ni = gd_new(1, nm, slen(nm), par);
+        if (ni < 0) return;
+        g_gumbo_attrs(ni, el);
+        if (seq(nm, "link")) {
+            char rel[32], href[BR_URL_MAX], res[BR_URL_MAX];
+            rel[0] = href[0] = '\0';
+            gd_get_attr(ni, "rel", rel, sizeof rel);
+            gd_get_attr(ni, "href", href, sizeof href);
+            int cssrel = 0;
+            for (const char *q = rel; *q && !cssrel; q++) {
+                int k = 0;
+                while (k < 10 && q[k]) {
+                    char a = q[k];
+                    if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+                    if (a != "stylesheet"[k]) break;
+                    k++;
+                }
+                if (k == 10) cssrel = 1;
+            }
+            if (cssrel && href[0] && g_css_links_n < GCSS_LINKS) {
+                resolve_link(href, res);
+                if (starts(res, "http://") || starts(res, "https://")) {
+                    int dup = 0;
+                    for (int z = 0; z < g_css_links_n; z++)
+                        if (seq(g_css_links[z], res)) { dup = 1; break; }
+                    if (!dup) {
+                        scopy(g_css_links[g_css_links_n], BR_URL_MAX, res);
+                        g_css_links_n++;
+                    }
+                }
+            }
+        }
+        if (seq(nm, "style")) {
+            const GumboVector *cv = &el->children;
+            for (unsigned i = 0; i < cv->length; i++) {
+                const GumboNode *c = (const GumboNode *)cv->data[i];
+                if (c->type != GUMBO_NODE_TEXT && c->type != GUMBO_NODE_CDATA &&
+                    c->type != GUMBO_NODE_WHITESPACE) continue;
+                const char *t = c->v.text.text;
+                if (!t) continue;
+                int l = slen(t);
+                if (l > 48000) l = 48000;
+                if (l > 0) g_css_parse(t, l, 0);
+            }
+            return;
+        }
+        if (seq(nm, "script") || seq(nm, "title") || seq(nm, "noscript") ||
+            seq(nm, "template")) return;
+        int child_no_text = no_text || seq(nm, "head") || seq(nm, "textarea") || seq(nm, "select");
+        const GumboVector *cv = &el->children;
+        for (unsigned i = 0; i < cv->length; i++)
+            g_gumbo_walk((const GumboNode *)cv->data[i], ni, depth + 1, child_no_text);
+        return;
+    }
+    if (node->type == GUMBO_NODE_TEXT || node->type == GUMBO_NODE_CDATA ||
+        node->type == GUMBO_NODE_WHITESPACE) {
+        if (no_text || par < 0 || gd[par].type != 1) return;
+        const char *t = node->v.text.text;
+        if (!t) return;
+        int l = slen(t);
+        if (l > 0) gd_text(par, t, l);
+    }
+}
+
+static void g_build_dom(const char *s, int len)
+{
+    int fseq = 0;
+    wc_gumbo_reset();
+    GumboOptions opts = kGumboDefaultOptions;
+    opts.allocator = wc_gumbo_alloc;
+    opts.deallocator = wc_gumbo_free;
+    opts.userdata = 0;
+    opts.max_errors = 0;
+    GumboOutput *out = gumbo_parse_with_options(&opts, s, (size_t)len);
+    if (!out) {
+        wc_gumbo_reset();
+        g_build_dom_legacy(s, len);
+        return;
+    }
+    gd_root = gd_new(1, "document", 8, -1);
+    g_gumbo_walk(out->document, gd_root, 0, 0);
+    gumbo_destroy_output(&opts, out);
+    /* Fill input field indices the same way the text renderer counts fields. */
+    for (int k = 0; k < gd_n; k++) {
+        if (gd[k].type != 1 || !gd_tag_is(k, "input")) continue;
+        char type[20];
+        type[0] = '\0';
+        gd_get_attr(k, "type", type, sizeof type);
+        if (gf_ci_eq_n(type, "hidden", 6) || gf_ci_eq_n(type, "submit", 6) ||
+            gf_ci_eq_n(type, "button", 6) || gf_ci_eq_n(type, "reset", 5))
+            continue;
+        gd[k].field = (int16_t)(fseq < BR_FIELD_MAX ? fseq : -1);
+        fseq++;
+    }
+    wc_gumbo_reset();
 }
 
 static void g_layout_page(void)
