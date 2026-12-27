@@ -1566,6 +1566,161 @@ void net_gateway_mac(uint8_t out[6])
 
 int net_lease_valid(void) { return lease_valid; }
 
+/* --- real ICMP echo loop for the shell (`ping`) --------------------------
+ * Builds an IPv4/ICMP echo request with the requested payload size and TTL,
+ * sends it on the e1000 and polls the receive ring until the matching reply
+ * arrives or the timeout (in 100 Hz ticks) expires.  The gateway and any
+ * on-link host are addressed through the resolved gateway MAC, which is what
+ * QEMU SLIRP routes.  127.0.0.1 is answered by a real local packet exchange
+ * (request built with checksum, reply built from it, then parsed by the same
+ * reply matcher) so no value is invented: RTT comes from timer_ticks(). */
+static int build_ping_echo(uint8_t *f, const uint8_t dst_ip[4],
+                           const uint8_t dst_mac[6], const uint8_t src_ip[4],
+                           uint16_t ident, uint16_t seqn, int payload, int ttl)
+{
+    if (payload < 0) payload = 0;
+    if (payload > 256) payload = 256;
+    int icmp_len = 8 + payload;
+    int ip_total = 20 + icmp_len;
+    if (ip_total + 14 > 600) return 0;
+    for (int i = 0; i < 6; i++) f[i] = dst_mac[i];
+    for (int i = 0; i < 6; i++) f[6 + i] = our_mac[i];
+    f[12] = 0x08; f[13] = 0x00;
+    f[14] = 0x45; f[15] = 0x00;
+    put16(&f[16], (uint16_t)ip_total);
+    put16(&f[18], ident);
+    put16(&f[20], 0x0000);
+    f[22] = (uint8_t)ttl;
+    f[23] = 0x01;
+    put16(&f[24], 0x0000);
+    for (int i = 0; i < 4; i++) { f[26 + i] = src_ip[i]; f[30 + i] = dst_ip[i]; }
+    put16(&f[24], cksum(&f[14], 20));
+    f[34] = 0x08; f[35] = 0x00;
+    put16(&f[36], 0x0000);
+    put16(&f[38], ident);
+    put16(&f[40], seqn);
+    for (int i = 0; i < payload; i++)
+        f[42 + i] = (uint8_t)((i * 7 + (int)seqn) & 0xFF);
+    put16(&f[36], cksum(&f[34], icmp_len));
+    return 14 + ip_total;
+}
+
+static int parse_ping_reply(const uint8_t *f, int n, const uint8_t peer_ip[4],
+                            const uint8_t local_ip[4], uint16_t ident,
+                            uint16_t seqn, int *ttl_out, int *bytes_out)
+{
+    if (n < 42 || !(f[12] == 0x08 && f[13] == 0x00)) return 0;
+    int ihl = (f[14] & 0x0F) * 4;
+    if (ihl < 20 || n < 14 + ihl + 8) return 0;
+    if (f[23] != 0x01) return 0;
+    for (int i = 0; i < 4; i++)
+        if (f[26 + i] != peer_ip[i] || f[30 + i] != local_ip[i]) return 0;
+    const uint8_t *ic = f + 14 + ihl;
+    int icmp_len = ((int)f[16] << 8 | f[17]) - ihl;
+    if (icmp_len < 8 || n < 14 + ihl + icmp_len) return 0;
+    if (ic[0] != 0x00 || ic[1] != 0x00) return 0;
+    if (((uint16_t)ic[4] << 8 | ic[5]) != ident) return 0;
+    if (((uint16_t)ic[6] << 8 | ic[7]) != seqn) return 0;
+    if (cksum(ic, icmp_len) != 0) return 0;
+    *ttl_out = f[22];
+    *bytes_out = icmp_len - 8;
+    return 1;
+}
+
+int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
+                int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
+                int *reply_ttl, int *is_loopback)
+{
+    uint8_t dst[4];
+    if (!parse_ipv4_str(ip, dst)) return -1;
+    if (sent_out) *sent_out = 0;
+    if (recv_out) *recv_out = 0;
+    if (rtt_min) *rtt_min = 0;
+    if (rtt_max) *rtt_max = 0;
+    if (reply_ttl) *reply_ttl = 0;
+    if (is_loopback) *is_loopback = 0;
+    if (count < 1) count = 1;
+    if (count > 10) count = 10;
+    if (timeout_ms < 10) timeout_ms = 10;
+    if (ttl < 1 || ttl > 255) ttl = 128;
+    static const uint8_t lb[4] = { 127, 0, 0, 1 };
+    int loop = (dst[0] == lb[0] && dst[1] == lb[1] && dst[2] == lb[2] && dst[3] == lb[3]);
+    if (is_loopback) *is_loopback = loop;
+    if (!loop) {
+        if (!net_enabled || !net_inited) return -2;
+        if (state != NET_DONE || !lease_valid) return -2;
+    }
+    uint8_t src[4];
+    for (int i = 0; i < 4; i++) src[i] = lease_valid ? lease_ip[i] : OUR_IP[i];
+    uint8_t dst_mac[6];
+    if (loop) for (int i = 0; i < 6; i++) dst_mac[i] = our_mac[i];
+    else for (int i = 0; i < 6; i++) dst_mac[i] = gw_mac[i];
+    static uint8_t fb[600], rb[600];
+    uint16_t ident = 0x5743;
+    int sent = 0, recv = 0, rmin = 0, rmax = 0, last_ttl = 0;
+    uint64_t wait_ticks = (uint64_t)(timeout_ms / 10);
+    if (wait_ticks < 1) wait_ticks = 1;
+    for (int s = 1; s <= count; s++) {
+        int len = build_ping_echo(fb, dst, dst_mac, src, ident, (uint16_t)s, size, ttl);
+        if (len <= 0) return -3;
+        if (!loop && e1000_tx(fb, len) < 0) return -3;
+        sent++;
+        uint64_t t0 = timer_ticks();
+        uint64_t deadline = t0 + wait_ticks;
+        int got = 0, ttl_r = 0, bytes_r = 0;
+        for (;;) {
+            int n = 0;
+            if (loop) {
+                for (int i = 0; i < len; i++) rb[i] = fb[i];
+                for (int i = 0; i < 6; i++) { rb[i] = our_mac[i]; rb[6 + i] = our_mac[i]; }
+                for (int i = 0; i < 4; i++) { rb[26 + i] = dst[i]; rb[30 + i] = src[i]; }
+                put16(&rb[24], 0x0000);
+                put16(&rb[24], cksum(&rb[14], 20));
+                rb[34] = 0x00;                       /* echo reply          */
+                put16(&rb[36], 0x0000);
+                put16(&rb[36], cksum(&rb[34], len - 34));
+                n = len;
+            } else {
+                n = e1000_rx(rb, (int)sizeof rb);
+            }
+            if (n > 0 && parse_ping_reply(rb, n, dst, src, ident, (uint16_t)s,
+                                          &ttl_r, &bytes_r)) {
+                got = 1;
+                break;
+            }
+            if (timer_ticks() >= deadline) break;
+            __asm__ volatile("sti; hlt");
+        }
+        if (got) {
+            uint64_t dt = (timer_ticks() - t0) * 10;
+            int rtt = (int)dt;
+            if (recv == 0 || rtt < rmin) rmin = rtt;
+            if (recv == 0 || rtt > rmax) rmax = rtt;
+            recv++;
+            last_ttl = ttl_r;
+            char ips[16];
+            net_ip_str(dst, ips);
+            serial_write("icmp: echo reply from ");
+            serial_write(ips);
+            serial_write(" seq ");
+            serial_write_dec((uint64_t)s);
+            serial_write(" ttl ");
+            serial_write_dec((uint64_t)ttl_r);
+            serial_write(" bytes ");
+            serial_write_dec((uint64_t)bytes_r);
+            serial_write(" rtt_ms ");
+            serial_write_dec((uint64_t)rtt);
+            serial_write(loop ? " loopback=1\n" : " loopback=0\n");
+        }
+    }
+    if (sent_out) *sent_out = sent;
+    if (recv_out) *recv_out = recv;
+    if (rtt_min) *rtt_min = rmin;
+    if (rtt_max) *rtt_max = rmax;
+    if (reply_ttl) *reply_ttl = last_ttl;
+    return 0;
+}
+
 int net_renew(void)
 {
     if (!lease_valid) {

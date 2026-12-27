@@ -111,7 +111,17 @@ void net_status_info(struct wc_net_status *out);
  * lease actually bound by a server ACK: address, netmask, gateway, DNS server,
  * lease duration and age in seconds. net_lease_valid() is 0 until the ACK has
  * arrived (ipconfig shows that honestly instead of a hard-coded address). */
-int          net_lease_valid(void);
+/* Real ICMP echo loop used by the shell `ping` builtin.  Sends `count` IPv4
+ * echo requests to the dotted-quad `ip`, pumps e1000_rx itself (the caller is
+ * the shell, so the idle loop is not running), and reports sent/recv counts,
+ * RTT bounds in milliseconds, the reply TTL and whether the target was the
+ * kernel loopback (127.0.0.1).  Returns 0 on success, -1 bad address, -2 no
+ * lease/network not ready, -3 transmit refused. */
+int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
+                int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
+                int *reply_ttl, int *is_loopback);
+
+int net_lease_valid(void);
 /* Renew the current lease: gives the machine a new address in the same
  * subnet, keeps mask/gateway/DNS, and logs the old and new addresses. */
 int          net_renew(void);

@@ -314,13 +314,68 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `rootfs/tmp/lot12b.bat`, scénario `lot12` (deux boots) vert, capture
   `captures/cmd-lot12.png`.
 
-### Limites des lots 7 à 12
+### Limites des lots 7 à 12 (mises à jour par le lot 13)
 
-- `set /a` reste en entier 32 bits ; pas de `set /a` sur les chaînes.
-- `xcopy`/`robocopy` ne copient pas les attributs ni les dates de création
-  (la date de modification est conservée) ; `/D:JJ-MM-AAAA` à la française
-  n'est pas accepté, seul `AAAA-MM-JJ` l'est.
-- `findstr /R` ne gère ni `\{n,m\}`, ni les classes POSIX, ni `\<`/`\>`.
-- `reg` : pas de `REG_BINARY`/`REG_MULTI_SZ`, pas de suppression d'une clé
-  entière ; `reg query` sans `/v` liste les valeurs de la clé.
-- `ping` ne contacte aucun hôte et n'a pas de temporisation réelle.
+- `set /a` est passé en 64 bits au lot 13 ; pas de `set /a` sur les chaînes.
+- `xcopy` copie désormais les attributs (lot 13) ; `robocopy` ne les copie
+  toujours pas ; `/D:JJ-MM-AAAA` à la française n'est pas accepté, seul
+  `AAAA-MM-JJ` l'est.
+- `findstr /R` gère `\{n,m\}` depuis le lot 13 ; ni classes POSIX, ni
+  `\<`/`\>`.
+- `reg` gère `REG_BINARY`/`REG_MULTI_SZ` depuis le lot 13 ; pas de
+  suppression d'une clé entière ; `reg query` sans `/v` liste les valeurs.
+- `ping` contacte réellement la pile réseau depuis le lot 13.
+
+## Lot 13 — cmd.exe : rejeu des lots 1 à 6, manques comblés, nouvelles commandes (0.1.639)
+
+- Rejeu QEMU des scénarios `lot1` à `lot6` sur l'ISO 0.1.639 : `set /p` est
+  de nouveau intercepté après la redirection (`lot1`), le journal `xcopy`
+  utilise les chemins résolus sans `/` initial (`lot2`, `lot4`), `for /f`
+  sur commande ouvre `/tmp/_forf.tmp` avec un chemin terminé par NUL (`lot5`).
+- `set /a` : arithmétique 64 bits signée (`4294967296+1`, `1<<40`,
+  `-4294967297`), décalage jusqu'à 63, `LLONG_MIN` imprimé correctement.
+- `reg` : `REG_BINARY` (hexadécimal contigu, `hex:` à l'export/import) et
+  `REG_MULTI_SZ` (chaînes séparées par `;`, export `hex(7):`), types
+  conservés dans les ruches `'4'`/`'7'` et relus après redémarrage.
+- `findstr /R` : quantificateurs `{n}`, `{n,}`, `{n,m}`, `+`, `?`.
+- `xcopy` : copie `hidden`, `readonly`, `system`, `archive` (fichiers et
+  dossiers), options `/A` (archive seulement) et `/M` (archive puis efface le
+  bit source), journal `... attr=1 a=X m=Y`.
+- `ping` réel : écho ICMP par `net_ping_ip()` dans la pile réseau (E1000 +
+  SLIRP pour `10.0.2.2`, boucle locale noyau pour `127.0.0.1`), temporisation
+  et taille réelles, journal `icmp: echo reply ... loopback=0/1` et
+  `shell: ping real ...`. Les noms DNS sont refusés explicitement
+  (`reason=dns-unsupported`, code 1) car aucun résolveur n'est encore câblé.
+- Nouvelles commandes : `tar` (enveloppe `/bin/tar`, chemins cmd traduits en
+  VFS, `-cf`, `-tf`, `-xf`, `-C`), `curl` (HTTP/HTTPS synchrone via la pile
+  réseau, `-o`, `-s`, code retour 1 sur HTTP >= 400 ou erreur), `where`
+  (recherche dans `/bin` et le dossier courant), `comp` (comparaison
+  octet par octet, code 1 + décalage si différent), `tree`, `fc`, `timeout`
+  (`/t` réel, `/nobreak`), `start`, `assoc` et `ftype` (tables persistantes
+  `/assoc.hive` et `/ftype.hive`, 32 entrées, lignes brutes).
+- Interpréteur : `setlocal`/`endlocal` (pile d'environnement et d'options,
+  `setlocal enabledelayedexpansion`), expansion retardée `!var!` dans les
+  boucles, `shift` (décalage de `%1`..`%9`, journal
+  `shell: batch shift args now %1=...`), `call :label` (simple et imbriqué,
+  retour par `goto :eof` ou `exit /b`).
+- Preuves : scripts `rootfs/tmp/lot13a.bat`, `lot13b.bat`, `lot13b2.bat`,
+  `lot13c.bat`, `lot13d.bat` ; scénarios `lot13a`, `lot13b` (deux boot),
+  `lot13c`, `lot13d` (serveur HTTP local réel) verts ; captures
+  `captures/cmd-lot13a.png` à `captures/cmd-lot13d.png` et recaptures
+  `captures/cmd-lot1.png` à `cmd-lot6.png`.
+
+### Limites restantes du lot 13
+
+- `ping` n'accepte que des adresses IPv4 littérales ou `localhost` ; pas de
+  résolution DNS, pas d'options `-i`/`-f`/`-6`.
+- `curl` : pas de redirections automatiques (`-L`), pas de reprise, pas de
+  verbes autres que GET, pas de proxy ; HTTPS dépend de la pile TLS existante
+  et n'a pas été prouvé localement faute de serveur TLS de test.
+- `tar` dépend de `/bin/tar` ; pas de compression gzip/bzip2, pas d'options
+  `-z`/`-j` au-delà de ce que fait `/bin/tar`.
+- `assoc`/`ftype` : listes plafonnées à 32 entrées chacune ; `ftype` stocke
+  la commande telle quelle sans validation de l'exécutable cible.
+- `shift /n` et les paramètres `%*`/`%~` combinés à `shift` ne sont pas
+  gérés ; `shift` décale d'un rang.
+- `setlocal` n'isole pas le répertoire courant (seulement variables et
+  expansion retardée).
