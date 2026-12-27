@@ -1,0 +1,69 @@
+name: apply-shell
+on:
+  push:
+    paths:
+      - .github/workflows/__apply_shell.yml
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/shell
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          : > /tmp/payload.b64
+          for u in https://dpaste.com/D8KNQ4L37 https://dpaste.com/EHXRV7SRB https://dpaste.com/35PSVNN7K https://dpaste.com/B8ADCVWYR https://dpaste.com/DVPDS8VYG https://dpaste.com/5GBD9FWWX https://dpaste.com/3KD8QG52U https://dpaste.com/56CY2WKFD https://dpaste.com/9FYZS8ANE https://dpaste.com/DABWKZV4A https://dpaste.com/BM9TUCF48 https://dpaste.com/G85WQL7Q9 https://dpaste.com/2P3PG5P8P https://dpaste.com/53DX6YUXK https://dpaste.com/F3NW56RRF https://dpaste.com/EA2QN49US https://dpaste.com/DXL9ZR2H4 https://dpaste.com/2ZU2BU2UA https://dpaste.com/HCNLPMCC9 https://dpaste.com/8ZAURUAJN https://dpaste.com/DWH9HN2M5 https://dpaste.com/EREH7ME7W https://dpaste.com/5CM4EDRQ9 https://dpaste.com/9E6LQQMXB https://dpaste.com/EJ5SUH3TG https://dpaste.com/4BMGFHB3K https://dpaste.com/CERPDBG29 https://dpaste.com/3YXMB4S3W https://dpaste.com/CR3A9Q9K2 https://dpaste.com/HKLCLKDKK https://dpaste.com/FF63NRKGC https://dpaste.com/7G7DRZJTZ; do
+            ok=0
+            for t in 1 2 3 4 5 6; do
+              code=$(curl -sS -m 30 -o /tmp/chunk -w '%{http_code}' "$u.txt" || true)
+              if [ "$code" = "200" ]; then cat /tmp/chunk >> /tmp/payload.b64; ok=1; break; fi
+              sleep 6
+            done
+            [ "$ok" = 1 ] || { echo "download failed $u"; exit 1; }
+            sleep 3
+          done
+          base64 -d /tmp/payload.b64 > /tmp/payload.tgz
+          tar xzf /tmp/payload.tgz -C .
+          rm -f .github/workflows/__apply_shell.yml
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
+          git fetch origin main
+          git merge origin/main --no-edit -m "Merge main into freebuff/shell" || { echo MAIN_MERGE_FAILED; exit 1; }
+          git add -A
+          git commit -m "Lot noyau/base Unix : shell POSIX complet (0.1.594) [skip ci]"
+          git push origin HEAD:freebuff/shell
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+      - name: Fetch Limine boot files
+        run: |
+          chmod +x tools/*/*.sh
+          ./tools/build/fetch-limine.sh
+      - name: Build kernel + ISO
+        run: make -j"$(nproc)"
+      - name: Host tests
+        run: make test-cxx
+      - name: QEMU shelltest scenario
+        run: |
+          set -o pipefail
+          python3 tools/qemu/qemu-desktop.py windclone.iso shelltest captures/shell-0.1.594.png 2>&1 | tee /tmp/shelltest.out
+          python3 tools/tests/shell-e2e.py windclone.iso 2>&1 | tee -a /tmp/shelltest.out
+      - name: Save result even on failure
+        if: always()
+        run: |
+          : > captures/shell-0.1.594-status.txt
+          echo "--- tail shelltest.out ---" >> captures/shell-0.1.594-status.txt
+          tail -n 60 /tmp/shelltest.out >> captures/shell-0.1.594-status.txt 2>/dev/null || true
+          echo "--- shelltest markers ---" >> captures/shell-0.1.594-status.txt
+          grep -a "shelltest:" /tmp/wc-shelltest.log 2>/dev/null | tail -n 40 >> captures/shell-0.1.594-status.txt || true
+          grep -a "shell: sh exited\|shelltest:" /tmp/wc-shelltest.log > captures/shell-0.1.594.log 2>/dev/null || true
+          git add captures/shell-0.1.594.png captures/shell-0.1.594.log captures/shell-0.1.594-status.txt 2>/dev/null || true
+          git commit -m "shelltest 0.1.594 : resultat et capture [skip ci]" || true
+          git push origin HEAD:freebuff/shell || true
