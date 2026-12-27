@@ -272,7 +272,7 @@ WindClone serial console online (COM1)
 initrd: /tmp/lot3.bat (375 bytes)
 initrd: /tmp/shelltest.sh (2424 bytes)
 initrd: /tmp/menu.bat (466 bytes)
-initrd: /tmp/texttest.sh (2885 bytes)
+initrd: /tmp/texttest.sh (2871 bytes)
 initrd: /tmp/backup.bat (294 bytes)
 initrd: /tmp/input.txt (6 bytes)
 initrd: /tmp/lot1.bat (919 bytes)
@@ -352,17 +352,17 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-perf: tsc 2453 kHz/1000 calibrated over 50 ms
-perf: boot pmm 8.661 ms (+8.661 ms)
-perf: boot paging 9.976 ms (+1.314 ms)
-perf: boot gfx 10.414 ms (+0.437 ms)
-perf: boot heap 11.359 ms (+0.944 ms)
-perf: boot interrupts 15.665 ms (+4.306 ms)
-perf: boot initrd 30.060 ms (+14.395 ms)
-perf: boot vfs 42.293 ms (+12.233 ms)
-perf: boot disk 45.171 ms (+2.877 ms)
-perf: boot total 48.236 ms
-rtc: hardware clock 05:37:19 24h bcd
+perf: tsc 2350 kHz/1000 calibrated over 50 ms
+perf: boot pmm 9.374 ms (+9.374 ms)
+perf: boot paging 10.871 ms (+1.496 ms)
+perf: boot gfx 11.366 ms (+0.495 ms)
+perf: boot heap 12.454 ms (+1.087 ms)
+perf: boot interrupts 17.342 ms (+4.888 ms)
+perf: boot initrd 33.219 ms (+15.876 ms)
+perf: boot vfs 46.863 ms (+13.644 ms)
+perf: boot disk 50.011 ms (+3.148 ms)
+perf: boot total 53.337 ms
+rtc: hardware clock 05:37:20 24h bcd
 rtc: date day 21 month 8 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -421,9 +421,6 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
 keyboard: key decoded end-to-end
 profile: /users/user
 profile: /users/user
@@ -455,6 +452,9 @@ WindClone serial console online (COM1)
 wm: oobe complete user=user
 wm: oobe session user=user
 gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 3
@@ -556,15 +556,15 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 1699 cycles/call
-asmbench: memcpy 64B x4096 = 72 cycles/call
-asmbench: memset 4096B x256 = 975 cycles/call
-asmbench: strlen 255B x4096 = 190 cycles/call
-asmbench: ctxcopy 176B x4096 = 95 cycles/call
+asmbench: memcpy 4096B x128 = 1751 cycles/call
+asmbench: memcpy 64B x4096 = 69 cycles/call
+asmbench: memset 4096B x256 = 1055 cycles/call
+asmbench: strlen 255B x4096 = 183 cycles/call
+asmbench: ctxcopy 176B x4096 = 98 cycles/call
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 958 bytes loaded, 288 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 675 cycles/call (SYS_TICKS, asm fast path)
-asmbench: lang 20000 calls = 1031 cycles/call (SYS_LANG, full C path)
+asmbench: ticks 20000 calls = 704 cycles/call (SYS_TICKS, asm fast path)
+asmbench: lang 20000 calls = 1036 cycles/call (SYS_LANG, full C path)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
@@ -634,10 +634,10 @@ WindClone serial console online (COM1)
 WindClone system report
 hostname: windclone
 kernel: Linux version 0.1.595 (WindClone Unix) #1 SMP x86_64
-uptime: 1.48 s
+uptime: 1.49 s
 memory: 253272 kB total, 241632 kB free
 report saved: /tmp/sysinfo.txt 160 bytes
-PYTEST sysinfo: windclone uptime 1.48 version ok True
+PYTEST sysinfo: windclone uptime 1.49 version ok True
 PYTEST mem: 253272 kB 241632 kB
 proc: forked pid 9 from 2
 WindClone system report
@@ -680,7 +680,7 @@ WindClone serial console online (COM1)
 ----------------------------------------
 Host        : windclone
 Kernel      : Linux version 0.1.595 (WindClone Unix) #1 SMP x86_64
-Uptime      : 1.60 s
+Uptime      : 1.61 s
 Processes   : 3
 Memory total: 253272 kB
 Memory free : 241632 kB
@@ -826,31 +826,31 @@ WindClone serial console online (COM1)
 shell: reaped pid 34 code 7
 sched: all processes exited
 step: adoption ok (an orphan is re-parented and its exit code comes back)
-perf: boot pmm 8.661 ms (+8.661 ms)
-perf: boot paging 9.976 ms (+1.314 ms)
-perf: boot gfx 10.414 ms (+0.437 ms)
-perf: boot heap 11.359 ms (+0.944 ms)
-perf: boot interrupts 15.665 ms (+4.306 ms)
-perf: boot initrd 30.060 ms (+14.395 ms)
-perf: boot vfs 42.293 ms (+12.233 ms)
-perf: boot disk 45.171 ms (+2.877 ms)
-perf: boot rtc 48.488 ms (+3.317 ms)
-perf: boot mouse 49.168 ms (+0.680 ms)
-perf: boot shell-init 49.898 ms (+0.729 ms)
-perf: boot backbuffer 50.521 ms (+0.622 ms)
-perf: boot desktop 104.487 ms (+53.966 ms)
-perf: boot icons 107.727 ms (+3.240 ms)
-perf: boot e1000 110.311 ms (+2.583 ms)
-perf: boot audio 110.489 ms (+0.177 ms)
-perf: boot net 110.664 ms (+0.174 ms)
-perf: boot dns 110.684 ms (+0.020 ms)
-perf: boot rand 111.693 ms (+1.008 ms)
-perf: boot bench 131.646 ms (+19.953 ms)
-perf: boot demo 2294.109 ms (+2162.463 ms)
-perf: boot total 2295.366 ms
-perf: syscalls=21800 heap_live=6328272 heap_peak=6328272 heap_mapped=6496256 heap_used=6496256 heap_allocs=10 heap_frees=6 heap_blocks=7 ctx=67 ctx_avg=130698 cycles
-perf: pmm_free=61121 procs=0 frames=7 frame_avg=13 ms frame_max=15 ms
-perf: bench text_ui=400 reps 12 ms text8=400 reps 6 ms flip=8x320x200 0 ms
+perf: boot pmm 9.374 ms (+9.374 ms)
+perf: boot paging 10.871 ms (+1.496 ms)
+perf: boot gfx 11.366 ms (+0.495 ms)
+perf: boot heap 12.454 ms (+1.087 ms)
+perf: boot interrupts 17.342 ms (+4.888 ms)
+perf: boot initrd 33.219 ms (+15.876 ms)
+perf: boot vfs 46.863 ms (+13.644 ms)
+perf: boot disk 50.011 ms (+3.148 ms)
+perf: boot rtc 53.615 ms (+3.603 ms)
+perf: boot mouse 54.371 ms (+0.756 ms)
+perf: boot shell-init 55.183 ms (+0.812 ms)
+perf: boot backbuffer 55.923 ms (+0.739 ms)
+perf: boot desktop 114.317 ms (+58.394 ms)
+perf: boot icons 117.763 ms (+3.446 ms)
+perf: boot e1000 120.547 ms (+2.783 ms)
+perf: boot audio 120.722 ms (+0.174 ms)
+perf: boot net 120.910 ms (+0.187 ms)
+perf: boot dns 120.931 ms (+0.020 ms)
+perf: boot rand 121.939 ms (+1.008 ms)
+perf: boot bench 143.763 ms (+21.824 ms)
+perf: boot demo 2396.536 ms (+2252.772 ms)
+perf: boot total 2397.855 ms
+perf: syscalls=21800 heap_live=6328272 heap_peak=6328272 heap_mapped=6496256 heap_used=6496256 heap_allocs=10 heap_frees=6 heap_blocks=7 ctx=67 ctx_avg=107637 cycles
+perf: pmm_free=61121 procs=0 frames=7 frame_avg=14 ms frame_max=16 ms
+perf: bench text_ui=400 reps 13 ms text8=400 reps 7 ms flip=8x320x200 1 ms
 boot: startup demo complete
 arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
 gfx: flip 3 rects, 228384 px
@@ -952,12 +952,14 @@ WindClone serial console online (COM1)
 wm: cursor resize 4
 gfx: flip 3 rects, 23184 px
 wm: frame painted
+wm: cursor resize 0
+gfx: flip 3 rects, 23184 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
 uptime: 7s (ticks 722)
-wm: cursor resize 0
-gfx: flip 3 rects, 23184 px
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -966,10 +968,10 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -985,10 +987,10 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 uptime: 8s (ticks 822)
 gfx: flip 2 rects, 384 px
@@ -1005,12 +1007,12 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
 gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 3 rects, 15584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 5
@@ -1028,8 +1030,6 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
 wm: frame painted
-gfx: flip 3 rects, 15584 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
 wm: frame painted
@@ -1041,7 +1041,17 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
 wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1099,26 +1109,20 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
 wm: window closed
 wm: start x 421
 wm: taskbar buttons win:2
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1134,10 +1138,10 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 uptime: 11s (ticks 1122)
 gfx: flip 2 rects, 384 px
@@ -1154,10 +1158,10 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1174,17 +1178,17 @@ WindClone serial console online (COM1)
 uptime: 12s (ticks 1222)
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 17
 wm: frame painted
-gfx: flip 2 rects, 384 px
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
@@ -1195,6 +1199,8 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
@@ -1209,18 +1215,24 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
 wm: frame painted
 wm: window raised pid 0
 wm: window closing 'C:\Windows\System32\cmd.exe'
 wm: window closing
 gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 11
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1286,27 +1298,23 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
 wm: window closed
 wm: start x 444
 wm: taskbar buttons
 wm: tray apps 0
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1324,10 +1332,10 @@ WindClone serial console online (COM1)
 log ring (most recent): wm: window closing | wm: window closed | wm: window closing | wm: window closed
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1343,10 +1351,10 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1363,10 +1371,10 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1384,8 +1392,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 uptime: 17s (ticks 1722)
 gfx: flip 1 rects, 786432 px [ambient]
@@ -1404,6 +1410,8 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 10
 wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 11
 wm: frame painted
@@ -1412,8 +1420,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
@@ -1428,6 +1434,8 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
 wm: frame painted
@@ -1436,8 +1444,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
@@ -1452,17 +1458,17 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 20
 wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 19
 wm: frame painted
 uptime: 20s (ticks 2022)
-log ring (most recent): key: 't' down (sc 0x14) | key: 'm' down (sc 0x32) | key: 'p' down (sc 0x19) | key: '/' down (sc 0x35)
+log ring (most recent): key: 'm' down (sc 0x32) | key: 'p' down (sc 0x19) | key: '/' down (sc 0x35) | key: 't' down (sc 0x14)
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 17
@@ -1477,6 +1483,8 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
@@ -1485,8 +1493,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
@@ -1501,6 +1507,8 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 10
 wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
 wm: frame painted
@@ -1510,8 +1518,6 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
 wm: frame painted
-gfx: flip 3 rects, 228384 px
-wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
 wm: frame painted
@@ -1519,9 +1525,6 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
 wm: frame painted
 shell: running 'sh' from the prompt
 proc: spawned /bin/sh as pid 35, pages 373, entry 0x40f6c0, prio 0, level 1, quantum 4t
@@ -1612,11 +1615,11 @@ WindClone serial console online (COM1)
 texttest: sed_inplace ok
 proc: forked pid 85 from 35
 proc: forked pid 86 from 85
-proc: forked pid 87 from 86
-proc: forked pid 88 from 85
-proc: forked pid 89 from 88
+proc: forked pid 87 from 85
+proc: forked pid 88 from 86
+proc: forked pid 89 from 87
 vfs: released 1 fd(s) for pid 89
-vfs: released 1 fd(s) for pid 88
+vfs: released 1 fd(s) for pid 87
 vfs: released 1 fd(s) for pid 85
 proc: forked pid 90 from 35
 texttest: grep_i ok
@@ -1673,52 +1676,53 @@ WindClone serial console online (COM1)
 proc: forked pid 118 from 35
 proc: forked pid 119 from 118
 proc: forked pid 120 from 118
-proc: forked pid 121 from 118
-proc: forked pid 122 from 119
-proc: forked pid 123 from 120
-proc: forked pid 124 from 121
-vfs: released 1 fd(s) for pid 124
-vfs: released 1 fd(s) for pid 121
+proc: forked pid 121 from 119
+proc: forked pid 122 from 120
+vfs: released 1 fd(s) for pid 122
+vfs: released 1 fd(s) for pid 120
 vfs: released 1 fd(s) for pid 118
-proc: forked pid 125 from 35
-texttest: grep_r FAIL got=[sort: -,sort: /tmp/ttd/a.txt:needle here,sort: /tmp/ttd/sub/c.txt:needle deep,sort: 2 lines sorted,] want=[/tmp/ttd/a.txt:needle here,/tmp/ttd/sub/c.txt:needle deep,]
-proc: forked pid 126 from 35
-proc: forked pid 127 from 126
+proc: forked pid 123 from 35
+texttest: grep_r ok
+proc: forked pid 124 from 35
+proc: forked pid 125 from 124
+proc: forked pid 126 from 124
+proc: forked pid 127 from 125
 proc: forked pid 128 from 126
-proc: forked pid 129 from 126
-proc: forked pid 130 from 127
-proc: forked pid 131 from 128
-proc: forked pid 132 from 129
-vfs: released 1 fd(s) for pid 132
-vfs: released 1 fd(s) for pid 129
+vfs: released 1 fd(s) for pid 128
 vfs: released 1 fd(s) for pid 126
-proc: forked pid 133 from 35
-texttest: grep_rl FAIL got=[sort: -,sort: /tmp/ttd/a.txt,sort: /tmp/ttd/sub/c.txt,sort: 2 lines sorted,] want=[/tmp/ttd/a.txt,/tmp/ttd/sub/c.txt,]
-proc: forked pid 134 from 35
-proc: forked pid 135 from 134
-proc: forked pid 136 from 134
-proc: forked pid 137 from 135
+vfs: released 1 fd(s) for pid 124
+proc: forked pid 129 from 35
+texttest: grep_rl ok
+proc: forked pid 130 from 35
+proc: forked pid 131 from 130
+proc: forked pid 132 from 130
+proc: forked pid 133 from 131
+proc: forked pid 134 from 132
+vfs: released 1 fd(s) for pid 134
+vfs: released 1 fd(s) for pid 132
+vfs: released 1 fd(s) for pid 130
+proc: forked pid 135 from 35
+texttest: awk_fields ok
+proc: forked pid 136 from 35
+proc: forked pid 137 from 136
 proc: forked pid 138 from 136
+proc: forked pid 139 from 137
+proc: forked pid 140 from 138
+vfs: released 1 fd(s) for pid 140
 vfs: released 1 fd(s) for pid 138
 vfs: released 1 fd(s) for pid 136
-vfs: released 1 fd(s) for pid 134
-proc: forked pid 139 from 35
-texttest: awk_fields ok
-proc: forked pid 140 from 35
-proc: forked pid 141 from 140
-proc: forked pid 142 from 140
-proc: forked pid 143 from 141
+proc: forked pid 141 from 35
+texttest: awk_F ok
+proc: forked pid 142 from 35
+proc: forked pid 143 from 142
 proc: forked pid 144 from 142
+proc: forked pid 145 from 143
+proc: forked pid 146 from 144
+vfs: released 1 fd(s) for pid 146
 vfs: released 1 fd(s) for pid 144
 vfs: released 1 fd(s) for pid 142
-vfs: released 1 fd(s) for pid 140
-proc: forked pid 145 from 35
-texttest: awk_F ok
-proc: forked pid 146 from 35
-sh: pipe failed
-vfs: released 1 fd(s) for pid 146
 proc: forked pid 147 from 35
-texttest: awk_begin_end FAIL got=[] want=[sum=6,total=3,]
+texttest: awk_begin_end ok
 proc: forked pid 148 from 35
 proc: forked pid 149 from 148
 vfs: released 1 fd(s) for pid 149
@@ -1735,26 +1739,31 @@ WindClone serial console online (COM1)
 proc: forked pid 154 from 35
 vfs: released 1 fd(s) for pid 154
 proc: forked pid 155 from 35
-sh: pipe failed
-vfs: released 1 fd(s) for pid 155
-proc: forked pid 156 from 35
-texttest: awk_range FAIL got=[] want=[start,mid,end,]
-proc: forked pid 157 from 35
-proc: forked pid 158 from 157
-awk: no input files, and stdin here is the keyboard
-vfs: released 1 fd(s) for pid 158
+proc: forked pid 156 from 155
+proc: forked pid 157 from 155
+proc: forked pid 158 from 156
+proc: forked pid 159 from 157
+vfs: released 1 fd(s) for pid 159
 vfs: released 1 fd(s) for pid 157
-proc: forked pid 159 from 35
-texttest: awk_vars ok
+vfs: released 1 fd(s) for pid 155
 proc: forked pid 160 from 35
-texttest: 4 FAILURES
+texttest: awk_range ok
+proc: forked pid 161 from 35
+proc: forked pid 162 from 161
+awk: no input files, and stdin here is the keyboard
+vfs: released 1 fd(s) for pid 162
+vfs: released 1 fd(s) for pid 161
+proc: forked pid 163 from 35
+texttest: awk_vars ok
+proc: forked pid 164 from 35
+texttest: ALL OK (24 checks)
 shell: reaped pid 35 code 0
 shell: sh ran and returned
 shell: sh exited with 0
 shell: pipe stage 'sh' pid 35 done
 gfx: flip 3 rects, 228384 px
 wm: frame painted
-uptime: 23s (ticks 2336)
+uptime: 23s (ticks 2323)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
@@ -1773,7 +1782,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
 wm: frame painted
-uptime: 24s (ticks 2436)
+uptime: 24s (ticks 2423)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
 wm: frame painted
@@ -1785,948 +1794,5 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 25s (ticks 2536)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 26s (ticks 2636)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 27s (ticks 2736)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 28s (ticks 2836)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 29s (ticks 2936)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 30s (ticks 3036)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 31s (ticks 3136)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 32s (ticks 3236)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 33s (ticks 3336)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 34s (ticks 3436)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 35s (ticks 3536)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 36s (ticks 3636)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 37s (ticks 3736)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 38s (ticks 3836)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 39s (ticks 3936)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 40s (ticks 4036)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 41s (ticks 4136)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 42s (ticks 4236)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 43s (ticks 4336)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 44s (ticks 4436)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 45s (ticks 4536)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 46s (ticks 4636)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 47s (ticks 4736)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 48s (ticks 4836)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 49s (ticks 4936)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 50s (ticks 5036)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 51s (ticks 5136)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 52s (ticks 5236)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 53s (ticks 5336)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 54s (ticks 5436)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 55s (ticks 5536)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 56s (ticks 5636)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 57s (ticks 5736)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 58s (ticks 5836)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 59s (ticks 5936)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 60s (ticks 6036)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 61s (ticks 6136)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 62s (ticks 6236)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 63s (ticks 6336)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 64s (ticks 6436)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 65s (ticks 6536)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 66s (ticks 6636)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 67s (ticks 6736)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 68s (ticks 6836)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 69s (ticks 6936)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 70s (ticks 7036)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 71s (ticks 7136)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 72s (ticks 7236)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 73s (ticks 7336)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 74s (ticks 7436)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-uptime: 75s (ticks 7536)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 76s (ticks 7636)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-uptime: 77s (ticks 7736)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-uptime: 78s (ticks 7836)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 79s (ticks 7936)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-uptime: 80s (ticks 8036)
-log ring (most recent): key: '.' down (sc 0x34) | key: 's' down (sc 0x1f) | key: 'h' down (sc 0x23) | key: code 10 down (sc 0x1c)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-uptime: 81s (ticks 8136)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 82s (ticks 8236)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
 wm: frame painted
 
