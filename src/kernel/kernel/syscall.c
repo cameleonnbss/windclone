@@ -32,6 +32,7 @@
 
 #include "syscall.h"
 #include "vfs.h"
+#include "mount.h"
 #include "procfs.h"
 #include "usermode.h"
 #include "win32.h"
@@ -1334,6 +1335,55 @@ static int64_t sys_exec(struct syscall_frame *f)
             if (!done)
                 return WC_EINVAL;
             exec_env[envc] = exec_envbuf[envc];
+        }
+    }
+
+    /* #! scripts: run the interpreter with the script path as an extra
+     * argument, as the kernel does on Unix. One optional interpreter argument
+     * is accepted; the line is limited to 126 bytes. */
+    {
+        int sfd = (int)vfs_open(path);
+        if (sfd >= 0) {
+            char line[128];
+            int64_t got = vfs_pread(sfd, line, sizeof line - 1, 0);
+            vfs_close(sfd);
+            if (got >= 2 && line[0] == '#' && line[1] == '!') {
+                int e = 2;
+                while (e < (int)got && line[e] != '\n' && line[e] != '\r') e++;
+                int p0 = 2;
+                while (p0 < e && (line[p0] == ' ' || line[p0] == '\t')) p0++;
+                int p1 = p0;
+                while (p1 < e && line[p1] != ' ' && line[p1] != '\t') p1++;
+                if (p1 <= p0 || p1 - p0 >= USER_PATH_MAX)
+                    return WC_ENOEXEC;
+                static char shebang[3][USER_PATH_MAX];
+                static const char *shebang_argv[USER_ARG_MAX];
+                for (int k = 0; k < p1 - p0; k++) shebang[0][k] = line[p0 + k];
+                shebang[0][p1 - p0] = '\0';
+                int q0 = p1;
+                while (q0 < e && (line[q0] == ' ' || line[q0] == '\t')) q0++;
+                int has_opt = 0;
+                if (q0 < e) {
+                    has_opt = 1;
+                    for (int k = 0; k < e - q0; k++) shebang[1][k] = line[q0 + k];
+                    shebang[1][e - q0] = '\0';
+                }
+                int l = 0;
+                while (path[l] != '\0' && l < USER_PATH_MAX - 1) { shebang[2][l] = path[l]; l++; }
+                shebang[2][l] = '\0';
+                int need = argc + 2 + has_opt;
+                if (need > USER_ARG_MAX)
+                    return WC_EINVAL;
+                int na = 0;
+                shebang_argv[na++] = shebang[0];
+                if (has_opt) shebang_argv[na++] = shebang[1];
+                shebang_argv[na++] = shebang[2];
+                for (int k = 1; k < argc; k++) shebang_argv[na++] = exec_argv[k];
+                for (int k = 0; k < l; k++) path[k] = shebang[0][k];
+                path[l] = '\0';
+                argc = na;
+                for (int k = 0; k < na; k++) exec_argv[k] = shebang_argv[k];
+            }
         }
     }
 
@@ -2698,6 +2748,26 @@ void syscall_handler(struct syscall_frame *f)
         er = copy_user_path_resolved(f->rsi, newpath, sizeof newpath);
         if (er < 0) { f->rax = (uint64_t)er; break; }
         f->rax = (uint64_t)vfs_link(oldpath, newpath);
+        break;
+    }
+
+    case SYS_MOUNT: {
+        char src[USER_PATH_MAX], tgt[USER_PATH_MAX], fstype[32];
+        int64_t er = copy_user_path_resolved(f->rdi, src, sizeof src);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_resolved(f->rsi, tgt, sizeof tgt);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_cstr(f->rdx, fstype, sizeof fstype, 0);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_mount(src, tgt, fstype);
+        break;
+    }
+
+    case SYS_UMOUNT: {
+        char tgt[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, tgt, sizeof tgt);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_umount(tgt);
         break;
     }
 

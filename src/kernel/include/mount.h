@@ -41,7 +41,11 @@ struct wc_inode {
 void mounts_init(void);
 int  mount_add(const char *path, const char *type, const char *device,
                int readonly);
+int  mount_remove(const char *path);
+int  mount_exact(const char *path);
 int  mount_count(void);
+int  vfs_mount(const char *source, const char *target, const char *fstype);
+int  vfs_umount(const char *target);
 const struct wc_mount *mount_at(int index);
 const struct wc_mount *mount_lookup(const char *path);
 void mounts_register_fat(void);

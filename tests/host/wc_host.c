@@ -51,6 +51,7 @@ static long host_stat_common(const char *path, struct wc_stat *out, int follow)
     memset(out, 0, sizeof *out);
     out->size = (uint64_t)st.st_size;
     out->mtime = (uint64_t)st.st_mtime;
+    out->atime = (uint64_t)st.st_atime;
     out->ctime = (uint64_t)st.st_ctime;
     out->mode = (uint32_t)st.st_mode;
     out->uid = (uint32_t)st.st_uid;

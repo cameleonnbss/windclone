@@ -132,6 +132,28 @@ run shift_args 0 'p2 1' 'set -- p1 p2; shift; echo $1 $#'
 
 run exit_status_pipe 0 '0' 'true | true; echo $?'
 
+# 0.1.606: aliases, type, command, pipefail, IFS.
+run alias_basic 0 'hello world' "alias ll='echo hello'; ll world"
+run alias_chain 0 'hello B C' "alias ll='echo hello'; alias b='ll B'; b C"
+run alias_list 0 "a='echo A'" "alias a='echo A'; alias a"
+run alias_unalias 1 '' 'alias x="echo X"; unalias x; type x >/dev/null 2>&1'
+run type_builtin 0 'echo is a shell builtin' 'type echo'
+run type_function 0 'f is a shell function' 'f() { :; }; type f'
+run type_alias 0 "ll is aliased to 'echo hi'" "alias ll='echo hi'; type ll"
+run command_bypass 0 '127' 'f() { echo fn; }; command f >/dev/null 2>&1; echo $?'
+run command_builtin 0 'hi' 'command echo hi'
+run command_v 0 "echo
+alias ll='echo hi'" "alias ll='echo hi'; command -v echo; command -v ll"
+run pipefail_on 0 '1
+1' 'set -o pipefail; false | true; echo $?; true | false; echo $?'
+run pipefail_off 0 '0' 'set -o pipefail; set +o pipefail; false | true; echo $?'
+run ifs_colon 0 '[a]
+[b]
+[c]' 'IFS=:; x=a:b:c; for w in $x; do echo "[$w]"; done'
+run ifs_empty_field 0 '3' 'IFS=:; x="a::b"; set -- $x; echo $#'
+run ifs_none 0 '1' 'IFS=; x="a b"; set -- $x; echo $#'
+run exec_builtin 0 'replaced' 'exec echo replaced'
+
 # interactive-style stdin: script on stdin
 out=$(printf 'echo stdin-ok\nexit 0\n' | PATH=/usr/bin:/bin "$SH" 2>"$TMP/err")
 st=$?

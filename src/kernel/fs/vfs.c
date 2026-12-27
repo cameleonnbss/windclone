@@ -49,12 +49,24 @@ struct open_file {
     int             fat_dirty;
     int             refs;      /* descriptor references (dup/fork share it) */
     int             procfs;    /* 1 = virtual /proc or /sys file               */
+    int             dev;       /* virtual /dev char device kind (0=none)       */
     int             append;    /* WC_O_APPEND: write at current end             */
     char            proc_path[TMPFS_NAME_MAX];
     char            fat_path[VFS_FAT_PATH_MAX];
     char            open_path[TMPFS_NAME_MAX];
     struct wc_inode *inode;   /* inode du chemin (couche montages/inodes) */
 };
+
+static int dev_kind(const char *path)
+{
+    static const char *const names[] = { "null", "zero", "full", "random", "urandom" };
+    if (path == NULL || strncmp(path, "/dev/", 5) != 0)
+        return 0;
+    for (int i = 0; i < 5; i++)
+        if (strcmp(path + 5, names[i]) == 0)
+            return i + 1;
+    return 0;
+}
 
 static void set_open_path(struct open_file *f, const char *p)
 {
@@ -257,12 +269,19 @@ int vfs_resolve_links(const char *in, char *out, size_t cap, int follow_final)
             if ((li >= 0 || plink) && (follow_final || !is_last)) {
                 const char *t = NULL;
                 int abs = 1;
+                int skip_slash = 0;
                 if (li >= 0) {
                     t = links[li].target;
-                    abs = links[li].symlink && t[0] == '/';
+                    if (links[li].symlink) {
+                        abs = (t[0] == '/');
+                        skip_slash = abs;
+                    } else {
+                        abs = 1;       /* hard links store a flat root path */
+                    }
                 } else if (plink) {
                     t = ptgt;
                     abs = (t[0] == '/');
+                    skip_slash = abs;
                 }
                 if (t == NULL)
                     continue;
@@ -283,7 +302,7 @@ int vfs_resolve_links(const char *in, char *out, size_t cap, int follow_final)
                 } else {
                     joined[j++] = '/';
                 }
-                if (abs)
+                if (skip_slash)
                     t++;
                 while (*t != '\0' && j + 1 < sizeof joined)
                     joined[j++] = *t++;
@@ -460,6 +479,72 @@ static int route_path(const char *path, char *scratch, size_t cap,
     scratch[n] = '\0';
     *out = scratch;
     *fatvol = fi;
+    return 0;
+}
+
+/* Real runtime mounts: tmpfs bind layers on existing directories.  The
+ * kernel mount table drives /proc/mounts and mount(8); unmounting removes
+ * every tmpfs entry and link that lived under the mount point. */
+static int path_is_under(const char *path, const char *flat)
+{
+    size_t n = strlen(flat);
+    return strncmp(path, flat, n) == 0 && path[n] == '/';
+}
+
+int vfs_mount(const char *source, const char *target, const char *fstype)
+{
+    if (source == NULL || target == NULL || fstype == NULL)
+        return WC_EINVAL;
+    if (strcmp(fstype, "tmpfs") != 0)
+        return WC_EINVAL;
+    if (unixfs_isdir(target) != 1)
+        return WC_ENOENT;
+    if (strcmp(target, "/") == 0 || strcmp(target, "/proc") == 0 ||
+        strcmp(target, "/sys") == 0 || strcmp(target, "/dev") == 0 ||
+        strcmp(target, "/tmp") == 0)
+        return WC_EBUSY;
+    if (mount_exact(target))
+        return WC_EBUSY;
+    if (mount_add(target, "tmpfs", source, 0) != 0)
+        return WC_ENOSPC;
+    return 0;
+}
+
+int vfs_umount(const char *target)
+{
+    if (target == NULL)
+        return WC_EINVAL;
+    if (strcmp(target, "/") == 0 || strcmp(target, "/tmp") == 0 ||
+        strcmp(target, "/proc") == 0 || strcmp(target, "/sys") == 0 ||
+        strcmp(target, "/dev") == 0)
+        return WC_EBUSY;
+    if (!mount_exact(target))
+        return WC_EINVAL;
+    char flat[VFS_LINK_PATH];
+    int rr = link_flat(target, flat, sizeof flat);
+    if (rr < 0)
+        return rr;
+    /* Drop links and files under the mount point; retry because removing
+     * tmpfs entries shifts the live index. */
+    for (int progress = 1; progress; ) {
+        progress = 0;
+        for (int i = 0; i < VFS_LINKS_MAX; i++) {
+            if (links[i].used && path_is_under(links[i].path, flat)) {
+                links[i].used = 0;
+                progress = 1;
+            }
+        }
+        struct wc_dirent de;
+        for (uint64_t i = 0; tmpfs_dirent(i, &de) == 0; i++) {
+            if (path_is_under(de.name, flat)) {
+                if (tmpfs_remove(de.name) == 0)
+                    progress = 1;
+                break;
+            }
+        }
+    }
+    if (mount_remove(target) != 0)
+        return WC_EINVAL;
     return 0;
 }
 
@@ -653,6 +738,36 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     const int trunc  = (flags & WC_O_TRUNC) != 0;
     const int append = (flags & WC_O_APPEND) != 0;
 
+    /* Virtual /dev character devices. */
+    {
+        int dk = dev_kind(path);
+        if (dk > 0) {
+            if (create && excl)
+                return WC_EEXIST;
+            if (unixfs_isdir(path) == 1)
+                return WC_EISDIR;
+            struct open_file *f = reserve();
+            if (f == NULL)
+                return WC_EMFILE;
+            f->refs = 1;
+            f->owner = vfs_owner();
+            f->data = NULL;
+            f->writable = NULL;
+            f->tidx = -1;
+            f->gen = 0;
+            f->size = 0;
+            f->offset = 0;
+            f->fat = 0;
+            f->fat_dirty = 0;
+            f->procfs = 0;
+            f->dev = dk;
+            f->append = 0;
+            set_open_path(f, path);
+            f->inode = inode_get(path, WC_INODE_VIRT);
+            return (int64_t)(3 + (int)(f - slots));
+        }
+    }
+
     /* Virtual /proc and /sys files: generated on demand; a few /sys knobs
      * accept writes. */
     if (procfs_exists(path)) {
@@ -797,6 +912,27 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
      * loop finds EOF without special-casing the last chunk. */
     if (f->procfs)
         return procfs_read(f->proc_path, off, buf, len);
+    if (f->dev) {
+        if (f->dev == 1)
+            return 0;                        /* /dev/null */
+        if (f->dev == 4) {                   /* /dev/random, /dev/urandom */
+            static uint64_t rng = 0x9e3779b97f4a7c15ULL;
+            unsigned char *d = (unsigned char *)buf;
+            rng ^= (uint64_t)vfs_owner() * 0x2545F4914F6CDD1DULL +
+                   (uint64_t)len + (uint64_t)off + 0x9e3779b9ULL;
+            for (uint64_t i = 0; i < len; i++) {
+                if ((i & 7u) == 0) {
+                    rng ^= rng >> 12; rng ^= rng << 25; rng ^= rng >> 27;
+                }
+                d[i] = (unsigned char)((rng >> ((i & 7u) * 8)) & 0xFFu);
+            }
+            return (int64_t)len;
+        }
+        memset(buf, 0, (size_t)len);         /* /dev/zero and /dev/full */
+        return (int64_t)len;
+    }
+    if (f->tidx >= 0 && tmpfs_gen(f->tidx) == f->gen)
+        tmpfs_touch_atime(f->tidx);
     const uint64_t size = current_size(f);
     if (off >= size)
         return 0;
@@ -1225,6 +1361,11 @@ int64_t vfs_write(int fd, const void *buf, uint64_t len)
             f->offset += (uint64_t)wr;
         return wr;
     }
+    if (f->dev) {
+        if (f->dev == 3)
+            return WC_ENOSPC;                /* /dev/full */
+        return (int64_t)len;                 /* discarded */
+    }
     if (f->writable == NULL)
         return WC_EBADF;      /* read-only object or read-only open */
     if (f->append)
@@ -1286,6 +1427,7 @@ int64_t vfs_close(int fd)
     f->fat_dirty = 0;
     f->refs = 0;
     f->procfs = 0;
+    f->dev = 0;
     f->append = 0;
     f->proc_path[0] = '\0';
     live--;

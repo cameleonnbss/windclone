@@ -22,6 +22,11 @@ static const char *const std_dirs[] = {
     "/opt", "/run",
 };
 
+/* Virtual /dev character devices served by vfs.c. */
+static const char *const dev_nodes[] = {
+    "null", "zero", "full", "random", "urandom",
+};
+
 static int path_eq(const char *a, const char *b)
 {
     if (a == NULL || b == NULL)
@@ -320,6 +325,16 @@ int unixfs_list(const char *path, struct wc_dirent *out, int cap,
         }
     }
 
+    /* 2b. /dev virtual character devices. */
+    if (path_eq(dir, "/dev")) {
+        for (unsigned i = 0; i < sizeof dev_nodes / sizeof dev_nodes[0]; i++) {
+            if (filter_prefix != NULL && filter_prefix[0] != '\0' &&
+                strncmp(dev_nodes[i], filter_prefix, strlen(filter_prefix)) != 0)
+                continue;
+            add_entry(list, &n, dev_nodes[i], 0, 0);
+        }
+    }
+
     /* 3. tmpfs entries. */
     {
         struct wc_dirent de;
@@ -390,6 +405,19 @@ int unixfs_stat(const char *path, struct wc_stat *st)
         return WC_EINVAL;
     memset(st, 0, sizeof *st);
 
+    {
+        const char *db = no_slash(path);
+        if (strncmp(db, "dev/", 4) == 0) {
+            for (unsigned i = 0; i < sizeof dev_nodes / sizeof dev_nodes[0]; i++) {
+                if (strcmp(db + 4, dev_nodes[i]) == 0) {
+                    st->mode = WC_S_IFCHR | 0666u;
+                    st->type = 0;
+                    return 0;
+                }
+            }
+        }
+    }
+
     if (procfs_exists(path)) {
         if (procfs_islink(path)) {
             char lb[160];
@@ -419,6 +447,7 @@ int unixfs_stat(const char *path, struct wc_stat *st)
         st->size = f->size;
         st->mtime = f->mtime;
         st->ctime = f->mtime;
+        st->atime = f->mtime;
         st->mode = (strncmp(name, "bin/", 4) == 0 || strncmp(name, "sbin/", 5) == 0)
                    ? 0100755 : 0100644;
         st->type = 0;
@@ -433,6 +462,7 @@ int unixfs_stat(const char *path, struct wc_stat *st)
             st->size = tmpfs_size(idx);
             st->mtime = tmpfs_mtime(idx);
             st->ctime = tmpfs_ctime(idx);
+            st->atime = tmpfs_atime(idx);
             st->mode = tmpfs_mode(idx);
             st->uid = tmpfs_uid(idx);
             st->gid = tmpfs_gid(idx);

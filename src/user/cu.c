@@ -1615,6 +1615,193 @@ static int t_hash(int argc, char **argv, int is_sha)
 
 /* ---- dispatch --------------------------------------------------------- */
 
+static unsigned sha1_blen;
+static unsigned long long sha1_total;
+static unsigned sha1_h[5];
+static unsigned char sha1_blk[64];
+static unsigned sha1_blen;
+static unsigned long long sha1_total;
+
+static unsigned rol32(unsigned x, unsigned n) { return (x << n) | (x >> (32 - n)); }
+
+static void sha1_transform(const unsigned char *p)
+{
+    unsigned w[80];
+    for (int i = 0; i < 16; i++)
+        w[i] = ((unsigned)p[i*4] << 24) | ((unsigned)p[i*4+1] << 16) |
+               ((unsigned)p[i*4+2] << 8) | (unsigned)p[i*4+3];
+    for (int i = 16; i < 80; i++)
+        w[i] = rol32(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
+    unsigned a = sha1_h[0], b = sha1_h[1], c = sha1_h[2], d = sha1_h[3], e = sha1_h[4];
+    for (int i = 0; i < 80; i++) {
+        unsigned f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5A827999u; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ED9EBA1u; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCu; }
+        else { f = b ^ c ^ d; k = 0xCA62C1D6u; }
+        unsigned t = rol32(a, 5) + f + e + k + w[i];
+        e = d; d = c; c = rol32(b, 30); b = a; a = t;
+    }
+    sha1_h[0] += a; sha1_h[1] += b; sha1_h[2] += c; sha1_h[3] += d; sha1_h[4] += e;
+}
+
+static void sha1_update(const unsigned char *p, unsigned long n)
+{
+    sha1_total += n;
+    while (n--) {
+        sha1_blk[sha1_blen++] = *p++;
+        if (sha1_blen == 64) { sha1_transform(sha1_blk); sha1_blen = 0; }
+    }
+}
+
+static void sha1_final(unsigned char out[20])
+{
+    unsigned long long bits = sha1_total * 8ULL;
+    unsigned char pad[72];
+    for (int i = 0; i < 72; i++) pad[i] = 0;
+    pad[0] = 0x80;
+    unsigned need = sha1_blen < 56 ? 56 - sha1_blen : 120 - sha1_blen;
+    sha1_update(pad, need);
+    unsigned char len[8];
+    for (int i = 0; i < 8; i++) len[i] = (unsigned char)(bits >> (56 - 8 * i));
+    sha1_update(len, 8);
+    for (int i = 0; i < 5; i++)
+        for (int j = 0; j < 4; j++)
+            out[i*4+j] = (unsigned char)(sha1_h[i] >> (24 - 8 * j));
+}
+
+static int sha1_file(const char *path)
+{
+    long fd = open_in(path);
+    if (fd < 0) { err("sha1sum: cannot open input\n"); return 1; }
+    sha1_h[0]=0x67452301u; sha1_h[1]=0xEFCDAB89u; sha1_h[2]=0x98BADCFEu;
+    sha1_h[3]=0x10325476u; sha1_h[4]=0xC3D2E1F0u;
+    sha1_blen = 0; sha1_total = 0;
+    unsigned char buf[256];
+    long r;
+    while ((r = wc_read(fd, buf, sizeof buf)) > 0)
+        sha1_update(buf, (unsigned long)r);
+    close_in(fd);
+    unsigned char dig[20];
+    sha1_final(dig);
+    char line[100];
+    int k = 0;
+    for (int i = 0; i < 20; i++) {
+        line[k++] = hexdig[dig[i] >> 4];
+        line[k++] = hexdig[dig[i] & 15];
+    }
+    line[k++] = ' '; line[k++] = ' ';
+    for (int i = 0; path[i] && k < 96; i++) line[k++] = path[i];
+    line[k++] = '\n';
+    wc_write(STDOUT_FILENO, line, (unsigned long)k);
+    return 0;
+}
+
+static int t_sha1(int argc, char **argv)
+{
+    if (argc < 2) return sha1_file("-");
+    int rc = 0;
+    for (int i = 1; i < argc; i++)
+        if (sha1_file(argv[i]) != 0) rc = 1;
+    return rc;
+}
+
+/* ---- cal / nohup / patch (0.1.605) ----------------------------------- */
+
+static void cal_month(int month, int year)
+{
+    static const char *names[12] = {
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+    };
+    char title[40];
+    int tl = 0;
+    for (const char *s = names[month - 1]; *s; s++) title[tl++] = *s;
+    title[tl++] = ' ';
+    char yb[12]; int yn = 0;
+    int y = year;
+    if (y == 0) yb[yn++] = '0';
+    while (y > 0) { yb[yn++] = (char)('0' + y % 10); y /= 10; }
+    while (yn > 0) title[tl++] = yb[--yn];
+    title[tl] = '\0';
+    int pad = tl < 20 ? (20 - tl) / 2 : 0;
+    for (int k = 0; k < pad; k++) out_ch(' ');
+    for (int k = 0; k < tl; k++) out_ch(title[k]);
+    out("\nSu Mo Tu We Th Fr Sa\n");
+    int first = cub_weekday(year, month, 1);
+    int days = cub_month_days(year, month);
+    int col = first;
+    for (int k = 0; k < first; k++) { if (k > 0) out_ch(' '); out("  "); }
+    for (int d = 1; d <= days; d++) {
+        if (col > 0) out_ch(' ');
+        if (d < 10) out_ch(' ');
+        wc_put_dec(STDOUT_FILENO, (unsigned long)d);
+        col++;
+        if (col == 7) { out("\n"); col = 0; }
+    }
+    if (col != 0) out("\n");
+}
+
+static int t_cal(int argc, char **argv)
+{
+    int month = 0, year = 0;
+    if (argc == 1) {
+        struct wc_rtc r;
+        if (wc_rtc(&r) != 0) { err("cal: no clock\n"); return 1; }
+        month = r.month;
+        year = r.year2 <= 69 ? 2000 + r.year2 : 1900 + r.year2;
+    } else if (argc == 2) {
+        year = (int)cub_atol(argv[1]);
+        if (year < 1 || year > 9999) { err("cal: invalid year\n"); return 2; }
+    } else if (argc == 3) {
+        month = (int)cub_atol(argv[1]);
+        year = (int)cub_atol(argv[2]);
+        if (month < 1 || month > 12 || year < 1 || year > 9999) {
+            err("cal: usage: cal [MONTH YEAR]\n"); return 2;
+        }
+    } else {
+        err("cal: usage: cal [MONTH YEAR]\n"); return 2;
+    }
+    if (month == 0) {
+        for (int m = 1; m <= 12; m++) {
+            cal_month(m, year);
+            if (m != 12) out("\n");
+        }
+    } else {
+        cal_month(month, year);
+    }
+    return 0;
+}
+
+static int t_nohup(int argc, char **argv)
+{
+    if (argc < 2) { err("usage: nohup COMMAND [ARG...]\n"); return 125; }
+    struct wc_sigaction sa;
+    sa.handler = WC_SIG_IGN;
+    sa.mask = 0;
+    sa.flags = 0;
+    sa.reserved = 0;
+    (void)wc_sigaction(SIGHUP, &sa, 0);
+    long ofd = wc_open_flags("nohup.out", WC_O_WRONLY | WC_O_CREAT | WC_O_APPEND);
+    if (ofd >= 0) {
+        err("nohup: appending output to 'nohup.out'\n");
+        wc_dup2(ofd, STDOUT_FILENO);
+        wc_dup2(ofd, STDERR_FILENO);
+        if (ofd > 2) wc_close(ofd);
+    }
+    char path[UT_PATH_MAX];
+    resolve_cmd(argv[1], path, (int)sizeof path);
+    long pid = wc_fork();
+    if (pid < 0) { err("nohup: fork failed\n"); return 126; }
+    if (pid == 0) {
+        wc_exec(path, argc - 1, &argv[1], 0);
+        wc_exit(127);
+    }
+    int code = 0;
+    wc_waitpid(pid, &code, 0);
+    return code;
+}
+
 void _start(int argc, char **argv)
 {
     const char *name = (argc > 0 && argv[0] != NULL) ? ut_base(argv[0]) : "";
@@ -1653,6 +1840,9 @@ void _start(int argc, char **argv)
     else if (wc_streq(name, "file")) rc = t_file(argc, argv);
     else if (wc_streq(name, "md5sum")) rc = t_hash(argc, argv, 0);
     else if (wc_streq(name, "sha256sum")) rc = t_hash(argc, argv, 1);
+    else if (wc_streq(name, "sha1sum")) rc = t_sha1(argc, argv);
+    else if (wc_streq(name, "cal")) rc = t_cal(argc, argv);
+    else if (wc_streq(name, "nohup")) rc = t_nohup(argc, argv);
     else err("cu: unknown tool\n");
     wc_exit(rc);
 }

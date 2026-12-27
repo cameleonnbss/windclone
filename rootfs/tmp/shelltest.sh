@@ -108,6 +108,53 @@ check glob x "$r" "1.txt 2.txt"
 r=$(echo "a b" 'c d' | wc -w)
 check quotes_wc x "$r" 4
 
+# 0.1.634: here-documents, aliases, pipefail, IFS, background, #! scripts.
+cat > /tmp/sh_hd1 <<'EOF'
+hello $notexpanded
+EOF
+check heredoc_quoted x "$(cat /tmp/sh_hd1)" 'hello $notexpanded'
+x=world
+cat <<EOF > /tmp/sh_hd2
+hello $x
+EOF
+check heredoc_expand x "$(cat /tmp/sh_hd2)" "hello world"
+cat <<-EOF > /tmp/sh_hd3
+	tabbed
+	EOF
+check heredoc_strip x "$(cat /tmp/sh_hd3)" tabbed
+
+check alias_cmd x "$(sh -c 'alias hi="echo hello"; hi')" hello
+r=$(sh -c 'alias hi="echo hello"; unalias hi; type hi >/dev/null 2>&1; echo $?')
+check unalias_cmd x "$r" 1
+
+sh -c 'false | true'
+check pipe_status x "$?" 0
+sh -c 'set -o pipefail; false | true'
+st=$?
+check pipefail_status x "$st" 1
+
+r=$(sh -c 'set -e; false; echo no')
+st=$?
+check set_e x "$r/$st" "/1"
+
+IFS=:
+v=a:b:c
+r=
+for w in $v; do r="$r[$w]"; done
+IFS=' '
+check ifs_split x "$r" "[a][b][c]"
+
+(sleep 1; echo bgok) > /tmp/shbg.out &
+bpid=$!
+wait
+check background x "$(cat /tmp/shbg.out)" bgok
+case "$bpid" in ""|0) r=bad;; *) r=ok;; esac
+check bg_pid x "$r" ok
+
+printf '#!/bin/sh\necho shebangok\n' > /tmp/shexec.sh
+chmod 755 /tmp/shexec.sh
+check shebang_exec x "$(/tmp/shexec.sh)" shebangok
+
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"
 else

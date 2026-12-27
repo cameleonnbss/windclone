@@ -56,6 +56,7 @@ void _start(int argc, char **argv)
         int link = !follow &&
                    (st.type == WC_ENTRY_LINK || (st.mode & WC_S_IFLNK) == WC_S_IFLNK);
         int dir = st.type == WC_ENTRY_DIR || (st.mode & WC_S_IFDIR) != 0;
+        int chr = (st.mode & WC_S_IFCHR) == WC_S_IFCHR;
         wc_puts("  File: ");
         wc_puts(argv[i]);
         wc_puts("\n  Size: ");
@@ -71,6 +72,8 @@ void _start(int argc, char **argv)
             wc_puts("symbolic link");
         else if (dir)
             wc_puts("directory");
+        else if (chr)
+            wc_puts("character device");
         else
             wc_puts("regular file");
         wc_puts("\n");

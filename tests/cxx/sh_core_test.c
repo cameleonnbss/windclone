@@ -164,6 +164,25 @@ int main(void)
               "split-cap");
     }
 
+    /* IFS-aware splitting (0.1.606). */
+    {
+        char f[8][512];
+        int n = shc_split_ifs("a:b:c", ":", &f[0][0], 512, 8);
+        check(n == 3 && strcmp(f[0], "a") == 0 && strcmp(f[1], "b") == 0 &&
+              strcmp(f[2], "c") == 0, "ifs-colon");
+        n = shc_split_ifs("a::b", ":", &f[0][0], 512, 8);
+        check(n == 3 && strcmp(f[0], "a") == 0 && strcmp(f[1], "") == 0 &&
+              strcmp(f[2], "b") == 0, "ifs-empty-field");
+        n = shc_split_ifs(":a:", ":", &f[0][0], 512, 8);
+        check(n == 3 && strcmp(f[0], "") == 0 && strcmp(f[1], "a") == 0 &&
+              strcmp(f[2], "") == 0, "ifs-edges");
+        n = shc_split_ifs("  a  b ", " \t\n", &f[0][0], 512, 8);
+        check(n == 2 && strcmp(f[0], "a") == 0 && strcmp(f[1], "b") == 0,
+              "ifs-ws-collapse");
+        n = shc_split_ifs("a b", "", &f[0][0], 512, 8);
+        check(n == 1 && strcmp(f[0], "a b") == 0, "ifs-empty-no-split");
+    }
+
     if (failures == 0) {
         printf("sh_core_test: %d checks, 0 failures\n", checks);
         return 0;

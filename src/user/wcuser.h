@@ -379,6 +379,16 @@ static inline long wc_udp_close(long sock)
     return wc_call1(SYS_UDP_CLOSE, sock);
 }
 
+static inline long wc_mount(const char *source, const char *target, const char *fstype)
+{
+    return wc_call3(SYS_MOUNT, (long)source, (long)target, (long)fstype);
+}
+
+static inline long wc_umount(const char *target)
+{
+    return wc_call1(SYS_UMOUNT, (long)target);
+}
+
 static inline long wc_proc_info(long pid, struct wc_proc_info *out)
 {
     return wc_call2(SYS_PROC_INFO, pid, (long)out);
