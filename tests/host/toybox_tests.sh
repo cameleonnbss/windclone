@@ -9,7 +9,8 @@ trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin"
 for n in xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp \
          expand factor shuf free uptime printenv unlink clear usleep \
-         hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32; do
+         hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 \
+         truncate tsort pidof; do
     ln -sf "$B/tb_host" "$TMP/bin/$n"
 done
 TB="$TMP/bin"
@@ -99,4 +100,25 @@ chk cksum_hex "$(printf 'hello' | "$TB/cksum" -H)" "c3f5812d 5"
 chk cksum_nolen "$(printf 'abc\003' | "$TB/cksum" -N)" "1219131554"
 chk cksum_abc "$(printf 'abc' | "$TB/cksum")" "1219131554 3"
 chk crc32 "$(printf 'hello' | "$TB/crc32")" "3610a686"
+# ---- lot 7: truncate, tsort, pidof (0.1.649)
+printf 'abcdefghij' > "$TMP/tr.txt"
+"$TB/truncate" -s 4 "$TMP/tr.txt"
+chk truncate_size "$(wc -c < "$TMP/tr.txt" | tr -d ' ')" "4"
+chk truncate_data "$(cat "$TMP/tr.txt")" "abcd"
+"$TB/truncate" -s +3 "$TMP/tr.txt"
+chk truncate_grow "$(wc -c < "$TMP/tr.txt" | tr -d ' ')" "7"
+"$TB/truncate" -s '>6' "$TMP/tr.txt"
+chk truncate_gt "$(wc -c < "$TMP/tr.txt" | tr -d ' ')" "7"
+"$TB/truncate" -c -s 10 "$TMP/tr-nope"
+[ -e "$TMP/tr-nope" ] && r=bad || r=ok
+chk truncate_c "$r" "ok"
+"$TB/truncate" -s 2k "$TMP/tr-new"
+chk truncate_k "$(wc -c < "$TMP/tr-new" | tr -d ' ')" "2048"
+"$TB/truncate" -s /4 "$TMP/tr-new"
+chk truncate_div "$(wc -c < "$TMP/tr-new" | tr -d ' ')" "2048"
+chk tsort_simple "$(printf 'a b b c c d\n' | "$TB/tsort" | tr '\n' '|')" "a|b|c|d|"
+chk tsort_rev "$(printf 'c d b c a b' | "$TB/tsort" | tr '\n' '|')" "a|b|c|d|"
+chk tsort_dup "$(printf 'f a c f' | "$TB/tsort" | tr '\n' '|')" "c|f|a|"
+printf 'a b b a' | "$TB/tsort" > "$TMP/cyc" 2>/dev/null; chk tsort_cycle "$?" "1"
+chk pidof_usage "$("$TB/pidof" >/dev/null 2>&1; echo $?)" "1"
 if [ $fail = 0 ]; then echo "toybox_tests: $pass checks ok"; else echo "toybox_tests: $fail FAILURES ($pass ok)"; exit 1; fi

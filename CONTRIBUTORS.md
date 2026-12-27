@@ -29,6 +29,7 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Erich Plondke | `uuencode` / `uudecode` (`toys/posix/uuencode.c`, `uudecode.c`, 0BSD) dans `src/user/toy/tb_more.c` | `Co-authored-by: Erich Plondke <toybox@erich.wreck.org>` |
 | Loup Vaillant (Monocypher) | Cœur ChaCha20 dans `src/kernel/crypto/rand.c` (BSD-2-Clause OR CC0-1.0, `vendor/monocypher/LICENCE.md`) | `Co-authored-by: Loup Vaillant (Monocypher) <LoupVaillant@users.noreply.github.com>` |
 | miniz (Rich Geldreich, Tenacious Software LLC, RAD Game Tools and Valve Software) | `vendor/miniz/` (MIT) et adaptation `src/user/miniz_wc.c` pour `/bin/gzip` | `Co-authored-by: Rich Geldreich (miniz) <richgel99@gmail.com>` |
+| Andreas Heck et Elie De Brauwer | `pidof` (`toys/lsb/pidof.c`, 0BSD) dans `src/user/toy/tb_extra.c` | `Co-authored-by: Andreas Heck <aheck@gmx.de>` / `Co-authored-by: Elie De Brauwer <eliedebrauwer@gmail.com>` |
 | Claude | Toujours ajouté comme co-auteur | `Co-authored-by: Claude <noreply@anthropic.com>` |
 
 Règle pour tout nouveau lot : si le commit touche du code ou des ressources

@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone toybox tools self-test (0.1.648), started by qemu-desktop.py toytools.
+# WindClone toybox tools self-test (0.1.649), started by qemu-desktop.py toytools.
 ok=0
 bad=0
 check() {
@@ -13,10 +13,16 @@ check() {
     fi
 }
 mkdir -p /tmp/toyd
-check base64 "$(printf 'hello\n' | base64 | tr -d '\n')" "aGVsbG8K"
-check base64_dec "$(printf 'hello\n' | base64 | base64 -d | tr '\n' '|')" "hello|"
-check base64_wrap "$(printf 'hello\n' | base64 -w 4 | tr '\n' '|')" "aGVs|bG8K|"
-check base32_rt "$(printf 'hello\n' | base32 | base32 -d | tr '\n' '|')" "hello|"
+printf 'hello\n' > /tmp/toyd/b64.in
+base64 /tmp/toyd/b64.in > /tmp/toyd/b64.out
+check base64 "$(tr -d '\n' < /tmp/toyd/b64.out)" "aGVsbG8K"
+base64 -d /tmp/toyd/b64.out > /tmp/toyd/b64.dec
+check base64_dec "$(tr '\n' '|' < /tmp/toyd/b64.dec)" "hello|"
+base64 -w 4 /tmp/toyd/b64.in > /tmp/toyd/b64.wrap
+check base64_wrap "$(tr '\n' '|' < /tmp/toyd/b64.wrap)" "aGVs|bG8K|"
+base32 /tmp/toyd/b64.in > /tmp/toyd/b32.out
+base32 -d /tmp/toyd/b32.out > /tmp/toyd/b32.dec
+check base32_rt "$(tr '\n' '|' < /tmp/toyd/b32.dec)" "hello|"
 check rev "$(printf 'abc\ndef\n' | rev | tr '\n' ',')" "cba,fed,"
 check tac "$(printf 'a\nb\nc\n' | tac | tr '\n' ',')" "c,b,a,"
 check nl "$(printf 'a\nb\n' | nl | tr '\t\n' ':|')" "     1:a|     2:b|"
@@ -87,10 +93,16 @@ dos2unix /tmp/toyd/dos.txt
 check dos2unix "$(od -An -tx1 /tmp/toyd/dos.txt | tr -d ' \n')" "610a620d630a"
 unix2dos /tmp/toyd/dos.txt
 check unix2dos "$(od -An -tx1 /tmp/toyd/dos.txt | tr -d ' \n')" "610d0a620d630d0a"
-check cksum_hello "$(printf 'hello' | cksum)" "3287646509 5"
-check cksum_hex "$(printf 'hello' | cksum -H)" "c3f5812d 5"
-check cksum_abc "$(printf 'abc' | cksum)" "1219131554 3"
-check crc32 "$(printf 'hello' | crc32)" "3610a686"
+printf 'hello' > /tmp/toyd/h.txt
+printf 'abc' > /tmp/toyd/abc.txt
+cksum /tmp/toyd/h.txt > /tmp/toyd/ck1.out
+check cksum_hello "$(cut -d' ' -f1,2 < /tmp/toyd/ck1.out)" "3287646509 5"
+cksum -H /tmp/toyd/h.txt > /tmp/toyd/ck2.out
+check cksum_hex "$(cut -d' ' -f1,2 < /tmp/toyd/ck2.out)" "c3f5812d 5"
+cksum /tmp/toyd/abc.txt > /tmp/toyd/ck3.out
+check cksum_abc "$(cut -d' ' -f1,2 < /tmp/toyd/ck3.out)" "1219131554 3"
+crc32 /tmp/toyd/h.txt > /tmp/toyd/crc.out
+check crc32 "$(cut -d' ' -f1 < /tmp/toyd/crc.out)" "3610a686"
 printf 'hello hello hello hello miniz\n' > /tmp/toyd/gz.in
 gzip -c /tmp/toyd/gz.in > /tmp/toyd/gz.gz
 check gzip_magic "$(head -c 3 /tmp/toyd/gz.gz | od -An -tx1 | tr -d ' \n')" "1f8b08"
@@ -103,6 +115,34 @@ gzip -c /tmp/toyd/gz.empty > /tmp/toyd/gz.empty.gz
 gunzip -c /tmp/toyd/gz.empty.gz > /tmp/toyd/gz.empty.out
 check gzip_empty "$?" "0"
 check gzip_empty_size "$(wc -c < /tmp/toyd/gz.empty.out | tr -d ' ')" "0"
+for a in xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp expand factor shuf free uptime printenv unlink clear; do
+    [ -x "/bin/$a" ] || missing="$missing $a"
+done
+for a in usleep hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 truncate tsort pidof; do
+    [ -x "/bin/$a" ] || missing="$missing $a"
+done
+check toy_bins "$missing" ""
+[ -x /bin/apt ] && check apt_bin "ok" "ok"
+printf 'abcdefghij' > /tmp/toyd/tr.txt
+truncate -s 4 /tmp/toyd/tr.txt
+check truncate_size "$(wc -c < /tmp/toyd/tr.txt | tr -d ' ')" "4"
+check truncate_data "$(cat /tmp/toyd/tr.txt)" "abcd"
+truncate -s +3 /tmp/toyd/tr.txt
+check truncate_grow "$(wc -c < /tmp/toyd/tr.txt | tr -d ' ')" "7"
+truncate -c -s 10 /tmp/toyd/tr-nope
+[ -e /tmp/toyd/tr-nope ] && r=bad || r=ok
+check truncate_c "$r" "ok"
+check tsort_simple "$(printf 'a b b c c d\n' | tsort | tr '\n' '|')" "a|b|c|d|"
+printf 'a b b a' | tsort >/dev/null 2>&1
+check tsort_cycle "$?" "1"
+pidof sh > /tmp/toyd/pidof.out
+check pidof_sh "$(grep -c . /tmp/toyd/pidof.out)" "1"
+check pidof_sh_num "$(tr -d '0123456789 \n' < /tmp/toyd/pidof.out)" ""
+pidof pidof > /tmp/toyd/pidof.out
+check pidof_self "$(grep -c . /tmp/toyd/pidof.out)" "1"
+check pidof_self_num "$(tr -d '0123456789 \n' < /tmp/toyd/pidof.out)" ""
+pidof nosuchapplet > /tmp/toyd/pidof.out
+check pidof_none "$?" "1"
 if [ $bad = 0 ]; then
     echo "toytest: ALL OK ($ok checks)"
 else

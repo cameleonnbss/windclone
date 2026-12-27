@@ -42,6 +42,9 @@ int tb_uuencode(int argc, char **argv);
 int tb_uudecode(int argc, char **argv);
 int tb_dos2unix(int argc, char **argv);
 int tb_cksum(int argc, char **argv);
+int tb_truncate(int argc, char **argv);
+int tb_tsort(int argc, char **argv);
+int tb_pidof(int argc, char **argv);
 
 static const struct {
     const char *name;
@@ -77,6 +80,9 @@ static const struct {
     { "unix2dos", tb_dos2unix },
     { "cksum", tb_cksum },
     { "crc32", tb_cksum },
+    { "truncate", tb_truncate },
+    { "tsort", tb_tsort },
+    { "pidof", tb_pidof },
 };
 
 void _start(int argc, char **argv)

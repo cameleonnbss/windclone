@@ -770,13 +770,16 @@ $(CU_BINS): build/cu
 # src/user/toy/ are freestanding ports (wcabi syscalls, no libc/malloc).
 TB_MULTI := xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp \
             expand factor shuf free uptime printenv unlink clear usleep \
-            hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32
+            hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 \
+            truncate tsort pidof
 TB_BINS := $(addprefix build/,$(TB_MULTI))
 TB_SRC := src/user/toy/tb_main.c src/user/toy/tb_misc.c src/user/toy/tb_text.c \
           src/user/toy/tb_base.c src/user/toy/tb_xxd.c src/user/toy/tb_readelf.c \
-          src/user/toy/tb_patch.c src/user/toy/tb_more.c
+          src/user/toy/tb_patch.c src/user/toy/tb_more.c \
+          src/user/toy/tb_extra.c
 TB_OBJS := build/tb_main.o build/tb_misc.o build/tb_text.o build/tb_base.o \
-           build/tb_xxd.o build/tb_readelf.o build/tb_patch.o build/tb_more.o
+           build/tb_xxd.o build/tb_readelf.o build/tb_patch.o build/tb_more.o \
+           build/tb_extra.o
 USER_BINS += $(TB_BINS)
 
 build/tb_%.o: src/user/toy/tb_%.c src/user/toy/toy_compat.h $(USER_HDRS)
@@ -795,10 +798,10 @@ build/tb_host: $(TB_SRC) src/user/toy/toy_compat.h tests/host/wc_host.c tests/ho
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/toy_wc_host.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/argv_host.c -o build/toy_argv_host.o
-	@set -e; for f in main misc text base xxd readelf patch more; do \
+	@set -e; for f in main misc text base xxd readelf patch more extra; do \
 	    $(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/toy/tb_$$f.c -o build/toy_tb_$$f.o; \
 	done
-	$(CC) -o $@ build/toy_tb_main.o build/toy_tb_misc.o build/toy_tb_text.o build/toy_tb_base.o build/toy_tb_xxd.o build/toy_tb_readelf.o build/toy_tb_patch.o build/toy_tb_more.o build/toy_wc_host.o build/toy_argv_host.o
+	$(CC) -o $@ build/toy_tb_main.o build/toy_tb_misc.o build/toy_tb_text.o build/toy_tb_base.o build/toy_tb_xxd.o build/toy_tb_readelf.o build/toy_tb_patch.o build/toy_tb_more.o build/toy_tb_extra.o build/toy_wc_host.o build/toy_argv_host.o
 
 user: $(USER_BINS)
 

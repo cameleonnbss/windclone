@@ -851,9 +851,9 @@ QEMU captures are in `docs/screenshots/` (see the Unix section in
   de mot de passe Unix, pas de groupes secondaires, pas de contrôle des
   répertoires, pas de `seteuid`/`setegid`.
 
-### Outils repris de toybox (`/bin/tb`, 0.1.614 et 0.1.617)
+### Outils repris de toybox (`/bin/tb`, 0.1.614, 0.1.617, 0.1.648 et 0.1.649)
 
-Le binaire multi-appels `/bin/tb` est installé sous 30 noms dans `/bin` (plus
+Le binaire multi-appels `/bin/tb` est installé sous 33 noms dans `/bin` (plus
 `/bin/tb` lui-même) et choisit son applet d'après `argv[0]`. Les sources `src/user/toy/tb_*.c` sont
 adaptées de **toybox 0.8.12** (licence 0BSD, voir `docs/CREDITS.md` et
 `vendor/toybox/LICENSE.txt`) : appels wcabi à la place de la libc, glue
@@ -892,6 +892,14 @@ adaptées de **toybox 0.8.12** (licence 0BSD, voir `docs/CREDITS.md` et
   voisin `NOM.d2u~` renommé ensuite.
 - `cksum [-HIPLN] [FILE...]` et `crc32 [FILE...]` (Rob Landley, 0BSD) : CRC
   POSIX avec longueur incluse, inversions et boutien réglables.
+- `truncate [-c] -s SIZE FILE...` (Rob Landley, 0BSD, depuis 0.1.649) : fixe
+  la taille d'un fichier via `SYS_TRUNCATE`, préfixes `+ - < > / %`, suffixes
+  `k/m/g/t` (et `KB`), `-c` ne crée pas un fichier absent.
+- `tsort [FILE]` (Rob Landley, 0BSD, depuis 0.1.649) : tri topologique de
+  paires « A B » (512 paires max, 64 Kio), erreur et code 1 sur cycle.
+- `pidof [-s] [-o PIDS] [-x] NAME...` (Andreas Heck, Elie De Brauwer, 0BSD,
+  depuis 0.1.649) : PIDs des processus de ce nom depuis `SYS_PROC_LIST`
+  (`-x` accepté, correspondance sur le nom court du noyau).
 
 Preuve : `tests/host/toybox_tests.sh` (hôte, via `build/tb_host`) et
 `rootfs/tmp/toytest.sh` (ISO, scénario QEMU `toytools`).
