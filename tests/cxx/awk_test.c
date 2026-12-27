@@ -242,6 +242,12 @@ int main(void)
         fail_msg("filename-fnr", outbuf);
     }
 
+    /* Range patterns pat1,pat2 (0.1.595). */
+    run_awk("/start/,/end/ { print NR \":\" $0 }", "a\nstart\nmid\nend\nz\n", "2:start\n3:mid\n4:end\n", 0, "range-basic");
+    run_awk("NR == 2, NR == 4 { print $1 }", "a b\nc d\ne f\ng h\n", "c\ne\ng\n", 0, "range-two");
+    run_awk("/x/,/y/ { print }", "y\nx\ny\nq\n", "x\ny\n", 0, "range-same-record-end");
+    run_awk("/start/,/end/ { print }", "before\nstart\nend\nstart\nafter\n", "start\nend\nstart\nafter\n", 0, "range-restart");
+
     /* Error paths: syntax errors and runtime errors must fail cleanly. */
     check_fail("BEGIN { print \"unterminated }", NULL, "parse-unterminated");
     check_fail("BEGIN { x = 1 / 0 }", NULL, "divide-by-zero");

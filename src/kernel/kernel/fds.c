@@ -126,9 +126,13 @@ int fds_close(struct pfd *t, int fd)
     } else if (kind == PFD_PIPE_R) {
         pipe_unref_read(arg);
         proc_pipe_wake(arg, 1);        /* a writer may now see EPIPE */
+        if (pipe_readers(arg) == 0 && pipe_writers(arg) == 0)
+            pipe_destroy(arg);         /* last reference: release the slot */
     } else if (kind == PFD_PIPE_W) {
         pipe_unref_write(arg);
         proc_pipe_wake(arg, 0);        /* readers may now see EOF */
+        if (pipe_readers(arg) == 0 && pipe_writers(arg) == 0)
+            pipe_destroy(arg);         /* last reference: release the slot */
     }
     return 0;
 }
