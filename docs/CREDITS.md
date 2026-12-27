@@ -66,9 +66,30 @@ résumé des derniers lots repris de code libre.
   et `Co-authored-by: Claude <noreply@anthropic.com>`.
 
 
-## Lots applis et fidélité Windows 11 (0.1.608 à 0.1.616)
+## Lots applis et fidélité Windows 11 (0.1.608 à 0.1.618)
 
 - Aucune ressource propriétaire Microsoft ajoutée. Le code des onglets/profils du terminal, du flou Mica/Acrylique sur la bande de titre, du menu contextuel du bureau, du panneau Widgets et les scénarios QEMU `termwin`/`w11fid` sont des créations originales WindClone (MIT).
 - Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
 - Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
+- La version 0.1.618 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
 - La version 0.1.616 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+- La version 0.1.615 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+
+## Optimisations noyau 0.1.625
+
+Optimisations écrites pour ce dépôt (MIT), aucun code tiers ajouté : allocateur
+buddy sans écriture dans les pages physiques libres, conversions de pixels
+sans division, copie de chaîne utilisateur page par page. L ʼidée du tableau de
+chaînage des blocs libres est classique (allocateurs buddy des noyaux libres) ;
+aucun fichier n ʼest recopié.
+
+## Monocypher — repli ChaCha20 du générateur aléatoire (0.1.626)
+
+Le générateur de repli de `src/kernel/crypto/rand.c` (sans RDRAND) utilisait
+une boucle SHA-256 maison. Il utilise maintenant le cœur ChaCha20 de
+**Monocypher 4.0.2** (Loup Vaillant, https://github.com/LoupVaillant/Monocypher),
+copié depuis `src/monocypher.c`, sous licence **BSD-2-Clause OR CC0-1.0**
+(texte complet dans `vendor/monocypher/LICENCE.md`). Le DRBG (clé = bloc
+précédent mélangé au TSC, au compteur PIT, à l'horloge CMOS et au compteur)
+et l'auto-test `rand_selftest()` (vecteur publié RFC 8439 §2.3.2, exécuté au
+boot) sont écrits pour ce dépôt (MIT).

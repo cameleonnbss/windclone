@@ -833,9 +833,12 @@ static void gfx_blend_pixel(int x, int y, uint32_t rgb, int alpha)
     uint32_t bg = *p;
     int br = (bg >> 16) & 0xFF, bgc = (bg >> 8) & 0xFF, bb = bg & 0xFF;
     int fr = (rgb >> 16) & 0xFF, fg = (rgb >> 8) & 0xFF, fb2 = rgb & 0xFF;
-    int r = br + (fr - br) * alpha / 255;
-    int g = bgc + (fg - bgc) * alpha / 255;
-    int b = bb + (fb2 - bb) * alpha / 255;
+    int r = br * (255 - alpha) + fr * alpha + 128;
+    int g = bgc * (255 - alpha) + fg * alpha + 128;
+    int b = bb * (255 - alpha) + fb2 * alpha + 128;
+    r = (r + (r >> 8)) >> 8;
+    g = (g + (g >> 8)) >> 8;
+    b = (b + (b >> 8)) >> 8;
     *p = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
@@ -899,9 +902,14 @@ static void text_atlas(int x, int y, const char *s, uint32_t rgb,
                     int br = (int)((bg >> 16) & 0xFF);
                     int bgc = (int)((bg >> 8) & 0xFF);
                     int bb = (int)(bg & 0xFF);
-                    int r = br + (fr - br) * a / 255;
-                    int g = bgc + (fg - bgc) * a / 255;
-                    int b = bb + (fb2 - bb) * a / 255;
+                    /* (bg*(255-a) + fg*a + 128) / 255 without a divide:
+                     * t/255 == (t + (t >> 8)) >> 8 for 0 <= t <= 65536. */
+                    int r = br * (255 - a) + fr * a + 128;
+                    int g = bgc * (255 - a) + fg * a + 128;
+                    int b = bb * (255 - a) + fb2 * a + 128;
+                    r = (r + (r >> 8)) >> 8;
+                    g = (g + (g >> 8)) >> 8;
+                    b = (b + (b >> 8)) >> 8;
                     d[px] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
                 }
             }

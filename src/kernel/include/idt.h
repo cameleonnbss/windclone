@@ -30,5 +30,6 @@ void idt_set_gate_dpl(uint8_t n, const void *handler, uint8_t dpl);
 void pic_remap(void);         /* IRQ 0..15 -> vectors 32..47    */
 void pic_mask(uint8_t irq);   /* silence one hardware line      */
 void pic_unmask(uint8_t irq); /* allow one hardware line again  */
+void irq_selftest(void);      /* boot check: slave IRQ opens cascade IR2 */
 
 #endif

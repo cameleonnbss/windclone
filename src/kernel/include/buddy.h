@@ -17,11 +17,11 @@
 
 #define BUDDY_MAX_ORDER 10          /* jusqu'a 1024 pages = 4 MiB */
 
-/* Construit les listes libres a partir du repere utilise fourni par pmm.
- * `hhdm` : decalage du direct map ; `frames` : nombre de pages gerees ;
- * `is_used(frame)` : 1 si la page est deja reservee. */
-void buddy_init(uint64_t hhdm, uint64_t frames,
-                int (*is_used)(uint64_t frame),
+/* Construit les listes libres a partir du bitmap utilise fourni par pmm
+ * (1 bit par page, bit a 1 = reservee). `hhdm` : decalage du direct map ;
+ * `frames` : nombre de pages gerees. mark_used/mark_free tiennent le
+ * compteur de pages libres de pmm a jour. */
+void buddy_init(uint64_t hhdm, uint64_t frames, const uint8_t *used_bits,
                 void (*mark_used)(uint64_t frame),
                 void (*mark_free)(uint64_t frame));
 

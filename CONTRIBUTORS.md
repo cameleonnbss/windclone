@@ -27,6 +27,7 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | toybox (Rob Landley et contributeurs ; Android Open Source Project pour `xxd.c` / `readelf.c`) | Applets `/bin/tb` dans `src/user/toy/` (0BSD, voir `vendor/toybox/LICENSE.txt`) | `Co-authored-by: Rob Landley (toybox) <rob@landley.net>` |
 | Moritz Röhrich | `hexdump` (`toys/pending/hexdump.c`, 0BSD) dans `src/user/toy/tb_more.c` | `Co-authored-by: Moritz Röhrich <moritz@ildefons.de>` |
 | Erich Plondke | `uuencode` / `uudecode` (`toys/posix/uuencode.c`, `uudecode.c`, 0BSD) dans `src/user/toy/tb_more.c` | `Co-authored-by: Erich Plondke <toybox@erich.wreck.org>` |
+| Loup Vaillant (Monocypher) | Cœur ChaCha20 dans `src/kernel/crypto/rand.c` (BSD-2-Clause OR CC0-1.0, `vendor/monocypher/LICENCE.md`) | `Co-authored-by: Loup Vaillant (Monocypher) <LoupVaillant@users.noreply.github.com>` |
 | Claude | Toujours ajouté comme co-auteur | `Co-authored-by: Claude <noreply@anthropic.com>` |
 
 Règle pour tout nouveau lot : si le commit touche du code ou des ressources

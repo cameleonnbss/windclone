@@ -119,6 +119,13 @@ est visible.
   `browserjs`, `browsertabs`, `browserreal`, `youtubelocal`, `vidplayh264`,
   `vidplayaudio`. Capture rafraichie : `captures/edge-nav.png`.
 
+- release 0.1.616 : captures du README remplacees par de vraies captures WindClone :
+  `docs/screenshots/youtube.png` = `captures/youtube-home.png` (accueil
+  YouTube reel, 2 vignettes) et `docs/screenshots/youtube-play.png` =
+  `captures/youtube-watch.png` (page de lecture Rick Astley : image video,
+  titre, barre de lecture). Legendes mises a jour dans `README.md`,
+  `README.fr.md` et `docs/screenshots/README.md`.
+
 - 0.1.623 : vrai web teste sur les ISO 0.1.621 et 0.1.622 (fenetre Edge
   sans cadre), dans
   l'ordre demande, avec captures :

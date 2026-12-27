@@ -69,6 +69,15 @@ extern void syscall_stub(void);
 #define USER_BUF_MAX  4096ULL
 #define USER_PATH_MAX 2048
 
+/* A descriptor is passed in a 64-bit register. Narrowing it to int before the
+ * range check lets 0x100000000 alias descriptor 0, so a bad call would read,
+ * write, seek or close stdin instead of answering EBADF. Every fd-taking call
+ * validates the raw value first. */
+static int fd_arg(uint64_t v)
+{
+    return v < (uint64_t)PROC_FD_MAX ? (int)v : -1;
+}
+
 /* Shared clipboard (kernel-owned, survives process exit). */
 
 /* Kernel-side accessors so the console prompt (shell.c) can read the
@@ -273,28 +282,29 @@ static int copy_to_user_buf(uint64_t uaddr, const void *src, uint64_t len)
 static int64_t copy_user_cstr(uint64_t upath, char *path, size_t cap,
                               int allow_empty)
 {
-    if (!user_ptr_ok(upath, 1, 0))
-        return WC_EFAULT;
+    if (cap < 2 || !user_ptr_ok(upath, 1, 0))
+        return cap < 2 ? WC_ENAMETOOLONG : WC_EFAULT;
 
+    /* Walk the string a page at a time instead of calling user_ptr_ok() for
+     * every byte: each call walks the page tables, so a 20-byte path used to
+     * cost 20 walks. The check is the same (the current page is readable and
+     * the copy stops at the first unmapped page), only the cost changes. */
     size_t i = 0;
-    int terminated = 0;
-    for (; i + 1 < cap; i++) {
-        if (!user_ptr_ok(upath + i, 1, 0))
-            break;
-        path[i] = *(const char *)(uintptr_t)(upath + i);
-        if (path[i] == '\0') {
-            terminated = 1;
-            break;
+    while (i + 1 < cap) {
+        char c = *(const char *)(uintptr_t)(upath + i);
+        path[i] = c;
+        if (c == '\0') {
+            if (!allow_empty && i == 0)
+                return WC_EINVAL;
+            return (int64_t)i;
         }
-    }
-    if (!terminated) {
+        i++;
         if (i + 1 >= cap)
-            return WC_ENAMETOOLONG;
-        return WC_EFAULT;
+            break;
+        if (((upath + i) & 0xFFFULL) == 0 && !user_ptr_ok(upath + i, 1, 0))
+            return WC_EFAULT;
     }
-    if (!allow_empty && i == 0)
-        return WC_EINVAL;
-    return (int64_t)i;
+    return (int64_t)WC_ENAMETOOLONG;
 }
 
 /* open(path) — copy the name out first, then resolve it. Shared by every
@@ -339,7 +349,7 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
                         : (copy_from_user_buf(sys_bounce, buf, len)
                            ? vfs_write((int)fd, sys_bounce, len) : WC_EFAULT);
 
-    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
     if (pf == NULL)
         return WC_EBADF;
     if (pf->kind == PFD_CONSOLE) {
@@ -394,7 +404,7 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             return WC_EFAULT;
         return n;
     }
-    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
     if (pf == NULL)
         return WC_EBADF;
     if (pf->kind == PFD_VFS) {
@@ -484,13 +494,14 @@ static int64_t sys_close(uint64_t fd)
     struct proc *cur = proc_current_proc();
     if (cur == NULL)
         return vfs_close((int)fd);
-    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    int ifd = fd_arg(fd);
+    struct pfd *pf = fds_get(cur->fds, ifd);
     if (pf != NULL && pf->kind == PFD_VFS) {
         uint64_t key = 0;
         if (vfs_file_key(pf->arg, &key) == 0)
             unix_fcntl_release_key(cur->pid, key);
     }
-    return fds_close(cur->fds, (int)fd);
+    return fds_close(cur->fds, ifd);
 }
 
 /* unlink(path) — remove one file from the writable store. */
@@ -1162,6 +1173,10 @@ static int64_t sys_setenv(uint64_t uname, uint64_t uvalue)
 
 static int64_t sys_getenv_at(uint64_t index, uint64_t ubuf, uint64_t len)
 {
+    /* index is an int in proc_env_at(); a raw 0x100000000 must not truncate
+     * to slot 0 and hand back the first variable. */
+    if (index > 0x7FFFFFFFULL)
+        return WC_EINVAL;
     if (len > USER_BUF_MAX)
         len = USER_BUF_MAX;
     char tmp[PROC_ENV_NAME + PROC_ENV_VALUE + 2];
@@ -1211,8 +1226,10 @@ static int64_t sys_lseek(uint64_t fd, uint64_t off, uint64_t whence)
             return WC_EINVAL;
         return vfs_seek((int)fd, (int64_t)off, (int)whence);
     }
-    struct pfd *pf = fds_get(cur->fds, (int)fd);
-    if (pf == NULL || pf->kind != PFD_VFS)
+    struct pfd *pf = fds_get(cur->fds, fd_arg(fd));
+    if (pf == NULL)
+        return WC_EBADF;
+    if (pf->kind != PFD_VFS)
         return WC_ESPIPE;
     if (whence > WC_SEEK_END)
         return WC_EINVAL;
@@ -2097,6 +2114,10 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_PROC_INFO: {
         struct wc_proc_info pi;
+        if (f->rdi > 0x7FFFFFFFULL) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
         if (!user_ptr_ok(f->rsi, sizeof pi, 1)) {
             f->rax = (uint64_t)WC_EFAULT;
             break;
@@ -2281,14 +2302,18 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_DUP: {
         struct proc *curp = proc_current_proc();
-        f->rax = (uint64_t)(curp ? fds_dup(curp->fds, (int)f->rdi, -1)
+        f->rax = (uint64_t)(curp ? fds_dup(curp->fds, fd_arg(f->rdi), -1)
                                  : WC_EBADF);
         break;
     }
 
     case SYS_DUP2: {
         struct proc *curp = proc_current_proc();
-        f->rax = (uint64_t)(curp ? fds_dup(curp->fds, (int)f->rdi, (int)f->rsi)
+        if (f->rsi >= (uint64_t)PROC_FD_MAX) {
+            f->rax = (uint64_t)(int64_t)WC_EBADF;
+            break;
+        }
+        f->rax = (uint64_t)(curp ? fds_dup(curp->fds, fd_arg(f->rdi), (int)f->rsi)
                                  : WC_EBADF);
         break;
     }
@@ -2401,7 +2426,7 @@ void syscall_handler(struct syscall_frame *f)
 
     case SYS_FSYNC: {
         struct proc *curp = proc_current_proc();
-        int fd = (int)f->rdi;
+        int fd = fd_arg(f->rdi);
         if (curp == NULL || fd < 0 || fd >= PROC_FD_MAX ||
             curp->fds[fd].kind == PFD_FREE)
             f->rax = (uint64_t)(int64_t)WC_EBADF;

@@ -111,8 +111,8 @@ les jours. Le projet reste en **BÊTA** jusqu'à la première version stable 1.0
 | **Bloc-notes** — ouvrir et enregistrer des fichiers texte. | **Paint** — zone de dessin et outils. |
 | ![Navigateur affichant github.com en HTTPS avec un certificat vérifié](docs/screenshots/github.png) | ![Navigateur affichant la page d'accueil YouTube et sa grille de vidéos](docs/screenshots/youtube.png) |
 | **Navigateur** — github.com en HTTPS, certificat vérifié. | **Navigateur** — accueil YouTube et grille de vidéos. |
-| ![Lecteur vidéo décodant un vrai flux DASH YouTube](docs/screenshots/youtube-play.png) | |
-| **Lecteur vidéo** — vrai flux DASH YouTube (vidéo H.264 et audio AAC séparé). | |
+| ![Navigateur affichant la page de lecture YouTube avec l'image de la vidéo](docs/screenshots/youtube-play.png) | |
+| **Navigateur** — page de lecture YouTube : image vidéo, titre et barre de lecture. | |
 
 ### Installeur, comptes et sécurité
 

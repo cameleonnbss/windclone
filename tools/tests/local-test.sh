@@ -336,6 +336,8 @@ for want in "step: pmm ok" "paging: self-checks passed" "step: paging ok" \
             "step: initrd ok" "initrd: /etc/motd" \
             "initrd: missing path lookup returns NULL" \
             "gdt: our own table live" "syscall: int 0x80 gate installed" \
+            "irq: pic_unmask slave cascade selftest ok" \
+            "rand: chacha20 selftest ok" \
             "vfs: descriptor table live" "step: vfs ok" \
             "vfs: read-back, offset, ebadf and enoent checks passed" \
             "vfs: exists + dirent enumeration matches the archive" \

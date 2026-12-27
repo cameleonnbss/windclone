@@ -473,7 +473,9 @@ avant fusion (même code WinCraft) avait donné 80 PASS / 1 échec (cadence de
 démarrage seulement, `[12, 17, 18, 16, 18, 18, 20, 16]`).
 
 Le lot 0.1.621 (textures du pack Rosources et sons CC0 d'OpenGameArt) est
-fusionné avec main : version 0.1.623 dans `src/kernel/include/version.h`.
+fusionné avec main : version 0.1.623 dans `src/kernel/include/version.h` au
+moment du lot, puis 0.1.626 après les fusions main suivantes (noyau crypto,
+vitesse, stabilité).
 Aucun morceau de code libre n'a été repris pour ce lot (le topic GitHub
 `hobby-os` a été regardé : brutal, moros, WingOS, opuntiaOS, duckOS,
 RetrOS-32, pdoane/osdev — le code WinCraft était complet, seuls les assets

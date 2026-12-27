@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.616)
+# Audit des applications WindClone (0.1.618)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -311,7 +311,7 @@ Rejoués verts sur l'ISO réelle 0.1.573 : `calchistory` (calculatrice standard 
 Rejoués verts sur l'ISO réelle 0.1.587 : `termwin` (nouveau scénario : `cls`, `ver` qui affiche désormais la vraie version noyau `0.1.587`, historique flèches haut/bas avec brouillon restauré, tabulation `ve` + Tab -> `ver`, sélection souris du texte du terminal, Ctrl+C copie 3 octets dans le presse-papiers partagé, Ctrl+V colle et exécute `ver`), `shellcore`, `arrows`, `cmdpaste` et `slideshow`. Côté applis et paramètres, rejoués verts sur la même ISO : `calchistory`, `calcsci`, `clockwin`, `trashrestore`, `photobrowse`, `photocropflip`, `photofullscreen`, `settings`, `network` et `accounts`. Correction réelle : `ver` n'affiche plus la chaîne codée en dur `0.1.99` mais `WC_VERSION` via `version.h`, et écrit `shell: ver <version>` sur le port série pour la preuve. Ajout réel : sélection du texte de la grille du terminal à la souris (surlignage), Ctrl+C copie vers le presse-papiers partagé, Ctrl+V colle dans l'invite. Captures réelles : `captures/terminal-selection.png` (mot VER surligné), `captures/terminal.png`.
 
 
-## Lot applis et fidélité Windows 11 (0.1.608 à 0.1.613, intégré en 0.1.616)
+## Lot applis et fidélité Windows 11 (0.1.608 à 0.1.613, intégré en 0.1.618)
 
 Sous-lots livrés sur `main`, un par point, avec issue et branche `freebuff/...` fusionnée directement puis supprimée.
 

@@ -21,4 +21,8 @@ void wc_rand_init(void);
  * fallback generator. */
 void wc_rand_bytes(uint8_t *out, int len);
 
+/* Check the ChaCha20 fallback against the RFC 8439 vector. Returns 0 on
+ * success; called at boot after wc_rand_init(). */
+int rand_selftest(void);
+
 #endif
