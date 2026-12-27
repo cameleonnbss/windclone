@@ -803,6 +803,8 @@ void kmain_c(void)
     sockets_selftest();
     drivers_init();
     wc_rand_init();
+    if (rand_selftest() != 0)
+        panic("rand: chacha20 selftest failed");
     if (gfx_up) perf_mark("rand");
     if (gfx_up) {
         perf_bench();

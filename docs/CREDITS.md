@@ -82,3 +82,14 @@ buddy sans écriture dans les pages physiques libres, conversions de pixels
 sans division, copie de chaîne utilisateur page par page. L ʼidée du tableau de
 chaînage des blocs libres est classique (allocateurs buddy des noyaux libres) ;
 aucun fichier n ʼest recopié.
+
+## Monocypher — repli ChaCha20 du générateur aléatoire (0.1.626)
+
+Le générateur de repli de `src/kernel/crypto/rand.c` (sans RDRAND) utilisait
+une boucle SHA-256 maison. Il utilise maintenant le cœur ChaCha20 de
+**Monocypher 4.0.2** (Loup Vaillant, https://github.com/LoupVaillant/Monocypher),
+copié depuis `src/monocypher.c`, sous licence **BSD-2-Clause OR CC0-1.0**
+(texte complet dans `vendor/monocypher/LICENCE.md`). Le DRBG (clé = bloc
+précédent mélangé au TSC, au compteur PIT, à l'horloge CMOS et au compteur)
+et l'auto-test `rand_selftest()` (vecteur publié RFC 8439 §2.3.2, exécuté au
+boot) sont écrits pour ce dépôt (MIT).

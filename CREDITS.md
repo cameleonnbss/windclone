@@ -220,3 +220,26 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 - Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
 - Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
 - La version 0.1.618 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+- La version 0.1.616 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+
+
+## Lots applis et fidélité Windows 11 (0.1.608 à 0.1.615)
+
+- Aucune ressource propriétaire Microsoft ajoutée. Le code des onglets/profils du terminal, du flou Mica/Acrylique sur la bande de titre, du menu contextuel du bureau, du panneau Widgets et les scénarios QEMU `termwin`/`w11fid` sont des créations originales WindClone (MIT).
+- Les captures `captures/w11-*.png` sont des captures d'écran réelles de QEMU sur l'ISO WindClone construite localement, converties du format PPM brut en PNG par un script original.
+- Les icônes et polices d'interface utilisées sont celles déjà créditées ci-dessus ; aucune nouvelle police, image ou icône tierce n'a été importée pour ce lot.
+- La version 0.1.615 réintègre les gestes bureau du lot 45 (sélection multiple, clic droit, glisser groupé) après leur écrasement accidentel lors de l'application des sous-lots, et conserve les outils Unix toybox de 0.1.614.
+
+## Monocypher (générateur aléatoire du noyau)
+
+Le repli du générateur aléatoire du noyau (`src/kernel/crypto/rand.c`, utilisé
+quand RDRAND n'est pas disponible : ClientHello TLS et clé éphémère ECDHE)
+reprend le cœur **ChaCha20** de Monocypher 4.0.2 dans `src/kernel/crypto/rand.c`.
+Les fonctions `crypto_chacha20_djb`, `chacha20_rounds` et leurs aides sont
+copiées telles quelles depuis `src/monocypher.c` ; seuls les appels hors
+ChaCha20 sont omis.
+
+| Élément | Origine | Licence |
+| --- | --- | --- |
+| `src/kernel/crypto/rand.c` : cœur ChaCha20 (`chacha20_rounds`, `crypto_chacha20_djb`, `load32_le`, `store32_le`, `rotl32`, `QUARTERROUND`) | Monocypher 4.0.2, Loup Vaillant, https://github.com/LoupVaillant/Monocypher | BSD-2-Clause OR CC0-1.0 (`vendor/monocypher/LICENCE.md`) |
+| Intégration DRBG, auto-test RFC 8439 (`rand_selftest`) | Équipe WindClone, écrite pour ce dépôt | MIT |
