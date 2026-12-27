@@ -1,0 +1,49 @@
+name: wc-lot1
+on:
+  push:
+    paths:
+      - '.github/workflows/wc-lot1.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Appliquer docs et harnais 0.1.632
+        run: |
+          set +e
+          (
+          set -ex
+          curl -fsSL -o /tmp/lot632g.bundle https://filebin.net/wc-lot632g/lot632g.bundle
+          echo '346fa98bc2a42adadc28b0d215aae863d8676cb2a9d06e97bb082e2c39b7cec6  /tmp/lot632g.bundle' | sha256sum -c -
+          git config user.name 'Buffy'
+          git config user.email 'cameleonbspro@gmail.com'
+          git fetch /tmp/lot632g.bundle HEAD:refs/remotes/bundle/lot632g
+          done_merge=0
+          for try in 1 2 3 4; do
+            git fetch origin main
+            git checkout -B main origin/main
+            if git merge --no-ff -m 'WinCraft 0.1.632 : docs captures 48 a 51, harnais E2E (seconde pose en creatif avec plusieurs essais)' refs/remotes/bundle/lot632g; then
+              git rm -q .github/workflows/wc-lot1.yml
+              git add -A
+              git commit -m "chore: retrait du workflow temporaire WinCraft"
+              if git push origin main; then done_merge=1; break; fi
+            fi
+            sleep 6
+          done
+          [ "$done_merge" = 1 ]
+          ) > /tmp/ci.log 2>&1
+          rc=$?
+          cat /tmp/ci.log
+          if [ $rc -ne 0 ]; then
+            mkdir -p ci
+            cp /tmp/ci.log ci/last.log
+            git checkout -B ci-log || true
+            git add -f ci/last.log || true
+            git commit -m "ci: journal d'echec" || true
+            git push -f origin ci-log || echo PUSHLOGFAIL
+          fi
+          exit $rc
