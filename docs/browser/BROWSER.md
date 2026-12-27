@@ -73,7 +73,7 @@ est visible.
   `Makefile` restructure et des ajouts cookies (`SYS_COOKIE_CTL 109`) dans
   les bons fichiers apres la fusion precedente.
 
-- 0.1.608 : fenetre navigateur sans cadre (cadre du gestionnaire de fenetres
+- 0.1.618 : fenetre navigateur sans cadre (cadre du gestionnaire de fenetres
   retire pour le navigateur) : la barre d'onglets Edge, les boutons
   reduire/agrandir/fermer dessines par le navigateur et la page occupent toute
   la fenetre, sans double barre de titre. Nouvel appel noyau
