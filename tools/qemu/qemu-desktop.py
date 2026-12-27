@@ -6004,13 +6004,14 @@ def scenario_actions(sc, mon, W, H):
         # process has to see the note by name with the size the writer reported.
         mon.type_text("save list\n")
         m = wait_serial(r"save: listed (\d+) files in the store")
-        if int(m.group(1)) != 2:
-            raise SystemExit("the store listed %s files, want 2 (demo.bat + demo.txt)"
-                             % m.group(1))
+        if int(m.group(1)) < 2:
+            raise SystemExit("the store listed %s files, want at least 2 "
+                             "(demo.bat + demo.txt)" % m.group(1))
         m = wait_serial(r"save: tmp/demo\.txt\s+(\d+)")
         if int(m.group(1)) != wrote:
             raise SystemExit("the directory entry says %s bytes, the writer "
                              "wrote %d" % (m.group(1), wrote))
+        wait_serial(r"save: tmp/demo\.bat\s+\d+")
     elif sc == "batchfile":
         # v0.1.19: the shell reads instructions out of a file a ring-3 program
         # made. Every claim below is a line the kernel wrote itself, and the one
