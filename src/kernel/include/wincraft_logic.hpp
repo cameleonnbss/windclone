@@ -17,7 +17,7 @@ namespace wc {
 
 #define WC_HOTBAR_N 9
 #define WC_CHEST_N 27
-#define WC_RECIPE_N 11
+#define WC_RECIPE_N 12
 #define WC_SAVE_MAGIC 0x31435757u   /* "WWC1" */
 
 struct Recipe {
@@ -31,9 +31,9 @@ struct Recipe {
 
 class Inventory {
 public:
-    int counts[WC_ITEM_COUNT];
-    int hotbar[WC_HOTBAR_N];
-    int sel;
+    int counts[WC_ITEM_COUNT] = {};
+    int hotbar[WC_HOTBAR_N] = {};
+    int sel = 0;
 
     void clear() {
         for (int i = 0; i < WC_ITEM_COUNT; i++) counts[i] = 0;
@@ -42,7 +42,7 @@ public:
     }
     void give_kit() {
         clear();
-        give(WC_B_OAK_LOG, 5);
+        give(WC_B_OAK_LOG, 7);
         give(WC_B_COBBLESTONE, 8);
         give(WC_B_CRAFTING_TABLE, 1);
         give(WC_B_TORCH, 1);
@@ -99,16 +99,17 @@ public:
     void init() {
         n = 0;
         add("Planches", WC_B_PLANKS, 4, 1, WC_B_OAK_LOG, 1, 0, 0, 0, 0, 0, 0);
-        add("Batons", WC_I_STICK, 4, 1, WC_B_PLANKS, 2, 0, 0, 0, 0, 0, 0);
+        add("Bâtons", WC_I_STICK, 4, 1, WC_B_PLANKS, 2, 0, 0, 0, 0, 0, 0);
         add("Table de craft", WC_B_CRAFTING_TABLE, 1, 1, WC_B_PLANKS, 4, 0, 0, 0, 0, 0, 0);
         add("Torche", WC_B_TORCH, 4, 2, WC_I_COAL, 1, WC_I_STICK, 1, 0, 0, 0, 0);
         add("Pioche en bois", WC_I_WOOD_PICKAXE, 1, 2, WC_B_PLANKS, 3, WC_I_STICK, 2, 0, 0, 0, 1);
-        add("Epee en bois", WC_I_WOOD_SWORD, 1, 2, WC_B_PLANKS, 2, WC_I_STICK, 1, 0, 0, 0, 1);
+        add("Épée en bois", WC_I_WOOD_SWORD, 1, 2, WC_B_PLANKS, 2, WC_I_STICK, 1, 0, 0, 0, 1);
         add("Four", WC_B_FURNACE, 1, 1, WC_B_COBBLESTONE, 8, 0, 0, 0, 0, 0, 1);
         add("Coffre", WC_B_CHEST, 1, 1, WC_B_PLANKS, 8, 0, 0, 0, 0, 0, 1);
         add("Planches de bouleau", WC_B_PLANKS, 4, 1, WC_B_BIRCH_LOG, 1, 0, 0, 0, 0, 0, 0);
         add("Planches de sapin", WC_B_PLANKS, 4, 1, WC_B_SPRUCE_LOG, 1, 0, 0, 0, 0, 0, 0);
         add("Planches d'acacia", WC_B_PLANKS, 4, 1, WC_B_ACACIA_LOG, 1, 0, 0, 0, 0, 0, 0);
+        add("Porte", WC_B_DOOR, 3, 1, WC_B_PLANKS, 6, 0, 0, 0, 0, 0, 0);
     }
     void add(const char *name, int out, int outn, int nn,
              int i0, int n0, int i1, int n1, int i2, int n2, int i3, int n3) {
@@ -119,7 +120,8 @@ public:
         q.need_id[0] = i0; q.need_count[0] = n0;
         q.need_id[1] = i1; q.need_count[1] = n1;
         q.need_id[2] = i2; q.need_count[2] = n2;
-        q.table_only = (nn > 0 && i0 == 0) ? 0 : (out == WC_I_WOOD_PICKAXE || out == WC_I_WOOD_SWORD || out == WC_B_FURNACE || out == WC_B_CHEST);
+        q.table_only = (nn > 0 && i0 == 0) ? 0 : (out == WC_I_WOOD_PICKAXE || out == WC_I_WOOD_SWORD || out == WC_B_FURNACE || out == WC_B_CHEST ||
+            out == WC_B_DOOR);
     }
     bool can(const Inventory &inv, int idx) const {
         if (idx < 0 || idx >= n) return false;

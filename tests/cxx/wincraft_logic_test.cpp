@@ -12,11 +12,13 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 11);
+    CHECK(c.n == 12);
     CHECK(recipe_index(c, WC_B_PLANKS) == 0);
     CHECK(recipe_index(c, WC_I_WOOD_PICKAXE) == 4);
     CHECK(recipe_index(c, WC_B_FURNACE) == 6);
     CHECK(recipe_index(c, WC_B_CHEST) == 7);
+    CHECK(recipe_index(c, WC_B_DOOR) == 11);
+    CHECK(c.r[11].table_only == 1);
     // step 15: planks from the three new log kinds.
     {
         Inventory w;
@@ -32,7 +34,7 @@ int main()
 
     Inventory inv;
     inv.give_kit();
-    CHECK(inv.count(WC_B_OAK_LOG) == 5);
+    CHECK(inv.count(WC_B_OAK_LOG) == 7);
     CHECK(inv.count(WC_B_COBBLESTONE) == 8);
     CHECK(inv.count(WC_B_CRAFTING_TABLE) == 1);
     CHECK(inv.count(WC_B_TORCH) == 1);
@@ -55,7 +57,7 @@ int main()
     int oid = 0, on = 0;
     CHECK(c.craft(inv, 0, &oid, &on));
     CHECK(oid == WC_B_PLANKS && on == 4);
-    CHECK(inv.count(WC_B_OAK_LOG) == 4);
+    CHECK(inv.count(WC_B_OAK_LOG) == 6);
     CHECK(inv.count(WC_B_PLANKS) == 4);
     CHECK(c.craft(inv, 0, &oid, &on));
     CHECK(inv.count(WC_B_PLANKS) == 8);
@@ -81,6 +83,12 @@ int main()
     inv.give(WC_B_PLANKS, 7);
     CHECK(c.craft(inv, 7, &oid, &on));
     CHECK(inv.count(WC_B_CHEST) == 1);
+
+    // Door: 6 planks for 3 doors, crafting table only (step 4).
+    inv.give(WC_B_PLANKS, 6);
+    CHECK(c.craft(inv, 11, &oid, &on));
+    CHECK(oid == WC_B_DOOR && on == 3);
+    CHECK(inv.count(WC_B_DOOR) == 3 && inv.count(WC_B_PLANKS) == 0);
 
     // available() with and without a table.
     Inventory fresh;
@@ -187,8 +195,8 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 48);
-    CHECK((int)WC_BLOCK_COUNT == 41);
+    CHECK((int)WC_ITEM_COUNT == 52);
+    CHECK((int)WC_BLOCK_COUNT == 45);
 
     if (fails == 0) printf("wincraft_logic_test: OK\n");
     else printf("wincraft_logic_test: %d failure(s)\n", fails);

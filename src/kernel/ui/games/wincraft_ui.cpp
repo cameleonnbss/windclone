@@ -197,6 +197,10 @@ static const char *item_name(int id)
     case WC_B_FLOWER: return "Fleur"; case WC_B_WHITE_WOOL: return "Laine blanche";
     case WC_B_BOOKSHELF: return "Bibliothèque"; case WC_B_TNT: return "TNT";
     case WC_B_PUMPKIN: return "Citrouille";
+    case WC_B_BIRCH_LOG: return "Bûche de bouleau"; case WC_B_BIRCH_LEAVES: return "Feuilles de bouleau";
+    case WC_B_SPRUCE_LOG: return "Bûche de sapin"; case WC_B_SPRUCE_LEAVES: return "Feuilles de sapin";
+    case WC_B_ACACIA_LOG: return "Bûche d'acacia"; case WC_B_ACACIA_LEAVES: return "Feuilles d'acacia";
+    case WC_B_DOOR: case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return "Porte";
     case WC_I_STICK: return "Bâtons"; case WC_I_WOOD_PICKAXE: return "Pioche en bois";
     case WC_I_WOOD_SWORD: return "Épée en bois"; case WC_I_BREAD: return "Pain";
     case WC_I_COAL: return "Charbon";

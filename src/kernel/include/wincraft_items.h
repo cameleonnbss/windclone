@@ -53,6 +53,11 @@ enum {
     WC_B_SPRUCE_LEAVES,
     WC_B_ACACIA_LOG,
     WC_B_ACACIA_LEAVES,
+    /* doors: closed / open, lower and upper half (own artwork) */
+    WC_B_DOOR,
+    WC_B_DOOR_UP,
+    WC_B_DOOR_OPEN,
+    WC_B_DOOR_UP_OPEN,
     WC_BLOCK_COUNT
 };
 

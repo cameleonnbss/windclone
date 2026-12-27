@@ -213,7 +213,7 @@ def run(proc):
     # ---- movement, look, break, place ----------------------------------
     pos = len(log_text())
     m.qmp.key_event("w", True)
-    time.sleep(0.9)
+    time.sleep(1.6)
     m.qmp.key_event("w", False)
     m.move_rel(60, 0)
     m.move_rel(0, 200)  # look steeply down at the ground ahead of the feet
@@ -277,6 +277,10 @@ def run(proc):
         print("PASS: break sound event fires")
     else:
         fail("break sound event fires")
+    if re.search(r"wincraft: sfx step_\w+", log_text()[pos:]):
+        print("PASS: footstep sound fires when walking")
+    else:
+        fail("footstep sound fires when walking")
 
     # ---- inventory + 2x2 crafting --------------------------------------
     pos = len(log_text())
@@ -287,8 +291,8 @@ def run(proc):
     for i in range(5):
         m.click(328, 258)  # Planches (oak log -> 4 planks)
     check(r"wincraft: crafted Planches", "crafts planks")
-    m.click(328, 294)      # Batons
-    check(r"wincraft: crafted Batons", "crafts sticks")
+    m.click(328, 294)      # Bâtons
+    check(r"wincraft: crafted Bâtons", "crafts sticks")
     m.click(328, 366)      # Torche
     check(r"wincraft: crafted Torche", "crafts torches")
     m.click(328, 330)      # Table de craft
@@ -311,6 +315,11 @@ def run(proc):
         check(r"wincraft: crafted Four", "3x3 recipe: furnace")
         m.click(510, 428)  # Coffre (row 7)
         check(r"wincraft: crafted Coffre", "3x3 recipe: chest")
+        m.click(510, 176)  # Planches (row 0, from an oak log)
+        check(r"wincraft: crafted Planches", "3x3 recipe: planks from a log")
+        m.click(510, 176)  # Planches again: 6 planks for the door
+        m.click(510, 572)  # Porte (row 11, 6 planks -> 3 doors)
+        check(r"wincraft: crafted Porte", "3x3 recipe: door")
         time.sleep(0.4)
         m.shot("/tmp/wc-b8-table.ppm")
         m.qmp.chord("e")
@@ -381,12 +390,15 @@ def run(proc):
         time.sleep(0.12)
         m.qmp.button("right", False)
         if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
+            check(r"wincraft: sfx chest_open", "opening the chest plays the chest sound", 2, pos)
             time.sleep(0.4)
             m.shot("/tmp/wc-b8-chest.ppm")
             m.click(536, 297)  # deposit first inventory item
             check(r"wincraft: chest deposit", "chest stores an item")
+            pos = len(log_text())
             m.qmp.chord("e")
             wait_for(r"wincraft: inventory closed", 6, pos)
+            check(r"wincraft: sfx chest_close", "closing the chest plays the chest sound", 2, pos)
 
         # ---- furnace: put it in slot 8, place it, cook iron ore ---------
         pos = len(log_text())
@@ -534,6 +546,8 @@ def run(proc):
         if "opened" in new:
             m.qmp.chord("e")
             time.sleep(0.45)
+            m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
+            time.sleep(0.2)
         m.move_rel(120, 0)
         time.sleep(0.35)
     if torched:
@@ -543,6 +557,75 @@ def run(proc):
     if check(r"wincraft: torch light 14 at \d+,\d+,\d+", "a torch emits block light 14", 4, tpos):
         time.sleep(0.6)
         m.shot("/tmp/wc-b8-torch.ppm")
+
+    # ---- door: select it in slot 7, place it, open and close it --------
+    pos = len(log_text())
+    m.qmp.chord("7")
+    time.sleep(0.3)
+    m.qmp.chord("e")
+    wait_for(r"wincraft: inventory opened", 6, pos)
+    time.sleep(0.3)
+    picked = False
+    for cy in (384, 420, 456):
+        for cx in tuple(521 + 36 * c for c in range(9)):
+            prev = len(log_text())
+            m.click(cx, cy)
+            time.sleep(0.3)
+            if "hotbar selected Porte" in log_text()[prev:]:
+                picked = True
+                break
+        if picked:
+            break
+    if picked:
+        print("PASS: door selected in the hotbar")
+    else:
+        fail("door selected in the hotbar")
+    m.qmp.chord("e")
+    wait_for(r"wincraft: inventory closed", 6, pos)
+    m.move_rel(80, 30)
+    time.sleep(0.35)
+    doored = False
+    dpos = len(log_text())
+    for attempt in range(10):
+        prev = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.12)
+        m.qmp.button("right", False)
+        time.sleep(0.45)
+        new = log_text()[prev:]
+        if "block placed 41" in new:
+            doored = True
+            dpos = prev
+            break
+        if "opened" in new:
+            m.qmp.chord("e")
+            time.sleep(0.45)
+            m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
+            time.sleep(0.2)
+        m.move_rel(130, 0)
+        time.sleep(0.35)
+    if doored:
+        print("PASS: right click places a door")
+    else:
+        fail("right click places a door")
+    time.sleep(0.4)
+    pos = len(log_text())
+    m.qmp.button("right", True)
+    time.sleep(0.12)
+    m.qmp.button("right", False)
+    if check(r"wincraft: door opened", "right click opens the door", 5, pos):
+        check(r"wincraft: sfx door_open", "opening the door plays the door sound", 2, pos)
+        time.sleep(0.5)
+        m.shot("/tmp/wc-b8-door.ppm")
+        pos = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.12)
+        m.qmp.button("right", False)
+        if check(r"wincraft: door closed", "right click closes the door again", 5, pos):
+            check(r"wincraft: sfx door_close", "closing the door plays the door sound", 2, pos)
+            m.move_rel(0, -95)    # raise the view: see the closed door from the side
+            time.sleep(0.5)
+            m.shot("/tmp/wc-b8-doorview.ppm")
 
     # ---- pause, save, back to title, reload ----------------------------
     pos = len(log_text())
@@ -619,6 +702,10 @@ def run(proc):
             fail("night frame rate below 20 fps: %r" % fps_n)
         if re.search(r"wincraft: (creeper explodes|zombie hit|spider hit|skeleton arrow at|arrow hit)", txt):
             print("PASS: hostile mob behaviour observed")
+            if "wincraft: sfx hurt" in txt:
+                print("PASS: hurt sound fires when the player is hit")
+            else:
+                fail("no hurt sound when the player is hit")
         mob_sfx = re.findall(r"wincraft: sfx (mob_\w+)", txt)
         if mob_sfx:
             print("PASS: per-mob sounds fire (%s)" % ", ".join(sorted(set(mob_sfx))))

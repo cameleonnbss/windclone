@@ -50,6 +50,11 @@ static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
 #define TORCH_PER_CHUNK 32
 static uint16_t chunk_torch[NCH][TORCH_PER_CHUNK];
 static uint8_t chunk_ntorch[NCH];
+/* doors: one quad per cell, packed lx | lz<<3 | y<<6 | kind<<12
+ * (kind: 0 closed lower, 1 closed upper, 2 open lower, 3 open upper) */
+#define DOOR_PER_CHUNK 32
+static uint16_t chunk_door[NCH][DOOR_PER_CHUNK];
+static uint8_t chunk_ndoor[NCH];
 /* water and lava faces: drawn after the opaque ones, blended, far to near */
 #define TFACES_PER_CHUNK 512
 static uint32_t chunk_tfaces[NCH][TFACES_PER_CHUNK];
@@ -63,6 +68,7 @@ static inline int is_plant(int b)
     return b == WC_B_TALL_GRASS || b == WC_B_FLOWER || b == WC_B_TORCH;
 }
 
+/* is_door() comes from wincraft.c (also used by the ray cast) */
 static inline int is_liquid(int b)
 {
     return b == WC_B_WATER || b == WC_B_LAVA;
@@ -89,6 +95,7 @@ static void fill_chunk(int cx, int cz)
     int tn = 0;
     int ymin = WY, ymax = 0;
     chunk_ntorch[ci] = 0;
+    chunk_ndoor[ci] = 0;
     /* terrain surface (top solid block, tree canopies ignored) of each
      * column of the chunk plus a one block margin: faces deeper than a few
      * blocks below it belong to dark caves, far too many to draw and
@@ -123,6 +130,16 @@ static void fill_chunk(int cx, int cz)
                     /* no cube face: a billboard is drawn facing the camera */
                     if (chunk_ntorch[ci] < TORCH_PER_CHUNK)
                         chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6));
+                    if (y < ymin) ymin = y;
+                    if (y > ymax) ymax = y;
+                    continue;
+                }
+                if (is_door(blk)) {
+                    /* no cube face: a door is one flat quad (draw_door) */
+                    int kind = blk == WC_B_DOOR ? 0 : blk == WC_B_DOOR_UP ? 1 :
+                               blk == WC_B_DOOR_OPEN ? 2 : 3;
+                    if (chunk_ndoor[ci] < DOOR_PER_CHUNK)
+                        chunk_door[ci][chunk_ndoor[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (kind << 12));
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
                     continue;
@@ -648,6 +665,66 @@ static void draw_torch(int bx, int by, int bz, const uint32_t *tex)
     raster_poly(in);
 }
 
+
+/* Door: one two-sided quad inside the block cell, no back-face culling.
+ * kind bit 0 = upper half (T_DOOR_UP), bit 1 = open. A closed door is a
+ * plane at x = bx + 8/16 across z in 1/16..15/16; an open door is a plane
+ * at z = bz + 8/16 across x in 1/16..15/16. Same z-test as the block faces
+ * (door tiles have no cut-out), fog and cell light. */
+static void draw_door(int bx, int by, int bz, int kind)
+{
+    {
+        int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
+        int md = r_maxd + 1;
+        if (dx * dx + dy * dy + dz * dz > md * md) return;
+    }
+    int upper = kind & 1, open = (kind >> 1) & 1;
+    r_tex = tex_atlas[upper ? T_DOOR_UP : T_DOOR_LOW];
+    /* the door cell itself blocks light: take the brightest of the cell and
+     * its four horizontal neighbours, so a torch beside the door lights it */
+    static const int loff[5][2] = { {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
+    int lr, lg, lb, m = 0;
+    for (int q = 0; q < 5; q++) {
+        light_sample(bx + loff[q][0], by, bz + loff[q][1], &lr, &lg, &lb);
+        int l = (lr * 2 + lg * 3 + lb) / 6;
+        if (l > m) m = l;
+    }
+    if (m > 255) m = 255;
+    r_m = m;
+    r_cut = 0;
+    r_fog_on = 1;
+    r_blend = 0;
+    const fix INS = FQ / 16;                      /* 1/16 block margin */
+    fix x0 = (fix)(bx << 16), y0 = (fix)(by << 16), z0 = (fix)(bz << 16);
+    fix wx[4], wy[4], wz[4];
+    if (!open) {
+        fix x = x0 + 8 * INS;
+        wx[0] = x; wy[0] = y0; wz[0] = z0 + INS;
+        wx[1] = x; wy[1] = y0; wz[1] = z0 + 15 * INS;
+        wx[2] = x; wy[2] = y0 + FQ; wz[2] = z0 + 15 * INS;
+        wx[3] = x; wy[3] = y0 + FQ; wz[3] = z0 + INS;
+    } else {
+        fix z = z0 + 8 * INS;
+        wx[0] = x0 + INS; wy[0] = y0; wz[0] = z;
+        wx[1] = x0 + 15 * INS; wy[1] = y0; wz[1] = z;
+        wx[2] = x0 + 15 * INS; wy[2] = y0 + FQ; wz[2] = z;
+        wx[3] = x0 + INS; wy[3] = y0 + FQ; wz[3] = z;
+    }
+    const fix T16 = 16 * FQ;
+    fix us[4]; us[0] = 0; us[1] = T16; us[2] = T16; us[3] = 0;
+    fix vs[4]; vs[0] = T16; vs[1] = T16; vs[2] = 0; vs[3] = 0;
+    struct cpoly in[4];
+    for (int k = 0; k < 4; k++) {
+        fix qx = wx[k] - cam_ox, qy = wy[k] - cam_oy, qz = wz[k] - cam_oz;
+        in[k].x = fmul(qx, cam_rx) + fmul(qz, cam_rz);
+        in[k].y = fmul(qx, cam_ux) + fmul(qy, cam_uy) + fmul(qz, cam_uz);
+        in[k].z = fmul(qx, cam_fx) + fmul(qy, cam_fy) + fmul(qz, cam_fz);
+        in[k].u = us[k];
+        in[k].v = vs[k];
+    }
+    raster_poly(in);
+}
+
 /* Outline edge of the targeted block: clip to the frame, then walk it.
  * Clipping first matters: a block at the player's feet projects far outside
  * the frame, and walking the unclipped segment costs a second per frame. */
@@ -863,6 +940,11 @@ static void render_world(int ww, int wh)
         for (int i = 0; i < nt; i++) {
             uint16_t t = chunk_torch[ci][i];
             draw_torch(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), ttex);
+        }
+        int nd = chunk_ndoor[ci];
+        for (int i = 0; i < nd; i++) {
+            uint16_t t = chunk_door[ci][i];
+            draw_door(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), (int)(t >> 12) & 3);
         }
     }
 

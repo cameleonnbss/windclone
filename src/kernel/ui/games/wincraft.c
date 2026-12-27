@@ -145,6 +145,8 @@ enum {
     T_BIRCH_LOG_SIDE, T_BIRCH_LOG_TOP, T_BIRCH_LEAVES,
     T_SPRUCE_LOG_SIDE, T_SPRUCE_LOG_TOP, T_SPRUCE_LEAVES,
     T_ACACIA_LOG_SIDE, T_ACACIA_LOG_TOP, T_ACACIA_LEAVES,
+    /* step 4: door halves */
+    T_DOOR_LOW, T_DOOR_UP,
     TEX_COUNT
 };
 
@@ -194,7 +196,12 @@ static const struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* SPRUCE_LOG */     { T_SPRUCE_LOG_TOP, T_SPRUCE_LOG_SIDE, T_SPRUCE_LOG_TOP, 1, 5 },
     /* SPRUCE_LEAVES */  { T_SPRUCE_LEAVES, T_SPRUCE_LEAVES, T_SPRUCE_LEAVES, 1, 1 },
     /* ACACIA_LOG */     { T_ACACIA_LOG_TOP, T_ACACIA_LOG_SIDE, T_ACACIA_LOG_TOP, 1, 5 },
-    /* ACACIA_LEAVES */  { T_ACACIA_LEAVES, T_ACACIA_LEAVES, T_ACACIA_LEAVES, 1, 1 }
+    /* ACACIA_LEAVES */  { T_ACACIA_LEAVES, T_ACACIA_LEAVES, T_ACACIA_LEAVES, 1, 1 },
+    /* DOOR / DOOR_UP closed: solid; DOOR_OPEN / DOOR_UP_OPEN: passable */
+    /* DOOR */          { T_DOOR_LOW, T_DOOR_LOW, T_DOOR_LOW, 1, 6 },
+    /* DOOR_UP */       { T_DOOR_UP, T_DOOR_UP, T_DOOR_UP, 1, 6 },
+    /* DOOR_OPEN */     { T_DOOR_LOW, T_DOOR_LOW, T_DOOR_LOW, 0, 6 },
+    /* DOOR_UP_OPEN */  { T_DOOR_UP, T_DOOR_UP, T_DOOR_UP, 0, 6 }
 };
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
@@ -1056,6 +1063,27 @@ static void gen_textures(void)
             }
     }
     for (int i = 0; i < 256; i++) tex_atlas[T_TORCH][i] = torch_anim[0][i];
+    /* door tiles (own artwork): plank boards, dark frame and divider, two
+     * inset panels; the upper tile has a barred window, the lower tile a
+     * handle on the right. */
+    tcopy(T_DOOR_LOW, T_PLANKS);
+    tcopy(T_DOOR_UP, T_PLANKS);
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            int frame = (x == 0 || x == 15 || y == 0 || y == 15);
+            int div = (x == 7 || x == 8);
+            int panel = ((x >= 2 && x <= 5) || (x >= 10 && x <= 13)) && y >= 2 && y <= 13;
+            if (frame || div) { tdark(T_DOOR_LOW, x, y, 52); tdark(T_DOOR_UP, x, y, 52); }
+            else if (panel) { tdark(T_DOOR_LOW, x, y, 22); tdark(T_DOOR_UP, x, y, 22); }
+        }
+    for (int y = 2; y <= 6; y++)
+        for (int x = 2; x <= 13; x++) {
+            if (x == 7 || x == 8) continue;
+            tset(T_DOOR_UP, x, y, 168, 204, 214);
+            if (y == 2 || y == 6 || x == 2 || x == 13) tset(T_DOOR_UP, x, y, 92, 116, 126);
+        }
+    tset(T_DOOR_LOW, 12, 8, 216, 198, 122); tset(T_DOOR_LOW, 12, 9, 176, 154, 84);
+    tset(T_DOOR_LOW, 13, 8, 176, 154, 84);
     for (int y = 0; y < 16; y++)
         for (int x = 0; x < 16; x++) {
             int border = (x == 0 || y == 0 || x == 15 || y == 15);
@@ -1519,6 +1547,8 @@ static fix px, py, pz, pvx, pvy, pvz;
 static int yaw, pitch;
 static int on_ground;
 static fix fall_peak;
+static fix step_x, step_z, step_acc;
+static int step_init;
 static int health = 20, hunger = 20;
 static int hunger_timer, regen_timer, hurt_flash;
 static int day_time = 4800;      /* 0.20 of the cycle: morning */
@@ -1539,6 +1569,11 @@ static uint64_t last_frame_tick, fps_start_tick;
 static int fps_frames;
 static void start_solo(void);
 static int atan2_1024(int s, int c);
+
+static inline int is_door(int b)
+{
+    return b == WC_B_DOOR || b == WC_B_DOOR_UP || b == WC_B_DOOR_OPEN || b == WC_B_DOOR_UP_OPEN;
+}
 
 static int solid_at(int x, int y, int z)
 {
@@ -1605,7 +1640,7 @@ static int raycast(fix ox, fix oy, fix oz, fix dx, fix dy, fix dz,
         if (my >= 0 && my < WY && mx >= 0 && mx < WX && mz >= 0 && mz < WZ) {
             uint8_t b = world[widx(mx, my, mz)];
             if (b != WC_B_AIR) {
-                if (!(skip_fluids && !bdef[b].solid)) {
+                if (!(skip_fluids && !bdef[b].solid) || is_door(b)) {
                     *bx = mx; *by = my; *bz = mz;
                     if (nx) {
                         *nx = face == 0 ? -sign : 0;
@@ -2001,21 +2036,143 @@ static void gen_music(void)
     }
 }
 
-enum { SFX_BREAK, SFX_PLACE, SFX_HURT, SFX_EXPLODE, SFX_CRAFT, SFX_CLICK, SFX_MOB, SFX_EAT, SFX_ARROW };
-static const char *const sfx_names[] = { "break", "place", "hurt", "explode", "craft", "click", "mob", "eat", "arrow" };
-static const unsigned short sfx_hz[] = { 190, 280, 110, 62, 660, 440, 210, 340, 540 };
-static const unsigned short sfx_ms[] = { 70, 55, 130, 240, 70, 30, 90, 80, 35 };
+/* Sound effects: short 8-bit PCM waves synthesized here (own creation, no
+ * sample files). wave: 0 square tone, 1 filtered noise burst, 2 falling
+ * groan (hurt), 3 rumble (explosion), 4 creak (door / chest opening),
+ * 5 thump (door / chest closing, wood block). hz = pitch or noise
+ * brightness, ms = length. */
+enum {
+    SFX_BREAK, SFX_PLACE, SFX_HURT, SFX_EXPLODE, SFX_CRAFT, SFX_CLICK, SFX_MOB, SFX_EAT, SFX_ARROW,
+    SFX_DOOR_OPEN, SFX_DOOR_CLOSE, SFX_CHEST_OPEN, SFX_CHEST_CLOSE,
+    SFX_STEP_GRASS, SFX_STEP_STONE, SFX_STEP_SAND, SFX_STEP_GRAVEL, SFX_STEP_WOOD,
+    SFX_STEP_SNOW, SFX_STEP_WOOL,
+    SFX_KIND_COUNT
+};
+struct sfxdef { const char *name; uint16_t hz; uint16_t ms; uint8_t wave; };
+static const struct sfxdef sfx_defs[SFX_KIND_COUNT] = {
+    { "break", 420, 70, 1 },
+    { "place", 520, 55, 1 },
+    { "hurt", 190, 140, 2 },
+    { "explode", 70, 240, 3 },
+    { "craft", 660, 70, 0 },
+    { "click", 440, 30, 0 },
+    { "mob", 210, 90, 0 },
+    { "eat", 340, 80, 1 },
+    { "arrow", 540, 35, 0 },
+    { "door_open", 230, 260, 4 },
+    { "door_close", 95, 160, 5 },
+    { "chest_open", 180, 220, 4 },
+    { "chest_close", 80, 150, 5 },
+    { "step_grass", 420, 110, 1 },
+    { "step_stone", 900, 60, 1 },
+    { "step_sand", 320, 120, 1 },
+    { "step_gravel", 560, 90, 1 },
+    { "step_wood", 260, 80, 5 },
+    { "step_snow", 380, 110, 1 },
+    { "step_wool", 200, 100, 1 }
+};
+static uint8_t sfx_buf[2048];
+static uint16_t sfx_buf_len;
+
+static void sfx_synth(int kind, int wave, int hz, int ms)
+{
+    const int rate = 8000;
+    int n = rate * ms / 1000;
+    if (n > (int)sizeof(sfx_buf)) n = (int)sizeof(sfx_buf);
+    uint32_t rnd = 0x9E3779B9u ^ ((uint32_t)kind * 2654435761u);
+    int lp = 0, ph = 0;
+    int shift = 1 + hz / 180;
+    if (shift > 6) shift = 6;
+    for (int i = 0; i < n; i++) {
+        int t = i * 1000 / rate;
+        int left = ms - t;
+        if (left < 0) left = 0;
+        rnd = rnd * 1664525u + 1013904223u;
+        int nz = (int)((rnd >> 16) & 255) - 128;
+        lp += (nz - lp) / (1 << shift);
+        int v = 0;
+        if (wave == 0) {                          /* square tone */
+            ph += hz * 64; if (ph >= rate * 64) ph -= rate * 64;
+            v = (ph < rate * 32 ? 1 : -1) * (left * 46 / ms);
+        } else if (wave == 1) {                   /* noise burst, decaying */
+            v = lp * 2 * left / ms;
+        } else if (wave == 2) {                   /* falling groan */
+            int f = hz - (hz / 2) * t / ms;
+            ph += f * 64; if (ph >= rate * 64) ph -= rate * 64;
+            int sq = ph < rate * 32 ? 1 : -1;
+            v = sq * (left * 40 / ms) + lp / 3;
+        } else if (wave == 3) {                   /* low rumble */
+            ph += 50 * 64; if (ph >= rate * 64) ph -= rate * 64;
+            v = lp * 2 * left / ms + (ph < rate * 32 ? 30 : -30) * left / ms;
+        } else if (wave == 4) {                   /* creak: wobbling tone + noise */
+            int wob = ((i / 240) & 1) ? 1 : 2;
+            int f = hz + (hz / 2) * wob;
+            ph += f * 64; if (ph >= rate * 64) ph -= rate * 64;
+            int env = t < ms / 4 ? t * 100 / (ms / 4 + 1) : left * 100 / (ms * 3 / 4 + 1);
+            int sq = ph < rate * 32 ? 1 : -1;
+            v = (sq * 26 + lp / 3) * env / 100;
+        } else {                                  /* thump: low square, quick click */
+            ph += hz * 64; if (ph >= rate * 64) ph -= rate * 64;
+            int sq = ph < rate * 32 ? 1 : -1;
+            v = sq * (left * left * 100 / (ms * ms + 1)) / 2 + (t < 12 ? lp : 0);
+        }
+        v += 128;
+        if (v < 0) v = 0;
+        if (v > 255) v = 255;
+        sfx_buf[i] = (uint8_t)v;
+    }
+    sfx_buf_len = (uint16_t)n;
+}
 
 static void sfx(int kind)
 {
+    if (kind < 0 || kind >= SFX_KIND_COUNT) return;
     if (!active || !wcui_opt_sound()) return;
     if (wcui_screen() == WC_SC_TITLE) return;
     serial_write("wincraft: sfx ");
-    serial_write(sfx_names[kind]);
+    serial_write(sfx_defs[kind].name);
     serial_write("\n");
+    int hz = sfx_defs[kind].hz, ms = sfx_defs[kind].ms;
+    if (kind >= SFX_STEP_GRASS) {
+        /* footsteps never stop the music: the short step just takes over the
+         * single audio voice, the music restarts on the next frame */
+        if (audio_present()) {
+            sfx_synth(kind, sfx_defs[kind].wave, hz, ms);
+            if (audio_queue_pcm(sfx_buf, sfx_buf_len, 8000) != 0) audio_queue_beep(hz, ms);
+        }
+        return;
+    }
     music_playing = 0;
-    music_resume_tick = (int)timer_ticks() + (sfx_ms[kind] / 10) + 8;
-    if (audio_present()) audio_queue_beep(sfx_hz[kind], sfx_ms[kind]);
+    music_resume_tick = (int)timer_ticks() + (ms / 10) + 8;
+    if (audio_present()) {
+        sfx_synth(kind, sfx_defs[kind].wave, hz, ms);
+        if (audio_queue_pcm(sfx_buf, sfx_buf_len, 8000) != 0) audio_queue_beep(hz, ms);
+    }
+}
+
+/* Material of the block under the feet -> footstep sound. */
+static int step_sound(uint8_t b)
+{
+    switch (b) {
+    case WC_B_GRASS: case WC_B_TALL_GRASS: case WC_B_FLOWER:
+    case WC_B_OAK_LEAVES: case WC_B_BIRCH_LEAVES: case WC_B_SPRUCE_LEAVES: case WC_B_ACACIA_LEAVES:
+        return SFX_STEP_GRASS;
+    case WC_B_STONE: case WC_B_COBBLESTONE: case WC_B_BEDROCK: case WC_B_COAL_ORE:
+    case WC_B_IRON_ORE: case WC_B_GOLD_ORE: case WC_B_DIAMOND_ORE: case WC_B_REDSTONE_ORE:
+    case WC_B_MOSSY_COBBLE: case WC_B_BRICK: case WC_B_FURNACE: case WC_B_GLASS:
+        return SFX_STEP_STONE;
+    case WC_B_SAND: return SFX_STEP_SAND;
+    case WC_B_DIRT: case WC_B_GRAVEL: return SFX_STEP_GRAVEL;
+    case WC_B_SNOW: case WC_B_ICE: return SFX_STEP_SNOW;
+    case WC_B_WHITE_WOOL: case WC_B_CACTUS: return SFX_STEP_WOOL;
+    case WC_B_OAK_LOG: case WC_B_PLANKS: case WC_B_CRAFTING_TABLE: case WC_B_CHEST:
+    case WC_B_BOOKSHELF: case WC_B_TNT: case WC_B_PUMPKIN:
+    case WC_B_BIRCH_LOG: case WC_B_SPRUCE_LOG: case WC_B_ACACIA_LOG:
+    case WC_B_SANDSTONE:
+    case WC_B_DOOR: case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN:
+        return SFX_STEP_WOOD;
+    default: return SFX_STEP_GRASS;
+    }
 }
 
 /* one voice per mob type: pitch and length differ so each mob reads apart */
@@ -2305,6 +2462,7 @@ static uint8_t drop_of(uint8_t b)
     case WC_B_WATER: return WC_B_AIR;
     case WC_B_LAVA: return WC_B_AIR;
     case WC_B_BEDROCK: return WC_B_AIR;
+    case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return WC_B_DOOR;
     default: return b;
     }
 }
@@ -2313,8 +2471,18 @@ static void break_target(int bx, int by, int bz)
 {
     uint8_t b = get_block(bx, by, bz);
     if (b == WC_B_AIR || bdef[b].hard < 0) return;
-    set_block_raw(bx, by, bz, WC_B_AIR);
-    record_edit(bx, by, bz, WC_B_AIR);
+    if (is_door(b)) {
+        /* breaking either half removes the whole door, one door item drops */
+        int lower_y = (b == WC_B_DOOR || b == WC_B_DOOR_OPEN) ? by : by - 1;
+        uint8_t lo = lower_y >= 0 ? get_block(bx, lower_y, bz) : WC_B_AIR;
+        uint8_t up = lower_y + 1 < WY ? get_block(bx, lower_y + 1, bz) : WC_B_AIR;
+        if (is_door(lo)) { set_block_raw(bx, lower_y, bz, WC_B_AIR); record_edit(bx, lower_y, bz, WC_B_AIR); }
+        if (is_door(up)) { set_block_raw(bx, lower_y + 1, bz, WC_B_AIR); record_edit(bx, lower_y + 1, bz, WC_B_AIR); }
+        b = WC_B_DOOR;
+    } else {
+        set_block_raw(bx, by, bz, WC_B_AIR);
+        record_edit(bx, by, bz, WC_B_AIR);
+    }
     rebuild_faces_around(bx, bz);
     uint8_t drop = drop_of(b);
     if (drop != WC_B_AIR) wcui_inv_add(drop, 1);
@@ -2371,6 +2539,35 @@ static void key_place_or_use(void)
     }
     if (target_valid) {
         uint8_t tb = get_block(tx_b, ty_b, tz_b);
+        if (is_door(tb)) {
+            /* right click on a door: opens or closes both halves */
+            int lower_y = (tb == WC_B_DOOR || tb == WC_B_DOOR_OPEN) ? ty_b : ty_b - 1;
+            if (lower_y < 0 || lower_y + 1 >= WY) return;
+            uint8_t lo = get_block(tx_b, lower_y, tz_b), up = get_block(tx_b, lower_y + 1, tz_b);
+            if (!is_door(lo) || !is_door(up)) return;
+            int open = (tb == WC_B_DOOR || tb == WC_B_DOOR_UP);
+            if (!open) {
+                /* never close a door on the player */
+                int qx0 = (px - PLAYER_HW) >> 16, qx1 = (px + PLAYER_HW) >> 16;
+                int qy0 = py >> 16, qy1 = (py + PLAYER_H) >> 16;
+                int qz0 = (pz - PLAYER_HW) >> 16, qz1 = (pz + PLAYER_HW) >> 16;
+                if (tx_b >= qx0 && tx_b <= qx1 && tz_b >= qz0 && tz_b <= qz1 &&
+                    lower_y + 1 >= qy0 && lower_y <= qy1) return;
+            }
+            uint8_t nlo = open ? WC_B_DOOR_OPEN : WC_B_DOOR;
+            uint8_t nup = open ? WC_B_DOOR_UP_OPEN : WC_B_DOOR_UP;
+            set_block_raw(tx_b, lower_y, tz_b, nlo);
+            record_edit(tx_b, lower_y, tz_b, nlo);
+            set_block_raw(tx_b, lower_y + 1, tz_b, nup);
+            record_edit(tx_b, lower_y + 1, tz_b, nup);
+            rebuild_faces_around(tx_b, tz_b);
+            serial_write(open ? "wincraft: door opened\n" : "wincraft: door closed\n");
+            sfx(open ? SFX_DOOR_OPEN : SFX_DOOR_CLOSE);
+            light_update_at(tx_b, tz_b);
+            view_valid = 0;
+            compute_target();
+            return;
+        }
         if (tb == WC_B_CRAFTING_TABLE) {
             g_state = WC_SC_CRAFT; wcui_set_screen(WC_SC_CRAFT);
             wincraft_log("crafting table opened");
@@ -2380,7 +2577,7 @@ static void key_place_or_use(void)
         if (tb == WC_B_CHEST) {
             g_state = WC_SC_CHEST; wcui_set_screen(WC_SC_CHEST);
             wincraft_log("chest opened");
-            sfx(SFX_CLICK);
+            sfx(SFX_CHEST_OPEN);
             return;
         }
         if (tb == WC_B_FURNACE) {
@@ -2404,6 +2601,31 @@ static void key_place_or_use(void)
     int pz0 = (pz - PLAYER_HW) >> 16, pz1 = (pz + PLAYER_HW) >> 16;
     if (bdef[sel].solid && nx >= px0 && nx <= px1 && ny >= py0 && ny <= py1 && nz >= pz0 && nz <= pz1)
         return;
+    if (sel == WC_B_DOOR) {
+        /* a door takes two cells: the lower half here, the upper half above */
+        if (ny + 1 >= WY) return;
+        uint8_t above = get_block(nx, ny + 1, nz);
+        if (above != WC_B_AIR && above != WC_B_TALL_GRASS && above != WC_B_FLOWER) return;
+        if (nx >= px0 && nx <= px1 && ny + 1 >= py0 && ny + 1 <= py1 && nz >= pz0 && nz <= pz1) return;
+        set_block_raw(nx, ny, nz, WC_B_DOOR);
+        record_edit(nx, ny, nz, WC_B_DOOR);
+        set_block_raw(nx, ny + 1, nz, WC_B_DOOR_UP);
+        record_edit(nx, ny + 1, nz, WC_B_DOOR_UP);
+        rebuild_faces_around(nx, nz);
+        wcui_inv_take(sel, 1);
+        serial_write("wincraft: block placed ");
+        serial_write_dec((uint64_t)sel);
+        serial_write(" at ");
+        serial_write_dec((uint64_t)nx); serial_write(",");
+        serial_write_dec((uint64_t)ny); serial_write(",");
+        serial_write_dec((uint64_t)nz);
+        serial_write("\n");
+        sfx(SFX_PLACE);
+        light_update_at(nx, nz);
+        view_valid = 0;
+        compute_target();
+        return;
+    }
     set_block_raw(nx, ny, nz, (uint8_t)sel);
     record_edit(nx, ny, nz, (uint8_t)sel);
     rebuild_faces_around(nx, nz);
@@ -2467,6 +2689,22 @@ static void update_player(fix dt)
     }
     if (py < 0) { py = 0; pvy = 0; }
     (void)before_y;
+    /* footsteps: one per 1.75 blocks walked on the ground, sound chosen from
+     * the block under the feet (step_sound) */
+    if (on_ground) {
+        if (!step_init) { step_x = px; step_z = pz; step_init = 1; }
+        fix sdx = px - step_x, sdz = pz - step_z;
+        if (sdx < 0) sdx = -sdx;
+        if (sdz < 0) sdz = -sdz;
+        step_acc += sdx + sdz;
+        step_x = px; step_z = pz;
+        if (step_acc > (fix)(FQ * 7 / 4)) {
+            step_acc = 0;
+            sfx(step_sound(get_block(px >> 16, (py >> 16) - 1, pz >> 16)));
+        }
+    } else {
+        step_x = px; step_z = pz; step_init = 1;
+    }
     /* hunger, natural regeneration, starvation: see wincraft_survival.h */
     {
         int regen = 0;
@@ -2918,6 +3156,7 @@ void wincraft_key(int ch)
     }
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
         if (ch == 'e' || ch == 'E' || ch == 27) {
+            if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             wincraft_log("inventory closed");
         }
@@ -3056,7 +3295,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (now == last_frame_tick) return 0;
     int steps = (int)(now - last_frame_tick);
     last_frame_tick = now;
-    if (steps > 5) steps = 5;
+    if (steps > 10) steps = 10;     /* keep real time down to 10 fps (slow VM host) */
     fix dt = (fix)(steps * 655);   /* 0.01 s per tick of the 100 Hz PIT */
 
     if (focused && ww > 10 && wh > 10) {
