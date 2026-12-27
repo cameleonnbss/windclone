@@ -920,7 +920,9 @@ def run(proc):
     check(r"wincraft: creative fall ignored", "a fall in creative mode deals no damage", 40, pos)
     time.sleep(0.6)
     placed_c = False
-    for attempt in range(6):
+    m.move_rel(60, 150)   # look down at the free ground, away from the chest
+    time.sleep(0.35)
+    for attempt in range(8):
         if attempt:
             m.move_rel(70, 22)
             time.sleep(0.35)
