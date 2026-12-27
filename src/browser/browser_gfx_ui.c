@@ -964,20 +964,32 @@ static int gfx_menu_click(int x, int y)
     return 1;
 }
 
-#define POPUP_W 176
-#define POPUP_ROW 16
+#define POPUP_W 196
+#define POPUP_ROW 18
+static int popup_sel = -1;   /* ligne survolee ou choisie au clavier */
+static int popup_hover_x = -1, popup_hover_y = -1;
 static int gfx_popup_rows(void) { return popup_kind == 1 ? 5 : (popup_kind == 3 ? 5 : 3); }
 static int gfx_popup_height(void) { return gfx_popup_rows() * POPUP_ROW + 8; }
+static const char *gfx_popup_name(void)
+{
+    return popup_kind == 1 ? "tab" : "address";
+}
+static int gfx_popup_sep_after(int i)
+{
+    if (popup_kind == 1) return i == 0 || i == 3;
+    if (popup_kind == 3) return i == 2;
+    return i == 0;
+}
 
 static const char *gfx_popup_label(int i)
 {
     if (popup_kind == 1) {
         static const char *const tab_labels[5] = {
-            "Nouvel onglet", "Couper le son", "Epingler l'onglet",
+            "Nouvel onglet", "Couper le son", "Épingler l'onglet",
             "Fermer les autres onglets", "Fermer l'onglet"
         };
-        if (i == 1) return tab_muted[popup_tab] ? "Retablir le son" : "Couper le son";
-        if (i == 2) return tab_pinned[popup_tab] ? "Desepingler l'onglet" : "Epingler l'onglet";
+        if (i == 1) return tab_muted[popup_tab] ? "Rétablir le son" : "Couper le son";
+        if (i == 2) return tab_pinned[popup_tab] ? "Désépingler l'onglet" : "Épingler l'onglet";
         return tab_labels[i];
     }
     if (popup_kind == 3) {
@@ -999,6 +1011,8 @@ static void gfx_popup_open(int kind, int tab, int x, int y)
     popup_tab = tab;
     popup_x = x;
     popup_y = y;
+    popup_sel = -1;
+    popup_hover_x = -1; popup_hover_y = -1;
     if (popup_x + POPUP_W > GFX_W - 2) popup_x = GFX_W - 2 - POPUP_W;
     if (popup_y + gfx_popup_height() > GFX_H - 2) popup_y = GFX_H - 2 - gfx_popup_height();
     if (popup_x < 2) popup_x = 2;
@@ -1009,30 +1023,72 @@ static void gfx_draw_popup(void)
 {
     gf_clip_reset();
     int x = popup_x, y = popup_y, w = POPUP_W, h = gfx_popup_height();
-    gf_rrect_fill(x + 3, y + 4, w, h, 6, 0x0b0f16);
-    gf_rrect_fill(x, y, w, h, 6, 0x232a36);
-    gf_rrect_border(x, y, w, h, 6, 1, 0x4b5568);
+    gf_rrect_fill(x + 3, y + 4, w, h, 8, 0x0b0f16);
+    gf_rrect_fill(x, y, w, h, 8, 0x232a36);
+    gf_rrect_border(x, y, w, h, 8, 1, 0x4b5568);
     int n = gfx_popup_rows();
     for (int i = 0; i < n; i++) {
         int ry = y + 4 + i * POPUP_ROW;
         const char *label = gfx_popup_label(i);
-        gf_draw_text(x + 10, ry + 3, label, slen(label), 1, CH_TEXT, 0, 0, 0);
-        if (i + 1 < n) gf_fill(x + 8, ry + POPUP_ROW - 1, w - 16, 1, 0x30394a);
+        int on = (i == popup_sel);
+        if (on)
+            gf_rrect_fill(x + 4, ry, w - 8, POPUP_ROW - 2, 4, 0x35506b);
+        gf_draw_text(x + 12, ry + 4, label, slen(label), 1,
+                     on ? 0xffffff : CH_TEXT, 0, 0, 0);
+        if (i + 1 < n && gfx_popup_sep_after(i))
+            gf_fill(x + 10, ry + POPUP_ROW - 1, w - 20, 1, 0x3f4a5c);
     }
 }
 
-static int gfx_popup_click(int x, int y)
+static void gfx_popup_hover(int x, int y)
 {
-    if (!popup_open) return 0;
+    if (!popup_open) return;
+    if (x == popup_hover_x && y == popup_hover_y) return;
+    popup_hover_x = x; popup_hover_y = y;
     int n = gfx_popup_rows();
     int idx = -1;
     if (x >= popup_x && x < popup_x + POPUP_W &&
         y >= popup_y + 4 && y < popup_y + 4 + n * POPUP_ROW)
         idx = (y - (popup_y + 4)) / POPUP_ROW;
+    if (idx == popup_sel) return;
+    popup_sel = idx;
+    if (idx >= 0) {
+        char msg[64];
+        unsigned k = wc_app_str(msg, 0, "browser: ");
+        k = wc_app_str(msg, k, gfx_popup_name());
+        k = wc_app_str(msg, k, " menu hover ");
+        k = wc_app_dec(msg, k, (unsigned long)(idx + 1));
+        msg[k++] = '\n';
+        wc_write(STDOUT_FILENO, msg, k);
+    }
+    render_screen();
+}
+
+static void gfx_popup_move(int delta)
+{
+    if (!popup_open) return;
+    int n = gfx_popup_rows();
+    if (popup_sel < 0) popup_sel = delta > 0 ? 0 : n - 1;
+    else popup_sel = (popup_sel + delta + n) % n;
+    char msg[72];
+    unsigned k = wc_app_str(msg, 0, "browser: ");
+    k = wc_app_str(msg, k, gfx_popup_name());
+    k = wc_app_str(msg, k, " menu key ");
+    k = wc_app_dec(msg, k, (unsigned long)(popup_sel + 1));
+    msg[k++] = '\n';
+    wc_write(STDOUT_FILENO, msg, k);
+    render_screen();
+}
+
+static int gfx_popup_activate(int idx)
+{
+    if (!popup_open) return 0;
+    int n = gfx_popup_rows();
     int kind = popup_kind;
     int t = popup_tab;
     popup_open = 0;
-    if (idx < 0) {
+    popup_sel = -1;
+    if (idx < 0 || idx >= n) {
         log_str(kind == 1 ? "browser: tab menu close" : (kind == 3 ? "browser: page menu close" : "browser: address menu close"), "");
         render_screen();
         return 1;
@@ -1113,6 +1169,24 @@ static int gfx_popup_click(int x, int y)
     }
     render_screen();
     return 1;
+}
+
+static int gfx_popup_click(int x, int y)
+{
+    if (!popup_open) return 0;
+    int n = gfx_popup_rows();
+    int idx = -1;
+    if (x >= popup_x && x < popup_x + POPUP_W &&
+        y >= popup_y + 4 && y < popup_y + 4 + n * POPUP_ROW)
+        idx = (y - (popup_y + 4)) / POPUP_ROW;
+    return gfx_popup_activate(idx);
+}
+
+static void gfx_popup_key_activate(void)
+{
+    if (!popup_open) return;
+    int idx = popup_sel < 0 ? 0 : popup_sel;
+    gfx_popup_activate(idx);
 }
 
 /* --- Edge sidebar, new-tab page and theme ------------------------------ */
