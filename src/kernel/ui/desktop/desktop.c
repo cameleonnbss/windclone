@@ -231,6 +231,7 @@ struct window {
     int pid;                   /* the launched program's pid (window marker) */
     int desktop;               /* virtual desktop index, -1 = all desktops    */
     int fullscreen;            /* true fullscreen program window (no chrome) */
+    int frameless;             /* browser window: draws its own Edge title strip */
     int fx, fy, fw, fh;        /* geometry saved while fullscreen            */
     int fs_prev_max;           /* maximised state before entering fullscreen */
     uint64_t anim_open;        /* tick the open transition began, 0 = settled  */
@@ -741,7 +742,7 @@ int desktop_ctrl_shortcut_owned(void)
 {
     int id = focused();
     if (id < 0)
-        return 0;
+        return 1;   /* bare desktop owns Ctrl+C/X/V for its file selection */
     int k = wins[id].kind;
     return k == WIN_EXPLORER || k == WIN_WORDPAD || k == WIN_NOTE || k == WIN_PAINT;
 }
@@ -794,7 +795,7 @@ static void set_maximised(struct window *w, int on, int W, int H)
 static void program_content_rect(const struct window *w, int *x, int *y,
                                  int *cw, int *ch)
 {
-    if (w->fullscreen) {
+    if (w->fullscreen || w->frameless) {
         *x = w->x; *y = w->y; *cw = w->w; *ch = w->h;
     } else {
         *x = w->x + 14; *y = w->y + TITLE_H + 12;
@@ -1375,7 +1376,7 @@ static int hover_resize_edge(int mx, int my)
             continue;
         if (w->max)
             return RS_NONE;
-        if (my < w->y + TITLE_H) {
+        if (!w->frameless && my < w->y + TITLE_H) {
             if (my < w->y + RESIZE_EDGE) {
                 int m = RS_TOP;
                 if (mx < w->x + RESIZE_EDGE)         m |= RS_LEFT;
@@ -2505,6 +2506,54 @@ static void desk_select_range(int kind, int idx)
     painted_once = 0;
 }
 
+static void desk_nav_move(int dir, int extend)
+{
+    struct desk_ord_item it[SHELL_ICON_N + DESKTOP_FILE_MAX];
+    int n = desk_order_build(it, SHELL_ICON_N + DESKTOP_FILE_MAX);
+    if (n <= 0) return;
+    int ck = -1, ci = -1;
+    if (sel_icon >= 0) { ck = 0; ci = sel_icon; }
+    else if (sel_desktop_file >= 0) { ck = 1; ci = sel_desktop_file; }
+    else if (desk_anchor_kind >= 0) { ck = desk_anchor_kind; ci = desk_anchor_idx; }
+    int cur = -1;
+    for (int k = 0; k < n; k++)
+        if (it[k].kind == ck && it[k].idx == ci) { cur = k; break; }
+    if (cur < 0) return;
+    long best = -1;
+    int bi = -1;
+    for (int k = 0; k < n; k++) {
+        if (k == cur) continue;
+        int dx = it[k].x - it[cur].x;
+        int dy = it[k].y - it[cur].y;
+        int adx = dx < 0 ? -dx : dx, ady = dy < 0 ? -dy : dy;
+        int prim, sec;
+        if (dir == 0) { if (dy > -8) continue; prim = ady; sec = adx; }
+        else if (dir == 1) { if (dy < 8) continue; prim = ady; sec = adx; }
+        else if (dir == 2) { if (dx > -8) continue; prim = adx; sec = ady; }
+        else { if (dx < 8) continue; prim = adx; sec = ady; }
+        long score = (long)prim * 4 + sec;
+        if (best < 0 || score < best) { best = score; bi = k; }
+    }
+    if (bi < 0) return;
+    int kind = it[bi].kind, idx = it[bi].idx;
+    if (extend && desk_anchor_kind >= 0) {
+        desk_select_range(kind, idx);
+    } else {
+        desk_clear_sel();
+        if (kind == 0) { sel_icon = idx; icon_sel_multi[idx] = 1; }
+        else { sel_desktop_file = idx; desktop_file_sel[idx] = 1; }
+        desk_anchor_kind = kind; desk_anchor_idx = idx;
+    }
+    const char *dn = dir == 0 ? "up" : dir == 1 ? "down" : dir == 2 ? "left" : "right";
+    serial_write("wm: desktop nav ");
+    serial_write(dn);
+    serial_write(kind == 0 ? " icon " : " file ");
+    serial_write(kind == 0 ? icons[idx].label : desktop_files[idx].name);
+    if (extend) serial_write(" extend");
+    serial_write("\n");
+    painted_once = 0;
+}
+
 static void desk_delete_selected(int fallback_idx)
 {
     char names[DESKTOP_FILE_MAX][64];
@@ -3537,7 +3586,7 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
-    if (!w->fullscreen) {
+    if (!w->fullscreen && !w->frameless) {
         uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
                          : front ? C_ACCENT_DEEP : C_TITLE;
         /* Real Mica / Acrylic (0.1.605): the caption is not a flat slab. The
@@ -3651,9 +3700,9 @@ static void draw_window(const struct window *w, int front)
      * the body and put back afterwards, so a partial repaint still works. */
     int qx, qy, qw, qh;
     gfx_get_clip(&qx, &qy, &qw, &qh);
-    int bx0 = w->x + 1, by0 = w->fullscreen ? w->y : w->y + TITLE_H;
+    int bx0 = w->x + 1, by0 = (w->fullscreen || w->frameless) ? w->y : w->y + TITLE_H;
     int bx1 = w->x + w->w - 1, by1 = w->y + w->h - 1;
-    if (w->fullscreen) { bx0 = w->x; bx1 = w->x + w->w; }
+    if (w->fullscreen || w->frameless) { bx0 = w->x; bx1 = w->x + w->w; }
     if (bx0 < qx) bx0 = qx;
     if (by0 < qy) by0 = qy;
     if (bx1 > qx + qw) bx1 = qx + qw;
@@ -3741,6 +3790,8 @@ static void draw_window(const struct window *w, int front)
     else if (w->kind == WIN_PROGRAM) {
         int px, py, pw, ph;
         program_content_rect(w, &px, &py, &pw, &ph);
+        if (w->frameless)
+            gfx_fill(px, py, pw, ph, gfx_rgb(0x20, 0x20, 0x20));
         if (w->fullscreen)
             shell_program_draw_fill(w->slot, px, py, pw, ph);
         else
@@ -7386,7 +7437,7 @@ static void handle_right_press(int mx, int my, int W, int H)
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + w->h)
             continue;
-        if (my < w->y + TITLE_H) {
+        if (!w->frameless && my < w->y + TITLE_H) {
             id = order[i];
             if (title_button_at(w, mx, my) == BTN_MAX && !settings_mt_snap()) {
                 serial_write("wm: maximize right click\n");
@@ -9810,6 +9861,10 @@ void desktop_key(int ev)
         if (wins[WIN_EXPLORER].open && !wins[WIN_EXPLORER].min) {
             explorer_refresh();
             painted_once = 0;
+        } else if (focused() < 0 && !desktop_typing()) {
+            desktop_scan_bureau();
+            serial_write("wm: desktop refresh\n");
+            painted_once = 0;
         }
         break;
 
@@ -10035,22 +10090,36 @@ void desktop_key(int ev)
     case WC_SYS_RENAME:
         serial_write("wm: shortcut F2\n");
         if (win_is_explorer(focused())) explorer_rename_selected_inst(wins[focused()].ex_inst);
-        else if (sel_icon >= 0 && !icon_renaming) {
-            icon_renaming = 1;
-            icon_rename_idx = sel_icon;
-            int i = 0;
-            while (icons[sel_icon].label[i] && i < 31) { icon_rename_buf[i] = icons[sel_icon].label[i]; i++; }
-            icon_rename_buf[i] = '\0';
-            icon_rename_len = i;
-            painted_once = 0;
-        } else if (sel_desktop_file >= 0 && !desktop_file_renaming) {
-            desktop_file_renaming = 1;
-            desktop_file_rename_idx = sel_desktop_file;
-            int i = 0;
-            while (desktop_files[sel_desktop_file].name[i] && i < 63) { desktop_file_rename_buf[i] = desktop_files[sel_desktop_file].name[i]; i++; }
-            desktop_file_rename_buf[i] = '\0';
-            desktop_file_rename_len = i;
-            painted_once = 0;
+        else {
+            if (sel_icon < 0 && sel_desktop_file < 0) {
+                for (int k = 0; k < desktop_file_count; k++)
+                    if (desktop_file_sel[k]) { sel_desktop_file = k; break; }
+            }
+            if (sel_icon < 0 && sel_desktop_file < 0) {
+                for (int k = 0; k < SHELL_ICON_N; k++)
+                    if (icon_sel_multi[k] && !icon_removed[k]) { sel_icon = k; break; }
+            }
+            if (sel_icon >= 0 && !icon_renaming) {
+                icon_renaming = 1;
+                icon_rename_idx = sel_icon;
+                int i = 0;
+                while (icons[sel_icon].label[i] && i < 31) { icon_rename_buf[i] = icons[sel_icon].label[i]; i++; }
+                icon_rename_buf[i] = '\0';
+                icon_rename_len = i;
+                painted_once = 0;
+            } else if (sel_desktop_file >= 0 && !desktop_file_renaming) {
+                desktop_file_renaming = 1;
+                desktop_file_rename_idx = sel_desktop_file;
+                desktop_file_rename_fresh = 1;
+                int i = 0;
+                while (desktop_files[sel_desktop_file].name[i] && i < 63) { desktop_file_rename_buf[i] = desktop_files[sel_desktop_file].name[i]; i++; }
+                desktop_file_rename_buf[i] = '\0';
+                desktop_file_rename_len = i;
+                serial_write("wm: desktop file rename ");
+                serial_write(desktop_files[sel_desktop_file].name);
+                serial_write("\n");
+                painted_once = 0;
+            }
         }
         break;
 
@@ -10071,7 +10140,8 @@ void desktop_key(int ev)
                     if (explorer_drop_recycle(path)) serial_write("trash: file listed\n");
                 }
                 desktop_scan_bureau();
-                for (int k = 0; k < DESKTOP_FILE_MAX; k++) desktop_file_sel[k] = 0;
+                desk_clear_sel();
+                desk_anchor_kind = -1; desk_anchor_idx = -1;
                 painted_once = 0;
                 return;
             }
@@ -10084,10 +10154,99 @@ void desktop_key(int ev)
             path[pi] = '\0';
             if (explorer_drop_recycle(path)) serial_write("trash: file listed\n");
             desktop_scan_bureau();
-            sel_desktop_file = -1;
+            desk_clear_sel();
+            desk_anchor_kind = -1; desk_anchor_idx = -1;
             painted_once = 0;
         }
         break;
+
+    case WC_SYS_DELETE_PERMANENT:
+        serial_write("wm: shortcut Shift+Delete\n");
+        if (win_is_explorer(focused())) {
+            explorer_delete_permanent_selected_inst(wins[focused()].ex_inst);
+            painted_once = 0;
+        } else if (focused() < 0) {
+            int any = 0;
+            for (int i = 0; i < desktop_file_count; i++) {
+                if (!desktop_file_sel[i]) continue;
+                any = 1;
+                char path[128]; int pi = 0;
+                const char *root = "/Bureau/";
+                for (int q = 0; root[q]; q++) path[pi++] = root[q];
+                for (int q = 0; desktop_files[i].name[q] && pi < 120; q++) path[pi++] = desktop_files[i].name[q];
+                path[pi] = '\0';
+                char side[140]; int si = 0;
+                while (path[si] && si < 130) { side[si] = path[si]; si++; }
+                const char *orig = ".orig";
+                for (int q = 0; orig[q] && si < 138; q++) side[si++] = orig[q];
+                side[si] = '\0';
+                vfs_remove(side);
+                if (vfs_remove(path) == 0) {
+                    serial_write("wm: desktop permanently deleted ");
+                    serial_write(desktop_files[i].name);
+                    serial_write("\n");
+                }
+            }
+            if (any) {
+                desktop_scan_bureau();
+                desk_clear_sel();
+                desk_anchor_kind = -1; desk_anchor_idx = -1;
+                painted_once = 0;
+            }
+        }
+        break;
+
+    case WC_SYS_SELECT_ALL:
+        serial_write("wm: shortcut Ctrl+A\n");
+        if (win_is_explorer(focused())) {
+            explorer_select_all_inst(wins[focused()].ex_inst);
+            painted_once = 0;
+        } else if (focused() < 0) {
+            desk_clear_sel();
+            int ni = 0, nf = 0;
+            for (int k = 0; k < SHELL_ICON_N; k++)
+                if (!icon_removed[k]) { icon_sel_multi[k] = 1; ni++; }
+            for (int k = 0; k < desktop_file_count; k++) { desktop_file_sel[k] = 1; nf++; }
+            if (nf > 0) { sel_desktop_file = 0; desk_anchor_kind = 1; desk_anchor_idx = 0; }
+            else if (ni > 0) {
+                for (int k = 0; k < SHELL_ICON_N; k++)
+                    if (icon_sel_multi[k]) { sel_icon = k; break; }
+                desk_anchor_kind = 0; desk_anchor_idx = sel_icon;
+            }
+            serial_write("wm: desktop select all icons=");
+            serial_write_dec((uint64_t)ni);
+            serial_write(" files=");
+            serial_write_dec((uint64_t)nf);
+            serial_write("\n");
+            painted_once = 0;
+        }
+        break;
+
+    case WC_SYS_OPEN:
+        serial_write("wm: shortcut Enter open\n");
+        if (focused() < 0 && desktop_selection_owned()) {
+            if (sel_desktop_file < 0 && sel_icon < 0) {
+                for (int k = 0; k < desktop_file_count; k++)
+                    if (desktop_file_sel[k]) { sel_desktop_file = k; break; }
+            }
+            if (sel_desktop_file < 0 && sel_icon < 0) {
+                for (int k = 0; k < SHELL_ICON_N; k++)
+                    if (icon_sel_multi[k] && !icon_removed[k]) { sel_icon = k; break; }
+            }
+            desktop_key_char('\n');
+        }
+        break;
+
+    case WC_SYS_DESK_UP:
+    case WC_SYS_DESK_DOWN:
+    case WC_SYS_DESK_LEFT:
+    case WC_SYS_DESK_RIGHT: {
+        int dir = ev == WC_SYS_DESK_UP ? 0 : ev == WC_SYS_DESK_DOWN ? 1 :
+                  ev == WC_SYS_DESK_LEFT ? 2 : 3;
+        if (focused() < 0 && desktop_selection_owned())
+            desk_nav_move(dir, keyboard_shift_down());
+        break;
+    }
 
     case WC_SYS_NEWFOLDER:
         serial_write("wm: shortcut Ctrl+Shift+N new folder\n");
@@ -12182,7 +12341,7 @@ static void handle_press(int mx, int my, int W, int H)
         struct window *w = &wins[id];
         if (!w->open || w->min || (w->desktop != -1 && w->desktop != current_desktop))
             continue;
-        if (w->fullscreen)
+        if (w->fullscreen || w->frameless)
             continue;
         if (mx < w->x || mx >= w->x + w->w ||
             my < w->y || my >= w->y + TITLE_H)
@@ -13081,6 +13240,7 @@ void wm_open_program(int slot, int pid)
     int n = id - WIN_FIXED;
     struct window *w = &wins[id];
 
+    w->frameless = 0;
     w->w = PROG_W;  w->h = PROG_H;
     /* The browser and the video player get a larger canvas: their images are
      * scaled into the window body, so a roomier window is a bigger picture. */
@@ -13089,13 +13249,18 @@ void wm_open_program(int slot, int pid)
         if (nm != NULL && strcmp(nm, "vidplay") == 0) {
             w->w = 560; w->h = 360;
         } else if (nm != NULL && strcmp(nm, "browser") == 0) {
-            w->w = 640; w->h = 420;
+            w->w = 612; w->h = 368; w->frameless = 1;
         }
     }
     if (w->w > W - 40) w->w = W - 40;
     if (w->h > H - TASKBAR_H - 20) w->h = H - TASKBAR_H - 20;
-    w->x = 150 + n * 24;
-    w->y = 56 + n * 22;
+    if (w->frameless) {
+        w->x = 150 + n * 24 + 14;
+        w->y = 56 + n * 22 + 50;
+    } else {
+        w->x = 150 + n * 24;
+        w->y = 56 + n * 22;
+    }
     clamp_to_desktop(w, W, H);
     w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
     w->title = shell_program_name(slot);

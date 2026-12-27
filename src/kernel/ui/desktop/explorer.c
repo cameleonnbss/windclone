@@ -473,6 +473,7 @@ static int ex_lib_count(const char *path)
 static const int ex_tree_nav[EX_TREE_MAX] = { 0, 3, 5, 4 };
 static int ex_tree_open[EX_TREE_MAX];
 static int ex_tree_focus = -1; /* keyboard focus row in the sidebar tree */
+static int ex_list_focus = 0;  /* arrows pilot the file list after a list click */
 static int ex_tree_count[EX_TREE_MAX];
 static char ex_tree_child[EX_TREE_MAX][EX_TREE_CHILD_MAX][52];
 
@@ -2973,6 +2974,7 @@ static int ex_recycle(const char *src);
 
 static int ex_confirming = 0;
 static int ex_emptying = 0;
+static int ex_permanent = 0;
 static int ex_empty_cnt = 0;
 static char ex_confirm_buf[16];
 static int ex_confirm_len = 0;
@@ -3028,13 +3030,14 @@ struct ex_state {
     int ex_dlg_x, ex_dlg_y, ex_dlg_w, ex_dlg_h;
     int ex_tree_open[EX_TREE_MAX];
     int ex_tree_focus;
+    int ex_list_focus;
     int ex_tree_count[EX_TREE_MAX];
     char ex_tree_child[EX_TREE_MAX][EX_TREE_CHILD_MAX][52];
     char ex_last_path[96];
     int ex_last_valid;
     int ex_undo_type, ex_openwith;
     char ex_openwith_file[128], ex_undo_a[128], ex_undo_b[128];
-    int ex_confirming, ex_emptying, ex_empty_cnt, ex_confirm_len;
+    int ex_confirming, ex_emptying, ex_permanent, ex_empty_cnt, ex_confirm_len;
     char ex_confirm_buf[16];
 };
 static struct ex_state ex_st[2];
@@ -3057,9 +3060,9 @@ static int ex_st_valid[2];
     F(ex_props_writable) F(ex_props_items) F(ex_props_total) F(ex_props_date) F(ex_props_cdate) \
     F(ex_props_type) F(ex_props_attr) F(ex_props_tab) F(ex_dlg) F(ex_batch_rename) F(ex_input) \
     F(ex_input_len) F(ex_input_fresh) F(ex_dlg_x) F(ex_dlg_y) F(ex_dlg_w) F(ex_dlg_h) \
-    F(ex_tree_open) F(ex_tree_focus) F(ex_tree_count) F(ex_tree_child) F(ex_last_path) F(ex_last_valid) \
+    F(ex_tree_open) F(ex_tree_focus) F(ex_list_focus) F(ex_tree_count) F(ex_tree_child) F(ex_last_path) F(ex_last_valid) \
     F(ex_undo_type) F(ex_openwith) F(ex_openwith_file) F(ex_undo_a) F(ex_undo_b) \
-    F(ex_confirming) F(ex_emptying) F(ex_empty_cnt) F(ex_confirm_buf) F(ex_confirm_len)
+    F(ex_confirming) F(ex_emptying) F(ex_permanent) F(ex_empty_cnt) F(ex_confirm_buf) F(ex_confirm_len)
 
 static void ex_state_capture(struct ex_state *s)
 {
@@ -3086,7 +3089,7 @@ static void ex_state_default(void)
     ex_tab_count = 1; ex_tab_active = 0;
     ex_tab_drag_from = -1; ex_tab_drag_active = 0; ex_tab_drag_target = -1;
     ex_last_closed_valid = 0;
-    ex_ctx_idx = -1; ex_click_row = -1; ex_hist_i = -1; ex_tree_focus = -1;
+    ex_ctx_idx = -1; ex_click_row = -1; ex_hist_i = -1; ex_tree_focus = -1; ex_list_focus = 0; ex_permanent = 0;
     ex_addr_ctx = 0;
     for (int i = 0; i < 4; i++) ex_tab_hist_i[i] = -1;
 }
@@ -3425,10 +3428,68 @@ static void ex_delete_prompt(void)
 {
     ex_confirming = 1;
     ex_emptying = 0;
+    ex_permanent = 0;
     ex_confirm_len = 0;
     ex_confirm_buf[0] = '\0';
     ex_status_set(tr("taper_oui_puis_entree_pour_confirmer"));
     klog("wm: explorer delete confirm");
+}
+
+static void ex_delete_permanent_now(void)
+{
+    char paths[EX_MAX][96];
+    int nsel = 0;
+    for (int i = 0; i < ex_count; i++) {
+        if (ex_selected[i]) {
+            ex_copy(paths[nsel], (int)sizeof paths[nsel], ex_rows[i].full);
+            nsel++;
+        }
+    }
+    if (nsel == 0 && ex_has_selection() && ex_sel < ex_count) {
+        ex_copy(paths[0], (int)sizeof paths[0], ex_rows[ex_sel].full);
+        nsel = 1;
+    }
+    if (nsel == 0) {
+        ex_status_set(tr("selectionnez_un_element"));
+        return;
+    }
+    for (int k = 0; k < nsel; k++) {
+        char side[140];
+        ex_copy(side, (int)sizeof side, paths[k]);
+        ex_copy(side + ex_len(side), (int)sizeof side - ex_len(side), ".orig");
+        vfs_remove(side);
+        int64_t r = vfs_remove(paths[k]);
+        if (r == 0) {
+            klog("wm: explorer permanent delete %s", paths[k]);
+        } else {
+            ex_status_set(r == WC_EPERM ? tr("fichier_systeme__suppression_impossible") :
+                          r == WC_EBUSY ? tr("dossier_non_vide_ou_fichier_utilise") :
+                          "Suppression impossible");
+            klog("wm: explorer permanent delete refused %d", (int)r);
+        }
+    }
+    ex_status_set(tr("supprime"));
+    for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+    ex_sel = -1;
+    ex_sel_anchor = -1;
+    ex_scan();
+}
+
+static void ex_delete_permanent_prompt(void)
+{
+    int has = ex_has_selection();
+    if (!has) { for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { has = 1; break; } }
+    if (!has) {
+        ex_status_set(tr("selectionnez_un_element"));
+        return;
+    }
+    ex_confirming = 1;
+    ex_emptying = 0;
+    ex_permanent = 1;
+    ex_confirm_len = 0;
+    ex_confirm_buf[0] = '\0';
+    ex_status_set(tr("taper_oui_puis_entree_pour_confirmer"));
+    klog("wm: explorer permanent delete confirm");
 }
 
 static void ex_delete(void)
@@ -6446,7 +6507,7 @@ static void explorer_draw_body(int x, int y, int w, int h)
         gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE_CHROME);
         gfx_frame(dx, dy, dw, dh, C_BORDER_CHROME);
         gfx_text_ui_bold(dx + 16, dy + 16,
-            ex_emptying ? "Vider la corbeille ?" : "Voulez-vous vraiment supprimer ?",
+            ex_emptying ? "Vider la corbeille ?" : ex_permanent ? "Supprimer definitivement ?" : "Voulez-vous vraiment supprimer ?",
             C_INK_CHROME);
         if (ex_emptying) {
             char msg[80]; int o = 0;
@@ -6633,12 +6694,14 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         if (mx >= obx && mx < obx + 80 && my >= by && my < by + 30) {
             ex_confirming = 0;
             if (ex_emptying) { ex_emptying = 0; ex_empty_trash(); klog("wm: explorer empty confirmed"); }
+            else if (ex_permanent) { ex_permanent = 0; ex_delete_permanent_now(); klog("wm: explorer permanent delete confirmed"); }
             else { ex_delete_now(); klog("wm: explorer delete confirmed"); }
             return 1;
         }
         if (mx >= nbx && mx < nbx + 80 && my >= by && my < by + 30) {
             ex_confirming = 0;
             ex_emptying = 0;
+            ex_permanent = 0;
             ex_status_set(tr("annule"));
             klog("wm: explorer delete cancelled");
             return 1;
@@ -7314,6 +7377,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             if (my >= ry && my < ry + EX_NAV_H - 2) {
                 struct ex_side_row *sr = &side_rows[i];
                 ex_tree_focus = i;
+                ex_list_focus = 0;
                 if (sr->treeidx >= 0 && sr->depth == 0 &&
                     mx >= x + EX_SIDE_W - 34) {
                     int ti = sr->treeidx;
@@ -7551,6 +7615,8 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
     }
 
     if (idx >= 0) {
+        ex_list_focus = 1;
+        ex_tree_focus = -1;
         uint64_t now = timer_ticks();
         int dbl = (idx == ex_click_row && now - ex_click_tick <= 50);
         ex_click_row = idx;
@@ -7835,7 +7901,7 @@ static int explorer_key_body(int ch)
     }
     if (ch == 1 && !ex_addr_edit && !ex_search_edit && !ex_dlg && !ex_props) { /* Ctrl+A select all */
         for (int i = 0; i < EX_MAX; i++) ex_selected[i] = (i < ex_count) ? 1 : 0;
-        if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; }
+        if (ex_count > 0) { ex_sel = 0; ex_sel_anchor = 0; ex_list_focus = 1; ex_tree_focus = -1; }
         else { ex_sel = -1; ex_sel_anchor = -1; }
         klog("wm: explorer select all");
         return 1;
@@ -7939,6 +8005,7 @@ static int explorer_key_body(int ch)
         if (ch == 27 || ch == 'n' || ch == 'N') {
             ex_confirming = 0;
             ex_emptying = 0;
+            ex_permanent = 0;
             ex_status_set(tr("annule"));
             klog("wm: explorer delete cancelled");
             return 1;
@@ -7949,6 +8016,10 @@ static int explorer_key_body(int ch)
                 ex_emptying = 0;
                 ex_empty_trash();
                 klog("wm: explorer empty confirmed");
+            } else if (ex_permanent) {
+                ex_permanent = 0;
+                ex_delete_permanent_now();
+                klog("wm: explorer permanent delete confirmed");
             } else {
                 ex_delete_now();
                 klog("wm: explorer delete confirmed");
@@ -8042,6 +8113,7 @@ static void ex_tree_open_side(const struct ex_side_row *sr)
     ex_path_save();
     ex_sel = -1;
     ex_page = 0;
+    ex_list_focus = 0;
     ex_scan();
     ex_status_set(tr("ready"));
     klog("wm: explorer tab %s", ex_tab_name());
@@ -8076,6 +8148,7 @@ static int ex_tree_key_body(int ch)
         if (pick < 0 && n > 3) pick = 3;
         if (pick < 0) pick = 0;
         ex_tree_focus = pick;
+        ex_list_focus = 0;
         serial_write("explorer: tree focus ");
         serial_write(rows[pick].label);
         serial_write("\n");
@@ -8154,10 +8227,74 @@ static int ex_tree_key_body(int ch)
     return 0;
 }
 
+static int ex_list_key_body(int ch)
+{
+    if (ex_count <= 0) return 0;
+    int cur = ex_sel;
+    if (cur < 0 || cur >= ex_count) {
+        cur = -1;
+        for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { cur = i; break; }
+    }
+    int next;
+    if (cur < 0) next = (ch == 'B') ? 0 : ex_count - 1;
+    else next = cur + (ch == 'B' ? 1 : -1);
+    if (next < 0) next = 0;
+    if (next >= ex_count) next = ex_count - 1;
+    if (next == cur && cur >= 0) {
+        serial_write("wm: explorer list nav ");
+        serial_write(ch == 'A' ? "up " : "down ");
+        serial_write(ex_rows[next].name);
+        serial_write("\n");
+        return 1;
+    }
+    int ext = keyboard_shift_down();
+    if (ext) {
+        int anchor = (ex_sel_anchor >= 0 && ex_sel_anchor < ex_count) ? ex_sel_anchor : cur;
+        if (anchor < 0 || anchor >= ex_count) anchor = next;
+        for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+        int a = anchor, b = next;
+        if (a > b) { int t = a; a = b; b = t; }
+        for (int i = a; i <= b && i < EX_MAX; i++) ex_selected[i] = 1;
+        ex_sel_anchor = anchor;
+    } else {
+        for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
+        ex_selected[next] = 1;
+        ex_sel_anchor = next;
+    }
+    ex_sel = next;
+    if (ex_sel < ex_page) ex_page = ex_sel;
+    serial_write("wm: explorer list nav ");
+    serial_write(ch == 'A' ? "up " : "down ");
+    serial_write(ex_rows[next].name);
+    if (ext) serial_write(" extend");
+    serial_write("\n");
+    klog("wm: explorer select %s", ex_rows[next].name);
+    return 1;
+}
+
 int explorer_tree_key_inst(int inst, int ch)
 {
     ex_inst_enter(inst);
-    int r = ex_tree_key_body(ch);
+    int r = 0;
+    if (!explorer_typing_inst(inst) && ex_list_focus && ex_tree_focus < 0) {
+        if (ch == 'A' || ch == 'B') {
+            r = ex_list_key_body(ch);
+        } else if (ch == '\n') {
+            int idx = ex_sel;
+            if (idx < 0 || idx >= ex_count) {
+                idx = -1;
+                for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { idx = i; break; }
+            }
+            if (idx >= 0 && idx < ex_count) {
+                serial_write("wm: explorer open selected ");
+                serial_write(ex_rows[idx].name);
+                serial_write("\n");
+                ex_enter(idx);
+                r = 1;
+            }
+        }
+    }
+    if (!r) r = ex_tree_key_body(ch);
     if (inst > 0) ex_log_inst_state(inst);
     else ex_save_current();
     return r;
@@ -8181,6 +8318,8 @@ static void ex_open_at_do(const char *path)
     ex_hist_push(ex_path);
     ex_sel = -1;
     ex_page = 0;
+    ex_list_focus = 0;
+    ex_tree_focus = -1;
     ex_dlg = 0;
     ex_inline = 0;
     ex_status_set(tr("ready"));
@@ -8403,6 +8542,7 @@ void explorer_cut_inst(int inst) { ex_inst_enter(inst); ex_copy_selected(1); ex_
 void explorer_paste_inst(int inst) { ex_inst_enter(inst); ex_paste(); ex_save_current(); }
 void explorer_rename_selected_inst(int inst) { ex_inst_enter(inst); ex_rename(); ex_save_current(); }
 void explorer_delete_selected_inst(int inst) { ex_inst_enter(inst); ex_delete_key(); ex_save_current(); }
+void explorer_delete_permanent_selected_inst(int inst) { ex_inst_enter(inst); ex_delete_permanent_prompt(); ex_save_current(); }
 void explorer_toggle_details_inst(int inst) {
     ex_inst_enter(inst);
     ex_details_set(!ex_preview_on);

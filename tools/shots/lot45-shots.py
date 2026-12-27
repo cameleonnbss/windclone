@@ -139,6 +139,30 @@ if step == "multi":
     m.right_click(148, 148)
     time.sleep(0.6)
     shot("desktop-menu-contextuel-multiple")
+elif step == "exkbd":
+    # Two text files in Documents, then Shift+Down in the Explorer list: the
+    # after ISO extends the selection to both rows, the before ISO only keeps
+    # the first row (arrows used to pilot the sidebar tree only).
+    for fn in ("a1.txt", "a2.txt"):
+        mark = len(at.read_log(LOG))
+        qd._ui_term_type(m, W, H, "echo x > /docs/%s\n" % fn)
+        at.wait_serial(LOG, r"shell: echo exited with 0", 25, after=mark)
+        time.sleep(0.3)
+    qd._wc_clean_desktop(m, W, H)
+    time.sleep(0.4)
+    m.qmp.chord("meta_l-e")
+    at.wait_serial(LOG, r"wm: explorer tab DOCS", 25)
+    time.sleep(0.7)
+    m.click(400, 245)
+    time.sleep(0.35)
+    ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": "shift"}}}]
+    m.qmp.cmd("input-send-event", events=ev(True))
+    time.sleep(0.15)
+    m.key("down")
+    time.sleep(0.35)
+    m.qmp.cmd("input-send-event", events=ev(False))
+    time.sleep(0.6)
+    shot("explorer-selection-plage")
 elif step == "deskkbd":
     # Clear any selection, then Ctrl+A: the after ISO selects every desktop
     # item (arrows, F2, Delete, F5 and Enter are exercised by `deskkbd`).
