@@ -949,12 +949,27 @@ def run(proc):
             time.sleep(0.25)
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
-        prev = len(log_text())
-        m.qmp.button("right", True)
-        time.sleep(0.12)
-        m.qmp.button("right", False)
-        time.sleep(0.4)
-        if re.search(r"creative place \d+ count=3", log_text()[prev:]):
+        # looking at the feet, placing again in the same cell is refused:
+        # try a few nearby faces like the first placement does
+        second = False
+        for attempt in range(6):
+            if attempt:
+                m.move_rel(30, -18)
+                time.sleep(0.3)
+            p2 = len(log_text())
+            m.qmp.button("right", True)
+            time.sleep(0.12)
+            m.qmp.button("right", False)
+            time.sleep(0.5)
+            new = log_text()[p2:]
+            if re.search(r"creative place \d+ count=3", new):
+                second = True
+                break
+            if "opened" in new:
+                close_overlay(m)
+                m.move_rel(3, 0)
+                time.sleep(0.25)
+        if second:
             print("PASS: a second creative placement still keeps the stack")
         else:
             fail("second creative placement should not consume the stack")
