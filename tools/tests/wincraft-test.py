@@ -809,23 +809,25 @@ def run(proc):
     time.sleep(0.35)
     doored = False
     dpos = len(log_text())
-    for attempt in range(10):
+    for attempt in range(12):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)     # hold through at least one 4 fps frame
         m.qmp.button("right", False)
-        time.sleep(0.45)
-        new = log_text()[prev:]
-        if "block placed 41" in new:
+        try:
+            wait_for(r"wincraft: block placed 41 ", 1.5, prev)
             doored = True
             dpos = prev
             break
+        except RuntimeError:
+            pass
+        new = log_text()[prev:]
         if "opened" in new:
             close_overlay(m)
             m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
             time.sleep(0.25)
         m.move_rel(130, 50 if attempt % 2 else -30)
-        time.sleep(0.4)
+        time.sleep(0.45)
     close_overlay(m)
     if doored:
         print("PASS: right click places a door")
@@ -951,21 +953,18 @@ def run(proc):
     else:
         fail("a fall in creative mode deals no damage (missing 'wincraft: creative fall ignored')")
     time.sleep(0.6)
-    # After landing, look steeply down at the ground under the feet so the
-    # right click always targets a block within reach, whatever the spot the
-    # flight landed on.
-    m.move_rel(0, 160)
-    time.sleep(0.4)
+    # The view already points at the ground ahead (about 25 degrees down).
+    # Sweep the aim on each retry so the click never lands on the feet cell,
+    # the door placed earlier or an opened block, and hold long enough for a
+    # slow frame to see the button.
     placed_c = False
-    m.move_rel(60, 150)   # look down at the free ground, away from the chest
-    time.sleep(0.35)
-    for attempt in range(8):
+    for attempt in range(10):
         if attempt:
-            m.move_rel(3 if attempt % 2 else -3, 0)
+            m.move_rel(35, -22 if attempt < 5 else -8)
             time.sleep(0.35)
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.12)
+        time.sleep(0.35)
         m.qmp.button("right", False)
         try:
             wait_for(r"creative place \d+ count=3", 1.5, prev)
@@ -979,7 +978,6 @@ def run(proc):
             m.qmp.key_event("s", True)
             time.sleep(0.6)
             m.qmp.key_event("s", False)
-            m.move_rel(0, 40)
             time.sleep(0.3)
         elif "opened" in new:
             close_overlay(m)
@@ -987,16 +985,14 @@ def run(proc):
             time.sleep(0.25)
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
-        # looking at the feet, placing again in the same cell is refused:
-        # try a few nearby faces like the first placement does
-        second = False
+        second_ok = False
         for attempt in range(6):
             if attempt:
-                m.move_rel(30, -18)
-                time.sleep(0.3)
-            p2 = len(log_text())
+                m.move_rel(25, -10)
+                time.sleep(0.35)
+            prev = len(log_text())
             m.qmp.button("right", True)
-            time.sleep(0.12)
+            time.sleep(0.35)
             m.qmp.button("right", False)
             time.sleep(0.5)
             new = log_text()[p2:]
