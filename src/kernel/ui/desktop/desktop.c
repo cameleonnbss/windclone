@@ -1501,15 +1501,35 @@ static void wall_cover_rgb(const uint8_t *rgb, int sw, int sh, int W, int H)
     int off_x = (sw - src_w) / 2;
     int off_y = (sh - src_h) / 2;
 
+    /* Walk the source grid with a fixed-point DDA instead of dividing by
+     * `step` for every output pixel: the result is the same floor(x*65536/step)
+     * index, but the hot loop under QEMU's emulated CPU has no integer divide
+     * per pixel. The wallpaper is 1024x768 and painted at boot, so skipping
+     * those 786k divides is a visible part of the first-frame cost. */
+    uint32_t q = 65536u / step;
+    uint32_t r = 65536u % step;
+    uint32_t iy = 0, rem_y = 0;
     for (int y = 0; y < H; y++) {
-        int sy = off_y + (int)(((uint32_t)y << 16) / step);
+        int sy = off_y + (int)iy;
         if (sy >= sh) sy = sh - 1;
+        uint32_t ix = 0, rem_x = 0;
+        const uint8_t *row = rgb + sy * sw * 3;
+        uint32_t *out = wall + (uint32_t)y * (uint32_t)W;
         for (int x = 0; x < W; x++) {
-            int sx = off_x + (int)(((uint32_t)x << 16) / step);
+            int sx = off_x + (int)ix;
             if (sx >= sw) sx = sw - 1;
-            const uint8_t *p = rgb + (sy * sw + sx) * 3;
-            gfx_pixel(x, y, gfx_rgb(p[0], p[1], p[2]));
+            const uint8_t *p = row + sx * 3;
+            /* wall_render() has made `wall` the current target and the cover
+             * fills it edge to edge, so skip the per-pixel clip/target test
+             * of gfx_pixel() on the 786k-pixel boot wallpaper. */
+            out[x] = gfx_rgb(p[0], p[1], p[2]);
+            ix += q;
+            rem_x += r;
+            if (rem_x >= step) { rem_x -= step; ix++; }
         }
+        iy += q;
+        rem_y += r;
+        if (rem_y >= step) { rem_y -= step; iy++; }
     }
 }
 
