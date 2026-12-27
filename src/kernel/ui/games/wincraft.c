@@ -2423,9 +2423,11 @@ static void update_player(fix dt, int steps)
     fix before_y = py;
     int was_ground = on_ground;
     move_entity(&px, &py, &pz, &pvx, &pvy, &pvz, dt, PLAYER_HW, PLAYER_H, &on_ground);
-    /* fall damage (disabled while flying) */
-    if (cheat_fly || creative) fall_peak = py;
-    if (!on_ground && !cheat_fly && !creative) {
+    /* fall damage (disabled while flying). Creative tracks the peak so the
+     * landing after a climb can still log that the fall was ignored. */
+    if (cheat_fly) {
+        fall_peak = py;
+    } else if (!on_ground) {
         if (py > fall_peak) fall_peak = py;
     } else {
         if (!was_ground) {

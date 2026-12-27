@@ -1004,16 +1004,13 @@ def run(proc):
             m.qmp.button("right", True)
             time.sleep(0.6)
             m.qmp.button("right", False)
-            time.sleep(0.5)
-            new = log_text()[p2:]
-            if re.search(r"creative place \d+ count=3", new):
-                second = True
+            try:
+                wait_for(r"creative place \d+ count=3", 1.5, prev)
+                second_ok = True
                 break
-            if "opened" in new:
-                close_overlay(m)
-                m.move_rel(3, 0)
-                time.sleep(0.25)
-        if second:
+            except RuntimeError:
+                pass
+        if second_ok:
             print("PASS: a second creative placement still keeps the stack")
         else:
             fail("second creative placement should not consume the stack")
