@@ -168,7 +168,7 @@ RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \
                -C relocation-model=static -C code-model=kernel \
                -C target-feature=-sse,-sse2,-avx
 
-build/wc_text.o: src/kernel/rust/wc_text.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_json.rs
+build/wc_text.o: src/kernel/rust/wc_text.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs src/kernel/rust/wc_json.rs src/kernel/rust/wc_css.rs
 	@mkdir -p build
 	$(RUSTC) --crate-name wc_text --crate-type=lib --emit=obj -o $@ \
 	    $(RUSTC_FLAGS) $<
@@ -613,7 +613,7 @@ test-cxx: build/expr_host_test build/explorer_nat_test build/explorer_filter_tes
 test-python: windclone.iso tools/tests/test-python.py
 	python3 tools/tests/test-python.py windclone.iso
 
-build/wc_text_test: src/kernel/rust/wc_text.rs
+build/wc_text_test: src/kernel/rust/wc_text.rs src/kernel/rust/wc_css.rs src/kernel/rust/wc_json.rs src/kernel/rust/wc_clock.rs src/kernel/rust/wc_keys.rs src/kernel/rust/wc_sched.rs src/kernel/rust/wc_update.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
@@ -637,13 +637,18 @@ build/wc_json_test: src/kernel/rust/wc_json.rs
 	@mkdir -p build
 	$(RUSTC) --edition=2021 --test -O -o $@ $<
 
-test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sched_test build/wc_update_test build/wc_json_test
+build/wc_css_test: src/kernel/rust/wc_css.rs
+	@mkdir -p build
+	$(RUSTC) --edition=2021 --test -O -o $@ $<
+
+test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sched_test build/wc_update_test build/wc_json_test build/wc_css_test
 	./build/wc_text_test
 	./build/wc_clock_test
 	./build/wc_keys_test
 	./build/wc_sched_test
 	./build/wc_update_test
 	./build/wc_json_test
+	./build/wc_css_test
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.

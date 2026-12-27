@@ -64,6 +64,11 @@ apt remove nosuch > /tmp/apt_rmnosuch.out
 rc=$?
 check apt_remove_unknown_rc "$rc" 1
 
+# Keep hello installed: the scenario reboots and checks disk persistence.
+apt install hello > /tmp/apt_keep.out
+check apt_keep_out "$(head -n 1 /tmp/apt_keep.out | cut -d' ' -f1-3)" "apt: installed hello"
+check apt_keep_file "$(state /usr/bin/whello)" present
+
 # --- winget: bad checksum over HTTP ---------------------------------------
 winget --source "$base/bad/index" install editor > /tmp/wg_bad.out
 rc=$?

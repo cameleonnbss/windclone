@@ -665,3 +665,15 @@ and `tools/tests/local-test.sh` require the wcinfo/wcbackup/findpkg/restored mar
   auto-test socket UDP/TCP au boot ; commande `sockets`.
 - Aucune regression de build : `make`, `make test-cxx` et le scenario QEMU
   `procinfo` passent ; version 0.1.585.
+
+## Lot 7 — langages : Rust CSS/HTML au service de l'interface (0.1.641)
+
+Nouveau module no_std `src/kernel/rust/wc_css.rs` (compilé dans le crate
+`wc_text`, testé par `make test-rust` via `build/wc_css_test`) : lecture de
+couleurs CSS (`#rgb`, `#rrggbb`, `rgb()`, noms), de blocs de déclarations, de
+règles `sélecteur { ... }` avec correspondance tag / `.classe` / `#id` et
+décodage des entités HTML. ABI C dans `src/kernel/lib/rust_css.c` +
+`src/kernel/include/rust_css.h`, auto-test au boot (`rust: wc_css ...`,
+`step: rust css ok`). `rootfs/etc/theme.css` définit la palette des écrans
+HTML ; `settings_load()` lit ce fichier via Rust (`rust_css_match` /
+`rust_css_color`) et en déduit le thème clair/sombre et l'accent.

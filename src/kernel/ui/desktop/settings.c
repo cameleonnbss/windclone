@@ -23,6 +23,7 @@
 #include "mouse.h"
 #include "net.h"
 #include "rust_json.h"
+#include "rust_css.h"
 #include "http.h"
 #include "pmm.h"
 #include "power.h"
@@ -2481,6 +2482,40 @@ static int settings_first_boot = 0;
 
 int settings_is_first_boot(void) { return settings_first_boot; }
 
+/* Theme CSS (/etc/theme.css): read with the Rust wc_css parser and apply the
+ * body background (light/dark) and heading accent to the live state. */
+static void settings_apply_theme_css(void)
+{
+    int64_t tfd = vfs_open("/etc/theme.css");
+    if (tfd < 0) return;
+    static char tcss[2048];
+    int tn = 0;
+    while (tn < (int)sizeof tcss - 1) {
+        int64_t got = vfs_read(tfd, tcss + tn, (uint64_t)(sizeof tcss - 1 - tn));
+        if (got <= 0) break;
+        tn += (int)got;
+    }
+    tcss[tn] = '\0';
+    vfs_close(tfd);
+    char cv[32];
+    if (tn > 0 && rust_css_match(tcss, tn, "body", "", "", "background", cv, (int)sizeof cv)) {
+        int rgb = rust_css_color(cv);
+        if (rgb >= 0) {
+            int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+            setting_theme = (r + g + b < 0x180) ? 1 : 0;
+        }
+    }
+    if (tn > 0 && rust_css_match(tcss, tn, "h1", "", "", "color", cv, (int)sizeof cv)) {
+        int rgb = rust_css_color(cv);
+        static const uint32_t palette[5] = {
+            0x0078D4, 0x107C10, 0x714CB0, 0xC24B0C, 0xD13438
+        };
+        for (int pi = 0; pi < 5; pi++)
+            if (rgb >= 0 && (uint32_t)rgb == palette[pi]) setting_accent = pi;
+    }
+    serial_write("settings: theme.css parsed by Rust wc_css\n");
+}
+
 void settings_load(void)
 {
     uninstall_confirm = 0;
@@ -2624,6 +2659,7 @@ void settings_load(void)
     if (have == 0) {
         serial_write("settings: no settings file\n");
         settings_first_boot = 1;
+        settings_apply_theme_css();
         /* Apply the defaults even with no file, so the desktop (wallpaper
          * included) starts from the same state as a first boot. */
         desktop_wall_set(setting_wall);
@@ -2635,6 +2671,7 @@ void settings_load(void)
     } else if (!from_settings_ini && !from_fat) {
         serial_write("settings: using initrd default, first boot\n");
         settings_first_boot = 1;
+        settings_apply_theme_css();
         /* apply defaults already set */
         desktop_wall_set(setting_wall);
         desktop_accent_set(setting_accent);
@@ -2973,6 +3010,7 @@ void settings_load(void)
         }
     }
 
+    settings_apply_theme_css();
     if (setting_wall_image[0] != '\0')
         desktop_wall_image_set(setting_wall_image);
     else

@@ -33,6 +33,11 @@ mod wc_keys;
 #[allow(dead_code)]
 mod wc_json;
 
+// CSS reader and HTML entity decoder used by the interface screens and help.
+#[path = "wc_css.rs"]
+#[allow(dead_code)]
+mod wc_css;
+
 // The process scheduler policy (src/kernel/rust/wc_sched.rs) is called by sched.c for
 // weights, levels, quanta, the READY pick and the preemption rule.
 #[path = "wc_sched.rs"]

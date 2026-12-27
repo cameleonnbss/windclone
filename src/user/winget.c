@@ -244,6 +244,7 @@ static int winget_install(const char *source, const char *name)
         err("winget: cannot save installed database", 0);
         return 1;
     }
+    wc_disk_sync();
     say2("winget: installed ", en->name);
     say(" ");
     say(en->version);
@@ -270,6 +271,7 @@ static int winget_uninstall(const char *name)
         err("winget: cannot save installed database", 0);
         return 1;
     }
+    wc_disk_sync();
     if (bad) {
         err("winget: some files could not be removed for ", name);
         return 1;

@@ -58,6 +58,7 @@
 #include "explorer_detail.h"
 #include "notewin_layout.h"
 #include "rust_json.h"
+#include "rust_css.h"
 #include "taskmgr_model.h"
 #include "asmproof.h"
 #include "version.h"
@@ -1058,6 +1059,7 @@ void kmain_c(void)
                  * used by rtc.c for month lengths, weekdays, civil days). */
                 rust_text_selftest();
                 rust_json_selftest();
+                rust_css_selftest();
                 rust_clock_selftest();
                 rust_keys_selftest();
                 sched_selftest();

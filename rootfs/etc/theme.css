@@ -1,0 +1,38 @@
+/* WindClone — thème CSS des écrans de l'interface (lot 7).
+ * Lu par le moteur HTML/CSS du noyau via le module Rust wc_css. */
+body {
+  background: #f3f3f3;
+  color: #1a1a1a;
+  font-family: "Selawik";
+  font-size: 13px;
+}
+h1 {
+  color: #0078d4;
+  font-size: 28px;
+  font-weight: bold;
+}
+h2 {
+  color: #0078d4;
+  font-size: 20px;
+  font-weight: bold;
+}
+.card {
+  background: #ffffff;
+  border-color: #dcdcdc;
+  border-radius: 8px;
+}
+.muted {
+  color: #666666;
+}
+.accent {
+  color: #0078d4;
+  background: #0078d4;
+}
+.code {
+  background: #f0f0f0;
+  color: #333333;
+}
+.login-card {
+  background: #ffffff;
+  border-color: #c8c8c8;
+}
