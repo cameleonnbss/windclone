@@ -51,7 +51,7 @@ static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
 static uint16_t chunk_torch[NCH][TORCH_PER_CHUNK];
 static uint8_t chunk_ntorch[NCH];
 /* doors: one quad per cell, packed lx | lz<<3 | y<<6 | kind<<12
- * (kind: 0 closed lower, 1 closed upper, 2 open lower, 3 open upper) */
+ * (kind: bit 0 upper half, bit 1 open, bits 2..3 facing 0..3) */
 #define DOOR_PER_CHUNK 32
 static uint16_t chunk_door[NCH][DOOR_PER_CHUNK];
 static uint8_t chunk_ndoor[NCH];
@@ -144,8 +144,9 @@ static void fill_chunk(int cx, int cz)
                 }
                 if (is_door(blk)) {
                     /* no cube face: a door is one flat quad (draw_door) */
-                    int kind = blk == WC_B_DOOR ? 0 : blk == WC_B_DOOR_UP ? 1 :
-                               blk == WC_B_DOOR_OPEN ? 2 : 3;
+                    int kind = (blk == WC_B_DOOR ? 0 : blk == WC_B_DOOR_UP ? 1 :
+                               blk == WC_B_DOOR_OPEN ? 2 : 3) |
+                               ((int)door_dir[x + z * WX] << 2);
                     if (chunk_ndoor[ci] < DOOR_PER_CHUNK)
                         chunk_door[ci][chunk_ndoor[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (kind << 12));
                     if (y < ymin) ymin = y;
@@ -699,10 +700,16 @@ static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
 
 
 /* Door: one two-sided quad inside the block cell, no back-face culling.
- * kind bit 0 = upper half (T_DOOR_UP), bit 1 = open. A closed door is a
- * plane at x = bx + 8/16 across z in 1/16..15/16; an open door is a plane
- * at z = bz + 8/16 across x in 1/16..15/16. Same z-test as the block faces
- * (door tiles have no cut-out), fog and cell light. */
+ * kind bit 0 = upper half (T_DOOR_UP), bit 1 = open, bits 2..3 = facing
+ * 0..3 (+x, -x, +z, -z: the direction the player looked when placing it).
+ * The door turns with its axis: the closed slab (2/16 thick, 14/16 wide)
+ * lies against the cell side away from the player, its full width along
+ * the perpendicular axis. Opened, the same slab pivots 90 degrees about
+ * its vertical hinge at the slab corner, so it lies along the cell side
+ * instead of across the middle and never sticks out of its cell. Both
+ * faces are drawn; on the back side U is swapped so the artwork stays
+ * un-mirrored. Same z-test as the block faces (door tiles have no
+ * cut-out), fog and cell light. */
 static void draw_door(int bx, int by, int bz, int kind)
 {
     {
@@ -710,7 +717,7 @@ static void draw_door(int bx, int by, int bz, int kind)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int upper = kind & 1, open = (kind >> 1) & 1;
+    int upper = kind & 1, open = (kind >> 1) & 1, f = (kind >> 2) & 3;
     r_tex = tex_atlas[upper ? T_DOOR_UP : T_DOOR_LOW];
     /* the door cell itself blocks light: take the brightest of the cell and
      * its four horizontal neighbours, so a torch beside the door lights it */
@@ -728,28 +735,38 @@ static void draw_door(int bx, int by, int bz, int kind)
     r_blend = 0;
     const fix INS = FQ / 16;                      /* 1/16 block margin */
     fix x0 = (fix)(bx << 16), y0 = (fix)(by << 16), z0 = (fix)(bz << 16);
+    /* slab mid-plane segment, in 1/16 block units from the cell origin:
+     * A is the left edge seen from the front, B the right edge (U 0..16) */
+    static const int8_t seg[8][2][2] = {
+        /* closed */ { {14, 1}, {14, 15} }, { {2, 15}, {2, 1} },
+                     { {15, 14}, {1, 14} }, { {1, 2}, {15, 2} },
+        /* open   */ { {0, 15}, {14, 15} }, { {16, 1}, {2, 1} },
+                     { {15, 14}, {15, 0} }, { {1, 2}, {1, 16} },
+    };
+    /* front normal: the side the player saw when placing the door, turned
+     * with the slab when open */
+    static const int8_t nrm[8][2] = {
+        {-1, 0}, {1, 0}, {0, -1}, {0, 1},      /* closed */
+        {0, 1}, {0, -1}, {1, 0}, {-1, 0},      /* open */
+    };
+    const int8_t *A = seg[open * 4 + f][0], *B = seg[open * 4 + f][1];
+    const int8_t *N = nrm[open * 4 + f];
+    int front;
+    if (N[0]) front = (cam_ox - (x0 + (fix)A[0] * INS)) * N[0] > 0;
+    else front = (cam_oz - (z0 + (fix)A[1] * INS)) * N[1] > 0;
     fix wx[4], wy[4], wz[4];
-    if (!open) {
-        fix x = x0 + 8 * INS;
-        wx[0] = x; wy[0] = y0; wz[0] = z0 + INS;
-        wx[1] = x; wy[1] = y0; wz[1] = z0 + 15 * INS;
-        wx[2] = x; wy[2] = y0 + FQ; wz[2] = z0 + 15 * INS;
-        wx[3] = x; wy[3] = y0 + FQ; wz[3] = z0 + INS;
-    } else {
-        fix z = z0 + 8 * INS;
-        wx[0] = x0 + INS; wy[0] = y0; wz[0] = z;
-        wx[1] = x0 + 15 * INS; wy[1] = y0; wz[1] = z;
-        wx[2] = x0 + 15 * INS; wy[2] = y0 + FQ; wz[2] = z;
-        wx[3] = x0 + INS; wy[3] = y0 + FQ; wz[3] = z;
-    }
+    wx[0] = x0 + (fix)A[0] * INS; wz[0] = z0 + (fix)A[1] * INS;
+    wx[1] = x0 + (fix)B[0] * INS; wz[1] = z0 + (fix)B[1] * INS;
+    wx[2] = wx[1]; wz[2] = wz[1];
+    wx[3] = wx[0]; wz[3] = wz[0];
+    wy[0] = y0; wy[1] = y0; wy[2] = y0 + FQ; wy[3] = y0 + FQ;
     const fix T16 = 16 * FQ;
     /* The door is one quad seen from both sides. On the back side the U
      * coordinates are swapped, so the artwork (panels, window, handle) keeps
      * its true orientation from either side instead of a mirror image. */
-    int back = open ? (cam_oz > z0 + 8 * INS) : (cam_ox > x0 + 8 * INS);
     fix us[4];
-    if (back) { us[0] = T16; us[1] = 0; us[2] = 0; us[3] = T16; }
-    else { us[0] = 0; us[1] = T16; us[2] = T16; us[3] = 0; }
+    if (front) { us[0] = 0; us[1] = T16; us[2] = T16; us[3] = 0; }
+    else { us[0] = T16; us[1] = 0; us[2] = 0; us[3] = T16; }
     fix vs[4]; vs[0] = T16; vs[1] = T16; vs[2] = 0; vs[3] = 0;
     struct cpoly in[4];
     for (int k = 0; k < 4; k++) {
@@ -984,7 +1001,7 @@ static void render_world(int ww, int wh)
         int nd = chunk_ndoor[ci];
         for (int i = 0; i < nd; i++) {
             uint16_t t = chunk_door[ci][i];
-            draw_door(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), (int)(t >> 12) & 3);
+            draw_door(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), (int)(t >> 12) & 15);
         }
     }
 
