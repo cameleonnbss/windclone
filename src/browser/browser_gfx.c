@@ -20,6 +20,8 @@
 #include "browser_layout.h"
 #include "../../vendor/gumbo/gumbo.h"
 #include "gumbo_port.h"
+#include <libcss/libcss.h>
+#include "libcss_port.h"
 int strcasecmp(const char *a, const char *b);
 
 #define GFX_W 612
@@ -1101,6 +1103,8 @@ static int g_z(int px)
 {
     return (px * g_zoom + 50) / 100;
 }
+
+#include "browser_libcss.inc"
 
 static int g_style_block(const struct g_style *st)
 {
@@ -2510,6 +2514,7 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     }
     g_style_attrs(ni, out);
     g_apply_rules(ni, out, parent);
+    if (lcss_active) g_lcss_apply(ni, parent, out);
     if (ni == g_hover_node && g_allow_hover && g_hover_progress < 256) {
         struct g_style base;
         int save = g_allow_hover;
@@ -4321,6 +4326,12 @@ static void g_log_modern(void)
      * h=H) keep matching the same positions. */
     p = g_log_txt(p, " objfit="); p = g_log_int(p, g_n_objectfit);
     p = g_log_txt(p, g_dom_gumbo ? " html5=gumbo" : " html5=legacy");
+    p = g_log_txt(p, lcss_active ? " css=libcss sheets=" : " css=home sheets=");
+    p = g_log_int(p, lcss_sheets);
+    p = g_log_txt(p, " nodes=");
+    p = g_log_int(p, lcss_selected);
+    p = g_log_txt(p, " arena=");
+    p = g_log_int(p, (int)wc_lcss_used());
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -4561,6 +4572,7 @@ static void g_build_dom_legacy(const char *s, int len)
                     if (end > ti + 1) {
                         int cssl = end - (ti + 1);
                         if (cssl > 48000) cssl = 48000;
+                        g_lcss_src_add(s + ti + 1, cssl, 1);
                         g_css_parse(s + ti + 1, cssl, 0);
                         /* advance to closing tag */
                         i = end;
@@ -4769,7 +4781,7 @@ static void g_gumbo_walk(const GumboNode *node, int par, int depth, int no_text)
                 if (!t) continue;
                 int l = slen(t);
                 if (l > 48000) l = 48000;
-                if (l > 0) g_css_parse(t, l, 0);
+                if (l > 0) { g_lcss_src_add(t, l, 1); g_css_parse(t, l, 0); }
             }
             return;
         }
@@ -4901,12 +4913,14 @@ static void gfx_rebuild(void)
     if (fav_page && page_mode) { g_dirty = 0; return; }
     if (s[0] == '\0') { g_dirty = 0; return; }
     g_frame_reset();
+    g_lcss_frame_reset();
     g_zoom = zoom_pct;
     int len = (int)last_html_len;
     if (len > 400000) len = 400000;
     if (len < 0) len = 0;
+    g_lcss_src_add(g_ua_css, slen(g_ua_css), 1);
     g_css_parse(g_ua_css, slen(g_ua_css), 0);
-    if (g_extra_css) g_css_parse(g_extra_css, slen(g_extra_css), 0);
+    if (g_extra_css) { g_lcss_src_add(g_extra_css, slen(g_extra_css), 1); g_css_parse(g_extra_css, slen(g_extra_css), 0); }
     int base_order = g_rules_n;
     g_build_dom(s, len);
     /* Apply downloaded external stylesheets after the page's own <style>
@@ -4914,7 +4928,8 @@ static void gfx_rebuild(void)
     for (int ci = 0; ci < g_css_links_n && g_rules_n < GR_MAX; ci++) {
         for (int cs = 0; cs < GCSS_LINKS; cs++) {
             if (g_css_cache_len[cs] > 0 && seq(g_css_cache_url[cs], g_css_links[ci])) {
-                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
+                g_lcss_src_add(g_css_cache[cs], g_css_cache_len[cs], 1);
+                                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
                 break;
             }
         }
@@ -4929,6 +4944,7 @@ static void gfx_rebuild(void)
         g_hover_last_dom_len = len;
         scopy(g_hover_last_dom_addr, sizeof g_hover_last_dom_addr, addr);
     }
+    g_lcss_build();
     g_precompute_hover();
     g_layout_page();
     g_sort_lists();
