@@ -379,6 +379,34 @@ static void rebuild_faces_around(int x, int z);
 static void start_panorama(void);
 #define PANO_SEED 0x51F0C0DEu
 
+/* Two springs (water then lava) on solid land, four to six blocks around
+ * (sx, sz): water spreads at most 3 cells, lava at most 2 (see flow_tick). */
+static void put_springs(int sx, int sz)
+{
+    static const int woff[8][2] = { {4,0},{-4,0},{0,4},{0,-4},{5,3},{-5,3},{5,-3},{-5,-3} };
+    static const int loff[8][2] = { {0,5},{5,4},{-5,4},{0,-5},{4,-5},{-4,5},{6,0},{-6,0} };
+    for (int pass = 0; pass < 2; pass++) {
+        const int (*off)[2] = pass ? loff : woff;
+        uint8_t liq = pass ? WC_B_LAVA : WC_B_WATER;
+        for (int i = 0; i < 8; i++) {
+            int x = sx + off[i][0], z = sz + off[i][1];
+            if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
+            int top = top_solid(x, z);
+            if (top <= SEA_LEVEL || top + 1 >= WY) continue;
+            uint8_t sb = world[widx(x, top, z)];
+            if (sb != WC_B_GRASS && sb != WC_B_DIRT && sb != WC_B_SAND &&
+                sb != WC_B_STONE && sb != WC_B_SNOW) continue;
+            if (world[widx(x, top + 1, z)] != WC_B_AIR) continue;
+            if (world[widx(x + 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                world[widx(x - 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                world[widx(x, top + 1, z + 1)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                world[widx(x, top + 1, z - 1)] == (pass ? WC_B_WATER : WC_B_LAVA)) continue;
+            world[widx(x, top + 1, z)] = liq;
+            break;
+        }
+    }
+}
+
 static void gen_world(uint32_t seed)
 {
     memset(world, 0, sizeof world);
@@ -488,33 +516,7 @@ static void gen_world(uint32_t seed)
             }
         }
     }
-    /* two springs near the centre of the map: water (max 2 blocks of
-     * horizontal spread) and lava (max 1), so flowing is visible from spawn */
-    {
-        int sx = WX / 2, sz = WZ / 2;
-        static const int woff[8][2] = { {4,0},{-4,0},{0,4},{0,-4},{5,3},{-5,3},{5,-3},{-5,-3} };
-        static const int loff[8][2] = { {0,5},{5,4},{-5,4},{0,-5},{4,-5},{-4,5},{6,0},{-6,0} };
-        for (int pass = 0; pass < 2; pass++) {
-            const int (*off)[2] = pass ? loff : woff;
-            uint8_t liq = pass ? WC_B_LAVA : WC_B_WATER;
-            for (int i = 0; i < 8; i++) {
-                int x = sx + off[i][0], z = sz + off[i][1];
-                if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
-                int top = top_solid(x, z);
-                if (top <= SEA_LEVEL || top + 1 >= WY) continue;
-                uint8_t sb = world[widx(x, top, z)];
-                if (sb != WC_B_GRASS && sb != WC_B_DIRT && sb != WC_B_SAND &&
-                    sb != WC_B_STONE && sb != WC_B_SNOW) continue;
-                if (world[widx(x, top + 1, z)] != WC_B_AIR) continue;
-                if (world[widx(x + 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
-                    world[widx(x - 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
-                    world[widx(x, top + 1, z + 1)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
-                    world[widx(x, top + 1, z - 1)] == (pass ? WC_B_WATER : WC_B_LAVA)) continue;
-                world[widx(x, top + 1, z)] = liq;
-                break;
-            }
-        }
-    }
+    put_springs(WX / 2, WZ / 2);
     for (int i = 0; i < WX * WY * WZ; i++) flow_lvl[i] = 0;
     flow_acc = 0;
     rebuild_all_faces();
@@ -2494,6 +2496,8 @@ static void start_solo(void)
         wcui_chest_clear();
         wcui_furnace_clear();
         respawn_player();
+        put_springs(px >> 16, pz >> 16);
+        rebuild_all_faces();
         was_night = 0;
         compute_sky();
         serial_write("wincraft: world created seed=");
