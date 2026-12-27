@@ -47,11 +47,25 @@ static const struct wc_glyph *wct_glyph(unsigned cp)
     return 0;
 }
 
+/* UI strings are UTF-8: return the code point at *pp and step past it. */
+static unsigned wct_next(const char **pp)
+{
+    const unsigned char *p = (const unsigned char *)*pp;
+    unsigned cp = *p++;
+    if (cp >= 0xC0 && (p[0] & 0xC0) == 0x80) {
+        cp = ((cp & 0x1F) << 6) | (p[0] & 0x3F);
+        p++;
+        if (cp >= 0x800 && (p[0] & 0xC0) == 0x80) { cp = (cp << 6) | (p[0] & 0x3F); p++; }
+    }
+    *pp = (const char *)p;
+    return cp;
+}
+
 static int wct_w(const char *s, int sc)
 {
     int pen = 0;
-    for (; *s; s++) {
-        const struct wc_glyph *g = wct_glyph((unsigned char)*s);
+    for (; *s;) {
+        const struct wc_glyph *g = wct_glyph(wct_next(&s));
         if (g) pen += g->adv;
     }
     return pen ? pen * sc - sc : 0;
@@ -66,8 +80,8 @@ static uint32_t wct_shadow(uint32_t rgb)
 static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
 {
     int pen = x;
-    for (; *s; s++) {
-        const struct wc_glyph *g = wct_glyph((unsigned char)*s);
+    for (; *s;) {
+        const struct wc_glyph *g = wct_glyph(wct_next(&s));
         if (!g) continue;
         for (int r = 0; r < WC_FONT_ROWS; r++) {
             unsigned bits = g->rows[r];
@@ -92,11 +106,12 @@ static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
 static int wct_cnt_w(const char *s)
 {
     int pen = 0;
-    for (const char *p = s; *p; p++) {
-        const struct wc_glyph *g = wct_glyph((unsigned char)*p);
+    for (const char *p = s; *p;) {
+        const char *q = p;
+        const struct wc_glyph *g = wct_glyph(wct_next(&p));
         if (!g) continue;
         pen += g->adv * 2;
-        if (*p == '1' && p[1] >= '0' && p[1] <= '9') pen += 2;
+        if (*q == '1' && q[1] >= '0' && q[1] <= '9') pen += 2;
     }
     return pen ? pen - 2 : 0;
 }
@@ -104,8 +119,9 @@ static int wct_cnt_w(const char *s)
 static void wct_cnt_px(int x, int y, const char *s, uint32_t rgb)
 {
     int pen = x;
-    for (const char *p = s; *p; p++) {
-        const struct wc_glyph *g = wct_glyph((unsigned char)*p);
+    for (const char *p = s; *p;) {
+        const char *q = p;
+        const struct wc_glyph *g = wct_glyph(wct_next(&p));
         if (!g) continue;
         for (int r = 0; r < WC_FONT_ROWS; r++) {
             unsigned bits = g->rows[r];
@@ -120,7 +136,7 @@ static void wct_cnt_px(int x, int y, const char *s, uint32_t rgb)
             }
         }
         pen += g->adv * 2;
-        if (*p == '1' && p[1] >= '0' && p[1] <= '9') pen += 2;
+        if (*q == '1' && q[1] >= '0' && q[1] <= '9') pen += 2;
     }
 }
 
@@ -153,11 +169,13 @@ static void wct_ell(int x, int y, const char *s, int maxw, uint32_t rgb)
 {
     char b[96]; int n = 0;
     int pen = 0;
-    for (; *s && n < 90; s++) {
-        const struct wc_glyph *g = wct_glyph((unsigned char)*s);
+    for (; *s && n < 87;) {
+        const char *q = s;
+        const struct wc_glyph *g = wct_glyph(wct_next(&s));
         int adv = g ? g->adv * 2 : 0;
         if (pen + adv > maxw - 12) break;
-        b[n++] = *s; pen += adv;
+        while (q < s) b[n++] = *q++;
+        pen += adv;
     }
     if (s && *s) { b[n++] = '.'; b[n++] = '.'; b[n++] = '.'; }
     b[n] = 0;
@@ -329,8 +347,8 @@ static void wct_rot(const char *s, int cx, int cy, uint32_t rgb)
     if (tw > RBW - 1) tw = RBW - 1;
     for (int i = 0; i < RBH * RBW; i++) bits[i] = 0;
     int pen = 0;
-    for (const char *p = s; *p; p++) {
-        const struct wc_glyph *g = wct_glyph((unsigned char)*p);
+    for (const char *p = s; *p;) {
+        const struct wc_glyph *g = wct_glyph(wct_next(&p));
         if (!g) continue;
         for (int r = 0; r < RBH; r++) {
             unsigned b = g->rows[r];
