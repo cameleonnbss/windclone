@@ -41,6 +41,9 @@ extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
                          int night, int show_cross, int air);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
 extern int  wcui_action_arg(void);
+extern int  wcui_container_click(int mx, int my, int button, int x, int y, int w, int h);
+extern void wcui_mouse_frame(int mx, int my, int left, int right);
+extern void wcui_key(int ch);
 extern int  wcui_try_craft(int idx);
 extern int  wcui_inv_count(int id);
 extern void wcui_inv_add(int id, int n);
@@ -128,6 +131,10 @@ static uint64_t isqrt64(uint64_t n)
 #define WY 64
 #define SEA_LEVEL 22
 static uint8_t world[WX * WY * WZ];
+/* flowing water and lava: 0 for a source cell, n = steps from the source;
+ * cells are created around the player by flow_tick() */
+static uint8_t flow_lvl[WX * WY * WZ];
+static uint32_t flow_acc;
 static uint8_t biome_map[WX * WZ];       /* biome id per column (step 13) */
 /* door facing per column: direction the player looked when placing the door
  * (0 +x, 1 -x, 2 +z, 3 -z); the two halves of a door share the column */
@@ -481,6 +488,35 @@ static void gen_world(uint32_t seed)
             }
         }
     }
+    /* two springs near the centre of the map: water (max 2 blocks of
+     * horizontal spread) and lava (max 1), so flowing is visible from spawn */
+    {
+        int sx = WX / 2, sz = WZ / 2;
+        static const int woff[8][2] = { {4,0},{-4,0},{0,4},{0,-4},{5,3},{-5,3},{5,-3},{-5,-3} };
+        static const int loff[8][2] = { {0,5},{5,4},{-5,4},{0,-5},{4,-5},{-4,5},{6,0},{-6,0} };
+        for (int pass = 0; pass < 2; pass++) {
+            const int (*off)[2] = pass ? loff : woff;
+            uint8_t liq = pass ? WC_B_LAVA : WC_B_WATER;
+            for (int i = 0; i < 8; i++) {
+                int x = sx + off[i][0], z = sz + off[i][1];
+                if (x < 2 || x >= WX - 2 || z < 2 || z >= WZ - 2) continue;
+                int top = top_solid(x, z);
+                if (top <= SEA_LEVEL || top + 1 >= WY) continue;
+                uint8_t sb = world[widx(x, top, z)];
+                if (sb != WC_B_GRASS && sb != WC_B_DIRT && sb != WC_B_SAND &&
+                    sb != WC_B_STONE && sb != WC_B_SNOW) continue;
+                if (world[widx(x, top + 1, z)] != WC_B_AIR) continue;
+                if (world[widx(x + 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                    world[widx(x - 1, top + 1, z)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                    world[widx(x, top + 1, z + 1)] == (pass ? WC_B_WATER : WC_B_LAVA) ||
+                    world[widx(x, top + 1, z - 1)] == (pass ? WC_B_WATER : WC_B_LAVA)) continue;
+                world[widx(x, top + 1, z)] = liq;
+                break;
+            }
+        }
+    }
+    for (int i = 0; i < WX * WY * WZ; i++) flow_lvl[i] = 0;
+    flow_acc = 0;
     rebuild_all_faces();
 }
 
@@ -548,6 +584,8 @@ static uint32_t world_seed = 12345;
 
 static void record_edit(int x, int y, int z, uint8_t b)
 {
+    if (x >= 0 && x < WX && y >= 0 && y < WY && z >= 0 && z < WZ)
+        flow_lvl[widx(x, y, z)] = 0;
     for (int i = 0; i < edit_count; i++)
         if (edits[i].x == x && edits[i].y == y && edits[i].z == z) { edits[i].b = b; return; }
     if (edit_count >= MAX_EDITS) edit_count = MAX_EDITS - 1;
@@ -954,7 +992,9 @@ static void gen_mob_sprites(void)
 #define MAX_ARROWS 12
 struct mob {
     int alive, type, hp, hurt, cd, on_ground, fuse, ai_timer, tx, tz, state;
+    int moved;                      /* first displacement already logged */
     fix x, y, z, vx, vy, vz;
+    fix sx, sz;                     /* spawn position, for the move log */
 };
 struct arrow { int alive, life; fix x, y, z, vx, vy, vz; };
 static struct mob mobs[MAX_MOBS];
@@ -973,6 +1013,19 @@ static const struct mobdef mobdefs[MOB_TYPES] = {
     { "villager", 0, 20, 600,  127795, 0 },
 };
 
+static void log_mob_defs(void)
+{
+    for (int t = 0; t < MOB_TYPES; t++) {
+        serial_write("wincraft: mobdef ");
+        serial_write(mobdefs[t].name);
+        serial_write(" hp=");
+        serial_write_dec((uint64_t)mobdefs[t].hp);
+        serial_write(" hostile=");
+        serial_write_dec((uint64_t)mobdefs[t].hostile);
+        serial_write(" sprite=24x32\n");
+    }
+}
+
 /* ---- player / game state ---------------------------------------------- */
 #define EYE_HEIGHT 106168       /* 1.62 blocks in Q16 */
 #define PLAYER_HW  19661        /* 0.3 */
@@ -989,6 +1042,9 @@ static int g_quit;
 static fix px, py, pz, pvx, pvy, pvz;
 static int yaw, pitch;
 static int on_ground;
+static int creative;        /* 0 = survival, 1 = creative (G) */
+static int fly_was_up;      /* creative ascend edge for the fly log */
+static int layout_logged;   /* container screen whose layout was last logged */
 static fix fall_peak;
 static fix step_x, step_z, step_acc;
 static int step_init;
@@ -1369,7 +1425,7 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 6 = ceiling torch block id */
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 6 = ceiling torch, door_dir, inventory blob v5 */
     save_words[k++] = 6;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
@@ -1443,7 +1499,7 @@ static int load_world(void)
     }
     if (health <= 0) health = 20;
     if (hunger < 0 || hunger > 20) hunger = 20;
-    on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0;
+    on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0; creative = 0; fly_was_up = 0;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
     view_valid = 0;
@@ -1659,6 +1715,7 @@ static void spawn_mob(int type, int dist)
     m->alive = 1; m->type = type; m->hp = mobdefs[type].hp; m->hurt = 0; m->cd = 0;
     m->on_ground = 0; m->fuse = 0; m->ai_timer = 0; m->state = 0;
     m->x = x << 16; m->y = (y + 1) << 16; m->z = z << 16;
+    m->sx = m->x; m->sz = m->z; m->moved = 0;
     m->vx = m->vy = m->vz = 0;
     serial_write("wincraft: mob spawn ");
     serial_write(mob_name(type));
@@ -1687,6 +1744,7 @@ static int mob_count(int hostile)
 static void hurt_player(int dmg, const char *why)
 {
     if (g_state != WC_SC_PLAY) return;
+    if (creative) return;           /* creative mode: no damage at all */
     if (dmg > health) dmg = health;
     health = wc_surv_hurt(health, dmg);
     hurt_flash = 18;
@@ -1907,7 +1965,7 @@ static void break_target(int bx, int by, int bz)
     }
     rebuild_faces_around(bx, bz);
     uint8_t drop = drop_of(b);
-    if (drop != WC_B_AIR) wcui_inv_add(drop, 1);
+    if (drop != WC_B_AIR && !creative) wcui_inv_add(drop, 1);
     serial_write("wincraft: block broken ");
     serial_write_dec((uint64_t)b);
     serial_write(" at ");
@@ -1957,6 +2015,15 @@ static int cell_hits_player(int cx, int cy, int cz)
     return x0 < px + PLAYER_HW && x0 + FQ > px - PLAYER_HW &&
            y0 < py + PLAYER_H && y0 + FQ > py &&
            z0 < pz + PLAYER_HW && z0 + FQ > pz - PLAYER_HW;
+}
+
+static void log_creative_place(int id)
+{
+    serial_write("wincraft: creative place ");
+    serial_write_dec((uint64_t)id);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)wcui_inv_count(id));
+    serial_write("\n");
 }
 
 static void key_place_or_use(void)
@@ -2042,7 +2109,8 @@ static void key_place_or_use(void)
         set_block_raw(nx, ny + 1, nz, WC_B_DOOR_UP);
         record_edit(nx, ny + 1, nz, WC_B_DOOR_UP);
         rebuild_faces_around(nx, nz);
-        wcui_inv_take(sel, 1);
+        if (creative) log_creative_place(sel);
+        else wcui_inv_take(sel, 1);
         serial_write("wincraft: block placed ");
         serial_write_dec((uint64_t)sel);
         serial_write(" at ");
@@ -2073,7 +2141,8 @@ static void key_place_or_use(void)
     set_block_raw(nx, ny, nz, place);
     record_edit(nx, ny, nz, place);
     rebuild_faces_around(nx, nz);
-    wcui_inv_take(sel, 1);
+    if (creative) log_creative_place(sel);
+    else wcui_inv_take(sel, 1);
     serial_write("wincraft: block placed ");
     serial_write_dec((uint64_t)place);
     serial_write(" at ");
@@ -2092,6 +2161,70 @@ static void key_place_or_use(void)
     }
     view_valid = 0;
     compute_target();
+}
+
+/* One flow step: water and lava cells within 8 blocks of the player fall
+ * into the air below them, and spread sideways onto solid ground while
+ * their distance from the source stays small (water 3 levels, lava 2).
+ * Every new cell is logged: "wincraft: water flow x,y,z" (or lava). */
+static void flow_tick(void)
+{
+    int pcx = px >> 16, pcz = pz >> 16;
+    int x0 = pcx - 8, x1 = pcx + 8, z0 = pcz - 8, z1 = pcz + 8;
+    if (x0 < 1) x0 = 1;
+    if (z0 < 1) z0 = 1;
+    if (x1 > WX - 2) x1 = WX - 2;
+    if (z1 > WZ - 2) z1 = WZ - 2;
+    int changes = 0;
+    static const int dxs[4] = { 1, -1, 0, 0 };
+    static const int dzs[4] = { 0, 0, 1, -1 };
+    for (int y = 1; y < WY - 1 && changes < 8; y++) {
+        for (int z = z0; z <= z1 && changes < 8; z++) {
+            for (int x = x0; x <= x1 && changes < 8; x++) {
+                int idx = widx(x, y, z);
+                uint8_t b = world[idx];
+                if (b != WC_B_WATER && b != WC_B_LAVA) continue;
+                int lv = flow_lvl[idx];
+                int maxlv = (b == WC_B_WATER) ? 2 : 1;
+                if (lv > maxlv) continue;
+                uint8_t below = world[widx(x, y - 1, z)];
+                if (below == WC_B_AIR) {
+                    /* fall straight down; a falling cell keeps its level */
+                    if (cell_hits_player(x, y - 1, z)) continue;
+                    world[widx(x, y - 1, z)] = b;
+                    flow_lvl[widx(x, y - 1, z)] = (uint8_t)lv;
+                    record_edit(x, y - 1, z, b);
+                    serial_write(b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow ");
+                    serial_write_dec((uint64_t)x); serial_write(",");
+                    serial_write_dec((uint64_t)(y - 1)); serial_write(",");
+                    serial_write_dec((uint64_t)z); serial_write("\n");
+                    rebuild_faces_around(x, z);
+                    light_update_at(x, z);
+                    changes++;
+                    continue;   /* falls first, spreads sideways only when supported */
+                }
+                if (lv >= maxlv) continue;
+                for (int d = 0; d < 4 && changes < 8; d++) {
+                    int nx = x + dxs[d], nz = z + dzs[d];
+                    if (nx < 1 || nx >= WX - 1 || nz < 1 || nz >= WZ - 1) continue;
+                    if (world[widx(nx, y, nz)] != WC_B_AIR) continue;
+                    uint8_t under = world[widx(nx, y - 1, nz)];
+                    if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
+                    if (cell_hits_player(nx, y, nz)) continue;
+                    world[widx(nx, y, nz)] = b;
+                    flow_lvl[widx(nx, y, nz)] = (uint8_t)(lv + 1);
+                    record_edit(nx, y, nz, b);
+                    serial_write(b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow ");
+                    serial_write_dec((uint64_t)nx); serial_write(",");
+                    serial_write_dec((uint64_t)y); serial_write(",");
+                    serial_write_dec((uint64_t)nz); serial_write("\n");
+                    rebuild_faces_around(nx, nz);
+                    light_update_at(nx, nz);
+                    changes++;
+                }
+            }
+        }
+    }
 }
 
 static void update_player(fix dt)
@@ -2115,8 +2248,18 @@ static void update_player(fix dt)
         if (len > 0) { want_x = fdiv(fmul(dx, spd), len); want_z = fdiv(fmul(dz, spd), len); }
     }
     pvx = want_x; pvz = want_z;
-    pvy -= fmul(28 * FQ, dt);
-    if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
+    if (creative) {
+        /* creative flight: space climbs, shift descends, otherwise a slow
+         * descent brings the player back to the ground without any damage */
+        if (jump_key) pvy = 5 * FQ;
+        else if (run) pvy = -6 * FQ;
+        else pvy = -2 * FQ;
+        if (jump_key && !fly_was_up) { fly_was_up = 1; wincraft_log("creative fly up"); }
+        if (!jump_key) fly_was_up = 0;
+    } else {
+        pvy -= fmul(28 * FQ, dt);
+        if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
+    }
     fix before_y = py;
     int was_ground = on_ground;
     move_entity(&px, &py, &pz, &pvx, &pvy, &pvz, dt, PLAYER_HW, PLAYER_H, &on_ground);
@@ -2127,12 +2270,16 @@ static void update_player(fix dt)
         if (!was_ground) {
             fix drop = fall_peak - py;
             int dmg = wc_surv_fall_damage((int)(drop >> 16));
-            if (dmg > 0) hurt_player(dmg, "fall");
+            if (dmg > 0 && creative) wincraft_log("creative fall ignored");
+            else if (dmg > 0) hurt_player(dmg, "fall");
         }
         fall_peak = py;
     }
     if (py < 0) { py = 0; pvy = 0; }
     (void)before_y;
+    /* flowing water and lava: one step every 0.4 s */
+    flow_acc += (uint32_t)dt;
+    if (flow_acc >= 26214) { flow_acc = 0; flow_tick(); }
     /* footsteps: one per 1.75 blocks walked on the ground, sound chosen from
      * the block under the feet (step_sound) */
     if (on_ground) {
@@ -2272,6 +2419,17 @@ static void update_mobs(fix dt)
         m->vy -= fmul(28 * FQ, dt);
         fix pvx_before = m->vx, pvz_before = m->vz;
         move_entity(&m->x, &m->y, &m->z, &m->vx, &m->vy, &m->vz, dt, 20000, d->height_q, &m->on_ground);
+        if (!m->moved) {
+            fix dx = m->x - m->sx, dz = m->z - m->sz;
+            if (dx < 0) dx = -dx;
+            if (dz < 0) dz = -dz;
+            if (dx + dz >= 32768) {
+                m->moved = 1;
+                serial_write("wincraft: mob move ");
+                serial_write(d->name);
+                serial_write("\n");
+            }
+        }
         /* spider climbs when its horizontal move gets blocked */
         if (m->type == 3 && (pvx_before != 0 || pvz_before != 0) && m->vx == 0 && m->vz == 0)
             m->vy = 3 * FQ;
@@ -2369,6 +2527,7 @@ void wincraft_open(void)
     if (!textures_ready) {
         gen_textures();
         gen_mob_sprites();
+        log_mob_defs();
         textures_ready = 1;
     }
     load_options();
@@ -2578,6 +2737,11 @@ void wincraft_key(int ch)
         } else if (ch == 27) {
             g_state = WC_SC_PAUSE; wcui_set_screen(WC_SC_PAUSE);
             wincraft_log("pause");
+        } else if (ch == 'g' || ch == 'G') {
+            creative = !creative;
+            fly_was_up = 0;
+            fall_peak = py;
+            wincraft_log(creative ? "gamemode creative" : "gamemode survival");
         } else if (ch >= '1' && ch <= '9') {
             wcui_select_slot(ch - '1');
         }
@@ -2588,6 +2752,8 @@ void wincraft_key(int ch)
             if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             wincraft_log("inventory closed");
+        } else {
+            wcui_key(ch);
         }
         return;
     }
@@ -2608,9 +2774,14 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
     wcui_set_mouse(mx - wx, my - wy);
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST ||
+        g_state == WC_SC_FURNACE) {
+        int act = wcui_container_click(mx - wx, my - wy, button, 0, 0, ww, wh);
+        if (act == WC_ACT_CRAFT_RECIPE) { sfx(SFX_CRAFT); view_valid = view_valid; }
+        return;
+    }
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_PAUSE ||
-        g_state == WC_SC_DEAD || g_state == WC_SC_INV || g_state == WC_SC_CRAFT ||
-        g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+        g_state == WC_SC_DEAD) {
         int prev = g_state;
         int act = wcui_click(mx - wx, my - wy, button, 0, 0, ww, wh);
         int arg = wcui_action_arg();
@@ -2717,6 +2888,25 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         render_world(ww, wh);
         return 1;
     }
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+        if (layout_logged != g_state) {
+            layout_logged = g_state;
+            serial_write("wincraft: layout ");
+            serial_write_dec((uint64_t)g_state);
+            serial_write(" x=");
+            serial_write_dec((uint64_t)wx);
+            serial_write(" y=");
+            serial_write_dec((uint64_t)wy);
+            serial_write(" w=");
+            serial_write_dec((uint64_t)ww);
+            serial_write(" h=");
+            serial_write_dec((uint64_t)wh);
+            serial_write("\n");
+        }
+        wcui_mouse_frame(mx - wx, my - wy, left, right);
+        return 0;
+    }
+    layout_logged = 0;                  /* log the layout again on the next open */
     if (g_state != WC_SC_PLAY) {
         return 0;
     }
