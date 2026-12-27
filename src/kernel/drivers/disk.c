@@ -395,6 +395,7 @@ void disk_init(void)
         if (attr & 1) tmpfs_set_hidden(idx, 1);
         if (attr & 2) tmpfs_set_readonly(idx, 1);
         if (attr & 4) tmpfs_set_system(idx, 1);
+        if (attr & 8) tmpfs_set_archive(idx, 1);
         if (attr != 0) {
             serial_write("disk_load: attrs /");
             serial_write(name);
@@ -404,6 +405,8 @@ void disk_init(void)
             print_u64(attr & 2 ? 1 : 0);
             serial_write(" system=");
             print_u64(attr & 4 ? 1 : 0);
+            serial_write(" archive=");
+            print_u64(attr & 8 ? 1 : 0);
             serial_write("\n");
         }
     }
@@ -471,7 +474,7 @@ void disk_save(void)
         put_u32(e + 116, (uint32_t)tmpfs_ctime(i));
         put_u32(e + 120, (uint32_t)tmpfs_mtime(i));
         e[122] = (uint8_t)((tmpfs_hidden(i) ? 1 : 0) | (tmpfs_readonly(i) ? 2 : 0) |
-                           (tmpfs_system(i) ? 4 : 0));
+                           (tmpfs_system(i) ? 4 : 0) | (tmpfs_archive(i) ? 8 : 0));
 
         if (!isdir && sz > 0) {
             uint8_t *d = tmpfs_data(i);

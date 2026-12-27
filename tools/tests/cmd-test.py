@@ -359,6 +359,48 @@ def run_lot5(iso, shot=None):
           "setx, reg ruche disque export/import et redemarrage, ping -n/-w, taskkill /im")
 
 
+def run_lot10(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot10")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot10\n")
+        wait_for(log, r"shell: batch file /tmp/lot10\.bat", 30, mark)
+        wait_for(log, r"LOT10-TERMINE", 90, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot10\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: attrib query /tmp/l10/src/a\.txt r=0 s=0 h=0 a=1",
+                r"shell: attrib -a /tmp/l10/src/a\.txt r=0 s=0 h=0 a=0",
+                r"shell: attrib \+a /tmp/l10/src/sub/c\.txt r=0 s=0 h=0 a=1",
+                r"shell: attrib \+h \+r /tmp/l10/dir1 r=1 s=0 h=1 a=0",
+                r"shell: attrib query /tmp/l10/dir1 r=1 s=0 h=1 a=0",
+                r"shell: xcopy /tmp/l10/src -> /tmp/l10/x1 files=3 e=1 mir=0 date=0",
+                r"shell: batch if true 'echo XCOPY-E-OK'",
+                r"shell: mirror removed /tmp/l10/x1/extra\.txt",
+                r"shell: robocopy /tmp/l10/src -> /tmp/l10/x1 files=3 e=1 mir=1 date=0",
+                r"shell: batch if true 'echo ROBOCOPY-MIR-OK'",
+                r"shell: robocopy /tmp/l10/src -> /tmp/l10/x2 files=0 e=1 mir=0 date=1",
+                r"shell: robocopy /tmp/l10/src -> /tmp/l10/x3 files=3 e=1 mir=0 date=1",
+                r"shell: batch if true 'echo DATE-OK'",
+                r"shell: batch exec 'echo REGEX-OK'",
+                r"shell: batch exec 'echo REGEX-DOT-OK'",
+                r"shell: type /tmp/l10/words\.txt",
+                r"shell: type /tmp/l10/src/a\.txt"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot10: missing proof %r" % pat)
+        for wrong in (r"DATE-WRONG",):
+            if re.search(r"shell: batch exec 'echo " + wrong, text):
+                raise SystemExit("cmd-test lot10: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot10.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot10 -> attrib +A/-A/+H/+R/+S /S /D, xcopy /e, robocopy /mir et filtre /d, "
+          "findstr /r, type multi-fichiers, tree")
+
+
 def run_lot9(iso, shot=None):
     proc, mon, W, H, log = open_cmd(iso, "lot9")
     try:
@@ -573,6 +615,7 @@ SCENARIOS = {
     "lot7": run_lot7,
     "lot8": run_lot8,
     "lot9": run_lot9,
+    "lot10": run_lot10,
 }
 
 
