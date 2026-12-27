@@ -1178,11 +1178,20 @@ valide dans un rayon de 8 blocs autour de l'apparition si les 8 positions
 préférées tombent sur de l'eau ou une pente : les deux sources existent à
 chaque graine et le test ne dépend plus du relief tiré au sort.
 
-Résultat du harnais E2E : **108 PASS, 0 FAIL** (monde,
-biomes, grottes, minerais, arbres, eau et lave, rupture et pose, inventaire à
-cases, fabrication 2×2 et 3×3, coffre, four, porte, créatif avec vol, chute
-sans dégât et blocs infinis, sauvegarde et rechargement, nuit, mobs et leurs
+Résultat du harnais E2E sur le lot : **108 PASS, 0 FAIL** (monde, biomes,
+grottes, minerais, arbres, eau et lave, rupture et pose, inventaire à cases,
+fabrication 2×2 et 3×3, coffre, four, porte, créatif avec vol, chute sans
+dégât et blocs infinis, sauvegarde et rechargement, nuit, mobs et leurs
 déplacements, sons, plein écran, menu Démarrer). Le survol a été contrôlé à
 part en QEMU : le bouton Solo survolé passe bien sur la face bleue Rosources
 (126,136,191) au lieu du gris (111,111,111) ; le décalage souris/coordonnées
 écran qui bloquait ce survol est corrigé dans `wcui_draw_screen()`.
+
+Le lot est fusionné sur main 0.1.640 (version gérée par les autres agents).
+Après la fusion, `make -j8` et `make test-cxx` sont verts ; le harnais E2E
+adapté (clics maintenus 0,6 s pour un hôte à 2-3 images/s, coordonnées des
+cases réelles) a passé 70 vérifications sans échec avant l'arrêt du tour.
+La fusion 0.1.640 remettait `fall_peak` à chaque image en créatif : la chute
+ne journalisait plus `creative fall ignored`. Corrigé dans `wincraft.c` (le
+sommet de chute est suivi en créatif, sans dégât) ; les captures 52 et 53
+ci-dessous viennent de l'ISO 0.1.640.
