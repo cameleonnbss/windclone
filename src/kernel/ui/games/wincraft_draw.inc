@@ -402,6 +402,7 @@ static int clip_side(const struct pvert *in, int n, struct pvert *out,
 
 /* Per-face state for the rasterizer (set by draw_face, read by raster_tri). */
 static const uint32_t *r_tex;
+static int r_tile;         /* atlas tile of r_tex, selects the mip chain */
 
 /* Reciprocal table for the pixel loop: z_Q8 = 256 * 65536 / ciz, linear
  * interpolation over 64-unit steps (relative error below 0.01%). It turns
@@ -497,6 +498,9 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         uint32_t *frow = &view_fb[row];
         int fog_on = r_fog_on, fogst = r_fogstart >> 8, fogk = r_fogk >> 8;
         int rm = r_m, rcut = r_cut, rblend = r_blend;
+        int32_t stu = du32 < 0 ? -du32 : du32, stv = dv32 < 0 ? -dv32 : dv32;
+        int32_t tstep = (stu > stv ? stu : stv) >> 8;   /* texture step, per pixel */
+        int rtl = r_tile;
         for (int px = px0; px <= px1; px++) {
             if (ciz > 0) {
                 uint32_t *zp = &zrow[px];
@@ -508,7 +512,37 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int32_t zq8 = (int32_t)rcptab[zi] - (((int32_t)(rcptab[zi] - rcptab[zi + 1]) * frac) >> RCPSH);
                     int32_t tu = ((ctu >> 8) * zq8) >> 8;
                     int32_t tv = ((ctv >> 8) * zq8) >> 8;
-                    uint32_t tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
+                    uint32_t tc;
+                    /* mip level from the screen-space texel step: level 0
+                     * (nearest, crisp texels) close up, then 8x8, 4x4 and
+                     * 2x2 mips filtered bilinearly once a texel covers two
+                     * pixels or more; cut-out tiles stay on nearest */
+                    int ts = rcut ? 0 : (int)(((int64_t)tstep * zq8) >> 16);
+                    if (ts < 2) {
+                        tc = r_tex[(((tv >> 8) & 15) << 4) | ((tu >> 8) & 15)];
+                    } else {
+                        int lv = ts < 4 ? 1 : ts < 8 ? 2 : 3;
+                        int n = 8 >> (lv - 1);
+                        int sh = 3 - (lv - 1);
+                        const uint32_t *mt = lv == 1 ? tex_m1[rtl] : lv == 2 ? tex_m2[rtl] : tex_m3[rtl];
+                        int fx = (tu >> 8) * n, fy = (tv >> 8) * n;
+                        int x0 = (fx >> 8) & (n - 1), y0 = (fy >> 8) & (n - 1);
+                        int x1 = (x0 + 1) & (n - 1), y1 = (y0 + 1) & (n - 1);
+                        int ax = fx & 255, ay = fy & 255, iax = 256 - ax, iay = 256 - ay;
+                        uint32_t c00 = mt[(y0 << sh) | x0], c01 = mt[(y0 << sh) | x1];
+                        uint32_t c10 = mt[(y1 << sh) | x0], c11 = mt[(y1 << sh) | x1];
+                        int r0 = (((int)((c00 >> 16) & 255) * iax + (int)((c01 >> 16) & 255) * ax) >> 8);
+                        int g0 = (((int)((c00 >> 8) & 255) * iax + (int)((c01 >> 8) & 255) * ax) >> 8);
+                        int b0 = (((int)(c00 & 255) * iax + (int)(c01 & 255) * ax) >> 8);
+                        int r1 = (((int)((c10 >> 16) & 255) * iax + (int)((c11 >> 16) & 255) * ax) >> 8);
+                        int g1 = (((int)((c10 >> 8) & 255) * iax + (int)((c11 >> 8) & 255) * ax) >> 8);
+                        int b1 = (((int)(c10 & 255) * iax + (int)(c11 & 255) * ax) >> 8);
+                        int rr = (r0 * iay + r1 * ay) >> 8;
+                        int gg = (g0 * iay + g1 * ay) >> 8;
+                        int bb = (b0 * iay + b1 * ay) >> 8;
+                        tc = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
+                        if (tc == 0) tc = 1;
+                    }
                     if (rcut && tc == 0) { ciz += di32; ctu += du32; ctv += dv32; continue; }
                     int r = (int)(((tc >> 16) & 255) * rm) >> 8;
                     int g = (int)(((tc >> 8) & 255) * rm) >> 8;
@@ -599,6 +633,7 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     else if (dir == 3) tile = bdef[b].bottom;
     else tile = bdef[b].side;
     r_tex = tex_atlas[tile];
+    r_tile = tile;
     r_m = face_shade(dir, blk, bx, by, bz);
     r_cut = (is_plant(blk) || tile == T_LEAVES) ? 1 : 0;
     r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
@@ -759,7 +794,8 @@ static void draw_door(int bx, int by, int bz, int kind)
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
     int upper = kind & 1, open = (kind >> 1) & 1, f = (kind >> 2) & 3;
-    r_tex = tex_atlas[upper ? T_DOOR_UP : T_DOOR_LOW];
+    r_tile = upper ? T_DOOR_UP : T_DOOR_LOW;
+    r_tex = tex_atlas[r_tile];
     /* the door cell itself blocks light: take the brightest of the cell and
      * its four horizontal neighbours, so a torch beside the door lights it */
     static const int loff[5][2] = { {0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1} };
@@ -882,6 +918,8 @@ static void render_world(int ww, int wh)
             tex_atlas[T_WATER][i] = water_anim[af][i];
             tex_atlas[T_LAVA][i] = lava_anim[af][i];
         }
+        tex_mip_build(T_WATER);
+        tex_mip_build(T_LAVA);
     }
 
     compute_sky();

@@ -739,6 +739,45 @@ typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_BLOCK_COUNT) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
+/* Mip chain of every tile: level 1 is 8x8, level 2 4x4, level 3 2x2, each
+ * texel the average of the 2x2 texels above it. Built once with the atlas,
+ * and rebuilt for water and lava when their animation frame changes; the
+ * rasterizer picks the level from the screen-space texel step and filters
+ * bilinearly inside it (see raster_tri). */
+static uint32_t tex_m1[TEX_COUNT][64];
+static uint32_t tex_m2[TEX_COUNT][16];
+static uint32_t tex_m3[TEX_COUNT][4];
+static uint32_t tex_avg2(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
+{
+    int r = (((int)((a >> 16) & 255) + (int)((b >> 16) & 255) +
+              (int)((c >> 16) & 255) + (int)((d >> 16) & 255)) >> 2);
+    int g = (((int)((a >> 8) & 255) + (int)((b >> 8) & 255) +
+              (int)((c >> 8) & 255) + (int)((d >> 8) & 255)) >> 2);
+    int bl = (((int)(a & 255) + (int)(b & 255) +
+               (int)(c & 255) + (int)(d & 255)) >> 2);
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
+}
+static void tex_mip_build(int t)
+{
+    const uint32_t *s0 = tex_atlas[t];
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++)
+            tex_m1[t][y * 8 + x] = tex_avg2(s0[(y * 2) * 16 + x * 2], s0[(y * 2) * 16 + x * 2 + 1],
+                                            s0[(y * 2 + 1) * 16 + x * 2], s0[(y * 2 + 1) * 16 + x * 2 + 1]);
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            tex_m2[t][y * 4 + x] = tex_avg2(tex_m1[t][(y * 2) * 8 + x * 2], tex_m1[t][(y * 2) * 8 + x * 2 + 1],
+                                            tex_m1[t][(y * 2 + 1) * 8 + x * 2], tex_m1[t][(y * 2 + 1) * 8 + x * 2 + 1]);
+    for (int y = 0; y < 2; y++)
+        for (int x = 0; x < 2; x++)
+            tex_m3[t][y * 2 + x] = tex_avg2(tex_m2[t][(y * 2) * 4 + x * 2], tex_m2[t][(y * 2) * 4 + x * 2 + 1],
+                                            tex_m2[t][(y * 2 + 1) * 4 + x * 2], tex_m2[t][(y * 2 + 1) * 4 + x * 2 + 1]);
+}
+static void tex_mips_build(void)
+{
+    for (int t = 0; t < TEX_COUNT; t++) tex_mip_build(t);
+}
+
 static void gen_textures(void)
 {
     for (int t = 0; t < TEX_COUNT; t++)
@@ -772,6 +811,8 @@ static void gen_textures(void)
                     title_bg[(ty * 16 + y) * 256 + tx * 16 + x] =
                         ((uint32_t)r << 16) | ((uint32_t)g << 8) | ((uint32_t)b);
                 }
+    tex_mips_build();
+    serial_write("wincraft: render native filter bilinear mips 3\n");
 }
 
 /* rendered frame (see wincraft_draw.inc) */
