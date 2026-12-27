@@ -2947,9 +2947,89 @@ static int findstr_fold(int c)
     return c;
 }
 
+static int findstr_regex_mode;
+
+static int re_atom_match(char c, const char *p, int alen, int icase)
+{
+    if (p[0] == '.') return 1;
+    if (p[0] == '\\' && alen > 1) {
+        char a = c, b = p[1];
+        if (icase) { if (a >= 'A' && a <= 'Z') a += 32; if (b >= 'A' && b <= 'Z') b += 32; }
+        return a == b;
+    }
+    if (p[0] == '[') {
+        int neg = 0, i = 1;
+        if (i < alen - 1 && p[i] == '^') { neg = 1; i++; }
+        int hit = 0;
+        while (i < alen - 1) {
+            char cc = c, lo = p[i], hi = p[i];
+            if (icase) {
+                if (cc >= 'A' && cc <= 'Z') cc += 32;
+                if (lo >= 'A' && lo <= 'Z') lo += 32;
+                if (hi >= 'A' && hi <= 'Z') hi += 32;
+            }
+            if (i + 2 < alen - 1 && p[i + 1] == '-') {
+                hi = p[i + 2];
+                if (icase && hi >= 'A' && hi <= 'Z') hi += 32;
+                if (cc >= lo && cc <= hi) hit = 1;
+                i += 3;
+            } else {
+                if (cc == lo) hit = 1;
+                i++;
+            }
+        }
+        return neg ? !hit : hit;
+    }
+    char a = c, b = p[0];
+    if (icase) { if (a >= 'A' && a <= 'Z') a += 32; if (b >= 'A' && b <= 'Z') b += 32; }
+    return a == b;
+}
+
+static int re_atom_len(const char *p, int pl)
+{
+    if (pl > 0 && p[0] == '\\' && pl > 1) return 2;
+    if (pl > 0 && p[0] == '[') {
+        for (int i = 1; i < pl; i++) if (p[i] == ']') return i + 1;
+    }
+    return 1;
+}
+
+static int re_here(const char *s, int sl, const char *p, int pl, int icase)
+{
+    while (pl > 0) {
+        if (p[0] == '$' && pl == 1) return sl == 0;
+        int alen = re_atom_len(p, pl);
+        int star = (pl > alen && p[alen] == '*');
+        int pnext = alen + (star ? 1 : 0);
+        if (star) {
+            for (int k = 0; ; k++) {
+                if (re_here(s + k, sl - k, p + pnext, pl - pnext, icase)) return 1;
+                if (k >= sl) break;
+                if (!re_atom_match(s[k], p, alen, icase)) break;
+            }
+            return 0;
+        }
+        if (sl <= 0) return 0;
+        if (!re_atom_match(s[0], p, alen, icase)) return 0;
+        s++; sl--; p += alen; pl -= alen;
+    }
+    return sl == 0;
+}
+
 static int findstr_has(const char *line, int ll, const char *pat, int pl, int icase)
 {
-    if (pl <= 0 || pl > ll) return 0;
+    if (pl <= 0) return 0;
+    if (findstr_regex_mode) {
+        int anchored = (pat[0] == '^');
+        const char *pp = anchored ? pat + 1 : pat;
+        int pn = pl - (anchored ? 1 : 0);
+        for (int i = 0; i <= ll; i++) {
+            if (re_here(line + i, ll - i, pp, pn, icase)) return 1;
+            if (anchored) break;
+        }
+        return 0;
+    }
+    if (pl > ll) return 0;
     for (int i = 0; i + pl <= ll; i++) {
         int j = 0;
         for (; j < pl; j++) {
@@ -2999,6 +3079,7 @@ static int findstr_scan(const char *buf, int len, const char *pat, int pl,
 static void cmd_findstr(int argc, const char *const *argv)
 {
     int icase = 1, numbers = 0, invert = 0;
+    findstr_regex_mode = 0;
     const char *pat = NULL;
     int argi = 1;
     while (argi < argc) {
@@ -3008,8 +3089,11 @@ static void cmd_findstr(int argc, const char *const *argv)
             if (f == 'i') { icase = 1; argi++; continue; }
             if (f == 'n') { numbers = 1; argi++; continue; }
             if (f == 'v') { invert = 1; argi++; continue; }
+            if (f == 'r') { findstr_regex_mode = 1; argi++; continue; }
+            if (f == 'l') { findstr_regex_mode = 0; argi++; continue; }
         }
         if ((a[0] == '/' && (a[1] == 'c' || a[1] == 'C') && a[2] == ':')) {
+            findstr_regex_mode = 0;
             /* /c:"..." garde le motif litteral, meme si le tokeniseur a coupe
              * la chaine entre guillemets en plusieurs mots. */
             static char cbuf[256];
@@ -3182,9 +3266,45 @@ static void cmd_choice(int argc, const char *const *argv)
     shell_set_errorlevel(idx + 1);
 }
 
+static void attrib_log_apply(const char *path, int sh, int sr, int ss, int sa)
+{
+    int rr = vfs_is_readonly(path), ssy = vfs_is_system(path), hh = vfs_is_hidden(path), aa = vfs_is_archive(path);
+    put_line("ATTRIBUTS APPLIQUES");
+    serial_write("shell: attrib ");
+    if (sh >= 0) serial_write(sh ? "+h " : "-h ");
+    if (sr >= 0) serial_write(sr ? "+r " : "-r ");
+    if (ss >= 0) serial_write(ss ? "+s " : "-s ");
+    if (sa >= 0) serial_write(sa ? "+a " : "-a ");
+    serial_write(path);
+    serial_write(" r="); serial_write_dec((uint64_t)rr);
+    serial_write(" s="); serial_write_dec((uint64_t)ssy);
+    serial_write(" h="); serial_write_dec((uint64_t)hh);
+    serial_write(" a="); serial_write_dec((uint64_t)aa);
+    serial_write("\n");
+}
+
+static int attrib_apply(const char *path, int sh, int sr, int ss, int sa)
+{
+    int64_t r = 0;
+    if (r == 0 && sh >= 0) r = vfs_set_hidden(path, sh);
+    if (r == 0 && sr >= 0) r = vfs_set_readonly(path, sr);
+    if (r == 0 && ss >= 0) r = vfs_set_system(path, ss);
+    if (r == 0 && sa >= 0) r = vfs_set_archive(path, sa);
+    if (r != 0) {
+        put_line("ATTRIBUT REFUSE");
+        serial_write("shell: attrib failed ");
+        serial_write(path);
+        serial_write("\n");
+        return 0;
+    }
+    attrib_log_apply(path, sh, sr, ss, sa);
+    return 1;
+}
+
 static void cmd_attrib(int argc, const char *const *argv)
 {
-    int set_h = -1, set_r = -1, set_s = -1;
+    int set_h = -1, set_r = -1, set_s = -1, set_a = -1;
+    int rec = 0, dirs = 0;
     const char *arg = NULL;
     for (int i = 1; i < argc; i++) {
         if (ci_equal(argv[i], "+h")) set_h = 1;
@@ -3193,20 +3313,23 @@ static void cmd_attrib(int argc, const char *const *argv)
         else if (ci_equal(argv[i], "-r")) set_r = 0;
         else if (ci_equal(argv[i], "+s")) set_s = 1;
         else if (ci_equal(argv[i], "-s")) set_s = 0;
-        else if (ci_equal(argv[i], "/s")) { /* one path: accepted for compat */ }
+        else if (ci_equal(argv[i], "+a")) set_a = 1;
+        else if (ci_equal(argv[i], "-a")) set_a = 0;
+        else if (ci_equal(argv[i], "/s")) rec = 1;
+        else if (ci_equal(argv[i], "/d")) dirs = 1;
         else arg = argv[i];
     }
     if (arg == NULL) {
-        put_line("USAGE: ATTRIB [+H|-H] [+R|-R] [+S|-S] <CHEMIN>");
+        put_line("USAGE: ATTRIB [+A|-A] [+H|-H] [+R|-R] [+S|-S] [/S] [/D] <CHEMIN>");
         shell_set_errorlevel(1);
         return;
     }
     char path[160];
-    if ((arg[0] != '/' || (shell_cwd[0] && shell_cwd[1] == ':')) &&
-        shell_path(arg, path, sizeof path) == 0)
+    if (arg[0] != '/' && shell_path(arg, path, sizeof path) == 0)
         arg = path;
-    if (set_h < 0 && set_r < 0 && set_s < 0) {
-        if (!vfs_exists(arg)) {
+    int query = (set_h < 0 && set_r < 0 && set_s < 0 && set_a < 0);
+    if (query) {
+        if (!vfs_exists(arg) && !shell_is_dir(arg)) {
             put_line("ATTRIBUT REFUSE");
             serial_write("shell: attrib query missing ");
             serial_write(arg);
@@ -3214,42 +3337,47 @@ static void cmd_attrib(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
-        int rr = vfs_is_readonly(arg), ss = vfs_is_system(arg), hh = vfs_is_hidden(arg);
+        int rr = vfs_is_readonly(arg), ssy = vfs_is_system(arg), hh = vfs_is_hidden(arg), aa = vfs_is_archive(arg);
         put_line("ATTRIBUTS DU FICHIER.");
         serial_write("shell: attrib query ");
         serial_write(arg);
         serial_write(" r="); serial_write_dec((uint64_t)rr);
-        serial_write(" s="); serial_write_dec((uint64_t)ss);
+        serial_write(" s="); serial_write_dec((uint64_t)ssy);
         serial_write(" h="); serial_write_dec((uint64_t)hh);
+        serial_write(" a="); serial_write_dec((uint64_t)aa);
         serial_write("\n");
         shell_set_errorlevel(0);
         return;
     }
-    int64_t r = 0;
-    if (r == 0 && set_h >= 0) r = vfs_set_hidden(arg, set_h);
-    if (r == 0 && set_r >= 0) r = vfs_set_readonly(arg, set_r);
-    if (r == 0 && set_s >= 0) r = vfs_set_system(arg, set_s);
-    if (r == 0) {
-        int rr = vfs_is_readonly(arg), ss = vfs_is_system(arg), hh = vfs_is_hidden(arg);
-        put_line("ATTRIBUTS APPLIQUES");
-        serial_write("shell: attrib ");
-        if (set_h >= 0) serial_write(set_h ? "+h " : "-h ");
-        if (set_r >= 0) serial_write(set_r ? "+r " : "-r ");
-        if (set_s >= 0) serial_write(set_s ? "+s " : "-s ");
-        serial_write(arg);
-        serial_write(" r="); serial_write_dec((uint64_t)rr);
-        serial_write(" s="); serial_write_dec((uint64_t)ss);
-        serial_write(" h="); serial_write_dec((uint64_t)hh);
-        serial_write("\n");
-        disk_save();
-        shell_set_errorlevel(0);
+    int ok = 1;
+    if (shell_is_dir(arg)) {
+        if (!rec) {
+            ok = attrib_apply(arg, set_h, set_r, set_s, set_a);
+        } else {
+            char prefix[168]; int pn = 0;
+            for (int i = (arg[0] == '/') ? 1 : 0; arg[i] && pn < (int)sizeof prefix - 2; i++) prefix[pn++] = arg[i];
+            if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+            prefix[pn] = '\0';
+            struct wc_dirent de;
+            for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+                int k = 0;
+                while (prefix[k] && de.name[k] == prefix[k]) k++;
+                if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+                int isd = vfs_isdir(de.name) == 1;
+                if (isd && !dirs) continue;
+                if (!isd && dirs) continue;
+                char full[192]; int fn = 0;
+                full[fn++] = '/';
+                for (int q = 0; de.name[q] && fn < (int)sizeof full - 1; q++) full[fn++] = de.name[q];
+                full[fn] = '\0';
+                if (!attrib_apply(full, set_h, set_r, set_s, set_a)) ok = 0;
+            }
+        }
     } else {
-        put_line("ATTRIBUT REFUSE");
-        serial_write("shell: attrib failed ");
-        serial_write(arg);
-        serial_write("\n");
-        shell_set_errorlevel(1);
+        ok = attrib_apply(arg, set_h, set_r, set_s, set_a);
     }
+    if (ok) { disk_save(); shell_set_errorlevel(0); }
+    else shell_set_errorlevel(1);
 }
 
 static void cmd_del(int argc, const char *const *argv)
@@ -5811,90 +5939,59 @@ static void cmd_md(int argc, const char *const *argv)
 static void cmd_type(int argc, const char *const *argv)
 {
     if (argc < 2) {
-        put_line("USAGE: TYPE <FICHIER>");
+        put_line("USAGE: TYPE <FICHIER> [...]");
         shell_set_errorlevel(1);
         return;
     }
-    if (0) {
-        char full[96]; int fi = 0;
-        if (fat_cwd_path[0] != '\0') {
-            for (int i = 0; fat_cwd_path[i] && fi < 90; i++) full[fi++] = fat_cwd_path[i];
-            if (fi < 90) full[fi++] = '/';
-        }
-        for (int i = 0; argv[1][i] && fi < 94; i++) full[fi++] = argv[1][i];
-        full[fi] = '\0';
-        char buf[4096];
-        int got = fat16_read_file_p(full[0] ? full : argv[1], buf, sizeof buf);
-        if (got < 0) {
+    int errors = 0;
+    for (int ai = 1; ai < argc; ai++) {
+        char path[96];
+        const char *raw = argv[ai];
+        int cwd_drive = shell_cwd[0] && shell_cwd[1] == ':';
+        if ((raw[0] != '/' || cwd_drive) && shell_path(raw, path, sizeof path) == 0)
+            raw = path;
+        int64_t fd = vfs_open(raw);
+        if (fd < 0) {
             put_line("FICHIER INTROUVABLE.");
-            shell_set_errorlevel(1);
-            return;
+            serial_write("shell: type refused ");
+            serial_write(raw);
+            serial_write("\n");
+            errors++;
+            continue;
+        }
+        char buf[4096];
+        int64_t got = vfs_read(fd, buf, sizeof buf - 1);
+        vfs_close(fd);
+        if (got < 0) {
+            put_line("ERREUR DE LECTURE.");
+            errors++;
+            continue;
         }
         buf[got] = '\0';
         int start = 0;
         for (int i = 0; i <= got; i++) {
-            if (buf[i] != '\n' && buf[i] != '\0') continue;
-            if (buf[i] == '\0' && start == i) break;
+            if (buf[i] != '\n' && buf[i] != '\0')
+                continue;
+            if (buf[i] == '\0' && start == i)
+                break;
             int end = i;
-            if (end > start && buf[end - 1] == '\r') end--;
+            if (end > start && buf[end - 1] == '\r')
+                end--;
             char line[SHELL_COLS + 1];
             int k = 0;
-            for (int j = start; j < end && k < SHELL_COLS; j++) line[k++] = buf[j];
+            for (int j = start; j < end && k < SHELL_COLS; j++)
+                line[k++] = buf[j];
             line[k] = '\0';
             put_line(line);
             start = i + 1;
-            if (buf[i] == '\0') break;
+            if (buf[i] == '\0')
+                break;
         }
-        shell_set_errorlevel(0);
         serial_write("shell: type ");
-        serial_write(full);
+        serial_write(raw);
         serial_write("\n");
-        return;
     }
-    char path[96];
-    if (shell_path(argv[1], path, sizeof path) != 0) {
-        put_line("CHEMIN INVALIDE.");
-        shell_set_errorlevel(1);
-        return;
-    }
-    int64_t fd = vfs_open(path);
-    if (fd < 0) {
-        put_line("FICHIER INTROUVABLE.");
-        shell_set_errorlevel(1);
-        return;
-    }
-    char buf[4096];
-    int64_t got = vfs_read(fd, buf, sizeof buf - 1);
-    vfs_close(fd);
-    if (got < 0) {
-        put_line("ERREUR DE LECTURE.");
-        shell_set_errorlevel(1);
-        return;
-    }
-    buf[got] = '\0';
-    int start = 0;
-    for (int i = 0; i <= got; i++) {
-        if (buf[i] != '\n' && buf[i] != '\0')
-            continue;
-        if (buf[i] == '\0' && start == i)
-            break;
-        int end = i;
-        if (end > start && buf[end - 1] == '\r')
-            end--;
-        char line[SHELL_COLS + 1];
-        int k = 0;
-        for (int j = start; j < end && k < SHELL_COLS; j++)
-            line[k++] = buf[j];
-        line[k] = '\0';
-        put_line(line);
-        start = i + 1;
-        if (buf[i] == '\0')
-            break;
-    }
-    shell_set_errorlevel(0);
-    serial_write("shell: type ");
-    serial_write(path);
-    serial_write("\n");
+    shell_set_errorlevel(errors ? 1 : 0);
 }
 
 static void more_show_next(void)
@@ -6233,31 +6330,178 @@ cmd_copy(int argc, const char *const *argv)
     }
 }
 
-static int copy_is_switch(const char *s)
+
+struct xcopy_stats { unsigned files; uint64_t bytes; };
+
+static long long xcopy_date_epoch(int y, int m, int d)
 {
-    if (s == NULL || (s[0] != '/' && s[0] != '-') || s[1] == '\0' || s[2] != '\0')
-        return 0;
-    const char *sw = "seyiqhrlofvpdwkabgcxn";
-    char c = s[1];
-    if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-    for (int i = 0; sw[i] != '\0'; i++)
-        if (c == sw[i])
-            return 1;
-    return 0;
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    int yoe = y - era * 400;
+    int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    int doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return (long long)(era * 146097 + doe - 719468) * 86400LL;
+}
+
+static int xcopy_parse_date(const char *s, long long *out)
+{
+    int y = 0, m = 0, d = 0;
+    int n = 0;
+    while (*s >= '0' && *s <= '9') { y = y * 10 + (*s++ - '0'); n++; }
+    if (n != 4 || *s != '-') return 0;
+    s++; n = 0;
+    while (*s >= '0' && *s <= '9') { m = m * 10 + (*s++ - '0'); n++; }
+    if (n < 1 || n > 2 || *s != '-') return 0;
+    s++; n = 0;
+    while (*s >= '0' && *s <= '9') { d = d * 10 + (*s++ - '0'); n++; }
+    if ((n < 1 || n > 2) || *s != '\0' || m < 1 || m > 12 || d < 1 || d > 31) return 0;
+    *out = xcopy_date_epoch(y, m, d);
+    return 1;
+}
+
+static void xcopy_mirror(const char *from, const char *to)
+{
+    char fp[180], tp[180];
+    int fn = 0, tn = 0;
+    for (int i = (from[0] == '/') ? 1 : 0; from[i] && fn < 170; i++) fp[fn++] = from[i];
+    if (fn > 0 && fp[fn - 1] != '/') fp[fn++] = '/';
+    fp[fn] = '\0';
+    for (int i = (to[0] == '/') ? 1 : 0; to[i] && tn < 170; i++) tp[tn++] = to[i];
+    if (tn > 0 && tp[tn - 1] != '/') tp[tn++] = '/';
+    tp[tn] = '\0';
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+        int k = 0;
+        while (tp[k] && de.name[k] == tp[k]) k++;
+        if (tp[k] != '\0' || de.name[k] == '\0') continue;
+        if (vfs_isdir(de.name) == 1) continue;
+        char src[200]; int sl = 0;
+        for (int q = 0; fp[q] && sl < 190; q++) src[sl++] = fp[q];
+        for (int q = 0; de.name[k + q] && sl < 195; q++) src[sl++] = de.name[k + q];
+        src[sl] = '\0';
+        if (vfs_exists(src)) continue;
+        char full[200]; int xl = 0;
+        full[xl++] = '/';
+        for (int q = 0; de.name[q] && xl < 195; q++) full[xl++] = de.name[q];
+        full[xl] = '\0';
+        if (vfs_remove(full) == 0) {
+            serial_write("shell: mirror removed ");
+            serial_write(full);
+            serial_write("\n");
+        }
+    }
+    for (int pass = 0; pass < 4; pass++) {
+        int progress = 0;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            int k = 0;
+            while (tp[k] && de.name[k] == tp[k]) k++;
+            if (tp[k] != '\0' || de.name[k] == '\0') continue;
+            if (vfs_isdir(de.name) != 1) continue;
+            char src[200]; int sl = 0;
+            for (int q = 0; fp[q] && sl < 190; q++) src[sl++] = fp[q];
+            for (int q = 0; de.name[k + q] && sl < 195; q++) src[sl++] = de.name[k + q];
+            src[sl] = '\0';
+            if (vfs_exists(src)) continue;
+            char full[200]; int xl = 0;
+            full[xl++] = '/';
+            for (int q = 0; de.name[q] && xl < 195; q++) full[xl++] = de.name[q];
+            full[xl] = '\0';
+            if (vfs_remove(full) == 0) {
+                serial_write("shell: mirror removed dir ");
+                serial_write(full);
+                serial_write("\n");
+                progress = 1;
+            }
+        }
+        if (!progress) break;
+    }
+}
+
+static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs,
+                       int mir, int date_mode, long long date_min, struct xcopy_stats *st)
+{
+    char prefix[180]; int pn = 0;
+    for (int i = (from[0] == '/') ? 1 : 0; from[i] && pn < (int)sizeof prefix - 2; i++) prefix[pn++] = from[i];
+    if (pn > 0 && prefix[pn - 1] != '/') prefix[pn++] = '/';
+    prefix[pn] = '\0';
+    char names[64][48]; int n = 0; int isd[64];
+    struct wc_dirent de;
+    for (uint64_t i = 0; vfs_dirent(i, &de) == 0 && n < 64; i++) {
+        int k = 0;
+        while (prefix[k] && de.name[k] == prefix[k]) k++;
+        if (prefix[k] != '\0' || de.name[k] == '\0') continue;
+        const char *rest = de.name + k;
+        int nested = 0;
+        for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
+        if (nested) continue;
+        int len = 0; while (rest[len] && len < 47) len++;
+        for (int q = 0; q <= len; q++) names[n][q] = rest[q];
+        isd[n] = (vfs_isdir(de.name) == 1);
+        n++;
+    }
+    for (int i = 0; i < n; i++) {
+        char cf[200], ct[200]; int fl = 0, tl = 0;
+        for (int k = 0; from[k] && fl < 190; k++) cf[fl++] = from[k];
+        if (fl > 0 && cf[fl - 1] != '/') cf[fl++] = '/';
+        for (int k = 0; names[i][k] && fl < 195; k++) cf[fl++] = names[i][k];
+        cf[fl] = '\0';
+        for (int k = 0; to[k] && tl < 190; k++) ct[tl++] = to[k];
+        if (tl > 0 && ct[tl - 1] != '/') ct[tl++] = '/';
+        for (int k = 0; names[i][k] && tl < 195; k++) ct[tl++] = names[i][k];
+        ct[tl] = '\0';
+        if (isd[i]) {
+            if (!rec) continue;
+            if (vfs_mkdir(ct) >= 0) st->bytes += 0;
+            xcopy_walk(cf, ct, rec, empty_dirs, mir, date_mode, date_min, st);
+            continue;
+        }
+        uint64_t mt = vfs_mtime(cf);
+        if (date_mode) {
+            if (date_min > 0) {
+                if ((long long)mt < date_min) continue;
+            } else if (vfs_exists(ct) && vfs_mtime(ct) >= mt) {
+                continue;
+            }
+        }
+        if (shell_copy_file(cf, ct) == 0)
+            st->files++;
+        if (mir) xcopy_mirror(cf, ct);
+    }
+    if (mir) xcopy_mirror(from, to);
 }
 
 static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
 {
     const char *src = NULL, *dst = NULL;
+    int opt_e = 0, opt_s = 0, opt_mir = 0, date_mode = 0;
+    long long date_min = 0;
     for (int i = 1; i < argc; i++) {
-        if (copy_is_switch(argv[i]))
+        const char *a = argv[i];
+        if (ci_equal(a, "/e")) { opt_e = 1; opt_s = 1; continue; }
+        if (ci_equal(a, "/s")) { opt_s = 1; continue; }
+        if (ci_equal(a, "/mir")) { opt_mir = 1; opt_e = 1; opt_s = 1; continue; }
+        if (ci_equal(a, "/d")) { date_mode = 1; continue; }
+        if ((a[0] == '/' || a[0] == '-') && (a[1] == 'd' || a[1] == 'D') && a[2] == ':') {
+            date_mode = 1;
+            if (!xcopy_parse_date(a + 3, &date_min)) {
+                put_line("XCOPY: DATE INVALIDE (AAAA-MM-JJ).");
+                serial_write("shell: ");
+                serial_write(cmd);
+                serial_write(" refused - bad /d date\n");
+                shell_set_errorlevel(1);
+                return;
+            }
             continue;
-        if (src == NULL) src = argv[i];
-        else if (dst == NULL) { dst = argv[i]; break; }
+        }
+        if (a[0] == '-') continue;
+        if (a[0] == '/' && a[2] == '\0' && ci_equal(a, "/y")) continue;
+        if (a[0] == '/' && a[2] == '\0' && ci_equal(a, "/q")) continue;
+        if (src == NULL) src = a;
+        else if (dst == NULL) { dst = a; break; }
     }
     if (src == NULL || dst == NULL) {
-        put_line(cmd[0] == 'x' ? "USAGE: XCOPY <SOURCE> <DESTINATION> [/S] [/Y]" :
-                                 "USAGE: ROBOCOPY <SOURCE> <DESTINATION> [/E]");
+        put_line(cmd[0] == 'x' ? "USAGE: XCOPY <SOURCE> <DESTINATION> [/S] [/E] [/Y] [/D[:AAAA-MM-JJ]]" :
+                                 "USAGE: ROBOCOPY <SOURCE> <DESTINATION> [/E] [/MIR] [/D[:AAAA-MM-JJ]]");
         serial_write("shell: ");
         serial_write(cmd);
         serial_write(" refused - usage\n");
@@ -6265,7 +6509,11 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
         return;
     }
     char from[160], to[160];
-    if (shell_path(src, from, sizeof from) != 0 || shell_path(dst, to, sizeof to) != 0) {
+    int sp = (src[0] == '/') ? 0 : shell_path(src, from, sizeof from);
+    int dp = (dst[0] == '/') ? 0 : shell_path(dst, to, sizeof to);
+    if (src[0] == '/') { int k = 0; while (src[k] && k < 159) { from[k] = src[k]; k++; } from[k] = '\0'; }
+    if (dst[0] == '/') { int k = 0; while (dst[k] && k < 159) { to[k] = dst[k]; k++; } to[k] = '\0'; }
+    if (sp != 0 || dp != 0) {
         put_line("CHEMIN INVALIDE.");
         serial_write("shell: ");
         serial_write(cmd);
@@ -6283,42 +6531,43 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
         shell_set_errorlevel(1);
         return;
     }
-    if (!shell_is_dir(from) && shell_is_dir(to)) {
-        char joined[192];
-        int n = 0;
-        for (int i = 0; to[i] != '\0' && n < (int)sizeof joined - 2; i++) joined[n++] = to[i];
-        if (n > 0 && joined[n - 1] != '/') joined[n++] = '/';
-        const char *base = shell_base(from);
-        for (int i = 0; base[i] != '\0' && n < (int)sizeof joined - 1; i++) joined[n++] = base[i];
-        joined[n] = '\0';
-        int k = 0; while (joined[k] != '\0' && k < (int)sizeof to - 1) { to[k] = joined[k]; k++; }
-        to[k] = '\0';
-    }
-    unsigned files = 0;
-    uint64_t bytes = 0;
-    int64_t r = vfs_copy_path(from, to, &files, &bytes);
-    if (r < 0) {
-        put_line("COPIE IMPOSSIBLE.");
-        serial_write("shell: ");
-        serial_write(cmd);
-        serial_write(" failed ");
-        serial_write(from);
-        serial_write(" -> ");
-        serial_write(to);
-        serial_write("\n");
-        shell_set_errorlevel(1);
-        return;
+    struct xcopy_stats st = { 0, 0 };
+    if (!shell_is_dir(from)) {
+        if (shell_is_dir(to)) {
+            char joined[192]; int n = 0;
+            for (int i = 0; to[i] != '\0' && n < (int)sizeof joined - 2; i++) joined[n++] = to[i];
+            if (n > 0 && joined[n - 1] != '/') joined[n++] = '/';
+            const char *base = shell_base(from);
+            for (int i = 0; base[i] != '\0' && n < (int)sizeof joined - 1; i++) joined[n++] = base[i];
+            joined[n] = '\0';
+            int k = 0; while (joined[k] != '\0' && k < (int)sizeof to - 1) { to[k] = joined[k]; k++; }
+            to[k] = '\0';
+        }
+        int skip = 0;
+        if (date_mode) {
+            uint64_t mt = vfs_mtime(from);
+            if (date_min > 0 && (long long)mt < date_min) skip = 1;
+            else if (date_min == 0 && vfs_exists(to) && vfs_mtime(to) >= mt) skip = 1;
+        }
+        if (!skip && shell_copy_file(from, to) == 0) st.files = 1;
+    } else {
+        vfs_mkdir(to);
+        xcopy_walk(from, to, opt_s || opt_e || opt_mir, opt_e || opt_mir, opt_mir, date_mode, date_min, &st);
     }
     serial_write("shell: ");
     serial_write(cmd);
     serial_write(" ");
-    serial_write(from);
+    serial_write(src);
     serial_write(" -> ");
-    serial_write(to);
+    serial_write(dst);
     serial_write(" files=");
-    serial_write_dec((uint64_t)files);
-    serial_write(" bytes=");
-    serial_write_dec(bytes);
+    serial_write_dec((uint64_t)st.files);
+    serial_write(" e=");
+    serial_write_dec((uint64_t)opt_e);
+    serial_write(" mir=");
+    serial_write_dec((uint64_t)opt_mir);
+    serial_write(" date=");
+    serial_write_dec((uint64_t)date_mode);
     serial_write("\n");
     put_line(cmd[0] == 'x' ? "XCOPY TERMINE." : "ROBOCOPY TERMINE.");
     disk_save();

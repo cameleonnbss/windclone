@@ -121,6 +121,8 @@ void        tmpfs_set_readonly(int idx, int readonly);
 int         tmpfs_readonly(int idx);
 void        tmpfs_set_system(int idx, int system);
 int         tmpfs_system(int idx);
+void        tmpfs_set_archive(int idx, int archive);
+int         tmpfs_archive(int idx);
 /* POSIX-style mode bits (type + permissions). Default 0644 for files and
  * 0755 for directories; chmod() updates the permission bits. */
 uint32_t    tmpfs_mode(int idx);
