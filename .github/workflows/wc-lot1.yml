@@ -1,0 +1,33 @@
+name: wc-lot1
+on:
+  push:
+    paths:
+      - '.github/workflows/wc-lot1.yml'
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Appliquer le lot 1
+        run: |
+          set -eux
+          curl -fsSL -o /tmp/lot1.bundle https://filebin.net/wc-lot1-0604/lot1.bundle
+          echo 'fbe56a3e7f05e8407f3287ead76d03b230854141112261c10620d2a0b79170de  /tmp/lot1.bundle' | sha256sum -c -
+          git config user.name 'Buffy'
+          git config user.email 'cameleonbspro@gmail.com'
+          git fetch /tmp/lot1.bundle refs/heads/freebuff/wincraft-inventaire-cases:refs/remotes/bundle/lot1
+          git push origin refs/remotes/bundle/lot1:refs/heads/freebuff/wincraft-inventaire-cases
+          for try in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            git merge --no-ff -m 'Fusion lot WinCraft 0.1.604 (issue #75) : inventaire a cases et fabrication' refs/remotes/bundle/lot1
+            git rm -q .github/workflows/wc-lot1.yml
+            git commit -m 'chore: retirer le workflow temporaire du lot 1'
+            if git push origin main; then break; fi
+            sleep 5
+          done
+          git push origin --delete freebuff/wincraft-inventaire-cases || true
