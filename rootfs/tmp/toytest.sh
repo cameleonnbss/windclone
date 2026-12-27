@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone toybox tools self-test (0.1.614), started by qemu-desktop.py toytools.
+# WindClone toybox tools self-test (0.1.617), started by qemu-desktop.py toytools.
 ok=0
 bad=0
 check() {
@@ -68,6 +68,29 @@ check uptime_p "$(uptime -p | grep -c '^up ')" "1"
 check uptime "$r" "ok"
 usleep 1000; check usleep "$?" "0"
 clear > /dev/null; check clear "$?" "0"
+check hexdump "$(printf 'simple\n' | hexdump | tr '\n' '|')" "0000000 6973 706d 656c 000a|0000007|"
+check hd_line "$(printf 'simple\n' | hd | grep -c '^00000000  73 69 6d 70 6c 65 0a *|simple.|')" "1"
+check hexdump_star "$(printf '00000000000000000000000000000000' | hexdump | grep -c '^\*$')" "1"
+check unexpand "$(printf '        x\n' | unexpand | tr '\t\n' ':|')" ":x|"
+check unexpand_a "$(printf 'a   b\n' | unexpand -a -t 4 | tr '\t\n' ':|')" "a:b|"
+printf 'abc' | uuencode test > /tmp/toyd/u.txt
+check uuencode "$(head -n 1 /tmp/toyd/u.txt)" "begin 744 test"
+check uuencode_body "$(sed -n 2p /tmp/toyd/u.txt)" "#86)C"
+uudecode -o /tmp/toyd/u.out /tmp/toyd/u.txt
+check uudecode "$(cat /tmp/toyd/u.out)" "abc"
+printf 'hello\n' | uuencode -m test > /tmp/toyd/u64.txt
+check uuencode_m "$(grep -c '^begin-base64 744 test' /tmp/toyd/u64.txt)" "1"
+uudecode -o /tmp/toyd/u64.out /tmp/toyd/u64.txt
+check uudecode_m "$(cat /tmp/toyd/u64.out | tr '\n' '|')" "hello|"
+printf 'a\r\nb\rc\r\n' > /tmp/toyd/dos.txt
+dos2unix /tmp/toyd/dos.txt
+check dos2unix "$(od -An -tx1 /tmp/toyd/dos.txt | tr -d ' \n')" "610a620d630a"
+unix2dos /tmp/toyd/dos.txt
+check unix2dos "$(od -An -tx1 /tmp/toyd/dos.txt | tr -d ' \n')" "610d0a620d630d0a"
+check cksum_hello "$(printf 'hello' | cksum)" "3287646509 5"
+check cksum_hex "$(printf 'hello' | cksum -H)" "c3f5812d 5"
+check cksum_abc "$(printf 'abc' | cksum)" "1219131554 3"
+check crc32 "$(printf 'hello' | crc32)" "3610a686"
 if [ $bad = 0 ]; then
     echo "toytest: ALL OK ($ok checks)"
 else
