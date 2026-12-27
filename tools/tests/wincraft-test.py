@@ -915,7 +915,9 @@ def run(proc):
     m.shot("/tmp/wc-b8-creative.ppm")
     time.sleep(0.9)
     m.qmp.key_event("spc", False)
-    check(r"wincraft: creative fall ignored", "a fall in creative mode deals no damage", 9, pos)
+    # the fall time depends on the height reached during the screenshot, so
+    # wait on the log instead of a fixed delay
+    check(r"wincraft: creative fall ignored", "a fall in creative mode deals no damage", 40, pos)
     time.sleep(0.6)
     placed_c = False
     for attempt in range(6):

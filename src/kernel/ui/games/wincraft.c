@@ -2348,7 +2348,9 @@ static void update_mobs(fix dt)
         if (m->hurt > 0) m->hurt--;
         if (m->cd > 0) m->cd--;
         fix dx = px - m->x, dz = pz - m->z;
-        fix dist2 = (fix)((int64_t)dx * dx + (int64_t)dz * dz);
+        /* 64-bit sum: a 32-bit fix square overflows above 0.7 block and
+         * made hostile mobs "hit" from far away */
+        int64_t dist2 = (int64_t)dx * dx + (int64_t)dz * dz;
         fix dist = (fix)isqrt64((uint64_t)dist2);
         fix distb = dist >> 16;
         if (distb > 64) {  /* outside the loaded area: despawn */
