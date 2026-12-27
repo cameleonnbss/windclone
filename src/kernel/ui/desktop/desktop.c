@@ -11816,6 +11816,8 @@ static void handle_press(int mx, int my, int W, int H)
         }
         if (w->kind == WIN_PROGRAM)
             record_program_click(w, mx, my);
+        else if (w->kind == WIN_TERM)
+            shell_sel_begin(mx, my, w->x + 14, w->y + TITLE_H + 12);
         /* A click inside the body belongs to the app before it belongs to the
          * window manager: a tab, a row, a wallpaper tile. Only when the app
          * says it did not want the press does the plain raise above stand. */
@@ -15165,6 +15167,7 @@ void desktop_frame(void)
     }
     if (right_press && !right_owned && !login_active && !fileclip_modal())
         handle_right_press(mx, my, W, H);
+    shell_sel_tick(left, mx, my);
     {
         struct window *wp = &wins[WIN_PHOTOS];
         if (wp->open && !wp->min && !wp->fullscreen) {

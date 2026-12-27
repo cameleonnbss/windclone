@@ -137,3 +137,7 @@ started in 0.1.586.
 
 The repository root `CREDITS.md` keeps the general WindClone credits
 (Linux/BSD data structures, third-party libraries already in the tree).
+
+## Lot 0.1.587 (Terminal Windows)
+
+- Aucune ressource tierce, police ou icone ajoutee : la selection du texte du terminal, le surlignage et le copier-coller sont du code original du projet (MIT).
