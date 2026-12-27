@@ -2199,9 +2199,9 @@ void syscall_handler(struct syscall_frame *f)
             struct proc *curp = proc_current_proc();
             if (curp != NULL) {
                 struct pfd *pf0 = fds_get(curp->fds, 0);
-                is_stream = (pf0 != NULL &&
-                             (pf0->kind == PFD_PIPE_R || pf0->kind == PFD_VFS))
-                            ? 1 : 0;
+                if (pf0 != NULL &&
+                    (pf0->kind == PFD_PIPE_R || pf0->kind == PFD_VFS))
+                    is_stream = 1;
             }
             f->rax = (uint64_t)is_stream;
         }

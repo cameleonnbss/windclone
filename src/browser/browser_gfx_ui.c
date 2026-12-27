@@ -1522,7 +1522,7 @@ static int gfx_present(void)
         if (sp < 0) sp = 0;
     }
     gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
-    if (ui_newtab && !img_mode) {
+    if (ui_newtab && !img_mode && !dl_open && !fav_page) {
         gfx_draw_newtab();
         if (addr_edit && addr[0]) gfx_draw_suggest();
     } else if (dl_open) {

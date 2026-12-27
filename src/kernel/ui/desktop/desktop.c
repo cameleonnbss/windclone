@@ -8319,6 +8319,11 @@ int desktop_select_all_owned(void)
     return id < 0 || win_is_explorer(id);
 }
 
+void desktop_touch_input(void)
+{
+    last_input_tick = timer_ticks();
+}
+
 int desktop_key_char(int ch)
 {
     if (snip_mode) return 0;
@@ -8333,6 +8338,7 @@ int desktop_key_char(int ch)
         login_lock();
         return 1;
     }
+    last_input_tick = timer_ticks();
     if (shutdown_box) {
         if (ch == 27) { shutdown_box = 0; painted_once = 0; return 1; }
         if (ch == 'a' || ch == 'A') { shutdown_box = 0; painted_once = 0; power_shutdown(); }

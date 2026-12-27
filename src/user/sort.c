@@ -38,7 +38,7 @@
 #include "wcstr.h"
 #include "utools.h"
 
-#define SORT_MAX        4096
+#define SORT_MAX        32768
 #define SORT_PATH_MAX   40
 #define SORT_CHUNK      512
 #define SORT_LINES      32   /* index slots; also the reorder's own ceiling */

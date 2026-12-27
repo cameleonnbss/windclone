@@ -166,6 +166,7 @@ extern int ui_scale;
  * from the idle loop with the desktop up; a no-op without a framebuffer, where
  * there is no window to switch to and no panel to open. */
 void desktop_key(int ev);
+void desktop_touch_input(void);
 
 /* --- the Run dialog (Win+R) -------------------------------------------
  * While the box is open it owns typing: the idle loop asks desktop_typing()

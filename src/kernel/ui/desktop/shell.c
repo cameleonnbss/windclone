@@ -943,12 +943,12 @@ static void redir_write(const char *s, uint64_t n)
  * by name rather than leaving the prompt wedged behind a stage that will never
  * return.
  *
- * Two 4 KiB buffers take turns. Stage 1 captures into A while stage 2 reads A
+ * Two 32 KiB buffers take turns. Stage 1 captures into A while stage 2 reads A
  * and captures into B, so a stage never writes over the bytes it is reading.
  * A stage that produces more than PIPE_BUF_MAX is truncated *and says so*: a
  * silently dropped tail would be a pipeline lying about what the next command
  * was actually given. */
-#define PIPE_BUF_MAX    4096
+#define PIPE_BUF_MAX    32768
 #define PIPE_MAX_STAGES 3
 #define PIPE_SPIN_MAX   200000   /* visits a stage gets before we stop it      */
 
@@ -12456,7 +12456,7 @@ static int for_wild_expand(const char *pat, char items[FOR_MAX_ITEMS][FOR_ITEM_M
         }
         int rl = 0; while (rest[rl] != '\0') rl++;
         if (*n >= FOR_MAX_ITEMS) {
-            for_refused(who, "more than 8 items");
+            for_refused(who, "more than 64 items");
             return -1;
         }
         if (rl >= FOR_ITEM_MAX) {
@@ -12733,7 +12733,7 @@ static int do_for(char *work, int *len, const char *who,
             continue;
         }
         if (n >= FOR_MAX_ITEMS) {
-            for_refused(who, "more than 8 items");
+            for_refused(who, "more than 64 items");
             *len = 0;
             return 0;
         }

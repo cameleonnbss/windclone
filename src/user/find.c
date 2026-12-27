@@ -43,7 +43,7 @@
 /* The store's ceiling per file, the same FC_MAX the comparator holds: anything
  * a program wrote is at most this, and an archive file bigger than it is
  * refused with its real size, never truncated into a false "not found". */
-#define FIND_MAX        4096
+#define FIND_MAX        32768
 #define FIND_PATH_MAX   40
 #define FIND_CHUNK      512
 #define FIND_PAT_MAX    64

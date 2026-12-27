@@ -8154,6 +8154,10 @@ static int browser_chrome_click(int x, int y)
         return 1;
     }
     if (y >= CH_FAV_Y && y < GFX_BODY_Y) {
+        /* The suggestions dropdown overlaps the favorites bar: while the
+         * address field is edited its rows take the click first. */
+        if (addr_edit && addr[0] && gfx_sug_click(x, y))
+            return 1;
         if (fav_bar && fav_n > 0 && x >= 30) {
             int idx = (x - 30) / 112;
             if (idx >= 0 && idx < fav_n && idx < 5) fav_open_idx(idx);
@@ -8260,7 +8264,7 @@ static void browser_pointer_click(const struct wc_pointer_info *pi)
                 if (gfx_sidebar_click(x, y)) { click_mods = 0; return; }
             }
         }
-        if (ui_newtab) {
+        if (ui_newtab && !dl_open && !fav_page) {
             if (addr_edit && addr[0] && y >= 192) {
                 if (gfx_sug_click(x, y)) { click_mods = 0; return; }
             }

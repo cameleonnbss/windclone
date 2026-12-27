@@ -676,7 +676,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(tgax + (setting_taskbar_auto ? 22 : 2), tgay + 2, 20, 20, 10, C_WHITE_S);
 }
 
-#define APPS_MAX 96
+#define APPS_MAX 160
 static char app_names[APPS_MAX][32];
 static uint32_t app_sizes[APPS_MAX];
 static int app_count = 0;

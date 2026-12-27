@@ -42,7 +42,7 @@
 #define MENU_PIN_COLS 4
 #define MENU_PIN_ROWS 3
 #define MENU_ITEM_H  26
-#define MENU_MAX     64
+#define MENU_MAX     160
 #define MENU_NAME_MAX 24
 #define MENU_FREQ_H   76
 #define FREQ_MAX      16
@@ -256,7 +256,7 @@ static void scan(int H)
         bin_cache_n = 0;
         bin_cache_gen = gen;
         bin_cache_valid = 1;
-        for (uint64_t i = 0; i < 512 && bin_cache_n < MENU_MAX; i++) {
+        for (uint64_t i = 0; i < 4096 && bin_cache_n < MENU_MAX; i++) {
             struct wc_dirent de;
             if (vfs_dirent(i, &de) < 0)
                 break;
@@ -282,6 +282,9 @@ static void scan(int H)
         }
         if (menu_count >= room) {
             menu_hidden++;
+            serial_write("wm: menu hidden ");
+            serial_write(base);
+            serial_write("\n");
             continue;
         }
         for (int k = 0; k < MENU_NAME_MAX; k++)
@@ -293,7 +296,13 @@ static void scan(int H)
     {
         static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
-            if (menu_count >= room) break;
+            if (menu_count >= room) {
+                menu_hidden++;
+                serial_write("wm: menu hidden ");
+                serial_write(kernel_apps[a]);
+                serial_write("\n");
+                continue;
+            }
             const char *v = kernel_apps[a];
             int k = 0;
             while (v[k] && k < MENU_NAME_MAX - 1) { menu_names[menu_count][k] = v[k]; k++; }

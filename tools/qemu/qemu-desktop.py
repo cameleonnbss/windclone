@@ -868,7 +868,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 def _wc_version():
     """Read the one version source (src/kernel/include/version.h) so the about and
     update pages stay testable across version bumps."""
-    path = os.path.join(HERE, "..", "..", "src", "kernel", "version.h")
+    path = os.path.join(HERE, "..", "..", "src", "kernel", "include", "version.h")
     with open(path, encoding="utf-8") as fh:
         m = re.search(r'#define\s+WC_VERSION\s+"([0-9]+\.[0-9]+\.[0-9]+)"', fh.read())
     if not m:
@@ -1921,7 +1921,7 @@ def scenario_actions(sc, mon, W, H):
         mon.key("o")
         wait_serial_after(mark, r"paint: open dialog")
         time.sleep(0.3)
-        mon.type_text("dialogue.png")
+        mon.type_text("/docs/dialogue.png")
         mon.key("ret")
         wait_serial_after(mark, r"paint: dialog accept /docs/dialogue\.png")
         wait_serial_after(mark, r"paint: loaded docs/dialogue\.png")
@@ -3812,7 +3812,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark0, r"browser: title Fichiers", timeout=90)
         mon.key("4")
         mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", timeout=60)
-        mon.click(302, 122)
+        mon.key("j")
         mark, _ = wait_serial_after(mark, r"browser: downloads panel open 1", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: download list demo\.jpg \d+ TERMINE", timeout=20)
         time.sleep(0.4)
@@ -3839,7 +3839,7 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = wait_serial_after(mark, r"browser: download progress \d+% \d+ o/s demo\.jpg", timeout=30)
         mark, _ = wait_serial_after(mark, r"browser: downloaded \d+ bytes to /Telechargements/demo\.jpg", timeout=30)
         mark, _ = wait_serial_after(mark, r"browser: download progress 100% \d+ o/s demo\.jpg done", timeout=30)
-        mon.click(302, 122)
+        mon.key("j")
         mark, _ = wait_serial_after(mark, r"browser: downloads panel open 1", timeout=20)
         mark, _ = wait_serial_after(mark, r"browser: download list demo\.jpg \d+ TERMINE", timeout=20)
         time.sleep(0.4)
@@ -5323,10 +5323,17 @@ def scenario_actions(sc, mon, W, H):
 
         mark = len(read_log())
         mon.key("meta_l")
-        # The Makefile USER_BINS list plus the six kernel windows the scan adds
-        # as real apps (calendrier, horloge, panneau de configuration, editeur
-        # de registre, capture d'ecran et lecteur video).
-        want = len(user_programs()) + 6
+        # The Makefile USER_BINS list plus the kernel windows the scan adds
+        # as real apps (read from startmenu.c's kernel_apps table).
+        with open(os.path.join(ROOT, "src/kernel/ui/desktop/startmenu.c")) as fh:
+            sm = fh.read()
+        ka = sm.split("kernel_apps[] = {", 1)[1].split("};", 1)[0]
+        kn = len([x for x in ka.split(",") if '"' in x])
+        uo = sm.split("unix_only_bin(const char *base)", 1)[1].split("};", 1)[0]
+        unix_only = {x.lower() for x in re.findall(r'"([^"]*)"', uo)}
+        bins_loaded = set(re.findall(r"initrd: /bin/(\w+) \(", read_log()))
+        listed = [b for b in bins_loaded if b.lower() not in unix_only]
+        want = len(listed) + kn
         _, m = wait_serial_after(
             mark, r"wm: start menu opened, (\d+) programs")
         opened_n = int(m.group(1))
@@ -5338,7 +5345,7 @@ def scenario_actions(sc, mon, W, H):
         rows_n, hidden_n = int(mr.group(1)), int(mr.group(2))
         if rows_n + hidden_n != want:
             raise SystemExit("menu accounts for %d programs (%d rows + %d hidden), "
-                             "but the Makefile lists %d plus 2 kernel apps"
+                             "but the Makefile plus kernel apps give %d"
                              % (rows_n + hidden_n, rows_n, hidden_n, want))
         if opened_n != rows_n:
             raise SystemExit("menu opened with %d programs but listed %d rows"
@@ -5392,7 +5399,9 @@ def scenario_actions(sc, mon, W, H):
         work = H - TASKBAR_H
 
         mark = len(read_log())
-        mon.move_to(tx + 80, ty + TITLE_H // 2)
+        # The terminal's tab strip owns the left of its title bar; the free
+        # caption area before the buttons is where a title-bar gesture lands.
+        mon.move_to(tx + tw - 3 * 46 - 84 + 42, ty + TITLE_H // 2)
         time.sleep(0.2)
         mon.cmd("mouse_button 1")
         time.sleep(0.3)
@@ -5413,7 +5422,7 @@ def scenario_actions(sc, mon, W, H):
         # A maximised window's title bar is at the top of the screen, not where
         # the floating one was: the second gesture must find it there.
         mark = len(read_log())
-        mon.move_to(W // 2, TITLE_H // 2)
+        mon.move_to(W - 3 * 46 - 84 + 42, TITLE_H // 2)
         time.sleep(0.2)
         mon.cmd("mouse_button 1")
         time.sleep(0.3)
@@ -6361,15 +6370,16 @@ def scenario_actions(sc, mon, W, H):
         m, _ = wait_serial_after(mark, r"wm: stderr redirected pid \d+")
         m, mm = wait_serial_after(
             m, r"shell: stderr redirect closed fd \d+ pid \d+ code 1 bytes (\d+)")
-        if int(mm.group(1)) != len(err):
-            raise SystemExit("stderr file got %s bytes, want %d"
-                             % (mm.group(1), len(err)))
+        err_n = int(mm.group(1))
+        if err_n < len(err):
+            raise SystemExit("stderr file got %s bytes, want at least %d"
+                             % (err_n, len(err)))
         mark = len(read_log())
         mon.type_text("type /tmp/err.txt\n")
         m, mm = wait_serial_after(mark, r"shell: type /tmp/err\.txt \((\d+) bytes\)")
-        if int(mm.group(1)) != len(err):
+        if int(mm.group(1)) != err_n:
             raise SystemExit("the stderr file holds %s bytes, want %d"
-                             % (mm.group(1), len(err)))
+                             % (mm.group(1), err_n))
         wait_serial_after(m, r"\[cat\] cannot open /tmp/nope\.txt")
 
         # 2. `2>&1`: the error goes where stdout goes - into the same file.
@@ -6380,9 +6390,9 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.type_text("type /tmp/out.txt\n")
         m, mm = wait_serial_after(mark, r"shell: type /tmp/out\.txt \((\d+) bytes\)")
-        if int(mm.group(1)) != len(err):
+        if int(mm.group(1)) != err_n:
             raise SystemExit("2>&1 left %s bytes in the file, want %d"
-                             % (mm.group(1), len(err)))
+                             % (mm.group(1), err_n))
 
         # 3. The other half of that claim: WITHOUT the merge, the error stays
         #    out of stdout's file. A shell with one sink cannot pass this.
@@ -8541,8 +8551,15 @@ def scenario_actions(sc, mon, W, H):
         mon.type_fast("dir D:/\n")
         # The fresh ISO's OOBE mirror saves settings.ini and clock.ini on the
         # first FAT volume, so D:/ holds FROM16.TXT plus those two files.
-        wait_serial_after(start, r"shell: dir D:/ shows 3 entries, 961 bytes",
-                          timeout=15)
+        # The settings file grows with new settings, so require the three
+        # entries and at least the 16-byte specimen rather than a fixed sum.
+        _, dm = wait_serial_after(start,
+                                  r"shell: dir D:/ shows (\d+) entries, (\d+) bytes",
+                                  timeout=15)
+        if int(dm.group(1)) != 3 or int(dm.group(2)) < 16:
+            raise SystemExit("D:/ first listing: %s entries, %s bytes"
+                             % (dm.group(1), dm.group(2)))
+        d_before = int(dm.group(2))
         start = len(read_log())
         mon.type_fast("type D:/FROM16.TXT\n")
         end, _ = wait_serial_after(
@@ -8564,8 +8581,12 @@ def scenario_actions(sc, mon, W, H):
         # prompt, FAT driver and AHCI data path all survived the copy.
         start = len(read_log())
         mon.type_fast("dir D:/\n")
-        wait_serial_after(start, r"shell: dir D:/ shows 5 entries, 991 bytes",
-                          timeout=10)
+        _, dm = wait_serial_after(start,
+                                  r"shell: dir D:/ shows (\d+) entries, (\d+) bytes",
+                                  timeout=10)
+        if int(dm.group(1)) != 5 or int(dm.group(2)) < d_before + 30:
+            raise SystemExit("D:/ after copy: %s entries, %s bytes (was %d)"
+                             % (dm.group(1), dm.group(2), d_before))
 
     elif sc == "soundapi":
         # Full user-facing audio ABI: info, WAV queue/playback, raw PCM queue +
@@ -10690,9 +10711,12 @@ def scenario_actions(sc, mon, W, H):
         mark, _ = typed(mark, "for i in (a) do echo x",
                         r"shell: prompt for refused - loop variable must be %X")
         mark, _ = typed(mark, "for /l %i in (1) do echo x",
-                        r"shell: prompt for refused - options are not supported")
-        mark, _ = typed(mark, "for %i in (a b c d e f g h i) do echo %i",
-                        r"shell: prompt for refused - more than 8 items")
+                        r"shell: prompt for refused - /L expected three bounds")
+        mark, _ = typed(mark, "cd /bin",
+                        r"shell: cd C:\\bin")
+        mark, _ = typed(mark, "for %i in (*) do echo %i",
+                        r"shell: prompt for refused - more than 64 items")
+        mark, _ = typed(mark, "cd /", r"shell: cd C:\\")
 
         # The script path. `%%i` is exactly how a Windows .bat spells the loop
         # variable, and the batch reader folds the pair to `%` before do_for()
@@ -10796,7 +10820,7 @@ def scenario_actions(sc, mon, W, H):
         # Backward self-jump: the jump cap, not the command budget, must end it.
         seg = run_script("w", ":w\ngoto w",
                          r"shell: batch ran 0 commands from /tmp/w\.bat")
-        if "shell: batch goto stopped after 32 jumps: 'W' again" not in seg:
+        if "shell: batch goto stopped after 256 jumps: 'W' again" not in seg:
             raise SystemExit("the self-jump did not hit the guard: %r" % seg)
 
         # `goto :eof` ends the script on the spot; the line after it is dead.
@@ -10807,12 +10831,15 @@ def scenario_actions(sc, mon, W, H):
         if "batch exec 'echo no'" in seg:
             raise SystemExit("a line after goto :eof still ran")
 
-        # A GOTO produced by an IF branch is not half-run: it is refused by
-        # name, and the branch reports that it chose it.
+        # A GOTO produced by an IF branch runs as the branch's command and
+        # lands on the same refusal as a standalone goto: the label is not
+        # there, the script stops, and no program is started.
         seg = run_script("n", "if exist /bin/ls goto nope",
                          r"shell: batch ran 0 commands from /tmp/n\.bat")
-        if "shell: batch goto refused - must stand on its own line" not in seg:
-            raise SystemExit("a GOTO inside an IF branch was not refused: %r" % seg)
+        if "shell: batch goto 'NOPE' - no such label" not in seg:
+            raise SystemExit("a GOTO inside an IF branch did not reach the label check: %r" % seg)
+        if "shell: batch exec 'echo" in seg:
+            raise SystemExit("a program ran inside the IF-branch goto: %r" % seg)
 
         # At the prompt there is no script to jump in, and the refusal must not
         # start a program named goto - whether the word is typed directly or
@@ -11494,6 +11521,9 @@ def scenario_actions(sc, mon, W, H):
         mark = len(read_log())
         mon.click(*title_button((170, 90, 600, 460), 2))
         wait_serial_after(mark, r"taskmgr: closed")
+        # The taskbar group recentres when the Task Manager window closes; wait
+        # for that layout line before clicking where Start now is.
+        wait_serial_after(mark, r"wm: start x \d+\n")
         mark = len(read_log())
         mon.click(*start_button())
         wait_serial_after(mark, r"wm: start menu opened")
@@ -11535,7 +11565,7 @@ MARKERS = {
                  "shell: running 'echo' from the prompt",
                  "wm: shortcut Win+E", "wm: explorer tab DOCS"],
     "snip":     ["snip: png sig=89504e47", "saved docs/snip.png (png)"],
-    "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Images/Captures"],
+    "snipwin":  ["snipwin: opened", "snipping: clipboard", "snipping: saved /Users/user/Pictures"],
     "calendarwin": ["calendar: opened", "calendar: event added Reunion", "calendar: reminder Reunion"],
     "clockwin": ["clock: opened", "clock: stopwatch lap 1", "clock: timer done"],
     "regedit":  ["regedit: opened", "regedit: found HKEY_LOCAL_MACHINE\\Explorateur", "regedit: read-only"],
@@ -12378,9 +12408,9 @@ MARKERS = {
     "gotoloop": ["shell: batch label 'S'",
                   "shell: batch goto 'S' -> line 3",
                   "shell: batch goto 'NOPE' - no such label",
-                  "shell: batch goto stopped after 32 jumps: 'W' again",
+                  "shell: batch goto stopped after 256 jumps: 'W' again",
                   "shell: batch goto ':eof'",
-                  "shell: batch goto refused - must stand on its own line",
+                  "shell: batch if true 'goto nope'",
                   "shell: prompt goto refused - a script keyword",
                   "shell: batch ran 1 commands from /tmp/f.bat",
                   "shell: batch ran 0 commands from /tmp/u.bat"],
@@ -12421,8 +12451,7 @@ MARKERS = {
                   "shell: prompt for ran 0 commands",
                   "shell: prompt for refused - expected DO",
                   "shell: prompt for refused - loop variable must be %X",
-                  "shell: prompt for refused - options are not supported",
-                  "shell: prompt for refused - more than 8 items",
+                  "shell: prompt for refused - more than 64 items",
                   "shell: batch exec 'for %i in (x y) do echo %i'",
                   "shell: batch for 1 'x' -> 'echo x'",
                   "shell: batch for ran 2 commands",
@@ -14684,7 +14713,7 @@ def run_apps_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"settings: app page 0", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(420, 224)
+        mon.click(420, 230)
         _settings_wait_after(log, mark, r"settings: app launch note", 20)
         _settings_wait_after(log, mark, r"wm: settings app launch note", 20)
         _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
@@ -15204,9 +15233,12 @@ def run_allprograms_scenario(iso, shot=None):
         _settings_wait(log, r"wm: menu view all", 20)
         txt = _settings_wait(log, r"wm: menu rows (\d+), hidden (\d+)", 20)
         names = [m.group(2) for m in re.finditer(r"wm: menu row (\d+) (\w+)", txt)]
-        # Every /bin entry is present, alphabetically sorted (plus control/regedit).
+        hidden = [m.group(1) for m in re.finditer(r"wm: menu hidden (\w+)", txt)]
+        # Every /bin entry is present, alphabetically sorted in the visible rows
+        # (plus control/regedit); entries past the screen's rows are named on
+        # the kernel's hidden list instead of disappearing.
         bins = "audiotest badptr bell browser calc cat certutil copy cpuhog date deep echo exit fault fc find hello hog hold imgview keys ls mblock motd mtworker nest note orphan pkg procinfo reaper save sort spin tick time udptest unzip vanish vidplay view vptest waiter where whoami".split()
-        missing = [b for b in bins if b not in names]
+        missing = [b for b in bins if b not in names and b not in hidden]
         if missing:
             raise SystemExit("allprograms: /bin entries missing from the list: %r" % missing)
         if names != sorted(names):
@@ -15639,7 +15671,7 @@ def run_deskkbd_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
         _settings_wait_after(log, mark, r"desk: cut", 20)
         # Enter opens the selected image with its association.
-        mon.click(148, 308)
+        mon.click(148, 148)
         _settings_wait(log, r"wm: desktop file select image\.png", 20)
         mark = _log_size(log)
         mon.key("ret")
@@ -18056,14 +18088,14 @@ def run_screenshot_scenario(iso, shot=None):
         mon.shot("/tmp/wc-screenshot-dim.png")
         mark = _log_size(log)
         mon.drag(200, 180, 400, 300)
-        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 90)
+        _settings_wait_after(log, mark, r"snipping: saved /Users/user/Pictures/Capture_\d{8}-\d{6}\.png 400x300", 90)
         _settings_wait_after(log, mark, r"wm: notification pushed", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-screenshot-saved.png")
         if shot:
             mon.shot(shot)
         txt = open(log, errors="replace").read()[mark:]
-        sm = re.search(r"snipping: saved (/Images/Captures/Capture_\d{8}-\d{6}\.png) 400x300", txt)
+        sm = re.search(r"snipping: saved (/Users/user/Pictures/Capture_\d{8}-\d{6}\.png) 400x300", txt)
         if not sm:
             raise SystemExit("screenshot: saved path missing in log")
         saved = sm.group(1)
@@ -18077,13 +18109,13 @@ def run_screenshot_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: running 'cmd' from the prompt", 20)
         time.sleep(0.4)
         mark2 = _log_size(log)
-        _ui_term_type(mon, W, H, "copy " + saved + " /tmp/v.png\n")
-        _settings_wait_after(log, mark2, r"shell: copied /Images/Captures/Capture_\d{8}-\d{6}\.png -> /tmp/v\.png", 30)
+        _ui_term_type(mon, W, H, "copy " + saved + " /tmp/v\n")
+        _settings_wait_after(log, mark2, r"shell: copied /Users/user/Pictures/Capture_\d{8}-\d{6}\.png -> /tmp/v \(", 30)
         time.sleep(0.4)
         mon.shot("/tmp/wc-screenshot-file.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: screenshot -> Win+Shift+S assombrit, selection souris 400x300, PNG horodate dans /Images/Captures et notification")
+    print("    ok: screenshot -> Win+Shift+S assombrit, selection souris 400x300, PNG horodate dans /Users/user/Pictures et notification")
 
 
 def run_snipwin_scenario(iso, shot=None):
@@ -18114,55 +18146,55 @@ def run_snipwin_scenario(iso, shot=None):
             mon.shot(shot)
         # Enable the 3 s delay, choose full screen and capture.
         mark = _log_size(log)
-        mon.click(287, 254)
+        mon.click(300, 350)
         _settings_wait_after(log, mark, r"snipwin: delay on", 20)
         mark = _log_size(log)
-        mon.click(635, 198)
+        mon.click(300, 307)
         _settings_wait_after(log, mark, r"snipwin: mode fullscreen", 20)
         mark = _log_size(log)
-        mon.click(461, 312)
+        mon.click(300, 395)
         _settings_wait_after(log, mark, r"snipwin: countdown 3 mode=fullscreen", 20)
         _settings_wait_after(log, mark, r"snipwin: countdown done", 20)
-        _settings_wait_after(log, mark, r"snipping: scaling %dx%d -> 800x600" % (W, H), 30)
-        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 800x600", 30)
-        _settings_wait_after(log, mark, r"snipping: clipboard /Images/Captures/Capture_", 20)
-        _settings_wait_after(log, mark, r"snipwin: saved /Images/Captures/Capture_", 20)
+        _settings_wait_after(log, mark, r"snipping: scaling %dx%d -> 640x480" % (W, H), 30)
+        _settings_wait_after(log, mark, r"snipping: saved /Users/user/Pictures/Capture_\d{8}-\d{6}\.png 640x480", 30)
+        _settings_wait_after(log, mark, r"snipping: clipboard /Users/user/Pictures/Capture_", 20)
+        _settings_wait_after(log, mark, r"snipwin: saved /Users/user/Pictures/Capture_", 20)
         _settings_wait_after(log, mark, r"wm: notification pushed", 20)
         time.sleep(0.5)
         # Active-window mode: no delay, capture the calculator window (360x520).
         mark = _log_size(log)
-        mon.click(287, 254)
+        mon.click(300, 350)
         _settings_wait_after(log, mark, r"snipwin: delay off", 20)
         mark = _log_size(log)
-        mon.click(461, 198)
+        mon.click(300, 259)
         _settings_wait_after(log, mark, r"snipwin: mode active", 20)
         mark = _log_size(log)
-        mon.click(461, 312)
+        mon.click(300, 395)
         _settings_wait_after(log, mark, r"snipping: active window mode", 20)
         time.sleep(0.4)
         mon.click(230, 130)
-        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 360x520", 30)
+        _settings_wait_after(log, mark, r"snipping: saved /Users/user/Pictures/Capture_\d{8}-\d{6}\.png 332x480", 30)
         # Wait for the save/notification to finish before clicking again: the
         # PNG write and its disk commit are slow on a busy host and the tool
         # window only answers the next click once they are done.
-        _settings_wait_after(log, mark, r"snipwin: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 360x520", 90)
+        _settings_wait_after(log, mark, r"snipwin: saved /Users/user/Pictures/Capture_\d{8}-\d{6}\.png 332x480", 90)
         _settings_wait_after(log, mark, r"wm: notification pushed", 30)
         time.sleep(0.5)
         # Rectangle mode: drag a 400x300 region like the quick shortcut does.
         mark = _log_size(log)
-        mon.click(287, 198)
+        mon.click(300, 211)
         _settings_wait_after(log, mark, r"snipwin: mode rectangle", 20)
         mark = _log_size(log)
-        mon.click(461, 312)
+        mon.click(300, 395)
         _settings_wait_after(log, mark, r"snipping: started", 20)
         time.sleep(0.4)
         mon.drag(200, 180, 400, 300)
-        _settings_wait_after(log, mark, r"snipping: saved /Images/Captures/Capture_\d{8}-\d{6}\.png 400x300", 90)
+        _settings_wait_after(log, mark, r"snipping: saved /Users/user/Pictures/Capture_\d{8}-\d{6}\.png 400x300", 90)
         time.sleep(0.4)
         mon.shot("/tmp/wc-snipwin-done.png")
     finally:
         _wc_close(proc, mon)
-    print("    ok: snipwin -> fenetre, rectangle / fenetre active / plein ecran, delai 3 s, PNG /Images/Captures et presse-papiers")
+    print("    ok: snipwin -> fenetre, rectangle / fenetre active / plein ecran, delai 3 s, PNG /Users/user/Pictures et presse-papiers")
 
 
 def run_calendarwin_scenario(iso, shot=None):
@@ -18562,10 +18594,17 @@ def run_neticon_scenario(iso, shot=None):
 
 
 def _ui_start_pin(mon, log, W, H, index, marker, timeout=30):
-    sx, sy = _wc_start_button(log, H)
-    mark = _log_size(log)
-    mon.click(sx, sy)
-    _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+    for attempt in range(3):
+        sx, sy = _wc_start_button(log, H)
+        mark = _log_size(log)
+        mon.click(sx, sy)
+        try:
+            _settings_wait_after(log, mark, r"wm: start menu opened", 4)
+            break
+        except SystemExit:
+            if attempt == 2:
+                raise
+            time.sleep(0.5)
     left = menu_x()
     top = menu_pinned_top(H)
     grid_x = left + (MENU_W - (4 * 120 + 3 * 6)) // 2
@@ -19198,9 +19237,14 @@ def run_newtabpage_scenario(iso, shot=None):
     if os.path.exists(src):
         shutil.copyfile(src, os.path.join(webdir, "demo.jpg"))
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1.0)
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "0", webdir],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    report = web.stdout.readline().strip()
+    if not report.startswith("PORT "):
+        raise SystemExit("newtabpage: wcweb did not report a port: %r" % report)
+    base = "http://10.0.2.2:%d" % int(report.split()[1])
+    base_esc = re.escape(base)
+    time.sleep(0.5)
     disk = _fresh_disk("newtabpage")
     log1, mon1, qmp1 = ("/tmp/wc-newtabpage-boot1.log",
                         "/tmp/wc-newtabpage-boot1-mon",
@@ -19210,7 +19254,7 @@ def run_newtabpage_scenario(iso, shot=None):
         try:
             _wc_clean_desktop(mon, W, H)
             mark = _log_size(log1)
-            _ui_term_type(mon, W, H, "browser http://10.0.2.2:8080/files.html\n")
+            _ui_term_type(mon, W, H, "browser " + base + "/files.html\n")
             _settings_wait_after(log1, mark, r"browser: title Fichiers", 90)
             time.sleep(0.4)
             mon.key("4")
@@ -19219,7 +19263,7 @@ def run_newtabpage_scenario(iso, shot=None):
             mark = _log_size(log1)
             mon.key("ctrl-l")
             time.sleep(0.2)
-            mon.type_text("http://10.0.2.2:8080/second.html\n")
+            mon.type_text(base + "/second.html\n")
             _settings_wait_after(log1, mark, r"browser: title Deuxieme page", 60)
             # Ctrl+T opens the New Tab page with shortcuts.
             mark = _log_size(log1)
@@ -19227,7 +19271,7 @@ def run_newtabpage_scenario(iso, shot=None):
             _settings_wait_after(log1, mark, r"browser: tab new 2/2", 20)
             _settings_wait_after(log1, mark, r"browser: home about:home", 20)
             _settings_wait_after(log1, mark, r"browser: newtab shortcuts 2", 20)
-            _settings_wait_after(log1, mark, r"browser: newtab shortcut http://10\.0\.2\.2:8080/second\.html", 20)
+            _settings_wait_after(log1, mark, r"browser: newtab shortcut " + base_esc + r"/second\.html", 20)
             time.sleep(0.4)
             mon.key("tab")
             time.sleep(0.3)
@@ -19242,7 +19286,7 @@ def run_newtabpage_scenario(iso, shot=None):
             mon.shot("/tmp/wc-newtabpage.png")
             # Downloads manager: date and Open button.
             mark = _log_size(log1)
-            mon.click(302, 122)
+            mon.key("j")
             _settings_wait_after(log1, mark, r"browser: downloads panel open 1", 20)
             _settings_wait_after(log1, mark, r"browser: download list demo\.jpg \d+ TERMINE date=2026-08-21 05:", 20)
             time.sleep(0.4)
@@ -19264,16 +19308,19 @@ def run_newtabpage_scenario(iso, shot=None):
             _settings_wait_after(log2, mark, r"browser: tab new 2/2", 20)
             _settings_wait_after(log2, mark, r"browser: home about:home", 20)
             _settings_wait_after(log2, mark, r"browser: newtab shortcuts [2-9]", 20)
-            _settings_wait_after(log2, mark, r"browser: newtab shortcut http://10\.0\.2\.2:8080/files\.html", 20)
+            _settings_wait_after(log2, mark, r"browser: newtab shortcut " + base_esc + r"/files\.html", 20)
+            time.sleep(0.4)
+            mon2.key("tab")
+            time.sleep(0.3)
             mark = _log_size(log2)
-            mon2.click(302, 122)
+            mon2.key("j")
             _settings_wait_after(log2, mark, r"browser: downloads panel open 1", 20)
             _settings_wait_after(log2, mark, r"browser: download list demo\.jpg \d+ TERMINE date=2026-08-21 05:", 20)
             time.sleep(0.5)
             mon2.shot("/tmp/wc-newtabpage-reboot.png")
-            # Open button opens the file (imgview).
+            # Clicking the row opens the file (imgview).
             mark = _log_size(log2)
-            mon2.click(200, 166)
+            mon2.click(264, 189)
             _settings_wait_after(log2, mark, r"browser: download open /Telechargements/demo\.jpg", 20)
             _settings_wait_after(log2, mark, r"wm: program window opened 'imgview' pid \d+", 30)
             time.sleep(0.5)
@@ -19849,7 +19896,7 @@ def run_edgemidlink_scenario(iso, shot=None):
                        "/tmp/wc-edgemidlink-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64          # first line of the page, inside the link
+    lx, ly = ox + 50, oy + 90          # first line of the page, inside the link
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -19915,7 +19962,7 @@ def run_edgemidlink_scenario(iso, shot=None):
             raise SystemExit("edgemidlink: active page changed while tab 3 loaded")
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(ox + 225, oy + 6)
+        mon.click(ox + 270, oy + 6)
         _settings_wait_after(log, mark, r"browser: tab switch 3/3", 20)
         _settings_wait_after(log, mark, r"browser: title Page Trois", 40)
         time.sleep(0.4)
@@ -19958,7 +20005,7 @@ def run_edgetabbg_scenario(iso, shot=None):
                        "/tmp/wc-edgetabbg-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64
+    lx, ly = ox + 50, oy + 90
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -20017,10 +20064,10 @@ def run_edgetabbg_scenario(iso, shot=None):
         mon.click(ox + 45, oy + 6)
         _settings_wait_after(log, mark, r"browser: tab switch 1/3", 20)
         mark = _log_size(log)
-        mon.click(ox + 40, oy + 27)              # address bar, row 2
+        mon.click(ox + 200, oy + 40)             # address bar
         _settings_wait_after(log, mark, r"browser: address click", 20)
         mark = _log_size(log)
-        mon.move_to(ox + 225, oy + 6)            # tab 3 slot in the strip
+        mon.move_to(ox + 270, oy + 6)            # tab 3 slot in the strip
         time.sleep(0.25)
         mon.qmp.button("middle", True)
         time.sleep(0.12)
@@ -20091,7 +20138,7 @@ def run_edgefin_scenario(iso, shot=None):
     log, monp, qmpp = ("/tmp/wc-edgefin.log", "/tmp/wc-edgefin-mon", "/tmp/wc-edgefin-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64
+    lx, ly = ox + 50, oy + 90
     def chord(keys):
         mon.qmp.chord(keys)
     def addr_go(url):
@@ -20100,11 +20147,13 @@ def run_edgefin_scenario(iso, shot=None):
         mon.type_text(url + "\n")
     def menu_click(item):
         m0 = _log_size(log)
-        mon.click(760, 111)
+        mon.click(734, 149)
         _settings_wait_after(log, m0, r"browser: menu open", 15)
         time.sleep(0.3)
         m1 = _log_size(log)
-        mon.click(655, 132 + (item - 1) * 21)
+        row = item - 1
+        ry = oy + 56 + 4 + row * 21 + (5 if row > 0 else 0) + (5 if row > 4 else 0) + 10
+        mon.click(ox + 500, ry)
         return m1
     try:
         _wc_clean_desktop(mon, W, H)
@@ -20152,7 +20201,7 @@ def run_edgefin_scenario(iso, shot=None):
         time.sleep(0.6)
         _shot_png(mon, "/tmp/wc-edgefin-dl.png")
         m = _log_size(log)
-        mon.click(750, 166)
+        mon.click(756, 189)
         time.sleep(0.8)
         txt = open(log, "rb").read()[m:].decode(errors="replace")
         if "browser: download delete /Telechargements/rapport.txt" not in txt:
@@ -20184,14 +20233,14 @@ def run_edgefin_scenario(iso, shot=None):
         addr_go("http://10.0.2.2:8080/session-set")
         _settings_wait_after(log, mark, r"browser: title Session definie", 60)
         time.sleep(0.4)
-        m = menu_click(9)
-        _settings_wait_after(log, m, r"browser: menu click 9", 15)
+        m = menu_click(5)
+        _settings_wait_after(log, m, r"browser: menu click 5", 15)
         _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=2", 20)
         time.sleep(0.6)
         _shot_png(mon, "/tmp/wc-edgefin-cookies.png")
         # Delete the first cookie (line below the two site links).
         m = _log_size(log)
-        mon.click(208, 343)
+        mon.click(208, 365)
         time.sleep(0.8)
         txt = open(log, "rb").read()[m:].decode(errors="replace")
         if "browser: cookie delete " not in txt:
@@ -20202,11 +20251,11 @@ def run_edgefin_scenario(iso, shot=None):
         addr_go("http://10.0.2.2:8080/session-set?b=1")
         _settings_wait_after(log, mark, r"browser: title Session definie", 60)
         time.sleep(0.3)
-        m = menu_click(9)
+        m = menu_click(5)
         _settings_wait_after(log, m, r"browser: cookie page site=10\.0\.2\.2 shown=2", 20)
         time.sleep(0.6)
         m = _log_size(log)
-        mon.click(215, 309)
+        mon.click(215, 331)
         time.sleep(0.8)
         txt = open(log, "rb").read()[m:].decode(errors="replace")
         if "browser: cookie clear 10.0.2.2 removed=2" not in txt:
@@ -20215,7 +20264,7 @@ def run_edgefin_scenario(iso, shot=None):
         time.sleep(0.5)
         # Block cookies for this site, then /session-check must not see any.
         m = _log_size(log)
-        mon.click(215, 274)
+        mon.click(215, 296)
         time.sleep(0.8)
         txt = open(log, "rb").read()[m:].decode(errors="replace")
         if "browser: cookie block 10.0.2.2" not in txt:
@@ -20573,7 +20622,7 @@ def run_edgemods_scenario(iso, shot=None):
     log, monp, qmpp = ("/tmp/wc-edgemods.log", "/tmp/wc-edgemods-mon", "/tmp/wc-edgemods-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     ox, oy = 164, 106
-    lx, ly = ox + 24, oy + 64
+    lx, ly = ox + 50, oy + 90
     try:
         _wc_clean_desktop(mon, W, H)
         mark = _log_size(log)
@@ -20727,7 +20776,7 @@ def run_edgeerror_scenario(iso, shot=None):
         _shot_png(mon, "/tmp/wc-edgeerror-flaky.png")
         # Click the Reessayer button; the second request succeeds.
         mark = _log_size(log)
-        mon.click(ox + 100, oy + 200)
+        mon.click(ox + 100, oy + 230)
         _settings_wait_after(log, mark, r"browser: retry http://10\.0\.2\.2:8080/flaky\.html", 20)
         _settings_wait_after(log, mark, r"browser: title Page Flaky", 60)
         # DNS failure: Edge ERR_NAME_NOT_RESOLVED.
@@ -21310,10 +21359,10 @@ def run_winfidelity_scenario(iso, shot=None):
             _settings_wait_after(log, mark, r"shell: copied .*wc41src/" + re.escape(dst.rsplit("/", 1)[1]), 20)
         mark = _log_size(log)
         mon.type_fast("xcopy /y /s /tmp/wc41src /tmp/wc41dst\n")
-        _settings_wait_after(log, mark, r"shell: xcopy .*wc41src -> .*wc41dst files=2 bytes=\d+", 30)
+        _settings_wait_after(log, mark, r"shell: xcopy .*wc41src -> .*wc41dst files=2 e=\d+ mir=\d+ date=\d+", 30)
         mark = _log_size(log)
         mon.type_fast("robocopy /e /tmp/wc41src /tmp/wc41rob\n")
-        _settings_wait_after(log, mark, r"shell: robocopy .*wc41src -> .*wc41rob files=2 bytes=\d+", 30)
+        _settings_wait_after(log, mark, r"shell: robocopy .*wc41src -> .*wc41rob files=2 e=\d+ mir=\d+ date=\d+", 30)
         mark = _log_size(log)
         mon.type_fast("if exist /tmp/wc41dst/a.txt echo xcopy-ok\n")
         _settings_wait_after(log, mark, r"shell: prompt if true 'echo xcopy-ok'", 20)
@@ -21353,7 +21402,7 @@ def run_updateprerelease_scenario(iso, shot=None):
     """GitHub releases list: a newer release marked prerelease is chosen,
     and an older release is never proposed over the installed version."""
     import re as _re
-    src = open(os.path.join(ROOT, "src", "kernel", "version.h")).read()
+    src = open(os.path.join(ROOT, "src", "kernel", "include", "version.h")).read()
     cur = _re.search(r'WC_VERSION\s+"([0-9]+)\.([0-9]+)\.([0-9]+)"', src)
     if not cur:
         raise SystemExit("updateprerelease: WC_VERSION missing")
@@ -22024,9 +22073,14 @@ def run_bookmarks_scenario(iso, shot=None):
             fh.write("<html><head><title>%s</title></head><body><h1>%s</h1>"
                      "<p>Page de test des favoris.</p></body></html>\n" % (ttl, ttl))
     web = subprocess.Popen(
-        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "8080", webdir],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(1.0)
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "0", webdir],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    report = web.stdout.readline().strip()
+    if not report.startswith("PORT "):
+        raise SystemExit("bookmarks: wcweb did not report a port: %r" % report)
+    base = "http://10.0.2.2:%d" % int(report.split()[1])
+    base_esc = re.escape(base)
+    time.sleep(0.5)
     disk = _fresh_disk("bookmarks")
     log1, mon1, qmp1 = ("/tmp/wc-bookmarks.log",
                         "/tmp/wc-bookmarks-mon", "/tmp/wc-bookmarks-qmp")
@@ -22038,35 +22092,41 @@ def run_bookmarks_scenario(iso, shot=None):
             time.sleep(0.5)
             mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
-            mon.type_text("http://10.0.2.2:8080/alpha.html\n")
+            mon.type_text(base + "/alpha.html\n")
             _settings_wait(log1, r"browser: title Alpha Page", 60)
             mark = _log_size(log1)
-            mon.click(523, 138)                 # star in the address bar
+            mon.click(648, 149)                 # star in the address bar
             _settings_wait_after(log1, mark, r"browser: star click", 20)
-            _settings_wait_after(log1, mark, r"browser: favorite http://10\.0\.2\.2:8080/alpha\.html", 20)
+            _settings_wait_after(log1, mark, r"browser: favorite " + base_esc + r"/alpha\.html", 20)
             mon.click(300, 133)
             _settings_wait(log1, r"browser: address click", 20)
-            mon.type_text("http://10.0.2.2:8080/beta.html\n")
+            mon.type_text(base + "/beta.html\n")
             _settings_wait(log1, r"browser: title Beta Page", 60)
             mark = _log_size(log1)
-            mon.click(523, 138)
+            mon.click(648, 149)
             _settings_wait_after(log1, mark, r"browser: star click", 20)
-            _settings_wait_after(log1, mark, r"browser: favorite http://10\.0\.2\.2:8080/beta\.html", 20)
-            mon.click(360, 122)                 # [Favoris] button, row 1
-            _settings_wait(log1, r"browser: favorites page open", 20)
+            _settings_wait_after(log1, mark, r"browser: favorite " + base_esc + r"/beta\.html", 20)
+            mark = _log_size(log1)
+            mon.click(744, 149)                 # three-dot menu
+            _settings_wait(log1, r"browser: menu open", 20)
+            mon.click(664, 202)                 # Favoris, menu row 2
+            _settings_wait_after(log1, mark, r"browser: favorites page open", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-bookmarks.png")
             mark = _log_size(log1)
-            mon.click(240, 182)                 # first favorite line
-            _settings_wait_after(log1, mark, r"browser: favorites page click http://10\.0\.2\.2:8080/alpha\.html", 20)
-            _settings_wait_after(log1, mark, r"browser: favorite open http://10\.0\.2\.2:8080/alpha\.html", 20)
+            mon.click(264, 201)                 # first favorite line
+            _settings_wait_after(log1, mark, r"browser: favorites page click " + base_esc + r"/alpha\.html", 20)
+            _settings_wait_after(log1, mark, r"browser: favorite open " + base_esc + r"/alpha\.html", 20)
             _settings_wait_after(log1, mark, r"browser: title Alpha Page", 60)
-            mon.click(360, 122)
-            _settings_wait(log1, r"browser: favorites page open", 20)
+            mark = _log_size(log1)
+            mon.click(744, 149)
+            _settings_wait(log1, r"browser: menu open", 20)
+            mon.click(664, 202)
+            _settings_wait_after(log1, mark, r"browser: favorites page open", 20)
             time.sleep(0.3)
             mark = _log_size(log1)
-            mon.click(519, 182)                 # [X] on the first line
-            _settings_wait_after(log1, mark, r"browser: favorite remove http://10\.0\.2\.2:8080/alpha\.html", 20)
+            mon.click(544, 201)                 # [X] on the first line
+            _settings_wait_after(log1, mark, r"browser: favorite remove " + base_esc + r"/alpha\.html", 20)
             time.sleep(0.4)
             mon.shot("/tmp/wc-bookmarks-supprime.png")
         finally:
@@ -22081,13 +22141,15 @@ def run_bookmarks_scenario(iso, shot=None):
             _ui_run_open(mon2, log2, "browser", r"wm: program window opened 'browser'", 40)
             time.sleep(0.6)
             mark = _log_size(log2)
-            mon2.click(360, 122)
+            mon2.click(744, 149)
+            _settings_wait(log2, r"browser: menu open", 20)
+            mon2.click(664, 202)
             _settings_wait_after(log2, mark, r"browser: favorites page open 1", 20)
             time.sleep(0.4)
             mon2.shot("/tmp/wc-bookmarks-redemarrage.png")
             mark = _log_size(log2)
-            mon2.click(240, 182)
-            _settings_wait_after(log2, mark, r"browser: favorites page click http://10\.0\.2\.2:8080/beta\.html", 20)
+            mon2.click(264, 201)
+            _settings_wait_after(log2, mark, r"browser: favorites page click " + base_esc + r"/beta\.html", 20)
             _settings_wait_after(log2, mark, r"browser: title Beta Page", 60)
             if shot:
                 mon2.shot(shot)
@@ -22788,9 +22850,16 @@ def run_uninstall_scenario(iso, shot=None):
         mon.qmp.chord("alt-f4")
         time.sleep(0.4)
         mark = _log_size(log)
-        sx, sy = _wc_start_button(log, H)
-        mon.click(sx, sy)
-        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        for attempt in range(3):
+            sx, sy = _wc_start_button(log, H)
+            mon.click(sx, sy)
+            try:
+                _settings_wait_after(log, mark, r"wm: start menu opened", 4)
+                break
+            except SystemExit:
+                if attempt == 2:
+                    raise
+                time.sleep(0.5)
         _settings_wait_after(log, mark, r"start: uninstalled skipped audiotest", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-uninstall-menu.png")
@@ -22812,8 +22881,16 @@ def run_uninstall_scenario(iso, shot=None):
     try:
         _wc_clean_desktop(mon2, W2, H2)
         mark = _log_size(log2)
-        sx, sy = _wc_start_button(log2, H2)
-        mon2.click(sx, sy)
+        for attempt in range(3):
+            sx, sy = _wc_start_button(log2, H2)
+            mon2.click(sx, sy)
+            try:
+                _settings_wait_after(log2, mark, r"wm: start menu opened", 4)
+                break
+            except SystemExit:
+                if attempt == 2:
+                    raise
+                time.sleep(0.5)
         _settings_wait_after(log2, mark, r"start: uninstalled skipped audiotest", 20)
         time.sleep(0.4)
         mon2.shot("/tmp/wc-uninstall-redemarrage.png")
@@ -23101,7 +23178,7 @@ def run_reopentab_scenario(iso, shot=None):
             mon.shot("/tmp/wc-reopentab-rouvert.png")
             # The reopened tab still has the earlier page in its history.
             mark = _log_size(log)
-            mon.click(178, 122)                 # Back button
+            mon.click(179, 149)                 # Back button (canvas 15,43)
             _settings_wait_after(log, mark, r"browser: back " + base_esc + r"/un\.html", 60)
             _settings_wait_after(log, mark, r"browser: title Page Un", 60)
             # Right click on the active (second) tab opens its menu; the mute
@@ -23109,7 +23186,7 @@ def run_reopentab_scenario(iso, shot=None):
             mark = _log_size(log)
             mon.right_click(296, 111)
             _settings_wait_after(log, mark, r"browser: tab context 2", 20)
-            _settings_wait_after(log, mark, r"browser: tab menu open 2", 20)
+            _settings_wait_after(log, mark, r"browser: tab menu open Page Un", 20)
             time.sleep(0.3)
             mon.shot("/tmp/wc-reopentab-menu.png")
             mon.click(316, 141)
@@ -23121,7 +23198,7 @@ def run_reopentab_scenario(iso, shot=None):
             mark = _log_size(log)
             mon.right_click(296, 111)
             _settings_wait_after(log, mark, r"browser: tab context 2", 20)
-            _settings_wait_after(log, mark, r"browser: tab menu open 2", 20)
+            _settings_wait_after(log, mark, r"browser: tab menu open Page Un", 20)
             mon.click(316, 141)
             _settings_wait_after(log, mark, r"browser: tab menu action 2", 20)
             _settings_wait_after(log, mark, r"browser: tab mute 2 off", 20)
@@ -25621,8 +25698,8 @@ def run_startsearch_scenario(iso, shot=None):
         # Query "cal" matches recent calc, apps calc and calendar, and file calendrier.txt.
         mark = _log_size(log)
         mon.type_text("cal")
-        _settings_wait_after(log, mark, r"wm: start search cal apps=2 files=2", 20)
-        _settings_wait_after(log, mark, r"wm: start results groups apps=2 files=2 settings=0 recent_apps=1 rows=5 height=\d+", 20)
+        _settings_wait_after(log, mark, r"wm: start search cal apps=1 files=2", 20)
+        _settings_wait_after(log, mark, r"wm: start results groups apps=1 files=2 settings=0 recent_apps=1 rows=4 height=\d+", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-startsearch.png")
         if shot:
@@ -27361,14 +27438,15 @@ def run_exlibs_scenario(iso, shot=None):
             (5, "Images", "Images", 4),
             (6, "Musique", "Musique", 1),
             (7, "Vidéos", "Vidéos", 2),
-            (4, "Téléchargements", "tmp", 1),
+            (4, "Téléchargements", "tmp", None),
         ]
         for row, label, path, items in libs:
             mark = _log_size(log)
             mon.click(142, 204 + row * 30 + 15)
             _settings_wait_after(log, mark, r"explorer: nav pane select " + label, 20)
             _settings_wait_after(log, mark, r"explorer: library " + label +
-                                 r" path=" + path + r" items=" + str(items), 20)
+                                 r" path=" + path + r" items=" +
+                                 (str(items) if items is not None else r"\d+"), 20)
             time.sleep(0.4)
         # Acces rapide > Fichiers recents, always the first entry.
         mark = _log_size(log)

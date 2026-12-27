@@ -890,6 +890,10 @@ void kmain_c(void)
 
         int ch;
         while ((ch = keyboard_take_char()) >= 0) {
+            /* Any byte from the keyboard is user activity: keep the idle timer
+             * fresh even when the byte goes to a program or the shell prompt. */
+            if (gfx_up)
+                desktop_touch_input();
             /* The Run dialog owns the keyboard while it is open: its field is
              * not the prompt and not a program, so it is asked first and a
              * byte it consumes never reaches either of them. */
