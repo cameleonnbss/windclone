@@ -22,6 +22,7 @@ fichier d'asset. Le code du jeu est le nôtre ; les images viennent du pack libr
 | Panorama défilant du menu titre (1024×256, un tour complet, répété horizontalement) | Quatre faces latérales `gui/title/background/panorama_0.png` à `panorama_3.png` (256×256 chacune) du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`), copiées dans `resources/games/wincraft/title/` ; `tools/assets/mkwcpano.py` les joint en une bande 1024×256 RVB565 (`wcpano_data.h`), dessinée et mise en défilement par `wincraft_draw_title_bg()` dans `wincraft.c` | CC0 1.0 |
 | Logo « WINCRAFT » du menu titre | Image `resources/games/wincraft/logo/wincraft_logo.png` (362×68) : texte « WINCRAFT » rastérisé sans anticrénelage avec `resources/fonts/Minecraft.otf` (Minecraft-Font, Idrees Hassan, SIL OFL 1.1), remplissage avec la tuile pierre `stone.png` du pack Rosources (CC0 1.0), contour et extrusion cuits dans l'image par `tools/assets/mkwclogo.py` ; table RGB565 `src/kernel/ui/games/wclogo_data.h`, dessinée à l'échelle entière par `wincraft_draw_logo()` (l'ancien logo en glyphes dessinés par programme est supprimé) | SIL OFL 1.1 + CC0 1.0 |
 | Icônes du HUD : cœurs et faim (vide, demi, plein, 9×9), bulle d'air (9×9), barre d'expérience (fond et remplissage vert, 182×5) | Fichiers `gui/icons.png` et `gui/bars.png` du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`), copiés dans `resources/games/wincraft/gui/` ; `tools/assets/mkwchud.py` en extrait les cellules 9×9 et les deux barres 182×5 dans `src/kernel/ui/games/wchud_data.h`, dessinées à l'échelle 2 par `draw_hud()` dans `wincraft_ui.cpp` | CC0 1.0 |
+| Interface en vraies images : panneaux inventaire, établi, coffre, four (176×166), barre rapide 182×22, cadre de case sélectionnée 24×24, boutons 200×20 (normal et survol), réticule 9×9, flamme et flèche du four, tuile rouge du flash de dégât | Fichiers `gui/container/inventory.png`, `crafting_table.png`, `furnace.png`, `generic_54.png`, `gui/widgets.png` et `textures/blocks/redstone_block.png` du pack **Rosources** (CC0 1.0, https://github.com/bshuler/Rosources, commit `34750d94`), copiés dans `resources/games/wincraft/gui/` ; `tools/assets/mkwcgui.py` écrit `src/kernel/ui/games/wcgui_data.h`, dessiné à l'échelle 2 par `wincraft_ui.cpp` et `wcui_damage_flash()` | CC0 1.0 |
 | Icônes d'objets et de blocs | Générées par programme dans `wincraft.c` | MIT |
 | Bruitages : casser, poser, dégât, explosion, fabrication, clic, mobs (9 types), manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine, planches, briques, verre, terre) | Banques libres **OpenGameArt CC0 1.0** de rubberduck (« 100 CC0 SFX », « 100 CC0 SFX #2 », « 75 CC0 breaking / falling / hit sfx », « 100 CC0 metal and wood SFX », « 80 CC0 RPG SFX ») ; fichiers `.ogg` d'origine dans `resources/games/wincraft/sounds/`, convertis en PCM 8 bits 8 000 Hz par `tools/assets/mkwcsfx.py` (`wcsfx_data.h`) ; correspondance fichier par fichier dans `resources/games/wincraft/NOTICE.md` | CC0 1.0 |
 | Police pixel de l'interface (`src/kernel/ui/games/wcfont.c`), texte des menus, du HUD et de l'inventaire | Glyphes 8 px de `resources/fonts/Minecraft.otf`, rendition libre de la police pixel de Minecraft par Idrees Hassan (https://github.com/IdreesInc/Minecraft-Font), rastérisés sans anticrénelage par `tools/assets/mkwcfont.py` | SIL OFL 1.1 (`resources/fonts/MINECRAFT-FONT-OFL.txt`) |
@@ -289,6 +290,34 @@ ChaCha20 sont omis.
   `wincraft_draw_logo()`. L'ancien logo en glyphes 5×7 dessinés par programme
   (`logo_glyphs`) est supprimé.
 - Trailer de commit : `Co-authored-by: Idrees Hassan (Minecraft-Font) <idrees@idreesinc.com>`.
+
+## WinCraft : interface en vraies images depuis Rosources (CC0 1.0)
+
+- Source : `gui/container/inventory.png`, `gui/container/crafting_table.png`,
+  `gui/container/furnace.png`, `gui/container/generic_54.png`, `gui/widgets.png`
+  et `textures/blocks/redstone_block.png` du pack **Rosources** de Richie
+  Bendall (bshuler), https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, licence **CC0 1.0**.
+- Fichiers WindClone : copies dans `resources/games/wincraft/gui/`
+  (`inventory.png`, `crafting_table.png`, `furnace.png`, `generic_54.png`,
+  `widgets.png`, `redstone_block.png`). `tools/assets/mkwcgui.py` écrit
+  `src/kernel/ui/games/wcgui_data.h` (pixels 0xAARRGGBB, 0 = transparent) :
+  les quatre panneaux 176×166 (le coffre est `generic_54.png` sans la partie
+  médiane inutilisée : 3 rangées de coffre + inventaire + barre rapide), les
+  boutons 200×20 normal (ligne 66) et survolé (ligne 86), la barre rapide
+  182×22, le cadre de case sélectionnée 24×24, le réticule « + » blanc 9×9
+  (243,3), la flamme allumée 14×14 (176,0) et la flèche pleine 24×17
+  (176,14) du four, et la tuile rouge 16×16 de `redstone_block.png` pour le
+  flash de dégât. Rien n'est redessiné : chaque texel est copié.
+- Usage : `wincraft_ui.cpp` dessine les panneaux, la barre rapide, le cadre
+  sélectionné, le réticule, la flamme et la flèche (suivant la progression de
+  cuisson), et les boutons des menus (400×40, 140×40, 40×40) en 9 tranches
+  (8 texels à gauche, 8 à droite, milieu étiré) à l'échelle 2. Le flash de
+  dégât (`wcui_damage_flash`) pave l'écran avec la tuile rouge mélangée à
+  l'image courante. Les anciens cadres, cases, boutons à bruit de hachage,
+  réticule en croix, barre de cuisson et flamme dessinés par programme sont
+  supprimés.
+- Trailer de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
 ## WinCraft : icônes du HUD depuis Rosources (CC0 1.0)
 
