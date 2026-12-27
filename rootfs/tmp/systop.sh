@@ -41,7 +41,7 @@ check hog_rss_positive "$(printf '%s' "$HOGHOG" | grep -c '^[1-9]')" 1
 top -b -n 1 -o pid > /tmp/st3.out
 check sort_pid "$(awk 'BEGIN{p=-1} /^  PID /{h=1;next} h&&NF>=7{if(($1+0)<p)bad=1; p=$1+0} END{print bad+0}' /tmp/st3.out)" 0
 top -b -n 1 -o mem > /tmp/st4.out
-check sort_mem "$(awk 'BEGIN{p=-1} /^  PID /{h=1;next} h&&NF>=7{if(($6+0)>p)bad=1; p=$6+0} END{print bad+0}' /tmp/st4.out)" 0
+check sort_mem "$(awk '/^  PID /{h=1;next} h&&NF>=7{if(seen&&($6+0)>p)bad=1; p=$6+0; seen=1} END{print bad+0}' /tmp/st4.out)" 0
 
 # find -mtime: 0 = today, 1 = yesterday, -1 = less than a day, +0 = more.
 mkdir -p /tmp/stm/sub
