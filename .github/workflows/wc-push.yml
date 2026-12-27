@@ -15,6 +15,7 @@ jobs:
           fetch-depth: 0
       - name: Appliquer le bundle
         run: |
+          cat > /tmp/run.sh <<'SH'
           set -eux
           curl -fsSL -o /tmp/wc.bundle 'https://filebin.net/wc-bundle-xyz123/wc.bundle.txt'
           echo '95370ed7ef648885b67f871b87f31b4567066ab3b08265f38221f7ee4983e0b9  /tmp/wc.bundle' | sha256sum -c -
@@ -24,3 +25,14 @@ jobs:
           git rm .github/workflows/wc-push.yml
           git -c user.name='Buffy' -c user.email='cameleonbspro@gmail.com' commit -m 'chore: retirer le workflow temporaire de push'
           git push origin main
+          SH
+          rc=0
+          bash -x /tmp/run.sh > /tmp/dbg.txt 2>&1 || rc=$?
+          cat /tmp/dbg.txt
+          if [ $rc -ne 0 ]; then
+            cp /tmp/dbg.txt dbg.txt
+            git add dbg.txt
+            git -c user.name='Buffy' -c user.email='cameleonbspro@gmail.com' commit -m 'diag'
+            git push origin HEAD:refs/heads/wc-diag --force
+          fi
+          exit $rc
