@@ -15,9 +15,9 @@ jobs:
           fetch-depth: 0
       - name: Appliquer le bundle
         run: |
-          set -x
-          curl -fsSL -A 'Mozilla/5.0' -o /tmp/wc.bundle 'https://tmpfiles.org/dl/1798353386.b55c7ccc74d7eb76/w9AYxgUB8kay/wc.bundle.txt'
-          ls -l /tmp/wc.bundle
+          set -eux
+          curl -fsSL -o /tmp/wc.bundle 'https://filebin.net/wc-bundle-xyz123/wc.bundle.txt'
+          echo '95370ed7ef648885b67f871b87f31b4567066ab3b08265f38221f7ee4983e0b9  /tmp/wc.bundle' | sha256sum -c -
           git fetch /tmp/wc.bundle main:refs/heads/incoming
           git checkout main
           git merge --no-ff --no-edit incoming
