@@ -51,6 +51,7 @@
 #include "power.h"
 #include "desktop.h"
 #include "net.h"
+#include "wcabi.h"
 #include "audio.h"
 #include "dns.h"
 #include "rtc.h"
@@ -3537,7 +3538,57 @@ static int re_here(const char *s, int sl, const char *p, int pl, int icase)
     while (pl > 0) {
         if (p[0] == '$' && pl == 1) return sl == 0;
         int alen = re_atom_len(p, pl);
-        int star = (pl > alen && p[alen] == '*');
+        const char *qp = p + alen;
+        int qn = pl - alen;
+        /* Bornes {n}, {n,} et {n,m} (lot 13).  Le compte est borne a 64 pour
+         * qu'un motif hostile ne fasse pas exploser la pile du noyau. */
+        if (qn > 0 && qp[0] == '{') {
+            int min = 0, max = -1, i = 1, any = 0, ok = 1;
+            while (i < qn && qp[i] >= '0' && qp[i] <= '9') {
+                min = min * 10 + (qp[i] - '0'); i++; any = 1;
+            }
+            if (!any) ok = 0;
+            if (ok && i < qn && qp[i] == ',') {
+                i++; max = 0; any = 0;
+                while (i < qn && qp[i] >= '0' && qp[i] <= '9') {
+                    max = max * 10 + (qp[i] - '0'); i++; any = 1;
+                }
+                if (!any) max = -1;
+            } else if (ok) {
+                max = min;
+            }
+            if (ok && i < qn && qp[i] == '}') {
+                if (min > 64) min = 64;
+                if (max > 64) max = 64;
+                int matched = 0;
+                while (matched < sl && matched < 64 &&
+                       re_atom_match(s[matched], p, alen, icase))
+                    matched++;
+                if (matched < min) return 0;
+                int hi = (max < 0 || max > matched) ? matched : max;
+                for (int k = hi; k >= min; k--)
+                    if (re_here(s + k, sl - k, qp + i + 1, qn - i - 1, icase))
+                        return 1;
+                return 0;
+            }
+        }
+        if (qn > 0 && qp[0] == '+') {
+            int matched = 0;
+            while (matched < sl && matched < 64 &&
+                   re_atom_match(s[matched], p, alen, icase))
+                matched++;
+            if (matched < 1) return 0;
+            for (int k = matched; k >= 1; k--)
+                if (re_here(s + k, sl - k, qp + 1, qn - 1, icase)) return 1;
+            return 0;
+        }
+        if (qn > 0 && qp[0] == '?') {
+            if (re_here(s, sl, qp + 1, qn - 1, icase)) return 1;
+            if (sl > 0 && re_atom_match(s[0], p, alen, icase) &&
+                re_here(s + 1, sl - 1, qp + 1, qn - 1, icase)) return 1;
+            return 0;
+        }
+        int star = (qn > 0 && qp[0] == '*');
         int pnext = alen + (star ? 1 : 0);
         if (star) {
             for (int k = 0; ; k++) {
@@ -4209,6 +4260,14 @@ static void cmd_ping(int argc, const char *const *argv);
 static void cmd_dns(int argc, const char *const *argv);
 static void cmd_beep(int argc, const char *const *argv);
 static int  do_setlocal(const char *work, const char *who);
+static void cmd_tar(int argc, const char *const *argv, const char *origin);
+static void cmd_curl(int argc, const char *const *argv);
+static void cmd_where(int argc, const char *const *argv);
+static void cmd_comp(int argc, const char *const *argv);
+static void cmd_timeout(int argc, const char *const *argv);
+static int  do_assoc(const char *work, const char *who);
+static int  do_ftype(const char *work, const char *who);
+static unsigned long shell_ulong(const char *s);
 static void cmd_volumes(void)
 {
     int n = volume_count();
@@ -4527,6 +4586,16 @@ static void run_line(char *line, int len, const char *origin)
         cmd_tree(argc, argv);
     else if (ci_equal(argv[0], "findstr"))
         cmd_findstr(argc, argv);
+    else if (ci_equal(argv[0], "tar"))
+        cmd_tar(argc, argv, origin);
+    else if (ci_equal(argv[0], "curl"))
+        cmd_curl(argc, argv);
+    else if (ci_equal(argv[0], "where"))
+        cmd_where(argc, argv);
+    else if (ci_equal(argv[0], "comp"))
+        cmd_comp(argc, argv);
+    else if (ci_equal(argv[0], "timeout"))
+        cmd_timeout(argc, argv);
     else if (ci_equal(argv[0], "pause")) {
         put_line("APPUYEZ SUR UNE TOUCHE POUR CONTINUER...");
         shell_pause_wait = 1;
@@ -5487,9 +5556,9 @@ static long long seta_primary(struct seta *c)
         if (*c->p == ')') c->p++; else c->bad = 1;
         return v;
     }
-    if (*c->p == '-') { c->p++; return -(long long)(int32_t)seta_primary(c); }
+    if (*c->p == '-') { c->p++; return -(long long)seta_primary(c); }
     if (*c->p == '+') { c->p++; return seta_primary(c); }
-    if (*c->p == '~') { c->p++; return ~(long long)(int32_t)seta_primary(c); }
+    if (*c->p == '~') { c->p++; return ~(long long)seta_primary(c); }
     if (*c->p == '!') { c->p++; return seta_primary(c) == 0; }
     if ((*c->p >= '0' && *c->p <= '9')) {
         long long v = 0;
@@ -5553,9 +5622,9 @@ static long long seta_mul(struct seta *c)
         c->p++;
         long long r = seta_primary(c);
         if ((op == '/' || op == '%') && r == 0) { c->bad = 1; return 0; }
-        if (op == '*') v = (long long)(int32_t)((uint64_t)v * (uint64_t)r);
-        else if (op == '/') v = (long long)(int32_t)v / (int32_t)r;
-        else v = (long long)(int32_t)v % (int32_t)r;
+        if (op == '*') v = (long long)((uint64_t)v * (uint64_t)r);
+        else if (op == '/') v = (long long)v / (long long)r;
+        else v = (long long)v % (long long)r;
     }
     return v;
 }
@@ -5569,8 +5638,8 @@ static long long seta_add(struct seta *c)
         if (op != '+' && op != '-') break;
         c->p++;
         long long r = seta_mul(c);
-        v = (long long)(int32_t)(op == '+' ? (uint64_t)v + (uint64_t)r
-                                           : (uint64_t)v - (uint64_t)r);
+        v = (long long)(op == '+' ? (uint64_t)v + (uint64_t)r
+                                  : (uint64_t)v - (uint64_t)r);
     }
     return v;
 }
@@ -5583,11 +5652,11 @@ static long long seta_shift(struct seta *c)
         if (c->p[0] == '<' && c->p[1] == '<') {
             c->p += 2;
             long long r = seta_add(c);
-            v = (long long)(int32_t)((uint32_t)(int32_t)v << (r & 31));
+            v = (long long)((uint64_t)v << (r & 63));
         } else if (c->p[0] == '>' && c->p[1] == '>') {
             c->p += 2;
             long long r = seta_add(c);
-            v = (long long)((int32_t)v >> (r & 31));
+            v = (long long)v >> (r & 63);
         } else break;
     }
     return v;
@@ -5600,7 +5669,7 @@ static long long seta_and(struct seta *c)
         seta_ws(c);
         if (*c->p != '&' || c->p[1] == '&') break;
         c->p++;
-        v = (long long)((int32_t)v & (int32_t)seta_shift(c));
+        v = (long long)((uint64_t)v & (uint64_t)seta_shift(c));
     }
     return v;
 }
@@ -5612,7 +5681,7 @@ static long long seta_xor(struct seta *c)
         seta_ws(c);
         if (*c->p != '^') break;
         c->p++;
-        v = (long long)((int32_t)v ^ (int32_t)seta_and(c));
+        v = (long long)((uint64_t)v ^ (uint64_t)seta_and(c));
     }
     return v;
 }
@@ -5625,7 +5694,7 @@ static long long seta_expr(struct seta *c)
         if (*c->p == ',') { c->p++; v = seta_xor(c); continue; }
         if (*c->p != '|' || c->p[1] == '|') break;
         c->p++;
-        v = (long long)((int32_t)v | (int32_t)seta_xor(c));
+        v = (long long)((uint64_t)v | (uint64_t)seta_xor(c));
     }
     return v;
 }
@@ -5635,7 +5704,7 @@ static void seta_itoa(char *out, int cap, long long v)
     char tmp[24];
     int t = 0, n = 0;
     uint64_t u;
-    if (v < 0) { u = (uint64_t)(-v); out[n++] = '-'; }
+    if (v < 0) { u = (uint64_t)(-(v + 1)) + 1u; out[n++] = '-'; }
     else u = (uint64_t)v;
     if (u == 0) tmp[t++] = '0';
     while (u > 0) { tmp[t++] = (char)('0' + u % 10); u /= 10; }
@@ -5682,7 +5751,7 @@ static int do_set_a(const char *arg, const char *who)
         return 1;
     }
     char dec[24];
-    seta_itoa(dec, sizeof dec, (long long)(int32_t)v);
+    seta_itoa(dec, sizeof dec, v);
     put_line(dec);
     if (is_assign) {
         if (!env_set(name, nlen, dec)) {
@@ -6972,8 +7041,19 @@ static void xcopy_mirror(const char *from, const char *to)
     }
 }
 
+/* Lot 13 : xcopy copie les quatre attributs VFS (cache, lecture seule,
+ * systeme, archive) de la source vers la destination, fichiers et dossiers. */
+static void xcopy_copy_attrs(const char *from, const char *to)
+{
+    vfs_set_hidden(to, vfs_is_hidden(from));
+    vfs_set_readonly(to, vfs_is_readonly(from));
+    vfs_set_system(to, vfs_is_system(from));
+    vfs_set_archive(to, vfs_is_archive(from));
+}
+
 static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs,
-                       int mir, int date_mode, long long date_min, struct xcopy_stats *st)
+                       int mir, int date_mode, long long date_min,
+                       int only_archive, int clear_archive, struct xcopy_stats *st)
 {
     char prefix[180]; int pn = 0;
     for (int i = (from[0] == '/') ? 1 : 0; from[i] && pn < (int)sizeof prefix - 2; i++) prefix[pn++] = from[i];
@@ -7007,7 +7087,9 @@ static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs
         if (isd[i]) {
             if (!rec) continue;
             if (vfs_mkdir(ct) >= 0) st->bytes += 0;
-            xcopy_walk(cf, ct, rec, empty_dirs, mir, date_mode, date_min, st);
+            xcopy_copy_attrs(cf, ct);
+            xcopy_walk(cf, ct, rec, empty_dirs, mir, date_mode, date_min,
+                       only_archive, clear_archive, st);
             continue;
         }
         uint64_t mt = vfs_mtime(cf);
@@ -7018,8 +7100,12 @@ static void xcopy_walk(const char *from, const char *to, int rec, int empty_dirs
                 continue;
             }
         }
-        if (shell_copy_file(cf, ct) == 0)
+        if (only_archive && !vfs_is_archive(cf)) continue;
+        if (shell_copy_file(cf, ct) == 0) {
+            xcopy_copy_attrs(cf, ct);
+            if (clear_archive) vfs_set_archive(cf, 0);
             st->files++;
+        }
         if (mir) xcopy_mirror(cf, ct);
     }
     if (mir) xcopy_mirror(from, to);
@@ -7029,12 +7115,15 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
 {
     const char *src = NULL, *dst = NULL;
     int opt_e = 0, opt_s = 0, opt_mir = 0, date_mode = 0;
+    int only_archive = 0, clear_archive = 0;
     long long date_min = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (ci_equal(a, "/e")) { opt_e = 1; opt_s = 1; continue; }
         if (ci_equal(a, "/s")) { opt_s = 1; continue; }
         if (ci_equal(a, "/mir")) { opt_mir = 1; opt_e = 1; opt_s = 1; continue; }
+        if (ci_equal(a, "/a")) { only_archive = 1; continue; }
+        if (ci_equal(a, "/m")) { only_archive = 1; clear_archive = 1; continue; }
         if (ci_equal(a, "/d")) { date_mode = 1; continue; }
         if ((a[0] == '/' || a[0] == '-') && (a[1] == 'd' || a[1] == 'D') && a[2] == ':') {
             date_mode = 1;
@@ -7104,17 +7193,26 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
             if (date_min > 0 && (long long)mt < date_min) skip = 1;
             else if (date_min == 0 && vfs_exists(to) && vfs_mtime(to) >= mt) skip = 1;
         }
-        if (!skip && shell_copy_file(from, to) == 0) st.files = 1;
+        if (only_archive && !vfs_is_archive(from)) skip = 1;
+        if (!skip && shell_copy_file(from, to) == 0) {
+            xcopy_copy_attrs(from, to);
+            if (clear_archive) vfs_set_archive(from, 0);
+            st.files = 1;
+        }
     } else {
         vfs_mkdir(to);
-        xcopy_walk(from, to, opt_s || opt_e || opt_mir, opt_e || opt_mir, opt_mir, date_mode, date_min, &st);
+        xcopy_copy_attrs(from, to);
+        xcopy_walk(from, to, opt_s || opt_e || opt_mir, opt_e || opt_mir, opt_mir,
+                   date_mode, date_min, only_archive, clear_archive, &st);
     }
+    const char *lfrom = from[0] == '/' ? from + 1 : from;
+    const char *lto = to[0] == '/' ? to + 1 : to;
     serial_write("shell: ");
     serial_write(cmd);
     serial_write(" ");
-    serial_write(src);
+    serial_write(lfrom);
     serial_write(" -> ");
-    serial_write(dst);
+    serial_write(lto);
     serial_write(" files=");
     serial_write_dec((uint64_t)st.files);
     serial_write(" e=");
@@ -7123,6 +7221,10 @@ static void cmd_xtree(const char *cmd, int argc, const char *const *argv)
     serial_write_dec((uint64_t)opt_mir);
     serial_write(" date=");
     serial_write_dec((uint64_t)date_mode);
+    serial_write(" attr=1 a=");
+    serial_write_dec((uint64_t)only_archive);
+    serial_write(" m=");
+    serial_write_dec((uint64_t)clear_archive);
     serial_write("\n");
     put_line(cmd[0] == 'x' ? "XCOPY TERMINE." : "ROBOCOPY TERMINE.");
     disk_save();
@@ -7228,6 +7330,584 @@ static void cmd_start(int argc, const char *const *argv)
     }
     launch(1, one, "running", "from start");
     shell_set_errorlevel(0);
+}
+
+/* --- Lot 13 : commandes ajoutees (tar, curl, where, comp, timeout, assoc,
+ * ftype) et ping ICMP reel ------------------------------------------------ */
+static int shell_file_read(const char *path, char *buf, int cap)
+{
+    int fd = vfs_open(path);
+    if (fd < 0) return -1;
+    int n = 0;
+    while (n < cap - 1) {
+        int64_t r = vfs_read((int)fd, buf + n, (uint64_t)(cap - 1 - n));
+        if (r <= 0) break;
+        n += (int)r;
+    }
+    vfs_close((int)fd);
+    buf[n] = '\0';
+    return n;
+}
+
+/* TAR : enveloppe reelle de /bin/tar (ustar cree/liste/extrait), avec
+ * traduction des chemins cmd (relatifs ou C:\...) vers le VFS. */
+static void cmd_tar(int argc, const char *const *argv, const char *origin)
+{
+    if (argc < 2) {
+        put_line("USAGE: TAR -cf|-xf|-tf ARCHIVE [FICHIERS]");
+        serial_write("shell: tar refused - usage\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    const char *targv[USER_ARG_MAX];
+    static char tbuf[USER_ARG_MAX][192];
+    int n = 0;
+    int expect_c = 0, in_cdir = 0;
+    targv[n] = "tar";
+    n++;
+    for (int i = 1; i < argc && n < USER_ARG_MAX; i++) {
+        const char *a = argv[i];
+        if (a[0] == '-' && a[1] == 'C' && a[2] == '\0') {
+            expect_c = 1;
+        }
+        if (a[0] == '-' || a[0] == '\0') {
+            int k = 0;
+            for (; a[k] && k < 190; k++) tbuf[n][k] = a[k];
+            tbuf[n][k] = '\0';
+        } else if (a[0] == '/' || (in_cdir && !expect_c)) {
+            int k = 0;
+            for (; a[k] && k < 190; k++) tbuf[n][k] = a[k];
+            tbuf[n][k] = '\0';
+        } else {
+            char rel[160];
+            if (shell_path(a, rel, sizeof rel) == 0) {
+                int k = 0;
+                tbuf[n][k++] = '/';
+                for (; rel[k - 1] && k < 190; k++) tbuf[n][k] = rel[k - 1];
+                tbuf[n][k] = '\0';
+            } else {
+                int k = 0;
+                for (; a[k] && k < 190; k++) tbuf[n][k] = a[k];
+                tbuf[n][k] = '\0';
+            }
+        }
+        if (expect_c && a[0] != '-') {
+            expect_c = 0;
+            in_cdir = 1;
+        }
+        targv[n] = tbuf[n];
+        n++;
+    }
+    serial_write("shell: tar");
+    for (int i = 1; i < n; i++) {
+        serial_write(" ");
+        serial_write(targv[i]);
+    }
+    serial_write("\n");
+    cmd_program(n, targv, origin);
+    shell_set_errorlevel(0);
+}
+
+/* CURL : requete HTTP/HTTPS reelle via net_start_fetch/net_start_https, en
+ * pompant net_visit() jusqu'a la fin (le shell remplace la boucle de repos).
+ * -o FILE ecrit dans FILE (defaut /tmp/curl.out), -s n'affiche pas le corps. */
+static void cmd_curl(int argc, const char *const *argv)
+{
+    const char *url = NULL, *out = NULL;
+    int silent = 0;
+    for (int i = 1; i < argc; i++) {
+        const char *a = argv[i];
+        if (ci_equal(a, "-o") && i + 1 < argc) { out = argv[++i]; continue; }
+        if (ci_equal(a, "-s") || ci_equal(a, "-sS") || ci_equal(a, "--silent")) {
+            silent = 1; continue;
+        }
+        if (a[0] == '-' && a[1] != '\0') continue;
+        if (url == NULL) url = a;
+    }
+    if (url == NULL) {
+        put_line("USAGE: CURL [-s] [-o FICHIER] <URL>");
+        serial_write("shell: curl refused - usage\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char dest[160];
+    if (out != NULL) {
+        char rel[160];
+        if (out[0] == '/') {
+            int k = 0; for (; out[k] && k < 159; k++) dest[k] = out[k]; dest[k] = '\0';
+        } else if (shell_path(out, rel, sizeof rel) == 0) {
+            dest[0] = '/';
+            int k = 0; for (; rel[k] && k < 158; k++) dest[k + 1] = rel[k]; dest[k + 1] = '\0';
+        } else {
+            put_line("CURL: FICHIER DE SORTIE INVALIDE.");
+            serial_write("shell: curl refused - bad output path\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+    } else {
+        const char *def = "/tmp/curl.out";
+        int k = 0; for (; def[k]; k++) dest[k] = def[k]; dest[k] = '\0';
+    }
+    int sec = 0;
+    if (strncmp(url, "https://", 8) == 0) sec = 1;
+    if (!net_resolved()) {
+        put_line("CURL: RESEAU NON PRET (PAS DE BAIL).");
+        serial_write("shell: curl refused - network not ready\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    const char *fetchdest = dest[0] == '/' ? dest + 1 : dest;
+    int started = sec ? net_start_https(url, fetchdest) : net_start_fetch(url, fetchdest);
+    if (!started) {
+        put_line("CURL: REQUETE REFUSEE (RESEAU OCCUPE OU URL INVALIDE).");
+        serial_write("shell: curl refused - busy or bad url\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    uint64_t deadline = timer_ticks() + 3000;
+    while (net_fetch_busy() && timer_ticks() < deadline) {
+        net_visit();
+        __asm__ volatile("sti; hlt");
+    }
+    int timed_out = 0;
+    if (net_fetch_busy()) {
+        net_cancel_fetch();
+        timed_out = 1;
+    }
+    struct wc_net_status st;
+    net_status_info(&st);
+    serial_write("shell: curl url=");
+    serial_write(url);
+    serial_write(" http=");
+    serial_write_dec((uint64_t)st.http_code);
+    serial_write(" bytes=");
+    serial_write_dec(st.bytes);
+    serial_write(st.ok ? " ok=1" : " ok=0");
+    serial_write(st.secure ? " secure=1" : " secure=0");
+    serial_write(" file=");
+    serial_write(dest);
+    serial_write(timed_out ? " timeout=1\n" : " timeout=0\n");
+    if (st.ok) {
+        put_line("CURL: OK");
+        if (!silent) {
+            static char body[1024];
+            int n = shell_file_read(dest, body, sizeof body);
+            if (n > 0) {
+                int ln = 0;
+                for (int i = 0; i <= n; i++) {
+                    if (i == n || body[i] == '\n') {
+                        int len = i - ln;
+                        if (len > 0 && body[ln + len - 1] == '\r') len--;
+                        char row[SHELL_COLS + 1];
+                        int r = 0;
+                        for (int k = 0; k < len && r < SHELL_COLS; k++) row[r++] = body[ln + k];
+                        row[r] = '\0';
+                        if (r > 0) put_line(row);
+                        ln = i + 1;
+                    }
+                }
+            }
+        }
+        shell_set_errorlevel(0);
+    } else {
+        put_line("CURL: ECHEC.");
+        if (st.detail[0]) put_line(st.detail);
+        shell_set_errorlevel(1);
+    }
+}
+
+static void where_hit(const char *pat, const char *rel, int *found)
+{
+    char shown[220];
+    int k = 0;
+    shown[k++] = '/';
+    for (int i = 0; rel[i] && k < 218; i++) shown[k++] = rel[i];
+    shown[k] = '\0';
+    put_line(shown);
+    serial_write("shell: where name=");
+    serial_write(pat);
+    serial_write(" path=");
+    serial_write(shown);
+    serial_write(" found=1\n");
+    (*found)++;
+}
+
+static void cmd_where(int argc, const char *const *argv)
+{
+    const char *pat = NULL, *root = NULL;
+    int rec = 0;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "/r") && i + 1 < argc) { rec = 1; root = argv[++i]; continue; }
+        if (argv[i][0] == '/' && argv[i][1] != '\0') continue;
+        if (pat == NULL) pat = argv[i];
+    }
+    if (pat == NULL) {
+        put_line("USAGE: WHERE [/R DOSSIER] <MOTIF>");
+        serial_write("shell: where refused - usage\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int found = 0;
+    if (rec && root != NULL) {
+        char rp[160];
+        if (shell_path(root, rp, sizeof rp) != 0) {
+            serial_write("shell: where refused - bad root\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        struct wc_dirent de;
+        for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
+            if (vfs_isdir(de.name) == 1) continue;
+            const char *base = shell_base(de.name);
+            if (!for_wild_match(pat, base)) continue;
+            char rel[220];
+            int k = 0;
+            for (; de.name[k] && k < 219; k++) rel[k] = de.name[k];
+            rel[k] = '\0';
+            where_hit(pat, rel, &found);
+        }
+    } else {
+        char rel[192];
+        int direct = 0;
+        for (const char *q = pat; *q; q++)
+            if (*q == '/' || *q == '\\' || *q == ':') direct = 1;
+        if (direct) {
+            if (shell_path(pat, rel, sizeof rel) == 0 && vfs_exists(rel) && !shell_is_dir(rel))
+                where_hit(pat, rel, &found);
+        } else {
+            if (shell_path(pat, rel, sizeof rel) == 0 && vfs_exists(rel) && !shell_is_dir(rel))
+                where_hit(pat, rel, &found);
+            int hasdot = 0;
+            for (const char *q = pat; *q; q++) if (*q == '.') hasdot = 1;
+            if (!hasdot) {
+                static const char *ext[] = { ".bat", ".cmd", ".exe" };
+                for (int e = 0; e < 3 && found == 0; e++) {
+                    char with[96]; int k = 0;
+                    for (; pat[k] && k < 80; k++) with[k] = pat[k];
+                    for (int j = 0; ext[e][j] && k < 94; j++) with[k++] = ext[e][j];
+                    with[k] = '\0';
+                    if (shell_path(with, rel, sizeof rel) == 0 && vfs_exists(rel) && !shell_is_dir(rel))
+                        where_hit(pat, rel, &found);
+                }
+            }
+            char bp[96]; int k = 0;
+            const char *bpre = "bin/";
+            for (int j = 0; bpre[j]; j++) bp[k++] = bpre[j];
+            for (int j = 0; pat[j] && k < 94; j++) bp[k++] = pat[j];
+            bp[k] = '\0';
+            if (vfs_exists(bp) && !shell_is_dir(bp))
+                where_hit(pat, bp, &found);
+        }
+    }
+    serial_write("shell: where name=");
+    serial_write(pat);
+    serial_write(" total=");
+    serial_write_dec((uint64_t)found);
+    serial_write("\n");
+    if (found == 0) {
+        put_line("INFO: FICHIER INTROUVABLE.");
+        shell_set_errorlevel(1);
+    } else {
+        shell_set_errorlevel(0);
+    }
+}
+
+static void cmd_comp(int argc, const char *const *argv)
+{
+    if (argc < 3) {
+        put_line("USAGE: COMP <FICHIER1> <FICHIER2>");
+        serial_write("shell: comp refused - usage\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    char pa[160], pb[160];
+    int ea = shell_path(argv[1], pa, sizeof pa);
+    int eb = shell_path(argv[2], pb, sizeof pb);
+    if (ea != 0 || eb != 0) {
+        put_line("CHEMIN INVALIDE.");
+        serial_write("shell: comp refused - bad path\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    static char ba[4096], bb[4096];
+    int la = shell_file_read(pa, ba, sizeof ba);
+    int lb = shell_file_read(pb, bb, sizeof bb);
+    if (la < 0 || lb < 0) {
+        put_line("COMP: FICHIER INTROUVABLE.");
+        serial_write("shell: comp missing a=");
+        serial_write(la < 0 ? "1" : "0");
+        serial_write(" b=");
+        serial_write(lb < 0 ? "1" : "0");
+        serial_write("\n");
+        shell_set_errorlevel(2);
+        return;
+    }
+    int min = la < lb ? la : lb;
+    int diff = -1;
+    for (int i = 0; i < min; i++) {
+        if (ba[i] != bb[i]) { diff = i; break; }
+    }
+    if (diff < 0 && la != lb) diff = min;
+    if (diff < 0) {
+        put_line("COMPARAISON OK - FICHIERS IDENTIQUES.");
+        serial_write("shell: comp a=");
+        serial_write(pa);
+        serial_write(" b=");
+        serial_write(pb);
+        serial_write(" identical=1 bytes=");
+        serial_write_dec((uint64_t)la);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+    } else {
+        put_line("COMPARAISON: ECART TROUVE.");
+        serial_write("shell: comp a=");
+        serial_write(pa);
+        serial_write(" b=");
+        serial_write(pb);
+        serial_write(" identical=0 offset=");
+        serial_write_dec((uint64_t)(diff + 1));
+        serial_write("\n");
+        shell_set_errorlevel(1);
+    }
+}
+
+static void cmd_timeout(int argc, const char *const *argv)
+{
+    int secs = -1;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "/t") && i + 1 < argc) {
+            secs = (int)shell_ulong(argv[++i]);
+            continue;
+        }
+        if (ci_equal(argv[i], "/nobreak")) continue;
+        if (argv[i][0] >= '0' && argv[i][0] <= '9')
+            secs = (int)shell_ulong(argv[i]);
+    }
+    if (secs < 0) {
+        put_line("USAGE: TIMEOUT /T <SECONDES> [/NOBREAK]");
+        serial_write("shell: timeout refused - usage\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    if (secs > 60) secs = 60;
+    put_line("ATTENTE...");
+    uint64_t end = timer_ticks() + (uint64_t)secs * 100u;
+    while (timer_ticks() < end)
+        __asm__ volatile("sti; hlt");
+    serial_write("shell: timeout seconds=");
+    serial_write_dec((uint64_t)secs);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+/* ASSOC et FTYPE : tables persistantes /assoc.hive et /ftype.hive (32 entrees
+ * chacune, cle courte et valeur texte). */
+struct kv_store {
+    const char *hive;
+    int loaded;
+    int count;
+    char key[32][24];
+    char val[32][48];
+};
+static struct kv_store assoc_store = { "/assoc.hive", 0, 0, {{0}}, {{0}} };
+static struct kv_store ftype_store = { "/ftype.hive", 0, 0, {{0}}, {{0}} };
+
+static int kv_lookup(struct kv_store *s, const char *key)
+{
+    for (int i = 0; i < s->count; i++)
+        if (ci_equal(s->key[i], key)) return i;
+    return -1;
+}
+
+static void kv_load(struct kv_store *s)
+{
+    if (s->loaded) return;
+    s->loaded = 1;
+    static char buf[4096];
+    int n = shell_file_read(s->hive, buf, sizeof buf);
+    if (n <= 0) return;
+    int pos = 0;
+    while (pos < n && s->count < 32) {
+        int st = pos;
+        while (pos < n && buf[pos] != '\n') pos++;
+        int en = pos;
+        if (pos < n && buf[pos] == '\n') pos++;
+        if (en > st && buf[en - 1] == '\r') en--;
+        int eq = -1;
+        for (int i = st; i < en; i++) if (buf[i] == '=') { eq = i; break; }
+        if (eq <= st || eq >= en - 1) continue;
+        int idx = s->count++;
+        int k = 0;
+        for (int i = st; i < eq && k < 23; i++) s->key[idx][k++] = buf[i];
+        s->key[idx][k] = '\0';
+        k = 0;
+        for (int i = eq + 1; i < en && k < 47; i++) s->val[idx][k++] = buf[i];
+        s->val[idx][k] = '\0';
+    }
+}
+
+static void kv_save(struct kv_store *s)
+{
+    int fd = vfs_open_flags(s->hive, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0) return;
+    for (int i = 0; i < s->count; i++) {
+        char row[96]; int n = 0;
+        for (int k = 0; s->key[i][k] && n < 25; k++) row[n++] = s->key[i][k];
+        row[n++] = '=';
+        for (int k = 0; s->val[i][k] && n < 90; k++) row[n++] = s->val[i][k];
+        row[n++] = '\n';
+        vfs_write(fd, row, (uint64_t)n);
+    }
+    vfs_close(fd);
+    disk_save();
+}
+
+static int do_kv(const char *work, const char *who, const char *kw,
+                 struct kv_store *s)
+{
+    if (!is_word(work, kw)) return 0;
+    int kwlen = 0; while (kw[kwlen]) kwlen++;
+    const char *arg = work + kwlen;
+    while (*arg == ' ' || *arg == '\t') arg++;
+    char line[160]; int ln = 0;
+    while (*arg && ln < 158) line[ln++] = *arg++;
+    while (ln > 0 && (line[ln - 1] == ' ' || line[ln - 1] == '\t')) ln--;
+    line[ln] = '\0';
+    kv_load(s);
+    if (ln == 0) {
+        put_line(kw[0] == 'a' || kw[0] == 'A' ? "ASSOCIATIONS DE FICHIERS :" : "TYPES DE FICHIERS :");
+        for (int i = 0; i < s->count; i++) {
+            char row[96]; int n = 0;
+            for (int k = 0; s->key[i][k] && n < 25; k++) row[n++] = s->key[i][k];
+            row[n++] = '=';
+            for (int k = 0; s->val[i][k] && n < 90; k++) row[n++] = s->val[i][k];
+            row[n] = '\0';
+            put_line(row);
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" ");
+            serial_write(kw);
+            serial_write(" list key=");
+            serial_write(s->key[i]);
+            serial_write(" value=");
+            serial_write(s->val[i]);
+            serial_write("\n");
+        }
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" ");
+        serial_write(kw);
+        serial_write(" list count=");
+        serial_write_dec((uint64_t)s->count);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return 1;
+    }
+    int eq = -1;
+    for (int i = 0; i < ln; i++) if (line[i] == '=') { eq = i; break; }
+    if (eq < 0) {
+        int idx = kv_lookup(s, line);
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" ");
+        serial_write(kw);
+        serial_write(" query key=");
+        serial_write(line);
+        if (idx >= 0) {
+            put_line(s->val[idx]);
+            serial_write(" value=");
+            serial_write(s->val[idx]);
+            serial_write("\n");
+            shell_set_errorlevel(0);
+        } else {
+            put_line("INFO: ASSOCIATION INTROUVABLE.");
+            serial_write(" missing\n");
+            shell_set_errorlevel(1);
+        }
+        return 1;
+    }
+    char key[24], val[48];
+    int k = eq;
+    while (k > 0 && (line[k - 1] == ' ' || line[k - 1] == '\t')) k--;
+    int kn = 0;
+    for (int i = 0; i < k && kn < 23; i++) key[kn++] = line[i];
+    key[kn] = '\0';
+    int p = eq + 1;
+    while (p < ln && (line[p] == ' ' || line[p] == '\t')) p++;
+    int vn = 0;
+    while (p < ln && line[p] != '\0' && vn < 47) {
+        if (line[p] == '"' && (p == eq + 1 || line[p - 1] == ' ')) { p++; continue; }
+        val[vn++] = line[p++];
+    }
+    while (vn > 0 && (val[vn - 1] == ' ' || val[vn - 1] == '"')) vn--;
+    val[vn] = '\0';
+    if (kn == 0) {
+        shell_set_errorlevel(1);
+        return 1;
+    }
+    int idx = kv_lookup(s, key);
+    if (vn == 0) {
+        if (idx >= 0) {
+            for (int i = idx; i + 1 < s->count; i++) {
+                memcpy(s->key[i], s->key[i + 1], sizeof s->key[i]);
+                memcpy(s->val[i], s->val[i + 1], sizeof s->val[i]);
+            }
+            s->count--;
+            put_line("SUPPRIME.");
+        } else {
+            put_line("INTROUVABLE.");
+        }
+        kv_save(s);
+        serial_write("shell: ");
+        serial_write(who);
+        serial_write(" ");
+        serial_write(kw);
+        serial_write(" delete key=");
+        serial_write(key);
+        serial_write("\n");
+        shell_set_errorlevel(0);
+        return 1;
+    }
+    if (idx < 0) {
+        if (s->count >= 32) {
+            put_line("TABLE PLEINE (32 ENTREES).");
+            serial_write("shell: ");
+            serial_write(who);
+            serial_write(" ");
+            serial_write(kw);
+            serial_write(" refused - table full\n");
+            shell_set_errorlevel(1);
+            return 1;
+        }
+        idx = s->count++;
+        int j = 0; for (; key[j] && j < 23; j++) s->key[idx][j] = key[j];
+        s->key[idx][j] = '\0';
+    }
+    int j = 0; for (; val[j] && j < 47; j++) s->val[idx][j] = val[j];
+    s->val[idx][j] = '\0';
+    kv_save(s);
+    put_line("OK.");
+    serial_write("shell: ");
+    serial_write(who);
+    serial_write(" ");
+    serial_write(kw);
+    serial_write(" set key=");
+    serial_write(key);
+    serial_write(" value=");
+    serial_write(val);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+    return 1;
+}
+
+static int do_assoc(const char *work, const char *who)
+{
+    return do_kv(work, who, "assoc", &assoc_store);
+}
+
+static int do_ftype(const char *work, const char *who)
+{
+    return do_kv(work, who, "ftype", &ftype_store);
 }
 
 static int tl_add(char *row, int n, const char *s, int cap)
@@ -8418,10 +9098,29 @@ static void cmd_ipconfig(int argc, const char *const *argv)
     shell_set_errorlevel(0);
 }
 
-/* PING est une simulation explicite : le noyau n'expose pas d'ICMP brut et
- * ces lignes le disent avant toute reponse. Loopback (127.0.0.1/localhost)
- * est acknowledge comme reponse locale simulee ; tout autre nom n'est ni
- * resolu ni contacte (code retour 1). */
+/* PING reel (lot 13) : net_ping_ip() construit de vraies trames IPv4/ICMP
+ * echo, les envoie sur l'e1000 et attend les reponses (SLIRP repond pour
+ * 10.0.2.2 et la boucle locale noyau repond pour 127.0.0.1).  Aucun nom DNS
+ * n'est invente : un nom non numerique est refuse explicitement. */
+static int ping_is_ipv4(const char *s)
+{
+    int part = 0, digits = 0, v = 0;
+    if (s == NULL || *s == '\0') return 0;
+    for (int i = 0; ; i++) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') {
+            if (digits >= 3) return 0;
+            v = v * 10 + (c - '0'); digits++;
+            if (v > 255) return 0;
+        } else if (c == '.' || c == '\0') {
+            if (digits == 0 || part >= 4) return 0;
+            part++; v = 0; digits = 0;
+            if (c == '\0') break;
+        } else return 0;
+    }
+    return part == 4;
+}
+
 static void cmd_ping(int argc, const char *const *argv)
 {
     const char *host = "127.0.0.1";
@@ -8441,47 +9140,106 @@ static void cmd_ping(int argc, const char *const *argv)
             host = argv[i];
         }
     }
-    int loopback = ci_equal(host, "127.0.0.1") || ci_equal(host, "localhost");
-    char line[SHELL_COLS+1];
-    int n = 0;
-    if (loopback) {
-        put_line("PING: SIMULATION LOCALE - AUCUNE TRAME ICMP REELLE.");
-        const char *pre = "Cible : ";
-        for (int i = 0; pre[i] && n < SHELL_COLS; i++) line[n++] = pre[i];
-        for (int i = 0; host[i] && n < SHELL_COLS; i++) line[n++] = host[i];
-        line[n] = '\0';
-        put_line(line);
-        for (int i = 0; i < count; i++)
-            put_line("Reponse simulee de 127.0.0.1 : octets=32 temps<1ms TTL=128");
-        put_line("Statistiques Ping simule pour 127.0.0.1:");
-        put_line("    Paquets simules : envoyes = N, recus = N, perdus = 0 (perte 0%)");
-        serial_write("shell: ping simulate loopback host=");
+    const char *ip = host;
+    if (ci_equal(host, "localhost")) ip = "127.0.0.1";
+    if (!ping_is_ipv4(ip)) {
+        put_line("PING: RESOLUTION DNS NON PRISE EN CHARGE - UTILISER UNE ADRESSE IPv4.");
+        serial_write("shell: ping refused host=");
         serial_write(host);
-        serial_write(" icmp-real=0 count=");
-        serial_write_dec((uint64_t)count);
-        serial_write(" timeout_ms=");
-        serial_write_dec((uint64_t)timeout_ms);
-        serial_write(" ttl="); serial_write_dec((uint64_t)ttl);
-        serial_write(" size="); serial_write_dec((uint64_t)size);
-        serial_write("\n");
-        shell_set_errorlevel(0);
+        serial_write(" reason=dns-unsupported icmp-real=0\n");
+        shell_set_errorlevel(1);
         return;
     }
-    put_line("PING: SIMULATION - RESOLUTION ET ICMP REELS NON IMPLEMENTES.");
-    const char *pre = "Cible non contactee : ";
+    int sent = 0, recv = 0, rmin = 0, rmax = 0, rttl = 0, loop = 0;
+    int r = net_ping_ip(ip, count, timeout_ms, size, ttl, &sent, &recv,
+                        &rmin, &rmax, &rttl, &loop);
+    if (r < 0) {
+        put_line(r == -2 ? "PING: ECHEC - RESEAU NON PRET (PAS DE BAIL)." :
+                           r == -3 ? "PING: ECHEC - ENVOI REFUSE PAR LA CARTE." :
+                                     "PING: ADRESSE INVALIDE.");
+        serial_write("shell: ping refused host=");
+        serial_write(host);
+        serial_write(r == -2 ? " reason=no-network icmp-real=0\n" :
+                              " reason=send-refused icmp-real=0\n");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char line[SHELL_COLS + 1];
+    int n = 0;
+    const char *pre = "PING ";
     for (int i = 0; pre[i] && n < SHELL_COLS; i++) line[n++] = pre[i];
-    for (int i = 0; host[i] && n < SHELL_COLS; i++) line[n++] = host[i];
+    for (int i = 0; host[i] && n < SHELL_COLS - 20; i++) line[n++] = host[i];
+    const char *mid = " : " ;
+    for (int i = 0; mid[i] && n < SHELL_COLS; i++) line[n++] = mid[i];
+    char num[12]; int v = size, vi = 0;
+    if (v == 0) num[vi++] = '0';
+    while (v > 0 && vi < 11) { num[vi++] = (char)('0' + v % 10); v /= 10; }
+    for (int i = vi - 1; i >= 0 && n < SHELL_COLS; i--) line[n++] = num[i];
+    const char *tail = " octets de donnees";
+    for (int i = 0; tail[i] && n < SHELL_COLS; i++) line[n++] = tail[i];
     line[n] = '\0';
     put_line(line);
-    put_line("    Paquets reels envoyes = 0, recus = 0.");
-    serial_write("shell: ping simulate no-network host=");
+    for (int i = 0; i < recv; i++) {
+        char row[SHELL_COLS + 1]; int k = 0;
+        const char *rp = "Reponse de ";
+        for (int j = 0; rp[j] && k < SHELL_COLS; j++) row[k++] = rp[j];
+        for (int j = 0; ip[j] && k < SHELL_COLS - 20; j++) row[k++] = ip[j];
+        const char *rt = " : octets=";
+        for (int j = 0; rt[j] && k < SHELL_COLS; j++) row[k++] = rt[j];
+        int vv = size; char d[12]; int di = 0;
+        if (vv == 0) d[di++] = '0';
+        while (vv > 0 && di < 11) { d[di++] = (char)('0' + vv % 10); vv /= 10; }
+        for (int j = di - 1; j >= 0 && k < SHELL_COLS; j--) row[k++] = d[j];
+        const char *tt = " temps=";
+        for (int j = 0; tt[j] && k < SHELL_COLS; j++) row[k++] = tt[j];
+        vv = rmin < rmax ? rmin : rmax;
+        di = 0; if (vv == 0) d[di++] = '0';
+        while (vv > 0 && di < 11) { d[di++] = (char)('0' + vv % 10); vv /= 10; }
+        for (int j = di - 1; j >= 0 && k < SHELL_COLS; j--) row[k++] = d[j];
+        if (rmin != rmax) {
+            if (k < SHELL_COLS) row[k++] = '-';
+            row[k] = '\0';
+            vv = rmax; di = 0; if (vv == 0) d[di++] = '0';
+            while (vv > 0 && di < 11) { d[di++] = (char)('0' + vv % 10); vv /= 10; }
+            for (int j = di - 1; j >= 0 && k < SHELL_COLS; j--) row[k++] = d[j];
+        }
+        const char *ms = "ms TTL=";
+        for (int j = 0; ms[j] && k < SHELL_COLS; j++) row[k++] = ms[j];
+        vv = rttl; di = 0; if (vv == 0) d[di++] = '0';
+        while (vv > 0 && di < 11) { d[di++] = (char)('0' + vv % 10); vv /= 10; }
+        for (int j = di - 1; j >= 0 && k < SHELL_COLS; j--) row[k++] = d[j];
+        row[k] = '\0';
+        put_line(row);
+    }
+    int lost = sent - recv;
+    int pct = sent > 0 ? lost * 100 / sent : 0;
+    put_line("Statistiques Ping :");
+    serial_write("shell: ping real host=");
     serial_write(host);
-    serial_write(" icmp-real=0 count=");
-    serial_write_dec((uint64_t)count);
+    serial_write(" ip=");
+    serial_write(ip);
+    serial_write(" icmp-real=1 loopback=");
+    serial_write_dec((uint64_t)loop);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)sent);
+    serial_write(" received=");
+    serial_write_dec((uint64_t)recv);
+    serial_write(" lost=");
+    serial_write_dec((uint64_t)lost);
     serial_write(" timeout_ms=");
     serial_write_dec((uint64_t)timeout_ms);
+    serial_write(" ttl=");
+    serial_write_dec((uint64_t)ttl);
+    serial_write(" size=");
+    serial_write_dec((uint64_t)size);
+    serial_write(" rtt_ms=");
+    serial_write_dec((uint64_t)rmax);
+    serial_write(" reply_ttl=");
+    serial_write_dec((uint64_t)rttl);
+    serial_write(" loss_pct=");
+    serial_write_dec((uint64_t)pct);
     serial_write("\n");
-    shell_set_errorlevel(1);
+    shell_set_errorlevel(recv > 0 ? 0 : 1);
 }
 
 /* --- Commandes systeme (lot 3) ------------------------------------------
@@ -8497,6 +9255,8 @@ static void cmd_ping(int argc, const char *const *argv)
 #define REG_SZ 1
 #define REG_EXPAND_SZ 2
 #define REG_DWORD 3
+#define REG_BINARY 4
+#define REG_MULTI_SZ 7
 static char reg_key[REG_MAX][48];
 static char reg_name[REG_MAX][24];
 static char reg_val[REG_MAX][48];
@@ -8508,6 +9268,8 @@ static const char *reg_type_name(int t)
 {
     if (t == REG_DWORD) return "REG_DWORD";
     if (t == REG_EXPAND_SZ) return "REG_EXPAND_SZ";
+    if (t == REG_BINARY) return "REG_BINARY";
+    if (t == REG_MULTI_SZ) return "REG_MULTI_SZ";
     return "REG_SZ";
 }
 
@@ -8516,6 +9278,8 @@ static int reg_type_parse(const char *s)
     if (ci_equal(s, "REG_DWORD")) return REG_DWORD;
     if (ci_equal(s, "REG_EXPAND_SZ")) return REG_EXPAND_SZ;
     if (ci_equal(s, "REG_SZ")) return REG_SZ;
+    if (ci_equal(s, "REG_BINARY")) return REG_BINARY;
+    if (ci_equal(s, "REG_MULTI_SZ")) return REG_MULTI_SZ;
     return 0;
 }
 
@@ -8632,7 +9396,7 @@ static void reg_load_one(const char *hp)
         int t = REG_SZ;
         if (p3 >= 0 && p3 + 1 < en) {
             char tc = buf[p3 + 1];
-            if (tc >= '1' && tc <= '3') t = tc - '0';
+            if (tc >= '1' && tc <= '7') t = tc - '0';
         }
         reg_type[idx] = (uint8_t)t;
     }
@@ -8743,6 +9507,18 @@ static void cmd_reg(int argc, const char *const *argv)
                     row[n++] = (char)(d < 10 ? '0' + d : 'A' + d - 10);
                 }
                 row[n++] = '\n';
+            } else if (t == REG_BINARY) {
+                const char *pre = "hex:";
+                for (int k = 0; pre[k] && n < 130; k++) row[n++] = pre[k];
+                for (int k = 0; reg_val[i][k] && n < 148; k++) row[n++] = reg_val[i][k];
+                row[n++] = '\n';
+            } else if (t == REG_MULTI_SZ) {
+                const char *pre = "hex(7):";
+                for (int k = 0; pre[k] && n < 130; k++) row[n++] = pre[k];
+                row[n++] = '"';
+                for (int k = 0; reg_val[i][k] && n < 148; k++) row[n++] = reg_val[i][k];
+                row[n++] = '"';
+                row[n++] = '\n';
             } else {
                 if (t == REG_EXPAND_SZ) {
                     const char *pre = "hex(2):";
@@ -8759,10 +9535,11 @@ static void cmd_reg(int argc, const char *const *argv)
         vfs_close(fd);
         disk_save();
         put_line("REG: EXPORT TERMINE.");
+        const char *ldest = dest[0] == '/' ? dest + 1 : dest;
         serial_write("shell: reg export ");
         serial_write(key);
         serial_write(" -> ");
-        serial_write(dest);
+        serial_write(ldest);
         serial_write(" count=");
         serial_write_dec((uint64_t)count);
         serial_write(" hive=");
@@ -8841,11 +9618,24 @@ static void cmd_reg(int argc, const char *const *argv)
                 reg_format_u32(u, vv, (int)sizeof vv);
                 vlen = 0; while (vv[vlen]) vlen++;
                 t = REG_DWORD;
+            } else if (p + 4 <= en && ibuf[p] == 'h' && ibuf[p + 1] == 'e' &&
+                       ibuf[p + 2] == 'x' && ibuf[p + 3] == ':') {
+                t = REG_BINARY;
+                p += 4;
+                int qs = p, qe = en;
+                if (qs < en && ibuf[qs] == '"') {
+                    qs++;
+                    qe = qs;
+                    while (qe < en && ibuf[qe] != '"') qe++;
+                }
+                vlen = qe - qs;
+                if (vlen > 47) vlen = 47;
+                for (int i = 0; i < vlen; i++) vv[i] = ibuf[qs + i];
+                vv[vlen] = '\0';
             } else {
                 if (p + 8 <= en && ibuf[p] == 'h' && ibuf[p + 1] == 'e' && ibuf[p + 2] == 'x' &&
-                    ibuf[p + 3] == '(' && ibuf[p + 4] == '2' && ibuf[p + 5] == ')' &&
-                    ibuf[p + 6] == ':') {
-                    t = REG_EXPAND_SZ;
+                    ibuf[p + 3] == '(' && ibuf[p + 5] == ')' && ibuf[p + 6] == ':') {
+                    t = (ibuf[p + 4] == '7') ? REG_MULTI_SZ : REG_EXPAND_SZ;
                     p += 7;
                 }
                 if (p >= en || ibuf[p] != '"') continue;
@@ -8864,8 +9654,9 @@ static void cmd_reg(int argc, const char *const *argv)
         }
         reg_save();
         put_line("REG: IMPORT TERMINE.");
+        const char *lsrc = src[0] == '/' ? src + 1 : src;
         serial_write("shell: reg import ");
-        serial_write(src);
+        serial_write(lsrc);
         serial_write(" count=");
         serial_write_dec((uint64_t)count);
         serial_write(" hive=");
@@ -8944,7 +9735,7 @@ static void cmd_reg(int argc, const char *const *argv)
         if (type_s != NULL) {
             t = reg_type_parse(type_s);
             if (t == 0) {
-                put_line("REG ADD: TYPE INCONNU (REG_SZ, REG_EXPAND_SZ, REG_DWORD).");
+                put_line("REG ADD: TYPE INCONNU (REG_SZ, REG_EXPAND_SZ, REG_DWORD, REG_BINARY, REG_MULTI_SZ).");
                 serial_write("shell: reg add refused - bad /t type\n");
                 shell_set_errorlevel(1);
                 return;
@@ -8962,6 +9753,39 @@ static void cmd_reg(int argc, const char *const *argv)
             }
             reg_format_u32(u, vbuf, (int)sizeof vbuf);
             vn = 0; while (vbuf[vn]) vn++;
+        } else if (t == REG_BINARY) {
+            static const char hx[] = "0123456789ABCDEF";
+            int digits = 0, okb = 1;
+            unsigned char tb[23]; int tn = 0;
+            for (const char *q = val; *q && okb; q++) {
+                char c = *q;
+                if (c == ',' || c == ' ' || c == '\t' || c == '-') continue;
+                int d;
+                if (c >= '0' && c <= '9') d = c - '0';
+                else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+                else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+                else { okb = 0; break; }
+                if (digits == 0) {
+                    if (tn >= 23) { okb = 0; break; }
+                    tb[tn] = (unsigned char)(d << 4);
+                    digits = 1;
+                } else {
+                    tb[tn] |= (unsigned char)d;
+                    tn++;
+                    digits = 0;
+                }
+            }
+            if (!okb || digits != 0 || tn == 0) {
+                put_line("REG ADD: REG_BINARY ATTEND DES OCTETS HEXADECIMAUX (EX. DEADBEEF).");
+                serial_write("shell: reg add refused - bad binary\n");
+                shell_set_errorlevel(1);
+                return;
+            }
+            for (int i = 0; i < tn; i++) {
+                vbuf[vn++] = hx[tb[i] >> 4];
+                vbuf[vn++] = hx[tb[i] & 15];
+            }
+            vbuf[vn] = '\0';
         } else {
             for (; val[vn] && vn < 47; vn++) vbuf[vn] = val[vn];
             vbuf[vn] = '\0';
@@ -12024,6 +12848,9 @@ static int batch_builtin(const char *work)
     if (do_set(work, "batch") || do_setx(work, "batch"))
         return 1;
 
+    if (do_assoc(work, "batch") || do_ftype(work, "batch"))
+        return 1;
+
     if (is_word(work, "rem")) {         /* cmd's comment word, alongside ';'      */
         serial_write("shell: batch remark skipped\n");
         return 1;
@@ -12392,8 +13219,9 @@ static int do_for_f(const char *p, const char *who, int (*exec)(char *line, int 
         for (int i = 0; red[i] && cln < (int)sizeof cl - 1; i++) cl[cln++] = red[i];
         cl[cln] = '\0';
         exec(cl, cln);
-        for (int i = 0; tmpf[i] && i < (int)sizeof path - 1; i++) path[i] = tmpf[i];
-        path[sizeof path - 1] = '\0';
+        int pn = 0;
+        for (int i = 0; tmpf[i] && pn < (int)sizeof path - 1; i++) path[pn++] = tmpf[i];
+        path[pn] = '\0';
         fd = vfs_open(path);
         if (fd < 0) {
             serial_write("shell: ");
@@ -13017,11 +13845,12 @@ static int batch_one(char *work, int len)
     }
 
     /* SET /A contient des operateurs <<, | et & : il ne doit pas passer par
-     * le parseur de tubes et de redirections. */
+     * le parseur de tubes et de redirections.  SET /P, lui, doit passer par
+     * input_begin() pour que `< fichier` lie l'entree avant do_set_p(). */
     if (is_word(work, "set")) {
         const char *sa = work + 3;
         while (*sa == ' ' || *sa == '\t') sa++;
-        if (sa[0] == '/' && (upper(sa[1]) == 'A' || upper(sa[1]) == 'P') &&
+        if (sa[0] == '/' && upper(sa[1]) == 'A' &&
             (sa[2] == ' ' || sa[2] == '\t' || sa[2] == '\0')) {
             batch_builtin(work);
             return 0;
@@ -13498,7 +14327,7 @@ static int bat_collect(const char **pp, struct bat_span *spans, int max,
  * a CALL :label because those are reader control lines and the reader is not
  * the one running them. */
 static int bat_block_lines(struct bat_span *spans, int n,
-                           const struct bat_args *args, int *lines, int echo)
+                           struct bat_args *args, int *lines, int echo)
 {
     char body[BAT_LINE_MAX];
     char work[BAT_LINE_MAX];
@@ -13532,6 +14361,16 @@ static int bat_block_lines(struct bat_span *spans, int n,
 
         int wl = bat_expand(src, work, sizeof work, args);
 
+        if (is_word(work, "shift")) {
+            for (int k = 0; k + 1 < BAT_ARGS; k++)
+                bat_arg_copy(args->v[k], args->v[k + 1]);
+            args->v[BAT_ARGS - 1][0] = '\0';
+            serial_write("shell: batch shift args now %1=");
+            serial_write(args->v[1]);
+            serial_write("\n");
+            continue;
+        }
+
         if (is_word(work, "goto") || bat_call_local(work)) {
             serial_write("shell: batch block refused - a control line inside a block\n");
             put_line("PAS DE GOTO NI DE CALL :LABEL DANS UN BLOC.");
@@ -13564,7 +14403,7 @@ static int bat_block_lines(struct bat_span *spans, int n,
  * running the rest of a body it could not parse is the exact silent hole a
  * refusal exists to prevent. */
 static int bat_block_run(char *cond, const char **pp,
-                         const struct bat_args *args, int *lines, int echo)
+                         struct bat_args *args, int *lines, int echo)
 {
     struct bat_span then_sp[BAT_MAX_LINES];
     struct bat_span else_sp[BAT_MAX_LINES];
@@ -13724,6 +14563,15 @@ static void bat_run_text(const char *path, char *text, const char *name,
         }
 
         int wl = bat_expand(body, work, sizeof work, &args);
+        if (is_word(work, "shift")) {
+            for (int k = 0; k + 1 < BAT_ARGS; k++)
+                bat_arg_copy(args.v[k], args.v[k + 1]);
+            args.v[BAT_ARGS - 1][0] = '\0';
+            serial_write("shell: batch shift args now %1=");
+            serial_write(args.v[1]);
+            serial_write("\n");
+            continue;
+        }
         int is_goto = is_word(work, "goto");
         int is_local = bat_call_local(work);
 
@@ -14189,7 +15037,7 @@ static void prompt_one(char *work, int len)
     if (is_word(work, "set")) {
         const char *sa = work + 3;
         while (*sa == ' ' || *sa == '\t') sa++;
-        if (sa[0] == '/' && (upper(sa[1]) == 'A' || upper(sa[1]) == 'P') &&
+        if (sa[0] == '/' && upper(sa[1]) == 'A' &&
             (sa[2] == ' ' || sa[2] == '\t' || sa[2] == '\0')) {
             batch_builtin(work);
             return;
@@ -14216,7 +15064,8 @@ static void prompt_one(char *work, int len)
     }
 
     if (!do_setlocal(work, "prompt") && !do_endlocal(work, "prompt") &&
-        !do_set(work, "prompt") && !do_setx(work, "prompt") && !do_type(work))
+        !do_set(work, "prompt") && !do_setx(work, "prompt") && !do_type(work) &&
+        !do_assoc(work, "prompt") && !do_ftype(work, "prompt"))
         run_line(work, len, "from the prompt");
     redir_end();
     input_end();

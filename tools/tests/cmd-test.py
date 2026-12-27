@@ -172,8 +172,8 @@ def run_lot3(iso, shot=None):
                 r"shell: schtasks query task=Backup cmd=echo hive=/schtasks\.hive",
                 r"shell: schtasks delete task=Backup hive=/schtasks\.hive",
                 r"shell: net user simulate local-accounts",
-                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0",
-                r"shell: ping simulate no-network host=example\.com icmp-real=0",
+                r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1",
+                r"shell: ping refused host=example\.com reason=dns-unsupported icmp-real=0",
                 r"shell: ipconfig ip ",
                 r"shell: chkdsk readonly vfs-root=ok disk-blocks=not-checked",
                 r"shell: taskkill refused - no such process"):
@@ -186,7 +186,7 @@ def run_lot3(iso, shot=None):
     finally:
         qd._wc_close(proc, mon)
     print("    ok: lot3 -> tasklist, taskkill, reg (add/query/delete), sc query, schtasks, net, "
-          "ping simule, ipconfig reel, chkdsk lecture seule")
+          "ping ICMP reel (loopback), refus DNS explicite, ipconfig reel, chkdsk lecture seule")
 
 
 def run_lot4(iso, shot=None):
@@ -317,8 +317,9 @@ def run_lot5(iso, shot=None):
                 r"shell: reg query HKLM\\Software\\WindClone missing",
                 r"shell: reg import tmp/reg\.reg count=2 hive=/registry\.hive",
                 r"shell: reg query HKLM\\Software\\WindClone /v Owner value=Matt",
-                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0 count=2 timeout_ms=100 ttl=128 size=32",
-                r"shell: ping simulate no-network host=example\.com icmp-real=0 count=3 timeout_ms=1000",
+                r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1 count=2 received=2",
+                r"timeout_ms=100 ttl=128 size=32",
+                r"shell: ping refused host=example\.com reason=dns-unsupported icmp-real=0",
                 r"shell: taskkill /im sleep killed=1",
                 r"shell: batch if true 'echo TASKKILL-IM-OK'"):
             if not re.search(pat, text):
@@ -369,8 +370,8 @@ def run_lot12(iso, shot=None):
         text = read_log(log)[mark:]
         for pat in (
                 r"shell: ipconfig ip ",
-                r"shell: ping simulate loopback host=127\.0\.0\.1 icmp-real=0",
-                r"shell: ping simulate no-network host=example\.com icmp-real=0",
+                r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1",
+                r"shell: ping refused host=example\.com reason=dns-unsupported icmp-real=0",
                 r"shell: net user add name=alice hive=/net\.hive",
                 r"shell: net user add name=bobby hive=/net\.hive",
                 r"shell: net user list count=2 hive=/net\.hive",
@@ -411,7 +412,7 @@ def run_lot12(iso, shot=None):
                 raise SystemExit("cmd-test lot12 reboot: missing proof %r" % pat)
     finally:
         qd._wc_close(proc, mon)
-    print("    ok: lot12 -> ipconfig/ping simules documentes, net user/localgroup persistants, "
+    print("    ok: lot12 -> ipconfig reel, ping ICMP reel, net user/localgroup persistants, "
           "schtasks /run execute la tache reelle apres redemarrage")
 
 
@@ -429,8 +430,8 @@ def run_lot11(iso, shot=None):
                 r"shell: reg add HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
                 r"shell: reg query HKLM\\Software\\WCLot11 /v T3 value=255 hive=/registry\.hive type=REG_DWORD",
                 r"shell: reg add HKCU\\Software\\WCLot11 /v U2 value=16 hive=/registry-hkcu\.hive type=REG_DWORD",
-                r"shell: reg export HKCU\\Software\\WCLot11 -> /tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
-                r"shell: reg import /tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
+                r"shell: reg export HKCU\\Software\\WCLot11 -> tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
+                r"shell: reg import tmp/hkcu11\.reg count=2 hive=/registry-hkcu\.hive",
                 r"shell: reg query HKCU\\Software\\WCLot11 /v U1 value=utilisateur hive=/registry-hkcu\.hive type=REG_SZ",
                 r"shell: reg query HKLM\\Software\\WCLot11 missing",
                 r"shell: batch setx WCL11=user-val",
@@ -478,7 +479,7 @@ def run_lot10(iso, shot=None):
                 r"shell: attrib \+a /tmp/l10/src/sub/c\.txt r=0 s=0 h=0 a=1",
                 r"shell: attrib \+h \+r /tmp/l10/dir1 r=1 s=0 h=1 a=0",
                 r"shell: attrib query /tmp/l10/dir1 r=1 s=0 h=1 a=0",
-                r"shell: xcopy /tmp/l10/src -> /tmp/l10/x1 files=3 e=1 mir=0 date=0",
+                r"shell: xcopy tmp/l10/src -> tmp/l10/x1 files=3 e=1 mir=0 date=0",
                 r"shell: batch if true 'echo XCOPY-E-OK'",
                 r"shell: mirror removed /tmp/l10/x1/extra\.txt",
                 r"shell: robocopy /tmp/l10/src -> /tmp/l10/x1 files=3 e=1 mir=1 date=0",
@@ -709,6 +710,202 @@ def run_lot6(iso, shot=None):
           "reg et schtasks persistants apres redemarrage")
 
 
+def run_lot13a(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot13a")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot13a\n")
+        wait_for(log, r"shell: batch file /tmp/lot13a\.bat", 30, mark)
+        wait_for(log, r"LOT13A-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot13a\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch set BIG=4294967297",
+                r"shell: batch exec 'echo BIG=4294967297'",
+                r"shell: batch set POW=1099511627776",
+                r"shell: batch exec 'echo POW=1099511627776'",
+                r"shell: batch set NEG=-4294967297",
+                r"shell: reg add HKLM\\Software\\WCLot13 /v Bin value=DEADBEEF hive=/registry\.hive type=REG_BINARY",
+                r"shell: reg query HKLM\\Software\\WCLot13 /v Bin value=DEADBEEF hive=/registry\.hive type=REG_BINARY",
+                r"shell: reg add HKLM\\Software\\WCLot13 /v Multi value=un;deux hive=/registry\.hive type=REG_MULTI_SZ",
+                r"shell: reg export HKLM\\Software\\WCLot13 -> tmp/lot13\.reg count=2",
+                r"shell: reg import tmp/lot13\.reg count=2 hive=/registry\.hive",
+                r"shell: findstr pattern=\"\^a\{3,4\}\$\" matches=2",
+                r"shell: batch if true 'echo FINDSTR-BOUNDS-OK'",
+                r"shell: xcopy tmp/l13/src -> tmp/l13/dst files=1 e=1 mir=0 date=0 attr=1 a=0 m=0",
+                r"shell: attrib query /tmp/l13/dst/f\.txt r=1 s=1 h=1 a=1",
+                r"shell: xcopy tmp/l13/m\.txt -> tmp/l13/mcopy\.txt files=1 e=0 mir=0 date=0 attr=1 a=1 m=1",
+                r"shell: attrib query /tmp/l13/m\.txt r=0 s=0 h=0 a=0",
+                r"shell: attrib query /tmp/l13/mcopy\.txt r=0 s=0 h=0 a=1",
+                r"shell: batch if true 'echo XCOPY-M-OK'",
+                r"shell: xcopy tmp/l13/s\.txt -> tmp/l13/scopy\.txt files=0 e=0 mir=0 date=0 attr=1 a=1 m=0",
+                r"shell: batch if true 'echo XCOPY-A-SKIP-OK'",
+                r"icmp: echo reply from 10\.0\.2\.2 seq 1 ttl \d+ bytes 32 rtt_ms \d+ loopback=0",
+                r"shell: ping real host=10\.0\.2\.2 ip=10\.0\.2\.2 icmp-real=1 loopback=0 count=1 received=1",
+                r"icmp: echo reply from 127\.0\.0\.1 seq 1 ttl \d+ bytes 40 rtt_ms \d+ loopback=1",
+                r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1 count=1 received=1",
+                r"shell: ping refused host=example\.com reason=dns-unsupported icmp-real=0",
+                r"shell: batch if true 'echo PING-DNS-REFUSED-OK'",
+                r"LOT13A-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot13a: missing proof %r" % pat)
+        for wrong in (r"PING-GW-WRONG", r"PING-LOOP-WRONG", r"COMP-SAME-WRONG"):
+            if re.search(r"shell: batch exec 'echo " + wrong, text):
+                raise SystemExit("cmd-test lot13a: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot13a.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot13a -> set /a 64 bits, reg REG_BINARY/REG_MULTI_SZ + export/import, "
+          "findstr {n,m}, xcopy attributs (r/s/h/a), ping ICMP reel 10.0.2.2 + loopback noyau")
+
+
+def run_lot13b(iso, shot=None):
+    disk = qd._fresh_disk("cmdtest-lot13b")
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot13b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot13b\n")
+        wait_for(log, r"shell: batch file /tmp/lot13b\.bat", 30, mark)
+        wait_for(log, r"LOT13B-TERMINE", 120, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: comp a=tmp/l13b/a\.txt b=tmp/l13b/b\.txt identical=1 bytes=\d+",
+                r"shell: comp a=tmp/l13b/a\.txt b=tmp/l13b/c\.txt identical=0 offset=1",
+                r"shell: batch if true 'echo COMP-DIFF-OK'",
+                r"shell: tar -cf /tmp/l13b/archive\.tar -C /tmp/l13b a\.txt b\.txt",
+                r"proc: spawned /bin/tar as pid \d+",
+                r"shell: batch if true 'echo TAR-EXTRACT-OK'",
+                r"shell: where name=tar path=/bin/tar found=1",
+                r"shell: where name=lot13b\.bat path=/tmp/lot13b\.bat found=1",
+                r"shell: where name=introuvable_xyz total=0",
+                r"shell: batch if true 'echo WHERE-MISS-OK'",
+                r"shell: tree tmp/l13b dirs=1 files=6",
+                r"shell: fc exited with 0",
+                r"shell: timeout seconds=1",
+                r"shell: batch exec 'echo TIMEOUT-OK'",
+                r"shell: batch assoc set key=\.wind value=WindDoc",
+                r"shell: batch assoc query key=\.wind value=WindDoc",
+                r"shell: batch ftype set key=WindDoc value=txtpad\.exe %1",
+                r"shell: batch ftype query key=WindDoc value=txtpad\.exe %1",
+                r"shell: batch exec 'echo ASSOC-FTYPE-SET-OK'",
+                r"LOT13B-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot13b: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot13b.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    time.sleep(0.5)
+    proc, mon, W, H, log = _open_cmd_disk(iso, disk, "lot13b2")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot13b2\n")
+        wait_for(log, r"LOT13B2-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch assoc query key=\.wind value=WindDoc",
+                r"shell: batch ftype query key=WindDoc value=txtpad\.exe %1",
+                r"shell: batch assoc delete key=\.wind",
+                r"shell: batch if true 'echo ASSOC-DEL-OK'",
+                r"shell: batch ftype delete key=WindDoc",
+                r"LOT13B2-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot13b reboot: missing proof %r" % pat)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot13b -> tar reel (/bin/tar cree/liste/extrait), where, comp, tree, fc, "
+          "timeout /t 1 reel, start, assoc/ftype persistants apres redemarrage")
+
+
+def run_lot13c(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot13c")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot13c\n")
+        wait_for(log, r"shell: batch file /tmp/lot13c\.bat", 30, mark)
+        wait_for(log, r"LOT13C-TERMINE", 90, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch call :SHOW -> line \d+",
+                r"shell: batch exec 'echo SHOW0=lot13c SHOW1=A1'",
+                r"shell: batch exec 'echo AVANT=global ARG='",
+                r"shell: batch setlocal depth 1",
+                r"shell: batch exec 'echo DANS=local'",
+                r"shell: batch shift args now %1=deux",
+                r"shell: batch exec 'echo SUB1=un SUB2=deux'",
+                r"shell: batch exec 'echo AFTER-SHIFT=deux trois'",
+                r"shell: batch if true 'echo SHIFT-OK'",
+                r"shell: batch endlocal depth 0",
+                r"shell: batch exec 'echo HORS=global'",
+                r"shell: delayed expansion on",
+                r"shell: batch set N=6",
+                r"shell: batch exec 'echo DELAYED=6'",
+                r"shell: batch exec 'echo DELAYED-OFF='",
+                r"shell: batch call :OUTER -> line \d+",
+                r"shell: batch exec 'echo INNER-OK'",
+                r"shell: batch exec 'echo OUTER-RETURN'",
+                r"shell: batch ran \d+ commands from /tmp/lot13c\.bat",
+                r"LOT13C-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot13c: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot13c.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot13c -> setlocal/endlocal (variables, delayed expansion), shift de %1..%9, "
+          "call :label imbrique et retour, !var! dans une boucle")
+
+
+def run_lot13d(iso, shot=None):
+    import subprocess
+    import tempfile
+    www = "/tmp/wc-curl-www"
+    os.makedirs(www, exist_ok=True)
+    with open(os.path.join(www, "curl.txt"), "w") as fh:
+        fh.write("bonjour-curl\n")
+    srv = subprocess.Popen([sys.executable, "-m", "http.server", "8080", "--bind", "127.0.0.1", "--directory", www],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.8)
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot13d")
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot13d\n")
+            wait_for(log, r"shell: batch file /tmp/lot13d\.bat", 30, mark)
+            wait_for(log, r"LOT13D-TERMINE", 120, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"shell: curl url=http://10\.0\.2\.2:8080/curl\.txt http=200 bytes=13 ok=1 secure=0 file=/tmp/l13curl\.txt timeout=0",
+                    r"shell: batch if true 'echo CURL-FILE-OK'",
+                    r"shell: findstr pattern=\"bonjour-curl\" matches=1",
+                    r"shell: batch if true 'echo CURL-BODY-OK'",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/absent\.txt http=404 bytes=\d+ ok=0",
+                    r"shell: batch if true 'echo CURL-404-OK'",
+                    r"LOT13D-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot13d: missing proof %r" % pat)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-cmd-lot13d.png")
+            if shot:
+                mon.shot(shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except Exception:
+            srv.kill()
+    print("    ok: lot13d -> curl HTTP reel via net_start_fetch (200 + fichier ecrit, 404 -> errorlevel 1)")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -722,6 +919,10 @@ SCENARIOS = {
     "lot10": run_lot10,
     "lot11": run_lot11,
     "lot12": run_lot12,
+    "lot13a": run_lot13a,
+    "lot13b": run_lot13b,
+    "lot13c": run_lot13c,
+    "lot13d": run_lot13d,
 }
 
 
