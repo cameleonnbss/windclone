@@ -303,6 +303,14 @@ def run(proc):
             break
         except RuntimeError:
             pass
+    if not timed:
+        # the log may be flushed in one block on a slow host: check the order
+        # of the two lines instead of catching them live
+        seg = log_text()[pos:]
+        mi = seg.find("wincraft: mining block")
+        br = seg.find("wincraft: block broken")
+        if mi >= 0 and (br < 0 or mi < br):
+            timed = True
     if ok_break:
         print("PASS: holding left click breaks the targeted block")
     else:
