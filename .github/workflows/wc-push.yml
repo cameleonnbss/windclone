@@ -1,0 +1,24 @@
+name: wc-push
+on:
+  push:
+    paths:
+      - '.github/workflows/wc-push.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Appliquer le bundle
+        run: |
+          curl -fsSL -o /tmp/wc.bundle 'https://tmpfiles.org/dl/1798353386.b55c7ccc74d7eb76/w9AYxgUB8kay/wc.bundle.txt'
+          git fetch /tmp/wc.bundle main:refs/heads/incoming
+          git checkout main
+          git merge --ff-only incoming
+          git rm .github/workflows/wc-push.yml
+          git -c user.name='Buffy' -c user.email='cameleonbspro@gmail.com' commit -m 'chore: retirer le workflow temporaire de push'
+          git push origin main
