@@ -10,7 +10,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, textures 16×16 procédurales (torche, eau et lave animées, portes), joueur, collisions, mobs, sons PCM synthétisés (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 16×16 du pack Rosources (`wctex_data.h`), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures 16×16 (56 tuiles, eau, lave, torche, 7 objets), sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, inventaire (panneau 352×332, grille 3×9 puis barre rapide, panneau de recettes 294 px), établi, coffre, four, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
 | `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
@@ -327,6 +328,19 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 - Sauvegarde : `/Users/user/WinCraft/world.wcd` (monde, joueur, inventaire,
   coffre, blocs modifiés) et `/Users/user/WinCraft/options.ini` (distance de
   rendu, son, sensibilité, champ de vision).
+
+## Textures
+
+Depuis 0.1.621, les textures 16×16 des blocs, de l'eau et de la lave animées,
+de la torche et des icônes d'objets viennent du pack libre **Rosources** de
+Richie Bendall (CC0 1.0, https://github.com/bshuler/Rosources). Les PNG
+d'origine sont dans `resources/games/wincraft/textures/` ; les faces du coffre
+sont recomposées depuis `entity/chest/normal.png` du pack. Au démarrage,
+`gen_textures()` recopie ces tableaux (`wctex_data.h`, généré par
+`tools/assets/mkwctex.py`) dans `tex_atlas`, `water_anim`, `lava_anim`,
+`torch_anim` et `item_tex` ; le fond du menu titre réutilise la terre du pack.
+Restent dessinés par programme : les sprites des mobs, le nuage, le panorama
+du menu titre, la main du joueur et le ciel.
 
 ## Sons
 

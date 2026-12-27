@@ -8,13 +8,13 @@ WindClone est publié sous licence MIT (voir `LICENSE`). Ce fichier liste les
 WinCraft est un jeu original de WindClone. Il s'inspire des mécaniques de jeu
 de survie voxel (blocs, fabrication, mobs, jour/nuit) mais **aucun fichier de
 Mojang ou de Microsoft n'est utilisé** : ni texture, ni son, ni code, ni nom de
-fichier d'asset. Tous les contenus sont générés par notre propre code.
+fichier d'asset. Le code du jeu est le nôtre ; les textures viennent du pack libre Rosources (CC0 1.0) et les sons de banques CC0 (voir ci-dessous).
 
 | Contenu | Origine | Licence |
 | --- | --- | --- |
 | Code du moteur (`src/kernel/ui/games/wincraft.c`), du monde, du rendu, des mobs, du son et de la sauvegarde | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Interface et écrans (`src/kernel/ui/games/wincraft_ui.cpp`), règles (`src/kernel/include/wincraft_logic.hpp`) | Équipe WindClone, écrit pour ce dépôt | MIT |
-| Textures 16×16 (47 tuiles : herbe, terre, pierre, sable, bois, feuilles, minerais, table, four, coffre, torche, verre, brique, neige, glace, cactus, laine, livres, TNT, citrouille…, portes haut et bas ; plus les images animées de la torche (4), de l'eau (8) et de la lave (8)) | Générées par programme au démarrage (`gen_textures` dans `wincraft.c`) ; créations originales, aucun fichier de texture de Mojang | MIT |
+| Textures 16×16 des blocs, eau et lave animées (8 images chacune), torche et icônes d'objets (16×16) | Pack **Rosources** de Richie Bendall (bshuler), https://github.com/bshuler/Rosources, commit `34750d94` ; fichiers PNG 16×16 d'origine dans `resources/games/wincraft/textures/` (le coffre est recomposé depuis `entity/chest/normal.png` du pack), copiés dans les tableaux du noyau par `tools/assets/mkwctex.py` ; licence CC0 1.0 (`resources/games/wincraft/LICENCE-Rosources.txt`, `resources/games/wincraft/NOTICE.md`) | CC0 1.0 |
 | Sprites des mobs (creeper, zombie, squelette, araignée, vache, cochon, poule, mouton, villageois) | Générés par programme (`build_mob_sprites` dans `wincraft.c`) | MIT |
 | Icônes d'objets et de blocs, panorama défilant du menu titre (512×256), carte des nuages | Générées par programme dans `wincraft.c` | MIT |
 | Bruitages : casser, poser, dégât, explosion, fabrication, clic, mob, manger, flèche, ouverture et fermeture de porte et de coffre, pas par matière (herbe, pierre, sable, gravier, bois, neige, laine) | Synthèse PCM 8 bits par programme, à 8 000 Hz (`sfx_synth` et `sfx_defs` dans `wincraft.c`) ; créations originales, aucun échantillon de Mojang | MIT |

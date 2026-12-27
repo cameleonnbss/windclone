@@ -4,6 +4,24 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : textures du pack Rosources (0.1.621)
+
+- Projet : **Rosources** — https://github.com/bshuler/Rosources (branche
+  `development`, commit `34750d94af81dedf25aab2642b97da24f494e12e`).
+- Auteur : Richie Bendall (GitHub `bshuler`).
+- Licence exacte : **CC0 1.0 Universal** (domaine public), texte du dépôt dans
+  `resources/games/wincraft/LICENCE-Rosources.txt` (fichier `LICENCE`
+  d'origine), renonciation aux droits d'auteur et licence perpétuelle,
+  mondiale, gratuite et sans condition.
+- Fichiers WindClone : `resources/games/wincraft/textures/*.png` (56 tuiles de
+  blocs, eau et lave animées, torche, 7 icônes d'objets, 16×16 chacun ;
+  `chest_front/side/top.png` recomposés depuis `entity/chest/normal.png` du
+  pack pour en faire des faces 16×16), `resources/games/wincraft/NOTICE.md`,
+  tableaux générés `src/kernel/ui/games/wctex_data.h` par
+  `tools/assets/mkwctex.py`, et `gen_textures()` de
+  `src/kernel/ui/games/wincraft.c` qui les charge.
+- Trailer de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
+
 ## Outils Unix repris de toybox (0.1.614 et 0.1.617)
 
 - Projet : **toybox 0.8.12** — https://landley.net/toybox
