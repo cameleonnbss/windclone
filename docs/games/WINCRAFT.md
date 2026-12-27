@@ -15,7 +15,7 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
 | `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/ui/games/wcfont.c/.h` |
 | `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
-| `src/kernel/include/wincraft_items.h` | C | Identifiants des blocs (44 blocs plus l'air, dont 4 moitiés de porte), des 7 objets (52 identifiants au total), des écrans et des actions |
+| `src/kernel/include/wincraft_items.h` | C | Identifiants des blocs (48 blocs plus l'air : 4 moitiés de porte, 4 torches murales), des 7 objets (56 identifiants au total), des écrans et des actions |
 | `src/kernel/include/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
 | `src/kernel/include/wincraft_caves.h` | C | Étape 14 : règles pures des grottes (cavernes + tunnels, plafond fermé, lave sous Y ≤ 7), minerais par profondeur (charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant Y ≤ 8) et niveau d'émission des sources de lumière, partagées jeu / test hôte |
 | `tests/cxx/wincraft_caves_test.cpp` | C++ | Test hôte des grottes, minerais et lumière (77 vérifications) |
@@ -100,6 +100,47 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
   `wincraft: door opened` / `door closed` ; casser une moitié casse la porte
   entière et rend une porte.
 
+### Finitions du rendu (lot 0.1.593)
+
+- **Torche de mur** : quatre blocs de plus (`WC_B_TORCH_PX`, `_NX`, `_PZ`,
+  `_NZ` ; 49 blocs avec l'air, 56 objets), posés quand on clique une face
+  latérale avec une torche ; un clic sur le sol ou le plafond pose la torche
+  libre. Le bloc posé retient le voisin qui porte la torche : la normale de la
+  face cliquée pointe vers la case de pose, le mur est du côté opposé. Rendu
+  (`draw_torch(kind)`) : le même sprite découpé face à la caméra, dont l'axe
+  est la torche. Au sol, quad vertical de 12/16 de bloc ancré au bas de la
+  case (encre 0,70 bloc : la torche isolée garde son rendu face caméra, plus
+  courte qu'avant) ; sur un mur, le quad part du centre de la case décalé de
+  2/16 vers le mur, à 1/16 au-dessus du sol, monte de 11/16 et avance de 4/16 :
+  le haut du bâton touche la face du mur, la flamme est au-dessus. Les torches
+  murales émettent la même lumière 14 (`wc_light_emit`), retombent en torche
+  au cassage et sont dessinées par les listes `chunk_torch` (3 bits de plus
+  pour le genre). Sauvegarde version 4 (`WCW2`, mot 4) : les sauvegardes
+  version 3 sont converties à la lecture (`wcui_import_old`) car les
+  identifiants d'objets non-blocs ont glissé de quatre places.
+- **Eau et lave** : les faces de liquide sont triées par profondeur le long de
+  l'axe de visée (produit scalaire avec le vecteur avant de la caméra, au lieu
+  de la distance euclidienne), du plus loin au plus près. `view_lzb` retient
+  par pixel la profondeur de la dernière face de liquide mélangée : une face
+  qui arriverait derrière une face déjà mélangée est refusée, donc un liquide
+  lointain n'est jamais dessiné par-dessus un liquide proche, même si le tri
+  se trompe. Le z-buffer des blocs n'est pas touché (le contour de la cible et
+  les mobs restent visibles à travers l'eau). Deux cases du même liquide n'ont
+  pas de face entre elles (`face_transparent`) et à la frontière eau/lave une
+  seule face reste, côté eau. Capture de lave : `captures/wincraft-25-lave.png`.
+- **Porte, face arrière** : le quad unique échange ses coordonnées U quand la
+  caméra est du côté arrière (plan x pour une porte fermée, plan z pour une
+  porte ouverte) : panneaux, fenêtre et poignée gardent leur vrai sens des
+  deux côtés, plus d'image en miroir.
+- **Pas par matière (compléments)** : quatre voix de plus dans `sfx_defs` :
+  `step_planks` (planches, coup mat creux), `step_brick` (briques et grès,
+  claquement sec et bref), `step_glass` (verre et glace, tintement clair),
+  `step_dirt` (terre, sourd et doux).
+- **Pose d'un bloc contre soi** : le test « dans le joueur » compare la boîte
+  réelle du joueur (0,6 de large) à la case (`cell_hits_player`) au lieu de la
+  plage de cases touchées : une case qui ne touche que le coin de la boîte
+  n'est plus refusée, et une porte ne se ferme plus sur le joueur par erreur.
+
 ### Interface et police
 
 Tout le texte de l'interface utilise une police pixel sur grille de 8 px
@@ -110,18 +151,27 @@ viennent de `resources/fonts/Minecraft.otf` (Idrees Hassan, SIL OFL 1.1),
 rastérisés en 1 bit par `tools/assets/mkwcfont.py` ; il n'y a aucun appel à la police
 Selawik (texte d'interface `gfx_text_ui*`) dans `wincraft_ui.cpp`.
 
-Capitales accentuées (lot 0.1.591) : chaque glyphe occupe 12 lignes
-(`WC_FONT_ROWS`, ligne `r` = ligne `r - WC_FONT_TOP` de la cellule de 9
-lignes, `WC_FONT_TOP` = 3). Les 3 lignes au-dessus de la cellule portent ce
-que la police dessine au-dessus des capitales : À Â Ä É È Ê Ë Î Ï Ô Ö Ù Û Ü
-et Œ, œ. La police libre dessine une capitale accentuée une ligne plus bas que
-la capitale simple ; le générateur la remonte d'une ligne pour que le corps de
-la lettre reste sur les lignes 1..6 et que seul l'accent dépasse. Le contrôle
-par glyphe du générateur compare 169 glyphes sans écart ; l'interface
-(`wct_px`, `wct`, `wct_rot`) lit 12 lignes et décale de `WC_FONT_TOP`. Textes
-accentués : « VOUS ÊTES MORT », « Réapparaître », « Échap », « Établi (3×3) »,
-« À cuire », « Sensibilité souris », « Grès », « Bûche de chêne », « Épée en
-bois », « Bibliothèque », « Bâtons », noms des essences de bois. Les noms
+Capitales accentuées (lots 0.1.591 puis 0.1.593) : chaque glyphe occupe 12
+lignes (`WC_FONT_ROWS`, ligne `r` = ligne `r - WC_FONT_TOP` de la cellule de 9
+lignes, `WC_FONT_TOP` = 3). La police libre dessine chaque capitale accentuée
+une ligne plus bas que la capitale simple (corps sur les lignes 2..7, accent
+au-dessus) ; le générateur reconstruit les 26 capitales accentuées comme dans
+le jeu : le corps perd une de ses deux lignes de hampe identiques (E, A, I,
+O, U, C…) et occupe les lignes 2..6, l'accent les lignes 0..1 (le rond de Å
+est ramené sur deux lignes). Le bas de la lettre est sur la ligne de base des
+capitales (ligne 6) et plus rien ne dépasse au-dessus de la ligne 0 ; seuls
+Œ/œ (ligature haute), þ et ÿ (dessinés plus haut par la police) restent comme
+la police les dessine. Contrôle du générateur : 163 glyphes identiques au
+rendu de la police, 0 écart, 26 capitales reconstruites, aucune encre
+au-dessus de la ligne 0 hors Œ/œ/þ/ÿ ; le générateur refuse d'écrire la police
+sinon. L'interface (`wct_px`, `wct`, `wct_rot`) lit 12 lignes et décale de
+`WC_FONT_TOP`. Les chaînes de l'interface sont en UTF-8 et lues comme telles
+(`wct_next`) : un « É » (deux octets) donne le glyphe U+00C9 et non deux
+glyphes « Ã » + « ‰ » comme en 0.1.592 (défaut corrigé, visible sur les
+captures de l'époque : « VOUS ÃTES MORT », « Ã‰tabli (3×3) »). Textes accentués : « VOUS ÊTES MORT », « Réapparaître »,
+« Échap », « Établi (3×3) », « À cuire », « Sensibilité souris », « Grès »,
+« Bûche de chêne », « Épée en bois », « Bibliothèque », « Bâtons », noms des
+essences de bois. Les noms
 journalisés `Torche`, `Coffre`, `Four` restent sans accent.
 
 L'interface suit l'échelle 2 de Minecraft (1 pixel d'interface = 2 pixels
@@ -208,7 +258,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
   ciel atténuée la nuit, mobs éclairés par leur case ; recalcul local (marge
   de 16 blocs) après pose, casse ou explosion. Journal à la pose d'une
   torche : `wincraft: torch light 14 at x,y,z`.
-- 44 blocs (dont la lave des grottes et les 4 moitiés de porte), 47 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
+- 48 blocs (dont la lave des grottes, les 4 moitiés de porte et les 4 torches murales), 47 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
 - Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 240 s.
   Lave dans les grottes, panorama 512×256 défilant derrière le menu titre.
 - Kit de départ : 7 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
@@ -262,11 +312,13 @@ créations originales (voir `CREDITS.md`). Chaque bruitage écrit
 
 - **Pas par matière** : un pas tous les 1,75 bloc parcouru sur le sol (et en
   courant), choisi d'après le bloc sous les pieds (`step_sound`) :
-  `step_grass` (herbe, terre grasse, feuilles, fleurs, herbe haute),
-  `step_stone` (pierre, cobblestone, minerais, briques, four, verre, bedrock,
-  pierre moussue), `step_sand` (sable), `step_gravel` (gravier, terre),
-  `step_wood` (bûches, planches, établi, coffre, bibliothèque, TNT,
-  citrouille, grès, portes), `step_snow` (neige, glace), `step_wool` (laine,
+  `step_grass` (herbe, herbe haute, fleurs, feuilles des quatre essences),
+  `step_stone` (pierre, cobblestone, minerais, bedrock, four, pierre
+  moussue), `step_brick` (briques, grès : claquement sec), `step_glass`
+  (verre, glace : tintement bref), `step_sand` (sable), `step_dirt` (terre :
+  sourd et doux), `step_gravel` (gravier), `step_snow` (neige),
+  `step_wood` (bûches, établi, coffre, bibliothèque, TNT, citrouille,
+  portes), `step_planks` (planches : coup mat creux), `step_wool` (laine,
   cactus). Un pas ne coupe pas la musique : il emprunte brièvement la seule
   voix audio, la musique reprend à l'image suivante.
 - **Porte** : `door_open` (grincement) et `door_close` (sourd) au clic droit.
@@ -331,6 +383,16 @@ leurs sons, plus `sfx hurt` si le joueur est touché), quitte,
 puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
 écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.
 
+Résultat sur l'ISO 0.1.593 finale (2026-12-27, deux passes) : 78 PASS / 2 échecs,
+puis 79 PASS / 1 échec (`wincraft-test: 1 failure(s)`). L'échec des deux passes
+est la mesure de cadence au démarrage (`frame rate below 20 fps`, il faut 3
+échantillons ≥ 20 fps) : l'hôte partagé donnait 14 à 20 images/s à ce moment
+(la passe verte 0.1.592 en avait 18 à 23). Une sonde A/B sur le même hôte
+(0.1.591 puis 0.1.593, même scène Solo) donne des cadences équivalentes
+(≈ 18-22 contre ≈ 19-23 images/s) : pas de régression de cadence due au lot.
+L'autre échec de la première passe (essences d'arbres : graine sans chêne dans
+l'échantillon, 19 arbres sur 20 requis) n'est pas réapparu à la seconde.
+
 ## Captures
 
 Les captures d'écran sont la zone cliente 818×581 de la fenêtre WinCraft,
@@ -353,6 +415,22 @@ capitales accentuées).
 Nouvelles captures du lot 0.1.591 : [torche en volume](captures/wincraft-21-torche.png),
 [porte posée et fermée](captures/wincraft-22-porte.png), et les écrans après la passe « rendu net »
 (0.1.579 → 0.1.584) :
+
+Captures du lot 0.1.593 (prises dans QEMU sur l'ISO 0.1.593 finale) :
+
+| Torche murale inclinée contre un mur | Torche au sol, debout |
+| --- | --- |
+| ![torche de mur](captures/wincraft-23-torche-mur.png) | ![torche au sol](captures/wincraft-24-torche-sol.png) |
+
+![lave au fond d'une grotte noyée](captures/wincraft-25-lave.png)
+
+Lave : le joueur a creusé vers le bas jusqu'à y≈8 et est tombé dans une grotte
+noyée ; la lave (blocs à motif orange) apparaît au fond, à travers la teinte
+bleue de l'eau et le brouillard. C'est la première fois que la lave est vue à
+l'écran. Textes accentués après la lecture UTF-8 (défaut corrigé dans ce lot) :
+[établi](captures/wincraft-26-accentes.png) (« Établi (3×3) », « Bâtons », « Épée en bois »)
+et [four](captures/wincraft-27-four-accentue.png) (« À cuire »). En 0.1.592 les
+mêmes écrans affichaient « Ã‰tabli (3×3) », « BÃ¢tons », « Ã€ cuire ».
 
 | Avant (0.1.579) | Après (0.1.584) |
 | --- | --- |
