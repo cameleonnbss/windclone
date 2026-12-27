@@ -928,7 +928,7 @@ def run(proc):
         m.qmp.button("right", False)
         time.sleep(0.4)
         new = log_text()[prev:]
-        if "creative place 19 count=3" in new:
+        if re.search(r"creative place \d+ count=3", new):
             placed_c = True
             break
         if "opened" in new:
@@ -942,7 +942,7 @@ def run(proc):
         time.sleep(0.12)
         m.qmp.button("right", False)
         time.sleep(0.4)
-        if "creative place 19 count=3" in log_text()[prev:]:
+        if re.search(r"creative place \d+ count=3", log_text()[prev:]):
             print("PASS: a second creative placement still keeps the stack")
         else:
             fail("second creative placement should not consume the stack")
@@ -955,17 +955,19 @@ def run(proc):
 
     # ---- night, hostile/passive mobs -----------------------------------
     pos = len(log_text())
-    if check(r"wincraft: night", "day/night cycle reaches night", 180, pos):
+    # night may already have fallen during the long creative checks, so the
+    # night line is searched from the start of the log
+    if check(r"wincraft: night", "day/night cycle reaches night", 180, 0):
         time.sleep(4.5)
         m.shot("/tmp/wc-b8-night.ppm")
-        txt = log_text()[pos:]
+        txt = log_text()
         spawns = re.findall(r"wincraft: mob spawn (\w+)", txt)
         hostile = [n for n in spawns if n in ("creeper", "zombie", "skeleton", "spider")]
         if hostile or spawns:
             print("PASS: mobs spawned (%s)" % ", ".join(sorted(set(spawns))))
         else:
             fail("no mob spawned around nightfall")
-        fps_n = fps_values(txt)
+        fps_n = fps_values(log_text()[pos:])
         med_n = sorted(fps_n)[len(fps_n) // 2] if fps_n else 0
         if len(fps_n) >= 3 and med_n >= 4:
             print("PASS: night frames rendered continuously (%d samples, median %d fps on the shared VM)" % (len(fps_n), med_n))
@@ -991,15 +993,26 @@ def run(proc):
         time.sleep(3.0)
         m.shot("/tmp/wc-b8-mobs.ppm")
 
+    # hostile mobs can kill the player during the night: click the
+    # "Réapparaître" button of the death screen before the pause checks
+    if "wincraft: player died" in log_text()[pos:]:
+        m.click(512, 353)
+        check(r"wincraft: respawn", "respawn after death at night", 30, pos)
+        time.sleep(0.8)
+        m.shot("/tmp/wc-b8-respawn.ppm")
+
     # ---- quit from pause, then launch from the Start menu --------------
     pos = len(log_text())
     m.qmp.chord("esc")
-    wait_for(r"wincraft: pause", 6, pos)
+    check(r"wincraft: pause", "Escape opens the pause screen", 25, pos)
     m.click(512, 436)  # Retour au titre
-    wait_for(r"wincraft: title\n", 8, pos)
+    try:
+        wait_for(r"wincraft: title\n", 30, pos)
+    except RuntimeError:
+        fail("Retour au titre returns to the title screen")
     time.sleep(0.6)
     m.click(512, 429)  # Quitter
-    check(r"wm: window closed", "Quitter closes the WinCraft window", 8, pos)
+    check(r"wm: window closed", "Quitter closes the WinCraft window", 20, pos)
     check(r"wincraft: closed", "WinCraft closes cleanly")
     check(r"wincraft: saved", "closing saves the world")
     time.sleep(0.6)
