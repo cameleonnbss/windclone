@@ -228,13 +228,10 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   les noms longs au-delà de 79 caractères sont tronqués dans le chemin passé
   au corps de la boucle.
 - `for /f` sur commande exécute la commande de façon synchrone et passe par
-  `/tmp/_forf.tmp` (taille de lecture 4096 octets) ; il n'y a pas de `usebackq`
-  ni de capture d'un pipe complet.
-- `attrib` n'implémente pas `+A` (archive), ni la récursion `/s` réelle, ni
-  les lecteurs FAT/exe externe.
-- `reg` n'est pas le format binaire de Windows (`NTUSER.DAT`) et ne gère ni
-  `HKCU` isolé par utilisateur, ni types `REG_DWORD`/`REG_BINARY`, ni
-  `regedit`, ni suppression d'une clé entière (seulement des valeurs).
+  `/tmp/_forf.tmp` (taille de lecture 4096 octets) ; `usebackq` et les options
+  sont livrés au lot 7 (0.1.598) ci-dessous.
+- `attrib` +A, /S et /D sont livrés au lot 10 (0.1.601) ci-dessous (pas de FAT).
+- `reg` n'est pas le format binaire de Windows (`NTUSER.DAT`) ; types et ruche HKCU séparée livrés au lot 11 (0.1.602) ci-dessous, pas de `REG_BINARY` ni de suppression de clé entière.
 - `ping` reste une simulation : pas de vrai ICMP, pas de temporisation réelle
   entre les réponses, pas de résolution DNS.
 - `taskkill /im` compare le nom de base exact (sensible à la casse comme
@@ -244,3 +241,86 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 - Les variables `set` sont partagées entre scripts appelés par `call`
   (pas d'environnement séparé sans `setlocal`), et `setlocal`/`endlocal`
   restaurent aussi le dossier courant (4 niveaux).
+
+
+## Lot 7 — `for` complet et expansion retardée (0.1.598)
+
+- `for /f` : `usebackq`, `delims=` (vide = aucun délimiteur), `tokens=`,
+  `skip=N`, `eol=c` (défaut `;`), source `"fichier"`, `'commande'` ou
+  `` `commande` `` (usebackq).
+- `for /r`, `for /l`, `for %%i in (liste)` et modificateurs `%~nx<var>`,
+  `%~dp<var>`, `%~fs<var>` (chemin complet préfixé par le lecteur).
+- `setlocal enabledelayedexpansion` / `disabledelayedexpansion` et `!var!`
+  dans le corps des boucles. Preuve : `rootfs/tmp/lot7.bat`, scénario QEMU
+  `lot7` vert, capture `captures/cmd-lot7.png`.
+
+## Lot 8 — `set /a`, conditions, `goto`, `call`, `exit /b` (0.1.599)
+
+- `set /a` : `+ - * / %`, parenthèses, `<< >> & | ^ ~ !`, virgule, variables
+  en hexadécimal `0x...` et littéraux hexadécimaux. La ligne `set /a` est
+  soustraite au parseur de tubes/redirections (les opérateurs `| & <<`).
+- `if exist`, `if defined`, `if errorlevel`, `if not`, `else`, comparaisons
+  `==`, `equ/neq/lss/leq/gtr/geq`.
+- `goto :label` fonctionne depuis un `if`, un `for` ou un bloc ; `call :label`
+  avec paramètres ; `call autre.bat` rend la main ; `exit /b N` dans un
+  sous-programme revient à l'appelant avec `errorlevel` N, sinon termine le
+  script. Preuves : `rootfs/tmp/lot8.bat`, `rootfs/tmp/lot8sub.bat`, scénario
+  `lot8` vert, capture `captures/cmd-lot8.png`.
+
+## Lot 9 — redirections, tubes, chaînes `&&`/`||` (0.1.600)
+
+- `>`, `>>`, `<`, `2>`, `2>&1`, `|` et chaînes `&&` / `||` (hors guillemets),
+  avec propagation d'`errorlevel` entre chaque étape et après un tube (code
+  de la dernière étape). Preuve : `rootfs/tmp/lot9.bat`, scénario `lot9`
+  vert, capture `captures/cmd-lot9.png`.
+
+## Lot 10 — commandes fichiers (0.1.601)
+
+- `attrib` : `+A`/`-A` (bit archive réel dans tmpfs, persisté disque octet
+  `e[122]` bit 3), `+R`/`-R`, `+H`/`-H`, `+S`/`-S`, `/S` récursif, `/D`.
+- `xcopy` et `robocopy` : copie récursive `/S` `/E`, `/MIR` (supprime en
+  destination ce qui n'existe plus en source), filtre `/D` (plus récent que
+  la destination) et `/D:AAAA-MM-JJ` (date minimale de modification).
+- `findstr` : `/R` regex basique (`.`, `*`, `^`, `$`, `[...]`, `\x`),
+  `/L`, `/I`, `/V`, `/N`, `/C:`. `type` accepte plusieurs fichiers.
+  `fc`, `find`, `sort`, `more`, `tree` restent disponibles.
+- Preuve : `rootfs/tmp/lot10.bat`, scénario `lot10` vert, capture
+  `captures/cmd-lot10.png`.
+
+## Lot 11 — environnement et registre (0.1.602)
+
+- `reg add/query` : `/T REG_SZ`, `REG_EXPAND_SZ`, `REG_DWORD` (valeur hex
+  `0xff` ou décimale, stockée en décimal, exportée `dword:000000FF`).
+- Ruche `HKCU` isolée et persistante dans `/registry-hkcu.hive` ; les autres
+  clés restent dans `/registry.hive`. `reg export`/`reg import` conservent le
+  type (`"x"="s"`, `"x"=hex(2):"s"`, `"x"=dword:XXXXXXXX`) et survivent au
+  redémarrage.
+- `setx` (utilisateur) et `setx /m` (système) sont stockés séparément dans
+  `/settings.ini` (`setx_` / `setxsys_`) et rechargés au démarrage. Preuves :
+  `rootfs/tmp/lot11.bat`, `rootfs/tmp/lot11b.bat`, scénario `lot11` (deux
+  boots) vert, capture `captures/cmd-lot11.png`.
+
+## Lot 12 — réseau et tâches (0.1.603)
+
+- `ipconfig` lit le bail DHCP réel du noyau ; `ping` reste une simulation
+  annoncée (`icmp-real=0`, loopback simulé, autre hôte non contacté, code 1).
+- `net user` (liste, ajout `/add`, suppression `/delete`, interrogation) et
+  `net localgroup` (Administrators, Users, Guests ; `/add`, `/delete`,
+  interrogation) sont persistants dans `/net.hive` et rechargés au démarrage.
+  Ce sont des comptes simulés, séparés des comptes Unix de `/etc/accounts`.
+- `schtasks /run /tn <nom>` exécute réellement la commande stockée via
+  l'interpréteur du shell ; `/query`, `/create`, `/delete` persistent dans
+  `/schtasks.hive`. Preuves : `rootfs/tmp/lot12.bat`,
+  `rootfs/tmp/lot12b.bat`, scénario `lot12` (deux boots) vert, capture
+  `captures/cmd-lot12.png`.
+
+### Limites des lots 7 à 12
+
+- `set /a` reste en entier 32 bits ; pas de `set /a` sur les chaînes.
+- `xcopy`/`robocopy` ne copient pas les attributs ni les dates de création
+  (la date de modification est conservée) ; `/D:JJ-MM-AAAA` à la française
+  n'est pas accepté, seul `AAAA-MM-JJ` l'est.
+- `findstr /R` ne gère ni `\{n,m\}`, ni les classes POSIX, ni `\<`/`\>`.
+- `reg` : pas de `REG_BINARY`/`REG_MULTI_SZ`, pas de suppression d'une clé
+  entière ; `reg query` sans `/v` liste les valeurs de la clé.
+- `ping` ne contacte aucun hôte et n'a pas de temporisation réelle.
