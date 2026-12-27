@@ -16,8 +16,8 @@ jobs:
         run: |
           exec 2>&1
           set -x
-          curl -fsSL -o /tmp/lot5.bundle https://filebin.net/wc-lot5-0630/lot5.bundle
-          echo '55f0b8125c07c45830676fe6e1fcc517ac9094fd8ecb95f65593d962724ee5ad  /tmp/lot5.bundle' | sha256sum -c -
+          curl -fsSL -o /tmp/lot5.bundle https://filebin.net/wc-lot5b-0630/lot5.bundle
+          echo '537cea93d69f73b4a3c756ee4b8704a6cc51d112a189029b57a4860cc6049900  /tmp/lot5.bundle' | sha256sum -c -
           git config user.name 'Buffy'
           git config user.email 'cameleonbspro@gmail.com'
           git fetch /tmp/lot5.bundle refs/heads/freebuff/wincraft-rendu-nette:refs/remotes/bundle/lot5
@@ -27,15 +27,16 @@ jobs:
             git checkout -B main origin/main
             if git merge --no-ff -X ours -m 'Fusion lot WinCraft : rendu net, mipmaps et filtrage bilineaire (issue #93)' refs/remotes/bundle/lot5; then
               v=$(grep -oE 'WC_VERSION "[0-9.]+"' src/kernel/include/version.h | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
-              mv=$(grep -oE 'WC_VERSION "[0-9.]+"' <(git show origin/main~0:src/kernel/include/version.h) | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
-              if printf '%s\n%s\n' "$v" "$mv" | sort -V | tail -1 | grep -qx "$v"; then
-                IFS=. read a b c <<< "$v"; nv="$a.$b.$((c+1))"; [ "$v" != "$mv" ] && nv="$v"
+              mv=$(git show origin/main:src/kernel/include/version.h | grep -oE 'WC_VERSION "[0-9.]+"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+              if [ "$v" = "$mv" ]; then
+                IFS=. read a b c <<< "$mv"
+                nv="$a.$b.$((c+1))"
               else
-                IFS=. read a b c <<< "$mv"; nv="$a.$b.$((c+1))"
+                nv="$v"
               fi
               echo "version $v main $mv -> $nv"
               sed -i -E "s/WC_VERSION \"[0-9.]+\"/WC_VERSION \"$nv\"/" src/kernel/include/version.h
-              sed -i "s/0\.1\.630/$nv/g" docs/games/WINCRAFT.md docs/dev/COORDINATION.md || true
+              if [ "$nv" != "0.1.630" ]; then sed -i "s/0\.1\.630/$nv/g" docs/games/WINCRAFT.md docs/dev/COORDINATION.md; fi
               git rm -q .github/workflows/wc-lot1.yml
               git add -A
               git commit -m "chore: version $nv et retrait du workflow temporaire WinCraft"
@@ -44,3 +45,5 @@ jobs:
             sleep 6
           done
           git push origin --delete freebuff/wincraft-rendu-nette || true
+          git tag -f v$nv
+          git push -f origin refs/tags/v$nv || true
