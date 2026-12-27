@@ -473,8 +473,10 @@ New Unix tools added by the Unix base:
 - `date +FORMAT` implemente `%Y %y %m %d %e %H %M %S %j %A %a %B %b %u %w
   %F %T %D %% %n %t`.
 - `find` gagne un mode POSIX : `find CHEMIN... [-name GLOB] [-type f|d|l]
-  [-mtime N] [-print] [-exec CMD... \;]` (parcours recursif trie, jusqu'a
-  8 niveaux) ; sans option ni chemin, l'ancien `find [/i] [/n] [/v] chaine`
+  [-mtime N|+N|-N] [-print] [-exec CMD... \;]` (parcours recursif trie,
+  jusqu'a 8 niveaux) ; `-mtime N` compare le nombre de jours entiers depuis
+  la modification (0 = aujourd'hui, +N = strictement plus de N jours, -N =
+  strictement moins de N jours), verifie en QEMU par le scenario `systop` ; sans option ni chemin, l'ancien `find [/i] [/n] [/v] chaine`
   de cmd reste intact.
 - `md5sum` et `sha256sum` (applets du binaire multi-appels `cu`) calculent
   l'empreinte en flux et affichent `<hex>  <fichier>` (ou `-` pour stdin).
@@ -490,12 +492,21 @@ New Unix tools added by the Unix base:
   (copie le script du depot vers `/tmp/pkg/bin/NOM`, chmod 0755, journal
   `/tmp/pkg/installed`), `pkg installed`, `pkg remove NOM`. Le depot livre
   deux paquets d'exemple, `hello` et `demo`.
-- `top` (`top` ou `top -b -n N`) lit l'etat reel du noyau : `/proc/uptime`,
-  `/proc/meminfo`, table `proc_list` (PID, PPID, etat, nom) et affiche un
-  instantane (ou N avec une seconde d'intervalle). `ps` reste la liste de la
-  table des processus du noyau. Le scenario QEMU `pkgtop` execute
-  `rootfs/tmp/pkgtop.sh` (12 controles : depot, installation, execution du
-  paquet, desinstallation, en-tetes `ps` et `top`).
+- `top` (`top [-b] [-n N] [-d SEC] [-o cpu|mem|pid|name] [-r]`) lit l'etat
+  reel du noyau : `/proc/uptime`, `/proc/meminfo`, table `proc_list` (PID,
+  PPID, etat, priorite, nom), `SYS_PROC_INFO` pour `cpu_ticks` (100 Hz) et les
+  pages mappees (RSS = pages x 4 Kio, identique a `VmRSS`), et `SYS_TICKS`.
+  Le %CPU est le rapport entre le delta de `cpu_ticks` du processus et le
+  delta des ticks systeme, en dixiemes de pourcent (le premier instantane
+  compare depuis le demarrage, les suivants depuis l'echantillon precedent) ;
+  les colonnes sont `PID PPID STAT PRI %CPU RSS NAME`, triees par defaut par
+  CPU decroissant, ou par memoire, PID ou nom avec `-o`, et `-r` inverse
+  l'ordre. `pkgtop` (0.1.597) verifie l'en-tete, `systop` (0.1.604) verifie
+  les colonnes, un processus `cpuhog` reel avec %CPU > 0 et RSS > 0, le tri
+  par PID et par memoire, et `find -mtime` (0, 1, -1, +0) sur un fichier cree
+  dans `/tmp`. `ps` reste la liste de la table des processus du noyau.
+  Limites : pas de mode interactif touche ni de filtrage par PID ; `top`
+  affiche des instantanes separes par `-d` secondes.
 
 - `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
   `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:

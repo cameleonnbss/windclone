@@ -14931,6 +14931,30 @@ def run_pkgtop_scenario(iso, shot=None):
     print("    ok: pkgtop -> sh /tmp/pkgtop.sh (ALL OK)")
 
 
+def run_systop_scenario(iso, shot=None):
+    """top CPU/RSS + find -mtime self-test (0.1.604): `sh /tmp/systop.sh`."""
+    disk = _fresh_disk("systop")
+    log, monp, qmpp = ("/tmp/wc-systop.log", "/tmp/wc-systop-mon",
+                       "/tmp/wc-systop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/systop.sh\n")
+        mark, _ = wait_serial_after(mark, r"systop: top_title ok", 30)
+        mark, _ = wait_serial_after(mark, r"systop: ALL OK", 60)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: systop -> sh /tmp/systop.sh (ALL OK)")
+
+
 def run_unixshots_scenario(iso, shot=None):
     """Regenerate the four Unix base captures in docs/screenshots/."""
     disk = _fresh_disk("unixshots")
@@ -28249,6 +28273,9 @@ def main():
     if sc == "pkgtop":
         run_pkgtop_scenario(iso, shot)
         return
+    if sc == "systop":
+        run_systop_scenario(iso, shot)
+        return
     if sc == "unixshots":
         run_unixshots_scenario(iso, shot)
         return
@@ -28447,6 +28474,7 @@ def main():
             ("texttools", run_texttools_scenario),
             ("coreutils", run_coreutils_scenario),
             ("pkgtop", run_pkgtop_scenario),
+            ("systop", run_systop_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

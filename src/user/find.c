@@ -363,12 +363,17 @@ void _start(int argc, char **argv)
             const char *npat = 0;
             char typ = 0;
             int mtime_days = -999;
+            int mtime_sign = 0;   /* 0 equal, +1 older than N, -1 newer than N */
             int exec_at = -1, exec_end = -1;
             for (int q = a; q < argc; q++) {
                 if (wc_streq(argv[q], "-name") && q + 1 < argc) { npat = argv[++q]; }
                 else if (wc_streq(argv[q], "-type") && q + 1 < argc) { typ = argv[++q][0]; }
                 else if (wc_streq(argv[q], "-mtime") && q + 1 < argc) {
-                    int v = 0; ut_parse_uint(argv[++q], &v); mtime_days = v;
+                    const char *ma = argv[++q];
+                    mtime_sign = 0;
+                    if (ma[0] == '+') { mtime_sign = 1; ma++; }
+                    else if (ma[0] == '-') { mtime_sign = -1; ma++; }
+                    int v = 0; ut_parse_uint(ma, &v); mtime_days = v;
                 } else if (wc_streq(argv[q], "-print")) { }
                 else if (wc_streq(argv[q], "-exec")) {
                     exec_at = q + 1;
@@ -430,7 +435,14 @@ void _start(int argc, char **argv)
                         long now = days * 86400L + r.hour * 3600L + r.minute * 60L + r.second;
                         long age = now - st.mtime;
                         if (age < 0) age = 0;
-                        if ((int)(age / 86400L) != mtime_days) ok = 0;
+                        int age_days = (int)(age / 86400L);
+                        if (mtime_sign == 0) {
+                            if (age_days != mtime_days) ok = 0;
+                        } else if (mtime_sign > 0) {
+                            if (age_days <= mtime_days) ok = 0;
+                        } else {
+                            if (age_days >= mtime_days) ok = 0;
+                        }
                     } else {
                         ok = 0;
                     }
