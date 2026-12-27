@@ -494,7 +494,7 @@ New Unix tools added by the Unix base:
   `/proc/meminfo`, table `proc_list` (PID, PPID, etat, nom) et affiche un
   instantane (ou N avec une seconde d'intervalle). `ps` reste la liste de la
   table des processus du noyau. Le scenario QEMU `pkgtop` execute
-  `rootfs/tmp/pkgtop.sh` (14 controles : depot, installation, execution du
+  `rootfs/tmp/pkgtop.sh` (12 controles : depot, installation, execution du
   paquet, desinstallation, en-tetes `ps` et `top`).
 
 - `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,

@@ -227,7 +227,7 @@ static int unix_only_bin(const char *base)
         "posixdemo", "sleep", "awk", "tar", "gzip", "gunzip", "make", "crond", "crontab", "locale", "localedef", "df", "du",
         "yes", "basename", "dirname", "realpath", "mktemp", "seq", "printf", "test", "[",
         "uniq", "cut", "tr", "paste", "comm", "join", "split", "dd", "od", "diff",
-        "md5sum", "sha256sum",
+        "md5sum", "sha256sum", "top",
         "timeout", "file", "xargs",
         "id", "su", "login",
     };

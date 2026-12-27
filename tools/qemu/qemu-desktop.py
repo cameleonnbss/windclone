@@ -14907,6 +14907,30 @@ def run_coreutils_scenario(iso, shot=None):
     print("    ok: coreutils -> sh /tmp/coreutilstest.sh (ALL OK)")
 
 
+def run_pkgtop_scenario(iso, shot=None):
+    """pkg/top/ps self-test (0.1.597): types `sh /tmp/pkgtop.sh`."""
+    disk = _fresh_disk("pkgtop")
+    log, monp, qmpp = ("/tmp/wc-pkgtop.log", "/tmp/wc-pkgtop-mon",
+                       "/tmp/wc-pkgtop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/pkgtop.sh\n")
+        mark, _ = wait_serial_after(mark, r"pkgtop: pkg_list ok", 30)
+        mark, _ = wait_serial_after(mark, r"pkgtop: ALL OK", 60)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: pkgtop -> sh /tmp/pkgtop.sh (ALL OK)")
+
+
 def run_unixshots_scenario(iso, shot=None):
     """Regenerate the four Unix base captures in docs/screenshots/."""
     disk = _fresh_disk("unixshots")
@@ -28222,6 +28246,9 @@ def main():
     if sc == "coreutils":
         run_coreutils_scenario(iso, shot)
         return
+    if sc == "pkgtop":
+        run_pkgtop_scenario(iso, shot)
+        return
     if sc == "unixshots":
         run_unixshots_scenario(iso, shot)
         return
@@ -28419,6 +28446,7 @@ def main():
             ("shelltest", run_shelltest_scenario),
             ("texttools", run_texttools_scenario),
             ("coreutils", run_coreutils_scenario),
+            ("pkgtop", run_pkgtop_scenario),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

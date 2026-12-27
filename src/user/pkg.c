@@ -29,6 +29,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#include "utools.h"
 
 #define PKG_MAX        2048         /* the whole fetched page, in RAM        */
 #define PKG_ROWS         12         /* body rows the window holds            */
@@ -182,6 +183,130 @@ static void draw(unsigned long digest)
 
 void _start(int argc, char **argv)
 {
+    /* CLI package manager over the local VFS repository (/var/lib/pkg/repo):
+     *   pkg list | search WORD | installed | install NAME | remove NAME
+     * With no argument the original /net/fetched window mode runs unchanged. */
+    if (argc > 1) {
+        const char *cmd = argv[1];
+        const char *idx_path = "/var/lib/pkg/repo/index";
+        char ibuf[4096];
+        long fd = wc_open(idx_path);
+        long ilen = 0;
+        if (fd >= 0) {
+            long got;
+            while (ilen < (long)sizeof ibuf - 1 &&
+                   (got = wc_read(fd, ibuf + ilen, (unsigned long)(sizeof ibuf - 1 - (unsigned long)ilen))) > 0)
+                ilen += got;
+            if (fd > 2) wc_close(fd);
+        }
+        ibuf[ilen] = 0;
+        if (wc_streq(cmd, "list") || wc_streq(cmd, "search") || wc_streq(cmd, "install")) {
+            if (ilen == 0) {
+                wc_write(STDOUT_FILENO, "pkg: no repository index at /var/lib/pkg/repo/index\n", wc_strlen("pkg: no repository index at /var/lib/pkg/repo/index\n"));
+                wc_exit(1);
+            }
+            if (wc_streq(cmd, "list")) {
+                wc_write(STDOUT_FILENO, ibuf, (unsigned long)ilen);
+                wc_exit(0);
+            }
+            if (wc_streq(cmd, "search")) {
+                if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg search WORD\n", wc_strlen("usage: pkg search WORD\n")); wc_exit(2); }
+                const char *w = argv[2];
+                long p = 0;
+                while (p < ilen) {
+                    long e = p;
+                    while (e < ilen && ibuf[e] != '\n') e++;
+                    int hit = 0;
+                    for (long q = p; q + (long)wc_strlen(w) <= e; q++) {
+                        int k = 0;
+                        while (w[k] && ibuf[q + k] == w[k]) k++;
+                        if (w[k] == 0) { hit = 1; break; }
+                    }
+                    if (hit) {
+                        wc_write(STDOUT_FILENO, ibuf + p, (unsigned long)(e - p));
+                        wc_write(STDOUT_FILENO, "\n", wc_strlen("\n"));
+                    }
+                    p = e < ilen ? e + 1 : ilen;
+                }
+                wc_exit(0);
+            }
+            if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg install NAME\n", wc_strlen("usage: pkg install NAME\n")); wc_exit(2); }
+            const char *name = argv[2];
+            int found = 0;
+            long p = 0;
+            while (p < ilen) {
+                long e = p;
+                while (e < ilen && ibuf[e] != '\n') e++;
+                long k = 0;
+                while (p + k < e && name[k] && ibuf[p + k] == name[k]) k++;
+                if (name[k] == 0 && (p + k == e || ibuf[p + k] == ' ')) { found = 1; break; }
+                p = e < ilen ? e + 1 : ilen;
+            }
+            if (!found) {
+                ut_err2("pkg: package not found: ", name);
+                wc_exit(1);
+            }
+            wc_mkdir("/tmp/pkg", 0755);
+            wc_mkdir("/tmp/pkg/bin", 0755);
+            char src[128], dst[160];
+            ut_join(src, sizeof src, "/var/lib/pkg/repo", name);
+            ut_join(dst, sizeof dst, "/tmp/pkg/bin", name);
+            long in = wc_open(src);
+            if (in < 0) {
+                ut_err2("pkg: cannot open payload ", src);
+                wc_exit(1);
+            }
+            long out = wc_open_flags(dst, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (out < 0) {
+                ut_err2("pkg: cannot write ", dst);
+                wc_exit(1);
+            }
+            char tmp[512];
+            long got;
+            while ((got = wc_read(in, tmp, sizeof tmp)) > 0)
+                wc_write(out, tmp, (unsigned long)got);
+            wc_close(in);
+            wc_close(out);
+            wc_chmod(dst, 0755);
+            /* record in /tmp/pkg/installed */
+                        long dfd = wc_open_flags("/tmp/pkg/installed", WC_O_WRONLY | WC_O_CREAT | WC_O_APPEND);
+            if (dfd >= 0) {
+                wc_write(dfd, name, wc_strlen(name));
+                wc_write(dfd, "\n", 1);
+                wc_close(dfd);
+            }
+            wc_write(STDOUT_FILENO, "pkg: installed ", wc_strlen("pkg: installed "));
+            wc_write(STDOUT_FILENO, name, wc_strlen(name));
+            wc_write(STDOUT_FILENO, " -> ", wc_strlen(" -> "));
+            wc_write(STDOUT_FILENO, dst, wc_strlen(dst));
+            wc_write(STDOUT_FILENO, "\n", wc_strlen("\n"));
+            wc_exit(0);
+        }
+        if (wc_streq(cmd, "installed")) {
+            long dfd = wc_open("/tmp/pkg/installed");
+            if (dfd < 0) wc_exit(0);
+            char tmp[512];
+            long got;
+            while ((got = wc_read(dfd, tmp, sizeof tmp)) > 0)
+                wc_write(STDOUT_FILENO, tmp, (unsigned long)got);
+            wc_close(dfd);
+            wc_exit(0);
+        }
+        if (wc_streq(cmd, "remove")) {
+            if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg remove NAME\n", wc_strlen("usage: pkg remove NAME\n")); wc_exit(2); }
+            const char *name = argv[2];
+            char dst[160];
+            ut_join(dst, sizeof dst, "/tmp/pkg/bin", name);
+            wc_unlink(dst);
+            wc_write(STDOUT_FILENO, "pkg: removed ", wc_strlen("pkg: removed "));
+            wc_write(STDOUT_FILENO, name, wc_strlen(name));
+            wc_write(STDOUT_FILENO, "\n", wc_strlen("\n"));
+            wc_exit(0);
+        }
+        wc_write(STDOUT_FILENO, "usage: pkg [list|search WORD|installed|install NAME|remove NAME]\n", wc_strlen("usage: pkg [list|search WORD|installed|install NAME|remove NAME]\n"));
+        wc_exit(2);
+    }
+
     long fd;
     unsigned long digest;
 
