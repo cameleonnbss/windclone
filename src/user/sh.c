@@ -28,7 +28,7 @@
 #define SH_MAX_STAGES  8
 #define SH_LINE_MAX    8192
 
-#define VAR_MAX        96
+#define VAR_MAX        256
 #define VAR_NAME       32
 #define VAR_VALUE      512
 #define ENV_LINE_MAX   131
@@ -392,7 +392,7 @@ static void var_init(char **envp)
     }
     if (envp == 0)
         return;
-    for (int n = 0; n < VAR_MAX && envp[n] != 0; n++) {
+    for (int n = 0; n < VAR_MAX - 32 && envp[n] != 0; n++) {
         const char *s = envp[n];
         const char *eq = find_ch(s, '=');
         if (eq == 0 || eq == s)
