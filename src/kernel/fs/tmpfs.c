@@ -254,7 +254,7 @@ void tmpfs_stats(uint64_t *used_bytes, unsigned *used_slots)
             continue;
         slots++;
         if (!pool[i].isdir)
-            bytes += pool[i].size;
+            bytes += (pool[i].size + 4095u) & ~4095ULL;
     }
     if (used_bytes)
         *used_bytes = bytes;

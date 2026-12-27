@@ -92,9 +92,10 @@ int tmpfs_rename_dir(const char *name, const char *newname);
  * directory enumeration has to offer before the archive's turn comes. */
 unsigned tmpfs_count(void);
 
-/* Live usage of the store for statfs: sum of the sizes of the live regular
- * files (blobs are fixed arrays, so a live file's cost is its stored size) and
- * number of live slots (files and directories).  Either pointer may be NULL. */
+/* Live usage of the store for statfs: sum of the block-rounded sizes of the
+ * live regular files (each file costs ceil(size / 4096) 4 KiB blocks, so a
+ * new non-empty file always consumes one block of statfs bfree) and number of
+ * live slots (files and directories).  Either pointer may be NULL. */
 void tmpfs_stats(uint64_t *used_bytes, unsigned *used_slots);
 
 /* Accessors for an index returned by tmpfs_lookup/create. NULL-safe: a caller
