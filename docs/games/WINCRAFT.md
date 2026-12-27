@@ -358,7 +358,7 @@ CC0 de Rosources (même dépôt, même licence) et d'OpenGameArt :
   `tools/assets/mkwcpano.py` (`wcpano_data.h`).
 
 Ne restent dessinés par programme que le logo « WINCRAFT » (glyphes + tuile de
-pierre), les icônes HUD et les étoiles/contours de sélection.
+pierre), les icônes HUD (cœurs, faim) et les contours de sélection.
 
 ## Sons
 
