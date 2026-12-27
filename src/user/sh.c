@@ -1584,7 +1584,7 @@ static int run_cmdsub(const char *cmd)
     long r;
     do {
         r = wc_waitpid(pid, &code, 0);
-    } while (r == -WC_EAGAIN);
+    } while (r == WC_EAGAIN);
     last_status = status_from_code(code);
     cmdsub_status = last_status;
     had_cmdsub = 1;
@@ -2869,7 +2869,7 @@ static int builtin_fg(int argc, char **argv)
     while (jb->reaped < jb->npids) {
         long r = wc_waitpid(-(long)jb->pgid, &code, 0);
         if (r < 0) {
-            if (r == -WC_EAGAIN)
+            if (r == WC_EAGAIN)
                 continue;
             break;
         }
@@ -2912,7 +2912,7 @@ static int builtin_wait(int argc, char **argv)
         int st = 0;
         long r = wc_waitpid(-1, &st, 0);
         if (r <= 0) {
-            if (r == -WC_EAGAIN)
+            if (r == WC_EAGAIN)
                 continue;
             break;
         }
@@ -3435,7 +3435,7 @@ static int exec_simple(int si, int cond_mode)
     long r;
     do {
         r = wc_waitpid(pid, &code, 0);
-    } while (r == -WC_EAGAIN);
+    } while (r == WC_EAGAIN);
     if (interactive_shell)
         (void)wc_tcsetpgrp(0, shell_pgid);
     if (r < 0)
@@ -3545,7 +3545,7 @@ static int exec_pipeline(int ni, int cond_mode)
         long r;
         do {
             r = wc_waitpid(pids[k], &code, 0);
-        } while (r == -WC_EAGAIN);
+        } while (r == WC_EAGAIN);
         if (r == pids[ns - 1] || k == ns - 1)
             last_code = code;
     }
@@ -3834,7 +3834,7 @@ static int exec_node(int ni, int cond_mode)
         long r;
         do {
             r = wc_waitpid(pid, &code, 0);
-        } while (r == -WC_EAGAIN);
+        } while (r == WC_EAGAIN);
         return r < 0 ? 127 : status_from_code(code);
     }
     case N_REDIR: {
