@@ -718,18 +718,20 @@ static uint32_t water_anim[8][256];    /* water tiles, 8 scrolling frames */
 static uint32_t lava_anim[8][256];     /* lava tiles, 8 flowing frames */
 static uint32_t item_tex[8][256];      /* 0 = transparent */
 static uint32_t title_bg[256 * 256];
-#define PANO_W 512
-#define PANO_H 256
-static uint32_t pano_bg[PANO_W * PANO_H];
-static void build_pano(void);
+/* Title panorama: the four side faces of the Rosources panorama, joined into
+ * a 1024x256 RGB565 strip by tools/assets/mkwcpano.py (wcpano_data.h). */
+#include "wcpano_data.h"
+#define PANO_W WCPANO_W
+#define PANO_H WCPANO_H
 
 /* Textures: 16x16 tiles from the Rosources texture pack (CC0 1.0, see
  * resources/games/wincraft/NOTICE.md), baked into wctex_data.h by
  * tools/assets/mkwctex.py. A texel is 0xRRGGBB, 0 = transparent. Water,
- * lava and the torch use the pack's frames; the title backdrop reuses the
- * pack's dirt tile. Mob sprites and the hand come from wcmob_data.h, clouds,
- * sun, moon, stars and the sky gradient from wcenv_data.h (tools/assets/
- * mkwcmobs.py and mkwcenv.py). */
+ * lava and the torch use the pack's frames; the dark title-screen backdrop
+ * still tiles the pack's dirt. Mob sprites and the hand come from
+ * wcmob_data.h, clouds, sun, moon, stars and the sky gradient from
+ * wcenv_data.h, the title panorama from wcpano_data.h (tools/assets/
+ * mkwcmobs.py, mkwcenv.py and mkwcpano.py). */
 #include "wctex_data.h"
 #include "wcenv_data.h"
 typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
@@ -769,75 +771,6 @@ static void gen_textures(void)
                     title_bg[(ty * 16 + y) * 256 + tx * 16 + x] =
                         ((uint32_t)r << 16) | ((uint32_t)g << 8) | ((uint32_t)b);
                 }
-    build_pano();
-}
-
-/* A 512x256 hand-made panorama that scrolls behind the title screen: sky,
- * sun, clouds, far hills, near hills with trees. It repeats horizontally. */
-static void build_pano(void)
-{
-    for (int y = 0; y < PANO_H; y++) {
-        for (int x = 0; x < PANO_W; x++) {
-            int r, g, b;
-            int a2 = (x * 2) & 1023;            /* one full turn over 512 px */
-            int a3 = (x * 3) & 1023;
-            int a5 = (x * 5) & 1023;
-            /* sky gradient */
-            int t = y * 256 / 170;
-            if (t > 256) t = 256;
-            r = 62 + (176 - 62) * t / 256;
-            g = 124 + (220 - 124) * t / 256;
-            b = 222 + (250 - 222) * t / 256;
-            /* sun */
-            int sdx = x - 392, sdy = y - 52;
-            int sd = sdx * sdx + sdy * sdy;
-            if (sd < 30 * 30) { r = 255; g = 242; b = 170; }
-            else if (sd < 42 * 42) { r = (r + 255) / 2; g = (g + 236) / 2; b = (b + 170) / 2; }
-            /* clouds: two slow waves */
-            int cy = (y + 18 * qsin(a2 + 40) / 65536 + 9 * qsin(a3 + 200) / 65536) * 2;
-            int cl = (y - 26) * 12 + 26 * (qsin(a5 + (y / 6) * 23) / 65536) - 40;
-            if (y > 14 && y < 96 && cl < 40 && cl > -60) {
-                int al = 150 + 80 * (cl + 60) / 100;
-                r = r + (245 - r) * al / 256;
-                g = g + (248 - g) * al / 256;
-                b = b + (255 - b) * al / 256;
-            }
-            (void)cy;
-            /* far hills (blue-green) */
-            int far_y = 122 + 14 * qsin(a2 + 90) / 65536 + 8 * qsin(a3 + 300) / 65536;
-            if (y >= far_y) { r = 72; g = 114; b = 122; }
-            /* near hills (grass) */
-            int near_y = 158 + 16 * qsin(a3 + 30) / 65536 + 10 * qsin(a5 + 180) / 65536;
-            if (y >= near_y) {
-                int v = (int)(hash_u32((uint32_t)x, (uint32_t)y, 7u, 0x70A1u) & 15) - 8;
-                r = 62 + v; g = 138 + v; b = 54 + v;
-            }
-            /* trees on the near hills */
-            for (int k = 0; k < 14; k++) {
-                int tx = (k * 39 + 11) & 511;
-                int ty = 158 + 16 * qsin(((tx * 3) & 1023) + 30) / 65536 + 10 * qsin(((tx * 5) & 1023) + 180) / 65536;
-                int dx = x - tx;
-                if (dx > 256) dx -= 512;
-                if (dx < -256) dx += 512;
-                int top = ty - 34 - (k & 3) * 3;
-                if (y >= top + 22 && y < ty + 4 && dx >= -2 && dx <= 2) { r = 96; g = 68; b = 40; }          /* trunk */
-                else if (y >= top && y < top + 26) {
-                    int rr = 13 + (k & 1) * 2;
-                    if (dx * dx + (y - (top + 13)) * (y - (top + 13)) < rr * rr) {
-                        int v = (int)(hash_u32((uint32_t)(x & 15), (uint32_t)(y & 15), (uint32_t)k, 0x7EE5u) & 15) - 8;
-                        r = 46 + v; g = 112 + v; b = 40 + v;
-                    }
-                }
-            }
-            if (r < 0) r = 0;
-            if (r > 255) r = 255;
-            if (g < 0) g = 0;
-            if (g > 255) g = 255;
-            if (b < 0) b = 0;
-            if (b > 255) b = 255;
-            pano_bg[y * PANO_W + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
-        }
-    }
 }
 
 /* rendered frame (see wincraft_draw.inc) */
@@ -855,10 +788,39 @@ static fix sky_row_sun0, sky_row_dsun;
 static fix sky_row_cx0, sky_row_dcx, sky_row_cz0, sky_row_dcz;
 static int sky_row_fade;
 
+/* Title backdrop: the real Rosources panorama (wcpano, 1024x256 RGB565),
+ * scaled to the window height at its 4:1 aspect and scrolled slowly to the
+ * left, repeated horizontally (one full turn every 1024 px). */
 void wincraft_draw_title_bg(int x, int y, int w, int h)
 {
-    if (!view_valid) { gfx_fill(x, y, w, h, gfx_rgb(0x70, 0x92, 0xC8)); return; }
-    gfx_blit_surface(view_fb, x, y, view_w, view_h, view_w);
+    if (w <= 0 || h <= 0) return;
+    int off = (int)((timer_ticks() / 6) % (uint64_t)PANO_W);
+    for (int dy = 0; dy < h; dy++) {
+        int sy = (int)((int64_t)dy * PANO_H / h);
+        if (sy >= PANO_H) sy = PANO_H - 1;
+        const uint16_t *src = &wcpano[sy * PANO_W];
+        int runx = 0;
+        uint32_t runc = 0;
+        for (int dx = 0; dx <= w; dx++) {
+            uint32_t c = runc;
+            if (dx < w) {
+                int sx = (int)((off + (int64_t)dx * PANO_H / h) % PANO_W);
+                uint16_t t = src[sx];
+                int r = ((t >> 11) & 31) * 255 / 31;
+                int g = ((t >> 5) & 63) * 255 / 63;
+                int b = (t & 31) * 255 / 31;
+                c = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+            }
+            if (dx == 0) { runc = c; continue; }
+            if (dx == w || c != runc) {
+                gfx_fill(x + runx, y + dy, dx - runx, 1,
+                         gfx_rgb((uint8_t)(runc >> 16), (uint8_t)((runc >> 8) & 255),
+                                 (uint8_t)(runc & 255)));
+                runx = dx;
+                runc = c;
+            }
+        }
+    }
 }
 
 static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int transparent_zero)

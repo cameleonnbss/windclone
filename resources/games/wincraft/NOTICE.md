@@ -54,6 +54,16 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
   des nuages 64×64, soleil et pleine lune 32×32, carte d'étoiles 64×64,
   dégradé du ciel en 16 couleurs. Aucune image n'est redessinée.
 
+## Panorama du menu titre : Rosources
+
+- `title/panorama_0.png` à `panorama_3.png` : copies des faces latérales
+  `gui/title/background/panorama_0.png` à `panorama_3.png` (256×256) du pack
+  **Rosources** (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, Richie Bendall, CC0 1.0).
+- `tools/assets/mkwcpano.py` les joint en une bande 1024×256 RVB565
+  (`src/kernel/ui/games/wcpano_data.h`) affichée en défilement derrière le
+  menu titre.
+
 ## Sons : banques CC0 d'OpenGameArt
 
 Tous les échantillons sont des enregistrements publiés sous **CC0 1.0

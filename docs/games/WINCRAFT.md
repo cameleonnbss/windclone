@@ -339,8 +339,26 @@ sont recomposées depuis `entity/chest/normal.png` du pack. Au démarrage,
 `gen_textures()` recopie ces tableaux (`wctex_data.h`, généré par
 `tools/assets/mkwctex.py`) dans `tex_atlas`, `water_anim`, `lava_anim`,
 `torch_anim` et `item_tex` ; le fond du menu titre réutilise la terre du pack.
-Restent dessinés par programme : les sprites des mobs, le nuage, le panorama
-du menu titre, la main du joueur et le ciel.
+
+Depuis le lot suivant (0.1.627), tout le reste vient aussi d'images libres
+CC0 de Rosources (même dépôt, même licence) et d'OpenGameArt :
+
+- **Sprites des mobs** (9 sprites 24×32) : peaux `entity/*.png` de Rosources
+  (`resources/games/wincraft/mobs/`), assemblées face par face par
+  `tools/assets/mkwcmobs.py` (`wcmob_data.h`).
+- **Main du joueur** : bras droit de `entity/steve.png` (4×12 texels,
+  `wchand_arm` dans `wcmob_data.h`).
+- **Ciel et nuages** : `environment/clouds.png`, `sun.png`, `moon_phases.png`,
+  `end_sky.png` de Rosources et dégradé `sky_gradient.png` de « Sky » par
+  chasersgaming (OpenGameArt, CC0 1.0) ; `tools/assets/mkwcenv.py` écrit
+  `wcenv_data.h` (carte des nuages 64×64, soleil et lune 32×32, étoiles 64×64,
+  16 couleurs de dégradé).
+- **Panorama du menu titre** : faces `gui/title/background/panorama_0.png` à
+  `panorama_3.png` de Rosources jointes en 1024×256 par
+  `tools/assets/mkwcpano.py` (`wcpano_data.h`).
+
+Ne restent dessinés par programme que le logo « WINCRAFT » (glyphes + tuile de
+pierre), les icônes HUD et les étoiles/contours de sélection.
 
 ## Sons
 
@@ -606,7 +624,9 @@ Nouvelles captures de la même passe : [four](captures/wincraft-40-four.png),
 [mobs](captures/wincraft-45-mobs.png),
 [cassage en cours](captures/wincraft-46-cassage.png).
 
-Ce qui reste dessiné par programme : les sprites des mobs (`build_mob_sprites`),
-le nuage (`build_cloud_map`), le panorama du menu titre (`build_pano`), la main
-du joueur et le ciel. Aucun son de Mojang, aucun PNG de Mojang : tout vient des
-packs CC0 cités dans `CREDITS.md`.
+Au moment de ce lot, restaient dessinés par programme les sprites des mobs
+(`build_mob_sprites`), le nuage (`build_cloud_map`), le panorama du menu titre
+(`build_pano`), la main du joueur et le ciel ; ils viennent maintenant des
+images libres CC0 décrites plus haut (Rosources et Sky de chasersgaming).
+Aucun son de Mojang, aucun PNG de Mojang : tout vient des packs CC0 cités dans
+`CREDITS.md`.
