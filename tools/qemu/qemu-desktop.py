@@ -15144,7 +15144,6 @@ def run_pkgmgr_scenario(iso, shot=None):
     """apt + winget + .wcpkg self-test (0.1.633): local HTTP repo on 10.0.2.2,
     bad-checksum mirror, Start menu entry, cmd and PowerShell dispatch, then
     a real HTTPS attempt to raw.githubusercontent.com."""
-    import hashlib
     webdir = tempfile.mkdtemp(prefix="wc-pkgmgr-")
     src = os.path.join(ROOT, "packages", "repo")
     for name in os.listdir(src):
@@ -15171,7 +15170,7 @@ def run_pkgmgr_scenario(iso, shot=None):
         disk = _fresh_disk("pkgmgr")
         log, monp, qmpp = ("/tmp/wc-pkgmgr.log", "/tmp/wc-pkgmgr-mon",
                            "/tmp/wc-pkgmgr-qmp")
-        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, real_rtc=True)
         try:
             _wc_clean_desktop(mon, W, H)
             tw = min(TERM_W, W - 40)
@@ -15179,7 +15178,11 @@ def run_pkgmgr_scenario(iso, shot=None):
             mon.click(tx + tw // 2, ty + TITLE_H // 2)
             time.sleep(0.3)
             mark = len(read_log())
-            mon.type_text("sh /tmp/pkgmgr.sh %s\n" % base)
+            mon.type_text('sh -c "echo %s > /tmp/pkgmgr.url"\n' % base)
+            mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 20)
+            time.sleep(0.2)
+            mark = len(read_log())
+            mon.type_text("sh /tmp/pkgmgr.sh\n")
             mark, _ = wait_serial_after(mark, r"pkgmgr: ALL OK \(\d+ checks\)", 300)
             mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
             time.sleep(0.3)
@@ -15216,7 +15219,7 @@ def run_pkgmgr_scenario(iso, shot=None):
         except Exception:
             web.kill()
         shutil.rmtree(webdir, ignore_errors=True)
-    print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu widet, cmd/PS)")
+    print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu wed, cmd/PS)")
 
 
 def run_unixshots_scenario(iso, shot=None):

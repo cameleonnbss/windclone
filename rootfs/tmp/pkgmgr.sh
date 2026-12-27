@@ -3,7 +3,7 @@
 # Usage: sh /tmp/pkgmgr.sh http://10.0.2.2:PORT
 # $1 points to a host HTTP root with index + wed/wguess/wtool and bad/ with
 # a deliberately wrong SHA-256 index.
-base=$1
+base=$(cat /tmp/pkgmgr.url)
 ok=0
 bad=0
 check() {
@@ -42,6 +42,7 @@ check apt_bad_rc "$rc" 1
 check apt_bad_file "$(state /usr/bin/whello)" gone
 
 # --- apt: restore good cache, real install/run/remove ---------------------
+unset APT_SOURCES
 apt update > /tmp/apt_update2.out
 apt install hello > /tmp/apt_install.out
 check apt_install_out "$(head -n 1 /tmp/apt_install.out | cut -d' ' -f1-3)" "apt: installed hello"

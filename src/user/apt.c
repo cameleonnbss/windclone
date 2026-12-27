@@ -151,7 +151,7 @@ static int cache_parse_buf(const char *buf, size_t len)
         size_t ll = e - pos;
         if (ll > 0 && buf[pos + ll - 1] == '\r') ll--;
         if (first) {
-            if (ll < 15 || !wcpkg_eq_span(buf + pos, ll, "wcpkg-cache-v1"))
+            if (!wcpkg_eq_span(buf + pos, ll, "wcpkg-cache-v1"))
                 return -1;
             first = 0;
             pos = (e < len) ? e + 1 : len;
