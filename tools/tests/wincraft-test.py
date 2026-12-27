@@ -872,6 +872,65 @@ def run(proc):
     check(r"wm: fullscreen off", "F11 leaves fullscreen", 6, pos)
     time.sleep(0.5)
 
+    # ---- creative mode: G, flight, infinite blocks, no damage ----------
+    pos = len(log_text())
+    m.qmp.chord("e")
+    wait_for(r"wincraft: inventory opened", 6, pos)
+    time.sleep(0.3)
+    g = get_layout(3, pos)
+    lc(*g["storage"][11])   # the 3 planks left in storage slot 11
+    m.qmp.chord("2")
+    check(r"wincraft: hotbar slot Planches", "planks moved to hotbar slot 2 with key 2", 2, pos)
+    lc(*g["storage"][10])   # park whatever stack was swapped out
+    m.qmp.chord("e")
+    wait_for(r"wincraft: inventory closed", 6, pos)
+    m.qmp.chord("2")
+    time.sleep(0.3)
+    pos = len(log_text())
+    m.qmp.chord("g")
+    check(r"wincraft: gamemode creative", "G switches the game to creative mode", 4, pos)
+    m.qmp.key_event("spc", True)
+    check(r"wincraft: creative fly up", "space flies up in creative mode", 5, pos)
+    time.sleep(1.5)
+    m.qmp.key_event("spc", False)
+    check(r"wincraft: creative fall ignored", "a fall in creative mode deals no damage", 9, pos)
+    time.sleep(0.6)
+    placed_c = False
+    for attempt in range(6):
+        if attempt:
+            m.move_rel(70, 22)
+            time.sleep(0.35)
+        prev = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.12)
+        m.qmp.button("right", False)
+        time.sleep(0.4)
+        new = log_text()[prev:]
+        if "creative place 19 count=3" in new:
+            placed_c = True
+            break
+        if "opened" in new:
+            close_overlay(m)
+            m.move_rel(3, 0)
+            time.sleep(0.25)
+    if placed_c:
+        print("PASS: placing a block in creative mode keeps the stack (3 planks)")
+        prev = len(log_text())
+        m.qmp.button("right", True)
+        time.sleep(0.12)
+        m.qmp.button("right", False)
+        time.sleep(0.4)
+        if "creative place 19 count=3" in log_text()[prev:]:
+            print("PASS: a second creative placement still keeps the stack")
+        else:
+            fail("second creative placement should not consume the stack")
+    else:
+        fail("creative placement did not log with an unchanged stack")
+    pos = len(log_text())
+    m.qmp.chord("g")
+    check(r"wincraft: gamemode survival", "G switches back to survival mode", 4, pos)
+    time.sleep(0.4)
+
     # ---- night, hostile/passive mobs -----------------------------------
     pos = len(log_text())
     if check(r"wincraft: night", "day/night cycle reaches night", 70, pos):

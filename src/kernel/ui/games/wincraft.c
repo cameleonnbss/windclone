@@ -1005,6 +1005,8 @@ static int g_quit;
 static fix px, py, pz, pvx, pvy, pvz;
 static int yaw, pitch;
 static int on_ground;
+static int creative;        /* 0 = survival, 1 = creative (G) */
+static int fly_was_up;      /* creative ascend edge for the fly log */
 static int layout_logged;   /* container screen whose layout was last logged */
 static fix fall_peak;
 static fix step_x, step_z, step_acc;
@@ -1460,7 +1462,7 @@ static int load_world(void)
     }
     if (health <= 0) health = 20;
     if (hunger < 0 || hunger > 20) hunger = 20;
-    on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0;
+    on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0; creative = 0; fly_was_up = 0;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
     view_valid = 0;
@@ -1704,6 +1706,7 @@ static int mob_count(int hostile)
 static void hurt_player(int dmg, const char *why)
 {
     if (g_state != WC_SC_PLAY) return;
+    if (creative) return;           /* creative mode: no damage at all */
     if (dmg > health) dmg = health;
     health = wc_surv_hurt(health, dmg);
     hurt_flash = 18;
@@ -1924,7 +1927,7 @@ static void break_target(int bx, int by, int bz)
     }
     rebuild_faces_around(bx, bz);
     uint8_t drop = drop_of(b);
-    if (drop != WC_B_AIR) wcui_inv_add(drop, 1);
+    if (drop != WC_B_AIR && !creative) wcui_inv_add(drop, 1);
     serial_write("wincraft: block broken ");
     serial_write_dec((uint64_t)b);
     serial_write(" at ");
@@ -1974,6 +1977,15 @@ static int cell_hits_player(int cx, int cy, int cz)
     return x0 < px + PLAYER_HW && x0 + FQ > px - PLAYER_HW &&
            y0 < py + PLAYER_H && y0 + FQ > py &&
            z0 < pz + PLAYER_HW && z0 + FQ > pz - PLAYER_HW;
+}
+
+static void log_creative_place(int id)
+{
+    serial_write("wincraft: creative place ");
+    serial_write_dec((uint64_t)id);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)wcui_inv_count(id));
+    serial_write("\n");
 }
 
 static void key_place_or_use(void)
@@ -2059,7 +2071,8 @@ static void key_place_or_use(void)
         set_block_raw(nx, ny + 1, nz, WC_B_DOOR_UP);
         record_edit(nx, ny + 1, nz, WC_B_DOOR_UP);
         rebuild_faces_around(nx, nz);
-        wcui_inv_take(sel, 1);
+        if (creative) log_creative_place(sel);
+        else wcui_inv_take(sel, 1);
         serial_write("wincraft: block placed ");
         serial_write_dec((uint64_t)sel);
         serial_write(" at ");
@@ -2090,7 +2103,8 @@ static void key_place_or_use(void)
     set_block_raw(nx, ny, nz, place);
     record_edit(nx, ny, nz, place);
     rebuild_faces_around(nx, nz);
-    wcui_inv_take(sel, 1);
+    if (creative) log_creative_place(sel);
+    else wcui_inv_take(sel, 1);
     serial_write("wincraft: block placed ");
     serial_write_dec((uint64_t)place);
     serial_write(" at ");
@@ -2132,8 +2146,18 @@ static void update_player(fix dt)
         if (len > 0) { want_x = fdiv(fmul(dx, spd), len); want_z = fdiv(fmul(dz, spd), len); }
     }
     pvx = want_x; pvz = want_z;
-    pvy -= fmul(28 * FQ, dt);
-    if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
+    if (creative) {
+        /* creative flight: space climbs, shift descends, otherwise a slow
+         * descent brings the player back to the ground without any damage */
+        if (jump_key) pvy = 5 * FQ;
+        else if (run) pvy = -6 * FQ;
+        else pvy = -2 * FQ;
+        if (jump_key && !fly_was_up) { fly_was_up = 1; wincraft_log("creative fly up"); }
+        if (!jump_key) fly_was_up = 0;
+    } else {
+        pvy -= fmul(28 * FQ, dt);
+        if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
+    }
     fix before_y = py;
     int was_ground = on_ground;
     move_entity(&px, &py, &pz, &pvx, &pvy, &pvz, dt, PLAYER_HW, PLAYER_H, &on_ground);
@@ -2144,7 +2168,8 @@ static void update_player(fix dt)
         if (!was_ground) {
             fix drop = fall_peak - py;
             int dmg = wc_surv_fall_damage((int)(drop >> 16));
-            if (dmg > 0) hurt_player(dmg, "fall");
+            if (dmg > 0 && creative) wincraft_log("creative fall ignored");
+            else if (dmg > 0) hurt_player(dmg, "fall");
         }
         fall_peak = py;
     }
@@ -2596,6 +2621,11 @@ void wincraft_key(int ch)
         } else if (ch == 27) {
             g_state = WC_SC_PAUSE; wcui_set_screen(WC_SC_PAUSE);
             wincraft_log("pause");
+        } else if (ch == 'g' || ch == 'G') {
+            creative = !creative;
+            fly_was_up = 0;
+            fall_peak = py;
+            wincraft_log(creative ? "gamemode creative" : "gamemode survival");
         } else if (ch >= '1' && ch <= '9') {
             wcui_select_slot(ch - '1');
         }
