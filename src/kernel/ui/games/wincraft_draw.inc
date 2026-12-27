@@ -46,6 +46,10 @@ static inline fix rcp16(fix a)
 static uint32_t chunk_faces[NCH][FACES_PER_CHUNK];
 static uint16_t chunk_nfaces[NCH];
 static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
+/* torches: camera-facing billboards with an animated flame (draw_torch) */
+#define TORCH_PER_CHUNK 32
+static uint16_t chunk_torch[NCH][TORCH_PER_CHUNK];
+static uint8_t chunk_ntorch[NCH];
 
 /* plants: crossed cut-out quads, they never hide a neighbouring face */
 static inline int is_plant(int b)
@@ -70,6 +74,7 @@ static void fill_chunk(int cx, int cz)
     int ci = cz * NCX + cx;
     int n = 0;
     int ymin = WY, ymax = 0;
+    chunk_ntorch[ci] = 0;
     /* terrain surface (top solid block, tree canopies ignored) of each
      * column of the chunk plus a one block margin: faces deeper than a few
      * blocks below it belong to dark caves, far too many to draw and
@@ -100,6 +105,14 @@ static void fill_chunk(int cx, int cz)
             for (int y = hi; y >= 0; y--) {
                 uint8_t blk = world[widx(x, y, z)];
                 if (blk == WC_B_AIR) continue;
+                if (blk == WC_B_TORCH) {
+                    /* no cube face: a billboard is drawn facing the camera */
+                    if (chunk_ntorch[ci] < TORCH_PER_CHUNK)
+                        chunk_torch[ci][chunk_ntorch[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6));
+                    if (y < ymin) ymin = y;
+                    if (y > ymax) ymax = y;
+                    continue;
+                }
                 if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA)) {
                     /* tall grass, flower, torch: two crossed cut-out quads */
                     if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
@@ -452,6 +465,8 @@ static int face_shade(int dir, int blk, int x, int y, int z)
     return m;
 }
 
+static void raster_poly(const struct cpoly *cin);
+
 static void draw_face(int bx, int by, int bz, int dir, int blk)
 {
     uint8_t b = (uint8_t)blk;
@@ -486,7 +501,7 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     r_cut = (is_plant(blk) || tile == T_LEAVES) ? 1 : 0;
     r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
 
-    struct cpoly in[4], cl[8];
+    struct cpoly in[4];
     for (int k = 0; k < 4; k++) {
         const struct fcorner *c = &fcorn[dir][k];
         fix wx = (fix)(((bx + c->dx) << 16) - cam_ox);
@@ -495,9 +510,24 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
         in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
         in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
         in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
-        in[k].u = (fix)c->u << 16;
-        in[k].v = (fix)c->v << 16;
+        /* texel units: the rasterizer maps u, v = 0..16 onto the 16x16 tile
+         * ((tu >> 8) & 15); scaled from 0..1 this way a full face shows the
+         * whole texture instead of a single texel */
+        in[k].u = (fix)c->u << 20;
+        in[k].v = (fix)c->v << 20;
     }
+    raster_poly(in);
+}
+
+/* Rasterize one convex polygon given in camera space (x right, y up, z
+ * forward, u/v texture in 0..1): near clip, project, clip to the guard
+ * band, then triangle fill with the depth test. Tex, shading, cut-out
+ * and fog come from the r_* globals set by the caller. */
+static void raster_poly(const struct cpoly *cin)
+{
+    struct cpoly in[4];
+    struct cpoly cl[8];
+    for (int k = 0; k < 4; k++) in[k] = cin[k];
     if (in[0].z < NEAR_Q && in[1].z < NEAR_Q && in[2].z < NEAR_Q && in[3].z < NEAR_Q) return;
     {
         /* reject faces fully outside one side of the view frustum */
@@ -550,6 +580,38 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     }
     for (int i = 1; i + 1 < n; i++)
         raster_tri(sv[0], sv[i], sv[i + 1]);
+}
+
+/* Torch billboard: one camera-facing quad (right = camera right, up = world
+ * up) one block tall; the 16x16 cut-out texture holds the 2 px stick and the
+ * flame frame. Full brightness, no fog, depth-tested like the block faces. */
+static void draw_torch(int bx, int by, int bz, const uint32_t *tex)
+{
+    {
+        int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
+        int md = r_maxd + 1;
+        if (dx * dx + dy * dy + dz * dz > md * md) return;
+    }
+    r_tex = tex;
+    r_m = 256;
+    r_cut = 1;
+    r_fog_on = 0;
+    fix cx = (fix)((bx << 16) + 32768), cy = (fix)((by << 16) + 32768), cz = (fix)((bz << 16) + 32768);
+    fix hx = fmul(cam_rx, 32768), hz = fmul(cam_rz, 32768);
+    struct cpoly in[4];
+    const fix T16 = 16 * FQ;                      /* one tile = 16 texels */
+    in[0].x = cx - hx; in[0].y = cy - 32768; in[0].z = cz - hz; in[0].u = 0;   in[0].v = T16;
+    in[1].x = cx + hx; in[1].y = cy - 32768; in[1].z = cz + hz; in[1].u = T16; in[1].v = T16;
+    in[2].x = cx + hx; in[2].y = cy + 32768; in[2].z = cz + hz; in[2].u = T16; in[2].v = 0;
+    in[3].x = cx - hx; in[3].y = cy + 32768; in[3].z = cz - hz; in[3].u = 0;   in[3].v = 0;
+    for (int k = 0; k < 4; k++) {
+        fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
+        fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        fix qy = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        fix qz = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        in[k].x = qx; in[k].y = qy; in[k].z = qz;
+    }
+    raster_poly(in);
 }
 
 /* Outline edge of the targeted block: clip to the frame, then walk it.
@@ -741,6 +803,7 @@ static void render_world(int ww, int wh)
             clist[q] = ci; cdist[q] = d2;
         }
     }
+    const uint32_t *ttex = torch_anim[(int)((timer_ticks() >> 2) & 3)];
     for (int k = 0; k < nc; k++) {
         int ci = clist[k];
         int cx = ci % NCX, cz = ci / NCX;
@@ -752,6 +815,11 @@ static void render_world(int ww, int wh)
             int lx = (int)(f & 7), lz = (int)((f >> 3) & 7), fy = (int)((f >> 6) & 63);
             int dir = (int)((f >> 12) & 7), blk = (int)((f >> 15) & 63);
             draw_face(x0 + lx, fy, z0 + lz, dir, blk);
+        }
+        int nt = chunk_ntorch[ci];
+        for (int i = 0; i < nt; i++) {
+            uint16_t t = chunk_torch[ci][i];
+            draw_torch(x0 + (int)(t & 7), (int)(t >> 6), z0 + (int)((t >> 3) & 7), ttex);
         }
     }
 

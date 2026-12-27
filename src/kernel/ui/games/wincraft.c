@@ -692,6 +692,7 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
 
 /* ---- procedural textures ---------------------------------------------- */
 static uint32_t tex_atlas[TEX_COUNT][256];
+static uint32_t torch_anim[4][256];    /* torch sprite, 4 flame frames (0 = transparent) */
 static uint32_t item_tex[8][256];      /* 0 = transparent */
 static uint32_t title_bg[256 * 256];
 #define PANO_W 512
@@ -1002,15 +1003,39 @@ static void gen_textures(void)
     tcopy(T_CHEST_FRONT, T_CHEST_SIDE);
     for (int y = 6; y < 10; y++)
         for (int x = 6; x < 10; x++) tset(T_CHEST_FRONT, x, y, 216, 196, 120);
-    /* torch / glass / brick / mossy / cactus / plants */
-    tfill(T_TORCH, 62, 42, 22, 22, 65);
-    for (int y = 6; y < 16; y++)
-        for (int x = 6; x < 10; x++) tset(T_TORCH, x, y, 150, 108, 56);
-    for (int y = 1; y < 6; y++)
-        for (int x = 5; x < 11; x++) {
-            int dx = x - 8, dy = y - 3;
-            if (dx * dx + dy * dy < 12) tset(T_TORCH, x, y, 255, 190 + dy * 18, 40);
-        }
+    /* torch: cut-out sprite used by the camera-facing billboard in the 3D
+     * view (see draw_torch): transparent around a 2 px wooden stick and a
+     * flame head that flickers through the 4 baked frames. From top to
+     * bottom: rows 1..5 flame, row 6 flame base, rows 7..15 stick. */
+    for (int f = 0; f < 4; f++) {
+        uint32_t *tt = torch_anim[f];
+        for (int i = 0; i < 256; i++) tt[i] = 0;
+        for (int y = 7; y < 16; y++)
+            for (int x = 7; x < 9; x++) {
+                int v = thash(x, y, 65) / 16 - 8;
+                tt[y * 16 + x] = ((uint32_t)clamp255(142 + v) << 16) |
+                                 ((uint32_t)clamp255(100 + v) << 8) | (uint32_t)clamp255(54 + v);
+            }
+        for (int x = 6; x < 10; x++) tt[6 * 16 + x] = (uint32_t)0x5E4A2A;
+        tt[6 * 16 + 7] = (uint32_t)0x8A6A3A; tt[6 * 16 + 8] = (uint32_t)0x76582E;
+        static const int fox[4] = { 0, 1, -1, 1 };
+        static const int foy[4] = { 0, -1, 0, 1 };
+        for (int y = 1; y < 6; y++)
+            for (int x = 5; x < 11; x++) {
+                int dx2 = (2 * x - 15) - fox[f] * 2;
+                int dy2 = (2 * y - 7) - foy[f] * 2;
+                int d2 = dx2 * dx2 * 9 + dy2 * dy2 * 4;
+                if (d2 > 150) continue;
+                if (d2 > 56 && ((thash(x, y, 71 + f) >> 3) & 7) == 0) continue;   /* rim holes */
+                uint32_t c;
+                if (d2 < 24) c = 0xFFF7C4u;
+                else if (d2 < 56) c = 0xFFD23Cu;
+                else if (d2 < 100) c = 0xFF9A1Eu;
+                else c = 0xE85C10u;
+                tt[y * 16 + x] = c;
+            }
+    }
+    for (int i = 0; i < 256; i++) tex_atlas[T_TORCH][i] = torch_anim[0][i];
     for (int y = 0; y < 16; y++)
         for (int x = 0; x < 16; x++) {
             int border = (x == 0 || y == 0 || x == 15 || y == 15);
