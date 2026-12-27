@@ -138,6 +138,8 @@ aucun force push.
   libcss/libdom/libparserutils/libwapcaplet/hubbub (MIT) sont evalues dans
   `CREDITS.md`, port non commence.
 
+| 2026-12-27 | Buffy (jeux/.exe) | Issue #60 — chargeur PE/Win32 : `GetLastError`/`SetLastError`, `LoadLibraryA` sur DLL système (kernel32/user32/gdi32 -> handle WIN32.DLL 0x50000000), `GetProcAddress` par nom et par ordinal sur ce handle, `FreeLibrary` système sans démontage, codes 126/127/2/6 ; exemple `HelloDynamic.exe` étendu et vérifié par `tests/test-pe.py` | `src/kernel/include/win32_api.h`, `src/kernel/kernel/pe_run.c`, `src/kernel/kernel/win32.c`, `tests/pe/hello_dynamic.c`, `tests/test-pe.py`, `docs/system/WIN32.md`, `docs/dev/COORDINATION.md`, `CREDITS.md`, `src/kernel/include/version.h` | 0.1.588 | livré sur `main`, build make OK, `tests/test-pe.py` vert sur l'ISO 0.1.588, capture réelle `captures/pe-dll-01.png` |
+
 ## Reste à faire (jeux / .exe)
 
 - Aucun fichier `wincraft*` touché par le lot jeux/.exe.

@@ -141,3 +141,7 @@ The repository root `CREDITS.md` keeps the general WindClone credits
 ## Lot 0.1.587 (Terminal Windows)
 
 - Aucune ressource tierce, police ou icone ajoutee : la selection du texte du terminal, le surlignage et le copier-coller sont du code original du projet (MIT).
+
+## Lot 0.1.588 (chargeur PE : erreurs et DLL systeme)
+
+- Aucune ressource tierce ajoutee : GetLastError/SetLastError, handle de DLL systeme et resolution par ordinal sont du code original du projet (MIT).

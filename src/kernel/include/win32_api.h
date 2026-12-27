@@ -77,6 +77,10 @@
 #define WIN32_API_ReleaseSemaphore         47  /* kernel32 */
 #define WIN32_API_GetExitCodeThread        48  /* kernel32 */
 
-#define WIN32_API_COUNT            48
+/* --- kernel32.dll: erreurs, DLL systeme (v0.1.588) -------------------- */
+#define WIN32_API_GetLastError            49  /* kernel32 */
+#define WIN32_API_SetLastError            50  /* kernel32 */
+
+#define WIN32_API_COUNT            50
 
 #endif

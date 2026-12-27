@@ -260,3 +260,31 @@ distribué sous licence MIT (Copyright (c) 2026 Gary Davies). Le code de
 WindClone a été écrit pour ce dépôt; aucun fichier n'a été recopié tel quel.
 Les exemples PE et ce document sont sous licence MIT, comme le reste du
 projet.
+
+## Erreurs Win32 et DLL système (v0.1.588)
+
+`GetLastError` (API 49) et `SetLastError` (API 50) existent maintenant dans
+`win32_api.h` et le runtime. L'état d'erreur est propre au programme et remis
+à zéro par `win32_begin()`. Les échecs renseignent un code cohérent avec
+Windows : `126` (`ERROR_MOD_NOT_FOUND`) quand `LoadLibraryA` ne trouve pas la
+DLL, `127` (`ERROR_PROC_NOT_FOUND`) quand `GetProcAddress` ne trouve pas
+l'export, `2` (`ERROR_FILE_NOT_FOUND`) quand `CreateFileA` échoue,
+`6` (`ERROR_INVALID_HANDLE`) pour `ReadFile`/`WriteFile` sur un handle
+inconnu, `87`/`123` pour un paramètre ou un nom invalide.
+
+`LoadLibraryA("kernel32.dll")`, `"user32.dll"`, `"gdi32.dll"` et
+`"win32.dll"` (insensible à la casse, préfixe de répertoire accepté) renvoient
+le handle de `WIN32.DLL` (`0x50000000`), comme Windows renvoie un handle vers
+sa DLL système. `GetProcAddress` sur ce handle cherche dans la table d'exports
+de `WIN32.DLL`, par nom ou par ordinal (l'ordinal est le numéro d'API de
+`win32_api.h`, par exemple 12 = `GetTickCount`). `FreeLibrary` sur ce handle
+répond 1 et journalise `win32: FreeLibrary system ... ignored` : la DLL
+système n'est jamais démontée.
+
+`tests/pe/hello_dynamic.c` vérifie ces chemins (42 -> `SetLastError`/
+`GetLastError`, DLL absente -> 126, `kernel32.dll` -> `GetTickCount` par nom
+et par ordinal 12, export absent -> 127, fichier absent -> 2, `FreeLibrary`
+système -> 1) et `tests/test-pe.py` exige les lignes du journal. Limites
+assumées : pas de delay-load ni de SEH dans ce lot ; les exports forwarder
+restent refusés ; les codes d'erreur des autres API ne sont pas encore tous
+renseignés.

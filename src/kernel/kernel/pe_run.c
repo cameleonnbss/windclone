@@ -666,6 +666,13 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
 
 uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal)
 {
+    /* v0.1.588: the WIN32.DLL handle returned by LoadLibraryA("kernel32.dll")
+     * and friends resolves against WIN32.DLL's own export table. */
+    if (g_win_ex_ok && module == g_win_ex.base) {
+        if (name != NULL)
+            return export_by_name(&g_win_ex, name);
+        return export_by_ordinal(&g_win_ex, ordinal);
+    }
     for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
         if (!pe_dyn[i].used || pe_dyn[i].m.base != module)
             continue;
