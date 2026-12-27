@@ -436,7 +436,11 @@ before you start.
 
 ## Third-party assets
 
-The kernel and the original project code are MIT-licensed. Windows icons,
+The kernel and the original project code are MIT-licensed. Application and
+game icons use real Windows files when the local pack has them and free
+recreations or free artwork otherwise (Win11-icon-theme GPL-3.0, Fluent UI
+System Icons MIT, Freedoom BSD-3-Clause); the before/after list is in
+[docs/ICONES.md](docs/ICONES.md). Windows icons,
 wallpaper artwork and the Windows name remain the property of Microsoft and
 their respective authors. They are included as visual references for this
 non-commercial hobby project and are not covered by the MIT licence. Source and

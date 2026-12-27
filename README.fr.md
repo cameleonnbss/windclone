@@ -464,6 +464,10 @@ chemin de reproduction et les petits correctifs ciblés. Lisez
 ## Ressources tierces
 
 Le noyau et le code original du projet sont sous licence MIT. Les icônes
+d'applications et de jeux utilisent les vraies icônes Windows quand le pack
+local les fournit, sinon des recréations ou des œuvres libres
+(Win11-icon-theme GPL-3.0, Fluent UI System Icons MIT, Freedoom BSD-3-Clause) ;
+la liste avant/après est dans [docs/ICONES.md](docs/ICONES.md). Les icônes
 Windows, l'illustration du fond d'écran et le nom Windows restent la propriété
 de Microsoft et de leurs auteurs respectifs. Ils sont inclus comme références
 visuelles pour ce projet amateur non commercial et ne sont pas couverts par la

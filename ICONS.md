@@ -99,6 +99,32 @@ A size the ICO already carries is used as-is (Windows' own pixels); 64 px comes 
 | 73 | `WC_ICON_AIRPLANE` | Avion (U+E709) | Segoe Fluent Icons `U+E709` | 16, 24, 32, 48, 64 | `src/kernel/ui/desktop/desktop.c:10244` |
 | 74 | `WC_ICON_PROJECT` | Écran et flèche (U+E8DD) | Segoe Fluent Icons `U+E8DD` | 16, 24, 32, 48, 64 | `src/kernel/ui/desktop/desktop.c:10245` |
 
+## Before / after: application and game icons
+
+Audit of every application and game icon in this file. Full notes and licences are in `docs/ICONES.md` and `CREDITS.md`: no application or game icon is left as a Segoe Fluent replacement glyph; the glyphs that remain are shell symbols.
+
+| Icon | Before | After | Note |
+|---|---|---|---|
+| `WC_ICON_CALC_APP` | Glyphe Segoe Fluent `U+E8EF` | `resources/icons/windows/applications/calculator.ico` (vraie icône Windows) | Remplacée ; WC_ICON_CALC (ancien doublon de calculator.ico) supprimé, settings.c utilise CALC_APP |
+| `WC_ICON_PAINT_APP` | Glyphe Segoe Fluent `U+E790` | `resources/icons/free/win11-theme/paint.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (recréation libre) |
+| `WC_ICON_SNIP_APP` | Glyphe Segoe Fluent `U+F7ED` | `resources/icons/free/win11-theme/snip.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (recréation libre) |
+| `WC_ICON_CAMERA` | Glyphe Segoe Fluent `U+E722` | `resources/icons/free/win11-theme/camera.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (recréation libre) |
+| `WC_ICON_CONTACTS` | Glyphe Segoe Fluent `U+E77B` | `resources/icons/free/fluentui/contacts.ico` (Fluent UI People, MIT) | Remplacée (icône libre) |
+| `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/free/fluentui/phone.ico` (Fluent UI Phone, MIT) | Remplacée (icône libre) |
+| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/free/fluentui/todo.ico` (Fluent UI Clipboard Task, MIT) | Remplacée (icône libre) |
+| `WC_ICON_WINCRAFT_APP` | Glyphe Segoe Fluent `U+E7FC` | `resources/icons/free/win11-theme/wincraft.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (jeu original, pas d'icône officielle) |
+| `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/freedoom/doom.ico` (favicon officiel Freedoom, BSD-3-Clause) | Remplacée ; aucune ressource id Software |
+| `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Puzzle Piece, MIT) | Remplacée (jeu original, pas d'icône officielle) |
+| `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/free/win11-theme/solitaire.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (jeu original, pas d'icône officielle) |
+| `WC_ICON_NOTEPAD` | `resources/icons/windows/applications/notepad.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_BROWSER` | `resources/icons/windows/applications/edge.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_PHOTOS` | `resources/icons/windows/applications/photos.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_STORE` | `resources/icons/windows/applications/store.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_CALENDAR` | `resources/icons/windows/applications/calendar.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_TERMINAL` | `resources/icons/windows/applications/terminal.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_SETTINGS` | `resources/icons/windows/applications/settings.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+| `WC_ICON_EXPLORER` | `resources/icons/windows/folders/explorer.ico` | Inchangée | Vraie icône Windows déjà utilisée |
+
 ## Rules the build checks
 
 * an icon named by the interface exists in `icons.h` and has pixels at every stored size;

@@ -91,7 +91,7 @@ leurs licences et les crédits dans `CREDITS.md`.
 | Dossier | Contenu |
 | --- | --- |
 | `resources/fonts/` | Polices libres et licences : Selawik (interface), DejaVu Sans Mono, JetBrains Mono, Minecraft-Font, Segoe Fluent Icons (EULA). |
-| `resources/icons/` | Icônes ICO sélectionnées (`windows/`) et `NOTICE.md` (origine et droits). |
+| `resources/icons/` | Icônes ICO : pack Windows (`windows/`), icônes libres d'applications et de jeux (`free/` : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` (origine et droits). |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1), copié dans l'initrd sous `/games/freedoom1.wad`. |
 
 Les scripts de `tools/assets/` transforment ces ressources en tableaux C
@@ -109,7 +109,7 @@ scripts de test.
 | `tools/ci/` | Vérifications utilisées par la CI : `boot-check.py` (BIOS/UEFI), `check-icons.py`, `kernel-perf.py`, `verify-iso.sh`. |
 | `tools/qemu/` | Pilotage QEMU : `qemu-desktop.py` (scénarios et captures), `qmp-type.py`. |
 | `tools/tests/` | Tests et pilotes de scénarios : `local-test.sh`, `https-test.sh`, `apps*-test.py`, `cmd-test.py`, `disk-test.py`, `doom-test.py`, `games-test.py`, `wincraft-test.py`, `settings-persist.py`, `statfs-e2e.py`, `users-e2e.py`, `login-test.py`, `update-test.py`, `test-python.py`, `wm-audit-test.py`, `wc-fsck.py`, tests hôtes `aac_host_test.c` et `h264_host_test.c`. |
-| `tools/assets/` | Génération d'actifs : `mkfont.py`, `mkmonofont.py`, `mkgfxfont.py`, `mkwcfont.py`, `mkicons.py`, `mkwallpaper.py`, `genh264.py`, `genmedia.py`, `vidframes.py`, `make-sample-*.py`, `make-win32-dll.py`. |
+| `tools/assets/` | Génération d'actifs : `mkfont.py`, `mkmonofont.py`, `mkgfxfont.py`, `mkwcfont.py`, `mkfreeicons.py` (ICO libres depuis leurs SVG/PNG sources), `mkicons.py`, `mkwallpaper.py`, `genh264.py`, `genmedia.py`, `vidframes.py`, `make-sample-*.py`, `make-win32-dll.py`. |
 | `tools/shots/` | Campagnes de captures d'écran (`apps-look-shots.py`, `lot*-shots.py`, `wincraft-shot.py`). |
 | `tools/net/` | Serveurs de test réseau : `wcweb.py`, `tls-server.py` et certificats `tls/`. |
 | `tools/vm/` | Intégration machine virtuelle (`virtualbox/create-windclone-vm.cmd` et son README). |
@@ -119,6 +119,7 @@ scripts de test.
 | Dossier | Rôle |
 | --- | --- |
 | `docs/ARBORESCENCE.md` | Ce document. |
+| `docs/ICONES.md` | Audit avant/après des icônes d'applications et de jeux (sources, licences, crédits). |
 | `docs/kernel/` | `KERNEL_STRUCTURE.md` (rôle des dossiers du noyau) et `KERNEL_PERF.md` (mesures de boot et de coût). |
 | `docs/browser/` | `BROWSER.md` (navigateur, fonctionnalités et limites) et `youtube-replay.md` (rejeu YouTube réel). |
 | `docs/apps/` | Documents des applications et de l'interface : audit des apps, animations, horloge, lecteur multimédia, menus contextuels, gestionnaire des tâches. |

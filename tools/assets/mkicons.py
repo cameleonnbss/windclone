@@ -294,6 +294,62 @@ def glyph(cp, size):
     return out
 
 
+# The audit of every application and game icon, rendered into ICONS.md and
+# mirrored with full notes in docs/ICONES.md:
+# (icon id, before, after, note).
+BEFORE_AFTER = [
+    ("CALC_APP", "Glyphe Segoe Fluent `U+E8EF`",
+     "`resources/icons/windows/applications/calculator.ico` (vraie icône Windows)",
+     "Remplacée ; WC_ICON_CALC (ancien doublon de calculator.ico) supprimé, settings.c utilise CALC_APP"),
+    ("PAINT_APP", "Glyphe Segoe Fluent `U+E790`",
+     "`resources/icons/free/win11-theme/paint.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (recréation libre)"),
+    ("SNIP_APP", "Glyphe Segoe Fluent `U+F7ED`",
+     "`resources/icons/free/win11-theme/snip.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (recréation libre)"),
+    ("CAMERA", "Glyphe Segoe Fluent `U+E722`",
+     "`resources/icons/free/win11-theme/camera.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (recréation libre)"),
+    ("CONTACTS", "Glyphe Segoe Fluent `U+E77B`",
+     "`resources/icons/free/fluentui/contacts.ico` (Fluent UI People, MIT)",
+     "Remplacée (icône libre)"),
+    ("PHONE", "Glyphe Segoe Fluent `U+E717`",
+     "`resources/icons/free/fluentui/phone.ico` (Fluent UI Phone, MIT)",
+     "Remplacée (icône libre)"),
+    ("TODO", "Glyphe Segoe Fluent `U+E9D5`",
+     "`resources/icons/free/fluentui/todo.ico` (Fluent UI Clipboard Task, MIT)",
+     "Remplacée (icône libre)"),
+    ("WINCRAFT_APP", "Glyphe Segoe Fluent `U+E7FC`",
+     "`resources/icons/free/win11-theme/wincraft.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (jeu original, pas d'icône officielle)"),
+    ("DOOM_APP", "Glyphe Segoe Fluent `U+E99A`",
+     "`resources/icons/free/freedoom/doom.ico` (favicon officiel Freedoom, BSD-3-Clause)",
+     "Remplacée ; aucune ressource id Software"),
+    ("TETRIS_APP", "Glyphe Segoe Fluent `U+EA86`",
+     "`resources/icons/free/fluentui/tetris.ico` (Fluent UI Puzzle Piece, MIT)",
+     "Remplacée (jeu original, pas d'icône officielle)"),
+    ("SOLITAIRE_APP", "Glyphe Segoe Fluent `U+EB51`",
+     "`resources/icons/free/win11-theme/solitaire.ico` (Win11-icon-theme, GPL-3.0)",
+     "Remplacée (jeu original, pas d'icône officielle)"),
+    ("NOTEPAD", "`resources/icons/windows/applications/notepad.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("BROWSER", "`resources/icons/windows/applications/edge.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("PHOTOS", "`resources/icons/windows/applications/photos.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("STORE", "`resources/icons/windows/applications/store.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("CALENDAR", "`resources/icons/windows/applications/calendar.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("TERMINAL", "`resources/icons/windows/applications/terminal.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("SETTINGS", "`resources/icons/windows/applications/settings.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+    ("EXPLORER", "`resources/icons/windows/folders/explorer.ico`", "Inchangée",
+     "Vraie icône Windows déjà utilisée"),
+]
+
+
 def ico_path(kind, src):
     """The committed ICO file for an "ico" (Windows pack) or "free" icon."""
     return os.path.join(FREE if kind == "free" else SRC, src + ".ico")
@@ -506,6 +562,14 @@ def write_md(icons):
             f.write("| %d | `WC_ICON_%s` | %s | %s | %s | %s |\n"
                     % (i, name, BLURB.get(name, ""), source,
                        ", ".join("%d" % s for s in SIZES), where))
+        f.write("\n## Before / after: application and game icons\n\n"
+                "Audit of every application and game icon in this file. Full notes and "
+                "licences are in `docs/ICONES.md` and `CREDITS.md`: no application or "
+                "game icon is left as a Segoe Fluent replacement glyph; the glyphs "
+                "that remain are shell symbols.\n\n"
+                "| Icon | Before | After | Note |\n|---|---|---|---|\n")
+        for name, before, after, note in BEFORE_AFTER:
+            f.write("| `WC_ICON_%s` | %s | %s | %s |\n" % (name, before, after, note))
         f.write("\n## Rules the build checks\n\n"
                 "* an icon named by the interface exists in `icons.h` and has pixels at "
                 "every stored size;\n"
