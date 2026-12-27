@@ -41,6 +41,9 @@ extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
                          int night, int show_cross, int air);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
 extern int  wcui_action_arg(void);
+extern int  wcui_container_click(int mx, int my, int button, int x, int y, int w, int h);
+extern void wcui_mouse_frame(int mx, int my, int left, int right);
+extern void wcui_key(int ch);
 extern int  wcui_try_craft(int idx);
 extern int  wcui_inv_count(int id);
 extern void wcui_inv_add(int id, int n);
@@ -973,6 +976,19 @@ static const struct mobdef mobdefs[MOB_TYPES] = {
     { "villager", 0, 20, 600,  127795, 0 },
 };
 
+static void log_mob_defs(void)
+{
+    for (int t = 0; t < MOB_TYPES; t++) {
+        serial_write("wincraft: mobdef ");
+        serial_write(mobdefs[t].name);
+        serial_write(" hp=");
+        serial_write_dec((uint64_t)mobdefs[t].hp);
+        serial_write(" hostile=");
+        serial_write_dec((uint64_t)mobdefs[t].hostile);
+        serial_write(" sprite=24x32\n");
+    }
+}
+
 /* ---- player / game state ---------------------------------------------- */
 #define EYE_HEIGHT 106168       /* 1.62 blocks in Q16 */
 #define PLAYER_HW  19661        /* 0.3 */
@@ -989,6 +1005,7 @@ static int g_quit;
 static fix px, py, pz, pvx, pvy, pvz;
 static int yaw, pitch;
 static int on_ground;
+static int layout_logged;   /* container screen whose layout was last logged */
 static fix fall_peak;
 static fix step_x, step_z, step_acc;
 static int step_init;
@@ -1369,7 +1386,7 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 6 = ceiling torch block id */
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 6 = ceiling torch, door_dir, inventory blob v5 */
     save_words[k++] = 6;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
@@ -2369,6 +2386,7 @@ void wincraft_open(void)
     if (!textures_ready) {
         gen_textures();
         gen_mob_sprites();
+        log_mob_defs();
         textures_ready = 1;
     }
     load_options();
@@ -2588,6 +2606,8 @@ void wincraft_key(int ch)
             if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             wincraft_log("inventory closed");
+        } else {
+            wcui_key(ch);
         }
         return;
     }
@@ -2608,9 +2628,14 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
 {
     if (!active) return;
     wcui_set_mouse(mx - wx, my - wy);
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST ||
+        g_state == WC_SC_FURNACE) {
+        int act = wcui_container_click(mx - wx, my - wy, button, 0, 0, ww, wh);
+        if (act == WC_ACT_CRAFT_RECIPE) { sfx(SFX_CRAFT); view_valid = view_valid; }
+        return;
+    }
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS || g_state == WC_SC_PAUSE ||
-        g_state == WC_SC_DEAD || g_state == WC_SC_INV || g_state == WC_SC_CRAFT ||
-        g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+        g_state == WC_SC_DEAD) {
         int prev = g_state;
         int act = wcui_click(mx - wx, my - wy, button, 0, 0, ww, wh);
         int arg = wcui_action_arg();
@@ -2717,6 +2742,25 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         render_world(ww, wh);
         return 1;
     }
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+        if (layout_logged != g_state) {
+            layout_logged = g_state;
+            serial_write("wincraft: layout ");
+            serial_write_dec((uint64_t)g_state);
+            serial_write(" x=");
+            serial_write_dec((uint64_t)wx);
+            serial_write(" y=");
+            serial_write_dec((uint64_t)wy);
+            serial_write(" w=");
+            serial_write_dec((uint64_t)ww);
+            serial_write(" h=");
+            serial_write_dec((uint64_t)wh);
+            serial_write("\n");
+        }
+        wcui_mouse_frame(mx - wx, my - wy, left, right);
+        return 0;
+    }
+    layout_logged = 0;                  /* log the layout again on the next open */
     if (g_state != WC_SC_PLAY) {
         return 0;
     }

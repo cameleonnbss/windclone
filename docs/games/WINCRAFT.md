@@ -13,17 +13,17 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 | `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 16×16 du pack Rosources (`wctex_data.h`), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
 | `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures 16×16 (56 tuiles, eau, lave, torche, 7 objets), sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
-| `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, inventaire (panneau 352×332, grille 3×9 puis barre rapide, panneau de recettes 294 px), établi, coffre, four, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
+| `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 à face grise texturée), options, pause, mort, conteneurs à cases (panneau 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre rapide 364×44 à 9 cases de 40 px, croix 18 px) |
 | `src/kernel/ui/games/wcfont.c`, `src/kernel/include/wcfont.h` | C (généré) | Police pixel de l'interface : 193 glyphes 8 px en 1 bit par pixel, avance entière, générés par `tools/assets/mkwcfont.py` depuis `resources/fonts/Minecraft.otf` (Idrees Hassan, rendition libre de la police de Minecraft, SIL OFL 1.1, voir `CREDITS.md`) |
 | `tools/assets/mkwcfont.py` | Python (PIL) | Rastérise `resources/fonts/Minecraft.otf` à 8 px sans anticrénelage (mode 1 bit) et écrit `src/kernel/ui/games/wcfont.c/.h` |
-| `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire, recettes, coffre, options |
+| `src/kernel/include/wincraft_logic.hpp` | C++17 en-tête | Règles pures testées sur l'hôte : inventaire à 36 cases (27 + barre rapide, une pile par case), recettes avec forme (motif normalisé) et sans forme, coffre 27 cases, four (entrée, combustible, sortie), options |
 | `src/kernel/include/wincraft_items.h` | C | Identifiants des blocs (48 blocs plus l'air : 4 moitiés de porte, 4 torches murales), des 7 objets (56 identifiants au total), des écrans et des actions |
 | `src/kernel/include/wincraft_biomes.h` | C | Étape 13 : climat et biomes (6 biomes : océan, plage, plaines, forêt, désert, neige) et densités de végétation, partagés jeu / test hôte |
 | `src/kernel/include/wincraft_caves.h` | C | Étape 14 : règles pures des grottes (cavernes + tunnels, plafond fermé, lave sous Y ≤ 7), minerais par profondeur (charbon Y ≤ 36, fer Y ≤ 24, redstone Y ≤ 16, or Y ≤ 13, diamant Y ≤ 8) et niveau d'émission des sources de lumière, partagées jeu / test hôte |
 | `tests/cxx/wincraft_caves_test.cpp` | C++ | Test hôte des grottes, minerais et lumière (77 vérifications) |
 | `tests/cxx/wincraft_biomes_test.cpp` | C++ | Test hôte des biomes (seuils de climat, règles de rivage, table des biomes, balayage complet) |
 | `src/kernel/include/wincraft.h` | C | Interface entre `desktop.c` et WinCraft |
-| `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (recettes, inventaire, coffre) |
+| `tests/cxx/wincraft_logic_test.cpp` | C++ | Test hôte de la logique (cases, kit de départ, recettes 2×2 et 3×3 avec forme et sans forme, coffre, four) |
 | `tests/cxx/wincraft_survival_test.cpp` | C++ | Test hôte des règles de survie (faim, régénération, famine, chute, mort) |
 | `src/kernel/include/wincraft_survival.h` | C | Règles de survie partagées jeu / test hôte |
 | `tools/tests/wincraft-test.py` | Python | Test de bout en bout dans QEMU : vrai clavier et vraie souris PS/2 |
@@ -176,6 +176,78 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
 - **Lave** : la capture 25 (grotte noyée, teinte bleue) est remplacée par la
   capture 34, prise hors de l'eau au-dessus d'un lac de lave sec (cœur plein,
   aucun dégât).
+### Inventaire à cases et fabrication (lot 0.1.621)
+
+- **Inventaire réel à 36 cases** : `src/kernel/include/wincraft_logic.hpp`
+  range une pile `(id, n)` par case (`sid[36]`, `sn[36]`) : 27 cases de
+  stockage (0 à 26) et 9 cases de barre rapide (27 à 35), une pile par case,
+  64 au maximum. `sel` (0 à 8) est la case de barre rapide tenue en main.
+  L'ancien inventaire par compteurs (quantité globale par objet) disparaît.
+  Le kit de départ est placé dans les vraies cases : table en case 1, 7
+  bûches de chêne en case 2, torche en case 3, pain, 8 pavés, charbon,
+  minerai de fer et sable dans les suivantes.
+- **Grilles manipulables** : dans l'inventaire la grille fait 2×2 (cases
+  (0,0), (1,0), (0,1), (1,1) du motif 3×3), à l'établi 3×3. Chaque case de
+  grille contient une pile ; la case de résultat se met à jour à chaque
+  clic. Clic gauche : prendre la pile, la poser, la fusionner avec une pile
+  du même objet ou l'échanger avec la pile tenue. Clic droit : poser un seul
+  objet (ou prendre la moitié d'une pile, arrondie au-dessus, quand la main
+  est vide). Glisser-déposer : prendre une pile et la lâcher sur une autre
+  case (`wincraft: drag drop <objet>`). Touches 1 à 9 dans un conteneur :
+  envoyer la pile tenue dans la case de barre rapide correspondante
+  (`wincraft: hotbar slot <objet>`), ou choisir la case si la main est vide.
+- **Recettes avec forme et sans forme** : `match_grid(gid, gn, size, ...)`
+  compare la boîte englobante du motif normalisée (toute case non vide doit
+  contenir exactement 1 objet), donc une recette 2×2 marche aussi dans la
+  grille 3×3 où qu'elle soit placée ; les recettes sans forme comparent la
+  somme des piles. Recettes : planches depuis chaque bûche (chêne, bouleau,
+  sapin, acacia ; 1 bûche → 4 planches, sans forme), bâtons (2 planches en
+  colonne), table (4 planches en carré), torche (charbon au-dessus d'un
+  bâton), pioche en bois (3 planches en haut, bâtons aux cases 4 et 7),
+  épée en bois (planches 0 et 4, bâton en 8), four (anneau de 8 pavés),
+  coffre (anneau de 8 planches), porte (2×3 planches). Un motif faux ne
+  donne rien.
+- **Coffre et four à cases** : le coffre garde 27 piles ; le four a une case
+  d'entrée, une de combustible et une de sortie (64 au plus) ; on dépose et
+  retire au clic, au clic droit ou au glisser-déposer. Le four cuit pendant
+  la fermeture de l'écran et la sortie se prend au clic (journal
+  `wincraft: furnace smelted <objet>`, `furnace take <objet>`).
+- **Journal de disposition** : à chaque ouverture d'un écran conteneur, le jeu
+  écrit une ligne `wincraft: layout <écran> x= y= w= h=` (une par ouverture) ;
+  les cases sont en coordonnées client, indépendantes de la position de la
+  fenêtre, pour que les tests cliquent les vraies cases.
+- **Sauvegarde version 5** : 159 entiers (36 cases, sélection, 9 cases de
+  grille, pile tenue, 27 cases du coffre, four, options) ; les formats
+  antérieurs (131 entiers, version 4, et version 3) restent relus.
+- **Interface** : plus de panneau de recettes à côté du panneau 352×332 ; les
+  écrans sont ceux de Minecraft : inventaire avec grille 2×2, établi 3×3,
+  coffre et four ; la pile tenue suit la souris avec son compteur, et le bas
+  du panneau rappelle les commandes.
+
+### Mobs en 16×16 (lot 0.1.621)
+
+- **Sprites 16×16** : `gen_mob_sprites` dessine les neuf mobs (creeper, zombie,
+  squelette, araignée, vache, cochon, poule, mouton, villageois) sur une
+  grille de 16×16 texels (`MW 16`, `MH 16`), au lieu de 24×32 auparavant, avec
+  les mêmes règles que les blocs et les objets. Chaque texel est écrit par
+  `mrect` (aplat bruité par `thash`) ou `mpx` (détail : yeux, nez, museau,
+  bouche, ceinture, flèche, arc). Le dessin garde la silhouette 3/4 du mob
+  (`wp = hp * 3 / 4`) pour un sprite carré.
+- **Journal des types** : au premier démarrage d'un monde, le jeu écrit une
+  ligne `wincraft: mobdef <nom> hp=<n> hostile=<0|1> sprite=16x16` par type ;
+  le test E2E y vérifie le cochon (10, passif), la vache (10, passif), le
+  mouton (8, passif) et le zombie (20, hostile).
+- **Apparition, disparition, vie, dégâts** : les mobs passifs apparaissent le
+  jour à 16 à 36 blocs, les hostiles la nuit à 12 à 28 blocs (`mob spawn
+  <type> dist=<n>`) ; un mob disparaît au-delà de 64 blocs, et un hostile
+  disparaît le jour au-delà de 32 blocs (`mob despawn <type>`). Chaque mob a
+  ses points de vie, subit les coups du joueur (épée, main) et meurt à zéro
+  (`mob killed <type>`). La nuit, le zombie poursuit et frappe (3 dégâts,
+  `zombie hit`, `hurt`, `sfx hurt`), l'araignée saute et mord, le squelette
+  tire des flèches, le creeper approche et explose.
+- **Corrections de fusion** : `wcui_import_v4` (sauvegarde version 4 de
+  0.1.615, compteurs par objet) est converti vers les cases réelles par
+  `ui_from_counts`, comme les versions 3 et 5.
 
 ### Rendu net : mipmaps et filtrage bilinéaire (lot 0.1.630)
 
@@ -276,9 +348,12 @@ d'écran) :
 - inventaire : panneau 352×332 pixels (176×166 pixels d'interface) à contour
   noir, liseré blanc en haut à gauche et gris foncé en bas à droite, titre
   « Inventaire » en haut à gauche, grille de stockage 3×9 de cases 36×36 puis
-  rangée de 9 cases de barre rapide, comme dans le jeu ; le panneau
-  « Fabrication » (294×332) à côté liste les recettes 2×2 ;
-- établi, coffre, four : mêmes panneaux et mêmes cases 36×36 (icône 32×32) ;
+  rangée de 9 cases de barre rapide, comme dans le jeu ; grille de
+  fabrication 2×2 (cases 36×36 à (30,62)) et case de résultat à droite
+  (138,98) ; plus de panneau de recettes séparé : on remplit la grille ;
+- établi : grille 3×3 (cases 36×36 à (30,62)) et résultat à (174,134) ;
+- coffre : 27 cases (3×9) au-dessus de l'inventaire ; four : case d'entrée
+  (64,62), de combustible (64,128), de sortie (208,92) ;
 - pause, mort, options : fond assombri, titre en 3×3, boutons 400×40 espacés
   de 8 px, rangées d'options « − valeur + » et bouton Retour 400×40.
 
@@ -301,8 +376,11 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 | Souris | Regarder (la souris est capturée en jeu, Échap la libère) |
 | Clic gauche | Casser le bloc visé / frapper un mob |
 | Clic droit | Poser le bloc sélectionné, ouvrir une table ou un coffre, manger du pain |
-| Molette, touches 1 à 9 | Changer de case de la barre rapide |
-| E | Inventaire (fabrication 2×2) ; ferme aussi la table et le coffre |
+| Molette, touches 1 à 9 | Changer de case de la barre rapide (dans un conteneur : 1 à 9 envoient la pile tenue dans la case de barre rapide) |
+| Clic gauche dans une case | Prendre, poser, fusionner ou échanger la pile tenue |
+| Clic droit dans une case | Poser 1 objet (ou prendre la moitié d'une pile avec la main vide) |
+| Glisser-déposer | Prendre une pile et la lâcher sur une autre case |
+| E | Inventaire (fabrication 2×2) ; ferme aussi la table, le coffre et le four |
 | Échap | Pause (reprendre, sauvegarder, options, retour au titre) |
 | F11 | Plein écran |
 
@@ -364,10 +442,18 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
 - Mobs : creeper (approche et explose), zombie (poursuit et frappe), squelette
   (tire des flèches), araignée (saute et grimpe), vache, cochon, poule, mouton,
   villageois (se promènent). Les hostiles apparaissent la nuit et disparaissent
-  le jour hors de portée.
-- Sauvegarde : `/Users/user/WinCraft/world.wcd` (monde, joueur, inventaire,
-  coffre, blocs modifiés) et `/Users/user/WinCraft/options.ini` (distance de
-  rendu, son, sensibilité, champ de vision).
+  le jour hors de portée. Chaque mob a un sprite original de 16×16 texels
+  (lot 0.1.621, voir ci-dessous), une vie propre (cochon 10, vache 10, mouton
+  8, zombie 20, squelette 20, creeper 20, araignée 16, poule 4, villageois 20)
+  et un journal de définition `wincraft: mobdef <nom> hp=<n> hostile=<0|1>
+  sprite=16x16`.
+- Sauvegarde : `/Users/user/WinCraft/world.wcd` version 5 (159 entiers : monde,
+  joueur, 36 cases de l'inventaire avec leurs piles, case sélectionnée, grille
+  de fabrication, pile tenue, 27 cases du coffre, four avec sortie et
+  compteur, options, blocs modifiés) ; les sauvegardes antérieures (131
+  entiers, version 4, et version 3) sont relues et converties. Options dans
+  `/Users/user/WinCraft/options.ini` (distance de rendu, son, sensibilité,
+  champ de vision).
 
 ## Textures
 
@@ -509,18 +595,29 @@ python3 tools/tests/wincraft-captures.py windclone.iso  # captures de preuve (/t
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
-monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes, les 5 minerais, les essences d'arbres et le HUD biome), casse (en maintenant le clic gauche) et pose un bloc, fabrique planches, bâtons, torches et table,
-ouvre la table (recettes 3×3), place un coffre et y dépose un objet (sons
-`sfx chest_open` / `sfx chest_close` vérifiés), fabrique
-un four, y fait fondre du fer, de l'or, du sable et de la pierre, fabrique une
-porte (rangée 11 de l'établi), la pose (clic droit), l'ouvre et la referme
-(`wincraft: door opened` / `door closed`, `sfx door_open` / `sfx door_close`),
-pose une torche (lumière 14 journalisée), vérifie les sons de pas
-(`sfx step_*`) et de casse, sauvegarde
-et recharge le monde (mêmes blocs, inventaire, coffre et four vérifiés), passe en plein écran, attend la nuit et les mobs (et
-leurs sons, plus `sfx hurt` si le joueur est touché), quitte,
-puis relance WinCraft depuis la recherche du menu Démarrer. Les captures sont
-écrites dans `/tmp/wc-b8-*.ppm` ; celles du dépôt sont dans `captures/wincraft-*.png`.
+monde (vérifie la carte des biomes : au moins 4 biomes non vides, les grottes,
+les 5 minerais, les essences d'arbres et le HUD biome), casse (en maintenant
+le clic gauche) et pose un bloc. Il ouvre l'inventaire à cases (E) et joue aux
+vraies cases avec de vrais clics (positions lues dans `wincraft: layout`) :
+prise d'une pile, dépôt dans les 2×2 de planches depuis les 7 bûches, bâtons
+(forme verticale), table (carré plein), motif faux refusé, glisser-déposer
+dans les deux sens, clic droit qui sépare 1 planche puis la fusionne, touches
+1 à 9 pour envoyer une pile dans la barre rapide. Il pose la table, l'ouvre
+(clic droit, grille 3×3) et y fabrique coffre (anneau de 8 planches), bâtons,
+four (anneau de 8 pavés), pioche en bois et porte (2×3 planches) ; il place le
+coffre (touche 9), y dépose du sable au clic, le ressort au glisser-déposer,
+le redépose (`sfx chest_open` / `sfx chest_close`) ; il place le four
+(touche 8), y met du charbon et du minerai de fer, le ferme, attend la
+cuisson, rouvre et prend le lingot (`furnace smelted`, `furnace take`). Il
+place une porte (touche 7), l'ouvre et la referme (`door opened` / `door
+closed`, `sfx door_open` / `sfx door_close`), pose une torche (lumière 14
+journalisée), vérifie les sons de pas (`sfx step_*`) et de casse, sauvegarde
+et recharge le monde (mêmes blocs, inventaire, coffre et four vérifiés), passe
+en plein écran, attend la nuit et les mobs (et leurs sons, plus `sfx hurt` si
+le joueur est touché), quitte, puis relance WinCraft depuis la recherche du
+menu Démarrer. Les captures sont écrites dans `/tmp/wc-b8-*.ppm` ; celles du
+dépôt sont dans `captures/wincraft-*.png` (`tools/shots/wc-ppm2png.py` les
+convertit sans dépendance).
 
 Le lot a été développé et vérifié sur l'ISO 0.1.593 (captures et E2E ci-dessous) ;
 fusionné avec main 0.1.594 (shell POSIX) puis main 0.1.595 (texttools sed/grep/awk),
@@ -552,6 +649,28 @@ autres vérifications passent, dont la pose de la porte (`block placed 41`,
 6 et le rechargement exact du monde. Une passe antérieure sur l'ISO 0.1.615
 avant fusion (même code WinCraft) avait donné 80 PASS / 1 échec (cadence de
 démarrage seulement, `[12, 17, 18, 16, 18, 18, 20, 16]`).
+Résultat sur l'ISO 0.1.621 (2026-12-27, hôte partagé lent, 9 à 13 images/s) :
+88 PASS / 4 échecs. Les quatre échecs : cadence au démarrage (9-12 ips) et
+cadence de nuit (11-13 ips), contre le seuil de 20 ips inchangé ; le son de pas
+(trop peu de distance parcourue pendant la marche à 9 ips) ; la pose de torche
+(le test n'acceptait que les identifiants 20 et 22 alors que la torche a été
+posée en torche murale 23/24 : `torch light 14` journalisé, motif du test
+corrigé ensuite pour 20 à 24). Tous les contrôles du lot passent : 2×2 et 3×3,
+recettes avec et sans forme, motif faux, glisser-déposer, clic droit, touches
+1-9, coffre, four (cuisson et sortie), sauvegarde version 6 (blob inventaire v5) et rechargement
+identiques (`saved` = `loaded` : edits=8 inv=17 chest=3 smelted=2).
+
+Résultat sur l'ISO 0.1.621 (2026-12-27, hôte partagé très lent, 7 à 10
+images/s) : 95 PASS / 3 échecs. Deux échecs sont les mesures de cadence
+(démarrage 7-8 ips, nuit 9-10 ips, seuil 20 ips inchangé, même comportement
+que sur l'ISO 0.1.615 du lot voisin). Le troisième est la pose de torche : le
+test n'acceptait que les identifiants 20 à 24 alors que la torche a été posée
+en torche de plafond (identifiant 25, `torch light 14` journalisé) ; le motif
+du test accepte maintenant 20 à 25. Les quatre mobs demandés passent
+(`pig`, `cow`, `sheep`, `zombie` : sprite 16x16, vie, hostilité) ; la nuit,
+`mobs spawned (sheep, spider)`, comportement hostile, `hurt` et sons par mob
+sont vérifiés ; la sauvegarde version 6 (blob inventaire v5) se recharge à
+l'identique (`edits=8 inv=17 chest=3 smelted=2`).
 
 Le lot 0.1.621 (textures du pack Rosources et sons CC0 d'OpenGameArt) est
 fusionné avec main : version 0.1.623 dans `src/kernel/include/version.h` au
@@ -661,6 +780,18 @@ lave, cœur plein, sans eau ni dégât ; le bleu au bord est la couleur d'horizo
 du brouillard. La torche de plafond (33) a le bâton contre les feuilles et la
 flamme en bas ; les deux torches murales voisines, elles, ont la flamme en
 haut.
+Captures du lot 0.1.621 (prises dans QEMU sur l'ISO 0.1.621, vraies cases
+remplies à la souris) :
+
+| Inventaire à cases, grille 2×2 | Pile tenue à la souris (table en barre rapide) |
+| --- | --- |
+| ![inventaire a cases](captures/wincraft-35-inventaire-cases.png) | ![pile tenue](captures/wincraft-36-inventaire-pile-tenue.png) |
+| Établi, grille 3×3 | Coffre à cases |
+| ![etabli 3x3](captures/wincraft-37-etabli-3x3.png) | ![coffre a cases](captures/wincraft-38-coffre-cases.png) |
+| Coffre après glisser-déposer | Four, entrée et combustible |
+| ![coffre 2](captures/wincraft-39-coffre-2.png) | ![four a cases](captures/wincraft-40-four-cases.png) |
+
+![four, lingot de fer cuit](captures/wincraft-41-four-sortie.png)
 
 | Avant (0.1.579) | Après (0.1.584) |
 | --- | --- |

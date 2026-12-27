@@ -23,71 +23,108 @@ namespace wc {
 struct Recipe {
     const char *name;
     int out_id, out_count;
-    int need_n;
+    int shaped;          /* 1 = shaped 3x3 pattern, 0 = shapeless */
+    int pat[9];          /* shaped: item id per cell (0 = empty) */
+    int need_n;          /* shapeless: number of stacks required */
     int need_id[3];
     int need_count[3];
-    int table_only;
+    int table_only;      /* shape larger than 2x2 (or a 3x3-only recipe) */
 };
 
+#define WC_INV_SLOTS 36
+#define WC_STACK_MAX 64
+
+/* Faithful player inventory: 27 storage slots then 9 hotbar slots, one stack
+ * of id/count per slot. `sel` is the selected hotbar slot (0..8). */
 class Inventory {
 public:
-    int counts[WC_ITEM_COUNT] = {};
-    int hotbar[WC_HOTBAR_N] = {};
-    int sel = 0;
+    int sid[WC_INV_SLOTS];
+    int sn[WC_INV_SLOTS];
+    int sel;
 
     void clear() {
-        for (int i = 0; i < WC_ITEM_COUNT; i++) counts[i] = 0;
-        for (int i = 0; i < WC_HOTBAR_N; i++) hotbar[i] = 0;
+        for (int i = 0; i < WC_INV_SLOTS; i++) { sid[i] = 0; sn[i] = 0; }
         sel = 0;
+    }
+    void set_slot(int i, int id, int n) {
+        if (i < 0 || i >= WC_INV_SLOTS) return;
+        if (id <= 0 || n <= 0) { sid[i] = 0; sn[i] = 0; return; }
+        sid[i] = id; sn[i] = n;
     }
     void give_kit() {
         clear();
-        give(WC_B_OAK_LOG, 7);
-        give(WC_B_COBBLESTONE, 8);
-        give(WC_B_CRAFTING_TABLE, 1);
-        give(WC_B_TORCH, 1);
-        give(WC_I_BREAD, 2);
-        give(WC_I_COAL, 2);
-        give(WC_B_IRON_ORE, 2);
-        give(WC_B_SAND, 2);
-        hotbar[0] = WC_B_CRAFTING_TABLE;
-        hotbar[1] = WC_B_OAK_LOG;
-        hotbar[2] = WC_B_TORCH;
-        hotbar[3] = WC_I_BREAD;
-        hotbar[4] = WC_B_COBBLESTONE;
+        /* same starting kit as before, now in real hotbar slots */
+        set_slot(27, WC_B_CRAFTING_TABLE, 1);
+        set_slot(28, WC_B_OAK_LOG, 7);
+        set_slot(29, WC_B_TORCH, 1);
+        set_slot(30, WC_I_BREAD, 2);
+        set_slot(31, WC_B_COBBLESTONE, 8);
+        set_slot(32, WC_I_COAL, 2);
+        set_slot(33, WC_B_IRON_ORE, 2);
+        set_slot(34, WC_B_SAND, 2);
     }
-    int count(int id) const { return (id >= 0 && id < WC_ITEM_COUNT) ? counts[id] : 0; }
-    void give(int id, int n) {
-        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0) return;
-        counts[id] += n;
-        for (int i = 0; i < WC_HOTBAR_N; i++)
-            if (hotbar[i] == id) return;
-        for (int i = 0; i < WC_HOTBAR_N; i++)
-            if (hotbar[i] == 0) { hotbar[i] = id; return; }
+    int count(int id) const {
+        int t = 0;
+        for (int i = 0; i < WC_INV_SLOTS; i++) if (sid[i] == id) t += sn[i];
+        return t;
+    }
+    int room_for(int id) const {
+        int r = 0;
+        for (int i = 0; i < WC_INV_SLOTS; i++) {
+            if (sid[i] == id && sn[i] < WC_STACK_MAX) r += WC_STACK_MAX - sn[i];
+            else if (sid[i] == 0 || sn[i] == 0) r += WC_STACK_MAX;
+        }
+        return r;
+    }
+    /* add items: merge into matching stacks, then fill empty slots; returns
+     * the number that could not fit (0 when everything fit) */
+    int give(int id, int n) {
+        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0) return n;
+        for (int i = 0; i < WC_INV_SLOTS && n > 0; i++) {
+            if (sid[i] == id && sn[i] > 0 && sn[i] < WC_STACK_MAX) {
+                int put = WC_STACK_MAX - sn[i];
+                if (put > n) put = n;
+                sn[i] += put; n -= put;
+            }
+        }
+        for (int i = 0; i < WC_INV_SLOTS && n > 0; i++) {
+            if (sid[i] == 0 || sn[i] == 0) {
+                int put = n > WC_STACK_MAX ? WC_STACK_MAX : n;
+                sid[i] = id; sn[i] = put; n -= put;
+            }
+        }
+        return n;
     }
     bool take(int id, int n) {
-        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0 || counts[id] < n) return false;
-        counts[id] -= n;
-        if (counts[id] == 0) {
-            for (int i = 0; i < WC_HOTBAR_N; i++)
-                if (hotbar[i] == id) hotbar[i] = 0;
+        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0 || count(id) < n) return false;
+        for (int i = 0; i < WC_INV_SLOTS && n > 0; i++) {
+            if (sid[i] != id || sn[i] <= 0) continue;
+            int take_n = sn[i] < n ? sn[i] : n;
+            sn[i] -= take_n; n -= take_n;
+            if (sn[i] == 0) { sid[i] = 0; }
         }
         return true;
     }
-    int selected_item() const { return hotbar[sel]; }
-    void select(int slot) { if (slot >= 0 && slot < WC_HOTBAR_N) sel = slot; }
-    void wheel(int dir) {
-        sel = (sel + dir) % WC_HOTBAR_N;
-        if (sel < 0) sel += WC_HOTBAR_N;
+    bool take_slot(int i, int n) {
+        if (i < 0 || i >= WC_INV_SLOTS || n <= 0 || sn[i] < n) return false;
+        sn[i] -= n;
+        if (sn[i] <= 0) { sn[i] = 0; sid[i] = 0; }
+        return true;
     }
+    int hotbar_item(int i) const { return (i >= 0 && i < 9) ? sid[27 + i] : 0; }
+    int hotbar_count(int i) const { return (i >= 0 && i < 9) ? sn[27 + i] : 0; }
+    int selected_item() const { return hotbar_item(sel); }
+    int selected_count() const { return hotbar_count(sel); }
+    void select(int slot) { if (slot >= 0 && slot < 9) sel = slot; }
+    void wheel(int dir) {
+        sel = (sel + dir) % 9;
+        if (sel < 0) sel += 9;
+    }
+    /* index of the n-th non-empty slot, -1 when there is none (legacy helper) */
     int owned_nth(int n) const {
-        for (int i = 1; i < WC_ITEM_COUNT; i++) {
-            if (counts[i] > 0) {
-                if (n == 0) return i;
-                n--;
-            }
-        }
-        return 0;
+        for (int i = 0; i < WC_INV_SLOTS; i++)
+            if (sid[i] > 0) { if (n == 0) return i; n--; }
+        return -1;
     }
 };
 
@@ -98,83 +135,218 @@ public:
 
     void init() {
         n = 0;
-        add("Planches", WC_B_PLANKS, 4, 1, WC_B_OAK_LOG, 1, 0, 0, 0, 0, 0, 0);
-        add("Bâtons", WC_I_STICK, 4, 1, WC_B_PLANKS, 2, 0, 0, 0, 0, 0, 0);
-        add("Table de craft", WC_B_CRAFTING_TABLE, 1, 1, WC_B_PLANKS, 4, 0, 0, 0, 0, 0, 0);
-        add("Torche", WC_B_TORCH, 4, 2, WC_I_COAL, 1, WC_I_STICK, 1, 0, 0, 0, 0);
-        add("Pioche en bois", WC_I_WOOD_PICKAXE, 1, 2, WC_B_PLANKS, 3, WC_I_STICK, 2, 0, 0, 0, 1);
-        add("Épée en bois", WC_I_WOOD_SWORD, 1, 2, WC_B_PLANKS, 2, WC_I_STICK, 1, 0, 0, 0, 1);
-        add("Four", WC_B_FURNACE, 1, 1, WC_B_COBBLESTONE, 8, 0, 0, 0, 0, 0, 1);
-        add("Coffre", WC_B_CHEST, 1, 1, WC_B_PLANKS, 8, 0, 0, 0, 0, 0, 1);
-        add("Planches de bouleau", WC_B_PLANKS, 4, 1, WC_B_BIRCH_LOG, 1, 0, 0, 0, 0, 0, 0);
-        add("Planches de sapin", WC_B_PLANKS, 4, 1, WC_B_SPRUCE_LOG, 1, 0, 0, 0, 0, 0, 0);
-        add("Planches d'acacia", WC_B_PLANKS, 4, 1, WC_B_ACACIA_LOG, 1, 0, 0, 0, 0, 0, 0);
-        add("Porte", WC_B_DOOR, 3, 1, WC_B_PLANKS, 6, 0, 0, 0, 0, 0, 0);
+        /* shapeless: any one log gives 4 planks */
+        add_shapeless("Planches", WC_B_PLANKS, 4, WC_B_OAK_LOG, 1);
+        add_shapeless("Planches de bouleau", WC_B_PLANKS, 4, WC_B_BIRCH_LOG, 1);
+        add_shapeless("Planches de sapin", WC_B_PLANKS, 4, WC_B_SPRUCE_LOG, 1);
+        add_shapeless("Planches d'acacia", WC_B_PLANKS, 4, WC_B_ACACIA_LOG, 1);
+        /* faithful shapes, row-major 3x3 */
+        { int p[9] = { WC_B_PLANKS, 0, 0, WC_B_PLANKS, 0, 0, 0, 0, 0 };
+          add_shaped("Bâtons", WC_I_STICK, 4, p); }
+        { int p[9] = { WC_B_PLANKS, WC_B_PLANKS, 0, WC_B_PLANKS, WC_B_PLANKS, 0, 0, 0, 0 };
+          add_shaped("Table de craft", WC_B_CRAFTING_TABLE, 1, p); }
+        { int p[9] = { 0, WC_I_COAL, 0, 0, WC_I_STICK, 0, 0, 0, 0 };
+          add_shaped("Torche", WC_B_TORCH, 4, p); }
+        { int p[9] = { WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS, 0, WC_I_STICK, 0, 0, WC_I_STICK, 0 };
+          add_shaped("Pioche en bois", WC_I_WOOD_PICKAXE, 1, p); }
+        { int p[9] = { WC_B_PLANKS, 0, 0, 0, WC_B_PLANKS, 0, 0, 0, WC_I_STICK };
+          add_shaped("Épée en bois", WC_I_WOOD_SWORD, 1, p); }
+        { int p[9] = { WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE,
+                       WC_B_COBBLESTONE, 0, WC_B_COBBLESTONE,
+                       WC_B_COBBLESTONE, WC_B_COBBLESTONE, WC_B_COBBLESTONE };
+          add_shaped("Four", WC_B_FURNACE, 1, p); }
+        { int p[9] = { WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS,
+                       WC_B_PLANKS, 0, WC_B_PLANKS,
+                       WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS };
+          add_shaped("Coffre", WC_B_CHEST, 1, p); }
+        { int p[9] = { WC_B_PLANKS, WC_B_PLANKS, 0, WC_B_PLANKS, WC_B_PLANKS, 0, WC_B_PLANKS, WC_B_PLANKS, 0 };
+          add_shaped("Porte", WC_B_DOOR, 3, p); }
     }
-    void add(const char *name, int out, int outn, int nn,
-             int i0, int n0, int i1, int n1, int i2, int n2, int i3, int n3) {
-        (void)i3; (void)n3;
+    void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;
         Recipe &q = r[n++];
-        q.name = name; q.out_id = out; q.out_count = outn; q.need_n = nn;
-        q.need_id[0] = i0; q.need_count[0] = n0;
-        q.need_id[1] = i1; q.need_count[1] = n1;
-        q.need_id[2] = i2; q.need_count[2] = n2;
-        q.table_only = (nn > 0 && i0 == 0) ? 0 : (out == WC_I_WOOD_PICKAXE || out == WC_I_WOOD_SWORD || out == WC_B_FURNACE || out == WC_B_CHEST ||
-            out == WC_B_DOOR);
+        q.name = name; q.out_id = out; q.out_count = outn; q.shaped = 0;
+        for (int i = 0; i < 9; i++) q.pat[i] = 0;
+        q.need_n = 1; q.need_id[0] = id; q.need_count[0] = cnt;
+        q.need_id[1] = q.need_count[1] = q.need_id[2] = q.need_count[2] = 0;
+        q.table_only = 0;
     }
-    bool can(const Inventory &inv, int idx) const {
-        if (idx < 0 || idx >= n) return false;
-        const Recipe &q = r[idx];
-        for (int i = 0; i < q.need_n; i++)
-            if (inv.count(q.need_id[i]) < q.need_count[i]) return false;
-        return true;
+    void add_shaped(const char *name, int out, int outn, const int p[9]) {
+        if (n >= WC_RECIPE_N) return;
+        Recipe &q = r[n++];
+        q.name = name; q.out_id = out; q.out_count = outn; q.shaped = 1;
+        int minx = 3, maxx = -1, miny = 3, maxy = -1;
+        for (int i = 0; i < 9; i++) {
+            q.pat[i] = p[i];
+            if (p[i]) {
+                int x = i % 3, y = i / 3;
+                if (x < minx) minx = x;
+                if (x > maxx) maxx = x;
+                if (y < miny) miny = y;
+                if (y > maxy) maxy = y;
+            }
+        }
+        q.need_n = 0;
+        for (int i = 0; i < 3; i++) { q.need_id[i] = 0; q.need_count[i] = 0; }
+        int w = maxx - minx + 1, h = maxy - miny + 1;
+        q.table_only = (w > 2 || h > 2) ? 1 : 0;
     }
-    bool craft(Inventory &inv, int idx, int *out_id, int *out_count) const {
-        if (!can(inv, idx)) return false;
-        const Recipe &q = r[idx];
-        for (int i = 0; i < q.need_n; i++) inv.take(q.need_id[i], q.need_count[i]);
-        inv.give(q.out_id, q.out_count);
-        if (out_id) *out_id = q.out_id;
-        if (out_count) *out_count = q.out_count;
-        return true;
+    /* Match the grid against every recipe. For a shaped recipe the occupied
+     * cells are cropped to their bounding box and compared with the recipe
+     * pattern cropped the same way, so each stack must count 1. A shapeless
+     * recipe needs the exact multiset of items. */
+    bool match_grid(const int *gid, const int *gn, int size,
+                    int *out_id, int *out_n, int *rec_idx) const {
+        int gminx = size, gmaxx = -1, gminy = size, gmaxy = -1, gcells = 0;
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++) {
+                int k = y * 3 + x;
+                if (gid[k] > 0 && gn[k] > 0) {
+                    gcells++;
+                    if (x < gminx) gminx = x;
+                    if (x > gmaxx) gmaxx = x;
+                    if (y < gminy) gminy = y;
+                    if (y > gmaxy) gmaxy = y;
+                }
+            }
+        if (gcells == 0) return false;
+        int gw = gmaxx - gminx + 1, gh = gmaxy - gminy + 1;
+        for (int ri = 0; ri < n; ri++) {
+            const Recipe &q = r[ri];
+            if (q.table_only && size < 3) continue;
+            if (q.shaped) {
+                int rminx = 3, rmaxx = -1, rminy = 3, rmaxy = -1, rcells = 0;
+                for (int i = 0; i < 9; i++)
+                    if (q.pat[i]) {
+                        rcells++;
+                        int x = i % 3, y = i / 3;
+                        if (x < rminx) rminx = x;
+                        if (x > rmaxx) rmaxx = x;
+                        if (y < rminy) rminy = y;
+                        if (y > rmaxy) rmaxy = y;
+                    }
+                if (gcells != rcells) continue;
+                if (gw != rmaxx - rminx + 1 || gh != rmaxy - rminy + 1) continue;
+                bool ok = true;
+                for (int y = 0; y < gh && ok; y++)
+                    for (int x = 0; x < gw; x++) {
+                        int gk = (gminy + y) * 3 + (gminx + x);
+                        int rk = (rminy + y) * 3 + (rminx + x);
+                        int want = q.pat[rk];
+                        if (want) {
+                            if (gid[gk] != want || gn[gk] != 1) { ok = false; break; }
+                        } else if (gid[gk] > 0 && gn[gk] > 0) { ok = false; break; }
+                    }
+                if (!ok) continue;
+                if (out_id) *out_id = q.out_id;
+                if (out_n) *out_n = q.out_count;
+                if (rec_idx) *rec_idx = ri;
+                return true;
+            } else {
+                if (gcells != q.need_n) continue;
+                bool ok = true;
+                for (int s = 0; s < q.need_n && ok; s++) {
+                    bool found = false;
+                    for (int k = 0; k < 9; k++)
+                        if (gid[k] == q.need_id[s] && gn[k] >= q.need_count[s]) { found = true; break; }
+                    if (!found) ok = false;
+                }
+                /* no extra stack of another item may sit in the grid */
+                if (ok) {
+                    for (int k = 0; k < 9 && ok; k++) {
+                        if (gid[k] <= 0 || gn[k] <= 0) continue;
+                        bool known = false;
+                        for (int s = 0; s < q.need_n; s++)
+                            if (gid[k] == q.need_id[s] && gn[k] >= q.need_count[s]) { known = true; break; }
+                        if (!known) ok = false;
+                    }
+                }
+                if (!ok) continue;
+                if (out_id) *out_id = q.out_id;
+                if (out_n) *out_n = q.out_count;
+                if (rec_idx) *rec_idx = ri;
+                return true;
+            }
+        }
+        return false;
+    }
+    /* consume the ingredients of recipe ri from the grid */
+    void take_grid(int *gid, int *gn, int size, int ri, const int *orig_id, const int *orig_n) const {
+        if (ri < 0 || ri >= n) return;
+        const Recipe &q = r[ri];
+        if (q.shaped) {
+            for (int k = 0; k < 9; k++)
+                if (gid[k] > 0 && gn[k] > 0) {
+                    gn[k]--;
+                    if (gn[k] <= 0) { gn[k] = 0; gid[k] = 0; }
+                }
+        } else {
+            for (int s = 0; s < q.need_n; s++)
+                for (int k = 0; k < 9; k++)
+                    if (gid[k] == q.need_id[s] && gn[k] >= q.need_count[s]) {
+                        gn[k] -= q.need_count[s];
+                        if (gn[k] <= 0) { gn[k] = 0; gid[k] = 0; }
+                        break;
+                    }
+        }
+        (void)size; (void)orig_id; (void)orig_n;
     }
     int available(const Inventory &inv, int table) const {
         int c = 0;
-        for (int i = 0; i < n; i++)
-            if ((table || !r[i].table_only) && can(inv, i)) c++;
+        for (int i = 0; i < n; i++) {
+            if (!table && r[i].table_only) continue;
+            bool ok = true;
+            if (r[i].shaped) {
+                int cnt[WC_ITEM_COUNT]; (void)cnt;
+                /* count needed items of the shape */
+                for (int k = 0; k < 9 && ok; k++) {
+                    int id = r[i].pat[k];
+                    if (!id) continue;
+                    int need = 0;
+                    for (int j = 0; j < 9; j++) if (r[i].pat[j] == id) need++;
+                    if (inv.count(id) < need) ok = false;
+                }
+            } else {
+                for (int s = 0; s < r[i].need_n; s++)
+                    if (inv.count(r[i].need_id[s]) < r[i].need_count[s]) ok = false;
+            }
+            if (ok) c++;
+        }
         return c;
     }
 };
 
+/* Chest: 27 real slots, each a stack of id/count. */
 class ChestStore {
 public:
-    int counts[WC_ITEM_COUNT];
-    void clear() { for (int i = 0; i < WC_ITEM_COUNT; i++) counts[i] = 0; }
-    int count(int id) const { return (id >= 0 && id < WC_ITEM_COUNT) ? counts[id] : 0; }
-    void deposit(Inventory &inv, int id, int n) {
-        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0) return;
-        int moved = 0;
-        while (moved < n && inv.count(id) > 0) { inv.take(id, 1); counts[id]++; moved++; }
+    int sid[WC_CHEST_N];
+    int sn[WC_CHEST_N];
+    void clear() {
+        for (int i = 0; i < WC_CHEST_N; i++) { sid[i] = 0; sn[i] = 0; }
     }
-    int withdraw(Inventory &inv, int id, int n) {
-        if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0) return 0;
-        int moved = 0;
-        while (moved < n && counts[id] > 0) { counts[id]--; inv.give(id, 1); moved++; }
-        return moved;
+    int count(int id) const {
+        int t = 0;
+        for (int i = 0; i < WC_CHEST_N; i++) if (sid[i] == id) t += sn[i];
+        return t;
+    }
+    int total() const {
+        int t = 0;
+        for (int i = 0; i < WC_CHEST_N; i++) t += sn[i];
+        return t;
     }
 };
 
-/* Furnace: one input stack, coal fuel, one item at a time, output goes
- * straight to the inventory of the player who owns the furnace. */
+/* Furnace: input slot (only smeltable items), fuel slot (coal), progress and
+ * an output slot that holds the smelted items until the player takes them. */
 #define WC_COOK_TICKS 150
 class Furnace {
 public:
-    int in_id, in_n;      /* input stack (only smeltable items) */
+    int in_id, in_n;
     int fuel;             /* items left to cook with the fuel loaded */
     int progress;         /* ticks toward the current item */
     int smelted;          /* total items produced */
-    void clear() { in_id = 0; in_n = 0; fuel = 0; progress = 0; smelted = 0; }
+    int out_id, out_n;    /* output slot */
+    void clear() { in_id = 0; in_n = 0; fuel = 0; progress = 0; smelted = 0; out_id = 0; out_n = 0; }
     static int result_of(int id) {
         switch (id) {
         case WC_B_IRON_ORE: return WC_I_IRON_INGOT;
@@ -185,33 +357,38 @@ public:
         }
     }
     static int fuel_of(int id) { return id == WC_I_COAL ? 8 : 0; }
-    int deposit(Inventory &inv, int id, int n) {
-        if (!result_of(id) || n <= 0 || inv.count(id) <= 0) return 0;
+    /* put `n` items of the cursor stack into the input slot; returns moved */
+    int deposit_stack(int id, int n) {
+        if (!result_of(id) || n <= 0) return 0;
         if (in_n > 0 && in_id != id) return 0;
-        int moved = 0;
-        while (moved < n && inv.count(id) > 0 && in_n < 16) {
-            inv.take(id, 1); in_id = id; in_n++; moved++;
-        }
+        int room = WC_STACK_MAX - in_n;
+        int moved = n < room ? n : room;
+        if (moved <= 0) return 0;
+        in_id = id; in_n += moved;
         return moved;
     }
-    int add_fuel(Inventory &inv, int n) {
-        if (n <= 0) return 0;
-        int taken = 0;
-        while (taken < n && fuel < 64 && inv.count(WC_I_COAL) > 0) {
-            inv.take(WC_I_COAL, 1);
-            fuel += 8; taken++;
-        }
-        return taken;
+    /* put `n` fuel items from the cursor stack into the fuel slot */
+    int add_fuel_items(int id, int n) {
+        if (!fuel_of(id) || n <= 0) return 0;
+        if (fuel >= 64) return 0;
+        int moved = 0;
+        while (moved < n && fuel < 64) { fuel += fuel_of(id); moved++; }
+        return moved;
     }
-    int tick(Inventory &inv, int steps) {
+    /* advance cooking; cooked items go to the output slot. Never emits more
+     * than the output stack can hold (64). Returns items produced. */
+    int tick_to_out(int steps) {
         int made = 0;
         while (steps > 0 && in_n > 0 && fuel > 0) {
+            int out = result_of(in_id);
+            if (!out) break;
+            if (out_id != 0 && out_id != out) break;
+            if (out_n >= WC_STACK_MAX) break;
             int need = WC_COOK_TICKS - progress;
             if (steps < need) { progress += steps; break; }
             steps -= need; progress = 0;
-            int out = result_of(in_id);
             in_n--; fuel--; smelted++;
-            if (out) inv.give(out, 1);
+            out_id = out; out_n++;
             if (in_n == 0) in_id = 0;
             made++;
         }
