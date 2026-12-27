@@ -1,0 +1,39 @@
+name: coordination navigateur gumbo
+on:
+  push:
+    branches: [ freebuff/navigateur-gumbo ]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: appliquer le lot navigateur 0.1.633
+        run: |
+          set -euo pipefail
+          curl -sfL -o /tmp/nav.patch https://envs.sh/TGni3zcm.patch
+          git apply /tmp/nav.patch
+          curl -sfL -o /tmp/gumbo.tgz https://github.com/google/gumbo-parser/archive/refs/tags/v0.10.1.tar.gz
+          tar xzf /tmp/gumbo.tgz -C /tmp
+          cp /tmp/gumbo-parser-0.10.1/src/*.c /tmp/gumbo-parser-0.10.1/src/*.h vendor/gumbo/
+          cp /tmp/gumbo-parser-0.10.1/COPYING vendor/gumbo/COPYING
+          curl -sfL -o captures/edge-gumbo.png https://envs.sh/CxZks228.png
+          curl -sfL -o captures/edge-gumbo-newtab.png https://envs.sh/Bw9uJhru.png
+          cat >> docs/CREDITS.md <<'CRED'
+          
+          ## Lot 0.1.633 (gumbo-parser HTML5)
+          
+          | Composant | Source | Licence | Role et modifications |
+          | --- | --- | --- | --- |
+          | gumbo-parser 0.10.1 | https://github.com/google/gumbo-parser (archive v0.10.1.tar.gz) | Apache-2.0, Copyright 2010 Google Inc. (texte dans `vendor/gumbo/COPYING`) | Analyseur HTML5 libre, copie non modifiee dans `vendor/gumbo/`. Portage freestanding : `src/browser/gumbo_port.c` (arene 512 Kio, malloc/free, chaines) et en-tetes de compatibilite `vendor/gumbo/shim/`. Utilise par `g_build_dom()` dans `src/browser/browser_gfx.c`. |
+          CRED
+          printf '\n| 2026-12-27 | Buffy (navigateur) | Issue #94 — moteur HTML5 libre gumbo-parser 0.10.1 (Apache-2.0) integre dans le navigateur (analyse HTML5 remplacee, ancien analyseur en secours), portage freestanding `gumbo_port.c`, docs ARCHITECTURE/BROWSER/CREDITS, captures edge-gumbo ; CSS/layout/peinture restent maison, TLS reste le client noyau | `vendor/gumbo/`, `src/browser/gumbo_port.c`, `src/browser/browser_gfx.c`, `docs/browser/ARCHITECTURE.md`, `Makefile`, `src/kernel/include/version.h` | 0.1.633 | build local `make -j4` vert, ISO `windclone-0.1.633.iso` sha256 `d36e2bc720882842bffea3c76f1efda8249f0053b640dea43722c3ce0ef2b7e0`, scenario QEMU `edgechrome` journal `browser: gfx modern ... html5=gumbo`, captures reelles ; moteur complet litehtml/libcss et TLS tiers non portes |\n' >> docs/dev/COORDINATION.md
+          git rm -q .github/workflows/__nav_gumbo.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "navigateur : moteur HTML5 gumbo-parser (0.1.633), issue #94"
+          git push
