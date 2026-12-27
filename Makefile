@@ -731,14 +731,15 @@ WIN32_DLL     := build/win32.dll
 PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
                  build/apps/HelloThreads.exe build/apps/HelloDelay.exe \
-                 build/apps/HelloProtect.exe build/apps/HelloNX.exe
+                 build/apps/HelloProtect.exe build/apps/HelloNX.exe \
+                 build/apps/HelloWin32.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
 	python3 tools/assets/make-win32-dll.py
 	@touch $@
 
-build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def: build/win32_abi.stamp
+build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def: build/win32_abi.stamp
 
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
@@ -757,6 +758,9 @@ build/libuser32.a: build/user32.def build/win32_abi.stamp
 
 build/libgdi32.a: build/gdi32.def build/win32_abi.stamp
 	$(MINGW_DLLTOOL) -d build/gdi32.def -l $@
+
+build/libwinmm.a: build/winmm.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/winmm.def -l $@
 
 build/apps/HelloConsole.exe: tests/pe/hello_console.c tests/pe/hello_console_tls.S build/libkernel32.a
 	@mkdir -p build/apps build/pe
@@ -810,13 +814,18 @@ build/apps/HelloNX.exe: tests/pe/hello_protect.c build/libkernel32.a
 	$(MINGW_CC) $(MINGWFLAGS) -DPROBE_EXEC -c tests/pe/hello_protect.c -o build/pe/hello_nx.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_nx.o build/libkernel32.a
 
+build/apps/HelloWin32.exe: tests/pe/hello_win32.c build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwinmm.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_win32.c -o build/pe/hello_win32.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_win32.o build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwinmm.a
+
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
 test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/ci/boot-check.py windclone.iso 120
 
-build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
+build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py)
 	@mkdir -p build
 	./tools/build/mkinitrd.sh $(INITRD)
 

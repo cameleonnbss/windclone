@@ -61,9 +61,11 @@ else
 fi
 if [ -d build/apps ]; then
     mkdir -p "$STAGE/apps"
-    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe; do
+    for exe in HelloConsole.exe HelloWindow.exe HelloDynamic.exe HelloDll.dll HelloThreads.exe HelloDelay.exe HelloProtect.exe HelloNX.exe HelloWin32.exe fzf.exe shfmt.exe jq.exe; do
         if [ -f "build/apps/$exe" ]; then
             cp "build/apps/$exe" "$STAGE/apps/$exe"
+        elif [ -f "resources/freeware/$exe" ]; then
+            cp "resources/freeware/$exe" "$STAGE/apps/$exe"
         fi
     done
 fi

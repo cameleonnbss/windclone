@@ -8,9 +8,10 @@
  * list, three consumers, so the three cannot drift apart.
  *
  * The comment after each number names the DLL the function belongs to. The
- * loader accepts KERNEL32.dll, USER32.dll and GDI32.dll from a PE's import
- * table and binds each name to the export of the same name in WIN32.DLL, the
- * way Windows itself splits those three libraries into separate files.
+ * loader accepts KERNEL32.dll, USER32.dll, GDI32.dll and WINMM.dll from a
+ * PE's import table and binds each name to the export of the same name in
+ * WIN32.DLL, the way Windows itself splits those libraries into separate
+ * files.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -81,6 +82,242 @@
 #define WIN32_API_GetLastError            49  /* kernel32 */
 #define WIN32_API_SetLastError            50  /* kernel32 */
 
-#define WIN32_API_COUNT            50
+/* --- kernel32.dll: fichiers (v0.1.604) -------------------------------- */
+#define WIN32_API_GetFileSize            51  /* kernel32 */
+#define WIN32_API_SetFilePointer         52  /* kernel32 */
+#define WIN32_API_GetFileAttributesA     53  /* kernel32 */
+#define WIN32_API_DeleteFileA            54  /* kernel32 */
+#define WIN32_API_MoveFileA              55  /* kernel32 */
+#define WIN32_API_CreateDirectoryA       56  /* kernel32 */
+#define WIN32_API_GetCurrentDirectoryA   57  /* kernel32 */
+#define WIN32_API_GetTempPathA           58  /* kernel32 */
+#define WIN32_API_GetFileType            59  /* kernel32 */
+#define WIN32_API_FlushFileBuffers       60  /* kernel32 */
+#define WIN32_API_SetEndOfFile           61  /* kernel32 */
+#define WIN32_API_FindFirstFileA         62  /* kernel32 */
+#define WIN32_API_FindNextFileA          63  /* kernel32 */
+#define WIN32_API_FindClose              64  /* kernel32 */
+
+/* --- kernel32.dll: memoire virtuelle et tas (v0.1.604) --------------- */
+#define WIN32_API_VirtualAlloc           65  /* kernel32 */
+#define WIN32_API_VirtualFree            66  /* kernel32 */
+#define WIN32_API_VirtualProtect         67  /* kernel32 */
+#define WIN32_API_LocalAlloc             68  /* kernel32 */
+#define WIN32_API_LocalFree              69  /* kernel32 */
+#define WIN32_API_GlobalAlloc            70  /* kernel32 */
+#define WIN32_API_GlobalFree             71  /* kernel32 */
+#define WIN32_API_GetProcessHeap         72  /* kernel32 */
+#define WIN32_API_HeapReAlloc            73  /* kernel32 */
+#define WIN32_API_HeapSize               74  /* kernel32 */
+
+/* --- kernel32.dll: module, processus, texte, temps (v0.1.604) -------- */
+#define WIN32_API_GetModuleHandleA       75  /* kernel32 */
+#define WIN32_API_GetModuleFileNameA     76  /* kernel32 */
+#define WIN32_API_GetCurrentProcess      77  /* kernel32 */
+#define WIN32_API_GetCurrentProcessId    78  /* kernel32 */
+#define WIN32_API_GetCurrentThread       79  /* kernel32 */
+#define WIN32_API_GetEnvironmentVariableA 80 /* kernel32 */
+#define WIN32_API_lstrlenA               81  /* kernel32 */
+#define WIN32_API_lstrcpyA               82  /* kernel32 */
+#define WIN32_API_lstrcmpA               83  /* kernel32 */
+#define WIN32_API_lstrcmpiA              84  /* kernel32 */
+#define WIN32_API_GetVersion             85  /* kernel32 */
+#define WIN32_API_GetTickCount64         86  /* kernel32 */
+#define WIN32_API_QueryPerformanceCounter 87 /* kernel32 */
+#define WIN32_API_QueryPerformanceFrequency 88 /* kernel32 */
+#define WIN32_API_GetSystemTimeAsFileTime 89 /* kernel32 */
+#define WIN32_API_GetSystemTime          90  /* kernel32 */
+#define WIN32_API_GetLocalTime           91  /* kernel32 */
+#define WIN32_API_MultiByteToWideChar    92  /* kernel32 */
+#define WIN32_API_WideCharToMultiByte    93  /* kernel32 */
+#define WIN32_API_TlsAlloc               94  /* kernel32 */
+#define WIN32_API_TlsFree                95  /* kernel32 */
+#define WIN32_API_TlsGetValue            96  /* kernel32 */
+#define WIN32_API_TlsSetValue            97  /* kernel32 */
+#define WIN32_API_SwitchToThread         98  /* kernel32 */
+#define WIN32_API_WaitForMultipleObjects 99  /* kernel32 */
+#define WIN32_API_GetSystemInfo         100  /* kernel32 */
+#define WIN32_API_GetSystemDirectoryA   101  /* kernel32 */
+#define WIN32_API_GetEnvironmentStringsW 102 /* kernel32 */
+#define WIN32_API_FreeEnvironmentStringsW 103 /* kernel32 */
+#define WIN32_API_GetConsoleMode        104  /* kernel32 */
+#define WIN32_API_SetConsoleCtrlHandler 105  /* kernel32 */
+#define WIN32_API_SetErrorMode          106  /* kernel32 */
+#define WIN32_API_DuplicateHandle       107  /* kernel32 */
+#define WIN32_API_GetThreadContext      108  /* kernel32 */
+#define WIN32_API_SetThreadContext      109  /* kernel32 */
+#define WIN32_API_SuspendThread         110  /* kernel32 */
+#define WIN32_API_ResumeThread          111  /* kernel32 */
+#define WIN32_API_SetUnhandledExceptionFilter 112 /* kernel32 */
+#define WIN32_API_SetProcessPriorityBoost 113 /* kernel32 */
+#define WIN32_API_GetProcessAffinityMask 114 /* kernel32 */
+#define WIN32_API_WriteConsoleW         115  /* kernel32 */
+#define WIN32_API_IsDebuggerPresent     116  /* kernel32 */
+
+/* --- user32.dll: fenetre, curseur, entrées, timers (v0.1.604) -------- */
+#define WIN32_API_GetDesktopWindow      117  /* user32 */
+#define WIN32_API_GetDC                 118  /* user32 */
+#define WIN32_API_ReleaseDC             119  /* user32 */
+#define WIN32_API_GetWindowRect         120  /* user32 */
+#define WIN32_API_SetWindowTextA        121  /* user32 */
+#define WIN32_API_GetWindowTextA        122  /* user32 */
+#define WIN32_API_EnableWindow          123  /* user32 */
+#define WIN32_API_MoveWindow            124  /* user32 */
+#define WIN32_API_SetWindowPos          125  /* user32 */
+#define WIN32_API_ShowCursor            126  /* user32 */
+#define WIN32_API_SetCapture            127  /* user32 */
+#define WIN32_API_ReleaseCapture        128  /* user32 */
+#define WIN32_API_GetCursorPos          129  /* user32 */
+#define WIN32_API_SetCursorPos          130  /* user32 */
+#define WIN32_API_GetAsyncKeyState      131  /* user32 */
+#define WIN32_API_GetKeyState           132  /* user32 */
+#define WIN32_API_MessageBeep           133  /* user32 */
+#define WIN32_API_PeekMessageA          134  /* user32 */
+#define WIN32_API_TranslateMessage      135  /* user32 */
+#define WIN32_API_PostMessageA          136  /* user32 */
+#define WIN32_API_SendMessageA          137  /* user32 */
+#define WIN32_API_LoadCursorA           138  /* user32 */
+#define WIN32_API_SetCursor             139  /* user32 */
+#define WIN32_API_SetTimer              140  /* user32 */
+#define WIN32_API_KillTimer             141  /* user32 */
+#define WIN32_API_GetSystemMetrics      142  /* user32 */
+#define WIN32_API_GetForegroundWindow   143  /* user32 */
+#define WIN32_API_SetForegroundWindow   144  /* user32 */
+#define WIN32_API_GetFocus              145  /* user32 */
+#define WIN32_API_SetFocus              146  /* user32 */
+
+/* --- gdi32.dll: formes, pinceaux, bitmap, DIB (v0.1.604) ------------- */
+#define WIN32_API_Rectangle             147  /* gdi32  */
+#define WIN32_API_Ellipse               148  /* gdi32  */
+#define WIN32_API_Polygon               149  /* gdi32  */
+#define WIN32_API_MoveToEx              150  /* gdi32  */
+#define WIN32_API_LineTo                151  /* gdi32  */
+#define WIN32_API_SetPixel              152  /* gdi32  */
+#define WIN32_API_GetPixel              153  /* gdi32  */
+#define WIN32_API_CreatePen             154  /* gdi32  */
+#define WIN32_API_SelectObject          155  /* gdi32  */
+#define WIN32_API_DeleteObject          156  /* gdi32  */
+#define WIN32_API_CreateCompatibleDC    157  /* gdi32  */
+#define WIN32_API_CreateCompatibleBitmap 158  /* gdi32  */
+#define WIN32_API_DeleteDC              159  /* gdi32  */
+#define WIN32_API_BitBlt                160  /* gdi32  */
+#define WIN32_API_StretchDIBits         161  /* gdi32  */
+#define WIN32_API_SetDIBitsToDevice     162  /* gdi32  */
+#define WIN32_API_CreateDIBSection      163  /* gdi32  */
+#define WIN32_API_GetStockObject        164  /* gdi32  */
+#define WIN32_API_FrameRect             165  /* gdi32  */
+#define WIN32_API_InvertRect            166  /* gdi32  */
+#define WIN32_API_SetBkColor            167  /* gdi32  */
+#define WIN32_API_SetTextColor          168  /* gdi32  */
+#define WIN32_API_SetBkMode             169  /* gdi32  */
+#define WIN32_API_DrawTextA             170  /* gdi32  */
+#define WIN32_API_FloodFill             171  /* gdi32  */
+#define WIN32_API_GetDeviceCaps         172  /* gdi32  */
+
+/* --- winmm.dll: temps multimedia, manettes, son (v0.1.604) ----------- */
+#define WIN32_API_timeGetTime           173  /* winmm  */
+#define WIN32_API_timeBeginPeriod       174  /* winmm  */
+#define WIN32_API_timeEndPeriod         175  /* winmm  */
+#define WIN32_API_joyGetNumDevs         176  /* winmm  */
+#define WIN32_API_joyGetPosEx           177  /* winmm  */
+#define WIN32_API_joyGetPos             178  /* winmm  */
+#define WIN32_API_PlaySoundA            179  /* winmm  */
+
+/* --- kernel32: APIs pour outils réels (fzf et suivants) (v0.1.605) -- */
+#define WIN32_API_VirtualQuery          180  /* kernel32 */
+#define WIN32_API_LoadLibraryW          181  /* kernel32 */
+#define WIN32_API_CreateWaitableTimerExW 182 /* kernel32 */
+#define WIN32_API_SetWaitableTimer      183  /* kernel32 */
+#define WIN32_API_CreateIoCompletionPort 184 /* kernel32 */
+#define WIN32_API_GetQueuedCompletionStatusEx 185 /* kernel32 */
+#define WIN32_API_PostQueuedCompletionStatus 186 /* kernel32 */
+#define WIN32_API_AddVectoredExceptionHandler 187 /* kernel32 */
+
+/* --- advapi32.dll: entropie pour le runtime Go (v0.1.605) ----------- */
+#define WIN32_API_SystemFunction036     188  /* advapi32 */
+
+
+/* --- ws2_32.dll: sockets (stubs suffisants pour le runtime Go) (v0.1.605) -- */
+#define WIN32_API_WSAGetOverlappedResult 189  /* ws2_32 */
+#define WIN32_API_WSAStartup 190  /* ws2_32 */
+#define WIN32_API_WSACleanup 191  /* ws2_32 */
+#define WIN32_API_WSAGetLastError 192  /* ws2_32 */
+#define WIN32_API_WSASocketW 193  /* ws2_32 */
+#define WIN32_API_WSASend 194  /* ws2_32 */
+#define WIN32_API_WSARecv 195  /* ws2_32 */
+#define WIN32_API_WSARecvFrom 196  /* ws2_32 */
+#define WIN32_API_WSASendTo 197  /* ws2_32 */
+#define WIN32_API_WSAIoctl 198  /* ws2_32 */
+#define WIN32_API_WSAEventSelect 199  /* ws2_32 */
+#define WIN32_API_WSAEnumNetworkEvents 200  /* ws2_32 */
+#define WIN32_API_WSAWaitForMultipleEvents 201  /* ws2_32 */
+#define WIN32_API_WSACreateEvent 202  /* ws2_32 */
+#define WIN32_API_WSACloseEvent 203  /* ws2_32 */
+#define WIN32_API_WSAResetEvent 204  /* ws2_32 */
+#define WIN32_API_WSASetEvent 205  /* ws2_32 */
+#define WIN32_API_closesocket 206  /* ws2_32 */
+#define WIN32_API_WSAConnect 207  /* ws2_32 */
+#define WIN32_API_WSAAccept 208  /* ws2_32 */
+#define WIN32_API_WSAPoll 209  /* ws2_32 */
+#define WIN32_API_getsockopt 210  /* ws2_32 */
+#define WIN32_API_setsockopt 211  /* ws2_32 */
+#define WIN32_API_ioctlsocket 212  /* ws2_32 */
+#define WIN32_API_bind 213  /* ws2_32 */
+#define WIN32_API_listen 214  /* ws2_32 */
+#define WIN32_API_accept 215  /* ws2_32 */
+#define WIN32_API_connect 216  /* ws2_32 */
+#define WIN32_API_getpeername 217  /* ws2_32 */
+#define WIN32_API_getsockname 218  /* ws2_32 */
+#define WIN32_API_select 219  /* ws2_32 */
+#define WIN32_API_htons 220  /* ws2_32 */
+#define WIN32_API_ntohs 221  /* ws2_32 */
+#define WIN32_API_htonl 222  /* ws2_32 */
+#define WIN32_API_ntohl 223  /* ws2_32 */
+#define WIN32_API_GetAddrInfoW 224  /* ws2_32 */
+#define WIN32_API_FreeAddrInfoW 225  /* ws2_32 */
+#define WIN32_API_GetAddrInfoExW 226  /* ws2_32 */
+#define WIN32_API_getaddrinfo 227  /* ws2_32 */
+#define WIN32_API_freeaddrinfo 228  /* ws2_32 */
+#define WIN32_API_inet_addr 229  /* ws2_32 */
+#define WIN32_API_inet_ntoa 230  /* ws2_32 */
+#define WIN32_API_gethostname 231  /* ws2_32 */
+#define WIN32_API_WSAStringToAddressW 232  /* ws2_32 */
+#define WIN32_API_WSAAddressToStringW 233  /* ws2_32 */
+#define WIN32_API_WSAEnumProtocolsW 234  /* ws2_32 */
+
+
+/* --- kernel32/ntdll: optionnelles demandées par Go (v0.1.605) ------- */
+#define WIN32_API_AddDllDirectory 235  /* kernel32 */
+#define WIN32_API_AddVectoredContinueHandler 236  /* kernel32 */
+#define WIN32_API_LoadLibraryExA 237  /* kernel32 */
+#define WIN32_API_LoadLibraryExW 238  /* kernel32 */
+#define WIN32_API_NtWaitForSingleObject 239  /* ntdll */
+#define WIN32_API_RtlGetCurrentPeb 240  /* ntdll */
+#define WIN32_API_RtlGetNtVersionNumbers 241  /* ntdll */
+
+#define WIN32_API_GetSystemDirectoryW 242  /* kernel32 */
+
+#define WIN32_API_GetCommandLineW   243  /* kernel32 */
+#define WIN32_API_SetFileCompletionNotificationModes 244  /* kernel32 */
+
+#define WIN32_API_GetEnvironmentVariableW 245  /* kernel32 */
+#define WIN32_API_GetFileInformationByHandleEx 246  /* kernel32 */
+
+#define WIN32_API_GetConsoleOutputCP 247  /* kernel32 */
+#define WIN32_API_SetConsoleOutputCP 248  /* kernel32 */
+#define WIN32_API_GetConsoleCP      249  /* kernel32 */
+
+/* --- shfmt (Go) : six imports supplementaires du runtime (v0.1.637) --- */
+#define WIN32_API_WerSetFlags        250  /* kernel32 */
+#define WIN32_API_WerGetFlags        251  /* kernel32 */
+#define WIN32_API_RtlVirtualUnwind   252  /* kernel32 */
+#define WIN32_API_RtlLookupFunctionEntry 253  /* kernel32 */
+#define WIN32_API_RaiseFailFastException 254  /* kernel32 */
+#define WIN32_API_GetErrorMode       255  /* kernel32 */
+#define WIN32_API_BCryptGenRandom    256  /* kernel32 */
+#define WIN32_API_ProcessPrng        257  /* kernel32 */
+#define WIN32_API_RtlGetVersion      258  /* kernel32 */
+
+#define WIN32_API_COUNT            258
 
 #endif

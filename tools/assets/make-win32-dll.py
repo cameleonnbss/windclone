@@ -14,7 +14,7 @@ Reads the one API table (src/kernel/include/win32_api.h) and writes into build/:
 
 The Makefile then runs the mingw assembler, dlltool and linker to produce
 build/win32.dll (the runtime the PE loader maps) and build/lib{kernel32,
-user32,gdi32}.a (what the examples link against).
+user32,gdi32,winmm}.a (what the examples link against).
 
 SPDX-License-Identifier: MIT
 """
@@ -74,7 +74,7 @@ def main():
         for name, num, _dll in apis:
             fh.write("%s @%d\n" % (name, num))
 
-    by_dll = {"kernel32": [], "user32": [], "gdi32": []}
+    by_dll = {"kernel32": [], "user32": [], "gdi32": [], "winmm": []}
     for name, _num, dll in apis:
         by_dll.setdefault(dll, []).append(name)
     for dll, names in by_dll.items():

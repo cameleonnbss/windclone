@@ -33,8 +33,9 @@ struct syscall_frame;
 #define PE_TLS_BLOCK    0x63000000ULL   /* copied TLS template                  */
 #define PE_TLS_ARRAY    0x63001000ULL   /* ThreadLocalStoragePointer array      */
 #define PE_TEB_BASE     0x63002000ULL   /* minimal TEB (IA32_GS_BASE)           */
-#define PE_PEB_BASE     0x63003000ULL   /* minimal PEB (ImageBaseAddress)       */
+#define PE_PEB_BASE     0x63004000ULL   /* minimal PEB (ImageBaseAddress)       */
 #define PE_STUB_BASE    0x64000000ULL   /* entry thunk + syscall return stub    */
+#define PE_KUSER_BASE   0x7FFE0000ULL   /* KUSER_SHARED_DATA (read-only page)   */
 
 /* Dynamic DLLs loaded by LoadLibraryA (v0.1.547): slot i lands at
  * PE_DLL_DYN_BASE + i * PE_DLL_DYN_STRIDE, 8 slots between WIN32.DLL and

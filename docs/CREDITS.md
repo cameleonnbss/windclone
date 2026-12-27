@@ -509,3 +509,24 @@ ajoute. L'editeur `wed` est un programme original, pas une reprise de vi/ed.
 - Aucune nouvelle ressource tierce n'a ete telechargee pour ce lot. Toute l'implementation (Ctrl+Tab, profil libre, volet divise, menu contextuel, persistance /term.ini, scenarios QEMU `termw11`/`termwin` et captures) est du code original WindClone sous licence MIT.
 - Les captures `captures/w11-636-*.png` sont des copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.636 construite localement, converties du PPM brut en PNG par un script original.
 - Les icones et polices de l'interface restent celles deja creditees plus haut ; aucune ressource proprietaire Microsoft ni fichier Mojang n'a ete ajoute.
+
+## Lot jeux / .exe (chargeur PE et APIs Win32 étendues)
+
+Aucun code ou fichier tiers ajouté pour les APIs Win32 étendues (fichiers, mémoire virtuelle, GDI, entrées, timers, winmm) : tout est écrit pour ce dépôt (MIT). Binaires de test `HelloConsole.exe`, `HelloWindow.exe`, `HelloWin32.exe` compilés depuis `tests/pe/` (source dans le dépôt, MIT).
+
+### shfmt v3.7.0 (troisième exécutable libre réel, lot jeux 0.1.637)
+
+- **shfmt v3.7.0** — mvdan/sh, licence BSD-3-Clause, <https://github.com/mvdan/sh/releases/tag/v3.7.0>
+  (`shfmt_v3.7.0_windows_amd64.exe`), binaire `resources/freeware/shfmt.exe`,
+  sha256 `2807b4af91fbbd961b68716de06c044f1b4f897457fc89fba216e5e2e351c64f`.
+  Source complète de la version : `resources/freeware/shfmt-v3.7.0-source.tar.gz`
+  (<https://codeload.github.com/mvdan/sh/tar.gz/refs/tags/v3.7.0>), licence
+  `resources/freeware/shfmt-LICENSE.txt`. Formateur de scripts shell écrit en Go.
+
+## Exécutables Windows libres réels (lot jeux 0.1.637)
+
+Trois exécutables libres réels sont testés dans WindClone par `tools/tests/freeware-test.py` (copiés dans `/apps` par `mkinitrd.sh` depuis `resources/freeware/`), avec binaire, source, licence et provenance dans le dépôt :
+
+- **fzf v0.60.3** — junegunn/fzf, licence MIT, <https://github.com/junegunn/fzf/releases/tag/v0.60.3> (`fzf-0.60.3-windows_amd64.zip`), binaire `resources/freeware/fzf.exe`, sha256 `6a65d688df05d3c2cbd87097648ac16a71b5b3f57dee7f78483f62a669fe56ec`. Source `resources/freeware/fzf-v0.60.3-source.tar.gz` (<https://codeload.github.com/junegunn/fzf/tar.gz/refs/tags/v0.60.3>), licence `resources/freeware/fzf-LICENSE.txt`. Outil libre de recherche floue écrit en Go ; `perun /apps/fzf.exe --version` affiche `0.60.3 (0012183e)` et sort avec le code 0.
+- **jq 1.7.1** — jqlang/jq, licence MIT, <https://github.com/jqlang/jq/releases/tag/jq-1.7.1> (`jq-windows-amd64.exe`), binaire `resources/freeware/jq.exe`, sha256 `7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab`. Source `resources/freeware/jq-1.7.1-source.tar.gz` (<https://codeload.github.com/jqlang/jq/tar.gz/refs/tags/jq-1.7.1>), licence `resources/freeware/jq-LICENSE.txt`. Outil libre JSON ; refusé par le chargeur PE tant que WindClone ne fournit pas les DLL UCRT `api-ms-win-crt-*.dll` (voir `docs/system/WIN32.md`).
+- **shfmt v3.7.0** — mvdan/sh, licence BSD-3-Clause, <https://github.com/mvdan/sh/releases/tag/v3.7.0> (`shfmt_v3.7.0_windows_amd64.exe`), binaire `resources/freeware/shfmt.exe`, sha256 `2807b4af91fbbd961b68716de06c044f1b4f897457fc89fba216e5e2e351c64f`. Source `resources/freeware/shfmt-v3.7.0-source.tar.gz` (<https://codeload.github.com/mvdan/sh/tar.gz/refs/tags/v3.7.0>), licence `resources/freeware/shfmt-LICENSE.txt`. Formateur de scripts shell écrit en Go ; `perun /apps/shfmt.exe --version` affiche `v3.7.0` et sort avec le code 0.

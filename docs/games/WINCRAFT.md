@@ -956,3 +956,35 @@ programme que les cadres et fonds de l'interface (barre rapide, inventaire,
 établi, coffre, four, barre de cuisson et flèche, boutons des menus), le
 réticule, le texte (glyphes de Minecraft-Font assemblés en pixels) et les
 effets (flash de dégât, survol des boutons).
+
+## Commandes de triche (lot 0.1.637, issue #76)
+
+En jeu, `T` ou `/` ouvre la saisie d'une commande (sans slash pour `T`), Entrée
+l'exécute, Échap l'annule, Retour arrière efface un caractère. Le parseur pur
+est dans `src/kernel/include/wincraft_cheats.h` (partagé avec le test hôte
+`tests/cxx/wincraft_logic_test.cpp`) ; le moteur C applique l'effet dans
+`wincraft.c` et journalise `wincraft: cheat ...`. Aucun fichier de rendu
+(`wincraft_ui.cpp`, `wincraft_draw.inc`, `wcfont.c`) n'est modifié : la saisie
+n'affiche pas de ligne à l'écran, seuls les effets et le journal changent.
+
+| Commande | Effet |
+| --- | --- |
+| `/give <objet|id> [1..64]` | ajoute l'objet à l'inventaire (noms anglais : `diamond`, `bread`, `cobblestone`, `torch`, `planks`, `oak_log`, `iron_ingot`, `gold_ingot`, `stick`, `door`, `wood_pickaxe`…) |
+| `/time set day|noon|night|midnight|<0..23999>` | règle l'heure (`day` = 1000, `noon` = 6000, `night` = 13000, `midnight` = 18000) |
+| `/heal` | rend 20 points de vie et 20 de faim |
+| `/tp <x> <y> <z>` | téléporte le joueur (blocs, 0..127 / 0..63 / 0..127) |
+| `/seed` | journalise la graine du monde |
+| `/god` | active/désactive le mode invulnérable (`wincraft: cheat god blocked ...`) |
+| `/fly` | active/désactive le vol (Espace monte, Maj ou Ctrl descend, sans dégâts de chute) |
+| `/gamemode creative|survival` | créatif = dieu + vol ; survie = les deux désactivés |
+| `/kill` | tue le joueur (écran de mort, réapparition normale) |
+| `/help` | rappelle la liste des commandes |
+
+Les triches ne sont pas enregistrées dans `world.wcd` et sont remises à zéro au
+démarrage d'une partie (`start_solo`). Test E2E réel sur l'ISO 0.1.637 :
+`python3 tools/tests/wincraft-cheats-test.py windclone.iso` → 19 PASS,
+`WINCRAFT CHEATS TEST OK` (ouverture de WinCraft, Solo, saisie réelle des
+commandes au clavier PS/2, vérification du journal). `make test-cxx` est vert
+(parseur de triche inclus). Captures : `captures/wincraft-35-triche.png`
+(retour au jour après `/time set day`) et `captures/wincraft-36-triche-kill.png`
+(écran de mort après `/kill`).

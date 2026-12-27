@@ -1,0 +1,218 @@
+/* WindClone — WinCraft cheat commands: pure parser shared by the C engine
+ * (wincraft.c) and the host unit test (tests/cxx/wincraft_logic_test.cpp).
+ *
+ * Commands (case-insensitive, leading '/' optional):
+ *   /give <item|id> [count]      /time set day|noon|night|midnight|<ticks>
+ *   /heal                        /tp <x> <y> <z>
+ *   /seed                        /god
+ *   /fly                         /gamemode creative|survival
+ *   /kill                        /help
+ *
+ * No allocation, no libc. SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_WINCRAFT_CHEATS_H
+#define WINDCLONE_WINCRAFT_CHEATS_H
+
+#include <stddef.h>
+#include "wincraft_items.h"
+
+enum {
+    WC_CHEAT_NONE = 0,
+    WC_CHEAT_GIVE,
+    WC_CHEAT_TIME,
+    WC_CHEAT_HEAL,
+    WC_CHEAT_TP,
+    WC_CHEAT_SEED,
+    WC_CHEAT_GOD,
+    WC_CHEAT_FLY,
+    WC_CHEAT_GAMEMODE,
+    WC_CHEAT_KILL,
+    WC_CHEAT_HELP
+};
+
+struct wc_cheat {
+    int kind;       /* WC_CHEAT_* */
+    int item;       /* GIVE: item id */
+    int count;      /* GIVE: count */
+    int a, b, c;    /* TIME: ticks; TP: x, y, z; GAMEMODE: 1 creative / 0 survival */
+};
+
+struct wc_item_alias {
+    const char *name;
+    int id;
+};
+
+static inline int wc_cheat_alias_id(const char *name, int n)
+{
+    static const struct wc_item_alias tab[] = {
+        { "air", WC_B_AIR }, { "grass", WC_B_GRASS }, { "dirt", WC_B_DIRT },
+        { "stone", WC_B_STONE }, { "cobblestone", WC_B_COBBLESTONE }, { "cobble", WC_B_COBBLESTONE },
+        { "sand", WC_B_SAND }, { "sandstone", WC_B_SANDSTONE }, { "gravel", WC_B_GRAVEL },
+        { "oak_log", WC_B_OAK_LOG }, { "log", WC_B_OAK_LOG }, { "wood", WC_B_OAK_LOG },
+        { "oak_leaves", WC_B_OAK_LEAVES }, { "leaves", WC_B_OAK_LEAVES },
+        { "planks", WC_B_PLANKS }, { "water", WC_B_WATER }, { "lava", WC_B_LAVA },
+        { "bedrock", WC_B_BEDROCK }, { "coal_ore", WC_B_COAL_ORE }, { "iron_ore", WC_B_IRON_ORE },
+        { "gold_ore", WC_B_GOLD_ORE }, { "diamond_ore", WC_B_DIAMOND_ORE }, { "diamond", WC_B_DIAMOND_ORE },
+        { "redstone_ore", WC_B_REDSTONE_ORE }, { "redstone", WC_B_REDSTONE_ORE },
+        { "crafting_table", WC_B_CRAFTING_TABLE }, { "table", WC_B_CRAFTING_TABLE },
+        { "furnace", WC_B_FURNACE }, { "chest", WC_B_CHEST }, { "torch", WC_B_TORCH },
+        { "glass", WC_B_GLASS }, { "brick", WC_B_BRICK }, { "mossy_cobblestone", WC_B_MOSSY_COBBLE },
+        { "mossy_cobble", WC_B_MOSSY_COBBLE }, { "snow", WC_B_SNOW }, { "ice", WC_B_ICE },
+        { "cactus", WC_B_CACTUS }, { "tall_grass", WC_B_TALL_GRASS }, { "flower", WC_B_FLOWER },
+        { "white_wool", WC_B_WHITE_WOOL }, { "wool", WC_B_WHITE_WOOL },
+        { "bookshelf", WC_B_BOOKSHELF }, { "tnt", WC_B_TNT }, { "pumpkin", WC_B_PUMPKIN },
+        { "birch_log", WC_B_BIRCH_LOG }, { "birch_leaves", WC_B_BIRCH_LEAVES },
+        { "spruce_log", WC_B_SPRUCE_LOG }, { "spruce_leaves", WC_B_SPRUCE_LEAVES },
+        { "acacia_log", WC_B_ACACIA_LOG }, { "acacia_leaves", WC_B_ACACIA_LEAVES },
+        { "door", WC_B_DOOR }, { "stick", WC_I_STICK },
+        { "wood_pickaxe", WC_I_WOOD_PICKAXE }, { "pickaxe", WC_I_WOOD_PICKAXE },
+        { "wood_sword", WC_I_WOOD_SWORD }, { "sword", WC_I_WOOD_SWORD },
+        { "bread", WC_I_BREAD }, { "coal", WC_I_COAL },
+        { "iron_ingot", WC_I_IRON_INGOT }, { "gold_ingot", WC_I_GOLD_INGOT },
+    };
+    for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
+        const char *a = tab[i].name;
+        int j = 0;
+        while (j < n && a[j] && a[j] == name[j]) j++;
+        if (j == n && a[j] == 0) return tab[i].id;
+    }
+    return -1;
+}
+
+static inline int wc_cheat_item(const char *tok, int *is_num)
+{
+    int v = 0, n = 0;
+    const char *p = tok;
+    if (!*p) { *is_num = 0; return -1; }
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; n++; }
+    if (n > 0 && *p == 0) {
+        *is_num = 1;
+        if (v <= 0 || v >= WC_ITEM_COUNT) return -1;
+        return v;
+    }
+    *is_num = 0;
+    int len = 0;
+    while (tok[len]) len++;
+    return wc_cheat_alias_id(tok, len);
+}
+
+static inline int wc_cheat_tok(const char *s, int *pos, char *out, int cap)
+{
+    int i = *pos;
+    while (s[i] == ' ' || s[i] == '\t') i++;
+    if (!s[i]) { *pos = i; return 0; }
+    int n = 0;
+    while (s[i] && s[i] != ' ' && s[i] != '\t') {
+        char c = s[i++];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (n < cap - 1) out[n++] = c;
+    }
+    out[n] = 0;
+    *pos = i;
+    return 1;
+}
+
+static inline int wc_cheat_int(const char *s, int *out)
+{
+    int sign = 1, v = 0, n = 0;
+    const char *p = s;
+    if (*p == '-') { sign = -1; p++; }
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; n++; }
+    if (n == 0 || *p != 0) return 0;
+    *out = sign * v;
+    return 1;
+}
+
+/* Returns 0 on success, 1 unknown or empty command, 2 bad arguments,
+ * 3 unknown item. `out` is filled even on error (kind is still set). */
+static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
+{
+    out->kind = WC_CHEAT_NONE; out->item = 0; out->count = 0;
+    out->a = out->b = out->c = 0;
+    if (!line) return 1;
+    while (*line == ' ' || *line == '\t') line++;
+    if (*line == '/') line++;
+    int pos = 0;
+    char cmd[16], t1[24], t2[24], t3[24], t4[24];
+    if (!wc_cheat_tok(line, &pos, cmd, sizeof cmd)) return 1;
+
+    /* strcmp-like equality by bounded copy */
+    if (cmd[0] == 'g' && cmd[1] == 'i' && cmd[2] == 'v' && cmd[3] == 'e' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_GIVE;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        int isnum = 0;
+        out->item = wc_cheat_item(t1, &isnum);
+        if (out->item < 0) return 3;
+        out->count = 1;
+        if (wc_cheat_tok(line, &pos, t2, sizeof t2)) {
+            if (!wc_cheat_int(t2, &out->count) || out->count < 1 || out->count > 64) return 2;
+        }
+        return 0;
+    }
+    if (cmd[0] == 't' && cmd[1] == 'i' && cmd[2] == 'm' && cmd[3] == 'e' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_TIME;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (t1[0] == 's' && t1[1] == 'e' && t1[2] == 't' && t1[3] == 0) {
+            if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        }
+        int v = -1;
+        if (t1[0] == 'd' && t1[1] == 'a' && t1[2] == 'y' && t1[3] == 0) v = 1000;
+        else if (t1[0] == 'n' && t1[1] == 'o' && t1[2] == 'o' && t1[3] == 'n' && t1[4] == 0) v = 6000;
+        else if (t1[0] == 'n' && t1[1] == 'i' && t1[2] == 'g' && t1[3] == 'h' && t1[4] == 't' && t1[5] == 0) v = 13000;
+        else if (t1[0] == 'm' && t1[1] == 'i' && t1[2] == 'd' && t1[3] == 'n' && t1[4] == 'i' && t1[5] == 'g' && t1[6] == 'h' && t1[7] == 't' && t1[8] == 0) v = 18000;
+        else if (wc_cheat_int(t1, &v)) { if (v < 0 || v >= 24000) return 2; }
+        else return 2;
+        out->a = v;
+        return 0;
+    }
+    if (cmd[0] == 'h' && cmd[1] == 'e' && cmd[2] == 'a' && cmd[3] == 'l' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_HEAL;
+        return 0;
+    }
+    if (cmd[0] == 't' && cmd[1] == 'p' && cmd[2] == 0) {
+        out->kind = WC_CHEAT_TP;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1) ||
+            !wc_cheat_tok(line, &pos, t2, sizeof t2) ||
+            !wc_cheat_tok(line, &pos, t3, sizeof t3)) return 2;
+        if (!wc_cheat_int(t1, &out->a) || !wc_cheat_int(t2, &out->b) || !wc_cheat_int(t3, &out->c)) return 2;
+        if (out->a < 0 || out->a > 127 || out->b < 0 || out->b > 63 || out->c < 0 || out->c > 127) return 2;
+        return 0;
+    }
+    if (cmd[0] == 's' && cmd[1] == 'e' && cmd[2] == 'e' && cmd[3] == 'd' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_SEED;
+        return 0;
+    }
+    if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {
+        out->kind = WC_CHEAT_GOD;
+        return 0;
+    }
+    if (cmd[0] == 'f' && cmd[1] == 'l' && cmd[2] == 'y' && cmd[3] == 0) {
+        out->kind = WC_CHEAT_FLY;
+        return 0;
+    }
+    if (cmd[0] == 'g' && cmd[1] == 'a' && cmd[2] == 'm' && cmd[3] == 'e' &&
+        cmd[4] == 'm' && cmd[5] == 'o' && cmd[6] == 'd' && cmd[7] == 'e' && cmd[8] == 0) {
+        out->kind = WC_CHEAT_GAMEMODE;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if ((t1[0] == 'c' && t1[1] == 0) || (t1[0] == '1' && t1[1] == 0)) out->a = 1;
+        else if (t1[0] == 'c' && t1[1] == 'r' && t1[2] == 'e' && t1[3] == 'a' &&
+                 t1[4] == 't' && t1[5] == 'i' && t1[6] == 'v' && t1[7] == 'e' && t1[8] == 0) out->a = 1;
+        else if ((t1[0] == 's' && t1[1] == 0) || (t1[0] == '0' && t1[1] == 0)) out->a = 0;
+        else if (t1[0] == 's' && t1[1] == 'u' && t1[2] == 'r' && t1[3] == 'v' &&
+                 t1[4] == 'i' && t1[5] == 'v' && t1[6] == 'a' && t1[7] == 'l' && t1[8] == 0) out->a = 0;
+        else return 2;
+        return 0;
+    }
+    if (cmd[0] == 'k' && cmd[1] == 'i' && cmd[2] == 'l' && cmd[3] == 'l' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_KILL;
+        return 0;
+    }
+    if (cmd[0] == 'h' && cmd[1] == 'e' && cmd[2] == 'l' && cmd[3] == 'p' && cmd[4] == 0) {
+        out->kind = WC_CHEAT_HELP;
+        return 0;
+    }
+    (void)t4;
+    return 1;
+}
+
+#endif

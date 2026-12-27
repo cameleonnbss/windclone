@@ -350,3 +350,134 @@ paresseux d'une DLL utilisateur via delay-load), les descripteurs VA
 (Attributes bit 0 = 0) sont refusés, et une DLL importée uniquement en
 delay-load doit déjà être `WIN32.DLL` ; les imports normaux et retardés
 partagent la résolution par nom et par ordinal.
+
+## APIs Win32 étendues (lot 0.1.604, livré en 0.1.637)
+La table `src/kernel/include/win32_api.h` contient maintenant 179 fonctions (numéros 1 à 179) ; `WIN32.DLL` les exporte toutes par nom et par ordinal égal au numéro. Le chargeur accepte les imports `kernel32.dll`, `user32.dll`, `gdi32.dll`, `winmm.dll` (et `win32.dll`) et les lie tous à `WIN32.DLL`. Liste exacte, générée depuis `win32_api.h` :
+
+### `kernel32.dll` (99 fonctions)
+`GetStdHandle`, `WriteConsoleA`, `ExitProcess`, `HeapAlloc`, `HeapFree`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `GetCommandLineA`, `Sleep`, `GetTickCount`, `LoadLibraryA`, `GetProcAddress`, `FreeLibrary`, `CreateThread`, `ExitThread`, `WaitForSingleObject`, `InitializeCriticalSection`, `EnterCriticalSection`, `LeaveCriticalSection`, `DeleteCriticalSection`, `GetCurrentThreadId`, `CreateMutexA`, `ReleaseMutex`, `CreateEventA`, `SetEvent`, `ResetEvent`, `CreateSemaphoreA`, `ReleaseSemaphore`, `GetExitCodeThread`, `GetLastError`, `SetLastError`, `GetFileSize`, `SetFilePointer`, `GetFileAttributesA`, `DeleteFileA`, `MoveFileA`, `CreateDirectoryA`, `GetCurrentDirectoryA`, `GetTempPathA`, `GetFileType`, `FlushFileBuffers`, `SetEndOfFile`, `FindFirstFileA`, `FindNextFileA`, `FindClose`, `VirtualAlloc`, `VirtualFree`, `VirtualProtect`, `LocalAlloc`, `LocalFree`, `GlobalAlloc`, `GlobalFree`, `GetProcessHeap`, `HeapReAlloc`, `HeapSize`, `GetModuleHandleA`, `GetModuleFileNameA`, `GetCurrentProcess`, `GetCurrentProcessId`, `GetCurrentThread`, `GetEnvironmentVariableA`, `lstrlenA`, `lstrcpyA`, `lstrcmpA`, `lstrcmpiA`, `GetVersion`, `GetTickCount64`, `QueryPerformanceCounter`, `QueryPerformanceFrequency`, `GetSystemTimeAsFileTime`, `GetSystemTime`, `GetLocalTime`, `MultiByteToWideChar`, `WideCharToMultiByte`, `TlsAlloc`, `TlsFree`, `TlsGetValue`, `TlsSetValue`, `SwitchToThread`, `WaitForMultipleObjects`, `GetSystemInfo`, `GetSystemDirectoryA`, `GetEnvironmentStringsW`, `FreeEnvironmentStringsW`, `GetConsoleMode`, `SetConsoleCtrlHandler`, `SetErrorMode`, `DuplicateHandle`, `GetThreadContext`, `SetThreadContext`, `SuspendThread`, `ResumeThread`, `SetUnhandledExceptionFilter`, `SetProcessPriorityBoost`, `GetProcessAffinityMask`, `WriteConsoleW`, `IsDebuggerPresent`.
+
+### `user32.dll` (44 fonctions)
+`RegisterClassA`, `CreateWindowExA`, `DefWindowProcA`, `ShowWindow`, `GetMessageA`, `DispatchMessageA`, `MessageBoxA`, `PostQuitMessage`, `UpdateWindow`, `BeginPaint`, `EndPaint`, `GetClientRect`, `InvalidateRect`, `DestroyWindow`, `GetDesktopWindow`, `GetDC`, `ReleaseDC`, `GetWindowRect`, `SetWindowTextA`, `GetWindowTextA`, `EnableWindow`, `MoveWindow`, `SetWindowPos`, `ShowCursor`, `SetCapture`, `ReleaseCapture`, `GetCursorPos`, `SetCursorPos`, `GetAsyncKeyState`, `GetKeyState`, `MessageBeep`, `PeekMessageA`, `TranslateMessage`, `PostMessageA`, `SendMessageA`, `LoadCursorA`, `SetCursor`, `SetTimer`, `KillTimer`, `GetSystemMetrics`, `GetForegroundWindow`, `SetForegroundWindow`, `GetFocus`, `SetFocus`.
+
+### `gdi32.dll` (29 fonctions)
+`FillRect`, `TextOutA`, `CreateSolidBrush`, `Rectangle`, `Ellipse`, `Polygon`, `MoveToEx`, `LineTo`, `SetPixel`, `GetPixel`, `CreatePen`, `SelectObject`, `DeleteObject`, `CreateCompatibleDC`, `CreateCompatibleBitmap`, `DeleteDC`, `BitBlt`, `StretchDIBits`, `SetDIBitsToDevice`, `CreateDIBSection`, `GetStockObject`, `FrameRect`, `InvertRect`, `SetBkColor`, `SetTextColor`, `SetBkMode`, `DrawTextA`, `FloodFill`, `GetDeviceCaps`.
+
+### `winmm.dll` (7 fonctions)
+`timeGetTime`, `timeBeginPeriod`, `timeEndPeriod`, `joyGetNumDevs`, `joyGetPosEx`, `joyGetPos`, `PlaySoundA`.
+
+### Comportement réel des ajouts 0.1.604
+
+- **Fichiers** (`GetFileSize`, `SetFilePointer`, `GetFileAttributesA`, `DeleteFileA`, `MoveFileA`, `CreateDirectoryA`, `GetCurrentDirectoryA`, `GetTempPathA`, `GetFileType`, `FlushFileBuffers`, `SetEndOfFile`, `FindFirstFileA`, `FindNextFileA`, `FindClose`) : taille et déplacement réels sur le descripteur VFS (`vfs_size`, `vfs_seek`), attributs lus par `vfs_stat` (dossier `0x10`, archive `0x80`, lecture seule), suppression/renommage/création réels, listage réel par `vfs_readdir` (motif ignoré après le dernier `/` : tous les fichiers du dossier sont listés). `FlushFileBuffers` et `SetEndOfFile` répondent 1 sans synchro disque ni troncature : à faire.
+- **Mémoire virtuelle et tas** : `VirtualAlloc`/`LocalAlloc`/`GlobalAlloc`/`HeapReAlloc` allouent dans la fenêtre unique de 1 Mio (`PE_HEAP_BASE`, compteur croissant, zéro initial pour `VirtualAlloc`/`*ALLOC` avec ZEROINIT). `VirtualFree`, `LocalFree`, `GlobalFree`, `VirtualProtect` répondent succès sans libérer ni changer les PTE ; `HeapSize` renvoie 0. Une vraie réservation de pages par programme reste à faire.
+- **Module, processus, texte, temps** : `GetModuleHandleA` (exe ou DLL système), `GetModuleFileNameA` (chemin de la ligne de commande), processus/thread courants pseudo-handles, `GetEnvironmentVariableA` pour `PATH`, `TEMP`/`TMP`, `SystemRoot`/`WinDir` seulement, `lstrlenA`/`lstrcpyA`/`lstrcmpA`/`lstrcmpiA`, conversion UTF-8/UTF-16 (`MultiByteToWideChar`/`WideCharToMultiByte`, 1024 unités max), `WriteConsoleW` (UTF-16 vers la console), `GetVersion` = 6.2, `GetTickCount64`/`QueryPerformanceCounter` (10 MHz, dérivé du tick 10 ms)/`QueryPerformanceFrequency`, `GetSystemTimeAsFileTime` (base 2026 + uptime), `GetSystemTime`/`GetLocalTime` (date fixe 27/12/2026 + uptime), `TlsAlloc`/`TlsFree`/`TlsGetValue`/`TlsSetValue` (64 slots, par programme, pas par thread), `WaitForMultipleObjects` (sondage actif des événements/sémaphores/mutex/threads, délai respecté), `GetSystemInfo` (AMD64, page 4096, 1 processeur), `GetSystemDirectoryA` = `C:\Windows\System32`, blocs d'environnement UTF-16 statiques, `GetConsoleMode`, `SetConsoleCtrlHandler`, `SetErrorMode`, `DuplicateHandle`, `GetThreadContext`/`SetThreadContext`/`SuspendThread`/`ResumeThread` sans effet, `GetProcessAffinityMask` = 1, `IsDebuggerPresent` = 0.
+- **user32** : `GetDC`/`ReleaseDC`/`GetDesktopWindow`, `GetWindowRect`, `SetWindowTextA`/`GetWindowTextA`, `EnableWindow`, `MoveWindow`/`SetWindowPos`, `ShowCursor` (compteur), `GetCursorPos`/`SetCursorPos` (vraie souris PS/2 via `mouse_x/y` et `mouse_warp`), `GetAsyncKeyState`/`GetKeyState` (clavier PS/2 réel par scancode set 1, boutons souris pour `VK_LBUTTON`/`RBUTTON`/`MBUTTON`, modificateurs Ctrl/Maj), `SetCapture`/`ReleaseCapture` (active la capture relative réelle `mouse_capture` et journalise), `MessageBeep`, `PeekMessageA`/`PostMessageA`/`SendMessageA` (file de 8 messages postés, `WM_PAINT`, `WM_TIMER`, `WM_QUIT` ; `SendMessageA` fait un upcall pour `WM_PAINT`/`WM_DESTROY`), `TranslateMessage`, `LoadCursorA`/`SetCursor`, `SetTimer`/`KillTimer` (8 timers, `WM_TIMER` réel dans la file), `GetSystemMetrics` (écran 1024×768), `GetForegroundWindow`/`SetForegroundWindow`/`GetFocus`/`SetFocus`. La file ne reçoit pas encore `WM_KEYDOWN`/`WM_MOUSEMOVE` automatiquement : un jeu sonde `GetAsyncKeyState`/`GetCursorPos` ou `SetCapture` + `GetCursorPos`.
+- **gdi32** : la surface d'une fenêtre Win32 reste 320×200 maximum (tampon `st.raster`). `Rectangle`, `Ellipse`, `Polygon` (remplissage par test d'appartenance entier), `MoveToEx`/`LineTo` (Bresenham), `SetPixel`/`GetPixel`, `CreatePen`, `SelectObject` (pinceau `0x01000000|couleur`, stylo `0x02000000|couleur`), `DeleteObject`, `CreateCompatibleDC`/`DeleteDC`/`CreateCompatibleBitmap`, `CreateDIBSection` (24 ou 32 bpp, alloué dans le tas, `ppvBits` réel), `BitBlt` (`SRCCOPY` d'un DC mémoire vers une fenêtre ou copie interne), `StretchDIBits`/`SetDIBitsToDevice` (8/16/24/32 bpp, étirement plus proche voisin, bitmap bas-en-haut et haut-en-bas), `GetStockObject`, `FrameRect`, `InvertRect`, `SetBkColor`/`SetTextColor`/`SetBkMode`, `DrawTextA` (gauche/droite/centré, une ligne), `GetDeviceCaps` (HORZRES/VERTRES/BITSPIXEL/PLANES). `FloodFill` répond 0 (non implémenté). Pas de vrai `SaveDC`/`RestoreDC` ni de polices.
+- **winmm** : `timeGetTime`, `timeBeginPeriod`/`timeEndPeriod` (sans effet), `joyGetNumDevs` = 0, `joyGetPos`/`joyGetPosEx` = 167 (`JOYERR_UNPLUGGED`) car WindClone n'a pas de pilote HID/manette, `PlaySoundA` = 1 sans jouer de son. Aucun DirectDraw/Direct3D n'est fourni : les jeux qui importent `ddraw.dll`/`d3d8.dll`/`d3d9.dll` sont refusés par le chargeur (`pe: unsupported DLL`).
+- **Preuves** : exemple `tests/pe/hello_win32.c` (`HelloWin32.exe`) et section [9] de `tests/test-pe.py` : fichiers (taille 13, seek 6, lecture, attributs), find/move/mkdir/delete, `VirtualAlloc`/`LocalAlloc`/TLS, chaînes et UTF-16, horloges (fréquence 10 MHz, année 2026), joystick non branché (167), fenêtre 300×190, curseur/capture, formes GDI, `CreateDIBSection`+`BitBlt`, `StretchDIBits`, `SetTimer`/`WM_TIMER`.
+
+## Exécutables libres réels et APIs étendues (lot 0.1.605, livré en 0.1.637)
+
+Pour faire tourner de vrais programmes Go/Windows, la table `win32_api.h`
+passe de 179 à 249 fonctions (ids 180 à 249) et le runtime gagne un
+allocateur `VirtualAlloc` réel, une page `KUSER_SHARED_DATA`, un TEB de deux
+pages avec ses `TlsSlots` à `gs:[0x1480]`, et `IA32_GS_BASE` pointé sur le TEB
+même sans répertoire TLS PE.
+
+### Nouvelles APIs (liste exacte, par DLL)
+
+- **kernel32** : `VirtualQuery`, `LoadLibraryW`, `LoadLibraryExA`,
+  `LoadLibraryExW`, `CreateWaitableTimerExW`, `SetWaitableTimer`,
+  `CreateIoCompletionPort`, `GetQueuedCompletionStatusEx`,
+  `PostQueuedCompletionStatus`, `AddVectoredExceptionHandler`,
+  `AddDllDirectory`, `AddVectoredContinueHandler`, `GetSystemDirectoryW`,
+  `GetCommandLineW`, `SetFileCompletionNotificationModes`,
+  `GetEnvironmentVariableW`, `GetFileInformationByHandleEx`,
+  `GetConsoleOutputCP`, `SetConsoleOutputCP`, `GetConsoleCP`.
+- **advapi32** : `SystemFunction036` (`RtlGenRandom`, remplissage pseudo-aléatoire
+  xorshift64* ; ce n'est pas un générateur cryptographique).
+- **ntdll** : `NtWaitForSingleObject` (retourne `STATUS_SUCCESS`),
+  `RtlGetCurrentPeb` (rend `PE_PEB_BASE`), `RtlGetNtVersionNumbers`
+  (10.0, build 19045).
+- **ws2_32** (46 fonctions, stubs sans pile réseau) : `WSAGetOverlappedResult`,
+  `WSAStartup`, `WSACleanup`, `WSAGetLastError`, `WSASocketW`, `WSASend`,
+  `WSARecv`, `WSARecvFrom`, `WSASendTo`, `WSAIoctl`, `WSAEventSelect`,
+  `WSAEnumNetworkEvents`, `WSAWaitForMultipleEvents`, `WSACreateEvent`,
+  `WSACloseEvent`, `WSAResetEvent`, `WSASetEvent`, `closesocket`,
+  `WSAConnect`, `WSAAccept`, `WSAPoll`, `getsockopt`, `setsockopt`,
+  `ioctlsocket`, `bind`, `listen`, `accept`, `connect`, `getpeername`,
+  `getsockname`, `select`, `htons`, `ntohs`, `htonl`, `ntohl`,
+  `GetAddrInfoW`, `FreeAddrInfoW`, `GetAddrInfoExW`, `getaddrinfo`,
+  `freeaddrinfo`, `inet_addr`, `inet_ntoa`, `gethostname`,
+  `WSAStringToAddressW`, `WSAAddressToStringW`, `WSAEnumProtocolsW`.
+  `WSAStartup` réussit (version demandée recopiée), `WSAGetLastError` rend
+  la dernière erreur, `htons`/`htonl` inversent réellement les octets,
+  `gethostname` rend `windclone` ; tout le reste échoue avec
+  `WSAEOPNOTSUPP` (10045) ou `WSAHOST_NOT_FOUND` (11001) : pas de sockets.
+
+### Comportement réel ajouté
+
+- **Mémoire virtuelle** : `VirtualAlloc` distingue réservation (`MEM_RESERVE`)
+  et engagement (`MEM_COMMIT`). Réservations : arène basse 0x71000000 (petites)
+  et arène 0x20000000–0x40000000 (512 Mio pour la réserve `page summary` de
+  Go), plus adresses hautes explicites entre 4 Gio et 16 Tio (Go réserve ses
+  arènes vers 0xc000000000). `VirtualFree` libère les pages engagées par
+  plage. Le fence des pointeurs Win32 est `WIN32_ADDR_LIMIT` (16 Tio) dans
+  `u_ok` ; le chargeur ELF garde `USER_ADDR_LIMIT` à 2 Gio.
+- **VirtualQuery** : remplit `MEMORY_BASIC_INFORMATION` (48 octets) pour
+  l'image PE, le tas, les arènes, les piles des threads Win32 (plage
+  0x70000000 + slot × 0x40000, `AllocationBase` = début du slot), la pile
+  principale, la page `KUSER_SHARED_DATA` et les zones libres.
+- **KUSER_SHARED_DATA** : page mappée en lecture seule à `0x7FFE0000`, avec
+  `InterruptTime` (0x008), `SystemTime` (0x014, 2026-12-27 00:00 UTC),
+  `NtMajorVersion`/`NtMinorVersion` = 10.0, build 19045, architecture 9,
+  `C:\Windows` dans `NtSystemRoot`.
+- **DLL système** : `advapi32.dll`, `ntdll.dll`, `ws2_32.dll` et les noms sans
+  suffixe `.dll` (`kernel32`, `user32`, …) sont admis comme alias de
+  `WIN32.DLL`.
+- **Fichiers/process** : `LoadLibraryExA/W` accepte les mêmes chemins que
+  `LoadLibraryA/W` (les drapeaux sont ignorés) ; `GetCommandLineW` construit
+  la ligne de commande UTF-16 ; `GetEnvironmentVariableW` connaît `PATH`,
+  `TEMP`, `TMP`, `SystemRoot`, `windir`, `ComSpec`, `PATHEXT`, `OS`, `HOME`,
+  `USERPROFILE` (sinon `ERROR_ENVVAR_NOT_FOUND` = 203) ; `GetSystemDirectoryW`
+  rend `C:\Windows\System32` ; `GetConsoleOutputCP`/`GetConsoleCP` = 65001 ;
+  `CloseHandle` accepte aussi les événements, threads et le faux port IOCP.
+- **Stubs honnêtes** : `AddVectoredExceptionHandler`,
+  `AddVectoredContinueHandler`, `AddDllDirectory`,
+  `SetFileCompletionNotificationModes` rendent 1 sans effet ;
+  `CreateIoCompletionPort` rend `0x7100`, `GetQueuedCompletionStatusEx`
+  échoue avec `WAIT_TIMEOUT` (258) et `PostQueuedCompletionStatus` rend 1 ;
+  `CreateWaitableTimerExW` crée un événement immédiatement signalé et
+  `SetWaitableTimer` le signale ; `GetFileInformationByHandleEx` échoue
+  (`ERROR_INVALID_FUNCTION`).
+- **Limites du chargeur** : `PE_MAX_IMAGE` et `PE_MAX_FILE` passent de 4/8 Mio
+  à 16 Mio pour accepter les binaires Go ; `setup_tls` mappe toujours TEB
+  (2 pages) et PEB, même sans TLS PE.
+
+### Vrais .exe testés (résultats réels)
+
+- **fzf 0.60.3** (Go, MIT, `resources/freeware/fzf.exe`) : passe.
+  `perun /apps/fzf.exe --version` affiche `0.60.3 (0012183e)` et sort avec
+  `pe: exit=0`. Blocages corrigés dans l'ordre : image > 4 Mio, `VirtualQuery`,
+  TEB `gs:[0x1480]`, `IA32_GS_BASE` sans TLS PE, `advapi32!SystemFunction036`,
+  alias `ntdll`/`ws2_32`, `VirtualAlloc` 512 Mio + arènes hautes,
+  `KUSER_SHARED_DATA`, `VirtualQuery` des piles de threads, noms de DLL sans
+  `.dll`, `GetSystemDirectoryW`, `GetCommandLineW`,
+  `GetEnvironmentVariableW`, `GetConsoleOutputCP`, `GetConsoleOutputCP` et
+  `WriteConsoleW`.
+- **jq 1.7.1** (C, MIT, `resources/freeware/jq.exe`) : bloqué, documenté.
+  Le chargeur refuse d'abord `KERNEL32.dll!AreFileApisANSI` (absent de la
+  table), et le binaire importe en plus 13 DLL
+  `api-ms-win-crt-*.dll` (UCRT : stdio, math, heap, runtime, string, time,
+  locale, filesystem, environment, utility, convert, private) et `SHLWAPI.dll`
+  (`PathIsRelativeA`) que WindClone ne fournit pas.
+- **Preuve** : `tools/tests/freeware-test.py` sur l'ISO, captures
+  `captures/freeware-fzf-01.png` et `captures/freeware-jq-01.png`.
+
+## Troisième exécutable libre réel (lot jeux 0.1.637)
+
+`resources/freeware/shfmt.exe` (shfmt v3.7.0, mvdan/sh, BSD-3-Clause, source et
+licence dans `resources/freeware/`) est testé par `tools/tests/freeware-test.py` :
+`perun /apps/shfmt.exe --version` doit afficher `v3.7.0` et sortir avec le code
+0. Les APIs Win32 ajoutées pour Go et les fichiers/dossiers (déjà listées dans les
+sections précédentes) suffisent ; `jq.exe` reste refusé faute d'UCRT.

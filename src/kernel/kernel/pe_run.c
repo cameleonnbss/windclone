@@ -45,9 +45,10 @@
 #include "string.h"
 #include "kmalloc.h"
 #include "pe.h"
+#include "timer.h"
 
-#define PE_MAX_IMAGE     (4 * 1024 * 1024)
-#define PE_MAX_FILE      (8 * 1024 * 1024)
+#define PE_MAX_IMAGE     (16 * 1024 * 1024)
+#define PE_MAX_FILE      (16 * 1024 * 1024)
 #define PE_MAX_PAGES     4096
 #define PE_MAX_SECTIONS  32
 #define PE_MAX_IMPORT_FUNCS 256
@@ -558,7 +559,10 @@ static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex
             return -1;
         const char *dll = (const char *)(uintptr_t)(exe->base + name_rva);
         int known = ci_eq(dll, "kernel32.dll") || ci_eq(dll, "user32.dll") ||
-                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "win32.dll");
+                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "winmm.dll") ||
+                    ci_eq(dll, "advapi32.dll") || ci_eq(dll, "ntdll.dll") || ci_eq(dll, "ws2_32.dll") ||
+                    ci_eq(dll, "bcryptprimitives.dll") || ci_eq(dll, "bcrypt.dll") ||
+                    ci_eq(dll, "win32.dll");
         if (!known) {
             serial_write("pe: unsupported DLL ");
             serial_write(dll);
@@ -636,7 +640,10 @@ static int bind_delay_imports(struct pe_module *mod, const struct pe_exports *ex
             return -1;
         const char *dll = (const char *)(uintptr_t)(mod->base + name_rva);
         int known = ci_eq(dll, "kernel32.dll") || ci_eq(dll, "user32.dll") ||
-                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "win32.dll");
+                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "winmm.dll") ||
+                    ci_eq(dll, "advapi32.dll") || ci_eq(dll, "ntdll.dll") || ci_eq(dll, "ws2_32.dll") ||
+                    ci_eq(dll, "bcryptprimitives.dll") || ci_eq(dll, "bcrypt.dll") ||
+                    ci_eq(dll, "win32.dll");
         if (!known) {
             serial_write("pe: unsupported delay DLL ");
             serial_write(dll);
@@ -855,6 +862,58 @@ static int setup_tls(const struct pe_module *exe, uint64_t *callbacks,
 {
     *ncallbacks = 0;
     *template_len = 0;
+
+    /* The TEB and PEB exist for every PE program, even without a TLS
+     * directory: Go's runtime writes g to the TEB TlsSlots at gs:[0x1480].
+     * Two pages cover the TlsSlots area (offset 0x1480) of the x64 TEB. */
+    if (pe_map_frames(PE_TEB_BASE, 2) != 0)
+        return -1;
+    if (pe_map_frames(PE_PEB_BASE, 1) != 0)
+        return -1;
+    uint8_t *teb = (uint8_t *)(uintptr_t)PE_TEB_BASE;
+    p64(teb + 0x08, USER_STACK_TOP);                  /* StackBase       */
+    p64(teb + 0x10, USER_STACK_TOP - USER_STACK_SIZE);/* StackLimit      */
+    p64(teb + 0x30, PE_TEB_BASE);                     /* Self            */
+    p64(teb + 0x60, PE_PEB_BASE);                     /* PEB             */
+    uint8_t *peb = (uint8_t *)(uintptr_t)PE_PEB_BASE;
+    p64(peb + 0x10, exe->base);                       /* ImageBaseAddress */
+
+    /* KUSER_SHARED_DATA at 0x7FFE0000: Go's runtime reads InterruptTime
+     * (0x008) and SystemTime (0x014) directly, plus version fields. The page
+     * is filled with the current tick and a fixed wall clock, then mapped
+     * read-only as on Windows. */
+    if (pe_map_frames(PE_KUSER_BASE, 1) != 0)
+        return -1;
+    uint8_t *ku = (uint8_t *)(uintptr_t)PE_KUSER_BASE;
+    uint32_t tickmult = 0x0FA00000u;
+    memcpy(ku + 0x004, &tickmult, 4);
+    p64(ku + 0x008, (uint64_t)timer_ticks() * 100000ULL);
+    p64(ku + 0x010, 0);
+    p64(ku + 0x014, 0x01DD959537370000ULL);   /* 2026-12-27 00:00 UTC, FILETIME */
+    p64(ku + 0x01C, 0);
+    uint32_t imagen = 0x8664;
+    memcpy(ku + 0x02C, &imagen, 4);
+    const char *sysroot = "C:\\Windows";
+    for (unsigned i = 0; sysroot[i] && i < 259; i++) {
+        uint16_t ch = (uint16_t)(unsigned char)sysroot[i];
+        memcpy(ku + 0x030 + i * 2, &ch, 2);
+    }
+    uint32_t maxstack = 0, cryptexp = 0, largepage = 0x200000u;
+    memcpy(ku + 0x238, &maxstack, 4);
+    memcpy(ku + 0x23C, &cryptexp, 4);
+    memcpy(ku + 0x244, &largepage, 4);
+    uint32_t build = 19045, prod = 1, arch = 9, major = 10, minor = 0;
+    uint8_t prod_valid = 1;
+    memcpy(ku + 0x260, &build, 4);
+    memcpy(ku + 0x264, &prod, 4);
+    ku[0x268] = prod_valid;
+    memcpy(ku + 0x270, &arch, 4);
+    memcpy(ku + 0x274, &major, 4);
+    memcpy(ku + 0x278, &minor, 4);
+    p64(ku + 0x320, (uint64_t)timer_ticks() * 10);
+    uint64_t kuphys = paging_translate(PE_KUSER_BASE);
+    paging_map_page(PE_KUSER_BASE, kuphys, PTE_USER);
+
     uint32_t rva = exe->h.dd[DIR_TLS][0];
     if (rva == 0)
         return 0;
@@ -879,25 +938,13 @@ static int setup_tls(const struct pe_module *exe, uint64_t *callbacks,
         return -1;
     if (pe_map_frames(PE_TLS_ARRAY, 1) != 0)
         return -1;
-    if (pe_map_frames(PE_TEB_BASE, 1) != 0)
-        return -1;
-    if (pe_map_frames(PE_PEB_BASE, 1) != 0)
-        return -1;
 
     if (tlen > 0)
         memcpy((void *)(uintptr_t)PE_TLS_BLOCK,
                (const void *)(uintptr_t)raw_start, (size_t)tlen);
     p32((uint8_t *)(uintptr_t)addr_index, 0);        /* _tls_index = 0 */
     p64((uint8_t *)(uintptr_t)PE_TLS_ARRAY, PE_TLS_BLOCK);
-
-    uint8_t *teb = (uint8_t *)(uintptr_t)PE_TEB_BASE;
-    p64(teb + 0x08, USER_STACK_TOP);                  /* StackBase       */
-    p64(teb + 0x10, USER_STACK_TOP - USER_STACK_SIZE);/* StackLimit      */
-    p64(teb + 0x30, PE_TEB_BASE);                     /* Self            */
-    p64(teb + 0x58, PE_TLS_ARRAY);                    /* TLS pointer arr */
-    p64(teb + 0x60, PE_PEB_BASE);                     /* PEB             */
-    uint8_t *peb = (uint8_t *)(uintptr_t)PE_PEB_BASE;
-    p64(peb + 0x10, exe->base);                       /* ImageBaseAddress */
+    p64(teb + 0x58, PE_TLS_ARRAY);                    /* TLS pointer array */
 
     if (addr_cb >= exe->base && addr_cb + 8 <= exe->base + exe->image_size) {
         const uint8_t *cb = (const uint8_t *)(uintptr_t)addr_cb;
@@ -1162,8 +1209,7 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
 
     usermode_set_last_exit(-1);
     uint64_t old_gs = rdmsr64(0xC0000101u);
-    if (tlen != 0 || ncb != 0)
-        wrmsr64(0xC0000101u, PE_TEB_BASE);
+    wrmsr64(0xC0000101u, PE_TEB_BASE);
     usermode_enter(PE_STUB_BASE, USER_STACK_TOP - 16, 0, 0, 0);
     wrmsr64(0xC0000101u, old_gs);
 

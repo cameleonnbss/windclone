@@ -105,10 +105,12 @@ python3 tools/tests/gameinput-test.py windclone.iso # souris, fullscreen, focus 
 ```
 
 Le test ouvre DOOM depuis l'icône du bureau, vérifie le chargement du WAD et
-les images, traverse les écrans titre → menu → New Game → compétence → épisode
-jusqu'à E1M1, marche avec la flèche haut (la vue change), tourne, tire,
-utilise, ouvre le menu avec Échap, ferme par la croix, puis relance DOOM par
-la recherche du menu Démarrer. Captures : `/tmp/wc-b8-doom1..13.ppm` ; journal :
+les images, traverse les écrans titre → menu → New Game → compétence jusqu'à
+E1M1 (le niveau démarre après la troisième Entrée : titre, New Game,
+compétence), marche avec la flèche haut (la vue change), tourne, tire,
+utilise, ouvre le menu avec Échap, ferme par Alt+F4 (la souris est capturée par
+le jeu, la croix de la barre de titre est donc inatteignable, comme sous
+Windows), puis relance DOOM par la recherche du menu Démarrer. Captures : `/tmp/wc-b8-doom1..13.ppm` ; journal :
 `/tmp/wc-b8-doom.log`. Lignes utiles : `doom: opened`, `doom: started`, `doom:
 frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`.
 
@@ -116,3 +118,14 @@ frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`.
 
 Moteur : GPL-2.0 (`vendor/doom/LICENSE`). Données : Freedoom, BSD modifiée.
 Portage WindClone : MIT. Voir `docs/CREDITS.md`.
+
+## Remise au vert du test (lot 0.1.637, issue #77)
+
+Deux attentes de `tools/tests/doom-test.py` étaient obsolètes : le niveau E1M1
+démarre à la troisième Entrée (et non à la quatrième), et la fenêtre se ferme
+par `Alt+F4` quand DOOM tient la capture souris (le clic sur la croix ne peut
+pas l'atteindre). Le test vérifie maintenant aussi `doom: closed`,
+`wm: doom mouse capture off` et `wm: window closed` après `Alt+F4`.
+Résultat réel sur l'ISO 0.1.620 : `DOOM TEST OK` ; `games-test.py`,
+`games-save-test.py`, `test-pe.py` et `gameinput-test.py` verts sur la même
+ISO. Capture : `captures/doom-lot3.png` (écran E1M1).

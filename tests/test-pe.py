@@ -487,10 +487,52 @@ def main():
         if re.search(r"pe-nx: FAIL \.data execution allowed", log_text()[mark:]):
             raise SystemExit("test-pe: .data execution unexpectedly succeeded")
 
+        # ---- 9. extended Win32 APIs (v0.1.604) ----------------------------
+        print("[9] perun /apps/HelloWin32.exe (files, vmem, TLS, GDI, input, winmm)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloWin32.exe\n")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (extended Win32 example)")
+        require(r"pe-win32: module /apps/HelloWin32\.exe", start=mark,
+                what="GetModuleFileNameA")
+        require(r"pe-win32: sysdir C:\\Windows\\System32", start=mark,
+                what="GetSystemDirectoryA")
+        require(r"pe-win32: modulehandle ok", start=mark, what="GetModuleHandleA")
+        require(r"pe-win32: env ok", start=mark, what="GetEnvironmentVariableA")
+        require(r"pe-win32: systeminfo page=4096 arch=9", start=mark,
+                what="GetSystemInfo AMD64")
+        require(r"pe-win32: file write=ok size=13 seek=6 read=ok attr=archive",
+                start=mark, what="GetFileSize/SetFilePointer/GetFileAttributesA")
+        require(r"pe-win32: find ok move=ok mkdir=ok delete=ok", start=mark,
+                what="FindFirstFileA/MoveFileA/CreateDirectoryA/DeleteFileA")
+        require(r"pe-win32: cwd / temp=/tmp/ type=1", start=mark,
+                what="GetCurrentDirectoryA/GetTempPathA/GetFileType")
+        require(r"pe-win32: vmem ok local=ok tls=ok", start=mark,
+                what="VirtualAlloc/VirtualProtect/VirtualFree, LocalAlloc, TLS")
+        require(r"pe-win32: strings ok wide=ok", start=mark,
+                what="lstr* and MultiByteToWideChar/WideCharToMultiByte")
+        require(r"wide-ok", start=mark, what="WriteConsoleW")
+        require(r"pe-win32: clocks freq=10 advance=ok year=2026 tick=1 timegettime=1",
+                start=mark, what="QueryPerformanceCounter/timers/GetSystemTime/timeGetTime")
+        require(r"pe-win32: joy numdevs=0 pos=167", start=mark,
+                what="winmm joyGetNumDevs/joyGetPosEx (unplugged, honest)")
+        require(r"pe-win32: window rect=300x190 text=ok cursor=ok capture=ok "
+                r"metrics=1024 focus=(?:ok|idle) keya=0", start=mark,
+                what="user32 window/cursor/capture/GetAsyncKeyState")
+        require(r"pe-win32: gdi shapes ok", start=mark,
+                what="GDI Rectangle/Ellipse/Polygon/LineTo/SetPixel/GetPixel/DrawTextA")
+        require(r"pe-win32: gdi dib section ok", start=mark,
+                what="CreateDIBSection + BitBlt")
+        require(r"pe-win32: gdi stretchdibits ok", start=mark,
+                what="StretchDIBits")
+        require(r"pe-win32: timer hits=1", start=mark, what="SetTimer/KillTimer/WM_TIMER")
+        require(r"pe-win32: done", start=mark, what="extended example finished")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "
-              "RX .text / RW+NX .data enforced, all through WIN32.DLL")
+              "RX .text / RW+NX .data enforced, extended Win32 APIs "
+              "(files/vmem/TLS/GDI/DIB/input/timers/winmm), all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below

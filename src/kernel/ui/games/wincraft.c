@@ -19,6 +19,7 @@
 #include "wincraft_biomes.h"
 #include "wincraft_caves.h"
 #include "wincraft_items.h"
+#include "wincraft_cheats.h"
 #include "gfx.h"
 #include "mouse.h"
 #include "keyboard.h"
@@ -1053,6 +1054,9 @@ static int step_init;
 static int health = 20, hunger = 20;
 static int hunger_timer, regen_timer, hurt_flash;
 static int day_time = 4800;      /* 0.20 of the cycle: morning */
+/* cheat commands (see wincraft_cheats.h); not saved in world.wcd */
+static char cheat_buf[96];
+static int cheat_len, cheat_open, cheat_god, cheat_fly, cheat_mode;
 static int was_night;
 static int spawn_timer;
 static int mob_target_valid;
@@ -1746,6 +1750,7 @@ static int mob_count(int hostile)
 static void hurt_player(int dmg, const char *why)
 {
     if (g_state != WC_SC_PLAY) return;
+    if (cheat_god) { serial_write("wincraft: cheat god blocked "); serial_write(why); serial_write("\n"); return; }
     if (creative) return;           /* creative mode: no damage at all */
     if (dmg > health) dmg = health;
     health = wc_surv_hurt(health, dmg);
@@ -2231,6 +2236,7 @@ static void flow_tick(void)
 
 static void update_player(fix dt)
 {
+    if (cheat_open) { pvx = pvz = 0; pvy = 0; return; }
     int fwd_key = keyboard_scancode_down(0x11) || keyboard_scancode_down(0x2C); /* W / Z */
     int back_key = keyboard_scancode_down(0x1F);                               /* S */
     int left_key = keyboard_scancode_down(0x1E) || keyboard_scancode_down(0x10); /* A / Q */
@@ -2250,14 +2256,15 @@ static void update_player(fix dt)
         if (len > 0) { want_x = fdiv(fmul(dx, spd), len); want_z = fdiv(fmul(dz, spd), len); }
     }
     pvx = want_x; pvz = want_z;
-    if (creative) {
-        /* creative flight: space climbs, shift descends, otherwise a slow
-         * descent brings the player back to the ground without any damage */
-        if (jump_key) pvy = 5 * FQ;
-        else if (run) pvy = -6 * FQ;
-        else pvy = -2 * FQ;
-        if (jump_key && !fly_was_up) { fly_was_up = 1; wincraft_log("creative fly up"); }
+    if (creative || cheat_fly) {
+        /* creative / cheat flight: space climbs, shift descends, otherwise a
+         * slow descent (creative) or hover (/fly) brings the player home */
+        if (jump_key) pvy = (creative ? 5 : 6) * FQ;
+        else if (run || keyboard_scancode_down(0x1D)) pvy = -6 * FQ;
+        else pvy = cheat_fly ? 0 : -2 * FQ;
+        if (creative && jump_key && !fly_was_up) { fly_was_up = 1; wincraft_log("creative fly up"); }
         if (!jump_key) fly_was_up = 0;
+        if (cheat_fly) on_ground = 0;
     } else {
         pvy -= fmul(28 * FQ, dt);
         if (jump_key && on_ground) { pvy = 9 * FQ; on_ground = 0; }
@@ -2265,8 +2272,9 @@ static void update_player(fix dt)
     fix before_y = py;
     int was_ground = on_ground;
     move_entity(&px, &py, &pz, &pvx, &pvy, &pvz, dt, PLAYER_HW, PLAYER_H, &on_ground);
-    /* fall damage */
-    if (!on_ground) {
+    /* fall damage (disabled while flying) */
+    if (cheat_fly || creative) fall_peak = py;
+    if (!on_ground && !cheat_fly && !creative) {
         if (py > fall_peak) fall_peak = py;
     } else {
         if (!was_ground) {
@@ -2510,6 +2518,7 @@ static void start_solo(void)
         log_trees();
         log_view("wincraft: view");
     }
+    cheat_open = 0; cheat_len = 0; cheat_god = 0; cheat_fly = 0; cheat_mode = 0;
     light_rebuild_all();
     compute_sky();
     was_night = is_night_now;
@@ -2549,7 +2558,7 @@ void wincraft_open(void)
 }
 
 int wincraft_active(void) { return active; }
-int wincraft_captures_mouse(void) { return active && g_focused && g_state == WC_SC_PLAY; }
+int wincraft_captures_mouse(void) { return active && g_focused && g_state == WC_SC_PLAY && !cheat_open; }
 int wincraft_take_quit(void) { int q = g_quit; g_quit = 0; return q; }
 int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS); }
 
@@ -2733,9 +2742,103 @@ void wincraft_wheel(int delta)
     else if (delta < 0) wcui_wheel(1);
 }
 
+/* ---- cheat commands ---------------------------------------------------- */
+static void apply_cheat_line(const char *line)
+{
+    struct wc_cheat c;
+    int rc = wc_cheat_parse_line(line, &c);
+    if (rc == 1) { serial_write("wincraft: cheat unknown command\n"); return; }
+    if (rc == 2) { serial_write("wincraft: cheat bad args\n"); return; }
+    if (rc == 3) { serial_write("wincraft: cheat unknown item\n"); return; }
+    switch (c.kind) {
+    case WC_CHEAT_GIVE:
+        wcui_inv_add(c.item, c.count);
+        serial_write("wincraft: cheat give ");
+        serial_write_dec((uint64_t)c.item);
+        serial_write(" ");
+        serial_write_dec((uint64_t)c.count);
+        serial_write("\n");
+        break;
+    case WC_CHEAT_TIME:
+        day_time = c.a;
+        update_day(0);
+        serial_write("wincraft: cheat time ");
+        serial_write_dec((uint64_t)day_time);
+        serial_write(" night=");
+        serial_write_dec((uint64_t)(is_night_now ? 1 : 0));
+        serial_write("\n");
+        break;
+    case WC_CHEAT_HEAL:
+        health = 20; hunger = 20; hunger_timer = 0; regen_timer = 0; hurt_flash = 0;
+        serial_write("wincraft: cheat heal health=20 hunger=20\n");
+        break;
+    case WC_CHEAT_TP:
+        px = (fix)((c.a << 16) + FQ / 2);
+        py = (fix)(c.b << 16);
+        pz = (fix)((c.c << 16) + FQ / 2);
+        pvx = pvy = pvz = 0; fall_peak = py; on_ground = 0;
+        view_valid = 0; compute_target();
+        serial_write("wincraft: cheat tp ");
+        serial_write_dec((uint64_t)c.a); serial_write(",");
+        serial_write_dec((uint64_t)c.b); serial_write(",");
+        serial_write_dec((uint64_t)c.c); serial_write("\n");
+        break;
+    case WC_CHEAT_SEED:
+        serial_write("wincraft: cheat seed ");
+        serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
+        serial_write("\n");
+        break;
+    case WC_CHEAT_GOD:
+        cheat_god = !cheat_god;
+        serial_write(cheat_god ? "wincraft: cheat god on\n" : "wincraft: cheat god off\n");
+        break;
+    case WC_CHEAT_FLY:
+        cheat_fly = !cheat_fly;
+        serial_write(cheat_fly ? "wincraft: cheat fly on\n" : "wincraft: cheat fly off\n");
+        break;
+    case WC_CHEAT_GAMEMODE:
+        cheat_mode = c.a;
+        cheat_god = cheat_fly = c.a ? 1 : 0;
+        serial_write(cheat_mode ? "wincraft: cheat gamemode creative\n" : "wincraft: cheat gamemode survival\n");
+        break;
+    case WC_CHEAT_KILL:
+        health = 0; hurt_flash = 0;
+        g_state = WC_SC_DEAD; wcui_set_screen(WC_SC_DEAD);
+        serial_write("wincraft: cheat kill\n");
+        break;
+    case WC_CHEAT_HELP:
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|god|fly|gamemode|kill\n");
+        break;
+    default:
+        break;
+    }
+}
+
+static void cheat_key(int ch)
+{
+    if (ch == '\n' || ch == '\r') {
+        cheat_buf[cheat_len] = 0;
+        cheat_open = 0;
+        serial_write("wincraft: cheat cmd ");
+        serial_write(cheat_buf);
+        serial_write("\n");
+        apply_cheat_line(cheat_buf);
+        cheat_len = 0;
+        need_recenter = 1;
+    } else if (ch == 27) {
+        cheat_open = 0; cheat_len = 0; need_recenter = 1;
+        serial_write("wincraft: cheat cancel\n");
+    } else if (ch == 8 || ch == 127) {
+        if (cheat_len > 0) cheat_len--;
+    } else if (ch >= 32 && ch < 127 && cheat_len < (int)sizeof(cheat_buf) - 1) {
+        cheat_buf[cheat_len++] = (char)ch;
+    }
+}
+
 void wincraft_key(int ch)
 {
     if (!active) return;
+    if (cheat_open) { cheat_key(ch); return; }
     if (g_state == WC_SC_PLAY) {
         if (ch == 'e' || ch == 'E') {
             g_state = WC_SC_INV; wcui_set_screen(WC_SC_INV);
@@ -2750,6 +2853,10 @@ void wincraft_key(int ch)
             wincraft_log(creative ? "gamemode creative" : "gamemode survival");
         } else if (ch >= '1' && ch <= '9') {
             wcui_select_slot(ch - '1');
+        } else if (ch == '/' || ch == 't' || ch == 'T') {
+            cheat_open = 1; cheat_len = 0; cheat_buf[0] = 0;
+            if (ch == '/') cheat_buf[cheat_len++] = '/';
+            serial_write("wincraft: cheat open\n");
         }
         return;
     }
@@ -2923,7 +3030,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (steps > 10) steps = 10;     /* keep real time down to 10 fps (slow VM host) */
     fix dt = (fix)(steps * 655);   /* 0.01 s per tick of the 100 Hz PIT */
 
-    if (focused && ww > 10 && wh > 10) {
+    if (focused && !cheat_open && ww > 10 && wh > 10) {
         int cx = wx + ww / 2, cy = wy + wh / 2;
         int dx = 0, dy = 0;
         if (need_recenter) {

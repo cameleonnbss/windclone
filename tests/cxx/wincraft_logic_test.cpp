@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 extern "C" int printf(const char *fmt, ...);
 #include "../../src/kernel/include/wincraft_logic.hpp"
+#include "../../src/kernel/include/wincraft_cheats.h"
 
 using namespace wc;
 
@@ -189,6 +190,41 @@ int main()
     // four wall torches (+x, -x, +z, -z neighbour) then the ceiling torch
     CHECK((int)WC_B_TORCH_NZ == (int)WC_B_TORCH_PX + 3);
     CHECK((int)WC_B_TORCH_CEIL == (int)WC_B_TORCH_NZ + 1);
+
+
+    // Cheat commands: pure parser shared with the C engine (wincraft_cheats.h).
+    {
+        wc_cheat c;
+        CHECK(wc_cheat_parse_line("/give diamond 12", &c) == 0 && c.kind == WC_CHEAT_GIVE &&
+              c.item == WC_B_DIAMOND_ORE && c.count == 12);
+        CHECK(wc_cheat_parse_line("GIVE bread", &c) == 0 && c.item == WC_I_BREAD && c.count == 1);
+        CHECK(wc_cheat_parse_line("/give 4 64", &c) == 0 && c.item == WC_B_COBBLESTONE && c.count == 64);
+        CHECK(wc_cheat_parse_line("/give cobblestone 65", &c) == 2);
+        CHECK(wc_cheat_parse_line("/give diamond 0", &c) == 2);
+        CHECK(wc_cheat_parse_line("/give not_an_item 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give 999 1", &c) == 3);
+        CHECK(wc_cheat_parse_line("/time set day", &c) == 0 && c.kind == WC_CHEAT_TIME && c.a == 1000);
+        CHECK(wc_cheat_parse_line("/time noon", &c) == 0 && c.a == 6000);
+        CHECK(wc_cheat_parse_line("/time set night", &c) == 0 && c.a == 13000);
+        CHECK(wc_cheat_parse_line("/time set midnight", &c) == 0 && c.a == 18000);
+        CHECK(wc_cheat_parse_line("/time set 12345", &c) == 0 && c.a == 12345);
+        CHECK(wc_cheat_parse_line("/time set 24000", &c) == 2);
+        CHECK(wc_cheat_parse_line("/heal", &c) == 0 && c.kind == WC_CHEAT_HEAL);
+        CHECK(wc_cheat_parse_line("/tp 10 40 20", &c) == 0 && c.kind == WC_CHEAT_TP &&
+              c.a == 10 && c.b == 40 && c.c == 20);
+        CHECK(wc_cheat_parse_line("/tp 10 40", &c) == 2);
+        CHECK(wc_cheat_parse_line("/tp 200 40 20", &c) == 2);
+        CHECK(wc_cheat_parse_line("/seed", &c) == 0 && c.kind == WC_CHEAT_SEED);
+        CHECK(wc_cheat_parse_line("/god", &c) == 0 && c.kind == WC_CHEAT_GOD);
+        CHECK(wc_cheat_parse_line("/fly", &c) == 0 && c.kind == WC_CHEAT_FLY);
+        CHECK(wc_cheat_parse_line("/gamemode creative", &c) == 0 && c.kind == WC_CHEAT_GAMEMODE && c.a == 1);
+        CHECK(wc_cheat_parse_line("/gamemode survival", &c) == 0 && c.a == 0);
+        CHECK(wc_cheat_parse_line("/gamemode hardcore", &c) == 2);
+        CHECK(wc_cheat_parse_line("/kill", &c) == 0 && c.kind == WC_CHEAT_KILL);
+        CHECK(wc_cheat_parse_line("/help", &c) == 0 && c.kind == WC_CHEAT_HELP);
+        CHECK(wc_cheat_parse_line("/nope", &c) == 1);
+        CHECK(wc_cheat_parse_line("", &c) == 1);
+    }
 
     if (fails == 0) printf("wincraft_logic_test: OK\n");
     else printf("wincraft_logic_test: %d failure(s)\n", fails);

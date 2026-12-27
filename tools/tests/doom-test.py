@@ -176,11 +176,10 @@ def run(proc):
     m.key("ret")                            # New Game
     time.sleep(1.5)
     m.shot("/tmp/wc-b8-doom3.ppm")          # skill menu
-    m.key("ret")                            # skill: Too Young To Die
-    time.sleep(1.5)
-    m.shot("/tmp/wc-b8-doom4.ppm")          # Choose Episode
+    # Title -> main menu (1), New Game (2), skill Too Young To Die (3): the
+    # third Enter starts E1M1 directly; there is no fourth key to press.
     pos = len(log_text())
-    m.key("ret")                            # episode 1: Knee-Deep in the Dead
+    m.key("ret")                            # skill: Too Young To Die -> E1M1
     ok = check(r"doom: level 1 1\b", "New Game / E1M1 starts a real game (GS_LEVEL)", 30, pos)
     time.sleep(2.5)
     m.shot("/tmp/wc-b8-doom5.ppm")          # first level
@@ -247,10 +246,12 @@ def run(proc):
     time.sleep(0.8)
     m.shot("/tmp/wc-b8-doom10.ppm")         # back in the game
 
-    # ---- close the window with its X button (title bar: 182,110 660x446) -
+    # ---- close with Alt+F4: the game holds the mouse capture, so the title
+    # bar X is unreachable while DOOM has focus (real Windows behaviour).
     pos = len(log_text())
-    m.click(182 + 660 - 23, 110 + 19)
-    check(r"doom: closed", "the X button closes DOOM", 8, pos)
+    m.key("alt-f4")
+    check(r"doom: closed", "Alt+F4 closes DOOM while the mouse is captured", 8, pos)
+    check(r"wm: doom mouse capture off", "closing releases the mouse capture", 8, pos)
     check(r"wm: window closed", "the window manager sees the window closed", 8, pos)
     time.sleep(1.0)
     m.shot("/tmp/wc-b8-doom11.ppm")         # back to the desktop
@@ -268,8 +269,8 @@ def run(proc):
     time.sleep(2.5)
     m.shot("/tmp/wc-b8-doom13.ppm")         # title screen again
     pos = len(log_text())
-    m.click(182 + 660 - 23, 110 + 19)
-    check(r"doom: closed", "the second window closes", 8, pos)
+    m.key("alt-f4")
+    check(r"doom: closed", "Alt+F4 closes the second window", 8, pos)
 
 
 if __name__ == "__main__":
