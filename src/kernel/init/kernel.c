@@ -59,6 +59,7 @@
 #include "notewin_layout.h"
 #include "rust_json.h"
 #include "rust_css.h"
+#include "htmlui.h"
 #include "taskmgr_model.h"
 #include "asmproof.h"
 #include "version.h"
@@ -1053,6 +1054,7 @@ void kmain_c(void)
                 explorer_detail_selftest();
                 notewin_layout_selftest();
                 wc_task_model_selftest();
+                wc_html_selftest();
 
                 /* Rust kernel modules: safe UTF-8 validation + code points
                  * (wc_text) and the Gregorian calendar service (wc_clock,

@@ -4522,6 +4522,9 @@ static void run_line(char *line, int len, const char *origin)
     }
     if (ci_equal(argv[0], "help"))
         cmd_help();
+    else if (ci_equal(argv[0], "helphtml") || ci_equal(argv[0], "aide")) {
+        desktop_open_help_html(argc > 1 ? argv[1] : NULL);
+    }
     else if (ci_equal(argv[0], "run")) {
         if (argc < 2) {
             put_line("USAGE: RUN <PROGRAMME>");

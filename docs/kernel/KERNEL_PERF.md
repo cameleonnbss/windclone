@@ -677,3 +677,17 @@ décodage des entités HTML. ABI C dans `src/kernel/lib/rust_css.c` +
 `step: rust css ok`). `rootfs/etc/theme.css` définit la palette des écrans
 HTML ; `settings_load()` lit ce fichier via Rust (`rust_css_match` /
 `rust_css_color`) et en déduit le thème clair/sombre et l'accent.
+
+## Lot 7 — C++ : moteur HTML/CSS de l'interface (0.1.642)
+
+`wcl::HtmlDoc` (`src/kernel/include/htmlui.hpp`,
+`src/kernel/ui/desktop/htmlui.cpp`) met en page un sous-ensemble HTML
+(div, p, h1/h2/h3, ul/ol/li, span, b/i, strong/em, code, a, br, hr) et CSS
+(couleur, fond, bord, rayon, padding, marges, taille de police, gras) avec
+découpage des mots à la largeur, variables `{{nom}}` et callbacks de dessin.
+Le pont noyau `htmlui_kernel.cpp` utilise gfx et le module Rust `wc_css` pour
+la feuille de style. Utilisations réelles : bandeau de l'écran de connexion
+(`/System/ui/login.html`), page Paramètres À propos (`about.html`), panneau
+Widgets (`widgets.html`) et fenêtre d'aide HTML (`helphtml`/`aide` -> commandes
+`/docs/aide/*.html`). Test hôte `tests/cxx/htmlui_test.cpp` dans
+`make test-cxx`, auto-test au boot (`step: cxx htmlui ok ...`).

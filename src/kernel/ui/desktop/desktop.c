@@ -63,6 +63,7 @@ static void open_fixed(int id);
 #include "power.h"
 #include "proc.h"
 #include "rtc.h"
+#include "htmlui.h"
 #include "settings.h"
 #include "startmenu.h"
 #include "installer.h"
@@ -466,7 +467,10 @@ static int  desk_props_click(int mx, int my, int W, int H);
 static void draw_desk_props(int W, int H);
 static int search_open, search_dirty;
 static int widgets_open;
+static int help_html_open;
+static char help_html_path[96];
 static void draw_widgets(int W, int H);
+static void draw_html_help(int W, int H);
 static int widgets_btn_w(int W)
 {
     int x = taskbar_group_x(W);
@@ -478,7 +482,7 @@ static int widgets_btn_w(int W)
 static void widgets_rect(int W, int H, int *x, int *y, int *w, int *h)
 {
     (void)W;
-    *w = 300; *h = 196;
+    *w = 300; *h = 300;
     *x = 12;
     *y = H - TASKBAR_H - *h - 8;
     if (*y < 4) *y = 4;
@@ -4633,6 +4637,8 @@ static void draw_tray_hidden(int W, int H)
 
 /* Simple Widgets board (0.1.609): real RTC time/date, configured weather city
  * and an empty agenda. Acrylic card in the same language as the taskbar. */
+/* Panneau Widgets rendu depuis /System/ui/widgets.html + /etc/theme.css par
+ * le moteur C++ HtmlDoc (lot 7). */
 static void draw_widgets(int W, int H)
 {
     if (!widgets_open) return;
@@ -4642,26 +4648,47 @@ static void draw_widgets(int W, int H)
     gfx_blur_rect(x, y, w, h);
     gfx_shadow_round(x, y, w, h, 10, 24, 8, 150);
     gfx_round_blend_rect(x, y, w, h, 10, C_BODY, ui_theme ? 228 : 236);
+    static char whtml[1024], wcss[2048];
+    int hn = wc_html_read_file("/System/ui/widgets.html", whtml, (int)sizeof whtml);
+    int cn = wc_html_read_file("/etc/theme.css", wcss, (int)sizeof wcss);
+    if (hn > 0) {
+        char tm[32], dt[40];
+        tm[0] = '\0'; dt[0] = '\0';
+        (void)rtc_fmt_time(tm, (int)sizeof tm);
+        (void)rtc_fmt_date(dt, (int)sizeof dt);
+        const char *names[3] = { "time", "date", "city" };
+        const char *vals[3] = { tm[0] ? tm : "--:--", dt[0] ? dt : "date indisponible",
+                                settings_weather_city() };
+        wc_html_draw(whtml, hn, wcss, cn, x + 8, y + 8, w - 16, names, vals, 3);
+        return;
+    }
     gfx_text_ui_bold(x + 16, y + 12, "Widgets", C_INK);
-    gfx_text_ui(x + w - 104, y + 12, "Meteo et agenda", C_MUTED);
-    /* Heure et date reelles (RTC). */
-    char tm[32], dt[40];
-    tm[0] = '\0'; dt[0] = '\0';
-    (void)rtc_fmt_time(tm, (int)sizeof tm);
-    (void)rtc_fmt_date(dt, (int)sizeof dt);
-    gfx_round_rect(x + 12, y + 42, w - 24, 54, 7, C_FIELD);
-    gfx_text_ui_bold(x + 24, y + 50, tm[0] ? tm : "--:--", C_INK);
-    gfx_text_ui(x + 24, y + 72, dt[0] ? dt : "date indisponible", C_MUTED);
-    gfx_text_ui(x + w - 128, y + 58, "Horloge", C_MUTED);
-    /* Meteo locale : la ville choisie dans Parametres, sans donnee en direct. */
-    gfx_round_rect(x + 12, y + 104, w - 24, 44, 7, C_FIELD);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 16), 16, x + 22, y + 118);
-    gfx_text_ui_bold(x + 46, y + 110, "Meteo", C_INK);
-    gfx_text_ui(x + 46, y + 128, settings_weather_city(), C_MUTED);
-    gfx_text_ui(x + w - 110, y + 120, "hors ligne", C_MUTED);
-    /* Agenda simple. */
-    gfx_round_rect(x + 12, y + 156, w - 24, 30, 7, C_FIELD);
-    gfx_text_ui(x + 24, y + 163, "Agenda : aucun evenement aujourd'hui", C_MUTED);
+    gfx_text_ui(x + 24, y + 48, "Widgets indisponibles", C_MUTED);
+}
+
+/* Fenetre d'aide HTML (commande helphtml / aide) : le document est rendu par
+ * HtmlDoc, la feuille de style vient de /etc/theme.css. */
+static void draw_html_help(int W, int H)
+{
+    if (!help_html_open) return;
+    int pw = W - 160, ph = H - 120;
+    if (pw > 820) pw = 820;
+    if (ph > 600) ph = 600;
+    if (ph < 240) ph = 240;
+    int px = (W - pw) / 2, py = 56;
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 96);
+    gfx_round_rect(px + 4, py + 6, pw, ph, 9, gfx_rgb(0x20, 0x20, 0x20));
+    gfx_round_rect(px, py, pw, ph, 9, C_BODY);
+    gfx_frame(px, py, pw, ph, C_CHROME_EDGE);
+    gfx_text_ui_bold(px + 16, py + 12, "Aide HTML", C_INK);
+    gfx_text_ui(px + pw - 190, py + 12, "Echap pour fermer", C_MUTED);
+    static char hh[4096], hc[2048];
+    int hn = wc_html_read_file(help_html_path, hh, (int)sizeof hh);
+    int cn = wc_html_read_file("/etc/theme.css", hc, (int)sizeof hc);
+    if (hn > 0)
+        wc_html_draw(hh, hn, hc, cn, px + 14, py + 42, pw - 28, 0, 0, 0);
+    else
+        gfx_text_ui(px + 18, py + 48, "Page d'aide introuvable", C_INK);
 }
 
 static void draw_taskbar(int W, int H)
@@ -10355,7 +10382,8 @@ void desktop_key(int ev)
          * does. The calendar is already dismissed at the top of this
          * function for every event, so it is not repeated here. */
         int closed = 1;
-        if (desk_props_open) { desk_props_close(); }
+        if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
+        else if (desk_props_open) { desk_props_close(); }
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
         else if (run_open) { run_close(); }
@@ -13920,6 +13948,30 @@ void desktop_account_load(void)
     serial_write("wm: account loaded from disk\n");
 }
 
+void desktop_open_help_html(const char *topic)
+{
+    const char *prefix = "/docs/aide/";
+    const char *name = topic && topic[0] ? topic : "index";
+    if (name[0] == '/') {
+        int i = 0;
+        while (name[i] && i < (int)sizeof help_html_path - 1) { help_html_path[i] = name[i]; i++; }
+        help_html_path[i] = '\0';
+    } else {
+        int n = 0;
+        while (prefix[n]) { help_html_path[n] = prefix[n]; n++; }
+        int i = 0;
+        while (name[i] && n < (int)sizeof help_html_path - 8) help_html_path[n++] = name[i++];
+        const char *ext = ".html";
+        for (int k = 0; ext[k] && n < (int)sizeof help_html_path - 1; k++) help_html_path[n++] = ext[k];
+        help_html_path[n] = '\0';
+    }
+    help_html_open = 1;
+    painted_once = 0;
+    serial_write("wm: help html opened ");
+    serial_write(help_html_path);
+    serial_write("\n");
+}
+
 void desktop_open_installer(void)
 {
     installer_open();
@@ -14940,6 +14992,20 @@ static void draw_login(int W, int H)
         gfx_fill(0, by, W, bh, gfx_rgb(0x08, 0x1C, 0x33 + b / 6));
     }
     gfx_fill(0, H / 2, W, H - H / 2, gfx_rgb(0x07, 0x15, 0x27));
+
+    /* Bandeau de session rendu depuis /System/ui/login.html (HTML/CSS). */
+    {
+        static char lhtml[1024], lcss[2048];
+        int lhn = wc_html_read_file("/System/ui/login.html", lhtml, (int)sizeof lhtml);
+        int lcn = wc_html_read_file("/etc/theme.css", lcss, (int)sizeof lcss);
+        if (lhn > 0) {
+            const char *lnames[2] = { "version", "user" };
+            const char *lvals[2] = { wc_version(),
+                (login_sel_account >= 0 && login_sel_account < login_account_count) ?
+                login_account_names[login_sel_account] : "user" };
+            wc_html_draw(lhtml, lhn, lcss, lcn, 14, 8, 380, lnames, lvals, 2);
+        }
+    }
 
     gfx_blend_rect(x + 10, y + 12, LOGIN_W, LOGIN_H, C_BLACK, 90);
     gfx_round_rect(x, y, LOGIN_W, LOGIN_H, 12, C_CHROME_EDGE);
@@ -16699,6 +16765,8 @@ void desktop_frame(void)
             gfx_text_ui(tx + 20, ty + 28, toast_text, C_MUTED);
         }
     }
+    if (help_html_open)
+        draw_html_help(W, H);
     if (desk_props_open)
         draw_desk_props(W, H);
     if (uac_open) {

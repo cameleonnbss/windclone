@@ -24,6 +24,7 @@
 #include "net.h"
 #include "rust_json.h"
 #include "rust_css.h"
+#include "htmlui.h"
 #include "http.h"
 #include "pmm.h"
 #include "power.h"
@@ -2016,25 +2017,27 @@ static void page_about(int x, int y, int w, int h)
 {
     (void)h;
     heading(x, y, "A propos", "Informations sur WindClone");
-    card(x, y + 64, w, 296);
-    gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 84);
-    gfx_text_ui_bold(x + 86, y + 88, "WindClone", C_INK_S);
-    gfx_text_ui(x + 86, y + 108, "Ordinateur de bureau", C_MUTED_S);
-    row(x + 22, y + 148, w - 44, "Nom de l'utilisateur", setting_name);
-    row(x + 22, y + 172, w - 44, "Nom du systeme", "WindClone");
-    row(x + 22, y + 196, w - 44, "Numero de version", wc_version());
-    row(x + 22, y + 220, w - 44, "Date de compilation", __DATE__);
-    row(x + 22, y + 244, w - 44, "Architecture", "x86_64");
     uint64_t total = pmm_total_frames();
     uint64_t freem = pmm_free_frames();
     uint64_t totmb = (total * 4096) / (1024 * 1024);
     uint64_t usedmb = ((total > freem ? total - freem : 0) * 4096) / (1024 * 1024);
-    char mbuf[32];
+    char mbuf[32], ubuf[32];
     fmt_u64_mo(totmb, mbuf, sizeof mbuf);
-    row(x + 22, y + 268, w - 44, "Memoire totale", mbuf);
-    char ubuf[32]; fmt_u64_mo(usedmb, ubuf, sizeof ubuf);
-    row(x + 22, y + 292, w - 44, "Memoire utilisee", ubuf);
-
+    fmt_u64_mo(usedmb, ubuf, sizeof ubuf);
+    /* Page A propos rendue depuis /System/ui/about.html (HTML/CSS, lot 7). */
+    static char ahtml[1024], acss[2048];
+    int hn = wc_html_read_file("/System/ui/about.html", ahtml, (int)sizeof ahtml);
+    int cn = wc_html_read_file("/etc/theme.css", acss, (int)sizeof acss);
+    if (hn > 0) {
+        const char *names[5] = { "user", "version", "date", "used", "total" };
+        const char *vals[5] = { setting_name[0] ? setting_name : "user",
+                                wc_version(), __DATE__, ubuf, mbuf };
+        wc_html_draw(ahtml, hn, acss, cn, x, y + 64, w, names, vals, 5);
+    } else {
+        card(x, y + 64, w, 160);
+        row(x + 22, y + 84, w - 44, "Nom de l'utilisateur", setting_name);
+        row(x + 22, y + 108, w - 44, "Numero de version", wc_version());
+    }
     gfx_round_rect(x, y + 380, 180, 30, 4, C_ACCENT_S);
     gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 388,
                 "Rechercher des mises a jour", C_WHITE_S);

@@ -112,6 +112,7 @@ int  desktop_account_clear_pin(void);
 int  desktop_account_add(const char *name, const char *password);
 int  desktop_account_azerty(void);
 void desktop_account_load(void);
+void desktop_open_help_html(const char *topic);
 void desktop_open_installer(void);
 void desktop_open_paint(const char *path);
 void desktop_open_media(const char *path);
