@@ -36,3 +36,31 @@ et `...-desktop-menu-contextuel-multiple.png`.
 Scénario QEMU `deskgests` (`tools/qemu/qemu-desktop.py`) : crée trois fichiers
 sur le bureau, vérifie clic droit sélectif, Ctrl+clic, Maj+clic, le glisser
 groupé et la suppression groupée par le menu contextuel.
+
+## Étape 2 — raccourcis clavier du bureau
+
+Quand aucune fenêtre n'a le focus et que le bureau a une sélection :
+
+- **flèches** : déplacent la sélection vers l'élément le plus proche dans la
+  direction demandée (icônes et fichiers) ; **Maj+flèche** étend la plage
+  depuis l'ancre ;
+- **Ctrl+A** : sélectionne toutes les icônes et tous les fichiers du bureau ;
+- **Ctrl+C / Ctrl+X / Ctrl+V** : copie, coupe et colle les fichiers
+  sélectionnés (la colle réutilise le collage de fichiers existant) ;
+- **F2** : renomme le fichier ou l'icône sélectionné (champ prérempli, la
+  frappe remplace le nom) ;
+- **Suppr** : met le fichier sélectionné à la Corbeille ;
+- **F5** : rafraîchit la liste du bureau ;
+- **Entrée** : ouvre l'élément sélectionné avec son association (Note,
+  Visionneuse d'images, terminal pour `.bat`, Explorateur pour un dossier).
+
+Les journaux série associés sont `wm: shortcut Ctrl+A`, `wm: desktop select
+all icons=N files=M`, `wm: desktop nav <direction> <icon|file> <nom> [extend]`,
+`wm: desktop refresh`, `wm: shortcut Enter open` et `wm: bureau file <nom> at x,y`.
+
+Captures avant/après (`1024x768` et `1920x1080`) :
+`captures/apps-look/lot45/{before,after}/<before|after>-<res>-desktop-raccourcis-clavier.png`.
+
+Scénario QEMU `deskkbd` (`tools/qemu/qemu-desktop.py`) : vérifie flèches
+haut/bas, Maj+flèche (plage), Ctrl+A, Ctrl+C, Ctrl+X, F2 (renommage),
+Suppr (Corbeille), F5 et Entrée (ouverture).

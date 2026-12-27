@@ -346,6 +346,15 @@ static void kb_extended(uint8_t base)
                    base == 0x4B ? (char)0x1C : (char)0x1D);
         return;
     }
+    /* Desktop icon selection: arrows move the selection between icons/files
+     * and never reach the shell as a CSI sequence. */
+    if (desktop_selection_owned() &&
+        (base == 0x48 || base == 0x50 || base == 0x4B || base == 0x4D)) {
+        sys_push(base == 0x48 ? WC_SYS_DESK_UP :
+                 base == 0x50 ? WC_SYS_DESK_DOWN :
+                 base == 0x4B ? WC_SYS_DESK_LEFT : WC_SYS_DESK_RIGHT);
+        return;
+    }
     /* While the Alt+Tab switcher is open, Alt and the arrows move the
      * choice: Left/Up backwards, Right/Down forwards. */
     if (alt_down && desktop_switcher_active() &&
@@ -558,6 +567,12 @@ static void keyboard_decode(uint8_t sc)
         kb_enqueue(shift_down ? 16 : 15);
         return;
     }
+    /* Enter opens the selected desktop item when no window owns the focus. */
+    if (base == 0x1C && !ctrl_down && !alt_down && !shift_down && !win_down &&
+        desktop_selection_owned()) {
+        sys_push(WC_SYS_OPEN);
+        return;
+    }
     /* Alt+Enter opens the Properties window for the selected item. Consume
      * the chord so the Enter does not also open or insert a newline. */
     if (base == 0x1C && alt_down && !desktop_run_is_open()) {
@@ -726,6 +741,12 @@ static void keyboard_decode(uint8_t sc)
         if (base == 0x2E) { sys_push(WC_SYS_COPY); return; }
         if (base == 0x2F) { sys_push(WC_SYS_PASTE); return; }
         if (base == 0x2D) { sys_push(WC_SYS_CUT); return; }
+    }
+    /* Ctrl+A selects every desktop item (Explorer keeps its own handler). */
+    if (base == 0x1E && ctrl_down && !alt_down && !win_down
+        && desktop_select_all_owned()) {
+        sys_push(WC_SYS_SELECT_ALL);
+        return;
     }
     /* Ctrl+N: new folder in Explorer only. Elsewhere (the browser's
      * next-tab chord) the control byte must reach the focused program. */

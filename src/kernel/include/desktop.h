@@ -204,6 +204,10 @@ void desktop_open_explorer(const char *path);
  * console can implement its own interrupt/paste policy. */
 int desktop_ctrl_shortcut_owned(void);
 int desktop_delete_shortcut_owned(void);
+/* True when no window is focused and the desktop has a selection that arrow
+ * keys, Enter and Ctrl+A should pilot instead of leaking to the console. */
+int desktop_selection_owned(void);
+int desktop_select_all_owned(void);
 
 #endif
 
