@@ -1531,13 +1531,18 @@ static int gfx_present(void)
         gfx_draw_favorites();
     } else if (page_mode) {
         gf_fill(0, GFX_BODY_Y, GFX_W, GFX_BODY_H, g_page_bg);
-        if (g_site_kind == 1) {
-            gfx_site_paint_custom(GFX_BODY_Y - sp);
-        } else if (g_site_kind == 2) {
-            gfx_site_paint_blob_header(GFX_BODY_Y - sp);
-            g_paint_items(0, GFX_BODY_Y - sp + g_body_shift, sp);
+        if (g_site_kind == 1 || g_site_kind == 2) {
+            gf_ox = GFX_PAGE_X;
+            if (g_site_kind == 1) gfx_site_paint_custom(GFX_BODY_Y - sp);
+            else {
+                gfx_site_paint_blob_header(GFX_BODY_Y - sp);
+                gf_ox = 0;
+                g_paint_items(GFX_PAGE_X, GFX_BODY_Y - sp + g_body_shift, sp);
+                gf_ox = GFX_PAGE_X;
+            }
+            gf_ox = 0;
         } else {
-            g_paint_items(0, GFX_BODY_Y - sp, sp);
+            g_paint_items(GFX_PAGE_X, GFX_BODY_Y - sp, sp);
             if (g_items_n == 0 && last_html[0] == '\0') {
                 gf_draw_text(20, GFX_BODY_Y + 20, "Page vide", 9, 1, 0x6e7781, 0, 1, 0);
             }
@@ -1620,12 +1625,12 @@ static void gfx_hover_update(const struct wc_pointer_info *pi)
     }
     int sp = scroll * 11;
     int y = pi->y;
-    int inside = (y >= GFX_BODY_Y && y < GFX_H && pi->x >= 0 && pi->x < GFX_W);
+    int inside = (y >= GFX_BODY_Y && y < GFX_H && pi->x >= GFX_PAGE_X && pi->x < GFX_W);
     int py = y - GFX_BODY_Y + sp;
     if (pi->x != g_hover_last_x || y != g_hover_last_y) {
         g_hover_last_x = pi->x;
         g_hover_last_y = y;
-        int nh = inside ? g_hover_at(pi->x, py) : -1;
+        int nh = inside ? g_hover_at(pi->x - GFX_PAGE_X, py) : -1;
         int had_url = ui_hover_url[0] != '\0';
         ui_hover_url[0] = '\0';
         if (inside) {
@@ -1681,7 +1686,7 @@ static void gfx_hover_update(const struct wc_pointer_info *pi)
  * and by the middle click that opens a link in a background tab. */
 static int gfx_hit_link(int x, int qy, char *out, int cap)
 {
-    if (x < 0 || x >= GFX_W) return 0;
+    if (x < 0 || x >= GFX_PAGE_W) return 0;
     for (int i = g_hits_n - 1; i >= 0; i--) {
         struct g_hit *h = &g_hits[i];
         if (h->link >= g_hrefs_n) continue;
@@ -1699,13 +1704,13 @@ static int gfx_hit_link(int x, int qy, char *out, int cap)
 static int gfx_link_at_screen(int x, int y, char *out, int cap)
 {
     if (img_mode || addr_edit || !page_mode) return 0;
-    if (x < 0 || y < GFX_BODY_Y || x >= GFX_W || y >= GFX_H) return 0;
+    if (x < GFX_PAGE_X || y < GFX_BODY_Y || x >= GFX_W || y >= GFX_H) return 0;
     if (dl_open || fav_page || g_site_kind) return 0;
     if (g_dirty) gfx_build_if_needed();
     int sp = scroll * 11;
     int oy = GFX_BODY_Y - sp;
     int qy = y - oy - g_body_shift;
-    return gfx_hit_link(x, qy, out, cap);
+    return gfx_hit_link(x - GFX_PAGE_X, qy, out, cap);
 }
 
 static int gfx_click(int x, int y)
@@ -1742,6 +1747,8 @@ static int gfx_click(int x, int y)
         return 0;
     }
     if (g_dirty) gfx_build_if_needed();
+    if (x < GFX_PAGE_X) return 0;
+    x -= GFX_PAGE_X;
     int sp = scroll * 11;
     int oy = GFX_BODY_Y - sp;
     int py = y - oy;

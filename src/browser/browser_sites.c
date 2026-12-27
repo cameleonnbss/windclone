@@ -8,6 +8,8 @@ enum {
     SITE_GH_HOME, SITE_GH_REPO, SITE_GH_BLOB, SITE_GH_ISSUES, SITE_GH_RELEASES
 };
 
+/* Custom layouts use the page width: the left 34px rail is reserved. */
+#define SITE_W GFX_PAGE_W
 #define SITE_HIT_MAX 56
 #define SITE_YT_MAX 9
 #define SITE_GH_MAX 36
@@ -189,13 +191,13 @@ static void site_fit_center(int y, int maxw, const char *s, int font,
         for (int i = 0; i < keep; i++) buf[i] = s[i];
         buf[keep] = '.'; buf[keep + 1] = '.'; buf[keep + 2] = '.';
         int tw = gf_text_w(buf, keep + 3, font, bold);
-        int x = (GFX_W - tw) / 2;
+        int x = (SITE_W - tw) / 2;
         if (x < 4) x = 4;
         gf_draw_text(x, y, buf, keep + 3, font, color, bold, 0, 0);
         return;
     }
     int tw = gf_text_w(s, fit, font, bold);
-    int x = (GFX_W - tw) / 2;
+    int x = (SITE_W - tw) / 2;
     if (x < 4) x = 4;
     gf_draw_text(x, y, s, fit, font, color, bold, 0, 0);
 }
@@ -385,8 +387,8 @@ static void site_circle(int cx, int cy, int r, uint32_t color)
 /* --- YouTube ---------------------------------------------------------- */
 static void site_yt_header(int oy, int hits)
 {
-    gf_fill(0, oy, GFX_W, 38, 0xffffff);
-    gf_fill(0, oy + 38, GFX_W, 1, 0xe5e5e5);
+    gf_fill(0, oy, SITE_W, 38, 0xffffff);
+    gf_fill(0, oy + 38, SITE_W, 1, 0xe5e5e5);
     gf_fill(12, oy + 12, 16, 2, 0x0f0f0f);
     gf_fill(12, oy + 19, 16, 2, 0x0f0f0f);
     gf_fill(12, oy + 26, 16, 2, 0x0f0f0f);
@@ -482,7 +484,7 @@ static void site_yt_extract(void)
 
 static void site_yt_home_paint(int oy)
 {
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0xffffff);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0xffffff);
     site_yt_header(oy, 1);
     static const char *chips[5] = { "Tous", "Musique", "Jeux", "Actualites", "En direct" };
     int cx = 12;
@@ -529,24 +531,24 @@ static void site_yt_home_paint(int oy)
 
 static void site_yt_watch_paint(int oy)
 {
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0xffffff);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0xffffff);
     site_yt_header(oy, 1);
     int py = oy + 40, ph = 210;
-    gf_fill(0, py, GFX_W, ph, 0x0f0f0f);
+    gf_fill(0, py, SITE_W, ph, 0x0f0f0f);
     char thumb[BR_URL_MAX];
     const char *vid = yt_last_vid[0] ? yt_last_vid : (yt_id[0] ? yt_id : "");
     if (vid[0]) {
         site_make_thumb(thumb, sizeof thumb, vid);
         int sl = site_img_ready(thumb, 480, 270);
-        if (sl >= 0) site_blit_cover(sl, 0, py, GFX_W, ph);
-        else site_play_badge(GFX_W / 2, py + ph / 2, 2);
-        site_hit_add(0, py, GFX_W, ph, 1, 0, "");
+        if (sl >= 0) site_blit_cover(sl, 0, py, SITE_W, ph);
+        else site_play_badge(SITE_W / 2, py + ph / 2, 2);
+        site_hit_add(0, py, SITE_W, ph, 1, 0, "");
     } else {
-        site_play_badge(GFX_W / 2, py + ph / 2, 2);
+        site_play_badge(SITE_W / 2, py + ph / 2, 2);
     }
     /* control bar */
-    gf_fill(0, py + ph - 28, GFX_W, 28, 0x181818);
-    gf_fill(12, py + ph - 28, GFX_W - 24, 2, 0x717171);
+    gf_fill(0, py + ph - 28, SITE_W, 28, 0x181818);
+    gf_fill(12, py + ph - 28, SITE_W - 24, 2, 0x717171);
     gf_fill(12, py + ph - 28, 48, 2, 0xff0033);
     site_circle(60, py + ph - 27, 4, 0xff0033);
     for (int r = 0; r < 8; r++) {
@@ -621,14 +623,14 @@ static void site_google_logo(int cx, int y, int font)
 
 static int site_google_layout(int draw, int card_y, int card_h)
 {
-    int x = (GFX_W - 360) / 2;
+    int x = (SITE_W - 360) / 2;
     int y = card_y;
     if (draw) {
         gf_rrect_fill(x, card_y, 360, card_h, 24, 0xffffff);
         gf_rrect_border(x, card_y, 360, card_h, 24, 1, 0xdadce0);
     }
     y += 16;
-    if (draw) site_google_logo(GFX_W / 2, y, 4);
+    if (draw) site_google_logo(SITE_W / 2, y, 4);
     y += 38;
     if (draw) gf_draw_text(x + 32, y, "Connexion", 9, 3, 0x1f1f1f, 0, 0, 0);
     y += 28;
@@ -710,7 +712,7 @@ static const char *const ico_gh[] = {
 
 static void site_gh_top(int oy, int hits)
 {
-    gf_fill(0, oy, GFX_W, 36, 0x010409);
+    gf_fill(0, oy, SITE_W, 36, 0x010409);
     gfx_mask(12, oy + 12, ico_gh, 12, 0xffffff);
     gf_rrect_fill(38, oy + 7, 208, 22, 6, 0x0d1117);
     gf_rrect_border(38, oy + 7, 208, 22, 6, 1, 0x30363d);
@@ -737,8 +739,8 @@ static void site_gh_tabs_url(int idx, char *out)
 
 static void site_gh_repo_header(int oy, int active, const char *file_label, int hits)
 {
-    gf_fill(0, oy + 36, GFX_W, 58, 0xffffff);
-    gf_fill(0, oy + 36, GFX_W, 1, 0x30363d);
+    gf_fill(0, oy + 36, SITE_W, 58, 0xffffff);
+    gf_fill(0, oy + 36, SITE_W, 1, 0x30363d);
     gf_rrect_border(16, oy + 44, 12, 15, 2, 1, 0x59636e);
     gf_fill(19, oy + 48, 1, 8, 0x59636e);
     int x = 36, y = oy + 40;
@@ -749,8 +751,8 @@ static void site_gh_repo_header(int oy, int active, const char *file_label, int 
     const char *rn = s_reponame[0] ? s_reponame : "repository";
     site_fit_ellip(x, y, 400, rn, 2, 0x1f2328, 1);
     int pw = gf_text_w("Public", 6, 0, 0) + 16;
-    gf_rrect_border(GFX_W - 12 - pw, oy + 45, pw, 20, 10, 1, 0xd0d7de);
-    gf_draw_text(GFX_W - 12 - pw + 8, oy + 49, "Public", 6, 0, 0x59636e, 0, 0, 0);
+    gf_rrect_border(SITE_W - 12 - pw, oy + 45, pw, 20, 10, 1, 0xd0d7de);
+    gf_draw_text(SITE_W - 12 - pw + 8, oy + 49, "Public", 6, 0, 0x59636e, 0, 0, 0);
     static const char *tabs[4] = { "Code", "Issues", "Pull requests", "Releases" };
     int tx = 18;
     for (int i = 0; i < 4; i++) {
@@ -765,14 +767,14 @@ static void site_gh_repo_header(int oy, int active, const char *file_label, int 
         }
         tx += tw + 24;
     }
-    gf_fill(0, oy + 93, GFX_W, 1, 0xd0d7de);
+    gf_fill(0, oy + 93, SITE_W, 1, 0xd0d7de);
     if (file_label && file_label[0]) {
-        gf_fill(0, oy + 94, GFX_W, 26, 0xffffff);
+        gf_fill(0, oy + 94, SITE_W, 26, 0xffffff);
         gf_rrect_border(16, oy + 100, 11, 14, 2, 1, 0x59636e);
         gf_fill(19, oy + 104, 5, 1, 0x59636e);
         gf_fill(19, oy + 107, 5, 1, 0x59636e);
         site_fit_ellip(34, oy + 100, 550, file_label, 1, 0x1f2328, 1);
-        gf_fill(0, oy + 119, GFX_W, 1, 0xd0d7de);
+        gf_fill(0, oy + 119, SITE_W, 1, 0xd0d7de);
     }
 }
 
@@ -842,7 +844,7 @@ static void site_gh_headline(char *l1, int c1, char *l2, int c2)
 
 static void site_gh_home_paint(int oy)
 {
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0x0d1117);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0x0d1117);
     site_gh_top(oy, 1);
     char l1[90], l2[90];
     site_gh_headline(l1, sizeof l1, l2, sizeof l2);
@@ -863,7 +865,7 @@ static void site_gh_home_paint(int oy)
     y += 26;
     /* call to action buttons */
     int w1 = 172, w2 = 158, gap = 12;
-    int bx = (GFX_W - w1 - w2 - gap) / 2;
+    int bx = (SITE_W - w1 - w2 - gap) / 2;
     gf_rrect_fill(bx, y, w1, 32, 6, 0x238636);
     gf_draw_text(bx + (w1 - gf_text_w("Sign up for GitHub", 18, 1, 1)) / 2, y + 8,
                  "Sign up for GitHub", 18, 1, 0xffffff, 1, 0, 0);
@@ -890,7 +892,7 @@ static void site_gh_home_paint(int oy)
         "https://github.com/features/actions"
     };
     int cw = 184, cg = 14;
-    int cx0 = (GFX_W - 3 * cw - 2 * cg) / 2;
+    int cx0 = (SITE_W - 3 * cw - 2 * cg) / 2;
     for (int i = 0; i < 3; i++) {
         int cx = cx0 + i * (cw + cg);
         gf_rrect_fill(cx, y, cw, 112, 8, 0x161b22);
@@ -908,7 +910,7 @@ static void site_gh_home_paint(int oy)
 
 static void site_gh_repo_paint(int oy)
 {
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0xffffff);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0xffffff);
     site_gh_top(oy, 1);
     site_gh_repo_header(oy, 0, 0, 1);
     int top = oy + 104;
@@ -967,7 +969,7 @@ static void site_gh_repo_paint(int oy)
 
 static void site_gh_list_paint(int oy, int kind)
 {
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0xffffff);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0xffffff);
     site_gh_top(oy, 1);
     site_gh_repo_header(oy, kind == SITE_GH_ISSUES ? 1 : 3, 0, 1);
     int top = oy + 104;
@@ -1033,7 +1035,7 @@ static const char *site_gh_blob_css(void)
 
 static void site_google_paint(int oy)
 {
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0xf0f4f9);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0xf0f4f9);
     site_google_layout(1, oy + s_g_card_y, s_g_card_h);
 }
 
@@ -1511,7 +1513,7 @@ static void gfx_site_paint_blob_header(int oy)
 {
     s_oy = oy;
     s_hits_n = 0;
-    gf_fill(0, oy, GFX_W, GFX_BODY_H, 0xffffff);
+    gf_fill(0, oy, SITE_W, GFX_BODY_H, 0xffffff);
     site_gh_top(oy, 1);
     site_gh_repo_header(oy, 0, s_filepath[0] ? s_filepath : "README.md", 1);
 }

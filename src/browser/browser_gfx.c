@@ -28,11 +28,15 @@ int strcasecmp(const char *a, const char *b);
 #define GFX_H 368
 #define GFX_BODY_Y 78
 #define GFX_BODY_H (GFX_H - GFX_BODY_Y)
+/* Left rail of the Edge-style sidebar. Page content starts at this x. */
+#define GFX_PAGE_X 34
+#define GFX_PAGE_W (GFX_W - GFX_PAGE_X)
 
 /* --- canvas ----------------------------------------------------------- */
 static uint32_t gfx_fb[GFX_W * GFX_H];
 static int gfx_cx0, gfx_cy0, gfx_cx1, gfx_cy1;
 static int g_dry;
+static int gf_ox;
 
 static void gf_clip_reset(void)
 {
@@ -70,6 +74,7 @@ static void gf_fill(int x, int y, int w, int h, uint32_t c)
 {
     if (g_dry) return;
     if (w <= 0 || h <= 0) return;
+    x += gf_ox;
     int x0 = x < gfx_cx0 ? gfx_cx0 : x;
     int y0 = y < gfx_cy0 ? gfx_cy0 : y;
     int x1 = x + w > gfx_cx1 ? gfx_cx1 : x + w;
@@ -84,6 +89,7 @@ static void gf_fill(int x, int y, int w, int h, uint32_t c)
 static void gf_blend_px(int x, int y, uint32_t c, int alpha)
 {
     if (g_dry || alpha <= 0) return;
+    x += gf_ox;
     if (x < gfx_cx0 || y < gfx_cy0 || x >= gfx_cx1 || y >= gfx_cy1) return;
     if (x < 0 || y < 0 || x >= GFX_W || y >= GFX_H) return;
     uint32_t *p = &gfx_fb[y * GFX_W + x];
@@ -276,8 +282,11 @@ static int gf_text_w(const char *s, int len, int font, int bold)
         const struct gf_glyph *g = gf_glyph(f, cp);
         if (g) w += g->adv;
         else w += f->px / 2;
+        /* Faux bold paints each glyph twice (gx and gx+1): the measured width
+         * must include that extra pixel per glyph, or bold words overlap the
+         * following space and the next word ("nouvellegenerationde"). */
+        if (bold) w += 1;
     }
-    if (bold) w += 1;
     return w;
 }
 
@@ -700,16 +709,24 @@ static int gd_autoclose(int parent, const char *tag)
 }
 
 /* --- CSS -------------------------------------------------------------- */
-#define GR_MAX 160
+/* Real pages ship 2 000+ rules in ~250 KiB of CSS (Wikipedia fr: 1 576 rules
+ * in the first load.php sheet, 626 in site.styles). Selectors and declarations
+ * live in shared pools so 4 096 rules cost ~0.6 MiB instead of 1.7 MiB. */
+#define GR_MAX 4096
+#define GR_SEL_POOL (128 * 1024)
+#define GR_DECL_POOL (384 * 1024)
 struct g_rule {
-    char sel[96];
-    char decl[320];
+    uint32_t sel_off, decl_off;
+    uint16_t sel_len, decl_len;
     uint8_t spec;
-    uint8_t order_hi;
+    uint8_t pad;
     uint16_t order;
 };
 static struct g_rule g_rules[GR_MAX];
 static int g_rules_n;
+static char g_sel_pool[GR_SEL_POOL];
+static char g_decl_pool[GR_DECL_POOL];
+static unsigned g_sel_n = 1, g_decl_n = 1;
 static int g_css_order;
 static const char *g_extra_css;
 
@@ -742,7 +759,7 @@ static int str_contains_ci(const char *s, const char *w);
 /* External stylesheets: collected while parsing <link rel=stylesheet>,
  * downloaded one by one from the main loop, then parsed on the next frame. */
 #define GCSS_LINKS 2
-#define GCSS_CAP (40 * 1024)
+#define GCSS_CAP (256 * 1024)
 static char g_css_links[GCSS_LINKS][BR_URL_MAX];
 static int g_css_links_n;
 static char g_css_cache[GCSS_LINKS][GCSS_CAP];
@@ -766,17 +783,24 @@ static void g_css_parse(const char *css, int len, int order_base);
 static void g_css_add_rule(const char *sel, int slen, const char *decl, int dlen, int order)
 {
     if (g_rules_n >= GR_MAX || slen <= 0 || dlen <= 0) return;
+    if (slen > 255) slen = 255;
+    if (dlen > 1023) dlen = 1023;
+    if (g_sel_n + (unsigned)slen + 1 >= GR_SEL_POOL) return;
+    if (g_decl_n + (unsigned)dlen + 1 >= GR_DECL_POOL) return;
     struct g_rule *r = &g_rules[g_rules_n++];
-    if (slen > 95) slen = 95;
-    int i;
-    for (i = 0; i < slen; i++) r->sel[i] = sel[i];
-    r->sel[i] = '\0';
-    if (dlen > 319) dlen = 319;
-    for (i = 0; i < dlen; i++) r->decl[i] = decl[i];
-    r->decl[i] = '\0';
-    r->spec = (uint8_t)g_sel_spec(r->sel);
+    r->sel_off = g_sel_n;
+    r->sel_len = (uint16_t)slen;
+    for (int i = 0; i < slen; i++) g_sel_pool[g_sel_n++] = sel[i];
+    g_sel_pool[g_sel_n++] = '\0';
+    r->decl_off = g_decl_n;
+    r->decl_len = (uint16_t)dlen;
+    for (int i = 0; i < dlen; i++) g_decl_pool[g_decl_n++] = decl[i];
+    g_decl_pool[g_decl_n++] = '\0';
+    r->spec = (uint8_t)g_sel_spec(&g_sel_pool[r->sel_off]);
     r->order = (uint16_t)order;
 }
+static const char *g_rule_sel(const struct g_rule *r) { return &g_sel_pool[r->sel_off]; }
+static const char *g_rule_decl(const struct g_rule *r) { return &g_decl_pool[r->decl_off]; }
 
 static int g_media_px(const char *v, int len)
 {
@@ -1839,7 +1863,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                     }
                 }
             }
-            if (!found && gf_ci_eq_n(v, "none", 4)) { st->bg = 0; st->has_bg = 1; }
+            if (!found && gf_ci_eq_n(v, "none", 4)) { st->bg = 0; st->has_bg = 0; }
         } else if (seq(prop, "font-size")) {
             g_set_font_size(st, v);
         } else if (seq(prop, "font-weight")) {
@@ -2463,7 +2487,7 @@ static void g_apply_rules(int ni, struct g_style *st, const struct g_style *pare
     int nm = 0;
     for (int r = 0; r < g_rules_n && nm < 24; r++) {
         int sp = 0;
-        if (g_sel_match(g_rules[r].sel, slen(g_rules[r].sel), ni, &sp)) {
+        if (g_sel_match(g_rule_sel(&g_rules[r]), g_rules[r].sel_len, ni, &sp)) {
             matches[nm] = r; specs[nm] = sp; nm++;
         }
     }
@@ -2479,7 +2503,7 @@ static void g_apply_rules(int ni, struct g_style *st, const struct g_style *pare
     }
     for (int a = 0; a < nm; a++) {
         struct g_rule *r = &g_rules[matches[a]];
-        g_apply_decl(st, r->decl, slen(r->decl));
+        g_apply_decl(st, g_rule_decl(r), r->decl_len);
     }
     if (gd[ni].style_off) {
         const char *inl = gd_attr_s(ni, gd[ni].style_off);
@@ -3004,7 +3028,12 @@ static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struc
         }
         return;
     }
-    if (wc_browser_inline_wrap(in->x, in->left, in->right, in->started, ww)) g_inl_newline(in);
+    if (wc_browser_inline_wrap(in->x, in->left, in->right, in->started, ww)) {
+        g_inl_newline(in);
+        /* The word starts a fresh line; the space that follows it in the text
+         * is a real word separator, not the wrapped line's trailing space. */
+        in->last_space = 0;
+    }
     if (!in->started) {
         in->x = in->left;
         in->started = 1;
@@ -4187,7 +4216,7 @@ static void g_precompute_hover(void)
 {
     for (int i = 0; i < G_HOVER_NODES; i++) g_node_hover[i] = 0;
     for (int r = 0; r < g_rules_n; r++) {
-        const char *sel = g_rules[r].sel;
+        const char *sel = g_rule_sel(&g_rules[r]);
         int len = slen(sel);
         int has_hover = 0, other_dyn = 0, complex = 0;
         for (int k = 0; k < len; k++) {
@@ -4342,6 +4371,7 @@ static void g_frame_reset(void)
     gd_n = 0; gd_txt_n = 0; gd_attr_n = 1; gd_attr[0] = 0;
     g_pending_n = 0;
     g_css_links_n = 0;
+    g_sel_n = 1; g_decl_n = 1; g_sel_pool[0] = 0; g_decl_pool[0] = 0;
     g_page_h = 0;
     g_page_bg = 0xffffff;
     g_rules_n = 0;
@@ -4895,12 +4925,12 @@ static void g_layout_page(void)
         if (body_st.has_bg) g_page_bg = body_st.bg;
         /* draw page background once at the end (g_page_bg) and body box */
         int mx = g_z(8);
-        int avail = GFX_W - 2 * mx;
+        int avail = GFX_PAGE_W - 2 * mx;
         bottom = g_layout_block(body, mx, mx, avail, &rst, &ctx, -1, 0);
         /* g_layout_block adds the body's own margins: compensate the double 8px
            by offsetting the body box above with mx=z(8) and body margins zero. */
     } else {
-        bottom = g_layout_block(body == gd_root ? gd_root : body, 8, 8, GFX_W - 16, rp, &ctx, -1, 0);
+        bottom = g_layout_block(body == gd_root ? gd_root : body, 8, 8, GFX_PAGE_W - 16, rp, &ctx, -1, 0);
     }
     if (bottom < GFX_H) bottom = GFX_H;
     g_page_h = bottom + 12;
