@@ -2329,59 +2329,42 @@ void wincraft_close(void)
 }
 
 /* ---- first-person hand and held item (drawn over the 3D view) ---------- */
-static const char *logo_glyphs[8][7] = {
-    { "10001", "10001", "10001", "10101", "10101", "10101", "01010" },   /* W */
-    { "11111", "00100", "00100", "00100", "00100", "00100", "11111" },   /* I */
-    { "10001", "11001", "11001", "10101", "10011", "10011", "10001" },   /* N */
-    { "01110", "10001", "10000", "10000", "10000", "10001", "01110" },   /* C */
-    { "11110", "10001", "10001", "11110", "10100", "10010", "10001" },   /* R */
-    { "01110", "10001", "10001", "11111", "10001", "10001", "10001" },   /* A */
-    { "11111", "10000", "10000", "11110", "10000", "10000", "10000" },   /* F */
-    { "11111", "00100", "00100", "00100", "00100", "00100", "00100" },   /* T */
-};
+#include "wclogo_data.h"
 
-/* Stone-textured "WINCRAFT" logo: black outline, dark extrusion, stone face. */
-void wincraft_draw_logo(int cx, int top, int sc)
+int wincraft_logo_h(int lw)
 {
-    int cols = 8 * 6 - 1;                    /* 47 columns of 5x7 glyphs */
-    int lw = cols * sc;
-    int ox = cx - lw / 2, oy = top;
-    int ext = sc / 2 + 1;
-    for (int pass = 0; pass < 3; pass++) {
-        for (int g = 0; g < 8; g++) {
-            for (int r = 0; r < 7; r++) {
-                for (int c = 0; c < 5; c++) {
-                    if (logo_glyphs[g][r][c] != '1') continue;
-                    int gx = ox + (g * 6 + c) * sc, gy = oy + r * sc;
-                    if (pass == 0) {
-                        /* extrusion: stacked copies down-right, darker with depth */
-                        for (int k = ext; k >= 1; k--) {
-                            int v2 = 0x30 + (ext - k) * 5;
-                            gfx_fill(gx + k, gy + k, sc, sc, gfx_rgb((uint8_t)v2, (uint8_t)v2, (uint8_t)v2));
-                        }
-                    } else if (pass == 1) {
-                        int o = sc / 8 + 2;
-                        gfx_fill(gx - o, gy - o, sc + 2 * o, sc + 2 * o, gfx_rgb(0x0C, 0x0C, 0x0C));
-                    } else {
-                        /* stone face sampled from the stone tile (2x zoom) */
-                        for (int py = 0; py < sc; py++)
-                            for (int px = 0; px < sc; px++) {
-                                int tx = ((gx + px) >> 1) & 15, ty = ((gy + py) >> 1) & 15;
-                                uint32_t t = tex_atlas[T_STONE][ty * 16 + tx];
-                                int rr = (int)((t >> 16) & 255), gg = (int)((t >> 8) & 255), bb = (int)(t & 255);
-                                rr = rr * 268 >> 8; gg = gg * 268 >> 8; bb = bb * 268 >> 8;
-                                if (py == 0) { rr += 30; gg += 30; bb += 30; }
-                                if (py == sc - 1) { rr -= 26; gg -= 26; bb -= 26; }
-                                if (rr > 255) rr = 255;
-                                if (gg > 255) gg = 255;
-                                if (bb > 255) bb = 255;
-                                gfx_fill(gx + px, gy + py, 1, 1, gfx_rgb((uint8_t)rr, (uint8_t)gg, (uint8_t)bb));
-                            }
-                    }
-                }
+    if (lw < 1) lw = 1;
+    return (lw * WCLOGO_H + WCLOGO_W / 2) / WCLOGO_W;
+}
+
+/* Title logo: the real image resources/games/wincraft/logo/wincraft_logo.png
+ * (word WINCRAFT rendered with Minecraft-Font, stone fill from Rosources,
+ * outline and extrusion baked in; see tools/assets/mkwclogo.py), stored as
+ * RGB565 pixels in wclogo_data.h. `lw` is the drawn width in pixels, centred
+ * on cx, top edge at `top`; scaled by whole pixels (nearest neighbour) into
+ * a cache buffer and blitted with one gfx_blit_surface call. */
+void wincraft_draw_logo(int cx, int top, int lw)
+{
+    if (lw < 1) lw = 1;
+    if (lw > 520) lw = 520;
+    int lh = wincraft_logo_h(lw);
+    static uint32_t cache[520 * 120];
+    static int cache_w = -1;
+    if (lw != cache_w) {
+        for (int py = 0; py < lh; py++) {
+            int sy = py * WCLOGO_H / lh;
+            for (int px = 0; px < lw; px++) {
+                int sx = px * WCLOGO_W / lw;
+                uint16_t c = wclogo_pixels[sy * WCLOGO_W + sx];
+                int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+                cache[py * lw + px] = gfx_rgb((uint8_t)((r << 3) | (r >> 2)),
+                                              (uint8_t)((g << 2) | (g >> 4)),
+                                              (uint8_t)((b << 3) | (b >> 2)));
             }
         }
+        cache_w = lw;
     }
+    gfx_blit_surface(cache, cx - lw / 2, top, lw, lh, lw);
 }
 
 /* Textured isometric cube for the block held in the hand. cx is the horizontal

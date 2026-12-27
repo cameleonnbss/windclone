@@ -4,6 +4,25 @@ La liste complète des crédits, polices, données et licences de WindClone est
 dans [`CREDITS.md`](../CREDITS.md) à la racine du dépôt. Ce fichier garde le
 résumé des derniers lots repris de code libre.
 
+## WinCraft : logo du menu titre (Minecraft-Font + Rosources)
+
+- Police : `resources/fonts/Minecraft.otf` (Minecraft-Font par Idrees
+  Hassan, https://github.com/IdreesInc/Minecraft-Font, **SIL OFL 1.1**,
+  licence `resources/fonts/MINECRAFT-FONT-OFL.txt`), déjà créditée pour la
+  police pixel de l'interface.
+- Remplissage : tuile `stone.png` du pack **Rosources** de Richie Bendall
+  (https://github.com/bshuler/Rosources, commit `34750d94`, **CC0 1.0**),
+  déjà utilisée pour les blocs.
+- Image : `resources/games/wincraft/logo/wincraft_logo.png` (362×68),
+  générée par `tools/assets/mkwclogo.py` : « WINCRAFT » rastérisé sans
+  anticrénelage sur la grille 8 px de la police (taille 64, mode « 1 »),
+  pierre à 2× avec arête claire/sombre, contour noir 4 px et extrusion grise
+  10 px cuits dans l'image. Table RGB565 `src/kernel/ui/games/wclogo_data.h`,
+  dessinée à l'échelle entière (plus proche voisin) par
+  `wincraft_draw_logo()`. L'ancien logo en glyphes 5×7 dessinés par programme
+  (`logo_glyphs`) est supprimé.
+- Trailer de commit : `Co-authored-by: Idrees Hassan (Minecraft-Font) <idrees@idreesinc.com>`.
+
 ## WinCraft : icônes du HUD depuis Rosources (CC0 1.0)
 
 - Source : `gui/icons.png` (256×256) et `gui/bars.png` (256×256) du pack

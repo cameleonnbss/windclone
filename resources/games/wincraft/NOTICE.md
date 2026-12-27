@@ -54,6 +54,16 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
   des nuages 64×64, soleil et pleine lune 32×32, carte d'étoiles 64×64,
   dégradé du ciel en 16 couleurs. Aucune image n'est redessinée.
 
+## Logo du menu titre : Minecraft-Font + Rosources
+
+- `logo/wincraft_logo.png` (362×68) : texte « WINCRAFT » rastérisé sans
+  anticrénelage avec `resources/fonts/Minecraft.otf` (Minecraft-Font, Idrees
+  Hassan, SIL OFL 1.1, `resources/fonts/MINECRAFT-FONT-OFL.txt`), rempli
+  avec la tuile `stone.png` du pack **Rosources** (CC0 1.0,
+  https://github.com/bshuler/Rosources, commit `34750d94`), contour et
+  extrusion inclus. Généré par `tools/assets/mkwclogo.py`
+  (`wclogo_data.h`).
+
 ## Icônes du HUD : Rosources
 
 - `gui/icons.png` (`gui/icons.png` du pack) : cœurs (vide (16,0), demi

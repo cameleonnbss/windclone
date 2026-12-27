@@ -29,7 +29,8 @@ void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale);
 int  gfx_text_width(const char *s, int scale);
 void wincraft_draw_item_icon(int item, int x, int y, int sz);
 void wincraft_draw_title_bg(int x, int y, int w, int h);
-void wincraft_draw_logo(int cx, int top, int sc);
+void wincraft_draw_logo(int cx, int top, int lw);
+int  wincraft_logo_h(int lw);
 void wincraft_log(const char *msg);
 }
 
@@ -388,8 +389,8 @@ static void draw_title(int x, int y, int w, int h)
     if (lsc < 4) lsc = 4;
     int lw = 47 * lsc;
     int ltop = y + 44;
-    wincraft_draw_logo(x + w / 2, ltop, lsc);
-    wct_rot("100% voxels maisons !", x + w / 2 + lw / 4, ltop + 7 * lsc + 16, gfx_rgb(0xFF, 0xFF, 0x00));
+    wincraft_draw_logo(x + w / 2, ltop, lw);
+    wct_rot("100% voxels maisons !", x + w / 2 + lw / 4, ltop + wincraft_logo_h(lw) - 20, gfx_rgb(0xFF, 0xFF, 0x00));
 
     int bw = 400, bh = 40, gap = 8;
     int bx = x + (w - bw) / 2;
