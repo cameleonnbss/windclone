@@ -1,0 +1,48 @@
+journal QEMU - lot navigateur 0.1.641 (libcss + BearSSL), ISO 0.1.640 reconstruite
+
+=== edgecss :     ok: edgecss -> browser: gfx modern flex=1/6 grid=1/6 media=1/2 abs=0 fixed=1 sticky=1 rel=0 shadow=6 gradient=0 transform=0 transition=0 fontface=1
+=== edgechrome :     ok: edgechrome -> nouvel onglet, barre laterale, menu, info-bulle, menu contextuel, raccourcis Ctrl+T/W/Tab/L/D, F5 et boutons de fenetre sans cadre (agrandir/restaurer/reduire)
+=== browserjs :     ok: browserjs -> js: scripts= | js: erreur script | browser: title JS WindClone | Paragraphe modifie par JS | Reponse: reponse-js-ok | Script externe OK | http: decoded gzip | http: decoded deflate | browser: title Grande Page 600K | browser: title Deflate OK
+=== tls :     ok: tls -> shell: https /secure.html - navigating over tls | tls: connecting to 10.0.2.2:8443 | tls: client hello sent | tls: server hello - cipher 0xc02f | tls: certificate CN=windclone.test | tls: chain reject reason=certificat auto-signe | tls: error stage=cert detail=certificat rejete | net: fetch failed stage=cert
+=== tlscert :     ok: tlscert -> tls: chain reject reason=certificat auto-signe | tls: error stage=cert detail=certificat rejete | browser: title CERT REJETEE | browser: fetch failed url=https://10.0.2.2:8443/secure.html stage=CERTIFICAT | CERT REJETEE
+=== browserhttps :     ok: browserhttps -> https: status 2 | browser: tls | browser: title
+=== https_real :     ok: https_real -> shell: https https://example.com/ | shell: https https://github.com/ | https: status 2
+
+=== extraits
+--- edgecss
+browser: gfx modern flex=1/6 grid=1/6 media=1/2 abs=0 fixed=1 sticky=1 rel=0 shadow=6 gradient=0 transform=0 transition=0 fontface=1 items=97 h=541 objfit=0 html5=gumbo css=libcss sheets=3 nodes=22 arena=282864
+browser: title Page CSS Edge
+--- edgechrome
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=5 h=380 objfit=0 html5=gumbo css=libcss sheets=3 nodes=5 arena=231696
+browser: title Page Un
+browser: title Page Un
+browser: title Favoris
+browser: title Favoris
+browser: title Accueil
+--- browserjs
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=25 h=380 objfit=0 html5=gumbo css=libcss sheets=3 nodes=11 arena=238320
+browser: title JS WindClone
+js: erreur script 2: Error: erreur volontaire browserjs [http://10.0.2.2:8080/js.html:1]
+browser: title JS WindClone
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=11643 h=85436 objfit=0 html5=gumbo css=libcss sheets=2 nodes=1024 arena=1466624
+browser: title Grande Page 600K
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=8 h=380 objfit=0 html5=gumbo css=libcss sheets=2 nodes=4 arena=209984
+browser: title Deflate OK
+--- tls
+tls: chain reject reason=certificat auto-signe: racine absente de la table
+tls: error stage=cert detail=certificat rejete: certificat auto-signe: racine absente de la table
+--- tlscert
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=1 h=380 objfit=0 html5=gumbo css=libcss sheets=2 nodes=2 arena=207520
+browser: title Sans titre
+tls: chain reject reason=certificat auto-signe: racine absente de la table
+tls: error stage=cert detail=certificat rejete: certificat auto-signe: racine absente de la table
+browser: title CERT REJETEE
+browser: fetch failed https://10.0.2.2:8443/secure.html
+browser: fetch failed url=https://10.0.2.2:8443/secure.html stage=CERTIFICAT code=0 bytes=0 duration=90ms detail=certificat rejete: certificat auto-signe: racine absente de la table cert=TLS 1.2 AES-128-GCM CN=windclone.test - CERT REJETEE (certificat auto-signe: racine absente de la table)
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=33 h=380 objfit=0 html5=gumbo css=libcss sheets=2 nodes=8 arena=214912
+--- browserhttps
+browser: gfx modern flex=0/0 grid=0/0 media=0/0 abs=0 fixed=0 sticky=0 rel=0 shadow=0 gradient=0 transform=0 transition=0 fontface=0 items=26 h=380 objfit=0 html5=gumbo css=libcss sheets=3 nodes=4 arena=239040
+browser: tls TLS 1.2 CHACHA20-POLY1305 CN=example.com - CERT REJETEE
+browser: title Example Domain
+browser: status url=https://example.com/ code=200 bytes=577 duration=450ms cert=TLS 1.2 CHACHA20-POLY1305 CN=example.com - CERT REJETEE stage=OK
+--- https_real

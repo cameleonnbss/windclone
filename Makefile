@@ -239,8 +239,32 @@ build/mouse.wcm: src/modules/mouse.c src/kernel/include/module.h src/kernel/incl
 	@mkdir -p build
 	$(CC) $(MODCFLAGS) -c $< -o $@
 
-build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) linkers/kernel.ld
-	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) -lgcc
+# BearSSL (v0.1.641, MIT, vendor/bearssl/): TLS 1.2 client + X.509 minimal.
+# Built freestanding with the kernel flags; OS entropy/time hooks disabled and
+# fed from the kernel (wc_rand_bytes, rtc_unix_now). Warnings are off for
+# vendor code not written for -Werror.
+BEARSSL_SRC := $(wildcard vendor/bearssl/src/*/*.c)
+BEARSSL_OBJ := $(patsubst vendor/bearssl/src/%.c,build/bearssl_%.o,$(BEARSSL_SRC))
+BEARSSL_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -no-pie \
+                  -mno-red-zone -mcmodel=kernel \
+                  -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+                  -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+                  -fno-omit-frame-pointer \
+                  -DBR_USE_UNIX_TIME=0 -DBR_USE_URANDOM=0 -DBR_USE_GETENTROPY=0 \
+                  -DBR_USE_WIN32_RAND=0 -DBR_USE_WIN32_TIME=0 \
+                  -Ivendor/bearssl/shim -Ivendor/bearssl/inc -Ivendor/bearssl/src \
+                  -Isrc/kernel/include -Isrc -MMD -MP
+build/bearssl_%.o: vendor/bearssl/src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(BEARSSL_CFLAGS) -c $< -o $@
+build/net/tls.o build/net/bearssl_port.o: CFLAGS += -Ivendor/bearssl/inc -Ivendor/bearssl/shim
+build/net/bearssl_roots.o: CFLAGS += -Ivendor/bearssl/inc -Ivendor/bearssl/shim
+build/net/bearssl_roots.o: src/kernel/net/bearssl_roots.c src/kernel/net/bearssl_roots.h src/kernel/fs/root_store.c tools/assets/mkbearssl_roots.py
+	@mkdir -p build/net
+	$(CC) $(BEARSSL_CFLAGS) -c $< -o $@
+
+build/kernel.elf: $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) $(BEARSSL_OBJ) linkers/kernel.ld
+	$(CC) $(LDFLAGS) -o $@ $(KERNEL_OBJ) $(KERNEL_CXX_OBJ) $(KERNEL_ASM_OBJ) $(DOOM_OBJ) $(BEARSSL_OBJ) -lgcc
 
 kernel: build/kernel.elf
 
@@ -631,8 +655,8 @@ build/browser_gfx_layout.o: src/browser/browser_layout.cpp src/browser/browser_l
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
-build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os
-build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/browser_layout.h
+build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os -Ivendor/libcss/include -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/shim
+build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/browser_layout.h src/browser/browser_libcss.inc src/browser/libcss_port.h
 build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
 
 GUMBO_SRC := $(wildcard vendor/gumbo/*.c)
@@ -647,8 +671,22 @@ build/gumbo_%.o: vendor/gumbo/%.c
 build/gumbo_port.o: src/browser/gumbo_port.c src/browser/gumbo_port.h
 	@mkdir -p build
 	$(CC) $(GUMBO_CFLAGS) -c $< -o $@
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ) linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ)
+# NetSurf libcss + libparserutils + libwapcaplet (v0.1.641, MIT).
+LCM_SRC := $(filter-out vendor/libcss/src/parse/properties/css_property_parser_gen.c,$(shell find vendor/libwapcaplet/src vendor/libparserutils/src vendor/libcss/src -name '*.c'))
+LCM_OBJ := $(patsubst vendor/%.c,build/lcm_%.o,$(LCM_SRC))
+LCM_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
+              -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+              -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+              -D_BSD_SOURCE -D_DEFAULT_SOURCE -DWITHOUT_ICONV_FILTER -D_ALIGNED= \
+              -Ivendor/libcss/shim -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include \
+              -Ivendor/libcss/include -Ivendor/libcss/src -Ivendor/libparserutils/src \
+              -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP
+build/lcm_%.o: vendor/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(LCM_CFLAGS) -c $< -o $@
+LCM_USER_OBJ := build/libcss_port.o $(LCM_OBJ)
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ) $(LCM_USER_OBJ) linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ) $(LCM_USER_OBJ)
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h
