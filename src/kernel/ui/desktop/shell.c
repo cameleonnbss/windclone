@@ -36,6 +36,7 @@
 #include "perf.h"
 #include "pmm.h"
 #include "vfs.h"
+#include "tmpfs.h"
 #include "keyboard.h"
 #include "serial.h"
 #include "syscall.h"
@@ -149,7 +150,38 @@ struct surface {
                                           * way it does a completed colour escape*/
 };
 
-static struct surface term;           /* the shell's own window */
+static struct surface term;           /* the shell's own window (active tab) */
+
+/* Windows Terminal tabs (0.1.604): up to four tabs, each with its own
+ * scrollback grid, title and profile. `term` is always the live, active tab;
+ * `term_bank[i]` holds tab i while i is not active (the bank slot of the
+ * active tab is stale and unused). A switch swaps the two structs so no
+ * raster pointer is ever duplicated. Tabs and profiles persist in /term.ini. */
+#define TERM_TAB_MAX 4
+#define TERM_TAB_GAP 4
+static struct surface term_bank[TERM_TAB_MAX];
+static char term_titles[TERM_TAB_MAX][48];
+static int  term_profiles[TERM_TAB_MAX];   /* 0 cmd, 1 powershell */
+static int  term_tab_count = 1;
+static int  term_tab_active = 0;
+static const char *term_profile_title(int p);
+static const char *term_profile_name(int p);
+static void term_set_title(const char *t);
+static void term_apply_profile(int p);
+static void term_save(void);
+static void term_banner(struct surface *s, int profile);
+static int  term_tab_select(int i);
+static void term_tab_new(int profile);
+void shell_term_tab_select(int i);
+void shell_term_new_tab(int profile);
+int  shell_term_tab_count(void);
+int  shell_term_tab_active(void);
+const char *shell_term_tab_title(int i);
+int  shell_term_tab_width(int i);
+int  shell_term_tab_hit(int mx, int my, int left, int top, int right);
+void shell_term_close_active(void);
+void shell_term_clear(void);
+void shell_term_select_all(void);
 
 /* Mouse text selection in the terminal grid (0.1.587): drag over cells,
  * Ctrl+C copies the selected text to the shared clipboard, Ctrl+V pastes it
@@ -401,6 +433,355 @@ static void surf_put_exit(struct surface *s, int code)
 
     buf[n] = '\0';
     surf_put_line(s, buf);
+}
+
+/* --- terminal tabs, profiles and persistence --------------------------- */
+static const char *term_profile_title(int p)
+{
+    return p == 1 ? "Windows PowerShell" : "C:\\Windows\\System32\\cmd.exe";
+}
+
+static const char *term_profile_name(int p)
+{
+    return p == 1 ? "powershell" : "cmd";
+}
+
+static void term_apply_profile(int p)
+{
+    ps_mode = (p == 1) ? 1 : 0;
+    if (p == 1) {
+        term_bg_color = 0x012456;
+        term_fg_color = 0xC0C0C0;
+    } else {
+        term_bg_color = 0x0C0C0C;
+        term_fg_color = 0xC0C0C0;
+    }
+}
+
+static void term_banner(struct surface *s, int profile)
+{
+    if (profile == 1) {
+        surf_put_line(s, "WINDOWS POWERSHELL - WINDCLONE");
+        surf_put_line(s, "TAPEZ GET-HELP, PUIS EXIT POUR REVENIR A CMD.");
+    } else {
+        surf_put_line(s, "WINDCLONE - INVITE DE COMMANDES");
+        surf_put_line(s, "TAPEZ HELP POUR LA LISTE DES COMMANDES.");
+    }
+    surf_put_line(s, "");
+    s->dirty = 1;
+}
+
+static void term_append_str(char *buf, int *p, int cap, const char *s)
+{
+    while (s && *s && *p < cap - 1) buf[(*p)++] = *s++;
+    buf[*p] = '\0';
+}
+
+static void term_append_int(char *buf, int *p, int cap, int v)
+{
+    char rev[12]; int n = 0;
+    if (v < 0) v = 0;
+    do { rev[n++] = (char)('0' + v % 10); v /= 10; } while (v > 0 && n < 12);
+    while (n > 0 && *p < cap - 1) buf[(*p)++] = rev[--n];
+    buf[*p] = '\0';
+}
+
+static int term_parse_int(const char **pp)
+{
+    const char *q = *pp;
+    int v = 0;
+    while (*q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
+    *pp = q;
+    return v;
+}
+
+/* Persist the tab strip (count, active tab, each profile and title). /term.ini
+ * lives in the writable store; without a data disk the same bytes mirror to
+ * the first FAT volume exactly as /settings.ini does. Scrollback text is not
+ * stored: reboot restores the layout and profiles, not the old output. */
+static void term_save(void)
+{
+    char buf[512]; int p = 0;
+    term_append_str(buf, &p, sizeof buf, "count=");
+    term_append_int(buf, &p, sizeof buf, term_tab_count);
+    term_append_str(buf, &p, sizeof buf, "\nactive=");
+    term_append_int(buf, &p, sizeof buf, term_tab_active);
+    term_append_str(buf, &p, sizeof buf, "\n");
+    for (int i = 0; i < term_tab_count; i++) {
+        term_append_str(buf, &p, sizeof buf, "tab");
+        term_append_int(buf, &p, sizeof buf, i);
+        term_append_str(buf, &p, sizeof buf, "=");
+        term_append_int(buf, &p, sizeof buf, term_profiles[i]);
+        term_append_str(buf, &p, sizeof buf, "|");
+        term_append_str(buf, &p, sizeof buf, term_titles[i]);
+        term_append_str(buf, &p, sizeof buf, "\n");
+    }
+    int64_t fd = vfs_open_flags("/term.ini", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        vfs_write(fd, buf, (uint64_t)p);
+        vfs_close(fd);
+        /* Like /settings.ini: a shared store file, visible to the signed-in
+         * account after the disk image is restored at the next boot. */
+        int sidx = tmpfs_lookup("term.ini");
+        if (sidx >= 0) tmpfs_set_owner(sidx, "");
+        if (disk_present())
+            disk_save();
+        else if (fat_volume_count() > 0)
+            (void)fat_write_file(0, "/term.ini", buf, (uint32_t)p);
+    }
+    serial_write("shell: term saved\n");
+}
+
+static void term_set_title(const char *t)
+{
+    if (!t) t = term_profile_title(term_profiles[term_tab_active]);
+    int n = 0;
+    while (t[n] && n < 47) { term_titles[term_tab_active][n] = t[n]; n++; }
+    term_titles[term_tab_active][n] = '\0';
+    desktop_set_term_title(term_titles[term_tab_active]);
+}
+
+static int term_tab_select(int i)
+{
+    if (i < 0 || i >= term_tab_count || i == term_tab_active)
+        return 0;
+    struct surface tmp = term_bank[i];
+    term_bank[i] = term;
+    term = tmp;
+    term_tab_active = i;
+    term_apply_profile(term_profiles[i]);
+    desktop_set_term_title(term_titles[i]);
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term.dirty = 1;
+    serial_write("shell: tab switch ");
+    serial_write_dec((uint64_t)(i + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write(" ");
+    serial_write(term_profile_name(term_profiles[i]));
+    serial_write("\n");
+    return 1;
+}
+
+static void term_tab_new(int profile)
+{
+    if (profile != 0 && profile != 1) profile = 0;
+    if (term_tab_count >= TERM_TAB_MAX) {
+        serial_write("shell: tab limit\n");
+        return;
+    }
+    int old = term_tab_active;
+    term_bank[old] = term;
+    int n = term_tab_count++;
+    memset(&term, 0, sizeof term);
+    term_profiles[n] = profile;
+    int t = 0;
+    const char *ttl = term_profile_title(profile);
+    while (ttl[t] && t < 47) { term_titles[n][t] = ttl[t]; t++; }
+    term_titles[n][t] = '\0';
+    term_tab_active = n;
+    term_apply_profile(profile);
+    surf_clear(&term);
+    term_banner(&term, profile);
+    desktop_set_term_title(term_titles[n]);
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term_save();
+    serial_write("shell: tab new ");
+    serial_write_dec((uint64_t)(n + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write(" ");
+    serial_write(term_profile_name(profile));
+    serial_write("\n");
+}
+
+void shell_term_new_tab(int profile)
+{
+    term_tab_new(profile);
+}
+
+void shell_term_tab_select(int i)
+{
+    if (term_tab_select(i))
+        term_save();
+}
+
+int shell_term_tab_count(void) { return term_tab_count; }
+int shell_term_tab_active(void) { return term_tab_active; }
+const char *shell_term_tab_title(int i)
+{
+    if (i < 0 || i >= term_tab_count) return "";
+    return term_titles[i];
+}
+
+int shell_term_tab_width(int i)
+{
+    if (i < 0 || i >= term_tab_count) return 0;
+    int w = gfx_text_ui_width(term_titles[i]) + 46;
+    if (w < 92) w = 92;
+    if (w > 164) w = 164;
+    return w;
+}
+
+/* Hit test the tab strip drawn by desktop.c: tabs begin at `left`, the whole
+ * strip is 35 px tall, and the new-tab + sits after the last tab. Returns the
+ * tab index, -2 for +, -3 for the active tab's close glyph, -1 for nothing. */
+int shell_term_tab_hit(int mx, int my, int left, int top, int right)
+{
+    int x = left;
+    if (my < top || my >= top + 35) return -1;
+    for (int i = 0; i < term_tab_count; i++) {
+        int tw = shell_term_tab_width(i);
+        if (x + tw > right) break;
+        if (mx >= x && mx < x + tw) {
+            if (i == term_tab_active && mx >= x + tw - 22)
+                return -3;
+            return i;
+        }
+        x += tw + TERM_TAB_GAP;
+    }
+    if (x + 34 <= right && mx >= x + 8 && mx < x + 32)
+        return -2;
+    return -1;
+}
+
+void shell_term_close_active(void)
+{
+    if (term_tab_count <= 1) {
+        serial_write("shell: tab close refused (last tab)\n");
+        return;
+    }
+    int old = term_tab_active;
+    int last = term_tab_count - 1;
+    if (old < last) {
+        term = term_bank[last];
+        memcpy(term_titles[old], term_titles[last], sizeof term_titles[old]);
+        term_profiles[old] = term_profiles[last];
+    } else {
+        term_tab_active = last - 1;
+        term = term_bank[term_tab_active];
+    }
+    term_tab_count--;
+    term_apply_profile(term_profiles[term_tab_active]);
+    desktop_set_term_title(term_titles[term_tab_active]);
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term.dirty = 1;
+    term_save();
+    serial_write("shell: tab closed ");
+    serial_write_dec((uint64_t)(term_tab_active + 1));
+    serial_write("/");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write("\n");
+}
+
+void shell_term_close_tab(int i)
+{
+    if (i == term_tab_active)
+        shell_term_close_active();
+}
+
+void shell_term_clear(void)
+{
+    surf_clear(&term);
+    term.dirty = 1;
+    serial_write("shell: term cleared\n");
+}
+
+void shell_term_select_all(void)
+{
+    int last = 0, lastlen = 0;
+    for (int r = 0; r < SHELL_ROWS; r++) {
+        int len = 0;
+        while (len < SHELL_COLS && term.rows[r][len] != '\0') len++;
+        if (len > 0) { last = r; lastlen = len; }
+    }
+    sel_r0 = 0; sel_c0 = 0;
+    sel_r1 = last; sel_c1 = lastlen > 0 ? lastlen - 1 : 0;
+    sel_drag = 1; sel_active = 1; sel_was_down = 0;
+    term.dirty = 1;
+    serial_write("shell: select all\n");
+}
+
+static int term_restore(void)
+{
+    char buf[513]; int have = 0;
+    int64_t fd = vfs_open("/term.ini");
+    if (fd >= 0) {
+        int64_t n = vfs_read(fd, buf, 512);
+        vfs_close(fd);
+        if (n > 0) have = (int)n;
+    }
+    if (have <= 0 && fat_volume_count() > 0) {
+        uint32_t fh = 0;
+        if (fat_read_file(0, "/term.ini", buf, 512, &fh) >= 0 && fh > 0)
+            have = (int)fh;
+    }
+    if (have <= 0) {
+        serial_write("shell: term restore none\n");
+        return 0;
+    }
+    buf[have] = '\0';
+    int count = 1, active = 0;
+    char rt[TERM_TAB_MAX][48]; int rp[TERM_TAB_MAX];
+    for (int i = 0; i < TERM_TAB_MAX; i++) {
+        rp[i] = 0;
+        const char *d = term_profile_title(0);
+        int k = 0; while (d[k] && k < 47) { rt[i][k] = d[k]; k++; }
+        rt[i][k] = '\0';
+    }
+    char *p = buf;
+    while (*p) {
+        char *e = p;
+        while (*e && *e != '\n' && *e != '\r') e++;
+        char saved = *e; *e = '\0';
+        if (strncmp(p, "count=", 6) == 0) {
+            const char *q = p + 6; count = term_parse_int(&q);
+        } else if (strncmp(p, "active=", 7) == 0) {
+            const char *q = p + 7; active = term_parse_int(&q);
+        } else if (p[0] == 't' && p[1] == 'a' && p[2] == 'b' &&
+                   p[3] >= '0' && p[3] <= '3' && p[4] == '=') {
+            int idx = p[3] - '0';
+            const char *q = p + 5;
+            rp[idx] = term_parse_int(&q);
+            if (*q == '|') q++;
+            int k = 0;
+            while (*q && k < 47) rt[idx][k++] = *q++;
+            rt[idx][k] = '\0';
+        }
+        *e = saved;
+        p = e;
+        while (*p == '\n' || *p == '\r') p++;
+    }
+    if (count < 1) count = 1;
+    if (count > TERM_TAB_MAX) count = TERM_TAB_MAX;
+    if (active < 0 || active >= count) active = 0;
+    term_tab_count = count;
+    for (int i = 0; i < count; i++) {
+        if (rp[i] != 1) rp[i] = 0;
+        term_profiles[i] = rp[i];
+        memcpy(term_titles[i], rt[i], sizeof term_titles[i]);
+    }
+    term_tab_active = 0;
+    for (int i = 0; i < count; i++) {
+        struct surface *s = (i == 0) ? &term : &term_bank[i];
+        surf_clear(s);
+        term_banner(s, term_profiles[i]);
+    }
+    term_apply_profile(term_profiles[0]);
+    desktop_set_term_title(term_titles[0]);
+    if (active > 0) term_tab_select(active);
+    serial_write("shell: term restored tabs=");
+    serial_write_dec((uint64_t)term_tab_count);
+    serial_write(" active=");
+    serial_write_dec((uint64_t)(term_tab_active + 1));
+    serial_write("\n");
+    return 1;
 }
 
 /* Paint a surface's rows at (x,y). Shared by the terminal and every program
@@ -2431,7 +2812,7 @@ int shell_launch(const char *name)
     const char *argv[1];
     argv[0] = name;
     if (name[0] == 'c' && name[1] == 'a' && name[2] == 'l' && name[3] == 'c' && name[4] == '\0')
-        desktop_set_term_title("Calculatrice");
+        term_set_title("Calculatrice");
     return launch(1, argv, "launched", "from the start menu");
 }
 
@@ -3659,6 +4040,7 @@ static void cmd_dmesg(int argc, const char *const *argv);
 static void cmd_errlog(int argc, const char *const *argv);
 static void cmd_color(int argc, const char *const *argv);
 static void cmd_title(int argc, const char *const *argv);
+static void cmd_wt(int argc, const char *const *argv);
 static void cmd_ver(int argc, const char *const *argv);
 static void cmd_tree(int argc, const char *const *argv);
 static void cmd_reg(int argc, const char *const *argv);
@@ -3976,6 +4358,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_color(argc, argv);
     else if (ci_equal(argv[0], "title"))
         cmd_title(argc, argv);
+    else if (ci_equal(argv[0], "wt"))
+        cmd_wt(argc, argv);
     else if (ci_equal(argv[0], "ver"))
         cmd_ver(argc, argv);
     else if (ci_equal(argv[0], "tree"))
@@ -7548,7 +7932,8 @@ static void cmd_color(int argc, const char *const *argv)
 static void cmd_title(int argc, const char *const *argv)
 {
     if (argc < 2) {
-        desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        term_set_title(term_profile_title(term_profiles[term_tab_active]));
+        term_save();
         serial_write("shell: title default\n");
         shell_set_errorlevel(0);
         return;
@@ -7561,10 +7946,64 @@ static void cmd_title(int argc, const char *const *argv)
             buf[n++] = argv[i][j];
     }
     buf[n] = '\0';
-    desktop_set_term_title(buf);
+    term_set_title(buf);
+    term_save();
     serial_write("shell: title ");
     serial_write(buf);
     serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+/* `wt` - Windows Terminal's command line, for the profiles this terminal can
+ * really switch between. No argument opens the terminal window on the current
+ * tab; `-p cmd|powershell` opens a new tab with that profile; `--new` opens a
+ * plain new tab; `--list-profiles` prints the profiles that exist. */
+static void cmd_wt(int argc, const char *const *argv)
+{
+    int profile = -1, want_new = 0, list = 0;
+    for (int i = 1; i < argc; i++) {
+        if (ci_equal(argv[i], "-p") || ci_equal(argv[i], "--profile")) {
+            if (i + 1 < argc) {
+                const char *p = argv[++i];
+                if (ci_equal(p, "powershell") || ci_equal(p, "ps") || ci_equal(p, "pwsh")) profile = 1;
+                else if (ci_equal(p, "cmd") || ci_equal(p, "invite")) profile = 0;
+                else {
+                    put_line("WT: PROFIL INCONNU (cmd, powershell).");
+                    serial_write("shell: wt bad profile ");
+                    serial_write(p);
+                    serial_write("\n");
+                    shell_set_errorlevel(1);
+                    return;
+                }
+            }
+        } else if (ci_equal(argv[i], "--new") || ci_equal(argv[i], "-t")) {
+            want_new = 1;
+        } else if (ci_equal(argv[i], "--list-profiles")) {
+            list = 1;
+        }
+    }
+    if (list) {
+        put_line("PROFILS: CMD (invite de commandes), POWERSHELL (Windows PowerShell)");
+        serial_write("shell: wt profiles cmd powershell\n");
+        shell_set_errorlevel(0);
+        return;
+    }
+    desktop_open_terminal_at("");
+    if (profile >= 0 || want_new) {
+        if (profile < 0) profile = 0;
+        shell_term_new_tab(profile);
+        serial_write("shell: wt new tab profile=");
+        serial_write(term_profile_name(profile));
+        serial_write(" tabs=");
+        serial_write_dec((uint64_t)term_tab_count);
+        serial_write("\n");
+    } else {
+        serial_write("shell: wt open tabs=");
+        serial_write_dec((uint64_t)term_tab_count);
+        serial_write(" active=");
+        serial_write_dec((uint64_t)(term_tab_active + 1));
+        serial_write("\n");
+    }
     shell_set_errorlevel(0);
 }
 
@@ -10513,10 +10952,10 @@ static int ps_exec_line(char *line)
     serial_write("'\n");
 
     if (ps_ci(line, "exit") || ps_ci(line, "quit")) {
-        ps_mode = 0;
-        term_bg_color = 0x0C0C0C;
-        term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("C:\\Windows\\System32\\cmd.exe");
+        term_profiles[term_tab_active] = 0;
+        term_apply_profile(0);
+        term_set_title(term_profile_title(0));
+        term_save();
         surf_clear(&term);
         put_line("PowerShell: fin de session.");
         serial_write("shell: powershell exit mode\n");
@@ -10546,10 +10985,10 @@ static void cmd_powershell_raw(const char *rest)
         rest++;
 
     if (*rest == '\0') {
-        ps_mode = 1;
-        term_bg_color = 0x012456;
-        term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("Windows PowerShell");
+        term_profiles[term_tab_active] = 1;
+        term_apply_profile(1);
+        term_set_title(term_profile_title(1));
+        term_save();
         surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
@@ -10581,10 +11020,10 @@ static void cmd_powershell_raw(const char *rest)
     }
 
     if (*rest == '\0') {
-        ps_mode = 1;
-        term_bg_color = 0x012456;
-        term_fg_color = 0xC0C0C0;
-        desktop_set_term_title("Windows PowerShell");
+        term_profiles[term_tab_active] = 1;
+        term_apply_profile(1);
+        term_set_title(term_profile_title(1));
+        term_save();
         surf_clear(&term);
         put_line("Windows PowerShell - WindClone");
         put_line("Tapez Get-Help, puis exit pour revenir a cmd.");
@@ -13859,6 +14298,12 @@ void shell_init(void)
     put_line("TAPE HELP POUR LA LISTE DES COMMANDES.");
     put_line("");
     term.dirty = 1;
+    term_tab_count = 1;
+    term_tab_active = 0;
+    term_profiles[0] = 0;
+    term_set_title(term_profile_title(0));
+    if (term_restore())
+        term.dirty = 1;
 }
 
 /* The caret, said out loud on the serial port. Every motion writes one of these
@@ -14049,6 +14494,14 @@ void shell_key(int c)
         return;
     }
 
+    if (c == 20) {                 /* Ctrl+T: new tab */
+        term_tab_new(0);
+        return;
+    }
+    if (c == 23) {                 /* Ctrl+W: close the active tab */
+        shell_term_close_active();
+        return;
+    }
     if (c == '\n') {
         hist_remember();
         execute();
@@ -14148,7 +14601,7 @@ void shell_key(int c)
         char cands[64][64];
         int ncand = 0;
         if (at_start) {
-            static const char *cmds[] = { "help", "dir", "cd", "md", "rd", "type", "copy", "del", "ren", "echo", "cls", "ver", "exit", "fat", "fatls", "fattest", "settings", "clear" };
+            static const char *cmds[] = { "help", "dir", "cd", "md", "rd", "type", "copy", "del", "ren", "echo", "cls", "ver", "exit", "fat", "fatls", "fattest", "settings", "clear", "wt" };
             int ncmds = (int)(sizeof cmds / sizeof cmds[0]);
             for (int i = 0; i < ncmds && ncand < 64; i++) {
                 /* prefix match */
