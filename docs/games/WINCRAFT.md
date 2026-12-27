@@ -352,13 +352,35 @@ CC0 de Rosources (même dépôt, même licence) et d'OpenGameArt :
   `end_sky.png` de Rosources et dégradé `sky_gradient.png` de « Sky » par
   chasersgaming (OpenGameArt, CC0 1.0) ; `tools/assets/mkwcenv.py` écrit
   `wcenv_data.h` (carte des nuages 64×64, soleil et lune 32×32, étoiles 64×64,
-  16 couleurs de dégradé).
+  16 couleurs de dégradé). Le halo du soleil est l'image `sun.png` complète
+  32×32 (`wcenv_sun_glow`, cœur + halo à fond noir) ajoutée en additif au ciel
+  par `sky_pixel_color()`, à la place de l'ancien dégradé procédural.
 - **Panorama du menu titre** : faces `gui/title/background/panorama_0.png` à
   `panorama_3.png` de Rosources jointes en 1024×256 par
   `tools/assets/mkwcpano.py` (`wcpano_data.h`).
+- **Icônes du HUD** : `gui/icons.png` et `gui/bars.png` de Rosources copiés
+  dans `resources/games/wincraft/gui/` ; `tools/assets/mkwchud.py` en extrait
+  dans `wchud_data.h` les cellules 9×9 des cœurs et de la faim (vide, demi,
+  plein), la bulle d'air (9×9) et la barre d'expérience verte 182×5 (fond et
+  remplissage). Le HUD dessine cœurs et faim avec ces icônes, la barre
+  d'expérience au-dessus de la barre rapide (vide : WinCraft n'a pas encore de
+  points d'expérience) et dix bulles quand les yeux du joueur sont dans l'eau
+  (purement visuel, pas de noyade).
+- **Logo du menu titre** : `logo/wincraft_logo.png` (362×68, fond transparent),
+  généré par `tools/assets/mkwclogo.py` : le mot « WINCRAFT » rastérisé sans
+  anticrénelage avec `resources/fonts/Minecraft.otf` (Minecraft-Font, Idrees
+  Hassan, SIL OFL 1.1), rempli avec la tuile pierre de Rosources, contour noir
+  4 px et extrusion grise 10 px cuits dans l'image ; table RGB565
+  `wclogo_data.h` affichée à l'échelle entière par `wincraft_draw_logo()`.
+- **Contour de sélection du bloc ciblé** : `selection/panel-border-015.png`
+  (cadre carré blanc 48×48) du pack « Fantasy UI Borders » de Kenney (CC0 1.0),
+  recomposé en tuile 16×16 `wcsel_frame` (`wcsel_data.h`) ; `draw_selection_box()`
+  texture les 6 faces du cube ciblé, dilaté de 1/128 bloc, avec ce cadre.
 
-Ne restent dessinés par programme que le logo « WINCRAFT » (glyphes + tuile de
-pierre), les icônes HUD (cœurs, faim) et les contours de sélection.
+Ne restent dessinés par programme que les cadres et fonds de l'interface
+(barre rapide, inventaire, établi, coffre, four, barre de cuisson et flèche,
+boutons des menus), le réticule, le texte (glyphes de Minecraft-Font assemblés
+en pixels) et les effets (flash de dégât, survol des boutons).
 
 ## Sons
 
@@ -443,6 +465,7 @@ bruitage écrit `wincraft: sfx <nom>` dans le journal série.
 . ~/os-tools/env.sh && make -j4          # construit windclone-<version>.iso
 make test-cxx                            # tests hôtes wincraft_logic_test + wincraft_survival_test + wincraft_biomes_test + wincraft_caves_test
 python3 tools/tests/wincraft-test.py windclone.iso   # test E2E QEMU (~3 min)
+python3 tools/tests/wincraft-captures.py windclone.iso  # captures de preuve (/tmp/wc-cap-*.ppm)
 ```
 
 Le test E2E ouvre WinCraft depuis l'icône du bureau, règle les options, crée un
@@ -630,3 +653,35 @@ Au moment de ce lot, restaient dessinés par programme les sprites des mobs
 images libres CC0 décrites plus haut (Rosources et Sky de chasersgaming).
 Aucun son de Mojang, aucun PNG de Mojang : tout vient des packs CC0 cités dans
 `CREDITS.md`.
+
+### Lot 0.1.627 : HUD, logo, contour et halo en vraies images
+
+Captures prises dans QEMU sur l'ISO 0.1.627 finale par
+`tools/tests/wincraft-captures.py` (entrées PS/2 réelles ; le script lit les
+lignes `wincraft: view` et `wincraft: mob spawn` du journal série pour tourner
+la caméra vers un mob ou lever les yeux vers le ciel ; zone cliente 818×581),
+rangées dans `docs/screenshots/` :
+
+| Fichier | Ce qu'elle montre |
+| --- | --- |
+| [wincraft-47-titre.png](../screenshots/wincraft-47-titre.png) | Menu titre : logo « WINCRAFT » en image (Minecraft-Font + tuile pierre Rosources, fond transparent, contour et extrusion cuits), splash jaune, version 0.1.627. |
+| [wincraft-48-jeu-hud.png](../screenshots/wincraft-48-jeu-hud.png) | En jeu : cœurs et faim Rosources (pleins), barre d'expérience verte (vide) au-dessus de la barre rapide, contour de sélection Kenney autour du bloc de sable visé. |
+| [wincraft-49-contour.png](../screenshots/wincraft-49-contour.png) | Contour de sélection de près : cadre blanc Kenney sur les faces visibles d'un bloc de bois ciblé, HUD complet. |
+| [wincraft-50-mobs.png](../screenshots/wincraft-50-mobs.png) | Caméra tournée vers une vache (réticule dessus) sur une colline de sable ; HUD complet (cœurs, faim, barre d'expérience, barre rapide). |
+| [wincraft-51-nuit-etoilee.png](../screenshots/wincraft-51-nuit-etoilee.png) | Ciel de nuit étoilé (carte d'étoiles `end_sky.png` de Rosources) au-dessus du terrain, HUD visible. |
+
+![menu titre avec le logo en image](../screenshots/wincraft-47-titre.png)
+
+![vache visible en jeu, réticule dessus](../screenshots/wincraft-50-mobs.png)
+
+![ciel de nuit étoilé](../screenshots/wincraft-51-nuit-etoilee.png)
+
+![contour de sélection Kenney sur un bloc de bois](../screenshots/wincraft-49-contour.png)
+
+Ce qui restait dessiné par programme au lot précédent (logo en glyphes, cœurs
+et faim, contour de sélection en arêtes, halo du soleil en dégradé) vient
+maintenant des images libres créditées ci-dessus. Ne restent dessinés par
+programme que les cadres et fonds de l'interface (barre rapide, inventaire,
+établi, coffre, four, barre de cuisson et flèche, boutons des menus), le
+réticule, le texte (glyphes de Minecraft-Font assemblés en pixels) et les
+effets (flash de dégât, survol des boutons).

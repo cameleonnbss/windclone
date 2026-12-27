@@ -29,11 +29,11 @@ résumé des derniers lots repris de code libre.
 - Remplissage : tuile `stone.png` du pack **Rosources** de Richie Bendall
   (https://github.com/bshuler/Rosources, commit `34750d94`, **CC0 1.0**),
   déjà utilisée pour les blocs.
-- Image : `resources/games/wincraft/logo/wincraft_logo.png` (362×68),
-  générée par `tools/assets/mkwclogo.py` : « WINCRAFT » rastérisé sans
-  anticrénelage sur la grille 8 px de la police (taille 64, mode « 1 »),
-  pierre à 2× avec arête claire/sombre, contour noir 4 px et extrusion grise
-  10 px cuits dans l'image. Table RGB565 `src/kernel/ui/games/wclogo_data.h`,
+- Image : `resources/games/wincraft/logo/wincraft_logo.png` (362×68, RGBA,
+  fond transparent), générée par `tools/assets/mkwclogo.py` : « WINCRAFT »
+  rastérisé sans anticrénelage sur la grille 8 px de la police (taille 64,
+  mode « 1 »), pierre à 2× avec arête claire/sombre, contour noir 4 px et
+  extrusion grise 10 px cuits dans l'image. Table RGB565 `src/kernel/ui/games/wclogo_data.h`,
   dessinée à l'échelle entière (plus proche voisin) par
   `wincraft_draw_logo()`. L'ancien logo en glyphes 5×7 dessinés par programme
   (`logo_glyphs`) est supprimé.

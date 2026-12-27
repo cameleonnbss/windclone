@@ -1577,6 +1577,24 @@ static void log_mob(const char *what, int type)
     serial_write("\n");
 }
 
+static void serial_write_int(int v)
+{
+    if (v < 0) { serial_write("-"); serial_write_dec((uint64_t)(-(int64_t)v)); }
+    else serial_write_dec((uint64_t)v);
+}
+
+/* Player cell, view direction (for capture scripts and bug reports). */
+static void log_view(const char *tag)
+{
+    serial_write(tag);
+    serial_write(" x="); serial_write_int(px >> 16);
+    serial_write(" y="); serial_write_int(py >> 16);
+    serial_write(" z="); serial_write_int(pz >> 16);
+    serial_write(" yaw="); serial_write_int(yaw);
+    serial_write(" pitch="); serial_write_int(pitch);
+    serial_write("\n");
+}
+
 static void spawn_mob(int type, int dist)
 {
     int slot = -1;
@@ -1605,6 +1623,14 @@ static void spawn_mob(int type, int dist)
     serial_write(mob_name(type));
     serial_write(" dist=");
     serial_write_dec((uint64_t)dist);
+    serial_write(" x="); serial_write_int(x);
+    serial_write(" y="); serial_write_int(y);
+    serial_write(" z="); serial_write_int(z);
+    serial_write(" px="); serial_write_int(px >> 16);
+    serial_write(" py="); serial_write_int(py >> 16);
+    serial_write(" pz="); serial_write_int(pz >> 16);
+    serial_write(" yaw="); serial_write_int(yaw);
+    serial_write(" pitch="); serial_write_int(pitch);
     serial_write("\n");
     sfx_mob(type);
 }
@@ -2277,6 +2303,7 @@ static void start_solo(void)
         log_biomes();
         log_caves_ores();
         log_trees();
+        log_view("wincraft: view");
     }
     light_rebuild_all();
     compute_sky();
@@ -2341,9 +2368,10 @@ int wincraft_logo_h(int lw)
 /* Title logo: the real image resources/games/wincraft/logo/wincraft_logo.png
  * (word WINCRAFT rendered with Minecraft-Font, stone fill from Rosources,
  * outline and extrusion baked in; see tools/assets/mkwclogo.py), stored as
- * RGB565 pixels in wclogo_data.h. `lw` is the drawn width in pixels, centred
- * on cx, top edge at `top`; scaled by whole pixels (nearest neighbour) into
- * a cache buffer and blitted with one gfx_blit_surface call. */
+ * RGB565 pixels in wclogo_data.h (0 = transparent outside the outline). `lw`
+ * is the drawn width in pixels, centred on cx, top edge at `top`; scaled by
+ * whole pixels (nearest neighbour) into a cache buffer and blitted with one
+ * gfx_blit_surface_key call, so the title panorama shows around the logo. */
 void wincraft_draw_logo(int cx, int top, int lw)
 {
     if (lw < 1) lw = 1;
@@ -2357,6 +2385,7 @@ void wincraft_draw_logo(int cx, int top, int lw)
             for (int px = 0; px < lw; px++) {
                 int sx = px * WCLOGO_W / lw;
                 uint16_t c = wclogo_pixels[sy * WCLOGO_W + sx];
+                if (!c) { cache[py * lw + px] = 0; continue; }   /* transparent */
                 int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
                 cache[py * lw + px] = gfx_rgb((uint8_t)((r << 3) | (r >> 2)),
                                               (uint8_t)((g << 2) | (g >> 4)),
@@ -2365,7 +2394,7 @@ void wincraft_draw_logo(int cx, int top, int lw)
         }
         cache_w = lw;
     }
-    gfx_blit_surface(cache, cx - lw / 2, top, lw, lh, lw);
+    gfx_blit_surface_key(cache, cx - lw / 2, top, lw, lh, lw);
 }
 
 /* Textured isometric cube for the block held in the hand. cx is the horizontal
