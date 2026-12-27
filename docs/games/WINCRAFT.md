@@ -142,7 +142,7 @@ bureau 36 à 38 ms ; le jeu tient 23 à 25 images par seconde en jeu.
   plage de cases touchées : une case qui ne touche que le coin de la boîte
   n'est plus refusée, et une porte ne se ferme plus sur le joueur par erreur.
 
-### Porte orientée, glyphes, torche de plafond (lot 0.1.598)
+### Porte orientée, glyphes, torche de plafond (lot 0.1.615)
 
 - **Porte selon le regard** : la pose retient la direction du regard du joueur
   (deux bits par colonne, `door_dir`, `door_facing(yaw)` : 0 = +x, 1 = -x,
@@ -195,7 +195,7 @@ le jeu : le corps perd une de ses deux lignes de hampe identiques (E, A, I,
 O, U, C…) et occupe les lignes 2..6, l'accent les lignes 0..1 (le rond de Å
 est ramené sur deux lignes). Le bas de la lettre est sur la ligne de base des
 capitales (ligne 6) et plus rien ne dépasse au-dessus de la ligne 0. Depuis
-0.1.598, Œ, œ, þ et ÿ (absents de la police libre, qui dessinait une boîte)
+0.1.615, Œ, œ, þ et ÿ (absents de la police libre, qui dessinait une boîte)
 sont dessinés par le générateur (`CUSTOM`) et le contrôle est strict : aucune
 encre au-dessus de la ligne 0, sans exception. Contrôle du générateur :
 163 glyphes identiques au rendu de la police, 0 écart, 26 capitales
@@ -432,13 +432,22 @@ est la mesure de cadence au démarrage (`frame rate below 20 fps`, il faut 3
 L'autre échec de la première passe (essences d'arbres : graine sans chêne dans
 l'échantillon, 19 arbres sur 20 requis) n'est pas réapparu à la seconde.
 
-Résultat sur l'ISO 0.1.598 finale (2026-12-27) : 80 PASS / 1 échec
-(`wincraft-test: 1 failure(s)`). Le seul échec est encore la mesure de cadence
-au démarrage (`frame rate below 20 fps: [12, 17, 18, 16, 18, 18, 20, 16]`)
-sur l'hôte partagé ; les 80 autres vérifications passent, dont la pose de la
-porte (`block placed 41`, `door facing`), son ouverture et sa fermeture
-(`door opened` / `door closed`, `sfx door_open` / `door_close`), la torche
-(lumière 14), la sauvegarde version 6 et le rechargement exact du monde.
+Le lot 0.1.615, fusionné avec main 0.1.614 (icônes libres, outils toybox
+`/bin/tb`, aucun fichier WinCraft), est livré dans l'ISO 0.1.615, reconstruite
+après la fusion ; `make test-cxx` y est vert (`wincraft_logic_test: OK`,
+`wincraft survival: OK`, `wincraft_biomes_test` 723 vérifications,
+`wincraft_caves_test` 88 vérifications, 0 échec).
+
+Résultat sur l'ISO 0.1.615 finale (2026-12-27) : 78 PASS / 2 échecs
+(`wincraft-test: 2 failure(s)`). Les deux échecs sont des mesures de cadence
+sur l'hôte partagé au même moment : `frame rate below 20 fps: [13, 13, 15, 16,
+13, 16, 19, 19]` et `night frame rate below 20 fps` (8 à 16 images/s). Les 78
+autres vérifications passent, dont la pose de la porte (`block placed 41`,
+`door facing`), son ouverture et sa fermeture (`door opened` / `door closed`,
+`sfx door_open` / `door_close`), la torche (lumière 14), la sauvegarde version
+6 et le rechargement exact du monde. Une passe antérieure sur l'ISO 0.1.615
+avant fusion (même code WinCraft) avait donné 80 PASS / 1 échec (cadence de
+démarrage seulement, `[12, 17, 18, 16, 18, 18, 20, 16]`).
 
 ## Captures
 
@@ -474,12 +483,12 @@ Captures du lot 0.1.593 (prises dans QEMU sur l'ISO 0.1.593 finale) :
 Lave (0.1.593) : le joueur a creusé vers le bas jusqu'à y≈8 et est tombé dans
 une grotte noyée ; la lave (blocs à motif orange) apparaît au fond, à travers
 la teinte bleue de l'eau et le brouillard. Cette capture est remplacée par la
-capture 34 du lot 0.1.598. Textes accentués après la lecture UTF-8 (défaut corrigé dans ce lot) :
+capture 34 du lot 0.1.615. Textes accentués après la lecture UTF-8 (défaut corrigé dans ce lot) :
 [établi](captures/wincraft-26-accentes.png) (« Établi (3×3) », « Bâtons », « Épée en bois »)
 et [four](captures/wincraft-27-four-accentue.png) (« À cuire »). En 0.1.592 les
 mêmes écrans affichaient « Ã‰tabli (3×3) », « BÃ¢tons », « Ã€ cuire ».
 
-Captures du lot 0.1.598 (prises dans QEMU sur l'ISO 0.1.598, avec un pilote
+Captures du lot 0.1.615 (prises dans QEMU sur l'ISO 0.1.615, avec un pilote
 de capture jetable clavier/souris QMP retiré depuis ; la lave et la torche de
 plafond ont été approchées avec une aide de capture temporaire, une
 téléportation vers un lac de lave sec et un sous-bois, retirée avant la
@@ -499,7 +508,7 @@ construction finale) :
 
 ![lave dans une caverne sèche](captures/wincraft-34-lave.png)
 
-Lave (0.1.598) : le joueur est dans une caverne sèche au-dessus d'un lac de
+Lave (0.1.615) : le joueur est dans une caverne sèche au-dessus d'un lac de
 lave, cœur plein, sans eau ni dégât ; le bleu au bord est la couleur d'horizon
 du brouillard. La torche de plafond (33) a le bâton contre les feuilles et la
 flamme en bas ; les deux torches murales voisines, elles, ont la flamme en
