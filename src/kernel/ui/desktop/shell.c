@@ -3110,11 +3110,48 @@ static void dir_put_dec(char *buf, int *pos, unsigned long v, int cap)
     while (t > 0 && *pos < cap - 1) buf[(*pos)++] = tmp[--t];
 }
 
-static void dir_print_rows(char names[][64], unsigned long *sizes, int *dirs,
-                           int n, int bare, int wide, int upper_names)
+struct dir_ent {
+    char name[64];
+    unsigned long size;
+    int isdir;
+};
+
+/* Dynamic directory rows: the store has no 128-entry ceiling, so a listing
+ * must not stop counting or printing when it passes one. */
+static int dir_add(struct dir_ent **ents, int *n, int *cap, const char *name,
+                   int namelen, unsigned long size, int isdir)
+{
+    if (*n == *cap) {
+        int nc = *cap ? *cap * 2 : 64;
+        struct dir_ent *ne = kmalloc((size_t)nc * sizeof(*ne));
+        if (ne == NULL)
+            return -1;
+        for (int i = 0; i < *n; i++)
+            ne[i] = (*ents)[i];
+        if (*ents != NULL)
+            kfree(*ents);
+        *ents = ne;
+        *cap = nc;
+    }
+    struct dir_ent *e = &(*ents)[*n];
+    int k = 0;
+    if (namelen < 0) {
+        while (name[k] && k < 63) { e->name[k] = name[k]; k++; }
+    } else {
+        while (k < namelen && k < 63) { e->name[k] = name[k]; k++; }
+    }
+    e->name[k] = '\0';
+    e->size = size;
+    e->isdir = isdir;
+    (*n)++;
+    return 0;
+}
+
+static void dir_print_rows(struct dir_ent *ents, int n, int bare, int wide,
+                           int upper_names)
 {
     if (bare) {
-        for (int i = 0; i < n; i++) put_line(names[i]);
+        for (int i = 0; i < n; i++) put_line(ents[i].name);
         return;
     }
     if (wide) {
@@ -3122,7 +3159,7 @@ static void dir_print_rows(char names[][64], unsigned long *sizes, int *dirs,
         for (int i = 0; i < n; i += 2) {
             char row[SHELL_COLS + 1]; int r = 0;
             for (int c = 0; c < 2 && i + c < n; c++) {
-                const char *nm = names[i + c];
+                const char *nm = ents[i + c].name;
                 int col = 0;
                 for (int k = 0; nm[k] && col < 28; k++) {
                     char ch = nm[k];
@@ -3139,17 +3176,17 @@ static void dir_print_rows(char names[][64], unsigned long *sizes, int *dirs,
     for (int i = 0; i < n; i++) {
         char row[SHELL_COLS + 1]; int r = 0;
         row[r++] = ' '; row[r++] = ' ';
-        for (int k = 0; names[i][k] && r < SHELL_COLS - 12; k++) {
-            char ch = names[i][k];
+        for (int k = 0; ents[i].name[k] && r < SHELL_COLS - 12; k++) {
+            char ch = ents[i].name[k];
             if (upper_names && ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
             row[r++] = ch;
         }
         while (r < SHELL_COLS - 12) row[r++] = ' ';
-        if (dirs[i]) {
+        if (ents[i].isdir) {
             const char *d = "<DIR>";
             for (int k = 0; d[k] && r < SHELL_COLS; k++) row[r++] = d[k];
         } else {
-            dir_put_dec(row, &r, sizes[i], SHELL_COLS);
+            dir_put_dec(row, &r, ents[i].size, SHELL_COLS);
         }
         row[r] = '\0';
         put_line(row);
@@ -3181,9 +3218,8 @@ static void cmd_dir2(int argc, const char *const *argv)
     char optbuf[16];
     dir_opts_text(optbuf, sizeof optbuf, bare, all, wide);
 
-    char names[128][64];
-    unsigned long sizes[128];
-    int dirs[128];
+    struct dir_ent *ents = NULL;
+    int cap = 0;
     int n = 0;
     unsigned long bytes = 0;
 
@@ -3202,18 +3238,14 @@ static void cmd_dir2(int argc, const char *const *argv)
                 if (vfs_dirent(i, &de) != 0) break;
                 if (de.namelen == 0) continue;
                 if (!all && (de.flags & WC_ENTRY_HIDDEN)) continue;
-                if (n < 128) {
-                    int k = 0;
-                    for (; de.name[k] && k < 63; k++) names[n][k] = de.name[k];
-                    names[n][k] = '\0';
-                    sizes[n] = (unsigned long)de.size;
-                    dirs[n] = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
-                    n++;
-                }
+                if (dir_add(&ents, &n, &cap, de.name, (int)de.namelen,
+                            (unsigned long)de.size,
+                            (de.flags & WC_ENTRY_DIR) ? 1 : 0) != 0)
+                    break;
                 bytes += (unsigned long)de.size;
             }
             if (!bare) put_line("FICHIERS - STOCKAGE TEMPORAIRE PUIS ARCHIVE:");
-            dir_print_rows(names, sizes, dirs, n, bare, wide, !bare);
+            dir_print_rows(ents, n, bare, wide, !bare);
             if (!bare) dir_total_line(n, bytes);
             if (has_opts) {
                 serial_write("shell: dir ");
@@ -3230,6 +3262,7 @@ static void cmd_dir2(int argc, const char *const *argv)
                 serial_write_dec((uint64_t)bytes);
                 serial_write(" bytes in the file layer\n");
             }
+            if (ents != NULL) kfree(ents);
             shell_set_errorlevel(0);
             return;
         }
@@ -3270,15 +3303,15 @@ static void cmd_dir2(int argc, const char *const *argv)
         for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
             if (strcmp(de.name, path) != 0) continue;
             if (!all && (de.flags & WC_ENTRY_HIDDEN)) break;
-            int k = 0;
-            for (; de.name[k] && k < 63; k++) names[0][k] = de.name[k];
-            names[0][k] = '\0';
-            sizes[0] = (unsigned long)de.size;
-            dirs[0] = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
-            n = 1; bytes = (unsigned long)de.size;
+            if (dir_add(&ents, &n, &cap, de.name, (int)de.namelen,
+                        (unsigned long)de.size,
+                        (de.flags & WC_ENTRY_DIR) ? 1 : 0) != 0)
+                break;
+            bytes = (unsigned long)de.size;
             break;
         }
         if (n == 0) {
+            if (ents != NULL) kfree(ents);
             put_line("FICHIER INTROUVABLE.");
             serial_write("shell: dir refused - no such path ");
             serial_write(path);
@@ -3303,19 +3336,14 @@ static void cmd_dir2(int argc, const char *const *argv)
             for (const char *q = rest; *q; q++) if (*q == '/') { nested = 1; break; }
             if (nested) continue;
             if (!all && (de.flags & WC_ENTRY_HIDDEN)) continue;
-            if (n < 128) {
-                int k = 0;
-                for (; rest[k] && k < 63; k++) names[n][k] = rest[k];
-                names[n][k] = '\0';
-                sizes[n] = (unsigned long)de.size;
-                dirs[n] = (de.flags & WC_ENTRY_DIR) ? 1 : 0;
-                n++;
-            }
+            if (dir_add(&ents, &n, &cap, rest, -1, (unsigned long)de.size,
+                        (de.flags & WC_ENTRY_DIR) ? 1 : 0) != 0)
+                break;
             bytes += (unsigned long)de.size;
         }
     }
     if (!bare) put_line("REPERTOIRE:");
-    dir_print_rows(names, sizes, dirs, n, bare, wide, 0);
+    dir_print_rows(ents, n, bare, wide, 0);
     if (!bare) dir_total_line(n, bytes);
     if (has_opts) {
         serial_write("shell: dir ");
@@ -3335,6 +3363,7 @@ static void cmd_dir2(int argc, const char *const *argv)
         serial_write_dec((uint64_t)bytes);
         serial_write(" bytes\n");
     }
+    if (ents != NULL) kfree(ents);
     shell_set_errorlevel(0);
 }
 
