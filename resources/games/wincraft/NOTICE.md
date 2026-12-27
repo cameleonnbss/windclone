@@ -37,6 +37,8 @@ Les tableaux C correspondants sont générés par `tools/assets/mkwctex.py` dans
   (`src/kernel/ui/games/wcmob_data.h`) : chaque partie du sprite est une face
   réelle de la peau (tête, corps, jambes, bras) copiée au plus proche voisin.
   Aucun dessin n'est refait.
+- `steve.png` (`entity/steve.png` du pack) fournit la face avant du bras droit
+  (4×12 texels, `wchand_arm` dans `wcmob_data.h`) pour la main du joueur.
 
 ## Sons : banques CC0 d'OpenGameArt
 

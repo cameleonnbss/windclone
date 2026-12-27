@@ -19,6 +19,11 @@ résumé des derniers lots repris de code libre.
   `src/kernel/ui/games/wincraft.c`. Chaque sprite est assemblé depuis les
   faces réelles de la peau (tête de face, corps, jambes, bras), copiées au
   plus proche voisin : aucun pixel n'est dessiné à la main.
+- Main du joueur : `resources/games/wincraft/mobs/steve.png` (peau
+  `entity/steve.png` du même pack Rosources, CC0 1.0) ; la face avant du bras
+  droit (4×12 texels : manche bleue puis peau) est copiée dans `wchand_arm`
+  (`wcmob_data.h`) par `tools/assets/mkwcmobs.py` et dessinée par
+  `wincraft_draw_hand()` de `src/kernel/ui/games/wincraft.c`.
 - Trailers de commit : `Co-authored-by: Richie Bendall (Rosources) <richiebendall@gmail.com>`.
 
 ## WinCraft : sons et ambiance CC0 d'OpenGameArt (0.1.621)

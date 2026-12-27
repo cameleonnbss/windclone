@@ -2492,29 +2492,24 @@ static void draw_held_cube(int cx, int cy, int s, int tile_top, int tile_side)
     }
 }
 
-/* Blocky arm coming in from the bottom-right corner, plus the held item. */
+/* Blocky arm coming in from the bottom-right corner, plus the held item.
+ * The arm is the real right arm of the pack's steve.png skin (4x12 texels:
+ * blue sleeve on the shoulder side, skin toward the hand), sampled texel by
+ * texel with gfx_fill runs: one run per texel of the arm width. */
 void wincraft_draw_hand(int x, int y, int w, int h, int item)
 {
-    int len = 150, thick = 118, sleeve = 58;
+    int len = 150;
     int right = x + w - 1, bot = y + h - 1;
     for (int dx = 0; dx < len; dx++) {
         int top = bot - 16 - (dx * 170) / len;
         int px = right - dx;
-        int r = 198, g = 152, b = 116;
-        if (dx > len - thick) {                 /* left, shaded side of the arm */
-            int k = len - dx;
-            r -= k / 2; g -= k / 2; b -= k / 2;
-        }
-        if (dx <= 3) { r -= 60; g -= 48; b -= 38; }
-        if (dx == len - 1) { r = 96; g = 70; b = 52; }
-        gfx_fill(px, top, 1, bot - top + 1, gfx_rgb((uint8_t)r, (uint8_t)g, (uint8_t)b));
-        /* shirt sleeve over the lower part of the arm, near the body */
-        if (dx < thick) {
-            int yy = bot - sleeve;
-            int sr = 58, sg = 116, sb = 160;
-            if (dx > thick - 10) { sr -= 20; sg -= 24; sb -= 24; }
-            if (dx <= 3) { sr -= 26; sg -= 22; sb -= 20; }
-            gfx_fill(px, yy, 1, bot - yy + 1, gfx_rgb((uint8_t)sr, (uint8_t)sg, (uint8_t)sb));
+        int span = bot - top + 1;
+        int tv = dx * WCHAND_ARM_H / len;       /* 0 = sleeve, 11 = hand */
+        for (int k = 0; k < WCHAND_ARM_W; k++) {
+            int ya = top + span * k / WCHAND_ARM_W;
+            int yb = top + span * (k + 1) / WCHAND_ARM_W;
+            if (yb > ya)
+                gfx_fill(px, ya, 1, yb - ya, wchand_arm[tv * WCHAND_ARM_W + k]);
         }
     }
     if (item <= 0) return;
