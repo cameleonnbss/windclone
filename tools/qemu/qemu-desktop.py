@@ -13003,7 +13003,7 @@ def run_browsercookies_scenario(iso, shot=None):
             txt1 = open(log1, errors="replace").read()
             if "Secure transmis: non" not in txt1:
                 raise SystemExit("browsercookies: secure cookie reached the HTTP page")
-            if "Mot de passe:" not in txt1 or "**********" not in txt1:
+            if "Mot de passe:" not in txt1 or "motdepasse" in txt1:
                 raise SystemExit("browsercookies: password field was not masked")
             if "Portee recue: oui" not in txt1:
                 raise SystemExit("browsercookies: /bienvenue did not receive its path cookie")
