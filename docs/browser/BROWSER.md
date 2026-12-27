@@ -249,6 +249,13 @@ persistants, formulaires POST, historique et favoris persistants dans
     Google : seule la page de consentement (« Avant d'acceder a la recherche
     Google ») s'affiche ; la recherche elle-meme exige JavaScript (page
     « Activez JavaScript pour utiliser la recherche ») et n'est pas rendue.
+
+- 0.1.641 (correctif CI) : le scenario `browserjs` echouait en boucle sur main
+  (`serial never said browser: title Grande Page 600K`). La page geante de
+  620 Kio depassait l'arene gumbo avant que le titre soit journalise ; le
+  navigateur s'arretait dans l'analyse HTML. `g_build_dom()` garde gumbo
+  jusqu'a 480 Kio (Wikipedia 400 Kio passe) et bascule sur l'analyseur simple
+  au-dela, ce qui rend la page geante et rend le job `iso` vert.
   - Ce qui reste casse : bord gauche des pages sous le rail Edge de 34 px
     (titres et libelles commences coupes) ; pas de grille CSS (sur Wikipedia
     barre laterale, sommaire et infobox s'empilent avant l'article, il faut

@@ -4791,10 +4791,21 @@ static void g_gumbo_walk(const GumboNode *node, int par, int depth, int no_text)
     }
 }
 
+/* Gumbo's bump arena is 5.5 MiB and the browser must stay under the kernel's
+ * 64 MiB per-process limit; a 400 KiB Wikipedia page already uses 4.6 MiB.
+ * Very large pages (the 600 KiB browserjs page, generated HTML) would exhaust
+ * the arena inside the parser and kill the browser before it logs the title.
+ * Keep them on the simple parser instead of risking an allocation failure. */
+#define GUMBO_INPUT_MAX (480u * 1024u)
+
 static void g_build_dom(const char *s, int len)
 {
     int fseq = 0;
     g_dom_gumbo = 0;
+    if ((unsigned)len > GUMBO_INPUT_MAX) {
+        g_build_dom_legacy(s, len);
+        return;
+    }
     wc_gumbo_reset();
     GumboOptions opts = kGumboDefaultOptions;
     opts.allocator = wc_gumbo_alloc;
