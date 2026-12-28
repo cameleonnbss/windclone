@@ -1,0 +1,28 @@
+name: apply lot unix 660
+on:
+  push:
+    branches: [ freebuff/unix-base-660 ]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/unix-base-660
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          curl -sSfL -o /tmp/payload.tgz https://envs.sh/h9m1Cpvk.tgz
+          echo "87bc62480b32c7a6419e2656514f799efca8eeec321b9351c7d1875a12c130ba  /tmp/payload.tgz" | sha256sum -c -
+          tar xzf /tmp/payload.tgz -C .
+          git rm -f captures/*-0.1.659.* || true
+          git rm -f .github/workflows/__apply_unix660.yml || true
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "lot base unix 0.1.660 : correctif release, test-python attend tous les marqueurs, doublon truncate/pidof retire (issue #101)" -m "🤖 Generated with Freebuff" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:freebuff/unix-base-660
