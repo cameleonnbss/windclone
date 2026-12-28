@@ -454,3 +454,34 @@ redimensionnement de sélection ; Retourner H/V efface la sélection courante.
 - Parametres : navigation reelle sur Systeme, Personnalisation, Reseau, Comptes, Applications, Mises a jour et Confidentialite dans `w11fid2`. Les reglages s'appliquent : accent violet (`wm: accent 3`), taille d'icones 2 (persistee apres redemarrage), nouvel interrupteur Confidentialite « Enregistrer les cookies » qui bloque reellement `Set-Cookie` et l'en-tete `Cookie` dans `http.c`, efface les cookies existants et persiste (marqueur `/privacy_cookies_off`, deuxieme demarrage : `privacy_cookies=0`). Captures `captures/w11-661-parametres-*.png`.
 - Explorateur : barre d'adresse (`C:/Users/user/Documents/Lot661` -> `wm: explorer address docs/Lot661`), copier/coller (`wm: explorer paste ... alpha - Copie.txt`), renommage (`alpha.txt -> renomme.txt`), nouveau dossier (`Dossier661`), suppression vers Corbeille (`wm: explorer recycle ...`), vue Corbeille et restauration (`trash: restore selected ok=1`). Captures `captures/w11-661-explorateur.png`, `captures/w11-661-corbeille.png`.
 - Limites honnetes : le flou pleine surface est un flou local en espace d'ecran sur le fond d'ecran (pas un flou gaussien lineaire ni un echantillonnage des autres fenetres) ; les reglages deja presents restent ceux de main et seule la Confidentialite recoit un nouveau reglage persistant ; l'accent applique immediatement n'a pas ete verifie persistant par le scenario `w11fid2` (le scenario historique `settings` echoue sur ce point sur cette base main 0.1.660).
+
+
+## Lot applis Windows 11 — Barre des tâches, pastille de recherche (0.1.667, issue #82)
+
+La barre des tâches existante (Widgets, notifications, horloge RTC, zone de
+notification, aperçus réels au survol) est conservée et complétée par la
+**barre de recherche Windows 11** : une pastille arrondie de 160 px avec la
+loupe et le texte « Rechercher » (i18n fr/en, clé `search`) remplace le
+simple bouton icône de 44 px. La largeur entre dans le calcul du groupe
+centré (`taskbar_group_x`), les cibles de clic (`task_button_at`,
+`tb_button_index_from_mx`) et le rendu lisent les mêmes constantes, et
+`wm: start x N` continue de publier la position réelle du groupe. Le harnais
+`tools/qemu/qemu-desktop.py` applique la même géométrie (`tb_group_w`,
+`tb_first_app_off`, `tb_search_pill_x`).
+
+Preuve QEMU sur l'ISO 0.1.667 : `w11fid` (pastille cliquée → `wm: search
+opened`, saisie « note » filtrant sur Bloc-notes et fichiers, capture,
+Échap → `wm: search closed`, en plus de Mica/Acrylique, menu bureau, Widgets
+et aperçu au survol), `lot44keys` (Alt+Tab, Win+D, Win+E, Ctrl+Shift+Esc,
+Win+L) et `taskbarclock` (clic droit horloge → Ajuster la date et l'heure,
+clic droit volume → mélangeur par application) verts. `make` et
+`make test-cxx` verts.
+
+Limites honnêtes : la recherche filtre cinq applications fixes, les pages de
+Paramètres et les fichiers du VFS (pas toute l'archive du menu Démarrer) ;
+Widgets affiche la ville météo configurée « hors ligne » et un agenda vide
+(aucun bulletin réseau ni magasin d'événements) ; le panneau de recherche
+garde sa présentation 420×320 existante.
+
+Captures réelles : `captures/w11-82-widgets.png`,
+`captures/w11-82-recherche.png`, `captures/w11-82-apercu.png`.

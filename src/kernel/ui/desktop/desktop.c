@@ -379,6 +379,7 @@ static void toggle_show_desktop(void);
 static int task_button_at(int mx, int my, int W, int H);
 static void taskbar_ini_save(void);
 static int taskbar_group_x(int W);
+static int taskbar_first_app_x(int W);
 /* Defined with the context menu below; the menu's own row actions and the
  * title-bar close button both go through it. */
 static void close_window(int id);
@@ -4070,6 +4071,9 @@ static void draw_switcher(int W, int H)
 
 #define TB_BTN 44
 #define TB_GAP 2
+/* Windows 11 taskbar search box: a pill with the magnifier and the placeholder
+ * text, wider than a plain icon button. */
+#define TB_SEARCH_W 160
 
 /* v0.1.74: Windows 11 centres its icons. The Start button is part of the same
  * centred group, so opening a window shifts the group by half a button - the
@@ -4199,7 +4203,7 @@ static int tb_button_index_from_mx(int mx, int W)
     struct tb_btn btns[TB_ORD_MAX + TB_APP_MAX];
     int nb = tb_collect_buttons(btns, TB_ORD_MAX + TB_APP_MAX);
     if (nb <= 0) return -1;
-    int x0 = taskbar_group_x(W) + 3 * (TB_BTN + TB_GAP);
+    int x0 = taskbar_first_app_x(W);
     int step = TB_BTN + TB_GAP;
     int idx = (mx - x0) / step;
     if (idx < 0) idx = 0;
@@ -4335,9 +4339,9 @@ static int taskbar_open_count(void)
 static int taskbar_group_x(int W)
 {
     int n = taskbar_open_count();
-    /* Three fixed buttons (Start, Search, Task View) plus every pinned or
-     * running window button; the whole group is centred as one block. */
-    int group = TB_BTN * (n + 3) + TB_GAP * (n + 2);
+    /* Start, the search pill and Task View, plus every pinned or running
+     * window button; the whole group is centred as one block. */
+    int group = TB_BTN * (n + 2) + TB_SEARCH_W + TB_GAP * (n + 2);
     int x = (W - group) / 2;
     if (x < 8) x = 8;
 
@@ -4353,6 +4357,14 @@ static int taskbar_group_x(int W)
         serial_write("\n");
     }
     return x;
+}
+
+/* Left edge of the first pinned/running window button: Start, search pill and
+ * Task View each add their width plus one gap before it. */
+static int taskbar_first_app_x(int W)
+{
+    return taskbar_group_x(W) + TB_BTN + TB_GAP + TB_SEARCH_W + TB_GAP
+           + TB_BTN + TB_GAP;
 }
 
 /* --- stopwatch (daily-life app) ----------------------------------------
@@ -4820,15 +4832,21 @@ static void draw_taskbar(int W, int H)
     draw_logo(x + 12, y + 14, 9, 2, C_ACCENT_DEEP);
     x += TB_BTN + TB_GAP;
 
-    /* Search button. */
-    int search_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
+    /* Search pill: a rounded field with the magnifier and the placeholder,
+     * the way Windows 11 lays out its taskbar search box. */
+    int search_hot = (mx >= x && mx < x + TB_SEARCH_W && my >= y && my < H);
     if (search_open || search_hot)
-        gfx_round_rect(x + 4, y + 6, TB_BTN - 8, TB_BTN - 8, 6, C_HOVER);
+        gfx_round_rect(x + 4, y + 6, TB_SEARCH_W - 8, TB_BTN - 8,
+                       (TB_BTN - 8) / 2, C_HOVER);
+    else
+        gfx_round_blend_rect(x + 4, y + 6, TB_SEARCH_W - 8, TB_BTN - 8,
+                             (TB_BTN - 8) / 2, C_WHITE, ui_theme ? 20 : 26);
     /* Magnifying glass. */
     gfx_round_rect(x + 13, y + 13, 10, 10, 5, C_INK);
     gfx_round_rect(x + 15, y + 15, 6, 6, 3, C_TASKBAR);
     gfx_round_rect(x + 21, y + 21, 6, 2, 1, C_INK);
-    x += TB_BTN + TB_GAP;
+    gfx_text_ui(x + 34, y + (TB_BTN - 16) / 2, tr("search"), C_MUTED);
+    x += TB_SEARCH_W + TB_GAP;
 
     /* Task View button. */
     int tv_hot = (mx >= x && mx < x + TB_BTN && my >= y && my < H);
@@ -10691,9 +10709,9 @@ static int task_button_at(int mx, int my, int W, int H)
     if (mx >= x && mx < x + TB_BTN)
         return -1;  /* Start button */
     x += TB_BTN + TB_GAP;
-    if (mx >= x && mx < x + TB_BTN)
-        return -4;  /* Search button */
-    x += TB_BTN + TB_GAP;
+    if (mx >= x && mx < x + TB_SEARCH_W)
+        return -4;  /* Search pill */
+    x += TB_SEARCH_W + TB_GAP;
     if (mx >= x && mx < x + TB_BTN)
         return -3;  /* Task View button */
     x += TB_BTN + TB_GAP;

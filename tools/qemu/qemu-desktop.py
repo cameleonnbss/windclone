@@ -1376,6 +1376,30 @@ def title_button(rect, which):
 
 
 TB_BTN, TB_GAP = 44, 2
+# The Windows 11 taskbar search box is a pill, not a 44 px icon button.
+TB_SEARCH_W = 160
+
+
+def tb_group_w(count):
+    """Width of the centred taskbar group: Start + search pill + Task View +
+    `count` pinned/running window buttons."""
+    return TB_BTN * (count + 2) + TB_SEARCH_W + TB_GAP * (count + 2)
+
+
+def tb_first_app_off():
+    """Offset from the group's left edge to the first window button."""
+    return TB_BTN + TB_GAP + TB_SEARCH_W + TB_GAP + TB_BTN + TB_GAP
+
+
+def tb_search_pill_x():
+    """Centre x of the taskbar search pill, from the kernel's own start x."""
+    x = max(8, (screen_w() - tb_group_w(0)) // 2)
+    try:
+        for m in re.finditer(r"wm: start x (\d+)", read_log()):
+            x = int(m.group(1))
+    except OSError:
+        pass
+    return x + TB_BTN + TB_GAP + TB_SEARCH_W // 2
 
 
 def screen_w():
@@ -1401,7 +1425,7 @@ def start_button_x():
     the last such line is where the button is now. The fallback is the boot
     layout (status + terminal open) so a boot log without the line still runs.
     """
-    x = max(8, (screen_w() - (TB_BTN * 3 + TB_GAP * 2)) // 2)
+    x = max(8, (screen_w() - tb_group_w(0)) // 2)
     try:
         for m in re.finditer(r"wm: start x (\d+)", read_log()):
             x = int(m.group(1))
@@ -1427,10 +1451,10 @@ def task_button_x(slot, count):
     """Centre x of the `slot`-th taskbar button; buttons follow wins[] order
     for every window that is open, so the terminal is not the first one. The
     group is centred and the Start button is its first member."""
-    # Start, Search and Task View come before the window buttons.
-    group = TB_BTN * (count + 3) + TB_GAP * (count + 2)
+    # Start, the search pill and Task View come before the window buttons.
+    group = tb_group_w(count)
     x = max(8, (screen_w() - group) // 2)
-    return x + (TB_BTN + TB_GAP) * (slot + 3) + TB_BTN // 2
+    return x + tb_first_app_off() + (TB_BTN + TB_GAP) * slot + TB_BTN // 2
 
 
 def wait_login_or_desktop(mark, timeout=15.0):
@@ -4431,7 +4455,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(578, 95)                      # + Nouveau
         wait_serial_after(mark, r"wm: virtual desktop created")
         wait_serial_after(mark, r"wm: virtual desktop current 2")
-        wait_serial_after(mark, r"wm: start x 444")   # empty desktop: 3 buttons only
+        wait_serial_after(mark, r"wm: start x 386")   # empty desktop: Start + search pill + Task View
         mark2 = len(read_log())
         mon.key("meta_l-tab")
         wait_serial_after(mark2, r"wm: task view opened")
@@ -4440,7 +4464,7 @@ def scenario_actions(sc, mon, W, H):
         mon.click(380, 95)
         wait_serial_after(mark2, r"wm: virtual desktop switched")
         wait_serial_after(mark2, r"wm: virtual desktop current 1")
-        wait_serial_after(mark2, r"wm: start x 398")
+        wait_serial_after(mark2, r"wm: start x 340")
 
     elif sc == "snapz":
         # Win+Z picks snap layouts for the focused window: left half, right
@@ -14078,7 +14102,7 @@ def run_securedesktop_scenario(iso, shot=None):
 def _start_search_note(mon, log, W, H, query="note"):
     txt = open(log, errors="replace").read()
     xs = re.findall(r"wm: start x (\d+)", txt)
-    gx = int(xs[-1]) if xs else max(8, (W - (TB_BTN * 3 + TB_GAP * 2)) // 2)
+    gx = int(xs[-1]) if xs else max(8, (W - tb_group_w(0)) // 2)
     mon.click(gx + TB_BTN // 2, H - TASKBAR_H + 22)
     _settings_wait(log, r"wm: start menu opened", 20)
     mon.type_text(query)
@@ -14155,8 +14179,8 @@ def run_pinbar_scenario(iso, shot=None):
         time.sleep(0.6)
         mon2.shot("/tmp/wc-pinbar-redemarrage.png")
         m = re.search(r"wm: start x (\d+)", open(log2, errors="replace").read())
-        gx = int(m.group(1)) if m else max(8, (W2 - (TB_BTN * 3 + TB_GAP * 2)) // 2)
-        app_x = gx + (TB_BTN + TB_GAP) * 3 + TB_BTN // 2
+        gx = int(m.group(1)) if m else max(8, (W2 - tb_group_w(0)) // 2)
+        app_x = gx + tb_first_app_off() + TB_BTN // 2
         mon2.click(app_x, H2 - TASKBAR_H + 22)
         _settings_wait(log2, r"wm: taskbar app launch note", 20)
         _settings_wait(log2, r"wm: note opened via shell", 20)
@@ -14337,7 +14361,7 @@ def run_taskthumb_scenario(iso, shot=None):
         _settings_wait(log, r"wm: window group", 20)
         time.sleep(0.5)
         sx, _ = _wc_start_button(log, H)
-        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_x = sx + tb_first_app_off()
         tb_y = H - TASKBAR_H + 22
         mark = _log_size(log)
         mon.move_to(tb_x, tb_y)
@@ -14885,7 +14909,7 @@ def run_sound_scenario(iso, shot=None):
 
 
 def _wc_start_button(log, H):
-    x = 444
+    x = 386
     try:
         for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
             x = int(m.group(1))
@@ -16289,7 +16313,7 @@ def run_taskbtnmenu_scenario(iso, shot=None):
         _settings_wait(log, r"wm: explorer opened", 30)
         time.sleep(4.6)
         sx, _ = _wc_start_button(log, H)
-        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_x = sx + tb_first_app_off()
         tb_y = H - TASKBAR_H + 22
         mark = _log_size(log)
         mon.right_click(tb_x, tb_y)
@@ -16795,7 +16819,7 @@ def run_tasktooltip_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(3.0)
         sx, _ = _wc_start_button(log, H)
-        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_x = sx + tb_first_app_off()
         tb_y = H - TASKBAR_H + 22
         mark = _log_size(log)
         mon.move_to(tb_x, tb_y)
@@ -16833,7 +16857,7 @@ def run_taskgroup_scenario(iso, shot=None):
         mon.click(*title_button((tx, ty, tw, TERM_H), 2))
         time.sleep(0.5)
         sx, _ = _wc_start_button(log, H)
-        tb_x = sx + (TB_BTN + TB_GAP) * 3
+        tb_x = sx + tb_first_app_off()
         tb_y = H - TASKBAR_H + 22
         mark = _log_size(log)
         mon.right_click(tb_x, tb_y)
@@ -16969,7 +16993,7 @@ def run_taskbarauto_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: taskbar buttons win:\d+ win:\d+", 20)
         time.sleep(0.3)
         sx, _ = _wc_start_button(log, H)
-        x0 = sx + (TB_BTN + TB_GAP) * 3
+        x0 = sx + tb_first_app_off()
         tby = H - TASKBAR_H + 22
         mark = _log_size(log)
         mon.drag(x0, tby, TB_BTN + TB_GAP, 0)
@@ -24284,7 +24308,7 @@ def run_jumplist_scenario(iso, shot=None):
         mon.key("ret")
         _settings_wait_after(log1, mark, r"wm: notewin opened /docs/lisez-moi\.txt \d+ bytes", 20)
         time.sleep(0.4)
-        tb_x = max(8, (W - (TB_BTN * 4 + TB_GAP * 3)) // 2) + (TB_BTN + TB_GAP) * 3 + TB_BTN // 2
+        tb_x = max(8, (W - tb_group_w(1)) // 2) + tb_first_app_off() + TB_BTN // 2
         tb_y = H - TASKBAR_H + 22
         recents = 2                            # notes.txt + /docs/lisez-moi.txt
         mh = 26 + (recents + 1) * 24 + 2 * 24 + 6
@@ -24326,8 +24350,8 @@ def run_jumplist_scenario(iso, shot=None):
         _wc_clean_desktop(mon2, W2, H2)
         time.sleep(0.4)
         xs = re.findall(r"wm: start x (\d+)", open(log2, errors="replace").read())
-        gx = int(xs[-1]) if xs else max(8, (W2 - (TB_BTN * 4 + TB_GAP * 3)) // 2)
-        tb_x = gx + (TB_BTN + TB_GAP) * 3 + TB_BTN // 2
+        gx = int(xs[-1]) if xs else max(8, (W2 - tb_group_w(1)) // 2)
+        tb_x = gx + tb_first_app_off() + TB_BTN // 2
         tb_y = H2 - TASKBAR_H + 22
         mark = _log_size(log2)
         mon2.right_click(tb_x, tb_y)
@@ -29953,14 +29977,26 @@ def run_w11fid_scenario(iso, shot=None):
         for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
             sx = int(m.group(1))
         mark = _log_size(log)
-        mon.move_to(sx + 3 * (TB_BTN + TB_GAP) + TB_BTN // 2, H - TASKBAR_H + 24)
+        mon.move_to(sx + tb_first_app_off() + TB_BTN // 2, H - TASKBAR_H + 24)
         _settings_wait_after(log, mark, r"wm: tasktip show", 20)
         _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-w11fid-preview.png")
+        # Taskbar search pill: a click opens the search flyout where the
+        # magnifier used to be, typing filters and Escape closes it.
+        mark = _log_size(log)
+        mon.click(tb_search_pill_x(), H - TASKBAR_H + 24)
+        _settings_wait_after(log, mark, r"wm: search opened", 20)
+        time.sleep(0.3)
+        mon.type_text("note")
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-w11fid-search.png")
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: search closed", 20)
+        time.sleep(0.2)
     finally:
         _wc_close(proc, mon)
-    print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches")
+    print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches, pastille de recherche ouverte et fermee")
 
 
 def main():
