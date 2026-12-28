@@ -37,6 +37,13 @@ dans `tools/assets/mkicons.py`, icône du bureau, entrée du menu Démarrer, com
 `world[128*64*128]` ; génération par graine : bruit 2D pour les collines, bruit
 3D pour les grottes, minerais par profondeur, arbres, sable, eau, neige, glace,
 cactus, fleurs, herbe haute.
+Monde infini par graine : ces tableaux sont une fenêtre de 128×64×128 blocs
+sur un monde sans fin. Quand le joueur approche d'un bord (40 blocs), la
+fenêtre glisse de 16 blocs ; la bande qui entre est générée depuis la graine
+en coordonnées absolues (bruit, arbres, grottes, minerais identiques où que
+soit la fenêtre), une ligne de colonnes par image à l'avance dans les colonnes
+qui vont sortir, puis copiée au nouvel bord. Les modifications sont gardées en
+coordonnées absolues et réappliquées.
 
 ### 3. Rendu 3D
 Raycast DDA en Q16.16, tampon 96×72 étiré par le bureau, atlas de 45 tuiles
@@ -98,8 +105,10 @@ durée par type), jouée à l'apparition et à chaque dégât reçu
 (`wincraft: sfx mob_<nom>`).
 
 ### 12. Sauvegarde, options, menu titre
-`/Users/user/WinCraft/world.wcd` (magie `0x32574357`, graine, heure, joueur,
-inventaire, coffre, blocs modifiés), `options.ini`, menu titre (Solo / Options
+`/Users/user/WinCraft/world.wcd` (magie `0x32574357`, version 7 : graine,
+heure, origine de la fenêtre, point d'apparition absolu, joueur, inventaire,
+coffre, blocs modifiés en coordonnées absolues avec orientation des portes),
+`options.ini`, menu titre (Solo / Options
 / Quitter + splash jaune), pause, options depuis le titre et la pause. Le
 panorama 512×256 du menu titre est peint par programme et défile en continu
 derrière le menu.

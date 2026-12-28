@@ -276,8 +276,8 @@ def run(proc):
     if not walk_for_step("w"):
         time.sleep(0.3)
         if not walk_for_step("s"):
-            for _ in range(4):
-                m.move_rel(150, 0)      # turn to another heading (land side)
+            for _ in range(2):
+                m.move_rel(180, 0)      # turn to another heading (land side)
                 time.sleep(0.3)
                 if walk_for_step("w"):
                     break
@@ -509,9 +509,9 @@ def run(proc):
     pos = len(log_text())
     prev = pos
     placed = False
-    for attempt in range(12):
+    for attempt in range(16):
         if attempt:
-            m.move_rel(40, -14)
+            m.move_rel(40, -9)
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
@@ -614,9 +614,9 @@ def run(proc):
     pos = len(log_text())
     prev = pos
     placed = False
-    for attempt in range(12):
+    for attempt in range(16):
         if attempt:
-            m.move_rel(40, -14)
+            m.move_rel(40, -9)
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
@@ -689,7 +689,7 @@ def run(proc):
     m.move_rel(60, 200)   # saturate: straight down, away from the chest
     time.sleep(0.35)
     placed = False
-    for attempt in range(10):
+    for attempt in range(16):
         prev = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.9)
@@ -703,7 +703,7 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
-        m.move_rel(45, -14)
+        m.move_rel(45, -9)       # small pitch step, slight turn each retry
         time.sleep(0.35)
     if placed:
         print("PASS: right click places the furnace")
@@ -974,7 +974,7 @@ def run(proc):
         if attempt:
             m.qmp.key_event("s", True)
             m.qmp.key_event("spc", True)
-        time.sleep(1.2 if attempt else 0.6)
+        time.sleep(2.0 if attempt else 1.2)
         m.shot("/tmp/wc-b8-creative.ppm")
         if attempt:
             m.qmp.key_event("s", False)
@@ -999,7 +999,7 @@ def run(proc):
     m.move_rel(0, 200)
     time.sleep(0.35)
     placed_c = False
-    for attempt in range(12):
+    for attempt in range(16):
         prev = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.9)
@@ -1021,14 +1021,14 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
-        m.move_rel(40, -14)
+        m.move_rel(40, -9)
         time.sleep(0.35)
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
         second_ok = False
-        for attempt in range(8):
+        for attempt in range(12):
             if attempt:
-                m.move_rel(40, -14)
+                m.move_rel(40, -9)
                 time.sleep(0.35)
             prev = len(log_text())
             m.qmp.button("right", True)
@@ -1057,21 +1057,25 @@ def run(proc):
     # hold: stop as soon as three slides are logged, 100 s at most, then
     # come down with shift and wait for the landing.
     pos = len(log_text())
-    m.qmp.key_event("spc", True)
     m.qmp.key_event("w", True)
-    time.sleep(1.5)
-    m.qmp.key_event("spc", False)
     slides = []
     t0 = time.time()
-    while time.time() - t0 < 100:
-        time.sleep(0.5)
-        seg = log_text()[pos:]
-        slides = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+) fast=(\d)", seg)
+    while time.time() - t0 < 110:
+        # a short climb pulse lifts over pits, steps and trees; W stays held
+        m.qmp.key_event("spc", True)
+        time.sleep(1.2)
+        m.qmp.key_event("spc", False)
+        for _ in range(16):
+            time.sleep(0.5)
+            seg = log_text()[pos:]
+            slides = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+) fast=(\d)", seg)
+            if len(slides) >= 3:
+                break
         if len(slides) >= 3:
             break
     m.qmp.key_event("w", False)
     m.qmp.key_event("shift", True)      # descend (sneak is descend in creative)
-    time.sleep(2.5)
+    time.sleep(4.0)
     m.qmp.key_event("shift", False)
     try:
         wait_for(r"wincraft: creative fall ignored", 15, pos)

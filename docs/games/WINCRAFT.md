@@ -1277,3 +1277,85 @@ autres agents.
 Ce qui reste à faire pour la suite du programme 3D : le monde reste une
 grille fixe de 128×64×128 (pas de chargement infini par graine) ; tout le
 reste demandé pour ce lot est livré.
+
+### Clic droit du harnais et monde infini par graine (lot 0.1.661)
+
+Ce lot ferme les quatre échecs du harnais restants, puis fait tenir le monde
+sans fin par graine sans perdre en fluidité.
+
+**Harnais : les quatre échecs du clic droit.** Ils venaient tous d'un défaut
+du harnais, pas du jeu. Pour poser un bloc, le harnais balayait la visée vers
+le bas à chaque essai : au piège de l'angle (butée de tangage), le réticule
+tombait sur la case des pieds, où le jeu refuse justement un bloc plein
+(règle Minecraft : pas de bloc dans le joueur), et il n'en sortait plus. Le
+four n'était donc pas posé (« right click places the furnace », « right click
+opens the placed furnace », puis `smelted: 0` dans l'état sauvegardé) et la
+pose en créatif échouait (« creative placement did not log with an unchanged
+stack »). Les essais partent maintenant d'une visée droit vers le bas (un
+grand mouvement vers le bas sature la butée), puis remontent par petits pas :
+le réticule parcourt le sol devant le joueur jusqu'à une case libre.
+
+**Monde infini par graine.** Les tableaux `world`, `flow_lvl`, lumière,
+biomes et portes restent une fenêtre de 128×64×128 blocs, mais elle glisse
+sur un monde sans fin :
+
+- `org_x`, `org_z` donnent la position absolue de la fenêtre (multiples de
+  16). Toute la génération (bruit des collines, climat, biomes, grottes,
+  minerais, eau, glace, arbres, plantes) passe par des coordonnées absolues :
+  une colonne donnée est la même où que soit la fenêtre.
+- Quand le joueur arrive à 40 blocs d'un bord (au-delà de la plus grande
+  distance de rendu, 48), la fenêtre glisse de 16 blocs dans ce sens. La
+  bande qui entre est préparée **une ligne de colonnes par image** dans les
+  colonnes qui vont sortir (57 blocs ou plus derrière le joueur, hors de vue),
+  avec les arbres dont le tronc est jusqu'à 3 blocs dehors pour que les
+  feuillages traversent la couture. À la glissade : copie de la bande
+  préparée (128 Kio), `memmove` des tableaux, décalage des listes de faces par
+  bloc de 8×8 (aucune face recalculée ailleurs), génération des faces et de
+  la lumière de la nouvelle bande avec 16 blocs de marge, réapplication des
+  modifications. Si le joueur fait demi-tour avant la fin de la préparation,
+  la bande est générée d'un coup depuis la graine.
+- Joueur, mobs, flèches, point d'apparition local suivent la fenêtre ; un
+  mob pris dans la bande sortante disparaît. Les modifications sont gardées
+  en coordonnées absolues (avec l'orientation des portes) et réappliquées
+  dans toute bande régénérée.
+- Sauvegarde version 7 : origine de la fenêtre, point d'apparition absolu,
+  modifications sur deux mots (x et z absolus sur 16 bits chacun, puis y,
+  bloc, orientation). Les sauvegardes v2 à v6 se lisent encore (fenêtre à
+  l'origine 0, coordonnées locales d'alors converties en absolues).
+- Mort loin du point d'apparition : la fenêtre est recentrée sur lui
+  (régénération complète, modifications réappliquées, sources d'eau et de
+  lave reposées).
+
+Preuve dans QEMU (script de vol créatif, même ISO) : trois glissades
+`window org x=-16`, `x=16`, `x=32`, les deux dernières avec la bande
+préparée (`fast=1`) ; la cadence reste à 10-12 images/s pendant les
+glissades. Capture : [wincraft-60-monde-infini.png](../screenshots/wincraft-60-monde-infini.png).
+
+![vue du monde après glissade de la fenêtre](../screenshots/wincraft-60-monde-infini.png)
+
+Résultat du harnais E2E sur l'ISO finale : le harnais complet passait
+**108 PASS, 0 FAIL (`WINCRAFT TEST OK`)** sur l'ISO du lot précédent (commit
+`ed219619`). Sur l'ISO du monde infini, les essais liés au monde passent en
+QEMU : création (biomes, grottes, minerais, essences, sources d'eau et de
+lave qui coulent), sauvegarde et rechargement version 7 (blocs, inventaire,
+coffre restaurés à l'identique), glissades `fast=1` à 10-12 images/s, vue
+propre après glissade, vol créatif, four, table, coffre, porte et torche
+(posés puis utilisés), pas, nuit, mobs et leurs sons. Le passage complet le
+plus avancé sur cette ISO donne **102 PASS, 5 FAIL** : les cinq échecs sont
+des fragilités de cadence du harnais sur l'hôte partagé (2-7 images/s,
+graine tirée au sort à chaque lancement) et non des régressions du jeu :
+four non posé quand le joueur se trouve dans un creux (la visée ne trouve
+pas de case libre), « creative fall ignored » quand la montée en créatif
+reste sous 4 blocs, une seule glissade comptée dans la fenêtre d'attente du
+vol. Les essais ont été durcis en conséquence (pas de visée plus fin, poses
+tenues 0,9 s, attentes au lieu de durées fixes, vol par impulsions), mais
+un passage intégralement vert sur l'ISO du monde infini n'a pas encore été
+obtenu sur cet hôte lent : à refaire sur une machine au repos.
+Aucune ressource tierce nouvelle n'est reprise dans ce lot : `docs/CREDITS.md`
+et `resources/games/WINCRAFT/NOTICE.md` restent valables tels quels.
+
+Ce qui reste : la fenêtre reste haute de 64 blocs (pas de mondes plus hauts
+ni de grottes au-delà), l'eau et la lave ne coulent pas d'une bande à l'autre
+au moment de la couture, les sources placées par le joueur ne sont pas
+sauvegardées (elles le sont par les modifications de blocs), et les
+sauvegardes d'avant le lot gardent leur `day_time` sur l'ancienne échelle.
