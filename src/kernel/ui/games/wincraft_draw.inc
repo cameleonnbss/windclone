@@ -995,7 +995,8 @@ static void draw_door(int bx, int by, int bz, int kind)
  * pillow points to the head. Same z-test, light, fog and depth test as a
  * cube face. */
 static void draw_box_face(int bx, int by, int bz, int x0, int y0, int z0,
-                          int x1, int y1, int z1, int dir, int blk, int tex_rot)
+                          int x1, int y1, int z1, int dir, int blk, int tex_rot,
+                          int tile_force)
 {
     {
         int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
@@ -1003,7 +1004,8 @@ static void draw_box_face(int bx, int by, int bz, int x0, int y0, int z0,
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
     int tile;
-    if (dir == 2) tile = bdef[blk].top;
+    if (tile_force > 0) tile = tile_force;   /* bed legs: plain planks */
+    else if (dir == 2) tile = bdef[blk].top;
     else if (dir == 3) tile = bdef[blk].bottom;
     else tile = bdef[blk].side;
     r_tex = tex_atlas[tile];
@@ -1054,9 +1056,10 @@ static int box_covers(const int *b0, const int *b1, int n, int i, int a, int p, 
 }
 
 /* Slab, stairs and bed drawn as boxes in 1/16 block units: one box for a
- * slab or a bed, two for a stair (the half slab and the high quarter).
+ * slab, two for a stair (the half slab and the high quarter), five for a
+ * bed (the mattress on four corner legs, like the Minecraft bed model).
  * A face on the cell wall hides the neighbour cube face (face_transparent),
- * and the faces between the two stair boxes are skipped. */
+ * and the faces between two boxes of the same shape are skipped. */
 static void draw_shape(int bx, int by, int bz, int blk)
 {
     {
@@ -1064,7 +1067,7 @@ static void draw_shape(int bx, int by, int bz, int blk)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int b0[6], b1[6], n = 0, rot = 0;
+    int b0[18], b1[18], bt[5] = { 0, 0, 0, 0, 0 }, n = 0, rot = 0;
     if (is_slab(blk)) {
         int top = (blk - WC_B_SLAB_BASE) & 1;
         b0[0] = 0; b0[1] = top ? 8 : 0; b0[2] = 0;
@@ -1083,12 +1086,19 @@ static void draw_shape(int bx, int by, int bz, int blk)
         n = 2;
     } else if (is_bed(blk)) {
         int k = blk - WC_B_BED_BASE, f = k >> 1;
-        /* the mattress: 9/16 high, full cell; the top texture turns so the
-         * pillow band (head, T_BED_TOP) or the foot band (T_BED_FOOT) ends
-         * on the facing side */
-        b0[0] = 0; b0[1] = 0; b0[2] = 0;
-        b1[0] = 16; b1[1] = 9; b1[2] = 16;
-        n = 1;
+        /* four legs (3/16 square, 0..3/16 high) at the corners and the
+         * mattress above them (3/16..9/16, full cell); the mattress top
+         * texture turns so the pillow band (head, T_BED_TOP) or the foot band
+         * (foot, T_BED_FOOT) ends on the facing side */
+        static const int8_t lx[4] = { 0, 13, 0, 13 }, lz[4] = { 0, 0, 13, 13 };
+        for (int i = 0; i < 4; i++) {
+            b0[i * 3] = lx[i]; b0[i * 3 + 1] = 0; b0[i * 3 + 2] = lz[i];
+            b1[i * 3] = lx[i] + 3; b1[i * 3 + 1] = 3; b1[i * 3 + 2] = lz[i] + 3;
+            bt[i] = T_PLANKS;
+        }
+        b0[12] = 0; b0[13] = 3; b0[14] = 0;
+        b1[12] = 16; b1[13] = 9; b1[14] = 16;
+        n = 5;
         rot = (3 - f) & 3;
     }
     static const int8_t nd[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
@@ -1111,7 +1121,7 @@ static void draw_shape(int bx, int by, int bz, int blk)
             int x0 = b0[i * 3], y0 = b0[i * 3 + 1], z0 = b0[i * 3 + 2];
             int x1 = b1[i * 3], y1 = b1[i * 3 + 1], z1 = b1[i * 3 + 2];
             (void)a1; (void)a2; (void)nd;
-            draw_box_face(bx, by, bz, x0, y0, z0, x1, y1, z1, dir, blk, dir == 2 ? rot : 0);
+            draw_box_face(bx, by, bz, x0, y0, z0, x1, y1, z1, dir, blk, dir == 2 ? rot : 0, bt[i]);
         }
     }
 }
