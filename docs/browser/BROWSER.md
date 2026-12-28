@@ -455,3 +455,62 @@ persistants, formulaires POST, historique et favoris persistants dans
   largeur du contenant, `double` peint en `solid`, `dashed`/`dotted` sans
   onglet ; capture non regeneree (pas de QEMU dans l'environnement de
   redaction).
+
+- 0.1.683 : lot « vrai navigateur type Edge ».
+  - Moteur de mise en page maison complete : `float`/`clear` (flottants
+    locaux par bloc dans `g_layout_contents`, lignes et blocs suivants
+    retrecis/decalés, `clear` pousse sous le flottant), tableaux avec
+    `colspan`/`rowspan` (grille 48x12, occupation `-2`, largeurs/hauteurs de
+    rangees recalculees), `min-width`/`max-width` (px et %, clamp dans
+    `g_layout_block` et report libcss), `position: fixed`/`sticky` (deja
+    presents, conserves), `overflow: auto` avec boites de defilement
+    internes (`g_scrolls[8]`, `g_scroll_sy[8]`, clip des items et des zones
+    cliquables, molette via `gfx_scroll_at`, ascenseur dessine par
+    `gfx_draw_scrollboxes`, journal `browser: scrollbox N scroll=S max=M`),
+    `@media` sur la largeur de fenetre (612 px), `:hover` et `:focus`
+    (callbacks libcss `lc_node_is_hover`/`lc_node_is_focus` + match maison ;
+    `:hover` remonte aux ancetres), `@import` de feuilles locales
+    (`g_css_import_add` -> `g_css_links` -> cache/fetch existant), et unites
+    `%`, `em`, `rem`, `vw`, `vh` (`g_len_val`, base `g_root_fpx`). Les
+    `url()` internes d'images et de fond restent resolus par `resolve_link`.
+  - Formulaires reels : modele `g_fields[32]`/`g_forms[8]` dans
+    `browser_gfx.c` (types texte, mot de passe, bouton, reset, case a
+    cocher, radio, liste deroulante avec options, zone de texte, cache,
+    champ cache ; action/methode par formulaire), valeurs conservees entre
+    reconstructions du DOM (`g_keep_*`) et remises a zero au changement de
+    page (`gfx_new_page_reset`). Saisie clavier (Tab, Espace, Entree),
+    clic sur case/radio/liste (menu deroulant `gfx_select_option_at`),
+    soumission GET (URL encodee, journal `browser: form <url>`) et POST
+    (`application/x-www-form-urlencoded`, espaces `+`, reserves `%XX`,
+    journal `browser: post <url> <n> bytes`). Les anciens tableaux
+    `field_*` sont synchronises pour le rendu texte de secours. Aucun secret
+    (mot de passe) n'est ecrit dans le journal.
+  - Navigation : barre d'adresse editable (clic ou Ctrl+L), retour/avant/
+    recharger actifs, historique par onglet, titre de page dans l'onglet,
+    favoris (Ctrl+D), telechargement des fichiers vers
+    `/Telechargements/`.
+  - Deux onglets reels (`Ctrl+T`, clic sur l'onglet, `Ctrl+W`) avec titre et
+    historique separes ; le modele de formulaire et les boites de defilement
+    sont reinitialises proprement au changement de page/onglet.
+  - Preuves (ISO 0.1.683, QEMU) : `tools/tests/edge-v2.py` vert
+    (`css fixed=1 sticky=1 float=1 clear=1 span=3 minmax=1 import=1
+    media=1/2`, `:hover` `hover=6`, scrollbox `scroll=3..9 max=134`,
+    `:focus` `focus=4`, GET
+    `?src=menu&q=user+test&agree=on&color=red&lang=fr&note=a+b%26c%3Dd`
+    valide par le serveur, POST 73 octets valide par le serveur, lien,
+    retour, avant, recharger, favori, telechargement 25 octets vers
+    `/Telechargements/fichier.txt`, onglet 1 historique Page C -> Page D ->
+    retour Page C, onglet 2 Page C independant). Captures
+    `captures/edge-v2-css.png`, `edge-v2-scroll.png`, `edge-v2-focus.png`,
+    `edge-v2-formget.png`, `edge-v2-formpost.png`, `edge-v2-nav.png`,
+    `edge-v2-tabs.png`. `tools/tests/edge-v2-real.py` ouvre
+    https://example.com, https://github.com/cameleonnbss/windclone et
+    https://fr.wikipedia.org/wiki/Windows_11 en HTTPS avec captures
+    `captures/edge-v2-real-{example,github,wikipedia}.png`.
+  - Limites restantes : `overflow` seulement `auto` en bloc a hauteur fixe
+    (pas `scroll`/`hidden`, pas de defilement horizontal), `float` sans
+    `shape-outside` ni flottants traversant plusieurs blocs, `@media` sur la
+    largeur logique 612 px (pas de redimensionnement dynamique du canevas),
+    pas de `position: sticky` dans les tableaux, `select` sans recherche ni
+    `multiple`, pas de validation HTML5, pas de televersement de fichiers,
+    polices web et SVG/GIF/BMP/AVIF toujours absents.

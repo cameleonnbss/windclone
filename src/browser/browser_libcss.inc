@@ -422,7 +422,23 @@ static css_error lc_node_is_hover(void *pw, void *node, bool *match)
 {
     (void)pw;
     int ni = lc_ni(node);
-    *match = ni >= 0 && g_allow_hover && ni == g_hover_node;
+    *match = false;
+    if (ni < 0 || !g_allow_hover || g_hover_node < 0) return CSS_OK;
+    int cur = g_hover_node;
+    for (int guard = 0; cur >= 0 && guard < 64; guard++) {
+        if (cur == ni) { *match = true; g_n_hoverm++; break; }
+        if (cur == gd_root) break;
+        cur = gd[cur].parent;
+    }
+    return CSS_OK;
+}
+
+static css_error lc_node_is_focus(void *pw, void *node, bool *match)
+{
+    (void)pw;
+    int ni = lc_ni(node);
+    *match = ni >= 0 && g_focus_node >= 0 && ni == g_focus_node;
+    if (*match) g_n_focusm++;
     return CSS_OK;
 }
 
@@ -532,7 +548,7 @@ static void lcss_handler_init(void)
     lcss_handler.node_is_visited = lc_false;
     lcss_handler.node_is_hover = lc_node_is_hover;
     lcss_handler.node_is_active = lc_false;
-    lcss_handler.node_is_focus = lc_false;
+    lcss_handler.node_is_focus = lc_node_is_focus;
     lcss_handler.node_is_enabled = lc_node_is_enabled;
     lcss_handler.node_is_disabled = lc_node_is_disabled;
     lcss_handler.node_is_checked = lc_node_is_checked;
@@ -940,6 +956,25 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         if (u == CSS_UNIT_PX && v > 0) { st->height_px = (int16_t)lc_clamp16(g_z(lc_px(v, u))); st->height_pct = -1; }
         else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->height_pct = (int16_t)pc; }
     }
+    uint8_t mw = css_computed_min_width(cs, &v, &u);
+    if (mw == CSS_WIDTH_SET) {
+        if (u == CSS_UNIT_PX && v > 0) st->min_w = (int16_t)lc_clamp16(g_z(lc_px(v, u)));
+        else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->min_w_pct = (int16_t)pc; }
+    } else if (mw == CSS_WIDTH_AUTO) { st->min_w = -1; st->min_w_pct = -1; }
+    mw = css_computed_max_width(cs, &v, &u);
+    if (mw == CSS_WIDTH_SET) {
+        if (u == CSS_UNIT_PX && v > 0) st->max_w = (int16_t)lc_clamp16(g_z(lc_px(v, u)));
+        else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->max_w_pct = (int16_t)pc; }
+    } else if (mw == CSS_WIDTH_AUTO) { st->max_w = -1; st->max_w_pct = -1; }
+    uint8_t flt = css_computed_float(cs);
+    if (flt == CSS_FLOAT_LEFT) st->flt = 1;
+    else if (flt == CSS_FLOAT_RIGHT) st->flt = 2;
+    else if (flt == CSS_FLOAT_NONE) st->flt = 0;
+    uint8_t clr = css_computed_clear(cs);
+    if (clr == CSS_CLEAR_LEFT) st->clr = 1;
+    else if (clr == CSS_CLEAR_RIGHT) st->clr = 2;
+    else if (clr == CSS_CLEAR_BOTH) st->clr = 3;
+    else if (clr == CSS_CLEAR_NONE) st->clr = 0;
 
     /* min-height: raise only, never clear the value parsed by the built-in parser */
     uint8_t mh = css_computed_min_height(cs, &v, &u);
@@ -1008,6 +1043,8 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         oy == CSS_OVERFLOW_HIDDEN || oy == CSS_OVERFLOW_SCROLL || oy == CSS_OVERFLOW_AUTO)
         st->over_hidden = 1;
     else if (ox == CSS_OVERFLOW_VISIBLE && oy == CSS_OVERFLOW_VISIBLE) st->over_hidden = 0;
+    st->over_auto = (uint8_t)((ox == CSS_OVERFLOW_AUTO || ox == CSS_OVERFLOW_SCROLL ||
+                               oy == CSS_OVERFLOW_AUTO || oy == CSS_OVERFLOW_SCROLL) ? 1 : 0);
 
     (void)v;
 }

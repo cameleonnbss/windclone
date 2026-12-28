@@ -419,3 +419,46 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   bordures par cote en border-box), `.cbox` / `.bbox2` (meme largeur 200 px
   + padding 10 px + bordure 3 px en content-box puis border-box) et `.miter`
   (onglets), et garde `bgimg=9`.
+
+- Limites : un fragment en ligne qui passe a la ligne peint un seul
+  rectangle englobant (pas un par ligne), pas de `data:`/`about:`, elements
+  bloc / fragments en ligne / cellules de tableau / enfants flex et grid
+  uniquement ; `@font-face` reconnu et compte (`fontface=N`) mais aucun
+  telechargement ni rasterisation d'outline TrueType/WOFF (le systeme n'a
+  que des polices bitmap internes `gf_fonts`).
+- Limites : pas de repetition (mosaique), pas de `background-position`
+  fine, image non rogree aux coins arrondis, pas de `data:`/`about:`,
+  elements bloc / cellules de tableau / enfants flex et grid uniquement.
+
+## Moteur de formulaire et defilement (0.1.683)
+
+- `browser_gfx.c` : `g_fields[32]` / `g_forms[8]` decrivent les champs
+  reels (type, nom, valeur, options, selection, coche, formulaire
+  proprietaire). `g_forms_build()` remplit le modele pendant la
+  construction du DOM ; `g_keep_*` copie les valeurs avant chaque
+  reconstruction et les restaure apres, `gfx_new_page_reset()` efface tout
+  au changement de page. `gfx_add_field_enc()` encode en
+  `application/x-www-form-urlencoded` ; `gfx_submit_form()` construit l'URL
+  GET ou le corps POST et appelle `fetch_url`/`fetch_post`.
+- Interaction : `gfx_click()` (bouton, reset, case, radio, focus, select
+  deroulant) et `gfx_forms_key()` (Tab, Espace, Entree, Retour arriere,
+  saisie) dans `browser_gfx_ui.c`/`browser_gfx.c`.
+- `overflow: auto` : `g_scrolls[8]` + `g_scroll_sy[8]` dans `browser_gfx.c`,
+  `clip` sur `g_item`/`g_hit`, peinture decalee et rognee, `gfx_scroll_at()`
+  appele par la boucle de `browser.c` sur la molette, ascenseur dessine par
+  `gfx_draw_scrollboxes()`.
+- `float`/`clear` : flottants locaux par bloc (`struct g_flt fl[8]` dans
+  `g_layout_contents`) ; les blocs et lignes suivants sont retrecis puis
+  decales, `clear` avance sous le flottant.
+- Tableaux : grille 48 colonnes x 12 rangees avec occupation `-2` pour les
+  cellules fusionnees, largeurs de colonnes et hauteurs de rangees
+  recalculees.
+- `@import` : `g_css_import_add()` resout l'URL locale contre la page et
+  l'ajoute a `g_css_links`, reutilisant le cache et le telechargement des
+  feuilles externes ; libcss et le parseur maison recoivent la feuille.
+- `:focus`/`:hover` : `g_focus_node` (champ actif) et `g_hover_node`
+  (pointeur) sont exposes a libcss (`lc_node_is_focus`, `lc_node_is_hover`
+  avec remontee des ancetres) et au match maison.
+- Limites : pas de defilement horizontal, pas de `overflow: hidden/scroll`,
+  `@media` evalue sur la largeur logique fixe 612 px, pas de validation de
+  formulaire ni de televersement.

@@ -1506,6 +1506,25 @@ static int gfx_newtab_click(int x, int y)
     return 1;                    /* clicks on the new-tab page never fall to suggestions */
 }
 
+static void gfx_draw_select(void)
+{
+    if (g_select_fi < 0 || g_select_fi >= g_fields_n) return;
+    struct gf_field *f = &g_fields[g_select_fi];
+    int n = f->opt_n;
+    if (n > 10) n = 10;
+    if (n <= 0) return;
+    int x = g_select_x, y = g_select_y + 26, w = g_select_w, h = n * 18 + 4;
+    gf_rrect_fill(x + 2, y + 3, w, h, 5, 0x0b0f16);
+    gf_rrect_fill(x, y, w, h, 5, 0xffffff);
+    gf_rrect_border(x, y, w, h, 5, 1, 0x0969da);
+    for (int i = 0; i < n; i++) {
+        int ry = y + 2 + i * 18;
+        if (i == f->selected)
+            gf_rrect_fill(x + 2, ry, w - 4, 17, 3, 0xdbeafe);
+        gfx_text_clip(x + 7, ry + 2, f->opt_txt[i], 1, 0x1f2328, w - 14);
+    }
+}
+
 static int gfx_present(void)
 {
     if (img_mode && img_loaded) return 0;
@@ -1543,6 +1562,7 @@ static int gfx_present(void)
             gf_ox = 0;
         } else {
             g_paint_items(GFX_PAGE_X, GFX_BODY_Y - sp, sp);
+            gfx_draw_scrollboxes(GFX_PAGE_X, GFX_BODY_Y - sp);
             if (g_items_n == 0 && last_html[0] == '\0') {
                 gf_draw_text(20, GFX_BODY_Y + 20, "Page vide", 9, 1, 0x6e7781, 0, 1, 0);
             }
@@ -1558,6 +1578,7 @@ static int gfx_present(void)
         gfx_draw_suggest();
     }
     if (!img_mode) gfx_draw_sidebar();
+    if (g_select_fi >= 0) gfx_draw_select();
     if (ui_hover_url[0] && !menu_open && !popup_open && page_mode && !addr_edit) {
         char tip[72];
         int tn = 0;
@@ -1713,9 +1734,37 @@ static int gfx_link_at_screen(int x, int y, char *out, int cap)
     return gfx_hit_link(x - GFX_PAGE_X, qy, out, cap);
 }
 
+static int gfx_select_option_at(int x, int y)
+{
+    if (g_select_fi < 0 || g_select_fi >= g_fields_n) return 0;
+    struct gf_field *f = &g_fields[g_select_fi];
+    int n = f->opt_n;
+    if (n > 10) n = 10;
+    if (x < g_select_x || x >= g_select_x + g_select_w) return 0;
+    int ly = g_select_y + 26;
+    if (y < ly || y >= ly + n * 18) return 0;
+    int idx = (y - ly) / 18;
+    if (idx >= 0 && idx < f->opt_n) {
+        f->selected = (uint8_t)idx;
+        scopy(f->value, sizeof f->value, f->opt_val[idx]);
+        g_select_fi = -1;
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    return 0;
+}
+
 static int gfx_click(int x, int y)
 {
     if (img_mode) return 0;
+    if (g_select_fi >= 0) {
+        if (gfx_select_option_at(x, y)) return 1;
+        g_select_fi = -1;
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
     if (addr_edit)
         return (x >= 0 && x < GFX_W && y >= GFX_BODY_Y && y < GFX_H) ? gfx_sug_click(x, y) : 0;
     if (!page_mode) return 0;
@@ -1758,28 +1807,92 @@ static int gfx_click(int x, int y)
         if (g_site_kind == 1) return 1;
     }
     int qy = py - g_body_shift;
+    /* Overflow:auto boxes scroll on their own. A click inside one maps to
+     * its scrolled content; a click on its inner scrollbar pages it. */
+    int scroll_clip = 0;
+    for (int sb = 0; sb < g_scrolls_n; sb++) {
+        struct g_scroll_box *sc = &g_scrolls[sb];
+        if (x < sc->x || x >= sc->x + sc->w || qy < sc->y || qy >= sc->y + sc->h) continue;
+        if (x >= sc->x + sc->w - 8) {
+            int maxsy = sc->content_h - sc->h;
+            int sy = sc->sy + (qy < sc->y + sc->h / 2 ? -sc->h / 2 : sc->h / 2);
+            if (sy < 0) sy = 0;
+            if (sy > maxsy) sy = maxsy;
+            sc->sy = sy;
+            g_scroll_sy[sb] = sy;
+            char wl[96];
+            unsigned wn = app(wl, 0, "browser: scrollbox ", sizeof wl);
+            wn = app_dec(wl, wn, (unsigned long)(sb + 1), sizeof wl);
+            wn = app(wl, wn, " scroll=", sizeof wl);
+            wn = app_dec(wl, wn, (unsigned long)sy, sizeof wl);
+            wn = app(wl, wn, " max=", sizeof wl);
+            wn = app_dec(wl, wn, (unsigned long)maxsy, sizeof wl);
+            wl[wn++] = '\n';
+            wc_write(STDOUT_FILENO, wl, wn);
+            render_screen();
+            return 1;
+        }
+        qy += sc->sy;
+        scroll_clip = sb + 1;
+        break;
+    }
     /* form fields / buttons */
     for (int i = 0; i < g_items_n; i++) {
         struct g_item *it = &g_items[i];
         if (it->type != GI_FIELD) continue;
+        if (scroll_clip && it->clip != scroll_clip) continue;
+        if (!scroll_clip && it->clip) continue;
         if (x < it->x || x >= it->x + it->w || qy < it->y || qy >= it->y + it->h) continue;
-        int kind = it->flags;
-        if (kind == 0) {
-            int fi = it->field;
-            if (fi < 0xFFF0 && fi >= 0 && fi < BR_FIELD_MAX) {
-                field_focus = fi;
-                field_active = 1;
-                addr_edit = 0;
-                scopy(status, sizeof status, "CHAMP ACTIF - ENTREE POUR VALIDER");
-                render_screen();
+        int fi = it->field;
+        if (fi < 0 || fi >= g_fields_n) return 1;
+        struct gf_field *f = &g_fields[fi];
+        if (f->kind == GFK_CHECKBOX || f->kind == GFK_RADIO) {
+            field_focus = fi;
+            field_active = 1;
+            addr_edit = 0;
+            if (f->kind == GFK_CHECKBOX) {
+                f->checked = !f->checked;
+            } else {
+                f->checked = 1;
+                for (int k = 0; k < g_fields_n; k++)
+                    if (k != fi && g_fields[k].kind == GFK_RADIO &&
+                        g_fields[k].form == f->form && seq(g_fields[k].name, f->name))
+                        g_fields[k].checked = 0;
             }
+            g_dirty = 1;
+            render_screen();
             return 1;
         }
-        if (kind == 10 || kind == 11 || kind == 14 || kind == 15) {
-            if (kind == 14 || kind == 15) return 1;
-            submit_form();
+        if (f->kind == GFK_SELECT) {
+            field_focus = fi;
+            field_active = 1;
+            addr_edit = 0;
+            g_select_fi = fi;
+            g_select_x = GFX_PAGE_X + it->x;
+            g_select_y = oy + it->y;
+            g_select_w = it->w;
+            g_dirty = 1;
+            render_screen();
             return 1;
         }
+        if (f->kind == GFK_SUBMIT || f->kind == GFK_BUTTON || f->kind == GFK_RESET) {
+            if (f->kind == GFK_BUTTON) { field_focus = fi; field_active = 1; return 1; }
+            if (f->kind == GFK_RESET) {
+                g_forms_reset_pending = 1;
+                g_dirty = 1;
+                render_screen();
+                return 1;
+            }
+            gfx_submit_form(fi, 1);
+            return 1;
+        }
+        if (f->kind == GFK_HIDDEN) return 1;
+        field_focus = fi;
+        field_active = 1;
+        addr_edit = 0;
+        scopy(status, sizeof status, "CHAMP ACTIF - ENTREE POUR VALIDER");
+        g_dirty = 1;
+        render_screen();
         return 1;
     }
     /* links (topmost first) */

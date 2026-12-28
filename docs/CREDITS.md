@@ -80,3 +80,15 @@
 - Aucune nouvelle ressource tierce n'a ete telechargee pour ce lot ; le code ajoute (echantillonnage Mica local, separateur redimensionnable, ecriture BMP de Camera, scenarios QEMU) est du code original WindClone sous licence MIT.
 - Les icones, polices et fonds d'ecran existants restent ceux deja credites dans ce fichier ; aucune ressource proprietaire Microsoft ni aucun fichier Mojang n'a ete ajoute.
 - Les captures `captures/w11-682-*.png` sont des copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.682, converties en PNG sans perte depuis les screendumps.
+## Lot navigateur 0.1.683 (vrai navigateur type Edge)
+
+- Aucune nouvelle bibliotheque ni ressource tierce n'a ete ajoutee pour ce
+  lot : le moteur de mise en page, les formulaires, le defilement et les
+  tests sont du code original WindClone sous licence MIT.
+- Les bibliotheques deja creditees plus haut restent seules utilisees :
+  libcss/libwapcaplet/libparserutils (MIT, NetSurf), gumbo-parser (Apache
+  2.0), Duktape (MIT), BearSSL (MIT), Monocypher (BSD-2-Clause/CC0).
+- Les captures `captures/edge-v2-*.png` sont des copies d'ecran reelles de
+  QEMU sur l'ISO WindClone 0.1.683 (`tools/tests/edge-v2.py` et
+  `tools/tests/edge-v2-real.py`) ; aucune ressource proprietaire ni
+  contournement de DRM n'a ete utilise.
