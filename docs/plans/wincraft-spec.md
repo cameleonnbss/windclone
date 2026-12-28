@@ -13,7 +13,7 @@ Légende : [x] fait et vérifié dans l'ISO, [~] partiel, [ ] à faire.
 | 1 | Application Windows 11 : fenêtre, icône libre, lancement icône bureau / menu Démarrer / shell, F11, curseur capturé | [x] | `wincraft-01-titre.png`, test E2E |
 | 2 | Monde voxel par graine : collines, sable, eau, arbres, cactus, fleurs, neige, glace, grottes, minerais, 34 blocs, lave | [x] | `wincraft-03-jeu.png` |
 | 3 | Rendu 3D : raycast DDA en virgule fixe, textures 16×16 sur les 6 faces (haut/côté/bas), brouillard, ≥ 20 i/s en 1024×768 sous QEMU | [x] | `wincraft-03-jeu.png`, fps du test E2E |
-| 4 | Ciel : dégradé, soleil, lune, étoiles, cycle jour/nuit 240 s ; nuages, lave, panorama du menu titre | [x] | `wincraft-10-nuit.png`, `wincraft-11-panorama.png`, `wincraft-12-nuages.png` |
+| 4 | Ciel : dégradé, soleil, lune, étoiles, cycle jour/nuit 600 s (10 min, 0.1.641) ; nuages, lave, panorama du menu titre | [x] | `wincraft-10-nuit.png`, `wincraft-11-panorama.png`, `wincraft-12-nuages.png` |
 | 5 | Joueur : ZQSD/WASD, espace, maj, souris (sensibilité), gravité, collisions, chute, recentrage après un menu | [x] | test E2E |
 | 6 | Interaction : casser (maintenir le clic gauche) / poser au clic droit, surbrillance du bloc visé, portée 5,5 blocs, dureté, outils | [x] | `wincraft-04-viser.png`, `wincraft-14-minage.png`, test E2E, `wincraft_logic_test` |
 | 7 | Inventaire, barre rapide avec icônes, kit de départ, molette, touches 1–9 | [x] | `wincraft-05-inventaire.png` |
@@ -45,7 +45,7 @@ de rendu, z-buffer pour la surbrillance et les sprites.
 
 ### 4. Ciel et jour/nuit
 Dégradé horizon → zénith, soleil et lune sur un arc, étoiles la nuit, cycle de
-240 s (départ au matin). Nuages : nappe plane projetée sur le ciel, carte
+600 s (10 min, départ au matin). Nuages : nappe plane projetée sur le ciel, carte
 64×64 qui défile avec le temps (valeurs précalculées par ligne, un accès de
 table par pixel). Lave dans les grottes (bloc émissif, tuile animée par la
 lumière). Panorama 512×256 généré au démarrage et défilé derrière le menu

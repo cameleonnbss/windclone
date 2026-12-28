@@ -135,3 +135,40 @@ tête et de queue retirés, pointe normalisée, fondu de 3 ms et 15 ms), qui
 Note : `door_close_01.ogg` vient de la banque « 100 CC0 SFX »
 (https://opengameart.org/content/100-cc0-sfx, rubberduck, CC0 1.0) et non de
 la banque « 100 CC0 metal and wood SFX ».
+
+## Texte de l'interface : Minecraft-Font (grille native 16 px)
+
+- Police : `resources/fonts/Minecraft.otf`, rendition libre de la police
+  pixel de Minecraft par Idrees Hassan
+  (https://github.com/IdreesInc/Minecraft-Font, licence **SIL OFL 1.1**,
+  `resources/fonts/MINECRAFT-FONT-OFL.txt`).
+- `tools/assets/mkwcfont.py` rastérise chaque glyphe sur la grille native de
+  16 px, en monochrome 1 bit par pixel (cellule de 19 lignes avec les descendantes
+  et les accents), et écrit `src/kernel/ui/games/wcfont.c`.
+  Les capitales accentuées sont reconstruites dans la cellule ; les quatre
+  glyphes absents du fichier (Œ, œ, þ, ÿ) sont dessinés sur la même grille.
+  Le jeu dessine ces glyphes à l'échelle 1 ou 2, sans filtre. Aucun autre
+  fichier de police n'est utilisé pour le texte du jeu.
+
+## Voiles de dégradé et fond en terre
+
+- Les voiles des écrans de conteneur, de la pause, de la mort et des options
+  sont un dégradé vertical calculé par le code (`veil_v()` dans
+  `wincraft_ui.cpp`) : couleur 0x101010, alpha 0xC0 en haut à 0xD0 en bas.
+- Les options ouvertes depuis le titre affichent le fond en terre carrelé :
+  tuile 16×16 `textures/blocks/dirt.png` du pack **Rosources**
+  (https://github.com/bshuler/Rosources, commit
+  `34750d94af81dedf25aab2642b97da24f494e12e`, Richie Bendall, CC0 1.0,
+  `LICENCE-Rosources.txt`), déjà copiée dans `textures/` et cuite dans
+  `wctex_data.h` ; `wincraft_draw_gui_bg()` (`wincraft.c`) la carreille.
+
+## Icônes de blocs : cubes isométriques (tuiles Rosources)
+
+- Chaque bloc de l'inventaire, de la barre rapide et du HUD est un cube
+  isométrique 32×32 composé par `build_block_cube_icon()` (`wincraft.c`) à
+  partir des tuiles 16×16 réelles du pack **Rosources** : haut =
+  `bdef.top`, côtés = `bdef.side` (`top`, `side` de `wctex_data.h`, issues
+  des PNG de `textures/`). échantillonnage au plus proche voisin, ombrage
+  des faces par le code (dessus 255, gauche 220, droite 158). Aucun pixel
+  n'est inventé ; les objets et les blocs non cubiques (torche, portes,
+  plantes, fluides) gardent leur sprite 16×16 plat.

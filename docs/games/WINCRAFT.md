@@ -481,7 +481,7 @@ plaine, un peu de mer), la caméra tournant lentement sur elle-même.
   de 16 blocs) après pose, casse ou explosion. Journal à la pose d'une
   torche : `wincraft: torch light 14 at x,y,z`.
 - 48 blocs (dont la lave des grottes, les 4 moitiés de porte et les 4 torches murales), 47 tuiles 16×16 par face (haut, côté, bas) générées au démarrage.
-- Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 240 s.
+- Ciel en dégradé, soleil, lune, étoiles, nuages qui défilent, brouillard, cycle jour/nuit de 600 s (10 min : 5 min de jour, 5 min de nuit).
   Lave dans les grottes, panorama 512×256 défilant derrière le menu titre.
 - Kit de départ : 7 bûches, 8 pierres taillées, table de craft, torche, 2 pains,
   2 charbons, 2 minerais de fer, 2 sables.
@@ -603,10 +603,28 @@ CC0 de Rosources (même dépôt, même licence) :
   carrés de 16 px mélangés à l'image courante (alpha 0 à 90 selon la durée du
   flash), au lieu de l'ancien voile rouge uni.
 
-Ne restent dessinés par programme que le texte (glyphes de Minecraft-Font
-assemblés en pixels, police pixel déjà créditée), les voiles d'assombrissement
-noir des écrans de conteneur, des options et de la pause, et le surlignage
-translucide blanc d'une case survolée ou de la case de barre rapide tenue.
+Depuis le lot suivant (0.1.641), il ne reste plus de dessin « laid » :
+
+- **Texte** : `tools/assets/mkwcfont.py` cuit Minecraft-Font sur sa grille
+  native de 16 px (1 bit par pixel, cellule de 19 lignes) au lieu d'un
+  rastérisé 8 px qui écrasait les lettres. Le texte est dessiné à l'échelle 1
+  (19 px de ligne) et les titres à l'échelle 2, sans filtre : menus, HUD,
+  inventaire, compteurs, splash incliné et pieds de panneau (sur deux lignes)
+  sont nets. Voir la section Textures pour le détail.
+- **Voiles de dégradé** : les voiles noirs unis sont remplacés par le dégradé
+  vertical de Minecraft (`veil_v()` : 0x101010, alpha 0xC0 en haut à 0xD0 en
+  bas) sur la zone cliente, en rouge pour l'écran de mort ; les options
+  ouvertes depuis le titre reprennent le fond en terre carrelé du pack
+  (`wincraft_draw_gui_bg()`), sous le même dégradé.
+- **Icônes de blocs** : dans l'inventaire, la barre rapide et le HUD, chaque
+  bloc est un cube isométrique 32×32 composé des vraies tuiles 16×16
+  Rosources (dessus clair, côté gauche moyen, côté droit sombre) par
+  `build_block_cube_icon()` ; les objets et blocs non cubiques gardent leur
+  sprite.
+
+Ne restent dessinés par programme que ces éléments (texte Minecraft-Font,
+dégradé des voiles, composition des cubes) et le surlignage translucide blanc
+d'une case survolée ou de la case de barre rapide tenue.
 
 ## Sons
 
@@ -1127,7 +1145,7 @@ n'affiche pas de ligne à l'écran, seuls les effets et le journal changent.
 | Commande | Effet |
 | --- | --- |
 | `/give <objet|id> [1..64]` | ajoute l'objet à l'inventaire (noms anglais : `diamond`, `bread`, `cobblestone`, `torch`, `planks`, `oak_log`, `iron_ingot`, `gold_ingot`, `stick`, `door`, `wood_pickaxe`…) |
-| `/time set day|noon|night|midnight|<0..23999>` | règle l'heure (`day` = 1000, `noon` = 6000, `night` = 13000, `midnight` = 18000) |
+| `/time set day|noon|night|midnight|<0..23999>` | règle l'heure (`day` = 1000, `noon` = 6000, `night` = 13000, `midnight` = 18000) ; ces valeurs restent sur la base de 24 000 ticks par jour et sont converties sur le cycle interne de 600 s (0.1.641) |
 | `/heal` | rend 20 points de vie et 20 de faim |
 | `/tp <x> <y> <z>` | téléporte le joueur (blocs, 0..127 / 0..63 / 0..127) |
 | `/seed` | journalise la graine du monde |
@@ -1195,3 +1213,67 @@ La fusion 0.1.640 remettait `fall_peak` à chaque image en créatif : la chute
 ne journalisait plus `creative fall ignored`. Corrigé dans `wincraft.c` (le
 sommet de chute est suivi en créatif, sans dégât) ; les captures 52 et 53
 ci-dessous viennent de l'ISO 0.1.640.
+
+### Texte natif 16 px, voiles de dégradé, cubes et cycle de 10 minutes (lot 0.1.641)
+
+Captures prises dans QEMU sur l'ISO finale par `tools/tests/wincraft-test.py`
+(vraies entrées PS/2 ; zone cliente 818×581), rangées dans
+`docs/screenshots/` :
+
+| Fichier | Ce qu'elle montre |
+| --- | --- |
+| [wincraft-54-titre.png](../screenshots/wincraft-54-titre.png) | Menu titre : texte Minecraft-Font sur sa grille native 16 px (boutons, pied de commandes, version), splash incliné net. |
+| [wincraft-55-options.png](../screenshots/wincraft-55-options.png) | Options depuis le titre : fond en terre carrelé du pack Rosources sous le dégradé vertical, libellés et valeurs nets, bouton survolé bleu. |
+| [wincraft-56-inventaire.png](../screenshots/wincraft-56-inventaire.png) | Inventaire ouvert : voile en dégradé sur le monde, panneau Rosources, titre net, blocs en cubes isométriques (herbe, terre, établi, planches, sable, pierre, minerai, charbon), objets en sprites (torche, pain), pied sur deux lignes. |
+| [wincraft-57-etabli.png](../screenshots/wincraft-57-etabli.png) | Établi ouvert : grille 3×3, planches, four, coffre et établi en cubes isométriques, porte et pioche en sprites. |
+| [wincraft-58-pause.png](../screenshots/wincraft-58-pause.png) | Pause en jeu : dégradé vertical sur le monde, titre à l'échelle 2, boutons réels. |
+| [wincraft-59-four.png](../screenshots/wincraft-59-four.png) | Four ouvert : flamme réelle, cubes isométriques et voile en dégradé. |
+
+![inventaire avec blocs en cubes isométriques](../screenshots/wincraft-56-inventaire.png)
+
+![établi avec blocs en cubes isométriques](../screenshots/wincraft-57-etabli.png)
+
+![options sur fond de terre avec dégradé](../screenshots/wincraft-55-options.png)
+
+Ce lot traite les trois restes dessinés par programme de l'interface, puis la
+suite du programme 3D :
+
+- **Texte** : Minecraft-Font (Idrees Hassan, SIL OFL 1.1) est cuit sur sa
+  grille native 16 px (voir Textures) ; dessiné à l'échelle 1 ou 2, jamais
+  filtré. Les titres passent de 3×8 px à 2×16 px (38 px de ligne).
+- **Voiles de dégradé** : dégradé vertical 0x101010 alpha 0xC0 → 0xD0 sur la
+  zone cliente pour les conteneurs, la pause, les options en jeu et la mort
+  (rouge), fond en terre carrelé du pack pour les options depuis le titre.
+- **Icônes de blocs** : cubes isométriques 32×32 composés des vraies tuiles
+  16×16 Rosources (ombrage dessus/gauche/droite), pour l'inventaire, la barre
+  rapide et le HUD.
+- **Cycle jour/nuit** : 600 s (10 min, 5 min de jour et 5 min de nuit) au lieu
+  de 240 s ; départ à 0,20 du cycle (matin). Les commandes `/time` gardent la
+  base de 24 000 ticks/jour et sont converties vers le cycle interne.
+- **Déjà en place depuis 0.1.640** (vérifiés par le harnais) : établi 3×3,
+  four, mobs en modèles 3D à peaux Rosources ; le monde reste borné à
+  128×64×128 blocs (pas encore de chargement de chunks sans fin).
+
+Résultat du harnais E2E sur l'ISO finale : **97 PASS, 4 FAIL** (code de
+sortie 1). Les quatre échecs viennent du harnais qui vise le sol au clic
+droit, pas de ce lot : « right click places the furnace » puis « right click
+opens the placed furnace » (le four n'est pas posé, d'où « incomplete save
+state » avec `smelted: 0`) et « creative placement did not log with an
+unchanged stack » (dix clics droits balayés sans pose). Sur le passage
+précédent de la même ISO, four, créatif, sauvegarde et rechargement étaient
+passés ; le harnais s'était alors arrêté sur l'attente de la nuit portée
+depuis à 900 s. Tout le reste passe sur ce passage : monde, options,
+inventaire et recettes 2×2 et 3×3, coffre, porte, torche, pause, sauvegarde
+et rechargement, plein écran, créatif et vol, nuit atteinte par le cycle,
+mobs, cadence (médiane 7 images/s le jour, 16 la nuit), fermeture et
+lancement depuis le menu Démarrer.
+Le jeu plafonne l'avance du temps à 10 ticks par image : sur l'hôte partagé
+à 2-4 images/s, la nuit du cycle de 600 s arrive en 450 s réelles ou plus ;
+l'attente du journal dans le harnais est donc passée à 900 s (aucun seuil de
+cadence ni vérification n'est abaissé). `make -j8` et `make test-cxx` sont
+verts sur ce lot ; la version affichée reste celle de main, gérée par les
+autres agents.
+
+Ce qui reste à faire pour la suite du programme 3D : le monde reste une
+grille fixe de 128×64×128 (pas de chargement infini par graine) ; tout le
+reste demandé pour ce lot est livré.
