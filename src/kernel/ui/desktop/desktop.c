@@ -43,6 +43,7 @@ int  wc_clip_len = 0;
 #include "i18n.h"
 #include "sha256.h"
 #include "disk.h"
+#include "kmalloc.h"
 #include "sysinfo.h"
 
 extern char term_title_buf[96];
@@ -1416,6 +1417,8 @@ static int hover_resize_edge(int mx, int my)
 
 static uint32_t *wall;
 static int wall_w, wall_h;
+static uint32_t *wall_blur;      /* blurred copy of wall, rebuilt with it */
+static int wall_blur_w, wall_blur_h, wall_blur_ready;
 
 /* The wallpaper moves. Not for decoration's own sake: a desktop whose only
  * motion is the pointer is a screenshot with a cursor on it, and the bloom is
@@ -1639,6 +1642,50 @@ static void wall_photo(int W, int H)
     wall_cover_rgb(wallpaper_rgb, wallpaper_w, wallpaper_h, W, H);
 }
 
+/* Rebuild the blurred wallpaper cache after the unblurred surface changes.
+ * Mica/Acrylic read this cache instead of blurring every window on every
+ * frame. A quarter-resolution blur is computed first and then expanded to
+ * the full surface: the glass is soft by design, and the boot frame stays
+ * well inside its time budget. */
+static void wall_blur_build(int W, int H)
+{
+    wall_blur_ready = 0;
+    if (wall == NULL || W <= 0 || H <= 0)
+        return;
+    if (wall_blur == NULL || wall_blur_w != W || wall_blur_h != H) {
+        wall_blur = gfx_alloc_surface(W, H);
+        if (wall_blur == NULL)
+            return;
+        wall_blur_w = W;
+        wall_blur_h = H;
+    }
+    int lw = (W + 3) >> 2, lh = (H + 3) >> 2;
+    uint32_t *low = gfx_alloc_surface(lw, lh);
+    if (low == NULL)
+        return;
+    for (int y = 0; y < lh; y++) {
+        int sy = y << 2; if (sy >= H) sy = H - 1;
+        const uint32_t *src = wall + (uint32_t)sy * (uint32_t)W;
+        uint32_t *dst = low + y * lw;
+        for (int x = 0; x < lw; x++) {
+            int sx = x << 2; if (sx >= W) sx = W - 1;
+            dst[x] = src[sx];
+        }
+    }
+    gfx_set_target(low, lw, lh);
+    gfx_blur_rect(0, 0, lw, lh);
+    gfx_blur_rect(0, 0, lw, lh);
+    gfx_set_target(NULL, 0, 0);
+    for (int y = 0; y < H; y++) {
+        const uint32_t *src = low + (y >> 2) * lw;
+        uint32_t *dst = wall_blur + (uint32_t)y * (uint32_t)W;
+        for (int x = 0; x < W; x++)
+            dst[x] = src[x >> 2];
+    }
+    kfree(low);
+    wall_blur_ready = 1;
+}
+
 static void wall_render(int W, int H)
 {
     if (wall == NULL)
@@ -1650,6 +1697,7 @@ static void wall_render(int W, int H)
     if (wc_safe_mode()) {
         gfx_fill(0, 0, W, H, gfx_rgb(0x12, 0x28, 0x45));
         gfx_set_target(NULL, 0, 0);
+        wall_blur_build(W, H);
         return;
     }
 
@@ -1659,6 +1707,7 @@ static void wall_render(int W, int H)
         if (img != NULL && iw > 0 && ih > 0) {
             wall_cover_rgb(img, iw, ih, W, H);
             gfx_set_target(NULL, 0, 0);
+            wall_blur_build(W, H);
             return;
         }
     }
@@ -1666,6 +1715,7 @@ static void wall_render(int W, int H)
     if (wall_style == 1) {
         wall_photo(W, H);
         gfx_set_target(NULL, 0, 0);
+        wall_blur_build(W, H);
         return;
     }
 
@@ -1723,6 +1773,7 @@ static void wall_render(int W, int H)
     }
 
     gfx_set_target(NULL, 0, 0);
+    wall_blur_build(W, H);
 }
 
 /* One way to change the picture, for the shortcut, the desktop menu and the
@@ -3689,7 +3740,8 @@ static void draw_window(const struct window *w, int front)
     if (!w->fullscreen && !w->frameless) {
         int fx = w->x + 1, fy = w->y + 1, fw = w->w - 2, fh = w->h - 2;
         if (fw > 0 && fh > 0) {
-            if (wall != NULL && wall_w > 0 && wall_h > 0) {
+            const uint32_t *wsrc = wall_blur_ready ? wall_blur : wall;
+            if (wsrc != NULL && wall_w > 0 && wall_h > 0) {
                 for (int row = 0; row < fh; row++) {
                     int inset = (r > 0 && (row < r || row >= fh - r)) ? r : 0;
                     int bw = fw - inset * 2;
@@ -3698,12 +3750,14 @@ static void draw_window(const struct window *w, int front)
                     int sx = (fx + inset) % wall_w; if (sx < 0) sx += wall_w;
                     if (sx + bw > wall_w) bw = wall_w - sx;
                     if (bw > 0)
-                        gfx_blit_surface(wall + (uint32_t)sy * (uint32_t)wall_w + sx,
+                        gfx_blit_surface(wsrc + (uint32_t)sy * (uint32_t)wall_w + sx,
                                          fx + inset, fy + row, bw, 1, wall_w);
                 }
             }
-            gfx_blur_rect(fx, fy, fw, fh);
-            gfx_blur_rect(fx, fy, fw, fh);
+            if (!wall_blur_ready) {
+                gfx_blur_rect(fx, fy, fw, fh);
+                gfx_blur_rect(fx, fy, fw, fh);
+            }
             gfx_round_blend_rect(fx, fy, fw, fh, r ? r - 1 : 0,
                                  console ? gfx_rgb(0x0C, 0x0C, 0x0C) : C_BODY,
                                  console ? 190 : 150);
@@ -3731,17 +3785,20 @@ static void draw_window(const struct window *w, int front)
             int tx = w->x + 1, ty = w->y + 1;
             int tw = w->w - 2, th = TITLE_H - 1;
             if (tw > 0 && th > 0) {
-                if (wall != NULL && wall_w > 0 && wall_h > 0) {
+                const uint32_t *wsrc2 = wall_blur_ready ? wall_blur : wall;
+                if (wsrc2 != NULL && wall_w > 0 && wall_h > 0) {
                     int sx = tx % wall_w; if (sx < 0) sx += wall_w;
                     int sy = ty % wall_h; if (sy < 0) sy += wall_h;
                     int bw = tw; if (sx + bw > wall_w) bw = wall_w - sx;
                     int bh = th; if (sy + bh > wall_h) bh = wall_h - sy;
                     if (bw > 0 && bh > 0)
-                        gfx_blit_surface(wall + (uint32_t)sy * (uint32_t)wall_w + sx,
+                        gfx_blit_surface(wsrc2 + (uint32_t)sy * (uint32_t)wall_w + sx,
                                          tx, ty, bw, bh, wall_w);
                 }
-                gfx_blur_rect(tx, ty, tw, th);
-                gfx_blur_rect(tx, ty, tw, th);
+                if (!wall_blur_ready) {
+                    gfx_blur_rect(tx, ty, tw, th);
+                    gfx_blur_rect(tx, ty, tw, th);
+                }
                 if (console)
                     gfx_round_blend_rect(tx, ty, tw, th, r ? r - 1 : 0,
                                          gfx_rgb(0x18, 0x18, 0x18), 222);

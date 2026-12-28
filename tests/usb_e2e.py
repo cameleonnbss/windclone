@@ -112,7 +112,7 @@ def main():
     time.sleep(0.5)
 
     # 2. Install once on a blank disk: base for the recovery console tests.
-    disk = H.fresh_disk("/tmp/wc-usbe2e-installed.img", 64)
+    disk = H.fresh_disk("/tmp/wc-usbe2e-installed.img", 128)
     logi, monp, qmpp = ("/tmp/wc-usbe2e-install.log", "/tmp/wc-usbe2e-install-mon", "/tmp/wc-usbe2e-install-qmp")
     proc, mon, W, H_ = qd._wc_boot(iso, disk, logi, monp, qmpp)
     try:
