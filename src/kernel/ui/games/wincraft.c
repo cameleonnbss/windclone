@@ -2001,6 +2001,28 @@ static int load_world(void)
     }
     apply_edits_box(0, WX, 0, WZ);
     rebuild_all_faces();
+    /* lot 0.1.670: the shape states live in the 8-bit block id of each edit,
+     * so a reload restores slabs, stairs, beds and doors of every wood; the
+     * load logs how many of each came back */
+    {
+        int nslab = 0, nstair = 0, nbed = 0, ndoor4 = 0;
+        for (int i = 0; i < edit_count; i++) {
+            uint8_t eb = edits[i].b;
+            if (is_slab(eb)) nslab++;
+            else if (is_stairs(eb)) nstair++;
+            else if (is_bed(eb)) nbed++;
+            else if (is_door(eb) && door_wood(eb) > 0) ndoor4++;
+        }
+        serial_write("wincraft: loaded shapes slab=");
+        serial_write_dec((uint64_t)nslab);
+        serial_write(" stair=");
+        serial_write_dec((uint64_t)nstair);
+        serial_write(" bed=");
+        serial_write_dec((uint64_t)nbed);
+        serial_write(" door_wood=");
+        serial_write_dec((uint64_t)ndoor4);
+        serial_write("\n");
+    }
     if (k + 2 <= words) {
         int blob = save_words[k++];
         if (blob > 0 && k + blob <= words) {
@@ -2510,7 +2532,10 @@ static void compute_target(void)
     mob_target = player_hit_mob();
     mob_target_valid = mob_target >= 0;
     int bx, by, bz;
-    int hit = raycast(px, py + EYE_HEIGHT, pz, fx, fy, fz, 5 * FQ + FQ / 2, 1,
+    /* an empty bucket aims at liquids (a source cell can be taken), every
+     * other item aims at solid blocks only (rays pass through water) */
+    int hit = raycast(px, py + EYE_HEIGHT, pz, fx, fy, fz, 5 * FQ + FQ / 2,
+                wcui_selected_item() != WC_I_BUCKET,
                 &bx, &by, &bz, &tnx, &tny, &tnz, &target_dist);
     if (hit) {
         target_valid = 1; tx_b = bx; ty_b = by; tz_b = bz;

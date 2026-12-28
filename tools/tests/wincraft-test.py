@@ -930,6 +930,208 @@ def run(proc):
             time.sleep(0.5)
             m.shot("/tmp/wc-b8-doorview.ppm")
 
+    # ---- lot 0.1.670: slabs (single and double), stairs, bed, doors in
+    # ---- four woods, buckets (pour and take a water or lava source) ------
+    tp_home()
+    m.move_rel(60, 200)      # aim straight down: the sweep raises the view from here
+    wait_frames(2)
+
+    def reaim():
+        m.move_rel(60, 200)
+        wait_frames(2)
+
+    def inv_storage():
+        p0 = len(log_text())
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory opened", 6, p0)
+        time.sleep(0.3)
+        mm = wait_for(r"wincraft: layout 3 x=(\d+) y=(\d+) w=(\d+) h=(\d+)", 8, p0)
+        wx, wy, ww, wh = [int(v) for v in mm.groups()]
+        px = wx + max(4, (ww - 352) // 2)
+        py = wy + max(4, (wh - 332) // 2)
+        return [(px + 14 + (i % 9) * 36 + 18, py + 166 + (i // 9) * 36 + 18) for i in range(27)]
+
+    def give_select(token, name, count=1):
+        """/give <token> <count>, then move its stack to hotbar slot 9 through
+        the inventory screen: click a storage slot to pick the stack (the
+        "picked <name>" line tells which one), key 9 swaps it into the
+        hotbar, the stack swapped out is parked in the slot the item came
+        from; close the screen and select slot 9."""
+        p0 = len(log_text())
+        m.type_text("/give %s %d\n" % (token, count))
+        try:
+            wait_for(r"wincraft: cheat give \d+ %d\b" % count, 8, p0)
+        except RuntimeError:
+            return False
+        time.sleep(0.25)
+        st = inv_storage()
+        found, p1 = -1, 0
+        for i in range(27):
+            p1 = len(log_text())
+            lc(*st[i])
+            time.sleep(0.12)
+            if ("picked " + name) in log_text()[p1:]:
+                found = i
+                break
+            lc(*st[i])                       # not the item: put it back
+            time.sleep(0.08)
+        if found < 0:
+            close_overlay(m)
+            return False
+        p1 = len(log_text())
+        m.qmp.chord("9")
+        try:
+            wait_for(r"wincraft: hotbar slot " + re.escape(name), 2, p1)
+        except RuntimeError:
+            pass
+        lc(*st[found])                       # park the stack swapped out of slot 9
+        m.qmp.chord("e")
+        wait_for(r"wincraft: inventory closed", 6, p1)
+        m.qmp.chord("9")
+        time.sleep(0.3)
+        return True
+
+    def place_expect(rx, tries=14, sweep=True):
+        """Right click until the log matches rx; returns the matched text or
+        None. Straight down the crosshair meets the player's own cell, which
+        refuses a block: each miss raises the view in a small step, so the aim
+        walks along the ground ahead (sweep=False keeps the aim for a click on
+        the block just placed, a door or a liquid source)."""
+        for _ in range(tries):
+            p = len(log_text())
+            press_hold(m, "right", 0.2)
+            time.sleep(0.4)
+            seg = log_text()[p:]
+            mm = re.search(rx, seg)
+            if mm:
+                return mm.group(0)
+            if "opened" in seg:
+                close_overlay(m)
+                m.move_rel(3, 0)
+                time.sleep(0.25)
+            if sweep:
+                m.move_rel(45, -9)
+                wait_frames(1)
+        return None
+
+    # slabs: stone bottom slab then a top slab on it
+    if give_select("slab_stone", "Dalle en pierre", 2):
+        print("PASS: /give gives a stone slab, selected in hotbar slot 9")
+    else:
+        fail("/give slab_stone then hotbar slot 9")
+    if place_expect(r"wincraft: block placed 53 at \d+,\d+,\d+"):
+        print("PASS: right click places a stone bottom slab (block 53)")
+    else:
+        fail("right click places a stone bottom slab (block 53)")
+    if give_select("slab_stone_top", "Dalle en pierre", 1):
+        if place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=4, sweep=False):
+            print("PASS: a top slab on a bottom slab of the same stone gives the full block (double slab)")
+        else:
+            fail("a top slab on a bottom slab of the same stone gives the full block")
+    else:
+        fail("/give slab_stone_top then hotbar slot 9")
+
+    # stairs: bottom oak stair, facing in the low bits; a quarter turn turns it
+    m.move_rel(300, 0)
+    reaim()
+    if give_select("stairs_oak", "Escalier en chêne", 4):
+        got = place_expect(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+")
+        if got:
+            sid = int(got.split()[2])
+            print("PASS: right click places a bottom oak stair (block %d = 94 + facing %d)" % (sid, sid - 94))
+            m.move_rel(400, 0)               # quarter turn: the facing must follow the look
+            reaim()
+            got2 = place_expect(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+")
+            if got2 and int(got2.split()[2]) != sid:
+                print("PASS: stairs face the look direction (block %s after the quarter turn, %d before)"
+                      % (got2.split()[2], sid))
+            else:
+                fail("stairs face the look direction (got %r after block %d)" % (got2, sid))
+        else:
+            fail("right click places a bottom oak stair (block 94..97)")
+    else:
+        fail("/give stairs_oak then hotbar slot 9")
+
+    # bed: foot where the block would go, head one cell further along the look
+    m.move_rel(300, 0)
+    reaim()
+    if give_select("bed", "Lit", 1):
+        got = place_expect(r"wincraft: bed placed (12[7-9]|13[0-4]) at (\d+),(\d+),(\d+) head (\d+),(\d+)")
+        if got:
+            mm = re.search(r"bed placed (\d+) at (\d+),(\d+),(\d+) head (\d+),(\d+)", got)
+            bf, fx, fy, fz, hx, hz = [int(v) for v in mm.groups()]
+            facing = (bf - 127) >> 1
+            bx_ = (1, -1, 0, 0)[facing]
+            bz_ = (0, 0, 1, -1)[facing]
+            if (hx - fx, hz - fz) == (bx_, bz_):
+                print("PASS: a bed takes two cells along the look direction (foot %d at %d,%d,%d, head %d,%d)"
+                      % (bf, fx, fy, fz, hx, hz))
+            else:
+                fail("bed head is not one cell along the look: foot %d at %d,%d,%d head %d,%d"
+                     % (bf, fx, fy, fz, hx, hz))
+        else:
+            fail("right click places a bed (foot and head logged)")
+    else:
+        fail("/give bed then hotbar slot 9")
+
+    # doors in birch, spruce and acacia: two cells, own ids; the birch one opens
+    for tok, name, base in (("birch_door", "Porte en bouleau", 136),
+                            ("spruce_door", "Porte en sapin", 140),
+                            ("acacia_door", "Porte en acacia", 144)):
+        m.move_rel(300, 0)
+        reaim()
+        if not give_select(tok, name, 1):
+            fail("/give %s then hotbar slot 9" % tok)
+            continue
+        got = place_expect(r"wincraft: block placed (%d|%d) at \d+,\d+,\d+" % (base, base + 1))
+        if not got:
+            fail("right click places a %s door (blocks %d/%d)" % (name, base, base + 1))
+            continue
+        print("PASS: right click places a %s door (blocks %d/%d)" % (name, base, base + 1))
+        if tok == "birch_door":
+            p = len(log_text())
+            press_hold(m, "right", 0.2)
+            if check(r"wincraft: door opened", "right click opens the birch door", 5, p):
+                check(r"wincraft: sfx door_open", "opening the birch door plays the door sound", 2, p)
+                p = len(log_text())
+                press_hold(m, "right", 0.2)
+                if check(r"wincraft: door closed", "right click closes the birch door", 5, p):
+                    check(r"wincraft: sfx door_close", "closing the birch door plays the door sound", 2, p)
+
+    # buckets: a filled bucket pours a source, the empty one takes it back
+    m.type_text("/god\n")
+    try:
+        wait_for(r"wincraft: cheat god on", 6)
+    except RuntimeError:
+        pass
+    for tok, liq, name in (("water_bucket", "water", "Seau d'eau"), ("lava_bucket", "lava", "Seau de lave")):
+        m.move_rel(300, 0)
+        reaim()
+        if not give_select(tok, name, 1):
+            fail("/give %s then hotbar slot 9" % tok)
+            continue
+        got = place_expect(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, tries=10)
+        if got:
+            print("PASS: a %s pours a %s source (%s)" % (name, liq, got))
+        else:
+            fail("a %s pours a %s source" % (name, liq))
+        time.sleep(0.5)
+        p = len(log_text())
+        got = place_expect(r"wincraft: bucket filled %s at \d+,\d+,\d+" % liq, tries=4, sweep=False)
+        if got:
+            print("PASS: the empty bucket takes the %s source back (%s)" % (liq, got))
+            if re.search(r"wincraft: sfx splash", log_text()[p:]):
+                print("PASS: bucket use plays the splash sound")
+            else:
+                fail("bucket use plays the splash sound")
+        else:
+            fail("the empty bucket takes the %s source back" % liq)
+        m.type_text("/heal\n")
+        time.sleep(0.3)
+    m.type_text("/god\n")
+    time.sleep(0.3)
+    close_overlay(m)
+
     # ---- pause, save, back to title, reload ----------------------------
     pos = len(log_text())
     m.qmp.chord("esc")
@@ -964,6 +1166,8 @@ def run(proc):
         else:
             fail("reload differs from save: %r vs %r" % (saved, loaded))
     check(r"wincraft: world loaded", "saved world restored")
+    check(r"wincraft: loaded shapes slab=[1-9]\d* stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
+          "reload restores the slabs, the stairs, the bed and the doors of the other woods", 4, pos)
 
     # ---- options from the pause menu, F11 fullscreen -------------------
     pos = len(log_text())
