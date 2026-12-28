@@ -27,6 +27,7 @@
 #include "htmlui.h"
 #include "http.h"
 #include "pmm.h"
+#include "procfs.h"
 #include "power.h"
 #include "rtc.h"
 #include "settings.h"
@@ -114,6 +115,10 @@ static int setting_accessibility = 0;
 static int setting_project = 0;
 static int setting_brightness = 100;
 static int setting_night_light = 0;
+static char setting_device[32] = "WINDCLONE-PC";
+static int dev_editing = 0;
+static char dev_buf[32];
+static int dev_len = 0, dev_fresh = 0;
 
 static void set_copy(char *dst, const char *src, int cap);
 static void settings_save(void);
@@ -516,8 +521,25 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
     heading(x, y, tr("system"), tr("about_pc"));
     card(x, y + 48, w, 136);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_PC, 48), 48, x + 22, y + 60);
-    gfx_text_ui_bold(x + 86, y + 64, "WINDCLONE-PC", C_INK_S);
-    gfx_text_ui(x + 86, y + 84, "Ordinateur de bureau", C_MUTED_S);
+    if (dev_editing) {
+        gfx_round_rect(x + 82, y + 56, 214, 22, 4, C_FIELD_S);
+        gfx_round_rect(x + 82, y + 56, 214, 22, 4, C_ACCENT_S);
+        gfx_text_ui_ellipsis(x + 88, y + 60, dev_buf, 202, C_INK_S);
+        int dcx = x + 88 + gfx_text_ui_width(dev_buf);
+        if (dcx > x + 290) dcx = x + 290;
+        gfx_fill(dcx, y + 60, 1, 14, C_INK_S);
+    } else {
+        gfx_text_ui_bold(x + 86, y + 64, setting_device, C_INK_S);
+    }
+    gfx_text_ui(x + 86, y + 84, dev_editing ?
+                tr("tapez_le_nom_entree_pour_valider_echap_pour_annuler") :
+                tr("device_name_hint"), C_MUTED_S);
+    {
+        int rbx = x + w - 104, rby = y + 58;
+        const char *rbtn = tr(dev_editing ? "valider" : "rename");
+        gfx_round_rect(rbx, rby, 80, 24, 4, C_ACCENT_S);
+        gfx_text_ui(rbx + (80 - gfx_text_ui_width(rbtn)) / 2, rby + 6, rbtn, C_WHITE_S);
+    }
     int colw = (w - 44) / 2;
     row(x + 22, y + 110, colw - 12, tr("processor"), "x86_64, 1 cœur");
     row(x + 22 + colw, y + 110, colw - 12, tr("memory"), "512 Mo");
@@ -585,8 +607,11 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(bx + (62 - gfx_text_ui_width(tlabels[i])) / 2, cy + 22,
                     tlabels[i], C_INK_S);
     }
+    /* Volume and brightness: two real sliders on the same row, each in its
+     * half of the page; a click sets the value and repaints the desktop. */
+    int halfw = w / 2;
     gfx_text_ui(x, cy + 52, tr("volume"), C_MUTED_S);
-    int vx = x + 70, vw = w - 70 - 54;
+    int vx = x + 70, vw = halfw - 70 - 46;
     if (vw < 40) vw = 40;
     gfx_round_rect(vx, cy + 57, vw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
     gfx_round_rect(vx, cy + 57, vw * setting_volume / 100, 8, 4, C_ACCENT_S);
@@ -596,7 +621,20 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
     if (pv >= 100) { pbuf[pn++] = '1'; pbuf[pn++] = '0'; pbuf[pn++] = '0'; }
     else { if (pv >= 10) pbuf[pn++] = (char)('0' + pv / 10); pbuf[pn++] = (char)('0' + pv % 10); }
     pbuf[pn++] = ' '; pbuf[pn++] = '%'; pbuf[pn] = '\0';
-    gfx_text_ui(x + w - gfx_text_ui_width(pbuf), cy + 52, pbuf, C_INK_S);
+    gfx_text_ui(x + halfw - 8 - gfx_text_ui_width(pbuf), cy + 52, pbuf, C_INK_S);
+    int bx0 = x + halfw + 10;
+    gfx_text_ui(bx0, cy + 52, tr("brightness"), C_MUTED_S);
+    int bsx = x + halfw + 84, bsw = w - halfw - 130;
+    if (bsw < 40) bsw = 40;
+    gfx_round_rect(bsx, cy + 57, bsw, 8, 4, gfx_rgb(0xDD, 0xDD, 0xDD));
+    gfx_round_rect(bsx, cy + 57, bsw * setting_brightness / 100, 8, 4, C_ACCENT_S);
+    gfx_round_rect(bsx + bsw * setting_brightness / 100 - 6, cy + 52, 12, 12, 6, C_ACCENT_S);
+    char bbuf[8];
+    int bv = setting_brightness, bn = 0;
+    if (bv >= 100) { bbuf[bn++] = '1'; bbuf[bn++] = '0'; bbuf[bn++] = '0'; }
+    else { if (bv >= 10) bbuf[bn++] = (char)('0' + bv / 10); bbuf[bn++] = (char)('0' + bv % 10); }
+    bbuf[bn++] = ' '; bbuf[bn++] = '%'; bbuf[bn] = '\0';
+    gfx_text_ui(x + w - gfx_text_ui_width(bbuf), cy + 52, bbuf, C_INK_S);
 
     /* Language and desktop icon size share one compact band. */
     int ly = cy + 108;
@@ -1650,6 +1688,15 @@ static void settings_net_state_log(void)
 /* Journal d'etat d'une page ouverte (rail ou appel externe). */
 static void settings_log_page_state(int p)
 {
+    if (p == 0) {
+        serial_write("settings: system state device=");
+        serial_write(setting_device);
+        serial_write(" volume=");
+        serial_write_dec((uint64_t)setting_volume);
+        serial_write(" brightness=");
+        serial_write_dec((uint64_t)setting_brightness);
+        serial_write("\n");
+    }
     if (p == 2) settings_net_state_log();
     if (p == 3) settings_account_state_log();
     if (p == 7) {
@@ -2682,6 +2729,8 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_res);
     settings_append(buf, &p, "\nlang=");
     settings_append_int(buf, &p, setting_lang);
+    settings_append(buf, &p, "\ndevice=");
+    settings_append(buf, &p, setting_device);
     settings_append(buf, &p, "\nheure=");
     settings_append_int(buf, &p, setting_time24 ? 24 : 12);
     settings_append(buf, &p, "\nfirstday=");
@@ -2903,6 +2952,8 @@ void settings_load(void)
     setting_project = 0;
     setting_brightness = 100;
     setting_night_light = 0;
+    set_copy(setting_device, "WINDCLONE-PC", 32);
+    dev_editing = 0; dev_len = 0; dev_fresh = 0; dev_buf[0] = '\0';
     wifi_sel = -1;
     wifi_connected = -1;
     wifi_status[0] = '\0';
@@ -2991,6 +3042,7 @@ void settings_load(void)
         desktop_set_theme(setting_theme);
         desktop_set_ui_scale(setting_size);
         desktop_volume_set(setting_volume);
+        procfs_sethostname(setting_device);
     } else if (!from_settings_ini && !from_fat) {
         serial_write("settings: using initrd default, first boot\n");
         settings_first_boot = 1;
@@ -3002,6 +3054,7 @@ void settings_load(void)
         desktop_set_theme(setting_theme);
         desktop_set_ui_scale(setting_size);
         desktop_volume_set(setting_volume);
+        procfs_sethostname(setting_device);
         rtc_set_offset(0);
         net_set_enabled(setting_net_enabled);
         net_config_set(1, setting_net_ip, setting_net_mask, setting_net_gw, setting_net_dns);
@@ -3031,6 +3084,8 @@ void settings_load(void)
         if (strncmp(lq, "langue=fr", 9) == 0) { setting_lang = 0; break; }
     }
     i18n_set_lang(setting_lang);
+    desktop_lang_changed();
+    procfs_sethostname(setting_device);
     serial_write("settings: values iconsize=");
         serial_write_dec((uint64_t)desktop_icon_size);
         serial_write(" timeformat=");
@@ -3254,6 +3309,9 @@ void settings_load(void)
                 q += 5; setting_lang = 0;
                 while (*q >= '0' && *q <= '9') { setting_lang = setting_lang * 10 + (*q - '0'); q++; }
                 if (setting_lang > 1) setting_lang = 1;
+            } else if (strncmp(q, "device=", 7) == 0) {
+                set_copy_line(setting_device, q + 7, (int)sizeof setting_device);
+                if (setting_device[0] == '\0') set_copy(setting_device, "WINDCLONE-PC", 32);
             } else if (strncmp(q, "heure=", 6) == 0) {
                 q += 6; int tv = 0;
                 while (*q >= '0' && *q <= '9') { tv = tv * 10 + (*q - '0'); q++; }
@@ -3374,6 +3432,7 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_volume);
     serial_write(setting_sound ? " muted=0\n" : " muted=1\n");
     i18n_set_lang(setting_lang);
+    desktop_lang_changed();
     rtc_set_offset(setting_offset);
     rtc_set_tz_offset((long)tz_offsets[setting_tz] * 60L);
     rtc_apply_dst(setting_dst_auto);
@@ -3683,13 +3742,53 @@ static void settings_pin_submit(void)
     pin_status[n] = '\0';
 }
 
+static void settings_device_commit(void)
+{
+    char nb[32]; int o = 0;
+    for (int i = 0; i < dev_len && o < 31; i++) {
+        char c = dev_buf[i];
+        if (c == ' ' || c == '\t') continue;
+        nb[o++] = c;
+    }
+    nb[o] = '\0';
+    if (o == 0) {
+        const char *d = "WINDCLONE-PC";
+        for (o = 0; d[o] && o < 31; o++) nb[o] = d[o];
+        nb[o] = '\0';
+    }
+    dev_editing = 0;
+    settings_set_device_name(nb);
+}
+
 int settings_typing(void)
 {
-    return search_focus || dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit;
+    return search_focus || dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit || dev_editing;
 }
 
 int settings_key(int ch)
 {
+    if (dev_editing) {
+        if (ch == 27) {
+            dev_editing = 0;
+            serial_write("settings: device edit cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            settings_device_commit();
+            return 1;
+        }
+        if (ch == '\b') {
+            if (dev_fresh) { dev_fresh = 0; dev_len = 0; dev_buf[0] = '\0'; }
+            else if (dev_len > 0) { dev_len--; dev_buf[dev_len] = '\0'; }
+            return 1;
+        }
+        if (ch >= 32 && ch < 127 && dev_len < 31) {
+            if (dev_fresh) { dev_fresh = 0; dev_len = 0; dev_buf[0] = '\0'; }
+            dev_buf[dev_len++] = (char)ch;
+            dev_buf[dev_len] = '\0';
+        }
+        return 1;
+    }
     if (search_focus) {
         if (ch == 27) {
             search_focus = 0; search_len = 0; search_buf[0] = '\0';
@@ -4980,6 +5079,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 page = i;
                 scroll = 0;
                 uninstall_confirm = 0;
+                dev_editing = 0;
                 dt_focus = 0;
                 klog("wm: settings page %d", i);
                 serial_write("settings: page ");
@@ -5001,6 +5101,22 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     if (page == 0) {
         int py = y + 24;
         int cy = py + 296;
+        /* Device name: click the name or its button to edit in place. */
+        int rbx = cx + cw - 104, rby = py + 58;
+        int name_hit = (mx >= cx + 82 && mx < cx + 300 && my >= py + 54 && my < py + 80);
+        if ((mx >= rbx && mx < rbx + 80 && my >= rby && my < rby + 24) || name_hit) {
+            if (dev_editing) {
+                settings_device_commit();
+            } else {
+                dev_editing = 1; dev_fresh = 1; dev_len = 0;
+                for (int i = 0; setting_device[i] && i < 31; i++) {
+                    dev_buf[i] = setting_device[i]; dev_len++;
+                }
+                dev_buf[dev_len] = '\0';
+                serial_write("settings: device edit\n");
+            }
+            return 1;
+        }
         static const int tdelta[4] = { -3600, 3600, -300, 300 };
         for (int i = 0; i < 4; i++) {
             int bx = cx + 220 + i * 68;
@@ -5012,12 +5128,25 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 return 1;
             }
         }
-        int vx = cx + 70, vw = cw - 70 - 54;
+        int halfw = cw / 2;
+        int vx = cx + 70, vw = halfw - 70 - 46;
         if (vw < 40) vw = 40;
         if (mx >= vx && mx < vx + vw && my >= cy + 50 && my < cy + 72) {
             int v = (mx - vx) * 100 / vw;
             settings_set_volume(v);
             serial_write("settings: volume set\n");
+            return 1;
+        }
+        int bsx = cx + halfw + 84, bsw = cw - halfw - 130;
+        if (bsw < 40) bsw = 40;
+        if (mx >= bsx && mx < bsx + bsw && my >= cy + 50 && my < cy + 72) {
+            int v = (mx - bsx) * 100 / bsw;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            settings_set_brightness(v);
+            desktop_request_paint();
+            klog("wm: brightness %d", v);
+            serial_write("settings: brightness set\n");
             return 1;
         }
         int ly = cy + 108;
@@ -5026,6 +5155,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             if (mx >= bx && mx < bx + 90 && my >= ly + 22 && my < ly + 46) {
                 setting_lang = i;
                 i18n_set_lang(i);
+                desktop_lang_changed();
                 settings_save();
                 serial_write("settings: lang set\n");
                 return 1;
@@ -5682,6 +5812,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             if (mx >= bx && mx < bx + 120 && my >= ly && my < ly + 30) {
                 setting_lang = i;
                 i18n_set_lang(i);
+                desktop_lang_changed();
                 settings_save();
                 serial_write("settings: language ");
                 serial_write(i ? "en\n" : "fr\n");
@@ -6178,6 +6309,7 @@ void settings_toggle_lang(void)
 {
     setting_lang = setting_lang ? 0 : 1;
     i18n_set_lang(setting_lang);
+    desktop_lang_changed();
     settings_save();
     serial_write("settings: lang ");
     serial_write(setting_lang ? "en\n" : "fr\n");
@@ -6313,6 +6445,29 @@ void settings_set_brightness(int v)
     serial_write("settings: brightness ");
     serial_write_dec((uint64_t)v);
     serial_write("\n");
+}
+const char *settings_device_name(void) { return setting_device; }
+void settings_set_device_name(const char *name)
+{
+    int o = 0;
+    if (name != NULL) {
+        for (int i = 0; name[i] && o < 31; i++) {
+            char c = name[i];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            setting_device[o++] = c;
+        }
+    }
+    if (o == 0) {
+        const char *d = "WINDCLONE-PC";
+        for (o = 0; d[o] && o < 31; o++) setting_device[o] = d[o];
+    }
+    setting_device[o] = '\0';
+    procfs_sethostname(setting_device);
+    settings_save();
+    serial_write("settings: device name ");
+    serial_write(setting_device);
+    serial_write("\n");
+    klog("settings: device name %s", setting_device);
 }
 int settings_night_light(void) { return setting_night_light; }
 void settings_set_night_light(int on)

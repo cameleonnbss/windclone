@@ -132,3 +132,36 @@ jour dimanche, langue française appliqués tout de suite). Le scénario
 historique `settings` échoue sur la persistance de l'accent après
 redémarrage (`accent=0` relu au lieu de `2`) : défaut antérieur déjà noté
 dans APPS-AUDIT (base 0.1.660), hors de ce lot.
+
+## Système et Personnalisation (0.1.719)
+
+La page **Personnalisation** change réellement le bureau : fond d'écran
+(Photo, Aurore, Nuit, images de `/Images`), couleur d'accent (5 pastilles,
+`wm: accent <n>`), thème clair/sombre (la barre de titre suit :
+`wm: caption follows theme light|dark`), taille des icônes, rayon du flou Mica
+gaussien, animations et taille de l'interface. Chaque choix est journalisé
+(`settings: wallpaper ...`, `settings: accent ...`, `settings: theme ...`) et
+enregistré dans `/settings.ini`.
+
+La page **Système** ajoute :
+
+- **Nom de l'appareil** : affiché sur la carte, édité sur place par le bouton
+  `Renommer` ou un clic sur le nom (Entrée valide, Échap annule). Journal
+  `settings: device edit`, `settings: device name <nom>`, persistance
+  `device=` dans `/settings.ini`, application au nom d'hôte `uname` par
+  `procfs_sethostname()`. Les espaces sont retirés, 31 caractères au plus ;
+  un nom vide revient à `WINDCLONE-PC`.
+- **Volume** et **Luminosité** : deux curseurs 0..100 sur la même ligne. Le
+  volume appelle `settings_set_volume()` (volume réel du lecteur audio,
+  persisté) ; la luminosité appelle `settings_set_brightness()` et repeint le
+  voile plein écran (journal `settings: brightness <n>` et
+  `wm: brightness <n>`). Un clic sur chaque curseur journalise
+  `settings: volume set` / `settings: brightness set`.
+- À l'ouverture de la page, `settings: system state device=<nom> volume=<n>
+  brightness=<n>` résume l'état relu.
+
+Validation : scénario QEMU `w11apps87` (ISO 0.1.719), captures
+`captures/w11apps87-personnalisation.png` et `w11apps87-systeme.png`.
+Limites : luminosité simulée par voile, nom d'appareil local uniquement
+(pas de mise à jour DHCP/mDNS), curseurs cliquables sans glisser.
+

@@ -1863,6 +1863,18 @@ void desktop_set_theme(int on)
 
 int desktop_theme(void) { return ui_theme; }
 
+/* The shell keeps canonical French labels for its internal IDs (icon layout,
+ * drag payloads, logs) and retitles the visible windows when the interface
+ * language changes, without a reboot. */
+void desktop_lang_changed(void)
+{
+    if (wins[WIN_TRASH].kind == WIN_TRASH) {
+        wins[WIN_TRASH].title = tr("recycle_bin");
+        wins[WIN_TRASH].task  = tr("recycle_bin");
+    }
+    painted_once = 0;
+}
+
 void desktop_set_ui_scale(int v)
 {
     ui_scale = v ? 1 : 0;
@@ -2777,6 +2789,12 @@ static int dnd_path_under(const char *parent, const char *child)
     return n > 0 && strncmp(child, parent, (size_t)n) == 0 && child[n] == '/';
 }
 
+static int is_bin_folder(const char *folder)
+{
+    const char *f = dnd_skip_slash(folder);
+    return strcmp(f, tr("recycle_bin")) == 0 || strcmp(f, "Corbeille") == 0;
+}
+
 static int dnd_folder_ok(const char *folder)
 {
     if (folder[0] == '\0') return 1;
@@ -2785,7 +2803,7 @@ static int dnd_folder_ok(const char *folder)
     return strcmp(f, "docs") == 0 || strcmp(f, "tmp") == 0 ||
            strcmp(f, "src") == 0 || strcmp(f, "bin") == 0 ||
            strcmp(f, "etc") == 0 || strcmp(f, "net") == 0 ||
-           strcmp(f, "Corbeille") == 0;
+           is_bin_folder(folder);
 }
 
 static void dnd_validate_folder(const char *src, struct dnd_hit *t, int copy)
@@ -2836,7 +2854,7 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
                 dnd_copy(t->folder, (int)sizeof t->folder, explorer_current_path_inst(tinst));
                 t->kind = DND_T_FOLDER;
                 t->hx = cx; t->hy = cy; t->hw = cw; t->hh = ch;
-                if (dnd_path_same(t->folder, "Corbeille")) {
+                if (is_bin_folder(t->folder)) {
                     t->kind = DND_T_TRASH;
                     t->valid = vfs_writable(src);
                     if (!t->valid) t->reason = DND_R_SYSTEM;
@@ -2851,7 +2869,7 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
                                            (int)sizeof folder, &hx, &hy, &hw, &hh)) {
                 t->hx = hx; t->hy = hy; t->hw = hw; t->hh = hh;
                 dnd_copy(t->folder, (int)sizeof t->folder, folder);
-                if (dnd_path_same(folder, "Corbeille")) {
+                if (is_bin_folder(folder)) {
                     t->kind = DND_T_TRASH;
                     t->valid = vfs_writable(src);
                     if (!t->valid) t->reason = DND_R_SYSTEM;
@@ -2876,7 +2894,7 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
             }
             if (status == 1) {
                 dnd_copy(t->folder, (int)sizeof t->folder, folder);
-                if (dnd_path_same(folder, "Corbeille")) {
+                if (is_bin_folder(folder)) {
                     t->kind = DND_T_TRASH;
                     t->valid = vfs_writable(src);
                     if (!t->valid) t->reason = DND_R_SYSTEM;
@@ -3236,8 +3254,11 @@ static int dnd_active_info(int *src_kind, int *builtin_idx, char *src, int srcca
         icon_drag_idx < (int)(sizeof icons / sizeof icons[0])) {
         *src_kind = 0;
         *builtin_idx = icon_drag_idx;
-        dnd_copy(label, labcap, icons[icon_drag_idx].label);
-        *ic = window_icon_for(icons[icon_drag_idx].label, icons[icon_drag_idx].win);
+        const char *ilab = (icons[icon_drag_idx].win == WIN_TRASH &&
+                            strcmp(icons[icon_drag_idx].label, "Corbeille") == 0)
+                           ? tr("recycle_bin") : icons[icon_drag_idx].label;
+        dnd_copy(label, labcap, ilab);
+        *ic = window_icon_for(ilab, icons[icon_drag_idx].win);
         return 1;
     }
     if (desktop_file_dragging && desktop_file_drag_idx >= 0 &&
@@ -3263,7 +3284,7 @@ static int dnd_active_info(int *src_kind, int *builtin_idx, char *src, int srcca
         int is_dir = vfs_isdir(src) == 1;
         const char *f = dnd_skip_slash(src);
         if (!strcmp(f, "docs") || !strcmp(f, "tmp") || !strcmp(f, "src") ||
-            !strcmp(f, "bin") || !strcmp(f, "etc") || !strcmp(f, "Corbeille"))
+            !strcmp(f, "bin") || !strcmp(f, "etc") || is_bin_folder(f))
             is_dir = 1;
         *ic = desktop_file_icon(label, is_dir);
         return 1;
@@ -3360,6 +3381,16 @@ static void draw_icon(int x, const char *label, int win, int y, int link)
     int ly = y + isz + 6;
     gfx_text_ui(tx + 1, ly + 1, label, gfx_rgb(0x00, 0x00, 0x00));
     gfx_text_ui(tx, ly, label, C_WHITE);
+}
+
+/* Visible label of a shell icon: the Recycle Bin follows the interface
+ * language while /desktop.ini keeps the canonical name, so saved layouts
+ * survive a language change. A user rename wins over the translation. */
+static const char *icon_show_label(int i)
+{
+    if (icons[i].win == WIN_TRASH && strcmp(icons[i].label, "Corbeille") == 0)
+        return tr("recycle_bin");
+    return icons[i].label;
 }
 
 /* /desktop.ini is shared by the shell icons and the files in /Bureau/: each
@@ -3593,7 +3624,36 @@ static void draw_status_content(const struct window *w)
     gfx_text_ui(tx, ty, tr("fenetres_fichiers_et_programmes_sont_reels"), C_MUTED);
 }
 
-/* Direct children of /Corbeille. The window is a view of the real bin, not a
+/* The recycle folder name follows the interface language (Corbeille /
+ * Recycle Bin). Entries under the other spelling are still accepted so a
+ * bin filled before a language change keeps counting. Returns the offset of
+ * the entry name after "<bin>/" or 0 when the path is not inside the bin. */
+static int bin_entry_prefix(const char *name, uint64_t namelen, int *nested)
+{
+    const char *names[2];
+    names[0] = tr("recycle_bin");
+    names[1] = "Corbeille";
+    for (int b = 0; b < 2; b++) {
+        if (b == 1 && strcmp(names[0], names[1]) == 0) continue;
+        const char *bn = names[b];
+        uint64_t i = (namelen > 0 && name[0] == '/') ? 1 : 0;
+        uint64_t k = 0;
+        while (bn[k] && i + k < namelen && name[i + k] == bn[k]) k++;
+        if (bn[k] != '\0') continue;
+        uint64_t p = i + k;
+        if (p >= namelen || name[p] != '/') continue;
+        p++;
+        if (p >= namelen) continue;
+        int nst = 0;
+        for (uint64_t z = p; z < namelen; z++)
+            if (name[z] == '/') { nst = 1; break; }
+        if (nested) *nested = nst;
+        return (int)p;
+    }
+    return 0;
+}
+
+/* Direct children of the bin. The window is a view of the real bin, not a
  * fixed "empty" postcard: a file dragged there appears here at once. */
 static int trash_count(void)
 {
@@ -3602,13 +3662,12 @@ static int trash_count(void)
         struct wc_dirent de;
         if (vfs_dirent(i, &de) < 0)
             break;
-        if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0)
-            continue;
-        if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0)
-            continue;
         int nested = 0;
-        for (uint64_t k = 10; k < de.namelen; k++)
-            if (de.name[k] == '/') { nested = 1; break; }
+        int p = bin_entry_prefix(de.name, de.namelen, &nested);
+        if (!p) continue;
+        if (de.namelen > (uint64_t)p + 5 &&
+            strncmp(de.name + de.namelen - 5, ".orig", 5) == 0)
+            continue;
         if (!nested)
             n++;
     }
@@ -3655,9 +3714,9 @@ static void draw_trash_content(const struct window *w)
     int n = trash_count();
 
     icon_draw(n > 0 ? WC_ICON_TRASH_FULL : WC_ICON_TRASH, tx, ty, 48);
-    gfx_text_ui_big(tx + 62, ty - 2, "Corbeille", C_INK);
+    gfx_text_ui_big(tx + 62, ty - 2, tr("recycle_bin"), C_INK);
     if (n == 0) {
-        gfx_text_ui(tx + 62, ty + 28, "Votre corbeille est vide", C_MUTED);
+        gfx_text_ui(tx + 62, ty + 28, tr("corbeille_vide_msg"), C_MUTED);
     } else {
         gfx_text_ui(tx + 62, ty + 28,
                     n == 1 ? tr("k_1_element") : tr("elements_dans_la_corbeille"), C_MUTED);
@@ -3674,13 +3733,16 @@ static void draw_trash_content(const struct window *w)
             struct wc_dirent de;
             if (vfs_dirent(i, &de) < 0)
                 break;
-            if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0)
+            int nested_item = 0;
+            int pfx = bin_entry_prefix(de.name, de.namelen, &nested_item);
+            if (!pfx || nested_item)
                 continue;
             /* skip .orig sidecars */
-            if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0)
+            if (de.namelen > (uint64_t)pfx + 5 &&
+                strncmp(de.name + de.namelen - 5, ".orig", 5) == 0)
                 continue;
             char name[40];
-            uint64_t k = 10, o = 0;
+            uint64_t k = (uint64_t)pfx, o = 0;
             for (; k < de.namelen && de.name[k] != '/' && o < sizeof name - 1; k++)
                 name[o++] = de.name[k];
             name[o] = '\0';
@@ -3689,7 +3751,7 @@ static void draw_trash_content(const struct window *w)
             for (int q = 0; name[q] && li < 40; q++) line[li++] = name[q];
             line[li++] = ' ';
             if (de.flags & WC_ENTRY_DIR) {
-                const char *d = "Dossier";
+                const char *d = tr("folder_item");
                 for (int q = 0; d[q] && li < 60; q++) line[li++] = d[q];
             } else {
                 char sz[16]; int si = 0; uint64_t v = de.size;
@@ -3703,7 +3765,7 @@ static void draw_trash_content(const struct window *w)
             gfx_text_ui(tx, ty + 18 + shown * 18, line, C_INK);
             shown++;
         }
-        gfx_text_ui(tx, ty + 96, "Ouvrez l'Explorateur pour vider la Corbeille.", C_MUTED);
+        gfx_text_ui(tx, ty + 96, tr("ouvrez_lexplorateur_pour_vider_la_corbeille"), C_MUTED);
     }
     gfx_text_ui(tx, ty + 120, tr("ram__la_corbeille_ne_survit_pas_a_larret"), C_MUTED);
 }
@@ -3717,6 +3779,9 @@ static void draw_window(const struct window *w, int front)
     int my = mouse_y();
     int console = (w->kind == WIN_TERM || w->kind == WIN_PROGRAM);
     uint32_t border = console ? gfx_rgb(0x2B, 0x36, 0x48) : C_CHROME_EDGE;
+    /* The compositor supplies the blurred local backdrop. High contrast turns
+     * Mica off: windows then keep a solid themed body and a solid caption. */
+    int mica_ok = !gfx_contrast_on();
 
     /* Shadow only when there is room behind the window: a maximised one
      * has no behind, and the extra pixels would poke into the taskbar. It is a
@@ -3746,7 +3811,7 @@ static void draw_window(const struct window *w, int front)
     int fx = w->x + 1, fy = w->y + 1, fw = w->w - 2, fh = w->h - 2;
     static uint32_t *mica_bg;
     static int mica_bg_w, mica_bg_h;
-    if (!w->fullscreen && !w->frameless && fw > 0 && fh > 0) {
+    if (mica_ok && !w->fullscreen && !w->frameless && fw > 0 && fh > 0) {
         int SW = gfx_width(), SH = gfx_height();
         if (SW > 0 && SH > 0) {
             if (mica_bg == NULL || mica_bg_w != SW || mica_bg_h != SH) {
@@ -3779,7 +3844,14 @@ static void draw_window(const struct window *w, int front)
      * translucent app surface sees the desktop behind the glass, not only the
      * caption strip. Rounded corners keep the border ring already painted. */
     if (!w->fullscreen && !w->frameless) {
-        if (fw > 0 && fh > 0) {
+        if (!mica_ok) {
+            static int mica_fallback_logged = 0;
+            if (!mica_fallback_logged) {
+                mica_fallback_logged = 1;
+                serial_write("wm: mica full fallback solid\n");
+            }
+        }
+        if (mica_ok && fw > 0 && fh > 0) {
             if (local_ok) {
                 /* mica_bg already holds the blurred backdrop for this window. */
                 gfx_blit_surface(mica_bg + (uint32_t)fy * (uint32_t)mica_bg_w + (uint32_t)fx,
@@ -3854,8 +3926,18 @@ static void draw_window(const struct window *w, int front)
         }
     }
     if (!w->fullscreen && !w->frameless) {
+        /* The caption follows the light/dark theme: a soft Mica strip in the
+         * theme's own colour family, slightly lifted on the active window,
+         * never a slab of accent blue. */
         uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
-                         : front ? C_ACCENT_DEEP : C_TITLE;
+                         : front ? (ui_theme ? gfx_rgb(0x2B, 0x2B, 0x2B) : gfx_rgb(0xF2, 0xF2, 0xF2))
+                                 : C_TITLE;
+        static int cap_theme_logged = -1;
+        if (front && !console && cap_theme_logged != ui_theme) {
+            cap_theme_logged = ui_theme;
+            serial_write(ui_theme ? "wm: caption follows theme dark\n"
+                                  : "wm: caption follows theme light\n");
+        }
         /* Real Mica / Acrylic (0.1.605): the caption is not a flat slab. The
          * wallpaper surface is copied under the title strip, blurred twice
          * and tinted with the caption colour, so the desktop shows through
@@ -3864,7 +3946,7 @@ static void draw_window(const struct window *w, int front)
         {
             int tx = w->x + 1, ty = w->y + 1;
             int tw = w->w - 2, th = TITLE_H - 1;
-            if (tw > 0 && th > 0) {
+            if (mica_ok && tw > 0 && th > 0) {
                 if (local_ok) {
                     int bw = tw, bh = th;
                     if (ty + bh > mica_bg_h) bh = mica_bg_h - ty;
@@ -6381,7 +6463,7 @@ static const char *ctx_label(int row)
         switch (row) {
         case 0: return "Ouvrir";
         case 1: return "Renommer";
-        case 2: return (icons[ctx_icon].win == WIN_TRASH) ? "Vider la Corbeille" : "Supprimer";
+        case 2: return (icons[ctx_icon].win == WIN_TRASH) ? tr("vider_la_corbeille") : tr("delete");
         default: return tr("proprietes");
         }
     }
@@ -7012,7 +7094,14 @@ static void ctx_act_legacy(int row, int W, int H)
                 wins[WIN_TRASH].min = 0;
                 wins[WIN_TRASH].anim_min = 0;
                 raise_window(WIN_TRASH);
-                explorer_open_at("/Corbeille");
+                {
+                    char bp[48]; int bi = 0;
+                    bp[bi++] = '/';
+                    const char *bn = tr("recycle_bin");
+                    for (int k = 0; bn[k] && bi < 46; k++) bp[bi++] = bn[k];
+                    bp[bi] = '\0';
+                    explorer_open_at(bp);
+                }
                 explorer_empty_prompt();
                 painted_once = 0;
                 return;
@@ -8429,6 +8518,8 @@ static void run_normalize_path(char *line, int cap)
             pref = "Bureau"; q = rest + 6;
         } else if ((rest[0] == 'C' || rest[0] == 'c') && strncmp(rest + 1, "orbeille", 8) == 0) {
             pref = "Corbeille"; q = rest + 9;
+        } else if ((rest[0] == 'R' || rest[0] == 'r') && strncmp(rest + 1, "ecycle Bin", 10) == 0) {
+            pref = "Recycle Bin"; q = rest + 11;
         }
         if (pref) {
             mapped_ok = 1;
@@ -13570,8 +13661,8 @@ static void layout(void)
     wins[WIN_TRASH].w = 360;  wins[WIN_TRASH].h = 230;
     wins[WIN_TRASH].x = (W - wins[WIN_TRASH].w) / 2;
     wins[WIN_TRASH].y = H - TASKBAR_H - wins[WIN_TRASH].h - 90;
-    wins[WIN_TRASH].title = "Corbeille";
-    wins[WIN_TRASH].task  = "Corbeille";
+    wins[WIN_TRASH].title = tr("recycle_bin");
+    wins[WIN_TRASH].task  = tr("recycle_bin");
     wins[WIN_TRASH].kind  = WIN_TRASH;
     wins[WIN_TRASH].open  = 0;
 
@@ -16898,7 +16989,7 @@ void desktop_frame(void)
             gfx_fill(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4));
             gfx_blend_rect(icons[i].x - 4, icons[i].y - 4, ICON_W + 8, ICON_H + 8, gfx_rgb(0x00, 0x78, 0xD4), 80);
         }
-        draw_icon(icons[i].x, icons[i].label, icons[i].win, icons[i].y, icons[i].link);
+        draw_icon(icons[i].x, icon_show_label(i), icons[i].win, icons[i].y, icons[i].link);
         if (icon_renaming && icon_rename_idx == i) {
             int fx = icons[i].x - 4;
             int fy = icons[i].y + ICON_H + 2;
