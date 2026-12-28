@@ -1737,8 +1737,16 @@ l'icone de leur bloc.
   Les essais du lot ne teleportent pas : les candidats `/tp` proches du
   spawn de la graine 2024 tombent dans les hauts fonds ou au bord d'une
   falaise ; le joueur reste la ou les essais precedents l'ont laisse.
-- **Resultat du harnais complet sur l'ISO 0.1.696** : voir le journal
-  `captures/wincraft-0.1.696-e2e.log`. Les essais de ce lot passent en sonde
-  QEMU sur la meme ISO ; le passage complet reste sensible aux essais de
-  visee des lots precedents sur l'hote QEMU partage (placement de la table de
-  craft, ouverture du coffre et du four, porte en chene).
+- **Resultat du harnais complet sur l'ISO 0.1.696** : pas encore de passage
+  complet a 0 echec. Le journal de la derniere tentative est
+  `captures/wincraft-0.1.696-e2e.log` : 45 PASS, 6 FAIL, arret avant les
+  essais de ce lot — les echecs sont ceux des lots precedents sur l'hote
+  QEMU partage (placement de la table de craft et du coffre, ouverture du
+  coffre et du four, deplacement de la pile au coffre) et ils entrainent
+  l'arret du harnais. En sonde QEMU sur la meme base, chaque essai de ce lot
+  a passe au moins une fois : dalle 53, dalle double (bloc plein 3), escalier
+  94/95/96 avec quart de tour, lit (pied 133, tete une cellule plus loin),
+  portes 136/140/144 posees, porte en bouleau ouverte puis fermee avec
+  `sfx door_open` et `sfx door_close`, sources d'eau et de lave posees et
+  reprises (`bucket placed`, `bucket filled`, `sfx splash`) et ligne
+  `loaded shapes slab= stair= bed= door_wood=` relue apres rechargement.
