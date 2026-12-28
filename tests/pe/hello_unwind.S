@@ -42,6 +42,14 @@ fin_sa_thunk:
     jmp fin_sa
 fin_sb_thunk:
     jmp fin_sb
+ru_filter_thunk:
+    jmp unwind_filter_ru
+fin_ruin_thunk:
+    jmp fin_ruin
+fin_rmid_thunk:
+    jmp fin_rmid
+ru_landed_thunk:
+    jmp ru_landed
 
 /* int fin_probe(int mode)
  *   mode 0: __try/__finally left by the normal path -> fin_f runs once, the
@@ -359,6 +367,137 @@ cont_fault:
     .rva .Lcont_try_end
     .rva unwind_filter_cont_thunk
     .rva .Lcont_except
+    .text
+    .seh_endproc
+
+/* int ru_outer(void): v0.1.715, RtlUnwindEx called from a filter.
+ *   ru_outer:  __try { ru_mid() } __except (unwind_filter_ru) { ... }
+ *   ru_mid:    __try { ru_inner() } __finally { fin_rmid }
+ *   ru_inner:  __try { 100 / 0 } __finally { fin_ruin }
+ * The filter of ru_outer calls RtlUnwindEx(E_O, ru_resume, NULL, 0x99, NULL,
+ * NULL): the runtime walks ru_inner and ru_mid (running fin_ruin then
+ * fin_rmid once each), stages RIP = ru_resume / RSP = E_O / RAX = 0x99 in
+ * the CONTEXT it hands back to the filter, and RtlUnwindEx returns to the
+ * filter. The filter checks that context, replaces RDX with 0x1234 and
+ * answers EXCEPTION_CONTINUE_EXECUTION: execution resumes at ru_resume with
+ * the filter's RDX and returns 0x999 without returning through the unwound
+ * frames. */
+.globl ru_outer
+.globl ru_resume
+ru_outer:
+    .seh_proc ru_outer
+    push rbp
+    .seh_pushreg rbp
+    mov rbp, rsp
+    .seh_setframe rbp, 0
+    push rbx
+    .seh_pushreg rbx
+    sub rsp, 0x30
+    .seh_stackalloc 0x30
+    .seh_endprologue
+.Lro_try_begin:
+    call ru_mid
+    nop
+.Lro_try_end:
+    mov eax, -4
+    jmp .Lro_out
+.Lro_except:
+    mov eax, -5
+.Lro_out:
+    lea rsp, [rbp - 8]
+    pop rbx
+    pop rbp
+    ret
+.Lro_resume:
+ru_resume:
+    mov ecx, edx
+    call ru_landed_thunk
+    lea rsp, [rbp - 8]
+    pop rbx
+    pop rbp
+    ret
+    .seh_handler unwind_lang_handler, @except
+    .seh_handlerdata
+    .align 4
+.Lro_scope:
+    .long 1
+    .rva .Lro_try_begin
+    .rva .Lro_try_end
+    .rva ru_filter_thunk
+    .rva .Lro_except
+    .text
+    .seh_endproc
+
+.globl ru_mid
+ru_mid:
+    .seh_proc ru_mid
+    push rbp
+    .seh_pushreg rbp
+    mov rbp, rsp
+    .seh_setframe rbp, 0
+    push rbx
+    .seh_pushreg rbx
+    sub rsp, 0x30
+    .seh_stackalloc 0x30
+    .seh_endprologue
+.Lrm_try_begin:
+    call ru_inner
+    nop
+.Lrm_try_end:
+    call fin_rmid_thunk
+    mov eax, -6
+.Lrm_out:
+    lea rsp, [rbp - 8]
+    pop rbx
+    pop rbp
+    ret
+    .seh_handler unwind_lang_handler, @except
+    .seh_handlerdata
+    .align 4
+.Lrm_scope:
+    .long 1
+    .rva .Lrm_try_begin
+    .rva .Lrm_try_end
+    .long 0
+    .rva fin_rmid_thunk
+    .text
+    .seh_endproc
+
+.globl ru_inner
+.globl ru_fault
+ru_inner:
+    .seh_proc ru_inner
+    push rbp
+    .seh_pushreg rbp
+    mov rbp, rsp
+    .seh_setframe rbp, 0
+    push rbx
+    .seh_pushreg rbx
+    sub rsp, 0x30
+    .seh_stackalloc 0x30
+    .seh_endprologue
+.Lri_try_begin:
+    mov eax, 100
+    xor edx, edx
+ru_fault:
+    div edx
+.Lri_try_end:
+    call fin_ruin_thunk
+    mov eax, -7
+.Lri_out:
+    lea rsp, [rbp - 8]
+    pop rbx
+    pop rbp
+    ret
+    .seh_handler unwind_lang_handler, @except
+    .seh_handlerdata
+    .align 4
+.Lri_scope:
+    .long 1
+    .rva .Lri_try_begin
+    .rva .Lri_try_end
+    .long 0
+    .rva fin_ruin_thunk
     .text
     .seh_endproc
 

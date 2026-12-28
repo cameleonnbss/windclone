@@ -203,10 +203,26 @@ correspondants (forme valide git : `Nom <email>` ou
   `GetTickCount64` au sous-tick PIT (`timer_us`/`timer_ms`), exemples
   `HelloPropagate.exe` et `HelloInput.exe` + `tests/test-pe-seh.py` sections 4
   et 5 (captures `captures/pe-prop-01.png`, `captures/pe-input-01.png`).
-- Prochaines pistes du lot jeux/.exe : `RtlUnwindEx` appele depuis un filtre
-  (upcall imbrique), manette USB et enumeration DirectInput, Doom jouable
-  clavier + souris via DirectInput, nouvelles cartes WAD et
-  Tetris/Solitaire avec scores persistants.
+- Livre en 0.1.716 (issue #166) : `RtlUnwindEx` appele depuis un filtre
+  (`seh_rtl_unwind` garde la trame d'API du filtre, deroule `kind 1` jusqu'a
+  `TargetFrame`, chaque `__finally` traverse tourne une seule fois, le CONTEXT
+  stagie `RIP`/`RSP`/`RAX` est rendu au filtre qui peut le modifier avant
+  `CONTINUE_EXECUTION`), sonde `ru_outer`/`ru_mid`/`ru_inner` dans
+  `HelloUnwind.exe` ; manette USB HID reelle en DirectInput8 (pilote noyau
+  UHCI 8086:7020 + analyseur HID dans `src/kernel/drivers/uhci.c`, `EnumDevices`
+  avec callback `CB_ENUM_DEV` et `DIDEVICEINSTANCEA`, `GUID_Joystick`,
+  `GetCapabilities` 6 axes / 12 boutons, `GetDeviceState` `DIJOYSTATE`, sans
+  force feedback ; manette virtuelle `tests/usb_gamepad.py` en QEMU
+  `usb-redir`, exemple `HelloPad.exe`) ; jeu jouable `DoomWad.exe`
+  (`tests/pe/doomwad.c`) qui lit `/games/freedoom1.wad`, construit E1M1 et le
+  raycaste en 320x200 dans une fenetre GDI 480x300, clavier + souris via
+  DirectInput8 (W/S/A/D, fleches, souris, clic = tir, F12 quitte) ;
+  `tests/test-pe-seh.py` sections 3 (ru), 6 (HelloPad) et 7 (DoomWad), captures
+  reelles `captures/pe-pad-01.png`, `captures/pe-doom-01.png`,
+  `captures/pe-doom-02.png` relues.
+- Prochaines pistes du lot jeux/.exe : nouvelles cartes WAD et textures
+  detaillees pour `DoomWad.exe`, ennemis/armes, Tetris/Solitaire avec scores
+  persistants, force feedback DirectInput.
 - Limite actuelle des threads : 8 par programme, pas de mutex/événements, pas
   de `GetExitCodeThread`.
 

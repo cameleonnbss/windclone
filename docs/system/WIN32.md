@@ -251,9 +251,12 @@ RW+NX.
   ni événements, et le TLS dynamique (`TlsAlloc`) reste absent.
 - SEH livré en 0.1.692 (basique), 0.1.695 (`RaiseException`), 0.1.702
   (`__finally`, `RtlUnwind`/`RtlUnwindEx`, `CONTINUE_EXECUTION` depuis un
-  filtre) et 0.1.709 (propagation d'une faute vers les trames appelantes,
-  `CONTINUE_SEARCH` propage, `__finally` des trames traversees) — voir « SEH
-  basique » plus bas ; pas de `RtlUnwindEx` depuis un filtre, ni forwarders
+  filtre), 0.1.709 (propagation d'une faute vers les trames appelantes,
+  `CONTINUE_SEARCH` propage, `__finally` des trames traversees) et 0.1.716
+  (`RtlUnwindEx` lance depuis un filtre : les trames intermediaires sont
+  depilees, leurs `__finally` tournent une seule fois, le filtre recupere le
+  CONTEXT d'atterrissage et peut reprendre avec `CONTINUE_EXECUTION`) — voir
+  « SEH basique » plus bas ; pas de forwarders
   d'export. Le chargement
   dynamique existe (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`) mais pas
   `LoadLibraryEx`, `GetModuleHandle`, `GetProcAddress` par ordinal renvoie 0
@@ -379,7 +382,7 @@ La table `src/kernel/include/win32_api.h` contient maintenant 179 fonctions (num
 - **user32** : `GetDC`/`ReleaseDC`/`GetDesktopWindow`, `GetWindowRect`, `SetWindowTextA`/`GetWindowTextA`, `EnableWindow`, `MoveWindow`/`SetWindowPos`, `ShowCursor` (compteur), `GetCursorPos`/`SetCursorPos` (vraie souris PS/2 via `mouse_x/y` et `mouse_warp`), `GetAsyncKeyState`/`GetKeyState` (clavier PS/2 réel par scancode set 1, boutons souris pour `VK_LBUTTON`/`RBUTTON`/`MBUTTON`, modificateurs Ctrl/Maj), `SetCapture`/`ReleaseCapture` (active la capture relative réelle `mouse_capture` et journalise), `MessageBeep`, `PeekMessageA`/`PostMessageA`/`SendMessageA` (file de 8 messages postés, `WM_PAINT`, `WM_TIMER`, `WM_QUIT` ; `SendMessageA` fait un upcall pour `WM_PAINT`/`WM_DESTROY`), `TranslateMessage`, `LoadCursorA`/`SetCursor`, `SetTimer`/`KillTimer` (8 timers, `WM_TIMER` réel dans la file), `GetSystemMetrics` (écran 1024×768), `GetForegroundWindow`/`SetForegroundWindow`/`GetFocus`/`SetFocus`. La file ne reçoit pas encore `WM_KEYDOWN`/`WM_MOUSEMOVE` automatiquement : un jeu sonde `GetAsyncKeyState`/`GetCursorPos` ou `SetCapture` + `GetCursorPos`.
 - **gdi32** : la surface d'une fenêtre Win32 reste 320×200 maximum (tampon `st.raster`). `Rectangle`, `Ellipse`, `Polygon` (remplissage par test d'appartenance entier), `MoveToEx`/`LineTo` (Bresenham), `SetPixel`/`GetPixel`, `CreatePen`, `SelectObject` (pinceau `0x01000000|couleur`, stylo `0x02000000|couleur`), `DeleteObject`, `CreateCompatibleDC`/`DeleteDC`/`CreateCompatibleBitmap`, `CreateDIBSection` (24 ou 32 bpp, alloué dans le tas, `ppvBits` réel), `BitBlt` (`SRCCOPY` d'un DC mémoire vers une fenêtre ou copie interne), `StretchDIBits`/`SetDIBitsToDevice` (8/16/24/32 bpp, étirement plus proche voisin, bitmap bas-en-haut et haut-en-bas), `GetStockObject`, `FrameRect`, `InvertRect`, `SetBkColor`/`SetTextColor`/`SetBkMode`, `DrawTextA` (gauche/droite/centré, une ligne), `GetDeviceCaps` (HORZRES/VERTRES/BITSPIXEL/PLANES). `FloodFill` répond 0 (non implémenté). Pas de vrai `SaveDC`/`RestoreDC` ni de polices.
 - **winmm** : `timeGetTime` (millisecondes reelles PIT, voir 0.1.709), `timeBeginPeriod`/`timeEndPeriod` (sans effet), `joyGetNumDevs` = 0, `joyGetPos`/`joyGetPosEx` = 167 (`JOYERR_UNPLUGGED`) car WindClone n'a pas de pilote HID/manette, `PlaySoundA` = 1 sans jouer de son. Aucun DirectDraw/Direct3D n'est fourni : les jeux qui importent `ddraw.dll`/`d3d8.dll`/`d3d9.dll` sont refusés par le chargeur (`pe: unsupported DLL`).
-- **dinput8** (lot 0.1.709, 22 fonctions, API 442 a 463) : `DirectInput8Create` et les methodes COM `IDirectInput8` (`QueryInterface`, `AddRef`, `Release`, `CreateDevice`, `EnumDevices`) et `IDirectInputDevice8` (`GetCapabilities`, `GetDeviceState`, `GetDeviceData`, `SetDataFormat`, `SetCooperativeLevel`, `Acquire`, `Unacquire`, `Poll`, `GetProperty`, `SetProperty`, `EnumObjects`, `GetDeviceInfo`, `GetObjectInfo`). Objets et vtables dans le tas utilisateur, chaque slot COM pointe un thunk sur la page de thunks utilisateur (0x65000800) qui entre par `SYS_WIN32`. Deux peripheriques seulement : `GUID_SysKeyboard` (etat 256 octets, `DIK` = scancode set 1, octet 0x80 si touche enfoncee via `keyboard_scancode_down`) et `GUID_SysMouse` (`DIMOUSESTATE` : `lX`/`lY` relatifs reels via `mouse_take_delta`, `lZ` = molette x 120, octets boutons 0x80 ; `Acquire`/`Unacquire` activent/desactivent `mouse_capture`). `GetDeviceData` sur la souris produit des `DIDEVICEOBJECTDATA` 16 octets (offsets 0=X, 4=Y, 8=Z, 12..=boutons, horodatage `timeGetTime`, sequence croissante) a partir des mouvements, molette et transitions de boutons accumules. Journal : `win32: DirectInput8Create version=0x... obj=0x...`, `win32: dinput CreateDevice kbd|mouse obj=0x...`, `win32: dinput acquire kbd|mouse`, `win32: dinput kbd state down=N first=0x...`, `win32: dinput mouse state dx=... dy=... wheel=... btn=...`, `win32: dinput mouse data n=... dx=... dy=... wheel=... btn=...`, `win32: dinput release kbd|mouse`. Limites : pas de manette ni de volant, pas d'enumeration (`EnumDevices`, `EnumObjects`, `GetObjectInfo` repondent DI_OK sans callback), `DIGDD_PEEK` ignore, pas de force feedback ni d'effets, un seul clavier et une seule souris utiles (4 objets au total).
+- **dinput8** (lot 0.1.709, 22 fonctions, API 442 a 463) : `DirectInput8Create` et les methodes COM `IDirectInput8` (`QueryInterface`, `AddRef`, `Release`, `CreateDevice`, `EnumDevices`) et `IDirectInputDevice8` (`GetCapabilities`, `GetDeviceState`, `GetDeviceData`, `SetDataFormat`, `SetCooperativeLevel`, `Acquire`, `Unacquire`, `Poll`, `GetProperty`, `SetProperty`, `EnumObjects`, `GetDeviceInfo`, `GetObjectInfo`). Objets et vtables dans le tas utilisateur, chaque slot COM pointe un thunk sur la page de thunks utilisateur (0x65000800) qui entre par `SYS_WIN32`. Deux peripheriques seulement : `GUID_SysKeyboard` (etat 256 octets, `DIK` = scancode set 1, octet 0x80 si touche enfoncee via `keyboard_scancode_down`) et `GUID_SysMouse` (`DIMOUSESTATE` : `lX`/`lY` relatifs reels via `mouse_take_delta`, `lZ` = molette x 120, octets boutons 0x80 ; `Acquire`/`Unacquire` activent/desactivent `mouse_capture`). `GetDeviceData` sur la souris produit des `DIDEVICEOBJECTDATA` 16 octets (offsets 0=X, 4=Y, 8=Z, 12..=boutons, horodatage `timeGetTime`, sequence croissante) a partir des mouvements, molette et transitions de boutons accumules. Journal : `win32: DirectInput8Create version=0x... obj=0x...`, `win32: dinput CreateDevice kbd|mouse obj=0x...`, `win32: dinput acquire kbd|mouse`, `win32: dinput kbd state down=N first=0x...`, `win32: dinput mouse state dx=... dy=... wheel=... btn=...`, `win32: dinput mouse data n=... dx=... dy=... wheel=... btn=...`, `win32: dinput release kbd|mouse`. Lot 0.1.716 : manette USB HID reelle derriere DirectInput8. Pilote noyau `src/kernel/drivers/uhci.c` (en-tete `uhci.h`) : controlleur UHCI PCI 8086:7020 en mode polling (liste de trames 4 Kio, QH de controle, QH d'interruption par peripherique), enumeration USB standard (reset de port, GET_DESCRIPTOR device/config, SET_ADDRESS, SET_CONFIGURATION, HID SET_IDLE, GET_DESCRIPTOR rapport 0x22, chaines), analyseur de descripteur HID (boutons page 0x09, axes generiques 0x30..0x35 avec taille, signe et min/max logiques), rapports d'entree interrupt IN relus par `usbhid_poll()` et `usbhid_gamepad_state()`. Journal : `usb: uhci 8086:7020 io=0x... fl=0x...`, `usb: port 1 connected`, `usb: device vid=0x... pid=0x... addr=...`, `usb: HID gamepad ep_in=0x81 mps=8 report=8 bytes=54 buttons=12 axes=6 interval=10 product='USB HID Gamepad'`, `usb: gamepad report x=... y=... z=... rx=... ry=... rz=... buttons=0x...`, `usb: ready gamepads=1`. Cote DirectInput8 : `GUID_Joystick` (`6F1D2B70-D5A0-11CF-BFC7-444553540000`) cree un objet `kind = 3` qui n'existe que si une manette USB HID est presente (`DIERR_DEVICENOTREG` sinon) ; `EnumDevices(DI8DEVCLASS_GAMECTRL, callback, ref, flags)` alloue un `DIDEVICEINSTANCEA` de 560 octets dans le tas utilisateur (`dwSize`, `guidInstance`/`guidProduct` = `GUID_Joystick`, `dwDevType = DI8DEVTYPE_GAMEPAD` 0x14, noms UTF-16 « Manette USB HID » et « Manette USB HID (UHCI) ») et appelle le callback en ring 3 via l'upcall `CB_ENUM_DEV` ; le callback rend une valeur non nulle pour continuer, zero pour arreter. `GetCapabilities` rend `dwDevType = 0x14`, `dwAxes = 6`, `dwButtons = 12` ; `GetDeviceState` remplit un `DIJOYSTATE` de 80 octets : `lX..lRz` = octet d'axe 0..255 x 257 (0..65535), `rgdwPOV` = -1 (centre), `rgbButtons[0..11]` = 0x80 si le bit du rapport est a 1, le reste a 0 ; `GetDeviceData` produit les transitions d'axes (offsets 0..20) et de boutons (offsets 48..59) en `DIDEVICEOBJECTDATA` 16 octets ; `Poll`/`Acquire`/`GetDeviceState` appellent `usbhid_poll()`. Journal : `win32: dinput EnumDevices gamepad idx=... vid=0x1209 pid=0x1 obj=...`, `win32: dinput CreateDevice gamepad obj=...`, `win32: dinput acquire gamepad`, `win32: dinput gamepad state x=... y=... z=... rx=... ry=... rz=... buttons=0x...`, `win32: dinput gamepad data n=... buttons=0x...`, `win32: dinput release gamepad`. Exemple `HelloPad.exe` (`tests/pe/hello_pad.c`, section 6 de `tests/test-pe-seh.py`, capture `captures/pe-pad-01.png`) : la manette virtuelle est fournie par QEMU `usb-redir` branche sur `tests/usb_gamepad.py` (serveur de protocole usbredir qui repond aux requetes de controle et envoie les rapports d'entree de 8 octets : 12 boutons + 4 bits de remplissage + 6 axes). Limites : pas de manette ni de volant autres que ce HID gamepad (un seul modele, 6 axes + 12 boutons, pas de POV ni de curseurs), `EnumObjects` et `GetObjectInfo` repondent DI_OK sans callback, `DIGDD_PEEK` ignore, pas de force feedback ni d'effets (aucun `IDirectInputEffect`), pas de re-enumeration apres debranchement, un seul clavier, une seule souris et une seule manette utiles (4 objets au total).
 - **Minuteries precises** (lot 0.1.709) : `timer_us()`/`timer_ms()` dans `src/kernel/drivers/timer.c` lisent le compteur 8254 verrouille (`outb(0x43, 0)` puis `inb(0x40)` lo/hi) et ajoutent la fraction de periode ecoulee au compteur d'IRQ0 : resolution microseconde au lieu du tick de 10 ms. `GetTickCount`, `GetTickCount64`, `timeGetTime` et `GetSystemTimeAsFileTime` l'utilisent ; `QueryPerformanceCounter` reste a 10 MHz (`timer_us()*10`). `GetSystemTime`/`GetLocalTime` restent a la seconde (date fixe).
 - **Preuves** : exemple `tests/pe/hello_win32.c` (`HelloWin32.exe`) et section [9] de `tests/test-pe.py` : fichiers (taille 13, seek 6, lecture, attributs), find/move/mkdir/delete, `VirtualAlloc`/`LocalAlloc`/TLS, chaînes et UTF-16, horloges (fréquence 10 MHz, année 2026), joystick non branché (167), fenêtre 300×190, curseur/capture, formes GDI, `CreateDIBSection`+`BitBlt`, `StretchDIBits`, `SetTimer`/`WM_TIMER`.
 
@@ -754,13 +757,31 @@ Deroulement de pile complet (lot 0.1.702, issue #152) :
   `RtlUnwindEx` ; un filtre peut donc corriger les registres et laisser `RIP`
   sur l'instruction fautive (`win32: seh filter continued rip=0x...`).
   `CONTINUE_SEARCH` est inchange.
+- `RtlUnwindEx` depuis un filtre (lot 0.1.716) : quand un filtre appelle
+  `RtlUnwindEx(TargetFrame, TargetIp, ..., ReturnValue)` pendant qu'il est
+  appele par le noyau, le noyau garde sa trame d'API, demarre le deroulement
+  `kind 1` depuis la trame fautive jusqu'a `TargetFrame` (chaque `__finally`
+  traverse tourne une seule fois, en ring 3), s'arrete sur la trame du filtre,
+  reinstalle le CONTEXT stagie (`RIP = TargetIp`, `RSP = TargetFrame`,
+  `RAX = ReturnValue`, plus les registres non volatils) et rend la main au
+  filtre avec `RtlUnwindEx` terminee. Le filtre lit/ecrit ce CONTEXT puis rend
+  `EXCEPTION_CONTINUE_EXECUTION` : l'execution reprend a `TargetIp` avec le
+  CONTEXT modifie, sans que les trames intermediaires aient ete depilees une
+  seconde fois. Journal : `win32: RtlUnwindEx in filter frame=0x... ip=0x...
+  val=0x...`, `win32: RtlUnwindEx filter done frame=0x... ip=0x...`, puis
+  `win32: seh filter continued rip=0x...`.
 
 Exemple reel : `tests/pe/hello_unwind.S` + `tests/pe/hello_unwind.c`
 produisent `HelloUnwind.exe` (finally normale puis finally imbriquee avant un
 `__except`, `RtlUnwind` a deux trames, `RtlUnwindEx` a trois trames, filtre qui
-corrige `RCX`/`RAX` et reprend sur le `div` fautif : 100/7 = 14). Le scenario
-`tests/test-pe-seh.py` l'execute apres `HelloSeh.exe` et `HelloSehCrash.exe`,
-capture `captures/pe-unwind-01.png`.
+corrige `RCX`/`RAX` et reprend sur le `div` fautif : 100/7 = 14 ; puis
+`ru_outer` : le filtre appelle `RtlUnwindEx(ru_outer_frame, ru_resume, 0,
+0x99, 0, 0)`, verifie que le CONTEXT rendu a `RIP == ru_resume`, `RSP ==
+frame`, `RAX == 0x99` et `finallys == 9` — les deux `__finally` `RUIN` puis
+`RUMID` ont tourne une seule fois pendant l'appel —, remplace `RDX` par
+`0x1234` et rend `CONTINUE_EXECUTION` ; le point d'atterrissage `ru_resume`
+rend `0x999`). Le scenario `tests/test-pe-seh.py` l'execute apres
+`HelloSeh.exe` et `HelloSehCrash.exe`, capture `captures/pe-unwind-01.png`.
 
 Propagation vers les trames appelantes (lot 0.1.709) :
 - apres les gestionnaires vectorises et la trame fautive, la recherche d'un
@@ -800,8 +821,9 @@ portées dans un autre module), pas d'`AddVectoredContinueHandler` réel, ni
 `RtlUnwind2`, ni reprise apres un filtre non gere, pas de deroulement des
 piles locales au-dela de `EstablisherFrame` (un `__finally` est appele comme
 une fonction C ordinaire, avec sa propre pile sous la trame), faute dans le
-prologue non gérée, un `RtlUnwindEx` lance depuis un filtre (upcall imbrique)
-est refuse, bits `UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés. Un filtre
-d'une trame appelante qui rend `CONTINUE_EXECUTION` reprend le CONTEXT de la
-faute sans depiler les trames intermediaires (pas de `RtlUnwindEx` implicite
-avant reprise).
+prologue non gérée, bits `UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés.
+Un `RtlUnwindEx` lance depuis un filtre doit viser une trame situee au-dessus
+de la trame fautive dans la chaine `.pdata` (le filtre lui-meme n'est pas une
+trame de la pile utilisateur) ; un filtre qui rend `CONTINUE_EXECUTION` sans
+appeler `RtlUnwindEx` reprend le CONTEXT de la faute sans depiler les trames
+intermediaires (pas de `RtlUnwindEx` implicite avant reprise).

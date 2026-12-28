@@ -39,6 +39,7 @@
 #include "mouse.h"
 #include "disk.h"
 #include "proc.h"
+#include "uhci.h"
 
 #define INVALID_HANDLE_VALUE ((uint64_t)-1)
 #define STD_INPUT_HANDLE     ((uint64_t)(int64_t)-10)
@@ -164,11 +165,15 @@ struct win32_state {
     uint64_t cb_module;    /* DLL base for a DllMain upcall */
     uint64_t cb_ret;       /* value LoadLibraryA returns after DllMain  */
     uint64_t init_cur, init_end; /* _initterm initializers (v0.1.662) */
-    /* v0.1.709: DirectInput8 devices (1 = keyboard, 2 = mouse) */
+    /* v0.1.709: DirectInput8 devices (1 = keyboard, 2 = mouse, 3 = USB HID gamepad) */
     struct dinput_dev { uint64_t obj; int kind; int acquired; int refs;
-                        uint32_t prev_btn; uint8_t prev_kbd[256]; } dinput[4];
+                        uint32_t prev_btn; uint8_t prev_kbd[256];
+                        int pad_idx; int prev_pad[6]; } dinput[4];
     unsigned ndinput;
     uint32_t dinput_seq;
+    /* v0.1.716: IDirectInput8::EnumDevices callback iteration */
+    uint64_t enum_cb, enum_ref;
+    int enum_idx;
     struct syscall_frame cb_saved;
 };
 
@@ -181,6 +186,7 @@ struct win32_state {
 #define CB_SEH_FILTER 7
 #define CB_SEH_UEF    8
 #define CB_SEH_FINALLY 9
+#define CB_ENUM_DEV  10
 
 #define DLL_PROCESS_DETACH 0
 #define DLL_PROCESS_ATTACH 1
@@ -4076,6 +4082,65 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
  * The thunk loads the API id and enters SYS_WIN32 like any import stub. */
 #define DINPUT_GUID_KBD_DATA1   0x6F1D2B61u
 #define DINPUT_GUID_MOUSE_DATA1 0x6F1D2B60u
+#define DINPUT_GUID_JOY_DATA1   0x6F1D2B70u
+
+static const uint8_t dinput_guid_joy[16] = {
+    0x70, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5, 0xCF, 0x11,
+    0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00
+};
+
+/* Write an ASCII name as UTF-16 into a DIDEVICEINSTANCEA field. */
+static void dinput_put_wname(uint8_t *dst, const char *s, unsigned cap)
+{
+    unsigned i = 0;
+    for (; s[i] && i + 1 < cap; i++) {
+        dst[i * 2] = (uint8_t)s[i];
+        dst[i * 2 + 1] = 0;
+    }
+    dst[i * 2] = 0;
+    dst[i * 2 + 1] = 0;
+}
+
+/* v0.1.716: one EnumDevices callback for the next USB HID gamepad.
+ * Returns 1 when `f` was rewritten to enter the application callback. */
+static int dinput_enum_next(struct syscall_frame *f)
+{
+    for (;;) {
+        int idx = st.enum_idx;
+        uint16_t vid = 0, pid = 0;
+        int kind = 0, nbtn = 0, naxes = 0;
+        if (usbhid_device_info(idx, &vid, &pid, &kind, &nbtn, &naxes) != 0)
+            return 0;
+        st.enum_idx = idx + 1;
+        if (kind != USBHID_GAMEPAD)
+            continue;
+        uint64_t inst = heap_alloc_user(560, 1);
+        if (inst == 0)
+            continue;
+        uint8_t di[560];
+        memset(di, 0, sizeof di);
+        uint32_t sz = 560, dtype = 0x14u;   /* DI8DEVTYPE_GAMEPAD */
+        memcpy(di, &sz, 4);
+        memcpy(di + 4, dinput_guid_joy, 16);
+        memcpy(di + 20, dinput_guid_joy, 16);
+        memcpy(di + 36, &dtype, 4);
+        dinput_put_wname(di + 40, "Manette USB HID", 260);
+        dinput_put_wname(di + 300, "Manette USB HID (UHCI)", 260);
+        u_write(inst, di, sizeof di);
+        serial_write("win32: dinput EnumDevices gamepad idx=");
+        serial_write_dec((uint64_t)idx);
+        serial_write(" vid=");
+        serial_write_hex(vid);
+        serial_write(" pid=");
+        serial_write_hex(pid);
+        serial_write(" obj=");
+        serial_write_hex(inst);
+        serial_write("\n");
+        if (prepare_upcall(f, st.enum_cb, inst, st.enum_ref, 0, 0, CB_ENUM_DEV))
+            return 1;
+        return 0;
+    }
+}
 #define DINPUT_THUNK_OFF        0x800u
 
 static uint64_t dinput_thunk(unsigned api_id)
@@ -4181,18 +4246,38 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         return 2;
     case WIN32_API_DInput8_Release:
         return 0;
-    case WIN32_API_DInput8_EnumDevices:
-        return 0;                               /* no enumeration callbacks */
+    case WIN32_API_DInput8_EnumDevices: {
+        /* v0.1.716: real callback for every USB HID gamepad. a3 is the
+         * callback, a4 the user reference; the callback returns BOOL to
+         * continue (nonzero) or stop (0). */
+        uint64_t cb = a3, ref = a4;
+        if (cb == 0 || usbhid_gamepad_count() <= 0)
+            return 0;
+        st.enum_cb = cb;
+        st.enum_ref = ref;
+        st.enum_idx = 0;
+        (void)f;
+        if (dinput_enum_next(f)) {
+            *upcalled = 1;
+            return 0;
+        }
+        return 0;
+    }
     case WIN32_API_DInput8_CreateDevice: {
         uint8_t g[16];
         if (a3 == 0 || !u_read(a2, g, 16))
             return 0x80070057u;
         uint32_t d1 = seh_le32(g);
         int kind = d1 == DINPUT_GUID_KBD_DATA1 ? 1 :
-                   d1 == DINPUT_GUID_MOUSE_DATA1 ? 2 : 0;
+                   d1 == DINPUT_GUID_MOUSE_DATA1 ? 2 :
+                   d1 == DINPUT_GUID_JOY_DATA1 ? 3 : 0;
         if (kind == 0) {
             serial_write("win32: dinput CreateDevice unsupported guid\n");
             return 0x80070057u;
+        }
+        if (kind == 3 && usbhid_gamepad_count() <= 0) {
+            serial_write("win32: dinput CreateDevice gamepad absent\n");
+            return 0x80070037u;                 /* DIERR_DEVICENOTREG */
         }
         if (st.ndinput >= 4)
             return 0x8007000Eu;
@@ -4204,9 +4289,13 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         d->obj = obj;
         d->kind = kind;
         d->refs = 1;
+        if (kind == 3) {
+            for (int a = 0; a < 6; a++)
+                d->prev_pad[a] = 128;
+        }
         u_write(a3, &obj, 8);
         serial_write("win32: dinput CreateDevice ");
-        serial_write(kind == 1 ? "kbd" : "mouse");
+        serial_write(kind == 1 ? "kbd" : kind == 2 ? "mouse" : "gamepad");
         serial_write(" obj=");
         serial_write_hex(obj);
         serial_write("\n");
@@ -4229,7 +4318,7 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         if (d->kind == 2 && d->acquired)
             mouse_capture(0);
         serial_write("win32: dinput release ");
-        serial_write(d->kind == 1 ? "kbd\n" : "mouse\n");
+        serial_write(d->kind == 1 ? "kbd\n" : d->kind == 2 ? "mouse\n" : "gamepad\n");
         unsigned idx = (unsigned)(d - st.dinput);
         for (unsigned i = idx + 1; i < st.ndinput; i++)
             st.dinput[i - 1] = st.dinput[i];
@@ -4245,8 +4334,10 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         uint32_t sz = 0;
         u_read(a2, &sz, 4);
         memcpy(caps, &sz, 4);
-        uint32_t flags = 1, dtype = d->kind == 1 ? 0x11u : 0x12u;
-        uint32_t axes = d->kind == 1 ? 0 : 3, buttons = d->kind == 1 ? 256 : 8;
+        uint32_t flags = 1, dtype = d->kind == 1 ? 0x11u :
+                                 d->kind == 2 ? 0x12u : 0x14u;
+        uint32_t axes = d->kind == 1 ? 0 : (d->kind == 2 ? 3 : 6);
+        uint32_t buttons = d->kind == 1 ? 256 : (d->kind == 2 ? 8 : 12);
         memcpy(caps + 4, &flags, 4);
         memcpy(caps + 8, &dtype, 4);
         memcpy(caps + 12, &axes, 4);
@@ -4282,6 +4373,57 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
                     serial_write_hex((uint64_t)first);
                     serial_write("\n");
                 }
+            }
+            return 0;
+        }
+        if (d->kind == 3) {
+            /* v0.1.716: DIJOYSTATE (80 bytes) from the USB HID gamepad input
+             * report: 6 axes 0..255 scaled to 0..65535, 12 buttons. */
+            usbhid_poll();
+            int axes[6];
+            uint32_t btns = 0;
+            for (int a = 0; a < 6; a++)
+                axes[a] = 128;
+            if (usbhid_gamepad_state(d->pad_idx, axes, &btns) != 0) {
+                for (int a = 0; a < 6; a++)
+                    axes[a] = d->prev_pad[a];
+                btns = d->prev_btn;
+            }
+            uint8_t js[80];
+            memset(js, 0, sizeof js);
+            for (int a = 0; a < 6; a++) {
+                int32_t v = axes[a] * 257;
+                memcpy(js + a * 4, &v, 4);
+            }
+            int32_t pov = -1;
+            for (int i = 0; i < 4; i++)
+                memcpy(js + 32 + i * 4, &pov, 4);
+            for (int i = 0; i < 12; i++)
+                js[48 + i] = ((btns >> i) & 1u) ? 0x80 : 0;
+            u_write(a3, js, cb > 80 ? 80 : cb);
+            int changed = (btns != d->prev_btn);
+            for (int a = 0; a < 6; a++)
+                if (axes[a] != d->prev_pad[a])
+                    changed = 1;
+            if (changed) {
+                serial_write("win32: dinput gamepad state x=");
+                serial_write_dec((uint64_t)axes[0]);
+                serial_write(" y=");
+                serial_write_dec((uint64_t)axes[1]);
+                serial_write(" z=");
+                serial_write_dec((uint64_t)axes[2]);
+                serial_write(" rx=");
+                serial_write_dec((uint64_t)axes[3]);
+                serial_write(" ry=");
+                serial_write_dec((uint64_t)axes[4]);
+                serial_write(" rz=");
+                serial_write_dec((uint64_t)axes[5]);
+                serial_write(" buttons=");
+                serial_write_hex(btns);
+                serial_write("\n");
+                for (int a = 0; a < 6; a++)
+                    d->prev_pad[a] = axes[a];
+                d->prev_btn = btns;
             }
             return 0;
         }
@@ -4321,6 +4463,64 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         if (d->kind == 1) {
             uint32_t z = 0;
             u_write(a4, &z, 4);
+            return 0;
+        }
+        if (d->kind == 3) {
+            /* v0.1.716: buffered axis/button transitions of the gamepad. */
+            if (a3 == 0)
+                return 0x80070057u;
+            uint32_t cap = 0;
+            u_read(a4, &cap, 4);
+            usbhid_poll();
+            int axes[6];
+            uint32_t btns = 0;
+            for (int a = 0; a < 6; a++)
+                axes[a] = 128;
+            if (usbhid_gamepad_state(d->pad_idx, axes, &btns) != 0)
+                btns = d->prev_btn;
+            struct { uint32_t ofs; int32_t data; } ev[24];
+            unsigned ne = 0;
+            for (int a = 0; a < 6 && ne < 24; a++) {
+                if (axes[a] != d->prev_pad[a]) {
+                    ev[ne].ofs = (uint32_t)(a * 4);
+                    ev[ne].data = axes[a] * 257;
+                    ne++;
+                    d->prev_pad[a] = axes[a];
+                }
+            }
+            for (int b = 0; b < 12 && ne < 24; b++) {
+                unsigned was = (d->prev_btn >> b) & 1u;
+                unsigned now = (btns >> b) & 1u;
+                if (was != now) {
+                    ev[ne].ofs = (uint32_t)(48 + b);
+                    ev[ne].data = now ? 0x80 : 0;
+                    ne++;
+                }
+            }
+            d->prev_btn = btns;
+            uint32_t ts32 = (uint32_t)timer_ms();
+            uint32_t stride = (uint32_t)a2 ? (uint32_t)a2 : 16;
+            if (stride > 16)
+                stride = 16;
+            unsigned n = ne < cap ? ne : cap;
+            for (unsigned i = 0; i < n; i++) {
+                uint8_t e[16];
+                memset(e, 0, sizeof e);
+                memcpy(e, &ev[i].ofs, 4);
+                memcpy(e + 4, &ev[i].data, 4);
+                memcpy(e + 8, &ts32, 4);
+                uint32_t seq = ++st.dinput_seq;
+                memcpy(e + 12, &seq, 4);
+                u_write(a3 + (uint64_t)i * stride, e, stride);
+            }
+            u_write(a4, &n, 4);
+            if (ne) {
+                serial_write("win32: dinput gamepad data n=");
+                serial_write_dec((uint64_t)ne);
+                serial_write(" buttons=");
+                serial_write_hex(btns);
+                serial_write("\n");
+            }
             return 0;
         }
         if (a3 == 0)
@@ -4390,16 +4590,17 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
             0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0 };
         static const uint8_t gm[16] = { 0x60, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5,
             0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0 };
-        memcpy(di + 4, d->kind == 1 ? gk : gm, 16);
-        memcpy(di + 20, d->kind == 1 ? gk : gm, 16);
-        uint32_t dtype = d->kind == 1 ? 0x11u : 0x12u;
+        const uint8_t *gsel = d->kind == 1 ? gk :
+                              d->kind == 2 ? gm : dinput_guid_joy;
+        memcpy(di + 4, gsel, 16);
+        memcpy(di + 20, gsel, 16);
+        uint32_t dtype = d->kind == 1 ? 0x11u :
+                         d->kind == 2 ? 0x12u : 0x14u;
         memcpy(di + 36, &dtype, 4);
-        const char *nm = d->kind == 1 ? "Clavier" : "Souris";
-        for (unsigned i = 0; nm[i] && i < 259; i++) {
-            uint16_t w = (uint16_t)(uint8_t)nm[i];
-            memcpy(di + 40 + i * 2, &w, 2);
-            memcpy(di + 300 + i * 2, &w, 2);
-        }
+        const char *nm = d->kind == 1 ? "Clavier" :
+                         d->kind == 2 ? "Souris" : "Manette USB HID";
+        dinput_put_wname(di + 40, nm, 260);
+        dinput_put_wname(di + 300, nm, 260);
         if (cb > 560)
             cb = 560;
         if (cb >= 4)
@@ -4424,7 +4625,8 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         if (d->kind == 2)
             mouse_capture(1);
         serial_write("win32: dinput acquire ");
-        serial_write(d->kind == 1 ? "kbd\n" : "mouse\n");
+        serial_write(d->kind == 1 ? "kbd\n" : d->kind == 2 ? "mouse\n" :
+                     "gamepad\n");
         return 0;
     }
     case WIN32_API_DInputDevice_Unacquire: {
@@ -4437,6 +4639,8 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         return 0;
     }
     case WIN32_API_DInputDevice_Poll:
+        usbhid_poll();
+        return 0;
     case WIN32_API_DInputDevice_SetDataFormat:
     case WIN32_API_DInputDevice_SetCooperativeLevel:
     case WIN32_API_DInputDevice_SetProperty:
@@ -4599,6 +4803,15 @@ struct seh_state {
     uint32_t catch_control, catch_begin, catch_end;
     const uint8_t *catch_tbl;
     uint32_t catch_len;
+    /* v0.1.716: RtlUnwindEx called from inside a filter upcall. The walk
+     * runs the __finally of the frames left behind, writes the landing
+     * context into the CONTEXT page, and gives control back to the filter
+     * (RtlUnwindEx returns 0 there); the filter then answers
+     * CONTINUE_EXECUTION and that staged context is applied. */
+    int filter_unwind;            /* kind 1 job owned by a filter upcall */
+    int filter_unwound;           /* walk done, CONTEXT staged for the filter */
+    struct syscall_frame filter_saved;  /* fault frame saved by filter upcall */
+    struct syscall_frame filter_api;    /* the filter's RtlUnwindEx call frame */
 };
 static struct seh_state seh;
 
@@ -4736,6 +4949,28 @@ static int seh_apply_context(struct syscall_frame *f)
     f->r14 = seh_get64(ctx, SEH_CTX_R14);
     f->r15 = seh_get64(ctx, SEH_CTX_R15);
     return 1;
+}
+
+/* Write a register set + landing RIP/RSP/RAX into the CONTEXT page the
+ * filter sees (v0.1.716, RtlUnwindEx from a filter). */
+static void seh_stage_ctx(const uint64_t r[16], uint64_t rip, uint64_t rsp,
+                          uint64_t rax)
+{
+    static const uint32_t off[16] = {
+        SEH_CTX_RAX, SEH_CTX_RCX, SEH_CTX_RDX, SEH_CTX_RBX,
+        SEH_CTX_RSP, SEH_CTX_RBP, SEH_CTX_RSI, SEH_CTX_RDI,
+        SEH_CTX_R8, SEH_CTX_R9, SEH_CTX_R10, SEH_CTX_R11,
+        SEH_CTX_R12, SEH_CTX_R13, SEH_CTX_R14, SEH_CTX_R15
+    };
+    uint8_t ctx[SEH_CTX_SIZE];
+    if (!u_read(SEH_PAGE_CTX, ctx, sizeof ctx))
+        return;
+    for (unsigned i = 0; i < 16; i++)
+        seh_put64(ctx, off[i], r[i]);
+    seh_put64(ctx, SEH_CTX_RSP, rsp);
+    seh_put64(ctx, SEH_CTX_RAX, rax);
+    seh_put64(ctx, SEH_CTX_RIP, rip);
+    u_write(SEH_PAGE_CTX, ctx, sizeof ctx);
 }
 
 /* Is the function's language handler our __C_specific_handler stub? Real
@@ -5042,6 +5277,29 @@ static int seh_unwind_step(struct syscall_frame *f)
                 return 0;
             }
             if (est == seh.unw_frame) {
+                if (seh.filter_unwind) {
+                    /* v0.1.716: RtlUnwindEx called from a filter. Stage the
+                     * landing context for the filter, then give control back
+                     * to it (RtlUnwindEx returns 0). The finallys of the
+                     * frames left behind ran once, before this point. */
+                    seh_stage_ctx(seh.unw_regs, seh.unw_ip, seh.unw_frame,
+                                  seh.unw_val);
+                    uint64_t done_frame = seh.unw_frame, done_ip = seh.unw_ip;
+                    *f = seh.filter_api;
+                    f->rax = 0;
+                    st.cb_saved = seh.filter_saved;
+                    st.cb_kind = CB_SEH_FILTER;
+                    st.cb_active = 1;
+                    seh.filter_unwind = 0;
+                    seh.filter_unwound = 1;
+                    seh.unw_kind = 0;
+                    serial_write("win32: RtlUnwindEx filter done frame=");
+                    serial_write_hex(done_frame);
+                    serial_write(" ip=");
+                    serial_write_hex(done_ip);
+                    serial_write("\n");
+                    return 0;
+                }
                 if (seh.catch_pending) {
                     /* v0.1.709: caught in this caller frame. Run the
                      * __finally scopes nested inside the catching __except
@@ -5200,7 +5458,48 @@ static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
                               uint64_t retval, int is_ex, int *upcalled)
 {
     (void)exc_rec;
-    if (!st.active || f == 0 || (f->cs & 3) != 3 || st.cb_active) {
+    if (!st.active || f == 0 || (f->cs & 3) != 3) {
+        serial_write("win32: RtlUnwind ignored\n");
+        return 0;
+    }
+    if (st.cb_active) {
+        /* v0.1.716: RtlUnwindEx called from a filter upcall. The walk starts
+         * at the faulting frame, runs the __finally of every frame left
+         * behind, and stages the landing context into the CONTEXT page;
+         * RtlUnwindEx then returns 0 to the filter, which answers
+         * CONTINUE_EXECUTION to resume on that context. */
+        if (st.cb_kind == CB_SEH_FILTER && is_ex && seh.active &&
+            !seh.filter_unwind && !seh.filter_unwound && !seh.catch_pending &&
+            seh.unw_kind == 0 && target_frame >= USER_BASE &&
+            target_frame < USER_ADDR_LIMIT && target_ip >= st.exe_base &&
+            target_ip < USER_ADDR_LIMIT) {
+            seh.filter_saved = st.cb_saved;
+            seh.filter_api = *f;
+            seh.filter_unwind = 1;
+            seh.unw_kind = 1;
+            seh.unw_frame = target_frame;
+            seh.unw_ip = target_ip;
+            seh.unw_val = retval;
+            seh.unw_rip = seh.frame.rip;
+            seh_regs_load(&seh.frame, seh.unw_regs);
+            seh.unw_rsp = seh.frame.user_rsp;
+            seh.unw_regs[4] = seh.unw_rsp;
+            seh.unw_fin_ready = 0;
+            seh.unw_nfin = 0;
+            seh.unw_fin_i = 0;
+            serial_write("win32: RtlUnwindEx in filter frame=");
+            serial_write_hex(target_frame);
+            serial_write(" ip=");
+            serial_write_hex(target_ip);
+            serial_write(" val=");
+            serial_write_hex(retval);
+            serial_write("\n");
+            if (seh_unwind_step(f)) {
+                *upcalled = 1;
+                return (int64_t)f->rax;
+            }
+            return 0;
+        }
         serial_write("win32: RtlUnwind ignored\n");
         return 0;
     }
@@ -5413,6 +5712,12 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
         seh_unwind_step(f);
         return (int64_t)f->rax;
     }
+    if (kind == CB_SEH_FILTER && seh.filter_unwound) {
+        /* A RtlUnwindEx run inside this filter already walked the frames
+         * and staged CONTEXT; the filter's answer decides what is next. */
+        seh.filter_unwound = 0;
+        seh.unw_kind = 0;
+    }
     if (kind == CB_SEH_VEH) {
         if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
             serial_write("win32: seh veh continued rip=");
@@ -5472,6 +5777,7 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
             serial_write_hex(f->rip);
             serial_write("\n");
             seh.active = 0;
+            seh.unw_kind = 0;
             return (int64_t)f->rax;
         }
         seh.scope_idx++;
@@ -5624,6 +5930,16 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
             return 0;
         }
         serial_write("ucrt: _initterm done\n");
+    }
+    if (kind == CB_ENUM_DEV) {
+        /* v0.1.716: EnumDevices callback returned; nonzero continues with the
+         * next USB HID gamepad, zero stops the enumeration. */
+        st.cb_active = 0;
+        st.cb_module = 0;
+        *f = saved;
+        if (result != 0 && dinput_enum_next(f))
+            return (int64_t)f->rax;
+        return 0;
     }
     if (kind >= CB_SEH_VEH) {
         st.cb_active = 0;

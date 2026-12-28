@@ -16,6 +16,7 @@
 #include "serial.h"
 #include "vga.h"
 #include "io.h"
+#include "uhci.h"
 #include "gdt.h"
 #include "idt.h"
 #include "timer.h"
@@ -486,6 +487,9 @@ void kmain_c(void)
      *    the single sti below unleashes PIT *and* PS/2 together. */
     pci_init();
     keyboard_init();
+    /* v0.1.716: UHCI host controller + USB HID devices (gamepad for
+     * DirectInput). Polled, so it can run before interrupts are enabled. */
+    usbhid_init();
 
     sti();
     perf_mark("interrupts");
