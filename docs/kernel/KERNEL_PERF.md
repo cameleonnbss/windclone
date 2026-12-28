@@ -287,7 +287,7 @@ saving is reported per frame copy rather than as an end-to-end win.
 `src/kernel/rust/wc_clock.rs` is a second no_std Rust module in the kernel image (built
 as a module of the `wc_text` crate so there is one Rust panic handler). It
 owner the Gregorian calendar arithmetic: leap years, month lengths, weekdays
-and civil day numbers. `src/kernel/lib/rust_clock.c` exposes it to C, and `rtc.c`
+and civil day numbers. `src/kernel/rust/rust_clock.c` exposes it to C, and `rtc.c`
 now calls it for `rtc_month_days()`, `rtc_weekday()`, `rtc_set_local_datetime()`
 and `rtc_unix_now()` instead of carrying three copies of the date formulas.
 
@@ -383,7 +383,7 @@ decode logic that used to sit in four C tables inside `keyboard.c`:
 - `wc_kbd_csi(base, mods, out, cap)` encodes arrows, Home/End, Delete, PageUp
   and PageDown as xterm CSI sequences with the Shift=1/Alt=2/Ctrl=4 modifier
   parameter, refusing too-small buffers.
-- `src/kernel/lib/rust_keys.c` exposes the C ABI and a boot selftest;
+- `src/kernel/rust/rust_keys.c` exposes the C ABI and a boot selftest;
   `keyboard.c` calls `rust_kbd_char()` for characters and `rust_kbd_csi()` in
   `kb_extended()`. Modifier tracking and desktop chords stay in C.
 - `make test-rust` adds `build/wc_keys_test` (QWERTY/AZERTY/shift/caps/Ctrl
@@ -575,7 +575,7 @@ fallback), a successful update poll writes `/tmp/update-status.json` with
 `rust_json_escape` (installed, remote, source, result), and `settings_load`
 re-reads `bureau/theme`, `bureau/accent` and `bureau/iconsize` through
 `rust_cfg_get`, which also accepts TOML syntax for hand-written config files.
-`src/kernel/lib/rust_json.c` exposes the C wrappers and a boot self-test
+`src/kernel/rust/rust_json.c` exposes the C wrappers and a boot self-test
 (`rust: wc_json selftest`, `step: rust json ok ...`). `make test-rust` runs
 `build/wc_json_test` (parse/validate, tag choice, escaping, INI+TOML lookup);
 `tools/tests/test-python.py` and `tools/tests/local-test.sh` require the boot markers.
@@ -672,7 +672,7 @@ Nouveau module no_std `src/kernel/rust/wc_css.rs` (compilé dans le crate
 `wc_text`, testé par `make test-rust` via `build/wc_css_test`) : lecture de
 couleurs CSS (`#rgb`, `#rrggbb`, `rgb()`, noms), de blocs de déclarations, de
 règles `sélecteur { ... }` avec correspondance tag / `.classe` / `#id` et
-décodage des entités HTML. ABI C dans `src/kernel/lib/rust_css.c` +
+décodage des entités HTML. ABI C dans `src/kernel/rust/rust_css.c` +
 `src/kernel/include/rust_css.h`, auto-test au boot (`rust: wc_css ...`,
 `step: rust css ok`). `rootfs/etc/theme.css` définit la palette des écrans
 HTML ; `settings_load()` lit ce fichier via Rust (`rust_css_match` /

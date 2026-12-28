@@ -23,7 +23,7 @@ QEMU    ?= qemu-system-x86_64
 # Kernel source directories (Linux-style layout). lib/media/helix_mp3 holds
 # amalgamated codec sources included by the files beside it, never compiled
 # on their own, so lib/media is listed but not lib/media/helix_mp3.
-KERNEL_DIRS := init arch/x86 mm sched kernel fs drivers net ipc crypto lib lib/media ui/desktop ui/apps ui/games
+KERNEL_DIRS := init arch/x86 mm sched kernel compat/win32 fs drivers net ipc crypto lib lib/media rust ui/desktop ui/apps ui/games
 KERNEL_SRC := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.c))
 KERNEL_OBJ := $(patsubst src/kernel/%.c,build/%.o,$(KERNEL_SRC)) build/wc_text.o
 KERNEL_ASM := $(foreach d,$(KERNEL_DIRS),$(wildcard src/kernel/$(d)/*.asm))
@@ -50,7 +50,7 @@ ROOTFS_FILES := $(shell find rootfs -type f 2>/dev/null)
 INITRD       := build/initrd.tar
 
 # Userland programs: real ELF64 executables, linked at USER_BASE by
-# linkers/user.ld and mapped segment by segment by src/kernel/kernel/elf.c.
+# linkers/user.ld and mapped segment by segment by src/kernel/fs/binfmt_elf.c.
 # The rule below is a pattern, so adding a command is two edits, not four:
 # a src/user/<name>.c and its name here.
 USER_BINS := build/js build/jvm build/hello build/motd build/ls build/cat build/echo build/tick build/spin build/exit build/waiter build/bell build/reaper build/vanish build/whoami build/id build/su build/login build/orphan build/nest build/hold build/save build/keys build/note build/view build/copy build/fc build/find build/sort build/certutil build/where build/date build/time build/pkg build/browser build/unzip build/imgview build/vidplay build/vptest build/fault build/deep build/calc build/audiotest build/badptr build/hog build/udptest build/procinfo build/cpuhog build/mtworker build/mblock build/killme build/expr build/asmbench build/sh build/cp build/mv build/rm build/mkdir build/rmdir build/touch build/grep build/head build/tail build/wc build/uname build/env build/which build/tee build/sed build/ps build/kill build/ln build/readlink build/stat build/chmod build/chown build/umask build/posixdemo build/sleep build/sigtest build/polltest build/mmaptest build/systest build/pietest build/texttest build/tlstest build/libtest build/interptest build/dltest build/vertest build/awk build/tar build/gzip build/gunzip build/make build/crond build/crontab build/locale build/localedef build/df build/du build/mpy build/top build/mount build/umount build/apt build/winget
@@ -155,7 +155,7 @@ build/%.o: src/kernel/%.c
 
 # UCRT math (lot 0.1.662): seul objet noyau compile avec SSE (les fonctions
 # math de jq). win32_math.c sauvegarde/restaure XMM autour de chaque appel.
-build/kernel/win32_math.o: src/kernel/kernel/win32_math.c
+build/compat/win32/win32_math.o: src/kernel/compat/win32/win32_math.c
 	@mkdir -p $(dir $@)
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-pic -fno-pie -no-pie -mno-red-zone -mcmodel=kernel -msse2 -mfpmath=sse -fno-stack-protector -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -Ivendor -Isrc -Isrc/kernel/include -Isrc/kernel/lib/media -MMD -MP -c $< -o $@
 
@@ -166,7 +166,7 @@ build/%.asm.o: src/kernel/%.asm
 
 # Rust kernel module (v0.1.480): src/kernel/rust/wc_text.rs is no_std safe-code UTF-8
 # validation shared with Notepad. rustc emits one relocatable object with no
-# SSE, kernel code model and abort panics; src/kernel/lib/rust_text.c wraps it
+# SSE, kernel code model and abort panics; src/kernel/rust/rust_text.c wraps it
 # with a C ABI and the panic/self-test glue. `make test-rust` runs the same
 # source under the hosted test harness.
 RUSTC_FLAGS ?= --edition=2021 -C opt-level=2 -C panic=abort \

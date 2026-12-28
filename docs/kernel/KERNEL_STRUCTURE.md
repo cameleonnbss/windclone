@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.585)
+# Structure du noyau WindClone (0.1.680)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -10,17 +10,18 @@ rangée par responsabilité dans `src/kernel/` :
 | `arch/x86/` | GDT, IDT, stubs d'interruption, `thread_ctx_switch`, copies asm. |
 | `mm/` | `pmm.c` (pages), `buddy.c` (blocs contigus), `zones.c` (DMA/NORMAL, stats, auto-test), `paging.c` (4 niveaux, NX, USER, garde NULL), `kmalloc.c` (tas noyau), `mmap.c`. |
 | `sched/` | `sched.c`, `proc.c`, `thread.c` (threads noyau, wait queues, mutex), `runqueue.c` (arbre rouge-noir). |
-| `kernel/` | `syscall.c`, `module.c` (chargeur `.wcm`), ELF/PE, descripteurs (`fds.c`), journal (`log.c`, `eventlog.c`), performance, énergie, démarrage. |
-| `fs/` | `vfs.c` (descripteurs), `mount.c` (montages + inodes), `tmpfs.c`, `fat.c`/`fat16.c`, `initrd.c`, `root_store.c`, `unixfs.c`, `procfs.c`. |
-| `drivers/` | Un fichier par pilote : clavier, souris (façade module), e1000, ATA/AHCI, disque, VBE/VGA, graphismes, timer, série, audio, PCI, RTC, plus `driver.c` (couche d'enregistrement). |
+| `kernel/` | `syscall.c`, `module.c` (chargeur `.wcm`), `usermode.c`, journal (`log.c`), performance (`perf.c`), énergie (`power.c`), informations système (`sysinfo.c`). |
+| `compat/win32/` | Runtime Win32 (`win32.c`), UCRT maison (`win32_ucrt.h`) et maths SSE (`win32_math.c`). |
+| `fs/` | `vfs.c` (descripteurs), `mount.c` (montages + inodes), `tmpfs.c`, `fat.c`/`fat16.c`, `initrd.c`, `root_store.c`, `unixfs.c`, `procfs.c`, `fds.c` (tables de descripteurs) et chargeurs de formats exécutables `binfmt_elf.c`, `binfmt_pe.c`, `binfmt_pe_run.c`. |
+| `drivers/` | Un fichier par pilote : clavier, souris (façade module), e1000, ATA/AHCI, disque, VBE/VGA, graphismes (`gfx.c`), timer, série, audio, PCI, RTC, virtio-rng, plus `driver.c` (couche d'enregistrement). |
 | `net/` | `net.c` (ethernet/IPv4/UDP/DHCP), `tcp.c`, `socket.c` (sockets BSD), `http.c`, `dns.c`, `tls.c`. |
 | `ipc/` | `pipes.c` (tubes), `ipc.c` (files de messages et sémaphores avec attente). |
-| `crypto/` | AES, SHA, grand nombres, courbes EC, certificats, aléatoire. |
-| `lib/` | Chaînes, décompression, zip, enveloppes Rust, arbre rouge-noir, codecs média (`lib/media/`). |
-| `ui/desktop/` | Bureau, fenêtres, shell, Explorateur, Paramètres, Gestionnaire des tâches, mise à jour, installation, polices et icônes générées. |
-| `ui/apps/` | Applications fenêtrées (calculatrice, horloge, Bloc-notes, Paint, Lecteur multimédia, etc.). |
-| `ui/games/` | Jeux intégrés (WinCraft, DOOM, Tetris, Solitaire) et police pixel. |
-| `rust/` | Modules noyau en Rust `no_std` (`wc_text`, `wc_clock`, `wc_keys`, `wc_sched`, `wc_update`, `wc_json`). |
+| `crypto/` | AES, SHA, grands nombres, courbes EC, certificats, aléatoire. |
+| `lib/` | Chaînes, décompression, zip, arbre rouge-noir, codecs média (`lib/media/`). |
+| `rust/` | Modules noyau Rust `no_std` (`wc_text.rs`, `wc_clock.rs`, `wc_keys.rs`, `wc_sched.rs`, `wc_update.rs`, `wc_json.rs`, `wc_css.rs`) et leurs enveloppes C `rust_*.c`. |
+| `ui/desktop/` | Bureau, fenêtres, shell, Explorateur, Paramètres, Gestionnaire des tâches, mise à jour, installation, autostart (`startup.c`), polices et icônes générées. |
+| `ui/apps/` | Applications fenêtrées : calculatrice, horloge, Bloc-notes, WordPad, Paint, Photos, Observateur d'événements (`eventlog.c`), etc. |
+| `ui/games/` | Jeux intégrés (WinCraft, DOOM, Tetris, Solitaire, Snake) et police pixel. |
 | `include/` | En-têtes du noyau, contrats partagés (`wcabi.h`), API (driver, module, socket, mm, mount, thread, ipc). |
 | `modules/` (`src/modules/`) | Source du module `ps2mouse` (`mouse.c`) compilée en `build/mouse.wcm`. |
 

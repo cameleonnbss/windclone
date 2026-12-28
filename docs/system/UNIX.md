@@ -134,7 +134,7 @@ file for writing returns `-EPERM`.
 
 ## ELF loader
 
-`src/kernel/kernel/elf.c` loads ELF64 `ET_EXEC` and `ET_DYN` (PIE) images, validates
+`src/kernel/fs/binfmt_elf.c` loads ELF64 `ET_EXEC` and `ET_DYN` (PIE) images, validates
 the header and program headers, maps each `PT_LOAD` segment page by page with
 its protection bits, zeroes `p_memsz - p_filesz` (`.bss`), builds an initial
 user stack with `argc`, `argv` and `envp`, and enters ring 3 at `e_entry`.
@@ -497,7 +497,7 @@ New Unix tools added by the Unix base:
   cases of the same engine (including range patterns since 0.1.595 and
   locale cases since 0.1.668).
   Fix found by the E2E run: the kernel now releases a pipe slot when its last
-  read/write descriptor closes (`src/kernel/kernel/fds.c`), so a long script
+  read/write descriptor closes (`src/kernel/fs/fds.c`), so a long script
   can chain more than 16 pipelines (`PIPE_MAX`); `tests/host/text_tests.sh`
   also documents the recursive `grep -r` sorted walk.
   Proof for the 0.1.595 text tools: the real `/bin/sed`, `/bin/grep` and
