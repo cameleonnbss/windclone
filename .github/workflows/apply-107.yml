@@ -24,6 +24,6 @@ jobs:
           git apply --whitespace=nowarn /tmp/lot.patch
           git rm -q .github/workflows/apply-107.yml
           git add -A
-          git commit -q -m "lot noyau #107 : utimensat/futimens, fchmod/fchown/ftruncate/fstat par descripteur, touch -t/-d (0.1.697) [skip ci]" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git commit -q -m "lot noyau #107 : utimensat/futimens, fchmod/fchown/ftruncate/fstat par descripteur, touch -t/-d (0.1.697)" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
           git show --stat --oneline HEAD | head -25
           git push origin HEAD:freebuff/fd-meta-107
