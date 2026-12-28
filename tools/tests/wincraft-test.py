@@ -570,12 +570,12 @@ def run(proc):
     # ---- crafting table 3x3: chest, sticks, furnace, pickaxe, door ------
     pos = len(log_text())
     opened_t = False
-    for attempt_t in range(5):
+    for attempt_t in range(8):
         if attempt_t:
-            m.move_rel(4, 0)
+            m.move_rel(3, 0)
             time.sleep(0.4)
         m.qmp.button("right", True)
-        time.sleep(0.15)
+        time.sleep(0.5)          # through at least one frame at 4 fps
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: crafting table opened", 25, pos)
@@ -583,6 +583,8 @@ def run(proc):
             break
         except RuntimeError:
             pass
+    if not opened_t:
+        fail("right click opens the placed crafting table")
     if opened_t:
         print("PASS: right click opens the placed crafting table")
         check(r"wincraft: sfx click", "opening the table plays the click sound", 4, pos)
