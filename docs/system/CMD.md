@@ -476,3 +476,62 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 - `findstr /r` : expressions de base sans alternative `|` ni groupes `()`.
 - `more` : 8 lignes par page ; `set /a` calcule en 64 bits signés (pas de
   troncature 32 bits de Windows).
+
+## Lot 16 — findstr /r complet, more réel, set /a 32 bits, curl envoi/reprise/-k, script complet (0.1.693)
+
+- `findstr` : moteur d'expressions régulières réécrit (`src/kernel/ui/desktop/shell_findstr16.inc`) :
+  alternative `|`, groupes `(...)`, classes `[a-c]` et `[^a-c]`, ancrages `^`/`$`,
+  quantificateurs `* + ? {n,m}`, échappement `\`, recherche en sous-chaîne.
+  `/c:` reste littéral (même avec `/r`), plusieurs motifs sont combinés en OR
+  (journal `shell: findstr patterns=K matches=N`), `/v` inverse, `/s` parcourt
+  récursivement un dossier ou un motif `*`/`?` avec préfixe `chemin:` dans la
+  sortie et un journal par source. Le parseur de tube, de redirection et
+  d'entrée ne coupe plus sur `|`, `>` ou `<` entre guillemets, donc
+  `type f | findstr /r "cat|dog"` fonctionne. Codes : 0 trouvé, 1 aucun, 2 erreur.
+- `more` : la page est la hauteur réelle de la grille du terminal moins la ligne
+  du prompt (`SHELL_ROWS - 1` = 16 lignes sur la fenêtre 17x62) ; journal
+  `shell: more lines=N pages=N rows=16`. Espace affiche la page suivante,
+  Entrée une seule ligne (`shell: more enter line=K/Y`), Q quitte. Les scripts
+  lot15d et lot16b paginent sur 20 lignes.
+- `set /a` : entiers 32 bits signés (`src/kernel/ui/desktop/shell_seta16.inc`),
+  bornes `-2147483648`..`2147483647`. Le dépassement en `+`, `-`, `*`, négation,
+  `INT_MIN/-1` ou littéral hors plage et la division/modulo par zéro échouent
+  avec errorlevel 1 sans modifier la variable : messages
+  `SET /A: DEPASSEMENT 32 BITS.` / `SET /A: DIVISION PAR ZERO.` et journaux
+  `shell: <qui> set /a refused - overflow|division by zero|bad expression`.
+  Les décalages restent 32 bits (compteur `& 31`) et n'échouent pas ;
+  les littéraux hexadécimaux sont lus comme motif 32 bits.
+- `curl` : `-T FICHIER`/`--upload-file` (PUT par défaut, corps fichier jusqu'à
+  2048 octets, `Content-Type: application/octet-stream`) et `-C N` pour la
+  reprise d'envoi (seuls les octets depuis N partent avec
+  `Content-Range: bytes N-(taille-1)/taille` ; `-C -` avec `-T` est refusé
+  code 2 ; offset au-delà code 26). `-m SEC`/`--max-time` fixe le budget de la
+  requête (défaut 45 s) et rend 28 à l'expiration ; valeur invalide code 2.
+  `-k`/`--insecure` accepte un certificat non fiable via un vtable
+  d'acceptation BearSSL (`tls_set_insecure`, `acc_vtable` dans
+  `src/kernel/net/tls.c`) et n'est actif que pour la requête concernée ;
+  journal TLS `CERT IGNORE (-k)`. `-o FICHIER` écrit le corps dans le fichier.
+  Journal curl complété par `insecure=0|1`, `max_time=N`, `upload=FICHIER`.
+  Codes vérifiés : 0, 2, 22, 26, 28, 60.
+- Script batch complet : `rootfs/tmp/lot16e.bat` combine `for /f`, `call :label`,
+  `set /a`, `findstr /r`, redirections `>`/`>>` puis `type` et `comp` ; le
+  fichier `result.txt` est comparé octet par octet à `expected.txt`
+  (`comp ... identical=1 bytes=41`).
+- Preuves : scripts `rootfs/tmp/lot16a.bat` à `lot16e.bat`, scénarios QEMU
+  `lot16a` à `lot16e` verts sur l'ISO 0.1.693, captures
+  `captures/cmd-lot16a.png` à `captures/cmd-lot16e.png`. `lot13a.bat` et
+  `lot15d.bat` adaptés (set /a 32 bits, more 16 lignes) et rejoués.
+
+### Limites restantes du lot 16
+
+- `findstr /r` : le moteur à retour arrière ne gère pas les classes POSIX
+  `[:alpha:]` ni les quantificateurs gourmands/possessifs distincts ; les
+  quantificateurs sont bornés à 64 répétitions ; `{n,m}` n'est pas validé
+  au-delà.
+- `more` : lecture des touches Espace/Entrée/Q uniquement, pas de défilement
+  arrière ni de recherche.
+- `set /a` : octal non pris en charge (les zéros de tête restent décimaux),
+  `%VAR%` doit être développé par l'appelant, pas de 64 bits.
+- `curl` : corps d'envoi plafonné à 2048 octets, reprise d'envoi par offset
+  explicite seulement (pas de `-C -` avec `-T`), `--max-time` en secondes
+  entières, TLS 1.2 BearSSL uniquement.

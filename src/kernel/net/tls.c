@@ -73,6 +73,81 @@ static br_ssl_client_context sc;
 static br_x509_minimal_context xc;
 static unsigned char iobuf[BR_SSL_BUFSIZE_BIDI];
 
+/* Lot 16 : -k ignore le refus de la chaine. Le moteur minimal reste celui qui
+ * decode le certificat et rend la cle publique (BearSSL en a besoin pour
+ * verifier la signature du handshake) ; seule la reponse de end_chain() est
+ * forcee a 0. */
+static int tls_insecure;
+void tls_set_insecure(int on) { tls_insecure = on ? 1 : 0; }
+
+struct tls_accept_ctx {
+    const br_x509_class *vtable;
+    br_x509_minimal_context min;
+};
+static struct tls_accept_ctx acc;
+
+static struct tls_accept_ctx *acc_of(const br_x509_class **ctx)
+{
+    return (struct tls_accept_ctx *)(void *)ctx;
+}
+
+static void acc_start_chain(const br_x509_class **ctx, const char *server_name)
+{
+    struct tls_accept_ctx *c = acc_of(ctx);
+    c->min.vtable->start_chain((const br_x509_class **)&c->min.vtable, server_name);
+}
+
+static void acc_start_cert(const br_x509_class **ctx, uint32_t length)
+{
+    struct tls_accept_ctx *c = acc_of(ctx);
+    c->min.vtable->start_cert((const br_x509_class **)&c->min.vtable, length);
+}
+
+static void acc_append(const br_x509_class **ctx, const unsigned char *buf, size_t len)
+{
+    struct tls_accept_ctx *c = acc_of(ctx);
+    c->min.vtable->append((const br_x509_class **)&c->min.vtable, buf, len);
+}
+
+static void acc_end_cert(const br_x509_class **ctx)
+{
+    struct tls_accept_ctx *c = acc_of(ctx);
+    c->min.vtable->end_cert((const br_x509_class **)&c->min.vtable);
+}
+
+static unsigned acc_end_chain(const br_x509_class **ctx)
+{
+    struct tls_accept_ctx *c = acc_of(ctx);
+    unsigned e = c->min.vtable->end_chain((const br_x509_class **)&c->min.vtable);
+    if (e != 0) {
+        /* get_pkey() rend la cle pour OK ou NOT_TRUSTED ; on normalise pour
+         * que -k accepte aussi un certificat expire ou un nom d'hote absent. */
+        c->min.err = BR_ERR_X509_NOT_TRUSTED;
+        serial_write("tls: certificat ignore (-k)\n");
+        return 0;
+    }
+    return 0;
+}
+
+static const br_x509_pkey *acc_get_pkey(const br_x509_class *const *ctx, unsigned *usages)
+{
+    const struct tls_accept_ctx *c = (const struct tls_accept_ctx *)(const void *)ctx;
+    const br_x509_pkey *pk = c->min.vtable->get_pkey((const br_x509_class *const *)&c->min.vtable, usages);
+    if (pk != 0 && usages != 0)
+        *usages = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
+    return pk;
+}
+
+static const br_x509_class acc_vtable = {
+    sizeof(struct tls_accept_ctx),
+    acc_start_chain,
+    acc_start_cert,
+    acc_append,
+    acc_end_cert,
+    acc_end_chain,
+    acc_get_pkey
+};
+
 /* TCP bytes read from the socket but not yet handed to the engine. */
 static uint8_t  rx[8192];
 static int      rx_off, rx_len;
@@ -420,6 +495,8 @@ static void make_summary(void)
         while (v > 0) { num[np++] = (char)('0' + v % 10); v /= 10; }
         while (np > 0 && n + 1 < (int)sizeof summary) summary[n++] = num[--np];
         n = app_str(summary, n, (int)sizeof summary, " racines)");
+    } else if (tls_insecure) {
+        n = app_str(summary, n, (int)sizeof summary, " - CERT IGNORE (-k)");
     } else {
         n = app_str(summary, n, (int)sizeof summary, " - CERT REJETEE");
         if (cert_reject[0]) {
@@ -658,11 +735,20 @@ static int finish_response(void)
 static int start_engine(void)
 {
     br_ssl_client_init_full(&sc, &xc, br_ssl_trust_anchors, br_ssl_trust_anchors_num);
+    if (tls_insecure) {
+        /* Le contexte minimal garde ses algorithmes et ses ancres ; le
+         * vtable d'acceptation l'enveloppe pour -k. */
+        acc.vtable = &acc_vtable;
+        acc.min = xc;
+        br_ssl_engine_set_x509(&sc.eng, &acc.vtable);
+    }
     br_ssl_engine_set_buffer(&sc.eng, iobuf, sizeof iobuf, 1);
     uint64_t now = rtc_unix_now();
     uint32_t days = (uint32_t)(now / 86400 + 719528);
     uint32_t secs = (uint32_t)(now % 86400);
     br_x509_minimal_set_time(&xc, days, secs);
+    if (tls_insecure)
+        br_x509_minimal_set_time(&acc.min, days, secs);
     uint8_t seed[32];
     wc_rand_bytes(seed, (int)sizeof seed);
     br_ssl_engine_inject_entropy(&sc.eng, seed, sizeof seed);
@@ -762,7 +848,7 @@ int tls_visit(void)
         unsigned st = br_ssl_engine_current_state(&sc.eng);
 
         if ((st & (BR_SSL_SENDAPP | BR_SSL_RECVAPP)) && cert_valid == 0 &&
-            xc.err == BR_ERR_X509_OK)
+            xc.err == BR_ERR_X509_OK && !tls_insecure)
             cert_valid = 1;
 
         if ((st & BR_SSL_SENDAPP) && !get_sent) {
@@ -781,7 +867,7 @@ int tls_visit(void)
             }
             get_sent = 1;
             tstate = TLS_APP;
-            if (xc.err == BR_ERR_X509_OK) cert_valid = 1;
+            if (xc.err == BR_ERR_X509_OK && !tls_insecure) cert_valid = 1;
             make_summary();
             klog("https: %s %s sent inside the encrypted records",
                  req_method[0] != '\0' ? req_method : "GET", url);

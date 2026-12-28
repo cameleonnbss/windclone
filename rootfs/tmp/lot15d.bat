@@ -20,6 +20,6 @@ if errorlevel 1 echo PIPE-INTERNAL-FAIL
 dir /tmp | findstr /c:"lot15d.bat"
 if errorlevel 1 echo PIPE-DIR-FAIL
 echo === MORE ===
-for /l %%i in (1,1,12) do echo ligne-%%i>> /tmp/l15d/lines.txt
+for /l %%i in (1,1,20) do echo ligne-%%i>> /tmp/l15d/lines.txt
 type /tmp/l15d/lines.txt | more
 echo LOT15D-TERMINE

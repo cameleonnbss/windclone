@@ -1,11 +1,20 @@
 @echo off
-echo === SET /A 64 BITS ===
-set /a BIG=4294967296+1
-echo BIG=%BIG%
-set /a POW=1<<40
+echo === SET /A 32 BITS SIGNES ===
+set /a MAX=2147483647
+echo MAX=%MAX%
+set /a POW=1<<10
 echo POW=%POW%
-set /a NEG=-4294967297
-echo NEG=%NEG%
+set /a LOW=-2147483648
+echo LOW=%LOW%
+set /a BIG=MAX+1
+if errorlevel 1 echo SETA-OVERFLOW-OK
+set /a BIG=4294967296+1
+if errorlevel 1 echo SETA-BIG-OVERFLOW-OK
+set /a DIV=10/0
+if errorlevel 1 echo SETA-DIVZERO-OK
+set /a MUL=100000*100000
+if errorlevel 1 echo SETA-MUL-OVERFLOW-OK
+echo BIG=%BIG%
 echo === REG TYPES ===
 reg add HKLM\Software\WCLot13 /v Bin /t REG_BINARY /d DEADBEEF
 reg query HKLM\Software\WCLot13 /v Bin

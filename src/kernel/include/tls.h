@@ -29,6 +29,11 @@ const char *tls_summary(void);
 /* 1 when the certificate chain, dates and host name all verified. */
 int tls_cert_valid(void);
 
+/* Lot 16 : curl -k. Quand `on` vaut 1, la chaine X.509 est encore lue
+ * (CN, cle publique pour la signature de la poignee de main) mais son refus
+ * n'interrompt plus le handshake. Remis a 0 par l'appelant apres la requete. */
+void tls_set_insecure(int on);
+
 /* 1 once the handshake finished (the connection is encrypted). */
 int tls_active(void);
 

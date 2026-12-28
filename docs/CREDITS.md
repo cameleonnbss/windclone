@@ -130,3 +130,13 @@
 - Aucune nouvelle ressource tierce n'a ete telechargee ni ajoutee pour ce lot. Le flou gaussien separable, la parallaxe Mica, la recherche et le formulaire Contacts, le message Camera et les scenarios QEMU sont du code original WindClone sous licence MIT.
 - Les noyaux gaussiens 16 bits sont generes par formule mathematique (exponentielle) et integres au code source ; aucune bibliotheque externe de traitement d'image n'a ete ajoutee.
 - Les captures `captures/w11-684-*.png` sont des copies d'ecran reelles de QEMU 1024x768 sur l'ISO WindClone 0.1.692, converties en PNG sans perte depuis les screendumps.
+## Lot cmd.exe 0.1.693 (issue #142) — findstr /r, more, set /a 32 bits, curl envoi/-k
+
+- Aucun nouveau code tiers : le moteur d'expressions régulières de `findstr`,
+  l'évaluateur `set /a` 32 bits, la pagination de `more`, les options `curl`
+  (`-T`, `-C N`, `-m`, `-k`) et le vtable d'acceptation TLS sont du code
+  original WindClone sous licence MIT (`src/kernel/ui/desktop/shell_findstr16.inc`,
+  `src/kernel/ui/desktop/shell_seta16.inc`, `src/kernel/ui/desktop/shell.c`,
+  `src/kernel/net/tls.c`). BearSSL (MIT, déjà crédité) reste le moteur TLS.
+- Captures `captures/cmd-lot16a.png` à `captures/cmd-lot16e.png` : copies
+  d'écran réelles de QEMU sur l'ISO WindClone 0.1.693.

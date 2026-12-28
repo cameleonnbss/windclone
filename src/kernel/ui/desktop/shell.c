@@ -52,6 +52,7 @@
 #include "desktop.h"
 #include "net.h"
 #include "http.h"
+#include "tls.h"
 #include "wcabi.h"
 #include "audio.h"
 #include "dns.h"
@@ -1253,8 +1254,10 @@ static int redir_step(char *line, int *len, int *out_seen, int *err_seen)
 {
     int pos = -1, opstart = 0, tok = 1, is_err = 0;
 
+    int rq = 0;
     for (int i = 0; i < *len; i++) {
-        if (line[i] != '>')
+        if (line[i] == '"') { rq = !rq; continue; }
+        if (line[i] != '>' || rq)
             continue;
         /* A standalone `2` immediately before the operator is cmd's stderr
          * spelling. `a2> b` (a name ending in 2) stays stdout, which is the
@@ -1547,8 +1550,10 @@ static int input_begin(char *line, int *len)
 {
     int pos = -1;
 
+    int iq = 0;
     for (int i = 0; i < *len; i++) {
-        if (line[i] != '<')
+        if (line[i] == '"') { iq = !iq; continue; }
+        if (line[i] != '<' || iq)
             continue;
         if (i + 1 < *len && line[i + 1] == '<')
             return input_refused("<< is not supported", NULL);
@@ -1730,7 +1735,8 @@ static int  shell_pause_wait = 0;    /* PAUSE attend une touche                *
 static char more_buf[4096];
 static int  more_len = 0, more_pos = 0, more_page = 0, more_pages = 1;
 static int  more_wait = 0;
-static void more_show_next(void);    /* pagination de MORE                     */
+static int  more_total_lines = 0, more_done_lines = 0; /* lot 16 : lignes reelles */
+static void more_show_lines(int want, int enter); /* pagination de MORE           */
 
 static void run_line(char *line, int len, const char *origin);
 static int do_type(const char *line);
@@ -1745,9 +1751,12 @@ static int is_word(const char *line, const char *kw);
 
 static int pipe_present(const char *line, int len)
 {
-    for (int i = 0; i < len; i++)
-        if (line[i] == '|')
+    int q = 0;
+    for (int i = 0; i < len; i++) {
+        if (line[i] == '"') { q = !q; continue; }
+        if (!q && line[i] == '|')
             return 1;
+    }
     return 0;
 }
 
@@ -1766,8 +1775,10 @@ static int pipeline_run(char *line, int len)
     int starts[PIPE_MAX_STAGES], ends[PIPE_MAX_STAGES], stages = 0;
     int start = 0;
 
+    int quote = 0;
     for (int i = 0;; i++) {
-        if (i < len && line[i] != '|')
+        if (i < len && line[i] == '"') { quote = !quote; continue; }
+        if (i < len && (line[i] != '|' || quote))
             continue;
         if (stages >= PIPE_MAX_STAGES)
             return pipe_refused("at most 3 commands");
@@ -3557,314 +3568,7 @@ static void cmd_dir2(int argc, const char *const *argv)
     shell_set_errorlevel(0);
 }
 
-/* findstr: filter text from a file or a pipe. Default is case-insensitive,
- * like cmd's findstr; /i, /n and /v are accepted. ERRORLEVEL is 0 when at
- * least one line matched, 1 when none matched, 2 on a bad command line or an
- * unreadable file. */
-static int findstr_fold(int c)
-{
-    if (c >= 'A' && c <= 'Z') return c + 32;
-    return c;
-}
-
-static int findstr_regex_mode;
-
-static int re_atom_match(char c, const char *p, int alen, int icase)
-{
-    if (p[0] == '.') return 1;
-    if (p[0] == '\\' && alen > 1) {
-        char a = c, b = p[1];
-        if (icase) { if (a >= 'A' && a <= 'Z') a += 32; if (b >= 'A' && b <= 'Z') b += 32; }
-        return a == b;
-    }
-    if (p[0] == '[') {
-        int neg = 0, i = 1;
-        if (i < alen - 1 && p[i] == '^') { neg = 1; i++; }
-        int hit = 0;
-        while (i < alen - 1) {
-            char cc = c, lo = p[i], hi = p[i];
-            if (icase) {
-                if (cc >= 'A' && cc <= 'Z') cc += 32;
-                if (lo >= 'A' && lo <= 'Z') lo += 32;
-                if (hi >= 'A' && hi <= 'Z') hi += 32;
-            }
-            if (i + 2 < alen - 1 && p[i + 1] == '-') {
-                hi = p[i + 2];
-                if (icase && hi >= 'A' && hi <= 'Z') hi += 32;
-                if (cc >= lo && cc <= hi) hit = 1;
-                i += 3;
-            } else {
-                if (cc == lo) hit = 1;
-                i++;
-            }
-        }
-        return neg ? !hit : hit;
-    }
-    char a = c, b = p[0];
-    if (icase) { if (a >= 'A' && a <= 'Z') a += 32; if (b >= 'A' && b <= 'Z') b += 32; }
-    return a == b;
-}
-
-static int re_atom_len(const char *p, int pl)
-{
-    if (pl > 0 && p[0] == '\\' && pl > 1) return 2;
-    if (pl > 0 && p[0] == '[') {
-        for (int i = 1; i < pl; i++) if (p[i] == ']') return i + 1;
-    }
-    return 1;
-}
-
-static int re_here(const char *s, int sl, const char *p, int pl, int icase)
-{
-    while (pl > 0) {
-        if (p[0] == '$' && pl == 1) return sl == 0;
-        int alen = re_atom_len(p, pl);
-        const char *qp = p + alen;
-        int qn = pl - alen;
-        /* Bornes {n}, {n,} et {n,m} (lot 13).  Le compte est borne a 64 pour
-         * qu'un motif hostile ne fasse pas exploser la pile du noyau. */
-        if (qn > 0 && qp[0] == '{') {
-            int min = 0, max = -1, i = 1, any = 0, ok = 1;
-            while (i < qn && qp[i] >= '0' && qp[i] <= '9') {
-                min = min * 10 + (qp[i] - '0'); i++; any = 1;
-            }
-            if (!any) ok = 0;
-            if (ok && i < qn && qp[i] == ',') {
-                i++; max = 0; any = 0;
-                while (i < qn && qp[i] >= '0' && qp[i] <= '9') {
-                    max = max * 10 + (qp[i] - '0'); i++; any = 1;
-                }
-                if (!any) max = -1;
-            } else if (ok) {
-                max = min;
-            }
-            if (ok && i < qn && qp[i] == '}') {
-                if (min > 64) min = 64;
-                if (max > 64) max = 64;
-                int matched = 0;
-                while (matched < sl && matched < 64 &&
-                       re_atom_match(s[matched], p, alen, icase))
-                    matched++;
-                if (matched < min) return 0;
-                int hi = (max < 0 || max > matched) ? matched : max;
-                for (int k = hi; k >= min; k--)
-                    if (re_here(s + k, sl - k, qp + i + 1, qn - i - 1, icase))
-                        return 1;
-                return 0;
-            }
-        }
-        if (qn > 0 && qp[0] == '+') {
-            int matched = 0;
-            while (matched < sl && matched < 64 &&
-                   re_atom_match(s[matched], p, alen, icase))
-                matched++;
-            if (matched < 1) return 0;
-            for (int k = matched; k >= 1; k--)
-                if (re_here(s + k, sl - k, qp + 1, qn - 1, icase)) return 1;
-            return 0;
-        }
-        if (qn > 0 && qp[0] == '?') {
-            if (re_here(s, sl, qp + 1, qn - 1, icase)) return 1;
-            if (sl > 0 && re_atom_match(s[0], p, alen, icase) &&
-                re_here(s + 1, sl - 1, qp + 1, qn - 1, icase)) return 1;
-            return 0;
-        }
-        int star = (qn > 0 && qp[0] == '*');
-        int pnext = alen + (star ? 1 : 0);
-        if (star) {
-            for (int k = 0; ; k++) {
-                if (re_here(s + k, sl - k, p + pnext, pl - pnext, icase)) return 1;
-                if (k >= sl) break;
-                if (!re_atom_match(s[k], p, alen, icase)) break;
-            }
-            return 0;
-        }
-        if (sl <= 0) return 0;
-        if (!re_atom_match(s[0], p, alen, icase)) return 0;
-        s++; sl--; p += alen; pl -= alen;
-    }
-    /* Lot 15 : motif epuise = trouve, meme s'il reste du texte apres ; `$`
-     * ci-dessus garde l'ancrage de fin, et findstr_has essaie chaque debut. */
-    return 1;
-}
-
-static int findstr_has(const char *line, int ll, const char *pat, int pl, int icase)
-{
-    if (pl <= 0) return 0;
-    if (findstr_regex_mode) {
-        int anchored = (pat[0] == '^');
-        const char *pp = anchored ? pat + 1 : pat;
-        int pn = pl - (anchored ? 1 : 0);
-        for (int i = 0; i <= ll; i++) {
-            if (re_here(line + i, ll - i, pp, pn, icase)) return 1;
-            if (anchored) break;
-        }
-        return 0;
-    }
-    if (pl > ll) return 0;
-    for (int i = 0; i + pl <= ll; i++) {
-        int j = 0;
-        for (; j < pl; j++) {
-            int a = (unsigned char)line[i + j];
-            int b = (unsigned char)pat[j];
-            if (icase) { a = findstr_fold(a); b = findstr_fold(b); }
-            if (a != b) break;
-        }
-        if (j == pl) return 1;
-    }
-    return 0;
-}
-
-static int findstr_scan(const char *buf, int len, const char *pat, int pl,
-                        int icase, int numbers, int invert, const char *prefix)
-{
-    int matches = 0, lineno = 0, start = 0;
-    for (int i = 0; i <= len; i++) {
-        if (i < len && buf[i] != '\n') continue;
-        int ll = i - start;
-        if (ll > 0 && buf[start + ll - 1] == '\r') ll--;
-        lineno++;
-        int hit = findstr_has(buf + start, ll, pat, pl, icase);
-        if ((hit ^ invert) != 0) {
-            char out[256]; int o = 0;
-            if (numbers) {
-                char dig[12]; int d = 0; int v = lineno;
-                if (v == 0) dig[d++] = '0';
-                while (v > 0) { dig[d++] = (char)('0' + v % 10); v /= 10; }
-                while (d > 0 && o < 250) out[o++] = dig[--d];
-                if (o < 250) out[o++] = ':';
-                if (o < 250) out[o++] = ' ';
-            }
-            if (prefix && prefix[0]) {
-                for (int k = 0; prefix[k] && o < 250; k++) out[o++] = prefix[k];
-            }
-            for (int k = 0; k < ll && o < 254; k++) out[o++] = buf[start + k];
-            out[o] = '\0';
-            put_line(out);
-            matches++;
-        }
-        start = i + 1;
-    }
-    return matches;
-}
-
-static void cmd_findstr(int argc, const char *const *argv)
-{
-    int icase = 1, numbers = 0, invert = 0;
-    findstr_regex_mode = 0;
-    const char *pat = NULL;
-    int argi = 1;
-    while (argi < argc) {
-        const char *a = argv[argi];
-        if (a[0] == '/' && a[1] != '\0' && a[2] == '\0') {
-            char f = (char)findstr_fold((unsigned char)a[1]);
-            if (f == 'i') { icase = 1; argi++; continue; }
-            if (f == 'n') { numbers = 1; argi++; continue; }
-            if (f == 'v') { invert = 1; argi++; continue; }
-            if (f == 'r') { findstr_regex_mode = 1; argi++; continue; }
-            if (f == 'l') { findstr_regex_mode = 0; argi++; continue; }
-        }
-        if ((a[0] == '/' && (a[1] == 'c' || a[1] == 'C') && a[2] == ':')) {
-            findstr_regex_mode = 0;
-            /* /c:"..." garde le motif litteral, meme si le tokeniseur a coupe
-             * la chaine entre guillemets en plusieurs mots. */
-            static char cbuf[256];
-            int cn = 0;
-            const char *src = a + 3;
-            while (*src && cn < 250) cbuf[cn++] = *src++;
-            argi++;
-            if (cn > 0 && cbuf[0] == '"') {
-                int closed = (cn >= 2 && cbuf[cn - 1] == '"');
-                while (!closed && argi < argc && cn < 250) {
-                    cbuf[cn++] = ' ';
-                    const char *q = argv[argi++];
-                    int ql = 0;
-                    while (q[ql] && cn < 250) { cbuf[cn++] = q[ql++]; }
-                    if (ql > 0 && cbuf[cn - 1] == '"') closed = 1;
-                }
-            }
-            cbuf[cn] = '\0';
-            pat = cbuf;
-            break;
-        }
-        break;
-    }
-    if (!pat && argi < argc) { pat = argv[argi++]; }
-    char patbuf[128]; int pl = 0;
-    if (!pat) {
-        put_line("FINDSTR: MOTIF MANQUANT.");
-        serial_write("shell: findstr refused - missing pattern\n");
-        shell_set_errorlevel(2);
-        serial_write("shell: findstr exited with 2\n");
-        return;
-    }
-    int pstart = 0, pend = 0;
-    while (pat[pend]) pend++;
-    if (pend >= 2 && pat[0] == '"' && pat[pend - 1] == '"') { pstart = 1; pend--; }
-    while (pstart < pend && pl < (int)sizeof patbuf - 1) patbuf[pl++] = pat[pstart++];
-    patbuf[pl] = '\0';
-    int matches = 0, errors = 0;
-    if (argi >= argc) {
-        if (pipe_in != NULL) {
-            matches += findstr_scan(pipe_in, (int)pipe_in_len, patbuf, pl, icase, numbers, invert, "");
-            serial_write("shell: findstr source=pipe matches=");
-            serial_write_dec((uint64_t)matches);
-            serial_write("\n");
-        } else {
-            put_line("FINDSTR: FICHIER OU TUBE REQUIS.");
-            serial_write("shell: findstr refused - no input\n");
-            errors++;
-        }
-    } else {
-        for (; argi < argc; argi++) {
-            const char *fp = argv[argi];
-            int use_pipe = (fp[0] == '-' && fp[1] == '\0');
-            char data[4096]; int len = 0;
-            if (use_pipe) {
-                if (pipe_in == NULL) { errors++; continue; }
-                len = (int)pipe_in_len;
-                if (len > (int)sizeof data) len = (int)sizeof data;
-                for (int k = 0; k < len; k++) data[k] = pipe_in[k];
-            } else {
-                int64_t fd = vfs_open(fp);
-                char sp[128];
-                if (fd < 0 && shell_path(fp, sp, (int)sizeof sp) == 0) fd = vfs_open(sp);
-                if (fd < 0) {
-                    put_line("FINDSTR: FICHIER INTROUVABLE.");
-                    serial_write("shell: findstr cannot open ");
-                    serial_write(fp);
-                    serial_write("\n");
-                    errors++;
-                    continue;
-                }
-                for (;;) {
-                    if (len >= (int)sizeof data) break;
-                    int64_t got = vfs_read((int)fd, data + len, (uint64_t)(sizeof data - len));
-                    if (got <= 0) break;
-                    len += (int)got;
-                }
-                vfs_close((int)fd);
-            }
-            int m = findstr_scan(data, len, patbuf, pl, icase, numbers, invert, "");
-            matches += m;
-            serial_write("shell: findstr source=");
-            serial_write(use_pipe ? "pipe" : fp);
-            serial_write(" matches=");
-            serial_write_dec((uint64_t)m);
-            serial_write("\n");
-        }
-    }
-    serial_write("shell: findstr pattern=\"");
-    serial_write(patbuf);
-    serial_write("\" matches=");
-    serial_write_dec((uint64_t)matches);
-    serial_write("\n");
-    int code = errors > 0 ? 2 : (matches > 0 ? 0 : 1);
-    shell_set_errorlevel(code);
-    serial_write("shell: findstr exited with ");
-    serial_write_dec((uint64_t)code);
-    serial_write("\n");
-}
+#include "shell_findstr16.inc"
 
 static int for_wild_match(const char *pat, const char *s);
 
@@ -5654,314 +5358,7 @@ static int ci_equal(const char *a, const char *b)
  * 32 bits; this parser keeps the same rule). /P reads one line for a
  * variable: from a `< file` redirect when one is active, otherwise from the
  * keyboard, synchronously, the way cmd blocks on the prompt. */
-struct seta { const char *p; int bad; };
-
-static void seta_ws(struct seta *c)
-{
-    while (*c->p == ' ' || *c->p == '\t')
-        c->p++;
-}
-
-static long long seta_expr(struct seta *c);
-
-static long long seta_primary(struct seta *c)
-{
-    seta_ws(c);
-    if (*c->p == '(') {
-        c->p++;
-        long long v = seta_expr(c);
-        seta_ws(c);
-        if (*c->p == ')') c->p++; else c->bad = 1;
-        return v;
-    }
-    if (*c->p == '-') { c->p++; return -(long long)seta_primary(c); }
-    if (*c->p == '+') { c->p++; return seta_primary(c); }
-    if (*c->p == '~') { c->p++; return ~(long long)seta_primary(c); }
-    if (*c->p == '!') { c->p++; return seta_primary(c) == 0; }
-    if ((*c->p >= '0' && *c->p <= '9')) {
-        long long v = 0;
-        if (c->p[0] == '0' && (c->p[1] == 'x' || c->p[1] == 'X')) {
-            c->p += 2;
-            while ((*c->p >= '0' && *c->p <= '9') ||
-                   (*c->p >= 'a' && *c->p <= 'f') ||
-                   (*c->p >= 'A' && *c->p <= 'F')) {
-                int d = *c->p <= '9' ? *c->p - '0' :
-                        (*c->p <= 'F' ? *c->p - 'A' + 10 : *c->p - 'a' + 10);
-                v = v * 16 + d;
-                c->p++;
-            }
-            return v;
-        }
-        while (*c->p >= '0' && *c->p <= '9')
-            v = v * 10 + (*c->p++ - '0');
-        return v;
-    }
-    if ((*c->p >= 'a' && *c->p <= 'z') || (*c->p >= 'A' && *c->p <= 'Z') || *c->p == '_') {
-        char name[BAT_ENV_NAME];
-        int n = 0;
-        while (((*c->p >= 'a' && *c->p <= 'z') || (*c->p >= 'A' && *c->p <= 'Z') ||
-                (*c->p >= '0' && *c->p <= '9') || *c->p == '_') && n < BAT_ENV_NAME - 1) {
-            name[n++] = *c->p++;
-        }
-        name[n] = '\0';
-        const char *v = env_get(name);
-        if (v == NULL || v[0] == '\0')
-            return 0;
-        long long out = 0;
-        int sign = 1;
-        const char *q = v;
-        while (*q == ' ' || *q == '\t') q++;
-        if (*q == '-') { sign = -1; q++; }
-        else if (*q == '+') q++;
-        if (q[0] == '0' && (q[1] == 'x' || q[1] == 'X')) {
-            q += 2;
-            while ((*q >= '0' && *q <= '9') || (*q >= 'a' && *q <= 'f') || (*q >= 'A' && *q <= 'F')) {
-                int d = *q <= '9' ? *q - '0' : (*q <= 'F' ? *q - 'A' + 10 : *q - 'a' + 10);
-                out = out * 16 + d;
-                q++;
-            }
-            return sign * out;
-        }
-        while (*q >= '0' && *q <= '9')
-            out = out * 10 + (*q++ - '0');
-        return sign * out;
-    }
-    c->bad = 1;
-    return 0;
-}
-
-static long long seta_mul(struct seta *c)
-{
-    long long v = seta_primary(c);
-    for (;;) {
-        seta_ws(c);
-        char op = *c->p;
-        if (op != '*' && op != '/' && op != '%') break;
-        c->p++;
-        long long r = seta_primary(c);
-        if ((op == '/' || op == '%') && r == 0) { c->bad = 1; return 0; }
-        if (op == '*') v = (long long)((uint64_t)v * (uint64_t)r);
-        else if (op == '/') v = (long long)v / (long long)r;
-        else v = (long long)v % (long long)r;
-    }
-    return v;
-}
-
-static long long seta_add(struct seta *c)
-{
-    long long v = seta_mul(c);
-    for (;;) {
-        seta_ws(c);
-        char op = *c->p;
-        if (op != '+' && op != '-') break;
-        c->p++;
-        long long r = seta_mul(c);
-        v = (long long)(op == '+' ? (uint64_t)v + (uint64_t)r
-                                  : (uint64_t)v - (uint64_t)r);
-    }
-    return v;
-}
-
-static long long seta_shift(struct seta *c)
-{
-    long long v = seta_add(c);
-    for (;;) {
-        seta_ws(c);
-        if (c->p[0] == '<' && c->p[1] == '<') {
-            c->p += 2;
-            long long r = seta_add(c);
-            v = (long long)((uint64_t)v << (r & 63));
-        } else if (c->p[0] == '>' && c->p[1] == '>') {
-            c->p += 2;
-            long long r = seta_add(c);
-            v = (long long)v >> (r & 63);
-        } else break;
-    }
-    return v;
-}
-
-/* Lot 15 : comparaisons == != < <= > >= (priorite C, sous les decalages).
- * Chaque comparaison rend 1 ou 0, ce que cmd utilise dans `set /a ok=3==3`. */
-static long long seta_rel(struct seta *c)
-{
-    long long v = seta_shift(c);
-    for (;;) {
-        seta_ws(c);
-        int op = 0, adv = 1;
-        if (c->p[0] == '<' && c->p[1] == '=') { op = 1; adv = 2; }
-        else if (c->p[0] == '>' && c->p[1] == '=') { op = 2; adv = 2; }
-        else if (c->p[0] == '=' && c->p[1] == '=') { op = 3; adv = 2; }
-        else if (c->p[0] == '!' && c->p[1] == '=') { op = 4; adv = 2; }
-        else if (c->p[0] == '<' && c->p[1] != '<') op = 5;
-        else if (c->p[0] == '>' && c->p[1] != '>') op = 6;
-        else break;
-        c->p += adv;
-        long long r = seta_shift(c);
-        int res = 0;
-        if (op == 1) res = v <= r;
-        else if (op == 2) res = v >= r;
-        else if (op == 3) res = v == r;
-        else if (op == 4) res = v != r;
-        else if (op == 5) res = v < r;
-        else res = v > r;
-        v = res;
-    }
-    return v;
-}
-
-static long long seta_and(struct seta *c)
-{
-    long long v = seta_rel(c);
-    for (;;) {
-        seta_ws(c);
-        if (*c->p != '&' || c->p[1] == '&') break;
-        c->p++;
-        v = (long long)((uint64_t)v & (uint64_t)seta_rel(c));
-    }
-    return v;
-}
-
-static long long seta_xor(struct seta *c)
-{
-    long long v = seta_and(c);
-    for (;;) {
-        seta_ws(c);
-        if (*c->p != '^') break;
-        c->p++;
-        v = (long long)((uint64_t)v ^ (uint64_t)seta_and(c));
-    }
-    return v;
-}
-
-static long long seta_or(struct seta *c)
-{
-    long long v = seta_xor(c);
-    for (;;) {
-        seta_ws(c);
-        if (*c->p != '|' || c->p[1] == '|') break;
-        c->p++;
-        v = (long long)((uint64_t)v | (uint64_t)seta_xor(c));
-    }
-    return v;
-}
-
-/* Lot 15 : ET/OU logiques && et || (rendent 0 ou 1). */
-static long long seta_logand(struct seta *c)
-{
-    long long v = seta_or(c);
-    for (;;) {
-        seta_ws(c);
-        if (!(c->p[0] == '&' && c->p[1] == '&')) break;
-        c->p += 2;
-        long long r = seta_or(c);
-        v = (v != 0 && r != 0) ? 1 : 0;
-    }
-    return v;
-}
-
-static long long seta_logor(struct seta *c)
-{
-    long long v = seta_logand(c);
-    for (;;) {
-        seta_ws(c);
-        if (!(c->p[0] == '|' && c->p[1] == '|')) break;
-        c->p += 2;
-        long long r = seta_logand(c);
-        v = (v != 0 || r != 0) ? 1 : 0;
-    }
-    return v;
-}
-
-static long long seta_expr(struct seta *c)
-{
-    long long v = seta_logor(c);
-    for (;;) {
-        seta_ws(c);
-        if (*c->p == ',') { c->p++; v = seta_logor(c); continue; }
-        break;
-    }
-    return v;
-}
-
-static void seta_itoa(char *out, int cap, long long v)
-{
-    char tmp[24];
-    int t = 0, n = 0;
-    uint64_t u;
-    if (v < 0) { u = (uint64_t)(-(v + 1)) + 1u; out[n++] = '-'; }
-    else u = (uint64_t)v;
-    if (u == 0) tmp[t++] = '0';
-    while (u > 0) { tmp[t++] = (char)('0' + u % 10); u /= 10; }
-    while (t > 0 && n < cap - 1) out[n++] = tmp[--t];
-    out[n] = '\0';
-}
-
-static int do_set_a(const char *arg, const char *who)
-{
-    while (*arg == ' ') arg++;
-    char name[BAT_ENV_NAME];
-    int nlen = 0, is_assign = 0;
-    const char *eq = NULL;
-    for (const char *q = arg; *q != '\0'; q++) {
-        if (*q == '=') { eq = q; break; }
-        if (!((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') ||
-              (*q >= '0' && *q <= '9') || *q == '_' || *q == ' ' || *q == '\t'))
-            break;
-    }
-    if (eq != NULL) {
-        const char *e = eq;
-        while (e > arg && (e[-1] == ' ' || e[-1] == '\t')) e--;
-        for (const char *q = arg; q < e && nlen < BAT_ENV_NAME - 1; q++)
-            if (*q != ' ' && *q != '\t') name[nlen++] = *q;
-        name[nlen] = '\0';
-        if (nlen > 0) {
-            int ok = 1;
-            for (int k = 0; k < nlen; k++)
-                if (!((name[k] >= 'a' && name[k] <= 'z') || (name[k] >= 'A' && name[k] <= 'Z') ||
-                      (name[k] >= '0' && name[k] <= '9') || name[k] == '_')) ok = 0;
-            if (ok) is_assign = 1;
-        }
-    }
-    const char *expr = is_assign ? eq + 1 : arg;
-    struct seta c; c.p = expr; c.bad = 0;
-    long long v = seta_expr(&c);
-    seta_ws(&c);
-    if (c.bad || *c.p != '\0') {
-        put_line("SET /A: EXPRESSION INVALIDE.");
-        serial_write("shell: ");
-        serial_write(who);
-        serial_write(" set /a refused - bad expression\n");
-        shell_set_errorlevel(1);
-        return 1;
-    }
-    char dec[24];
-    seta_itoa(dec, sizeof dec, v);
-    put_line(dec);
-    if (is_assign) {
-        if (!env_set(name, nlen, dec)) {
-            put_line("SET IMPOSSIBLE: ENVIRONNEMENT PLEIN OU NOM VIDE");
-            shell_set_errorlevel(1);
-            return 1;
-        }
-        char folded[BAT_ENV_NAME];
-        upper_word(folded, sizeof folded, name, nlen);
-        serial_write("shell: ");
-        serial_write(who);
-        serial_write(" set ");
-        serial_write(folded);
-        serial_write("=");
-        serial_write(dec);
-        serial_write("\n");
-    } else {
-        serial_write("shell: ");
-        serial_write(who);
-        serial_write(" set /a ");
-        serial_write(dec);
-        serial_write("\n");
-    }
-    shell_set_errorlevel(0);
-    return 1;
-}
+#include "shell_seta16.inc"
 
 /* Read one line: from a `< file` redirect when the line carried one, else
  * synchronously from the keyboard queue. Returns the length (may be 0). */
@@ -6802,12 +6199,21 @@ static void cmd_type(int argc, const char *const *argv)
     shell_set_errorlevel(errors ? 1 : 0);
 }
 
-static void more_show_next(void)
+/* Lot 16 : la page est la hauteur reelle de la grille du terminal, moins la
+ * ligne du prompt "-- PLUS --" (SHELL_ROWS - 1 = 16 lignes sur la fenetre de
+ * 17 lignes). Espace affiche une page, Entree une seule ligne, Q quitte. */
+static int more_page_rows(void)
 {
-    if (more_page >= more_pages) { more_wait = 0; return; }
-    int rows = 8;
-    more_page++;
+    int r = SHELL_ROWS - 1;
+    return r > 0 ? r : 1;
+}
+
+static void more_show_lines(int want, int enter)
+{
+    if (more_pos >= more_len) { more_wait = 0; return; }
+    int rows = want > 0 ? want : 1;
     char line[SHELL_COLS + 1];
+    int shown = 0;
     for (int r = 0; r < rows && more_pos < more_len; r++) {
         int k = 0;
         while (more_pos < more_len && more_buf[more_pos] != '\n') {
@@ -6817,6 +6223,19 @@ static void more_show_next(void)
         if (more_pos < more_len && more_buf[more_pos] == '\n') more_pos++;
         line[k] = '\0';
         put_line(line);
+        shown++;
+    }
+    more_done_lines += shown;
+    int base = more_page_rows();
+    more_page = (more_done_lines + base - 1) / base;
+    if (more_page < 1) more_page = 1;
+    if (more_page > more_pages) more_page = more_pages;
+    if (enter) {
+        serial_write("shell: more enter line=");
+        serial_write_dec((uint64_t)more_done_lines);
+        serial_write("/");
+        serial_write_dec((uint64_t)more_total_lines);
+        serial_write("\n");
     }
     serial_write("shell: more page ");
     serial_write_dec((uint64_t)more_page);
@@ -6825,7 +6244,7 @@ static void more_show_next(void)
     serial_write("\n");
     if (more_pos < more_len) {
         more_wait = 1;
-        put_line("-- PLUS -- (ENTREE: SUITE, Q: QUITTER)");
+        put_line("-- PLUS -- (ESPACE: PAGE, ENTREE: LIGNE, Q: QUITTER)");
         serial_write("shell: more pause page ");
         serial_write_dec((uint64_t)more_page);
         serial_write("/");
@@ -6834,7 +6253,7 @@ static void more_show_next(void)
     } else {
         more_wait = 0;
         serial_write("shell: more done pages=");
-        serial_write_dec((uint64_t)more_page);
+        serial_write_dec((uint64_t)more_pages);
         serial_write("\n");
         shell_set_errorlevel(0);
     }
@@ -6889,17 +6308,22 @@ static void cmd_more(int argc, const char *const *argv)
     if (more_len < 0) more_len = 0;
     if (more_len > (int)sizeof more_buf - 1) more_len = (int)sizeof more_buf - 1;
     more_buf[more_len] = '\0';
-    more_pages = (lines + 7) / 8;
+    int rows = more_page_rows();
+    more_total_lines = lines;
+    more_done_lines = 0;
+    more_pages = (lines + rows - 1) / rows;
     if (more_pages < 1) more_pages = 1;
     serial_write("shell: more lines=");
     serial_write_dec((uint64_t)lines);
     serial_write(" pages=");
     serial_write_dec((uint64_t)more_pages);
+    serial_write(" rows=");
+    serial_write_dec((uint64_t)rows);
     serial_write("\n");
     if (lines == 0) { shell_set_errorlevel(0); more_pages = 0; return; }
-    /* Lot 15 : MORE pagine de facon synchrone, comme cmd : chaque page attend
-     * une touche avant que la suite du script ne reprenne. Q quitte. */
-    more_show_next();
+    /* Lot 16 : pagination synchrone a la taille reelle du terminal ; Espace
+     * avance d'une page, Entree d'une ligne, Q quitte. */
+    more_show_lines(rows, 0);
     while (more_wait) {
         int c = shell_read_key_sync();
         if (c < 0) break;
@@ -6909,8 +6333,10 @@ static void cmd_more(int argc, const char *const *argv)
             shell_set_errorlevel(0);
             break;
         }
-        if (c == ' ' || c == '\r' || c == '\n')
-            more_show_next();
+        if (c == ' ')
+            more_show_lines(rows, 0);
+        else if (c == '\r' || c == '\n')
+            more_show_lines(1, 1);
     }
 }
 
@@ -7750,10 +7176,11 @@ static void cmd_curl(int argc, const char *const *argv)
 {
     const char *url = NULL, *out = NULL, *method = NULL;
     const char *cookie_src = NULL, *cookie_out = NULL;
+    const char *upload_file = NULL;
     static char form[2048];
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
-    int fail = 0, headers_ok = 1;
+    int fail = 0, headers_ok = 1, insecure = 0, max_time = 0;
     uint64_t resume_off = 0;
     int follow = 0;
     http_clear_extra_headers();
@@ -7767,6 +7194,26 @@ static void cmd_curl(int argc, const char *const *argv)
         if (ci_equal(a, "-L") || ci_equal(a, "--location")) { follow = 1; continue; }
         if (ci_equal(a, "-I") || ci_equal(a, "--head")) { head = 1; continue; }
         if (ci_equal(a, "-f") || ci_equal(a, "--fail")) { fail = 1; continue; }
+        if (strcmp(a, "-k") == 0 || ci_equal(a, "--insecure")) { insecure = 1; continue; }
+        if ((strcmp(a, "-m") == 0 || ci_equal(a, "--max-time")) && i + 1 < argc) {
+            const char *v = argv[++i];
+            int sec = 0; int ok = v[0] != '\0';
+            for (int k = 0; v[k]; k++) {
+                if (v[k] < '0' || v[k] > '9') { ok = 0; break; }
+                if (sec < 100000) sec = sec * 10 + (v[k] - '0');
+            }
+            if (!ok || sec <= 0) {
+                put_line("CURL: --MAX-TIME INVALIDE.");
+                serial_write("shell: curl refused - bad max-time exit=2\n");
+                curl_cleanup();
+                shell_set_errorlevel(2);
+                return;
+            }
+            max_time = sec; continue;
+        }
+        if ((strcmp(a, "-T") == 0 || ci_equal(a, "--upload-file")) && i + 1 < argc) {
+            upload_file = argv[++i]; continue;
+        }
         if ((ci_equal(a, "-X") || ci_equal(a, "--request")) && i + 1 < argc) {
             method = argv[++i]; continue;
         }
@@ -7796,7 +7243,7 @@ static void cmd_curl(int argc, const char *const *argv)
             continue;
         }
         if (a[0] == '-' && a[1] != '\0') {
-            put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-I] [-f] <URL>");
+            put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-T FICHIER] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-m SEC] [-k] [-I] [-f] <URL>");
             serial_write("shell: curl refused - unknown option exit=2\n");
             curl_cleanup();
             shell_set_errorlevel(2);
@@ -7805,7 +7252,7 @@ static void cmd_curl(int argc, const char *const *argv)
         if (url == NULL) url = a;
     }
     if (url == NULL || !headers_ok) {
-        put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-I] [-f] <URL>");
+        put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-T FICHIER] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-m SEC] [-k] [-I] [-f] <URL>");
         serial_write(headers_ok ? "shell: curl refused - usage exit=2\n"
                                 : "shell: curl refused - bad header exit=2\n");
         curl_cleanup();
@@ -7837,7 +7284,7 @@ static void cmd_curl(int argc, const char *const *argv)
             return;
         }
     }
-    if (method == NULL) method = head ? "HEAD" : (form_len > 0 ? "POST" : "GET");
+    if (method == NULL) method = head ? "HEAD" : (form_len > 0 ? "POST" : (upload_file != NULL ? "PUT" : "GET"));
     (void)follow;
     char dest[160];
     if (out != NULL) {
@@ -7879,11 +7326,72 @@ static void cmd_curl(int argc, const char *const *argv)
         }
     }
     if (resume_kind == 2) {
+        if (upload_file != NULL) {
+            put_line("CURL: -C - N'EST PAS SUPPORTE POUR -T.");
+            serial_write("shell: curl refused - upload resume needs explicit offset exit=2\n");
+            curl_cleanup();
+            shell_set_errorlevel(2);
+            return;
+        }
         int fd = (int)vfs_open(dest);
         if (fd >= 0) {
             int64_t sz = vfs_size(fd);
             vfs_close(fd);
             resume_off = sz > 0 ? (uint64_t)sz : 0;
+        }
+        resume_kind = 1;
+    }
+    if (upload_file != NULL) {
+        /* Lot 16 : -T envoie le fichier (PUT par defaut) ; avec -C N, seuls
+         * les octets a partir de N partent, avec Content-Range. */
+        static char upbuf[2048];
+        int un = shell_file_read(upload_file, upbuf, (int)sizeof upbuf);
+        if (un < 0) {
+            put_line("CURL: FICHIER A ENVOYER INTROUVABLE.");
+            serial_write("shell: curl refused - upload file missing exit=26\n");
+            curl_cleanup();
+            shell_set_errorlevel(26);
+            return;
+        }
+        if (resume_off > (uint64_t)un) {
+            put_line("CURL: OFFSET DE REPRISE AU-DELA DU FICHIER.");
+            serial_write("shell: curl refused - upload offset past end exit=26\n");
+            curl_cleanup();
+            shell_set_errorlevel(26);
+            return;
+        }
+        form_len = 0;
+        for (int k = (int)resume_off; k < un && form_len < (int)sizeof form - 1; k++)
+            form[form_len++] = upbuf[k];
+        if (!http_has_extra_header("Content-Type:"))
+            http_add_extra_header("Content-Type: application/octet-stream");
+        if (resume_off > 0) {
+            char hdr[96]; int h = 0;
+            const char *pre = "Content-Range: bytes ";
+            for (int k = 0; pre[k] && h < 90; k++) hdr[h++] = pre[k];
+            char rev[24]; int rp = 0; uint64_t v = resume_off;
+            if (v == 0) rev[rp++] = '0';
+            while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+            while (rp > 0 && h < 90) hdr[h++] = rev[--rp];
+            if (h < 90) hdr[h++] = '-';
+            rp = 0; v = un > 0 ? (uint64_t)(un - 1) : 0;
+            if (v == 0) rev[rp++] = '0';
+            while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+            while (rp > 0 && h < 90) hdr[h++] = rev[--rp];
+            if (h < 90) hdr[h++] = '/';
+            rp = 0; v = (uint64_t)un;
+            if (v == 0) rev[rp++] = '0';
+            while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+            while (rp > 0 && h < 90) hdr[h++] = rev[--rp];
+            hdr[h] = '\0';
+            if (!http_add_extra_header(hdr)) headers_ok = 0;
+        }
+        if (!headers_ok) {
+            put_line("CURL: EN-TETE INVALIDE.");
+            serial_write("shell: curl refused - bad upload header exit=2\n");
+            curl_cleanup();
+            shell_set_errorlevel(2);
+            return;
         }
     }
     int sec = (strncmp(url, "https://", 8) == 0);
@@ -7895,6 +7403,7 @@ static void cmd_curl(int argc, const char *const *argv)
         return;
     }
     const char *fetchdest = dest[0] == '/' ? dest + 1 : dest;
+    tls_set_insecure(sec && insecure);
     int started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
     if (!started) {
         put_line("CURL: REQUETE REFUSEE (RESEAU OCCUPE OU URL INVALIDE).");
@@ -7903,7 +7412,8 @@ static void cmd_curl(int argc, const char *const *argv)
         shell_set_errorlevel(7);
         return;
     }
-    uint64_t deadline = timer_ticks() + 4500;
+    uint64_t budget = max_time > 0 ? (uint64_t)max_time * 100u : 4500u;
+    uint64_t deadline = timer_ticks() + budget;
     while (net_fetch_busy() && timer_ticks() < deadline) {
         dns_visit();
         net_visit();
@@ -7965,7 +7475,17 @@ static void cmd_curl(int argc, const char *const *argv)
     serial_write_dec((uint64_t)jar_count);
     serial_write(" headers=");
     serial_write_dec((uint64_t)hdr_count);
+    serial_write(insecure ? " insecure=1" : " insecure=0");
+    if (max_time > 0) {
+        serial_write(" max_time=");
+        serial_write_dec((uint64_t)max_time);
+    }
+    if (upload_file != NULL) {
+        serial_write(" upload=");
+        serial_write(upload_file);
+    }
     serial_write("\n");
+    tls_set_insecure(0);
     if (exit_code == 0 && http_ok_for_curl) {
         put_line("CURL: OK");
         if (!silent && !head) {
@@ -16170,8 +15690,10 @@ void shell_key(int c)
             more_wait = 0; more_pos = more_len;
             serial_write("shell: more quit\n");
             shell_set_errorlevel(0);
-        } else {
-            more_show_next();
+        } else if (c == ' ') {
+            more_show_lines(more_page_rows(), 0);
+        } else if (c == '\r' || c == '\n') {
+            more_show_lines(1, 1);
         }
         term.dirty = 1;
         return;
