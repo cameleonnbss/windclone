@@ -2885,6 +2885,9 @@ void settings_load(void)
         return;
     }
 
+    /* CSS defaults are the fallback for values the saved file does not set;
+     * apply them before the INI parse so a saved accent/theme always wins. */
+    settings_apply_theme_css();
     char *q = buf;
     int in_user = 0, in_bureau = 0, in_reseau = 0;
     while (*q) {
@@ -3173,7 +3176,6 @@ void settings_load(void)
         }
     }
 
-    settings_apply_theme_css();
     if (setting_wall_image[0] != '\0')
         desktop_wall_image_set(setting_wall_image);
     else

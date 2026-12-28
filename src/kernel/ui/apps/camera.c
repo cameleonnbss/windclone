@@ -1,8 +1,8 @@
 /* WindClone — Caméra.
  *
  * Aperçu de test (aucune webcam n'est exposée par le noyau), sélecteur
- * Photo / Vidéo, déclencheur et galerie des prises. Les prises restent en
- * mémoire pour la session et s'affichent en vignettes dans la galerie.
+ * Photo / Vidéo, déclencheur et galerie des prises. Chaque photo est aussi
+ * écrite en BMP réel dans /Images/CameraN.bmp sur le disque de données.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -12,6 +12,8 @@
 #include "gfx.h"
 #include "serial.h"
 #include "timer.h"
+#include "vfs.h"
+#include "disk.h"
 
 #define CAM_MAX 10
 struct cam_shot {
@@ -26,6 +28,103 @@ static int recording;
 static uint64_t rec_start;
 static int selected = -1;
 static int photo_n, video_n;
+
+#define CAM_BMP_W 160
+#define CAM_BMP_H 120
+#define CAM_BMP_BYTES (54 + CAM_BMP_W * CAM_BMP_H * 3)
+static uint8_t cam_bmp[CAM_BMP_BYTES];
+
+static void cam_put16(uint8_t *p, int v)
+{
+    p[0] = (uint8_t)(v & 255);
+    p[1] = (uint8_t)((v >> 8) & 255);
+}
+static void cam_put32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 255);
+    p[1] = (uint8_t)((v >> 8) & 255);
+    p[2] = (uint8_t)((v >> 16) & 255);
+    p[3] = (uint8_t)((v >> 24) & 255);
+}
+
+/* Write the current test frame as a real 24-bit BMP, bottom-up, so Photos and
+ * Explorer open it and it survives a reboot like any other user file. */
+static void camera_save_bmp(int n)
+{
+    static const uint32_t skies[3] = { 0x2F6CB5, 0x4E8FD4, 0x8FBEE8 };
+    uint32_t sky = skies[(n < 0 ? 0 : n) % 3];
+    int sr = (int)((sky >> 16) & 255), sg = (int)((sky >> 8) & 255), sb = (int)(sky & 255);
+    cam_bmp[0] = 'B'; cam_bmp[1] = 'M';
+    cam_put32(cam_bmp + 2, (uint32_t)CAM_BMP_BYTES);
+    cam_put32(cam_bmp + 6, 0);
+    cam_put32(cam_bmp + 10, 54);
+    cam_put32(cam_bmp + 14, 40);
+    cam_put32(cam_bmp + 18, CAM_BMP_W);
+    cam_put32(cam_bmp + 22, CAM_BMP_H);
+    cam_put16(cam_bmp + 26, 1);
+    cam_put16(cam_bmp + 28, 24);
+    cam_put32(cam_bmp + 30, 0);
+    cam_put32(cam_bmp + 34, CAM_BMP_W * CAM_BMP_H * 3);
+    cam_put32(cam_bmp + 38, 2835);
+    cam_put32(cam_bmp + 42, 2835);
+    cam_put32(cam_bmp + 46, 0);
+    cam_put32(cam_bmp + 50, 0);
+    uint8_t *px = cam_bmp + 54;
+    for (int row = 0; row < CAM_BMP_H; row++) {
+        int sy = CAM_BMP_H - 1 - row;       /* BMP rows are bottom-up */
+        for (int col = 0; col < CAM_BMP_W; col++) {
+            int r, g, b;
+            int horizon = CAM_BMP_H * 58 / 100;
+            if (sy < horizon) {
+                int t = sy * 100 / horizon;
+                r = sr + (190 - sr) * t / 100;
+                g = sg + (220 - sg) * t / 100;
+                b = sb + (240 - sb) * t / 100;
+                int dx = col - (CAM_BMP_W - 34), dy = sy - 22;
+                if (dx * dx + dy * dy < 14 * 14) { r = 0xFF; g = 0xE2; b = 0x8A; }
+            } else {
+                int ridge = (col * 14 / CAM_BMP_W + (n % 3) * 7) % 26;
+                if (sy < horizon + 16 + ridge) { r = 0x3F; g = 0x7A; b = 0x55; }
+                else { r = 0x1F; g = 0x4A; b = 0x38; }
+                if (sy >= CAM_BMP_H - 8) {
+                    static const uint32_t bars[4] = { 0xE74C3C, 0xF1C40F, 0x2ECC71, 0x3498DB };
+                    int bi = (col * 4 / CAM_BMP_W + n) % 4;
+                    r = (int)((bars[bi] >> 16) & 255);
+                    g = (int)((bars[bi] >> 8) & 255);
+                    b = (int)(bars[bi] & 255);
+                }
+            }
+            *px++ = (uint8_t)b; *px++ = (uint8_t)g; *px++ = (uint8_t)r;
+        }
+    }
+    vfs_mkdir("/Images");
+    char path[40];
+    int pi = 0;
+    const char *pre = "/Images/Camera";
+    while (*pre && pi < 30) path[pi++] = *pre++;
+    char num[16]; int ni = 0; int v = n < 0 ? 0 : n;
+    if (v == 0) num[ni++] = '0';
+    while (v > 0) { num[ni++] = (char)('0' + v % 10); v /= 10; }
+    while (ni > 0 && pi < 35) path[pi++] = num[--ni];
+    const char *ext = ".bmp";
+    while (*ext && pi < 39) path[pi++] = *ext++;
+    path[pi] = '\0';
+    int64_t fd = vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        vfs_write(fd, cam_bmp, (uint64_t)CAM_BMP_BYTES);
+        vfs_close(fd);
+        disk_save();
+        serial_write("camera: wrote ");
+        serial_write(path);
+        serial_write(" bytes=");
+        serial_write_dec((uint64_t)CAM_BMP_BYTES);
+        serial_write("\n");
+    } else {
+        serial_write("camera: write failed ");
+        serial_write(path);
+        serial_write("\n");
+    }
+}
 
 static void txt(int x, int y, const char *s, uint32_t c) { gfx_text_ui(x, y, s, c); }
 static void bold(int x, int y, const char *s, uint32_t c) { gfx_text_ui_bold(x, y, s, c); }
@@ -292,6 +391,7 @@ void camerawin_click(int mx, int my, int x, int y, int w, int h)
             serial_write("camera: gallery ");
             serial_write_dec((uint64_t)shot_count);
             serial_write(" shots\n");
+            camera_save_bmp(photo_n);
         } else if (!recording) {
             recording = 1;
             rec_start = timer_ticks();
@@ -355,6 +455,7 @@ void camerawin_key(int ch)
             serial_write("camera: gallery ");
             serial_write_dec((uint64_t)shot_count);
             serial_write(" shots\n");
+            camera_save_bmp(photo_n);
         } else if (!recording) {
             recording = 1;
             rec_start = timer_ticks();

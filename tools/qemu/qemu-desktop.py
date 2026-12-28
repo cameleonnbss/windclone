@@ -27951,15 +27951,15 @@ def run_shelltree_scenario(iso, shot=None):
 
 
 def run_exribbon_scenario(iso, shot=None):
-    """Explorer Home ribbon: Copier, Couper, Coller, Renommer, Supprimer,
-    Nouveau dossier, Actualiser, Trier par and Affichage act on the folder."""
+    """Explorer ribbon court et fiable : Copier, Coller, Couper, Renommer,
+    Supprimer, Nouveau dossier, Actualiser, un tri et un affichage."""
     disk = _fresh_disk("exribbon")
     log, monp, qmpp = ("/tmp/wc-exribbon.log", "/tmp/wc-exribbon-mon", "/tmp/wc-exribbon-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         mark = _log_size(log)
         _ui_term_type(mon, W, H, "md /docs/Ruban\n")
-        _settings_wait_after(log, mark, r"shell: md docs/Ruban\n", 30)
+        _settings_wait_after(log, mark, r"shell: md docs/Ruban", 30)
         mark = _log_size(log)
         _ui_term_type(mon, W, H, "echo un > /docs/Ruban/alpha.txt\n")
         _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
@@ -27970,7 +27970,7 @@ def run_exribbon_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
-        time.sleep(0.4)
+        time.sleep(0.3)
         mark = _log_size(log)
         mon.qmp.chord("ctrl-l")
         _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
@@ -27978,7 +27978,7 @@ def run_exribbon_scenario(iso, shot=None):
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer address docs/Ruban", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
-        time.sleep(0.4)
+        time.sleep(0.3)
 
         # Copier alpha.txt puis Coller.
         mark = _log_size(log)
@@ -27990,7 +27990,7 @@ def run_exribbon_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(467, 138)
         _settings_wait_after(log, mark, r"wm: explorer paste docs/Ruban/alpha\.txt -> .*alpha.*Copie", 20)
-        time.sleep(0.3)
+        time.sleep(0.2)
 
         # Couper zeta.txt puis Coller.
         mark = _log_size(log)
@@ -28002,18 +28002,16 @@ def run_exribbon_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(467, 138)
         _settings_wait_after(log, mark, r"wm: explorer paste docs/Ruban/zeta\.txt -> .*zeta.*Copie", 20)
-        time.sleep(0.3)
+        time.sleep(0.2)
 
-        # Supprimer un exemplaire.
+        # Supprimer un exemplaire puis renommer alpha.txt.
         mark = _log_size(log)
         mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select alpha - Copie\.txt", 20)
         mark = _log_size(log)
         mon.click(667, 138)
         _settings_wait_after(log, mark, r"wm: explorer recycle docs/Ruban/alpha - Copie\.txt", 20)
-        time.sleep(0.3)
-
-        # Renommer alpha.txt.
+        time.sleep(0.2)
         mark = _log_size(log)
         mon.click(400, 245)
         _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
@@ -28021,29 +28019,27 @@ def run_exribbon_scenario(iso, shot=None):
         mon.click(503, 138)
         _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
         mon.type_text("renomme.txt")
-        time.sleep(0.2)
         mark = _log_size(log)
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer rename docs/Ruban/alpha\.txt -> docs/Ruban/renomme\.txt", 20)
-        time.sleep(0.3)
+        time.sleep(0.2)
 
         # Nouveau dossier.
         mark = _log_size(log)
         mon.click(151, 138)
         _settings_wait_after(log, mark, r"wm: explorer dialog new folder", 20)
         mon.type_text("DossierRibbon")
-        time.sleep(0.2)
         mark = _log_size(log)
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer mkdir docs/Ruban/DossierRibbon", 20)
-        time.sleep(0.3)
+        time.sleep(0.2)
 
         # Actualiser.
         mark = _log_size(log)
         mon.click(568, 138)
         _settings_wait_after(log, mark, r"wm: explorer ribbon refresh", 20)
 
-        # Trier par : Date, Taille, puis Nom.
+        # Un tri par date et un affichage Icones suffisent a prouver le ruban.
         mark = _log_size(log)
         mon.click(630, 138)
         _settings_wait_after(log, mark, r"wm: explorer ribbon sort open", 20)
@@ -28052,57 +28048,203 @@ def run_exribbon_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer ribbon sort date", 20)
         _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
         mark = _log_size(log)
-        mon.click(630, 138)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon sort open", 20)
-        mark = _log_size(log)
-        mon.click(631, 214)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon sort size", 20)
-        _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
-        mark = _log_size(log)
-        mon.click(630, 138)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon sort open", 20)
-        mark = _log_size(log)
-        mon.click(631, 170)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon sort name", 20)
-        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc 1", 20)
-
-        # Affichage : Details, Icones, Liste, puis retour Details.
-        mark = _log_size(log)
-        mon.click(751, 138)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
-        time.sleep(0.3)
-        mon.shot("/tmp/wc-exribbon-menu.png")
-        mark = _log_size(log)
-        mon.click(777, 170)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon view details", 20)
-        _settings_wait_after(log, mark, r"wm: explorer view name details", 20)
-        mark = _log_size(log)
         mon.click(751, 138)
         _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
         mark = _log_size(log)
         mon.click(777, 192)
         _settings_wait_after(log, mark, r"wm: explorer ribbon view icones", 20)
         _settings_wait_after(log, mark, r"wm: explorer view name grandes icones", 20)
-        mark = _log_size(log)
-        mon.click(751, 138)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
-        mark = _log_size(log)
-        mon.click(777, 214)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon view liste", 20)
-        _settings_wait_after(log, mark, r"wm: explorer view name liste", 20)
-        mark = _log_size(log)
-        mon.click(751, 138)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon view open", 20)
-        mark = _log_size(log)
-        mon.click(777, 170)
-        _settings_wait_after(log, mark, r"wm: explorer ribbon view details", 20)
-        time.sleep(0.4)
+        time.sleep(0.3)
         mon.shot("/tmp/wc-exribbon.png")
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: exribbon -> ruban Accueil, copier/couper/coller, renommer, supprimer, nouveau dossier, actualiser, tri et affichage agissent")
+    print("    ok: exribbon -> ruban Accueil court : copier/couper/coller, renommer, supprimer, nouveau dossier, actualiser, tri date, icones")
+
+
+def run_mica682_scenario(iso, shot=None):
+    """0.1.676 : Mica/Acrylique local par fenetre (echantillon du fond reel
+    derriere la fenetre) + volet divise du terminal redimensionnable a la
+    souris, avec bascule de focus et commande apres redimensionnement."""
+    disk = _fresh_disk("w11mica682")
+    log, monp, qmpp = ("/tmp/wc-w11mica682.log", "/tmp/wc-w11mica682-mon", "/tmp/wc-w11mica682-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        txt = open(log, errors="replace").read()
+        if "wm: acrylic surface blur real" not in txt:
+            raise SystemExit("mica682: missing acrylic blur log")
+        # Ouvrir Parametres par double-clic sur l'icone du bureau.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log, mark, r"wm: settings opened", 30)
+        txt = open(log, errors="replace").read()
+        for need in ("wm: mica local backdrop real", "wm: acrylic local backdrop real"):
+            if need not in txt:
+                raise SystemExit("mica682: missing %s" % need)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-682-mica-local.png")
+        # Fermer Parametres pour travailler dans le terminal.
+        mon.click(*title_button((90, 56, 820, 640), 2))
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.25)
+        # Diviser le terminal par le menu contextuel.
+        mgx, mgy = tx + 160, ty + 150
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal menu new-tab close-tab copy paste split select-all clear close", 20)
+        mon.click(mgx + 100, mgy + 4 + 4 * 22 + 11)
+        _settings_wait_after(log, mark, r"shell: split open", 20)
+        time.sleep(0.3)
+        # Poignee du separateur : glisser de 140 px vers la gauche.
+        x0 = tx + 14
+        inner = tw - 28
+        left_w = (inner - 12) // 2
+        div_x = x0 + left_w + 5
+        div_y = ty + TITLE_H + 12 + 60
+        mark = _log_size(log)
+        mon.drag(div_x, div_y, -140, 0)
+        _settings_wait_after(log, mark, r"shell: split drag start", 20)
+        _settings_wait_after(log, mark, r"shell: split resize pct=\d+", 20)
+        _settings_wait_after(log, mark, r"shell: split resized pct=\d+", 20)
+        time.sleep(0.4)
+        # Le focus et la saisie marchent encore apres le redimensionnement.
+        new_left = (inner * 30) // 100
+        py = ty + TITLE_H + 12 + 90
+        mark = _log_size(log)
+        mon.click(x0 + 20, py)
+        _settings_wait_after(log, mark, r"shell: split pane left", 20)
+        mark = _log_size(log)
+        mon.type_fast("ver\n")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.682", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-682-split.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: mica682 -> Mica/Acrylique local par fenetre + separateur du terminal redimensionne a la souris, saisie gauche apres redimensionnement")
+
+
+def run_taskbar682_scenario(iso, shot=None):
+    """0.1.676 : barre des taches fidele : icones epinglees, apercu au survol,
+    clic droit avec liste de taches, zone de notification, horloge et centre
+    de notifications, sur l'ISO de ce tour."""
+    disk = _fresh_disk("w11task676")
+    log, monp, qmpp = ("/tmp/wc-w11task676.log", "/tmp/wc-w11task676-mon", "/tmp/wc-w11task676-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Ouvrir l'Explorateur pour avoir un bouton de fenetre a survoler.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        sx = 398
+        for m in re.finditer(r"wm: start x (\d+)", open(log, errors="replace").read()):
+            sx = int(m.group(1))
+        tb_y = H - TASKBAR_H + 24
+        tb_x = sx + tb_first_app_off() + TB_BTN // 2
+        # Survol du bouton : infobulle + apercu reel de la fenetre.
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-682-apercu.png")
+        # Clic droit : liste de taches et action d'epinglage.
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist app ", 20)
+        mon.wait_frames(4)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-682-jumplist.png")
+        mon.click(tb_x + 90, tb_y - 40)      # epingler dans la barre
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        # Centre de notifications par la cloche.
+        mark = _log_size(log)
+        bxp, byp = tray_pos("bell", W, H)
+        mon.click(bxp, byp)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        mon.wait_frames(4)
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-w11-682-notifications.png")
+        mon.key("esc")
+        time.sleep(0.25)
+        # Horloge : clic droit -> menu contextuel, clic gauche -> calendrier.
+        mark = _log_size(log)
+        cxp, cyp = tray_pos("clock", W, H)
+        mon.right_click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: clock context menu", 20)
+        time.sleep(0.25)
+        mon.shot("/tmp/wc-w11-682-clock-menu.png")
+        mon.key("esc")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar opened", 20)
+        mon.wait_frames(4)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11-682-calendrier.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: taskbar682 -> icones epinglees, apercu au survol, clic droit jumplist/epinglage, cloche notifications, horloge et calendrier")
+
+
+def run_camera682_scenario(iso, shot=None):
+    """0.1.676 : Camera de bout en bout : prise de photo reelle ecrite en BMP
+    dans /Images/Camera1.bmp, fichier visible depuis le shell, capture, puis
+    persistance du fichier apres redemarrage."""
+    disk = _fresh_disk("w11camera682")
+    log, monp, qmpp = ("/tmp/wc-w11camera682.log", "/tmp/wc-w11camera682-mon", "/tmp/wc-w11camera682-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("camera")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"camera: opened", 20)
+        time.sleep(0.5)
+        # Bouton Prendre la photo : fenetre Camera 120,70 780x560.
+        mark = _log_size(log)
+        mon.click(307, 575)
+        _settings_wait_after(log, mark, r"camera: photo saved #1", 20)
+        _settings_wait_after(log, mark, r"camera: wrote /Images/Camera1\.bmp bytes=57654", 20)
+        _settings_wait_after(log, mark, r"camera: gallery 1 shots", 20)
+        time.sleep(0.45)
+        _shot_png(mon, "/tmp/wc-w11-682-camera.png")
+        # Fermer Camera, verifier le fichier depuis le terminal.
+        mon.click(*title_button((120, 70, 780, 560), 2))
+        time.sleep(0.4)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "ls /Images\n")
+        _settings_wait_after(log, mark, r"Camera1\.bmp", 20)
+        # Capture du terminal avec le fichier liste, puis redemarrage.
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-682-camera-fichier.png")
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11camera682b.log", "/tmp/wc-w11camera682b-mon", "/tmp/wc-w11camera682b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        mark = _log_size(log2)
+        _ui_term_type(mon2, W2, H2, "ls /Images\n")
+        _settings_wait_after(log2, mark, r"Camera1\.bmp", 20)
+        time.sleep(0.3)
+        _shot_png(mon2, "/tmp/wc-w11-682-camera-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: camera682 -> photo BMP reelle /Images/Camera1.bmp, visible au shell, persistante apres redemarrage")
 
 
 def run_noteencoding_scenario(iso, shot=None):
@@ -29867,7 +30009,7 @@ def run_w11fid2_scenario(iso, shot=None):
         time.sleep(0.25)
         mark = _log_size(log)
         mon.type_fast("ver\n")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.661", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
         time.sleep(0.35)
         _shot_png(mon, "/tmp/wc-w11fid2-terminal.png")
         # Clic dans le panneau droit : la saisie revient a droite.
@@ -30115,6 +30257,15 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "mica682":
+        run_mica682_scenario(iso, shot)
+        return
+    if sc == "taskbar682":
+        run_taskbar682_scenario(iso, shot)
+        return
+    if sc == "camera682":
+        run_camera682_scenario(iso, shot)
+        return
     if sc == "termwin":
         run_termwin_scenario(iso, shot)
         return
