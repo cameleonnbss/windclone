@@ -74,7 +74,7 @@
   64x64) et journal `captures/wincraft-0.1.666-qemu.log` : copies d'ecran et
   journal reels de QEMU sur l'ISO WindClone 0.1.666 (`wincraft-fidelite-shots.py`).
 
-## Lot jeux et compatibilite .exe 0.1.684 (issue #128)
+## Lot jeux et compatibilite .exe 0.1.685 (issue #139)
 
 - **CPong** (BadAcronym/CPong, C99 Win32/GDI, licence **GPL-3.0**,
   https://github.com/BadAcronym/CPong) : source `resources/freeware/pong/main.c`
@@ -96,7 +96,7 @@
 - Captures `captures/freeware-jq-03.png` a `freeware-jq-05.png`,
   `captures/freeware-pong-01.png` a `freeware-pong-03.png`,
   `captures/freeware-minigzip-01.png` a `freeware-minigzip-03.png` : copies
-  d'ecran reelles de QEMU sur l'ISO WindClone 0.1.684.
+  d'ecran reelles de QEMU sur l'ISO WindClone 0.1.685.
 
 ## Lot Windows 11 0.1.682 (issue #137)
 

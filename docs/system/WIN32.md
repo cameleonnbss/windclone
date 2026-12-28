@@ -560,16 +560,16 @@ et le stdin des pipes du shell n'est pas relie aux programmes `perun` ;
 `jq --version` et les filtres autonomes `-n` fonctionnent, mais pas encore
 `echo '{}' | jq .` ni `jq . fichier.json`.
 
-## Lot jeux et compatibilite .exe 0.1.684 : UCRT stdio, CPong, minigzip, 10 stubs
+## Lot jeux et compatibilite .exe 0.1.685 : UCRT stdio, CPong, minigzip, 10 stubs
 
-Version 0.1.684. Total des APIs Win32/UCRT : 439 fonctions (ids 1..439 dans
-`src/kernel/include/win32_api.h`, `WIN32_COUNT=439`, DLL regeneree par
+Version 0.1.685. Total des APIs Win32/UCRT : 439 fonctions (ids 1..439 dans
+`src/kernel/include/win32_api.h`, `WIN32_API_COUNT 439`, DLL regeneree par
 `tools/assets/make-win32-dll.py`).
 
 ### UCRT : fichiers et flux stdin reels (jq)
 
 Les stubs `_wfopen`, `_open`, `fread` et le stdin des pipes sont remplaces par
-de vrais flux dans `src/kernel/kernel/win32_ucrt.h` :
+de vrais flux dans `src/kernel/compat/win32/win32_ucrt.h` :
 - `fopen`/`_wfopen` (conversion UTF-16 -> UTF-8) ouvrent le chemin normalise
   via `vfs_open_flags` (`r`/`w`/`a`, `+`, `b`) et creent un `FILE*` UCRT
   (fd, eof, err, owned) ; log `ucrt: fopen '<path>' mode '<mode>'`.
@@ -584,7 +584,7 @@ de vrais flux dans `src/kernel/kernel/win32_ucrt.h` :
   `ucrt_fd_write_k`) : un octet sur la pile noyau n'est pas dans la fenetre
   utilisateur et `u_read`/`u_write` le refusent, ce qui mettait `ferror` a 1
   et faisait sortir jq avec le code 2.
-- Preuve QEMU (`tools/tests/freeware-test.py`, ISO 0.1.684) : jq 1.7.1
+- Preuve QEMU (`tools/tests/freeware-test.py`, ISO 0.1.685) : jq 1.7.1
   `--version` -> `jq-1.7.1`, `-n 41+1` -> `42`,
   `type /tmp/jqtest.json | perun /apps/jq.exe .` -> `"windclone": "ok"` et
   `"n": 7`, `type /tmp/obj.json | perun /apps/jq.exe .` -> `{}` (equivalent de
@@ -630,7 +630,7 @@ mingw-w64 `-ffreestanding -O2 -mno-red-zone -DNDEBUG`, un petit `crt.c`
 (`WinMainCRTStartup` -> `WinMain` -> `ExitProcess`) et `build/libwin32.a` ; le
 stub XInput retourne 1167 (`ERROR_DEVICE_NOT_CONNECTED`) car aucun moteur
 XInput n'existe dans WindClone.
-Scenario `tools/tests/pong-test.py` (ISO 0.1.684) : `perun /apps/pong.exe`,
+Scenario `tools/tests/pong-test.py` (ISO 0.1.685) : `perun /apps/pong.exe`,
 `win32: RegisterClassA CPongClass`, `CreateWindowExA hwnd 0x1 520x616 title
 'CPong'`, animation open terminee, touches reelles W/S/haut/bas livrees
 (`WM_KEYDOWN 87/83/38/40` puis `WM_KEYUP`), score imprime par
@@ -648,7 +648,7 @@ inftrees trees zutil test/minigzip.c` avec `-ffreestanding
 -DNO_snprintf -DNO_vsnprintf -DZ_SOLO`, `resources/freeware/minigzip-crt.c`
 (`mainCRTStartup` -> `main` -> `ExitProcess`, `__main` vide) et
 `build/libwin32.a` (imports `WIN32.dll`).
-Scenario `tools/tests/minigzip-test.py` (ISO 0.1.684) : `copy
+Scenario `tools/tests/minigzip-test.py` (ISO 0.1.685) : `copy
 /tmp/hello-src.txt /tmp/hello.txt` (5312 octets, 64 lignes),
 `perun /apps/minigzip.exe /tmp/hello.txt` cree `/tmp/hello.txt.gz` (259
 octets gzip) et supprime l'original (`type` -> `shell: type no such file`),
