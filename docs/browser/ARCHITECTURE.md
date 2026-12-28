@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.667 (images de fond CSS `background-image: url(...)` peintes ; 0.1.656 pour libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.669 (passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -64,8 +64,18 @@ Mise a jour : lot 0.1.667 (images de fond CSS `background-image: url(...)` peint
   `css_select_style()` et `css_computed_style_compose()` par element avec un
   `css_select_handler` de 35 callbacks sur le pool DOM `gd[]`, puis
   `g_lcss_apply()` recopie display, couleurs, police, marges, padding,
-  bordures, dimensions, position, alignement, line-height, opacite et
-  overflow dans `struct g_style`. Le style maison reste en surcouche pour
+  bordures, dimensions, min-height, position, z-index, list-style-type,
+  alignement, line-height, opacite et overflow (x et y) dans `struct g_style`.
+  La bordure retenue est le cote le plus large dont le style n'est ni `none`
+  ni `hidden` (avant, seule la largeur du haut, avec repli sur la gauche,
+  etait lue : `border-bottom` venu d'une feuille externe ne dessinait rien).
+  `font-family` ne fait que promouvoir la famille monospace
+  (`CSS_FONT_FAMILY_MONOSPACE` ou un nom contenant monospace/courier/consolas/
+  menlo/mono/code) vers la police bitmap monospace ; elle n'efface jamais le
+  `mono` herite du parseur maison. `min-height` et `z-index` ne font que
+  poser une valeur explicite (jamais de remise a zero du style maison).
+  `list-style-type: none` (herite compris) pose `list_none`. Le style maison
+  reste en surcouche pour
   flex/grid, transformations, gradients, ombres, filtres, animations et
   compteurs `@media`.
 - Portage freestanding : `src/browser/libcss_port.c/.h` fournit une arene bump
@@ -101,6 +111,13 @@ Mise a jour : lot 0.1.667 (images de fond CSS `background-image: url(...)` peint
   `captures/navigateur-0.1.642-edgechrome-libcss.png`. Rejoue sur 0.1.656 :
   `edgecss` vert (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6
   fontface=1`, capture `docs/screenshots/navigateur-0.1.656-edgecss.png`).
+- Lot 0.1.669 (passerelle libcss) : `min-height`, `z-index`, `list-style-type`,
+  `font-family` monospace, bordures par cote et `overflow-y` sont lus dans le
+  style calcule libcss et recopies dans `struct g_style`. Scenario autonome
+  `tools/tests/edge-libcss.py` (feuille externe `/app.css` + `<style>`,
+  attend `css=libcss sheets=3` et `h>=400` grace au `min-height:420px`, capture
+  `captures/edge-libcss.png`). Non rejoue dans le bac a sable de redaction
+  (pas de QEMU/xorriso) : a lancer sur l'ISO 0.1.669.
 
 ## Memoire du navigateur : DOM, scripts et tampons
 
@@ -235,6 +252,17 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   drapeau `0x10` du peintre `GI_IMG` (recadrage), `contain` reduit le
   rectangle d'affichage en gardant le ratio. Compteur `g_n_bgimg` publie
   dans `browser: gfx modern ... bgimg=N` et dans la cle de journal.
-- Limites : pas de repetition (mosaique), pas de `background-position`
-  fine, image non rogree aux coins arrondis, pas de `data:`/`about:`,
-  elements bloc / cellules de tableau / enfants flex et grid uniquement.
+- Mosaique et position (0.1.669) : `background-repeat` (`repeat`,
+  `repeat-x`, `repeat-y`, `no-repeat`) et `background-position`
+  (`left`/`right`/`top`/`bottom`/`center`, longueurs px ; % ignores) sont
+  lus par `g_apply_decl()` / `g_parse_bg_pos()` et stockes dans `bg_rep`,
+  `bg_pos`, `bg_px`, `bg_py` (`GBG_POS_CENTER`/`GBG_POS_END` pour les
+  ancrages). En mode repetition, `g_bgimg_apply()` garde la boite entiere
+  comme cadre de rognage, passe flags 0x40 (tuile x) / 0x80 (tuile y) et
+  le decalage signe dans `off`/`len` (champs inutilises par les images) ;
+  le peintre `GI_IMG` repete alors l'image a sa taille naturelle, rognee au
+  cadre. En `contain`, `background-position` ancre l'image (left/right,
+  top/bottom), `center` ou absent centre.
+- Limites : positions en pourcentage non resolues, image non rogree aux
+  coins arrondis, pas de `data:`/`about:`, elements bloc / cellules de
+  tableau / enfants flex et grid uniquement.
