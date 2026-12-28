@@ -1079,35 +1079,31 @@ def run(proc):
     check(r"wincraft: cheat liquid water %s=%d cells=(\d+)" % (curtain_axis, curtain_n),
           "water curtain placed on the edge the flight crosses", 15, curtain_pos)
     pos = len(log_text())
+    # Space is held with W for the whole flight: in creative, space climbs
+    # (5 blocks/s) and W flies at 4.3 blocks/s, so the player rises to the
+    # top of the window and crosses land as well as the ocean beside the
+    # spawn. Short climb pulses sank into that ocean on a slow host (0.2 s
+    # of game time per second at 2 fps) and the swim crawled.
     m.qmp.key_event("w", True)
+    m.qmp.key_event("spc", True)
     slides = []
     t0 = time.time()
     while time.time() - t0 < 170:
-        # a climb pulse of 0.25 s of game time (1.25 blocks, enough for a
-        # step, a pit or a low branch) lifts the player; W stays held
-        st = len(log_text())
-        m.qmp.key_event("spc", True)
-        tp = time.time()
-        while game_time(st) < 0.25 and time.time() - tp < 8:
-            time.sleep(0.2)
-        m.qmp.key_event("spc", False)
-        for _ in range(16):
-            time.sleep(0.5)
-            seg = log_text()[pos:]
-            slides = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+) fast=(\d)", seg)
-            if len(slides) >= 3:
-                break
+        time.sleep(0.5)
+        seg = log_text()[pos:]
+        slides = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+) fast=(\d)", seg)
         if len(slides) >= 3:
             break
+    m.qmp.key_event("spc", False)
     m.qmp.key_event("w", False)
-    m.qmp.key_event("shift", True)      # descend (sneak is descend in creative)
-    time.sleep(4.0)
-    m.qmp.key_event("shift", False)
+    # descend with shift (6 blocks/s) until the landing is logged
+    m.qmp.key_event("shift", True)
     try:
-        wait_for(r"wincraft: creative fall ignored", 15, pos)
+        wait_for(r"wincraft: creative fall ignored", 45, pos)
     except RuntimeError:
         pass
-    time.sleep(1.0)
+    m.qmp.key_event("shift", False)
+    wait_frames(1)
     m.shot("/tmp/wc-b8-window.ppm")
     if slides:
         print("PASS: moving far slides the seeded world window (%d slides, last org %s,%s)"
