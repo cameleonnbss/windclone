@@ -46,8 +46,8 @@ void _start(int argc, char **argv)
         ut_err("login: must be root\n");
         wc_exit(1);
     }
-    char pwb[1024];
-    if (account_read("/etc/passwd", pwb, (int)sizeof pwb) <= 0) {
+    char pwb[ACCOUNT_BUF_MAX];
+    if (account_read_users(pwb, (int)sizeof pwb) <= 0) {
         ut_err("login: cannot read /etc/passwd\n");
         wc_exit(1);
     }

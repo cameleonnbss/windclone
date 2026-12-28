@@ -448,8 +448,11 @@ int unixfs_stat(const char *path, struct wc_stat *st)
         st->mtime = f->mtime;
         st->ctime = f->mtime;
         st->atime = f->mtime;
-        st->mode = (strncmp(name, "bin/", 4) == 0 || strncmp(name, "sbin/", 5) == 0)
+        uint32_t defmode = (strncmp(name, "bin/", 4) == 0 || strncmp(name, "sbin/", 5) == 0)
                    ? 0100755 : 0100644;
+        st->mode = f->mode ? (0100000u | (f->mode & 07777u)) : defmode;
+        st->uid = f->uid;
+        st->gid = f->gid;
         st->type = 0;
         return 0;
     }

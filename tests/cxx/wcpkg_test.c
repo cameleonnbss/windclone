@@ -297,6 +297,30 @@ int main(void)
                              sizeof scratch, &mt4, wbuf, sizeof wbuf) == 0 &&
        mfs4.n == 2, "multi install");
 
+    /* depends: lines parsed, deps stored in the installed database. */
+    char depbuf[4096];
+    char c3[] = "dep";
+    char h3[WCPKG_SHA_HEX], b3[64];
+    wcpkg_sha256_hex(c3, 3, h3);
+    b64enc((const unsigned char *)c3, 3, b3);
+    snprintf(depbuf, sizeof depbuf,
+        "wcpkg-v1\nname: app\nversion: 2.0.0\ndepends: base\ndepends: libx\n"
+        "file: bin/app 0755 3 %s\n%s\nendfile\nendpkg\n", h3, b3);
+    struct wcpkg_pkg dp;
+    ok(wcpkg_pkg_parse(depbuf, strlen(depbuf), &dp, wbuf, sizeof wbuf) == 0 &&
+       dp.ndeps == 2 && strcmp(dp.deps[0], "base") == 0 &&
+       strcmp(dp.deps[1], "libx") == 0, "depends parsed");
+    /* Too many depends lines are rejected by the parser. */
+    char many[4096];
+    size_t mo = (size_t)snprintf(many, sizeof many, "wcpkg-v1\nname: many\nversion: 1.0.0\n");
+    for (int i = 0; i < WCPKG_DEPS_MAX + 1; i++)
+        mo += (size_t)snprintf(many + mo, sizeof many - mo, "depends: d%d\n", i);
+    mo += (size_t)snprintf(many + mo, sizeof many - mo,
+        "file: bin/app 0755 3 %s\n%s\nendfile\nendpkg\n", h3, b3);
+    struct wcpkg_pkg manyp;
+    ok(wcpkg_pkg_parse(many, mo, &manyp, wbuf, sizeof wbuf) != 0,
+       "too many depends refused");
+
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", root);
     int sr = system(cmd); (void)sr;

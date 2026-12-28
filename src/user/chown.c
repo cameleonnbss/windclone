@@ -1,6 +1,9 @@
 /* WindClone — /bin/chown: change file owner and group (-R, numeric or names).
+ * Names are resolved from /etc/passwd + /etc/group and their writable
+ * overlays in /var/lib/users (0.1.676).
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
+#include "account.h"
 
 static int parse_id(const char *s, int len, int group, long *out)
 {
@@ -39,6 +42,33 @@ static int parse_id(const char *s, int len, int group, long *out)
     return -1;
 }
 
+static int resolve_name(const char *s, int len, int group, long *out)
+{
+    if (len <= 0 || len >= 64)
+        return -1;
+    char name[64];
+    for (int i = 0; i < len; i++)
+        name[i] = s[i];
+    name[len] = '\0';
+    static char buf[ACCOUNT_BUF_MAX];
+    if (group) {
+        account_read_groups(buf, (int)sizeof buf);
+        struct wp_group g;
+        if (wp_find_group_name(buf, name, &g)) {
+            *out = (long)g.gid;
+            return 0;
+        }
+    } else {
+        account_read_users(buf, (int)sizeof buf);
+        struct wp_user u;
+        if (wp_find_user_name(buf, name, &u)) {
+            *out = (long)u.uid;
+            return 0;
+        }
+    }
+    return -1;
+}
+
 static int parse_spec(const char *spec, long *uid, long *gid)
 {
     *uid = -1;
@@ -52,11 +82,18 @@ static int parse_spec(const char *spec, long *uid, long *gid)
             colon = i;
             break;
         }
-    if (colon < 0)
-        return parse_id(spec, len, 0, uid);
-    if (colon > 0 && parse_id(spec, colon, 0, uid) != 0)
+    if (colon < 0) {
+        if (parse_id(spec, len, 0, uid) != 0 &&
+            resolve_name(spec, len, 0, uid) != 0)
+            return -1;
+        return 0;
+    }
+    if (colon > 0 && parse_id(spec, colon, 0, uid) != 0 &&
+        resolve_name(spec, colon, 0, uid) != 0)
         return -1;
-    if (colon + 1 < len && parse_id(spec + colon + 1, len - colon - 1, 1, gid) != 0)
+    if (colon + 1 < len &&
+        parse_id(spec + colon + 1, len - colon - 1, 1, gid) != 0 &&
+        resolve_name(spec + colon + 1, len - colon - 1, 1, gid) != 0)
         return -1;
     if (colon == 0 && colon + 1 >= len)
         return -1;

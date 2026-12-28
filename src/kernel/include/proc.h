@@ -211,6 +211,7 @@ struct proc {
     uint32_t umask;              /* permission bits cleared on create      */
     uint32_t uid;                /* real/effective Unix user id (0 = root)  */
     uint32_t gid;                /* primary Unix group id                   */
+    uint32_t ruid;               /* real uid saved across a setuid exec     */
     uint64_t mmap_next;          /* next free address for mmap()           */
     struct proc_vma vma[PROC_VMA_MAX];
     uint64_t sleep_until;        /* timer tick deadline for sleep()          */

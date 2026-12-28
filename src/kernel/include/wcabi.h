@@ -325,6 +325,7 @@
 #define SYS_FCHOWN     119 /* (fd, uid, gid) -> 0 or -err; -1 keeps field    */
 #define SYS_FTRUNCATE  120 /* (fd, length) -> 0 or -err (writable fd only)   */
 #define SYS_FSTAT      121 /* (fd, struct wc_stat *out) -> 0 or -err         */
+#define SYS_RUID       122 /* () -> real uid saved before a setuid exec      */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */

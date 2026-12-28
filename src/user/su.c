@@ -1,11 +1,13 @@
 /* WindClone — /bin/su: switch the process identity and run a shell.
  *
  * Usage: su [USER] [-c CMD]
- *   USER defaults to root.  The caller must already be root (uid 0), or ask
- *   for its own account.  There is no Unix password database in this system:
- *   desktop sign-in authenticates the session, and su trusts a root caller.
- *   The target account must exist in /etc/passwd.  When the switch succeeds
- *   the process execs the account's shell (or `shell -c CMD`).
+ *   USER defaults to root.  The binary carries the setuid-root bit; the
+ *   kernel keeps the caller's uid in ruid, so su still knows who called.
+ *   Root (uid 0, or ruid 0) may switch without a password.  Any other caller
+ *   may use its own account directly, or another account only after giving
+ *   that account's password from /var/lib/users/shadow.  On success the
+ *   process becomes the target account and execs its shell (or
+ *   `shell -c CMD`).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -43,8 +45,8 @@ void _start(int argc, char **argv)
         }
     }
 
-    char pwb[1024];
-    if (account_read("/etc/passwd", pwb, (int)sizeof pwb) <= 0) {
+    static char pwb[ACCOUNT_BUF_MAX];
+    if (account_read_users(pwb, (int)sizeof pwb) <= 0) {
         ut_err("su: cannot read /etc/passwd\n");
         wc_exit(1);
     }
@@ -59,10 +61,21 @@ void _start(int argc, char **argv)
         }
     }
 
-    long cur = wc_getuid();
-    if (cur != 0 && (uint32_t)cur != target.uid) {
-        ut_err("su: must be root to change user\n");
-        wc_exit(1);
+    uint32_t caller = account_caller_uid();
+    if (caller != 0 && caller != target.uid) {
+        char hash[8], salt[4];
+        if (!account_shadow_get(target.name, hash, (int)sizeof hash,
+                                salt, (int)sizeof salt) || hash[0] == '!') {
+            ut_err("su: Authentication failure\n");
+            wc_exit(1);
+        }
+        wc_write(STDERR_FILENO, "Password: ", 10);
+        char pw[80];
+        int n = account_read_secret(pw, (int)sizeof pw);
+        if (n <= 0 || !account_password_ok(target.name, pw)) {
+            ut_err("su: Authentication failure\n");
+            wc_exit(1);
+        }
     }
     if (account_switch(&target) != 0) {
         ut_err("su: cannot set user id\n");

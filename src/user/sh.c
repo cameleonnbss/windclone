@@ -3532,10 +3532,76 @@ static int builtin_bg(int argc, char **argv)
     return 0;
 }
 
+static int wait_job(int j)
+{
+    struct sh_job *jb = &jobs[j];
+    if (jb->done) {
+        int st = status_from_code(jb->last_code);
+        jb->used = 0;
+        return st;
+    }
+    while (jb->reaped < jb->npids) {
+        int c = 0;
+        long r = wc_waitpid(-(long)jb->pgid, &c, 0);
+        if (r < 0) {
+            if (r == WC_EAGAIN)
+                continue;
+            break;
+        }
+        jb->reaped++;
+        jb->last_code = c;
+    }
+    jb->done = 1;
+    int st = status_from_code(jb->last_code);
+    jb->used = 0;
+    return st;
+}
+
 static int builtin_wait(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    if (argc > 1) {
+        int ret = 0;
+        for (int i = 1; i < argc; i++) {
+            const char *a = argv[i];
+            if (a[0] == '%') {
+                int j = pick_job(a);
+                if (j < 0) {
+                    err2("sh: wait: ", a, ": no such job");
+                    ret = 127;
+                    continue;
+                }
+                ret = wait_job(j);
+                continue;
+            }
+            long pid = parse_long(a);
+            if (pid <= 0) {
+                err2("sh: wait: ", a, ": invalid pid");
+                ret = 2;
+                continue;
+            }
+            reap_jobs();
+            int j = -1;
+            for (int k = 0; k < SH_JOB_MAX; k++)
+                if (jobs[k].used && jobs[k].pgid == (int)pid)
+                    j = k;
+            if (j >= 0) {
+                ret = wait_job(j);
+                continue;
+            }
+            int code = 0;
+            long r;
+            do {
+                r = wc_waitpid(pid, &code, 0);
+            } while (r == WC_EAGAIN);
+            if (r < 0) {
+                err2("sh: wait: ", a, ": no such process");
+                ret = 127;
+            } else {
+                ret = status_from_code(code);
+            }
+        }
+        return ret;
+    }
     int code = 0;
     for (;;) {
         int st = 0;
@@ -3549,6 +3615,99 @@ static int builtin_wait(int argc, char **argv)
     }
     reap_jobs();
     return code;
+}
+
+static int sh_parse_sig(const char *s, int *out)
+{
+    if (s == 0 || s[0] == '\0')
+        return 0;
+    if (s[0] >= '0' && s[0] <= '9') {
+        int v = 0;
+        for (int i = 0; s[i]; i++) {
+            if (s[i] < '0' || s[i] > '9')
+                return 0;
+            v = v * 10 + (s[i] - '0');
+            if (v > 64)
+                return 0;
+        }
+        *out = v;
+        return 1;
+    }
+    if (wc_streq(s, "TERM")) { *out = SIGTERM; return 1; }
+    if (wc_streq(s, "KILL")) { *out = SIGKILL; return 1; }
+    if (wc_streq(s, "INT")) { *out = SIGINT; return 1; }
+    if (wc_streq(s, "HUP")) { *out = SIGHUP; return 1; }
+    if (wc_streq(s, "QUIT")) { *out = SIGQUIT; return 1; }
+    if (wc_streq(s, "USR1")) { *out = SIGUSR1; return 1; }
+    if (wc_streq(s, "USR2")) { *out = SIGUSR2; return 1; }
+    if (wc_streq(s, "ALRM")) { *out = SIGALRM; return 1; }
+    if (wc_streq(s, "PIPE")) { *out = SIGPIPE; return 1; }
+    if (wc_streq(s, "CHLD")) { *out = SIGCHLD; return 1; }
+    if (wc_streq(s, "CONT")) { *out = SIGCONT; return 1; }
+    if (wc_streq(s, "STOP")) { *out = SIGSTOP; return 1; }
+    return 0;
+}
+
+static int builtin_kill(int argc, char **argv)
+{
+    int sig = SIGTERM;
+    int i = 1;
+    if (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+        if (wc_streq(argv[i], "-l")) {
+            out_str(STDOUT_FILENO, "HUP INT QUIT ILL FPE KILL SEGV PIPE ALRM "
+                                   "TERM USR1 USR2 CHLD CONT STOP\n");
+            return 0;
+        }
+        if (!sh_parse_sig(argv[i] + 1, &sig)) {
+            err2("sh: kill: ", argv[i], ": invalid signal");
+            return 1;
+        }
+        i++;
+    }
+    if (i >= argc) {
+        err_str("sh: kill: usage: kill [-SIG] PID|%JOB ...\n");
+        return 1;
+    }
+    int rc = 0;
+    for (; i < argc; i++) {
+        const char *a = argv[i];
+        if (a[0] == '%') {
+            reap_jobs();
+            int j = pick_job(a);
+            if (j < 0) {
+                err2("sh: kill: ", a, ": no such job");
+                rc = 1;
+                continue;
+            }
+            struct sh_job *jb = &jobs[j];
+            if (jb->done) {
+                job_print(j, "Done");
+                jb->used = 0;
+                rc = 1;
+                continue;
+            }
+            long r = wc_kill(-(long)jb->pgid, sig);
+            if (r < 0)
+                r = wc_kill((long)jb->pgid, sig);
+            if (r < 0) {
+                err2("sh: kill: ", a, ": kill failed");
+                rc = 1;
+            }
+            continue;
+        }
+        long pid = parse_long(a);
+        if (pid <= 0) {
+            err2("sh: kill: ", a, ": invalid pid");
+            rc = 1;
+            continue;
+        }
+        long r = wc_kill(pid, sig);
+        if (r < 0) {
+            err2("sh: kill: ", a, ": no such process");
+            rc = 1;
+        }
+    }
+    return rc;
 }
 
 static int builtin_umask(int argc, char **argv)
@@ -3909,6 +4068,7 @@ static int is_builtin(const char *name)
            wc_streq(name, "shift") || wc_streq(name, "trap") ||
            wc_streq(name, "eval") || wc_streq(name, "source") ||
            wc_streq(name, ".") || wc_streq(name, "wait") ||
+           wc_streq(name, "kill") ||
            wc_streq(name, "alias") || wc_streq(name, "unalias") ||
            wc_streq(name, "type") || wc_streq(name, "command") ||
            wc_streq(name, "exec");
@@ -3945,6 +4105,7 @@ static int run_builtin(int argc, char **argv)
     if (wc_streq(n, "eval")) return builtin_eval(argc, argv);
     if (wc_streq(n, "source") || wc_streq(n, ".")) return builtin_source(argc, argv);
     if (wc_streq(n, "wait")) return builtin_wait(argc, argv);
+    if (wc_streq(n, "kill")) return builtin_kill(argc, argv);
     if (wc_streq(n, "alias")) return builtin_alias(argc, argv);
     if (wc_streq(n, "unalias")) return builtin_unalias(argc, argv);
     if (wc_streq(n, "type")) return builtin_type(argc, argv);

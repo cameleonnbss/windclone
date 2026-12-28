@@ -27,6 +27,9 @@ struct initrd_file {
     const uint8_t *data;                   /* points into the module itself */
     uint64_t       size;
     uint64_t       mtime;                  /* tar header mtime (Unix seconds) */
+    uint32_t       mode;                   /* tar mode bits (setuid honoured)  */
+    uint32_t       uid;                    /* tar owner uid (0 = root)         */
+    uint32_t       gid;                    /* tar owner gid                    */
 };
 
 /* Parse the first boot module. 0 = archive mounted, -1 = no module (or

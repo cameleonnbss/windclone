@@ -709,11 +709,28 @@ int proc_create(const char *path, int argc, const char *const *argv,
     }
 
     memset(p, 0, sizeof *p);
-    fds_init(p->fds);
-    env_default(p);
-    p->cwd[0] = '/'; p->cwd[1] = '\0';
-    p->umask = 0022u;
-    proc_session_ids(&p->uid, &p->gid);
+    /* A program spawned by another ring-3 process inherits its credentials,
+     * working directory, environment, umask and open descriptors, as POSIX
+     * spawn/fork+exec does.  Boot-created and shell-launched programs still
+     * get the session identity and the console descriptors. */
+    struct proc *spawner = proc_current_proc();
+    if (spawner != NULL) {
+        fds_clone(p->fds, spawner->fds);
+        memcpy(p->env, spawner->env, sizeof p->env);
+        memcpy(p->cwd, spawner->cwd, sizeof p->cwd);
+        p->cwd[sizeof p->cwd - 1] = '\0';
+        p->umask = spawner->umask;
+        p->uid = spawner->uid;
+        p->gid = spawner->gid;
+        p->ruid = spawner->ruid;
+    } else {
+        fds_init(p->fds);
+        env_default(p);
+        p->cwd[0] = '/'; p->cwd[1] = '\0';
+        p->umask = 0022u;
+        proc_session_ids(&p->uid, &p->gid);
+        p->ruid = p->uid;
+    }
     p->mmap_next = PROC_MMAP_BASE;
     p->pipe_id = -1;
     p->npages = 0;
@@ -1061,6 +1078,7 @@ int proc_fork(struct syscall_frame *f)
     ch->umask = par->umask;
     ch->uid = par->uid;
     ch->gid = par->gid;
+    ch->ruid = par->ruid;
     ch->mmap_next = par->mmap_next;
     ch->pgid = par->pgid;
     proc_mmap_fork_copy(ch, par);
@@ -1222,6 +1240,16 @@ int proc_exec(struct syscall_frame *f, const char *path, int argc,
     p->ntables = tmp.ntables;
     p->cr3 = tmp.cr3;
     p->p4_virt = tmp.p4_virt;
+    /* Setuid-root initrd executable: the effective (single) uid becomes 0
+     * and the caller's id is kept in ruid for su/sudo/passwd to authenticate. */
+    p->ruid = p->uid;
+    {
+        struct wc_stat xst;
+        if (vfs_stat(path, &xst) == 0 && (xst.mode & 04000u) && xst.uid == 0) {
+            p->uid = 0;
+            p->gid = 0;
+        }
+    }
     p->mmap_next = PROC_MMAP_BASE;
     memset(p->sig_handler, 0, sizeof p->sig_handler);
     memset(p->sig_mask, 0, sizeof p->sig_mask);

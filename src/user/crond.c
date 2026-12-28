@@ -38,6 +38,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "utools.h"
+#include "account.h"
 #include "cron_core.h"
 
 #define CRON_PATH      "/etc/crontab"
@@ -57,7 +58,9 @@ static char last_err[CRON_ERR_MAX + 64];
  * following slots are /etc/cron.d files (source "cron.d/NAME"). */
 static struct cron_table cron_tabs[CRON_MAX_FILES];
 static char cron_srcs[CRON_MAX_FILES][CRON_SOURCE_MAX];
+static char cron_users[CRON_MAX_FILES][WP_NAME_MAX];
 static int cron_slot_count = 0;
+#define CROND_SPOOL_DIR "/var/spool/cron/crontabs"
 static char prev_srcs[CRON_SRC_HIST][CRON_SOURCE_MAX];
 static int prev_src_count = 0;
 static char boot_srcs[CRON_SRC_HIST][CRON_SOURCE_MAX];
@@ -111,6 +114,7 @@ static void boot_marker_save(void)
         (void)ut_write_all(fd, boot_mark, (int)wc_strlen(boot_mark));
         wc_close(fd);
         boot_mark_dirty = 0;
+        wc_disk_sync();
     }
 }
 
@@ -214,9 +218,10 @@ static void report_err(const struct wc_rtc *t, const char *msg)
  * unescaped %, the stdin text was stored in cron_stdin: it is written to a
  * temporary file and the command runs inside a brace group redirected from
  * that file, so every line of the command sees the same stdin. */
-static int shell_run(const struct cron_job *j)
+static int shell_run(const struct cron_job *j, const char *user)
 {
     char copy[CRON_CMD_MAX + 64];
+    copy[0] = '\0';
     const char *stdin_path = "/tmp/.cron-stdin";
     int has_stdin = j->cron_stdin[0] != '\0';
     if (has_stdin) {
@@ -238,12 +243,22 @@ static int shell_run(const struct cron_job *j)
     } else {
         ca(copy, (int)sizeof copy, j->command);
     }
-    char *av[4];
-    av[0] = (char *)"sh";
-    av[1] = (char *)"-c";
-    av[2] = copy;
-    av[3] = NULL;
-    long pid = wc_spawn_args("/bin/sh", 3, av);
+    char *av[5];
+    long pid;
+    if (user != NULL && user[0] != '\0') {
+        av[0] = (char *)"su";
+        av[1] = (char *)user;
+        av[2] = (char *)"-c";
+        av[3] = copy;
+        av[4] = NULL;
+        pid = wc_spawn_args("/bin/su", 4, av);
+    } else {
+        av[0] = (char *)"sh";
+        av[1] = (char *)"-c";
+        av[2] = copy;
+        av[3] = NULL;
+        pid = wc_spawn_args("/bin/sh", 3, av);
+    }
     if (pid < 0) {
         if (has_stdin)
             wc_unlink(stdin_path);
@@ -261,14 +276,15 @@ static int shell_run(const struct cron_job *j)
 }
 
 static void cron_run_job(const struct wc_rtc *t, const struct cron_table *tab,
-                         const struct cron_job *j, int reboot, int dry_run)
+                         const struct cron_job *j, int reboot, int dry_run,
+                         const char *user)
 {
     int code = 0;
     /* crontab NAME=VALUE lines are exported to the job environment. */
     for (int e = 0; e < tab->env_count; e++)
         (void)wc_setenv(tab->env[e].name, tab->env[e].value);
     if (!dry_run)
-        code = shell_run(j);
+        code = shell_run(j, user);
     for (int e = 0; e < tab->env_count; e++)
         (void)wc_setenv(tab->env[e].name, 0);
     char line[CRON_LINE_BUF];
@@ -399,6 +415,8 @@ void _start(int argc, char **argv)
             last_key = key;
             int nslots = 0;
 
+            for (int lu = 0; lu < CRON_MAX_FILES; lu++)
+                cron_users[lu][0] = '\0';
             /* /etc/crontab (unlabelled source) */
             if (load_one(nslots, CRON_PATH, "", &t))
                 nslots++;
@@ -450,6 +468,56 @@ void _start(int argc, char **argv)
                 if (load_one(nslots, path, src, &t))
                     nslots++;
             }
+            /* Per-user crontabs in /var/spool/cron/crontabs/USER. */
+            {
+                static char pwb[ACCOUNT_BUF_MAX];
+                account_read_users(pwb, (int)sizeof pwb);
+                char unames[CRON_MAX_FILES][WP_NAME_MAX];
+                int un = 0;
+                struct wc_dirent ude;
+                for (unsigned long i = 0; ; i++) {
+                    if (wc_readdir(CROND_SPOOL_DIR, i, &ude) != 0)
+                        break;
+                    if (!cron_file_name_ok(ude.name))
+                        continue;
+                    if (un < CRON_MAX_FILES) {
+                        int pos = un;
+                        int dup = 0;
+                        for (int k = 0; k < un; k++) {
+                            int c = csrc_cmp(ude.name, unames[k]);
+                            if (c == 0) { dup = 1; break; }
+                            if (c < 0) { pos = k; break; }
+                        }
+                        if (!dup) {
+                            for (int k = un; k > pos; k--)
+                                cron_copy(unames[k], WP_NAME_MAX, unames[k - 1]);
+                            cron_copy(unames[pos], WP_NAME_MAX, ude.name);
+                            un++;
+                        }
+                    }
+                }
+                for (int k = 0; k < un; k++) {
+                    if (nslots >= CRON_MAX_FILES) {
+                        report_err(&t, "too many crontabs (8 files max)");
+                        break;
+                    }
+                    struct wp_user wu;
+                    if (!wp_find_user_name(pwb, unames[k], &wu))
+                        continue;
+                    char path[sizeof CROND_SPOOL_DIR + WP_NAME_MAX + 2];
+                    char src[CRON_SOURCE_MAX];
+                    path[0] = '\0';
+                    ca(path, (int)sizeof path, CROND_SPOOL_DIR);
+                    ca(path, (int)sizeof path, "/");
+                    ca(path, (int)sizeof path, unames[k]);
+                    cron_copy(src, CRON_SOURCE_MAX, "user/");
+                    ca(src, CRON_SOURCE_MAX, unames[k]);
+                    if (load_one(nslots, path, src, &t)) {
+                        cron_copy(cron_users[nslots], WP_NAME_MAX, unames[k]);
+                        nslots++;
+                    }
+                }
+            }
             cron_slot_count = nslots;
 
             /* Load transitions and @reboot (once per source name). */
@@ -473,7 +541,8 @@ void _start(int argc, char **argv)
                     for (int j = 0; j < cron_tabs[s].count; j++) {
                         if (cron_job_reboot(&cron_tabs[s].jobs[j]))
                             cron_run_job(&t, &cron_tabs[s],
-                                         &cron_tabs[s].jobs[j], 1, dry_run);
+                                         &cron_tabs[s].jobs[j], 1, dry_run,
+                                         cron_users[s]);
                     }
                     if (!dry_run) {
                         cron_boot_mark_add(boot_mark, CRON_BOOT_MAX, src);
@@ -518,7 +587,8 @@ void _start(int argc, char **argv)
                         continue;
                     if (cron_job_match(&tab->jobs[j], emin, ehour, eday,
                                        emon, wd))
-                        cron_run_job(&t, tab, &tab->jobs[j], 0, dry_run);
+                        cron_run_job(&t, tab, &tab->jobs[j], 0, dry_run,
+                                     cron_users[s]);
                 }
             }
         }

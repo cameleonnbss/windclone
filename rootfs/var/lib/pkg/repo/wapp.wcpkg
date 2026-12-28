@@ -1,0 +1,11 @@
+wcpkg-v1
+name: wapp
+version: 1.0.0
+description: Application locale dependant de libbase
+license: MIT
+maintainer: WindClone
+depends: libbase
+file: usr/bin/wapp 0755 52 2304834fc7892b494cc5c65f5db069333e203153cc7a48935dc403f08703d313
+IyEvYmluL3NoCnNoIC91c3IvbGliL2xpYmJhc2UvaGVsbG8uc2gKZWNobyB3YXBwLW9rCg==
+endfile
+endpkg

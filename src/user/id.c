@@ -7,8 +7,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-#include "utools.h"
-#include "passwd_core.h"
+#include "account.h"
 
 void _start(int argc, char **argv)
 {
@@ -37,15 +36,9 @@ void _start(int argc, char **argv)
     uint32_t uid = lu < 0 ? 0u : (uint32_t)lu;
     uint32_t gid = lg < 0 ? 0u : (uint32_t)lg;
 
-    char pwb[1024], grb[1024];
-    long pn = ut_read_file("/etc/passwd", pwb, (int)sizeof pwb - 1);
-    if (pn < 0)
-        pn = 0;
-    pwb[pn] = '\0';
-    long gn = ut_read_file("/etc/group", grb, (int)sizeof grb - 1);
-    if (gn < 0)
-        gn = 0;
-    grb[gn] = '\0';
+    static char pwb[ACCOUNT_BUF_MAX], grb[ACCOUNT_BUF_MAX];
+    account_read_users(pwb, (int)sizeof pwb);
+    account_read_groups(grb, (int)sizeof grb);
 
     struct wp_user u;
     struct wp_group g;

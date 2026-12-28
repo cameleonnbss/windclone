@@ -718,6 +718,11 @@ static inline long wc_getgid(void)
     return wc_call1(SYS_GETGID, 0);
 }
 
+static inline long wc_getruid(void)
+{
+    return wc_call1(SYS_RUID, 0);
+}
+
 static inline long wc_setuid(long uid)
 {
     return wc_call1(SYS_SETUID, uid);

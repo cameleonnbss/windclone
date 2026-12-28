@@ -148,6 +148,16 @@ static inline int wcpkg_vfs_write(void *ctx, const char *path,
     (void)ctx;
     char full[WCPKG_PATH_MAX + 4];
     if (wcpkg_full_path(path, full, sizeof full) != 0) return -1;
+    /* Create missing parent directories for nested payload paths. */
+    for (size_t i = 1; full[i] != '\0'; i++) {
+        if (full[i] == '/') {
+            struct wc_stat pst;
+            full[i] = '\0';
+            if (wc_stat(full, &pst) != 0)
+                (void)wc_mkdir(full, 0755);
+            full[i] = '/';
+        }
+    }
     long fd = wc_open_flags(full, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) return -1;
     size_t off = 0;

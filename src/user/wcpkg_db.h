@@ -21,6 +21,8 @@ struct wcpkg_db_rec {
     char version[WCPKG_VER_MAX];
     int nfiles;
     char files[WCPKG_FILES_MAX][WCPKG_PATH_MAX];
+    int ndeps;
+    char deps[WCPKG_DEPS_MAX][WCPKG_NAME_MAX];
 };
 
 struct wcpkg_db {
@@ -51,6 +53,7 @@ static inline int wcpkg_db_load(const char *path, struct wcpkg_db *db)
             long i = pos;
             int fields = 0;
             rec->nfiles = 0;
+            rec->ndeps = 0;
             rec->name[0] = rec->version[0] = '\0';
             while (i < pos + ll) {
                 while (i < pos + ll && (buf[i] == ' ' || buf[i] == '\t')) i++;
@@ -62,6 +65,13 @@ static inline int wcpkg_db_load(const char *path, struct wcpkg_db *db)
                     if (wcpkg_copy(rec->name, sizeof rec->name, buf + s, l) != 0) break;
                 } else if (fields == 1) {
                     if (wcpkg_copy(rec->version, sizeof rec->version, buf + s, l) != 0) break;
+                } else if (fields >= 2 && l > 4 && buf[s] == 'd' &&
+                           buf[s + 1] == 'e' && buf[s + 2] == 'p' &&
+                           buf[s + 3] == ':') {
+                    if (rec->ndeps < WCPKG_DEPS_MAX)
+                        if (wcpkg_copy(rec->deps[rec->ndeps], WCPKG_NAME_MAX,
+                                       buf + s + 4, l - 4) == 0)
+                            rec->ndeps++;
                 } else if (rec->nfiles < WCPKG_FILES_MAX) {
                     if (l < WCPKG_PATH_MAX &&
                         wcpkg_copy(rec->files[rec->nfiles], WCPKG_PATH_MAX, buf + s, l) == 0)
@@ -92,6 +102,14 @@ static inline int wcpkg_db_save(const char *path, const struct wcpkg_db *db)
         for (int f = 0; f < rec->nfiles; f++) {
             if (f > 0) buf[p++] = ' ';
             for (const char *s = rec->files[f]; *s && p < (long)sizeof buf - 2; s++)
+                buf[p++] = *s;
+        }
+        for (int d = 0; d < rec->ndeps; d++) {
+            if (p < (long)sizeof buf - 6) {
+                buf[p++] = ' ';
+                buf[p++] = 'd'; buf[p++] = 'e'; buf[p++] = 'p'; buf[p++] = ':';
+            }
+            for (const char *s = rec->deps[d]; *s && p < (long)sizeof buf - 2; s++)
                 buf[p++] = *s;
         }
         if (p < (long)sizeof buf - 1) buf[p++] = '\n';
@@ -131,6 +149,10 @@ static inline void wcpkg_db_remove_at(struct wcpkg_db *db, int idx)
         for (int f = 0; f < WCPKG_FILES_MAX; f++)
             for (int k = 0; k < WCPKG_PATH_MAX; k++)
                 dst->files[f][k] = src->files[f][k];
+        dst->ndeps = src->ndeps;
+        for (int d = 0; d < WCPKG_DEPS_MAX; d++)
+            for (int k = 0; k < WCPKG_NAME_MAX; k++)
+                dst->deps[d][k] = src->deps[d][k];
     }
     db->count--;
 }
@@ -153,6 +175,12 @@ static inline int wcpkg_db_set(struct wcpkg_db *db, const char *name,
         if (wcpkg_copy(rec->files[rec->nfiles], WCPKG_PATH_MAX,
                        pkg->files[i].path, wcpkg_strlen(pkg->files[i].path)) == 0)
             rec->nfiles++;
+    }
+    rec->ndeps = 0;
+    for (int d = 0; d < pkg->ndeps && rec->ndeps < WCPKG_DEPS_MAX; d++) {
+        if (wcpkg_copy(rec->deps[rec->ndeps], WCPKG_NAME_MAX,
+                       pkg->deps[d], wcpkg_strlen(pkg->deps[d])) == 0)
+            rec->ndeps++;
     }
     return 0;
 }

@@ -209,6 +209,13 @@ int initrd_init(void)
                 uint64_t mt = 0;
                 if (parse_octal(h->mtime, sizeof h->mtime, &mt) != 0) mt = 0;
                 f->mtime = mt;
+                uint64_t md = 0, ud = 0, gd = 0;
+                if (parse_octal(h->mode, sizeof h->mode, &md) != 0) md = 0;
+                if (parse_octal(h->uid, sizeof h->uid, &ud) != 0) ud = 0;
+                if (parse_octal(h->gid, sizeof h->gid, &gd) != 0) gd = 0;
+                f->mode = (uint32_t)md;
+                f->uid = (uint32_t)ud;
+                f->gid = (uint32_t)gd;
                 file_count++;
             }
         }

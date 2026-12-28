@@ -21,7 +21,7 @@
  */
 #include "wcstr.h"
 #include "utools.h"
-#include "passwd_core.h"
+#include "account.h"
 
 void _start(int argc, char **argv)
 {
@@ -51,11 +51,8 @@ void _start(int argc, char **argv)
     /* Account name for the process identity (0.1.576): resolved from
      * /etc/passwd, numeric uid when the account is not listed. */
     long uid = wc_getuid();
-    char pwb[1024];
-    long pn = ut_read_file("/etc/passwd", pwb, (int)sizeof pwb - 1);
-    if (pn < 0)
-        pn = 0;
-    pwb[pn] = '\0';
+    static char pwb[ACCOUNT_BUF_MAX];
+    account_read_users(pwb, (int)sizeof pwb);
     struct wp_user u;
     char name[64];
     size_t o = 0;

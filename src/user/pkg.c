@@ -30,6 +30,8 @@
  */
 #include "wcstr.h"
 #include "utools.h"
+#include "wcpkg_user.h"
+#include "wcpkg_db.h"
 
 #define PKG_MAX        2048         /* the whole fetched page, in RAM        */
 #define PKG_ROWS         12         /* body rows the window holds            */
@@ -181,10 +183,282 @@ static void draw(unsigned long digest)
     wc_write(STDOUT_FILENO, frame, fn);
 }
 
+#define PKG_DB        "/var/lib/pkg/installed.db"
+#define PKG_REPO_DIR  "/var/lib/pkg/repo"
+#define PKG_BUF_MAX   (WCPKG_FILE_MAX + 8192)
+
+static char pkg_fbuf[PKG_BUF_MAX];
+static char pkg_sbuf[WCPKG_FILE_MAX];
+
+static void pkg_say(const char *s)
+{
+    wc_write(STDOUT_FILENO, s, wc_strlen(s));
+}
+
+static void pkg_print_db(int mark)
+{
+    static struct wcpkg_db db;
+    wcpkg_db_load(PKG_DB, &db);
+    for (int i = 0; i < db.count; i++) {
+        pkg_say(db.rec[i].name);
+        pkg_say(" ");
+        pkg_say(db.rec[i].version);
+        if (mark)
+            pkg_say(" [installed]");
+        pkg_say("\n");
+    }
+}
+
+static int pkg_dep_path(const char *from, const char *dep, char *out, int cap)
+{
+    char dir[160];
+    int d = 0;
+    for (int i = 0; from[i]; i++) {
+        if (i + 1 < cap - 1) dir[i] = from[i];
+        d = i + 1;
+    }
+    dir[d < (int)sizeof dir ? d : (int)sizeof dir - 1] = '\0';
+    int last = -1;
+    for (int i = 0; dir[i]; i++)
+        if (dir[i] == '/')
+            last = i;
+    if (last >= 0)
+        dir[last] = '\0';
+    else {
+        dir[0] = '.';
+        dir[1] = '\0';
+    }
+    int o = 0;
+    for (int i = 0; dir[i] && o < cap - 1; i++) out[o++] = dir[i];
+    if (o < cap - 1) out[o++] = '/';
+    for (int i = 0; dep[i] && o < cap - 1; i++) out[o++] = dep[i];
+    const char *ext = ".wcpkg";
+    for (int i = 0; ext[i] && o < cap - 1; i++) out[o++] = ext[i];
+    out[o] = '\0';
+    if (ut_exists(out))
+        return 1;
+    o = 0;
+    for (int i = 0; PKG_REPO_DIR[i] && o < cap - 1; i++) out[o++] = PKG_REPO_DIR[i];
+    if (o < cap - 1) out[o++] = '/';
+    for (int i = 0; dep[i] && o < cap - 1; i++) out[o++] = dep[i];
+    for (int i = 0; ext[i] && o < cap - 1; i++) out[o++] = ext[i];
+    out[o] = '\0';
+    return ut_exists(out) ? 1 : 0;
+}
+
+static int pkg_install_one(const char *path, struct wcpkg_db *db, int depth,
+                           char stack[][WCPKG_NAME_MAX], int nstack)
+{
+    if (depth > 8) {
+        ut_err2("pkg: dependency too deep: ", path);
+        return 1;
+    }
+    long n = ut_read_file(path, pkg_fbuf, PKG_BUF_MAX - 1);
+    if (n < 0) {
+        ut_err2("pkg: cannot open ", path);
+        return 1;
+    }
+    if (n >= PKG_BUF_MAX - 1) {
+        ut_err2("pkg: package too large: ", path);
+        return 1;
+    }
+    pkg_fbuf[n] = '\0';
+    char why[160];
+    struct wcpkg_pkg pkg;
+    if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0) {
+        ut_err("pkg: invalid package: ");
+        ut_err(why);
+        ut_err("\n");
+        return 1;
+    }
+    for (int k = 0; k < nstack; k++) {
+        if (wc_streq(stack[k], pkg.name)) {
+            ut_err2("pkg: dependency cycle at ", pkg.name);
+            return 1;
+        }
+    }
+    int old = wcpkg_db_find(db, pkg.name);
+    if (old >= 0 && wc_streq(db->rec[old].version, pkg.version)) {
+        pkg_say("pkg: ");
+        pkg_say(pkg.name);
+        pkg_say(" is already installed\n");
+        return 0;
+    }
+    for (int d = 0; d < pkg.ndeps; d++) {
+        if (wcpkg_db_find(db, pkg.deps[d]) >= 0)
+            continue;
+        char dpath[200];
+        if (!pkg_dep_path(path, pkg.deps[d], dpath, (int)sizeof dpath)) {
+            ut_err2("pkg: missing dependency: ", pkg.deps[d]);
+            return 1;
+        }
+        char nextstack[9][WCPKG_NAME_MAX];
+        for (int k = 0; k < nstack && k < 8; k++) {
+            for (int c = 0; c < WCPKG_NAME_MAX; c++)
+                nextstack[k][c] = stack[k][c];
+        }
+        if (nstack >= 8) {
+            ut_err2("pkg: dependency too deep: ", pkg.name);
+            return 1;
+        }
+        for (int c = 0; c < WCPKG_NAME_MAX; c++)
+            nextstack[nstack][c] = pkg.name[c];
+        if (pkg_install_one(dpath, db, depth + 1, nextstack, nstack + 1) != 0)
+            return 1;
+    }
+    /* Dependency installs reused pkg_fbuf: reload this package so the file
+     * offsets in `pkg` point at its own bytes again. */
+    n = ut_read_file(path, pkg_fbuf, PKG_BUF_MAX - 1);
+    if (n < 0) {
+        ut_err2("pkg: cannot open ", path);
+        return 1;
+    }
+    pkg_fbuf[n] = '\0';
+    if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0) {
+        ut_err("pkg: invalid package: ");
+        ut_err(why);
+        ut_err("\n");
+        return 1;
+    }
+    if (old >= 0) {
+        for (int f = 0; f < db->rec[old].nfiles; f++)
+            (void)wcpkg_vfs_remove(0, db->rec[old].files[f]);
+    }
+    struct wcpkg_target t;
+    wcpkg_vfs_target(&t);
+    if (wcpkg_pkg_install_buf(&pkg, pkg_fbuf, (size_t)n, (uint8_t *)pkg_sbuf,
+                              sizeof pkg_sbuf, &t, why, sizeof why) != 0) {
+        ut_err2("pkg: install failed: ", why);
+        return 1;
+    }
+    if (wcpkg_db_set(db, pkg.name, pkg.version, &pkg) != 0) {
+        ut_err("pkg: cannot update installed database");
+        return 1;
+    }
+    (void)ut_mkdir_p("/var/lib/pkg");
+    if (wcpkg_db_save(PKG_DB, db) != 0) {
+        ut_err("pkg: cannot save installed database");
+        return 1;
+    }
+    wc_disk_sync();
+    pkg_say("pkg: added ");
+    pkg_say(pkg.name);
+    pkg_say(" ");
+    pkg_say(pkg.version);
+    pkg_say(" (");
+    char num[16];
+    int nn = 0, nf = pkg.nfiles;
+    if (nf == 0) num[nn++] = '0';
+    while (nf > 0) { num[nn++] = (char)('0' + (nf % 10)); nf /= 10; }
+    char cnt[16];
+    int co = 0;
+    for (int k = nn - 1; k >= 0; k--) cnt[co++] = num[k];
+    cnt[co] = '\0';
+    pkg_say(cnt);
+    pkg_say(" file(s))\n");
+    return 0;
+}
+
+static int pkg_cmd_add(int argc, char **argv)
+{
+    if (argc < 3) {
+        ut_err("usage: pkg add FILE.wcpkg...");
+        return 2;
+    }
+    static struct wcpkg_db db;
+    wcpkg_db_load(PKG_DB, &db);
+    int rc = 0;
+    for (int i = 2; i < argc; i++) {
+        char stack[9][WCPKG_NAME_MAX];
+        if (pkg_install_one(argv[i], &db, 0, stack, 0) != 0)
+            rc = 1;
+    }
+    return rc;
+}
+
+static int pkg_cmd_remove(const char *name)
+{
+    static struct wcpkg_db db;
+    wcpkg_db_load(PKG_DB, &db);
+    int idx = wcpkg_db_find(&db, name);
+    if (idx < 0) {
+        /* Legacy repo installs live in /tmp/pkg/bin (pkgtop compatibility). */
+        char dst[160];
+        ut_join(dst, sizeof dst, "/tmp/pkg/bin", name);
+        if (ut_exists(dst)) {
+            wc_unlink(dst);
+            /* drop the name from /tmp/pkg/installed */
+            static char ob[1024];
+            static char nb[1024];
+            long on = ut_read_file("/tmp/pkg/installed", ob, (int)sizeof ob - 1);
+            if (on > 0) {
+                ob[on] = '\0';
+                long o = 0;
+                for (long p = 0; p < on; ) {
+                    long e = p;
+                    while (e < on && ob[e] != '\n') e++;
+                    long ll = e - p;
+                    int drop = ll == (long)wc_strlen(name);
+                    if (drop)
+                        for (long k = 0; k < ll; k++)
+                            if (ob[p + k] != name[k]) { drop = 0; break; }
+                    if (!drop && ll > 0 && o + ll + 1 < (long)sizeof nb) {
+                        for (long k = 0; k < ll; k++) nb[o++] = ob[p + k];
+                        nb[o++] = '\n';
+                    }
+                    p = (e < on) ? e + 1 : on;
+                }
+                long fd2 = wc_open_flags("/tmp/pkg/installed", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+                if (fd2 >= 0) {
+                    ut_write_all(fd2, nb, (int)o);
+                    wc_close(fd2);
+                }
+            }
+            pkg_say("pkg: removed ");
+            pkg_say(name);
+            pkg_say("\n");
+            wc_disk_sync();
+            return 0;
+        }
+        ut_err2("pkg: package not installed: ", name);
+        return 1;
+    }
+    for (int i = 0; i < db.count; i++) {
+        if (i == idx)
+            continue;
+        for (int d = 0; d < db.rec[i].ndeps; d++) {
+            if (wc_streq(db.rec[i].deps[d], name)) {
+                ut_err2("pkg: cannot remove ", name);
+                ut_err2("  required by ", db.rec[i].name);
+                return 1;
+            }
+        }
+    }
+    int bad = 0;
+    for (int f = 0; f < db.rec[idx].nfiles; f++)
+        if (wcpkg_vfs_remove(0, db.rec[idx].files[f]) != 0)
+            bad = 1;
+    char ver[WCPKG_VER_MAX];
+    wcpkg_copy(ver, sizeof ver, db.rec[idx].version, wc_strlen(db.rec[idx].version));
+    wcpkg_db_remove_at(&db, idx);
+    if (wcpkg_db_save(PKG_DB, &db) != 0) {
+        ut_err("pkg: cannot save installed database");
+        return 1;
+    }
+    wc_disk_sync();
+    pkg_say("pkg: removed ");
+    pkg_say(name);
+    pkg_say(" ");
+    pkg_say(ver);
+    pkg_say("\n");
+    return bad ? 1 : 0;
+}
+
 void _start(int argc, char **argv)
 {
     /* CLI package manager over the local VFS repository (/var/lib/pkg/repo):
-     *   pkg list | search WORD | installed | install NAME | remove NAME
+     *   pkg add FILE.wcpkg... | list [--installed] | search WORD |
+     *   installed | install NAME | remove NAME
      * With no argument the original /net/fetched window mode runs unchanged. */
     if (argc > 1) {
         const char *cmd = argv[1];
@@ -200,13 +474,35 @@ void _start(int argc, char **argv)
             if (fd > 2) wc_close(fd);
         }
         ibuf[ilen] = 0;
+        if (wc_streq(cmd, "add")) {
+            wc_exit(pkg_cmd_add(argc, argv));
+        }
+        if (wc_streq(cmd, "install") && argc >= 3) {
+            int has_slash = 0;
+            for (int k = 0; argv[2][k]; k++)
+                if (argv[2][k] == '/')
+                    has_slash = 1;
+            if (has_slash ||
+                (wc_strlen(argv[2]) > 6 &&
+                 wc_streq(argv[2] + wc_strlen(argv[2]) - 6, ".wcpkg")))
+                wc_exit(pkg_cmd_add(argc, argv));
+        }
+        if (wc_streq(cmd, "list") && argc >= 3 && wc_streq(argv[2], "--installed")) {
+            pkg_print_db(1);
+            wc_exit(0);
+        }
         if (wc_streq(cmd, "list") || wc_streq(cmd, "search") || wc_streq(cmd, "install")) {
+            if (wc_streq(cmd, "list") && ilen == 0) {
+                pkg_print_db(1);
+                wc_exit(0);
+            }
             if (ilen == 0) {
                 wc_write(STDOUT_FILENO, "pkg: no repository index at /var/lib/pkg/repo/index\n", wc_strlen("pkg: no repository index at /var/lib/pkg/repo/index\n"));
                 wc_exit(1);
             }
             if (wc_streq(cmd, "list")) {
                 wc_write(STDOUT_FILENO, ibuf, (unsigned long)ilen);
+                pkg_print_db(1);
                 wc_exit(0);
             }
             if (wc_streq(cmd, "search")) {
@@ -284,26 +580,21 @@ void _start(int argc, char **argv)
         }
         if (wc_streq(cmd, "installed")) {
             long dfd = wc_open("/tmp/pkg/installed");
-            if (dfd < 0) wc_exit(0);
-            char tmp[512];
-            long got;
-            while ((got = wc_read(dfd, tmp, sizeof tmp)) > 0)
-                wc_write(STDOUT_FILENO, tmp, (unsigned long)got);
-            wc_close(dfd);
+            if (dfd >= 0) {
+                char tmp[512];
+                long got;
+                while ((got = wc_read(dfd, tmp, sizeof tmp)) > 0)
+                    wc_write(STDOUT_FILENO, tmp, (unsigned long)got);
+                wc_close(dfd);
+            }
+            pkg_print_db(0);
             wc_exit(0);
         }
         if (wc_streq(cmd, "remove")) {
             if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg remove NAME\n", wc_strlen("usage: pkg remove NAME\n")); wc_exit(2); }
-            const char *name = argv[2];
-            char dst[160];
-            ut_join(dst, sizeof dst, "/tmp/pkg/bin", name);
-            wc_unlink(dst);
-            wc_write(STDOUT_FILENO, "pkg: removed ", wc_strlen("pkg: removed "));
-            wc_write(STDOUT_FILENO, name, wc_strlen(name));
-            wc_write(STDOUT_FILENO, "\n", wc_strlen("\n"));
-            wc_exit(0);
+            wc_exit(pkg_cmd_remove(argv[2]));
         }
-        wc_write(STDOUT_FILENO, "usage: pkg [list|search WORD|installed|install NAME|remove NAME]\n", wc_strlen("usage: pkg [list|search WORD|installed|install NAME|remove NAME]\n"));
+        wc_write(STDOUT_FILENO, "usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME]\n", wc_strlen("usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME]\n"));
         wc_exit(2);
     }
 

@@ -2607,6 +2607,12 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_RUID: {
+        struct proc *rp = proc_current_proc();
+        f->rax = rp ? rp->ruid : 0u;
+        break;
+    }
+
     case SYS_SETUID: {
         struct proc *sp = proc_current_proc();
         uint32_t want = (uint32_t)f->rdi;
@@ -2614,6 +2620,7 @@ void syscall_handler(struct syscall_frame *f)
             f->rax = (uint64_t)(int64_t)WC_EPERM;
         else if (sp->uid == 0 || want == sp->uid) {
             sp->uid = want;
+            sp->ruid = want;
             f->rax = 0;
         } else {
             f->rax = (uint64_t)(int64_t)WC_EPERM;

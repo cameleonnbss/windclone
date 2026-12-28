@@ -15558,6 +15558,60 @@ def run_pkgmgr_scenario(iso, shot=None):
     print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu wed, cmd/PS, reboot PERSIST OK)")
 
 
+def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
+                         persist=None, ppat=None, persist_timeout=180):
+    """Unix base lot 0.1.676: one real QEMU scenario per group, running a
+    rootfs/tmp script in the desktop terminal, plus an optional second boot
+    on the same data disk for persistence."""
+    global LOG
+    log0 = LOG
+    try:
+        disk = _fresh_disk(sc)
+        log, monp, qmpp = ("/tmp/wc-%s.log" % sc, "/tmp/wc-%s-mon" % sc,
+                           "/tmp/wc-%s-qmp" % sc)
+        LOG = log
+        proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+        try:
+            _wc_clean_desktop(mon, W, H)
+            tw = min(TERM_W, W - 40)
+            tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+            mon.click(tx + tw // 2, ty + TITLE_H // 2)
+            time.sleep(0.3)
+            mark = len(read_log())
+            mon.type_text("sh /tmp/%s\n" % script)
+            mark, _ = wait_serial_after(mark, okpat, timeout)
+            mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+            time.sleep(0.3)
+            if shot:
+                _shot_png(mon, shot)
+        finally:
+            _wc_close(proc, mon)
+        print("    ok: %s -> sh /tmp/%s (ALL OK)" % (sc, script))
+        if persist:
+            log2, monp2, qmpp2 = ("/tmp/wc-%s2.log" % sc,
+                                  "/tmp/wc-%s2-mon" % sc,
+                                  "/tmp/wc-%s2-qmp" % sc)
+            LOG = log2
+            proc, mon, W, H = _wc_boot(iso, disk, log2, monp2, qmpp2,
+                                       real_rtc=True)
+            try:
+                _wc_clean_desktop(mon, W, H)
+                tw = min(TERM_W, W - 40)
+                tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+                mon.click(tx + tw // 2, ty + TITLE_H // 2)
+                time.sleep(0.3)
+                mark = len(read_log())
+                mon.type_text("sh /tmp/%s\n" % persist)
+                mark, _ = wait_serial_after(mark, ppat, persist_timeout)
+                mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+                time.sleep(0.3)
+            finally:
+                _wc_close(proc, mon)
+            print("    ok: %s -> reboot on same disk PERSIST OK" % sc)
+    finally:
+        LOG = log0
+
+
 def run_unixshots_scenario(iso, shot=None):
     """Regenerate the four Unix base captures in docs/screenshots/."""
     disk = _fresh_disk("unixshots")
@@ -31051,6 +31105,32 @@ def main():
     if sc == "unixshots":
         run_unixshots_scenario(iso, shot)
         return
+    if sc == "unixbasecmd":
+        run_unix770_scenario(iso, shot, sc, "unixbasecmd.sh",
+                             r"unixbasecmd: ALL OK", 120)
+        return
+    if sc == "unixbgjobs":
+        run_unix770_scenario(iso, shot, sc, "unixbgjobs.sh",
+                             r"bgjobs: ALL OK", 120)
+        return
+    if sc == "unixpkgadd":
+        run_unix770_scenario(iso, shot, sc, "unixpkgadd.sh",
+                             r"pkgadd: ALL OK", 120,
+                             "unixpkgadd_persist.sh",
+                             r"pkgadd: PERSIST OK", 120)
+        return
+    if sc == "unixusers":
+        run_unix770_scenario(iso, shot, sc, "unixusers.sh",
+                             r"unixusers: ALL OK", 120,
+                             "unixusers_persist.sh",
+                             r"unixusers: PERSIST OK", 120)
+        return
+    if sc == "unixcronat":
+        run_unix770_scenario(iso, shot, sc, "unixcronat.sh",
+                             r"cronat: ALL OK", 180,
+                             "unixcronat_persist.sh",
+                             r"cronat: PERSIST OK", 180)
+        return
 
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)
@@ -31261,6 +31341,11 @@ def main():
             ("toytools", run_toytools_scenario),
             ("pkgtop", run_pkgtop_scenario),
             ("pkgmgr", run_pkgmgr_scenario),
+            ("unixbasecmd", lambda i, s=None: run_unix770_scenario(i, s, "unixbasecmd", "unixbasecmd.sh", r"unixbasecmd: ALL OK", 120)),
+            ("unixbgjobs", lambda i, s=None: run_unix770_scenario(i, s, "unixbgjobs", "unixbgjobs.sh", r"bgjobs: ALL OK", 120)),
+            ("unixpkgadd", lambda i, s=None: run_unix770_scenario(i, s, "unixpkgadd", "unixpkgadd.sh", r"pkgadd: ALL OK", 120, "unixpkgadd_persist.sh", r"pkgadd: PERSIST OK", 120)),
+            ("unixusers", lambda i, s=None: run_unix770_scenario(i, s, "unixusers", "unixusers.sh", r"unixusers: ALL OK", 120, "unixusers_persist.sh", r"unixusers: PERSIST OK", 120)),
+            ("unixcronat", lambda i, s=None: run_unix770_scenario(i, s, "unixcronat", "unixcronat.sh", r"cronat: ALL OK", 180, "unixcronat_persist.sh", r"cronat: PERSIST OK", 180)),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

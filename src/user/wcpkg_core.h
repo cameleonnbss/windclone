@@ -23,6 +23,7 @@
 #define WCPKG_PATH_MAX         96
 #define WCPKG_FILENAME_MAX     80
 #define WCPKG_FILES_MAX        8
+#define WCPKG_DEPS_MAX         8
 #define WCPKG_SHA_HEX          65
 #define WCPKG_FILE_MAX         (256 * 1024)
 
@@ -574,6 +575,8 @@ struct wcpkg_pkg {
     char maintainer[WCPKG_NAME_MAX];
     int nfiles;
     struct wcpkg_entry files[WCPKG_FILES_MAX];
+    int ndeps;
+    char deps[WCPKG_DEPS_MAX][WCPKG_NAME_MAX];
 };
 
 static inline int wcpkg_header_field(const char *line, size_t ll, const char *key,
@@ -603,6 +606,7 @@ static inline int wcpkg_pkg_parse(const char *buf, size_t len, struct wcpkg_pkg 
     out->name[0] = out->version[0] = out->description[0] = '\0';
     out->license[0] = out->maintainer[0] = '\0';
     out->nfiles = 0;
+    out->ndeps = 0;
 
     while (1) {
         int r = wcpkg_next_line(buf, len, &pos, &line, &ll, 2048);
@@ -657,6 +661,36 @@ static inline int wcpkg_pkg_parse(const char *buf, size_t len, struct wcpkg_pkg 
             if (wcpkg_copy(out->maintainer, sizeof out->maintainer, val, vlen) != 0) {
                 wcpkg_set_why(why, whycap, "maintainer too long");
                 return -1;
+            }
+        } else if (wcpkg_header_field(line, ll, "depends", &val, &vlen)) {
+            const char *dtok[WCPKG_DEPS_MAX];
+            size_t dtlen[WCPKG_DEPS_MAX];
+            int nt = wcpkg_tokens(val, vlen, dtok, dtlen, WCPKG_DEPS_MAX);
+            if (nt <= 0) {
+                wcpkg_set_why(why, whycap, "empty depends header");
+                return -1;
+            }
+            for (int di = 0; di < nt; di++) {
+                char dn[WCPKG_NAME_MAX];
+                size_t dl = dtlen[di];
+                if (dl > 0 && dtok[di][dl - 1] == ',')
+                    dl--;
+                if (wcpkg_copy(dn, sizeof dn, dtok[di], dl) != 0 ||
+                    !wcpkg_name_ok(dn)) {
+                    wcpkg_set_why(why, whycap, "bad dependency name");
+                    return -1;
+                }
+                int dup = 0;
+                for (int k = 0; k < out->ndeps; k++)
+                    if (wcpkg_streq(out->deps[k], dn)) dup = 1;
+                if (!dup) {
+                    if (out->ndeps >= WCPKG_DEPS_MAX) {
+                        wcpkg_set_why(why, whycap, "too many dependencies");
+                        return -1;
+                    }
+                    wcpkg_copy(out->deps[out->ndeps], WCPKG_NAME_MAX, dn, wcpkg_strlen(dn));
+                    out->ndeps++;
+                }
             }
         } else if (wcpkg_header_field(line, ll, "file", &val, &vlen)) {
             if (out->nfiles >= WCPKG_FILES_MAX) {
