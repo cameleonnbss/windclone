@@ -1,0 +1,30 @@
+name: diag
+on:
+  push:
+    branches: [ freebuff/diag-659 ]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  diag:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/diag-659
+      - name: fetch log
+        run: |
+          set -e
+          curl -sS -L -H "Authorization: Bearer $GITHUB_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/cameleonnbss/windclone/actions/jobs/161432214833/logs" -o /tmp/job.log
+          wc -c /tmp/job.log
+          tail -n 180 /tmp/job.log > diag-659.log
+      - name: commit
+        run: |
+          set -e
+          git rm -f .github/workflows/__diag.yml || true
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add diag-659.log
+          git commit -m "diag: log release 659"
+          git push origin HEAD:freebuff/diag-659
