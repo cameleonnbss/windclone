@@ -777,16 +777,29 @@ New Unix tools added by the Unix base:
   - tokens and children are released on abort/error, and the root make
     removes its token files and pool directory before exiting; `-n` creates no
     pool.
-  Limits: 8 jobs / 8 tokens max, `MAKEFLAGS` parsed subset is `-jN` and
-  `--jobserver-auth=PATH` only (`-k` is not propagated to children), a make
-  process killed with SIGKILL can leave stale token files in its pool (a new
-  root make uses a new `/tmp/.make-js-PID` pool), token polling sleeps 10 ms
-  when completely idle.  The host test now runs inside `make test-cxx` (it was
-  missing from the target) and has 168 checks: 12 new checks cover `$(MAKE)`
-  default and override in a recipe, `MAKEFLAGS` format/round-trip/unknown
-  tokens, inherited-budget rules (`mk_inherit_jobs`), a shared token pool with
-  `-j4` capped to 2 and to 1 concurrent children, tokens returned after
-  success and after an aborted build.
+  `-k` propagation (0.1.677, issue #128): `MAKEFLAGS` now carries `-k`
+  (`-jN -k --jobserver-auth=...`, or plain `-k` when serial).  A child parses
+  `-k` (alone or in a combined short flag such as `-sk`) and turns on its own
+  keep-going, even when no jobserver pool is present, and re-exports it to
+  grandchildren; the pool and budget inheritance are unchanged.
+  Stale token recovery (0.1.677): each token file contains the PID of the
+  make process that holds it.  When a token cannot be created because the
+  file exists, its PID is checked with `stat("/proc/PID")`; if the process is
+  gone (for example killed by SIGKILL), the token file is removed and taken
+  by the waiting make.  A leftover `/tmp/.make-js-PID` directory whose PID is
+  the current make's own PID (reused after SIGKILL) is cleaned and recreated
+  before a new pool is refused.
+  Limits: 8 jobs / 8 tokens max, `MAKEFLAGS` parsed subset is `-jN`,
+  `--jobserver-auth=PATH` and `-k`; `-n`/other flags are not propagated, PID
+  reuse can make a dead owner look alive (token stays busy until the pool is
+  cleaned), token files from older versions without a PID stay busy, token
+  polling sleeps 10 ms when completely idle.  The host test runs inside
+  `make test-cxx` and has 174 checks: 18 new checks since 0.1.674 cover
+  `$(MAKE)` default and override in a recipe, `MAKEFLAGS` format/round-trip
+  (including `-k`, `-k` alone, combined short flags and `-k` with pool),
+  inherited-budget rules (`mk_inherit_jobs`), a shared token pool with `-j4`
+  capped to 2 and to 1 concurrent children, tokens returned after success
+  and after an aborted build.
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
@@ -870,10 +883,22 @@ New Unix tools added by the Unix base:
   `Seoul` (UTC+9), `Shanghai`, `Hong_Kong`, `Singapore`, `Manila` (UTC+8),
   `Jakarta`, `Bangkok` (UTC+7), `Kolkata` (UTC+5:30), `Kathmandu` (UTC+5:45),
   `Karachi` (UTC+5), `Dhaka` (UTC+6), `Dubai` (UTC+4), `Tehran` (UTC+3:30),
-  `Riyadh` (UTC+3). Limits: 56 zones dans la table, regles UE et US seulement
-  (pas de tzdata, pas d'Australie/Chili/Israel, pas de secondes de
-  transition), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
-  (`make test-cxx`, 236 controles) couvre le parsing,
+  `Riyadh` (UTC+3). Depuis 0.1.677 (issue #128), la table contient 66 zones :
+  Australie avec les regles DST reelles du premier dimanche d'octobre 02:00
+  heure standard au premier dimanche d'avril 03:00 heure d'ete (converti en
+  UTC : samedi 16:00 UTC pour AEST/AEDT, 16:30 UTC pour ACST/ACDT) pour
+  `Australia/Sydney`, `Melbourne`, `Canberra`, `Hobart` (UTC+10/+11) et
+  `Adelaide` (UTC+9:30/+10:30), plus `Australia/Brisbane` (UTC+10 fixe) et
+  `Australia/Perth` (UTC+8 fixe) ; Chili `America/Santiago` (UTC-4/UTC-3) :
+  heure d'ete du premier dimanche de septembre 00:00 heure standard (04:00
+  UTC) au premier dimanche d'avril 00:00 heure d'ete (03:00 UTC) ; Israel
+  `Asia/Jerusalem` et `Asia/Tel_Aviv` (UTC+2/UTC+3) : du vendredi avant le
+  dernier dimanche de mars 02:00 heure standard (00:00 UTC) au dernier
+  dimanche d'octobre 02:00 heure d'ete (23:00 UTC le samedi). Limits: 66 zones
+  dans la table, regles UE, US, Australie, Chili et Israel seulement (pas de
+  tzdata, pas de secondes de transition, pas d'Etat australien a DST 30 min
+  comme Lord Howe), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
+  (`make test-cxx`, 268 controles) couvre le parsing,
   commentaires/variables/macros, noms de mois et jours, `%`/`\%`, plages,
   listes, pas, dimanche 0/7, semantique jour-du-mois/jour-de-semaine, dates de
   la semaine, `CRON_TZ` (formes valides/invalides, decalages +2 h, -5 h,
@@ -885,8 +910,11 @@ New Unix tools added by the Unix base:
   les fuseaux Amerique/Asie (hiver/ete US, transitions exactes des 8 mars et
   1er novembre 2026 pour New York, Chicago/Denver/Los Angeles/Anchorage,
   Phoenix sans DST, zones fixes d'Amerique et d'Asie dont Kolkata +5:30 et
-  Kathmandu +5:45, offset par table US), erreurs avec numero de ligne et
-  limites de taille.
+  Kathmandu +5:45, offset par table US), les fuseaux Australie/Chili/Israel
+  (hiver/ete, transitions exactes 2026, Adelaide +9:30/+10:30, Brisbane et
+  Perth fixes, Santiago 5 avril 03:00 UTC / 6 septembre 04:00 UTC, Jerusalem
+  27 mars 00:00 UTC / 24 octobre 23:00 UTC, tables CRON_TZ), erreurs avec
+  numero de ligne et limites de taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli

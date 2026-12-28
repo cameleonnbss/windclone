@@ -344,13 +344,22 @@ static inline void mk_init(struct make_db *db)
 /* MAKEFLAGS format used between make and its recursive children (0.1.675):
  * "-jN --jobserver-auth=/tmp/.make-js-PID". */
 static inline void mk_makeflags_put(char *buf, int cap, int jobs,
-                                    const char *pool)
+                                    const char *pool, int keep_going)
 {
     buf[0] = '\0';
-    mk_append(buf, cap, "-j");
-    mk_append_num(buf, cap, jobs);
+    if (jobs > 1) {
+        mk_append(buf, cap, "-j");
+        mk_append_num(buf, cap, jobs);
+    }
+    if (keep_going) {
+        if (buf[0])
+            mk_append(buf, cap, " ");
+        mk_append(buf, cap, "-k");
+    }
     if (pool && pool[0]) {
-        mk_append(buf, cap, " --jobserver-auth=");
+        if (buf[0])
+            mk_append(buf, cap, " ");
+        mk_append(buf, cap, "--jobserver-auth=");
         mk_append(buf, cap, pool);
     }
 }
@@ -371,9 +380,11 @@ static inline int mk_inherit_jobs(int parent_jobs, int cli_jobs, int cli_set)
 /* Parse our MAKEFLAGS subset.  Stores jobs (0 when absent) and the pool path
  * (empty when absent).  Unknown tokens are ignored.  Returns 0. */
 static inline int mk_makeflags_parse(const char *flags, int *jobs, char *pool,
-                                     int cap)
+                                     int cap, int *keep_out)
 {
     *jobs = 0;
+    if (keep_out)
+        *keep_out = 0;
     if (pool && cap > 0)
         pool[0] = '\0';
     if (!flags)
@@ -400,6 +411,14 @@ static inline int mk_makeflags_parse(const char *flags, int *jobs, char *pool,
             }
             if (ok && n > 0)
                 *jobs = n;
+        } else if (len >= 2 && p[0] == '-' && p[1] != '-' &&
+                   p[1] != 'j') {
+            int has_k = 0;
+            for (int i = 1; i < len; i++)
+                if (p[i] == 'k')
+                    has_k = 1;
+            if (has_k && keep_out)
+                *keep_out = 1;
         } else if (len > 17 && p[0] == '-' && p[1] == '-' &&
                    mk_starts(p, "--jobserver-auth=")) {
             int n = len - 17;
