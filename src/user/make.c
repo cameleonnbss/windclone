@@ -1,16 +1,19 @@
-/* WindClone — /bin/make: minimal make (targets, prerequisites, simple
- * variables, automatic variables, .PHONY, timestamp rebuilds).
+/* WindClone — /bin/make: make (targets, prerequisites, variables, automatic
+ * variables, .PHONY, pattern rules, functions, conditionals, include,
+ * grouped targets, timestamp rebuilds).
  *
  *   make [-f FILE] [-n] [TARGET...]
  *
  * The parser and dependency graph live in src/user/make_core.h (shared with
  * tests/cxx/make_test.c).  This file supplies the VFS side: reading the
- * Makefile, stat() timestamps (wc_stat) and running each recipe line through
- * /bin/sh -c with wc_spawn_args/wc_waitpid.  Exit status: 0 success, 1 build
- * or syntax error, 2 usage / Makefile not found.
+ * Makefile and included files, stat() timestamps (wc_stat), wildcard globs
+ * through readdir, and running each recipe line through /bin/sh -c with
+ * wc_spawn_args/wc_waitpid.  Exit status: 0 success, 1 build or syntax
+ * error, 2 usage / Makefile not found.
  *
- * Limits: Makefile up to 32 KiB, see src/user/make_core.h for the supported
- * subset (no pattern rules, functions, conditionals or includes).
+ * Limits: Makefile up to 32 KiB, included files 4 KiB each, see
+ * src/user/make_core.h for the supported subset (no $(shell), $(call) or
+ * $(eval)).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -18,8 +21,91 @@
 #include "make_core.h"
 
 #define MAKE_FILE_MAX 32768
+#define MAKE_GLOB_MAX 64
 
 static char make_file_buf[MAKE_FILE_MAX + 1];
+
+static int make_read(void *ctx, const char *path, char *buf, int cap, int *len)
+{
+    (void)ctx;
+    long n = ut_read_file(path, buf, cap - 1);
+    if (n < 0)
+        return -1;
+    buf[n] = '\0';
+    *len = (int)n;
+    return 0;
+}
+
+/* Expand one simple wildcard pattern: DIR/NAME (order sorted by name). */
+static int make_glob(void *ctx, const char *pattern, char *out, int cap)
+{
+    (void)ctx;
+    out[0] = '\0';
+    const char *slash = NULL;
+    for (int i = 0; pattern[i]; i++)
+        if (pattern[i] == '/')
+            slash = &pattern[i];
+    char dir[UT_PATH_MAX];
+    const char *base = pattern;
+    int has_dir = 0;
+    if (slash) {
+        has_dir = 1;
+        int dl = (int)(slash - pattern);
+        if (dl == 0) {
+            mk_copy(dir, (int)sizeof dir, "/");
+        } else {
+            if (dl >= (int)sizeof dir)
+                return 0;
+            for (int i = 0; i < dl; i++)
+                dir[i] = pattern[i];
+            dir[dl] = '\0';
+        }
+        base = slash + 1;
+    } else {
+        mk_copy(dir, (int)sizeof dir, ".");
+    }
+    if (*base == '\0')
+        return 0;
+    char prev[WC_NAME_MAX];
+    int have_prev = 0;
+    int first = 1;
+    for (int count = 0; count < MAKE_GLOB_MAX; count++) {
+        char best[WC_NAME_MAX];
+        int found = 0;
+        struct wc_dirent de;
+        for (unsigned long i = 0; ; i++) {
+            if (wc_readdir(dir, i, &de) != 0)
+                break;
+            if (de.name[0] == '\0' || wc_streq(de.name, ".") ||
+                    wc_streq(de.name, ".."))
+                continue;
+            if (!mk_wild_match(base, de.name))
+                continue;
+            if (have_prev && mk_strcmp(de.name, prev) <= 0)
+                continue;
+            if (!found || mk_strcmp(de.name, best) < 0) {
+                mk_copy(best, (int)sizeof best, de.name);
+                found = 1;
+            }
+        }
+        if (!found)
+            break;
+        mk_copy(prev, (int)sizeof prev, best);
+        have_prev = 1;
+        char item[UT_PATH_MAX];
+        if (has_dir)
+            ut_join(item, (int)sizeof item, dir, best);
+        else
+            mk_copy(item, (int)sizeof item, best);
+        if (!first)
+            mk_append(out, cap, " ");
+        mk_append(out, cap, item);
+        first = 0;
+    }
+    return 0;
+}
+
+static const struct mk_host make_host = { NULL, make_read, make_glob };
 
 static void make_out(void *ctx, const char *s)
 {
@@ -137,7 +223,7 @@ void _start(int argc, char **argv)
     make_file_buf[n] = '\0';
 
     static struct make_db db;
-    int pr = mk_parse(&db, make_file_buf, (unsigned long)n);
+    int pr = mk_parse_host(&db, make_file_buf, (unsigned long)n, &make_host);
     if (pr != MAKE_OK) {
         ut_err("make: ");
         ut_err(makefile);

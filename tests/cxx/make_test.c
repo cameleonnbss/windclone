@@ -13,6 +13,7 @@
 #include <sys/wait.h>
 #include <utime.h>
 #include <time.h>
+#include <glob.h>
 
 #include "make_core.h"
 
@@ -486,6 +487,432 @@ static void test_real_project(void)
     (void)cleanup_rc;
 }
 
+/* ---- new 0.1.664 features: pattern rules, functions, conditionals, include,
+ * grouped targets (issue #106) ---- */
+struct fake_host {
+    const char *inc_name;
+    const char *inc_body;
+    char glob_out[256];
+};
+
+static int fh_read(void *ctx, const char *path, char *buf, int cap, int *len)
+{
+    struct fake_host *h = (struct fake_host *)ctx;
+    if (h->inc_name && strcmp(path, h->inc_name) == 0) {
+        int n = (int)strlen(h->inc_body);
+        if (n > cap - 1)
+            n = cap - 1;
+        memcpy(buf, h->inc_body, n);
+        buf[n] = '\0';
+        *len = n;
+        return 0;
+    }
+    return -1;
+}
+
+static int fh_glob(void *ctx, const char *pattern, char *out, int cap)
+{
+    struct fake_host *h = (struct fake_host *)ctx;
+    (void)pattern;
+    snprintf(out, (size_t)cap, "%s", h->glob_out);
+    return 0;
+}
+
+static int run_text_host(const char *text, const char *goal, struct fake *f,
+                         const struct mk_host *host, struct make_db *db)
+{
+    int pr = mk_parse_host(db, text, (unsigned long)strlen(text), host);
+    if (pr != MAKE_OK)
+        return pr;
+    struct make_io io;
+    io.ctx = f;
+    io.stat_fn = fake_stat;
+    io.run_fn = fake_run;
+    io.out_fn = cap_out;
+    io.err_fn = cap_err;
+    io.dry_run = 0;
+    const char *goals[1];
+    int ng = 0;
+    if (goal != NULL) {
+        goals[0] = goal;
+        ng = 1;
+    }
+    return mk_run(db, &io, goals, ng);
+}
+
+static void test_pattern_rules(void)
+{
+    struct fake f;
+    struct make_db db;
+    fake_reset(&f);
+    fake_add(&f, "main.c", 10);
+    fake_add(&f, "util.c", 10);
+    const char *mk =
+        "OBJS = main.o util.o\n"
+        "app: $(OBJS)\n"
+        "\t@cc -o $@ $^\n"
+        "%.o: %.c\n"
+        "\tcc -c $< -o $@ stem=$*\n";
+    int r = run_text_host(mk, NULL, &f, NULL, &db);
+    check(r == MAKE_OK, "pattern rule build ok");
+    check(strcmp(f.log,
+        "cc -c main.c -o main.o stem=main;"
+        "cc -c util.c -o util.o stem=util;"
+        "cc -o app main.o util.o;") == 0,
+        "pattern rule substitutes prerequisites and fills $*");
+
+    /* explicit rule wins over a pattern rule */
+    fake_reset(&f);
+    fake_add(&f, "main.c", 10);
+    const char *mk2 =
+        "main.o: main.c\n"
+        "\tcustom $< $@\n"
+        "%.o: %.c\n"
+        "\tgeneric $<\n";
+    r = run_text_host(mk2, "main.o", &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "custom main.c main.o;") == 0,
+          "explicit rule wins over pattern rule");
+
+    /* pattern rule skipped when its prerequisite cannot be made */
+    fake_reset(&f);
+    const char *mk3 =
+        "%.x: %.y\n"
+        "\ttool $< $@\n";
+    r = run_text_host(mk3, "a.x", &f, NULL, &db);
+    check(r == MAKE_ERR_NORULE && f.run_calls == 0,
+          "pattern rule with missing prerequisite is skipped");
+
+    /* chained implicit rules */
+    fake_reset(&f);
+    fake_add(&f, "foo.c", 10);
+    const char *mk4 =
+        "%.a: %.b\n"
+        "\tA $< $@\n"
+        "%.b: %.c\n"
+        "\tB $< $@ $*\n";
+    r = run_text_host(mk4, "foo.a", &f, NULL, &db);
+    check(r == MAKE_OK, "chained pattern rules build");
+    check(strcmp(f.log, "B foo.c foo.b foo;A foo.b foo.a;") == 0,
+          "chain builds intermediate then final target");
+}
+
+static void test_functions(void)
+{
+    struct make_db db;
+    const char *mk =
+        "SRCS = util.c main.c main.c\n"
+        "EMPTY =\n"
+        "F = -O2\n";
+    check(mk_parse(&db, mk, (unsigned long)strlen(mk)) == MAKE_OK,
+          "functions fixture parses");
+    char e[MK_VAL_MAX];
+    struct { const char *in; const char *want; } cases[] = {
+        { "$(subst .c,.o,a.c b.c)", "a.o b.o" },
+        { "$(patsubst %.c,%.o,$(SRCS))", "util.o main.o main.o" },
+        { "$(strip   a   b  )", "a b" },
+        { "$(findstring main,$(SRCS))", "main" },
+        { "$(findstring zzz,$(SRCS))", "" },
+        { "$(filter %.c,$(SRCS))", "util.c main.c main.c" },
+        { "$(filter-out main.c,$(SRCS))", "util.c" },
+        { "$(sort $(SRCS))", "main.c util.c" },
+        { "$(words $(SRCS))", "3" },
+        { "$(word 2,$(SRCS))", "main.c" },
+        { "$(firstword $(SRCS))", "util.c" },
+        { "$(lastword $(SRCS))", "main.c" },
+        { "$(dir src/a.c b.c)", "src/ ./" },
+        { "$(notdir src/a.c b.c)", "a.c b.c" },
+        { "$(suffix src/a.c b)", ".c" },
+        { "$(basename src/a.c b.c)", "src/a b" },
+        { "$(addprefix build/,$(SRCS))", "build/util.c build/main.c build/main.c" },
+        { "$(addsuffix .bak,a b)", "a.bak b.bak" },
+        { "$(join a b,1 2 3)", "a1 b2 3" },
+        { "$(if $(F),yes,no)", "yes" },
+        { "$(if $(EMPTY),yes,no)", "no" },
+        { "$(if $(EMPTY),yes)", "" },
+    };
+    int bad = 0;
+    for (unsigned long i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        int er = mk_expand(&db, cases[i].in, e, (int)sizeof e, NULL, NULL,
+                           NULL, 0, 0);
+        if (er != MAKE_OK || strcmp(e, cases[i].want) != 0) {
+            bad++;
+            printf("  formula %s -> '%s' want '%s'\n", cases[i].in, e,
+                   cases[i].want);
+        }
+    }
+    check(bad == 0, "all make functions produce expected output");
+
+    /* wildcard through the host callback */
+    struct fake_host h;
+    memset(&h, 0, sizeof h);
+    strcpy(h.glob_out, "a.c b.c");
+    struct mk_host host = { &h, fh_read, fh_glob };
+    check(mk_parse_host(&db, mk, (unsigned long)strlen(mk), &host) == MAKE_OK,
+          "handle global defs");
+    /* parser variables do not keep the host, mk_expand reads db->host */
+    check(mk_expand(&db, "$(wildcard *.c)", e, (int)sizeof e, NULL, NULL,
+                    NULL, 0, 0) == MAKE_OK && strcmp(e, "a.c b.c") == 0,
+          "wildcard lists files through the glob callback");
+    check(mk_expand(&db, "$(subst b,Z,$(wildcard *.c))", e, (int)sizeof e,
+                    NULL, NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "a.c Z.c") == 0,
+          "nested function call expands");
+}
+
+static void test_conditionals(void)
+{
+    struct fake f;
+    struct make_db db;
+    fake_reset(&f);
+    const char *mk =
+        "MK = gcc\n"
+        "ifeq ($(MK),gcc)\n"
+        "CC = gcc\n"
+        "else\n"
+        "CC = clang\n"
+        "endif\n"
+        "ifdef DEBUG\n"
+        "FLAGS = -g\n"
+        "else\n"
+        "FLAGS = -O2\n"
+        "endif\n"
+        "ifneq '1' '2'\n"
+        "NEST = yes\n"
+        "endif\n"
+        "ifeq (a,b)\n"
+        "\techo must-not-run\n"
+        "endif\n"
+        "all:\n"
+        "\techo $(CC) $(FLAGS) $(NEST)\n";
+    int r = run_text_host(mk, NULL, &f, NULL, &db);
+    check(r == MAKE_OK, "conditionals parse");
+    check(strcmp(f.log, "echo gcc -O2 yes;") == 0,
+          "ifeq/else/ifdef/ifneq pick the right branch");
+
+    /* nested conditionals */
+    fake_reset(&f);
+    const char *mk2 =
+        "A = 1\n"
+        "ifeq ($(A),1)\n"
+        "  ifeq ($(A),2)\n"
+        "    R = no\n"
+        "  else\n"
+        "    R = ok\n"
+        "  endif\n"
+        "else\n"
+        "  R = bad\n"
+        "endif\n"
+        "all:\n"
+        "\techo $(R)\n";
+    r = run_text_host(mk2, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo ok;") == 0,
+          "nested ifeq/else resolves the inner branch");
+
+    /* undefined variable in ifdef takes the else branch */
+    fake_reset(&f);
+    const char *mk3 =
+        "ifdef NOPE\n"
+        "V = set\n"
+        "else\n"
+        "V = unset\n"
+        "endif\n"
+        "all:\n"
+        "\techo $(V)\n";
+    r = run_text_host(mk3, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo unset;") == 0,
+          "ifdef on an undefined variable is false");
+
+    const char *bad1 = "else\nall:\n\techo hi\n";
+    check(mk_parse(&db, bad1, (unsigned long)strlen(bad1)) == MAKE_ERR_SYNTAX &&
+          strstr(db.err, "else without if") != NULL,
+          "else without if rejected");
+    const char *bad2 = "endif\n";
+    check(mk_parse(&db, bad2, (unsigned long)strlen(bad2)) == MAKE_ERR_SYNTAX &&
+          strstr(db.err, "endif without if") != NULL,
+          "endif without if rejected");
+    const char *bad3 = "ifeq (a,a)\nall:\n\techo hi\n";
+    check(mk_parse(&db, bad3, (unsigned long)strlen(bad3)) == MAKE_ERR_SYNTAX &&
+          strstr(db.err, "missing endif") != NULL,
+          "missing endif rejected");
+}
+
+static void test_include_and_wildcard(void)
+{
+    struct fake f;
+    struct fake_host h;
+    struct make_db db;
+    memset(&h, 0, sizeof h);
+    h.inc_name = "inc.mk";
+    h.inc_body = "EXTRA = inc.o\n";
+    strcpy(h.glob_out, "a.c b.c");
+    struct mk_host host = { &h, fh_read, fh_glob };
+    fake_reset(&f);
+    const char *mk =
+        "include inc.mk\n"
+        "SRCS := $(wildcard *.c)\n"
+        "OBJS := $(patsubst %.c,%.o,$(SRCS))\n"
+        "all:\n"
+        "\techo $(EXTRA) $(SRCS) $(OBJS)\n";
+    int r = run_text_host(mk, NULL, &f, &host, &db);
+    check(r == MAKE_OK, "include + wildcard parse");
+    check(strcmp(f.log, "echo inc.o a.c b.c a.o b.o;") == 0,
+          "include, wildcard and patsubst combine");
+
+    fake_reset(&f);
+    const char *mk2 = "include missing.mk\nall:\n\techo hi\n";
+    r = run_text_host(mk2, NULL, &f, &host, &db);
+    check(r == MAKE_ERR_SYNTAX && strstr(db.err, "included") != NULL,
+          "missing include is an error");
+
+    fake_reset(&f);
+    const char *mk3 = "-include missing.mk\nall:\n\techo ok\n";
+    r = run_text_host(mk3, NULL, &f, &host, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo ok;") == 0,
+          "-include ignores a missing file");
+
+    /* include cycle is bounded by the depth limit */
+    h.inc_name = "loop.mk";
+    h.inc_body = "include loop.mk\n";
+    fake_reset(&f);
+    const char *mk4 = "include loop.mk\nall:\n\techo hi\n";
+    r = run_text_host(mk4, NULL, &f, &host, &db);
+    check(r == MAKE_ERR_SYNTAX && strstr(db.err, "nested") != NULL,
+          "recursive include is rejected at the depth limit");
+}
+
+static void test_grouped_targets(void)
+{
+    struct fake f;
+    struct make_db db;
+    fake_reset(&f);
+    fake_add(&f, "src", 10);
+    const char *mk =
+        "all: a b\n"
+        "a b &: src\n"
+        "\techo build $@ from $<\n";
+    int r = run_text_host(mk, NULL, &f, NULL, &db);
+    check(r == MAKE_OK, "grouped target build ok");
+    check(strcmp(f.log, "echo build a from src;") == 0 && f.run_calls == 1,
+          "grouped targets run the recipe once for all members");
+}
+
+static int rh_read(void *ctx, const char *path, char *buf, int cap, int *len)
+{
+    (void)ctx;
+    FILE *fp = fopen(path, "rb");
+    if (!fp)
+        return -1;
+    size_t n = fread(buf, 1, (size_t)(cap - 1), fp);
+    fclose(fp);
+    buf[n] = '\0';
+    *len = (int)n;
+    return 0;
+}
+
+static int rh_glob(void *ctx, const char *pattern, char *out, int cap)
+{
+    (void)ctx;
+    out[0] = '\0';
+    glob_t g;
+    int hit = 0;
+    if (glob(pattern, 0, NULL, &g) == 0) {
+        for (size_t i = 0; i < g.gl_pathc; i++) {
+            if (strchr(g.gl_pathv[i], '/') != NULL)
+                continue;
+            if (hit + (int)strlen(out) + 2 > cap)
+                break;
+            if (hit)
+                strcat(out, " ");
+            strcat(out, g.gl_pathv[i]);
+            hit++;
+        }
+    }
+    globfree(&g);
+    return 0;
+}
+
+static void test_real_pattern_project(void)
+{
+    char dir[] = "/tmp/wc_make_pat_XXXXXX";
+    if (!mkdtemp(dir)) {
+        perror("mkdtemp");
+        exit(1);
+    }
+    char cwd[1024];
+    if (!getcwd(cwd, sizeof cwd)) {
+        perror("getcwd");
+        exit(1);
+    }
+    char path[1200];
+    snprintf(path, sizeof path, "%s/config.mk", dir);
+    write_text(path, "CFLAGS_EXTRA := -Wall -Wextra\nMODE := real\n");
+    snprintf(path, sizeof path, "%s/msg.c", dir);
+    write_text(path, "const char *msg(void) { return \"ok\"; }\n");
+    snprintf(path, sizeof path, "%s/main.c", dir);
+    write_text(path,
+        "const char *msg(void);\n"
+        "int main(void) { return msg()[0] == 'o' ? 0 : 1; }\n");
+    const char *mk =
+        "include config.mk\n"
+        "CC = gcc\n"
+        "ifeq ($(CC),gcc)\n"
+        "CFLAGS = -O0 $(CFLAGS_EXTRA)\n"
+        "else\n"
+        "CFLAGS = -O0\n"
+        "endif\n"
+        "SRCS := $(wildcard *.c)\n"
+        "OBJS := $(SRCS:.c=.o)\n"
+        "all: prog\n"
+        "prog: $(OBJS)\n"
+        "\t$(CC) $(CFLAGS) -o $@ $^\n"
+        "%.o: %.c\n"
+        "\t$(CC) $(CFLAGS) -c $< -o $@\n"
+        ".PHONY: all\n";
+    snprintf(path, sizeof path, "%s/Makefile", dir);
+    write_text(path, mk);
+    if (chdir(dir) != 0) {
+        perror("chdir");
+        exit(1);
+    }
+    struct real_env e;
+    memset(&e, 0, sizeof e);
+    struct make_db db;
+    struct mk_host rhost = { NULL, rh_read, rh_glob };
+    int pr = mk_parse_host(&db, mk, (unsigned long)strlen(mk), &rhost);
+    check(pr == MAKE_OK, "pattern project parses");
+    struct make_io io;
+    io.ctx = &e;
+    io.stat_fn = real_stat;
+    io.run_fn = real_run;
+    io.out_fn = real_out;
+    io.err_fn = real_err;
+    io.dry_run = 0;
+    int r = mk_run(&db, &io, NULL, 0);
+    check(r == MAKE_OK, "pattern project builds through gcc");
+    if (r != MAKE_OK)
+        printf("  pattern build err: %s\n", e.err);
+    check(strstr(e.log, "gcc -O0 -Wall -Wextra -c main.c -o main.o;") != NULL,
+          "pattern rule compiled main.c with conditional flags");
+    check(strstr(e.log, "gcc -O0 -Wall -Wextra -c msg.c -o msg.o;") != NULL,
+          "wildcard source list drove the pattern rule");
+    check(access("prog", X_OK) == 0 && system("./prog") == 0,
+          "pattern project produced a working executable");
+    /* second run is up to date */
+    memset(&e, 0, sizeof e);
+    const char *goal[1] = { "prog" };
+    r = mk_run(&db, &io, goal, 1);
+    check(r == MAKE_OK && e.log[0] == '\0',
+          "pattern project second run does nothing");
+    if (chdir(cwd) != 0) {
+        perror("chdir back");
+        exit(1);
+    }
+    char rmcmd[1300];
+    snprintf(rmcmd, sizeof rmcmd, "rm -rf '%s'", dir);
+    int cleanup_rc = system(rmcmd);
+    (void)cleanup_rc;
+}
+
 int main(void)
 {
     test_parse_and_build();
@@ -494,6 +921,12 @@ int main(void)
     test_missing_and_cycle();
     test_dry_run_and_syntax();
     test_real_project();
+    test_pattern_rules();
+    test_functions();
+    test_conditionals();
+    test_include_and_wildcard();
+    test_grouped_targets();
+    test_real_pattern_project();
     printf("make_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }
