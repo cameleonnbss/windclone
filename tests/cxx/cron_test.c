@@ -258,6 +258,116 @@ static void test_weekday(void)
           "invalid inputs handled");
 }
 
+static void test_names_and_percent(void)
+{
+    struct cron_table t;
+    const char *mk =
+        "0 0 1 jan * winter\n"
+        "30 8 * * mon-fri work\n"
+        "0 0 * dec * yule\n"
+        "0 0 * jan-mar * spring\n"
+        "0 0 * * TUE/2 odd\n";
+    check(parse(mk, &t) == 0 && t.count == 5, "named fields parse");
+    check(cron_job_match(&t.jobs[0], 0, 0, 1, 1, 3) == 1, "jan matches month 1");
+    check(cron_job_match(&t.jobs[0], 0, 0, 1, 2, 3) == 0,
+          "jan rejects month 2");
+    check(cron_job_match(&t.jobs[1], 30, 8, 14, 6, 1) == 1,
+          "mon-fri matches Monday");
+    check(cron_job_match(&t.jobs[1], 30, 8, 18, 6, 5) == 1,
+          "mon-fri matches Friday");
+    check(cron_job_match(&t.jobs[1], 30, 8, 19, 6, 6) == 0,
+          "mon-fri rejects Saturday");
+    check(cron_job_match(&t.jobs[1], 30, 8, 20, 6, 0) == 0,
+          "mon-fri rejects Sunday");
+    check(cron_job_match(&t.jobs[2], 0, 0, 25, 12, 5) == 1,
+          "dec (upper) matches month 12");
+    check(cron_job_match(&t.jobs[3], 0, 0, 1, 2, 1) == 1,
+          "jan-mar matches February");
+    check(cron_job_match(&t.jobs[3], 0, 0, 1, 4, 1) == 0,
+          "jan-mar rejects April");
+    check(cron_job_match(&t.jobs[4], 0, 0, 1, 1, 2) == 1,
+          "tue/2 matches Tuesday");
+    check(cron_job_match(&t.jobs[4], 0, 0, 1, 1, 4) == 1,
+          "tue/2 matches Thursday");
+    check(cron_job_match(&t.jobs[4], 0, 0, 1, 1, 3) == 0,
+          "tue/2 rejects Wednesday");
+
+    check(parse("0 0 * foo * x\n", &t) != 0 &&
+          strstr(t.err, "month") != NULL, "invalid month name rejected");
+    check(parse("0 0 * * xyz x\n", &t) != 0 &&
+          strstr(t.err, "day-of-week") != NULL,
+          "invalid weekday name rejected");
+    check(parse("0 0 * janx * x\n", &t) != 0, "four-letter name rejected");
+    check(parse("0 0 * * sunday x\n", &t) != 0, "full weekday name rejected");
+    check(parse("0 0 mon * * x\n", &t) != 0, "weekday name in dom rejected");
+    check(parse("0 0 * * sun x\n", &t) == 0, "sun accepted in dow");
+
+    /* % translation: ends the command, starts stdin, \% is literal */
+    const char *pmk =
+        "0 0 * * * cat > out % line1%line2\n"
+        "0 0 * * * echo 100\\% done\n"
+        "0 0 * * * printf hi%first\n"
+        "0 0 * * * echo plain\n";
+    check(parse(pmk, &t) == 0 && t.count == 4, "percent table parses");
+    check(strcmp(t.jobs[0].command, "cat > out") == 0 &&
+          strcmp(t.jobs[0].cron_stdin, "line1\nline2") == 0,
+          "% splits command and stdin with newlines");
+    check(strcmp(t.jobs[1].command, "echo 100% done") == 0 &&
+          t.jobs[1].cron_stdin[0] == '\0',
+          "backslash-percent is a literal percent");
+    check(strcmp(t.jobs[2].command, "printf hi") == 0 &&
+          strcmp(t.jobs[2].cron_stdin, "first") == 0,
+          "stdin single line");
+    check(strcmp(t.jobs[3].command, "echo plain") == 0 &&
+          t.jobs[3].cron_stdin[0] == '\0', "no percent leaves stdin empty");
+}
+
+static void test_env_variables(void)
+{
+    struct cron_table t;
+    const char *mk =
+        "SHELL=/bin/sh\n"
+        "PATH=/bin:/usr/bin\n"
+        " GREETING = \"hello world\"  \n"
+        "EMPTY=\n"
+        "SINGLE='a b'\n"
+        "0 0 * * * echo job\n";
+    check(parse(mk, &t) == 0 && t.count == 1, "env table parses");
+    check(t.env_count == 5, "five env variables stored");
+    check(strcmp(t.env[0].name, "SHELL") == 0 &&
+          strcmp(t.env[0].value, "/bin/sh") == 0, "SHELL stored");
+    check(strcmp(t.env[1].name, "PATH") == 0 &&
+          strcmp(t.env[1].value, "/bin:/usr/bin") == 0, "PATH stored");
+    check(strcmp(t.env[2].name, "GREETING") == 0 &&
+          strcmp(t.env[2].value, "hello world") == 0,
+          "spaces and double quotes handled");
+    check(strcmp(t.env[3].name, "EMPTY") == 0 &&
+          strcmp(t.env[3].value, "") == 0, "empty value stored");
+    check(strcmp(t.env[4].name, "SINGLE") == 0 &&
+          strcmp(t.env[4].value, "a b") == 0, "single quotes handled");
+
+    char buf[2048];
+    buf[0] = '\0';
+    for (int i = 0; i < 17; i++) {
+        char line[32];
+        snprintf(line, sizeof line, "V%d=x\n", i);
+        strcat(buf, line);
+    }
+    check(parse(buf, &t) != 0 &&
+          strstr(t.err, "too many environment") != NULL,
+          "too many env variables rejected");
+    check(parse("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567=x\n", &t) != 0 &&
+          strstr(t.err, "environment name too long") != NULL,
+          "env name too long rejected");
+    strcpy(buf, "BIG=");
+    for (int i = 0; i < 130; i++)
+        strcat(buf, "x");
+    strcat(buf, "\n");
+    check(parse(buf, &t) != 0 &&
+          strstr(t.err, "environment value too long") != NULL,
+          "env value too long rejected");
+}
+
 int main(void)
 {
     test_parse_sample();
@@ -266,6 +376,8 @@ int main(void)
     test_macros_and_reboot();
     test_parse_errors();
     test_weekday();
+    test_names_and_percent();
+    test_env_variables();
     printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

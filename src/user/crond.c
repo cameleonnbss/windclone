@@ -14,8 +14,12 @@
  *
  * It sleeps through wc_sleep until the next minute boundary and never blocks
  * the scheduler; each command is waited for before moving on to the next job
- * (jobs run sequentially).  Limits: see src/user/cron_core.h (24 jobs,
- * commands up to 192 bytes, crontab up to 8 KiB).
+ * (jobs run sequentially).  NAME=VALUE lines of the crontab are exported in
+ * the environment of each job (then unset).  An unescaped `%` in a command
+ * starts the stdin text, fed to the shell through /tmp/.cron-stdin.  Limits:
+ * see src/user/cron_core.h (24 jobs, 16 environment variables, commands up
+ * to 192 bytes, crontab up to 8 KiB); CRON_TZ is not used for scheduling
+ * (jobs match the CMOS local clock).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -109,25 +113,49 @@ static void cron_log(const char *line)
     wc_close(fd);
 }
 
-static int shell_run(const char *cmd)
+/* Run one job command through /bin/sh -c.  When the crontab command had an
+ * unescaped %, the stdin text was stored in cron_stdin: it is written to a
+ * temporary file and the command runs inside a brace group redirected from
+ * that file, so every line of the command sees the same stdin. */
+static int shell_run(const struct cron_job *j)
 {
-    char copy[CRON_CMD_MAX];
-    int n = 0;
-    while (cmd[n] && n < (int)sizeof copy - 1) {
-        copy[n] = cmd[n];
-        n++;
+    char copy[CRON_CMD_MAX + 64];
+    const char *stdin_path = "/tmp/.cron-stdin";
+    int has_stdin = j->cron_stdin[0] != '\0';
+    if (has_stdin) {
+        long sf = wc_open_flags(stdin_path, WC_O_WRONLY | WC_O_CREAT |
+                                             WC_O_TRUNC);
+        if (sf < 0)
+            return 127;
+        int sl = (int)wc_strlen(j->cron_stdin);
+        int wr = ut_write_all(sf, j->cron_stdin, sl);
+        wc_close(sf);
+        if (wr != 0) {
+            wc_unlink(stdin_path);
+            return 127;
+        }
+        ca(copy, (int)sizeof copy, "{ ");
+        ca(copy, (int)sizeof copy, j->command);
+        ca(copy, (int)sizeof copy, "\n} < ");
+        ca(copy, (int)sizeof copy, stdin_path);
+    } else {
+        ca(copy, (int)sizeof copy, j->command);
     }
-    copy[n] = '\0';
     char *av[4];
     av[0] = (char *)"sh";
     av[1] = (char *)"-c";
     av[2] = copy;
     av[3] = NULL;
     long pid = wc_spawn_args("/bin/sh", 3, av);
-    if (pid < 0)
+    if (pid < 0) {
+        if (has_stdin)
+            wc_unlink(stdin_path);
         return 127;
+    }
     int code = 0;
     long r = wc_waitpid(pid, &code, 0);
+    if (has_stdin)
+        wc_unlink(stdin_path);
     if (r < 0)
         return 128;
     if (code < 0)
@@ -135,12 +163,17 @@ static int shell_run(const char *cmd)
     return code & 0xFF;
 }
 
-static void cron_run_job(const struct wc_rtc *t, const struct cron_job *j,
-                         int reboot, int dry_run)
+static void cron_run_job(const struct wc_rtc *t, const struct cron_table *tab,
+                         const struct cron_job *j, int reboot, int dry_run)
 {
     int code = 0;
+    /* crontab NAME=VALUE lines are exported to the job environment. */
+    for (int e = 0; e < tab->env_count; e++)
+        (void)wc_setenv(tab->env[e].name, tab->env[e].value);
     if (!dry_run)
-        code = shell_run(j->command);
+        code = shell_run(j);
+    for (int e = 0; e < tab->env_count; e++)
+        (void)wc_setenv(tab->env[e].name, 0);
     char line[CRON_LINE_BUF];
     line[0] = '\0';
     cron_append_ts(line, (int)sizeof line, t);
@@ -148,6 +181,8 @@ static void cron_run_job(const struct wc_rtc *t, const struct cron_job *j,
         ca(line, (int)sizeof line, "@reboot ");
     ca(line, (int)sizeof line, "CMD ");
     ca(line, (int)sizeof line, j->command);
+    if (j->cron_stdin[0] != '\0')
+        ca(line, (int)sizeof line, " [stdin]");
     if (dry_run) {
         ca(line, (int)sizeof line, " -> dry-run\n");
     } else {
@@ -238,7 +273,7 @@ void _start(int argc, char **argv)
                     reboot_done = 1;
                     for (int j = 0; j < tab.count; j++) {
                         if (cron_job_reboot(&tab.jobs[j]))
-                            cron_run_job(&t, &tab.jobs[j], 1, dry_run);
+                            cron_run_job(&t, &tab, &tab.jobs[j], 1, dry_run);
                     }
                 }
                 int wd = cron_weekday(day, mon, year);
@@ -249,7 +284,7 @@ void _start(int argc, char **argv)
                         continue;
                     if (cron_job_match(&tab.jobs[j], minute, hour, day, mon,
                                        wd))
-                        cron_run_job(&t, &tab.jobs[j], 0, dry_run);
+                        cron_run_job(&t, &tab, &tab.jobs[j], 0, dry_run);
                 }
             } else {
                 if (!cron_streq(err, last_err)) {

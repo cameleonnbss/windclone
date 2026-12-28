@@ -4,9 +4,16 @@
  *   minute hour day-of-month month day-of-week command
  * with `*`, comma lists, ranges a-b, steps /n, numeric bounds
  * (minute 0-59, hour 0-23, day 1-31, month 1-12, weekday 0-7 where 7=Sunday),
- * `#` comments, blank lines, NAME=VALUE environment lines (ignored by this
- * minimal engine) and the macros @reboot, @hourly, @daily, @midnight,
- * @weekly, @monthly, @yearly/@annually.
+ * month names jan..dec and weekday names sun..sat (case-insensitive) in the
+ * month and day-of-week fields (0.1.665), `#` comments, blank lines,
+ * NAME=VALUE environment lines stored in the table and passed to the job
+ * commands, and the macros @reboot, @hourly, @daily, @midnight, @weekly,
+ * @monthly, @yearly/@annually.
+ *
+ * Command translation (POSIX cron, 0.1.665): an unescaped `%` ends the shell
+ * command and starts the standard input text (additional `%` in that text
+ * become newlines); `\%` is a literal percent sign.  The shell command is in
+ * job->command, the stdin text in job->cron_stdin.
  *
  * Day-of-month and day-of-week follow the usual cron rule: when both are
  * restricted a job matches if EITHER matches; when one is `*` only the other
@@ -23,6 +30,9 @@
 #define CRON_CMD_MAX        192
 #define CRON_LINE_MAX       256
 #define CRON_ERR_MAX        128
+#define CRON_MAX_ENV        16
+#define CRON_ENV_NAME       32
+#define CRON_ENV_VAL        128
 
 struct cron_job {
     char minute[CRON_FIELD_MAX];
@@ -31,13 +41,21 @@ struct cron_job {
     char mon[CRON_FIELD_MAX];
     char dow[CRON_FIELD_MAX];
     char command[CRON_CMD_MAX];
+    char cron_stdin[CRON_CMD_MAX];
     int line;
     int reboot;
+};
+
+struct cron_env {
+    char name[CRON_ENV_NAME];
+    char value[CRON_ENV_VAL];
 };
 
 struct cron_table {
     struct cron_job jobs[CRON_MAX_JOBS];
     int count;
+    struct cron_env env[CRON_MAX_ENV];
+    int env_count;
     int err_line;
     char err[CRON_ERR_MAX];
 };
@@ -77,6 +95,7 @@ static inline void cron_seterr(struct cron_table *t, int line, const char *msg)
 static inline void cron_init(struct cron_table *t)
 {
     t->count = 0;
+    t->env_count = 0;
     t->err_line = 0;
     t->err[0] = '\0';
 }
@@ -100,6 +119,67 @@ static inline int cron_num(const char **pp, int *out)
     return 0;
 }
 
+static inline int cron_alpha(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+static inline int cron_lower(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+}
+
+/* Month name (jan..dec -> 1..12) or weekday name (sun..sat -> 0..6), three
+ * letters, case-insensitive, not followed by another letter.  Returns -1 if
+ * the text is not a name valid for this field. */
+static inline int cron_name_to_num(const char **pp, int min, int max)
+{
+    static const char months[] =
+        "janfebmaraprmayjunjulaugsepoctnovdec";
+    static const char days[] = "sunmontuewedthufrisat";
+    const char *p = *pp;
+    if (!cron_alpha(p[0]) || !cron_alpha(p[1]) || !cron_alpha(p[2]))
+        return -1;
+    if (cron_alpha(p[3]))
+        return -1;
+    int found = -1;
+    if (min == 1 && max == 12) {
+        for (int i = 0; i < 12; i++) {
+            if (cron_lower(p[0]) == months[i * 3] &&
+                cron_lower(p[1]) == months[i * 3 + 1] &&
+                cron_lower(p[2]) == months[i * 3 + 2]) {
+                found = i + 1;
+                break;
+            }
+        }
+    } else if (min == 0 && max == 7) {
+        for (int i = 0; i < 7; i++) {
+            if (cron_lower(p[0]) == days[i * 3] &&
+                cron_lower(p[1]) == days[i * 3 + 1] &&
+                cron_lower(p[2]) == days[i * 3 + 2]) {
+                found = i;
+                break;
+            }
+        }
+    }
+    if (found >= 0)
+        *pp = p + 3;
+    return found;
+}
+
+/* One value: decimal number or (for month / day-of-week fields) a name. */
+static inline int cron_value(const char **pp, int min, int max, int *out)
+{
+    if (cron_alpha(**pp)) {
+        int v = cron_name_to_num(pp, min, max);
+        if (v < 0)
+            return -1;
+        *out = v;
+        return 0;
+    }
+    return cron_num(pp, out);
+}
+
 /* Evaluate one field against val in [min,max].
  * Returns 1 if it matches, 0 if not; sets *ok to 0 on a syntax/bound error. */
 static inline int cron_field_match(const char *field, int val, int min, int max,
@@ -114,23 +194,25 @@ static inline int cron_field_match(const char *field, int val, int min, int max,
     int matched = 0;
     for (;;) {
         int a, b, step = 1;
+        int open_range = 0;
         if (*p == '*') {
             a = min;
             b = max;
             p++;
         } else {
-            if (cron_num(&p, &a) != 0) {
+            if (cron_value(&p, min, max, &a) != 0) {
                 *ok = 0;
                 return 0;
             }
             if (*p == '-') {
                 p++;
-                if (cron_num(&p, &b) != 0) {
+                if (cron_value(&p, min, max, &b) != 0) {
                     *ok = 0;
                     return 0;
                 }
             } else {
                 b = a;
+                open_range = 1;
             }
         }
         if (*p == '/') {
@@ -139,6 +221,9 @@ static inline int cron_field_match(const char *field, int val, int min, int max,
                 *ok = 0;
                 return 0;
             }
+            /* Vixie cron: "N/step" without a range runs from N to max. */
+            if (open_range)
+                b = max;
         }
         if (a < min || a > max || b < min || b > max || a > b) {
             *ok = 0;
@@ -253,17 +338,59 @@ static inline int cron_parse(const char *text, unsigned long len,
         /* NAME=VALUE environment assignment: no whitespace before '=' and
          * the name starts with a letter or '_'. */
         int is_env = 0;
+        int env_name_len = 0;
+        int env_eq = 0;
         if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || *p == '_') {
             int i = 0;
             while ((p[i] >= 'A' && p[i] <= 'Z') ||
                    (p[i] >= 'a' && p[i] <= 'z') ||
                    (p[i] >= '0' && p[i] <= '9') || p[i] == '_')
                 i++;
-            if (p[i] == '=')
+            int j = i;
+            while (p[j] == ' ' || p[j] == '\t')
+                j++;
+            if (p[j] == '=') {
                 is_env = 1;
+                env_name_len = i;
+                env_eq = j;
+            }
         }
-        if (is_env)
+        if (is_env) {
+            char *eqp = p + env_eq;
+            if (env_name_len >= CRON_ENV_NAME) {
+                cron_seterr(t, line_no, "environment name too long");
+                return -1;
+            }
+            p[env_name_len] = '\0';
+            if (t->env_count >= CRON_MAX_ENV) {
+                cron_seterr(t, line_no, "too many environment variables");
+                return -1;
+            }
+            *eqp = '\0';
+            char *vp = eqp + 1;
+            while (*vp == ' ' || *vp == '\t')
+                vp++;
+            int vl = 0;
+            while (vp[vl])
+                vl++;
+            while (vl > 0 && cron_isspace(vp[vl - 1]))
+                vl--;
+            if (vl >= 2 && ((vp[0] == '"' && vp[vl - 1] == '"') ||
+                            (vp[0] == '\'' && vp[vl - 1] == '\''))) {
+                vp++;
+                vl -= 2;
+            }
+            if (vl >= CRON_ENV_VAL) {
+                cron_seterr(t, line_no, "environment value too long");
+                return -1;
+            }
+            struct cron_env *ev = &t->env[t->env_count++];
+            cron_copy(ev->name, (int)sizeof ev->name, p);
+            for (int k = 0; k < vl; k++)
+                ev->value[k] = vp[k];
+            ev->value[vl] = '\0';
             continue;
+        }
 
         if (t->count >= CRON_MAX_JOBS) {
             cron_seterr(t, line_no, "too many jobs");
@@ -273,6 +400,7 @@ static inline int cron_parse(const char *text, unsigned long len,
         j->line = line_no;
         j->reboot = 0;
         j->command[0] = '\0';
+        j->cron_stdin[0] = '\0';
         j->minute[0] = j->hour[0] = j->dom[0] = j->mon[0] = j->dow[0] = '\0';
 
         char *cmd_start = 0;
@@ -391,7 +519,45 @@ static inline int cron_parse(const char *text, unsigned long len,
             cron_seterr(t, line_no, "command too long");
             return -1;
         }
-        cron_copy(j->command, CRON_CMD_MAX, cmd_start);
+        /* POSIX cron: unescaped % ends the command and starts stdin (further
+         * % in the stdin text become newlines); \% is a literal percent. */
+        int out = 0, si = 0, in_stdin = 0;
+        for (int k = 0; k < cl; k++) {
+            char c = cmd_start[k];
+            if (c == '\\' && cmd_start[k + 1] == '%') {
+                if (in_stdin) {
+                    if (si < CRON_CMD_MAX - 1)
+                        j->cron_stdin[si++] = '%';
+                } else {
+                    if (out < CRON_CMD_MAX - 1)
+                        j->command[out++] = '%';
+                }
+                k++;
+                continue;
+            }
+            if (c == '%') {
+                if (!in_stdin) {
+                    in_stdin = 1;
+                    /* skip blanks between the command and its stdin text */
+                    while (cmd_start[k + 1] == ' ' ||
+                           cmd_start[k + 1] == '\t')
+                        k++;
+                } else if (si < CRON_CMD_MAX - 1) {
+                    j->cron_stdin[si++] = '\n';
+                }
+                continue;
+            }
+            if (in_stdin) {
+                if (si < CRON_CMD_MAX - 1)
+                    j->cron_stdin[si++] = c;
+            } else if (out < CRON_CMD_MAX - 1) {
+                j->command[out++] = c;
+            }
+        }
+        while (out > 0 && cron_isspace(j->command[out - 1]))
+            out--;
+        j->command[out] = '\0';
+        j->cron_stdin[si] = '\0';
         t->count++;
     }
     return 0;
