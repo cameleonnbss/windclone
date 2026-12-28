@@ -9496,18 +9496,31 @@ int desktop_key_char(int ch)
             }
             if (!explorer_typing_inst(ei)) {
                 static int ex_csi = 0;
-                if (ex_csi == 0 && ch == 27) { ex_csi = 1; return 1; }
-                if (ex_csi == 1) {
+                if (ex_csi == 0) {
+                    if (ch == 27) { ex_csi = 1; return 1; }
+                } else if (ex_csi == 1) {
                     if (ch == '[') { ex_csi = 2; return 1; }
                     ex_csi = 0;
-                } else if (ex_csi == 2) {
-                    ex_csi = 0;
-                    if (ch == 'A' || ch == 'B' || ch == 'C' || ch == 'D' || ch == '\n') {
+                } else {
+                    /* ex_csi 2: right after "ESC [", 3: inside the numeric
+                     * parameters. Shift/Ctrl+arrow arrive as ESC [ 1 ; 2 B
+                     * and friends; the modifier itself is still held in
+                     * keyboard_shift_down()/keyboard_ctrl_down(). */
+                    if (ch == 'A' || ch == 'B' || ch == 'C' || ch == 'D') {
+                        ex_csi = 0;
                         explorer_tree_key_inst(ei, ch);
                         painted_once = 0;
                         return 1;
                     }
-                } else if (ch == '\n') {
+                    /* Parameter bytes ("1;5", "1;2", ...) lead to the final
+                     * A/B/C/D byte which selects the arrow key. */
+                    if ((ch >= '0' && ch <= '9') || ch == ';') {
+                        ex_csi = 3;
+                        return 1;
+                    }
+                    ex_csi = 0;
+                }
+                if (ex_csi == 0 && ch == '\n') {
                     if (explorer_tree_key_inst(ei, ch)) { painted_once = 0; return 1; }
                 }
             }
@@ -9519,6 +9532,7 @@ int desktop_key_char(int ch)
             else if (ch == 14) explorer_new_folder_inst(ei); /* Ctrl+Shift+N */
             else if (ch == 16) explorer_toggle_details_inst(ei); /* Ctrl+Shift+P */
             else if (ch == 8 || ch == 127) explorer_go_parent_inst(ei); /* Backspace */
+            else if (ch == ' ') explorer_key_inst(ei, ch); /* Espace: cocher/decocher la ligne */
             else r = 0;
             if (r) {
                 if (explorer_take_close(ei)) close_window(fid);

@@ -408,29 +408,43 @@ static const struct ex_alias {
     { "Corbeille", "$Recycle.Bin" },
 };
 #define EX_ALIAS_N ((int)(sizeof ex_aliases / sizeof ex_aliases[0]))
-/* Left navigation pane. Bureau, Dossiers and Corbeille are the three fixed
- * destinations asked for; the familiar quick-access folders stay below. */
-#define EX_NAV_N 8
-#define EX_NAV_H 30
+/* Left navigation pane, Windows 11 order: Accueil, the Quick access folders,
+ * Ce PC and the Recycle Bin. Each entry is a real destination. */
+#define EX_NAV_N 9
+#define EX_NAV_H 24
 static const struct ex_nav_item {
     const char *key;
     const char *label;
     const char *path;
     enum wc_icon icon;
 } ex_nav[EX_NAV_N] = {
-    { "desktop",    "Bureau",         "Bureau",    WC_ICON_DESKTOP   },
-    { "folders",    "Dossiers",       "",          WC_ICON_FOLDER    },
-    { "recycle_bin","Corbeille",      "Corbeille", WC_ICON_TRASH     },
-    { "documents",  "Documents",      "docs",      WC_ICON_DOCUMENTS },
-    { "downloads",  "Téléchargements","tmp",       WC_ICON_DOWNLOAD  },
-    { "pictures",   "Images",         "Images",    WC_ICON_PICTURES  },
-    { "music",      "Musique",        "Musique",   WC_ICON_FILE_AUDIO },
-        { "videos",    "Vidéos",         "Vidéos",    WC_ICON_FILE_VIDEO },
+    { "home",       "Accueil",         "recent",   WC_ICON_CLOCK     },
+    { "desktop",    "Bureau",          "Bureau",   WC_ICON_DESKTOP   },
+    { "documents",  "Documents",       "docs",     WC_ICON_DOCUMENTS },
+    { "downloads",  "Téléchargements", "tmp",      WC_ICON_DOWNLOAD  },
+    { "pictures",   "Images",          "Images",   WC_ICON_PICTURES  },
+    { "music",      "Musique",         "Musique",  WC_ICON_FILE_AUDIO },
+    { "videos",     "Vidéos",          "Vidéos",   WC_ICON_FILE_VIDEO },
+    { "pc",         "Ce PC",           "",         WC_ICON_PC        },
+    { "recycle_bin","Corbeille",       "Corbeille",WC_ICON_TRASH     },
 };
+
+/* Geometry of the navigation pane. "Accueil" sits alone at the top; the
+ * "Acces rapide" header and every other row start below it. Rows are indexed
+ * by position in ex_build_side_rows(), tree children included. */
+static int ex_nav_row_y(int y, int i)
+{
+    return i == 0 ? y + 6 : y + 48 + (i - 1) * EX_NAV_H;
+}
+
+static int ex_nav_end_y(int y, int side_n)
+{
+    return ex_nav_row_y(y, side_n > 0 ? side_n - 1 : 0) + EX_NAV_H - 2;
+}
 
 static int ex_is_library(int navidx)
 {
-    return navidx >= 3 && navidx <= 7;
+    return navidx >= 2 && navidx <= 6;
 }
 
 static void ex_lib_ensure(void)
@@ -470,7 +484,7 @@ static int ex_lib_count(const char *path)
 #define EX_TREE_MAX 4
 #define EX_TREE_CHILD_MAX 16
 #define EX_SIDE_MAX 96
-static const int ex_tree_nav[EX_TREE_MAX] = { 0, 3, 5, 4 };
+static const int ex_tree_nav[EX_TREE_MAX] = { 1, 2, 4, 3 };
 static int ex_tree_open[EX_TREE_MAX];
 static int ex_tree_focus = -1; /* keyboard focus row in the sidebar tree */
 static int ex_list_focus = 0;  /* arrows pilot the file list after a list click */
@@ -543,8 +557,12 @@ static int ex_build_side_rows(struct ex_side_row *rows, int cap)
     for (int i = 0; i < EX_NAV_N && n < cap; i++) {
         struct ex_side_row *r = &rows[n++];
         ex_copy(r->label, 52, ex_nav[i].label);
-        ex_copy(r->path, 96, ex_nav[i].path);
-        ex_copy(r->full, 96, ex_nav[i].path);
+        /* The Recycle Bin folder follows the active language (Corbeille /
+         * Recycle Bin), like the rest of the recycle code (tr()). */
+        const char *npath = strcmp(ex_nav[i].key, "recycle_bin") == 0
+                                ? tr("recycle_bin") : ex_nav[i].path;
+        ex_copy(r->path, 96, npath);
+        ex_copy(r->full, 96, npath);
         r->navidx = i;
         r->treeidx = ex_tree_slot(i);
         r->depth = 0;
@@ -1331,7 +1349,12 @@ static void ex_scan(void)
     if (ex_sel < 0) {
         for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
     } else if (ex_sel < ex_count) {
-        ex_selected[ex_sel] = 1;
+        /* Only give the focused row a selection when nothing is selected
+         * yet: Ctrl+arrow moves the focus without selecting (focus-only). */
+        int any = 0;
+        for (int i = 0; i < ex_count && i < EX_MAX; i++)
+            if (ex_selected[i]) { any = 1; break; }
+        if (!any) ex_selected[ex_sel] = 1;
     }
     if (ex_sel < 0) ex_sel_anchor = -1;
     else if (ex_sel_anchor < 0 || ex_sel_anchor >= ex_count) ex_sel_anchor = ex_sel;
@@ -3542,11 +3565,15 @@ static int ex_trash_count(void)
 {
     int n = 0;
     struct wc_dirent de;
+    const char *tb = tr("recycle_bin");
+    uint64_t tlen = (uint64_t)ex_len(tb);
     for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
-        if (de.namelen <= 10 || strncmp(de.name, "Corbeille/", 10) != 0) continue;
+        if (de.namelen <= tlen + 1 || strncmp(de.name, tb, (size_t)tlen) != 0 ||
+            de.name[tlen] != '/')
+            continue;
         if (de.namelen > 5 && strcmp(de.name + de.namelen - 5, ".orig") == 0) continue;
         int nested = 0;
-        for (uint64_t k = 10; k < de.namelen; k++)
+        for (uint64_t k = tlen + 1; k < de.namelen; k++)
             if (de.name[k] == '/') { nested = 1; break; }
         if (!nested) n++;
     }
@@ -4306,22 +4333,24 @@ int explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int 
     /* Sidebar: quick access and pinned favorites are folder targets. */
     int side_n = ex_side_row_count();
     if (mx < x + EX_SIDE_W && my >= cy) {
-        if (my >= cy + 40 && my < cy + 40 + side_n * EX_NAV_H) {
-            struct ex_side_row rows[EX_SIDE_MAX];
-            int rn = ex_build_side_rows(rows, EX_SIDE_MAX);
-            int idx = (my - (cy + 40)) / EX_NAV_H;
-            if (idx >= 0 && idx < rn) {
-                *hx = x + 8; *hy = cy + 40 + idx * EX_NAV_H;
-                *hw = EX_SIDE_W - 16; *hh = EX_NAV_H - 2;
-                if (rows[idx].path[0] != '\0' &&
-                    strcmp(rows[idx].path, "net") != 0) {
-                    ex_copy(folder, foldcap, rows[idx].path);
-                    return 1;
-                }
-                return 0;      /* root / network are not a single target */
-            }
+        int nav_hit = -1;
+        for (int i = 0; i < side_n; i++) {
+            int ry = ex_nav_row_y(cy, i);
+            if (my >= ry && my < ry + EX_NAV_H - 2) { nav_hit = i; break; }
         }
-        int qhdr = cy + 40 + side_n * EX_NAV_H + 4;
+        if (nav_hit >= 0) {
+            struct ex_side_row rows[EX_SIDE_MAX];
+            ex_build_side_rows(rows, EX_SIDE_MAX);
+            *hx = x + 8; *hy = ex_nav_row_y(cy, nav_hit);
+            *hw = EX_SIDE_W - 16; *hh = EX_NAV_H - 2;
+            if (rows[nav_hit].path[0] != '\0' &&
+                strcmp(rows[nav_hit].path, "net") != 0) {
+                ex_copy(folder, foldcap, rows[nav_hit].path);
+                return 1;
+            }
+            return 0;      /* root / network are not a single target */
+        }
+        int qhdr = ex_nav_end_y(cy, side_n) + 4;
         int q0 = qhdr + 16;
         if (my >= q0 && my < q0 + (ex_quick_n + 1) * 24) {
             int qi = (my - q0) / 24;
@@ -4339,7 +4368,7 @@ int explorer_drop_target_inst(int inst, int x, int y, int w, int h, int mx, int 
             }
         }
         ex_favs_ensure_loaded();
-        int drive_hdr_y = cy + 40 + side_n * EX_NAV_H + 12 + ex_quick_block();
+        int drive_hdr_y = ex_nav_end_y(cy, side_n) + 12 + ex_quick_block();
         int drive0 = drive_hdr_y + 22;
         int nv = volume_count();
         if (nv > 5) nv = 5;
@@ -4426,12 +4455,12 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
     gfx_blend_rect(x, y, EX_SIDE_W, h, C_SIDE_CHROME, 165);
     gfx_fill(x + EX_SIDE_W - 1, y, 1, h, C_BORDER_CHROME);
 
-    gfx_text_ui_bold(x + 16, y + 14, tr("quick_access"), C_MUTED_CHROME);
+    gfx_text_ui_bold(x + 16, y + 40, tr("quick_access"), C_MUTED_CHROME);
     struct ex_side_row rows[EX_SIDE_MAX];
     int side_n = ex_build_side_rows(rows, EX_SIDE_MAX);
     for (int i = 0; i < side_n; i++) {
         struct ex_side_row *r = &rows[i];
-        int ry = y + 40 + i * EX_NAV_H;
+        int ry = ex_nav_row_y(y, i);
         int hot = mx >= x + 8 && mx < x + EX_SIDE_W - 8 &&
                   my >= ry && my < ry + EX_NAV_H - 2;
         int active;
@@ -4450,8 +4479,8 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             gfx_round_rect(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, 6, C_HOVER_CHROME);
         if (r->depth == 0) {
             int islib = ex_is_library(r->navidx);
-            gfx_blit_argb(wc_icon_pixels(ex_nav[r->navidx].icon, 16), 16, x + 16, ry + 6);
-            gfx_text_ui_ellipsis(x + 42, ry + 7, r->label, islib ? EX_SIDE_W - 116 : EX_SIDE_W - 86, C_INK_CHROME);
+            gfx_blit_argb(wc_icon_pixels(ex_nav[r->navidx].icon, 16), 16, x + 16, ry + 4);
+            gfx_text_ui_ellipsis(x + 42, ry + 5, r->label, islib ? EX_SIDE_W - 116 : EX_SIDE_W - 86, C_INK_CHROME);
             if (islib) {
                 char cbuf[12]; int cbn = 0;
                 int cv = ex_lib_count(ex_nav[r->navidx].path);
@@ -4461,7 +4490,7 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
                 cbuf[cbn] = '\0';
                 int cw = gfx_text_ui_width(cbuf);
                 int cx = x + EX_SIDE_W - (r->treeidx >= 0 ? 54 : 26) - cw;
-                if (cx > x + 42) gfx_text_ui(cx, ry + 7, cbuf, C_MUTED_CHROME);
+                if (cx > x + 42) gfx_text_ui(cx, ry + 5, cbuf, C_MUTED_CHROME);
             }
             if (r->treeidx >= 0) {
                 int tx = x + EX_SIDE_W - 48;
@@ -4472,12 +4501,12 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
                     gfx_fill(tx + 4, ry + 16, 2, 2, C_MUTED_CHROME);
                     gfx_fill(tx + 2, ry + 18, 2, 2, C_MUTED_CHROME);
                 } else {
-                    gfx_text_ui(x + EX_SIDE_W - 26, ry + 7, ">", C_MUTED_CHROME);
+                    gfx_text_ui(x + EX_SIDE_W - 26, ry + 5, ">", C_MUTED_CHROME);
                 }
             }
         } else {
-            gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, x + 38, ry + 6);
-            gfx_text_ui_ellipsis(x + 62, ry + 7, r->label, EX_SIDE_W - 76,
+            gfx_blit_argb(wc_icon_pixels(WC_ICON_FOLDER, 16), 16, x + 38, ry + 4);
+            gfx_text_ui_ellipsis(x + 62, ry + 5, r->label, EX_SIDE_W - 76,
                                  r->navidx == -2 ? C_MUTED_CHROME : C_INK_CHROME);
         }
         if (active)
@@ -4486,7 +4515,7 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
             gfx_frame(x + 8, ry, EX_SIDE_W - 16, EX_NAV_H - 2, C_ACCENT_CHROME);
     }
 
-    int qhdr = y + 40 + side_n * EX_NAV_H + 4;
+    int qhdr = ex_nav_end_y(y, side_n) + 4;
     gfx_text_ui_bold(x + 16, qhdr, tr("quick_access"), C_MUTED_CHROME);
     {
         int ry = qhdr + 16;
@@ -4514,7 +4543,7 @@ static void ex_draw_sidebar(int x, int y, int w, int h, int mx, int my)
         if (b[0] == '\0') b = nm;
         gfx_text_ui_ellipsis(x + 42, ry + 4, b, EX_SIDE_W - 70, C_INK_CHROME);
     }
-    int drive_hdr_y = y + 40 + side_n * EX_NAV_H + 12 + ex_quick_block();
+    int drive_hdr_y = ex_nav_end_y(y, side_n) + 12 + ex_quick_block();
     gfx_text_ui_bold(x + 16, drive_hdr_y, tr("drives"), C_MUTED_CHROME);
     int drive0 = drive_hdr_y + 22;
     int nv = volume_count();
@@ -5438,6 +5467,30 @@ static void explorer_draw_body(int x, int y, int w, int h)
         if (tmx >= tabx && tmx < tabx + 24 && tmy >= y + 2 && tmy < y + 23)
             gfx_round_rect(tabx, y + 2, 24, 21, 6, C_HOVER_CHROME);
         gfx_text_ui(tabx + 8, y + 7, "+", C_INK_CHROME);
+    }
+    /* Bascule de vue Détails / Grandes icônes, dans la barre d'outils. */
+    {
+        int tgx = x + w - 310;
+        int tgy = y + 3;
+        int dact = (ex_view == 0), iact = (ex_view == 1);
+        int dhot = tmx >= tgx && tmx < tgx + 58 && tmy >= tgy && tmy < tgy + 20;
+        int ihot = tmx >= tgx + 60 && tmx < tgx + 158 && tmy >= tgy && tmy < tgy + 20;
+        gfx_round_rect(tgx, tgy, 58, 20, 6,
+                       dact ? C_ACTIVE_CHROME : dhot ? C_HOVER_CHROME : C_WHITE_CHROME);
+        gfx_round_rect(tgx, tgy, 58, 20, 6, dact ? C_ACCENT_CHROME : C_BORDER_CHROME);
+        gfx_text_ui(tgx + (58 - gfx_text_ui_width("Détails")) / 2, tgy + 4, "Détails",
+                    dact ? C_ACCENT_CHROME : C_INK_CHROME);
+        gfx_round_rect(tgx + 60, tgy, 98, 20, 6,
+                       iact ? C_ACTIVE_CHROME : ihot ? C_HOVER_CHROME : C_WHITE_CHROME);
+        gfx_round_rect(tgx + 60, tgy, 98, 20, 6, iact ? C_ACCENT_CHROME : C_BORDER_CHROME);
+        if (gfx_text_ui_width("Grandes icônes") <= 92) {
+            gfx_text_ui(tgx + 60 + (98 - gfx_text_ui_width("Grandes icônes")) / 2, tgy + 4,
+                        "Grandes icônes", iact ? C_ACCENT_CHROME : C_INK_CHROME);
+        } else {
+            int sw = gfx_text_ui_scaled_width("Grandes icônes", 80);
+            gfx_text_ui_scaled(tgx + 60 + (98 - sw) / 2, tgy + 4, "Grandes icônes",
+                               iact ? C_ACCENT_CHROME : C_INK_CHROME, 80);
+        }
     }
     /* Command bar: onglet Accueil et ruban compact. */
     gfx_fill(x, y + 24, w, EX_CMD_H - 24, w11_layer());
@@ -6614,6 +6667,24 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             }
             return 1;
         }
+        /* Bascule de vue Détails / Grandes icônes (barre d'outils). */
+        {
+            int tgx = x + w - 310;
+            if (my >= y + 3 && my < y + 23) {
+                if (mx >= tgx && mx < tgx + 58) {
+                    ex_set_view(0);
+                    serial_write("wm: explorer view toggle details\n");
+                    klog("wm: explorer view toggle details");
+                    return 1;
+                }
+                if (mx >= tgx + 60 && mx < tgx + 158) {
+                    ex_set_view(1);
+                    serial_write("wm: explorer view toggle grandes icones\n");
+                    klog("wm: explorer view toggle grandes icones");
+                    return 1;
+                }
+            }
+        }
         int tabx = x + 4;
         for (int t = 0; t < ex_tab_count; t++) {
             int tw = 120;
@@ -7387,7 +7458,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
     int side_n = ex_build_side_rows(side_rows, EX_SIDE_MAX);
     if (mx < x + EX_SIDE_W) {
         for (int i = 0; i < side_n; i++) {
-            int ry = cy + 40 + i * EX_NAV_H;
+            int ry = ex_nav_row_y(cy, i);
             if (my >= ry && my < ry + EX_NAV_H - 2) {
                 struct ex_side_row *sr = &side_rows[i];
                 ex_tree_focus = i;
@@ -7445,7 +7516,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         }
         /* Acces rapide: Fichiers recents then pinned/recent folders. */
         {
-            int qhdr = cy + 40 + side_n * EX_NAV_H + 4;
+            int qhdr = ex_nav_end_y(cy, side_n) + 4;
             int q0 = qhdr + 16;
             if (my >= q0 && my < q0 + 24) {
                 ex_filters_reset(); ex_search_edit = 0;
@@ -7475,7 +7546,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         }
         /* Lecteurs: C: RAM store + mounted FAT volumes, live geometry. */
         {
-            int drive0 = cy + 40 + side_n * EX_NAV_H + 12 + ex_quick_block() + 22;
+            int drive0 = ex_nav_end_y(cy, side_n) + 12 + ex_quick_block() + 22;
             int nv = volume_count();
             if (nv > 5) nv = 5;
             for (int i = 0; i < nv; i++) {
@@ -7510,7 +7581,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         }
         /* Favorites. */
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + side_n * EX_NAV_H + 12 + ex_quick_block() + 22 +
+        int fav_header_y = ex_nav_end_y(cy, side_n) + 12 + ex_quick_block() + 22 +
                            (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
@@ -8054,6 +8125,28 @@ static int explorer_key_body(int ch)
         return 1;
     }
 
+    /* Espace : coche/decoche l'element courant sans vider la selection, pour
+     * la selection multiple au clavier (Ctrl+fleches puis Espace). */
+    if (ch == ' ' && ex_list_focus && ex_tree_focus < 0 && ex_count > 0 &&
+        !ex_addr_edit && !ex_search_edit && !ex_inline && !ex_dlg && !ex_props) {
+        int idx = ex_sel;
+        if (idx < 0 || idx >= ex_count) {
+            for (int i = 0; i < ex_count; i++) if (ex_selected[i]) { idx = i; break; }
+        }
+        if (idx >= 0 && idx < ex_count) {
+            ex_selected[idx] = !ex_selected[idx];
+            ex_sel = idx;
+            if (ex_selected[idx]) ex_sel_anchor = idx;
+            klog("wm: explorer select toggle %s %s", ex_rows[idx].name,
+                 ex_selected[idx] ? "on" : "off");
+            serial_write("explorer: select toggle ");
+            serial_write(ex_rows[idx].name);
+            serial_write(ex_selected[idx] ? " on\n" : " off\n");
+            return 1;
+        }
+        return 0;
+    }
+
     /* Esc goes up to parent folder. */
     if (ch == 27 && !ex_addr_edit && !ex_search_edit && !ex_confirming && !ex_dlg) {
         ex_go_parent_do();
@@ -8161,7 +8254,10 @@ static int ex_tree_key_body(int ch)
         int pick = -1;
         for (int i = 0; i < n; i++)
             if (rows[i].depth == 0 && strcmp(rows[i].path, ex_path) == 0) { pick = i; break; }
-        if (pick < 0 && n > 3) pick = 3;
+        if (pick < 0) {
+            for (int i = 0; i < n; i++)
+                if (rows[i].depth == 0 && rows[i].navidx == 2) { pick = i; break; }
+        }
         if (pick < 0) pick = 0;
         ex_tree_focus = pick;
         ex_list_focus = 0;
@@ -8264,7 +8360,15 @@ static int ex_list_key_body(int ch)
         return 1;
     }
     int ext = keyboard_shift_down();
-    if (ext) {
+    int focus_only = keyboard_ctrl_down() && !ext;
+    if (focus_only) {
+        /* Ctrl+fleche : deplace le focus sans changer la selection. */
+        int anchor = ex_sel_anchor;
+        ex_sel = next;
+        if (ex_sel < ex_page) ex_page = ex_sel;
+        if (anchor < 0 || anchor >= ex_count) anchor = next;
+        ex_sel_anchor = anchor;
+    } else if (ext) {
         int anchor = (ex_sel_anchor >= 0 && ex_sel_anchor < ex_count) ? ex_sel_anchor : cur;
         if (anchor < 0 || anchor >= ex_count) anchor = next;
         for (int i = 0; i < EX_MAX; i++) ex_selected[i] = 0;
@@ -8283,6 +8387,7 @@ static int ex_list_key_body(int ch)
     serial_write(ch == 'A' ? "up " : "down ");
     serial_write(ex_rows[next].name);
     if (ext) serial_write(" extend");
+    else if (focus_only) serial_write(" focus");
     serial_write("\n");
     klog("wm: explorer select %s", ex_rows[next].name);
     return 1;
@@ -8430,7 +8535,7 @@ static int explorer_right_click_body(int x, int y, int w, int h, int mx, int my)
     /* Favorites: right-click removes. */
     if (mx < x + EX_SIDE_W) {
         ex_favs_ensure_loaded();
-        int fav_header_y = cy + 40 + EX_NAV_N * EX_NAV_H + 12 + ex_quick_block() + 22 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
+        int fav_header_y = ex_nav_end_y(cy, EX_NAV_N) + 12 + ex_quick_block() + 22 + (volume_count() > 5 ? 5 : volume_count()) * 26 + 8;
         int fav0 = fav_header_y + 20;
         for (int i = 0; i < ex_fav_n; i++) {
             int ry = fav0 + i * 26;

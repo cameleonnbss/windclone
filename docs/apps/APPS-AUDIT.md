@@ -659,3 +659,66 @@ sont reconnus que si la fenêtre Terminal a le focus ; les couleurs ANSI
 étendues et les séquences de positionnement du curseur ne sont pas gérées
 (seule la palette et l'effacement existants) ; le clignotement repaint le
 terminal toutes les 500 ms.
+
+## Lot Windows 11 0.1.708 (Explorateur, issue #86)
+
+- **Colonne latérale réelle** (`src/kernel/ui/desktop/explorer.c`) : neuf
+  destinations dans l'ordre de Windows 11 — Accueil (fichiers récents),
+  Bureau, Documents, Téléchargements, Images, Musique, Vidéos, Ce PC,
+  Corbeille — avec compteurs par bibliothèque et navigation au clic
+  (journal `explorer: nav pane select <libellé>`, `explorer: library ...`,
+  `explorer: recent files count=N`). L'ancienne entrée « Dossiers » est
+  remplacée par Accueil. La Corbeille suit la langue active (Corbeille /
+  Recycle Bin), dans la barre latérale comme dans `ex_trash_count()`.
+- **Barre d'adresse éditable et fil d'Ariane** : un clic dans le champ ou
+  `Ctrl+L` passe en édition (journal `wm: explorer address edit`,
+  `wm: explorer address edit ctrl-l`), la saisie d'un chemin puis Entrée y
+  navigue (`explorer: path typed`, `wm: explorer address ok`,
+  `wm: explorer address <chemin>`). Les segments du fil d'Ariane sont
+  cliquables (`explorer: breadcrumb <chemin>`).
+- **Affichage** : bascule segmentée Détails / Grandes icônes dans la bande
+  d'onglets (`wm: explorer view toggle details|grandes icones`,
+  `wm: explorer view N`, `wm: explorer view name ...`). Le clic sur les
+  en-têtes trie par nom, taille ou date (`wm: explorer sort col N asc A`,
+  `wm: explorer order ...`).
+- **Sélection multiple** : Maj+clic et Ctrl+clic à la souris ; au clavier
+  Maj+Haut/Bas étend la plage (`wm: explorer list nav down <nom> extend`),
+  Ctrl+Haut/Bas déplace le seul focus sans vider la sélection
+  (`... focus`, `ex_scan()` ne coche plus la ligne focus quand une sélection
+  existe déjà), Espace coche/décoche la ligne focus
+  (`explorer: select toggle <nom> on|off`, routage de l'espace vers
+  l'Explorateur dans `src/kernel/init/kernel.c`). Le parseur CSI de
+  `desktop.c` accepte les paramètres xterm des flèches modifiées.
+- **Opérations réelles** : Nouveau dossier (dialogue, `wm: explorer mkdir`),
+  Renommer (`wm: explorer dialog rename`, `wm: explorer rename a -> b`),
+  Supprimer vers la Corbeille depuis le ruban
+  (`wm: explorer recycle docs/x -> Corbeille/x`, `trash: moved`, `trash: count N`)
+  et Restaurer depuis la Corbeille
+  (`wm: explorer restore Corbeille/x -> docs/x`, `trash: restored ...`,
+  `trash: restore selected ok=1 failed=0`).
+- **Build** : `Makefile` ajoute `src/kernel/include/wcabi.h` aux dépendances
+  de `/bin/mpy` (le changement de taille de `struct wc_stat` en 0.1.706
+  laissait un binaire mpy périmé ⇒ panique au auto-test Python du boot).
+- **Scénario QEMU `expl86`** (nouveau) sur l'ISO 0.1.708 : deux fichiers de
+  tailles différentes créés dans Documents, neuf clics de la colonne latérale,
+  adresse au clic puis `Ctrl+L`, nouveau dossier `Expl86`, fil d'Ariane,
+  bascule Grandes icônes puis Détails, tri nom/taille/date, sélection
+  Maj+clic et clavier (Maj+Bas, Ctrl+Bas, Espace) vérifiée par `Ctrl+C`
+  (3 fichiers copiés), renommage `Expl86 -> Expl86b`, suppression de
+  `expl86-b.txt` vers la Corbeille, restauration, retour dans Documents.
+  Captures réelles (QEMU 1024x768) : `captures/expl86-colonne.png`,
+  `expl86-nouveau-dossier.png`, `expl86-adresse.png`,
+  `expl86-fil-ariane.png`, `expl86-grandes-icones.png`, `expl86-tri.png`,
+  `expl86-selection.png`, `expl86-selection-clavier.png`,
+  `expl86-corbeille.png`, `expl86-restaure.png`, `expl86-documents.png`.
+
+Limites : la sélection multiple au clavier passe par Maj/Ctrl+flèches et
+Espace, pas par Ctrl+A suivi d'un déplacement de focus ; les icônes de la
+colonne latérale restent les icônes vectorielles simples existantes ; le
+tri porte sur la colonne cliquée (aucun tri secondaire) ; la Corbeille
+utilisée par la fenêtre Corbeille du bureau et le glisser-déposer reste le
+dossier `Corbeille` alors que l'Explorateur en anglais écrit dans
+`Recycle Bin` ; `make test-cxx` conserve 3 échecs préexistants de
+`tests/host/tar_tests.sh` liés à l'ordre de lecture du dossier `build/`
+sur overlayfs (déjà présents sur `main` 0.1.706, sans lien avec
+l'Explorateur).

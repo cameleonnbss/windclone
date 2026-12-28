@@ -458,7 +458,7 @@ MPY_DIR := vendor/micropython
 MPY_PORT := $(MPY_DIR)/ports/windclone
 MPY_DEPS := $(wildcard $(MPY_DIR)/py/*) $(wildcard $(MPY_PORT)/*.[ch]) \
             $(wildcard $(MPY_PORT)/*.h) $(wildcard $(MPY_PORT)/shim/*.h) \
-            $(MPY_PORT)/Makefile linkers/user.ld
+            $(MPY_PORT)/Makefile linkers/user.ld src/kernel/include/wcabi.h
 
 build/mpy: $(MPY_DEPS)
 	@mkdir -p build/mpy-build

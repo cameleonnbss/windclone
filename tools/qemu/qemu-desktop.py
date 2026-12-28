@@ -1791,7 +1791,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
 
         # Open the Corbeille via the sidebar (index 5).
-        mon.click(142, 278)
+        mon.click(142, 391)
         time.sleep(0.5)
         mon.click(400, 245)                            # select recycled file
         time.sleep(0.3)
@@ -1802,7 +1802,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer empty confirmed")
 
         # Second case: recycle another file, then cancel with 'non'.
-        mon.click(142, 308)          # back to Documents sidebar
+        mon.click(142, 247)          # back to Documents sidebar
         time.sleep(0.5)
         mon.click(400, 245)
         wait_serial(r"wm: explorer select commandes.txt")
@@ -1814,7 +1814,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer select commandes - Copie.txt")
         mon.click(667, 138)
         wait_serial(r"wm: explorer recycle docs/commandes - Copie.txt")
-        mon.click(142, 278)                            # Corbeille
+        mon.click(142, 391)                            # Corbeille
         time.sleep(0.5)
         mon.click(400, 245)
         time.sleep(0.3)
@@ -2124,7 +2124,7 @@ def scenario_actions(sc, mon, W, H):
         # it proves the list is files and not five drawn labels. Geometry:
         # window (100,64), client y=96, EX_CMD_H=68, nav rows start at y=204
         # (Documents is row 3, centre y=308); details row 0 centre is y=247.
-        mon.click(140, 308)
+        mon.click(140, 247)
         wait_serial(r"wm: explorer tab DOCS")
         mon.double_click(400, 247)
         wait_serial(r"wm: explorer notewin docs/")
@@ -4672,7 +4672,7 @@ def scenario_actions(sc, mon, W, H):
         for p in ("tmp/source/sous", "tmp/source/deux.txt", "tmp/source/un.txt"):
             wait_serial_after(mark, r"wm: explorer copy %s" % re.escape(p))
 
-        mon.click(142, 338)                    # Téléchargements (tmp)
+        mon.click(142, 271)                    # Téléchargements (tmp)
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
@@ -4703,7 +4703,7 @@ def scenario_actions(sc, mon, W, H):
                 raise SystemExit("fileclip: %s date not preserved (%d != %d)" % (path, smt, dmt))
 
         # Verify the copied tree through the Explorer itself.
-        mon.click(142, 338)
+        mon.click(142, 271)
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous")
@@ -4711,7 +4711,7 @@ def scenario_actions(sc, mon, W, H):
         mon.key("ret")
         wait_serial_after(mark, r"wm: explorer address tmp/cible/sous")
         wait_serial_after(mark, r"wm: explorer rows 2")
-        mon.click(142, 338)
+        mon.click(142, 271)
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible")
@@ -4745,7 +4745,7 @@ def scenario_actions(sc, mon, W, H):
             got, smt, dmt = (int(x) for x in m.groups())
             if got != size or smt != dmt:
                 raise SystemExit("fileclip: second paste metadata mismatch for %s" % path)
-        mon.click(142, 338)
+        mon.click(142, 271)
         time.sleep(0.4)
         mon.click(560, 185)
         mon.type_text("C:/Utilisateurs/Utilisateur/Telechargements/cible/sous - Copie")
@@ -4859,7 +4859,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer recycle tmp/gros - Copie/f01\.txt -> Corbeille/f01\.txt")
 
         # Back to the parent: drag the copied folder onto the empty folder.
-        mon.click(142, 338)                    # Téléchargements (tmp)
+        mon.click(142, 271)                    # Téléchargements (tmp)
         wait_serial(r"wm: explorer address tmp")
         time.sleep(0.4)
         mon.drag(400, 297, 0, -52)            # gros - Copie -> cible
@@ -12015,7 +12015,7 @@ MARKERS = {
                      "wm: explorer order donnees.csv notes.md lisez-moi.txt commandes.txt demo.pdf",
                      "wm: explorer order demo.pdf commandes.txt lisez-moi.txt notes.md donnees.csv",
                      "explorer: nav pane select Bureau",
-                     "explorer: nav pane select Dossiers",
+                     "explorer: nav pane select Accueil",
                      "explorer: nav pane select Corbeille"],
     "dragdrop": ["wm: desktop icon moved x=704 y=88",
                  "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
@@ -13055,15 +13055,12 @@ def run_explorerview_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log1, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        # Left navigation pane: Bureau, Dossiers, Corbeille, then back to
+        # Left navigation pane: Accueil, Bureau, Corbeille, then back to
         # Documents for the view/sort checks.
-        for row, label, pat in [
-                (0, "Bureau", r"explorer: nav pane select Bureau"),
-                (1, "Dossiers", r"explorer: nav pane select Dossiers"),
-                (2, "Corbeille", r"explorer: nav pane select Corbeille"),
-                (3, "Documents", r"explorer: nav pane select Documents")]:
-            mon.click(120, 164 + 40 + row * 30 + 15)
-            _settings_wait(log1, pat, 20)
+        for label, y in [("Accueil", 186), ("Bureau", 223),
+                         ("Corbeille", 391), ("Documents", 247)]:
+            mon.click(120, y)
+            _settings_wait(log1, r"explorer: nav pane select " + label, 20)
             time.sleep(0.4)
         # View button cycles Details -> Icones -> Liste -> Details.
         for want in (1, 2, 0):
@@ -13631,22 +13628,22 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
         time.sleep(0.35)
         mon.click(667, 138)
-        _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> Corbeille/trashme.txt", 20)
+        _settings_wait(log1, r"wm: explorer recycle docs/trashme.txt -> (?:Corbeille|Recycle Bin)/trashme.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
         time.sleep(0.35)
-        mon.click(142, 279)                     # Corbeille sidebar
-        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        mon.click(142, 391)                     # Corbeille sidebar
+        _settings_wait(log1, r"wm: explorer address (?:Corbeille|Recycle Bin)", 20)
         time.sleep(0.4)
         mon.click(400, 245)
         _settings_wait(log1, r"wm: explorer select trashme.txt", 20)
         time.sleep(0.4)
         mon.click(798, 138)                     # Restaurer
         _settings_wait(log1, r"wm: explorer restore btn", 20)
-        _settings_wait(log1, r"wm: explorer restore Corbeille/trashme.txt -> docs/trashme.txt", 20)
+        _settings_wait(log1, r"wm: explorer restore (?:Corbeille|Recycle Bin)/trashme.txt -> docs/trashme.txt", 20)
         _settings_wait(log1, r"trash: restored docs/trashme.txt", 10)
         _settings_wait(log1, r"trash: count 0", 10)
         time.sleep(0.35)
-        mon.click(142, 309)                     # Documents sidebar
+        mon.click(142, 247)                     # Documents sidebar
         _settings_wait(log1, r"explorer: nav pane select Documents", 20)
         _settings_wait(log1, r"wm: explorer rows 9", 20)
         time.sleep(0.4)
@@ -13656,19 +13653,19 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait(log1, r"wm: explorer select zz1.txt", 20)
         time.sleep(0.4)
         mon.click(667, 138)
-        _settings_wait(log1, r"wm: explorer recycle docs/zz1.txt -> Corbeille/zz1.txt", 20)
+        _settings_wait(log1, r"wm: explorer recycle docs/zz1.txt -> (?:Corbeille|Recycle Bin)/zz1.txt", 20)
         _settings_wait(log1, r"trash: count 1", 10)
         time.sleep(0.3)
         mon.click(400, 421)                     # now row 7: zz2.txt
         _settings_wait(log1, r"wm: explorer select zz2.txt", 20)
         time.sleep(0.4)
         mon.click(667, 138)
-        _settings_wait(log1, r"wm: explorer recycle docs/zz2.txt -> Corbeille/zz2.txt", 20)
+        _settings_wait(log1, r"wm: explorer recycle docs/zz2.txt -> (?:Corbeille|Recycle Bin)/zz2.txt", 20)
         _settings_wait(log1, r"trash: count 2", 10)
         # Restaurer tout restores both items to Documents.
         time.sleep(0.35)
-        mon.click(142, 279)
-        _settings_wait(log1, r"wm: explorer address Corbeille", 20)
+        mon.click(142, 391)
+        _settings_wait(log1, r"wm: explorer address (?:Corbeille|Recycle Bin)", 20)
         time.sleep(0.4)
         mon.click(672, 138)                     # Restaurer tout
         _settings_wait(log1, r"wm: explorer restore all btn", 20)
@@ -13676,7 +13673,7 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait(log1, r"trash: count 0", 10)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(142, 309)
+        mon.click(142, 247)
         _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log1, mark, r"wm: explorer rows 9", 20)
         time.sleep(0.5)
@@ -13693,8 +13690,8 @@ def run_trashrestore_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"trash: icon full 1", 10)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(142, 279)
-        _settings_wait_after(log1, mark, r"wm: explorer address Corbeille", 20)
+        mon.click(142, 391)
+        _settings_wait_after(log1, mark, r"wm: explorer address (?:Corbeille|Recycle Bin)", 20)
         time.sleep(0.5)
         mark = _log_size(log1)
         time.sleep(0.35)
@@ -13712,7 +13709,7 @@ def run_trashrestore_scenario(iso, shot=None):
         # recycle orphan.txt, rename origdir away, then try to restore -> clear message, item stays.
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(142, 309)                     # Documents (back from Corbeille)
+        mon.click(142, 247)                     # Documents (back from Corbeille)
         _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log1, mark, r"wm: explorer rows 8", 20)
         time.sleep(0.5)
@@ -13730,12 +13727,12 @@ def run_trashrestore_scenario(iso, shot=None):
         mark = _log_size(log1)
         time.sleep(0.35)
         mon.click(667, 138)
-        _settings_wait_after(log1, mark, r"wm: explorer recycle docs/origdir/orphan.txt -> Corbeille/orphan.txt", 20)
+        _settings_wait_after(log1, mark, r"wm: explorer recycle docs/origdir/orphan.txt -> (?:Corbeille|Recycle Bin)/orphan.txt", 20)
         _settings_wait_after(log1, mark, r"trash: count 1", 10)
         time.sleep(0.4)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(142, 309)                     # Documents: rename origdir away
+        mon.click(142, 247)                     # Documents: rename origdir away
         _settings_wait_after(log1, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log1, mark, r"wm: explorer rows 8", 20)
         time.sleep(0.5)
@@ -13752,8 +13749,8 @@ def run_trashrestore_scenario(iso, shot=None):
         time.sleep(0.4)
         mark = _log_size(log1)
         time.sleep(0.35)
-        mon.click(142, 279)                     # Corbeille
-        _settings_wait_after(log1, mark, r"wm: explorer address Corbeille", 20)
+        mon.click(142, 391)                     # Corbeille
+        _settings_wait_after(log1, mark, r"wm: explorer address (?:Corbeille|Recycle Bin)", 20)
         time.sleep(0.5)
         mark = _log_size(log1)
         time.sleep(0.35)
@@ -15116,7 +15113,7 @@ def run_detailsort_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait(log, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        mon.click(140, 308)                     # Documents sidebar
+        mon.click(140, 247)                     # Documents sidebar
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         _settings_wait(log, r"wm: explorer rows 5", 20)
         time.sleep(0.4)
@@ -15853,7 +15850,7 @@ def run_trashicon_scenario(iso, shot=None):
         mon.qmp.chord("meta_l-d")
         time.sleep(0.3)
         # Restore: count and icon go back to empty without a reboot.
-        mon.click(142, 279)                     # Corbeille sidebar
+        mon.click(142, 391)                     # Corbeille sidebar
         _settings_wait(log, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
         mon.click(400, 245)
@@ -15865,7 +15862,7 @@ def run_trashicon_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"trash: count 0", 20)
         _settings_wait_after(log, mark, r"trash: icon empty 0", 20)
         # Delete again, then empty the bin: icon empty again.
-        mon.click(142, 309)                     # Documents sidebar
+        mon.click(142, 247)                     # Documents sidebar
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         time.sleep(0.4)
         mon.click(400, 375)
@@ -15875,7 +15872,7 @@ def run_trashicon_scenario(iso, shot=None):
         mon.click(667, 138)
         _settings_wait_after(log, mark, r"trash: count 1", 20)
         _settings_wait_after(log, mark, r"trash: icon full 1", 20)
-        mon.click(142, 279)
+        mon.click(142, 391)
         _settings_wait(log, r"wm: explorer address Corbeille", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -16838,11 +16835,11 @@ def run_exkeys_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: explorer delete confirmed", 20)
-        _settings_wait_after(log, mark, r"wm: explorer recycle docs/bbb\.txt -> Corbeille/bbb\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/bbb\.txt -> (?:Corbeille|Recycle Bin)/bbb\.txt", 20)
         _settings_wait_after(log, mark, r"trash: count 1", 20)
         _settings_wait_after(log, mark, r"trash: icon full 1", 20)
-        mon.click(142, 279)
-        _settings_wait(log, r"wm: explorer address Corbeille", 20)
+        mon.click(142, 391)
+        _settings_wait(log, r"wm: explorer address (?:Corbeille|Recycle Bin)", 20)
         time.sleep(0.5)
         mon.click(400, 245)
         _settings_wait(log, r"wm: explorer select bbb\.txt", 20)
@@ -17262,7 +17259,7 @@ def run_previewpane_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer status items=\d+ total=\d+", 20)
         time.sleep(0.4)
         mark = _log_size(log)
-        mon.click(120, 309)
+        mon.click(120, 247)
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         time.sleep(0.3)
         # Sort by name once to get the exact row order from the log.
@@ -17523,10 +17520,10 @@ def run_navhist_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        # Session history: Dossiers, Bureau, Documents.
-        for row, name in [(1, "Dossiers"), (0, "Bureau"), (3, "Documents")]:
+        # Session history: Ce PC, Bureau, Documents.
+        for row, name in [(7, "Ce PC"), (1, "Bureau"), (2, "Documents")]:
             mark = _log_size(log)
-            mon.click(120, 164 + 40 + row * 30 + 15)
+            mon.click(120, 164 + 48 + (row - 1) * 24 + 11)
             _settings_wait_after(log, mark, r"explorer: nav pane select " + name, 20)
             time.sleep(0.3)
         # Back twice: Bureau then Dossiers.
@@ -18146,7 +18143,7 @@ def run_trashsort_scenario(iso, shot=None):
             if i < 2:
                 time.sleep(1.3)
         mark = _log_size(log)
-        mon.click(142, 279)                    # Corbeille sidebar
+        mon.click(142, 391)                    # Corbeille sidebar
         _settings_wait_after(log, mark, r"wm: explorer address Corbeille", 15)
         _settings_wait_after(log, mark, r"wm: explorer rows 3", 15)
         time.sleep(0.4)
@@ -18452,7 +18449,7 @@ def run_photobrowse_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(120, 164 + 40 + 0 * 30 + 15)
+        mon.click(120, 164 + 48 + 0 * 24 + 11)
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -18530,7 +18527,7 @@ def run_photoeffects_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(120, 164 + 40 + 0 * 30 + 15)
+        mon.click(120, 164 + 48 + 0 * 24 + 11)
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -18649,13 +18646,13 @@ def run_navpane_scenario(iso, shot=None):
         time.sleep(0.4)
         # Chevron of Documents (row 3): expand the tree.
         mark = _log_size(log)
-        mon.click(262, 309)
+        mon.click(262, 247)
         _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
         time.sleep(0.5)
         mon.shot("/tmp/wc-navpane-expanded.png")
         # First child appears one row below Documents: click it to open at right.
         mark = _log_size(log)
-        mon.click(150, 339)
+        mon.click(150, 271)
         _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
         _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
         time.sleep(0.5)
@@ -18664,11 +18661,11 @@ def run_navpane_scenario(iso, shot=None):
             mon.shot(shot)
         # Collapse then expand again: chevron toggles both ways.
         mark = _log_size(log)
-        mon.click(262, 309)
+        mon.click(262, 247)
         _settings_wait_after(log, mark, r"explorer: nav tree collapse Documents", 20)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(262, 309)
+        mon.click(262, 247)
         _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-navpane-tree.png")
@@ -19552,7 +19549,7 @@ def run_navsearch_scenario(iso, shot=None):
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.4)
-        mon.click(142, 309)
+        mon.click(142, 247)
         _settings_wait(log, r"explorer: nav pane select Documents", 20)
         _settings_wait(log, r"wm: explorer address docs", 20)
         time.sleep(0.4)
@@ -19579,11 +19576,11 @@ def run_navsearch_scenario(iso, shot=None):
         # Navigate to a child folder: root Documents and child Projets highlighted,
         # and the search field resets to show the folder contents.
         mark = _log_size(log)
-        mon.click(262, 309)
+        mon.click(262, 247)
         _settings_wait_after(log, mark, r"explorer: nav tree expand Documents", 20)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(150, 339)
+        mon.click(150, 271)
         _settings_wait_after(log, mark, r"wm: explorer address docs/Projets", 20)
         _settings_wait_after(log, mark, r"explorer: nav pane select Projets", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 1", 20)
@@ -19839,7 +19836,7 @@ def run_tabreboot_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"wm: explorer opened", 30)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(120, 219)
+        mon.click(120, 223)
         _settings_wait_after(log1, mark, r"explorer: nav pane select Bureau", 20)
         _settings_wait_after(log1, mark, r"wm: explorer address Bureau\r?\n", 20)
         mark = _log_size(log1)
@@ -19847,7 +19844,7 @@ def run_tabreboot_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"explorer: tab new Bureau", 20)
         _settings_wait_after(log1, mark, r"wm: explorer tab new 2", 20)
         mark = _log_size(log1)
-        mon.click(120, 309)
+        mon.click(120, 247)
         _settings_wait_after(log1, mark, r"wm: explorer address docs\r?\n", 20)
         mark = _log_size(log1)
         mon.click(166, 108)
@@ -19995,7 +19992,7 @@ def run_extabs_scenario(iso, shot=None):
         time.sleep(0.4)
         # Tab 1 history: docs -> Bureau (Back brings docs back).
         mark = _log_size(log)
-        mon.click(120, 219)
+        mon.click(120, 223)
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
         # Ctrl+T opens a second tab on the same folder (Bureau).
@@ -20006,7 +20003,7 @@ def run_extabs_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer address Bureau\r?\n", 20)
         # Tab 2 history: Bureau -> docs.
         mark = _log_size(log)
-        mon.click(120, 309)
+        mon.click(120, 247)
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
         # Switch to tab 1 by clicking the first tab: it is still on Bureau.
@@ -22659,7 +22656,7 @@ def run_photocropflip_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(120, 164 + 40 + 0 * 30 + 15)
+        mon.click(120, 164 + 48 + 0 * 24 + 11)
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -23226,7 +23223,7 @@ def run_slideshow_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.7)
         mark = _log_size(log)
-        mon.click(120, 219)                     # Bureau in the nav pane
+        mon.click(120, 223)                     # Bureau in the nav pane
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -23289,7 +23286,7 @@ def run_sendto_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(140, 308)                     # Documents
+        mon.click(140, 247)                     # Documents
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
         time.sleep(0.4)
@@ -23905,7 +23902,7 @@ def run_photofullscreen_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.7)
         mark = _log_size(log)
-        mon.click(120, 219)                     # Bureau in the nav pane
+        mon.click(120, 223)                     # Bureau in the nav pane
         _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -24740,10 +24737,11 @@ def run_quickaccess_scenario(iso, shot=None):
         mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
         _settings_wait_after(log2, mark, r"wm: explorer opened", 30)
         _settings_wait_after(log2, mark, r"explorer: quick restored 2", 20)
+        _settings_wait_after(log2, mark, r"wm: anim open \d+ done", 30)
         time.sleep(0.5)
         mon2.shot("/tmp/wc-quickaccess-redemarrage.png")
         mark = _log_size(log2)
-        mon2.click(150, 524)                    # AaaProjets row in Accès rapide
+        mon2.click(150, 482)                    # AaaProjets row in Accès rapide
         _settings_wait_after(log2, mark, r"explorer: quick open docs/AaaProjets", 20)
         time.sleep(0.4)
         mon2.shot("/tmp/wc-quickaccess-ouvert.png")
@@ -27446,7 +27444,7 @@ def run_fileprops_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer opened", 30)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(140, 308)
+        mon.click(140, 247)
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         _settings_wait_after(log, mark, r"wm: explorer rows 6", 20)
         time.sleep(0.4)
@@ -27497,7 +27495,7 @@ def run_fileprops_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer properties closed", 20)
         # Hidden file masked in the folder: 5 default files instead of 6.
         mark = _log_size(log)
-        mon.click(140, 308)
+        mon.click(140, 247)
         _settings_wait_after(log, mark, r"wm: explorer rows 5", 20)
         # Show hidden files from the View menu: the file returns.
         mark = _log_size(log)
@@ -27911,7 +27909,7 @@ def run_extermtree_scenario(iso, shot=None):
 
         # Back to Documents from the sidebar, then context menu -> Terminal.
         mark = _log_size(log)
-        mon.click(150, 309)
+        mon.click(150, 247)
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         time.sleep(0.5)
         mark = _log_size(log)
@@ -28747,15 +28745,15 @@ def run_exlibs_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer status items=7", 20)
         time.sleep(0.4)
         libs = [
-            (3, "Documents", "docs", 7),
-            (5, "Images", "Images", 4),
-            (6, "Musique", "Musique", 1),
-            (7, "Vidéos", "Vidéos", 2),
-            (4, "Téléchargements", "tmp", None),
+            (2, "Documents", "docs", 7),
+            (4, "Images", "Images", 4),
+            (5, "Musique", "Musique", 1),
+            (6, "Vidéos", "Vidéos", 2),
+            (3, "Téléchargements", "tmp", None),
         ]
         for row, label, path, items in libs:
             mark = _log_size(log)
-            mon.click(142, 204 + row * 30 + 15)
+            mon.click(142, 164 + 48 + (row - 1) * 24 + 11)
             _settings_wait_after(log, mark, r"explorer: nav pane select " + label, 20)
             _settings_wait_after(log, mark, r"explorer: library " + label +
                                  r" path=" + path + r" items=" +
@@ -28763,7 +28761,7 @@ def run_exlibs_scenario(iso, shot=None):
             time.sleep(0.4)
         # Acces rapide > Fichiers recents, always the first entry.
         mark = _log_size(log)
-        mon.click(142, 204 + 8 * 30 + 4 + 16 + 12)
+        mon.click(142, 434)
         _settings_wait_after(log, mark, r"explorer: quick open recent", 20)
         _settings_wait_after(log, mark, r"explorer: recent files count=20", 20)
         txt = open(log, errors="replace").read()[mark:]
@@ -28781,7 +28779,7 @@ def run_exlibs_scenario(iso, shot=None):
         mon.shot("/tmp/wc-exlibs-recents.png")
         # Return to Documents for the library screenshot.
         mark = _log_size(log)
-        mon.click(142, 204 + 3 * 30 + 15)
+        mon.click(142, 247)
         _settings_wait_after(log, mark, r"explorer: library Documents path=docs items=7", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-exlibs.png")
@@ -29285,7 +29283,7 @@ def run_exdetailpane_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer status items=\d+ total=\d+", 20)
         time.sleep(0.3)
         mark = _log_size(log)
-        mon.click(120, 309)
+        mon.click(120, 247)
         _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
         mark = _log_size(log)
         mon.click(330, 222)
@@ -30185,6 +30183,284 @@ def run_term84_scenario(iso, shot=None):
     print("    ok: term84 -> historique (Maj+Page haut/bas, molette, vue 12 puis 15 lignes), redimensionnement sans perte, retour a la ligne, curseur clignotant, selection souris, Ctrl+C / Ctrl+Maj+C / Ctrl+Maj+V, menu contextuel Copier / Coller / Tout selectionner, vraies commandes")
 
 
+def run_expl86_scenario(iso, shot=None):
+    """Issue #86 : Explorateur Windows 11 - colonne laterale reelle (Accueil,
+    Bureau, Documents, Telechargements, Images, Musique, Videos, Ce PC,
+    Corbeille), barre d'adresse editable (clic et Ctrl+L, Entree) et fil
+    d'Ariane cliquable, bascule Details / Grandes icones dans la barre
+    d'outils, tri par nom / taille / date au clic sur les en-tetes, selection
+    multiple (Maj et Ctrl, souris et clavier), Nouveau dossier, Renommer,
+    Supprimer vers la Corbeille et restauration depuis la Corbeille."""
+    disk = _fresh_disk("expl86")
+    log, monp, qmpp = ("/tmp/wc-expl86.log", "/tmp/wc-expl86-mon", "/tmp/wc-expl86-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Deux fichiers de tailles differentes dans Documents.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo alpha > /docs/expl86-b.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo beta beta beta > /docs/expl86-a.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: anim open \d+ done", 30)
+        time.sleep(0.4)
+
+        def order_rows():
+            txt = open(log, errors="replace").read()
+            m = None
+            for m2 in re.finditer(r"wm: explorer order ([^\r\n]+)", txt):
+                m = m2
+            if not m:
+                raise SystemExit("expl86: explorer order missing")
+            return m.group(1).split()
+
+        def row_y(name):
+            return 247 + order_rows().index(name) * 26
+
+        # 1) Colonne laterale : les neuf destinations, clic par clic.
+        nav = [("Accueil", 186), ("Bureau", 223), ("Documents", 247),
+               ("Téléchargements", 271), ("Images", 295), ("Musique", 319),
+               ("Vidéos", 343), ("Ce PC", 367), ("Corbeille", 391)]
+        for label, y in nav:
+            mark = _log_size(log)
+            mon.click(142, y)
+            _settings_wait_after(log, mark, r"explorer: nav pane select " + label, 20)
+            if label == "Accueil":
+                _settings_wait_after(log, mark, r"explorer: recent files count=\d+", 20)
+            time.sleep(0.25)
+        # Retour sur Documents : capture de la colonne laterale complete.
+        mark = _log_size(log)
+        mon.click(142, 247)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-expl86-colonne.png")
+
+        # 2) Barre d'adresse : clic dans le champ, saisie d'un chemin, Entree.
+        mark = _log_size(log)
+        mon.click(592, 187)
+        _settings_wait_after(log, mark, r"wm: explorer address edit", 20)
+        time.sleep(0.2)
+        mon.type_text("C:/Users/user/Documents")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"explorer: path typed", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address ok", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        time.sleep(0.3)
+
+        # 3) Nouveau dossier (ruban) : dialogue, nom saisi, Entree.
+        mark = _log_size(log)
+        mon.click(151, 138)
+        _settings_wait_after(log, mark, r"wm: explorer dialog new folder", 20)
+        time.sleep(0.25)
+        mon.type_text("Expl86")
+        time.sleep(0.25)
+        _shot_png(mon, "/tmp/wc-expl86-nouveau-dossier.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer mkdir docs/Expl86", 20)
+        time.sleep(0.4)
+
+        # 4) Ctrl+L : le chemin est selectionne, on tape le sous-dossier.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        time.sleep(0.2)
+        mon.type_text("C:/Users/user/Documents/Expl86")
+        time.sleep(0.25)
+        _shot_png(mon, "/tmp/wc-expl86-adresse.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"explorer: path typed", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs/Expl86\r?\n", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address ok", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-expl86-fil-ariane.png")
+        # Fil d'Ariane : clic sur "Documents" ramene au dossier parent.
+        mark = _log_size(log)
+        mon.click(544, 187)
+        _settings_wait_after(log, mark, r"explorer: breadcrumb docs\r?\n", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        time.sleep(0.4)
+
+        # 5) Bascule Details / Grandes icones dans la barre d'outils.
+        mark = _log_size(log)
+        mon.click(650, 109)
+        _settings_wait_after(log, mark, r"wm: explorer view toggle grandes icones", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 1", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name grandes icones", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-expl86-grandes-icones.png")
+        mark = _log_size(log)
+        mon.click(575, 109)
+        _settings_wait_after(log, mark, r"wm: explorer view toggle details", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view 0", 20)
+        _settings_wait_after(log, mark, r"wm: explorer view name details", 20)
+        time.sleep(0.4)
+
+        # 6) Tri par clic sur les en-tetes : nom, taille, date.
+        mark = _log_size(log)
+        mon.click(330, 222)
+        _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(484, 222)              # Taille
+        _settings_wait_after(log, mark, r"wm: explorer sort col 3 asc 1", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+        time.sleep(0.3)
+        names = order_rows()
+        if "expl86-a.txt" not in names or "expl86-b.txt" not in names:
+            raise SystemExit("expl86: test files missing from order %r" % names)
+        if names.index("expl86-b.txt") >= names.index("expl86-a.txt"):
+            raise SystemExit("expl86: size sort wrong: %r" % names)
+        _shot_png(mon, "/tmp/wc-expl86-tri.png")
+        mark = _log_size(log)
+        mon.click(784, 222)              # Date
+        _settings_wait_after(log, mark, r"wm: explorer sort col 1 asc 1", 20)
+        _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+        time.sleep(0.2)
+        # Retour en tri par nom croissant pour des lignes stables.
+        for _try in range(2):
+            mark = _log_size(log)
+            mon.click(330, 222)
+            _settings_wait_after(log, mark, r"wm: explorer sort col 0 asc [01]", 20)
+            _settings_wait_after(log, mark, r"wm: explorer order ", 20)
+            time.sleep(0.2)
+            if r"wm: explorer sort col 0 asc 1" in open(log, errors="replace").read()[mark:]:
+                break
+        names = order_rows()
+        ia = names.index("expl86-a.txt")
+        ib = names.index("expl86-b.txt")
+        if ib != ia + 1:
+            raise SystemExit("expl86: expl86-a and expl86-b not adjacent: %r" % names)
+
+        # 7) Selection multiple : clic, Maj+clic, puis clavier Maj+Bas,
+        #    Ctrl+Bas (focus sans vider) et Espace pour cocher.
+        ma = row_y("expl86-a.txt")
+        mb = row_y("expl86-b.txt")
+        mark = _log_size(log)
+        mon.click(400, ma)
+        _settings_wait_after(log, mark, r"wm: explorer select expl86-a\.txt", 20)
+        time.sleep(0.2)
+        # Maj+clic sur expl86-b.txt.
+        ev = lambda down: [{"type": "key", "data": {"down": down, "key": {"type": "qcode", "data": "shift"}}}]
+        mon.move_to(400, mb)
+        time.sleep(0.15)
+        mon.qmp.cmd("input-send-event", events=ev(True))
+        time.sleep(0.15)
+        mon.qmp.button("left", True)
+        time.sleep(0.08)
+        mon.qmp.button("left", False)
+        time.sleep(0.15)
+        mon.qmp.cmd("input-send-event", events=ev(False))
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-expl86-selection.png")
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/expl86-a\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/expl86-b\.txt", 20)
+        time.sleep(0.2)
+
+        # Clavier : clic sur expl86-a.txt, Maj+Bas etend a expl86-b.txt,
+        # Ctrl+Bas deplace le focus sur lisez-moi.txt sans vider la selection,
+        # Espace coche lisez-moi.txt : trois lignes selectionnees.
+        mark = _log_size(log)
+        mon.click(400, ma)
+        _settings_wait_after(log, mark, r"wm: explorer select expl86-a\.txt", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        _desk_mod_key(mon, "shift", "down")
+        _settings_wait_after(log, mark, r"wm: explorer list nav down expl86-b\.txt extend", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        _desk_mod_key(mon, "ctrl", "down")
+        _settings_wait_after(log, mark, r"wm: explorer list nav down \S+ focus", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, mark, r"explorer: select toggle lisez-moi\.txt on", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-expl86-selection-clavier.png")
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/expl86-a\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/expl86-b\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/lisez-moi\.txt", 20)
+        time.sleep(0.2)
+
+        # 8) Renommer le dossier Expl86 en Expl86b via le ruban.
+        names = order_rows()
+        if "Expl86" not in names:
+            raise SystemExit("expl86: new folder Expl86 missing from order %r" % names)
+        mark = _log_size(log)
+        mon.click(400, row_y("Expl86"))
+        _settings_wait_after(log, mark, r"wm: explorer select Expl86\b", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(503, 138)              # Renommer
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        time.sleep(0.25)
+        mon.type_text("Expl86b")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/Expl86 -> docs/Expl86b", 20)
+        time.sleep(0.4)
+
+        # 9) Supprimer vers la Corbeille : expl86-b.txt.
+        mark = _log_size(log)
+        mon.click(400, row_y("expl86-b.txt"))
+        _settings_wait_after(log, mark, r"wm: explorer select expl86-b\.txt", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(667, 138)              # Supprimer
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/expl86-b\.txt -> (?:Corbeille|Recycle Bin)/expl86-b\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: moved expl86-b\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: count \d+", 20)
+        time.sleep(0.4)
+
+        # 10) Corbeille : l'element y est ; Restaurer le remet dans Documents.
+        mark = _log_size(log)
+        mon.click(142, 391)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Corbeille", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address (?:Corbeille|Recycle Bin)\r?\n", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-expl86-corbeille.png")
+        mark = _log_size(log)
+        mon.click(400, 247)
+        _settings_wait_after(log, mark, r"wm: explorer select expl86-b\.txt", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.click(798, 138)              # Restaurer
+        _settings_wait_after(log, mark, r"wm: explorer restore (?:Corbeille|Recycle Bin)/expl86-b\.txt -> docs/expl86-b\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: restored docs/expl86-b\.txt", 20)
+        _settings_wait_after(log, mark, r"trash: restore selected ok=1 failed=0", 20)
+        _settings_wait_after(log, mark, r"trash: count 0", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-expl86-restaure.png")
+        # Retour dans Documents : le fichier restaure est de nouveau la.
+        mark = _log_size(log)
+        mon.click(142, 247)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Documents", 20)
+        _settings_wait_after(log, mark, r"wm: explorer address docs\r?\n", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-expl86-documents.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: expl86 -> colonne laterale 9 destinations, adresse clic et Ctrl+L + fil d'Ariane, bascule Details/Grandes icones, tri nom/taille/date, selection multiple Maj/Ctrl souris et clavier, nouveau dossier, renommer, Corbeille + restauration")
+
+
 def run_termwin_scenario(iso, shot=None):
     """Terminal Windows: prompt, history/draft, Tab completion, internal command
     (ver reports the real kernel version), mouse selection, Ctrl+C copy, Ctrl+V paste."""
@@ -30595,7 +30871,7 @@ def run_w11fid2_scenario(iso, shot=None):
         _shot_png(mon, "/tmp/wc-w11fid2-explorateur.png")
         # Ouvrir la Corbeille depuis la barre de navigation : l'element y est.
         mark = _log_size(log)
-        mon.click(120, 280)
+        mon.click(120, 391)
         _settings_wait_after(log, mark, r"explorer: nav pane select Corbeille", 20)
         time.sleep(0.5)
         _shot_png(mon, "/tmp/wc-w11fid2-corbeille.png")
@@ -31437,6 +31713,7 @@ def main():
             ("exctxkey11", run_exctxkey11_scenario),
             ("ctx85", run_ctx85_scenario),
             ("term84", run_term84_scenario),
+            ("expl86", run_expl86_scenario),
             ("startup11", run_startup11_scenario),
             ("closeanim11", run_closeanim11_scenario),
             ("finition11", run_finition11_scenario),
