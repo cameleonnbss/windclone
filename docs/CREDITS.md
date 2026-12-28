@@ -31,3 +31,17 @@
   `captures/freeware-jq-01.png`, `captures/freeware-snake-01.png`,
   `captures/freeware-snake-02.png`, `captures/doom-lot4.png` : copies d'ecran reelles
   de QEMU sur l'ISO WindClone 0.1.662, ecrites en PNG par `_shot_png`.
+
+## Lot 14 — cmd.exe/batch (0.1.663)
+
+- Aucun nouveau code tiers n'a été importé pour ce lot : `ping` (DNS/options),
+  `curl` (redirections, reprise, verbes, HTTPS), `tar -z` (gzip),
+  `assoc`/`ftype` dynamiques, `shift /n` et `setlocal` sont du code original
+  WindClone sous licence MIT.
+- `tar -z` réutilise le moteur gzip existant : **miniz 3.0.2** (MIT,
+  `vendor/miniz/`, adapté sans libc dans `src/user/miniz_wc.c`, en-tête gzip
+  dans `src/user/gzip_core.h`), déjà crédité pour `/bin/gzip` depuis 0.1.648.
+- HTTPS réel utilise **BearSSL** déjà présent dans le noyau, avec la table de
+  racines existante ; aucune racine ni code propriétaire ajouté.
+- Captures `captures/cmd-lot14a.png` à `captures/cmd-lot14e.png` : copies
+  d'écran réelles de QEMU sur l'ISO WindClone 0.1.663.

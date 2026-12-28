@@ -379,3 +379,49 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   gérés ; `shift` décale d'un rang.
 - `setlocal` n'isole pas le répertoire courant (seulement variables et
   expansion retardée).
+
+## Lot 14 — ping DNS/options, curl étendu, tar gzip, assoc/ftype dynamiques, shift /n, setlocal cwd
+
+- `ping` : résolution DNS réelle via le résolveur de la pile (`dns_resolve`/
+  `dns_visit`, serveur DHCP), options `-n`/`-c` (nombre), `-l`/`-s` (taille),
+  `-w` (délai en ms), `-W` (délai en s), `-i` (TTL) ; ICMP réel IPv4 et
+  loopback. IPv6 (`-6` ou adresse avec `:`) est refusé explicitement
+  (`shell: ping refused ... reason=ipv6-unsupported`). Un nom introuvable est
+  refusé (`reason=dns-failed`). Preuve : `10.0.2.2`, `localhost` (2 réponses,
+  48 octets), `example.com` résolu, nom invalide refusé.
+- `curl` : redirections HTTP suivies (302 -> 200), reprise de téléchargement
+  `-C -` (taille du fichier existant, `Range`, réponse 206, ajout à la suite)
+  ou `-C N`, verbes `-X POST`/`PUT`, `-d DONNEES`, `-I`/`HEAD`, sortie `-o`,
+  silencieux `-s`. HTTPS réel via BearSSL avec vérification du certificat et
+  du nom d'hôte (`https://example.com/` -> 200, `secure=1`, certificat
+  valide, corps « Example Domain »). Journal :
+  `shell: curl url=... http=... bytes=... ok=... secure=... file=... timeout=... method=... resume=...`
+  et, pour HTTPS, `net: fetch ok secure=1 cert=1 tls: ... CERT VALIDE`.
+- `tar` : `-czf` (création gzip), `-tzf` (liste), `-xzf` (extraction) avec
+  vraie compression/décompression gzip via `src/user/gzip_core.h` et le
+  moteur miniz 3.0.2 (`src/user/miniz_wc.c`, lié dans `/bin/tar`). Preuve :
+  archive `.tar.gz`, liste, extraction, `comp` identique octet par octet et
+  `gzip -t` valide.
+- `assoc`/`ftype` : table dynamique en mémoire noyau (croissance par
+  doublement, plus de plafond de 32 entrées), persistance dans `/assoc.hive`
+  et `/ftype.hive`. `assoc` exige une extension `.xxx` valide ; `ftype` exige
+  une cible existante (`/bin/<commande>` ou chemin VFS), sinon
+  `shell: batch ftype refused - target not found` / `assoc refused - bad extension`.
+  Preuve : 40 associations et 40 types posés, relus après redémarrage.
+- Interpréteur : `shift /n` décale `%1`..`%9` de `n` rangs sans modifier `%0`
+  (journal `shell: batch shift args now %1=... n=N`), refuse un compteur
+  invalide ; `setlocal`/`endlocal` sauve et restaure aussi le répertoire
+  courant (`shell: batch setlocal depth 1 cwd=...`,
+  `shell: batch endlocal depth 0 cwd=...`).
+- Preuves : scripts `rootfs/tmp/lot14a.bat` à `lot14e.bat` (et `lot14d2.bat`
+  pour le redémarrage), scénarios QEMU `lot14a` à `lot14e` verts sur l'ISO
+  0.1.663, captures `captures/cmd-lot14a.png` à `captures/cmd-lot14e.png`.
+
+### Limites restantes du lot 14
+
+- `ping` : IPv6 non pris en charge par la pile réseau ; pas de fragmentation
+  ICMP au-delà de la taille de trame retenue.
+- `curl` : TLS 1.2 uniquement via BearSSL, pas de proxy ni jar de cookies
+  dédié ; la reprise suppose un serveur qui honore `Range`.
+- `tar` : seul gzip est compressé/décompressé (`-z`) ; pas de bzip2/xz.
+- `assoc`/`ftype` : les entrées restent des lignes brutes `clé=valeur`.

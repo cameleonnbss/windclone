@@ -63,6 +63,8 @@ static char     req_post[2048];
 static int      req_post_len;
 static int      req_redirects;
 static uint64_t req_range_lo, req_range_hi;
+static char     req_method[8];
+static int      req_resume;
 
 /* The address bar's text, built here so it can name the scheme. "http://" or
  * "https://" plus host:port plus the path - one record of what the machine
@@ -127,6 +129,10 @@ static void st_finish(int ok, int stage, int code, const char *detail)
         if (ts != 0) {
             st_copy(st_cert, (int)sizeof st_cert, ts);
             st_cert_ok = tls_cert_valid();
+            serial_write(st_cert_ok ? "net: fetch ok secure=1 cert=1 tls: " :
+                                      "net: fetch ok secure=1 cert=0 tls: ");
+            serial_write(ts);
+            serial_write("\n");
         }
     }
 }
@@ -1157,7 +1163,8 @@ static int follow_redirect(const char *loc)
 
 static int queue_request(int secure, const char *url, const char *dest,
                          const char *post, int postlen,
-                         uint64_t range_lo, uint64_t range_hi)
+                         uint64_t range_lo, uint64_t range_hi,
+                         const char *method, int resume)
 {
     if (!net_enabled) return 0;
     /* Nothing to build a frame with until the lease arrived: the client has no
@@ -1174,6 +1181,14 @@ static int queue_request(int secure, const char *url, const char *dest,
     http_reset_progress();
     http_clear_redirect();
     req_secure = secure;
+    {
+        const char *m = (method != NULL && method[0] != '\0') ? method :
+                        (post != NULL && postlen > 0 ? "POST" : "GET");
+        int mi = 0;
+        for (; m[mi] != '\0' && mi < 7; mi++) req_method[mi] = m[mi];
+        req_method[mi] = '\0';
+    }
+    req_resume = resume && range_lo > 0;
     req_dns_pending = 0;
     req_dns_done = 0;
     parse_target(url, &req_secure);
@@ -1206,30 +1221,38 @@ static int queue_request(int secure, const char *url, const char *dest,
 
 int net_start_fetch(const char *url, const char *dest)
 {
-    return queue_request(0, url, dest, 0, 0, 0, 0);
+    return queue_request(0, url, dest, 0, 0, 0, 0, "GET", 0);
 }
 
 int net_start_https(const char *url, const char *dest)
 {
-    return queue_request(1, url, dest, 0, 0, 0, 0);
+    return queue_request(1, url, dest, 0, 0, 0, 0, "GET", 0);
 }
 
 int net_start_post(const char *url, const char *dest, const char *body, int len)
 {
-    return queue_request(0, url, dest, body, len, 0, 0);
+    return queue_request(0, url, dest, body, len, 0, 0, "POST", 0);
 }
 
 int net_start_https_post(const char *url, const char *dest,
                          const char *body, int len)
 {
-    return queue_request(1, url, dest, body, len, 0, 0);
+    return queue_request(1, url, dest, body, len, 0, 0, "POST", 0);
 }
 
 int net_start_range(const char *url, const char *dest, int secure,
                     uint64_t start, uint64_t end)
 {
     if (end < start) return 0;
-    return queue_request(secure, url, dest, 0, 0, start, end);
+    return queue_request(secure, url, dest, 0, 0, start, end, "GET", 0);
+}
+
+int net_start_request(const char *method, int secure, const char *url,
+                      const char *dest, const char *body, int len,
+                      uint64_t resume_offset)
+{
+    return queue_request(secure, url, dest, body, len, resume_offset, 0,
+                         method, resume_offset > 0);
 }
 
 int net_fetch_busy(void)
@@ -1409,11 +1432,11 @@ void net_visit(void)
         int pl = req_post_len;
         if (req_secure) {
             tls_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest, pb, pl,
-                      req_range_lo, req_range_hi);
+                      req_range_lo, req_range_hi, req_method, req_resume);
             state = NET_TLS;
         } else {
             http_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest, pb, pl,
-                       req_range_lo, req_range_hi);
+                       req_range_lo, req_range_hi, req_method, req_resume);
             state = NET_HTTP;
         }
         req_post_len = 0;
@@ -1506,10 +1529,10 @@ void net_visit(void)
                     klog("rtc: clock before 2026, syncing from network");
                     set_addr(0, "1.1.1.1", 80, "/");
                     http_start(lease_ip, cf_ip, gw_mac, "1.1.1.1", 80, "/",
-                               "net/timesync", 0, 0, 0, 0);
+                               "net/timesync", 0, 0, 0, 0, "GET", 0);
                 } else {
                     set_addr(0, "10.0.2.2", 8080, "/");
-                    http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched", 0, 0, 0, 0);
+                    http_start(lease_ip, GW_IP, gw_mac, "10.0.2.2", 8080, "/", "net/fetched", 0, 0, 0, 0, "GET", 0);
                 }
                 state = NET_HTTP;
                 return;

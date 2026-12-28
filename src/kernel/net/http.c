@@ -53,6 +53,15 @@ static int      stream_idx = -1;       /* tmpfs slot for the streaming file */
 static int      stream_body_start = -1; /* offset in resp[] where body begins */
 static int      stream_written = 0;     /* body bytes already written to VFS */
 static int      stream_chunked = 0;     /* 1 if response is chunked (no stream) */
+static char     req_method[8];
+static int      resume_mode;
+static uint64_t store_resume_off;
+static int      stream_base;
+
+void http_store_set_resume(uint64_t offset)
+{
+    store_resume_off = offset;
+}
 
 static char     url[URL_MAX];
 static char     dest[NAME_MAX];
@@ -102,6 +111,7 @@ void http_cancel(void)
     stream_body_start = -1;
     stream_written = 0;
     stream_chunked = 0;
+    stream_base = 0;
     progress_bytes = 0;
     progress_total = 0;
 }
@@ -857,8 +867,10 @@ void http_clear_redirect(void)
 static int build_request(uint8_t *out, int cap)
 {
     int n = 0;
-    const char *m = post_len > 0 ? "POST " : "GET ";
+    const char *m = req_method[0] != '\0' ? req_method :
+                    (post_len > 0 ? "POST" : "GET");
     while (*m && n + 1 < cap) out[n++] = (uint8_t)*m++;
+    if (n + 1 < cap) out[n++] = ' ';
     for (int i = 0; url[i] && n + 1 < cap; i++) out[n++] = (uint8_t)url[i];
     static const char h2[] = " HTTP/1.1\r\nHost: ";
     for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
@@ -878,10 +890,12 @@ static int build_request(uint8_t *out, int cap)
         while (lo > 0) { rev[rp++] = (char)('0' + lo % 10); lo /= 10; }
         for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
         if (n + 1 < cap) out[n++] = '-';
-        rp = 0; uint64_t hi = range_hi;
-        if (hi == 0) rev[rp++] = '0';
-        while (hi > 0) { rev[rp++] = (char)('0' + hi % 10); hi /= 10; }
-        for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
+        if (range_hi > range_lo) {
+            rp = 0; uint64_t hi = range_hi;
+            if (hi == 0) rev[rp++] = '0';
+            while (hi > 0) { rev[rp++] = (char)('0' + hi % 10); hi /= 10; }
+            for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) out[n++] = (uint8_t)rev[i];
+        }
     }
     static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
@@ -914,12 +928,23 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const uint8_t *mac, const char *h, int port,
                 const char *u, const char *d,
                 const char *post, int plen,
-                uint64_t range_start, uint64_t range_end)
+                uint64_t range_start, uint64_t range_end,
+                const char *method, int resume)
 {
     int pos = 0;
 
     range_lo = range_start;
     range_hi = range_end;
+    {
+        const char *m = (method != NULL && method[0] != '\0') ? method :
+                        (plen > 0 ? "POST" : "GET");
+        int mi = 0;
+        for (; m[mi] != '\0' && mi < 7; mi++) req_method[mi] = m[mi];
+        req_method[mi] = '\0';
+    }
+    resume_mode = resume && range_start > 0;
+    store_resume_off = resume_mode ? range_start : 0;
+    stream_base = 0;
     post_len = 0;
     if (post != 0 && plen > 0 && plen <= (int)sizeof post_body) {
         if (plen > 2048) plen = 2048;
@@ -1267,14 +1292,22 @@ void http_store(const uint8_t *r, int n, int body, const char *name, int secure)
         last_code = status;
         return;
     }
-    tmpfs_truncate(idx);
-    int64_t wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
-    last_code = status;
-    last_bytes = (int)(wrote > 0 ? wrote : 0);
+    int append_resume = (status == 206 && store_resume_off > 0);
+    int64_t wrote;
+    if (append_resume) {
+        wrote = tmpfs_write(idx, store_resume_off, write_ptr, (uint64_t)blen);
+        last_code = status;
+        last_bytes = (int)(store_resume_off + (wrote > 0 ? (uint64_t)wrote : 0));
+    } else {
+        tmpfs_truncate(idx);
+        wrote = tmpfs_write(idx, 0, write_ptr, (uint64_t)blen);
+        last_code = status;
+        last_bytes = (int)(wrote > 0 ? wrote : 0);
+    }
     last_stage = 0;
     last_error[0] = '\0';
 
-    http_log_stored((int)wrote, name, secure);
+    http_log_stored(last_bytes, name, secure);
 }
 
 /* Parse a Content-Length header (case-insensitive) in the response head. -1
@@ -1347,10 +1380,8 @@ int http_visit(void)
             return 1;
         }
         req_sent = 1;
-        if (post_len > 0)
-            klog("http: POST %s sent, awaiting response", url);
-        else
-            klog("http: GET %s sent, awaiting response", url);
+        klog("http: %s %s sent, awaiting response",
+             req_method[0] != '\0' ? req_method : "GET", url);
         return 0;
     }
 
@@ -1369,12 +1400,16 @@ int http_visit(void)
                 if (cl0 > 0) progress_total = cl0;
                 if (!stream_chunked) {
                     /* Create VFS file for streaming */
+                    int st0 = http_status(resp, resp_len);
+                    int resume_append = (resume_mode && st0 == 206 && range_lo > 0);
                     int idx = tmpfs_lookup(dest);
                     if (idx < 0)
                         idx = tmpfs_create(dest);
                     if (idx >= 0) {
-                        tmpfs_truncate(idx);
+                        if (!resume_append) tmpfs_truncate(idx);
                         stream_idx = idx;
+                        stream_written = 0;
+                        stream_base = resume_append ? (int)range_lo : 0;
                     }
                 }
             }
@@ -1383,11 +1418,11 @@ int http_visit(void)
             int body_avail = resp_len - stream_body_start;
             if (body_avail > stream_written) {
                 int new_bytes = body_avail - stream_written;
-                tmpfs_write(stream_idx, (uint64_t)stream_written,
+                tmpfs_write(stream_idx, (uint64_t)(stream_base + stream_written),
                             resp + stream_body_start + stream_written,
                             (uint64_t)new_bytes);
                 stream_written += new_bytes;
-                progress_bytes = stream_written;
+                progress_bytes = stream_base + stream_written;
             }
         }
     }
@@ -1415,12 +1450,12 @@ int http_visit(void)
                 int body_avail = resp_len - stream_body_start;
                 if (body_avail > stream_written) {
                     int new_bytes = body_avail - stream_written;
-                    tmpfs_write(stream_idx, (uint64_t)stream_written,
+                    tmpfs_write(stream_idx, (uint64_t)(stream_base + stream_written),
                                 resp + stream_body_start + stream_written,
                                 (uint64_t)new_bytes);
                     stream_written += new_bytes;
                 }
-                progress_bytes = stream_written;
+                progress_bytes = stream_base + stream_written;
             }
             if (clen > 0) progress_total = clen;
             /* Check redirect */
@@ -1429,6 +1464,7 @@ int http_visit(void)
             if (is_redir && body > 0) {
                 /* Overwrite file with redirect URL */
                 tmpfs_truncate(stream_idx);
+                stream_base = 0;
                 /* find Location header */
                 static const char key[] = "location:";
                 for (int i = 0; i + 9 < body; i++) {
@@ -1464,8 +1500,8 @@ int http_visit(void)
                     }
                 }
             } else {
-                http_log_stored((int)stream_written, dest, 0);
-                last_bytes = stream_written;
+                http_log_stored(stream_base + stream_written, dest, 0);
+                last_bytes = stream_base + stream_written;
             }
         } else {
             http_store(resp, resp_len, body, dest, 0);

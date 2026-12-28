@@ -543,6 +543,10 @@ build/miniz_wc.o: src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c v
 build/gzip: build/gzip.o build/miniz_wc.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/gzip.o build/miniz_wc.o
 
+# tar -z (lot 14) reutilise le moteur gzip/miniz de /bin/gzip.
+build/tar: build/tar.o build/miniz_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/tar.o build/miniz_wc.o
+
 # Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547 ;
 # moteur miniz depuis 0.1.648).
 build/gzip_host_test: tests/cxx/gzip_test.c src/user/gzip_core.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h $(USER_HDRS)

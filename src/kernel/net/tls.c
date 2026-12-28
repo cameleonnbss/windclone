@@ -58,6 +58,8 @@ static char     host[64];
 static char     post_body[2048];
 static int      post_len;
 static uint64_t range_lo, range_hi;
+static char     req_method[8];
+static int      resume_mode;
 
 static char     cert_cn[48];
 static char     cert_issuer[48];
@@ -310,8 +312,10 @@ static void snoop_feed(const uint8_t *p, int n)
 static int build_request(uint8_t *b, int cap)
 {
     int n = 0;
-    const char *m = post_len > 0 ? "POST " : "GET ";
+    const char *m = req_method[0] != '\0' ? req_method :
+                    (post_len > 0 ? "POST" : "GET");
     while (*m && n + 1 < cap) b[n++] = (uint8_t)*m++;
+    if (n + 1 < cap) b[n++] = ' ';
     for (int i = 0; url[i] != '\0' && n + 1 < cap; i++)
         b[n++] = (uint8_t)url[i];
     static const char h2[] = " HTTP/1.1\r\nHost: ";
@@ -332,10 +336,12 @@ static int build_request(uint8_t *b, int cap)
         while (lo > 0) { rev[rp++] = (char)('0' + lo % 10); lo /= 10; }
         for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) b[n++] = (uint8_t)rev[i];
         if (n + 1 < cap) b[n++] = '-';
-        rp = 0; uint64_t hi = range_hi;
-        if (hi == 0) rev[rp++] = '0';
-        while (hi > 0) { rev[rp++] = (char)('0' + hi % 10); hi /= 10; }
-        for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) b[n++] = (uint8_t)rev[i];
+        if (range_hi > range_lo) {
+            rp = 0; uint64_t hi = range_hi;
+            if (hi == 0) rev[rp++] = '0';
+            while (hi > 0) { rev[rp++] = (char)('0' + hi % 10); hi /= 10; }
+            for (int i = rp - 1; i >= 0 && n + 1 < cap; i--) b[n++] = (uint8_t)rev[i];
+        }
     }
     static const char hct_form[] = "\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ";
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
@@ -504,13 +510,23 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                const uint8_t *gw_mac, const char *h, int port,
                const char *u, const char *d,
                const char *post, int plen,
-               uint64_t range_start, uint64_t range_end)
+               uint64_t range_start, uint64_t range_end,
+               const char *method, int resume)
 {
     int n = 0, hp = 0;
     (void)src_ip;
 
     range_lo = range_start;
     range_hi = range_end;
+    {
+        const char *m = (method != NULL && method[0] != '\0') ? method :
+                        (plen > 0 ? "POST" : "GET");
+        int mi = 0;
+        for (; m[mi] != '\0' && mi < 7; mi++) req_method[mi] = m[mi];
+        req_method[mi] = '\0';
+    }
+    resume_mode = resume && range_start > 0;
+    http_store_set_resume(resume_mode ? range_start : 0);
     post_len = 0;
     if (post != 0 && plen > 0) {
         if (plen > 2048) plen = 2048;
@@ -729,7 +745,8 @@ int tls_visit(void)
 
         unsigned st = br_ssl_engine_current_state(&sc.eng);
 
-        if ((st & (BR_SSL_SENDAPP | BR_SSL_RECVAPP)) && cert_valid == 0 && xc.err == 0)
+        if ((st & (BR_SSL_SENDAPP | BR_SSL_RECVAPP)) && cert_valid == 0 &&
+            xc.err == BR_ERR_X509_OK)
             cert_valid = 1;
 
         if ((st & BR_SSL_SENDAPP) && !get_sent) {
@@ -748,12 +765,10 @@ int tls_visit(void)
             }
             get_sent = 1;
             tstate = TLS_APP;
-            if (xc.err == 0) cert_valid = 1;
+            if (xc.err == BR_ERR_X509_OK) cert_valid = 1;
             make_summary();
-            if (post_len > 0)
-                klog("https: POST %s sent inside the encrypted records", url);
-            else
-                klog("https: GET %s sent inside the encrypted records", url);
+            klog("https: %s %s sent inside the encrypted records",
+                 req_method[0] != '\0' ? req_method : "GET", url);
             progress = 1;
             continue;
         }
@@ -790,7 +805,8 @@ int tls_visit(void)
             unsigned err = br_ssl_engine_last_error(&sc.eng);
             if (err == 0 && tstate == TLS_APP) {
                 int body = http_body_start(app, app_len);
-                if (body >= 0 && app_len > body) {
+                int is_head = (req_method[0] == 'H' && req_method[1] == 'E');
+                if (body >= 0 && (app_len > body || is_head)) {
                     int status = http_status(app, app_len);
                     if (status >= 100 && status < 600)
                         return finish_response();

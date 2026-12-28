@@ -11,8 +11,11 @@
  * file is the VFS side: readdir/stat recursion, 512-byte block I/O, safe
  * extraction with parent directories.
  *
+ * Depuis le lot 14, -z compresse/decompresse avec le moteur gzip/DEFLATE
+ * de WindClone (src/user/gzip_core.h, miniz 3.0.2 MIT deja credite).
+ *
  * Honest limits: ustar only (no pax/GNU longname extensions, so names up
- * to 255 bytes through the ustar prefix field), no gzip (-z), no hardlink
+ * to 255 bytes through the ustar prefix field), no bzip2/xz, no hardlink
  * creation (type '1' entries are skipped), uid/gid are stored but not
  * restored on extraction (the VFS has chown but tar stays unprivileged and
  * keeps the current owner), mtime is stored but the VFS has no utime call.
@@ -21,8 +24,46 @@
  */
 #include "utools.h"
 #include "tar_core.h"
+#include "gzip_core.h"
 
 #define TAR_MAX_DEPTH 10
+#define TAR_GZ_IN_MAX  (1024UL * 1024UL)
+#define TAR_GZ_OUT_MAX (1024UL * 1024UL + 256UL * 1024UL)
+
+static unsigned char tar_gz_in[TAR_GZ_IN_MAX];
+static unsigned char tar_gz_out[TAR_GZ_OUT_MAX];
+static const char tar_tmp_path[] = "/tmp/.tar-gz.tmp";
+
+static long tar_read_all(long fd, unsigned char *buf, unsigned long cap,
+                         int *too_big)
+{
+    unsigned long n = 0;
+    *too_big = 0;
+    for (;;) {
+        if (n >= cap) {
+            unsigned char probe;
+            long r = wc_read(fd, &probe, 1);
+            if (r > 0) *too_big = 1;
+            return -1;
+        }
+        long r = wc_read(fd, buf + n, cap - n);
+        if (r < 0) return -1;
+        if (r == 0) break;
+        n += (unsigned long)r;
+    }
+    return (long)n;
+}
+
+static int tar_write_bytes(long fd, const unsigned char *buf, unsigned long len)
+{
+    unsigned long off = 0;
+    while (off < len) {
+        long r = wc_write(fd, buf + off, len - off);
+        if (r <= 0) return -1;
+        off += (unsigned long)r;
+    }
+    return 0;
+}
 
 static void tar_err(const char *msg, const char *arg)
 {
@@ -405,6 +446,7 @@ void _start(int argc, char **argv)
 {
     int mode = 0;                /* 'c', 't' or 'x' */
     int verbose = 0;
+    int gzip = 0;
     const char *archive = NULL;
     const char *cdir = NULL;
     int i = 1;
@@ -421,6 +463,8 @@ void _start(int argc, char **argv)
                 mode = c;
             } else if (c == 'v') {
                 verbose = 1;
+            } else if (c == 'z') {
+                gzip = 1;
             } else if (c == 'f' || c == 'C') {
                 const char *val = opt[k + 1] != '\0' ? &opt[k + 1] : NULL;
                 if (val == NULL) {
@@ -468,12 +512,13 @@ void _start(int argc, char **argv)
             tar_err("-c needs at least one file", NULL);
             wc_exit(2);
         }
+        const char *outpath = gzip ? tar_tmp_path : archive;
         long fd;
-        if (wc_streq(archive, "-")) {
+        if (!gzip && wc_streq(archive, "-")) {
             fd = STDOUT_FILENO;
         } else {
-            fd = wc_open_flags(archive, WC_O_WRONLY | WC_O_CREAT |
-                                            WC_O_TRUNC);
+            fd = wc_open_flags(outpath, WC_O_WRONLY | WC_O_CREAT |
+                                       WC_O_TRUNC);
             if (fd < 0) {
                 tar_err("cannot create archive '", archive);
                 wc_exit(2);
@@ -497,6 +542,45 @@ void _start(int argc, char **argv)
         }
         if (fd != STDOUT_FILENO)
             wc_close(fd);
+        if (gzip) {
+            long in = wc_open(tar_tmp_path);
+            int too_big = 0;
+            long n = in < 0 ? -1 : tar_read_all(in, tar_gz_in, TAR_GZ_IN_MAX, &too_big);
+            if (in >= 0) wc_close(in);
+            wc_unlink(tar_tmp_path);
+            if (ok == 0 && n < 0) {
+                tar_err(too_big ? "archive too large for gzip buffer"
+                                : "cannot read temporary tar", NULL);
+                ok = -1;
+            }
+            if (ok == 0) {
+                unsigned long outlen = 0;
+                if (gz_compress(tar_gz_in, (unsigned long)n, tar_gz_out,
+                                TAR_GZ_OUT_MAX, &outlen) != GZ_OK) {
+                    tar_err("gzip compression failed", NULL);
+                    ok = -1;
+                } else {
+                    long outfd;
+                    if (wc_streq(archive, "-")) {
+                        outfd = STDOUT_FILENO;
+                    } else {
+                        outfd = wc_open_flags(archive, WC_O_WRONLY | WC_O_CREAT |
+                                                       WC_O_TRUNC);
+                    }
+                    if (outfd < 0) {
+                        tar_err("cannot create archive '", archive);
+                        ok = -1;
+                    } else {
+                        if (tar_write_bytes(outfd, tar_gz_out, outlen) != 0) {
+                            tar_err("write error", NULL);
+                            ok = -1;
+                        }
+                        if (outfd != STDOUT_FILENO)
+                            wc_close(outfd);
+                    }
+                }
+            }
+        }
     } else {
         long fd;
         if (wc_streq(archive, "-")) {
@@ -512,9 +596,47 @@ void _start(int argc, char **argv)
                 wc_exit(2);
             }
         }
+        if (gzip) {
+            int too_big = 0;
+            long n = tar_read_all(fd, tar_gz_in, TAR_GZ_IN_MAX, &too_big);
+            if (fd != STDIN_FILENO)
+                wc_close(fd);
+            if (n < 0) {
+                tar_err(too_big ? "gzip archive too large for 1 MiB buffer"
+                                : "read error", NULL);
+                wc_exit(2);
+            }
+            unsigned long outlen = 0;
+            if (gz_decompress(tar_gz_in, (unsigned long)n, tar_gz_out,
+                              TAR_GZ_OUT_MAX, &outlen) != GZ_OK) {
+                tar_err("gzip decompression failed", NULL);
+                wc_exit(2);
+            }
+            long tf = wc_open_flags(tar_tmp_path, WC_O_WRONLY | WC_O_CREAT |
+                                                   WC_O_TRUNC);
+            if (tf < 0) {
+                tar_err("cannot write temporary tar", NULL);
+                wc_exit(2);
+            }
+            if (tar_write_bytes(tf, tar_gz_out, outlen) != 0) {
+                wc_close(tf);
+                wc_unlink(tar_tmp_path);
+                tar_err("write error", NULL);
+                wc_exit(2);
+            }
+            wc_close(tf);
+            fd = wc_open(tar_tmp_path);
+            if (fd < 0) {
+                wc_unlink(tar_tmp_path);
+                tar_err("cannot reopen temporary tar", NULL);
+                wc_exit(2);
+            }
+        }
         ok = mode == 't' ? tar_list(fd, verbose) : tar_extract(fd, verbose);
         if (fd != STDIN_FILENO)
             wc_close(fd);
+        if (gzip)
+            wc_unlink(tar_tmp_path);
     }
     wc_exit(ok == 0 ? 0 : 2);
 }

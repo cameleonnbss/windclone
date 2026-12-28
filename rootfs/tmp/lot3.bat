@@ -9,7 +9,7 @@ schtasks /query
 schtasks /delete /tn Backup
 net user
 ping 127.0.0.1
-ping example.com
+ping -6 ::1
 ipconfig
 chkdsk
 taskkill /pid 999999

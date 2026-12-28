@@ -1,7 +1,7 @@
 @echo off
 ipconfig
 ping 127.0.0.1
-ping example.com
+ping -6 ::1
 net user alice mdp123 /add
 net user bobby mdp456 /add
 net user

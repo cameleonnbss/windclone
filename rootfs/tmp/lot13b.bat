@@ -35,7 +35,7 @@ echo === ASSOC FTYPE ===
 assoc .wind=WindDoc
 assoc .wind
 assoc
-ftype WindDoc=txtpad.exe ^%1
+ftype WindDoc=note ^%1
 ftype WindDoc
 ftype
 echo ASSOC-FTYPE-SET-OK

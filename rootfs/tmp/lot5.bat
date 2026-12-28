@@ -71,7 +71,7 @@ reg import /tmp/reg.reg
 reg query HKLM\Software\WindClone /v Owner
 echo === PING ===
 ping -n 2 -w 100 127.0.0.1
-ping -n 3 example.com
+ping -n 3 -6 ::1
 echo === TASKKILL ===
 taskkill /im sleep
 if not errorlevel 1 echo TASKKILL-IM-OK

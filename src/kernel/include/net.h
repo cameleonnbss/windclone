@@ -88,6 +88,13 @@ int net_start_range(const char *url, const char *dest, int secure,
 int net_start_post(const char *url, const char *dest, const char *body, int len);
 int net_start_https_post(const char *url, const char *dest, const char *body, int len);
 
+/* Lot 14 : requete HTTP(S) avec verbe libre (GET, POST, PUT, HEAD, DELETE...),
+ * corps optionnel, et reprise (`resume_offset` > 0 envoie Range: bytes=N- et
+ * ajoute la reponse 206 au fichier existant). `secure` choisit HTTPS. */
+int net_start_request(const char *method, int secure, const char *url,
+                      const char *dest, const char *body, int len,
+                      uint64_t resume_offset);
+
 /* 1 while a fetch the shell asked for is still running. */
 int net_fetch_busy(void);
 void net_cancel_fetch(void);

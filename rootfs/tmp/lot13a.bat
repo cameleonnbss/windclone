@@ -45,6 +45,6 @@ ping -n 1 -w 1500 10.0.2.2
 if errorlevel 1 echo PING-GW-WRONG
 ping -n 1 -l 40 127.0.0.1
 if errorlevel 1 echo PING-LOOP-WRONG
-ping example.com
+ping -6 ::1
 if errorlevel 1 echo PING-DNS-REFUSED-OK
 echo LOT13A-TERMINE
