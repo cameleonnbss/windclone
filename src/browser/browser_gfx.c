@@ -823,6 +823,18 @@ static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
 static int g_n_objectfit;
 static int g_n_transition, g_n_fontface;
 static int g_n_float, g_n_clear, g_n_span, g_n_minmax, g_n_import, g_n_focusm, g_n_hoverm, g_n_scrollbox;
+/* @font-face descriptors: the family and URL are kept; gfx_pump_fonts()
+ * fetches the file and records its container format. Glyphs still come from
+ * the built-in bitmap fonts. */
+#define GFONTFACE_MAX 8
+struct g_fontface {
+    char family[48];
+    char url[BR_URL_MAX];
+    uint8_t state, kind;
+    unsigned long bytes;
+};
+static struct g_fontface g_fontfaces[GFONTFACE_MAX];
+static int g_fontfaces_n;
 static int g_n_grid_placed, g_n_calc, g_n_dense;
 /* Expressions of width/height that need the containing width at layout
  * time (min()/max()/clamp() with a percentage); 1-based offsets. */
@@ -1088,8 +1100,19 @@ static void g_css_fontface_parse(const char *d, int len)
         }
     }
     g_n_fontface++;
-    (void)fam;
-    (void)url;
+    if (url[0]) {
+        int idx = -1;
+        for (int k = 0; k < g_fontfaces_n; k++)
+            if (seq(g_fontfaces[k].url, url)) { idx = k; break; }
+        if (idx < 0 && g_fontfaces_n < GFONTFACE_MAX) {
+            idx = g_fontfaces_n++;
+            g_fontfaces[idx].state = 0;
+            g_fontfaces[idx].kind = 0;
+            g_fontfaces[idx].bytes = 0;
+            scopy(g_fontfaces[idx].family, sizeof g_fontfaces[idx].family, fam);
+            scopy(g_fontfaces[idx].url, sizeof g_fontfaces[idx].url, url);
+        }
+    }
 }
 
 static void g_css_parse(const char *css, int len, int order_base)
@@ -1314,6 +1337,7 @@ struct g_style {
     uint8_t flt; /* 0 none, 1 left, 2 right */
     uint8_t clr; /* 0 none, 1 left, 2 right, 3 both */
     uint8_t over_auto; /* overflow: auto/scroll */
+    uint8_t vis_hidden; /* visibility: hidden/collapse */
     uint16_t flex_grow, trans_ms;
     int8_t z_index;
 };
@@ -3121,9 +3145,11 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             else if (gf_ci_eq_n(v, "contain", 7)) st->object_fit = 3;
             else if (gf_ci_eq_n(v, "scale-down", 10)) st->object_fit = 4;
             else if (gf_ci_eq_n(v, "none", 4)) st->object_fit = 5;
+        } else if (seq(prop, "visibility")) {
+            st->vis_hidden = (uint8_t)(!gf_ci_eq_n(v, "visible", 7));
         } else if (seq(prop, "text-align") || seq(prop, "vertical-align") ||
                    seq(prop, "cursor") ||
-                   seq(prop, "letter-spacing") || seq(prop, "text-overflow") || seq(prop, "visibility") ||
+                   seq(prop, "letter-spacing") || seq(prop, "text-overflow") ||
                    seq(prop, "content") || seq(prop, "flex-shrink") ||
                    seq(prop, "min-width") || seq(prop, "animation") || seq(prop, "box-sizing") ||
                    seq(prop, "white-space") || seq(prop, "user-select") || seq(prop, "pointer-events") ||
@@ -3143,6 +3169,7 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->mono = p->mono;
     st->align = p->align;
     st->pre = p->pre;
+    st->vis_hidden = p->vis_hidden;
     st->line_h = p->line_h;
     st->underline = 0;
     st->eff_bg = p->eff_bg ? p->eff_bg : 0xffffff;
@@ -3503,6 +3530,7 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     if (gd_tag_is(ni, "a") && parent) {
         /* A rule may colour a link; otherwise the UA blue stays. */
     }
+    if (out->vis_hidden) out->display = GD_NONE;
     if (gd_tag_is(ni, "html")) g_root_fpx = out->fpx;
     return ni;
 }
@@ -6847,6 +6875,50 @@ static void gfx_pump_css(void)
         }
         g_dirty = 1;
         render_screen();
+        return;
+    }
+}
+
+/* Fetch one pending @font-face file and record its container format. The
+ * glyphs stay with the built-in bitmap fonts; this proves the declaration is
+ * reachable and the resource valid. */
+static void gfx_pump_fonts(void)
+{
+    if (g_dry) return;
+    if (!page_mode || fav_page || dl_open || addr_edit || img_mode) return;
+    for (int i = 0; i < g_fontfaces_n; i++) {
+        if (g_fontfaces[i].state != 0) continue;
+        g_fontfaces[i].state = 2;
+        if (fetch_sync(g_fontfaces[i].url) != 0) continue;
+        unsigned long fl = read_net_into((unsigned char *)g_img_file, sizeof g_img_file);
+        if (fl < 12) continue;
+        const unsigned char *d = g_img_file;
+        int kind = 0;
+        if (d[0] == 'w' && d[1] == 'O' && d[2] == 'F' && d[3] == 'F') kind = 3;
+        else if (d[0] == 'w' && d[1] == 'O' && d[2] == 'F' && d[3] == '2') kind = 4;
+        else if (d[0] == 'O' && d[1] == 'T' && d[2] == 'T' && d[3] == 'O') kind = 2;
+        else if ((d[0] == 0 && d[1] == 1 && d[2] == 0 && d[3] == 0) ||
+                 (d[0] == 't' && d[1] == 'r' && d[2] == 'u' && d[3] == 'e') ||
+                 (d[0] == 't' && d[1] == 't' && d[2] == 'c' && d[3] == 'f')) kind = 1;
+        if (!kind) continue;
+        g_fontfaces[i].state = 1;
+        g_fontfaces[i].kind = (uint8_t)kind;
+        g_fontfaces[i].bytes = fl;
+        char lb[BR_URL_MAX + 48];
+        int n = 0;
+        const char *pre = "gfx: font ok ";
+        while (*pre) lb[n++] = *pre++;
+        const char *fk = kind == 1 ? "ttf " : kind == 2 ? "otf " : kind == 3 ? "woff " : "woff2 ";
+        while (*fk) lb[n++] = *fk++;
+        unsigned long v = fl;
+        char num[16]; int m = 0;
+        if (v == 0) num[m++] = '0';
+        while (v > 0 && m < 15) { num[m++] = (char)('0' + v % 10); v /= 10; }
+        while (m > 0 && n < (int)sizeof lb - 2) lb[n++] = num[--m];
+        if (n < (int)sizeof lb - 2) lb[n++] = ' ';
+        for (int k = 0; g_fontfaces[i].url[k] && n < (int)sizeof lb - 2; k++) lb[n++] = g_fontfaces[i].url[k];
+        lb[n++] = '\n';
+        wc_write(STDOUT_FILENO, lb, (unsigned)n);
         return;
     }
 }

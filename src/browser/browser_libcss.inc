@@ -511,9 +511,24 @@ static css_error lc_get_node_data(void *pw, void *node, void **data)
 
 static css_error lc_resolve(void *pw, const char *base, lwc_string *rel, lwc_string **abs)
 {
-    (void)pw; (void)base; (void)rel;
-    *abs = NULL;
-    return CSS_INVALID;
+    (void)pw; (void)base;
+    if (!rel) { *abs = NULL; return CSS_INVALID; }
+    int rl = (int)lwc_string_length(rel);
+    const char *rd = lwc_string_data(rel);
+    if (rl <= 0 || rl >= BR_URL_MAX - 8) { *abs = NULL; return CSS_INVALID; }
+    char raw[BR_URL_MAX], full[BR_URL_MAX];
+    for (int i = 0; i < rl; i++) raw[i] = rd[i];
+    raw[rl] = '\0';
+    if (starts(raw, "http://") || starts(raw, "https://") || starts(raw, "data:") ||
+        starts(raw, "about:"))
+        scopy(full, sizeof full, raw);
+    else
+        resolve_link(raw, full);
+    if (lwc_intern_string(full, (size_t)slen(full), abs) != lwc_error_ok) {
+        *abs = NULL;
+        return CSS_NOMEM;
+    }
+    return CSS_OK;
 }
 
 static css_select_handler lcss_handler;
@@ -1045,6 +1060,11 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     else if (ox == CSS_OVERFLOW_VISIBLE && oy == CSS_OVERFLOW_VISIBLE) st->over_hidden = 0;
     st->over_auto = (uint8_t)((ox == CSS_OVERFLOW_AUTO || ox == CSS_OVERFLOW_SCROLL ||
                                oy == CSS_OVERFLOW_AUTO || oy == CSS_OVERFLOW_SCROLL) ? 1 : 0);
+
+    /* visibility: hidden/collapse hides the element (and its inherited subtree). */
+    uint8_t vis = css_computed_visibility(cs);
+    if (vis == CSS_VISIBILITY_HIDDEN || vis == CSS_VISIBILITY_COLLAPSE) st->vis_hidden = 1;
+    else if (vis == CSS_VISIBILITY_VISIBLE) st->vis_hidden = 0;
 
     (void)v;
 }

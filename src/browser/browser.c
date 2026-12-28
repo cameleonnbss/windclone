@@ -9392,6 +9392,7 @@ void _start(int argc, char **argv)
         }
         gfx_pump_images();
         gfx_pump_css();
+        gfx_pump_fonts();
         browser_js_live_poll();
         wc_sched_yield();
     }
