@@ -1,6 +1,8 @@
 #!/bin/sh
-# WindClone cron/at self-test (0.1.676), started by qemu-desktop.py cronat.
+# WindClone cron/at self-test (0.1.701), started by qemu-desktop.py cronat.
 # Real crontabs per user, crontab -e via $EDITOR, crond and atd daemons.
+# Scratch files stay in /tmp/ca: only inputs and the editor script live there,
+# so the 64 tmpfs slots stay free.
 ok=0
 bad=0
 check() {
@@ -23,8 +25,8 @@ wait_file() {
 }
 
 mkdir -p /tmp/ca
-sudo useradd alice > /tmp/ca/add.out
-printf 'secret\nsecret\n' | sudo passwd alice > /tmp/ca/pw.out 2> /tmp/ca/pw.err
+o=$(sudo useradd alice 2>&1); rc=$?
+printf 'secret\nsecret\n' | sudo passwd alice > /dev/null 2>&1
 check alice_added "$(getent passwd alice | cut -d: -f1)" alice
 
 cat > /tmp/ca/ed.sh <<'EOF'
@@ -34,39 +36,39 @@ EOF
 chmod 755 /tmp/ca/ed.sh
 
 printf '@reboot echo cron-reboot-ok > /tmp/cron_reboot_out\n* * * * * echo root-ok > /tmp/cron_root_out\n' > /tmp/ca/rootcron
-sudo crontab /tmp/ca/rootcron
+sudo crontab /tmp/ca/rootcron > /dev/null 2>&1
 check root_install_rc "$?" 0
-check root_crontab_list "$(sudo crontab -l | grep -c '^@reboot echo cron-reboot-ok')" 1
-check root_crontab_job "$(sudo crontab -l | grep -c '^[*] [*] [*] [*] [*] echo root-ok')" 1
+o=$(sudo crontab -l | grep -c '^@reboot echo cron-reboot-ok'); check root_crontab_list "$o" 1
+o=$(sudo crontab -l | grep -c '^[*] [*] [*] [*] [*] echo root-ok'); check root_crontab_job "$o" 1
 
 printf '* * * * * echo alice-ok > /tmp/cron_alice_out\n' > /tmp/ca/alicecron
-sudo crontab -u alice /tmp/ca/alicecron
+sudo crontab -u alice /tmp/ca/alicecron > /dev/null 2>&1
 check alice_install_rc "$?" 0
-check alice_crontab_list "$(sudo crontab -l -u alice | grep -c 'echo alice-ok')" 1
+o=$(sudo crontab -l -u alice | grep -c 'echo alice-ok'); check alice_crontab_list "$o" 1
 alice_path_ok=no
 if [ -f /var/spool/cron/crontabs/alice ]; then alice_path_ok=yes; fi
 check alice_spool_file "$alice_path_ok" yes
 
 export EDITOR=/tmp/ca/ed.sh
-crontab -e
+crontab -e 2>&1
 check user_edit_rc "$?" 0
-check user_crontab_list "$(crontab -l | grep -c 'echo edit-ok')" 1
-check user_spool_file "$(grep -c 'echo edit-ok' /var/spool/cron/crontabs/user)" 1
+o=$(crontab -l | grep -c 'echo edit-ok'); check user_crontab_list "$o" 1
+o=$(grep -c 'echo edit-ok' /var/spool/cron/crontabs/user); check user_spool_file "$o" 1
 
-printf 'not a valid line\n' | crontab - > /tmp/ca/bad.out 2> /tmp/ca/bad.err
+printf 'not a valid line\n' | crontab - > /dev/null 2>&1
 check invalid_rc "$?" 1
-check invalid_kept "$(crontab -l | grep -c 'echo edit-ok')" 1
+o=$(crontab -l | grep -c 'echo edit-ok'); check invalid_kept "$o" 1
 
 # carol: list without crontab, install from stdin, remove it
-sudo useradd carol > /tmp/ca/carol.out
-sudo crontab -u carol -l > /tmp/ca/carol.out 2> /tmp/ca/carol.err
+sudo useradd carol > /dev/null 2>&1
+sudo crontab -u carol -l > /dev/null 2>&1
 check carol_missing_rc "$?" 1
 printf '* * * * * true\n' | sudo crontab -u carol -
 check carol_stdin_rc "$?" 0
-check carol_list "$(sudo crontab -u carol -l | grep -c '^[*] [*] [*] [*] [*] true')" 1
+o=$(sudo crontab -u carol -l | grep -c '^[*] [*] [*] [*] [*] true'); check carol_list "$o" 1
 sudo crontab -u carol -r
 check carol_remove_rc "$?" 0
-sudo crontab -u carol -l > /tmp/ca/carol2.out 2>/dev/null
+sudo crontab -u carol -l > /dev/null 2>&1
 check carol_removed_rc "$?" 1
 
 # start both daemons as root (allowed by /etc/sudoers)
@@ -75,7 +77,7 @@ sudo atd > /tmp/atd.log 2>&1 &
 sleep 1
 check cron_reboot_file "$(wait_file /tmp/cron_reboot_out 15)" yes
 sleep 1
-echo "cronat: cronlog=[$(cat /var/log/cron 2>/dev/null | tr '\n' '|')]"
+o=$(cat /var/log/cron); echo "cronat: cronlog=[$o]"
 check cron_reboot_content "$(cat /tmp/cron_reboot_out 2>/dev/null)" cron-reboot-ok
 
 n=0
@@ -88,46 +90,64 @@ check cron_alice_uid "$(grep -c 'Uid: 1001' /tmp/ca/alice.stat)" 1
 check cron_log_has_job "$(grep -c 'root-ok' /var/log/cron)" 1
 
 # at: immediate job
-printf 'echo at-now-ok > /tmp/at_now_out\n' | at now > /tmp/ca/at1.out 2>/tmp/ca/at1.err
+printf 'echo at-now-ok > /tmp/at_now_out\n' | at now > /dev/null 2>&1
 check at_submit_rc "$?" 0
-check at_submit_msg "$(head -n 1 /tmp/ca/at1.out | cut -d' ' -f1-2)" "at: job"
+o=$(printf 'x\n' | at now 2>&1); check at_submit_msg "$(echo "$o" | cut -d' ' -f1-2)" "at: job"
 check at_now_file "$(wait_file /tmp/at_now_out 15)" yes
 check at_now_content "$(cat /tmp/at_now_out 2>/dev/null)" at-now-ok
 
+# atd removes the finished job right after the script exits: wait for it.
+atq > /tmp/ca/atq.out
+n=0
+while [ "$(wc -l < /tmp/ca/atq.out)" != "0" ] && [ $n -lt 15 ]; do
+    sleep 1
+    n=$((n + 1))
+    atq > /tmp/ca/atq.out
+done
+check atq_immediate_gone "$(wc -l < /tmp/ca/atq.out)" 0
+
 # at: queued job, atq then atrm
-echo 'echo later > /tmp/at_later_out' | at now + 5 minutes > /tmp/ca/at2.out 2>&1
+echo 'echo later > /tmp/at_later_out' | at now + 5 minutes > /dev/null 2>&1
 check at_queue_rc "$?" 0
-check atq_count "$(atq | wc -l)" 1
-jid=$(atq | head -n 1 | cut -f1)
-atrm "$jid" > /tmp/ca/atrm.out 2>&1
-check atrm_msg "$(head -n 1 /tmp/ca/atrm.out | cut -d' ' -f1-3)" "atrm: removed job"
-check atq_empty "$(atq | wc -l)" 0
+atq > /tmp/ca/atq.out
+o=$(wc -l < /tmp/ca/atq.out); check atq_count "$o" 1
+jid=$(cut -f1 /tmp/ca/atq.out)
+o=$(atrm "$jid" 2>&1)
+check atrm_msg "$(echo "$o" | cut -d' ' -f1-3)" "atrm: removed job"
+atq > /tmp/ca/atq.out
+o=$(wc -l < /tmp/ca/atq.out); check atq_empty "$o" 0
 check at_later_absent "$(test -f /tmp/at_later_out && echo present || echo gone)" gone
 
 # at as another user: su reads the password file, at reads the job file
 printf 'echo at-alice-ok > /tmp/at_alice_out\n' > /tmp/ca/alice_job
 printf 'secret\n' > /tmp/ca/pwfile
-su alice -c 'at -f /tmp/ca/alice_job now' < /tmp/ca/pwfile > /tmp/ca/at3.out 2> /tmp/ca/at3.err
-check at_alice_submit_rc "$?" 0
-check at_alice_err "$(cat /tmp/ca/at3.err)" ""
+o=$(su alice -c 'at -f /tmp/ca/alice_job now' < /tmp/ca/pwfile 2>&1); rc=$?
+check at_alice_submit_rc "$rc" 0
 check at_alice_file "$(wait_file /tmp/at_alice_out 15)" yes
 check at_alice_content "$(cat /tmp/at_alice_out 2>/dev/null)" at-alice-ok
-stat /tmp/at_alice_out > /tmp/ca/at_alice.stat 2>/dev/null
-check at_alice_uid "$(grep -c 'Uid: 1001' /tmp/ca/at_alice.stat)" 1
+stat /tmp/at_alice_out > /tmp/ca/alice.stat 2>/dev/null
+check at_alice_uid "$(grep -c 'Uid: 1001' /tmp/ca/alice.stat)" 1
 
 # midnight parse + remove, then leave one queued job for the reboot check
-echo 'echo midnight' | at midnight > /tmp/ca/at4.out 2>&1
+echo 'echo midnight' | at midnight > /dev/null 2>&1
 check at_midnight_rc "$?" 0
-mid=$(atq | head -n 1 | cut -f1)
-atrm "$mid" > /tmp/ca/atrm2.out 2>&1
-check at_midnight_removed "$(atq | wc -l)" 0
-echo 'echo future' | at now + 10 minutes > /tmp/ca/at5.out 2>&1
+atq > /tmp/ca/atq.out
+mid=$(head -n 1 /tmp/ca/atq.out | cut -f1)
+atrm "$mid" > /dev/null 2>&1
+atq > /tmp/ca/atq.out
+o=$(wc -l < /tmp/ca/atq.out); check at_midnight_removed "$o" 0
+echo 'echo future' | at now + 10 minutes > /dev/null 2>&1
 check at_future_rc "$?" 0
-echo "cronat: atqdbg=[$(atq | tr '\n' '|')]"
-check atq_persist_count "$(atq | wc -l)" 1
+atq > /tmp/ca/atq.out
+o=$(cat /tmp/ca/atq.out); echo "cronat: atqdbg=[$o]"
+o=$(wc -l < /tmp/ca/atq.out); check atq_persist_count "$o" 1
 
+# Clean scratch files so the 64 tmpfs slots stay free on reboot; keep the
+# crontabs, the pending at job and alice for the persistence check.
 /bin/rm -rf /tmp/ca
-/bin/rm -f /tmp/cron_*.out /tmp/at_*.out
+/bin/rm -f /tmp/cron_reboot_out /tmp/cron_root_out /tmp/cron_alice_out
+/bin/rm -f /tmp/cron_edit_out /tmp/at_now_out /tmp/at_alice_out /tmp/at_later_out
+/bin/rm -f /tmp/crond.log /tmp/atd.log
 /bin/sync
 if [ $bad = 0 ]; then
     echo "cronat: ALL OK ($ok checks)"

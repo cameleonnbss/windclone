@@ -17,7 +17,8 @@ check alice_crontab "$(sudo crontab -u alice -l | grep -c 'echo alice-ok')" 1
 check user_crontab "$(crontab -l | grep -c 'echo edit-ok')" 1
 check alice_account "$(getent passwd alice | cut -d: -f1)" alice
 check at_job_persists "$(atq | wc -l)" 1
-jid=$(atq | head -n 1 | cut -f1)
+atq > /tmp/ca_atq.out
+jid=$(head -n 1 /tmp/ca_atq.out | cut -f1)
 atrm "$jid" > /tmp/ca_rm.out 2>&1
 check at_job_removed "$(atq | wc -l)" 0
 

@@ -154,3 +154,10 @@
   `tex_tint()` sur les tuiles CC0 Rosources / ambientCG existantes ; lit =
   laine blanche ambientCG (Fabric087, CC0) teintee ; icones des trois seaux
   = dessin 16x16 de `gen_bucket_icon()` dans WinCraft (`wincraft.c`).
+
+## Lot base Unix 0.1.701 (issue #154)
+
+- **Aucun fichier tiers nouveau.** Le code cron/at, jobs, pkg, comptes et
+  permissions est du code original WindClone sous licence MIT ; les captures
+  `captures/unix-*-0.1.701.png` sont des copies d'écran réelles de QEMU sur
+  l'ISO WindClone 0.1.701.

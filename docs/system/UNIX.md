@@ -1451,6 +1451,47 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   `utimes` et ISO non executes, seuls les tests hotes et les builds
   freestanding sont verifies.
 
+## Lot base Unix 0.1.701 (issue #154)
+
+Le lot noyau/base Unix 0.1.701 (reprise du lot interrompu 0.1.676, rebasé sur
+main 0.1.700) ajoute :
+
+- **cron et at réels** : `crond` et `atd` (démons espace utilisateur),
+  `crontab [-u USER] [-l|-e|-r|-]` avec un fichier par utilisateur
+  (`/etc/crontab` pour root, `/var/spool/cron/crontabs/USER` sinon), `-e` via
+  `$EDITOR` (défaut `/bin/vi` avec message si absent), `@reboot` mémorisé dans
+  `/var/lib/crond/bootseen`, `at [-f FILE] TIME` (now, now + N unités, HH:MM,
+  midnight, noon), `atq`, `atrm` avec contrôle du propriétaire, spool
+  `/var/spool/cron/atjobs/ID` exécuté via `/bin/su USER -c "sh ..."`.
+  `crond` lance les jobs utilisateur avec `/bin/su USER -c ...`.
+- **jobs en arrière-plan** : `cmd &`, `jobs`, `fg`, `bg`, `kill` et signaux
+  (`SIGINT`, `SIGTERM`, `SIGHUP`, `SIGCHLD`, `SIGCONT`, `SIGSTOP`...),
+  `nohup`.
+- **paquetages** : `pkg add FICHIER.wcpkg` installe les dépendances
+  (`depends:` -> `dep:NAME` dans `/var/lib/pkg/installed.db`) avant le paquet
+  principal, `pkg remove` refuse si un paquet dépendant est installé,
+  `pkg list` affiche l'index legacy puis les lignes `nom version [installed]`,
+  dépôt local `rootfs/var/lib/pkg/repo/{libbase,wapp}.wcpkg`.
+- **comptes et permissions** : `useradd`, `userdel`, `passwd` (`-l`, `-d`),
+  `su`, `sudo` avec politique `/etc/sudoers` + overlay, `groups`, `getent`,
+  overlay `/var/lib/users/{passwd,group,shadow,sudoers}` (shadow 0600,
+  `!` = verrouillé), `chmod`/`chown`, setuid noyau (`SYS_RUID` 122).
+- **commandes de base** : `at`, `atq`, `atrm`, `atd`, `useradd`, `userdel`,
+  `passwd`, `sudo`, `groups`, `getent`, en plus des outils Unix du lot 0.1.676.
+- **persistance** : les fichiers tmpfs conservent leur mode, leur propriétaire
+  textuel et, depuis 0.1.701, leur uid/gid numériques (marqueur et champs dans
+  l'entrée d'index du store disque) ; `userdel` réécrit `shadow` en 0600.
+- **scénarios QEMU** (`tools/qemu/qemu-desktop.py`) : `unixbasecmd` (39/39),
+  `unixbgjobs` (31/31), `unixpkgadd` (34/34 + PERSIST 7/7), `unixusers`
+  (37/37 + PERSIST 6/6), `unixcronat` (42/42 + PERSIST 9/9), avec captures
+  réelles `captures/unix-*-0.1.701.png`.
+
+Limites : la granularité de cron et at est la minute ; les files tmpfs
+restent limitées à 64 fichiers et 512 Kio par fichier ; `sudo` applique une
+politique simple (root et règles déclarées, pas de groupe `%wheel`) ; `pkg`
+gère le dépôt local `.wcpkg` (le gestionnaire winget/apt reste décrit plus
+haut).
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can

@@ -14,8 +14,10 @@ check() {
 }
 
 # legacy repository still works (pkgtop compatibility)
-check legacy_list "$(pkg list | head -n 1 | cut -d' ' -f1)" hello
-check legacy_search "$(pkg search demo | head -n 1 | cut -d' ' -f1)" demo
+pkg list > /tmp/pkg_tmp
+check legacy_list "$(head -n 1 /tmp/pkg_tmp | cut -d' ' -f1)" hello
+pkg search demo > /tmp/pkg_tmp
+check legacy_search "$(head -n 1 /tmp/pkg_tmp | cut -d' ' -f1)" demo
 
 # add wapp: its dependency libbase must be installed first from the local repo
 pkg add /var/lib/pkg/repo/wapp.wcpkg > /tmp/pkg_add.out 2> /tmp/pkg_add.err
@@ -27,7 +29,8 @@ check add_wapp_msg "$(grep -c '^pkg: added wapp 1.0.0' /tmp/pkg_add.out)" 1
 check add_order "$(head -n 1 /tmp/pkg_add.out | cut -d' ' -f1-4)" "pkg: added libbase 1.0.0"
 check libbase_file "$(sh /usr/lib/libbase/hello.sh)" libbase-ok
 check wapp_file "$(sh /usr/bin/wapp | tail -n 1)" wapp-ok
-check wapp_libdep "$(sh /usr/bin/wapp | head -n 1)" libbase-ok
+sh /usr/bin/wapp > /tmp/pkg_tmp
+check wapp_libdep "$(head -n 1 /tmp/pkg_tmp)" libbase-ok
 if [ -f /usr/bin/wapp ]; then r=yes; else r=no; fi
 check wapp_exists "$r" yes
 if [ -f /usr/lib/libbase/hello.sh ]; then r=yes; else r=no; fi
@@ -80,7 +83,7 @@ pkg add /var/lib/pkg/repo/wapp.wcpkg > /tmp/pkg_keep.out 2>&1
 check keep_rc "$?" 0
 check keep_msg "$(grep -c '^pkg: added wapp 1.0.0' /tmp/pkg_keep.out)" 1
 
-/bin/rm -f /tmp/pkg_*.out /tmp/pkg_*.err
+/bin/rm -f /tmp/pkg_*.out /tmp/pkg_*.err /tmp/pkg_tmp
 /bin/sync
 if [ $bad = 0 ]; then
     echo "pkgadd: ALL OK ($ok checks)"

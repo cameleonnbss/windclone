@@ -371,6 +371,12 @@ void disk_init(void)
          * installed.db was root-owned and the session could not rewrite it. */
         int normal_user = owner[0] != '\0' && strcmp(owner, "root") != 0;
         tmpfs_set_uidgid(idx, normal_user ? 1000u : 0u, normal_user ? 1000u : 0u);
+        /* Numeric uid/gid (chown) survive a reboot when marker byte 73 is set. */
+        if (e[73] == 1) {
+            uint32_t suid = (uint32_t)e[124] | ((uint32_t)e[125] << 8);
+            uint32_t sgid = (uint32_t)e[126] | ((uint32_t)e[127] << 8);
+            tmpfs_set_uidgid(idx, suid, sgid);
+        }
         uint32_t saved_mode = (uint32_t)e[74] | ((uint32_t)e[75] << 8);
         if (saved_mode != 0)
             tmpfs_set_mode(idx, saved_mode);
@@ -472,6 +478,14 @@ void disk_save(void)
         uint32_t mode = tmpfs_mode(i);
         e[74] = (uint8_t)(mode & 0xff);
         e[75] = (uint8_t)((mode >> 8) & 0xff);
+        e[73] = 1;
+        uint32_t duid = tmpfs_uid(i), dgid = tmpfs_gid(i);
+        if (duid > 0xFFFFu) duid = 0xFFFFu;
+        if (dgid > 0xFFFFu) dgid = 0xFFFFu;
+        e[124] = (uint8_t)(duid & 0xff);
+        e[125] = (uint8_t)((duid >> 8) & 0xff);
+        e[126] = (uint8_t)(dgid & 0xff);
+        e[127] = (uint8_t)((dgid >> 8) & 0xff);
         put_u64(e + 76, data_used);
         /* Persist the owner (empty = shared) in the unused tail of the index
          * entry so per-account isolation survives a reboot. */

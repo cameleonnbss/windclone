@@ -75,7 +75,7 @@ void _start(int argc, char **argv)
         wc_exit(1);
     }
     if (account_overlay_remove(ACCOUNT_PASSWD, name) != 0 ||
-        account_overlay_remove(ACCOUNT_SHADOW, name) != 0) {
+        account_shadow_set(name, NULL, 0) != 0) {
         ut_err("userdel: cannot update user database\n");
         wc_exit(1);
     }

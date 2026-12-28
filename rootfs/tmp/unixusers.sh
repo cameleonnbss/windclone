@@ -88,7 +88,11 @@ check overlay_passwd "$(grep -c '^alice:' /var/lib/users/passwd)" 1
 
 # Clean the scratch output files so the 64 tmpfs slots stay free on reboot;
 # alice, her home and /tmp/u2f stay for the persistence check.
-for f in /tmp/u_add.* /tmp/u_bad* /tmp/u_deny* /tmp/u_lock* /tmp/u_perm* /tmp/u_pw* /tmp/u_stat* /tmp/u_bob*; do /bin/rm -f "$f"; done
+/bin/rm -f /tmp/u_add.out /tmp/u_pw.out /tmp/u_pw.err /tmp/u_pw2.out /tmp/u_pw2.err
+/bin/rm -f /tmp/u_badsu.out /tmp/u_badsu.err /tmp/u_deny.out /tmp/u_deny.err
+/bin/rm -f /tmp/u_deny_stat.out /tmp/u_lock.out /tmp/u_lock.err /tmp/u_locksu.out /tmp/u_locksu.err
+/bin/rm -f /tmp/u_perm /tmp/u_perm.out /tmp/u_perm.err /tmp/u_stat.out /tmp/u_stat2.out /tmp/u_stat3.out
+/bin/rm -f /tmp/u_bob_add.out /tmp/u_bob_add.err /tmp/u_bob_del.out
 /bin/sync
 # Keep alice and her password for the persistence check in unixusers_persist.
 if [ $bad = 0 ]; then
