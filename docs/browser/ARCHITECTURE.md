@@ -583,3 +583,52 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   cliquable, comme un element `display:none` (les enfants `visibility:
   visible` d'un parent masque ne s'affichent pas).
 
+## Mise en page des pages reelles (0.1.714)
+
+- `wcl::BrowserLayout::tracks_parse(v, out)` (C ABI `wc_browser_tracks_parse`,
+  `struct wc_browser_tracks` et `struct wc_browser_track`) remplace l'ancien
+  analyseur de `grid-template-columns`/`grid-template-rows` : chaque piste
+  garde un minimum (`mink`, `minv`) et un maximum (`maxk`, `maxv`) de genre
+  0 px, 1 %, 2 fr, 3 auto ; `minmax(a, b)` remplit les deux cotes (un min en
+  `fr` devient `auto`), `fit-content(px)` pose min `auto`, max px et le
+  drapeau `fit`, `repeat(N, <piste>)` developpe N copies, `repeat(auto-fill|
+  auto-fit, <piste>)` remplit `auto_mode` (1 ou 2) et `rep`. Le drapeau `mm`
+  marque les pistes `minmax()`/`fit-content()` pour le compteur `tracks=`.
+- `tracks_ncol(tr, cw, gap)` donne le nombre de colonnes : `tr->n` pistes
+  explicites plus, avec `auto_mode`, `(cw + gap) / (min + gap)` pistes
+  repetees (minimum resolu en px ou % de `cw`), plafonne a 8.
+- `tracks_size(tr, cw, gap, force_ncol, used, colw, live)` resout les
+  largeurs : les pistes a maximum defini prennent ce maximum, celles a
+  maximum `fr` prennent `min + espace_libre * fr / somme_fr`, celles a
+  maximum `auto` prennent l'espace restant (ou leur minimum si un `fr`
+  existe) ; quand le total depasse `cw`, les pistes a maximum defini se
+  retractent vers leur minimum au prorata. Sous `auto-fit`, une piste
+  repetee dont `used[k]` est faux est repliee (`colw = 0`, `live = 0`, pas
+  de gap). `force_ncol` ajoute des pistes `1fr`. `g_layout_grid()` appelle
+  `tracks_ncol()`, place les cases (`wc_browser_grid_place_ex`), marque les
+  colonnes occupees, puis `tracks_size()` ; les decalages x ne comptent le
+  gap qu'entre pistes vivantes. Les rangees sont bornees a `[min, max]`
+  apres la mesure du contenu. Journal : `tracks= autofit=`.
+- Texte : `g_style` porte `letter_sp`, `word_sp`, `text_indent`
+  (`text_indent_pct`), `ws_mode` (0 normal, 1 pre, 2 pre-wrap, 3 nowrap,
+  4 pre-line), `owrap` (defaut 1) et `ar_w`/`ar_h` (centiemes).
+  `g_text_w()` ajoute `letter_sp` par glyphe a `gf_text_w()` ; `GI_TEXT`
+  porte `lsp` et `gf_draw_text_a()` avance le crayon de `lsp` par glyphe ;
+  l'espace entre mots ajoute `word_sp`. `g_layout_contents()` decale la
+  premiere ligne inline de `text_indent` ; `g_inline_text_node()` et
+  `g_inl_word()` traitent `nowrap` (aucun repli), `pre-line` (retour a la
+  ligne conserve, espaces collapser) et `break-word` (coupure par
+  caracteres d'un mot plus large que la boite, seulement si `owrap`).
+  Compteur `text=` (boites avec espacement, retrait ou mode white-space).
+- `max-width`/`min-width` : `g_layout_block()` borne la largeur finale a
+  `w - ml - mr` (et au bord de page) ; `aspect-ratio` : hauteur = largeur *
+  `ar_h`/`ar_w` plafonnee a `GFX_BODY_H`, ou largeur derivee d'une hauteur
+  fixe plafonnee a la largeur utile ; meme regle pour les images dans
+  `g_image_dims()` et `g_inline_box()`. `box-sizing` vaut 1 par defaut dans
+  `g_style_inherit()` et libcss ne remet plus 0 sur son `content-box` par
+  defaut (le `content-box` explicite reste lu par la cascade maison).
+  Compteurs `aspect=` et `bbox=`.
+- libcss : `white-space` remplit `ws_mode` (`pre`, `pre-wrap`, `nowrap`,
+  `pre-line`), `line-height` resout `CSS_LINE_HEIGHT_NUMBER` et le
+  pourcentage en px de la police du noeud.
+

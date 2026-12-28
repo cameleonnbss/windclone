@@ -36,6 +36,28 @@ struct wc_browser_grid_short {
     char rows[64], cols[64], areas[120];
 };
 
+/* One grid track: minimum and maximum size. k: 0 px, 1 %, 2 fr, 3 auto.
+ * fit is set for fit-content(px): minimum auto, maximum capped at maxv. */
+struct wc_browser_track {
+    signed char mink, maxk;
+    unsigned char fit, mm; /* mm: explicit minmax() or fit-content() track */
+    short minv, maxv;
+};
+
+/* Parsed grid-template-columns / rows. auto_mode: 0 none, 1 auto-fill,
+ * 2 auto-fit; rep is the track repeated by repeat(auto-fill|auto-fit, ...). */
+struct wc_browser_tracks {
+    signed char ok, auto_mode, n, pad;
+    struct wc_browser_track t[8];
+    struct wc_browser_track rep;
+};
+
+int wc_browser_tracks_parse(const char *v, struct wc_browser_tracks *out);
+int wc_browser_tracks_ncol(const struct wc_browser_tracks *tr, int cw, int gap);
+int wc_browser_tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
+                           int force_ncol, const unsigned char *used,
+                           int *colw, unsigned char *live);
+
 void wc_browser_layout_set_measure(int (*fn)(const char *, int, int, int));
 int wc_browser_text_w(const char *s, int len, int font, int bold);
 void wc_browser_box(const struct wc_browser_box_in *in, struct wc_browser_box_out *out);

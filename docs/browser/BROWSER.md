@@ -683,3 +683,62 @@ persistants, formulaires POST, historique et favoris persistants dans
   n'atteint pas la page (`wikipedia_scroll=0`) et les captures
   `web-wikipedia-sommaire.png` / `web-wikipedia-article.png` restent celles
   de 0.1.656.
+
+- 0.1.714 : mise en page des pages reelles (issue #100).
+  - Pistes de grille : `minmax(min, max)` (min `auto`/px/%, max
+    `auto`/fr/px/%) et `fit-content(px)` (piste plafonnee a px, minimum
+    auto) dans `grid-template-columns` et `grid-template-rows`. Le modele de
+    piste est analyse et dimensionne par `wcl::BrowserLayout::tracks_parse()`,
+    `tracks_ncol()` et `tracks_size()` (C ABI `wc_browser_tracks_parse`,
+    `wc_browser_tracks_ncol`, `wc_browser_tracks_size`, `struct
+    wc_browser_tracks` : par piste `mink`/`minv`, `maxk`/`maxv`, drapeaux
+    `fit` et `mm`, genres 0 px, 1 %, 2 fr, 3 auto) ; `g_parse_grid_tpl()` et
+    `g_parse_rows_tpl()` n'ont plus leur propre analyseur. Colonnes : une
+    piste `minmax(240px, 1fr)` demarre a 240 px et recoit sa part de
+    l'espace libre ; `minmax(px, px)` vaut le max quand il y a la place et se
+    retracte vers le min quand le contenant est trop etroit ; les rangees
+    sont bornees a `[min, max]` (`fit-content(px)` plafonne la hauteur au
+    contenu).
+  - `repeat(auto-fill, <piste>)` et `repeat(auto-fit, <piste>)` : le nombre
+    de pistes vient de la largeur disponible, `(largeur + gap) / (min +
+    gap)`, plafonne a 8 colonnes. `auto-fit` replie les pistes repetees
+    qu'aucune case n'occupe (largeur 0, pas de gap) apres le placement ; les
+    autres pistes `fr` prennent alors toute la place.
+  - Texte long : `line-height` sans unite (`1.6`) et en `%` (facteurs de la
+    police du noeud, aussi par libcss `CSS_LINE_HEIGHT_NUMBER` et
+    pourcentage), `text-indent` (px/%), `word-spacing`, `letter-spacing`
+    (mesure et dessin, glyphe par glyphe), `white-space:
+    pre-wrap|nowrap|pre-line` (`pre-wrap` garde espaces et retours et replie
+    a la largeur, `nowrap` ne replie jamais, `pre-line` replie et garde les
+    retours), `overflow-wrap: break-word` (coupe les mots trop longs ;
+    `normal` les laisse deborder ; `break-word` reste le defaut du moteur).
+  - `max-width`/`min-width` : le bornage ne depasse plus la largeur du
+    contenant. `aspect-ratio: W / H` derive la hauteur de la largeur (ou la
+    largeur d'une hauteur fixe), plafonne a la hauteur de page et a la
+    largeur utile, sur les blocs et les images. `box-sizing: border-box` est
+    le defaut du moteur (padding et bordures compris dans une largeur
+    explicite) ; `content-box` reste possible.
+  - Journal : `... tracks=T autofit=A text=X aspect=R bbox=B` ajoute apres
+    `dense=`.
+  - Tests : `tests/cxx/browser_layout_test.cpp` passe a 174 controles
+    (analyse `minmax()`/`fit-content()`/`repeat(auto-fill|auto-fit)`, nombre
+    de colonnes, partage `fr`, retraction, repli `auto-fit`, pourcentages,
+    colonnes forcees). Scenario QEMU `tools/tests/edge-blog.py` : page de blog
+    longue servie en local (colonne de texte, galerie `auto-fit`, `auto-fill`,
+    `fit-content`/`minmax`, `aspect-ratio`, `min-width: 900px`), attend
+    `grid=4/10 tracks=4 autofit=3 text>=4 aspect>=1 bbox>=2 h>=1000`, captures
+    `captures/edge-blog-<tag>-top.png` et `-gallery.png` (tag `before` sur
+    l'ISO 0.1.710 pour la comparaison avant/apres).
+  - Limites restantes : pas de lignes negatives (`-1`), pas de
+    `grid-auto-flow: column`, `auto-fill`/`auto-fit` seulement en
+    `grid-template-columns` et dans la limite de 8 colonnes, un min en `fr`
+    dans `minmax()` est traite comme `auto`, `fit-content()` plafonne a px
+    sans mesurer le contenu (`max-content`), les pistes `auto` valent 0
+    quand une piste `fr` existe, `letter-spacing`/`word-spacing` ne
+    s'appliquent pas aux marqueurs de liste ni aux champs de formulaire,
+    `white-space: pre` replie encore les lignes trop longues (contrairement
+    a CSS), `aspect-ratio` ne s'applique pas aux cellules de tableau,
+    `overflow-wrap: anywhere` vaut `break-word` ; `edge-blog.py` et les
+    captures avant/apres n'ont pas ete rejoues (pas de QEMU dans
+    l'environnement de redaction).
+

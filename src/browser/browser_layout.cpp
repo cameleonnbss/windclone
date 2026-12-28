@@ -247,6 +247,120 @@ int sh_tok_eq(const char *s, int len, const char *lit)
     return i == len;
 }
 
+/* --- grid tracks: minmax(), fit-content(), repeat(auto-fill|auto-fit) --- */
+
+const char *tr_digits(const char *p, int *out100)
+{
+    int ip = 0, fp = 0, fs = 1, any = 0;
+    while (*p >= '0' && *p <= '9') { ip = ip * 10 + (*p - '0'); p++; any = 1; }
+    if (*p == '.') {
+        p++;
+        while (*p >= '0' && *p <= '9') {
+            if (fs < 1000) { fp = fp * 10 + (*p - '0'); fs *= 10; }
+            p++; any = 1;
+        }
+    }
+    if (!any) return 0;
+    *out100 = ip * 100 + (fp * 100) / fs;
+    return p;
+}
+
+/* Length inside a track token: kind 0 px, 1 %, 3 unsupported. */
+void tr_parse_len(const char *s, int len, int *kind, int *val)
+{
+    int i = 0;
+    while (i < len && (s[i] == ' ' || s[i] == '\t')) i++;
+    int n = 0;
+    const char *p = tr_digits(s + i, &n);
+    *kind = 3; *val = 0;
+    if (!p) return;
+    int j = (int)(p - s);
+    while (j < len && (s[j] == ' ' || s[j] == '\t')) j++;
+    if (j < len && s[j] == '%') { *kind = 1; *val = (n + 50) / 100; return; }
+    if (j + 1 < len && (s[j] == 'p' || s[j] == 'P') && (s[j + 1] == 'x' || s[j + 1] == 'X')) {
+        *kind = 0; *val = (n + 50) / 100; return;
+    }
+    if (j >= len) { *kind = 0; *val = (n + 50) / 100; return; }
+}
+
+void tr_parse_track(const char *s, int len, struct wc_browser_track *t)
+{
+    for (unsigned i = 0; i < sizeof(*t); i++) ((unsigned char *)t)[i] = 0;
+    t->mink = t->maxk = 3; t->minv = t->maxv = 0; t->fit = 0;
+    int a = 0, b = len;
+    while (a < b && (s[a] == ' ' || s[a] == '\t')) a++;
+    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t')) b--;
+    if (b <= a) return;
+    if (sh_tok_eq(s + a, b - a, "auto")) return;
+    if (b - a > 7 && sh_tok_eq(s + a, 7, "minmax(") && s[b - 1] == ')') {
+        int ia = a + 7, ib = b - 1, comma = -1, pd = 0;
+        for (int i = ia; i < ib; i++) {
+            if (s[i] == '(') pd++;
+            else if (s[i] == ')') pd--;
+            else if (s[i] == ',' && pd == 0) { comma = i; break; }
+        }
+        if (comma < 0) return;
+        struct wc_browser_track mn, mx;
+        tr_parse_track(s + ia, comma - ia, &mn);
+        tr_parse_track(s + comma + 1, ib - comma - 1, &mx);
+        if (mn.maxk == 2) { t->mink = 3; t->minv = 0; }   /* fr minimum -> auto */
+        else { t->mink = mn.maxk; t->minv = mn.maxv; }
+        t->maxk = mx.maxk; t->maxv = mx.maxv; t->fit = mx.fit; t->mm = 1;
+        if (t->minv < 0) t->minv = 0;
+        if (t->maxv < 0) t->maxv = 0;
+        return;
+    }
+    if (b - a > 12 && sh_tok_eq(s + a, 12, "fit-content(") && s[b - 1] == ')') {
+        int k = 0, v = 0;
+        tr_parse_len(s + a + 12, b - a - 13, &k, &v);
+        if (k != 0 && k != 1) return;
+        t->mink = 3; t->minv = 0;
+        t->maxk = (signed char)k; t->maxv = (short)v; t->fit = 1; t->mm = 1;
+        return;
+    }
+    {
+        int n = 0;
+        const char *p = tr_digits(s + a, &n);
+        if (p) {
+            int j = (int)(p - s);
+            while (j < b && (s[j] == ' ' || s[j] == '\t')) j++;
+            if (j + 2 <= b && (s[j] == 'f' || s[j] == 'F') && (s[j + 1] == 'r' || s[j + 1] == 'R')) {
+                int fr = (n + 99) / 100;
+                if (fr < 1) fr = 1;
+                t->mink = 3; t->minv = 0; t->maxk = 2; t->maxv = (short)fr;
+                return;
+            }
+        }
+    }
+    int k = 0, v = 0;
+    tr_parse_len(s + a, b - a, &k, &v);
+    if (k == 3) return;   /* unknown unit -> auto */
+    t->mink = t->maxk = (signed char)k;
+    t->minv = t->maxv = (short)v;
+}
+
+int tr_top_comma(const char *s, int a, int b)
+{
+    int pd = 0;
+    for (int i = a; i < b; i++) {
+        if (s[i] == '(') pd++;
+        else if (s[i] == ')') pd--;
+        else if (s[i] == ',' && pd == 0) return i;
+    }
+    return -1;
+}
+
+int tr_repeat_count(const struct wc_browser_tracks *tr, int cw, int gap)
+{
+    const struct wc_browser_track *r = &tr->rep;
+    int mn = 0;
+    if (r->mink == 0) mn = r->minv;
+    else if (r->mink == 1) mn = cw * r->minv / 100;
+    if (mn <= 0) return 1;
+    int count = (cw + gap) / (mn + gap);
+    return count < 1 ? 1 : count;
+}
+
 unsigned char g_grid_occ[64 * 8];
 
 int grid_fits(int ncol, int r, int rr, int c, int cc, int max_rows)
@@ -492,6 +606,174 @@ int BrowserLayout::grid_shorthand(const char *v, int is_grid,
     out->dense = dense;
     out->ok = 1;
     return 1;
+}
+
+int BrowserLayout::tracks_parse(const char *v, struct wc_browser_tracks *out) const
+{
+    if (!out) return 0;
+    for (unsigned i = 0; i < sizeof(*out); i++) ((unsigned char *)out)[i] = 0;
+    if (!v) return 0;
+    int n = 0;
+    const char *p = v;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') p++;
+        if (!*p) break;
+        const char *s = p;
+        int pd = 0;
+        while (*p) {
+            if (*p == '(') pd++;
+            else if (*p == ')') { if (pd > 0) pd--; }
+            else if ((*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') && pd == 0) break;
+            p++;
+        }
+        int len = (int)(p - s);
+        if (len <= 0) break;
+        if (len > 7 && sh_tok_eq(s, 7, "repeat(") && s[len - 1] == ')') {
+            int comma = tr_top_comma(s, 7, len - 1);
+            if (comma < 0) continue;
+            const char *fp = s + 7;
+            int fl = comma - 7;
+            while (fl > 0 && (*fp == ' ' || *fp == '\t')) { fp++; fl--; }
+            while (fl > 0 && (fp[fl - 1] == ' ' || fp[fl - 1] == '\t')) fl--;
+            if (sh_tok_eq(fp, fl, "auto-fill") || sh_tok_eq(fp, fl, "auto-fit")) {
+                out->auto_mode = (signed char)(sh_tok_eq(fp, fl, "auto-fit") ? 2 : 1);
+                tr_parse_track(s + comma + 1, len - 1 - comma - 1, &out->rep);
+                continue;
+            }
+            int rep = 0, any = 0;
+            for (int i = 0; i < fl; i++) {
+                if (fp[i] >= '0' && fp[i] <= '9') { rep = rep * 10 + (fp[i] - '0'); any = 1; }
+                else if (any) break;
+            }
+            if (!any || rep < 1) rep = 1;
+            struct wc_browser_track t;
+            tr_parse_track(s + comma + 1, len - 1 - comma - 1, &t);
+            for (int r = 0; r < rep && n < 8; r++) out->t[n++] = t;
+        } else if (n < 8) {
+            tr_parse_track(s, len, &out->t[n]);
+            n++;
+        }
+    }
+    out->n = (signed char)n;
+    out->ok = 1;
+    return 1;
+}
+
+int BrowserLayout::tracks_ncol(const struct wc_browser_tracks *tr, int cw, int gap) const
+{
+    if (!tr) return 1;
+    int n = tr->n;
+    if (n < 0) n = 0;
+    if (n > 8) n = 8;
+    if (tr->auto_mode && n < 8) {
+        int count = tr_repeat_count(tr, cw, gap);
+        if (n + count > 8) count = 8 - n;
+        n += count;
+    }
+    if (n < 1) n = 1;
+    return n;
+}
+
+int BrowserLayout::tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
+                               int force_ncol, const unsigned char *used,
+                               int *colw, unsigned char *live) const
+{
+    struct wc_browser_track ts[8];
+    int n = 0, auto_end = 0;
+    if (cw < 1) cw = 1;
+    if (gap < 0) gap = 0;
+    if (tr) {
+        for (int k = 0; k < tr->n && n < 8; k++) ts[n++] = tr->t[k];
+        if (tr->auto_mode && n < 8) {
+            int count = tr_repeat_count(tr, cw, gap);
+            if (n + count > 8) count = 8 - n;
+            for (int k = 0; k < count; k++) ts[n++] = tr->rep;
+        }
+    }
+    auto_end = n;
+    if (n < 1) {
+        for (unsigned i = 0; i < sizeof(ts[0]); i++) ((unsigned char *)&ts[0])[i] = 0;
+        ts[0].mink = 3; ts[0].maxk = 2; ts[0].maxv = 1;
+        n = 1; auto_end = 1;
+    }
+    if (force_ncol > n) {
+        while (n < force_ncol && n < 8) {
+            for (unsigned i = 0; i < sizeof(ts[0]); i++) ((unsigned char *)&ts[n])[i] = 0;
+            ts[n].mink = 3; ts[n].maxk = 2; ts[n].maxv = 1;
+            n++;
+        }
+    }
+    int base_n = tr ? tr->n : 1;
+    int minpx[8], maxpx[8], fr[8], isauto[8], coll[8];
+    int live_n = 0, fixed_sum = 0, frsum = 0, nauto = 0;
+    for (int k = 0; k < n; k++) {
+        coll[k] = (tr && tr->auto_mode == 2 && k >= base_n && k < auto_end &&
+                   used && !used[k]) ? 1 : 0;
+        if (coll[k]) {
+            minpx[k] = 0; maxpx[k] = -1; fr[k] = 0; isauto[k] = 0;
+            continue;
+        }
+        live_n++;
+        const struct wc_browser_track *t = &ts[k];
+        int mn = 0;
+        if (t->mink == 0) mn = t->minv;
+        else if (t->mink == 1) mn = cw * t->minv / 100;
+        if (mn < 0) mn = 0;
+        minpx[k] = mn;
+        isauto[k] = 0; fr[k] = 0; maxpx[k] = -1;
+        if (t->maxk == 0) maxpx[k] = t->maxv;
+        else if (t->maxk == 1) maxpx[k] = cw * t->maxv / 100;
+        else if (t->maxk == 2) fr[k] = t->maxv > 0 ? t->maxv : 1;
+        else isauto[k] = 1;
+        if (maxpx[k] >= 0 && maxpx[k] < minpx[k]) maxpx[k] = minpx[k];
+        if (maxpx[k] >= 0) fixed_sum += maxpx[k];
+        else if (fr[k]) { fixed_sum += minpx[k]; frsum += fr[k]; }
+        else { fixed_sum += minpx[k]; nauto++; }
+    }
+    int avail = cw - gap * (live_n > 1 ? live_n - 1 : 0);
+    int rem = avail - fixed_sum;
+    if (rem < 0) {
+        /* Shrink fixed/fit-content tracks toward their minimum first. */
+        int excess = -rem;
+        long slack = 0;
+        for (int k = 0; k < n; k++)
+            if (!coll[k] && maxpx[k] >= 0) slack += maxpx[k] - minpx[k];
+        for (int k = 0; k < n; k++) {
+            if (coll[k]) { colw[k] = 0; live[k] = 0; continue; }
+            live[k] = 1;
+            if (maxpx[k] >= 0) {
+                int w = maxpx[k];
+                if (slack > 0) w -= (int)((long)excess * (maxpx[k] - minpx[k]) / slack);
+                if (w < minpx[k]) w = minpx[k];
+                colw[k] = w;
+            } else {
+                colw[k] = minpx[k];
+            }
+        }
+        return n;
+    }
+    int each = nauto > 0 ? rem / nauto : 0;
+    for (int k = 0; k < n; k++) {
+        if (coll[k]) { colw[k] = 0; live[k] = 0; continue; }
+        live[k] = 1;
+        if (frsum > 0) {
+            if (fr[k]) {
+                /* free space is added on top of the track minimum, so
+                 * minmax(240px, 1fr) starts at 240 px and grows. */
+                int share = minpx[k] + rem * fr[k] / frsum;
+                colw[k] = share > minpx[k] ? share : minpx[k];
+            } else if (isauto[k]) {
+                colw[k] = minpx[k];
+            } else {
+                colw[k] = maxpx[k] >= 0 ? maxpx[k] : minpx[k];
+            }
+        } else if (nauto > 0 && isauto[k]) {
+            colw[k] = each > minpx[k] ? each : minpx[k];
+        } else {
+            colw[k] = maxpx[k] >= 0 ? maxpx[k] : minpx[k];
+        }
+    }
+    return n;
 }
 
 int BrowserLayout::border_bottom(int y0, int content_bottom,

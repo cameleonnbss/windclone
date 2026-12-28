@@ -97,3 +97,20 @@ int wc_browser_grid_shorthand(const char *v, int is_grid,
     if (!out) return 0;
     return g_layout.grid_shorthand(v, is_grid, out);
 }
+
+int wc_browser_tracks_parse(const char *v, struct wc_browser_tracks *out)
+{
+    return g_layout.tracks_parse(v, out);
+}
+
+int wc_browser_tracks_ncol(const struct wc_browser_tracks *tr, int cw, int gap)
+{
+    return g_layout.tracks_ncol(tr, cw, gap);
+}
+
+int wc_browser_tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
+                           int force_ncol, const unsigned char *used,
+                           int *colw, unsigned char *live)
+{
+    return g_layout.tracks_size(tr, cw, gap, force_ncol, used, colw, live);
+}

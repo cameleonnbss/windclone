@@ -885,9 +885,11 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     if (tt == CSS_TEXT_TRANSFORM_UPPERCASE) st->upper = 1;
     else if (tt == CSS_TEXT_TRANSFORM_NONE && st->upper) st->upper = 0;
     uint8_t ws = css_computed_white_space(cs);
-    if (ws == CSS_WHITE_SPACE_PRE || ws == CSS_WHITE_SPACE_PRE_WRAP ||
-        ws == CSS_WHITE_SPACE_PRE_LINE) st->pre = 1;
-    else if (ws == CSS_WHITE_SPACE_NORMAL || ws == CSS_WHITE_SPACE_NOWRAP) st->pre = 0;
+    if (ws == CSS_WHITE_SPACE_PRE) { st->ws_mode = 1; st->pre = 1; }
+    else if (ws == CSS_WHITE_SPACE_PRE_WRAP) { st->ws_mode = 2; st->pre = 1; }
+    else if (ws == CSS_WHITE_SPACE_NOWRAP) { st->ws_mode = 3; st->pre = 0; }
+    else if (ws == CSS_WHITE_SPACE_PRE_LINE) { st->ws_mode = 4; st->pre = 0; }
+    else if (ws == CSS_WHITE_SPACE_NORMAL) { st->ws_mode = 0; st->pre = 0; }
 
     /* font-family: only promote the monospace family to the bitmap mono font */
     lwc_string **fams = NULL;
@@ -1026,9 +1028,10 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     else if (lst != CSS_LIST_STYLE_TYPE_INHERIT && st->list_none) st->list_none = 0;
 
     /* box-sizing, column-gap / row-gap (grid and flex gap) */
+    /* border-box is the browser default; an explicit content-box is parsed
+     * by the home cascade and libcss's own default does not clear it. */
     uint8_t bsz = css_computed_box_sizing(cs);
     if (bsz == CSS_BOX_SIZING_BORDER_BOX) st->box_sizing = 1;
-    else if (bsz == CSS_BOX_SIZING_CONTENT_BOX) st->box_sizing = 0;
     {
         uint8_t gt = css_computed_column_gap(cs, &v, &u);
         if (gt == CSS_COLUMN_GAP_SET) {
@@ -1044,7 +1047,17 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
 
     /* line-height, opacity, overflow */
     uint8_t lh = css_computed_line_height(cs, &v, &u);
-    if (lh == CSS_LINE_HEIGHT_DIMENSION) { int px = lc_px(v, u); if (px > 0) st->line_h = (int16_t)lc_clamp16(g_z(px)); }
+    if (lh == CSS_LINE_HEIGHT_NUMBER) {
+        int px = (int)((v * st->fpx + (1 << (CSS_RADIX_POINT - 1))) >> CSS_RADIX_POINT);
+        if (px > 0) st->line_h = (int16_t)lc_clamp16(g_z(px));
+    } else if (lh == CSS_LINE_HEIGHT_DIMENSION) {
+        int px = lc_px(v, u);
+        if (px <= 0 && u == CSS_UNIT_PCT) {
+            int pc = (int)((v + (1 << (CSS_RADIX_POINT - 1))) >> CSS_RADIX_POINT);
+            if (pc > 0) px = st->fpx * pc / 100;
+        }
+        if (px > 0) st->line_h = (int16_t)lc_clamp16(g_z(px));
+    }
     css_fixed op = 0;
     if (css_computed_opacity(cs, &op) == CSS_OPACITY_SET) {
         int o = (int)((op * 255 + (1 << 9)) >> CSS_RADIX_POINT);
