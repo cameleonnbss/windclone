@@ -14,7 +14,7 @@
 #include "duk_port.h"
 #include "wcuser.h"
 #include "duktape.h"
-#include "gfxfont.h"
+#include "../render/gfxfont.h"
 #include "js_prelude.h"
 
 #define JS_NODE_MAX      8192

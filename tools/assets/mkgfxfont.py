@@ -9,7 +9,7 @@ and the large titles real pages use. One face is enough for the sans family;
 bold and italic are synthesised by the renderer (a second pass one pixel
 right, and a row-wise horizontal shear).
 
-Run: python3 tools/assets/mkgfxfont.py   # writes src/browser/gfxfont.c + gfxfont.h
+Run: python3 tools/assets/mkgfxfont.py   # writes src/browser/render/gfxfont.c + gfxfont.h
 """
 import os
 
@@ -87,9 +87,9 @@ def main():
         out_c.append("")
         print("%s: %d glyphs, %d bytes atlas, ascent %d line %d" % (
             symbol, len(glyphs), len(blob), ascent, line_h))
-    with open(os.path.join(ROOT, "src/browser/gfxfont.c"), "w") as fh:
+    with open(os.path.join(ROOT, "src/browser/render/gfxfont.c"), "w") as fh:
         fh.write("\n".join(out_c) + "\n")
-    with open(os.path.join(ROOT, "src/browser/gfxfont.h"), "w") as fh:
+    with open(os.path.join(ROOT, "src/browser/render/gfxfont.h"), "w") as fh:
         fh.write("\n".join(out_h) + "\n")
 
 

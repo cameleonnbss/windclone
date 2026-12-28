@@ -321,22 +321,22 @@ build/duktape.o: vendor/duktape/duktape.c vendor/duktape/duktape.h vendor/duktap
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
 # /bin/js (v0.1.643): Duktape runner for tool scripts outside the browser.
-build/js.o: src/user/js.c src/browser/duk_port.h vendor/duktape/duktape.h $(USER_HDRS)
+build/js.o: src/user/js.c src/browser/js/duk_port.h vendor/duktape/duktape.h $(USER_HDRS)
 	@mkdir -p build
-	$(CC) $(UCFLAGS) -Ivendor/duktape -Isrc/browser -c $< -o $@
+	$(CC) $(UCFLAGS) -Ivendor/duktape -Isrc/browser/js -c $< -o $@
 
 build/js: build/js.o build/duktape.o build/duk_port.o build/duk_asm.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/js.o build/duktape.o build/duk_port.o build/duk_asm.o
 
-build/browser_js.o: src/browser/browser_js.c src/browser/browser_js.h src/browser/duk_port.h $(USER_HDRS)
+build/browser_js.o: src/browser/js/browser_js.c src/browser/js/browser_js.h src/browser/js/duk_port.h src/browser/js/js_prelude.h src/browser/render/gfxfont.h $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/duk_port.o: src/browser/duk_port.c src/browser/duk_port.h $(USER_HDRS)
+build/duk_port.o: src/browser/js/duk_port.c src/browser/js/duk_port.h $(USER_HDRS)
 	@mkdir -p build
 	$(CC) $(DUKCFLAGS) -c $< -o $@
 
-build/duk_asm.o: src/browser/duk_asm.asm
+build/duk_asm.o: src/browser/js/duk_asm.asm
 	@mkdir -p build
 	$(NASM) -f elf64 -o $@ $<
 
@@ -771,8 +771,10 @@ build/browser_gfx_layout_grid.o: src/browser/layout/browser_layout_grid.cpp src/
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
 build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os -Ivendor/libcss/include -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/shim
-build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/layout/browser_layout.h src/browser/css/browser_libcss_select.inc src/browser/css/browser_libcss_style.inc src/browser/css/libcss_port.h src/browser/css/gumbo_port.h
-build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
+build/browser.o: src/browser/render/browser_gfx.c src/browser/render/browser_gfx_ui.c src/browser/render/browser_sites.c src/browser/render/gfxfont.c src/browser/render/gfxfont.h src/browser/layout/browser_layout.h src/browser/css/browser_libcss_select.inc src/browser/css/browser_libcss_style.inc src/browser/css/libcss_port.h src/browser/css/gumbo_port.h src/browser/js/browser_js.h
+build/gfxfont.o: src/browser/render/gfxfont.c src/browser/render/gfxfont.h
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -c $< -o $@
 
 GUMBO_SRC := $(wildcard vendor/gumbo/*.c)
 GUMBO_OBJ := $(patsubst vendor/gumbo/%.c,build/gumbo_%.o,$(GUMBO_SRC)) build/gumbo_port.o

@@ -24,7 +24,7 @@
 #define JPEG_WITH_IMAGES 1
 #include "jpeg.h"
 #include "vidplay_embed.c"
-#include "browser_js.h"
+#include "js/browser_js.h"
 
 #define BR_PAGE_MAX    2097152
 #define BR_LINE_MAX    160
@@ -2494,9 +2494,9 @@ static void fullscreen_toggle(void);
 static void browser_reload(void);
 static void browser_pointer_map(struct wc_pointer_info *pi);
 static int home_esc(char *b, int n, int cap, const char *s);
-#include "browser_gfx.c"
-#include "browser_gfx_ui.c"
-#include "browser_sites.c"
+#include "render/browser_gfx.c"
+#include "render/browser_gfx_ui.c"
+#include "render/browser_sites.c"
 
 static void render_screen(void)
 {
