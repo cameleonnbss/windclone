@@ -217,6 +217,80 @@ int main()
             check("dense no overlap", ox && oy, 0);
         }
 
+    /* Grid tracks: minmax(), fit-content(), repeat(auto-fill|auto-fit) and
+     * auto-fit collapse of the repeated tracks no item uses. */
+    struct wc_browser_tracks tr;
+    check("tracks parse", layout.tracks_parse("minmax(240px, 1fr) fit-content(200px) 100px 25%", &tr), 1);
+    check("tracks n", tr.n, 4);
+    check("mm min kind", tr.t[0].mink, 0);
+    check("mm min val", tr.t[0].minv, 240);
+    check("mm max kind", tr.t[0].maxk, 2);
+    check("mm max val", tr.t[0].maxv, 1);
+    check("mm flag", tr.t[0].mm, 1);
+    check("fit min kind", tr.t[1].mink, 3);
+    check("fit max kind", tr.t[1].maxk, 0);
+    check("fit max val", tr.t[1].maxv, 200);
+    check("fit flag", tr.t[1].fit, 1);
+    check("px track", tr.t[2].maxv, 100);
+    check("pct track", tr.t[3].maxk, 1);
+    check("pct val", tr.t[3].maxv, 25);
+    check("no auto repeat", tr.auto_mode, 0);
+    check("repeat px", layout.tracks_parse("repeat(3, 1fr)", &tr), 1);
+    check("repeat px n", tr.n, 3);
+    check("repeat px fr", tr.t[2].maxv, 1);
+    check("auto-fill parse", layout.tracks_parse("repeat(auto-fill, minmax(240px, 1fr))", &tr), 1);
+    check("auto-fill mode", tr.auto_mode, 1);
+    check("auto-fill explicit n", tr.n, 0);
+    check("auto-fill rep min", tr.rep.minv, 240);
+    check("auto-fill rep fr", tr.rep.maxv, 1);
+    check("auto-fill rep mm", tr.rep.mm, 1);
+    check("auto-fit parse", layout.tracks_parse("repeat(auto-fit, minmax(240px, 1fr))", &tr), 1);
+    check("auto-fit mode", tr.auto_mode, 2);
+
+    int colw[8];
+    unsigned char live[8];
+    unsigned char usednone[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    check("ncol 612", layout.tracks_ncol(&tr, 612, 8), 2);
+    check("ncol 1000", layout.tracks_ncol(&tr, 1000, 8), 4);
+    check("ncol narrow", layout.tracks_ncol(&tr, 100, 8), 1);
+    layout.tracks_parse("repeat(auto-fill, minmax(240px, 1fr))", &tr);
+    int tcol = layout.tracks_size(&tr, 612, 8, 0, usednone, colw, live);
+    check("fill ncol", tcol, 2);
+    check("fill w0", colw[0], (612 - 8) / 2);
+    check("fill w1", colw[1], (612 - 8) / 2);
+    check("fill live", live[0], 1);
+    /* auto-fit: a repeated track with no item collapses; the others keep
+     * the whole width minus the gap between the live tracks. */
+    layout.tracks_parse("repeat(auto-fit, minmax(240px, 1fr))", &tr);
+    unsigned char used1[8] = {1, 0, 0, 0, 0, 0, 0, 0};
+    tcol = layout.tracks_size(&tr, 800, 8, 0, used1, colw, live);
+    check("fit ncol", tcol, 3);
+    check("fit w0", colw[0], 800);
+    check("fit w1 collapsed", colw[1], 0);
+    check("fit live0", live[0], 1);
+    check("fit live1", live[1], 0);
+    /* minmax(100px, 200px): 200 px when there is room, shrinking toward the
+     * 100 px minimum when the container is too narrow; fit-content(150px)
+     * caps at 150 px. */
+    layout.tracks_parse("minmax(100px, 200px) fit-content(150px)", &tr);
+    tcol = layout.tracks_size(&tr, 800, 10, 0, 0, colw, live);
+    check("mm ncol", tcol, 2);
+    check("mm fixed w", colw[0], 200);
+    check("fitcontent w", colw[1], 150);
+    tcol = layout.tracks_size(&tr, 260, 10, 0, 0, colw, live);
+    check("mm shrink w0", colw[0], 160);
+    check("mm shrink w1", colw[1], 90);
+    layout.tracks_parse("100px", &tr);
+    tcol = layout.tracks_size(&tr, 300, 10, 2, 0, colw, live);
+    check("force ncol", tcol, 2);
+    check("force w0", colw[0], 100);
+    check("force w1", colw[1], 190);
+    layout.tracks_parse("25% minmax(10%, 1fr)", &tr);
+    tcol = layout.tracks_size(&tr, 400, 0, 0, 0, colw, live);
+    check("pct ncol", tcol, 2);
+    check("pct w0", colw[0], 100);
+    check("pct mm w1", colw[1], 300);
+
     check("border bottom", layout.border_bottom(10, 20, 3, 1), 24);
     check("border min", layout.border_bottom(10, 10, 0, 0), 12);
     check("next y", layout.next_y(24, 6), 30);

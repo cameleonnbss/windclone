@@ -368,7 +368,8 @@ static int gf_text_w(const char *s, int len, int font, int bold)
 }
 
 static void gf_draw_text_a(int x, int y, const char *s, int len, int font,
-                           uint32_t color, int bold, int italic, int underline, int _alpha)
+                           uint32_t color, int bold, int italic, int underline, int _alpha,
+                           int lsp)
 {
     if (g_dry) return;
     const struct gf_font *f = gf_fonts[font];
@@ -379,7 +380,7 @@ static void gf_draw_text_a(int x, int y, const char *s, int len, int font,
         unsigned cp = gf_utf8_next(s + i, len - i, &used);
         i += used > 0 ? used : 1;
         const struct gf_glyph *g = gf_glyph(f, cp);
-        if (!g) { pen += f->px / 2; continue; }
+        if (!g) { pen += f->px / 2 + lsp; continue; }
         for (int row = 0; row < g->h; row++) {
             int gy = y + g->oy + row;
             int shear = (t && (g->oy + row) > 0) ? ((g->oy + row) * t) / f->px : 0;
@@ -394,11 +395,11 @@ static void gf_draw_text_a(int x, int y, const char *s, int len, int font,
                 if (bold) gf_blend_px(gx + 1, gy, color, aa);
             }
         }
-        pen += g->adv;
+        pen += g->adv + lsp;
         if (bold) pen += 1;
     }
     if (underline) {
-        int w = gf_text_w(s, len, font, bold);
+        int w = gf_text_w(s, len, font, bold) + lsp * len;
         int uy = y + f->ascent + 2;
         for (int k = 0; k < w; k++) gf_blend_px(x + k, uy, color, _alpha);
     }
@@ -407,7 +408,7 @@ static void gf_draw_text_a(int x, int y, const char *s, int len, int font,
 static void gf_draw_text(int x, int y, const char *s, int len, int font,
                          uint32_t color, int bold, int italic, int underline)
 {
-    gf_draw_text_a(x, y, s, len, font, color, bold, italic, underline, 255);
+    gf_draw_text_a(x, y, s, len, font, color, bold, italic, underline, 255, 0);
 }
 
 /* Parse #rgb, #rrggbb, rgb() and the common named colours. */
@@ -836,6 +837,7 @@ struct g_fontface {
 static struct g_fontface g_fontfaces[GFONTFACE_MAX];
 static int g_fontfaces_n;
 static int g_n_grid_placed, g_n_calc, g_n_dense;
+static int g_n_tracks, g_n_autofit, g_n_text, g_n_aspect, g_n_bbox;
 /* Expressions of width/height that need the containing width at layout
  * time (min()/max()/clamp() with a percentage); 1-based offsets. */
 static char g_calc_expr[512];
@@ -1293,23 +1295,23 @@ struct g_style {
     uint8_t bs_s[4];        /* per-side style: 0 solid, 1 dashed, 2 dotted */
     uint8_t bw_set, bc_set; /* side bitmask: explicit width/style, explicit colour */
     int16_t line_h;
+    int16_t letter_sp, word_sp, text_indent; /* letter/word spacing and first-line indent, px */
+    int16_t ar_w, ar_h; /* aspect-ratio numerator / denominator, hundredths */
+    uint8_t ws_mode;    /* white-space: 0 normal, 1 pre, 2 pre-wrap, 3 nowrap, 4 pre-line */
+    uint8_t text_indent_pct, owrap; /* text-indent in %, overflow-wrap break-word */
     int16_t min_h;
     uint8_t has_bg, has_border, bold, italic, underline, mono, align;
     uint8_t display, pre, list_none, ml_auto, mr_auto, over_hidden, upper;
     uint8_t text_valign; /* unused, keeps struct room */
-    uint8_t box_sizing; /* 0 content-box (CSS default), 1 border-box */
+    uint8_t box_sizing; /* 1 border-box (default), 0 content-box */
     /* modern CSS: positioning, flex, grid, effects */
     int16_t pos_top, pos_left, pos_right, pos_bottom;
     int16_t gap, row_gap;
     int16_t flex_basis, tr_x, tr_y, tr_xp, tr_yp;
     int16_t shadow_x, shadow_y, shadow_blur, grad_angle;
     uint32_t shadow_c, grad_c1, grad_c2;
-    int16_t grid_val[8];
-    uint8_t grid_kind[8]; /* 0 px, 1 %, 2 fr, 3 auto */
-    uint8_t grid_n;
-    int16_t row_val[8];
-    uint8_t row_kind[8];
-    uint8_t row_n;
+    struct wc_browser_tracks gcols; /* grid-template-columns tracks */
+    struct wc_browser_tracks grows; /* grid-template-rows tracks */
     uint8_t gc_span, gr_span;     /* grid-column / grid-row span (>= 1) */
     int8_t gc_start, gr_start;    /* grid line start, 1-based, 0 = auto */
     int16_t grid_area_id;         /* grid-area name id, 0 = none */
@@ -2107,122 +2109,19 @@ static void g_parse_grid_end(const char *v, int8_t *start, uint8_t *span)
     }
 }
 
+/* grid-template-columns: parsed by the C++ layout engine into min/max
+ * track pairs (minmax(), fit-content(), fr/px/%/auto, repeat() including
+ * repeat(auto-fill|auto-fit, <track>)). */
 static void g_parse_grid_tpl(struct g_style *st, const char *v)
 {
-    st->grid_n = 0;
-    while (*v && st->grid_n < 8) {
-        while (*v == ' ' || *v == '\t') v++;
-        if (!*v) break;
-        const char *ts = v;
-        int pdepth = 0;
-        while (*v) {
-            if (*v == '(') pdepth++;
-            else if (*v == ')') { if (pdepth > 0) pdepth--; }
-            else if ((*v == ' ' || *v == '\t') && pdepth == 0) break;
-            v++;
-        }
-        int tl = (int)(v - ts);
-        if (tl <= 0) break;
-        if (tl > 7 && gf_ci_eq_n(ts, "repeat(", 7)) {
-            int rep = 0, i = 7;
-            while (i < tl && ts[i] >= '0' && ts[i] <= '9') { rep = rep * 10 + (ts[i] - '0'); i++; }
-            while (i < tl && (ts[i] == ' ' || ts[i] == ',')) i++;
-            int inner_s = i, inner_e = tl;
-            while (inner_e > inner_s && ts[inner_e - 1] != ')') inner_e--;
-            if (inner_e > inner_s) inner_e--;
-            char track[24];
-            int trl = inner_e - inner_s;
-            if (trl > 23) trl = 23;
-            for (int k = 0; k < trl; k++) track[k] = ts[inner_s + k];
-            track[trl] = '\0';
-            if (rep < 1) rep = 1;
-            for (int r = 0; r < rep && st->grid_n < 8; r++) {
-                char tmp[24];
-                scopy(tmp, sizeof tmp, track);
-                /* reuse the single-track path below by inlining the kind logic */
-                int kind = 3, val = 0;
-                int pct = 0;
-                if (gf_ci_eq_n(tmp, "auto", 4)) { kind = 3; }
-                else if (g_str_has(tmp, "fr")) { int f = g_num100(tmp) / 100; kind = 2; val = f < 1 ? 1 : f; }
-                else { val = g_len_val(tmp, 13, &pct); kind = pct ? 1 : 0; }
-                st->grid_kind[st->grid_n] = (uint8_t)kind;
-                st->grid_val[st->grid_n] = (int16_t)val;
-                st->grid_n++;
-            }
-        } else {
-            char tok[24];
-            int l = tl > 23 ? 23 : tl;
-            for (int k = 0; k < l; k++) tok[k] = ts[k];
-            tok[l] = '\0';
-            int kind = 3, val = 0;
-            int pct = 0;
-            if (gf_ci_eq_n(tok, "auto", 4)) { kind = 3; }
-            else if (g_str_has(tok, "fr")) { int f = g_num100(tok) / 100; kind = 2; val = f < 1 ? 1 : f; }
-            else if (gf_ci_eq_n(tok, "minmax(", 7) || g_str_has(tok, "minmax")) {
-                /* minmax(0,1fr): take the last comma-free value */
-                const char *cm = tok;
-                while (*cm && *cm != ',') cm++;
-                if (*cm == ',') {
-                    cm++;
-                    int f = g_num100(cm) / 100;
-                    kind = 2; val = f < 1 ? 1 : f;
-                }
-            } else { val = g_len_val(tok, 13, &pct); kind = pct ? 1 : 0; }
-            st->grid_kind[st->grid_n] = (uint8_t)kind;
-            st->grid_val[st->grid_n] = (int16_t)val;
-            st->grid_n++;
-        }
-    }
+    wc_browser_tracks_parse(v, &st->gcols);
 }
 
-/* grid-template-rows: explicit row heights (px) or auto/fr tracks. A px row
- * gets exactly that height; auto/fr rows keep the height of their tallest
- * cell. */
+/* grid-template-rows: same track model; a fixed px row gets that height and
+ * auto/fr rows keep the height of their tallest cell. */
 static void g_parse_rows_tpl(struct g_style *st, const char *v)
 {
-    st->row_n = 0;
-    while (*v && st->row_n < 8) {
-        while (*v == ' ' || *v == '\t') v++;
-        if (!*v) break;
-        const char *ts = v;
-        int pdepth = 0;
-        while (*v) {
-            if (*v == '(') pdepth++;
-            else if (*v == ')') { if (pdepth > 0) pdepth--; }
-            else if ((*v == ' ' || *v == '\t') && pdepth == 0) break;
-            v++;
-        }
-        int tl = (int)(v - ts);
-        if (tl <= 0) break;
-        int rep = 1;
-        const char *tokp = ts;
-        int toklen = tl;
-        if (tl > 7 && gf_ci_eq_n(ts, "repeat(", 7)) {
-            int r = 0, i = 7;
-            while (i < tl && ts[i] >= '0' && ts[i] <= '9') { r = r * 10 + (ts[i] - '0'); i++; }
-            while (i < tl && (ts[i] == ' ' || ts[i] == ',')) i++;
-            int ie = tl;
-            while (ie > i && ts[ie - 1] != ')') ie--;
-            if (ie > i) ie--;
-            rep = r < 1 ? 1 : r;
-            tokp = ts + i;
-            toklen = ie - i;
-        }
-        char tok[24];
-        int l = toklen > 23 ? 23 : toklen;
-        for (int k = 0; k < l; k++) tok[k] = tokp[k];
-        tok[l] = '\0';
-        int kind = 3, val = 0, pct = 0;
-        if (gf_ci_eq_n(tok, "auto", 4)) { kind = 3; }
-        else if (g_str_has(tok, "fr")) { kind = 2; }
-        else if (gf_ci_eq_n(tok, "minmax(", 7)) { kind = 3; }
-        else { val = g_len_val(tok, 13, &pct); kind = pct ? 1 : 0; }
-        for (int r = 0; r < rep && st->row_n < 8; r++) {
-            st->row_kind[st->row_n] = (uint8_t)kind;
-            st->row_val[st->row_n] = (int16_t)val;
-            st->row_n++;
-        }
-    }
+    wc_browser_tracks_parse(v, &st->grows);
 }
 
 /* grid-template: <rows> / <columns> (optionally with quoted area strings)
@@ -2235,19 +2134,21 @@ static void g_parse_grid_shorthand(struct g_style *st, const char *v, int is_gri
     int ok = wc_browser_grid_shorthand(v, is_grid, &gs);
     if (ok == 0) return;
     if (ok == 2) {
-        st->grid_n = 0; st->row_n = 0; st->area_n = 0; st->area_cols = 0;
+        for (unsigned z = 0; z < sizeof(st->gcols); z++) ((unsigned char *)&st->gcols)[z] = 0;
+        for (unsigned z = 0; z < sizeof(st->grows); z++) ((unsigned char *)&st->grows)[z] = 0;
+        st->area_n = 0; st->area_cols = 0;
         st->gflow_dense = 0;
         return;
     }
     st->display = GD_GRID;
     if (is_grid) {
-        st->row_n = 0;
+        for (unsigned z = 0; z < sizeof(st->grows); z++) ((unsigned char *)&st->grows)[z] = 0;
         st->gflow_dense = 0;
-        if (!gs.cols[0]) st->grid_n = 0;
+        if (!gs.cols[0]) for (unsigned z = 0; z < sizeof(st->gcols); z++) ((unsigned char *)&st->gcols)[z] = 0;
     }
     if (gs.cols[0]) g_parse_grid_tpl(st, gs.cols);
     if (gs.has_areas) g_parse_grid_areas(st, gs.areas);
-    if (gs.auto_flow) st->row_n = 0;
+    if (gs.auto_flow) for (unsigned z = 0; z < sizeof(st->grows); z++) ((unsigned char *)&st->grows)[z] = 0;
     else if (gs.rows[0]) g_parse_rows_tpl(st, gs.rows);
     if (is_grid && gs.dense) st->gflow_dense = 1;
 }
@@ -2701,10 +2602,54 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             else if (gf_ci_eq_n(v, "none", 4)) st->underline = 0;
         } else if (seq(prop, "text-transform")) {
             st->upper = (uint8_t)gf_ci_eq_n(v, "uppercase", 9);
+        } else if (seq(prop, "text-indent")) {
+            int pct = 0;
+            int px = g_len_val(v, st->fpx, &pct);
+            if (px < 0) px = 0;
+            if (px > 400) px = 400;
+            if (pct) { st->text_indent = (int16_t)px; st->text_indent_pct = 1; }
+            else { st->text_indent = (int16_t)px; st->text_indent_pct = 0; }
+        } else if (seq(prop, "word-spacing")) {
+            if (gf_ci_eq_n(v, "normal", 6)) st->word_sp = 0;
+            else {
+                int pct = 0;
+                int px = g_len_val(v, st->fpx, &pct);
+                if (px > 30) px = 30;
+                if (px < -10) px = -10;
+                st->word_sp = (int16_t)px;
+            }
+        } else if (seq(prop, "letter-spacing")) {
+            if (gf_ci_eq_n(v, "normal", 6)) st->letter_sp = 0;
+            else {
+                int pct = 0;
+                int px = g_len_val(v, st->fpx, &pct);
+                if (px > 16) px = 16;
+                if (px < -6) px = -6;
+                st->letter_sp = (int16_t)px;
+            }
+        } else if (seq(prop, "overflow-wrap") || seq(prop, "word-wrap")) {
+            /* break-word / anywhere break very long words; normal lets them overflow */
+            st->owrap = (uint8_t)(gf_ci_eq_n(v, "normal", 6) ? 0 : 1);
+        } else if (seq(prop, "aspect-ratio")) {
+            int a = g_num100(v);
+            const char *ap = v;
+            while (*ap == ' ') ap++;
+            while (*ap && *ap != '/' && *ap != ' ') ap++;
+            while (*ap == ' ') ap++;
+            int b = 100;
+            if (*ap == '/') { ap++; b = g_num100(ap); }
+            if (a > 0 && b > 0) {
+                if (a > 10000) a = 10000;
+                if (b > 10000) b = 10000;
+                st->ar_w = (int16_t)a;
+                st->ar_h = (int16_t)b;
+            }
         } else if (seq(prop, "white-space")) {
-            if (gf_ci_eq_n(v, "pre", 3) || gf_ci_eq_n(v, "pre-wrap", 8) ||
-                gf_ci_eq_n(v, "pre-line", 8)) st->pre = 1;
-            else if (gf_ci_eq_n(v, "normal", 6) || gf_ci_eq_n(v, "nowrap", 6)) st->pre = 0;
+            if (gf_ci_eq_n(v, "pre-wrap", 8)) { st->ws_mode = 2; st->pre = 1; }
+            else if (gf_ci_eq_n(v, "pre-line", 8)) { st->ws_mode = 4; st->pre = 0; }
+            else if (gf_ci_eq_n(v, "nowrap", 6)) { st->ws_mode = 3; st->pre = 0; }
+            else if (gf_ci_eq_n(v, "pre", 3)) { st->ws_mode = 1; st->pre = 1; }
+            else if (gf_ci_eq_n(v, "normal", 6)) { st->ws_mode = 0; st->pre = 0; }
         } else if (seq(prop, "display")) {
             if (gf_ci_eq_n(v, "none", 4)) st->display = GD_NONE;
             else if (gf_ci_eq_n(v, "flex", 4) || gf_ci_eq_n(v, "inline-flex", 11)) st->display = GD_FLEX;
@@ -2914,9 +2859,20 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             if (gf_ci_eq_n(v, "normal", 6)) st->line_h = 0;
             else {
                 int pct = 0;
-                int lh = g_len_val(v, st->fpx, &pct);
-                if (pct) lh = st->fpx * lh / 100;
+                /* A unitless number or a % is a factor of the node font size. */
+                const char *lp = v;
+                while (*lp == ' ') lp++;
+                while ((*lp >= '0' && *lp <= '9') || *lp == '.') lp++;
+                while (*lp == ' ') lp++;
+                int lh = 0;
+                if (*lp == '\0' || *lp == '%') {
+                    lh = st->fpx * g_num100(v) / 100;
+                } else {
+                    lh = g_len_val(v, st->fpx, &pct);
+                    if (pct) lh = st->fpx * lh / 100;
+                }
                 if (lh < 8) lh = st->fpx + 2;
+                if (lh > 200) lh = 200;
                 st->line_h = (int16_t)lh;
             }
         } else if (seq(prop, "list-style") || seq(prop, "list-style-type")) {
@@ -3171,6 +3127,15 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->pre = p->pre;
     st->vis_hidden = p->vis_hidden;
     st->line_h = p->line_h;
+    st->letter_sp = p->letter_sp;
+    st->word_sp = p->word_sp;
+    st->text_indent = p->text_indent;
+    st->text_indent_pct = p->text_indent_pct;
+    st->ws_mode = p->ws_mode;
+    st->owrap = p->owrap;
+    /* border-box is the browser default; a child does not inherit the parent
+     * box-sizing, it starts from the default again. */
+    st->box_sizing = 1;
     st->underline = 0;
     st->eff_bg = p->eff_bg ? p->eff_bg : 0xffffff;
     st->display = GD_INLINE;
@@ -3185,7 +3150,6 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->gc_span = 1;
     st->gr_span = 1;
     st->align_self = 0xFF;
-    st->row_n = 0;
 }
 
 static void g_style_ua(int ni, struct g_style *st)
@@ -3455,7 +3419,7 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
         return n->parent >= 0 ? n->parent : -1;
     }
     static const struct g_style base = { .color = 0x1f2328, .fpx = 13, .display = GD_INLINE,
-                                         .eff_bg = 0xffffff,
+                                         .eff_bg = 0xffffff, .owrap = 1,
                                          .width_px = -1, .height_px = -1, .width_pct = -1, .height_pct = -1 };
     if (parent) g_style_inherit(out, parent);
     else g_style_inherit(out, &base);
@@ -3553,7 +3517,9 @@ struct g_item {
     int16_t line; /* inline line index when emitted (background boxes per line) */
     uint32_t color, bg, color2;
     uint16_t off, len;
-    uint8_t font, pad;
+    uint8_t font;
+    int8_t lsp; /* letter spacing in px for GI_TEXT */
+    uint8_t pad;
     uint16_t field;
     int8_t z;
     uint8_t alpha, grad, fixed, sticky;
@@ -3998,6 +3964,16 @@ static void g_image_dims(int ni, const struct g_style *st, int cw, int *ow, int 
         if (sl >= 0) w = h * g_img_slots[sl].w / g_img_slots[sl].h;
         else w = h * 3 / 2;
     }
+    /* max-width caps an image and aspect-ratio derives the missing side. */
+    if (st->max_w > 0 && w > st->max_w) { h = h * st->max_w / w; w = st->max_w; }
+    if (st->max_w_pct > 0) {
+        int mw = cw * st->max_w_pct / 100;
+        if (mw > 4 && w > mw) { h = h * mw / w; w = mw; }
+    }
+    if (st->ar_w > 0 && st->ar_h > 0) {
+        if (st->height_px <= 0 && st->height_pct <= 0) h = w * st->ar_h / st->ar_w;
+        else if (st->width_px <= 0 && st->width_pct <= 0) w = h * st->ar_w / st->ar_h;
+    }
     if (w > cw && cw > 20) { h = h * cw / w; w = cw; }
     if (w > 480) { h = h * 480 / w; w = 480; }
     if (h > 300) { w = w * 300 / h; h = 300; }
@@ -4072,6 +4048,20 @@ static int g_inl_width(struct g_inl *in)
     return in->right - in->left;
 }
 
+/* Text width with letter spacing: one spacing step per glyph. */
+static int g_text_w(const char *s, int len, const struct g_style *st)
+{
+    int w = gf_text_w(s, len, g_style_font(st), st->bold);
+    if (st->letter_sp && len > 0) {
+        int n = 0;
+        for (int i = 0; i < len; i++)
+            if (((unsigned char)s[i] & 0xC0) != 0x80) n++;
+        if (n > 0) w += st->letter_sp * n;
+    }
+    if (w < 1) w = 1;
+    return w;
+}
+
 /* Emit a text run (already measured) at the current position. */
 static void g_emit_text_run(struct g_inl *in, const char *s, int len, const struct g_style *st,
                             int link, int w)
@@ -4091,6 +4081,7 @@ static void g_emit_text_run(struct g_inl *in, const char *s, int len, const stru
         it.x = (int16_t)in->x; it.y = (int16_t)in->y;
         it.w = (int16_t)w; it.h = (int16_t)g_line_h(st);
         it.color = st->color; it.font = (uint8_t)font; it.flags = (uint8_t)flags;
+        it.lsp = (int8_t)(st->letter_sp > 16 ? 16 : (st->letter_sp < -6 ? -6 : st->letter_sp));
         it.link = link >= 0 ? (uint8_t)link : 0xFF;
         it.off = (uint16_t)off; it.len = (uint16_t)len;
         it.alpha = st->opacity;
@@ -4106,8 +4097,16 @@ static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struc
     if (wlen <= 0) return;
     int font = g_style_font(st);
     int lh = g_line_h(st);
-    int ww = wc_browser_text_w(word, wlen, font, st->bold);
+    int ww = g_text_w(word, wlen, st);
     int avail = g_inl_width(in);
+    if (st->ws_mode == 3) {
+        /* white-space: nowrap - never wrap; the text may overflow the box. */
+        if (!in->started) { in->x = in->left; in->started = 1; }
+        in->line_h = lh > in->line_h ? lh : in->line_h;
+        g_emit_text_run(in, word, wlen, st, link, ww);
+        in->x += ww;
+        return;
+    }
     if (st->pre) {
         /* Preformatted: break only when the box is full. */
         if (in->x + ww > in->right && in->started) g_inl_newline(in);
@@ -4117,8 +4116,8 @@ static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struc
         in->x += ww;
         return;
     }
-    if (ww > avail && avail > 20) {
-        /* Break a too-long word by characters. */
+    if (ww > avail && avail > 20 && st->owrap) {
+        /* Break a too-long word by characters (overflow-wrap: break-word). */
         int start = 0;
         while (start < wlen) {
             int end = start, cw = 0;
@@ -4126,7 +4125,7 @@ static void g_inl_word(struct g_inl *in, const char *word, int wlen, const struc
                 int used;
                 unsigned cp = gf_utf8_next(word + end, wlen - end, &used);
                 if (used <= 0) break;
-                int cwid = gf_text_w(word + end, used, font, st->bold);
+                int cwid = g_text_w(word + end, used, st);
                 (void)cp;
                 if (cw + cwid > avail && end > start) break;
                 cw += cwid;
@@ -4168,7 +4167,10 @@ static void g_inline_text_node(int ni, const struct g_style *st, struct g_inl *i
     static char word[1024];
     int wl = 0;
     int i = 0;
-    if (st->pre) {
+    int mode = st->ws_mode;
+    if (mode == 0 && st->pre) mode = 1;   /* legacy pre flag */
+    if (mode == 1 || mode == 2) {
+        /* pre / pre-wrap: newlines kept, spaces kept, tabs as 4 spaces. */
         while (i < len) {
             char c = s[i++];
             if (c == '\n') {
@@ -4194,11 +4196,20 @@ static void g_inline_text_node(int ni, const struct g_style *st, struct g_inl *i
     }
     while (i < len) {
         unsigned char c = (unsigned char)s[i];
+        if (mode == 4 && (c == '\n' || c == '\r')) {
+            /* pre-line: collapse spaces, keep the explicit newline. */
+            if (wl > 0) { g_inl_word(in, word, wl, st, link, 0); wl = 0; }
+            g_inl_newline(in);
+            in->last_space = 1;
+            i++;
+            continue;
+        }
         if (c == '\n' || c == '\r' || c == '\t' || c == ' ') {
             if (wl > 0) { g_inl_word(in, word, wl, st, link, 0); wl = 0; }
             if (!in->last_space && in->started) {
-                int spw = gf_text_w(" ", 1, g_style_font(st), st->bold) + (st->fpx >= 17 ? 2 : 1);
-                if (in->x + spw > in->right) {
+                int spw = g_text_w(" ", 1, st) + (st->fpx >= 17 ? 2 : 1) + st->word_sp;
+                if (spw < 0) spw = 0;
+                if (mode != 3 && in->x + spw > in->right) {
                     g_inl_newline(in);
                 } else {
                     in->x += spw;
@@ -4338,6 +4349,12 @@ static void g_inline_box(int ni, const struct g_style *st, struct g_inl *in,
         if (w > g_inl_width(in) && g_inl_width(in) > 40) { h = h * g_inl_width(in) / w; w = g_inl_width(in); }
     }
     if (st->width_pct > 0 && kind == BX_IMG) w = g_inl_width(in) * st->width_pct / 100;
+    if (kind == BX_IMG && st->ar_w > 0 && st->ar_h > 0 && st->height_px <= 0 && st->height_pct <= 0)
+        h = w * st->ar_h / st->ar_w;
+    if (kind == BX_IMG && w > g_inl_width(in) && g_inl_width(in) > 20) {
+        h = h * g_inl_width(in) / w;
+        w = g_inl_width(in);
+    }
     if (w < 8) w = 8;
     if (h < 8) h = 8;
     if (in->x + w > in->right && in->started) g_inl_newline(in);
@@ -4653,6 +4670,11 @@ static int g_layout_contents(int ni, int cx, int cy, int cw, const struct g_styl
     struct g_inl in;
     int inline_active = 0;
     g_inl_start(&in, cx, cy, cw, in_lh, st->align);
+    /* text-indent: first line of the block starts right of the content edge. */
+    int indent_x = st->text_indent + (st->text_indent_pct ? cw * st->text_indent / 100 : 0);
+    if (indent_x < 0) indent_x = 0;
+    if (indent_x > cw / 2) indent_x = cw / 2;
+    int first_inline = indent_x > 0;
     int y = cy;
     struct g_flt fl[8];
     int nfl = 0;
@@ -4712,6 +4734,7 @@ static int g_layout_contents(int ni, int cx, int cy, int cw, const struct g_styl
                     g_inl_start(&in, cx, y, cw, in_lh, st->align);
                     inline_active = 0;
                 }
+                first_inline = 0;
                 if (cst.clr) { g_n_clear++; y = g_flt_clear_y(fl, nfl, y, cst.clr); }
                 int le = g_flt_left_edge(fl, nfl, y, cx);
                 int re = g_flt_right_edge(fl, nfl, y, cx, cw);
@@ -4726,6 +4749,8 @@ static int g_layout_contents(int ni, int cx, int cy, int cw, const struct g_styl
             int re = g_flt_right_edge(fl, nfl, y, cx, cw);
             if (le + re > cw - 20) { le = 0; re = 0; }
             g_inl_start(&in, cx + le, y, cw - le - re, in_lh, st->align);
+            if (first_inline && y == cy) in.x += indent_x;
+            first_inline = 0;
             inline_active = 1;
         }
         g_inline_node(c, st, &in, ctx, link, depth + 1);
@@ -5228,41 +5253,12 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
 static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *st,
                          struct g_ctx *ctx, int link, int depth)
 {
-    int ncol = st->grid_n;
+    int gap = st->gap > 0 ? st->gap : 0;
+    int rgap = st->row_gap > 0 ? st->row_gap : gap;
+    int ncol = wc_browser_tracks_ncol(&st->gcols, cw, gap);
     if (st->area_cols > ncol) ncol = st->area_cols;
     if (ncol < 1) ncol = 1;
     if (ncol > 8) ncol = 8;
-    int gap = st->gap > 0 ? st->gap : 0;
-    int rgap = st->row_gap > 0 ? st->row_gap : gap;
-    int colw[8], kinds[8], vals[8];
-    int fixed_sum = 0, frsum = 0, nauto = 0;
-    for (int k = 0; k < ncol; k++) {
-        /* Columns outside an explicit template are 1fr tracks. */
-        int kind = k < st->grid_n ? st->grid_kind[k] : 2;
-        int v = k < st->grid_n ? st->grid_val[k] : 1;
-        if (kind == 2 && v <= 0) v = 1;
-        kinds[k] = kind;
-        vals[k] = v;
-        if (kind == 1) { colw[k] = cw * v / 100; fixed_sum += colw[k]; }
-        else if (kind == 2) { colw[k] = 0; frsum += v; }
-        else if (kind == 3) { colw[k] = 0; nauto++; }
-        else { colw[k] = v > 0 ? v : 0; fixed_sum += colw[k]; }
-    }
-    int rem = cw - fixed_sum - gap * (ncol - 1);
-    if (rem < 0) rem = 0;
-    if (nauto > 0 && frsum > 0) {
-        int each = rem / (nauto + frsum);
-        for (int k = 0; k < ncol; k++) {
-            if (kinds[k] == 2) colw[k] = each * vals[k];
-            else if (kinds[k] == 3) colw[k] = each;
-        }
-    } else if (frsum > 0) {
-        for (int k = 0; k < ncol; k++)
-            if (kinds[k] == 2) colw[k] = rem * vals[k] / frsum;
-    } else if (nauto > 0) {
-        for (int k = 0; k < ncol; k++)
-            if (kinds[k] == 3) colw[k] = rem / nauto;
-    }
     int kids[GFL_MAX];
     struct wc_browser_grid_item spec[GFL_MAX];
     struct wc_browser_grid_pos pos[GFL_MAX];
@@ -5290,6 +5286,35 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
     if (!g_dry && st->gflow_dense) g_n_dense++;
     if (nrows < 1) nrows = 1;
     if (nrows > 64) nrows = 64;
+    /* Occupied columns: auto-fit collapses a repeated track that no item uses.
+     * Occupancy is known after placement, so sizing runs once more with it. */
+    unsigned char used[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < nk; k++) {
+        int c0 = pos[k].col, cs = pos[k].col_span;
+        if (c0 < 0) c0 = 0;
+        for (int s = 0; s < cs && c0 + s < 8; s++) used[c0 + s] = 1;
+    }
+    int colw[8], colx[8];
+    unsigned char live[8];
+    int nsz = wc_browser_tracks_size(&st->gcols, cw, gap, ncol, used, colw, live);
+    for (int k = nsz; k < 8; k++) { colw[k] = 0; live[k] = 0; }
+    {
+        int xx = cx;
+        for (int k = 0; k < 8; k++) {
+            colx[k] = xx;
+            if (live[k]) xx += colw[k] + gap;
+        }
+    }
+    if (!g_dry) {
+        int mm = 0;
+        for (int k = 0; k < st->gcols.n && k < 8; k++)
+            if (st->gcols.t[k].mm) { mm = 1; break; }
+        if (st->gcols.auto_mode) {
+            g_n_autofit++;
+            if (st->gcols.rep.mm) mm = 1;
+        }
+        if (mm) g_n_tracks++;
+    }
     int rowh[64], ys[64];
     for (int r = 0; r < nrows; r++) rowh[r] = 0;
     int xs[GFL_MAX], ws[GFL_MAX], hs[GFL_MAX];
@@ -5299,10 +5324,15 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         if (c0 < 0) c0 = 0;
         if (cs < 1) cs = 1;
         if (c0 + cs > ncol) cs = ncol - c0;
-        int x0 = cx;
-        for (int ci = 0; ci < c0; ci++) x0 += colw[ci] + gap;
-        int wsum = 0;
-        for (int s = 0; s < cs; s++) wsum += colw[c0 + s] + (s > 0 ? gap : 0);
+        int x0 = colx[c0];
+        int wsum = 0, last = -1;
+        for (int s = 0; s < cs && c0 + s < 8; s++) {
+            if (!live[c0 + s]) continue;
+            if (last >= 0) wsum += gap;
+            wsum += colw[c0 + s];
+            last = c0 + s;
+        }
+        if (wsum <= 0) wsum = colw[c0] > 0 ? colw[c0] : 12;
         xs[k] = x0;
         ws[k] = wsum;
         if (!g_dry && (spec[k].col_start || spec[k].row_start)) g_n_grid_placed++;
@@ -5313,9 +5343,6 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         if (pos[k].row_span <= 1 && pos[k].row < nrows && hs[k] > rowh[pos[k].row])
             rowh[pos[k].row] = hs[k];
     }
-    for (int r = 0; r < nrows; r++)
-        if (st->row_n && r < st->row_n && st->row_kind[r] == 0 && st->row_val[r] > 0)
-            rowh[r] = st->row_val[r];
     /* Items that span several rows grow the last row of their span. */
     for (int k = 0; k < nk; k++) {
         int r0 = pos[k].row, rs = pos[k].row_span;
@@ -5325,6 +5352,23 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         if (last >= nrows) last = nrows - 1;
         for (int r = r0; r <= last; r++) sum += rowh[r];
         if (hs[k] > sum && r0 <= last) rowh[last] += hs[k] - sum;
+    }
+    /* Row tracks: a px row keeps its height, minmax() clamps the content
+     * height into [min, max], fit-content(px) caps it. */
+    for (int r = 0; r < nrows && r < 8; r++) {
+        if (r >= st->grows.n) continue;
+        const struct wc_browser_track *t = &st->grows.t[r];
+        int mn = 0, mx = -1;
+        if (t->mink == 0) mn = t->minv;
+        else if (t->mink == 1) mn = GFX_BODY_H * t->minv / 100;
+        if (t->maxk == 0) mx = t->maxv;
+        else if (t->maxk == 1) mx = GFX_BODY_H * t->maxv / 100;
+        if (mn < 0) mn = 0;
+        if (mx >= 0 && mx < mn) mx = mn;
+        int h = rowh[r];
+        if (h < mn) h = mn;
+        if (mx >= 0 && h > mx) h = mx;
+        rowh[r] = h;
     }
     int y = cy;
     for (int r = 0; r < nrows; r++) {
@@ -5407,6 +5451,15 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
                    st.mt_pct || st.mr_pct || st.mb_pct ||
                    st.ml_pct || st.pt_pct || st.pr_pct || st.pb_pct || st.pl_pct))
         g_n_calc++;
+    if (!g_dry && (st.letter_sp || st.word_sp || st.text_indent || st.ws_mode)) g_n_text++;
+    /* aspect-ratio with a fixed height and an auto width: derive the width. */
+    if (st.ar_w > 0 && st.ar_h > 0 && hpx > 0 && wpx <= 0 && wpct <= 0) {
+        int aw = (int)hpx * st.ar_w / st.ar_h;
+        int cap = w - ml - mr;
+        if (cap < 20) cap = 20;
+        if (aw > cap) aw = cap;
+        if (aw > 0) wpx = (int16_t)aw;
+    }
     struct wc_browser_box_in bin;
     bin.x = x; bin.y = y; bin.w = w; bin.page_w = GFX_W;
     bin.width_px = wpx; bin.width_pct = wpct; bin.width_cpx = wcpx;
@@ -5423,7 +5476,18 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     int cx = bx.cx;
     int cy = bx.cy;
     int cw = bx.cw;
-    /* min-width / max-width: clamp the box and recompute the content rect. */
+    int aspect_h = 0;
+    if (st.ar_w > 0 && st.ar_h > 0 && hpx <= 0 && hpct <= 0) {
+        /* aspect-ratio with an auto height: the height follows the width,
+         * capped by the page height so it never overflows the viewport. */
+        aspect_h = bw * st.ar_h / st.ar_w;
+        if (aspect_h > GFX_BODY_H) aspect_h = GFX_BODY_H;
+        if (aspect_h < 8) aspect_h = 8;
+        if (!g_dry) g_n_aspect++;
+    }
+    if (!g_dry && st.box_sizing && (wpx > 0 || wpct > 0 || hpx > 0 || hpct > 0)) g_n_bbox++;
+    /* min-width / max-width: clamp the box and recompute the content rect.
+     * The result never grows wider than the containing width. */
     {
         int minw = -1, maxw = -1;
         if (st.min_w >= 0) minw = st.min_w;
@@ -5434,6 +5498,9 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         int nbw = bw;
         if (maxw >= 0 && maxw < nbw) nbw = maxw;
         if (minw >= 0 && minw > nbw) nbw = minw;
+        int cap = w - ml - mr;
+        if (cap < 20) cap = 20;
+        if (nbw > cap) nbw = cap;
         if (nbw != bw) {
             bw = nbw;
             int nx0 = x + ml;
@@ -5554,6 +5621,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         if (st.box_sizing) hh -= vpad;
         if (hh > 0 && bottom < cy + hh) bottom = cy + hh;
     }
+    if (aspect_h > 0 && bottom < y0 + aspect_h) bottom = y0 + aspect_h;
     if (fixed_h > 0) bottom = cy + fixed_h;
     int end_y = wc_browser_border_bottom(y0, bottom, pb, bb);
     int scroll_idx = -1;
@@ -5823,6 +5891,11 @@ static void g_log_modern(void)
     p = g_log_txt(p, " gplace="); p = g_log_int(p, g_n_grid_placed);
     p = g_log_txt(p, " calc="); p = g_log_int(p, g_n_calc);
     p = g_log_txt(p, " dense="); p = g_log_int(p, g_n_dense);
+    p = g_log_txt(p, " tracks="); p = g_log_int(p, g_n_tracks);
+    p = g_log_txt(p, " autofit="); p = g_log_int(p, g_n_autofit);
+    p = g_log_txt(p, " text="); p = g_log_int(p, g_n_text);
+    p = g_log_txt(p, " aspect="); p = g_log_int(p, g_n_aspect);
+    p = g_log_txt(p, " bbox="); p = g_log_int(p, g_n_bbox);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -5849,6 +5922,7 @@ static void g_frame_reset(void)
     g_n_float = g_n_clear = g_n_span = g_n_minmax = g_n_import = 0;
     g_n_focusm = g_n_hoverm = g_n_scrollbox = 0;
     g_n_grid_placed = g_n_calc = g_n_dense = 0;
+    g_n_tracks = g_n_autofit = g_n_text = g_n_aspect = g_n_bbox = 0;
     g_calc_expr_n = 0;
     g_area_names_n = 0;
     g_hover_trans_ms = 0;
@@ -6960,7 +7034,8 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
         if (!it->len || it->off + it->len > g_pool_n) break;
         const char *s = &g_pool[it->off];
         gf_draw_text_a(ox + it->x, oy + it->y, s, it->len, it->font, it->color,
-                       it->flags & 1, it->flags & 2, it->flags & 4, it->alpha ? it->alpha : 255);
+                       it->flags & 1, it->flags & 2, it->flags & 4, it->alpha ? it->alpha : 255,
+                       it->lsp);
         break;
     }
     case GI_IMG: {

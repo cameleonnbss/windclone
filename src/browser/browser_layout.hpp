@@ -90,6 +90,22 @@ public:
     int grid_shorthand(const char *v, int is_grid,
                        struct wc_browser_grid_short *out) const;
 
+    /* Grid track lists: parse minmax(), fit-content(), fr/px/%/auto and
+     * repeat() including repeat(auto-fill|auto-fit, <track>). */
+    int tracks_parse(const char *v, struct wc_browser_tracks *out) const;
+
+    /* Number of columns for the container width: explicit tracks plus the
+     * auto-fill/auto-fit repeat count, capped at 8. */
+    int tracks_ncol(const struct wc_browser_tracks *tr, int cw, int gap) const;
+
+    /* Resolve column widths. force_ncol > ncol adds 1fr tracks. used[k] is
+     * non-zero when an item occupies column k; under auto-fit empty repeated
+     * tracks collapse to width 0 with live[k] = 0 (no gap). Returns the
+     * column count. */
+    int tracks_size(const struct wc_browser_tracks *tr, int cw, int gap,
+                    int force_ncol, const unsigned char *used,
+                    int *colw, unsigned char *live) const;
+
     int border_bottom(int y0, int content_bottom, int padding_bottom,
                       int border_w) const;
     int next_y(int end_y, int margin_bottom) const;

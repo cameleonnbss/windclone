@@ -67,8 +67,11 @@ until the first stable 1.0.
   tabs, a favorites bar, a downloads list, find in page (`Ctrl+F`) and page
   zoom (`Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`). Its layout engine handles
   per-side borders, border-box sizing, flex, CSS grid (named areas, explicit
-  grid lines, the `grid-template`/`grid` shorthands and `grid-auto-flow: row
-  dense`) and `calc()` with px/%/em/rem plus `min()`, `max()` and `clamp()`.
+  grid lines, the `grid-template`/`grid` shorthands, `grid-auto-flow: row
+  dense`, `minmax()`/`fit-content()` tracks and `repeat(auto-fill|auto-fit,
+  ...)`), `calc()` with px/%/em/rem plus `min()`, `max()` and `clamp()`,
+  text `line-height`, spacing and `white-space`/`overflow-wrap` modes,
+  `aspect-ratio` and `border-box` as the default box sizing.
 - **Real web pages and video.** The YouTube home page loads with its video
   grid, and github.com loads over HTTPS with a verified certificate. The video
   player reads YouTube DASH streams, decodes fMP4/H.264 video and separate AAC
