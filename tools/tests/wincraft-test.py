@@ -105,20 +105,29 @@ def game_wait(gt=0.2, pos=None, cap=25.0):
         time.sleep(0.05)
     return False
 
-def press_hold(m, button, gt=0.2):
-    """Hold a mouse button for gt seconds of game time: down through at
-    least one rendered frame whatever the frame rate of the host is."""
+def press_hold(m, button, gt=0.2, max_real=0.4):
+    """Hold a mouse button for gt seconds of game time (the 'wincraft: fps'
+    lines: at 2 fps that is one frame, at 10 fps ten frames). While a menu
+    screen is open (inventory, chest, crafting table, furnace) the game
+    draws nothing and logs no fps line: there the WM ticks the screen many
+    times per second, so the hold is bounded to max_real seconds."""
+    start = len(log_text())
     m.qmp.button(button, True)
-    game_wait(gt)
+    t0 = time.time()
+    while time.time() - t0 < 2.5:
+        if game_time(start) >= gt - 1e-6 or time.time() - t0 >= max_real:
+            break
+        time.sleep(0.03)
     m.qmp.button(button, False)
 
-def wait_frames(n=1, cap=25.0):
-    """Wait for n rendered frames, counted on the 'gfx: flip' lines."""
+def wait_frames(n=1, cap=0.8):
+    """Wait for n rendered frames, counted on the 'gfx: flip' lines. A menu
+    screen draws nothing: the wait gives up after cap seconds."""
     start = len(log_text()); t0 = time.time()
     while time.time() - t0 < cap:
         if log_text().count("gfx: flip", start) >= n:
             return True
-        time.sleep(0.05)
+        time.sleep(0.03)
     return False
 
 
