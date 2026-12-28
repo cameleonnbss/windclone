@@ -75,8 +75,8 @@
   journal reels de QEMU sur l'ISO WindClone 0.1.666 (`wincraft-fidelite-shots.py`).
 
 
-## Lot Windows 11 0.1.681 (issue #137)
+## Lot Windows 11 0.1.682 (issue #137)
 
 - Aucune nouvelle ressource tierce n'a ete telechargee pour ce lot ; le code ajoute (echantillonnage Mica local, separateur redimensionnable, ecriture BMP de Camera, scenarios QEMU) est du code original WindClone sous licence MIT.
 - Les icones, polices et fonds d'ecran existants restent ceux deja credites dans ce fichier ; aucune ressource proprietaire Microsoft ni aucun fichier Mojang n'a ete ajoute.
-- Les captures `captures/w11-681-*.png` sont des copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.681, converties en PNG sans perte depuis les screendumps.
+- Les captures `captures/w11-682-*.png` sont des copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.682, converties en PNG sans perte depuis les screendumps.

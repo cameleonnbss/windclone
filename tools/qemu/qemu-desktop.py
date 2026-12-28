@@ -28063,17 +28063,17 @@ def run_exribbon_scenario(iso, shot=None):
     print("    ok: exribbon -> ruban Accueil court : copier/couper/coller, renommer, supprimer, nouveau dossier, actualiser, tri date, icones")
 
 
-def run_mica681_scenario(iso, shot=None):
+def run_mica682_scenario(iso, shot=None):
     """0.1.676 : Mica/Acrylique local par fenetre (echantillon du fond reel
     derriere la fenetre) + volet divise du terminal redimensionnable a la
     souris, avec bascule de focus et commande apres redimensionnement."""
-    disk = _fresh_disk("w11mica681")
-    log, monp, qmpp = ("/tmp/wc-w11mica681.log", "/tmp/wc-w11mica681-mon", "/tmp/wc-w11mica681-qmp")
+    disk = _fresh_disk("w11mica682")
+    log, monp, qmpp = ("/tmp/wc-w11mica682.log", "/tmp/wc-w11mica682-mon", "/tmp/wc-w11mica682-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         txt = open(log, errors="replace").read()
         if "wm: acrylic surface blur real" not in txt:
-            raise SystemExit("mica681: missing acrylic blur log")
+            raise SystemExit("mica682: missing acrylic blur log")
         # Ouvrir Parametres par double-clic sur l'icone du bureau.
         mark = _log_size(log)
         mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
@@ -28081,9 +28081,9 @@ def run_mica681_scenario(iso, shot=None):
         txt = open(log, errors="replace").read()
         for need in ("wm: mica local backdrop real", "wm: acrylic local backdrop real"):
             if need not in txt:
-                raise SystemExit("mica681: missing %s" % need)
+                raise SystemExit("mica682: missing %s" % need)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-681-mica-local.png")
+        _shot_png(mon, "/tmp/wc-w11-682-mica-local.png")
         # Fermer Parametres pour travailler dans le terminal.
         mon.click(*title_button((90, 56, 820, 640), 2))
         time.sleep(0.4)
@@ -28119,17 +28119,17 @@ def run_mica681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: split pane left", 20)
         mark = _log_size(log)
         mon.type_fast("ver\n")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.681", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.682", 20)
         time.sleep(0.3)
-        _shot_png(mon, "/tmp/wc-w11-681-split.png")
+        _shot_png(mon, "/tmp/wc-w11-682-split.png")
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: mica681 -> Mica/Acrylique local par fenetre + separateur du terminal redimensionne a la souris, saisie gauche apres redimensionnement")
+    print("    ok: mica682 -> Mica/Acrylique local par fenetre + separateur du terminal redimensionne a la souris, saisie gauche apres redimensionnement")
 
 
-def run_taskbar681_scenario(iso, shot=None):
+def run_taskbar682_scenario(iso, shot=None):
     """0.1.676 : barre des taches fidele : icones epinglees, apercu au survol,
     clic droit avec liste de taches, zone de notification, horloge et centre
     de notifications, sur l'ISO de ce tour."""
@@ -28154,7 +28154,7 @@ def run_taskbar681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: tasktip show", 20)
         _settings_wait_after(log, mark, r"wm: thumbnail preview win=", 20)
         time.sleep(0.4)
-        _shot_png(mon, "/tmp/wc-w11-681-apercu.png")
+        _shot_png(mon, "/tmp/wc-w11-682-apercu.png")
         # Clic droit : liste de taches et action d'epinglage.
         mark = _log_size(log)
         mon.right_click(tb_x, tb_y)
@@ -28163,7 +28163,7 @@ def run_taskbar681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: jumplist app ", 20)
         mon.wait_frames(4)
         time.sleep(0.35)
-        _shot_png(mon, "/tmp/wc-w11-681-jumplist.png")
+        _shot_png(mon, "/tmp/wc-w11-682-jumplist.png")
         mon.click(tb_x + 90, tb_y - 40)      # epingler dans la barre
         _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
         # Centre de notifications par la cloche.
@@ -28173,7 +28173,7 @@ def run_taskbar681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: notifications opened", 20)
         mon.wait_frames(4)
         time.sleep(0.45)
-        _shot_png(mon, "/tmp/wc-w11-681-notifications.png")
+        _shot_png(mon, "/tmp/wc-w11-682-notifications.png")
         mon.key("esc")
         time.sleep(0.25)
         # Horloge : clic droit -> menu contextuel, clic gauche -> calendrier.
@@ -28182,7 +28182,7 @@ def run_taskbar681_scenario(iso, shot=None):
         mon.right_click(cxp, cyp)
         _settings_wait_after(log, mark, r"wm: clock context menu", 20)
         time.sleep(0.25)
-        mon.shot("/tmp/wc-w11-681-clock-menu.png")
+        mon.shot("/tmp/wc-w11-682-clock-menu.png")
         mon.key("esc")
         time.sleep(0.2)
         mark = _log_size(log)
@@ -28190,20 +28190,20 @@ def run_taskbar681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: calendar opened", 20)
         mon.wait_frames(4)
         time.sleep(0.35)
-        _shot_png(mon, "/tmp/wc-w11-681-calendrier.png")
+        _shot_png(mon, "/tmp/wc-w11-682-calendrier.png")
         if shot:
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: taskbar681 -> icones epinglees, apercu au survol, clic droit jumplist/epinglage, cloche notifications, horloge et calendrier")
+    print("    ok: taskbar682 -> icones epinglees, apercu au survol, clic droit jumplist/epinglage, cloche notifications, horloge et calendrier")
 
 
-def run_camera681_scenario(iso, shot=None):
+def run_camera682_scenario(iso, shot=None):
     """0.1.676 : Camera de bout en bout : prise de photo reelle ecrite en BMP
     dans /Images/Camera1.bmp, fichier visible depuis le shell, capture, puis
     persistance du fichier apres redemarrage."""
-    disk = _fresh_disk("w11camera681")
-    log, monp, qmpp = ("/tmp/wc-w11camera681.log", "/tmp/wc-w11camera681-mon", "/tmp/wc-w11camera681-qmp")
+    disk = _fresh_disk("w11camera682")
+    log, monp, qmpp = ("/tmp/wc-w11camera682.log", "/tmp/wc-w11camera682-mon", "/tmp/wc-w11camera682-qmp")
     proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
     try:
         _wc_clean_desktop(mon, W, H)
@@ -28221,7 +28221,7 @@ def run_camera681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"camera: wrote /Images/Camera1\.bmp bytes=57654", 20)
         _settings_wait_after(log, mark, r"camera: gallery 1 shots", 20)
         time.sleep(0.45)
-        _shot_png(mon, "/tmp/wc-w11-681-camera.png")
+        _shot_png(mon, "/tmp/wc-w11-682-camera.png")
         # Fermer Camera, verifier le fichier depuis le terminal.
         mon.click(*title_button((120, 70, 780, 560), 2))
         time.sleep(0.4)
@@ -28230,21 +28230,21 @@ def run_camera681_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"Camera1\.bmp", 20)
         # Capture du terminal avec le fichier liste, puis redemarrage.
         time.sleep(0.3)
-        _shot_png(mon, "/tmp/wc-w11-681-camera-fichier.png")
+        _shot_png(mon, "/tmp/wc-w11-682-camera-fichier.png")
     finally:
         _wc_close(proc, mon)
     time.sleep(0.5)
-    log2, monp2, qmpp2 = ("/tmp/wc-w11camera681b.log", "/tmp/wc-w11camera681b-mon", "/tmp/wc-w11camera681b-qmp")
+    log2, monp2, qmpp2 = ("/tmp/wc-w11camera682b.log", "/tmp/wc-w11camera682b-mon", "/tmp/wc-w11camera682b-qmp")
     proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
     try:
         mark = _log_size(log2)
         _ui_term_type(mon2, W2, H2, "ls /Images\n")
         _settings_wait_after(log2, mark, r"Camera1\.bmp", 20)
         time.sleep(0.3)
-        _shot_png(mon2, "/tmp/wc-w11-681-camera-reboot.png")
+        _shot_png(mon2, "/tmp/wc-w11-682-camera-reboot.png")
     finally:
         _wc_close(proc2, mon2)
-    print("    ok: camera681 -> photo BMP reelle /Images/Camera1.bmp, visible au shell, persistante apres redemarrage")
+    print("    ok: camera682 -> photo BMP reelle /Images/Camera1.bmp, visible au shell, persistante apres redemarrage")
 
 
 def run_noteencoding_scenario(iso, shot=None):
@@ -30257,14 +30257,14 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
-    if sc == "mica681":
-        run_mica681_scenario(iso, shot)
+    if sc == "mica682":
+        run_mica682_scenario(iso, shot)
         return
-    if sc == "taskbar681":
-        run_taskbar681_scenario(iso, shot)
+    if sc == "taskbar682":
+        run_taskbar682_scenario(iso, shot)
         return
-    if sc == "camera681":
-        run_camera681_scenario(iso, shot)
+    if sc == "camera682":
+        run_camera682_scenario(iso, shot)
         return
     if sc == "termwin":
         run_termwin_scenario(iso, shot)
