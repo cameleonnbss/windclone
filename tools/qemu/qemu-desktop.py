@@ -29943,6 +29943,190 @@ def run_lot44keys_scenario(iso, shot=None):
 
 
 
+def run_term84_scenario(iso, shot=None):
+    """Issue #84 : terminal - tampon d'ecran avec historique (molette et
+    Maj+Page haut/bas), redimensionnement de la fenetre sans perte de contenu,
+    retour a la ligne automatique, curseur clignotant, selection souris,
+    Ctrl+C / Ctrl+Maj+C / Ctrl+Maj+V et menu contextuel Copier / Coller /
+    Tout selectionner, sur de vraies commandes du shell."""
+    disk = _fresh_disk("term84")
+    log, monp, qmpp = ("/tmp/wc-term84.log", "/tmp/wc-term84-mon", "/tmp/wc-term84-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        time.sleep(0.4)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.15)
+        gx, gy = tx + 14, ty + TITLE_H + 12
+
+        def send(cmd, pat, timeout=20):
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+            return mark
+
+        # Curseur clignotant : la phase change sur le journal.
+        mark = _log_size(log)
+        _settings_wait_after(log, mark, r"shell: cursor blink (?:on|off)", 6)
+
+        # Retour a la ligne automatique : la ligne d'echo (invite + commande)
+        # depasse 62 colonnes et passe sur la ligne suivante.
+        send("cls", r"shell: cls", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.type_fast("title WINDCLONE TERMINAL 84 LONG TITRE POUR RETOUR\n")
+        _settings_wait_after(log, mark, r"shell: title WINDCLONE TERMINAL 84 LONG TITRE POUR RETOUR", 20)
+        _settings_wait_after(log, mark, r"shell: line wrapped", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-term84-autowrap.png")
+
+        # Historique : quatre HELP (chacun depasse l'ecran) puis VER.
+        mark = _log_size(log)
+        mon.type_fast("help\nhelp\nhelp\nhelp\nver\n")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.701", 40)
+        time.sleep(0.4)
+
+        # Maj+Page haut : la vue remonte de 12 lignes dans l'historique.
+        mark = _log_size(log)
+        mon.key("shift-pgup")
+        _settings_wait_after(log, mark, r"shell: scrollback view 12/(\d+)", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-term84-defilement.png")
+        # Molette d'un cran vers le haut : trois lignes de plus.
+        mark = _log_size(log)
+        mon.wheel(-1)
+        _settings_wait_after(log, mark, r"shell: scrollback view 15/(\d+)", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-term84-molette.png")
+        # Maj+Page bas : retour a la vue active (0).
+        mark = _log_size(log)
+        mon.key("shift-pgdn")
+        time.sleep(0.15)
+        mon.key("shift-pgdn")
+        _settings_wait_after(log, mark, r"shell: scrollback view 0/(\d+)", 20)
+        time.sleep(0.3)
+
+        # Redimensionnement : bord bas tire vers le bas (+45 px) -> plus de
+        # lignes vivantes, sans perte ; puis tire vers le haut (-170 px) ->
+        # les lignes en trop passent dans l'historique au lieu d'etre perdues.
+        mark = _log_size(log)
+        mon.drag(tx + 300, ty + TERM_H - 2, 0, 45)
+        _settings_wait_after(log, mark, r"shell: terminal resize rows=(\d+) cols=62", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-term84-redimensionne.png")
+        mark = _log_size(log)
+        mon.drag(tx + 300, ty + TERM_H + 40, 0, -170)
+        _settings_wait_after(log, mark, r"shell: terminal resize rows=(\d+) cols=62", 20)
+        time.sleep(0.4)
+        # Le contenu pousse dans l'historique est toujours la : Page haut.
+        mark = _log_size(log)
+        mon.key("shift-pgup")
+        _settings_wait_after(log, mark, r"shell: scrollback view 12/(\d+)", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-term84-reduit.png")
+        mark = _log_size(log)
+        mon.key("shift-pgdn")
+        _settings_wait_after(log, mark, r"shell: scrollback view 0/(\d+)", 20)
+        time.sleep(0.2)
+
+        # Copier/coller : selection souris de VER, Ctrl+Maj+C, Ctrl+Maj+V.
+        send("cls", r"shell: cls", 20)
+        time.sleep(0.3)
+        mark = send("ver", r"shell: ver 0\.1\.701", 20)
+        time.sleep(0.3)
+        y0 = gy + 4
+        x0, x1 = gx + 15 * 8 + 2, gx + 17 * 8 + 5
+
+        def drag_select_ver(tag):
+            mon.move_to(x0, y0)
+            time.sleep(0.2)
+            mon.qmp.button("left", True)
+            mon.wait_frames(2)
+            mon.move_to(x1, y0)
+            mon.wait_frames(2)
+            if tag:
+                _shot_png(mon, tag)
+            mon.qmp.button("left", False)
+            mon.wait_frames(2)
+
+        drag_select_ver("/tmp/wc-term84-selection.png")
+        mark = _log_size(log)
+        mon.key("ctrl-shift-c")
+        _settings_wait_after(log, mark, r"shell: ctrl-shift-c", 20)
+        _settings_wait_after(log, mark, r"shell: selection copied 3 bytes", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-shift-v")
+        _settings_wait_after(log, mark, r"shell: ctrl-shift-v pasted 'VER' \(3 bytes\)", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.701", 20)
+
+        # Ctrl+C sur une selection : copie aussi.
+        send("cls", r"shell: cls", 20)
+        time.sleep(0.25)
+        send("ver", r"shell: ver 0\.1\.701", 20)
+        time.sleep(0.3)
+        drag_select_ver(None)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"shell: selection copied 3 bytes", 20)
+
+        # Menu contextuel du clic droit : Copier (ligne 2), Coller (ligne 3),
+        # Tout selectionner (ligne 5) puis Copier tout le tampon. Ctrl+C a
+        # vide la selection, on reselectionne VER pour Copier.
+        drag_select_ver(None)
+        mgx, mgy = tx + 160, ty + 150
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal menu new-tab close-tab copy paste split select-all clear close", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-term84-menu.png")
+        mon.click(mgx + 100, mgy + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: terminal context action 2", 20)
+        _settings_wait_after(log, mark, r"shell: selection copied 3 bytes", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 3 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: terminal context action 3", 20)
+        _settings_wait_after(log, mark, r"shell: pasted 'VER' \(3 bytes\)", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.701", 20)
+        time.sleep(0.3)
+
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 5 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: terminal context action 5", 20)
+        _, mm = _settings_wait_after(log, mark, r"shell: select all lines=(\d+)", 20)
+        if int(mm.group(1)) < 20:
+            raise SystemExit("term84: select all lines=%s, want >= 20 (historique + grille)" % mm.group(1))
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-term84-tout.png")
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal context opened", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: terminal context action 2", 20)
+        _, mm = _settings_wait_after(log, mark, r"shell: selection copied (\d+) bytes", 20)
+        if int(mm.group(1)) < 100:
+            raise SystemExit("term84: copy all copied %s bytes, want >= 100" % mm.group(1))
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: term84 -> historique (Maj+Page haut/bas, molette, vue 12 puis 15 lignes), redimensionnement sans perte, retour a la ligne, curseur clignotant, selection souris, Ctrl+C / Ctrl+Maj+C / Ctrl+Maj+V, menu contextuel Copier / Coller / Tout selectionner, vraies commandes")
+
+
 def run_termwin_scenario(iso, shot=None):
     """Terminal Windows: prompt, history/draft, Tab completion, internal command
     (ver reports the real kernel version), mouse selection, Ctrl+C copy, Ctrl+V paste."""
@@ -31163,6 +31347,7 @@ def main():
             ("ctxkey11", run_ctxkey11_scenario),
             ("exctxkey11", run_exctxkey11_scenario),
             ("ctx85", run_ctx85_scenario),
+            ("term84", run_term84_scenario),
             ("startup11", run_startup11_scenario),
             ("closeanim11", run_closeanim11_scenario),
             ("finition11", run_finition11_scenario),

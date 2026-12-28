@@ -766,6 +766,14 @@ int desktop_key_pid(void)
     return w->pid;
 }
 
+/* 1 when the focused window is the terminal: keyboard.c sends the terminal
+ * copy/paste chords (Ctrl+Shift+C / Ctrl+Shift+V) only then (issue #84). */
+int desktop_term_focused(void)
+{
+    int id = focused();
+    return id >= 0 && wins[id].kind == WIN_TERM;
+}
+
 static void clamp_to_desktop(struct window *w, int W, int H)
 {
     if (w->x < 0) w->x = 0;
@@ -4069,7 +4077,8 @@ static void draw_window(const struct window *w, int front)
             shell_program_draw(w->slot, px, py, pw, ph);
     }
     else
-        shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28);
+        shell_draw(w->x + 14, w->y + TITLE_H + 12, w->w - 28,
+                   w->h - TITLE_H - 12);
 
     gfx_set_clip(qx, qy, qw, qh);
 }
@@ -15947,6 +15956,15 @@ void desktop_frame(void)
                 }
                 break;
             }
+        }
+        /* Wheel over the terminal scrolls its scrollback view (issue #84). */
+        struct window *wt = &wins[WIN_TERM];
+        if (!consumed && wt->open && !wt->min &&
+            mx >= wt->x && mx < wt->x + wt->w &&
+            my >= wt->y && my < wt->y + wt->h) {
+            shell_term_wheel(wheel);
+            painted_once = 0;
+            consumed = 1;
         }
         struct window *wp = &wins[WIN_PHOTOS];
         if (wp->open && !wp->min && mx >= wp->x && mx < wp->x + wp->w &&

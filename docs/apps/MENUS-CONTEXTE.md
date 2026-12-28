@@ -159,16 +159,16 @@ Captures réelles : `captures/menu-clavier.png`,
   verts (le motif du journal du menu bureau et le nom de la Corbeille selon
   la langue sont mis à jour dans `qemu-desktop.py`).
 
-## #84 (terminal) : non commencé, ce qu'il faudrait
+## #84 (terminal) : livré en 0.1.701
 
-Le terminal existe (`WIN_TERM`, onglets, partage, menu contextuel à huit
-entrées dans `desktop.c`). Pour livrer #84 comme application Windows 11
-complète il faudrait : un vrai émulateur de terminal (tampon à défilement
-avec historique, curseur clignotant, sélection souris, copier/coller avec le
-presse-papiers, redimensionnement qui réécrit la grille), une gestion propre
-des séquences ANSI (couleurs, effacement, positionnement), le choix du shell
-par onglet (`cmd`, `powershell`, éventuellement shell Unix), les touches
-spéciales (flèches, F1-F12, Page haut/bas, Ctrl+C) routées vers le processus
-actif, et un scénario QEMU dédié (exécution de commandes, défilement,
-redimensionnement, copier/coller). Le travail touche surtout `shell.c`,
-`kernel.c` et le rendu du terminal dans `desktop.c`.
+Le terminal a reçu son tampon d'écran avec historique (anneau de 400 lignes
+par onglet, molette et Maj+Page haut/bas, bandeau `DEFILEMENT n/total`),
+le redimensionnement sans perte (lignes vivantes recalculées de 4 à 32,
+lignes en trop poussées dans l'historique), le retour à la ligne automatique
+(`shell: line wrapped`), le curseur clignotant (500 ms), la sélection souris,
+`Ctrl+C`, `Ctrl+Maj+C`, `Ctrl+Maj+V` et le menu contextuel du clic droit
+(`Copier`, `Coller`, `Tout sélectionner` sur l'historique et la grille).
+Scénario QEMU `term84`, captures `captures/term84-*.png`, détail et limites
+dans `docs/apps/APPS-AUDIT.md` (lot 0.1.701). Restent hors lot : le reflow
+horizontal sur fenêtre étroite, la sélection des lignes d'historique
+défilées, les séquences ANSI de positionnement et les couleurs étendues.

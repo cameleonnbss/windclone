@@ -76,6 +76,7 @@ int desktop_media_fullscreen_toggle(void);
  * straight back to the prompt. Transfers are one-way here: this reports the
  * window manager's opinion and never takes or grants a claim itself. */
 int desktop_key_pid(void);
+int desktop_term_focused(void);
 
 /* The live settings state. Parametres calls these instead of reaching into
  * this file's private palette: the wrapper repaints the cache and asks for a
