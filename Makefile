@@ -260,8 +260,11 @@ build/mouse.wcm: src/modules/mouse.c src/kernel/include/module.h src/kernel/incl
 # vendor code not written for -Werror.
 BEARSSL_SRC := $(wildcard vendor/bearssl/src/*/*.c)
 BEARSSL_OBJ := $(patsubst vendor/bearssl/src/%.c,build/bearssl_%.o,$(BEARSSL_SRC))
+# Disable AES-NI/PCLMUL and SSE2: their target attributes and intrinsics
+# emit XMM instructions even with -mno-sse, and the kernel has no XMM state.
 BEARSSL_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -no-pie \
                   -mno-red-zone -mcmodel=kernel \
+                  -DBR_AES_X86NI=0 -DBR_SSE2=0 \
                   -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
                   -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
                   -fno-omit-frame-pointer \
