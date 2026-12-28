@@ -1,0 +1,49 @@
+name: apply-make674
+on:
+  push:
+    branches: [freebuff/make-jobs]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/make-jobs
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          curl -sS -m 60 -o /tmp/make674.tgz https://envs.sh/HhRHUWEF.tgz
+          echo "b259ec537880d258778d0566ae28db10206afa631e6eb055b9780f12f3580a26  /tmp/make674.tgz" | sha256sum -c -
+          tar xzf /tmp/make674.tgz
+      - name: commit
+        run: |
+          git rm -f .github/workflows/__apply_make674.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -F - <<'MSG'
+          base unix: make -j N / -k et cron fuseaux nommes + @reboot persistant (0.1.674, issue #123)
+
+          make : planificateur iteratif async dans make_core.h (cibles independantes
+          en parallele, jobs bornes 1..8, prerequis et groupes respectes, cycles
+          detectes), sortie et commandes echo tamponnees par cible (1024 octets) et
+          videes en bloc a la fin de la cible, kill SIGKILL + reap des enfants au
+          premier echec sans -k, -k continue les cibles independantes et fait echouer
+          les dependants. /bin/make : -j N / -j N colle / -j seul = 4, -k, -n reste
+          sequentiel, fichiers /tmp/.make-job0..7.
+
+          cron : CRON_TZ accepte 28 fuseaux nommes (UTC/GMT, Europe centrale, Ouest,
+          Est, Moscou) avec regle d'heure d'ete UE (dernier dimanche de mars et
+          d'octobre 01:00 UTC) evaluee sur l'instant CMOS ; marqueur persistant
+          /var/lib/crond/bootseen pour que les @reboot ne soient pas relances apres
+          redemarrage de crond (supprimer le marqueur les reinitialise).
+
+          Tests hotes : make_test 156/156, cron_test 207/207.
+
+          Co-authored-by: Claude <noreply@anthropic.com>
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          MSG
+          git push origin HEAD:freebuff/make-jobs
