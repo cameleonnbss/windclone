@@ -538,3 +538,49 @@ libellés français. Le scénario historique `settings` est corrigé dans le lot
 - **Camera de bout en bout (point 5)** : chaque photo prise dans Camera est ecrite en BMP 24 bits reel (160x120, 57 654 octets) dans `/Images/CameraN.bmp` sur le disque de donnees, journalisee `camera: wrote /Images/Camera1.bmp bytes=57654`, visible depuis le shell (`ls /Images`) et persistante apres redemarrage (deuxieme demarrage du scenario `camera682` vert). Capture `captures/w11-682-camera.png`, `captures/w11-682-camera-fichier.png`, `captures/w11-682-camera-reboot.png`. Limite : aucune webcam n'est exposee par le noyau, l'image enregistree est l'image de test de l'application ; la video reste une duree en galerie, pas un fichier.
 - **Bloc-notes de bout en bout (point 5)** : enregistrement verifie par le scenario `notesave` vert sur l'ISO 0.1.682 : Enregistrer sous UTF-8/ANSI et CRLF/LF, `Ctrl+S` ecrit `/docs/notesave.txt` et affiche Enregistre, octets verifies. Capture `captures/w11-682-bloc-notes-enregistre.png`. Limite : comportement de main 0.1.680, aucune modification du Bloc-notes dans ce lot.
 - **Executer** : la liste blanche de la boite Executer accepte maintenant `camera`, `contacts`, `phone`/`telephone`, `todo`/`taches` (ils etaient deja dans le gestionnaire de lancement mais refuses par Executer). Preuve : `camera682` lance Camera par Win+R.
+
+## Lot Windows 11 — Menus contextuels (0.1.684, issue #85)
+
+- **Bureau** : ajout de l'entrée directe `Nouveau dossier` (ligne 4, création
+  réelle dans `/Bureau` puis renommage à la saisie) ; le menu compte dix
+  entrées (`wm: desktop menu affichage trier-par actualiser nouveau
+  nouveau-dossier coller parametres-affichage personnaliser terminal
+  proprietes`). `Coller` est grisé sans presse-papiers et un clic dessus ne
+  ferme pas le menu.
+- **Icône de bureau** : `Renommer` remplace le nom courant à la saisie et
+  renomme réellement sur le VFS (`wm: desktop rename /Bureau/A -> /Bureau/B`),
+  `Supprimer` envoie à la Corbeille (`wm: desktop file deleted …`),
+  `Propriétés` ouvre la fiche réelle et `Échap` la ferme.
+- **Explorateur** : menu fichier à seize entrées ; `Coller` est grisé et
+  inerte quand le presse-papiers est vide (souris et clavier), `Renommer`
+  (`wm: explorer rename …`) et `Supprimer` (`wm: explorer recycle …`) agissent
+  sur le VFS.
+- **Barre des tâches** : nouveau menu de zone vide : `Gérer les fenêtres >`
+  (sous-menu réel des fenêtres ouvertes, `wm: taskbar window pick <titre>`),
+  `Paramètres de la barre des tâches` (`wm: taskbar settings`, Paramètres >
+  Personnalisation), `Gestionnaire des tâches`, `Afficher le bureau`,
+  `Afficher côte à côte`, `Empiler les fenêtres`. Entrées grisées : `Gérer
+  les fenêtres` sans fenêtre, côte à côte / empiler avec moins de deux
+  fenêtres.
+- **Fermeture et position** : `Échap` ferme le sous-menu puis le menu, un
+  clic ailleurs ferme le menu ; menus et sous-menus restent dans l'écran
+  (bords droit et bas).
+- **Correctif VFS** : `tmpfs_rename_dir` terminait mal le nom du dossier
+  renommé (ancienne fin conservée, « Dossier85ossier ») ; le `\0` est posé
+  après la copie du nouveau nom.
+- **Scénario QEMU `ctx85`** (nouveau) sur l'ISO 0.1.684 ; `deskctx`,
+  `ctxkey11`, `exctxkey11` et `exfilemenu` rejoués verts (motifs de journal
+  mis à jour : nouvelle chaîne du menu bureau, Corbeille ou Recycle Bin selon
+  la langue de l'interface). `make` et `make test-cxx` verts. Doc
+  `docs/apps/MENUS-CONTEXTE.md` (section #85), 8 captures réelles
+  `captures/ctx85-*.png`.
+
+Limites : les libellés du menu du bureau mélangent encore libellés français
+fixes (`Affichage`, `Actualiser`, `Personnaliser`) et libellés traduits
+(`New folder`, `Display settings`, `Paste`) quand l'interface est en anglais ;
+le menu d'une icône de bureau et le menu de l'Explorateur gardent leur cadre
+rectangulaire existant ; le menu de la barre des tâches ne se pilote pas aux
+flèches (la traduction clavier de `keyboard.c` vise le menu du bureau et
+celui de l'Explorateur) ; le sous-menu `Gérer les fenêtres` est plafonné à
+huit fenêtres. Le terminal (#84) n'a pas été commencé : la liste de ce qu'il
+faudrait est dans `docs/apps/MENUS-CONTEXTE.md`.

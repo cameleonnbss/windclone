@@ -475,6 +475,7 @@ int tmpfs_rename_dir(const char *name, const char *newname)
     }
 
     memcpy(pool[idx].name, newname, nl);
+    pool[idx].name[nl] = '\0';
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
         if (!pool[i].used || i == idx || !visible(&pool[i]) ||
             pool[i].store != pool[idx].store)
