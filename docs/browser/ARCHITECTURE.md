@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.676 (bordures par cote peintes separement avec coins arrondis, fond des fragments en ligne par ligne, `@import` et media queries dans les feuilles externes ; 0.1.670 finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.679 (modele de boite par cote et `box-sizing`, coins carres en onglet, `display:grid` depuis les feuilles externes ; 0.1.676 bordures par cote peintes separement avec coins arrondis, fond des fragments en ligne par ligne, `@import` et media queries dans les feuilles externes ; 0.1.670 finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -230,9 +230,14 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   et les telechargements d'images sont plafonnes a 64 Kio.
 - DOM JavaScript : 4 096 noeuds, `parse_attrs` tronque une valeur a 255
   octets et `JS_TEXT_MAX` a 512 octets ; libcss selectionne 1 024 elements.
-- CSS : la grille maison fonctionne pour les `<style>` de page (`edgecss`
-  vert), mais les feuilles externes ne sont pas toutes appliquees en grille
-  et les media queries fines ne reorganisent pas Wikipedia dans 612 px.
+- CSS : la grille maison (`display:grid`, `grid-template-columns` avec
+  `repeat(N, 1fr)`, `grid-column: span N`, `gap`/`row-gap`/`column-gap`,
+  `grid-template-rows`) est lue par le parseur maison dans les `<style>` de
+  page ET dans les feuilles externes (0.1.679) ; libcss fournit `display`
+  et les gaps. Les grilles restent simples (pas de placement explicite
+  `grid-column: 2 / 4`, pas de `grid-template-areas`, pas d'auto-placement
+  dense) et les media queries fines ne reorganisent pas Wikipedia dans
+  612 px.
 - libcss ne fournit ni layout ni peinture : la mise en page et la peinture
   restent maison (flex/grid/transform/gradient/shadow/animations), avec
   libcss pour la cascade et les proprietes standard. La resolution d'URL
@@ -318,8 +323,9 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   Cote libcss : `lc_border_side()`, `lc_border_style_code()` et
   `lc_border_color_side()` recopient les quatre cotes du style calcule.
 - `g_style_for()` recalcule ensuite `border_w` = largeur du cote le plus
-  large et `has_border`, utilises par le modele de boite (marges/padding
-  internes reserves uniformement sur les quatre cotes : limite connue).
+  large et `has_border` (champs uniformes conserves pour compatibilite) ; le
+  modele de boite utilise desormais les largeurs par cote (voir "Modele de
+  boite par cote" plus bas).
 - Peinture : `g_emit_borders()` emet un seul `GI_BORDER` en anneau
   (`gf_rrect_border()`) quand les quatre cotes visibles ont meme largeur,
   meme couleur et un style solide ; sinon un `GI_BORDER` par cote avec
@@ -330,10 +336,13 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   2t vides pour `dashed`, t/t pour `dotted`), les cotes arrondis restent
   pleins. Les coins arrondis sont donc coherents : chaque cote suit le
   meme arrondi que le fond, sans anneau uniforme.
-- Limites : le modele de boite reserve la largeur du cote le plus large
-  sur les quatre cotes ; les jointures en onglet entre deux cotes de
-  largeurs differentes ne sont pas biseautees ; `double` et les styles 3D
-  sont peints comme `solid`.
+- Jointures en onglet (0.1.679) : `g_emit_borders()` range dans `off`/`len`
+  du `GI_BORDER` par cote les largeurs des deux cotes voisins ; `gf_rrect_side()`
+  coupe alors les coins carres (`radius == 0`) le long de la diagonale
+  (cote horizontal : `xs = ceil(d * a / t)`, `xe = w - 1 - ceil(d * b / t)` ;
+  cote vertical decale d'un pixel pour ne pas se chevaucher). Limites :
+  `double` et les styles 3D sont peints comme `solid` ; les cotes
+  `dashed`/`dotted` gardent des coins droits sans onglet.
 
 ## `@import` et media queries dans les feuilles externes (0.1.676)
 
@@ -367,3 +376,46 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   attend `media=2/4`, `bgimg=4` et `h >= 400` ; `tools/tests/edge-bgimage.py`
   ajoute `.sides` (bordures par cote) et `.ml` (fragment en ligne colore sur
   plusieurs lignes) et garde `bgimg=9`.
+
+## Modele de boite par cote et grille externe (0.1.679)
+
+- Modele de boite par cote : `struct wc_browser_box_in` (`browser_layout.h`)
+  porte maintenant `bt/br/bb/bl` (bordures), `pt/pr/pb/pl` (padding) et
+  `box_sizing` (0 content-box, 1 border-box) a la place de l'ancien `bdr`
+  uniforme. `BrowserLayout::block_box()` (`browser_layout.cpp`) calcule :
+  `hpad = bl + br + pl + pr` ; largeur explicite `width_px` -> `width_px`
+  en border-box, `width_px + hpad` en content-box ; `width_pct` -> % de la
+  largeur du contenant (+ `hpad` en content-box) ; largeur auto = largeur
+  disponible (border-box). Contenu : `cx = x0 + bl + pl`,
+  `cy = y0 + bt + pt`, `cw = bw - hpad`. Les marges, le centrage auto et
+  le rognage au bord de page sont inchanges. `g_layout_block()` passe les
+  quatre bordures effectives (`g_side_w()`), le padding et `st.box_sizing`
+  (`g_apply_decl()` lit `box-sizing: border-box`, `g_lcss_apply()` recopie
+  `css_computed_box_sizing()`), et `wc_browser_border_bottom()` recoit la
+  bordure du bas. Hauteurs : `height`/`min-height`/`height` en % ajoutent
+  padding + bordures verticaux en content-box et les retranchent en
+  border-box. Les cellules de tableau et `g_measure_node()` utilisent aussi
+  les bordures gauche/droite reelles. Limites : `g_inline_box()` (champs,
+  boutons) garde une approximation uniforme pour sa largeur ; les
+  pourcentages de largeur restent pris sur la largeur du contenant (pas sur
+  la boite de bordure du parent) ; `box-sizing: padding-box` est traite
+  comme `content-box`.
+- Grille depuis les feuilles externes : `display:grid` et
+  `grid-template-columns: repeat(N, 1fr)` / `Npx` / `auto` / `Nfr` sont lus
+  par le parseur maison sur les feuilles externes en cache (comme pour les
+  `<style>` de page) ; `g_lcss_apply()` recopie desormais aussi
+  `css_computed_column_gap()` / `css_computed_row_gap()` dans `gap` /
+  `row_gap` (en plus de `display: grid` et du chemin maison) et
+  `grid-column: span N` reste lu par `g_apply_decl()`. `g_layout_grid()`
+  partage la largeur de contenu entre les pistes `fr`/`auto`/fixes, applique
+  `gap` entre colonnes et `row_gap` entre rangees et comptabilise
+  `grid=conteneurs/enfants` dans `browser: gfx modern`.
+- Preuve : `tools/tests/edge-libcss.py` ajoute `.grid` (trois enfants
+  `.g1/.g2/.g3` de 30 px, `repeat(3, 1fr)`, `gap: 8px` dans `/app.css`),
+  `.bbox` (`box-sizing: border-box`, largeur 200 px, padding et bordures
+  par cote dans `/app.css`) et `.mitre` (coins carres en onglet dans
+  `/extra.css`), et attend `grid=1/3` en plus de `media=2/4`, `bgimg=4`,
+  `h >= 400` ; `tools/tests/edge-bgimage.py` ajoute `.sidebox` (padding et
+  bordures par cote en border-box), `.cbox` / `.bbox2` (meme largeur 200 px
+  + padding 10 px + bordure 3 px en content-box puis border-box) et `.miter`
+  (onglets), et garde `bgimg=9`.

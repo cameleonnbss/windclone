@@ -21,13 +21,13 @@ void wc_browser_box(const struct wc_browser_box_in *in,
     wcl::BoxModel m;
     m.margin.top = in->mt; m.margin.right = in->mr;
     m.margin.bottom = in->mb; m.margin.left = in->ml;
-    m.border.top = in->bdr; m.border.right = in->bdr;
-    m.border.bottom = in->bdr; m.border.left = in->bdr;
+    m.border.top = in->bt; m.border.right = in->br;
+    m.border.bottom = in->bb; m.border.left = in->bl;
     m.padding.top = in->pt; m.padding.right = in->pr;
     m.padding.bottom = in->pb; m.padding.left = in->pl;
     wcl::BlockBox b = g_layout.block_box(in->x, in->y, in->w, in->page_w,
                                          in->width_px, in->width_pct, in->align,
-                                         in->ml_auto, in->mr_auto, m);
+                                         in->ml_auto, in->mr_auto, in->box_sizing, m);
     out->x0 = b.x0; out->y0 = b.y0; out->bw = b.bw;
     out->cx = b.cx; out->cy = b.cy; out->cw = b.cw;
 }
