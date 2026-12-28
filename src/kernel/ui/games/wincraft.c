@@ -3921,6 +3921,10 @@ static inline int sidx_z(int x, int y, int a) { return (y * SHIFT + a) * WX + x;
  * generator origin is the absolute origin of the strip's future place. */
 static void prep_slice(void)
 {
+    /* one pass per column line of the strip: once the 16 lines are ready the
+     * prepared strip waits for the slide. Calling gen_box again would write
+     * past the dropped columns and overwrite the live world. */
+    if (prep_cols >= SHIFT) { prep_ready = 1; return; }
     int a = prep_cols, b = a + 1;
     if (prep_dir == 1) {            /* moving +x: dropped columns local [0,SHIFT) */
         gen_ox = org_x + WX; gen_oz = org_z;
@@ -4198,6 +4202,12 @@ static void window_slide(int dx, int dz)
     serial_write(" z="); serial_write_int(org_z);
     serial_write(" slides="); serial_write_dec((uint64_t)window_slides);
     serial_write(fast ? " fast=1\n" : " fast=0\n");
+    /* the local spawn coordinates moved with the window: log them again so a
+     * client (/tp in the harness) can still find the spawn plateau */
+    serial_write("wincraft: spawn x="); serial_write_int(spawn_px >> 16);
+    serial_write(" y="); serial_write_int(spawn_py >> 16);
+    serial_write(" z="); serial_write_int(spawn_pz >> 16);
+    serial_write("\n");
 }
 
 /* Called once per played frame, after the player moved. */
