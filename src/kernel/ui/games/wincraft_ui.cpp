@@ -182,7 +182,28 @@ static char g_biome[16] = "Plaines";
 
 static const char *item_name(int id)
 {
+    /* lot 0.1.669: slabs, stairs, bed, doors and planks per wood, buckets */
+    if (id >= WC_B_SLAB_BASE && id < WC_B_SLAB_END) {
+        static const char *const sn[8] = { "Dalle en pierre", "Dalle en cobblestone", "Dalle en grès",
+            "Dalle en briques", "Dalle en chêne", "Dalle en bouleau", "Dalle en sapin", "Dalle en acacia" };
+        return sn[(id - WC_B_SLAB_BASE) / 2];
+    }
+    if (id >= WC_B_STAIRS_BASE && id < WC_B_STAIRS_END) {
+        static const char *const sn[7] = { "Escalier en pierre", "Escalier en cobblestone", "Escalier en briques",
+            "Escalier en chêne", "Escalier en bouleau", "Escalier en sapin", "Escalier en acacia" };
+        return sn[(id - WC_B_STAIRS_BASE) / 8];
+    }
+    if (id >= WC_B_BED_BASE && id < WC_B_BED_END) return "Lit";
+    if (id >= WC_B_BIRCH_DOOR && id <= WC_B_SPRUCE_DOOR_UP_OPEN)
+        return id < WC_B_SPRUCE_DOOR ? "Porte en bouleau" : "Porte en sapin";
+    if (id >= WC_B_ACACIA_DOOR && id <= WC_B_ACACIA_DOOR_UP_OPEN) return "Porte en acacia";
     switch (id) {
+    case WC_B_PLANKS_BIRCH: return "Planches de bouleau";
+    case WC_B_PLANKS_SPRUCE: return "Planches de sapin";
+    case WC_B_PLANKS_ACACIA: return "Planches d'acacia";
+    case WC_I_BUCKET: return "Seau";
+    case WC_I_WATER_BUCKET: return "Seau d'eau";
+    case WC_I_LAVA_BUCKET: return "Seau de lave";
     case WC_B_GRASS: return "Herbe"; case WC_B_DIRT: return "Terre";
     case WC_B_STONE: return "Pierre"; case WC_B_COBBLESTONE: return "Cobblestone";
     case WC_B_SAND: return "Sable"; case WC_B_SANDSTONE: return "Grès";
@@ -1082,6 +1103,30 @@ const char *wcui_recipe_name(int idx) { return (idx >= 0 && idx < g_craft.n) ? g
 
 int  wcui_inv_count(int id) { return g_inv.count(id); }
 void wcui_inv_add(int id, int n) { g_inv.give(id, n); }
+/* bucket use: one item `from` leaves the selected hotbar slot (or the
+ * inventory when the slot holds something else) and `to` takes its place */
+void wcui_bucket_swap(int from, int to)
+{
+    int s = 27 + g_inv.sel;
+    if (g_inv.sid[s] == from && g_inv.sn[s] > 0) {
+        g_inv.sn[s]--;
+        if (g_inv.sn[s] <= 0) { g_inv.sid[s] = 0; g_inv.sn[s] = 0; }
+    } else if (!g_inv.take(from, 1)) return;
+    g_inv.give(to, 1);
+    /* keep the bucket in hand: put the returned bucket in the selected slot
+     * when the slot is empty (or already holds it) */
+    if (g_inv.sid[s] == 0 || g_inv.sid[s] == to) {
+        for (int i = 0; i < WC_INV_SLOTS; i++)
+            if (g_inv.sid[i] == to && g_inv.sn[i] > 0 && i != s) {
+                if (g_inv.sid[s] == 0) {
+                    g_inv.sid[s] = to; g_inv.sn[s] = 1;
+                    g_inv.sn[i]--;
+                    if (g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; }
+                }
+                break;
+            }
+    }
+}
 int  wcui_inv_take(int id, int n) { return g_inv.take(id, n) ? 1 : 0; }
 int  wcui_hotbar_item(int i) { return g_inv.hotbar_item(i); }
 int  wcui_hotbar_sel(void) { return g_inv.sel; }

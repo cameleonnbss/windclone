@@ -17,7 +17,7 @@ namespace wc {
 
 #define WC_HOTBAR_N 9
 #define WC_CHEST_N 27
-#define WC_RECIPE_N 12
+#define WC_RECIPE_N 64
 #define WC_SAVE_MAGIC 0x31435757u   /* "WWC1" */
 
 struct Recipe {
@@ -137,9 +137,9 @@ public:
         n = 0;
         /* shapeless: any one log gives 4 planks */
         add_shapeless("Planches", WC_B_PLANKS, 4, WC_B_OAK_LOG, 1);
-        add_shapeless("Planches de bouleau", WC_B_PLANKS, 4, WC_B_BIRCH_LOG, 1);
-        add_shapeless("Planches de sapin", WC_B_PLANKS, 4, WC_B_SPRUCE_LOG, 1);
-        add_shapeless("Planches d'acacia", WC_B_PLANKS, 4, WC_B_ACACIA_LOG, 1);
+        add_shapeless("Planches de bouleau", WC_B_PLANKS_BIRCH, 4, WC_B_BIRCH_LOG, 1);
+        add_shapeless("Planches de sapin", WC_B_PLANKS_SPRUCE, 4, WC_B_SPRUCE_LOG, 1);
+        add_shapeless("Planches d'acacia", WC_B_PLANKS_ACACIA, 4, WC_B_ACACIA_LOG, 1);
         /* faithful shapes, row-major 3x3 */
         { int p[9] = { WC_B_PLANKS, 0, 0, WC_B_PLANKS, 0, 0, 0, 0, 0 };
           add_shaped("Bâtons", WC_I_STICK, 4, p); }
@@ -161,6 +161,55 @@ public:
           add_shaped("Coffre", WC_B_CHEST, 1, p); }
         { int p[9] = { WC_B_PLANKS, WC_B_PLANKS, 0, WC_B_PLANKS, WC_B_PLANKS, 0, WC_B_PLANKS, WC_B_PLANKS, 0 };
           add_shaped("Porte", WC_B_DOOR, 3, p); }
+        /* lot 0.1.669: slabs (3 in a row -> 6, bottom half), stairs (the L
+         * pattern -> 4), doors of the other woods, bed, bucket */
+        {
+            static const int slab_in[8] = { WC_B_STONE, WC_B_COBBLESTONE, WC_B_SANDSTONE, WC_B_BRICK,
+                                            WC_B_PLANKS, WC_B_PLANKS_BIRCH, WC_B_PLANKS_SPRUCE, WC_B_PLANKS_ACACIA };
+            static const char *const slab_name[8] = { "Dalle en pierre", "Dalle en cobblestone",
+                "Dalle en grès", "Dalle en briques", "Dalle en chêne", "Dalle en bouleau",
+                "Dalle en sapin", "Dalle en acacia" };
+            for (int m = 0; m < 8; m++) {
+                int p[9] = { slab_in[m], slab_in[m], slab_in[m], 0, 0, 0, 0, 0, 0 };
+                add_shaped(slab_name[m], WC_B_SLAB_BASE + m * 2, 6, p);
+            }
+        }
+        {
+            static const int smat[7] = { 0, 1, 3, 4, 5, 6, 7 };   /* slab material indices */
+            static const int slab_in[8] = { WC_B_STONE, WC_B_COBBLESTONE, WC_B_SANDSTONE, WC_B_BRICK,
+                                            WC_B_PLANKS, WC_B_PLANKS_BIRCH, WC_B_PLANKS_SPRUCE, WC_B_PLANKS_ACACIA };
+            static const char *const st_name[7] = { "Escalier en pierre", "Escalier en cobblestone",
+                "Escalier en briques", "Escalier en chêne", "Escalier en bouleau",
+                "Escalier en sapin", "Escalier en acacia" };
+            /* the L pattern, any of its four corners (like Minecraft's
+             * mirrored shaped recipes): 4 recipes per material */
+            static const int corner[4][9] = {
+                { 1, 0, 0, 1, 1, 0, 1, 1, 1 }, { 0, 0, 1, 0, 1, 1, 1, 1, 1 },
+                { 1, 1, 1, 1, 1, 0, 1, 0, 0 }, { 1, 1, 1, 0, 1, 1, 0, 0, 1 },
+            };
+            for (int m = 0; m < 7; m++) {
+                int b = slab_in[smat[m]];
+                for (int c = 0; c < 4; c++) {
+                    int p[9];
+                    for (int i = 0; i < 9; i++) p[i] = corner[c][i] ? b : 0;
+                    add_shaped(st_name[m], WC_B_STAIRS_BASE + m * 8, 4, p);
+                }
+            }
+        }
+        { int p[9] = { WC_B_PLANKS_BIRCH, WC_B_PLANKS_BIRCH, 0, WC_B_PLANKS_BIRCH, WC_B_PLANKS_BIRCH, 0,
+                       WC_B_PLANKS_BIRCH, WC_B_PLANKS_BIRCH, 0 };
+          add_shaped("Porte en bouleau", WC_B_BIRCH_DOOR, 3, p); }
+        { int p[9] = { WC_B_PLANKS_SPRUCE, WC_B_PLANKS_SPRUCE, 0, WC_B_PLANKS_SPRUCE, WC_B_PLANKS_SPRUCE, 0,
+                       WC_B_PLANKS_SPRUCE, WC_B_PLANKS_SPRUCE, 0 };
+          add_shaped("Porte en sapin", WC_B_SPRUCE_DOOR, 3, p); }
+        { int p[9] = { WC_B_PLANKS_ACACIA, WC_B_PLANKS_ACACIA, 0, WC_B_PLANKS_ACACIA, WC_B_PLANKS_ACACIA, 0,
+                       WC_B_PLANKS_ACACIA, WC_B_PLANKS_ACACIA, 0 };
+          add_shaped("Porte en acacia", WC_B_ACACIA_DOOR, 3, p); }
+        { int p[9] = { WC_B_WHITE_WOOL, WC_B_WHITE_WOOL, WC_B_WHITE_WOOL,
+                       WC_B_PLANKS, WC_B_PLANKS, WC_B_PLANKS, 0, 0, 0 };
+          add_shaped("Lit", WC_B_BED_BASE, 1, p); }
+        { int p[9] = { WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, WC_I_IRON_INGOT, 0, 0, 0, 0 };
+          add_shaped("Seau", WC_I_BUCKET, 1, p); }
     }
     void add_shapeless(const char *name, int out, int outn, int id, int cnt) {
         if (n >= WC_RECIPE_N) return;

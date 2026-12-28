@@ -16,7 +16,7 @@ int main()
 {
     Crafting c;
     c.init();
-    CHECK(c.n == 12);
+    CHECK(c.n == 53);
     int gid[9], gn[9], oid = 0, on = 0, ri = -1;
 
     // ---- inventory: 27 storage slots + 9 hotbar slots, one stack each ----
@@ -55,8 +55,8 @@ int main()
     CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS && on == 4);
     c.take_grid(gid, gn, 2, ri, 0, 0);
     CHECK(gid[4] == 0 && gn[4] == 0);
-    clear_grid(gid, gn); gid[0] = WC_B_BIRCH_LOG; gn[0] = 2;   // birch log stack: same planks
-    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS);
+    clear_grid(gid, gn); gid[0] = WC_B_BIRCH_LOG; gn[0] = 2;   // birch log stack: birch planks
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS_BIRCH);
     clear_grid(gid, gn); gid[0] = WC_B_BIRCH_LOG; gn[0] = 1; gid[4] = WC_B_OAK_LOG; gn[4] = 1;
     CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));          // two kinds of log: no recipe
     clear_grid(gid, gn); gid[0] = WC_B_OAK_LOG; gn[0] = 1; gid[1] = WC_B_OAK_LOG; gn[1] = 1;
@@ -178,6 +178,48 @@ int main()
     CHECK(mine_tool_of(WC_I_WOOD_PICKAXE) == 1);
     CHECK(mine_tool_of(WC_B_STONE) == 0 && mine_tool_of(WC_I_STICK) == 0);
 
+    // ---- lot 0.1.669: planks per wood, slabs, stairs, doors, bed, bucket --
+    clear_grid(gid, gn); gid[0] = WC_B_SPRUCE_LOG; gn[0] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS_SPRUCE && on == 4);
+    clear_grid(gid, gn); gid[0] = WC_B_ACACIA_LOG; gn[0] = 1;
+    CHECK(c.match_grid(gid, gn, 2, &oid, &on, &ri) && oid == WC_B_PLANKS_ACACIA && on == 4);
+    // slabs: 3 in a row -> 6 bottom slabs, table only
+    clear_grid(gid, gn); for (int i = 0; i < 3; i++) { gid[i] = WC_B_STONE; gn[i] = 1; }
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_SLAB_STONE && on == 6);
+    clear_grid(gid, gn); for (int i = 0; i < 3; i++) { gid[i] = WC_B_PLANKS_BIRCH; gn[i] = 1; }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_SLAB_BIRCH && on == 6);
+    clear_grid(gid, gn); for (int i = 0; i < 3; i++) { gid[i] = WC_B_SANDSTONE; gn[i] = 1; }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_SLAB_SANDSTONE && on == 6);
+    // stairs: the L pattern -> 4 (stone, oak, acacia), any corner
+    clear_grid(gid, gn);
+    { int p[9] = { 1, 0, 0, 1, 1, 0, 1, 1, 1 }; for (int i = 0; i < 9; i++) if (p[i]) { gid[i] = WC_B_STONE; gn[i] = 1; } }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_STAIRS_BASE && on == 4);
+    clear_grid(gid, gn);
+    { int p[9] = { 0, 0, 1, 0, 1, 1, 1, 1, 1 }; for (int i = 0; i < 9; i++) if (p[i]) { gid[i] = WC_B_PLANKS_ACACIA; gn[i] = 1; } }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_STAIRS_BASE + 6 * 8 && on == 4);
+    clear_grid(gid, gn);
+    { int p[9] = { 1, 1, 1, 1, 1, 0, 1, 0, 0 }; for (int i = 0; i < 9; i++) if (p[i]) { gid[i] = WC_B_PLANKS_BIRCH; gn[i] = 1; } }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_STAIRS_BASE + 4 * 8 && on == 4);
+    // doors of the other woods: 2x3 of their planks -> 3 doors, table only
+    for (int w = 0; w < 3; w++) {
+        int pl = w == 0 ? WC_B_PLANKS_BIRCH : w == 1 ? WC_B_PLANKS_SPRUCE : WC_B_PLANKS_ACACIA;
+        int dv = w == 0 ? WC_B_BIRCH_DOOR : w == 1 ? WC_B_SPRUCE_DOOR : WC_B_ACACIA_DOOR;
+        clear_grid(gid, gn);
+        for (int i = 0; i < 3; i++) { gid[i * 3] = pl; gn[i * 3] = 1; gid[i * 3 + 1] = pl; gn[i * 3 + 1] = 1; }
+        CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+        CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == dv && on == 3);
+    }
+    // bed: 3 wool over 3 planks -> 1 bed
+    clear_grid(gid, gn);
+    for (int i = 0; i < 3; i++) { gid[i] = WC_B_WHITE_WOOL; gn[i] = 1; gid[3 + i] = WC_B_PLANKS; gn[3 + i] = 1; }
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_B_BED_BASE && on == 1);
+    // bucket: V of three iron ingots -> 1 empty bucket
+    clear_grid(gid, gn); gid[0] = WC_I_IRON_INGOT; gn[0] = 1; gid[2] = WC_I_IRON_INGOT; gn[2] = 1;
+    gid[4] = WC_I_IRON_INGOT; gn[4] = 1;
+    CHECK(!c.match_grid(gid, gn, 2, &oid, &on, &ri));
+    CHECK(c.match_grid(gid, gn, 3, &oid, &on, &ri) && oid == WC_I_BUCKET && on == 1);
+
     // Options defaults and bounds.
     Options o;
     o.defaults();
@@ -185,8 +227,16 @@ int main()
 
     // Item ids stay in the documented order for the save blob.
     CHECK((int)WC_I_STICK == (int)WC_BLOCK_COUNT);
-    CHECK((int)WC_ITEM_COUNT == 57);
-    CHECK((int)WC_BLOCK_COUNT == 50);
+    CHECK((int)WC_ITEM_COUNT == 158);
+    CHECK((int)WC_BLOCK_COUNT == 148);
+    // lot 0.1.669 ranges: 3 planks woods, 8 slabs x 2 halves, 7 stairs x 8
+    // states, 4 beds x 2 parts, 3 more doors x 4 states, 3 buckets
+    CHECK((int)WC_B_SLAB_END - (int)WC_B_SLAB_BASE == 16);
+    CHECK((int)WC_B_STAIRS_END - (int)WC_B_STAIRS_BASE == 56);
+    CHECK((int)WC_B_BED_END - (int)WC_B_BED_BASE == 8);
+    CHECK((int)WC_B_BIRCH_DOOR == (int)WC_B_DOOR + 95);
+    CHECK((int)WC_B_PLANKS_BIRCH == (int)WC_B_TORCH_CEIL + 1);
+    CHECK((int)WC_I_BUCKET == (int)WC_I_STICK + 7);
     // four wall torches (+x, -x, +z, -z neighbour) then the ceiling torch
     CHECK((int)WC_B_TORCH_NZ == (int)WC_B_TORCH_PX + 3);
     CHECK((int)WC_B_TORCH_CEIL == (int)WC_B_TORCH_NZ + 1);
@@ -233,6 +283,21 @@ int main()
         CHECK(wc_cheat_parse_line("/aa off", &c) == 2);
         CHECK(wc_cheat_parse_line("/kill", &c) == 0 && c.kind == WC_CHEAT_KILL);
         CHECK(wc_cheat_parse_line("/help", &c) == 0 && c.kind == WC_CHEAT_HELP);
+        CHECK(wc_cheat_parse_line("/give slab_stone 6", &c) == 0 && c.item == WC_B_SLAB_STONE);
+        CHECK(wc_cheat_parse_line("/give slab_oak_top", &c) == 0 && c.item == WC_B_SLAB_OAK_TOP);
+        CHECK(wc_cheat_parse_line("/give stairs_acacia 4", &c) == 0 && c.item == WC_B_STAIRS_BASE + 6 * 8);
+        CHECK(wc_cheat_parse_line("/give bed", &c) == 0 && c.item == WC_B_BED_BASE);
+        CHECK(wc_cheat_parse_line("/give birch_door 3", &c) == 0 && c.item == WC_B_BIRCH_DOOR);
+        CHECK(wc_cheat_parse_line("/give spruce_door 3", &c) == 0 && c.item == WC_B_SPRUCE_DOOR);
+        CHECK(wc_cheat_parse_line("/give acacia_door 3", &c) == 0 && c.item == WC_B_ACACIA_DOOR);
+        CHECK(wc_cheat_parse_line("/give plans_birch", &c) == 3);
+        CHECK(wc_cheat_parse_line("/give planks_birch", &c) == 0 && c.item == WC_B_PLANKS_BIRCH);
+        CHECK(wc_cheat_parse_line("/give bucket", &c) == 0 && c.item == WC_I_BUCKET);
+        CHECK(wc_cheat_parse_line("/give water_bucket", &c) == 0 && c.item == WC_I_WATER_BUCKET);
+        CHECK(wc_cheat_parse_line("/give lava_bucket", &c) == 0 && c.item == WC_I_LAVA_BUCKET);
+        CHECK(wc_cheat_parse_line("/give 100 1", &c) == 0 && c.item == 100);
+        CHECK(wc_cheat_parse_line("/give 157 1", &c) == 0 && c.item == 157);
+        CHECK(wc_cheat_parse_line("/give 158 1", &c) == 3);
         CHECK(wc_cheat_parse_line("/nope", &c) == 1);
         CHECK(wc_cheat_parse_line("", &c) == 1);
     }

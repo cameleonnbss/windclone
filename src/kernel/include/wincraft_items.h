@@ -66,6 +66,36 @@ enum {
     WC_B_TORCH_NZ,
     /* ceiling torch: hangs from the solid block above, flame down */
     WC_B_TORCH_CEIL,
+    /* lot 0.1.669: planks per wood, slabs, stairs, bed, doors in four woods.
+     * The shape states live in the block id, so the 8-bit block of an edit
+     * record and the save keep them without any extra data. */
+    WC_B_PLANKS_BIRCH, WC_B_PLANKS_SPRUCE, WC_B_PLANKS_ACACIA,
+    /* slabs: material m = (id - WC_B_SLAB_BASE) / 2, half = id & 1
+     * (0 bottom, 1 top). Two halves of one material meet as the full block. */
+    WC_B_SLAB_BASE,
+    WC_B_SLAB_STONE = WC_B_SLAB_BASE, WC_B_SLAB_STONE_TOP,
+    WC_B_SLAB_COBBLE, WC_B_SLAB_COBBLE_TOP,
+    WC_B_SLAB_SANDSTONE, WC_B_SLAB_SANDSTONE_TOP,
+    WC_B_SLAB_BRICK, WC_B_SLAB_BRICK_TOP,
+    WC_B_SLAB_OAK, WC_B_SLAB_OAK_TOP,
+    WC_B_SLAB_BIRCH, WC_B_SLAB_BIRCH_TOP,
+    WC_B_SLAB_SPRUCE, WC_B_SLAB_SPRUCE_TOP,
+    WC_B_SLAB_ACACIA, WC_B_SLAB_ACACIA_TOP,
+    WC_B_SLAB_END,
+    /* stairs: material m = (id - WC_B_STAIRS_BASE) / 8, half = (k >> 2) & 1
+     * (0 bottom, 1 top), facing = k & 3 (0 +x, 1 -x, 2 +z, 3 -z): the high
+     * quarter is on the facing side. Materials: stone, cobble, brick, oak,
+     * birch, spruce, acacia. */
+    WC_B_STAIRS_BASE,
+    WC_B_STAIRS_END = WC_B_STAIRS_BASE + 7 * 8,
+    /* bed: facing f = (id - WC_B_BED_BASE) >> 1, part = id & 1 (0 foot, 1 head) */
+    WC_B_BED_BASE,
+    WC_B_BED_END = WC_B_BED_BASE + 8,
+    /* doors: the oak door is WC_B_DOOR..WC_B_DOOR_UP_OPEN; other woods follow
+     * the same four states (closed low, closed up, open low, open up) */
+    WC_B_BIRCH_DOOR, WC_B_BIRCH_DOOR_UP, WC_B_BIRCH_DOOR_OPEN, WC_B_BIRCH_DOOR_UP_OPEN,
+    WC_B_SPRUCE_DOOR, WC_B_SPRUCE_DOOR_UP, WC_B_SPRUCE_DOOR_OPEN, WC_B_SPRUCE_DOOR_UP_OPEN,
+    WC_B_ACACIA_DOOR, WC_B_ACACIA_DOOR_UP, WC_B_ACACIA_DOOR_OPEN, WC_B_ACACIA_DOOR_UP_OPEN,
     WC_BLOCK_COUNT
 };
 
@@ -78,6 +108,10 @@ enum {
     WC_I_COAL,
     WC_I_IRON_INGOT,
     WC_I_GOLD_INGOT,
+    /* lot 0.1.669: buckets (empty, water, lava) */
+    WC_I_BUCKET,
+    WC_I_WATER_BUCKET,
+    WC_I_LAVA_BUCKET,
     WC_ITEM_COUNT
 };
 

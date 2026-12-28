@@ -74,6 +74,26 @@ static inline int wc_cheat_alias_id(const char *name, int n)
         { "wood_sword", WC_I_WOOD_SWORD }, { "sword", WC_I_WOOD_SWORD },
         { "bread", WC_I_BREAD }, { "coal", WC_I_COAL },
         { "iron_ingot", WC_I_IRON_INGOT }, { "gold_ingot", WC_I_GOLD_INGOT },
+        /* lot 0.1.669: planks per wood, slabs, stairs, bed, doors, buckets */
+        { "planks_birch", WC_B_PLANKS_BIRCH }, { "planks_spruce", WC_B_PLANKS_SPRUCE },
+        { "planks_acacia", WC_B_PLANKS_ACACIA },
+        { "slab_stone", WC_B_SLAB_STONE }, { "slab_stone_top", WC_B_SLAB_STONE_TOP },
+        { "slab_cobble", WC_B_SLAB_COBBLE }, { "slab_cobble_top", WC_B_SLAB_COBBLE_TOP },
+        { "slab_sandstone", WC_B_SLAB_SANDSTONE }, { "slab_sandstone_top", WC_B_SLAB_SANDSTONE_TOP },
+        { "slab_brick", WC_B_SLAB_BRICK }, { "slab_brick_top", WC_B_SLAB_BRICK_TOP },
+        { "slab_oak", WC_B_SLAB_OAK }, { "slab_oak_top", WC_B_SLAB_OAK_TOP },
+        { "slab_birch", WC_B_SLAB_BIRCH }, { "slab_birch_top", WC_B_SLAB_BIRCH_TOP },
+        { "slab_spruce", WC_B_SLAB_SPRUCE }, { "slab_spruce_top", WC_B_SLAB_SPRUCE_TOP },
+        { "slab_acacia", WC_B_SLAB_ACACIA }, { "slab_acacia_top", WC_B_SLAB_ACACIA_TOP },
+        { "stairs_stone", WC_B_STAIRS_BASE + 0 * 8 }, { "stairs_cobble", WC_B_STAIRS_BASE + 1 * 8 },
+        { "stairs_brick", WC_B_STAIRS_BASE + 2 * 8 }, { "stairs_oak", WC_B_STAIRS_BASE + 3 * 8 },
+        { "stairs_birch", WC_B_STAIRS_BASE + 4 * 8 }, { "stairs_spruce", WC_B_STAIRS_BASE + 5 * 8 },
+        { "stairs_acacia", WC_B_STAIRS_BASE + 6 * 8 },
+        { "bed", WC_B_BED_BASE },
+        { "birch_door", WC_B_BIRCH_DOOR }, { "spruce_door", WC_B_SPRUCE_DOOR },
+        { "acacia_door", WC_B_ACACIA_DOOR },
+        { "bucket", WC_I_BUCKET }, { "water_bucket", WC_I_WATER_BUCKET },
+        { "lava_bucket", WC_I_LAVA_BUCKET },
     };
     for (unsigned i = 0; i < sizeof(tab) / sizeof(tab[0]); i++) {
         const char *a = tab[i].name;

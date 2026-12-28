@@ -51,10 +51,15 @@ static uint8_t chunk_ymin[NCH], chunk_ymax[NCH];
 static uint16_t chunk_torch[NCH][TORCH_PER_CHUNK];
 static uint8_t chunk_ntorch[NCH];
 /* doors: one quad per cell, packed lx | lz<<3 | y<<6 | kind<<12
- * (kind: bit 0 upper half, bit 1 open, bits 2..3 facing 0..3) */
+ * (kind: state 0..3 in bits 0..1, wood 0..3 in bits 2..3, facing in bits 4..5) */
 #define DOOR_PER_CHUNK 32
-static uint16_t chunk_door[NCH][DOOR_PER_CHUNK];
+static uint32_t chunk_door[NCH][DOOR_PER_CHUNK];
 static uint8_t chunk_ndoor[NCH];
+/* slabs, stairs and beds: boxes drawn in 1/16 block units (draw_shape),
+ * packed lx | lz<<3 | y<<6 | blk<<12 */
+#define BOX_PER_CHUNK 64
+static uint32_t chunk_box[NCH][BOX_PER_CHUNK];
+static uint8_t chunk_nbox[NCH];
 /* water and lava faces: drawn after the opaque ones, blended, far to near */
 #define TFACES_PER_CHUNK 512
 static uint32_t chunk_tfaces[NCH][TFACES_PER_CHUNK];
@@ -77,6 +82,7 @@ static inline int is_liquid(int b)
 static inline int face_transparent(int nb, int blk)
 {
     if (nb == WC_B_AIR) return 1;
+    if (wc_partial(nb)) return 1;     /* partial shapes never hide a full face */
     if (nb == blk) return 0;          /* one shell of faces per canopy / liquid body */
     if (is_plant(nb)) return 1;
     /* water and lava are drawn in a second, blended pass (see render_world):
@@ -100,6 +106,7 @@ static void fill_chunk(int cx, int cz)
     int ymin = WY, ymax = 0;
     chunk_ntorch[ci] = 0;
     chunk_ndoor[ci] = 0;
+    chunk_nbox[ci] = 0;
     /* terrain surface (top solid block, tree canopies ignored) of each
      * column of the chunk plus a one block margin: faces deeper than a few
      * blocks below it belong to dark caves, far too many to draw and
@@ -145,11 +152,18 @@ static void fill_chunk(int cx, int cz)
                 }
                 if (is_door(blk)) {
                     /* no cube face: a door is one flat quad (draw_door) */
-                    int kind = (blk == WC_B_DOOR ? 0 : blk == WC_B_DOOR_UP ? 1 :
-                               blk == WC_B_DOOR_OPEN ? 2 : 3) |
-                               ((int)door_dir[x + z * WX] << 2);
+                    int kind = door_state(blk) | (door_wood(blk) << 2) |
+                               ((int)door_dir[x + z * WX] << 4);
                     if (chunk_ndoor[ci] < DOOR_PER_CHUNK)
-                        chunk_door[ci][chunk_ndoor[ci]++] = (uint16_t)(lx | (lz << 3) | (y << 6) | (kind << 12));
+                        chunk_door[ci][chunk_ndoor[ci]++] = (uint32_t)(lx | (lz << 3) | (y << 6) | (kind << 12));
+                    if (y < ymin) ymin = y;
+                    if (y > ymax) ymax = y;
+                    continue;
+                }
+                if (wc_partial(blk)) {
+                    /* slab, stairs, bed: boxes at fractional bounds (draw_shape) */
+                    if (chunk_nbox[ci] < BOX_PER_CHUNK)
+                        chunk_box[ci][chunk_nbox[ci]++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | ((uint32_t)blk << 12);
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
                     continue;
@@ -887,8 +901,10 @@ static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
 
 
 /* Door: one two-sided quad inside the block cell, no back-face culling.
- * kind bit 0 = upper half (T_DOOR_UP), bit 1 = open, bits 2..3 = facing
- * 0..3 (+x, -x, +z, -z: the direction the player looked when placing it).
+ * kind: state 0..3 in bits 0..1 (0 closed low, 1 closed up, 2 open low,
+ * 3 open up), wood in bits 2..3 (oak, birch, spruce, acacia: each wood has
+ * its own low and up tile), facing in bits 4..5 (+x, -x, +z, -z: the
+ * direction the player looked when placing it).
  * The door turns with its axis: the closed slab (2/16 thick, 14/16 wide)
  * lies against the cell side away from the player, its full width along
  * the perpendicular axis. Opened, the same slab pivots 90 degrees about
@@ -904,8 +920,11 @@ static void draw_door(int bx, int by, int bz, int kind)
         int md = r_maxd + 1;
         if (dx * dx + dy * dy + dz * dz > md * md) return;
     }
-    int upper = kind & 1, open = (kind >> 1) & 1, f = (kind >> 2) & 3;
-    r_tile = upper ? T_DOOR_UP : T_DOOR_LOW;
+    int upper = (kind & 1) ? 1 : 0, open = ((kind >> 1) & 1) ? 1 : 0, f = (kind >> 2) & 3;
+    int wood = (kind >> 4) & 3;
+    static const uint8_t dlo[4] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW };
+    static const uint8_t dup[4] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP };
+    r_tile = upper ? dup[wood] : dlo[wood];
     r_tex = tex_atlas[r_tile];
     /* the door cell itself blocks light: take the brightest of the cell and
      * its four horizontal neighbours, so a torch beside the door lights it */
@@ -967,6 +986,134 @@ static void draw_door(int bx, int by, int bz, int kind)
         in[k].v = vs[k];
     }
     raster_poly(in);
+}
+
+/* One face of an axis-aligned box inside a block cell (bounds x0..x1,
+ * y0..y1, z0..z1 in 1/16 block units, 0..16), dir as draw_face (0 +x, 1 -x,
+ * 2 +y, 3 -y, 4 +z, 5 -z). tex_rot turns the texture of the top face (bed:
+ * 0 none, 1 v flipped, 2 u and v swapped, 3 swapped and v flipped) so the
+ * pillow points to the head. Same z-test, light, fog and depth test as a
+ * cube face. */
+static void draw_box_face(int bx, int by, int bz, int x0, int y0, int z0,
+                          int x1, int y1, int z1, int dir, int blk, int tex_rot)
+{
+    {
+        int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
+        int md = r_maxd + 1;
+        if (dx * dx + dy * dy + dz * dz > md * md) return;
+    }
+    int tile;
+    if (dir == 2) tile = bdef[blk].top;
+    else if (dir == 3) tile = bdef[blk].bottom;
+    else tile = bdef[blk].side;
+    r_tex = tex_atlas[tile];
+    r_tile = tile;
+    r_small = 0;
+    r_m = face_shade(dir, blk, bx, by, bz);
+    r_cut = 0;
+    r_fog_on = 1;
+    r_blend = 0;
+    const fix INS = FQ / 16;
+    fix xs[2], ys[2], zs[2];
+    xs[0] = (fix)(bx << 16) + (fix)x0 * INS; xs[1] = (fix)(bx << 16) + (fix)x1 * INS;
+    ys[0] = (fix)(by << 16) + (fix)y0 * INS; ys[1] = (fix)(by << 16) + (fix)y1 * INS;
+    zs[0] = (fix)(bz << 16) + (fix)z0 * INS; zs[1] = (fix)(bz << 16) + (fix)z1 * INS;
+    struct cpoly in[4];
+    for (int k = 0; k < 4; k++) {
+        const struct fcorner *c = &fcorn[dir][k];
+        fix wx = (c->dx ? xs[1] : xs[0]) - cam_ox;
+        fix wy = (c->dy ? ys[1] : ys[0]) - cam_oy;
+        fix wz = (c->dz ? zs[1] : zs[0]) - cam_oz;
+        in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        int u = c->u, v = c->v;
+        if (tex_rot == 1) v = 1 - v;
+        else if (tex_rot == 2) { int t = u; u = v; v = t; }
+        else if (tex_rot == 3) { int t = u; u = v; v = 1 - t; }
+        in[k].u = (fix)u << 22;
+        in[k].v = (fix)v << 22;
+    }
+    raster_poly(in);
+}
+
+/* does box j of the list (other than i) cover the face of box i at plane
+ * coordinate p on axis a? */
+static int box_covers(const int *b0, const int *b1, int n, int i, int a, int p, int plus)
+{
+    for (int j = 0; j < n; j++) {
+        if (j == i) continue;
+        if (plus) { if (!(b0[j * 3 + a] <= p && b1[j * 3 + a] > p)) continue; }
+        else { if (!(b0[j * 3 + a] < p && b1[j * 3 + a] >= p)) continue; }
+        int a1 = (a + 1) % 3, a2 = (a + 2) % 3;
+        if (b0[j * 3 + a1] > b0[i * 3 + a1] || b1[j * 3 + a1] < b1[i * 3 + a1]) continue;
+        if (b0[j * 3 + a2] > b0[i * 3 + a2] || b1[j * 3 + a2] < b1[i * 3 + a2]) continue;
+        return 1;
+    }
+    return 0;
+}
+
+/* Slab, stairs and bed drawn as boxes in 1/16 block units: one box for a
+ * slab or a bed, two for a stair (the half slab and the high quarter).
+ * A face on the cell wall hides the neighbour cube face (face_transparent),
+ * and the faces between the two stair boxes are skipped. */
+static void draw_shape(int bx, int by, int bz, int blk)
+{
+    {
+        int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
+        int md = r_maxd + 1;
+        if (dx * dx + dy * dy + dz * dz > md * md) return;
+    }
+    int b0[6], b1[6], n = 0, rot = 0;
+    if (is_slab(blk)) {
+        int top = (blk - WC_B_SLAB_BASE) & 1;
+        b0[0] = 0; b0[1] = top ? 8 : 0; b0[2] = 0;
+        b1[0] = 16; b1[1] = top ? 16 : 8; b1[2] = 16;
+        n = 1;
+    } else if (is_stairs(blk)) {
+        int k = blk - WC_B_STAIRS_BASE, half = (k >> 2) & 1, f = k & 3;
+        /* the half slab (bottom 0..8 or top 8..16) and the step between it
+         * and the far side of the cell, on the facing half */
+        b0[0] = 0; b0[1] = half ? 8 : 0; b0[2] = 0;
+        b1[0] = 16; b1[1] = half ? 16 : 8; b1[2] = 16;
+        int sx0 = 0, sx1 = 16, sz0 = 0, sz1 = 16;
+        if (f == 0) sx0 = 8; else if (f == 1) sx1 = 8; else if (f == 2) sz0 = 8; else sz1 = 8;
+        b0[3] = sx0; b0[4] = half ? 0 : 8; b0[5] = sz0;
+        b1[3] = sx1; b1[4] = half ? 8 : 16; b1[5] = sz1;
+        n = 2;
+    } else if (is_bed(blk)) {
+        int k = blk - WC_B_BED_BASE, f = k >> 1;
+        /* the mattress: 9/16 high, full cell; the top texture turns so the
+         * pillow band (head, T_BED_TOP) or the foot band (T_BED_FOOT) ends
+         * on the facing side */
+        b0[0] = 0; b0[1] = 0; b0[2] = 0;
+        b1[0] = 16; b1[1] = 9; b1[2] = 16;
+        n = 1;
+        rot = (3 - f) & 3;
+    }
+    static const int8_t nd[6][3] = { {1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1} };
+    for (int i = 0; i < n; i++) {
+        for (int dir = 0; dir < 6; dir++) {
+            int a = dir >> 1, plus = !(dir & 1);
+            int a1 = (a + 1) % 3, a2 = (a + 2) % 3;
+            /* the two other axes: the box face spans the same range as the box */
+            int p = plus ? b1[i * 3 + a] : b0[i * 3 + a];
+            if (plus ? p >= 16 : p <= 0) {
+                /* on the cell wall: hidden when the neighbouring cell is an
+                 * opaque full block (a partial one never hides it) */
+                int wx = bx + (a == 0 ? (plus ? 1 : -1) : 0);
+                int wy = by + (a == 1 ? (plus ? 1 : -1) : 0);
+                int wz = bz + (a == 2 ? (plus ? 1 : -1) : 0);
+                if (wx < 0 || wx >= WX || wy < 0 || wy >= WY || wz < 0 || wz >= WZ) continue;
+                uint8_t nb = world[widx(wx, wy, wz)];
+                if (nb != WC_B_AIR && !wc_partial(nb) && !is_liquid(nb) && !is_plant(nb) && bdef[nb].solid) continue;
+            } else if (box_covers(b0, b1, n, i, a, p, plus)) continue;
+            int x0 = b0[i * 3], y0 = b0[i * 3 + 1], z0 = b0[i * 3 + 2];
+            int x1 = b1[i * 3], y1 = b1[i * 3 + 1], z1 = b1[i * 3 + 2];
+            (void)a1; (void)a2; (void)nd;
+            draw_box_face(bx, by, bz, x0, y0, z0, x1, y1, z1, dir, blk, dir == 2 ? rot : 0);
+        }
+    }
 }
 
 /* Selected block outline: the real frame image from Kenney's "Fantasy UI
@@ -1381,7 +1528,7 @@ static void render_world(int ww, int wh)
         for (int i = 0; i < nf; i++) {
             uint32_t f = fl[i];
             int lx = (int)(f & 7), lz = (int)((f >> 3) & 7), fy = (int)((f >> 6) & 63);
-            int dir = (int)((f >> 12) & 7), blk = (int)((f >> 15) & 63);
+            int dir = (int)((f >> 12) & 7), blk = (int)((f >> 15) & 255);
             draw_face(x0 + lx, fy, z0 + lz, dir, blk);
         }
         int nt = chunk_ntorch[ci];
@@ -1392,8 +1539,13 @@ static void render_world(int ww, int wh)
         }
         int nd = chunk_ndoor[ci];
         for (int i = 0; i < nd; i++) {
-            uint16_t t = chunk_door[ci][i];
-            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)(t >> 12) & 15);
+            uint32_t t = chunk_door[ci][i];
+            draw_door(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)((t >> 12) & 63));
+        }
+        int nb = chunk_nbox[ci];
+        for (int i = 0; i < nb; i++) {
+            uint32_t t = chunk_box[ci][i];
+            draw_shape(x0 + (int)(t & 7), (int)((t >> 6) & 63), z0 + (int)((t >> 3) & 7), (int)((t >> 12) & 255));
         }
     }
 
@@ -1437,7 +1589,7 @@ static void render_world(int ww, int wh)
         }
         for (int k = 0; k < ntf; k++) {
             uint32_t f = tf_f[k];
-            int blk = (int)((f >> 15) & 63);
+            int blk = (int)((f >> 15) & 255);
             r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : LAVA_ALPHA;
             draw_face(tf_x0[k] + (int)(f & 7), (int)((f >> 6) & 63), tf_z0[k] + (int)((f >> 3) & 7),
                       (int)((f >> 12) & 7), blk);

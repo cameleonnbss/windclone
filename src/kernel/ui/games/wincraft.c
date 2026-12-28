@@ -49,6 +49,7 @@ extern void wcui_key(int ch);
 extern int  wcui_try_craft(int idx);
 extern int  wcui_inv_count(int id);
 extern void wcui_inv_add(int id, int n);
+extern void wcui_bucket_swap(int from, int to);
 extern int  wcui_inv_take(int id, int n);
 extern int  wcui_hotbar_item(int i);
 extern int  wcui_hotbar_sel(void);
@@ -176,6 +177,13 @@ enum {
     T_ACACIA_LOG_SIDE, T_ACACIA_LOG_TOP, T_ACACIA_LEAVES,
     /* step 4: door halves */
     T_DOOR_LOW, T_DOOR_UP,
+    T_BAKED_END,                /* tiles 0..T_BAKED_END-1 are in wctex_data.h */
+    /* lot 0.1.669: planks and doors of the other woods, bed tiles (derived
+     * in gen_textures() from the baked CC0 tiles, see tex_tint below) */
+    T_PLANKS_BIRCH, T_PLANKS_SPRUCE, T_PLANKS_ACACIA,
+    T_DOOR_BIRCH_LOW, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_LOW, T_DOOR_SPRUCE_UP,
+    T_DOOR_ACACIA_LOW, T_DOOR_ACACIA_UP,
+    T_BED_TOP, T_BED_FOOT, T_BED_SIDE,
     TEX_COUNT
 };
 
@@ -184,7 +192,7 @@ struct blockdef {
     uint8_t solid;
     int8_t hard;        /* -1 = unbreakable */
 };
-static const struct blockdef bdef[WC_BLOCK_COUNT] = {
+static struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* AIR */            { T_DIRT, T_DIRT, T_DIRT, 0, 0 },
     /* GRASS */          { T_GRASS_TOP, T_GRASS_SIDE, T_DIRT, 1, 6 },
     /* DIRT */           { T_DIRT, T_DIRT, T_DIRT, 1, 5 },
@@ -239,6 +247,54 @@ static const struct blockdef bdef[WC_BLOCK_COUNT] = {
     /* ceiling torch: hangs from the block above, no cube face */
     /* TORCH_CEIL */   { T_TORCH, T_TORCH, T_TORCH, 0, 1 }
 };
+
+/* Partial-shape blocks (slabs, stairs, bed) and the other woods: their
+ * tiles, solidity and hardness are filled here once, from the same CC0
+ * tiles as the full blocks. */
+static const struct { uint8_t top, side, bot; int8_t hard; } wc_planks_mat[8] = {
+    { T_STONE, T_STONE, T_STONE, 15 },
+    { T_COBBLE, T_COBBLE, T_COBBLE, 15 },
+    { T_SANDSTONE_TOP, T_SANDSTONE_SIDE, T_SANDSTONE_TOP, 8 },
+    { T_BRICK, T_BRICK, T_BRICK, 10 },
+    { T_PLANKS, T_PLANKS, T_PLANKS, 6 },
+    { T_PLANKS_BIRCH, T_PLANKS_BIRCH, T_PLANKS_BIRCH, 6 },
+    { T_PLANKS_SPRUCE, T_PLANKS_SPRUCE, T_PLANKS_SPRUCE, 6 },
+    { T_PLANKS_ACACIA, T_PLANKS_ACACIA, T_PLANKS_ACACIA, 6 },
+};
+/* the full block two slabs of each material form */
+static const uint8_t wc_slab_full[8] = {
+    WC_B_STONE, WC_B_COBBLESTONE, WC_B_SANDSTONE, WC_B_BRICK,
+    WC_B_PLANKS, WC_B_PLANKS_BIRCH, WC_B_PLANKS_SPRUCE, WC_B_PLANKS_ACACIA,
+};
+static void init_bdef(void)
+{
+    for (int m = 0; m < 8; m++)
+        for (int h = 0; h < 2; h++)
+            bdef[WC_B_SLAB_BASE + m * 2 + h] = (struct blockdef){
+                wc_planks_mat[m].top, wc_planks_mat[m].side, wc_planks_mat[m].bot,
+                1, wc_planks_mat[m].hard };
+    static const uint8_t stair_mat[7] = { 0, 1, 3, 4, 5, 6, 7 };
+    for (int m = 0; m < 7; m++)
+        for (int k = 0; k < 8; k++)
+            bdef[WC_B_STAIRS_BASE + m * 8 + k] = (struct blockdef){
+                wc_planks_mat[stair_mat[m]].top, wc_planks_mat[stair_mat[m]].side,
+                wc_planks_mat[stair_mat[m]].bot, 1, wc_planks_mat[stair_mat[m]].hard };
+    for (int k = 0; k < 8; k++)
+        bdef[WC_B_BED_BASE + k] = (struct blockdef){
+            (uint8_t)((k & 1) ? T_BED_TOP : T_BED_FOOT), T_BED_SIDE, T_PLANKS, 1, 3 };
+    static const uint8_t dlow[4] = { T_DOOR_LOW, T_DOOR_BIRCH_LOW, T_DOOR_SPRUCE_LOW, T_DOOR_ACACIA_LOW };
+    static const uint8_t dup[4] = { T_DOOR_UP, T_DOOR_BIRCH_UP, T_DOOR_SPRUCE_UP, T_DOOR_ACACIA_UP };
+    for (int w = 1; w < 4; w++) {
+        int base = WC_B_BIRCH_DOOR + (w - 1) * 4;
+        bdef[base + 0] = (struct blockdef){ dlow[w], dlow[w], dlow[w], 1, 6 };
+        bdef[base + 1] = (struct blockdef){ dup[w], dup[w], dup[w], 1, 6 };
+        bdef[base + 2] = (struct blockdef){ dlow[w], dlow[w], dlow[w], 0, 6 };
+        bdef[base + 3] = (struct blockdef){ dup[w], dup[w], dup[w], 0, 6 };
+    }
+    bdef[WC_B_PLANKS_BIRCH] = (struct blockdef){ T_PLANKS_BIRCH, T_PLANKS_BIRCH, T_PLANKS_BIRCH, 1, 6 };
+    bdef[WC_B_PLANKS_SPRUCE] = (struct blockdef){ T_PLANKS_SPRUCE, T_PLANKS_SPRUCE, T_PLANKS_SPRUCE, 1, 6 };
+    bdef[WC_B_PLANKS_ACACIA] = (struct blockdef){ T_PLANKS_ACACIA, T_PLANKS_ACACIA, T_PLANKS_ACACIA, 1, 6 };
+}
 
 static uint32_t hash_u32(uint32_t x, uint32_t y, uint32_t z, uint32_t s)
 {
@@ -883,7 +939,7 @@ static uint32_t tex_atlas[TEX_COUNT][TEX_TEXELS];
 static uint32_t torch_anim[4][256];    /* torch sprite 16x16, 4 flame frames (0 = transparent) */
 static uint32_t water_anim[8][TEX_TEXELS];    /* water tiles, 8 scrolling frames */
 static uint32_t lava_anim[8][TEX_TEXELS];     /* lava tiles, 8 flowing frames */
-static uint32_t item_tex[8][256];      /* 16x16 item icons, 0 = transparent */
+static uint32_t item_tex[10][256];     /* 16x16 item icons, 0 = transparent */
 static uint32_t title_bg[256 * 256];
 /* Title panorama: the four side faces of the Rosources panorama, joined into
  * a 1024x256 RGB565 strip by tools/assets/mkwcpano.py (wcpano_data.h). */
@@ -902,8 +958,9 @@ static uint32_t title_bg[256 * 256];
 #include "wctex_data.h"
 #include "wcenv_data.h"
 #include "wcsel_data.h"
-typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
-typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_BLOCK_COUNT) ? 1 : -1];
+typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == T_BAKED_END) ? 1 : -1];
+typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_I_BUCKET - WC_I_STICK &&
+                                  WC_ITEM_COUNT - WC_BLOCK_COUNT == 10) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Mip chain of every 64x64 tile: level 1 is 32x32, level 2 16x16, level 3
@@ -966,9 +1023,40 @@ static void aa_log(int ssaa)
                       : "wincraft: render aa fxaa aniso on\n");
 }
 
+/* Derived tile: the CC0 baked tile `src` with its channels scaled by
+ * r, g, b (256 = unchanged), clamped. Used for the planks and doors of the
+ * other woods and for the bed blanket. */
+static void tex_tint(int dst, int src, int r, int g, int b)
+{
+    for (int i = 0; i < TEX_TEXELS; i++) {
+        uint32_t c = tex_atlas[src][i];
+        int cr = (int)((c >> 16) & 255), cg = (int)((c >> 8) & 255), cb = (int)(c & 255);
+        cr = clamp255(cr * r >> 8); cg = clamp255(cg * g >> 8); cb = clamp255(cb * b >> 8);
+        tex_atlas[dst][i] = (c == 0) ? 0 : (((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb);
+    }
+}
+static void gen_bucket_icon(int it, int fill)
+{
+    /* 16x16 bucket: rim and body in light grey, dark inside; fill 1 = water,
+     * 2 = lava (the liquid stands in the open top) */
+    static const uint32_t rim = 0xC8CCD0, side = 0xA4A8AC, dark = 0x585C60;
+    static const uint32_t wat = 0x3C6ED2, lav = 0xE06A1E;
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 16; x++) {
+            uint32_t c = 0;
+            int inset = y >= 11 ? 1 : 0;
+            if (y == 3 && x >= 3 && x <= 12) c = rim;
+            else if (y >= 4 && y <= 13 && x >= 3 + inset && x <= 12 - inset) {
+                if (x == 3 + inset || x == 12 - inset || y == 13) c = side;
+                else if (fill && y >= 5) c = fill == 2 ? lav : wat;
+                else c = dark;
+            } else if (y == 2 && x >= 5 && x <= 10) c = side;   /* handle */
+            item_tex[it][y * 16 + x] = c;
+        }
+}
 static void gen_textures(void)
 {
-    for (int t = 0; t < TEX_COUNT; t++)
+    for (int t = 0; t < T_BAKED_END; t++)
         for (int i = 0; i < TEX_TEXELS; i++) tex_atlas[t][i] = wctex_tiles[t][i];
     for (int f = 0; f < 8; f++)
         for (int i = 0; i < TEX_TEXELS; i++) {
@@ -982,9 +1070,38 @@ static void gen_textures(void)
         tex_atlas[T_LAVA][i] = lava_anim[0][i];
     }
     for (int i = 0; i < 256; i++) tex_atlas[T_TORCH][i] = torch_anim[0][i];
-    for (int it = 0; it < 8; it++)
+    for (int it = 0; it < 10; it++)
         for (int i = 0; i < 256; i++)
             item_tex[it][i] = it < WCTEX_ITEM_COUNT ? wctex_items[it][i] : 0;
+
+    /* lot 0.1.669: planks and doors of the other woods (tints of the CC0
+     * planks and door tiles), bed blanket, pillow and side, bucket icons */
+    tex_tint(T_PLANKS_BIRCH, T_PLANKS, 310, 285, 225);
+    tex_tint(T_PLANKS_SPRUCE, T_PLANKS, 150, 116, 86);
+    tex_tint(T_PLANKS_ACACIA, T_PLANKS, 300, 175, 100);
+    tex_tint(T_DOOR_BIRCH_LOW, T_DOOR_LOW, 305, 275, 225);
+    tex_tint(T_DOOR_BIRCH_UP, T_DOOR_UP, 305, 275, 225);
+    tex_tint(T_DOOR_SPRUCE_LOW, T_DOOR_LOW, 150, 112, 82);
+    tex_tint(T_DOOR_SPRUCE_UP, T_DOOR_UP, 150, 112, 82);
+    tex_tint(T_DOOR_ACACIA_LOW, T_DOOR_LOW, 300, 172, 100);
+    tex_tint(T_DOOR_ACACIA_UP, T_DOOR_UP, 300, 172, 100);
+    for (int y = 0; y < TEX_SIZE; y++)
+        for (int x = 0; x < TEX_SIZE; x++) {
+            int i = y * TEX_SIZE + x;
+            uint32_t w = tex_atlas[T_WOOL][i];
+            int r = (int)((w >> 16) & 255), g = (int)((w >> 8) & 255), b = (int)(w & 255);
+            /* blanket: red wool; pillow: plain wool with a fold at v = 1/4;
+             * foot end: the same blanket with a dark band at the far end */
+            uint32_t bl = (((uint32_t)clamp255(r * 190 >> 8) << 16) | ((uint32_t)clamp255(g * 40 >> 8) << 8) | (uint32_t)clamp255(b * 36 >> 8));
+            int fold = (y == TEX_SIZE / 4) || (y == TEX_SIZE / 4 - 1);
+            tex_atlas[T_BED_TOP][i] = y < TEX_SIZE / 4 ? (fold ? (w & 0xFEFEFE) - 0x181818 : w) : bl;
+            tex_atlas[T_BED_FOOT][i] = y >= TEX_SIZE - TEX_SIZE / 8 ? (bl & 0xFEFEFE) - 0x181818 : bl;
+            uint32_t p = tex_atlas[T_PLANKS][i];
+            tex_atlas[T_BED_SIDE][i] = y < TEX_SIZE * 3 / 8 ? bl : p;
+        }
+    gen_bucket_icon(WC_I_BUCKET - WC_I_STICK, 0);
+    gen_bucket_icon(WC_I_WATER_BUCKET - WC_I_STICK, 1);
+    gen_bucket_icon(WC_I_LAVA_BUCKET - WC_I_STICK, 2);
 
     /* title background: 64x64 tiles of dirt, slightly dark, cached 256x256 */
     for (int ty = 0; ty < 4; ty++)
@@ -1118,13 +1235,12 @@ static uint8_t icon32_ok[WC_ITEM_COUNT];
  * bottom (16,16), left (1,8), front-bottom (16,31), so the cube fills the
  * 32x32 cell. Non-cube blocks (torch, doors, plants, fluids) and items keep
  * their flat 16x16 sprite. */
+static inline int is_door(int b);
 static int block_is_cube(int item)
 {
     if (item <= 0 || item >= WC_BLOCK_COUNT) return 0;
     if (item == WC_B_TORCH || item == WC_B_TALL_GRASS || item == WC_B_FLOWER ||
-        item == WC_B_WATER || item == WC_B_LAVA ||
-        item == WC_B_DOOR || item == WC_B_DOOR_UP || item == WC_B_DOOR_OPEN ||
-        item == WC_B_DOOR_UP_OPEN)
+        item == WC_B_WATER || item == WC_B_LAVA || is_door(item))
         return 0;
     return 1;
 }
@@ -1343,10 +1459,31 @@ static void start_solo(void);
 static void prep_reset(void);
 static int atan2_1024(int s, int c);
 
+/* doors: four states per wood (closed low, closed up, open low, open up) and
+ * four woods (oak = WC_B_DOOR..WC_B_DOOR_UP_OPEN, then birch, spruce, acacia) */
 static inline int is_door(int b)
 {
-    return b == WC_B_DOOR || b == WC_B_DOOR_UP || b == WC_B_DOOR_OPEN || b == WC_B_DOOR_UP_OPEN;
+    return (b >= WC_B_DOOR && b <= WC_B_DOOR_UP_OPEN) ||
+           (b >= WC_B_BIRCH_DOOR && b <= WC_B_ACACIA_DOOR_UP_OPEN);
 }
+static inline int door_wood(int b)
+{
+    return b < WC_B_BIRCH_DOOR ? 0 : 1 + (b - WC_B_BIRCH_DOOR) / 4;
+}
+static inline int door_state(int b)
+{
+    return (b < WC_B_BIRCH_DOOR ? (b - WC_B_DOOR) : (b - WC_B_BIRCH_DOOR)) & 3;
+}
+static inline int door_base(int wood)
+{
+    return wood ? WC_B_BIRCH_DOOR + (wood - 1) * 4 : WC_B_DOOR;
+}
+/* partial shapes: 0 full cube, 1 slab, 2 stairs, 3 bed */
+static inline int is_slab(int b) { return b >= WC_B_SLAB_BASE && b < WC_B_SLAB_END; }
+static inline int is_stairs(int b) { return b >= WC_B_STAIRS_BASE && b < WC_B_STAIRS_END; }
+static inline int is_bed(int b) { return b >= WC_B_BED_BASE && b < WC_B_BED_END; }
+static inline int wc_shape(int b) { return is_slab(b) ? 1 : is_stairs(b) ? 2 : is_bed(b) ? 3 : 0; }
+static inline int wc_partial(int b) { return wc_shape(b) != 0; }
 
 /* torches: the floor torch and the four wall torches (see draw_torch) */
 static inline int is_torch(int b)
@@ -2390,6 +2527,9 @@ static uint8_t drop_of(uint8_t b)
     case WC_B_LAVA: return WC_B_AIR;
     case WC_B_BEDROCK: return WC_B_AIR;
     case WC_B_DOOR_UP: case WC_B_DOOR_OPEN: case WC_B_DOOR_UP_OPEN: return WC_B_DOOR;
+    case WC_B_BIRCH_DOOR_UP: case WC_B_BIRCH_DOOR_OPEN: case WC_B_BIRCH_DOOR_UP_OPEN: return WC_B_BIRCH_DOOR;
+    case WC_B_SPRUCE_DOOR_UP: case WC_B_SPRUCE_DOOR_OPEN: case WC_B_SPRUCE_DOOR_UP_OPEN: return WC_B_SPRUCE_DOOR;
+    case WC_B_ACACIA_DOOR_UP: case WC_B_ACACIA_DOOR_OPEN: case WC_B_ACACIA_DOOR_UP_OPEN: return WC_B_ACACIA_DOOR;
     case WC_B_TORCH_PX: case WC_B_TORCH_NX: case WC_B_TORCH_PZ: case WC_B_TORCH_NZ:
     case WC_B_TORCH_CEIL:
         return WC_B_TORCH;
@@ -2403,12 +2543,26 @@ static void break_target(int bx, int by, int bz)
     if (b == WC_B_AIR || bdef[b].hard < 0) return;
     if (is_door(b)) {
         /* breaking either half removes the whole door, one door item drops */
-        int lower_y = (b == WC_B_DOOR || b == WC_B_DOOR_OPEN) ? by : by - 1;
+        int lower_y = (door_state(b) & 1) ? by - 1 : by;
         uint8_t lo = lower_y >= 0 ? get_block(bx, lower_y, bz) : WC_B_AIR;
         uint8_t up = lower_y + 1 < WY ? get_block(bx, lower_y + 1, bz) : WC_B_AIR;
         if (is_door(lo)) { set_block_raw(bx, lower_y, bz, WC_B_AIR); record_edit(bx, lower_y, bz, WC_B_AIR); }
         if (is_door(up)) { set_block_raw(bx, lower_y + 1, bz, WC_B_AIR); record_edit(bx, lower_y + 1, bz, WC_B_AIR); }
-        b = WC_B_DOOR;
+        b = (uint8_t)door_base(door_wood(b));
+    } else if (is_bed(b)) {
+        /* breaking either part removes the whole bed, one bed item drops */
+        static const int8_t bdx[4] = { 1, -1, 0, 0 }, bdz[4] = { 0, 0, 1, -1 };
+        int facing = (b - WC_B_BED_BASE) >> 1, part = (b - WC_B_BED_BASE) & 1;
+        int ox = part ? bx - bdx[facing] : bx + bdx[facing];
+        int oz = part ? bz - bdz[facing] : bz + bdz[facing];
+        uint8_t ob = (ox >= 0 && ox < WX && oz >= 0 && oz < WZ) ? get_block(ox, by, oz) : WC_B_AIR;
+        set_block_raw(bx, by, bz, WC_B_AIR); record_edit(bx, by, bz, WC_B_AIR);
+        if (is_bed(ob)) {
+            set_block_raw(ox, by, oz, WC_B_AIR); record_edit(ox, by, oz, WC_B_AIR);
+            rebuild_faces_around(ox, oz);
+            light_update_at(ox, oz);
+        }
+        b = WC_B_BED_BASE;
     } else {
         set_block_raw(bx, by, bz, WC_B_AIR);
         record_edit(bx, by, bz, WC_B_AIR);
@@ -2487,21 +2641,70 @@ static void key_place_or_use(void)
         }
         return;
     }
+    /* buckets: an empty bucket takes a source cell (flow level 0) and gives
+     * back the filled bucket; a filled bucket pours a source cell onto air or
+     * a plant and gives back the empty bucket. Like Minecraft, only a source
+     * can be taken, never a flowing cell. */
+    if (sel == WC_I_BUCKET || sel == WC_I_WATER_BUCKET || sel == WC_I_LAVA_BUCKET) {
+        if (!target_valid) return;
+        int bx = tx_b + tnx, by = ty_b + tny, bz = tz_b + tnz;
+        if (sel == WC_I_BUCKET) {
+            uint8_t tb = get_block(tx_b, ty_b, tz_b);
+            if (tb != WC_B_WATER && tb != WC_B_LAVA) return;
+            if (flow_lvl[widx(tx_b, ty_b, tz_b)] != 0) return;
+            int lava = tb == WC_B_LAVA;
+            set_block_raw(tx_b, ty_b, tz_b, WC_B_AIR);
+            record_edit(tx_b, ty_b, tz_b, WC_B_AIR);
+            rebuild_faces_around(tx_b, tz_b);
+            light_update_at(tx_b, tz_b);
+            wcui_bucket_swap(sel, lava ? WC_I_LAVA_BUCKET : WC_I_WATER_BUCKET);
+            serial_write(lava ? "wincraft: bucket filled lava at " : "wincraft: bucket filled water at ");
+            serial_write_dec((uint64_t)tx_b); serial_write(",");
+            serial_write_dec((uint64_t)ty_b); serial_write(",");
+            serial_write_dec((uint64_t)tz_b); serial_write("\n");
+            sfx(SFX_SPLASH);
+            view_valid = 0;
+            compute_target();
+            return;
+        }
+        if (bx < 1 || bx >= WX - 1 || by < 1 || by >= WY - 1 || bz < 1 || bz >= WZ - 1) return;
+        uint8_t cur = get_block(bx, by, bz);
+        if (cur != WC_B_AIR && cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER) return;
+        if (cell_hits_player(bx, by, bz)) return;
+        int lava = sel == WC_I_LAVA_BUCKET;
+        uint8_t liq = lava ? WC_B_LAVA : WC_B_WATER;
+        set_block_raw(bx, by, bz, liq);
+        flow_lvl[widx(bx, by, bz)] = 0;
+        record_edit(bx, by, bz, liq);
+        rebuild_faces_around(bx, bz);
+        light_update_at(bx, bz);
+        wcui_bucket_swap(sel, WC_I_BUCKET);
+        serial_write(lava ? "wincraft: bucket placed lava at " : "wincraft: bucket placed water at ");
+        serial_write_dec((uint64_t)bx); serial_write(",");
+        serial_write_dec((uint64_t)by); serial_write(",");
+        serial_write_dec((uint64_t)bz); serial_write("\n");
+        sfx(SFX_SPLASH);
+        view_valid = 0;
+        compute_target();
+        return;
+    }
     if (target_valid) {
         uint8_t tb = get_block(tx_b, ty_b, tz_b);
         if (is_door(tb)) {
-            /* right click on a door: opens or closes both halves */
-            int lower_y = (tb == WC_B_DOOR || tb == WC_B_DOOR_OPEN) ? ty_b : ty_b - 1;
+            /* right click on a door: opens or closes both halves, same wood */
+            int base = door_base(door_wood(tb));
+            int lower_y = (door_state(tb) & 1) ? ty_b - 1 : ty_b;   /* state 1 and 3 are the upper half */
             if (lower_y < 0 || lower_y + 1 >= WY) return;
             uint8_t lo = get_block(tx_b, lower_y, tz_b), up = get_block(tx_b, lower_y + 1, tz_b);
             if (!is_door(lo) || !is_door(up)) return;
-            int open = (tb == WC_B_DOOR || tb == WC_B_DOOR_UP);
+            if (door_wood(lo) != door_wood(up)) return;
+            int open = door_state(tb) < 2;                        /* state 0, 1: closed */
             if (!open) {
                 /* never close a door on the player */
                 if (cell_hits_player(tx_b, lower_y, tz_b) || cell_hits_player(tx_b, lower_y + 1, tz_b)) return;
             }
-            uint8_t nlo = open ? WC_B_DOOR_OPEN : WC_B_DOOR;
-            uint8_t nup = open ? WC_B_DOOR_UP_OPEN : WC_B_DOOR_UP;
+            uint8_t nlo = (uint8_t)(open ? base + 2 : base);
+            uint8_t nup = (uint8_t)(open ? base + 3 : base + 1);
             set_block_raw(tx_b, lower_y, tz_b, nlo);
             record_edit(tx_b, lower_y, tz_b, nlo);
             set_block_raw(tx_b, lower_y + 1, tz_b, nup);
@@ -2510,6 +2713,71 @@ static void key_place_or_use(void)
             serial_write(open ? "wincraft: door opened\n" : "wincraft: door closed\n");
             sfx(open ? SFX_DOOR_OPEN : SFX_DOOR_CLOSE);
             light_update_at(tx_b, tz_b);
+            view_valid = 0;
+            compute_target();
+            return;
+        }
+        /* a second slab of the same material in the opposite half of the
+         * clicked cell makes the full block (like Minecraft) */
+        if (is_slab(sel) && is_slab(tb) && wcui_inv_count(sel) > 0 &&
+            (tb - WC_B_SLAB_BASE) / 2 == (sel - WC_B_SLAB_BASE) / 2 &&
+            ((tb - WC_B_SLAB_BASE) & 1) != ((sel - WC_B_SLAB_BASE) & 1)) {
+            int mat = (sel - WC_B_SLAB_BASE) / 2;
+            if (cell_hits_player(tx_b, ty_b, tz_b)) return;
+            uint8_t full = wc_slab_full[mat];
+            set_block_raw(tx_b, ty_b, tz_b, full);
+            record_edit(tx_b, ty_b, tz_b, full);
+            rebuild_faces_around(tx_b, tz_b);
+            light_update_at(tx_b, tz_b);
+            if (creative) log_creative_place(sel);
+            else wcui_inv_take(sel, 1);
+            serial_write("wincraft: double slab ");
+            serial_write_dec((uint64_t)full);
+            serial_write(" at ");
+            serial_write_dec((uint64_t)tx_b); serial_write(",");
+            serial_write_dec((uint64_t)ty_b); serial_write(",");
+            serial_write_dec((uint64_t)tz_b);
+            serial_write("\n");
+            sfx(SFX_PLACE);
+            view_valid = 0;
+            compute_target();
+            return;
+        }
+        /* a bed takes two cells along the look direction: the foot where a
+         * block would go, the head one block further */
+        if (is_bed(sel) && wcui_inv_count(sel) > 0) {
+            static const int8_t bdx[4] = { 1, -1, 0, 0 }, bdz[4] = { 0, 0, 1, -1 };
+            int facing = door_facing(yaw);
+            int fx = tx_b + tnx, fy = ty_b + tny, fz = tz_b + tnz;
+            int hx = fx + bdx[facing], hz = fz + bdz[facing];
+            if (fx < 0 || fx >= WX || fz < 0 || fz >= WZ || fy < 0 || fy >= WY) return;
+            if (hx < 0 || hx >= WX || hz < 0 || hz >= WZ) return;
+            uint8_t fc = get_block(fx, fy, fz), hc = get_block(hx, fy, hz);
+            if (fc != WC_B_AIR && fc != WC_B_WATER && fc != WC_B_TALL_GRASS && fc != WC_B_FLOWER) return;
+            if (hc != WC_B_AIR && hc != WC_B_WATER && hc != WC_B_TALL_GRASS && hc != WC_B_FLOWER) return;
+            if (cell_hits_player(fx, fy, fz) || cell_hits_player(hx, fy, hz)) return;
+            uint8_t foot = (uint8_t)(WC_B_BED_BASE + facing * 2), head = (uint8_t)(foot + 1);
+            set_block_raw(fx, fy, fz, foot);
+            record_edit(fx, fy, fz, foot);
+            set_block_raw(hx, fy, hz, head);
+            record_edit(hx, fy, hz, head);
+            rebuild_faces_around(fx, fz);
+            rebuild_faces_around(hx, hz);
+            light_update_at(fx, fz);
+            light_update_at(hx, hz);
+            if (creative) log_creative_place(sel);
+            else wcui_inv_take(sel, 1);
+            serial_write("wincraft: bed placed ");
+            serial_write_dec((uint64_t)foot);
+            serial_write(" at ");
+            serial_write_dec((uint64_t)fx); serial_write(",");
+            serial_write_dec((uint64_t)fy); serial_write(",");
+            serial_write_dec((uint64_t)fz);
+            serial_write(" head ");
+            serial_write_dec((uint64_t)hx); serial_write(",");
+            serial_write_dec((uint64_t)hz);
+            serial_write("\n");
+            sfx(SFX_PLACE);
             view_valid = 0;
             compute_target();
             return;
@@ -2543,21 +2811,22 @@ static void key_place_or_use(void)
         cur != WC_B_TALL_GRASS && cur != WC_B_FLOWER) return;   /* plants are replaced */
     /* do not place a solid block inside the player */
     if (bdef[sel].solid && cell_hits_player(nx, ny, nz)) return;
-    if (sel == WC_B_DOOR) {
+    if (is_door(sel) && door_state(sel) == 0) {
         /* a door takes two cells: the lower half here, the upper half above */
         if (ny + 1 >= WY) return;
         uint8_t above = get_block(nx, ny + 1, nz);
         if (above != WC_B_AIR && above != WC_B_TALL_GRASS && above != WC_B_FLOWER) return;
         if (cell_hits_player(nx, ny, nz) || cell_hits_player(nx, ny + 1, nz)) return;
         int df = door_facing(yaw);
+        int db = door_base(door_wood(sel));
         door_dir[nx + nz * WX] = (uint8_t)df;
         serial_write("wincraft: door facing ");
         serial_write_dec((uint64_t)df);
         serial_write("\n");
-        set_block_raw(nx, ny, nz, WC_B_DOOR);
-        record_edit(nx, ny, nz, WC_B_DOOR);
-        set_block_raw(nx, ny + 1, nz, WC_B_DOOR_UP);
-        record_edit(nx, ny + 1, nz, WC_B_DOOR_UP);
+        set_block_raw(nx, ny, nz, (uint8_t)db);
+        record_edit(nx, ny, nz, (uint8_t)db);
+        set_block_raw(nx, ny + 1, nz, (uint8_t)(db + 1));
+        record_edit(nx, ny + 1, nz, (uint8_t)(db + 1));
         rebuild_faces_around(nx, nz);
         if (creative) log_creative_place(sel);
         else wcui_inv_take(sel, 1);
@@ -2580,6 +2849,15 @@ static void key_place_or_use(void)
      * on the floor it stands upright; clicked on a ceiling (normal down) it
      * hangs head down. */
     uint8_t place = (uint8_t)sel;
+    /* slabs carry their half in the item (bottom or top slab), so the
+     * generic placement puts them down as they are; stairs turn their high
+     * quarter toward the look direction and hang from the ceiling when
+     * clicked on an underside */
+    if (is_stairs(sel)) {
+        int mat = (sel - WC_B_STAIRS_BASE) / 8;
+        int half = (tny == -1) ? 1 : 0;
+        place = (uint8_t)(WC_B_STAIRS_BASE + mat * 8 + half * 4 + door_facing(yaw));
+    }
     if (sel == WC_B_TORCH && tny == 0) {
         if (tnx == -1) place = WC_B_TORCH_PX;
         else if (tnx == 1) place = WC_B_TORCH_NX;
@@ -3042,6 +3320,7 @@ static void start_solo(void)
 /* ---- public API -------------------------------------------------------- */
 void wincraft_open(void)
 {
+    init_bdef();
     wcui_init();
     if (!textures_ready) {
         gen_textures();
