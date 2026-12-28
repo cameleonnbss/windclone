@@ -105,3 +105,70 @@ gauche, Échap, puis menu de zone vide avec **Nouveau** au clavier.
 Captures réelles : `captures/menu-clavier.png`,
 `captures/menu-sousmenu.png`, `captures/menu-explorateur.png`,
 `captures/menu-explorateur-sousmenu.png`.
+
+## Lot #85 (0.1.684) : menus complets, grisés, fermeture et VFS
+
+- **Bureau** (clic droit sur une zone vide) : dix entrées dans cet ordre :
+  `Affichage >`, `Trier par >`, `Actualiser`, `Nouveau >`,
+  **`Nouveau dossier`** (création réelle dans `/Bureau`, renommage à chaud),
+  `Coller`, `Paramètres d'affichage`, `Personnaliser`,
+  `Ouvrir dans le Terminal`, `Propriétés`. Journal :
+  `wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser terminal proprietes`.
+- **Icône de bureau** (fichier ou dossier de `/Bureau`) : `Ouvrir`, `Ouvrir avec`,
+  `Renommer`, `Copier`, `Couper`, `Supprimer`, `Propriétés`. `Renommer` agit
+  sur le VFS (`wm: desktop rename /Bureau/ancien -> /Bureau/nouveau`, nom
+  courant remplacé à la saisie), `Supprimer` passe par la Corbeille
+  (`wm: desktop file deleted …`).
+- **Explorateur** (fichier ou dossier) : `Ouvrir`, `Ouvrir avec`, `Copier`,
+  `Couper`, `Coller`, `Renommer`, `Supprimer`, `Propriétés`, puis les actions
+  existantes. `Renommer` (`wm: explorer rename …`) et `Supprimer`
+  (`wm: explorer recycle … -> Corbeille/…` ou `Recycle Bin/…` selon la langue)
+  agissent sur le VFS.
+- **Barre des tâches** (clic droit sur une zone vide) : six entrées :
+  `Gérer les fenêtres >` (sous-menu listant les fenêtres ouvertes de face à
+  fond ; un clic restaure et met au premier plan, journal
+  `wm: taskbar window pick <titre>`), `Paramètres de la barre des tâches`
+  (ouvre Paramètres > Personnalisation, journal `wm: taskbar settings`),
+  `Gestionnaire des tâches`, `Afficher le bureau`, `Afficher côte à côte`,
+  `Empiler les fenêtres` (séparateur après `Gérer les fenêtres`).
+- **Entrées grisées** (texte grisé, le clic ne fait rien et laisse le menu
+  ouvert) : `Coller` sur le bureau et dans l'Explorateur quand le
+  presse-papiers est vide ; `Supprimer`/`Vider la Corbeille` sur l'icône
+  Corbeille quand elle est vide ; `Gérer les fenêtres` sans fenêtre ouverte ;
+  `Afficher côte à côte` et `Empiler les fenêtres` avec moins de deux
+  fenêtres. Dans l'Explorateur, `Entrée` sur `Coller` grisé journalise
+  `wm: explorer context key paste disabled`.
+- **Fermeture** : `Échap` ferme d'abord le sous-menu puis le menu
+  (`wm: context menu closed`), un clic ailleurs ferme le menu sans rien
+  activer. **Position** : le menu du bureau, ses sous-menus, le menu de la
+  barre des tâches et son sous-menu sont ramenés dans l'écran (bord droit et
+  bord bas).
+- **Correctif VFS associé** : `tmpfs_rename_dir` ne terminait pas le nouveau
+  nom du dossier renommé ; l'ancienne fin du nom restait collée
+  (« Dossier85ossier »). Le nom est maintenant terminé par `\0`, donc
+  renommer un dossier de bureau donne exactement le nom saisi.
+- **Scénario QEMU `ctx85`** : bureau (menu, `Coller` grisé, `Échap`,
+  `Nouveau dossier` + renommage), icône de bureau (renommer, propriétés,
+  supprimer), Explorateur (copier, coller, coller grisé, renommer, supprimer),
+  barre des tâches (`Échap`, clic ailleurs, bord droit, sous-menu
+  `Gérer les fenêtres`, `Paramètres de la barre des tâches`). Captures réelles :
+  `captures/ctx85-bureau.png`, `ctx85-bureau-dossier.png`, `ctx85-icone.png`,
+  `ctx85-proprietes.png`, `ctx85-explorateur.png`, `ctx85-barre-bord.png`,
+  `ctx85-barre-fenetres.png`, `ctx85-barre-parametres.png`.
+  Les scénarios `deskctx`, `ctxkey11`, `exctxkey11`, `exfilemenu` sont rejoués
+  verts (le motif du journal du menu bureau et le nom de la Corbeille selon
+  la langue sont mis à jour dans `qemu-desktop.py`).
+
+## #84 (terminal) : non commencé, ce qu'il faudrait
+
+Le terminal existe (`WIN_TERM`, onglets, partage, menu contextuel à huit
+entrées dans `desktop.c`). Pour livrer #84 comme application Windows 11
+complète il faudrait : un vrai émulateur de terminal (tampon à défilement
+avec historique, curseur clignotant, sélection souris, copier/coller avec le
+presse-papiers, redimensionnement qui réécrit la grille), une gestion propre
+des séquences ANSI (couleurs, effacement, positionnement), le choix du shell
+par onglet (`cmd`, `powershell`, éventuellement shell Unix), les touches
+spéciales (flèches, F1-F12, Page haut/bas, Ctrl+C) routées vers le processus
+actif, et un scénario QEMU dédié (exécution de commandes, défilement,
+redimensionnement, copier/coller). Le travail touche surtout `shell.c`,
+`kernel.c` et le rendu du terminal dans `desktop.c`.

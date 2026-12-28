@@ -6382,7 +6382,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_HOVER_CHROME);
                 if ((i == 1 && ex_ctx_new) || (i == 3 && ex_ctx_view))
                     gfx_fill(x + mxr + 2, iy, menu_w - 4, item_h, C_ACTIVE_CHROME);
-                gfx_text_ui(x + mxr + 10, iy + 5, items[i], C_INK_CHROME);
+                gfx_text_ui(x + mxr + 10, iy + 5, items[i],
+                            (i == 0 && fileclip_count() <= 0) ? C_MUTED_CHROME : C_INK_CHROME);
                 if (i == 1 || i == 3)
                     gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
             }
@@ -6430,7 +6431,8 @@ static void explorer_draw_body(int x, int y, int w, int h)
                     else
                         gfx_blit_icon(ci, 16, x + mxr + 8, iy + 3);
                 }
-                gfx_text_ui(x + mxr + (ci >= 0 ? 30 : 10), iy + 5, items[i], C_INK_CHROME);
+                gfx_text_ui(x + mxr + (ci >= 0 ? 30 : 10), iy + 5, items[i],
+                            (i == 4 && fileclip_count() <= 0) ? C_MUTED_CHROME : C_INK_CHROME);
                 if (i == 12 || i == 13)
                     gfx_text_ui(x + mxr + menu_w - 16, iy + 5, ">", C_MUTED_CHROME);
             }
@@ -6927,6 +6929,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
             int item = (myr - ex_ctx_y - 4) / item_h;
             if (item < 0) item = 0;
             if (item > 3) item = 3;
+            if (item == 0 && fileclip_count() <= 0) return 1;
             if (item == 0) {
                 ex_ctx = 0; ex_ctx_new = 0; ex_ctx_view = 0;
                 ex_paste();
@@ -6960,6 +6963,7 @@ static int explorer_click_body(int x, int y, int w, int h, int mx, int my)
         if (item < 0) item = 0;
         if (item >= nctx) item = nctx - 1;
         ex_sel = ex_ctx_idx;
+        if (item == 4 && fileclip_count() <= 0) return 1;
         if (item == 0) {
             ex_enter(ex_ctx_idx);
             klog("wm: explorer context open");
@@ -7823,6 +7827,7 @@ static int explorer_key_body(int ch)
             int row = ex_ctx_sel < 0 ? 0 : ex_ctx_sel;
             if (ex_ctx_idx < 0) {
                 if (row == 0) {
+                    if (fileclip_count() <= 0) { serial_write("wm: explorer context key paste disabled\n"); return 1; }
                     ex_ctx = 0; ex_ctx_new = 0; ex_ctx_view = 0; ex_ctx_kbd = 0;
                     ex_paste(); serial_write("wm: explorer context key activate paste\n");
                 } else if (row == 1) {
@@ -7842,6 +7847,7 @@ static int explorer_key_body(int ch)
             ex_sel = idx;
             if (row == 12) { ex_ctx_view = 1; ex_ctx_send = 0; ex_ctx_sub_sel = 0; serial_write("wm: explorer context key submenu view\n"); return 1; }
             if (row == 13) { ex_ctx_send = 1; ex_ctx_view = 0; ex_ctx_sub_sel = 0; serial_write("wm: explorer context key submenu send\n"); return 1; }
+            if (row == 4 && fileclip_count() <= 0) { serial_write("wm: explorer context key paste disabled\n"); return 1; }
             ex_ctx = 0; ex_ctx_view = 0; ex_ctx_send = 0; ex_ctx_new = 0; ex_ctx_kbd = 0;
             if (row == 0) { ex_enter(idx); serial_write("wm: explorer context key activate open\n"); }
             else if (row == 1) { ex_open_with(idx); serial_write("wm: explorer context key activate open with\n"); }
