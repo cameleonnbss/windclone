@@ -341,8 +341,9 @@ persistants, formulaires POST, historique et favoris persistants dans
   `grid-template-columns`, `grid-template-rows`, `gap`, `grid-column`/`grid-row`
   avec lignes explicites ou `span`, `grid-template-areas` + `grid-area`)
   marche pour les `<style>` de page et pour les feuilles externes, avec
-  placement explicite sans chevauchement (pas de lignes negatives, pas de
-  `dense`, pas de `auto-fit`/`minmax` en rangees) ;
+  placement explicite sans chevauchement et `grid-auto-flow: row dense`
+  (pas de lignes negatives, pas de `auto-fit`/`minmax` en pistes, pas de
+  `grid-auto-flow: column`) ;
   pas de
   polices web telechargees (`@font-face` est reconnu et compte seulement) ;
   `@import` et les media queries simples (`min-width`, `max-width`,
@@ -562,3 +563,55 @@ persistants, formulaires POST, historique et favoris persistants dans
     non supporte, la part % des marges et paddings est resolue sur la
     largeur du contenant ; capture `captures/edge-libcss.png` non regeneree
     (pas de QEMU dans l'environnement de redaction).
+
+- 0.1.704 : raccourcis de grille et calcul de taille moderne (issue #100).
+  - Raccourcis : `grid-template: 100px 1fr / 1fr 2fr` et `grid: auto-flow
+    dense / 1fr 1fr` (aussi `auto-flow`, `row`, `column`, `dense`, et
+    `grid-template: "a a" 100px "b b" 50px / 1fr 1fr` avec zones nommees).
+    Le decoupage est fait par `wcl::BrowserLayout::grid_shorthand()` (C ABI
+    `wc_browser_grid_shorthand`, `struct wc_browser_grid_short` : rangees,
+    colonnes, zones entre guillemets, drapeaux `auto_flow`/`dense`) ;
+    `g_parse_grid_shorthand()` pousse le resultat dans les analyseurs
+    existants (`g_parse_grid_tpl`, `g_parse_rows_tpl`, `g_parse_grid_areas`).
+    Les deux raccourcis passent aussi la boite en `display:grid` ; `none`
+    efface les pistes. `grid: auto-flow dense / ...` remet les rangees a
+    zero (pistes implicites) et pose `grid-auto-flow dense`.
+  - `grid-auto-flow: row dense` : `st->gflow_dense` est passe a
+    `grid_place(..., dense)` (`wc_browser_grid_place_ex`). Une case sans
+    place explicite cherche la premiere case libre depuis le coin haut
+    gauche au lieu de suivre le curseur : elle comble un trou laisse par
+    une case placee a la main (ou par une case a `span` qui a deborde a la
+    rangee suivante), sans jamais chevaucher (table d'occupation 64x8
+    inchangee). Compteur `dense=N` (conteneurs en flux dense) ajoute en fin
+    de ligne `browser: gfx modern`.
+  - `calc()` avec `em` et `rem` : `calc_length_ex(expr, parent_px, font_px,
+    root_px)` (C ABI `wc_browser_calc_ex`) resout `em` sur la police du
+    noeud (`st->fpx`) et `rem` sur la police du document (`g_root_fpx`,
+    `font-size` de `<html>`). `min()`, `max()` et `clamp()` acceptent des
+    expressions de longueur et comparent les pourcentages a la largeur du
+    contenant ; `width` et `height` gardent l'expression dans un petit pool
+    (`g_calc_expr`, champs `width_expr`/`height_expr`) quand elle a besoin
+    de cette largeur, et `g_layout_block()` la resout contre `w` (hauteur :
+    `GFX_BODY_H`, comme `height_pct`). Les marges/paddings en `calc()`
+    comprennent `em`/`rem` et les `min()`/`max()`/`clamp()` sans `%`.
+  - Tests : `tests/cxx/browser_layout_test.cpp` passe a 125 controles (em,
+    rem, `min()`, `max()`, `clamp()`, largeur resolue, partage des
+    raccourcis `grid-template`/`grid`/`none`, flux dense contre flux
+    sparse avec verification d'absence de chevauchement).
+    `tools/tests/edge-libcss.py` ajoute `.gshort` (`grid-template: 40px 1fr
+    / 1fr 2fr`), `.gdense` (`grid: auto-flow dense / 1fr 1fr`), `.emcalc`
+    (`calc(100% - 2em)`, `calc(2rem + 4px)`, `font-size:15px`) et `.fncalc`
+    (`min(50%, 300px)`, `min(60px, 25%)`) ; il attend `grid=5/15 gplace=5
+    calc=3 dense=1` en plus de `bgimg=4` et `h >= 400`.
+  - Limites restantes : pas de lignes negatives (`-1`), pas de
+    `grid-auto-flow: column` (traite comme `row`), pas de `auto-fit` /
+    `auto-fill` / `minmax()` / `fit-content()` en pistes, pas de `dense`
+    pour les cases a `grid-row`/`grid-column` partiel, un `span` ne cree
+    pas de piste implicite au-dela de 8 colonnes ; `min()`/`max()`/`clamp()`
+    ne s'imbriquent pas dans `calc()` ni entre eux, les pourcentages de
+    `min()`/`max()`/`clamp()` sur `width` se comparent a la largeur du
+    contenant (pas a la boite de bordure) et sur `height` a la hauteur du
+    corps de page, `vw`/`vh`/`ch` restent refuses dans `calc()` ; capture
+    `captures/edge-libcss.png` non regeneree (pas de QEMU dans
+    l'environnement de redaction).
+

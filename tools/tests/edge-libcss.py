@@ -34,11 +34,19 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py
     `margin: calc(8px + 1%) 0 0 0`, `padding: calc(4px + 0.5%)` ;
   - .badcalc : expressions non supportees (`calc(50% / 0)`,
     `calc(10px * 2px)`, `calc(var(--m))`, `calc(2 + 3)`) qui retombent
-    sur auto sans casser la page.
+    sur auto sans casser la page ;
+  - .gshort : raccourci `grid-template: 40px 1fr / 1fr 2fr` (rangees et
+    colonnes depuis le raccourci, trois enfants) ;
+  - .gdense : raccourci `grid: auto-flow dense / 1fr 1fr` (display:grid,
+    deux colonnes, flux dense), trois enfants auto ;
+  - .emcalc : `width: calc(100% - 2em)` et `height: calc(2rem + 4px)` avec
+    `font-size: 15px` (em sur la police du noeud, rem sur le document) ;
+  - .fncalc : `width: min(50%, 300px)` et `height: min(60px, 25%)`
+    (min()/max()/clamp() sur width et height).
 Attend le journal
-`browser: gfx modern flex=F/G grid=3/9 media=2/4 ... items=I h=<hauteur> ...
-css=libcss sheets=S ... bgimg=4 ... gplace=5 calc=1` avec h >= 400 (sans le
-min-height venu de libcss la page ferait environ 180 px) et
+`browser: gfx modern flex=F/G grid=5/15 media=2/4 ... items=I h=<hauteur> ...
+css=libcss sheets=S ... bgimg=4 ... gplace=5 calc=3 dense=1` avec h >= 400
+(sans le min-height venu de libcss la page ferait environ 180 px) et
 `gfx: image ok 32x32 http://10.0.2.2:8081/bg.png`.
 Capture reelle : captures/edge-libcss.png ; journal /tmp/wc-edgelibcss.log.
 """
@@ -99,6 +107,10 @@ h1{font-size:18px;color:#0f172a}
 <div class="gplace"><div class="gp1">col 2-3</div><div class="gp2">lignes 1-2</div><div class="gp3">auto</div></div>
 <div class="calcbox">calc mixte</div>
 <div class="badcalc">calc invalide</div>
+<div class="gshort"><div class="gs1">un</div><div class="gs2">deux</div><div class="gs3">trois</div></div>
+<div class="gdense"><div class="gd1">un</div><div class="gd2">deux</div><div class="gd3">trois</div></div>
+<div class="emcalc">em rem</div>
+<div class="fncalc">min max</div>
 <div class="bbox">border-box</div>
 <div class="mitre">onglets</div>
 </body></html>"""
@@ -147,6 +159,14 @@ table { border-collapse: collapse; margin-top: 8px; }
   border-left: 3px solid #15803d; }
 .badcalc { width: calc(50% / 0); height: calc(10px * 2px); margin-left: calc(var(--m));
   padding: 1px calc(2 + 3); background-color: #fee2e2; color: #111827; }
+.gshort { display: grid; grid-template: 40px 1fr / 1fr 2fr; gap: 4px; margin-top: 8px; }
+.gs1, .gs2, .gs3 { height: 18px; background-color: #e0f2fe; color: #111827; }
+.gdense { display: grid; grid: auto-flow dense / 1fr 1fr; gap: 4px; margin-top: 8px; }
+.gd1, .gd2, .gd3 { height: 18px; background-color: #dcfce7; color: #111827; }
+.emcalc { font-size: 15px; width: calc(100% - 2em); height: calc(2rem + 4px);
+  margin-top: 8px; background-color: #fef9c3; color: #111827; }
+.fncalc { width: min(50%, 300px); height: min(60px, 25%); margin-top: 8px;
+  background-color: #ede9fe; color: #111827; }
 """
 
 # Feuille importee par /app.css : styles propres et requetes media.
@@ -192,39 +212,41 @@ def main():
             r"gfx: image ok 32x32 http://10\.0\.2\.2:8081/bg\.png", 40)
         pat = (r"browser: gfx modern .* grid=(\d+)/(\d+) media=(\d+)/(\d+) .* items=\d+ "
                r"h=(\d+) [^\n]*css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)"
-               r"[^\n]*gplace=(\d+) [^\n]*calc=(\d+)")
+               r"[^\n]*gplace=(\d+) [^\n]*calc=(\d+) [^\n]*dense=(\d+)")
         _, m = qd._settings_wait_after(log, mark, pat, 60)
-        gm, gi, mm, mt, h, sheets, nbg, gpl, gcl = (
+        gm, gi, mm, mt, h, sheets, nbg, gpl, gcl, gdn = (
             int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
             int(m.group(5)), int(m.group(6)), int(m.group(7)),
-            int(m.group(8)), int(m.group(9)))
+            int(m.group(8)), int(m.group(9)), int(m.group(10)))
         deadline = time.time() + 30
-        while (h < 400 or nbg != 4 or mm != 2 or mt != 4 or gm != 3 or gi != 9 or
-               gpl != 5 or gcl != 1) and time.time() < deadline:
+        while (h < 400 or nbg != 4 or mm != 2 or mt != 4 or gm != 5 or gi != 15 or
+               gpl != 5 or gcl != 3 or gdn != 1) and time.time() < deadline:
             time.sleep(1.0)
             _, m = qd._settings_wait_after(log, mark, pat, 5)
-            gm, gi, mm, mt, h, sheets, nbg, gpl, gcl = (
+            gm, gi, mm, mt, h, sheets, nbg, gpl, gcl, gdn = (
                 int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
                 int(m.group(5)), int(m.group(6)), int(m.group(7)),
-                int(m.group(8)), int(m.group(9)))
+                int(m.group(8)), int(m.group(9)), int(m.group(10)))
         if h < 400:
             raise SystemExit("edge-libcss: expected page height >= 400, got %d" % h)
         if nbg != 4:
             raise SystemExit("edge-libcss: expected 4 background images, got %d" % nbg)
         if mm != 2 or mt != 4:
             raise SystemExit("edge-libcss: expected media=2/4, got %d/%d" % (mm, mt))
-        if gm != 3 or gi != 9:
-            raise SystemExit("edge-libcss: expected grid=3/9, got %d/%d" % (gm, gi))
+        if gm != 5 or gi != 15:
+            raise SystemExit("edge-libcss: expected grid=5/15, got %d/%d" % (gm, gi))
         if gpl != 5:
             raise SystemExit("edge-libcss: expected gplace=5, got %d" % gpl)
-        if gcl != 1:
-            raise SystemExit("edge-libcss: expected calc=1, got %d" % gcl)
+        if gcl != 3:
+            raise SystemExit("edge-libcss: expected calc=3, got %d" % gcl)
+        if gdn != 1:
+            raise SystemExit("edge-libcss: expected dense=1, got %d" % gdn)
         time.sleep(0.8)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "edge-libcss.png"))
         print("    ok: edge-libcss -> css=libcss sheets=%d h=%d grid=%d/%d media=%d/%d "
-              "bgimg=%d gplace=%d calc=%d"
-              % (sheets, h, gm, gi, mm, mt, nbg, gpl, gcl))
+              "bgimg=%d gplace=%d calc=%d dense=%d"
+              % (sheets, h, gm, gi, mm, mt, nbg, gpl, gcl, gdn))
     finally:
         qd._wc_close(proc, mon)
         try:

@@ -4,6 +4,8 @@
 #ifndef WCL_BROWSER_LAYOUT_HPP
 #define WCL_BROWSER_LAYOUT_HPP
 
+#include "browser_layout.h"
+
 namespace wcl {
 
 struct Rect {
@@ -69,11 +71,24 @@ public:
      * (nested functions, other units, division by zero) return ok = 0. */
     CalcLen calc_length(const char *expr, int parent_px) const;
 
+    /* Same, with the context needed by em (font_px), rem (root_px) and
+     * min()/max()/clamp(). Percentages inside min()/max()/clamp() compare
+     * against parent_px (containing width); a function that needs that width
+     * fails when parent_px <= 0 so the caller can resolve it later. */
+    CalcLen calc_length_ex(const char *expr, int parent_px, int font_px,
+                           int root_px) const;
+
     /* Place grid items into ncol columns (1..8). Explicit starts are kept
      * when free, collisions move to the next free slot, auto items use a
-     * sparse row/column cursor. Returns the number of rows used. */
+     * sparse row/column cursor, or the first free slot when dense != 0.
+     * Returns the number of rows used. */
     int grid_place(const GridItemSpec *items, int n, int ncol, int max_rows,
-                   GridPos *out) const;
+                   GridPos *out, int dense = 0) const;
+
+    /* Split the grid-template / grid shorthands into rows, columns, quoted
+     * area rows and auto-flow flags. Returns out->ok (1 parsed, 2 none). */
+    int grid_shorthand(const char *v, int is_grid,
+                       struct wc_browser_grid_short *out) const;
 
     int border_bottom(int y0, int content_bottom, int padding_bottom,
                       int border_w) const;

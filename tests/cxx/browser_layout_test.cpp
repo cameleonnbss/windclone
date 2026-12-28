@@ -96,6 +96,61 @@ int main()
     wcl::BlockBox cbx = layout.block_box(0, 0, 800, 1000, 0, 50, 0, 0, 0, 0, m, -20);
     check("calc width", cbx.bw, 380);
 
+    /* calc() with em (node font) and rem (document root font). Without a
+     * font those units stay unsupported. */
+    wcl::CalcLen e1 = layout.calc_length_ex("calc(100% - 2em)", 0, 16, 13);
+    check("calc em ok", e1.ok, 1);
+    check("calc em px", e1.px, -32);
+    check("calc em pct", e1.pct, 100);
+    wcl::CalcLen e2 = layout.calc_length_ex("calc(2rem + 4px)", 0, 16, 13);
+    check("calc rem ok", e2.ok, 1);
+    check("calc rem px", e2.px, 30);
+    wcl::CalcLen e3 = layout.calc_length_ex("calc(1.5em)", 0, 12, 13);
+    check("calc em half px", e3.px, 18);
+    check("calc em no font", layout.calc_length_ex("calc(100% - 2em)", 0, 0, 13).ok, 0);
+    check("calc rem no root", layout.calc_length_ex("calc(2rem + 4px)", 0, 16, 0).ok, 0);
+
+    /* min(), max() and clamp() on lengths: percentages compare against the
+     * containing width (parent_px); the winner comes back in px. */
+    wcl::CalcLen f1 = layout.calc_length_ex("min(50%, 300px)", 800, 13, 13);
+    check("min ok", f1.ok, 1);
+    check("min px", f1.px, 300);
+    check("min pct", f1.pct, 0);
+    wcl::CalcLen f2 = layout.calc_length_ex("min(50%, 300px)", 400, 13, 13);
+    check("min pct wins", f2.px, 200);
+    wcl::CalcLen f3 = layout.calc_length_ex("max(11em, 50px)", 0, 16, 13);
+    check("max em", f3.ok, 1);
+    check("max px", f3.px, 176);
+    wcl::CalcLen f4 = layout.calc_length_ex("clamp(100px, 50%, 250px)", 800, 13, 13);
+    check("clamp hi", f4.px, 250);
+    wcl::CalcLen f5 = layout.calc_length_ex("clamp(100px, 5%, 250px)", 800, 13, 13);
+    check("clamp lo", f5.px, 100);
+    wcl::CalcLen f6 = layout.calc_length_ex("clamp(100px, 50%, 250px)", 500, 13, 13);
+    check("clamp mid", f6.px, 250);
+    check("min needs parent", layout.calc_length_ex("min(50%, 300px)", 0, 13, 13).ok, 0);
+    check("clamp two args", layout.calc_length_ex("clamp(10px, 20px)", 800, 13, 13).ok, 0);
+    wcl::BlockBox mbx = layout.block_box(0, 0, 800, 1000, f4.px, f4.pct, 0, 0, 0, 0, m);
+    check("clamp width", mbx.bw, 250);
+
+    /* grid-template / grid shorthands: rows and columns split, auto-flow and
+     * dense flags, quoted area rows kept apart, "none" resets. */
+    struct wc_browser_grid_short gsh;
+    check("short ok", layout.grid_shorthand("100px 1fr / 1fr 2fr", 0, &gsh), 1);
+    check("short rows", std::strcmp(gsh.rows, "100px 1fr"), 0);
+    check("short cols", std::strcmp(gsh.cols, "1fr 2fr"), 0);
+    check("short no flow", gsh.auto_flow, 0);
+    check("short no dense", gsh.dense, 0);
+    check("grid short ok", layout.grid_shorthand("auto-flow dense / 1fr 1fr", 1, &gsh), 1);
+    check("grid short flow", gsh.auto_flow, 1);
+    check("grid short dense", gsh.dense, 1);
+    check("grid short rows empty", gsh.rows[0], 0);
+    check("grid short cols", std::strcmp(gsh.cols, "1fr 1fr"), 0);
+    check("short areas ok", layout.grid_shorthand("\"a a\" 100px \"b b\" 50px / 1fr 1fr", 0, &gsh), 1);
+    check("short areas flag", gsh.has_areas, 1);
+    check("short area rows", std::strcmp(gsh.rows, "100px 50px"), 0);
+    check("short area cols", std::strcmp(gsh.cols, "1fr 1fr"), 0);
+    check("short none", layout.grid_shorthand("none", 0, &gsh), 2);
+
     /* Explicit grid placement: grid-column: 2 / 4, grid-row: 1 / span 2,
      * areas resolved to lines by the caller, auto fill and collision. */
     wcl::GridItemSpec gs[5];
@@ -127,6 +182,40 @@ int main()
     check("grid collide rows", gcr, 2);
     check("grid collide row", gcp[1].row, 1);
     check("grid collide col", gcp[1].col, 1);
+
+    /* grid-auto-flow: row dense. Two manual cells take (0,2) and (0,1), an
+     * auto item spanning 2 columns lands on (1,0)-(1,1); the next auto item
+     * fills the hole (0,0) left by the manual cells instead of going after
+     * the cursor, so the grid uses 2 rows instead of 3. No overlap. */
+    wcl::GridItemSpec gd[5];
+    wcl::GridPos gdp[5], gsp[5];
+    std::memset(gd, 0, sizeof gd);
+    gd[0].col_start = 3; gd[0].row_start = 1;
+    gd[1].col_start = 2; gd[1].row_start = 1;
+    gd[2].col_span = 2;
+    int gdr = layout.grid_place(gd, 5, 3, 32, gdp, 1);
+    check("dense rows", gdr, 2);
+    check("dense manual c3", gdp[0].col, 2);
+    check("dense manual c2", gdp[1].col, 1);
+    check("dense span col", gdp[2].col, 0);
+    check("dense span row", gdp[2].row, 1);
+    check("dense hole col", gdp[3].col, 0);
+    check("dense hole row", gdp[3].row, 0);
+    check("dense last col", gdp[4].col, 2);
+    check("dense last row", gdp[4].row, 1);
+    int gsr = layout.grid_place(gd, 5, 3, 32, gsp, 0);
+    check("sparse rows", gsr, 3);
+    check("sparse no fill row", gsp[3].row, 1);
+    check("sparse no fill col", gsp[3].col, 2);
+    check("sparse last row", gsp[4].row, 2);
+    for (int a = 0; a < 5; a++)
+        for (int b = a + 1; b < 5; b++) {
+            int ax = gdp[a].col, ay = gdp[a].row;
+            int bx = gdp[b].col, by = gdp[b].row;
+            int ox = ax < bx + gdp[b].col_span && bx < ax + gdp[a].col_span;
+            int oy = ay < by + gdp[b].row_span && by < ay + gdp[a].row_span;
+            check("dense no overlap", ox && oy, 0);
+        }
 
     check("border bottom", layout.border_bottom(10, 20, 3, 1), 24);
     check("border min", layout.border_bottom(10, 10, 0, 0), 12);
