@@ -485,3 +485,47 @@ garde sa présentation 420×320 existante.
 
 Captures réelles : `captures/w11-82-widgets.png`,
 `captures/w11-82-recherche.png`, `captures/w11-82-apercu.png`.
+
+
+## Lot applis Windows 11 — Paramètres : Réseau, Applications installées, Comptes, Heure et langue (0.1.676, issue #83)
+
+Les quatre pages du lot sont réelles et journalisent leur état.
+
+- Réseau : bandeau honnête (Connecté / Non connecté / Déconnecté carte
+  coupée) d'après `setting_net_enabled`, `net_link_up()` et
+  `net_lease_valid()`, adresses du bail DHCP ou `-` carte coupée, ligne
+  Lien/Adressage, journal `settings: network state enabled=… link=… lease=…
+  mode=…`. Bouton `Désactiver le réseau` / `Activer le réseau`
+  (`settings_toggle_net`, journaux `settings: reseau desactive|actif`).
+  `Tester la connexion` et `Renouveler` disent la vérité carte coupée
+  (`settings: network test skipped disabled`, `renew skipped disabled`) au
+  lieu de lancer une requête vouée à l'échec.
+- Applications installées : liste réelle des exécutables de `/bin` (160 sur
+  l'ISO) avec taille réelle par application, `Taille totale`, pagination
+  décimale `Page 1/7`, unités o/Ko/Mo ou B/KB/MB selon la langue, journal
+  `settings: apps total size=`.
+- Comptes : avatar de repli avec l'initiale du compte (disque accentué) quand
+  aucune photo n'est choisie, type de compte, nom et nom affiché, PIN, photo,
+  ajout de compte et mot de passe ; journal `settings: account state name=…
+  display=… type=… photo=… avatar=…`.
+- Heure et langue : format 24/12 h, langue fr/en qui change toute l'interface
+  (rail, titres, libellés, unités, barre des tâches), fuseau, premier jour,
+  ville météo ; journal `settings: time_language state time24=… lang=… tz=…
+  firstday=…`.
+- 70 clés i18n fr/en ajoutées dans `src/kernel/ui/desktop/i18n.c`.
+- Cohérence premier démarrage : `langue=fr` de `/etc/reglages.ini` est lu et
+  appliqué à i18n avant l'OOBE ; la page Heure et langue ne montre plus
+  « English » sélectionné avec une interface française.
+
+Preuve QEMU sur l'ISO 0.1.676 : nouveau scénario `settings83` (ouverture des
+quatre pages par le rail, bascule réseau et test honnête, listes et tailles
+réelles, avatar initiale, bascule de langue et 12 h), `timelang` rejoué vert.
+`make` et `make test-cxx` verts. Doc `docs/apps/PARAMETRES.md`, 7 captures
+réelles `captures/parametres-83-*.png`.
+
+Limites honnêtes : Wi-Fi sur table fixe de trois réseaux (pas de scan radio),
+fuseaux sur table fixe de huit entrées, avatar initiale redessinée (pas
+d'image), seuls les programmes de `/bin` sont listés dans Applications
+installées, et les pages Paramètres hors de ce lot gardent surtout des
+libellés français. Le scénario historique `settings` échoue toujours sur la
+persistance de l'accent (défaut antérieur, base 0.1.660).
