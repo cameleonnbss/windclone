@@ -216,6 +216,12 @@ def main():
                 start=mark, what="filter saw access violation with its 2 parameters")
         require(r"pe-seh: av ret=888 code=0x0*c0000005 nparams=2 info0=1 cr2=0x0*10",
                 start=mark, what="__except block ran and returned 888")
+        require(r"win32: RaiseException code=0x0*e0001234 flags=0 nargs=2 rip=0x[0-9a-f]+",
+                start=mark, what="RaiseException delivered to the SEH dispatcher")
+        require(r"pe-seh: filter code=0x0*e0001234 nparams=2 info0=4369 info1=0x0*2222 addr=0x[0-9a-f]+ frame=0x[0-9a-f]+",
+                start=mark, what="filter saw the software exception and its arguments")
+        require(r"pe-seh: raise ret=999 code=0x0*e0001234 nparams=2 info0=0x0*1111 info1=0x0*2222",
+                start=mark, what="__except block ran and returned 999 after RaiseException")
         require(r"win32: SetUnhandledExceptionFilter 0x[0-9a-f]+", start=mark,
                 what="SetUnhandledExceptionFilter")
         require(r"win32: seh uef call 0x[0-9a-f]+", start=mark,
@@ -228,7 +234,7 @@ def main():
                 what="unhandled filter fixed RAX/RIP")
         require(r"win32: RemoveVectoredExceptionHandler 1", start=mark,
                 what="RemoveVectoredExceptionHandler")
-        require(r"pe-seh: veh removed=1 veh seen=4 filters=2", start=mark,
+        require(r"pe-seh: veh removed=1 veh seen=5 filters=3", start=mark,
                 what="vectored handler removed, counters right")
         require(r"pe-seh: OK all handled", start=mark, what="SEH example: all handled")
         require(r"pe: exit=0", start=mark, timeout=40.0, what="SEH example exit=0")

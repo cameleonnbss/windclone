@@ -75,6 +75,8 @@ seh_probe:
     je .Ltry_div_begin
     cmp ecx, 2
     je .Ltry_av_begin
+    cmp ecx, 3
+    je .Ltry_raise_begin
     mov eax, -3
     jmp .Lseh_out
 .Ltry_div_begin:
@@ -97,6 +99,22 @@ seh_probe:
     jmp .Lseh_out
 .Lseh_except_av:
     mov eax, 888
+    jmp .Lseh_out
+/* which == 3 raises a software exception (0xE0001234, 2 arguments) inside
+ * its own scope: the filter records it and the except block returns 999. */
+.Ltry_raise_begin:
+    sub rsp, 8
+    mov ecx, 0xE0001234
+    xor edx, edx
+    mov r8d, 2
+    lea r9, [rip + seh_raise_args]
+    call RaiseException
+    add rsp, 8
+    mov eax, -4
+.Ltry_raise_end:
+    jmp .Lseh_out
+.Lseh_except_raise:
+    mov eax, 999
 .Lseh_out:
     lea rsp, [rbp - 8]
     pop rbx
@@ -106,7 +124,7 @@ seh_probe:
     .seh_handlerdata
     .align 4
 .Lseh_scope:
-    .long 2
+    .long 3
     .rva .Ltry_div_begin
     .rva .Ltry_div_end
     .rva seh_filter_thunk
@@ -115,6 +133,10 @@ seh_probe:
     .rva .Ltry_av_end
     .rva seh_filter_thunk
     .rva .Lseh_except_av
+    .rva .Ltry_raise_begin
+    .rva .Ltry_raise_end
+    .rva seh_filter_thunk
+    .rva .Lseh_except_raise
     .text
     .seh_endproc
 
@@ -125,3 +147,7 @@ seh_probe:
     .globl seh_reloc_anchor
 seh_reloc_anchor:
     .quad seh_filter
+    .globl seh_raise_args
+seh_raise_args:
+    .quad 0x1111
+    .quad 0x2222
