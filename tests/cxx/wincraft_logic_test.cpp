@@ -49,6 +49,11 @@ int main()
     inv.clear();
     inv.give(WC_B_DIRT, 64 * 36 + 1);
     CHECK(inv.count(WC_B_DIRT) == 64 * 36);                    // 37th stack does not fit
+    // stairs: top half under a face or on the upper half of a side face
+    CHECK(wc_stairs_top_half(-1, 0) == 1 && wc_stairs_top_half(-1, 15) == 1);
+    CHECK(wc_stairs_top_half(0, 9) == 1 && wc_stairs_top_half(0, 15) == 1);
+    CHECK(wc_stairs_top_half(0, 8) == 0 && wc_stairs_top_half(0, 0) == 0);
+    CHECK(wc_stairs_top_half(1, 15) == 0);
 
     // ---- 2x2 grid: shapeless planks from any log --------------------------
     clear_grid(gid, gn); gid[4] = WC_B_OAK_LOG; gn[4] = 1;

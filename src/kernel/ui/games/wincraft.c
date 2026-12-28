@@ -497,7 +497,7 @@ static int spring_ok(int x, int z, int pass, int *ty)
 static void record_edit(int x, int y, int z, uint8_t b);
 
 /* Two springs (water then lava) on solid land, four to six blocks around
- * (sx, sz): water spreads at most 3 cells, lava at most 2 (see flow_tick).
+ * (sx, sz): water and lava each spread at most 3 cells (see flow_tick).
  * Each spring is an edit (absolute coordinates): it is saved with the
  * world and comes back when the window covers it again.
  * If every preferred offset is water, a slope or blocked, the nearest flat
@@ -1447,6 +1447,7 @@ static int mob_target;           /* index of the mob in the crosshair */
 static int target_valid;
 static int tx_b, ty_b, tz_b, tnx, tny, tnz;
 static fix target_dist;
+static fix target_hy;           /* world y of the crosshair hit, Q16 */
 
 static fix sky_r, sky_g, sky_b, horizon_r, horizon_g, horizon_b;
 static int is_night_now;
@@ -2539,6 +2540,7 @@ static void compute_target(void)
                 &bx, &by, &bz, &tnx, &tny, &tnz, &target_dist);
     if (hit) {
         target_valid = 1; tx_b = bx; ty_b = by; tz_b = bz;
+        target_hy = py + EYE_HEIGHT + fmul(fy, target_dist);
     }
 }
 
@@ -2876,11 +2878,12 @@ static void key_place_or_use(void)
     uint8_t place = (uint8_t)sel;
     /* slabs carry their half in the item (bottom or top slab), so the
      * generic placement puts them down as they are; stairs turn their high
-     * quarter toward the look direction and hang from the ceiling when
-     * clicked on an underside */
+     * quarter toward the look direction and take the top half when clicked
+     * on an underside or on the upper half of a side face, like Minecraft */
     if (is_stairs(sel)) {
         int mat = (sel - WC_B_STAIRS_BASE) / 8;
-        int half = (tny == -1) ? 1 : 0;
+        int frac16 = (int)((target_hy & 0xFFFF) >> 12);
+        int half = wc_stairs_top_half(tny, frac16);
         place = (uint8_t)(WC_B_STAIRS_BASE + mat * 8 + half * 4 + door_facing(yaw));
     }
     if (sel == WC_B_TORCH && tny == 0) {
@@ -2918,7 +2921,8 @@ static void key_place_or_use(void)
 
 /* One flow step: water and lava cells within 8 blocks of the player fall
  * into the air below them, and spread sideways onto solid ground while
- * their distance from the source stays small (water 3 levels, lava 2).
+ * their distance from the source stays small (3 cells: source + 2 steps,
+ * both liquids).
  * Every new cell is logged: "wincraft: water flow x,y,z" (or lava). */
 /* A new liquid cell made by flow_tick (seam=0) or seam_flow (seam=1): the
  * block, its flow level (after record_edit, which clears the level of a
@@ -2954,7 +2958,7 @@ static void flow_tick(void)
                 uint8_t b = world[idx];
                 if (b != WC_B_WATER && b != WC_B_LAVA) continue;
                 int lv = flow_lvl[idx];
-                int maxlv = (b == WC_B_WATER) ? 2 : 1;
+                int maxlv = 2;      /* water and lava: source + two steps */
                 if (lv > maxlv) continue;
                 uint8_t below = world[widx(x, y - 1, z)];
                 if (below == WC_B_AIR) {
@@ -4007,8 +4011,8 @@ static void chunk_lists_move(int dx, int dz)
 /* Liquid flows from one strip to the other at the seam. Right after a
  * slide, every water or lava cell of the new strip and of the 8 kept
  * columns next to it runs a flow step with the rules of flow_tick (fall
- * into air first, else spread on solid ground; water 3 levels, lava 2,
- * never into the player). The sea and the cave lava generated in the new
+ * into air first, else spread on solid ground; 3 cells for water and for
+ * lava, never into the player). The sea and the cave lava generated in the new
  * strip are sources like everywhere else, and the liquid kept at the old
  * edge runs on into the new strip. Three passes let a cell cross the seam
  * and still spread one step beyond it. The faces and the light of the band
@@ -4032,7 +4036,7 @@ static void seam_flow(int dx, int dz)
                     uint8_t b = world[idx];
                     if (b != WC_B_WATER && b != WC_B_LAVA) continue;
                     int lv = flow_lvl[idx];
-                    int maxlv = (b == WC_B_WATER) ? 2 : 1;
+                    int maxlv = 2;      /* water and lava: source + two steps */
                     if (lv >= maxlv) continue;
                     if (world[widx(x, y - 1, z)] == WC_B_AIR) {
                         if (cell_hits_player(x, y - 1, z)) continue;

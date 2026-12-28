@@ -115,6 +115,15 @@ enum {
     WC_ITEM_COUNT
 };
 
+/* Which half a stair takes from the clicked face, like Minecraft: the
+ * underside of a block (normal_y < 0) or the upper half of a side face
+ * (normal_y == 0 and the hit point above half a block; frac16 is the hit
+ * fraction of the block along y in 0..15). Otherwise the stair is bottom. */
+static inline int wc_stairs_top_half(int normal_y, int frac16)
+{
+    return (normal_y < 0 || (normal_y == 0 && frac16 > 8)) ? 1 : 0;
+}
+
 /* UI screens run by the C++ state machine. */
 enum {
     WC_SC_TITLE = 0,
