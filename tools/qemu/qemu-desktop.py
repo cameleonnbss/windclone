@@ -2942,7 +2942,7 @@ def scenario_actions(sc, mon, W, H):
         # Use the file's own desktop context menu, like Windows.
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 4 * 22 + 11)  # Supprimer
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)  # Supprimer
         wait_serial(r"wm: desktop file deleted EssaiSuppr")
         # open Explorer, go to Corbeille and restore all
         mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
@@ -5377,7 +5377,7 @@ def scenario_actions(sc, mon, W, H):
         # Send it to the trash through the file's own context menu.
         mon.right_click(108 + 40, 28 + 40)
         wait_serial(r"wm: context menu desktop")
-        mon.click(108 + 40 + 40, 28 + 40 + 4 + 4 * 22 + 11)  # Supprimer
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)  # Supprimer
         wait_serial(r"wm: desktop file deleted DossierTest")
     elif sc == "winsearch":
         mon.qmp.chord("meta_l")
@@ -15732,6 +15732,24 @@ def run_deskgests_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: shortcut Alt\+F4 'Bloc-notes'", 20)
         _settings_wait_after(log, mark, r"wm: window closed", 20)
         time.sleep(0.35)
+        # Row 1 "Ouvrir avec" opens the same six-app chooser as the Explorer;
+        # pick WordPad (row 1) and close the window with Alt+F4.
+        mark = _log_size(log)
+        mon.right_click(148, 68)
+        _settings_wait_after(log, mark, r"wm: desktop context selection 1", 20)
+        mark = _log_size(log)
+        mon.click(148 + 40, 68 + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop open with /Bureau/un\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        odx, ody = (W - 220) // 2, (H - 160) // 2
+        mark = _log_size(log)
+        mon.click(odx + 100, ody + 30 + 1 * 24 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop openwith WordPad /Bureau/un\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: wordpad opened via shell", 20)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
         # Ctrl+click toggles one file in and out.
         mon.click(148, 68)
         _settings_wait(log, r"wm: desktop file select un\.txt", 20)
@@ -15791,7 +15809,7 @@ def run_deskgests_scenario(iso, shot=None):
         if int(re.findall(r"wm: desktop context selection (\d+)", tail)[-1]) < 5:
             raise SystemExit("deskgests: right click after drag lost the selection")
         time.sleep(0.3)
-        mon.click(rx + 40, ry + 4 + 4 * 22 + 11)
+        mon.click(rx + 40, ry + 4 + 5 * 22 + 11)
         time.sleep(0.8)
         tail = open(log, errors="replace").read()[mark:]
         for name in ("un.txt", "deux.txt", "trois.txt"):

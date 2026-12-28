@@ -2837,6 +2837,16 @@ static void ex_assoc_save(const char *ext, int idx)
     state_save("/assoc.ini", out, on);
 }
 
+int explorer_assoc_get(const char *ext)
+{
+    return ex_assoc_load(ext);
+}
+
+void explorer_assoc_set(const char *ext, int app)
+{
+    ex_assoc_save(ext, app);
+}
+
 static void ex_rename(void)
 {
     int any = 0;

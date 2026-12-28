@@ -6064,6 +6064,9 @@ static int ctx_sub;   /* -1 closed, 0 Affichage, 1 Trier par, 2 Nouveau */
 static int ctx_sel = -1;      /* ligne selectionnee au clavier (fleches) */
 static int ctx_sub_sel = -1;  /* ligne selectionnee dans le sous-menu */
 static int ctx_kbd;           /* 1 quand la selection vient du clavier */
+static int desk_openwith;     /* choix d'application "Ouvrir avec" */
+static char desk_openwith_path[128];
+static int desk_openwith_sel;
 
 /* Closing is idempotent, for the same reason the calendar's is: a shortcut
  * that dismisses a menu which is not open must not invent a log line. */
@@ -6088,7 +6091,7 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_ICON)
         return 4;
     if (ctx_kind == CTX_DESKTOP_FILE)
-        return 6;
+        return 7;
     if (ctx_kind == CTX_DESKTOP)
         return 9;
     if (ctx_kind == CTX_TASKBAR)
@@ -6134,10 +6137,11 @@ static const char *ctx_label(int row)
     if (ctx_kind == CTX_DESKTOP_FILE) {
         switch (row) {
         case 0: return "Ouvrir";
-        case 1: return "Renommer";
-        case 2: return "Copier";
-        case 3: return "Couper";
-        case 4: return "Supprimer";
+        case 1: return "Ouvrir avec";
+        case 2: return "Renommer";
+        case 3: return "Copier";
+        case 4: return "Couper";
+        case 5: return "Supprimer";
         default: return tr("proprietes");
         }
     }
@@ -6741,6 +6745,25 @@ static void ctx_act_legacy(int row, int W, int H)
             serial_write(desktop_files[idx].name);
             serial_write("\n");
         } else if (row == 1) {
+            /* Ouvrir avec : choix d'application, comme dans l'Explorateur. */
+            if (desktop_files[idx].is_dir) {
+                wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+                explorer_open_at(path);
+                serial_write("wm: desktop file opened ");
+                serial_write(desktop_files[idx].name);
+                serial_write("\n");
+            } else {
+                int k = 0;
+                while (path[k] && k < (int)sizeof desk_openwith_path - 1) { desk_openwith_path[k] = path[k]; k++; }
+                desk_openwith_path[k] = '\0';
+                desk_openwith_sel = 0;
+                desk_openwith = 1;
+                painted_once = 0;
+                serial_write("wm: desktop open with ");
+                serial_write(path);
+                serial_write("\n");
+            }
+        } else if (row == 2) {
             /* Renommer */
             desktop_file_renaming = 1;
             desktop_file_rename_idx = idx;
@@ -6753,13 +6776,13 @@ static void ctx_act_legacy(int row, int W, int H)
             serial_write("wm: desktop file rename ");
             serial_write(desktop_files[idx].name);
             serial_write("\n");
-        } else if (row == 2) {
+        } else if (row == 3) {
             /* Copier */
             desk_fileclip_copy(0, idx);
-        } else if (row == 3) {
+        } else if (row == 4) {
             /* Couper */
             desk_fileclip_copy(1, idx);
-        } else if (row == 4) {
+        } else if (row == 5) {
             /* Supprimer : passe par la Corbeille, comme Windows, pour que
              * Ctrl+Z puisse remettre le fichier sur le bureau. Toute la
              * selection multiple part quand le clic droit etait dedans. */
@@ -6992,6 +7015,111 @@ static void draw_ctx(int W, int H)
             if (active)
                 gfx_text_ui(sx + CTX_SUB_W - 16, iy + 8, "•", C_ACCENT);
         }
+    }
+}
+
+/* "Ouvrir avec" chooser for a desktop file, same six rows and geometry as
+ * the Explorer popup. The chosen application is stored in /assoc.ini so the
+ * next double-click on the desktop or in the Explorer uses the same app. */
+static const char *const desk_openwith_apps[6] = {
+    "Bloc-notes", "WordPad", "Photos", "Lecteur multimédia", "Visionneuse PDF", "Annuler"
+};
+
+static void desk_openwith_rect(int W, int H, int *dx, int *dy, int *dw, int *dh)
+{
+    *dw = 220; *dh = 6 * 24 + 16;
+    *dx = (W - *dw) / 2; *dy = (H - *dh) / 2;
+}
+
+static void desk_openwith_cancel(void)
+{
+    desk_openwith = 0;
+    desk_openwith_sel = 0;
+    painted_once = 0;
+    serial_write("wm: desktop openwith cancel\n");
+}
+
+static void desk_openwith_choose(int app)
+{
+    char path[128];
+    int k = 0;
+    while (desk_openwith_path[k] && k < (int)sizeof path - 1) { path[k] = desk_openwith_path[k]; k++; }
+    path[k] = '\0';
+    if (app < 0 || app > 4) { desk_openwith_cancel(); return; }
+    const char *base = path;
+    for (const char *p = path; *p; p++) if (*p == '/' || *p == '\\') base = p + 1;
+    const char *dot = 0;
+    for (const char *p = base; *p; p++) if (*p == '.') dot = p;
+    if (dot) {
+        char ext[8]; int el = 0;
+        for (const char *p = dot + 1; *p && el < 7; p++) {
+            char c = *p;
+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+            ext[el++] = c;
+        }
+        ext[el] = '\0';
+        if (ext[0]) explorer_assoc_set(ext, app);
+    }
+    desk_openwith = 0;
+    desk_openwith_sel = 0;
+    serial_write("wm: desktop openwith ");
+    serial_write(desk_openwith_apps[app]);
+    serial_write(" ");
+    serial_write(path);
+    serial_write("\n");
+    klog("wm: desktop openwith %s %s", desk_openwith_apps[app], path);
+    if (app == 0) { desktop_open_note(path); painted_once = 0; }
+    else if (app == 1) { desktop_open_wordpad(path); painted_once = 0; }
+    else if (app == 2) { desktop_open_photo(path); painted_once = 0; }
+    else if (app == 3) { desktop_open_media(path); painted_once = 0; }
+    else if (app == 4) { desktop_open_pdf(path); painted_once = 0; }
+}
+
+static void desk_openwith_click(int mx, int my, int W, int H)
+{
+    int dx, dy, dw, dh;
+    desk_openwith_rect(W, H, &dx, &dy, &dw, &dh);
+    for (int i = 0; i < 6; i++) {
+        int iy = dy + 30 + i * 24;
+        if (mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 22) {
+            desk_openwith_choose(i);
+            return;
+        }
+    }
+    desk_openwith_cancel();
+}
+
+static int desk_openwith_key(int ch)
+{
+    if (ch == 27) { desk_openwith_cancel(); return 1; }
+    if (ch == 0x1F || ch == 0x1E) {
+        desk_openwith_sel = (desk_openwith_sel + (ch == 0x1F ? 1 : 5)) % 6;
+        serial_write("wm: desktop openwith key ");
+        serial_write_dec((uint64_t)desk_openwith_sel);
+        serial_write("\n");
+        painted_once = 0;
+        return 1;
+    }
+    if (ch == '\n' || ch == '\r') { desk_openwith_choose(desk_openwith_sel); return 1; }
+    return 1;
+}
+
+static void draw_desk_openwith(int W, int H)
+{
+    int dx, dy, dw, dh;
+    desk_openwith_rect(W, H, &dx, &dy, &dw, &dh);
+    gfx_blend_rect(0, 0, W, H, C_BLACK, 90);
+    gfx_shadow_round(dx, dy, dw, dh, 8, 22, 7, 150);
+    gfx_round_rect(dx, dy, dw, dh, 8, C_WHITE);
+    gfx_frame(dx, dy, dw, dh, C_CHROME_EDGE);
+    gfx_text_ui_bold(dx + 12, dy + 10, "Ouvrir avec", C_INK);
+    int mx = mouse_x(), my = mouse_y();
+    for (int i = 0; i < 6; i++) {
+        int iy = dy + 30 + i * 24;
+        int hot = mx >= dx + 8 && mx < dx + dw - 8 && my >= iy && my < iy + 22;
+        if (hot || i == desk_openwith_sel)
+            gfx_round_rect(dx + 4, iy, dw - 8, 22, 4, C_HOVER);
+        gfx_text_ui(dx + 16, iy + 4, desk_openwith_apps[i], C_INK);
     }
 }
 
@@ -8862,6 +8990,7 @@ int desktop_key_char(int ch)
         return 1;
     }
 
+    if (desk_openwith) return desk_openwith_key(ch);
     if (desk_props_open) {
         if (ch == 27 || ch == '\n' || ch == ' ' || ch == '\r') desk_props_close();
         return 1;
@@ -10388,6 +10517,7 @@ void desktop_key(int ev)
          * function for every event, so it is not repeated here. */
         int closed = 1;
         if (help_html_open) { help_html_open = 0; painted_once = 0; serial_write("wm: help html closed\n"); }
+        else if (desk_openwith) { desk_openwith_cancel(); }
         else if (desk_props_open) { desk_props_close(); }
         else if (shutdown_box) { shutdown_box = 0; painted_once = 0; }
         else if (tv_open) { tv_open = 0; painted_once = 0; klog("wm: task view closed"); }
@@ -11426,6 +11556,10 @@ static void handle_press(int mx, int my, int W, int H)
     }
     if (mixer_open) {
         mixer_click(mx, my, W, H);
+        return;
+    }
+    if (desk_openwith) {
+        desk_openwith_click(mx, my, W, H);
         return;
     }
     if (desk_props_open) {
@@ -16774,6 +16908,8 @@ void desktop_frame(void)
         draw_html_help(W, H);
     if (desk_props_open)
         draw_desk_props(W, H);
+    if (desk_openwith)
+        draw_desk_openwith(W, H);
     if (uac_open) {
         gfx_blend_rect(0, 0, W, H, C_BLACK, 80);
         int pw = 360, ph = 140;

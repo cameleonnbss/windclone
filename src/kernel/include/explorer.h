@@ -115,6 +115,10 @@ int  explorer_tab_drop_hit_inst(int inst, int x, int y, int mx, int my,
                                 int *hx, int *hy, int *hw, int *hh);
 void explorer_tab_drop_activate_inst(int inst, int tab_idx);
 
+/* Persisted "Ouvrir avec" association table (/assoc.ini), shared with the desktop. */
+int  explorer_assoc_get(const char *ext);
+void explorer_assoc_set(const char *ext, int app);
+
 /* Shared file history (desktop + every Explorer window): Ctrl+Z / Ctrl+Y. */
 enum { EX_H_NONE = 0, EX_H_RENAME, EX_H_MOVE, EX_H_RECYCLE, EX_H_COPY };
 void explorer_history_record(int kind, const char *a, const char *b);

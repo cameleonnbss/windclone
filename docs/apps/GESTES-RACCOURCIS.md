@@ -133,3 +133,23 @@ Scénarios QEMU rejoués verts sur l'ISO réelle : `winfidelity` (journal
 `windesk`, `winkeys`. Le scénario `deskkbd` lit la position journalisée de
 `image.png` quand les icônes passent sur une deuxième colonne, et vérifie en
 plus Ctrl+Z/Ctrl+Y sur le renommage F2 du bureau.
+
+## Étape 5 — « Ouvrir avec » d'un fichier du bureau (lot 47)
+
+Le menu contextuel d'un fichier du bureau propose maintenant, juste après
+**Ouvrir**, la ligne **Ouvrir avec**. Elle ouvre le même sélecteur à six
+applications que l'Explorateur (Bloc-notes, WordPad, Photos, Lecteur
+multimédia, Visionneuse PDF, Annuler), au clavier (flèches, Entrée, Échap) ou
+à la souris. Le choix est mémorisé dans `/assoc.ini` (`ext=application`) et
+partagé avec l'Explorateur ; le fichier s'ouvre immédiatement dans
+l'application choisie. Un dossier garde l'ouverture dans l'Explorateur.
+
+Journaux : `wm: desktop open with <chemin>`,
+`wm: desktop openwith <application> <chemin>`,
+`wm: desktop openwith key <n>`, `wm: desktop openwith cancel`, puis
+`wm: note opened via shell`, `wm: wordpad opened via shell`,
+`wm: photos opened via shell`, `wm: media opened via shell` ou
+`wm: pdf opened via shell`.
+
+Scénario `deskgests` : clic droit sur `un.txt` → **Ouvrir avec** → WordPad →
+Alt+F4, en plus d'**Ouvrir** (Bloc-notes) et des gestes de sélection multiple.
