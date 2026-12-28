@@ -159,18 +159,116 @@ printf 'sub\n' > "$TMP/ex/src/build/sub/y.o"
 chk exclude_all_rc "$?" "0"
 ( cd "$TMP/ex/src" && "$TAR" -cf "$TMP/ex/noo.tar" --exclude '*.o' a.o keep.c build )
 out=$("$TAR" -tf "$TMP/ex/noo.tar" | tr '\n' ',')
-chk exclude_glob_list "$out" "keep.c,build/,build/x.c,build/sub/,"
+chk exclude_glob_list "$out" "keep.c,build/,build/sub/,build/x.c,"
 ( cd "$TMP/ex/src" && "$TAR" -cf "$TMP/ex/nob.tar" --exclude 'build/*' a.o keep.c build )
 out=$("$TAR" -tf "$TMP/ex/nob.tar" | tr '\n' ',')
 chk exclude_prefix_list "$out" "a.o,keep.c,build/,"
 out=$("$TAR" -tf "$TMP/ex/all.tar" --exclude '*.o' | tr '\n' ',')
-chk exclude_list_mode "$out" "keep.c,build/,build/x.c,build/sub/,"
+chk exclude_list_mode "$out" "keep.c,build/,build/sub/,build/x.c,"
 out=$("$TAR" -tf "$TMP/ex/all.tar" --exclude=keep.c | tr '\n' ',')
-chk exclude_equals_form "$out" "a.o,build/,build/x.c,build/sub/,build/sub/y.o,"
+chk exclude_equals_form "$out" "a.o,build/,build/sub/,build/sub/y.o,build/x.c,"
 "$TAR" -xf "$TMP/ex/noo.tar" --exclude '*.o' -C "$TMP/ex/out"
 chk exclude_extract_rc "$?" "0"
 chk exclude_extract_skipped "$([ -f "$TMP/ex/out/a.o" ] && echo present || echo absent)" "absent"
 chk exclude_extract_kept "$(cat "$TMP/ex/out/keep.c")" "keep"
+
+# --- deterministic directory order + extended --exclude (0.1.710) ---
+rm -rf "$TMP/ex2"
+mkdir -p "$TMP/ex2/src/sortdir/sub" "$TMP/ex2/src/build" \
+    "$TMP/ex2/src/.git/objects" "$TMP/ex2/src/.svn" "$TMP/ex2/src/.hg" \
+    "$TMP/ex2/out"
+printf 'z\n' > "$TMP/ex2/src/sortdir/z.txt"
+printf 'a\n' > "$TMP/ex2/src/sortdir/a.txt"
+printf 'm\n' > "$TMP/ex2/src/sortdir/m.txt"
+printf 's\n' > "$TMP/ex2/src/sortdir/sub/s.txt"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/sort.tar" sortdir )
+out=$("$TAR" -tf "$TMP/ex2/sort.tar" | tr '\n' ',')
+chk order_sorted_dir "$out" "sortdir/,sortdir/a.txt,sortdir/m.txt,sortdir/sub/,sortdir/sub/s.txt,sortdir/z.txt,"
+printf 'a\n' > "$TMP/ex2/src/a.o"
+printf 'keep\n' > "$TMP/ex2/src/keep.c"
+printf 'b1\n' > "$TMP/ex2/src/b1"
+printf 'b2\n' > "$TMP/ex2/src/b2"
+printf 'b3\n' > "$TMP/ex2/src/b3"
+printf 'keep\n' > "$TMP/ex2/src/build/keep.c"
+printf 'other\n' > "$TMP/ex2/src/build/other.c"
+printf 'backup\n' > "$TMP/ex2/src/z.txt~"
+printf 'emacs\n' > "$TMP/ex2/src/.#lock"
+printf 'auto\n' > "$TMP/ex2/src/#auto#"
+printf 'g\n' > "$TMP/ex2/src/.git/objects/o"
+printf 's\n' > "$TMP/ex2/src/.svn/entries"
+printf 'h\n' > "$TMP/ex2/src/.hg/store"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/cls.tar" --exclude 'b[2-3]' a.o keep.c b1 b2 b3 )
+out=$("$TAR" -tf "$TMP/ex2/cls.tar" | tr '\n' ',')
+chk exclude_class_range "$out" "a.o,keep.c,b1,"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/neg.tar" --exclude 'b[!2]' a.o keep.c b1 b2 b3 )
+out=$("$TAR" -tf "$TMP/ex2/neg.tar" | tr '\n' ',')
+chk exclude_class_neg "$out" "a.o,keep.c,b2,"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/base.tar" --exclude keep.c build )
+out=$("$TAR" -tf "$TMP/ex2/base.tar" | tr '\n' ',')
+chk exclude_basename "$out" "build/,build/other.c,"
+printf '*.o\nb[2-3]\r\n\n' > "$TMP/ex2/patterns"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/from.tar" --exclude-from "$TMP/ex2/patterns" a.o keep.c b1 b2 b3 )
+out=$("$TAR" -tf "$TMP/ex2/from.tar" | tr '\n' ',')
+chk exclude_from_file "$out" "keep.c,b1,"
+printf '*.o\n' > "$TMP/ex2/patx"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/xf.tar" -X "$TMP/ex2/patx" a.o keep.c b1 )
+out=$("$TAR" -tf "$TMP/ex2/xf.tar" | tr '\n' ',')
+chk exclude_X_file "$out" "keep.c,b1,"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/bak.tar" --exclude-backups a.o keep.c z.txt~ .#lock '#auto#' )
+out=$("$TAR" -tf "$TMP/ex2/bak.tar" | tr '\n' ',')
+chk exclude_backups "$out" "a.o,keep.c,"
+( cd "$TMP/ex2/src" && "$TAR" -cf "$TMP/ex2/vcs.tar" --exclude-vcs .git .svn .hg keep.c )
+out=$("$TAR" -tf "$TMP/ex2/vcs.tar" | tr '\n' ',')
+chk exclude_vcs "$out" "keep.c,"
+
+# --- --owner/--group with --numeric-owner (0.1.710) ---
+rm -rf "$TMP/og"
+mkdir -p "$TMP/og/src" "$TMP/og/out" "$TMP/og/out2"
+printf 'owned\n' > "$TMP/og/src/f.txt"
+( cd "$TMP/og/src" && "$TAR" -cf "$TMP/og/own.tar" --owner=alice:4242 --group=devs:4343 f.txt )
+chk owner_group_create_rc "$?" "0"
+hdr=$(python3 -c 'import sys; h=open(sys.argv[1],"rb").read()[:512]; o=lambda a,w:int(h[a:a+w].rstrip(b"\0 ").decode() or "0",8); print("%d %d %s %s" % (o(108,8), o(116,8), h[265:297].split(b"\0")[0].decode(), h[297:329].split(b"\0")[0].decode()))' "$TMP/og/own.tar")
+chk owner_group_header "$hdr" "4242 4343 alice devs"
+( cd "$TMP/og/src" && "$TAR" -cf "$TMP/og/num.tar" --owner=alice:4242 --group=devs:4343 --numeric-owner f.txt )
+hdr=$(python3 -c 'import sys; h=open(sys.argv[1],"rb").read()[:512]; o=lambda a,w:int(h[a:a+w].rstrip(b"\0 ").decode() or "0",8); print("%d %d %s %s" % (o(108,8), o(116,8), h[265:297].split(b"\0")[0].decode(), h[297:329].split(b"\0")[0].decode()))' "$TMP/og/num.tar")
+chk numeric_owner_header "$hdr" "4242 4343  "
+"$TAR" -xpf "$TMP/og/own.tar" --owner=1111 --group=2222 -C "$TMP/og/out"
+chk owner_override_rc "$?" "0"
+"$TAR" -xpf "$TMP/og/num.tar" --numeric-owner -C "$TMP/og/out2"
+chk numeric_extract_rc "$?" "0"
+if [ "$(id -u)" = "0" ]; then
+    chk owner_override_uid "$(stat -c %u "$TMP/og/out/f.txt")" "1111"
+    chk owner_override_gid "$(stat -c %g "$TMP/og/out/f.txt")" "2222"
+    chk numeric_extract_uid "$(stat -c %u "$TMP/og/out2/f.txt")" "4242"
+    chk numeric_extract_gid "$(stat -c %g "$TMP/og/out2/f.txt")" "4343"
+else
+    chk owner_override_uid "$(stat -c %u "$TMP/og/out/f.txt")" "$(id -u)"
+    chk owner_override_gid "$(stat -c %g "$TMP/og/out/f.txt")" "$(id -g)"
+    chk numeric_extract_uid "$(stat -c %u "$TMP/og/out2/f.txt")" "$(id -u)"
+fi
+
+# --- -T / --files-from, including stdin (0.1.710) ---
+rm -rf "$TMP/tf"
+mkdir -p "$TMP/tf/src/dir" "$TMP/tf/out"
+printf 'one\n' > "$TMP/tf/src/f.txt"
+printf 'two\n' > "$TMP/tf/src/g.txt"
+printf 'inner\n' > "$TMP/tf/src/dir/h.txt"
+printf 'g.txt\ndir\n' > "$TMP/tf/list.txt"
+printf 'dir\n' > "$TMP/tf/filter.txt"
+( cd "$TMP/tf/src" && "$TAR" -cf "$TMP/tf/fromlist.tar" -T "$TMP/tf/list.txt" )
+out=$("$TAR" -tf "$TMP/tf/fromlist.tar" | tr '\n' ',')
+chk dash_T_list "$out" "g.txt,dir/,dir/h.txt,"
+( cd "$TMP/tf/src" && "$TAR" -cf "$TMP/tf/long.tar" --files-from "$TMP/tf/list.txt" )
+out=$("$TAR" -tf "$TMP/tf/long.tar" | tr '\n' ',')
+chk files_from_long "$out" "g.txt,dir/,dir/h.txt,"
+out=$(printf 'f.txt\ng.txt\n' | ( cd "$TMP/tf/src" && "$TAR" -cf - -T - ) | "$TAR" -tf - | tr '\n' ',')
+chk dash_T_stdin "$out" "f.txt,g.txt,"
+out=$("$TAR" -tf "$TMP/tf/fromlist.tar" -T "$TMP/tf/filter.txt" | tr '\n' ',')
+chk dash_T_filter_list "$out" "dir/,dir/h.txt,"
+"$TAR" -xf "$TMP/tf/fromlist.tar" -T "$TMP/tf/filter.txt" -C "$TMP/tf/out"
+chk dash_T_filter_extract_rc "$?" "0"
+chk dash_T_filter_extract_file "$(cat "$TMP/tf/out/dir/h.txt")" "inner"
+chk dash_T_filter_extract_skip "$([ -f "$TMP/tf/out/g.txt" ] && echo present || echo absent)" "absent"
 
 # --- -C DIR changes directory before extraction (0.1.705) ---
 rm -rf "$TMP/outC"

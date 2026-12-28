@@ -162,6 +162,35 @@ check owner_extract_rc "$?" 0
 check owner_uid "$(uid_of /tmp/utd/own/out/f.txt)" 1234
 check owner_gid "$(gid_of /tmp/utd/own/out/f.txt)" 5678
 
+# Deterministic order + extended --exclude (0.1.710).
+rm -rf /tmp/utd/ex2
+mkdir -p /tmp/utd/ex2/src/sortdir /tmp/utd/ex2/src/.git /tmp/utd/ex2/out /tmp/utd/ex2/out2
+printf 'z\n' > /tmp/utd/ex2/src/sortdir/z.txt
+printf 'a\n' > /tmp/utd/ex2/src/sortdir/a.txt
+printf 'o\n' > /tmp/utd/ex2/src/a.o
+printf 'k\n' > /tmp/utd/ex2/src/keep.c
+printf 'b2\n' > /tmp/utd/ex2/src/b2
+printf 'b3\n' > /tmp/utd/ex2/src/b3
+printf 'back\n' > /tmp/utd/ex2/src/keep.c~
+printf 'git\n' > /tmp/utd/ex2/src/.git/objects
+printf 'a.o\nb[23]\n' > /tmp/utd/ex2/pat
+cd /tmp/utd/ex2/src
+tar -cf /tmp/utd/ex2/sort.tar sortdir
+check order_sorted "$(tar -tf /tmp/utd/ex2/sort.tar | tr '\n' ',')" "sortdir/,sortdir/a.txt,sortdir/z.txt,"
+tar -cf /tmp/utd/ex2/x.tar --exclude-from /tmp/utd/ex2/pat keep.c a.o b2 b3
+check exclude_from_list "$(tar -tf /tmp/utd/ex2/x.tar | tr '\n' ',')" "keep.c,"
+tar -cf /tmp/utd/ex2/b.tar --exclude-backups --exclude-vcs keep.c 'keep.c~' .git
+check exclude_backups_vcs "$(tar -tf /tmp/utd/ex2/b.tar | tr '\n' ',')" "keep.c,"
+tar -cf /tmp/utd/ex2/og.tar --owner=alice:4242 --group=devs:4343 keep.c
+check owner_group_create "$?" 0
+cd /
+tar -xpf /tmp/utd/ex2/og.tar -C /tmp/utd/ex2/out
+check owner_group_extract "$?" 0
+check owner_group_uid "$(uid_of /tmp/utd/ex2/out/keep.c)" 4242
+check owner_group_gid "$(gid_of /tmp/utd/ex2/out/keep.c)" 4343
+printf 'keep.c\n' | tar -cf - -T - -C /tmp/utd/ex2/src | tar -tf - > /tmp/utd/ex2/list.txt
+check dash_T_stdin "$(cat /tmp/utd/ex2/list.txt)" "keep.c"
+
 if [ $bad = 0 ]; then
     echo "utimes: ALL OK ($ok checks)"
 else

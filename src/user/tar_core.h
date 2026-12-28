@@ -134,13 +134,14 @@ static inline int tar_split_name(const char *name, char *prefix, char *base)
     return -1;
 }
 
-/* Build one 512-byte ustar header.  Returns 0 on success, -1 if the name
- * cannot be represented (too long for name+prefix). */
-static inline int tar_make_header(char *blk, const char *name,
-                                  unsigned long long size, unsigned mode,
-                                  char typeflag, const char *linkname,
-                                  unsigned long long mtime, unsigned uid,
-                                  unsigned gid)
+/* Build one 512-byte ustar header with explicit uname/gname fields.
+ * Returns 0 on success, -1 if the name cannot be represented. */
+static inline int tar_make_header_ex(char *blk, const char *name,
+                                     unsigned long long size, unsigned mode,
+                                     char typeflag, const char *linkname,
+                                     unsigned long long mtime, unsigned uid,
+                                     unsigned gid, const char *uname,
+                                     const char *gname)
 {
     char prefix[TAR_PREFIX_MAX + 1];
     char base[TAR_NAME_MAX + 1];
@@ -163,8 +164,10 @@ static inline int tar_make_header(char *blk, const char *name,
     blk[257] = 'u'; blk[258] = 's'; blk[259] = 't'; blk[260] = 'a';
     blk[261] = 'r'; blk[262] = '\0';
     blk[263] = '0'; blk[264] = '0';
-    tar_copy_field(blk + 265, 32, "root", 4);
-    tar_copy_field(blk + 297, 32, "root", 4);
+    tar_copy_field(blk + 265, 32, uname != NULL ? uname : "root",
+                   uname != NULL ? tar_strlen(uname) : 4);
+    tar_copy_field(blk + 297, 32, gname != NULL ? gname : "root",
+                   gname != NULL ? tar_strlen(gname) : 4);
     tar_put_octal(blk + 329, 8, 0);
     tar_put_octal(blk + 337, 8, 0);
     if (prefix[0] != '\0')
@@ -174,6 +177,17 @@ static inline int tar_make_header(char *blk, const char *name,
     tar_put_octal(blk + 148, 7, sum);
     blk[155] = ' ';
     return 0;
+}
+
+/* Default header: owner and group names both "root" (historical form). */
+static inline int tar_make_header(char *blk, const char *name,
+                                  unsigned long long size, unsigned mode,
+                                  char typeflag, const char *linkname,
+                                  unsigned long long mtime, unsigned uid,
+                                  unsigned gid)
+{
+    return tar_make_header_ex(blk, name, size, mode, typeflag, linkname,
+                              mtime, uid, gid, "root", "root");
 }
 
 /* Parse one 512-byte header.
@@ -269,9 +283,43 @@ static inline int tar_safe_name(const char *in, char *out, int cap)
     return 0;
 }
 
-/* Simple shell-style pattern match for --exclude: '*' matches any run of
- * characters (including '/'), '?' matches one character, everything else is
- * literal.  Returns 1 on match. */
+/* Match one character against a bracket class starting at '['.  Supports
+ * ranges a-z and leading negation '!' or '^'.  *end is set after ']'.
+ * Returns 1 match, 0 no match, -1 when '[' has no closing ']'. */
+static inline int tar_match_class(const char *pat, char c, const char **end)
+{
+    const char *p = pat + 1;
+    int neg = 0;
+    if (*p == '!' || *p == '^') {
+        neg = 1;
+        p++;
+    }
+    int hit = 0;
+    int first = 1;
+    while (*p != '\0' && (*p != ']' || first)) {
+        char lo = *p;
+        p++;
+        if (*p == '-' && p[1] != '\0' && p[1] != ']') {
+            char hi = p[1];
+            p += 2;
+            if ((unsigned char)c >= (unsigned char)lo &&
+                (unsigned char)c <= (unsigned char)hi)
+                hit = 1;
+        } else if (c == lo) {
+            hit = 1;
+        }
+        first = 0;
+    }
+    if (*p != ']')
+        return -1;
+    *end = p + 1;
+    return neg ? !hit : hit;
+}
+
+/* Shell-style pattern match for --exclude: '*' matches any run of
+ * characters (including '/'), '?' matches one character, '[...]' matches a
+ * character class (ranges, '!'/'^' negation), everything else is literal.
+ * Returns 1 on match. */
 static inline int tar_match_pattern(const char *pat, const char *name)
 {
     while (*pat != '\0') {
@@ -287,6 +335,17 @@ static inline int tar_match_pattern(const char *pat, const char *name)
         }
         if (*name == '\0')
             return 0;
+        if (*pat == '[') {
+            const char *end = NULL;
+            int m = tar_match_class(pat, *name, &end);
+            if (m >= 0) {
+                if (!m)
+                    return 0;
+                pat = end;
+                name++;
+                continue;
+            }
+        }
         if (*pat != '?' && *pat != *name)
             return 0;
         pat++;

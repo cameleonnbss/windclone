@@ -33,6 +33,17 @@
  * sinon) ; --exclude MOTIF (repetable, '*' et '?') filtre la creation,
  * l'extraction et le listage ; -C DIR change de repertoire avant l'operation.
  *
+ * Depuis 0.1.710 : le parcours des repertoires est trie par nom (ordre
+ * deterministe quel que soit readdir) ; --exclude connait '*' '?' '[...]'
+ * (ranges, '!'/'^'), s'applique au chemin complet et au nom de base, et
+ * accepte --exclude-from FICHIER / -X FICHIER ; --exclude-backups
+ * ('*~', '.#*', '#*#') et --exclude-vcs ('.git', '.svn', '.hg') ;
+ * --owner NOM[:ID], --group NOM[:ID] et --numeric-owner reglent uid/gid et
+ * uname/gname a la creation et uid/gid a l'extraction ; -T FICHIER /
+ * --files-from FICHIER lit une liste de chemins (ligne par ligne, '-' = stdin)
+ * pour la creation et filtre -t/-x ; -T et --exclude-from lisent '-' sur
+ * stdin.
+ *
  * Honest limits: ustar only (no pax/GNU longname extensions, so names up
  * to 255 bytes through the ustar prefix field), no bzip2/xz.  Hardlink
  * linknames are limited to 100 bytes (ustar linkname field); a hardlink
@@ -41,7 +52,9 @@
  * unprivileged caller keeps the current owner.  Symlink dates are
  * not restored (the kernel refuses WC_AT_SYMLINK_NOFOLLOW).  gzip archives
  * are buffered in RAM (1 MiB compressed, 1.25 MiB uncompressed) and hold
- * one gzip member.
+ * one gzip member.  --owner/--group ne consulte pas de base de comptes :
+ * sans ':ID' le nom est ecrit dans l'en-tete mais l'uid/gid reste celui de
+ * la source ; les noms d'en-tete sont tronques a 31 octets.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -162,7 +175,7 @@ static int tar_append_path(char *out, int cap, const char *dir,
     return n;
 }
 
-#define TAR_EX_MAX 16
+#define TAR_EX_MAX 64
 static char tar_ex[TAR_EX_MAX][TAR_NAME_MAX + 1];
 static int tar_ex_n;
 
@@ -178,12 +191,284 @@ static int tar_add_exclude(const char *pat)
     return 0;
 }
 
-static int tar_is_excluded(const char *name)
+static int tar_has_slash(const char *pat)
 {
-    for (int i = 0; i < tar_ex_n; i++)
-        if (tar_match_pattern(tar_ex[i], name))
+    for (; *pat != '\0'; pat++)
+        if (*pat == '/')
             return 1;
     return 0;
+}
+
+static int tar_base_copy(const char *name, char *out, int cap)
+{
+    int len = (int)wc_strlen(name);
+    while (len > 1 && name[len - 1] == '/')
+        len--;
+    int start = 0;
+    for (int i = 0; i < len; i++)
+        if (name[i] == '/')
+            start = i + 1;
+    int n = 0;
+    for (int i = start; i < len && n < cap - 1; i++)
+        out[n++] = name[i];
+    out[n] = '\0';
+    return n;
+}
+
+static int tar_is_excluded(const char *name)
+{
+    char base[WC_NAME_MAX];
+    tar_base_copy(name, base, (int)sizeof base);
+    for (int i = 0; i < tar_ex_n; i++) {
+        if (tar_match_pattern(tar_ex[i], name))
+            return 1;
+        if (!tar_has_slash(tar_ex[i]) && tar_match_pattern(tar_ex[i], base))
+            return 1;
+    }
+    return 0;
+}
+
+/* -T file list and --exclude-from/-X sources (0.1.710). */
+#define TAR_FILES_MAX 128
+static char tar_files[TAR_FILES_MAX][TAR_PATH_MAX];
+static int tar_files_n;
+#define TAR_SRC_MAX 8
+static const char *tar_list_src[TAR_SRC_MAX];
+static int tar_list_src_n;
+static const char *tar_xsrc[TAR_SRC_MAX];
+static int tar_xsrc_n;
+
+/* Owner/group overrides and --numeric-owner (0.1.710). */
+static int tar_owner_has_id, tar_group_has_id;
+static unsigned long tar_owner_id, tar_group_id;
+static char tar_owner_name[32], tar_group_name[32];
+static int tar_owner_named, tar_group_named;
+static int tar_numeric_owner;
+
+static const char *tar_long_opt(int argc, char **argv, int *ip,
+                                const char *name,
+                        int *is_opt)
+{
+    const char *a = argv[*ip];
+    int n = (int)wc_strlen(name);
+    if (a[0] != '-' || a[1] != '-')
+        return NULL;
+    for (int k = 0; k < n; k++)
+        if (a[2 + k] != name[k])
+            return NULL;
+    char c = a[2 + n];
+    if (c != '\0' && c != '=')
+        return NULL;
+    *is_opt = 1;
+    if (c == '=') {
+        (*ip)++;
+        return a + 2 + n + 1;
+    }
+    if (*ip + 1 >= argc)
+        return NULL;
+    *ip += 2;
+    return argv[*ip - 1];
+}
+
+static int tar_all_digits(const char *s)
+{
+    if (s == NULL || s[0] == '\0')
+        return 0;
+    for (; *s != '\0'; s++)
+        if (*s < '0' || *s > '9')
+            return 0;
+    return 1;
+}
+
+static int tar_parse_id(const char *s, unsigned long *out)
+{
+    unsigned long v = 0;
+    if (!tar_all_digits(s))
+        return -1;
+    for (; *s != '\0'; s++) {
+        v = v * 10UL + (unsigned long)(*s - '0');
+        if (v > 0xFFFFFFFFUL)
+            return -1;
+    }
+    *out = v;
+    return 0;
+}
+
+static int tar_set_owner(const char *val, int is_group)
+{
+    if (val == NULL || val[0] == '\0')
+        return -1;
+    int colon = -1;
+    int len = (int)wc_strlen(val);
+    for (int k = 0; k < len; k++)
+        if (val[k] == ':' && colon < 0)
+            colon = k;
+    int nl = colon >= 0 ? colon : len;
+    if (colon >= 0) {
+        unsigned long id = 0;
+        if (tar_parse_id(val + colon + 1, &id) != 0)
+            return -1;
+        if (is_group) {
+            tar_group_has_id = 1;
+            tar_group_id = id;
+        } else {
+            tar_owner_has_id = 1;
+            tar_owner_id = id;
+        }
+    } else if (tar_all_digits(val)) {
+        unsigned long id = 0;
+        if (tar_parse_id(val, &id) != 0)
+            return -1;
+        if (is_group) {
+            tar_group_has_id = 1;
+            tar_group_id = id;
+        } else {
+            tar_owner_has_id = 1;
+            tar_owner_id = id;
+        }
+        nl = 0;
+    }
+    if (nl > 31)
+        return -1;
+    if (nl > 0) {
+        char *dst = is_group ? tar_group_name : tar_owner_name;
+        for (int k = 0; k < nl; k++)
+            dst[k] = val[k];
+        dst[nl] = '\0';
+        if (is_group)
+            tar_group_named = 1;
+        else
+            tar_owner_named = 1;
+    }
+    return 0;
+}
+
+static const char *tar_hdr_uname(void)
+{
+    if (tar_numeric_owner)
+        return "";
+    return tar_owner_named ? tar_owner_name : "root";
+}
+
+static const char *tar_hdr_gname(void)
+{
+    if (tar_numeric_owner)
+        return "";
+    return tar_group_named ? tar_group_name : "root";
+}
+
+/* Read patterns (kind 0: --exclude) or file names (kind 1: -T) one per line
+ * from PATH; '-' reads standard input.  Blank lines are ignored. */
+static int tar_read_lines(const char *path, int kind)
+{
+    long fd;
+    int close_fd = 1;
+    if (wc_streq(path, "-")) {
+        fd = STDIN_FILENO;
+        close_fd = 0;
+    } else {
+        fd = wc_open(path);
+        if (fd < 0) {
+            tar_err("cannot open '", path);
+            return -1;
+        }
+    }
+    char line[TAR_PATH_MAX + 1];
+    int ln = 0;
+    int rc = 0;
+    for (;;) {
+        char c;
+        long r = wc_read(fd, &c, 1);
+        if (r < 0) {
+            rc = -1;
+            break;
+        }
+        if (r == 0 || c == '\n') {
+            if (r == 0 && ln == 0)
+                break;
+            while (ln > 0 && line[ln - 1] == '\r')
+                ln--;
+            line[ln] = '\0';
+            if (ln > 0) {
+                if (kind == 0) {
+                    if (tar_add_exclude(line) != 0) {
+                        tar_err("bad or too many --exclude patterns: ",
+                                line);
+                        rc = -1;
+                        break;
+                    }
+                } else {
+                    if (tar_files_n >= TAR_FILES_MAX) {
+                        tar_err("too many -T files: ", line);
+                        rc = -1;
+                        break;
+                    }
+                    int k = 0;
+                    for (; line[k] != '\0' && k < TAR_PATH_MAX - 1; k++)
+                        tar_files[tar_files_n][k] = line[k];
+                    tar_files[tar_files_n][k] = '\0';
+                    tar_files_n++;
+                }
+            }
+            ln = 0;
+            if (r == 0)
+                break;
+            continue;
+        }
+        if (ln >= TAR_PATH_MAX) {
+            tar_err("line too long in '", path);
+            rc = -1;
+            break;
+        }
+        line[ln++] = c;
+    }
+    if (close_fd)
+        wc_close(fd);
+    return rc;
+}
+
+static int tar_name_cmp(const char *a, const char *b)
+{
+    while (*a != '\0' && *a == *b) {
+        a++;
+        b++;
+    }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+/* -T filter for -t/-x: entry matches a listed name or lies below a listed
+ * directory.  Trailing slashes are ignored on both sides. */
+static int tar_selected(const char *name)
+{
+    if (tar_files_n == 0)
+        return 1;
+    for (int i = 0; i < tar_files_n; i++) {
+        const char *want = tar_files[i];
+        int nl = (int)wc_strlen(name);
+        int wl = (int)wc_strlen(want);
+        while (nl > 1 && name[nl - 1] == '/')
+            nl--;
+        while (wl > 1 && want[wl - 1] == '/')
+            wl--;
+        int k = 0;
+        while (k < nl && k < wl && name[k] == want[k])
+            k++;
+        if (k == nl && k == wl)
+            return 1;
+        if (nl > wl && k == wl && name[wl] == '/')
+            return 1;
+    }
+    return 0;
+}
+
+static int tar_hdr_uid(unsigned fallback)
+{
+    return tar_owner_has_id ? (int)tar_owner_id : (int)fallback;
+}
+
+static int tar_hdr_gid(unsigned fallback)
+{
+    return tar_group_has_id ? (int)tar_group_id : (int)fallback;
 }
 
 #define TAR_HARDLINKS 64
@@ -253,8 +538,10 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
         if (n > TAR_NAME_MAX)
             n = TAR_NAME_MAX;
         target[n] = '\0';
-        if (tar_make_header(blk, name, 0, 0777, '2', target, st.mtime,
-                            st.uid, st.gid) < 0) {
+        if (tar_make_header_ex(blk, name, 0, 0777, '2', target, st.mtime,
+                               (unsigned)tar_hdr_uid(st.uid),
+                               (unsigned)tar_hdr_gid(st.gid),
+                               tar_hdr_uname(), tar_hdr_gname()) < 0) {
             tar_err("name too long for ustar: ", name);
             return -1;
         }
@@ -279,8 +566,10 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
             dname[i] = name[i];
         dname[l] = '/';
         dname[l + 1] = '\0';
-        if (tar_make_header(blk, dname, 0, mode, '5', NULL, st.mtime,
-                            st.uid, st.gid) < 0) {
+        if (tar_make_header_ex(blk, dname, 0, mode, '5', NULL, st.mtime,
+                               (unsigned)tar_hdr_uid(st.uid),
+                               (unsigned)tar_hdr_gid(st.gid),
+                               tar_hdr_uname(), tar_hdr_gname()) < 0) {
             tar_err("name too long for ustar: ", name);
             return -1;
         }
@@ -292,18 +581,43 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
             ut_write_all(STDOUT_FILENO, dname, wc_strlen(dname));
             ut_write_all(STDOUT_FILENO, "\n", 1);
         }
-        struct wc_dirent de;
-        for (unsigned long idx = 0; idx < 512; idx++) {
-            if (wc_readdir(fspath, idx, &de) != 0)
+        /* Deterministic depth-first walk: children are visited in name order
+         * whatever order readdir returns (overlayfs, tmpfs, host). */
+        char prev[WC_NAME_MAX];
+        int have_prev = 0;
+        for (;;) {
+            char best[WC_NAME_MAX];
+            int found = 0;
+            struct wc_dirent de;
+            for (unsigned long idx = 0; idx < 512; idx++) {
+                if (wc_readdir(fspath, idx, &de) != 0)
+                    break;
+                const char *cn = de.name;
+                if (cn[0] == '\0' || wc_streq(cn, ".") ||
+                    wc_streq(cn, ".."))
+                    continue;
+                if (have_prev && tar_name_cmp(cn, prev) <= 0)
+                    continue;
+                if (!found || tar_name_cmp(cn, best) < 0) {
+                    int k = 0;
+                    for (; cn[k] != '\0' && k < WC_NAME_MAX - 1; k++)
+                        best[k] = cn[k];
+                    best[k] = '\0';
+                    found = 1;
+                }
+            }
+            if (!found)
                 break;
-            const char *cn = de.name;
-            if (cn[0] == '\0' || wc_streq(cn, ".") || wc_streq(cn, ".."))
-                continue;
+            int p = 0;
+            for (; best[p] != '\0' && p < WC_NAME_MAX - 1; p++)
+                prev[p] = best[p];
+            prev[p] = '\0';
+            have_prev = 1;
             char child_fs[UT_PATH_MAX];
             char child_arc[TAR_PATH_MAX];
-            tar_append_path(child_fs, (int)sizeof child_fs, fspath, cn);
-            if (tar_append_path(child_arc, (int)sizeof child_arc, name, cn) >=
-                TAR_PATH_MAX - 1) {
+            tar_append_path(child_fs, (int)sizeof child_fs, fspath, best);
+            if (tar_append_path(child_arc, (int)sizeof child_arc, name,
+                                best) >= TAR_PATH_MAX - 1) {
                 tar_err("path too long for ustar: ", child_arc);
                 return -1;
             }
@@ -318,8 +632,10 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
     if (st.ino != 0 && st.nlink > 1) {
         const char *prev = tar_hl_find(st.ino);
         if (prev != NULL) {
-            if (tar_make_header(blk, name, 0, mode, '1', prev, st.mtime,
-                                st.uid, st.gid) < 0) {
+            if (tar_make_header_ex(blk, name, 0, mode, '1', prev, st.mtime,
+                                   (unsigned)tar_hdr_uid(st.uid),
+                                   (unsigned)tar_hdr_gid(st.gid),
+                                   tar_hdr_uname(), tar_hdr_gname()) < 0) {
                 tar_err("name too long for ustar: ", name);
                 return -1;
             }
@@ -336,8 +652,10 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
         if (wc_strlen(name) <= TAR_NAME_MAX)
             tar_hl_add(st.ino, name);
     }
-    if (tar_make_header(blk, name, (unsigned long long)st.size, mode, '0',
-                        NULL, st.mtime, st.uid, st.gid) < 0) {
+    if (tar_make_header_ex(blk, name, (unsigned long long)st.size, mode, '0',
+                           NULL, st.mtime, (unsigned)tar_hdr_uid(st.uid),
+                           (unsigned)tar_hdr_gid(st.gid), tar_hdr_uname(),
+                           tar_hdr_gname()) < 0) {
         tar_err("name too long for ustar: ", name);
         return -1;
     }
@@ -432,7 +750,7 @@ static int tar_list(long fd, int verbose)
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
         }
-        if (!tar_is_excluded(e.name)) {
+        if (!tar_is_excluded(e.name) && tar_selected(e.name)) {
             if (verbose) {
                 char ms[11];
                 tar_mode_string(e.mode, e.type, ms);
@@ -507,6 +825,8 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
     unsigned long umask_bits = (unsigned long)wc_umask(-1) & 0777UL;
 
     tar_pdir_n = 0;
+    int ov_uid = tar_owner_has_id ? (int)tar_owner_id : -1;
+    int ov_gid = tar_group_has_id ? (int)tar_group_id : -1;
     for (;;) {
         int rr = tar_read_block(fd, blk);
         if (rr < 0) {
@@ -531,7 +851,7 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             tar_err("unsafe entry name '", e.name);
             return -1;
         }
-        if (tar_is_excluded(safe)) {
+        if (tar_is_excluded(safe) || !tar_selected(safe)) {
             if (tar_skip_data(fd, e.size, blk) < 0) {
                 tar_err("truncated archive", NULL);
                 return -1;
@@ -553,7 +873,8 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
                 mode &= ~umask_bits;
             (void)wc_chmod(safe, (long)mode);
             /* best-effort ownership restore: root succeeds, user keeps his */
-            (void)wc_chown(safe, (long)e.uid, (long)e.gid);
+            (void)wc_chown(safe, ov_uid >= 0 ? (long)ov_uid : (long)e.uid,
+                           ov_gid >= 0 ? (long)ov_gid : (long)e.gid);
             if (!touch)
                 tar_pending_dir(safe, e.mtime);
             if (verbose) {
@@ -638,12 +959,15 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
                 /* -p restores uid/gid on the open descriptor when root;
                  * an unprivileged caller keeps its own owner silently. */
                 if (wc_getuid() == 0)
-                    (void)wc_fchown(out, (long)e.uid, (long)e.gid);
+                    (void)wc_fchown(out,
+                                    ov_uid >= 0 ? (long)ov_uid : (long)e.uid,
+                                    ov_gid >= 0 ? (long)ov_gid : (long)e.gid);
             }
             wc_close(out);
             if (!preserve)
                 (void)wc_chmod(safe, (long)(mode & ~umask_bits));
-            (void)wc_chown(safe, (long)e.uid, (long)e.gid);
+            (void)wc_chown(safe, ov_uid >= 0 ? (long)ov_uid : (long)e.uid,
+                           ov_gid >= 0 ? (long)ov_gid : (long)e.gid);
             if (!touch)
                 (void)tar_set_times(safe, e.mtime);
             if (verbose) {
@@ -691,34 +1015,97 @@ void _start(int argc, char **argv)
             i++;
             continue;
         }
-        if (wc_streq(argv[i], "--exclude")) {
-            if (i + 1 >= argc) {
-                tar_err("option --exclude needs a pattern", NULL);
+        if (wc_streq(argv[i], "--numeric-owner")) {
+            tar_numeric_owner = 1;
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "--exclude-backups")) {
+            if (tar_add_exclude("*~") != 0 || tar_add_exclude(".#*") != 0 ||
+                tar_add_exclude("#*#") != 0) {
+                tar_err("too many --exclude patterns", NULL);
                 wc_exit(2);
             }
-            if (tar_add_exclude(argv[i + 1]) != 0) {
-                tar_err("bad or too many --exclude patterns: ", argv[i + 1]);
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "--exclude-vcs")) {
+            if (tar_add_exclude(".git") != 0 || tar_add_exclude(".svn") != 0 ||
+                tar_add_exclude(".hg") != 0) {
+                tar_err("too many --exclude patterns", NULL);
                 wc_exit(2);
             }
-            i += 2;
+            i++;
             continue;
         }
         {
-            const char *ex = "--exclude=";
-            int is_ex = 1;
-            for (int k = 0; k < 10; k++) {
-                if (argv[i][k] != ex[k]) {
-                    is_ex = 0;
-                    break;
-                }
-            }
-            if (is_ex) {
-                if (tar_add_exclude(argv[i] + 10) != 0) {
-                    tar_err("bad or too many --exclude patterns: ",
-                            argv[i] + 10);
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "exclude", &is_opt);
+            if (is_opt) {
+                if (val == NULL) {
+                    tar_err("option --exclude needs a pattern", NULL);
                     wc_exit(2);
                 }
-                i++;
+                if (tar_add_exclude(val) != 0) {
+                    tar_err("bad or too many --exclude patterns: ", val);
+                    wc_exit(2);
+                }
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "exclude-from",
+                                           &is_opt);
+            if (is_opt) {
+                if (val == NULL) {
+                    tar_err("option --exclude-from needs a file", NULL);
+                    wc_exit(2);
+                }
+                if (tar_xsrc_n >= TAR_SRC_MAX) {
+                    tar_err("too many --exclude-from files", NULL);
+                    wc_exit(2);
+                }
+                tar_xsrc[tar_xsrc_n++] = val;
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "owner", &is_opt);
+            if (is_opt) {
+                if (val == NULL || tar_set_owner(val, 0) != 0) {
+                    tar_err("bad --owner value: ", val != NULL ? val : "");
+                    wc_exit(2);
+                }
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "group", &is_opt);
+            if (is_opt) {
+                if (val == NULL || tar_set_owner(val, 1) != 0) {
+                    tar_err("bad --group value: ", val != NULL ? val : "");
+                    wc_exit(2);
+                }
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "files-from",
+                                           &is_opt);
+            if (is_opt) {
+                if (val == NULL) {
+                    tar_err("option --files-from needs a file", NULL);
+                    wc_exit(2);
+                }
+                if (tar_list_src_n >= TAR_SRC_MAX) {
+                    tar_err("too many -T files", NULL);
+                    wc_exit(2);
+                }
+                tar_list_src[tar_list_src_n++] = val;
                 continue;
             }
         }
@@ -737,21 +1124,39 @@ void _start(int argc, char **argv)
                 preserve = 1;
             } else if (c == 'j' || c == 'J') {
                 bzip = 1;
-            } else if (c == 'f' || c == 'C') {
+            } else if (c == 'f' || c == 'C' || c == 'X' || c == 'T') {
                 const char *val = opt[k + 1] != '\0' ? &opt[k + 1] : NULL;
                 if (val == NULL) {
                     if (i + 1 >= argc) {
-                        tar_err(c == 'f' ? "option -f needs an archive"
-                                         : "option -C needs a directory",
-                                NULL);
+                        if (c == 'f')
+                            tar_err("option -f needs an archive", NULL);
+                        else if (c == 'C')
+                            tar_err("option -C needs a directory", NULL);
+                        else if (c == 'X')
+                            tar_err("option -X needs a file", NULL);
+                        else
+                            tar_err("option -T needs a file", NULL);
                         wc_exit(2);
                     }
                     val = argv[++i];
                 }
-                if (c == 'f')
+                if (c == 'f') {
                     archive = val;
-                else
+                } else if (c == 'C') {
                     cdir = val;
+                } else if (c == 'X') {
+                    if (tar_xsrc_n >= TAR_SRC_MAX) {
+                        tar_err("too many --exclude-from files", NULL);
+                        wc_exit(2);
+                    }
+                    tar_xsrc[tar_xsrc_n++] = val;
+                } else {
+                    if (tar_list_src_n >= TAR_SRC_MAX) {
+                        tar_err("too many -T files", NULL);
+                        wc_exit(2);
+                    }
+                    tar_list_src[tar_list_src_n++] = val;
+                }
                 break;
             } else {
                 char bad[3];
@@ -778,6 +1183,19 @@ void _start(int argc, char **argv)
                 NULL);
         wc_exit(2);
     }
+    for (int k = 0; k < tar_xsrc_n; k++) {
+        if (tar_read_lines(tar_xsrc[k], 0) != 0)
+            wc_exit(2);
+    }
+    for (int k = 0; k < tar_list_src_n; k++) {
+        if (wc_streq(tar_list_src[k], "-") && wc_streq(archive, "-") &&
+            mode != 'c') {
+            tar_err("-T - and -f - cannot both read standard input", NULL);
+            wc_exit(2);
+        }
+        if (tar_read_lines(tar_list_src[k], 1) != 0)
+            wc_exit(2);
+    }
     if (cdir != NULL && wc_chdir(cdir) != 0) {
         tar_err("cannot change to directory '", cdir);
         wc_exit(2);
@@ -785,7 +1203,7 @@ void _start(int argc, char **argv)
 
     int ok = 0;
     if (mode == 'c') {
-        if (i >= argc) {
+        if (i >= argc && tar_files_n == 0) {
             tar_err("-c needs at least one file", NULL);
             wc_exit(2);
         }
@@ -805,6 +1223,12 @@ void _start(int argc, char **argv)
         tar_hl_n = 0;
         for (; i < argc; i++) {
             if (tar_add_path(fd, argv[i], argv[i], verbose, 0) != 0) {
+                ok = -1;
+                break;
+            }
+        }
+        for (int k = 0; ok == 0 && k < tar_files_n; k++) {
+            if (tar_add_path(fd, tar_files[k], tar_files[k], verbose, 0) != 0) {
                 ok = -1;
                 break;
             }

@@ -637,20 +637,45 @@ New Unix tools added by the Unix base:
     (l'entree est sautee, sa charge est consommee) ;
   - `-C DIR` change de repertoire avant la creation comme avant l'extraction
     ou le listage.
+  Depuis 0.1.710, l'ordre de parcours des repertoires est trie par nom
+  (profondeur d'abord) : la liste produite par `tar -cf` est identique quel
+  que soit l'ordre de `readdir` (tmpfs, overlayfs, hote) ;
+  - `--exclude` accepte `*`, `?` et `[...]` (ranges `a-z`, negation `!` ou
+    `^`), un motif sans `/` correspond au chemin complet comme au nom de base
+    (`--exclude keep.c` saute aussi `build/keep.c`), et les options
+    `--exclude-from FICHIER` / `-X FICHIER` lisent un motif par ligne (`-` =
+    stdin, lignes vides ignorees, CR final retire) ; jusqu'a 64 motifs ;
+  - `--exclude-backups` ajoute `*~`, `.#*` et `#*#` ; `--exclude-vcs` ajoute
+    `.git`, `.svn` et `.hg` (un repertoire exclu est saute avec son
+    sous-arbre) ;
+  - `--owner NOM[:ID]`, `--group NOM[:ID]` et `--numeric-owner` : a la
+    creation, l'uid/gid vient de `:ID` (ou d'un NOM entierement numerique)
+    et l'en-tete porte `uname`/`gname` (`NOM`, ou vide avec
+    `--numeric-owner`) ; a l'extraction, `--owner=...:ID` / `--group=...:ID`
+    remplacent l'uid/gid de l'archive et `--numeric-owner` utilise les ids
+    numeriques seuls ;
+  - `-T FICHIER` / `--files-from FICHIER` (`-` = stdin, une ligne par
+    chemin, lignes vides ignorees, jusqu'a 128 chemins et 8 fichiers) : a la
+    creation, ajoute les chemins listes (recursif pour un repertoire) ; avec
+    `-t`/`-x`, filtre les entrees au nom liste ou sous un repertoire liste.
   Limites restantes : ustar pur (pas de pax ni de noms longs GNU, pas de
   bzip2/xz), pas de restauration des dates des liens symboliques, pas de
   restauration uid/gid des repertoires par descripteur (chemin seul), les 32
   entrees de la table de liens du VFS bornent le nombre de liens durs d'un
   systeme de fichiers, noms de liens durs limites a 100 octets dans l'archive,
-  `--exclude` ne connait ni `[abc]` ni `**`.
+  `--owner`/`--group` ne consultent pas de base de comptes (sans `:ID` le
+  nom est ecrit dans l'en-tete mais l'uid/gid reste celui de la source),
+  `--exclude` ne connait pas `**` ni les classes POSIX `[[:alpha:]]` ;
+  `-T -` et `-f -` ne peuvent pas lire tous deux stdin en `-t`/`-x`.
   Preuve hote reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
   `tests/host/tar_tests.sh` (aller-retour texte + binaire 0..255, repertoire,
   lien symbolique, mode, `-czf`/`-tzf`/`-xzf`, auto-detection, tubes `-f -`,
   gzip corrompu refuse, `-j` refuse, date exacte restauree, `-m`/`--touch`,
-  `-p` et umask, liens durs type `1` avec inode partage, `--exclude` sur
-  creation/listage/extraction, `-C` a l'extraction, `-p` uid/gid silencieux
-  hors root) ; le scenario QEMU `utimes` (`rootfs/tmp/utimestest.sh`) couvre
-  les memes cas dans l'ISO.
+  `-p` et umask, liens durs type `1` avec inode partage, `--exclude` etendu,
+  ordre trie, `--exclude-from`/`-X`, `--exclude-backups`/`--exclude-vcs`,
+  `--owner`/`--group`/`--numeric-owner`, `-T` fichier et stdin, `-C` a
+  l'extraction, `-p` uid/gid silencieux hors root) ; le scenario QEMU
+  `utimes` (`rootfs/tmp/utimestest.sh`) couvre les memes cas dans l'ISO.
 
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:
