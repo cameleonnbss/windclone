@@ -600,8 +600,8 @@ New Unix tools added by the Unix base:
   `src/user/tar_core.h` and the VFS side in `src/user/tar.c`; the host test
   `tests/cxx/tar_test.c` (run by `make test-cxx`) covers octal fields,
   checksum rejection, header round trips, long-name prefix splitting, safe
-  paths and mode strings. Limits: ustar only (no pax/GNU longname extension,
-  no hardlink creation, type `1` entries are skipped on extraction).
+  paths, mode strings and `--exclude` patterns. Limits: ustar only (no
+  pax/GNU longname extension).
   Depuis 0.1.663 `-z` compresse/decompresse avec le moteur gzip/miniz ;
   depuis 0.1.665 (issue #111) : `-t`/`-x` reconnaissent le magic gzip
   (`1f 8b`) sans `-z` sur un fichier comme sur stdin (un stdin non gzip est
@@ -617,12 +617,40 @@ New Unix tools added by the Unix base:
   `-p`/`--preserve-permissions` restaure les bits exacts avec `wc_fchmod`
   sur le descripteur ouvert, sans `-p` le umask du processus masque le mode
   des fichiers et repertoires crees. Les dates des liens symboliques ne sont
-  pas restaurees (le noyau refuse `WC_AT_SYMLINK_NOFOLLOW`). Preuve hote
-  reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
+  pas restaurees (le noyau refuse `WC_AT_SYMLINK_NOFOLLOW`).
+  Depuis 0.1.706 (issue #156), les archives sont plus completes :
+  - liens durs : a la creation, les fichiers reguliers dont `wc_stat.ino` est
+    partage (`nlink > 1`) sont stockes une seule fois ; le premier nom porte
+    les donnees (type `0`), les suivants sont des entrees type `1` dont
+    `linkname` est ce premier nom (limite ustar : 100 octets, au-dela le
+    fichier est stocke en entier). A l'extraction, type `1` appelle
+    `wc_link(cible, chemin)` : modifier l'un modifie l'autre. Pour cela
+    `struct wc_stat` expose `ino` et `nlink` (tmpfs : index de l'entree et
+    nombre d'alias dans la table de liens ; hote : `st_ino`/`st_nlink`) ;
+  - `tar -p` restaure aussi uid/gid sur le descripteur ouvert avec
+    `wc_fchown` quand l'appelant est root ; un appelant non privilegie garde
+    son proprietaire, sans message ni code d'erreur (le sans-`-p` continue de
+    tenter `wc_chown` au mieux) ;
+  - `--exclude MOTIF` (ou `--exclude=MOTIF`, jusqu'a 16 motifs, `*` coupe
+    aussi les `/` et `?` un caractere) filtre la creation (un repertoire
+    exclu est saute avec son sous-arbre), le listage `-t` et l'extraction
+    (l'entree est sautee, sa charge est consommee) ;
+  - `-C DIR` change de repertoire avant la creation comme avant l'extraction
+    ou le listage.
+  Limites restantes : ustar pur (pas de pax ni de noms longs GNU, pas de
+  bzip2/xz), pas de restauration des dates des liens symboliques, pas de
+  restauration uid/gid des repertoires par descripteur (chemin seul), les 32
+  entrees de la table de liens du VFS bornent le nombre de liens durs d'un
+  systeme de fichiers, noms de liens durs limites a 100 octets dans l'archive,
+  `--exclude` ne connait ni `[abc]` ni `**`.
+  Preuve hote reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
   `tests/host/tar_tests.sh` (aller-retour texte + binaire 0..255, repertoire,
   lien symbolique, mode, `-czf`/`-tzf`/`-xzf`, auto-detection, tubes `-f -`,
   gzip corrompu refuse, `-j` refuse, date exacte restauree, `-m`/`--touch`,
-  `-p` et umask).
+  `-p` et umask, liens durs type `1` avec inode partage, `--exclude` sur
+  creation/listage/extraction, `-C` a l'extraction, `-p` uid/gid silencieux
+  hors root) ; le scenario QEMU `utimes` (`rootfs/tmp/utimestest.sh`) couvre
+  les memes cas dans l'ISO.
 
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:

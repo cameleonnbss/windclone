@@ -23,7 +23,7 @@ struct tar_entry {
     unsigned mode;
     unsigned uid;
     unsigned gid;
-    char type;                   /* '0' file, '5' dir, '2' symlink */
+    char type;                   /* '0' file, '1' hardlink, '5' dir, '2' symlink */
 };
 
 static inline int tar_strlen(const char *s)
@@ -267,6 +267,32 @@ static inline int tar_safe_name(const char *in, char *out, int cap)
         return -1;
     out[o] = '\0';
     return 0;
+}
+
+/* Simple shell-style pattern match for --exclude: '*' matches any run of
+ * characters (including '/'), '?' matches one character, everything else is
+ * literal.  Returns 1 on match. */
+static inline int tar_match_pattern(const char *pat, const char *name)
+{
+    while (*pat != '\0') {
+        if (*pat == '*') {
+            while (*pat == '*')
+                pat++;
+            if (*pat == '\0')
+                return 1;
+            for (; *name != '\0'; name++)
+                if (tar_match_pattern(pat, name))
+                    return 1;
+            return 0;
+        }
+        if (*name == '\0')
+            return 0;
+        if (*pat != '?' && *pat != *name)
+            return 0;
+        pat++;
+        name++;
+    }
+    return *name == '\0';
 }
 
 /* ls-style mode string (10 chars + NUL), for tar -tv. */

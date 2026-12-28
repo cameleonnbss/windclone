@@ -1659,7 +1659,21 @@ int64_t vfs_stat(const char *path, struct wc_stat *st)
     char lp[512];
     if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
         rpath = lp;
-    return unixfs_stat(rpath, st);
+    int64_t sr = unixfs_stat(rpath, st);
+    if (sr < 0)
+        return sr;
+    /* Hard-link count: aliases in the link table that point at this flat
+     * canonical path, plus the canonical name itself. */
+    char flat[VFS_LINK_PATH];
+    if (link_flat(rpath, flat, sizeof flat) == 0 && flat[0] != '\0') {
+        uint32_t nl = 1;
+        for (int i = 0; i < VFS_LINKS_MAX; i++)
+            if (links[i].used && !links[i].symlink &&
+                strcmp(links[i].target, flat) == 0)
+                nl++;
+        st->nlink = nl;
+    }
+    return 0;
 }
 
 static void fs_type_set(struct wc_statfs *st, const char *type)

@@ -26,11 +26,19 @@
  * masque le mode des fichiers et repertoires crees.  Les dates des
  * repertoires sont appliquees apres leurs enfants (liste de 64 entrees).
  *
+ * Depuis 0.1.706 (issue #156) : les liens durs sont archives comme type '1'
+ * (premier nom avec les donnees, suivants avec linkname) et recreees par
+ * wc_link a l'extraction ; -p/--preserve-permissions restaure aussi uid/gid
+ * avec wc_fchown sur le descripteur quand l'appelant est root (silencieux
+ * sinon) ; --exclude MOTIF (repetable, '*' et '?') filtre la creation,
+ * l'extraction et le listage ; -C DIR change de repertoire avant l'operation.
+ *
  * Honest limits: ustar only (no pax/GNU longname extensions, so names up
- * to 255 bytes through the ustar prefix field), no bzip2/xz, no hardlink
- * creation (type '1' entries are skipped).  Extraction restores uid/gid
- * best-effort with wc_chown: root succeeds, an unprivileged caller keeps
- * the current owner (the VFS reserves chown to root).  Symlink dates are
+ * to 255 bytes through the ustar prefix field), no bzip2/xz.  Hardlink
+ * linknames are limited to 100 bytes (ustar linkname field); a hardlink
+ * whose first archived name is longer is stored as a full file.  Extraction
+ * without -p still tries wc_chown best-effort: root succeeds, an
+ * unprivileged caller keeps the current owner.  Symlink dates are
  * not restored (the kernel refuses WC_AT_SYMLINK_NOFOLLOW).  gzip archives
  * are buffered in RAM (1 MiB compressed, 1.25 MiB uncompressed) and hold
  * one gzip member.
@@ -154,6 +162,58 @@ static int tar_append_path(char *out, int cap, const char *dir,
     return n;
 }
 
+#define TAR_EX_MAX 16
+static char tar_ex[TAR_EX_MAX][TAR_NAME_MAX + 1];
+static int tar_ex_n;
+
+static int tar_add_exclude(const char *pat)
+{
+    if (pat == NULL || pat[0] == '\0' || tar_ex_n >= TAR_EX_MAX)
+        return -1;
+    int n = 0;
+    for (; pat[n] != '\0' && n < TAR_NAME_MAX; n++)
+        tar_ex[tar_ex_n][n] = pat[n];
+    tar_ex[tar_ex_n][n] = '\0';
+    tar_ex_n++;
+    return 0;
+}
+
+static int tar_is_excluded(const char *name)
+{
+    for (int i = 0; i < tar_ex_n; i++)
+        if (tar_match_pattern(tar_ex[i], name))
+            return 1;
+    return 0;
+}
+
+#define TAR_HARDLINKS 64
+struct tar_hl {
+    unsigned long long ino;
+    char name[TAR_PATH_MAX];
+};
+static struct tar_hl tar_hl[TAR_HARDLINKS];
+static int tar_hl_n;
+
+static const char *tar_hl_find(unsigned long long ino)
+{
+    for (int i = 0; i < tar_hl_n; i++)
+        if (tar_hl[i].ino == ino)
+            return tar_hl[i].name;
+    return NULL;
+}
+
+static void tar_hl_add(unsigned long long ino, const char *name)
+{
+    if (tar_hl_n >= TAR_HARDLINKS)
+        return;
+    int n = 0;
+    for (; name[n] != '\0' && n < TAR_PATH_MAX - 1; n++)
+        tar_hl[tar_hl_n].name[n] = name[n];
+    tar_hl[tar_hl_n].name[n] = '\0';
+    tar_hl[tar_hl_n].ino = ino;
+    tar_hl_n++;
+}
+
 static int tar_add_path(long outfd, const char *fspath, const char *arcname,
                         int verbose, int depth)
 {
@@ -173,6 +233,8 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
         tar_err("unsafe or empty entry name '", arcname);
         return -1;
     }
+    if (tar_is_excluded(name))
+        return 0;
     int is_link = (st.mode & WC_S_IFLNK) == WC_S_IFLNK ||
                   st.type == WC_ENTRY_LINK;
     int is_dir = st.type == WC_ENTRY_DIR || (st.mode & WC_S_IFDIR) != 0;
@@ -250,6 +312,29 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
                 return -1;
         }
         return 0;
+    }
+    /* Hard links (type '1'): the first archived name carries the data, the
+     * next names share it through linkname.  linkname is 100 bytes max. */
+    if (st.ino != 0 && st.nlink > 1) {
+        const char *prev = tar_hl_find(st.ino);
+        if (prev != NULL) {
+            if (tar_make_header(blk, name, 0, mode, '1', prev, st.mtime,
+                                st.uid, st.gid) < 0) {
+                tar_err("name too long for ustar: ", name);
+                return -1;
+            }
+            if (tar_write_block(outfd, blk) < 0) {
+                tar_err("write error", NULL);
+                return -1;
+            }
+            if (verbose) {
+                ut_write_all(STDOUT_FILENO, name, wc_strlen(name));
+                ut_write_all(STDOUT_FILENO, "\n", 1);
+            }
+            return 0;
+        }
+        if (wc_strlen(name) <= TAR_NAME_MAX)
+            tar_hl_add(st.ino, name);
     }
     if (tar_make_header(blk, name, (unsigned long long)st.size, mode, '0',
                         NULL, st.mtime, st.uid, st.gid) < 0) {
@@ -347,16 +432,18 @@ static int tar_list(long fd, int verbose)
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
         }
-        if (verbose) {
-            char ms[11];
-            tar_mode_string(e.mode, e.type, ms);
-            ut_write_all(STDOUT_FILENO, ms, 10);
-            ut_write_all(STDOUT_FILENO, " ", 1);
-            wc_put_dec(STDOUT_FILENO, (unsigned long)e.size);
-            ut_write_all(STDOUT_FILENO, " ", 1);
+        if (!tar_is_excluded(e.name)) {
+            if (verbose) {
+                char ms[11];
+                tar_mode_string(e.mode, e.type, ms);
+                ut_write_all(STDOUT_FILENO, ms, 10);
+                ut_write_all(STDOUT_FILENO, " ", 1);
+                wc_put_dec(STDOUT_FILENO, (unsigned long)e.size);
+                ut_write_all(STDOUT_FILENO, " ", 1);
+            }
+            ut_write_all(STDOUT_FILENO, e.name, wc_strlen(e.name));
+            ut_write_all(STDOUT_FILENO, "\n", 1);
         }
-        ut_write_all(STDOUT_FILENO, e.name, wc_strlen(e.name));
-        ut_write_all(STDOUT_FILENO, "\n", 1);
         if (e.type == '0' || e.type == '\0') {
             if (tar_skip_data(fd, e.size, blk) < 0) {
                 tar_err("truncated archive", NULL);
@@ -444,6 +531,13 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             tar_err("unsafe entry name '", e.name);
             return -1;
         }
+        if (tar_is_excluded(safe)) {
+            if (tar_skip_data(fd, e.size, blk) < 0) {
+                tar_err("truncated archive", NULL);
+                return -1;
+            }
+            continue;
+        }
         int len = (int)wc_strlen(e.name);
         int is_dir = e.type == '5' ||
                      (e.type == '0' && len > 0 && e.name[len - 1] == '/');
@@ -475,6 +569,30 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             }
             if (wc_symlink(e.linkname, safe) != 0) {
                 tar_err("cannot create symlink '", safe);
+                return -1;
+            }
+            if (verbose) {
+                ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
+                ut_write_all(STDOUT_FILENO, "\n", 1);
+            }
+            continue;
+        }
+        if (e.type == '1') {
+            char target[TAR_PATH_MAX];
+            if (tar_safe_name(e.linkname, target, (int)sizeof target) != 0) {
+                tar_err("unsafe hard link target '", e.linkname);
+                return -1;
+            }
+            if (tar_ensure_parent(safe) != 0) {
+                tar_err("cannot create parent of '", safe);
+                return -1;
+            }
+            if (wc_link(target, safe) != 0) {
+                tar_err("cannot create hard link '", safe);
+                return -1;
+            }
+            if (e.size > 0 && tar_skip_data(fd, e.size, blk) < 0) {
+                tar_err("truncated archive", NULL);
                 return -1;
             }
             if (verbose) {
@@ -515,8 +633,13 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
                 mode = 0644u;
             /* -p restores the archived bits on the open descriptor with
              * fchmod; without -p the process umask masks the new file. */
-            if (preserve)
+            if (preserve) {
                 (void)wc_fchmod(out, (long)(mode & 0777u));
+                /* -p restores uid/gid on the open descriptor when root;
+                 * an unprivileged caller keeps its own owner silently. */
+                if (wc_getuid() == 0)
+                    (void)wc_fchown(out, (long)e.uid, (long)e.gid);
+            }
             wc_close(out);
             if (!preserve)
                 (void)wc_chmod(safe, (long)(mode & ~umask_bits));
@@ -567,6 +690,37 @@ void _start(int argc, char **argv)
             preserve = 1;
             i++;
             continue;
+        }
+        if (wc_streq(argv[i], "--exclude")) {
+            if (i + 1 >= argc) {
+                tar_err("option --exclude needs a pattern", NULL);
+                wc_exit(2);
+            }
+            if (tar_add_exclude(argv[i + 1]) != 0) {
+                tar_err("bad or too many --exclude patterns: ", argv[i + 1]);
+                wc_exit(2);
+            }
+            i += 2;
+            continue;
+        }
+        {
+            const char *ex = "--exclude=";
+            int is_ex = 1;
+            for (int k = 0; k < 10; k++) {
+                if (argv[i][k] != ex[k]) {
+                    is_ex = 0;
+                    break;
+                }
+            }
+            if (is_ex) {
+                if (tar_add_exclude(argv[i] + 10) != 0) {
+                    tar_err("bad or too many --exclude patterns: ",
+                            argv[i] + 10);
+                    wc_exit(2);
+                }
+                i++;
+                continue;
+            }
         }
         const char *opt = argv[i];
         for (int k = 1; opt[k] != '\0'; k++) {
@@ -648,6 +802,7 @@ void _start(int argc, char **argv)
             }
         }
         ok = 0;
+        tar_hl_n = 0;
         for (; i < argc; i++) {
             if (tar_add_path(fd, argv[i], argv[i], verbose, 0) != 0) {
                 ok = -1;
