@@ -126,7 +126,7 @@ tête et de queue retirés, pointe normalisée, fondu de 3 ms et 15 ms), qui
 | Banque (page OpenGameArt) | Auteur | Licence | Fichiers d'origine | Fichiers du jeu (`sounds/`) |
 | --- | --- | --- | --- | --- |
 | 75 CC0 breaking / falling / hit sfx — https://opengameart.org/content/75-cc0-breaking-falling-hit-sfx | rubberduck | CC0 1.0 | `bfh1_rock_breaking_01.ogg`, `bfh1_rock_hit_01.ogg`, `bfh1_glass_hit_01.ogg` | `break`, `step_stone`, `step_glass` |
-| 100 CC0 SFX #2 — https://opengameart.org/content/100-cc0-sfx-2 | rubberduck | CC0 1.0 | `sfx100v2_hit_03.ogg`, `sfx100v2_switch_01.ogg`, `sfx100v2_footstep_wet_03.ogg`, `sfx100v2_footstep_01.ogg`, `sfx100v2_footstep_02.ogg`, `sfx100v2_stones_01.ogg`, `sfx100v2_footstep_wood_01.ogg`, `sfx100v2_footstep_wet_01.ogg`, `sfx100v2_hit_01.ogg`, `sfx100v2_footstep_wood_02.ogg`, `sfx100v2_stones_03.ogg`, `sfx100v2_footstep_wet_02.ogg` | `place`, `click`, `eat`, `step_grass`, `step_sand`, `step_gravel`, `step_wood`, `step_snow`, `step_wool`, `step_planks`, `step_brick`, `step_dirt` |
+| 100 CC0 SFX #2 — https://opengameart.org/content/100-cc0-sfx-2 | rubberduck | CC0 1.0 | `sfx100v2_hit_03.ogg`, `sfx100v2_switch_01.ogg`, `sfx100v2_footstep_wet_03.ogg`, `sfx100v2_footstep_01.ogg`, `sfx100v2_footstep_02.ogg`, `sfx100v2_stones_01.ogg`, `sfx100v2_footstep_wood_01.ogg`, `sfx100v2_footstep_wet_01.ogg`, `sfx100v2_hit_01.ogg`, `sfx100v2_footstep_wood_02.ogg`, `sfx100v2_stones_03.ogg`, `sfx100v2_footstep_wet_02.ogg` | `place`, `click`, `eat`, `step_grass`, `step_sand`, `step_gravel`, `step_wood`, `step_snow`, `step_wool`, `step_planks`, `step_brick`, `step_dirt`, `splash` (`sfx100v2_footstep_wet_03.ogg`, prise et pose d'un seau) |
 | 100 CC0 SFX — https://opengameart.org/content/100-cc0-sfx | rubberduck | CC0 1.0 | `explosion.ogg`, `wooded_box_open.ogg`, `wood_close_01.ogg` (et `door_close_01.ogg` de la même banque) | `explode`, `chest_open`, `chest_close` |
 | 100 CC0 metal and wood SFX — https://opengameart.org/content/100-cc0-metal-and-wood-sfx | rubberduck | CC0 1.0 | `door_open_01.ogg` | `door_open` |
 | 80 CC0 RPG SFX — https://opengameart.org/content/80-cc0-rpg-sfx | rubberduck | CC0 1.0 | `creature_hurt_01.ogg`, `item_stone_02.ogg`, `blade_01.ogg`, `creature_monster_01.ogg`, `creature_monster_02.ogg`, `creature_monster_03.ogg`, `creature_monster_04.ogg`, `creature_slime_01.ogg`, `creature_roar_01.ogg`, `creature_misc_01.ogg` à `creature_misc_04.ogg` | `hurt`, `craft`, `arrow`, `mob_creeper`, `mob_zombie`, `mob_skeleton`, `mob` (emplacement inutilisé), `mob_spider`, `mob_cow`, `mob_pig`, `mob_chicken`, `mob_sheep`, `mob_villager` |
@@ -135,6 +135,15 @@ tête et de queue retirés, pointe normalisée, fondu de 3 ms et 15 ms), qui
 Note : `door_close_01.ogg` vient de la banque « 100 CC0 SFX »
 (https://opengameart.org/content/100-cc0-sfx, rubberduck, CC0 1.0) et non de
 la banque « 100 CC0 metal and wood SFX ».
+
+## Textures derivees du lot 0.1.696 (dalles, escaliers, lit, portes, seaux)
+
+Aucun fichier tiers nouveau. Les tuiles 16x16 de ce lot sont calculees a
+l'execution (`gen_textures()` dans `src/kernel/ui/games/wincraft.c`) a partir
+des banques CC0 deja citees : planches et portes de bouleau, sapin et acacia
+= `tex_tint()` sur les tuiles Rosources / ambientCG existantes ; lit = laine
+blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
+16x16 dans WinCraft.
 
 ## Texte de l'interface : Minecraft-Font (grille native 16 px)
 

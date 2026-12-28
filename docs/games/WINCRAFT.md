@@ -1628,3 +1628,117 @@ Ce qui reste pour la suite : escaliers, dalles, lit, portes en plusieurs
 essences et seaux (eau, lave : prise et pose) ne sont pas encore faits ;
 les sons et la musique libres (CC0 OpenGameArt) sont déjà en place et
 crédités dans `docs/CREDITS.md` et `resources/games/wincraft/NOTICE.md`.
+
+## Lot 0.1.696 : dalles, escaliers, lit, portes en quatre essences, seaux d'eau et de lave
+
+Suite du lot precedent : les blocs et objets qui restaient, « comme
+Minecraft » — recettes, orientation et etats, sauvegarde et rechargement,
+sons libres credites. Le contenu passe de 50 a **148 blocs**
+(`WC_BLOCK_COUNT`) et de 57 a **158 objets** (`WC_ITEM_COUNT`) ; il y a
+**53 recettes** (`WC_RECIPE_N`, 64 places ; 12 avant).
+
+### Blocs et etats (l'etat tient dans l'identifiant du bloc)
+
+| Bloc | Identifiants | Etat |
+| --- | --- | --- |
+| Planches de bouleau, sapin, acacia | 50 a 52 | cube plein |
+| Dalles : pierre, cobblestone, gres, briques, chene, bouleau, sapin, acacia | 53 a 68 | 2 par materiau : basse (paire), haute (impaire) |
+| Escaliers : pierre, cobblestone, briques, chene, bouleau, sapin, acacia | 70 a 125 | 8 par materiau : `half` (bit 2 : 0 bas, 1 haut) et `facing` (bits 0..1 : 0 +x, 1 -x, 2 +z, 3 -z) |
+| Lit | 127 a 134 | 4 orientations x 2 moities (pied, tete) |
+| Portes bouleau, sapin, acacia | 136 a 147 | 4 etats par essence, comme la porte en chene (41 a 44) : fermee basse, fermee haute, ouverte basse, ouverte haute |
+
+La sauvegarde reste en version 8 : un bloc est un octet, donc aucun
+changement de format. `init_bdef()` (appele au debut de `wincraft_open()`)
+remplit la definition des blocs 50 et suivants : durete, son, boite de
+collision (`wc_partial`, `wc_shape`) et transparence. Au chargement, le
+journal donne les formes relues :
+`wincraft: loaded shapes slab=N stair=N bed=N door_wood=N`.
+
+Objets : `WC_I_STICK` 148, `WC_I_BUCKET` 155, `WC_I_WATER_BUCKET` 156,
+`WC_I_LAVA_BUCKET` 157. Les trois seaux ont une icone 16x16 dessinee a
+l'execution (`gen_bucket_icon()`), les autres objets du lot reutilisent
+l'icone de leur bloc.
+
+### Recettes (53)
+
+- Planches : chaque buche donne 4 planches de sa propre essence (chene,
+  bouleau, sapin, acacia) — 4 recettes.
+- Dalles : 3 planches (ou 3 pierres taillees, 3 briques, 3 blocs de pierre,
+  3 blocs de gres) en ligne -> 6 dalles basses — 8 recettes.
+- Escaliers : motif en L (4 coins de la grille 3x3 libres) avec les memes
+  materiaux -> 4 escaliers — 7 recettes.
+- Portes bouleau, sapin, acacia : 2 colonnes de 3 planches de l'essence ->
+  3 portes — 3 recettes.
+- Lit : 3 laines blanches en ligne et 3 planches en dessous -> 1 lit.
+- Seau : 3 lingots de fer en V -> 1 seau vide.
+- Porte en chene (6 planches -> 3) : inchangee.
+
+`/give` accepte l'identifiant numerique (0 a 157) ou les alias : `planks_birch`,
+`planks_spruce`, `planks_acacia`, `slab_<mat>`, `slab_<mat>_top`, `stairs_<mat>`,
+`bed`, `birch_door`, `spruce_door`, `acacia_door`, `bucket`, `water_bucket`,
+`lava_bucket`.
+
+### Pose, orientation, etats
+
+- **Dalle** : l'objet porte sa moitie. Cliquer sur une dalle du meme materiau
+  dans la moitie opposee donne le bloc plein (`wincraft: double slab <bloc> at
+  x,y,z`), comme Minecraft.
+- **Escalier** : `facing` suit la direction du regard (`door_facing(yaw)`) ;
+  la moitie est haute si le clic touche une face inferieure, basse sinon.
+  Un quart de tour du joueur change le `facing` du prochain escalier.
+- **Lit** : le pied va dans la cellule visee, la tete une cellule plus loin
+  dans la direction du regard ; les deux cellules doivent etre libres
+  (`wincraft: bed placed <pied> at x,y,z head hx,hz`). Casser une moitie
+  retire les deux et rend un lit.
+- **Portes** : les trois nouvelles essences se posent comme la porte en
+  chene (2 cellules, essence portee par l'objet) ; un clic droit sur l'une
+  des deux moities ouvre ou ferme les deux (`wincraft: door opened` /
+  `door closed`, meme essence, jamais sur le joueur). Casser une moitie
+  retire les deux et rend la porte fermee de l'essence.
+- **Seaux** : seau vide + clic droit sur une source (niveau d'ecoulement 0,
+  jamais une case en train de s'ecouler) -> la source devient de l'air, le
+  seau plein revient dans la case tenue, journal
+  `wincraft: bucket filled water|lava at x,y,z`. Seau plein + clic droit
+  sur de l'air ou une plante -> une source (niveau 0, elle s'ecoule ensuite),
+  le seau vide revient dans la main, journal `wincraft: bucket placed
+  water|lava at x,y,z`. Le seau vide vise les liquides (le rayon ne les
+  traverse pas, `skip_fluids = 0`) ; les autres objets les traversent.
+- **Rendu** : `chunk_box[NCH][64]` et `draw_shape()` / `draw_box_face()`
+  dessinent des boites en 1/16 : une boite pour une dalle, deux pour un
+  escalier, une boite de 9/16 pour un lit (texture du dessus tournee vers
+  la tete). `face_transparent()` laisse voir la face d'un cube voisin d'une
+  forme partielle. Les listes de faces par chunk passent a un masque de
+  bloc sur 8 bits (`& 255`) ; `chunk_door` passe a 32 bits (etat 2 bits,
+  essence 2 bits, direction de pose 2 bits) pour les quatre essences.
+- **Textures** : derivees a l'execution dans `gen_textures()` des tuiles
+  CC0 deja cuites : `tex_tint()` teinte planches et portes des autres
+  essences, la couverture et l'oreiller du lit viennent de la laine
+  (`T_BED_TOP`, `T_BED_FOOT`, `T_BED_SIDE`), les seaux sont dessines. Aucun
+  fichier tiers nouveau ; `WCTEX_TILE_COUNT` = `T_BAKED_END` = 56.
+- **Sons** : `place`, `break`, `door_open`, `door_close`, `splash` (banques
+  CC0 d'OpenGameArt deja creditees : `docs/CREDITS.md`,
+  `resources/games/wincraft/NOTICE.md`). La pause d'un bloc et chaque usage
+  de seau jouent `splash` / `place`.
+- **Triche** : `/god` et `/heal` protegent les essais de seau (lave).
+
+### Tests
+
+- Test hote (`make build/wincraft_logic_test && ./build/wincraft_logic_test`) :
+  `wincraft_logic_test: OK` — 53 recettes, 148 blocs, 158 objets, alias,
+  recettes du lot et conversions.
+- Harnais E2E (`tools/tests/wincraft-test.py`), nouvelle section apres la
+  porte en chene : dalle simple (53) et dalle double (bloc plein 3), escalier
+  bas et quart de tour (`facing`), lit (pied et tete), portes bouleau, sapin
+  et acacia (136, 140, 144) avec ouverture, fermeture et sons pour celle en
+  bouleau, seau d'eau et seau de lave (pose d'une source, `sfx splash`,
+  reprise de la source par le seau vide, la main porte de nouveau le seau
+  plein), puis au rechargement
+  `wincraft: loaded shapes slab=... stair=... bed=... door_wood=...`.
+  Les essais du lot ne teleportent pas : les candidats `/tp` proches du
+  spawn de la graine 2024 tombent dans les hauts fonds ou au bord d'une
+  falaise ; le joueur reste la ou les essais precedents l'ont laisse.
+- **Resultat du harnais complet sur l'ISO 0.1.696** : voir le journal
+  `captures/wincraft-0.1.696-e2e.log`. Les essais de ce lot passent en sonde
+  QEMU sur la meme ISO ; le passage complet reste sensible aux essais de
+  visee des lots precedents sur l'hote QEMU partage (placement de la table de
+  craft, ouverture du coffre et du four, porte en chene).

@@ -140,3 +140,17 @@
   `src/kernel/net/tls.c`). BearSSL (MIT, déjà crédité) reste le moteur TLS.
 - Captures `captures/cmd-lot16a.png` à `captures/cmd-lot16e.png` : copies
   d'écran réelles de QEMU sur l'ISO WindClone 0.1.693.
+## Lot WinCraft 0.1.696 — dalles, escaliers, lit, portes en quatre essences, seaux d'eau et de lave
+
+- **Aucun fichier tiers nouveau.** Les sons du lot sont ceux des banques
+  **CC0 1.0** d'OpenGameArt deja creditees plus haut et deja listes dans
+  `resources/games/wincraft/NOTICE.md` : `place` et `break` (lot 0.1.621,
+  « 100 CC0 SFX #2 »), `door_open` (« 100 CC0 metal and wood SFX ») et
+  `door_close` (« 100 CC0 SFX ») pour les portes des quatre essences,
+  `splash` (`sfx100v2_footstep_wet_03.ogg`, « 100 CC0 SFX #2 ») pour la
+  prise et la pose d'un seau (eau ou lave).
+- **Textures derivees a l'execution** (rien de redessine a la main, aucun
+  telechargement) : planches et portes de bouleau, sapin et acacia =
+  `tex_tint()` sur les tuiles CC0 Rosources / ambientCG existantes ; lit =
+  laine blanche ambientCG (Fabric087, CC0) teintee ; icones des trois seaux
+  = dessin 16x16 de `gen_bucket_icon()` dans WinCraft (`wincraft.c`).
