@@ -49,6 +49,19 @@ int main()
     inv.clear();
     inv.give(WC_B_DIRT, 64 * 36 + 1);
     CHECK(inv.count(WC_B_DIRT) == 64 * 36);                    // 37th stack does not fit
+    // lot 0.1.697: the three buckets hold one item per slot, like Minecraft
+    CHECK(stack_max(WC_I_BUCKET) == 1 && stack_max(WC_I_WATER_BUCKET) == 1 &&
+          stack_max(WC_I_LAVA_BUCKET) == 1 && stack_max(WC_B_STONE) == WC_STACK_MAX);
+    inv.clear();
+    CHECK(inv.give(WC_I_WATER_BUCKET, 2) == 0 && inv.count(WC_I_WATER_BUCKET) == 2);
+    CHECK(inv.sid[0] == WC_I_WATER_BUCKET && inv.sn[0] == 1 &&
+          inv.sid[1] == WC_I_WATER_BUCKET && inv.sn[1] == 1);      // two slots of one
+    CHECK(inv.room_for(WC_I_WATER_BUCKET) == 34 && inv.room_for(WC_B_STONE) == 64 * 34);
+    inv.give(WC_I_WATER_BUCKET, 1);
+    CHECK(inv.count(WC_I_WATER_BUCKET) == 3 && inv.sn[2] == 1);  // never stacks to 2
+    inv.clear();
+    inv.give(WC_I_BUCKET, 2);
+    CHECK(inv.sn[0] == 1 && inv.sn[1] == 1 && inv.count(WC_I_BUCKET) == 2);
     // stairs: top half under a face or on the upper half of a side face
     CHECK(wc_stairs_top_half(-1, 0) == 1 && wc_stairs_top_half(-1, 15) == 1);
     CHECK(wc_stairs_top_half(0, 9) == 1 && wc_stairs_top_half(0, 15) == 1);

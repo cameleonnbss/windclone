@@ -625,19 +625,19 @@ static void take_from_stack(int *idp, int *np, int right)
 }
 static void put_one_or_all(int *id, int *n, int right)
 {
-    int want = right ? 1 : g_cur_n;
+    int want = right ? 1 : g_cur_n, cap = stack_max(g_cur_id);
     if (*id == 0 || *n <= 0) {
-        int put = want > WC_STACK_MAX ? WC_STACK_MAX : want;
+        int put = want > cap ? cap : want;
         *id = g_cur_id; *n = put;
         g_cur_n -= put;
     } else if (*id == g_cur_id) {
-        int room = WC_STACK_MAX - *n;
+        int room = cap - *n;
         int put = want > room ? room : want;
         *n += put; g_cur_n -= put;
     } else {
         /* different item: swap the cursor stack with the slot stack */
         int sid = *id, sn = *n;
-        if (*n > WC_STACK_MAX || *n < 0) sn = *n;
+        if (*n > stack_max(sid) || *n < 0) sn = *n;
         *id = g_cur_id; *n = g_cur_n;
         g_cur_id = sid; g_cur_n = sn;
         return;
@@ -654,7 +654,7 @@ static int act_slot(const UiSlot *s, int right)
         int oid = 0, on = 0, ri = -1;
         if (!g_craft.match_grid(g_grid_id, g_grid_n, size, &oid, &on, &ri)) return 0;
         if (g_cur_id == 0) { g_cur_id = oid; g_cur_n = on; }
-        else if (g_cur_id == oid && g_cur_n + on <= WC_STACK_MAX) g_cur_n += on;
+        else if (g_cur_id == oid && g_cur_n + on <= stack_max(oid)) g_cur_n += on;
         else return 0;
         g_craft.take_grid(g_grid_id, g_grid_n, size, ri, 0, 0);
         slog_item("crafted ", oid);
@@ -1215,16 +1215,16 @@ static void ui_fix_state(void)
     if (g_inv.sel < 0 || g_inv.sel >= WC_HOTBAR_N) g_inv.sel = 0;
     for (int i = 0; i < WC_INV_SLOTS; i++) {
         if (!ui_valid_item(g_inv.sid[i]) || g_inv.sn[i] <= 0) { g_inv.sid[i] = 0; g_inv.sn[i] = 0; }
-        if (g_inv.sn[i] > WC_STACK_MAX) g_inv.sn[i] = WC_STACK_MAX;
+        if (g_inv.sn[i] > stack_max(g_inv.sid[i])) g_inv.sn[i] = stack_max(g_inv.sid[i]);
     }
     for (int i = 0; i < 9; i++) {
         if (g_grid_id[i] <= 0 || g_grid_n[i] <= 0) { g_grid_id[i] = 0; g_grid_n[i] = 0; }
-        if (g_grid_n[i] > WC_STACK_MAX) g_grid_n[i] = WC_STACK_MAX;
+        if (g_grid_n[i] > stack_max(g_grid_id[i])) g_grid_n[i] = stack_max(g_grid_id[i]);
     }
     if (!ui_valid_item(g_cur_id) || g_cur_n <= 0) { g_cur_id = 0; g_cur_n = 0; }
     for (int i = 0; i < WC_CHEST_N; i++) {
         if (!ui_valid_item(g_chest.sid[i]) || g_chest.sn[i] <= 0) { g_chest.sid[i] = 0; g_chest.sn[i] = 0; }
-        if (g_chest.sn[i] > WC_STACK_MAX) g_chest.sn[i] = WC_STACK_MAX;
+        if (g_chest.sn[i] > stack_max(g_chest.sid[i])) g_chest.sn[i] = stack_max(g_chest.sid[i]);
     }
     if (!ui_valid_item(g_furnace.in_id) || g_furnace.in_n <= 0) { g_furnace.in_id = 0; g_furnace.in_n = 0; }
     if (g_furnace.fuel < 0 || g_furnace.fuel > 64) g_furnace.fuel = 0;
@@ -1253,15 +1253,15 @@ static void ui_from_counts(const int *cnt, int cntn, const int *hot, int sel,
         int id = hot ? hot[i] : 0;
         if (map) id = map(id);
         if (!ui_valid_item(id)) continue;
-        int n = counts[id];
-        if (n > WC_STACK_MAX) n = WC_STACK_MAX;
+        int n = counts[id], cap = stack_max(id);
+        if (n > cap) n = cap;
         if (n > 0) { g_inv.sid[27 + i] = id; g_inv.sn[27 + i] = n; counts[id] -= n; }
     }
     for (int id = 1; id < WC_ITEM_COUNT; id++) {
-        int n = counts[id];
+        int n = counts[id], cap = stack_max(id);
         if (n <= 0) continue;
         while (n > 0) {
-            int put = n > WC_STACK_MAX ? WC_STACK_MAX : n;
+            int put = n > cap ? cap : n;
             if (g_inv.give(id, put) > 0) break;
             n -= put;
         }
@@ -1301,13 +1301,13 @@ int wcui_import(const int *src, int n)
     ui_from_counts(cnt, WC_ITEM_COUNT, hot, sel, 0, 0);
     g_chest.clear();
     for (int id = 1; id < WC_ITEM_COUNT; id++) {
-        int left = chest[id];
+        int left = chest[id], cap = stack_max(id);
         while (left > 0) {
-            int put = left > WC_STACK_MAX ? WC_STACK_MAX : left;
+            int put = left > cap ? cap : left;
             int placed = 0;
             for (int s = 0; s < WC_CHEST_N && put > 0; s++)
                 if (g_chest.sid[s] == 0 || g_chest.sn[s] == 0) {
-                    int q = put > WC_STACK_MAX ? WC_STACK_MAX : put;
+                    int q = put > cap ? cap : put;
                     g_chest.sid[s] = id; g_chest.sn[s] = q; put -= q; placed += q;
                 }
             if (!placed) break;
@@ -1370,13 +1370,13 @@ int wcui_import_v4(const int *src, int n)
     ui_from_counts(cnt, WC_ITEM_COUNT, hot, sel, 0, 0);
     g_chest.clear();
     for (int id = 1; id < WC_ITEM_COUNT; id++) {
-        int left = chest[id];
+        int left = chest[id], cap = stack_max(id);
         while (left > 0) {
-            int put = left > WC_STACK_MAX ? WC_STACK_MAX : left;
+            int put = left > cap ? cap : left;
             int placed = 0;
             for (int s = 0; s < WC_CHEST_N && put > 0; s++)
                 if (g_chest.sid[s] == 0 || g_chest.sn[s] == 0) {
-                    int q = put > WC_STACK_MAX ? WC_STACK_MAX : put;
+                    int q = put > cap ? cap : put;
                     g_chest.sid[s] = id; g_chest.sn[s] = q; put -= q; placed += q;
                 }
             if (!placed) break;
@@ -1420,13 +1420,13 @@ int wcui_import_old(const int *src, int n)
     ui_from_counts(cnt, WC_ITEM_COUNT, hot, sel, 0, 0);
     g_chest.clear();
     for (int id = 1; id < WC_ITEM_COUNT; id++) {
-        int left = chest[id];
+        int left = chest[id], cap = stack_max(id);
         while (left > 0) {
-            int put = left > WC_STACK_MAX ? WC_STACK_MAX : left;
+            int put = left > cap ? cap : left;
             int placed = 0;
             for (int s = 0; s < WC_CHEST_N && put > 0; s++)
                 if (g_chest.sid[s] == 0 || g_chest.sn[s] == 0) {
-                    int q = put > WC_STACK_MAX ? WC_STACK_MAX : put;
+                    int q = put > cap ? cap : put;
                     g_chest.sid[s] = id; g_chest.sn[s] = q; put -= q; placed += q;
                 }
             if (!placed) break;

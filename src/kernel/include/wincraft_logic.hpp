@@ -34,6 +34,12 @@ struct Recipe {
 #define WC_INV_SLOTS 36
 #define WC_STACK_MAX 64
 
+/* Stack size of an item: the three buckets hold one item per slot, like
+ * Minecraft; every other item stacks up to WC_STACK_MAX. */
+inline int stack_max(int id) {
+    return (id == WC_I_BUCKET || id == WC_I_WATER_BUCKET || id == WC_I_LAVA_BUCKET) ? 1 : WC_STACK_MAX;
+}
+
 /* Faithful player inventory: 27 storage slots then 9 hotbar slots, one stack
  * of id/count per slot. `sel` is the selected hotbar slot (0..8). */
 class Inventory {
@@ -69,10 +75,10 @@ public:
         return t;
     }
     int room_for(int id) const {
-        int r = 0;
+        int r = 0, cap = stack_max(id);
         for (int i = 0; i < WC_INV_SLOTS; i++) {
-            if (sid[i] == id && sn[i] < WC_STACK_MAX) r += WC_STACK_MAX - sn[i];
-            else if (sid[i] == 0 || sn[i] == 0) r += WC_STACK_MAX;
+            if (sid[i] == id && sn[i] < cap) r += cap - sn[i];
+            else if (sid[i] == 0 || sn[i] == 0) r += cap;
         }
         return r;
     }
@@ -80,16 +86,17 @@ public:
      * the number that could not fit (0 when everything fit) */
     int give(int id, int n) {
         if (id <= 0 || id >= WC_ITEM_COUNT || n <= 0) return n;
+        int cap = stack_max(id);
         for (int i = 0; i < WC_INV_SLOTS && n > 0; i++) {
-            if (sid[i] == id && sn[i] > 0 && sn[i] < WC_STACK_MAX) {
-                int put = WC_STACK_MAX - sn[i];
+            if (sid[i] == id && sn[i] > 0 && sn[i] < cap) {
+                int put = cap - sn[i];
                 if (put > n) put = n;
                 sn[i] += put; n -= put;
             }
         }
         for (int i = 0; i < WC_INV_SLOTS && n > 0; i++) {
             if (sid[i] == 0 || sn[i] == 0) {
-                int put = n > WC_STACK_MAX ? WC_STACK_MAX : n;
+                int put = n > cap ? cap : n;
                 sid[i] = id; sn[i] = put; n -= put;
             }
         }
