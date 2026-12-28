@@ -1119,8 +1119,9 @@ struct g_style {
     int16_t bg_img; /* CSS background-image: url(...): index+1 in g_bgurls, 0 = none */
     uint8_t bg_size; /* background-size: 0 stretch (default), 1 cover, 2 contain */
     uint8_t bg_rep; /* background-repeat: 0 none, 1 repeat, 2 repeat-x, 3 repeat-y */
-    uint8_t bg_pos; /* background-position: bit0 = x set, bit1 = y set */
-    int16_t bg_px, bg_py; /* pixel offset or GBG_POS_CENTER / GBG_POS_END */
+    uint8_t bg_pos; /* background-position: bit0 x set, bit1 y set, bit2 x %, bit3 y % */
+    int16_t bg_px, bg_py; /* px, percent number, or GBG_POS_CENTER / GBG_POS_END */
+    int16_t bg_ox, bg_oy; /* offset added to an anchor: right 10px -> END + 10 */
     uint16_t flex_grow, trans_ms;
     int8_t z_index;
 };
@@ -1867,47 +1868,128 @@ static void g_parse_bg_url(struct g_style *st, const char *v)
 #define GBG_POS_CENTER (-30000)
 #define GBG_POS_END (-29999)
 
-/* Parse a background-position value: left/right/top/bottom/center keywords,
- * plain pixel lengths and one or two tokens (x then y). Percentages are not
- * resolved (no box size at parse time) and are ignored. */
+/* True when the token is a length or percentage for g_len_val(). */
+static int g_bg_len_tok(const char *tok, int fpx, int *val, int *pct)
+{
+    char c = tok[0];
+    if (!((c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.')) return 0;
+    *val = g_len_val(tok, fpx, pct);
+    return 1;
+}
+
+/* Parse a background-position value: keywords left/right/top/bottom/center,
+ * pixel lengths, percentages and the anchored forms `right 10px`,
+ * `bottom 5px` (offset in bg_ox/bg_oy); one, two or four tokens. */
 static void g_parse_bg_pos(struct g_style *st, const char *v)
 {
-    int gotx = 0, goty = 0, cx = 0;
+    char toks[8][24];
+    int nt = 0;
     const char *p = v;
-    while (*p) {
+    while (*p && nt < 8) {
         while (*p == ' ' || *p == '\t' || *p == ',') p++;
         const char *t = p;
         while (*p && *p != ' ' && *p != '\t' && *p != ',') p++;
         int tl = (int)(p - t);
         if (tl <= 0) continue;
-        char tok[32];
-        if (tl > 31) tl = 31;
-        for (int k = 0; k < tl; k++) tok[k] = t[k];
-        tok[tl] = '\0';
-        if (gf_ci_eq_n(tok, "left", 4)) { st->bg_px = 0; gotx = 1; }
-        else if (gf_ci_eq_n(tok, "right", 5)) { st->bg_px = GBG_POS_END; gotx = 1; }
-        else if (gf_ci_eq_n(tok, "top", 3)) { st->bg_py = 0; goty = 1; }
-        else if (gf_ci_eq_n(tok, "bottom", 6)) { st->bg_py = GBG_POS_END; goty = 1; }
-        else if (gf_ci_eq_n(tok, "center", 6)) cx = 1;
-        else {
-            int pct = 0;
-            int px = g_len_val(tok, st->fpx, &pct);
-            if (!pct) {
-                if (px > 400) px = 400;
-                if (px < -400) px = -400;
-                if (!gotx) { st->bg_px = (int16_t)px; gotx = 1; }
-                else if (!goty) { st->bg_py = (int16_t)px; goty = 1; }
+        if (tl > 23) tl = 23;
+        for (int k = 0; k < tl; k++) toks[nt][k] = t[k];
+        toks[nt][tl] = '\0';
+        nt++;
+    }
+    int gotx = 0, goty = 0, cx = 0;
+    for (int i = 0; i < nt; i++) {
+        const char *tok = toks[i];
+        int isx = gf_ci_eq_n(tok, "left", 4) || gf_ci_eq_n(tok, "right", 5);
+        int isy = gf_ci_eq_n(tok, "top", 3) || gf_ci_eq_n(tok, "bottom", 6);
+        if (isx) {
+            int left = gf_ci_eq_n(tok, "left", 4);
+            st->bg_px = left ? 0 : GBG_POS_END;
+            st->bg_pos &= (uint8_t)~4;
+            st->bg_ox = 0;
+            gotx = 1;
+            if (i + 1 < nt) {
+                int pv = 0, pct = 0;
+                if (g_bg_len_tok(toks[i + 1], st->fpx, &pv, &pct)) {
+                    if (!pct) {
+                        if (pv > 400) pv = 400;
+                        if (pv < -400) pv = -400;
+                        st->bg_ox = (int16_t)pv;
+                    }
+                    i++;
+                }
+            }
+        } else if (isy) {
+            int top = gf_ci_eq_n(tok, "top", 3);
+            st->bg_py = top ? 0 : GBG_POS_END;
+            st->bg_pos &= (uint8_t)~8;
+            st->bg_oy = 0;
+            goty = 1;
+            if (i + 1 < nt) {
+                int pv = 0, pct = 0;
+                if (g_bg_len_tok(toks[i + 1], st->fpx, &pv, &pct)) {
+                    if (!pct) {
+                        if (pv > 400) pv = 400;
+                        if (pv < -400) pv = -400;
+                        st->bg_oy = (int16_t)pv;
+                    }
+                    i++;
+                }
+            }
+        } else if (gf_ci_eq_n(tok, "center", 6)) {
+            cx = 1;
+        } else {
+            int pv = 0, pct = 0;
+            if (!g_bg_len_tok(tok, st->fpx, &pv, &pct)) continue;
+            if (!gotx) {
+                if (pct) { st->bg_px = (int16_t)pv; st->bg_pos |= 4; }
+                else {
+                    if (pv > 400) pv = 400;
+                    if (pv < -400) pv = -400;
+                    st->bg_px = (int16_t)pv; st->bg_pos &= (uint8_t)~4;
+                }
+                st->bg_ox = 0; gotx = 1;
+            } else if (!goty) {
+                if (pct) { st->bg_py = (int16_t)pv; st->bg_pos |= 8; }
+                else {
+                    if (pv > 400) pv = 400;
+                    if (pv < -400) pv = -400;
+                    st->bg_py = (int16_t)pv; st->bg_pos &= (uint8_t)~8;
+                }
+                st->bg_oy = 0; goty = 1;
             }
         }
     }
     if (cx) {
-        if (gotx && !goty) { st->bg_py = GBG_POS_CENTER; goty = 1; }
-        else if (!gotx && goty) { st->bg_px = GBG_POS_CENTER; gotx = 1; }
-        else if (!gotx && !goty) { st->bg_px = GBG_POS_CENTER; st->bg_py = GBG_POS_CENTER; gotx = goty = 1; }
-        else { st->bg_py = GBG_POS_CENTER; goty = 1; }
+        if (gotx && !goty) { st->bg_py = GBG_POS_CENTER; st->bg_pos &= (uint8_t)~8; st->bg_oy = 0; goty = 1; }
+        else if (!gotx && goty) { st->bg_px = GBG_POS_CENTER; st->bg_pos &= (uint8_t)~4; st->bg_ox = 0; gotx = 1; }
+        else if (!gotx && !goty) {
+            st->bg_px = GBG_POS_CENTER; st->bg_py = GBG_POS_CENTER; st->bg_ox = st->bg_oy = 0;
+            st->bg_pos &= (uint8_t)~12; gotx = goty = 1;
+        } else {
+            st->bg_py = GBG_POS_CENTER; st->bg_pos &= (uint8_t)~8; st->bg_oy = 0; goty = 1;
+        }
     }
     if (gotx) st->bg_pos |= 1;
     if (goty) st->bg_pos |= 2;
+}
+
+/* Resolve background-position on one axis: box = box size, img = image size. */
+static int g_bg_pos_x(const struct g_style *st, int box, int img)
+{
+    if (!(st->bg_pos & 1)) return 0;
+    if (st->bg_pos & 4) return (box - img) * st->bg_px / 100;
+    if (st->bg_px == GBG_POS_CENTER) return (box - img) / 2;
+    if (st->bg_px == GBG_POS_END) return box - img - st->bg_ox;
+    return st->bg_px + st->bg_ox;
+}
+
+static int g_bg_pos_y(const struct g_style *st, int box, int img)
+{
+    if (!(st->bg_pos & 2)) return 0;
+    if (st->bg_pos & 8) return (box - img) * st->bg_py / 100;
+    if (st->bg_py == GBG_POS_CENTER) return (box - img) / 2;
+    if (st->bg_py == GBG_POS_END) return box - img - st->bg_oy;
+    return st->bg_py + st->bg_oy;
 }
 
 static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
@@ -1975,7 +2057,9 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             else if (g_ci_word(v, "contain")) st->bg_size = 2;
             /* repeat and position tokens (the colour loop below stops at the first colour). */
             {
-                int posx = 0, posy = 0, poscx = 0;
+                char posbuf[96];
+                int posn = 0;
+                int after_slash = 0;
                 const char *rp = v;
                 while (*rp) {
                     while (*rp == ' ' || *rp == '\t' || *rp == ',') rp++;
@@ -1987,24 +2071,30 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                     if (tl > 47) tl = 47;
                     for (int k = 0; k < tl; k++) tok[k] = t[k];
                     tok[tl] = '\0';
+                    int is_pos = 0;
                     if (tok[0] == '#') continue;
                     if (gf_ci_eq_n(tok, "no-repeat", 9)) st->bg_rep = 0;
                     else if (gf_ci_eq_n(tok, "repeat-x", 8)) st->bg_rep = 2;
                     else if (gf_ci_eq_n(tok, "repeat-y", 8)) st->bg_rep = 3;
                     else if (gf_ci_eq_n(tok, "repeat", 6)) st->bg_rep = 1;
-                    else if (gf_ci_eq_n(tok, "left", 4)) { st->bg_px = 0; st->bg_pos |= 1; posx = 1; }
-                    else if (gf_ci_eq_n(tok, "right", 5)) { st->bg_px = GBG_POS_END; st->bg_pos |= 1; posx = 1; }
-                    else if (gf_ci_eq_n(tok, "top", 3)) { st->bg_py = 0; st->bg_pos |= 2; posy = 1; }
-                    else if (gf_ci_eq_n(tok, "bottom", 6)) { st->bg_py = GBG_POS_END; st->bg_pos |= 2; posy = 1; }
-                    else if (gf_ci_eq_n(tok, "center", 6)) poscx = 1;
+                    else if (gf_ci_eq_n(tok, "left", 4) || gf_ci_eq_n(tok, "right", 5) ||
+                             gf_ci_eq_n(tok, "top", 3) || gf_ci_eq_n(tok, "bottom", 6) ||
+                             gf_ci_eq_n(tok, "center", 6)) is_pos = 1;
+                    else if (tok[0] != '/' && !after_slash) {
+                        int pv = 0, pct = 0;
+                        if (g_bg_len_tok(tok, st->fpx, &pv, &pct)) is_pos = 1;
+                    }
+                    int has_slash = 0;
+                    for (int k = 0; tok[k]; k++) if (tok[k] == '/') has_slash = 1;
+                    if (has_slash) { after_slash = 1; continue; }
+                    if (after_slash) { after_slash = 0; continue; }
+                    if (is_pos && posn + tl + 2 < (int)sizeof posbuf) {
+                        if (posn) posbuf[posn++] = ' ';
+                        for (int k = 0; k < tl; k++) posbuf[posn++] = tok[k];
+                    }
                 }
-                if (poscx) {
-                    if (posx && !posy) { st->bg_py = GBG_POS_CENTER; st->bg_pos |= 2; }
-                    else if (posy && !posx) { st->bg_px = GBG_POS_CENTER; st->bg_pos |= 1; }
-                    else if (!posx && !posy) {
-                        st->bg_px = GBG_POS_CENTER; st->bg_py = GBG_POS_CENTER; st->bg_pos |= 3;
-                    } else { st->bg_py = GBG_POS_CENTER; st->bg_pos |= 2; }
-                }
+                posbuf[posn] = '\0';
+                if (posn > 0) g_parse_bg_pos(st, posbuf);
             }
             /* First colour token wins; linear-gradient() falls back to its first colour. */
             const char *p = v;
@@ -2865,6 +2955,10 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
         g_items[item_idx].radius = (uint8_t)st->radius;
         g_items[item_idx].field = (uint16_t)st->border_w;
         g_items[item_idx].alpha = st->opacity;
+    } else if (st->bg_img > 0 && !st->has_bg && !st->has_grad) {
+        /* image pending (or failed) and no colour fallback: stay transparent */
+        g_items[item_idx].h = 0;
+        return;
     } else {
         g_items[item_idx].type = GI_FILL;
         g_items[item_idx].color = st->bg;
@@ -2968,17 +3062,8 @@ static int g_bgimg_apply(int item_idx, int x, int y, int w, int h,
              * clipped to the box; the item keeps the box and the offsets go in
              * off/len (unused by image items otherwise). */
             dw = w; dh = h;
-            int ox = 0, oy = 0;
-            if (st->bg_pos & 1) {
-                if (st->bg_px == GBG_POS_CENTER) ox = (w - iw) / 2;
-                else if (st->bg_px == GBG_POS_END) ox = w - iw;
-                else ox = st->bg_px;
-            }
-            if (st->bg_pos & 2) {
-                if (st->bg_py == GBG_POS_CENTER) oy = (h - ih) / 2;
-                else if (st->bg_py == GBG_POS_END) oy = h - ih;
-                else oy = st->bg_py;
-            }
+            int ox = g_bg_pos_x(st, w, iw);
+            int oy = g_bg_pos_y(st, h, ih);
             if (ox > 2000) ox = 2000;
             if (ox < -2000) ox = -2000;
             if (oy > 2000) oy = 2000;
@@ -2994,16 +3079,15 @@ static int g_bgimg_apply(int item_idx, int x, int y, int w, int h,
             if (w * ih > h * iw) dw = h * iw / ih; else dh = w * ih / iw;
             if (dw < 1) dw = 1;
             if (dh < 1) dh = 1;
-            dx = x + (w - dw) / 2;
-            dy = y + (h - dh) / 2;
-            if (st->bg_pos & 1) {
-                if (st->bg_px == 0) dx = x;
-                else if (st->bg_px == GBG_POS_END) dx = x + w - dw;
-            }
-            if (st->bg_pos & 2) {
-                if (st->bg_py == 0) dy = y;
-                else if (st->bg_py == GBG_POS_END) dy = y + h - dh;
-            }
+            dx = x + ((st->bg_pos & 1) ? g_bg_pos_x(st, w, dw) : (w - dw) / 2);
+            dy = y + ((st->bg_pos & 2) ? g_bg_pos_y(st, h, dh) : (h - dh) / 2);
+        }
+        /* Rounded corners clip the image only when it fills the whole box
+         * (stretch, cover, tile); a smaller contain image cannot reach the
+         * box corners. */
+        if (st->radius > 0 && dw == w && dh == h) {
+            int r = st->radius > 120 ? 120 : st->radius;
+            it->radius = (uint8_t)r;
         }
     }
     it->type = GI_IMG;
@@ -3221,7 +3305,9 @@ static void g_emit_text_run(struct g_inl *in, const char *s, int len, const stru
     }
     int font = g_style_font(st);
     int flags = (st->bold ? 1 : 0) | (st->italic ? 2 : 0) | (st->underline ? 4 : 0);
-    if (st->has_bg && st->bg) {
+    if (st->has_bg && st->bg && st->bg_img <= 0) {
+        /* inline elements with a background image paint one box around all
+         * their runs (g_inline_node); per-word colour boxes would cover it */
         struct g_item bg = {0};
         bg.type = GI_FILL;
         bg.x = (int16_t)(in->x - 1); bg.y = (int16_t)(in->y + 1);
@@ -3681,11 +3767,35 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
         g_inl_break(in);
         return 0;
     }
+    /* background image on an inline fragment: one box around all the items
+     * the element emits (text runs, boxes, nested inline children). */
+    int ibg_idx = -1;
+    if (!g_dry && st.bg_img > 0) {
+        struct g_item ib = {0};
+        ib.type = GI_FILL; ib.color = st.bg; ib.radius = (uint8_t)st.radius;
+        ibg_idx = g_emit(ib);
+    }
     for (int c = n->first; c >= 0; c = gd[c].next) {
         if (g_inline_node(c, &st, in, ctx, mylink, depth + 1)) {
             /* nested block: flush a newline and continue after it is ignored here */
             g_inl_break(in);
         }
+    }
+    if (ibg_idx >= 0) {
+        int minx = 30000, miny = 30000, maxx = -30000, maxy = -30000;
+        for (int i = ibg_idx + 1; i < g_items_n; i++) {
+            struct g_item *ci = &g_items[i];
+            if (ci->h <= 0 || ci->w <= 0) continue;
+            if (ci->type == GI_SHADOW || ci->type == GI_BORDER) continue;
+            if (ci->x < minx) minx = ci->x;
+            if (ci->y < miny) miny = ci->y;
+            if (ci->x + ci->w > maxx) maxx = ci->x + ci->w;
+            if (ci->y + ci->h > maxy) maxy = ci->y + ci->h;
+        }
+        if (maxx > minx && maxy > miny)
+            g_emit_bg_border(ibg_idx, minx, miny, maxx - minx, maxy - miny, &st);
+        else
+            g_items[ibg_idx].h = 0;
     }
     return 0;
 }
@@ -3870,7 +3980,9 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
                 it.w = (int16_t)cwid; it.h = (int16_t)row_h; it.color = cst.bg;
                 it.radius = (uint8_t)cst.radius;
                 int ci = g_emit(it);
-                g_bgimg_apply(ci, xx, cy, cwid, row_h, &cst);
+                if (!g_bgimg_apply(ci, xx, cy, cwid, row_h, &cst) && ci >= 0 &&
+                    cst.bg_img > 0 && !cst.has_bg && !cst.has_grad)
+                    g_items[ci].h = 0;   /* image pending, no colour fallback */
             }
             if (!g_dry && cst.has_border && cst.border_w > 0) {
                 struct g_item bd = {0};
@@ -5338,11 +5450,16 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
             if (dw <= 0 || dh <= 0 || iw <= 0 || ih <= 0) break;
             int tx = (it->flags & 0x40) != 0, ty = (it->flags & 0x80) != 0;
             int ox2 = (int)(int16_t)it->off, oy2 = (int)(int16_t)it->len;
+            int rad = it->radius;
+            if (rad > dw / 2) rad = dw / 2;
+            if (rad > dh / 2) rad = dh / 2;
             for (int yy = 0; yy < dh; yy++) {
                 int iy = yy - oy2;
                 if (ty) { iy %= ih; if (iy < 0) iy += ih; }
                 else if (iy < 0 || iy >= ih) continue;
-                for (int xx = 0; xx < dw; xx++) {
+                int lo = 0, hi = dw - 1;
+                if (rad > 0) gf_rr_span(dw, dh, rad, yy, &lo, &hi);
+                for (int xx = lo; xx <= hi; xx++) {
                     int ix = xx - ox2;
                     if (tx) { ix %= iw; if (ix < 0) ix += iw; }
                     else if (ix < 0 || ix >= iw) continue;
@@ -5368,11 +5485,16 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
                 }
             }
         }
+        int rad = it->radius;
+        if (rad > dw / 2) rad = dw / 2;
+        if (rad > dh / 2) rad = dh / 2;
         for (int yy = 0; yy < dh; yy++) {
             int sy = sy0 + (sh2 > 0 && dh > 0 ? yy * sh2 / dh : 0);
             if (sy < 0) sy = 0;
             if (sy >= g->h) sy = g->h - 1;
-            for (int xx = 0; xx < dw; xx++) {
+            int lo = 0, hi = dw - 1;
+            if (rad > 0) gf_rr_span(dw, dh, rad, yy, &lo, &hi);
+            for (int xx = lo; xx <= hi; xx++) {
                 int sx = sx0 + (sw2 > 0 && dw > 0 ? xx * sw2 / dw : 0);
                 if (sx < 0) sx = 0;
                 if (sx >= g->w) sx = g->w - 1;

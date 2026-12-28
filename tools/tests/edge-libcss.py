@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Passerelle libcss : min-height, z-index, list-style, monospace, bordures (lot 0.1.669).
+"""Passerelle libcss : styles calcules + images de fond (lot 0.1.670).
 
     python3 tools/tests/edge-libcss.py [iso]
 
@@ -9,19 +9,25 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py
   - ul.plain : list-style-type:none (feuille externe, herite par les <li>) ;
   - .mono : font-family:"Consolas","Courier New",monospace ;
   - .stack : position:relative + z-index:5 / z-index:1 sur deux enfants absolus ;
-  - .card : border-bottom:3px solid (aucune bordure sur les autres cotes).
+  - .card : border-bottom:3px solid (aucune bordure sur les autres cotes) ;
+  - .pct : image de fond repete, background-position:50% 100% (feuille externe) ;
+  - .round : border-radius:20px + background-size:cover (image rognee aux coins) ;
+  - td.tcell : image de fond sur une cellule de tableau (feuille externe).
 Attend le journal
-`browser: gfx modern ... css=libcss sheets=3 ... h=<hauteur>` avec h >= 400 :
-sans le min-height venu de libcss la page ferait environ 180 px.
+`browser: gfx modern ... css=libcss sheets=3 ... h=<hauteur> ... bgimg=3`
+avec h >= 400 (sans le min-height venu de libcss la page ferait environ
+180 px) et `gfx: image ok 32x32 http://10.0.2.2:8081/bg.png`.
 Capture reelle : captures/edge-libcss.png ; journal /tmp/wc-edgelibcss.log.
 """
 import importlib.util
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -30,6 +36,20 @@ spec = importlib.util.spec_from_file_location(
     "qd", os.path.join(os.path.dirname(HERE), "qemu", "qemu-desktop.py"))
 qd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(qd)
+
+
+def solid_png(w, h, rgb):
+    """Build a valid 8-bit RGB PNG (solid colour) without external modules."""
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data +
+                struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff))
+
+    return (b"\x89PNG\r\n\x1a\n" +
+            chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
 
 PAGE = """<html><head><title>Page libcss</title>
 <link rel="stylesheet" href="/app.css">
@@ -45,6 +65,9 @@ h1{font-size:18px;color:#0f172a}
   <div class="below">z-index 1</div>
 </div>
 <div class="card">bordure basse 3 px</div>
+<div class="pct">fond 50% 100%</div>
+<div class="round">fond coins arrondis</div>
+<table><tr><td class="tcell">cellule fond</td></tr></table>
 </body></html>"""
 
 SHEET = """.spacer { min-height: 420px; }
@@ -57,6 +80,15 @@ ul.plain { list-style-type: none; margin: 0; padding-left: 0; }
   background-color: #d97706; width: 150px; height: 20px; }
 .card { border-bottom: 3px solid #065f46; background-color: #ffffff;
   padding: 4px; margin-top: 8px; }
+.pct { width: 160px; height: 32px; margin-top: 8px; background-color: #ffffff;
+  color: #111827; background-image: url("/bg.png"); background-repeat: repeat;
+  background-position: 50% 100%; }
+.round { width: 72px; height: 72px; margin-top: 8px; border-radius: 20px;
+  overflow: hidden; background-color: #0f6cbd; color: #ffffff;
+  background-image: url("/bg.png"); background-size: cover; }
+table { border-collapse: collapse; margin-top: 8px; }
+.tcell { width: 120px; height: 32px; background-color: #dbeafe; color: #111827;
+  background-image: url("/bg.png"); background-size: cover; }
 """
 
 
@@ -67,6 +99,8 @@ def main():
         fh.write(PAGE)
     with open(os.path.join(webdir, "app.css"), "w") as fh:
         fh.write(SHEET)
+    with open(os.path.join(webdir, "bg.png"), "wb") as fh:
+        fh.write(solid_png(32, 32, (37, 99, 235)))
     web = subprocess.Popen(
         [sys.executable, os.path.join(os.path.dirname(HERE), "net", "wcweb.py"),
          "8081", webdir],
@@ -81,20 +115,27 @@ def main():
         mark = qd._log_size(log)
         qd._ui_term_type(mon, W, H, "browser http://10.0.2.2:8081/css.html\n")
         qd._settings_wait_after(log, mark, r"browser: title Page libcss", 90)
-        pat = r"browser: gfx modern .* items=\d+ h=(\d+) [^\n]*css=libcss sheets=([3-9]\d*)"
+        qd._settings_wait_after(
+            log, mark,
+            r"gfx: image ok 32x32 http://10\.0\.2\.2:8081/bg\.png", 40)
+        pat = (r"browser: gfx modern .* items=\d+ h=(\d+) [^\n]*"
+               r"css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)")
         _, m = qd._settings_wait_after(log, mark, pat, 60)
-        h, sheets = int(m.group(1)), int(m.group(2))
+        h, sheets, nbg = int(m.group(1)), int(m.group(2)), int(m.group(3))
         deadline = time.time() + 30
-        while h < 400 and time.time() < deadline:
+        while (h < 400 or nbg != 3) and time.time() < deadline:
             time.sleep(1.0)
             _, m = qd._settings_wait_after(log, mark, pat, 5)
-            h, sheets = int(m.group(1)), int(m.group(2))
+            h, sheets, nbg = int(m.group(1)), int(m.group(2)), int(m.group(3))
         if h < 400:
             raise SystemExit("edge-libcss: expected page height >= 400, got %d" % h)
+        if nbg != 3:
+            raise SystemExit("edge-libcss: expected 3 background images, got %d" % nbg)
         time.sleep(0.8)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "edge-libcss.png"))
-        print("    ok: edge-libcss -> css=libcss sheets=%d h=%d" % (sheets, h))
+        print("    ok: edge-libcss -> css=libcss sheets=%d h=%d bgimg=%d"
+              % (sheets, h, nbg))
     finally:
         qd._wc_close(proc, mon)
         try:

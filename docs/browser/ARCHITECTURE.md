@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.669 (passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.670 (finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -263,6 +263,24 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   le peintre `GI_IMG` repete alors l'image a sa taille naturelle, rognee au
   cadre. En `contain`, `background-position` ancre l'image (left/right,
   top/bottom), `center` ou absent centre.
-- Limites : positions en pourcentage non resolues, image non rogree aux
-  coins arrondis, pas de `data:`/`about:`, elements bloc / cellules de
-  tableau / enfants flex et grid uniquement.
+- Finitions (0.1.670) : `g_parse_bg_pos()` lit les pourcentages (bits 2/3
+  de `bg_pos`, valeur dans `bg_px`/`bg_py`) et les ancrages decales
+  (`right 10px bottom 5px` -> `GBG_POS_END` + `bg_ox`/`bg_oy`), et sert
+  aussi au raccourci `background`. `g_bg_pos_x()`/`g_bg_pos_y()` resoluent
+  l'axe pour une boite et une image donnees (mosaique et `contain`).
+  `g_bgimg_apply()` copie `st->radius` dans `item.radius` quand l'image
+  remplit la boite (`dw == w && dh == h`) ; le peintre `GI_IMG` restreint
+  alors chaque ligne a `[lo, hi]` donne par `gf_rr_span()` (mosaique et
+  image etiree). `g_inline_node()` emet un `GI_FILL` de fond avant les
+  enfants quand `st.bg_img > 0`, puis `g_emit_bg_border()` le remplit sur
+  la boite englobante des items emis (un rectangle par fragment en ligne) ;
+  `g_emit_text_run()` saute ses rectangles de couleur par mot dans ce cas.
+  Cellules de tableau : le chemin `g_bgimg_apply()` existant est complete
+  (repli transparent quand il n'y a ni couleur ni degrade) et couvert par
+  `edge-bgimage.py` (`td.cell`) et `edge-libcss.py` (`td.tcell`).
+- Limites : un fragment en ligne qui passe a la ligne peint un seul
+  rectangle englobant (pas un par ligne), pas de `data:`/`about:`, elements
+  bloc / fragments en ligne / cellules de tableau / enfants flex et grid
+  uniquement ; `@font-face` reconnu et compte (`fontface=N`) mais aucun
+  telechargement ni rasterisation d'outline TrueType/WOFF (le systeme n'a
+  que des polices bitmap internes `gf_fonts`).
