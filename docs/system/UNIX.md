@@ -595,15 +595,37 @@ New Unix tools added by the Unix base:
   prints commands without running them; the first non-dot target is the
   default. Exit status is 0 on success, 1 on a parse/build error and 2 for a
   bad invocation or missing makefile. Engine: `src/user/make_core.h`; CLI/VFS
-  side: `src/user/make.c`. Limits: Makefile up to 32 KiB, fixed pools of 32
-  targets / 24 variables / 8 prerequisites / 8 recipe lines per target; no
-  pattern rules (`%.o`), functions, conditionals, `include`, grouped targets
-  or parallel jobs; timestamps have one-second resolution. Host test:
-  `tests/cxx/make_test.c` (`make test-cxx`) checks parsing, variables,
-  automatic variables, `.PHONY`, timestamp rebuilds, cycles, failures,
-  dry-run and syntax errors, and writes a real two-file C project to a temp
-  directory, builds it with host gcc through `/bin/sh`, checks the built
-  binary, an incremental rebuild and `clean`.
+  side: `src/user/make.c`. Limits: Makefile up to 32 KiB, fixed pools of 40
+  targets / 12 pattern rules / 24 variables / 8 prerequisites / 8 recipe
+  lines per target; no parallel jobs; timestamps have one-second resolution.
+  Host test: `tests/cxx/make_test.c` (`make test-cxx`) checks parsing,
+  variables, automatic variables, `.PHONY`, timestamp rebuilds, cycles,
+  failures, dry-run and syntax errors, and writes a real two-file C project
+  to a temp directory, builds it with host gcc through `/bin/sh`, checks the
+  built binary, an incremental rebuild and `clean`.
+
+  Lot 0.1.664 (issue #106) completes the make engine:
+  - pattern rules `%.o: %.c` with stem `%`, prerequisite substitution, `$*`,
+    implicit rule search for targets and prerequisites, chained rules up to
+    4 deep; an explicit rule always wins over a pattern rule;
+  - functions `$(subst)`, `$(patsubst)`, `$(strip)`, `$(findstring)`,
+    `$(filter)`, `$(filter-out)`, `$(sort)`, `$(words)`, `$(word)`,
+    `$(firstword)`, `$(lastword)`, `$(dir)`, `$(notdir)`, `$(suffix)`,
+    `$(basename)`, `$(addprefix)`, `$(addsuffix)`, `$(join)`,
+    `$(wildcard)` (host/VFS directory read callback), `$(if)`;
+  - conditionals `ifeq`/`ifneq` (parenthesised or quoted forms),
+    `ifdef`/`ifndef`, `else`, `endif`, nested up to 8 levels; false branches
+    skip recipes and rules;
+  - `include FILE...` read through the host/VFS read callback (4 KiB per
+    file, depth 3, recursive include rejected); `-include` ignores a missing
+    file; a missing `include` file is a line error;
+  - grouped targets `a b &: deps`: one recipe run builds all members
+    (`$@` is the member that triggered the build).
+  Not supported: `$(shell)`, `$(call)`, `$(eval)`, order-only prerequisites,
+  recipes inside conditionals, parallel jobs. The host test now runs 82
+  checks (pattern rules, chaining, all functions, conditionals, include,
+  wildcard, grouped targets, plus a real gcc project using `include`,
+  `ifeq`, `$(wildcard)`, `$(patsubst)` and a `%.o: %.c` rule).
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
