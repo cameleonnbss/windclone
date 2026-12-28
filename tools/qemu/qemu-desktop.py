@@ -21512,6 +21512,154 @@ def run_accounts_scenario(iso, shot=None):
     print("    ok: accounts -> nom affiche Alice, mauvais ancien mot de passe refuse clairement, nouveau mot de passe valable apres redemarrage")
 
 
+def run_paintedit_scenario(iso, shot=None):
+    """Paint: Retablir (touche j, bouton, Ctrl+Y), Rogner sur selection et
+    Retourner H/V (touches et boutons), avec verification par pipette et
+    sauvegarde/reouverture PNG."""
+    disk = _fresh_disk("paintedit")
+    log, monp, qmpp = ("/tmp/wc-paintedit.log", "/tmp/wc-paintedit-mon", "/tmp/wc-paintedit-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "paint", r"wm: paint opened via shell")
+        _settings_wait(log, r"paint: opened", 20)
+        time.sleep(0.4)
+        # Canvas origin at 100%: (310,236). Red vertical line x=100, y=20..60.
+        mark = _log_size(log)
+        mon.type_text("c")
+        _settings_wait_after(log, mark, r"paint: color 1", 20)
+        mark = _log_size(log)
+        mon.drag(410, 256, 0, 40)
+        _settings_wait_after(log, mark, r"paint: stroke [1-9]\d* pixels", 20)
+        # No undo yet: the Retablir status-bar button refuses (redo empty).
+        mark = _log_size(log)
+        mon.click(545, 557)
+        _settings_wait_after(log, mark, r"paint: redo empty", 20)
+        # Undo then redo with the keyboard (u, j): red is back at (100,40).
+        mark = _log_size(log)
+        mon.type_text("u")
+        _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
+        mark = _log_size(log)
+        mon.type_text("j")
+        _settings_wait_after(log, mark, r"paint: redo remaining 0", 20)
+        _settings_wait_after(log, mark, r"paint: redo 0 left", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(410, 276)
+        _settings_wait_after(log, mark, r"paint: pipette 100,40 color=ff0000", 20)
+        # Undo then click the Retablir button (545,557): red is back again.
+        mark = _log_size(log)
+        mon.type_text("u")
+        _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
+        mark = _log_size(log)
+        mon.click(545, 557)
+        _settings_wait_after(log, mark, r"paint: redo remaining 0", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(410, 276)
+        _settings_wait_after(log, mark, r"paint: pipette 100,40 color=ff0000", 20)
+        # Undo then Ctrl+Y redo.
+        mark = _log_size(log)
+        mon.type_text("u")
+        _settings_wait_after(log, mark, r"paint: undo remaining 0", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-y")
+        _settings_wait_after(log, mark, r"paint: redo remaining 0", 20)
+        # Select (60,40)-(160,120) = 101x81 then Rogner status-bar button (725,557).
+        mark = _log_size(log)
+        mon.type_text("6")
+        _settings_wait_after(log, mark, r"paint: tool select", 20)
+        mark = _log_size(log)
+        mon.drag(310 + 60, 236 + 40, 100, 80)
+        _settings_wait_after(log, mark, r"paint: select 101x81 at 60,40", 20)
+        mark = _log_size(log)
+        mon.click(725, 557)
+        _settings_wait_after(log, mark, r"paint: crop 101x81 at 60,40", 20)
+        _settings_wait_after(log, mark, r"paint: image size 101x81", 20)
+        time.sleep(0.4)
+        # Cropped canvas origin: 320x240 -> 101x81 at (419,316).
+        # The line is now at x=40, y=0..20: pipette proves the shift.
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(419 + 40, 316 + 10)
+        _settings_wait_after(log, mark, r"paint: pipette 40,10 color=ff0000", 20)
+        # Flip H with the keyboard (h): line moves to x=60, same y.
+        mark = _log_size(log)
+        mon.type_text("h")
+        _settings_wait_after(log, mark, r"paint: flip horizontal", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(419 + 60, 316 + 10)
+        _settings_wait_after(log, mark, r"paint: pipette 60,10 color=ff0000", 20)
+        # Flip V with the Retour V button (667,557): line moves to y=60..80.
+        mark = _log_size(log)
+        mon.click(667, 557)
+        _settings_wait_after(log, mark, r"paint: flip vertical", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(419 + 60, 316 + 70)
+        _settings_wait_after(log, mark, r"paint: pipette 60,70 color=ff0000", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(419 + 60, 316 + 10)
+        _settings_wait_after(log, mark, r"paint: pipette 60,10 color=ffffff", 20)
+        # Flip H with the Retour H button (606,557): line back to x=40, y=60..80.
+        mark = _log_size(log)
+        mon.click(606, 557)
+        _settings_wait_after(log, mark, r"paint: flip horizontal", 20)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(419 + 40, 316 + 70)
+        _settings_wait_after(log, mark, r"paint: pipette 40,70 color=ff0000", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-paintedit.png")
+        # Save PNG, reopen: the 101x81 cropped and flipped image persists.
+        mark = _log_size(log)
+        mon.type_text("s")
+        _settings_wait_after(log, mark, r"paint: save as \(type name, Enter\)", 20)
+        mon.type_text("/docs/rogne.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: saved docs/rogne\.png \(png\)", 20)
+        mark = _log_size(log)
+        mon.type_text("o")
+        _settings_wait_after(log, mark, r"paint: open dialog", 20)
+        mon.type_text("/docs/rogne.png")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"paint: loaded docs/rogne\.png", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.type_text("8")
+        _settings_wait_after(log, mark, r"paint: tool pipette", 20)
+        mark = _log_size(log)
+        mon.click(419 + 40, 316 + 70)
+        _settings_wait_after(log, mark, r"paint: pipette 40,70 color=ff0000", 20)
+        # No selection after reopen: Rogner refuses cleanly.
+        mark = _log_size(log)
+        mon.click(725, 557)
+        _settings_wait_after(log, mark, r"paint: crop empty", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-paintedit-reopen.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: paintedit -> Retablir (touche j, bouton, Ctrl+Y), Rogner 101x81 sur selection, Retourner H/V verifies par pipette, PNG relu apres sauvegarde")
+
+
 def run_paintselect_scenario(iso, shot=None):
     """Paint: rectangular selection moved across the canvas, and paint bucket
     fills a solid area. Pipette proves the moved pixels left the old spot."""
@@ -29723,6 +29871,7 @@ def main():
             ("powershell2", run_powershell2_scenario),
             ("notefind", run_notefind_scenario),
             ("paintools", run_paintools_scenario),
+            ("paintedit", run_paintedit_scenario),
             ("calchistory", run_calchistory_scenario),
             ("exkeys", run_exkeys_scenario),
             ("exkbd", run_exkbd_scenario),

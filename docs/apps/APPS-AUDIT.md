@@ -403,3 +403,45 @@ refusé, fermeture/réouverture avec mode et fonction restaurés. Scénarios
 Limites : pas de zoom au clavier sur une plage libre, pas de défilement de
 la grille ni de table de valeurs ; les fonctions sont celles du parseur
 existant (sin/cos/tan/log/ln/sqrt/pi/e, puissances entières).
+
+## Lot applis Windows 11 — Paint (0.1.657)
+
+Paint garde ses outils (pinceau, ligne, rectangle, ellipse, pot de peinture,
+gomme, sélection/déplacement, texte, pipette), sa palette, son annulation
+8 niveaux, son zoom 100/200/400 %, sa taille d'image et ses dialogues
+fichier, et gagne trois fonctions réelles :
+
+- **Rétablir (Redo)** : pile de rétablissement de 8 niveaux alimentée par
+  Annuler (les pixels et les dimensions d'image sont mémorisés) ; toute
+  nouvelle modification vide la branche rétablir. Touche `j` ou `Ctrl+Y`
+  (code 25), ou bouton « Retablir » dans la barre d'état. Journaux
+  `paint: redo remaining N`, `paint: redo N left`, `paint: redo empty`.
+- **Rogner sur sélection** : bouton « Rogner » (ou touche `g`) qui remplace
+  l'image par la zone sélectionnée (coordonnées bornées à l'image), efface la
+  sélection et journalise `paint: crop LxH at X,Y`, `paint: image size LxH`,
+  `paint: changed` ; sans sélection, `paint: crop empty`.
+- **Retourner H/V** : bouton « Retour H » (touche `h`) et bouton « Retour V »
+  (touche `p`) qui retournent réellement les pixels de l'image (miroir
+  horizontal ou vertical), journalisent `paint: flip horizontal` /
+  `paint: flip vertical`, `paint: changed`, et s'annulent comme toute
+  modification.
+- Correction liée : le décodeur PNG indexé lisait les lignes avec une largeur
+  fixe de 320 px au lieu de la largeur réelle de l'image ; il utilisait donc
+  mal tout PNG plus étroit (image rognée). Il lit maintenant une ligne =
+  octet de filtre + largeur réelle de l'image, pour les PNG indexés comme
+  RGB.
+
+Preuve QEMU : nouveau scénario `paintedit` (vert sur l'ISO 0.1.657) : trait
+rouge, `paint: redo empty` avant tout Annuler, Annuler/Rétablir par `j`,
+bouton Retablir et `Ctrl+Y`, pipette rouge ; sélection 101x81 rognée par le
+bouton Rogner (`paint: image size 101x81`), pipette 40,10 rouge (coordonnées
+décalées) ; Retour H par `h` (pipette 60,10 rouge), Retour V par le bouton
+(pipette 60,70 rouge, 60,10 blanche), Retour H par le bouton (pipette 40,70
+rouge) ; Enregistrer `/docs/rogne.png`, réouvrir, pipette 40,70 rouge ;
+Rogner sans sélection → `paint: crop empty`. Scénarios existants `paintools`,
+`paintselect`, `paintresize` et `paintclipresize` rejoués verts. Captures
+réelles : `captures/paint-retablir-rogner.png`,
+`captures/paint-rogne-relu.png`.
+Limites : les boutons d'action sont dans la barre d'état (la barre d'outils
+et la colonne d'outils sont pleines) ; Rogner n'a pas de poignées de
+redimensionnement de sélection ; Retourner H/V efface la sélection courante.

@@ -72,7 +72,11 @@ static int shape_x0, shape_y0;
 static uint32_t shape_backup[CW * CH];
 #define UNDO_MAX 8
 static uint32_t undo_buf[UNDO_MAX][CW * CH];
+static int undo_w[UNDO_MAX], undo_h[UNDO_MAX];
+static uint32_t redo_buf[UNDO_MAX][CW * CH];
+static int redo_w[UNDO_MAX], redo_h[UNDO_MAX];
 static int undo_n = 0;
+static int redo_n = 0;
 static uint32_t sample_color = 0;
 static int color_sampled = 0;
 static const uint32_t COLORS[8] = {
@@ -89,19 +93,47 @@ static const char *tool_name(int t) {
 }
 static void undo_push(void) {
     if (tool == 0 && eraser) { /* eraser stroke still gets an undo slot */ }
-    for (int i = 0; i < CW * CH; i++) undo_buf[undo_n % UNDO_MAX][i] = canvas[i];
+    int us = undo_n % UNDO_MAX;
+    for (int i = 0; i < CW * CH; i++) undo_buf[us][i] = canvas[i];
+    undo_w[us] = img_w; undo_h[us] = img_h;
     undo_n++;
     if (undo_n > 100000) undo_n = UNDO_MAX;
+    redo_n = 0;   /* a new edit discards the redo branch */
 }
 static void undo_apply(void) {
     if (undo_n <= 0) { serial_write("paint: undo empty\n"); return; }
+    int rs = redo_n % UNDO_MAX;
+    for (int i = 0; i < CW * CH; i++) redo_buf[rs][i] = canvas[i];
+    redo_w[rs] = img_w; redo_h[rs] = img_h;
+    redo_n++;
+    if (redo_n > 100000) redo_n = UNDO_MAX;
     undo_n--;
-    for (int i = 0; i < CW * CH; i++) canvas[i] = undo_buf[undo_n % UNDO_MAX][i];
+    int us = undo_n % UNDO_MAX;
+    for (int i = 0; i < CW * CH; i++) canvas[i] = undo_buf[us][i];
+    img_w = undo_w[us]; img_h = undo_h[us];
     serial_write("paint: undo remaining ");
     serial_write_dec((uint64_t)undo_n);
     serial_write("\n");
     serial_write("paint: undo " );
     serial_write_dec((uint64_t)undo_n);
+    serial_write(" left\n");
+}
+static void redo_apply(void) {
+    if (redo_n <= 0) { serial_write("paint: redo empty\n"); return; }
+    redo_n--;
+    int rs = redo_n % UNDO_MAX;
+    int us = undo_n % UNDO_MAX;
+    for (int i = 0; i < CW * CH; i++) undo_buf[us][i] = canvas[i];
+    undo_w[us] = img_w; undo_h[us] = img_h;
+    undo_n++;
+    if (undo_n > 100000) undo_n = UNDO_MAX;
+    for (int i = 0; i < CW * CH; i++) canvas[i] = redo_buf[rs][i];
+    img_w = redo_w[rs]; img_h = redo_h[rs];
+    serial_write("paint: redo remaining ");
+    serial_write_dec((uint64_t)redo_n);
+    serial_write("\n");
+    serial_write("paint: redo ");
+    serial_write_dec((uint64_t)redo_n);
     serial_write(" left\n");
 }
 static void flood_fill(int x, int y) {
@@ -176,6 +208,65 @@ static void img_clear_outside(void) {
     for (int y = 0; y < CH; y++)
         for (int x = 0; x < CW; x++)
             if (x >= img_w || y >= img_h) canvas[y * CW + x] = 0xFFFFFF;
+}
+
+/* Rogner sur la selection : la zone selectionnee devient toute l'image. */
+static void crop_to_selection(void)
+{
+    if (!clip_valid || clip_w <= 0 || clip_h <= 0) { serial_write("paint: crop empty\n"); return; }
+    int sx = clip_x0, sy = clip_y0, sw = clip_w, sh = clip_h;
+    if (sx < 0) { sw += sx; sx = 0; }
+    if (sy < 0) { sh += sy; sy = 0; }
+    if (sx + sw > img_w) sw = img_w - sx;
+    if (sy + sh > img_h) sh = img_h - sy;
+    if (sw <= 0 || sh <= 0) { serial_write("paint: crop empty\n"); return; }
+    undo_push();
+    for (int i = 0; i < CW * CH; i++) shape_backup[i] = 0xFFFFFF;
+    for (int y = 0; y < sh; y++)
+        for (int x = 0; x < sw; x++)
+            shape_backup[y * CW + x] = canvas[(sy + y) * CW + sx + x];
+    for (int i = 0; i < CW * CH; i++) canvas[i] = shape_backup[i];
+    img_w = sw; img_h = sh;
+    img_clear_outside();
+    clip_valid = 0; sel_dragging = 0; sel_moving = 0;
+    paint_dirty = 1;
+    serial_write("paint: crop ");
+    serial_write_dec((uint64_t)sw);
+    serial_write("x");
+    serial_write_dec((uint64_t)sh);
+    serial_write(" at ");
+    serial_write_dec((uint64_t)sx);
+    serial_write(",");
+    serial_write_dec((uint64_t)sy);
+    serial_write("\n");
+    serial_write("paint: image size ");
+    serial_write_dec((uint64_t)img_w);
+    serial_write("x");
+    serial_write_dec((uint64_t)img_h);
+    serial_write("\n");
+    serial_write("paint: changed\n");
+}
+
+/* Retourner l'image horizontalement ou verticalement. */
+static void flip_canvas(int horizontal)
+{
+    undo_push();
+    for (int i = 0; i < CW * CH; i++) shape_backup[i] = 0xFFFFFF;
+    if (horizontal) {
+        for (int y = 0; y < img_h; y++)
+            for (int x = 0; x < img_w; x++)
+                shape_backup[y * CW + x] = canvas[y * CW + (img_w - 1 - x)];
+    } else {
+        for (int y = 0; y < img_h; y++)
+            for (int x = 0; x < img_w; x++)
+                shape_backup[y * CW + x] = canvas[(img_h - 1 - y) * CW + x];
+    }
+    for (int i = 0; i < CW * CH; i++) canvas[i] = shape_backup[i];
+    img_clear_outside();
+    clip_valid = 0; sel_dragging = 0; sel_moving = 0;
+    paint_dirty = 1;
+    serial_write(horizontal ? "paint: flip horizontal\n" : "paint: flip vertical\n");
+    serial_write("paint: changed\n");
 }
 
 static void size_field_set(int f, int v) {
@@ -1063,27 +1154,27 @@ static void load_paint_path(const char *path) {
         if (h > CH) h = CH;
         img_w = w; img_h = h;
         if (ctype == 3) {
+            /* Each decoded row is one filter byte + w palette indices. */
             int pos = 0;
-            for (int y = 0; y < CH; y++) {
+            for (int y = 0; y < h; y++) {
                 if (pos >= got) break;
                 pos++;
-                for (int x = 0; x < CW; x++) {
+                for (int x = 0; x < w; x++) {
                     if (pos >= got) break;
                     int idx = png_raw[pos++];
-                    if (x < w && y < h && idx < pal_n)
+                    if (idx < pal_n)
                         canvas[y * CW + x] = ((uint32_t)pal[idx * 3] << 16) |
                                              ((uint32_t)pal[idx * 3 + 1] << 8) | pal[idx * 3 + 2];
                 }
             }
         } else {
             int pos = 0;
-            for (int y = 0; y < CH; y++) {
+            for (int y = 0; y < h; y++) {
                 if (pos >= got) break;
                 pos++;
-                for (int x = 0; x < CW && pos + 2 < got; x++) {
-                    if (x < w && y < h)
-                        canvas[y * CW + x] = ((uint32_t)png_raw[pos] << 16) |
-                                             ((uint32_t)png_raw[pos + 1] << 8) | png_raw[pos + 2];
+                for (int x = 0; x < w && pos + 2 < got; x++) {
+                    canvas[y * CW + x] = ((uint32_t)png_raw[pos] << 16) |
+                                         ((uint32_t)png_raw[pos + 1] << 8) | png_raw[pos + 2];
                     pos += 3;
                 }
             }
@@ -1332,6 +1423,7 @@ void paint_open(void) {
     sample_color = 0; color_sampled = 0;
     clip_valid = 0; sel_dragging = 0; sel_moving = 0; text_edit = 0; text_len = 0; text_buf[0] = '\0';
     undo_n = 0;
+    redo_n = 0;
     prev_x = -1; prev_y = -1; was_left = 0; stroke_pixels = 0; stroking = 0;
     esc_state = 0;
     paint_restore();
@@ -1545,6 +1637,10 @@ void paint_key(int ch) {
     if (ch == 3 || ch == 'y' || ch == 'Y') { sel_copy(); return; }
     if (ch == 22 || ch == 'v' || ch == 'V') { sel_paste(); return; }
     if (ch == 'u' || ch == 'U' || ch == 'z' || ch == 'Z') { undo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); return; }
+    if (ch == 25 || ch == 'j' || ch == 'J') { redo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); return; }
+    if (ch == 'h' || ch == 'H') { flip_canvas(1); return; }
+    if (ch == 'p' || ch == 'P') { flip_canvas(0); return; }
+    if (ch == 'g' || ch == 'G') { crop_to_selection(); return; }
     if (ch == 'n' || ch == 'N') { undo_push(); canvas_clear(); filename[0] = '\0'; filename_len = 0; has_file = 0; paint_dirty = 0; serial_write("paint: new\n"); return; }
     if (ch == 'o' || ch == 'O') { dlg_open(2, dlg_dir); return; }
     if (ch == 's' || ch == 'S') {
@@ -1832,6 +1928,23 @@ int paint_frame(int mx, int my, int left, int wx, int wy, int ww, int wh) {
         }
         was_left = left;
         return 1;
+    }
+
+    /* Status bar action buttons, right-aligned before the colour swatch:
+     * Retablir, Retour H, Retour V, Rogner. */
+    if (press && dialog == 0) {
+        static const int aw[4] = { 58, 58, 58, 52 };
+        int bx = wx + ww - 273, by = wy + wh - 20;
+        for (int i = 0; i < 4; i++) {
+            if (mx >= bx && mx < bx + aw[i] && my >= by && my < by + 17) {
+                if (i == 0) { redo_apply(); paint_dirty = 1; serial_write("paint: changed\n"); }
+                else if (i == 1) flip_canvas(1);
+                else if (i == 2) flip_canvas(0);
+                else crop_to_selection();
+                was_left = left; return 1;
+            }
+            bx += aw[i] + 3;
+        }
     }
 
     /* Bottom-left controls: image size dialog and zoom 100/200/400 %. */
@@ -2180,6 +2293,20 @@ void paint_draw(int x, int y, int w, int h) {
     gfx_fill(x, sy - 3, w, 23, P_TOOLBAR);
     w11_separator(x, sy - 3, w);
     gfx_text_ui(x + 12, sy + 2, status, P_MUTED);
+    {
+        static const char *const alab[4] = { "Retablir", "Retour H", "Retour V", "Rogner" };
+        static const int aw[4] = { 58, 58, 58, 52 };
+        int abx = x + w - 273, aby = y + h - 20;
+        for (int i = 0; i < 4; i++) {
+            int en = i == 0 ? redo_n > 0 : (i == 3 ? clip_valid : 1);
+            int hot = en && mx >= abx && mx < abx + aw[i] && my >= aby && my < aby + 17;
+            gfx_round_rect(abx, aby, aw[i], 17, 4, hot ? w11_hover() : P_BTN);
+            gfx_frame(abx, aby, aw[i], 17, P_EDGE);
+            int lw = gfx_text_ui_width(alab[i]);
+            gfx_text_ui(abx + (aw[i] - lw) / 2, aby + 2, alab[i], en ? P_INK : P_MUTED);
+            abx += aw[i] + 3;
+        }
+    }
     gfx_round_rect(x + w - 30, sy + 2, 14, 14, 3, cur_color());
     gfx_frame(x + w - 30, sy + 2, 14, 14, P_EDGE);
     (void)W;
