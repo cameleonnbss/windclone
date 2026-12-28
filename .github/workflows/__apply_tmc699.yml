@@ -1,0 +1,32 @@
+name: __apply_tmc699
+on: push
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: apply lot 0.1.699
+        run: |
+          set -e
+          curl -fsSL https://envs.sh/JX163KjL.gz -o /tmp/p.tgz
+          echo "f7563dce8a2e172f19704b8a96f461454d8b4e0267f47302d88d8c1bae3a29ec  /tmp/p.tgz" | sha256sum -c -
+          tar -xzf /tmp/p.tgz --strip-components=1
+          git add -A
+          git rm -f .github/workflows/__apply_tmc699.yml
+          printf '%s\n' \
+            "base unix 0.1.699: tar/cp/mv/install restaurent les dates (utimensat, fchmod), scenario QEMU utimes" \
+            "" \
+            "tar -xf restaure la date exacte avec utimensat (repertoires apres leurs enfants)," \
+            "-m/--touch garde la date courante (sens GNU tar), -p restaure les droits" \
+            "exacts avec fchmod. cp -p/-a garde les dates, mv/mv -p aussi, nouveau" \
+            "/bin/install [-p] [-m MODE], stat affiche Mtime:. Tests hotes (tar_tests.sh," \
+            "utimes_tests.sh) et scenario QEMU utimes." \
+            "" \
+            "Co-authored-by: Claude <noreply@anthropic.com>" \
+            "Co-Authored-By: Freebuff <noreply@freebuff.com>" > /tmp/msg
+          git -c user.name=Buffy -c user.email=cameleonbspro@gmail.com commit -q -F /tmp/msg
+          git push origin HEAD:freebuff/unix-tools-utime
