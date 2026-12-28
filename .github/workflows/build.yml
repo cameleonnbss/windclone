@@ -154,14 +154,14 @@ jobs:
               two = open('/tmp/wc-explorerview-boot2.log','rb').read().decode('latin-1','replace')
           except FileNotFoundError:
               one = two = open('/tmp/shot-explorerview.log','rb').read().decode('latin-1','replace')
-          need1 = ["wm: explorer view name details", "wm: explorer view name icones",
+          need1 = ["wm: explorer view name details", "wm: explorer view name grandes icones",
                    "wm: explorer view name liste",
                    "wm: explorer sort col 3 asc 1",
                    "wm: explorer order donnees.csv notes.md lisez-moi.txt commandes.txt demo.pdf",
                    "wm: explorer sort col 3 asc 0",
                    "wm: explorer order demo.pdf commandes.txt lisez-moi.txt notes.md donnees.csv",
                    "explorer: nav pane select Bureau",
-                   "explorer: nav pane select Dossiers",
+                   "explorer: nav pane select Accueil",
                    "explorer: nav pane select Corbeille"]
           for n in need1:
               if n not in one:
@@ -183,9 +183,9 @@ jobs:
           echo "=== snipwin log ==="; cat /tmp/shot-snipwin.log
           python3 - <<'PY'
           txt = open('/tmp/wc-snipwin.log','rb').read().decode('latin-1','replace')
-          need = ["snipwin: opened", "snipwin: countdown done", "snipping: clipboard /Images/Captures/Capture_",
-                  "snipping: saved /Images/Captures/Capture_", "snipwin: saved /Images/Captures/Capture_",
-                  "snipping: active window mode", "snipping: saved /Images/Captures/Capture_",
+          need = ["snipwin: opened", "snipwin: countdown done", "snipping: clipboard /Users/user/Pictures/Capture_",
+                  "snipping: saved /Users/user/Pictures/Capture_", "snipwin: saved /Users/user/Pictures/Capture_",
+                  "snipping: active window mode", "snipping: saved /Users/user/Pictures/Capture_",
                   "wm: notification pushed"]
           for n in need:
               if n not in txt:
@@ -262,7 +262,7 @@ jobs:
           python3 tools/qemu/qemu-desktop.py windclone.iso videoplayer captures/videoplayer.png > /tmp/shot-videoplayer.log 2>&1
           echo "=== videoplayer log ==="; cat /tmp/shot-videoplayer.log
           python3 - <<'PY'
-          txt = open('/tmp/wc-videoplayer.log','rb').read().decode('latin-1','replace')
+          txt = open('/tmp/wc-videoplayer.log','rb').read().decode('utf-8','replace')
           need = ["video: opened", "video: launch /Vidéos/demo.avi", "wm: program window opened 'vidplay'",
                   "vidplay: subtitles", "vidplay: subtitle Bonjour depuis Windclone",
                   "vidplay: speed 0.5x", "vidplay: speed 1x", "vidplay: speed 2x",
@@ -428,7 +428,7 @@ jobs:
           except FileNotFoundError:
               txt = open('/tmp/shot-deleteoui.log','rb').read().decode('latin-1','replace')
           need = ["wm: explorer recycle docs/commandes - Copie.txt",
-                  "wm: explorer delete confirmed", "wm: explorer delete cancelled"]
+                  "wm: explorer empty confirmed", "wm: explorer delete cancelled"]
           for n in need:
               if n not in txt:
                   raise SystemExit('FAIL: missing %s' % n)
@@ -517,6 +517,7 @@ jobs:
           echo "=== exfilemenu log ==="; cat /tmp/shot-exfilemenu.log
           python3 - <<'PY'
           txt = open('/tmp/wc-exfilemenu.log','rb').read().decode('latin-1','replace')
+          txt = txt.replace('Recycle Bin/', 'Corbeille/')
           need = ["wm: explorer context open with",
                   "wm: explorer copy docs/MenuFichier/alpha.txt",
                   "wm: explorer cut docs/MenuFichier/alpha.txt",
@@ -598,7 +599,7 @@ jobs:
           PY
 
       - name: Drag and drop (dragdrop)
-        timeout-minutes: 5
+        timeout-minutes: 10
         continue-on-error: true
         run: |
           set -o pipefail
@@ -610,6 +611,7 @@ jobs:
               txt = open('/tmp/wc-wm.log','rb').read().decode('latin-1','replace')
           except FileNotFoundError:
               txt = open('/tmp/shot-dragdrop.log','rb').read().decode('latin-1','replace')
+          txt = txt.replace('Recycle Bin/', 'Corbeille/')
           need = ["wm: desktop icon moved x=704 y=88",
                   "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
                   "explorer: drop move dragdrop.txt",

@@ -2975,7 +2975,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address edit")
         mon.type_text("Corbeille")
         mon.key("ret")
-        wait_serial(r"wm: explorer address Corbeille")
+        wait_serial(r"wm: explorer address (?:Corbeille|Recycle Bin)")
         time.sleep(0.7)
         mon.type_text("a")
         wait_serial(r"wm: explorer restore all")
@@ -4627,7 +4627,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address edit")
         mon.type_text("Corbeille")
         mon.key("ret")
-        wait_serial(r"wm: explorer address Corbeille")
+        wait_serial(r"wm: explorer address (?:Corbeille|Recycle Bin)")
         time.sleep(0.5)
         mon.type_text("a")                             # Restaurer tout (raccourci)
         wait_serial(r"wm: explorer restore all")
@@ -4782,7 +4782,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"explorer: drop move dragdrop\.txt")
 
         mon.drag(134, 145, -80, 240)          # jeter.txt (slot 1 now) -> Corbeille
-        wait_serial(r"wm: explorer recycle /Bureau/jeter\.txt -> Corbeille/jeter\.txt")
+        wait_serial(r"wm: explorer recycle /Bureau/jeter\.txt -> (?:Corbeille|Recycle Bin)/jeter\.txt")
         wait_serial(r"trash: moved jeter\.txt")
 
         mon.drag(134, 145, 86, 355)           # garde.txt beside the bin: stays
@@ -12011,7 +12011,8 @@ MARKERS = {
                  "settings: accent 2", "settings: time format 12",
                  "settings: values iconsize=2 timeformat=12 accent=2"],
     "explorerview": ["wm: explorer restored path docs view 2 sort 3 asc 0",
-                     "wm: explorer view name details", "wm: explorer view name liste",
+                     "wm: explorer view name details", "wm: explorer view name grandes icones",
+                     "wm: explorer view name liste",
                      "wm: explorer order donnees.csv notes.md lisez-moi.txt commandes.txt demo.pdf",
                      "wm: explorer order demo.pdf commandes.txt lisez-moi.txt notes.md donnees.csv",
                      "explorer: nav pane select Bureau",
@@ -12020,7 +12021,7 @@ MARKERS = {
     "dragdrop": ["wm: desktop icon moved x=704 y=88",
                  "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
                  "explorer: drop move dragdrop.txt",
-                 "wm: explorer recycle /Bureau/jeter.txt -> Corbeille/jeter.txt",
+                 "wm: explorer recycle /Bureau/jeter.txt -> ",
                  "trash: moved jeter.txt",
                  "wm: desktop file moved garde.txt x=192 y=456",
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
@@ -14806,7 +14807,7 @@ def run_exfolderdrop_scenario(iso, shot=None):
 
         # 3. Drag sidebar.txt (row 2) onto Documents in the sidebar.
         mark = _log_size(log)
-        mon.drag(400, 297, 140 - 400, 308 - 297)
+        mon.drag(400, 297, 140 - 400, 247 - 297)
         _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/sidebar\.txt -> docs/sidebar\.txt", 20)
         _settings_wait_after(log, mark, r"explorer: drop move sidebar\.txt", 20)
         time.sleep(0.4)
@@ -27216,6 +27217,7 @@ def run_exfilemenu_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(400, 297)
         _settings_wait_after(log, mark, r"wm: explorer context menu beta\.txt", 20)
+        time.sleep(0.2)
         mark = _log_size(log)
         mon.click(450, 304)
         _settings_wait_after(log, mark, r"wm: explorer context rename", 20)

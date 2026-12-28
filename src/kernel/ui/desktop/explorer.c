@@ -628,7 +628,19 @@ static void ex_display_path(const char *path, char *out, int cap)
     }
     const char *tail = path;
     out[o++] = 'C'; out[o++] = ':'; out[o++] = '\\';
-    for (int i = 0; i < EX_ALIAS_N; i++) {
+    /* The Recycle Bin folder follows the active language; show it with the
+     * Windows spelling whatever the localized folder name is. */
+    {
+        const char *bin = tr("recycle_bin");
+        int bl = ex_len(bin);
+        if (bl > 0 && ex_ci_prefix(path, bin) &&
+            (path[bl] == '\0' || path[bl] == '/')) {
+            const char *w = "$Recycle.Bin";
+            while (*w && o < cap - 1) out[o++] = *w++;
+            tail = path + bl;
+        }
+    }
+    for (int i = 0; i < EX_ALIAS_N && tail == path; i++) {
         int l = ex_len(ex_aliases[i].flat);
         if (ex_ci_prefix(path, ex_aliases[i].flat) &&
             (path[l] == '\0' || path[l] == '/')) {
@@ -723,6 +735,24 @@ static int ex_parse_path(const char *in, char *out, int cap)
             ex_copy(out, cap, ex_aliases[i].flat);
             ex_copy(out + ex_len(out), cap - ex_len(out) - 1, norm + l);
             return 0;
+        }
+    }
+    /* Recycle Bin: accept its Windows name, its English name and the
+     * historic French name, all mapped to the localized store folder. */
+    {
+        static const char *const binnames[3] = { "Corbeille", "Recycle Bin", "$Recycle.Bin" };
+        const char *bin = tr("recycle_bin");
+        for (int i = 0; i < 3; i++) {
+            int l = ex_len(binnames[i]);
+            if (ex_ci_prefix(norm, binnames[i]) &&
+                (norm[l] == '\0' || norm[l] == '/')) {
+                int o = 0;
+                while (bin[o] && o < cap - 1) { out[o] = bin[o]; o++; }
+                const char *r = norm + l;
+                while (*r && o < cap - 1) out[o++] = *r++;
+                out[o] = '\0';
+                return 0;
+            }
         }
     }
     /* Also accept any user name under Utilisateurs/. */
