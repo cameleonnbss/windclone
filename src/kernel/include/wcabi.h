@@ -444,6 +444,9 @@ struct wc_stat {
     uint32_t uid;                   /* owner uid (chown)                      */
     uint32_t gid;                   /* owner gid (chown)                      */
     uint64_t atime;                 /* last access time (Unix seconds)        */
+    uint64_t ino;                   /* file identity (0 when not exposed)     */
+    uint32_t nlink;                 /* hard-link count (0 when unknown)       */
+    uint32_t reserved;              /* keep the layout 8-byte aligned         */
 };
 
 /* File system counters filled by SYS_STATFS (statfs).  Mirrors the fields of

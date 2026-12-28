@@ -52,6 +52,8 @@ static void host_store_stat(const struct stat *st, struct wc_stat *out)
     out->mode = (uint32_t)st->st_mode;
     out->uid = (uint32_t)st->st_uid;
     out->gid = (uint32_t)st->st_gid;
+    out->ino = (uint64_t)st->st_ino;
+    out->nlink = (uint32_t)st->st_nlink;
     if (S_ISDIR(st->st_mode))
         out->type = WC_ENTRY_DIR;
     else if (S_ISLNK(st->st_mode))
@@ -387,6 +389,10 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return ftruncate((int)a0, (off_t)a1) < 0 ? neg_errno() : 0;
     case SYS_FSTAT:
         return host_fd_stat((int)a0, (struct wc_stat *)a1);
+    case SYS_GETUID:
+        return (long)getuid();
+    case SYS_GETGID:
+        return (long)getgid();
     case SYS_SCHED_YIELD:
         return 0;
     case SYS_TICKS:

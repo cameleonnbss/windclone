@@ -17,6 +17,8 @@ check() {
 }
 sm() { stat "$1" | grep 'Mtime:' | cut -d: -f2 | tr -d ' '; }
 pm() { stat "$1" | grep 'Mode:' | cut -d: -f2 | tr -d ' '; }
+uid_of() { stat "$1" | grep 'Uid:' | cut -d: -f2 | cut -d' ' -f2; }
+gid_of() { stat "$1" | grep 'Uid:' | cut -d: -f3 | tr -d ' '; }
 OLD=1577934245
 rm -rf /tmp/utd
 mkdir -p /tmp/utd/src
@@ -98,6 +100,67 @@ if [ "$m" != "$OLD" ]; then r=now; else r=old; fi
 check install_new_mtime_fresh "$r" now
 install -d -m 0750 /tmp/utd/idir
 check install_d_mode "$(pm /tmp/utd/idir)" "0750"
+
+# Hard links (0.1.705): type '1' in the archive, wc_link on extraction.
+rm -rf /tmp/utd/hl
+mkdir -p /tmp/utd/hl/src /tmp/utd/hl/out
+printf 'hardlink data\n' > /tmp/utd/hl/src/one.txt
+ln /tmp/utd/hl/src/one.txt /tmp/utd/hl/src/two.txt
+cd /tmp/utd/hl/src
+tar -cf /tmp/utd/hl/hl.tar one.txt two.txt
+check hardlink_create "$?" 0
+cd /
+tar -xf /tmp/utd/hl/hl.tar -C /tmp/utd/hl/out
+check hardlink_extract_rc "$?" 0
+check hardlink_content "$(cat /tmp/utd/hl/out/two.txt)" "hardlink data"
+printf 'more\n' >> /tmp/utd/hl/out/one.txt
+check hardlink_shared "$(grep -c more /tmp/utd/hl/out/two.txt)" 1
+
+# --exclude patterns on create, list and extract (0.1.705).
+rm -rf /tmp/utd/ex
+mkdir -p /tmp/utd/ex/src/build /tmp/utd/ex/out
+printf 'a\n' > /tmp/utd/ex/src/a.o
+printf 'keep\n' > /tmp/utd/ex/src/keep.c
+printf 'x\n' > /tmp/utd/ex/src/build/x.c
+cd /tmp/utd/ex/src
+tar -cf /tmp/utd/ex/noo.tar --exclude '*.o' a.o keep.c build
+check exclude_create "$?" 0
+out=$(tar -tf /tmp/utd/ex/noo.tar | tr '\n' ',')
+check exclude_glob "$out" "keep.c,build/,build/x.c,"
+tar -cf /tmp/utd/ex/nob.tar --exclude 'build/*' a.o keep.c build
+out=$(tar -tf /tmp/utd/ex/nob.tar | tr '\n' ',')
+check exclude_prefix "$out" "a.o,keep.c,build/,"
+cd /
+tar -xf /tmp/utd/ex/noo.tar --exclude '*.o' -C /tmp/utd/ex/out
+check exclude_extract_rc "$?" 0
+if [ -f /tmp/utd/ex/out/a.o ]; then r=present; else r=absent; fi
+check exclude_extract_skipped "$r" absent
+check exclude_extract_kept "$(cat /tmp/utd/ex/out/keep.c)" "keep"
+
+# -C DIR changes directory before extraction (0.1.705).
+rm -rf /tmp/utd/cdir
+mkdir -p /tmp/utd/cdir
+cd /tmp/utd/src
+tar -cf /tmp/utd/c.tar dated.txt
+cd /
+tar -xf /tmp/utd/c.tar -C /tmp/utd/cdir
+check dash_C_extract_rc "$?" 0
+check dash_C_extract_file "$(cat /tmp/utd/cdir/dated.txt)" "dated content"
+
+# -p restores uid/gid with fchown when root (0.1.705).
+rm -rf /tmp/utd/own
+mkdir -p /tmp/utd/own/src /tmp/utd/own/out
+printf 'owned\n' > /tmp/utd/own/src/f.txt
+chown 1234:5678 /tmp/utd/own/src/f.txt
+check owner_setup "$?" 0
+cd /tmp/utd/own/src
+tar -cf /tmp/utd/own/own.tar f.txt
+check owner_create "$?" 0
+cd /
+tar -xpf /tmp/utd/own/own.tar -C /tmp/utd/own/out
+check owner_extract_rc "$?" 0
+check owner_uid "$(uid_of /tmp/utd/own/out/f.txt)" 1234
+check owner_gid "$(gid_of /tmp/utd/own/out/f.txt)" 5678
 
 if [ $bad = 0 ]; then
     echo "utimes: ALL OK ($ok checks)"

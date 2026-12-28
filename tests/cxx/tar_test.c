@@ -117,6 +117,16 @@ int main(void)
     check(tar_safe_name("", safe, (int)sizeof safe) == -1, "reject-empty");
     check(tar_safe_name("/", safe, (int)sizeof safe) == -1, "reject-root");
 
+    /* Simple --exclude patterns. */
+    check(tar_match_pattern("*.o", "a.o") == 1, "pat-star-suffix");
+    check(tar_match_pattern("*.o", "dir/a.o") == 1, "pat-star-slash");
+    check(tar_match_pattern("*.o", "a.c") == 0, "pat-star-miss");
+    check(tar_match_pattern("build/*", "build/x") == 1, "pat-prefix");
+    check(tar_match_pattern("build/*", "other/x") == 0, "pat-prefix-miss");
+    check(tar_match_pattern("a?c", "abc") == 1, "pat-question");
+    check(tar_match_pattern("a?c", "ac") == 0, "pat-question-miss");
+    check(tar_match_pattern("exact", "exact") == 1, "pat-exact");
+
     /* Mode string for tar -tv. */
     char ms[11];
     tar_mode_string(0755, '0', ms);
@@ -125,6 +135,8 @@ int main(void)
     check(strcmp(ms, "drwx------") == 0, "mode-string-dir");
     tar_mode_string(0777, '2', ms);
     check(strcmp(ms, "lrwxrwxrwx") == 0, "mode-string-link");
+    tar_mode_string(0644, '1', ms);
+    check(strcmp(ms, "-rw-r--r--") == 0, "mode-string-hardlink");
 
     if (failures == 0) {
         printf("tar_host_test: %d checks, 0 failures\n", checks);
