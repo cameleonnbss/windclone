@@ -164,6 +164,9 @@ static struct surface term_bank[TERM_TAB_MAX];
 static struct surface term_other;          /* second split pane when open */
 static int  term_split_open;
 static int  term_split_left_active;        /* 1 when the left pane owns input */
+static int  term_split_pct = 50;           /* left pane width, percent */
+static int  term_split_dragging;           /* pointer holds the divider */
+static void term_dirty_all(void);
 static char term_titles[TERM_TAB_MAX][48];
 static int  term_profiles[TERM_TAB_MAX];   /* 0 cmd, 1 powershell, 2 custom */
 static int  term_tab_count = 1;
@@ -571,6 +574,7 @@ static void term_split_reset(void)
     term = term_other;
     term_split_open = 0;
     term_split_left_active = 0;
+    term_split_dragging = 0;
     input_len = 0; input_pos = 0; input[0] = '\0';
     hist_pos = -1;
     sel_active = 0; sel_drag = 0;
@@ -676,12 +680,27 @@ int shell_term_copy(void)
 
 int shell_term_split_open(void) { return term_split_open; }
 
+static int term_split_left_width(int width)
+{
+    int inner = width - 12;
+    if (inner < 80) inner = 80;
+    int lw = inner * term_split_pct / 100;
+    if (lw < 40) lw = 40;
+    if (lw > inner - 40) lw = inner - 40;
+    return lw;
+}
+
 int shell_term_split_click(int mx, int my, int x, int y, int width)
 {
     if (!term_split_open) return 0;
     if (width < 120) width = 120;
     if (my < y || my >= y + SHELL_ROWS * LINE_H + LINE_H + 8) return 0;
-    int half = (width - 12) / 2;
+    int half = term_split_left_width(width);
+    if (mx >= x + half - 2 && mx < x + half + 14) {
+        term_split_dragging = 1;
+        serial_write("shell: split drag start\n");
+        return 1;
+    }
     int want_left = mx < x + half + 6;
     if (want_left == term_split_left_active) return 0;
     struct surface tmp = term;
@@ -695,6 +714,41 @@ int shell_term_split_click(int mx, int my, int x, int y, int width)
     term_other.dirty = 1;
     serial_write(want_left ? "shell: split pane left\n" : "shell: split pane right\n");
     return 1;
+}
+
+int shell_term_split_mouse(int mx, int x, int width, int left)
+{
+    if (!term_split_dragging) return 0;
+    if (!left) {
+        term_split_dragging = 0;
+        serial_write("shell: split resized pct=");
+        serial_write_dec((uint64_t)term_split_pct);
+        serial_write("\n");
+        return 1;
+    }
+    if (width < 120) width = 120;
+    int inner = width - 12;
+    if (inner < 80) inner = 80;
+    int off = mx - x - 6;
+    if (off < 0) off = 0;
+    if (off > inner) off = inner;
+    int pct = off * 100 / inner;
+    if (pct < 15) pct = 15;
+    if (pct > 85) pct = 85;
+    if (pct != term_split_pct) {
+        term_split_pct = pct;
+        term_dirty_all();
+        serial_write("shell: split resize pct=");
+        serial_write_dec((uint64_t)term_split_pct);
+        serial_write("\n");
+    }
+    return 1;
+}
+
+static void term_dirty_all(void)
+{
+    term.dirty = 1;
+    term_other.dirty = 1;
 }
 
 void shell_term_split_toggle(void)
@@ -16064,7 +16118,7 @@ void shell_draw(int x, int y, int width)
 {
     if (width < 120) width = 120;
     if (term_split_open) {
-        int half = (width - 12) / 2;
+        int half = term_split_left_width(width);
         int right_x = x + half + 12;
         int right_w = width - half - 12;
         int left_active = term_split_left_active;

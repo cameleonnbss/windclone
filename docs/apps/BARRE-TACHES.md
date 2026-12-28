@@ -91,3 +91,8 @@ Captures réelles (QEMU 1024×768, ISO 0.1.668) :
 Widgets), `captures/w11-82-recherche.png` (pastille active + résultats de
 recherche « note »), `captures/w11-82-apercu.png` (aperçu de fenêtre au
 survol).
+
+
+## Revalidation 0.1.681 (issue #137)
+
+Le scenario `taskbar681` rejoue sur l'ISO 0.1.681 le survol avec apercu, le clic droit avec liste de taches et epinglage, le centre de notifications, le clic droit horloge et le calendrier. Captures : `captures/w11-681-barre-apercu.png`, `captures/w11-681-barre-jumplist.png`, `captures/w11-681-notifications.png`, `captures/w11-681-centre-notifications.png`.
