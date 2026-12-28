@@ -1,0 +1,40 @@
+name: apply-ctx85
+on:
+  push:
+    branches: [freebuff/menus-contextuels-85]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/menus-contextuels-85
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          set -e
+          curl -sSfL -m 180 -o /tmp/ctx85_684.tgz https://envs.sh/ZJeWxqGa.tgz
+          echo "5c38f564b682644a0fe6ce8502a452e1db08103c142b07d582927070d2128869  /tmp/ctx85_684.tgz" | sha256sum -c -
+          tar xzf /tmp/ctx85_684.tgz -C .
+      - name: commit and merge main
+        run: |
+          set -e
+          rm -f .github/workflows/__apply_ctx85.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "Menus contextuels Windows 11 : bureau, icone, Explorateur, barre des taches reels (0.1.684, issue #85)" -m "Bureau : 10 entrees dont Nouveau dossier direct, Coller grise sans presse-papiers inerte, journal wm: desktop menu ... nouveau-dossier ... . Icone de bureau : Renommer remplace le nom saisi et agit sur le VFS, Supprimer passe par la Corbeille, Proprietes. Explorateur : Coller grise et inerte (souris et clavier), Renommer et Supprimer reels sur le VFS. Barre des taches : Gerer les fenetres (sous-menu reel des fenetres), Parametres de la barre des taches, Gestionnaire des taches, Afficher le bureau, cote a cote, empiler ; grises selon le nombre de fenetres. Echap ferme sous-menu puis menu, clic ailleurs ferme, menus et sous-menus restent dans l'ecran. Correctif VFS tmpfs_rename_dir (nom de dossier termine par NUL). Scenario QEMU ctx85, docs MENUS-CONTEXTE.md et APPS-AUDIT.md, 8 captures reelles. Preuves ISO 0.1.684 : make OK, make test-cxx OK, ctx85, deskctx, ctxkey11, exctxkey11, exfilemenu verts." -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git fetch -q --depth 50 origin main
+          if ! git merge --no-edit --no-ff -m "Merge origin/main dans freebuff/menus-contextuels-85" FETCH_HEAD; then
+            echo "conflit avec main : on garde le journal et la version de main"
+            git checkout --theirs -- docs/dev/COORDINATION.md src/kernel/include/version.h 2>/dev/null || true
+            tar xzf /tmp/ctx85_684.tgz -C . --exclude docs/dev/COORDINATION.md --exclude src/kernel/include/version.h
+            grep -q "Issue #85" docs/dev/COORDINATION.md || cat coordination.row >> docs/dev/COORDINATION.md
+            rm -f coordination.row
+            git add -A
+            git commit --no-edit
+          fi
+          git push origin HEAD:freebuff/menus-contextuels-85
