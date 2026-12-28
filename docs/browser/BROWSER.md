@@ -340,9 +340,11 @@ persistants, formulaires POST, historique et favoris persistants dans
   fin de l'article) ; pas d'application complete de `display:grid` par
   libcss (la grille maison `grid-template-columns/rows/gap` marche pour les
   `<style>` de page, pas encore pour toutes les feuilles externes) ; pas de
-  polices web telechargees (`@font-face` est reconnu et compte seulement),
-  `@import`, ni de media queries fines
-  (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
+  polices web telechargees (`@font-face` est reconnu et compte seulement) ;
+  `@import` et les media queries simples (`min-width`, `max-width`,
+  `orientation`, ...) sont lus par le parseur maison dans les feuilles
+  externes, mais les media queries fines ne reorganisent pas Wikipedia dans
+  une fenetre de 612 px ; transforms
   au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.
 
 - 0.1.667 : images de fond CSS peintes. Le CSS maison extrait `url(...)`
@@ -398,3 +400,33 @@ persistants, formulaires POST, historique et favoris persistants dans
   (tables `cmap`, `glyf`/`CFF`, `hmtx`, mise a l'echelle et hinting),
   soit un gros composant a part. `@font-face` reste donc reconnu et compte
   (`fontface=N` dans le journal) sans telechargement.
+
+- 0.1.676 : bordures par cote, fond des fragments en ligne par ligne,
+  `@import` et media queries. Bordures : `border-top`/`right`/`bottom`/`left`
+  (raccourci largeur/style/couleur, `-width`, `-color`, `-style`) sont lus
+  par cote (`bw_s`, `bc_s`, `bs_s`, masques `bw_set`/`bc_set`) et recopies
+  depuis libcss cote par cote ; `g_emit_borders()` peint un anneau quand les
+  quatre cotes sont identiques et solides, sinon un `GI_BORDER` par cote
+  (`flags = 0x10 | cote | style << 2`) que `gf_rrect_side()` dessine en
+  suivant le contour arrondi (meme `gf_rr_span()` que le fond), les cotes
+  droits `dashed`/`dotted` etant decoupes en segments. Le modele de boite
+  reserve la largeur du cote le plus large sur les quatre cotes. Fonds des
+  fragments en ligne : chaque item porte son numero de ligne (`g_item.line`,
+  compteur `g_inl_line`), `g_inline_node()` pose un rectangle de fond pour
+  toute couleur ou image de fond et le transforme apres les enfants en un
+  rectangle par ligne (items decales dans `g_items[]` pour rester sous le
+  texte) ; les rectangles de couleur par mot de `g_emit_text_run()`
+  disparaissent, remplaces par ces bandes par ligne. `@import` :
+  `g_css_parse()` lit `@import url("...") [media];` / `@import "..."`, resout
+  l'URL contre la feuille importatrice (`g_css_base`, `g_css_resolve()`),
+  applique la requete media et analyse la feuille importee avant la feuille
+  importatrice si elle est en cache, sinon l'ajoute a `g_css_links`
+  (`GCSS_LINKS` = 3) pour que `gfx_pump_css()` la telecharge. Les `@media`
+  (deja lues par `g_media_match()`) s'appliquent donc aussi aux feuilles
+  externes et importees. Scripts : `edge-bgimage.py` ajoute `.sides` et
+  `.ml` (fragment colore multi-lignes) et garde `bgimg=9` ;
+  `edge-libcss.py` sert `/extra.css` importe et attend `media=2/4`,
+  `bgimg=4`, `h >= 400`. Limites : modele de boite uniforme sur la largeur
+  max des cotes, pas de jointures biseautees, `double` peint en `solid` ;
+  cote libcss la feuille importee passe apres l'importatrice ; capture non
+  regeneree (pas de QEMU dans l'environnement de redaction).
