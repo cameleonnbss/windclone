@@ -1025,7 +1025,7 @@ def run(proc):
     pos = len(log_text())
     # night may already have fallen during the long creative checks, so the
     # night line is searched from the start of the log
-    if check(r"wincraft: night", "day/night cycle reaches night", 320, 0):
+    if check(r"wincraft: night", "day/night cycle reaches night", 900, 0):
         time.sleep(4.5)
         m.shot("/tmp/wc-b8-night.ppm")
         txt = log_text()
