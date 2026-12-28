@@ -15375,6 +15375,33 @@ def run_coreutils_scenario(iso, shot=None):
     print("    ok: coreutils -> sh /tmp/coreutilstest.sh (ALL OK)")
 
 
+def run_utimes_scenario(iso, shot=None):
+    """Timestamp self-test (0.1.699): types `sh /tmp/utimestest.sh`.
+    Proves tar extraction restores the exact mtime (utimensat), -m/--touch
+    keeps the extraction time, -p restores exact modes with fchmod, and
+    cp -p / mv / install -p keep dates."""
+    disk = _fresh_disk("utimes")
+    log, monp, qmpp = ("/tmp/wc-utimes.log", "/tmp/wc-utimes-mon",
+                       "/tmp/wc-utimes-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/utimestest.sh\n")
+        mark, _ = wait_serial_after(mark, r"utimes: tar_mtime_exact ok", 30)
+        mark, _ = wait_serial_after(mark, r"utimes: ALL OK", 60)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: utimes -> sh /tmp/utimestest.sh (ALL OK)")
+
+
 def run_toytools_scenario(iso, shot=None):
     """toybox-derived tools self-test (0.1.608): types `sh /tmp/toytest.sh`."""
     disk = _fresh_disk("toytools")
@@ -30821,6 +30848,9 @@ def main():
     if sc == "coreutils":
         run_coreutils_scenario(iso, shot)
         return
+    if sc == "utimes":
+        run_utimes_scenario(iso, shot)
+        return
     if sc == "toytools":
         run_toytools_scenario(iso, shot)
         return
@@ -31039,6 +31069,7 @@ def main():
             ("shelltest", run_shelltest_scenario),
             ("texttools", run_texttools_scenario),
             ("coreutils", run_coreutils_scenario),
+            ("utimes", run_utimes_scenario),
             ("toytools", run_toytools_scenario),
             ("pkgtop", run_pkgtop_scenario),
             ("pkgmgr", run_pkgmgr_scenario),

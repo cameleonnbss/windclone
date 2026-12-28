@@ -222,7 +222,7 @@ static int cmp_name(const char *a, const char *b)
 static int unix_only_bin(const char *base)
 {
     static const char *const names[] = {
-        "sh", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "grep",
+        "sh", "cp", "mv", "install", "rm", "mkdir", "rmdir", "touch", "grep",
         "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
         "ps", "kill", "rusthello", "mpy", "true", "false",
         "ln", "readlink", "stat", "chmod", "chown", "umask",

@@ -398,13 +398,16 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 
 New Unix tools added by the Unix base:
 
-`cp mv rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
+`cp mv install rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
 `ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab locale localedef`
 
-- `cp [-r]`, `mv`, `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
+- `cp [-r] [-p]` (`-p`/`--preserve` garde les dates source via utimensat
+  et le mode des répertoires ; `-a` = `-r -p`), `mv`, `install [-p] [-m MODE]`
+  (`install -d [-m MODE]` crée des répertoires ; mode par défaut 0755 ; `-p`
+  garde les dates source), `rm [-rf]`, `mkdir [-p]`, `rmdir`, `touch`
 - `ln [-s] TARGET LINK`, `readlink LINK`, `stat [-L] PATH` (mode, uid/gid,
-  type, size, link target), `chmod MODE PATH`, `chown UID[:GID] PATH`,
-  `umask [MODE]`
+  type, size, mtime en secondes Unix, link target), `chmod MODE PATH`,
+  `chown UID[:GID] PATH`, `umask [MODE]`
 - `posixdemo` exercises real `mmap`, `poll` and `select`; `sleep SECONDS`
   accepts integers or decimals (e.g. `sleep 1.5`)
 - `grep [-i] [-n] [-v] [-c] [-w] [-x] [-o] [-q] [-l] [-h] [-r] [-R] [-e] [-F] [-E] [-P] PATTERN [FILE...]`
@@ -607,15 +610,19 @@ New Unix tools added by the Unix base:
   `-j`/`-J` sont refuses avec un message clair (`WindClone has no bzip2 or xz
   engine`, code 2) car le projet n'a ni moteur bzip2 ni moteur xz. Extraction :
   uid/gid restaures au mieux par `wc_chown` (root reussit, un appelant non
-  privilegie garde son proprietaire) ; `mtime` est stocke dans l'en-tete mais
-  **pas** restaure : verifie a nouveau en 0.1.675, le noyau n'expose ni
-  `utimensat` ni `futimens` (ni `utime`) dans `src/kernel` ; l'issue #107
-  (metadonnees par descripteur et horodatage reel) reste ouverte, donc
-  l'extraction laisse le mtime courant et la restauration sera branchee sur
-  ces appels quand ils existeront. Preuve hote reelle : `build/tar_host_bin` (tar.c compile
-  en `-DWC_HOST`) et `tests/host/tar_tests.sh` (32 controles : aller-retour
-  texte + binaire 0..255, repertoire, lien symbolique, mode, `-czf`/`-tzf`/
-  `-xzf`, auto-detection, tubes `-f -`, gzip corrompu refuse, `-j` refuse).
+  privilegie garde son proprietaire). Depuis 0.1.699, l'extraction restaure
+  la date de modification (et l'acces) avec `wc_utimensat` : les dates des
+  repertoires sont appliquees apres leurs enfants (liste de 64 entrees) ;
+  `-m`/`--touch` garde au contraire la date courante (sens GNU tar) ;
+  `-p`/`--preserve-permissions` restaure les bits exacts avec `wc_fchmod`
+  sur le descripteur ouvert, sans `-p` le umask du processus masque le mode
+  des fichiers et repertoires crees. Les dates des liens symboliques ne sont
+  pas restaurees (le noyau refuse `WC_AT_SYMLINK_NOFOLLOW`). Preuve hote
+  reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
+  `tests/host/tar_tests.sh` (aller-retour texte + binaire 0..255, repertoire,
+  lien symbolique, mode, `-czf`/`-tzf`/`-xzf`, auto-detection, tubes `-f -`,
+  gzip corrompu refuse, `-j` refuse, date exacte restauree, `-m`/`--touch`,
+  `-p` et umask).
 
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:
@@ -1401,6 +1408,48 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   maintenant les dates d'un fichier existant à l'horloge par défaut (avant
   0.1.697, `touch` ne faisait que créer un fichier absent). Les dates sont
   interprétées en UTC, comme le reste du VFS.
+
+## Outils Unix et dates 0.1.699
+
+- **`tar`** : restauration de la date a l'extraction avec `utimensat`
+  (`src/user/tar.c`, liste des repertoires en attente appliquee apres leurs
+  enfants, 64 entrees max puis application immediate) ; `-m`/`--touch` ne
+  restaure pas les dates (comme GNU tar), `-p`/`--preserve-permissions`
+  restaure les bits exacts avec `fchmod` sur le descripteur du fichier
+  ouvert ; sans `-p` le umask masque le mode (fichiers et repertoires).
+  Limites : dates des liens symboliques non restaurees
+  (`WC_AT_SYMLINK_NOFOLLOW` refuse par le noyau), resolution a la seconde.
+- **`cp`** : `-p`/`--preserve` (et `-a` = `-r -p`) garde les dates source
+  (atime/mtime via `utimensat`) et le mode des repertoires ; les options
+  courtes peuvent etre combinees (`-rp`).
+- **`mv`** : le renommage garde dates, mode et proprietaire ; `-p` est
+  accepte (toujours sans effet, mv garde les dates) et si `wc_rename` echoue
+  pour un fichier regulier, il est copie, ses dates restaurees avec
+  `utimensat`, puis la source est supprimee (pas de repli pour les
+  repertoires entre deux systemes de fichiers).
+- **`install`** (nouveau `/bin/install`) : `install [-p] [-m MODE] SRC... DEST`
+  et `install -d [-m MODE] DIR...` ; mode octal, defaut 0755 ; `-p`
+  (`--preserve-timestamps`) restaure atime/mtime source avec `utimensat`.
+- **`stat`** : affiche en plus `Mtime:` en secondes Unix (utilise par le
+  scenario QEMU pour comparer la date exacte). `install` est ajoute a
+  `USER_BINS`, a `mkinitrd.sh` et a la liste `unix_only_bin` du menu
+  Demarrer.
+- **Tests** : `tests/host/wc_host.c` gagne les relais hotes de
+  `SYS_UTIMENSAT`, `SYS_FUTIMENS`, `SYS_FCHMOD`, `SYS_FCHOWN`,
+  `SYS_FTRUNCATE` et `SYS_FSTAT` (et `umask(-1)` ne change plus le masque) ;
+  `tests/host/tar_tests.sh` verifie la date exacte extraite, la date des
+  repertoires, `-m`/`--touch`, le umask et `-p`/`fchmod` ; nouveau
+  `tests/host/utimes_tests.sh` (`build/cp_host_bin`, `build/mv_host_bin`,
+  `build/install_host_bin`) verifie `cp -p`, `cp -rp`, `mv -p`, `mv`,
+  `install -p -m`, mode par defaut et `install -d` ; `make test-cxx` lance
+  le tout. Scenario QEMU dedie `utimes` (`rootfs/tmp/utimestest.sh`,
+  `tools/qemu/qemu-desktop.py`) : un fichier extrait par `tar -xf` garde
+  exactement `1577934245` (`touch -d @1577934245`), `-m`/`--touch` donne la
+  date courante, `-p` restaure `0640`/`0750` sous umask 077, `cp -p`, `mv -p`
+  et `install -p -m 0640` gardent la date, `install` par defaut cree en 0755.
+  Limite : QEMU/xorriso/nasm absents du bac a sable de ce lot, scenario
+  `utimes` et ISO non executes, seuls les tests hotes et les builds
+  freestanding sont verifies.
 
 ## What remains
 
