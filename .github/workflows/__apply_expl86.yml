@@ -21,7 +21,7 @@ jobs:
           curl -fsSL -o /tmp/c1.tgz https://envs.sh/IOL2n6qf.tgz
           echo "0d8f5f081d96a8b180171c03341aac5ad27f447b9fb8f687f400967f95d38bc4  /tmp/c1.tgz" | sha256sum -c -
           curl -fsSL -o /tmp/c2.tgz https://envs.sh/olkxsbks.tgz
-          echo "38bf4056df7a64970ef44cc19b694fbd0db2f4d625559edf22216fb2ad1a50fb  /tmp/c2.tgz" | sha256sum -c -
+          echo "38bf4056df7a64970ef44cc19b694fbd0db2f4d625579edf22216fb2ad1a50fb  /tmp/c2.tgz" | sha256sum -c -
           curl -fsSL -o /tmp/c3.tgz https://envs.sh/jpAnX9ix.tgz
           echo "e47d7c5fa466aaf45bce5111034f980efb7671555c11fa1394570864973e16e9  /tmp/c3.tgz" | sha256sum -c -
           git config user.name Buffy
