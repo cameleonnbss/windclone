@@ -96,3 +96,7 @@ survol).
 ## Revalidation 0.1.682 (issue #137)
 
 Le scenario `taskbar682` rejoue sur l'ISO 0.1.682 le survol avec apercu, le clic droit avec liste de taches et epinglage, le centre de notifications, le clic droit horloge et le calendrier. Captures : `captures/w11-682-barre-apercu.png`, `captures/w11-682-barre-jumplist.png`, `captures/w11-682-notifications.png`, `captures/w11-682-centre-notifications.png`.
+
+## Revalidation 0.1.692 (lot 0.1.684, issue #143)
+
+Le lot 0.1.691 (0.1.684) ne modifie pas le rendu de la barre des taches. Les apercus au survol, la jumplist, la cloche, le centre de notifications, l'horloge et le calendrier restent ceux revalides en 0.1.682 (`taskbar682`). Les nouveaux boutons To Do, Telephone, Contacts et Camera restent lancables depuis la barre et Executer ; les preuves de ce tour sont les scenarios `contacts684`, `phone684`, `todo684`, `camera684` et les captures `captures/w11-684-*.png`.

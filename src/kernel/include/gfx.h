@@ -175,16 +175,19 @@ void gfx_blit_icon_tint(int id, int size, int x, int y, uint32_t rgb);
  * with three dots. A name in a list column must never overlap the next column. */
 void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb);
 
-/* A cheap acrylic backdrop: a two-pass 5x5 box blur inside the rectangle.
- * Panels call it before their translucent fill, so the wallpaper reaches them
- * as light and colour rather than as a sharp picture behind glass. */
+/* Real separable Gaussian blur (horizontal then vertical pass) inside the
+ * rectangle. The radius is adjustable from Settings. */
 void gfx_blur_rect(int x, int y, int w, int h);
+void gfx_blur_set_radius(int r);
+int  gfx_blur_radius(void);
 
 /* Build a blurred backdrop of the composed pixels in (x,y,w,h) into dst
- * (row stride dst_stride). The source is sampled at quarter resolution, blurred
- * twice there, then expanded: local Mica/Acrylic stays soft and per-window
- * while costing a fraction of a full-surface multi-pass blur under TCG. */
-void gfx_local_backdrop(int x, int y, int w, int h, uint32_t *dst, int dst_stride);
+ * (row stride dst_stride), sampling the source shifted by (offx,offy) for the
+ * Windows 11 background offset. The source is sampled at quarter resolution,
+ * blurred by a real separable Gaussian with the Settings radius, then
+ * expanded: local Mica/Acrylic stays soft and per-window. */
+void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
+                        uint32_t *dst, int dst_stride);
 
 /* --- double buffer, clip, and damage ---------------------------------
  * Everything above draws into a RAM back buffer (once gfx_alloc_backbuffer()

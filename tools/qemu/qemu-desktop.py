@@ -30425,6 +30425,307 @@ def run_w11fid_scenario(iso, shot=None):
     print("    ok: w11fid -> Mica/Acrylic reels, menu bureau avec Proprietes et Ouvrir dans le Terminal, Widgets, apercu de fenetre au survol de la barre des taches, pastille de recherche ouverte et fermee")
 
 
+def run_gauss684_scenario(iso, shot=None):
+    """0.1.684 : vrai flou gaussien separable, rayon reglable dans Parametres
+    (2/4/6/8/10), persiste apres redemarrage et applique aux fenetres Mica."""
+    disk = _fresh_disk("w11gauss684")
+    log, monp, qmpp = ("/tmp/wc-w11gauss684.log", "/tmp/wc-w11gauss684-mon", "/tmp/wc-w11gauss684-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mon.right_click(W // 2, 24)
+        _settings_wait_after(log, 0, r"wm: context menu desktop", 30)
+        _desk_menu_click(mon, W // 2, 24, 6)
+        _settings_wait_after(log, 0, r"wm: desktop personalize", 30)
+        _settings_wait_after(log, 0, r"settings: page personalization", 30)
+        time.sleep(0.4)
+        # Preset 8 du rayon du flou gaussien (rangee Effets).
+        mark = _log_size(log)
+        mon.click(728, 452)
+        _settings_wait_after(log, mark, r"settings: blur radius 8 gaussian", 20)
+        time.sleep(0.5)
+        # La fenetre Parametres elle-meme utilise le nouveau rayon.
+        _settings_wait_after(log, mark, r"wm: mica offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+", 20)
+        _shot_png(mon, "/tmp/wc-w11-684-flou-gaussien.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11gauss684b.log", "/tmp/wc-w11gauss684b-mon", "/tmp/wc-w11gauss684b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        if "settings: loaded" not in txt2 or "blur=8" not in txt2:
+            raise SystemExit("gauss684 reboot: blur radius 8 not restored")
+        if not re.search(r"wm: (mica|acrylic) offset x=\d+ y=\d+ dx=\d+ dy=\d+ blur=8 bg=\d+", txt2):
+            raise SystemExit("gauss684 reboot: blur=8 not applied to Mica offset")
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-w11-684-flou-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: gauss684 -> flou gaussien separable, rayon 8 regle dans Parametres, persistant et applique apres redemarrage")
+
+
+def run_offset684_scenario(iso, shot=None):
+    """0.1.684 : decalage du fond Mica qui suit la position de la fenetre,
+    prouve en deplacant la fenetre Parametres a la souris."""
+    disk = _fresh_disk("w11offset684")
+    log, monp, qmpp = ("/tmp/wc-w11offset684.log", "/tmp/wc-w11offset684-mon", "/tmp/wc-w11offset684-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log, mark, r"wm: settings opened", 30)
+        rx = re.compile(r"wm: mica offset x=(\d+) y=(\d+) dx=(\d+) dy=(\d+) blur=(\d+) bg=(\d+)")
+        m0, _ = _settings_wait_after(log, mark, rx.pattern, 30)
+        first = rx.search(open(log, errors="replace").read()[mark:m0])
+        x0, y0, dx0, dy0, blur0, bg0 = map(int, first.groups())
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-684-mica-avant.png")
+        # Deplacer la fenetre Parametres par sa barre de titre, loin sur le bureau.
+        mark2 = _log_size(log)
+        mon.drag(360, 72, 460, 0)
+        deadline = time.time() + 20
+        last = None
+        while time.time() < deadline:
+            data = open(log, errors="replace").read()[mark2:]
+            for mm in rx.finditer(data):
+                vals = tuple(map(int, mm.groups()))
+                if vals[0] != x0 or vals[1] != y0:
+                    last = vals
+            if last:
+                break
+            time.sleep(0.25)
+        if not last:
+            raise SystemExit("offset684: window did not move or no new mica offset log")
+        x1, y1, dx1, dy1, blur1, bg1 = last
+        if dx1 != x1 // 4 or dy1 != y1 // 4:
+            raise SystemExit("offset684: offset does not follow window position: %r" % (last,))
+        if x1 == x0 and y1 == y0:
+            raise SystemExit("offset684: window position did not change")
+        if blur1 != 4:
+            raise SystemExit("offset684: unexpected default blur %d" % blur1)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-684-mica-apres.png")
+        if shot:
+            mon.shot(shot)
+        print("    ok: offset684 -> Mica suit la fenetre : (%d,%d) dx=%d dy=%d bg=%d -> (%d,%d) dx=%d dy=%d bg=%d"
+              % (x0, y0, dx0, dy0, bg0, x1, y1, dx1, dy1, bg1))
+    finally:
+        _wc_close(proc, mon)
+
+
+def run_contacts684_scenario(iso, shot=None):
+    """0.1.684 : Contacts de bout en bout : creation d'un contact, recherche,
+    persistance du contact et de la recherche apres redemarrage."""
+    disk = _fresh_disk("w11contacts684")
+    log, monp, qmpp = ("/tmp/wc-w11contacts684.log", "/tmp/wc-w11contacts684-mon", "/tmp/wc-w11contacts684-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("contacts")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: opened", 20)
+        _settings_wait_after(log, mark, r"contacts: seeded defaults", 20)
+        # Nouveau contact : N, puis Nom / Tab / Telephone / Tab / E-mail / Tab / Groupe / Entree.
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"contacts: new focus field=nom", 20)
+        mon.type_text("Zoe Test")
+        mon.key("tab")
+        _settings_wait_after(log, mark, r"contacts: new focus field=Téléphone", 20)
+        mon.type_text("0611223344")
+        mon.key("tab")
+        mon.type_text("zoe@exemple.fr")
+        mon.key("tab")
+        mon.type_text("Travail")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: new saved Zoe Test total=6", 20)
+        _settings_wait_after(log, mark, r"contacts: fiche Zoe Test phone=0611223344 email=zoe@exemple\.fr", 20)
+        _settings_wait_after(log, mark, r"contacts: saved 6 contacts", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-684-contacts.png")
+        # Recherche du nouveau contact.
+        mark = _log_size(log)
+        mon.key("f")
+        _settings_wait_after(log, mark, r"contacts: search focus", 20)
+        mon.type_text("zoe")
+        _settings_wait_after(log, mark, r"contacts: search q=zoe results=1", 20)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: fiche Zoe Test", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-684-contacts-recherche.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11contacts684b.log", "/tmp/wc-w11contacts684b-mon", "/tmp/wc-w11contacts684b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.qmp.chord("meta_l-r")
+        _settings_wait_after(log2, mark, r"wm: run dialog opened", 20)
+        mon2.type_text("contacts")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"contacts: opened", 20)
+        _settings_wait_after(log2, mark, r"contacts: loaded 6 contacts", 20)
+        mark = _log_size(log2)
+        mon2.key("f")
+        _settings_wait_after(log2, mark, r"contacts: search focus", 20)
+        mon2.type_text("zoe")
+        _settings_wait_after(log2, mark, r"contacts: search q=zoe results=1", 20)
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"contacts: fiche Zoe Test", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-684-contacts-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: contacts684 -> creation Zoe Test, recherche zoe=1, contact et recherche persistants apres redemarrage")
+
+
+def run_phone684_scenario(iso, shot=None):
+    """0.1.684 : Telephone de bout en bout : appel simule, raccrochage, journal
+    d'appels ecrit sur disque et relu apres redemarrage."""
+    disk = _fresh_disk("w11phone684")
+    log, monp, qmpp = ("/tmp/wc-w11phone684.log", "/tmp/wc-w11phone684-mon", "/tmp/wc-w11phone684-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("phone")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"phone: opened", 20)
+        _settings_wait_after(log, mark, r"contacts: seeded defaults", 20)
+        _settings_wait_after(log, mark, r"wm: anim open \d+ done", 20)
+        time.sleep(0.8)
+        # Bouton Appeler / Raccrocher (origine contenu x+1,y+TITLE_H=38) : (492, 326).
+        mark = _log_size(log)
+        mon.click(492, 326)
+        _settings_wait_after(log, mark, r"phone: calling Amina Diallo \+33 6 12 34 56 78", 20)
+        time.sleep(1.4)
+        _shot_png(mon, "/tmp/wc-w11-684-telephone-appel.png")
+        mon.click(492, 326)
+        _settings_wait_after(log, mark, r"phone: call ended Amina Diallo duration=\d+s", 20)
+        _settings_wait_after(log, mark, r"calllog: added Amina Diallo duration=\d+s outgoing=1 calls=1", 20)
+        _settings_wait_after(log, mark, r"calllog: saved 1 calls in /Users/[^ ]+/calls\.txt", 20)
+        _settings_wait_after(log, mark, r"phone: journal 1 calls", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-684-telephone.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11phone684b.log", "/tmp/wc-w11phone684b-mon", "/tmp/wc-w11phone684b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.qmp.chord("meta_l-r")
+        _settings_wait_after(log2, mark, r"wm: run dialog opened", 20)
+        mon2.type_text("phone")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"phone: opened", 20)
+        _settings_wait_after(log2, mark, r"calllog: loaded 1 calls", 20)
+        _settings_wait_after(log2, mark, r"phone: journal 1 calls", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-684-telephone-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: phone684 -> appel + raccrochage, journal 1 appel ecrit et relu apres redemarrage")
+
+
+def run_todo684_scenario(iso, shot=None):
+    """0.1.684 : To Do de bout en bout : ajout d'une tache, coche par clic sur
+    la case, persistance apres redemarrage."""
+    disk = _fresh_disk("w11todo684")
+    log, monp, qmpp = ("/tmp/wc-w11todo684.log", "/tmp/wc-w11todo684-mon", "/tmp/wc-w11todo684-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("todo")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"todo: opened", 20)
+        _settings_wait_after(log, mark, r"todo: seeded 4 tasks", 20)
+        time.sleep(0.4)
+        # Champ d'ajout : fenetre (130,85,760,520), input (376,537,376,36).
+        mark = _log_size(log)
+        mon.click(500, 555)
+        _settings_wait_after(log, mark, r"todo: add focus", 20)
+        mon.type_text("Acheter du pain")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"todo: added Acheter du pain list=\w+ due=[\d-]+ tasks=5", 20)
+        _settings_wait_after(log, mark, r"todo: saved", 20)
+        time.sleep(0.5)
+        # Case a cocher de la nouvelle tache (3e ligne de la liste).
+        mark = _log_size(log)
+        mon.click(403, 347)
+        _settings_wait_after(log, mark, r"todo: toggle Acheter du pain done=1", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-684-todo.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11todo684b.log", "/tmp/wc-w11todo684b-mon", "/tmp/wc-w11todo684b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        mon2.qmp.chord("meta_l-r")
+        _settings_wait_after(log2, mark, r"wm: run dialog opened", 20)
+        mon2.type_text("todo")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"todo: opened", 20)
+        _settings_wait_after(log2, mark, r"todo: loaded 5 tasks", 20)
+        _settings_wait_after(log2, mark, r"todo: task 4 list=\w+ done=1 due=[\d-]+ title=Acheter du pain", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-684-todo-reboot.png")
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: todo684 -> ajout Acheter du pain, coche done=1, tache persistante apres redemarrage")
+
+
+def run_camera684_scenario(iso, shot=None):
+    """0.1.684 : Camera sans peripherique : message clair dans l'interface
+    (Aucune camera detectee) en plus du repli sur l'image de test."""
+    disk = _fresh_disk("w11camera684")
+    log, monp, qmpp = ("/tmp/wc-w11camera684.log", "/tmp/wc-w11camera684-mon", "/tmp/wc-w11camera684-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-r")
+        _settings_wait_after(log, mark, r"wm: run dialog opened", 20)
+        mon.type_text("camera")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"camera: opened", 20)
+        _settings_wait_after(log, mark, r"camera: no camera device detected, test frame fallback", 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-w11-684-camera.png")
+        # Le repli image de test permet encore de prendre une photo reelle.
+        mark = _log_size(log)
+        mon.click(307, 575)
+        _settings_wait_after(log, mark, r"camera: photo saved #1", 20)
+        _settings_wait_after(log, mark, r"camera: wrote /Images/Camera1\.bmp bytes=57654", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: camera684 -> Aucune camera detectee affiche, repli image de test et photo BMP toujours fonctionnels")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -30447,6 +30748,24 @@ def main():
     if not os.environ.get("WM_QMP"):
         QMP = "/tmp/wc-%s-qmp" % sc
 
+    if sc == "gauss684":
+        run_gauss684_scenario(iso, shot)
+        return
+    if sc == "offset684":
+        run_offset684_scenario(iso, shot)
+        return
+    if sc == "contacts684":
+        run_contacts684_scenario(iso, shot)
+        return
+    if sc == "phone684":
+        run_phone684_scenario(iso, shot)
+        return
+    if sc == "todo684":
+        run_todo684_scenario(iso, shot)
+        return
+    if sc == "camera684":
+        run_camera684_scenario(iso, shot)
+        return
     if sc == "mica682":
         run_mica682_scenario(iso, shot)
         return

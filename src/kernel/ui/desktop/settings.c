@@ -138,6 +138,7 @@ static const char *const tz_labels[TZ_COUNT] = {
 static char wall_imgs[WALL_IMG_MAX][64];
 static int wall_img_n = 0;
 static int setting_accent = 0;
+static int setting_blur = 4;     /* Gauss blur radius 2..10 (default 4) */
 static int setting_anim = 1;
 static int setting_theme = 0;   /* 0 clair, 1 sombre */
 static int setting_size = 0;    /* 0 normal, 1 grand */
@@ -614,6 +615,20 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     int tgx = x + w - 52, tgy = ey + 18;
     gfx_round_rect(tgx, tgy, 44, 24, 12, ui_anim ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tgx + (ui_anim ? 22 : 2), tgy + 2, 20, 20, 10, C_WHITE_S);
+    /* Rayon du flou gaussien Mica/Acrylique : presets cliquables. */
+    gfx_text_ui_bold(x + 250, ey, "Flou Mica (gaussien)", C_INK_S);
+    {
+        static const int bl_opts[5] = { 2, 4, 6, 8, 10 };
+        static const char *const bl_lbl[5] = { "2", "4", "6", "8", "10" };
+        for (int i = 0; i < 5; i++) {
+            int bx = x + 250 + i * 38, by = ey + 22;
+            uint32_t bg = (setting_blur == bl_opts[i]) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (setting_blur == bl_opts[i]) ? C_WHITE_S : C_INK_S;
+            gfx_round_rect(bx, by, 34, 26, 4, bg);
+            if (setting_blur != bl_opts[i]) gfx_round_rect(bx, by, 34, 26, 4, C_BORDER_S);
+            gfx_text_ui(bx + (34 - gfx_text_ui_width(bl_lbl[i])) / 2, by + 6, bl_lbl[i], fg);
+        }
+    }
 
     int ty = ey + 60;
     gfx_text_ui_bold(x, ty, tr("theme"), C_INK_S);
@@ -2462,6 +2477,8 @@ static void settings_save(void)
     else { char t[8]; int ti=0; int x=v; while (x>0){t[ti++]='0'+(x%10);x/=10;} while (ti>0) nbuf[ni++]=t[--ti]; }
     nbuf[ni]='\0';
     settings_append(buf, &p, nbuf);
+    settings_append(buf, &p, "\nflou=");
+    settings_append_int(buf, &p, setting_blur);
     settings_append(buf, &p, "\nanimations=");
     ni=0; v=setting_anim;
     if (v == 0) nbuf[ni++] = '0';
@@ -2877,6 +2894,8 @@ void settings_load(void)
         serial_write_dec((uint64_t)(setting_time24 ? 24 : 12));
         serial_write(" accent=");
         serial_write_dec((uint64_t)setting_accent);
+        serial_write(" blur=");
+        serial_write_dec((uint64_t)setting_blur);
         serial_write(" lang=");
         serial_write_dec((uint64_t)setting_lang);
         serial_write(" privacy_cookies=");
@@ -3011,6 +3030,11 @@ void settings_load(void)
             } else if (strncmp(q, "accent=", 7) == 0) {
                 q += 7; setting_accent = 0;
                 while (*q >= '0' && *q <= '9') { setting_accent = setting_accent * 10 + (*q - '0'); q++; }
+            } else if (strncmp(q, "flou=", 5) == 0) {
+                q += 5; setting_blur = 0;
+                while (*q >= '0' && *q <= '9') { setting_blur = setting_blur * 10 + (*q - '0'); q++; }
+                if (setting_blur < 1) setting_blur = 1;
+                if (setting_blur > 12) setting_blur = 12;
             } else if (strncmp(q, "animations=", 11) == 0) {
                 q += 11; setting_anim = 0;
                 while (*q >= '0' && *q <= '9') { setting_anim = setting_anim * 10 + (*q - '0'); q++; }
@@ -3181,6 +3205,7 @@ void settings_load(void)
     else
         desktop_wall_set(setting_wall);
     desktop_accent_set(setting_accent);
+    gfx_blur_set_radius(setting_blur);
     desktop_set_anim(setting_anim);
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
@@ -5174,6 +5199,21 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             desktop_set_anim(!ui_anim);
             settings_save();
             return 1;
+        }
+        {
+            static const int bl_opts[5] = { 2, 4, 6, 8, 10 };
+            for (int i = 0; i < 5; i++) {
+                int bx = cx + 250 + i * 38, by = ey + 22;
+                if (mx >= bx && mx < bx + 34 && my >= by && my < by + 26) {
+                    setting_blur = bl_opts[i];
+                    gfx_blur_set_radius(setting_blur);
+                    settings_save();
+                    serial_write("settings: blur radius ");
+                    serial_write_dec((uint64_t)setting_blur);
+                    serial_write(" gaussian\n");
+                    return 1;
+                }
+            }
         }
         int ty = ey + 60;
         for (int i = 0; i < 2; i++) {

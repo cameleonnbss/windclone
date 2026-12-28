@@ -328,6 +328,69 @@ static void draw_avatar(int x, int y, int size, const char *name, uint32_t bg, u
     gfx_text_ui_bold(x + (size - tw) / 2, y + (size - 14) / 2, in, ink);
 }
 
+/* --- recherche et formulaire Nouveau contact --- */
+static char search_q[32];
+static int search_len;
+static int search_focus;
+static int adding;
+static int add_field;
+static char add_buf[4][64];
+static int add_len[4];
+static const int add_caps[4] = { 31, 23, 47, 23 };
+static const char *const add_labels[4] = { "Nom", "Téléphone", "E-mail", "Groupe" };
+
+static char lower_ch(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
+
+static int ci_contains(const char *hay, const char *needle)
+{
+    if (!needle || !needle[0]) return 1;
+    if (!hay) return 0;
+    for (int i = 0; hay[i]; i++) {
+        int k = 0;
+        while (needle[k] && hay[i + k] && lower_ch(hay[i + k]) == lower_ch(needle[k])) k++;
+        if (!needle[k]) return 1;
+    }
+    return 0;
+}
+
+static int contact_matches(int i)
+{
+    if (i < 0 || i >= contact_n) return 0;
+    const struct contact_rec *c = &contacts[i];
+    if (!search_q[0]) return 1;
+    return ci_contains(c->name, search_q) || ci_contains(c->phone, search_q) ||
+           ci_contains(c->email, search_q) || ci_contains(c->role, search_q);
+}
+
+static int visible_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < contact_n; i++) if (contact_matches(i)) n++;
+    return n;
+}
+
+static int visible_at(int k)
+{
+    int n = 0;
+    for (int i = 0; i < contact_n; i++) {
+        if (!contact_matches(i)) continue;
+        if (n == k) return i;
+        n++;
+    }
+    return -1;
+}
+
+static int visible_rank(int idx)
+{
+    int n = 0;
+    for (int i = 0; i < contact_n; i++) {
+        if (!contact_matches(i)) continue;
+        if (i == idx) return n;
+        n++;
+    }
+    return -1;
+}
+
 static void contacts_log_fiche(int i)
 {
     if (i < 0 || i >= contact_n) return;
@@ -340,9 +403,61 @@ static void contacts_log_fiche(int i)
     serial_write("\n");
 }
 
+static void contacts_log_search(void)
+{
+    serial_write("contacts: search q=");
+    serial_write(search_q[0] ? search_q : "(vide)");
+    serial_write(" results=");
+    serial_write_dec((uint64_t)visible_count());
+    serial_write("\n");
+}
+
+static void add_reset(void)
+{
+    adding = 1;
+    add_field = 0;
+    for (int i = 0; i < 4; i++) { add_len[i] = 0; add_buf[i][0] = '\0'; }
+    search_focus = 0;
+    serial_write("contacts: new focus field=nom\n");
+}
+
+static void add_save(void)
+{
+    add_buf[3][add_len[3]] = '\0';
+    if (add_len[0] <= 0) {
+        serial_write("contacts: new refused empty name\n");
+        add_field = 0;
+        return;
+    }
+    if (contact_n >= CONTACT_MAX) {
+        serial_write("contacts: new refused list full\n");
+        adding = 0;
+        return;
+    }
+    struct contact_rec *c = &contacts[contact_n];
+    scopy(c->name, (int)sizeof c->name, add_buf[0]);
+    scopy(c->phone, (int)sizeof c->phone, add_buf[1]);
+    scopy(c->email, (int)sizeof c->email, add_buf[2]);
+    scopy(c->role, (int)sizeof c->role, add_buf[3][0] ? add_buf[3] : "Autre");
+    contact_n++;
+    selected = contact_n - 1;
+    adding = 0;
+    search_q[0] = '\0';
+    search_len = 0;
+    contacts_save();
+    serial_write("contacts: new saved ");
+    serial_write(c->name);
+    serial_write(" total=");
+    serial_write_dec((uint64_t)contact_n);
+    serial_write("\n");
+    contacts_log_fiche(selected);
+}
+
 void contactswin_open(void)
 {
     active = 1;
+    adding = 0;
+    search_focus = 0;
     contacts_store_load();
     if (selected < 0 || selected >= contact_n) selected = 0;
     serial_write("contacts: opened\n");
@@ -355,11 +470,15 @@ void contactswin_close(void)
 {
     if (!active) return;
     active = 0;
+    adding = 0;
+    search_focus = 0;
     serial_write("contacts: closed\n");
 }
 
 static int row_h(void) { return 56; }
-static int row_y(int y, int i) { return y + 64 + i * row_h(); }
+static int row_y(int y, int i) { return y + 88 + i * row_h(); }
+static int search_y(int y) { return y + 46; }
+static int add_btn_y(int dy, int dh) { return dy + dh - 56; }
 
 void contactswin_draw(int x, int y, int w, int h)
 {
@@ -377,8 +496,25 @@ void contactswin_draw(int x, int y, int w, int h)
     cnt[o] = '\0';
     txt(x + 18 + gfx_text_ui_bold_width("Contacts") + 12, y + 17, cnt, w11_muted());
 
+    /* Champ de recherche */
+    int sy = search_y(y), sx = x + 14, sww = sw - 28;
+    w11_box(sx, sy, sww, 30, 6, w11_card(), search_focus ? w11_accent() : w11_border());
+    if (search_q[0]) {
+        txt(sx + 10, sy + 8, search_q, w11_ink());
+    } else {
+        txt(sx + 10, sy + 8, "Rechercher (F)", w11_muted());
+    }
+    if (search_focus) {
+        int cxp = sx + 10 + gfx_text_ui_width(search_q);
+        gfx_fill(cxp + 1, sy + 7, 1, 16, w11_ink());
+    }
+
+    /* Liste filtrée */
+    int vc = visible_count();
+    int shown = 0;
     for (int i = 0; i < contact_n; i++) {
-        int ry = row_y(y, i);
+        if (!contact_matches(i)) continue;
+        int ry = row_y(y, shown);
         if (ry + row_h() > y + h - 6) break;
         if (i == selected)
             w11_box(x + 8, ry, sw - 16, row_h() - 4, 6, w11_accent_soft(), w11_border());
@@ -387,32 +523,60 @@ void contactswin_draw(int x, int y, int w, int h)
                     i == selected ? w11_white() : w11_accent());
         gfx_text_ui_bold(x + 64, ry + 10, contacts[i].name, w11_ink());
         txt(x + 64, ry + 28, contacts[i].role, w11_muted());
+        shown++;
     }
+    if (vc == 0)
+        txt(x + 18, row_y(y, 0) + 12, search_q[0] ? "Aucun résultat" : "Aucun contact", w11_muted());
 
-    /* Fiche du contact sélectionné */
+    /* Panneau droit : fiche ou formulaire Nouveau contact */
     int dx = x + sw + 24, dy = y + 20, dw = w - sw - 48, dh = h - 40;
     w11_panel(dx, dy, dw, dh, 10);
-    if (selected >= 0 && selected < contact_n) {
-        const struct contact_rec *c = &contacts[selected];
-        draw_avatar(dx + 24, dy + 24, 72, c->name, w11_accent(), w11_white());
-        gfx_text_ui_big(dx + 112, dy + 32, c->name, w11_ink());
-        txt(dx + 112, dy + 62, c->role, w11_muted());
-        w11_separator(dx + 24, dy + 116, dw - 48);
-        const char *labels[3] = { "Téléphone", "E-mail", "Groupe" };
-        const char *vals[3] = { c->phone, c->email, c->role };
-        for (int i = 0; i < 3; i++) {
-            int ry = dy + 136 + i * 62;
-            txt(dx + 28, ry, labels[i], w11_muted());
-            gfx_text_ui_bold(dx + 28, ry + 18, vals[i], w11_ink());
-            if (i < 2) w11_separator(dx + 24, ry + 48, dw - 48);
+    if (adding) {
+        gfx_text_ui_big(dx + 24, dy + 22, "Nouveau contact", w11_ink());
+        for (int i = 0; i < 4; i++) {
+            int fy = dy + 62 + i * 68;
+            txt(dx + 26, fy, add_labels[i], w11_muted());
+            w11_box(dx + 24, fy + 18, dw - 48, 34, 6, w11_card(),
+                    (i == add_field) ? w11_accent() : w11_border());
+            txt(dx + 34, fy + 28, add_buf[i], w11_ink());
+            if (i == add_field) {
+                int cxp = dx + 34 + gfx_text_ui_width(add_buf[i]);
+                gfx_fill(cxp + 1, fy + 26, 1, 18, w11_ink());
+            }
         }
-        int bx = dx + 24, by = dy + dh - 56;
-        w11_button(bx, by, 148, 36, "Appeler", 0, 1, 1);
-        txt(bx + 170, by + 11, "Ajoute l'appel au journal du Téléphone", w11_muted());
+        int by = dy + dh - 56;
+        w11_button(dx + 24, by, 148, 36, "Enregistrer", 0, 1, 1);
+        w11_button(dx + 184, by, 100, 36, "Annuler", 0, 0, 0);
+        txt(dx + 300, by + 11, "Entrée : champ suivant puis enregistrer", w11_muted());
     } else {
-        txt(dx + 24, dy + 28, "Aucun contact", w11_muted());
+        if (selected >= 0 && selected < contact_n) {
+            const struct contact_rec *c = &contacts[selected];
+            draw_avatar(dx + 24, dy + 24, 72, c->name, w11_accent(), w11_white());
+            gfx_text_ui_big(dx + 112, dy + 32, c->name, w11_ink());
+            txt(dx + 112, dy + 62, c->role, w11_muted());
+            w11_separator(dx + 24, dy + 116, dw - 48);
+            const char *labels[3] = { "Téléphone", "E-mail", "Groupe" };
+            const char *vals[3] = { c->phone, c->email, c->role };
+            for (int i = 0; i < 3; i++) {
+                int ry = dy + 136 + i * 62;
+                txt(dx + 28, ry, labels[i], w11_muted());
+                gfx_text_ui_bold(dx + 28, ry + 18, vals[i], w11_ink());
+                if (i < 2) w11_separator(dx + 24, ry + 48, dw - 48);
+            }
+            int bx = dx + 24, by = add_btn_y(dy, dh);
+            w11_button(bx, by, 148, 36, "Appeler", 0, 1, 1);
+            w11_button(dx + 184, by, 160, 36, "Nouveau contact", 0, 0, 0);
+            txt(bx, by - 22, "C : appeler   N : nouveau contact   F : rechercher", w11_muted());
+        } else {
+            txt(dx + 24, dy + 28, "Aucun contact", w11_muted());
+            int by = add_btn_y(dy, dh);
+            w11_button(dx + 24, by, 160, 36, "Nouveau contact", 0, 1, 1);
+        }
     }
-    txt(x + sw + 24, y + h - 22, "Clic : sélectionner   C : appeler   Tab : contact suivant", w11_muted());
+    txt(x + sw + 24, y + h - 22,
+        adding ? "Tapez les champs, Tab/Entrée pour avancer, Échap pour annuler"
+               : "Clic : sélectionner   Tab : suivant   F : rechercher   N : nouveau",
+        w11_muted());
 }
 
 static void contacts_call(int i)
@@ -431,15 +595,36 @@ static void contacts_call(int i)
     serial_write(" calls\n");
 }
 
+static void contacts_search_commit(void)
+{
+    search_q[search_len] = '\0';
+    contacts_log_search();
+    int first = visible_at(0);
+    if (first >= 0) {
+        selected = first;
+        contacts_log_fiche(selected);
+    }
+}
+
 void contactswin_click(int mx, int my, int x, int y, int w, int h)
 {
     if (!active) return;
-    (void)w;
     contacts_store_load();
     int sw = 246;
+    int sy = search_y(y), sx = x + 14, sww = sw - 28;
+    if (mx >= sx && mx < sx + sww && my >= sy && my < sy + 30) {
+        adding = 0;
+        search_focus = 1;
+        serial_write("contacts: search focus\n");
+        return;
+    }
     if (mx >= x && mx < x + sw) {
+        search_focus = 0;
+        if (adding) return;
+        int shown = 0;
         for (int i = 0; i < contact_n; i++) {
-            int ry = row_y(y, i);
+            if (!contact_matches(i)) continue;
+            int ry = row_y(y, shown);
             if (my >= ry && my < ry + row_h() - 4) {
                 selected = i;
                 serial_write("contacts: select ");
@@ -448,13 +633,49 @@ void contactswin_click(int mx, int my, int x, int y, int w, int h)
                 contacts_log_fiche(i);
                 return;
             }
+            shown++;
         }
         return;
     }
-    int dx = x + sw + 24, dy = y + 20, dh = h - 40;
-    int bx = dx + 24, by = dy + dh - 56;
-    if (mx >= bx && mx < bx + 148 && my >= by && my < by + 36) {
-        contacts_call(selected);
+    search_focus = 0;
+    int dx = x + sw + 24, dy = y + 20, dw = w - sw - 48, dh = h - 40;
+    if (adding) {
+        int by = dy + dh - 56;
+        if (mx >= dx + 24 && mx < dx + 172 && my >= by && my < by + 36) {
+            add_save();
+            return;
+        }
+        if (mx >= dx + 184 && mx < dx + 284 && my >= by && my < by + 36) {
+            adding = 0;
+            serial_write("contacts: new cancel\n");
+            return;
+        }
+        for (int i = 0; i < 4; i++) {
+            int fy = dy + 62 + i * 68 + 18;
+            if (mx >= dx + 24 && mx < dx + dw - 24 && my >= fy && my < fy + 34) {
+                add_field = i;
+                serial_write("contacts: new focus field=");
+                serial_write(add_labels[i]);
+                serial_write("\n");
+                return;
+            }
+        }
+        return;
+    }
+    int by = add_btn_y(dy, dh);
+    if (selected >= 0 && selected < contact_n) {
+        int bx = dx + 24;
+        if (mx >= bx && mx < bx + 148 && my >= by && my < by + 36) {
+            contacts_call(selected);
+            return;
+        }
+    }
+    if (mx >= dx + 184 && mx < dx + 344 && my >= by && my < by + 36) {
+        add_reset();
+        return;
+    }
+    if (selected < 0 && mx >= dx + 24 && mx < dx + 184 && my >= by && my < by + 36) {
+        add_reset();
         return;
     }
 }
@@ -463,24 +684,98 @@ void contactswin_key(int ch)
 {
     if (!active) return;
     contacts_store_load();
-    if (ch == '\t' || ch == 'n' || ch == 'N') {
-        if (contact_n > 0) {
-            selected = (selected + 1) % contact_n;
-            serial_write("contacts: select ");
-            serial_write(contacts[selected].name);
+    if (adding) {
+        if (ch == 27) {
+            adding = 0;
+            serial_write("contacts: new cancel\n");
+            return;
+        }
+        if (ch == '\t' || ch == '\n' || ch == '\r') {
+            if (ch != '\t' && add_field == 3) {
+                add_save();
+                return;
+            }
+            add_field = (add_field + 1) % 4;
+            serial_write("contacts: new focus field=");
+            serial_write(add_labels[add_field]);
             serial_write("\n");
-            contacts_log_fiche(selected);
+            return;
+        }
+        if (ch == 8 || ch == 127) {
+            if (add_len[add_field] > 0) {
+                add_len[add_field]--;
+                add_buf[add_field][add_len[add_field]] = '\0';
+            }
+            return;
+        }
+        if (ch >= 32 && ch < 127 && add_len[add_field] < add_caps[add_field]) {
+            add_buf[add_field][add_len[add_field]++] = (char)ch;
+            add_buf[add_field][add_len[add_field]] = '\0';
+        }
+        return;
+    }
+    if (search_focus) {
+        if (ch == 27 || ch == '\t') {
+            search_focus = 0;
+            if (ch == 27) {
+                search_len = 0;
+                search_q[0] = '\0';
+                serial_write("contacts: search cleared\n");
+            }
+            return;
+        }
+        if (ch == '\n' || ch == '\r') {
+            contacts_search_commit();
+            return;
+        }
+        if (ch == 8 || ch == 127) {
+            if (search_len > 0) {
+                search_len--;
+                search_q[search_len] = '\0';
+            }
+            contacts_log_search();
+            return;
+        }
+        if (ch >= 32 && ch < 127 && search_len < (int)sizeof search_q - 1) {
+            search_q[search_len++] = (char)ch;
+            search_q[search_len] = '\0';
+            contacts_log_search();
+        }
+        return;
+    }
+    if (ch == 'f' || ch == 'F' || ch == '/') {
+        search_focus = 1;
+        serial_write("contacts: search focus\n");
+        return;
+    }
+    if (ch == 'n' || ch == 'N') {
+        add_reset();
+        return;
+    }
+    int vc = visible_count();
+    if (ch == '\t') {
+        if (vc > 0) {
+            int rk = visible_rank(selected);
+            rk = (rk + 1) % vc;
+            int ni = visible_at(rk);
+            if (ni >= 0) {
+                selected = ni;
+                serial_write("contacts: select ");
+                serial_write(contacts[ni].name);
+                serial_write("\n");
+                contacts_log_fiche(ni);
+            }
         }
     } else if (ch == 'c' || ch == 'C') {
         contacts_call(selected);
     } else if (ch >= '1' && ch <= '9') {
-        int i = ch - '1';
-        if (i < contact_n) {
-            selected = i;
+        int ni = visible_at(ch - '1');
+        if (ni >= 0) {
+            selected = ni;
             serial_write("contacts: select ");
-            serial_write(contacts[selected].name);
+            serial_write(contacts[ni].name);
             serial_write("\n");
-            contacts_log_fiche(selected);
+            contacts_log_fiche(ni);
         }
     }
 }

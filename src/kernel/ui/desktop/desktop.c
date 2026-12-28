@@ -1674,7 +1674,7 @@ static void wall_blur_build(int W, int H)
     }
     gfx_set_target(low, lw, lh);
     gfx_blur_rect(0, 0, lw, lh);
-    gfx_blur_rect(0, 0, lw, lh);
+    
     gfx_set_target(NULL, 0, 0);
     for (int y = 0; y < H; y++) {
         const uint32_t *src = low + (y >> 2) * lw;
@@ -3746,11 +3746,16 @@ static void draw_window(const struct window *w, int front)
                 mica_bg_w = SW; mica_bg_h = SH;
             }
             if (mica_bg != NULL) {
+                /* Windows 11 background offset: the Mica/Acrylic backdrop is
+                 * sampled with a parallax shift that follows the window
+                 * position, instead of copying the exact pixels behind it. */
+                int moff_x = w->x / 4;
+                int moff_y = w->y / 4;
                 int x0 = fx < 0 ? 0 : fx, y0 = fy < 0 ? 0 : fy;
                 int x1 = fx + fw > SW ? SW : fx + fw;
                 int y1 = fy + fh > SH ? SH : fy + fh;
                 if (x1 > x0 && y1 > y0) {
-                    gfx_local_backdrop(x0, y0, x1 - x0, y1 - y0,
+                    gfx_local_backdrop(x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
                                        mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
                                        SW);
                     local_ok = 1;
@@ -3788,7 +3793,7 @@ static void draw_window(const struct window *w, int front)
                 }
                 if (!wall_blur_ready) {
                     gfx_blur_rect(fx, fy, fw, fh);
-                    gfx_blur_rect(fx, fy, fw, fh);
+                    
                 }
             }
             gfx_round_blend_rect(fx, fy, fw, fh, r ? r - 1 : 0,
@@ -3812,6 +3817,31 @@ static void draw_window(const struct window *w, int front)
             if (local_ok && !console && !mica_local_logged) {
                 mica_local_logged = 1;
                 serial_write("wm: mica local backdrop real\n");
+            }
+            if (local_ok && front) {
+                static int off_last_x = -99999, off_last_y = -99999, off_last_c = -1, off_last_blur = -1;
+                int cur_blur = gfx_blur_radius();
+                if (w->x != off_last_x || w->y != off_last_y || console != off_last_c || cur_blur != off_last_blur) {
+                    off_last_x = w->x; off_last_y = w->y; off_last_c = console; off_last_blur = cur_blur;
+                    int SWl = gfx_width(), SHl = gfx_height();
+                    int cx2 = fx + fw / 2, cy2 = fy + fh / 2;
+                    if (cx2 < 0) cx2 = 0; else if (cx2 >= SWl) cx2 = SWl - 1;
+                    if (cy2 < 0) cy2 = 0; else if (cy2 >= SHl) cy2 = SHl - 1;
+                    uint32_t bgp = mica_bg[(uint32_t)cy2 * (uint32_t)mica_bg_w + (uint32_t)cx2];
+                    serial_write(console ? "wm: acrylic offset x=" : "wm: mica offset x=");
+                    serial_write_dec((uint64_t)w->x);
+                    serial_write(" y=");
+                    serial_write_dec((uint64_t)w->y);
+                    serial_write(" dx=");
+                    serial_write_dec((uint64_t)(w->x / 4));
+                    serial_write(" dy=");
+                    serial_write_dec((uint64_t)(w->y / 4));
+                    serial_write(" blur=");
+                    serial_write_dec((uint64_t)gfx_blur_radius());
+                    serial_write(" bg=");
+                    serial_write_dec((uint64_t)(bgp & 0xFFFFFFu));
+                    serial_write("\n");
+                }
             }
         }
     }
@@ -3847,7 +3877,7 @@ static void draw_window(const struct window *w, int front)
                     }
                     if (!wall_blur_ready) {
                         gfx_blur_rect(tx, ty, tw, th);
-                        gfx_blur_rect(tx, ty, tw, th);
+                        
                     }
                 }
                 if (console)
@@ -4851,7 +4881,7 @@ static void draw_widgets(int W, int H)
     int x, y, w, h;
     widgets_rect(W, H, &x, &y, &w, &h);
     gfx_blur_rect(x, y, w, h);
-    gfx_blur_rect(x, y, w, h);
+    
     gfx_shadow_round(x, y, w, h, 10, 24, 8, 150);
     gfx_round_blend_rect(x, y, w, h, 10, C_BODY, ui_theme ? 228 : 236);
     static char whtml[1024], wcss[2048];
@@ -4911,7 +4941,7 @@ static void draw_taskbar(int W, int H)
         gfx_fill(0, y, W, TASKBAR_H, C_TASKBAR);
     } else {
         gfx_blur_rect(0, y, W, TASKBAR_H);
-        gfx_blur_rect(0, y, W, TASKBAR_H);
+        
         gfx_blend_rect(0, y, W, TASKBAR_H, C_TASKBAR, ui_theme ? 208 : 196);
         gfx_blend_rect(0, y, W, 1, ui_theme ? C_WHITE : C_BLACK, ui_theme ? 22 : 20);
     }
