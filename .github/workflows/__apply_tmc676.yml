@@ -1,0 +1,23 @@
+name: apply tmc676
+on: push
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: apply
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/p.tgz https://envs.sh/WptthmES.gz
+          echo "fcb40a29c05d3d84b57f74d7b8aa145bac9a8e4709dc26ed8aae3692deba0b40  /tmp/p.tgz" | sha256sum -c -
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          tar -xzf /tmp/p.tgz --strip-components=1
+          git add -A
+          git rm -f .github/workflows/__apply_tmc676.yml
+          git commit -m "base unix 0.1.676: make -k dans MAKEFLAGS, jetons orphelins, cron Australie/Chili/Israel" -m "Propager -k aux sous-makes via MAKEFLAGS et recuperer les jetons laisses par un make tue par SIGKILL; ajouter les fuseaux Australie, Chili et Israel avec leurs regles DST." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/make-k-cron-oz
