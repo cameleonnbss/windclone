@@ -26,3 +26,4 @@ jobs:
           git add -A
           git commit -m "lot base unix 0.1.660 : correctif release, test-python attend tous les marqueurs, doublon truncate/pidof retire (issue #101)" -m "🤖 Generated with Freebuff" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
           git push origin HEAD:freebuff/unix-base-660
+# trigger
