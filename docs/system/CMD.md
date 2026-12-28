@@ -426,7 +426,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 - `tar` : seul gzip est compressé/décompressé (`-z`) ; pas de bzip2/xz.
 - `assoc`/`ftype` : les entrées restent des lignes brutes `clé=valeur`.
 
-## Lot 15 — curl cookies/en-têtes/formulaire/codes, batch complet, redirections et sous-programmes (0.1.683)
+## Lot 15 — curl cookies/en-têtes/formulaire/codes, batch complet, redirections et sous-programmes (0.1.684)
 
 - `ping` : IPv6 reste refusé explicitement (`reason=ipv6-unsupported`) car la
   pile réseau du noyau est IPv4 seule ; prouvé par `ping -6 ::1` (code 1)
@@ -463,7 +463,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   `findstr` et les programmes ; la retenue d'ERRORLEVEL d'un `exit /b` est
   libérée au lancement du programme suivant.
 - Preuves : scripts `rootfs/tmp/lot15a.bat` à `lot15e.bat`, scénarios QEMU
-  `lot15a` à `lot15e` verts sur l'ISO 0.1.683, captures
+  `lot15a` à `lot15e` verts sur l'ISO 0.1.684, captures
   `captures/cmd-lot15a.png` à `captures/cmd-lot15e.png`.
 
 ### Limites restantes du lot 15
