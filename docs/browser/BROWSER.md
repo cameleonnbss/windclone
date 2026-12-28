@@ -239,7 +239,7 @@ persistants, formulaires POST, historique et favoris persistants dans
     `stream stats pos_ms` > 0), Echap, `fr.wikipedia.org/wiki/Windows_11`
     (titre « Windows 11 — Wikipedia », 6 960 boites, 21 761 px de haut),
     48 crans de molette. Rapport `/tmp/wc-realweb.txt`, captures
-    `docs/screenshots/web-github-windclone.png`, `web-google-consentement.png`,
+    `docs/screenshots/web-github-windclone.png`, `web-google-recherche.png`,
     `web-youtube-accueil.png`, `web-youtube-lecture.png`, `web-wikipedia.png`
     (en-tete, logo, champ Rechercher), `web-wikipedia-sommaire.png` (sommaire,
     infobox), `web-wikipedia-article.png` (corps de l'article, liens bleus).
@@ -265,3 +265,63 @@ persistants, formulaires POST, historique et favoris persistants dans
     40 Kio, flex/grid partiels, pas de `background-image` ni de polices web ;
     DOM JavaScript limite a 1 024 noeuds (les scripts ne modifient pas une
     grande page) ; pas de resultats Google.
+
+- 0.1.646 : rail Edge de 34 px pris en compte par toute la page (constantes
+  `GFX_PAGE_X`/`GFX_PAGE_W`, peinture, liens, survol, formulaires et sites
+  personnalises decales ; `SITE_W` vaut `GFX_PAGE_W`), espaces entre segments
+  en ligne retablies apres un retour a la ligne (largeur des mots gras +1 px
+  par glyphe, `last_space`/`last_silence` remis a zero), `background:none`
+  ne peint plus en noir, pools CSS maison elargis (regles, selecteurs,
+  declarations), `edgeui` vert sur l'ISO 0.1.646.
+
+- 0.1.655 : memoire, DOM, scripts et WebP du navigateur.
+  - DOM JavaScript : `JS_NODE_MAX` 1 024 -> 4 096 noeuds. `struct js_node`
+    reutilise la meme place pour `attrs[200]` et `text[512]` (union) : un
+    noeud pese 688 octets, soit 2,8 Mio pour 4 096 noeuds. `parse_attrs` ne
+    boucle plus a l'infini sur un attribut cite de plus de 255 octets
+    (`data-mw` de Wikipedia) : la valeur est sautee jusqu'au guillemet
+    fermant, et un `>` isole fait toujours avancer le curseur.
+  - Scripts : `JS_SCRIPT_LIMIT` 5 -> 7 Mio (tampon reseau), module ES
+    `JS_MODULE_LIMIT` 2 Mio, tampon de transformation async/await 2 Mio
+    (au-dela le source brut est compile). Tas Duktape 8 -> 4 Mio.
+  - WebP : decodeur simplewebp (BSD-3, `vendor/simplewebp/`) enveloppe par
+    `src/user/webp.h` (arene statique 2 Mio, sortie RGB24, reduction
+    proportionnelle a `maxw` x `maxh`) et branche dans `jpeg_decode_ex()`
+    pour le navigateur (`JPEG_WITH_WEBP`). Les images `//thumb.wikimedia.org`
+    `.webp` se decodent (journal `gfx: image ok 86x54 ...Windows11abstract.webp`,
+    PSNR 41,5 dB contre ffmpeg sur l'image de test 330x206).
+  - CSS : pools maison reduits (1 024 regles, 32 Kio de selecteurs, 128 Kio
+    de declarations) car libcss traite les feuilles reelles ; arene libcss
+    2,5 -> 4,5 Mio et pool de feuilles 256 -> 384 Kio pour garder la feuille
+    UA, les styles en ligne et les deux feuilles `load.php` de Wikipedia
+    (193 Kio + 55 Kio) avec 1 024 elements calcules. Journal sur Wikipedia :
+    `css=libcss sheets=5 nodes=1024 arena=4447696`, plus de repli sur un
+    rendu non style.
+  - Binaire `browser` : `size` dec 64 554 110 octets (texte 2 346 438,
+    donnees 44 888, bss 62 162 784), sous la limite utile d'environ
+    66,4 Mo du chargeur ELF.
+  - Preuves : `edgecss` vert (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1
+    shadow=6 fontface=1`), `browserjs` vert (tas 4 Mio, DOM 4 096 noeuds,
+    page 600K, gzip/deflate), `realweb` vert sur l'ISO 0.1.655.
+
+- 0.1.656 : Google sans JavaScript. Quand une recherche
+  `google.<tld>/search?q=...` renvoie la page `httpservice/retry/enablejs`
+  sans resultat, le navigateur extrait `q=`, interroge
+  `https://html.duckduckgo.com/html/?q=<requete>` et affiche a la place les
+  resultats DuckDuckGo (journal `browser: google sans js -> ...`,
+  `browser: duckduckgo html results`, titre « windclone at DuckDuckGo »,
+  capture `docs/screenshots/web-google-recherche.png`). `realweb` vert sur
+  l'ISO 0.1.656 (GitHub, Google -> DuckDuckGo, YouTube, lecture video,
+  Wikipedia).
+
+- Ce qui reste : images SVG/GIF/BMP/AVIF non decodees (les logos SVG de
+  Wikipedia gardent un cadre « image ») ; WebP source au-dela d'environ
+  480x300 refuse (arene 2 Mio) ou tronque si le fichier depasse 64 Kio ;
+  DOM JavaScript plafonne a 4 096 noeuds et libcss selectionne les 1 024
+  premiers elements (Wikipedia ~6 900 noeuds : les scripts ne voient pas la
+  fin de l'article) ; pas d'application complete de `display:grid` par
+  libcss (la grille maison `grid-template-columns/rows/gap` marche pour les
+  `<style>` de page, pas encore pour toutes les feuilles externes) ; pas de
+  `background-image`, polices web, `@import`, ni de media queries fines
+  (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
+  au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.

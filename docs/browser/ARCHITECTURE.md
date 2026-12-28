@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.642 (moteur CSS libcss et TLS BearSSL, correctif build propre).
+Mise a jour : lot 0.1.656 (libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -59,7 +59,7 @@ Mise a jour : lot 0.1.642 (moteur CSS libcss et TLS BearSSL, correctif build pro
   `css_property_parser_gen.c`).
 - Integration : `src/browser/browser_libcss.inc` (inclus par
   `src/browser/browser_gfx.c`). `g_lcss_src_add()` copie les feuilles dans un
-  pool statique de 256 Kio, `g_lcss_build()` cree le contexte et les
+  pool statique de 384 Kio, `g_lcss_build()` cree le contexte et les
   feuilles (UA 13 Kio + feuilles de la page), `g_lcss_style()` appelle
   `css_select_style()` et `css_computed_style_compose()` par element avec un
   `css_select_handler` de 35 callbacks sur le pool DOM `gd[]`, puis
@@ -69,8 +69,9 @@ Mise a jour : lot 0.1.642 (moteur CSS libcss et TLS BearSSL, correctif build pro
   flex/grid, transformations, gradients, ombres, filtres, animations et
   compteurs `@media`.
 - Portage freestanding : `src/browser/libcss_port.c/.h` fournit une arene bump
-  de 2,5 Mio remise a zero a chaque rendu (`malloc`/`calloc`/`realloc`/
-  `free`, `qsort`, `bsearch`, `strdup`), les en-tetes de compatibilite sont
+  de 4,5 Mio (4 608 Kio) remise a zero a chaque rendu (`malloc`/`calloc`/
+  `realloc`/`free`, `qsort`, `bsearch`, `strdup`), les en-tetes de
+  compatibilite sont
   dans `vendor/libcss/shim/` et `vendor/libparserutils/shim/` (remplaces par
   `-Ivendor/libcss/shim`), et `-D_ALIGNED=` neutralise une annotation vide.
   Deux petits ajouts locaux sont documentes dans `docs/CREDITS.md` :
@@ -78,17 +79,87 @@ Mise a jour : lot 0.1.642 (moteur CSS libcss et TLS BearSSL, correctif build pro
   `wc_lcss_arena_reset()` dans `vendor/libcss/src/select/arena.c`, appeles
   apres destruction des styles/feuilles pour que la table d'internement ne
   pointe plus dans l'arene remise a zero.
-- Memoire : le binaire navigateur reste sous le plafond ELF (66 372 166 octets
-  decodes pour 67 141 632 autorises, arene 2,5 Mio incluse) ; au plus 1 024
-  elements sont selectionnes par libcss par rendu (`LCSS_MAX_NODES`), les
-  suivants gardent le style maison ; le journal affiche
-  `css=libcss sheets=N nodes=M arena=O` (ou `css=home` si libcss n'a pas pu
-  construire de feuille).
+- Memoire : sur Wikipedia (feuille UA, styles en ligne, deux feuilles
+  `load.php` de 193 Kio et 55 Kio, 1 024 elements calcules) un rendu utilise
+  4 447 696 octets de l'arene de 4 718 592 : l'ancienne arene de 2,5 Mio
+  tombait en panne d'allocation des que les feuilles externes arrivaient et
+  le layout repassait en style non applique (colonnes tassees). Le pool de
+  feuilles est passe a 384 Kio pour contenir UA + styles en ligne + 193 Kio
+  + 55 Kio. Au plus 1 024 elements sont selectionnes par libcss par rendu
+  (`LCSS_MAX_NODES`), les suivants gardent le style maison ; le journal
+  affiche `css=libcss sheets=N nodes=M arena=O` (ou `css=home` si libcss n'a
+  pas pu construire de feuille). Les pools CSS maison ont ete reduits
+  (`GR_MAX` 1 024 regles, 32 Kio de selecteurs, 128 Kio de declarations) :
+  ils ne servent plus qu'au layout flex/grid, aux transformations et aux
+  feuilles sans libcss. Binaire `browser` 0.1.656 : 2 346 438 octets de
+  texte, 44 888 de donnees, 62 162 784 de bss, soit 64 554 110 octets
+  decodes (sous la limite utile d'environ 66,4 Mo du chargeur ELF).
 - Preuve : scenarios QEMU `edgecss` et `edgechrome` verts sur l'ISO 0.1.640
   reconstruite avec libcss (journal `browser: gfx modern ... css=libcss
   sheets=3 nodes=22 arena=282864`), captures reelles
   `captures/navigateur-0.1.642-edgecss-libcss.png` et
-  `captures/navigateur-0.1.642-edgechrome-libcss.png`.
+  `captures/navigateur-0.1.642-edgechrome-libcss.png`. Rejoue sur 0.1.656 :
+  `edgecss` vert (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6
+  fontface=1`, capture `docs/screenshots/navigateur-0.1.656-edgecss.png`).
+
+## Memoire du navigateur : DOM, scripts et tampons
+
+- DOM JavaScript (`src/browser/browser_js.c`) : `JS_NODE_MAX` 1 024 -> 4 096
+  noeuds. `struct js_node` met `attrs[200]` et `text[512]` dans une union
+  (`u.attrs`/`u.text`) : 688 octets par noeud, 2,8 Mio pour tout le DOM.
+  `JS_TEXT_MAX` 768 -> 512 borne le texte d'un noeud.
+- `parse_attrs` saute une valeur citee plus longue que `val[256]` jusqu'au
+  guillemet fermant (avant, l'index restait sur le `>` suivant et la boucle
+  externe tournait sans fin sur les attributs `data-mw` de Wikipedia, > 1 Kio).
+  Un nom vide fait aussi avancer le curseur d'un octet.
+- Scripts : `JS_SCRIPT_LIMIT` (tampon reseau `netbuf`) 5 -> 7 Mio ;
+  `JS_MODULE_LIMIT` 2 Mio pour les modules ES ; `JS_XFORM_MAX` 2 Mio pour
+  la transformation async/await (au-dela le source brut est compile) ;
+  `DUK_HEAP_BYTES` (`src/browser/duk_port.c`) 8 -> 4 Mio.
+- Bilan : dec 64 554 110 octets avec 4 096 noeuds, 7 Mio de script et WebP,
+  contre 66 372 166 avant le lot (base libcss). `size build/browser` reste
+  le controle de la limite noyau (pages image <= ~16 260).
+
+## Images : WebP (simplewebp)
+
+- Source : `https://github.com/MikuAuahDark/simplewebp`, en-tete unique
+  `simplewebp.h` (version 20260718, Google Inc. et Miku AuahDark),
+  BSD-3-Clause, copie dans `vendor/simplewebp/simplewebp.h` avec le texte
+  de licence `LICENSE.md` et credit dans `docs/CREDITS.md`.
+- Portage : `src/user/webp.h` definit `SIMPLEWEBP_DISABLE_STDIO`,
+  `SIMPLEWEBP_NO_STDLIB` (pas d'inclusion `stdlib.h`/`string.h`/`assert.h`
+  en freestanding, petites fonctions privees `swebp_memcpy`/`memset`/
+  `memcmp`/`abs`) et `SIMPLEWEBP_NO_DEFAULT_ALLOC` (l'allocateur par defaut
+  sans `malloc` renvoie NULL). `webp_decode()` utilise une arene bump
+  statique de 2 Mio, alloue le RGB24 temporaire dedans, puis recopie ou
+  reduit par echantillonnage au plus proche dans `out` en respectant le
+  ratio et `maxw` x `maxh` (comme `png_decode`). Une image source plus
+  grande que ~1600x1200 ou dont l'arene depasse 2 Mio est refusee
+  (`JPEG_ERR_BIG`).
+- Branchement : `jpeg_decode_ex()` (`src/user/jpeg.h`) detecte `RIFF....WEBP`
+  et appelle `webp_decode()` ; l'inclusion de `webp.h` est conditionnee par
+  `JPEG_WITH_WEBP`, defini seulement dans `src/browser/browser.c`, pour ne
+  pas dupliquer les symboles simplewebp dans `desktop.c`/`photowin.c` ni
+  ajouter l'arene aux autres binaires. `gfx_img_load()` passe par
+  `jpeg_decode_ex()`, donc les `<img>` WebP des pages sont decodes (limite
+  de telechargement d'image : 64 Kio, `g_img_file`).
+- Preuves : hote `/tmp/wtest` sur `win11.webp` 330x206 -> 330x206, PSNR
+  41,48 dB contre ffmpeg, arene 627 872 octets ; QEMU 0.1.655 sur Wikipedia :
+  `gfx: image ok 86x54 https://thumb.wikimedia.org/...Windows11abstract.webp...`.
+
+## Recherche Google sans JavaScript
+
+`src/browser/browser.c` : `google_search_query()` reconnait une URL
+`google.<tld>/search?q=...`, `google_needs_js()` cherche
+`httpservice/retry/enablejs` (ou `enablejs`) dans la page, `google_ddg_url()`
+construit `https://html.duckduckgo.com/html/?q=<requete>` (espaces en `+`,
+octets non surs en `%XX`). Dans `load_fetched()`, apres la detection de
+session, si la page Google exige JavaScript et que la requete existe, le
+navigateur refait `fetch_sync()` vers DuckDuckGo HTML, garde la reponse dans
+`page` (94 592 octets sur `windclone`), met a jour `nav_url` et journalise
+`browser: google sans js -> ...` puis `browser: duckduckgo html results`.
+La page affichee est « windclone at DuckDuckGo » avec 10 liens
+`result__a` (capture `docs/screenshots/web-google-recherche.png`).
 
 ## Brique integree : BearSSL (TLS libre)
 
@@ -135,6 +206,14 @@ Mise a jour : lot 0.1.642 (moteur CSS libcss et TLS BearSSL, correctif build pro
   std::unordered_map, etc.) absente du userland freestanding.
 - libdom/hubbub (MIT, NetSurf) ne sont pas portes : le DOM vient de
   gumbo-parser et du pool `gd[]`.
+- WebP : simplewebp ne decode que VP8/VP8L (pas de GIF/SVG/BMP/AVIF) ; les
+  images WebP source de plus de ~480x300 sont refusees par l'arene de 2 Mio,
+  et les telechargements d'images sont plafonnes a 64 Kio.
+- DOM JavaScript : 4 096 noeuds, `parse_attrs` tronque une valeur a 255
+  octets et `JS_TEXT_MAX` a 512 octets ; libcss selectionne 1 024 elements.
+- CSS : la grille maison fonctionne pour les `<style>` de page (`edgecss`
+  vert), mais les feuilles externes ne sont pas toutes appliquees en grille
+  et les media queries fines ne reorganisent pas Wikipedia dans 612 px.
 - libcss ne fournit ni layout ni peinture : la mise en page et la peinture
   restent maison (flex/grid/transform/gradient/shadow/animations), avec
   libcss pour la cascade et les proprietes standard. La resolution d'URL

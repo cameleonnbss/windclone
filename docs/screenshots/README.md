@@ -81,19 +81,20 @@ The 0.1.430 set (beta):
 | `parametres-son.png` | Settings > Son with the volume slider |
 | `parametres-son-muet.png` | Settings > Son with mute enabled |
 
-The real web set (0.1.638, scenario `realweb`, real pages over the
+The real web set (0.1.656, scenario `realweb`, real pages over the
 network, captured with the QEMU monitor; the browser window leaves the
 left 34 px rail in front of the page):
 
 | File | Page |
 |---|---|
 | `web-github-windclone.png` | `github.com/cameleonnbss/windclone`: header, Sign in / Sign up, tabs, branch `main`, root files, Code button |
-| `web-google-consentement.png` | Google search `?q=windclone`: the consent page « Avant d'accéder à la recherche Google » (the results need JavaScript) |
+| `web-google-recherche.png` | Google search `?q=windclone` without JavaScript: the browser falls back to DuckDuckGo HTML (`windclone at DuckDuckGo`: « Including results for windclone », « Winclone 10 Standard - TwoCanoes ») |
 | `web-youtube-accueil.png` | YouTube home: logo, search field, chips, real video thumbnails and titles |
 | `web-youtube-lecture.png` | YouTube watch page `dQw4w9WgXcQ`: real thumbnail, title, playback bar (`v` plays the stream) |
 | `web-wikipedia.png` | `fr.wikipedia.org/wiki/Windows_11` top: logo, search field, menu |
-| `web-wikipedia-sommaire.png` | Same page after a few wheel notches: table of contents and infobox |
-| `web-wikipedia-article.png` | Same page further down: the article text with its blue links |
+| `web-wikipedia-sommaire.png` | Same page after a few wheel notches: infobox rows and styles from the Wikipedia `load.php` sheets (libcss) |
+| `web-wikipedia-article.png` | Same page further down: the article text with its blue links, spaces kept between inline words |
+| `navigateur-0.1.656-edgecss.png` | `edgecss` scenario: CSS grid (1fr auto 2fr, rows, gap), flex-wrap, sticky, fixed, shadows, `@media` and `@font-face` (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`) |
 
 The Unix base set, regenerated at 0.1.502 with the `unixshots` scenario
 (captured from QEMU with the Windows cmd terminal still the default shell):
