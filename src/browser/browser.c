@@ -21,6 +21,7 @@
  */
 #include "wcstr.h"
 #define JPEG_WITH_WEBP 1
+#define JPEG_WITH_IMAGES 1
 #include "jpeg.h"
 #include "vidplay_embed.c"
 #include "browser_js.h"
@@ -43,7 +44,8 @@
 #define BR_FAV_MAX     8
 #define BR_RECENT_MAX  12
 #define BR_INI_MAX     6144
-#define BR_IMG_FILE_MAX 65536
+/* 256 KiB: SVG icons, wordmarks and thumbnails are larger than 64 KiB. */
+#define BR_IMG_FILE_MAX 262144
 #define BR_READER_CHUNK 12000
 #define BR_TAB_MAX     4
 #define BR_INI_PATH    "/browser.ini"

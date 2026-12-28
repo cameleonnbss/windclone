@@ -43,6 +43,11 @@
 #ifdef JPEG_WITH_WEBP
 #include "webp.h"
 #endif
+#ifdef JPEG_WITH_IMAGES
+#include "gif.h"
+#include "bmp.h"
+#include "svg.h"
+#endif
 
 struct jpg_huff {
     uint8_t  counts[17];
@@ -520,6 +525,35 @@ static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
         data[3] == 'F' && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' &&
         data[11] == 'P')
         return webp_decode(data, len, out, outcap, maxw, maxh, ow, oh);
+#endif
+#ifdef JPEG_WITH_IMAGES
+    if (len >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' &&
+        data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a')
+        return gif_decode(data, len, out, outcap, maxw, maxh, ow, oh);
+    if (len >= 26 && data[0] == 'B' && data[1] == 'M')
+        return bmp_decode(data, len, out, outcap, maxw, maxh, ow, oh);
+    {
+        /* SVG is text: skip a BOM and white space, then look for <svg. */
+        int i = 0;
+        if (len >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF) i = 3;
+        while (i < len && (data[i] == ' ' || data[i] == '\t' || data[i] == '\n' || data[i] == '\r'))
+            i++;
+        if (i < len && data[i] == '<') {
+            int lim = i + 1024;
+            if (lim > len - 4) lim = len - 4;
+            for (int k = i; k <= lim; k++) {
+                if (data[k] == '<' &&
+                    (data[k + 1] == 's' || data[k + 1] == 'S') &&
+                    (data[k + 2] == 'v' || data[k + 2] == 'V') &&
+                    (data[k + 3] == 'g' || data[k + 3] == 'G')) {
+                    int r = svg_decode(data, len, out, outcap, maxw, maxh, ow, oh);
+                    if (r != JPEG_ERR_FORMAT)
+                        return r;
+                    break;
+                }
+            }
+        }
+    }
 #endif
     if (data[0] != 0xFF || data[1] != 0xD8)
         return JPEG_ERR_FORMAT;

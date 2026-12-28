@@ -1981,7 +1981,7 @@ static void gfx_pump_images(void)
     if (g_img_paused || img_mode) return;
     if (!page_mode || fav_page || dl_open || addr_edit) return;
     if (g_pending_n <= 0) return;
-    if (g_img_loads >= 12) return;
+    if (g_img_loads >= 24) return;
     struct g_pending_img p;
     p = g_pending[0];
     /* drop the pending entry before loading so a failure is not retried forever */

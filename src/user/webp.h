@@ -53,8 +53,9 @@ static int swebp_abs(int x) { return x < 0 ? -x : x; }
 #undef memcmp
 #undef abs
 
-/* 2 MiB: a 480x300 picture needs about 1.3 MiB with the decoder workspace. */
-#define WEBP_ARENA (2u * 1024u * 1024u)
+/* 3 MiB: 480x300 RGB is 432 KiB, the VP8 workspace and the decoded plane
+ * push real Wikipedia pictures past the old 2 MiB arena. */
+#define WEBP_ARENA (3u * 1024u * 1024u)
 static uint8_t webp_arena[WEBP_ARENA];
 static size_t webp_arena_used;
 
