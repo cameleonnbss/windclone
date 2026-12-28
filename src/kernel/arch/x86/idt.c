@@ -62,7 +62,7 @@ extern void isr_stub_0(void);   extern void irq_stub_0(void);
 #define ISR(n)  extern void isr_stub_##n(void)
 #define IRQ(n)  extern void irq_stub_##n(void)
 ISR(1);  ISR(2);  ISR(3);  ISR(4);  ISR(5);  ISR(6);  ISR(7);  ISR(8);
-ISR(9);  ISR(10); ISR(11); ISR(12); ISR(13); ISR(14); ISR(15); ISR(16);
+ISR(9);  ISR(10); ISR(11);  ISR(12); ISR(13); ISR(14); ISR(15); ISR(16);
 ISR(17); ISR(18); ISR(19); ISR(20); ISR(21); ISR(22); ISR(23); ISR(24);
 ISR(25); ISR(26); ISR(27); ISR(28); ISR(29); ISR(30); ISR(31);
 IRQ(1);  IRQ(2);  IRQ(3);  IRQ(4);  IRQ(5);  IRQ(6);  IRQ(7);  IRQ(8);
@@ -255,6 +255,16 @@ void isr_handler(struct regs *r)
     if (from_user && r->vector == 14 && !(r->error_code & 1)) {
         int wrote = (r->error_code & 2) != 0;
         if (proc_page_fault_demand(cr2, wrote))
+            return;
+    }
+
+    /* Basic SEH (v0.1.692): a Win32 PE program may own this fault through a
+     * vectored handler, a __try/__except scope filter or its unhandled
+     * exception filter. When one exists the frame is rewritten to enter it
+     * in ring 3 and the stub's iretq resumes the handler instead of dying. */
+    if (from_user && r->vector != 2 && r->vector != 8 && r->vector != 18) {
+        if (win32_exception((struct syscall_frame *)r, (uint32_t)r->vector,
+                            cr2, r->error_code))
             return;
     }
 

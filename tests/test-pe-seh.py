@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""WindClone SEH QEMU scenario (v0.1.692, issue #110).
+
+Boots the live ISO, opens the terminal and runs the two SEH examples built by
+`make test-pe-seh`:
+
+  * /apps/HelloSeh.exe — vectored handler (AddVectoredExceptionHandler) fixes a
+    divide error through CONTEXT, __try/__except scope tables catch a divide by
+    zero and a write at 0x10, SetUnhandledExceptionFilter fixes another divide
+    error, RemoveVectoredExceptionHandler removes the handler;
+  * /apps/HelloSehCrash.exe — the unhandled filter declines: the program ends
+    cleanly with `pe: exception unhandled`, then perun runs HelloConsole.exe
+    again (exit=7), proving the machine is alive.
+
+The real QEMU screenshot goes to captures/pe-seh-01.png.
+
+Usage: python3 tests/test-pe-seh.py [windclone.iso]
+SPDX-License-Identifier: MIT
+"""
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import _wc_harness as h  # noqa: E402
+
+ROOT = h.ROOT
+ISO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
+LOG = "/tmp/wc-pe-seh.log"
+MON = "/tmp/wc-pe-seh-mon"
+QMP = "/tmp/wc-pe-seh-qmp"
+
+
+def log_text():
+    try:
+        with open(LOG, "r", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def wait_for(pat, start=0, timeout=30.0):
+    rx = re.compile(pat)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        m = rx.search(log_text(), start)
+        if m:
+            return m
+        time.sleep(0.1)
+    tail = log_text()[-1200:]
+    raise SystemExit("test-pe-seh: timed out waiting for %r\n--- serial tail ---\n%s"
+                     % (pat, tail))
+
+
+def require(pat, start=0, timeout=30.0, what=None):
+    m = wait_for(pat, start=start, timeout=timeout)
+    print("  ok  %s" % (what or pat))
+    return m
+
+
+def shot_crop_png(mon, path, cx, cy, cw, ch):
+    """QEMU screendump cropped to the interesting area, as a small PNG."""
+    tmp = "/tmp/wc-pe-seh.ppm"
+    mon.shot(tmp)
+    with open(tmp, "rb") as fh:
+        data = fh.read()
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    pos = 0
+    tokens = []
+    while len(tokens) < 4:
+        while data[pos:pos + 1] in b" \t\r\n":
+            pos += 1
+        if data[pos:pos + 1] == b"#":
+            while data[pos:pos + 1] != b"\n":
+                pos += 1
+            continue
+        start = pos
+        while data[pos:pos + 1] not in b" \t\r\n":
+            pos += 1
+        tokens.append(data[start:pos])
+    fw, fh_ = int(tokens[1]), int(tokens[2])
+    pos += 1
+    raw = data[pos:pos + fw * fh_ * 3]
+    x0, y0 = max(0, cx), max(0, cy)
+    x1, y1 = min(fw, cx + cw), min(fh_, cy + ch)
+    w, h = x1 - x0, y1 - y0
+    stride = w * 3
+    rows = [raw[((y0 + y) * fw + x0) * 3:((y0 + y) * fw + x1) * 3] for y in range(h)]
+    buckets = {}
+    for r in rows:
+        for x in range(0, stride, 3):
+            k = (r[x] >> 3, r[x + 1] >> 3, r[x + 2] >> 3)
+            buckets[k] = buckets.get(k, 0) + 1
+    top = sorted(buckets, key=lambda k: -buckets[k])[:256]
+    pal = bytes(v for k in top for v in ((k[0] << 3) | 4, (k[1] << 3) | 4, (k[2] << 3) | 4))
+    index = {k: i for i, k in enumerate(top)}
+
+    def nearest(k):
+        best, bd = 0, 1 << 30
+        for j, t in enumerate(top):
+            d = (t[0] - k[0]) ** 2 + (t[1] - k[1]) ** 2 + (t[2] - k[2]) ** 2
+            if d < bd:
+                bd, best = d, j
+        return best
+
+    cache = {}
+    out = bytearray()
+    for r in rows:
+        out.append(0)
+        for x in range(0, stride, 3):
+            k = (r[x] >> 3, r[x + 1] >> 3, r[x + 2] >> 3)
+            v = cache.get(k)
+            if v is None:
+                v = cache[k] = index.get(k, nearest(k))
+            out.append(v)
+
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload +
+                struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 3, 0, 0, 0)))
+        fh.write(chunk(b"PLTE", pal))
+        fh.write(chunk(b"IDAT", zlib.compress(bytes(out), 9)))
+        fh.write(chunk(b"IEND", b""))
+
+
+def main():
+    if not os.path.isfile(ISO):
+        raise SystemExit("test-pe-seh: missing ISO %s (run make first)" % ISO)
+    for f in (LOG, MON, QMP):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+
+    args = ["qemu-system-x86_64", "-m", "512", "-display", "none",
+            "-no-reboot", "-accel", "tcg,thread=multi",
+            "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+            "-cdrom", ISO,
+            "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+            "-serial", "file:%s" % LOG,
+            "-monitor", "unix:%s,server,nowait" % MON,
+            "-qmp", "unix:%s,server,nowait" % QMP]
+    qd_data = os.environ.get("QEMU_DATA_DIR", "")
+    if qd_data:
+        args[1:1] = ["-L", qd_data]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.time() + 10.0
+        while time.time() < deadline and not os.path.exists(MON):
+            time.sleep(0.05)
+        qd = h.load_qd()
+        mon = qd.Monitor(MON, LOG)
+        mon.qmp = qd.Qmp(QMP)
+
+        m = require(r"gfx: desktop composited (\d+)x(\d+)", timeout=180.0,
+                    what="desktop up")
+        W, H = int(m.group(1)), int(m.group(2))
+        if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
+            mon.key("ret")
+            require(r"wm: oobe complete", timeout=60.0, what="OOBE skipped")
+        if "wm: login ready" in log_text():
+            lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+            for _ in range(4):
+                mon.click(lx + 455, ly + 175)
+                time.sleep(0.4)
+                if "wm: login layout qwerty" in log_text():
+                    break
+            mon.key("ret")
+            require(r"wm: login session", timeout=60.0, what="desktop session")
+        require(r"boot: startup demo complete", timeout=90.0, what="boot complete")
+        time.sleep(0.8)
+
+        tw = min(qd.TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - qd.TASKBAR_H - qd.TERM_H - 60
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)  # raise the terminal
+        time.sleep(0.3)
+
+        print("[1] perun /apps/HelloSeh.exe")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloSeh.exe\n")
+        require(r"pe-seh: start", start=mark, timeout=40.0, what="SEH example started")
+        require(r"win32: AddVectoredExceptionHandler first=1 handler=0x[0-9a-f]+",
+                start=mark, what="AddVectoredExceptionHandler")
+        require(r"win32: exception code=0xc0000094 vector=0 rip=0x[0-9a-f]+ cr2=0x0",
+                start=mark, what="divide error reported to Win32 runtime")
+        require(r"win32: seh veh call 0x[0-9a-f]+", start=mark,
+                what="vectored handler upcall")
+        require(r"pe-seh: veh caught divide by zero", start=mark,
+                what="vectored handler saw the divide error")
+        require(r"win32: seh veh continued rip=0x[0-9a-f]+", start=mark,
+                what="CONTINUE_EXECUTION resumed the context")
+        require(r"pe-seh: veh result=0x0*5a5a", start=mark,
+                what="vectored handler fixed RAX/RIP")
+        require(r"win32: seh pdata hit rip=0x[0-9a-f]+ establisher=0x7[0-9a-f]+",
+                start=mark, what=".pdata RUNTIME_FUNCTION matched")
+        require(r"win32: seh filter call 0x[0-9a-f]+", start=mark,
+                what="scope filter upcall")
+        require(r"pe-seh: filter code=0x0*c0000094 nparams=0 info0=0 info1=0x0*0 addr=0x[0-9a-f]+ frame=0x[0-9a-f]+",
+                start=mark, what="filter saw div-by-zero EXCEPTION_POINTERS + frame")
+        require(r"win32: seh except rip=0x[0-9a-f]+ -> 0x[0-9a-f]+ rsp=0x7[0-9a-f]+",
+                start=mark, what="EXCEPTION_EXECUTE_HANDLER jumped to JumpTarget")
+        require(r"pe-seh: div ret=777 code=0x0*c0000094 frame=0x[0-9a-f]+",
+                start=mark, what="__except block ran and returned 777")
+        require(r"pe-seh: filter code=0x0*c0000005 nparams=2 info0=1 info1=0x0*10 addr=0x[0-9a-f]+ frame=0x[0-9a-f]+",
+                start=mark, what="filter saw access violation with its 2 parameters")
+        require(r"pe-seh: av ret=888 code=0x0*c0000005 nparams=2 info0=1 cr2=0x0*10",
+                start=mark, what="__except block ran and returned 888")
+        require(r"win32: SetUnhandledExceptionFilter 0x[0-9a-f]+", start=mark,
+                what="SetUnhandledExceptionFilter")
+        require(r"win32: seh uef call 0x[0-9a-f]+", start=mark,
+                what="unhandled filter upcall")
+        require(r"pe-seh: uef got code=0x0*c0000094 addr=0x[0-9a-f]+", start=mark,
+                what="unhandled filter saw the divide error")
+        require(r"win32: seh uef continued rip=0x[0-9a-f]+", start=mark,
+                what="unhandled filter CONTINUE_EXECUTION resumed")
+        require(r"pe-seh: uef result=0x0*1234 code=0x0*c0000094", start=mark,
+                what="unhandled filter fixed RAX/RIP")
+        require(r"win32: RemoveVectoredExceptionHandler 1", start=mark,
+                what="RemoveVectoredExceptionHandler")
+        require(r"pe-seh: veh removed=1 veh seen=4 filters=2", start=mark,
+                what="vectored handler removed, counters right")
+        require(r"pe-seh: OK all handled", start=mark, what="SEH example: all handled")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="SEH example exit=0")
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-seh-01.png"),
+                          tx, ty, tw, qd.TERM_H)
+            print("  cap captures/pe-seh-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+
+        print("[2] perun /apps/HelloSehCrash.exe (declined unhandled fault)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloSehCrash.exe\n")
+        require(r"pe-seh: crash start", start=mark, timeout=40.0,
+                what="unhandled-crash example started")
+        require(r"win32: exception code=0xc0000094 vector=0 rip=0x[0-9a-f]+",
+                start=mark, what="unhandled fault reported")
+        require(r"win32: seh uef call 0x[0-9a-f]+", start=mark,
+                what="unhandled filter called")
+        require(r"pe-seh: crash uef decline code=0x0*c0000094", start=mark,
+                what="unhandled filter declined")
+        require(r"pe: exception unhandled code=0xc0000094 rip=0x[0-9a-f]+",
+                start=mark, what="program ended cleanly on unhandled exception")
+        require(r"user: faulted - back to ring 0 with code -8", start=mark,
+                what="ring-3 task faulted with SIGFPE")
+        if re.search(r"pe-seh: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: HelloSehCrash printed FAIL")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloConsole.exe\n")
+        require(r"pe: /apps/HelloConsole\.exe PE32\+ console image", start=mark,
+                timeout=40.0, what="shell and PE loader alive after unhandled fault")
+        require(r"pe: exit=7", start=mark, timeout=40.0, what="next program runs (exit=7)")
+
+        print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
+              "unhandled filter, clean end on unhandled fault, machine alive")
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+            proc.wait()
+
+
+if __name__ == "__main__":
+    main()

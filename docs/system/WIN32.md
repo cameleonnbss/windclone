@@ -249,7 +249,9 @@ RW+NX.
 - Threads : 8 maximum par programme, `CreateThread` seulement (pas de
   `CreateRemoteThread`), pas de `GetExitCodeThread`, pas de mutex, sémaphores
   ni événements, et le TLS dynamique (`TlsAlloc`) reste absent.
-- Pas de SEH/exceptions structurées, pas de forwarders d'export. Le chargement
+- SEH basique livré en 0.1.692 (voir « SEH basique » plus bas) : `__try`/`__except`
+  par table de portée, filtres d'exception vectorisés, filtre non géré ; pas de
+  `__finally`, ni `RaiseException`/`RtlUnwindEx`, ni forwarders d'export. Le chargement
   dynamique existe (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`) mais pas
   `LoadLibraryEx`, `GetModuleHandle`, `GetProcAddress` par ordinal renvoie 0
   pour un export absent, et une DLL dynamique peut seulement importer de
@@ -442,8 +444,8 @@ même sans répertoire TLS PE.
   `USERPROFILE` (sinon `ERROR_ENVVAR_NOT_FOUND` = 203) ; `GetSystemDirectoryW`
   rend `C:\Windows\System32` ; `GetConsoleOutputCP`/`GetConsoleCP` = 65001 ;
   `CloseHandle` accepte aussi les événements, threads et le faux port IOCP.
-- **Stubs honnêtes** : `AddVectoredExceptionHandler`,
-  `AddVectoredContinueHandler`, `AddDllDirectory`,
+- **Stubs honnêtes** : `AddVectoredContinueHandler`,
+  `AddDllDirectory`,
   `SetFileCompletionNotificationModes` rendent 1 sans effet ;
   `CreateIoCompletionPort` rend `0x7100`, `GetQueuedCompletionStatusEx`
   échoue avec `WAIT_TIMEOUT` (258) et `PostQueuedCompletionStatus` rend 1 ;
@@ -656,3 +658,60 @@ octets gzip) et supprime l'original (`type` -> `shell: type no such file`),
 (`fopen` `wb`, `pe: exit=0`), `type /tmp/hello.txt` rend les 64 lignes
 attendues. Test vert : `MINIGZIP TEST OK`. Captures
 `captures/freeware-minigzip-01..03.png`.
+## SEH basique (lot jeux/.exe 0.1.692, issue #110)
+
+Le runtime Win32 traite maintenant les fautes de ring 3 comme des exceptions
+Windows au lieu de terminer le programme tout de suite. Le point d'entrée est
+`win32_exception()` (`src/kernel/kernel/win32.c`, appelé par `idt.c` avant le
+vidage « CPU EXCEPTION ») ; le décodage pur est dans
+`src/kernel/include/win32_seh.h` (test hôte `tests/cxx/win32_seh_test.c`,
+cible `make test-cxx`).
+
+Codes et vecteurs : division par zéro (vecteur 0) -> `0xC0000094` (SIGFPE),
+accès invalide (vecteurs 13/14, `CR2`) -> `0xC0000005` (SIGSEGV) avec
+`NumberParameters=2`, `ExceptionInformation[0]` = 1 (écriture) ou 0 (lecture) et
+`[1]` = adresse fautive, instruction illégale (6) -> `0xC000001D`, breakpoint
+(3) -> `0x80000003`, débordement (4) -> `0xC0000095`, privilège (13) ->
+`0xC0000096`. S'ils ne sont pas capturés, le programme finit proprement avec
+`pe: exception unhandled code=... rip=...` et le signal Unix correspondant
+(`user: faulted - back to ring 0 with code -8|-11|-4`), sans bloquer la machine.
+
+Ordre de recherche, comme Windows : (1) filtres vectorisés
+(`AddVectoredExceptionHandler(first, handler)`, jusqu'à 4, `first` = tête de
+liste, `RemoveVectoredExceptionHandler` rend 1 et retire l'entrée ; handler
+appelé en ring 3 avec `EXCEPTION_POINTERS*`, `EXCEPTION_CONTINUE_EXECUTION` =
+-1 reprend le `CONTEXT` modifié, `EXCEPTION_CONTINUE_SEARCH` = 0 continue) ;
+(2) tables de portée `__try`/`__except` : lecture du `.pdata` (`RUNTIME_FUNCTION`)
+et de `.xdata` (`UNWIND_INFO`, `UNW_FLAG_EHANDLER`), reconnaissance de
+`__C_specific_handler` (export kernel32, id 346) y compris ses thunks
+`jmp [rip+...]` (`FF 25`), `jmp rel32` (`E9`) et `mov rax, imm64` (`48 B8`),
+déroulement virtuel du prologue (`ALLOC_SMALL`, `ALLOC_LARGE`, `PUSH_NONVOL`,
+`SET_FPREG`) pour calculer `EstablisherFrame`, parcours de la table de portée et
+appel du filtre en ring 3 avec `(EXCEPTION_POINTERS*, EstablisherFrame)` ;
+`EXCEPTION_EXECUTE_HANDLER` = 1 saute à `JumpTarget` avec `RSP = EstablisherFrame`
+(les piles locales ne sont pas déroulées plus finement) ; (3) filtre non géré
+(`SetUnhandledExceptionFilter`, rend l'ancien filtre) : -1 reprend via le
+`CONTEXT`, toute autre valeur termine proprement. Un second passage dans le même
+programme (exception non gérée) termine ; une faute dans le filtre lui-même est
+refusée (`win32: seh unwind unsupported`).
+
+Journal série : `win32: exception code=... vector=... rip=... cr2=...`,
+`win32: seh pdata hit rip=... establisher=...`, `win32: seh veh call`,
+`win32: seh filter call`, `win32: seh uef call`, `win32: seh except rip=... -> ...
+rsp=...`, `win32: seh veh continued rip=...`, `win32: seh uef continued rip=...`,
+`pe: exception unhandled code=... rip=...`.
+
+Exemple réel : `tests/pe/hello_seh.S` + `tests/pe/hello_seh.c` produisent
+`HelloSeh.exe` (division par zéro vue d'abord par un filtre vectorisé qui
+corrige `RAX`/`RIP`, puis `__try`/`__except` qui capturent division par zéro et
+écriture à `0x10`, puis filtre non géré qui reprend, puis retrait du filtre
+vectorisé) et `HelloSehCrash.exe` (filtre non géré qui refuse : fin propre,
+puis le shell et `perun` fonctionnent encore). Scénario : `tests/test-pe-seh.py`
+(`make test-pe-seh`), capture `captures/pe-seh-01.png`.
+
+Limites : seulement l'exécutable (pas les DLL chargées, pas les handlers dans
+un autre module), pas de `__finally`, ni `RaiseException`/`RtlUnwindEx`, ni
+`AddVectoredContinueHandler` réel, ni piles de portée imbriquées avec reprise
+après un handler (`CONTINUE_EXECUTION` depuis un filtre n'est pas géré), pas de
+déroulement des piles locales au-delà de `EstablisherFrame`, faute dans le
+prologue non gérée, bits `UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés.

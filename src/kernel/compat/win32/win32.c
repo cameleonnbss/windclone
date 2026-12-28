@@ -21,6 +21,7 @@
 
 #include "win32.h"
 #include "win32_api.h"
+#include "win32_seh.h"
 #include "syscall.h"
 #include "usermode.h"
 #include "paging.h"
@@ -120,6 +121,11 @@ struct win32_memdc {
     int dib;               /* index into dibs, or -1 */
 };
 
+struct seh_veh {
+    uint32_t id;
+    uint64_t fn;
+};
+
 struct win32_state {
     int active;
     uint64_t exe_base, dll_base, cmdline, cmdline_w, ret_stub;
@@ -147,6 +153,11 @@ struct win32_state {
     uint64_t focus_hwnd;
     uint32_t last_vk_poll;
     int last_vk_state;
+    /* basic SEH (v0.1.692): unhandled filter, vectored handlers */
+    uint64_t uef;
+    struct seh_veh veh[4];
+    unsigned nveh;
+    uint32_t veh_next_id;
     /* upcall state */
     int cb_active;
     int cb_kind;
@@ -161,6 +172,9 @@ struct win32_state {
 #define CB_DLL_ATTACH 3
 #define CB_DLL_DETACH 4
 #define CB_INITTERM 5
+#define CB_SEH_VEH    6
+#define CB_SEH_FILTER 7
+#define CB_SEH_UEF    8
 
 #define DLL_PROCESS_DETACH 0
 #define DLL_PROCESS_ATTACH 1
@@ -172,6 +186,7 @@ static int u_read(uint64_t addr, void *dst, uint64_t len);
 static int u_write(uint64_t addr, const void *src, uint64_t len);
 static uint64_t wt_create_thread(uint64_t start, uint64_t param,
                                  uint64_t lp_tid);
+static void seh_reset(void);
 
 /* --- Win32 threads (v0.1.554) ---------------------------------------- */
 /* A thread is a ring-3 context saved exactly like a syscall frame (the
@@ -1383,6 +1398,26 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     uint64_t a1 = f->rcx, a2 = f->rdx, a3 = f->r8, a4 = f->r9;
     *upcalled = 0;
 
+    /* v0.1.692: number 430 sits above the UCRT threshold, so it is answered
+     * here before the redirect. The __C_specific_handler stub is recognised
+     * by the SEH dispatcher, never called: return 0 if a program does. */
+    if (id == WIN32_API_RemoveVectoredExceptionHandler) {
+        uint32_t h = (uint32_t)a1;
+        for (unsigned i = 0; i < st.nveh; i++) {
+            if (st.veh[i].id == h) {
+                for (unsigned j = i; j + 1 < st.nveh; j++)
+                    st.veh[j] = st.veh[j + 1];
+                st.nveh--;
+                serial_write("win32: RemoveVectoredExceptionHandler ");
+                serial_write_dec(h);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (id == WIN32_API___C_specific_handler)
+        return 0;
     if (id >= WIN32_API_AreFileApisANSI)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
 
@@ -2709,8 +2744,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_SuspendThread:
     case WIN32_API_ResumeThread:
         return 0;
-    case WIN32_API_SetUnhandledExceptionFilter:
-        return 0;
+    case WIN32_API_SetUnhandledExceptionFilter: {
+        uint64_t prev = st.uef;
+        st.uef = a1;
+        serial_write("win32: SetUnhandledExceptionFilter ");
+        serial_write_hex(a1);
+        serial_write("\n");
+        return (int64_t)prev;
+    }
     case WIN32_API_SetProcessPriorityBoost:
         return 1;
     case WIN32_API_GetProcessAffinityMask: {
@@ -3556,8 +3597,24 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     case WIN32_API_PostQueuedCompletionStatus:
         return 1;
-    case WIN32_API_AddVectoredExceptionHandler:
-        return 1;
+    case WIN32_API_AddVectoredExceptionHandler: {
+        if (a2 == 0 || st.nveh >= 4)
+            return 0;
+        unsigned pos = st.nveh;
+        if (a1 != 0)
+            pos = 0;
+        for (unsigned i = st.nveh; i > pos; i--)
+            st.veh[i] = st.veh[i - 1];
+        st.veh[pos].id = st.veh_next_id++;
+        st.veh[pos].fn = a2;
+        st.nveh++;
+        serial_write("win32: AddVectoredExceptionHandler first=");
+        serial_write_dec(a1 != 0 ? 1 : 0);
+        serial_write(" handler=");
+        serial_write_hex(a2);
+        serial_write("\n");
+        return (int64_t)st.veh[pos].id;
+    }
     case WIN32_API_SystemFunction036: {
         /* RtlGenRandom: fill the user buffer with pseudo-random bytes.
          * Seed unfolds xorshift64* from the timer and the TSC; this is not a
@@ -4038,6 +4095,9 @@ void win32_begin(const struct win32_run_info *info)
         st.wins[i].used = 0;
         st.wins[i].slot = -1;
     }
+    st.uef = 0;
+    st.nveh = 0;
+    st.veh_next_id = 1;
 }
 
 void win32_end(void)
@@ -4053,6 +4113,8 @@ void win32_end(void)
     wt_free_pages();
     th_cur = -1;
     th_started = 0;
+    st.cb_active = 0;
+    seh_reset();
     st.active = 0;
 }
 
@@ -4081,6 +4143,429 @@ int win32_timer_preempt(struct syscall_frame *f)
     return 1;
 }
 
+/* --- basic SEH (v0.1.692) -------------------------------------------- */
+/* The exception page at PE_EXC_BASE (mapped by pe_run.c) holds the x64
+ * structures a Windows exception handler expects:
+ *   0x000  EXCEPTION_RECORD   (0x98)
+ *   0x100  CONTEXT            (0x4D0)
+ *   0x600  EXCEPTION_POINTERS { ExceptionRecord*, ContextRecord* }
+ *
+ * Dispatch order is the Windows one: vectored handlers first, then the
+ * language handler named by the faulting function's UNWIND_INFO (only
+ * __C_specific_handler is understood: its scope table is walked here), then
+ * the unhandled exception filter. Each handler runs in ring 3 as an upcall
+ * whose return lands in win32_syscall_ret, which decides the next step. */
+#define SEH_PAGE_EXR   (PE_EXC_BASE + 0x000ULL)
+#define SEH_PAGE_CTX   (PE_EXC_BASE + 0x100ULL)
+#define SEH_PAGE_PTRS  (PE_EXC_BASE + 0x600ULL)
+
+struct seh_state {
+    int active;
+    struct syscall_frame frame;   /* the faulting frame, restored to resume */
+    uint32_t vector;
+    uint32_t code;
+    uint64_t cr2, error_code;
+    int sig;
+    unsigned veh_idx;
+    /* frame-based __try/__except */
+    int frame_done;
+    int have_scopes;
+    const uint8_t *scope_tbl;
+    uint32_t scope_len;
+    uint32_t scope_idx;
+    uint32_t control_rva;
+    uint32_t pending_target;
+    uint64_t establisher;
+    int uef_done;
+};
+static struct seh_state seh;
+
+static void seh_reset(void)
+{
+    memset(&seh, 0, sizeof seh);
+}
+
+static uint64_t seh_get64(const uint8_t *p, uint32_t off)
+{
+    uint64_t v;
+    memcpy(&v, p + off, 8);
+    return v;
+}
+
+static void seh_put64(uint8_t *p, uint32_t off, uint64_t v)
+{
+    memcpy(p + off, &v, 8);
+}
+
+static void seh_wr32(uint64_t va, uint32_t v)
+{
+    u_write(va, &v, 4);
+}
+
+static uint64_t seh_frame_reg(const struct syscall_frame *f, unsigned reg)
+{
+    switch (reg) {
+    case 0:  return f->rax;
+    case 1:  return f->rcx;
+    case 2:  return f->rdx;
+    case 3:  return f->rbx;
+    case 4:  return f->user_rsp;
+    case 5:  return f->rbp;
+    case 6:  return f->rsi;
+    case 7:  return f->rdi;
+    case 8:  return f->r8;
+    case 9:  return f->r9;
+    case 10: return f->r10;
+    case 11: return f->r11;
+    case 12: return f->r12;
+    case 13: return f->r13;
+    case 14: return f->r14;
+    case 15: return f->r15;
+    default: return 0;
+    }
+}
+
+/* Fill the user page with EXCEPTION_RECORD, CONTEXT and EXCEPTION_POINTERS. */
+static void seh_build_page(const struct syscall_frame *f)
+{
+    uint8_t exr[SEH_EXR_SIZE];
+    uint8_t ctx[SEH_CTX_SIZE];
+    memset(exr, 0, sizeof exr);
+    memset(ctx, 0, sizeof ctx);
+
+    uint32_t code = seh.code;
+    uint32_t zero = 0;
+    uint64_t addr = f->rip;
+    uint32_t nparams = 0;
+    uint64_t info0 = 0, info1 = 0;
+    if (seh.code == SEH_EXC_ACCESS_VIOLATION) {
+        nparams = 2;
+        info0 = (seh.error_code & 2) ? 1 : ((seh.error_code & 16) ? 8 : 0);
+        info1 = seh.cr2;
+    }
+    memcpy(exr + SEH_EXR_CODE, &code, 4);
+    memcpy(exr + SEH_EXR_FLAGS, &zero, 4);
+    seh_put64(exr, SEH_EXR_ADDR, addr);
+    memcpy(exr + SEH_EXR_NPARAMS, &nparams, 4);
+    seh_put64(exr, SEH_EXR_INFO, info0);
+    seh_put64(exr, SEH_EXR_INFO + 8, info1);
+
+    uint32_t flags = SEH_CTX_ALL;
+    uint32_t mxcsr = 0x1F80;
+    uint32_t eflags = (uint32_t)(f->rflags | 0x202);
+    uint16_t cs = (uint16_t)f->cs;
+    memcpy(ctx + SEH_CTX_FLAGS, &flags, 4);
+    memcpy(ctx + SEH_CTX_MXCSR, &mxcsr, 4);
+    memcpy(ctx + SEH_CTX_SEGCS, &cs, 2);
+    memcpy(ctx + SEH_CTX_EFLAFS, &eflags, 4);
+    seh_put64(ctx, SEH_CTX_RAX, f->rax);
+    seh_put64(ctx, SEH_CTX_RCX, f->rcx);
+    seh_put64(ctx, SEH_CTX_RDX, f->rdx);
+    seh_put64(ctx, SEH_CTX_RBX, f->rbx);
+    seh_put64(ctx, SEH_CTX_RSP, f->user_rsp);
+    seh_put64(ctx, SEH_CTX_RBP, f->rbp);
+    seh_put64(ctx, SEH_CTX_RSI, f->rsi);
+    seh_put64(ctx, SEH_CTX_RDI, f->rdi);
+    seh_put64(ctx, SEH_CTX_R8,  f->r8);
+    seh_put64(ctx, SEH_CTX_R9,  f->r9);
+    seh_put64(ctx, SEH_CTX_R10, f->r10);
+    seh_put64(ctx, SEH_CTX_R11, f->r11);
+    seh_put64(ctx, SEH_CTX_R12, f->r12);
+    seh_put64(ctx, SEH_CTX_R13, f->r13);
+    seh_put64(ctx, SEH_CTX_R14, f->r14);
+    seh_put64(ctx, SEH_CTX_R15, f->r15);
+    seh_put64(ctx, SEH_CTX_RIP, f->rip);
+
+    u_write(SEH_PAGE_EXR, exr, sizeof exr);
+    u_write(SEH_PAGE_CTX, ctx, sizeof ctx);
+    uint8_t ptrs[SEH_PTRS_SIZE];
+    seh_put64(ptrs, 0, SEH_PAGE_EXR);
+    seh_put64(ptrs, 8, SEH_PAGE_CTX);
+    u_write(SEH_PAGE_PTRS, ptrs, sizeof ptrs);
+}
+
+/* Copy the (possibly handler-modified) CONTEXT back into the syscall frame the
+ * stub's iretq resumes. Returns 0 when the handler left an unusable RIP/RSP. */
+static int seh_apply_context(struct syscall_frame *f)
+{
+    uint8_t ctx[SEH_CTX_SIZE];
+    if (!u_read(SEH_PAGE_CTX, ctx, sizeof ctx))
+        return 0;
+    uint64_t rip = seh_get64(ctx, SEH_CTX_RIP);
+    uint64_t rsp = seh_get64(ctx, SEH_CTX_RSP);
+    if (rip < USER_BASE || rip >= USER_ADDR_LIMIT)
+        return 0;
+    if (rsp < USER_BASE || rsp >= USER_ADDR_LIMIT)
+        return 0;
+    uint32_t eflags = 0;
+    memcpy(&eflags, ctx + SEH_CTX_EFLAFS, 4);
+    f->rip = rip;
+    f->user_rsp = rsp;
+    f->rflags = (uint64_t)(eflags | 0x202);
+    f->rax = seh_get64(ctx, SEH_CTX_RAX);
+    f->rcx = seh_get64(ctx, SEH_CTX_RCX);
+    f->rdx = seh_get64(ctx, SEH_CTX_RDX);
+    f->rbx = seh_get64(ctx, SEH_CTX_RBX);
+    f->rbp = seh_get64(ctx, SEH_CTX_RBP);
+    f->rsi = seh_get64(ctx, SEH_CTX_RSI);
+    f->rdi = seh_get64(ctx, SEH_CTX_RDI);
+    f->r8  = seh_get64(ctx, SEH_CTX_R8);
+    f->r9  = seh_get64(ctx, SEH_CTX_R9);
+    f->r10 = seh_get64(ctx, SEH_CTX_R10);
+    f->r11 = seh_get64(ctx, SEH_CTX_R11);
+    f->r12 = seh_get64(ctx, SEH_CTX_R12);
+    f->r13 = seh_get64(ctx, SEH_CTX_R13);
+    f->r14 = seh_get64(ctx, SEH_CTX_R14);
+    f->r15 = seh_get64(ctx, SEH_CTX_R15);
+    return 1;
+}
+
+/* Is the function's language handler our __C_specific_handler stub? Real
+ * compilers reach it either directly or through a jmp [rip+disp] thunk whose
+ * slot the loader filled with the WIN32.DLL stub address. */
+static int seh_handler_is_cspecific(uint64_t href, uint64_t cstub,
+                                    uint64_t base, uint32_t image_size)
+{
+    if (href == cstub)
+        return 1;
+    if (href < base || href + 6 > base + image_size)
+        return 0;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)href;
+    if (p[0] == 0xFF && p[1] == 0x25) {
+        int32_t d = (int32_t)seh_le32(p + 2);
+        uint64_t slot = href + 6 + (uint64_t)(int64_t)d;
+        uint64_t target = 0;
+        if (!u_read(slot, &target, 8))
+            return 0;
+        return target == cstub;
+    }
+    if (p[0] == 0xE9) {
+        int32_t d = (int32_t)seh_le32(p + 1);
+        return href + 5 + (uint64_t)(int64_t)d == cstub;
+    }
+    if (p[0] == 0x48 && p[1] == 0xB8 && href + 12 <= base + image_size) {
+        uint64_t imm = seh_get64(p, 2);
+        return imm == cstub;
+    }
+    return 0;
+}
+
+/* Parse the exe's .pdata/.xdata for the faulting RIP. Only an EHANDLER entry
+ * whose handler is __C_specific_handler is usable: its scope table gives the
+ * filters and jump targets. */
+static void seh_lookup_frame(void)
+{
+    if (seh.frame.rip < st.exe_base || seh.frame.rip >= USER_ADDR_LIMIT)
+        return;
+    seh.control_rva = (uint32_t)(seh.frame.rip - st.exe_base);
+    if (seh.control_rva < 0x1000)
+        return;
+    uint8_t *img = (uint8_t *)(uintptr_t)st.exe_base;
+    uint32_t lfanew = seh_le32(img + 0x3C);
+    if (lfanew < 0x40 || lfanew > 0x1000)
+        return;
+    uint32_t opt = lfanew + 24;
+    uint32_t nrva = seh_le32(img + opt + 108);
+    uint32_t image_size = seh_le32(img + opt + 56);
+    if (nrva <= 3 || image_size < 0x1000)
+        return;
+    uint32_t pd_rva = seh_le32(img + opt + 112 + 3 * 8);
+    uint32_t pd_size = seh_le32(img + opt + 112 + 3 * 8 + 4);
+    if (pd_rva == 0 || pd_size < 12 || (uint64_t)pd_rva + pd_size > image_size)
+        return;
+    uint32_t begin = 0, end = 0, unw = 0;
+    if (!seh_find_runtime(img + pd_rva, pd_size, seh.control_rva,
+                          &begin, &end, &unw))
+        return;
+    (void)end;
+    if (unw == 0 || unw >= image_size)
+        return;
+    struct seh_unwind_info ui_val;
+    if (!seh_parse_unwind(img + unw, image_size - unw, &ui_val))
+        return;
+    if (!(ui_val.flags & SEH_UNW_EHANDLER) || ui_val.handler_rva == 0)
+        return;
+    uint64_t cstub = pe_get_proc(st.dll_base, "__C_specific_handler", 0);
+    if (cstub == 0)
+        return;
+    if (!seh_handler_is_cspecific(st.exe_base + ui_val.handler_rva, cstub,
+                                  st.exe_base, image_size))
+        return;
+    uint64_t freereg = seh_frame_reg(&seh.frame, ui_val.frame_reg);
+    uint64_t establisher = 0;
+    if (!seh_establisher(&ui_val, seh.control_rva, begin, seh.frame.user_rsp,
+                         freereg, &establisher)) {
+        serial_write("win32: seh unwind unsupported rip=");
+        serial_write_hex(seh.frame.rip);
+        serial_write("\n");
+        return;
+    }
+    seh.establisher = establisher;
+    seh.scope_tbl = ui_val.handler_data;
+    seh.scope_len = ui_val.handler_data_size;
+    seh.have_scopes = 1;
+    serial_write("win32: seh pdata hit rip=");
+    serial_write_hex(seh.frame.rip);
+    serial_write(" establisher=");
+    serial_write_hex(establisher);
+    serial_write("\n");
+}
+
+/* Prepared upcall for the next SEH candidate. Returns 1 when `f` now enters a
+ * handler in ring 3, 0 when no candidate is left. */
+static int seh_next(struct syscall_frame *f)
+{
+    uint64_t excp = SEH_PAGE_PTRS;
+    while (seh.veh_idx < st.nveh) {
+        uint64_t fn = st.veh[seh.veh_idx].fn;
+        if (fn != 0 && prepare_upcall(f, fn, excp, 0, 0, 0, CB_SEH_VEH)) {
+            serial_write("win32: seh veh call ");
+            serial_write_hex(fn);
+            serial_write("\n");
+            return 1;
+        }
+        seh.veh_idx++;
+    }
+    if (!seh.frame_done) {
+        seh.frame_done = 1;
+        seh_lookup_frame();
+    }
+    if (seh.have_scopes) {
+        for (;;) {
+            uint32_t filter_rva = 0, target_rva = 0;
+            if (!seh_scope_at(seh.scope_tbl, seh.scope_len, seh.control_rva,
+                              seh.scope_idx, &filter_rva, &target_rva))
+                break;
+            if (filter_rva != 0) {
+                seh.pending_target = target_rva;
+                uint64_t filt = st.exe_base + filter_rva;
+                if (prepare_upcall(f, filt, excp, seh.establisher, 0, 0,
+                                   CB_SEH_FILTER)) {
+                    serial_write("win32: seh filter call ");
+                    serial_write_hex(filt);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+            seh.scope_idx++;
+        }
+    }
+    if (!seh.uef_done) {
+        seh.uef_done = 1;
+        if (st.uef != 0 &&
+            prepare_upcall(f, st.uef, excp, 0, 0, 0, CB_SEH_UEF)) {
+            serial_write("win32: seh uef call ");
+            serial_write_hex(st.uef);
+            serial_write("\n");
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The exception stays unowned: log one clear line and end the program through
+ * the ordinary fault arm, leaving the machine alive. */
+static void seh_terminate(void)
+{
+    serial_write("pe: exception unhandled code=");
+    serial_write_hex(seh.code);
+    serial_write(" rip=");
+    serial_write_hex(seh.frame.rip);
+    serial_write("\n");
+    seh.active = 0;
+    st.cb_active = 0;
+    proc_fault_exit(&seh.frame, seh.sig, seh.cr2, (int)seh.vector);
+}
+
+/* Decides what follows a handler's return. `f` already holds the faulting
+ * frame; the return value becomes the program's RAX. */
+static int64_t seh_after_handler(struct syscall_frame *f, int kind,
+                                 int64_t result)
+{
+    /* Handlers return a 32-bit LONG; the Win64 ABI zero-extends EAX, so
+     * EXCEPTION_CONTINUE_EXECUTION comes back as 0x00000000FFFFFFFF. */
+    int32_t code = (int32_t)result;
+    if (kind == CB_SEH_VEH) {
+        if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
+            serial_write("win32: seh veh continued rip=");
+            serial_write_hex(f->rip);
+            serial_write("\n");
+            seh.active = 0;
+            return (int64_t)f->rax;
+        }
+        seh.veh_idx++;
+    } else if (kind == CB_SEH_FILTER) {
+        if (code == SEH_EXECUTE_HANDLER) {
+            uint64_t target = st.exe_base + seh.pending_target;
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP, (uint32_t)target);
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP + 4, (uint32_t)(target >> 32));
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP, (uint32_t)seh.establisher);
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP + 4,
+                     (uint32_t)(seh.establisher >> 32));
+            if (seh_apply_context(f)) {
+                serial_write("win32: seh except rip=");
+                serial_write_hex(seh.frame.rip);
+                serial_write(" -> ");
+                serial_write_hex(f->rip);
+                serial_write(" rsp=");
+                serial_write_hex(f->user_rsp);
+                serial_write("\n");
+                seh.active = 0;
+                return (int64_t)f->rax;
+            }
+        } else if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
+            serial_write("win32: seh filter continued rip=");
+            serial_write_hex(f->rip);
+            serial_write("\n");
+            seh.active = 0;
+            return (int64_t)f->rax;
+        }
+        seh.scope_idx++;
+    } else if (kind == CB_SEH_UEF) {
+        if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
+            serial_write("win32: seh uef continued rip=");
+            serial_write_hex(f->rip);
+            serial_write("\n");
+            seh.active = 0;
+            return (int64_t)f->rax;
+        }
+        seh.uef_done = 1;
+    }
+    if (seh_next(f))
+        return 0;
+    seh_terminate();
+    return 0;
+}
+
+int win32_exception(struct syscall_frame *f, uint32_t vector, uint64_t cr2,
+                    uint64_t error_code)
+{
+    if (!st.active || f == 0 || (f->cs & 3) != 3 || st.cb_active)
+        return 0;
+    seh_reset();
+    seh.active = 1;
+    seh.frame = *f;
+    seh.vector = vector;
+    seh.cr2 = cr2;
+    seh.error_code = error_code;
+    seh.code = seh_code_for_vector(vector, &seh.sig);
+    seh_build_page(f);
+    serial_write("win32: exception code=");
+    serial_write_hex(seh.code);
+    serial_write(" vector=");
+    serial_write_dec(vector);
+    serial_write(" rip=");
+    serial_write_hex(f->rip);
+    serial_write(" cr2=");
+    serial_write_hex(cr2);
+    serial_write("\n");
+    if (!seh_next(f)) {
+        seh.active = 0;
+        return 0;
+    }
+    return 1;
+}
+
 int64_t win32_syscall(struct syscall_frame *f)
 {
     unsigned id = (unsigned)f->r10;
@@ -4097,7 +4582,7 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
         *f = st.cb_saved;
         return 0;
     }
-    uint64_t result = f->rax;
+    uint64_t result = f->r11;   /* ret stub: mov r11, rax before the syscall number */
     int kind = st.cb_kind;
     uint64_t module = st.cb_module;
     uint64_t cb_ret = st.cb_ret;
@@ -4119,6 +4604,12 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
             return 0;
         }
         serial_write("ucrt: _initterm done\n");
+    }
+    if (kind >= CB_SEH_VEH) {
+        st.cb_active = 0;
+        st.cb_module = 0;
+        *f = saved;
+        return seh_after_handler(f, kind, (int64_t)result);
     }
     st.cb_active = 0;
     st.cb_module = 0;
