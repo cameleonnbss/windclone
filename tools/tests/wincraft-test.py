@@ -1410,22 +1410,18 @@ def run(proc):
     # capped at 10 ticks per frame), so poll the slides instead of a fixed
     # hold: stop as soon as three slides are logged, 100 s at most, then
     # come down with shift and wait for the landing.
-    # Liquid placed on purpose across the seam: the water curtain stands on
-    # the edge the flight below crosses first (the flight follows the spawn
-    # yaw, forward = (sin yaw, -cos yaw)). At the slide the curtain sits on
-    # the kept side, one cell from the new strip; the seam flow must carry
-    # cells into the new strip (new strip columns/rows 112..127 for a + slide).
-    mw = re.search(r"wincraft: world spawn x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+)", log_text()[seed_pos:])
-    yaw_a = (int(mw.group(4)) & 1023) * 2 * math.pi / 1024.0
-    fwd_x = math.sin(yaw_a); fwd_z = -math.cos(yaw_a)
-    if abs(fwd_x) >= abs(fwd_z):
-        curtain_axis, curtain_n, curtain_sign = "col", (127 if fwd_x > 0 else 0), (1 if fwd_x > 0 else -1)
-    else:
-        curtain_axis, curtain_n, curtain_sign = "row", (127 if fwd_z > 0 else 0), (1 if fwd_z > 0 else -1)
+    # Liquid placed on purpose across the seam: a water curtain stands on
+    # each of the four edges. The flight follows the player's yaw, which the
+    # aim sweeps before leave at any angle (the spawn yaw is no guide), so
+    # the curtain of the edge the flight crosses must be there whatever that
+    # yaw is. At the slide the curtain of the crossed edge sits on the kept
+    # side, one cell from the new strip; the seam flow must carry cells into
+    # the new strip (columns/rows 112..127 for a + slide, 0..15 for a - slide).
     curtain_pos = len(log_text())
-    m.type_text("/liquid water %s %d\n" % (curtain_axis, curtain_n))
-    check(r"wincraft: cheat liquid water %s=%d cells=(\d+)" % (curtain_axis, curtain_n),
-          "water curtain placed on the edge the flight crosses", 15, curtain_pos)
+    for cax, cn in (("col", 127), ("col", 0), ("row", 127), ("row", 0)):
+        m.type_text("/liquid water %s %d\n" % (cax, cn))
+        check(r"wincraft: cheat liquid water %s=%d cells=(\d+)" % (cax, cn),
+              "water curtain placed on edge %s %d" % (cax, cn), 15, curtain_pos)
     pos = len(log_text())
     # Space is held with W for the whole flight: in creative, space climbs
     # (5 blocks/s) and W flies at 4.3 blocks/s, so the player rises to the
@@ -1468,16 +1464,16 @@ def run(proc):
         fail("no slide used the strip prepared ahead: %r" % (slides,))
     seam = re.findall(r"wincraft: seam flow (water|lava) (\d+),(\d+),(\d+)", log_text()[curtain_pos:])
     def _across(c):
-        v = int(c[1]) if curtain_axis == "col" else int(c[3])
-        return v >= 112 if curtain_sign > 0 else v <= 15
+        x, z = int(c[1]), int(c[3])
+        return x <= 15 or x >= 112 or z <= 15 or z >= 112
     across = [c for c in seam if _across(c)]
     if across:
         c = across[0]
         print("PASS: water flows across the seam into the new strip (%d seam cells, e.g. %s %s,%s,%s)"
               % (len(across), c[0], c[1], c[2], c[3]))
     else:
-        fail("no seam flow cell in the new strip (curtain water %s %d placed, seam cells seen: %r)"
-             % (curtain_axis, curtain_n, seam[:6]))
+        fail("no seam flow cell in the new strip (curtains on 4 edges, seam cells seen: %r)"
+             % (seam[:6],))
     tp_home()
     pos = len(log_text())
     m.qmp.chord("g")
