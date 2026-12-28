@@ -24,6 +24,8 @@
 #include "unixfs.h"
 #include "procfs.h"
 #include "perm.h"
+#include "rtc.h"
+#include "utime_core.h"
 
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid);
 
@@ -1314,7 +1316,7 @@ int64_t vfs_ftruncate(int fd, uint64_t len)
         return WC_EPERM;
     if (f->writable == NULL)
         return WC_EBADF;
-    int64_t r = tmpfs_resize(f->tidx, len);
+    int64_t r = tmpfs_resize_fd(f->tidx, len);
     if (r == 0) {
         if (f->size > len)
             f->size = len;
@@ -1806,6 +1808,130 @@ int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
     }
     tmpfs_set_uidgid(idx, uid, gid);
     return 0;
+}
+
+/* --- timestamps and descriptor-based metadata (0.1.697) ---------------- */
+
+/* Locate the tmpfs entry a timestamp change targets. The archive, /proc,
+ * /sys, standard directories and /dev are refused with EPERM; a missing
+ * name is ENOENT. Returns 0 and fills *idx_out / *st_out on success. */
+static int utime_tmpfs_target(const char *path, struct wc_stat *st_out,
+                              int *idx_out)
+{
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0)
+        return rr;
+    if (fatvol >= 0)
+        return WC_ENOSYS;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 1) == 0)
+        rpath = lp;
+    if (initrd_find(rpath) != NULL || unixfs_is_std_dir(rpath) ||
+        procfs_exists(rpath))
+        return WC_EPERM;
+    char name[TMPFS_NAME_MAX];
+    rr = tmpfs_norm(rpath, name, sizeof name);
+    if (rr != 0)
+        return rr;
+    int idx = tmpfs_lookup(name);
+    if (idx < 0)
+        return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
+    if (idx_out != NULL)
+        *idx_out = idx;
+    if (st_out != NULL) {
+        memset(st_out, 0, sizeof *st_out);
+        st_out->size = tmpfs_size(idx);
+        st_out->mtime = tmpfs_mtime(idx);
+        st_out->ctime = tmpfs_ctime(idx);
+        st_out->atime = tmpfs_atime(idx);
+        st_out->mode = tmpfs_mode(idx);
+        st_out->uid = tmpfs_uid(idx);
+        st_out->gid = tmpfs_gid(idx);
+        st_out->type = tmpfs_isdir(name) == 1 ? WC_ENTRY_DIR : 0;
+        if (tmpfs_isdir(name) == 1)
+            st_out->size = 0;
+    }
+    return 0;
+}
+
+int64_t vfs_utimes(const char *path, const struct wc_utime_resolved *spec)
+{
+    if (path == NULL || path[0] == '\0' || spec == NULL)
+        return WC_EINVAL;
+    int idx = -1;
+    int rr = utime_tmpfs_target(path, NULL, &idx);
+    if (rr != 0)
+        return rr;
+    if (tmpfs_readonly(idx))
+        return WC_EPERM;
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    if (!wc_utime_perm(tmpfs_mode(idx), tmpfs_uid(idx), tmpfs_gid(idx),
+                       cuid, cgid, spec->explicit_time))
+        return WC_EACCES;
+    if (spec->set_atime)
+        tmpfs_set_atime(idx, spec->atime);
+    if (spec->set_mtime)
+        tmpfs_set_mtime(idx, spec->mtime);
+    tmpfs_set_ctime(idx, rtc_unix_now());
+    return 0;
+}
+
+int64_t vfs_utimes_fd(int fd, const struct wc_utime_resolved *spec)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (f->fat)
+        return WC_ENOSYS;
+    if (f->dev || f->procfs)
+        return WC_EPERM;
+    if (f->open_path[0] == '\0')
+        return WC_EBADF;
+    return vfs_utimes(f->open_path, spec);
+}
+
+int64_t vfs_fstat(int fd, struct wc_stat *st)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (st == NULL)
+        return WC_EINVAL;
+    if (f->fat)
+        return WC_ENOSYS;
+    if (f->open_path[0] == '\0')
+        return WC_EBADF;
+    /* /dev/null and /proc files are described by the same path stat that a
+     * program gets from stat(); only tmpfs descriptors reach unixfs_stat. */
+    return vfs_stat(f->open_path, st);
+}
+
+int64_t vfs_fchmod(int fd, uint32_t mode)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (f->fat)
+        return WC_ENOSYS;
+    if (f->open_path[0] == '\0')
+        return WC_EBADF;
+    return vfs_chmod(f->open_path, mode);
+}
+
+int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (f->fat)
+        return WC_ENOSYS;
+    if (f->open_path[0] == '\0')
+        return WC_EBADF;
+    return vfs_chown(f->open_path, uid, gid);
 }
 
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out)

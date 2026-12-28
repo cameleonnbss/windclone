@@ -59,3 +59,33 @@ du noyau (`serial_write`, `serial_write_hex`, `gfx_ready`, `gfx_width`,
 `R_X86_64_64`, `PC32`, `PLT32`, `32`, `32S`, `PC64`, puis appelle `init`.
 Le pilote souris PS/2 est chargé depuis `/modules/mouse.wcm` ; la façade
 `drivers/mouse_stub.c` relie les appels `mouse_*` du noyau au module.
+
+## Métadonnées par descripteur et horodatage (0.1.697, issue #107)
+
+Le VFS sait maintenant changer les métadonnées par descripteur de fichier et
+régler les dates réelles, pas seulement par chemin :
+
+- appels `SYS_UTIMENSAT` 116 `(chemin, struct wc_timespec times[2], drapeaux)`,
+  `SYS_FUTIMENS` 117 `(fd, times)`, `SYS_FCHMOD` 118, `SYS_FCHOWN` 119,
+  `SYS_FTRUNCATE` 120, `SYS_FSTAT` 121 (voir `src/kernel/include/wcabi.h`) ;
+- `struct wc_timespec` et les sentinelles `WC_UTIME_NOW` / `WC_UTIME_OMIT` ;
+  `times == NULL` met les deux dates à l'horloge. Les nanosecondes sont
+  validées (0..999999999) puis ramenées à la seconde : le noyau ne stocke ses
+  dates qu'en secondes entières (limite assumée) ;
+- règles pures dans `src/kernel/include/utime_core.h` (test hôte
+  `build/utime_host_test`, cible `test-cxx`) : une date explicite exige le
+  propriétaire ou root ; `UTIME_NOW`/`UTIME_OMIT` n'exigent que le droit
+  d'écriture (ou le propriétaire). Un drapeau non nul (dont
+  `WC_AT_SYMLINK_NOFOLLOW`) est refusé en `-WC_EINVAL` ;
+- VFS (`src/kernel/fs/vfs.c`) : `vfs_utimes`, `vfs_utimes_fd`, `vfs_fstat`,
+  `vfs_fchmod`, `vfs_fchown`, `vfs_ftruncate`, plus `tmpfs_set_atime`. Les
+  fichiers tmpfs changent réellement `atime`/`mtime` et `ctime` passe à
+  l'horloge ; l'archive de démarrage, `/proc`, `/sys`, `/dev` et les fichiers
+  en lecture seule répondent `-WC_EPERM` ; un volume FAT répond `-WC_ENOSYS`
+  (ses entrées gardent leurs propres champs de date) ; `ftruncate` exige un
+  descripteur ouvert en écriture (`-WC_EBADF` sinon) et remet l'offset dans
+  le fichier s'il le dépassait ;
+- côté utilisateur, `src/user/wcuser.h` expose `wc_utimensat`, `wc_futimens`,
+  `wc_fchmod`, `wc_fchown`, `wc_ftruncate`, `wc_fstat` ; `/bin/systest` les
+  prouve sur de vrais fichiers tmpfs (marqueur `systest: fd meta ok`, scénario
+  QEMU `abi2`). `/bin/touch` s'en sert pour `-t` et `-d` (0.1.697).

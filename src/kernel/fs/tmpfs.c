@@ -542,14 +542,17 @@ void tmpfs_truncate(int idx)
     f->size = 0;
 }
 
-int64_t tmpfs_resize(int idx, uint64_t len)
+/* Shared body: `check_mode` is 1 for truncate() by path (the mode bits are
+ * checked there and in vfs_truncate), 0 for ftruncate() on a descriptor that
+ * was already opened for writing (POSIX does not recheck the mode bits). */
+static int64_t resize_common(int idx, uint64_t len, int check_mode)
 {
     struct tfile *f = slot(idx);
     if (f == NULL)
         return WC_ENOENT;
     if (f->isdir)
         return WC_EISDIR;
-    if (f->readonly || (f->mode && (f->mode & 0222u) == 0))
+    if (f->readonly || (check_mode && f->mode && (f->mode & 0222u) == 0))
         return WC_EPERM;
     uint64_t cap = file_cap(f);
     if (len > cap)
@@ -568,6 +571,16 @@ int64_t tmpfs_resize(int idx, uint64_t len)
     f->mtime = rtc_unix_now();
     f->atime = f->mtime;
     return 0;
+}
+
+int64_t tmpfs_resize(int idx, uint64_t len)
+{
+    return resize_common(idx, len, 1);
+}
+
+int64_t tmpfs_resize_fd(int idx, uint64_t len)
+{
+    return resize_common(idx, len, 0);
 }
 
 const char *tmpfs_owner(int idx)
@@ -616,6 +629,13 @@ uint64_t tmpfs_atime(int idx)
 {
     const struct tfile *f = slot(idx);
     return f ? f->atime : 0;
+}
+
+void tmpfs_set_atime(int idx, uint64_t atime)
+{
+    struct tfile *f = slot(idx);
+    if (f)
+        f->atime = atime;
 }
 
 void tmpfs_touch_atime(int idx)

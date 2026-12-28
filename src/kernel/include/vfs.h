@@ -206,6 +206,20 @@ void vfs_set_console_sink(vfs_sink_fn fn);
 int vfs_ref(int fd);
 int64_t vfs_stat(const char *path, struct wc_stat *st);
 
+/* Descriptor-based metadata and real timestamps (0.1.697, issue #107).
+ * The f* calls take a VFS descriptor (vfs_open* or a process fd's PFD_VFS
+ * target) and answer -WC_EBADF for a pipe, console or unknown descriptor.
+ * utimes applies a resolved change (see utime_core.h): an explicit date needs
+ * the owner or root, UTIME_NOW/OMIT needs write access (or ownership); the
+ * boot archive, /proc, /sys and /dev answer -WC_EPERM, FAT volumes answer
+ * -WC_ENOSYS (their directory entries keep their own date fields). */
+struct wc_utime_resolved;
+int64_t vfs_utimes(const char *path, const struct wc_utime_resolved *spec);
+int64_t vfs_utimes_fd(int fd, const struct wc_utime_resolved *spec);
+int64_t vfs_fstat(int fd, struct wc_stat *st);
+int64_t vfs_fchmod(int fd, uint32_t mode);
+int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid);
+
 /* File system statistics for the store that holds `path` (0.1.573):
  *  - a FAT drive path (D:/...) reports that volume's real cluster counters;
  *  - /proc and /sys are virtual (proc, sysfs; zero blocks);

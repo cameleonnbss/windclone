@@ -658,7 +658,7 @@ New Unix tools added by the Unix base:
   to a temp directory, builds it with host gcc through `/bin/sh`, checks the
   built binary, an incremental rebuild and `clean`.
 
-  Lot 0.1.664 (issue #106) completes the make engine:
+  Lot 0.1.668 (issue #106) completes the make engine:
   - pattern rules `%.o: %.c` with stem `%`, prerequisite substitution, `$*`,
     implicit rule search for targets and prerequisites, chained rules up to
     4 deep; an explicit rule always wins over a pattern rule;
@@ -726,7 +726,7 @@ New Unix tools added by the Unix base:
   false branch, define errors, `foreach` join/restore/empty/nested,
   origin/flavor, and `foreach`+`call`+`eval` generating rules with recipes).
 
-  Lot 0.1.674 (issue #123) adds:
+  Lot 0.1.696 (issue #123) adds:
   - `make -j N` (N 1..8, bare `-j` = 4, default 1): an iterative scheduler in
     `make_core.h` runs independent targets concurrently through async job
     callbacks instead of the serial depth-first path; dependencies are
@@ -751,7 +751,7 @@ New Unix tools added by the Unix base:
   Limits: at most 8 jobs, at most 8 temp files `/tmp/.make-job0..7`, target
   output block 1024 bytes (extra output is dropped), no `--output-sync`
   option (grouping is always on for `-j`/`-k`).  The host test runs 156
-  checks up to 0.1.674: 26 new checks with slow targets (sleep 0.20) cover
+  checks up to 0.1.696: 26 new checks with slow targets (sleep 0.20) cover
   `-j2`/`-j3` concurrency bound and speed-up, per-target grouped output
   (including echoed commands), dependency order before the dependent recipe,
   clean kill of a sibling on error, `-k` independent continuation and
@@ -803,7 +803,7 @@ New Unix tools added by the Unix base:
   only the `/proc/PID` check applies), token files from older versions without
   a PID stay busy until the pool is cleaned, token polling sleeps 10 ms when
   completely idle.  The host test runs inside `make test-cxx` and has 189
-  checks: checks since 0.1.674 cover `$(MAKE)` default and override in a
+  checks: checks since 0.1.696 cover `$(MAKE)` default and override in a
   recipe, `MAKEFLAGS` format/round-trip (`-jN`, `-k`, `-n`, `-s`, combined
   short flags and flags with pool), inherited-budget rules
   (`mk_inherit_jobs`), a shared token pool with `-j4` capped to 2 and to 1
@@ -863,7 +863,7 @@ New Unix tools added by the Unix base:
   modifie ou supprime est pris en compte sans redemarrer `crond` ; `@reboot`
   tourne une seule fois par nom de source quand elle est chargee pour la
   premiere fois. Limits: 8 fichiers au total (`/etc/crontab` inclus), 24 jobs
-  et 8 Kio par fichier. Depuis 0.1.674 (issue #123), `CRON_TZ` accepte aussi
+  et 8 Kio par fichier. Depuis 0.1.696 (issue #123), `CRON_TZ` accepte aussi
   des fuseaux nommes : `UTC`, `GMT`, `Etc/UTC`, `Etc/GMT`, les villes
   d'Europe centrale (`Europe/Paris`, `Berlin`, `Madrid`, `Rome`, `Brussels`,
   `Amsterdam`, `Vienna`, `Prague`, `Warsaw`, `Stockholm`, `Oslo`,
@@ -1338,6 +1338,69 @@ octets et slots, mais deux magasins ne peuvent pas depasser ensemble
 ete garde ici). `find` n'a plus de plafond de parcours, mais les fichiers
 ecrits restent limites par ce pool. `SYS_MOUNT2` ne gere que `tmpfs` avec
 quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
+
+## Métadonnées par descripteur et horodatage 0.1.697 (issue #107)
+
+- **Appels** : `SYS_UTIMENSAT` 116 `(chemin, struct wc_timespec times[2],
+  drapeaux)`, `SYS_FUTIMENS` 117 `(fd, times)`, `SYS_FCHMOD` 118,
+  `SYS_FCHOWN` 119, `SYS_FTRUNCATE` 120, `SYS_FSTAT` 121. `times[0]` est
+  l'accès, `times[1]` la modification ; `times == NULL` met les deux à
+  l'horloge. `WC_UTIME_NOW` et `WC_UTIME_OMIT` sont acceptés dans `tv_nsec`.
+- **Précision** : les nanosecondes sont validées (0..999999999) puis
+  ramenées à la seconde entière, la seule résolution que le VFS stocke
+  réellement (`tmpfs` et `stat` gardent des secondes Unix). Une date
+  négative ou des nanosecondes hors plage répondent `-WC_EINVAL` ; un
+  drapeau non nul (dont `WC_AT_SYMLINK_NOFOLLOW`) aussi.
+- **Droits** : fixer une date explicite exige le propriétaire ou root ;
+  `UTIME_NOW` / `UTIME_OMIT` n'exigent que le droit d'écriture (ou le
+  propriétaire), comme POSIX. Un fichier `0444` appartenant à un autre
+  compte refuse donc `UTIME_NOW` (`-WC_EACCES`) et accepte `UTIME_OMIT`
+  seulement si l'appelant peut y écrire.
+- **Cibles** : les fichiers tmpfs changent réellement `atime`/`mtime` et
+  `ctime` passe à l'horloge courante ; l'archive de démarrage, `/proc`,
+  `/sys`, `/dev` et les fichiers marqués lecture seule répondent
+  `-WC_EPERM` ; un volume FAT répond `-WC_ENOSYS` (ses entrées de répertoire
+  gardent leurs propres champs de date). `fchmod`, `fchown`, `ftruncate`,
+  `utimens_fd` acceptent un descripteur de fichier tmpfs ; `ftruncate`
+  exige un descripteur ouvert en écriture (`-WC_EBADF` sinon), ne
+  revérifie pas les bits de mode après coup (règle POSIX : un `chmod 0400`
+  après `open` ne révoque pas le droit d'écriture du descripteur ;
+  `tmpfs_resize_fd` saute ce contrôle, `tmpfs_resize` par chemin le garde)
+  et ramène l'offset dans le fichier s'il le dépassait ; `fstat` décrit aussi les
+  descripteurs `/dev` et `/proc`/`sys` (même résultat que `stat`).
+- **Côté utilisateur** : `wc_utimensat`, `wc_futimens`, `wc_fchmod`,
+  `wc_fchown`, `wc_ftruncate`, `wc_fstat` dans `src/user/wcuser.h`.
+  `/bin/systest` (scénario QEMU `abi2`) crée un fichier tmpfs, écrit,
+  vérifie `fstat`, `fchmod`, `futimens` (dates explicites), `utimensat`
+  (`UTIME_NOW` + `UTIME_OMIT`, puis `NULL`), refuse des nanosecondes hors
+  plage et un drapeau inconnu, vérifie `ftruncate` sur descripteur en
+  lecture seule puis en écriture, `fchown` (son propre uid/gid ; refus vers
+  root pour un compte normal), l'archive en lecture seule et un nom absent,
+  puis imprime `systest: fd meta ok`.
+- **Limites honnêtes** : pas d'horodatage par nanosecondes ni de ctime
+  réglable par l'appelant (ctime suit toujours l'horloge) ; pas de
+  `UTIME_*` sur FAT/FAT32 ; `fchmod`/`fchown`/`ftruncate` par descripteur
+  passent par le chemin enregistré à l'ouverture, donc un fichier renommé
+  pendant que le descripteur est ouvert est vu par son nouveau chemin (le
+  cas n'arrive pas dans les scripts actuels).
+- **Preuves** : `tests/cxx/utime_test.c` (38 contrôles hôte : résolution
+  des dates, nanosecondes ramenées, `UTIME_NOW`/`UTIME_OMIT`, `EINVAL`,
+  table des droits propriétaire/root/groupe/autre) via `make test-cxx` ;
+  scénario QEMU `abi2` sur l'ISO. Au passage `test_statfs` de `/bin/systest`
+  comparait encore `/tmp` aux compteurs du magasin racine alors que chaque
+  montage a le sien depuis 0.1.660 (et exigeait une baisse d'exactement un
+  bloc pour 100 octets) : il compare maintenant `/tmp` à son propre magasin
+  et accepte une baisse de 0 ou 1 bloc. De même `test_users` exigeait
+  encore que `chown(1000, 1000)` par le propriétaire échoue alors que le
+  noyau autorise depuis l'issue #49 le propriétaire à garder son propre
+  uid/gid ; le contrôle vise maintenant `chown(0, 0)` (refusé) et
+  `chown(1000, 1000)` (accepté), ce qui remet `abi2` et `users-e2e` au vert.
+
+- **`/bin/touch`** : accepte `-a`, `-m`, `-c`, `-t [[CC]YY]MMDDhhmm[.ss]`
+  et `-d DATE` (`now`, `@secondes`, `AAAA-MM-JJ[ HH:MM[:SS]]`), et met
+  maintenant les dates d'un fichier existant à l'horloge par défaut (avant
+  0.1.697, `touch` ne faisait que créer un fichier absent). Les dates sont
+  interprétées en UTC, comme le reste du VFS.
 
 ## What remains
 
