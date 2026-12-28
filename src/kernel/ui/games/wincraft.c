@@ -49,6 +49,7 @@ extern void wcui_key(int ch);
 extern int  wcui_try_craft(int idx);
 extern int  wcui_inv_count(int id);
 extern void wcui_inv_add(int id, int n);
+extern void wcui_close_screen(void);
 extern void wcui_bucket_swap(int from, int to);
 extern int  wcui_inv_take(int id, int n);
 extern int  wcui_hotbar_item(int i);
@@ -3763,6 +3764,7 @@ void wincraft_key(int ch)
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
         if (ch == 'e' || ch == 'E' || ch == 27) {
             if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
+            wcui_close_screen();       /* a stack on the mouse goes back */
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             wincraft_log("inventory closed");
         } else {

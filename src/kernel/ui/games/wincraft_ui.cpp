@@ -1103,6 +1103,17 @@ const char *wcui_recipe_name(int idx) { return (idx >= 0 && idx < g_craft.n) ? g
 
 int  wcui_inv_count(int id) { return g_inv.count(id); }
 void wcui_inv_add(int id, int n) { g_inv.give(id, n); }
+/* Closing a container screen (E, Echap): a stack still held by the mouse
+ * goes back to the inventory (merged into its stack or the first free
+ * slot) instead of staying on the cursor, invisible, for the next screen. */
+void wcui_close_screen(void)
+{
+    if (g_cur_id <= 0 || g_cur_n <= 0) { g_cur_id = 0; g_cur_n = 0; return; }
+    int id = g_cur_id, n = g_cur_n;
+    g_cur_id = 0; g_cur_n = 0;
+    if (g_inv.give(id, n) > 0) slog_item("cursor stack lost ", id);
+    else slog_item("cursor returned ", id);
+}
 /* bucket use: one item `from` leaves the selected hotbar slot (or the
  * inventory when the slot holds something else) and `to` takes its place */
 void wcui_bucket_swap(int from, int to)
