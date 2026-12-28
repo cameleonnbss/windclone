@@ -643,11 +643,13 @@ static inline int cron_parse(const char *text, unsigned long len,
 }
 
 /* Named timezones: standard (winter) offset in minutes east of the CMOS
- * reference clock and whether the European DST rule applies. */
+ * reference clock and the DST rule: 0 none, 1 European Union (last Sunday
+ * of March/October 01:00 UTC), 2 United States (second Sunday of March 02:00
+ * standard time to first Sunday of November 02:00 daylight time). */
 struct cron_named_zone {
     const char *name;
     int std_min;
-    int eu_dst;
+    int dst_rule;
 };
 
 static const struct cron_named_zone cron_named_zones[] = {
@@ -680,6 +682,36 @@ static const struct cron_named_zone cron_named_zones[] = {
     { "Europe/Vilnius", 120, 1 },
     { "Europe/Sofia", 120, 1 },
     { "Europe/Moscow", 180, 0 },
+    /* Americas (US DST rule: second Sunday March .. first Sunday November) */
+    { "America/New_York", -300, 2 },
+    { "America/Chicago", -360, 2 },
+    { "America/Denver", -420, 2 },
+    { "America/Los_Angeles", -480, 2 },
+    { "America/Toronto", -300, 2 },
+    { "America/Vancouver", -480, 2 },
+    { "America/Anchorage", -540, 2 },
+    { "America/Phoenix", -420, 0 },
+    { "America/Mexico_City", -360, 0 },
+    { "America/Sao_Paulo", -180, 0 },
+    { "America/Argentina/Buenos_Aires", -180, 0 },
+    { "America/Bogota", -300, 0 },
+    { "America/Lima", -300, 0 },
+    /* Asia (no DST in the table) */
+    { "Asia/Tokyo", 540, 0 },
+    { "Asia/Seoul", 540, 0 },
+    { "Asia/Shanghai", 480, 0 },
+    { "Asia/Hong_Kong", 480, 0 },
+    { "Asia/Singapore", 480, 0 },
+    { "Asia/Manila", 480, 0 },
+    { "Asia/Jakarta", 420, 0 },
+    { "Asia/Bangkok", 420, 0 },
+    { "Asia/Kolkata", 330, 0 },
+    { "Asia/Kathmandu", 345, 0 },
+    { "Asia/Karachi", 300, 0 },
+    { "Asia/Dubai", 240, 0 },
+    { "Asia/Tehran", 210, 0 },
+    { "Asia/Riyadh", 180, 0 },
+    { "Asia/Dhaka", 360, 0 },
 };
 
 static inline const struct cron_named_zone *cron_zone_find(const char *s)
@@ -763,7 +795,7 @@ static inline int cron_tz_parse(const char *s, int *out_min)
 static inline int cron_tz_is_dst(const char *s)
 {
     const struct cron_named_zone *z = cron_zone_find(s);
-    return z ? z->eu_dst : 0;
+    return z ? z->dst_rule != 0 : 0;
 }
 
 static inline int cron_is_leap(int y)
@@ -802,6 +834,38 @@ static inline int cron_eu_summer_utc(int year, int mon, int day, int hour,
     return t < (long long)sd * 1440LL + 60LL;
 }
 
+/* n-th Sunday (1..5) of a month. */
+static inline int cron_nth_sunday(int year, int month, int n)
+{
+    int wd = cron_weekday(1, month, year);
+    if (wd < 0)
+        wd = 0;
+    int first = 1 + ((7 - wd) % 7);
+    return first + 7 * (n - 1);
+}
+
+/* 1 when the UTC instant is inside the US summer-time period: from the
+ * second Sunday of March 02:00 standard time to the first Sunday of November
+ * 02:00 daylight time (01:00 standard time), converted to UTC using the
+ * zone's standard offset. */
+static inline int cron_us_summer_utc(int year, int mon, int day, int hour,
+                                     int minute, int std_min)
+{
+    if (mon < 3 || mon > 11)
+        return 0;
+    if (mon > 3 && mon < 11)
+        return 1;
+    long long t = (long long)day * 1440LL + hour * 60LL + minute;
+    if (mon == 3) {
+        int sd = cron_nth_sunday(year, 3, 2);
+        long long start = (long long)sd * 1440LL + (120 - std_min);
+        return t >= start;
+    }
+    int sd = cron_nth_sunday(year, 11, 1);
+    long long end = (long long)sd * 1440LL + (60 - std_min);
+    return t < end;
+}
+
 /* Offset in minutes of CRON_TZ s at a UTC reference instant. */
 static inline int cron_tz_offset_at(const char *s, int year, int mon,
                                     int day, int hour, int minute,
@@ -816,7 +880,10 @@ static inline int cron_tz_offset_at(const char *s, int year, int mon,
     if (!z)
         return -1;
     int off = z->std_min;
-    if (z->eu_dst && cron_eu_summer_utc(year, mon, day, hour, minute))
+    if (z->dst_rule == 1 && cron_eu_summer_utc(year, mon, day, hour, minute))
+        off += 60;
+    else if (z->dst_rule == 2 &&
+             cron_us_summer_utc(year, mon, day, hour, minute, z->std_min))
         off += 60;
     *out_min = off;
     return 0;

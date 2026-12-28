@@ -606,6 +606,119 @@ static void test_named_zones_and_boot_marker(void)
           "boot marker truncation writes nothing rather than a partial label");
 }
 
+static void test_america_asia_zones(void)
+{
+    int off = -999;
+    /* US rule: 2nd Sunday March 02:00 std -> 1st Sunday November 02:00 DST */
+    check(cron_tz_offset_at("America/New_York", 2026, 1, 15, 12, 0, &off) == 0 &&
+          off == -300, "New York winter is UTC-5");
+    check(cron_tz_offset_at("America/New_York", 2026, 7, 15, 12, 0, &off) == 0 &&
+          off == -240, "New York summer is UTC-4");
+    check(cron_tz_offset_at("America/New_York", 2026, 3, 8, 6, 59, &off) == 0 &&
+          off == -300, "New York still winter at 06:59 UTC on US DST start day");
+    check(cron_tz_offset_at("America/New_York", 2026, 3, 8, 7, 0, &off) == 0 &&
+          off == -240, "New York summer starts at 07:00 UTC 2nd Sunday of March");
+    check(cron_tz_offset_at("America/New_York", 2026, 11, 1, 5, 59, &off) == 0 &&
+          off == -240, "New York still summer at 05:59 UTC on US DST end day");
+    check(cron_tz_offset_at("America/New_York", 2026, 11, 1, 6, 0, &off) == 0 &&
+          off == -300, "New York winter resumes at 06:00 UTC 1st Sunday of November");
+    check(cron_tz_offset_at("America/Chicago", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -300 &&
+          cron_tz_offset_at("America/Chicago", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -360, "Chicago US DST -6/-5");
+    check(cron_tz_offset_at("America/Denver", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -360 &&
+          cron_tz_offset_at("America/Denver", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -420, "Denver US DST -7/-6");
+    check(cron_tz_offset_at("America/Los_Angeles", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -420 &&
+          cron_tz_offset_at("America/Los_Angeles", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -480, "Los Angeles US DST -8/-7");
+    check(cron_tz_offset_at("America/Anchorage", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -480 &&
+          cron_tz_offset_at("America/Anchorage", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -540, "Anchorage US DST -9/-8");
+    check(cron_tz_offset_at("America/Toronto", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -240 &&
+          cron_tz_offset_at("America/Vancouver", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -420, "Toronto and Vancouver follow US DST");
+    check(cron_tz_offset_at("America/Phoenix", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -420 &&
+          cron_tz_offset_at("America/Phoenix", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -420, "Phoenix has no DST");
+    check(cron_tz_offset_at("America/Mexico_City", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -360 &&
+          cron_tz_offset_at("America/Sao_Paulo", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -180, "Mexico City and Sao Paulo are fixed");
+    check(cron_tz_offset_at("America/Bogota", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -300 &&
+          cron_tz_offset_at("America/Argentina/Buenos_Aires", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == -180, "Bogota and Buenos Aires fixed offsets");
+    check(cron_tz_offset_at("America/Lima", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == -300, "Lima fixed -5");
+
+    /* Asia fixed offsets, including half/quarter-hour zones */
+    check(cron_tz_offset_at("Asia/Tokyo", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 540 &&
+          cron_tz_offset_at("Asia/Seoul", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 540, "Tokyo and Seoul are UTC+9");
+    check(cron_tz_offset_at("Asia/Shanghai", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 480 &&
+          cron_tz_offset_at("Asia/Hong_Kong", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 480 &&
+          cron_tz_offset_at("Asia/Singapore", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 480 &&
+          cron_tz_offset_at("Asia/Manila", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 480, "China, Hong Kong, Singapore, Manila are UTC+8");
+    check(cron_tz_offset_at("Asia/Jakarta", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 420 &&
+          cron_tz_offset_at("Asia/Bangkok", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 420, "Jakarta and Bangkok are UTC+7");
+    check(cron_tz_offset_at("Asia/Kolkata", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 330, "Kolkata is UTC+5:30");
+    check(cron_tz_offset_at("Asia/Kathmandu", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 345, "Kathmandu is UTC+5:45");
+    check(cron_tz_offset_at("Asia/Karachi", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 300 &&
+          cron_tz_offset_at("Asia/Dhaka", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 360, "Karachi UTC+5 and Dhaka UTC+6");
+    check(cron_tz_offset_at("Asia/Dubai", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 240 &&
+          cron_tz_offset_at("Asia/Riyadh", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 180 &&
+          cron_tz_offset_at("Asia/Tehran", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 210, "Dubai, Riyadh, Tehran fixed offsets");
+    check(cron_tz_offset_at("Asia/Atlantis", 2026, 1, 1, 0, 0, &off) != 0,
+          "unknown Asian zone rejected");
+    check(cron_tz_is_dst("America/New_York") == 1 &&
+          cron_tz_is_dst("Asia/Tokyo") == 0 &&
+          cron_tz_is_dst("America/Phoenix") == 0,
+          "DST flag set for US rule zones only");
+
+    /* table with America/New_York: base -300, DST summer -240 */
+    struct cron_table t;
+    check(parse("CRON_TZ=America/New_York\n30 12 15 7 * echo summer\n", &t) == 0,
+          "CRON_TZ=America/New_York parses");
+    check(t.count == 1 && t.jobs[0].tz_offset == -300 &&
+          cron_tz_offset(&t) == -300,
+          "US job keeps standard offset -300");
+    check(cron_tz_offset_at_table(&t, 2026, 7, 15, 16, 30) == -240 &&
+          cron_tz_offset_at_table(&t, 2026, 1, 15, 16, 30) == -300,
+          "US table offset follows summer/winter time");
+    int o = cron_tz_offset_at_table(&t, 2026, 7, 15, 16, 30);
+    int y, mo, d, hh, mm;
+    cron_shift_minutes(2026, 7, 15, 16, 30, o, &y, &mo, &d, &hh, &mm);
+    check(y == 2026 && mo == 7 && d == 15 && hh == 12 && mm == 30 &&
+          cron_job_match(&t.jobs[0], mm, hh, d, mo, cron_weekday(d, mo, y)) == 1,
+          "US summer job matches with UTC-4");
+    const char *ts = "CRON_TZ=Asia/Tokyo\n0 9 * * * echo hi\n";
+    struct cron_table tk;
+    check(cron_parse_src(ts, (unsigned long)strlen(ts), &tk, "cron.d/tokyo") == 0 &&
+          tk.jobs[0].tz_offset == 540 &&
+          cron_tz_offset_at_table(&tk, 2026, 7, 15, 0, 0) == 540,
+          "fixed Asia zone works per named crontab");
+}
+
 int main(void)
 {
     test_parse_sample();
@@ -619,6 +732,7 @@ int main(void)
     test_cron_tz();
     test_named_crontabs();
     test_named_zones_and_boot_marker();
+    test_america_asia_zones();
     printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }
