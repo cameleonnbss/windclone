@@ -202,6 +202,25 @@ void mainCRTStartup(void)
     say(" cr2=0x");
     say_hex((unsigned long long)g_filter_info1);
     say("\r\n");
+    long av_code = g_filter_code;
+    long av_np = g_filter_nparams;
+    ULONG_PTR av_i0 = g_filter_info0, av_i1 = g_filter_info1;
+
+    /* Software exception: RaiseException(0xE0001234, 0, 2, args) is caught by
+     * the third scope of seh_probe; the filter receives the code and the two
+     * arguments in EXCEPTION_RECORD. */
+    int rraise = seh_probe(3);
+    say("pe-seh: raise ret=");
+    say_dec(rraise);
+    say(" code=0x");
+    say_hex((unsigned long long)(unsigned long)g_filter_code);
+    say(" nparams=");
+    say_dec(g_filter_nparams);
+    say(" info0=0x");
+    say_hex((unsigned long long)g_filter_info0);
+    say(" info1=0x");
+    say_hex((unsigned long long)g_filter_info1);
+    say("\r\n");
 
     HANDLE prev = SetUnhandledExceptionFilter(MyUef);
     say("pe-seh: uef installed prev=0x");
@@ -223,11 +242,13 @@ void mainCRTStartup(void)
     say_dec(g_filter_seen);
     say("\r\n");
 
-    int ok = (rveh == 0x5A5A && g_veh_seen == 4 &&
-              rdiv == 777 && rav == 888 && g_filter_seen == 2 &&
-              (unsigned long)g_filter_code == EXCEPTION_ACCESS_VIOLATION &&
-              g_filter_nparams == 2 && g_filter_info0 == 1 &&
-              g_filter_info1 == 0x10 && g_filter_frame >= 0x400000UL &&
+    int ok = (rveh == 0x5A5A && g_veh_seen == 5 &&
+              rdiv == 777 && rav == 888 && g_filter_seen == 3 &&
+              (unsigned long)av_code == EXCEPTION_ACCESS_VIOLATION &&
+              av_np == 2 && av_i0 == 1 && av_i1 == 0x10 &&
+              rraise == 999 && (unsigned long)g_filter_code == 0xE0001234UL &&
+              g_filter_nparams == 2 && g_filter_info0 == 0x1111 &&
+              g_filter_info1 == 0x2222 && g_filter_frame >= 0x400000UL &&
               g_filter_frame < 0x80000000UL &&
               ruef == 0x1234 && g_uef_seen == 1 &&
               (unsigned long)g_uef_code == EXCEPTION_INT_DIVIDE_BY_ZERO &&

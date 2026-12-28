@@ -709,8 +709,21 @@ vectorisé) et `HelloSehCrash.exe` (filtre non géré qui refuse : fin propre,
 puis le shell et `perun` fonctionnent encore). Scénario : `tests/test-pe-seh.py`
 (`make test-pe-seh`), capture `captures/pe-seh-01.png`.
 
+Exceptions logicielles et alias MSVC (lot 0.1.695, issue #145) :
+`RaiseException(code, flags, nargs, args)` est une vraie exception logicielle
+(adresse = adresse de retour de l'appelant, jusqu'a 15 arguments copies dans
+`EXCEPTION_RECORD.ExceptionInformation`, `flags` dans `ExceptionRecord.Flags`),
+distribuee dans le meme ordre que les fautes (filtres vectorises, portees
+`__try`/`__except`, filtre non gere) ; un `CONTINUE_EXECUTION` sur une
+exception `EXCEPTION_NONCONTINUABLE` (flag 1) est refuse
+(`win32: seh noncontinuable continue refused`) et la recherche continue.
+`LoadLibraryA` et les imports reconnaissent aussi `vcruntime140.dll`,
+`vcruntime140_1.dll` et `msvcp140.dll` comme alias de WIN32.DLL (comme
+`ucrtbase.dll`), pour les binaires MSVC. Journal : `win32: RaiseException
+code=... flags=... nargs=... rip=...`.
+
 Limites : seulement l'exécutable (pas les DLL chargées, pas les handlers dans
-un autre module), pas de `__finally`, ni `RaiseException`/`RtlUnwindEx`, ni
+un autre module), pas de `__finally`, ni `RtlUnwindEx`, ni
 `AddVectoredContinueHandler` réel, ni piles de portée imbriquées avec reprise
 après un handler (`CONTINUE_EXECUTION` depuis un filtre n'est pas géré), pas de
 déroulement des piles locales au-delà de `EstablisherFrame`, faute dans le

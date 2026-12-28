@@ -187,6 +187,8 @@ static int u_write(uint64_t addr, const void *src, uint64_t len);
 static uint64_t wt_create_thread(uint64_t start, uint64_t param,
                                  uint64_t lp_tid);
 static void seh_reset(void);
+static int64_t seh_raise(struct syscall_frame *f, uint32_t code, uint32_t flags,
+                         uint32_t nargs, uint64_t pargs, int *upcalled);
 
 /* --- Win32 threads (v0.1.554) ---------------------------------------- */
 /* A thread is a ring-3 context saved exactly like a syscall frame (the
@@ -845,8 +847,8 @@ static int win32_system_dll(const char *raw)
     for (const char *p = raw; *p; p++)
         if (*p == '/' || *p == '\\' || *p == ':')
             base = p + 1;
-    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll", "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll" };
-    for (unsigned n = 0; n < 12; n++) {
+    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll", "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll" };
+    for (unsigned n = 0; n < 15; n++) {
         const char *a = base, *b = names[n];
         while (*a && *b) {
             char ca = *a, cb = *b;
@@ -871,7 +873,7 @@ static int win32_system_dll(const char *raw)
             return 1;
     }
     /* "kernel32", "user32", ... without the .dll suffix (Go's lazy DLL). */
-    for (unsigned n = 0; n < 11; n++) {
+    for (unsigned n = 0; n < 14; n++) {
         const char *a = base, *b = names[n];
         while (*a && *b && *b != '.') {
             char ca = *a, cb = *b;
@@ -4166,6 +4168,9 @@ struct seh_state {
     uint32_t code;
     uint64_t cr2, error_code;
     int sig;
+    uint32_t exflags;             /* 1 = EXCEPTION_NONCONTINUABLE */
+    uint32_t nparams;
+    uint64_t info[15];
     unsigned veh_idx;
     /* frame-based __try/__except */
     int frame_done;
@@ -4234,21 +4239,17 @@ static void seh_build_page(const struct syscall_frame *f)
     memset(ctx, 0, sizeof ctx);
 
     uint32_t code = seh.code;
-    uint32_t zero = 0;
+    uint32_t exflags = seh.exflags;
     uint64_t addr = f->rip;
-    uint32_t nparams = 0;
-    uint64_t info0 = 0, info1 = 0;
-    if (seh.code == SEH_EXC_ACCESS_VIOLATION) {
-        nparams = 2;
-        info0 = (seh.error_code & 2) ? 1 : ((seh.error_code & 16) ? 8 : 0);
-        info1 = seh.cr2;
-    }
+    uint32_t nparams = seh.nparams;
+    if (nparams > 15)
+        nparams = 15;
     memcpy(exr + SEH_EXR_CODE, &code, 4);
-    memcpy(exr + SEH_EXR_FLAGS, &zero, 4);
+    memcpy(exr + SEH_EXR_FLAGS, &exflags, 4);
     seh_put64(exr, SEH_EXR_ADDR, addr);
     memcpy(exr + SEH_EXR_NPARAMS, &nparams, 4);
-    seh_put64(exr, SEH_EXR_INFO, info0);
-    seh_put64(exr, SEH_EXR_INFO + 8, info1);
+    for (unsigned i = 0; i < nparams; i++)
+        seh_put64(exr, SEH_EXR_INFO + 8 * i, seh.info[i]);
 
     uint32_t flags = SEH_CTX_ALL;
     uint32_t mxcsr = 0x1F80;
@@ -4485,6 +4486,12 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
     /* Handlers return a 32-bit LONG; the Win64 ABI zero-extends EAX, so
      * EXCEPTION_CONTINUE_EXECUTION comes back as 0x00000000FFFFFFFF. */
     int32_t code = (int32_t)result;
+    /* A non-continuable exception cannot be resumed by a handler: a
+     * CONTINUE_EXECUTION answer is refused and the search goes on. */
+    if (code == SEH_CONTINUE_EXECUTION && (seh.exflags & 1)) {
+        serial_write("win32: seh noncontinuable continue refused\n");
+        code = SEH_CONTINUE_SEARCH;
+    }
     if (kind == CB_SEH_VEH) {
         if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
             serial_write("win32: seh veh continued rip=");
@@ -4537,6 +4544,66 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
     return 0;
 }
 
+/* Software exception raised by RaiseException(code, flags, nargs, args).
+ * The exception address is the caller's return address: the stub found it
+ * at [user_rsp], and the caller's frame is the ordinary call-site frame
+ * with RSP = user_rsp + 8 (as if the call itself had faulted). */
+static int64_t seh_raise(struct syscall_frame *f, uint32_t code, uint32_t flags,
+                         uint32_t nargs, uint64_t pargs, int *upcalled)
+{
+    if (!st.active || f == 0 || (f->cs & 3) != 3 || st.cb_active) {
+        serial_write("win32: RaiseException code ");
+        serial_write_hex(code);
+        serial_write(" ignored\n");
+        return 0;
+    }
+    uint64_t ret = 0;
+    if (!u_read(f->user_rsp, &ret, 8) || ret < USER_BASE || ret >= USER_ADDR_LIMIT) {
+        serial_write("win32: RaiseException code ");
+        serial_write_hex(code);
+        serial_write(" bad caller\n");
+        return 0;
+    }
+    seh_reset();
+    seh.active = 1;
+    seh.frame = *f;
+    seh.frame.rip = ret;
+    seh.frame.user_rsp = f->user_rsp + 8;
+    seh.vector = 0xFFFFFFFFu;   /* software exception, no CPU vector */
+    seh.cr2 = 0;
+    seh.error_code = 0;
+    seh.code = code;
+    seh.sig = SEH_SIGSEGV;
+    seh.exflags = flags;
+    if (nargs > 15)
+        nargs = 15;
+    for (uint32_t i = 0; i < nargs; i++) {
+        uint64_t v = 0;
+        if (!u_read(pargs + 8 * (uint64_t)i, &v, 8)) {
+            nargs = i;
+            break;
+        }
+        seh.info[i] = v;
+    }
+    seh.nparams = nargs;
+    seh_build_page(&seh.frame);
+    serial_write("win32: RaiseException code=");
+    serial_write_hex(code);
+    serial_write(" flags=");
+    serial_write_dec(flags);
+    serial_write(" nargs=");
+    serial_write_dec(seh.nparams);
+    serial_write(" rip=");
+    serial_write_hex(ret);
+    serial_write("\n");
+    if (!seh_next(f)) {
+        seh.active = 0;
+        return 0;
+    }
+    *upcalled = 1;
+    return 0;
+}
+
 int win32_exception(struct syscall_frame *f, uint32_t vector, uint64_t cr2,
                     uint64_t error_code)
 {
@@ -4549,6 +4616,12 @@ int win32_exception(struct syscall_frame *f, uint32_t vector, uint64_t cr2,
     seh.cr2 = cr2;
     seh.error_code = error_code;
     seh.code = seh_code_for_vector(vector, &seh.sig);
+    seh.exflags = 0;
+    if (seh.code == SEH_EXC_ACCESS_VIOLATION) {
+        seh.nparams = 2;
+        seh.info[0] = (seh.error_code & 2) ? 1 : ((seh.error_code & 16) ? 8 : 0);
+        seh.info[1] = seh.cr2;
+    }
     seh_build_page(f);
     serial_write("win32: exception code=");
     serial_write_hex(seh.code);
