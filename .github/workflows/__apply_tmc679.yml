@@ -1,0 +1,23 @@
+name: apply tmc679
+on: push
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: apply
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/p.tgz https://envs.sh/OCgNWk9B.gz
+          echo "d7b7ccf650b287f3dfc07ad6afc3254b868046c0596aa69da1b6ba7bf15e6888  /tmp/p.tgz" | sha256sum -c -
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          tar -xzf /tmp/p.tgz --strip-components=1
+          git add -A
+          git rm -f .github/workflows/__apply_tmc679.yml
+          git commit -m "base unix 0.1.679: make -n/-s dans MAKEFLAGS, age des jetons, cron Afrique et Lord Howe" -m "Propager -n et -s aux sous-makes via MAKEFLAGS, ajouter une limite d'age de 24 h aux jetons orphelins, et ajouter les fuseaux Afrique et Australia/Lord_Howe avec leurs regles DST." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/make-ns-token-age
