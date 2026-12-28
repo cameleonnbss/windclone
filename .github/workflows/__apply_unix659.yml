@@ -1,0 +1,27 @@
+name: apply lot unix 659
+on:
+  push:
+    branches: [ freebuff/unix-base-659 ]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/unix-base-659
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          curl -sSfL -o /tmp/payload.tgz https://envs.sh/4fN8250a.tgz
+          echo "a80fa7fbf5b01151245d0f7da03583c80200f6e09351d777194cf94478c5217d  /tmp/payload.tgz" | sha256sum -c -
+          tar xzf /tmp/payload.tgz -C .
+          git rm -f .github/workflows/__apply_unix659.yml || true
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "lot base unix 0.1.659 : montages par magasin avec quota, find sans limites, ici-documents interactifs, nohup/top/ps, commandes manquantes (issue #101)" -m "🤖 Generated with Freebuff" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:freebuff/unix-base-659
