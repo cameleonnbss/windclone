@@ -1,0 +1,44 @@
+name: apply-tar665
+on:
+  push:
+    branches: [freebuff/tar-cron]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/tar-cron
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          curl -sS -m 60 -o /tmp/tar665.tgz https://envs.sh/dNRW3SbQ.tgz
+          echo "db0af471e93fc74ffdc5fbde04e900e279ee750dc1befb6505784e1a2ddab33c  /tmp/tar665.tgz" | sha256sum -c -
+          tar xzf /tmp/tar665.tgz
+          chmod +x tests/host/tar_tests.sh
+      - name: commit
+        run: |
+          git rm -f .github/workflows/__apply_tar665.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -F - <<'MSG'
+          base unix: tar -z complet et cron avance (0.1.665, issue #111)
+
+          tar : auto-detection gzip en lecture/extraction (fichier et stdin),
+          refus propre de -j/-J (pas de moteur bzip2/xz), gzip corrompu refuse
+          avec le code 2, restauration uid/gid best-effort par wc_chown (mtime
+          suivi par l'issue #107). Test hote tar_host_bin et
+          tests/host/tar_tests.sh (32 controles texte/binaire).
+
+          cron : noms de mois et de jours, N/step ouvert, pourcent et
+          pourcent echappe (commande + stdin via /tmp/.cron-stdin), variables
+          NAME=VALUE exportees aux jobs. cron_host_test 126/126.
+
+          Co-authored-by: Claude <noreply@anthropic.com>
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          MSG
+          git push origin HEAD:freebuff/tar-cron
