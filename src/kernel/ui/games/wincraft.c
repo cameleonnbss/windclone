@@ -153,6 +153,9 @@ static uint8_t world[WX * WY * WZ];
  * cells are created around the player by flow_tick() */
 static uint8_t flow_lvl[WX * WY * WZ];
 static uint32_t flow_acc;
+/* player position at the previous frame: world_stream_tick() reads the motion
+ * direction to prepare the strip of the edge the player is heading to */
+static fix stream_px, stream_pz;
 static uint8_t biome_map[WX * WZ];       /* biome id per column (step 13) */
 /* door facing per column: direction the player looked when placing the door
  * (0 +x, 1 -x, 2 +z, 3 -z); the two halves of a door share the column */
@@ -1562,7 +1565,11 @@ static void move_entity(fix *x, fix *y, fix *z, fix *vx, fix *vy, fix *vz,
     }
 }
 
-/* DDA ray cast in the block grid. Returns 1 on a hit. */
+/* DDA ray cast in the block grid. Returns 1 on a hit.
+ * skip_fluids: 1 = pass through every non-solid block (pickaxe, hand...),
+ * 0 = a filled bucket: stop at any liquid (the source pours onto the free
+ * cell on the near side), 2 = an empty bucket: pass through flowing cells and
+ * stop at a source liquid. */
 static int raycast(fix ox, fix oy, fix oz, fix dx, fix dy, fix dz,
                    fix max_t, int skip_fluids, int *bx, int *by, int *bz,
                    int *nx, int *ny, int *nz, fix *out_t)
@@ -1589,7 +1596,8 @@ static int raycast(fix ox, fix oy, fix oz, fix dx, fix dy, fix dz,
         if (my >= 0 && my < WY && mx >= 0 && mx < WX && mz >= 0 && mz < WZ) {
             uint8_t b = world[widx(mx, my, mz)];
             if (b != WC_B_AIR) {
-                if (!(skip_fluids && !bdef[b].solid) || is_door(b)) {
+                int flowing = (b == WC_B_WATER || b == WC_B_LAVA) && flow_lvl[widx(mx, my, mz)] != 0;
+                if ((!(skip_fluids == 1 && !bdef[b].solid) && !(skip_fluids == 2 && flowing)) || is_door(b)) {
                     *bx = mx; *by = my; *bz = mz;
                     if (nx) {
                         *nx = face == 0 ? -sign : 0;
@@ -2534,10 +2542,14 @@ static void compute_target(void)
     mob_target = player_hit_mob();
     mob_target_valid = mob_target >= 0;
     int bx, by, bz;
-    /* an empty bucket aims at liquids (a source cell can be taken), every
-     * other item aims at solid blocks only (rays pass through water) */
+    /* the three buckets aim at liquids (a source can be taken, a filled
+     * bucket pours onto the near side of the liquid it meets); every other
+     * item aims at solid blocks only (rays pass through water) */
+    int sel = wcui_selected_item();
+    int fluids = sel == WC_I_BUCKET ? 2 :
+                 (sel == WC_I_WATER_BUCKET || sel == WC_I_LAVA_BUCKET) ? 0 : 1;
     int hit = raycast(px, py + EYE_HEIGHT, pz, fx, fy, fz, 5 * FQ + FQ / 2,
-                wcui_selected_item() != WC_I_BUCKET,
+                fluids,
                 &bx, &by, &bz, &tnx, &tny, &tnz, &target_dist);
     if (hit) {
         target_valid = 1; tx_b = bx; ty_b = by; tz_b = bz;
@@ -3647,6 +3659,7 @@ static void apply_cheat_line(const char *line)
         px = (fix)((c.a << 16) + FQ / 2);
         py = (fix)(c.b << 16);
         pz = (fix)((c.c << 16) + FQ / 2);
+        stream_px = px; stream_pz = pz;     /* no motion from the jump */
         pvx = pvy = pvz = 0; fall_peak = py; on_ground = 0;
         view_valid = 0; compute_target();
         serial_write("wincraft: cheat tp ");
@@ -3913,7 +3926,7 @@ static uint8_t wstrip[SHIFT * WY * WZ];      /* prepared strip, 128 KiB */
 static uint16_t wstrip_biome[SHIFT * WX];
 static int prep_dir, prep_cols, prep_ready, window_slides;
 
-static void prep_reset(void) { prep_dir = 0; prep_cols = 0; prep_ready = 0; }
+static void prep_reset(void) { prep_dir = 0; prep_cols = 0; prep_ready = 0; stream_px = px; stream_pz = pz; }
 
 /* strip index: a = position across the strip (0..SHIFT-1) */
 static inline int sidx_x(int a, int y, int z) { return (y * WZ + z) * SHIFT + a; }
@@ -4224,13 +4237,31 @@ static void world_stream_tick(void)
         if (lz >= EDGE_SHIFT_AT) dz = SHIFT;
         else if (lz <= WZ - EDGE_SHIFT_AT) dz = -SHIFT;
     }
-    if (dx || dz) { window_slide(dx, dz); return; }
+    if (dx || dz) { window_slide(dx, dz); stream_px = px; stream_pz = pz; return; }
+    /* zone of each axis around the prep threshold (0 = outside) */
+    int zx = 0, zz = 0;
+    if (lx >= EDGE_PREP_AT && lx < EDGE_SHIFT_AT) zx = 1;
+    else if (lx <= WX - EDGE_PREP_AT && lx > WX - EDGE_SHIFT_AT) zx = -1;
+    if (lz >= EDGE_PREP_AT && lz < EDGE_SHIFT_AT) zz = 1;
+    else if (lz <= WZ - EDGE_PREP_AT && lz > WZ - EDGE_SHIFT_AT) zz = -1;
+    /* The prepared strip is the one of the edge the player is heading to: the
+     * dominant motion axis picks the direction, so a player standing in one
+     * prep zone while flying along the other axis prepares the strip he will
+     * really cross (fast slide). No motion (or a blocked walk): the zone the
+     * player stands in. */
+    int mvx = px - stream_px, mvz = pz - stream_pz;
+    stream_px = px; stream_pz = pz;
     int want = 0;
-    if (lx >= EDGE_PREP_AT && lx < EDGE_SHIFT_AT) want = 1;
-    else if (lx <= WX - EDGE_PREP_AT && lx > WX - EDGE_SHIFT_AT) want = -1;
+    int ax = mvx < 0 ? -mvx : mvx, az = mvz < 0 ? -mvz : mvz;
+    if (ax >= az && zx && ((mvx > 0 && zx == 1) || (mvx < 0 && zx == -1))) want = zx;
+    else if (zz && ((mvz > 0 && zz == 1) || (mvz < 0 && zz == -1))) want = 2 * zz;
+    else if (zx && ((mvx > 0 && zx == 1) || (mvx < 0 && zx == -1))) want = zx;
     if (!want) {
-        if (lz >= EDGE_PREP_AT && lz < EDGE_SHIFT_AT) want = 2;
-        else if (lz <= WZ - EDGE_PREP_AT && lz > WZ - EDGE_SHIFT_AT) want = -2;
+        /* still inside the zone of the strip already prepared: keep it */
+        if ((prep_dir == 1 && zx == 1) || (prep_dir == -1 && zx == -1) ||
+            (prep_dir == 2 && zz == 1) || (prep_dir == -2 && zz == -1)) want = prep_dir;
+        else if (zx) want = zx;
+        else if (zz) want = 2 * zz;
     }
     if (want != prep_dir) { prep_dir = want; prep_cols = 0; prep_ready = 0; }
     if (want) prep_slice();
