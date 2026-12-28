@@ -1,5 +1,5 @@
 /* Host test for the C++ browser layout engine (box model + inline flow). */
-#include "../../src/browser/browser_layout.hpp"
+#include "../../src/browser/layout/browser_layout.hpp"
 #include <cstdio>
 #include <cstring>
 

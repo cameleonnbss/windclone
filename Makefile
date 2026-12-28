@@ -504,9 +504,9 @@ build/notewin_layout_test: tests/cxx/notewin_layout_test.cpp src/kernel/include/
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/notewin_layout_test.cpp
 
-build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/browser/browser_layout.hpp src/browser/browser_layout.cpp
+build/browser_layout_test: tests/cxx/browser_layout_test.cpp src/browser/layout/browser_layout.hpp src/browser/layout/browser_layout.cpp src/browser/layout/browser_layout_calc.cpp src/browser/layout/browser_layout_grid.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/browser/browser_layout.cpp
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/browser_layout_test.cpp src/browser/layout/browser_layout.cpp src/browser/layout/browser_layout_calc.cpp src/browser/layout/browser_layout_grid.cpp
 
 build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/taskmgr_model.hpp src/kernel/ui/desktop/taskmgr_model.cpp
 	@mkdir -p build
@@ -754,16 +754,24 @@ test-rust: build/wc_text_test build/wc_clock_test build/wc_keys_test build/wc_sc
 
 # hog is the memory-limit test: it links above the user stack so its 13 MiB
 # BSS reaches the loader's per-process page cap rather than the stack fence.
-build/browser_layout.o: src/browser/browser_layout_c.cpp src/browser/browser_layout.cpp src/browser/browser_layout.hpp src/browser/browser_layout.h $(USER_HDRS)
+build/browser_layout.o: src/browser/layout/browser_layout_c.cpp src/browser/layout/browser_layout.hpp src/browser/layout/browser_layout.h $(USER_HDRS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
-build/browser_gfx_layout.o: src/browser/browser_layout.cpp src/browser/browser_layout.hpp $(USER_HDRS)
+build/browser_gfx_layout.o: src/browser/layout/browser_layout.cpp src/browser/layout/browser_layout.hpp src/browser/layout/browser_layout.h $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
+
+build/browser_gfx_layout_calc.o: src/browser/layout/browser_layout_calc.cpp src/browser/layout/browser_layout.hpp src/browser/layout/browser_layout.h $(USER_HDRS)
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
+
+build/browser_gfx_layout_grid.o: src/browser/layout/browser_layout_grid.cpp src/browser/layout/browser_layout.hpp src/browser/layout/browser_layout.h $(USER_HDRS)
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
 build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os -Ivendor/libcss/include -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/shim
-build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/browser_layout.h src/browser/browser_libcss.inc src/browser/libcss_port.h
+build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/layout/browser_layout.h src/browser/browser_libcss.inc src/browser/libcss_port.h
 build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
 
 GUMBO_SRC := $(wildcard vendor/gumbo/*.c)
@@ -792,8 +800,8 @@ build/lcm_%.o: vendor/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LCM_CFLAGS) -c $< -o $@
 LCM_USER_OBJ := build/libcss_port.o $(LCM_OBJ)
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ) $(LCM_USER_OBJ) linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o $(GUMBO_OBJ) $(LCM_USER_OBJ)
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ)
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h

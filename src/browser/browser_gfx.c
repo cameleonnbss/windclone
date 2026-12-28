@@ -17,7 +17,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #include "gfxfont.h"
-#include "browser_layout.h"
+#include "layout/browser_layout.h"
 #include "../../vendor/gumbo/gumbo.h"
 #include "gumbo_port.h"
 #include <libcss/libcss.h>
