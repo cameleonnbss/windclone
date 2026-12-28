@@ -77,7 +77,7 @@ la source du module noyau `ps2mouse` (`mouse.c`), compilée en `build/mouse.wcm`
 
 | Dossier | Rôle |
 | --- | --- |
-| `src/browser/` | Navigateur `/bin/browser` : interface et rendu (`browser*.c`), moteur JavaScript et pont Duktape (`browser_js.c`, `duk_port.c`, `duk_asm.asm`, `js_prelude.h`), moteur de mise en page C++ (`browser_layout*.cpp/.hpp`), polices graphiques (`gfxfont.c`). |
+| `src/browser/` | Navigateur `/bin/browser` : `browser.c` (programme, onglets et chrome). Sous-dossiers : `render/` (interface et rendu `browser_gfx.c`, `browser_gfx_ui.c`, `browser_sites.c`, polices `gfxfont.c/.h`) ; `layout/` (moteur C++ `browser_layout.cpp`, `browser_layout_calc.cpp`, `browser_layout_grid.cpp`, en-têtes `browser_layout.hpp/.h` et enveloppe C `browser_layout_c.cpp`) ; `css/` (ponts `libcss_port.c/.h`, `gumbo_port.c/.h` et le pont libcss en deux parties `browser_libcss_select.inc`, `browser_libcss_style.inc`) ; `js/` (moteur JavaScript `browser_js.c/.h`, pont Duktape `duk_port.c/.h`, `duk_asm.asm`, `js_prelude.h`). |
 | `src/user/` | Commandes Unix et Windows de l'espace utilisateur (`/bin/*`), bibliothèques partagées, utilitaire C++ (`cxx/`), codecs embarqués (`h264bsd/`, `helix_aac/`), boîte à outils `toy/`. |
 | `src/modules/` | Source du module noyau `ps2mouse` (`mouse.c`), compilée en `build/mouse.wcm`. |
 | `src/rust/` | Programme Rust freestanding `rusthello.rs` construit par `tools/build/build-rust.sh`. |

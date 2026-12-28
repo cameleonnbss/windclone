@@ -310,7 +310,7 @@ compilé en `build/mouse.wcm`, avec la façade `src/kernel/drivers/mouse_stub.c`
 This file lists the provenance of code and resources used by the browser and
 its Edge-style UI. No third-party source code, font, bitmap or icon file was
 vendored in this lot: the chrome icons are hand-drawn masks in
-`src/browser/browser_gfx_ui.c` (original WindClone work, MIT like the project).
+`src/browser/render/browser_gfx_ui.c` (original WindClone work, MIT like the project).
 
 ### HTML/CSS engine evaluation (not vendored yet)
 
@@ -714,7 +714,7 @@ l'hote via redirection de ports SLIRP, fermeture ordonnee, table vide).
 
 | Composant | Source | Licence | Role et modifications |
 | --- | --- | --- | --- |
-| gumbo-parser 0.10.1 | https://github.com/google/gumbo-parser (archive v0.10.1.tar.gz) | Apache-2.0, Copyright 2010 Google Inc. (texte dans `vendor/gumbo/COPYING`) | Analyseur HTML5 libre, copie non modifiee dans `vendor/gumbo/`. Portage freestanding : `src/browser/gumbo_port.c` (arene 512 Kio, malloc/free, chaines) et en-tetes de compatibilite `vendor/gumbo/shim/`. Utilise par `g_build_dom()` dans `src/browser/browser_gfx.c`. |
+| gumbo-parser 0.10.1 | https://github.com/google/gumbo-parser (archive v0.10.1.tar.gz) | Apache-2.0, Copyright 2010 Google Inc. (texte dans `vendor/gumbo/COPYING`) | Analyseur HTML5 libre, copie non modifiee dans `vendor/gumbo/`. Portage freestanding : `src/browser/css/gumbo_port.c` (arene 512 Kio, malloc/free, chaines) et en-tetes de compatibilite `vendor/gumbo/shim/`. Utilise par `g_build_dom()` dans `src/browser/render/browser_gfx.c`. |
 
 ## Base Unix 0.1.635
 
@@ -737,7 +737,7 @@ depot (MIT), aucun code tiers ajoute. L'editeur `wed` est un programme
 original, pas une reprise de vi/ed. 0.1.650 : persistance disque (synchro
 apres install/remove/update) et test apt HTTPS reel ; aucun code tiers
 ajoute. Correctif CI 0.1.650 : repli de l'analyseur HTML simple au-dela de
-480 Kio dans `src/browser/browser_gfx.c` (code original WindClone).
+480 Kio dans `src/browser/render/browser_gfx.c` (code original WindClone).
 
 
 ## Lot Windows 11 0.1.636 (issue #96)
@@ -784,10 +784,11 @@ licence conserves dans le depot ; aucun code Windows ni fichier Mojang.
 | NetSurf libparserutils | <https://github.com/netsurf-browser/libparserutils>, commit `8a4f191d0dc717fadf9939a8bffb301f5663fa04` | MIT (`vendor/libparserutils/COPYING`) | `vendor/libparserutils/{include,src,shim}` ; `src/charset/aliases.inc` genere par `build/make-aliases.pl` du projet. |
 | NetSurf libwapcaplet | <https://github.com/netsurf-browser/libwapcaplet>, commit `90e4fb084c503cd29e84bf8d1c6a293510996d21` | MIT (`vendor/libwapcaplet/COPYING`) | `vendor/libwapcaplet/{include,src}` ; ajout local `wc_lwapcaplet_reset()` dans `src/libwapcaplet.c` pour oublier la table d'internement avant la remise a zero de l'arene. |
 
-Code original WindClone (MIT) du lot : `src/browser/browser_libcss.inc`
-(collecte des feuilles, 35 callbacks `css_select_handler`, composition et
+Code original WindClone (MIT) du lot : `src/browser/css/browser_libcss_select.inc`
+et `src/browser/css/browser_libcss_style.inc` (collecte des feuilles, 35
+callbacks `css_select_handler`, composition et
 report des proprietes calculees dans `struct g_style`),
-`src/browser/libcss_port.c/.h` (arene bump de 2,5 Mio et fonctions libc
+`src/browser/css/libcss_port.c/.h` (arene bump de 2,5 Mio et fonctions libc
 minimales), `tools/assets/mkbearssl_roots.py`, regles Makefile
 `BEARSSL_*`/`LCM_*`, et les scenarios QEMU rejoues (`edgecss`,
 `edgechrome`, `browserjs`, `tls`, `tlscert`, `browserhttps`, `https_real`).

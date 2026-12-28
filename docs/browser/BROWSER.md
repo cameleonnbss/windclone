@@ -191,7 +191,7 @@ persistants, formulaires POST, historique et favoris persistants dans
 
 - 0.1.633 : analyse HTML5 confiee a gumbo-parser 0.10.1 (Apache-2.0,
   `vendor/gumbo/`), libre et integre au userland freestanding via
-  `src/browser/gumbo_port.c` (arene 512 Kio) et `vendor/gumbo/shim/`.
+  `src/browser/css/gumbo_port.c` (arene 512 Kio) et `vendor/gumbo/shim/`.
   `g_build_dom()` construit le pool DOM depuis l'arbre gumbo ; l'ancien
   analyseur maison reste en secours. Journal `browser: gfx modern ...
   html5=gumbo`, scenario `edgechrome` rejoue sur l'ISO 0.1.633, capture
