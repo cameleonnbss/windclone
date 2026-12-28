@@ -14461,6 +14461,100 @@ def run_timelang_scenario(iso, shot=None):
     print("    ok: timelang -> fuseau Paris, 12 h, premier jour dimanche et anglais appliques tout de suite")
 
 
+def run_settings83_scenario(iso, shot=None):
+    """Issue #83 : les quatre pages Parametres (Reseau, Applications installees,
+    Comptes, Heure et langue) sont reelles : etat reseau veridique et bascule
+    de la carte, liste des applications avec taille, compte avec initiale,
+    langue fr/en appliquee a l'interface. Captures reelles de chaque page."""
+    disk = _fresh_disk("settings83")
+    log, monp, qmpp = ("/tmp/wc-settings83.log", "/tmp/wc-settings83-mon", "/tmp/wc-settings83-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+
+        # --- Reseau : etat reel (carte, lien, bail DHCP, adressage) ---
+        _ui_open_settings_page(mon, log, 2, "network")
+        txt = _settings_wait(log, r"settings: network state enabled=1", 20)
+        m = re.search(r"settings: network state enabled=(\d) link=(\w+) lease=(\w+) mode=(\w+)", txt)
+        if not m or m.group(3) != "valid":
+            raise SystemExit("settings83: missing real DHCP lease in network state: %r"
+                             % (m.group(0) if m else None))
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-reseau.png")
+        # Bouton de bascule : la carte s'eteint vraiment, le texte change, puis se rallume.
+        mark = _log_size(log)
+        mon.click(534, 275)
+        _settings_wait_after(log, mark, r"settings: reseau desactive", 20)
+        _settings_wait_after(log, mark, r"settings: network state enabled=0 link=down lease=\w+ mode=\w+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-reseau-desactive.png")
+        # Tester la connexion carte coupee : message honnete, aucun test lance.
+        mark = _log_size(log)
+        mon.click(635, 424)
+        _settings_wait_after(log, mark, r"settings: network test skipped disabled", 20)
+        mark = _log_size(log)
+        mon.click(534, 275)
+        _settings_wait_after(log, mark, r"settings: reseau actif", 20)
+        _settings_wait_after(log, mark, r"settings: network state enabled=1", 20)
+        time.sleep(0.3)
+
+        # --- Applications installees : liste reelle du systeme avec tailles ---
+        _ui_open_settings_page(mon, log, 4, "applications")
+        txt = _settings_wait(log, r"settings: apps count=\d+", 20)
+        m = re.search(r"settings: apps count=(\d+)", txt)
+        if not m or int(m.group(1)) < 10:
+            raise SystemExit("settings83: apps list too short")
+        if not re.search(r"settings: app \S+ size=\d+ system=\d", txt):
+            raise SystemExit("settings83: missing per-app size log")
+        _settings_wait(log, r"settings: apps total size=\d+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-applications.png")
+
+        # --- Comptes : nom, initiale de l'avatar, type de compte ---
+        _ui_open_settings_page(mon, log, 3, "accounts")
+        txt = _settings_wait(log, r"settings: account state name=", 20)
+        m = re.search(r"settings: account state name=(\S+) display=(.*?) type=(\w+) photo=(\S+) avatar=(\S+)", txt)
+        if not m:
+            raise SystemExit("settings83: unreadable account state log")
+        if m.group(5) not in ("photo",) and not m.group(5).startswith("initial:"):
+            raise SystemExit("settings83: missing initial avatar: %r" % m.group(0))
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-comptes.png")
+
+        # --- Heure et langue : fuseau, 12/24 h, langue fr/en qui change l'interface ---
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        txt = _settings_wait(log, r"settings: time_language state time24=\d+ lang=\w+ tz=\d+ firstday=\w+", 20)
+        m = re.search(r"settings: time_language state time24=(\d+) lang=(fr|en) tz=(\d+) firstday=(\w+)", txt)
+        if not m:
+            raise SystemExit("settings83: unreadable time_language state log")
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-heure-langue.png")
+        cur = m.group(2)
+        other = "en" if cur == "fr" else "fr"
+        other_x = 539 if other == "en" else 407
+        back_x = 407 if other == "en" else 539
+        mark = _log_size(log)
+        mon.click(other_x, 291)
+        _settings_wait_after(log, mark, r"settings: language " + other, 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-heure-langue-" + other + ".png")
+        mark = _log_size(log)
+        mon.click(back_x, 291)
+        _settings_wait_after(log, mark, r"settings: language " + cur, 20)
+        # Format 12 h : la barre des taches suit immediatement.
+        mark = _log_size(log)
+        mon.click(526, 205)
+        _settings_wait_after(log, mark, r"settings: time24 12", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar clock format 12", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-settings83-heure-langue-12h.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: settings83 -> Reseau (etat reel, bascule et test honnetes), Applications installees (liste reelle + tailles), Comptes (avatar initiale, type), Heure et langue (fr/en, 12/24 h)")
+
+
 def run_devmgr_scenario(iso, shot=None):
     """Device Manager: categories, properties, disable/enable with real network effect,
     and an error device reported."""
@@ -30141,6 +30235,10 @@ def main():
 
     if sc == "settings":
         run_settings_scenario(iso, shot)
+        return
+
+    if sc == "settings83":
+        run_settings83_scenario(iso, shot)
         return
 
     if sc == "iconpersist":

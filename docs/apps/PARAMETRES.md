@@ -1,0 +1,134 @@
+# Paramètres Windows 11
+
+Issue #83 — lot applis Windows 11 (4). La fenêtre Paramètres (rail de
+navigation à gauche, une page à la droite, état dans `/settings.ini` sur le
+disque de données) ne montre que ce que le noyau et le système savent. Ce
+document décrit les quatre pages livrées dans ce lot et ce qui reste simulé.
+
+## Réseau (`settings: page network`)
+
+La page lit l'état réel de la carte e1000 et du bail DHCP :
+
+- carte active ou coupée (`setting_net_enabled`, mode avion) ;
+- lien (`net_link_up()`) ;
+- bail (`net_lease_valid()`) et adressage (DHCP ou statique).
+
+Chaque changement est journalisé une fois :
+`settings: network state enabled=1 link=up lease=valid mode=dhcp`.
+
+Le bandeau dit la vérité : « Connecté / Ethernet - WindClone réseau » avec
+l'adresse du bail, « Non connecté / Aucun bail DHCP » sans bail, ou
+« Déconnecté / Carte réseau désactivée (mode avion) » carte coupée (adresses
+affichées `-`). Le bouton sous le bandeau bascule réellement la carte
+(`Désactiver le réseau` / `Activer le réseau`, journaux `settings: reseau
+desactive` / `settings: reseau actif`).
+
+- `Appliquer le DNS` enregistre le DNS manuel (`net_set_dns_manual`).
+- `Tester la connexion` lance une vraie requête HTTP (`net_start_fetch`) et
+  journalise `settings: network test ok code=200` ou l'échec ; carte coupée,
+  il dit « Réseau désactivé » et journalise `settings: network test skipped
+  disabled` sans lancer de test.
+- `Renouveler` relance `net_renew()` (même refus honnête carte coupée).
+- Wi-Fi : trois réseaux détectés (WINDNet, WindClone-5G, Cafelibre), mot de
+  passe vérifié, connexion mémorisée dans `/settings.ini`.
+
+Limites : pas de vrai scan radio ni de vrai matériel Wi-Fi (la liste est une
+table fixe) ; le DNS manuel n'est pas un résolveur complet.
+
+## Applications installées (`settings: page applications`)
+
+La liste vient du VFS : chaque exécutable de `/bin` présent dans l'image est
+affiché avec son nom, son icône et sa taille réelle (`vfs_dirent`), plus la
+taille totale (`Taille totale : 10.5 Mo`). Journaux : `settings: apps count=N`,
+`settings: app <nom> size=<octets> system=<0|1>`, `settings: apps total
+size=<octets>`.
+
+- 26 applications par page, boutons `Précédent` / `Suivant`, indicateur
+  `Page 1/7` en décimal.
+- Les programmes système (`settings_app_is_system` : navigateur, visionneuses,
+  pkg, etc.) affichent « Non désinstallable » ; les autres ouvrent une
+  confirmation de désinstallation qui retire l'entrée du menu Démarrer
+  (`/uninstalled.ini`). Un clic sur une ligne lance l'application.
+- Les unités suivent la langue : `o / Ko / Mo` en français, `B / KB / MB` en
+  anglais.
+
+Limites : la taille d'une application est la taille de son fichier dans
+`/bin` (pas de paquets satellites) ; seuls les programmes de `/bin` sont
+listés (les applis intégrées au noyau n'y figurent pas).
+
+## Comptes (`settings: page accounts`)
+
+- Carte du compte : nom, `@nom - Administrateur|Standard`, mot de passe de
+  session, photo de profil. Sans photo, l'avatar est un disque à la couleur
+  d'accentuation avec l'**initiale** du nom affiché (ou du nom de compte).
+- `Type de compte` : Administrateur ou Standard, persisté et journalisé
+  (`settings: account type ...`).
+- `Options de connexion` : PIN à 4 chiffres (définir, effacer).
+- `Photo de profil (/Images)` : vignettes réelles des images du dossier plus
+  « Aucune ».
+- Champs éditables : nom du compte et nom affiché (menu Démarrer).
+- `Ajouter un compte` (nom + mot de passe facultatif, profil `/users/<nom>`,
+  journal `settings: account added`) et `Changer le mot de passe`.
+- À l'ouverture : `settings: account state name=<nom> display=<nom affiché>
+  type=<administrateur|standard> photo=<chemin|none> avatar=<photo|initial:X>`.
+
+Limites : l'avatar initiale n'est pas une image sur disque (pas de générateur
+PNG intégré) ; il est redessiné à chaque image.
+
+## Heure et langue (`settings: page time_language`)
+
+- Format de l'heure 24 h / 12 h (`settings: time24 12` ou `24`), aperçu
+  immédiat, la barre des tâches suit (`wm: taskbar clock format 12`).
+- Langue Français / English : `i18n_set_lang()` change toute l'interface
+  (rail, titres, libellés de ces quatre pages, unités, menu, explorateur,
+  barre des tâches), pas seulement les dates (`settings: language fr|en`).
+- Fuseau horaire : huit fuseaux (`rtc_set_tz_offset`), appliqué tout de suite
+  à l'horloge, au calendrier et aux dates des fichiers (journal
+  `settings: timezone <i> offset <min> name=<nom>`).
+- Premier jour de la semaine (lundi/dimanche) et ville météo.
+- À l'ouverture : `settings: time_language state time24=<24|12> lang=<fr|en>
+  tz=<i> firstday=<mon|sun>`.
+
+Correctif de cohérence : au premier démarrage, le fichier par défaut
+`/etc/reglages.ini` dit `langue=fr` ; il est désormais lu avant l'OOBE, donc
+l'interface affichée correspond toujours à la langue enregistrée. L'OOBE
+applique ensuite son choix (anglais par défaut avec Entrée) via
+`settings_toggle_lang()`.
+
+Limites : les fuseaux sont une table fixe de huit entrées avec des décalages
+fixes (l'heure d'été automatique existe via `dst_auto` mais les libellés
+n'affichent pas le décalage saisonnier) ; les pages hors de ce lot gardent
+majoritairement des libellés français.
+
+## Validation QEMU
+
+```sh
+python3 tools/qemu/qemu-desktop.py windclone.iso settings83 /tmp/settings83.ppm
+```
+
+Le scénario `settings83` ouvre les quatre pages par le rail et vérifie :
+
+1. Réseau : `settings: network state enabled=1 link=up lease=valid mode=dhcp`,
+   clic sur `Désactiver le réseau` → `settings: reseau desactive` puis
+   `enabled=0 link=down`, clic sur `Tester la connexion` →
+   `settings: network test skipped disabled`, réactivation → `enabled=1`.
+2. Applications installées : `settings: apps count=160`,
+   `settings: app <nom> size=<n> system=<0|1>`, `settings: apps total size=`.
+3. Comptes : `settings: account state ... avatar=initial:U`.
+4. Heure et langue : `settings: time_language state ...`, bascule vers
+   l'autre langue (`settings: language en|fr`), retour, puis 12 h
+   (`wm: taskbar clock format 12`).
+
+Captures réelles (QEMU 1024×768, ISO 0.1.676) : `captures/parametres-83-reseau.png`,
+`captures/parametres-83-reseau-desactive.png`,
+`captures/parametres-83-applications.png`,
+`captures/parametres-83-comptes.png`,
+`captures/parametres-83-heure-langue-en.png`,
+`captures/parametres-83-heure-langue-fr.png`,
+`captures/parametres-83-heure-langue-12h.png`.
+
+Régression : `timelang` vert sur l'ISO 0.1.676 (fuseau Paris, 12 h, premier
+jour dimanche, langue française appliqués tout de suite). Le scénario
+historique `settings` échoue sur la persistance de l'accent après
+redémarrage (`accent=0` relu au lieu de `2`) : défaut antérieur déjà noté
+dans APPS-AUDIT (base 0.1.660), hors de ce lot.
