@@ -1039,10 +1039,11 @@ def run(proc):
         return None
 
     def fresh_spot():
-        """Aim straight down again; the player stays where the previous test
-        left them. The /tp candidates near the seed 2024 spawn land in the
-        ocean shallows (the player sinks there) or on a cliff edge (the hop
-        walks off it), so the section never teleports."""
+        """Back on the dry spawn cell and aim straight down again. Every lot
+        test starts from the same known dry ground: without it the player
+        ends the sweep of the previous test in a hollow or in the water far
+        from the spawn and the next shapes find no free cell around."""
+        tp_home()
         reaim()
 
     def place_at(rx, spots=3, tries=12, turn=0, verbose=False):
@@ -1067,40 +1068,29 @@ def run(proc):
 
     # slabs: a stone bottom slab, then a top slab clicked on its top face
     fresh_spot()
-    if give_select("slab_stone", "Dalle en pierre", 3):
+    if give_select("slab_stone", "Dalle en pierre", 1):
         print("PASS: /give gives a stone slab, selected in hotbar slot 9")
     else:
         fail("/give slab_stone then hotbar slot 9")
     placed = place_at(r"wincraft: block placed 53 at \d+,\d+,\d+", verbose=True)
     if placed:
         print("PASS: right click places a stone bottom slab (block 53)")
-        # a second bottom slab on top of the first one (the same aim now meets
-        # the slab placed: the cell above it takes the next slab); it stays in
-        # the world, so the reload still counts one slab
-        placed2 = place_expect(r"wincraft: block placed 53 at (\d+),(\d+),(\d+)", tries=3, verbose=True)
-        if not placed2:
-            print("NOTE: no second bottom slab placed (the reload slab count needs one)")
-        # The ray that enters the cell of the bottom slab (any face, the slab
-        # shape is ignored by the ray) gives the full block. From straight
-        # down the view rises a notch at a time: the ray walks the ground from
-        # the player's feet outwards and meets the slab cell; four more yaw
-        # spots cover a miss of the first line. A click on a free cell before
-        # that places a top slab (32 in the stack).
-        if give_select("slab_stone_top", "Dalle en pierre", 32):
-            got = None
-            for k in range(5):
-                reaim()
-                if k:
-                    m.move_rel(k * 113, 0)
-                for step in range(22):
-                    got = place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=1, sweep=False,
-                                       rounds=1, verbose=True)
-                    if got:
-                        break
-                    m.move_rel(0, -5)
-                    wait_frames(1)
+        # The aim that just placed the slab still points at it: the ray stops
+        # at the slab cell (the half block shape is ignored, any face counts),
+        # so a top slab in the hand turns it into the full block. Only one
+        # bottom slab was given: the stack is used up and the next "Dalle en
+        # pierre" stack found in the inventory is the top slab one. The slab
+        # stays in the world, so the reload still counts it.
+        if give_select("slab_stone_top", "Dalle en pierre", 4):
+            got = place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=1, sweep=False,
+                               rounds=1, verbose=True)
+            for step in range(12):
                 if got:
                     break
+                m.move_rel(0, -3)      # the view rises a notch at a time
+                wait_frames(1)
+                got = place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=1, sweep=False,
+                                   rounds=1, verbose=True)
             if got:
                 print("PASS: a top slab on a bottom slab of the same stone gives the full block (%s)" % got)
             else:
