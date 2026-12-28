@@ -1354,8 +1354,69 @@ obtenu sur cet hôte lent : à refaire sur une machine au repos.
 Aucune ressource tierce nouvelle n'est reprise dans ce lot : `docs/CREDITS.md`
 et `resources/games/WINCRAFT/NOTICE.md` restent valables tels quels.
 
+### Couture de la fenêtre et sources sauvegardées (suite du lot 0.1.661)
+
+- **Sources sauvegardées** : les deux sources d'eau et de lave posées près du
+  joueur (`put_springs`) sont maintenant des modifications en coordonnées
+  absolues, comme les blocs posés ou cassés. Elles partent dans la
+  sauvegarde et reviennent quand la fenêtre les couvre de nouveau (reprise
+  de la partie, recentrage sur le point d'apparition, retour en arrière).
+- **Niveaux d'écoulement rendus au moteur** : `flow_place()` pose une
+  nouvelle cellule de liquide, écrit la modification, puis remet son niveau
+  (avant, `record_edit()` remettait le niveau à zéro et chaque cellule
+  redevenait une source). L'eau s'arrête donc à 3 niveaux depuis sa source
+  et la lave à 2, comme le décrit la fiche du lot 0.1.623.
+- **Écoulement à la couture** : à chaque glissade, `seam_flow()` fait une
+  étape d'écoulement (chute dans l'air, sinon étalement sur sol solide, même
+  niveaux que `flow_tick`, jamais dans le joueur) pour les cellules d'eau et
+  de lave de la nouvelle bande et des 8 colonnes gardées voisines, en trois
+  passes : une cellule peut ainsi traverser la couture et s'étaler encore
+  une case au-delà. La mer et la lave des grottes générées dans la bande
+  sont des sources comme partout, et le liquide gardé au bord continue dans
+  la bande. Journal à chaque glissade : `wincraft: seam flow water=<n>
+  lava=<n> org x=<ox> z=<oz>`, et `wincraft: seam flow water x,y,z` (ou
+  `lava`) par cellule créée. Les faces et la lumière de la bande sont
+  reconstruites juste après, avec les blocs de 8×8 de la nouvelle bande.
+- **Harnais E2E** : les fragilités restantes venaient toutes de la cadence
+  de l'hôte partagé (2 à 7 images/s) et du tirage de la graine :
+  - `place_solid()` : une seule routine pour poser la table, le coffre et le
+    four ; visée droit vers le bas puis montée par petits pas avec un quart
+    de tour par essai ; si un balayage complet ne trouve aucune case libre
+    (joueur dans les haut-fonds d'une graine côtière, dans un creux, sol
+    devant en eau), le joueur avance d'un saut et le balayage recommence
+    (3 tours). Le journal a montré que le coffre échouait quand le joueur
+    était dans l'eau peu profonde : aucune case libre n'était atteignable.
+  - Le test du pas arrête la marche dès que la biome `ocean` est
+    journalisée et revient en arrière : le joueur ne se noie plus en
+    marchant vers la mer (c'était la cause du passage qui s'arrêtait sur un
+    écran de mort).
+  - `game_time()` : temps de jeu écoulé d'après les lignes `wincraft: fps N`
+    (horloge plafonnée à 10 tics par image). La montée en créatif tient
+    1,3 s de temps de jeu (6 blocs, au-dessus des 4 blocs d'une chute) et
+    chaque impulsion du vol de glissade 0,25 s de temps de jeu : les seuils
+    ne dépendent plus de la cadence de l'hôte. Attente des glissades portée
+    à 170 s.
+  - Le clic droit d'ouverture de l'établi est tenu 0,5 s (0,15 s auparavant,
+    il tombait entre deux images) et son échec est signalé : avant, tout le
+    bloc 3×3 était sauté sans échec et le coffre manquait ensuite.
+
+**Résultat E2E.** Le dernier passage entièrement vert est celui de l'ISO
+d'avant le monde infini (commit `ed219619`) : 108 PASS, 0 FAIL
+(`WINCRAFT TEST OK`). Sur l'ISO du monde infini (commit `7050f8d1`), les
+essais liés au monde passent en QEMU : création (biomes, grottes, minerais,
+arbres, sources d'eau et de lave), sauvegarde et rechargement version 7,
+glissades `fast=1` à 10-12 images/s, vue propre après glissade, vol créatif,
+four, table, coffre, porte et torche, pas, nuit, mobs et leurs sons ;
+chaque glissade journalise sa ligne `seam flow water=<n> lava=<n> org
+x=<ox> z=<oz>`. Le passage complet avec les corrections du harnais n'a pas
+encore été vu vert : pendant les campagnes de ce lot, l'hôte partagé est
+retombé à 1-2 images/s (le premier seuil « frames rendered continuously »
+demande une médiane de 4 images/s et n'a pas été abaissé). À refaire sur une
+machine au repos.
+
 Ce qui reste : la fenêtre reste haute de 64 blocs (pas de mondes plus hauts
-ni de grottes au-delà), l'eau et la lave ne coulent pas d'une bande à l'autre
-au moment de la couture, les sources placées par le joueur ne sont pas
-sauvegardées (elles le sont par les modifications de blocs), et les
-sauvegardes d'avant le lot gardent leur `day_time` sur l'ancienne échelle.
+ni de grottes au-delà), l'écoulement reste limité aux 8 blocs autour du
+joueur (plus la bande de couture au moment de la glissade), les niveaux
+d'écoulement ne sont pas sauvegardés (une cellule qui coulait redevient une
+source au rechargement) et les sauvegardes d'avant le lot gardent leur
+`day_time` sur l'ancienne échelle.
