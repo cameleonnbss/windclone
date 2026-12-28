@@ -473,18 +473,21 @@ def run(proc):
 
     def tp_home():
         """Back on the dry ground of the world spawn with the /tp cheat. The
-        hops and sweeps of the placement tests drift the player away: on the
-        seed 2024 spawn plateau the ocean is two blocks east and the survival
-        player sank, drowned and lost the inventory there. The spawn
-        coordinates are read from the world log, then the known candidates
-        around it are tried in order; a candidate is kept only when no fall,
-        splash, drown, burn or death line follows the teleport for 3.5 s (a
-        slow host logs the splash later than a short fixed window)."""
+        player drifts away from the spawn plateau (the ocean is a few blocks
+        east) and the world window slides with the player: /tp uses window
+        coordinates, and the spawn coordinates move with each slide. The
+        game logs them with 'world spawn' at load and 'spawn' after every
+        slide; tp_home reads the last one and tries the spawn cell then its
+        four neighbours (the 3x3 flat dry patch chosen for the spawn). A
+        candidate is kept only when no fall, splash, drown, burn or death
+        line follows the teleport for 3.5 s."""
         bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
         cands = []
-        ms = re.findall(r"wincraft: world spawn x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
+        ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
         if ms:
-            cands.append("%s %s %s" % ms[-1])
+            hx, hy, hz = [int(v) for v in ms[-1]]
+            for dx, dz in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)):
+                cands.append("%d %d %d" % (hx + dx, hy, hz + dz))
         for c in ("45 31 71", "45 24 73", "44 24 73", "45 25 74", "42 33 73"):
             if c not in cands:
                 cands.append(c)
