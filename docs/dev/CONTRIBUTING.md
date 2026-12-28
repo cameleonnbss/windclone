@@ -16,6 +16,31 @@ make run                  # QEMU with serial console (Ctrl+A, X to quit)
 Every PR must keep CI green: the ISO must still boot in QEMU (BIOS and
 UEFI) and print the serial banner. That is the whole contract.
 
+## CI (build.yml and distro.yml)
+
+Both workflows run on `ubuntu-24.04` (pinned QEMU and toolchain) and call the
+same scripts as the dev loop above:
+
+- `build.yml` / `noyau`: `make test-cxx test-rust test-python`, `make test-pe`
+  (PE32+ and Win32 runtime in QEMU), the kernel perf audit, then the QEMU
+  scenarios `typing memload kerneltask kerr kpanic fault stacks multitask
+  procinfo schedprio memisol killclean bootfast mempressure`. Logs go to the
+  `noyau-logs` artifact. `multitask` waits up to 150 s for `/bin/bell 800`
+  to finish on TCG; the fairness, blocking and worker gates are unchanged.
+- `build.yml` / `iso`: `tools/tests/local-test.sh --ci-core`, the desktop
+  scenarios and the hard `localplay` gate (20 s embedded video): frames >= 500,
+  audio_ms >= 20000, drift_ms <= 500.
+- `distro.yml` / `iso-install-update-fsck`: `verify-iso.sh`, then install,
+  update, fsck, safemode, update public, upgrade, usb and autoinstall. Each
+  scenario has its own disk image and HTTP server; `upgrade` checks that dark
+  theme and green accent survive the reboot.
+
+Run `make test-pe`, the scenarios and `localplay` locally before pushing.
+Never lower a gate threshold or disable a workflow to make a run green: fix
+the cause. If a test asserts a Win32 constant, check the documented value
+first (for example `GetFileType` returns `FILE_TYPE_CHAR` = 2 for console
+handles, `FILE_TYPE_DISK` = 1 only for a real file).
+
 ## Code style
 
 * Kernel is C11, compiled with `-Wall -Wextra -Werror` — warnings are bugs.

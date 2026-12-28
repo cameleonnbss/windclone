@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.697)
+# Structure du noyau WindClone (0.1.702)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -89,3 +89,25 @@ régler les dates réelles, pas seulement par chemin :
   `wc_fchmod`, `wc_fchown`, `wc_ftruncate`, `wc_fstat` ; `/bin/systest` les
   prouve sur de vrais fichiers tmpfs (marqueur `systest: fd meta ok`, scénario
   QEMU `abi2`). `/bin/touch` s'en sert pour `-t` et `-d` (0.1.697).
+
+## Contrat CI noyau : PE32+ et scenarios (0.1.702)
+
+- `make test-pe` (job `noyau`, etape `PE32+ loader and Win32 runtime`)
+  execute `tests/test-pe.py` sur l'ISO construite. Depuis 0.1.685,
+  `GetFileType` suit Win32 : `FILE_TYPE_CHAR` (2) pour `STD_INPUT_HANDLE`,
+  `STD_OUTPUT_HANDLE` et `STD_ERROR_HANDLE`, `FILE_TYPE_DISK` (1) pour un
+  fichier ouvert, `FILE_TYPE_UNKNOWN` (0) sinon. Le test attend maintenant
+  `type=2` pour la sortie console de `HelloWin32.exe` (l'ancien `type=1`
+  venait du stub qui repondait toujours 1 avant 0.1.685).
+- Le rendu Mica/Acrylique local passe par `gfx_local_backdrop` (cache quart de
+  resolution, 0.1.691) : c'est ce qui degage le CPU TCG pour `localplay`
+  (seuil inchange : frames >= 500, audio_ms >= 20000, drift <= 500), la suite
+  de scenarios `noyau` (`multitask` compris) et le scenario `upgrade` de
+  `distro` (theme sombre et accent conserves apres redemarrage, corrige en
+  0.1.682). Les seuils et les workflows ne sont pas modifies.
+- `multitask` attend `[mblock] woke pid N code 0` jusqu'a 150 s (au lieu de
+  30 s) : l'enfant `/bin/bell 800` brule 1.6 milliard d'iterations pour rester
+  visible bloque sous KVM, et sous TCG il se termine vers 45 s d'uptime avec
+  deux `cpuhog` et la nouvelle fenetre terminal. Les controles de partage
+  CPU (80 ticks guest, ecart <= 20 %), de blocage visible dans `tasklist` et
+  de progression de `mtworker` restent inchanges.

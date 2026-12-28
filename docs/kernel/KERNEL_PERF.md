@@ -760,3 +760,25 @@ puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
     images 37 357 -> 37 373), `mempressure` 60 essais (free_frames stable
     37 357 -> 37 357, heap_live stable), `memisol` (PMM 37 021 -> 37 021,
     faute isolee), `killclean` 20 cycles (0 fuite fd/UDP/image).
+
+## CI en ligne : test-pe et gates inchanges (0.1.702)
+
+- Le dernier run `build` rouge sur `main` (35c51cca, 0.1.683) datait d'avant
+  le cache Mica : `noyau` echouait sur `multitask` (`mblock` affame) et `iso`
+  sur `localplay` (462 images < 500). Le run 0.1.693/0.1.694 restait rouge
+  sur `noyau` a cause de `tests/test-pe.py`, qui attendait `type=1`
+  (`FILE_TYPE_DISK`) pour `GetFileType(STD_OUTPUT_HANDLE)` alors que le noyau
+  repond `2` (`FILE_TYPE_CHAR`) depuis 0.1.685, comportement Win32 correct
+  documente dans `docs/system/WIN32.md`. Le test attend maintenant `type=2`.
+- Verification locale sur l'ISO 0.1.701/0.1.702 (QEMU TCG, memes commandes que
+  la CI) : `make test-pe` vert (`TEST-PE OK`), `localplay` vert
+  (`done frames=568 audio_ms=20000 drift_ms=0`, >= 500), `bootfast` vert
+  (190 ms < 300).
+- `multitask` : avec le terminal 0.1.701, l'enfant `/bin/bell 800` de
+  `mblock` se terminait vers 45 s d'uptime (33-34 s d'attente), juste au-dessus
+  du delai fixe a 30 s ; le scenario echouait donc en local aussi sur 0.1.702.
+  Le delai de `[mblock] woke pid N code 0` passe a 150 s dans
+  `tools/qemu/qemu-desktop.py`. Les seuils de partage CPU (80 ticks guest,
+  ecart <= 20 %), de blocage `bloque` dans `tasklist` et de progression
+  `mtworker` ne changent pas ; `multitask` redevient vert en local
+  (`cpuhog 44=24 / 45=24 ticks`, woke apres `[bell] done`).

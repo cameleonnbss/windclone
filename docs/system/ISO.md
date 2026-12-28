@@ -117,3 +117,20 @@ The existing `install` and `securedesktop` scenarios in `tools/qemu/qemu-desktop
 still run against the same ISO; the update-package scenario is
 `tests/update-e2e.sh` (the older `updatepage` scenario covers the version
 check and the network-failure message).
+
+CI order and contracts:
+
+- One job (`iso-install-update-fsck`) runs the scenarios in this order:
+  `verify-iso.sh`, install, update, fsck, safemode, update public, upgrade,
+  usb, autoinstall. Each scenario uses its own disk image and local HTTP port
+  (`update` : 18083-18085, `upgrade` : 8080), and its web server is stopped
+  when the scenario ends.
+- The `upgrade` scenario sets dark theme and green accent on the installed
+  disk, stages the next package, reboots without the CD and requires
+  `wm: theme dark` and `wm: accent 2` after the reboot. Defaults must be
+  applied before parsing `/settings.ini` so the saved values win (fixed in
+  0.1.682); the check stays in place.
+- Both workflows stay pinned to `ubuntu-24.04` so the runner QEMU version is
+  stable. `make test-pe` and `localplay` run on the same ISO and with the
+  same commands locally; `localplay` keeps the hard gate frames >= 500,
+  audio_ms >= 20000, drift_ms <= 500.
