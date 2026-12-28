@@ -20,7 +20,14 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py :
   - .sides : bordures par cote (haut 3 px rouge, droite 6 px bleue en
     pointilles, bas 2 px verte, gauche 0, coins arrondis) ;
   - .ml : fragment en ligne colore qui passe sur plusieurs lignes (un
-    rectangle de fond par ligne, couleur seule pour garder bgimg=9).
+    rectangle de fond par ligne, couleur seule pour garder bgimg=9) ;
+  - .sidebox : padding et bordures par cote (gauche 0, droite 8 px, haut
+    2 px, bas 4 px) avec `box-sizing:border-box` (largeur 180 px gardee) ;
+  - .cbox / .bbox2 : meme largeur 200 px + padding 10 px + bordure 3 px,
+    l'une en `content-box` (220 px de large au total), l'autre en
+    `border-box` (200 px au total) ;
+  - .miter : coins carres en onglet (haut 10 px bleu, gauche 10 px rouge,
+    droite 4 px vert, bas 4 px noir).
 Le meme fichier bg.png (32x32) est demande une seule fois et peint sur les
 neuf elements : attend le journal
 `gfx: image ok 32x32 http://10.0.2.2:8080/bg.png` puis
@@ -88,6 +95,17 @@ td.cell{background-color:#dbeafe;color:#111827;background-image:url("/bg.png");
   border-top:3px solid #dc2626;border-right:6px dashed #2563eb;
   border-bottom:2px solid #16a34a;border-left:0;border-radius:8px}
 .ml{background-color:#fde68a;color:#111827;border-radius:4px}
+.sidebox{box-sizing:border-box;width:180px;height:36px;margin-top:8px;
+  padding:4px 10px 6px 16px;background-color:#fef9c3;color:#111827;
+  border-top:2px solid #111827;border-right:8px solid #dc2626;
+  border-bottom:4px solid #16a34a;border-left:0}
+.cbox{box-sizing:content-box;width:200px;margin-top:8px;padding:10px;
+  border:3px solid #7c3aed;background-color:#ede9fe;color:#111827}
+.bbox2{box-sizing:border-box;width:200px;margin-top:8px;padding:10px;
+  border:3px solid #0f766e;background-color:#ccfbf1;color:#111827}
+.miter{width:140px;height:40px;margin-top:8px;background-color:#ffffff;
+  color:#111827;border-top:10px solid #2563eb;border-left:10px solid #dc2626;
+  border-right:4px solid #16a34a;border-bottom:4px solid #111827}
 </style></head><body><h1>Images de fond CSS</h1>
 <div class="hero">cover</div>
 <div class="banner">raccourci</div>
@@ -101,6 +119,10 @@ td.cell{background-color:#dbeafe;color:#111827;background-image:url("/bg.png");
 <p>texte <span class="ibg">fragment en ligne</span> texte</p>
 <p style="width:170px">avant <span class="ml">fragment colore long qui doit passer sur plusieurs lignes de texte pour montrer un fond par ligne</span> apres</p>
 <table><tr><td class="cell">cellule</td><td>normale</td></tr></table>
+<div class="sidebox">boite par cote</div>
+<div class="cbox">content-box</div>
+<div class="bbox2">border-box</div>
+<div class="miter">onglets</div>
 </body></html>"""
 
 

@@ -975,6 +975,23 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     if (lst == CSS_LIST_STYLE_TYPE_NONE) st->list_none = 1;
     else if (lst != CSS_LIST_STYLE_TYPE_INHERIT && st->list_none) st->list_none = 0;
 
+    /* box-sizing, column-gap / row-gap (grid and flex gap) */
+    uint8_t bsz = css_computed_box_sizing(cs);
+    if (bsz == CSS_BOX_SIZING_BORDER_BOX) st->box_sizing = 1;
+    else if (bsz == CSS_BOX_SIZING_CONTENT_BOX) st->box_sizing = 0;
+    {
+        uint8_t gt = css_computed_column_gap(cs, &v, &u);
+        if (gt == CSS_COLUMN_GAP_SET) {
+            int px = lc_px(v, u);
+            if (px >= 0) { if (px > 120) px = 120; st->gap = (int16_t)px; }
+        }
+        gt = css_computed_row_gap(cs, &v, &u);
+        if (gt == CSS_ROW_GAP_SET) {
+            int px = lc_px(v, u);
+            if (px >= 0) { if (px > 120) px = 120; st->row_gap = (int16_t)px; }
+        }
+    }
+
     /* line-height, opacity, overflow */
     uint8_t lh = css_computed_line_height(cs, &v, &u);
     if (lh == CSS_LINE_HEIGHT_DIMENSION) { int px = lc_px(v, u); if (px > 0) st->line_h = (int16_t)lc_clamp16(g_z(px)); }

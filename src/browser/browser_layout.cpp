@@ -12,16 +12,22 @@ int BrowserLayout::text_width(const char *s, int len, int font, int bold) const
 
 BlockBox BrowserLayout::block_box(int x, int y, int avail_w, int page_w,
                                   int width_px, int width_pct, int align,
-                                  int ml_auto, int mr_auto,
+                                  int ml_auto, int mr_auto, int box_sizing,
                                   const BoxModel &m) const
 {
     BlockBox b;
     int ml = m.margin.left, mr = m.margin.right;
     int avail = avail_w - ml - mr;
     if (avail < 20) avail = 20;
+    /* Horizontal padding + border: added to an explicit width under the
+     * default content-box model, already included under border-box. */
+    int hpad = m.border.left + m.border.right + m.padding.left + m.padding.right;
     int bw = avail;
-    if (width_px > 0) bw = width_px;
-    else if (width_pct > 0) bw = avail_w * width_pct / 100;
+    if (width_px > 0) bw = box_sizing ? width_px : width_px + hpad;
+    else if (width_pct > 0) {
+        int inner = avail_w * width_pct / 100;
+        bw = box_sizing ? inner : inner + hpad;
+    }
     if (bw > avail_w) bw = avail_w;
     if (bw < 12) bw = 12;
     int x0 = x + ml;
@@ -33,10 +39,9 @@ BlockBox BrowserLayout::block_box(int x, int y, int avail_w, int page_w,
     if (x0 < 0) x0 = 0;
     if (x0 + bw > page_w - 2) bw = page_w - 2 - x0;
     int y0 = y + m.margin.top;
-    int bdr = m.border.left;
-    int cx = x0 + bdr + m.padding.left;
-    int cy = y0 + bdr + m.padding.top;
-    int cw = bw - 2 * bdr - m.padding.left - m.padding.right;
+    int cx = x0 + m.border.left + m.padding.left;
+    int cy = y0 + m.border.top + m.padding.top;
+    int cw = bw - hpad;
     if (cw < 12) cw = 12;
     b.x0 = x0; b.y0 = y0; b.bw = bw;
     b.cx = cx; b.cy = cy; b.cw = cw;
