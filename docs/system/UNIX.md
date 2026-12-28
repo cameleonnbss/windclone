@@ -560,8 +560,21 @@ New Unix tools added by the Unix base:
   `tests/cxx/tar_test.c` (run by `make test-cxx`) covers octal fields,
   checksum rejection, header round trips, long-name prefix splitting, safe
   paths and mode strings. Limits: ustar only (no pax/GNU longname extension,
-  no hardlink creation, type `1` entries are skipped on extraction), no gzip
-  (`-z`), uid/gid/mtime are stored but not restored (the VFS has no utime).
+  no hardlink creation, type `1` entries are skipped on extraction).
+  Depuis 0.1.663 `-z` compresse/decompresse avec le moteur gzip/miniz ;
+  depuis 0.1.665 (issue #111) : `-t`/`-x` reconnaissent le magic gzip
+  (`1f 8b`) sans `-z` sur un fichier comme sur stdin (un stdin non gzip est
+  recopie dans `/tmp/.tar-in.tmp` puis relu), un flux gzip corrompu ou trop
+  gros (1 Mio compresse, 1.25 Mio decompresse) echoue avec le code 2, et
+  `-j`/`-J` sont refuses avec un message clair (`WindClone has no bzip2 or xz
+  engine`, code 2) car le projet n'a ni moteur bzip2 ni moteur xz. Extraction :
+  uid/gid restaures au mieux par `wc_chown` (root reussit, un appelant non
+  privilegie garde son proprietaire) ; `mtime` est stocke dans l'en-tete mais
+  **pas** restaure : le noyau n'a pas encore d'appel utime/utimensat (suivi
+  par l'issue #107). Preuve hote reelle : `build/tar_host_bin` (tar.c compile
+  en `-DWC_HOST`) et `tests/host/tar_tests.sh` (32 controles : aller-retour
+  texte + binaire 0..255, repertoire, lien symbolique, mode, `-czf`/`-tzf`/
+  `-xzf`, auto-detection, tubes `-f -`, gzip corrompu refuse, `-j` refuse).
 
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:
@@ -650,13 +663,23 @@ New Unix tools added by the Unix base:
   failure). `/etc/crontab` is not shipped in the read-only initrd archive
   (the VFS never lets a tmpfs file shadow an archive file), so install one
   with `crontab FILE`. Engine: `src/user/cron_core.h`; daemon:
-  `src/user/crond.c`; front end: `src/user/crontab.c`. Limits: 24 jobs, 192
-  bytes per command, 8 KiB crontab, numeric months/days only, `%` is not
-  translated in commands, environment assignments are ignored rather than
-  passed to recipes. Host test: `tests/cxx/cron_test.c` (`make test-cxx`)
-  checks parsing, comments/env lines/macros, field matching (lists, ranges,
-  steps, Sunday 0/7), day-of-month/day-of-week semantics, weekday dates,
-  parse errors with line numbers, and job/line/field size limits.
+  `src/user/crond.c`; front end: `src/user/crontab.c`. Depuis 0.1.665
+  (issue #111) : noms de mois `jan`..`dec` et de jours `sun`..`sat`
+  (insensibles a la casse, dans les listes et les plages `mon-fri`) ; `N/step`
+  sans plage va de N au maximum ; `%` non echappe termine la commande et
+  demarre l'entree standard (les `%` suivants deviennent des retours a la
+  ligne, `\%` est un pourcent litteral) : le texte stdin est ecrit dans
+  `/tmp/.cron-stdin` et la commande tourne dans `{ ...\n} < fichier` ; les
+  lignes `NAME=VALUE` (espaces autour de `=` et guillemets acceptes) sont
+  stockees dans la table (16 max) et exportees dans l'environnement de
+  chaque commande via `wc_setenv` puis retirees. Limits: 24 jobs, 192 octets
+  par commande, 8 Kio de crontab, 16 variables d'environnement (valeur 128
+  octets max) ; `CRON_TZ` n'est pas utilise pour la planification (les jobs
+  suivent l'horloge CMOS locale, le fuseau n'est pas gere). Host test:
+  `tests/cxx/cron_test.c` (`make test-cxx`, 126 controles) couvre le parsing,
+  commentaires/variables/macros, noms de mois et jours, `%`/`\%`, plages,
+  listes, pas, dimanche 0/7, semantique jour-du-mois/jour-de-semaine, dates
+  de la semaine, erreurs avec numero de ligne et limites de taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli
