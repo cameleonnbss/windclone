@@ -176,6 +176,7 @@ static int setting_app_jpg = 0; /* 0 Paint, 1 Photos */
 static int setting_app_bmp = 0; /* 0 Paint, 1 Photos */
 static int setting_app_pdf = 0; /* 0 Visionneuse PDF, 1 Navigateur */
 static int setting_app_zip = 0; /* 0 Decompresseur, 1 Explorateur */
+static int setting_cookies = 1; /* privacy: autoriser les cookies du navigateur */
 static int setting_ss_min = 5; /* screensaver timeout minutes */
 static int setting_taskbar_auto = 0; /* taskbar auto-hide */
 static int setting_mt_snap = 1;      /* Snap Layouts */
@@ -2138,7 +2139,7 @@ static void rail_row(int x, int ry, enum wc_icon icon, const char *label,
 static void draw_rail(int x, int y, int w, int h, int mx, int my)
 {
     (void)w;
-    gfx_fill(x, y, SIDE_W, h, C_SIDE_S);
+    gfx_blend_rect(x, y, SIDE_W, h, C_SIDE_S, 170);
     gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
 
     /* Win11 account card at the top of the navigation pane. */
@@ -2467,6 +2468,15 @@ static void settings_save(void)
     vfs_rename("/settings.tmp", "/settings.ini");
     int sidx = tmpfs_lookup("settings.ini");
     if (sidx >= 0) tmpfs_set_owner(sidx, "");
+    /* Privacy switch in its own tiny marker file: keeps /settings.ini byte
+     * layout untouched while persisting the cookie choice across reboots. */
+    vfs_remove("/privacy_cookies_off");
+    if (!setting_cookies) {
+        int64_t pf = vfs_open_flags("/privacy_cookies_off", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (pf >= 0) { vfs_write(pf, "1\n", 2); vfs_close(pf); }
+        int midx = tmpfs_lookup("privacy_cookies_off");
+        if (midx >= 0) tmpfs_set_owner(midx, "");
+    }
     disk_save();
     /* No WindClone data disk: mirror settings on the first FAT volume so a
      * plain FAT disk still keeps the account name across reboots. */
@@ -2549,6 +2559,7 @@ void settings_load(void)
     setting_audio_in = 0;
     setting_startup_sound = 1;
     setting_notif_sound = 1;
+    setting_cookies = 1;
     setting_lang = 1;
     setting_time24 = 1;
     setting_dst_auto = 0;
@@ -2713,6 +2724,8 @@ void settings_load(void)
         serial_write_dec((uint64_t)setting_accent);
         serial_write(" lang=");
         serial_write_dec((uint64_t)setting_lang);
+        serial_write(" privacy_cookies=");
+        serial_write_dec((uint64_t)(setting_cookies ? 1 : 0));
         serial_write("\n");
         return;
     }
@@ -2995,14 +3008,6 @@ void settings_load(void)
             }
             if (ok && v <= 1) setting_theme = v;
         }
-        if (rust_cfg_get(buf, have, "bureau", "accent", cfgv, (int)sizeof cfgv)) {
-            int v = 0, ok = cfgv[0] != '\0';
-            for (int k = 0; cfgv[k]; k++) {
-                if (cfgv[k] < '0' || cfgv[k] > '9') { ok = 0; break; }
-                v = v * 10 + (cfgv[k] - '0');
-            }
-            if (ok) setting_accent = v;
-        }
         if (rust_cfg_get(buf, have, "bureau", "iconsize", cfgv, (int)sizeof cfgv)) {
             int v = 0, ok = cfgv[0] != '\0';
             for (int k = 0; cfgv[k]; k++) {
@@ -3110,6 +3115,7 @@ void settings_load(void)
     serial_write(" photo=");
     serial_write(setting_account_photo[0] ? setting_account_photo : "none");
     serial_write("\n");
+    setting_cookies = tmpfs_lookup("privacy_cookies_off") >= 0 ? 0 : 1;
     serial_write("settings: values iconsize=");
     serial_write_dec((uint64_t)desktop_icon_size);
     serial_write(" timeformat=");
@@ -3118,6 +3124,8 @@ void settings_load(void)
     serial_write_dec((uint64_t)setting_accent);
     serial_write(" lang=");
     serial_write_dec((uint64_t)setting_lang);
+    serial_write(" privacy_cookies=");
+    serial_write_dec((uint64_t)(setting_cookies ? 1 : 0));
     serial_write(" theme=");
     serial_write(setting_theme ? "dark" : "light");
     serial_write(" wall=");
@@ -3645,7 +3653,7 @@ static void page_access(int x, int y, int w, int h, int mx, int my)
 static void page_privacy(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, "Confidentialité", "Cookies du navigateur");
+    heading(x, y, "Confidentialité", "Cookies, suivi et données du navigateur");
     int n = http_cookie_count();
     char cnt[64]; int cn = 0;
     const char *pre = "Cookies enregistres : ";
@@ -3660,15 +3668,22 @@ static void page_privacy(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui_bold(x + 18, y + 78, cnt, C_INK_S);
     gfx_text_ui(x + 18, y + 102, "Cookies persistants dans /Users/<utilisateur>/cookies.txt", C_MUTED_S);
 
-    card(x, y + 150, w, 280);
+    /* Real privacy switch: blocking cookies stops Set-Cookie storage and
+     * removes the Cookie request header immediately, and persists through
+     * /privacy_cookies_off across reboots. */
+    card(x, y + 150, w, 52);
+    mt_toggle(x + 12, y + 163, w - 24, "Enregistrer les cookies",
+              setting_cookies ? "Autorise" : "Bloque", setting_cookies);
+
+    card(x, y + 220, w, 240);
     if (n == 0) {
-        gfx_text_ui(x + 18, y + 172, "Aucun cookie enregistre.", C_MUTED_S);
+        gfx_text_ui(x + 18, y + 242, "Aucun cookie enregistre.", C_MUTED_S);
     } else {
-        for (int i = 0; i < n && i < 10; i++) {
+        for (int i = 0; i < n && i < 9; i++) {
             char name[40], domain[72], value[100];
             if (!http_cookie_get(i, name, (int)sizeof name, domain, (int)sizeof domain,
                                  value, (int)sizeof value)) continue;
-            int ry = y + 166 + i * 25;
+            int ry = y + 236 + i * 25;
             char line[160]; int ln = 0;
             for (int k = 0; name[k] && ln < 45; k++) line[ln++] = name[k];
             if (ln < 50) line[ln++] = '=';
@@ -3677,12 +3692,12 @@ static void page_privacy(int x, int y, int w, int h, int mx, int my)
             gfx_text_ui_ellipsis(x + 18, ry, line, w - 210, C_INK_S);
             gfx_text_ui_ellipsis(x + w - 180, ry, domain, 162, C_MUTED_S);
         }
-        if (n > 10) gfx_text_ui(x + 18, y + 404, "... et d'autres cookies", C_MUTED_S);
+        if (n > 9) gfx_text_ui(x + 18, y + 438, "... et d'autres cookies", C_MUTED_S);
     }
-    gfx_round_rect(x, y + 448, 200, 32, 4, C_ACCENT_S);
-    gfx_text_ui(x + (200 - gfx_text_ui_width("Effacer les cookies")) / 2, y + 457,
+    gfx_round_rect(x, y + 480, 200, 32, 4, C_ACCENT_S);
+    gfx_text_ui(x + (200 - gfx_text_ui_width("Effacer les cookies")) / 2, y + 489,
                 "Effacer les cookies", C_WHITE_S);
-    if (privacy_status[0]) gfx_text_ui(x + 216, y + 457, privacy_status, C_MUTED_S);
+    if (privacy_status[0]) gfx_text_ui(x + 216, y + 489, privacy_status, C_MUTED_S);
 }
 
 static int sec_prefix_user(const char *name)
@@ -4457,7 +4472,7 @@ void settings_draw(int x, int y, int w, int h)
     int mx = mouse_x();
     int my = mouse_y();
 
-    gfx_fill(x, y, w, h, C_BG_S);
+    gfx_blend_rect(x, y, w, h, C_BG_S, 80);
     draw_rail(x, y, w, h, mx, my);
 
     int cx = x + SIDE_W + 28;
@@ -4862,7 +4877,16 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 11) {
         int py = y + 24;
-        int bx = cx, by = py + 448;
+        if (mx >= cx && mx < cx + cw && my >= py + 163 && my < py + 187) {
+            setting_cookies = !setting_cookies;
+            if (!setting_cookies) http_cookie_clear_all();
+            settings_save();
+            serial_write(setting_cookies ? "settings: cookies allowed\n"
+                                         : "settings: cookies blocked\n");
+            klog("settings: cookies %s", setting_cookies ? "allowed" : "blocked");
+            return 1;
+        }
+        int bx = cx, by = py + 480;
         if (mx >= bx && mx < bx + 200 && my >= by && my < by + 32) {
             privacy_status[0] = '\0';
             http_cookie_clear_all();
@@ -6246,4 +6270,10 @@ int settings_setx_set_ex(const char *name, const char *value, int sys)
 int settings_setx_set(const char *name, const char *value)
 {
     return settings_setx_set_ex(name, value, 0);
+}
+
+/* Privacy: when disabled, HTTP cookies are neither stored nor sent. */
+int settings_cookies_enabled(void)
+{
+    return setting_cookies;
 }

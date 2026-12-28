@@ -3681,6 +3681,43 @@ static void draw_window(const struct window *w, int front)
     gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
     gfx_round_rect(w->x + 1, w->y + 1, w->w - 2, w->h - 2, r ? r - 1 : 0,
                    console ? term_bg_color : C_BODY);
+    /* Real Mica / Acrylic over the whole window surface (0.1.661): copy the
+     * wallpaper under the entire frame, blur it twice and tint it so every
+     * translucent app surface sees the desktop behind the glass, not only the
+     * caption strip. Rounded corners keep the border ring already painted. */
+    if (!w->fullscreen && !w->frameless) {
+        int fx = w->x + 1, fy = w->y + 1, fw = w->w - 2, fh = w->h - 2;
+        if (fw > 0 && fh > 0) {
+            if (wall != NULL && wall_w > 0 && wall_h > 0) {
+                for (int row = 0; row < fh; row++) {
+                    int inset = (r > 0 && (row < r || row >= fh - r)) ? r : 0;
+                    int bw = fw - inset * 2;
+                    if (bw <= 0) continue;
+                    int sy = (fy + row) % wall_h; if (sy < 0) sy += wall_h;
+                    int sx = (fx + inset) % wall_w; if (sx < 0) sx += wall_w;
+                    if (sx + bw > wall_w) bw = wall_w - sx;
+                    if (bw > 0)
+                        gfx_blit_surface(wall + (uint32_t)sy * (uint32_t)wall_w + sx,
+                                         fx + inset, fy + row, bw, 1, wall_w);
+                }
+            }
+            gfx_blur_rect(fx, fy, fw, fh);
+            gfx_blur_rect(fx, fy, fw, fh);
+            gfx_round_blend_rect(fx, fy, fw, fh, r ? r - 1 : 0,
+                                 console ? gfx_rgb(0x0C, 0x0C, 0x0C) : C_BODY,
+                                 console ? 190 : 150);
+            gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
+            static int mica_surface_logged = 0, acrylic_surface_logged = 0;
+            if (console && !acrylic_surface_logged) {
+                acrylic_surface_logged = 1;
+                serial_write("wm: acrylic surface blur real\n");
+            }
+            if (!console && !mica_surface_logged) {
+                mica_surface_logged = 1;
+                serial_write("wm: mica surface blur real\n");
+            }
+        }
+    }
     if (!w->fullscreen && !w->frameless) {
         uint32_t cap_bg = console ? gfx_rgb(0x20, 0x20, 0x20)
                          : front ? C_ACCENT_DEEP : C_TITLE;
@@ -12809,8 +12846,13 @@ static void handle_press(int mx, int my, int W, int H)
         }
         if (w->kind == WIN_PROGRAM)
             record_program_click(w, mx, my);
-        else if (w->kind == WIN_TERM)
-            shell_sel_begin(mx, my, w->x + 14, w->y + TITLE_H + 12);
+        else if (w->kind == WIN_TERM) {
+            if (!shell_term_split_click(mx, my, w->x + 14, w->y + TITLE_H + 12,
+                                        w->w - 28))
+                shell_sel_begin(mx, my, w->x + 14, w->y + TITLE_H + 12);
+            else
+                painted_once = 0;
+        }
         /* A click inside the body belongs to the app before it belongs to the
          * window manager: a tab, a row, a wallpaper tile. Only when the app
          * says it did not want the press does the plain raise above stand. */

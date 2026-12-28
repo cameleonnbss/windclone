@@ -33,6 +33,7 @@
 #include "serial.h"
 #include "string.h"
 #include "inflate.h"
+#include "settings.h"
 
 #define HTTP_PORT     8080      /* the harness http.server on the host loopback */
 #define RESP_MAX      8454144    /* the whole response, headers and body (8 MiB+) */
@@ -378,6 +379,9 @@ static int cookie_path_match(const struct cookie *c, const char *path)
 const char *http_cookie_header(void)
 {
     cookie_ensure_user();
+    cookie_header[0] = '\0';
+    if (!settings_cookies_enabled())
+        return cookie_header;
     int n = 0;
     for (int i = 0; i < cookie_n && i < COOKIE_MAX; i++) {
         struct cookie *c = &cookies[i];
@@ -657,6 +661,10 @@ void http_cookie_observe(const uint8_t *r, int n)
 {
     static const char key[] = "set-cookie:";
     cookie_ensure_user();
+    if (!settings_cookies_enabled()) {
+        serial_write("http: cookies blocked by privacy\n");
+        return;
+    }
     int body = http_body_start(r, n);
     int limit = body > 0 && body <= n ? body : n;
     for (int i = 0; i + 11 < limit; i++) {

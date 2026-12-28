@@ -79,6 +79,7 @@ void shell_term_cycle(int dir);
 int  shell_term_copy(void);
 void shell_term_split_toggle(void);
 int  shell_term_split_open(void);
+int  shell_term_split_click(int mx, int my, int x, int y, int width);
 
 /* True when the shell changed something (so the compositor can redraw). */
 int  shell_dirty(void);

@@ -130,6 +130,9 @@ int  settings_app_uninstall(const char *name);
 int  settings_startpins_get(char names[][24], int *sizes, int max);
 void settings_startpins_set(char names[][24], const int *sizes, int n);
 
+/* Confidentialite : enregistrement des cookies du navigateur. */
+int  settings_cookies_enabled(void);
+
 /* Notification quiet hours ("Ne pas deranger"). */
 int  settings_notif_app(int idx);
 int  settings_notif_app_enabled(int idx);
