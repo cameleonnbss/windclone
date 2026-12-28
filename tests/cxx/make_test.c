@@ -493,7 +493,39 @@ struct fake_host {
     const char *inc_name;
     const char *inc_body;
     char glob_out[256];
+    const char *shell_out;
+    int shell_status;
+    char shell_log[256];
+    int shell_calls;
 };
+
+static int fh_shell(void *ctx, const char *cmd, char *out, int cap, int *status)
+{
+    struct fake_host *h = (struct fake_host *)ctx;
+    h->shell_calls++;
+    append(h->shell_log, sizeof h->shell_log, cmd);
+    append(h->shell_log, sizeof h->shell_log, ";");
+    snprintf(out, (size_t)cap, "%s", h->shell_out ? h->shell_out : "");
+    *status = h->shell_status;
+    return 0;
+}
+
+static int real_shell(void *ctx, const char *cmd, char *out, int cap,
+                      int *status)
+{
+    (void)ctx;
+    out[0] = '\0';
+    FILE *fp = popen(cmd, "r");
+    if (!fp) {
+        *status = 127;
+        return -1;
+    }
+    size_t n = fread(out, 1, (size_t)(cap - 1), fp);
+    out[n] = '\0';
+    int st = pclose(fp);
+    *status = (st >= 0 && WIFEXITED(st)) ? WEXITSTATUS(st) : 127;
+    return 0;
+}
 
 static int fh_read(void *ctx, const char *path, char *buf, int cap, int *len)
 {
@@ -646,7 +678,7 @@ static void test_functions(void)
     struct fake_host h;
     memset(&h, 0, sizeof h);
     strcpy(h.glob_out, "a.c b.c");
-    struct mk_host host = { &h, fh_read, fh_glob };
+    struct mk_host host = { &h, fh_read, fh_glob, NULL };
     check(mk_parse_host(&db, mk, (unsigned long)strlen(mk), &host) == MAKE_OK,
           "handle global defs");
     /* parser variables do not keep the host, mk_expand reads db->host */
@@ -745,7 +777,7 @@ static void test_include_and_wildcard(void)
     h.inc_name = "inc.mk";
     h.inc_body = "EXTRA = inc.o\n";
     strcpy(h.glob_out, "a.c b.c");
-    struct mk_host host = { &h, fh_read, fh_glob };
+    struct mk_host host = { &h, fh_read, fh_glob, NULL };
     fake_reset(&f);
     const char *mk =
         "include inc.mk\n"
@@ -778,6 +810,228 @@ static void test_include_and_wildcard(void)
     r = run_text_host(mk4, NULL, &f, &host, &db);
     check(r == MAKE_ERR_SYNTAX && strstr(db.err, "nested") != NULL,
           "recursive include is rejected at the depth limit");
+}
+
+static void test_call_and_eval(void)
+{
+    struct fake f;
+    struct make_db db;
+    fake_reset(&f);
+    const char *mk =
+        "REV = $(2) $(1)\n"
+        "TAG = [$(0):$(1):$(2)]\n"
+        "NINE = $(1)$(2)$(3)$(4)$(5)$(6)$(7)$(8)$(9)\n"
+        "INNER = <$(1)>\n"
+        "OUTER = $(call INNER,$(1)-x)\n"
+        "all:\n"
+        "\techo $(call REV,a,b) $(call TAG,x) $(call NINE,a,b,c,d,e,f,g,h,i) $(call OUTER,q) $(call UNDEF,z)\n";
+    int r = run_text_host(mk, NULL, &f, NULL, &db);
+    check(r == MAKE_OK, "call parses");
+    check(strcmp(f.log, "echo b a [TAG:x:] abcdefghi <q-x>;") == 0,
+          "$(call) binds $(0)..$(9), nested calls and undefined names");
+
+    /* call arguments are trimmed and expanded before binding */
+    fake_reset(&f);
+    const char *mk2 =
+        "VAL = v\n"
+        "SHOW = [$(1)][$(2)]\n"
+        "all:\n"
+        "\techo $(call SHOW, $(VAL) , $(strip  a  b ) )\n";
+    r = run_text_host(mk2, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo [v][a b];") == 0,
+          "call arguments expand and trim");
+
+    /* recursive call hits the nesting limit */
+    const char *loop = "LOOP = $(call LOOP)\nX := $(LOOP)\nall:\n\techo x\n";
+    check(mk_parse(&db, loop, (unsigned long)strlen(loop)) == MAKE_ERR_SYNTAX,
+          "recursive $(call) is rejected at the depth limit");
+
+    /* $(eval) assigns variables, adds rules (inline recipe) and vanishes */
+    fake_reset(&f);
+    const char *mk3 =
+        "NAME = world\n"
+        "$(eval MSG := hello $(NAME))\n"
+        "all: extra\n"
+        "\techo $(MSG) ..\n"
+        "$(eval extra: ; echo made-extra)\n";
+    r = run_text_host(mk3, NULL, &f, NULL, &db);
+    check(r == MAKE_OK, "eval parses");
+    check(strcmp(f.log, "echo made-extra;echo hello world ..;") == 0,
+          "$(eval) defines a variable and a rule with an inline recipe");
+    check(strstr(f.out, "hello world ..") != NULL &&
+          strstr(f.out, "made-extra") != NULL,
+          "inline recipe from eval runs");
+
+    /* syntax errors inside eval propagate */
+    const char *bad = "$(eval ifeq (a,b))\nall:\n\techo x\n";
+    check(mk_parse(&db, bad, (unsigned long)strlen(bad)) == MAKE_ERR_SYNTAX,
+          "eval syntax error is reported");
+    /* empty eval is a no-op */
+    fake_reset(&f);
+    const char *empty = "$(eval )\nall:\n\techo ok\n";
+    r = run_text_host(empty, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo ok;") == 0,
+          "empty eval is ignored");
+}
+
+static void test_shell_function(void)
+{
+    struct fake f;
+    struct fake_host h;
+    struct make_db db;
+    memset(&h, 0, sizeof h);
+    struct mk_host host = { &h, fh_read, fh_glob, fh_shell };
+
+    fake_reset(&f);
+    h.shell_out = "first\nsecond\n\n";
+    h.shell_status = 3;
+    const char *mk =
+        "OUT := $(shell printf multi)\n"
+        "ST := $(.SHELLSTATUS)\n"
+        "all:\n"
+        "\techo [$(OUT)] [$(ST)]\n";
+    int r = run_text_host(mk, NULL, &f, &host, &db);
+    check(r == MAKE_OK && strcmp(h.shell_log, "printf multi;") == 0,
+          "$(shell) runs through the host callback");
+    check(strcmp(f.log, "echo [first second] [3];") == 0,
+          "shell output maps newlines to spaces, drops trailing ones, keeps status");
+
+    /* CRLF and empty output, nonzero status */
+    fake_reset(&f);
+    h.shell_log[0] = '\0';
+    h.shell_out = "a\r\nb\r\n";
+    h.shell_status = 7;
+    const char *mk2 =
+        "X := $(shell one)\n"
+        "S := $(.SHELLSTATUS)\n"
+        "Y := $(shell one)\n"
+        "T := $(.SHELLSTATUS)\n"
+        "all:\n"
+        "\techo [$(X)][$(S)][$(T)]\n";
+    r = run_text_host(mk2, NULL, &f, &host, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo [a b][7][7];") == 0,
+          "shell strips CR and updates .SHELLSTATUS on each call");
+
+    /* no host callback: empty output, status 127 */
+    fake_reset(&f);
+    const char *mk3 =
+        "X := $(shell echo hi)\n"
+        "S := $(.SHELLSTATUS)\n"
+        "all:\n"
+        "\techo [$(X)][$(S)]\n";
+    r = run_text_host(mk3, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo [][127];") == 0,
+          "$(shell) without a host callback returns empty and 127");
+
+    /* real /bin/sh capture through popen */
+    fake_reset(&f);
+    struct mk_host realhost = { NULL, NULL, NULL, real_shell };
+    const char *mk4 =
+        "OUT := $(shell printf 'hello\\nworld\\n')\n"
+        "OK := $(shell true)\n"
+        "S1 := $(.SHELLSTATUS)\n"
+        "FAIL := $(shell exit 7)\n"
+        "S2 := $(.SHELLSTATUS)\n"
+        "all:\n"
+        "\techo [$(OUT)][$(S1)][$(S2)]\n";
+    r = run_text_host(mk4, NULL, &f, &realhost, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo [hello world][0][7];") == 0,
+          "real shell captures output and .SHELLSTATUS");
+}
+
+static void test_order_only_and_cond_recipes(void)
+{
+    struct fake f;
+    struct make_db db;
+    /* order-only target is built before the missing target; $| lists it */
+    fake_reset(&f);
+    fake_add(&f, "src", 10);
+    const char *mk =
+        "out: src | ord\n"
+        "\t@echo out $^ / $< / $|\n"
+        "ord:\n"
+        "\t@echo ord\n";
+    int r = run_text_host(mk, "out", &f, NULL, &db);
+    check(r == MAKE_OK, "order-only fixture builds");
+    check(strcmp(f.log, "echo ord;echo out src / src / ord;") == 0,
+          "order-only prerequisite builds first, $^/$< exclude it, $| lists it");
+
+    /* an order-only prerequisite never forces a rebuild */
+    fake_reset(&f);
+    fake_add(&f, "src", 10);
+    fake_add(&f, "out", 50);
+    const char *mk2 =
+        "out: src | ord\n"
+        "\t@echo rebuilt\n"
+        "ord:\n"
+        "\t@echo ord\n";
+    r = run_text_host(mk2, "out", &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo ord;") == 0 &&
+          strstr(f.log, "rebuilt") == NULL,
+          "newer or phony order-only prerequisite does not rebuild the target");
+
+    /* normal prerequisite still forces a rebuild */
+    fake_reset(&f);
+    fake_add(&f, "src", 60);
+    fake_add(&f, "out", 50);
+    r = run_text_host(mk2, "out", &f, NULL, &db);
+    check(r == MAKE_OK && strstr(f.log, "rebuilt") != NULL,
+          "normal prerequisite still triggers a rebuild");
+
+    /* missing order-only prerequisite with no rule is an error */
+    fake_reset(&f);
+    const char *mk3 = "out: | nodef\n\techo x\n";
+    r = run_text_host(mk3, "out", &f, NULL, &db);
+    check(r == MAKE_ERR_NORULE && f.run_calls == 0 &&
+          strstr(f.err, "nodef") != NULL,
+          "missing order-only prerequisite without rule fails");
+
+    /* pattern rule order-only prerequisite */
+    fake_reset(&f);
+    fake_add(&f, "a.c", 10);
+    const char *mk4 =
+        "%.o: %.c | dir\n"
+        "\t@echo cc $< $@ $|\n"
+        "dir:\n"
+        "\t@echo mkdir\n";
+    r = run_text_host(mk4, "a.o", &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo mkdir;echo cc a.c a.o dir;") == 0,
+          "pattern rule order-only prerequisite");
+
+    /* recipes selected by a conditional inside the target */
+    fake_reset(&f);
+    const char *mk5 =
+        "MODE = fast\n"
+        "all:\n"
+        "ifeq ($(MODE),fast)\n"
+        "\t@echo fast\n"
+        "else\n"
+        "\t@echo slow\n"
+        "endif\n"
+        "ifeq ($(MODE),slow)\n"
+        "\t@echo never\n"
+        "endif\n"
+        "\t@echo always\n";
+    r = run_text_host(mk5, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo fast;echo always;") == 0,
+          "conditional recipes pick the active branch and keep the target");
+
+    /* nested conditional recipes in the false branch */
+    fake_reset(&f);
+    const char *mk6 =
+        "MODE = slow\n"
+        "all:\n"
+        "ifeq ($(MODE),fast)\n"
+        "\t@echo fast\n"
+        "else\n"
+        "\t@echo slow\n"
+        "  ifeq ($(MODE),slow)\n"
+        "\t@echo inner\n"
+        "  endif\n"
+        "endif\n";
+    r = run_text_host(mk6, NULL, &f, NULL, &db);
+    check(r == MAKE_OK && strcmp(f.log, "echo slow;echo inner;") == 0,
+          "nested conditional recipes in the else branch");
 }
 
 static void test_grouped_targets(void)
@@ -877,7 +1131,7 @@ static void test_real_pattern_project(void)
     struct real_env e;
     memset(&e, 0, sizeof e);
     struct make_db db;
-    struct mk_host rhost = { NULL, rh_read, rh_glob };
+    struct mk_host rhost = { NULL, rh_read, rh_glob, NULL };
     int pr = mk_parse_host(&db, mk, (unsigned long)strlen(mk), &rhost);
     check(pr == MAKE_OK, "pattern project parses");
     struct make_io io;
@@ -926,6 +1180,9 @@ int main(void)
     test_conditionals();
     test_include_and_wildcard();
     test_grouped_targets();
+    test_call_and_eval();
+    test_shell_function();
+    test_order_only_and_cond_recipes();
     test_real_pattern_project();
     printf("make_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;

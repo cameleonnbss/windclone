@@ -11,9 +11,12 @@
  * wc_spawn_args/wc_waitpid.  Exit status: 0 success, 1 build or syntax
  * error, 2 usage / Makefile not found.
  *
- * Limits: Makefile up to 32 KiB, included files 4 KiB each, see
- * src/user/make_core.h for the supported subset (no $(shell), $(call) or
- * $(eval)).
+ * $(shell command) runs /bin/sh through make_shell(): the command is wrapped
+ * in a brace group redirected to /tmp/.make-shell, the file is read into the
+ * engine and removed; the exit status is returned to .SHELLSTATUS.  Limits:
+ * Makefile up to 32 KiB, included files 4 KiB each, shell output 512 bytes,
+ * one shell capture at a time (/tmp/.make-shell), see src/user/make_core.h
+ * for the supported subset.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -105,7 +108,51 @@ static int make_glob(void *ctx, const char *pattern, char *out, int cap)
     return 0;
 }
 
-static const struct mk_host make_host = { NULL, make_read, make_glob };
+/* Run one command, capture stdout through /tmp/.make-shell. */
+static int make_shell(void *ctx, const char *cmd, char *out, int cap,
+                      int *status)
+{
+    (void)ctx;
+    const char *tmp = "/tmp/.make-shell";
+    char wrapped[MK_CMD_MAX + 64];
+    int n = 0;
+    while (cmd[n] && n < MK_CMD_MAX - 1) {
+        n++;
+    }
+    wrapped[0] = '\0';
+    mk_append(wrapped, (int)sizeof wrapped, "{ ");
+    mk_append_n(wrapped, (int)sizeof wrapped, cmd, n);
+    mk_append(wrapped, (int)sizeof wrapped, "\n} > ");
+    mk_append(wrapped, (int)sizeof wrapped, tmp);
+    char *av[4];
+    av[0] = (char *)"sh";
+    av[1] = (char *)"-c";
+    av[2] = wrapped;
+    av[3] = NULL;
+    int st = 127;
+    long pid = wc_spawn_args("/bin/sh", 3, av);
+    if (pid >= 0) {
+        int code = 0;
+        long r = wc_waitpid(pid, &code, 0);
+        if (r < 0)
+            st = 128;
+        else if (code < 0)
+            st = 128 + (-code);
+        else
+            st = code & 0xFF;
+    }
+    out[0] = '\0';
+    long rn = ut_read_file(tmp, out, cap - 1);
+    if (rn > 0)
+        out[rn] = '\0';
+    else
+        out[0] = '\0';
+    (void)wc_unlink(tmp);
+    *status = st;
+    return 0;
+}
+
+static const struct mk_host make_host = { NULL, make_read, make_glob, make_shell };
 
 static void make_out(void *ctx, const char *s)
 {

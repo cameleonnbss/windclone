@@ -1,28 +1,38 @@
 /* WindClone — make engine shared by /bin/make and tests/cxx/make_test.c.
  *
- * Supported subset (deliberately small but real, 0.1.664):
- *   - targets, prerequisites and tab-indented recipes (backslash continuations);
+ * Supported subset (deliberately small but real, 0.1.669):
+ *   - targets, prerequisites, order-only prerequisites (`a: b | ordre`, built
+ *     but never causing a rebuild, `$|` lists them, `$^`/`$<` exclude them),
+ *     inline `target: deps ; recipe`, and tab-indented recipes (backslash
+ *     continuations, also inside active conditional branches);
  *   - simple variables: NAME = value, NAME := value, NAME ?= value, NAME += value,
  *     $(NAME) / ${NAME} expansion, $(NAME:.c=.o) suffix substitution;
  *   - automatic recipe variables $@ (target), $< (first prerequisite),
- *     $^ (all prerequisites, de-duplicated, in order), $* (pattern stem);
+ *     $^ (all normal prerequisites, de-duplicated, in order), $* (pattern
+ *     stem), $| (order-only prerequisites);
  *   - functions: subst, patsubst, strip, findstring, filter, filter-out,
  *     sort, words, word, firstword, lastword, dir, notdir, suffix, basename,
- *     addprefix, addsuffix, join, wildcard, if;
+ *     addprefix, addsuffix, join, wildcard, if, shell, call, eval;
+ *   - $(shell command): captures stdout through the host shell callback
+ *     (newlines become spaces, trailing newlines dropped); the exit status is
+ *     kept in the .SHELLSTATUS variable;
+ *   - $(call VAR,arg1,...): $(0) is VAR, $(1)..$(9) are the trimmed,
+ *     already-expanded arguments, nested calls up to 8 deep;
+ *   - $(eval text): parses text as makefile syntax at expansion time
+ *     (standalone `$(eval ...)` lines are removed); nesting limit 4;
  *   - conditionals ifeq/ifneq/ifdef/ifndef ... else ... endif (nesting 8);
  *   - include FILE... / -include FILE... (reader callback, depth 3);
  *   - .PHONY targets, pattern rules %.o: %.c (implicit rule search, chains
  *     up to 4 deep), grouped targets `a b &: deps` (one recipe run);
- *   - rebuild when the target is missing or older than a prerequisite
+ *   - rebuild when the target is missing or older than a normal prerequisite
  *     (timestamps come from a callback, so the same code runs on the VFS and
  *     in the host tests), depth-first dependency order, cycle detection;
  *   - recipe execution through a callback (the CLI runs /bin/sh -c per line);
  *     a leading '@' silences the echo, a leading '-' ignores the exit status;
  *   - dry-run (-n) prints commands without calling the executor.
  *
- * Not supported: $(shell ...), $(call ...), $(eval ...), order-only
- * prerequisites, parallel jobs, timestamps at sub-second resolution.
- * Fixed static pools (no malloc, no libc).
+ * Not supported: define/endef, $(foreach), $(origin), parallel jobs,
+ * timestamps at sub-second resolution.  Fixed static pools (no malloc, no libc).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -36,11 +46,14 @@
 #define MAKE_ERR_CMD     (-4)
 #define MAKE_ERR_IO      (-5)
 
-#define MK_MAX_VARS      24
+#define MK_MAX_VARS      32
 #define MK_MAX_TARGETS   40
 #define MK_MAX_PATTERNS  12
 #define MK_MAX_DEPS      8
 #define MK_MAX_RECIPES   8
+#define MK_MAX_CALLS     8
+#define MK_MAX_FUNC_ARGS 10
+#define MK_ARG_MAX       256
 #define MK_NAME_MAX      64
 #define MK_VAL_MAX       192
 #define MK_RECIPE_MAX    192
@@ -62,6 +75,8 @@ struct mk_target {
     char name[MK_NAME_MAX];
     char deps[MK_MAX_DEPS][MK_NAME_MAX];
     int dep_count;
+    char odeps[MK_MAX_DEPS][MK_NAME_MAX];
+    int odep_count;
     char recipes[MK_MAX_RECIPES][MK_RECIPE_MAX];
     int recipe_count;
     int phony;
@@ -73,8 +88,16 @@ struct mk_pattern {
     char target[MK_NAME_MAX];
     char deps[MK_MAX_DEPS][MK_NAME_MAX];
     int dep_count;
+    char odeps[MK_MAX_DEPS][MK_NAME_MAX];
+    int odep_count;
     char recipes[MK_MAX_RECIPES][MK_RECIPE_MAX];
     int recipe_count;
+};
+
+struct mk_call {
+    char name[32];
+    char args[MK_MAX_FUNC_ARGS][MK_VAL_MAX];
+    int nargs;
 };
 
 /* Host services needed by include and wildcard (NULL in pure memory tests). */
@@ -85,6 +108,9 @@ struct mk_host {
     /* List files matching a simple pattern (dir + name wildcard), sorted,
      * space-separated, into out.  0 ok. */
     int (*glob_fn)(void *ctx, const char *pattern, char *out, int cap);
+    /* Run a shell command and capture its stdout into out (NUL-terminated,
+     * raw, trailing newlines kept); store the exit status in *status.  0 ok. */
+    int (*shell_fn)(void *ctx, const char *cmd, char *out, int cap, int *status);
 };
 
 struct make_db {
@@ -102,6 +128,10 @@ struct make_db {
     int group_next;
     const struct mk_host *host;
     char cur_stem[MK_NAME_MAX];
+    char cur_obar[MK_DEPS_JOIN];
+    struct mk_call calls[MK_MAX_CALLS];
+    int call_depth;
+    int eval_depth;
 };
 
 struct make_io {
@@ -237,6 +267,30 @@ static inline void mk_init(struct make_db *db)
     db->group_next = 0;
     db->host = 0;
     db->cur_stem[0] = '\0';
+    db->cur_obar[0] = '\0';
+    db->call_depth = 0;
+    db->eval_depth = 0;
+}
+
+/* Create or replace a variable with an immediate (already expanded) value. */
+static inline void mk_set_var(struct make_db *db, const char *name,
+                              const char *value, int immediate);
+
+/* Return the value of $(digit) from the innermost $(call) frame, or NULL. */
+static inline const char *mk_call_lookup(struct make_db *db, const char *name)
+{
+    if (db->call_depth <= 0 || name[0] == '\0' || name[1] != '\0')
+        return 0;
+    char c = name[0];
+    if (c < '0' || c > '9')
+        return 0;
+    int idx = c - '0';
+    struct mk_call *fr = &db->calls[db->call_depth - 1];
+    if (idx == 0)
+        return fr->name;
+    if (idx > fr->nargs)
+        return "";
+    return fr->args[idx];
 }
 
 static inline struct mk_var *mk_find_var(struct make_db *db, const char *name)
@@ -245,6 +299,20 @@ static inline struct mk_var *mk_find_var(struct make_db *db, const char *name)
         if (mk_streq(db->vars[i].name, name))
             return &db->vars[i];
     return 0;
+}
+
+static inline void mk_set_var(struct make_db *db, const char *name,
+                              const char *value, int immediate)
+{
+    struct mk_var *v = mk_find_var(db, name);
+    if (v == 0) {
+        if (db->var_count >= MK_MAX_VARS)
+            return;
+        v = &db->vars[db->var_count++];
+        mk_copy(v->name, (int)sizeof v->name, name);
+    }
+    mk_copy(v->value, (int)sizeof v->value, value);
+    v->immediate = immediate;
 }
 
 static inline int mk_find_target(struct make_db *db, const char *name)
@@ -441,13 +509,24 @@ static inline int mk_is_func(const char *n)
            mk_streq(n, "notdir") || mk_streq(n, "suffix") ||
            mk_streq(n, "basename") || mk_streq(n, "addprefix") ||
            mk_streq(n, "addsuffix") || mk_streq(n, "join") ||
-           mk_streq(n, "wildcard") || mk_streq(n, "if");
+           mk_streq(n, "wildcard") || mk_streq(n, "if") ||
+           mk_streq(n, "shell") || mk_streq(n, "call") ||
+           mk_streq(n, "eval");
 }
 
-/* Evaluate a make function with already-expanded arguments. */
-static inline void mk_eval_func(struct make_db *db, const char *fname,
-                                char args[4][MK_DEPS_JOIN], int nargs,
-                                char *res, int cap)
+static inline int mk_parse_inner(struct make_db *db, const char *text,
+                                 unsigned long len, int inc_depth);
+static inline int mk_expand(struct make_db *db, const char *in, char *out,
+                            int cap, const char *at, const char *lt,
+                            const char *caret, int depth, int line);
+
+/* Evaluate a make function with already-expanded arguments.
+ * Returns MAKE_OK or MAKE_ERR_SYNTAX (with db->err set). */
+static inline int mk_eval_func(struct make_db *db, const char *fname,
+                               char args[MK_MAX_FUNC_ARGS][MK_ARG_MAX],
+                               int nargs, char *res, int cap,
+                               int depth, int line, const char *at,
+                               const char *lt, const char *caret)
 {
     res[0] = '\0';
     char word[256];
@@ -694,7 +773,81 @@ static inline void mk_eval_func(struct make_db *db, const char *fname,
             mk_copy(res, cap, nargs > 1 ? args[1] : "");
         else
             mk_copy(res, cap, nargs > 2 ? args[2] : "");
+    } else if (mk_streq(fname, "shell")) {
+        const char *cmd = nargs > 0 ? args[0] : "";
+        char raw[MK_DEPS_JOIN];
+        raw[0] = '\0';
+        int st = 127;
+        if (db->host && db->host->shell_fn)
+            (void)db->host->shell_fn(db->host->ctx, cmd, raw,
+                                     (int)sizeof raw, &st);
+        int n = 0;
+        while (raw[n])
+            n++;
+        while (n > 0 && (raw[n - 1] == '\n' || raw[n - 1] == '\r'))
+            n--;
+        int o = 0;
+        for (int i = 0; i < n; i++) {
+            char c = raw[i];
+            if (c == '\r')
+                continue;
+            if (c == '\n')
+                c = ' ';
+            if (o < cap - 1)
+                res[o++] = c;
+        }
+        res[o] = '\0';
+        char num[16];
+        num[0] = '\0';
+        mk_append_num(num, (int)sizeof num, st);
+        mk_set_var(db, ".SHELLSTATUS", num, 1);
+    } else if (mk_streq(fname, "call")) {
+        if (nargs < 1 || args[0][0] == '\0')
+            return MAKE_OK;
+        struct mk_var *v = mk_find_var(db, args[0]);
+        if (v == 0)
+            return MAKE_OK;
+        if (db->call_depth >= MK_MAX_CALLS) {
+            mk_seterr(db, line, "call nested too deeply");
+            return MAKE_ERR_SYNTAX;
+        }
+        struct mk_call *fr = &db->calls[db->call_depth];
+        mk_copy(fr->name, (int)sizeof fr->name, args[0]);
+        fr->nargs = 0;
+        for (int a = 1; a < nargs && a < MK_MAX_FUNC_ARGS; a++) {
+            mk_copy(fr->args[a], MK_VAL_MAX, args[a]);
+            fr->nargs = a;
+        }
+        db->call_depth++;
+        int er = MAKE_OK;
+        if (v->immediate) {
+            mk_copy(res, cap, v->value);
+        } else {
+            er = mk_expand(db, v->value, res, cap, at, lt, caret, depth + 1,
+                           line);
+        }
+        db->call_depth--;
+        return er;
+    } else if (mk_streq(fname, "eval")) {
+        const char *text = nargs > 0 ? args[0] : "";
+        if (db->eval_depth >= 4) {
+            mk_seterr(db, line, "eval nested too deeply");
+            return MAKE_ERR_SYNTAX;
+        }
+        db->eval_depth++;
+        int er = MAKE_OK;
+        if (text[0] != '\0') {
+            int tl = 0;
+            while (text[tl])
+                tl++;
+            er = mk_parse_inner(db, text, (unsigned long)tl, 0);
+            if (er != MAKE_OK && db->err_line == 0)
+                mk_seterr(db, line, db->err[0] ? db->err : "eval failed");
+        }
+        db->eval_depth--;
+        return er;
     }
+    return MAKE_OK;
 }
 
 /* Expand $(VAR), ${VAR}, $(VAR:from=to), functions, $@, $<, $^, $*, $$.
@@ -733,9 +886,10 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
             i++;
             continue;
         }
-        if (n == '@' || n == '<' || n == '^' || n == '*') {
+        if (n == '@' || n == '<' || n == '^' || n == '*' || n == '|') {
             const char *v = n == '@' ? at : (n == '<' ? lt :
-                            (n == '^' ? caret : db->cur_stem));
+                            (n == '^' ? caret :
+                            (n == '|' ? db->cur_obar : db->cur_stem)));
             if (v != 0) {
                 mk_append(out, cap, v);
                 o = 0;
@@ -746,22 +900,30 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
             continue;
         }
         if (n != '(' && n != '{') {
-            /* single-character variable name, e.g. $X */
+            /* single-character variable name, e.g. $X or $(call) argument $1 */
             char name[2];
             name[0] = n;
             name[1] = '\0';
-            struct mk_var *v = mk_find_var(db, name);
-            if (v != 0) {
-                if (v->immediate) {
-                    mk_append(out, cap, v->value);
-                } else {
-                    if (mk_expand(db, v->value, out + o, cap - o, 0, 0, 0,
-                                  depth + 1, line) != MAKE_OK)
-                        return MAKE_ERR_SYNTAX;
-                }
+            const char *cv = mk_call_lookup(db, name);
+            if (cv != 0) {
+                mk_append(out, cap, cv);
                 o = 0;
                 while (out[o])
                     o++;
+            } else {
+                struct mk_var *v = mk_find_var(db, name);
+                if (v != 0) {
+                    if (v->immediate) {
+                        mk_append(out, cap, v->value);
+                    } else {
+                        if (mk_expand(db, v->value, out + o, cap - o, 0, 0, 0,
+                                      depth + 1, line) != MAKE_OK)
+                            return MAKE_ERR_SYNTAX;
+                    }
+                    o = 0;
+                    while (out[o])
+                        o++;
+                }
             }
             i++;
             continue;
@@ -792,6 +954,15 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
             content[k] = in[start + k];
         content[clen] = '\0';
         char *cname = mk_trim(content);
+        const char *carg = mk_call_lookup(db, cname);
+        if (carg != 0) {
+            mk_append(out, cap, carg);
+            o = 0;
+            while (out[o])
+                o++;
+            i = end;
+            continue;
+        }
 
         /* function call: lowercase name followed by space or tab */
         {
@@ -805,7 +976,7 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
             fname[fi] = '\0';
             if (fi > 0 && (cname[k] == ' ' || cname[k] == '\t') &&
                     mk_is_func(fname)) {
-                char rawargs[4][MK_DEPS_JOIN];
+                char rawargs[MK_MAX_FUNC_ARGS][MK_ARG_MAX];
                 int na = 1, al = 0, pd = 0;
                 rawargs[0][0] = '\0';
                 int q = k;
@@ -818,18 +989,18 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
                     else if ((ch == ')' || ch == '}') && pd > 0)
                         pd--;
                     if (pd == 0 && ch == ',') {
-                        if (na < 4) {
+                        if (na < MK_MAX_FUNC_ARGS) {
                             rawargs[na - 1][al] = '\0';
                             na++;
                             al = 0;
                             continue;
                         }
                     }
-                    if (al < MK_DEPS_JOIN - 1)
+                    if (al < MK_ARG_MAX - 1)
                         rawargs[na - 1][al++] = ch;
                 }
                 rawargs[na - 1][al] = '\0';
-                char eargs[4][MK_DEPS_JOIN];
+                char eargs[MK_MAX_FUNC_ARGS][MK_ARG_MAX];
                 for (int a = 0; a < na; a++) {
                     char *argp = mk_trim(rawargs[a]);
                     if (mk_expand(db, argp, eargs[a], (int)sizeof eargs[a],
@@ -837,7 +1008,9 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
                         return MAKE_ERR_SYNTAX;
                 }
                 char res[MK_DEPS_JOIN];
-                mk_eval_func(db, fname, eargs, na, res, (int)sizeof res);
+                if (mk_eval_func(db, fname, eargs, na, res, (int)sizeof res,
+                                 depth, line, at, lt, caret) != MAKE_OK)
+                    return MAKE_ERR_SYNTAX;
                 mk_append(out, cap, res);
                 o = 0;
                 while (out[o])
@@ -990,6 +1163,7 @@ static inline int mk_ensure_target(struct make_db *db, const char *name, int lin
     struct mk_target *t = &db->targets[idx];
     mk_copy(t->name, (int)sizeof t->name, name);
     t->dep_count = 0;
+    t->odep_count = 0;
     t->recipe_count = 0;
     t->phony = mk_is_phony_name(db, name);
     t->group = 0;
@@ -1289,8 +1463,7 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 cond[cd].taken = parent && v;
                 cond[cd].active = parent && v;
                 cd++;
-                cur_n = 0;
-                cur_pat = -1;
+                /* keep cur_n/cur_pat: a conditional may wrap recipe lines */
                 continue;
             }
             if (is_else) {
@@ -1304,8 +1477,6 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                     cond[cd - 1].active = cond[cd - 1].parent;
                     cond[cd - 1].taken = cond[cd - 1].parent;
                 }
-                cur_n = 0;
-                cur_pat = -1;
                 continue;
             }
             if (is_endif) {
@@ -1314,8 +1485,6 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                     return MAKE_ERR_SYNTAX;
                 }
                 cd--;
-                cur_n = 0;
-                cur_pat = -1;
                 continue;
             }
             if (!active)
@@ -1364,6 +1533,33 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 }
                 cur_n = 0;
                 cur_pat = -1;
+                continue;
+            }
+        }
+
+        /* standalone $(eval ...) / ${eval ...} line: expands and disappears */
+        if ((mk_starts(p, "$(eval ") || mk_starts(p, "${eval ")) &&
+                p[0] == '$') {
+            int open = p[1];
+            int close = open == '(' ? ')' : '}';
+            int d = 0, last = -1;
+            for (int i = 0; p[i]; i++) {
+                if (p[i] == open)
+                    d++;
+                else if (p[i] == close) {
+                    d--;
+                    if (d == 0) {
+                        last = i;
+                        break;
+                    }
+                }
+            }
+            if (last >= 0 && p[last + 1] == '\0') {
+                char tmp[MK_CMD_MAX];
+                tmp[0] = '\0';
+                if (mk_expand(db, p, tmp, (int)sizeof tmp, 0, 0, 0, 0,
+                              line) != MAKE_OK)
+                    return MAKE_ERR_SYNTAX;
                 continue;
             }
         }
@@ -1473,7 +1669,8 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
         }
         /* grouped targets: `a b &: deps` (the '&' sits before ':') */
         int grouped = colon > 0 && p[colon - 1] == '&';
-        char lhs_raw[512], rhs_raw[512];
+        char lhs_raw[512], rhs_raw[512], inline_rec[MK_RECIPE_MAX];
+        inline_rec[0] = '\0';
         int cl = colon - (grouped ? 1 : 0);
         if (cl >= (int)sizeof lhs_raw)
             cl = (int)sizeof lhs_raw - 1;
@@ -1481,6 +1678,21 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             lhs_raw[i] = p[i];
         lhs_raw[cl] = '\0';
         mk_copy(rhs_raw, (int)sizeof rhs_raw, p + colon + 1);
+        /* inline recipe after an unquoted ';' on a rule line */
+        {
+            int semi = -1;
+            for (int i = 0; rhs_raw[i]; i++) {
+                if (rhs_raw[i] == ';') {
+                    semi = i;
+                    break;
+                }
+            }
+            if (semi >= 0) {
+                char *ir = mk_trim(rhs_raw + semi + 1);
+                mk_copy(inline_rec, (int)sizeof inline_rec, ir);
+                rhs_raw[semi] = '\0';
+            }
+        }
 
         char lhs[MK_DEPS_JOIN], rhs[MK_DEPS_JOIN];
         if (mk_expand(db, lhs_raw, lhs, (int)sizeof lhs, 0, 0, 0, 0, line)
@@ -1519,10 +1731,12 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             return MAKE_ERR_SYNTAX;
         }
 
-        /* collect rhs words (stop at order-only '|') */
+        /* collect rhs words: normal prerequisites then order-only after '|' */
         char rwords[MK_MAX_DEPS][MK_NAME_MAX];
-        int rn = 0;
+        char owords[MK_MAX_DEPS][MK_NAME_MAX];
+        int rn = 0, on = 0;
         int rp = 0;
+        int in_order = 0;
         while (rhs[rp]) {
             while (rhs[rp] && mk_isspace(rhs[rp]))
                 rp++;
@@ -1532,18 +1746,31 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             while (rhs[rp] && !mk_isspace(rhs[rp]))
                 rp++;
             int wl = rp - ws;
-            if (wl == 1 && rhs[ws] == '|')
-                break;
-            if (rn >= MK_MAX_DEPS) {
-                mk_seterr(db, line, "too many prerequisites");
-                return MAKE_ERR_SYNTAX;
+            if (wl == 1 && rhs[ws] == '|' && !in_order) {
+                in_order = 1;
+                continue;
             }
             if (wl >= MK_NAME_MAX)
                 wl = MK_NAME_MAX - 1;
-            for (int k = 0; k < wl; k++)
-                rwords[rn][k] = rhs[ws + k];
-            rwords[rn][wl] = '\0';
-            rn++;
+            if (in_order) {
+                if (on >= MK_MAX_DEPS) {
+                    mk_seterr(db, line, "too many order-only prerequisites");
+                    return MAKE_ERR_SYNTAX;
+                }
+                for (int k = 0; k < wl; k++)
+                    owords[on][k] = rhs[ws + k];
+                owords[on][wl] = '\0';
+                on++;
+            } else {
+                if (rn >= MK_MAX_DEPS) {
+                    mk_seterr(db, line, "too many prerequisites");
+                    return MAKE_ERR_SYNTAX;
+                }
+                for (int k = 0; k < wl; k++)
+                    rwords[rn][k] = rhs[ws + k];
+                rwords[rn][wl] = '\0';
+                rn++;
+            }
         }
 
         if (ln == 1 && mk_streq(lwords[0], ".PHONY")) {
@@ -1581,7 +1808,12 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             pr->dep_count = 0;
             for (int d = 0; d < rn && d < MK_MAX_DEPS; d++)
                 mk_copy(pr->deps[pr->dep_count++], MK_NAME_MAX, rwords[d]);
+            pr->odep_count = 0;
+            for (int d = 0; d < on && d < MK_MAX_DEPS; d++)
+                mk_copy(pr->odeps[pr->odep_count++], MK_NAME_MAX, owords[d]);
             pr->recipe_count = 0;
+            if (inline_rec[0] != '\0')
+                mk_copy(pr->recipes[pr->recipe_count++], MK_RECIPE_MAX, inline_rec);
             cur_pat = db->pattern_count++;
             cur_n = 0;
             continue;
@@ -1610,6 +1842,28 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                     mk_copy(t->deps[t->dep_count], MK_NAME_MAX, rwords[d]);
                     t->dep_count++;
                 }
+            }
+            for (int d = 0; d < on; d++) {
+                int dup = 0;
+                for (int e = 0; e < t->odep_count; e++)
+                    if (mk_streq(t->odeps[e], owords[d]))
+                        dup = 1;
+                if (!dup) {
+                    if (t->odep_count >= MK_MAX_DEPS) {
+                        mk_seterr(db, line, "too many prerequisites for target");
+                        return MAKE_ERR_SYNTAX;
+                    }
+                    mk_copy(t->odeps[t->odep_count], MK_NAME_MAX, owords[d]);
+                    t->odep_count++;
+                }
+            }
+            if (inline_rec[0] != '\0') {
+                if (t->recipe_count >= MK_MAX_RECIPES) {
+                    mk_seterr(db, line, "too many recipe lines for target");
+                    return MAKE_ERR_SYNTAX;
+                }
+                mk_copy(t->recipes[t->recipe_count++], MK_RECIPE_MAX,
+                        inline_rec);
             }
             if (cur_n < 4)
                 cur_targets[cur_n++] = idx;
@@ -1685,6 +1939,21 @@ static inline int mk_try_implicit(struct make_db *db, const char *name,
                 return -1;
             mk_copy(t->deps[t->dep_count], MK_NAME_MAX, deps[d]);
             t->dep_count++;
+        }
+        char odeps[MK_MAX_DEPS][MK_NAME_MAX];
+        int odn = pr->odep_count;
+        for (int d = 0; d < odn; d++) {
+            mk_percent_subst(pr->odeps[d], stem, odeps[d], MK_NAME_MAX);
+            int dup = 0;
+            for (int e = 0; e < t->odep_count; e++)
+                if (mk_streq(t->odeps[e], odeps[d]))
+                    dup = 1;
+            if (dup)
+                continue;
+            if (t->odep_count >= MK_MAX_DEPS)
+                return -1;
+            mk_copy(t->odeps[t->odep_count], MK_NAME_MAX, odeps[d]);
+            t->odep_count++;
         }
         t->recipe_count = 0;
         for (int r = 0; r < pr->recipe_count && r < MK_MAX_RECIPES; r++)
@@ -1789,6 +2058,35 @@ static inline int mk_build(struct mk_exec *ex, int idx, int *did_work)
             }
         }
     }
+    /* Order-only prerequisites are built but never force a rebuild. */
+    for (int d = 0; d < t->odep_count; d++) {
+        int di = mk_find_target(db, t->odeps[d]);
+        if (di < 0)
+            di = mk_try_implicit(db, t->odeps[d], io, 0);
+        if (di >= 0) {
+            int r = mk_build(ex, di, did_work);
+            if (r != MAKE_OK)
+                return r;
+        } else {
+            long long mt = 0;
+            int exists = 0;
+            if (!io->stat_fn || io->stat_fn(io->ctx, t->odeps[d], &mt, &exists) != 0) {
+                mk_io_err(io, "make: cannot stat '", t->odeps[d], "'");
+                return MAKE_ERR_IO;
+            }
+            if (!exists) {
+                char msg[320];
+                mk_copy(msg, (int)sizeof msg, "make: *** No rule to make target '");
+                mk_append(msg, (int)sizeof msg, t->odeps[d]);
+                mk_append(msg, (int)sizeof msg, "', needed by '");
+                mk_append(msg, (int)sizeof msg, t->name);
+                mk_append(msg, (int)sizeof msg, "'.  Stop.");
+                if (io->err_fn)
+                    io->err_fn(io->ctx, msg);
+                return MAKE_ERR_NORULE;
+            }
+        }
+    }
     if (!need) {
         ex->state[idx] = 2;
         return MAKE_OK;
@@ -1811,6 +2109,14 @@ static inline int mk_build(struct mk_exec *ex, int idx, int *did_work)
     char saved_stem[MK_NAME_MAX];
     mk_copy(saved_stem, (int)sizeof saved_stem, db->cur_stem);
     mk_copy(db->cur_stem, (int)sizeof db->cur_stem, t->stem);
+    char obar[MK_DEPS_JOIN];
+    obar[0] = '\0';
+    for (int d = 0; d < t->odep_count; d++) {
+        if (d > 0)
+            mk_append(obar, (int)sizeof obar, " ");
+        mk_append(obar, (int)sizeof obar, t->odeps[d]);
+    }
+    mk_copy(db->cur_obar, (int)sizeof db->cur_obar, obar);
 
     for (int r = 0; r < t->recipe_count; r++) {
         char cmd[MK_CMD_MAX];
@@ -1867,6 +2173,7 @@ static inline int mk_build(struct mk_exec *ex, int idx, int *did_work)
         *did_work = 1;
     }
     mk_copy(db->cur_stem, (int)sizeof db->cur_stem, saved_stem);
+    db->cur_obar[0] = '\0';
     ex->state[idx] = 2;
     if (t->group != 0) {
         /* grouped targets: one recipe run satisfies every member */

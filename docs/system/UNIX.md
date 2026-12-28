@@ -647,7 +647,7 @@ New Unix tools added by the Unix base:
   default. Exit status is 0 on success, 1 on a parse/build error and 2 for a
   bad invocation or missing makefile. Engine: `src/user/make_core.h`; CLI/VFS
   side: `src/user/make.c`. Limits: Makefile up to 32 KiB, fixed pools of 40
-  targets / 12 pattern rules / 24 variables / 8 prerequisites / 8 recipe
+  targets / 12 pattern rules / 32 variables / 8 prerequisites / 8 recipe
   lines per target; no parallel jobs; timestamps have one-second resolution.
   Host test: `tests/cxx/make_test.c` (`make test-cxx`) checks parsing,
   variables, automatic variables, `.PHONY`, timestamp rebuilds, cycles,
@@ -672,11 +672,36 @@ New Unix tools added by the Unix base:
     file; a missing `include` file is a line error;
   - grouped targets `a b &: deps`: one recipe run builds all members
     (`$@` is the member that triggered the build).
-  Not supported: `$(shell)`, `$(call)`, `$(eval)`, order-only prerequisites,
-  recipes inside conditionals, parallel jobs. The host test now runs 82
-  checks (pattern rules, chaining, all functions, conditionals, include,
-  wildcard, grouped targets, plus a real gcc project using `include`,
-  `ifeq`, `$(wildcard)`, `$(patsubst)` and a `%.o: %.c` rule).
+
+  Lot 0.1.671 (issue #117) adds:
+  - `$(shell command)`: runs the command through the host shell callback
+    (`/bin/make` wraps it in a brace group redirected to `/tmp/.make-shell`,
+    reads the file and removes it). Stdout is captured; trailing newlines are
+    dropped and inner newlines (and CR) become spaces. The exit status never
+    stops make and is stored in `.SHELLSTATUS` (127 when the shell cannot run
+    or no callback exists); stderr is not captured;
+  - `$(call VAR,arg1,...)`: `$(0)` is `VAR`, `$(1)`..`$(9)` are the trimmed,
+    already-expanded arguments (missing arguments are empty); calls nest up
+    to 8 deep and an undefined `VAR` expands to empty;
+  - `$(eval text)`: parses `text` as makefile syntax at expansion time
+    (variables, rules, recipes), also usable as a standalone line
+    `$(eval ...)`; nesting limit 4, a syntax error inside `text` stops make;
+  - order-only prerequisites `target: normal | ordre`: order-only targets
+    are built first but a missing, newer or phony order-only prerequisite
+    never forces the target to rebuild; `$^` and `$<` exclude them and `$|`
+    lists them; supported in explicit and pattern rules;
+  - recipes inside the active branch of `ifeq`/`ifneq`/`ifdef`/`ifndef` /
+    `else` / `endif` between the rule line and its recipes;
+  - inline recipes `target: deps ; command` on explicit and pattern rules.
+  Not supported: `define`/`endef`, `$(foreach)`, `$(origin)`, parallel jobs.
+  Limits: function arguments and shell commands are cut at 255 bytes, shell
+  output at 511 bytes, `$(shell)` uses one capture file at a time, order-only
+  prerequisites count in the same pool of 8 per target. The host test runs
+  104 checks (all previous cases plus `$(call)` with `$(0)`..`$(9)`, nested
+  calls and the depth limit, `$(eval)` defining a variable and a rule with an
+  inline recipe, `$(shell)` capture/CR/LF/status with a fake callback and a
+  real `/bin/sh` through popen, order-only rebuild rules and `$|`, missing
+  order-only error, pattern order-only, and conditional recipes).
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
@@ -710,14 +735,24 @@ New Unix tools added by the Unix base:
   `/tmp/.cron-stdin` et la commande tourne dans `{ ...\n} < fichier` ; les
   lignes `NAME=VALUE` (espaces autour de `=` et guillemets acceptes) sont
   stockees dans la table (16 max) et exportees dans l'environnement de
-  chaque commande via `wc_setenv` puis retirees. Limits: 24 jobs, 192 octets
+  chaque commande via `wc_setenv` puis retirees. Depuis 0.1.671 (issue #117) :
+  `CRON_TZ` choisit un decalage fixe par rapport a l'horloge CMOS (qui sert
+  de reference, traitee comme UTC) : `UTC`, `GMT`, `UTC+N`, `UTC-N`,
+  `GMT+N`, `GMT-N`, avec minutes optionnelles `:MM` et N de 0 a 14
+  (`UTC+2` = 2 h d'avance, `UTC-5` = 5 h de retard). Le decalage est applique
+  a la date, a l'heure et au jour de la semaine avant la correspondance des
+  jobs (glissement de jour, mois et annee, ex. 31/12 23:30 avec `UTC+2` =
+  01/01 01:30) ; une valeur invalide est une erreur de parsing avec le numero
+  de ligne, et le journal garde l'heure CMOS. Limits: 24 jobs, 192 octets
   par commande, 8 Kio de crontab, 16 variables d'environnement (valeur 128
-  octets max) ; `CRON_TZ` n'est pas utilise pour la planification (les jobs
-  suivent l'horloge CMOS locale, le fuseau n'est pas gere). Host test:
-  `tests/cxx/cron_test.c` (`make test-cxx`, 126 controles) couvre le parsing,
-  commentaires/variables/macros, noms de mois et jours, `%`/`\%`, plages,
-  listes, pas, dimanche 0/7, semantique jour-du-mois/jour-de-semaine, dates
-  de la semaine, erreurs avec numero de ligne et limites de taille.
+  octets max), pas de fuseaux nommes ni de regles d'heure d'ete (tzdata
+  absent). Host test: `tests/cxx/cron_test.c` (`make test-cxx`, 151 controles)
+  couvre le parsing, commentaires/variables/macros, noms de mois et jours,
+  `%`/`\%`, plages, listes, pas, dimanche 0/7, semantique
+  jour-du-mois/jour-de-semaine, dates de la semaine, `CRON_TZ` (formes
+  valides/invalides, decalages +2 h, -5 h, +5:30, glissements de date et
+  correspondance sur la date decalee), erreurs avec numero de ligne et
+  limites de taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli

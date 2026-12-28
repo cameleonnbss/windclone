@@ -18,8 +18,9 @@
  * the environment of each job (then unset).  An unescaped `%` in a command
  * starts the stdin text, fed to the shell through /tmp/.cron-stdin.  Limits:
  * see src/user/cron_core.h (24 jobs, 16 environment variables, commands up
- * to 192 bytes, crontab up to 8 KiB); CRON_TZ is not used for scheduling
- * (jobs match the CMOS local clock).
+ * to 192 bytes, crontab up to 8 KiB).  CRON_TZ selects a fixed offset from
+ * the CMOS clock (UTC, UTC+N, UTC-N, GMT variants; optional :MM) applied to
+ * the date and weekday before matching; the log keeps the CMOS time.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -276,13 +277,19 @@ void _start(int argc, char **argv)
                             cron_run_job(&t, &tab, &tab.jobs[j], 1, dry_run);
                     }
                 }
-                int wd = cron_weekday(day, mon, year);
+                int ey = year, emon = mon, eday = day;
+                int ehour = hour, emin = minute;
+                int off = cron_tz_offset(&tab);
+                if (off != 0)
+                    cron_shift_minutes(year, mon, day, hour, minute, off,
+                                       &ey, &emon, &eday, &ehour, &emin);
+                int wd = cron_weekday(eday, emon, ey);
                 if (wd < 0)
                     wd = 0;
                 for (int j = 0; j < tab.count; j++) {
                     if (tab.jobs[j].reboot)
                         continue;
-                    if (cron_job_match(&tab.jobs[j], minute, hour, day, mon,
+                    if (cron_job_match(&tab.jobs[j], emin, ehour, eday, emon,
                                        wd))
                         cron_run_job(&t, &tab, &tab.jobs[j], 0, dry_run);
                 }
