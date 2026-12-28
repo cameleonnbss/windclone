@@ -17,12 +17,15 @@
 #include "gfxfont.h"
 #include "js_prelude.h"
 
-#define JS_NODE_MAX      4096
+#define JS_NODE_MAX      8192
 #define JS_TAG_MAX       16
 #define JS_ID_MAX        40
 #define JS_CLS_MAX       96
 #define JS_ATTR_MAX      200
 #define JS_TEXT_MAX      512
+/* Attributes and text share this arena: one 1.125 MiB pool for the whole
+ * 8 192-node DOM instead of a 512-byte union inside every node. */
+#define JS_STR_MAX       (1152u * 1024u)
 #define JS_SCRIPT_MAX    64
 /* 7 Mio for one script (netbuf holds a fetched script); the async/await
  * transform buffer is 2 MiB (above that the raw source is compiled), and
@@ -50,12 +53,10 @@ struct js_node {
     char tag[JS_TAG_MAX];
     char id[JS_ID_MAX];
     char cls[JS_CLS_MAX];
-    /* Text nodes only use text; elements only use attrs. Sharing the space
-     * keeps a node small (688 octets) for the 4 096-node DOM. */
-    union {
-        char attrs[JS_ATTR_MAX];
-        char text[JS_TEXT_MAX];
-    } u;
+    /* Attributes and text live in the shared js_str arena; off is the byte
+     * offset (0 = empty). The node is 180 octets, so the 8 192-node DOM fits
+     * the 64 MiB image budget. */
+    unsigned off;
     int parent, first, last, next, prev;
 };
 
@@ -562,6 +563,68 @@ static int jseq_ci(const char *a, const char *b)
 
 /* --- DOM storage -------------------------------------------------------- */
 
+/* Shared string arena for node attributes and text. Append-only: a rewritten
+ * string takes a new slot, the previous bytes stay until the next page. */
+static char js_str[JS_STR_MAX];
+static unsigned long js_str_used = 1;
+
+static const char *jstr(int id)
+{
+    if (id < 0 || id >= node_count)
+        return "";
+    return js_str + nodes[id].off;
+}
+
+static void jstr_set_n(int id, const char *s, unsigned long n, unsigned long cap)
+{
+    if (id < 0 || id >= node_count)
+        return;
+    if (!s || cap == 0 || n + 1 > JS_STR_MAX - js_str_used) {
+        nodes[id].off = 0;
+        return;
+    }
+    if (n > cap - 1)
+        n = cap - 1;
+    unsigned long off = js_str_used;
+    js_str_used += n + 1;
+    for (unsigned long i = 0; i < n; i++)
+        js_str[off + i] = s[i];
+    js_str[off + n] = '\0';
+    nodes[id].off = (unsigned)off;
+}
+
+static void jstr_append_n(int id, const char *s, unsigned long n, unsigned long cap)
+{
+    if (id < 0 || id >= node_count || !s)
+        return;
+    const char *old = jstr(id);
+    unsigned long have = jlen(old);
+    if (have + 1 >= cap)
+        return;
+    unsigned long room = cap - 1 - have;
+    if (n > room)
+        n = room;
+    if (have + n + 1 > JS_STR_MAX - js_str_used)
+        return;
+    unsigned long off = js_str_used;
+    js_str_used += have + n + 1;
+    for (unsigned long i = 0; i < have; i++)
+        js_str[off + i] = old[i];
+    for (unsigned long i = 0; i < n; i++)
+        js_str[off + have + i] = s[i];
+    js_str[off + have + n] = '\0';
+    nodes[id].off = (unsigned)off;
+}
+
+static void jstr_copy(int dst, int src, unsigned long cap)
+{
+    if (dst < 0 || dst >= node_count || src < 0 || src >= node_count)
+        return;
+    const char *s = jstr(src);
+    unsigned long n = jlen(s);
+    jstr_set_n(dst, s, n, cap);
+}
+
 static int new_node(int type, const char *tag)
 {
     if (node_count >= JS_NODE_MAX) {
@@ -653,9 +716,10 @@ static void collect_text(int id, char *out, unsigned long cap, unsigned long *le
         return;
     struct js_node *n = &nodes[id];
     if (n->type == JS_TEXT) {
-        unsigned long l = jlen(n->u.text);
+        const char *tx = jstr(id);
+        unsigned long l = jlen(tx);
         for (unsigned long i = 0; i < l && *len + 1 < cap; i++)
-            out[(*len)++] = n->u.text[i];
+            out[(*len)++] = tx[i];
         return;
     }
     for (int c = n->first; c >= 0; c = nodes[c].next)
@@ -673,7 +737,7 @@ static void set_text_content(int id, const char *s, unsigned long slen)
     if (t < 0)
         return;
     unsigned long copy = slen < JS_TEXT_MAX - 1 ? slen : JS_TEXT_MAX - 1;
-    jcopy_n(nodes[t].u.text, sizeof nodes[t].u.text, s, copy);
+    jstr_set_n(t, s, copy, JS_TEXT_MAX);
     append_child_node(id, t);
 }
 
@@ -810,18 +874,13 @@ static void append_text_decoded(int parent, const char *s, unsigned long n)
     /* merge into the previous text sibling when it has room */
     int last = nodes[parent].last;
     if (last >= 0 && nodes[last].type == JS_TEXT) {
-        unsigned long have = jlen(nodes[last].u.text);
-        unsigned long room = JS_TEXT_MAX - 1 - have;
-        unsigned long copy = l < room ? l : room;
-        for (unsigned long i = 0; i < copy; i++)
-            nodes[last].u.text[have + i] = tmp[i];
-        nodes[last].u.text[have + copy] = '\0';
+        jstr_append_n(last, tmp, l, JS_TEXT_MAX);
         return;
     }
     int t = new_node(JS_TEXT, 0);
     if (t < 0)
         return;
-    jcopy(nodes[t].u.text, sizeof nodes[t].u.text, tmp);
+    jstr_set_n(t, tmp, l, JS_TEXT_MAX);
     append_child_node(parent, t);
 }
 
@@ -833,7 +892,7 @@ static void append_raw_text(int parent, const char *s, unsigned long n)
     if (t < 0)
         return;
     unsigned long copy = n < JS_TEXT_MAX - 1 ? n : JS_TEXT_MAX - 1;
-    jcopy_n(nodes[t].u.text, sizeof nodes[t].u.text, s, copy);
+    jstr_set_n(t, s, copy, JS_TEXT_MAX);
     append_child_node(parent, t);
 }
 
@@ -922,6 +981,16 @@ static void parse_attrs(int nid, const char *s, unsigned long n,
 {
     if (src_out && src_cap)
         src_out[0] = '\0';
+    char abuf[JS_ATTR_MAX];
+    unsigned long al0 = 0;
+    if (nid >= 0) {
+        const char *prev = jstr(nid);
+        while (prev[al0] && al0 + 1 < sizeof abuf) {
+            abuf[al0] = prev[al0];
+            al0++;
+        }
+    }
+    abuf[al0] = '\0';
     unsigned long i = 0;
     while (i < n) {
         while (i < n && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' ||
@@ -984,23 +1053,24 @@ static void parse_attrs(int nid, const char *s, unsigned long n,
         } else if (src_out && JSEQ(name, "src")) {
             jcopy(src_out, src_cap, val);
         } else if (nid >= 0) {
-            struct js_node *nd = &nodes[nid];
-            unsigned long al = jlen(nd->u.attrs);
-            if (al + nl + vl + 4 < sizeof nd->u.attrs) {
-                nd->u.attrs[al++] = ' ';
-                for (unsigned long k = 0; name[k] && al + 1 < sizeof nd->u.attrs; k++)
-                    nd->u.attrs[al++] = name[k];
+            unsigned long al = jlen(abuf);
+            if (al + nl + vl + 4 < sizeof abuf) {
+                abuf[al++] = ' ';
+                for (unsigned long k = 0; name[k] && al + 1 < sizeof abuf; k++)
+                    abuf[al++] = name[k];
                 if (vl > 0) {
-                    nd->u.attrs[al++] = '=';
-                    nd->u.attrs[al++] = '"';
-                    attr_escape_append(nd->u.attrs, sizeof nd->u.attrs, &al, val, vl);
-                    if (al + 1 < sizeof nd->u.attrs)
-                        nd->u.attrs[al++] = '"';
+                    abuf[al++] = '=';
+                    abuf[al++] = '"';
+                    attr_escape_append(abuf, sizeof abuf, &al, val, vl);
+                    if (al + 1 < sizeof abuf)
+                        abuf[al++] = '"';
                 }
-                nd->u.attrs[al] = '\0';
+                abuf[al] = '\0';
             }
         }
     }
+    if (nid >= 0)
+        jstr_set_n(nid, abuf, jlen(abuf), JS_ATTR_MAX);
 }
 
 static int is_void_tag(const char *t)
@@ -1253,10 +1323,11 @@ static void serialize_node(int id, int parent_tag_style)
         return;
     struct js_node *n = &nodes[id];
     if (n->type == JS_TEXT) {
+        const char *tx = jstr(id);
         if (parent_tag_style)
-            ser_puts(n->u.text, jlen(n->u.text));
+            ser_puts(tx, jlen(tx));
         else
-            ser_escaped(n->u.text, jlen(n->u.text), 0);
+            ser_escaped(tx, jlen(tx), 0);
         return;
     }
     if (n->type != JS_ELEM) {
@@ -1275,8 +1346,11 @@ static void serialize_node(int id, int parent_tag_style)
         ser_escaped(n->cls, jlen(n->cls), 1);
         ser_putc('"');
     }
-    if (n->u.attrs[0])
-        ser_puts(n->u.attrs, jlen(n->u.attrs));
+    {
+        const char *at = jstr(id);
+        if (at[0])
+            ser_puts(at, jlen(at));
+    }
     ser_putc('>');
     if (JSEQ(n->tag, "style")) {
         serialize_children(id);
@@ -1526,7 +1600,7 @@ static void node_set_attr(int nid, const char *name, const char *val)
     }
     char out[JS_ATTR_MAX];
     unsigned long o = 0;
-    const char *s = n->u.attrs;
+    const char *s = jstr(nid);
     while (*s) {
         while (*s == ' ') s++;
         if (!*s) break;
@@ -1576,7 +1650,7 @@ static void node_set_attr(int nid, const char *name, const char *val)
         out[o++] = '"';
     }
     out[o] = '\0';
-    jcopy(n->u.attrs, sizeof n->u.attrs, out);
+    jstr_set_n(nid, out, o, JS_ATTR_MAX);
     dom_dirty = 1;
 }
 
@@ -1587,7 +1661,7 @@ static int node_get_attr(int nid, const char *name, char *out, unsigned long cap
     struct js_node *n = &nodes[nid];
     if (JSEQ(name, "id")) { jcopy(out, cap, n->id); return 1; }
     if (JSEQ(name, "class")) { jcopy(out, cap, n->cls); return 1; }
-    const char *s = n->u.attrs;
+    const char *s = jstr(nid);
     while (*s) {
         while (*s == ' ') s++;
         if (!*s) break;
@@ -1647,7 +1721,7 @@ static duk_ret_t js_get_innerHTML(duk_context *ctx)
     int nid = this_nid(ctx);
     if (nid < 0) { duk_push_string(ctx, ""); return 1; }
     if (nodes[nid].type == JS_TEXT) {
-        duk_push_string(ctx, nodes[nid].u.text);
+        duk_push_string(ctx, jstr(nid));
         return 1;
     }
     ser_reset(ser_tmp, sizeof ser_tmp);
@@ -1861,7 +1935,7 @@ static duk_ret_t js_node_removeAttribute(duk_context *ctx)
     if (JSEQ(name, "class")) { nodes[nid].cls[0] = '\0'; dom_dirty = 1; return 0; }
     char out[JS_ATTR_MAX];
     unsigned long o = 0;
-    const char *p = nodes[nid].u.attrs;
+    const char *p = jstr(nid);
     while (*p) {
         while (*p == ' ') p++;
         if (!*p) break;
@@ -1882,7 +1956,7 @@ static duk_ret_t js_node_removeAttribute(duk_context *ctx)
         }
     }
     out[o] = '\0';
-    jcopy(nodes[nid].u.attrs, sizeof nodes[nid].u.attrs, out);
+    jstr_set_n(nid, out, o, JS_ATTR_MAX);
     return 0;
 }
 
@@ -1904,14 +1978,14 @@ static int clone_subtree(int src, int depth)
     if (nodes[src].type == JS_TEXT) {
         int t = new_node(JS_TEXT, 0);
         if (t < 0) return -1;
-        jcopy(nodes[t].u.text, sizeof nodes[t].u.text, nodes[src].u.text);
+        jstr_copy(t, src, JS_TEXT_MAX);
         return t;
     }
     int id = new_node(JS_ELEM, nodes[src].tag);
     if (id < 0) return -1;
     jcopy(nodes[id].id, sizeof nodes[id].id, nodes[src].id);
     jcopy(nodes[id].cls, sizeof nodes[id].cls, nodes[src].cls);
-    jcopy(nodes[id].u.attrs, sizeof nodes[id].u.attrs, nodes[src].u.attrs);
+    jstr_copy(id, src, JS_ATTR_MAX);
     nodes[id].svg = nodes[src].svg;
     for (int c = nodes[src].first; c >= 0; c = nodes[c].next) {
         int cp = clone_subtree(c, depth + 1);
@@ -1930,13 +2004,13 @@ static duk_ret_t js_node_cloneNode(duk_context *ctx)
             id = clone_subtree(nid, 0);
         } else if (nodes[nid].type == JS_TEXT) {
             id = new_node(JS_TEXT, 0);
-            if (id >= 0) jcopy(nodes[id].u.text, sizeof nodes[id].u.text, nodes[nid].u.text);
+            if (id >= 0) jstr_copy(id, nid, JS_TEXT_MAX);
         } else {
             id = new_node(JS_ELEM, nodes[nid].tag);
             if (id >= 0) {
                 jcopy(nodes[id].id, sizeof nodes[id].id, nodes[nid].id);
                 jcopy(nodes[id].cls, sizeof nodes[id].cls, nodes[nid].cls);
-                jcopy(nodes[id].u.attrs, sizeof nodes[id].u.attrs, nodes[nid].u.attrs);
+                jstr_copy(id, nid, JS_ATTR_MAX);
                 nodes[id].svg = nodes[nid].svg;
             }
         }
@@ -2488,7 +2562,7 @@ static duk_ret_t js_doc_createTextNode(duk_context *ctx)
     const char *s = duk_safe_to_lstring(ctx, 0, &l);
     int id = new_node(JS_TEXT, 0);
     if (id >= 0)
-        jcopy_n(nodes[id].u.text, sizeof nodes[id].u.text, s, (unsigned long)l);
+        jstr_set_n(id, s, (unsigned long)l, JS_TEXT_MAX);
     push_null_or_node(ctx, id);
     return 1;
 }
@@ -4024,6 +4098,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
     unsigned long start = wc_ticks();
     br_js_live_reset();
     node_count = 0;
+    js_str_used = 1;
     body_id = head_id = html_id = title_id = -1;
     script_count = 0;
     dom_dirty = 0;
