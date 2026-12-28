@@ -326,3 +326,29 @@ persistants, formulaires POST, historique et favoris persistants dans
   `background-image`, polices web, `@import`, ni de media queries fines
   (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
   au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.
+
+- 0.1.666 : images de fond CSS peintes. Le CSS maison extrait `url(...)`
+  (guillemets simples, doubles ou sans) de `background-image` et du raccourci
+  `background`, resout l'URL contre la page courante (`resolve_link`) et la
+  range dans un petit pool (`g_bgurls`, 8 URL par rendu ; `g_style` ne garde
+  qu'un index). A la mise en page, le rectangle de repli (couleur ou degrade)
+  est converti en image des que le slot `gfx_img_lookup` existe ; sinon le
+  telechargement est mis en file (`g_pending`, partage avec `<img>`) et la
+  couleur de repli reste peinte en attendant. Dimensions : etirement sur le
+  cadre par defaut, `background-size: cover` (recadrage centre) et
+  `contain` (image entiere centree). Compteur `bgimg=N` ajoute en fin de
+  ligne `browser: gfx modern ...` (et dans la cle de journal, pour que le
+  rendu soit journalise a nouveau apres chargement paresseux). Preuve :
+  nouveau script autonome `tools/tests/edge-bgimage.py` (page dediee
+  `bg.html` servie par `wcweb.py`) avec `.hero`
+  (`background-image:url("/bg.png")` + `background-size:cover`), `.banner`
+  (raccourci `background:#ffffff url('/bg.png') no-repeat center`) et un
+  style en ligne `background:url(/bg.png)` : une seule requete pour le meme
+  `bg.png` 32x32, journal `gfx: image ok 32x32 http://10.0.2.2:8080/bg.png`
+  puis `browser: gfx modern ... bgimg=3`, capture
+  `captures/edge-bgimage.png`. Limites : pas de repetition/mosaique ni de
+  position fine (`no-repeat`/`center` sont acceptes mais l'image remplit le
+  cadre), pas de `data:`/`about:`, pas de coins arrondis rognes sur l'image,
+  elements bloc / cellules de tableau / enfants flex et grid seulement (pas
+  les fragments en ligne). Capture non regeneree dans ce lot (pas de QEMU
+  dans l'environnement de redaction).
