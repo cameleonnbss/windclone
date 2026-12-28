@@ -38,6 +38,16 @@ static char conv_buf[24];
 static int conv_len = 0;
 static char conv_out[48];
 
+/* Graphique mode: real trace of y = f(x). */
+static int graph = 0;
+static char graph_fn[64] = "";
+static int graph_fn_len = 0;
+static int graph_range = 10;   /* plage x et y: +/-5, 10, 20 ou 40 */
+static int draw_w = 358, draw_h = 487; /* derniere taille cliente (touche Entree) */
+static int var_x_on = 0;       /* parseur: accepte la variable x */
+static long long var_x = 0;
+static int trig_rad = 0;       /* mode graphique: sin/cos/tan en radians */
+
 static char expr[256];
 static int expr_len = 0;
 static char disp[128];   /* result display */
@@ -73,6 +83,12 @@ static void calc_save(void)
     calc_append(buf, &n, (int)sizeof buf, expr);
     calc_append(buf, &n, (int)sizeof buf, "\ndisp=");
     calc_append(buf, &n, (int)sizeof buf, disp);
+    calc_append(buf, &n, (int)sizeof buf, "\ngraph=");
+    calc_append_int(buf, &n, (int)sizeof buf, graph);
+    calc_append(buf, &n, (int)sizeof buf, "\ngraph_range=");
+    calc_append_int(buf, &n, (int)sizeof buf, graph_range);
+    calc_append(buf, &n, (int)sizeof buf, "\ngraph_fn=");
+    calc_append(buf, &n, (int)sizeof buf, graph_fn);
     calc_append(buf, &n, (int)sizeof buf, "\n");
     for (int i = 0; i < hist_n; i++) {
         calc_append(buf, &n, (int)sizeof buf, "h=");
@@ -94,6 +110,7 @@ static void calc_load(void)
     int n = state_load(CALC_STATE, buf, (int)sizeof buf);
     if (n <= 0) return;
     hist_n = 0;
+    graph = 0; graph_range = 10; graph_fn[0] = '\0'; graph_fn_len = 0;
     mem_set = 0; mem_expr[0] = '\0';
     int p = 0;
     while (p < n) {
@@ -115,6 +132,16 @@ static void calc_load(void)
             expr_len = (int)strlen(expr);
         } else if (strncmp(line, "disp=", 5) == 0) {
             calc_line(line + 5, disp, (int)sizeof disp);
+        } else if (strncmp(line, "graph=", 6) == 0) {
+            graph = (line[6] == '1');
+        } else if (strncmp(line, "graph_range=", 12) == 0) {
+            int v = 0, k = 12;
+            while (line[k] >= '0' && line[k] <= '9') { v = v * 10 + (line[k] - '0'); k++; }
+            if (v == 5 || v == 10 || v == 20 || v == 40) graph_range = v;
+        } else if (strncmp(line, "graph_fn=", 9) == 0) {
+            calc_line(line + 9, graph_fn, (int)sizeof graph_fn);
+            graph_fn_len = 0;
+            while (graph_fn[graph_fn_len]) graph_fn_len++;
         } else if (strncmp(line, "h=", 2) == 0 && hist_n < 20) {
             calc_line(line + 2, hist[hist_n], 256);
             hist_n++;
@@ -212,6 +239,12 @@ static long long t_ln(long long x){
     return 2*sum + (long long)k*LN2;
 }
 static long long to_rad(long long deg){
+    if (trig_rad) {
+        /* Graph mode works in radians: reduce modulo 2*pi. */
+        while (deg > PI) deg -= 2 * PI;
+        while (deg < -PI) deg += 2 * PI;
+        return deg;
+    }
     while(deg > 180*SCALE) deg -= 360*SCALE;
     while(deg < -180*SCALE) deg += 360*SCALE;
     return (long long)(((__int128)deg * PI) / ((__int128)180 * SCALE));
@@ -245,6 +278,7 @@ static long long parse_primary(void){
     if(strncmp(pp,"log",3)==0){ pp+=3; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; /* log10 */                 return fdiv(t_ln(a),LN10); } }
     if(strncmp(pp,"ln",2)==0){ pp+=2; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; return t_ln(a); } }
     if(strncmp(pp,"sqrt",4)==0){ pp+=4; while(*pp==' ')pp++; if(*pp=='('){pp++; long long a=parse_expr(); if(*pp==')')pp++; if(a<0){perr=1;return 0;}                 long long r=0; for(long long b=1LL<<31;b;b>>=1) if((__int128)(r|b)*(r|b)<=(__int128)a*SCALE) r|=b; return r; } }
+    if(*pp=='x'||*pp=='X'){ pp++; if(!var_x_on){ perr=1; return 0; } return var_x; }
     if(strncmp(pp,"pi",2)==0){ pp+=2; return PI; }
     if(*pp=='e'){ pp++; return E_CONST; }
     if(*pp=='\xb1') { pp++; /* handled as unary? */ }
@@ -311,14 +345,131 @@ static int eval_value(const char *s, long long *out)
     if (!s || !s[0]) return 0;
     int saved_err = perr;
     const char *saved_pp = pp;
+    int saved_vx = var_x_on;
+    long long saved_x = var_x;
+    int saved_tr = trig_rad;
     perr = 0;
+    var_x_on = 0;
+    trig_rad = 0;
     pp = s;
     long long r = parse_expr();
     int ok = (!perr && *pp == '\0');
     perr = saved_err;
+    var_x_on = saved_vx;
+    var_x = saved_x;
+    trig_rad = saved_tr;
     pp = saved_pp;
     if (ok && out) *out = r;
     return ok;
+}
+
+/* ---- mode graphique: trace reel de y = f(x) ---- */
+static const int graph_ranges[4] = { 5, 10, 20, 40 };
+static short graph_cy[200];
+static int graph_cn = 0, graph_cw = 0, graph_ch = 0, graph_cr = 0;
+static char graph_cf[64] = "";
+
+static int graph_parse(long long xv, long long *out)
+{
+    int se = perr;
+    const char *sp = pp;
+    int sv = var_x_on;
+    long long sx = var_x;
+    int st = trig_rad;
+    perr = 0;
+    var_x = xv;
+    var_x_on = 1;
+    trig_rad = 1;
+    pp = graph_fn;
+    long long r = parse_expr();
+    int ok = (!perr && *pp == '\0');
+    perr = se;
+    pp = sp;
+    var_x_on = sv;
+    var_x = sx;
+    trig_rad = st;
+    if (ok && out) *out = r;
+    return ok;
+}
+
+/* invalide: 0-9 . ( ) */
+static void graph_input_char(char c)
+{
+    if (graph_fn_len < (int)sizeof graph_fn - 1) {
+        graph_fn[graph_fn_len++] = c;
+        graph_fn[graph_fn_len] = '\0';
+    }
+}
+static void graph_tok(const char *s)
+{
+    int i = 0;
+    while (s && s[i] && graph_fn_len < (int)sizeof graph_fn - 1) {
+        graph_fn[graph_fn_len++] = s[i++];
+    }
+    graph_fn[graph_fn_len] = '\0';
+}
+
+static void graph_geom(int w, int h, int *gw, int *gh)
+{
+    *gw = w - 40;
+    *gh = h - 150;
+    if (*gw < 20) *gw = 20;
+    if (*gh < 20) *gh = 20;
+}
+
+static void graph_plot(int logit)
+{
+    int gw, gh;
+    graph_geom(draw_w, draw_h, &gw, &gh);
+    int n = gw / 2 + 1;
+    if (n > 200) n = 200;
+    graph_cn = 0;
+    graph_cw = gw;
+    graph_ch = gh;
+    graph_cr = graph_range;
+    {
+        int i = 0;
+        while (graph_fn[i] && i < (int)sizeof graph_cf - 1) { graph_cf[i] = graph_fn[i]; i++; }
+        graph_cf[i] = '\0';
+    }
+    if (!graph_fn[0]) {
+        if (logit) serial_write("calc: graph fonction vide\n");
+        return;
+    }
+    long long R = graph_range;
+    long long lim = R * SCALE;
+    int parsed_any = 0, valid = 0;
+    for (int i = 0; i < n; i++) {
+        int px = i * 2;
+        long long xv = (long long)(-(R * SCALE))
+            + (long long)(((__int128)2 * R * SCALE * px) / gw);
+        long long yv = 0;
+        graph_cy[i] = -1;
+        if (!graph_parse(xv, &yv)) continue;
+        parsed_any++;
+        if (yv > lim || yv < -lim) continue;
+        long long yp = (long long)gh / 2 - (long long)(((__int128)yv * gh) / (2 * lim));
+        if (yp < 0) yp = 0;
+        if (yp > gh - 1) yp = gh - 1;
+        graph_cy[i] = (short)yp;
+        valid++;
+    }
+    graph_cn = n;
+    if (!logit) return;
+    if (!parsed_any) {
+        serial_write("calc: graph fonction invalide\n");
+        return;
+    }
+    serial_write("calc: graph fonction ");
+    serial_write(graph_fn);
+    serial_write("\ncalc: graph trace ");
+    serial_write(graph_fn);
+    serial_write(" plage ");
+    serial_write_dec((uint64_t)graph_range);
+    serial_write(" points ");
+    serial_write_dec((uint64_t)valid);
+    serial_write("\n");
+    calc_save();
 }
 
 static void format_fixed(long long r, char *out, int cap)
@@ -922,7 +1073,7 @@ static void date_toggle(void) {
         date_mode = 0;
         serial_write("calc: mode standard\n");
     } else {
-        date_mode = 1; conv = 0; prog = 0; hist_open = 0;
+        date_mode = 1; conv = 0; prog = 0; graph = 0; hist_open = 0;
         date_result[0] = '\0';
         serial_write("calc: mode date\n");
         serial_write("calc: date champs Du/Au\n");
@@ -933,7 +1084,7 @@ static void conv_toggle(void) {
         conv = 0; sci = 0;
         serial_write("calc: mode standard\n");
     } else {
-        conv = 1; sci = 0; prog = 0; hist_open = 0;
+        conv = 1; sci = 0; prog = 0; graph = 0; hist_open = 0;
         conv_cat = 0; conv_defaults(); conv_clear();
         serial_write("calc: mode conversion\n");
     }
@@ -973,10 +1124,23 @@ static void prog_toggle(void) {
         prog = 0; prog_base = 16; prog_val = prog_acc = 0; prog_op = 0; prog_fresh = 0;
         serial_write("calc: mode standard\n");
     } else {
-        prog = 1; conv = 0; sci = 0; hist_open = 0;
+        prog = 1; conv = 0; sci = 0; graph = 0; hist_open = 0;
         prog_base = 16; prog_val = prog_acc = 0; prog_op = 0; prog_fresh = 0;
         serial_write("calc: mode programmeur\n");
         prog_log_value("valeur");
+    }
+    calc_save();
+}
+static void graph_toggle(void)
+{
+    if (graph) {
+        graph = 0;
+        serial_write("calc: mode standard\n");
+    } else {
+        graph = 1; conv = 0; prog = 0; date_mode = 0; sci = 0; hist_open = 0;
+        graph_fn[0] = '\0'; graph_fn_len = 0; graph_range = 10; graph_cn = 0;
+        serial_write("calc: mode graphique\n");
+        serial_write("calc: graph plage 10\n");
     }
     calc_save();
 }
@@ -1080,6 +1244,7 @@ static const char *prog_btn_label(int row, int col) {
 
 void calcwin_open(void){
     active=1; clear_all(); hist_open=0; hist_sel=-1; conv=0; prog=0;
+    graph=0; graph_fn[0]='\0'; graph_fn_len=0; graph_range=10; graph_cn=0;
     calc_load();
     serial_write("calc: ready\n");
 }
@@ -1101,6 +1266,32 @@ void calcwin_key(int ch){
         if(ch == '\n' || ch == '='){ date_compute(); return; }
         if(ch == 'c' || ch == 'C' || ch == 27){ date_a[0]='\0'; date_b[0]='\0'; date_focus=0; date_result[0]='\0'; serial_write("calc: cleared\n"); return; }
         if(ch == 'd' || ch == 'D'){ date_toggle(); return; }
+        return;
+    }
+    if(ch=='g'||ch=='G'){ graph_toggle(); return; }
+    if(graph){
+        if(ch=='\n'||ch=='\r'||ch=='='){ graph_plot(1); return; }
+        if(ch=='\b'||ch==127){ if(graph_fn_len>0){ graph_fn_len--; graph_fn[graph_fn_len]='\0'; } return; }
+        if(ch=='c'||ch=='C'||ch==27){ graph_fn[0]='\0'; graph_fn_len=0; graph_cn=0; serial_write("calc: cleared\n"); return; }
+        if(ch=='z'||ch=='Z'){
+            int idx=0;
+            for(int i=0;i<4;i++) if(graph_ranges[i]==graph_range) idx=i;
+            graph_range=graph_ranges[(idx+1)&3];
+            serial_write("calc: graph plage "); serial_write_dec((uint64_t)graph_range); serial_write("\n");
+            if(graph_fn[0]) graph_plot(1); else calc_save();
+            return;
+        }
+        if(ch=='p'||ch=='P'){ graph_tok("pi"); return; }
+        if(ch=='e'||ch=='E'){ graph_tok("e"); return; }
+        if(ch=='s'||ch=='S'){ graph_tok("sin("); return; }
+        if(ch=='o'||ch=='O'){ graph_tok("cos("); return; }
+        if(ch=='t'||ch=='T'){ graph_tok("tan("); return; }
+        if(ch=='l'||ch=='L'){ graph_tok("ln("); return; }
+        if(ch=='r'||ch=='R'){ graph_tok("sqrt("); return; }
+        if(ch=='x'||ch=='X'||(ch>='0'&&ch<='9')||ch=='.'||ch=='+'||ch=='-'||ch=='*'||ch=='/'||ch=='^'||ch=='('||ch==')'||ch=='%'){
+            graph_input_char((char)ch);
+            return;
+        }
         return;
     }
     if(ch=='d'||ch=='D'){ date_toggle(); return; }
@@ -1184,6 +1375,22 @@ static void btn_rect(int wx,int wy,int ww,int wh,int r,int c,int *x,int *y,int *
     *x=gx+c*bw; *y=gy+r*bh; *w=bw-4; *h=bh-4;
 }
 
+static void graph_range_btn(int x, int y, int w, int h, int i, int *bx, int *by, int *bw, int *bh)
+{
+    *bh = 32;
+    *by = y + h - 44;
+    *bw = (w - 132) / 4;
+    if (*bw < 28) *bw = 28;
+    *bx = x + 10 + i * (*bw + 4);
+}
+static void graph_trace_btn(int x, int y, int w, int h, int *bx, int *by, int *bw, int *bh)
+{
+    *bw = 94;
+    *bh = 32;
+    *bx = x + w - 10 - *bw;
+    *by = y + h - 44;
+}
+
 void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(!active) return;
     if(date_mode){
@@ -1197,9 +1404,28 @@ void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
         if(mx>=bx && mx<bx+bw && my>=by && my<by+bh){ date_compute(); return; }
         return;
     }
+    if(graph){
+        if(mx>=wx+8 && mx<wx+98 && my>=wy+8 && my<wy+30){ graph_toggle(); return; }
+        for(int i=0;i<4;i++){
+            int bx,by,bw,bh; graph_range_btn(wx,wy,ww,wh,i,&bx,&by,&bw,&bh);
+            if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){
+                graph_range=graph_ranges[i];
+                serial_write("calc: graph plage "); serial_write_dec((uint64_t)graph_range); serial_write("\n");
+                if(graph_fn[0]) graph_plot(1); else calc_save();
+                return;
+            }
+        }
+        int bx,by,bw,bh; graph_trace_btn(wx,wy,ww,wh,&bx,&by,&bw,&bh);
+        if(mx>=bx&&mx<bx+bw&&my>=by&&my<by+bh){ graph_plot(1); return; }
+        return;
+    }
     /* date button in standard mode (left, second row) */
     if(!conv && !prog && mx>=wx+8 && mx<wx+84 && my>=wy+34 && my<wy+54){
         date_toggle(); return;
+    }
+    /* graphique button, between Date and Programmeur */
+    if(!conv && !prog && mx>=wx+90 && mx<wx+170 && my>=wy+34 && my<wy+54){
+        graph_toggle(); return;
     }
     /* conversion toggle button below the history button */
     int cvx=wx+ww-92, cvy=wy+34, cvw=84, cvh=20;
@@ -1380,6 +1606,7 @@ void calcwin_draw(int x,int y,int w,int h){
     if(!active) return;
     int mx = mouse_x(), my = mouse_y();
     int disp_h = h / 3;
+    draw_w = w; draw_h = h;
     gfx_fill(x, y, w, h, w11_bg());
 
     if (date_mode) {
@@ -1524,6 +1751,93 @@ void calcwin_draw(int x,int y,int w,int h){
         return;
     }
 
+    if (graph) {
+        int gw, gh; graph_geom(w, h, &gw, &gh);
+        w11_panel(x + 8, y + 8, w - 16, 68, 8);
+        int hot_std = mx >= x + 8 && mx < x + 98 && my >= y + 8 && my < y + 30;
+        w11_button(x + 8, y + 8, 90, 22, "Standard", hot_std, 0, 1);
+        gfx_text_ui_bold(x + 106, y + 13, "Graphique", w11_ink());
+        {
+            char rl[24]; int rn = 0;
+            rl[rn++]='+'; rl[rn++]='/'; rl[rn++]='-';
+            int rv = graph_range;
+            if (rv >= 10) { rl[rn++] = (char)('0' + rv / 10); rl[rn++] = '0'; }
+            else rl[rn++] = (char)('0' + rv);
+            rl[rn] = '\0';
+            gfx_text_ui(x + w - 16 - gfx_text_ui_width(rl), y + 13, rl, w11_muted());
+        }
+        w11_box(x + 16, y + 42, w - 32, 26, 5, w11_field(), w11_accent());
+        {
+            char fl[84]; int fn = 0;
+            fl[fn++]='y'; fl[fn++]=' '; fl[fn++]='='; fl[fn++]=' ';
+            for (int i = 0; graph_fn[i] && fn < 80; i++) fl[fn++] = graph_fn[i];
+            if (!graph_fn[0]) fl[fn++] = '?';
+            fl[fn] = '\0';
+            gfx_text_ui(x + 24, y + 48, fl, graph_fn[0] ? w11_ink() : w11_muted());
+        }
+        int py = y + 78, ph = h - 78 - 48;
+        w11_box(x + 8, py, w - 16, ph, 6, w11_card(), w11_border_strong());
+        int gx0 = x + 20, gy0 = py + 12;
+        int step = graph_range >= 40 ? 10 : graph_range >= 20 ? 5 : graph_range >= 10 ? 2 : 1;
+        for (int v = -graph_range; v <= graph_range; v += step) {
+            int px = gx0 + (int)(((long long)(v + graph_range) * (gw - 1)) / (2 * graph_range));
+            gfx_fill(px, gy0, 1, gh, w11_border());
+        }
+        for (int v = -graph_range; v <= graph_range; v += step) {
+            int pyy = gy0 + gh / 2 - (int)(((long long)v * gh) / (2 * graph_range));
+            gfx_fill(gx0, pyy, gw, 1, w11_border());
+        }
+        int ax = gx0 + gw / 2, ay = gy0 + gh / 2;
+        gfx_fill(ax, gy0, 1, gh, w11_border_strong());
+        gfx_fill(gx0, ay, gw, 1, w11_border_strong());
+        if (graph_fn[0] && (graph_cn == 0 || graph_cw != gw || graph_ch != gh || graph_cr != graph_range || strcmp(graph_cf, graph_fn) != 0))
+            graph_plot(0);
+        if (graph_fn[0] && graph_cn > 1 && graph_cw == gw && graph_ch == gh && graph_cr == graph_range && strcmp(graph_cf, graph_fn) == 0) {
+            for (int i = 0; i < graph_cn - 1; i++) {
+                short y0 = graph_cy[i], y1 = graph_cy[i + 1];
+                if (y0 < 0 && y1 < 0) continue;
+                int px = gx0 + i * 2;
+                if (y0 >= 0 && y1 >= 0) {
+                    int top = y0 < y1 ? y0 : y1;
+                    int bot = y0 < y1 ? y1 : y0;
+                    int hh = bot - top + 2;
+                    if (hh > gh) hh = gh;
+                    gfx_fill(px, gy0 + top, 2, hh, w11_accent());
+                } else {
+                    int yy = y0 >= 0 ? y0 : y1;
+                    gfx_fill(px, gy0 + yy, 2, 2, w11_accent());
+                }
+            }
+        } else if (!graph_fn[0]) {
+            const char *hint = "Saisir f(x) puis Entree pour tracer";
+            gfx_text_ui(x + (w - gfx_text_ui_width(hint)) / 2, ay - 6, hint, w11_muted());
+        }
+        for (int i = 0; i < 4; i++) {
+            int bx,by,bw,bh; graph_range_btn(x, y, w, h, i, &bx, &by, &bw, &bh);
+            char lab[12]; int ln = 0;
+            lab[ln++]='-'; int rv = graph_ranges[i];
+            if (rv >= 10) { lab[ln++] = (char)('0' + rv / 10); lab[ln++] = '0'; } else lab[ln++] = (char)('0' + rv);
+            lab[ln++]='/'; lab[ln++]='+';
+            if (rv >= 10) { lab[ln++] = (char)('0' + rv / 10); lab[ln++] = '0'; } else lab[ln++] = (char)('0' + rv);
+            lab[ln] = '\0';
+            int sel = graph_range == graph_ranges[i];
+            int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+            if (sel) {
+                gfx_round_rect(bx, by, bw, bh, 5, w11_accent());
+                int lw = gfx_text_ui_width(lab);
+                gfx_text_ui(bx + (bw - lw) / 2, by + (bh - 14) / 2, lab, w11_is_dark() ? gfx_rgb(0,0,0) : w11_white());
+            } else {
+                w11_button(bx, by, bw, bh, lab, hot, 0, 1);
+            }
+        }
+        {
+            int bx,by,bw,bh; graph_trace_btn(x, y, w, h, &bx, &by, &bw, &bh);
+            int hot = mx >= bx && mx < bx + bw && my >= by && my < by + bh;
+            calc_key(bx, by, bw, bh, "Tracer", hot, 1);
+        }
+        return;
+    }
+
     /* Standard / scientific display card. */
     w11_panel(x + 8, y + 8, w - 16, disp_h - 10, 8);
     if (mem_set) {
@@ -1544,9 +1858,10 @@ void calcwin_draw(int x,int y,int w,int h){
     w11_button(x + 242, y + 8, 42, 22, "MC", mx >= x + 242 && mx < x + 286 && my >= y + 8 && my < y + 30, 0, 1);
     w11_button(x + w - 66, y + 8, 52, 22, "Hist", mx >= x + w - 60 && mx < x + w - 8 && my >= y + 8 && my < y + 30, 0, hist_open);
     w11_button(x + 8, y + 34, 76, 20, "Date", 0, 0, 1);
+    w11_button(x + 90, y + 34, 80, 20, "Graphique", mx >= x + 90 && mx < x + 170 && my >= y + 34 && my < y + 54, 0, 1);
     w11_button(x + w - 182, y + 34, 84, 20, "Programmeur", 0, 0, 1);
     w11_button(x + w - 92, y + 34, 84, 20, "Conversion", 0, 0, 1);
-    gfx_text_ui(x + 14, y + 62, "s: sci  u: conv  d: date  l: expr  c: effacer", w11_muted());
+    gfx_text_ui(x + 14, y + 62, "s: sci  g: graph  u: conv  d: date  c: effacer", w11_muted());
 
     /* Key grid: rounded tiles, operator column tinted, equals in accent. */
     int nr = nrows(), nc = ncols();

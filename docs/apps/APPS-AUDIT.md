@@ -366,3 +366,40 @@ Scénarios existants `photobrowse` et `photocropflip` rejoués verts.
 Limites : effets destructifs comme les retournements (pas d'aperçu non
 destructif hors de l'instantané Normal), pas de redimensionnement libre en
 pixels ni de recadrage à ratio fixe.
+
+## Lot applis Windows 11 — Calculatrice (0.1.653)
+
+La Calculatrice garde ses modes Standard, Scientifique, Programmeur,
+Conversion, Date, son historique et sa mémoire, et gagne un vrai mode
+**Graphique** :
+
+- Bouton « Graphique » entre Date et Programmeur, touche `g` pour entrer et
+  sortir (journaux `calc: mode graphique`, `calc: mode standard`).
+- Champ de fonction `y = f(x)` : saisie au clavier de `x`, des chiffres, de
+  `+ - * / ^ ( ) . %`, et de jetons `s` (sin), `o` (cos), `t` (tan), `l`
+  (ln), `r` (sqrt), `p` (pi), `e` ; `c` efface, Retour arrière corrige.
+- Tracé réel : le parseur fixe accepte la variable `x` et évalue la fonction
+  pour chaque colonne de pixels (161 points) ; les trigonométries du mode
+  graphique sont en radians (sinusoïde correcte sur ±5). Grille, axes et
+  courbe sont dessinés avec les couleurs Windows 11.
+- Plages ±5, ±10, ±20, ±40 : boutons `-5/+5`, `-10/+10`, `-20/+20`,
+  `-40/+40` ou touche `z` (cycle) ; bouton « Tracer » ou Entrée pour tracer
+  et journaliser `calc: graph fonction …`, `calc: graph trace … plage N
+  points N`, `calc: graph plage N`. Une fonction invalide est refusée
+  (`calc: graph fonction invalide`), une fonction vide donne
+  `calc: graph fonction vide`.
+- Persistance : `graph`, `graph_range`, `graph_fn` sont écrits dans
+  `/calc.ini` et restaurés à la réouverture (mode Graphique, fonction et
+  plage).
+
+Preuve QEMU : nouveau scénario `calcgraph` (vert sur l'ISO 0.1.653) :
+passage par le bouton Graphique, `x*x-4` tracé avec 60 points en ±10,
+plages ±20, ±40 (touche z), ±5, `sin(x)` tracé avec 160 points, `xx`
+refusé, fermeture/réouverture avec mode et fonction restaurés. Scénarios
+`calcsci` et `calchistory` rejoués verts. Captures réelles :
+`captures/calculatrice-graphique.png`,
+`captures/calculatrice-graphique-sin.png`,
+`captures/calculatrice-graphique-reouverture.png`.
+Limites : pas de zoom au clavier sur une plage libre, pas de défilement de
+la grille ni de table de valeurs ; les fonctions sont celles du parseur
+existant (sin/cos/tan/log/ln/sqrt/pi/e, puissances entières).

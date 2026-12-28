@@ -18277,6 +18277,100 @@ def run_navpane_scenario(iso, shot=None):
     print("    ok: navpane -> arbre Bureau/Documents/Images/Telechargements depliable, chevron et ouverture du sous-dossier a droite")
 
 
+def run_calcgraph_scenario(iso, shot=None):
+    """Calculatrice mode Graphique: trace reel de y=f(x), plages 5/10/20/40,
+    fonctions (sin), fonction invalide, et etat restaure a la reouverture."""
+    disk = _fresh_disk("calcgraph")
+    log, monp, qmpp = ("/tmp/wc-calcgraph.log", "/tmp/wc-calcgraph-mon", "/tmp/wc-calcgraph-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 40)
+        time.sleep(0.4)
+        # Calc window at (200,80), client origin (201,112), 358x487.
+        # Standard-mode Graphique button between Date and Programmeur.
+        mark = _log_size(log)
+        mon.click(331, 156)
+        _settings_wait_after(log, mark, r"calc: mode graphique", 20)
+        _settings_wait_after(log, mark, r"calc: graph plage 10", 20)
+        time.sleep(0.4)
+        # Type y = x*x-4 and press Tracer (bottom-right button at 502,571).
+        mon.type_text("x*x-4")
+        mark = _log_size(log)
+        mon.click(502, 571)
+        _settings_wait_after(log, mark, r"calc: graph fonction x\*x-4", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 10 points (\d+)", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        pts10 = int(re.search(r"calc: graph trace x\*x-4 plage 10 points (\d+)", txt).group(1))
+        if pts10 < 20:
+            raise SystemExit("calcgraph: too few points for x*x-4 at range 10: %d" % pts10)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-calcgraph-10.png")
+        # Range buttons: -20/+20 (359,571), then keyboard z cycles 20 -> 40.
+        mark = _log_size(log)
+        mon.click(359, 571)
+        _settings_wait_after(log, mark, r"calc: graph plage 20", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 20 points \d+", 20)
+        mark = _log_size(log)
+        mon.type_text("z")
+        _settings_wait_after(log, mark, r"calc: graph plage 40", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 40 points \d+", 20)
+        # -5/+5 button (239,571).
+        mark = _log_size(log)
+        mon.click(239, 571)
+        _settings_wait_after(log, mark, r"calc: graph plage 5", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 5 points \d+", 20)
+        # Clear then type sin(x) with the graph key tokens (s -> sin(, x, )).
+        mon.type_text("c")
+        time.sleep(0.2)
+        mon.type_text("sx)")
+        mark = _log_size(log)
+        mon.click(502, 571)
+        _settings_wait_after(log, mark, r"calc: graph fonction sin\(x\)", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace sin\(x\) plage 5 points (\d+)", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        ptssin = int(re.search(r"calc: graph trace sin\(x\) plage 5 points (\d+)", txt).group(1))
+        if ptssin < 100:
+            raise SystemExit("calcgraph: too few points for sin(x): %d" % ptssin)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-calcgraph-sin.png")
+        # Invalid function: a stray variable (xx) must be rejected, not drawn.
+        mon.type_text("c")
+        time.sleep(0.2)
+        mon.type_text("xx")
+        mark = _log_size(log)
+        mon.click(502, 571)
+        _settings_wait_after(log, mark, r"calc: graph fonction invalide", 20)
+        # Final visible plot x*x-4 for the capture.
+        mon.type_text("c")
+        time.sleep(0.2)
+        mon.type_text("x*x-4")
+        mark = _log_size(log)
+        mon.click(502, 571)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 5 points \d+", 20)
+        time.sleep(0.5)
+        mon.shot("/tmp/wc-calcgraph.png")
+        if shot:
+            mon.shot(shot)
+        # Close (state saved), reopen: graph mode, function and range are restored.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"calc: closed", 20)
+        time.sleep(0.5)
+        _ui_run_open(mon, log, "calc", r"calc: ready", 40)
+        _settings_wait(log, r"calc: loaded state", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(239, 571)
+        _settings_wait_after(log, mark, r"calc: graph plage 5", 20)
+        _settings_wait_after(log, mark, r"calc: graph trace x\*x-4 plage 5 points \d+", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-calcgraph-reopen.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: calcgraph -> mode Graphique reel, trace x*x-4 et sin(x), plages 5/10/20/40, fonction invalide refusee, etat restaure apres reouverture")
+
+
 def run_calcsci_scenario(iso, shot=None):
     disk = _fresh_disk("calcsci")
     log, monp, qmpp = ("/tmp/wc-calcsci.log", "/tmp/wc-calcsci-mon", "/tmp/wc-calcsci-qmp")
@@ -29549,6 +29643,10 @@ def main():
 
     if sc == "calcsci":
         run_calcsci_scenario(iso, shot)
+        return
+
+    if sc == "calcgraph":
+        run_calcgraph_scenario(iso, shot)
         return
 
     if sc == "notewrap":
