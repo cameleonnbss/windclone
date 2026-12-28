@@ -41,8 +41,10 @@ void wincraft_log(const char *msg);
 using namespace wc;
 
 /* ---- pixel font (tools/assets/mkwcfont.py, glyphs from resources/fonts/Minecraft.otf) --
- * Text is drawn on the 8 px grid of the font, scaled by whole numbers only:
- * one glyph pixel is an N x N square, never a filtered pixel. */
+ * The font's native grid is 16 px: one glyph pixel is one screen pixel at
+ * the normal GUI scale (1x) and an N x N square at N x, never a filtered
+ * pixel. Text is crisp at the native size instead of the crushed 8 px
+ * rasterisation that made letters run into each other. */
 static const struct wc_glyph *wct_glyph(unsigned cp)
 {
     int lo = 0, hi = wcfont_count - 1;
@@ -84,6 +86,7 @@ static uint32_t wct_shadow(uint32_t rgb)
                    (uint8_t)((rgb & 255) >> 2));
 }
 
+/* Glyph pixels are 16-column bit rows (bit 31 = leftmost), row r = line row r. */
 static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
 {
     int pen = x;
@@ -91,85 +94,59 @@ static void wct_px(int x, int y, const char *s, uint32_t rgb, int sc)
         const struct wc_glyph *g = wct_glyph(wct_next(&s));
         if (!g) continue;
         for (int r = 0; r < WC_FONT_ROWS; r++) {
-            unsigned bits = g->rows[r];
+            uint32_t bits = g->rows[r];
             if (!bits) continue;
             int c = 0;
-            while (c < 8) {
-                while (c < 8 && !(bits & (0x80u >> c))) c++;
+            while (c < 20) {
+                while (c < 20 && !(bits & (0x80000000u >> c))) c++;
                 int c0 = c;
-                while (c < 8 && (bits & (0x80u >> c))) c++;
+                while (c < 20 && (bits & (0x80000000u >> c))) c++;
                 if (c > c0)
-                    gfx_fill(pen + (g->xoff + c0) * sc, y + (r - WC_FONT_TOP) * sc, (c - c0) * sc, sc, rgb);
+                    gfx_fill(pen + (g->xoff + c0) * sc, y + r * sc, (c - c0) * sc, sc, rgb);
             }
         }
         pen += g->adv * sc;
     }
 }
 
-/* Stack counts: same 2x pixel font, plus 1 gui px (2 px) after a digit '1'
- * that is followed by another digit. The '1' has a narrow body; without the
- * extra gap its serif foot comes up against the next digit. The width helper
- * counts the gap so the count stays right-aligned on the vanilla anchor. */
 static int wct_cnt_w(const char *s)
 {
     int pen = 0;
     for (const char *p = s; *p;) {
-        const char *q = p;
         const struct wc_glyph *g = wct_glyph(wct_next(&p));
-        if (!g) continue;
-        pen += g->adv * 2;
-        if (*q == '1' && q[1] >= '0' && q[1] <= '9') pen += 2;
+        if (g) pen += g->adv;
     }
-    return pen ? pen - 2 : 0;
+    return pen ? pen - 1 : 0;
 }
 
 static void wct_cnt_px(int x, int y, const char *s, uint32_t rgb)
 {
-    int pen = x;
-    for (const char *p = s; *p;) {
-        const char *q = p;
-        const struct wc_glyph *g = wct_glyph(wct_next(&p));
-        if (!g) continue;
-        for (int r = 0; r < WC_FONT_ROWS; r++) {
-            unsigned bits = g->rows[r];
-            if (!bits) continue;
-            int c = 0;
-            while (c < 8) {
-                while (c < 8 && !(bits & (0x80u >> c))) c++;
-                int c0 = c;
-                while (c < 8 && (bits & (0x80u >> c))) c++;
-                if (c > c0)
-                    gfx_fill(pen + (g->xoff + c0) * 2, y + (r - WC_FONT_TOP) * 2, (c - c0) * 2, 2, rgb);
-            }
-        }
-        pen += g->adv * 2;
-        if (*q == '1' && q[1] >= '0' && q[1] <= '9') pen += 2;
-    }
+    wct_px(x, y, s, rgb, 1);
 }
 
 static void wct_cnt(int x, int y, const char *s, uint32_t rgb)
 {
-    wct_cnt_px(x + 2, y + 2, s, wct_shadow(rgb));
+    wct_cnt_px(x + 1, y + 1, s, wct_shadow(rgb));
     wct_cnt_px(x, y, s, rgb);
 }
 
-/* UI text: GUI scale 2 (18 px line), white style drop shadow */
+/* UI text: native 16 px grid at 1x (19 px line), dark drop shadow 1 px */
 static void wct(int x, int y, const char *s, uint32_t rgb)
+{
+    wct_px(x + 1, y + 1, s, wct_shadow(rgb), 1);
+    wct_px(x, y, s, rgb, 1);
+}
+
+static int wct_tw(const char *s) { return wct_w(s, 1); }
+
+/* headings: native grid at 2x (38 px line) */
+static void wct_big(int x, int y, const char *s, uint32_t rgb)
 {
     wct_px(x + 2, y + 2, s, wct_shadow(rgb), 2);
     wct_px(x, y, s, rgb, 2);
 }
 
-static int wct_tw(const char *s) { return wct_w(s, 2); }
-
-/* headings: GUI scale 3 */
-static void wct_big(int x, int y, const char *s, uint32_t rgb)
-{
-    wct_px(x + 3, y + 3, s, wct_shadow(rgb), 3);
-    wct_px(x, y, s, rgb, 3);
-}
-
-static int wct_bigw(const char *s) { return wct_w(s, 3); }
+static int wct_bigw(const char *s) { return wct_w(s, 2); }
 
 /* single line cut to maxw pixels with "..." */
 static void wct_ell(int x, int y, const char *s, int maxw, uint32_t rgb)
@@ -179,7 +156,7 @@ static void wct_ell(int x, int y, const char *s, int maxw, uint32_t rgb)
     for (; *s && n < 87;) {
         const char *q = s;
         const struct wc_glyph *g = wct_glyph(wct_next(&s));
-        int adv = g ? g->adv * 2 : 0;
+        int adv = g ? g->adv : 0;
         if (pen + adv > maxw - 12) break;
         while (q < s) b[n++] = *q++;
         pen += adv;
@@ -353,10 +330,10 @@ static void item_cell(int x, int y, int sz, int id, int count)
 /* ---- title ------------------------------------------------------------- */
 /* yellow splash text tilted 20 degrees counter-clockwise (it rises to the
  * right, like the game): 1-bit glyph rows rotated by inverse mapping, each
- * font pixel drawn as a 2x2 square, dark drop shadow first */
+ * font pixel drawn 1:1, dark drop shadow first */
 static void wct_rot(const char *s, int cx, int cy, uint32_t rgb)
 {
-    enum { RBW = 80, RBH = WC_FONT_ROWS };
+    enum { RBW = 200, RBH = WC_FONT_ROWS };
     uint8_t bits[RBH * RBW];
     int tw = wct_w(s, 1);
     if (tw > RBW - 1) tw = RBW - 1;
@@ -366,26 +343,26 @@ static void wct_rot(const char *s, int cx, int cy, uint32_t rgb)
         const struct wc_glyph *g = wct_glyph(wct_next(&p));
         if (!g) continue;
         for (int r = 0; r < RBH; r++) {
-            unsigned b = g->rows[r];
-            for (int c = 0; c < 8; c++) {
+            uint32_t b = g->rows[r];
+            for (int c = 0; c < 16; c++) {
                 int px = pen + g->xoff + c;
-                if ((b & (0x80u >> c)) && px >= 0 && px < RBW) bits[r * RBW + px] = 1;
+                if ((b & (0x80000000u >> c)) && px >= 0 && px < RBW) bits[r * RBW + px] = 1;
             }
         }
         pen += g->adv;
     }
     const int CO = 61637, SI = 22413;          /* cos 20, sin 20 in Q16 */
-    int ex = tw / 2 + 8, ey = 46;
+    int ex = tw / 2 + 16, ey = 52;
     for (int pass = 0; pass < 2; pass++) {
         int ox = pass ? 0 : 2, oy = pass ? 0 : 2;
         uint32_t col = pass ? rgb : wct_shadow(rgb);
         for (int dy = -ey; dy <= ey; dy++)
             for (int dx = -ex; dx <= ex; dx++) {
                 int sx = ((dx * CO - dy * SI) >> 16) + tw / 2;
-                int sy = ((dx * SI + dy * CO) >> 16) + 4 + WC_FONT_TOP;
+                int sy = ((dx * SI + dy * CO) >> 16) + 6;
                 if (sx < 0 || sx >= RBW || sy < 0 || sy >= RBH) continue;
                 if (!bits[sy * RBW + sx]) continue;
-                gfx_fill(cx + dx * 2 + ox, cy + dy * 2 + oy, 2, 2, col);
+                gfx_fill(cx + dx + ox, cy + dy + oy, 1, 1, col);
             }
     }
 }
@@ -770,8 +747,10 @@ static void draw_container(int x, int y, int w, int h)
         int sz = 36;
         item_cell(g_mx - sz / 2, g_my - sz / 2, sz, g_cur_id, g_cur_n);
     }
-    const char *foot = "Clic droit : 1 objet   Glisser : deplacer   E : fermer";
-    wct_ell(px + 8, py + 338, foot, 336, gfx_rgb(0xE8, 0xE8, 0xE8));
+    /* two lines: at the native 16 px grid the old single line no longer fits
+     * the 352 px panel width */
+    wct_ell(px + 8, py + 338, "Clic G : prendre   Clic D : 1", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
+    wct_ell(px + 8, py + 360, "Glisser : deplacer   E : fermer", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
     {   /* back to client-relative coordinates for hit tests */
         int k;
         g_px -= x; g_py -= y;
