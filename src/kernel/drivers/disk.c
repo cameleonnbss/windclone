@@ -366,6 +366,14 @@ void disk_init(void)
         owner[31] = '\0';
         if (owner[0] != '\0')
             tmpfs_set_owner(idx, owner);
+        /* Like proc_session_ids(): the session account "user" is uid/gid
+         * 1000, root and shared files stay 0. Without this a restored
+         * installed.db was root-owned and the session could not rewrite it. */
+        int normal_user = owner[0] != '\0' && strcmp(owner, "root") != 0;
+        tmpfs_set_uidgid(idx, normal_user ? 1000u : 0u, normal_user ? 1000u : 0u);
+        uint32_t saved_mode = (uint32_t)e[74] | ((uint32_t)e[75] << 8);
+        if (saved_mode != 0)
+            tmpfs_set_mode(idx, saved_mode);
         serial_write("disk_load: file /");
         serial_write(name);
         serial_write("\n");
@@ -461,6 +469,9 @@ void disk_save(void)
         if (sz > TMPFS_FILE_MAX) sz = TMPFS_FILE_MAX;
         put_u64(e + 64, sz);
         e[72] = isdir;
+        uint32_t mode = tmpfs_mode(i);
+        e[74] = (uint8_t)(mode & 0xff);
+        e[75] = (uint8_t)((mode >> 8) & 0xff);
         put_u64(e + 76, data_used);
         /* Persist the owner (empty = shared) in the unused tail of the index
          * entry so per-account isolation survives a reboot. */

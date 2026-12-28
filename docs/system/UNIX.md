@@ -540,6 +540,11 @@ New Unix tools added by the Unix base:
   cache `/var/lib/apt/lists/packages`, base `/var/lib/apt/installed.db`.
   `/bin/pkg` reste l'ancien gestionnaire du depot `/var/lib/pkg/repo`
   (compatible `pkgtop`).
+- 0.1.650 : persistance sur disque (`SYS_DISK_SYNC` apres chaque modification) :
+  `/var/lib/apt`, `/var/lib/winget` et les programmes installes survivent au
+  redemarrage ; scenario `pkgmgr` avec second demarrage sur le meme disque
+  (`rootfs/tmp/pkgmgr_persist.sh`), et source apt `deb https` reelle testee
+  sur `raw.githubusercontent.com`. Details dans `docs/packages/WCPKG.md`.
 
 - `tar -cf ARCHIVE FILE...`, `tar -tf ARCHIVE`, `tar -tvf ARCHIVE`,
   `tar -xf ARCHIVE` (0.1.546) is a real POSIX ustar archive tool in C:

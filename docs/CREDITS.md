@@ -564,8 +564,12 @@ desinstallation), `src/user/apt.c`, `src/user/winget.c`, `src/user/wcpkg_db.h`,
 `src/user/wcpkg_user.h`, les programmes des paquets `packages/src/wed.c`,
 `wguess.c`, `wtool.c`, `whello.c`, le generateur `tools/packages/build-repo.py`
 et les tests `tests/cxx/wcpkg_test.c`, `rootfs/tmp/pkgmgr.sh`,
-`tools/tests/pkgmgr-e2e.py` : ecrits pour ce depot (MIT), aucun code tiers
-ajoute. L'editeur `wed` est un programme original, pas une reprise de vi/ed.
+`rootfs/tmp/pkgmgr_persist.sh`, `tools/tests/pkgmgr-e2e.py` : ecrits pour ce
+depot (MIT), aucun code tiers ajoute. L'editeur `wed` est un programme
+original, pas une reprise de vi/ed. 0.1.650 : persistance disque (synchro
+apres install/remove/update) et test apt HTTPS reel ; aucun code tiers
+ajoute. Correctif CI 0.1.650 : repli de l'analyseur HTML simple au-dela de
+480 Kio dans `src/browser/browser_gfx.c` (code original WindClone).
 
 
 ## Lot Windows 11 0.1.636 (issue #96)

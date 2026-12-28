@@ -1,5 +1,5 @@
 #!/bin/sh
-# WindClone package manager reboot test (0.1.641).
+# WindClone package manager reboot test (0.1.650).
 # Runs after a reboot on the same data disk: the packages and both databases
 # installed by /tmp/pkgmgr.sh must still be there, and must uninstall cleanly.
 ok=0

@@ -250,7 +250,7 @@ persistants, formulaires POST, historique et favoris persistants dans
     Google ») s'affiche ; la recherche elle-meme exige JavaScript (page
     « Activez JavaScript pour utiliser la recherche ») et n'est pas rendue.
 
-- 0.1.641 (correctif CI) : le scenario `browserjs` echouait en boucle sur main
+- 0.1.650 (correctif CI) : le scenario `browserjs` echouait en boucle sur main
   (`serial never said browser: title Grande Page 600K`). La page geante de
   620 Kio depassait l'arene gumbo avant que le titre soit journalise ; le
   navigateur s'arretait dans l'analyse HTML. `g_build_dom()` garde gumbo

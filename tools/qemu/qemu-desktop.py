@@ -15268,6 +15268,8 @@ def run_pkgmgr_scenario(iso, shot=None):
     """apt + winget + .wcpkg self-test (0.1.634): local HTTP repo on 10.0.2.2,
     bad-checksum mirror, Start menu entry, cmd and PowerShell dispatch, then
     a real HTTPS attempt to raw.githubusercontent.com."""
+    global LOG
+    log0 = LOG
     webdir = tempfile.mkdtemp(prefix="wc-pkgmgr-")
     src = os.path.join(ROOT, "packages", "repo")
     for name in os.listdir(src):
@@ -15340,6 +15342,7 @@ def run_pkgmgr_scenario(iso, shot=None):
         # installed databases must come back from the WindClone store.
         log2, monp2, qmpp2 = ("/tmp/wc-pkgmgr2.log", "/tmp/wc-pkgmgr2-mon",
                               "/tmp/wc-pkgmgr2-qmp")
+        LOG = log2
         proc, mon, W, H = _wc_boot(iso, disk, log2, monp2, qmpp2, real_rtc=True)
         try:
             _wc_clean_desktop(mon, W, H)
@@ -15361,6 +15364,7 @@ def run_pkgmgr_scenario(iso, shot=None):
         except Exception:
             web.kill()
         shutil.rmtree(webdir, ignore_errors=True)
+        LOG = log0
     print("    ok: pkgmgr -> apt + winget + .wcpkg (ALL OK, menu wed, cmd/PS, reboot PERSIST OK)")
 
 

@@ -46,7 +46,8 @@ def main():
         print((proc.stderr or "")[-1600:])
         raise SystemExit(1)
     https = "ok" if "pkgmgr: https github ok" in text else "not reached"
-    print("pkgmgr-e2e: OK (apt + winget HTTP local checks, reboot persist, https github: %s)" % https)
+    apt_https = "ok" if "pkgmgr: apt https ok" in text else "not reached"
+    print("pkgmgr-e2e: OK (apt + winget HTTP local checks, reboot persist, https apt: %s, https github: %s)" % (apt_https, https))
 
 
 if __name__ == "__main__":

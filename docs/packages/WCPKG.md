@@ -110,6 +110,28 @@ The installed database is plain text:
 Each line is `name version path1 path2 ...`, with paths relative to `/`
 (example: `editor 1.0.0 bin/wed`).
 
+### Persistence across reboot (0.1.650)
+
+`apt` and `winget` call `SYS_DISK_SYNC` after every change (`apt update`,
+`apt install`, `apt remove`, `winget install`, `winget uninstall`). The
+installed programs, both installed databases and the apt cache are therefore
+written into the WindClone persistent store on the data disk (`C:`), not kept
+only in RAM. At the next boot the store is loaded back before the desktop
+starts, so `apt list --installed`, `apt list`, `winget list`, the installed
+binaries and uninstall continue to work after a reboot. The store also keeps
+the owner and mode of each file: files of the session account come back as
+uid/gid 1000, so the installed databases stay writable after the reboot.
+
+Without a data disk the kernel keeps the RAM store only, as before. The
+persistent store has its own file-count and size limits (`TMPFS_MAX_FILES`,
+`TMPFS_FILE_MAX`); packages larger than the store cannot be saved.
+With the shipped `pkgmgr` scenario the first boot installs `hello` (apt) and
+`editor` (winget), closes QEMU, boots the same disk image again and runs
+`rootfs/tmp/pkgmgr_persist.sh`: it checks `/usr/bin/whello`, `/bin/wed`,
+`/var/lib/apt/installed.db`, `/var/lib/apt/lists/packages`,
+`/var/lib/winget/installed.db`, then uninstalls both and checks the files and
+records are gone.
+
 ## 3. Repositories shipped in the image
 
 The repository is at `packages/repo/` in the source tree and is published at:
@@ -191,7 +213,17 @@ apt remove NAME
 
 `apt update` reads `/etc/apt/sources.list` (override with `APT_SOURCES`),
 builds the cache `/var/lib/apt/lists/packages`; it supports local `file`
-sources and `http`/`https` sources through the kernel fetch syscall.
+sources and `http`/`https` sources through the kernel fetch syscall. A real
+remote HTTPS source line is:
+
+```
+deb https https://raw.githubusercontent.com/cameleonnbss/windclone/main/rootfs/var/lib/apt/repo/index main
+```
+
+That URL serves the committed Unix repository (`hello`, `wtool`) over TLS.
+The `pkgmgr` E2E test removes `hello`, updates from that source, reinstalls
+`hello` over HTTPS, runs `/usr/bin/whello` and checks that the cache holds
+the HTTPS URL before restoring the local `/etc/apt/sources.list` cache.
 `install` checks the cached package size and SHA-256, validates the package,
 installs its files to `usr/bin/` (or `bin/` if the package says so), and
 records them in `/var/lib/apt/installed.db`. `remove` deletes those files and
@@ -232,11 +264,17 @@ python3 tools/tests/pkgmgr-e2e.py windclone.iso
   verify + execute), list, uninstall and file gone, reinstall `editor`;
 - bad-checksum winget HTTP index: install refused, file not created;
 - unknown package errors;
+- apt real HTTPS source (`raw.githubusercontent.com`, committed Unix repo):
+  update, install `hello` over TLS, run it, cache contains the HTTPS URL;
 - after the script: the Start menu sees `wed` in `/bin` (installed app);
   cmd `winget list` and PowerShell `powershell -Command "winget list"` start
   the package manager;
 - the scenario separately attempts the real HTTPS default source
-  `raw.githubusercontent.com` and reports whether QEMU networking reaches it.
+  `raw.githubusercontent.com` and reports whether QEMU networking reaches it;
+- the scenario reboots QEMU on the same data disk and runs
+  `rootfs/tmp/pkgmgr_persist.sh` (13 checks): `hello` and `editor` programs
+  and records are still present, the apt cache still lists `hello`,
+  uninstall removes the files and both databases after the reboot.
 
 Real remote HTTPS from QEMU depends on the host network and TLS path; if it is
 blocked the test still passes the local HTTP checks and records the HTTPS
