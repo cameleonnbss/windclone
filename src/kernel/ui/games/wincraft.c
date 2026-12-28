@@ -404,6 +404,7 @@ static void put_tree(int ax, int top, int az, uint32_t seed, int wood)
 static void rebuild_all_faces(void);
 static void rebuild_faces_around(int x, int z);
 static void start_panorama(void);
+static void prep_reset(void);
 #define PANO_SEED 0x51F0C0DEu
 
 /* A valid spring cell: dry solid land above sea level, air above, not next
@@ -686,7 +687,7 @@ static inline void set_block_raw(int x, int y, int z, uint8_t b)
 /* Edits are kept in absolute world coordinates so they follow the sliding
  * window and are re-applied wherever a strip is generated again; door holds
  * the door facing of the column at edit time. */
-struct editrec { int32_t x, z; int16_t y; uint8_t b; uint8_t door; };
+struct editrec { int32_t x, z; int16_t y; uint8_t b; uint8_t door; uint8_t lvl; };
 #define MAX_EDITS 2048
 static struct editrec edits[MAX_EDITS];
 static int edit_count;
@@ -700,11 +701,24 @@ static void record_edit(int x, int y, int z, uint8_t b)
     uint8_t dd = 0;
     if (x >= 0 && x < WX && z >= 0 && z < WZ) dd = door_dir[x + z * WX] & 3;
     for (int i = 0; i < edit_count; i++)
-        if (edits[i].x == ax && edits[i].y == y && edits[i].z == az) { edits[i].b = b; edits[i].door = dd; return; }
+        if (edits[i].x == ax && edits[i].y == y && edits[i].z == az) {
+            edits[i].b = b; edits[i].door = dd; edits[i].lvl = 0; return;
+        }
     if (edit_count >= MAX_EDITS) edit_count = MAX_EDITS - 1;
     edits[edit_count].x = ax; edits[edit_count].y = (int16_t)y;
     edits[edit_count].z = az; edits[edit_count].b = b; edits[edit_count].door = dd;
+    edits[edit_count].lvl = 0;
     edit_count++;
+}
+
+/* Flow level of a cell that is already an edit (water 0..2, lava 0..1): the
+ * level is saved with the world so a flowing cell stays a flowing cell when
+ * the world is loaded again, and does not turn into a source. */
+static void edit_set_level(int x, int y, int z, int lv)
+{
+    int ax = org_x + x, az = org_z + z;
+    for (int i = 0; i < edit_count; i++)
+        if (edits[i].x == ax && edits[i].y == y && edits[i].z == az) { edits[i].lvl = (uint8_t)lv; return; }
 }
 
 /* ---- block light (step 14) --------------------------------------------- */
@@ -1308,7 +1322,7 @@ static void apply_edits_box(int lx0, int lx1, int lz0, int lz1)
         int y = edits[i].y;
         if (y < 0 || y >= WY) continue;
         world[widx(lx, y, lz)] = edits[i].b;
-        flow_lvl[widx(lx, y, lz)] = 0;
+        flow_lvl[widx(lx, y, lz)] = edits[i].lvl;
         if (is_door(edits[i].b)) door_dir[lx + lz * WX] = edits[i].door & 3;
     }
 }
@@ -1712,8 +1726,8 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 7 = sliding window org, absolute edits, spawn */
-    save_words[k++] = 7;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 8 = flow levels saved with the edits */
+    save_words[k++] = 8;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = org_x; save_words[k++] = org_z;
@@ -1723,11 +1737,12 @@ static void save_world(void)
     save_words[k++] = spawn_ax; save_words[k++] = spawn_az; save_words[k++] = spawn_ay;
     save_words[k++] = edit_count;
     for (int i = 0; i < edit_count; i++) {
-        /* two words per edit: absolute x and z (16 bits each), then y, block
-         * and door facing */
+        /* three words per edit: absolute x and z (16 bits each), then y, block
+         * and door facing, then the flow level */
         save_words[k++] = (int32_t)((edits[i].x & 0xffff) | ((edits[i].z & 0xffff) << 16));
         save_words[k++] = (int32_t)((edits[i].y & 0x3f) | ((int)edits[i].b << 6) |
                                     ((int)(edits[i].door & 3) << 14));
+        save_words[k++] = (int32_t)(edits[i].lvl & 3);
     }
     int uiblob_at = k + 1;
     int uiblob_len = wcui_export(save_words + uiblob_at, 5400 - uiblob_at);
@@ -1779,11 +1794,18 @@ static int load_world(void)
     edit_count = save_words[k++];
     if (edit_count < 0) edit_count = 0;
     if (edit_count > MAX_EDITS) edit_count = MAX_EDITS;
-    if (sver >= 7 && k + edit_count * 2 > words) edit_count = (words - k) / 2;
+    int per_edit = sver >= 8 ? 3 : 2;
+    if (sver >= 7 && k + edit_count * per_edit > words) edit_count = (words - k) / per_edit;
     gen_world(world_seed);
     for (int i = 0; i < edit_count && k < words; i++) {
-        int x, y, z, b, door = 0;
-        if (sver >= 7) {
+        int x, y, z, b, door = 0, lvl = 0;
+        if (sver >= 8) {
+            int w1 = save_words[k++], w2 = save_words[k++], w3 = save_words[k++];
+            x = (int)(int16_t)(w1 & 0xffff);
+            z = (int)(int16_t)((w1 >> 16) & 0xffff);
+            y = w2 & 0x3f; b = (w2 >> 6) & 255; door = (w2 >> 14) & 3;
+            lvl = w3 & 3;
+        } else if (sver >= 7) {
             int w1 = save_words[k++], w2 = save_words[k++];
             x = (int)(int16_t)(w1 & 0xffff);
             z = (int)(int16_t)((w1 >> 16) & 0xffff);
@@ -1795,7 +1817,7 @@ static int load_world(void)
             y = (p >> 14) & 63; b = (p >> 20) & 255; door = (p >> 28) & 3;
         }
         edits[i].x = x; edits[i].y = (int16_t)y; edits[i].z = z;
-        edits[i].b = (uint8_t)b; edits[i].door = (uint8_t)door;
+        edits[i].b = (uint8_t)b; edits[i].door = (uint8_t)door; edits[i].lvl = (uint8_t)lvl;
     }
     apply_edits_box(0, WX, 0, WZ);
     rebuild_all_faces();
@@ -2559,6 +2581,7 @@ static void flow_place(uint8_t b, int x, int y, int z, int lv, int seam)
 {
     world[widx(x, y, z)] = b;
     record_edit(x, y, z, b);
+    edit_set_level(x, y, z, lv);
     flow_lvl[widx(x, y, z)] = (uint8_t)lv;
     serial_write(seam ? "wincraft: seam flow " : (b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow "));
     if (seam) serial_write(b == WC_B_WATER ? "water " : "lava ");
@@ -3167,6 +3190,77 @@ void wincraft_wheel(int delta)
 }
 
 /* ---- cheat commands ---------------------------------------------------- */
+/* New world from a chosen seed (cheat "/seed <n>"): the steps of the Solo
+ * button in start_solo(), with the world logs printed again, so a scenario
+ * can pick a known seed (dense trees, coast, ...) instead of the random one. */
+static void regen_world_seed(uint32_t seed)
+{
+    world_seed = seed;
+    edit_count = 0;
+    day_time = 12000;
+    org_x = 0; org_z = 0; spawn_ax = -1;
+    spawn_set = 0;
+    prep_reset();
+    gen_world(world_seed);
+    wcui_reset_kit();
+    wcui_chest_clear();
+    wcui_furnace_clear();
+    respawn_player();
+    was_night = 0;
+    compute_sky();
+    light_rebuild_all();
+    serial_write("wincraft: world created seed=");
+    serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
+    serial_write("\n");
+    log_biomes();
+    log_caves_ores();
+    log_trees();
+    log_view("wincraft: view");
+    serial_write("wincraft: world spawn x="); serial_write_int(spawn_px >> 16);
+    serial_write(" y="); serial_write_int(spawn_py >> 16);
+    serial_write(" z="); serial_write_int(spawn_pz >> 16);
+    serial_write(" yaw="); serial_write_int(spawn_yaw);
+    serial_write("\n");
+    log_water_example();
+    was_night = is_night_now;
+    for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
+    for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    spawn_timer = 50;
+    view_valid = 0;
+    compute_target();
+}
+
+/* Cheat "/liquid water|lava col|row <n>": a spring at every cell of the
+ * column x=n (or of the row z=n) of the window, on the first air cell above
+ * the ground (cells that are already water, ice or rock are skipped). The
+ * scenario of the seam flow places such a curtain on the edge that is about
+ * to be crossed. */
+static void cheat_liquid(int kind, int col, int n)
+{
+    uint8_t liq = kind ? WC_B_LAVA : WC_B_WATER;
+    int cells = 0;
+    if (n < 0 || n >= (col ? WX : WZ)) return;
+    for (int i = 0; i < (col ? WZ : WX); i++) {
+        int x = col ? n : i, z = col ? i : n;
+        int top = top_solid(x, z);
+        int y = top + 1;
+        if (y < 1 || y >= WY - 1) continue;
+        if (world[widx(x, y, z)] != WC_B_AIR) continue;
+        world[widx(x, y, z)] = liq;
+        flow_lvl[widx(x, y, z)] = 0;
+        record_edit(x, y, z, liq);
+        rebuild_faces_around(x, z);
+        light_update_at(x, z);
+        cells++;
+    }
+    serial_write(kind ? "wincraft: cheat liquid lava " : "wincraft: cheat liquid water ");
+    serial_write(col ? "col=" : "row=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" cells=");
+    serial_write_dec((uint64_t)cells);
+    serial_write("\n");
+}
+
 static void apply_cheat_line(const char *line)
 {
     struct wc_cheat c;
@@ -3209,9 +3303,19 @@ static void apply_cheat_line(const char *line)
         serial_write_dec((uint64_t)c.c); serial_write("\n");
         break;
     case WC_CHEAT_SEED:
-        serial_write("wincraft: cheat seed ");
-        serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
-        serial_write("\n");
+        if (c.a >= 0) {
+            regen_world_seed((uint32_t)c.a);
+            serial_write("wincraft: cheat seed set ");
+            serial_write_dec((uint64_t)c.a);
+            serial_write("\n");
+        } else {
+            serial_write("wincraft: cheat seed ");
+            serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
+            serial_write("\n");
+        }
+        break;
+    case WC_CHEAT_LIQUID:
+        cheat_liquid(c.b, c.c, c.a);
         break;
     case WC_CHEAT_GOD:
         cheat_god = !cheat_god;
@@ -3242,7 +3346,7 @@ static void apply_cheat_line(const char *line)
         serial_write("wincraft: cheat kill\n");
         break;
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|god|fly|gamemode|mob|kill\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|kill\n");
         break;
     default:
         break;
@@ -3586,7 +3690,9 @@ static void seam_flow(int dx, int dz)
                         if (nx < x0 - 1 || nx > x1 + 1 || nz < z0 - 1 || nz > z1 + 1) continue;
                         if (world[widx(nx, y, nz)] != WC_B_AIR) continue;
                         uint8_t under = world[widx(nx, y - 1, nz)];
-                        if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
+                        /* a drop is allowed here: the liquid runs down the
+                         * step of the new strip on the next pass */
+                        if (under == WC_B_WATER || under == WC_B_LAVA) continue;
                         if (cell_hits_player(nx, y, nz)) continue;
                         flow_place(b, nx, y, nz, lv + 1, 1);
                         changes++; made++;

@@ -214,7 +214,14 @@ int main()
               c.a == 10 && c.b == 40 && c.c == 20);
         CHECK(wc_cheat_parse_line("/tp 10 40", &c) == 2);
         CHECK(wc_cheat_parse_line("/tp 200 40 20", &c) == 2);
-        CHECK(wc_cheat_parse_line("/seed", &c) == 0 && c.kind == WC_CHEAT_SEED);
+        CHECK(wc_cheat_parse_line("/seed", &c) == 0 && c.kind == WC_CHEAT_SEED && c.a == -1);
+        CHECK(wc_cheat_parse_line("/seed 12345", &c) == 0 && c.kind == WC_CHEAT_SEED && c.a == 12345);
+        CHECK(wc_cheat_parse_line("/seed -3", &c) == 2);
+        CHECK(wc_cheat_parse_line("/liquid water col 127", &c) == 0 && c.kind == WC_CHEAT_LIQUID && c.b == 0 && c.a == 127 && c.c == 1);
+        CHECK(wc_cheat_parse_line("/liquid lava row 0", &c) == 0 && c.kind == WC_CHEAT_LIQUID && c.b == 1 && c.a == 0 && c.c == 0);
+        CHECK(wc_cheat_parse_line("/liquid stone col 5", &c) == 2);
+        CHECK(wc_cheat_parse_line("/liquid water col 200", &c) == 2);
+        CHECK(wc_cheat_parse_line("/liquid water 127", &c) == 2);
         CHECK(wc_cheat_parse_line("/god", &c) == 0 && c.kind == WC_CHEAT_GOD);
         CHECK(wc_cheat_parse_line("/fly", &c) == 0 && c.kind == WC_CHEAT_FLY);
         CHECK(wc_cheat_parse_line("/gamemode creative", &c) == 0 && c.kind == WC_CHEAT_GAMEMODE && c.a == 1);

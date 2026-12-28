@@ -4,9 +4,10 @@
  * Commands (case-insensitive, leading '/' optional):
  *   /give <item|id> [count]      /time set day|noon|night|midnight|<ticks>
  *   /heal                        /tp <x> <y> <z>
- *   /seed                        /god
+ *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
  *   /mob <name> [dist]           /kill
+ *   /liquid water|lava col|row <n>  (springs along a column or row of the window)
  *   /help
  *
  * No allocation, no libc. SPDX-License-Identifier: MIT
@@ -29,6 +30,7 @@ enum {
     WC_CHEAT_GAMEMODE,
     WC_CHEAT_MOB,
     WC_CHEAT_KILL,
+    WC_CHEAT_LIQUID,
     WC_CHEAT_HELP
 };
 
@@ -196,6 +198,10 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     }
     if (cmd[0] == 's' && cmd[1] == 'e' && cmd[2] == 'e' && cmd[3] == 'd' && cmd[4] == 0) {
         out->kind = WC_CHEAT_SEED;
+        out->a = -1;            /* no argument: read the seed; n: new world */
+        if (wc_cheat_tok(line, &pos, t1, sizeof t1)) {
+            if (!wc_cheat_int(t1, &out->a) || out->a < 0) return 2;
+        }
         return 0;
     }
     if (cmd[0] == 'g' && cmd[1] == 'o' && cmd[2] == 'd' && cmd[3] == 0) {
@@ -233,6 +239,20 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
     }
     if (cmd[0] == 'k' && cmd[1] == 'i' && cmd[2] == 'l' && cmd[3] == 'l' && cmd[4] == 0) {
         out->kind = WC_CHEAT_KILL;
+        return 0;
+    }
+    if (cmd[0] == 'l' && cmd[1] == 'i' && cmd[2] == 'q' && cmd[3] == 'u' && cmd[4] == 'i' &&
+        cmd[5] == 'd' && cmd[6] == 0) {
+        out->kind = WC_CHEAT_LIQUID;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1) || !wc_cheat_tok(line, &pos, t2, sizeof t2) ||
+            !wc_cheat_tok(line, &pos, t3, sizeof t3)) return 2;
+        if (t1[0] == 'w' && t1[1] == 'a' && t1[2] == 't' && t1[3] == 'e' && t1[4] == 'r' && t1[5] == 0) out->b = 0;
+        else if (t1[0] == 'l' && t1[1] == 'a' && t1[2] == 'v' && t1[3] == 'a' && t1[4] == 0) out->b = 1;
+        else return 2;
+        if (t2[0] == 'c' && t2[1] == 'o' && t2[2] == 'l' && t2[3] == 0) out->c = 1;       /* column x: out->a */
+        else if (t2[0] == 'r' && t2[1] == 'o' && t2[2] == 'w' && t2[3] == 0) out->c = 0;  /* row z: out->a */
+        else return 2;
+        if (!wc_cheat_int(t3, &out->a) || out->a < 0 || out->a > 127) return 2;
         return 0;
     }
     if (cmd[0] == 'h' && cmd[1] == 'e' && cmd[2] == 'l' && cmd[3] == 'p' && cmd[4] == 0) {
