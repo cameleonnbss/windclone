@@ -36,10 +36,19 @@
  *     in the host tests), depth-first dependency order, cycle detection;
  *   - recipe execution through a callback (the CLI runs /bin/sh -c per line);
  *     a leading '@' silences the echo, a leading '-' ignores the exit status;
- *   - dry-run (-n) prints commands without calling the executor.
+ *   - dry-run (-n) prints commands without calling the executor;
+ *   - parallel scheduler (0.1.673): mk_run uses it when io->job_limit > 1 or
+ *     io->keep_going, with job_start_fn/job_wait_fn/job_abort_fn.  Independent
+ *     targets run concurrently up to job_limit (1..MK_MAX_JOBS = 8), each
+ *     target's echoed commands and command output are buffered (MK_PAR_OUT_MAX
+ *     = 1024 bytes) and flushed as one block when the target completes, the
+ *     first error without keep_going kills and reaps running children, and
+ *     -k keeps independent targets going while dependants fail.  Dry-run and
+ *     the synchronous host callbacks keep the serial depth-first path.
  *
  * Not supported: $(origin) values other than file/undefined, $(foreach) over
- * non-word lists, parallel jobs, timestamps at sub-second resolution.
+ * non-word lists, job servers/recursive make -j, timestamps at sub-second
+ * resolution.
  * Fixed static pools (no malloc, no libc).
  *
  * SPDX-License-Identifier: MIT
@@ -67,6 +76,8 @@
 #define MK_RECIPE_MAX    192
 #define MK_DEPS_JOIN     512
 #define MK_CMD_MAX       1024
+#define MK_MAX_JOBS      8
+#define MK_PAR_OUT_MAX   1024
 #define MK_ERR_MAX       160
 #define MK_MAX_PHONY     16
 #define MK_MAX_CONDS     8
@@ -151,6 +162,18 @@ struct make_io {
     void (*out_fn)(void *ctx, const char *s);
     void (*err_fn)(void *ctx, const char *s);
     int dry_run;
+    /* Parallel jobs (0.1.673): when job_limit > 1 (or keep_going is set)
+     * and the async callbacks are present, mk_run schedules independent
+     * targets concurrently instead of the serial mk_build path.  Output of a
+     * target is buffered (MK_PAR_OUT_MAX bytes) and flushed as one block when
+     * that target completes. */
+    int job_limit;      /* 1..MK_MAX_JOBS; 1 = one job at a time */
+    int keep_going;     /* -k: keep independent targets after an error */
+    int (*job_start_fn)(void *ctx, int slot, const char *cmd,
+                        const char *target);
+    int (*job_wait_fn)(void *ctx, int *slot, int *status, char *out,
+                       int cap);
+    void (*job_abort_fn)(void *ctx);  /* kill and reap running jobs */
 };
 
 /* ---- tiny string helpers (no libc) ---- */
@@ -2466,11 +2489,629 @@ static inline int mk_build(struct mk_exec *ex, int idx, int *did_work)
     return MAKE_OK;
 }
 
+/* ---- parallel scheduler (-j N, -k, 0.1.673) ----
+ *
+ * State per target: PS_NEW 0 (not reached), 1 (to prepare), 2 (waiting for
+ * prerequisites), 3 (recipe ready / next line to start), 4 (one command line
+ * running in a slot), 5 (done), 6 (failed), 7 (waiting for another member of
+ * the same grouped target).  The scheduler never recurses: each loop pass
+ * prepares new targets, checks prerequisites, starts recipe lines in free
+ * slots and waits for one completion.  Only the main loop touches db, so
+ * expansion ($@, $*, $|) stays safe; commands run in child processes started
+ * by job_start_fn.  Output and echoed command lines are collected per target
+ * and flushed as one block when the target finishes.  On the first error
+ * without -k, job_abort_fn kills and reaps the running children. */
+enum {
+    MK_PS_NEW = 0, MK_PS_PREP = 1, MK_PS_WAIT = 2, MK_PS_READY = 3,
+    MK_PS_RUN = 4, MK_PS_DONE = 5, MK_PS_FAIL = 6, MK_PS_GROUP = 7
+};
+
+struct mk_par_state {
+    int dep_idx[MK_MAX_TARGETS][MK_MAX_DEPS];
+    int odep_idx[MK_MAX_TARGETS][MK_MAX_DEPS];
+    unsigned char pstate[MK_MAX_TARGETS];
+    unsigned char did[MK_MAX_TARGETS];
+    int recipe_pos[MK_MAX_TARGETS];
+    int out_len[MK_MAX_TARGETS];
+    int slot_target[MK_MAX_JOBS];
+    int slot_ignore[MK_MAX_JOBS];
+    int running;
+    int jobs;
+    int keep_going;
+    char out[MK_MAX_TARGETS][MK_PAR_OUT_MAX];
+};
+
+static struct mk_par_state mk_par;
+
+static inline int mk_slen(const char *s)
+{
+    int n = 0;
+    while (s && s[n])
+        n++;
+    return n;
+}
+
+static inline void mk_par_out_add(int idx, const char *s, int len)
+{
+    if (len < 0)
+        len = mk_slen(s);
+    int room = MK_PAR_OUT_MAX - 1 - mk_par.out_len[idx];
+    if (room <= 0)
+        return;
+    if (len > room)
+        len = room;
+    for (int i = 0; i < len; i++)
+        mk_par.out[idx][mk_par.out_len[idx] + i] = s[i];
+    mk_par.out_len[idx] += len;
+    mk_par.out[idx][mk_par.out_len[idx]] = '\0';
+}
+
+static inline void mk_par_out_str(int idx, const char *s)
+{
+    mk_par_out_add(idx, s, -1);
+}
+
+static inline void mk_par_flush(const struct make_io *io, int idx)
+{
+    if (mk_par.out_len[idx] > 0) {
+        mk_io_out(io, mk_par.out[idx]);
+        mk_par.out_len[idx] = 0;
+        mk_par.out[idx][0] = '\0';
+    }
+}
+
+static inline void mk_par_mark_new(struct make_db *db, int old_count)
+{
+    for (int i = old_count; i < db->target_count && i < MK_MAX_TARGETS; i++)
+        if (mk_par.pstate[i] == MK_PS_NEW)
+            mk_par.pstate[i] = MK_PS_PREP;
+}
+
+static inline void mk_par_fail_group(struct make_db *db, int idx)
+{
+    int g = db->targets[idx].group;
+    mk_par.pstate[idx] = MK_PS_FAIL;
+    if (g == 0)
+        return;
+    for (int i = 0; i < db->target_count; i++)
+        if (i != idx && db->targets[i].group == g &&
+                mk_par.pstate[i] == MK_PS_GROUP)
+            mk_par.pstate[i] = MK_PS_FAIL;
+}
+
+static inline void mk_par_done_group(struct make_db *db, int idx)
+{
+    int g = db->targets[idx].group;
+    mk_par.pstate[idx] = MK_PS_DONE;
+    if (g == 0)
+        return;
+    for (int i = 0; i < db->target_count; i++)
+        if (i != idx && db->targets[i].group == g &&
+                mk_par.pstate[i] != MK_PS_DONE &&
+                mk_par.pstate[i] != MK_PS_FAIL)
+            mk_par.pstate[i] = MK_PS_DONE;
+}
+
+static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
+                                  const char *const *goals, int ngoals)
+{
+    struct mk_par_state *ps = &mk_par;
+    for (int i = 0; i < MK_MAX_TARGETS; i++) {
+        ps->pstate[i] = MK_PS_NEW;
+        ps->did[i] = 0;
+        ps->recipe_pos[i] = 0;
+        ps->out_len[i] = 0;
+        ps->out[i][0] = '\0';
+        for (int d = 0; d < MK_MAX_DEPS; d++) {
+            ps->dep_idx[i][d] = -1;
+            ps->odep_idx[i][d] = -1;
+        }
+    }
+    for (int s = 0; s < MK_MAX_JOBS; s++) {
+        ps->slot_target[s] = -1;
+        ps->slot_ignore[s] = 0;
+    }
+    ps->running = 0;
+    ps->jobs = io->job_limit;
+    if (ps->jobs < 1)
+        ps->jobs = 1;
+    if (ps->jobs > MK_MAX_JOBS)
+        ps->jobs = MK_MAX_JOBS;
+    ps->keep_going = io->keep_going;
+
+    int err = MAKE_OK;
+    int aborting = 0;
+    int goal_idx[MK_MAX_TARGETS];
+    int ngoal_idx = 0;
+
+    if (ngoals == 0) {
+        if (db->default_index < 0) {
+            mk_io_err(io, "make: *** No targets specified and no makefile found.  Stop.",
+                      NULL, NULL);
+            return MAKE_ERR_NORULE;
+        }
+        int idx = db->default_index;
+        ps->pstate[idx] = MK_PS_PREP;
+        goal_idx[ngoal_idx++] = idx;
+    } else {
+        for (int g = 0; g < ngoals; g++) {
+            const char *name = goals[g];
+            int idx = mk_find_target(db, name);
+            if (idx < 0)
+                idx = mk_try_implicit(db, name, io, 0);
+            if (idx < 0) {
+                long long mt = 0;
+                int exists = 0;
+                if (io->stat_fn && io->stat_fn(io->ctx, name, &mt, &exists) == 0
+                        && exists) {
+                    char msg[256];
+                    msg[0] = '\0';
+                    mk_append(msg, (int)sizeof msg, "make: Nothing to be done for '");
+                    mk_append(msg, (int)sizeof msg, name);
+                    mk_append(msg, (int)sizeof msg, "'.\n");
+                    mk_io_out(io, msg);
+                    continue;
+                }
+                char msg[320];
+                msg[0] = '\0';
+                mk_append(msg, (int)sizeof msg,
+                          "make: *** No rule to make target '");
+                mk_append(msg, (int)sizeof msg, name);
+                mk_append(msg, (int)sizeof msg, "'.  Stop.\n");
+                if (io->err_fn)
+                    io->err_fn(io->ctx, msg);
+                if (err == MAKE_OK)
+                    err = MAKE_ERR_NORULE;
+                if (!ps->keep_going)
+                    return MAKE_ERR_NORULE;
+                continue;
+            }
+            if (ps->pstate[idx] == MK_PS_NEW)
+                ps->pstate[idx] = MK_PS_PREP;
+            goal_idx[ngoal_idx++] = idx;
+        }
+    }
+
+    for (;;) {
+        int progress = 0;
+
+        /* Prepare targets and advance those whose prerequisites are done. */
+        for (int i = 0; i < db->target_count; i++) {
+            if (ps->pstate[i] == MK_PS_PREP) {
+                struct mk_target *t = &db->targets[i];
+                int bad = 0;
+                int bad_code = MAKE_OK;
+                for (int d = 0; d < t->dep_count; d++) {
+                    int di = mk_find_target(db, t->deps[d]);
+                    if (di < 0) {
+                        int old = db->target_count;
+                        di = mk_try_implicit(db, t->deps[d], io, 0);
+                        mk_par_mark_new(db, old);
+                    }
+                    if (di >= 0) {
+                        ps->dep_idx[i][d] = di;
+                        if (ps->pstate[di] == MK_PS_NEW)
+                            ps->pstate[di] = MK_PS_PREP;
+                    } else {
+                        long long mt = 0;
+                        int exists = 0;
+                        if (!io->stat_fn ||
+                                io->stat_fn(io->ctx, t->deps[d], &mt, &exists) != 0) {
+                            mk_io_err(io, "make: cannot stat '", t->deps[d], "'");
+                            bad = 1;
+                            bad_code = MAKE_ERR_IO;
+                        } else if (!exists) {
+                            char msg[320];
+                            mk_copy(msg, (int)sizeof msg,
+                                    "make: *** No rule to make target '");
+                            mk_append(msg, (int)sizeof msg, t->deps[d]);
+                            mk_append(msg, (int)sizeof msg, "', needed by '");
+                            mk_append(msg, (int)sizeof msg, t->name);
+                            mk_append(msg, (int)sizeof msg, "'.  Stop.");
+                            if (io->err_fn)
+                                io->err_fn(io->ctx, msg);
+                            bad = 1;
+                            bad_code = MAKE_ERR_NORULE;
+                        }
+                    }
+                    if (bad)
+                        break;
+                }
+                if (!bad) {
+                    for (int d = 0; d < t->odep_count; d++) {
+                        int di = mk_find_target(db, t->odeps[d]);
+                        if (di < 0) {
+                            int old = db->target_count;
+                            di = mk_try_implicit(db, t->odeps[d], io, 0);
+                            mk_par_mark_new(db, old);
+                        }
+                        if (di >= 0) {
+                            ps->odep_idx[i][d] = di;
+                            if (ps->pstate[di] == MK_PS_NEW)
+                                ps->pstate[di] = MK_PS_PREP;
+                        } else {
+                            long long mt = 0;
+                            int exists = 0;
+                            if (!io->stat_fn ||
+                                    io->stat_fn(io->ctx, t->odeps[d], &mt, &exists) != 0) {
+                                mk_io_err(io, "make: cannot stat '", t->odeps[d], "'");
+                                bad = 1;
+                                bad_code = MAKE_ERR_IO;
+                            } else if (!exists) {
+                                char msg[320];
+                                mk_copy(msg, (int)sizeof msg,
+                                        "make: *** No rule to make target '");
+                                mk_append(msg, (int)sizeof msg, t->odeps[d]);
+                                mk_append(msg, (int)sizeof msg, "', needed by '");
+                                mk_append(msg, (int)sizeof msg, t->name);
+                                mk_append(msg, (int)sizeof msg, "'.  Stop.");
+                                if (io->err_fn)
+                                    io->err_fn(io->ctx, msg);
+                                bad = 1;
+                                bad_code = MAKE_ERR_NORULE;
+                            }
+                        }
+                        if (bad)
+                            break;
+                    }
+                }
+                if (bad) {
+                    mk_par_fail_group(db, i);
+                    if (err == MAKE_OK)
+                        err = bad_code;
+                    if (!ps->keep_going)
+                        aborting = 1;
+                } else {
+                    ps->pstate[i] = MK_PS_WAIT;
+                }
+                progress = 1;
+            }
+            if (ps->pstate[i] == MK_PS_WAIT) {
+                struct mk_target *t = &db->targets[i];
+                int failed = 0, waiting = 0;
+                for (int d = 0; d < t->dep_count; d++) {
+                    int di = ps->dep_idx[i][d];
+                    if (di < 0)
+                        continue;
+                    if (ps->pstate[di] == MK_PS_FAIL)
+                        failed = 1;
+                    else if (ps->pstate[di] != MK_PS_DONE)
+                        waiting = 1;
+                }
+                for (int d = 0; d < t->odep_count; d++) {
+                    int di = ps->odep_idx[i][d];
+                    if (di < 0)
+                        continue;
+                    if (ps->pstate[di] == MK_PS_FAIL)
+                        failed = 1;
+                    else if (ps->pstate[di] != MK_PS_DONE)
+                        waiting = 1;
+                }
+                if (failed) {
+                    mk_par_fail_group(db, i);
+                    if (err == MAKE_OK)
+                        err = MAKE_ERR_CMD;
+                    if (!ps->keep_going)
+                        aborting = 1;
+                    progress = 1;
+                    continue;
+                }
+                if (waiting)
+                    continue;
+
+                /* All prerequisites are done: decide whether to rebuild. */
+                long long tmtime = 0;
+                int texists = 0;
+                if (io->stat_fn)
+                    (void)io->stat_fn(io->ctx, t->name, &tmtime, &texists);
+                int need = t->phony ? 1 : !texists;
+                if (!need) {
+                    for (int d = 0; d < t->dep_count; d++) {
+                        int di = ps->dep_idx[i][d];
+                        if (di >= 0) {
+                            if (db->targets[di].phony) {
+                                need = 1;
+                                break;
+                            }
+                            long long mt = 0;
+                            int ex = 0;
+                            if (io->stat_fn &&
+                                    io->stat_fn(io->ctx, t->deps[d], &mt, &ex) == 0
+                                    && ex && mt > tmtime) {
+                                need = 1;
+                                break;
+                            }
+                        } else {
+                            long long mt = 0;
+                            int ex = 0;
+                            if (io->stat_fn &&
+                                    io->stat_fn(io->ctx, t->deps[d], &mt, &ex) == 0
+                                    && ex && mt > tmtime) {
+                                need = 1;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (!need || t->recipe_count == 0) {
+                    mk_par_done_group(db, i);
+                    progress = 1;
+                } else {
+                    ps->recipe_pos[i] = 0;
+                    ps->pstate[i] = MK_PS_READY;
+                    progress = 1;
+                }
+            }
+        }
+
+        /* Start recipe lines while slots are free. */
+        for (int i = 0; i < db->target_count && !aborting; i++) {
+            while (ps->pstate[i] == MK_PS_READY) {
+                if (ps->running >= ps->jobs)
+                    break;
+                struct mk_target *t = &db->targets[i];
+                if (t->group != 0) {
+                    int busy = 0, done = 0;
+                    for (int j = 0; j < db->target_count; j++) {
+                        if (j == i || db->targets[j].group != t->group)
+                            continue;
+                        if (ps->pstate[j] == MK_PS_RUN)
+                            busy = 1;
+                        if (ps->pstate[j] == MK_PS_DONE)
+                            done = 1;
+                    }
+                    if (done) {
+                        mk_par_done_group(db, i);
+                        progress = 1;
+                        break;
+                    }
+                    if (busy) {
+                        ps->pstate[i] = MK_PS_GROUP;
+                        progress = 1;
+                        break;
+                    }
+                }
+                if (ps->recipe_pos[i] >= t->recipe_count) {
+                    mk_par_done_group(db, i);
+                    mk_par_flush(io, i);
+                    progress = 1;
+                    break;
+                }
+                char cmd[MK_CMD_MAX];
+                char caret[MK_DEPS_JOIN];
+                caret[0] = '\0';
+                for (int d = 0; d < t->dep_count; d++) {
+                    if (d > 0)
+                        mk_append(caret, (int)sizeof caret, " ");
+                    mk_append(caret, (int)sizeof caret, t->deps[d]);
+                }
+                char saved_stem[MK_NAME_MAX];
+                mk_copy(saved_stem, (int)sizeof saved_stem, db->cur_stem);
+                mk_copy(db->cur_stem, (int)sizeof db->cur_stem, t->stem);
+                char obar[MK_DEPS_JOIN];
+                obar[0] = '\0';
+                for (int d = 0; d < t->odep_count; d++) {
+                    if (d > 0)
+                        mk_append(obar, (int)sizeof obar, " ");
+                    mk_append(obar, (int)sizeof obar, t->odeps[d]);
+                }
+                mk_copy(db->cur_obar, (int)sizeof db->cur_obar, obar);
+                int exr = mk_expand(db, t->recipes[ps->recipe_pos[i]], cmd,
+                                    (int)sizeof cmd, t->name,
+                                    t->dep_count > 0 ? t->deps[0] : "",
+                                    caret, 0, db->err_line);
+                mk_copy(db->cur_stem, (int)sizeof db->cur_stem, saved_stem);
+                db->cur_obar[0] = '\0';
+                if (exr != MAKE_OK) {
+                    mk_io_err(io, "make: ", db->err, NULL);
+                    mk_par_fail_group(db, i);
+                    if (err == MAKE_OK)
+                        err = MAKE_ERR_SYNTAX;
+                    if (!ps->keep_going)
+                        aborting = 1;
+                    progress = 1;
+                    break;
+                }
+                char *c = mk_trim(cmd);
+                int silent = 0, ignore = 0;
+                for (;;) {
+                    if (*c == '@') {
+                        silent = 1;
+                        c++;
+                    } else if (*c == '-') {
+                        ignore = 1;
+                        c++;
+                    } else if (*c == '+') {
+                        c++;
+                    } else {
+                        break;
+                    }
+                }
+                c = mk_trim(c);
+                if (*c == '\0') {
+                    ps->recipe_pos[i]++;
+                    if (ps->recipe_pos[i] >= t->recipe_count) {
+                        mk_par_done_group(db, i);
+                        mk_par_flush(io, i);
+                    }
+                    progress = 1;
+                    continue;
+                }
+                if (!silent) {
+                    mk_par_out_str(i, c);
+                    mk_par_out_str(i, "\n");
+                }
+                int slot = -1;
+                for (int s = 0; s < ps->jobs; s++)
+                    if (ps->slot_target[s] < 0) {
+                        slot = s;
+                        break;
+                    }
+                if (slot < 0)
+                    break;
+                int sr = io->job_start_fn(io->ctx, slot, c, t->name);
+                if (sr != 0) {
+                    /* Spawn failure behaves like exit status 127. */
+                    mk_par_flush(io, i);
+                    char msg[320];
+                    msg[0] = '\0';
+                    mk_append(msg, (int)sizeof msg, "make: *** [");
+                    mk_append(msg, (int)sizeof msg, t->name);
+                    mk_append(msg, (int)sizeof msg, "] Error 127\n");
+                    if (io->err_fn)
+                        io->err_fn(io->ctx, msg);
+                    mk_par_fail_group(db, i);
+                    if (err == MAKE_OK)
+                        err = MAKE_ERR_CMD;
+                    if (!ps->keep_going)
+                        aborting = 1;
+                    progress = 1;
+                    break;
+                }
+                ps->slot_target[slot] = i;
+                ps->slot_ignore[slot] = ignore;
+                ps->running++;
+                ps->pstate[i] = MK_PS_RUN;
+                progress = 1;
+                break;
+            }
+        }
+
+        /* Wait for one job when no more work can start right now. */
+        int ready_count = 0;
+        for (int i = 0; i < db->target_count; i++)
+            if (ps->pstate[i] == MK_PS_READY)
+                ready_count++;
+        if (ps->running > 0 &&
+                (ps->running >= ps->jobs || ready_count == 0)) {
+            char out[MK_PAR_OUT_MAX];
+            out[0] = '\0';
+            int slot = -1, status = 0;
+            int wr = io->job_wait_fn(io->ctx, &slot, &status, out,
+                                     (int)sizeof out);
+            if (wr != 0 || slot < 0 || slot >= ps->jobs ||
+                    ps->slot_target[slot] < 0) {
+                if (err == MAKE_OK)
+                    err = MAKE_ERR_CMD;
+                aborting = 1;
+                progress = 1;
+            } else {
+                int ti = ps->slot_target[slot];
+                int ign = ps->slot_ignore[slot];
+                ps->slot_target[slot] = -1;
+                ps->running--;
+                mk_par_out_str(ti, out);
+                if (status != 0 && !ign) {
+                    mk_par_flush(io, ti);
+                    char msg[320];
+                    msg[0] = '\0';
+                    mk_append(msg, (int)sizeof msg, "make: *** [");
+                    mk_append(msg, (int)sizeof msg, db->targets[ti].name);
+                    mk_append(msg, (int)sizeof msg, "] Error ");
+                    mk_append_num(msg, (int)sizeof msg, (unsigned long)status);
+                    mk_append(msg, (int)sizeof msg, "\n");
+                    if (io->err_fn)
+                        io->err_fn(io->ctx, msg);
+                    mk_par_fail_group(db, ti);
+                    if (err == MAKE_OK)
+                        err = MAKE_ERR_CMD;
+                    if (!ps->keep_going)
+                        aborting = 1;
+                } else {
+                    ps->did[ti] = 1;
+                    ps->recipe_pos[ti]++;
+                    if (ps->recipe_pos[ti] >= db->targets[ti].recipe_count) {
+                        mk_par_done_group(db, ti);
+                        mk_par_flush(io, ti);
+                    } else {
+                        ps->pstate[ti] = MK_PS_READY;
+                    }
+                }
+                progress = 1;
+            }
+        }
+
+        if (aborting) {
+            if (ps->running > 0 && io->job_abort_fn) {
+                io->job_abort_fn(io->ctx);
+                for (int s = 0; s < ps->jobs; s++) {
+                    int ti = ps->slot_target[s];
+                    if (ti >= 0) {
+                        mk_par_fail_group(db, ti);
+                        mk_par_flush(io, ti);
+                        ps->slot_target[s] = -1;
+                    }
+                }
+                ps->running = 0;
+            }
+            return err != MAKE_OK ? err : MAKE_ERR_CMD;
+        }
+
+        int active = 0;
+        for (int i = 0; i < db->target_count; i++) {
+            int s = ps->pstate[i];
+            if (s >= MK_PS_PREP && s <= MK_PS_GROUP)
+                active = 1;
+        }
+        if (!active)
+            break;
+
+        if (!progress && ps->running == 0) {
+            /* Stalled: waiting targets with no job running form a cycle. */
+            int found = -1;
+            for (int i = 0; i < db->target_count; i++)
+                if (ps->pstate[i] == MK_PS_WAIT ||
+                        ps->pstate[i] == MK_PS_GROUP) {
+                    found = i;
+                    break;
+                }
+            if (found >= 0) {
+                mk_io_err(io, "make: dependency cycle detected at '",
+                          db->targets[found].name, "'");
+                mk_par_fail_group(db, found);
+                if (err == MAKE_OK)
+                    err = MAKE_ERR_CYCLE;
+                if (!ps->keep_going) {
+                    aborting = 1;
+                    continue;
+                }
+                progress = 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    /* "Nothing to be done" / "up to date" for goals that did no work. */
+    for (int g = 0; g < ngoal_idx; g++) {
+        int idx = goal_idx[g];
+        if (ps->pstate[idx] != MK_PS_DONE || ps->did[idx])
+            continue;
+        char msg[256];
+        msg[0] = '\0';
+        if (db->targets[idx].phony) {
+            mk_append(msg, (int)sizeof msg, "make: Nothing to be done for '");
+            mk_append(msg, (int)sizeof msg, db->targets[idx].name);
+            mk_append(msg, (int)sizeof msg, "'.\n");
+        } else {
+            mk_append(msg, (int)sizeof msg, "make: '");
+            mk_append(msg, (int)sizeof msg, db->targets[idx].name);
+            mk_append(msg, (int)sizeof msg, "' is up to date.\n");
+        }
+        mk_io_out(io, msg);
+    }
+    return err;
+}
+
 /* Build the requested goals (NULL/0 goals -> first target).  Shared targets
  * are built once.  Returns MAKE_OK or a MAKE_ERR_* code. */
 static inline int mk_run(struct make_db *db, const struct make_io *io,
                          const char *const *goals, int ngoals)
 {
+    if (!io->dry_run && io->job_start_fn && io->job_wait_fn &&
+            (io->job_limit > 1 || io->keep_going))
+        return mk_run_parallel(db, io, goals, ngoals);
+
     struct mk_exec ex;
     ex.db = db;
     ex.io = io;

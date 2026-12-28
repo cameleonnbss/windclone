@@ -28,8 +28,12 @@
  * starts the stdin text, fed to the shell through /tmp/.cron-stdin.  Limits:
  * see src/user/cron_core.h (24 jobs, 16 environment variables, commands up
  * to 192 bytes, crontab up to 8 KiB per file); CRON_TZ selects a fixed offset
- * from the CMOS clock (UTC, UTC+N, UTC-N, GMT variants; optional :MM) applied
- * to the date and weekday before matching; the log keeps the CMOS time.
+ * from the CMOS clock (UTC, UTC+N, UTC-N, GMT variants; optional :MM) or a
+ * named zone with European summer time (0.1.673, see cron_core.h), applied to
+ * the date and weekday before matching; the log keeps the CMOS time.  @reboot
+ * sources already started are remembered in /var/lib/crond/bootseen (one source
+ * label per line), so a restarted crond does not run them again until the
+ * marker is removed.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -42,6 +46,8 @@
 #define CRON_FILE_MAX  8192
 #define CRON_LINE_BUF  512
 #define CRON_SRC_HIST  16
+#define CRON_BOOT_MARKER "/var/lib/crond/bootseen"
+#define CRON_BOOT_MAX   1024
 
 static char cron_cfg[CRON_FILE_MAX + 1];
 static int log_warned = 0;
@@ -56,6 +62,57 @@ static char prev_srcs[CRON_SRC_HIST][CRON_SOURCE_MAX];
 static int prev_src_count = 0;
 static char boot_srcs[CRON_SRC_HIST][CRON_SOURCE_MAX];
 static int boot_src_count = 0;
+static char boot_mark[CRON_BOOT_MAX];
+static int boot_mark_dirty = 0;
+
+static void csrc_add(char arr[][CRON_SOURCE_MAX], int *n, const char *s);
+
+static void boot_marker_load(void)
+{
+    boot_mark[0] = '\0';
+    long n = ut_read_file(CRON_BOOT_MARKER, boot_mark, CRON_BOOT_MAX - 1);
+    if (n <= 0)
+        return;
+    boot_mark[n] = '\0';
+    /* Register each stored label as an already-seen source. */
+    const char *p = boot_mark;
+    while (*p) {
+        const char *e = p;
+        while (*e && *e != '\n' && *e != '\r')
+            e++;
+        int len = (int)(e - p);
+        if (len > 0 && len < CRON_SOURCE_MAX) {
+            char src[CRON_SOURCE_MAX];
+            for (int i = 0; i < len; i++)
+                src[i] = p[i];
+            src[len] = '\0';
+            if (cron_streq(src, "crontab"))
+                src[0] = '\0';
+            csrc_add(boot_srcs, &boot_src_count, src);
+        }
+        while (*e && *e != '\n')
+            e++;
+        if (*e == '\n')
+            e++;
+        if (e == p)
+            break;
+        p = e;
+    }
+}
+
+static void boot_marker_save(void)
+{
+    if (!boot_mark_dirty)
+        return;
+    (void)ut_mkdir_p("/var/lib/crond");
+    long fd = wc_open_flags(CRON_BOOT_MARKER,
+                            WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd >= 0) {
+        (void)ut_write_all(fd, boot_mark, (int)wc_strlen(boot_mark));
+        wc_close(fd);
+        boot_mark_dirty = 0;
+    }
+}
 
 static void ca(char *dst, int cap, const char *src)
 {
@@ -320,6 +377,7 @@ void _start(int argc, char **argv)
         }
     }
 
+    boot_marker_load();
     int last_key = -1;
 
     for (;;) {
@@ -417,6 +475,11 @@ void _start(int argc, char **argv)
                             cron_run_job(&t, &cron_tabs[s],
                                          &cron_tabs[s].jobs[j], 1, dry_run);
                     }
+                    if (!dry_run) {
+                        cron_boot_mark_add(boot_mark, CRON_BOOT_MAX, src);
+                        boot_mark_dirty = 1;
+                        boot_marker_save();
+                    }
                 }
             }
             /* Sources that vanished are no longer "currently loaded" (a later
@@ -442,7 +505,8 @@ void _start(int argc, char **argv)
                     continue;
                 int ey = year, emon = mon, eday = day;
                 int ehour = hour, emin = minute;
-                int off = cron_tz_offset(tab);
+                int off = cron_tz_offset_at_table(tab, year, mon, day,
+                                                  hour, minute);
                 if (off != 0)
                     cron_shift_minutes(year, mon, day, hour, minute, off,
                                        &ey, &emon, &eday, &ehour, &emin);

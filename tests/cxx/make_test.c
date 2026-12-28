@@ -7,8 +7,10 @@
  */
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <unistd.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <utime.h>
@@ -103,6 +105,7 @@ static int run_text(const char *text, const char *goal, int dry,
     if (pr != MAKE_OK)
         return pr;
     struct make_io io;
+    memset(&io, 0, sizeof io);
     io.ctx = f;
     io.stat_fn = fake_stat;
     io.run_fn = fake_run;
@@ -419,6 +422,7 @@ static void test_real_project(void)
     int pr = mk_parse(&db, mk, strlen(mk));
     check(pr == MAKE_OK, "real project parses");
     struct make_io io;
+    memset(&io, 0, sizeof io);
     io.ctx = &e;
     io.stat_fn = real_stat;
     io.run_fn = real_run;
@@ -557,6 +561,7 @@ static int run_text_host(const char *text, const char *goal, struct fake *f,
     if (pr != MAKE_OK)
         return pr;
     struct make_io io;
+    memset(&io, 0, sizeof io);
     io.ctx = f;
     io.stat_fn = fake_stat;
     io.run_fn = fake_run;
@@ -1304,6 +1309,7 @@ static void test_real_pattern_project(void)
     int pr = mk_parse_host(&db, mk, (unsigned long)strlen(mk), &rhost);
     check(pr == MAKE_OK, "pattern project parses");
     struct make_io io;
+    memset(&io, 0, sizeof io);
     io.ctx = &e;
     io.stat_fn = real_stat;
     io.run_fn = real_run;
@@ -1336,6 +1342,315 @@ static void test_real_pattern_project(void)
     (void)cleanup_rc;
 }
 
+/* ---- parallel scheduler (-j N, -k, 0.1.673) ---- */
+struct async_ctx {
+    struct fake f;
+    long pid[MK_MAX_JOBS];
+    int fd[MK_MAX_JOBS];
+    int in_use[MK_MAX_JOBS];
+    int nactive;
+    int max_active;
+    int started;
+    char out[8192];
+    char err[4096];
+};
+
+static void async_reset(struct async_ctx *ac)
+{
+    memset(ac, 0, sizeof *ac);
+    for (int i = 0; i < MK_MAX_JOBS; i++) {
+        ac->pid[i] = -1;
+        ac->fd[i] = -1;
+    }
+}
+
+static int async_stat(void *ctx, const char *path, long long *mtime,
+                      int *exists)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    return fake_stat(&ac->f, path, mtime, exists);
+}
+
+static void async_out_cap(void *ctx, const char *s)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    append(ac->out, sizeof ac->out, s);
+}
+
+static void async_err_cap(void *ctx, const char *s)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    append(ac->err, sizeof ac->err, s);
+}
+
+static int async_start(void *ctx, int slot, const char *cmd,
+                       const char *target)
+{
+    (void)target;
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    if (slot < 0 || slot >= MK_MAX_JOBS || ac->in_use[slot])
+        return -1;
+    int p[2];
+    if (pipe(p) != 0)
+        return -1;
+    long pid = fork();
+    if (pid < 0) {
+        close(p[0]);
+        close(p[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(p[0]);
+        dup2(p[1], 1);
+        dup2(p[1], 2);
+        close(p[1]);
+        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        _exit(127);
+    }
+    close(p[1]);
+    ac->pid[slot] = pid;
+    ac->fd[slot] = p[0];
+    ac->in_use[slot] = 1;
+    ac->started++;
+    ac->nactive++;
+    if (ac->nactive > ac->max_active)
+        ac->max_active = ac->nactive;
+    return 0;
+}
+
+static int async_wait(void *ctx, int *slot_out, int *status_out, char *out,
+                      int cap)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    int st = 0;
+    long pid;
+    do {
+        pid = waitpid(-1, &st, 0);
+    } while (pid < 0 && errno == EINTR);
+    if (pid < 0)
+        return -1;
+    int slot = -1;
+    for (int s = 0; s < MK_MAX_JOBS; s++)
+        if (ac->in_use[s] && ac->pid[s] == pid) {
+            slot = s;
+            break;
+        }
+    if (slot < 0)
+        return -1;
+    int n = 0;
+    for (;;) {
+        char ch;
+        ssize_t r = read(ac->fd[slot], &ch, 1);
+        if (r <= 0)
+            break;
+        if (n < cap - 1)
+            out[n++] = ch;
+    }
+    out[n] = '\0';
+    close(ac->fd[slot]);
+    ac->fd[slot] = -1;
+    ac->pid[slot] = -1;
+    ac->in_use[slot] = 0;
+    ac->nactive--;
+    if (WIFEXITED(st))
+        *status_out = WEXITSTATUS(st);
+    else if (WIFSIGNALED(st))
+        *status_out = 128 + WTERMSIG(st);
+    else
+        *status_out = 128;
+    *slot_out = slot;
+    return 0;
+}
+
+static void async_abort(void *ctx)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    for (int s = 0; s < MK_MAX_JOBS; s++) {
+        if (!ac->in_use[s])
+            continue;
+        kill((pid_t)ac->pid[s], SIGKILL);
+        int st = 0;
+        (void)waitpid((pid_t)ac->pid[s], &st, 0);
+        close(ac->fd[s]);
+        ac->fd[s] = -1;
+        ac->pid[s] = -1;
+        ac->in_use[s] = 0;
+        ac->nactive--;
+    }
+}
+
+static double now_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+static int run_parallel(const char *text, const char *const *goals, int ng,
+                        int jobs, int keep_going, struct async_ctx *ac)
+{
+    struct make_db db;
+    if (mk_parse(&db, text, (unsigned long)strlen(text)) != MAKE_OK)
+        return -99;
+    struct make_io io;
+    memset(&io, 0, sizeof io);
+    io.ctx = ac;
+    io.stat_fn = async_stat;
+    io.out_fn = async_out_cap;
+    io.err_fn = async_err_cap;
+    io.job_limit = jobs;
+    io.keep_going = keep_going;
+    io.job_start_fn = async_start;
+    io.job_wait_fn = async_wait;
+    io.job_abort_fn = async_abort;
+    return mk_run(&db, &io, goals, ng);
+}
+
+static void test_parallel_jobs(void)
+{
+    /* four slow independent targets under -j 2: bounded and concurrent */
+    const char *mk =
+        ".PHONY: all a b c d\n"
+        "all: a b c d\n"
+        "a:\n"
+        "\t@printf '[A1]\\n'; sleep 0.20; printf '[A2]\\n'\n"
+        "b:\n"
+        "\t@printf '[B1]\\n'; sleep 0.20; printf '[B2]\\n'\n"
+        "c:\n"
+        "\t@printf '[C1]\\n'; sleep 0.20; printf '[C2]\\n'\n"
+        "d:\n"
+        "\t@printf '[D1]\\n'; sleep 0.20; printf '[D2]\\n'\n";
+    struct async_ctx ac;
+    async_reset(&ac);
+    double t0 = now_ms();
+    int r = run_parallel(mk, NULL, 0, 2, 0, &ac);
+    double el = now_ms() - t0;
+    check(r == MAKE_OK, "parallel -j2 build succeeds");
+    check(ac.max_active == 2, "-j2 runs exactly two jobs at once");
+    check(ac.started == 4, "four targets ran");
+    check(el < 700.0, "-j2 is faster than serial (4 x 200 ms)");
+    check(strstr(ac.out, "[A1]\n[A2]\n") != NULL &&
+          strstr(ac.out, "[B1]\n[B2]\n") != NULL &&
+          strstr(ac.out, "[C1]\n[C2]\n") != NULL &&
+          strstr(ac.out, "[D1]\n[D2]\n") != NULL,
+          "-j2 output stays grouped per target (no interleaving)");
+
+    /* same with -j 3: bound is three, never four */
+    async_reset(&ac);
+    r = run_parallel(mk, NULL, 0, 3, 0, &ac);
+    check(r == MAKE_OK && ac.max_active == 3,
+          "-j3 runs three jobs and never more");
+    check(strstr(ac.out, "[A1]\n[A2]\n") != NULL &&
+          strstr(ac.out, "[D1]\n[D2]\n") != NULL,
+          "-j3 grouped output preserved");
+
+    /* echo lines go into the target block too (non-silent recipe) */
+    const char *mk_echo =
+        ".PHONY: all x y\n"
+        "all: x y\n"
+        "x:\n"
+        "\tprintf 'X1\\n'; sleep 0.10; printf 'X2\\n'\n"
+        "y:\n"
+        "\tprintf 'Y1\\n'; sleep 0.10; printf 'Y2\\n'\n";
+    async_reset(&ac);
+    r = run_parallel(mk_echo, NULL, 0, 2, 0, &ac);
+    check(r == MAKE_OK, "non-silent parallel build succeeds");
+    const char *ex = strstr(ac.out, "printf 'X1");
+    const char *xo = strstr(ac.out, "X1\nX2\n");
+    check(ex != NULL && xo != NULL && ex < xo,
+          "echoed command line stays in its target block");
+    check(strstr(ac.out, "Y1\nY2\n") != NULL,
+          "second target output grouped");
+
+    /* prerequisites finish before the dependent recipe starts */
+    const char *mk_dep =
+        ".PHONY: all app a b\n"
+        "all: app\n"
+        "app: a b\n"
+        "\t@printf 'APP:%s\\n' \"$$(cat /tmp/wc_make_order.txt | tr -d '\\n')\"\n"
+        "a:\n"
+        "\t@echo A >> /tmp/wc_make_order.txt; sleep 0.15\n"
+        "b:\n"
+        "\t@echo B >> /tmp/wc_make_order.txt; sleep 0.10\n";
+    unlink("/tmp/wc_make_order.txt");
+    async_reset(&ac);
+    r = run_parallel(mk_dep, NULL, 0, 2, 0, &ac);
+    unlink("/tmp/wc_make_order.txt");
+    check(r == MAKE_OK, "parallel dependency build succeeds");
+    check(strstr(ac.out, "APP:AB") != NULL || strstr(ac.out, "APP:BA") != NULL,
+          "dependent target starts after both prerequisites completed");
+    check(strstr(ac.out, "APP:") != NULL &&
+          ac.max_active == 2, "a and b ran in parallel before app");
+
+    /* failure without -k kills the other running child and stops cleanly */
+    const char *mk_fail =
+        ".PHONY: all bad slow\n"
+        "all: bad slow\n"
+        "bad:\n"
+        "\t@sleep 0.15; exit 3\n"
+        "slow:\n"
+        "\t@printf 'slow-start\\n'; sleep 3; printf 'slow-end\\n'\n";
+    async_reset(&ac);
+    t0 = now_ms();
+    r = run_parallel(mk_fail, NULL, 0, 2, 0, &ac);
+    el = now_ms() - t0;
+    check(r == MAKE_ERR_CMD, "failing target returns MAKE_ERR_CMD");
+    check(strstr(ac.err, "make: *** [bad] Error 3") != NULL,
+          "error names the failed target and status");
+    check(el < 1500.0, "other child is killed promptly on error");
+    check(strstr(ac.out, "slow-end") == NULL,
+          "killed child did not finish its recipe");
+    check(ac.max_active == 2 && ac.nactive == 0,
+          "both children were reaped after the abort");
+
+    /* -k keeps independent targets going, dependants fail without running */
+    const char *mk_k =
+        ".PHONY: all bad good dep\n"
+        "all: bad good dep\n"
+        "bad:\n"
+        "\t@exit 4\n"
+        "good:\n"
+        "\t@sleep 0.25; printf 'GOOD-DONE\\n'\n"
+        "dep: bad\n"
+        "\t@printf 'DEP-RAN\\n'\n";
+    async_reset(&ac);
+    r = run_parallel(mk_k, NULL, 0, 2, 1, &ac);
+    check(r == MAKE_ERR_CMD, "-k still reports the failure");
+    check(strstr(ac.err, "[bad] Error 4") != NULL,
+          "-k logs the failed target");
+    check(strstr(ac.out, "GOOD-DONE") != NULL,
+          "-k finished the independent target after the error");
+    check(strstr(ac.out, "DEP-RAN") == NULL,
+          "-k did not run a target depending on the failed one");
+    check(strstr(ac.err, "[dep]") == NULL,
+          "dependant failure adds no recipe error");
+
+    /* -j1 -k uses the same scheduler with one job at a time */
+    async_reset(&ac);
+    r = run_parallel(mk_k, NULL, 0, 1, 1, &ac);
+    check(r == MAKE_ERR_CMD && ac.max_active == 1 &&
+          strstr(ac.out, "GOOD-DONE") != NULL,
+          "-j1 -k still continues after the failure");
+
+    /* cycle detection in the parallel scheduler */
+    const char *mk_cyc = "a: b\n\techo a\nb: a\n\techo b\n";
+    async_reset(&ac);
+    r = run_parallel(mk_cyc, NULL, 0, 2, 0, &ac);
+    check(r == MAKE_ERR_CYCLE && strstr(ac.err, "dependency cycle") != NULL,
+          "parallel scheduler detects dependency cycles");
+
+    /* up-to-date goal through the parallel path */
+    const char *mk_up = "app: dep\n\t@echo build\n";
+    async_reset(&ac);
+    fake_add(&ac.f, "app", 100);
+    fake_add(&ac.f, "dep", 90);
+    const char *gup[1] = { "app" };
+    r = run_parallel(mk_up, gup, 1, 2, 0, &ac);
+    check(r == MAKE_OK && ac.started == 0 &&
+          strstr(ac.out, "make: 'app' is up to date.") != NULL,
+          "parallel path reports an up-to-date goal");
+}
+
 int main(void)
 {
     test_parse_and_build();
@@ -1354,6 +1669,7 @@ int main(void)
     test_shell_function();
     test_order_only_and_cond_recipes();
     test_real_pattern_project();
+    test_parallel_jobs();
     printf("make_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }
