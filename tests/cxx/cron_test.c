@@ -430,6 +430,70 @@ static void test_cron_tz(void)
           "negative offset matches previous day and weekday");
 }
 
+static void test_named_crontabs(void)
+{
+    check(cron_file_name_ok("backup") == 1, "plain name accepted");
+    check(cron_file_name_ok("job_1-a") == 1, "letters digits _ - accepted");
+    check(cron_file_name_ok("A") == 1, "single letter accepted");
+    check(cron_file_name_ok("abcdefghijklmnopqrstuvwxyz012345") == 1,
+          "32 char name accepted");
+    check(cron_file_name_ok("abcdefghijklmnopqrstuvwxyz0123456") == 0,
+          "33 char name rejected");
+    check(cron_file_name_ok(".hidden") == 0, "dot name rejected");
+    check(cron_file_name_ok("backup~") == 0, "backup suffix rejected");
+    check(cron_file_name_ok("foo.bak") == 0, "name with dot rejected");
+    check(cron_file_name_ok("a b") == 0, "space rejected");
+    check(cron_file_name_ok("") == 0, "empty name rejected");
+
+    /* each named crontab keeps its own source label and CRON_TZ */
+    struct cron_table a, b, c;
+    const char *ta = "CRON_TZ=UTC+2\n30 1 * * * echo a\n@reboot echo boot\n";
+    const char *tb = "CRON_TZ=UTC-5\n0 20 28 2 sat echo b\n";
+    check(cron_parse_src(ta, (unsigned long)strlen(ta), &a, "cron.d/alpha") == 0,
+          "named crontab a parses");
+    check(cron_parse_src(tb, (unsigned long)strlen(tb), &b, "cron.d/beta") == 0,
+          "named crontab b parses");
+    check(a.count == 2 && strcmp(a.jobs[0].source, "cron.d/alpha") == 0 &&
+          strcmp(a.jobs[1].source, "cron.d/alpha") == 0,
+          "all jobs carry their file name");
+    check(strcmp(b.jobs[0].source, "cron.d/beta") == 0,
+          "second file carries its own name");
+    check(a.jobs[0].tz_offset == 120 && a.jobs[1].tz_offset == 120,
+          "CRON_TZ is stored per job in file a");
+    check(b.jobs[0].tz_offset == -300,
+          "CRON_TZ is independent in file b");
+    check(cron_tz_offset(&a) == 120 && cron_tz_offset(&b) == -300,
+          "per-file CRON_TZ offsets differ");
+
+    /* parse() wrapper keeps an empty source and offset 0 */
+    const char *tc = "0 0 * * * echo c\n";
+    check(cron_parse_src(tc, (unsigned long)strlen(tc), &c, "") == 0 &&
+          c.jobs[0].source[0] == '\0' && c.jobs[0].tz_offset == 0,
+          "main crontab has no source label and no shift");
+    check(parse(tc, &c) == 0 && c.jobs[0].source[0] == '\0',
+          "cron_parse wrapper labels jobs with empty source");
+
+    /* the same RTC instant falls on different local times per file */
+    int y, mo, d, hh, mm;
+    cron_shift_minutes(2026, 12, 31, 23, 30, a.jobs[0].tz_offset,
+                       &y, &mo, &d, &hh, &mm);
+    check(cron_job_match(&a.jobs[0], mm, hh, d, mo,
+                         cron_weekday(d, mo, y)) == 1,
+          "file a job matches with its own +2 offset");
+    cron_shift_minutes(2026, 3, 1, 1, 0, b.jobs[0].tz_offset,
+                       &y, &mo, &d, &hh, &mm);
+    check(cron_job_match(&b.jobs[0], mm, hh, d, mo,
+                         cron_weekday(d, mo, y)) == 1,
+          "file b job matches with its own -5 offset");
+    check(cron_job_reboot(&a.jobs[1]) == 1, "@reboot flagged in named file");
+
+    /* bad CRON_TZ is still a parse error with the line number */
+    const char *bad = "CRON_TZ=Moon/Base\n0 0 * * * echo x\n";
+    check(cron_parse_src(bad, (unsigned long)strlen(bad), &c, "cron.d/bad")
+          != 0 && strstr(c.err, "CRON_TZ") != NULL && c.err_line == 1,
+          "invalid CRON_TZ in named file reports line 1");
+}
+
 int main(void)
 {
     test_parse_sample();
@@ -441,6 +505,7 @@ int main(void)
     test_names_and_percent();
     test_env_variables();
     test_cron_tz();
+    test_named_crontabs();
     printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

@@ -693,15 +693,35 @@ New Unix tools added by the Unix base:
   - recipes inside the active branch of `ifeq`/`ifneq`/`ifdef`/`ifndef` /
     `else` / `endif` between the rule line and its recipes;
   - inline recipes `target: deps ; command` on explicit and pattern rules.
-  Not supported: `define`/`endef`, `$(foreach)`, `$(origin)`, parallel jobs.
   Limits: function arguments and shell commands are cut at 255 bytes, shell
   output at 511 bytes, `$(shell)` uses one capture file at a time, order-only
-  prerequisites count in the same pool of 8 per target. The host test runs
-  104 checks (all previous cases plus `$(call)` with `$(0)`..`$(9)`, nested
-  calls and the depth limit, `$(eval)` defining a variable and a rule with an
-  inline recipe, `$(shell)` capture/CR/LF/status with a fake callback and a
-  real `/bin/sh` through popen, order-only rebuild rules and `$|`, missing
-  order-only error, pattern order-only, and conditional recipes).
+  prerequisites count in the same pool of 8 per target.
+
+  Lot 0.1.672 (issue #121) adds:
+  - multi-line `define NAME [op] ... endef` (operators `=`, `:=`, `?=`, `+=`,
+    also `define NAME:=` without a space): the body keeps tabs and blank lines
+    and joins lines with newlines; nested `define`/`endef` up to 4 levels;
+    `?=` keeps an existing variable, `+=` appends with a space (and expands
+    now on a simple variable), `:=` expands at definition; a `define` inside
+    a false conditional branch is skipped; missing `endef`, stray `endef`
+    and bad operators are errors; body limit 511 bytes;
+  - `$(foreach var,list,text)`: binds `var` to each word of `list`, expands
+    `text` for each word and joins the results with spaces; an existing
+    variable is restored afterwards and a loop variable that did not exist is
+    removed; an empty list gives an empty result; nesting works;
+  - `$(origin var)` returns `file` or `undefined`; `$(flavor var)` returns
+    `recursive`, `simple` or `undefined`;
+  - a standalone `$(...)` line (for example `$(foreach t,a b,$(eval $(call
+    RULE,$(t))))`) is removed when it expands to nothing or only whitespace,
+    so `define` templates can generate rules with tab recipes;
+  - recursive `$(OUTER)` expansion still expands `$(1)` (use `$$(1)` to keep
+    it literal when passing a template to `$(eval)`).
+  Not supported: parallel jobs, other `$(origin)` values (environment, command
+  line, override, automatic, default), `define` with a computed variable name.
+  The host test runs 130 checks (all previous cases plus define operators,
+  lazy and immediate bodies, nested define with eval, skipped define in a
+  false branch, define errors, `foreach` join/restore/empty/nested,
+  origin/flavor, and `foreach`+`call`+`eval` generating rules with recipes).
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
@@ -746,13 +766,24 @@ New Unix tools added by the Unix base:
   de ligne, et le journal garde l'heure CMOS. Limits: 24 jobs, 192 octets
   par commande, 8 Kio de crontab, 16 variables d'environnement (valeur 128
   octets max), pas de fuseaux nommes ni de regles d'heure d'ete (tzdata
-  absent). Host test: `tests/cxx/cron_test.c` (`make test-cxx`, 151 controles)
-  couvre le parsing, commentaires/variables/macros, noms de mois et jours,
-  `%`/`\%`, plages, listes, pas, dimanche 0/7, semantique
+  absent). Depuis 0.1.672 (issue #121), `crond` lit aussi les crontabs nommes
+  `/etc/cron.d/NAME` : chaque fichier est une table independante avec son
+  propre `CRON_TZ` (les jobs portent l'offset et la source de leur fichier),
+  les noms acceptes sont `[A-Za-z0-9_-]` sans point (fichiers caches, `~` et
+  `.bak` ignores), le journal et les erreurs portent le nom `cron.d/NAME`
+  (les lignes de `/etc/crontab` gardent leur format sans prefixe). Le
+  repertoire est relu a chaque changement de minute, donc un fichier ajoute,
+  modifie ou supprime est pris en compte sans redemarrer `crond` ; `@reboot`
+  tourne une seule fois par nom de source quand elle est chargee pour la
+  premiere fois. Limits: 8 fichiers au total (`/etc/crontab` inclus), 24 jobs
+  et 8 Kio par fichier. Host test: `tests/cxx/cron_test.c` (`make test-cxx`,
+  174 controles) couvre le parsing, commentaires/variables/macros, noms de
+  mois et jours, `%`/`\%`, plages, listes, pas, dimanche 0/7, semantique
   jour-du-mois/jour-de-semaine, dates de la semaine, `CRON_TZ` (formes
   valides/invalides, decalages +2 h, -5 h, +5:30, glissements de date et
-  correspondance sur la date decalee), erreurs avec numero de ligne et
-  limites de taille.
+  correspondance sur la date decalee), les noms de fichiers `/etc/cron.d`
+  valides/invalides, source et `CRON_TZ` propres a chaque fichier, erreurs
+  avec numero de ligne et limites de taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli

@@ -12,7 +12,14 @@
  *     stem), $| (order-only prerequisites);
  *   - functions: subst, patsubst, strip, findstring, filter, filter-out,
  *     sort, words, word, firstword, lastword, dir, notdir, suffix, basename,
- *     addprefix, addsuffix, join, wildcard, if, shell, call, eval;
+ *     addprefix, addsuffix, join, wildcard, if, shell, call, eval, foreach,
+ *     origin, flavor;
+ *   - multi-line variables `define NAME [op] ... endef` with the assignment
+ *     operators `=`, `:=`, `?=`, `+=`, nesting up to 4 (bodies keep tabs and
+ *     blank lines, joined by newlines); `$(foreach var,list,text)` binds var
+ *     to each word of list, expands text and joins the results with spaces;
+ *     `$(origin var)` returns file/undefined, `$(flavor var)` recursive/
+ *     simple/undefined;
  *   - $(shell command): captures stdout through the host shell callback
  *     (newlines become spaces, trailing newlines dropped); the exit status is
  *     kept in the .SHELLSTATUS variable;
@@ -31,8 +38,9 @@
  *     a leading '@' silences the echo, a leading '-' ignores the exit status;
  *   - dry-run (-n) prints commands without calling the executor.
  *
- * Not supported: define/endef, $(foreach), $(origin), parallel jobs,
- * timestamps at sub-second resolution.  Fixed static pools (no malloc, no libc).
+ * Not supported: $(origin) values other than file/undefined, $(foreach) over
+ * non-word lists, parallel jobs, timestamps at sub-second resolution.
+ * Fixed static pools (no malloc, no libc).
  *
  * SPDX-License-Identifier: MIT
  */
@@ -55,7 +63,7 @@
 #define MK_MAX_FUNC_ARGS 10
 #define MK_ARG_MAX       256
 #define MK_NAME_MAX      64
-#define MK_VAL_MAX       192
+#define MK_VAL_MAX       512
 #define MK_RECIPE_MAX    192
 #define MK_DEPS_JOIN     512
 #define MK_CMD_MAX       1024
@@ -234,6 +242,25 @@ static inline void mk_append_num(char *dst, int cap, int v)
         out[i] = tmp[n - 1 - i];
     out[n] = '\0';
     mk_append(dst, cap, out);
+}
+
+/* Append one line to a define body buffer (newline-separated). */
+static inline int mk_def_line(char *buf, int cap, int *len, const char *line)
+{
+    int n = *len;
+    if (n > 0) {
+        if (n >= cap - 1)
+            return -1;
+        buf[n++] = '\n';
+    }
+    for (int i = 0; line[i]; i++) {
+        if (n >= cap - 1)
+            return -1;
+        buf[n++] = line[i];
+    }
+    buf[n] = '\0';
+    *len = n;
+    return 0;
 }
 
 /* Trim in place (leading/trailing whitespace); returns pointer inside s. */
@@ -511,7 +538,8 @@ static inline int mk_is_func(const char *n)
            mk_streq(n, "addsuffix") || mk_streq(n, "join") ||
            mk_streq(n, "wildcard") || mk_streq(n, "if") ||
            mk_streq(n, "shell") || mk_streq(n, "call") ||
-           mk_streq(n, "eval");
+           mk_streq(n, "eval") || mk_streq(n, "foreach") ||
+           mk_streq(n, "origin") || mk_streq(n, "flavor");
 }
 
 static inline int mk_parse_inner(struct make_db *db, const char *text,
@@ -828,6 +856,19 @@ static inline int mk_eval_func(struct make_db *db, const char *fname,
         }
         db->call_depth--;
         return er;
+    } else if (mk_streq(fname, "origin") || mk_streq(fname, "flavor")) {
+        const char *nm = nargs > 0 ? args[0] : "";
+        struct mk_var *v = mk_find_var(db, nm);
+        if (mk_streq(fname, "origin")) {
+            mk_copy(res, cap, v ? "file" : "undefined");
+        } else if (!v) {
+            mk_copy(res, cap, "undefined");
+        } else {
+            mk_copy(res, cap, v->immediate ? "simple" : "recursive");
+        }
+    } else if (mk_streq(fname, "foreach")) {
+        /* handled directly in mk_expand (needs raw, unexpanded text) */
+        mk_copy(res, cap, "");
     } else if (mk_streq(fname, "eval")) {
         const char *text = nargs > 0 ? args[0] : "";
         if (db->eval_depth >= 4) {
@@ -1000,17 +1041,86 @@ static inline int mk_expand(struct make_db *db, const char *in, char *out,
                         rawargs[na - 1][al++] = ch;
                 }
                 rawargs[na - 1][al] = '\0';
-                char eargs[MK_MAX_FUNC_ARGS][MK_ARG_MAX];
-                for (int a = 0; a < na; a++) {
-                    char *argp = mk_trim(rawargs[a]);
-                    if (mk_expand(db, argp, eargs[a], (int)sizeof eargs[a],
-                                  at, lt, caret, depth + 1, line) != MAKE_OK)
+                char res[MK_DEPS_JOIN];
+                res[0] = '\0';
+                if (mk_streq(fname, "foreach")) {
+                    /* $(foreach var,list,text): text stays unexpanded until
+                     * each iteration binds var. */
+                    char vname[MK_NAME_MAX];
+                    if (mk_expand(db, mk_trim(rawargs[0]), vname,
+                                  (int)sizeof vname, at, lt, caret,
+                                  depth + 1, line) != MAKE_OK)
+                        return MAKE_ERR_SYNTAX;
+                    char *vp = mk_trim(vname);
+                    char list[MK_DEPS_JOIN];
+                    list[0] = '\0';
+                    if (na >= 2 &&
+                            mk_expand(db, mk_trim(rawargs[1]), list,
+                                      (int)sizeof list, at, lt, caret,
+                                      depth + 1, line) != MAKE_OK)
+                        return MAKE_ERR_SYNTAX;
+                    if (vp[0] != '\0' && na >= 3) {
+                        int oi = -1;
+                        for (int k = 0; k < db->var_count; k++)
+                            if (mk_streq(db->vars[k].name, vp)) {
+                                oi = k;
+                                break;
+                            }
+                        char oldval[MK_VAL_MAX];
+                        int oldimm = 0;
+                        if (oi >= 0) {
+                            mk_copy(oldval, (int)sizeof oldval,
+                                    db->vars[oi].value);
+                            oldimm = db->vars[oi].immediate;
+                        }
+                        const char *lp = list;
+                        char wd[MK_NAME_MAX];
+                        int first = 1;
+                        int ro = 0;
+                        while (mk_word_next(&lp, wd, (int)sizeof wd)) {
+                            mk_set_var(db, vp, wd, 1);
+                            char chunk[MK_DEPS_JOIN];
+                            if (mk_expand(db, rawargs[2], chunk,
+                                          (int)sizeof chunk, at, lt, caret,
+                                          depth + 1, line) != MAKE_OK)
+                                return MAKE_ERR_SYNTAX;
+                            if (!first) {
+                                if (ro < (int)sizeof res - 1)
+                                    res[ro++] = ' ';
+                            }
+                            for (int k = 0; chunk[k] && ro < (int)sizeof res - 1;
+                                 k++)
+                                res[ro++] = chunk[k];
+                            first = 0;
+                        }
+                        res[ro] = '\0';
+                        if (oi >= 0) {
+                            mk_copy(db->vars[oi].value,
+                                    (int)sizeof db->vars[oi].value, oldval);
+                            db->vars[oi].immediate = oldimm;
+                        } else {
+                            for (int k = 0; k < db->var_count; k++)
+                                if (mk_streq(db->vars[k].name, vp)) {
+                                    for (int e = k; e + 1 < db->var_count; e++)
+                                        db->vars[e] = db->vars[e + 1];
+                                    db->var_count--;
+                                    break;
+                                }
+                        }
+                    }
+                } else {
+                    char eargs[MK_MAX_FUNC_ARGS][MK_ARG_MAX];
+                    for (int a = 0; a < na; a++) {
+                        char *argp = mk_trim(rawargs[a]);
+                        if (mk_expand(db, argp, eargs[a], (int)sizeof eargs[a],
+                                      at, lt, caret, depth + 1, line) != MAKE_OK)
+                            return MAKE_ERR_SYNTAX;
+                    }
+                    if (mk_eval_func(db, fname, eargs, na, res,
+                                     (int)sizeof res, depth, line, at, lt,
+                                     caret) != MAKE_OK)
                         return MAKE_ERR_SYNTAX;
                 }
-                char res[MK_DEPS_JOIN];
-                if (mk_eval_func(db, fname, eargs, na, res, (int)sizeof res,
-                                 depth, line, at, lt, caret) != MAKE_OK)
-                    return MAKE_ERR_SYNTAX;
                 mk_append(out, cap, res);
                 o = 0;
                 while (out[o])
@@ -1323,6 +1433,12 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
     int cur_pat = -1;
     struct mk_cond cond[MK_MAX_CONDS];
     int cd = 0;
+    int def_open = 0, def_skip = 0, def_depth = 0, deflen = 0;
+    char defbuf[MK_VAL_MAX];
+    char defname[MK_NAME_MAX], defop[4];
+    defbuf[0] = '\0';
+    defname[0] = '\0';
+    defop[0] = '='; defop[1] = '\0';
 
     for (;;) {
         char phys[520];
@@ -1331,6 +1447,96 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             break;
         int line = cur.line;
         int active = cd == 0 ? 1 : cond[cd - 1].active;
+        if (def_open || def_skip) {
+            if (r < 0) {
+                mk_seterr(db, line, "line too long");
+                return MAKE_ERR_SYNTAX;
+            }
+            char tdb[520];
+            mk_copy(tdb, (int)sizeof tdb, phys);
+            char *tq = mk_trim(tdb);
+            int inner_def = 0, is_end = 0;
+            if (phys[0] != '\t') {
+                if (mk_streq(tq, "endef"))
+                    is_end = 1;
+                else if (mk_streq(tq, "define") || mk_starts(tq, "define ") ||
+                         mk_starts(tq, "define\t"))
+                    inner_def = 1;
+            }
+            if (inner_def) {
+                def_depth++;
+                if (def_open && mk_def_line(defbuf, (int)sizeof defbuf,
+                                            &deflen, phys) != 0) {
+                    mk_seterr(db, line, "define body too long");
+                    return MAKE_ERR_SYNTAX;
+                }
+                continue;
+            }
+            if (is_end) {
+                def_depth--;
+                if (def_depth > 0) {
+                    if (def_open && mk_def_line(defbuf, (int)sizeof defbuf,
+                                                &deflen, phys) != 0) {
+                        mk_seterr(db, line, "define body too long");
+                        return MAKE_ERR_SYNTAX;
+                    }
+                    continue;
+                }
+                if (def_open) {
+                    struct mk_var *v = mk_find_var(db, defname);
+                    int skip = mk_streq(defop, "?=") && v != 0;
+                    if (!skip) {
+                        if (v == 0) {
+                            if (db->var_count >= MK_MAX_VARS) {
+                                mk_seterr(db, line, "too many variables");
+                                return MAKE_ERR_SYNTAX;
+                            }
+                            v = &db->vars[db->var_count++];
+                            mk_copy(v->name, (int)sizeof v->name, defname);
+                            v->value[0] = '\0';
+                            v->immediate = 0;
+                        }
+                        if (mk_streq(defop, ":=")) {
+                            char tmp[MK_VAL_MAX];
+                            if (mk_expand(db, defbuf, tmp, (int)sizeof tmp,
+                                          0, 0, 0, 0, line) != MAKE_OK)
+                                return MAKE_ERR_SYNTAX;
+                            mk_copy(v->value, (int)sizeof v->value, tmp);
+                            v->immediate = 1;
+                        } else if (mk_streq(defop, "+=")) {
+                            if (v->immediate) {
+                                char tmp[MK_VAL_MAX];
+                                if (mk_expand(db, defbuf, tmp, (int)sizeof tmp,
+                                              0, 0, 0, 0, line) != MAKE_OK)
+                                    return MAKE_ERR_SYNTAX;
+                                if (v->value[0] != '\0')
+                                    mk_append(v->value, (int)sizeof v->value, " ");
+                                mk_append(v->value, (int)sizeof v->value, tmp);
+                            } else {
+                                if (v->value[0] != '\0')
+                                    mk_append(v->value, (int)sizeof v->value, " ");
+                                mk_append(v->value, (int)sizeof v->value, defbuf);
+                            }
+                        } else {
+                            mk_copy(v->value, (int)sizeof v->value, defbuf);
+                            v->immediate = 0;
+                        }
+                    }
+                }
+                def_open = 0;
+                def_skip = 0;
+                def_depth = 0;
+                deflen = 0;
+                defbuf[0] = '\0';
+                continue;
+            }
+            if (def_open && mk_def_line(defbuf, (int)sizeof defbuf,
+                                        &deflen, phys) != 0) {
+                mk_seterr(db, line, "define body too long");
+                return MAKE_ERR_SYNTAX;
+            }
+            continue;
+        }
         if (r < 0) {
             if (active) {
                 mk_seterr(db, line, "line too long");
@@ -1433,6 +1639,76 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
         char *p = mk_trim(logical);
         if (*p == '\0')
             continue;
+
+        /* define NAME [op] ... endef (also skipped inside false branches) */
+        if (mk_streq(p, "define") || mk_starts(p, "define ") ||
+                mk_starts(p, "define\t")) {
+            if (!active) {
+                def_skip = 1;
+                def_depth = 1;
+                continue;
+            }
+            char hdr[MK_NAME_MAX + 8];
+            mk_copy(hdr, (int)sizeof hdr, p + 6);
+            char *hs = mk_trim(hdr);
+            char *sp = hs;
+            while (*sp && !mk_isspace(*sp))
+                sp++;
+            if (*hs == '\0') {
+                mk_seterr(db, line, "missing variable name");
+                return MAKE_ERR_SYNTAX;
+            }
+            if (*sp)
+                *sp++ = '\0';
+            char *rest = mk_trim(sp);
+            char op[4];
+            op[0] = '='; op[1] = '\0';
+            if (rest[0] == '\0') {
+                /* allow `define NAME :=` and `define NAME:=` */
+                int nl = 0;
+                while (hs[nl])
+                    nl++;
+                if (nl >= 2 && (mk_streq(hs + nl - 2, ":=") ||
+                                mk_streq(hs + nl - 2, "?=") ||
+                                mk_streq(hs + nl - 2, "+="))) {
+                    op[0] = hs[nl - 2]; op[1] = '='; op[2] = '\0';
+                    hs[nl - 2] = '\0';
+                } else if (nl >= 1 && hs[nl - 1] == '=') {
+                    hs[nl - 1] = '\0';
+                }
+            } else if (mk_streq(rest, ":=") || mk_streq(rest, "?=") ||
+                       mk_streq(rest, "+=") || mk_streq(rest, "=")) {
+                mk_copy(op, (int)sizeof op, rest);
+            } else {
+                mk_seterr(db, line, "bad define syntax");
+                return MAKE_ERR_SYNTAX;
+            }
+            if (hs[0] == '\0') {
+                mk_seterr(db, line, "missing variable name");
+                return MAKE_ERR_SYNTAX;
+            }
+            for (int k = 0; hs[k]; k++) {
+                if (mk_isspace(hs[k])) {
+                    mk_seterr(db, line, "invalid variable name");
+                    return MAKE_ERR_SYNTAX;
+                }
+            }
+            mk_copy(defname, (int)sizeof defname, hs);
+            mk_copy(defop, (int)sizeof defop, op);
+            defbuf[0] = '\0';
+            deflen = 0;
+            def_open = 1;
+            def_skip = 0;
+            def_depth = 1;
+            continue;
+        }
+        if (mk_streq(p, "endef")) {
+            if (active) {
+                mk_seterr(db, line, "endef without define");
+                return MAKE_ERR_SYNTAX;
+            }
+            continue;
+        }
 
         /* conditional directives */
         {
@@ -1537,9 +1813,9 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
             }
         }
 
-        /* standalone $(eval ...) / ${eval ...} line: expands and disappears */
-        if ((mk_starts(p, "$(eval ") || mk_starts(p, "${eval ")) &&
-                p[0] == '$') {
+        /* standalone $(...) / ${...} line (eval, foreach of eval...): when it
+         * expands to nothing or only whitespace, the line disappears. */
+        if (p[0] == '$' && (p[1] == '(' || p[1] == '{')) {
             int open = p[1];
             int close = open == '(' ? ')' : '}';
             int d = 0, last = -1;
@@ -1560,7 +1836,9 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
                 if (mk_expand(db, p, tmp, (int)sizeof tmp, 0, 0, 0, 0,
                               line) != MAKE_OK)
                     return MAKE_ERR_SYNTAX;
-                continue;
+                char *tp = mk_trim(tmp);
+                if (*tp == '\0')
+                    continue;
             }
         }
 
@@ -1871,6 +2149,10 @@ static inline int mk_parse_inner(struct make_db *db, const char *text,
     }
     if (cd != 0) {
         mk_seterr(db, cur.line, "missing endif");
+        return MAKE_ERR_SYNTAX;
+    }
+    if (def_open || def_skip) {
+        mk_seterr(db, cur.line, "missing endef");
         return MAKE_ERR_SYNTAX;
     }
     return MAKE_OK;
