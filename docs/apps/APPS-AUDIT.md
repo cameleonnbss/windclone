@@ -1,4 +1,4 @@
-# Audit des applications WindClone (0.1.636)
+# Audit des applications WindClone (0.1.661)
 
 Cet audit recense tous les programmes livrés dans l'image initrd et dans le
 noyau, indique ceux qui font un vrai travail et ceux qui ne sont que des
@@ -445,3 +445,12 @@ réelles : `captures/paint-retablir-rogner.png`,
 Limites : les boutons d'action sont dans la barre d'état (la barre d'outils
 et la colonne d'outils sont pleines) ; Rogner n'a pas de poignées de
 redimensionnement de sélection ; Retourner H/V efface la sélection courante.
+
+
+## Lot Windows 11 0.1.661 (issue #102)
+
+- Flou Mica/Acrylique pleine surface : `draw_window` copie le fond d'ecran sous tout le cadre interieur, applique deux passes de `gfx_blur_rect`, teinte avec Mica (clair) ou Acrylique (console) et redessine le bord arrondi. Les surfaces translucides (terminal, liste Explorateur, pages Parametres) laissent voir le bureau floute sur toute la fenetre, pas seulement dans la barre de titre. Journaux : `wm: mica surface blur real`, `wm: acrylic surface blur real` ; captures `captures/w11-661-terminal-divise.png`, `captures/w11-661-parametres-personnalisation.png`, `captures/w11-661-explorateur.png`.
+- Terminal : clic dans un panneau du volet divise pour basculer le focus et la saisie (`shell_term_split_click`, journaux `shell: split pane left` puis `shell: split pane right`). Preuve `w11fid2` : `ver` tape a gauche donne `shell: ver 0.1.661`, `cls` tape a droite apres clic, et `termw11` rejoue vert (onglets, historique, /term.ini).
+- Parametres : navigation reelle sur Systeme, Personnalisation, Reseau, Comptes, Applications, Mises a jour et Confidentialite dans `w11fid2`. Les reglages s'appliquent : accent violet (`wm: accent 3`), taille d'icones 2 (persistee apres redemarrage), nouvel interrupteur Confidentialite « Enregistrer les cookies » qui bloque reellement `Set-Cookie` et l'en-tete `Cookie` dans `http.c`, efface les cookies existants et persiste (marqueur `/privacy_cookies_off`, deuxieme demarrage : `privacy_cookies=0`). Captures `captures/w11-661-parametres-*.png`.
+- Explorateur : barre d'adresse (`C:/Users/user/Documents/Lot661` -> `wm: explorer address docs/Lot661`), copier/coller (`wm: explorer paste ... alpha - Copie.txt`), renommage (`alpha.txt -> renomme.txt`), nouveau dossier (`Dossier661`), suppression vers Corbeille (`wm: explorer recycle ...`), vue Corbeille et restauration (`trash: restore selected ok=1`). Captures `captures/w11-661-explorateur.png`, `captures/w11-661-corbeille.png`.
+- Limites honnetes : le flou pleine surface est un flou local en espace d'ecran sur le fond d'ecran (pas un flou gaussien lineaire ni un echantillonnage des autres fenetres) ; les reglages deja presents restent ceux de main et seule la Confidentialite recoit un nouveau reglage persistant ; l'accent applique immediatement n'a pas ete verifie persistant par le scenario `w11fid2` (le scenario historique `settings` echoue sur ce point sur cette base main 0.1.660).

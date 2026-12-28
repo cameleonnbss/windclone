@@ -163,6 +163,7 @@ static struct surface term;           /* the shell's own window (active tab) */
 static struct surface term_bank[TERM_TAB_MAX];
 static struct surface term_other;          /* second split pane when open */
 static int  term_split_open;
+static int  term_split_left_active;        /* 1 when the left pane owns input */
 static char term_titles[TERM_TAB_MAX][48];
 static int  term_profiles[TERM_TAB_MAX];   /* 0 cmd, 1 powershell, 2 custom */
 static int  term_tab_count = 1;
@@ -569,6 +570,7 @@ static void term_split_reset(void)
     if (!term_split_open) return;
     term = term_other;
     term_split_open = 0;
+    term_split_left_active = 0;
     input_len = 0; input_pos = 0; input[0] = '\0';
     hist_pos = -1;
     sel_active = 0; sel_drag = 0;
@@ -674,6 +676,27 @@ int shell_term_copy(void)
 
 int shell_term_split_open(void) { return term_split_open; }
 
+int shell_term_split_click(int mx, int my, int x, int y, int width)
+{
+    if (!term_split_open) return 0;
+    if (width < 120) width = 120;
+    if (my < y || my >= y + SHELL_ROWS * LINE_H + LINE_H + 8) return 0;
+    int half = (width - 12) / 2;
+    int want_left = mx < x + half + 6;
+    if (want_left == term_split_left_active) return 0;
+    struct surface tmp = term;
+    term = term_other;
+    term_other = tmp;
+    term_split_left_active = want_left;
+    input_len = 0; input_pos = 0; input[0] = '\0';
+    hist_pos = -1;
+    sel_active = 0; sel_drag = 0;
+    term.dirty = 1;
+    term_other.dirty = 1;
+    serial_write(want_left ? "shell: split pane left\n" : "shell: split pane right\n");
+    return 1;
+}
+
 void shell_term_split_toggle(void)
 {
     if (!term_split_open) {
@@ -686,6 +709,7 @@ void shell_term_split_toggle(void)
         hist_pos = -1;
         sel_active = 0; sel_drag = 0;
         term_split_open = 1;
+        term_split_left_active = 0;
         term.dirty = 1;
         serial_write("shell: split open\n");
     } else {
@@ -15771,12 +15795,15 @@ void shell_draw(int x, int y, int width)
         int half = (width - 12) / 2;
         int right_x = x + half + 12;
         int right_w = width - half - 12;
-        surf_draw(&term_other, x, y, half, SHELL_ROWS * LINE_H + 4);
-        shell_draw_prompt(x, y, 0);
+        int left_active = term_split_left_active;
+        const struct surface *ls = left_active ? &term : &term_other;
+        const struct surface *rs = left_active ? &term_other : &term;
+        surf_draw(ls, x, y, half, SHELL_ROWS * LINE_H + 4);
+        shell_draw_prompt(x, y, left_active ? 1 : 0);
         gfx_fill(x + half + 5, y, 2, SHELL_ROWS * LINE_H + LINE_H + 4,
                  gfx_rgb(0x60, 0xCD, 0xFF));
-        surf_draw(&term, right_x, y, right_w, SHELL_ROWS * LINE_H + 4);
-        shell_draw_prompt(right_x, y, 1);
+        surf_draw(rs, right_x, y, right_w, SHELL_ROWS * LINE_H + 4);
+        shell_draw_prompt(right_x, y, left_active ? 0 : 1);
         return;
     }
     surf_draw(&term, x, y, width, SHELL_ROWS * LINE_H + 4);

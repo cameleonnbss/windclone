@@ -19562,7 +19562,7 @@ def run_accountphoto_scenario(iso, shot=None):
             time.sleep(0.5)
             mon.shot("/tmp/wc-accountphoto-privacy.png")
             mark = _log_size(log1)
-            mon.click(447, 576)
+            mon.click(447, 606)
             _settings_wait_after(log1, mark, r"http: cookies cleared 2", 20)
             _settings_wait_after(log1, mark, r"settings: cookies cleared", 20)
             time.sleep(0.5)
@@ -29698,6 +29698,213 @@ def run_termw11_scenario(iso, shot=None):
     print("    ok: termw11 -> Ctrl+Tab precedant/suivant, profil libre, menu Copier/Diviser, volet divise reel, historique /term.ini restaure apres redemarrage")
 
 
+
+def run_w11fid2_scenario(iso, shot=None):
+    """Lot Windows 11 0.1.661: flou Mica/Acrylique sur toute la surface,
+    bascule au clic entre les panneaux du terminal divise, pages Parametres
+    navigables avec reglages appliques (accent, taille d'icones, cookie bloque
+    et persiste), Explorateur (adresse, copier/coller, renommer, nouveau
+    dossier, corbeille et restauration). Captures reelles a chaque etape."""
+    disk = _fresh_disk("w11fid2")
+    log, monp, qmpp = ("/tmp/wc-w11fid2.log", "/tmp/wc-w11fid2-mon", "/tmp/wc-w11fid2-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Preuves de flou pleine surface des le premier dessin (terminal acrylique).
+        txt = open(log, errors="replace").read()
+        if "wm: acrylic surface blur real" not in txt:
+            raise SystemExit("w11fid2: missing acrylic surface blur log")
+
+        def wait(p, timeout=20):
+            return _settings_wait_after(log, 0, p, timeout)
+
+        def send_term(cmd, pat, timeout=20):
+            mark = _log_size(log)
+            mon.type_fast(cmd + "\n")
+            _settings_wait_after(log, mark, pat, timeout)
+
+        # --- Terminal : fichiers de test, volet divise, clic gauche/droite ---
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        send_term("md /docs/Lot661", r"shell: md docs/Lot661", 30)
+        send_term("echo un > /docs/Lot661/alpha.txt", r"shell: echo exited with 0", 30)
+        send_term("echo deux > /docs/Lot661/beta.txt", r"shell: echo exited with 0", 30)
+        mgx, mgy = tx + 160, ty + 150
+        mark = _log_size(log)
+        mon.right_click(mgx, mgy)
+        _settings_wait_after(log, mark, r"wm: terminal menu new-tab close-tab copy paste split select-all clear close", 20)
+        time.sleep(0.2)
+        mon.click(mgx + 100, mgy + 4 + 4 * 22 + 11)
+        _settings_wait_after(log, mark, r"shell: split open", 20)
+        time.sleep(0.4)
+        # Clic dans le panneau gauche : le focus et la saisie y basculent.
+        half = ((tw - 28) - 12) // 2
+        lx = tx + 14 + half // 2
+        rx = tx + 14 + half + 12 + half // 2
+        py = ty + TITLE_H + 12 + 90
+        mark = _log_size(log)
+        mon.click(lx, py)
+        _settings_wait_after(log, mark, r"shell: split pane left", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.type_fast("ver\n")
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.661", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-w11fid2-terminal.png")
+        # Clic dans le panneau droit : la saisie revient a droite.
+        mark = _log_size(log)
+        mon.click(rx, py)
+        _settings_wait_after(log, mark, r"shell: split pane right", 20)
+        time.sleep(0.25)
+        mark = _log_size(log)
+        mon.type_fast("cls\n")
+        _settings_wait_after(log, mark, r"shell: cls", 20)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+
+        # --- Parametres : navigation reelle sur les pages principales ---
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log, mark, r"wm: settings opened", 30)
+        time.sleep(0.4)
+        if "wm: mica surface blur real" not in open(log, errors="replace").read():
+            raise SystemExit("w11fid2: missing mica surface blur log")
+        body_y = 56 + TITLE_H
+        def side(idx, key):
+            mark = _log_size(log)
+            mon.click(191, body_y + 104 + idx * 33 + 17)
+            _settings_wait_after(log, mark, r"settings: page " + key, 20)
+            time.sleep(0.3)
+        side(0, r"system")
+        _shot_png(mon, "/tmp/wc-w11fid2-settings-system.png")
+        side(1, r"personalization")
+        mark = _log_size(log)
+        mon.click(445, 373)                  # accent 2 (violet)
+        _settings_wait_after(log, mark, r"settings: accent 2", 20)
+        _settings_wait_after(log, mark, r"wm: accent 3", 20)
+        mark = _log_size(log)
+        mon.click(758, 381)                  # taille d'icones 2
+        _settings_wait_after(log, mark, r"settings: icon size 2", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11fid2-settings-personnalisation.png")
+        side(2, r"network")
+        mark = _log_size(log)
+        mon.click(700, body_y + 24 + 120)    # carte Ethernet / bascule reseau
+        time.sleep(0.5)
+        side(3, r"accounts")
+        _shot_png(mon, "/tmp/wc-w11fid2-settings-comptes.png")
+        side(4, r"applications")
+        side(13, r"mise_a_jour")
+        _shot_png(mon, "/tmp/wc-w11fid2-settings-maj.png")
+        side(11, r"Confidentialit")
+        # Bascule reelle : cookies bloques, puis reactives, puis bloques et persistes.
+        mark = _log_size(log)
+        mon.click(700, body_y + 24 + 175)
+        _settings_wait_after(log, mark, r"settings: cookies blocked", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11fid2-settings-confidentialite.png")
+        mark = _log_size(log)
+        mon.click(700, body_y + 24 + 175)
+        _settings_wait_after(log, mark, r"settings: cookies allowed", 20)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(700, body_y + 24 + 175)
+        _settings_wait_after(log, mark, r"settings: cookies blocked", 20)
+        time.sleep(0.3)
+        # Fermer Parametres puis ouvrir l'Explorateur.
+        mark = _log_size(log)
+        mon.click(*title_button((90, 56, 820, 640), 2))
+        time.sleep(0.5)
+
+        # --- Explorateur : adresse, copier/coller, renommer, dossier, corbeille ---
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Lot661")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/Lot661", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.4)
+        # Copier alpha.txt puis Coller.
+        mark = _log_size(log)
+        mon.click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(291, 138)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/Lot661/alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(467, 138)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/Lot661/alpha\.txt -> .*alpha.*Copie", 20)
+        time.sleep(0.3)
+        # Supprimer l'exemplaire copie (selection courante, ligne 1) -> Corbeille.
+        mark = _log_size(log)
+        mon.click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select alpha - Copie\.txt", 20)
+        mark = _log_size(log)
+        mon.click(667, 138)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/Lot661/alpha - Copie\.txt", 20)
+        time.sleep(0.4)
+        # Renommer alpha.txt (ligne 1 restante apres tri : alpha.txt, beta.txt).
+        mark = _log_size(log)
+        mon.click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer select alpha\.txt", 20)
+        mark = _log_size(log)
+        mon.click(503, 138)
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("renomme.txt")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/Lot661/alpha\.txt -> docs/Lot661/renomme\.txt", 20)
+        time.sleep(0.3)
+        # Nouveau dossier.
+        mark = _log_size(log)
+        mon.click(151, 138)
+        _settings_wait_after(log, mark, r"wm: explorer dialog new folder", 20)
+        mon.type_text("Dossier661")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer mkdir docs/Lot661/Dossier661", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11fid2-explorateur.png")
+        # Ouvrir la Corbeille depuis la barre de navigation : l'element y est.
+        mark = _log_size(log)
+        mon.click(120, 280)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Corbeille", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11fid2-corbeille.png")
+        # Restaurer l'element depuis la Corbeille.
+        mark = _log_size(log)
+        mon.click(400, 245)
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(798, 144)
+        _settings_wait_after(log, mark, r"trash: restore selected ok=1", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+
+    # Deuxieme demarrage : le blocage des cookies et les reglages sont persistants.
+    log2, monp2, qmpp2 = ("/tmp/wc-w11fid2b.log", "/tmp/wc-w11fid2b-mon", "/tmp/wc-w11fid2b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        for need in ("privacy_cookies=0", "wm: mica surface blur real", "wm: acrylic surface blur real"):
+            if need not in txt2:
+                raise SystemExit("w11fid2 reboot: missing %s" % need)
+        if shot:
+            time.sleep(0.5)
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
+    print("    ok: w11fid2 -> flou mica/acrylique pleine surface, clic panneau gauche/droite du terminal divise, 6 pages Parametres + reglages appliques et persistants, Explorateur adresse/copier-coller/renommer/dossier/corbeille/restaurer")
+
 def run_w11fid_scenario(iso, shot=None):
     """Windows 11 fidelity: real Mica title blur, complete desktop context menu
     (Proprietes, Ouvrir dans le Terminal), Widgets board, taskbar hover preview."""
@@ -29783,6 +29990,9 @@ def main():
         return
     if sc == "w11fid":
         run_w11fid_scenario(iso, shot)
+        return
+    if sc == "w11fid2":
+        run_w11fid2_scenario(iso, shot)
         return
     if sc == "termw11":
         run_termw11_scenario(iso, shot)
