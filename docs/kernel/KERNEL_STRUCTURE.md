@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.691)
+# Structure du noyau WindClone (0.1.697)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
