@@ -187,10 +187,95 @@ static int make_stat(void *ctx, const char *path, long long *mtime, int *exists)
     return 0;
 }
 
-/* Async job slots for the parallel scheduler (-j N, -k). */
+/* Async job slots and shared job tokens (-j N, -k, recursive make). */
 struct make_jobs {
     long pids[MK_MAX_JOBS];
+    char pool[64];          /* jobserver directory, empty when serial */
+    int tokens;             /* tokens in the shared pool (parent budget) */
+    int held[MK_MAX_JOBS];  /* token indices acquired by this make */
+    int nheld;
+    int owner;              /* 1 when this make created the pool */
 };
+
+static void make_token_path(struct make_jobs *js, int idx, char *out, int cap)
+{
+    out[0] = '\0';
+    mk_append(out, cap, js->pool);
+    mk_append(out, cap, "/t");
+    mk_append_num(out, cap, idx);
+}
+
+static int make_token_acquire(void *ctx)
+{
+    struct make_jobs *js = (struct make_jobs *)ctx;
+    if (!js->pool[0])
+        return 0;
+    for (int i = 0; i < js->tokens; i++) {
+        char path[80];
+        make_token_path(js, i, path, (int)sizeof path);
+        long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_EXCL);
+        if (fd >= 0) {
+            wc_close(fd);
+            if (js->nheld < MK_MAX_JOBS)
+                js->held[js->nheld++] = i;
+            return 0;
+        }
+    }
+    return 1; /* all tokens held by other make processes */
+}
+
+static void make_token_release(void *ctx)
+{
+    struct make_jobs *js = (struct make_jobs *)ctx;
+    if (!js->pool[0] || js->nheld <= 0)
+        return;
+    int idx = js->held[--js->nheld];
+    char path[80];
+    make_token_path(js, idx, path, (int)sizeof path);
+    (void)wc_unlink(path);
+}
+
+static void make_idle(void *ctx)
+{
+    (void)ctx;
+    (void)wc_sleep(10);
+}
+
+static void make_pool_cleanup(struct make_jobs *js)
+{
+    if (!js->pool[0])
+        return;
+    for (int i = 0; i < js->tokens; i++) {
+        char path[80];
+        make_token_path(js, i, path, (int)sizeof path);
+        (void)wc_unlink(path);
+    }
+    if (js->owner)
+        (void)wc_rmdir(js->pool);
+    js->pool[0] = '\0';
+}
+
+static int make_pool_create(struct make_jobs *js, int jobs)
+{
+    long pid = wc_getpid();
+    for (int try = 0; try < 4; try++) {
+        js->pool[0] = '\0';
+        mk_append(js->pool, (int)sizeof js->pool, "/tmp/.make-js-");
+        mk_append_num(js->pool, (int)sizeof js->pool, (int)(pid & 0x7fffffff));
+        if (try > 0) {
+            mk_append(js->pool, (int)sizeof js->pool, "-");
+            mk_append_num(js->pool, (int)sizeof js->pool, try);
+        }
+        if (wc_mkdir(js->pool, 0700) == 0) {
+            js->tokens = jobs;
+            js->owner = 1;
+            js->nheld = 0;
+            return 0;
+        }
+    }
+    js->pool[0] = '\0';
+    return -1;
+}
 
 static void job_path(int slot, char *out, int cap)
 {
@@ -325,6 +410,7 @@ void _start(int argc, char **argv)
     const char *makefile = "Makefile";
     int dry_run = 0;
     int jobs = 1;
+    int jobs_set = 0;
     int keep_going = 0;
     const char *goals[MK_MAX_TARGETS];
     int ngoals = 0;
@@ -368,6 +454,7 @@ void _start(int argc, char **argv)
                         }
                         jobs = jn > MK_MAX_JOBS ? MK_MAX_JOBS : jn;
                     }
+                    jobs_set = 1;
                     break;
                 } else if (c == 'f') {
                     const char *val = a[k + 1] != '\0' ? &a[k + 1] : NULL;
@@ -422,6 +509,51 @@ void _start(int argc, char **argv)
     static struct make_jobs jobs_ctx;
     for (int s = 0; s < MK_MAX_JOBS; s++)
         jobs_ctx.pids[s] = 0;
+    jobs_ctx.pool[0] = '\0';
+    jobs_ctx.tokens = 0;
+    jobs_ctx.nheld = 0;
+    jobs_ctx.owner = 0;
+    int eff_jobs = jobs;
+
+    /* Recursive make budget: inherit the parent jobserver from MAKEFLAGS when
+     * it points to an existing pool; otherwise create a pool for -j > 1. */
+    char flags[256];
+    int env_jobs = 0;
+    char env_pool[64];
+    env_pool[0] = '\0';
+    if (wc_getenv("MAKEFLAGS", flags, (unsigned long)sizeof flags) == 0) {
+        (void)mk_makeflags_parse(flags, &env_jobs, env_pool,
+                                 (int)sizeof env_pool);
+    }
+    struct wc_stat jst;
+    int env_ok = env_jobs >= 2 && env_pool[0] &&
+                 wc_stat(env_pool, &jst) == 0;
+    if (env_ok) {
+        int plen = 0;
+        while (env_pool[plen] && plen < (int)sizeof jobs_ctx.pool - 1) {
+            jobs_ctx.pool[plen] = env_pool[plen];
+            plen++;
+        }
+        jobs_ctx.pool[plen] = '\0';
+        jobs_ctx.tokens = env_jobs > MK_MAX_JOBS ? MK_MAX_JOBS : env_jobs;
+        jobs_ctx.owner = 0;
+        eff_jobs = mk_inherit_jobs(env_jobs, jobs, jobs_set);
+        if (eff_jobs > MK_MAX_JOBS)
+            eff_jobs = MK_MAX_JOBS;
+    } else if (jobs > 1 && !dry_run) {
+        if (make_pool_create(&jobs_ctx, jobs) != 0)
+            eff_jobs = jobs; /* no pool: still local worker limit */
+        else
+            eff_jobs = jobs;
+    }
+    char export_flags[256];
+    export_flags[0] = '\0';
+    if (jobs_ctx.pool[0]) {
+        mk_makeflags_put(export_flags, (int)sizeof export_flags,
+                         jobs_ctx.tokens, jobs_ctx.pool);
+        (void)wc_setenv("MAKEFLAGS", export_flags);
+    }
+
     struct make_io io;
     io.ctx = &jobs_ctx;
     io.stat_fn = make_stat;
@@ -429,12 +561,18 @@ void _start(int argc, char **argv)
     io.out_fn = make_out;
     io.err_fn = make_errout;
     io.dry_run = dry_run;
-    io.job_limit = jobs;
+    io.job_limit = eff_jobs;
     io.keep_going = keep_going;
     io.job_start_fn = make_job_start;
     io.job_wait_fn = make_job_wait;
     io.job_abort_fn = make_job_abort;
+    if (jobs_ctx.pool[0]) {
+        io.token_acquire_fn = make_token_acquire;
+        io.token_release_fn = make_token_release;
+        io.idle_fn = make_idle;
+    }
 
     int r = mk_run(&db, &io, goals, ngoals);
+    make_pool_cleanup(&jobs_ctx);
     wc_exit(r == MAKE_OK ? 0 : 1);
 }

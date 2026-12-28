@@ -608,8 +608,11 @@ New Unix tools added by the Unix base:
   engine`, code 2) car le projet n'a ni moteur bzip2 ni moteur xz. Extraction :
   uid/gid restaures au mieux par `wc_chown` (root reussit, un appelant non
   privilegie garde son proprietaire) ; `mtime` est stocke dans l'en-tete mais
-  **pas** restaure : le noyau n'a pas encore d'appel utime/utimensat (suivi
-  par l'issue #107). Preuve hote reelle : `build/tar_host_bin` (tar.c compile
+  **pas** restaure : verifie a nouveau en 0.1.675, le noyau n'expose ni
+  `utimensat` ni `futimens` (ni `utime`) dans `src/kernel` ; l'issue #107
+  (metadonnees par descripteur et horodatage reel) reste ouverte, donc
+  l'extraction laisse le mtime courant et la restauration sera branchee sur
+  ces appels quand ils existeront. Preuve hote reelle : `build/tar_host_bin` (tar.c compile
   en `-DWC_HOST`) et `tests/host/tar_tests.sh` (32 controles : aller-retour
   texte + binaire 0..255, repertoire, lien symbolique, mode, `-czf`/`-tzf`/
   `-xzf`, auto-detection, tubes `-f -`, gzip corrompu refuse, `-j` refuse).
@@ -746,14 +749,44 @@ New Unix tools added by the Unix base:
     same scheduler with one job at a time;
   - `-n` dry-run and the synchronous host callbacks keep the serial path.
   Limits: at most 8 jobs, at most 8 temp files `/tmp/.make-job0..7`, target
-  output block 1024 bytes (extra output is dropped), no job server/recursive
-  make coordinated `-j`, no `--output-sync` option (grouping is always on for
-  `-j`/`-k`).  The host test runs 156 checks: 26 new checks with slow targets
-  (sleep 0.20) cover `-j2`/`-j3` concurrency bound and speed-up, per-target
-  grouped output (including echoed commands), dependency order before the
-  dependent recipe, clean kill of a sibling on error, `-k` independent
-  continuation and dependant failure, `-j1 -k`, parallel cycle detection and
-  the up-to-date message.
+  output block 1024 bytes (extra output is dropped), no `--output-sync`
+  option (grouping is always on for `-j`/`-k`).  The host test runs 156
+  checks up to 0.1.674: 26 new checks with slow targets (sleep 0.20) cover
+  `-j2`/`-j3` concurrency bound and speed-up, per-target grouped output
+  (including echoed commands), dependency order before the dependent recipe,
+  clean kill of a sibling on error, `-k` independent continuation and
+  dependant failure, `-j1 -k`, parallel cycle detection and the up-to-date
+  message.
+
+  Lot 0.1.675 (issue #125) adds:
+  - `$(MAKE)`: predefined recursive variable equal to `make`, overridable in
+    the makefile (`MAKE = gmake`) and expanded in recipes like any variable;
+  - recursive `-j` coordination: a root `make -j N` (N > 1) creates a shared
+    token pool directory `/tmp/.make-js-PID` with N token files and exports
+    `MAKEFLAGS="-jN --jobserver-auth=/tmp/.make-js-PID"` to every recipe
+    shell.  A command takes one token (`O_CREAT|O_EXCL`, non-blocking) before
+    it starts and releases it (unlink) when it finishes; if all tokens are
+    held by another make, the scheduler keeps its local jobs running, calls
+    `wc_sleep(10)` when none runs locally and retries;
+  - a recursive `$(MAKE)` inherits the parent pool and budget from `MAKEFLAGS`:
+    it does not create a new pool, uses the parent's N tokens (so it never
+    adds N more jobs), and an explicit child `-j M` is capped: `M < N` keeps M,
+    `M > N` or no `-j` uses N; a child `-j1` stays serial and its own command
+    is covered by the parent token it occupies.  A root make with `-j > 1`
+    starts a fresh pool; serial `-j1` without `-j` does not use tokens;
+  - tokens and children are released on abort/error, and the root make
+    removes its token files and pool directory before exiting; `-n` creates no
+    pool.
+  Limits: 8 jobs / 8 tokens max, `MAKEFLAGS` parsed subset is `-jN` and
+  `--jobserver-auth=PATH` only (`-k` is not propagated to children), a make
+  process killed with SIGKILL can leave stale token files in its pool (a new
+  root make uses a new `/tmp/.make-js-PID` pool), token polling sleeps 10 ms
+  when completely idle.  The host test now runs inside `make test-cxx` (it was
+  missing from the target) and has 168 checks: 12 new checks cover `$(MAKE)`
+  default and override in a recipe, `MAKEFLAGS` format/round-trip/unknown
+  tokens, inherited-budget rules (`mk_inherit_jobs`), a shared token pool with
+  `-j4` capped to 2 and to 1 concurrent children, tokens returned after
+  success and after an aborted build.
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
@@ -825,10 +858,22 @@ New Unix tools added by the Unix base:
   `crontab` pour `/etc/crontab`, `cron.d/NAME` pour les fichiers nommes) et
   relit ce marqueur au demarrage ; un `crond` redemarre ne relance donc pas
   les `@reboot` deja vus, sauf si le marqueur est supprime (reinitialisation
-  documentee). `crond -n` ne modifie pas le marqueur. Limits: 28 zones dans
-  la table, EU seulement (pas d'Amerique/Asie, pas de tzdata, pas de secondes
-  de transition), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
-  (`make test-cxx`, 207 controles) couvre le parsing,
+  documentee). `crond -n` ne modifie pas le marqueur. Depuis 0.1.675
+  (issue #125), la table contient 56 zones : aux 28 zones europeennes
+  s'ajoutent l'Amerique avec regle DST US (deuxieme dimanche de mars 02:00
+  heure standard au premier dimanche de novembre 02:00 heure d'ete, converti
+  en UTC avec l'offset standard) pour `America/New_York`, `Chicago`, `Denver`,
+  `Los_Angeles`, `Toronto`, `Vancouver`, `Anchorage` (UTC-5 a UTC-9 en hiver,
+  +1 h en ete), les zones fixes `America/Phoenix` (UTC-7 sans DST),
+  `Mexico_City` (UTC-6), `Sao_Paulo` et `Argentina/Buenos_Aires` (UTC-3),
+  `Bogota` et `Lima` (UTC-5), et 15 zones d'Asie sans DST : `Asia/Tokyo` et
+  `Seoul` (UTC+9), `Shanghai`, `Hong_Kong`, `Singapore`, `Manila` (UTC+8),
+  `Jakarta`, `Bangkok` (UTC+7), `Kolkata` (UTC+5:30), `Kathmandu` (UTC+5:45),
+  `Karachi` (UTC+5), `Dhaka` (UTC+6), `Dubai` (UTC+4), `Tehran` (UTC+3:30),
+  `Riyadh` (UTC+3). Limits: 56 zones dans la table, regles UE et US seulement
+  (pas de tzdata, pas d'Australie/Chili/Israel, pas de secondes de
+  transition), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
+  (`make test-cxx`, 236 controles) couvre le parsing,
   commentaires/variables/macros, noms de mois et jours, `%`/`\%`, plages,
   listes, pas, dimanche 0/7, semantique jour-du-mois/jour-de-semaine, dates de
   la semaine, `CRON_TZ` (formes valides/invalides, decalages +2 h, -5 h,
@@ -837,7 +882,11 @@ New Unix tools added by the Unix base:
   chaque fichier, les fuseaux nommes (hiver/ete, transitions exactes de mars
   et d'octobre 2026, Londres, Helsinki, Moscou, zone inconnue, offset par
   table), le marqueur `@reboot` (ajout, doublon, ligne exacte, CRLF, capacite),
-  erreurs avec numero de ligne et limites de taille.
+  les fuseaux Amerique/Asie (hiver/ete US, transitions exactes des 8 mars et
+  1er novembre 2026 pour New York, Chicago/Denver/Los Angeles/Anchorage,
+  Phoenix sans DST, zones fixes d'Amerique et d'Asie dont Kolkata +5:30 et
+  Kathmandu +5:45, offset par table US), erreurs avec numero de ligne et
+  limites de taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli

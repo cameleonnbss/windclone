@@ -45,10 +45,16 @@
  *     first error without keep_going kills and reaps running children, and
  *     -k keeps independent targets going while dependants fail.  Dry-run and
  *     the synchronous host callbacks keep the serial depth-first path.
+ *   - recursive make (0.1.675): `$(MAKE)` is predefined to "make" and can be
+ *     overridden; mk_run takes one shared job token (token_acquire_fn) per
+ *     command when a pool is active and releases it on completion/abort, so a
+ *     sub-make shares the parent's budget; mk_makeflags_put/parse and
+ *     mk_inherit_jobs implement the `-jN --jobserver-auth=PATH` protocol.
  *
  * Not supported: $(origin) values other than file/undefined, $(foreach) over
- * non-word lists, job servers/recursive make -j, timestamps at sub-second
- * resolution.
+ * non-word lists, timestamps at sub-second resolution, GNU jobserver file
+ * descriptors (tokens are files in /tmp/.make-js-PID), -k propagation in
+ * MAKEFLAGS.
  * Fixed static pools (no malloc, no libc).
  *
  * SPDX-License-Identifier: MIT
@@ -174,6 +180,13 @@ struct make_io {
     int (*job_wait_fn)(void *ctx, int *slot, int *status, char *out,
                        int cap);
     void (*job_abort_fn)(void *ctx);  /* kill and reap running jobs */
+    /* Shared job tokens (0.1.675): when token_acquire_fn is set, a token is
+     * taken before every command and released when it finishes.  Returning
+     * non-zero means "no token right now": the scheduler keeps other jobs
+     * running, calls idle_fn when nothing local runs, and retries. */
+    int (*token_acquire_fn)(void *ctx);
+    void (*token_release_fn)(void *ctx);
+    void (*idle_fn)(void *ctx);
 };
 
 /* ---- tiny string helpers (no libc) ---- */
@@ -305,6 +318,9 @@ static inline void mk_seterr(struct make_db *db, int line, const char *msg)
     mk_copy(db->err, (int)sizeof db->err, msg);
 }
 
+static inline void mk_set_var(struct make_db *db, const char *name,
+                              const char *value, int immediate);
+
 static inline void mk_init(struct make_db *db)
 {
     db->var_count = 0;
@@ -320,6 +336,84 @@ static inline void mk_init(struct make_db *db)
     db->cur_obar[0] = '\0';
     db->call_depth = 0;
     db->eval_depth = 0;
+    /* $(MAKE) is predefined to "make" and can be overridden in the makefile
+     * (0.1.675).  It is a normal recursive variable, origin reports file. */
+    mk_set_var(db, "MAKE", "make", 0);
+}
+
+/* MAKEFLAGS format used between make and its recursive children (0.1.675):
+ * "-jN --jobserver-auth=/tmp/.make-js-PID". */
+static inline void mk_makeflags_put(char *buf, int cap, int jobs,
+                                    const char *pool)
+{
+    buf[0] = '\0';
+    mk_append(buf, cap, "-j");
+    mk_append_num(buf, cap, jobs);
+    if (pool && pool[0]) {
+        mk_append(buf, cap, " --jobserver-auth=");
+        mk_append(buf, cap, pool);
+    }
+}
+
+/* Budget of a recursive child when its parent already owns a pool of
+ * parent_jobs tokens: the child never creates a new pool and never exceeds
+ * the parent budget; an explicit smaller -j (cli_set) is kept, a larger one is
+ * capped to the parent budget. */
+static inline int mk_inherit_jobs(int parent_jobs, int cli_jobs, int cli_set)
+{
+    if (parent_jobs < 2)
+        return cli_jobs;
+    if (cli_set && cli_jobs < parent_jobs)
+        return cli_jobs;
+    return parent_jobs;
+}
+
+/* Parse our MAKEFLAGS subset.  Stores jobs (0 when absent) and the pool path
+ * (empty when absent).  Unknown tokens are ignored.  Returns 0. */
+static inline int mk_makeflags_parse(const char *flags, int *jobs, char *pool,
+                                     int cap)
+{
+    *jobs = 0;
+    if (pool && cap > 0)
+        pool[0] = '\0';
+    if (!flags)
+        return 0;
+    const char *p = flags;
+    while (*p) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (!*p)
+            break;
+        const char *e = p;
+        while (*e && *e != ' ' && *e != '\t')
+            e++;
+        int len = (int)(e - p);
+        if (len >= 2 && p[0] == '-' && p[1] == 'j') {
+            int n = 0, ok = 1;
+            for (int i = 2; i < len; i++) {
+                if (p[i] < '0' || p[i] > '9') {
+                    ok = 0;
+                    break;
+                }
+                if (n < 1000)
+                    n = n * 10 + (p[i] - '0');
+            }
+            if (ok && n > 0)
+                *jobs = n;
+        } else if (len > 17 && p[0] == '-' && p[1] == '-' &&
+                   mk_starts(p, "--jobserver-auth=")) {
+            int n = len - 17;
+            if (pool && cap > 0) {
+                if (n >= cap)
+                    n = cap - 1;
+                for (int i = 0; i < n; i++)
+                    pool[i] = p[17 + i];
+                pool[n] = '\0';
+            }
+        }
+        p = e;
+    }
+    return 0;
 }
 
 /* Create or replace a variable with an immediate (already expanded) value. */
@@ -2515,6 +2609,7 @@ struct mk_par_state {
     int out_len[MK_MAX_TARGETS];
     int slot_target[MK_MAX_JOBS];
     int slot_ignore[MK_MAX_JOBS];
+    int slot_token[MK_MAX_JOBS];
     int running;
     int jobs;
     int keep_going;
@@ -2610,6 +2705,7 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
     for (int s = 0; s < MK_MAX_JOBS; s++) {
         ps->slot_target[s] = -1;
         ps->slot_ignore[s] = 0;
+        ps->slot_token[s] = 0;
     }
     ps->running = 0;
     ps->jobs = io->job_limit;
@@ -2674,6 +2770,7 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
 
     for (;;) {
         int progress = 0;
+        int token_busy = 0;
 
         /* Prepare targets and advance those whose prerequisites are done. */
         for (int i = 0; i < db->target_count; i++) {
@@ -2845,7 +2942,7 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
         }
 
         /* Start recipe lines while slots are free. */
-        for (int i = 0; i < db->target_count && !aborting; i++) {
+        for (int i = 0; i < db->target_count && !aborting && !token_busy; i++) {
             while (ps->pstate[i] == MK_PS_READY) {
                 if (ps->running >= ps->jobs)
                     break;
@@ -2877,6 +2974,22 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                     progress = 1;
                     break;
                 }
+                int slot = -1;
+                for (int s = 0; s < ps->jobs; s++)
+                    if (ps->slot_target[s] < 0) {
+                        slot = s;
+                        break;
+                    }
+                if (slot < 0)
+                    break;
+                int got_token = 0;
+                if (io->token_acquire_fn) {
+                    if (io->token_acquire_fn(io->ctx) != 0) {
+                        token_busy = 1;
+                        break;
+                    }
+                    got_token = 1;
+                }
                 char cmd[MK_CMD_MAX];
                 char caret[MK_DEPS_JOIN];
                 caret[0] = '\0';
@@ -2903,6 +3016,8 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                 mk_copy(db->cur_stem, (int)sizeof db->cur_stem, saved_stem);
                 db->cur_obar[0] = '\0';
                 if (exr != MAKE_OK) {
+                    if (got_token && io->token_release_fn)
+                        io->token_release_fn(io->ctx);
                     mk_io_err(io, "make: ", db->err, NULL);
                     mk_par_fail_group(db, i);
                     if (err == MAKE_OK)
@@ -2929,6 +3044,8 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                 }
                 c = mk_trim(c);
                 if (*c == '\0') {
+                    if (got_token && io->token_release_fn)
+                        io->token_release_fn(io->ctx);
                     ps->recipe_pos[i]++;
                     if (ps->recipe_pos[i] >= t->recipe_count) {
                         mk_par_done_group(db, i);
@@ -2941,17 +3058,11 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                     mk_par_out_str(i, c);
                     mk_par_out_str(i, "\n");
                 }
-                int slot = -1;
-                for (int s = 0; s < ps->jobs; s++)
-                    if (ps->slot_target[s] < 0) {
-                        slot = s;
-                        break;
-                    }
-                if (slot < 0)
-                    break;
                 int sr = io->job_start_fn(io->ctx, slot, c, t->name);
                 if (sr != 0) {
                     /* Spawn failure behaves like exit status 127. */
+                    if (got_token && io->token_release_fn)
+                        io->token_release_fn(io->ctx);
                     mk_par_flush(io, i);
                     char msg[320];
                     msg[0] = '\0';
@@ -2970,6 +3081,7 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                 }
                 ps->slot_target[slot] = i;
                 ps->slot_ignore[slot] = ignore;
+                ps->slot_token[slot] = got_token;
                 ps->running++;
                 ps->pstate[i] = MK_PS_RUN;
                 progress = 1;
@@ -2983,7 +3095,7 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
             if (ps->pstate[i] == MK_PS_READY)
                 ready_count++;
         if (ps->running > 0 &&
-                (ps->running >= ps->jobs || ready_count == 0)) {
+                (ps->running >= ps->jobs || ready_count == 0 || token_busy)) {
             char out[MK_PAR_OUT_MAX];
             out[0] = '\0';
             int slot = -1, status = 0;
@@ -2998,6 +3110,9 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
             } else {
                 int ti = ps->slot_target[slot];
                 int ign = ps->slot_ignore[slot];
+                if (ps->slot_token[slot] && io->token_release_fn)
+                    io->token_release_fn(io->ctx);
+                ps->slot_token[slot] = 0;
                 ps->slot_target[slot] = -1;
                 ps->running--;
                 mk_par_out_str(ti, out);
@@ -3039,6 +3154,9 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                     if (ti >= 0) {
                         mk_par_fail_group(db, ti);
                         mk_par_flush(io, ti);
+                        if (ps->slot_token[s] && io->token_release_fn)
+                            io->token_release_fn(io->ctx);
+                        ps->slot_token[s] = 0;
                         ps->slot_target[s] = -1;
                     }
                 }
@@ -3055,6 +3173,14 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
         }
         if (!active)
             break;
+
+        /* No local job running but a token is held by another make process:
+         * wait briefly and retry instead of declaring a cycle. */
+        if (ps->running == 0 && token_busy) {
+            if (io->idle_fn)
+                io->idle_fn(io->ctx);
+            progress = 1;
+        }
 
         if (!progress && ps->running == 0) {
             /* Stalled: waiting targets with no job running form a cycle. */

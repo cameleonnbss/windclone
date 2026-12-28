@@ -1351,6 +1351,9 @@ struct async_ctx {
     int nactive;
     int max_active;
     int started;
+    int token_cap;
+    int tokens_held;
+    int idle_calls;
     char out[8192];
     char err[4096];
 };
@@ -1484,6 +1487,57 @@ static double now_ms(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
+}
+
+static int async_token_acquire(void *ctx)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    if (ac->tokens_held >= ac->token_cap)
+        return 1;
+    ac->tokens_held++;
+    return 0;
+}
+
+static void async_token_release(void *ctx)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    if (ac->tokens_held > 0)
+        ac->tokens_held--;
+}
+
+static void async_idle(void *ctx)
+{
+    struct async_ctx *ac = (struct async_ctx *)ctx;
+    ac->idle_calls++;
+    usleep(2000);
+}
+
+static int run_parallel_tokens(const char *text, int jobs, int keep_going,
+                               int token_cap, struct async_ctx *ac)
+{
+    struct make_db db;
+    if (mk_parse(&db, text, (unsigned long)strlen(text)) != MAKE_OK)
+        return -99;
+    struct make_io io;
+    memset(&io, 0, sizeof io);
+    io.ctx = ac;
+    io.stat_fn = async_stat;
+    io.out_fn = async_out_cap;
+    io.err_fn = async_err_cap;
+    io.job_limit = jobs;
+    io.keep_going = keep_going;
+    io.job_start_fn = async_start;
+    io.job_wait_fn = async_wait;
+    io.job_abort_fn = async_abort;
+    if (token_cap > 0) {
+        ac->token_cap = token_cap;
+        ac->tokens_held = 0;
+        ac->idle_calls = 0;
+        io.token_acquire_fn = async_token_acquire;
+        io.token_release_fn = async_token_release;
+        io.idle_fn = async_idle;
+    }
+    return mk_run(&db, &io, NULL, 0);
 }
 
 static int run_parallel(const char *text, const char *const *goals, int ng,
@@ -1638,6 +1692,64 @@ static void test_parallel_jobs(void)
     r = run_parallel(mk_cyc, NULL, 0, 2, 0, &ac);
     check(r == MAKE_ERR_CYCLE && strstr(ac.err, "dependency cycle") != NULL,
           "parallel scheduler detects dependency cycles");
+
+    /* $(MAKE), MAKEFLAGS format/parse and inherited budget helpers */
+    struct make_db dbm;
+    char mex[MK_VAL_MAX];
+    const char *mk_make = "all:\n\t@$(MAKE) -C sub\n";
+    check(mk_parse(&dbm, mk_make, strlen(mk_make)) == MAKE_OK &&
+          mk_expand(&dbm, "$(MAKE) -C sub", mex, sizeof mex, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(mex, "make -C sub") == 0,
+          "$(MAKE) is predefined to make");
+    struct async_ctx acm;
+    async_reset(&acm);
+    const char *mk_make3 = "MAKE = gmake\nall:\n\t@$(MAKE) -C sub\n";
+    int rm = run_text(mk_make3, "all", 0, &acm.f);
+    check(rm == MAKE_OK && strcmp(acm.f.log, "gmake -C sub;") == 0,
+          "MAKE can be overridden and expands in recipes");
+    char fb[128], pb[64];
+    int pj = 0;
+    mk_makeflags_put(fb, (int)sizeof fb, 4, "/tmp/.make-js-1234");
+    check(strcmp(fb, "-j4 --jobserver-auth=/tmp/.make-js-1234") == 0,
+          "MAKEFLAGS export format");
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb);
+    check(pj == 4 && strcmp(pb, "/tmp/.make-js-1234") == 0,
+          "MAKEFLAGS round trip carries jobs and pool");
+    mk_makeflags_parse("x -j2 --jobserver-auth=/tmp/pool y", &pj, pb,
+                       (int)sizeof pb);
+    check(pj == 2 && strcmp(pb, "/tmp/pool") == 0,
+          "MAKEFLAGS parse finds tokens among unknown flags");
+    mk_makeflags_parse("", &pj, pb, (int)sizeof pb);
+    check(pj == 0 && pb[0] == '\0', "empty MAKEFLAGS gives no jobs/pool");
+    check(mk_inherit_jobs(4, 0, 0) == 4 && mk_inherit_jobs(4, 2, 1) == 2 &&
+          mk_inherit_jobs(4, 8, 1) == 4 && mk_inherit_jobs(0, 6, 1) == 6,
+          "recursive child inherits parent budget and caps larger -j");
+
+    /* shared jobserver tokens: jobs=4 but only two tokens total */
+    const char *mk_tok =
+        ".PHONY: all a b c d\n"
+        "all: a b c d\n"
+        "a:\n\t@printf 'TA\\n'; sleep 0.10\n"
+        "b:\n\t@printf 'TB\\n'; sleep 0.10\n"
+        "c:\n\t@printf 'TC\\n'; sleep 0.10\n"
+        "d:\n\t@printf 'TD\\n'; sleep 0.10\n";
+    async_reset(&ac);
+    r = run_parallel_tokens(mk_tok, 4, 0, 2, &ac);
+    check(r == MAKE_OK && ac.started == 4 && ac.max_active <= 2 &&
+          ac.max_active >= 2,
+          "token pool caps concurrency below -j4 (two shared tokens)");
+    check(ac.tokens_held == 0, "all tokens released after the build");
+    check(strstr(ac.out, "TA\n") != NULL && strstr(ac.out, "TD\n") != NULL,
+          "all targets ran under the token pool");
+    async_reset(&ac);
+    r = run_parallel_tokens(mk_tok, 4, 0, 1, &ac);
+    check(r == MAKE_OK && ac.started == 4 && ac.max_active == 1 &&
+          ac.tokens_held == 0,
+          "one shared token serialises a -j4 make (recursive budget)");
+    async_reset(&ac);
+    r = run_parallel_tokens(mk_fail, 4, 0, 2, &ac);
+    check(r == MAKE_ERR_CMD && ac.tokens_held == 0 && ac.nactive == 0,
+          "tokens and children are released on abort");
 
     /* up-to-date goal through the parallel path */
     const char *mk_up = "app: dep\n\t@echo build\n";
