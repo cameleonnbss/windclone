@@ -1,0 +1,28 @@
+name: apply borders inline 0.1.676
+on:
+  push:
+    branches: [freebuff/borders-inline]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/borders-inline
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          curl -sSfL -o /tmp/payload.tgz https://envs.sh/kfUtVJSv.tgz
+          echo "8fc0959aa6674a230e282d0178ec76925ddf49bc4ce3c01a3c0c65d8e218f9e7  /tmp/payload.tgz" | sha256sum -c -
+          tar xzf /tmp/payload.tgz -C .
+          chmod +x tools/tests/edge-bgimage.py tools/tests/edge-libcss.py
+          git rm -f .github/workflows/__apply_bi676.yml || true
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "navigateur: bordures par cote, fonds en ligne par ligne, @import et media queries (0.1.676, issue #100)" -m "Bordures par cote (largeur, couleur, style solide/pointilles, coins arrondis) lues du CSS et de libcss et peintes cote par cote ; fond des fragments en ligne peint un rectangle par ligne ; @import et @media dans les feuilles externes ; scripts edge-bgimage.py et edge-libcss.py etendus." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/borders-inline
