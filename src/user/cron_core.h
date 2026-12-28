@@ -331,6 +331,7 @@ static inline int cron_tz_parse(const char *s, int *out_min);
 static inline int cron_tz_offset(const struct cron_table *t);
 static inline int cron_weekday(int day, int month, int year);
 static inline int cron_tz_is_dst(const char *s);
+static inline long long cron_days_from_civil(int y, int m, int d);
 static inline int cron_tz_offset_at(const char *s, int year, int mon,
                                     int day, int hour, int minute,
                                     int *out_min);
@@ -645,7 +646,12 @@ static inline int cron_parse(const char *text, unsigned long len,
 /* Named timezones: standard (winter) offset in minutes east of the CMOS
  * reference clock and the DST rule: 0 none, 1 European Union (last Sunday
  * of March/October 01:00 UTC), 2 United States (second Sunday of March 02:00
- * standard time to first Sunday of November 02:00 daylight time). */
+ * standard time to first Sunday of November 02:00 daylight time), 3 Australia
+ * (first Sunday of October 02:00 standard time to first Sunday of April 03:00
+ * daylight time), 4 Chile (first Sunday of September 00:00 standard time to
+ * first Sunday of April 00:00 daylight time), 5 Israel (Friday before the last
+ * Sunday of March 02:00 standard time to last Sunday of October 02:00 daylight
+ * time). */
 struct cron_named_zone {
     const char *name;
     int std_min;
@@ -712,6 +718,19 @@ static const struct cron_named_zone cron_named_zones[] = {
     { "Asia/Tehran", 210, 0 },
     { "Asia/Riyadh", 180, 0 },
     { "Asia/Dhaka", 360, 0 },
+    /* Australia (rule 3: first Sunday Oct .. first Sunday Apr) */
+    { "Australia/Sydney", 600, 3 },
+    { "Australia/Melbourne", 600, 3 },
+    { "Australia/Canberra", 600, 3 },
+    { "Australia/Hobart", 600, 3 },
+    { "Australia/Adelaide", 570, 3 },
+    { "Australia/Brisbane", 600, 0 },
+    { "Australia/Perth", 480, 0 },
+    /* Chile (rule 4: first Sunday Sep .. first Sunday Apr) */
+    { "America/Santiago", -240, 4 },
+    /* Israel (rule 5: Friday before last Sunday Mar .. last Sunday Oct) */
+    { "Asia/Jerusalem", 120, 5 },
+    { "Asia/Tel_Aviv", 120, 5 },
 };
 
 static inline const struct cron_named_zone *cron_zone_find(const char *s)
@@ -866,6 +885,80 @@ static inline int cron_us_summer_utc(int year, int mon, int day, int hour,
     return t < end;
 }
 
+/* Australia: DST from first Sunday of October 02:00 standard time to first
+ * Sunday of April 03:00 daylight time (equivalent to 02:00 standard).  Both
+ * instants are in UTC on the previous day for eastern states. */
+static inline int cron_au_summer_utc(int year, int mon, int day, int hour,
+                                     int minute, int std_min)
+{
+    if (mon > 10 || mon < 4)
+        return 1;
+    if (mon > 4 && mon < 10)
+        return 0;
+    long long t = cron_days_from_civil(year, mon, day) * 1440LL +
+                  hour * 60LL + minute;
+    long long edge = 120 - std_min;
+    if (mon == 4) {
+        int sd = cron_nth_sunday(year, 4, 1);
+        long long end = cron_days_from_civil(year, 4, sd) * 1440LL + edge;
+        return t < end;
+    }
+    if (mon == 10) {
+        int sd = cron_nth_sunday(year, 10, 1);
+        long long start = cron_days_from_civil(year, 10, sd) * 1440LL + edge;
+        return t >= start;
+    }
+    return 0;
+}
+
+/* Chile: DST from first Sunday of September 00:00 standard time to first
+ * Sunday of April 00:00 daylight time (03:00 UTC for mainland Chile). */
+static inline int cron_cl_summer_utc(int year, int mon, int day, int hour,
+                                     int minute, int std_min)
+{
+    if (mon > 4 && mon < 9)
+        return 0;
+    if (mon > 9 || mon < 4)
+        return 1;
+    long long t = cron_days_from_civil(year, mon, day) * 1440LL +
+                  hour * 60LL + minute;
+    if (mon == 4) {
+        int sd = cron_nth_sunday(year, 4, 1);
+        long long end = cron_days_from_civil(year, 4, sd) * 1440LL +
+                        (0 - (std_min + 60));
+        return t < end;
+    }
+    int sd = cron_nth_sunday(year, 9, 1);
+    long long start = cron_days_from_civil(year, 9, sd) * 1440LL +
+                      (0 - std_min);
+    return t >= start;
+}
+
+/* Israel: DST from Friday before the last Sunday of March 02:00 standard time
+ * (00:00 UTC) to last Sunday of October 02:00 daylight time (23:00 UTC on
+ * Saturday). */
+static inline int cron_il_summer_utc(int year, int mon, int day, int hour,
+                                     int minute, int std_min)
+{
+    if (mon > 3 && mon < 10)
+        return 1;
+    if (mon < 3 || mon > 10)
+        return 0;
+    long long t = cron_days_from_civil(year, mon, day) * 1440LL +
+                  hour * 60LL + minute;
+    if (mon == 3) {
+        int ls = cron_last_sunday(year, 3);
+        int fri = ls - 2;
+        long long start = cron_days_from_civil(year, 3, fri) * 1440LL +
+                          (120 - std_min);
+        return t >= start;
+    }
+    int ls = cron_last_sunday(year, 10);
+    long long end = cron_days_from_civil(year, 10, ls) * 1440LL +
+                    (120 - (std_min + 60));
+    return t < end;
+}
+
 /* Offset in minutes of CRON_TZ s at a UTC reference instant. */
 static inline int cron_tz_offset_at(const char *s, int year, int mon,
                                     int day, int hour, int minute,
@@ -884,6 +977,15 @@ static inline int cron_tz_offset_at(const char *s, int year, int mon,
         off += 60;
     else if (z->dst_rule == 2 &&
              cron_us_summer_utc(year, mon, day, hour, minute, z->std_min))
+        off += 60;
+    else if (z->dst_rule == 3 &&
+             cron_au_summer_utc(year, mon, day, hour, minute, z->std_min))
+        off += 60;
+    else if (z->dst_rule == 4 &&
+             cron_cl_summer_utc(year, mon, day, hour, minute, z->std_min))
+        off += 60;
+    else if (z->dst_rule == 5 &&
+             cron_il_summer_utc(year, mon, day, hour, minute, z->std_min))
         off += 60;
     *out_min = off;
     return 0;
