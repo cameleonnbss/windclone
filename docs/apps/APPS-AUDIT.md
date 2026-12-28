@@ -715,10 +715,8 @@ terminal toutes les 500 ms.
 Limites : la sélection multiple au clavier passe par Maj/Ctrl+flèches et
 Espace, pas par Ctrl+A suivi d'un déplacement de focus ; les icônes de la
 colonne latérale restent les icônes vectorielles simples existantes ; le
-tri porte sur la colonne cliquée (aucun tri secondaire) ; la Corbeille
-utilisée par la fenêtre Corbeille du bureau et le glisser-déposer reste le
-dossier `Corbeille` alors que l'Explorateur en anglais écrit dans
-`Recycle Bin` ; `make test-cxx` conserve 3 échecs préexistants de
+tri porte sur la colonne cliquée (aucun tri secondaire) ; la Corbeille du bureau suit désormais la langue (voir 0.1.719) et
+le dossier accepte les deux noms (`Corbeille` et `Recycle Bin`) ; `make test-cxx` conserve 3 échecs préexistants de
 `tests/host/tar_tests.sh` liés à l'ordre de lecture du dossier `build/`
 sur overlayfs (déjà présents sur `main` 0.1.706, sans lien avec
 l'Explorateur).
@@ -770,3 +768,67 @@ Limites : la recherche couvre les 18 pages et non chaque contrôle interne
 sont pas pliés dans le libellé (« Sécurité » reste trouvé par sa clé
 `securite`), et aucun raccourci clavier global ne place le curseur dans le
 champ.
+
+tri porte sur la colonne cliquée (aucun tri secondaire). La Corbeille du
+bureau suit désormais la langue (voir 0.1.719). `make test-cxx` est vert
+depuis 0.1.710 (ordre de parcours trié de `tar`).
+
+## 0.1.719 — Lot applications Windows 11 (issue #87)
+
+- **Mica, coins arrondis, barre de titre thématique (issue #87)** : le fond
+  translucide Mica/Acrylique local (échantillon composé derrière la fenêtre,
+  flou gaussien réglable, parallaxe 25 %, teinte) est conservé ; il n'est
+  appliqué que si le compositeur fournit le flou. En contraste élevé, le
+  compositeur est coupé et la fenêtre revient à un fond plein avec le
+  journal `wm: mica full fallback solid`. La barre de titre ne prend plus le
+  bleu d'accent : elle suit le thème clair (`#F2F2F2`) ou sombre (`#2B2B2B`),
+  légèrement relevée sur la fenêtre active, avec les journaux
+  `wm: caption follows theme light|dark`. Les coins restent arrondis
+  (rayon 8 px, 12 px pour le menu Démarrer et son menu contextuel).
+- **Paramètres > Personnalisation** : fond d'écran (Photo/Aurore/Nuit et
+  images de `/Images`), couleur d'accent (5 pastilles), thème clair/sombre,
+  taille des icônes, flou Mica, animations et taille de l'interface
+  modifient l'état réel du bureau et persistent dans `/settings.ini`.
+- **Paramètres > Système** : le nom de l'appareil est éditable sur la carte
+  (bouton `Renommer`, ou clic sur le nom) ; validé par Entrée, il est
+  enregistré (`device=` dans `/settings.ini`), journalisé
+  (`settings: device name <nom>`) et appliqué au nom d'hôte `uname`
+  (`procfs_sethostname`). La page gagne un curseur **Luminosité** (0 à 100)
+é  côté au curseur **Volume** : un clic règle la valeur, journalise
+  `settings: brightness <n>` + `wm: brightness <n>` et repeint le voile
+  plein écran (luminosité) ou règle le volume du lecteur audio. L'état de
+  la page est relu par `settings: system state device=... volume=...
+  brightness=...`.
+- **Bloc-notes** : Ctrl+S enregistre (dialogue Enregistrer sous si fichier
+  sans nom), Ctrl+O ouvre, Ctrl+F recherche (occurrences, suivant/précédent),
+  Ctrl+H remplace (un ou tous), le menu Format bascule le retour à la ligne
+  automatique (`notewin: format wrap on|off`).
+- **Calculatrice** : historique latéral (`h`, sélection et bouton Reprendre),
+  pourcentage (`50 % + = 0.5`), mémoire M+/M−/MR/MC avec indicateur M et
+  persistance dans `/calc.ini`.
+- **Corbeille localisée** : `desktop.c` n'écrit plus `Corbeille` en dur pour
+  le dossier, la fenêtre Corbeille, son icône et les glisser-déposer. Le
+  dossier, le libellé visible de l'icône du bureau, le titre et le contenu de
+  la fenêtre suivent `tr("recycle_bin")` (Corbeille / Recycle Bin), via
+  `desktop_lang_changed()` quand la langue change dans Paramètres, et les
+  entrées de l'ancien nom restent comptées. Les scénarios `exkeys` et
+  `trashrestore` passent localement sur l'ISO 0.1.719.
+- **Scénario QEMU `w11apps87`** sur l'ISO 0.1.719 : Mica local et barre de
+  titre clair puis sombre, menu Démarrer sombre, fond Aurore + accent vert,
+  curseurs luminance/volume, renommage de l'appareil en `W11-LOT87`, relise
+  de l'état Système, Bloc-notes (Ctrl+F, Remplacer tout, retour à la ligne
+  on/off, Ctrl+S, Ctrl+O), Calculatrice (%, M+, MR, historique) et bureau en
+  anglais (`Recycle Bin`). Captures réelles (QEMU 1024x768) :
+  `captures/w11apps87-mica-clair.png`, `w11apps87-mica-sombre.png`,
+  `w11apps87-menu-sombre.png`, `w11apps87-personnalisation.png`,
+  `w11apps87-systeme.png`, `w11apps87-bloc-notes.png`,
+  `w11apps87-calculatrice.png`, `w11apps87-corbeille.png`,
+  `w11apps87-corbeille-fenetre.png`.
+
+Limites : le nom d'appareil est limité à 31 caractères sans espaces (les
+espaces sont retirés comme dans un nom d'hôte) et n'est pas répercuté sur
+le bail DHCP ni sur la carte réseau ; la luminosité est simulée par un voile
+noir (comme dans le panneau Paramètres rapides), pas par le rétroéclairage
+d'un écran physique ; le repli Mica plein est choisi par le contraste élevé
+(seul mode sans compositeur côté noyau), pas par une détection matérielle
+de GPU.

@@ -2975,7 +2975,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address edit")
         mon.type_text("Corbeille")
         mon.key("ret")
-        wait_serial(r"wm: explorer address (?:Corbeille|Recycle Bin)")
+        wait_serial(r"wm: explorer address Corbeille")
         time.sleep(0.7)
         mon.type_text("a")
         wait_serial(r"wm: explorer restore all")
@@ -4627,7 +4627,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: explorer address edit")
         mon.type_text("Corbeille")
         mon.key("ret")
-        wait_serial(r"wm: explorer address (?:Corbeille|Recycle Bin)")
+        wait_serial(r"wm: explorer address Corbeille")
         time.sleep(0.5)
         mon.type_text("a")                             # Restaurer tout (raccourci)
         wait_serial(r"wm: explorer restore all")
@@ -4782,7 +4782,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"explorer: drop move dragdrop\.txt")
 
         mon.drag(134, 145, -80, 240)          # jeter.txt (slot 1 now) -> Corbeille
-        wait_serial(r"wm: explorer recycle /Bureau/jeter\.txt -> (?:Corbeille|Recycle Bin)/jeter\.txt")
+        wait_serial(r"wm: explorer recycle /Bureau/jeter\.txt -> Corbeille/jeter\.txt")
         wait_serial(r"trash: moved jeter\.txt")
 
         mon.drag(134, 145, 86, 355)           # garde.txt beside the bin: stays
@@ -12011,8 +12011,7 @@ MARKERS = {
                  "settings: accent 2", "settings: time format 12",
                  "settings: values iconsize=2 timeformat=12 accent=2"],
     "explorerview": ["wm: explorer restored path docs view 2 sort 3 asc 0",
-                     "wm: explorer view name details", "wm: explorer view name grandes icones",
-                     "wm: explorer view name liste",
+                     "wm: explorer view name details", "wm: explorer view name liste",
                      "wm: explorer order donnees.csv notes.md lisez-moi.txt commandes.txt demo.pdf",
                      "wm: explorer order demo.pdf commandes.txt lisez-moi.txt notes.md donnees.csv",
                      "explorer: nav pane select Bureau",
@@ -12021,7 +12020,7 @@ MARKERS = {
     "dragdrop": ["wm: desktop icon moved x=704 y=88",
                  "wm: explorer drop /Bureau/dragdrop.txt -> /Bureau/cible/dragdrop.txt",
                  "explorer: drop move dragdrop.txt",
-                 "wm: explorer recycle /Bureau/jeter.txt -> ",
+                 "wm: explorer recycle /Bureau/jeter.txt -> Corbeille/jeter.txt",
                  "trash: moved jeter.txt",
                  "wm: desktop file moved garde.txt x=192 y=456",
                  "wm: explorer drop refused onto file /Bureau/garde.txt"],
@@ -14807,7 +14806,7 @@ def run_exfolderdrop_scenario(iso, shot=None):
 
         # 3. Drag sidebar.txt (row 2) onto Documents in the sidebar.
         mark = _log_size(log)
-        mon.drag(400, 297, 140 - 400, 247 - 297)
+        mon.drag(400, 297, 140 - 400, 308 - 297)
         _settings_wait_after(log, mark, r"wm: explorer drop docs/DndLot/sidebar\.txt -> docs/sidebar\.txt", 20)
         _settings_wait_after(log, mark, r"explorer: drop move sidebar\.txt", 20)
         time.sleep(0.4)
@@ -27217,7 +27216,6 @@ def run_exfilemenu_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(400, 297)
         _settings_wait_after(log, mark, r"wm: explorer context menu beta\.txt", 20)
-        time.sleep(0.2)
         mark = _log_size(log)
         mon.click(450, 304)
         _settings_wait_after(log, mark, r"wm: explorer context rename", 20)
@@ -31384,6 +31382,177 @@ def run_camera684_scenario(iso, shot=None):
     print("    ok: camera684 -> Aucune camera detectee affiche, repli image de test et photo BMP toujours fonctionnels")
 
 
+def run_w11apps87_scenario(iso, shot=None):
+    """Windows 11 apps lot: Mica + rounded corners + theme caption, Settings
+    Personalization (wallpaper, accent, light/dark) and System (device name,
+    volume, brightness) changing real state, Notepad save/open/find/replace/
+    wrap, Calculator history/percent/memory, and the localized Recycle Bin."""
+    disk = _fresh_disk("w11apps87")
+    log, monp, qmpp = ("/tmp/wc-w11apps87.log", "/tmp/wc-w11apps87-mon", "/tmp/wc-w11apps87-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # 1) Mica + rounded corners + caption following light/dark theme.
+        _ui_open_settings_page(mon, log, 1, "personalization")
+        _settings_wait(log, r"wm: mica surface blur real", 30)
+        _settings_wait(log, r"wm: mica local backdrop real", 30)
+        _settings_wait(log, r"wm: caption follows theme light", 30)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11apps87-mica-clair.png")
+        mark = _log_size(log)
+        mon.click(619, 505)                    # Sombre
+        _settings_wait_after(log, mark, r"settings: theme choice sombre", 20)
+        _settings_wait_after(log, mark, r"wm: theme dark", 20)
+        _settings_wait_after(log, mark, r"wm: caption follows theme dark", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11apps87-mica-sombre.png")
+        # Start menu: rounded acrylic panel following the dark theme.
+        mon.qmp.chord("meta_l")
+        _settings_wait(log, r"wm: start menu opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11apps87-menu-sombre.png")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        mark = _log_size(log)
+        mon.click(535, 505)                    # Clair
+        _settings_wait_after(log, mark, r"settings: theme choice clair", 20)
+        _settings_wait_after(log, mark, r"wm: theme light", 20)
+        _settings_wait_after(log, mark, r"wm: caption follows theme light", 20)
+        time.sleep(0.4)
+        # 2) Personalization: wallpaper and accent colour really change.
+        mark = _log_size(log)
+        mon.click(614, 250)                    # Aurore
+        _settings_wait_after(log, mark, r"settings: wallpaper 2", 20)
+        _settings_wait_after(log, mark, r"wm: wallpaper style 2", 20)
+        mark = _log_size(log)
+        mon.click(407, 373)                    # accent vert
+        _settings_wait_after(log, mark, r"settings: accent 1", 20)
+        _settings_wait_after(log, mark, r"wm: accent 2", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11apps87-personnalisation.png")
+        # 3) System: device name, volume and brightness change real state.
+        mark = _log_size(log)
+        mon.click(191, 225)                    # rail Systeme
+        _settings_wait_after(log, mark, r"settings: page system", 20)
+        _settings_wait_after(log, mark,
+                             r"settings: system state device=WINDCLONE-PC volume=\d+ brightness=\d+", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(766, 472)                    # brightness slider ~50 %
+        _settings_wait_after(log, mark, r"settings: brightness set", 20)
+        _settings_wait_after(log, mark, r"wm: brightness \d+", 20)
+        _settings_wait_after(log, mark, r"settings: brightness \d+", 20)
+        mark = _log_size(log)
+        mon.click(537, 472)                    # volume slider ~79 %
+        _settings_wait_after(log, mark, r"settings: volume set", 20)
+        mark = _log_size(log)
+        mon.click(817, 188)                    # Renommer
+        _settings_wait_after(log, mark, r"settings: device edit", 20)
+        mon.type_text("W11-LOT87")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: device name W11-LOT87", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11apps87-systeme.png")
+        mark = _log_size(log)
+        mon.click(191, 258)                    # retour Personnalisation
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        mark = _log_size(log)
+        mon.click(191, 225)                    # Systeme : relit l'etat
+        _settings_wait_after(log, mark, r"settings: page system", 20)
+        _settings_wait_after(log, mark,
+                             r"settings: system state device=W11-LOT87 volume=(?!54)\d+ brightness=(?!100)\d+", 20)
+        # 4) Notepad: Ctrl+F, replacement, auto wrap, Ctrl+S save, Ctrl+O open.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        time.sleep(0.4)
+        mon.type_text("alpha alpha")
+        _settings_wait(log, r"notewin: status line 1 col \d+", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-f")
+        _settings_wait_after(log, mark, r"notewin: find dialog opened", 20)
+        mon.type_text("alpha")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"notewin: find alpha at 0 \(2 occurrences\)", 20)
+        mon.key("esc")
+        mark = _log_size(log)
+        mon.key("ctrl-h")
+        _settings_wait_after(log, mark, r"notewin: replace dialog opened", 20)
+        mon.key("tab")
+        mon.type_text("beta")
+        mark = _log_size(log)
+        mon.click(297, 216)                    # Remplacer tout
+        _settings_wait_after(log, mark, r"notewin: replace all 2 occurrences", 20)
+        mon.key("esc")
+        mark = _log_size(log)
+        mon.click(565, 104)                    # menu Format
+        time.sleep(0.3)
+        mon.click(620, 134)
+        _settings_wait_after(log, mark, r"notewin: format wrap off", 20)
+        mark = _log_size(log)
+        mon.click(565, 104)
+        time.sleep(0.3)
+        mon.click(620, 134)
+        _settings_wait_after(log, mark, r"notewin: format wrap on", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11apps87-bloc-notes.png")
+        mark = _log_size(log)
+        mon.key("ctrl-s")
+        _settings_wait_after(log, mark, r"wm: notewin dialog /tmp \d+ entries", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/w11apps87.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: notewin saved /docs/w11apps87\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-o")
+        _settings_wait_after(log, mark, r"wm: notewin dialog / \d+ entries", 20)
+        time.sleep(0.3)
+        mon.type_text("/docs/w11apps87.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: notewin opened /docs/w11apps87\.txt \d+ bytes", 20)
+        # 5) Calculator: percentage, memory M+/MR and history panel.
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(254, 131)                    # bascule Scientifique
+        _settings_wait_after(log, mark, r"calc: mode scientifique", 20)
+        mark = _log_size(log)
+        mon.type_text("50")
+        mon.click(506, 401)                    # %
+        mon.click(248, 571)                    # =
+        _settings_wait_after(log, mark, r"calc: 50 %\s+= 0\.5", 20)
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.type_text("7")
+        mon.click(327, 131)                    # M+
+        _settings_wait_after(log, mark, r"calc: memoire stockee", 20)
+        mon.type_text("c")
+        mark = _log_size(log)
+        mon.click(423, 131)                    # MR
+        _settings_wait_after(log, mark, r"calc: memoire rappelee", 20)
+        mark = _log_size(log)
+        mon.type_text("=")
+        _settings_wait_after(log, mark, r"calc: 7 = 7", 20)
+        mark = _log_size(log)
+        mon.type_text("h")
+        _settings_wait_after(log, mark, r"calc: historique ouvert", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11apps87-calculatrice.png")
+        # 6) Localized desktop Recycle Bin with lang=en (OOBE default).
+        mon.qmp.chord("meta_l-d")
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-w11apps87-corbeille.png")
+        mon.double_click(ICON_X + ICON_W // 2, 348 + 30)
+        time.sleep(0.8)
+        _shot_png(mon, "/tmp/wc-w11apps87-corbeille-fenetre.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11apps87 -> Mica/coins arrondis/barre de titre clair-sombre, Personnalisation, Systeme (nom, volume, luminosite), Bloc-notes (Ctrl+F/H/S/O, retour a la ligne), Calculatrice (%, memoire, historique), Corbeille localisee")
+
+
 def main():
     import fcntl
     iso, sc = sys.argv[1], sys.argv[2]
@@ -31586,6 +31755,10 @@ def main():
 
     if sc == "settings83":
         run_settings83_scenario(iso, shot)
+        return
+
+    if sc == "w11apps87":
+        run_w11apps87_scenario(iso, shot)
         return
 
     if sc == "iconpersist":

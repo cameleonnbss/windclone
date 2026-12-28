@@ -88,6 +88,7 @@ uint32_t desktop_accent_color(void);
 void desktop_set_anim(int on);
 void desktop_set_theme(int on);
 int  desktop_theme(void);
+void desktop_lang_changed(void);
 void desktop_set_ui_scale(int v);
 int  desktop_ui_scale(void);
 void desktop_set_icon_size(int idx);

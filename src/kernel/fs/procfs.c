@@ -32,6 +32,25 @@ const char *procfs_hostname(void)
     return sys_hostname;
 }
 
+/* Set the utsname nodename from the Settings device name. Only printable
+ * characters are kept (letters, digits, '-', '.', '_'), up to 63 bytes. */
+void procfs_sethostname(const char *name)
+{
+    int n = 0;
+    if (name != NULL) {
+        for (int i = 0; name[i] && n < 63; i++) {
+            char c = name[i];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n') continue;
+            sys_hostname[n++] = c;
+        }
+    }
+    if (n == 0) {
+        const char *d = "windclone";
+        for (int i = 0; d[i] && n < 63; i++) sys_hostname[n++] = d[i];
+    }
+    sys_hostname[n] = '\0';
+}
+
 const char *procfs_domainname(void)
 {
     return sys_domainname;

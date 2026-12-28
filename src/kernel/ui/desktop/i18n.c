@@ -438,6 +438,14 @@ static const entry_t table[] = {
     { "premier_jour_de_la_semaine", "Premier jour de la semaine", "First day of the week" },
     { "ville_pour_la_meteo", "Ville pour la Météo", "Weather city" },
     { "cliquer_pour_changer_de_ville", "Cliquer pour changer de ville", "Click to change city" },
+    { "vider_la_corbeille", "Vider la Corbeille", "Empty Recycle Bin" },
+    { "corbeille_vide_msg", "Votre corbeille est vide", "Your Recycle Bin is empty" },
+    { "ouvrez_lexplorateur_pour_vider_la_corbeille", "Ouvrez l'Explorateur pour vider la Corbeille.", "Open Explorer to empty the Recycle Bin." },
+    { "folder_item", "Dossier", "Folder" },
+    { "device_name", "Nom de l'appareil", "Device name" },
+    { "brightness", "Luminosité", "Brightness" },
+    { "device_name_hint", "Cliquez sur Renommer pour changer le nom de l'appareil.", "Click Rename to change the device name." },
+    { "mica_full_fallback", "Fond uni : le compositeur ne fournit pas de flou.", "Solid fill: the compositor does not provide blur." },
     { NULL, NULL, NULL }
 };
 

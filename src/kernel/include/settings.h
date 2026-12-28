@@ -82,6 +82,8 @@ int  settings_project(void);
 void settings_set_project(int mode);
 int  settings_brightness(void);
 void settings_set_brightness(int v);
+const char *settings_device_name(void);
+void settings_set_device_name(const char *name);
 int  settings_night_light(void);
 void settings_set_night_light(int on);
 int  settings_net_dhcp(void);
