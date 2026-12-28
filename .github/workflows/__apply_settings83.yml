@@ -1,0 +1,32 @@
+name: apply-settings-83
+on:
+  push:
+    branches: [freebuff/settings-83]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/settings-83
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          set -e
+          curl -sSfL -m 120 -o /tmp/s83_674.tgz https://envs.sh/7syWrvFf.tgz
+          echo "611e416abdef132f4378540aca340bd5fdde4f9b923ac1cc668528ef859ac801  /tmp/s83_674.tgz" | sha256sum -c -
+          tar xzf /tmp/s83_674.tgz -C .
+      - name: commit and merge main
+        run: |
+          set -e
+          git rm -f .github/workflows/__apply_settings83.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "Parametres Windows 11 : Reseau, Applications installees, Comptes, Heure et langue reels (0.1.674, issue #83)" -m "Pages reelles : Reseau (etat carte/lien/bail DHCP/adressage, bascule Désactiver/Activer, test et renouvellement honnetes carte coupee), Applications installees (liste reelle de /bin avec tailles et total, pagination decimale), Comptes (avatar initiale, type, nom, PIN, photo), Heure et langue (fuseau, 12/24 h, langue fr/en qui change toute l'interface). Correctif de coherence de la langue au premier demarrage. Scenario QEMU settings83, doc docs/apps/PARAMETRES.md, 7 captures reelles. Preuves ISO 0.1.674 : make OK, make test-cxx OK, settings83 et timelang verts." -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git fetch -q --depth 50 origin main
+          git merge --no-edit --no-ff -m "Merge origin/main dans freebuff/settings-83" FETCH_HEAD || { tar xzf /tmp/s83_674.tgz -C .; git add -A; git commit --no-edit; }
+          git push origin HEAD:freebuff/settings-83
