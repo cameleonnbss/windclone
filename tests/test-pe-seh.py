@@ -11,8 +11,13 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
   * /apps/HelloSehCrash.exe — the unhandled filter declines: the program ends
     cleanly with `pe: exception unhandled`, then perun runs HelloConsole.exe
     again (exit=7), proving the machine is alive.
+  * /apps/HelloUnwind.exe (v0.1.702) — __try/__finally on the normal path and
+    during an exception, RtlUnwind (2 frames) and RtlUnwindEx (3 frames)
+    walking the stack and calling each __finally, CONTINUE_EXECUTION from a
+    filter resuming at the faulting instruction.
 
-The real QEMU screenshot goes to captures/pe-seh-01.png.
+The real QEMU screenshots go to captures/pe-seh-01.png and
+captures/pe-unwind-01.png.
 
 Usage: python3 tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
@@ -269,8 +274,63 @@ def main():
                 timeout=40.0, what="shell and PE loader alive after unhandled fault")
         require(r"pe: exit=7", start=mark, timeout=40.0, what="next program runs (exit=7)")
 
+        print("[3] perun /apps/HelloUnwind.exe (__finally, RtlUnwind, RtlUnwindEx, CONTINUE)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloUnwind.exe\n")
+        require(r"pe-unwind: start", start=mark, timeout=40.0,
+                what="unwind example started")
+        require(r"pe-unwind: finally F", start=mark,
+                what="__finally ran on the normal path")
+        require(r"pe-unwind: normal ret=0x0*111 finallys=1", start=mark,
+                what="normal __try/__finally returned 0x111")
+        require(r"pe-unwind: except filter code=0x0*c0000094 addr=0x[0-9a-f]+ frame=0x[0-9a-f]+",
+                start=mark, what="__except filter saw the fault inside the finally scope")
+        require(r"win32: seh finally call 0x[0-9a-f]+", start=mark,
+                what="runtime called the nested __finally during the exception")
+        require(r"win32: seh except rip=0x[0-9a-f]+ -> 0x[0-9a-f]+ rsp=0x7[0-9a-f]+",
+                start=mark, what="__except block entered after the nested __finally")
+        require(r"pe-unwind: fault ret=0x0*222 finallys=2 mask=0x0*8\b", start=mark,
+                what="fault probe returned 0x222 with F run twice")
+        require(r"win32: RtlUnwind frame=0x7[0-9a-f]+ ip=0x[0-9a-f]+ val=0x0*44",
+                start=mark, what="RtlUnwind accepted the target frame and IP")
+        require(r"pe-unwind: finally SB", start=mark,
+                what="RtlUnwind ran the inner frame __finally")
+        require(r"pe-unwind: finally SA", start=mark,
+                what="RtlUnwind ran the target frame finally path")
+        require(r"win32: seh unwind done rip=0x[0-9a-f]+ rsp=0x7[0-9a-f]+ rax=0x0*44",
+                start=mark, what="RtlUnwind landed on TargetIp with TargetFrame/ReturnValue")
+        require(r"pe-unwind: rtlu ret=0x0*5555 finallys=4 mask=0x0*38", start=mark,
+                what="RtlUnwind probe returned 0x5555, two more finallys")
+        require(r"win32: RtlUnwindEx frame=0x7[0-9a-f]+ ip=0x[0-9a-f]+ val=0x0*333",
+                start=mark, what="RtlUnwindEx accepted the frame chain")
+        require(r"pe-unwind: finally C", start=mark,
+                what="RtlUnwindEx ran chain_c's __finally")
+        require(r"pe-unwind: finally B", start=mark,
+                what="RtlUnwindEx walked to chain_b and ran its __finally")
+        require(r"pe-unwind: finally A", start=mark,
+                what="RtlUnwindEx reached the target frame and its finally path")
+        require(r"pe-unwind: chain ret=0x0*aaaa finallys=7 mask=0x0*3f", start=mark,
+                what="three-frame RtlUnwindEx probe returned 0xAAAA")
+        require(r"pe-unwind: cont filter rcx=7 rax=100", start=mark,
+                what="filter fixed RCX/RAX and asked CONTINUE_EXECUTION")
+        require(r"win32: seh filter continued rip=0x[0-9a-f]+", start=mark,
+                what="CONTINUE_EXECUTION from a filter resumed the fault context")
+        require(r"pe-unwind: cont ret=14 filters=1", start=mark,
+                what="resumed at the faulting div (100/7=14), __except never entered")
+        require(r"pe-unwind: OK unwound", start=mark, what="unwind example: all checks passed")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="unwind example exit=0")
+        if re.search(r"pe-unwind: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: HelloUnwind printed FAIL")
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-unwind-01.png"),
+                          tx, ty, tw, qd.TERM_H)
+            print("  cap captures/pe-unwind-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
-              "unhandled filter, clean end on unhandled fault, machine alive")
+              "unhandled filter, clean end on unhandled fault, machine alive, "
+              "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE")
     finally:
         try:
             proc.terminate()

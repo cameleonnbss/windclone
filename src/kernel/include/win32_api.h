@@ -511,6 +511,10 @@
 #define WIN32_API_setmode      438  /* ucrt */
 #define WIN32_API_fdopen       439  /* ucrt */
 
-#define WIN32_API_COUNT 439
+/* --- lot jeux/exe 0.1.702 : deroulement de pile complet ------------ */
+#define WIN32_API_RtlUnwind    440  /* kernel32 */
+#define WIN32_API_RtlUnwindEx  441  /* kernel32 */
+
+#define WIN32_API_COUNT 441
 
 #endif

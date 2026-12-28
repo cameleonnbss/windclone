@@ -175,6 +175,7 @@ struct win32_state {
 #define CB_SEH_VEH    6
 #define CB_SEH_FILTER 7
 #define CB_SEH_UEF    8
+#define CB_SEH_FINALLY 9
 
 #define DLL_PROCESS_DETACH 0
 #define DLL_PROCESS_ATTACH 1
@@ -189,6 +190,9 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
 static void seh_reset(void);
 static int64_t seh_raise(struct syscall_frame *f, uint32_t code, uint32_t flags,
                          uint32_t nargs, uint64_t pargs, int *upcalled);
+static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
+                              uint64_t target_ip, uint64_t exc_rec,
+                              uint64_t retval, int is_ex, int *upcalled);
 
 /* --- Win32 threads (v0.1.554) ---------------------------------------- */
 /* A thread is a ring-3 context saved exactly like a syscall frame (the
@@ -4180,8 +4184,20 @@ struct seh_state {
     uint32_t scope_idx;
     uint32_t control_rva;
     uint32_t pending_target;
+    uint32_t pending_begin, pending_end;
     uint64_t establisher;
     int uef_done;
+    /* v0.1.702: __finally runs and RtlUnwind/RtlUnwindEx chain walking */
+    int unw_kind;                 /* 0 = none, 1 = RtlUnwind chain, 2 = finallys before __except */
+    uint64_t unw_frame, unw_ip;   /* target: establisher frame and resume IP */
+    uint64_t unw_val;             /* RAX on resume (RtlUnwindEx ReturnValue) */
+    uint64_t unw_rip;             /* current frame: control PC and registers */
+    uint64_t unw_rsp;
+    uint64_t unw_regs[16];
+    uint64_t unw_fin[16];         /* finally targets of the current frame */
+    unsigned unw_nfin, unw_fin_i;
+    int unw_fin_ready;
+    uint32_t ex_begin, ex_end;    /* catching __except scope range (kind 2) */
 };
 static struct seh_state seh;
 
@@ -4351,6 +4367,56 @@ static int seh_handler_is_cspecific(uint64_t href, uint64_t cstub,
     return 0;
 }
 
+/* Parse the exe's .pdata/.xdata for an image address. Fills the control RVA,
+ * the RUNTIME_FUNCTION start, the image size and the decoded UNWIND_INFO.
+ * Returns 1 when the address has a well-formed entry. */
+static int seh_image_lookup(uint64_t rip, uint32_t *control_rva, uint32_t *begin_rva,
+                            struct seh_unwind_info *ui_out, uint32_t *image_size_out)
+{
+    if (rip < st.exe_base || rip >= USER_ADDR_LIMIT)
+        return 0;
+    uint32_t control = (uint32_t)(rip - st.exe_base);
+    if (control < 0x1000)
+        return 0;
+    uint8_t *img = (uint8_t *)(uintptr_t)st.exe_base;
+    uint32_t lfanew = seh_le32(img + 0x3C);
+    if (lfanew < 0x40 || lfanew > 0x1000)
+        return 0;
+    uint32_t opt = lfanew + 24;
+    uint32_t nrva = seh_le32(img + opt + 108);
+    uint32_t image_size = seh_le32(img + opt + 56);
+    if (nrva <= 3 || image_size < 0x1000)
+        return 0;
+    uint32_t pd_rva = seh_le32(img + opt + 112 + 3 * 8);
+    uint32_t pd_size = seh_le32(img + opt + 112 + 3 * 8 + 4);
+    if (pd_rva == 0 || pd_size < 12 || (uint64_t)pd_rva + pd_size > image_size)
+        return 0;
+    uint32_t begin = 0, end = 0, unw = 0;
+    if (!seh_find_runtime(img + pd_rva, pd_size, control, &begin, &end, &unw))
+        return 0;
+    (void)end;
+    if (unw == 0 || unw >= image_size)
+        return 0;
+    if (!seh_parse_unwind(img + unw, image_size - unw, ui_out))
+        return 0;
+    if (control_rva) *control_rva = control;
+    if (begin_rva) *begin_rva = begin;
+    if (image_size_out) *image_size_out = image_size;
+    return 1;
+}
+
+/* Is this function's language handler our __C_specific_handler stub? */
+static int seh_ui_cspecific(const struct seh_unwind_info *ui, uint32_t image_size)
+{
+    if (!(ui->flags & SEH_UNW_EHANDLER) || ui->handler_rva == 0)
+        return 0;
+    uint64_t cstub = pe_get_proc(st.dll_base, "__C_specific_handler", 0);
+    if (cstub == 0)
+        return 0;
+    return seh_handler_is_cspecific(st.exe_base + ui->handler_rva, cstub,
+                                    st.exe_base, image_size);
+}
+
 /* Parse the exe's .pdata/.xdata for the faulting RIP. Only an EHANDLER entry
  * whose handler is __C_specific_handler is usable: its scope table gives the
  * filters and jump targets. */
@@ -4361,36 +4427,11 @@ static void seh_lookup_frame(void)
     seh.control_rva = (uint32_t)(seh.frame.rip - st.exe_base);
     if (seh.control_rva < 0x1000)
         return;
-    uint8_t *img = (uint8_t *)(uintptr_t)st.exe_base;
-    uint32_t lfanew = seh_le32(img + 0x3C);
-    if (lfanew < 0x40 || lfanew > 0x1000)
-        return;
-    uint32_t opt = lfanew + 24;
-    uint32_t nrva = seh_le32(img + opt + 108);
-    uint32_t image_size = seh_le32(img + opt + 56);
-    if (nrva <= 3 || image_size < 0x1000)
-        return;
-    uint32_t pd_rva = seh_le32(img + opt + 112 + 3 * 8);
-    uint32_t pd_size = seh_le32(img + opt + 112 + 3 * 8 + 4);
-    if (pd_rva == 0 || pd_size < 12 || (uint64_t)pd_rva + pd_size > image_size)
-        return;
-    uint32_t begin = 0, end = 0, unw = 0;
-    if (!seh_find_runtime(img + pd_rva, pd_size, seh.control_rva,
-                          &begin, &end, &unw))
-        return;
-    (void)end;
-    if (unw == 0 || unw >= image_size)
-        return;
+    uint32_t begin = 0, control = 0, image_size = 0;
     struct seh_unwind_info ui_val;
-    if (!seh_parse_unwind(img + unw, image_size - unw, &ui_val))
+    if (!seh_image_lookup(seh.frame.rip, &control, &begin, &ui_val, &image_size))
         return;
-    if (!(ui_val.flags & SEH_UNW_EHANDLER) || ui_val.handler_rva == 0)
-        return;
-    uint64_t cstub = pe_get_proc(st.dll_base, "__C_specific_handler", 0);
-    if (cstub == 0)
-        return;
-    if (!seh_handler_is_cspecific(st.exe_base + ui_val.handler_rva, cstub,
-                                  st.exe_base, image_size))
+    if (!seh_ui_cspecific(&ui_val, image_size))
         return;
     uint64_t freereg = seh_frame_reg(&seh.frame, ui_val.frame_reg);
     uint64_t establisher = 0;
@@ -4410,6 +4451,354 @@ static void seh_lookup_frame(void)
     serial_write(" establisher=");
     serial_write_hex(establisher);
     serial_write("\n");
+}
+
+/* --- v0.1.702: frame unwinding, __finally and RtlUnwind ---------------- */
+/* Frame register file indexed by x64 register number (same order as
+ * seh_frame_reg); index 4 is RSP. */
+static void seh_regs_load(const struct syscall_frame *f, uint64_t r[16])
+{
+    r[0] = f->rax;  r[1] = f->rcx;  r[2] = f->rdx;  r[3] = f->rbx;
+    r[4] = f->user_rsp; r[5] = f->rbp; r[6] = f->rsi; r[7] = f->rdi;
+    r[8] = f->r8;   r[9] = f->r9;   r[10] = f->r10; r[11] = f->r11;
+    r[12] = f->r12; r[13] = f->r13; r[14] = f->r14; r[15] = f->r15;
+}
+
+static void seh_regs_store(struct syscall_frame *f, const uint64_t r[16])
+{
+    f->rax = r[0];  f->rcx = r[1];  f->rdx = r[2];  f->rbx = r[3];
+    f->user_rsp = r[4]; f->rbp = r[5]; f->rsi = r[6]; f->rdi = r[7];
+    f->r8 = r[8];   f->r9 = r[9];   f->r10 = r[10]; f->r11 = r[11];
+    f->r12 = r[12]; f->r13 = r[13]; f->r14 = r[14]; f->r15 = r[15];
+}
+
+/* Establisher frame of a frame described by its UNWIND_INFO and register set. */
+static int seh_frame_establisher(const struct seh_unwind_info *ui,
+                                 uint32_t control_rva, uint32_t begin_rva,
+                                 const uint64_t regs[16], uint64_t *est)
+{
+    uint64_t fr = (ui->frame_reg != 0 && ui->frame_reg <= 15)
+                  ? regs[ui->frame_reg] : 0;
+    return seh_establisher(ui, control_rva, begin_rva, regs[4], fr, est);
+}
+
+/* Virtual unwind of one frame: undo the prologue in `regs` (RSP, nonvolatile
+ * registers restored from their save slots), read the return address and set
+ * *caller_rip; regs[4] becomes the caller's RSP. Returns 0 on an op this
+ * runtime does not decode or an unreadable stack slot. */
+static int seh_frame_step(const struct seh_unwind_info *ui, uint64_t regs[16],
+                          uint64_t *caller_rip)
+{
+    uint64_t rsp = regs[4];
+    unsigned i = 0;
+    while (i < ui->ncodes) {
+        const uint8_t *c = ui->codes + i * 2;
+        uint8_t op = (uint8_t)(c[1] & 0xF);
+        uint8_t info = (uint8_t)(c[1] >> 4);
+        unsigned slots = 1;
+        switch (op) {
+        case SEH_UWOP_PUSH_NONVOL: {
+            uint64_t v = 0;
+            if (info > 15 || !u_read(rsp, &v, 8))
+                return 0;
+            regs[info] = v;
+            rsp += 8;
+            break;
+        }
+        case SEH_UWOP_ALLOC_LARGE:
+            if (info == 0) {
+                slots = 2;
+                if (i + slots > ui->ncodes) return 0;
+                rsp += (uint64_t)seh_le16(c + 2) * 8u;
+            } else if (info == 1) {
+                slots = 3;
+                if (i + slots > ui->ncodes) return 0;
+                rsp += (uint64_t)seh_le16(c + 2) |
+                       ((uint64_t)seh_le16(c + 4) << 16);
+            } else {
+                return 0;
+            }
+            break;
+        case SEH_UWOP_ALLOC_SMALL:
+            rsp += (uint64_t)info * 8u + 8u;
+            break;
+        case SEH_UWOP_SET_FPREG:
+            if (ui->frame_reg == 0 || ui->frame_reg > 15)
+                return 0;
+            rsp = regs[ui->frame_reg] - (uint64_t)ui->frame_off * 16u;
+            break;
+        case SEH_UWOP_SAVE_NONVOL: {
+            slots = 2;
+            if (i + slots > ui->ncodes) return 0;
+            uint64_t v = 0;
+            uint32_t off = (uint32_t)seh_le16(c + 2) * 8u;
+            if (info > 15 || !u_read(rsp + off, &v, 8)) return 0;
+            regs[info] = v;
+            break;
+        }
+        case SEH_UWOP_SAVE_NONVOL_FAR: {
+            slots = 3;
+            if (i + slots > ui->ncodes) return 0;
+            uint64_t v = 0;
+            uint32_t off = (uint32_t)seh_le16(c + 2) |
+                           ((uint32_t)seh_le16(c + 4) << 16);
+            if (info > 15 || !u_read(rsp + off, &v, 8)) return 0;
+            regs[info] = v;
+            break;
+        }
+        case SEH_UWOP_SAVE_XMM128:
+            slots = 2;
+            if (i + slots > ui->ncodes) return 0;
+            break;
+        case SEH_UWOP_SAVE_XMM128_FAR:
+            slots = 3;
+            if (i + slots > ui->ncodes) return 0;
+            break;
+        default:
+            return 0;               /* EPILOG, SPARE, MACHFRAME, unknown */
+        }
+        i += slots;
+    }
+    uint64_t ret = 0;
+    if (!u_read(rsp, &ret, 8) || ret < USER_BASE || ret >= USER_ADDR_LIMIT)
+        return 0;
+    regs[4] = rsp + 8;
+    *caller_rip = ret;
+    return 1;
+}
+
+/* Collect the __finally targets (Filter == 0) of a scope table that cover
+ * `control_rva`; with use_outer, only the records strictly inside
+ * [outer_begin, outer_end). Sorted innermost first (smallest range first). */
+static unsigned seh_collect_finally(const uint8_t *tbl, uint32_t len,
+                                    uint32_t control_rva,
+                                    uint32_t outer_begin, uint32_t outer_end,
+                                    int use_outer, uint64_t out[16])
+{
+    uint64_t sz[16];
+    unsigned n = 0;
+    for (unsigned idx = 0; idx < 64 && n < 16; idx++) {
+        uint32_t f_rva = 0, t_rva = 0, b = 0, e = 0;
+        if (!seh_scope_record(tbl, len, control_rva, idx, &f_rva, &t_rva, &b, &e))
+            break;
+        if (f_rva != 0 || t_rva == 0)
+            continue;
+        if (use_outer && !seh_range_inside(b, e, outer_begin, outer_end))
+            continue;
+        out[n] = st.exe_base + t_rva;
+        sz[n] = (uint64_t)(e - b);
+        n++;
+    }
+    for (unsigned i = 1; i < n; i++) {
+        uint64_t t = out[i], s = sz[i];
+        unsigned j = i;
+        while (j > 0 && sz[j - 1] > s) {
+            out[j] = out[j - 1];
+            sz[j] = sz[j - 1];
+            j--;
+        }
+        out[j] = t;
+        sz[j] = s;
+    }
+    return n;
+}
+
+/* An unwind walk hit a frame or record this runtime cannot follow: report it
+ * like an unhandled exception (STATUS_UNWIND) so the program ends cleanly. */
+static void seh_unwind_fail(uint64_t rip)
+{
+    serial_write("win32: seh unwind failed rip=");
+    serial_write_hex(rip);
+    serial_write("\n");
+    seh_regs_store(&seh.frame, seh.unw_regs);
+    seh.frame.rip = rip;
+    seh.code = 0xC0000027u;         /* STATUS_UNWIND */
+    seh.sig = SEH_SIGSEGV;
+    seh.vector = 0;
+    seh.cr2 = 0;
+    seh.unw_kind = 0;
+    seh.active = 0;
+    st.cb_active = 0;
+    proc_fault_exit(&seh.frame, seh.sig, seh.cr2, (int)seh.vector);
+}
+
+/* Run the active unwind job. Returns 1 when `f` was rewritten for a __finally
+ * upcall (CB_SEH_FINALLY); 0 when the job is over and `f` holds the frame to
+ * resume. */
+static int seh_unwind_step(struct syscall_frame *f)
+{
+    for (;;) {
+        if (seh.unw_kind == 1) {
+            uint32_t control = 0, begin = 0, image_size = 0;
+            struct seh_unwind_info ui;
+            if (!seh_image_lookup(seh.unw_rip, &control, &begin, &ui, &image_size)) {
+                seh_unwind_fail(seh.unw_rip);
+                return 0;
+            }
+            uint64_t est = 0;
+            if (!seh_frame_establisher(&ui, control, begin, seh.unw_regs, &est)) {
+                seh_unwind_fail(seh.unw_rip);
+                return 0;
+            }
+            if (est == seh.unw_frame) {
+                /* Target frame reached: resume at TargetIp in it. Its own
+                 * __finally scopes are not run by the walk: the target code
+                 * is in charge of them, like a compiler-generated except
+                 * funclet. */
+                seh_regs_store(f, seh.unw_regs);
+                f->rip = seh.unw_ip;
+                f->user_rsp = seh.unw_frame;
+                f->rflags |= 0x202;
+                f->rax = seh.unw_val;
+                seh.active = 0;
+                seh.unw_kind = 0;
+                serial_write("win32: seh unwind done rip=");
+                serial_write_hex(f->rip);
+                serial_write(" rsp=");
+                serial_write_hex(f->user_rsp);
+                serial_write(" rax=");
+                serial_write_hex(f->rax);
+                serial_write("\n");
+                return 0;
+            }
+            if (!seh.unw_fin_ready) {
+                seh.unw_nfin = 0;
+                seh.unw_fin_i = 0;
+                if (seh_ui_cspecific(&ui, image_size))
+                    seh.unw_nfin = seh_collect_finally(ui.handler_data,
+                                                       ui.handler_data_size,
+                                                       control, 0, 0, 0,
+                                                       seh.unw_fin);
+                seh.unw_fin_ready = 1;
+                serial_write("win32: seh unwind frame rip=");
+                serial_write_hex(seh.unw_rip);
+                serial_write(" est=");
+                serial_write_hex(est);
+                serial_write(" finallys=");
+                serial_write_dec(seh.unw_nfin);
+                serial_write("\n");
+            }
+            if (seh.unw_fin_i < seh.unw_nfin) {
+                uint64_t target = seh.unw_fin[seh.unw_fin_i++];
+                if (prepare_upcall(f, target, 0, 0, 0, 0, CB_SEH_FINALLY)) {
+                    serial_write("win32: seh finally call ");
+                    serial_write_hex(target);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+            /* Leave this frame: restore its caller context. */
+            uint64_t caller = 0;
+            if (!seh_frame_step(&ui, seh.unw_regs, &caller)) {
+                seh_unwind_fail(seh.unw_rip);
+                return 0;
+            }
+            seh.unw_rip = caller;
+            seh.unw_fin_ready = 0;
+            continue;
+        }
+        if (seh.unw_kind == 2) {
+            /* EXCEPTION_EXECUTE_HANDLER: run the __finally scopes nested in
+             * the catching __except scope, then jump to its target. */
+            if (!seh.unw_fin_ready) {
+                seh.unw_fin_ready = 1;
+                seh.unw_fin_i = 0;
+                seh.unw_nfin = seh_collect_finally(seh.scope_tbl, seh.scope_len,
+                                                   seh.control_rva,
+                                                   seh.ex_begin, seh.ex_end, 1,
+                                                   seh.unw_fin);
+            }
+            if (seh.unw_fin_i < seh.unw_nfin) {
+                uint64_t target = seh.unw_fin[seh.unw_fin_i++];
+                if (prepare_upcall(f, target, 0, 0, 0, 0, CB_SEH_FINALLY)) {
+                    serial_write("win32: seh finally call ");
+                    serial_write_hex(target);
+                    serial_write("\n");
+                    return 1;
+                }
+            }
+            uint64_t target = st.exe_base + seh.pending_target;
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP, (uint32_t)target);
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP + 4, (uint32_t)(target >> 32));
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP, (uint32_t)seh.establisher);
+            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP + 4,
+                     (uint32_t)(seh.establisher >> 32));
+            if (seh_apply_context(f)) {
+                serial_write("win32: seh except rip=");
+                serial_write_hex(seh.frame.rip);
+                serial_write(" -> ");
+                serial_write_hex(f->rip);
+                serial_write(" rsp=");
+                serial_write_hex(f->user_rsp);
+                serial_write("\n");
+                seh.active = 0;
+                seh.unw_kind = 0;
+                seh.unw_fin_ready = 0;
+                return 0;
+            }
+            serial_write("win32: seh except target refused\n");
+            seh.active = 0;
+            seh.unw_kind = 0;
+            seh.unw_fin_ready = 0;
+            return 0;
+        }
+        return 0;
+    }
+}
+
+/* RtlUnwind(TargetFrame, TargetIp, ExceptionRecord, ReturnValue) and
+ * RtlUnwindEx(..., ContextRecord, HistoryTable): walk the frames from the
+ * caller of the API up to TargetFrame, run every __finally scope of the
+ * frames left behind, then resume at TargetIp with RSP = TargetFrame and
+ * RAX = ReturnValue. ContextRecord and the exception record are accepted but
+ * not interpreted. Return 0 when the request is refused (bad target); a
+ * successful unwind never returns to the caller. */
+static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
+                              uint64_t target_ip, uint64_t exc_rec,
+                              uint64_t retval, int is_ex, int *upcalled)
+{
+    (void)exc_rec;
+    if (!st.active || f == 0 || (f->cs & 3) != 3 || st.cb_active) {
+        serial_write("win32: RtlUnwind ignored\n");
+        return 0;
+    }
+    uint64_t ret = 0;
+    if (!u_read(f->user_rsp, &ret, 8) || ret < USER_BASE || ret >= USER_ADDR_LIMIT ||
+        target_frame < USER_BASE || target_frame >= USER_ADDR_LIMIT ||
+        target_ip < st.exe_base || target_ip >= USER_ADDR_LIMIT) {
+        serial_write("win32: RtlUnwind bad frame=0x");
+        serial_write_hex(target_frame);
+        serial_write(" ip=0x");
+        serial_write_hex(target_ip);
+        serial_write("\n");
+        return 0;
+    }
+    seh_reset();
+    seh.active = 1;
+    seh.frame = *f;
+    seh.code = 0xC0000027u;         /* STATUS_UNWIND if the walk fails */
+    seh.sig = SEH_SIGSEGV;
+    seh.unw_kind = 1;
+    seh.unw_frame = target_frame;
+    seh.unw_ip = target_ip;
+    seh.unw_val = retval;
+    seh.unw_rip = ret;
+    seh.unw_rsp = f->user_rsp + 8;
+    seh_regs_load(f, seh.unw_regs);
+    seh.unw_regs[4] = seh.unw_rsp;
+    seh.unw_regs[0] = retval;
+    serial_write(is_ex ? "win32: RtlUnwindEx frame=" : "win32: RtlUnwind frame=");
+    serial_write_hex(target_frame);
+    serial_write(" ip=");
+    serial_write_hex(target_ip);
+    serial_write(" val=");
+    serial_write_hex(retval);
+    serial_write("\n");
+    if (seh_unwind_step(f)) {
+        *upcalled = 1;
+        return (int64_t)f->rax;
+    }
+    return (int64_t)f->rax;
 }
 
 /* Prepared upcall for the next SEH candidate. Returns 1 when `f` now enters a
@@ -4433,12 +4822,14 @@ static int seh_next(struct syscall_frame *f)
     }
     if (seh.have_scopes) {
         for (;;) {
-            uint32_t filter_rva = 0, target_rva = 0;
-            if (!seh_scope_at(seh.scope_tbl, seh.scope_len, seh.control_rva,
-                              seh.scope_idx, &filter_rva, &target_rva))
+            uint32_t filter_rva = 0, target_rva = 0, tb = 0, te = 0;
+            if (!seh_scope_record(seh.scope_tbl, seh.scope_len, seh.control_rva,
+                                  seh.scope_idx, &filter_rva, &target_rva, &tb, &te))
                 break;
             if (filter_rva != 0) {
                 seh.pending_target = target_rva;
+                seh.pending_begin = tb;
+                seh.pending_end = te;
                 uint64_t filt = st.exe_base + filter_rva;
                 if (prepare_upcall(f, filt, excp, seh.establisher, 0, 0,
                                    CB_SEH_FILTER)) {
@@ -4478,19 +4869,36 @@ static void seh_terminate(void)
     proc_fault_exit(&seh.frame, seh.sig, seh.cr2, (int)seh.vector);
 }
 
+/* Resume after a filter returned CONTINUE_EXECUTION: apply the CONTEXT the
+ * filter edited (the faulting RIP/RSP, or a new RIP it chose) to the frame.
+ * This is the same context transfer RtlUnwindEx does when its walk ends, and
+ * it lets the filter resume at the faulting instruction itself. */
+static int seh_resume_filter(struct syscall_frame *f)
+{
+    return seh_apply_context(f);
+}
+
 /* Decides what follows a handler's return. `f` already holds the faulting
  * frame; the return value becomes the program's RAX. */
 static int64_t seh_after_handler(struct syscall_frame *f, int kind,
                                  int64_t result)
 {
     /* Handlers return a 32-bit LONG; the Win64 ABI zero-extends EAX, so
-     * EXCEPTION_CONTINUE_EXECUTION comes back as 0x00000000FFFFFFFF. */
+     * EXCEPTION_CONTINUE_EXECUTION comes back as 0x00000000FFFFFFFF. A
+     * __finally funclet returns void, so its RAX means nothing. */
     int32_t code = (int32_t)result;
     /* A non-continuable exception cannot be resumed by a handler: a
      * CONTINUE_EXECUTION answer is refused and the search goes on. */
-    if (code == SEH_CONTINUE_EXECUTION && (seh.exflags & 1)) {
+    if (kind != CB_SEH_FINALLY && code == SEH_CONTINUE_EXECUTION &&
+        (seh.exflags & 1)) {
         serial_write("win32: seh noncontinuable continue refused\n");
         code = SEH_CONTINUE_SEARCH;
+    }
+    if (kind == CB_SEH_FINALLY) {
+        /* A __finally block just returned: run the next one, leave the frame
+         * or land on the target. */
+        seh_unwind_step(f);
+        return (int64_t)f->rax;
     }
     if (kind == CB_SEH_VEH) {
         if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
@@ -4503,24 +4911,18 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
         seh.veh_idx++;
     } else if (kind == CB_SEH_FILTER) {
         if (code == SEH_EXECUTE_HANDLER) {
-            uint64_t target = st.exe_base + seh.pending_target;
-            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP, (uint32_t)target);
-            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RIP + 4, (uint32_t)(target >> 32));
-            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP, (uint32_t)seh.establisher);
-            seh_wr32(SEH_PAGE_CTX + SEH_CTX_RSP + 4,
-                     (uint32_t)(seh.establisher >> 32));
-            if (seh_apply_context(f)) {
-                serial_write("win32: seh except rip=");
-                serial_write_hex(seh.frame.rip);
-                serial_write(" -> ");
-                serial_write_hex(f->rip);
-                serial_write(" rsp=");
-                serial_write_hex(f->user_rsp);
-                serial_write("\n");
-                seh.active = 0;
-                return (int64_t)f->rax;
-            }
-        } else if (code == SEH_CONTINUE_EXECUTION && seh_apply_context(f)) {
+            /* Nested __finally scopes inside the catching __except scope run
+             * before its JumpTarget (v0.1.702). */
+            seh.unw_kind = 2;
+            seh.unw_fin_ready = 0;
+            seh.unw_nfin = 0;
+            seh.unw_fin_i = 0;
+            seh.ex_begin = seh.pending_begin;
+            seh.ex_end = seh.pending_end;
+            seh_unwind_step(f);
+            return (int64_t)f->rax;
+        } else if (code == SEH_CONTINUE_EXECUTION &&
+                   seh_resume_filter(f)) {
             serial_write("win32: seh filter continued rip=");
             serial_write_hex(f->rip);
             serial_write("\n");
