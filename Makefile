@@ -568,7 +568,7 @@ build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 
 # Real /bin/tar host binary (tar.c + gzip/miniz, 0.1.665) for the -z
 # round-trip script tests/host/tar_tests.sh.
-build/tar_host_bin: src/user/tar.c src/user/tar_core.h src/user/gzip_core.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
+build/tar_host_bin: src/user/tar.c src/user/tar_core.h src/user/gzip_core.h src/user/uregex.h src/user/locale_utf8.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/wc_host.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/sh_host.c -o build/sh_host_main.o
@@ -676,7 +676,7 @@ build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c $< -o build/$*_host.o
 	$(CC) -o $@ build/$*_host.o build/wc_host.o build/sh_host_main.o
 
-test-cxx: build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/wcpkg_host_test build/win32_seh_host_test
+test-cxx: build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/ln_host_bin build/stat_host_bin build/chown_host_bin build/cp_host_bin build/mv_host_bin build/install_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/utime_host_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/wcpkg_host_test build/win32_seh_host_test
 	./build/htmlui_test
 	./build/expr_host_test
 	./build/explorer_nat_test

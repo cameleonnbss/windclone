@@ -753,6 +753,11 @@ static inline long wc_chown(const char *path, long uid, long gid)
     return wc_call3(SYS_CHOWN, (long)path, uid, gid);
 }
 
+static inline long wc_lchown(const char *path, long uid, long gid)
+{
+    return wc_call3(SYS_LCHOWN, (long)path, uid, gid);
+}
+
 static inline long wc_umask(long mask)
 {
     return wc_call1(SYS_UMASK, mask);

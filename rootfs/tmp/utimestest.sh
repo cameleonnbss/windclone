@@ -191,6 +191,58 @@ check owner_group_gid "$(gid_of /tmp/utd/ex2/out/keep.c)" 4343
 printf 'keep.c\n' | tar -cf - -T - -C /tmp/utd/ex2/src | tar -tf - > /tmp/utd/ex2/list.txt
 check dash_T_stdin "$(cat /tmp/utd/ex2/list.txt)" "keep.c"
 
+# --transform, --strip-components, ** and POSIX classes (0.1.720).
+rm -rf /tmp/utd/tr
+mkdir -p /tmp/utd/tr/src/olddir/sub /tmp/utd/tr/out /tmp/utd/tr/out2
+printf 'file\n' > /tmp/utd/tr/src/olddir/file.txt
+printf 'inner\n' > /tmp/utd/tr/src/olddir/sub/inner.txt
+cd /tmp/utd/tr/src
+tar -cf /tmp/utd/tr/plain.tar olddir
+check transform_plain "$?" 0
+tar -cf /tmp/utd/tr/t.tar --transform 's/old/new/' olddir
+check transform_list "$(tar -tf /tmp/utd/tr/t.tar | tr '\n' ',')" "newdir/,newdir/file.txt,newdir/sub/,newdir/sub/inner.txt,"
+tar -cf /tmp/utd/tr/t2.tar --transform 's/old/new/' --transform 's/newdir/FINAL/' olddir
+check transform_multi "$(tar -tf /tmp/utd/tr/t2.tar | tr '\n' ',')" "FINAL/,FINAL/file.txt,FINAL/sub/,FINAL/sub/inner.txt,"
+cd /
+tar -xf /tmp/utd/tr/plain.tar -C /tmp/utd/tr/out --transform 's/old/new/'
+check transform_extract_rc "$?" 0
+check transform_extract_file "$(cat /tmp/utd/tr/out/newdir/sub/inner.txt)" "inner"
+tar -xf /tmp/utd/tr/plain.tar -C /tmp/utd/tr/out2 --strip-components=1
+check strip_rc "$?" 0
+if [ -e /tmp/utd/tr/out2/olddir ]; then r=present; else r=absent; fi
+check strip_top_absent "$r" absent
+check strip_file "$(cat /tmp/utd/tr/out2/file.txt)" "file"
+check strip_nested "$(cat /tmp/utd/tr/out2/sub/inner.txt)" "inner"
+
+rm -rf /tmp/utd/gl
+mkdir -p /tmp/utd/gl/src/a/b/c
+printf 'keep\n' > /tmp/utd/gl/src/a/b/c/keep.txt
+printf 'drop\n' > /tmp/utd/gl/src/a/drop.tmp
+printf 'drop\n' > /tmp/utd/gl/src/a/b/drop.tmp
+printf 'f1\n' > /tmp/utd/gl/src/f1.txt
+printf 'fA\n' > /tmp/utd/gl/src/fA.txt
+cd /tmp/utd/gl/src
+tar -cf /tmp/utd/gl/star.tar --exclude 'a/**/drop.tmp' a
+check exclude_doublestar "$(tar -tf /tmp/utd/gl/star.tar | tr '\n' ',')" "a/,a/b/,a/b/c/,a/b/c/keep.txt,"
+tar -cf /tmp/utd/gl/cls.tar --exclude 'f[[:digit:]].txt' f1.txt fA.txt
+check exclude_posix_digit "$(tar -tf /tmp/utd/gl/cls.tar | tr '\n' ',')" "fA.txt,"
+
+# ln, stat -c et chown -h (0.1.720).
+rm -rf /tmp/utd/tools
+mkdir -p /tmp/utd/tools/dir
+printf 'data\n' > /tmp/utd/tools/file
+chmod 640 /tmp/utd/tools/file
+chmod 750 /tmp/utd/tools/dir
+ln -s file /tmp/utd/tools/link
+ln /tmp/utd/tools/file /tmp/utd/tools/hard
+check stat_c_file "$(stat -c '%a %U:%G %n' /tmp/utd/tools/file)" "640 root:root /tmp/utd/tools/file"
+check stat_c_dir "$(stat -c '%a %U:%G %n' /tmp/utd/tools/dir)" "750 root:root /tmp/utd/tools/dir"
+check stat_c_link "$(stat -c '%a %U:%G %n' /tmp/utd/tools/link)" "777 root:root /tmp/utd/tools/link"
+chown -h 4242:4343 /tmp/utd/tools/link
+check chown_h_rc "$?" 0
+check chown_h_link "$(stat -c '%u:%g' /tmp/utd/tools/link)" "4242:4343"
+check chown_h_target "$(stat -c '%u:%g' /tmp/utd/tools/file)" "0:0"
+
 if [ $bad = 0 ]; then
     echo "utimes: ALL OK ($ok checks)"
 else

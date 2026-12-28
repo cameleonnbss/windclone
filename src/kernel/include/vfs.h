@@ -137,6 +137,7 @@ int64_t vfs_link(const char *oldpath, const char *newpath);
 int64_t vfs_readlink(const char *path, char *buf, size_t cap);
 int64_t vfs_lstat(const char *path, struct wc_stat *st);
 int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid);
+int64_t vfs_lchown(const char *path, uint32_t uid, uint32_t gid);
 int vfs_link_count(void);
 int vfs_link_at(int idx, char *path, size_t cap, int *symlink, uint64_t *size);
 

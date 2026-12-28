@@ -2561,6 +2561,14 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
+    case SYS_LCHOWN: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_lchown(path, (uint32_t)f->rsi, (uint32_t)f->rdx);
+        break;
+    }
+
     case SYS_UMASK: {
         struct proc *cur = proc_current_proc();
         uint32_t old = cur ? cur->umask : 0022u;

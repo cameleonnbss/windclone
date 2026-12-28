@@ -132,6 +132,18 @@ int main(void)
     check(tar_match_pattern("b[!1]", "b1") == 0, "pat-class-neg");
     check(tar_match_pattern("b[^1]", "b2") == 1, "pat-class-caret");
     check(tar_match_pattern("b[12", "b1") == 0, "pat-class-unclosed");
+    check(tar_match_pattern("a/**/b", "a/b") == 1, "pat-doublestar-zero");
+    check(tar_match_pattern("a/**/b", "a/x/b") == 1, "pat-doublestar-one");
+    check(tar_match_pattern("a/**/b", "a/x/y/b") == 1, "pat-doublestar-deep");
+    check(tar_match_pattern("a/**/b", "a/x/c") == 0, "pat-doublestar-miss");
+    check(tar_match_pattern("**/*.o", "dir/sub/a.o") == 1, "pat-doublestar-glob");
+    check(tar_match_pattern("**/*.o", "a.o") == 1, "pat-doublestar-top");
+    check(tar_match_pattern("f[[:alpha:]].txt", "fA.txt") == 1, "pat-posix-alpha");
+    check(tar_match_pattern("f[[:alpha:]].txt", "f1.txt") == 0, "pat-posix-alpha-miss");
+    check(tar_match_pattern("f[[:digit:]].txt", "f1.txt") == 1, "pat-posix-digit");
+    check(tar_match_pattern("f[[:space:]].txt", "f .txt") == 1, "pat-posix-space");
+    check(tar_match_pattern("f[![:digit:]].txt", "fA.txt") == 1, "pat-posix-neg");
+    check(tar_match_pattern("f[[:alnum:]].txt", "f9.txt") == 1, "pat-posix-alnum");
     check(tar_make_header_ex(blk, "owned.txt", 0, 0644, '0', NULL, 0,
                              4242, 4343, "alice", "devs") == 0,
           "make-header-ex");
