@@ -10936,6 +10936,9 @@ void desktop_key(int ev)
             /* Editors own Escape: it cancels a dialog, a selection or a
              * rectangle instead of closing the document. */
             if (fk == WIN_WINCRAFT) { wincraft_key(27); painted_once = 0; break; }
+            /* Settings owns Escape while a field or the search box is being
+             * edited: it cancels the edit instead of closing the window. */
+            if (fk == WIN_SETTINGS && settings_typing()) { settings_key(27); painted_once = 0; break; }
             /* DOOM reads Escape itself (in-game menu): do not close the window. */
             if (fk == WIN_DOOM) { painted_once = 0; break; }
             /* Tetris reads Escape from the raw scancode ring (pause); Solitaire drops its pick. */
@@ -13581,7 +13584,7 @@ static void layout(void)
     wins[WIN_EXPLORER].kind  = WIN_EXPLORER;
     wins[WIN_EXPLORER].open  = 0;
 
-    wins[WIN_SETTINGS].w = 820;  wins[WIN_SETTINGS].h = 640;
+    wins[WIN_SETTINGS].w = 820;  wins[WIN_SETTINGS].h = 660;
     wins[WIN_SETTINGS].x = 90;   wins[WIN_SETTINGS].y = 56;
     wins[WIN_SETTINGS].title = tr("parametres");
     wins[WIN_SETTINGS].task  = tr("parametres");

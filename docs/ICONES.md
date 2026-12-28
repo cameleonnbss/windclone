@@ -50,6 +50,17 @@ multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 | `WC_ICON_SETTINGS` | `resources/icons/windows/applications/settings.ico` | Inchangée | Vraie icône Windows déjà utilisée (Paramètres) |
 | `WC_ICON_EXPLORER` | `resources/icons/windows/folders/explorer.ico` | Inchangée | Vraie icône Windows déjà utilisée (Explorateur) |
 
+## Lot applis Windows 11 (0.1.651 à 0.658)
+
+Photos, Calculatrice, Paint et Paramètres utilisent les icônes réelles déjà
+présentes et déjà créditées ci-dessus : `WC_ICON_PHOTOS` et
+`WC_ICON_CALC_APP` et `WC_ICON_SETTINGS` viennent du pack Windows
+HaydenReeve/WindowsIcons (`resources/icons/windows/`), `WC_ICON_PAINT_APP`
+de la recréation libre Win11-icon-theme, yeyushengfan258
+(`resources/icons/free/win11-theme/paint.ico`, GPL-3.0). Aucune icône n'a
+été dessinée à la main ni ajoutée pour ce lot : le total reste 74
+identifiants et 370 tableaux.
+
 ## Vérification
 
 ```sh

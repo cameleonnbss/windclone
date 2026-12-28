@@ -722,3 +722,51 @@ dossier `Corbeille` alors que l'Explorateur en anglais écrit dans
 `tests/host/tar_tests.sh` liés à l'ordre de lecture du dossier `build/`
 sur overlayfs (déjà présents sur `main` 0.1.706, sans lien avec
 l'Explorateur).
+
+## Lot applis Windows 11 — Paramètres (0.1.717)
+
+Paramètres gagne une **recherche de pages** en haut du rail (le champ est
+devenu un vrai champ de saisie avec l'icône loupe) :
+
+- 18 entrées indexées : les 15 pages du rail (Système, Personnalisation,
+  Réseau, Comptes, Applications, À propos, Affichage, Heure et langue, Son,
+  Applications par défaut, Accessibilité, Confidentialité, Sécurité, Mise à
+  jour, Notifications) plus Stockage, Alimentation et Date et heure. Le
+  filtre compare sans tenir compte de la casse le libellé traduit, la clé de
+  page et des mots-clés français/anglais (`wifi`, `dns`, `volume`, `theme`,
+  `update`, `stockage`, …).
+- Le panneau de résultats s'ouvre sous le champ : jusqu'à 8 lignes, la
+  première est ouverte par Entrée, ou n'importe quelle ligne par un clic.
+  Un pied « Autres résultats : N » signale les correspondances au-delà de 8.
+  Sans correspondance, le panneau affiche « Aucun résultat ».
+- Clavier : la saisie filtre en direct, Retour arrière efface un caractère,
+  Entrée ouvre le premier résultat (`settings: search no match` s'il n'y en a
+  aucun), Échap annule l'édition sans fermer la fenêtre. Un clic sur une
+  entrée du rail ferme la recherche et navigue ; un clic hors du panneau
+  l'efface.
+- Journaux série : `settings: search focus`, `settings: search <texte>
+  matches N`, `settings: search open <clé>`, `settings: search cancelled`,
+  `settings: page stockage`, `settings: page power`.
+- La fenêtre Paramètres passe de 640 à 660 px de haut pour afficher les 15
+  entrées du rail sous le champ de recherche.
+
+Preuve QEMU : nouveau scénario `settingssearch` (vert sur l'ISO 0.1.717) :
+ouverture de Personnalisation, clic dans le champ, `wifi` → 1 résultat
+(Réseau) ouvert par clic sur la ligne ; `mise` → 1 résultat (Mise à jour)
+ouvert par Entrée ; `soundx` → 0 résultat, Retour arrière → `sound` 1
+résultat, Entrée → Son ; `zzz` → 0 résultat et capture du panneau « Aucun
+résultat », Échap → `settings: search cancelled` sans fermeture ; `stockage`
+→ page Stockage par Entrée ; `applications` → 2 résultats (Applications,
+Applications par défaut), clic sur le premier ; `zz` puis clic sur
+Personnalisation dans le rail → page Personnalisation. Scénarios Paramètres
+rejoués verts : `settings`, `theme`, `taskbarauto`, `storagepage`,
+`accenttheme`, `datelangue`, `wifipage`, `soundpage`, `notifpage`
+(le thème et l'accent persistants sont couverts par `settings` et `theme`). Captures
+réelles : `captures/parametres-recherche-wifi.png`,
+`captures/parametres-recherche-aucun.png`,
+`captures/parametres-recherche-applications.png`.
+Limites : la recherche couvre les 18 pages et non chaque contrôle interne
+(interrupteurs, listes) ; pas de surlignage du terme trouvé ; les accents ne
+sont pas pliés dans le libellé (« Sécurité » reste trouvé par sa clé
+`securite`), et aucun raccourci clavier global ne place le curseur dans le
+champ.

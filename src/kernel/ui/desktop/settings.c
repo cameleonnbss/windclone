@@ -293,7 +293,96 @@ static const struct {
 
 static int nav_y(int y, int i)
 {
-    return y + 104 + i * 33;
+    return y + 120 + i * 33;
+}
+
+/* ---- Recherche de parametres (champ en haut du rail) ---- */
+#define SEARCH_PAGES 18
+#define SEARCH_MAX 8
+static int search_focus = 0;
+static char search_buf[32];
+static int search_len = 0;
+static const char *const search_keywords[SEARCH_PAGES] = {
+    "systeme system memoire processeur volume langue icones",
+    "personnalisation personalization fond ecran wallpaper couleur theme accent barre des taches",
+    "reseau network wifi dns ip carte",
+    "comptes accounts compte utilisateur mot de passe pin photo",
+    "applications apps desinstaller programmes",
+    "a propos about version windclone",
+    "affichage display ecran resolution echelle",
+    "heure et langue time language date fuseau horaire",
+    "son sound volume micro haut-parleurs audio",
+    "applications par defaut default apps associations fichiers",
+    "accessibilite accessibility contraste texte",
+    "confidentialite privacy vie privee",
+    "securite security protection analyse antivirus",
+    "mise a jour update windows",
+    "notifications alertes ne pas deranger",
+    "stockage storage disque espace",
+    "alimentation power batterie veille ecran",
+    "date et heure date_heure horloge"
+};
+static const char *const search_extra_labels[3] = { "Stockage", "Alimentation", "Date et heure" };
+
+static char search_lc(char c)
+{
+    if (c >= 'A' && c <= 'Z') return (char)(c - 'A' + 'a');
+    return c;
+}
+static const char *search_page_key(int id)
+{
+    if (id < NAV_N) return nav[id].key;
+    return id == 15 ? "stockage" : (id == 16 ? "alimentation" : "date_heure");
+}
+static void search_label(int id, char *out, int cap)
+{
+    const char *s = id < NAV_N ? tr(nav[id].key) : search_extra_labels[id - 15];
+    int i = 0;
+    while (s && s[i] && i < cap - 1) { out[i] = s[i]; i++; }
+    out[i] = '\0';
+}
+static int search_has(const char *hay, const char *q)
+{
+    int ql = 0; while (q[ql]) ql++;
+    if (ql == 0) return 0;
+    for (int i = 0; hay && hay[i]; i++) {
+        int j = 0;
+        while (j < ql && hay[i + j] && search_lc(hay[i + j]) == search_lc(q[j])) j++;
+        if (j == ql) return 1;
+    }
+    return 0;
+}
+static int search_fill(const char *q, int *ids, int max, int *total)
+{
+    int n = 0, tot = 0;
+    if (!q || !q[0]) { if (total) *total = 0; return 0; }
+    for (int id = 0; id < SEARCH_PAGES; id++) {
+        char lbl[64];
+        search_label(id, lbl, (int)sizeof lbl);
+        if (search_has(lbl, q) || search_has(search_page_key(id), q) || search_has(search_keywords[id], q)) {
+            tot++;
+            if (n < max) ids[n++] = id;
+        }
+    }
+    if (total) *total = tot;
+    return n;
+}
+static void settings_search_log(void)
+{
+    int ids[SEARCH_MAX]; int tot = 0;
+    search_fill(search_buf, ids, SEARCH_MAX, &tot);
+    serial_write("settings: search ");
+    serial_write(search_buf[0] ? search_buf : "(vide)");
+    serial_write(" matches ");
+    serial_write_dec((uint64_t)tot);
+    serial_write("\n");
+}
+static void settings_search_open(int id)
+{
+    search_focus = 0; search_len = 0; search_buf[0] = '\0';
+    settings_open_page(id);
+    if (id == 15) serial_write("settings: page stockage\n");
+    if (id == 16) serial_write("settings: page power\n");
 }
 
 /* A section heading with the Windows 11 spacing: 20 px semibold, muted
@@ -2305,33 +2394,87 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
     gfx_blend_rect(x, y, SIDE_W, h, C_SIDE_S, 170);
     gfx_fill(x + SIDE_W - 1, y, 1, h, C_BORDER_S);
 
-    /* Win11 account card at the top of the navigation pane. */
-    w11_box(x + 8, y + 7, SIDE_W - 16, 50, 8, C_CARD_S, C_BORDER_S);
+    /* Win11 account card under the search box. */
+    w11_box(x + 8, y + 32, SIDE_W - 16, 50, 8, C_CARD_S, C_BORDER_S);
     {
-        int pbx = x + SIDE_W - 44, pby = y + 18;
+        int pbx = x + SIDE_W - 44, pby = y + 37;
         int phot = mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28;
         if (page == 16) gfx_round_rect(pbx, pby, 28, 28, 6, C_HOVER_S);
         else if (phot) gfx_round_rect(pbx, pby, 28, 28, 6, C_HOT_S);
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_POWER, 16), 16, pbx + 6, pby + 6, C_INK_S);
     }
     if (setting_account_photo[0]) {
-        wall_img_thumb(setting_account_photo, x + 15, y + 13, 38, 38);
-        gfx_frame(x + 15, y + 13, 38, 38, C_ACCENT_S);
+        wall_img_thumb(setting_account_photo, x + 15, y + 38, 38, 38);
+        gfx_frame(x + 15, y + 38, 38, 38, C_ACCENT_S);
     } else {
-        gfx_round_rect(x + 15, y + 13, 38, 38, 19, w11_accent_soft());
+        gfx_round_rect(x + 15, y + 38, 38, 38, 19, w11_accent_soft());
         char ini[2]; ini[0] = account_initial(); ini[1] = '\0';
-        gfx_text_ui_bold(x + 15 + (38 - gfx_text_ui_bold_width(ini)) / 2, y + 24, ini, C_ACCENT_S);
+        gfx_text_ui_bold(x + 15 + (38 - gfx_text_ui_bold_width(ini)) / 2, y + 49, ini, C_ACCENT_S);
     }
-    gfx_text_ui_ellipsis(x + 62, y + 18, settings_display_name(), SIDE_W - 108, C_INK_S);
-    gfx_text_ui(x + 62, y + 38, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
+    gfx_text_ui_ellipsis(x + 62, y + 43, settings_display_name(), SIDE_W - 108, C_INK_S);
+    gfx_text_ui(x + 62, y + 63, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
 
-    rail_row(x, y + 60, WC_ICON_DRIVE, tr("stockage"), page == 15,
-             mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 60 && my < y + 96);
-    gfx_fill(x + 22, y + 99, SIDE_W - 44, 1, C_BORDER_S);
+    rail_row(x, y + 82, WC_ICON_DRIVE, tr("stockage"), page == 15,
+             mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 82 && my < y + 118);
+    gfx_fill(x + 22, y + 118, SIDE_W - 44, 1, C_BORDER_S);
     for (int i = 0; i < NAV_N; i++) {
         int ry = nav_y(y, i);
         int hot = mx >= x + 8 && mx < x + SIDE_W - 8 && my >= ry && my < ry + 36;
         rail_row(x, ry, nav[i].icon, tr(nav[i].key), i == page, hot);
+    }
+
+    /* Champ de recherche en haut du rail et liste des resultats filtres. */
+    {
+        int sx = x + 10, sy = y + 4, sw = SIDE_W - 20, sh = 26;
+        gfx_round_rect(sx, sy, sw, sh, 6, search_focus ? C_ACCENT_S : C_BORDER_S);
+        gfx_round_rect(sx + 1, sy + 1, sw - 2, sh - 2, 5, C_FIELD_S);
+        gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_SEARCH, 16), 16, sx + 6, sy + 5, C_MUTED_S);
+        int tx = sx + 28;
+        if (search_buf[0]) {
+            gfx_text_ui(tx, sy + 6, search_buf, C_INK_S);
+            if (search_focus) gfx_fill(tx + gfx_text_ui_width(search_buf), sy + 5, 1, 15, C_INK_S);
+        } else if (search_focus) {
+            gfx_text_ui(tx, sy + 6, "Rechercher un paramètre", C_MUTED_S);
+            gfx_fill(tx, sy + 5, 1, 15, C_INK_S);
+        } else {
+            gfx_text_ui_ellipsis(tx, sy + 6, "Rechercher un paramètre", sx + sw - 6 - tx, C_MUTED_S);
+        }
+        if (search_focus && search_len > 0) {
+            int ids[SEARCH_MAX]; int tot = 0;
+            int n = search_fill(search_buf, ids, SEARCH_MAX, &tot);
+            int rows = n > 0 ? n : 1;
+            int px = x + 8, py = y + 34, pw = SIDE_W - 16;
+            int phh = rows * 32 + 8 + (tot > n ? 22 : 0);
+            gfx_round_rect(px, py, pw, phh, 8, C_CARD_S);
+            gfx_frame(px, py, pw, phh, C_BORDER_S);
+            if (n == 0) {
+                gfx_text_ui(px + 12, py + 12, "Aucun résultat", C_MUTED_S);
+            } else {
+                for (int i = 0; i < n; i++) {
+                    int ry = py + 4 + i * 32;
+                    int hot = mx >= px && mx < px + pw && my >= ry && my < ry + 30;
+                    if (hot) gfx_round_rect(px + 2, ry, pw - 4, 30, 5, C_HOT_S);
+                    int id = ids[i];
+                    enum wc_icon ic = id < NAV_N ? nav[id].icon
+                        : (id == 15 ? WC_ICON_DRIVE : (id == 16 ? WC_ICON_POWER : WC_ICON_CLOCK));
+                    gfx_blit_argb(wc_icon_pixels(ic, 16), 16, px + 8, ry + 7);
+                    char lbl[48];
+                    search_label(id, lbl, (int)sizeof lbl);
+                    gfx_text_ui_ellipsis(px + 32, ry + 8, lbl, pw - 40, C_INK_S);
+                }
+                if (tot > n) {
+                    char more[48]; int mn = 0;
+                    const char *p = "Autres résultats : ";
+                    while (p[mn]) { more[mn] = p[mn]; mn++; }
+                    int v = tot - n, ti = 0; char tmp[12];
+                    if (v == 0) tmp[ti++] = '0';
+                    while (v > 0) { tmp[ti++] = (char)('0' + v % 10); v /= 10; }
+                    while (ti > 0 && mn < 46) more[mn++] = tmp[--ti];
+                    more[mn] = '\0';
+                    gfx_text_ui(px + 12, py + 8 + rows * 32, more, C_MUTED_S);
+                }
+            }
+        }
     }
 }
 
@@ -3542,11 +3685,46 @@ static void settings_pin_submit(void)
 
 int settings_typing(void)
 {
-    return dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit;
+    return search_focus || dt_focus != 0 || name_editing || disp_editing || city_editing || add_focus != 0 || pw_focus != 0 || pin_focus != 0 || dns_edit || wifi_edit;
 }
 
 int settings_key(int ch)
 {
+    if (search_focus) {
+        if (ch == 27) {
+            search_focus = 0; search_len = 0; search_buf[0] = '\0';
+            serial_write("settings: search cancelled\n");
+            return 1;
+        }
+        if (ch == '\n' || ch == '\r') {
+            int ids[SEARCH_MAX]; int tot = 0;
+            int n = search_fill(search_buf, ids, SEARCH_MAX, &tot);
+            if (n > 0) {
+                serial_write("settings: search open ");
+                serial_write(search_page_key(ids[0]));
+                serial_write("\n");
+                settings_search_open(ids[0]);
+            } else {
+                serial_write("settings: search no match\n");
+            }
+            return 1;
+        }
+        if (ch == '\b' || ch == 127) {
+            if (search_len > 0) search_len--;
+            search_buf[search_len] = '\0';
+            settings_search_log();
+            return 1;
+        }
+        if (ch >= 32 && ch < 127) {
+            if (search_len < (int)sizeof search_buf - 1) {
+                search_buf[search_len++] = (char)ch;
+                search_buf[search_len] = '\0';
+            }
+            settings_search_log();
+            return 1;
+        }
+        return 1;
+    }
     if (dt_focus) {
         char *buf = dt_focus == 1 ? dt_time_buf : dt_date_buf;
         if (ch == 27) {
@@ -4750,7 +4928,34 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
     if (mx >= x && mx < x + SIDE_W && my >= y) {
-        int pbx = x + SIDE_W - 42, pby = y + 14;
+        /* Search field focus and result list clicks. */
+        if (mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 4 && my < y + 32) {
+            search_focus = 1;
+            serial_write("settings: search focus\n");
+            return 1;
+        }
+        if (search_focus && search_len > 0) {
+            int ids[SEARCH_MAX]; int tot = 0;
+            int n = search_fill(search_buf, ids, SEARCH_MAX, &tot);
+            if (my >= y + 34) {
+                int rows = n > 0 ? n : 1;
+                int phh = rows * 32 + 8 + (tot > n ? 22 : 0);
+                if (my < y + 34 + phh) {
+                    if (n > 0 && my >= y + 38) {
+                        int idx = (my - (y + 38)) / 32;
+                        if (idx >= 0 && idx < n) {
+                            serial_write("settings: search open ");
+                            serial_write(search_page_key(ids[idx]));
+                            serial_write("\n");
+                            settings_search_open(ids[idx]);
+                        }
+                    }
+                    return 1;
+                }
+            }
+        }
+        search_focus = 0; search_len = 0; search_buf[0] = '\0';
+        int pbx = x + SIDE_W - 44, pby = y + 37;
         if (mx >= pbx && mx < pbx + 28 && my >= pby && my < pby + 28) {
             page = 16;
             scroll = 0;
@@ -4759,7 +4964,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             serial_write("settings: page power\n");
             return 1;
         }
-        int sy = y + 60;
+        int sy = y + 82;
         if (my >= sy && my < sy + 36) {
             page = 15;
             scroll = 0;
@@ -4789,6 +4994,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
         return 1;
     }
 
+    search_focus = 0; search_len = 0; search_buf[0] = '\0';
     int cx = x + SIDE_W + 28;
     int cw = w - SIDE_W - 56;
 
@@ -5770,6 +5976,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
 void settings_open_page(int p)
 {
+    search_focus = 0; search_len = 0; search_buf[0] = '\0';
     if (p < 0) p = 0;
     if (p > 17) p = 13;
     page = p;
@@ -5795,6 +6002,7 @@ void settings_open_page(int p)
 /* Open the manual date/time page from the taskbar clock context menu. */
 void settings_open_datetime(void)
 {
+    search_focus = 0; search_len = 0; search_buf[0] = '\0';
     page = 17;
     scroll = 0;
     uninstall_confirm = 0;

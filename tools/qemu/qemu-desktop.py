@@ -13009,7 +13009,7 @@ def run_settings_scenario(iso, shot=None):
         mon.click(445, 373)
         _settings_wait(log1, r"settings: accent 2", 30)
         # Heure et langue -> 12 h.
-        mon.click(205, 440)
+        mon.click(205, 456)
         _settings_wait(log1, r"settings: page time_language", 30)
         time.sleep(0.3)
         mon.click(526, 204)
@@ -13430,7 +13430,7 @@ def _ui_open_settings_page(mon, log, page_index, key):
     time.sleep(0.3)
     if page_index != 1:
         mark = _log_size(log)
-        mon.click(191, 88 + 104 + page_index * 33 + 17)
+        mon.click(191, 88 + 120 + page_index * 33 + 17)
         _settings_wait_after(log, mark, r"settings: page " + key, 30)
     time.sleep(0.3)
 
@@ -16936,7 +16936,7 @@ def run_datelangue_scenario(iso, shot=None):
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mark = _log_size(log1)
-        mon.click(205, 440)
+        mon.click(205, 456)
         _settings_wait_after(log1, mark, r"settings: page time_language", 20)
         mark = _log_size(log1)
         mon.click(526, 219)
@@ -16949,7 +16949,7 @@ def run_datelangue_scenario(iso, shot=None):
         time.sleep(0.4)
         mon.shot("/tmp/wc-datelangue-heure.png")
         mark = _log_size(log1)
-        mon.click(191, 250)
+        mon.click(191, 266)
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-datelangue-images.png")
@@ -19758,7 +19758,7 @@ def run_accountphoto_scenario(iso, shot=None):
             time.sleep(0.4)
             # Privacy page: list two browser cookies, then clear them.
             mark = _log_size(log1)
-            mon.click(191, 88 + 104 + 11 * 33 + 17)
+            mon.click(191, 88 + 120 + 11 * 33 + 17)
             _settings_wait_after(log1, mark, r"settings: page Confidentialit", 20)
             time.sleep(0.5)
             mon.shot("/tmp/wc-accountphoto-privacy.png")
@@ -22039,6 +22039,116 @@ def run_paintedit_scenario(iso, shot=None):
     print("    ok: paintedit -> Retablir (touche j, bouton, Ctrl+Y), Rogner 101x81 sur selection, Retourner H/V verifies par pipette, PNG relu apres sauvegarde")
 
 
+def run_settingssearch_scenario(iso, shot=None):
+    """Parametres: champ de recherche en haut du rail, filtre des pages en
+    direct, selection par clic ou par Entree, Retour arriere, Echap, pages
+    supplementaires (stockage) et fermeture par clic sur le rail."""
+    disk = _fresh_disk("settingssearch")
+    log, monp, qmpp = ("/tmp/wc-settingssearch.log", "/tmp/wc-settingssearch-mon", "/tmp/wc-settingssearch-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 1, "personalization")
+        # Settings window at (90,56): client (91,94). Search field centre (150,111),
+        # first result row around (180,147).
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("wifi")
+        _settings_wait_after(log, mark, r"settings: search wifi matches 1", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-settingssearch-wifi.png")
+        mark = _log_size(log)
+        mon.click(180, 147)
+        _settings_wait_after(log, mark, r"settings: search open network", 20)
+        _settings_wait_after(log, mark, r"settings: page network", 20)
+        time.sleep(0.3)
+        # Keyboard only: type mise, Enter opens Mise a jour.
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("mise")
+        _settings_wait_after(log, mark, r"settings: search mise matches 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: search open mise_a_jour", 20)
+        _settings_wait_after(log, mark, r"settings: page mise_a_jour", 20)
+        time.sleep(0.3)
+        # Backspace editing: soundx -> 0 match, backspace -> sound -> 1 match, Enter -> Son.
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("soundx")
+        _settings_wait_after(log, mark, r"settings: search soundx matches 0", 20)
+        mark = _log_size(log)
+        mon.key("backspace")
+        _settings_wait_after(log, mark, r"settings: search sound matches 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: search open sound", 20)
+        _settings_wait_after(log, mark, r"settings: page sound", 20)
+        time.sleep(0.3)
+        # No result panel then Escape cancels the search.
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("zzz")
+        _settings_wait_after(log, mark, r"settings: search zzz matches 0", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-settingssearch-vide.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"settings: search cancelled", 20)
+        time.sleep(0.2)
+        # Extra page: stockage is searchable and opens from the list.
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("stockage")
+        _settings_wait_after(log, mark, r"settings: search stockage matches 1", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: search open stockage", 20)
+        _settings_wait_after(log, mark, r"settings: page stockage", 20)
+        time.sleep(0.3)
+        # Multi-result query: applications lists several pages; click the first.
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("applications")
+        _settings_wait_after(log, mark, r"settings: search applications matches ([2-9]|\d{2,})", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-settingssearch.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.click(180, 147)
+        _settings_wait_after(log, mark, r"settings: search open applications", 20)
+        _settings_wait_after(log, mark, r"settings: page applications", 20)
+        time.sleep(0.3)
+        # A click on the rail while searching closes the field and navigates.
+        mark = _log_size(log)
+        mon.click(150, 111)
+        _settings_wait_after(log, mark, r"settings: search focus", 20)
+        mark = _log_size(log)
+        mon.type_text("zz")
+        _settings_wait_after(log, mark, r"settings: search zz matches 0", 20)
+        mark = _log_size(log)
+        mon.click(191, 266)
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-settingssearch-apres.png")
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: settingssearch -> recherche en haut du rail, wifi->reseau par clic, mise->mise a jour par Entree, soundx/Retour arriere->sound, zzz sans resultat + Echap, stockage, applications multi-resultats")
+
+
 def run_paintselect_scenario(iso, shot=None):
     """Paint: rectangular selection moved across the canvas, and paint bucket
     fills a solid area. Pipette proves the moved pixels left the old spot."""
@@ -23771,7 +23881,7 @@ def run_storagepage_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         _ui_open_settings_page(mon, log, 0, "system")
         mark = _log_size(log)
-        mon.click(190, 166)                     # Stockage button in the rail
+        mon.click(190, 190)                     # Stockage button in the rail
         _settings_wait_after(log, mark, r"settings: page stockage", 20)
         _, m = _settings_wait_after(log, mark, r"settings: storage total=(\d+) used=(\d+) free=(\d+)", 20)
         total, used, free = (int(m.group(i)) for i in (1, 2, 3))
@@ -27232,7 +27342,7 @@ def run_appdefault_scenario(iso, shot=None):
         mon.shot("/tmp/wc-appdefault-applications.png")
         # Switch to Applications par defaut and choose an option for all 9 extensions.
         mark = _log_size(log1)
-        mon.click(191, 88 + 104 + 9 * 33 + 17)
+        mon.click(191, 88 + 120 + 9 * 33 + 17)
         _settings_wait_after(log1, mark, r"settings: page applications_par_defaut", 20)
         time.sleep(0.4)
         choices = [("txt", 652, 252), ("png", 652, 356), ("mp4", 652, 460),
@@ -31636,6 +31746,7 @@ def main():
             ("notefind", run_notefind_scenario),
             ("paintools", run_paintools_scenario),
             ("paintedit", run_paintedit_scenario),
+            ("settingssearch", run_settingssearch_scenario),
             ("calchistory", run_calchistory_scenario),
             ("exkeys", run_exkeys_scenario),
             ("exkbd", run_exkbd_scenario),
