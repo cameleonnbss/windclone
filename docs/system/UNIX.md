@@ -1451,10 +1451,10 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   `utimes` et ISO non executes, seuls les tests hotes et les builds
   freestanding sont verifies.
 
-## Lot base Unix 0.1.701 (issue #154)
+## Lot base Unix 0.1.703 (issue #154)
 
-Le lot noyau/base Unix 0.1.701 (reprise du lot interrompu 0.1.676, rebasé sur
-main 0.1.700) ajoute :
+Le lot noyau/base Unix 0.1.703 (reprise du lot interrompu 0.1.676, rebasé sur
+main 0.1.702) ajoute :
 
 - **cron et at réels** : `crond` et `atd` (démons espace utilisateur),
   `crontab [-u USER] [-l|-e|-r|-]` avec un fichier par utilisateur
@@ -1479,12 +1479,12 @@ main 0.1.700) ajoute :
 - **commandes de base** : `at`, `atq`, `atrm`, `atd`, `useradd`, `userdel`,
   `passwd`, `sudo`, `groups`, `getent`, en plus des outils Unix du lot 0.1.676.
 - **persistance** : les fichiers tmpfs conservent leur mode, leur propriétaire
-  textuel et, depuis 0.1.701, leur uid/gid numériques (marqueur et champs dans
+  textuel et, depuis 0.1.703, leur uid/gid numériques (marqueur et champs dans
   l'entrée d'index du store disque) ; `userdel` réécrit `shadow` en 0600.
 - **scénarios QEMU** (`tools/qemu/qemu-desktop.py`) : `unixbasecmd` (39/39),
   `unixbgjobs` (31/31), `unixpkgadd` (34/34 + PERSIST 7/7), `unixusers`
   (37/37 + PERSIST 6/6), `unixcronat` (42/42 + PERSIST 9/9), avec captures
-  réelles `captures/unix-*-0.1.701.png`.
+  réelles `captures/unix-*-0.1.703.png`.
 
 Limites : la granularité de cron et at est la minute ; les files tmpfs
 restent limitées à 64 fichiers et 512 Kio par fichier ; `sudo` applique une
