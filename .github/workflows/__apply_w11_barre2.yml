@@ -1,0 +1,32 @@
+name: apply-w11-barre-taches-2
+on:
+  push:
+    branches: [freebuff/w11-barre-taches]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/w11-barre-taches
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          set -e
+          curl -sSfL -m 120 -o /tmp/w11_668.tgz https://envs.sh/U0zzojTo.tgz
+          echo "ade5cf8b24dde916525a5a9feeafc2ae585557c59a5d3a6f5f35c7af1963ca36  /tmp/w11_668.tgz" | sha256sum -c -
+          tar xzf /tmp/w11_668.tgz -C .
+      - name: commit and merge main
+        run: |
+          set -e
+          git rm -f .github/workflows/__apply_w11_barre2.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "Barre des taches Windows 11 : pastille de recherche reelle (0.1.668, issue #82)" -m "Version 0.1.668 sur main a jour : pastille de recherche (160 px, i18n fr/en), geometrie partagee noyau/harnais, doc docs/apps/BARRE-TACHES.md, 3 captures reelles. Preuves ISO 0.1.668 : make OK, make test-cxx OK, w11fid, lot44keys, taskbarclock verts." -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git fetch -q --depth 50 origin main
+          git merge --no-edit --no-ff -m "Merge origin/main dans freebuff/w11-barre-taches" FETCH_HEAD || { tar xzf /tmp/w11_668.tgz -C .; git add -A; git commit --no-edit; }
+          git push origin HEAD:freebuff/w11-barre-taches
