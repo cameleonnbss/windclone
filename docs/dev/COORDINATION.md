@@ -95,8 +95,7 @@ correspondants (forme valide git : `Nom <email>` ou
 ## Reste à faire (noyau / base Unix)
 
 - Fait (0.1.668, issue #113) : locales dans `sed`/`grep`/`awk` (LC_ALL > LC_CTYPE > LANG, classes et plages UTF-8, FS/split/tri awk, C/POSIX inchange).
-- `cron` : noms de mois/jours, `%` dans les commandes, variables d'environnement de crontab, fuseaux horaires.
-- Fait (0.1.664, issue #106) : `make` avec règles de motifs (`%.o`, `$*`, chaînage), fonctions (`wildcard`, `patsubst`, `filter`, `sort`, `dir`...), conditions (`ifeq`/`ifdef`/`else`/`endif`), `include`/`-include`, cibles groupées `&:` ; reste : `$(shell)`, `$(call)`, prérequis order-only.
+- Fait (0.1.671, issue #117) : `make` `$(shell)`/`.SHELLSTATUS`, `$(call)` avec `$(0)`..`$(9)`, `$(eval)`, prerequis order-only `|`/`$|`, recettes dans les conditionnelles, recette en ligne `;` ; `cron` `CRON_TZ` (UTC/GMT`+N`/`-N` avec `:MM`, glissement date et jour de semaine). Reste : `define`/`endef`, `$(foreach)`, `$(origin)`, jobs paralleles, fuseaux nommes/HNE.
 - `awk` : fonctions utilisateur, plages `pat1,pat2`, `FS` multi-caractères en
   regex, nombres décimaux si une bibliothèque flottante est ajoutée.
 - `tar` : décompression gzip (`-z`), restauration uid/gid/mtime (nécessite
@@ -313,3 +312,4 @@ correspondants (forme valide git : `Nom <email>` ou
   (`gf_fonts`). Il faudrait un composant complet (cmap, glyf/CFF, hmtx,
   mise a l'echelle) avant de telecharger quoi que ce soit.
 - Non fait : `calc()` mixte px/%.
+| 2026-12-28 | Buffy (base Unix) | Issue #117 — make 0.1.671 : `$(shell)` avec sortie capturee et `.SHELLSTATUS`, `$(call)` avec `$(0)`..`$(9)`, `$(eval)`, prerequis order-only `a: b \| ordre` (`$\|`, sans reconstruction), recettes dans les conditionnelles, recette en ligne `;` ; cron : `CRON_TZ` fixe (`UTC`/`GMT` `+N`/`-N` avec `:MM`) applique a la date et au jour de semaine avant correspondance ; tests hotes make 104/104, cron 151/151 | `src/user/make_core.h`, `src/user/make.c`, `src/user/cron_core.h`, `src/user/crond.c`, `tests/cxx/make_test.c`, `tests/cxx/cron_test.c`, `src/kernel/include/version.h`, `docs/system/UNIX.md`, `docs/dev/COORDINATION.md` | 0.1.671 | `build/make`, `build/crond`, `build/crontab` freestanding OK, `make_host_test` 104/104, `cron_host_test` 151/151, `make test-cxx` vert ; pas de QEMU/xorriso/nasm dans le bac a sable (ISO et scenario QEMU non executes) |

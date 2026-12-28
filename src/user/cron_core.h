@@ -20,6 +20,14 @@
  * decides.  Pure C, no libc, fixed pools (no malloc); timestamps are passed to
  * cron_job_match() by the caller.
  *
+ * CRON_TZ (0.1.669): the crontab variable CRON_TZ selects a fixed offset from
+ * the CMOS clock (which is the reference, treated as UTC): "UTC", "GMT",
+ * "UTC+N", "UTC-N", "GMT+N", "GMT-N" with optional ":MM" minutes, N in
+ * 0..14 (UTC+2 means 2 hours ahead of the CMOS time, UTC-5 means 5 hours
+ * behind).  cron_shift_minutes() applies the offset to the date and rolls
+ * day/month/year over; the caller then matches and computes the weekday on
+ * the shifted date.  An invalid CRON_TZ is a parse error.
+ *
  * SPDX-License-Identifier: MIT
  */
 #ifndef WINDCLONE_CRON_CORE_H
@@ -297,6 +305,8 @@ static inline int cron_job_reboot(const struct cron_job *j)
     return j->reboot;
 }
 
+static inline int cron_tz_parse(const char *s, int *out_min);
+
 /* Parse a whole crontab buffer.  Returns 0 on success, -1 on error (with
  * t->err_line and t->err set). */
 static inline int cron_parse(const char *text, unsigned long len,
@@ -389,6 +399,14 @@ static inline int cron_parse(const char *text, unsigned long len,
             for (int k = 0; k < vl; k++)
                 ev->value[k] = vp[k];
             ev->value[vl] = '\0';
+            if (cron_streq(ev->name, "CRON_TZ")) {
+                int off = 0;
+                if (cron_tz_parse(ev->value, &off) != 0) {
+                    cron_seterr(t, line_no,
+                                "invalid CRON_TZ (use UTC, UTC+N or UTC-N)");
+                    return -1;
+                }
+            }
             continue;
         }
 
@@ -559,6 +577,123 @@ static inline int cron_parse(const char *text, unsigned long len,
         j->command[out] = '\0';
         j->cron_stdin[si] = '\0';
         t->count++;
+    }
+    return 0;
+}
+
+/* Parse a fixed CRON_TZ value into minutes east of the reference clock.
+ * Accepts UTC, GMT, UTC+N, UTC-N, GMT+N, GMT-N (optional :MM, hours 0..14).
+ * Returns 0 and sets *out_min, or -1 if invalid. */
+static inline int cron_tz_parse(const char *s, int *out_min)
+{
+    if (s == 0 || s[0] == '\0')
+        return -1;
+    char a = (char)cron_lower((unsigned char)s[0]);
+    char b = (char)cron_lower((unsigned char)s[1]);
+    char c = (char)cron_lower((unsigned char)s[2]);
+    if (!((a == 'u' && b == 't' && c == 'c') ||
+          (a == 'g' && b == 'm' && c == 't')))
+        return -1;
+    const char *p = s + 3;
+    if (*p == '\0') {
+        *out_min = 0;
+        return 0;
+    }
+    int sign;
+    if (*p == '+')
+        sign = 1;
+    else if (*p == '-')
+        sign = -1;
+    else
+        return -1;
+    p++;
+    int hh = 0, hd = 0;
+    while (*p >= '0' && *p <= '9' && hd < 3) {
+        hh = hh * 10 + (*p - '0');
+        p++;
+        hd++;
+    }
+    if (hd == 0 || hh > 14)
+        return -1;
+    int mm = 0;
+    if (*p == ':') {
+        p++;
+        int md = 0;
+        while (*p >= '0' && *p <= '9' && md < 3) {
+            mm = mm * 10 + (*p - '0');
+            p++;
+            md++;
+        }
+        if (md == 0 || *p != '\0' || mm > 59)
+            return -1;
+    } else if (*p != '\0') {
+        return -1;
+    }
+    int total = hh * 60 + mm;
+    if (total > 14 * 60)
+        return -1;
+    *out_min = sign * total;
+    return 0;
+}
+
+/* Days since 1970-01-01 for a civil date (month 1..12). */
+static inline long long cron_days_from_civil(int y, int m, int d)
+{
+    y -= m <= 2;
+    long long era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (unsigned)((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 +
+                              d - 1);
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + (long long)doe - 719468;
+}
+
+static inline void cron_civil_from_days(long long z, int *oy, int *om, int *od)
+{
+    z += 719468;
+    long long era = (z >= 0 ? z : z - 146096) / 146097;
+    unsigned doe = (unsigned)(z - era * 146097);
+    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long long y = (long long)yoe + era * 400;
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    unsigned mp = (5 * doy + 2) / 153;
+    int d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    int m = (int)(mp + (mp < 10 ? 3 : -9));
+    y += (m <= 2);
+    *oy = (int)y;
+    *om = m;
+    *od = d;
+}
+
+/* Shift a date/time by offset_min minutes (positive = ahead). */
+static inline void cron_shift_minutes(int year, int mon, int day, int hour,
+                                      int minute, int offset_min,
+                                      int *oy, int *omon, int *oday,
+                                      int *ohour, int *ominute)
+{
+    long long days = cron_days_from_civil(year, mon, day);
+    long long total = days * 1440LL + hour * 60LL + minute + offset_min;
+    long long dd = total / 1440;
+    long long rem = total % 1440;
+    if (rem < 0) {
+        rem += 1440;
+        dd--;
+    }
+    cron_civil_from_days(dd, oy, omon, oday);
+    *ohour = (int)(rem / 60);
+    *ominute = (int)(rem % 60);
+}
+
+/* Effective CRON_TZ offset of a parsed table in minutes (0 when unset). */
+static inline int cron_tz_offset(const struct cron_table *t)
+{
+    for (int e = 0; e < t->env_count; e++) {
+        if (cron_streq(t->env[e].name, "CRON_TZ")) {
+            int off = 0;
+            if (cron_tz_parse(t->env[e].value, &off) == 0)
+                return off;
+            return 0;
+        }
     }
     return 0;
 }

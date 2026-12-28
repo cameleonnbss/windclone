@@ -368,6 +368,68 @@ static void test_env_variables(void)
           "env value too long rejected");
 }
 
+static void test_cron_tz(void)
+{
+    int off = 99;
+    check(cron_tz_parse("UTC", &off) == 0 && off == 0, "UTC offset 0");
+    check(cron_tz_parse("GMT", &off) == 0 && off == 0, "GMT offset 0");
+    check(cron_tz_parse("UTC+2", &off) == 0 && off == 120, "UTC+2 = +120");
+    check(cron_tz_parse("UTC-5", &off) == 0 && off == -300, "UTC-5 = -300");
+    check(cron_tz_parse("GMT+5:30", &off) == 0 && off == 330,
+          "GMT+5:30 = +330");
+    check(cron_tz_parse("utc-0:45", &off) == 0 && off == -45,
+          "lowercase utc and minutes");
+    check(cron_tz_parse("UTC+14", &off) == 0 && off == 840, "max +14");
+    check(cron_tz_parse("UTC+15", &off) != 0, "+15 rejected");
+    check(cron_tz_parse("UTC+2:60", &off) != 0, "minute 60 rejected");
+    check(cron_tz_parse("UTC2", &off) != 0, "missing sign rejected");
+    check(cron_tz_parse("Europe/Paris", &off) != 0, "named zone rejected");
+    check(cron_tz_parse("", &off) != 0, "empty rejected");
+
+    struct cron_table t;
+    check(parse("CRON_TZ=UTC+2\n0 1 * * * echo job\n", &t) == 0 &&
+          cron_tz_offset(&t) == 120, "CRON_TZ stored and read");
+    check(parse("0 1 * * * echo job\n", &t) == 0 && cron_tz_offset(&t) == 0,
+          "no CRON_TZ means offset 0");
+    check(parse("CRON_TZ=Mars/Olympus\n0 1 * * * echo job\n", &t) != 0 &&
+          strstr(t.err, "CRON_TZ") != NULL && t.err_line == 1,
+          "invalid CRON_TZ rejected with line number");
+
+    /* date/time shift and rollover */
+    int y, mo, d, hh, mm;
+    cron_shift_minutes(2026, 12, 31, 23, 30, 120, &y, &mo, &d, &hh, &mm);
+    check(y == 2027 && mo == 1 && d == 1 && hh == 1 && mm == 30,
+          "+120 rolls year over to 2027-01-01 01:30");
+    check(cron_weekday(d, mo, y) == 5, "2027-01-01 is a Friday");
+    cron_shift_minutes(2026, 3, 1, 1, 0, -300, &y, &mo, &d, &hh, &mm);
+    check(y == 2026 && mo == 2 && d == 28 && hh == 20 && mm == 0,
+          "-300 rolls back to 2026-02-28 20:00");
+    cron_shift_minutes(2026, 6, 15, 12, 0, 330, &y, &mo, &d, &hh, &mm);
+    check(y == 2026 && mo == 6 && d == 15 && hh == 17 && mm == 30,
+          "+5:30 shifts hours and minutes");
+    cron_shift_minutes(2026, 1, 1, 0, 0, 0, &y, &mo, &d, &hh, &mm);
+    check(y == 2026 && mo == 1 && d == 1 && hh == 0 && mm == 0,
+          "zero offset is identity");
+
+    /* scheduling with CRON_TZ: RTC 2026-12-31 23:30 + UTC+2 = 2027-01-01 01:30 */
+    check(parse("CRON_TZ=UTC+2\n30 1 1 1 fri echo newyear\n", &t) == 0,
+          "tz fixture parses");
+    int o = cron_tz_offset(&t);
+    cron_shift_minutes(2026, 12, 31, 23, 30, o, &y, &mo, &d, &hh, &mm);
+    check(cron_job_match(&t.jobs[0], mm, hh, d, mo, cron_weekday(d, mo, y)) == 1,
+          "job matches shifted date, time and weekday");
+    check(cron_job_match(&t.jobs[0], 30, 23, 31, 12,
+                         cron_weekday(31, 12, 2026)) == 0,
+          "job does not match unshifted RTC time");
+    /* RTC 01:00 on 2026-03-01 with UTC-5 = 2026-02-28 20:00 Saturday */
+    check(parse("CRON_TZ=UTC-5\n0 20 28 2 sat echo back\n", &t) == 0,
+          "negative tz fixture parses");
+    o = cron_tz_offset(&t);
+    cron_shift_minutes(2026, 3, 1, 1, 0, o, &y, &mo, &d, &hh, &mm);
+    check(cron_job_match(&t.jobs[0], mm, hh, d, mo, cron_weekday(d, mo, y)) == 1,
+          "negative offset matches previous day and weekday");
+}
+
 int main(void)
 {
     test_parse_sample();
@@ -378,6 +440,7 @@ int main(void)
     test_weekday();
     test_names_and_percent();
     test_env_variables();
+    test_cron_tz();
     printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }
