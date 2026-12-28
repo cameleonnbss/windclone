@@ -6307,9 +6307,9 @@ static int ctx_rows(void)
     if (ctx_kind == CTX_DESKTOP_FILE)
         return 7;
     if (ctx_kind == CTX_DESKTOP)
-        return 9;
+        return 10;
     if (ctx_kind == CTX_TASKBAR)
-        return 5;
+        return 6;
     return 5;
 }
 
@@ -6361,11 +6361,12 @@ static const char *ctx_label(int row)
     }
     if (ctx_kind == CTX_TASKBAR) {
         switch (row) {
-        case 0: return "Gestionnaire des taches";
-        case 1: return "Parametres de la barre des taches";
-        case 2: return "Afficher le bureau";
-        case 3: return "Afficher cote a cote";
-        default: return "Empiler les fenetres";
+        case 0: return "Gérer les fenêtres";
+        case 1: return "Paramètres de la barre des tâches";
+        case 2: return tr("taskmgr");
+        case 3: return tr("show_desktop");
+        case 4: return "Afficher côte à côte";
+        default: return "Empiler les fenêtres";
         }
     }
     if (ctx_kind == CTX_TITLE) {
@@ -6384,13 +6385,58 @@ static const char *ctx_label(int row)
     case 1: return "Trier par";
     case 2: return "Actualiser";
     case 3: return "Nouveau";
-    case 4: return "Coller";
-    case 5: return tr("parametres_daffichage");
-    case 6: return "Personnaliser";
-    case 7: return "Ouvrir dans le Terminal";
-    case 8: return tr("proprietes");
+    case 4: return tr("new_folder");
+    case 5: return tr("paste");
+    case 6: return tr("parametres_daffichage");
+    case 7: return "Personnaliser";
+    case 8: return "Ouvrir dans le Terminal";
+    case 9: return tr("proprietes");
     default: return "";
     }
+}
+
+/* Sous-menu "Gerer les fenetres" de la barre des taches : la liste des
+ * fenetres ouvertes, de face a fond, figee a l'ouverture du sous-menu. */
+static int ctx_sub_win[8];
+static int ctx_sub_win_n = 0;
+
+static int ctx_open_windows_n(void)
+{
+    int n = 0;
+    for (int i = 0; i < WIN_TOTAL; i++)
+        if (wins[i].open) n++;
+    return n;
+}
+
+/* Entrees grisees : elles restent visibles mais ne font rien. */
+static int ctx_row_disabled(int row)
+{
+    if (ctx_kind == CTX_DESKTOP)
+        return row == 5 && fileclip_count() <= 0;
+    if (ctx_kind == CTX_ICON)
+        return row == 2 && icons[ctx_icon].win == WIN_TRASH && trash_count() == 0;
+    if (ctx_kind == CTX_TASKBAR) {
+        int n = ctx_open_windows_n();
+        if (row == 0) return n <= 0;
+        if (row == 4 || row == 5) return n < 2;
+        return 0;
+    }
+    return 0;
+}
+
+static int ctx_tb_sub_open(void)
+{
+    ctx_sub_win_n = 0;
+    for (int i = WIN_TOTAL - 1; i >= 0 && ctx_sub_win_n < 8; i--) {
+        int w = order[i];
+        if (w < 0 || w >= WIN_TOTAL || !wins[w].open) continue;
+        ctx_sub_win[ctx_sub_win_n++] = w;
+    }
+    if (ctx_sub_win_n <= 0) return 0;
+    ctx_sub = 3;
+    ctx_sub_sel = 0;
+    klog("wm: taskbar windows submenu %d", ctx_sub_win_n);
+    return 1;
 }
 
 /* The row under the pointer, or -1 for the frame and the space outside. */
@@ -6438,6 +6484,8 @@ static void ctx_place(int mx, int my, int W, int H)
 #define CTX_SUB_W 196
 static int ctx_sub_count(void)
 {
+    if (ctx_sub == 3)
+        return ctx_kind == CTX_TASKBAR ? ctx_sub_win_n : 0;
     if (ctx_sub < 0 || ctx_sub > 2)
         return 0;
     return ctx_sub == 2 ? 2 : 4;
@@ -6445,6 +6493,12 @@ static int ctx_sub_count(void)
 
 static const char *ctx_sub_label(int i)
 {
+    if (ctx_sub == 3) {
+        int w = (i >= 0 && i < ctx_sub_win_n) ? ctx_sub_win[i] : -1;
+        if (w >= 0 && w < WIN_TOTAL && wins[w].title && wins[w].title[0])
+            return wins[w].title;
+        return "";
+    }
     if (ctx_sub == 0) {
         switch (i) {
         case 0: return "Petites icones";
@@ -6469,7 +6523,7 @@ static void ctx_sub_rect(int W, int H, int *sx, int *sy)
     int n = ctx_sub_count();
     int sw = CTX_SUB_W;
     int sh = n * CTX_ROW + CTX_PAD * 2;
-    int parent_row = ctx_sub == 0 ? 0 : (ctx_sub == 1 ? 1 : 3);
+    int parent_row = ctx_sub == 0 ? 0 : (ctx_sub == 1 ? 1 : (ctx_sub == 2 ? 3 : 1));
     int x = ctx_x + CTX_W - 2;
     if (x + sw > W - 4)
         x = ctx_x - sw + 2;
@@ -6486,7 +6540,7 @@ static void ctx_sub_rect(int W, int H, int *sx, int *sy)
 
 static int ctx_sub_item_at(int mx, int my, int W, int H)
 {
-    if (ctx_kind != CTX_DESKTOP || ctx_sub < 0)
+    if ((ctx_kind != CTX_DESKTOP && ctx_kind != CTX_TASKBAR) || ctx_sub < 0)
         return -1;
     int sx, sy;
     ctx_sub_rect(W, H, &sx, &sy);
@@ -6980,6 +7034,7 @@ static void ctx_act_legacy(int row, int W, int H)
         } else if (row == 2) {
             /* Renommer */
             desktop_file_renaming = 1;
+            desktop_file_rename_fresh = 1;
             desktop_file_rename_idx = idx;
             int k = 0;
             while (desktop_files[idx].name[k] && k < 63) { desktop_file_rename_buf[k] = desktop_files[idx].name[k]; k++; }
@@ -7067,6 +7122,22 @@ static void ctx_sub_act(int item, int W, int H)
     } else if (sub == 2) {
         if (item == 0) ctx_act_legacy(2, W, H);
         else ctx_act_legacy(7, W, H);
+    } else if (sub == 3) {
+        int w = (item >= 0 && item < ctx_sub_win_n) ? ctx_sub_win[item] : -1;
+        ctx_close();
+        if (w >= 0 && w < WIN_TOTAL && wins[w].open) {
+            if (wins[w].min) {
+                wins[w].min = 0; wins[w].anim_min = 0;
+                wins[w].anim_open = anim_clock(); wins[w].paint_slide = ANIM_TRAVEL;
+            }
+            raise_window(w);
+            serial_write("wm: taskbar window pick ");
+            serial_write(wins[w].title ? wins[w].title : "");
+            serial_write("\n");
+            klog("wm: taskbar window pick %s", wins[w].title ? wins[w].title : "");
+        }
+        painted_once = 0;
+        return;
     } else {
         ctx_close();
     }
@@ -7075,6 +7146,10 @@ static void ctx_sub_act(int item, int W, int H)
 
 static void ctx_act(int row, int W, int H)
 {
+    if (ctx_row_disabled(row)) {
+        painted_once = 0;
+        return;
+    }
     if (ctx_kind == CTX_TEXT) {
         int id = ctx_win;
         ctx_close();
@@ -7132,10 +7207,14 @@ static void ctx_act(int row, int W, int H)
             return;
         }
         if (row == 4) {
-            ctx_act_legacy(9, W, H);
+            ctx_act_legacy(2, W, H);
             return;
         }
         if (row == 5) {
+            ctx_act_legacy(9, W, H);
+            return;
+        }
+        if (row == 6) {
             ctx_close();
             for (int w = 0; w < WIN_TOTAL; w++)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
@@ -7144,7 +7223,7 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             return;
         }
-        if (row == 6) {
+        if (row == 7) {
             ctx_close();
             for (int w = 0; w < WIN_TOTAL; w++)
                 if (wins[w].kind == WIN_SETTINGS) { wins[w].open = 1; wins[w].min = 0; raise_window(w); }
@@ -7153,20 +7232,46 @@ static void ctx_act(int row, int W, int H)
             painted_once = 0;
             return;
         }
-        if (row == 7) {
+        if (row == 8) {
             ctx_close();
             desktop_open_terminal_at("");
             serial_write("wm: desktop open terminal\n");
             painted_once = 0;
             return;
         }
-        if (row == 8) {
+        if (row == 9) {
             ctx_close();
             desk_props_open_path("/Bureau");
             serial_write("wm: desktop properties\n");
             painted_once = 0;
             return;
         }
+        return;
+    }
+    if (ctx_kind == CTX_TASKBAR) {
+        if (row == 0) {
+            if (ctx_tb_sub_open()) { painted_once = 0; return; }
+            ctx_close();
+            return;
+        }
+        if (row == 1) {
+            ctx_close();
+            int sw = -1;
+            for (int w = 0; w < WIN_TOTAL; w++)
+                if (wins[w].kind == WIN_SETTINGS) sw = w;
+            if (sw >= 0) {
+                wins[sw].open = 1; wins[sw].min = 0; raise_window(sw);
+            } else {
+                open_fixed(WIN_SETTINGS);
+            }
+            settings_open_page(1);
+            serial_write("wm: taskbar settings\n");
+            klog("wm: taskbar settings");
+            painted_once = 0;
+            return;
+        }
+        int legacy = row == 2 ? 0 : row - 1; /* 2 gestionnaire, 3 bureau, 4 cote a cote, 5 empiler */
+        ctx_act_legacy(legacy, W, H);
         return;
     }
     ctx_act_legacy(row, W, H);
@@ -7177,7 +7282,7 @@ static void draw_ctx(int W, int H)
     int h = ctx_height();
     int hot = ctx_row_at(mouse_x(), mouse_y());
     if (hot < 0 && ctx_kbd) hot = ctx_sel;
-    int active_sub = ctx_kind == CTX_DESKTOP ? ctx_sub : -1;
+    int active_sub = (ctx_kind == CTX_DESKTOP || ctx_kind == CTX_TASKBAR) ? ctx_sub : -1;
 
     gfx_shadow_round(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, 22, 7, 150);
     gfx_round_rect(ctx_x, ctx_y, CTX_W, h, WIN_RADIUS, C_CHROME_EDGE);
@@ -7185,27 +7290,28 @@ static void draw_ctx(int W, int H)
                    WIN_RADIUS - 1, C_BODY);
 
     if (ctx_kind == CTX_DESKTOP) {
-        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 4 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
         gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 5 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
-        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 7 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 8 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
     }
+    if (ctx_kind == CTX_TASKBAR)
+        gfx_fill(ctx_x + 8, ctx_y + CTX_PAD + 2 * CTX_ROW - 1, CTX_W - 16, 1, C_CHROME_EDGE);
 
     for (int i = 0; i < ctx_rows(); i++) {
         int ry = ctx_y + CTX_PAD + i * CTX_ROW;
-        int row_open = (ctx_kind == CTX_DESKTOP) &&
-                       ((i == 0 && active_sub == 0) || (i == 1 && active_sub == 1) ||
-                        (i == 3 && active_sub == 2));
+        int row_open = ((ctx_kind == CTX_DESKTOP) &&
+                        ((i == 0 && active_sub == 0) || (i == 1 && active_sub == 1) ||
+                         (i == 3 && active_sub == 2))) ||
+                       (ctx_kind == CTX_TASKBAR && i == 0 && active_sub == 3);
         if (i == hot || row_open)
             gfx_round_rect(ctx_x + 4, ry, CTX_W - 8, CTX_ROW - 2, 4, C_HOVER);
-        uint32_t col = C_INK;
-        if (ctx_kind == CTX_DESKTOP && i == 4 && fileclip_count() <= 0) col = C_MUTED;
-        if (ctx_kind == CTX_ICON && icons[ctx_icon].win == WIN_TRASH && i == 2 && trash_count() == 0) col = C_MUTED;
+        uint32_t col = ctx_row_disabled(i) ? C_MUTED : C_INK;
         gfx_text_ui(ctx_x + 16, ry + 8, ctx_label(i), col);
-        if (ctx_kind == CTX_DESKTOP && (i == 0 || i == 1 || i == 3))
+        if ((ctx_kind == CTX_DESKTOP && (i == 0 || i == 1 || i == 3)) ||
+            (ctx_kind == CTX_TASKBAR && i == 0))
             gfx_text_ui(ctx_x + CTX_W - 18, ry + 8, ">", C_MUTED);
     }
 
-    if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+    if ((ctx_kind == CTX_DESKTOP || ctx_kind == CTX_TASKBAR) && ctx_sub >= 0) {
         int sx, sy;
         ctx_sub_rect(W, H, &sx, &sy);
         int n = ctx_sub_count();
@@ -8039,7 +8145,7 @@ static void handle_right_press(int mx, int my, int W, int H)
     painted_once = 0;
     klog("wm: context menu %s", id >= 0 ? "window" : "desktop");
     if (ctx_kind == CTX_DESKTOP)
-        serial_write("wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser terminal proprietes\n");
+        serial_write("wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser terminal proprietes\n");
 }
 
 /* --- the Run dialog (v0.1.73) ------------------------------------------
@@ -9390,7 +9496,7 @@ int desktop_key_char(int ch)
     }
 
     if (ctx_open && ch == 27) {
-        if (ctx_kbd && ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+        if (ctx_kbd && ctx_sub >= 0) {
             ctx_sub = -1;
             ctx_sub_sel = -1;
             serial_write("wm: context key up menu\n");
@@ -9405,7 +9511,7 @@ int desktop_key_char(int ch)
         int W = gfx_width(), H = gfx_height();
         if (ch == 0x1F || ch == 0x1E) {
             ctx_kbd = 1;
-            if (ctx_sub >= 0 && ctx_kind == CTX_DESKTOP) {
+            if (ctx_sub >= 0) {
                 int n = ctx_sub_count();
                 if (ctx_sub_sel < 0) ctx_sub_sel = 0;
                 else ctx_sub_sel = (ctx_sub_sel + (ch == 0x1F ? 1 : n - 1)) % n;
@@ -9424,9 +9530,15 @@ int desktop_key_char(int ch)
             painted_once = 0;
             return 1;
         }
-        if (ch == 0x1D && ctx_kind == CTX_DESKTOP && ctx_sub < 0) {
+        if (ch == 0x1D && ctx_sub < 0 && (ctx_kind == CTX_DESKTOP || ctx_kind == CTX_TASKBAR)) {
             ctx_kbd = 1;
-            if (ctx_sel == 0 || ctx_sel == 1 || ctx_sel == 3) {
+            if (ctx_kind == CTX_TASKBAR) {
+                if ((ctx_sel < 0 || ctx_sel == 0) && ctx_tb_sub_open()) {
+                    serial_write("wm: context key submenu fenetres\n");
+                    painted_once = 0;
+                    return 1;
+                }
+            } else if (ctx_sel == 0 || ctx_sel == 1 || ctx_sel == 3) {
                 ctx_sub = ctx_sel == 0 ? 0 : (ctx_sel == 1 ? 1 : 2);
                 ctx_sub_sel = 0;
                 serial_write("wm: context key submenu ");
@@ -9436,7 +9548,7 @@ int desktop_key_char(int ch)
                 return 1;
             }
         }
-        if (ch == 0x1C && ctx_kbd && ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+        if (ch == 0x1C && ctx_kbd && ctx_sub >= 0) {
             ctx_sub = -1;
             ctx_sub_sel = -1;
             serial_write("wm: context key up menu\n");
@@ -9444,7 +9556,7 @@ int desktop_key_char(int ch)
             return 1;
         }
         if ((ch == '\n' || ch == '\r' || ch == ' ') && ctx_kbd) {
-            if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+            if (ctx_sub >= 0) {
                 int item = ctx_sub_sel < 0 ? 0 : ctx_sub_sel;
                 serial_write("wm: context key activate sub ");
                 serial_write_dec((uint64_t)item);
@@ -12151,7 +12263,7 @@ static void handle_press(int mx, int my, int W, int H)
      * menu does: a row runs its action, anywhere else dismisses the panel and
      * stops there. */
     if (ctx_open) {
-        if (ctx_kind == CTX_DESKTOP && ctx_sub >= 0) {
+        if (ctx_sub >= 0) {
             int item = ctx_sub_item_at(mx, my, W, H);
             if (item >= 0) {
                 ctx_sub_act(item, W, H);

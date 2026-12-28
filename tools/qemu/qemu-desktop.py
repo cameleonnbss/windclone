@@ -1769,7 +1769,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: shortcut Alt\+F4 'Calculatrice'")
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
-        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser")
+        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser")
         mark = len(read_log())
         _desk_menu_click(mon, W // 2, 24, 2)
         wait_serial_after(mark, r"wm: desktop refreshed")
@@ -5391,7 +5391,7 @@ def scenario_actions(sc, mon, W, H):
     elif sc == "ctxmenu":
         mon.right_click(W // 2, 24)
         wait_serial(r"wm: context menu desktop")
-        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser")
+        wait_serial(r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser")
         _desk_menu_click(mon, W // 2, 24, 3, 0)   # Nouveau > Dossier
         wait_serial(r"wm: desktop submenu nouveau")
         wait_serial(r"wm: desktop new folder")
@@ -11829,7 +11829,7 @@ MARKERS = {
     "theme": ["wm: wallpaper style 2", "settings: theme dark", "wm: theme dark",
               "settings: values ", "theme=dark wall=2"],
     "ctxmenu":   ["wm: context menu desktop",
-                  "wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser",
+                  "wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser",
                   "wm: desktop submenu nouveau", "wm: desktop new folder",
                   "wm: desktop file deleted"],
     "alttab":    ["wm: switcher", "wm: switched to", "wm: switcher cancelled"],
@@ -12996,7 +12996,7 @@ def run_settings_scenario(iso, shot=None):
         # Desktop context menu -> Personnaliser opens the Personalisation page.
         mon.right_click(W // 2, 24)
         _settings_wait(log1, r"wm: context menu desktop", 30)
-        _desk_menu_click(mon, W // 2, 24, 6)
+        _desk_menu_click(mon, W // 2, 24, 7)
         _settings_wait(log1, r"wm: desktop personalize", 30)
         _settings_wait(log1, r"settings: page personalization", 30)
         # Icon size 56 px (index 2), then purple accent (index 2).
@@ -13282,7 +13282,7 @@ def run_theme_scenario(iso, shot=None):
     try:
         mon.right_click(W // 2, 24)
         _settings_wait(log1, r"wm: context menu desktop", 30)
-        _desk_menu_click(mon, W // 2, 24, 6)
+        _desk_menu_click(mon, W // 2, 24, 7)
         _settings_wait(log1, r"wm: desktop personalize", 30)
         _settings_wait(log1, r"settings: page personalization", 30)
         time.sleep(0.4)
@@ -13423,7 +13423,7 @@ def _ui_term_type(mon, W, H, text):
 def _ui_open_settings_page(mon, log, page_index, key):
     mon.right_click(512, 24)
     _settings_wait(log, r"wm: context menu desktop", 30)
-    _desk_menu_click(mon, 512, 24, 6)
+    _desk_menu_click(mon, 512, 24, 7)
     _settings_wait(log, r"wm: desktop personalize", 30)
     _settings_wait(log, r"settings: page personalization", 30)
     time.sleep(0.3)
@@ -16848,7 +16848,7 @@ def run_datelangue_scenario(iso, shot=None):
         mark = _log_size(log1)
         mon.right_click(W // 2, 24)
         _settings_wait_after(log1, mark, r"wm: context menu desktop", 20)
-        _desk_menu_click(mon, W // 2, 24, 6)
+        _desk_menu_click(mon, W // 2, 24, 7)
         _settings_wait_after(log1, mark, r"wm: desktop personalize", 20)
         _settings_wait_after(log1, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
@@ -17350,7 +17350,7 @@ def run_deskctx_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
-        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser", 20)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser", 20)
         time.sleep(0.4)
         mon.shot("/tmp/wc-deskctx-zone.png")
         # Affichage submenu: open, capture, then choose Grandes icones.
@@ -17402,7 +17402,7 @@ def run_deskctx_scenario(iso, shot=None):
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
         mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 5 * 22 + 11)
+        mon.click(512 + 40, 24 + 4 + 6 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop display settings", 20)
         _settings_wait_after(log, mark, r"settings: page display", 20)
         time.sleep(0.4)
@@ -17415,7 +17415,7 @@ def run_deskctx_scenario(iso, shot=None):
         mon.right_click(512, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
         mark = _log_size(log)
-        mon.click(512 + 40, 24 + 4 + 6 * 22 + 11)
+        mon.click(512 + 40, 24 + 4 + 7 * 22 + 11)
         _settings_wait_after(log, mark, r"wm: desktop personalize", 20)
         _settings_wait_after(log, mark, r"settings: page personalization", 20)
         time.sleep(0.4)
@@ -19186,7 +19186,7 @@ def run_clockwin_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"clock: closed", 20)
         mon.right_click(W // 2, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
-        _desk_menu_click(mon, W // 2, 24, 6)
+        _desk_menu_click(mon, W // 2, 24, 7)
         _settings_wait_after(log, mark, r"wm: desktop personalize", 30)
         _settings_wait_after(log, mark, r"settings: page personalization", 30)
         time.sleep(0.4)
@@ -25443,7 +25443,7 @@ def run_taskwin11_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(W // 2, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
-        _desk_menu_click(mon, W // 2, 24, 6)
+        _desk_menu_click(mon, W // 2, 24, 7)
         _settings_wait_after(log, mark, r"settings: page personalization", 30)
         time.sleep(0.4)
         mark = _log_size(log)
@@ -25743,7 +25743,7 @@ def run_ctxkey11_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.right_click(W // 2, 24)
         _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
-        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau coller parametres-affichage personnaliser", 20)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser", 20)
         mark = _log_size(log)
         mon.key("down")
         _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
@@ -26726,6 +26726,196 @@ def run_exprops_scenario(iso, shot=None):
     print("    ok: exprops -> proprietes general/details completes, renommage en lot lot1..lot3, glisser-deposer vers une autre fenetre ouverte")
 
 
+def run_ctx85_scenario(iso, shot=None):
+    """Issue #85 : menus contextuels du bureau, d'une icone de bureau, de
+    l'Explorateur et de la barre des taches. Entrees actives ou grisees,
+    fermeture par Echap ou clic ailleurs, position dans l'ecran, et
+    Renommer / Supprimer qui agissent vraiment sur le VFS."""
+    disk = _fresh_disk("ctx85")
+    log, monp, qmpp = ("/tmp/wc-ctx85.log", "/tmp/wc-ctx85-mon", "/tmp/wc-ctx85-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _ui_term_type(mon, W, H, "md /docs/Ctx85\n")
+        _settings_wait(log, r"shell: md docs/Ctx85", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /docs/Ctx85/note.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/Ctx85/note\.txt", 20)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo monde > /docs/Ctx85/autre.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /docs/Ctx85/autre\.txt", 20)
+        _wc_clean_desktop(mon, W, H)
+
+        # 1. Menu du bureau : 10 entrees, Coller grise sans presse-papiers.
+        mark = _log_size(log)
+        mon.right_click(512, 400)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser terminal proprietes", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-bureau.png")
+        # Coller grise : le clic ne fait rien et le menu reste ouvert.
+        mon.click(512 + 40, 400 + 4 + 5 * 22 + 11)
+        time.sleep(0.4)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        # 2. Nouveau dossier : creation reelle dans /Bureau puis renommage.
+        mark = _log_size(log)
+        mon.right_click(512, 400)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(512 + 40, 400 + 4 + 4 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop new folder", 20)
+        mon.type_text("Dossier85")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: desktop rename /Bureau/Nouveau dossier -> /Bureau/Dossier85", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-bureau-dossier.png")
+        # 3. Menu d'une icone de bureau (le dossier Dossier85).
+        mark = _log_size(log)
+        mon.right_click(108 + 40, 28 + 40)
+        _settings_wait_after(log, mark, r"wm: desktop file select Dossier85", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-icone.png")
+        # Renommer (ligne 2) : reel sur le VFS.
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 2 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file rename Dossier85", 20)
+        mon.type_text("Dossier85b")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: desktop rename /Bureau/Dossier85 -> /Bureau/Dossier85b", 20)
+        time.sleep(0.4)
+        # Proprietes (ligne 6) puis fermeture par Echap.
+        mark = _log_size(log)
+        mon.right_click(108 + 40, 28 + 40)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 6 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop properties Dossier85b", 20)
+        _settings_wait_after(log, mark, r"props: general name=Dossier85b type=Dossier de fichiers", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-proprietes.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: desktop properties closed", 20)
+        time.sleep(0.3)
+        # Supprimer (ligne 5) : le dossier part a la Corbeille, reellement.
+        mark = _log_size(log)
+        mon.right_click(108 + 40, 28 + 40)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mon.click(108 + 40 + 40, 28 + 40 + 4 + 5 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file deleted Dossier85b", 20)
+        time.sleep(0.4)
+
+        # 4. Explorateur : menu fichier (Ouvrir, Copier, Couper, Coller grise,
+        #    Renommer, Supprimer).
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 20)
+        mon.type_text("C:/Users/user/Documents/Ctx85")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/Ctx85", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 2", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.right_click(400, 245)
+        _settings_wait_after(log, mark, r"wm: explorer context menu autre\.txt", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-explorateur.png")
+        # Coller grise (presse-papiers vide) : le clic ne ferme pas le menu.
+        mon.click(450, 282)
+        time.sleep(0.3)
+        # Copier (ligne 2) sur autre.txt, puis Coller actif dans le dossier.
+        mark = _log_size(log)
+        mon.click(450, 238)
+        _settings_wait_after(log, mark, r"wm: explorer context copy", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/Ctx85/autre\.txt", 20)
+        mark = _log_size(log)
+        mon.right_click(600, 430)
+        _settings_wait_after(log, mark, r"wm: explorer context menu", 20)
+        mark = _log_size(log)
+        mon.click(660, 445)
+        _settings_wait_after(log, mark, r"wm: explorer context paste", 20)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/Ctx85/autre\.txt -> docs/Ctx85/autre - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer status items=3 ", 20)
+        time.sleep(0.4)
+        # Renommer note.txt -> note85.txt : reel sur le VFS.
+        mark = _log_size(log)
+        mon.right_click(400, 297)
+        _settings_wait_after(log, mark, r"wm: explorer context menu note\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 304)
+        _settings_wait_after(log, mark, r"wm: explorer context rename", 20)
+        _settings_wait_after(log, mark, r"wm: explorer dialog rename", 20)
+        mon.type_text("note85.txt")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer rename docs/Ctx85/note\.txt -> docs/Ctx85/note85\.txt", 20)
+        time.sleep(0.4)
+        # Supprimer note85.txt : corbeille reelle.
+        mark = _log_size(log)
+        mon.right_click(400, 297)
+        _settings_wait_after(log, mark, r"wm: explorer context menu note85\.txt", 20)
+        mark = _log_size(log)
+        mon.click(450, 326)
+        _settings_wait_after(log, mark, r"wm: explorer context delete", 20)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/Ctx85/note85\.txt -> (?:Corbeille|Recycle Bin)/note85\.txt", 20)
+        time.sleep(0.4)
+
+        # 5. Barre des taches : Echap, clic ailleurs, bord d'ecran, sous-menu
+        #    Gerer les fenetres et Parametres de la barre des taches.
+        tx = W - 420
+        ty = H - TASKBAR_H + 22
+        my = (H - TASKBAR_H - 4) - 140          # ctx_y apres clamp : 6*22+8 = 140
+        mark = _log_size(log)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        time.sleep(0.4)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        # Fermeture au clic ailleurs (sur le bureau).
+        mark = _log_size(log)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        mark = _log_size(log)
+        mon.click(300, 300)
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        # Pres du bord droit : le menu reste dans l'ecran.
+        mark = _log_size(log)
+        mon.right_click(W - 20, ty)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-barre-bord.png")
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: context menu closed", 20)
+        # Sous-menu Gerer les fenetres (ligne 0) avec l'Explorateur ouvert.
+        mark = _log_size(log)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        mon.click(tx + 40, my + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: taskbar windows submenu 1", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-barre-fenetres.png")
+        mon.click(tx + 200 - 2 + 98, my + 4 + 22 - 2 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: taskbar window pick ", 20)
+        time.sleep(0.3)
+        # Parametres de la barre des taches (ligne 1).
+        mark = _log_size(log)
+        mon.right_click(tx, ty)
+        _settings_wait_after(log, mark, r"wm: taskbar context opened", 20)
+        mon.click(tx + 40, my + 4 + 1 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: taskbar settings", 20)
+        _settings_wait_after(log, mark, r"settings: page personalization", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-ctx85-barre-parametres.png")
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: ctx85 -> menus contextuels bureau (Actualiser, Affichage, Nouveau dossier, Personnaliser), icone de bureau, Explorateur (Ouvrir, Copier, Couper, Coller, Renommer, Supprimer), barre des taches (Gerer les fenetres, Parametres de la barre), grises, Echap, clic ailleurs, bords, VFS reel")
+
+
 def run_exfilemenu_scenario(iso, shot=None):
     """Explorer right-click on a file: Ouvrir avec, Copier, Couper, Renommer,
     Supprimer and Proprietes (General + Details), all from the context menu."""
@@ -26848,7 +27038,7 @@ def run_exfilemenu_scenario(iso, shot=None):
         mark = _log_size(log)
         mon.click(450, 326)
         _settings_wait_after(log, mark, r"wm: explorer context delete", 20)
-        _settings_wait_after(log, mark, r"wm: explorer recycle docs/MenuFichier/alpha - Copie\.txt -> Corbeille/alpha - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: explorer recycle docs/MenuFichier/alpha - Copie\.txt -> (?:Corbeille|Recycle Bin)/alpha - Copie\.txt", 20)
         _settings_wait_after(log, mark, r"wm: explorer status items=2 total=6", 20)
         time.sleep(0.4)
 
@@ -30621,6 +30811,7 @@ def main():
             ("taskwin11", run_taskwin11_scenario),
             ("ctxkey11", run_ctxkey11_scenario),
             ("exctxkey11", run_exctxkey11_scenario),
+            ("ctx85", run_ctx85_scenario),
             ("startup11", run_startup11_scenario),
             ("closeanim11", run_closeanim11_scenario),
             ("finition11", run_finition11_scenario),
