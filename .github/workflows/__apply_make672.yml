@@ -1,0 +1,47 @@
+name: apply-make672
+on:
+  push:
+    branches: [freebuff/make-define]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/make-define
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          curl -sS -m 60 -o /tmp/make672.tgz https://envs.sh/XqntCfJ6.tgz
+          echo "dde1b2eb5aa8d4ba8b289a2109f87925a1a9702842921dccbb6241d46189c5cf  /tmp/make672.tgz" | sha256sum -c -
+          tar xzf /tmp/make672.tgz
+      - name: commit
+        run: |
+          git rm -f .github/workflows/__apply_make672.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -F - <<'MSG'
+          base unix: make define/endef, $(foreach), $(origin)/$(flavor) et cron /etc/cron.d/NAME (0.1.672, issue #121)
+
+          make : variables multi-lignes define/endef (operateurs =, :=, ?=, +=
+          imbrication 4, corps de 511 octets max), $(foreach var,liste,texte) qui
+          restaure ou supprime la variable de boucle, $(origin) (file/undefined) et
+          $(flavor) (recursive/simple/undefined), ligne $(...) seule supprimee
+          quand elle s'etend a du vide.
+
+          cron : crond lit /etc/cron.d/NAME en plus de /etc/crontab ; chaque fichier
+          est une table independante avec son CRON_TZ, les jobs portent source et
+          offset, le journal et les erreurs nomment cron.d/NAME, le repertoire est
+          relu chaque minute (ajout/modification/suppression), @reboot tourne une
+          fois par source ; 8 fichiers max.
+
+          Tests hotes : make_test 130/130, cron_test 174/174.
+
+          Co-authored-by: Claude <noreply@anthropic.com>
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          MSG
+          git push origin HEAD:freebuff/make-define
