@@ -26,8 +26,6 @@ jobs:
           echo "e47d7c5fa466aaf45bce5111034f980efb7671555c11fa1394570864973e16e9  /tmp/c3.tgz" | sha256sum -c -
           git config user.name Buffy
           git config user.email cameleonbspro@gmail.com
-          git fetch origin main
-          git reset --hard origin/main
           tar xzf /tmp/p1.tgz -C .
           mkdir -p captures
           tar xzf /tmp/c1.tgz -C captures
