@@ -10,6 +10,7 @@
 #include "wcabi.h"
 #include "string.h"
 #include "rtc.h"
+#include "mount.h"
 
 struct tfile {
     int      used;
@@ -29,8 +30,23 @@ struct tfile {
     uint16_t pad_mode;
     uint32_t uid;        /* numeric owner and group (chown)        */
     uint32_t gid;
+    uint16_t store;      /* store id: one namespace per mount point */
+    uint16_t pad_store;
     uint8_t  data[TMPFS_FILE_MAX];
 };
+
+struct tstore {
+    int      used;
+    int      detached;
+    int      lazy;
+    uint32_t open_refs;
+    uint64_t quota_bytes;
+    uint64_t used_bytes;
+    uint32_t quota_slots;
+    uint32_t used_slots;
+};
+static struct tstore stores[TMPFS_STORES_MAX];
+static int store_of_name(const char *name);
 
 /* One pool, in .bss. The size is the whole design decision: 8 x 4 KiB is what a
  * text editor's open documents and a couple of scratch files need, and it buys
@@ -55,12 +71,117 @@ static unsigned live;
 static char current_user[32] = "";
 static int tmpfs_migrated = 0;
 
+static int store_of_name(const char *name)
+{
+    int sid = mount_store_of_name(name);
+    if (sid < 0 || sid >= TMPFS_STORES_MAX)
+        return 0;
+    return sid;
+}
+
+static void store_reset(int sid)
+{
+    if (sid < 0 || sid >= TMPFS_STORES_MAX)
+        return;
+    memset(&stores[sid], 0, sizeof stores[sid]);
+}
+
 void tmpfs_init(void)
 {
     memset(pool, 0, sizeof pool);
+    memset(stores, 0, sizeof stores);
     live = 0;
     current_user[0] = '\0';
     tmpfs_migrated = 0;
+    stores[0].used = 1;
+    stores[0].quota_bytes = TMPFS_DEFAULT_BYTES;
+    stores[0].quota_slots = TMPFS_DEFAULT_SLOTS;
+    stores[1].used = 1;
+    stores[1].quota_bytes = 16u * 1024u * 1024u;
+    stores[1].quota_slots = TMPFS_DEFAULT_SLOTS;
+}
+
+int tmpfs_store_new(uint64_t quota_bytes, uint32_t quota_slots)
+{
+    for (int sid = 2; sid < TMPFS_STORES_MAX; sid++) {
+        if (stores[sid].used)
+            continue;
+        memset(&stores[sid], 0, sizeof stores[sid]);
+        stores[sid].used = 1;
+        stores[sid].quota_bytes = quota_bytes ? quota_bytes
+                                              : TMPFS_MOUNT_DEFAULT_BYTES;
+        stores[sid].quota_slots = quota_slots ? quota_slots
+                                              : TMPFS_MOUNT_DEFAULT_SLOTS;
+        return sid;
+    }
+    return WC_ENOSPC;
+}
+
+static void store_purge(int sid)
+{
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+        if (!pool[i].used || pool[i].store != (uint16_t)sid)
+            continue;
+        pool[i].used = 0;
+        pool[i].isdir = 0;
+        pool[i].name[0] = '\0';
+        pool[i].owner[0] = '\0';
+        pool[i].size = 0;
+        if (live > 0) live--;
+    }
+    store_reset(sid);
+}
+
+int tmpfs_store_detach(int store, int lazy)
+{
+    if (store < 2 || store >= TMPFS_STORES_MAX || !stores[store].used)
+        return WC_EINVAL;
+    if (stores[store].open_refs > 0) {
+        if (!lazy)
+            return WC_EBUSY;
+        stores[store].detached = 1;
+        stores[store].lazy = 1;
+        return 0;
+    }
+    store_purge(store);
+    return 0;
+}
+
+void tmpfs_store_ref(int store)
+{
+    if (store >= 0 && store < TMPFS_STORES_MAX && stores[store].used)
+        stores[store].open_refs++;
+}
+
+void tmpfs_store_unref(int store)
+{
+    if (store < 0 || store >= TMPFS_STORES_MAX || !stores[store].used)
+        return;
+    if (stores[store].open_refs > 0)
+        stores[store].open_refs--;
+    if (stores[store].detached && stores[store].open_refs == 0)
+        store_purge(store);
+}
+
+void tmpfs_store_info(int store, uint64_t *used_bytes, unsigned *used_slots,
+                      uint64_t *quota_bytes, unsigned *quota_slots)
+{
+    if (store < 0 || store >= TMPFS_STORES_MAX || !stores[store].used) {
+        if (used_bytes) *used_bytes = 0;
+        if (used_slots) *used_slots = 0;
+        if (quota_bytes) *quota_bytes = 0;
+        if (quota_slots) *quota_slots = 0;
+        return;
+    }
+    if (used_bytes) *used_bytes = stores[store].used_bytes;
+    if (used_slots) *used_slots = stores[store].used_slots;
+    if (quota_bytes) *quota_bytes = stores[store].quota_bytes;
+    if (quota_slots) *quota_slots = stores[store].quota_slots;
+}
+
+int tmpfs_store_of(const char *name)
+{
+    return store_of_name(name);
 }
 
 void tmpfs_set_user(const char *name)
@@ -126,8 +247,10 @@ static int visible(const struct tfile *f)
 
 static int find_by_name(const char *name)
 {
+    int sid = store_of_name(name);
     for (int i = 0; i < TMPFS_MAX_FILES; i++)
-        if (pool[i].used && visible(&pool[i]) && strcmp(pool[i].name, name) == 0)
+        if (pool[i].used && pool[i].store == (uint16_t)sid &&
+            visible(&pool[i]) && strcmp(pool[i].name, name) == 0)
             return i;
     return -1;
 }
@@ -146,11 +269,17 @@ int tmpfs_create(const char *name)
     int already = find_by_name(name);
     if (already >= 0)
         return WC_EEXIST;
+    int sid = store_of_name(name);
+    if (!stores[sid].used || stores[sid].detached)
+        return WC_ENOSPC;
+    if (stores[sid].used_slots >= stores[sid].quota_slots)
+        return WC_ENOSPC;
 
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
         if (pool[i].used)
             continue;
         pool[i].used = 1;
+        pool[i].store = (uint16_t)sid;
         /* A fresh generation: a descriptor that has been open on this slot
          * since before the file was removed must not get to read *this* file's
          * bytes. The counter never goes backwards, and it is never 0 for a live
@@ -181,6 +310,7 @@ int tmpfs_create(const char *name)
         pool[i].mtime = rtc_unix_now();
         pool[i].ctime = pool[i].mtime;
         pool[i].atime = pool[i].mtime;
+        stores[sid].used_slots++;
         live++;
         return i;
     }
@@ -208,8 +338,9 @@ int tmpfs_isdir(const char *name)
 int tmpfs_has_children(const char *name)
 {
     size_t l = strlen(name);
+    int sid = store_of_name(name);
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used || !visible(&pool[i]))
+        if (!pool[i].used || pool[i].store != (uint16_t)sid || !visible(&pool[i]))
             continue;
         if (strncmp(pool[i].name, name, l) == 0 && pool[i].name[l] == '/' &&
             pool[i].name[l + 1] != '\0')
@@ -223,6 +354,15 @@ int tmpfs_remove(const char *name)
     int idx = find_by_name(name);
     if (idx < 0)
         return WC_ENOENT;
+    {
+        int sid = pool[idx].store;
+        if (sid >= 0 && sid < TMPFS_STORES_MAX && stores[sid].used) {
+            if (stores[sid].used_slots > 0)
+                stores[sid].used_slots--;
+            if (!pool[idx].isdir && stores[sid].used_bytes >= pool[idx].size)
+                stores[sid].used_bytes -= pool[idx].size;
+        }
+    }
     pool[idx].used = 0;
     pool[idx].isdir = 0;
     pool[idx].name[0] = '\0';
@@ -242,8 +382,12 @@ int tmpfs_remove(const char *name)
 unsigned tmpfs_count(void)
 {
     unsigned c = 0;
-    for (int i = 0; i < TMPFS_MAX_FILES; i++)
-        if (visible(&pool[i])) c++;
+    for (int i = 0; i < TMPFS_MAX_FILES; i++) {
+        if (!visible(&pool[i]))
+            continue;
+        if (pool[i].store == (uint16_t)store_of_name(pool[i].name))
+            c++;
+    }
     return c;
 }
 
@@ -252,7 +396,7 @@ void tmpfs_stats(uint64_t *used_bytes, unsigned *used_slots)
     uint64_t bytes = 0;
     unsigned slots = 0;
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used || !visible(&pool[i]))
+        if (!pool[i].used || !visible(&pool[i]) || pool[i].store != 0)
             continue;
         slots++;
         if (!pool[i].isdir)
@@ -276,7 +420,9 @@ int tmpfs_rename(const char *name, const char *newname)
     if (newname == NULL || newname[0] == '\0')
         return WC_EINVAL;
     if (strcmp(newname, name) == 0)
-        return 0;                         /* renaming onto itself is a no-op */
+        return 0;
+    if (store_of_name(newname) != pool[idx].store)
+        return WC_EINVAL;
 
     /* An exact length check, not the truncating one create() uses: two files
      * cannot share a name, and a rename that silently shortened the new name
@@ -286,7 +432,6 @@ int tmpfs_rename(const char *name, const char *newname)
         return WC_ENAMETOOLONG;
     if (find_by_name(newname) >= 0)
         return WC_EEXIST;
-
     memcpy(pool[idx].name, newname, l);
     pool[idx].name[l] = '\0';
     return 0;
@@ -314,7 +459,8 @@ int tmpfs_rename_dir(const char *name, const char *newname)
     /* Check every child's target before touching a single name, so a collision
      * deep in the tree leaves the whole directory exactly where it was. */
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used || i == idx || !visible(&pool[i]))
+        if (!pool[i].used || i == idx || !visible(&pool[i]) ||
+            pool[i].store != pool[idx].store)
             continue;
         if (strncmp(pool[i].name, name, ol) != 0 || pool[i].name[ol] != '/')
             continue;
@@ -330,7 +476,8 @@ int tmpfs_rename_dir(const char *name, const char *newname)
 
     memcpy(pool[idx].name, newname, nl);
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
-        if (!pool[i].used || i == idx || !visible(&pool[i]))
+        if (!pool[i].used || i == idx || !visible(&pool[i]) ||
+            pool[i].store != pool[idx].store)
             continue;
         if (strncmp(pool[i].name, name, ol) != 0 || pool[i].name[ol] != '/')
             continue;
@@ -386,8 +533,12 @@ uint32_t tmpfs_gen(int idx)
 void tmpfs_truncate(int idx)
 {
     struct tfile *f = slot(idx);
-    if (f)
-        f->size = 0;
+    if (!f)
+        return;
+    if (!f->isdir && f->store < TMPFS_STORES_MAX &&
+        stores[f->store].used_bytes >= f->size)
+        stores[f->store].used_bytes -= f->size;
+    f->size = 0;
 }
 
 int64_t tmpfs_resize(int idx, uint64_t len)
@@ -402,11 +553,16 @@ int64_t tmpfs_resize(int idx, uint64_t len)
     uint64_t cap = file_cap(f);
     if (len > cap)
         return WC_ENOSPC;
+    struct tstore *st = &stores[f->store < TMPFS_STORES_MAX ? f->store : 0];
+    uint64_t base_used = st->used_bytes >= f->size ? st->used_bytes - f->size : 0;
+    if (len > st->quota_bytes || base_used + len > st->quota_bytes)
+        return WC_ENOSPC;
     uint8_t *base = file_data(f);
     if (len > f->size)
         memset(base + f->size, 0, (size_t)(len - f->size));
     else if (len < f->size)
         memset(base + len, 0, (size_t)(f->size - len));
+    st->used_bytes = base_used + len;
     f->size = len;
     f->mtime = rtc_unix_now();
     f->atime = f->mtime;
@@ -580,8 +736,19 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
     if (off >= cap)
         return 0;
     uint64_t room = cap - off;
-    uint64_t n = len < room ? len : room;
+    if (len < room) room = len;
+    struct tstore *st = &stores[f->store < TMPFS_STORES_MAX ? f->store : 0];
+    uint64_t other = st->used_bytes >= f->size ? st->used_bytes - f->size : 0;
+    if (st->quota_bytes <= other)
+        return WC_ENOSPC;
+    uint64_t qlimit = st->quota_bytes - other;   /* max end offset */
+    if (off >= qlimit)
+        return WC_ENOSPC;
+    if (off + room > qlimit)
+        room = qlimit - off;
+    uint64_t n = room;
 
+    uint64_t old_size = f->size;
     if (off > f->size)                      /* the gap a seek-over-EOF leaves */
         memset(base + f->size, 0, (size_t)(off - f->size));
 
@@ -590,9 +757,13 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
     uint64_t end = off + n;
     if (end > f->size)
         f->size = end;
+    if (st->used_bytes >= old_size)
+        st->used_bytes = st->used_bytes - old_size + f->size;
     if (n > 0)
         f->mtime = rtc_unix_now();
     f->atime = f->mtime;
+    if (n < len)
+        return (int64_t)n;                  /* short write at the mount quota */
     return (int64_t)n;
 }
 
@@ -606,6 +777,8 @@ int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)
     unsigned seen = 0;
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
         if (!pool[i].used || !visible(&pool[i]))
+            continue;
+        if (pool[i].store != (uint16_t)store_of_name(pool[i].name))
             continue;
         if (seen++ != (unsigned)index)
             continue;

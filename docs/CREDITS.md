@@ -656,3 +656,16 @@ Sources tierces ajoutées (aucune source propriétaire) :
 | simplewebp | <https://github.com/MikuAuahDark/simplewebp>, en-tête unique `simplewebp.h` (version 20260718, auteurs Google Inc. et Miku AuahDark) | BSD-3-Clause (`vendor/simplewebp/LICENSE.md`, texte aussi en fin d'en-tête) | Décodeur WebP (VP8 perte + VP8L sans perte) copié dans `vendor/simplewebp/simplewebp.h`. Ajouts locaux : macros `SIMPLEWEBP_NO_STDLIB` (pas d'inclusion `stdlib.h`/`string.h`/`assert.h` en environnement freestanding) et `SIMPLEWEBP_NO_DEFAULT_ALLOC` (l'allocateur par défaut sans `malloc` renvoie NULL ; l'appelant fournit son arène). Enveloppe WindClone : `src/user/webp.h` (arène statique de 2 Mio, sortie RGB24, réduction proportionnelle à `maxw` x `maxh`, branchement dans `jpeg_decode_ex()` sous `JPEG_WITH_WEBP` pour le navigateur). |
 
 Le reste du lot (pools CSS et DOM, rail de 34 px, espaces en ligne, repli DuckDuckGo pour Google, scripts et mémoire) est du code WindClone original sous MIT.
+## Lot base Unix (0.1.659)
+
+Tout le code de ce lot est ecrit pour ce depot (MIT), sans composant tiers
+nouveau : magasins multiples et quotas tmpfs (`src/kernel/fs/tmpfs.c`,
+`src/kernel/fs/vfs.c`, `src/kernel/fs/mount.c`), appels `SYS_MOUNT2`,
+`SYS_UMOUNT2`, `SYS_ISATTY` (`src/kernel/kernel/syscall.c`), `find` sans
+limites arbitraires et classes POSIX (`src/user/find.c`), ici-documents en
+flux et interactifs (`src/user/sh.c`), `nohup`/`ps`/`top` (`src/user/cu.c`,
+`src/user/ps.c`, `src/user/top.c`, `src/user/top_core.h`), nouvelles
+commandes `pwd`, `tty`, `nproc`, `hostname`, `chgrp`, `truncate`, `sync`,
+`pidof`, `killall`, `sha512sum` (`src/user/cu.c`, SHA-512 implemente selon
+FIPS 180-4, algorithme du domaine public). Les composants deja credits
+ci-dessus (toybox, BearSSL, libcss, etc.) restent inchanges.

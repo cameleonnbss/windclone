@@ -51,6 +51,7 @@ struct open_file {
     int             procfs;    /* 1 = virtual /proc or /sys file               */
     int             dev;       /* virtual /dev char device kind (0=none)       */
     int             append;    /* WC_O_APPEND: write at current end             */
+    int             store;     /* tmpfs store id this descriptor holds          */
     char            proc_path[TMPFS_NAME_MAX];
     char            fat_path[VFS_FAT_PATH_MAX];
     char            open_path[TMPFS_NAME_MAX];
@@ -485,13 +486,8 @@ static int route_path(const char *path, char *scratch, size_t cap,
 /* Real runtime mounts: tmpfs bind layers on existing directories.  The
  * kernel mount table drives /proc/mounts and mount(8); unmounting removes
  * every tmpfs entry and link that lived under the mount point. */
-static int path_is_under(const char *path, const char *flat)
-{
-    size_t n = strlen(flat);
-    return strncmp(path, flat, n) == 0 && path[n] == '/';
-}
-
-int vfs_mount(const char *source, const char *target, const char *fstype)
+int vfs_mount(const char *source, const char *target, const char *fstype,
+              uint64_t quota_bytes)
 {
     if (source == NULL || target == NULL || fstype == NULL)
         return WC_EINVAL;
@@ -505,12 +501,20 @@ int vfs_mount(const char *source, const char *target, const char *fstype)
         return WC_EBUSY;
     if (mount_exact(target))
         return WC_EBUSY;
-    if (mount_add(target, "tmpfs", source, 0) != 0)
+    int sid = tmpfs_store_new(quota_bytes, 0);
+    if (sid < 0)
+        return sid;
+    unsigned slots = 0;
+    uint64_t bytes = 0;
+    tmpfs_store_info(sid, NULL, NULL, &bytes, &slots);
+    if (mount_add_ex(target, "tmpfs", source, 0, sid, bytes, slots) != 0) {
+        tmpfs_store_detach(sid, 1);
         return WC_ENOSPC;
+    }
     return 0;
 }
 
-int vfs_umount(const char *target)
+int vfs_umount(const char *target, int lazy)
 {
     if (target == NULL)
         return WC_EINVAL;
@@ -518,31 +522,13 @@ int vfs_umount(const char *target)
         strcmp(target, "/proc") == 0 || strcmp(target, "/sys") == 0 ||
         strcmp(target, "/dev") == 0)
         return WC_EBUSY;
-    if (!mount_exact(target))
+    const struct wc_mount *m = mount_find(target);
+    if (m == NULL || m->store < 2)
         return WC_EINVAL;
-    char flat[VFS_LINK_PATH];
-    int rr = link_flat(target, flat, sizeof flat);
-    if (rr < 0)
-        return rr;
-    /* Drop links and files under the mount point; retry because removing
-     * tmpfs entries shifts the live index. */
-    for (int progress = 1; progress; ) {
-        progress = 0;
-        for (int i = 0; i < VFS_LINKS_MAX; i++) {
-            if (links[i].used && path_is_under(links[i].path, flat)) {
-                links[i].used = 0;
-                progress = 1;
-            }
-        }
-        struct wc_dirent de;
-        for (uint64_t i = 0; tmpfs_dirent(i, &de) == 0; i++) {
-            if (path_is_under(de.name, flat)) {
-                if (tmpfs_remove(de.name) == 0)
-                    progress = 1;
-                break;
-            }
-        }
-    }
+    int sid = m->store;
+    int dr = tmpfs_store_detach(sid, lazy);
+    if (dr < 0)
+        return dr;
     if (mount_remove(target) != 0)
         return WC_EINVAL;
     return 0;
@@ -554,9 +540,9 @@ void vfs_init(void)
     memset(links, 0, sizeof links);
     live = 0;
     mounts_init();
-    mount_add("/", "initrd", "ramdisk", 1);
-    mount_add("/tmp", "tmpfs", "ram", 0);
     tmpfs_init();
+    mount_add_ex("/", "initrd", "ramdisk", 1, 0, 0, 0);
+    mount_add_ex("/tmp", "tmpfs", "ram", 0, 1, 0, 0);
     serial_write("vfs: mounts / (initrd, ro) + /tmp (tmpfs, rw)\n");
     serial_write("vfs: descriptor table live (fd 0/1/2 = console, fd 3+ = "
                  "initrd read-only + tmpfs writable)\n");
@@ -892,6 +878,8 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     f->writable = want_write ? tmpfs_data(idx) : NULL;
     f->tidx     = idx;
     f->gen      = tmpfs_gen(idx);
+    f->store    = tmpfs_store_of(name);
+    tmpfs_store_ref(f->store);
     f->size     = tmpfs_size(idx);
     f->append   = append && want_write;
     f->offset   = f->append ? current_size(f) : 0;
@@ -1415,9 +1403,12 @@ int64_t vfs_close(int fd)
             fat_sync(f->fat_vol);
     }
 
+    if (f->tidx >= 0)
+        tmpfs_store_unref(f->store);
     inode_put(f->inode);
     f->inode = NULL;
     f->used = 0;
+    f->store = 0;
     f->data = NULL;
     f->writable = NULL;
     f->tidx = -1;
@@ -1711,17 +1702,20 @@ int64_t vfs_statfs(const char *path, struct wc_statfs *st)
         st->namelen = INITRD_NAME_MAX - 1;
         return 0;
     }
-    uint64_t used = 0;
-    unsigned slots = 0;
-    tmpfs_stats(&used, &slots);
-    uint64_t total = (uint64_t)TMPFS_MAX_FILES * TMPFS_FILE_MAX;
-    st->blocks = total / st->bsize;
+    char sname[TMPFS_NAME_MAX];
+    if (tmpfs_norm(rpath, sname, sizeof sname) != 0)
+        sname[0] = '\0';
+    int sid = tmpfs_store_of(sname);
+    uint64_t used = 0, quota = 0;
+    unsigned slots = 0, qslots = 0;
+    tmpfs_store_info(sid, &used, &slots, &quota, &qslots);
+    st->blocks = quota / st->bsize;
     uint64_t used_blocks = (used + st->bsize - 1) / st->bsize;
     uint64_t free_blocks = st->blocks > used_blocks ? st->blocks - used_blocks : 0;
     st->bfree = free_blocks;
     st->bavail = free_blocks;
-    st->files = TMPFS_MAX_FILES;
-    st->ffree = TMPFS_MAX_FILES > slots ? TMPFS_MAX_FILES - slots : 0;
+    st->files = qslots;
+    st->ffree = qslots > slots ? qslots - slots : 0;
     st->namelen = TMPFS_NAME_MAX - 1;
     fs_type_set(st, "tmpfs");
     return 0;
@@ -1780,8 +1774,15 @@ int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
         return unixfs_isdir(rpath) == 1 ? WC_EPERM : WC_ENOENT;
     uint32_t cuid = 0, cgid = 0;
     vfs_current_ids(&cuid, &cgid);
-    if (!perm_can_chown(cuid))
-        return WC_EACCES;         /* only root may chown */
+    if (!perm_can_chown(cuid)) {
+        /* POSIX: the owner may change the group to its own group without
+         * being root (there is no supplementary group table here). */
+        int own_group = (uid == (uint32_t)-1 || uid == tmpfs_uid(idx)) &&
+                        (gid == (uint32_t)-1 || gid == cgid) &&
+                        tmpfs_uid(idx) == cuid;
+        if (!own_group)
+            return WC_EACCES;
+    }
     tmpfs_set_uidgid(idx, uid, gid);
     return 0;
 }

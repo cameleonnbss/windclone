@@ -52,6 +52,12 @@ int main(void)
     mkrow(&c, 5, "sh", 100, 2048);
     check("tie_pid", top_row_before(TOP_KEY_CPU, 0, &c, &a), 1);
 
+    char tb[24];
+    top_fmt_time(123, tb, sizeof tb);
+    check("time_fmt_123", strcmp(tb, "0:01.23") == 0, 1);
+    top_fmt_time(6123, tb, sizeof tb);
+    check("time_fmt_6123", strcmp(tb, "1:01.23") == 0, 1);
+
     printf("top_test: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

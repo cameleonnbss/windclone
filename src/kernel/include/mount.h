@@ -27,6 +27,9 @@ struct wc_mount {
     const char *device;     /* origine lisible                              */
     int         readonly;
     int         used;
+    int         store;      /* tmpfs store id, -1 for non-tmpfs mounts    */
+    uint64_t    quota_bytes;/* byte quota of that store (0 = default)      */
+    uint32_t    quota_slots;/* max entries of that store (0 = default)     */
 };
 
 struct wc_inode {
@@ -41,11 +44,17 @@ struct wc_inode {
 void mounts_init(void);
 int  mount_add(const char *path, const char *type, const char *device,
                int readonly);
+int  mount_add_ex(const char *path, const char *type, const char *device,
+                  int readonly, int store, uint64_t quota_bytes,
+                  uint32_t quota_slots);
 int  mount_remove(const char *path);
+const struct wc_mount *mount_find(const char *path);
+int  mount_store_of_name(const char *flat);
 int  mount_exact(const char *path);
 int  mount_count(void);
-int  vfs_mount(const char *source, const char *target, const char *fstype);
-int  vfs_umount(const char *target);
+int  vfs_mount(const char *source, const char *target, const char *fstype,
+               uint64_t quota_bytes);
+int  vfs_umount(const char *target, int lazy);
 const struct wc_mount *mount_at(int index);
 const struct wc_mount *mount_lookup(const char *path);
 void mounts_register_fat(void);

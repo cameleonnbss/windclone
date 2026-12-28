@@ -2495,11 +2495,10 @@ struct applied_redirs {
     int active;
 };
 
-/* --- here-documents (0.1.634) ----------------------------------------- */
-#define HD_MAX 16
-#define HD_BODY_MAX 2048
-static char hd_body[HD_MAX][HD_BODY_MAX];
+/* --- here-documents: bodies stream to tmpfs, no fixed body size --------- */
+#define HD_MAX 64
 static char hd_path[HD_MAX][64];
+static char hd_exp_path[HD_MAX][64];
 static int hd_quoted[HD_MAX];
 static int hd_count;
 static char hd_src[SH_SCRIPT_MAX + 1];
@@ -2516,21 +2515,16 @@ static int hd_path_for(int id, char *out, int cap)
     return o;
 }
 
-static int hd_write(int id)
+static int hd_exp_path_for(int id, char *out, int cap)
 {
-    long fd = wc_open_flags(hd_path[id], WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (fd < 0)
-        return -1;
-    int n = 0;
-    while (hd_body[id][n] != '\0') n++;
-    int off = 0;
-    while (off < n) {
-        long w = wc_write(fd, hd_body[id] + off, (unsigned long)(n - off));
-        if (w <= 0) break;
-        off += (int)w;
-    }
-    wc_close(fd);
-    return 0;
+    int pid = (int)wc_getpid();
+    int o = 0;
+    app_strn(out, &o, cap, "/tmp/.wc_hdx_");
+    app_num(out, &o, cap, pid);
+    app_ch(out, &o, cap, '_');
+    app_num(out, &o, cap, id);
+    out[o] = '\0';
+    return o;
 }
 
 static int hd_find_path(const char *p)
@@ -2541,84 +2535,179 @@ static int hd_find_path(const char *p)
     return -1;
 }
 
-/* Expand $VAR, ${...}, $(...), `...` and backslash escapes in a here-doc
- * body while keeping newlines and spaces intact. */
-static void hd_expand(const char *in, char *out, int cap)
+static void hd_fd_write_all(long fd, const char *b, int n)
 {
-    int o = 0;
-    const char *p = in;
-    while (*p != '\0' && o < cap - 1) {
-        if (*p == '\\' && (p[1] == '$' || p[1] == '`' || p[1] == '\\' || p[1] == '\n')) {
-            p++;
-            if (*p == '\n') { p++; continue; }
-            out[o++] = *p++;
+    int off = 0;
+    while (off < n) {
+        long w = wc_write(fd, b + off, (unsigned long)(n - off));
+        if (w <= 0) break;
+        off += (int)w;
+    }
+}
+
+static int hd_getc(long fd, int *ungot)
+{
+    if (*ungot >= 0) {
+        int c = *ungot;
+        *ungot = -1;
+        return c;
+    }
+    unsigned char b;
+    long r = wc_read(fd, &b, 1);
+    return r > 0 ? (int)b : -1;
+}
+
+struct hd_out {
+    long fd;
+    char buf[256];
+    int n;
+};
+
+static void hd_outc(struct hd_out *o, int c)
+{
+    o->buf[o->n++] = (char)c;
+    if (o->n == (int)sizeof o->buf) {
+        wc_write(o->fd, o->buf, (unsigned long)o->n);
+        o->n = 0;
+    }
+}
+
+static void hd_outs(struct hd_out *o, const char *s)
+{
+    while (*s != '\0')
+        hd_outc(o, *s++);
+}
+
+static void hd_outflush(struct hd_out *o)
+{
+    if (o->n > 0)
+        wc_write(o->fd, o->buf, (unsigned long)o->n);
+    o->n = 0;
+}
+
+/* Expand $VAR, ${...}, $(...), `...` and backslash escapes in a here-doc
+ * body, streaming from `in` to `outfd`: the body can be as large as the
+ * tmpfs file limit, with no fixed 2048-byte buffer. */
+static void hd_expand_stream(long in, long outfd)
+{
+    char tok[SH_WORD_MAX];
+    char val[SH_FIELD_MAX];
+    struct hd_out out;
+    out.fd = outfd;
+    out.n = 0;
+    int ungot = -1;
+    for (;;) {
+        int c = hd_getc(in, &ungot);
+        if (c < 0)
+            break;
+        if (c == '\\') {
+            int n = hd_getc(in, &ungot);
+            if (n < 0) { hd_outc(&out, '\\'); break; }
+            if (n == '\n') continue;
+            if (n == '$' || n == '`' || n == '\\') { hd_outc(&out, n); continue; }
+            hd_outc(&out, '\\');
+            hd_outc(&out, n);
             continue;
         }
-        if (*p == '$' || *p == '`') {
-            char tok[SH_WORD_MAX];
-            const char *start = p;
-            if (*p == '`') {
-                p++;
-                while (*p != '\0' && *p != '`') {
-                    if (*p == '\\' && p[1] != '\0') p++;
-                    p++;
+        if (c == '$' || c == '`') {
+            int tl = 0;
+            tok[tl++] = (char)c;
+            if (c == '`') {
+                for (;;) {
+                    int ch = hd_getc(in, &ungot);
+                    if (ch < 0) break;
+                    if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)ch;
+                    if (ch == '`') break;
+                    if (ch == '\\') {
+                        int c2 = hd_getc(in, &ungot);
+                        if (c2 < 0) break;
+                        if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)c2;
+                        if (c2 == '`') break;
+                    }
                 }
-                if (*p == '`') p++;
-            } else if (p[1] == '{') {
-                p += 2; int depth = 1;
-                while (*p != '\0' && depth > 0) {
-                    if (*p == '{') depth++;
-                    else if (*p == '}') depth--;
-                    if (depth > 0) p++;
-                }
-                if (*p == '}') p++;
-            } else if (p[1] == '(') {
-                p += 2; int depth = 1;
-                while (*p != '\0' && depth > 0) {
-                    if (*p == '(') depth++;
-                    else if (*p == ')') depth--;
-                    if (depth > 0) p++;
-                }
-                if (*p == ')') p++;
-            } else if (p[1] != '\0' && (sh_isname((unsigned char)p[1]) ||
-                       sh_isdigit((unsigned char)p[1]) || p[1] == '?' ||
-                       p[1] == '#' || p[1] == '$' || p[1] == '!' || p[1] == '@' ||
-                       p[1] == '*')) {
-                p++;
-                if (sh_isdigit((unsigned char)*p) ||
-                    *p == '?' || *p == '#' || *p == '$' || *p == '!' ||
-                    *p == '@' || *p == '*')
-                    p++;
-                else
-                    while (sh_isname((unsigned char)*p)) p++;
             } else {
-                out[o++] = *p++;
-                continue;
+                int next = hd_getc(in, &ungot);
+                if (next < 0) { hd_outc(&out, '$'); break; }
+                if (next == '{') {
+                    int depth = 1;
+                    if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)next;
+                    while (depth > 0) {
+                        int ch = hd_getc(in, &ungot);
+                        if (ch < 0) break;
+                        if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)ch;
+                        if (ch == '{') depth++;
+                        else if (ch == '}') depth--;
+                    }
+                } else if (next == '(') {
+                    int depth = 1;
+                    if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)next;
+                    while (depth > 0) {
+                        int ch = hd_getc(in, &ungot);
+                        if (ch < 0) break;
+                        if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)ch;
+                        if (ch == '(') depth++;
+                        else if (ch == ')') depth--;
+                    }
+                } else if (sh_isname((unsigned char)next) ||
+                           sh_isdigit((unsigned char)next) || next == '?' ||
+                           next == '#' || next == '$' || next == '!' ||
+                           next == '@' || next == '*') {
+                    if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)next;
+                    if (sh_isname((unsigned char)next)) {
+                        for (;;) {
+                            int ch = hd_getc(in, &ungot);
+                            if (ch < 0) break;
+                            if (sh_isname((unsigned char)ch)) {
+                                if (tl < SH_WORD_MAX - 1) tok[tl++] = (char)ch;
+                            } else {
+                                ungot = ch;
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    hd_outc(&out, '$');
+                    hd_outc(&out, next);
+                    continue;
+                }
             }
-            int tl = (int)(p - start);
-            if (tl >= (int)sizeof tok) tl = (int)sizeof tok - 1;
-            for (int k = 0; k < tl; k++) tok[k] = start[k];
             tok[tl] = '\0';
-            char val[SH_FIELD_MAX];
             val[0] = '\0';
             expand_single(tok, val, (int)sizeof val);
-            for (int k = 0; val[k] != '\0' && o < cap - 1; k++)
-                out[o++] = val[k];
+            hd_outs(&out, val);
             continue;
         }
-        out[o++] = *p++;
+        hd_outc(&out, c);
     }
-    out[o] = '\0';
+    hd_outflush(&out);
+}
+
+static int hd_expand_file(int id)
+{
+    long in = wc_open(hd_path[id]);
+    if (in < 0)
+        return -1;
+    long out = wc_open_flags(hd_exp_path[id],
+                             WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        wc_close(in);
+        return -1;
+    }
+    hd_expand_stream(in, out);
+    wc_close(out);
+    wc_close(in);
+    return 0;
 }
 
 /* Rewrite `<<EOF`, `<<-EOF`, `<<'EOF'` and `<<"EOF"` into an input redirection
- * to a private tmpfs file and consume the body lines after the command's
- * newline.  Returns 0 on success, -1 on an unterminated body. */
+ * to a private tmpfs file and stream the body lines after the command's
+ * newline straight to that file. Returns 0 on success, -1 on an unterminated
+ * body. No body-size ceiling and up to HD_MAX here-docs per command. */
 static int hd_prepare(const char *in, char *out, int cap)
 {
     int o = 0;
-    int pend_id[8], pend_strip[8], np = 0;
-    char pend_delim[8][64];
+    int pend_id[HD_MAX], pend_strip[HD_MAX], np = 0;
+    char pend_delim[HD_MAX][64];
     const char *p = in;
     int quote = 0;
     while (*p != '\0') {
@@ -2685,15 +2774,14 @@ static int hd_prepare(const char *in, char *out, int cap)
             }
             delim[dl] = '\0';
             if (dl == 0 || hd_count >= HD_MAX) {
-                /* leave the operator untouched; the normal parser reports it */
                 while (p < q && o < cap - 1) out[o++] = *p++;
                 continue;
             }
             int id = hd_count++;
             hd_path_for(id, hd_path[id], (int)sizeof hd_path[id]);
-            hd_body[id][0] = '\0';
+            hd_exp_path_for(id, hd_exp_path[id], (int)sizeof hd_exp_path[id]);
             hd_quoted[id] = quoted;
-            if (np < 8) {
+            if (np < HD_MAX) {
                 pend_id[np] = id;
                 pend_strip[np] = strip;
                 int z = 0;
@@ -2701,7 +2789,6 @@ static int hd_prepare(const char *in, char *out, int cap)
                 pend_delim[np][z] = '\0';
                 np++;
             }
-            /* redirect to the private body file */
             if (o < cap - 2) { out[o++] = '<'; out[o++] = ' '; }
             for (int z = 0; hd_path[id][z] && o < cap - 1; z++) out[o++] = hd_path[id][z];
             p = q;
@@ -2709,13 +2796,15 @@ static int hd_prepare(const char *in, char *out, int cap)
         }
         if (o < cap - 1) out[o++] = c;
         if (c == '\n' && np > 0) {
-            /* bodies follow this line, in declaration order */
+            p++;             /* move from the command's newline to the body */
             for (int k = 0; k < np; k++) {
                 int id = pend_id[k];
+                long fd = wc_open_flags(hd_path[id],
+                                        WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+                if (fd < 0) { out[o] = '\0'; return -1; }
                 for (;;) {
                     if (*p == '\0') {
-                        hd_body[id][wc_strlen(hd_body[id])] = '\0';
-                        hd_write(id);
+                        wc_close(fd);
                         out[o] = '\0';
                         return -1;
                     }
@@ -2735,33 +2824,202 @@ static int hd_prepare(const char *in, char *out, int cap)
                         if (*p == '\n') p++;
                         break;
                     }
-                    int bl = (int)wc_strlen(hd_body[id]);
                     const char *bc = ls;
                     int bcl = ll;
                     if (pend_strip[k]) {
                         while (bcl > 0 && *bc == '\t') { bc++; bcl--; }
                     }
-                    for (int z = 0; z < bcl && bl < HD_BODY_MAX - 2; z++)
-                        hd_body[id][bl++] = bc[z];
-                    if (*p == '\n' && bl < HD_BODY_MAX - 2)
-                        hd_body[id][bl++] = '\n';
-                    hd_body[id][bl] = '\0';
-                    if (*p == '\n') p++;
+                    hd_fd_write_all(fd, bc, bcl);
+                    if (*p == '\n') {
+                        hd_fd_write_all(fd, "\n", 1);
+                        p++;
+                    }
                     if (*p == '\0') {
-                        hd_write(id);
+                        wc_close(fd);
                         out[o] = '\0';
                         return -1;
                     }
                 }
-                hd_write(id);
+                wc_close(fd);
             }
             np = 0;
+            continue;   /* p already points past the delimiter newline */
         }
         p++;
     }
     out[o] = '\0';
     if (np > 0)
         return -1;
+    return 0;
+}
+
+static int hd_tty_readline(char *buf, int cap, int *too_long)
+{
+    out_str(STDOUT_FILENO, "> ");
+    int len = 0;
+    *too_long = 0;
+    for (;;) {
+        char ch;
+        long r = wc_read(STDIN_FILENO, &ch, 1);
+        if (r <= 0) {
+            if (len == 0)
+                return -1;
+            break;
+        }
+        if (ch == '\r' || ch == '\n') {
+            out_str(STDOUT_FILENO, "\n");
+            break;
+        }
+        if (ch == '\b' || ch == 127) {
+            if (len > 0) {
+                len--;
+                out_str(STDOUT_FILENO, "\b \b");
+            }
+            continue;
+        }
+        if (ch >= 32) {
+            if (len + 1 < cap) buf[len++] = ch;
+            else *too_long = 1;
+            wc_write(STDOUT_FILENO, &ch, 1);
+        }
+    }
+    buf[len] = '\0';
+    return len;
+}
+
+/* Interactive here-documents: rewrite one typed command line, then read the
+ * body lines from the terminal until each delimiter, streaming them to the
+ * tmpfs file. Returns 0 on success, -1 on EOF before a delimiter. */
+static int hd_interactive_prepare(const char *in, char *out, int cap)
+{
+    int o = 0;
+    int pend_id[HD_MAX], pend_strip[HD_MAX], np = 0;
+    char pend_delim[HD_MAX][64];
+    const char *p = in;
+    int quote = 0;
+    while (*p != '\0') {
+        char c = *p;
+        if (quote) {
+            if (o < cap - 1) out[o++] = c;
+            if (c == '\\' && quote == '"' && p[1] != '\0') {
+                p++;
+                if (o < cap - 1) out[o++] = *p;
+                p++;
+                continue;
+            }
+            if ((quote == '\'' && c == '\'') || (quote == '"' && c == '"'))
+                quote = 0;
+            p++;
+            continue;
+        }
+        if (c == '\\' && p[1] != '\0') {
+            if (o < cap - 1) out[o++] = c;
+            p++;
+            if (o < cap - 1) out[o++] = *p;
+            p++;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            if (o < cap - 1) out[o++] = c;
+            p++;
+            continue;
+        }
+        if (c == '#' && (p == in || p[-1] == ' ' || p[-1] == '\t' ||
+                         p[-1] == '\n' || p[-1] == ';' || p[-1] == '&' ||
+                         p[-1] == '|')) {
+            while (*p != '\0' && *p != '\n') {
+                if (o < cap - 1) out[o++] = *p;
+                p++;
+            }
+            continue;
+        }
+        if (c == '<' && p[1] == '<' && p[2] != '<') {
+            const char *q = p + 2;
+            int strip = 0;
+            if (*q == '-') { strip = 1; q++; }
+            while (*q == ' ' || *q == '\t') q++;
+            char delim[64]; int dl = 0; int quoted = 0;
+            while (*q != '\0' && *q != ' ' && *q != '\t' && *q != '\n' &&
+                   *q != ';' && *q != '&' && *q != '|' && *q != '<' && *q != '>') {
+                if (*q == '\'' || *q == '"') {
+                    char qc = *q++;
+                    quoted = 1;
+                    while (*q != '\0' && *q != qc) {
+                        if (dl < 63) delim[dl++] = *q;
+                        q++;
+                    }
+                    if (*q == qc) q++;
+                } else if (*q == '\\' && q[1] != '\0') {
+                    quoted = 1; q++;
+                    if (dl < 63) delim[dl++] = *q;
+                    q++;
+                } else {
+                    if (dl < 63) delim[dl++] = *q;
+                    q++;
+                }
+            }
+            delim[dl] = '\0';
+            if (dl == 0 || hd_count >= HD_MAX) {
+                while (p < q && o < cap - 1) out[o++] = *p++;
+                continue;
+            }
+            int id = hd_count++;
+            hd_path_for(id, hd_path[id], (int)sizeof hd_path[id]);
+            hd_exp_path_for(id, hd_exp_path[id], (int)sizeof hd_exp_path[id]);
+            hd_quoted[id] = quoted;
+            if (np < HD_MAX) {
+                pend_id[np] = id;
+                pend_strip[np] = strip;
+                int z = 0;
+                while (delim[z] && z < 63) { pend_delim[np][z] = delim[z]; z++; }
+                pend_delim[np][z] = '\0';
+                np++;
+            }
+            if (o < cap - 2) { out[o++] = '<'; out[o++] = ' '; }
+            for (int z = 0; hd_path[id][z] && o < cap - 1; z++) out[o++] = hd_path[id][z];
+            p = q;
+            continue;
+        }
+        if (o < cap - 1) out[o++] = c;
+        p++;
+    }
+    out[o] = '\0';
+    for (int k = 0; k < np; k++) {
+        int id = pend_id[k];
+        long fd = wc_open_flags(hd_path[id],
+                                WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            return -1;
+        for (;;) {
+            char line[SH_LINE_MAX];
+            int too_long = 0;
+            int ll = hd_tty_readline(line, (int)sizeof line, &too_long);
+            if (ll < 0) {
+                wc_close(fd);
+                return -1;
+            }
+            const char *lcheck = line;
+            int lclen = ll;
+            if (pend_strip[k]) {
+                while (lclen > 0 && *lcheck == '\t') { lcheck++; lclen--; }
+            }
+            int pdl = (int)wc_strlen(pend_delim[k]);
+            int is_end = (!too_long && lclen == pdl);
+            for (int z = 0; is_end && z < pdl; z++)
+                if (lcheck[z] != pend_delim[k][z]) is_end = 0;
+            if (is_end)
+                break;
+            const char *bc = line;
+            int bcl = ll;
+            if (pend_strip[k]) {
+                while (bcl > 0 && *bc == '\t') { bc++; bcl--; }
+            }
+            hd_fd_write_all(fd, bc, bcl);
+            hd_fd_write_all(fd, "\n", 1);
+        }
+        wc_close(fd);
+    }
     return 0;
 }
 
@@ -2773,13 +3031,8 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
         case R_IN: {
             int hdi = hd_find_path(t);
             if (hdi >= 0 && !hd_quoted[hdi]) {
-                static char hdexp[HD_BODY_MAX];
-                hd_expand(hd_body[hdi], hdexp, (int)sizeof hdexp);
-                int hl = (int)wc_strlen(hdexp);
-                for (int z = 0; z < hl && z < HD_BODY_MAX - 1; z++)
-                    hd_body[hdi][z] = hdexp[z];
-                hd_body[hdi][hl < HD_BODY_MAX ? hl : HD_BODY_MAX - 1] = '\0';
-                hd_write(hdi);
+                if (hd_expand_file(hdi) == 0)
+                    t = hd_exp_path[hdi];
             }
             long fd = wc_open(t);
             if (fd < 0) {
@@ -4500,8 +4753,10 @@ static int run_script_text(const char *text)
         ncitems = saved_ncitems;
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
-        for (int h = saved_hd; h < hd_count; h++)
+        for (int h = saved_hd; h < hd_count; h++) {
             wc_unlink(hd_path[h]);
+            wc_unlink(hd_exp_path[h]);
+        }
         hd_count = saved_hd;
         last_status = 2;
         if (hd_bad)
@@ -4521,8 +4776,10 @@ static int run_script_text(const char *text)
         ngredirs = saved_ngredirs;
         nspool = saved_nspool;
     }
-    for (int h = saved_hd; h < hd_count; h++)
+    for (int h = saved_hd; h < hd_count; h++) {
         wc_unlink(hd_path[h]);
+        wc_unlink(hd_exp_path[h]);
+    }
     hd_count = saved_hd;
     return st;
 }
@@ -4630,7 +4887,21 @@ static void interactive_loop(void)
         acc[alen++] = '\n';
         acc[alen] = '\0';
         shell_exit_flag = 0;
-        (void)run_script_text(acc);
+        {
+            int hd_base = hd_count;
+            char icmd[SH_SCRIPT_MAX + 1];
+            if (hd_interactive_prepare(acc, icmd, (int)sizeof icmd) == 0) {
+                (void)run_script_text(icmd);
+            } else {
+                err_str("sh: unterminated here-document\n");
+                last_status = 2;
+            }
+            for (int h = hd_base; h < hd_count; h++) {
+                wc_unlink(hd_path[h]);
+                wc_unlink(hd_exp_path[h]);
+            }
+            hd_count = hd_base;
+        }
         check_pending_signal();
         alen = 0;
         if (shell_exit_flag)
