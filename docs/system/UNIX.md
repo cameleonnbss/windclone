@@ -716,12 +716,44 @@ New Unix tools added by the Unix base:
     so `define` templates can generate rules with tab recipes;
   - recursive `$(OUTER)` expansion still expands `$(1)` (use `$$(1)` to keep
     it literal when passing a template to `$(eval)`).
-  Not supported: parallel jobs, other `$(origin)` values (environment, command
-  line, override, automatic, default), `define` with a computed variable name.
+  Not supported: other `$(origin)` values (environment, command line,
+  override, automatic, default), `define` with a computed variable name.
   The host test runs 130 checks (all previous cases plus define operators,
   lazy and immediate bodies, nested define with eval, skipped define in a
   false branch, define errors, `foreach` join/restore/empty/nested,
   origin/flavor, and `foreach`+`call`+`eval` generating rules with recipes).
+
+  Lot 0.1.674 (issue #123) adds:
+  - `make -j N` (N 1..8, bare `-j` = 4, default 1): an iterative scheduler in
+    `make_core.h` runs independent targets concurrently through async job
+    callbacks instead of the serial depth-first path; dependencies are
+    respected, shared prerequisites build once, grouped targets run once and
+    members wait for each other; cycles are still detected;
+  - bounded jobs: at most N commands run at the same time (each target runs
+    one recipe line at a time, several targets run in parallel); `/bin/make`
+    starts each command via `/bin/sh -c` with stdout and stderr redirected to
+    `/tmp/.make-jobSLOT` (SLOT 0..7), reaps finished jobs with `wc_wait` and
+    removes the file;
+  - grouped output: echoed command lines (non-silent recipes) and captured
+    command output are buffered per target and flushed as one block when the
+    target completes, so parallel targets never interleave their lines;
+  - errors: without `-k`, the first failed recipe prints `make: *** [target]
+    Error N`, stops launching new jobs, kills running children with SIGKILL
+    and reaps them; the exit status is 1;
+  - `-k` (keep going): a failed target marks only its dependants as failed
+    without running them; independent targets continue to completion, then
+    make exits with status 1 if anything failed.  `-k` without `-j` uses the
+    same scheduler with one job at a time;
+  - `-n` dry-run and the synchronous host callbacks keep the serial path.
+  Limits: at most 8 jobs, at most 8 temp files `/tmp/.make-job0..7`, target
+  output block 1024 bytes (extra output is dropped), no job server/recursive
+  make coordinated `-j`, no `--output-sync` option (grouping is always on for
+  `-j`/`-k`).  The host test runs 156 checks: 26 new checks with slow targets
+  (sleep 0.20) cover `-j2`/`-j3` concurrency bound and speed-up, per-target
+  grouped output (including echoed commands), dependency order before the
+  dependent recipe, clean kill of a sibling on error, `-k` independent
+  continuation and dependant failure, `-j1 -k`, parallel cycle detection and
+  the up-to-date message.
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
@@ -765,8 +797,7 @@ New Unix tools added by the Unix base:
   01/01 01:30) ; une valeur invalide est une erreur de parsing avec le numero
   de ligne, et le journal garde l'heure CMOS. Limits: 24 jobs, 192 octets
   par commande, 8 Kio de crontab, 16 variables d'environnement (valeur 128
-  octets max), pas de fuseaux nommes ni de regles d'heure d'ete (tzdata
-  absent). Depuis 0.1.672 (issue #121), `crond` lit aussi les crontabs nommes
+  octets max). Depuis 0.1.672 (issue #121), `crond` lit aussi les crontabs nommes
   `/etc/cron.d/NAME` : chaque fichier est une table independante avec son
   propre `CRON_TZ` (les jobs portent l'offset et la source de leur fichier),
   les noms acceptes sont `[A-Za-z0-9_-]` sans point (fichiers caches, `~` et
@@ -776,14 +807,37 @@ New Unix tools added by the Unix base:
   modifie ou supprime est pris en compte sans redemarrer `crond` ; `@reboot`
   tourne une seule fois par nom de source quand elle est chargee pour la
   premiere fois. Limits: 8 fichiers au total (`/etc/crontab` inclus), 24 jobs
-  et 8 Kio par fichier. Host test: `tests/cxx/cron_test.c` (`make test-cxx`,
-  174 controles) couvre le parsing, commentaires/variables/macros, noms de
-  mois et jours, `%`/`\%`, plages, listes, pas, dimanche 0/7, semantique
-  jour-du-mois/jour-de-semaine, dates de la semaine, `CRON_TZ` (formes
-  valides/invalides, decalages +2 h, -5 h, +5:30, glissements de date et
-  correspondance sur la date decalee), les noms de fichiers `/etc/cron.d`
-  valides/invalides, source et `CRON_TZ` propres a chaque fichier, erreurs
-  avec numero de ligne et limites de taille.
+  et 8 Kio par fichier. Depuis 0.1.674 (issue #123), `CRON_TZ` accepte aussi
+  des fuseaux nommes : `UTC`, `GMT`, `Etc/UTC`, `Etc/GMT`, les villes
+  d'Europe centrale (`Europe/Paris`, `Berlin`, `Madrid`, `Rome`, `Brussels`,
+  `Amsterdam`, `Vienna`, `Prague`, `Warsaw`, `Stockholm`, `Oslo`,
+  `Copenhagen`, `Zurich` : UTC+1 en hiver, UTC+2 en ete), de l'Ouest
+  (`Europe/London`, `Dublin`, `Lisbon` : UTC+0/UTC+1), de l'Est (`Helsinki`,
+  `Athens`, `Bucharest`, `Kyiv`, `Riga`, `Tallinn`, `Vilnius`, `Sofia` :
+  UTC+2/UTC+3) et `Europe/Moscow` (UTC+3 fixe). Les zones europeennes suivent
+  la regle UE : heure d'ete (+60 min) du dernier dimanche de mars 01:00 UTC au
+  dernier dimanche d'octobre 01:00 UTC, evaluee sur l'instant CMOS traite
+  comme UTC (`cron_tz_offset_at`, `cron_tz_offset_at_table`) ; le decalage est
+  applique a la date, l'heure et le jour de la semaine avant la correspondance,
+  le journal garde l'heure CMOS et `job->tz_offset` garde l'offset standard
+  (hiver) de la zone. Les `@reboot` sont persistent : `crond` note chaque
+  source deja lancee dans `/var/lib/crond/bootseen` (une etiquette par ligne,
+  `crontab` pour `/etc/crontab`, `cron.d/NAME` pour les fichiers nommes) et
+  relit ce marqueur au demarrage ; un `crond` redemarre ne relance donc pas
+  les `@reboot` deja vus, sauf si le marqueur est supprime (reinitialisation
+  documentee). `crond -n` ne modifie pas le marqueur. Limits: 28 zones dans
+  la table, EU seulement (pas d'Amerique/Asie, pas de tzdata, pas de secondes
+  de transition), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
+  (`make test-cxx`, 207 controles) couvre le parsing,
+  commentaires/variables/macros, noms de mois et jours, `%`/`\%`, plages,
+  listes, pas, dimanche 0/7, semantique jour-du-mois/jour-de-semaine, dates de
+  la semaine, `CRON_TZ` (formes valides/invalides, decalages +2 h, -5 h,
+  +5:30, glissements de date et correspondance sur la date decalee), les noms
+  de fichiers `/etc/cron.d` valides/invalides, source et `CRON_TZ` propres a
+  chaque fichier, les fuseaux nommes (hiver/ete, transitions exactes de mars
+  et d'octobre 2026, Londres, Helsinki, Moscou, zone inconnue, offset par
+  table), le marqueur `@reboot` (ajout, doublon, ligne exacte, CRLF, capacite),
+  erreurs avec numero de ligne et limites de taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli

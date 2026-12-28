@@ -28,6 +28,17 @@
  * day/month/year over; the caller then matches and computes the weekday on
  * the shifted date.  An invalid CRON_TZ is a parse error.
  *
+ * Named zones (0.1.673): CRON_TZ also accepts IANA names from a small table
+ * (UTC/GMT/Etc/UTC, Europe/Paris and other CET cities, Europe/London/Dublin/
+ * Lisbon WET, Europe/Helsinki/Athens/Bucharest/Kyiv/Riga/Tallinn/Vilnius/
+ * Sofia EET, Europe/Moscow fixed UTC+3).  European zones follow the EU rule:
+ * summer time (+60 min) from the last Sunday of March 01:00 UTC to the last
+ * Sunday of October 01:00 UTC, evaluated on the CMOS instant treated as UTC
+ * (cron_tz_offset_at / cron_tz_offset_at_table); job->tz_offset keeps the
+ * standard (winter) offset.  Boot markers for crond's @reboot persistence are
+ * plain strings: cron_boot_mark_has/add use one source label per line, with
+ * "crontab" for /etc/crontab (0.1.673).
+ *
  * Named crontabs (0.1.672): /etc/cron.d/NAME files are parsed into separate
  * tables with cron_parse_src(); each job carries its source label (e.g.
  * "cron.d/backup", empty for /etc/crontab) for the log and its own CRON_TZ
@@ -318,6 +329,15 @@ static inline int cron_job_reboot(const struct cron_job *j)
 
 static inline int cron_tz_parse(const char *s, int *out_min);
 static inline int cron_tz_offset(const struct cron_table *t);
+static inline int cron_weekday(int day, int month, int year);
+static inline int cron_tz_is_dst(const char *s);
+static inline int cron_tz_offset_at(const char *s, int year, int mon,
+                                    int day, int hour, int minute,
+                                    int *out_min);
+static inline int cron_tz_offset_at_table(const struct cron_table *t,
+                                          int year, int mon, int day,
+                                          int hour, int minute);
+static inline const char *cron_table_tz_name(const struct cron_table *t);
 
 /* Valid /etc/cron.d file name: non-empty, letters/digits/_/-, no dot. */
 static inline int cron_file_name_ok(const char *name)
@@ -432,8 +452,8 @@ static inline int cron_parse_src(const char *text, unsigned long len,
             if (cron_streq(ev->name, "CRON_TZ")) {
                 int off = 0;
                 if (cron_tz_parse(ev->value, &off) != 0) {
-                    cron_seterr(t, line_no,
-                                "invalid CRON_TZ (use UTC, UTC+N or UTC-N)");
+                                            cron_seterr(t, line_no,
+                                "invalid CRON_TZ (UTC+N, UTC-N or Europe/Paris)");
                     return -1;
                 }
             }
@@ -622,10 +642,60 @@ static inline int cron_parse(const char *text, unsigned long len,
     return cron_parse_src(text, len, t, "");
 }
 
-/* Parse a fixed CRON_TZ value into minutes east of the reference clock.
- * Accepts UTC, GMT, UTC+N, UTC-N, GMT+N, GMT-N (optional :MM, hours 0..14).
- * Returns 0 and sets *out_min, or -1 if invalid. */
-static inline int cron_tz_parse(const char *s, int *out_min)
+/* Named timezones: standard (winter) offset in minutes east of the CMOS
+ * reference clock and whether the European DST rule applies. */
+struct cron_named_zone {
+    const char *name;
+    int std_min;
+    int eu_dst;
+};
+
+static const struct cron_named_zone cron_named_zones[] = {
+    { "UTC", 0, 0 },
+    { "GMT", 0, 0 },
+    { "Etc/UTC", 0, 0 },
+    { "Etc/GMT", 0, 0 },
+    { "Europe/Paris", 60, 1 },
+    { "Europe/Berlin", 60, 1 },
+    { "Europe/Madrid", 60, 1 },
+    { "Europe/Rome", 60, 1 },
+    { "Europe/Brussels", 60, 1 },
+    { "Europe/Amsterdam", 60, 1 },
+    { "Europe/Vienna", 60, 1 },
+    { "Europe/Prague", 60, 1 },
+    { "Europe/Warsaw", 60, 1 },
+    { "Europe/Stockholm", 60, 1 },
+    { "Europe/Oslo", 60, 1 },
+    { "Europe/Copenhagen", 60, 1 },
+    { "Europe/Zurich", 60, 1 },
+    { "Europe/London", 0, 1 },
+    { "Europe/Dublin", 0, 1 },
+    { "Europe/Lisbon", 0, 1 },
+    { "Europe/Helsinki", 120, 1 },
+    { "Europe/Athens", 120, 1 },
+    { "Europe/Bucharest", 120, 1 },
+    { "Europe/Kyiv", 120, 1 },
+    { "Europe/Riga", 120, 1 },
+    { "Europe/Tallinn", 120, 1 },
+    { "Europe/Vilnius", 120, 1 },
+    { "Europe/Sofia", 120, 1 },
+    { "Europe/Moscow", 180, 0 },
+};
+
+static inline const struct cron_named_zone *cron_zone_find(const char *s)
+{
+    if (s == 0)
+        return 0;
+    for (unsigned i = 0; i < sizeof cron_named_zones / sizeof cron_named_zones[0];
+         i++)
+        if (cron_streq(s, cron_named_zones[i].name))
+            return &cron_named_zones[i];
+    return 0;
+}
+
+/* Parse a fixed CRON_TZ value (UTC, GMT, UTC+N, UTC-N, GMT+N, GMT-N, optional
+ * :MM, hours 0..14).  Returns 0 and sets *out_min, or -1 if invalid. */
+static inline int cron_tz_parse_fixed(const char *s, int *out_min)
 {
     if (s == 0 || s[0] == '\0')
         return -1;
@@ -677,6 +747,81 @@ static inline int cron_tz_parse(const char *s, int *out_min)
     return 0;
 }
 
+/* Parse CRON_TZ: a fixed UTC/GMT offset or a named zone.  For a named zone
+ * *out_min receives the standard (winter) offset.  Returns 0 or -1. */
+static inline int cron_tz_parse(const char *s, int *out_min)
+{
+    if (cron_tz_parse_fixed(s, out_min) == 0)
+        return 0;
+    const struct cron_named_zone *z = cron_zone_find(s);
+    if (!z)
+        return -1;
+    *out_min = z->std_min;
+    return 0;
+}
+
+static inline int cron_tz_is_dst(const char *s)
+{
+    const struct cron_named_zone *z = cron_zone_find(s);
+    return z ? z->eu_dst : 0;
+}
+
+static inline int cron_is_leap(int y)
+{
+    return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+}
+
+static inline int cron_last_sunday(int year, int month)
+{
+    static const int dim[12] = { 31, 28, 31, 30, 31, 30,
+                                 31, 31, 30, 31, 30, 31 };
+    int d = dim[month - 1];
+    if (month == 2 && cron_is_leap(year))
+        d = 29;
+    int wd = cron_weekday(d, month, year);
+    if (wd < 0)
+        wd = 0;
+    return d - wd;
+}
+
+/* 1 when the UTC instant is inside the EU summer-time period: from the last
+ * Sunday of March 01:00 UTC to the last Sunday of October 01:00 UTC. */
+static inline int cron_eu_summer_utc(int year, int mon, int day, int hour,
+                                     int minute)
+{
+    if (mon < 3 || mon > 10)
+        return 0;
+    if (mon > 3 && mon < 10)
+        return 1;
+    long long t = (long long)day * 1440LL + hour * 60LL + minute;
+    if (mon == 3) {
+        int sd = cron_last_sunday(year, 3);
+        return t >= (long long)sd * 1440LL + 60LL;
+    }
+    int sd = cron_last_sunday(year, 10);
+    return t < (long long)sd * 1440LL + 60LL;
+}
+
+/* Offset in minutes of CRON_TZ s at a UTC reference instant. */
+static inline int cron_tz_offset_at(const char *s, int year, int mon,
+                                    int day, int hour, int minute,
+                                    int *out_min)
+{
+    int base = 0;
+    if (cron_tz_parse_fixed(s, &base) == 0) {
+        *out_min = base;
+        return 0;
+    }
+    const struct cron_named_zone *z = cron_zone_find(s);
+    if (!z)
+        return -1;
+    int off = z->std_min;
+    if (z->eu_dst && cron_eu_summer_utc(year, mon, day, hour, minute))
+        off += 60;
+    *out_min = off;
+    return 0;
+}
+
 /* Days since 1970-01-01 for a civil date (month 1..12). */
 static inline long long cron_days_from_civil(int y, int m, int d)
 {
@@ -725,18 +870,97 @@ static inline void cron_shift_minutes(int year, int mon, int day, int hour,
     *ominute = (int)(rem % 60);
 }
 
-/* Effective CRON_TZ offset of a parsed table in minutes (0 when unset). */
+static inline const char *cron_table_tz_name(const struct cron_table *t)
+{
+    for (int e = 0; e < t->env_count; e++)
+        if (cron_streq(t->env[e].name, "CRON_TZ"))
+            return t->env[e].value;
+    return "";
+}
+
+/* Effective CRON_TZ standard offset of a parsed table (0 when unset). */
 static inline int cron_tz_offset(const struct cron_table *t)
 {
-    for (int e = 0; e < t->env_count; e++) {
-        if (cron_streq(t->env[e].name, "CRON_TZ")) {
-            int off = 0;
-            if (cron_tz_parse(t->env[e].value, &off) == 0)
-                return off;
-            return 0;
+    const char *tz = cron_table_tz_name(t);
+    int off = 0;
+    if (tz[0] && cron_tz_parse(tz, &off) == 0)
+        return off;
+    return 0;
+}
+
+/* CRON_TZ offset of a parsed table at a UTC reference instant (applies the
+ * European summer-time rule for named zones). */
+static inline int cron_tz_offset_at_table(const struct cron_table *t,
+                                          int year, int mon, int day,
+                                          int hour, int minute)
+{
+    const char *tz = cron_table_tz_name(t);
+    int off = 0;
+    if (tz[0] && cron_tz_offset_at(tz, year, mon, day, hour, minute, &off) == 0)
+        return off;
+    return 0;
+}
+
+/* @reboot persistence markers: one source label per line ("crontab" for the
+ * main file, "cron.d/NAME" for named files). */
+static inline int cron_len(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static inline const char *cron_boot_key(const char *src)
+{
+    return (src && src[0]) ? src : "crontab";
+}
+
+static inline int cron_boot_mark_has(const char *text, const char *src)
+{
+    if (!text || !src)
+        return 0;
+    const char *key = cron_boot_key(src);
+    int kl = cron_len(key);
+    const char *p = text;
+    while (*p) {
+        const char *e = p;
+        while (*e && *e != '\n' && *e != '\r')
+            e++;
+        if (e - p == kl) {
+            int same = 1;
+            for (int i = 0; i < kl; i++)
+                if (p[i] != key[i]) {
+                    same = 0;
+                    break;
+                }
+            if (same)
+                return 1;
         }
+        while (*e && *e != '\n')
+            e++;
+        if (*e == '\n')
+            e++;
+        if (e == p)
+            break;
+        p = e;
     }
     return 0;
+}
+
+static inline void cron_boot_mark_add(char *buf, int cap, const char *src)
+{
+    if (!buf || cap <= 0 || cron_boot_mark_has(buf, src))
+        return;
+    const char *key = cron_boot_key(src);
+    int kl = cron_len(key);
+    int n = cron_len(buf);
+    if (n + kl + 1 >= cap)
+        return; /* no partial label */
+    for (int i = 0; i < kl; i++)
+        buf[n++] = key[i];
+    buf[n++] = '\n';
+    buf[n] = '\0';
 }
 
 /* Sakamoto's weekday: 0 = Sunday .. 6 = Saturday.  Month 1..12, year full. */

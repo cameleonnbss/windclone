@@ -2,7 +2,7 @@
  * variables, .PHONY, pattern rules, functions, conditionals, include,
  * grouped targets, timestamp rebuilds).
  *
- *   make [-f FILE] [-n] [TARGET...]
+ *   make [-f FILE] [-n] [-j N] [-k] [TARGET...]
  *
  * The parser and dependency graph live in src/user/make_core.h (shared with
  * tests/cxx/make_test.c).  This file supplies the VFS side: reading the
@@ -10,6 +10,13 @@
  * through readdir, and running each recipe line through /bin/sh -c with
  * wc_spawn_args/wc_waitpid.  Exit status: 0 success, 1 build or syntax
  * error, 2 usage / Makefile not found.
+ *
+ * -j N (1..8, default 1) runs independent targets in parallel through the
+ * async scheduler of make_core.h: each job redirects stdout and stderr to
+ * /tmp/.make-jobSLOT, a finished job is reaped with wc_wait, and the core
+ * flushes the target output block when the target completes.  On the first
+ * error without -k the running children are killed with SIGKILL and reaped.
+ * -k keeps going with independent targets while dependants fail.
  *
  * $(shell command) runs /bin/sh through make_shell(): the command is wrapped
  * in a brace group redirected to /tmp/.make-shell, the file is read into the
@@ -180,6 +187,112 @@ static int make_stat(void *ctx, const char *path, long long *mtime, int *exists)
     return 0;
 }
 
+/* Async job slots for the parallel scheduler (-j N, -k). */
+struct make_jobs {
+    long pids[MK_MAX_JOBS];
+};
+
+static void job_path(int slot, char *out, int cap)
+{
+    out[0] = '\0';
+    mk_append(out, cap, "/tmp/.make-job");
+    char d[3];
+    d[0] = (char)('0' + slot % 10);
+    d[1] = '\0';
+    mk_append(out, cap, d);
+}
+
+static int make_job_start(void *ctx, int slot, const char *cmd,
+                          const char *target)
+{
+    (void)target;
+    struct make_jobs *js = (struct make_jobs *)ctx;
+    if (slot < 0 || slot >= MK_MAX_JOBS)
+        return -1;
+    char path[32];
+    job_path(slot, path, (int)sizeof path);
+    char wrapped[MK_CMD_MAX + 80];
+    wrapped[0] = '\0';
+    mk_append(wrapped, (int)sizeof wrapped, "{ ");
+    mk_append(wrapped, (int)sizeof wrapped, cmd);
+    mk_append(wrapped, (int)sizeof wrapped, "\n} > ");
+    mk_append(wrapped, (int)sizeof wrapped, path);
+    mk_append(wrapped, (int)sizeof wrapped, " 2>&1");
+    char *av[4];
+    av[0] = (char *)"sh";
+    av[1] = (char *)"-c";
+    av[2] = wrapped;
+    av[3] = NULL;
+    long pid = wc_spawn_args("/bin/sh", 3, av);
+    if (pid < 0)
+        return -1;
+    js->pids[slot] = pid;
+    return 0;
+}
+
+static int make_job_wait(void *ctx, int *slot_out, int *status_out,
+                         char *out, int cap)
+{
+    struct make_jobs *js = (struct make_jobs *)ctx;
+    int code = 0;
+    long pid = wc_wait(&code);
+    if (pid < 0)
+        return -1;
+    int slot = -1;
+    for (int s = 0; s < MK_MAX_JOBS; s++)
+        if (js->pids[s] == pid) {
+            slot = s;
+            break;
+        }
+    if (slot < 0)
+        return -1;
+    js->pids[slot] = 0;
+    if (code < 0)
+        *status_out = 128 + (-code);
+    else
+        *status_out = code & 0xFF;
+    char path[32];
+    job_path(slot, path, (int)sizeof path);
+    long n = ut_read_file(path, out, cap - 1);
+    if (n > 0)
+        out[n] = '\0';
+    else
+        out[0] = '\0';
+    (void)wc_unlink(path);
+    *slot_out = slot;
+    return 0;
+}
+
+static void make_job_abort(void *ctx)
+{
+    struct make_jobs *js = (struct make_jobs *)ctx;
+    for (int s = 0; s < MK_MAX_JOBS; s++) {
+        if (js->pids[s] <= 0)
+            continue;
+        (void)wc_kill(js->pids[s], 9);
+        int code = 0;
+        (void)wc_waitpid(js->pids[s], &code, 0);
+        js->pids[s] = 0;
+        char path[32];
+        job_path(s, path, (int)sizeof path);
+        (void)wc_unlink(path);
+    }
+}
+
+static int make_num(const char *s)
+{
+    int n = 0;
+    if (!s || *s == '\0')
+        return -1;
+    for (int i = 0; s[i]; i++) {
+        if (s[i] < '0' || s[i] > '9')
+            return -1;
+        if (n < 1000)
+            n = n * 10 + (s[i] - '0');
+    }
+    return n;
+}
+
 static int make_run_cmd(void *ctx, const char *cmd)
 {
     (void)ctx;
@@ -211,6 +324,8 @@ void _start(int argc, char **argv)
 {
     const char *makefile = "Makefile";
     int dry_run = 0;
+    int jobs = 1;
+    int keep_going = 0;
     const char *goals[MK_MAX_TARGETS];
     int ngoals = 0;
 
@@ -222,9 +337,11 @@ void _start(int argc, char **argv)
             break;
         }
         if (wc_streq(a, "--help") || wc_streq(a, "-h")) {
-            wc_puts("usage: make [-f FILE] [-n] [TARGET...]\n"
+            wc_puts("usage: make [-f FILE] [-n] [-j N] [-k] [TARGET...]\n"
                     "  -f FILE  read FILE instead of Makefile\n"
-                    "  -n       print commands without running them\n");
+                    "  -n       print commands without running them\n"
+                    "  -j N     run up to N independent targets in parallel (1-8)\n"
+                    "  -k       keep going with independent targets after an error\n");
             wc_exit(0);
         }
         if (a[0] == '-' && a[1] != '\0') {
@@ -232,6 +349,26 @@ void _start(int argc, char **argv)
                 char c = a[k];
                 if (c == 'n') {
                     dry_run = 1;
+                } else if (c == 'k') {
+                    keep_going = 1;
+                } else if (c == 'j') {
+                    const char *val = a[k + 1] != '\0' ? &a[k + 1] : NULL;
+                    if (val == NULL && i + 1 < argc && argv[i + 1][0] >= '0' &&
+                            argv[i + 1][0] <= '9')
+                        val = argv[++i];
+                    if (val == NULL) {
+                        jobs = 4;
+                    } else {
+                        int jn = make_num(val);
+                        if (jn < 1) {
+                            ut_err("make: invalid job count '\n");
+                            ut_err(val);
+                            ut_err("'\n");
+                            wc_exit(2);
+                        }
+                        jobs = jn > MK_MAX_JOBS ? MK_MAX_JOBS : jn;
+                    }
+                    break;
                 } else if (c == 'f') {
                     const char *val = a[k + 1] != '\0' ? &a[k + 1] : NULL;
                     if (val == NULL) {
@@ -282,13 +419,21 @@ void _start(int argc, char **argv)
         wc_exit(1);
     }
 
+    static struct make_jobs jobs_ctx;
+    for (int s = 0; s < MK_MAX_JOBS; s++)
+        jobs_ctx.pids[s] = 0;
     struct make_io io;
-    io.ctx = NULL;
+    io.ctx = &jobs_ctx;
     io.stat_fn = make_stat;
     io.run_fn = make_run_cmd;
     io.out_fn = make_out;
     io.err_fn = make_errout;
     io.dry_run = dry_run;
+    io.job_limit = jobs;
+    io.keep_going = keep_going;
+    io.job_start_fn = make_job_start;
+    io.job_wait_fn = make_job_wait;
+    io.job_abort_fn = make_job_abort;
 
     int r = mk_run(&db, &io, goals, ngoals);
     wc_exit(r == MAKE_OK ? 0 : 1);
