@@ -472,14 +472,23 @@ def run(proc):
         wait_frames(1)
 
     def tp_home():
-        """Back on dry ground next to the spawn with the /tp cheat. The hops
-        and sweeps of the placement tests drift the player a few blocks at a
-        time; on the seed 2024 spawn the ocean is two blocks east and the
-        survival player sank and drowned there. Candidates are tried in
-        order until no fall, splash, drown or burn line follows the
-        teleport (window coordinates; y 24 lands on the beach at level 22)."""
-        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire"
-        for cand in ("45 24 73", "44 24 73", "45 25 74", "42 33 73", "45 31 71"):
+        """Back on the dry ground of the world spawn with the /tp cheat. The
+        hops and sweeps of the placement tests drift the player away: on the
+        seed 2024 spawn plateau the ocean is two blocks east and the survival
+        player sank, drowned and lost the inventory there. The spawn
+        coordinates are read from the world log, then the known candidates
+        around it are tried in order; a candidate is kept only when no fall,
+        splash, drown, burn or death line follows the teleport for 3.5 s (a
+        slow host logs the splash later than a short fixed window)."""
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
+        cands = []
+        ms = re.findall(r"wincraft: world spawn x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
+        if ms:
+            cands.append("%s %s %s" % ms[-1])
+        for c in ("45 31 71", "45 24 73", "44 24 73", "45 25 74", "42 33 73"):
+            if c not in cands:
+                cands.append(c)
+        for cand in cands:
             p0 = len(log_text())
             m.type_text("/tp %s\n" % cand)
             try:
@@ -487,13 +496,13 @@ def run(proc):
             except RuntimeError:
                 continue
             t0 = time.time()
-            while time.time() - t0 < 2.0:
+            while time.time() - t0 < 3.5:
                 time.sleep(0.1)
                 if re.search(bad, log_text()[p0:]):
                     break
             if not re.search(bad, log_text()[p0:]):
                 return
-        fail("no /tp candidate put the player on dry ground next to the spawn")
+        fail("no /tp candidate put the player on dry ground at the spawn")
 
     def drag(p1, p2):
         # the button goes down on a frame at p1, the cursor moves, a frame
@@ -595,24 +604,19 @@ def run(proc):
     time.sleep(0.3)
 
     # Place the crafting table, then right-click it open for the 3x3 grid.
-    def place_solid(label, rounds=3, attempts=16):
-        """Place the held block with a right click. The view goes straight
-        down first (the pitch clamp), then rises in small steps and turns a
-        little on each retry: straight down the crosshair meets the player's
-        own cell, which refuses a solid block, and each step walks it along
-        the ground ahead. A click on an existing block opens its screen:
-        close it. When a whole sweep finds no free cell (the player stands
-        in the shallows, in a hollow, or the ground ahead is water), hop
-        ahead and sweep again."""
+    def place_solid(label, rounds=4, attempts=16):
+        """Place the held block with a right click, from the dry ground of
+        the world spawn (/tp): the view goes straight down first (the pitch
+        clamp), then rises in small steps: straight down the crosshair meets
+        the player's own cell, which refuses a solid block, and each step
+        walks it along the ground ahead. When a whole sweep finds no free
+        cell (a placed block in the way, a hollow), the next round turns the
+        player in place and sweeps again: no hop, so the player never walks
+        off the plateau into the ocean. A click on an existing block opens
+        its screen: close it."""
+        tp_home()
         for rnd in range(rounds):
-            if rnd:
-                m.qmp.key_event("spc", True)
-                m.qmp.key_event("w", True)
-                game_wait(0.15)
-                m.qmp.key_event("w", False)
-                m.qmp.key_event("spc", False)
-                wait_frames(1)
-            m.move_rel(60, 200)
+            m.move_rel(60 + rnd * 90, 200)
             wait_frames(2)
             for attempt in range(attempts):
                 prev = len(log_text())
@@ -630,7 +634,6 @@ def run(proc):
                 wait_frames(1)
         fail("right click places the %s" % label)
         return False
-    tp_home()            # leave the spawn plateau: a dry spot near the beach
     place_solid("crafting table")
 
     def put_cells(slot, cells):
@@ -710,7 +713,6 @@ def run(proc):
     wait_for(r"wincraft: inventory closed", 6, pos)
     m.qmp.chord("9")
     time.sleep(0.3)
-    tp_home()
     place_solid("chest")
     time.sleep(0.5)
     pos = len(log_text())
@@ -890,27 +892,31 @@ def run(proc):
     lc(*g["storage"][10])
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory closed", 6, pos)
-    m.move_rel(80, 30)
-    time.sleep(0.35)
+    tp_home()
     doored = False
     dpos = len(log_text())
-    for attempt in range(12):
-        prev = len(log_text())
-        press_hold(m, "right", 0.2)
-        try:
-            wait_for(r"wincraft: block placed 41 ", 1.5, prev)
-            doored = True
-            dpos = prev
+    for rnd in range(4):
+        if doored:
             break
-        except RuntimeError:
-            pass
-        new = log_text()[prev:]
-        if "opened" in new:
-            close_overlay(m)
-            m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
-            time.sleep(0.25)
-        m.move_rel(130, 50 if attempt % 2 else -30)
-        time.sleep(0.45)
+        m.move_rel(60 + rnd * 90, 200)      # same sweep as place_solid
+        wait_frames(2)
+        for attempt in range(16):
+            prev = len(log_text())
+            press_hold(m, "right", 0.2)
+            try:
+                wait_for(r"wincraft: block placed 41 ", 1.5, prev)
+                doored = True
+                dpos = prev
+                break
+            except RuntimeError:
+                pass
+            new = log_text()[prev:]
+            if "opened" in new:
+                close_overlay(m)
+                m.move_rel(3, 0)     # consume the pointer recenter after closing a screen
+                time.sleep(0.25)
+            m.move_rel(45, -9)
+            wait_frames(1)
     close_overlay(m)
     if doored:
         print("PASS: right click places a door")
