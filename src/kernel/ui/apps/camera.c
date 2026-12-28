@@ -149,6 +149,7 @@ void camerawin_open(void)
     recording = 0;
     selected = -1;
     serial_write("camera: opened\n");
+    serial_write("camera: no camera device detected, test frame fallback\n");
 }
 
 int camerawin_active(void) { return active; }
@@ -269,7 +270,22 @@ void camerawin_draw(int x, int y, int w, int h)
         draw_test_frame(ix, iy, iw, ih, shot_count);
     /* Bandeau d'information dans l'aperçu */
     gfx_round_rect(ix + 8, iy + 8, 178, 22, 6, gfx_rgb(0x10, 0x14, 0x1A));
-    txt(ix + 16, iy + 12, "Aucune webcam · image de test", w11_white());
+    txt(ix + 16, iy + 12, "Aucune caméra · image de test", w11_white());
+    /* Message clair, comme Windows Camera quand aucun périphérique n'est
+     * présent ; l'image de test reste affichée derrière en repli. */
+    {
+        int cw = iw - 32;
+        if (cw > 430) cw = 430;
+        int chh = 54;
+        int cx2 = ix + (iw - cw) / 2;
+        int cy2 = iy + ih - chh - 12;
+        if (cy2 < iy + 36) cy2 = iy + 36;
+        gfx_round_rect(cx2, cy2, cw, chh, 8, gfx_rgb(0x10, 0x14, 0x1A));
+        gfx_text_ui_bold(cx2 + 14, cy2 + 10, "Aucune caméra détectée", w11_white());
+        txt(cx2 + 14, cy2 + 31,
+            "Branchez une webcam puis rouvrez Caméra. Image de test affichée.",
+            gfx_rgb(0xD0, 0xD7, 0xE0));
+    }
     if (recording) {
         gfx_round_rect(ix + iw - 132, iy + 8, 124, 22, 6, gfx_rgb(0xB4, 0x24, 0x1E));
         gfx_round_rect(ix + iw - 124, iy + 15, 8, 8, 4, w11_white());
@@ -341,7 +357,7 @@ void camerawin_draw(int x, int y, int w, int h)
     gfx_fill(x, by, w, 62, w11_layer());
     w11_separator(x, by, w);
     txt(x + 22, by + 12, mode_video ? "Mode vidéo" : "Mode photo", w11_ink());
-    txt(x + 22, by + 30, recording ? "Enregistrement en cours…" : "Aucune webcam - test",
+    txt(x + 22, by + 30, recording ? "Enregistrement en cours…" : "Aucune caméra détectée - image de test",
         w11_muted());
     int sx = shutter_x(x, w), sy = shutter_y(y, h);
     if (mode_video && recording) {

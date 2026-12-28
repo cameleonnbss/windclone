@@ -124,3 +124,9 @@
   `src/kernel/ui/desktop/shell.c` (MIT, WindClone).
 - Captures `captures/cmd-lot15a.png` a `captures/cmd-lot15e.png` : copies
   d'ecran reelles de QEMU sur l'ISO WindClone 0.1.690.
+
+## Lot Windows 11 0.1.692 (lot 0.1.684, issue #143)
+
+- Aucune nouvelle ressource tierce n'a ete telechargee ni ajoutee pour ce lot. Le flou gaussien separable, la parallaxe Mica, la recherche et le formulaire Contacts, le message Camera et les scenarios QEMU sont du code original WindClone sous licence MIT.
+- Les noyaux gaussiens 16 bits sont generes par formule mathematique (exponentielle) et integres au code source ; aucune bibliotheque externe de traitement d'image n'a ete ajoutee.
+- Les captures `captures/w11-684-*.png` sont des copies d'ecran reelles de QEMU 1024x768 sur l'ISO WindClone 0.1.692, converties en PNG sans perte depuis les screendumps.

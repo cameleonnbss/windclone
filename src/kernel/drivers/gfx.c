@@ -1212,6 +1212,34 @@ void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb)
  * pixels behind a panel, so a translucent menu has something soft to let
  * through. The writes stay inside the clip: a partial repaint blurs only the
  * part it is about to cover. */
+/* Real separable Gaussian blur: real Gaussian weights (sigma = radius / 3),
+ * a horizontal pass then a vertical pass. Radius is adjustable from Settings. */
+static int blur_radius = 4;
+static const uint16_t gauss_k[13][25] = {
+    { 0 },
+    { 712, 64112, 712 },
+    { 436, 12729, 39206, 12729, 436 },
+    { 291, 3539, 15862, 26152, 15862, 3539, 291 },
+    { 218, 1561, 6370, 14810, 19618, 14810, 6370, 1561, 218 },
+    { 174, 881, 3107, 7642, 13114, 15700, 13114, 7642, 3107, 881, 174 },
+    { 145, 575, 1771, 4248, 7937, 11548, 13088, 11548, 7937, 4248, 1771, 575, 145 },
+    { 125, 411, 1129, 2581, 4909, 7770, 10234, 11218, 10234, 7770, 4909, 2581, 1129, 411, 125 },
+    { 109, 313, 781, 1693, 3187, 5214, 7411, 9151, 9818, 9151, 7411, 5214, 3187, 1693, 781, 313, 109 },
+    { 97, 249, 574, 1181, 2176, 3588, 5294, 6989, 8256, 8728, 8256, 6989, 5294, 3588, 2176, 1181, 574, 249, 97 },
+    { 87, 205, 441, 866, 1555, 2550, 3824, 5240, 6562, 7510, 7856, 7510, 6562, 5240, 3824, 2550, 1555, 866, 441, 205, 87 },
+    { 79, 173, 351, 661, 1155, 1872, 2819, 3939, 5111, 6155, 6882, 7142, 6882, 6155, 5111, 3939, 2819, 1872, 1155, 661, 351, 173, 79 },
+    { 73, 149, 288, 521, 886, 1416, 2126, 2998, 3971, 4942, 5778, 6346, 6548, 6346, 5778, 4942, 3971, 2998, 2126, 1416, 886, 521, 288, 149, 73 },
+};
+
+void gfx_blur_set_radius(int r)
+{
+    if (r < 1) r = 1;
+    if (r > 12) r = 12;
+    blur_radius = r;
+}
+
+int gfx_blur_radius(void) { return blur_radius; }
+
 void gfx_blur_rect(int x, int y, int w, int h)
 {
     if (tgt == NULL || w <= 0 || h <= 0)
@@ -1224,115 +1252,112 @@ void gfx_blur_rect(int x, int y, int w, int h)
     if (x0 >= x1 || y0 >= y1)
         return;
 
-    /* Sliding 5-tap box blur: every output pixel is still the average of the
-     * same five clamped neighbours as before, but a running sum replaces the
-     * five-tap loop. The old version cost hundreds of milliseconds on a full
-     * window and stalled the compositor (boot, video and scheduler tests). */
     static uint32_t in[2048];
     const int lim_x = x1 - x0 < 2048 ? x1 - x0 : 2048;
     const int lim_y = y1 - y0 < 2048 ? y1 - y0 : 2048;
+    int r = blur_radius;
+    const uint16_t *kw = gauss_k[r];
 
+    /* Horizontal pass. */
     for (int row = y0; row < y0 + lim_y; row++) {
         uint32_t *p = tgt + (uint32_t)row * (uint32_t)tgt_stride;
         for (int col = 0; col < lim_x; col++)
             in[col] = p[x0 + col];
-        int rs = 0, gs = 0, bs = 0;
-        for (int k = -2; k <= 2; k++) {
-            int idx = k < 0 ? 0 : (k >= lim_x ? lim_x - 1 : k);
-            uint32_t q = in[idx];
-            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
-        }
         for (int col = 0; col < lim_x; col++) {
-            p[x0 + col] = ((uint32_t)(rs / 5) << 16) |
-                          ((uint32_t)(gs / 5) << 8) | (uint32_t)(bs / 5);
-            int out = col - 2 < 0 ? 0 : col - 2;
-            int add = col + 3 >= lim_x ? lim_x - 1 : col + 3;
-            uint32_t qo = in[out], qi = in[add];
-            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
-            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
-            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+            uint32_t rs = 0, gs = 0, bs = 0;
+            for (int k = -r; k <= r; k++) {
+                int idx = col + k;
+                if (idx < 0) idx = 0;
+                else if (idx >= lim_x) idx = lim_x - 1;
+                uint32_t q = in[idx];
+                uint32_t wt = kw[k + r];
+                rs += ((q >> 16) & 0xFF) * wt;
+                gs += ((q >> 8) & 0xFF) * wt;
+                bs += (q & 0xFF) * wt;
+            }
+            p[x0 + col] = ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
         }
     }
 
+    /* Vertical pass. */
     for (int col = x0; col < x1; col++) {
         for (int row = 0; row < lim_y; row++)
             in[row] = tgt[(uint32_t)(y0 + row) * (uint32_t)tgt_stride + col];
-        int rs = 0, gs = 0, bs = 0;
-        for (int k = -2; k <= 2; k++) {
-            int idx = k < 0 ? 0 : (k >= lim_y ? lim_y - 1 : k);
-            uint32_t q = in[idx];
-            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
-        }
         for (int row = 0; row < lim_y; row++) {
+            uint32_t rs = 0, gs = 0, bs = 0;
+            for (int k = -r; k <= r; k++) {
+                int idx = row + k;
+                if (idx < 0) idx = 0;
+                else if (idx >= lim_y) idx = lim_y - 1;
+                uint32_t q = in[idx];
+                uint32_t wt = kw[k + r];
+                rs += ((q >> 16) & 0xFF) * wt;
+                gs += ((q >> 8) & 0xFF) * wt;
+                bs += (q & 0xFF) * wt;
+            }
             tgt[(uint32_t)(y0 + row) * (uint32_t)tgt_stride + col] =
-                ((uint32_t)(rs / 5) << 16) | ((uint32_t)(gs / 5) << 8) |
-                (uint32_t)(bs / 5);
-            int out = row - 2 < 0 ? 0 : row - 2;
-            int add = row + 3 >= lim_y ? lim_y - 1 : row + 3;
-            uint32_t qo = in[out], qi = in[add];
-            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
-            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
-            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+                ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
         }
     }
 }
 
-/* In-place 5x5 box blur on a standalone tightly packed buffer (row-major,
- * width w, height h): horizontal pass then vertical pass, both with clamped
- * edges, so the low-resolution backdrop gets the same soft kernel as the
- * wallpaper cache. Sizes are bounded by the screen quarter resolution. */
-static void gfx_blur_buffer_once(uint32_t *buf, int w, int h)
+/* Real separable Gaussian blur on a standalone tightly packed buffer
+ * (row-major, width w, height h): horizontal pass then vertical pass with
+ * clamped edges. Used by the quarter-resolution local backdrop cache. */
+static void gfx_blur_buffer_gauss(uint32_t *buf, int w, int h, int r)
 {
+    if (buf == NULL || w <= 0 || h <= 0)
+        return;
+    if (r < 1) r = 1;
+    if (r > 12) r = 12;
     static uint32_t line[2048];
     const int lim_x = w < 2048 ? w : 2048;
     const int lim_y = h < 2048 ? h : 2048;
+    const uint16_t *kw = gauss_k[r];
 
     for (int row = 0; row < h; row++) {
         uint32_t *p = buf + (uint32_t)row * (uint32_t)w;
         for (int col = 0; col < lim_x; col++)
             line[col] = p[col];
-        int rs = 0, gs = 0, bs = 0;
-        for (int k = -2; k <= 2; k++) {
-            int idx = k < 0 ? 0 : (k >= lim_x ? lim_x - 1 : k);
-            uint32_t q = line[idx];
-            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
-        }
         for (int col = 0; col < lim_x; col++) {
-            p[col] = ((uint32_t)(rs / 5) << 16) |
-                     ((uint32_t)(gs / 5) << 8) | (uint32_t)(bs / 5);
-            int out = col - 2 < 0 ? 0 : col - 2;
-            int add = col + 3 >= lim_x ? lim_x - 1 : col + 3;
-            uint32_t qo = line[out], qi = line[add];
-            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
-            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
-            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+            uint32_t rs = 0, gs = 0, bs = 0;
+            for (int k = -r; k <= r; k++) {
+                int idx = col + k;
+                if (idx < 0) idx = 0;
+                else if (idx >= lim_x) idx = lim_x - 1;
+                uint32_t q = line[idx];
+                uint32_t wt = kw[k + r];
+                rs += ((q >> 16) & 0xFF) * wt;
+                gs += ((q >> 8) & 0xFF) * wt;
+                bs += (q & 0xFF) * wt;
+            }
+            p[col] = ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
         }
     }
 
     for (int col = 0; col < w; col++) {
         for (int row = 0; row < lim_y; row++)
             line[row] = buf[(uint32_t)row * (uint32_t)w + col];
-        int rs = 0, gs = 0, bs = 0;
-        for (int k = -2; k <= 2; k++) {
-            int idx = k < 0 ? 0 : (k >= lim_y ? lim_y - 1 : k);
-            uint32_t q = line[idx];
-            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
-        }
         for (int row = 0; row < lim_y; row++) {
+            uint32_t rs = 0, gs = 0, bs = 0;
+            for (int k = -r; k <= r; k++) {
+                int idx = row + k;
+                if (idx < 0) idx = 0;
+                else if (idx >= lim_y) idx = lim_y - 1;
+                uint32_t q = line[idx];
+                uint32_t wt = kw[k + r];
+                rs += ((q >> 16) & 0xFF) * wt;
+                gs += ((q >> 8) & 0xFF) * wt;
+                bs += (q & 0xFF) * wt;
+            }
             buf[(uint32_t)row * (uint32_t)w + col] =
-                ((uint32_t)(rs / 5) << 16) | ((uint32_t)(gs / 5) << 8) |
-                (uint32_t)(bs / 5);
-            int out = row - 2 < 0 ? 0 : row - 2;
-            int add = row + 3 >= lim_y ? lim_y - 1 : row + 3;
-            uint32_t qo = line[out], qi = line[add];
-            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
-            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
-            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+                ((rs >> 16) << 16) | ((gs >> 16) << 8) | (bs >> 16);
         }
     }
 }
 
-void gfx_local_backdrop(int x, int y, int w, int h, uint32_t *dst, int dst_stride)
+void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
+                        uint32_t *dst, int dst_stride)
 {
     if (tgt == NULL || dst == NULL || w <= 0 || h <= 0 || dst_stride <= 0)
         return;
@@ -1356,21 +1381,23 @@ void gfx_local_backdrop(int x, int y, int w, int h, uint32_t *dst, int dst_strid
         low_cap = need;
     }
 
+    /* Windows 11 background offset: sample the composed pixels shifted by
+     * the parallax offset (window x/4, y/4), then blur with a real Gaussian. */
     for (int row = 0; row < lh; row++) {
-        int sy = y + (row << 2);
+        int sy = y + (row << 2) - offy;
         if (sy < 0) sy = 0;
         if (sy >= SH) sy = SH - 1;
         const uint32_t *src = tgt + (uint32_t)sy * (uint32_t)tgt_stride;
         uint32_t *lrow = low + (uint32_t)row * (uint32_t)lw;
         for (int col = 0; col < lw; col++) {
-            int sx = x + (col << 2);
+            int sx = x + (col << 2) - offx;
             if (sx < 0) sx = 0;
             if (sx >= SW) sx = SW - 1;
             lrow[col] = src[sx];
         }
     }
-    gfx_blur_buffer_once(low, lw, lh);
-    gfx_blur_buffer_once(low, lw, lh);
+    int lr = (blur_radius + 3) / 4;
+    gfx_blur_buffer_gauss(low, lw, lh, lr);
 
     for (int row = 0; row < h; row++) {
         const uint32_t *srow = low + (uint32_t)(row >> 2) * (uint32_t)lw;

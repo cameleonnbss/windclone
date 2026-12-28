@@ -2009,7 +2009,7 @@ void startmenu_draw(int W, int H, int slide)
      * soft rounded shadow underneath, then a rounded translucent tint so the
      * wallpaper still colours the glass. High contrast stays opaque. */
     gfx_blur_rect(left, top, MENU_W, h);
-    gfx_blur_rect(left, top, MENU_W, h);
+    
     if (gfx_contrast_on()) {
         gfx_round_rect(left, top, MENU_W, h, 12, C_PANEL_M);
     } else {
