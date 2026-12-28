@@ -979,12 +979,19 @@ def run(proc):
         for i in range(36):
             p1 = len(log_text())
             lc(*st[i])
-            time.sleep(0.12)
-            if ("picked " + name) in log_text()[p1:]:
+            # the click is handled on a frame (slow VM: up to ~0.5 s): poll for
+            # the 'picked <name>' line instead of a fixed short sleep, else the
+            # put-back click races the pick and the stack stays on the cursor
+            wait_frames(1)                   # the click is handled before the frame
+            mm = re.search(r"wincraft: picked ([^\n]*)", log_text()[p1:])
+            got = mm.group(1).strip() if mm else ""
+            if got.startswith(name):
                 found = i
                 break
-            lc(*st[i])                       # not the item: put it back
-            time.sleep(0.08)
+            if got:                          # another stack: put it back
+                lc(*st[i])
+                wait_frames(1)
+                time.sleep(0.08)
         if found < 0:
             close_overlay(m)
             return False
@@ -1020,18 +1027,25 @@ def run(proc):
                 m.qmp.key_event("spc", False)
                 wait_frames(1)
                 reaim()
+            p0 = len(log_text())
+            p = p0
             for j in range(tries):
-                p = len(log_text())
                 press_hold(m, "right", 0.2)
-                time.sleep(0.4)
-                seg = log_text()[p:]
+                wait_frames(1)          # the click is handled on a frame, not before
+                time.sleep(0.1)
+                txt = log_text()
+                fresh = txt[p:]         # what happened since the previous click
+                p = len(txt)
+                seg = txt[p0:]          # everything since the sweep started: a line
+                                        # that lands after the read is caught on the
+                                        # next click instead of falling in a gap
                 mm = re.search(rx, seg)
                 if verbose:
-                    hit = re.findall(r"wincraft: (block placed \d+ at [\d,]+|bed placed [^\n]*|double slab [^\n]*|bucket \w+ \w+ at [\d,]+|door \w+)", seg)
+                    hit = re.findall(r"wincraft: (block placed \d+ at [\d,]+|bed placed [^\n]*|double slab [^\n]*|bucket \w+ \w+ at [\d,]+|door \w+)", fresh)
                     print("  sweep rnd %d click -> %s" % (rnd, hit[-1] if hit else "-"))
                 if mm:
                     return mm.group(0)
-                if "opened" in seg:
+                if "opened" in fresh:
                     close_overlay(m)
                     m.move_rel(3, 0)
                     time.sleep(0.25)
