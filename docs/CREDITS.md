@@ -115,7 +115,7 @@
   QEMU sur l'ISO WindClone 0.1.683 (`tools/tests/edge-v2.py` et
   `tools/tests/edge-v2-real.py`) ; aucune ressource proprietaire ni
   contournement de DRM n'a ete utilise.
-## Lot cmd.exe 0.1.684 (issue #129) — curl, batch, redirections, sous-programmes
+## Lot cmd.exe 0.1.690 (issue #129) — curl, batch, redirections, sous-programmes
 
 - Aucun nouveau code tiers : `curl` etendu reutilise `src/kernel/net/http.c`,
   `src/kernel/net/tls.c` et BearSSL (MIT, deja credite) ; `tar -z` reutilise
@@ -123,4 +123,4 @@
   `set /a` etendu, `more` synchrone et les corrections batch sont dans
   `src/kernel/ui/desktop/shell.c` (MIT, WindClone).
 - Captures `captures/cmd-lot15a.png` a `captures/cmd-lot15e.png` : copies
-  d'ecran reelles de QEMU sur l'ISO WindClone 0.1.684.
+  d'ecran reelles de QEMU sur l'ISO WindClone 0.1.690.
