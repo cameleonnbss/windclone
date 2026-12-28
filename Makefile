@@ -879,7 +879,7 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloThreads.exe build/apps/HelloDelay.exe \
                  build/apps/HelloProtect.exe build/apps/HelloNX.exe \
                  build/apps/HelloWin32.exe build/apps/HelloSeh.exe \
-                 build/apps/HelloSehCrash.exe
+                 build/apps/HelloSehCrash.exe build/apps/HelloUnwind.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -981,13 +981,22 @@ build/apps/HelloSehCrash.exe: tests/pe/hello_seh.c tests/pe/hello_seh.S build/li
 	$(MINGW_CC) $(MINGWFLAGS) -DSEH_CRASH -c tests/pe/hello_seh.c -o build/pe/hello_seh_crash.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_seh_crash.o build/pe/hello_seh_crash_asm.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
+# Full stack unwind example (v0.1.702): __try/__finally, RtlUnwind,
+# RtlUnwindEx and CONTINUE_EXECUTION from a filter (tests/pe/hello_unwind.S).
+build/apps/HelloUnwind.exe: tests/pe/hello_unwind.c tests/pe/hello_unwind.S build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_unwind.S -o build/pe/hello_unwind_asm.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_unwind.c -o build/pe/hello_unwind.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_unwind.o build/pe/hello_unwind_asm.o build/libkernel32.a
+
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
 test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/ci/boot-check.py windclone.iso 120
 
-# SEH scenario (v0.1.692): HelloSeh.exe / HelloSehCrash.exe, capture pe-seh-01.png.
+# SEH scenario (v0.1.692, etendu 0.1.702): HelloSeh.exe / HelloSehCrash.exe /
+# HelloUnwind.exe, captures pe-seh-01.png et pe-unwind-01.png.
 test-pe-seh: windclone.iso tests/test-pe-seh.py
 	python3 tests/test-pe-seh.py windclone.iso
 

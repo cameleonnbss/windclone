@@ -249,9 +249,11 @@ RW+NX.
 - Threads : 8 maximum par programme, `CreateThread` seulement (pas de
   `CreateRemoteThread`), pas de `GetExitCodeThread`, pas de mutex, sémaphores
   ni événements, et le TLS dynamique (`TlsAlloc`) reste absent.
-- SEH basique livré en 0.1.692 (voir « SEH basique » plus bas) : `__try`/`__except`
-  par table de portée, filtres d'exception vectorisés, filtre non géré ; pas de
-  `__finally`, ni `RaiseException`/`RtlUnwindEx`, ni forwarders d'export. Le chargement
+- SEH livré en 0.1.692 (basique), 0.1.695 (`RaiseException`) et 0.1.702
+  (`__finally`, `RtlUnwind`/`RtlUnwindEx`, `CONTINUE_EXECUTION` depuis un
+  filtre) — voir « SEH basique » plus bas ; pas de propagation d'une faute
+  vers les trames appelantes, ni `RtlUnwindEx` depuis un filtre, ni forwarders
+  d'export. Le chargement
   dynamique existe (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`) mais pas
   `LoadLibraryEx`, `GetModuleHandle`, `GetProcAddress` par ordinal renvoie 0
   pour un export absent, et une DLL dynamique peut seulement importer de
@@ -722,9 +724,47 @@ exception `EXCEPTION_NONCONTINUABLE` (flag 1) est refuse
 `ucrtbase.dll`), pour les binaires MSVC. Journal : `win32: RaiseException
 code=... flags=... nargs=... rip=...`.
 
-Limites : seulement l'exécutable (pas les DLL chargées, pas les handlers dans
-un autre module), pas de `__finally`, ni `RtlUnwindEx`, ni
-`AddVectoredContinueHandler` réel, ni piles de portée imbriquées avec reprise
-après un handler (`CONTINUE_EXECUTION` depuis un filtre n'est pas géré), pas de
-déroulement des piles locales au-delà de `EstablisherFrame`, faute dans le
-prologue non gérée, bits `UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés.
+Deroulement de pile complet (lot 0.1.702, issue #152) :
+- `__try`/`__finally` : un enregistrement de portee dont `Filter == 0` est un
+  finally. Le bloc s'execute a la sortie normale (le code compile saute ou
+  appelle le bloc) et pendant un deroulement exceptionnel : quand un filtre
+  rend `EXCEPTION_EXECUTE_HANDLER`, le noyau appelle d'abord en ring 3 les
+  finally imbriques dans la portee `__except` qui prend l'exception, puis
+  saute a son `JumpTarget` ; `RtlUnwindEx` appelle chaque finally des trames
+  quittees. Journal : `win32: seh finally call 0x...`.
+- `RtlUnwind(TargetFrame, TargetIp, ExceptionRecord, ReturnValue)` et
+  `RtlUnwindEx(..., ContextRecord, HistoryTable)` (nouvelles API 440 et 441) :
+  le noyau marche les trames depuis l'appelant de l'API jusqu'a `TargetFrame`
+  en deroulant virtuellement chaque prologue (`.pdata`/`.xdata` : `PUSH_NONVOL`,
+  `ALLOC_SMALL`/`ALLOC_LARGE`, `SET_FPREG`, `SAVE_NONVOL(_FAR)`,
+  `SAVE_XMM128(_FAR)`), appelle en ring 3 les `__finally` de chaque trame
+  quittee (du plus interieur au plus exterieur), puis reprend a `TargetIp`
+  avec `RSP = TargetFrame` et `RAX = ReturnValue`. Journal : `win32: RtlUnwind
+  frame=0x... ip=0x... val=0x...`, `win32: RtlUnwindEx ...`, `win32: seh
+  unwind frame rip=... est=... finallys=N`, `win32: seh unwind done rip=...
+  rsp=... rax=...`. Une trame sans `.pdata` exploitable ou un opcode de
+  deroulement inconnu termine le programme proprement (`win32: seh unwind
+  failed rip=...`, `STATUS_UNWIND`). `ContextRecord` et `ExceptionRecord` sont
+  acceptes mais pas interpretes.
+- `CONTINUE_EXECUTION` depuis un filtre : le CONTEXT modifie par le filtre
+  (registres et/ou `RIP`) est applique par le meme transfert que la fin de
+  `RtlUnwindEx` ; un filtre peut donc corriger les registres et laisser `RIP`
+  sur l'instruction fautive (`win32: seh filter continued rip=0x...`).
+  `CONTINUE_SEARCH` est inchange.
+
+Exemple reel : `tests/pe/hello_unwind.S` + `tests/pe/hello_unwind.c`
+produisent `HelloUnwind.exe` (finally normale puis finally imbriquee avant un
+`__except`, `RtlUnwind` a deux trames, `RtlUnwindEx` a trois trames, filtre qui
+corrige `RCX`/`RAX` et reprend sur le `div` fautif : 100/7 = 14). Le scenario
+`tests/test-pe-seh.py` l'execute apres `HelloSeh.exe` et `HelloSehCrash.exe`,
+capture `captures/pe-unwind-01.png`.
+
+Limites : seulement l'exécutable (pas les DLL chargées, pas les handlers ou les
+portées dans un autre module, pas de propagation d'une faute vers les trames
+appelantes : un filtre n'est cherche que dans la trame fautive), pas
+d'`AddVectoredContinueHandler` réel, ni `RtlUnwind2`, ni reprise apres un
+filtre non gere, pas de deroulement des piles locales au-dela de
+`EstablisherFrame` (un `__finally` est appele comme une fonction C ordinaire,
+avec sa propre pile sous la trame), faute dans le prologue non gérée, un
+`RtlUnwindEx` lance depuis un filtre (upcall imbrique) est refuse, bits
+`UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés.

@@ -172,6 +172,34 @@ int main(void)
     check(seh_scope_at(scope_bad, sizeof scope_bad, 0x1a42, 0, &f, &t) == 0,
           "absurd scope count refused");
 
+    /* --- __finally scopes and nesting (lot 0.1.702) -------------------- */
+    uint8_t fscope[4 + 2 * 16];
+    memset(fscope, 0, sizeof fscope);
+    put32(fscope, 2);
+    /* outer __except: 0x2000..0x2040, filter 0x1010, target 0x1200 */
+    put32(fscope + 4 + 0, 0x2000); put32(fscope + 4 + 4, 0x2040);
+    put32(fscope + 4 + 8, 0x1010); put32(fscope + 4 + 12, 0x1200);
+    /* inner __finally: 0x2010..0x2020, filter 0, target 0x1300 */
+    put32(fscope + 4 + 16, 0x2010); put32(fscope + 4 + 20, 0x2020);
+    put32(fscope + 4 + 24, 0);      put32(fscope + 4 + 28, 0x1300);
+    uint32_t fb = 0, fe = 0;
+    check(seh_scope_record(fscope, sizeof fscope, 0x2018, 0, &f, &t, &fb, &fe) == 1 &&
+          f == 0x1010 && t == 0x1200 && fb == 0x2000 && fe == 0x2040,
+          "except scope record with its range");
+    check(seh_scope_record(fscope, sizeof fscope, 0x2018, 1, &f, &t, &fb, &fe) == 1 &&
+          f == 0 && t == 0x1300 && fb == 0x2010 && fe == 0x2020,
+          "finally scope has filter 0 and its target");
+    check(seh_scope_record(fscope, sizeof fscope, 0x2030, 0, &f, &t, &fb, &fe) == 1 &&
+          f == 0x1010, "finally scope not matched outside its range");
+    check(seh_scope_record(fscope, sizeof fscope, 0x2018, 2, &f, &t, &fb, &fe) == 0,
+          "no third record");
+    check(seh_range_inside(0x2010, 0x2020, 0x2000, 0x2040) == 1,
+          "finally range inside except range");
+    check(seh_range_inside(0x2000, 0x2040, 0x2000, 0x2040) == 0,
+          "same range is not strictly inside");
+    check(seh_range_inside(0x1ff0, 0x2020, 0x2000, 0x2040) == 0,
+          "overlapping range refused");
+
     /* --- vector to NTSTATUS + signal ----------------------------------- */
     int sig = 0;
     check(seh_code_for_vector(0, &sig) == SEH_EXC_DIVIDE_BY_ZERO && sig == SEH_SIGFPE,

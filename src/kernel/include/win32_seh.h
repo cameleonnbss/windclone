@@ -284,11 +284,14 @@ static inline int seh_establisher(const struct seh_unwind_info *ui,
 
 /* Return the idx-th scope record of a C-specific handler table that covers
  * `control_rva`. Record layout: { Begin, End, Filter, JumpTarget } (RVAs).
- * A record with Filter == 0 is a __finally scope and is returned too so the
- * caller can reject it explicitly. Returns 1 and fills the RVAs on a hit. */
-static inline int seh_scope_at(const uint8_t *tbl, uint32_t len,
-                               uint32_t control_rva, unsigned idx,
-                               uint32_t *filter_rva, uint32_t *target_rva)
+ * A record with Filter == 0 is a __finally scope: its JumpTarget is run on
+ * normal exit and while the scope is left during an unwind. Returns 1 and
+ * fills the RVAs on a hit; begin_rva/end_rva (optional) give the protected
+ * range so a caller can tell scopes nested inside another one. */
+static inline int seh_scope_record(const uint8_t *tbl, uint32_t len,
+                                   uint32_t control_rva, unsigned idx,
+                                   uint32_t *filter_rva, uint32_t *target_rva,
+                                   uint32_t *begin_rva, uint32_t *end_rva)
 {
     if (tbl == 0 || len < 4)
         return 0;
@@ -304,11 +307,29 @@ static inline int seh_scope_at(const uint8_t *tbl, uint32_t len,
         if (seen == idx) {
             if (filter_rva) *filter_rva = seh_le32(r + 8);
             if (target_rva) *target_rva = seh_le32(r + 12);
+            if (begin_rva) *begin_rva = b;
+            if (end_rva) *end_rva = e;
             return 1;
         }
         seen++;
     }
     return 0;
+}
+
+static inline int seh_scope_at(const uint8_t *tbl, uint32_t len,
+                               uint32_t control_rva, unsigned idx,
+                               uint32_t *filter_rva, uint32_t *target_rva)
+{
+    return seh_scope_record(tbl, len, control_rva, idx, filter_rva, target_rva,
+                            0, 0);
+}
+
+/* Is [ib, ie) strictly inside [ob, oe)? Used to pick the __finally scopes
+ * nested inside the __except scope that takes the exception. */
+static inline int seh_range_inside(uint32_t ib, uint32_t ie,
+                                   uint32_t ob, uint32_t oe)
+{
+    return ib >= ob && ie <= oe && (ib > ob || ie < oe);
 }
 
 #endif
