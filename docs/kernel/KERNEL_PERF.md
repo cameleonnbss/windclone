@@ -735,3 +735,28 @@ jusqu'à 200) et `argsinfo.jar` (affiche les arguments), compilés avec le JDK 1
 puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
 `java argsinfo: argc = 2`, `arg: WindClone`, `arg: Java`, marqueurs ajoutés à
 `tools/tests/test-python.py`.
+
+
+## Mica local par cache quart de resolution, memoire et reactivite (0.1.691)
+
+- Cause des echecs CI : le flou Mica/Acrylique local introduit en 0.1.681/0.1.682
+  relisait chaque pixel du fond avec `gfx_read_pixel` puis blurait toute la
+  fenetre quatre fois par image. Sous TCG, le compositeur consommait le CPU
+  du guest : `bootfast` depassait 300 ms (347.7 ms, phase desktop 244.8 ms),
+  `localplay` ne rendait que 456 images sur 20 s (< 500) et `multitask`
+  affamait `/bin/bell`, donc `mblock` ne se reveillait jamais.
+- Correctif : `gfx_local_backdrop()` dans `drivers/gfx.c` echantillonne le fond
+  au quart de resolution dans un tampon reutilise (aucune allocation par
+  fenetre ni par image), applique deux flous 5x5 glissants sur ce petit tampon
+  puis l'etend dans la surface locale. `draw_window()` blit directement ce
+  resultat pour le corps et la barre de titre, sans relire ni reflouter.
+  Meme rendu Mica/Acrylique local, seuils et workflows inchanges.
+- Mesures sur l'ISO 0.1.691 (QEMU TCG) :
+  - `bootfast` : 232.1 ms (< 300), phase desktop bien sous le budget (244.8 ms avant le cache).
+  - `localplay` : `done frames=562 audio_ms=20000 drift_ms=0` (>= 500).
+  - `multitask` : vert, `[mblock] woke pid 51 code 0`, partage equitable
+    cpuhog 44=20 ticks / cpuhog 45=22 ticks sur 80 ticks guest.
+  - Stabilite memoire : `memload` 30 cycles (tas 12 931 072 -> 12 865 536 o,
+    images 37 357 -> 37 373), `mempressure` 60 essais (free_frames stable
+    37 357 -> 37 357, heap_live stable), `memisol` (PMM 37 021 -> 37 021,
+    faute isolee), `killclean` 20 cycles (0 fuite fd/UDP/image).

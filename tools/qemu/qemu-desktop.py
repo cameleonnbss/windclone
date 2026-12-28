@@ -28309,7 +28309,7 @@ def run_mica682_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"shell: split pane left", 20)
         mark = _log_size(log)
         mon.type_fast("ver\n")
-        _settings_wait_after(log, mark, r"shell: ver 0\.1\.682", 20)
+        _settings_wait_after(log, mark, r"shell: ver 0\.1\.\d+", 20)
         time.sleep(0.3)
         _shot_png(mon, "/tmp/wc-w11-682-split.png")
         if shot:

@@ -180,6 +180,12 @@ void gfx_text_ui_ellipsis(int x, int y, const char *s, int maxw, uint32_t rgb);
  * as light and colour rather than as a sharp picture behind glass. */
 void gfx_blur_rect(int x, int y, int w, int h);
 
+/* Build a blurred backdrop of the composed pixels in (x,y,w,h) into dst
+ * (row stride dst_stride). The source is sampled at quarter resolution, blurred
+ * twice there, then expanded: local Mica/Acrylic stays soft and per-window
+ * while costing a fraction of a full-surface multi-pass blur under TCG. */
+void gfx_local_backdrop(int x, int y, int w, int h, uint32_t *dst, int dst_stride);
+
 /* --- double buffer, clip, and damage ---------------------------------
  * Everything above draws into a RAM back buffer (once gfx_alloc_backbuffer()
  * has taken it) rather than the screen, so a frame is composed invisibly and

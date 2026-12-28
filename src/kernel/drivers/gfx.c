@@ -1277,6 +1277,109 @@ void gfx_blur_rect(int x, int y, int w, int h)
     }
 }
 
+/* In-place 5x5 box blur on a standalone tightly packed buffer (row-major,
+ * width w, height h): horizontal pass then vertical pass, both with clamped
+ * edges, so the low-resolution backdrop gets the same soft kernel as the
+ * wallpaper cache. Sizes are bounded by the screen quarter resolution. */
+static void gfx_blur_buffer_once(uint32_t *buf, int w, int h)
+{
+    static uint32_t line[2048];
+    const int lim_x = w < 2048 ? w : 2048;
+    const int lim_y = h < 2048 ? h : 2048;
+
+    for (int row = 0; row < h; row++) {
+        uint32_t *p = buf + (uint32_t)row * (uint32_t)w;
+        for (int col = 0; col < lim_x; col++)
+            line[col] = p[col];
+        int rs = 0, gs = 0, bs = 0;
+        for (int k = -2; k <= 2; k++) {
+            int idx = k < 0 ? 0 : (k >= lim_x ? lim_x - 1 : k);
+            uint32_t q = line[idx];
+            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
+        }
+        for (int col = 0; col < lim_x; col++) {
+            p[col] = ((uint32_t)(rs / 5) << 16) |
+                     ((uint32_t)(gs / 5) << 8) | (uint32_t)(bs / 5);
+            int out = col - 2 < 0 ? 0 : col - 2;
+            int add = col + 3 >= lim_x ? lim_x - 1 : col + 3;
+            uint32_t qo = line[out], qi = line[add];
+            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
+            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
+            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+        }
+    }
+
+    for (int col = 0; col < w; col++) {
+        for (int row = 0; row < lim_y; row++)
+            line[row] = buf[(uint32_t)row * (uint32_t)w + col];
+        int rs = 0, gs = 0, bs = 0;
+        for (int k = -2; k <= 2; k++) {
+            int idx = k < 0 ? 0 : (k >= lim_y ? lim_y - 1 : k);
+            uint32_t q = line[idx];
+            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
+        }
+        for (int row = 0; row < lim_y; row++) {
+            buf[(uint32_t)row * (uint32_t)w + col] =
+                ((uint32_t)(rs / 5) << 16) | ((uint32_t)(gs / 5) << 8) |
+                (uint32_t)(bs / 5);
+            int out = row - 2 < 0 ? 0 : row - 2;
+            int add = row + 3 >= lim_y ? lim_y - 1 : row + 3;
+            uint32_t qo = line[out], qi = line[add];
+            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
+            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
+            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+        }
+    }
+}
+
+void gfx_local_backdrop(int x, int y, int w, int h, uint32_t *dst, int dst_stride)
+{
+    if (tgt == NULL || dst == NULL || w <= 0 || h <= 0 || dst_stride <= 0)
+        return;
+    int SW = gfx_width(), SH = gfx_height();
+    if (SW <= 0 || SH <= 0)
+        return;
+
+    int lw = (w + 3) >> 2, lh = (h + 3) >> 2;
+    if (lw <= 0 || lh <= 0 || lw > 2048 || lh > 2048)
+        return;
+
+    /* Reused across frames so the compositor never allocates per window. */
+    static uint32_t *low;
+    static int low_cap;
+    int need = lw * lh;
+    if (need > low_cap) {
+        uint32_t *nl = (uint32_t *)kmalloc((size_t)need * 4);
+        if (nl == NULL)
+            return;
+        low = nl;
+        low_cap = need;
+    }
+
+    for (int row = 0; row < lh; row++) {
+        int sy = y + (row << 2);
+        if (sy < 0) sy = 0;
+        if (sy >= SH) sy = SH - 1;
+        const uint32_t *src = tgt + (uint32_t)sy * (uint32_t)tgt_stride;
+        uint32_t *lrow = low + (uint32_t)row * (uint32_t)lw;
+        for (int col = 0; col < lw; col++) {
+            int sx = x + (col << 2);
+            if (sx < 0) sx = 0;
+            if (sx >= SW) sx = SW - 1;
+            lrow[col] = src[sx];
+        }
+    }
+    gfx_blur_buffer_once(low, lw, lh);
+    gfx_blur_buffer_once(low, lw, lh);
+
+    for (int row = 0; row < h; row++) {
+        const uint32_t *srow = low + (uint32_t)(row >> 2) * (uint32_t)lw;
+        uint32_t *drow = dst + (uint32_t)row * (uint32_t)dst_stride;
+        for (int col = 0; col < w; col++)
+            drow[col] = srow[col >> 2];
+    }
+}
+
 /* --- back buffer, clip, and flip ------------------------------------- */
 
 /* Take the RAM back buffer. It is stride_px*height so it matches the real

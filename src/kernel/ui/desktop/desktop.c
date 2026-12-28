@@ -3749,11 +3749,12 @@ static void draw_window(const struct window *w, int front)
                 int x0 = fx < 0 ? 0 : fx, y0 = fy < 0 ? 0 : fy;
                 int x1 = fx + fw > SW ? SW : fx + fw;
                 int y1 = fy + fh > SH ? SH : fy + fh;
-                for (int yy = y0; yy < y1; yy++)
-                    for (int xx = x0; xx < x1; xx++)
-                        mica_bg[(uint32_t)yy * (uint32_t)SW + (uint32_t)xx] =
-                            gfx_read_pixel(xx, yy);
-                local_ok = 1;
+                if (x1 > x0 && y1 > y0) {
+                    gfx_local_backdrop(x0, y0, x1 - x0, y1 - y0,
+                                       mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
+                                       SW);
+                    local_ok = 1;
+                }
             }
         }
     }
@@ -3767,10 +3768,9 @@ static void draw_window(const struct window *w, int front)
     if (!w->fullscreen && !w->frameless) {
         if (fw > 0 && fh > 0) {
             if (local_ok) {
+                /* mica_bg already holds the blurred backdrop for this window. */
                 gfx_blit_surface(mica_bg + (uint32_t)fy * (uint32_t)mica_bg_w + (uint32_t)fx,
                                  fx, fy, fw, fh, mica_bg_w);
-                gfx_blur_rect(fx, fy, fw, fh);
-                gfx_blur_rect(fx, fy, fw, fh);
             } else {
                 const uint32_t *wsrc = wall_blur_ready ? wall_blur : wall;
                 if (wsrc != NULL && wall_w > 0 && wall_h > 0) {
@@ -3834,8 +3834,6 @@ static void draw_window(const struct window *w, int front)
                     if (bw > 0 && bh > 0)
                         gfx_blit_surface(mica_bg + (uint32_t)ty * (uint32_t)mica_bg_w + (uint32_t)tx,
                                          tx, ty, bw, bh, mica_bg_w);
-                    gfx_blur_rect(tx, ty, tw, th);
-                    gfx_blur_rect(tx, ty, tw, th);
                 } else {
                     const uint32_t *wsrc2 = wall_blur_ready ? wall_blur : wall;
                     if (wsrc2 != NULL && wall_w > 0 && wall_h > 0) {

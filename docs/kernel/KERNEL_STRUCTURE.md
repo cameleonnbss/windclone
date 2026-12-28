@@ -1,4 +1,4 @@
-# Structure du noyau WindClone (0.1.680)
+# Structure du noyau WindClone (0.1.691)
 
 Le noyau est monolithique comme Linux : un seul ELF64 chargé par Limine, avec
 des pilotes optionnels chargeables en modules `.wcm` au démarrage. La source est
@@ -13,7 +13,7 @@ rangée par responsabilité dans `src/kernel/` :
 | `kernel/` | `syscall.c`, `module.c` (chargeur `.wcm`), `usermode.c`, journal (`log.c`), performance (`perf.c`), énergie (`power.c`), informations système (`sysinfo.c`). |
 | `compat/win32/` | Runtime Win32 (`win32.c`), UCRT maison (`win32_ucrt.h`) et maths SSE (`win32_math.c`). |
 | `fs/` | `vfs.c` (descripteurs), `mount.c` (montages + inodes), `tmpfs.c`, `fat.c`/`fat16.c`, `initrd.c`, `root_store.c`, `unixfs.c`, `procfs.c`, `fds.c` (tables de descripteurs) et chargeurs de formats exécutables `binfmt_elf.c`, `binfmt_pe.c`, `binfmt_pe_run.c`. |
-| `drivers/` | Un fichier par pilote : clavier, souris (façade module), e1000, ATA/AHCI, disque, VBE/VGA, graphismes (`gfx.c`), timer, série, audio, PCI, RTC, virtio-rng, plus `driver.c` (couche d'enregistrement). |
+| `drivers/` | Un fichier par pilote : clavier, souris (façade module), e1000, ATA/AHCI, disque, VBE/VGA, graphismes (`gfx.c`, flou local Mica par cache quart de resolution `gfx_local_backdrop`), timer, série, audio, PCI, RTC, virtio-rng, plus `driver.c` (couche d'enregistrement). |
 | `net/` | `net.c` (ethernet/IPv4/UDP/DHCP), `tcp.c`, `socket.c` (sockets BSD), `http.c`, `dns.c`, `tls.c`. |
 | `ipc/` | `pipes.c` (tubes), `ipc.c` (files de messages et sémaphores avec attente). |
 | `crypto/` | AES, SHA, grands nombres, courbes EC, certificats, aléatoire. |
