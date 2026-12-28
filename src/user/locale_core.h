@@ -22,6 +22,8 @@
 #ifndef WINDCLONE_LOCALE_CORE_H
 #define WINDCLONE_LOCALE_CORE_H
 
+#include "locale_utf8.h"
+
 #define LOC_NAME_MAX      32
 #define LOC_KEY_MAX       32
 #define LOC_VAL_MAX       128
@@ -202,6 +204,35 @@ static inline void loc_resolve(const char *lc_all, const char *lc_messages,
         pick = lang;
     if (pick == 0 || !loc_canon(pick, out, cap))
         loc_copy(out, cap, "C");
+}
+
+/* Resolve the character-type locale: LC_ALL > LC_CTYPE > LANG, canonicalized,
+ * "C" fallback.  Used by grep, sed and awk (0.1.668). */
+static inline void loc_resolve_ctype(const char *lc_all, const char *lc_ctype,
+                                     const char *lang, char *out, int cap)
+{
+    const char *pick = 0;
+    if (lc_all != 0 && lc_all[0] != '\0')
+        pick = lc_all;
+    else if (lc_ctype != 0 && lc_ctype[0] != '\0')
+        pick = lc_ctype;
+    else if (lang != 0 && lang[0] != '\0')
+        pick = lang;
+    if (pick == 0 || !loc_canon(pick, out, cap))
+        loc_copy(out, cap, "C");
+}
+
+/* UTF-8 mode: the shipped UTF-8 locales en_US.UTF-8 and fr_FR.UTF-8.  "C"
+ * (including POSIX and C.UTF-8, canonicalized to "C") stays in byte mode. */
+static inline int loc_utf8_mode(const char *canon)
+{
+    return lu_utf8_locale(canon);
+}
+
+/* French collation (accents secondary, case tertiary): fr_FR.UTF-8 only. */
+static inline int loc_french_collate(const char *canon)
+{
+    return lu_french_locale(canon);
 }
 
 /* ---- setlocale state (one per program) ---- */

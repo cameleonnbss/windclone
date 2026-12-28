@@ -324,6 +324,91 @@ static void test_date_format_tokens(void)
           loc_weekday(2026, 13, 1) == -1, "weekday calculation");
 }
 
+/* UTF-8 helpers shared by grep/sed/awk (0.1.668): decoding, classes,
+ * case mapping, French collation and LC_CTYPE resolution. */
+static void test_utf8_tools_locale(void)
+{
+    int cp = 0, n;
+    check(lu_decode("a", &cp) == 1 && cp == 'a', "decode ASCII");
+    check(lu_decode("\xC3\xA9", &cp) == 2 && cp == 0xE9, "decode e acute");
+    check(lu_decode("\xE2\x82\xAC", &cp) == 3 && cp == 0x20AC,
+          "decode euro sign");
+    check(lu_decode("\xF0\x9F\x98\x80", &cp) == 4 && cp == 0x1F600,
+          "decode emoji");
+    check(lu_decode("\xC3", &cp) == 1 && cp == 0xC3, "truncated byte kept");
+    check(lu_decode("\x80", &cp) == 1 && cp == 0x80, "stray byte kept");
+    char enc[4];
+    n = lu_encode(0xE9, enc);
+    check(n == 2 && (unsigned char)enc[0] == 0xC3 &&
+          (unsigned char)enc[1] == 0xA9, "encode e acute");
+    n = lu_encode('A', enc);
+    check(n == 1 && enc[0] == 'A', "encode ASCII");
+
+    check(lu_cp_alpha('a') && lu_cp_alpha('Z') && lu_cp_alpha(0xE9) &&
+          lu_cp_alpha(0xC9) && lu_cp_alpha(0x153) && lu_cp_alpha(0x101),
+          "alpha: ASCII, e acute, OE, Latin Ext-A");
+    check(!lu_cp_alpha('1') && !lu_cp_alpha(' ') && !lu_cp_alpha(0xD7) &&
+          !lu_cp_alpha(0x20AC), "alpha rejects digits, symbols");
+    check(lu_cp_digit('7') && !lu_cp_digit(0xE9), "digit ASCII only");
+    check(lu_cp_space(0xA0) && lu_cp_space(0x202F) && lu_cp_space(' '),
+          "space includes NBSP and narrow NBSP");
+    check(lu_cp_upper(0xC9) && lu_cp_lower(0xE9) && lu_cp_upper(0x152) &&
+          lu_cp_lower(0x153) && lu_cp_upper(0x178), "case classes");
+    check(lu_cp_to_lower(0xC9) == 0xE9 && lu_cp_to_upper(0xE9) == 0xC9 &&
+          lu_cp_to_lower(0x152) == 0x153 && lu_cp_to_upper(0x153) == 0x152 &&
+          lu_cp_to_lower(0x178) == 0xFF && lu_cp_to_upper(0xFF) == 0x178 &&
+          lu_cp_to_upper('a') == 'A', "case mapping accented");
+
+    check(lu_class_named("alpha", 5, 0xE9, 1), "[:alpha:] UTF-8");
+    check(!lu_class_named("alpha", 5, 0xE9, 0), "[:alpha:] C is ASCII");
+    check(lu_class_named("upper", 5, 0xC9, 1), "[:upper:] UTF-8");
+    check(lu_class_named("punct", 5, 0xAB, 1), "[:punct:] includes guillemet");
+    check(lu_class_named("space", 5, 0x202F, 1), "[:space:] narrow NBSP");
+    check(lu_class_named("digit", 5, '9', 1) &&
+          lu_class_named("xdigit", 6, 'f', 1), "digit/xdigit");
+    check(lu_class_named("print", 5, 0xE9, 1) &&
+          lu_class_named("graph", 5, 0xE9, 1), "print/graph UTF-8");
+
+    /* French collation: accents secondary, case tertiary, byte order in C */
+    check(lu_strcoll("cote", "c\xC3\xB4t\xC3\xA9", 1, 1) < 0,
+          "fr: cote < cote accentue");
+    check(lu_strcoll("c\xC3\xB4t\xC3\xA9", "cote2", 1, 1) < 0,
+          "fr: cote accentue < cote2 (primary prefix)");
+    check(lu_strcoll("caf\xC3\xA9", "cote", 1, 1) < 0,
+          "fr: cafe < cote");
+    check(lu_strcoll("\xC3\x89" "cole", "fable", 1, 1) < 0,
+          "fr: Ecole < fable (accents ignored)");
+    check(lu_strcoll("ecole", "\xC3\x89" "cole", 1, 1) < 0,
+          "fr: ecole < Ecole (accent secondary)");
+    check(lu_strcoll("\xC3\x89" "cole", "fable", 1, 0) > 0,
+          "en_US/C: Ecole > fable (byte order)");
+    check(lu_strcoll("\xC5\x93uvre", "ovni", 1, 1) < 0,
+          "fr: oeuvre before ovni (oe expanded, then u < v)");
+    check(lu_strcoll("\xC5\x93uvre", "ouverture", 1, 1) < 0,
+          "fr: oeuvre before ouverture");
+    check(lu_strcoll("cote", "cote", 1, 1) == 0, "fr: identical strings");
+
+    char out[LOC_NAME_MAX];
+    loc_resolve_ctype("fr_FR.UTF-8", "en_US.UTF-8", "C", out, sizeof out);
+    check(strcmp(out, "fr_FR.UTF-8") == 0, "LC_ALL wins over LC_CTYPE");
+    loc_resolve_ctype("", "fr_FR.UTF-8", "C", out, sizeof out);
+    check(strcmp(out, "fr_FR.UTF-8") == 0, "LC_CTYPE wins over LANG");
+    loc_resolve_ctype("", "", "en_US", out, sizeof out);
+    check(strcmp(out, "en_US.UTF-8") == 0, "LANG used for ctype");
+    loc_resolve_ctype("", "", "", out, sizeof out);
+    check(strcmp(out, "C") == 0, "no ctype env -> C");
+    loc_resolve_ctype("", "xx_YY", "fr_FR.UTF-8", out, sizeof out);
+    check(strcmp(out, "C") == 0, "unsupported LC_CTYPE -> C");
+    loc_resolve_ctype("C.UTF-8", "", "", out, sizeof out);
+    check(strcmp(out, "C") == 0 && !loc_utf8_mode(out),
+          "C.UTF-8 canonicalizes to C byte mode");
+    check(loc_utf8_mode("fr_FR.UTF-8") && loc_utf8_mode("en_US.UTF-8") &&
+          !loc_utf8_mode("C"), "loc_utf8_mode");
+    check(loc_french_collate("fr_FR.UTF-8") &&
+          !loc_french_collate("en_US.UTF-8") &&
+          !loc_french_collate("C"), "loc_french_collate");
+}
+
 int main(void)
 {
     test_utf8();
@@ -331,6 +416,7 @@ int main(void)
     test_real_catalogs();
     test_parser_errors();
     test_date_format_tokens();
+    test_utf8_tools_locale();
     printf("locale_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

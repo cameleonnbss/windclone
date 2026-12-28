@@ -32,6 +32,16 @@ static inline void loc_env_effective(char *out, int cap)
     loc_resolve(all, msg, lang, out, cap);
 }
 
+/* Character-type locale for grep/sed/awk: LC_ALL > LC_CTYPE > LANG. */
+static inline void loc_env_ctype(char *out, int cap)
+{
+    char all[80], ctype[80], lang[80];
+    loc_env_get("LC_ALL", all, (int)sizeof all);
+    loc_env_get("LC_CTYPE", ctype, (int)sizeof ctype);
+    loc_env_get("LANG", lang, (int)sizeof lang);
+    loc_resolve_ctype(all, ctype, lang, out, cap);
+}
+
 static inline int loc_is_legacy_c(void)
 {
     char canon[LOC_NAME_MAX];
