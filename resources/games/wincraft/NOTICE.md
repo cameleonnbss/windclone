@@ -172,3 +172,18 @@ la banque « 100 CC0 metal and wood SFX ».
   des faces par le code (dessus 255, gauche 220, droite 158). Aucun pixel
   n'est inventé ; les objets et les blocs non cubiques (torche, portes,
   plantes, fluides) gardent leur sprite 16×16 plat.
+
+## Lot 0.1.666 : textures 64x64 (ambientCG CC0 + Rosources CC0)
+
+- `hires/*.png` (19 tuiles 64x64) : cartes de couleur 1K retraitees
+  (Lanczos 64x64, equilibrage de couleurs) des materiaux **ambientCG**
+  (https://ambientcg.com), licence **CC0 1.0 Universal**
+  (`LICENCE-ambientCG.txt`). Liste tuile -> materiau dans `hires/SOURCES.txt`,
+  script `tools/assets/mkwchires.py`. Aucun dessin n'est refait.
+- Les autres tuiles 64x64 (minerais, etabli, four, coffre, TNT, citrouille,
+  portes, feuillages, eau, lave, 8 images animees chacune) derivent des PNG
+  16x16 du pack **Rosources** (CC0 1.0, ci-dessus) : agrandissement
+  bicubique + grain de luminance des cartes ambientCG, par
+  `tools/assets/mkwctex.py` -> `src/kernel/ui/games/wctex_data.h`.
+  La torche (4 images) et les 7 icones d'objets restent 16x16.
+- Aucun fichier de Mojang, aucune texture ou code proprietaire.

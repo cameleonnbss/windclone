@@ -1,0 +1,29 @@
+WinCraft 64x64 textures — sources (all CC0 1.0, ambientCG)
+
+Each PNG in this folder is a 64x64 Lanczos resample of the 1K colour
+map of the ambientCG material below, colour-balanced to the WinCraft
+palette.  ambientCG assets are released under CC0 1.0 (public
+domain): https://ambientcg.com/license
+
+brick.png              : Bricks105
+cobblestone.png        : PavingStones138
+cobblestone_mossy.png  : PavingStones138 + Grass001
+dirt.png               : Ground037
+grass_side.png         : Grass001 + Ground037
+grass_top.png          : Grass001
+gravel.png             : Gravel041
+ice.png                : Ice003
+log_acacia.png         : Bark012
+log_birch.png          : Bark014
+log_oak.png            : Bark016
+log_spruce.png         : Bark012
+planks_oak.png         : Planks040
+sand.png               : Ground054
+sandstone_normal.png   : Rock030
+sandstone_top.png      : Ground054
+snow.png               : Snow010A
+stone.png              : Rock030
+wool_colored_white.png : Fabric087
+
+Materials downloaded (1K-JPG): Bark012, Bark014, Bark016, Bricks105, Fabric087, Grass001, Gravel041, Ground037, Ground054, Ice003, PavingStones138, Planks040, Rock030, Snow010A
+https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip

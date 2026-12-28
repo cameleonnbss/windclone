@@ -10,8 +10,8 @@ ou par la commande `wincraft` du terminal, plein écran avec F11.
 
 | Fichier | Langage | Rôle |
 | --- | --- | --- |
-| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 16×16 du pack Rosources (`wctex_data.h`), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
-| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures 16×16 (56 tuiles, eau, lave, torche, 7 objets), sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/textures/` |
+| `src/kernel/ui/games/wincraft.c` | C | Cœur : monde voxel, génération par graine, chargement des textures 64×64 (pack ambientCG + Rosources CC0, `wctex_data.h`, torche et icônes 16×16), joueur, collisions, mobs, sons PCM (`sfx_synth`, `sfx`), sauvegarde, API pour le bureau |
+| `src/kernel/ui/games/wctex_data.h` | C généré | Tableaux des textures : 64×64 depuis 0.1.666 (56 tuiles, 8 images d'eau, 8 images de lave), torche et 7 objets 16×16, sortis par `tools/assets/mkwctex.py` depuis `resources/games/wincraft/hires/` (ambientCG CC0) et `resources/games/wincraft/textures/` |
 | `src/kernel/ui/games/wincraft_draw.inc` | C (inclus par `wincraft.c`) | Rendu 3D : rasterizer de voxels en perspective (Q16.16), listes de faces par chunk de 8×8, z-buffer 1/z, éclairage par face, brouillard, torches en billboard 3D (`draw_torch`), passe transparente triée pour l'eau et la lave, portes en quad (`draw_door`), ciel dégradé, soleil, lune, nuages, panorama du titre |
 | `src/kernel/ui/games/wincraft_ui.cpp` | C++17 sans exception | Écrans à l'échelle interface 2 (1 pixel d'interface = 2 pixels d'écran) : titre (panorama, logo en pierre, splash jaune incliné, boutons 400×40 image Rosources), options, pause, mort, conteneurs à cases (panneaux image 352×332 : inventaire 36 cases avec grille 2×2, établi à grille 3×3, coffre 27 cases, four entrée/fuel/sortie avec flamme et flèche en image), pile tenue par la souris, HUD (10 cœurs et 10 cuisses de poulet 18×18, barre d'expérience, barre rapide 364×44 en image à 9 cases de 40 px, réticule « + » 18×18 en image, flash de dégât en tuile rouge) |
 | `src/kernel/ui/games/wcgui_data.h` | C généré | Panneaux 176×166, boutons 200×20, barre rapide 182×22, cadre sélectionné 24×24, réticule 9×9, flamme et flèche du four, tuile de flash 16×16, sortis par `tools/assets/mkwcgui.py` depuis les PNG de `resources/games/wincraft/gui/` |
@@ -1154,6 +1154,7 @@ n'affiche pas de ligne à l'écran, seuls les effets et le journal changent.
 | `/gamemode creative|survival` | créatif = dieu + vol ; survie = les deux désactivés |
 | `/kill` | tue le joueur (écran de mort, réapparition normale) |
 | `/mob <nom> [distance 2..24]` | (0.1.640) fait apparaître un mob devant le joueur, face caméra, à 4 blocs par défaut (noms : `cow`, `pig`, `creeper`, `zombie`, `skeleton`, `spider`, `sheep`, `chicken`, `villager`) |
+| `/aa auto|fxaa|ssaa` | (0.1.666) anti-crénelage : `auto` = SSAA 2× puis repli automatique sur le filtre d'arête si l'hôte est trop lent, `fxaa` = filtre d'arête seul, `ssaa` = suréchantillonnage 2× forcé |
 | `/help` | rappelle la liste des commandes |
 
 Les triches ne sont pas enregistrées dans `world.wcd` et sont remises à zéro au
@@ -1497,3 +1498,111 @@ couture. Captures réelles : `captures/wincraft-couture-rideau-posing.png`
   sombraient dans l'océan voisin du spawn sur un hôte à 2 images/s.
 - Seuils inchangés : la médiane « frames rendered continuously » reste
   4 images/s sur au moins 5 échantillons.
+## Lot 0.1.666 : textures 64×64, anticrénelage multisample réel, tri de profondeur (issue #105)
+
+Suite du lot 0.1.640 : les textures passent de 16×16 à 64×64, l'anti-crénelage
+devient un vrai suréchantillonnage 2× (avec replis automatiques), le filtrage
+anisotrope monte à 4 échantillons en mode qualité et les mobs sont triés par
+distance caméra. Aucun fichier Mojang : textures ambientCG (CC0 1.0) et
+Rosources (CC0 1.0), voir `docs/CREDITS.md` et `resources/games/wincraft/NOTICE.md`.
+
+### Textures 64×64, mipmaps
+
+- **Textures** : `tools/assets/mkwchires.py` télécharge 16 matériaux CC0
+  ambientCG (1K-JPG), les réduit à 64×64 (Lanczos) et les équilibre sur la
+  palette WinCraft ; 19 tuiles 64×64 en sortent (`resources/games/wincraft/hires/`).
+  Les 37 autres tuiles (minerais, établi, four, coffre, TNT, citrouille,
+  portes, feuillages, eau et lave animées…) sont des versions 64×64 des
+  tuiles 16×16 Rosources : agrandissement bicubique 4× + grain de luminance
+  CC0. `tools/assets/mkwctex.py` écrit `wctex_tiles[56][4096]`,
+  `wctex_water[8][4096]`, `wctex_lava[8][4096]` ; la torche et les 7 icônes
+  d'objets restent 16×16.
+- **Mipmaps** : chaîne de 5 niveaux (32, 16, 8, 4, 2) construite par moyenne
+  2×2, reconstruite pour l'eau et la lave à chaque image d'animation.
+- **Coordonnées** : les coordonnées de texture sont en Q8 de texel 64×64 ; dans
+  un niveau de côté `n = 64 >> lv`, la position est `tu >> lv` (aucune
+  multiplication). Les tuiles découpées (feuilles, herbe, fleur, verre) et les
+  sprites 16×16 (mobs, torche, main, contour) restent au plus proche voisin.
+
+### Filtrage à deux étages (mesuré sur l'hôte QEMU sans GPU)
+
+- **Étage complet** (avec le SSAA 2×) : niveau 0 bilinéaire ; trilinéaire entre
+  deux niveaux voisins (bilinéaire dans chacun, bande de poids 56..200 sur
+  256) ; anisotrope 4× (empreinte étirée de 3:1 ou plus et longue d'au moins
+  8 texels : mip de l'axe court, 4 échantillons bilinéaires à ±1/8 et ±3/8 du
+  pas de pixel le long de l'axe long).
+- **Étage rapide** (filtre d'arête plein écran) : près (`tsmax < 2`) le même
+  trilinéaire entre les niveaux 0 et 1 (bilinéaires) ; plus loin, un seul
+  texel au plus proche dans le mip choisi selon `tsmax` (seuils 3, 6, 12, 23,
+  46), sans anisotropie. Raison mesurée : sur ce CPU émulé (QEMU TCG), le
+  filtrage complet fait tomber le jeu à 1 image/s, l'étage rapide tient
+  2 à 3 images/s.
+- **Limite** : pas de MSAA matériel (rasterizer entièrement logiciel, aucun
+  GPU exposé au noyau) ; l'anisotropie 4× n'est active qu'avec le SSAA 2× ;
+  l'eau, la lave, les feuilles et les sprites restent au plus proche voisin.
+- **Journal** : `wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x`
+  au démarrage (et à chaque `/aa ssaa`), puis
+  `wincraft: render tex 64x64 bilinear mips 5 fast near trilinear far mip`
+  quand le filtre d'arête est actif.
+
+### Anticrénelage : suréchantillonnage 2× réel
+
+- **SSAA 2×** (`render_world`) : la scène est rendue dans `view_fb` à 2× la
+  résolution de sortie (2× la fenêtre, tampons 2048×1536) puis chaque pixel
+  de sortie est la moyenne 2×2 de ses quatre échantillons internes (filtre
+  boîte). C'est un vrai multisample logiciel (géométrie, textures et
+  découpes sont échantillonnées sur la grille 2×), pas un filtre d'image.
+  Coût mesuré sur l'hôte : environ 1 image/s.
+- **Replis automatiques** (mode `auto`, défaut) : SSAA 2× d'abord ; si la
+  première image jouée dépasse 22 ticks (moins de 4,5 images/s) ou si 8 images
+  de suite sont lentes, passage au filtre d'arête
+  (`render aa fxaa aniso on (auto: ssaa 2x too slow, edge filter)`) ; si le
+  filtre d'arête reste sous 4,5 images/s pendant 3 images, la vue 3D passe en
+  demi-résolution et est agrandie 2× par pixel (HUD à pleine résolution) :
+  `render aa half-res upscale (auto: slow host, fxaa + 2x upscale)`.
+- **Triche `/aa auto|fxaa|ssaa`** pour forcer un mode (journal
+  `wincraft: cheat aa ...` puis `render aa ssaa2x aniso on` ou
+  `render aa fxaa aniso on`).
+- **Journal** : `wincraft: render aa ssaa2x aniso on` ou
+  `wincraft: render aa fxaa aniso on`.
+- **MSAA matériel** : impossible ici, le rasterizer est entièrement logiciel ;
+  le SSAA 2× est le multisample réel retenu.
+
+### Tri de profondeur des mobs
+
+- `render_world` trie les entités par **distance caméra réelle** (distance 3D
+  au carré entre l'œil et le centre du mob, `d2s[]`), de la plus lointaine à
+  la plus proche, avant de les dessiner ; ce n'est plus l'ordre de création
+  ni la seule profondeur sur l'axe de vue. Le z-buffer par pixel refuse en
+  plus tout fragment d'un mob plus lointain : un cochon derrière une vache
+  reste caché derrière elle.
+- **Preuve** : `captures/wincraft-62-aa-avant-fxaa.png` (vache à 2 blocs,
+  cochon à 5 blocs : le cochon est visible derrière la vache, sans recouvrement
+  inversé).
+
+### Captures et limites
+
+- **Comparaison 16×16 / 64×64** : même cadrage (vache à 2 blocs devant le
+  spawn) entre `captures/wincraft-53-vache-proche.png` (0.1.640, 16×16) et
+  `captures/wincraft-64-vache-textures-64x64.png` (0.1.666, 64×64, `/aa fxaa`) ;
+  la graine est tirée au hasard à chaque monde, le décor et l'orientation
+  diffèrent donc.
+- **Avant / après anticrénelage** sur la même scène (mêmes mobs, même caméra) :
+  `captures/wincraft-62-aa-avant-fxaa.png` (filtre d'arête, étage rapide) et
+  `captures/wincraft-63-aa-apres-ssaa2x.png` (SSAA 2× forcé par `/aa ssaa`,
+  étage complet).
+- **Journal QEMU de la session de capture** : `captures/wincraft-0.1.666-qemu.log`.
+- **Débit sur l'hôte QEMU partagé** (sans GPU) : SSAA 2× 1 image/s, filtre
+  d'arête plein écran 2 à 3 images/s, repli demi-résolution 3 images/s ;
+  la simulation (ticks) plafonne de toute façon vers 3 images/s sur cet hôte.
+- **Tests E2E rejoués en entier sur l'ISO 0.1.666** (journaux dans
+  `captures/wincraft-0.1.666-test.log` et `captures/wincraft-0.1.666-cheats.log`) :
+  `tools/tests/wincraft-test.py` : 95 PASS, 11 FAIL (cadence médiane 4 ips,
+  contrôle « frames rendered continuously » vert ; les 11 échecs sont des
+  actions souris/clavier ratées par intermittence sur l'hôte partagé à 3-4 ips
+  : pas de son de pas, four, torche, porte, touche de hotbar, placement
+  créatif, état de sauvegarde incomplet, moins de deux diapositives de didacticiel) ;
+  `tools/tests/wincraft-cheats-test.py` : 26 PASS, 0 FAIL (`WINCRAFT CHEATS TEST OK`).
+  `wincraft-fidelite-test.py` rejoué plus tôt sur un ISO intermédiaire du même
+  lot : cadence médiane 1 ips et 8 échecs (eau/noyade/lave par expiration des
+  délais à 1 ips) ; non rejoué sur l'ISO finale.

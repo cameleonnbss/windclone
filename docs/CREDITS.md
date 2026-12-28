@@ -45,3 +45,31 @@
   racines existante ; aucune racine ni code propriétaire ajouté.
 - Captures `captures/cmd-lot14a.png` à `captures/cmd-lot14e.png` : copies
   d'écran réelles de QEMU sur l'ISO WindClone 0.1.663.
+
+## Lot WinCraft 0.1.666 (issue #105) — textures 64x64, MSAA logiciel, tri de profondeur
+
+- **Textures 64x64 des blocs naturels** : cartes de couleur 1K de materiaux
+  **ambientCG** (https://ambientcg.com), licence **CC0 1.0 Universal**
+  (`resources/games/wincraft/LICENCE-ambientCG.txt`). Materiaux utilises
+  (https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip) : Grass001 (herbe,
+  cote herbe), Ground037 (terre), Rock030 (pierre, gres), PavingStones138
+  (cobblestone, cobblestone moussu), Ground054 (sable, gres du dessus),
+  Gravel041 (gravier), Bark016/Bark014/Bark012 (chene, bouleau, sapin et
+  acacia), Planks040 (planches), Bricks105 (briques), Snow010A (neige),
+  Ice003 (glace), Fabric087 (laine blanche). `tools/assets/mkwchires.py`
+  telecharge ces materiaux, les reduit a 64x64 (Lanczos), equilibre les
+  couleurs sur la palette WinCraft et ecrit `resources/games/wincraft/hires/*.png`
+  (provenance complete dans `hires/SOURCES.txt`). Rien n'est redessine.
+- **Autres blocs (minerais, etabli, four, coffre, TNT, citrouille, portes,
+  feuillages, eau, lave...)** : versions 64x64 des tuiles 16x16 du pack
+  **Rosources** (Richie Bendall, CC0 1.0, deja credite depuis 0.1.621,
+  `resources/games/wincraft/LICENCE-Rosources.txt`) : agrandissement
+  bicubique 4x + grain de luminance issu des cartes CC0 ambientCG, puis
+  tableaux C `wctex_tiles`/`wctex_water`/`wctex_lava` par
+  `tools/assets/mkwctex.py`. La torche et les icones d'objets restent 16x16.
+- Aucun fichier Mojang ni aucune texture proprietaire n'a ete ajoute.
+- Captures `captures/wincraft-62-aa-avant-fxaa.png` (cochon derriere la vache,
+  filtre d'arete), `captures/wincraft-63-aa-apres-ssaa2x.png` (meme scene,
+  SSAA 2x), `captures/wincraft-64-vache-textures-64x64.png` (vache a 2 blocs,
+  64x64) et journal `captures/wincraft-0.1.666-qemu.log` : copies d'ecran et
+  journal reels de QEMU sur l'ISO WindClone 0.1.666 (`wincraft-fidelite-shots.py`).

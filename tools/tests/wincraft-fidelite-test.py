@@ -142,8 +142,8 @@ def run(proc):
     m.shot("/tmp/wc-fid-title.ppm")
     m.click(512, 333)  # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 30)
-    check(r"wincraft: render native filter bilinear mips 3", "renderer line")
-    check(r"wincraft: render aa fxaa aniso on", "renderer: edge anti-aliasing and anisotropic filtering", 5)
+    check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, 5 mips, trilinear, 4x anisotropic")
+    check(r"wincraft: render aa (?:ssaa2x|fxaa) aniso on", "renderer: anti-aliasing active (2x SSAA, or edge filter on a slow host)", 5)
     for line, label in [
         (r"wincraft: mobdef cow hp=10 hostile=0 model=3d tex=16x16", "cow: 3D model, 16x16 face textures"),
         (r"wincraft: mobdef pig hp=10 hostile=0 model=3d tex=16x16", "pig: 3D model"),

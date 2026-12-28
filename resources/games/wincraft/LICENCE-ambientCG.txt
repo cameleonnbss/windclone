@@ -1,0 +1,19 @@
+ambientCG — licence CC0 1.0 Universal (domaine public)
+
+Les textures 64x64 de resources/games/wincraft/hires/ sont derivees des
+cartes de couleur 1K des materiaux ambientCG listes dans SOURCES.txt
+(https://ambientcg.com). Tous les assets ambientCG sont publies sous
+CC0 1.0 Universal (Public Domain Dedication).
+
+Texte de la licence : https://creativecommons.org/publicdomain/zero/1.0/
+Page licence ambientCG : https://ambientcg.com/license
+
+CC0 1.0 Universal (resume) :
+L'auteur a abandonne tous ses droits sur l'oeuvre dans la mesure permise
+par la loi, y compris les droits de reproduction, de distribution, de
+communication au public et d'adaptation, et renonce a faire valoir des
+droits voisins. L'oeuvre peut etre copiee, modifiee, distribuee et
+exploitee, y compris commercialement, sans autorisation ni attribution.
+
+Aucun fichier de Mojang ni aucune texture proprietaire n'est inclus :
+seules les cartes de couleur CC0 d'ambientCG sont utilisees.

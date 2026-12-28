@@ -876,12 +876,14 @@ static void light_sample(int x, int y, int z, int *lr, int *lg, int *lb)
     *lr = r; *lg = g; *lb = b;
 }
 
-/* ---- textures (baked from the Rosources pack, see wctex_data.h) -------- */
-static uint32_t tex_atlas[TEX_COUNT][256];
-static uint32_t torch_anim[4][256];    /* torch sprite, 4 flame frames (0 = transparent) */
-static uint32_t water_anim[8][256];    /* water tiles, 8 scrolling frames */
-static uint32_t lava_anim[8][256];     /* lava tiles, 8 flowing frames */
-static uint32_t item_tex[8][256];      /* 0 = transparent */
+/* ---- textures (baked from the CC0 packs, see wctex_data.h) ------------- */
+#define TEX_SIZE 64                    /* block tiles, water and lava: 64x64 */
+#define TEX_TEXELS (TEX_SIZE * TEX_SIZE)
+static uint32_t tex_atlas[TEX_COUNT][TEX_TEXELS];
+static uint32_t torch_anim[4][256];    /* torch sprite 16x16, 4 flame frames (0 = transparent) */
+static uint32_t water_anim[8][TEX_TEXELS];    /* water tiles, 8 scrolling frames */
+static uint32_t lava_anim[8][TEX_TEXELS];     /* lava tiles, 8 flowing frames */
+static uint32_t item_tex[8][256];      /* 16x16 item icons, 0 = transparent */
 static uint32_t title_bg[256 * 256];
 /* Title panorama: the four side faces of the Rosources panorama, joined into
  * a 1024x256 RGB565 strip by tools/assets/mkwcpano.py (wcpano_data.h). */
@@ -904,14 +906,17 @@ typedef char wc_tex_count_check[(WCTEX_TILE_COUNT == TEX_COUNT) ? 1 : -1];
 typedef char wc_item_count_check[(WCTEX_ITEM_COUNT == WC_ITEM_COUNT - WC_BLOCK_COUNT) ? 1 : -1];
 static int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
-/* Mip chain of every tile: level 1 is 8x8, level 2 4x4, level 3 2x2, each
- * texel the average of the 2x2 texels above it. Built once with the atlas,
- * and rebuilt for water and lava when their animation frame changes; the
- * rasterizer picks the level from the screen-space texel step and filters
- * bilinearly inside it (see raster_tri). */
-static uint32_t tex_m1[TEX_COUNT][64];
-static uint32_t tex_m2[TEX_COUNT][16];
-static uint32_t tex_m3[TEX_COUNT][4];
+/* Mip chain of every 64x64 tile: level 1 is 32x32, level 2 16x16, level 3
+ * 8x8, level 4 4x4, level 5 2x2, each texel the average of the 2x2 texels
+ * above it. Built once with the atlas, and rebuilt for water and lava when
+ * their animation frame changes; the rasterizer picks the levels from the
+ * screen-space texel footprint, filters bilinearly inside each level and
+ * blends the two neighbouring levels (trilinear, see raster_tri). */
+static uint32_t tex_m1[TEX_COUNT][TEX_TEXELS / 4];
+static uint32_t tex_m2[TEX_COUNT][TEX_TEXELS / 16];
+static uint32_t tex_m3[TEX_COUNT][TEX_TEXELS / 64];
+static uint32_t tex_m4[TEX_COUNT][TEX_TEXELS / 256];
+static uint32_t tex_m5[TEX_COUNT][TEX_TEXELS / 1024];
 static uint32_t tex_avg2(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
 {
     int r = (((int)((a >> 16) & 255) + (int)((b >> 16) & 255) +
@@ -922,74 +927,100 @@ static uint32_t tex_avg2(uint32_t a, uint32_t b, uint32_t c, uint32_t d)
                (int)(c & 255) + (int)(d & 255)) >> 2);
     return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)bl;
 }
+static void tex_half(const uint32_t *src, uint32_t *dst, int n)
+{
+    /* n = width of the source level; the destination is (n/2) x (n/2) */
+    int h = n >> 1;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < h; x++)
+            dst[y * h + x] = tex_avg2(src[(y * 2) * n + x * 2], src[(y * 2) * n + x * 2 + 1],
+                                      src[(y * 2 + 1) * n + x * 2], src[(y * 2 + 1) * n + x * 2 + 1]);
+}
 static void tex_mip_build(int t)
 {
-    const uint32_t *s0 = tex_atlas[t];
-    for (int y = 0; y < 8; y++)
-        for (int x = 0; x < 8; x++)
-            tex_m1[t][y * 8 + x] = tex_avg2(s0[(y * 2) * 16 + x * 2], s0[(y * 2) * 16 + x * 2 + 1],
-                                            s0[(y * 2 + 1) * 16 + x * 2], s0[(y * 2 + 1) * 16 + x * 2 + 1]);
-    for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++)
-            tex_m2[t][y * 4 + x] = tex_avg2(tex_m1[t][(y * 2) * 8 + x * 2], tex_m1[t][(y * 2) * 8 + x * 2 + 1],
-                                            tex_m1[t][(y * 2 + 1) * 8 + x * 2], tex_m1[t][(y * 2 + 1) * 8 + x * 2 + 1]);
-    for (int y = 0; y < 2; y++)
-        for (int x = 0; x < 2; x++)
-            tex_m3[t][y * 2 + x] = tex_avg2(tex_m2[t][(y * 2) * 4 + x * 2], tex_m2[t][(y * 2) * 4 + x * 2 + 1],
-                                            tex_m2[t][(y * 2 + 1) * 4 + x * 2], tex_m2[t][(y * 2 + 1) * 4 + x * 2 + 1]);
+    tex_half(tex_atlas[t], tex_m1[t], 64);
+    tex_half(tex_m1[t], tex_m2[t], 32);
+    tex_half(tex_m2[t], tex_m3[t], 16);
+    tex_half(tex_m3[t], tex_m4[t], 8);
+    tex_half(tex_m4[t], tex_m5[t], 4);
 }
 static void tex_mips_build(void)
 {
     for (int t = 0; t < TEX_COUNT; t++) tex_mip_build(t);
 }
 
+/* Anti-aliasing: aa_mode 0 = auto (2x SSAA, automatic fallback to the edge
+ * filter when frames are slower than 4.5 fps), 1 = edge filter (FXAA-like),
+ * 2 = 2x SSAA. aa_ssaa is the mode the renderer uses right now. */
+static int aa_mode, aa_forced, aa_ssaa = 1, aa_probe, aa_slow, aa_half;
+/* texture filter tier: SSAA 2x gets the full trilinear + 4x anisotropic
+ * filter, the edge-filter path gets the fast tier (see wincraft_draw.inc) */
+static void tex_log(int ssaa)
+{
+    serial_write(ssaa ? "wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x\n"
+                      : "wincraft: render tex 64x64 bilinear mips 5 fast near trilinear far mip\n");
+}
+static void aa_log(int ssaa)
+{
+    serial_write(ssaa ? "wincraft: render aa ssaa2x aniso on\n"
+                      : "wincraft: render aa fxaa aniso on\n");
+}
+
 static void gen_textures(void)
 {
     for (int t = 0; t < TEX_COUNT; t++)
-        for (int i = 0; i < 256; i++) tex_atlas[t][i] = wctex_tiles[t][i];
+        for (int i = 0; i < TEX_TEXELS; i++) tex_atlas[t][i] = wctex_tiles[t][i];
     for (int f = 0; f < 8; f++)
-        for (int i = 0; i < 256; i++) {
+        for (int i = 0; i < TEX_TEXELS; i++) {
             water_anim[f][i] = wctex_water[f][i];
             lava_anim[f][i] = wctex_lava[f][i];
         }
     for (int f = 0; f < 4; f++)
         for (int i = 0; i < 256; i++) torch_anim[f][i] = wctex_torch[i];
-    for (int i = 0; i < 256; i++) {
+    for (int i = 0; i < TEX_TEXELS; i++) {
         tex_atlas[T_WATER][i] = water_anim[0][i];
         tex_atlas[T_LAVA][i] = lava_anim[0][i];
-        tex_atlas[T_TORCH][i] = torch_anim[0][i];
     }
+    for (int i = 0; i < 256; i++) tex_atlas[T_TORCH][i] = torch_anim[0][i];
     for (int it = 0; it < 8; it++)
         for (int i = 0; i < 256; i++)
             item_tex[it][i] = it < WCTEX_ITEM_COUNT ? wctex_items[it][i] : 0;
 
-    /* title background: 16x16 tiles of dirt, slightly dark, cached 256x256 */
-    for (int ty = 0; ty < 16; ty++)
-        for (int tx = 0; tx < 16; tx++)
-            for (int y = 0; y < 16; y++)
-                for (int x = 0; x < 16; x++) {
-                    uint32_t c = tex_atlas[T_DIRT][y * 16 + x];
+    /* title background: 64x64 tiles of dirt, slightly dark, cached 256x256 */
+    for (int ty = 0; ty < 4; ty++)
+        for (int tx = 0; tx < 4; tx++)
+            for (int y = 0; y < TEX_SIZE; y++)
+                for (int x = 0; x < TEX_SIZE; x++) {
+                    uint32_t c = tex_atlas[T_DIRT][y * TEX_SIZE + x];
                     int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
-                    int sh = 70 + (ty * 6);
+                    int sh = 80 + (ty * 16);
                     if (sh > 160) sh = 160;
                     r = r * sh / 255; g = g * sh / 255; b = b * sh / 255;
-                    title_bg[(ty * 16 + y) * 256 + tx * 16 + x] =
+                    title_bg[(ty * TEX_SIZE + y) * 256 + tx * TEX_SIZE + x] =
                         ((uint32_t)r << 16) | ((uint32_t)g << 8) | ((uint32_t)b);
                 }
     tex_mips_build();
-    serial_write("wincraft: render native filter bilinear mips 3\n");
-    serial_write("wincraft: render aa fxaa aniso on\n");
+    serial_write("wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x\n");
+    /* anti-aliasing: auto starts in 2x supersampling and drops to the edge
+     * filter if the host cannot keep it fast (see wincraft_frame) */
+    aa_ssaa = aa_forced != 1;
+    aa_probe = 0;
+    aa_slow = 0;
+    aa_half = 0;
+    aa_log(aa_ssaa);
 }
 
 /* rendered frame (see wincraft_draw.inc) */
-#define MAX_RW 1024                /* rendered frame, 1 pixel per window pixel */
-#define MAX_RH 768
+#define MAX_RW 2048                /* internal frame: up to 2x the output size */
+#define MAX_RH 1536
+#define MAX_OW 1024                /* output frame (blitted 1:1) */
+#define MAX_OH 768
 static uint32_t view_fb[MAX_RW * MAX_RH];
 static uint32_t view_zb[MAX_RW * MAX_RH];   /* 1/z in Q16 (0 = sky) */
 static uint32_t view_lzb[MAX_RW * MAX_RH];  /* z of the nearest blended liquid (0 = none) */
-static uint32_t view_out[MAX_RW * MAX_RH];  /* anti-aliased frame that is blitted */
+static uint32_t view_out[MAX_OW * MAX_OH];  /* anti-aliased frame that is blitted */
 static int view_w, view_h;      /* output size (blitted 1:1) */
-static int view_rw, view_rh;    /* rendered size (rasterizer bounds) */
+static int view_rw, view_rh;    /* rendered size (rasterizer bounds; 2x in SSAA) */
 static int view_valid;
 /* sun / moon frame and per-row sky helpers (computed by compute_sky) */
 static fix sun_ax, sun_ay, sun_az, sun_bx, sun_by, sun_bz;
@@ -1059,13 +1090,13 @@ void wincraft_draw_gui_bg(int x, int y, int w, int h)
     }
 }
 
-static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int transparent_zero)
+static void draw_scaled_tex(const uint32_t *tex, int tw, int x, int y, int sz, int transparent_zero)
 {
     if (sz < 1) sz = 1;
     for (int dy = 0; dy < sz; dy++) {
-        int sy = dy * 16 / sz;
+        int sy = dy * tw / sz;
         for (int dx = 0; dx < sz; dx++) {
-            uint32_t c = tex[sy * 16 + dx * 16 / sz];
+            uint32_t c = tex[sy * tw + dx * tw / sz];
             if (transparent_zero && c == 0) continue;
             gfx_pixel(x + dx, y + dy, c);
         }
@@ -1100,7 +1131,7 @@ static int block_is_cube(int item)
 
 static void iso_texel(uint32_t *dst, int x, int y, const uint32_t *tex, int tx, int ty, int shade)
 {
-    uint32_t c = tex[ty * 16 + tx];
+    uint32_t c = tex[ty * TEX_SIZE + tx];
     if (c == 0) return;
     int r = ((int)((c >> 16) & 255) * shade) >> 8;
     int g = ((int)((c >> 8) & 255) * shade) >> 8;
@@ -1119,9 +1150,9 @@ static void build_block_cube_icon(uint32_t *dst, int item)
             int dx2 = cx2 - 32, dy2 = cy2;
             int un = 15 * dy2 + 8 * dx2, vn = 15 * dy2 - 8 * dx2;
             if (un >= 0 && un <= 480 && vn >= 0 && vn <= 480) {
-                int tx = un * 16 / 482, ty = vn * 16 / 482;
-                if (tx > 15) tx = 15;
-                if (ty > 15) ty = 15;
+                int tx = un * TEX_SIZE / 482, ty = vn * TEX_SIZE / 482;
+                if (tx > TEX_SIZE - 1) tx = TEX_SIZE - 1;
+                if (ty > TEX_SIZE - 1) ty = TEX_SIZE - 1;
                 iso_texel(dst, x, y, tt, tx, ty, 256);
                 continue;
             }
@@ -1129,9 +1160,9 @@ static void build_block_cube_icon(uint32_t *dst, int item)
             dx2 = cx2 - 2; dy2 = cy2 - 16;
             un = 15 * dx2; vn = 15 * dy2 - 8 * dx2;
             if (un >= 0 && un <= 450 && vn >= 0 && vn <= 450) {
-                int tx = un * 16 / 452, ty = vn * 16 / 452;
-                if (tx > 15) tx = 15;
-                if (ty > 15) ty = 15;
+                int tx = un * TEX_SIZE / 452, ty = vn * TEX_SIZE / 452;
+                if (tx > TEX_SIZE - 1) tx = TEX_SIZE - 1;
+                if (ty > TEX_SIZE - 1) ty = TEX_SIZE - 1;
                 iso_texel(dst, x, y, ts, tx, ty, 220);
                 continue;
             }
@@ -1139,9 +1170,9 @@ static void build_block_cube_icon(uint32_t *dst, int item)
             dx2 = cx2 - 32; dy2 = cy2 - 32;
             un = 15 * dx2; vn = 15 * dy2 + 8 * dx2;
             if (un >= 0 && un <= 450 && vn >= 0 && vn <= 450) {
-                int tx = un * 16 / 452, ty = vn * 16 / 452;
-                if (tx > 15) tx = 15;
-                if (ty > 15) ty = 15;
+                int tx = un * TEX_SIZE / 452, ty = vn * TEX_SIZE / 452;
+                if (tx > TEX_SIZE - 1) tx = TEX_SIZE - 1;
+                if (ty > TEX_SIZE - 1) ty = TEX_SIZE - 1;
                 iso_texel(dst, x, y, ts, tx, ty, 158);
             }
         }
@@ -1156,17 +1187,29 @@ static void build_icon32(int item)
         icon32_ok[item] = 1;
         return;
     }
-    const uint32_t *tex = item < WC_BLOCK_COUNT ? tex_atlas[bdef[item].side]
-                                                : item_tex[item - WC_I_STICK];
-    for (int ty = 0; ty < 16; ty++)
-        for (int tx = 0; tx < 16; tx++) {
-            uint32_t c = tex[ty * 16 + tx];
-            if (c == 0) continue;
-            dst[(ty * 2) * 32 + tx * 2] = c;
-            dst[(ty * 2) * 32 + tx * 2 + 1] = c;
-            dst[(ty * 2 + 1) * 32 + tx * 2] = c;
-            dst[(ty * 2 + 1) * 32 + tx * 2 + 1] = c;
-        }
+    if (item < WC_BLOCK_COUNT) {
+        const uint32_t *tex = tex_atlas[bdef[item].side];
+        for (int ty = 0; ty < 16; ty++)
+            for (int tx = 0; tx < 16; tx++) {
+                uint32_t c = tex[(ty * TEX_SIZE / 16) * TEX_SIZE + tx * TEX_SIZE / 16];
+                if (c == 0) continue;
+                dst[(ty * 2) * 32 + tx * 2] = c;
+                dst[(ty * 2) * 32 + tx * 2 + 1] = c;
+                dst[(ty * 2 + 1) * 32 + tx * 2] = c;
+                dst[(ty * 2 + 1) * 32 + tx * 2 + 1] = c;
+            }
+    } else {
+        const uint32_t *tex = item_tex[item - WC_I_STICK];
+        for (int ty = 0; ty < 16; ty++)
+            for (int tx = 0; tx < 16; tx++) {
+                uint32_t c = tex[ty * 16 + tx];
+                if (c == 0) continue;
+                dst[(ty * 2) * 32 + tx * 2] = c;
+                dst[(ty * 2) * 32 + tx * 2 + 1] = c;
+                dst[(ty * 2 + 1) * 32 + tx * 2] = c;
+                dst[(ty * 2 + 1) * 32 + tx * 2 + 1] = c;
+            }
+    }
     icon32_ok[item] = 1;
 }
 
@@ -1180,13 +1223,13 @@ void wincraft_draw_item_icon(int item, int x, int y, int sz)
     }
     if (item < WC_BLOCK_COUNT) {
         int t = bdef[item].side;
-        draw_scaled_tex(tex_atlas[t], x, y, sz, 1);
+        draw_scaled_tex(tex_atlas[t], TEX_SIZE, x, y, sz, 1);
         for (int i = 0; i < sz; i++) {
-            uint32_t c = tex_atlas[t][(i * 16 / sz) * 16];
+            uint32_t c = tex_atlas[t][(i * TEX_SIZE / sz) * TEX_SIZE];
             gfx_pixel(x, y + i, c & 0xFEFEFE);
         }
     } else {
-        draw_scaled_tex(item_tex[item - WC_I_STICK], x, y, sz, 1);
+        draw_scaled_tex(item_tex[item - WC_I_STICK], 16, x, y, sz, 1);
     }
 }
 
@@ -3084,10 +3127,10 @@ static void cube_face_runs(int cx, const uint32_t *tex, int y, int xa, int xb,
     for (int X = xa; X <= xb; X++, u += du, v += dv) {
         int tu = u >> 16, tv = v >> 16;      /* u,v are Q8 of 1/256 texel */
         if (tu < 0) tu = 0;
-        if (tu > 15) tu = 15;
+        if (tu > TEX_SIZE - 1) tu = TEX_SIZE - 1;
         if (tv < 0) tv = 0;
-        if (tv > 15) tv = 15;
-        uint32_t t = tex[tv * 16 + tu];
+        if (tv > TEX_SIZE - 1) tv = TEX_SIZE - 1;
+        uint32_t t = tex[tv * TEX_SIZE + tu];
         int r = (int)(((t >> 16) & 255) * shade) >> 8;
         int g = (int)(((t >> 8) & 255) * shade) >> 8;
         int b = (int)((t & 255) * shade) >> 8;
@@ -3103,8 +3146,8 @@ static void draw_held_cube(int cx, int cy, int s, int tile_top, int tile_side)
 {
     const uint32_t *tt = tex_atlas[tile_top];
     const uint32_t *ts = tex_atlas[tile_side];
-    /* 16 texels across s pixels = 4096/s per pixel; Q8 keeps the steps exact */
-    int q = (4096 << 8) / s;
+    /* TEX_SIZE texels across s pixels; Q8 keeps the steps exact */
+    int q = (TEX_SIZE * 256 << 8) / s;
     int half = q / 2;
     /* top face: a = (2Y+X)/(2s), b = (2Y-X)/(2s) */
     for (int Y = 0; Y <= s; Y++) {
@@ -3339,6 +3382,16 @@ static void apply_cheat_line(const char *line)
         serial_write_dec((uint64_t)c.count);
         serial_write("\n");
         break;
+    case WC_CHEAT_AA:
+        aa_mode = c.a;
+        aa_ssaa = c.a != 1;
+        aa_probe = 0; aa_slow = 0; aa_half = 0;
+        serial_write("wincraft: cheat aa ");
+        serial_write(c.a == 0 ? "auto\n" : c.a == 1 ? "fxaa\n" : "ssaa\n");
+        aa_log(aa_ssaa);
+        tex_log(aa_ssaa);
+        view_valid = 0;
+        break;
     case WC_CHEAT_KILL:
         health = 0; hurt_flash = 0;
         g_state = WC_SC_DEAD; wcui_set_screen(WC_SC_DEAD);
@@ -3346,7 +3399,7 @@ static void apply_cheat_line(const char *line)
         serial_write("wincraft: cheat kill\n");
         break;
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|kill\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill\n");
         break;
     default:
         break;
@@ -3900,7 +3953,8 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     }
     uint64_t now = timer_ticks();
     if (now == last_frame_tick) return 0;
-    int steps = (int)(now - last_frame_tick);
+    int raw_steps = (int)(now - last_frame_tick);
+    int steps = raw_steps;
     last_frame_tick = now;
     if (steps > 10) steps = 10;     /* keep real time down to 10 fps (slow VM host) */
     fix dt = (fix)(steps * 655);   /* 0.01 s per tick of the 100 Hz PIT */
@@ -3939,6 +3993,29 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     else mine_prog = 0;
     render_world(ww, wh);
     music_update();
+    /* auto anti-aliasing: while 2x SSAA is active, a frame slower than 22
+     * ticks (under 4.5 fps) counts as slow; the first slow frame after the
+     * world starts, or 8 slow frames in a row later, drops to the edge
+     * filter so the game stays playable on a slow machine */
+    if (aa_mode == 0 && aa_ssaa) {
+        aa_probe++;
+        if (raw_steps > 22) aa_slow++; else aa_slow = 0;
+        if ((aa_probe <= 3 && aa_slow >= 1) || aa_slow >= 8) {
+            aa_ssaa = 0; aa_slow = 0; aa_probe = 100;
+            serial_write("wincraft: render aa fxaa aniso on (auto: ssaa 2x too slow, edge filter)\n");
+            tex_log(0);
+            view_valid = 0;
+        }
+    } else if (aa_mode == 0 && !aa_half) {
+        /* still under 4.5 fps with the edge filter: drop the 3D view to half
+         * resolution and upscale it 2x (the HUD stays at full resolution) */
+        if (raw_steps > 22) aa_slow++; else aa_slow = 0;
+        if (aa_slow >= 3) {
+            aa_half = 1; aa_slow = 0;
+            serial_write("wincraft: render aa half-res upscale (auto: slow host, fxaa + 2x upscale)\n");
+            view_valid = 0;
+        }
+    }
     /* frame rate witness: one line per second */
     fps_frames++;
     if (now - fps_start_tick >= 100) {

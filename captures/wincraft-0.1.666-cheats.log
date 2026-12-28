@@ -1,0 +1,28 @@
+PASS: WinCraft opens from the desktop icon
+PASS: title screen ready
+PASS: Solo generates a world
+PASS: /mob cow 2 spawns a cow 2 blocks ahead
+PASS: the cow spawn is logged
+PASS: T opens the cheat prompt
+PASS: /give diamond 5 adds 5 diamond ore
+PASS: /time set night sets 13000 and night
+PASS: /heal restores health and hunger
+PASS: /seed reports the world seed
+PASS: /god enables god mode
+PASS: /god toggles god mode off
+PASS: /fly enables flying
+PASS: /gamemode c sets creative
+PASS: /gamemode survival sets survival
+PASS: /tp teleports the player
+PASS: /aa fxaa switches to the edge anti-aliasing filter
+PASS: the edge filter is announced
+PASS: /aa ssaa switches to 2x supersampling
+PASS: 2x supersampling is announced
+PASS: /aa auto returns to automatic anti-aliasing
+PASS: /help lists the commands
+PASS: unknown item is refused
+PASS: unknown command is refused
+PASS: /time set day returns to daylight
+PASS: /kill kills the player
+WINCRAFT CHEATS TEST OK
+exit=0

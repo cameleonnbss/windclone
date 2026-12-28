@@ -7,8 +7,8 @@
  *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
  *   /mob <name> [dist]           /kill
- *   /liquid water|lava col|row <n>  (springs along a column or row of the window)
- *   /help
+ *   /aa auto|fxaa|ssaa           /liquid water|lava col|row <n>
+ *   /help                        (springs along a column or row of the window)
  *
  * No allocation, no libc. SPDX-License-Identifier: MIT
  */
@@ -29,6 +29,7 @@ enum {
     WC_CHEAT_FLY,
     WC_CHEAT_GAMEMODE,
     WC_CHEAT_MOB,
+    WC_CHEAT_AA,
     WC_CHEAT_KILL,
     WC_CHEAT_LIQUID,
     WC_CHEAT_HELP
@@ -235,6 +236,15 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         if (wc_cheat_tok(line, &pos, t2, sizeof t2)) {
             if (!wc_cheat_int(t2, &out->count) || out->count < 2 || out->count > 24) return 2;
         }
+        return 0;
+    }
+    if (cmd[0] == 'a' && cmd[1] == 'a' && cmd[2] == 0) {
+        out->kind = WC_CHEAT_AA;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (t1[0] == 'a' && t1[1] == 'u' && t1[2] == 't' && t1[3] == 'o' && t1[4] == 0) out->a = 0;
+        else if (t1[0] == 'f' && t1[1] == 'x' && t1[2] == 'a' && t1[3] == 'a' && t1[4] == 0) out->a = 1;
+        else if (t1[0] == 's' && t1[1] == 's' && t1[2] == 'a' && t1[3] == 'a' && t1[4] == 0) out->a = 2;
+        else return 2;
         return 0;
     }
     if (cmd[0] == 'k' && cmd[1] == 'i' && cmd[2] == 'l' && cmd[3] == 'l' && cmd[4] == 0) {

@@ -291,7 +291,7 @@ def run(proc):
             fail("seed %d is not the dense-tree seed: trees %r (4 kinds and 60+ trees expected)"
                  % (DENSE_SEED, tc))
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
-    check(r"wincraft: render native filter bilinear mips 3", "renderer: native resolution, bilinear filter, mipmaps 3 levels", 5, 0)
+    check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, bilinear filter, 5 mip levels, trilinear, 4x anisotropic", 5, 0)
     # ---- mobs: 3D box models from the CC0 Rosources skins, health, zombie --
     for line, label in [
         (r"wincraft: mobdef pig hp=10 hostile=0 model=3d tex=16x16", "pig: 3D model from CC0 skin texels, 10 health, passive"),
