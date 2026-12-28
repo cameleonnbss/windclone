@@ -515,6 +515,30 @@
 #define WIN32_API_RtlUnwind    440  /* kernel32 */
 #define WIN32_API_RtlUnwindEx  441  /* kernel32 */
 
-#define WIN32_API_COUNT 441
+/* --- lot jeux/exe 0.1.709 : DirectInput8 clavier/souris -------------- */
+#define WIN32_API_DirectInput8Create          442 /* dinput8 */
+#define WIN32_API_DInput8_QueryInterface      443 /* dinput8 */
+#define WIN32_API_DInput8_AddRef              444 /* dinput8 */
+#define WIN32_API_DInput8_Release             445 /* dinput8 */
+#define WIN32_API_DInput8_CreateDevice        446 /* dinput8 */
+#define WIN32_API_DInput8_EnumDevices         447 /* dinput8 */
+#define WIN32_API_DInputDevice_QueryInterface 448 /* dinput8 */
+#define WIN32_API_DInputDevice_AddRef         449 /* dinput8 */
+#define WIN32_API_DInputDevice_Release        450 /* dinput8 */
+#define WIN32_API_DInputDevice_GetCapabilities 451 /* dinput8 */
+#define WIN32_API_DInputDevice_GetDeviceState 452 /* dinput8 */
+#define WIN32_API_DInputDevice_GetDeviceData  453 /* dinput8 */
+#define WIN32_API_DInputDevice_SetDataFormat  454 /* dinput8 */
+#define WIN32_API_DInputDevice_SetCooperativeLevel 455 /* dinput8 */
+#define WIN32_API_DInputDevice_Acquire        456 /* dinput8 */
+#define WIN32_API_DInputDevice_Unacquire      457 /* dinput8 */
+#define WIN32_API_DInputDevice_Poll           458 /* dinput8 */
+#define WIN32_API_DInputDevice_GetProperty    459 /* dinput8 */
+#define WIN32_API_DInputDevice_SetProperty    460 /* dinput8 */
+#define WIN32_API_DInputDevice_EnumObjects    461 /* dinput8 */
+#define WIN32_API_DInputDevice_GetDeviceInfo  462 /* dinput8 */
+#define WIN32_API_DInputDevice_GetObjectInfo  463 /* dinput8 */
+
+#define WIN32_API_COUNT 463
 
 #endif

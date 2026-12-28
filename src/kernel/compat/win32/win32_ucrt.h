@@ -739,6 +739,9 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
     if (id >= WIN32_API__fdopen && id <= WIN32_API_tgamma &&
         id != WIN32_API_frexp && id != WIN32_API_modf)
         return win32_math_call(id, a1, a2, a3);
+    if (id >= WIN32_API_DirectInput8Create &&
+        id <= WIN32_API_DInputDevice_GetObjectInfo)
+        return dinput_call(f, id, a1, a2, a3, a4, upcalled);
     switch (id) {
     /* --- kernel32 manquantes pour jq --------------------------------- */
     case WIN32_API_AreFileApisANSI:
