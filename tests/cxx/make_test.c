@@ -1709,18 +1709,37 @@ static void test_parallel_jobs(void)
           "MAKE can be overridden and expands in recipes");
     char fb[128], pb[64];
     int pj = 0;
-    mk_makeflags_put(fb, (int)sizeof fb, 4, "/tmp/.make-js-1234");
+    int pk = 0;
+    mk_makeflags_put(fb, (int)sizeof fb, 4, "/tmp/.make-js-1234", 0);
     check(strcmp(fb, "-j4 --jobserver-auth=/tmp/.make-js-1234") == 0,
           "MAKEFLAGS export format");
-    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb);
-    check(pj == 4 && strcmp(pb, "/tmp/.make-js-1234") == 0,
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 4 && pk == 0 && strcmp(pb, "/tmp/.make-js-1234") == 0,
           "MAKEFLAGS round trip carries jobs and pool");
-    mk_makeflags_parse("x -j2 --jobserver-auth=/tmp/pool y", &pj, pb,
-                       (int)sizeof pb);
-    check(pj == 2 && strcmp(pb, "/tmp/pool") == 0,
-          "MAKEFLAGS parse finds tokens among unknown flags");
-    mk_makeflags_parse("", &pj, pb, (int)sizeof pb);
-    check(pj == 0 && pb[0] == '\0', "empty MAKEFLAGS gives no jobs/pool");
+    mk_makeflags_put(fb, (int)sizeof fb, 4, "/tmp/.make-js-1234", 1);
+    check(strcmp(fb, "-j4 -k --jobserver-auth=/tmp/.make-js-1234") == 0,
+          "MAKEFLAGS export format with -k");
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 4 && pk == 1 && strcmp(pb, "/tmp/.make-js-1234") == 0,
+          "MAKEFLAGS round trip carries -k and pool");
+    mk_makeflags_put(fb, (int)sizeof fb, 1, "", 1);
+    check(strcmp(fb, "-k") == 0, "serial -k exports only -k");
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 0 && pk == 1 && pb[0] == '\0',
+          "parse -k alone gives keep-going without jobs/pool");
+    mk_makeflags_parse("x -j2 --jobserver-auth=/tmp/pool -k y", &pj, pb,
+                       (int)sizeof pb, &pk);
+    check(pj == 2 && pk == 1 && strcmp(pb, "/tmp/pool") == 0,
+          "MAKEFLAGS parse finds jobs, -k and pool among unknown flags");
+    mk_makeflags_parse("-sk", &pj, pb, (int)sizeof pb, &pk);
+    check(pk == 1, "combined short flag containing k sets keep-going");
+    mk_makeflags_parse("", &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 0 && pk == 0 && pb[0] == '\0',
+          "empty MAKEFLAGS gives no jobs/pool/keep-going");
+    mk_makeflags_put(fb, (int)sizeof fb, 2, "/tmp/p", 1);
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 2 && pk == 1 && strcmp(pb, "/tmp/p") == 0,
+          "child inherits both -k and the parent pool budget");
     check(mk_inherit_jobs(4, 0, 0) == 4 && mk_inherit_jobs(4, 2, 1) == 2 &&
           mk_inherit_jobs(4, 8, 1) == 4 && mk_inherit_jobs(0, 6, 1) == 6,
           "recursive child inherits parent budget and caps larger -j");
