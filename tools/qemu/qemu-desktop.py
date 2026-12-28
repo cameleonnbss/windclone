@@ -30434,7 +30434,7 @@ def run_gauss684_scenario(iso, shot=None):
     try:
         mon.right_click(W // 2, 24)
         _settings_wait_after(log, 0, r"wm: context menu desktop", 30)
-        _desk_menu_click(mon, W // 2, 24, 6)
+        _desk_menu_click(mon, W // 2, 24, 7)
         _settings_wait_after(log, 0, r"wm: desktop personalize", 30)
         _settings_wait_after(log, 0, r"settings: page personalization", 30)
         time.sleep(0.4)
