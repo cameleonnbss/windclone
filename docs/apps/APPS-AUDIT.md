@@ -333,3 +333,36 @@ Captures réelles de ce lot (QEMU 1024x768, converties en PNG depuis les capture
 - Menu Demarrer et barre des taches : epinglage/reepinglage et tuiles persistants (`startpin` vert), menu Demarrer avec recherche et epingles (`start` vert), fenetres groupees et menu de groupe (`taskgroup` vert), apercus au survol et widgets (`w11fid` vert), zone de notification avec horloge RTC et icones. Captures `captures/w11-636-start.png`, `captures/w11-636-taches-groupees.png`, `captures/w11-636-mica-barre.png`.
 - Mica et ombres : la bande de titre blitte le fond d'ecran et applique un flou reel (`gfx_blur_rect`, deux passes) avec teinte Mica/Acrylique ; preuve journal `wm: mica title blur real` et `wm: acrylic title blur real` dans `w11fid`. Les ombres de fenetres existantes sont conservees. Limite honnete : le flou est local a la bande de titre, pas un flou gaussien de toute la surface de la fenetre.
 - Captures reelles du lot : `captures/w11-636-terminal.png`, `captures/w11-636-terminal-onglets.png`, `captures/w11-636-mica-barre.png`, `captures/w11-636-parametres.png`, `captures/w11-636-explorateur.png`, `captures/w11-636-start.png`, `captures/w11-636-taches-groupees.png`.
+
+## Lot applis Windows 11 — Photos (0.1.651)
+
+Photos garde ses fonctions existantes (navigation, zoom 50–200 %, rotation 90°,
+recadrage souris, retournements H/V, diaporama 3/5/10 s, informations, tri
+nom/date, plein écran, Enregistrer) et gagne trois fonctions réelles :
+
+- **Effets** : boutons « N&B » et « Sepia » dans une troisième rangée de la
+  barre de commandes, touches `b` et `e` ; l'effet s'applique aux pixels réels
+  de l'image, s'affiche tout de suite et s'enregistre dans le BMP avec
+  l'image. Un instantané interne permet de revenir à l'image d'origine tant
+  qu'aucun recadrage, retournement ou redimensionnement n'a eu lieu (journal
+  `photo: effect normal`).
+- **Redimensionnement réel** : boutons « x0.5 » et « x2 » (touches `9` et `0`)
+  qui rééchantillonnent l'image (dimensions divisées ou doublées, rotation
+  appliquée puis remise à 0, limites 8 px à 640×480). Le résultat est
+  enregistrable et relu après réouverture (journal
+  `photo: resize 240x320 -> 120x160`).
+- **Définir comme arrière-plan** : bouton « Arriere-plan » (touche `w`) qui
+  appelle `settings_wall_image_set()` : le fichier affiché devient le fond du
+  bureau et le choix est écrit dans `/settings.ini` (journaux
+  `photo: wallpaper …`, `settings: wallpaper image …`,
+  `wm: wallpaper image …`).
+
+Preuve QEMU : nouveau scénario `photoeffects` (vert sur l'ISO 0.1.651) :
+N&B, sépia, retour Normal, N&B puis redimensionnement 50 %, Enregistrer
+(BMP 120x160), x2 (retour 240x320), arrière-plan réellement appliqué et
+sauvegardé. Captures réelles : `captures/photos-effets-nb.png`,
+`captures/photos-redimensionne.png`, `captures/photos-arriere-plan.png`.
+Scénarios existants `photobrowse` et `photocropflip` rejoués verts.
+Limites : effets destructifs comme les retournements (pas d'aperçu non
+destructif hors de l'instantané Normal), pas de redimensionnement libre en
+pixels ni de recadrage à ratio fixe.

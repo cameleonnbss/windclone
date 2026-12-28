@@ -56,6 +56,9 @@ void settings_toggle_theme(void);
 void settings_toggle_anim(void);
 void settings_cycle_wall(void);
 void settings_store_wall(int style);
+/* Set a picture file as the desktop background and save it in /settings.ini
+ * (Photos > Arriere-plan). */
+void settings_wall_image_set(const char *path);
 void settings_toggle_lang(void);
 void settings_adjust_time(int minutes);
 void settings_cycle_name(void);

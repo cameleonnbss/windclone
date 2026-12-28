@@ -5716,6 +5716,18 @@ void settings_store_wall(int style)
     serial_write_dec((uint64_t)setting_wall);
     serial_write("\n");
 }
+void settings_wall_image_set(const char *path)
+{
+    if (!path || !path[0]) return;
+    int i = 0;
+    while (path[i] && i < (int)sizeof setting_wall_image - 1) { setting_wall_image[i] = path[i]; i++; }
+    setting_wall_image[i] = '\0';
+    desktop_wall_image_set(setting_wall_image);
+    settings_save();
+    serial_write("settings: wallpaper image ");
+    serial_write(setting_wall_image);
+    serial_write("\n");
+}
 void settings_toggle_lang(void)
 {
     setting_lang = setting_lang ? 0 : 1;

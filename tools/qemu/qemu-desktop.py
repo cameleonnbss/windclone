@@ -18076,6 +18076,89 @@ def run_photobrowse_scenario(iso, shot=None):
     print("    ok: photobrowse -> Precedent/Suivant, rotation gauche/droite, Enregistrer persiste apres reouverture")
 
 
+def run_photoeffects_scenario(iso, shot=None):
+    """Photos: black and white, sepia, Normal restore, real 50%/200% resize and
+    set-as-desktop-background saved in /settings.ini."""
+    disk = _fresh_disk("photoeffects")
+    log, monp, qmpp = ("/tmp/wc-photoeffects.log", "/tmp/wc-photoeffects-mon", "/tmp/wc-photoeffects-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "copy /Images/aube.png /Bureau/aube.jpg\n")
+        _settings_wait_after(log, mark, r"shell: copied /Images/aube\.png -> /Bureau/aube\.jpg", 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon, W, H)
+        # Default jpg app = Photos, so Explorer opens the picture in Photos.
+        _ui_open_settings_page(mon, log, 9, "applications_par_defaut")
+        mark = _log_size(log)
+        mon.click(560, 601)
+        _settings_wait_after(log, mark, r"settings: default app jpg 1", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        mon.qmp.chord("alt-f4")
+        _settings_wait(log, r"wm: hotkey alt-f4", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(120, 164 + 40 + 0 * 30 + 15)
+        _settings_wait_after(log, mark, r"explorer: nav pane select Bureau", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.double_click(400, 245)
+        _settings_wait_after(log, mark, r"photo: opened Bureau 2 images", 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ (\d+)x(\d+) PNG", 20)
+        txt = open(log, errors="replace").read()[mark:]
+        m = re.search(r"photo: show \S+ (\d+)x(\d+) PNG", txt)
+        ow, oh = int(m.group(1)), int(m.group(2))
+        time.sleep(0.5)
+        # Third command row: client origin (110, 92), row centre y = 92+76+13.
+        # N&B x=164, Sepia x=254, x0.5 x=332, x2 x=398, Arriere-plan x=504.
+        mark = _log_size(log)
+        mon.click(164, 181)
+        _settings_wait_after(log, mark, r"photo: effect bw", 20)
+        mark = _log_size(log)
+        mon.click(254, 181)
+        _settings_wait_after(log, mark, r"photo: effect sepia", 20)
+        mark = _log_size(log)
+        mon.click(254, 181)
+        _settings_wait_after(log, mark, r"photo: effect normal", 20)
+        mark = _log_size(log)
+        mon.click(164, 181)
+        _settings_wait_after(log, mark, r"photo: effect bw", 20)
+        time.sleep(0.3)
+        mon.shot("/tmp/wc-photoeffects-bw.png")
+        # Resize 50%, save: the BMP keeps the new size and the effect pixels.
+        mark = _log_size(log)
+        mon.click(332, 181)
+        _settings_wait_after(log, mark, r"photo: resize %dx%d -> %dx%d" % (ow, oh, ow // 2, oh // 2), 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-photoeffects-resize.png")
+        mark = _log_size(log)
+        mon.click(566, 114)
+        _settings_wait_after(log, mark, r"photo: saved transforms rot=0 flipH=0 flipV=0 size=%dx%d" % (ow // 2, oh // 2), 30)
+        _settings_wait_after(log, mark, r"photo: show \S+ %dx%d BMP" % (ow // 2, oh // 2), 20)
+        # x2 doubles the 120x160 image back to the original size.
+        mark = _log_size(log)
+        mon.click(398, 181)
+        _settings_wait_after(log, mark, r"photo: resize %dx%d -> %dx%d" % (ow // 2, oh // 2, ow, oh), 20)
+        # Set as desktop background: real wallpaper change saved in /settings.ini.
+        mark = _log_size(log)
+        mon.click(504, 181)
+        _settings_wait_after(log, mark, r"photo: wallpaper \S+", 20)
+        _settings_wait_after(log, mark, r"settings: wallpaper image \S+", 20)
+        _settings_wait_after(log, mark, r"wm: wallpaper image", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.6)
+        mon.shot("/tmp/wc-photoeffects-wallpaper.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: photoeffects -> N&B, sepia, Normal, redimensionnement 50%/200%, arriere-plan du bureau persistant")
+
+
 def run_access_scenario(iso, shot=None):
     disk = _fresh_disk("access")
     log1, mon1, qmp1 = ("/tmp/wc-access-boot1.log", "/tmp/wc-access-boot1-mon", "/tmp/wc-access-boot1-qmp")
@@ -29422,6 +29505,10 @@ def main():
 
     if sc == "photobrowse":
         run_photobrowse_scenario(iso, shot)
+        return
+
+    if sc == "photoeffects":
+        run_photoeffects_scenario(iso, shot)
         return
 
     if sc == "access":

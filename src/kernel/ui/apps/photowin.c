@@ -17,6 +17,7 @@
 #include "timer.h"
 #include "disk.h"
 #include "mouse.h"
+#include "settings.h"
 #include "win11.h"
 
 #include "user/inflate.h"
@@ -29,6 +30,7 @@
 #define P_MAXH     480
 #define P_FILE_MAX 1000000
 #define P_RAW_MAX  (P_MAXH * (1 + P_MAXW * 4) + 4096)
+#define PHOTO_BAR  110          /* three command rows: navigation, view, edits */
 
 struct p_item {
     char name[P_NAME];
@@ -82,6 +84,12 @@ static int ptr_down;
 static int last_img_x, last_img_y, last_img_w, last_img_h;
 static int last_img_bw, last_img_bh;
 static const int zooms[] = { 50, 75, 100, 150, 200 };
+/* Lot applis 0.1.641: colour effects (undoable before saving), real resize
+ * and "set as desktop background". The effect snapshot lets the Normal button
+ * restore the pixels; crop, flip, resize and a new file drop it. */
+static int effect_mode;         /* 0 normal, 1 black and white, 2 sepia */
+static int backup_valid;
+static uint8_t rgb_backup[P_MAXW * P_MAXH * 3];
 static int sort_mode;          /* 0 name, 1 date (newest first) */
 static int slide_idx = 0;
 static const int slide_secs[] = { 3, 5, 10 };
@@ -473,7 +481,9 @@ static void build_status(void)
     pappend("  "); pnum((unsigned)(sel + 1)); pappend("/"); pnum((unsigned)count);
     pappend("  "); pappend(tr("photos_zoom")); pappend(" "); pnum((unsigned)zooms[zoom_idx]);
     pappend("%  "); pappend(tr("photos_rot")); pappend(" "); pnum((unsigned)rot);
-    pappend("  "); pappend(sort_mode ? "Tri date" : "Tri nom");
+            pappend("  "); pappend(sort_mode ? "Tri date" : "Tri nom");
+    if (effect_mode == 1) pappend("  Effet N&B");
+    else if (effect_mode == 2) pappend("  Effet Sepia");
     pappend("  Int "); pnum((unsigned)slide_secs[slide_idx]); pappend("s");
     if (slideshow && slide_paused) pappend("  Pause");
 }
@@ -525,6 +535,7 @@ static int load_current(void)
     img_fmt = 0;
     crop_mode = 0; crop_active = 0; crop_drag = 0; ptr_down = 0;
     flip_h_state = 0; flip_v_state = 0;
+    effect_mode = 0; backup_valid = 0;
     last_img_x = last_img_y = last_img_w = last_img_h = 0;
     if (sel < 0 || sel >= count) { build_status(); view_dirty = 1; return 0; }
     struct p_item *it = &items[sel];
@@ -695,6 +706,8 @@ static void photo_flip(int horizontal)
     }
     if (horizontal) flip_h_state = !flip_h_state;
     else flip_v_state = !flip_v_state;
+    effect_mode = 0;
+    backup_valid = 0;
     view_dirty = 1;
     build_status();
     if (horizontal) {
@@ -706,6 +719,106 @@ static void photo_flip(int horizontal)
         serial_write_dec((uint64_t)flip_v_state);
         serial_write("\n");
     }
+}
+
+static uint8_t photo_clamp8(int v)
+{
+    return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
+}
+
+static void photo_effect_toggle(int mode)
+{
+    if (!active || !have_image) { serial_write("photo: effect ignored\n"); return; }
+    int next = (effect_mode == mode) ? 0 : mode;
+    size_t n = (size_t)img_w * img_h;
+    if (next == 0) {
+        if (backup_valid) memcpy(rgb, rgb_backup, n * 3);
+        effect_mode = 0;
+        backup_valid = 0;
+        view_dirty = 1;
+        build_status();
+        serial_write("photo: effect normal\n");
+        return;
+    }
+    if (effect_mode == 0) {
+        memcpy(rgb_backup, rgb, n * 3);
+        backup_valid = 1;
+    } else if (backup_valid) {
+        memcpy(rgb, rgb_backup, n * 3);
+    }
+    for (size_t i = 0; i < n; i++) {
+        int r = rgb[i * 3], g = rgb[i * 3 + 1], b = rgb[i * 3 + 2];
+        if (next == 1) {
+            int y = (77 * r + 150 * g + 29 * b) >> 8;
+            rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = (uint8_t)y;
+        } else {
+            rgb[i * 3]     = photo_clamp8((393 * r + 769 * g + 189 * b) >> 10);
+            rgb[i * 3 + 1] = photo_clamp8((349 * r + 686 * g + 168 * b) >> 10);
+            rgb[i * 3 + 2] = photo_clamp8((272 * r + 534 * g + 131 * b) >> 10);
+        }
+    }
+    effect_mode = next;
+    view_dirty = 1;
+    build_status();
+    serial_write(next == 1 ? "photo: effect bw\n" : "photo: effect sepia\n");
+}
+
+static void photo_resize(int pct)
+{
+    if (!active || !have_image) { serial_write("photo: resize ignored\n"); return; }
+    int bw, bh;
+    view_dims(&bw, &bh);
+    int nw = bw * pct / 100, nh = bh * pct / 100;
+    if (nw < 8 || nh < 8 || nw > P_MAXW || nh > P_MAXH ||
+        (size_t)nw * (size_t)nh * 3 > sizeof raw) {
+        serial_write("photo: resize refused\n");
+        return;
+    }
+    int ow = img_w, oh = img_h;
+    for (int dy = 0; dy < nh; dy++) {
+        int sy = dy * bh / nh;
+        for (int dx = 0; dx < nw; dx++) {
+            int sx = dx * bw / nw;
+            int ox, oy;
+            if (rot == 0) { ox = sx; oy = sy; }
+            else if (rot == 90) { ox = sy; oy = img_h - 1 - sx; }
+            else if (rot == 180) { ox = img_w - 1 - sx; oy = img_h - 1 - sy; }
+            else { ox = img_w - 1 - sy; oy = sx; }
+            const uint8_t *p = &rgb[((size_t)oy * img_w + ox) * 3];
+            uint8_t *d = &raw[((size_t)dy * nw + dx) * 3];
+            d[0] = p[0]; d[1] = p[1]; d[2] = p[2];
+        }
+    }
+    memcpy(rgb, raw, (size_t)nw * (size_t)nh * 3);
+    img_w = nw;
+    img_h = nh;
+    rot = 0;
+    effect_mode = 0;
+    backup_valid = 0;
+    view_dirty = 1;
+    build_status();
+    serial_write("photo: resize ");
+    serial_write_dec((uint64_t)ow);
+    serial_write("x");
+    serial_write_dec((uint64_t)oh);
+    serial_write(" -> ");
+    serial_write_dec((uint64_t)nw);
+    serial_write("x");
+    serial_write_dec((uint64_t)nh);
+    serial_write("\n");
+}
+
+static void photo_wallpaper(void)
+{
+    if (!active || !have_image || sel < 0 || sel >= count) {
+        serial_write("photo: wallpaper ignored\n");
+        return;
+    }
+    const char *p = items[sel].path;
+    settings_wall_image_set(p);
+    serial_write("photo: wallpaper ");
+    serial_write(p);
+    serial_write("\n");
 }
 
 static void crop_enter(void)
@@ -753,6 +866,8 @@ static void crop_apply(void)
     img_w = cw;
     img_h = ch;
     rot = 0;
+    effect_mode = 0;
+    backup_valid = 0;
     crop_active = 0;
     crop_mode = 0;
     crop_drag = 0;
@@ -1047,6 +1162,11 @@ void photowin_key(int ch)
     }
     if (ch == 'h' || ch == 'H') { photo_flip(1); return; }
     if (ch == 'v' || ch == 'V') { photo_flip(0); return; }
+    if (ch == 'b' || ch == 'B') { photo_effect_toggle(1); return; }
+    if (ch == 'e' || ch == 'E') { photo_effect_toggle(2); return; }
+    if (ch == '9') { photo_resize(50); return; }
+    if (ch == '0') { photo_resize(200); return; }
+    if (ch == 'w' || ch == 'W') { photo_wallpaper(); return; }
     if (ch == '\t' || ch == 's' || ch == 'S') { show_index(sel + 1, "next"); return; }
     if (ch == '\b' || ch == 'z' || ch == 'Z') { show_index(sel - 1, "prev"); return; }
     if (ch == '+' || ch == '=') {
@@ -1154,6 +1274,13 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
         if (mx >= wx + 610 && mx < wx + 680) { photo_flip(1); return; }
         if (mx >= wx + 686 && mx < wx + 756) { photo_flip(0); return; }
     }
+    if (my >= wy + 76 && my < wy + 102) {
+        if (mx >= wx + 12 && mx < wx + 96) { photo_effect_toggle(1); return; }
+        if (mx >= wx + 102 && mx < wx + 186) { photo_effect_toggle(2); return; }
+        if (mx >= wx + 192 && mx < wx + 252) { photo_resize(50); return; }
+        if (mx >= wx + 258 && mx < wx + 318) { photo_resize(200); return; }
+        if (mx >= wx + 324 && mx < wx + 464) { photo_wallpaper(); return; }
+    }
     if (my >= wy + 42 && my < wy + 68) {
         if (mx >= wx + 12 && mx < wx + 56) {
             if (zoom_idx > 0) zoom_idx--;
@@ -1180,7 +1307,7 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
         if (mx >= wx + 538 && mx < wx + 616) { toggle_sort(); return; }
     }
     if (crop_mode) {
-        if (last_img_w > 0 && my >= wy + 82 &&
+        if (last_img_w > 0 && my >= wy + PHOTO_BAR + 6 &&
             mx >= last_img_x - 10 && mx <= last_img_x + last_img_w + 10 &&
             my >= last_img_y - 10 && my <= last_img_y + last_img_h + 10) {
             int bx, by;
@@ -1221,7 +1348,7 @@ void photowin_click(int mx, int my, int wx, int wy, int ww, int wh)
         return;
     }
     /* Click the bottom image thumbnails? Click lower area scrolls to next. */
-    if (my >= wy + 82 && my < wy + 82 + 28 && mx >= wx + 12 && mx < wx + ww - 12) {
+    if (my >= wy + PHOTO_BAR + 6 && my < wy + PHOTO_BAR + 34 && mx >= wx + 12 && mx < wx + ww - 12) {
         scrolled = !scrolled;
     }
 }
@@ -1370,8 +1497,8 @@ void photowin_draw(int x, int y, int w, int h)
     /* Barre de commandes Fluent en deux rangees : navigation et edition en
      * haut, zoom, diaporama, informations et tri en bas. Les zones de clic
      * gardent exactement les memes coordonnees. */
-    gfx_fill(x, y, w, 76, w11_layer());
-    w11_separator(x, y + 75, w);
+    gfx_fill(x, y, w, PHOTO_BAR, w11_layer());
+    w11_separator(x, y + PHOTO_BAR - 1, w);
     gfx_fill(x + 204, y + 10, 1, 56, w11_border());
     gfx_fill(x + 508, y + 10, 1, 56, w11_border());
     gfx_fill(x + 108, y + 10, 1, 56, w11_border());
@@ -1394,14 +1521,21 @@ void photowin_draw(int x, int y, int w, int h)
         { 512, 92, 0, crop_mode ? "Appliquer" : "Recadrer" },
         { 610, 70, 0, "Flip H" },
         { 686, 70, 0, "Flip V" },
+        { 12, 84, 2, "N&B" },
+        { 102, 84, 2, "Sepia" },
+        { 192, 60, 2, "x0.5" },
+        { 258, 60, 2, "x2" },
+        { 324, 140, 2, "Arriere-plan" },
     };
     for (int i = 0; i < (int)(sizeof btns / sizeof btns[0]); i++) {
         if (btns[i].bx >= w) break;
         int bw = btns[i].bw;
         if (btns[i].bx + bw > w - 10) bw = w - 10 - btns[i].bx;
         if (bw < 20) continue;
-        int by = y + (btns[i].row ? 42 : 8);
-        int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) || (i == 16 && flip_v_state);
+        int by = y + (btns[i].row == 2 ? 76 : btns[i].row ? 42 : 8);
+        int on = (i == 14 && crop_mode) || (i == 15 && flip_h_state) ||
+                 (i == 16 && flip_v_state) || (i == 17 && effect_mode == 1) ||
+                 (i == 18 && effect_mode == 2);
         int hot = mouse_x() >= x + btns[i].bx && mouse_x() < x + btns[i].bx + bw &&
                   mouse_y() >= by && mouse_y() < by + 28;
         int prim = (i < 2) || on || (i == 7 && slideshow) ||
@@ -1411,7 +1545,7 @@ void photowin_draw(int x, int y, int w, int h)
 
 
     /* Picture area */
-    int ax = x + 12, ay = y + 84, aw = w - 24, ah = h - 84 - 38;
+    int ax = x + 12, ay = y + PHOTO_BAR + 8, aw = w - 24, ah = h - (PHOTO_BAR + 8) - 38;
     if (aw < 1) aw = 1;
     if (ah < 1) ah = 1;
     gfx_round_rect(ax, ay, aw, ah, 8, gfx_rgb(0x14, 0x17, 0x1C));
