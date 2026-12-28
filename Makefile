@@ -771,7 +771,7 @@ build/browser_gfx_layout_grid.o: src/browser/layout/browser_layout_grid.cpp src/
 	$(CXX) $(CXXFLAGS) -fno-exceptions -fno-asynchronous-unwind-tables -c $< -o $@
 
 build/browser.o: UCFLAGS := $(filter-out -O2,$(UCFLAGS)) -Os -Ivendor/libcss/include -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/shim
-build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/layout/browser_layout.h src/browser/browser_libcss.inc src/browser/libcss_port.h
+build/browser.o: src/browser/browser_gfx.c src/browser/browser_gfx_ui.c src/browser/browser_sites.c src/browser/gfxfont.c src/browser/gfxfont.h src/browser/layout/browser_layout.h src/browser/css/browser_libcss_select.inc src/browser/css/browser_libcss_style.inc src/browser/css/libcss_port.h src/browser/css/gumbo_port.h
 build/gfxfont.o: src/browser/gfxfont.c src/browser/gfxfont.h
 
 GUMBO_SRC := $(wildcard vendor/gumbo/*.c)
@@ -783,7 +783,7 @@ GUMBO_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
 build/gumbo_%.o: vendor/gumbo/%.c
 	@mkdir -p build
 	$(CC) $(GUMBO_CFLAGS) -c $< -o $@
-build/gumbo_port.o: src/browser/gumbo_port.c src/browser/gumbo_port.h
+build/gumbo_port.o: src/browser/css/gumbo_port.c src/browser/css/gumbo_port.h
 	@mkdir -p build
 	$(CC) $(GUMBO_CFLAGS) -c $< -o $@
 # NetSurf libcss + libparserutils + libwapcaplet (v0.1.641, MIT).
@@ -799,6 +799,9 @@ LCM_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
 build/lcm_%.o: vendor/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LCM_CFLAGS) -c $< -o $@
+build/libcss_port.o: src/browser/css/libcss_port.c src/browser/css/libcss_port.h
+	@mkdir -p build
+	$(CC) -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin -Ivendor/libcss/shim -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/include -Ivendor/libcss/src -Ivendor/libparserutils/src -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP -c $< -o $@
 LCM_USER_OBJ := build/libcss_port.o $(LCM_OBJ)
 build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ)

@@ -19,9 +19,9 @@
 #include "gfxfont.h"
 #include "layout/browser_layout.h"
 #include "../../vendor/gumbo/gumbo.h"
-#include "gumbo_port.h"
+#include "css/gumbo_port.h"
 #include <libcss/libcss.h>
-#include "libcss_port.h"
+#include "css/libcss_port.h"
 int strcasecmp(const char *a, const char *b);
 
 #define GFX_W 612
@@ -1354,7 +1354,8 @@ static int g_z(int px)
 
 static int g_root_fpx = 13;
 
-#include "browser_libcss.inc"
+#include "css/browser_libcss_select.inc"
+#include "css/browser_libcss_style.inc"
 
 static int g_style_block(const struct g_style *st)
 {
