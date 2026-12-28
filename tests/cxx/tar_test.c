@@ -126,6 +126,19 @@ int main(void)
     check(tar_match_pattern("a?c", "abc") == 1, "pat-question");
     check(tar_match_pattern("a?c", "ac") == 0, "pat-question-miss");
     check(tar_match_pattern("exact", "exact") == 1, "pat-exact");
+    check(tar_match_pattern("b[12]", "b2") == 1, "pat-class");
+    check(tar_match_pattern("b[12]", "b3") == 0, "pat-class-miss");
+    check(tar_match_pattern("b[1-3]", "b3") == 1, "pat-class-range");
+    check(tar_match_pattern("b[!1]", "b1") == 0, "pat-class-neg");
+    check(tar_match_pattern("b[^1]", "b2") == 1, "pat-class-caret");
+    check(tar_match_pattern("b[12", "b1") == 0, "pat-class-unclosed");
+    check(tar_make_header_ex(blk, "owned.txt", 0, 0644, '0', NULL, 0,
+                             4242, 4343, "alice", "devs") == 0,
+          "make-header-ex");
+    check(tar_parse_header(blk, &e) == 0 && e.uid == 4242u &&
+          e.gid == 4343u, "parse-header-ex-ids");
+    check(memcmp(blk + 265, "alice", 6) == 0 &&
+          memcmp(blk + 297, "devs", 5) == 0, "header-ex-names");
 
     /* Mode string for tar -tv. */
     char ms[11];
