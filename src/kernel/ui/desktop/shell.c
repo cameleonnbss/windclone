@@ -102,7 +102,7 @@ static int  ps_mode;
  * text path already reads its glyphs — same context, same user pages. */
 #define RASTER_ESC    0x1E
 #define RASTER_MAX_W  640
-#define RASTER_MAX_H  480
+#define RASTER_MAX_H  640
 
 /* One row of the grid, and the colour each of its cells was painted in. The
  * attribute is a palette index and not an RGB: 17x62 cells per window, six

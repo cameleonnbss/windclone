@@ -465,14 +465,23 @@ même sans répertoire TLS PE.
   `.dll`, `GetSystemDirectoryW`, `GetCommandLineW`,
   `GetEnvironmentVariableW`, `GetConsoleOutputCP`, `GetConsoleOutputCP` et
   `WriteConsoleW`.
-- **jq 1.7.1** (C, MIT, `resources/freeware/jq.exe`) : bloqué, documenté.
-  Le chargeur refuse d'abord `KERNEL32.dll!AreFileApisANSI` (absent de la
-  table), et le binaire importe en plus 13 DLL
-  `api-ms-win-crt-*.dll` (UCRT : stdio, math, heap, runtime, string, time,
-  locale, filesystem, environment, utility, convert, private) et `SHLWAPI.dll`
-  (`PathIsRelativeA`) que WindClone ne fournit pas.
+- **jq 1.7.1** (C, MIT, `resources/freeware/jq.exe`) : passe depuis 0.1.662.
+  `perun /apps/jq.exe --version` affiche `jq-1.7.1` sur la console et sort avec
+  `pe: exit=0`. Ajouts : `KERNEL32.dll!AreFileApisANSI` et les 14 fonctions
+  kernel32 importées, les 13 DLL `api-ms-win-crt-*.dll` / `ucrtbase.dll`
+  reconnues dans `pe_dll_known()` et `win32_system_dll`, `SHLWAPI.dll`
+  (`PathIsRelativeA`), et une UCRT maison dans `src/kernel/kernel/win32_ucrt.h`
+  (150 fonctions, ids 259..429) : tas, chaînes, fichiers `_stat64`/`_fstat64`/
+  `_fullpath`, stdio (`__acrt_iob_func`, `__stdio_common_vfprintf`/
+  `vsprintf`, `fwrite`/`fputc`, `_write`, `_setmode`), environnement, locale,
+  temps/`strftime`, runtime CRT (`_initterm` qui appelle réellement les
+  initialiseurs via l'upcall `CB_INITTERM`, `_crt_atexit`, `exit` loggé,
+  `_beginthreadex`), maths dans `src/kernel/kernel/win32_math.c` (seul objet
+  noyau compilé avec `-msse2 -mfpmath=sse`, XMM sauvés/restaurés par
+  `fxsave64`/`fxrstor64`, échange de bits `uint64_t` uniquement).
 - **Preuve** : `tools/tests/freeware-test.py` sur l'ISO, captures
-  `captures/freeware-fzf-01.png` et `captures/freeware-jq-01.png`.
+  `captures/freeware-fzf-01.png`, `captures/freeware-shfmt-01.png` et
+  `captures/freeware-jq-01.png`.
 
 ## Troisième exécutable libre réel (lot jeux 0.1.637)
 
@@ -480,4 +489,45 @@ même sans répertoire TLS PE.
 licence dans `resources/freeware/`) est testé par `tools/tests/freeware-test.py` :
 `perun /apps/shfmt.exe --version` doit afficher `v3.7.0` et sortir avec le code
 0. Les APIs Win32 ajoutées pour Go et les fichiers/dossiers (déjà listées dans les
-sections précédentes) suffisent ; `jq.exe` reste refusé faute d'UCRT.
+sections précédentes) suffisent ; `jq.exe` passe depuis 0.1.662 grace a l'UCRT.
+
+## Quatrieme executable libre reel : Snake (lot jeux 0.1.662, issue #103)
+
+`resources/freeware/snake.exe` est un vrai jeu Windows graphique en assembleur
+x86-64 NASM (`snake.asm`, depot libre Anames-dex/Snake-Made-in-Assembly,
+licence MIT, source et licence dans `resources/freeware/`). Compile localement
+avec nasm et `x86_64-w64-mingw32-gcc -nostdlib -mwindows -Wl,--image-base,0x40000000
+-lkernel32 -luser32 -lgdi32 -e main`. Imports : GDI (16), USER32 (18),
+KERNEL32 (3), zero CRT.
+
+APIs Win32 ajoutees pour ces binaires (total 430, ids 1..430 dans
+`src/kernel/include/win32_api.h`, `Win32.dll` regeneree par
+`tools/make-win32-dll.py`) :
+- **user32** : `RegisterClassExA`, `LoadIconA`, `AdjustWindowRectEx` ;
+  `WM_CREATE` (0x0001) est poste a la creation de fenetre ;
+  `WM_KEYDOWN` (0x0100) est livre depuis le clavier PS/2 reel
+  (`keyboard_take_raw`, set-1 + E0 fleches, table scancode -> VK) ;
+  `GetMessageA` attend reellement (boucle avec interruptions actives, timers
+  et messages clavier), sert `WM_TIMER`/`WM_PAINT` (`InvalidateRect` remet
+  `paint_posted` a 0), bloque tant qu'un timer est actif et garde l'ancien
+  contrat pour les exemples sans timer (WM_QUIT apres une seconde d'inactivite).
+- **gdi32** : `CreateFontA` (handle police `0x04000000`), `RoundRect`,
+  `SelectObject` accepte la police, `CreateCompatibleBitmap` en DC memoire
+  `0x05000000` ; `DrawTextA`/`FillRect`/`BitBlt` peignent dans le raster
+  `st.raster` (capacite portee a 520x616, `RASTER_MAX_H` du shell a 640 ; la
+  fenetre Snake recoit 548x660 dans `wm_open_program`).
+- **kernel32** : 14 fonctions demandees par jq (`AreFileApisANSI` retenu etc.).
+- **ucrt** : 150 fonctions (ids 259..429) + `RemoveVectoredExceptionHandler`
+  (id 430) ; maths SSE dans `win32_math.c`.
+
+Scenario dedie : `tools/tests/snake-test.py` (lance dans QEMU via
+`perun /apps/snake.exe`, verifie `RegisterClassExA SnakeAsmWndClass`,
+`CreateWindowExA hwnd 0x1 520x616 title 'Snake'`, livre Espace par le clavier
+PS/2 -> `WM_KEYDOWN` -> `win32: SetTimer id 1 every 105 ms`, capture la
+fenetre peinte par le GDI de snake, puis verifie `pe: exit=0`). Captures :
+`captures/freeware-snake-01.png` et `captures/freeware-snake-02.png`.
+
+Scenarios jeux rejoues sur l'ISO finale 0.1.662 : `test-pe.py`,
+`freeware-test.py`, `snake-test.py`, `doom-test.py` (gere la demo
+d'attraction Freedoom avant E1M1), `games-test.py`, `games-save-test.py`,
+`gameinput-test.py`, tous verts.

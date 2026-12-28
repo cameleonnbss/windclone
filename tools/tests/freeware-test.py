@@ -123,6 +123,7 @@ def run():
     if check(r"0\.60\.3 \(", "fzf.exe --version affiche sa version reelle", 40, mark):
         check(r"pe: exit=0", "fzf.exe sort avec le code 0", 10, mark)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
+        time.sleep(0.6)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-fzf-01.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-fzf-fail.png")
@@ -133,17 +134,21 @@ def run():
     mon.type_text("perun /apps/shfmt.exe --version\n")
     if check(r"v3\.7\.0", "shfmt.exe --version affiche sa version reelle", 40, mark):
         check(r"pe: exit=0", "shfmt.exe sort avec le code 0", 10, mark)
+        time.sleep(0.6)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-shfmt-01.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-shfmt-fail.png")
 
     time.sleep(0.8)
-    # --- jq : refuse proprement, blocage documente --------------------------
+    # --- jq : vrai binaire C (UCRT), doit afficher sa version et sortir 0 ----
     mark = len(log_text())
     mon.type_text("perun /apps/jq.exe --version\n")
-    if check(r"pe: (unresolved import .*AreFileApisANSI|refused /apps/jq\.exe)",
-             "jq.exe est refuse proprement (blocage UCRT documente)", 25, mark):
+    if check(r"jq-1\.7\.1", "jq.exe --version affiche sa version reelle", 40, mark):
+        check(r"pe: exit=0", "jq.exe sort avec le code 0", 10, mark)
+        time.sleep(0.6)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-jq-fail.png")
     mon.close()
 
 

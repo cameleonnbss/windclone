@@ -6,3 +6,28 @@
 - Aucune nouvelle ressource tierce n'a ete telechargee pour ce lot. Le flou pleine surface, la bascule de panneau, l'interrupteur cookies et le scenario QEMU `w11fid2` sont du code original WindClone sous licence MIT.
 - Les icones, polices et fonds d'ecran existants restent ceux deja credites plus haut ; aucune ressource proprietaire Microsoft ni aucun fichier Mojang n'a ete ajoute.
 - Les captures `captures/w11-661-*.png` sont des copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.661, ecrites en PNG par `_shot_png`.
+
+## Lot jeux et compatibilite .exe 0.1.662 (issue #103)
+
+- **fzf 0.60.3** (junegunn/fzf, Go, licence MIT, `resources/freeware/fzf-LICENSE.txt`,
+  source `resources/freeware/fzf-v0.60.3-source.tar.gz`, https://github.com/junegunn/fzf) :
+  binaire libre `resources/freeware/fzf.exe`, sha256 `6a65d688df05d3c2cbd87097648ac16a71b5b3f57dee7f78483f62a669fe56ec`.
+- **shfmt v3.7.0** (mvdan/sh, Go, licence BSD-3-Clause, `resources/freeware/shfmt-LICENSE.txt`,
+  source `resources/freeware/shfmt-v3.7.0-source.tar.gz`, https://github.com/mvdan/sh) :
+  binaire libre `resources/freeware/shfmt.exe`, sha256 `2807b4af91fbbd961b68716de06c044f1b4f897457fc89fba216e5e2e351c64f`.
+- **jq 1.7.1** (jqlang/jq, C, licence MIT, `resources/freeware/jq-LICENSE.txt`,
+  source `resources/freeware/jq-1.7.1-source.tar.gz`, https://github.com/jqlang/jq) :
+  binaire libre `resources/freeware/jq.exe`, sha256 `7451fbbf37feffb9bf262bd97c54f0da558c63f0748e64152dd87b0a07b6d6ab`.
+- **Snake** (Anames-dex/Snake-Made-in-Assembly, assembleur x86-64 NASM, licence MIT,
+  `resources/freeware/snake-LICENSE.txt`, source `resources/freeware/snake.asm`,
+  https://github.com/Anames-dex/Snake-Made-in-Assembly) : compile localement avec nasm et
+  mingw-w64 (`-nostdlib -mwindows -Wl,--image-base,0x40000000 -lkernel32 -luser32 -lgdi32 -e main`),
+  source sha256 `0455014466aefc5658f315bfb6b01635ed163c91ae6ec2b514e5dc414a2d3024`,
+  binaire libre `resources/freeware/snake.exe` (24664 octets), sha256
+  `0c650dfb10faa0129ab66c80838357c526190337c60365651798cbe2871a0c09`.
+- UCRT, maths SSE, GDI/user32 et messages Win32 ajoutes sont du code original WindClone
+  sous licence MIT. Aucun code Windows proprietaire et aucun fichier Mojang n'a ete ajoute.
+- Captures `captures/freeware-fzf-01.png`, `captures/freeware-shfmt-01.png`,
+  `captures/freeware-jq-01.png`, `captures/freeware-snake-01.png`,
+  `captures/freeware-snake-02.png`, `captures/doom-lot4.png` : copies d'ecran reelles
+  de QEMU sur l'ISO WindClone 0.1.662, ecrites en PNG par `_shot_png`.

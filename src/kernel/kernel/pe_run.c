@@ -488,6 +488,26 @@ struct pe_dyn_dll {
     struct pe_exports ex;
 };
 
+/* v0.1.662: noms de DLL systeme acceptes, dont la famille UCRT. */
+static int pe_dll_known(const char *dll)
+{
+    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll",
+        "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll",
+        "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll" };
+    for (unsigned n = 0; n < sizeof names / sizeof names[0]; n++)
+        if (ci_eq(dll, names[n]))
+            return 1;
+    const char *pfx = "api-ms-win-crt-";
+    const char *p = dll;
+    while (*pfx) {
+        char c = *p;
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (c != *pfx) return 0;
+        p++; pfx++;
+    }
+    return 1;
+}
+
 static struct pe_dyn_dll pe_dyn[PE_MAX_DYNDLLS];
 static struct pe_exports g_win_ex;      /* exports of WIN32.DLL, for imports */
 static int g_win_ex_ok;
@@ -558,11 +578,7 @@ static int bind_imports(const struct pe_module *mod, const struct pe_exports *ex
         if (name_rva == 0 || name_rva >= exe->image_size || ft == 0)
             return -1;
         const char *dll = (const char *)(uintptr_t)(exe->base + name_rva);
-        int known = ci_eq(dll, "kernel32.dll") || ci_eq(dll, "user32.dll") ||
-                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "winmm.dll") ||
-                    ci_eq(dll, "advapi32.dll") || ci_eq(dll, "ntdll.dll") || ci_eq(dll, "ws2_32.dll") ||
-                    ci_eq(dll, "bcryptprimitives.dll") || ci_eq(dll, "bcrypt.dll") ||
-                    ci_eq(dll, "win32.dll");
+        int known = pe_dll_known(dll);
         if (!known) {
             serial_write("pe: unsupported DLL ");
             serial_write(dll);
@@ -639,11 +655,7 @@ static int bind_delay_imports(struct pe_module *mod, const struct pe_exports *ex
             iat_rva == 0 || int_rva == 0)
             return -1;
         const char *dll = (const char *)(uintptr_t)(mod->base + name_rva);
-        int known = ci_eq(dll, "kernel32.dll") || ci_eq(dll, "user32.dll") ||
-                    ci_eq(dll, "gdi32.dll") || ci_eq(dll, "winmm.dll") ||
-                    ci_eq(dll, "advapi32.dll") || ci_eq(dll, "ntdll.dll") || ci_eq(dll, "ws2_32.dll") ||
-                    ci_eq(dll, "bcryptprimitives.dll") || ci_eq(dll, "bcrypt.dll") ||
-                    ci_eq(dll, "win32.dll");
+        int known = pe_dll_known(dll);
         if (!known) {
             serial_write("pe: unsupported delay DLL ");
             serial_write(dll);

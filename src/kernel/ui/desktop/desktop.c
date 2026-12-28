@@ -13577,6 +13577,9 @@ void wm_open_program(int slot, int pid)
             w->w = 560; w->h = 360;
         } else if (nm != NULL && strcmp(nm, "browser") == 0) {
             w->w = 612; w->h = 368; w->frameless = 1;
+        } else if (nm != NULL && strcmp(nm, "Snake") == 0) {
+            /* real Win32 GDI game with a 520x616 client raster */
+            w->w = 548; w->h = 660;
         }
     }
     if (w->w > W - 40) w->w = W - 40;

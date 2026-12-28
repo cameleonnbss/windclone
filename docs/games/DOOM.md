@@ -105,9 +105,12 @@ python3 tools/tests/gameinput-test.py windclone.iso # souris, fullscreen, focus 
 ```
 
 Le test ouvre DOOM depuis l'icône du bureau, vérifie le chargement du WAD et
-les images, traverse les écrans titre → menu → New Game → compétence jusqu'à
-E1M1 (le niveau démarre après la troisième Entrée : titre, New Game,
-compétence), marche avec la flèche haut (la vue change), tourne, tire,
+les images, traverse les écrans titre → démo d'attraction → menu → New Game →
+compétence jusqu'à E1M1 : Freedoom joue sa démo d'attraction (`doom: state 3`
+puis `doom: level 1 6`) derrière le titre, la première Entrée en sort et les
+suivantes avancent dans les menus ; le test boucle jusqu'à voir
+`doom: level 1 1` (au lieu de compter trois Entrées fixes, ce qui échouait
+quand la démo était déjà lancée). Puis il marche avec la flèche haut (la vue change), tourne, tire,
 utilise, ouvre le menu avec Échap, ferme par Alt+F4 (la souris est capturée par
 le jeu, la croix de la barre de titre est donc inatteignable, comme sous
 Windows), puis relance DOOM par la recherche du menu Démarrer. Captures : `/tmp/wc-b8-doom1..13.ppm` ; journal :

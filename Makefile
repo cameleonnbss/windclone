@@ -153,6 +153,12 @@ build/%.o: src/kernel/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+# UCRT math (lot 0.1.662): seul objet noyau compile avec SSE (les fonctions
+# math de jq). win32_math.c sauvegarde/restaure XMM autour de chaque appel.
+build/kernel/win32_math.o: src/kernel/kernel/win32_math.c
+	@mkdir -p $(dir $@)
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -ffreestanding -fno-pic -fno-pie -no-pie -mno-red-zone -mcmodel=kernel -msse2 -mfpmath=sse -fno-stack-protector -fno-asynchronous-unwind-tables -fno-omit-frame-pointer -fno-builtin -Ivendor -Isrc -Isrc/kernel/include -Isrc/kernel/lib/media -MMD -MP -c $< -o $@
+
 # 64-bit assembly (interrupt stubs) linked into the kernel ELF
 build/%.asm.o: src/kernel/%.asm
 	@mkdir -p $(dir $@)

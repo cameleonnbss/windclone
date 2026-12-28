@@ -168,20 +168,29 @@ def run(proc):
     time.sleep(3.0)
     m.shot("/tmp/wc-b8-doom1.ppm")          # title screen
 
-    # ---- title screen -> main menu -> New Game -> skill -> episode ------
-    # The attract demo loops behind the title; any key opens the main menu.
-    m.key("ret")
-    time.sleep(1.5)
-    m.shot("/tmp/wc-b8-doom2.ppm")          # main menu
-    m.key("ret")                            # New Game
-    time.sleep(1.5)
-    m.shot("/tmp/wc-b8-doom3.ppm")          # skill menu
-    # Title -> main menu (1), New Game (2), skill Too Young To Die (3): the
-    # third Enter starts E1M1 directly; there is no fourth key to press.
+    # ---- title screen -> demo d'attraction -> menu -> New Game -> E1M1 ---
+    # Freedoom joue une demo d'attraction (state 3 -> level 1 6) derriere le
+    # titre : le premier Entree sort de la demo, les suivants traversent le
+    # menu principal, New Game, l'episode et la difficulte jusqu'a E1M1.
+    # On avance donc cran par cran jusqu'a voir level 1 1, avec une capture
+    # du menu et une de E1M1.
     pos = len(log_text())
-    m.key("ret")                            # skill: Too Young To Die -> E1M1
-    ok = check(r"doom: level 1 1\b", "New Game / E1M1 starts a real game (GS_LEVEL)", 30, pos)
-    time.sleep(2.5)
+    ok = False
+    for i in range(8):
+        m.key("ret")
+        time.sleep(1.3)
+        if i == 1:
+            m.shot("/tmp/wc-b8-doom2.ppm")      # main menu / episode menu
+        if i == 2:
+            m.shot("/tmp/wc-b8-doom3.ppm")      # skill menu
+        if re.search(r"doom: level 1 1\b", log_text()[pos:]):
+            ok = True
+            break
+    if ok:
+        print("PASS: New Game / E1M1 starts a real game (GS_LEVEL)")
+    else:
+        fail("New Game / E1M1 starts a real game (GS_LEVEL) (missing 'doom: level 1 1')")
+    time.sleep(2.0)
     m.shot("/tmp/wc-b8-doom5.ppm")          # first level
 
     # ---- keyboard: walk (up arrow), turn (right arrow), fire (Ctrl), use --
