@@ -15716,12 +15716,22 @@ def run_deskgests_scenario(iso, shot=None):
         _wc_clean_desktop(mon, W, H)
         time.sleep(0.4)
         # Right click on an unselected file selects it before opening the menu.
+        # Row 0 "Ouvrir" opens the file with its default association, like a
+        # Windows 11 double click; Alt+F4 closes the Notepad window.
         mark = _log_size(log)
         mon.right_click(148, 68)
         _settings_wait_after(log, mark, r"wm: desktop file select un\.txt right", 20)
         _settings_wait_after(log, mark, r"wm: desktop context selection 1", 20)
-        mon.key("esc")
-        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(148 + 40, 68 + 4 + 0 * 22 + 11)
+        _settings_wait_after(log, mark, r"wm: desktop file opened un\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: assoc txt note /Bureau/un\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: note opened via shell", 20)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: shortcut Alt\+F4 'Bloc-notes'", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
         # Ctrl+click toggles one file in and out.
         mon.click(148, 68)
         _settings_wait(log, r"wm: desktop file select un\.txt", 20)
@@ -15865,6 +15875,17 @@ def run_deskkbd_scenario(iso, shot=None):
         mon.type_text("renome.txt")
         mon.key("ret")
         _settings_wait_after(log, mark, r"wm: bureau file renome\.txt at 108,28", 20)
+        # Ctrl+Z cancels the desktop rename, Ctrl+Y redoes it.
+        mark = _log_size(log)
+        mon.key("ctrl-z")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Z", 20)
+        _settings_wait_after(log, mark, r"wm: file undo rename /Bureau/renome\.txt -> /Bureau/un\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: bureau file un\.txt at 108,28", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-y")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Y", 20)
+        _settings_wait_after(log, mark, r"wm: file redo rename /Bureau/un\.txt -> /Bureau/renome\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: bureau file renome\.txt at 108,28", 20)
         time.sleep(0.4)
         # Clear the multi-selection left by Ctrl+A, then test single Delete.
         mon.click(600, 400)
@@ -15898,8 +15919,15 @@ def run_deskkbd_scenario(iso, shot=None):
         mon.key("ctrl-x")
         _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
         _settings_wait_after(log, mark, r"desk: cut", 20)
-        # Enter opens the selected image with its association.
-        mon.click(148, 148)
+        # Enter opens the selected image with its association. Use the
+        # position logged by the desktop: image.png wraps to a new column
+        # once the four writable files fill the first one.
+        txt = open(log, errors="replace").read()
+        hits = re.findall(r"wm: bureau file image\.png at (\d+),(\d+)", txt)
+        if not hits:
+            raise SystemExit("deskkbd: no logged position for image.png")
+        ix, iy = int(hits[-1][0]), int(hits[-1][1])
+        mon.click(ix + 40, iy + 40)
         _settings_wait(log, r"wm: desktop file select image\.png", 20)
         mark = _log_size(log)
         mon.key("ret")

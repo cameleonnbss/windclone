@@ -90,3 +90,46 @@ Scénario QEMU `exkbd` (`tools/qemu/qemu-desktop.py`) : crée quatre fichiers
 dans Documents, vérifie flèches bas/haut, Maj+flèche (plage), Entrée
 (ouverture) et Maj+Suppr (confirmation puis suppression définitive, sans
 Corbeille).
+
+## Étape 4 — gestes Windows 11 rejoués (lot 46)
+
+- **Clic droit sur le bureau et les fichiers** : le menu d'un fichier du
+  bureau garde sa sélection, et sa ligne **Ouvrir** ouvre désormais le fichier
+  avec son association par défaut (Bloc-notes, Visionneuse d'images, terminal
+  pour `.bat`), exactement comme le double-clic et Entrée ; un dossier s'ouvre
+  dans l'Explorateur. Journaux : `wm: desktop file opened <nom>`,
+  `wm: assoc txt note <chemin>`, `wm: note opened via shell`.
+- **Menus contextuels** : bureau (`ctxmenu`, `deskctx`), icônes et fichiers
+  (`deskgests`), Explorateur fichier et zone vide (`exfilemenu`,
+  `exctxkey11`), navigation clavier des menus (`ctxkey11`) ; sous-menus
+  Affichage, Trier par, Nouveau, Envoyer vers.
+- **F2** : renomme sur le bureau (`wm: desktop file rename <nom>`) et dans
+  l'Explorateur (`wm: explorer dialog rename`) ; dans l'Explorateur, F2
+  fonctionne aussi sur un dossier.
+- **Ctrl+Z / Ctrl+Y** : l'historique partagé bureau + Explorateur couvre
+  renommer, supprimer (Corbeille), déplacer, coller et glisser vers la
+  Corbeille. Un renommage F2 sur le bureau s'annule et se rétablit :
+  `wm: shortcut Ctrl+Z`, `wm: file undo rename /Bureau/<ancien> -> /Bureau/<nouveau>`,
+  `wm: shortcut Ctrl+Y`, `wm: file redo rename ...`.
+- **Alt+Tab** : aperçu réel des fenêtres, changement de fenêtre, Échap annule
+  (`wm: switcher`, `wm: switched to`, `wm: switcher cancelled`).
+- **Aero Snap** : glisser un titre sur un bord ou un coin (aperçu
+  `wm: snap preview <zone>` puis `wm: snapped <zone>`) ; Win+gauche/droite/up/down
+  (`wm: snapped 1|2`, `wm: window maximised`, `wm: window restored`,
+  `wm: window minimised`) ; Win+Z ouvre les dispositions
+  (`wm: snap layout open`, `wm: snap applied ...`).
+- **Win+D / Win+E / Win+L** : afficher le bureau et restaurer
+  (`wm: show desktop`, `wm: windows restored`), ouvrir l'Explorateur
+  (`wm: shortcut Win+E`), verrouiller la session (`wm: login locked`,
+  `wm: locked`).
+- **Alt+F4** : ferme la fenêtre active (`wm: shortcut Alt+F4 '<titre>'`,
+  `wm: window closed`), avec confirmation Enregistrer/Annuler/Abandonner
+  pour un document modifié.
+
+Scénarios QEMU rejoués verts sur l'ISO réelle : `winfidelity` (journal
+`files=2 bytes=<n>`), `ctxmenu`, `deskctx`, `ctxkey11`, `deskgests`,
+`exfilemenu`, `exctxkey11`, `deskkbd`, `exkeys`, `fileundo`, `alttab`,
+`lot44keys`, `snap`, `snapkeys`, `snaprestore`, `snapz`, `lot44win`,
+`windesk`, `winkeys`. Le scénario `deskkbd` lit la position journalisée de
+`image.png` quand les icônes passent sur une deuxième colonne, et vérifie en
+plus Ctrl+Z/Ctrl+Y sur le renommage F2 du bureau.

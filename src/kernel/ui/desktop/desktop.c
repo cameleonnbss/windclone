@@ -6729,9 +6729,14 @@ static void ctx_act_legacy(int row, int W, int H)
         for (int q = 0; desktop_files[idx].name[q] && pi < 120; q++) path[pi++] = desktop_files[idx].name[q];
         path[pi] = '\0';
         if (row == 0) {
-            /* Ouvrir */
-            wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
-            explorer_open_at(path);
+            /* Ouvrir : un dossier s'ouvre dans l'Explorateur, un fichier avec
+             * son association par defaut, comme le double-clic Windows 11. */
+            if (desktop_files[idx].is_dir) {
+                wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+                explorer_open_at(path);
+            } else {
+                desktop_open_file(path);
+            }
             serial_write("wm: desktop file opened ");
             serial_write(desktop_files[idx].name);
             serial_write("\n");
