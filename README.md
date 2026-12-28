@@ -65,7 +65,9 @@ until the first stable 1.0.
   ES modules, and DOM support for `createElementNS` and SVG attributes.
   Cookies and HTML forms work, including persistent sign-in. The browser has
   tabs, a favorites bar, a downloads list, find in page (`Ctrl+F`) and page
-  zoom (`Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`).
+  zoom (`Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0`). Its layout engine handles
+  per-side borders, border-box sizing, flex, CSS grid (named areas and
+  explicit grid lines) and mixed `calc()` lengths.
 - **Real web pages and video.** The YouTube home page loads with its video
   grid, and github.com loads over HTTPS with a verified certificate. The video
   player reads YouTube DASH streams, decodes fMP4/H.264 video and separate AAC
