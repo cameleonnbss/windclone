@@ -170,14 +170,19 @@ static void gf_rrect_border(int x, int y, int w, int h, int r, int t, uint32_t c
 
 /* One border side of a rounded box: side 0 top, 1 right, 2 bottom, 3 left.
  * The outer edge follows the rounded outline; the inner edge stops at t.
- * Straight dashed/dotted sides are drawn as segments. */
-static void gf_rrect_side(int x, int y, int w, int h, int r, int t, uint32_t c, int side, int style)
+ * Square corners are mitred: where this side meets a neighbour of width
+ * wprev / wnext the two sides split the corner along the diagonal.
+ * Straight dashed/dotted sides are drawn as segments (no mitre). */
+static void gf_rrect_side(int x, int y, int w, int h, int r, int t, uint32_t c,
+                          int side, int style, int wprev, int wnext)
 {
     if (g_dry || w <= 0 || h <= 0 || t <= 0) return;
     if (t > w / 2) t = w / 2;
     if (t > h / 2) t = h / 2;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
+    if (wprev < 0) wprev = 0;
+    if (wnext < 0) wnext = 0;
     if (r <= 0 && style > 0) {
         int on = style == 1 ? 3 * t : t;
         int off = style == 1 ? 2 * t : t;
@@ -196,18 +201,44 @@ static void gf_rrect_side(int x, int y, int w, int h, int r, int t, uint32_t c, 
         }
         return;
     }
+    if (r <= 0) {
+        /* square corners: mitre against the neighbouring sides */
+        if (side == 0 || side == 2) {
+            /* horizontal side: prev/next neighbours sit at the low/high x end */
+            int a = side == 0 ? wprev : wnext;   /* low-x neighbour: left */
+            int b = side == 0 ? wnext : wprev;   /* high-x neighbour: right */
+            for (int d = 0; d < t; d++) {
+                int yy = side == 0 ? y + d : y + h - 1 - d;
+                int xs = a > 0 ? (d * a + t - 1) / t : 0;
+                int xe = b > 0 ? w - 1 - (d * b + t - 1) / t : w - 1;
+                if (xe >= xs) gf_fill(x + xs, yy, xe - xs + 1, 1, c);
+            }
+        } else {
+            /* vertical side: neighbours sit at the low/high y end; the
+             * horizontal sides keep the diagonal line (strict split) */
+            int a = side == 3 ? wnext : wprev;   /* low-y neighbour: top */
+            int b = side == 3 ? wprev : wnext;   /* high-y neighbour: bottom */
+            for (int d = 0; d < t; d++) {
+                int xx = side == 3 ? x + d : x + w - 1 - d;
+                int ys = a > 0 ? (d * a) / t + 1 : 0;
+                int ye = b > 0 ? h - 1 - ((d * b) / t + 1) : h - 1;
+                if (ye >= ys) gf_fill(xx, y + ys, 1, ye - ys + 1, c);
+            }
+        }
+        return;
+    }
     if (side == 0 || side == 2) {
         int row0 = side == 0 ? 0 : h - t;
         for (int row = row0; row < row0 + t && row < h; row++) {
             int lo = 0, hi = w - 1;
-            if (r > 0) gf_rr_span(w, h, r, row, &lo, &hi);
+            gf_rr_span(w, h, r, row, &lo, &hi);
             if (hi >= lo) gf_fill(x + lo, y + row, hi - lo + 1, 1, c);
         }
         return;
     }
     for (int row = t; row < h - t; row++) {
         int lo = 0, hi = w - 1;
-        if (r > 0) gf_rr_span(w, h, r, row, &lo, &hi);
+        gf_rr_span(w, h, r, row, &lo, &hi);
         if (hi < lo) continue;
         if (side == 3) gf_fill(x + lo, y + row, t, 1, c);
         else gf_fill(x + hi - t + 1, y + row, t, 1, c);
@@ -1224,6 +1255,7 @@ struct g_style {
     uint8_t has_bg, has_border, bold, italic, underline, mono, align;
     uint8_t display, pre, list_none, ml_auto, mr_auto, over_hidden, upper;
     uint8_t text_valign; /* unused, keeps struct room */
+    uint8_t box_sizing; /* 0 content-box (CSS default), 1 border-box */
     /* modern CSS: positioning, flex, grid, effects */
     int16_t pos_top, pos_left, pos_right, pos_bottom;
     int16_t gap, row_gap;
@@ -2719,6 +2751,8 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             }
             if (span > 4) span = 4;
             st->gcol_span = (uint8_t)span;
+        } else if (seq(prop, "box-sizing")) {
+            st->box_sizing = (uint8_t)gf_ci_eq_n(v, "border-box", 10);
         } else if (seq(prop, "object-fit")) {
             if (gf_ci_eq_n(v, "fill", 4)) st->object_fit = 1;
             else if (gf_ci_eq_n(v, "cover", 5)) st->object_fit = 2;
@@ -2729,7 +2763,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                    seq(prop, "float") || seq(prop, "clear") || seq(prop, "cursor") ||
                    seq(prop, "letter-spacing") || seq(prop, "text-overflow") || seq(prop, "visibility") ||
                    seq(prop, "content") || seq(prop, "flex-shrink") ||
-                   seq(prop, "min-width") || seq(prop, "animation") || seq(prop, "box-sizing") ||
+                   seq(prop, "min-width") || seq(prop, "animation") ||
                    seq(prop, "white-space") || seq(prop, "user-select") || seq(prop, "pointer-events") ||
                    seq(prop, "grid-auto-flow") || seq(prop, "order")) {
             /* accepted and ignored: layout keeps its approximation */
@@ -3252,6 +3286,9 @@ static void g_emit_borders(int x, int y, int w, int h, const struct g_style *st)
         bd.radius = (uint8_t)st->radius; bd.field = (uint16_t)tw[sd];
         bd.flags = (uint8_t)(0x10 | sd | (ts[sd] << 2));
         bd.alpha = st->opacity;
+        /* neighbouring side widths for the mitred square corners */
+        bd.off = (uint16_t)tw[(sd + 3) & 3];
+        bd.len = (uint16_t)tw[(sd + 1) & 3];
         g_emit(bd);
     }
 }
@@ -4166,7 +4203,7 @@ static int g_measure_node(int ni, const struct g_style *pst, int depth)
     int w = 0;
     for (int c = gd[ni].first; c >= 0; c = gd[c].next)
         w += g_measure_node(c, &st, depth + 1);
-    return w + st.pl + st.pr + st.border_w * 2;
+    return w + st.pl + st.pr + g_side_w(&st, 1) + g_side_w(&st, 3);
 }
 
 static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_style *st,
@@ -4229,17 +4266,30 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
     struct g_style st;
     g_style_for(ni, pst, &st);
     if (st.display == GD_NONE) return y;
+    int bt = g_side_w(&st, 0), br = g_side_w(&st, 1);
+    int bb = g_side_w(&st, 2), bl = g_side_w(&st, 3);
+    if (bt < 0) bt = 0;
+    if (br < 0) br = 0;
+    if (bb < 0) bb = 0;
+    if (bl < 0) bl = 0;
     int bw = st.border_w;
     int x0 = x + st.ml;
     int avail = w - st.ml - st.mr;
-    if (st.width_px > 0 && st.width_px < avail) avail = st.width_px;
-    if (st.width_pct > 0) avail = w * st.width_pct / 100;
+    if (st.width_px > 0) {
+        int ww = st.box_sizing ? st.width_px : st.width_px + bl + br + st.pl + st.pr;
+        if (ww < avail) avail = ww;
+    }
+    if (st.width_pct > 0) {
+        int ww = w * st.width_pct / 100;
+        if (!st.box_sizing) ww += bl + br + st.pl + st.pr;
+        if (ww < avail) avail = ww;
+    }
     if (avail < 40) avail = 40;
     int y0 = y + st.mt;
-    int cx = x0 + bw + st.pl;
-    int cw = avail - 2 * bw - st.pl - st.pr;
+    int cx = x0 + bl + st.pl;
+    int cw = avail - bl - br - st.pl - st.pr;
     if (cw < 20) cw = 20;
-    int cy = y0 + bw + st.pt;
+    int cy = y0 + bt + st.pt;
     /* collect rows */
     int rows[48];
     int nr = 0;
@@ -4258,10 +4308,10 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
     }
     if (nr == 0) {
         int bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, -1, depth + 1);
-        int hh = bottom + st.pb + bw - y0;
+        int hh = bottom + st.pb + bb - y0;
         if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, hh, &st);
         if (!g_dry && st.has_border && bw > 0) g_emit_borders(x0, y0, avail, hh, &st);
-        return bottom + st.pb + bw + st.mb;
+        return bottom + st.pb + bb + st.mb;
     }
     int ncols = 0;
     int col_w[8];
@@ -4299,11 +4349,17 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
             if (!gd_tag_is(c, "td") && !gd_tag_is(c, "th")) continue;
             struct g_style cst;
             g_style_for(c, &st, &cst);
-            int ccw = col_w[col] - cst.pl - cst.pr - cst.border_w * 2;
+            int cbt = g_side_w(&cst, 0), cbr = g_side_w(&cst, 1);
+            int cbb = g_side_w(&cst, 2), cbl = g_side_w(&cst, 3);
+            if (cbt < 0) cbt = 0;
+            if (cbr < 0) cbr = 0;
+            if (cbb < 0) cbb = 0;
+            if (cbl < 0) cbl = 0;
+            int ccw = col_w[col] - cst.pl - cst.pr - cbl - cbr;
             if (ccw < 10) ccw = 10;
-            int bot = g_layout_contents(c, xx + cst.border_w + cst.pl,
-                                        cy + cst.border_w + cst.pt, ccw, &cst, ctx, -1, depth + 2);
-            int need = bot + cst.pb + cst.border_w - cy;
+            int bot = g_layout_contents(c, xx + cbl + cst.pl,
+                                        cy + cbt + cst.pt, ccw, &cst, ctx, -1, depth + 2);
+            int need = bot + cst.pb + cbb - cy;
             if (need > row_h) row_h = need;
             xx += col_w[col];
             col++;
@@ -4330,16 +4386,22 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
             }
             if (!g_dry && cst.has_border && cst.border_w > 0)
                 g_emit_borders(xx, cy, cwid, row_h, &cst);
-            int ccw = cwid - cst.pl - cst.pr - cst.border_w * 2;
+            int cbt = g_side_w(&cst, 0), cbr = g_side_w(&cst, 1);
+            int cbb = g_side_w(&cst, 2), cbl = g_side_w(&cst, 3);
+            if (cbt < 0) cbt = 0;
+            if (cbr < 0) cbr = 0;
+            if (cbb < 0) cbb = 0;
+            if (cbl < 0) cbl = 0;
+            int ccw = cwid - cst.pl - cst.pr - cbl - cbr;
             if (ccw < 10) ccw = 10;
-            g_layout_contents(c, xx + cst.border_w + cst.pl, cy + cst.border_w + cst.pt,
+            g_layout_contents(c, xx + cbl + cst.pl, cy + cbt + cst.pt,
                               ccw, &cst, ctx, -1, depth + 2);
             xx += cwid;
             col++;
         }
         cy += row_h;
     }
-    int end_y = cy + st.pb + bw;
+    int end_y = cy + st.pb + bb;
     if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, end_y - y0, &st);
     if (!g_dry && st.has_border && bw > 0) g_emit_borders(x0, y0, avail, end_y - y0, &st);
     return end_y + st.mb;
@@ -4721,15 +4783,24 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     }
     int item0 = g_items_n;
     int hit0 = g_hits_n;
-    /* C++ layout engine: box model (margin/border/padding), width px/%,
-       auto centering, right alignment and page-edge clamp. */
+    /* C++ layout engine: box model (margin, per-side border and padding,
+       content-box / border-box width, auto centering, right alignment,
+       page-edge clamp). */
+    int bt = g_side_w(&st, 0), br = g_side_w(&st, 1);
+    int bb = g_side_w(&st, 2), bl = g_side_w(&st, 3);
+    if (bt < 0) bt = 0;
+    if (br < 0) br = 0;
+    if (bb < 0) bb = 0;
+    if (bl < 0) bl = 0;
     int bdr = st.has_border ? st.border_w : 0;
     struct wc_browser_box_in bin;
     bin.x = x; bin.y = y; bin.w = w; bin.page_w = GFX_W;
     bin.width_px = st.width_px; bin.width_pct = st.width_pct;
     bin.align = st.align; bin.ml_auto = st.ml_auto; bin.mr_auto = st.mr_auto;
     bin.mt = st.mt; bin.mr = st.mr; bin.mb = st.mb; bin.ml = st.ml;
-    bin.bdr = bdr; bin.pt = st.pt; bin.pr = st.pr; bin.pb = st.pb; bin.pl = st.pl;
+    bin.bt = bt; bin.br = br; bin.bb = bb; bin.bl = bl;
+    bin.pt = st.pt; bin.pr = st.pr; bin.pb = st.pb; bin.pl = st.pl;
+    bin.box_sizing = st.box_sizing;
     struct wc_browser_box_out bx;
     wc_browser_box(&bin, &bx);
     int bw = bx.bw;
@@ -4815,13 +4886,24 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     } else {
         bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, link, depth);
     }
-    if (st.min_h > 0 && bottom < cy + st.min_h) bottom = cy + st.min_h;
-    if (st.height_px > 0 && bottom < cy + st.height_px) bottom = cy + st.height_px;
-    if (st.height_pct > 0) {
-        int hh = GFX_BODY_H * st.height_pct / 100;
+    /* heights: content-box adds padding + border around the content;
+     * border-box height already includes them. */
+    int vpad = bt + bb + st.pt + st.pb;
+    if (st.min_h > 0) {
+        int mh = st.box_sizing ? st.min_h - vpad : st.min_h;
+        if (mh > 0 && bottom < cy + mh) bottom = cy + mh;
+    }
+    if (st.height_px > 0) {
+        int hh = st.box_sizing ? st.height_px - vpad : st.height_px;
+        if (hh < 0) hh = 0;
         if (bottom < cy + hh) bottom = cy + hh;
     }
-    int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bdr);
+    if (st.height_pct > 0) {
+        int hh = GFX_BODY_H * st.height_pct / 100;
+        if (st.box_sizing) hh -= vpad;
+        if (hh > 0 && bottom < cy + hh) bottom = cy + hh;
+    }
+    int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bb);
     if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
     if (!g_dry && st.has_border && bdr > 0) g_emit_borders(x0, y0, bw, end_y - y0, &st);
     if (st.over_hidden) { /* no-op */ }
@@ -5752,7 +5834,8 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
             /* per-side border: flags low 2 bits = side, bits 2-3 = style */
             gf_rrect_side(ox + it->x, oy + it->y, it->w, it->h, it->radius,
                           it->field > 0 ? it->field : 1, it->color,
-                          it->flags & 3, (it->flags >> 2) & 3);
+                          it->flags & 3, (it->flags >> 2) & 3,
+                          (int)it->off, (int)it->len);
         } else {
             gf_rrect_border(ox + it->x, oy + it->y, it->w, it->h, it->radius,
                             it->field > 0 ? it->field : 1, it->color);
