@@ -8,7 +8,7 @@
  * render, libcss has its own bump arena reset at the same time, and at most
  * LCSS_MAX_NODES elements are selected so a huge page cannot exhaust memory.
  */
-#define LCSS_POOL_CAP (256 * 1024)
+#define LCSS_POOL_CAP (384 * 1024)
 #define LCSS_BLKS 16
 #define LCSS_MAX_NODES 1024
 

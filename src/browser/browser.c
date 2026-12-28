@@ -20,6 +20,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcstr.h"
+#define JPEG_WITH_WEBP 1
 #include "jpeg.h"
 #include "vidplay_embed.c"
 #include "browser_js.h"

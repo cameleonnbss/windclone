@@ -712,9 +712,9 @@ static int gd_autoclose(int parent, const char *tag)
 /* Real pages ship 2 000+ rules in ~250 KiB of CSS (Wikipedia fr: 1 576 rules
  * in the first load.php sheet, 626 in site.styles). Selectors and declarations
  * live in shared pools so 4 096 rules cost ~0.6 MiB instead of 1.7 MiB. */
-#define GR_MAX 4096
-#define GR_SEL_POOL (128 * 1024)
-#define GR_DECL_POOL (384 * 1024)
+#define GR_MAX 1024
+#define GR_SEL_POOL (32 * 1024)
+#define GR_DECL_POOL (128 * 1024)
 struct g_rule {
     uint32_t sel_off, decl_off;
     uint16_t sel_len, decl_len;

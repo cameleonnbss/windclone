@@ -13,7 +13,7 @@
 
 void *memcpy(void *dst, const void *src, unsigned long n);
 
-#define DUK_HEAP_BYTES (8u * 1024u * 1024u)
+#define DUK_HEAP_BYTES (4u * 1024u * 1024u)
 
 static unsigned char duk_heap[DUK_HEAP_BYTES] __attribute__((aligned(16)));
 static int duk_heap_ready;

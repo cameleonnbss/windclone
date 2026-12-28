@@ -5,7 +5,9 @@
 #include <stdint.h>
 #include "libcss_port.h"
 
-#define WC_LCSS_ARENA (2560u * 1024u)
+/* 4.5 MiB: Wikipedia needs the UA sheet, inline styles, two load.php sheets
+ * (193 KiB + 55 KiB) and up to 1024 computed styles in the same arena. */
+#define WC_LCSS_ARENA (4608u * 1024u)
 typedef union { long double ld; void *p; long l; } lcss_align;
 typedef struct { size_t size; size_t pad; lcss_align a; } lcss_hdr;
 static unsigned char lcss_arena[WC_LCSS_ARENA] __attribute__((aligned(16)));
