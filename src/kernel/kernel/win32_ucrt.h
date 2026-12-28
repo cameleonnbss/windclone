@@ -466,6 +466,66 @@ static uint64_t ucrt_iob(int idx)
     return ucrt_iob_handles[idx];
 }
 
+/* v0.1.677: read from a UCRT file descriptor. fd 0 is the shell's pipeline
+ * bytes (`a | prog`) or `<` file, then EOF: a prompt's keyboard is not a
+ * stream that ends, so a program that reads it would block forever. Real
+ * files go through vfs_read. Returns bytes read, 0 at EOF, -1 on error. */
+static int64_t ucrt_fd_read(int fd, uint64_t ubuf, uint64_t count)
+{
+    if (count == 0)
+        return 0;
+    if (count > 4096)
+        count = 4096;
+    uint8_t tmp[4096];
+    int64_t got;
+    if (fd == 0) {
+        if (shell_pipe_bound())
+            got = (int64_t)shell_pipe_read(tmp, count);
+        else if (shell_input_bound())
+            got = (int64_t)shell_input_read(tmp, count);
+        else
+            got = 0;
+    } else if (fd == 1 || fd == 2) {
+        got = -1;
+    } else {
+        got = vfs_read(fd, tmp, count);
+        if (got < 0)
+            got = -1;
+    }
+    if (got > 0 && !u_write(ubuf, tmp, (uint64_t)got))
+        return -1;
+    return got;
+}
+
+/* Kernel-buffer variants: fgets/getc/fputc pass a kernel stack byte, which
+ * u_read/u_write rightly reject because it is not in the user window. */
+static int64_t ucrt_fd_read_k(int fd, void *dst, uint64_t count)
+{
+    if (count == 0)
+        return 0;
+    if (fd == 0) {
+        if (shell_pipe_bound())
+            return (int64_t)shell_pipe_read(dst, count);
+        if (shell_input_bound())
+            return (int64_t)shell_input_read(dst, count);
+        return 0;
+    }
+    if (fd == 1 || fd == 2)
+        return -1;
+    return vfs_read(fd, dst, count);
+}
+
+static int64_t ucrt_fd_write_k(int fd, const void *src, uint64_t count)
+{
+    if (count == 0)
+        return 0;
+    if (fd < 0)
+        return -1;
+    if (fd == 1 || fd == 2)
+        return vfs_write(fd, src, count);
+    return vfs_write(fd, src, count);
+}
+
 static int64_t ucrt_fd_write(int fd, uint64_t buf, uint64_t count)
 {
     if (count == 0)
@@ -486,6 +546,81 @@ static int64_t ucrt_fd_write(int fd, uint64_t buf, uint64_t count)
     int64_t w = vfs_write(fd, tmp, count);
     kfree(tmp);
     return w;
+}
+
+/* Stream layout of a UCRT FILE* (64 bytes, zeroed at creation):
+ * int32 fd @0, int32 eof @4, int32 err @8, int32 owned @12. */
+static uint64_t ucrt_stream_new(int fd, int owned)
+{
+    uint64_t p = heap_alloc_user(64, 1);
+    if (p == 0)
+        return 0;
+    int32_t f32 = fd;
+    if (!u_write(p, &f32, 4))
+        return 0;
+    if (owned) {
+        int32_t o = 1;
+        u_write(p + 12, &o, 4);
+    }
+    return p;
+}
+
+static void ucrt_stream_flag(uint64_t stream, unsigned off, int32_t val)
+{
+    if (stream != 0)
+        u_write(stream + off, &val, 4);
+}
+
+static int32_t ucrt_stream_get(uint64_t stream, unsigned off)
+{
+    int32_t v = 0;
+    if (stream != 0)
+        u_read(stream + off, &v, 4);
+    return v;
+}
+
+/* Open a normalized VFS path with a C mode string (r/w/a, optional + and b). */
+static int64_t ucrt_open_mode(const char *rawpath, const char *mode)
+{
+    char path[160];
+    if (rawpath == NULL || rawpath[0] == '\0')
+        return -1;
+    if (win32_normalize_path(rawpath, path, sizeof path) != 0)
+        return -1;
+    int plus = 0;
+    for (unsigned i = 0; mode[i]; i++)
+        if (mode[i] == '+')
+            plus = 1;
+    uint32_t flags;
+    if (mode[0] == 'w') {
+        flags = (plus ? WC_O_RDWR : WC_O_WRONLY) | WC_O_CREAT | WC_O_TRUNC;
+    } else if (mode[0] == 'a') {
+        flags = (plus ? WC_O_RDWR : WC_O_WRONLY) | WC_O_CREAT | WC_O_APPEND;
+    } else {
+        flags = plus ? WC_O_RDWR : WC_O_RDONLY;
+    }
+    int64_t fd = vfs_open_flags(path, flags);
+    if (fd < 0)
+        return -1;
+    return fd;
+}
+
+static int64_t ucrt_fopen_common(const char *rawpath, const char *mode)
+{
+    int64_t fd = ucrt_open_mode(rawpath, mode);
+    if (fd < 0)
+        return 0;
+    uint64_t s = ucrt_stream_new((int)fd, 1);
+    if (s == 0) {
+        vfs_close((int)fd);
+        return 0;
+    }
+    serial_write("ucrt: fopen '");
+    serial_write(rawpath);
+    serial_write("' mode '");
+    serial_write(mode);
+    serial_write("'\n");
+    return (int64_t)s;
 }
 
 static void ucrt_exit_logged(int code)
@@ -791,6 +926,17 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         }
         return 0;
     }
+    case WIN32_API_strcat: {
+        uint64_t n = ucrt_strlen(a1), m = ucrt_strlen(a2);
+        for (uint64_t i = 0; i <= m; i++) {
+            char c = 0;
+            if (i < m)
+                u_read(a2 + i, &c, 1);
+            if (!u_write(a1 + n + i, &c, 1))
+                return 0;
+        }
+        return (int64_t)a1;
+    }
     case WIN32_API_strspn: {
         uint64_t n = 0;
         for (;;) {
@@ -942,7 +1088,14 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
 
     /* --- UCRT : fichiers ---------------------------------------------- */
     case WIN32_API__stat64: return ucrt_stat_path(a1, a2);
-    case WIN32_API__fstat64: ucrt_fill_stat(a2, -1); return 0;
+    case WIN32_API__fstat64: {
+        int fd = (int)ucrt_stream_fd(a1);
+        if (fd < 0)
+            return -1;
+        int64_t sz = fd > 2 ? vfs_size(fd) : 0;
+        ucrt_fill_stat(a2, sz);
+        return 0;
+    }
     case WIN32_API__fullpath: {
         char s[256];
         if (u_cstr(a2, s, sizeof s) < 0) s[0] = '\0';
@@ -968,6 +1121,8 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
     }
     case WIN32_API___stdio_common_vfprintf:
         return ucrt_stdout_printf(a2, a3, arg_on_stack(f, 5));
+    case WIN32_API___mingw_vfprintf:
+        return ucrt_stdout_printf(a1, a2, a3);
     case WIN32_API___stdio_common_vfwprintf:
         return 0;
     case WIN32_API___stdio_common_vsprintf: {
@@ -986,50 +1141,216 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
     case WIN32_API_fwrite: {
         uint64_t total = a2 * a3;
         int fd = (int)ucrt_stream_fd(a4);
-        if (fd < 0) return 0;
-        ucrt_fd_write(fd, a1, total);
-        return (int64_t)a3;
+        if (fd < 0 || a2 == 0) return 0;
+        if (total > 0x7FFFFFFFULL) total = 0x7FFFFFFFULL;
+        uint64_t done = 0;
+        while (done < total) {
+            uint64_t chunk = total - done;
+            if (chunk > 32768) chunk = 32768;
+            int64_t w = ucrt_fd_write(fd, a1 + done, chunk);
+            if (w <= 0) {
+                ucrt_stream_flag(a4, 8, 1);
+                break;
+            }
+            done += (uint64_t)w;
+        }
+        return (int64_t)(done / a2);
     }
     case WIN32_API_fputc: {
         int fd = (int)ucrt_stream_fd(a2);
         if (fd < 0) return -1;
         char c = (char)a1;
-        vfs_write(fd, &c, 1);
+        if (ucrt_fd_write_k(fd, &c, 1) <= 0)
+            return -1;
         return (int64_t)(uint8_t)a1;
     }
-    case WIN32_API_fgets:
-        return 0;
-    case WIN32_API_fread:
-    case WIN32_API_getc:
-        return 0;
+    case WIN32_API_fgets: {
+        if (a1 == 0 || a2 <= 0)
+            return 0;
+        int fd = (int)ucrt_stream_fd(a3);
+        if (fd < 0)
+            return 0;
+        uint64_t i = 0;
+        int got_any = 0;
+        while (i + 1 < a2) {
+            char c = 0;
+            int64_t r = ucrt_fd_read_k(fd, &c, 1);
+            if (r < 0) {
+                ucrt_stream_flag(a3, 8, 1);
+                break;
+            }
+            if (r == 0) {
+                ucrt_stream_flag(a3, 4, 1);
+                break;
+            }
+            got_any = 1;
+            if (!u_write(a1 + i, &c, 1))
+                return 0;
+            i++;
+            if (c == '\n')
+                break;
+        }
+        if (!got_any)
+            return 0;
+        char z = 0;
+        if (!u_write(a1 + i, &z, 1))
+            return 0;
+        return (int64_t)a1;
+    }
+    case WIN32_API_fread: {
+        if (a1 == 0 || a2 == 0 || a3 == 0)
+            return 0;
+        int fd = (int)ucrt_stream_fd(a4);
+        if (fd < 0)
+            return 0;
+        uint64_t total = a2 * a3;
+        uint64_t done = 0;
+        while (done < total) {
+            uint64_t chunk = total - done;
+            if (chunk > 32768) chunk = 32768;
+            int64_t r = ucrt_fd_read(fd, a1 + done, chunk);
+            if (r < 0) {
+                ucrt_stream_flag(a4, 8, 1);
+                break;
+            }
+            if (r == 0) {
+                ucrt_stream_flag(a4, 4, 1);
+                break;
+            }
+            done += (uint64_t)r;
+        }
+        return (int64_t)(done / a2);
+    }
+    case WIN32_API_getc: {
+        int fd = (int)ucrt_stream_fd(a1);
+        if (fd < 0)
+            return -1;
+        uint8_t c = 0;
+        int64_t r = ucrt_fd_read_k(fd, &c, 1);
+        if (r < 0) {
+            ucrt_stream_flag(a1, 8, 1);
+            return -1;
+        }
+        if (r == 0) {
+            ucrt_stream_flag(a1, 4, 1);
+            return -1;
+        }
+        return (int64_t)c;
+    }
     case WIN32_API_fflush:
         return 0;
-    case WIN32_API_fclose:
+    case WIN32_API_fclose: {
+        if (a1 == 0)
+            return -1;
+        int fd = (int)ucrt_stream_fd(a1);
+        int owned = ucrt_stream_get(a1, 12);
+        if (fd > 2 && owned)
+            vfs_close(fd);
+        int32_t dead = -1;
+        u_write(a1, &dead, 4);
         return 0;
+    }
     case WIN32_API_feof:
+        return ucrt_stream_get(a1, 4) ? 1 : 0;
     case WIN32_API_ferror:
-        return 0;
+        return ucrt_stream_get(a1, 8) ? 1 : 0;
     case WIN32_API_clearerr:
+        ucrt_stream_flag(a1, 4, 0);
+        ucrt_stream_flag(a1, 8, 0);
         return 0;
     case WIN32_API__write:
         return ucrt_fd_write((int)a1, a2, a3);
-    case WIN32_API__close:
-        return 0;
+    case WIN32_API__read:
+        return ucrt_fd_read((int)a1, a2, a3);
+    case WIN32_API__lseeki64: {
+        int fd = (int)a1;
+        if (fd < 3)
+            return -1;
+        int64_t r = vfs_seek(fd, (int64_t)a2, (int)a3);
+        return r < 0 ? -1 : r;
+    }
+    case WIN32_API__close: {
+        int fd = (int)a1;
+        if (fd < 3)
+            return -1;
+        return vfs_close(fd) == 0 ? 0 : -1;
+    }
     case WIN32_API__fileno:
+    case WIN32_API_fileno:
         return (int64_t)ucrt_stream_fd(a1);
-    case WIN32_API__get_osfhandle:
-        if (a1 <= 2) return (int64_t)(STD_OUTPUT_HANDLE);
-        return (int64_t)(0x100 + (a1 & 0xFF));
+    case WIN32_API__get_osfhandle: {
+        if (a1 == 0) return (int64_t)STD_INPUT_HANDLE;
+        if (a1 == 1) return (int64_t)STD_OUTPUT_HANDLE;
+        if (a1 == 2) return (int64_t)STD_ERROR_HANDLE;
+        uint64_t idx = a1 - 0x100;
+        if (a1 >= 0x100 && idx < WIN32_MAX_FILE_HANDLES && st.files[idx].used &&
+            st.files[idx].fd == (int)a1)
+            return (int64_t)a1;
+        /* Map a bare VFS descriptor into a Win32 file handle slot. */
+        for (unsigned i = 0; i < WIN32_MAX_FILE_HANDLES; i++) {
+            if (!st.files[i].used) {
+                st.files[i].used = 1;
+                st.files[i].fd = (int)a1;
+                return (int64_t)(0x100 + i);
+            }
+        }
+        return -1;
+    }
     case WIN32_API__isatty:
         return 0;   /* la console WindClone ne traite pas les codes ANSI */
-    case WIN32_API__open:
-        return -1;
+    case WIN32_API__open: {
+        char raw[160];
+        if (u_cstr(a1, raw, sizeof raw) < 0)
+            return -1;
+        char path[160];
+        if (win32_normalize_path(raw, path, sizeof path) != 0)
+            return -1;
+        uint32_t of = (uint32_t)a2;
+        uint32_t flags;
+        uint32_t acc = of & 3;
+        flags = acc == 1 ? WC_O_WRONLY : (acc == 2 ? WC_O_RDWR : WC_O_RDONLY);
+        if (of & 0x100) flags |= WC_O_CREAT;
+        if (of & 0x200) flags |= WC_O_TRUNC;
+        if (of & 0x400) flags |= WC_O_EXCL;
+        if (of & 0x8)   flags |= WC_O_APPEND;
+        int64_t fd = vfs_open_flags(path, flags);
+        return fd < 0 ? -1 : fd;
+    }
     case WIN32_API__setmode:
+    case WIN32_API_setmode:
         return 0;
-    case WIN32_API__wfopen:
-        return 0;
+    case WIN32_API__wfopen: {
+        char raw[160], mode[16];
+        if (u_wcstr(a1, raw, sizeof raw) < 0 ||
+            u_wcstr(a2, mode, sizeof mode) < 0)
+            return 0;
+        return ucrt_fopen_common(raw, mode);
+    }
+    case WIN32_API_fopen: {
+        char raw[160], mode[16];
+        if (u_cstr(a1, raw, sizeof raw) < 0 ||
+            u_cstr(a2, mode, sizeof mode) < 0)
+            return 0;
+        return ucrt_fopen_common(raw, mode);
+    }
     case WIN32_API__fdopen:
-        return 0;
+    case WIN32_API_fdopen: {
+        if (a1 > 0x7FFFFFFFULL)
+            return 0;
+        int fd = (int)a1;
+        /* fdopen(fileno(stdout), "wb") must keep writing to the console. */
+        if (fd >= 0 && fd <= 2 && ucrt_iob_handles[fd] != 0)
+            return (int64_t)ucrt_iob_handles[fd];
+        return (int64_t)ucrt_stream_new(fd, 0);
+    }
+    case WIN32_API_unlink: {
+        char raw[160], path[160];
+        if (u_cstr(a1, raw, sizeof raw) < 0)
+            return -1;
+        if (win32_normalize_path(raw, path, sizeof path) != 0)
+            return -1;
+        return vfs_remove(path) == 0 ? 0 : -1;
+    }
 
     /* --- UCRT : runtime ----------------------------------------------- */
     case WIN32_API___p___argc:

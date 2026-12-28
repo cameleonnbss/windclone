@@ -30,6 +30,8 @@
 #include "string.h"
 #include "kmalloc.h"
 #include "shell.h"
+#include "desktop.h"
+#include "gfx.h"
 #include "font8.h"
 #include "timer.h"
 #include "keyboard.h"
@@ -787,6 +789,30 @@ static void present_window(struct win32_window *w)
         shell_win32_surface_put(w->slot, st.raster, w->w, w->h);
 }
 
+/* A synchronous perun program never returns to the kernel idle loop while it
+ * runs, so a game looping on PeekMessageA would never let the compositor draw
+ * its window, its open animation or the new frame. Paint one desktop frame
+ * from the Win32 call path when the surface or an animation asks for it. */
+static void win32_pump_desktop(void)
+{
+    if (!gfx_ready())
+        return;
+    int wants = desktop_wants_frame();
+    int dirty = shell_dirty() || shell_program_dirty_any();
+    if (!wants && !dirty)
+        return;
+    /* A transition needs a motion frame, and output_dirty vetoes motion. The
+     * full motion frame paints the current surface anyway, so forget the
+     * damage flag for that one frame and let the animation advance. */
+    if (wants && dirty) {
+        shell_clear_dirty();
+        shell_program_clear_dirty_all();
+    }
+    desktop_frame();
+    shell_clear_dirty();
+    shell_program_clear_dirty_all();
+}
+
 static void copy_str(char *dst, unsigned cap, const char *src)
 {
     unsigned i = 0;
@@ -1184,16 +1210,18 @@ static void win32_pump_keys(void)
         return;
     int ev;
     while ((ev = keyboard_take_raw()) >= 0) {
-        if (!(ev & 0x100))
-            continue;                  /* key release: no WM_KEYUP yet */
-        uint32_t vk = win32_vk_from_scancode((uint8_t)(ev & 0x7F));
+        int down = (ev & 0x100) != 0;
+        uint32_t vk = win32_vk_from_scancode((uint8_t)(ev & 0xFF));
         if (vk == 0 || st.msg_count >= WIN32_MAX_MSGS)
             continue;
         struct win32_pmsg *m = &st.msgs[st.msg_count++];
         m->hwnd = st.wins[st.last_win].hwnd;
-        m->msg = 0x0100;               /* WM_KEYDOWN */
+        m->msg = down ? 0x0100 : 0x0101;   /* WM_KEYDOWN / WM_KEYUP */
         m->wparam = vk;
-        m->lparam = 1;
+        m->lparam = down ? 1 : 0xC0000001ULL; /* bits 30 and 31 on release */
+        serial_write(down ? "win32: WM_KEYDOWN " : "win32: WM_KEYUP ");
+        serial_write_dec(vk);
+        serial_write("\n");
     }
 }
 
@@ -2229,12 +2257,30 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         return (int64_t)n;
     }
-    case WIN32_API_GetFileType:
-        return 1;                      /* FILE_TYPE_DISK */
+    case WIN32_API_GetFileType: {
+        if ((int64_t)a1 == (int64_t)STD_INPUT_HANDLE ||
+            (int64_t)a1 == (int64_t)STD_OUTPUT_HANDLE ||
+            (int64_t)a1 == (int64_t)STD_ERROR_HANDLE)
+            return 2;                  /* FILE_TYPE_CHAR */
+        struct win32_file *fh = file_for(a1);
+        if (fh != NULL)
+            return 1;                  /* FILE_TYPE_DISK */
+        return 0;                      /* FILE_TYPE_UNKNOWN */
+    }
     case WIN32_API_FlushFileBuffers:
         return 1;
-    case WIN32_API_SetEndOfFile:
+    case WIN32_API_SetEndOfFile: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        int64_t end = vfs_seek(fh->fd, 0, 1);
+        if (end < 0) { st.last_error = 5; return 0; }
+        int64_t r = vfs_ftruncate(fh->fd, (uint64_t)end);
+        if (r != 0) { st.last_error = 5; return 0; }
+        serial_write("win32: SetEndOfFile size ");
+        serial_write_dec((uint64_t)end);
+        serial_write("\n");
         return 1;
+    }
     case WIN32_API_FindFirstFileA: {
         char raw[128], path[128];
         if (u_cstr(a1, raw, sizeof raw) < 0 || win32_normalize_path(raw, path, sizeof path) != 0)
@@ -2786,13 +2832,23 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         uint8_t msg[48];
         struct win32_pmsg m;
         int remove = (int)arg_on_stack(f, 5) == 1;   /* PM_REMOVE */
-        if (!win32_pop_msg(&m, 0))
-            return 0;
-        if (remove && st.msg_count == 0 && m.msg != WM_PAINT && m.msg != 0x0113) {
-            /* queued messages: pop them properly */
-            win32_pop_msg(&m, 1);
-        } else if (remove && m.msg == WM_PAINT) {
-            win32_pop_msg(&m, 1);
+        win32_pump_keys();
+        if (!win32_pop_msg(&m, remove ? 1 : 0)) {
+            /* A game loop that spins on PeekMessageA (no GetMessageA) would
+             * never let the compositor run its window animation or repaint.
+             * Yield one tick with interrupts on, then look once more. */
+            uint64_t t0 = timer_ticks();
+            unsigned long fl;
+            __asm__ volatile("pushfq; pop %0" : "=r"(fl));
+            __asm__ volatile("sti");
+            while (timer_ticks() == t0)
+                __asm__ volatile("pause");
+            if (!(fl & 0x200))
+                __asm__ volatile("cli");
+            win32_pump_desktop();
+            win32_pump_keys();
+            if (!win32_pop_msg(&m, remove ? 1 : 0))
+                return 0;
         }
         msg_to_user(msg, &m);
         if (!u_write(a1, msg, sizeof msg)) return 0;
@@ -3107,6 +3163,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         if (ys + hs > bh) hs = bh - ys;
         if (ws <= 0 || hs <= 0) return 0;
         dib_draw(w, xd, yd, wd, hd, bp, bw, bh, bc, topdown, xs, ys, ws, hs);
+        present_window(w);
         return (int64_t)hs;
     }
     case WIN32_API_SetDIBitsToDevice: {
@@ -3132,6 +3189,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         const uint8_t *bp = (const uint8_t *)(uintptr_t)bits;
         (void)lines;
         dib_draw(w, xd, yd, wd, hd, bp, bw, bh, bc, topdown, xs, ys, wd, hd);
+        present_window(w);
         return (int64_t)hd;
     }
     case WIN32_API_CreateDIBSection: {
@@ -3249,8 +3307,63 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         return 8;
     }
-    case WIN32_API_FloodFill:
-        return 0;
+    case WIN32_API_FloodFill: {
+        struct win32_window *w = win_for_dc(a1);
+        if (w == NULL || w->w <= 0 || w->h <= 0)
+            return 0;
+        int sx = (int32_t)a2, sy = (int32_t)a3;
+        if (sx < 0 || sy < 0 || sx >= w->w || sy >= w->h)
+            return 0;
+        uint32_t rgb = colorref_to_rgb(a4);
+        uint32_t target = st.raster[sy * w->w + sx];
+        if (target == rgb)
+            return 1;
+        /* Scanline fill: a small segment stack, bounded so a huge area
+         * cannot exhaust kernel memory. */
+        int32_t *segs = (int32_t *)kmalloc(8192 * 12);
+        if (segs == NULL)
+            return 0;
+        int top = 0;
+        segs[0] = 0; segs[1] = w->w - 1; segs[2] = sy;
+        top = 1;
+        int filled = 0;
+        while (top > 0 && filled < 200000) {
+            top--;
+            int y = segs[top * 3 + 2];
+            int x1 = segs[top * 3], x2 = segs[top * 3 + 1];
+            if (x1 < 0) x1 = 0;
+            if (x2 >= w->w) x2 = w->w - 1;
+            /* shrink to the span actually matching target on this row */
+            while (x1 <= x2 && st.raster[y * w->w + x1] != target) x1++;
+            while (x2 >= x1 && st.raster[y * w->w + x2] != target) x2--;
+            if (x1 > x2)
+                continue;
+            for (int x = x1; x <= x2; x++) {
+                st.raster[y * w->w + x] = rgb;
+                filled++;
+            }
+            for (int dy = -1; dy <= 1; dy += 2) {
+                int ny = y + dy;
+                if (ny < 0 || ny >= w->h || top >= 8192)
+                    continue;
+                int x = x1;
+                while (x <= x2) {
+                    while (x <= x2 && st.raster[ny * w->w + x] != target) x++;
+                    if (x > x2) break;
+                    int a = x;
+                    while (x <= x2 && st.raster[ny * w->w + x] == target) x++;
+                    segs[top * 3] = a; segs[top * 3 + 1] = x - 1; segs[top * 3 + 2] = ny;
+                    top++;
+                    if (top >= 8192) break;
+                }
+            }
+        }
+        kfree(segs);
+        serial_write("win32: FloodFill ");
+        serial_write_dec((uint64_t)filled);
+        serial_write(" pixels\n");
+        return 1;
+    }
     case WIN32_API_GetDeviceCaps: {
         struct win32_window *w = win_for_dc(a1);
         int idx = (int)a2;

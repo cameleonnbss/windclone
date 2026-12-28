@@ -1303,6 +1303,27 @@ int64_t vfs_truncate(const char *path, uint64_t len)
     return tmpfs_resize(idx, len);
 }
 
+/* v0.1.677: truncate an open descriptor, the operation behind Win32
+ * SetEndOfFile. Only tmpfs files can shrink or grow; archives are read-only. */
+int64_t vfs_ftruncate(int fd, uint64_t len)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (f->tidx < 0 || f->fat || f->procfs || f->dev)
+        return WC_EPERM;
+    if (f->writable == NULL)
+        return WC_EBADF;
+    int64_t r = tmpfs_resize(f->tidx, len);
+    if (r == 0) {
+        if (f->size > len)
+            f->size = len;
+        if (f->offset > len)
+            f->offset = len;
+    }
+    return r;
+}
+
 int64_t vfs_dirent(uint64_t index, struct wc_dirent *out)
 {
     if (out == NULL)

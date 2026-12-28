@@ -500,6 +500,17 @@
 #define WIN32_API__write 429  /* ucrt */
 #define WIN32_API_RemoveVectoredExceptionHandler 430  /* kernel32 */
 
-#define WIN32_API_COUNT 430
+/* --- lot jeux/exe 0.1.677 : UCRT fichiers, flux et outils (zlib) ---- */
+#define WIN32_API__read         431  /* ucrt */
+#define WIN32_API__lseeki64     432  /* ucrt */
+#define WIN32_API_fopen         433  /* ucrt */
+#define WIN32_API_fileno        434  /* ucrt */
+#define WIN32_API_unlink        435  /* ucrt */
+#define WIN32_API_strcat        436  /* ucrt */
+#define WIN32_API___mingw_vfprintf 437 /* ucrt */
+#define WIN32_API_setmode      438  /* ucrt */
+#define WIN32_API_fdopen       439  /* ucrt */
+
+#define WIN32_API_COUNT 439
 
 #endif

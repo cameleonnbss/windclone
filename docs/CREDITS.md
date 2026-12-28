@@ -73,3 +73,27 @@
   SSAA 2x), `captures/wincraft-64-vache-textures-64x64.png` (vache a 2 blocs,
   64x64) et journal `captures/wincraft-0.1.666-qemu.log` : copies d'ecran et
   journal reels de QEMU sur l'ISO WindClone 0.1.666 (`wincraft-fidelite-shots.py`).
+
+## Lot jeux et compatibilite .exe 0.1.684 (issue #128)
+
+- **CPong** (BadAcronym/CPong, C99 Win32/GDI, licence **GPL-3.0**,
+  https://github.com/BadAcronym/CPong) : source `resources/freeware/pong/main.c`
+  et `main.h` (sha256 main.c `8ea0040c203daaaecd56abf3ab142aa5553716fab738135b8a6d0d7ad1524172`),
+  licence `resources/freeware/pong/LICENSE`, en-tetes de compatibilite
+  `Windows.h`/`Xinput.h`, `crt.c` (MIT, WindClone). Seule modification du code
+  du jeu : `XInputGetState_Stub` retourne 1167 (`ERROR_DEVICE_NOT_CONNECTED`).
+  Binaire libre `resources/freeware/pong.exe` (19274 octets, sha256
+  `7ffc8cf9b5e4728a7d027a02f54604da93e36505d3d48434e3991e5d034d0970`),
+  compile avec mingw-w64 contre `WIN32.dll` WindClone.
+- **zlib 1.3.1** (Jean-loup Gailly et Mark Adler, licence **zlib**,
+  https://zlib.net / https://github.com/madler/zlib) : source complete
+  `resources/freeware/zlib-1.3.1-source.tar.gz` (sha256
+  `17e88863f3600672ab49182f217281b6fc4d3c762bde361935e436a95214d05c`),
+  licence `resources/freeware/zlib-LICENSE.txt`, utilitaire
+  `test/minigzip.c` + `minigzip-crt.c` (MIT, WindClone). Binaire libre
+  `resources/freeware/minigzip.exe` (79232 octets, sha256
+  `12d133267f337ed5200b49f1e75d12c3e46baf43a840f00b36049525e90e3727`).
+- Captures `captures/freeware-jq-03.png` a `freeware-jq-05.png`,
+  `captures/freeware-pong-01.png` a `freeware-pong-03.png`,
+  `captures/freeware-minigzip-01.png` a `freeware-minigzip-03.png` : copies
+  d'ecran reelles de QEMU sur l'ISO WindClone 0.1.684.

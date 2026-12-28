@@ -559,3 +559,100 @@ passe par `_wfopen`/`_open`/`fread`/`fgets`, qui restent des stubs (0 ou -1),
 et le stdin des pipes du shell n'est pas relie aux programmes `perun` ;
 `jq --version` et les filtres autonomes `-n` fonctionnent, mais pas encore
 `echo '{}' | jq .` ni `jq . fichier.json`.
+
+## Lot jeux et compatibilite .exe 0.1.684 : UCRT stdio, CPong, minigzip, 10 stubs
+
+Version 0.1.684. Total des APIs Win32/UCRT : 439 fonctions (ids 1..439 dans
+`src/kernel/include/win32_api.h`, `WIN32_COUNT=439`, DLL regeneree par
+`tools/assets/make-win32-dll.py`).
+
+### UCRT : fichiers et flux stdin reels (jq)
+
+Les stubs `_wfopen`, `_open`, `fread` et le stdin des pipes sont remplaces par
+de vrais flux dans `src/kernel/kernel/win32_ucrt.h` :
+- `fopen`/`_wfopen` (conversion UTF-16 -> UTF-8) ouvrent le chemin normalise
+  via `vfs_open_flags` (`r`/`w`/`a`, `+`, `b`) et creent un `FILE*` UCRT
+  (fd, eof, err, owned) ; log `ucrt: fopen '<path>' mode '<mode>'`.
+- `fread`, `fgets`, `getc`, `fwrite`, `fputc`, `fclose`, `feof`, `ferror`,
+  `clearerr`, `fflush`, `fileno`, `_read`, `_write`, `_open`, `_close`,
+  `_lseeki64`, `_fdopen`/`fdopen`, `_get_osfhandle`, `_fstat64` (taille reelle),
+  `unlink`, `strcat`, `setmode` (sans effet), `__mingw_vfprintf` (id 437).
+- stdin (fd 0) d'un programme `perun` : si le shell a un tube (`|`),
+  `ucrt_fd_read` lit le tampon du tube (`shell_pipe_read`) ; sinon il lit
+  l'entree du shell (`shell_input_read`) puis rend EOF.
+- `fgets`/`getc`/`fputc` passent par des buffers noyau (`ucrt_fd_read_k`,
+  `ucrt_fd_write_k`) : un octet sur la pile noyau n'est pas dans la fenetre
+  utilisateur et `u_read`/`u_write` le refusent, ce qui mettait `ferror` a 1
+  et faisait sortir jq avec le code 2.
+- Preuve QEMU (`tools/tests/freeware-test.py`, ISO 0.1.684) : jq 1.7.1
+  `--version` -> `jq-1.7.1`, `-n 41+1` -> `42`,
+  `type /tmp/jqtest.json | perun /apps/jq.exe .` -> `"windclone": "ok"` et
+  `"n": 7`, `type /tmp/obj.json | perun /apps/jq.exe .` -> `{}` (equivalent de
+  `echo '{}' | jq .`), `perun /apps/jq.exe . /tmp/jqtest.json` -> meme objet ;
+  tous `pe: exit=0`. Captures `captures/freeware-jq-01..05.png`.
+
+### Les 10 stubs les plus bloquants implementes
+
+Liste etablie a partir des imports non resolus de vrais binaires libres
+(jq, fzf, shfmt, CPong, minigzip) et des jeux Win32 :
+1. `_fdopen`/`fdopen` (recuperer un `FILE*` depuis un fd, stdout=console) ;
+2. `_read` (id 431, fd, fichiers et stdin) ;
+3. `_lseeki64` (id 432, position dans un fichier) ;
+4. `_close` (ferme le fd VFS) ;
+5. `_fstat64` (taille reelle du fichier dans `struct stat64`) ;
+6. `_get_osfhandle` (rend le vrai handle/numerique de fd) ;
+7. `SetEndOfFile` (troncature reelle par `vfs_ftruncate`, log
+   `win32: SetEndOfFile size N`) ;
+8. `GetFileType` (CHAR pour 0/1/2, DISK pour un fichier) ;
+9. `PeekMessageA` + `WM_KEYUP` (pompe clavier PS/2 reelle, retrait reel,
+   `WM_KEYUP` lparam 0xC0000001, log `win32: WM_KEYDOWN/WM_KEYUP <vk>`) ;
+10. `FloodFill` (remplissage scanline reel, log `win32: FloodFill N pixels`).
+Ajouts UCRT necessaires au passage : `fopen` (433), `fileno` (434), `unlink`
+(435), `strcat` (436), `__mingw_vfprintf` (437), `setmode` (438), `fdopen`
+(439), plus `vfs_ftruncate` dans `src/kernel/fs/vfs.c`.
+`PeekMessageA` attend un tick avec interruptions actives quand aucun message
+n'est pret, peint une frame du compositeur (`win32_pump_desktop`) si une
+surface ou une animation le demande, pour qu'une boucle de jeu synchrone ne
+fige pas l'ecran.
+
+Stubs encore bloquants non faits : `qsort`/`bsearch` (rappel utilisateur =
+upcall), `_popen`/`_pipe`/`CreatePipe`, `CreateFileMappingA`/`MapViewOfFile`,
+`GetEnvironmentStringsA`/`FreeEnvironmentStringsA`, `_stat64` des dossiers,
+`GetStockObject`/`CreateDIBSection` GDI.
+
+### CPong : quatrieme jeu .exe graphique libre
+
+`resources/freeware/pong.exe` (19274 octets, sha256
+`7ffc8cf9b5e4728a7d027a02f54604da93e36505d3d48434e3991e5d034d0970`) est
+compile depuis `resources/freeware/pong/main.c` + `main.h` (CPong,
+BadAcronym/CPong, GPL-3.0, source copiee dans `resources/freeware/pong/`) avec
+mingw-w64 `-ffreestanding -O2 -mno-red-zone -DNDEBUG`, un petit `crt.c`
+(`WinMainCRTStartup` -> `WinMain` -> `ExitProcess`) et `build/libwin32.a` ; le
+stub XInput retourne 1167 (`ERROR_DEVICE_NOT_CONNECTED`) car aucun moteur
+XInput n'existe dans WindClone.
+Scenario `tools/tests/pong-test.py` (ISO 0.1.684) : `perun /apps/pong.exe`,
+`win32: RegisterClassA CPongClass`, `CreateWindowExA hwnd 0x1 520x616 title
+'CPong'`, animation open terminee, touches reelles W/S/haut/bas livrees
+(`WM_KEYDOWN 87/83/38/40` puis `WM_KEYUP`), score imprime par
+`__mingw_vfprintf` (`player1: N, player2: M`), captures avant/apres W
+differentes (`captures/freeware-pong-01..03.png`) : fenetre CPong visible,
+raquettes, balle, ligne centrale. Test vert : `PONG TEST OK`.
+
+### minigzip (zlib 1.3.1) : test de bout en bout
+
+`resources/freeware/minigzip.exe` (79232 octets, sha256
+`12d133267f337ed5200b49f1e75d12c3e46baf43a840f00b36049525e90e3727`) est
+compile depuis zlib 1.3.1 (`resources/freeware/zlib-1.3.1-source.tar.gz`,
+licence zlib dans `zlib-LICENSE.txt`) : `adler32 crc32 deflate inflate inffast
+inftrees trees zutil test/minigzip.c` avec `-ffreestanding
+-DNO_snprintf -DNO_vsnprintf -DZ_SOLO`, `resources/freeware/minigzip-crt.c`
+(`mainCRTStartup` -> `main` -> `ExitProcess`, `__main` vide) et
+`build/libwin32.a` (imports `WIN32.dll`).
+Scenario `tools/tests/minigzip-test.py` (ISO 0.1.684) : `copy
+/tmp/hello-src.txt /tmp/hello.txt` (5312 octets, 64 lignes),
+`perun /apps/minigzip.exe /tmp/hello.txt` cree `/tmp/hello.txt.gz` (259
+octets gzip) et supprime l'original (`type` -> `shell: type no such file`),
+`perun /apps/minigzip.exe -d /tmp/hello.txt.gz` recree `/tmp/hello.txt`
+(`fopen` `wb`, `pe: exit=0`), `type /tmp/hello.txt` rend les 64 lignes
+attendues. Test vert : `MINIGZIP TEST OK`. Captures
+`captures/freeware-minigzip-01..03.png`.

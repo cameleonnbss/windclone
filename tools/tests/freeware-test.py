@@ -11,10 +11,15 @@ Boote l'ISO, ouvre un terminal et lance :
   - perun /apps/jq.exe --version : jq 1.7.1 (C, MIT) doit afficher
     jq-1.7.1 et sortir avec le code 0 (UCRT maison, docs/system/WIN32.md) ;
   - perun /apps/jq.exe -n 41+1 : jq evalue un filtre autonome (41+1 -> 42)
-    et sort avec le code 0 ; les entrees fichier (_wfopen/_open) et le
-    stdin des pipes restent hors du perimetre de ce lot.
-Les captures vont dans captures/freeware-{fzf,shfmt,jq}-01.png et
-captures/freeware-jq-02.png ; le journal serie est /tmp/wc-freeware.log.
+    et sort avec le code 0 ;
+  - type /tmp/jqtest.json | perun /apps/jq.exe . : stdin d'un tube du shell
+    (pipe relié à fd 0, fread/fgets UCRT) ;
+  - type /tmp/obj.json | perun /apps/jq.exe . : l'objet vide {} recu par
+    le tube, equivalent de echo '{}' | jq . ;
+  - perun /apps/jq.exe . /tmp/jqtest.json : lecture d'un vrai fichier JSON
+    par _wfopen/_open.
+Les captures vont dans captures/freeware-{fzf,shfmt,jq}-01.png,
+captures/freeware-jq-02..05.png ; le journal serie est /tmp/wc-freeware.log.
 """
 import importlib.util
 import os
@@ -163,6 +168,39 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-02.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-jq2-fail.png")
+
+    time.sleep(0.8)
+    # --- jq : flux stdin d'un tube du shell (type fichier | jq .) ---------
+    mark = len(log_text())
+    mon.type_text("type /tmp/jqtest.json | perun /apps/jq.exe .\n")
+    if check(r'"windclone": "ok"', "jq.exe lit le stdin du tube (type fichier | jq .)", 40, mark):
+        check(r'"n": 7', "jq.exe sort l'objet JSON recu par le tube", 10, mark)
+        check(r"pe: exit=0", "jq.exe stdin sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-03.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-jq3-fail.png")
+
+    time.sleep(0.8)
+    # --- jq : objet vide {} par le tube (echo '{}' | jq .) -----------------
+    mark = len(log_text())
+    mon.type_text("type /tmp/obj.json | perun /apps/jq.exe .\n")
+    if check(r"\n\{\}\n", "jq.exe affiche {} recu par le tube (echo '{}' | jq .)", 40, mark):
+        check(r"pe: exit=0", "jq.exe objet vide sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-05.png"))
+
+    time.sleep(0.8)
+    # --- jq : lecture d'un vrai fichier (jq . /tmp/jqtest.json) -----------
+    mark = len(log_text())
+    mon.type_text("perun /apps/jq.exe . /tmp/jqtest.json\n")
+    if check(r'"windclone": "ok"', "jq.exe lit un vrai fichier JSON (_wfopen/fgets)", 40, mark):
+        check(r'"n": 7', "jq.exe affiche tout le contenu du fichier", 10, mark)
+        check(r"pe: exit=0", "jq.exe fichier sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-04.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-jq4-fail.png")
     mon.close()
 
 

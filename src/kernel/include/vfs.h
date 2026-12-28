@@ -176,6 +176,8 @@ int vfs_is_system(const char *path);
 int64_t vfs_set_archive(const char *path, int archive);
 int vfs_is_archive(const char *path);
 int64_t vfs_truncate(const char *path, uint64_t len);
+/* Truncate an already open descriptor (SetEndOfFile, v0.1.677). */
+int64_t vfs_ftruncate(int fd, uint64_t len);
 
 /* Is this path owned by the writable store? The archive is read-only, and the
  * Explorer needs that answer to refuse a cut without refusing a copy. */
