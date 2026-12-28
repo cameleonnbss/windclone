@@ -133,6 +133,19 @@ static uint64_t isqrt64(uint64_t n)
 #define WZ 128
 #define WY 64
 #define SEA_LEVEL 22
+/* Infinite world by seed: the arrays below are a 128x64x128 window on an
+ * endless world. org_x/org_z are the absolute world coordinates of the
+ * window column (0,0), always multiples of SHIFT. When the player comes
+ * close to an edge the window slides by SHIFT blocks: the far strip is
+ * generated ahead of time in slices into the columns about to be dropped,
+ * then copied to the new edge, and the edits are re-applied. The noise and
+ * hashes use absolute coordinates, so a column is the same wherever the
+ * window stands. */
+#define SHIFT 16
+#define EDGE_SHIFT_AT (WX - 40)    /* slide when the player is 40 blocks from the edge */
+#define EDGE_PREP_AT (WX - 56)     /* start generating the next strip 56 blocks from it */
+static int org_x, org_z;
+static int world_ox = 64, world_oz = 64;   /* absolute centre of the spawn area */
 static uint8_t world[WX * WY * WZ];
 /* flowing water and lava: 0 for a source cell, n = steps from the source;
  * cells are created around the player by flow_tick() */
@@ -287,7 +300,7 @@ static int terrain_height(int x, int z, uint32_t seed)
     int h = 27 + (noise2(x, z, 64, seed) * 10) / 64
               + (noise2(x, z, 24, seed + 17) * 4) / 64
               + (noise2(x, z, 96, seed + 41) * 9) / 64;   /* wide rolling hills */
-    int dx = x - WX / 2, dz = z - WZ / 2;
+    int dx = x - world_ox, dz = z - world_oz;
     int d = dx * dx + dz * dz;
     if (d < 64) h += (8 - (d >> 3));      /* spawn area stays dry land */
     if (h < 6) h = 6;
@@ -309,28 +322,39 @@ static int top_solid(int x, int z)
 }
 
 static int tree_counts[WC_WOOD_COUNT];
+/* Generator coordinates: absolute world coordinates are gen_ox + local x
+ * and gen_oz + local z. Equal to org_x/org_z for the live window; a strip
+ * prepared ahead in the columns about to be dropped uses the origin of its
+ * future place. clip_* is the box of the window the generator may write. */
+static int gen_ox, gen_oz;
+static int clip_x0 = 0, clip_x1 = WX, clip_z0 = 0, clip_z1 = WZ;
 static void put_leaf(int x, int y, int z, uint8_t leaf)
 {
-    if (x < 0 || x >= WX || z < 0 || z >= WZ || y < 0 || y >= WY) return;
+    if (x < clip_x0 || x >= clip_x1 || z < clip_z0 || z >= clip_z1) return;
+    if (y < 0 || y >= WY) return;
     if (world[widx(x, y, z)] == WC_B_AIR) world[widx(x, y, z)] = leaf;
 }
-/* step 15: one tree shape per wood kind. */
-static void put_tree(int x, int top, int z, uint32_t seed, int wood)
+/* step 15: one tree shape per wood kind. ax/az: absolute trunk column; the
+ * hashes use the absolute coordinates so a tree is the same wherever the
+ * window stands. */
+static void put_tree(int ax, int top, int az, uint32_t seed, int wood)
 {
+    int x = ax - gen_ox, z = az - gen_oz;
     uint8_t logb = WC_B_OAK_LOG, leafb = WC_B_OAK_LEAVES;
-    int h = 4 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+    int h = 4 + (int)(hash_u32((uint32_t)ax, (uint32_t)az, 7, seed) & 1);
     if (wood == WC_WOOD_BIRCH) {
         logb = WC_B_BIRCH_LOG; leafb = WC_B_BIRCH_LEAVES;
-        h = 5 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+        h = 5 + (int)(hash_u32((uint32_t)ax, (uint32_t)az, 7, seed) & 1);
     } else if (wood == WC_WOOD_SPRUCE) {
         logb = WC_B_SPRUCE_LOG; leafb = WC_B_SPRUCE_LEAVES;
-        h = 6 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+        h = 6 + (int)(hash_u32((uint32_t)ax, (uint32_t)az, 7, seed) & 1);
     } else if (wood == WC_WOOD_ACACIA) {
         logb = WC_B_ACACIA_LOG; leafb = WC_B_ACACIA_LEAVES;
-        h = 3 + (int)(hash_u32((uint32_t)x, (uint32_t)z, 7, seed) & 1);
+        h = 3 + (int)(hash_u32((uint32_t)ax, (uint32_t)az, 7, seed) & 1);
     }
     for (int i = 1; i <= h && top + i < WY; i++)
-        world[widx(x, top + i, z)] = logb;
+        if (x >= clip_x0 && x < clip_x1 && z >= clip_z0 && z < clip_z1)
+            world[widx(x, top + i, z)] = logb;
     int cy = top + h;
     if (wood == WC_WOOD_ACACIA) {
         /* flat savanna crown: 5x5 slab under a 3x3 top */
@@ -340,7 +364,7 @@ static void put_tree(int x, int top, int z, uint32_t seed, int wood)
                 for (int dz = -r; dz <= r; dz++) {
                     if (dx == 0 && dz == 0 && dy == 0) continue;
                     if ((dx == r || dx == -r) && (dz == r || dz == -r) &&
-                        (dy > 0 || (hash_u32((uint32_t)(x + dx), (uint32_t)(z + dz),
+                        (dy > 0 || (hash_u32((uint32_t)(ax + dx), (uint32_t)(az + dz),
                                              14, seed) & 1))) continue;
                     put_leaf(x + dx, cy + dy, z + dz, leafb);
                 }
@@ -367,7 +391,7 @@ static void put_tree(int x, int top, int z, uint32_t seed, int wood)
             for (int dz = -r; dz <= r; dz++) {
                 if (dx == 0 && dz == 0 && dy < 2) continue;
                 if ((dx == r || dx == -r) && (dz == r || dz == -r)) {
-                    uint32_t hh = hash_u32((uint32_t)(x + dx), (uint32_t)(z + dz),
+                    uint32_t hh = hash_u32((uint32_t)(ax + dx), (uint32_t)(az + dz),
                                            (uint32_t)(dy + 8), seed);
                     if ((hh & 3) == 0 || (wood == WC_WOOD_BIRCH && (hh & 4))) continue;
                 }
@@ -446,48 +470,61 @@ static void put_springs(int sx, int sz)
     }
 }
 
-static void gen_world(uint32_t seed)
+struct colinfo { int h; int biome; int climate; };
+
+/* One terrain column from the seed at absolute coordinates (ax, az): the
+ * same result for the same column whatever the window position. */
+static void column_info(int ax, int az, uint32_t seed, struct colinfo *ci)
 {
-    memset(world, 0, sizeof world);
-    memset(door_dir, 0, sizeof door_dir);
-    memset(biome_counts, 0, sizeof biome_counts);
-    memset(ore_counts, 0, sizeof ore_counts);
-    cave_air_count = 0; cave_lava_count = 0;
-    memset(tree_counts, 0, sizeof tree_counts);
-    for (int z = 0; z < WZ; z++) {
-        for (int x = 0; x < WX; x++) {
-            /* step 13: climate from temperature and humidity noise. The
-             * climate shapes the height (snowy ridges, desert dunes), then
-             * the final height picks the biome (water and shore first). */
-            int th = terrain_height(x, z, seed);
-            int temp = noise2(x, z, 48, seed + 31);
-            int humid = noise2(x, z, 56, seed + 47);
-            int climate = wc_biome_climate(temp, humid);
-            int hmod = th;
-            if (climate == WC_BIOME_SNOW)
-                hmod += 2 + (noise2(x, z, 20, seed + 61) * 4) / 128;
-            else if (climate == WC_BIOME_DESERT)
-                hmod += (noise2(x, z, 16, seed + 71) * 3) / 128;
-            else if (climate == WC_BIOME_FOREST)
-                hmod += 1;
-            if (hmod < 6) hmod = 6;
-            if (hmod > WY - 12) hmod = WY - 12;
-            int h = hmod;
-            int biome = wc_biome_classify(h, temp, humid, SEA_LEVEL);
+    int th = terrain_height(ax, az, seed);
+    int temp = noise2(ax, az, 48, seed + 31);
+    int humid = noise2(ax, az, 56, seed + 47);
+    int climate = wc_biome_climate(temp, humid);
+    int hmod = th;
+    if (climate == WC_BIOME_SNOW)
+        hmod += 2 + (noise2(ax, az, 20, seed + 61) * 4) / 128;
+    else if (climate == WC_BIOME_DESERT)
+        hmod += (noise2(ax, az, 16, seed + 71) * 3) / 128;
+    else if (climate == WC_BIOME_FOREST)
+        hmod += 1;
+    if (hmod < 6) hmod = 6;
+    if (hmod > WY - 12) hmod = WY - 12;
+    ci->h = hmod;
+    ci->climate = climate;
+    ci->biome = wc_biome_classify(hmod, temp, humid, SEA_LEVEL);
+}
+
+/* Generate columns [lx0,lx1) x [lz0,lz1) of the window from the seed, with
+ * the trees and plants that reach into that box from trunks up to 3 blocks
+ * outside it (so canopies cross the strip edges). Absolute coordinates are
+ * gen_ox + lx and gen_oz + lz. stats=1 counts biomes, ores, caves and trees
+ * for the first world log. */
+static void gen_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats)
+{
+    for (int lz = lz0; lz < lz1; lz++) {
+        for (int lx = lx0; lx < lx1; lx++) {
+            int x = gen_ox + lx, z = gen_oz + lz;
+            struct colinfo ci;
+            column_info(x, z, seed, &ci);
+            int h = ci.h, biome = ci.biome;
             const struct wc_biome_info *bi = &wc_biomes[biome];
-            biome_map[z * WX + x] = (uint8_t)biome;
-            biome_counts[biome]++;
+            biome_map[lz * WX + lx] = (uint8_t)biome;
+            door_dir[lz * WX + lx] = 0;
+            if (stats) biome_counts[biome]++;
+            for (int y = 0; y < WY; y++) {
+                world[widx(lx, y, lz)] = WC_B_AIR;
+                flow_lvl[widx(lx, y, lz)] = 0;
+            }
             for (int y = 0; y <= h; y++) {
                 uint8_t b;
                 if (y == 0) b = WC_B_BEDROCK;
                 else if (y < h - bi->filler_depth) b = WC_B_STONE;
                 else if (y < h) b = (uint8_t)bi->filler;
                 else b = (uint8_t)bi->surface;
-                world[widx(x, y, z)] = b;
+                world[widx(lx, y, lz)] = b;
             }
-            /* step 14: caves from two crossing tunnel noise fields and a
-             * deep cavern field; lava lakes below Y 7, closed roof, see
-             * wincraft_caves.h. */
+            /* caves from two crossing tunnel noise fields and a deep cavern
+             * field; lava lakes below Y 7, closed roof, see wincraft_caves.h */
             for (int y = 2; y <= h - 2; y++) {
                 int ch = noise3(x, y, z, 12, seed + 99);
                 int t1 = noise3(x, y, z, 26, seed + 123);
@@ -495,68 +532,91 @@ static void gen_world(uint32_t seed)
                 int cv = wc_cave_carve(ch, t1, t2, y, h);
                 if (cv == WC_CAVE_NONE) continue;
                 if (cv == WC_CAVE_LAVA) {
-                    world[widx(x, y, z)] = WC_B_LAVA;
-                    cave_lava_count++;
+                    world[widx(lx, y, lz)] = WC_B_LAVA;
+                    if (stats) cave_lava_count++;
                 } else {
-                    world[widx(x, y, z)] = WC_B_AIR;
-                    cave_air_count++;
+                    world[widx(lx, y, lz)] = WC_B_AIR;
+                    if (stats) cave_air_count++;
                 }
             }
-            /* ores by depth in what is still stone (wincraft_caves.h) */
             for (int y = 1; y < h - 4 && y < 40; y++) {
-                if (world[widx(x, y, z)] != WC_B_STONE) continue;
+                if (world[widx(lx, y, lz)] != WC_B_STONE) continue;
                 int ob = wc_ore_at(x, y, z, seed + 5);
                 if (!ob) continue;
-                world[widx(x, y, z)] = (uint8_t)ob;
-                for (int k = 0; k < WC_ORE_KINDS; k++)
-                    if (wc_ores[k].block == ob) ore_counts[k]++;
+                world[widx(lx, y, lz)] = (uint8_t)ob;
+                if (stats)
+                    for (int k = 0; k < WC_ORE_KINDS; k++)
+                        if (wc_ores[k].block == ob) ore_counts[k]++;
             }
-            /* water up to sea level; frozen in the snowy climate */
             if (h < SEA_LEVEL) {
                 for (int y = h + 1; y <= SEA_LEVEL; y++)
-                    world[widx(x, y, z)] = WC_B_WATER;
-                if (climate == WC_BIOME_SNOW)
-                    world[widx(x, SEA_LEVEL, z)] = WC_B_ICE;
-                if (world[widx(x, h, z)] == WC_B_SAND &&
+                    world[widx(lx, y, lz)] = WC_B_WATER;
+                if (ci.climate == WC_BIOME_SNOW)
+                    world[widx(lx, SEA_LEVEL, lz)] = WC_B_ICE;
+                if (world[widx(lx, h, lz)] == WC_B_SAND &&
                     (hash_u32((uint32_t)x, (uint32_t)z, 3, seed) & 7) == 0)
-                    world[widx(x, h, z)] = WC_B_GRAVEL;
+                    world[widx(lx, h, lz)] = WC_B_GRAVEL;
             }
         }
     }
-    /* trees and plants on top of the terrain, density from the biome */
-    for (int z = 4; z < WZ - 4; z += 3) {
-        for (int x = 4; x < WX - 4; x += 3) {
-            int biome = biome_map[z * WX + x];
+    /* trees and plants on the absolute grid (X = 4 mod 3), trunks up to 3
+     * blocks outside the box included; writes are clipped to the box */
+    clip_x0 = lx0; clip_x1 = lx1; clip_z0 = lz0; clip_z1 = lz1;
+    int X0 = gen_ox + lx0 - 3, X1 = gen_ox + lx1 + 3;
+    int Z0 = gen_oz + lz0 - 3, Z1 = gen_oz + lz1 + 3;
+    int sx = X0 + (((4 - X0) % 3) + 3) % 3;
+    int sz = Z0 + (((4 - Z0) % 3) + 3) % 3;
+    for (int Z = sz; Z < Z1; Z += 3) {
+        for (int X = sx; X < X1; X += 3) {
+            struct colinfo ci;
+            column_info(X, Z, seed, &ci);
+            int biome = ci.biome, top = ci.h;
             const struct wc_biome_info *bi = &wc_biomes[biome];
-            uint32_t r = hash_u32((uint32_t)x, (uint32_t)z, 11, seed);
-            int top = top_solid(x, z);
-            uint8_t tb = world[widx(x, top, z)];
+            uint32_t r = hash_u32((uint32_t)X, (uint32_t)Z, 11, seed);
+            uint8_t tb = (uint8_t)bi->surface;
+            if (top < SEA_LEVEL && tb == WC_B_SAND &&
+                (hash_u32((uint32_t)X, (uint32_t)Z, 3, seed) & 7) == 0)
+                tb = WC_B_GRAVEL;
             int can_tree = (biome == WC_BIOME_PLAINS || biome == WC_BIOME_FOREST ||
                             biome == WC_BIOME_SNOW || biome == WC_BIOME_DESERT);
+            int lx = X - gen_ox, lz = Z - gen_oz;
+            int in_box = lx >= lx0 && lx < lx1 && lz >= lz0 && lz < lz1;
             if (can_tree && (int)(r % 100) < bi->tree_pct && tb == bi->surface &&
                 top > SEA_LEVEL + 1 && top < WY - 12) {
-                int dx = x - WX / 2, dz = z - WZ / 2;
+                int dx = X - world_ox, dz = Z - world_oz;
                 if (dx * dx + dz * dz > 25) {
                     int wood = wc_wood_for_biome(biome, (int)((r >> 20) & 127));
-                    put_tree(x, top, z, seed, wood);
-                    tree_counts[wood]++;
+                    put_tree(X, top, Z, seed, wood);
+                    if (stats && in_box) tree_counts[wood]++;
                 }
-            } else if (tb == WC_B_GRASS && (int)((r >> 8) % 100) < bi->plant_pct) {
+            } else if (in_box && tb == WC_B_GRASS && (int)((r >> 8) % 100) < bi->plant_pct) {
                 uint8_t p = (int)((r >> 16) % 100) < bi->flower_pct
                                 ? WC_B_FLOWER : WC_B_TALL_GRASS;
-                if (top + 1 < WY && world[widx(x, top + 1, z)] == WC_B_AIR)
-                    world[widx(x, top + 1, z)] = p;
-            } else if (tb == WC_B_SAND && (int)((r >> 8) % 100) < bi->cactus_pct &&
+                if (top + 1 < WY && world[widx(lx, top + 1, lz)] == WC_B_AIR)
+                    world[widx(lx, top + 1, lz)] = p;
+            } else if (in_box && tb == WC_B_SAND && (int)((r >> 8) % 100) < bi->cactus_pct &&
                        top > SEA_LEVEL) {
                 int ch = 2 + (int)((r >> 20) & 1);
                 for (int i = 1; i <= ch && top + i < WY; i++)
-                    if (world[widx(x, top + i, z)] == WC_B_AIR)
-                        world[widx(x, top + i, z)] = WC_B_CACTUS;
+                    if (world[widx(lx, top + i, lz)] == WC_B_AIR)
+                        world[widx(lx, top + i, lz)] = WC_B_CACTUS;
             }
         }
     }
-    put_springs(WX / 2, WZ / 2);
-    for (int i = 0; i < WX * WY * WZ; i++) flow_lvl[i] = 0;
+    clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
+}
+
+static void gen_world(uint32_t seed)
+{
+    memset(world, 0, sizeof world);
+    memset(flow_lvl, 0, sizeof flow_lvl);
+    memset(door_dir, 0, sizeof door_dir);
+    memset(biome_counts, 0, sizeof biome_counts);
+    memset(ore_counts, 0, sizeof ore_counts);
+    cave_air_count = 0; cave_lava_count = 0;
+    memset(tree_counts, 0, sizeof tree_counts);
+    gen_ox = org_x; gen_oz = org_z;
+    gen_box(0, WX, 0, WZ, seed, 1);
     flow_acc = 0;
     rebuild_all_faces();
 }
@@ -617,7 +677,10 @@ static inline void set_block_raw(int x, int y, int z, uint8_t b)
     world[widx(x, y, z)] = b;
 }
 
-struct editrec { int16_t x, y, z; uint8_t b; };
+/* Edits are kept in absolute world coordinates so they follow the sliding
+ * window and are re-applied wherever a strip is generated again; door holds
+ * the door facing of the column at edit time. */
+struct editrec { int32_t x, z; int16_t y; uint8_t b; uint8_t door; };
 #define MAX_EDITS 2048
 static struct editrec edits[MAX_EDITS];
 static int edit_count;
@@ -627,11 +690,14 @@ static void record_edit(int x, int y, int z, uint8_t b)
 {
     if (x >= 0 && x < WX && y >= 0 && y < WY && z >= 0 && z < WZ)
         flow_lvl[widx(x, y, z)] = 0;
+    int ax = org_x + x, az = org_z + z;
+    uint8_t dd = 0;
+    if (x >= 0 && x < WX && z >= 0 && z < WZ) dd = door_dir[x + z * WX] & 3;
     for (int i = 0; i < edit_count; i++)
-        if (edits[i].x == x && edits[i].y == y && edits[i].z == z) { edits[i].b = b; return; }
+        if (edits[i].x == ax && edits[i].y == y && edits[i].z == az) { edits[i].b = b; edits[i].door = dd; return; }
     if (edit_count >= MAX_EDITS) edit_count = MAX_EDITS - 1;
-    edits[edit_count].x = (int16_t)x; edits[edit_count].y = (int16_t)y;
-    edits[edit_count].z = (int16_t)z; edits[edit_count].b = b;
+    edits[edit_count].x = ax; edits[edit_count].y = (int16_t)y;
+    edits[edit_count].z = az; edits[edit_count].b = b; edits[edit_count].door = dd;
     edit_count++;
 }
 
@@ -1211,6 +1277,7 @@ static int textures_ready;
 static uint64_t last_frame_tick, fps_start_tick;
 static int fps_frames;
 static void start_solo(void);
+static void prep_reset(void);
 static int atan2_1024(int s, int c);
 
 static inline int is_door(int b)
@@ -1223,6 +1290,26 @@ static inline int is_torch(int b)
 {
     return b == WC_B_TORCH || (b >= WC_B_TORCH_PX && b <= WC_B_TORCH_CEIL);
 }
+
+/* Re-apply the saved edits whose absolute column falls in the local box
+ * [lx0,lx1) x [lz0,lz1) of the window (whole window after a load or a
+ * recentre, the new strip after a slide). */
+static void apply_edits_box(int lx0, int lx1, int lz0, int lz1)
+{
+    for (int i = 0; i < edit_count; i++) {
+        int lx = edits[i].x - org_x, lz = edits[i].z - org_z;
+        if (lx < lx0 || lx >= lx1 || lz < lz0 || lz >= lz1) continue;
+        int y = edits[i].y;
+        if (y < 0 || y >= WY) continue;
+        world[widx(lx, y, lz)] = edits[i].b;
+        flow_lvl[widx(lx, y, lz)] = 0;
+        if (is_door(edits[i].b)) door_dir[lx + lz * WX] = edits[i].door & 3;
+    }
+}
+
+/* World spawn column in absolute coordinates (-1 = not chosen yet); the
+ * local spawn_px/py/pz follow the window slides. */
+static int spawn_ax = -1, spawn_az, spawn_ay;
 
 /* door facing (see draw_door): the door turns to face the player, so its
  * closed plane is perpendicular to the look direction */
@@ -1504,13 +1591,46 @@ static void compute_spawn(fix *ox, fix *oy, fix *oz, int *oyaw)
     int y = find_spawn_y(x, z);
     *ox = (x << 16) + FQ / 2; *oy = y << 16; *oz = (z << 16) + FQ / 2;
     *oyaw = atan2_1024(cx - x, -(cz - z));  /* face the middle of the map */
+    spawn_ax = org_x + x; spawn_az = org_z + z; spawn_ay = y;
     (void)found;
+}
+
+/* Regenerate the whole window around the absolute world spawn (after a
+ * death far from it): no springs here, the caller adds them at spawn. The
+ * sliding strip preparation is dropped; it restarts on the next frame. */
+static void recentre_window(int ax, int az)
+{
+    org_x = ax - WX / 2;
+    org_z = az - WZ / 2;
+    gen_ox = org_x; gen_oz = org_z;
+    gen_world(world_seed);
+    apply_edits_box(0, WX, 0, WZ);
+    rebuild_all_faces();
+    light_rebuild_all();
+    for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
+    for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    view_valid = 0;
 }
 
 static void respawn_player(void)
 {
     if (!spawn_set) {
-        compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+        if (spawn_ax < 0) {
+            compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+            put_springs(spawn_px >> 16, spawn_pz >> 16);
+            rebuild_all_faces();
+        } else {
+            int lx = spawn_ax - org_x, lz = spawn_az - org_z;
+            if (lx < 0 || lx >= WX || lz < 0 || lz >= WZ) {
+                recentre_window(spawn_ax, spawn_az);
+                lx = spawn_ax - org_x; lz = spawn_az - org_z;
+                put_springs(lx, lz);
+                rebuild_all_faces();
+            }
+            spawn_px = (fix)((lx << 16) + FQ / 2);
+            spawn_py = (fix)(spawn_ay << 16);
+            spawn_pz = (fix)((lz << 16) + FQ / 2);
+        }
         spawn_set = 1;
     }
     px = spawn_px; py = spawn_py; pz = spawn_pz;
@@ -1527,7 +1647,7 @@ static void respawn_player(void)
 #define SAVE_PATH "/Users/user/WinCraft/world.wcd"
 #define OPTS_PATH "/Users/user/WinCraft/options.ini"
 
-static int32_t save_words[2600];
+static int32_t save_words[5400];
 
 static void save_options(void)
 {
@@ -1586,23 +1706,25 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 6 = ceiling torch, door_dir, inventory blob v5 */
-    save_words[k++] = 6;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 7 = sliding window org, absolute edits, spawn */
+    save_words[k++] = 7;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
+    save_words[k++] = org_x; save_words[k++] = org_z;
     save_words[k++] = px; save_words[k++] = py; save_words[k++] = pz;
     save_words[k++] = yaw; save_words[k++] = pitch;
     save_words[k++] = health; save_words[k++] = hunger;
+    save_words[k++] = spawn_ax; save_words[k++] = spawn_az; save_words[k++] = spawn_ay;
     save_words[k++] = edit_count;
     for (int i = 0; i < edit_count; i++) {
-        int packed = (edits[i].x & 127) | ((edits[i].z & 127) << 7) |
-                     ((edits[i].y & 63) << 14) | ((int)edits[i].b << 20);
-        if (is_door(edits[i].b))
-            packed |= (int)(door_dir[edits[i].x + edits[i].z * WX] & 3) << 28;
-        save_words[k++] = packed;
+        /* two words per edit: absolute x and z (16 bits each), then y, block
+         * and door facing */
+        save_words[k++] = (int32_t)((edits[i].x & 0xffff) | ((edits[i].z & 0xffff) << 16));
+        save_words[k++] = (int32_t)((edits[i].y & 0x3f) | ((int)edits[i].b << 6) |
+                                    ((int)(edits[i].door & 3) << 14));
     }
     int uiblob_at = k + 1;
-    int uiblob_len = wcui_export(save_words + uiblob_at, 2500 - uiblob_at);
+    int uiblob_len = wcui_export(save_words + uiblob_at, 5400 - uiblob_at);
     save_words[k++] = uiblob_len;
     k += uiblob_len;
     if (state_save(SAVE_PATH, (const char *)save_words, k * 4) == 0) {
@@ -1632,23 +1754,46 @@ static int load_world(void)
     int k = 2;
     world_seed = (uint32_t)save_words[k++];
     day_time = save_words[k++];
+    if (sver >= 7) {
+        org_x = save_words[k++]; org_z = save_words[k++];
+        /* keep the window origin a multiple of the slide step */
+        org_x -= org_x % SHIFT; org_z -= org_z % SHIFT;
+    } else {
+        org_x = 0; org_z = 0;             /* older saves: fixed 128x128 map */
+    }
+    if (k + 6 > words) return 0;
     px = save_words[k++]; py = save_words[k++]; pz = save_words[k++];
     yaw = save_words[k++]; pitch = save_words[k++];
     health = save_words[k++]; hunger = save_words[k++];
+    spawn_ax = -1;
+    if (sver >= 7) {
+        if (k + 4 > words) return 0;
+        spawn_ax = save_words[k++]; spawn_az = save_words[k++]; spawn_ay = save_words[k++];
+    }
     edit_count = save_words[k++];
     if (edit_count < 0) edit_count = 0;
     if (edit_count > MAX_EDITS) edit_count = MAX_EDITS;
+    if (sver >= 7 && k + edit_count * 2 > words) edit_count = (words - k) / 2;
     gen_world(world_seed);
     for (int i = 0; i < edit_count && k < words; i++) {
-        int p = save_words[k++];
-        int x = p & 127, z = (p >> 7) & 127, y = (p >> 14) & 63, b = (p >> 20) & 255;
-        edits[i].x = (int16_t)x; edits[i].y = (int16_t)y;
-        edits[i].z = (int16_t)z; edits[i].b = (uint8_t)b;
-        if (is_door(b)) door_dir[x + z * WX] = (uint8_t)((p >> 28) & 3);
-        set_block_raw(x, y, z, (uint8_t)b);
+        int x, y, z, b, door = 0;
+        if (sver >= 7) {
+            int w1 = save_words[k++], w2 = save_words[k++];
+            x = (int)(int16_t)(w1 & 0xffff);
+            z = (int)(int16_t)((w1 >> 16) & 0xffff);
+            y = w2 & 0x3f; b = (w2 >> 6) & 255; door = (w2 >> 14) & 3;
+        } else {
+            /* v2..v6: local cell on the fixed map, door facing in the word */
+            int p = save_words[k++];
+            x = org_x + (p & 127); z = org_z + ((p >> 7) & 127);
+            y = (p >> 14) & 63; b = (p >> 20) & 255; door = (p >> 28) & 3;
+        }
+        edits[i].x = x; edits[i].y = (int16_t)y; edits[i].z = z;
+        edits[i].b = (uint8_t)b; edits[i].door = (uint8_t)door;
     }
+    apply_edits_box(0, WX, 0, WZ);
     rebuild_all_faces();
-    if (k < words) {
+    if (k + 2 <= words) {
         int blob = save_words[k++];
         if (blob > 0 && k + blob <= words) {
             /* older saves hold item ids before the wall torches (v3) or the
@@ -2763,6 +2908,7 @@ static void start_solo(void)
     wcui_set_screen(WC_SC_PLAY);
     g_state = WC_SC_PLAY; need_recenter = 1;
     spawn_set = 0;
+    prep_reset();
     if (load_world()) {
         wcui_set_screen(WC_SC_PLAY);
         wincraft_log("world loaded");
@@ -2770,13 +2916,12 @@ static void start_solo(void)
         world_seed = (uint32_t)timer_ticks() * 2654435761u + 0x2545F491u;
         edit_count = 0;
         day_time = 12000;
+        org_x = 0; org_z = 0; spawn_ax = -1;
         gen_world(world_seed);
         wcui_reset_kit();
         wcui_chest_clear();
         wcui_furnace_clear();
-        respawn_player();
-        put_springs(px >> 16, pz >> 16);
-        rebuild_all_faces();
+        respawn_player();          /* chooses the spawn and places the springs */
         was_night = 0;
         compute_sky();
         serial_write("wincraft: world created seed=");
@@ -2788,7 +2933,12 @@ static void start_solo(void)
         log_view("wincraft: view");
     }
     if (!spawn_set) {
-        compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+        if (spawn_ax < 0) compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+        else {
+            spawn_px = (fix)(((spawn_ax - org_x) << 16) + FQ / 2);
+            spawn_py = (fix)(spawn_ay << 16);
+            spawn_pz = (fix)(((spawn_az - org_z) << 16) + FQ / 2);
+        }
         spawn_set = 1;
     }
     serial_write("wincraft: world spawn x="); serial_write_int(spawn_px >> 16);
@@ -3273,6 +3423,267 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
     }
 }
 
+/* ---- infinite world: sliding the window -------------------------------- */
+/* The window slides by SHIFT blocks when the player comes within 40 blocks
+ * of an edge (beyond the largest render distance, 48, the far edge stays
+ * hidden by the fog while the 16 new columns are prepared). The strip that
+ * will enter is generated one column line per frame into the far columns
+ * the slide will drop: those are 57+ blocks behind the player, out of
+ * sight. At the slide the prepared strip is copied to the new edge: a
+ * memmove plus the face and light rebuild of the new strip. If the player
+ * turns round before the preparation is complete, the slide generates the
+ * strip at once from the seed instead. */
+static uint8_t wstrip[SHIFT * WY * WZ];      /* prepared strip, 128 KiB */
+static uint16_t wstrip_biome[SHIFT * WX];
+static int prep_dir, prep_cols, prep_ready, window_slides;
+
+static void prep_reset(void) { prep_dir = 0; prep_cols = 0; prep_ready = 0; }
+
+/* strip index: a = position across the strip (0..SHIFT-1) */
+static inline int sidx_x(int a, int y, int z) { return (y * WZ + z) * SHIFT + a; }
+static inline int sidx_z(int x, int y, int a) { return (y * SHIFT + a) * WX + x; }
+
+/* Generate one column line of the future strip in the dropped columns. The
+ * generator origin is the absolute origin of the strip's future place. */
+static void prep_slice(void)
+{
+    int a = prep_cols, b = a + 1;
+    if (prep_dir == 1) {            /* moving +x: dropped columns local [0,SHIFT) */
+        gen_ox = org_x + WX; gen_oz = org_z;
+        gen_box(a, b, 0, WZ, world_seed, 0);
+    } else if (prep_dir == -1) {    /* moving -x: dropped columns local [WX-SHIFT,WX) */
+        gen_ox = org_x - WX; gen_oz = org_z;
+        gen_box(WX - SHIFT + a, WX - SHIFT + b, 0, WZ, world_seed, 0);
+    } else if (prep_dir == 2) {     /* moving +z: dropped rows local [0,SHIFT) */
+        gen_ox = org_x; gen_oz = org_z + WZ;
+        gen_box(0, WX, a, b, world_seed, 0);
+    } else {                        /* moving -z: dropped rows local [WZ-SHIFT,WZ) */
+        gen_ox = org_x; gen_oz = org_z - WZ;
+        gen_box(0, WX, WZ - SHIFT + a, WZ - SHIFT + b, world_seed, 0);
+    }
+    gen_ox = org_x; gen_oz = org_z;
+    prep_cols++;
+    if (prep_cols >= SHIFT) prep_ready = 1;
+}
+
+/* Copy the prepared strip out of the dropped zone before the memmove. */
+static void strip_save(void)
+{
+    if (prep_dir == 1 || prep_dir == -1) {
+        int base = prep_dir == 1 ? 0 : WX - SHIFT;
+        for (int a = 0; a < SHIFT; a++)
+            for (int z = 0; z < WZ; z++) {
+                wstrip_biome[z * SHIFT + a] = biome_map[z * WX + base + a];
+                for (int y = 0; y < WY; y++)
+                    wstrip[sidx_x(a, y, z)] = world[widx(base + a, y, z)];
+            }
+    } else {
+        int base = prep_dir == 2 ? 0 : WZ - SHIFT;
+        for (int a = 0; a < SHIFT; a++)
+            for (int x = 0; x < WX; x++) {
+                wstrip_biome[a * WX + x] = biome_map[(base + a) * WX + x];
+                for (int y = 0; y < WY; y++)
+                    wstrip[sidx_z(x, y, a)] = world[widx(x, y, base + a)];
+            }
+    }
+}
+
+/* Move the per-chunk face lists with the blocks: the slide is a whole
+ * number of chunks, so every list keeps its local coordinates and only its
+ * chunk index changes; the chunks of the new strip are filled again after.
+ * The lists of the dropped chunk line are overwritten. */
+static void chunk_lists_move(int dx, int dz)
+{
+    if (dx) {
+        int d = (dx > 0 ? dx : -dx) / CH, keep = NCX - d;
+        for (int cz = 0; cz < NCZ; cz++) {
+            int b = cz * NCX;
+            int dst = dx > 0 ? b : b + d, src = dx > 0 ? b + d : b;
+            memmove(&chunk_faces[dst][0], &chunk_faces[src][0],
+                    (size_t)keep * FACES_PER_CHUNK * sizeof(uint32_t));
+            memmove(&chunk_tfaces[dst][0], &chunk_tfaces[src][0],
+                    (size_t)keep * TFACES_PER_CHUNK * sizeof(uint32_t));
+            memmove(&chunk_torch[dst][0], &chunk_torch[src][0],
+                    (size_t)keep * TORCH_PER_CHUNK * sizeof(uint16_t));
+            memmove(&chunk_door[dst][0], &chunk_door[src][0],
+                    (size_t)keep * DOOR_PER_CHUNK * sizeof(uint16_t));
+            memmove(&chunk_nfaces[dst], &chunk_nfaces[src], (size_t)keep * sizeof(uint16_t));
+            memmove(&chunk_ntfaces[dst], &chunk_ntfaces[src], (size_t)keep * sizeof(uint16_t));
+            memmove(&chunk_ntorch[dst], &chunk_ntorch[src], (size_t)keep);
+            memmove(&chunk_ndoor[dst], &chunk_ndoor[src], (size_t)keep);
+            memmove(&chunk_ymin[dst], &chunk_ymin[src], (size_t)keep);
+            memmove(&chunk_ymax[dst], &chunk_ymax[src], (size_t)keep);
+        }
+    } else {
+        int d = (dz > 0 ? dz : -dz) / CH, keep = NCZ - d;
+        int dst = dz > 0 ? 0 : d * NCX, src = dz > 0 ? d * NCX : 0;
+        memmove(&chunk_faces[dst][0], &chunk_faces[src][0],
+                (size_t)keep * NCX * FACES_PER_CHUNK * sizeof(uint32_t));
+        memmove(&chunk_tfaces[dst][0], &chunk_tfaces[src][0],
+                (size_t)keep * NCX * TFACES_PER_CHUNK * sizeof(uint32_t));
+        memmove(&chunk_torch[dst][0], &chunk_torch[src][0],
+                (size_t)keep * NCX * TORCH_PER_CHUNK * sizeof(uint16_t));
+        memmove(&chunk_door[dst][0], &chunk_door[src][0],
+                (size_t)keep * NCX * DOOR_PER_CHUNK * sizeof(uint16_t));
+        memmove(&chunk_nfaces[dst], &chunk_nfaces[src], (size_t)keep * NCX * sizeof(uint16_t));
+        memmove(&chunk_ntfaces[dst], &chunk_ntfaces[src], (size_t)keep * NCX * sizeof(uint16_t));
+        memmove(&chunk_ntorch[dst], &chunk_ntorch[src], (size_t)keep * NCX);
+        memmove(&chunk_ndoor[dst], &chunk_ndoor[src], (size_t)keep * NCX);
+        memmove(&chunk_ymin[dst], &chunk_ymin[src], (size_t)keep * NCX);
+        memmove(&chunk_ymax[dst], &chunk_ymax[src], (size_t)keep * NCX);
+    }
+}
+
+/* Slide the window by dx or dz (+-SHIFT); the new strip is the prepared one
+ * when ready, else it is generated at once from the seed. */
+static void window_slide(int dx, int dz)
+{
+    int fast = prep_ready && ((dx > 0 && prep_dir == 1) || (dx < 0 && prep_dir == -1) ||
+                              (dz > 0 && prep_dir == 2) || (dz < 0 && prep_dir == -2));
+    if (fast) strip_save();
+    int s0, s1;
+    if (dx) {
+        int d = dx > 0 ? dx : -dx, n = WX - d;
+        for (int y = 0; y < WY; y++)
+            for (int z = 0; z < WZ; z++) {
+                int base = widx(0, y, z);
+                int dst = dx > 0 ? base : base + d;
+                int src = dx > 0 ? base + d : base;
+                memmove(&world[dst], &world[src], (size_t)n);
+                memmove(&flow_lvl[dst], &flow_lvl[src], (size_t)n);
+                memmove(&sky_light[dst], &sky_light[src], (size_t)n);
+                memmove(&block_light[dst], &block_light[src], (size_t)n);
+            }
+        for (int z = 0; z < WZ; z++) {
+            int dst = dx > 0 ? z * WX : z * WX + d, src = dx > 0 ? z * WX + d : z * WX;
+            memmove(&door_dir[dst], &door_dir[src], (size_t)n);
+            memmove(&biome_map[dst], &biome_map[src], (size_t)n);
+            memmove(&sky_top[dst], &sky_top[src], (size_t)n * 2);
+        }
+        org_x += dx;
+        s0 = dx > 0 ? WX - d : 0; s1 = dx > 0 ? WX : d;
+        for (int z = 0; z < WZ; z++)
+            for (int a = 0; a < d; a++) {
+                int x = s0 + a;
+                biome_map[z * WX + x] = fast ? (uint8_t)wstrip_biome[z * SHIFT + a] : (uint8_t)0;
+                door_dir[z * WX + x] = 0;
+                for (int y = 0; y < WY; y++) {
+                    int i = widx(x, y, z);
+                    world[i] = fast ? wstrip[sidx_x(a, y, z)] : WC_B_AIR;
+                    flow_lvl[i] = 0; sky_light[i] = 0; block_light[i] = 0;
+                }
+            }
+    } else {
+        int d = dz > 0 ? dz : -dz, n = WZ - d;
+        for (int y = 0; y < WY; y++) {
+            int dst = dz > 0 ? widx(0, y, 0) : widx(0, y, d);
+            int src = dz > 0 ? widx(0, y, d) : widx(0, y, 0);
+            memmove(&world[dst], &world[src], (size_t)n * WX);
+            memmove(&flow_lvl[dst], &flow_lvl[src], (size_t)n * WX);
+            memmove(&sky_light[dst], &sky_light[src], (size_t)n * WX);
+            memmove(&block_light[dst], &block_light[src], (size_t)n * WX);
+        }
+        {
+            int dst = dz > 0 ? 0 : d * WX, src = dz > 0 ? d * WX : 0;
+            memmove(&door_dir[dst], &door_dir[src], (size_t)n * WX);
+            memmove(&biome_map[dst], &biome_map[src], (size_t)n * WX);
+            memmove(&sky_top[dst], &sky_top[src], (size_t)n * WX * 2);
+        }
+        org_z += dz;
+        s0 = dz > 0 ? WZ - d : 0; s1 = dz > 0 ? WZ : d;
+        for (int a = 0; a < d; a++) {
+            int z = s0 + a;
+            for (int x = 0; x < WX; x++) {
+                biome_map[z * WX + x] = fast ? (uint8_t)wstrip_biome[a * WX + x] : (uint8_t)0;
+                door_dir[z * WX + x] = 0;
+                for (int y = 0; y < WY; y++) {
+                    int i = widx(x, y, z);
+                    world[i] = fast ? wstrip[sidx_z(x, y, a)] : WC_B_AIR;
+                    flow_lvl[i] = 0; sky_light[i] = 0; block_light[i] = 0;
+                }
+            }
+        }
+    }
+    gen_ox = org_x; gen_oz = org_z;
+    if (!fast) {
+        if (dx) gen_box(s0, s1, 0, WZ, world_seed, 0);
+        else gen_box(0, WX, s0, s1, world_seed, 0);
+    }
+    apply_edits_box(dx ? s0 : 0, dx ? s1 : WX, dz ? s0 : 0, dz ? s1 : WZ);
+    /* face lists follow the blocks; then the chunks of the new strip and the
+     * chunk line that borders it on the inside are filled again */
+    chunk_lists_move(dx, dz);
+    if (dx) {
+        int c0 = (s0 >> 3) - 1, c1 = ((s1 - 1) >> 3) + 1;
+        if (c0 < 0) c0 = 0;
+        if (c1 >= NCX) c1 = NCX - 1;
+        for (int cz = 0; cz < NCZ; cz++)
+            for (int cx = c0; cx <= c1; cx++) fill_chunk(cx, cz);
+    } else {
+        int c0 = (s0 >> 3) - 1, c1 = ((s1 - 1) >> 3) + 1;
+        if (c0 < 0) c0 = 0;
+        if (c1 >= NCZ) c1 = NCZ - 1;
+        for (int cz = c0; cz <= c1; cz++)
+            for (int cx = 0; cx < NCX; cx++) fill_chunk(cx, cz);
+    }
+    /* light of the new strip, 16 blocks of margin on the inside */
+    if (dx) {
+        for (int z = 0; z < WZ; z++)
+            for (int x = s0; x < s1; x++) light_compute_sky_top(x, z);
+        light_region(s0 - 16, s1 + 15, 0, WY - 1, 0, WZ - 1);
+    } else {
+        for (int z = s0; z < s1; z++)
+            for (int x = 0; x < WX; x++) light_compute_sky_top(x, z);
+        light_region(0, WX - 1, 0, WY - 1, s0 - 16, s1 + 15);
+    }
+    /* player, mobs, arrows and the local spawn follow the window */
+    px -= (fix)(dx << 16); pz -= (fix)(dz << 16);
+    spawn_px -= (fix)(dx << 16); spawn_pz -= (fix)(dz << 16);
+    for (int i = 0; i < MAX_MOBS; i++) {
+        struct mob *m = &mobs[i];
+        if (!m->alive) continue;
+        m->x -= (fix)(dx << 16); m->z -= (fix)(dz << 16);
+        m->sx -= (fix)(dx << 16); m->sz -= (fix)(dz << 16);
+        int mx = m->x >> 16, mz = m->z >> 16;
+        if (mx < 0 || mx >= WX || mz < 0 || mz >= WZ) { m->alive = 0; log_mob("mob despawn", m->type); }
+    }
+    for (int i = 0; i < MAX_ARROWS; i++) {
+        if (!arrows[i].alive) continue;
+        arrows[i].x -= (fix)(dx << 16); arrows[i].z -= (fix)(dz << 16);
+    }
+    view_valid = 0;
+    window_slides++;
+    prep_reset();
+    serial_write("wincraft: window org x="); serial_write_int(org_x);
+    serial_write(" z="); serial_write_int(org_z);
+    serial_write(" slides="); serial_write_dec((uint64_t)window_slides);
+    serial_write(fast ? " fast=1\n" : " fast=0\n");
+}
+
+/* Called once per played frame, after the player moved. */
+static void world_stream_tick(void)
+{
+    if (g_state != WC_SC_PLAY) return;
+    int lx = px >> 16, lz = pz >> 16;
+    int dx = 0, dz = 0;
+    if (lx >= EDGE_SHIFT_AT) dx = SHIFT;
+    else if (lx <= WX - EDGE_SHIFT_AT) dx = -SHIFT;
+    if (!dx) {
+        if (lz >= EDGE_SHIFT_AT) dz = SHIFT;
+        else if (lz <= WZ - EDGE_SHIFT_AT) dz = -SHIFT;
+    }
+    if (dx || dz) { window_slide(dx, dz); return; }
+    int want = 0;
+    if (lx >= EDGE_PREP_AT && lx < EDGE_SHIFT_AT) want = 1;
+    else if (lx <= WX - EDGE_PREP_AT && lx > WX - EDGE_SHIFT_AT) want = -1;
+    if (!want) {
+        if (lz >= EDGE_PREP_AT && lz < EDGE_SHIFT_AT) want = 2;
+        else if (lz <= WZ - EDGE_PREP_AT && lz > WZ - EDGE_SHIFT_AT) want = -2;
+    }
+    if (want != prep_dir) { prep_dir = want; prep_cols = 0; prep_ready = 0; }
+    if (want) prep_slice();
+}
+
 int wincraft_frame(int mx, int my, int left, int right, int focused,
                    int wx, int wy, int ww, int wh)
 {
@@ -3343,6 +3754,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         wcui_furnace_tick(steps);
         update_biome_hud();
     }
+    if (g_state == WC_SC_PLAY) world_stream_tick();
     if (g_state == WC_SC_PLAY) compute_target();
     if (g_state == WC_SC_PLAY) update_mining(focused ? left : 0, steps);
     else mine_prog = 0;
