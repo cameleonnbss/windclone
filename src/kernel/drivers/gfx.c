@@ -1224,46 +1224,56 @@ void gfx_blur_rect(int x, int y, int w, int h)
     if (x0 >= x1 || y0 >= y1)
         return;
 
-    static uint32_t line[2048];
-    const int rad = 2;
+    /* Sliding 5-tap box blur: every output pixel is still the average of the
+     * same five clamped neighbours as before, but a running sum replaces the
+     * five-tap loop. The old version cost hundreds of milliseconds on a full
+     * window and stalled the compositor (boot, video and scheduler tests). */
+    static uint32_t in[2048];
+    const int lim_x = x1 - x0 < 2048 ? x1 - x0 : 2048;
+    const int lim_y = y1 - y0 < 2048 ? y1 - y0 : 2048;
 
-    for (int row = y0; row < y1; row++) {
+    for (int row = y0; row < y0 + lim_y; row++) {
         uint32_t *p = tgt + (uint32_t)row * (uint32_t)tgt_stride;
-        for (int col = 0; col < x1 - x0; col++) {
-            int r = 0, g = 0, b = 0, n = 0;
-            for (int k = -rad; k <= rad; k++) {
-                int xx = x0 + col + k;
-                if (xx < x0) xx = x0;
-                if (xx >= x1) xx = x1 - 1;
-                uint32_t q = p[xx];
-                r += (q >> 16) & 0xFF; g += (q >> 8) & 0xFF; b += q & 0xFF; n++;
-            }
-            if (col < 2048)
-                line[col] = ((uint32_t)(r / n) << 16) |
-                            ((uint32_t)(g / n) << 8) | (uint32_t)(b / n);
+        for (int col = 0; col < lim_x; col++)
+            in[col] = p[x0 + col];
+        int rs = 0, gs = 0, bs = 0;
+        for (int k = -2; k <= 2; k++) {
+            int idx = k < 0 ? 0 : (k >= lim_x ? lim_x - 1 : k);
+            uint32_t q = in[idx];
+            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
         }
-        int lim = x1 - x0;
-        for (int col = 0; col < lim && col < 2048; col++)
-            p[x0 + col] = line[col];
+        for (int col = 0; col < lim_x; col++) {
+            p[x0 + col] = ((uint32_t)(rs / 5) << 16) |
+                          ((uint32_t)(gs / 5) << 8) | (uint32_t)(bs / 5);
+            int out = col - 2 < 0 ? 0 : col - 2;
+            int add = col + 3 >= lim_x ? lim_x - 1 : col + 3;
+            uint32_t qo = in[out], qi = in[add];
+            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
+            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
+            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+        }
     }
 
     for (int col = x0; col < x1; col++) {
-        for (int row = 0; row < y1 - y0; row++) {
-            int r = 0, g = 0, b = 0, n = 0;
-            for (int k = -rad; k <= rad; k++) {
-                int yy = y0 + row + k;
-                if (yy < y0) yy = y0;
-                if (yy >= y1) yy = y1 - 1;
-                uint32_t q = tgt[(uint32_t)yy * (uint32_t)tgt_stride + col];
-                r += (q >> 16) & 0xFF; g += (q >> 8) & 0xFF; b += q & 0xFF; n++;
-            }
-            if (row < 768)
-                line[row] = ((uint32_t)(r / n) << 16) |
-                            ((uint32_t)(g / n) << 8) | (uint32_t)(b / n);
+        for (int row = 0; row < lim_y; row++)
+            in[row] = tgt[(uint32_t)(y0 + row) * (uint32_t)tgt_stride + col];
+        int rs = 0, gs = 0, bs = 0;
+        for (int k = -2; k <= 2; k++) {
+            int idx = k < 0 ? 0 : (k >= lim_y ? lim_y - 1 : k);
+            uint32_t q = in[idx];
+            rs += (q >> 16) & 0xFF; gs += (q >> 8) & 0xFF; bs += q & 0xFF;
         }
-        int lim = y1 - y0;
-        for (int row = 0; row < lim && row < 768; row++)
-            tgt[(uint32_t)(y0 + row) * (uint32_t)tgt_stride + col] = line[row];
+        for (int row = 0; row < lim_y; row++) {
+            tgt[(uint32_t)(y0 + row) * (uint32_t)tgt_stride + col] =
+                ((uint32_t)(rs / 5) << 16) | ((uint32_t)(gs / 5) << 8) |
+                (uint32_t)(bs / 5);
+            int out = row - 2 < 0 ? 0 : row - 2;
+            int add = row + 3 >= lim_y ? lim_y - 1 : row + 3;
+            uint32_t qo = in[out], qi = in[add];
+            rs += (int)((qi >> 16) & 0xFF) - (int)((qo >> 16) & 0xFF);
+            gs += (int)((qi >> 8) & 0xFF) - (int)((qo >> 8) & 0xFF);
+            bs += (int)(qi & 0xFF) - (int)(qo & 0xFF);
+        }
     }
 }
 

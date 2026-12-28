@@ -12,11 +12,24 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py
   - .card : border-bottom:3px solid (aucune bordure sur les autres cotes) ;
   - .pct : image de fond repete, background-position:50% 100% (feuille externe) ;
   - .round : border-radius:20px + background-size:cover (image rognee aux coins) ;
-  - td.tcell : image de fond sur une cellule de tableau (feuille externe).
+  - td.tcell : image de fond sur une cellule de tableau (feuille externe) ;
+  - .imp : styles et image de fond venus de /extra.css charge par
+    `@import url("extra.css");` en tete de /app.css (bgimg=4) ;
+  - .mq et .land : regles @media dans les deux feuilles externes ;
+    `(min-width: 600px)` et `(orientation: landscape)` correspondent a la
+    fenetre 612x290, `(max-width: 500px)` et `(orientation: portrait)` non ;
+  - .grid : grille depuis la feuille externe (`display:grid`,
+    `grid-template-columns:repeat(3,1fr)`, `gap:8px`, trois enfants .g1/.g2/.g3
+    de 30 px de haut) : attend `grid=1/3` dans le journal ;
+  - .bbox : `box-sizing:border-box` avec largeur 200 px, padding et bordures
+    par cote (gauche 6 px, droite 2 px, haut 2 px, bas 4 px, feuille externe) ;
+  - .mitre : coins carres en onglet (haut 10 px bleu, gauche 10 px rouge,
+    droite 4 px vert, bas 4 px noir) depuis /extra.css.
 Attend le journal
-`browser: gfx modern ... css=libcss sheets=3 ... h=<hauteur> ... bgimg=3`
-avec h >= 400 (sans le min-height venu de libcss la page ferait environ
-180 px) et `gfx: image ok 32x32 http://10.0.2.2:8081/bg.png`.
+`browser: gfx modern flex=F/G grid=1/3 media=2/4 ... items=I h=<hauteur> ...
+css=libcss sheets=S ... bgimg=4` avec h >= 400 (sans le min-height venu de
+libcss la page ferait environ 180 px) et
+`gfx: image ok 32x32 http://10.0.2.2:8081/bg.png`.
 Capture reelle : captures/edge-libcss.png ; journal /tmp/wc-edgelibcss.log.
 """
 import importlib.util
@@ -68,9 +81,16 @@ h1{font-size:18px;color:#0f172a}
 <div class="pct">fond 50% 100%</div>
 <div class="round">fond coins arrondis</div>
 <table><tr><td class="tcell">cellule fond</td></tr></table>
+<div class="imp">importe</div>
+<div class="mq">media min-width</div>
+<div class="land">media landscape</div>
+<div class="grid"><div class="g1">un</div><div class="g2">deux</div><div class="g3">trois</div></div>
+<div class="bbox">border-box</div>
+<div class="mitre">onglets</div>
 </body></html>"""
 
-SHEET = """.spacer { min-height: 420px; }
+SHEET = """@import url("extra.css");
+.spacer { min-height: 420px; }
 ul.plain { list-style-type: none; margin: 0; padding-left: 0; }
 .mono { font-family: "Consolas", "Courier New", monospace; font-size: 13px; }
 .stack { position: relative; height: 34px; margin-top: 8px; }
@@ -89,6 +109,28 @@ ul.plain { list-style-type: none; margin: 0; padding-left: 0; }
 table { border-collapse: collapse; margin-top: 8px; }
 .tcell { width: 120px; height: 32px; background-color: #dbeafe; color: #111827;
   background-image: url("/bg.png"); background-size: cover; }
+@media (min-width: 600px) { .mq { width: 150px; height: 26px; border-left: 5px solid #b91c1c;
+  background-color: #fef2f2; color: #111827; } }
+@media (max-width: 500px) { .mq { min-height: 400px; } }
+.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.g1, .g2, .g3 { height: 30px; background-color: #e0f2fe; color: #111827;
+  border-top: 2px solid #0369a1; }
+.bbox { box-sizing: border-box; width: 200px; margin-top: 8px; padding: 10px 14px;
+  border-left: 6px solid #b91c1c; border-right: 2px solid #1d4ed8;
+  border-top: 2px solid #111827; border-bottom: 4px solid #16a34a;
+  background-color: #fef3c7; color: #111827; }
+"""
+
+# Feuille importee par /app.css : styles propres et requetes media.
+EXTRA = """.imp { width: 180px; height: 28px; margin-top: 8px; background-color: #fef3c7;
+  color: #111827; border-left: 4px solid #b45309; border-right: 2px dashed #92400e;
+  background-image: url("/bg.png"); background-size: cover; }
+@media (orientation: landscape) { .land { width: 120px; height: 24px; margin-top: 8px;
+  border-right: 3px solid #0f766e; background-color: #ccfbf1; color: #111827; } }
+@media (orientation: portrait) { .land { min-height: 400px; } }
+.mitre { width: 140px; height: 40px; margin-top: 8px; background-color: #ffffff;
+  color: #111827; border-top: 10px solid #2563eb; border-left: 10px solid #dc2626;
+  border-right: 4px solid #16a34a; border-bottom: 4px solid #111827; }
 """
 
 
@@ -99,6 +141,8 @@ def main():
         fh.write(PAGE)
     with open(os.path.join(webdir, "app.css"), "w") as fh:
         fh.write(SHEET)
+    with open(os.path.join(webdir, "extra.css"), "w") as fh:
+        fh.write(EXTRA)
     with open(os.path.join(webdir, "bg.png"), "wb") as fh:
         fh.write(solid_png(32, 32, (37, 99, 235)))
     web = subprocess.Popen(
@@ -118,24 +162,35 @@ def main():
         qd._settings_wait_after(
             log, mark,
             r"gfx: image ok 32x32 http://10\.0\.2\.2:8081/bg\.png", 40)
-        pat = (r"browser: gfx modern .* items=\d+ h=(\d+) [^\n]*"
-               r"css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)")
+        pat = (r"browser: gfx modern .* grid=(\d+)/(\d+) media=(\d+)/(\d+) .* items=\d+ "
+               r"h=(\d+) [^\n]*css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)")
         _, m = qd._settings_wait_after(log, mark, pat, 60)
-        h, sheets, nbg = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        gm, gi, mm, mt, h, sheets, nbg = (int(m.group(1)), int(m.group(2)),
+                                         int(m.group(3)), int(m.group(4)),
+                                         int(m.group(5)), int(m.group(6)),
+                                         int(m.group(7)))
         deadline = time.time() + 30
-        while (h < 400 or nbg != 3) and time.time() < deadline:
+        while (h < 400 or nbg != 4 or mm != 2 or mt != 4 or gm != 1 or gi != 3) \
+                and time.time() < deadline:
             time.sleep(1.0)
             _, m = qd._settings_wait_after(log, mark, pat, 5)
-            h, sheets, nbg = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            gm, gi, mm, mt, h, sheets, nbg = (int(m.group(1)), int(m.group(2)),
+                                             int(m.group(3)), int(m.group(4)),
+                                             int(m.group(5)), int(m.group(6)),
+                                             int(m.group(7)))
         if h < 400:
             raise SystemExit("edge-libcss: expected page height >= 400, got %d" % h)
-        if nbg != 3:
-            raise SystemExit("edge-libcss: expected 3 background images, got %d" % nbg)
+        if nbg != 4:
+            raise SystemExit("edge-libcss: expected 4 background images, got %d" % nbg)
+        if mm != 2 or mt != 4:
+            raise SystemExit("edge-libcss: expected media=2/4, got %d/%d" % (mm, mt))
+        if gm != 1 or gi != 3:
+            raise SystemExit("edge-libcss: expected grid=1/3, got %d/%d" % (gm, gi))
         time.sleep(0.8)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "edge-libcss.png"))
-        print("    ok: edge-libcss -> css=libcss sheets=%d h=%d bgimg=%d"
-              % (sheets, h, nbg))
+        print("    ok: edge-libcss -> css=libcss sheets=%d h=%d grid=%d/%d media=%d/%d bgimg=%d"
+              % (sheets, h, gm, gi, mm, mt, nbg))
     finally:
         qd._wc_close(proc, mon)
         try:

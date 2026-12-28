@@ -28,7 +28,7 @@ def main():
     qd = H.load_qd()
     iso = H.iso_path()
     base = H.load_base(qd)
-    disk = H.fresh_disk("/tmp/wc-autoinstall-e2e.img", 64)
+    disk = H.fresh_disk("/tmp/wc-autoinstall-e2e.img", 128)
 
     # Answer file: French AZERTY + password "filepass"; the entry cmdline
     # overrides lang/keyboard/password, and leaves user=user from the file.

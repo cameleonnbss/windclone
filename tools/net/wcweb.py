@@ -45,6 +45,19 @@ class Handler(SimpleHTTPRequestHandler):
                     % (title, title, html.escape(parsed.query)))
             self._send(200, body)
             return
+        if path == "/formget":
+            q = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
+            def g(k):
+                return (q.get(k) or [""])[0]
+            ok = (g("src") == "menu" and g("q") == "user test"
+                  and g("agree") == "on" and g("color") == "red"
+                  and g("lang") == "fr" and g("note") == "a b&c=d")
+            title = "Formulaire GET OK" if ok else "Formulaire GET KO"
+            body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
+                    '<p>Requete: %s</p></body></html>'
+                    % (title, title, html.escape(parsed.query)))
+            self._send(200, body)
+            return
         if path == "/login":
             body = ('<html><head><title>Connexion</title></head><body>'
                     '<h1>Connexion</h1>'
@@ -397,6 +410,22 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Location", "/google-signin/consent")
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+        if path == "/formpost":
+            q = urllib.parse.parse_qs(raw, keep_blank_values=True)
+            def p(k):
+                return (q.get(k) or [""])[0]
+            ok = (p("nom") == "jean dupont" and p("pwd") == "secret 1"
+                  and p("comment") == "a b&c=d" and p("agree") == "on"
+                  and p("lang") == "en")
+            title = "Formulaire POST OK" if ok else "Formulaire POST KO"
+            body = ('<html><head><title>%s</title></head><body><h1>%s</h1>'
+                    '<p>nom=%s pwd=(masque) comment=%s agree=%s lang=%s</p>'
+                    '<p>%d octets recus</p></body></html>'
+                    % (title, title, html.escape(p("nom")),
+                       html.escape(p("comment")), html.escape(p("agree")),
+                       html.escape(p("lang")), len(raw)))
+            self._send(200, body)
             return
         if path == "/login":
             q = urllib.parse.parse_qs(raw, keep_blank_values=True)

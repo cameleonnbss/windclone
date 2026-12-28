@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.670 (finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.681 (modele de boite par cote et `box-sizing`, coins carres en onglet, `display:grid` depuis les feuilles externes ; 0.1.676 bordures par cote peintes separement avec coins arrondis, fond des fragments en ligne par ligne, `@import` et media queries dans les feuilles externes ; 0.1.670 finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -66,9 +66,11 @@ Mise a jour : lot 0.1.670 (finition des images de fond : positions en % et ancra
   `g_lcss_apply()` recopie display, couleurs, police, marges, padding,
   bordures, dimensions, min-height, position, z-index, list-style-type,
   alignement, line-height, opacite et overflow (x et y) dans `struct g_style`.
-  La bordure retenue est le cote le plus large dont le style n'est ni `none`
-  ni `hidden` (avant, seule la largeur du haut, avec repli sur la gauche,
-  etait lue : `border-bottom` venu d'une feuille externe ne dessinait rien).
+  Les bordures sont recopiees cote par cote (`bw_set`/`bc_set`, `bw_s[4]`,
+  `bc_s[4]`, `bs_s[4]` : largeur, couleur, style 0 solide / 1 pointilles /
+  2 pointilles serres) ; `border_w` garde la largeur du cote le plus large
+  pour le modele de boite et `border_c` la premiere couleur resolue. Un
+  cote `none`/`hidden` a une largeur nulle.
   `font-family` ne fait que promouvoir la famille monospace
   (`CSS_FONT_FAMILY_MONOSPACE` ou un nom contenant monospace/courier/consolas/
   menlo/mono/code) vers la police bitmap monospace ; elle n'efface jamais le
@@ -228,15 +230,21 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   et les telechargements d'images sont plafonnes a 64 Kio.
 - DOM JavaScript : 4 096 noeuds, `parse_attrs` tronque une valeur a 255
   octets et `JS_TEXT_MAX` a 512 octets ; libcss selectionne 1 024 elements.
-- CSS : la grille maison fonctionne pour les `<style>` de page (`edgecss`
-  vert), mais les feuilles externes ne sont pas toutes appliquees en grille
-  et les media queries fines ne reorganisent pas Wikipedia dans 612 px.
+- CSS : la grille maison (`display:grid`, `grid-template-columns` avec
+  `repeat(N, 1fr)`, `grid-column: span N`, `gap`/`row-gap`/`column-gap`,
+  `grid-template-rows`) est lue par le parseur maison dans les `<style>` de
+  page ET dans les feuilles externes (0.1.681) ; libcss fournit `display`
+  et les gaps. Les grilles restent simples (pas de placement explicite
+  `grid-column: 2 / 4`, pas de `grid-template-areas`, pas d'auto-placement
+  dense) et les media queries fines ne reorganisent pas Wikipedia dans
+  612 px.
 - libcss ne fournit ni layout ni peinture : la mise en page et la peinture
   restent maison (flex/grid/transform/gradient/shadow/animations), avec
   libcss pour la cascade et les proprietes standard. La resolution d'URL
-  relative dans libcss (`resolve`) renvoie CSS_INVALID (pas de chargement
-  d'`@import`/`url()` par libcss), et seuls les 1 024 premiers elements sont
-  selectionnes par libcss par rendu.
+  relative dans libcss (`resolve`) renvoie CSS_INVALID : libcss ne charge
+  ni `@import` ni `url()` ; c'est le parseur maison qui telecharge les
+  `@import` et evalue les media queries (voir plus bas), et seuls les
+  1 024 premiers elements sont selectionnes par libcss par rendu.
 
 ## Images de fond CSS (`background-image`)
 
@@ -278,9 +286,179 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   Cellules de tableau : le chemin `g_bgimg_apply()` existant est complete
   (repli transparent quand il n'y a ni couleur ni degrade) et couvert par
   `edge-bgimage.py` (`td.cell`) et `edge-libcss.py` (`td.tcell`).
+- Fonds des fragments en ligne par ligne (0.1.676) : chaque item emis
+  porte son numero de ligne (`struct g_item.line`, compteur `g_inl_line`
+  incremente par `g_inl_newline()`/`g_inl_break()` et aux sauts de ligne
+  preformates). `g_inline_node()` pose un rectangle de fond avant les
+  enfants pour tout element en ligne ayant une couleur de fond ou une image
+  de fond, puis apres les enfants regroupe les items emis par ligne et
+  transforme le rectangle en un `GI_FILL`/`GI_IMG` par ligne (les enfants
+  sont decales dans `g_items[]` par `memmove` pour que chaque rectangle
+  reste sous le texte ; 24 lignes au plus, au-dela les lignes en trop sont
+  fusionnees dans la derniere, et repli sur une boite englobante si
+  `GI_MAX` est atteint). Les rectangles sont marques `flags & 0x08` pour
+  etre ignores par le groupe parent ; `g_inline_box()` et les autres items
+  internes ne sont pas comptes. Limite : un fragment en ligne qui passe a
+  la ligne peint un rectangle par ligne desormais, mais ses bordures et son
+  padding restent ceux du texte.
+- Limites : pas de `data:`/`about:`, elements bloc / fragments en ligne /
+  cellules de tableau / enfants flex et grid uniquement ; `@font-face`
+  reconnu et compte (`fontface=N`) mais aucun telechargement ni
+  rasterisation d'outline TrueType/WOFF (le systeme n'a que des polices
+  bitmap internes `gf_fonts`).
+
+## Bordures par cote (0.1.676)
+
+- `struct g_style` : `bw_s[4]`/`bs_s[4]`/`bc_s[4]` (haut, droite, bas,
+  gauche) et deux masques `bw_set` (largeur + style explicites par cote) et
+  `bc_set` (couleur explicite par cote). `g_side_w()`/`g_side_c()` donnent
+  la valeur effective d'un cote : le champ par cote s'il est pose, sinon
+  la valeur uniforme heritee (`border_w`/`border_c`).
+- Lecture : `g_border_side_name()` reconnait `border-top/right/bottom/left`
+  avec les suffixes `-width`, `-color`, `-style` et `g_apply_decl()` les
+  range dans le cote vise ; `border-top: 4px dashed #b45309` passe par
+  `g_border_side_shorthand()` (largeur, style, couleur dans n'importe quel
+  ordre). `border`, `border-width`, `border-color`, `border-style` sans cote
+  remplissent les champs uniformes et remettent `bw_set`/`bc_set` a zero.
+  Cote libcss : `lc_border_side()`, `lc_border_style_code()` et
+  `lc_border_color_side()` recopient les quatre cotes du style calcule.
+- `g_style_for()` recalcule ensuite `border_w` = largeur du cote le plus
+  large et `has_border` (champs uniformes conserves pour compatibilite) ; le
+  modele de boite utilise desormais les largeurs par cote (voir "Modele de
+  boite par cote" plus bas).
+- Peinture : `g_emit_borders()` emet un seul `GI_BORDER` en anneau
+  (`gf_rrect_border()`) quand les quatre cotes visibles ont meme largeur,
+  meme couleur et un style solide ; sinon un `GI_BORDER` par cote avec
+  `flags = 0x10 | cote | (style << 2)`. Le peintre appelle alors
+  `gf_rrect_side()` : le bord exterieur suit le contour arrondi
+  (`gf_rr_span()`), le bord interieur s'arrete a l'epaisseur du cote ; les
+  cotes droits en pointilles/tirets sont decoupes en segments (3t pleins,
+  2t vides pour `dashed`, t/t pour `dotted`), les cotes arrondis restent
+  pleins. Les coins arrondis sont donc coherents : chaque cote suit le
+  meme arrondi que le fond, sans anneau uniforme.
+- Jointures en onglet (0.1.681) : `g_emit_borders()` range dans `off`/`len`
+  du `GI_BORDER` par cote les largeurs des deux cotes voisins ; `gf_rrect_side()`
+  coupe alors les coins carres (`radius == 0`) le long de la diagonale
+  (cote horizontal : `xs = ceil(d * a / t)`, `xe = w - 1 - ceil(d * b / t)` ;
+  cote vertical decale d'un pixel pour ne pas se chevaucher). Limites :
+  `double` et les styles 3D sont peints comme `solid` ; les cotes
+  `dashed`/`dotted` gardent des coins droits sans onglet.
+
+## `@import` et media queries dans les feuilles externes (0.1.676)
+
+- `g_css_parse()` gere `@import url("...") [media];` et `@import "..."
+  [media];` : l'URL est resolue contre la feuille importatrice
+  (`g_css_base`, posee par `gfx_build` autour de chaque feuille en cache et
+  pour la page ; `g_css_resolve()` remplace temporairement `current_url`),
+  la requete media eventuelle est evaluee par `g_media_match()`. Si la
+  feuille importee est deja en cache (`g_css_cache`), elle est analysee
+  immediatement, donc ses regles passent avant celles de la feuille
+  importatrice ; sinon son URL est ajoutee a `g_css_links` et
+  `gfx_pump_css()` la telecharge au tour suivant (`GCSS_LINKS` passe de 2
+  a 3 emplacements de 256 Kio). Profondeur d'imbrication limitee par
+  `g_css_depth` (4).
+- Media queries : deja lues par `g_media_match()`/`g_media_feature()`
+  (`min-width`, `max-width`, `width`, `min-height`, `max-height`,
+  `height`, `orientation`, `prefers-color-scheme`, `hover`, `pointer`, ...
+  avec virgules, `not` et `print`/`speech` rejetes) ; elles s'appliquent
+  maintenant aux feuilles externes et aux feuilles importees, avec
+  `GFX_W` = 612 et `GFX_BODY_H` = 290 comme dimensions de reference.
+  Compteurs publies dans `browser: gfx modern ... media=matches/total`.
+- Limites : libcss ne charge pas les `@import` lui-meme ; la feuille
+  importee lui est fournie comme feuille separee au tour suivant, apres la
+  feuille importatrice (ordre de cascade inverse de la specification cote
+  libcss seulement) ; une requete media sur `height` utilise 290 px pour le
+  parseur maison et 368 px pour libcss.
+- Preuve : `tools/tests/edge-libcss.py` sert `/app.css` (avec
+  `@import url("extra.css");` en tete et deux `@media`) et `/extra.css`
+  (`.imp` avec image de fond et bordure gauche, `.land` sous
+  `@media (orientation: landscape)`, plus un `(orientation: portrait)`) et
+  attend `media=2/4`, `bgimg=4` et `h >= 400` ; `tools/tests/edge-bgimage.py`
+  ajoute `.sides` (bordures par cote) et `.ml` (fragment en ligne colore sur
+  plusieurs lignes) et garde `bgimg=9`.
+
+## Modele de boite par cote et grille externe (0.1.681)
+
+- Modele de boite par cote : `struct wc_browser_box_in` (`browser_layout.h`)
+  porte maintenant `bt/br/bb/bl` (bordures), `pt/pr/pb/pl` (padding) et
+  `box_sizing` (0 content-box, 1 border-box) a la place de l'ancien `bdr`
+  uniforme. `BrowserLayout::block_box()` (`browser_layout.cpp`) calcule :
+  `hpad = bl + br + pl + pr` ; largeur explicite `width_px` -> `width_px`
+  en border-box, `width_px + hpad` en content-box ; `width_pct` -> % de la
+  largeur du contenant (+ `hpad` en content-box) ; largeur auto = largeur
+  disponible (border-box). Contenu : `cx = x0 + bl + pl`,
+  `cy = y0 + bt + pt`, `cw = bw - hpad`. Les marges, le centrage auto et
+  le rognage au bord de page sont inchanges. `g_layout_block()` passe les
+  quatre bordures effectives (`g_side_w()`), le padding et `st.box_sizing`
+  (`g_apply_decl()` lit `box-sizing: border-box`, `g_lcss_apply()` recopie
+  `css_computed_box_sizing()`), et `wc_browser_border_bottom()` recoit la
+  bordure du bas. Hauteurs : `height`/`min-height`/`height` en % ajoutent
+  padding + bordures verticaux en content-box et les retranchent en
+  border-box. Les cellules de tableau et `g_measure_node()` utilisent aussi
+  les bordures gauche/droite reelles. Limites : `g_inline_box()` (champs,
+  boutons) garde une approximation uniforme pour sa largeur ; les
+  pourcentages de largeur restent pris sur la largeur du contenant (pas sur
+  la boite de bordure du parent) ; `box-sizing: padding-box` est traite
+  comme `content-box`.
+- Grille depuis les feuilles externes : `display:grid` et
+  `grid-template-columns: repeat(N, 1fr)` / `Npx` / `auto` / `Nfr` sont lus
+  par le parseur maison sur les feuilles externes en cache (comme pour les
+  `<style>` de page) ; `g_lcss_apply()` recopie desormais aussi
+  `css_computed_column_gap()` / `css_computed_row_gap()` dans `gap` /
+  `row_gap` (en plus de `display: grid` et du chemin maison) et
+  `grid-column: span N` reste lu par `g_apply_decl()`. `g_layout_grid()`
+  partage la largeur de contenu entre les pistes `fr`/`auto`/fixes, applique
+  `gap` entre colonnes et `row_gap` entre rangees et comptabilise
+  `grid=conteneurs/enfants` dans `browser: gfx modern`.
+- Preuve : `tools/tests/edge-libcss.py` ajoute `.grid` (trois enfants
+  `.g1/.g2/.g3` de 30 px, `repeat(3, 1fr)`, `gap: 8px` dans `/app.css`),
+  `.bbox` (`box-sizing: border-box`, largeur 200 px, padding et bordures
+  par cote dans `/app.css`) et `.mitre` (coins carres en onglet dans
+  `/extra.css`), et attend `grid=1/3` en plus de `media=2/4`, `bgimg=4`,
+  `h >= 400` ; `tools/tests/edge-bgimage.py` ajoute `.sidebox` (padding et
+  bordures par cote en border-box), `.cbox` / `.bbox2` (meme largeur 200 px
+  + padding 10 px + bordure 3 px en content-box puis border-box) et `.miter`
+  (onglets), et garde `bgimg=9`.
+
 - Limites : un fragment en ligne qui passe a la ligne peint un seul
   rectangle englobant (pas un par ligne), pas de `data:`/`about:`, elements
   bloc / fragments en ligne / cellules de tableau / enfants flex et grid
   uniquement ; `@font-face` reconnu et compte (`fontface=N`) mais aucun
   telechargement ni rasterisation d'outline TrueType/WOFF (le systeme n'a
   que des polices bitmap internes `gf_fonts`).
+- Limites : pas de repetition (mosaique), pas de `background-position`
+  fine, image non rogree aux coins arrondis, pas de `data:`/`about:`,
+  elements bloc / cellules de tableau / enfants flex et grid uniquement.
+
+## Moteur de formulaire et defilement (0.1.683)
+
+- `browser_gfx.c` : `g_fields[32]` / `g_forms[8]` decrivent les champs
+  reels (type, nom, valeur, options, selection, coche, formulaire
+  proprietaire). `g_forms_build()` remplit le modele pendant la
+  construction du DOM ; `g_keep_*` copie les valeurs avant chaque
+  reconstruction et les restaure apres, `gfx_new_page_reset()` efface tout
+  au changement de page. `gfx_add_field_enc()` encode en
+  `application/x-www-form-urlencoded` ; `gfx_submit_form()` construit l'URL
+  GET ou le corps POST et appelle `fetch_url`/`fetch_post`.
+- Interaction : `gfx_click()` (bouton, reset, case, radio, focus, select
+  deroulant) et `gfx_forms_key()` (Tab, Espace, Entree, Retour arriere,
+  saisie) dans `browser_gfx_ui.c`/`browser_gfx.c`.
+- `overflow: auto` : `g_scrolls[8]` + `g_scroll_sy[8]` dans `browser_gfx.c`,
+  `clip` sur `g_item`/`g_hit`, peinture decalee et rognee, `gfx_scroll_at()`
+  appele par la boucle de `browser.c` sur la molette, ascenseur dessine par
+  `gfx_draw_scrollboxes()`.
+- `float`/`clear` : flottants locaux par bloc (`struct g_flt fl[8]` dans
+  `g_layout_contents`) ; les blocs et lignes suivants sont retrecis puis
+  decales, `clear` avance sous le flottant.
+- Tableaux : grille 48 colonnes x 12 rangees avec occupation `-2` pour les
+  cellules fusionnees, largeurs de colonnes et hauteurs de rangees
+  recalculees.
+- `@import` : `g_css_import_add()` resout l'URL locale contre la page et
+  l'ajoute a `g_css_links`, reutilisant le cache et le telechargement des
+  feuilles externes ; libcss et le parseur maison recoivent la feuille.
+- `:focus`/`:hover` : `g_focus_node` (champ actif) et `g_hover_node`
+  (pointeur) sont exposes a libcss (`lc_node_is_focus`, `lc_node_is_hover`
+  avec remontee des ancetres) et au match maison.
+- Limites : pas de defilement horizontal, pas de `overflow: hidden/scroll`,
+  `@media` evalue sur la largeur logique fixe 612 px, pas de validation de
+  formulaire ni de televersement.

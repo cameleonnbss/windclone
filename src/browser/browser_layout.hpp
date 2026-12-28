@@ -46,7 +46,7 @@ public:
      * auto centering, right alignment, page-edge clamp, min content width). */
     BlockBox block_box(int x, int y, int avail_w, int page_w, int width_px,
                        int width_pct, int align, int ml_auto, int mr_auto,
-                       const BoxModel &m) const;
+                       int box_sizing, const BoxModel &m) const;
 
     int border_bottom(int y0, int content_bottom, int padding_bottom,
                       int border_w) const;

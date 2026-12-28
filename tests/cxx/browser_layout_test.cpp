@@ -31,7 +31,7 @@ int main()
     m.border.left = 1; m.border.right = 1; m.border.top = 1; m.border.bottom = 1;
     m.padding.top = 2; m.padding.left = 10; m.padding.right = 10; m.padding.bottom = 3;
 
-    wcl::BlockBox b = layout.block_box(8, 8, 1024 - 16, 1024, 0, 0, 0, 0, 0, m);
+    wcl::BlockBox b = layout.block_box(8, 8, 1024 - 16, 1024, 0, 0, 0, 0, 0, 0, m);
     check("box x0", b.x0, 16);
     check("box y0", b.y0, 12);
     check("box bw", b.bw, 1024 - 16 - 16);
@@ -42,14 +42,35 @@ int main()
     m.margin.left = 0; m.margin.right = 0;
     m.padding.left = 0; m.padding.right = 0; m.padding.top = 0; m.padding.bottom = 0;
     m.border.left = 0; m.border.right = 0; m.border.top = 0; m.border.bottom = 0;
-    wcl::BlockBox c = layout.block_box(0, 0, 800, 1000, 300, 0, 0, 1, 1, m);
+    wcl::BlockBox c = layout.block_box(0, 0, 800, 1000, 300, 0, 0, 1, 1, 0, m);
     check("center x0", c.x0, (800 - 300) / 2);
-    wcl::BlockBox pct = layout.block_box(10, 0, 800, 1000, 0, 50, 0, 0, 0, m);
+    wcl::BlockBox pct = layout.block_box(10, 0, 800, 1000, 0, 50, 0, 0, 0, 0, m);
     check("pct bw", pct.bw, 400);
-    wcl::BlockBox right = layout.block_box(0, 0, 800, 1000, 200, 0, 2, 0, 0, m);
+    wcl::BlockBox right = layout.block_box(0, 0, 800, 1000, 200, 0, 2, 0, 0, 0, m);
     check("right x0", right.x0, 600);
-    wcl::BlockBox clamped = layout.block_box(0, 0, 800, 500, 600, 0, 0, 0, 0, m);
+    wcl::BlockBox clamped = layout.block_box(0, 0, 800, 500, 600, 0, 0, 0, 0, 0, m);
     check("page clamp", clamped.bw, 498);
+
+    /* Per-side padding/border and box-sizing: content-box adds padding and
+     * borders around an explicit width, border-box includes them. */
+    wcl::BoxModel m2;
+    std::memset(&m2, 0, sizeof m2);
+    m2.border.left = 6; m2.border.right = 2; m2.border.top = 2; m2.border.bottom = 4;
+    m2.padding.left = 14; m2.padding.right = 14; m2.padding.top = 10; m2.padding.bottom = 10;
+    wcl::BlockBox cb = layout.block_box(0, 0, 800, 1000, 200, 0, 0, 0, 0, 0, m2);
+    check("content-box bw", cb.bw, 200 + 6 + 2 + 14 + 14);
+    check("content-box cx", cb.cx, 6 + 14);
+    check("content-box cy", cb.cy, 2 + 10);
+    check("content-box cw", cb.cw, 200);
+    wcl::BlockBox bb2 = layout.block_box(0, 0, 800, 1000, 200, 0, 0, 0, 0, 1, m2);
+    check("border-box bw", bb2.bw, 200);
+    check("border-box cw", bb2.cw, 200 - 6 - 2 - 14 - 14);
+    check("border-box cy", bb2.cy, 2 + 10);
+    wcl::BlockBox pct2 = layout.block_box(0, 0, 800, 1000, 0, 50, 0, 0, 0, 0, m2);
+    check("pct content-box bw", pct2.bw, 400 + 36);
+    wcl::BlockBox auto1 = layout.block_box(0, 0, 800, 1000, 0, 0, 0, 0, 0, 0, m2);
+    check("auto bw", auto1.bw, 800);
+    check("auto cw", auto1.cw, 800 - 36);
 
     check("border bottom", layout.border_bottom(10, 20, 3, 1), 24);
     check("border min", layout.border_bottom(10, 10, 0, 0), 12);

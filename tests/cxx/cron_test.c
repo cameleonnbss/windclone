@@ -719,6 +719,234 @@ static void test_america_asia_zones(void)
           "fixed Asia zone works per named crontab");
 }
 
+static void test_oz_cl_il_zones(void)
+{
+    int off = 9999;
+    /* Australia: first Sunday April 03:00 DST -> 02:00 std (16:00 UTC prev day
+     * for AEST), first Sunday October 02:00 std -> 03:00 DST. */
+    check(cron_tz_offset_at("Australia/Sydney", 2026, 1, 15, 0, 0, &off) == 0 &&
+          off == 660, "Sydney January is UTC+11 (AEDT)");
+    check(cron_tz_offset_at("Australia/Sydney", 2026, 7, 15, 0, 0, &off) == 0 &&
+          off == 600, "Sydney July is UTC+10 (AEST)");
+    check(cron_tz_offset_at("Australia/Sydney", 2026, 4, 4, 15, 59, &off) == 0 &&
+          off == 660, "Sydney still summer at 15:59 UTC before first Sunday April");
+    check(cron_tz_offset_at("Australia/Sydney", 2026, 4, 4, 16, 0, &off) == 0 &&
+          off == 600, "Sydney winter starts at 16:00 UTC Saturday (02:00 AEST Sunday)");
+    check(cron_tz_offset_at("Australia/Sydney", 2026, 10, 3, 15, 59, &off) == 0 &&
+          off == 600, "Sydney still winter at 15:59 UTC before first Sunday October");
+    check(cron_tz_offset_at("Australia/Sydney", 2026, 10, 3, 16, 0, &off) == 0 &&
+          off == 660, "Sydney summer starts at 16:00 UTC Saturday (02:00 AEDT Sunday)");
+    check(cron_tz_offset_at("Australia/Melbourne", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 600 &&
+          cron_tz_offset_at("Australia/Melbourne", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 660, "Melbourne shares eastern Australia DST");
+    check(cron_tz_offset_at("Australia/Hobart", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 600 &&
+          cron_tz_offset_at("Australia/Canberra", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 660, "Hobart and Canberra follow the same rule");
+    check(cron_tz_offset_at("Australia/Adelaide", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 570, "Adelaide winter is UTC+9:30");
+    check(cron_tz_offset_at("Australia/Adelaide", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 630, "Adelaide summer is UTC+10:30");
+    check(cron_tz_offset_at("Australia/Adelaide", 2026, 4, 4, 16, 29, &off) == 0 &&
+          off == 630 &&
+          cron_tz_offset_at("Australia/Adelaide", 2026, 4, 4, 16, 30, &off) == 0 &&
+          off == 570, "Adelaide transition at 16:30 UTC (03:00 ACDT Sunday)");
+    check(cron_tz_offset_at("Australia/Adelaide", 2026, 10, 3, 16, 29, &off) == 0 &&
+          off == 570 &&
+          cron_tz_offset_at("Australia/Adelaide", 2026, 10, 3, 16, 30, &off) == 0 &&
+          off == 630, "Adelaide summer starts at 16:30 UTC (02:00 ACST Sunday)");
+    check(cron_tz_offset_at("Australia/Brisbane", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 600 &&
+          cron_tz_offset_at("Australia/Brisbane", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 600, "Brisbane stays UTC+10 all year (no DST)");
+    check(cron_tz_offset_at("Australia/Perth", 2026, 1, 1, 0, 0, &off) == 0 &&
+          off == 480 &&
+          cron_tz_offset_at("Australia/Perth", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 480, "Perth stays UTC+8 all year (no DST)");
+    check(cron_tz_is_dst("Australia/Sydney") == 1 &&
+          cron_tz_is_dst("Australia/Adelaide") == 1 &&
+          cron_tz_is_dst("Australia/Brisbane") == 0 &&
+          cron_tz_is_dst("Australia/Perth") == 0,
+          "Australian DST flag matches the rule");
+
+    /* Chile: first Sunday April 00:00 DST (03:00 UTC) -> 00:00 winter (04:00 UTC
+     * on first Sunday September). */
+    check(cron_tz_offset_at("America/Santiago", 2026, 1, 15, 12, 0, &off) == 0 &&
+          off == -180, "Santiago January is UTC-3 (CLST)");
+    check(cron_tz_offset_at("America/Santiago", 2026, 7, 15, 12, 0, &off) == 0 &&
+          off == -240, "Santiago July is UTC-4 (CLT)");
+    check(cron_tz_offset_at("America/Santiago", 2026, 4, 5, 2, 59, &off) == 0 &&
+          off == -180, "Santiago still summer at 02:59 UTC on 5 April 2026");
+    check(cron_tz_offset_at("America/Santiago", 2026, 4, 5, 3, 0, &off) == 0 &&
+          off == -240, "Santiago winter starts at 03:00 UTC 5 April 2026 (00:00 local)");
+    check(cron_tz_offset_at("America/Santiago", 2026, 9, 6, 3, 59, &off) == 0 &&
+          off == -240, "Santiago still winter at 03:59 UTC on 6 September 2026");
+    check(cron_tz_offset_at("America/Santiago", 2026, 9, 6, 4, 0, &off) == 0 &&
+          off == -180, "Santiago summer starts at 04:00 UTC 6 September 2026");
+
+    /* Israel: Friday before last Sunday March 02:00 IST (00:00 UTC) to last
+     * Sunday October 02:00 IDT (23:00 UTC Saturday). */
+    check(cron_tz_offset_at("Asia/Jerusalem", 2026, 1, 15, 12, 0, &off) == 0 &&
+          off == 120, "Jerusalem winter is UTC+2 (IST)");
+    check(cron_tz_offset_at("Asia/Jerusalem", 2026, 7, 15, 12, 0, &off) == 0 &&
+          off == 180, "Jerusalem summer is UTC+3 (IDT)");
+    check(cron_tz_offset_at("Asia/Jerusalem", 2026, 3, 26, 23, 59, &off) == 0 &&
+          off == 120, "Jerusalem still winter at 23:59 UTC 26 March 2026");
+    check(cron_tz_offset_at("Asia/Jerusalem", 2026, 3, 27, 0, 0, &off) == 0 &&
+          off == 180, "Jerusalem summer starts at 00:00 UTC Friday 27 March 2026");
+    check(cron_tz_offset_at("Asia/Jerusalem", 2026, 10, 24, 22, 59, &off) == 0 &&
+          off == 180, "Jerusalem still summer at 22:59 UTC 24 October 2026");
+    check(cron_tz_offset_at("Asia/Jerusalem", 2026, 10, 24, 23, 0, &off) == 0 &&
+          off == 120, "Jerusalem winter starts at 23:00 UTC Saturday 24 October 2026");
+    check(cron_tz_offset_at("Asia/Tel_Aviv", 2026, 7, 1, 0, 0, &off) == 0 &&
+          off == 180 &&
+          cron_tz_is_dst("America/Santiago") == 1 &&
+          cron_tz_is_dst("Asia/Jerusalem") == 1,
+          "Tel Aviv alias and southern DST flags");
+
+    /* named crontabs with the new zones (standard offset + dynamic DST) */
+    struct cron_table ts, tc, ti;
+    const char *ms = "CRON_TZ=Australia/Sydney\n30 12 15 1 * echo oz\n";
+    const char *mc = "CRON_TZ=America/Santiago\n30 12 15 1 * echo cl\n";
+    const char *mi = "CRON_TZ=Asia/Jerusalem\n30 12 15 7 * echo il\n";
+    check(cron_parse_src(ms, (unsigned long)strlen(ms), &ts, "cron.d/syd") == 0 &&
+          ts.jobs[0].tz_offset == 600 &&
+          cron_tz_offset_at_table(&ts, 2026, 1, 15, 1, 30) == 660,
+          "Sydney table keeps +600 standard and +660 in January");
+    check(cron_parse_src(mc, (unsigned long)strlen(mc), &tc, "cron.d/cl") == 0 &&
+          tc.jobs[0].tz_offset == -240 &&
+          cron_tz_offset_at_table(&tc, 2026, 1, 15, 15, 30) == -180,
+          "Santiago table keeps -240 standard and -180 in January");
+    int o = cron_tz_offset_at_table(&tc, 2026, 1, 15, 15, 30);
+    int y, mo, d, hh, mm;
+    cron_shift_minutes(2026, 1, 15, 15, 30, o, &y, &mo, &d, &hh, &mm);
+    check(hh == 12 && mm == 30 &&
+          cron_job_match(&tc.jobs[0], mm, hh, d, mo, cron_weekday(d, mo, y)) == 1,
+          "Chile summer job matches with UTC-3");
+    check(cron_parse_src(mi, (unsigned long)strlen(mi), &ti, "cron.d/il") == 0 &&
+          ti.jobs[0].tz_offset == 120 &&
+          cron_tz_offset_at_table(&ti, 2026, 7, 15, 9, 30) == 180,
+          "Jerusalem table keeps +120 standard and +180 in July");
+}
+
+static void test_africa_lordhowe_zones(void)
+{
+    int off = 9999;
+    /* Egypt: last Friday April 00:00 standard -> end of last Thursday
+     * October 24:00 daylight. */
+    check(cron_tz_offset_at("Africa/Cairo", 2026, 1, 15, 12, 0, &off) == 0 &&
+          off == 120, "Cairo winter is UTC+2 (EET)");
+    check(cron_tz_offset_at("Africa/Cairo", 2026, 7, 15, 12, 0, &off) == 0 &&
+          off == 180, "Cairo summer is UTC+3 (EEST)");
+    check(cron_tz_offset_at("Africa/Cairo", 2026, 4, 23, 21, 59, &off) == 0 &&
+          off == 120, "Cairo still winter at 21:59 UTC before last Friday April");
+    check(cron_tz_offset_at("Africa/Cairo", 2026, 4, 23, 22, 0, &off) == 0 &&
+          off == 180, "Cairo summer starts 24 April 2026 00:00 local (22:00 UTC 23rd)");
+    check(cron_tz_offset_at("Africa/Cairo", 2026, 10, 29, 20, 59, &off) == 0 &&
+          off == 180, "Cairo still summer at 20:59 UTC on last Thursday October");
+    check(cron_tz_offset_at("Africa/Cairo", 2026, 10, 29, 21, 0, &off) == 0 &&
+          off == 120, "Cairo winter starts end of Thursday 29 October 2026 (21:00 UTC)");
+    check(cron_tz_offset_at("Africa/Cairo", 2027, 4, 29, 21, 59, &off) == 0 &&
+          off == 120 &&
+          cron_tz_offset_at("Africa/Cairo", 2027, 4, 29, 22, 0, &off) == 0 &&
+          off == 180, "Cairo 2027 summer starts Friday 30 April 00:00 local (22:00 UTC 29th)");
+    check(cron_tz_offset_at("Africa/Cairo", 2027, 10, 28, 21, 0, &off) == 0 &&
+          off == 120, "Cairo 2027 winter ends last Thursday 28 October");
+
+    /* fixed African zones */
+    check(cron_tz_offset_at("Africa/Johannesburg", 2026, 1, 15, 0, 0, &off) == 0 &&
+          off == 120 &&
+          cron_tz_offset_at("Africa/Johannesburg", 2026, 7, 15, 0, 0, &off) == 0 &&
+          off == 120, "Johannesburg stays UTC+2 (SAST) all year");
+    check(cron_tz_offset_at("Africa/Lagos", 2026, 1, 15, 0, 0, &off) == 0 &&
+          off == 60 &&
+          cron_tz_offset_at("Africa/Lagos", 2026, 7, 15, 0, 0, &off) == 0 &&
+          off == 60, "Lagos stays UTC+1 (WAT) all year");
+    check(cron_tz_offset_at("Africa/Nairobi", 2026, 1, 15, 0, 0, &off) == 0 &&
+          off == 180 &&
+          cron_tz_offset_at("Africa/Nairobi", 2026, 7, 15, 0, 0, &off) == 0 &&
+          off == 180, "Nairobi stays UTC+3 (EAT) all year");
+    check(cron_tz_is_dst("Africa/Cairo") == 1 &&
+          cron_tz_is_dst("Africa/Casablanca") == 1 &&
+          cron_tz_is_dst("Africa/Johannesburg") == 0 &&
+          cron_tz_is_dst("Africa/Lagos") == 0 &&
+          cron_tz_is_dst("Africa/Nairobi") == 0,
+          "African DST flags match the rules");
+
+    /* Morocco: UTC+0 during Ramadan, UTC+1 otherwise until 20 September 2026,
+     * then UTC+0 permanently (tzdb 2026f). */
+    check(cron_tz_offset_at("Africa/Casablanca", 2025, 2, 23, 1, 59, &off) == 0 &&
+          off == 60, "Casablanca still UTC+1 at 01:59 UTC 23 February 2025");
+    check(cron_tz_offset_at("Africa/Casablanca", 2025, 2, 23, 3, 0, &off) == 0 &&
+          off == 0, "Casablanca at UTC+0 during Ramadan 2025");
+    check(cron_tz_offset_at("Africa/Casablanca", 2025, 4, 6, 1, 59, &off) == 0 &&
+          off == 0 &&
+          cron_tz_offset_at("Africa/Casablanca", 2025, 4, 6, 2, 0, &off) == 0 &&
+          off == 60, "Casablanca returns to UTC+1 at 02:00 UTC 6 April 2025");
+    check(cron_tz_offset_at("Africa/Casablanca", 2026, 2, 15, 1, 59, &off) == 0 &&
+          off == 60 &&
+          cron_tz_offset_at("Africa/Casablanca", 2026, 2, 15, 2, 0, &off) == 0 &&
+          off == 0, "Casablanca Ramadan 2026 starts 15 February 02:00 UTC");
+    check(cron_tz_offset_at("Africa/Casablanca", 2026, 3, 22, 1, 59, &off) == 0 &&
+          off == 0 &&
+          cron_tz_offset_at("Africa/Casablanca", 2026, 3, 22, 2, 0, &off) == 0 &&
+          off == 60, "Casablanca returns to UTC+1 at 02:00 UTC 22 March 2026");
+    check(cron_tz_offset_at("Africa/Casablanca", 2026, 9, 20, 0, 59, &off) == 0 &&
+          off == 60, "Casablanca still UTC+1 at 00:59 UTC 20 September 2026");
+    check(cron_tz_offset_at("Africa/Casablanca", 2026, 9, 20, 1, 0, &off) == 0 &&
+          off == 0, "Casablanca switches to permanent UTC+0 at 01:00 UTC 20 September 2026");
+    check(cron_tz_offset_at("Africa/Casablanca", 2026, 12, 31, 23, 0, &off) == 0 &&
+          off == 0 &&
+          cron_tz_offset_at("Africa/Casablanca", 2027, 2, 10, 12, 0, &off) == 0 &&
+          off == 0, "Casablanca stays UTC+0 in 2027 including Ramadan");
+
+    /* Lord Howe: UTC+10:30 standard, +11:00 during DST (30-minute shift). */
+    check(cron_tz_offset_at("Australia/Lord_Howe", 2026, 1, 15, 0, 0, &off) == 0 &&
+          off == 660, "Lord Howe January is UTC+11 (DST)");
+    check(cron_tz_offset_at("Australia/Lord_Howe", 2026, 7, 15, 0, 0, &off) == 0 &&
+          off == 630, "Lord Howe July is UTC+10:30 (standard)");
+    check(cron_tz_offset_at("Australia/Lord_Howe", 2026, 4, 4, 14, 59, &off) == 0 &&
+          off == 660, "Lord Howe still summer at 14:59 UTC Saturday before first Sunday April");
+    check(cron_tz_offset_at("Australia/Lord_Howe", 2026, 4, 4, 15, 0, &off) == 0 &&
+          off == 630, "Lord Howe DST ends 02:00 local daylight (15:00 UTC Saturday)");
+    check(cron_tz_offset_at("Australia/Lord_Howe", 2026, 10, 3, 15, 29, &off) == 0 &&
+          off == 630, "Lord Howe still standard at 15:29 UTC Saturday before first Sunday October");
+    check(cron_tz_offset_at("Australia/Lord_Howe", 2026, 10, 3, 15, 30, &off) == 0 &&
+          off == 660, "Lord Howe DST starts 02:00 standard (15:30 UTC Saturday)");
+    check(cron_tz_is_dst("Australia/Lord_Howe") == 1,
+          "Lord Howe reports a DST rule");
+
+    /* named crontabs with the new zones */
+    struct cron_table tg, tc, tl;
+    memset(&tg, 0, sizeof tg);
+    memset(&tc, 0, sizeof tc);
+    memset(&tl, 0, sizeof tl);
+    const char *mg = "CRON_TZ=Africa/Cairo\n30 12 15 7 * echo eg\n";
+    const char *mc = "CRON_TZ=Africa/Casablanca\n30 12 15 10 * echo ma\n";
+    const char *ml = "CRON_TZ=Australia/Lord_Howe\n30 12 15 1 * echo lh\n";
+    int ig = cron_parse_src(mg, (unsigned long)strlen(mg), &tg, "cron.d/eg");
+    check(ig == 0 && tg.jobs[0].tz_offset == 120 &&
+          cron_tz_offset_at_table(&tg, 2026, 7, 15, 9, 30) == 180,
+          "Cairo table keeps +120 standard and +180 in July");
+    int im = cron_parse_src(mc, (unsigned long)strlen(mc), &tc, "cron.d/ma");
+    int il = cron_parse_src(ml, (unsigned long)strlen(ml), &tl, "cron.d/lh");
+    int y, mo, d, hh, mm;
+    int o = cron_tz_offset_at_table(&tc, 2026, 10, 15, 12, 30);
+    cron_shift_minutes(2026, 10, 15, 12, 30, o, &y, &mo, &d, &hh, &mm);
+    check(im == 0 && tc.jobs[0].tz_offset == 0 && o == 0 &&
+          cron_job_match(&tc.jobs[0], mm, hh, d, mo, cron_weekday(d, mo, y)) == 1,
+          "Casablanca after September 2026 matches with UTC+0");
+    check(cron_tz_offset_at_table(&tc, 2026, 1, 15, 12, 30) == 60,
+          "Casablanca table in January 2026 still returns UTC+1");
+    int ol = cron_tz_offset_at_table(&tl, 2026, 1, 15, 1, 30);
+    cron_shift_minutes(2026, 1, 15, 1, 30, ol, &y, &mo, &d, &hh, &mm);
+    check(il == 0 && tl.jobs[0].tz_offset == 630 && ol == 660 &&
+          hh == 12 && mm == 30 &&
+          cron_job_match(&tl.jobs[0], mm, hh, d, mo, cron_weekday(d, mo, y)) == 1,
+          "Lord Howe table keeps +630 standard and matches January with +660");
+}
+
 int main(void)
 {
     test_parse_sample();
@@ -733,6 +961,8 @@ int main(void)
     test_named_crontabs();
     test_named_zones_and_boot_marker();
     test_america_asia_zones();
+    test_oz_cl_il_zones();
+    test_africa_lordhowe_zones();
     printf("cron_host_test: %d/%d checks passed\n", checks - failures, checks);
     return failures == 0 ? 0 : 1;
 }

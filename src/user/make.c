@@ -205,6 +205,59 @@ static void make_token_path(struct make_jobs *js, int idx, char *out, int cap)
     mk_append_num(out, cap, idx);
 }
 
+/* A token carries the pid of the make process that holds it (0.1.676).  If
+ * that process no longer has a /proc entry (killed by SIGKILL and not yet
+ * cleaned), the token is stale and can be removed and taken. */
+static long long make_epoch_now(void)
+{
+    struct wc_rtc r;
+    if (wc_rtc(&r) != 0)
+        return 0;
+    int y = r.year2 < 70 ? 2000 + r.year2 : 1900 + r.year2;
+    int m = r.month, d = r.day;
+    if (m <= 2) {
+        y--;
+        m += 12;
+    }
+    long long era = (y >= 0 ? y : y - 399) / 400;
+    long long yoe = y - era * 400;
+    long long doy = (153 * (m - 3) + 2) / 5 + d - 1;
+    long long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    long long days = era * 146097 + doe - 719468;
+    return days * 86400LL + r.hour * 3600LL + r.minute * 60LL + r.second;
+}
+
+static int make_token_stale(const char *path)
+{
+    int pid = 0;
+    int any = 0;
+    char buf[32];
+    long n = ut_read_file(path, buf, (int)sizeof buf - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        for (int i = 0; i < n; i++) {
+            if (buf[i] < '0' || buf[i] > '9')
+                break;
+            pid = pid * 10 + (buf[i] - '0');
+            any = 1;
+        }
+    }
+    if (any && pid > 0) {
+        char ppath[32];
+        ppath[0] = '\0';
+        mk_append(ppath, (int)sizeof ppath, "/proc/");
+        mk_append_num(ppath, (int)sizeof ppath, pid);
+        struct wc_stat pst;
+        if (wc_stat(ppath, &pst) != 0)
+            return 1;
+    }
+    struct wc_stat st;
+    if (wc_stat(path, &st) == 0 && mk_token_expired((long long)st.mtime,
+                                                     make_epoch_now()))
+        return 1;
+    return 0;
+}
+
 static int make_token_acquire(void *ctx)
 {
     struct make_jobs *js = (struct make_jobs *)ctx;
@@ -213,12 +266,27 @@ static int make_token_acquire(void *ctx)
     for (int i = 0; i < js->tokens; i++) {
         char path[80];
         make_token_path(js, i, path, (int)sizeof path);
-        long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_EXCL);
-        if (fd >= 0) {
-            wc_close(fd);
-            if (js->nheld < MK_MAX_JOBS)
-                js->held[js->nheld++] = i;
-            return 0;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            long fd = wc_open_flags(path,
+                                    WC_O_WRONLY | WC_O_CREAT | WC_O_EXCL);
+            if (fd >= 0) {
+                char pb[24];
+                pb[0] = '\0';
+                mk_append_num(pb, (int)sizeof pb,
+                              (int)(wc_getpid() & 0x7fffffff));
+                long len = 0;
+                while (pb[len])
+                    len++;
+                (void)wc_write(fd, pb, (unsigned long)len);
+                wc_close(fd);
+                if (js->nheld < MK_MAX_JOBS)
+                    js->held[js->nheld++] = i;
+                return 0;
+            }
+            if (attempt == 0 && make_token_stale(path))
+                (void)wc_unlink(path);
+            else
+                break;
         }
     }
     return 1; /* all tokens held by other make processes */
@@ -271,6 +339,23 @@ static int make_pool_create(struct make_jobs *js, int jobs)
             js->owner = 1;
             js->nheld = 0;
             return 0;
+        }
+        if (try == 0) {
+            /* Same pid path: a leftover pool from an earlier make whose pid
+             * was reused after SIGKILL.  It cannot belong to this process,
+             * which has not created any pool yet. */
+            for (int i = 0; i < MK_MAX_JOBS; i++) {
+                char path[80];
+                make_token_path(js, i, path, (int)sizeof path);
+                (void)wc_unlink(path);
+            }
+            (void)wc_rmdir(js->pool);
+            if (wc_mkdir(js->pool, 0700) == 0) {
+                js->tokens = jobs;
+                js->owner = 1;
+                js->nheld = 0;
+                return 0;
+            }
         }
     }
     js->pool[0] = '\0';
@@ -409,6 +494,7 @@ void _start(int argc, char **argv)
 {
     const char *makefile = "Makefile";
     int dry_run = 0;
+    int silent = 0;
     int jobs = 1;
     int jobs_set = 0;
     int keep_going = 0;
@@ -423,9 +509,10 @@ void _start(int argc, char **argv)
             break;
         }
         if (wc_streq(a, "--help") || wc_streq(a, "-h")) {
-            wc_puts("usage: make [-f FILE] [-n] [-j N] [-k] [TARGET...]\n"
+            wc_puts(                    "usage: make [-f FILE] [-n] [-s] [-j N] [-k] [TARGET...]\n"
                     "  -f FILE  read FILE instead of Makefile\n"
                     "  -n       print commands without running them\n"
+                    "  -s       do not echo recipe commands\n"
                     "  -j N     run up to N independent targets in parallel (1-8)\n"
                     "  -k       keep going with independent targets after an error\n");
             wc_exit(0);
@@ -435,6 +522,8 @@ void _start(int argc, char **argv)
                 char c = a[k];
                 if (c == 'n') {
                     dry_run = 1;
+                } else if (c == 's') {
+                    silent = 1;
                 } else if (c == 'k') {
                     keep_going = 1;
                 } else if (c == 'j') {
@@ -519,11 +608,18 @@ void _start(int argc, char **argv)
      * it points to an existing pool; otherwise create a pool for -j > 1. */
     char flags[256];
     int env_jobs = 0;
+    int env_flags = 0;
     char env_pool[64];
     env_pool[0] = '\0';
     if (wc_getenv("MAKEFLAGS", flags, (unsigned long)sizeof flags) == 0) {
         (void)mk_makeflags_parse(flags, &env_jobs, env_pool,
-                                 (int)sizeof env_pool);
+                                 (int)sizeof env_pool, &env_flags);
+        if (env_flags & MK_FLAG_KEEP)
+            keep_going = 1;
+        if (env_flags & MK_FLAG_DRY)
+            dry_run = 1;
+        if (env_flags & MK_FLAG_SILENT)
+            silent = 1;
     }
     struct wc_stat jst;
     int env_ok = env_jobs >= 2 && env_pool[0] &&
@@ -546,11 +642,14 @@ void _start(int argc, char **argv)
         else
             eff_jobs = jobs;
     }
+    int all_flags = (keep_going ? MK_FLAG_KEEP : 0) |
+                    (dry_run ? MK_FLAG_DRY : 0) |
+                    (silent ? MK_FLAG_SILENT : 0);
     char export_flags[256];
     export_flags[0] = '\0';
-    if (jobs_ctx.pool[0]) {
+    if (jobs_ctx.pool[0] || all_flags) {
         mk_makeflags_put(export_flags, (int)sizeof export_flags,
-                         jobs_ctx.tokens, jobs_ctx.pool);
+                         jobs_ctx.tokens, jobs_ctx.pool, all_flags);
         (void)wc_setenv("MAKEFLAGS", export_flags);
     }
 
@@ -561,6 +660,7 @@ void _start(int argc, char **argv)
     io.out_fn = make_out;
     io.err_fn = make_errout;
     io.dry_run = dry_run;
+    io.silent = silent;
     io.job_limit = eff_jobs;
     io.keep_going = keep_going;
     io.job_start_fn = make_job_start;

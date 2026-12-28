@@ -2163,6 +2163,8 @@ static void reader_render(const char *s, unsigned slen_in,
     add_text(foot); flush();
 }
 
+static void gfx_new_page_reset(void);
+
 static void render_html(const char *s)
 {
     const char *p = s;
@@ -2177,6 +2179,7 @@ static void render_html(const char *s)
     bg_count = 0;
     int newpage = (last_html[0] == '\0' || !html_same(s, last_html));
     if (newpage) {
+        gfx_new_page_reset();
         for (int i = 0; i < BR_FIELD_MAX; i++) {
             field_val[i][0] = '\0';
             field_password[i] = 0;
@@ -8950,20 +8953,43 @@ static void handle_key(unsigned char c)
         return;
     }
 
+    if (g_fields_n > 0) {
+        if (c == 9) {
+            if (!field_active) {
+                field_active = 1;
+                field_focus = 0;
+                for (int k = 0; k < g_fields_n; k++)
+                    if (g_fields[k].kind != GFK_HIDDEN) { field_focus = k; break; }
+            } else {
+                int n = g_fields_n, f = field_focus;
+                for (int k = 0; k < n; k++) {
+                    f = (f + 1) % n;
+                    if (g_fields[f].kind != GFK_HIDDEN) break;
+                }
+                field_focus = f;
+            }
+            g_dirty = 1;
+            scopy(status, sizeof status, "CHAMP ACTIF - ECHAP POUR SORTIR");
+            render_screen();
+            return;
+        }
+        if (field_active) {
+            if (c == 12) {
+                field_active = 0;
+                g_focus_node = -1;
+                g_dirty = 1;
+            } else {
+                (void)gfx_forms_key(c);
+                return;
+            }
+        }
+        if (c == '\n' && page_mode) {
+            gfx_submit_form(-1, 0);
+            return;
+        }
+    }
     if (c == '\n' && page_mode && (field_n > 0 || (form_post && field_submit_name[0])) && !field_active) {
         submit_form();
-        return;
-    }
-    if (field_n > 0 && c == 9) {
-        if (!field_active) {
-            field_active = 1;
-            field_focus = 0;
-        } else {
-            field_focus = (field_focus + 1) % field_n;
-        }
-        scopy(status, sizeof status, "CHAMP ACTIF - ECHAP POUR SORTIR");
-        render_html(last_html);
-        render_screen();
         return;
     }
     if (c == 9 || c == 12) {
@@ -9321,9 +9347,11 @@ void _start(int argc, char **argv)
             esc_modal = 0;
             browser_esc_modal_close();
         }
+        static int wm_last_x = -1, wm_last_y = -1;
         struct wc_pointer_info pi;
         if (browser_pointer_poll(&pi) == 0) {
             browser_pointer_map(&pi);
+            wm_last_x = pi.x; wm_last_y = pi.y;
             if (popup_open)
                 gfx_popup_hover(pi.x, pi.y);
             if (pi.clicked)
@@ -9339,7 +9367,10 @@ void _start(int argc, char **argv)
         if (wd != 0) {
             int delta = (int)wd;
             int before = scroll;
-            if (page_mode && !addr_edit && !img_mode && !field_active) {
+            if (page_mode && !addr_edit && !img_mode && !field_active &&
+                gfx_scroll_at(wm_last_x, wm_last_y, delta, scroll * 11)) {
+                render_screen();
+            } else if (page_mode && !addr_edit && !img_mode && !field_active) {
                 scroll -= delta * 6;   /* 6 lines x 11 px = 66 px par cran */
                 int max_scroll = nlines - BR_BODY;
                 if (max_scroll < 0) max_scroll = 0;

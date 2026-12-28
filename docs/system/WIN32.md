@@ -19,8 +19,8 @@ volontairement limité : un programme à la fois, synchrone, sans SEH.
 | `src/kernel/include/win32_api.h` | Table unique des API : identifiant numérique, DLL, nom exporté. C'est la source de vérité pour les stubs de la DLL et les bibliothèques d'import. |
 | `tools/assets/make-win32-dll.py` | Génère depuis `win32_api.h` : `build/win32_stubs.S` (un stub par API), `build/win32.def`, `build/kernel32.def`, `build/user32.def`, `build/gdi32.def`. |
 | `build/win32.dll` | Vraie DLL PE32+ produite par mingw-w64 (`dlltool` + `ld --dll`), base d'image `0x50000000`. Chaque stub fait `mov $id,%r10d; mov $97,%eax; int $0x80; ret`. |
-| `src/kernel/kernel/pe_run.c` | Chargeur PE32+ : lecture, sections, imports, relocations, TLS/TEB/PEB, allocation des pages ring 3, libération à la sortie. |
-| `src/kernel/kernel/win32.c` | Runtime noyau de la couche Win32 : implémentation des API, tas, fichiers, console, fenêtres et upcall `WM_PAINT`. |
+| `src/kernel/fs/binfmt_pe_run.c` | Chargeur PE32+ : lecture, sections, imports, relocations, TLS/TEB/PEB, allocation des pages ring 3, libération à la sortie. |
+| `src/kernel/compat/win32/win32.c` | Runtime noyau de la couche Win32 : implémentation des API, tas, fichiers, console, fenêtres et upcall `WM_PAINT`. |
 | `src/kernel/include/wcabi.h` | Nouveaux appels système : `SYS_WIN32` (97) et `SYS_WIN32_RET` (98). |
 | `src/kernel/ui/desktop/shell.c` | `perun <fichier.exe> [args]`, lancement direct d'un `*.exe`, `run`, et `explorer <chemin>` (même code que le double-clic de l'Explorateur). |
 | `src/kernel/ui/desktop/explorer.c` | Un `.exe` MZ ouvert depuis l'Explorateur est passé à `perun <chemin>`; sinon l'ancien comportement est conservé. |
@@ -470,13 +470,13 @@ même sans répertoire TLS PE.
   `pe: exit=0`. Ajouts : `KERNEL32.dll!AreFileApisANSI` et les 14 fonctions
   kernel32 importées, les 13 DLL `api-ms-win-crt-*.dll` / `ucrtbase.dll`
   reconnues dans `pe_dll_known()` et `win32_system_dll`, `SHLWAPI.dll`
-  (`PathIsRelativeA`), et une UCRT maison dans `src/kernel/kernel/win32_ucrt.h`
+  (`PathIsRelativeA`), et une UCRT maison dans `src/kernel/compat/win32/win32_ucrt.h`
   (150 fonctions, ids 259..429) : tas, chaînes, fichiers `_stat64`/`_fstat64`/
   `_fullpath`, stdio (`__acrt_iob_func`, `__stdio_common_vfprintf`/
   `vsprintf`, `fwrite`/`fputc`, `_write`, `_setmode`), environnement, locale,
   temps/`strftime`, runtime CRT (`_initterm` qui appelle réellement les
   initialiseurs via l'upcall `CB_INITTERM`, `_crt_atexit`, `exit` loggé,
-  `_beginthreadex`), maths dans `src/kernel/kernel/win32_math.c` (seul objet
+  `_beginthreadex`), maths dans `src/kernel/compat/win32/win32_math.c` (seul objet
   noyau compilé avec `-msse2 -mfpmath=sse`, XMM sauvés/restaurés par
   `fxsave64`/`fxrstor64`, échange de bits `uint64_t` uniquement).
 - **Preuve** : `tools/tests/freeware-test.py` sur l'ISO, captures

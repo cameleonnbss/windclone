@@ -828,19 +828,27 @@ static int app_u64(char *out, uint64_t v)
     return o;
 }
 
+static void app_cat_unit(char *out, int *o, const char *key)
+{
+    const char *u = tr(key);
+    out[(*o)++] = ' ';
+    while (u && *u && *o < 22) out[(*o)++] = *u++;
+    out[*o] = '\0';
+}
+
 static void app_fmt_size(uint64_t v, char *out)
 {
     int o = app_u64(out, v);
-    if (v < 1024 && o < 20) { out[o++] = ' '; out[o++] = 'o'; }
+    if (v < 1024) app_cat_unit(out, &o, "unite_octets");
     else if (v < 1024ull * 1024ull) {
         o = app_u64(out, (v + 1023) / 1024);
-        out[o++] = ' '; out[o++] = 'K'; out[o++] = 'o';
+        app_cat_unit(out, &o, "unite_ko");
     } else {
         uint64_t t = (v * 10ull + 524288ull) / 1048576ull;
         o = app_u64(out, t / 10);
         out[o++] = '.';
         out[o++] = (char)('0' + (int)(t % 10));
-        out[o++] = ' '; out[o++] = 'M'; out[o++] = 'o';
+        app_cat_unit(out, &o, "unite_mo");
     }
     out[o] = '\0';
 }
@@ -860,6 +868,11 @@ static void apps_log_list(void)
         serial_write_dec((uint64_t)settings_app_is_system(app_names[i]));
         serial_write("\n");
     }
+    uint64_t totsz = 0;
+    for (int i = 0; i < app_count; i++) totsz += app_sizes[i];
+    serial_write("settings: apps total size=");
+    serial_write_dec(totsz);
+    serial_write("\n");
 }
 
 static enum wc_icon app_icon(const char *name)
@@ -990,6 +1003,17 @@ static void page_apps(int x, int y, int w, int h)
     while (nn > 0 && o < 62) line[o++] = num[--nn];
     line[o] = '\0';
     gfx_text_ui(x, y + 62, line, C_MUTED_S);
+    {
+        uint64_t totsz = 0;
+        for (int i = 0; i < app_count; i++) totsz += app_sizes[i];
+        char tb[48]; int tn = 0;
+        const char *tt = tr("taille_totale___");
+        while (tt && *tt && tn < 30) tb[tn++] = *tt++;
+        char sz[24]; app_fmt_size(totsz, sz);
+        for (int i = 0; sz[i] && tn < 46; i++) tb[tn++] = sz[i];
+        tb[tn] = '\0';
+        gfx_text_ui(x + 210, y + 62, tb, C_MUTED_S);
+    }
 
     card(x, y + 92, w, 360);
     int colw = (w - 16) / 2;
@@ -1017,10 +1041,10 @@ static void page_apps(int x, int y, int w, int h)
             gfx_text_ui(bx + (aw - gfx_text_ui_width(ul)) / 2, ry + 6, ul, C_ACCENT_S);
         }
     }
-    if (app_count == 0) gfx_text_ui(x + 16, y + 104, "(aucun programme)", C_MUTED_S);
+    if (app_count == 0) gfx_text_ui(x + 16, y + 104, tr("aucun_programme_"), C_MUTED_S);
 
-    static const char *const pl = "Precedent";
-    static const char *const nx = "Suivant";
+    const char *pl = tr("precedent");
+    const char *nx = tr("suivant");
     gfx_round_rect(x, y + 464, 96, 28, 4, C_CARD_S);
     gfx_round_rect(x, y + 464, 96, 28, 4, C_BORDER_S);
     gfx_text_ui(x + (96 - gfx_text_ui_width(pl)) / 2, y + 472, pl, C_INK_S);
@@ -1028,8 +1052,13 @@ static void page_apps(int x, int y, int w, int h)
     gfx_round_rect(x + w - 96, y + 464, 96, 28, 4, C_BORDER_S);
     gfx_text_ui(x + w - 96 + (96 - gfx_text_ui_width(nx)) / 2, y + 472, nx, C_INK_S);
     char pg[24]; int pn = 0;
-    pg[pn++] = 'P'; pg[pn++] = 'a'; pg[pn++] = 'g'; pg[pn++] = 'e'; pg[pn++] = ' ';
-    pg[pn++] = (char)('1' + app_page); pg[pn++] = '/'; pg[pn++] = (char)('0' + pages); pg[pn] = '\0';
+    const char *pk = tr("page_");
+    while (pk && *pk && pn < 16) pg[pn++] = *pk++;
+    pg[pn++] = ' ';
+    pn += app_u64(pg + pn, (uint64_t)(app_page + 1));
+    pg[pn++] = '/';
+    pn += app_u64(pg + pn, (uint64_t)pages);
+    pg[pn] = '\0';
     gfx_text_ui(x + (w - gfx_text_ui_width(pg)) / 2, y + 472, pg, C_MUTED_S);
 }
 
@@ -1124,18 +1153,56 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
     (void)mx; (void)my;
 }
 
+/* Initiale du compte : avatar de repli quand aucune photo n'est choisie. */
+static char account_initial(void)
+{
+    const char *s = settings_display_name();
+    char c = 0;
+    for (int pass = 0; pass < 2 && !c; pass++) {
+        if (pass == 1) s = setting_name;
+        if (!s) continue;
+        for (int i = 0; s[i]; i++) {
+            char ch = s[i];
+            if (ch == ' ' || ch == '@' || ch == '.' || ch == '-' || ch == '_') continue;
+            c = ch;
+            break;
+        }
+    }
+    if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+    if (c < 'A' || c > 'Z') c = 'U';
+    return c;
+}
+
+static void settings_account_state_log(void)
+{
+    serial_write("settings: account state name=");
+    serial_write(setting_name);
+    serial_write(" display=");
+    serial_write(settings_display_name());
+    serial_write(" type=");
+    serial_write(setting_account_type ? "standard" : "administrateur");
+    serial_write(" photo=");
+    serial_write(setting_account_photo[0] ? setting_account_photo : "none");
+    serial_write(" avatar=");
+    if (setting_account_photo[0]) serial_write("photo");
+    else { char ini[2]; ini[0] = account_initial(); ini[1] = '\0'; serial_write("initial:"); serial_write(ini); }
+    serial_write("\n");
+}
+
 static void page_accounts(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
     wall_images_scan();
-    heading(x, y, tr("accounts"), "Vos informations");
+    heading(x, y, tr("accounts"), tr("vos_informations"));
     card(x, y + 64, w, 120);
     if (setting_account_photo[0]) {
         wall_img_thumb(setting_account_photo, x + 20, y + 82, 56, 56);
         gfx_frame(x + 20, y + 82, 56, 56, C_ACCENT_S);
     } else {
-        gfx_round_rect(x + 20, y + 82, 56, 56, 28, gfx_rgb(0xE8, 0xF1, 0xFB));
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 32), 32, x + 32, y + 94);
+        gfx_round_rect(x + 20, y + 82, 56, 56, 28, w11_accent_soft());
+        char ini[2]; ini[0] = account_initial(); ini[1] = '\0';
+        gfx_text_ui_big(x + 20 + (56 - gfx_text_ui_big_width(ini)) / 2,
+                        y + 82 + 17, ini, C_ACCENT_S);
     }
     gfx_text_ui_ellipsis(x + 92, y + 82, settings_display_name(), 200, C_INK_S);
     {
@@ -1145,29 +1212,29 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
         for (int i = 0; setting_name[i] && n < 72; i++) sub[n++] = setting_name[i];
         const char *mid = " - ";
         while (*mid && n < 74) sub[n++] = *mid++;
-        const char *ty = setting_account_type ? "Standard" : "Administrateur";
+        const char *ty = setting_account_type ? tr("standard") : tr("administrateur");
         while (*ty && n < 78) sub[n++] = *ty++;
         sub[n] = '\0';
         gfx_text_ui(x + 92, y + 104, sub, C_MUTED_S);
     }
     gfx_text_ui(x + 92, y + 126,
                 desktop_account_has_password() ? tr("mot_de_passe_defini_session") :
-                                                 "Aucun mot de passe", C_MUTED_S);
+                                                 tr("aucun_mot_de_passe"), C_MUTED_S);
     gfx_text_ui(x + 92, y + 146, setting_account_photo[0] ?
-                setting_account_photo : "Aucune photo de profil", C_MUTED_S);
-    gfx_text_ui_bold(x + 300, y + 82, "Type de compte", C_INK_S);
+                setting_account_photo : tr("aucune_photo_de_profil"), C_MUTED_S);
+    gfx_text_ui_bold(x + 300, y + 82, tr("type_de_compte"), C_INK_S);
     for (int i = 0; i < 2; i++) {
         int bx = x + 300 + i * 114, by = y + 102;
         int sel = setting_account_type == i;
         gfx_round_rect(bx, by, 110, 26, 4, sel ? C_ACCENT_S : C_CARD_S);
         if (!sel) gfx_round_rect(bx, by, 110, 26, 4, C_BORDER_S);
-        const char *lbl = i == 0 ? "Administrateur" : "Standard";
+        const char *lbl = i == 0 ? tr("administrateur") : tr("standard");
         gfx_text_ui(bx + (110 - gfx_text_ui_width(lbl)) / 2, by + 7,
                     lbl, sel ? C_WHITE_S : C_INK_S);
     }
 
     /* Options de connexion : code PIN a quatre chiffres. */
-    gfx_text_ui_bold(x + 300, y + 134, "Options de connexion", C_INK_S);
+    gfx_text_ui_bold(x + 300, y + 134, tr("options_de_connexion"), C_INK_S);
     gfx_round_rect(x + 300, y + 150, 64, 20, 4, C_FIELD_S);
     gfx_round_rect(x + 300, y + 150, 64, 20, 4, pin_focus ? C_ACCENT_S : C_BORDER_S);
     if (pin_len > 0) {
@@ -1179,15 +1246,15 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(x + 306, y + 154, "PIN", C_MUTED_S);
     }
     gfx_round_rect(x + 368, y + 150, 66, 20, 4, C_ACCENT_S);
-    gfx_text_ui(x + 368 + (66 - gfx_text_ui_width("Definir")) / 2, y + 154, "Definir", C_WHITE_S);
+    gfx_text_ui(x + 368 + (66 - gfx_text_ui_width(tr("definir"))) / 2, y + 154, tr("definir"), C_WHITE_S);
     gfx_round_rect(x + 438, y + 150, 66, 20, 4, C_CARD_S);
     gfx_round_rect(x + 438, y + 150, 66, 20, 4, C_BORDER_S);
-    gfx_text_ui(x + 438 + (66 - gfx_text_ui_width("Effacer")) / 2, y + 154, "Effacer", C_INK_S);
+    gfx_text_ui(x + 438 + (66 - gfx_text_ui_width(tr("effacer"))) / 2, y + 154, tr("effacer"), C_INK_S);
     const char *pstat = pin_status[0] ? pin_status :
-                        (desktop_account_has_pin() ? "PIN actif (4 chiffres)" : "Aucun PIN");
+                        (desktop_account_has_pin() ? tr("pin_actif__4_chiffres_") : tr("aucun_pin"));
     gfx_text_ui_ellipsis(x + 300, y + 172, pstat, w - 304, C_MUTED_S);
 
-    gfx_text_ui_bold(x, y + 194, "Photo de profil (/Images)", C_INK_S);
+    gfx_text_ui_bold(x, y + 194, tr("photo_de_profil__images_"), C_INK_S);
     int item_y = y + 212, item_w = 98, item_h = 50;
     for (int i = 0; i <= wall_img_n; i++) {
         int ix = x + i * (item_w + 6);
@@ -1206,13 +1273,13 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
             int sel = setting_account_photo[0] == '\0';
             gfx_round_rect(ix, item_y, item_w, item_h, 4, sel ? C_ACCENT_S : C_CARD_S);
             if (!sel) gfx_round_rect(ix, item_y, item_w, item_h, 4, C_BORDER_S);
-            gfx_text_ui(ix + (item_w - gfx_text_ui_width("Aucune")) / 2, item_y + 18,
-                        "Aucune", sel ? C_WHITE_S : C_INK_S);
+            gfx_text_ui(ix + (item_w - gfx_text_ui_width(tr("aucune"))) / 2, item_y + 18,
+                        tr("aucune"), sel ? C_WHITE_S : C_INK_S);
         }
     }
 
     gfx_text_ui_bold(x, y + 272, tr("account_name"), C_INK_S);
-    gfx_text_ui_bold(x + 266, y + 272, "Nom affiche (menu Demarrer)", C_INK_S);
+    gfx_text_ui_bold(x + 266, y + 272, tr("nom_affiche__menu_demarrer_"), C_INK_S);
     /* Editable fields: account name on the left, display name on the right. */
     int fx = x, fy = y + 290, fw = 254, fh = 26;
     gfx_round_rect(fx, fy, fw, fh, 4, C_FIELD_S);
@@ -1234,21 +1301,21 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
     }
     gfx_text_ui(x, y + 322, (name_editing || disp_editing) ?
                 tr("tapez_le_nom_entree_pour_valider_echap_pour_annuler") :
-                "Cliquez sur un champ pour modifier", C_MUTED_S);
+                tr("cliquez_sur_un_champ_pour_modifier"), C_MUTED_S);
     gfx_round_rect(x, y + 348, 160, 30, 4, C_ACCENT_S);
-    gfx_text_ui(x + (160 - gfx_text_ui_width(name_editing ? "Valider" : "Changer le nom")) / 2, y + 356,
-                name_editing ? "Valider" : "Changer le nom", C_WHITE_S);
+    gfx_text_ui(x + (160 - gfx_text_ui_width(name_editing ? tr("valider") : tr("changer_le_nom"))) / 2, y + 356,
+                name_editing ? tr("valider") : tr("changer_le_nom"), C_WHITE_S);
     gfx_round_rect(x + 176, y + 348, 180, 30, 4, C_ACCENT_S);
-    gfx_text_ui(x + 176 + (180 - gfx_text_ui_width(disp_editing ? "Valider" : "Changer l'affichage")) / 2, y + 356,
-                disp_editing ? "Valider" : "Changer l'affichage", C_WHITE_S);
+    gfx_text_ui(x + 176 + (180 - gfx_text_ui_width(disp_editing ? tr("valider") : tr("changer_laffichage"))) / 2, y + 356,
+                disp_editing ? tr("valider") : tr("changer_laffichage"), C_WHITE_S);
 
     /* Add-account form: name plus optional password (left column). */
-    gfx_text_ui_bold(x, y + 392, "Ajouter un compte", C_INK_S);
+    gfx_text_ui_bold(x, y + 392, tr("ajouter_un_compte"), C_INK_S);
     int nfx = x, nfy = y + 416, nfw = 254, nfh = 24;
     gfx_round_rect(nfx, nfy, nfw, nfh, 4, C_FIELD_S);
     gfx_round_rect(nfx, nfy, nfw, nfh, 4, add_focus == 1 ? C_ACCENT_S : C_BORDER_S);
     if (add_name_len > 0) gfx_text_ui(nfx + 8, nfy + 5, add_name, C_INK_S);
-    else gfx_text_ui(nfx + 8, nfy + 5, "Nom du compte", C_MUTED_S);
+    else gfx_text_ui(nfx + 8, nfy + 5, tr("nom_du_compte"), C_MUTED_S);
     if (add_focus == 1) gfx_fill(nfx + 8 + gfx_text_ui_width(add_name), nfy + 3, 1, nfh - 6, C_INK_S);
     int pfx = x, pfy = y + 446, pfw = w - 40, pfh = 24;
     gfx_round_rect(pfx, pfy, pfw, pfh, 4, C_FIELD_S);
@@ -1265,16 +1332,16 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
         mask[i] = '\0';
         gfx_text_ui(pfx + 8, pfy + 5, mask, C_INK_S);
     } else {
-        gfx_text_ui(pfx + 8, pfy + 5, "Mot de passe (facultatif)", C_MUTED_S);
+        gfx_text_ui(pfx + 8, pfy + 5, tr("mot_de_passe__facultatif_"), C_MUTED_S);
     }
     gfx_round_rect(x, y + 478, 160, 28, 4, C_ACCENT_S);
-    gfx_text_ui(x + (160 - gfx_text_ui_width("Ajouter un compte")) / 2, y + 505 - 20,
-                "Ajouter un compte", C_WHITE_S);
+    gfx_text_ui(x + (160 - gfx_text_ui_width(tr("ajouter_un_compte"))) / 2, y + 505 - 20,
+                tr("ajouter_un_compte"), C_WHITE_S);
     if (add_status[0]) gfx_text_ui(x, y + 538, add_status, C_MUTED_S);
 
     /* Password change form (right column). */
-    gfx_text_ui_bold(x + 266, y + 392, "Changer le mot de passe", C_INK_S);
-    const char *plabels[3] = { "Ancien mot de passe", "Nouveau mot de passe", "Confirmer le nouveau" };
+    gfx_text_ui_bold(x + 266, y + 392, tr("changer_le_mot_de_passe"), C_INK_S);
+    const char *plabels[3] = { tr("ancien_mot_de_passe"), tr("nouveau_mot_de_passe"), tr("confirmer_le_nouveau") };
     char *pbufs[3] = { pw_old, pw_new, pw_confirm };
     for (int i = 0; i < 3; i++) {
         int fx = x + 266, fy = y + 416 + i * 30, fw = 234, fh = 24;
@@ -1293,8 +1360,8 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
         (void)pbufs;
     }
     gfx_round_rect(x + 266, y + 506, 180, 26, 4, C_ACCENT_S);
-    gfx_text_ui(x + 266 + (180 - gfx_text_ui_width("Changer le mot de passe")) / 2, y + 513,
-                "Changer le mot de passe", C_WHITE_S);
+    gfx_text_ui(x + 266 + (180 - gfx_text_ui_width(tr("changer_le_mot_de_passe"))) / 2, y + 513,
+                tr("changer_le_mot_de_passe"), C_WHITE_S);
     if (pw_status[0]) gfx_text_ui(x + 266, y + 538, pw_status, C_MUTED_S);
 }
 
@@ -1319,14 +1386,14 @@ static void settings_net_poll(void)
     net_test_active = 0;
     int code = http_last_code();
     if (code >= 200 && code < 400) {
-        const char *s = "Connexion OK";
+        const char *s = tr("connexion_ok");
         int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
         net_test_status[i] = '\0';
         serial_write("settings: network test ok code=");
         serial_write_dec((uint64_t)code);
         serial_write("\n");
     } else {
-        const char *s = "Echec de la connexion";
+        const char *s = tr("echec_de_la_connexion");
         int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
         net_test_status[i] = '\0';
         serial_write("settings: network test failed code=");
@@ -1350,7 +1417,7 @@ static void settings_wifi_reconnect_boot(void)
             strcmp(wifi_nets[i].pw, setting_wifi_pw) == 0) {
             wifi_sel = i;
             wifi_connected = i;
-            set_copy(wifi_status, "Connecte a ", (int)sizeof wifi_status);
+            set_copy(wifi_status, tr("connecte_a___"), (int)sizeof wifi_status);
             int l = 0; while (wifi_status[l]) l++;
             set_copy(wifi_status + l, wifi_nets[i].ssid, (int)sizeof wifi_status - l);
             serial_write("wifi: reconnected "); serial_write(wifi_nets[i].ssid); serial_write("\n");
@@ -1358,14 +1425,14 @@ static void settings_wifi_reconnect_boot(void)
             return;
         }
     }
-    wifi_status_set("Reseau memorise indisponible");
+    wifi_status_set(tr("reseau_memorise_indisponible"));
     serial_write("wifi: reconnect failed "); serial_write(setting_wifi_ssid); serial_write("\n");
 }
 
 static void settings_wifi_commit(void)
 {
     if (wifi_sel < 0 || wifi_sel >= WIFI_N) {
-        wifi_status_set("Selectionnez un reseau");
+        wifi_status_set(tr("selectionnez_un_reseau"));
         serial_write("settings: wifi no selection\n");
         wifi_edit = 0;
         return;
@@ -1376,7 +1443,7 @@ static void settings_wifi_commit(void)
     wifi_pw_len = 0;
     wifi_pw[0] = '\0';
     if (!pw_ok) {
-        wifi_status_set("Mot de passe incorrect");
+        wifi_status_set(tr("mot_de_passe_incorrect"));
         wifi_connected = -1;
         serial_write("wifi: password wrong "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
         serial_write("settings: wifi password wrong "); serial_write(wifi_nets[wifi_sel].ssid); serial_write("\n");
@@ -1385,7 +1452,7 @@ static void settings_wifi_commit(void)
     wifi_connected = wifi_sel;
     set_copy(setting_wifi_ssid, wifi_nets[wifi_sel].ssid, (int)sizeof setting_wifi_ssid);
     set_copy(setting_wifi_pw, wifi_nets[wifi_sel].pw, (int)sizeof setting_wifi_pw);
-    set_copy(wifi_status, "Connecte a ", (int)sizeof wifi_status);
+    set_copy(wifi_status, tr("connecte_a___"), (int)sizeof wifi_status);
     int l = 0; while (wifi_status[l]) l++;
     set_copy(wifi_status + l, wifi_nets[wifi_sel].ssid, (int)sizeof wifi_status - l);
     settings_save();
@@ -1417,6 +1484,13 @@ static void settings_net_status_log(const char *ip, const char *mask,
 static void settings_net_renew(void)
 {
     if (dns_edit) settings_dns_commit();
+    if (!(setting_net_enabled && !setting_airplane)) {
+        const char *s = tr("reseau_desactive_court");
+        int k = 0; while (s[k] && k < 39) { net_test_status[k] = s[k]; k++; }
+        net_test_status[k] = '\0';
+        serial_write("settings: network renew skipped disabled\n");
+        return;
+    }
     int r = net_renew();
     if (r == 0 && net_lease_valid()) {
         char ip[16], mask[16], gw[16], dns[16];
@@ -1429,15 +1503,60 @@ static void settings_net_renew(void)
         serial_write(" gw="); serial_write(gw);
         serial_write(" dns="); serial_write(dns);
         serial_write("\n");
-        const char *pre = "Nouvelle adresse : ";
+        const char *pre = tr("nouvelle_adresse___");
         int k = 0; while (pre[k] && k < 39) { net_test_status[k] = pre[k]; k++; }
         int j = 0; while (ip[j] && k < 39) net_test_status[k++] = ip[j++];
         net_test_status[k] = '\0';
     } else {
-        const char *s = "Renouvellement impossible";
+        const char *s = tr("renouvellement_impossible");
         int k = 0; while (s[k] && k < 39) { net_test_status[k] = s[k]; k++; }
         net_test_status[k] = '\0';
         serial_write("settings: network renew failed\n");
+    }
+}
+
+/* Etat reseau reel, journalise une seule fois par changement : la page ne
+ * montre que ce que le noyau sait (carte active, lien, bail, adressage). */
+static void settings_net_state_log(void)
+{
+    int enabled = setting_net_enabled && !setting_airplane;
+    int link = net_link_up();
+    int lease = net_lease_valid();
+    char cur[96]; int n = 0;
+    const char *parts[10] = {
+        "settings: network state enabled=", enabled ? "1" : "0",
+        " link=", link ? "up" : "down",
+        " lease=", lease ? "valid" : "none",
+        " mode=", setting_net_dhcp ? "dhcp" : "static"
+    };
+    for (int i = 0; i < 10 && n < 94; i++) {
+        const char *s = parts[i];
+        while (s && *s && n < 94) cur[n++] = *s++;
+    }
+    cur[n] = '\0';
+    static char last[96];
+    if (strcmp(cur, last) != 0) {
+        int i = 0; while (cur[i] && i < 95) { last[i] = cur[i]; i++; }
+        last[i] = '\0';
+        serial_write(cur);
+        serial_write("\n");
+    }
+}
+
+/* Journal d'etat d'une page ouverte (rail ou appel externe). */
+static void settings_log_page_state(int p)
+{
+    if (p == 2) settings_net_state_log();
+    if (p == 3) settings_account_state_log();
+    if (p == 7) {
+        serial_write("settings: time_language state time24=");
+        serial_write(setting_time24 ? "24" : "12");
+        serial_write(" lang=");
+        serial_write(setting_lang ? "en" : "fr");
+        serial_write(" tz=");
+        serial_write_dec((uint64_t)setting_tz);
+        serial_write(" firstday=");
+        serial_write(setting_first_day ? "sun\n" : "mon\n");
     }
 }
 
@@ -1445,18 +1564,47 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
     settings_net_poll();
-    heading(x, y, tr("reseau_et_internet"), "État de la connexion");
+    settings_net_state_log();
+    int enabled = setting_net_enabled && !setting_airplane;
+    int linked = net_link_up();
+    int leased = net_lease_valid();
+    heading(x, y, tr("reseau_et_internet"), tr("etat_de_la_connexion"));
     card(x, y + 64, w, 156);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_NETWORK_GLOBE, 48), 48, x + 22, y + 84);
-    gfx_text_ui_bold(x + 86, y + 84, tr("connecte"), C_INK_S);
-    gfx_text_ui(x + 86, y + 104, tr("ethernet__windclone_reseau"), C_MUTED_S);
+    const char *st_title, *st_sub;
+    if (!enabled) { st_title = tr("deconnecte"); st_sub = tr("carte_reseau_desactivee"); }
+    else if (leased) { st_title = tr("connecte"); st_sub = tr("ethernet__windclone_reseau"); }
+    else { st_title = tr("non_connecte"); st_sub = tr("aucun_bail_dhcp"); }
+    gfx_text_ui_bold(x + 86, y + 84, st_title, enabled ? C_INK_S : gfx_rgb(0xC4, 0x2B, 0x1C));
+    gfx_text_ui(x + 86, y + 104, st_sub, C_MUTED_S);
+    {
+        char lb[72]; int n = 0;
+        const char *parts[8] = { tr("lien___"), linked ? tr("actif") : tr("inactif"),
+                                 "  -  ", tr("adressage___"),
+                                 setting_net_dhcp ? "DHCP" : "statique" };
+        for (int i = 0; i < 6 && n < 68; i++) {
+            const char *s = parts[i];
+            while (s && *s && n < 68) lb[n++] = *s++;
+        }
+        lb[n] = '\0';
+        gfx_text_ui(x + 86, y + 126, lb, C_MUTED_S);
+    }
+    /* Bascule reelle de la carte : le libelle dit l'etat, le clic agit. */
+    {
+        int tx = x + 86, ty = y + 156, tw = 190, th = 30;
+        int hot = mx >= tx && mx < tx + tw && my >= ty && my < ty + th;
+        const char *tl = enabled ? tr("desactiver_le_reseau") : tr("activer_le_reseau");
+        gfx_round_rect(tx, ty, tw, th, 5, hot ? C_HOVER_S : C_CARD_S);
+        gfx_round_rect(tx, ty, tw, th, 5, enabled ? C_BORDER_S : C_ACCENT_S);
+        gfx_text_ui(tx + (tw - gfx_text_ui_width(tl)) / 2, ty + 8, tl, enabled ? C_INK_S : C_ACCENT_S);
+    }
     char ip[16] = "-", mask[16] = "-", gw[16] = "-", dns[16] = "-";
-    if (net_lease_valid()) {
+    if (enabled && net_lease_valid()) {
         ip_to_str(net_lease_ip(), ip);
         ip_to_str(net_lease_mask(), mask);
         ip_to_str(net_lease_gateway(), gw);
         ip_to_str(net_dns_server(), dns);
-    } else {
+    } else if (enabled) {
         set_copy(ip, setting_net_ip, 16);
         set_copy(mask, setting_net_mask, 16);
         set_copy(gw, setting_net_gw, 16);
@@ -1464,20 +1612,20 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
     }
     settings_net_status_log(ip, mask, gw, dns);
     int ry = y + 84;
-    gfx_text_ui(x + w - 250, ry, "Adresse IP", C_MUTED_S);
+    gfx_text_ui(x + w - 250, ry, tr("adresse_ip"), C_MUTED_S);
     gfx_text_ui_bold(x + w - 150, ry, ip, C_INK_S);
     ry += 24;
-    gfx_text_ui(x + w - 250, ry, "Masque", C_MUTED_S);
+    gfx_text_ui(x + w - 250, ry, tr("masque"), C_MUTED_S);
     gfx_text_ui_bold(x + w - 150, ry, mask, C_INK_S);
     ry += 24;
-    gfx_text_ui(x + w - 250, ry, "Passerelle", C_MUTED_S);
+    gfx_text_ui(x + w - 250, ry, tr("passerelle"), C_MUTED_S);
     gfx_text_ui_bold(x + w - 150, ry, gw, C_INK_S);
     ry += 24;
     gfx_text_ui(x + w - 250, ry, "DNS", C_MUTED_S);
     gfx_text_ui_bold(x + w - 150, ry, dns, C_INK_S);
 
-    gfx_text_ui_bold(x, y + 236, "DNS manuel", C_INK_S);
-    gfx_text_ui(x + 110, y + 238, "Laisser vide pour revenir au DNS DHCP", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 236, tr("dns_manuel"), C_INK_S);
+    gfx_text_ui(x + 110, y + 238, tr("laisser_vide_pour_revenir_au_dns_dhcp"), C_MUTED_S);
     int fx = x, fy = y + 262, fw = w - 40, fh = 28;
     gfx_round_rect(fx, fy, fw, fh, 4, C_FIELD_S);
     gfx_round_rect(fx, fy, fw, fh, 4, dns_edit ? C_ACCENT_S : C_BORDER_S);
@@ -1485,23 +1633,23 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(fx + 8, fy + 7, shown, C_INK_S);
     if (dns_edit) gfx_fill(fx + 8 + gfx_text_ui_width(shown), fy + 5, 1, fh - 10, C_INK_S);
     gfx_round_rect(x, y + 304, 170, 32, 4, C_ACCENT_S);
-    gfx_text_ui(x + (170 - gfx_text_ui_width("Appliquer le DNS")) / 2, y + 313,
-                "Appliquer le DNS", C_WHITE_S);
+    gfx_text_ui(x + (170 - gfx_text_ui_width(tr("appliquer_le_dns"))) / 2, y + 313,
+                tr("appliquer_le_dns"), C_WHITE_S);
     gfx_round_rect(x + 182, y + 304, 200, 32, 4, C_ACCENT_S);
-    gfx_text_ui(x + 182 + (200 - gfx_text_ui_width("Tester la connexion")) / 2, y + 313,
-                "Tester la connexion", C_WHITE_S);
+    gfx_text_ui(x + 182 + (200 - gfx_text_ui_width(tr("tester_la_connexion"))) / 2, y + 313,
+                tr("tester_la_connexion"), C_WHITE_S);
     gfx_round_rect(x + 394, y + 304, 150, 32, 4, C_ACCENT_S);
-    gfx_text_ui(x + 394 + (150 - gfx_text_ui_width("Renouveler")) / 2, y + 313,
-                "Renouveler", C_WHITE_S);
+    gfx_text_ui(x + 394 + (150 - gfx_text_ui_width(tr("renouveler"))) / 2, y + 313,
+                tr("renouveler"), C_WHITE_S);
     if (net_test_status[0])
         gfx_text_ui(x, y + 350, net_test_status, C_MUTED_S);
     else if (dns_edit)
-        gfx_text_ui(x, y + 350, "Entree pour appliquer - Echap pour annuler", C_MUTED_S);
+        gfx_text_ui(x, y + 350, tr("entree_pour_appliquer__echap_pour_annuler"), C_MUTED_S);
 
     /* Wi-Fi: detected networks, password and connection state. */
     gfx_fill(x, y + 372, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 384, "Wi-Fi", C_INK_S);
-    gfx_text_ui(x + 54, y + 386, "Reseaux detectes", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 384, tr("wifi"), C_INK_S);
+    gfx_text_ui(x + 54, y + 386, tr("reseaux_detectes"), C_MUTED_S);
     for (int i = 0; i < WIFI_N; i++) {
         int ry = y + 408 + i * 28;
         int sel = (wifi_sel == i), conn = (wifi_connected == i);
@@ -1516,7 +1664,7 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(x + w - 110, ry + 6, sig, C_MUTED_S);
         if (conn) gfx_text_ui(x + w - 42, ry + 6, "OK", gfx_rgb(0x10, 0x7C, 0x10));
         else if (strcmp(setting_wifi_ssid, wifi_nets[i].ssid) == 0)
-            gfx_text_ui(x + w - 78, ry + 6, "Memorise", C_MUTED_S);
+            gfx_text_ui(x + w - 78, ry + 6, tr("memorise"), C_MUTED_S);
     }
     int wfy = y + 500, wfw = 250, wfh = 28;
     gfx_round_rect(x, wfy, wfw, wfh, 4, C_FIELD_S);
@@ -1527,20 +1675,22 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
         masked[wifi_pw_len] = '\0';
         gfx_text_ui(x + 8, wfy + 7, masked, C_INK_S);
     } else if (!wifi_edit) {
-        gfx_text_ui(x + 8, wfy + 7, "Mot de passe Wi-Fi", C_MUTED_S);
+        gfx_text_ui(x + 8, wfy + 7, tr("mot_de_passe_wifi"), C_MUTED_S);
     }
     if (wifi_edit)
         gfx_fill(x + 8 + wifi_pw_len * 7, wfy + 5, 1, wfh - 10, C_INK_S);
     gfx_round_rect(x + 262, wfy, 132, 28, 4, C_ACCENT_S);
-    gfx_text_ui(x + 262 + (132 - gfx_text_ui_width("Se connecter")) / 2, wfy + 8,
-                "Se connecter", C_WHITE_S);
+    gfx_text_ui(x + 262 + (132 - gfx_text_ui_width(tr("se_connecter"))) / 2, wfy + 8,
+                tr("se_connecter"), C_WHITE_S);
     if (wifi_status[0]) {
         uint32_t col = C_MUTED_S;
-        if (strncmp(wifi_status, "Mot de passe incorrect", 22) == 0) col = gfx_rgb(0xC4, 0x2B, 0x1C);
-        else if (strncmp(wifi_status, "Connecte a ", 11) == 0) col = gfx_rgb(0x10, 0x7C, 0x10);
+        const char *bad = tr("mot_de_passe_incorrect");
+        const char *okp = tr("connecte_a___");
+        if (strncmp(wifi_status, bad, strlen(bad)) == 0) col = gfx_rgb(0xC4, 0x2B, 0x1C);
+        else if (strncmp(wifi_status, okp, strlen(okp)) == 0) col = gfx_rgb(0x10, 0x7C, 0x10);
         gfx_text_ui(x, y + 538, wifi_status, col);
     } else {
-        gfx_text_ui(x, y + 538, "Choisissez un reseau puis saisissez son mot de passe.", C_MUTED_S);
+        gfx_text_ui(x, y + 538, tr("choisissez_un_reseau_puis_saisissez_son_mot_de_passe_"), C_MUTED_S);
     }
 }
 
@@ -1900,9 +2050,9 @@ static void page_datetime(int x, int y, int w, int h, int mx, int my)
 static void page_time_language(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, tr("time_language"), "Format de l'heure, fuseau, premier jour et langue");
+    heading(x, y, tr("time_language"), tr("format_de_lheure_fuseau_premier_jour_et_langue"));
 
-    gfx_text_ui_bold(x, y + 56, "Format de l'heure", C_INK_S);
+    gfx_text_ui_bold(x, y + 56, tr("format_de_lheure"), C_INK_S);
     static const char *const tlabels[2] = { "24 h", "12 h" };
     for (int i = 0; i < 2; i++) {
         int bx = x + i * 124, by = y + 78;
@@ -1917,8 +2067,8 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
     int hh = 0, mm = 0, ss = 0;
     rtc_now(&hh, &mm, &ss);
     char pv[32]; int pn = 0;
-    const char *pre = "Apercu : ";
-    for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
+    const char *pre = tr("apercu___");
+    for (int i = 0; pre[i] && pn < 20; i++) pv[pn++] = pre[i];
     if (hh >= 0 && mm >= 0) {
         char tv[20];
         settings_format_time(hh, mm, setting_time24, tv, (int)sizeof tv);
@@ -1941,11 +2091,10 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(bx + (120 - gfx_text_ui_width(llabels[i])) / 2, by + 8,
                     llabels[i], fg);
     }
-    gfx_text_ui(x, y + 198, "La langue s'applique tout de suite a l'interface et aux dates.",
-                C_MUTED_S);
+    gfx_text_ui_ellipsis(x, y + 198, tr("la_langue_sapplique_tout_de_suite_a_linterface_et_aux_dates"), w, C_MUTED_S);
 
     gfx_fill(x, y + 216, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 228, "Fuseau horaire", C_INK_S);
+    gfx_text_ui_bold(x, y + 228, tr("fuseau_horaire"), C_INK_S);
     for (int i = 0; i < TZ_COUNT; i++) {
         int bx = x + (i % 2) * 268;
         int by = y + 252 + (i / 2) * 32;
@@ -1954,11 +2103,10 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
         if (!sel) gfx_round_rect(bx, by, 260, 28, 4, C_BORDER_S);
         gfx_text_ui(bx + 10, by + 7, tz_labels[i], sel ? C_WHITE_S : C_INK_S);
     }
-    gfx_text_ui(x, y + 382, "Le fuseau et le format s'appliquent tout de suite a la barre des taches, au calendrier et aux fichiers.",
-                C_MUTED_S);
+    gfx_text_ui_ellipsis(x, y + 382, tr("le_fuseau_et_le_format_sappliquent_tout_de_suite_a_la_barre_des_taches_au_calendrier_et_aux_fichiers"), w, C_MUTED_S);
 
     gfx_fill(x, y + 400, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 412, "Premier jour de la semaine", C_INK_S);
+    gfx_text_ui_bold(x, y + 412, tr("premier_jour_de_la_semaine"), C_INK_S);
     static const char *const fdlabels_fr[2] = { "Lundi", "Dimanche" };
     static const char *const fdlabels_en[2] = { "Monday", "Sunday" };
     for (int i = 0; i < 2; i++) {
@@ -1974,7 +2122,7 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
 
     /* City used by the Weather window (Open-Meteo geocoding). */
     gfx_fill(x, y + 478, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 488, "Ville pour la Meteo", C_INK_S);
+    gfx_text_ui_bold(x, y + 488, tr("ville_pour_la_meteo"), C_INK_S);
     int fy = y + 512;
     gfx_round_rect(x, fy, 320, 32, 4, C_CARD_S);
     gfx_round_rect(x, fy, 320, 32, 4, C_BORDER_S);
@@ -1986,7 +2134,7 @@ static void page_time_language(int x, int y, int w, int h, int mx, int my)
     } else {
         gfx_text_ui(x + 12, fy + 9, setting_weather_city, C_INK_S);
     }
-    gfx_text_ui(x + 334, fy + 9, "Cliquer pour changer de ville", C_MUTED_S);
+    gfx_text_ui(x + 334, fy + 9, tr("cliquer_pour_changer_de_ville"), C_MUTED_S);
 }
 
 static void fmt_u64_mo(uint64_t mb, char *out, int cap)
@@ -2156,7 +2304,8 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
         gfx_frame(x + 15, y + 13, 38, 38, C_ACCENT_S);
     } else {
         gfx_round_rect(x + 15, y + 13, 38, 38, 19, w11_accent_soft());
-        gfx_blit_argb(wc_icon_pixels(WC_ICON_USER, 24), 24, x + 22, y + 20);
+        char ini[2]; ini[0] = account_initial(); ini[1] = '\0';
+        gfx_text_ui_bold(x + 15 + (38 - gfx_text_ui_bold_width(ini)) / 2, y + 24, ini, C_ACCENT_S);
     }
     gfx_text_ui_ellipsis(x + 62, y + 18, settings_display_name(), SIDE_W - 108, C_INK_S);
     gfx_text_ui(x + 62, y + 38, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
@@ -2716,6 +2865,12 @@ void settings_load(void)
     serial_write(" photo=");
     serial_write(setting_account_photo[0] ? setting_account_photo : "none");
     serial_write("\n");
+    /* Le fichier par defaut dit langue=fr : l'interface doit suivre l'etat
+     * affiche, sinon la page Heure et langue ment sur la langue active. */
+    for (char *lq = buf; *lq; lq++) {
+        if (strncmp(lq, "langue=fr", 9) == 0) { setting_lang = 0; break; }
+    }
+    i18n_set_lang(setting_lang);
     serial_write("settings: values iconsize=");
         serial_write_dec((uint64_t)desktop_icon_size);
         serial_write(" timeformat=");
@@ -2730,6 +2885,9 @@ void settings_load(void)
         return;
     }
 
+    /* CSS defaults are the fallback for values the saved file does not set;
+     * apply them before the INI parse so a saved accent/theme always wins. */
+    settings_apply_theme_css();
     char *q = buf;
     int in_user = 0, in_bureau = 0, in_reseau = 0;
     while (*q) {
@@ -3018,7 +3176,6 @@ void settings_load(void)
         }
     }
 
-    settings_apply_theme_css();
     if (setting_wall_image[0] != '\0')
         desktop_wall_image_set(setting_wall_image);
     else
@@ -3243,6 +3400,13 @@ static void settings_net_test(void)
 {
     if (dns_edit) settings_dns_commit();
     net_test_status[0] = '\0';
+    if (!(setting_net_enabled && !setting_airplane)) {
+        const char *s = tr("reseau_desactive_court");
+        int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
+        net_test_status[i] = '\0';
+        serial_write("settings: network test skipped disabled\n");
+        return;
+    }
     char ip[16] = "-", gw[16] = "-", dns[16] = "-";
     if (net_lease_valid()) {
         ip_to_str(net_lease_ip(), ip);
@@ -4593,6 +4757,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 serial_write("\n");
                 if (i == 5) settings_log_about();
                 if (i == 4) apps_log_list();
+                settings_log_page_state(i);
                 return 1;
             }
         }
@@ -5305,6 +5470,14 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
 
     if (page == 2) {
         int py = y + 24;
+        /* Bascule de la carte reseau : le clic change l'etat reel. */
+        int tbx = cx + 86, tby = py + 156;
+        if (mx >= tbx && mx < tbx + 190 && my >= tby && my < tby + 30) {
+            settings_toggle_net();
+            net_test_status[0] = '\0';
+            serial_write("settings: network toggle\n");
+            return 1;
+        }
         int fx = cx, fy = py + 262, fw = cw - 40, fh = 28;
         if (mx >= fx && mx < fx + fw && my >= fy && my < fy + fh) {
             dns_edit = 1;
@@ -5572,6 +5745,7 @@ void settings_open_page(int p)
     if (p == 5) settings_log_about();
     if (p == 4) apps_log_list();
     if (p == 15) storage_log();
+    settings_log_page_state(p);
     if (p == 17) {
         serial_write("settings: page date_heure\n");
         serial_write("settings: datetime opened\n");
@@ -5783,6 +5957,7 @@ void settings_toggle_net(void)
     settings_save();
     serial_write("settings: reseau ");
     serial_write(setting_net_enabled ? "actif\n" : "desactive\n");
+    settings_net_state_log();
 }
 
 int settings_wifi_enabled(void) { return setting_wifi_on && !setting_airplane; }
@@ -5806,12 +5981,12 @@ void settings_set_wifi_on(int on)
         serial_write("wifi: radio on\n");
         if (wifi_connected < 0) {
             settings_wifi_reconnect_boot();
-            if (wifi_connected < 0) wifi_status_set("Desactive");
+            if (wifi_connected < 0) wifi_status_set(tr("desactive"));
         }
     } else {
         setting_wifi_on = 0;
         wifi_connected = -1;
-        wifi_status_set("Desactive");
+        wifi_status_set(tr("desactive"));
         serial_write("wifi: radio off\n");
     }
     settings_save();

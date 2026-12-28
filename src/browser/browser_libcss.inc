@@ -422,7 +422,23 @@ static css_error lc_node_is_hover(void *pw, void *node, bool *match)
 {
     (void)pw;
     int ni = lc_ni(node);
-    *match = ni >= 0 && g_allow_hover && ni == g_hover_node;
+    *match = false;
+    if (ni < 0 || !g_allow_hover || g_hover_node < 0) return CSS_OK;
+    int cur = g_hover_node;
+    for (int guard = 0; cur >= 0 && guard < 64; guard++) {
+        if (cur == ni) { *match = true; g_n_hoverm++; break; }
+        if (cur == gd_root) break;
+        cur = gd[cur].parent;
+    }
+    return CSS_OK;
+}
+
+static css_error lc_node_is_focus(void *pw, void *node, bool *match)
+{
+    (void)pw;
+    int ni = lc_ni(node);
+    *match = ni >= 0 && g_focus_node >= 0 && ni == g_focus_node;
+    if (*match) g_n_focusm++;
     return CSS_OK;
 }
 
@@ -532,7 +548,7 @@ static void lcss_handler_init(void)
     lcss_handler.node_is_visited = lc_false;
     lcss_handler.node_is_hover = lc_node_is_hover;
     lcss_handler.node_is_active = lc_false;
-    lcss_handler.node_is_focus = lc_false;
+    lcss_handler.node_is_focus = lc_node_is_focus;
     lcss_handler.node_is_enabled = lc_node_is_enabled;
     lcss_handler.node_is_disabled = lc_node_is_disabled;
     lcss_handler.node_is_checked = lc_node_is_checked;
@@ -727,6 +743,36 @@ static int lc_ci_has(const char *hay, const char *needle)
     return 0;
 }
 
+/* Colour of one border side when libcss resolved it to a real colour. */
+static int lc_border_color_side(css_computed_style *cs, int side, uint32_t *out)
+{
+    css_color bc = 0;
+    uint8_t t;
+    switch (side) {
+    case 0: t = css_computed_border_top_color(cs, &bc); break;
+    case 1: t = css_computed_border_right_color(cs, &bc); break;
+    case 2: t = css_computed_border_bottom_color(cs, &bc); break;
+    default: t = css_computed_border_left_color(cs, &bc); break;
+    }
+    if (t == CSS_BORDER_COLOR_COLOR && (bc >> 24)) { *out = lc_rgb(bc); return 1; }
+    return 0;
+}
+
+/* Style code of one border side: 0 solid, 1 dashed, 2 dotted. */
+static uint8_t lc_border_style_code(css_computed_style *cs, int side)
+{
+    uint8_t sty;
+    switch (side) {
+    case 0: sty = css_computed_border_top_style(cs); break;
+    case 1: sty = css_computed_border_right_style(cs); break;
+    case 2: sty = css_computed_border_bottom_style(cs); break;
+    default: sty = css_computed_border_left_style(cs); break;
+    }
+    if (sty == CSS_BORDER_STYLE_DASHED) return 1;
+    if (sty == CSS_BORDER_STYLE_DOTTED) return 2;
+    return 0;
+}
+
 /* Width in pixels of one border side, 0 when the side is none or hidden. */
 static int lc_border_side(css_computed_style *cs, int side)
 {
@@ -872,22 +918,30 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     m = css_computed_padding_left(cs, &v, &u);
     if (m == CSS_PADDING_SET) { int px = lc_px(v, u); if (px >= 0) st->pl = (int16_t)lc_clamp16(g_z(px)); }
 
-    /* borders: the widest side whose style is not none or hidden draws the ring */
-    int any_border = 0;
-    for (int side = 0; side < 4; side++) {
-        int sw = lc_border_side(cs, side);
-        if (sw > any_border) any_border = sw;
-    }
-    uint8_t bs = css_computed_border_top_style(cs);
-    if (bs != CSS_BORDER_STYLE_INHERIT || any_border > 0) {
-        st->border_w = (int16_t)any_border;
-        st->has_border = (uint8_t)(any_border > 0);
-        if (any_border > 0) {
-            css_color bc = 0;
-            uint8_t bct = css_computed_border_left_color(cs, &bc);
-            if (bct != CSS_BORDER_COLOR_COLOR || !(bc >> 24))
-                bct = css_computed_border_top_color(cs, &bc);
-            if (bct == CSS_BORDER_COLOR_COLOR && (bc >> 24)) st->border_c = lc_rgb(bc);
+    /* borders: libcss computed style is authoritative, side by side (width,
+     * style, colour); the background ring fields keep the widest width and
+     * the first resolved colour for the fields that still read them. */
+    {
+        int any_border = 0;
+        uint32_t first_c = 0;
+        int have_first = 0;
+        for (int side = 0; side < 4; side++) {
+            int sw = lc_border_side(cs, side);
+            st->bw_set |= (uint8_t)(1u << side);
+            st->bw_s[side] = (int16_t)sw;
+            st->bs_s[side] = sw > 0 ? lc_border_style_code(cs, side) : 0;
+            if (sw > any_border) any_border = sw;
+            uint32_t sc = 0;
+            if (lc_border_color_side(cs, side, &sc)) {
+                st->bc_set |= (uint8_t)(1u << side);
+                st->bc_s[side] = sc;
+                if (!have_first) { first_c = sc; have_first = 1; }
+            }
+        }
+        if (any_border > 0 || have_first) {
+            st->border_w = (int16_t)any_border;
+            st->has_border = (uint8_t)(any_border > 0);
+            if (have_first) st->border_c = first_c;
         }
     }
 
@@ -902,6 +956,25 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         if (u == CSS_UNIT_PX && v > 0) { st->height_px = (int16_t)lc_clamp16(g_z(lc_px(v, u))); st->height_pct = -1; }
         else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->height_pct = (int16_t)pc; }
     }
+    uint8_t mw = css_computed_min_width(cs, &v, &u);
+    if (mw == CSS_WIDTH_SET) {
+        if (u == CSS_UNIT_PX && v > 0) st->min_w = (int16_t)lc_clamp16(g_z(lc_px(v, u)));
+        else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->min_w_pct = (int16_t)pc; }
+    } else if (mw == CSS_WIDTH_AUTO) { st->min_w = -1; st->min_w_pct = -1; }
+    mw = css_computed_max_width(cs, &v, &u);
+    if (mw == CSS_WIDTH_SET) {
+        if (u == CSS_UNIT_PX && v > 0) st->max_w = (int16_t)lc_clamp16(g_z(lc_px(v, u)));
+        else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->max_w_pct = (int16_t)pc; }
+    } else if (mw == CSS_WIDTH_AUTO) { st->max_w = -1; st->max_w_pct = -1; }
+    uint8_t flt = css_computed_float(cs);
+    if (flt == CSS_FLOAT_LEFT) st->flt = 1;
+    else if (flt == CSS_FLOAT_RIGHT) st->flt = 2;
+    else if (flt == CSS_FLOAT_NONE) st->flt = 0;
+    uint8_t clr = css_computed_clear(cs);
+    if (clr == CSS_CLEAR_LEFT) st->clr = 1;
+    else if (clr == CSS_CLEAR_RIGHT) st->clr = 2;
+    else if (clr == CSS_CLEAR_BOTH) st->clr = 3;
+    else if (clr == CSS_CLEAR_NONE) st->clr = 0;
 
     /* min-height: raise only, never clear the value parsed by the built-in parser */
     uint8_t mh = css_computed_min_height(cs, &v, &u);
@@ -937,6 +1010,23 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     if (lst == CSS_LIST_STYLE_TYPE_NONE) st->list_none = 1;
     else if (lst != CSS_LIST_STYLE_TYPE_INHERIT && st->list_none) st->list_none = 0;
 
+    /* box-sizing, column-gap / row-gap (grid and flex gap) */
+    uint8_t bsz = css_computed_box_sizing(cs);
+    if (bsz == CSS_BOX_SIZING_BORDER_BOX) st->box_sizing = 1;
+    else if (bsz == CSS_BOX_SIZING_CONTENT_BOX) st->box_sizing = 0;
+    {
+        uint8_t gt = css_computed_column_gap(cs, &v, &u);
+        if (gt == CSS_COLUMN_GAP_SET) {
+            int px = lc_px(v, u);
+            if (px >= 0) { if (px > 120) px = 120; st->gap = (int16_t)px; }
+        }
+        gt = css_computed_row_gap(cs, &v, &u);
+        if (gt == CSS_ROW_GAP_SET) {
+            int px = lc_px(v, u);
+            if (px >= 0) { if (px > 120) px = 120; st->row_gap = (int16_t)px; }
+        }
+    }
+
     /* line-height, opacity, overflow */
     uint8_t lh = css_computed_line_height(cs, &v, &u);
     if (lh == CSS_LINE_HEIGHT_DIMENSION) { int px = lc_px(v, u); if (px > 0) st->line_h = (int16_t)lc_clamp16(g_z(px)); }
@@ -953,6 +1043,8 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         oy == CSS_OVERFLOW_HIDDEN || oy == CSS_OVERFLOW_SCROLL || oy == CSS_OVERFLOW_AUTO)
         st->over_hidden = 1;
     else if (ox == CSS_OVERFLOW_VISIBLE && oy == CSS_OVERFLOW_VISIBLE) st->over_hidden = 0;
+    st->over_auto = (uint8_t)((ox == CSS_OVERFLOW_AUTO || ox == CSS_OVERFLOW_SCROLL ||
+                               oy == CSS_OVERFLOW_AUTO || oy == CSS_OVERFLOW_SCROLL) ? 1 : 0);
 
     (void)v;
 }

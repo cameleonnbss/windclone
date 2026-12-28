@@ -485,3 +485,56 @@ garde sa présentation 420×320 existante.
 
 Captures réelles : `captures/w11-82-widgets.png`,
 `captures/w11-82-recherche.png`, `captures/w11-82-apercu.png`.
+
+
+## Lot applis Windows 11 — Paramètres : Réseau, Applications installées, Comptes, Heure et langue (0.1.676, issue #83)
+
+Les quatre pages du lot sont réelles et journalisent leur état.
+
+- Réseau : bandeau honnête (Connecté / Non connecté / Déconnecté carte
+  coupée) d'après `setting_net_enabled`, `net_link_up()` et
+  `net_lease_valid()`, adresses du bail DHCP ou `-` carte coupée, ligne
+  Lien/Adressage, journal `settings: network state enabled=… link=… lease=…
+  mode=…`. Bouton `Désactiver le réseau` / `Activer le réseau`
+  (`settings_toggle_net`, journaux `settings: reseau desactive|actif`).
+  `Tester la connexion` et `Renouveler` disent la vérité carte coupée
+  (`settings: network test skipped disabled`, `renew skipped disabled`) au
+  lieu de lancer une requête vouée à l'échec.
+- Applications installées : liste réelle des exécutables de `/bin` (160 sur
+  l'ISO) avec taille réelle par application, `Taille totale`, pagination
+  décimale `Page 1/7`, unités o/Ko/Mo ou B/KB/MB selon la langue, journal
+  `settings: apps total size=`.
+- Comptes : avatar de repli avec l'initiale du compte (disque accentué) quand
+  aucune photo n'est choisie, type de compte, nom et nom affiché, PIN, photo,
+  ajout de compte et mot de passe ; journal `settings: account state name=…
+  display=… type=… photo=… avatar=…`.
+- Heure et langue : format 24/12 h, langue fr/en qui change toute l'interface
+  (rail, titres, libellés, unités, barre des tâches), fuseau, premier jour,
+  ville météo ; journal `settings: time_language state time24=… lang=… tz=…
+  firstday=…`.
+- 70 clés i18n fr/en ajoutées dans `src/kernel/ui/desktop/i18n.c`.
+- Cohérence premier démarrage : `langue=fr` de `/etc/reglages.ini` est lu et
+  appliqué à i18n avant l'OOBE ; la page Heure et langue ne montre plus
+  « English » sélectionné avec une interface française.
+
+Preuve QEMU sur l'ISO 0.1.676 : nouveau scénario `settings83` (ouverture des
+quatre pages par le rail, bascule réseau et test honnête, listes et tailles
+réelles, avatar initiale, bascule de langue et 12 h), `timelang` rejoué vert.
+`make` et `make test-cxx` verts. Doc `docs/apps/PARAMETRES.md`, 7 captures
+réelles `captures/parametres-83-*.png`.
+
+Limites honnêtes : Wi-Fi sur table fixe de trois réseaux (pas de scan radio),
+fuseaux sur table fixe de huit entrées, avatar initiale redessinée (pas
+d'image), seuls les programmes de `/bin` sont listés dans Applications
+installées, et les pages Paramètres hors de ce lot gardent surtout des
+libellés français. Le scénario historique `settings` est corrigé dans le lot 0.1.682 (issue #137).
+
+## Lot Windows 11 0.1.682 (issue #137)
+
+- **Accent persistant (point 1)** : `settings_apply_theme_css()` etait appele apres la lecture de `/settings.ini` et reecrivait `setting_accent` avec le `#0078d4` par defaut de `/etc/theme.css`, ce qui remettait l'accent a 0 a chaque demarrage. Les defauts CSS sont maintenant appliques avant le parse INI : un accent enregistre gagne. Scenario `settings` vert sur l'ISO 0.1.682 : taille d'icones 2, format 12 h et accent violet (`accent=2`, `wm: accent 3`) apres redemarrage. Capture `captures/w11-682-accent-persistant.png`. Limite : le theme CSS reste la source des valeurs non presentes dans `/settings.ini`.
+- **Scenario exribbon (point 2)** : le scenario a ete raccourci (copier/coller, couper/coller, supprimer, renommer, nouveau dossier, actualiser, tri date, affichage icones) pour rester sous la limite de 100 s. Vert sur l'ISO 0.1.682. Capture `captures/w11-682-exribbon.png`.
+- **Mica local par fenetre + volet divise redimensionnable (point 3)** : avant de peindre une fenetre, le composeur echantillonne les pixels reellement composes derriere elle (bureau, icones, fenetres inferieures) dans une surface de travail, puis applique le flou Mica/Acrylique local et la teinte. Titre et corps utilisent cet echantillon local ; journaux `wm: mica local backdrop real`, `wm: acrylic local backdrop real`. Le separateur du terminal divise est une poignee de 16 px : glisser met a jour le pourcentage gauche (15 a 85 %) et redessine les deux panneaux ; journaux `shell: split drag start`, `shell: split resize pct=N`, `shell: split resized pct=N`. Scenario `mica682` vert : echantillonnage local present pour Parametres (Mica) et terminal (Acrylique), glisser du separateur de 50 % vers environ 28 %, puis clic panneau gauche et `ver` repond `0.1.682`. Captures `captures/w11-682-mica-local.png`, `captures/w11-682-terminal-redimensionne.png`. Limite : echantillonnage par lecture pixel de la surface composee, flou en espace d'ecran (deux passes de boite 5x5), pas de flou gaussien separe ni de decalage de fond Windows.
+- **Barre des taches (point 4)** : les fonctions livrees en 0.1.668 sont revalidees sur l'ISO 0.1.682 par `taskbar682` : icones epinglees, survol avec infobulle et apercu reel de la fenetre (`wm: tasktip show`, `wm: thumbnail preview win=`), clic droit avec liste de taches, fichiers recents et actions Epingler/Fermer (`wm: jumplist opened`, `wm: jumplist app`, `wm: taskbar pinned`), cloche et centre de notifications (`wm: notifications opened`), clic droit horloge (`wm: clock context menu`), calendrier/alarmes (`wm: calendar opened`). Captures `captures/w11-682-barre-apercu.png`, `captures/w11-682-barre-jumplist.png`, `captures/w11-682-notifications.png`, `captures/w11-682-centre-notifications.png`. Limite : la barre reste celle de main 0.1.680 pour le rendu ; ce lot ajoute la preuve et le lancement des apps depuis Executer.
+- **Camera de bout en bout (point 5)** : chaque photo prise dans Camera est ecrite en BMP 24 bits reel (160x120, 57 654 octets) dans `/Images/CameraN.bmp` sur le disque de donnees, journalisee `camera: wrote /Images/Camera1.bmp bytes=57654`, visible depuis le shell (`ls /Images`) et persistante apres redemarrage (deuxieme demarrage du scenario `camera682` vert). Capture `captures/w11-682-camera.png`, `captures/w11-682-camera-fichier.png`, `captures/w11-682-camera-reboot.png`. Limite : aucune webcam n'est exposee par le noyau, l'image enregistree est l'image de test de l'application ; la video reste une duree en galerie, pas un fichier.
+- **Bloc-notes de bout en bout (point 5)** : enregistrement verifie par le scenario `notesave` vert sur l'ISO 0.1.682 : Enregistrer sous UTF-8/ANSI et CRLF/LF, `Ctrl+S` ecrit `/docs/notesave.txt` et affiche Enregistre, octets verifies. Capture `captures/w11-682-bloc-notes-enregistre.png`. Limite : comportement de main 0.1.680, aucune modification du Bloc-notes dans ce lot.
+- **Executer** : la liste blanche de la boite Executer accepte maintenant `camera`, `contacts`, `phone`/`telephone`, `todo`/`taches` (ils etaient deja dans le gestionnaire de lancement mais refuses par Executer). Preuve : `camera682` lance Camera par Win+R.

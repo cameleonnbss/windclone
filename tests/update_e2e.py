@@ -32,7 +32,7 @@ PORT_BADSIG = 18085
 def main():
     qd = H.load_qd()
     iso = H.iso_path()
-    disk = H.fresh_disk("/tmp/wc-update-e2e.img", 64)
+    disk = H.fresh_disk("/tmp/wc-update-e2e.img", 128)
 
     good = tempfile.mkdtemp(prefix="wc-upd-good-")
     bad = tempfile.mkdtemp(prefix="wc-upd-bad-")

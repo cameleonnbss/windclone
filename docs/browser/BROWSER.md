@@ -337,12 +337,16 @@ persistants, formulaires POST, historique et favoris persistants dans
   480x300 refuse (arene 2 Mio) ou tronque si le fichier depasse 64 Kio ;
   DOM JavaScript plafonne a 4 096 noeuds et libcss selectionne les 1 024
   premiers elements (Wikipedia ~6 900 noeuds : les scripts ne voient pas la
-  fin de l'article) ; pas d'application complete de `display:grid` par
-  libcss (la grille maison `grid-template-columns/rows/gap` marche pour les
-  `<style>` de page, pas encore pour toutes les feuilles externes) ; pas de
-  polices web telechargees (`@font-face` est reconnu et compte seulement),
-  `@import`, ni de media queries fines
-  (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
+  fin de l'article) ; la grille maison (`display:grid`,
+  `grid-template-columns` avec `repeat(N, 1fr)`, `gap`, `grid-column: span`)
+  marche pour les `<style>` de page et pour les feuilles externes, mais
+  reste simple (pas de placement explicite, pas de `grid-template-areas`) ;
+  pas de
+  polices web telechargees (`@font-face` est reconnu et compte seulement) ;
+  `@import` et les media queries simples (`min-width`, `max-width`,
+  `orientation`, ...) sont lus par le parseur maison dans les feuilles
+  externes, mais les media queries fines ne reorganisent pas Wikipedia dans
+  une fenetre de 612 px ; transforms
   au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.
 
 - 0.1.667 : images de fond CSS peintes. Le CSS maison extrait `url(...)`
@@ -398,3 +402,115 @@ persistants, formulaires POST, historique et favoris persistants dans
   (tables `cmap`, `glyf`/`CFF`, `hmtx`, mise a l'echelle et hinting),
   soit un gros composant a part. `@font-face` reste donc reconnu et compte
   (`fontface=N` dans le journal) sans telechargement.
+
+- 0.1.676 : bordures par cote, fond des fragments en ligne par ligne,
+  `@import` et media queries. Bordures : `border-top`/`right`/`bottom`/`left`
+  (raccourci largeur/style/couleur, `-width`, `-color`, `-style`) sont lus
+  par cote (`bw_s`, `bc_s`, `bs_s`, masques `bw_set`/`bc_set`) et recopies
+  depuis libcss cote par cote ; `g_emit_borders()` peint un anneau quand les
+  quatre cotes sont identiques et solides, sinon un `GI_BORDER` par cote
+  (`flags = 0x10 | cote | style << 2`) que `gf_rrect_side()` dessine en
+  suivant le contour arrondi (meme `gf_rr_span()` que le fond), les cotes
+  droits `dashed`/`dotted` etant decoupes en segments. Le modele de boite
+  reserve la largeur du cote le plus large sur les quatre cotes. Fonds des
+  fragments en ligne : chaque item porte son numero de ligne (`g_item.line`,
+  compteur `g_inl_line`), `g_inline_node()` pose un rectangle de fond pour
+  toute couleur ou image de fond et le transforme apres les enfants en un
+  rectangle par ligne (items decales dans `g_items[]` pour rester sous le
+  texte) ; les rectangles de couleur par mot de `g_emit_text_run()`
+  disparaissent, remplaces par ces bandes par ligne. `@import` :
+  `g_css_parse()` lit `@import url("...") [media];` / `@import "..."`, resout
+  l'URL contre la feuille importatrice (`g_css_base`, `g_css_resolve()`),
+  applique la requete media et analyse la feuille importee avant la feuille
+  importatrice si elle est en cache, sinon l'ajoute a `g_css_links`
+  (`GCSS_LINKS` = 3) pour que `gfx_pump_css()` la telecharge. Les `@media`
+  (deja lues par `g_media_match()`) s'appliquent donc aussi aux feuilles
+  externes et importees. Scripts : `edge-bgimage.py` ajoute `.sides` et
+  `.ml` (fragment colore multi-lignes) et garde `bgimg=9` ;
+  `edge-libcss.py` sert `/extra.css` importe et attend `media=2/4`,
+  `bgimg=4`, `h >= 400`. Limites : modele de boite uniforme sur la largeur
+  max des cotes, pas de jointures biseautees, `double` peint en `solid` ;
+  cote libcss la feuille importee passe apres l'importatrice ; capture non
+  regeneree (pas de QEMU dans l'environnement de redaction).
+
+- 0.1.681 : modele de boite par cote, coins carres en onglet, grille depuis
+  les feuilles externes. `wc_browser_box_in` porte `bt/br/bb/bl`, `pt/pr/pb/pl`
+  et `box_sizing` ; `block_box()` ajoute padding et bordures horizontaux a
+  une largeur explicite en `content-box` (defaut CSS) et les inclut en
+  `border-box` (`box-sizing: border-box` lu par `g_apply_decl()` et recopie
+  par `g_lcss_apply()`), le contenu commence a `x0 + bl + pl` et
+  `y0 + bt + pt` ; `height`/`min-height` suivent le meme modele ; cellules
+  de tableau et `g_measure_node()` utilisent les bordures reelles par cote.
+  Les coins carres des bordures par cote sont maintenant en onglet :
+  `g_emit_borders()` passe les largeurs des cotes voisins dans `off`/`len` du
+  `GI_BORDER` et `gf_rrect_side()` coupe le coin le long de la diagonale.
+  `display:grid` avec `grid-template-columns: repeat(N, 1fr)` et `gap`
+  fonctionne depuis les feuilles externes (parseur maison sur la feuille en
+  cache + `display` et `column-gap`/`row-gap` recopies de libcss). Scripts :
+  `edge-libcss.py` ajoute `.grid` (trois enfants, `grid=1/3` attendu dans le
+  journal), `.bbox` (border-box, padding et bordures par cote) et `.mitre`
+  (onglets) ; `edge-bgimage.py` ajoute `.sidebox`, `.cbox`/`.bbox2`
+  (content-box contre border-box) et `.miter`, et garde `bgimg=9`. Limites :
+  champs et boutons gardent une largeur approchee, pourcentages pris sur la
+  largeur du contenant, `double` peint en `solid`, `dashed`/`dotted` sans
+  onglet ; capture non regeneree (pas de QEMU dans l'environnement de
+  redaction).
+
+- 0.1.683 : lot « vrai navigateur type Edge ».
+  - Moteur de mise en page maison complete : `float`/`clear` (flottants
+    locaux par bloc dans `g_layout_contents`, lignes et blocs suivants
+    retrecis/decalés, `clear` pousse sous le flottant), tableaux avec
+    `colspan`/`rowspan` (grille 48x12, occupation `-2`, largeurs/hauteurs de
+    rangees recalculees), `min-width`/`max-width` (px et %, clamp dans
+    `g_layout_block` et report libcss), `position: fixed`/`sticky` (deja
+    presents, conserves), `overflow: auto` avec boites de defilement
+    internes (`g_scrolls[8]`, `g_scroll_sy[8]`, clip des items et des zones
+    cliquables, molette via `gfx_scroll_at`, ascenseur dessine par
+    `gfx_draw_scrollboxes`, journal `browser: scrollbox N scroll=S max=M`),
+    `@media` sur la largeur de fenetre (612 px), `:hover` et `:focus`
+    (callbacks libcss `lc_node_is_hover`/`lc_node_is_focus` + match maison ;
+    `:hover` remonte aux ancetres), `@import` de feuilles locales
+    (`g_css_import_add` -> `g_css_links` -> cache/fetch existant), et unites
+    `%`, `em`, `rem`, `vw`, `vh` (`g_len_val`, base `g_root_fpx`). Les
+    `url()` internes d'images et de fond restent resolus par `resolve_link`.
+  - Formulaires reels : modele `g_fields[32]`/`g_forms[8]` dans
+    `browser_gfx.c` (types texte, mot de passe, bouton, reset, case a
+    cocher, radio, liste deroulante avec options, zone de texte, cache,
+    champ cache ; action/methode par formulaire), valeurs conservees entre
+    reconstructions du DOM (`g_keep_*`) et remises a zero au changement de
+    page (`gfx_new_page_reset`). Saisie clavier (Tab, Espace, Entree),
+    clic sur case/radio/liste (menu deroulant `gfx_select_option_at`),
+    soumission GET (URL encodee, journal `browser: form <url>`) et POST
+    (`application/x-www-form-urlencoded`, espaces `+`, reserves `%XX`,
+    journal `browser: post <url> <n> bytes`). Les anciens tableaux
+    `field_*` sont synchronises pour le rendu texte de secours. Aucun secret
+    (mot de passe) n'est ecrit dans le journal.
+  - Navigation : barre d'adresse editable (clic ou Ctrl+L), retour/avant/
+    recharger actifs, historique par onglet, titre de page dans l'onglet,
+    favoris (Ctrl+D), telechargement des fichiers vers
+    `/Telechargements/`.
+  - Deux onglets reels (`Ctrl+T`, clic sur l'onglet, `Ctrl+W`) avec titre et
+    historique separes ; le modele de formulaire et les boites de defilement
+    sont reinitialises proprement au changement de page/onglet.
+  - Preuves (ISO 0.1.683, QEMU) : `tools/tests/edge-v2.py` vert
+    (`css fixed=1 sticky=1 float=1 clear=1 span=3 minmax=1 import=1
+    media=1/2`, `:hover` `hover=6`, scrollbox `scroll=3..9 max=134`,
+    `:focus` `focus=4`, GET
+    `?src=menu&q=user+test&agree=on&color=red&lang=fr&note=a+b%26c%3Dd`
+    valide par le serveur, POST 73 octets valide par le serveur, lien,
+    retour, avant, recharger, favori, telechargement 25 octets vers
+    `/Telechargements/fichier.txt`, onglet 1 historique Page C -> Page D ->
+    retour Page C, onglet 2 Page C independant). Captures
+    `captures/edge-v2-css.png`, `edge-v2-scroll.png`, `edge-v2-focus.png`,
+    `edge-v2-formget.png`, `edge-v2-formpost.png`, `edge-v2-nav.png`,
+    `edge-v2-tabs.png`. `tools/tests/edge-v2-real.py` ouvre
+    https://example.com, https://github.com/cameleonnbss/windclone et
+    https://fr.wikipedia.org/wiki/Windows_11 en HTTPS avec captures
+    `captures/edge-v2-real-{example,github,wikipedia}.png`.
+  - Limites restantes : `overflow` seulement `auto` en bloc a hauteur fixe
+    (pas `scroll`/`hidden`, pas de defilement horizontal), `float` sans
+    `shape-outside` ni flottants traversant plusieurs blocs, `@media` sur la
+    largeur logique 612 px (pas de redimensionnement dynamique du canevas),
+    pas de `position: sticky` dans les tableaux, `select` sans recherche ni
+    `multiple`, pas de validation HTML5, pas de televersement de fichiers,
+    polices web et SVG/GIF/BMP/AVIF toujours absents.
