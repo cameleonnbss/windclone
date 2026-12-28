@@ -302,7 +302,8 @@ persistants, formulaires POST, historique et favoris persistants dans
     66,4 Mo du chargeur ELF.
   - Preuves : `edgecss` vert (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1
     shadow=6 fontface=1`), `browserjs` vert (tas 4 Mio, DOM 4 096 noeuds,
-    page 600K, gzip/deflate), `realweb` vert sur l'ISO 0.1.655.
+    page 600K, gzip/deflate), `realweb` vert sur le build 0.1.647 (avant
+    rebase) et sur l'ISO 0.1.656.
 
 - 0.1.656 : Google sans JavaScript. Quand une recherche
   `google.<tld>/search?q=...` renvoie la page `httpservice/retry/enablejs`

@@ -144,7 +144,7 @@ Mise a jour : lot 0.1.656 (libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP
   `jpeg_decode_ex()`, donc les `<img>` WebP des pages sont decodes (limite
   de telechargement d'image : 64 Kio, `g_img_file`).
 - Preuves : hote `/tmp/wtest` sur `win11.webp` 330x206 -> 330x206, PSNR
-  41,48 dB contre ffmpeg, arene 627 872 octets ; QEMU 0.1.655 sur Wikipedia :
+  41,48 dB contre ffmpeg, arene 627 872 octets ; QEMU (build 0.1.647) sur Wikipedia :
   `gfx: image ok 86x54 https://thumb.wikimedia.org/...Windows11abstract.webp...`.
 
 ## Recherche Google sans JavaScript
