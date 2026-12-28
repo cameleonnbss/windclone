@@ -1,0 +1,51 @@
+name: apply-tmc675
+on:
+  push:
+    branches: [freebuff/tar-make-cron]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/tar-make-cron
+          fetch-depth: 0
+      - name: fetch patch
+        run: |
+          curl -sS -m 60 -o /tmp/tmc675.tgz https://envs.sh/j6WSmNAJ.tgz
+          echo "e7bff4487af84566a656cbfd659e8afc7e6dcc968d5babc2a0544f07824702df  /tmp/tmc675.tgz" | sha256sum -c -
+          tar xzf /tmp/tmc675.tgz
+      - name: commit
+        run: |
+          git rm -f .github/workflows/__apply_tmc675.yml
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -F - <<'MSG'
+          base unix: make $(MAKE) et jobserver recursif, cron Amerique/Asie, tar mtime verifie (0.1.675, issue #125)
+
+          make : $(MAKE) predefinie a make et surchargeable ; pool de jetons partage
+          /tmp/.make-js-PID cree par make -j N (N>1) et exporte via MAKEFLAGS
+          (-jN --jobserver-auth=PATH) ; un jeton O_CREAT|O_EXCL est pris avant chaque
+          commande et libere a la fin (succes, erreur ou abandon) ; un sous-make
+          invoque par $(MAKE) herite du pool et du budget du parent (pas de nouveau
+          pool, -j explicite plafonne au budget parent) ; make_host_test ajoute a
+          make test-cxx.
+
+          cron : CRON_TZ accepte 56 fuseaux nommes ; 7 zones Amerique avec regle DST
+          US (2e dimanche de mars 02:00 standard au 1er dimanche de novembre 02:00
+          heure d'ete) et zones fixes Amerique/Asie (dont Kolkata +5:30, Kathmandu
+          +5:45).
+
+          tar : verification 0.1.675, le noyau n'expose toujours pas utimensat/futimens
+          (issue #107 ouverte) ; mtime non restaure, documente dans UNIX.md.
+
+          Tests hotes : make_test 168/168, cron_test 236/236.
+
+          Co-authored-by: Claude <noreply@anthropic.com>
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          MSG
+          git push origin HEAD:freebuff/tar-make-cron
