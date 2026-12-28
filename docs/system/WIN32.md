@@ -249,10 +249,11 @@ RW+NX.
 - Threads : 8 maximum par programme, `CreateThread` seulement (pas de
   `CreateRemoteThread`), pas de `GetExitCodeThread`, pas de mutex, sémaphores
   ni événements, et le TLS dynamique (`TlsAlloc`) reste absent.
-- SEH livré en 0.1.692 (basique), 0.1.695 (`RaiseException`) et 0.1.702
+- SEH livré en 0.1.692 (basique), 0.1.695 (`RaiseException`), 0.1.702
   (`__finally`, `RtlUnwind`/`RtlUnwindEx`, `CONTINUE_EXECUTION` depuis un
-  filtre) — voir « SEH basique » plus bas ; pas de propagation d'une faute
-  vers les trames appelantes, ni `RtlUnwindEx` depuis un filtre, ni forwarders
+  filtre) et 0.1.709 (propagation d'une faute vers les trames appelantes,
+  `CONTINUE_SEARCH` propage, `__finally` des trames traversees) — voir « SEH
+  basique » plus bas ; pas de `RtlUnwindEx` depuis un filtre, ni forwarders
   d'export. Le chargement
   dynamique existe (`LoadLibraryA`, `GetProcAddress`, `FreeLibrary`) mais pas
   `LoadLibraryEx`, `GetModuleHandle`, `GetProcAddress` par ordinal renvoie 0
@@ -377,7 +378,9 @@ La table `src/kernel/include/win32_api.h` contient maintenant 179 fonctions (num
 - **Module, processus, texte, temps** : `GetModuleHandleA` (exe ou DLL système), `GetModuleFileNameA` (chemin de la ligne de commande), processus/thread courants pseudo-handles, `GetEnvironmentVariableA` pour `PATH`, `TEMP`/`TMP`, `SystemRoot`/`WinDir` seulement, `lstrlenA`/`lstrcpyA`/`lstrcmpA`/`lstrcmpiA`, conversion UTF-8/UTF-16 (`MultiByteToWideChar`/`WideCharToMultiByte`, 1024 unités max), `WriteConsoleW` (UTF-16 vers la console), `GetVersion` = 6.2, `GetTickCount64`/`QueryPerformanceCounter` (10 MHz, dérivé du tick 10 ms)/`QueryPerformanceFrequency`, `GetSystemTimeAsFileTime` (base 2026 + uptime), `GetSystemTime`/`GetLocalTime` (date fixe 27/12/2026 + uptime), `TlsAlloc`/`TlsFree`/`TlsGetValue`/`TlsSetValue` (64 slots, par programme, pas par thread), `WaitForMultipleObjects` (sondage actif des événements/sémaphores/mutex/threads, délai respecté), `GetSystemInfo` (AMD64, page 4096, 1 processeur), `GetSystemDirectoryA` = `C:\Windows\System32`, blocs d'environnement UTF-16 statiques, `GetConsoleMode`, `SetConsoleCtrlHandler`, `SetErrorMode`, `DuplicateHandle`, `GetThreadContext`/`SetThreadContext`/`SuspendThread`/`ResumeThread` sans effet, `GetProcessAffinityMask` = 1, `IsDebuggerPresent` = 0.
 - **user32** : `GetDC`/`ReleaseDC`/`GetDesktopWindow`, `GetWindowRect`, `SetWindowTextA`/`GetWindowTextA`, `EnableWindow`, `MoveWindow`/`SetWindowPos`, `ShowCursor` (compteur), `GetCursorPos`/`SetCursorPos` (vraie souris PS/2 via `mouse_x/y` et `mouse_warp`), `GetAsyncKeyState`/`GetKeyState` (clavier PS/2 réel par scancode set 1, boutons souris pour `VK_LBUTTON`/`RBUTTON`/`MBUTTON`, modificateurs Ctrl/Maj), `SetCapture`/`ReleaseCapture` (active la capture relative réelle `mouse_capture` et journalise), `MessageBeep`, `PeekMessageA`/`PostMessageA`/`SendMessageA` (file de 8 messages postés, `WM_PAINT`, `WM_TIMER`, `WM_QUIT` ; `SendMessageA` fait un upcall pour `WM_PAINT`/`WM_DESTROY`), `TranslateMessage`, `LoadCursorA`/`SetCursor`, `SetTimer`/`KillTimer` (8 timers, `WM_TIMER` réel dans la file), `GetSystemMetrics` (écran 1024×768), `GetForegroundWindow`/`SetForegroundWindow`/`GetFocus`/`SetFocus`. La file ne reçoit pas encore `WM_KEYDOWN`/`WM_MOUSEMOVE` automatiquement : un jeu sonde `GetAsyncKeyState`/`GetCursorPos` ou `SetCapture` + `GetCursorPos`.
 - **gdi32** : la surface d'une fenêtre Win32 reste 320×200 maximum (tampon `st.raster`). `Rectangle`, `Ellipse`, `Polygon` (remplissage par test d'appartenance entier), `MoveToEx`/`LineTo` (Bresenham), `SetPixel`/`GetPixel`, `CreatePen`, `SelectObject` (pinceau `0x01000000|couleur`, stylo `0x02000000|couleur`), `DeleteObject`, `CreateCompatibleDC`/`DeleteDC`/`CreateCompatibleBitmap`, `CreateDIBSection` (24 ou 32 bpp, alloué dans le tas, `ppvBits` réel), `BitBlt` (`SRCCOPY` d'un DC mémoire vers une fenêtre ou copie interne), `StretchDIBits`/`SetDIBitsToDevice` (8/16/24/32 bpp, étirement plus proche voisin, bitmap bas-en-haut et haut-en-bas), `GetStockObject`, `FrameRect`, `InvertRect`, `SetBkColor`/`SetTextColor`/`SetBkMode`, `DrawTextA` (gauche/droite/centré, une ligne), `GetDeviceCaps` (HORZRES/VERTRES/BITSPIXEL/PLANES). `FloodFill` répond 0 (non implémenté). Pas de vrai `SaveDC`/`RestoreDC` ni de polices.
-- **winmm** : `timeGetTime`, `timeBeginPeriod`/`timeEndPeriod` (sans effet), `joyGetNumDevs` = 0, `joyGetPos`/`joyGetPosEx` = 167 (`JOYERR_UNPLUGGED`) car WindClone n'a pas de pilote HID/manette, `PlaySoundA` = 1 sans jouer de son. Aucun DirectDraw/Direct3D n'est fourni : les jeux qui importent `ddraw.dll`/`d3d8.dll`/`d3d9.dll` sont refusés par le chargeur (`pe: unsupported DLL`).
+- **winmm** : `timeGetTime` (millisecondes reelles PIT, voir 0.1.709), `timeBeginPeriod`/`timeEndPeriod` (sans effet), `joyGetNumDevs` = 0, `joyGetPos`/`joyGetPosEx` = 167 (`JOYERR_UNPLUGGED`) car WindClone n'a pas de pilote HID/manette, `PlaySoundA` = 1 sans jouer de son. Aucun DirectDraw/Direct3D n'est fourni : les jeux qui importent `ddraw.dll`/`d3d8.dll`/`d3d9.dll` sont refusés par le chargeur (`pe: unsupported DLL`).
+- **dinput8** (lot 0.1.709, 22 fonctions, API 442 a 463) : `DirectInput8Create` et les methodes COM `IDirectInput8` (`QueryInterface`, `AddRef`, `Release`, `CreateDevice`, `EnumDevices`) et `IDirectInputDevice8` (`GetCapabilities`, `GetDeviceState`, `GetDeviceData`, `SetDataFormat`, `SetCooperativeLevel`, `Acquire`, `Unacquire`, `Poll`, `GetProperty`, `SetProperty`, `EnumObjects`, `GetDeviceInfo`, `GetObjectInfo`). Objets et vtables dans le tas utilisateur, chaque slot COM pointe un thunk sur la page de thunks utilisateur (0x65000800) qui entre par `SYS_WIN32`. Deux peripheriques seulement : `GUID_SysKeyboard` (etat 256 octets, `DIK` = scancode set 1, octet 0x80 si touche enfoncee via `keyboard_scancode_down`) et `GUID_SysMouse` (`DIMOUSESTATE` : `lX`/`lY` relatifs reels via `mouse_take_delta`, `lZ` = molette x 120, octets boutons 0x80 ; `Acquire`/`Unacquire` activent/desactivent `mouse_capture`). `GetDeviceData` sur la souris produit des `DIDEVICEOBJECTDATA` 16 octets (offsets 0=X, 4=Y, 8=Z, 12..=boutons, horodatage `timeGetTime`, sequence croissante) a partir des mouvements, molette et transitions de boutons accumules. Journal : `win32: DirectInput8Create version=0x... obj=0x...`, `win32: dinput CreateDevice kbd|mouse obj=0x...`, `win32: dinput acquire kbd|mouse`, `win32: dinput kbd state down=N first=0x...`, `win32: dinput mouse state dx=... dy=... wheel=... btn=...`, `win32: dinput mouse data n=... dx=... dy=... wheel=... btn=...`, `win32: dinput release kbd|mouse`. Limites : pas de manette ni de volant, pas d'enumeration (`EnumDevices`, `EnumObjects`, `GetObjectInfo` repondent DI_OK sans callback), `DIGDD_PEEK` ignore, pas de force feedback ni d'effets, un seul clavier et une seule souris utiles (4 objets au total).
+- **Minuteries precises** (lot 0.1.709) : `timer_us()`/`timer_ms()` dans `src/kernel/drivers/timer.c` lisent le compteur 8254 verrouille (`outb(0x43, 0)` puis `inb(0x40)` lo/hi) et ajoutent la fraction de periode ecoulee au compteur d'IRQ0 : resolution microseconde au lieu du tick de 10 ms. `GetTickCount`, `GetTickCount64`, `timeGetTime` et `GetSystemTimeAsFileTime` l'utilisent ; `QueryPerformanceCounter` reste a 10 MHz (`timer_us()*10`). `GetSystemTime`/`GetLocalTime` restent a la seconde (date fixe).
 - **Preuves** : exemple `tests/pe/hello_win32.c` (`HelloWin32.exe`) et section [9] de `tests/test-pe.py` : fichiers (taille 13, seek 6, lecture, attributs), find/move/mkdir/delete, `VirtualAlloc`/`LocalAlloc`/TLS, chaînes et UTF-16, horloges (fréquence 10 MHz, année 2026), joystick non branché (167), fenêtre 300×190, curseur/capture, formes GDI, `CreateDIBSection`+`BitBlt`, `StretchDIBits`, `SetTimer`/`WM_TIMER`.
 
 ## Exécutables libres réels et APIs étendues (lot 0.1.605, livré en 0.1.637)
@@ -759,12 +762,46 @@ corrige `RCX`/`RAX` et reprend sur le `div` fautif : 100/7 = 14). Le scenario
 `tests/test-pe-seh.py` l'execute apres `HelloSeh.exe` et `HelloSehCrash.exe`,
 capture `captures/pe-unwind-01.png`.
 
+Propagation vers les trames appelantes (lot 0.1.709) :
+- apres les gestionnaires vectorises et la trame fautive, la recherche d'un
+  `__except` remonte la pile : `seh_walk_outer()` deroule virtuellement la
+  trame courante avec le meme decodage `.pdata`/`.xdata` que le derouleur
+  (`seh_image_lookup` + `seh_frame_step`, equivalent maison de
+  `RtlLookupFunctionEntry`), puis ouvre la table de portees
+  `__C_specific_handler` de la trame appelante. Journal : `win32: seh walk
+  caller rip=0x... rsp=0x...`, `win32: seh pdata outer rip=0x...
+  establisher=0x...`, `win32: seh walk no handler rip=0x...`, `win32: seh walk
+  stop rip=0x...` ; si plus aucune trame n'a de portee, le filtre non gere
+  (`UEF`) est appele comme avant.
+- chaque filtre recoit l'`EXCEPTION_POINTERS` de la faute (CONTEXT et
+  ExceptionRecord de la trame fautive) et l'establisher de sa propre trame ;
+  `CONTINUE_SEARCH` passe a la portee suivante puis a la trame appelante sans
+  casser la marche ; `CONTINUE_EXECUTION` depuis un filtre d'une trame
+  appelante applique le CONTEXT de la faute comme dans la trame fautive.
+- `EXCEPTION_EXECUTE_HANDLER` dans une trame appelante lance le deroulement
+  `kind 1` depuis la trame fautive jusqu'a l'establisher de la trame qui
+  capture : les `__finally` des trames traversees tournent du plus interieur au
+  plus exterieur (`fin_pi` puis `fin_mid` dans l'exemple), puis les `__finally`
+  imbriques dans la portee `__except` qui capture (`fin_out`), puis saut au
+  `JumpTarget` avec les registres de la trame qui capture et `RSP` = son
+  establisher. Journal : `win32: seh catch outer frame=0x... target=0x...`,
+  `win32: seh except outer rip=0x... -> 0x... rsp=0x7...`.
+
+Exemple reel : `tests/pe/hello_propagate.S` + `tests/pe/hello_propagate.c`
+produisent `HelloPropagate.exe` (`prop_inner` sans `__except` -> `prop_mid`
+filtre `CONTINUE_SEARCH` + `__finally` -> `prop_outer` filtre recherche
+`CONTINUE_SEARCH` puis filtre capture `EXECUTE_HANDLER` qui verifie
+`CONTEXT->Rip == prop_fault` ; retour `0x777`, `search=2 catch=1 finallys=3
+mask=0x7 ctx=1`). `tests/test-pe-seh.py` section 4, capture
+`captures/pe-prop-01.png`.
+
 Limites : seulement l'exécutable (pas les DLL chargées, pas les handlers ou les
-portées dans un autre module, pas de propagation d'une faute vers les trames
-appelantes : un filtre n'est cherche que dans la trame fautive), pas
-d'`AddVectoredContinueHandler` réel, ni `RtlUnwind2`, ni reprise apres un
-filtre non gere, pas de deroulement des piles locales au-dela de
-`EstablisherFrame` (un `__finally` est appele comme une fonction C ordinaire,
-avec sa propre pile sous la trame), faute dans le prologue non gérée, un
-`RtlUnwindEx` lance depuis un filtre (upcall imbrique) est refuse, bits
-`UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés.
+portées dans un autre module), pas d'`AddVectoredContinueHandler` réel, ni
+`RtlUnwind2`, ni reprise apres un filtre non gere, pas de deroulement des
+piles locales au-dela de `EstablisherFrame` (un `__finally` est appele comme
+une fonction C ordinaire, avec sa propre pile sous la trame), faute dans le
+prologue non gérée, un `RtlUnwindEx` lance depuis un filtre (upcall imbrique)
+est refuse, bits `UNW_FLAG_CHAININFO`/`UWOP_PUSH_MACHFRAME` refusés. Un filtre
+d'une trame appelante qui rend `CONTINUE_EXECUTION` reprend le CONTEXT de la
+faute sans depiler les trames intermediaires (pas de `RtlUnwindEx` implicite
+avant reprise).

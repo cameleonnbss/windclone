@@ -15,9 +15,16 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     during an exception, RtlUnwind (2 frames) and RtlUnwindEx (3 frames)
     walking the stack and calling each __finally, CONTINUE_EXECUTION from a
     filter resuming at the faulting instruction.
+  * /apps/HelloPropagate.exe (v0.1.709) — a fault in a function without
+    __except climbs to its caller frames via .pdata/.xdata, CONTINUE_SEARCH is
+    propagated, the traversed __finally blocks run in order, and the caller's
+    __except filter receives the fault context and runs its handler.
+  * /apps/HelloInput.exe (v0.1.709) — DirectInput8Create, CreateDevice for the
+    system keyboard and mouse, GetDeviceState, GetDeviceData, timeGetTime and
+    GetTickCount64, driven by QEMU key/mouse/button/wheel events.
 
-The real QEMU screenshots go to captures/pe-seh-01.png and
-captures/pe-unwind-01.png.
+The real QEMU screenshots go to captures/pe-seh-01.png,
+captures/pe-unwind-01.png, captures/pe-prop-01.png and captures/pe-input-01.png.
 
 Usage: python3 tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
@@ -328,9 +335,122 @@ def main():
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
 
+        print("[4] perun /apps/HelloPropagate.exe (fault propagation to callers)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloPropagate.exe\n")
+        require(r"pe-prop: start", start=mark, timeout=40.0,
+                what="propagation example started")
+        require(r"win32: exception code=0xc0000094 vector=0 rip=0x[0-9a-f]+",
+                start=mark, what="fault reported in the inner frame")
+        require(r"pe-prop: mid filter continue", start=mark,
+                what="inner caller filter saw the fault and continued the search")
+        require(r"win32: seh walk caller rip=0x[0-9a-f]+ rsp=0x7[0-9a-f]+",
+                start=mark, what="runtime climbed to the caller frames")
+        require(r"win32: seh pdata outer rip=0x[0-9a-f]+ establisher=0x7[0-9a-f]+",
+                start=mark, what=".pdata/.xdata of a caller frame opened")
+        require(r"pe-prop: outer search filter continue", start=mark,
+                what="outer search filter answered CONTINUE_SEARCH")
+        require(r"pe-prop: catch filter code=0x0*c0000094 rip=0x[0-9a-f]+ frame=0x[0-9a-f]+ ctx=ok",
+                start=mark, what="catching filter got the fault context (RIP = prop_fault)")
+        require(r"win32: seh catch outer frame=0x7[0-9a-f]+ target=0x[0-9a-f]+",
+                start=mark, what="outer __except selected as the catching scope")
+        require(r"pe-prop: finally inner", start=mark,
+                what="inner __finally ran first during the unwind")
+        require(r"pe-prop: finally mid", start=mark,
+                what="mid __finally ran second")
+        require(r"pe-prop: finally outer", start=mark,
+                what="outer nested __finally ran before the handler")
+        require(r"win32: seh except outer rip=0x[0-9a-f]+ -> 0x[0-9a-f]+ rsp=0x7[0-9a-f]+",
+                start=mark, what="jumped to the caller's __except target with the caller frame")
+        require(r"pe-prop: ret=0x0*777 search=2 catch=1 finallys=3 mask=0x0*7 ctx=1",
+                start=mark, what="caller's __except returned 0x777, counters and order right")
+        require(r"pe-prop: OK propagated", start=mark,
+                what="propagation example: all checks passed")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="propagation example exit=0")
+        if re.search(r"pe-prop: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: HelloPropagate printed FAIL")
+        time.sleep(0.6)
+        mon.wait_frames(2, timeout=8)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-prop-01.png"),
+                          tx, ty, tw, qd.TERM_H)
+            print("  cap captures/pe-prop-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+
+        print("[5] perun /apps/HelloInput.exe (DirectInput8 clavier/souris + timers)")
+        # Park the pointer in the middle of the terminal: the relative moves
+        # and left clicks of this section must stay over its text area so the
+        # terminal window is still there for the screenshot (Acquire resets
+        # the relative deltas, so this warp is invisible to the program).
+        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloInput.exe\n")
+        require(r"pe-input: start", start=mark, timeout=40.0,
+                what="input example started")
+        require(r"win32: DirectInput8Create version=0x0*800 obj=0x[0-9a-f]+",
+                start=mark, what="DirectInput8Create returned an IDirectInput8")
+        require(r"win32: dinput CreateDevice kbd obj=0x[0-9a-f]+", start=mark,
+                what="CreateDevice for GUID_SysKeyboard")
+        require(r"win32: dinput CreateDevice mouse obj=0x[0-9a-f]+", start=mark,
+                what="CreateDevice for GUID_SysMouse")
+        require(r"pe-input: acquire kbd=0 mouse=0", start=mark,
+                what="keyboard and mouse acquired")
+        require(r"pe-input: timer delta_ms=\d+ distinct=\d+", start=mark,
+                what="timeGetTime/GetTickCount64 sampled")
+        require(r"pe-input: waiting key F12", start=mark, what="keyboard wait started")
+        mon.qmp.key_event("f12", True)
+        require(r"pe-input: key F12 down", start=mark, timeout=10.0,
+                what="GetDeviceState saw DIK_F12 pressed (0x80)")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-input: key F12 up", start=mark, timeout=10.0,
+                what="GetDeviceState saw DIK_F12 released")
+        require(r"pe-input: waiting mouse move", start=mark,
+                what="mouse move wait started")
+        mon.move_rel(30, 12)
+        require(r"pe-input: mouse moved dx=30 dy=12", start=mark, timeout=10.0,
+                what="GetDeviceState saw mouse relative motion")
+        require(r"pe-input: waiting button", start=mark,
+                what="button wait started")
+        mon.qmp.button("left", True)
+        require(r"pe-input: mouse button left down", start=mark, timeout=10.0,
+                what="GetDeviceState saw left button down")
+        mon.qmp.button("left", False)
+        require(r"pe-input: mouse button left up", start=mark, timeout=10.0,
+                what="GetDeviceState saw left button up")
+        require(r"pe-input: waiting wheel", start=mark, what="wheel wait started")
+        mon.wheel(-1)
+        require(r"pe-input: mouse wheel lz=120", start=mark, timeout=10.0,
+                what="GetDeviceState saw one wheel notch up (lZ=120)")
+        require(r"pe-input: waiting data", start=mark,
+                what="buffered data wait started")
+        time.sleep(0.1)
+        mon.move_rel(40, -20)
+        time.sleep(0.05)
+        mon.qmp.button("left", True)
+        time.sleep(0.15)
+        mon.qmp.button("left", False)
+        require(r"pe-input: data x=40 y=-20 z=0 buttons=2", start=mark, timeout=10.0,
+                what="GetDeviceData reported the move and the two button transitions")
+        require(r"pe-input: OK input", start=mark, timeout=40.0,
+                what="input example: all checks passed")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="input example exit=0")
+        if re.search(r"pe-input: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: HelloInput printed FAIL")
+        time.sleep(0.8)
+        mon.wait_frames(3, timeout=8)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-input-01.png"),
+                          tx, ty, tw, qd.TERM_H)
+            print("  cap captures/pe-input-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
-              "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE")
+              "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE, "
+              "fault propagation to caller frames, DirectInput8 + precise timers")
     finally:
         try:
             proc.terminate()

@@ -493,7 +493,8 @@ static int pe_dll_known(const char *dll)
 {
     static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll",
         "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll",
-        "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll" };
+        "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll",
+        "dinput8.dll" };
     for (unsigned n = 0; n < sizeof names / sizeof names[0]; n++)
         if (ci_eq(dll, names[n]))
             return 1;

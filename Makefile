@@ -879,14 +879,15 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloThreads.exe build/apps/HelloDelay.exe \
                  build/apps/HelloProtect.exe build/apps/HelloNX.exe \
                  build/apps/HelloWin32.exe build/apps/HelloSeh.exe \
-                 build/apps/HelloSehCrash.exe build/apps/HelloUnwind.exe
+                 build/apps/HelloSehCrash.exe build/apps/HelloUnwind.exe \
+                 build/apps/HelloPropagate.exe build/apps/HelloInput.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
 	python3 tools/assets/make-win32-dll.py
 	@touch $@
 
-build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def: build/win32_abi.stamp
+build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def build/dinput8.def: build/win32_abi.stamp
 
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
@@ -908,6 +909,9 @@ build/libgdi32.a: build/gdi32.def build/win32_abi.stamp
 
 build/libwinmm.a: build/winmm.def build/win32_abi.stamp
 	$(MINGW_DLLTOOL) -d build/winmm.def -l $@
+
+build/libdinput8.a: build/dinput8.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/dinput8.def -l $@
 
 build/apps/HelloConsole.exe: tests/pe/hello_console.c tests/pe/hello_console_tls.S build/libkernel32.a
 	@mkdir -p build/apps build/pe
@@ -989,14 +993,29 @@ build/apps/HelloUnwind.exe: tests/pe/hello_unwind.c tests/pe/hello_unwind.S buil
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_unwind.c -o build/pe/hello_unwind.o
 	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_unwind.o build/pe/hello_unwind_asm.o build/libkernel32.a
 
+# Fault propagation example (v0.1.709): a fault in a frame without __except
+# is searched in the callers, __finally blocks run on the way (tests/pe/hello_propagate.S).
+build/apps/HelloPropagate.exe: tests/pe/hello_propagate.c tests/pe/hello_propagate.S build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_propagate.S -o build/pe/hello_propagate_asm.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_propagate.c -o build/pe/hello_propagate.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_propagate.o build/pe/hello_propagate_asm.o build/libkernel32.a
+
+# DirectInput8 + precise timer example (v0.1.709, tests/pe/hello_input.c).
+build/apps/HelloInput.exe: tests/pe/hello_input.c build/libdinput8.a build/libkernel32.a build/libwinmm.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_input.c -o build/pe/hello_input.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_input.o build/libdinput8.a build/libkernel32.a build/libwinmm.a
+
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
 test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/ci/boot-check.py windclone.iso 120
 
-# SEH scenario (v0.1.692, etendu 0.1.702): HelloSeh.exe / HelloSehCrash.exe /
-# HelloUnwind.exe, captures pe-seh-01.png et pe-unwind-01.png.
+# SEH scenario (v0.1.692, etendu 0.1.702, 0.1.709): HelloSeh.exe /
+# HelloSehCrash.exe / HelloUnwind.exe / HelloPropagate.exe / HelloInput.exe,
+# captures pe-seh-01.png, pe-unwind-01.png, pe-prop-01.png, pe-input-01.png.
 test-pe-seh: windclone.iso tests/test-pe-seh.py
 	python3 tests/test-pe-seh.py windclone.iso
 

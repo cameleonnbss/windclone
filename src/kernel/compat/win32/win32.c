@@ -164,6 +164,11 @@ struct win32_state {
     uint64_t cb_module;    /* DLL base for a DllMain upcall */
     uint64_t cb_ret;       /* value LoadLibraryA returns after DllMain  */
     uint64_t init_cur, init_end; /* _initterm initializers (v0.1.662) */
+    /* v0.1.709: DirectInput8 devices (1 = keyboard, 2 = mouse) */
+    struct dinput_dev { uint64_t obj; int kind; int acquired; int refs;
+                        uint32_t prev_btn; uint8_t prev_kbd[256]; } dinput[4];
+    unsigned ndinput;
+    uint32_t dinput_seq;
     struct syscall_frame cb_saved;
 };
 
@@ -193,6 +198,9 @@ static int64_t seh_raise(struct syscall_frame *f, uint32_t code, uint32_t flags,
 static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
                               uint64_t target_ip, uint64_t exc_rec,
                               uint64_t retval, int is_ex, int *upcalled);
+static int64_t dinput_call(struct syscall_frame *f, unsigned id,
+                           uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+                           int *upcalled);
 
 /* --- Win32 threads (v0.1.554) ---------------------------------------- */
 /* A thread is a ring-3 context saved exactly like a syscall frame (the
@@ -851,8 +859,8 @@ static int win32_system_dll(const char *raw)
     for (const char *p = raw; *p; p++)
         if (*p == '/' || *p == '\\' || *p == ':')
             base = p + 1;
-    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll", "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll" };
-    for (unsigned n = 0; n < 15; n++) {
+    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll", "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "dinput8.dll" };
+    for (unsigned n = 0; n < 16; n++) {
         const char *a = base, *b = names[n];
         while (*a && *b) {
             char ca = *a, cb = *b;
@@ -1584,7 +1592,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 0;
     }
     case WIN32_API_GetTickCount:
-        return (int64_t)(uint32_t)(timer_ticks() * 10);
+        return (int64_t)(uint32_t)timer_ms();
     case WIN32_API_GetLastError:
         return (int64_t)st.last_error;
     case WIN32_API_SetLastError:
@@ -2546,9 +2554,9 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_GetVersion:
         return 0x00060002;             /* Windows 8-era 6.2, as many shims report */
     case WIN32_API_GetTickCount64:
-        return (int64_t)(timer_ticks() * 10ULL);
+        return (int64_t)timer_ms();       /* v0.1.709: PIT-latched ms */
     case WIN32_API_QueryPerformanceCounter: {
-        uint64_t v = timer_ticks() * 100000ULL;
+        uint64_t v = timer_us() * 10ULL;  /* 10 MHz clock, sub-tick */
         if (!u_write(a1, &v, 8)) return 0;
         return 1;
     }
@@ -2558,7 +2566,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 1;
     }
     case WIN32_API_GetSystemTimeAsFileTime: {
-        uint64_t v = 134416000000000000ULL + timer_ticks() * 100000ULL;
+        uint64_t v = 134416000000000000ULL + timer_us() * 10ULL;
         if (!u_write(a1, &v, 8)) return 0;
         return 0;
     }
@@ -3423,7 +3431,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
 
     /* --- v0.1.604: winmm time, joystick, sound ------------------------- */
     case WIN32_API_timeGetTime:
-        return (int64_t)(uint32_t)(timer_ticks() * 10);
+        return (int64_t)(uint32_t)timer_ms();  /* v0.1.709: PIT-latched ms */
     case WIN32_API_timeBeginPeriod:
     case WIN32_API_timeEndPeriod:
         return 0;
@@ -4062,6 +4070,384 @@ static uint64_t wt_create_thread(uint64_t start, uint64_t param,
     return t->handle;
 }
 
+/* --- v0.1.709: DirectInput8 (clavier + souris) ------------------------- */
+/* COM objects live in the user heap; each vtable slot points to a thunk on
+ * the shared user thunk page (offset 0x800, away from the thread thunks).
+ * The thunk loads the API id and enters SYS_WIN32 like any import stub. */
+#define DINPUT_GUID_KBD_DATA1   0x6F1D2B61u
+#define DINPUT_GUID_MOUSE_DATA1 0x6F1D2B60u
+#define DINPUT_THUNK_OFF        0x800u
+
+static uint64_t dinput_thunk(unsigned api_id)
+{
+    if (!th_thunk_mapped) {
+        if (wt_map_frames(PE_WTHREAD_THUNK_BASE, 1) != 0)
+            return 0;
+        th_thunk_mapped = 1;
+    }
+    unsigned slot = api_id - WIN32_API_DirectInput8Create;
+    if (slot > 40)
+        slot = 0;
+    uint64_t va = PE_WTHREAD_THUNK_BASE + DINPUT_THUNK_OFF + (uint64_t)slot * 16;
+    uint8_t *b = (uint8_t *)(uintptr_t)va;
+    unsigned n = 0;
+    b[n++] = 0x41; b[n++] = 0xBA; wt_emit32(b, &n, api_id); /* mov r10d, id */
+    b[n++] = 0xB8; wt_emit32(b, &n, 97);                    /* mov eax, 97  */
+    b[n++] = 0xCD; b[n++] = 0x80;                           /* int 0x80     */
+    b[n++] = 0xC3;                                          /* ret          */
+    return va;
+}
+
+static const unsigned dinput8_methods[8] = {
+    WIN32_API_DInput8_QueryInterface, WIN32_API_DInput8_AddRef,
+    WIN32_API_DInput8_Release, WIN32_API_DInput8_CreateDevice,
+    WIN32_API_DInput8_EnumDevices, WIN32_API_DInput8_EnumDevices,
+    WIN32_API_DInput8_EnumDevices, WIN32_API_DInput8_EnumDevices
+};
+
+static const unsigned dinput_dev_methods[32] = {
+    WIN32_API_DInputDevice_QueryInterface, WIN32_API_DInputDevice_AddRef,
+    WIN32_API_DInputDevice_Release, WIN32_API_DInputDevice_GetCapabilities,
+    WIN32_API_DInputDevice_EnumObjects, WIN32_API_DInputDevice_GetProperty,
+    WIN32_API_DInputDevice_SetProperty, WIN32_API_DInputDevice_Acquire,
+    WIN32_API_DInputDevice_Unacquire, WIN32_API_DInputDevice_GetDeviceState,
+    WIN32_API_DInputDevice_GetDeviceData, WIN32_API_DInputDevice_SetDataFormat,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_SetCooperativeLevel,
+    WIN32_API_DInputDevice_GetObjectInfo, WIN32_API_DInputDevice_GetDeviceInfo,
+    WIN32_API_DInputDevice_EnumObjects, WIN32_API_DInputDevice_SetCooperativeLevel,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_EnumObjects,
+    WIN32_API_DInputDevice_GetObjectInfo, WIN32_API_DInputDevice_Poll,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_Poll,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_Poll,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_Poll,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_Poll,
+    WIN32_API_DInputDevice_Poll, WIN32_API_DInputDevice_Poll
+};
+
+static uint64_t dinput_new_obj(const unsigned *methods, unsigned n)
+{
+    uint64_t obj = heap_alloc_user(0x40 + 32 * 8, 1);
+    if (obj == 0)
+        return 0;
+    uint64_t vt = obj + 0x40;
+    if (!u_write(obj, &vt, 8))
+        return 0;
+    for (unsigned i = 0; i < 32; i++) {
+        unsigned api = i < n ? methods[i] : WIN32_API_DInputDevice_Release;
+        uint64_t th = dinput_thunk(api);
+        if (th == 0 || !u_write(vt + (uint64_t)i * 8, &th, 8))
+            return 0;
+    }
+    return obj;
+}
+
+static struct dinput_dev *dinput_dev_for(uint64_t obj)
+{
+    for (unsigned i = 0; i < st.ndinput; i++)
+        if (st.dinput[i].obj == obj)
+            return &st.dinput[i];
+    return NULL;
+}
+
+static int64_t dinput_call(struct syscall_frame *f, unsigned id,
+                           uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
+                           int *upcalled)
+{
+    (void)f;
+    (void)upcalled;
+    switch (id) {
+    case WIN32_API_DirectInput8Create: {
+        if (a4 == 0)
+            return 0x80070057u;                 /* E_INVALIDARG */
+        uint64_t obj = dinput_new_obj(dinput8_methods, 8);
+        if (obj == 0)
+            return 0x8007000Eu;                 /* E_OUTOFMEMORY */
+        u_write(a4, &obj, 8);
+        serial_write("win32: DirectInput8Create version=");
+        serial_write_hex(a2);
+        serial_write(" obj=");
+        serial_write_hex(obj);
+        serial_write("\n");
+        return 0;
+    }
+    case WIN32_API_DInput8_QueryInterface:
+    case WIN32_API_DInputDevice_QueryInterface:
+        if (a3 != 0) {
+            uint64_t p = a1;
+            u_write(a3, &p, 8);
+        }
+        return 0;
+    case WIN32_API_DInput8_AddRef:
+        return 2;
+    case WIN32_API_DInput8_Release:
+        return 0;
+    case WIN32_API_DInput8_EnumDevices:
+        return 0;                               /* no enumeration callbacks */
+    case WIN32_API_DInput8_CreateDevice: {
+        uint8_t g[16];
+        if (a3 == 0 || !u_read(a2, g, 16))
+            return 0x80070057u;
+        uint32_t d1 = seh_le32(g);
+        int kind = d1 == DINPUT_GUID_KBD_DATA1 ? 1 :
+                   d1 == DINPUT_GUID_MOUSE_DATA1 ? 2 : 0;
+        if (kind == 0) {
+            serial_write("win32: dinput CreateDevice unsupported guid\n");
+            return 0x80070057u;
+        }
+        if (st.ndinput >= 4)
+            return 0x8007000Eu;
+        uint64_t obj = dinput_new_obj(dinput_dev_methods, 32);
+        if (obj == 0)
+            return 0x8007000Eu;
+        struct dinput_dev *d = &st.dinput[st.ndinput++];
+        memset(d, 0, sizeof *d);
+        d->obj = obj;
+        d->kind = kind;
+        d->refs = 1;
+        u_write(a3, &obj, 8);
+        serial_write("win32: dinput CreateDevice ");
+        serial_write(kind == 1 ? "kbd" : "mouse");
+        serial_write(" obj=");
+        serial_write_hex(obj);
+        serial_write("\n");
+        return 0;
+    }
+    case WIN32_API_DInputDevice_AddRef: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL)
+            return 0x80070057u;
+        d->refs++;
+        return d->refs;
+    }
+    case WIN32_API_DInputDevice_Release: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL)
+            return 0;
+        d->refs--;
+        if (d->refs > 0)
+            return d->refs;
+        if (d->kind == 2 && d->acquired)
+            mouse_capture(0);
+        serial_write("win32: dinput release ");
+        serial_write(d->kind == 1 ? "kbd\n" : "mouse\n");
+        unsigned idx = (unsigned)(d - st.dinput);
+        for (unsigned i = idx + 1; i < st.ndinput; i++)
+            st.dinput[i - 1] = st.dinput[i];
+        st.ndinput--;
+        return 0;
+    }
+    case WIN32_API_DInputDevice_GetCapabilities: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL || a2 == 0 || a3 < 4)
+            return 0x80070057u;
+        uint8_t caps[44];
+        memset(caps, 0, sizeof caps);
+        uint32_t sz = 0;
+        u_read(a2, &sz, 4);
+        memcpy(caps, &sz, 4);
+        uint32_t flags = 1, dtype = d->kind == 1 ? 0x11u : 0x12u;
+        uint32_t axes = d->kind == 1 ? 0 : 3, buttons = d->kind == 1 ? 256 : 8;
+        memcpy(caps + 4, &flags, 4);
+        memcpy(caps + 8, &dtype, 4);
+        memcpy(caps + 12, &axes, 4);
+        memcpy(caps + 16, &buttons, 4);
+        uint32_t cb = a3 > 44 ? 44 : (uint32_t)a3;
+        u_write(a2, caps, cb);
+        return 0;
+    }
+    case WIN32_API_DInputDevice_GetDeviceState: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL || a3 == 0)
+            return 0x80070057u;
+        uint32_t cb = (uint32_t)a2;
+        if (d->kind == 1) {
+            uint8_t ks[256];
+            int down = 0, first = 0;
+            for (unsigned i = 0; i < 256; i++) {
+                int dn = keyboard_scancode_down((int)(i & 0x7F));
+                ks[i] = dn ? 0x80 : 0;
+                if (dn) {
+                    if (!down)
+                        first = (int)i;
+                    down++;
+                }
+            }
+            u_write(a3, ks, cb > 256 ? 256 : cb);
+            if (memcmp(ks, d->prev_kbd, 256) != 0) {
+                memcpy(d->prev_kbd, ks, 256);
+                if (down) {
+                    serial_write("win32: dinput kbd state down=");
+                    serial_write_dec((uint64_t)down);
+                    serial_write(" first=");
+                    serial_write_hex((uint64_t)first);
+                    serial_write("\n");
+                }
+            }
+            return 0;
+        }
+        int dx = 0, dy = 0;
+        mouse_take_delta(&dx, &dy);
+        int wh = mouse_take_wheel();
+        unsigned btn = (mouse_left() ? 1u : 0u) | (mouse_right() ? 2u : 0u) |
+                       (mouse_middle() ? 4u : 0u);
+        uint8_t ms[20];
+        memset(ms, 0, sizeof ms);
+        int32_t lx = dx, ly = dy, lz = wh * 120;
+        memcpy(ms, &lx, 4);
+        memcpy(ms + 4, &ly, 4);
+        memcpy(ms + 8, &lz, 4);
+        ms[12] = (btn & 1) ? 0x80 : 0;
+        ms[13] = (btn & 2) ? 0x80 : 0;
+        ms[14] = (btn & 4) ? 0x80 : 0;
+        u_write(a3, ms, cb > 20 ? 20 : cb);
+        if (dx || dy || wh || btn != d->prev_btn) {
+            serial_write("win32: dinput mouse state dx=");
+            serial_write_signed((int64_t)dx);
+            serial_write(" dy=");
+            serial_write_signed((int64_t)dy);
+            serial_write(" wheel=");
+            serial_write_signed((int64_t)wh);
+            serial_write(" btn=");
+            serial_write_dec((uint64_t)btn);
+            serial_write("\n");
+        }
+        d->prev_btn = btn;
+        return 0;
+    }
+    case WIN32_API_DInputDevice_GetDeviceData: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL || a4 == 0)
+            return 0x80070057u;
+        if (d->kind == 1) {
+            uint32_t z = 0;
+            u_write(a4, &z, 4);
+            return 0;
+        }
+        if (a3 == 0)
+            return 0x80070057u;
+        uint32_t cap = 0;
+        u_read(a4, &cap, 4);
+        int dx = 0, dy = 0;
+        mouse_take_delta(&dx, &dy);
+        int wh = mouse_take_wheel();
+        unsigned btn = (mouse_left() ? 1u : 0u) | (mouse_right() ? 2u : 0u) |
+                       (mouse_middle() ? 4u : 0u);
+        struct { uint32_t ofs; int32_t data; } ev[8];
+        unsigned ne = 0;
+        if (dx) { ev[ne].ofs = 0; ev[ne].data = dx; ne++; }
+        if (dy) { ev[ne].ofs = 4; ev[ne].data = dy; ne++; }
+        if (wh) { ev[ne].ofs = 8; ev[ne].data = wh * 120; ne++; }
+        for (unsigned b = 0; b < 3; b++) {
+            unsigned was = (d->prev_btn >> b) & 1, now = (btn >> b) & 1;
+            if (was != now) {
+                ev[ne].ofs = 12 + b;
+                ev[ne].data = now ? 0x80 : 0;
+                ne++;
+            }
+        }
+        d->prev_btn = btn;
+        uint32_t ts32 = (uint32_t)timer_ms();
+        uint32_t stride = (uint32_t)a2 ? (uint32_t)a2 : 16;
+        if (stride > 16)
+            stride = 16;
+        unsigned n = ne < cap ? ne : cap;
+        for (unsigned i = 0; i < n; i++) {
+            uint8_t e[16];
+            memset(e, 0, sizeof e);
+            memcpy(e, &ev[i].ofs, 4);
+            memcpy(e + 4, &ev[i].data, 4);
+            memcpy(e + 8, &ts32, 4);
+            uint32_t seq = ++st.dinput_seq;
+            memcpy(e + 12, &seq, 4);
+            u_write(a3 + (uint64_t)i * stride, e, stride);
+        }
+        u_write(a4, &n, 4);
+        if (ne) {
+            serial_write("win32: dinput mouse data n=");
+            serial_write_dec((uint64_t)ne);
+            serial_write(" dx=");
+            serial_write_signed((int64_t)dx);
+            serial_write(" dy=");
+            serial_write_signed((int64_t)dy);
+            serial_write(" wheel=");
+            serial_write_signed((int64_t)wh);
+            serial_write(" btn=");
+            serial_write_dec((uint64_t)btn);
+            serial_write("\n");
+        }
+        return 0;
+    }
+    case WIN32_API_DInputDevice_GetDeviceInfo: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL || a2 == 0)
+            return 0x80070057u;
+        uint32_t cb = 0;
+        u_read(a2, &cb, 4);
+        uint8_t di[560];
+        memset(di, 0, sizeof di);
+        memcpy(di, &cb, 4);
+        static const uint8_t gk[16] = { 0x61, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5,
+            0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0 };
+        static const uint8_t gm[16] = { 0x60, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5,
+            0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0 };
+        memcpy(di + 4, d->kind == 1 ? gk : gm, 16);
+        memcpy(di + 20, d->kind == 1 ? gk : gm, 16);
+        uint32_t dtype = d->kind == 1 ? 0x11u : 0x12u;
+        memcpy(di + 36, &dtype, 4);
+        const char *nm = d->kind == 1 ? "Clavier" : "Souris";
+        for (unsigned i = 0; nm[i] && i < 259; i++) {
+            uint16_t w = (uint16_t)(uint8_t)nm[i];
+            memcpy(di + 40 + i * 2, &w, 2);
+            memcpy(di + 300 + i * 2, &w, 2);
+        }
+        if (cb > 560)
+            cb = 560;
+        if (cb >= 4)
+            u_write(a2, di, cb);
+        return 0;
+    }
+    case WIN32_API_DInputDevice_GetProperty:
+        if (a3 != 0) {
+            uint32_t sz = 0;
+            if (u_read(a3, &sz, 4) && sz >= 20) {
+                int32_t lo = 0, hi = 65535;
+                u_write(a3 + 12, &lo, 4);
+                u_write(a3 + 16, &hi, 4);
+            }
+        }
+        return 0;
+    case WIN32_API_DInputDevice_Acquire: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL)
+            return 0x80070057u;
+        d->acquired = 1;
+        if (d->kind == 2)
+            mouse_capture(1);
+        serial_write("win32: dinput acquire ");
+        serial_write(d->kind == 1 ? "kbd\n" : "mouse\n");
+        return 0;
+    }
+    case WIN32_API_DInputDevice_Unacquire: {
+        struct dinput_dev *d = dinput_dev_for(a1);
+        if (d == NULL)
+            return 0x80070057u;
+        d->acquired = 0;
+        if (d->kind == 2)
+            mouse_capture(0);
+        return 0;
+    }
+    case WIN32_API_DInputDevice_Poll:
+    case WIN32_API_DInputDevice_SetDataFormat:
+    case WIN32_API_DInputDevice_SetCooperativeLevel:
+    case WIN32_API_DInputDevice_SetProperty:
+    case WIN32_API_DInputDevice_EnumObjects:
+    case WIN32_API_DInputDevice_GetObjectInfo:
+        return 0;
+    default:
+        return 0;
+    }
+}
+
 /* --- entry points ---------------------------------------------------- */
 void win32_begin(const struct win32_run_info *info)
 {
@@ -4115,6 +4501,9 @@ void win32_end(void)
         }
     }
     valloc_reset();
+    for (unsigned i = 0; i < st.ndinput; i++)
+        if (st.dinput[i].kind == 2 && st.dinput[i].acquired)
+            mouse_capture(0);
     memset(threads, 0, sizeof threads);
     wt_free_pages();
     th_cur = -1;
@@ -4198,6 +4587,18 @@ struct seh_state {
     unsigned unw_nfin, unw_fin_i;
     int unw_fin_ready;
     uint32_t ex_begin, ex_end;    /* catching __except scope range (kind 2) */
+    /* v0.1.709: search in caller frames and catch there */
+    uint64_t disp_rip;            /* frame currently searched */
+    uint64_t disp_regs[16];       /* its register set (RSP at [4]) */
+    int disp_depth;               /* how many callers were climbed */
+    int filter_outer;             /* scope table belongs to a caller frame */
+    int catch_pending;            /* kind 1 job lands in an outer __except */
+    int catch_fin_ready;
+    uint64_t catch_fin[16];
+    unsigned catch_nfin, catch_fin_i;
+    uint32_t catch_control, catch_begin, catch_end;
+    const uint8_t *catch_tbl;
+    uint32_t catch_len;
 };
 static struct seh_state seh;
 
@@ -4641,6 +5042,47 @@ static int seh_unwind_step(struct syscall_frame *f)
                 return 0;
             }
             if (est == seh.unw_frame) {
+                if (seh.catch_pending) {
+                    /* v0.1.709: caught in this caller frame. Run the
+                     * __finally scopes nested inside the catching __except
+                     * scope, then jump to its JumpTarget with the catching
+                     * frame's registers and RSP = its establisher. */
+                    if (!seh.catch_fin_ready) {
+                        seh.catch_fin_ready = 1;
+                        seh.catch_fin_i = 0;
+                        seh.catch_nfin = seh_collect_finally(seh.catch_tbl,
+                                                             seh.catch_len,
+                                                             seh.catch_control,
+                                                             seh.catch_begin,
+                                                             seh.catch_end, 1,
+                                                             seh.catch_fin);
+                    }
+                    if (seh.catch_fin_i < seh.catch_nfin) {
+                        uint64_t ft = seh.catch_fin[seh.catch_fin_i++];
+                        if (prepare_upcall(f, ft, 0, 0, 0, 0, CB_SEH_FINALLY)) {
+                            serial_write("win32: seh finally call ");
+                            serial_write_hex(ft);
+                            serial_write("\n");
+                            return 1;
+                        }
+                    }
+                    seh_regs_store(f, seh.unw_regs);
+                    f->rip = seh.unw_ip;
+                    f->user_rsp = seh.unw_frame;
+                    f->rflags |= 0x202;
+                    f->rax = seh.unw_val;
+                    seh.active = 0;
+                    seh.unw_kind = 0;
+                    seh.catch_pending = 0;
+                    serial_write("win32: seh except outer rip=");
+                    serial_write_hex(seh.frame.rip);
+                    serial_write(" -> ");
+                    serial_write_hex(f->rip);
+                    serial_write(" rsp=");
+                    serial_write_hex(f->user_rsp);
+                    serial_write("\n");
+                    return 0;
+                }
                 /* Target frame reached: resume at TargetIp in it. Its own
                  * __finally scopes are not run by the walk: the target code
                  * is in charge of them, like a compiler-generated except
@@ -4801,6 +5243,68 @@ static int64_t seh_rtl_unwind(struct syscall_frame *f, uint64_t target_frame,
     return (int64_t)f->rax;
 }
 
+/* v0.1.709: leave the frame being searched by virtually unwinding one
+ * level (the same RtlLookupFunctionEntry + .pdata/.xdata decoding the
+ * unwinder uses), then open the caller's __C_specific_handler scope table
+ * for the next round. Returns 0 when no caller can be examined any more. */
+static int seh_walk_outer(void)
+{
+    uint32_t control = 0, begin = 0, image_size = 0;
+    struct seh_unwind_info ui;
+    if (!seh_image_lookup(seh.disp_rip, &control, &begin, &ui, &image_size)) {
+        serial_write("win32: seh walk stop rip=");
+        serial_write_hex(seh.disp_rip);
+        serial_write("\n");
+        return 0;
+    }
+    uint64_t caller = 0;
+    if (!seh_frame_step(&ui, seh.disp_regs, &caller)) {
+        serial_write("win32: seh walk stop unsupported rip=");
+        serial_write_hex(seh.disp_rip);
+        serial_write("\n");
+        return 0;
+    }
+    seh.disp_rip = caller;
+    seh.disp_depth++;
+    seh.have_scopes = 0;
+    seh.scope_idx = 0;
+    serial_write("win32: seh walk caller rip=");
+    serial_write_hex(caller);
+    serial_write(" rsp=");
+    serial_write_hex(seh.disp_regs[4]);
+    serial_write("\n");
+    if (!seh_image_lookup(caller, &control, &begin, &ui, &image_size)) {
+        serial_write("win32: seh walk stop no pdata rip=");
+        serial_write_hex(caller);
+        serial_write("\n");
+        return 0;
+    }
+    if (!seh_ui_cspecific(&ui, image_size)) {
+        serial_write("win32: seh walk no handler rip=");
+        serial_write_hex(caller);
+        serial_write("\n");
+        return 1;
+    }
+    uint64_t est = 0;
+    if (!seh_frame_establisher(&ui, control, begin, seh.disp_regs, &est)) {
+        serial_write("win32: seh walk unsupported rip=");
+        serial_write_hex(caller);
+        serial_write("\n");
+        return 1;
+    }
+    seh.control_rva = control;
+    seh.establisher = est;
+    seh.scope_tbl = ui.handler_data;
+    seh.scope_len = ui.handler_data_size;
+    seh.have_scopes = 1;
+    serial_write("win32: seh pdata outer rip=");
+    serial_write_hex(caller);
+    serial_write(" establisher=");
+    serial_write_hex(est);
+    serial_write("\n");
+    return 1;
+}
+
 /* Prepared upcall for the next SEH candidate. Returns 1 when `f` now enters a
  * handler in ring 3, 0 when no candidate is left. */
 static int seh_next(struct syscall_frame *f)
@@ -4818,29 +5322,38 @@ static int seh_next(struct syscall_frame *f)
     }
     if (!seh.frame_done) {
         seh.frame_done = 1;
+        seh_regs_load(&seh.frame, seh.disp_regs);
+        seh.disp_rip = seh.frame.rip;
+        seh.disp_depth = 0;
+        seh.filter_outer = 0;
         seh_lookup_frame();
     }
-    if (seh.have_scopes) {
-        for (;;) {
-            uint32_t filter_rva = 0, target_rva = 0, tb = 0, te = 0;
-            if (!seh_scope_record(seh.scope_tbl, seh.scope_len, seh.control_rva,
-                                  seh.scope_idx, &filter_rva, &target_rva, &tb, &te))
-                break;
-            if (filter_rva != 0) {
-                seh.pending_target = target_rva;
-                seh.pending_begin = tb;
-                seh.pending_end = te;
-                uint64_t filt = st.exe_base + filter_rva;
-                if (prepare_upcall(f, filt, excp, seh.establisher, 0, 0,
-                                   CB_SEH_FILTER)) {
-                    serial_write("win32: seh filter call ");
-                    serial_write_hex(filt);
-                    serial_write("\n");
-                    return 1;
+    for (;;) {
+        if (seh.have_scopes) {
+            for (;;) {
+                uint32_t filter_rva = 0, target_rva = 0, tb = 0, te = 0;
+                if (!seh_scope_record(seh.scope_tbl, seh.scope_len, seh.control_rva,
+                                      seh.scope_idx, &filter_rva, &target_rva, &tb, &te))
+                    break;
+                if (filter_rva != 0) {
+                    seh.pending_target = target_rva;
+                    seh.pending_begin = tb;
+                    seh.pending_end = te;
+                    uint64_t filt = st.exe_base + filter_rva;
+                    if (prepare_upcall(f, filt, excp, seh.establisher, 0, 0,
+                                       CB_SEH_FILTER)) {
+                        seh.filter_outer = seh.disp_depth > 0;
+                        serial_write("win32: seh filter call ");
+                        serial_write_hex(filt);
+                        serial_write("\n");
+                        return 1;
+                    }
                 }
+                seh.scope_idx++;
             }
-            seh.scope_idx++;
         }
+        if (!seh_walk_outer())
+            break;
     }
     if (!seh.uef_done) {
         seh.uef_done = 1;
@@ -4910,6 +5423,38 @@ static int64_t seh_after_handler(struct syscall_frame *f, int kind,
         }
         seh.veh_idx++;
     } else if (kind == CB_SEH_FILTER) {
+        if (code == SEH_EXECUTE_HANDLER && seh.filter_outer) {
+            /* v0.1.709: caught in a caller frame. Unwind from the faulting
+             * frame up to the catching establisher with the kind 1 walk (it
+             * runs the __finally of every frame left behind), then land on
+             * the catching scope's JumpTarget in that frame. */
+            seh.unw_kind = 1;
+            seh.unw_frame = seh.establisher;
+            seh.unw_ip = st.exe_base + seh.pending_target;
+            seh.unw_val = 0;
+            seh.unw_rip = seh.frame.rip;
+            seh_regs_load(&seh.frame, seh.unw_regs);
+            seh.unw_rsp = seh.frame.user_rsp;
+            seh.unw_fin_ready = 0;
+            seh.unw_nfin = 0;
+            seh.unw_fin_i = 0;
+            seh.catch_pending = 1;
+            seh.catch_fin_ready = 0;
+            seh.catch_fin_i = 0;
+            seh.catch_nfin = 0;
+            seh.catch_control = seh.control_rva;
+            seh.catch_begin = seh.pending_begin;
+            seh.catch_end = seh.pending_end;
+            seh.catch_tbl = seh.scope_tbl;
+            seh.catch_len = seh.scope_len;
+            serial_write("win32: seh catch outer frame=");
+            serial_write_hex(seh.unw_frame);
+            serial_write(" target=");
+            serial_write_hex(seh.unw_ip);
+            serial_write("\n");
+            seh_unwind_step(f);
+            return (int64_t)f->rax;
+        }
         if (code == SEH_EXECUTE_HANDLER) {
             /* Nested __finally scopes inside the catching __except scope run
              * before its JumpTarget (v0.1.702). */
