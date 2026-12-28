@@ -656,12 +656,16 @@ def run(proc):
     wait_for(r"wincraft: inventory closed", 6, pos)
     time.sleep(0.3)
     # Look away from the chest we just used, then place the furnace.
-    # A right click that lands on an existing block opens its screen
-    # instead: close it and turn further before trying again.
-    m.move_rel(60, 140)   # look down at the ground, away from the chest
+    # First push the view straight down (a large downward move saturates the
+    # pitch clamp), then raise it in small steps on each retry: straight down
+    # the crosshair hits the cell at the player's feet, which refuses a solid
+    # block, and stepping up walks the crosshair along the ground ahead until
+    # a free cell is found. A right click that lands on an existing block
+    # opens its screen instead: close it and try the next angle.
+    m.move_rel(60, 200)   # saturate: straight down, away from the chest
     time.sleep(0.35)
     placed = False
-    for attempt in range(8):
+    for attempt in range(10):
         prev = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.6)
@@ -675,7 +679,7 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
-        m.move_rel(110, 24)
+        m.move_rel(45, -14)
         time.sleep(0.35)
     if placed:
         print("PASS: right click places the furnace")
@@ -963,15 +967,15 @@ def run(proc):
     else:
         fail("a fall in creative mode deals no damage (missing 'wincraft: creative fall ignored')")
     time.sleep(0.6)
-    # The view already points at the ground ahead (about 25 degrees down).
-    # Sweep the aim on each retry so the click never lands on the feet cell,
-    # the door placed earlier or an opened block, and hold long enough for a
-    # slow frame to see the button.
+    # Start from a known aim: a large downward move saturates the pitch
+    # clamp (straight down). That first cell is the player's feet, which
+    # refuses a solid block; each retry raises the view in a small step so
+    # the crosshair walks along the ground ahead until a free cell is found.
+    # Hold long enough for a slow frame to see the button.
+    m.move_rel(0, 200)
+    time.sleep(0.35)
     placed_c = False
-    for attempt in range(10):
-        if attempt:
-            m.move_rel(35, -22 if attempt < 5 else -8)
-            time.sleep(0.35)
+    for attempt in range(12):
         prev = len(log_text())
         m.qmp.button("right", True)
         time.sleep(0.6)
@@ -993,12 +997,14 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
+        m.move_rel(40, -14)
+        time.sleep(0.35)
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
         second_ok = False
-        for attempt in range(6):
+        for attempt in range(8):
             if attempt:
-                m.move_rel(25, -10)
+                m.move_rel(40, -14)
                 time.sleep(0.35)
             prev = len(log_text())
             m.qmp.button("right", True)
