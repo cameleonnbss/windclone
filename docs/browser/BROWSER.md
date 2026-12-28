@@ -340,7 +340,8 @@ persistants, formulaires POST, historique et favoris persistants dans
   fin de l'article) ; pas d'application complete de `display:grid` par
   libcss (la grille maison `grid-template-columns/rows/gap` marche pour les
   `<style>` de page, pas encore pour toutes les feuilles externes) ; pas de
-  `background-repeat`/`background-position` en %, polices web, `@import`, ni de media queries fines
+  polices web telechargees (`@font-face` est reconnu et compte seulement),
+  `@import`, ni de media queries fines
   (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
   au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.
 
@@ -369,3 +370,31 @@ persistants, formulaires POST, historique et favoris persistants dans
   elements bloc / cellules de tableau / enfants flex et grid seulement (pas
   les fragments en ligne). Capture non regeneree dans ce lot (pas de QEMU
   dans l'environnement de redaction).
+
+- 0.1.670 : finitions des images de fond (suite de l'issue #100).
+  `background-position` comprend les pourcentages (`50% 100%` = position du
+  point d'ancrage, formule `(boite - image) * pct / 100`) et les ancrages
+  avec decalage (`right 10px bottom 5px`, stockes dans `bg_ox`/`bg_oy`
+  ajoutes a l'ancre) ; le raccourci `background` passe par le meme
+  analyseur. `border-radius` rogne l'image de fond quand elle remplit la
+  boite (`stretch`, `cover`, mosaique) : le peintre `GI_IMG` limite chaque
+  ligne avec `gf_rr_span()` via `item.radius`. Image de fond sur un
+  fragment en ligne : `g_inline_node()` pose un rectangle de fond avant les
+  enfants puis le convertit en image sur la boite englobante des items emis
+  (les rectangles de couleur par mot sont sautes dans ce cas). Image de fond
+  sur les cellules de tableau : le chemin existant est complete (repli
+  transparent sans couleur, coins arrondis). Scripts etendus :
+  `tools/tests/edge-bgimage.py` (`.pct`, `.edge`, `.round`, `span.ibg`,
+  `td.cell` -> `bgimg=9`) et `tools/tests/edge-libcss.py` (`.pct`,
+  `.round`, `td.tcell` dans la feuille externe -> `bgimg=3`). Limites : un
+  fragment en ligne qui passe a la ligne peint un seul rectangle
+  englobant ; capture non regeneree (pas de QEMU dans l'environnement de
+  redaction).
+
+- `@font-face` telecharge (woff/ttf) : non fait, volontairement. Le
+  systeme n'a qu'un jeu de polices bitmap internes (`gf_fonts`) et le
+  peintre de texte sait seulement bliter ces bitmaps ; telecharger un
+  woff/ttf ne servirait a rien sans un rasteriseur d'outlines TrueType
+  (tables `cmap`, `glyf`/`CFF`, `hmtx`, mise a l'echelle et hinting),
+  soit un gros composant a part. `@font-face` reste donc reconnu et compte
+  (`fontface=N` dans le journal) sans telechargement.

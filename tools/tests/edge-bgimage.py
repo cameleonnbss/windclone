@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Images de fond CSS background-image: url(...) dans WindClone (lot 0.1.667).
+"""Images de fond CSS background-image: url(...) dans WindClone (lot 0.1.670).
 
     python3 tools/tests/edge-bgimage.py [iso]
 
@@ -8,11 +8,19 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py :
   - .banner : raccourci background:#ffffff url('/bg.png') no-repeat center ;
   - un style en ligne background:url(/bg.png) no-repeat ;
   - .fallback : couleur seule (le repli couleur doit rester correct) ;
-  - .tile : background-repeat:repeat + background-position:center (mosaique).
+  - .tile : background-repeat:repeat + background-position:center (mosaique) ;
+  - .pct : background-repeat:repeat + background-position:50% 100% (mosaique
+    en pourcentage) ;
+  - .edge : background-repeat:repeat + background-position:right 10px bottom 5px
+    (ancrages avec decalage) ;
+  - .round : border-radius:24px + background-size:cover (l'image est rognee
+    aux coins arrondis) ;
+  - span.ibg : image de fond sur un fragment en ligne ;
+  - td.cell : image de fond sur une cellule de tableau.
 Le meme fichier bg.png (32x32) est demande une seule fois et peint sur les
-quatre elements : attend le journal
+neuf elements : attend le journal
 `gfx: image ok 32x32 http://10.0.2.2:8080/bg.png` puis
-`browser: gfx modern ... bgimg=4`.
+`browser: gfx modern ... bgimg=9`.
 Capture reelle : captures/edge-bgimage.png ; journal /tmp/wc-edgebg.log.
 """
 import importlib.util
@@ -58,12 +66,31 @@ h1{font-size:18px;color:#0f172a}
 .fallback{width:180px;height:32px;margin-top:8px;background-color:#065f46;color:#ffffff}
 .tile{width:180px;height:40px;margin-top:8px;background-color:#ffffff;color:#111827;
   background-image:url("/bg.png");background-repeat:repeat;background-position:center}
+.pct{width:180px;height:40px;margin-top:8px;background-color:#ffffff;color:#111827;
+  background-image:url("/bg.png");background-repeat:repeat;background-position:50% 100%}
+.edge{width:180px;height:40px;margin-top:8px;background-color:#ffffff;color:#111827;
+  background-image:url("/bg.png");background-repeat:repeat;
+  background-position:right 10px bottom 5px}
+.round{width:96px;height:96px;margin-top:8px;border-radius:24px;overflow:hidden;
+  background-color:#0f6cbd;color:#ffffff;background-image:url("/bg.png");
+  background-size:cover}
+.ibg{background-color:#fde68a;color:#111827;background-image:url("/bg.png");
+  background-size:cover;border-radius:6px}
+table{border-collapse:collapse;margin-top:8px}
+td{width:120px;height:36px;padding:4px}
+td.cell{background-color:#dbeafe;color:#111827;background-image:url("/bg.png");
+  background-size:cover}
 </style></head><body><h1>Images de fond CSS</h1>
 <div class="hero">cover</div>
 <div class="banner">raccourci</div>
 <div class="fallback">couleur seule</div>
 <div style="width:120px;height:28px;margin-top:8px;background:url(/bg.png) no-repeat">inline</div>
 <div class="tile">mosaique</div>
+<div class="pct">50% 100%</div>
+<div class="edge">right 10px bottom 5px</div>
+<div class="round">coins</div>
+<p>texte <span class="ibg">fragment en ligne</span> texte</p>
+<table><tr><td class="cell">cellule</td><td>normale</td></tr></table>
 </body></html>"""
 
 
@@ -93,8 +120,8 @@ def main():
         _, m = qd._settings_wait_after(
             log, mark, r"browser: gfx modern .*bgimg=([1-9]\d*)", 30)
         n = int(m.group(1))
-        if n != 4:
-            raise SystemExit("edge-bgimage: expected 4 background images, got %d" % n)
+        if n != 9:
+            raise SystemExit("edge-bgimage: expected 9 background images, got %d" % n)
         time.sleep(0.8)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "edge-bgimage.png"))
