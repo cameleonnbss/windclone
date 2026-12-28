@@ -505,7 +505,7 @@ def main():
                 start=mark, what="GetFileSize/SetFilePointer/GetFileAttributesA")
         require(r"pe-win32: find ok move=ok mkdir=ok delete=ok", start=mark,
                 what="FindFirstFileA/MoveFileA/CreateDirectoryA/DeleteFileA")
-        require(r"pe-win32: cwd / temp=/tmp/ type=1", start=mark,
+        require(r"pe-win32: cwd / temp=/tmp/ type=2", start=mark,
                 what="GetCurrentDirectoryA/GetTempPathA/GetFileType")
         require(r"pe-win32: vmem ok local=ok tls=ok", start=mark,
                 what="VirtualAlloc/VirtualProtect/VirtualFree, LocalAlloc, TLS")
