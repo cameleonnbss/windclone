@@ -81,9 +81,13 @@ The 0.1.430 set (beta):
 | `parametres-son.png` | Settings > Son with the volume slider |
 | `parametres-son-muet.png` | Settings > Son with mute enabled |
 
-The real web set (0.1.656, scenario `realweb`, real pages over the
+The real web set (0.1.713, scenario `realweb`, real pages over the
 network, captured with the QEMU monitor; the browser window leaves the
-left 34 px rail in front of the page):
+left 34 px rail in front of the page; `web-wikipedia-sommaire.png` and
+`web-wikipedia-article.png` are still the 0.1.656 captures because the
+0.1.713 `realweb` run reports `wikipedia_scroll=0`: on this main base
+(0.1.708+) the complete Wikipedia sheet puts the Vector menu first and
+the article lower, and the wheel does not reach the page):
 
 | File | Page |
 |---|---|
@@ -92,9 +96,9 @@ left 34 px rail in front of the page):
 | `web-youtube-accueil.png` | YouTube home: logo, search field, chips, real video thumbnails and titles |
 | `web-youtube-lecture.png` | YouTube watch page `dQw4w9WgXcQ`: real thumbnail, title, playback bar (`v` plays the stream) |
 | `web-wikipedia.png` | `fr.wikipedia.org/wiki/Windows_11` top: logo, search field, menu |
-| `web-wikipedia-sommaire.png` | Same page after a few wheel notches: infobox rows and styles from the Wikipedia `load.php` sheets (libcss) |
-| `web-wikipedia-article.png` | Same page further down: the article text with its blue links, spaces kept between inline words |
-| `navigateur-0.1.656-edgecss.png` | `edgecss` scenario: CSS grid (1fr auto 2fr, rows, gap), flex-wrap, sticky, fixed, shadows, `@media` and `@font-face` (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`) |
+| `web-wikipedia-sommaire.png` | (0.1.656) Same page after a few wheel notches: infobox rows and styles from the Wikipedia `load.php` sheets (libcss) |
+| `web-wikipedia-article.png` | (0.1.656) Same page further down: the article text with its blue links, spaces kept between inline words |
+| `navigateur-0.1.713-edgecss.png` | `edgecss` scenario (ISO 0.1.713): CSS grid (1fr auto 2fr, rows, gap), flex-wrap, sticky, fixed, shadows, `@media` and `@font-face` (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`, `css=libcss sheets=3 nodes=22 arena=283024`) |
 
 The Unix base set, regenerated at 0.1.502 with the `unixshots` scenario
 (captured from QEMU with the Windows cmd terminal still the default shell):
@@ -111,6 +115,7 @@ test accounts `bob` and `visiteur`. No user name from a real person is stored
 or shown.
 
 The captures come from a 1024x768 framebuffer with builds from 0.1.42x up
-to `0.1.502`. The Unix set is regenerated with
+to `0.1.713` (the browser capture set: 0.1.713; the Unix set: 0.1.502).
+The Unix set is regenerated with
 `python3 tools/qemu/qemu-desktop.py windclone.iso unixshots`. The source captures
 are kept in `captures/`.

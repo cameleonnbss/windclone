@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.681 (modele de boite par cote et `box-sizing`, coins carres en onglet, `display:grid` depuis les feuilles externes ; 0.1.676 bordures par cote peintes separement avec coins arrondis, fond des fragments en ligne par ligne, `@import` et media queries dans les feuilles externes ; 0.1.670 finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.711-0.1.713 (decodeurs SVG/GIF/BMP, plafonds d'image leves, DOM JavaScript 8 192 noeuds avec arene de chaines, `visibility:hidden`, telechargement et reconnaissance des polices web `@font-face`, resolution des `url()` par libcss) ; 0.1.681 (modele de boite par cote et `box-sizing`, coins carres en onglet, `display:grid` depuis les feuilles externes ; 0.1.676 bordures par cote peintes separement avec coins arrondis, fond des fragments en ligne par ligne, `@import` et media queries dans les feuilles externes ; 0.1.670 finition des images de fond : positions en % et ancrages decales, fragments en ligne, cellules, coins arrondis rognants ; 0.1.669 passerelle libcss : min-height, z-index, list-style-type, font-family monospace, bordures par cote, overflow-y ; 0.1.667 images de fond CSS ; 0.1.656 libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -123,10 +123,15 @@ Mise a jour : lot 0.1.681 (modele de boite par cote et `box-sizing`, coins carre
 
 ## Memoire du navigateur : DOM, scripts et tampons
 
-- DOM JavaScript (`src/browser/browser_js.c`) : `JS_NODE_MAX` 1 024 -> 4 096
-  noeuds. `struct js_node` met `attrs[200]` et `text[512]` dans une union
-  (`u.attrs`/`u.text`) : 688 octets par noeud, 2,8 Mio pour tout le DOM.
-  `JS_TEXT_MAX` 768 -> 512 borne le texte d'un noeud.
+- DOM JavaScript (`src/browser/browser_js.c`) : `JS_NODE_MAX` 4 096 -> 8 192
+  noeuds (Wikipedia en demande pres de 6 900). Les attributs (`attrs[200]`)
+  et le texte (`text[512]`) ne sont plus une union dans chaque noeud : une
+  arene partagee `js_str` de 1,125 Mio (1 152 Kio) garde les chaines, le
+  noeud ne porte qu'un offset de 4 octets. `struct js_node` passe de 688 a
+  180 octets ; `jstr()`, `jstr_set_n()`, `jstr_append_n()` et `jstr_copy()`
+  gerent l'arene (allocateur bump sans retour, remise a zero a chaque page
+  dans `br_js_run_page()`). Les bornes par chaine restent `JS_ATTR_MAX` 200
+  et `JS_TEXT_MAX` 512 (768 avant 0.1.655).
 - `parse_attrs` saute une valeur citee plus longue que `val[256]` jusqu'au
   guillemet fermant (avant, l'index restait sur le `>` suivant et la boucle
   externe tournait sans fin sur les attributs `data-mw` de Wikipedia, > 1 Kio).
@@ -135,9 +140,10 @@ Mise a jour : lot 0.1.681 (modele de boite par cote et `box-sizing`, coins carre
   `JS_MODULE_LIMIT` 2 Mio pour les modules ES ; `JS_XFORM_MAX` 2 Mio pour
   la transformation async/await (au-dela le source brut est compile) ;
   `DUK_HEAP_BYTES` (`src/browser/duk_port.c`) 8 -> 4 Mio.
-- Bilan : dec 64 554 110 octets avec 4 096 noeuds, 7 Mio de script et WebP,
-  contre 66 372 166 avant le lot (base libcss). `size build/browser` reste
-  le controle de la limite noyau (pages image <= ~16 260).
+- Bilan (0.1.713) : dec 66 520 302 octets (texte 2 473 302, donnees
+  44 912, bss 64 002 088), soit 16 370 pages image+TLS+pile de 128 pages
+  pour 16 392 autorisees (22 pages de marge). `size build/browser` reste le
+  controle de la limite noyau.
 
 ## Images : WebP (simplewebp)
 
@@ -150,10 +156,10 @@ Mise a jour : lot 0.1.681 (modele de boite par cote et `box-sizing`, coins carre
   en freestanding, petites fonctions privees `swebp_memcpy`/`memset`/
   `memcmp`/`abs`) et `SIMPLEWEBP_NO_DEFAULT_ALLOC` (l'allocateur par defaut
   sans `malloc` renvoie NULL). `webp_decode()` utilise une arene bump
-  statique de 2 Mio, alloue le RGB24 temporaire dedans, puis recopie ou
+  statique de 3 Mio, alloue le RGB24 temporaire dedans, puis recopie ou
   reduit par echantillonnage au plus proche dans `out` en respectant le
   ratio et `maxw` x `maxh` (comme `png_decode`). Une image source plus
-  grande que ~1600x1200 ou dont l'arene depasse 2 Mio est refusee
+  grande que ~1600x1200 ou dont l'arene depasse 3 Mio est refusee
   (`JPEG_ERR_BIG`).
 - Branchement : `jpeg_decode_ex()` (`src/user/jpeg.h`) detecte `RIFF....WEBP`
   et appelle `webp_decode()` ; l'inclusion de `webp.h` est conditionnee par
@@ -161,10 +167,34 @@ Mise a jour : lot 0.1.681 (modele de boite par cote et `box-sizing`, coins carre
   pas dupliquer les symboles simplewebp dans `desktop.c`/`photowin.c` ni
   ajouter l'arene aux autres binaires. `gfx_img_load()` passe par
   `jpeg_decode_ex()`, donc les `<img>` WebP des pages sont decodes (limite
-  de telechargement d'image : 64 Kio, `g_img_file`).
+  de telechargement d'image : 256 Kio, `g_img_file` et `BR_IMG_FILE_MAX`).
 - Preuves : hote `/tmp/wtest` sur `win11.webp` 330x206 -> 330x206, PSNR
   41,48 dB contre ffmpeg, arene 627 872 octets ; QEMU (build 0.1.647) sur Wikipedia :
   `gfx: image ok 86x54 https://thumb.wikimedia.org/...Windows11abstract.webp...`.
+
+## Images : SVG, GIF et BMP (0.1.711)
+
+- `src/user/gif.h` : decodeur GIF87a/89a (LZW, table de couleurs locale ou
+  globale, transparence, entrelacement), premiere image en RGB24.
+- `src/user/bmp.h` : decodeur BMP 24/32 bits `BI_RGB` (lignes bottom-up,
+  padding 4 octets, canal alpha ignore).
+- `src/user/svg.h` : rasteriseur fixed-point 16.16 du sous-ensemble statique
+  des logos et icones (viewBox/width/height, `<g>` matrix/translate/scale/
+  rotate, chemins M/L/H/V/C/S/Q/T/A/Z, rect arrondi, circle, ellipse,
+  polyline, polygon, line, remplissages solides, opacites, evenodd, couleurs
+  nommees/#hex/rgb(), degrades lineaires/radiaux approches par l'arret
+  median, 4 sous-lignes par pixel, composition sur blanc).
+- Branchement : `JPEG_WITH_IMAGES` (defini dans `src/browser/browser.c`)
+  inclut les trois en-tetes dans `jpeg.h` ; `jpeg_decode_ex()` detecte
+  `GIF87a/89a`, `BM` et `<svg` (apres BOM et espaces) avant le chemin JPEG.
+  Les gros logos et vignettes tiennent dans `BR_IMG_FILE_MAX` 256 Kio ;
+  `webp_arena` fait 3 Mio (images au-dela de 480x300 acceptees) et une page
+  charge jusqu'a 24 images (`g_img_loads`, `browser_gfx_ui.c`).
+- Preuve : page locale de test (miroir `wcweb.py`) sur le banc local :
+  `gfx: image ok 119x18 /wordmark.svg`, `120x13 /tagline.svg`,
+  `36x36 /wikimedia.svg`, `25x25 /mediawiki.svg`, `200x36 /win11.svg`,
+  `72x48 /t.gif` puis `120x80`, `72x43 /t.bmp` ; `gfx: font ok ttf 124
+  /font.ttf`.
 
 ## Recherche Google sans JavaScript
 
@@ -225,10 +255,13 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   std::unordered_map, etc.) absente du userland freestanding.
 - libdom/hubbub (MIT, NetSurf) ne sont pas portes : le DOM vient de
   gumbo-parser et du pool `gd[]`.
-- WebP : simplewebp ne decode que VP8/VP8L (pas de GIF/SVG/BMP/AVIF) ; les
-  images WebP source de plus de ~480x300 sont refusees par l'arene de 2 Mio,
-  et les telechargements d'images sont plafonnes a 64 Kio.
-- DOM JavaScript : 4 096 noeuds, `parse_attrs` tronque une valeur a 255
+- Images : SVG limite au sous-ensemble statique de `src/user/svg.h` (pas de
+  `<text>`, `clipPath`, filtres ni CSS interne), GIF premiere image
+  seulement, pas d'AVIF. WebP : simplewebp ne decode que VP8/VP8L ; l'arene
+  de 3 Mio refuse les sources au-dela d'environ 1600x1200 et les
+  telechargements d'images sont plafonnes a 256 Kio.
+- DOM JavaScript : 8 192 noeuds, arene de chaines de 1,125 Mio (au-dela les
+  chaines nouvelles sont vides), `parse_attrs` tronque une valeur a 255
   octets et `JS_TEXT_MAX` a 512 octets ; libcss selectionne 1 024 elements.
 - CSS : la grille maison (`display:grid`, `grid-template-columns` avec
   `repeat(N, 1fr)`, `grid-column: span N`, `gap`/`row-gap`/`column-gap`,
@@ -240,11 +273,11 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   612 px.
 - libcss ne fournit ni layout ni peinture : la mise en page et la peinture
   restent maison (flex/grid/transform/gradient/shadow/animations), avec
-  libcss pour la cascade et les proprietes standard. La resolution d'URL
-  relative dans libcss (`resolve`) renvoie CSS_INVALID : libcss ne charge
-  ni `@import` ni `url()` ; c'est le parseur maison qui telecharge les
-  `@import` et evalue les media queries (voir plus bas), et seuls les
-  1 024 premiers elements sont selectionnes par libcss par rendu.
+  libcss pour la cascade et les proprietes standard. `lc_resolve()` resout
+  maintenant les `url()` relatives (0.1.713) ; libcss ne charge toujours pas
+  `@import` lui-meme : c'est le parseur maison qui telecharge les `@import`
+  et evalue les media queries (voir plus bas), et seuls les 1 024 premiers
+  elements sont selectionnes par libcss par rendu.
 
 ## Images de fond CSS (`background-image`)
 
@@ -303,9 +336,10 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   padding restent ceux du texte.
 - Limites : pas de `data:`/`about:`, elements bloc / fragments en ligne /
   cellules de tableau / enfants flex et grid uniquement ; `@font-face`
-  reconnu et compte (`fontface=N`) mais aucun telechargement ni
-  rasterisation d'outline TrueType/WOFF (le systeme n'a que des polices
-  bitmap internes `gf_fonts`).
+  est reconnu et compte (`fontface=N`), telecharge et identifie par
+  `gfx_pump_fonts()` (0.1.713, journal `gfx: font ok ttf|otf|woff|woff2
+  <octets> <url>`) mais aucune rasterisation d'outline n'est faite (le
+  systeme n'a que des polices bitmap internes `gf_fonts`).
 
 ## Bordures par cote (0.1.676)
 
@@ -423,9 +457,8 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
 - Limites : un fragment en ligne qui passe a la ligne peint un seul
   rectangle englobant (pas un par ligne), pas de `data:`/`about:`, elements
   bloc / fragments en ligne / cellules de tableau / enfants flex et grid
-  uniquement ; `@font-face` reconnu et compte (`fontface=N`) mais aucun
-  telechargement ni rasterisation d'outline TrueType/WOFF (le systeme n'a
-  que des polices bitmap internes `gf_fonts`).
+  uniquement ; `@font-face` est reconnu, telecharge et identifie (voir
+  `gfx_pump_fonts()`), glyphes bitmap internes `gf_fonts` seulement.
 - Limites : pas de repetition (mosaique), pas de `background-position`
   fine, image non rogree aux coins arrondis, pas de `data:`/`about:`,
   elements bloc / cellules de tableau / enfants flex et grid uniquement.
@@ -535,4 +568,18 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   toujours refusee laisse la dimension en `auto`. Compteur `calc=N`
   inchange (boites avec `width_cpx`/`height_cpx`, expression differee,
   marge ou padding en %). Journal : `... calc=C dense=D`.
+
+## `visibility:hidden` (0.1.713)
+
+- `struct g_style` porte `vis_hidden`. `g_apply_decl()` lit `visibility`
+  (retiree de la liste des proprietes ignorees) : tout sauf `visible` pose
+  `vis_hidden = 1`. `g_style_inherit()` recopie le drapeau du parent, donc
+  un conteneur masque masque son sous-arbre.
+- Le bridge libcss (`g_lcss_apply`) lit `css_computed_visibility()` :
+  `HIDDEN`/`COLLAPSE` posent `vis_hidden = 1`, `VISIBLE` le remet a 0
+  (un enfant qui se declare visible reapparait).
+- `g_style_for()` force `display = GD_NONE` quand `vis_hidden` est pose :
+  le noeud ne reserve plus de place, ne peint rien et ne cree pas de zone
+  cliquable, comme un element `display:none` (les enfants `visibility:
+  visible` d'un parent masque ne s'affichent pas).
 

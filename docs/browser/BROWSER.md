@@ -615,3 +615,71 @@ persistants, formulaires POST, historique et favoris persistants dans
     `captures/edge-libcss.png` non regeneree (pas de QEMU dans
     l'environnement de redaction).
 
+
+- 0.1.711 : decodeurs SVG, GIF et BMP et images plus grandes.
+  - `src/user/gif.h` (LZW, palette locale/globale, transparence,
+    entrelacement, premiere image), `src/user/bmp.h` (24/32 bits `BI_RGB`)
+    et `src/user/svg.h` (sous-ensemble statique fixed-point 16.16 : viewBox,
+    `<g>` matrix/translate/scale/rotate, chemins M/L/H/V/C/S/Q/T/A/Z, rect
+    arrondi, circle, ellipse, polyline, polygon, line, remplissages,
+    opacites, evenodd, degrades approximants) branches dans
+    `jpeg_decode_ex()` derriere `JPEG_WITH_IMAGES`
+    (`src/browser/browser.c`). Les logos Wikipedia (Wikimedia, MediaWiki,
+    wordmark, tagline) ne tombent plus en carre blanc.
+  - Plafonds d'image leves : `BR_IMG_FILE_MAX` 64 -> 256 Kio, `WEBP_ARENA`
+    2 -> 3 Mio (les WebP au-dela de 480x300 se decodent) et 24 images
+    chargees par page au lieu de 12 (`g_img_loads`, `browser_gfx_ui.c`).
+
+- 0.1.712 : DOM JavaScript de 8 192 noeuds avec arene de chaines.
+  - `JS_NODE_MAX` 4 096 -> 8 192 noeuds (Wikipedia en demande pres de
+    6 900 : le HTML n'est plus tronque et les scripts voient la fin de
+    l'article).
+  - `struct js_node` : `attrs[200]`/`text[512]` ne sont plus une union de
+    512 octets par noeud mais un offset de 4 octets dans une arene partagee
+    `js_str` de 1,125 Mio (`jstr`, `jstr_set_n`, `jstr_append_n`,
+    `jstr_copy`, remise a zero a chaque page). Le noeud passe de 688 a
+    180 octets ; les bornes par chaine restent `JS_ATTR_MAX` 200 et
+    `JS_TEXT_MAX` 512.
+  - Binaire `browser` : dec 66 520 302 octets (texte 2 473 302, donnees
+    44 912, bss 64 002 088) apres les ajouts CSS de 0.1.713, soit 16 370
+    pages image+TLS+pile pour 16 392 autorisees : le DOM double sans
+    depasser le plafond ELF de 64 Mio.
+
+- 0.1.713 : polices web, `visibility:hidden` et `url()` libcss.
+  - `@font-face` : `GFONTFACE_MAX` 8 familles gardees dans `g_fontfaces`
+    (famille, URL) par `g_css_fontface_parse()` ; `gfx_pump_fonts()`
+    (appelee dans la boucle de `browser.c` apres `gfx_pump_css()`) telecharge
+    le fichier et reconnait TTF/OTF/WOFF/WOFF2 (journal `gfx: font ok
+    ttf 124 /font.ttf`). Les glyphes restent ceux des polices bitmap
+    integrees.
+  - `visibility:hidden/collapse` : `g_style.vis_hidden` herite, branche
+    `visibility` dans `g_apply_decl()`, bridge `css_computed_visibility()`
+    dans libcss ; `g_style_for()` passe le noeud en `display:none`. Les
+    menus deroulants Wikipedia (Vector 2022) ne s'affichent plus.
+  - `lc_resolve()` (`browser_libcss.inc`) resout les `url()` relatives
+    (absolues http(s)/data/about gardees, `lwc_intern_string`) au lieu de
+    renvoyer `CSS_INVALID`.
+  - La grille sur toutes les feuilles externes, `background-image` et
+    `@import` etaient deja sur main (0.1.666-0.704) et restent en place.
+  - Preuves (ISO 0.1.713, QEMU) : `edgecss` vert (`flex=1/6 grid=1/6
+    media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`, `css=libcss sheets=3
+    nodes=22 arena=283024`), `browserjs` vert (`scripts=3 ok=2 erreurs=1`,
+    DOM mute visible, XHR local, script externe port 8081, async fetch, gzip
+    600K, deflate), `tabs`, `dlprogress`, `edgenav` verts, `youtubeplay`
+    vert (flux complet, `vidplay: stream final`), `realweb` vert (GitHub,
+    Google -> DuckDuckGo, YouTube, lecture video, Wikipedia).
+
+- Ce qui reste : polices web reconnues et telechargees mais pas rasterisees
+  (glyphes bitmap integres, WOFF/WOFF2 non decompresses) ; `visibility:hidden`
+  traite comme `display:none` (un enfant `visibility:visible` sous un parent
+  masque ne reapparait pas) ; libcss selectionne les 1 024 premiers elements
+  (repli sur le parseur maison au-dela) ; la feuille Vector 2022 de Wikipedia
+  reste dense dans la fenetre de 612 px (media queries fines) ; SVG limite au
+  sous-ensemble statique (pas de `<text>`, clipPath, filtres ni CSS interne) ;
+  GIF premiere image seulement ; pas d'AVIF ; transforms au-dela de 2 Mio et
+  scripts au-dela de 7 Mio limites. Sur Wikipedia (main 0.1.708+), le rendu
+  avec la feuille complete `load.php` place le menu Vector 2022 sur le premier
+  ecran et le reste du document plus bas : dans `realweb`, la molette
+  n'atteint pas la page (`wikipedia_scroll=0`) et les captures
+  `web-wikipedia-sommaire.png` / `web-wikipedia-article.png` restent celles
+  de 0.1.656.
