@@ -62,6 +62,8 @@
 
 #define SHELL_ROWS 17
 #define SHELL_COLS 62
+#define SHELL_ROWS_MAX 32   /* live grid capacity; a taller window shows more rows */
+#define TERM_HIST_MAX  400  /* scrollback rows kept per terminal tab (issue #84)  */
 #define SHELL_CWD_MAX 72
 
 void panic(const char *why);
@@ -111,8 +113,10 @@ static int  ps_mode;
  * windows and one terminal, and a uint32 per cell would cost more RAM than the
  * text itself while a program can only ever name one of eight inks anyway. */
 struct surface {
-    char    rows[SHELL_ROWS][SHELL_COLS + 1];
-    uint8_t attr[SHELL_ROWS][SHELL_COLS];
+    char    rows[SHELL_ROWS_MAX][SHELL_COLS + 1];
+    uint8_t attr[SHELL_ROWS_MAX][SHELL_COLS];
+    int     grid_rows;                  /* live rows actually shown (0 = 17) */
+    int     grid_cols;                  /* logical cols, always SHELL_COLS    */
     int     next_row;                   /* where the next line goes        */
     char    pending[SHELL_COLS + 1];     /* the line still being assembled  */
     uint8_t pending_attr[SHELL_COLS];
@@ -128,6 +132,17 @@ struct surface {
                                           * first byte would claim a pen move
                                           * that has not happened. */
     int     dirty;                       /* this surface changed since paint */
+
+    /* --- scrollback ring (issue #84, terminal surfaces only: sb_on) ---
+     * Each time a row leaves the top of the live grid it lands here, so the
+     * terminal keeps several hundred lines above the screen. A launched
+     * program's surface leaves sb_on at 0 and never allocates the ring. */
+    char    (*sb_rows)[SHELL_COLS + 1];
+    uint8_t (*sb_attr)[SHELL_COLS];
+    int     sb_n;                        /* rows kept, <= TERM_HIST_MAX      */
+    int     sb_head;                     /* next ring slot to write          */
+    int     sb_view;                     /* rows scrolled up from the live grid */
+    int     sb_on;                       /* 1 = this surface keeps history   */
 
     /* --- a decoded picture, owned by the kernel ----------------------
      * See RASTER_ESC above. These are NULL/zero for every surface that never
@@ -154,6 +169,69 @@ struct surface {
 };
 
 static struct surface term;           /* the shell's own window (active tab) */
+
+/* --- scrollback helpers ------------------------------------------------ */
+static void surf_sb_free(struct surface *s)
+{
+    if (s->sb_rows != NULL) { kfree(s->sb_rows); s->sb_rows = NULL; }
+    if (s->sb_attr != NULL) { kfree(s->sb_attr); s->sb_attr = NULL; }
+    s->sb_n = 0;
+    s->sb_head = 0;
+    s->sb_view = 0;
+}
+
+static void surf_sb_enable(struct surface *s)
+{
+    s->sb_on = 1;
+    s->sb_n = 0;
+    s->sb_head = 0;
+    s->sb_view = 0;
+    s->grid_rows = SHELL_ROWS;
+    s->grid_cols = SHELL_COLS;
+}
+
+static int surf_sb_alloc(struct surface *s)
+{
+    if (!s->sb_on)
+        return 0;
+    if (s->sb_rows != NULL)
+        return 1;
+    s->sb_rows = kmalloc((size_t)TERM_HIST_MAX * (SHELL_COLS + 1));
+    s->sb_attr = kmalloc((size_t)TERM_HIST_MAX * SHELL_COLS);
+    if (s->sb_rows == NULL || s->sb_attr == NULL) {
+        if (s->sb_rows != NULL) { kfree(s->sb_rows); s->sb_rows = NULL; }
+        if (s->sb_attr != NULL) { kfree(s->sb_attr); s->sb_attr = NULL; }
+        s->sb_on = 0;
+        return 0;
+    }
+    return 1;
+}
+
+static void surf_sb_push(struct surface *s, const char *row, const uint8_t *attrs)
+{
+    if (!surf_sb_alloc(s))
+        return;
+    int slot = s->sb_head;
+    int c = 0;
+    for (; c < SHELL_COLS && row[c] != '\0'; c++)
+        s->sb_rows[slot][c] = row[c];
+    for (; c < SHELL_COLS; c++)
+        s->sb_rows[slot][c] = '\0';
+    s->sb_rows[slot][SHELL_COLS] = '\0';
+    memcpy(s->sb_attr[slot], attrs, SHELL_COLS);
+    s->sb_head = (s->sb_head + 1) % TERM_HIST_MAX;
+    if (s->sb_n < TERM_HIST_MAX)
+        s->sb_n++;
+}
+
+/* Row `idx` of the scrollback, 0 = the oldest row kept. */
+static const char *surf_sb_row(const struct surface *s, int idx, const uint8_t **attr)
+{
+    int slot = (s->sb_head - s->sb_n + idx + TERM_HIST_MAX * 2) % TERM_HIST_MAX;
+    if (attr != NULL)
+        *attr = s->sb_attr[slot];
+    return s->sb_rows[slot];
+}
 
 /* Windows Terminal tabs (0.1.604): up to four tabs, each with its own
  * scrollback grid, title and profile. `term` is always the live, active tab;
@@ -198,19 +276,31 @@ void shell_term_select_all(void);
  * grid origin recorded when the drag starts. */
 static int sel_active, sel_drag, sel_r0, sel_c0, sel_r1, sel_c1, sel_gx, sel_gy;
 static int sel_was_down;
+static int sel_all;            /* "Tout selectionner": whole scrollback + grid */
+/* Cursor blink (issue #84): the block flips every 500 ms (timer runs at 100 Hz). */
+static int cursor_blink_phase = 1;
+static int blink_dirty;
+static int cursor_blink_on(void)
+{
+    return (int)((timer_ticks() / 50) & 1) == 0;
+}
 static void sel_cell(int mx, int my, int *r, int *c)
 {
+    int rows = term.grid_rows > 0 ? term.grid_rows : SHELL_ROWS;
     int rr = (my - sel_gy) / LINE_H;
     int cc = (mx - sel_gx) / GLYPH_W;
     if (rr < 0) rr = 0;
-    if (rr >= SHELL_ROWS) rr = SHELL_ROWS - 1;
+    if (rr >= rows) rr = rows - 1;
     if (cc < 0) cc = 0;
     if (cc >= SHELL_COLS) cc = SHELL_COLS - 1;
     *r = rr; *c = cc;
 }
 void shell_sel_begin(int mx, int my, int gx, int gy)
 {
+    if (term.sb_view > 0)
+        return;                 /* selection applies to the live screen only */
     sel_gx = gx; sel_gy = gy;
+    sel_all = 0;
     sel_active = 1; sel_drag = 0;
     sel_cell(mx, my, &sel_r0, &sel_c0);
     sel_r1 = sel_r0; sel_c1 = sel_c0;
@@ -233,20 +323,34 @@ void shell_sel_tick(int down, int mx, int my)
 static int shell_sel_copy(void)
 {
     if (!sel_active || !sel_drag) return 0;
-    int ar = sel_r0, ac = sel_c0, br = sel_r1, bc = sel_c1;
-    if (ar > br || (ar == br && ac > bc)) {
-        int tr = ar; ar = br; br = tr;
-        int tc = ac; ac = bc; bc = tc;
-    }
     int n = 0;
-    for (int r = ar; r <= br && n < 2047; r++) {
-        int cs = (r == ar) ? ac : 0, ce = (r == br) ? bc : SHELL_COLS - 1;
-        int len = 0;
-        while (len < SHELL_COLS && term.rows[r][len] != '\0') len++;
-        if (ce >= len) ce = len - 1;
-        for (int c = cs; c <= ce && n < 2047; c++)
-            wc_clip[n++] = term.rows[r][c];
-        if (r < br && n < 2047) wc_clip[n++] = '\n';
+    if (sel_all) {
+        int total = term.sb_n + (term.grid_rows > 0 ? term.grid_rows : SHELL_ROWS);
+        for (int idx = 0; idx < total && n < 2047; idx++) {
+            const char *src = (idx < term.sb_n) ? surf_sb_row(&term, idx, NULL)
+                                                : term.rows[idx - term.sb_n];
+            int len = 0;
+            while (len < SHELL_COLS && src[len] != '\0') len++;
+            if (len == 0) continue;
+            for (int c = 0; c < len && n < 2047; c++)
+                wc_clip[n++] = src[c];
+            if (n < 2047) wc_clip[n++] = '\n';
+        }
+    } else {
+        int ar = sel_r0, ac = sel_c0, br = sel_r1, bc = sel_c1;
+        if (ar > br || (ar == br && ac > bc)) {
+            int tr = ar; ar = br; br = tr;
+            int tc = ac; ac = bc; bc = tc;
+        }
+        for (int r = ar; r <= br && n < 2047; r++) {
+            int cs = (r == ar) ? ac : 0, ce = (r == br) ? bc : SHELL_COLS - 1;
+            int len = 0;
+            while (len < SHELL_COLS && term.rows[r][len] != '\0') len++;
+            if (ce >= len) ce = len - 1;
+            for (int c = cs; c <= ce && n < 2047; c++)
+                wc_clip[n++] = term.rows[r][c];
+            if (r < br && n < 2047) wc_clip[n++] = '\n';
+        }
     }
     while (n > 0 && (wc_clip[n - 1] == ' ' || wc_clip[n - 1] == '\n')) n--;
     wc_clip[n] = '\0';
@@ -256,8 +360,42 @@ static int shell_sel_copy(void)
     serial_write_dec((uint64_t)n);
     serial_write(" bytes\n");
     sel_active = 0; sel_drag = 0;
+    sel_all = 0;
     term.dirty = 1;
     return n;
+}
+
+/* --- scrollback view (issue #84) ---------------------------------------
+ * sb_view is the number of rows the screen is scrolled up from the live
+ * grid. 0 is the live view with the prompt; anything above shows older rows,
+ * with a badge in place of the prompt. Any typed key returns to the live
+ * view. */
+static void term_view_set(int v)
+{
+    if (v < 0) v = 0;
+    if (v > term.sb_n) v = term.sb_n;
+    if (v == term.sb_view) {
+        term.dirty = 1;
+        return;
+    }
+    term.sb_view = v;
+    sel_active = 0; sel_drag = 0; sel_all = 0;
+    term.dirty = 1;
+    serial_write("shell: scrollback view ");
+    serial_write_dec((uint64_t)v);
+    serial_write("/");
+    serial_write_dec((uint64_t)term.sb_n);
+    serial_write("\n");
+}
+
+void shell_term_wheel(int delta)
+{
+    term_view_set(term.sb_view + delta * 3);
+}
+
+void shell_term_scroll_page(int dir)
+{
+    term_view_set(term.sb_view + (dir > 0 ? 12 : -12));
 }
 
 
@@ -310,11 +448,30 @@ static int  hist_pos = -1;        /* which one is on screen, -1 = none */
 static char hist_draft[SHELL_COLS + 1];
 
 /* The extended-key parser's state, one keypress at a time: 0 typing, 1 after
- * ESC, 2 after ESC [, 3 after ESC [ 3, 4 after ESC [ 5 or 6. A sequence can
- * arrive one byte per IRQ, so this cannot live inside shell_key(). */
+ * ESC, 2 inside ESC [ (parameters are collected until the final byte). A
+ * sequence can arrive one byte per IRQ, so this cannot live inside
+ * shell_key(). Parameters carry the xterm modifier (ESC [ 5 ; 2 ~ is
+ * Shift+Page Up), see wc_keys.rs. */
 static int  esc_state;
+static char csi_buf[16];
+static int  csi_len;
 
 /* --- surface helpers -------------------------------------------------- */
+
+/* One row leaves the top of a live grid: into the ring first, then gone. */
+static void surf_scroll(struct surface *s)
+{
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    if (s->sb_on)
+        surf_sb_push(s, s->rows[0], s->attr[0]);
+    if (rows > 1) {
+        memmove(s->rows[0], s->rows[1], (size_t)(rows - 1) * sizeof s->rows[0]);
+        memmove(s->attr[0], s->attr[1], (size_t)(rows - 1) * sizeof s->attr[0]);
+    }
+    memset(s->rows[rows - 1], 0, sizeof s->rows[rows - 1]);
+    memset(s->attr[rows - 1], 0, sizeof s->attr[rows - 1]);
+    s->next_row = rows - 1;
+}
 
 static void surf_clear(struct surface *s)
 {
@@ -335,30 +492,18 @@ static void surf_clear(struct surface *s)
     s->rstage = s->rhn = s->rpixn = s->rwide = 0;
     s->saw_image = 0;
 
-    for (int r = 0; r < SHELL_ROWS; r++) {
+    for (int r = 0; r < SHELL_ROWS_MAX; r++) {
         memset(s->rows[r], 0, sizeof s->rows[r]);
         memset(s->attr[r], 0, sizeof s->attr[r]);
     }
     s->next_row = 0;
     s->pending_len = 0;
+    s->sb_view = 0;
     /* The pen is deliberately not reset: a form feed says "this is a screen",
      * not "start over in green". A program that paints a frame sets its own
      * colours row by row, and a pen that survives the clear is the simpler
      * contract to write a frame against. */
     s->dirty = 1;
-}
-
-static void surf_scroll(struct surface *s)
-{
-    /* One block move instead of one copy per row: the grid rows are
-     * contiguous, so scrolling 17 rows is two memmove calls. */
-    memmove(s->rows[0], s->rows[1],
-            (SHELL_ROWS - 1) * (SHELL_COLS + 1));
-    memmove(s->attr[0], s->attr[1],
-            (SHELL_ROWS - 1) * SHELL_COLS);
-    memset(s->rows[SHELL_ROWS - 1], 0, SHELL_COLS + 1);
-    memset(s->attr[SHELL_ROWS - 1], 0, SHELL_COLS);
-    s->next_row = SHELL_ROWS - 1;
 }
 
 /* The 5x7 font has no lowercase: fold on the way into the grid so the
@@ -374,16 +519,28 @@ static char upper(char c)
  * than a second writer to keep in sync. */
 static void surf_row(struct surface *s, const char *str, const uint8_t *attrs)
 {
-    if (s->next_row >= SHELL_ROWS)
-        surf_scroll(s);
-
-    int c = 0;
-    for (; str[c] != '\0' && c < SHELL_COLS; c++) {
-        s->rows[s->next_row][c] = upper(str[c]);
-        s->attr[s->next_row][c] = attrs ? attrs[c] : 0;
-    }
-    s->rows[s->next_row][c] = '\0';
-    s->next_row++;
+    /* Auto-wrap (issue #84): a line longer than the grid wraps onto the next
+     * row instead of losing its tail. The wrapped flag is logged so a test
+     * can prove a real wrapped line reached the terminal. */
+    int cols = s->grid_cols > 0 ? s->grid_cols : SHELL_COLS;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
+    int n = 0;
+    while (str[n] != '\0') n++;
+    int off = 0;
+    do {
+        if (s->next_row >= rows)
+            surf_scroll(s);
+        int c = 0;
+        for (; off + c < n && c < cols; c++) {
+            s->rows[s->next_row][c] = upper(str[off + c]);
+            s->attr[s->next_row][c] = attrs ? attrs[off + c] : 0;
+        }
+        s->rows[s->next_row][c] = '\0';
+        s->next_row++;
+        off += c;
+        if (off < n && s->sb_on)
+            serial_write("shell: line wrapped\n");
+    } while (off < n);
     s->dirty = 1;
 }
 
@@ -574,6 +731,7 @@ static void term_split_reset(void)
 {
     if (!term_split_open) return;
     term = term_other;
+    memset(&term_other, 0, sizeof term_other);
     term_split_open = 0;
     term_split_left_active = 0;
     term_split_dragging = 0;
@@ -619,6 +777,7 @@ static void term_tab_new(int profile)
     term_bank[old] = term;
     int n = term_tab_count++;
     memset(&term, 0, sizeof term);
+    surf_sb_enable(&term);
     term_profiles[n] = profile;
     int t = 0;
     const char *ttl = term_profile_title(profile);
@@ -758,6 +917,7 @@ void shell_term_split_toggle(void)
     if (!term_split_open) {
         term_other = term;
         memset(&term, 0, sizeof term);
+        surf_sb_enable(&term);
         term_apply_profile(term_profiles[term_tab_active]);
         surf_clear(&term);
         term_banner(&term, term_profiles[term_tab_active]);
@@ -825,8 +985,10 @@ void shell_term_close_active(void)
     }
     int old = term_tab_active;
     int last = term_tab_count - 1;
+    surf_sb_free(&term);           /* the surface this tab drops */
     if (old < last) {
         term = term_bank[last];
+        memset(&term_bank[last], 0, sizeof term_bank[last]);
         memcpy(term_titles[old], term_titles[last], sizeof term_titles[old]);
         term_profiles[old] = term_profiles[last];
     } else {
@@ -861,19 +1023,27 @@ void shell_term_clear(void)
     serial_write("shell: term cleared\n");
 }
 
+/* Tout selectionner (issue #84): the whole buffer - scrollback rows first,
+ * then the live grid - is selected; Copier copies all of it. */
 void shell_term_select_all(void)
 {
     int last = 0, lastlen = 0;
-    for (int r = 0; r < SHELL_ROWS; r++) {
+    int rows = term.grid_rows > 0 ? term.grid_rows : SHELL_ROWS;
+    for (int r = 0; r < rows; r++) {
         int len = 0;
         while (len < SHELL_COLS && term.rows[r][len] != '\0') len++;
         if (len > 0) { last = r; lastlen = len; }
     }
+    if (term.sb_view > 0)
+        term_view_set(0);
     sel_r0 = 0; sel_c0 = 0;
     sel_r1 = last; sel_c1 = lastlen > 0 ? lastlen - 1 : 0;
+    sel_all = 1;
     sel_drag = 1; sel_active = 1; sel_was_down = 0;
     term.dirty = 1;
-    serial_write("shell: select all\n");
+    serial_write("shell: select all lines=");
+    serial_write_dec((uint64_t)(term.sb_n + rows));
+    serial_write("\n");
 }
 
 static int term_restore(void)
@@ -957,7 +1127,9 @@ static int term_restore(void)
     term_tab_active = 0;
     for (int i = 0; i < count; i++) {
         struct surface *s = (i == 0) ? &term : &term_bank[i];
+        surf_sb_free(s);
         surf_clear(s);
+        surf_sb_enable(s);
         term_banner(s, term_profiles[i]);
     }
     term_apply_profile(term_profiles[0]);
@@ -991,9 +1163,10 @@ static void surf_draw_ex(const struct surface *s, int x, int y,
      * frame on screen, so a video never tears or flickers. In a fullscreen
      * program (fill != 0) the frame is stretched over the whole body instead,
      * so F11 leaves no black margins around a fixed-size canvas. */
-    int yoff = 0;
+        int yoff = 0;
+    int rows = s->grid_rows > 0 ? s->grid_rows : SHELL_ROWS;
     int last_row = -1;
-    for (int r = 0; r < SHELL_ROWS; r++)
+    for (int r = 0; r < rows; r++)
         if (s->rows[r][0] != '\0')
             last_row = r;
     int text_h = (last_row + 1) * LINE_H + 4;
@@ -1038,38 +1211,62 @@ static void surf_draw_ex(const struct surface *s, int x, int y,
         }
     }
 
-    for (int r = 0; r < SHELL_ROWS; r++) {
-        if (s == &term && sel_active && sel_drag) {
+    for (int r = 0; r < rows; r++) {
+        const char *txt = s->rows[r];
+        const uint8_t *at = s->attr[r];
+        /* Scrolled terminal view: the screen shows an earlier window of the
+         * stream = scrollback rows first, then the live grid rows. The live
+         * view (sb_view == 0) keeps the old mapping exactly. */
+        if (s == &term && term.sb_view > 0) {
+            int idx = term.sb_n - term.sb_view + r;
+            if (idx < 0)
+                continue;
+            if (idx < term.sb_n) {
+                txt = surf_sb_row(&term, idx, &at);
+            } else if (idx < term.sb_n + rows) {
+                txt = s->rows[idx - term.sb_n];
+                at = s->attr[idx - term.sb_n];
+            } else {
+                continue;
+            }
+        }
+        if (s == &term && sel_active && sel_drag && (sel_all || term.sb_view == 0)) {
             int ar = sel_r0, ac = sel_c0, br = sel_r1, bc = sel_c1;
             if (ar > br || (ar == br && ac > bc)) {
                 int tr = ar; ar = br; br = tr;
                 int tc = ac; ac = bc; bc = tc;
             }
-            if (r >= ar && r <= br) {
+            if (sel_all) {
+                /* Tout selectionner: every non-empty live row is highlighted
+                 * whole (the scrollback rows are selected too, see copy). */
+                if (txt[0] != '\0')
+                    gfx_fill(x, y + yoff + r * LINE_H,
+                             SHELL_COLS * GLYPH_W, LINE_H, gfx_rgb(0x26, 0x4F, 0x78));
+            } else if (r >= ar && r <= br) {
                 int cs = (r == ar) ? ac : 0, ce = (r == br) ? bc : SHELL_COLS - 1;
                 if (ce >= cs)
                     gfx_fill(x + cs * GLYPH_W, y + yoff + r * LINE_H,
                              (ce - cs + 1) * GLYPH_W, LINE_H, gfx_rgb(0x26, 0x4F, 0x78));
             }
         }
-        if (s->rows[r][0] == '\0')
+        if (txt[0] == '\0')
             continue;
 
         int n = 0;
-        while (s->rows[r][n] != '\0' && n < SHELL_COLS)
+        while (txt[n] != '\0' && n < SHELL_COLS)
             n++;
 
         int c = 0;
         while (c < n) {
-            uint8_t a = s->attr[r][c];
+            uint8_t a = at[c];
             int start = c;
-            while (c < n && s->attr[r][c] == a)
+            while (c < n && at[c] == a)
                 c++;
 
             char run[SHELL_COLS + 1];
             int len = c - start;
             for (int i = 0; i < len; i++)
-                run[i] = s->rows[r][start + i];
+                run[i] = txt[start + i];
             run[len] = '\0';
 
             uint32_t ink = (a == 0) ? term_fg_color : color_ink[a];
@@ -2205,7 +2402,7 @@ static void surf_write(struct surface *s, const char *data, uint64_t len)
             surf_clear(s);
             continue;
         }
-        if (c == '\n' || s->pending_len >= SHELL_COLS) {
+        if (c == '\n' || s->pending_len >= (s->grid_cols > 0 ? s->grid_cols : SHELL_COLS)) {
             if (s->pending_len > 0) {
                 s->pending[s->pending_len] = '\0';
                 surf_row(s, s->pending, s->pending_attr);
@@ -15339,14 +15536,15 @@ static void execute(void)
 
     /* Echo the prompt line into the scrollback first, so history reads
      * like a transcript instead of a series of answers. */
-    char echo[SHELL_COLS + 6];
+    /* Room for prompt + a full input line so surf_row() can auto-wrap it. */
+    char echo[SHELL_COLS * 2 + 8];
     char prompt[40];
     shell_prompt_text(prompt, sizeof prompt);
     int n = 0;
     for (int i = 0; prompt[i] != '\0' && n < SHELL_COLS - 2; i++)
         echo[n++] = prompt[i];
     echo[n++] = ' ';
-    for (int i = 0; i < input_len && n < SHELL_COLS; i++)
+    for (int i = 0; i < input_len && n < SHELL_COLS * 2 - 2; i++)
         echo[n++] = input[i];
     echo[n] = '\0';
     put_line(echo);
@@ -15480,6 +15678,8 @@ void shell_set_user(const char *name)
 void shell_init(void)
 {
     surf_clear(&term);
+    surf_sb_enable(&term);
+    surf_sb_enable(&term_other);
     shell_cwd[0] = '\0';
     /* Utilisateur par defaut: compte des Reglages (modifiable). */
     const char *defu = settings_account_name();
@@ -15707,64 +15907,75 @@ void shell_key(int c)
     if (esc_state != 0) {
         int state = esc_state;
 
-        esc_state = 0;
         if (state == 1) {
-            if (c == '[')
+            esc_state = 0;
+            if (c == '[') {
                 esc_state = 2;
+                csi_len = 0;
+            }
             return;               /* a bare ESC is spent, not typed */
         }
         if (state == 2) {
-            switch (c) {
-            case 'A': hist_recall(1); break;              /* Up    */
-            case 'B': hist_recall(0); break;              /* Down  */
-            case 'C':
+            if ((c >= '0' && c <= '9') || c == ';') {
+                if (csi_len < 15)
+                    csi_buf[csi_len++] = (char)c;
+                return;
+            }
+            esc_state = 0;
+            csi_buf[csi_len] = '\0';
+            int num = 0, mod = 0, semi = 0;
+            for (int i = 0; i < csi_len; i++) {
+                if (csi_buf[i] == ';') { semi = 1; continue; }
+                if (!semi) num = num * 10 + (csi_buf[i] - '0');
+                else if (mod < 1000) mod = mod * 10 + (csi_buf[i] - '0');
+            }
+            (void)mod;
+            if (c == 'A') { hist_recall(1); }             /* Up    */
+            else if (c == 'B') { hist_recall(0); }        /* Down  */
+            else if (c == 'C') {                          /* Right */
                 if (input_pos < input_len)
                     input_pos++;
                 prompt_caret_log();
-                break;                                    /* Right */
-            case 'D':
+            } else if (c == 'D') {                        /* Left  */
                 if (input_pos > 0)
                     input_pos--;
                 prompt_caret_log();
-                break;                                    /* Left  */
-            case 'H':
+            } else if (c == 'H') {                        /* Home  */
                 input_pos = 0;
                 prompt_caret_log();
-                break;                                    /* Home  */
-            case 'F':
+            } else if (c == 'F') {                        /* End   */
                 input_pos = input_len;
                 prompt_caret_log();
-                break;                                    /* End   */
-            case '3':
-                esc_state = 3;                            /* Delete */
-                return;
-            case '5':
-            case '6':
-                esc_state = 4;                            /* Page Up/Down */
-                return;
-            default:
-                return;
+            } else if (c == '~') {
+                if (num == 3) {                           /* Delete */
+                    if (input_pos < input_len) {
+                        for (int i = input_pos; i < input_len; i++)
+                            input[i] = input[i + 1];
+                        input_len--;
+                        prompt_caret_log();
+                    }
+                } else if (num == 5) {                    /* Page Up (Shift or not) */
+                    shell_term_scroll_page(1);
+                } else if (num == 6) {                    /* Page Down */
+                    shell_term_scroll_page(-1);
+                }
             }
             term.dirty = 1;
             return;
         }
-        if (state == 3) {
-            if (c == '~' && input_pos < input_len) {
-                for (int i = input_pos; i < input_len; i++)
-                    input[i] = input[i + 1];
-                input_len--;
-                prompt_caret_log();
-                term.dirty = 1;
-            }
-            return;
-        }
-        /* state 4: ESC [ 5 ~ / 6 ~ - Page Up and Page Down. A one-line prompt
-         * has no pages; the bytes are eaten so the '~' is not typed. */
+        esc_state = 0;
         return;
     }
     if (c == 27) {
         esc_state = 1;
         return;
+    }
+
+    /* Any other key leaves the scrollback view and returns to the live grid. */
+    if (term.sb_view != 0) {
+        term.sb_view = 0;
+        term.dirty = 1;
+        serial_write("shell: scrollback live\n");
     }
 
     if (c == 15) {                 /* Ctrl+Tab: next tab */
@@ -15803,12 +16014,20 @@ void shell_key(int c)
         term.dirty = 1;
         return;
     }
-    if (c == 3 || c == 22) {
-        /* Console policy: Ctrl+V pastes from the shared clipboard. Ctrl+C
-         * pastes the same clipboard when it holds text, and interrupts the
-         * current input line when it is empty. The control byte only reaches
-         * this function for the console; programs and built-in editors handle
-         * their own Ctrl+C/V/X. */
+    if (c == 28) {                 /* Ctrl+Shift+C: copy selection (issue #84) */
+        serial_write("shell: ctrl-shift-c\n");
+        if (!shell_sel_copy())
+            serial_write("shell: copy none\n");
+        return;
+    }
+    if (c == 3 || c == 22 || c == 30) {
+        /* Console policy: Ctrl+V and Ctrl+Shift+V (byte 30, keyboard.c) paste
+         * from the shared clipboard. Ctrl+C pastes the same clipboard when it
+         * holds text, copies the mouse selection when there is one, and
+         * interrupts the current input line when both are empty. The control
+         * byte only reaches this function for the console; programs and
+         * built-in editors handle their own Ctrl+C/V/X. */
+        int chord = (c == 30);
         if (c == 3 && sel_active && sel_drag) {
             shell_sel_copy();
             return;
@@ -15856,7 +16075,7 @@ void shell_key(int c)
             n++;
         }
         input[input_len] = '\0';
-        serial_write("shell: pasted '");
+        serial_write(chord ? "shell: ctrl-shift-v pasted '" : "shell: pasted '");
         char shown[65];
         int sm = n < 64 ? n : 64;
         for (int i = 0; i < sm; i++) shown[i] = buf[i];
@@ -15976,9 +16195,91 @@ void shell_key(int c)
     }
 }
 
+static int term_grid_rows(void)
+{
+    return term.grid_rows > 0 ? term.grid_rows : SHELL_ROWS;
+}
+
+/* Layout from the window body (issue #84): a taller terminal shows more live
+ * rows; a shorter one pushes the oldest live rows into the scrollback ring
+ * instead of dropping them, so the content is still there when the window
+ * grows again or the user scrolls up. Columns stay at SHELL_COLS. */
+static void term_grid_apply(struct surface *s, int g)
+{
+    if (s == NULL)
+        return;
+    if (g < 4) g = 4;
+    if (g > SHELL_ROWS_MAX) g = SHELL_ROWS_MAX;
+    if (s->grid_rows == 0) {
+        s->grid_rows = g;
+        s->grid_cols = SHELL_COLS;
+        return;
+    }
+    while (s->next_row > g) {
+        surf_sb_push(s, s->rows[0], s->attr[0]);
+        memmove(s->rows[0], s->rows[1], (size_t)(SHELL_ROWS_MAX - 1) * sizeof s->rows[0]);
+        memmove(s->attr[0], s->attr[1], (size_t)(SHELL_ROWS_MAX - 1) * sizeof s->attr[0]);
+        memset(s->rows[SHELL_ROWS_MAX - 1], 0, sizeof s->rows[0]);
+        memset(s->attr[SHELL_ROWS_MAX - 1], 0, sizeof s->attr[0]);
+        s->next_row--;
+    }
+    s->grid_rows = g;
+    s->grid_cols = SHELL_COLS;
+}
+
+static void shell_term_resize(int width, int height)
+{
+    (void)width;
+    int avail = height - 8;
+    if (avail < LINE_H * 5) avail = LINE_H * 5;
+    int g = avail / LINE_H - 1;      /* one row is kept for the prompt line */
+    if (g < 4) g = 4;
+    if (g > SHELL_ROWS_MAX) g = SHELL_ROWS_MAX;
+    int old = term.grid_rows;
+    term_grid_apply(&term, g);
+    if (term_split_open)
+        term_grid_apply(&term_other, g);
+    if (old != term.grid_rows) {
+        if (term.sb_view > 0) term.sb_view = 0;
+        sel_active = 0; sel_drag = 0; sel_all = 0;
+        term.dirty = 1;
+        serial_write("shell: terminal resize rows=");
+        serial_write_dec((uint64_t)term.grid_rows);
+        serial_write(" cols=");
+        serial_write_dec((uint64_t)SHELL_COLS);
+        serial_write("\n");
+    }
+}
+
+/* Scrolled view badge, drawn where the prompt sits in the live view. */
+static void shell_draw_scroll_badge(int x, int y)
+{
+    int py = y + term_grid_rows() * LINE_H + 2;
+    char buf[72];
+    int n = 0;
+    const char *pre = "DEFILEMENT ";
+    for (int i = 0; pre[i] != '\0' && n < 58; i++)
+        buf[n++] = pre[i];
+    int v = term.sb_view;
+    char dig[12];
+    int d = 0;
+    do { dig[d++] = (char)('0' + v % 10); v /= 10; } while (v > 0 && d < 11);
+    while (d > 0 && n < 62) buf[n++] = dig[--d];
+    if (n < 64) buf[n++] = '/';
+    v = term.sb_n;
+    d = 0;
+    do { dig[d++] = (char)('0' + v % 10); v /= 10; } while (v > 0 && d < 11);
+    while (d > 0 && n < 66) buf[n++] = dig[--d];
+    const char *suf = "  PG BAS POUR REVENIR";
+    for (int i = 0; suf[i] != '\0' && n < 70; i++)
+        buf[n++] = suf[i];
+    buf[n] = '\0';
+    gfx_text_mono(x + 8, py, buf, gfx_rgb(0xFD, 0xE6, 0x8A));
+}
+
 static void shell_draw_prompt(int x, int y, int active)
 {
-    int py = y + SHELL_ROWS * LINE_H + 2;
+    int py = y + term_grid_rows() * LINE_H + 2;
     char prompt[40];
     shell_prompt_text(prompt, sizeof prompt);
     gfx_text_mono(x, py, prompt, ps_mode ? gfx_rgb(0xFF, 0xD7, 0x66)
@@ -15992,13 +16293,21 @@ static void shell_draw_prompt(int x, int y, int active)
     int px = x + gfx_text_mono_width(prompt) + 6;
     gfx_text_mono(px, py, head, gfx_rgb(0xF8, 0xFA, 0xFC));
     int cx = px + gfx_text_mono_width(head);
-    gfx_fill(cx, py + 1, GLYPH_W, LINE_H - 3, gfx_rgb(0x22, 0xC5, 0x5E));
-    gfx_text_mono(cx + GLYPH_W, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC));
+    /* Blinking block cursor (issue #84): on draws the block over the cell,
+     * off draws the character itself, so the line stays readable. */
+    if (cursor_blink_phase) {
+        gfx_fill(cx, py + 1, GLYPH_W, LINE_H - 3, gfx_rgb(0x22, 0xC5, 0x5E));
+        gfx_text_mono(cx + GLYPH_W, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC));
+    } else {
+        gfx_text_mono(cx, py, input + input_pos, gfx_rgb(0xF8, 0xFA, 0xFC));
+    }
 }
 
-void shell_draw(int x, int y, int width)
+void shell_draw(int x, int y, int width, int height)
 {
     if (width < 120) width = 120;
+    shell_term_resize(width, height);
+    int rows = term_grid_rows();
     if (term_split_open) {
         int half = term_split_left_width(width);
         int right_x = x + half + 12;
@@ -16006,26 +16315,45 @@ void shell_draw(int x, int y, int width)
         int left_active = term_split_left_active;
         const struct surface *ls = left_active ? &term : &term_other;
         const struct surface *rs = left_active ? &term_other : &term;
-        surf_draw(ls, x, y, half, SHELL_ROWS * LINE_H + 4);
-        shell_draw_prompt(x, y, left_active ? 1 : 0);
-        gfx_fill(x + half + 5, y, 2, SHELL_ROWS * LINE_H + LINE_H + 4,
+        surf_draw(ls, x, y, half, rows * LINE_H + 4);
+        if (ls == &term && term.sb_view > 0)
+            shell_draw_scroll_badge(x, y);
+        else
+            shell_draw_prompt(x, y, left_active ? 1 : 0);
+        gfx_fill(x + half + 5, y, 2, rows * LINE_H + LINE_H + 4,
                  gfx_rgb(0x60, 0xCD, 0xFF));
-        surf_draw(rs, right_x, y, right_w, SHELL_ROWS * LINE_H + 4);
-        shell_draw_prompt(right_x, y, left_active ? 0 : 1);
+        surf_draw(rs, right_x, y, right_w, rows * LINE_H + 4);
+        if (rs == &term && term.sb_view > 0)
+            shell_draw_scroll_badge(right_x, y);
+        else
+            shell_draw_prompt(right_x, y, left_active ? 0 : 1);
         return;
     }
-    surf_draw(&term, x, y, width, SHELL_ROWS * LINE_H + 4);
-    shell_draw_prompt(x, y, 1);
+    surf_draw(&term, x, y, width, rows * LINE_H + 4);
+    if (term.sb_view > 0)
+        shell_draw_scroll_badge(x, y);
+    else
+        shell_draw_prompt(x, y, 1);
 }
 
 int shell_dirty(void)
 {
-    return term.dirty;
+    /* The cursor blink phase flips every 500 ms and asks for one repaint;
+     * the flag persists until the frame is painted (shell_clear_dirty), so
+     * every shell_dirty() caller in a frame sees the same answer. */
+    int b = cursor_blink_on();
+    if (b != cursor_blink_phase) {
+        cursor_blink_phase = b;
+        blink_dirty = 1;
+        serial_write(b ? "shell: cursor blink on\n" : "shell: cursor blink off\n");
+    }
+    return term.dirty || blink_dirty;
 }
 
 void shell_clear_dirty(void)
 {
     term.dirty = 0;
+    blink_dirty = 0;
 }
 
 /* --- the pipeline, as the syscall border sees it ------------------------

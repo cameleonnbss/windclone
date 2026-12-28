@@ -749,6 +749,16 @@ static void keyboard_decode(uint8_t sc)
         if (base == 0x2F) { sys_push(WC_SYS_PASTE); return; }
         if (base == 0x2D) { sys_push(WC_SYS_CUT); return; }
     }
+    /* Ctrl+Shift+C / Ctrl+Shift+V: terminal copy/paste chords (issue #84).
+     * Only when the terminal is the focused window and no program window
+     * holds the keyboard; a program that reads stdin still gets the plain
+     * Ctrl+C / Ctrl+V byte through rust_kbd_char below. The shell receives
+     * internal bytes 28 / 30 so it can tell the chord from Ctrl+C. */
+    if (!release && ctrl_down && shift_down && !alt_down && !win_down &&
+        desktop_term_focused() && desktop_key_pid() <= 0) {
+        if (base == 0x2E) { kb_enqueue(28); return; }
+        if (base == 0x2F) { kb_enqueue(30); return; }
+    }
     /* Ctrl+A selects every desktop item (Explorer keeps its own handler). */
     if (base == 0x1E && ctrl_down && !alt_down && !win_down
         && desktop_select_all_owned()) {

@@ -59,8 +59,14 @@ int  shell_errorlevel_held(void);
  * Returns 0 on success, -1 when the path is not a directory. */
 int shell_set_cwd(const char *path);
 
-/* Paint the grid at (x,y); `width` is for wrapping the input line. */
-void shell_draw(int x, int y, int width);
+/* Paint the grid at (x,y); `width` and `height` are the window body, which
+ * sets how many live rows fit (issue #84). */
+void shell_draw(int x, int y, int width, int height);
+
+/* Scrollback view (issue #84): wheel notches (+ = up) and page steps
+ * (+1 = Page Up, -1 = Page Down) move the window over the kept history. */
+void shell_term_wheel(int delta);
+void shell_term_scroll_page(int dir);
 
 /* Terminal tabs and profiles (0.1.604): up to four tabs with their own grid,
  * title and profile (cmd / powershell), persisted in /term.ini. */

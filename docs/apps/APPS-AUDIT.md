@@ -594,3 +594,68 @@ faudrait est dans `docs/apps/MENUS-CONTEXTE.md`.
 - **To Do avec ajout et coche persistants (point 3)** : ajout d'une tâche par le champ du bas puis coche par clic sur la case, état écrit dans `/Users/<user>/todo.txt`. Scénario `todo684` vert : « Acheter du pain » ajoutée (`tasks=5`), cochée (`done=1`), puis après redémarrage `todo: loaded 5 tasks` et `todo: task 4 ... done=1 ... title=Acheter du pain`. Captures `captures/w11-684-todo.png`, `captures/w11-684-todo-reboot.png`. Limite : échéance initialisée à aujourd'hui, pas de suppression de tâche.
 - **Caméra sans périphérique (point 4)** : la fenêtre affiche un message explicite « Aucune caméra détectée » avec le texte « Branchez une webcam puis rouvrez Caméra. Image de test affichée. » et le journal `camera: no camera device detected, test frame fallback`, tout en gardant l'image de test en repli et la photo BMP réelle. Scénario `camera684` vert : message présent, photo `/Images/Camera1.bmp` (57 654 octets) toujours écrite. Capture `captures/w11-684-camera.png`. Limite : le noyau n'expose aucun périphérique caméra, donc le repli image de test est toujours utilisé ; la vidéo reste simulée.
 - **Non-régression accent (point 5)** : scénario `settings` rejoué vert sur l'ISO 0.1.692 (taille d'icônes 2, format 12 h, accent 2 persistants après redémarrage, `wm: accent 3`). Capture `captures/w11-684-settings.png`.
+
+## Lot Windows 11 0.1.701 (terminal, issue #84)
+
+- **Tampon d'écran avec historique réel** (`src/kernel/ui/desktop/shell.c`) :
+  chaque ligne qui sort du haut de la grille vivante part dans un anneau de
+  400 lignes par surface de terminal (`TERM_HIST_MAX`), alloué seulement pour
+  les surfaces terminal (`sb_on`). La vue remonte dans cet historique avec la
+  molette (3 lignes par cran) et Maj+Page haut / Maj+Page bas (12 lignes) ;
+  un bandeau `DEFILEMENT n/total PG BAS POUR REVENIR` remplace l'invite tant
+  que la vue est en arrière, et toute touche tapée revient à la vue active.
+  Journaux `shell: scrollback view n/total`, `shell: scrollback live`. Le
+  sélecteur clavier étendu consomme les paramètres xterm (`ESC [ 5 ; 2 ~`
+  pour Maj+Page haut). La sélection souris ne s'applique qu'à la vue active.
+- **Redimensionnement sans perte** : `shell_draw()` reçoit la hauteur du corps
+  de la fenêtre et recalcule le nombre de lignes vivantes (4 à 32,
+  `SHELL_ROWS_MAX`). Une fenêtre plus haute affiche plus de lignes ; une
+  fenêtre plus courte pousse les lignes en trop dans l'historique au lieu de
+  les jeter, et elles réapparaissent par défilement ou en agrandissant.
+  Journal `shell: terminal resize rows=N cols=62`. La grille logique reste à
+  62 colonnes : une fenêtre plus étroite coupe l'affichage à droite, sans
+  perdre le contenu.
+- **Retour à la ligne automatique** : `surf_row()` découpe toute ligne plus
+  longue que la grille en lignes de continuation (journal
+  `shell: line wrapped`), et la ligne d'écho de l'invite n'est plus tronquée
+  (jusqu'à 124 caractères).
+- **Curseur clignotant** : bloc vert allumé/éteint toutes les 500 ms (phase
+  lue sur `timer_ticks()`, 100 Hz) ; phase éteinte = le caractère sous le
+  curseur est affiché. `shell_dirty()` demande un repaint au changement de
+  phase. Journaux `shell: cursor blink on/off`.
+- **Copier-coller** : sélection souris (surlignage bleu), `Ctrl+C` sur une
+  sélection copie, `Ctrl+Maj+C` copie (octets internes 28 envoyés par
+  `keyboard.c` quand le terminal a le focus et qu'aucun programme ne lit
+  stdin ; journal `shell: ctrl-shift-c`), `Ctrl+Maj+V` colle (octet 30 ;
+  journal `shell: ctrl-shift-v pasted '...' (N bytes)`), `Ctrl+V` colle comme
+  avant. Le menu contextuel du clic droit (8 entrées depuis #85) sert
+  `Copier` (ligne 2), `Coller` (ligne 3) et `Tout sélectionner` (ligne 5).
+  `Tout sélectionner` couvre l'historique et la grille (`shell: select all
+  lines=N`, surlignage des lignes visibles) et `Copier` copie ensuite tout le
+  tampon (`shell: selection copied N bytes`). `Coller` via le menu passe par
+  le même chemin que `Ctrl+V` (`shell: pasted '...' (N bytes)`).
+- **Commandes réelles** : `cls`, `title`, `help`, `ver` dans le terminal ;
+  `ver` affiche `WINDCLONE [VERSION 0.1.701]`.
+- **Scénario QEMU `term84`** (nouveau) sur l'ISO 0.1.701 : écho long replié
+  (`shell: line wrapped`), quatre `help` puis `ver`, Maj+Page haut (vue
+  12/400), molette (vue 15/400), Maj+Page bas (retour 0/400), bord bas tiré
+  de +45 px (`rows=20`) puis de -170 px (`rows=10`) avec défilement qui
+  retrouve le contenu poussé dans l'historique, sélection souris de `VER`,
+  `Ctrl+Maj+C` / `Ctrl+Maj+V`, `Ctrl+C` sur sélection, menu contextuel
+  (`Copier` 3 octets, `Coller` puis `ver`, `Tout sélectionner` 410 lignes,
+  `Copier` 2046 octets). `termwin` et `termw11` rejoués verts (onglets,
+  historique de commandes, volet divisé, `/term.ini`). `make` et
+  `make test-cxx` verts. Captures réelles (QEMU 1024x768) :
+  `captures/term84-autowrap.png`, `term84-defilement.png`,
+  `term84-molette.png`, `term84-redimensionne.png`, `term84-reduit.png`,
+  `term84-selection.png`, `term84-menu.png`, `term84-tout.png`.
+
+Limites : la copie est plafonnée à 2046 octets par le presse-papiers noyau
+(`Tout sélectionner` copie donc le début du tampon, 410 lignes ici) ; la
+largeur logique reste 62 colonnes (pas de reflow horizontal, la fenêtre
+étroite coupe à droite) ; la sélection souris ne porte que sur la vue active
+(pas sur les lignes d'historique défilées) ; `Ctrl+Maj+C` / `Ctrl+Maj+V` ne
+sont reconnus que si la fenêtre Terminal a le focus ; les couleurs ANSI
+étendues et les séquences de positionnement du curseur ne sont pas gérées
+(seule la palette et l'effacement existants) ; le clignotement repaint le
+terminal toutes les 500 ms.
