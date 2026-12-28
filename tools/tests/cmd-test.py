@@ -1169,6 +1169,303 @@ def run_lot14e(iso, shot=None):
     print("    ok: lot14e -> shift /2 et /1 (sans toucher %0), setlocal/endlocal restaure le repertoire courant")
 
 
+LOT15_SERVER = r'''
+import http.server, socketserver
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    def log_message(self, *a):
+        pass
+    def send_body(self, code, data, extra=None):
+        self.send_response(code)
+        self.send_header("Content-Length", str(len(data)))
+        if extra:
+            for k, v in extra.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+    def do_GET(self):
+        if self.path == "/cookie":
+            self.send_body(200, b"cookie-set\n", {"Set-Cookie": "session=abc123; Path=/"})
+        elif self.path == "/show":
+            lines = [
+                "X-Test: %s" % self.headers.get("X-Test", ""),
+                "User-Agent: %s" % self.headers.get("User-Agent", ""),
+                "Cookie: %s" % (self.headers.get("Cookie") or ""),
+            ]
+            self.send_body(200, ("\n".join(lines) + "\n").encode())
+        elif self.path == "/status404":
+            self.send_body(404, b"not-found-body\n")
+        elif self.path == "/ok":
+            self.send_body(200, b"lot15-ok\n")
+        else:
+            self.send_body(404, b"absent\n")
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(n)
+        ct = self.headers.get("Content-Type", "")
+        self.send_body(200, b"FORM:" + body + b"\nCT:" + ct.encode() + b"\n")
+socketserver.TCPServer.allow_reuse_address = True
+http.server.ThreadingHTTPServer(("127.0.0.1", 8080), H).serve_forever()
+'''
+
+
+def run_lot15a(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot15a")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot15a\n")
+        wait_for(log, r"shell: batch file /tmp/lot15a\.bat", 30, mark)
+        wait_for(log, r"LOT15A-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot15a\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
+                r"shell: ping real host=localhost ip=127\.0\.0\.1 icmp-real=1 loopback=1 count=1 received=1 .* dns=0",
+                r"shell: batch if false 'echo PING6-WRONG'",
+                r"shell: tar -cjf /tmp/l15a/a\.tar\.bz2 -C /tmp/l15a a\.txt",
+                r"shell: batch if false 'echo TAR-BZIP2-WRONG'",
+                r"shell: tar -cJf /tmp/l15a/a\.tar\.xz -C /tmp/l15a a\.txt",
+                r"shell: batch if false 'echo TAR-XZ-WRONG'",
+                r"shell: tar -czf /tmp/l15a/a\.tar\.gz -C /tmp/l15a a\.txt",
+                r"shell: batch if false 'echo TAR-GZIP-WRONG'",
+                r"shell: findstr pattern=\"a\.txt\" matches=\d+",
+                r"shell: comp a=tmp/l15a/a\.txt b=tmp/l15a/out/a\.txt identical=1 bytes=\d+",
+                r"shell: batch if false 'echo TAR-EXTRACT-WRONG'",
+                r"LOT15A-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot15a: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot15a.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot15a -> ping IPv6 refuse explicitement, ping IPv4 loopback reel, "
+          "tar -j/-J refuses (errorlevel 2), tar gzip cree/liste/extrait")
+
+
+def run_lot15b(iso, shot=None):
+    import subprocess
+    srv_path = "/tmp/wc-lot15-http.py"
+    with open(srv_path, "w") as fh:
+        fh.write(LOT15_SERVER)
+    srv = subprocess.Popen([sys.executable, srv_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.8)
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot15b", real_rtc=True)
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot15b\n")
+            wait_for(log, r"shell: batch file /tmp/lot15b\.bat", 30, mark)
+            wait_for(log, r"LOT15B-TERMINE", 240, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"http: cookie stored name=session",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/cookie http=200 bytes=\d+ ok=1 .*method=GET resume=0 exit=0 cookies=1 headers=0",
+                    r"shell: findstr pattern=\"session\" matches=1",
+                    r"shell: findstr pattern=\"abc123\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/show http=200 .* exit=0 cookies=1 headers=0",
+                    r"shell: findstr pattern=\"Cookie: session=abc123\" matches=1",
+                    r"shell: findstr pattern=\"Cookie: inline=yes\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/show http=200 .* exit=0 .* headers=2",
+                    r"shell: findstr pattern=\"X-Test: windclone\" matches=1",
+                    r"shell: findstr pattern=\"User-Agent: WC-Curl/15\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/form http=200 .*method=POST resume=0 exit=0",
+                    r"shell: findstr pattern=\"FORM:user=alice&role=admin\" matches=1",
+                    r"shell: findstr pattern=\"CT:application/x-www-form-urlencoded\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/status404 http=404 bytes=\d+ ok=0 .* exit=0",
+                    r"shell: batch exec 'echo RC404=0'",
+                    r"shell: findstr pattern=\"not-found-body\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/status404 http=404 .* exit=22",
+                    r"shell: batch exec 'echo RC404F=22'",
+                    r"shell: curl url=http://nom-introuvable-lot15\.invalid/ http=0 bytes=0 ok=0 .* exit=6",
+                    r"shell: batch exec 'echo RCDNS=6'",
+                    r"shell: curl url=ftp://10\.0\.2\.2/fichier http=0 bytes=0 ok=0 secure=0 exit=1",
+                    r"shell: batch exec 'echo RCPROTO=1'",
+                    r"shell: curl url=http:// http=0 bytes=0 ok=0 secure=0 exit=3",
+                    r"shell: batch exec 'echo RCURL=3'",
+                    r"shell: curl refused - usage exit=2",
+                    r"shell: batch exec 'echo RCUSAGE=2'",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/ok http=200 .* exit=0",
+                    r"shell: findstr pattern=\"lot15-ok\" matches=1",
+                    r"LOT15B-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot15b: missing proof %r" % pat)
+            for wrong in (r"CURL-COOKIE-SET-FAIL", r"CURL-JAR-MISSING-FAIL", r"CURL-JAR-VALUE-FAIL",
+                          r"CURL-COOKIE-SEND-FAIL", r"CURL-COOKIE-HEADER-FAIL", r"CURL-COOKIE-INLINE-FAIL",
+                          r"CURL-HEADER-FAIL", r"CURL-HEADER-VALUE-FAIL", r"CURL-USERAGENT-FAIL",
+                          r"CURL-FORM-FAIL", r"CURL-FORM-BODY-FAIL", r"CURL-FORM-CT-FAIL",
+                          r"CURL-404-NOFAIL-WRONG", r"CURL-404-BODY-FAIL", r"CURL-22-WRONG",
+                          r"CURL-6-WRONG", r"CURL-1-WRONG", r"CURL-3-WRONG", r"CURL-2-WRONG",
+                          r"CURL-OK-FAIL", r"CURL-OK-BODY-FAIL"):
+                if re.search(r"shell: batch exec 'echo " + wrong + r"'", text):
+                    raise SystemExit("cmd-test lot15b: wrong branch ran: %s" % wrong)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-cmd-lot15b.png")
+            if shot:
+                mon.shot(shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=5)
+        except Exception:
+            srv.kill()
+    print("    ok: lot15b -> curl jar de cookies -b/-c, en-tetes -H (X-Test, User-Agent), "
+          "formulaire -d cumule, codes de sortie 0/1/2/3/6/22 et -f")
+
+
+def run_lot15c(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot15c")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot15c\n")
+        wait_for(log, r"shell: batch file /tmp/lot15c\.bat", 30, mark)
+        wait_for(log, r"shell: choice prompt c=YN", 90, mark)
+        mon.type_fast("y")
+        wait_for(log, r"LOT15C-TERMINE", 120, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch for /f file=tmp/l15c/data\.txt lines=3 delims=: tokens=2",
+                r"shell: batch exec 'echo F=alpha'",
+                r"shell: batch exec 'echo F=gamma'",
+                r"shell: batch for /f source=command lines=3 delims=: tokens=3 .*skip=1",
+                r"shell: batch exec 'echo CMD=20'",
+                r"shell: batch exec 'echo CMD=30'",
+                r"shell: batch for /l ran 3 commands",
+                r"shell: batch exec 'echo L=3'",
+                r"shell: batch for ran 3 commands",
+                r"shell: batch exec 'echo ITEM=bleu'",
+                r"shell: batch set CMP=1",
+                r"shell: batch if true 'echo CMP-LT-OK'",
+                r"shell: batch set EQ=1",
+                r"shell: batch if true 'echo CMP-EQ-OK'",
+                r"shell: batch set LOG=1",
+                r"shell: batch if true 'echo LOG-AND-OK'",
+                r"shell: batch set OR=1",
+                r"shell: batch if true 'echo LOG-OR-OK'",
+                r"shell: batch set NE=1",
+                r"shell: batch exec 'echo NE=1'",
+                r"shell: findstr pattern=\"\^alpha\[0-9\]\[0-9\]\[0-9\]\$\" matches=1",
+                r"shell: findstr pattern=\"\[0-9\]\[0-9\]\" matches=\d+",
+                r"shell: xcopy tmp/l15c/src\.txt -> tmp/l15c/dst\.txt files=1 bytes=\d+",
+                r"shell: batch if true 'echo XCOPY-OK'",
+                r"shell: robocopy tmp/l15c/rsrc -> tmp/l15c/rdst files=1 bytes=\d+",
+                r"shell: batch if true 'echo ROBOCOPY-OK'",
+                r"shell: choice c=YN picked=Y errorlevel=1",
+                r"shell: batch if true 'echo CHOICE-Y-OK'",
+                r"shell: timeout seconds=1",
+                r"shell: batch exec 'echo TIMEOUT-OK'",
+                r"shell: batch sync 'echo' pid \d+ done",
+                r"LOT15C-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot15c: missing proof %r" % pat)
+        for wrong in (r"FINDSTR-REGEX-FAIL", r"FINDSTR-DIGITS-FAIL", r"CHOICE-N-WRONG"):
+            if re.search(r"shell: batch exec 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot15c: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot15c.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot15c -> for /f (fichier, commande, skip/tokens), for /l, for %%i, "
+          "set /a comparaisons et logiques, findstr /r, xcopy/robocopy, choice, timeout, start")
+
+
+def run_lot15d(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot15d")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot15d\n")
+        wait_for(log, r"shell: batch file /tmp/lot15d\.bat", 30, mark)
+        wait_for(log, r"shell: more pause page 1/2", 90, mark)
+        mon.type_fast("\n")
+        wait_for(log, r"LOT15D-TERMINE", 120, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: findstr pattern=\"beta\" matches=1",
+                r"shell: batch if false 'echo REDIR-APPEND-FAIL'",
+                r"proc: spawned /bin/sort as pid \d+",
+                r"shell: findstr pattern=\"seconde\" matches=1",
+                r"shell: batch if false 'echo REDIR-IN-FAIL'",
+                r"proc: spawned /bin/cat as pid \d+",
+                r"shell: findstr pattern=\"cannot open\" matches=1",
+                r"shell: batch if false 'echo REDIR-2AND1-FAIL'",
+                r"shell: pipe stage 1 of 2: type /tmp/l15d/in\.txt",
+                r"shell: pipe carried 17 bytes",
+                r"shell: findstr source=pipe matches=1",
+                r"shell: batch if false 'echo PIPE-INTERNAL-FAIL'",
+                r"shell: pipe stage 1 of 2: dir /tmp",
+                r"shell: findstr pattern=\"lot15d\.bat\" matches=1",
+                r"shell: batch if false 'echo PIPE-DIR-FAIL'",
+                r"shell: pipe stage 2 of 2: more",
+                r"shell: more source=pipe",
+                r"shell: more pause page 1/2",
+                r"shell: more page 2/2",
+                r"shell: more done pages=2",
+                r"LOT15D-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot15d: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot15d.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot15d -> redirections > >> < 2>&1, tubes entre commandes internes "
+          "(type|findstr, dir|findstr) et | more pagine reellement")
+
+
+def run_lot15e(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot15e")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot15e\n")
+        wait_for(log, r"shell: batch file /tmp/lot15e\.bat", 30, mark)
+        wait_for(log, r"LOT15E-TERMINE", 120, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch call :SUB -> line \d+",
+                r"shell: batch exec 'echo SUB-S=12 ARGS=5,7'",
+                r"shell: batch set RC=12",
+                r"shell: batch exec 'echo RETOUR=12 GE=yes LV13=no LT=no'",
+                r"shell: batch if false 'echo EL-RC-WRONG'",
+                r"shell: batch if false 'echo EL-GE-12-FAIL'",
+                r"shell: batch if false 'echo EL-13-WRONG'",
+                r"shell: batch if false 'echo EL-LT-12-WRONG'",
+                r"shell: batch set OUTER=modifie",
+                r"shell: batch exec 'echo LOCAL=modifie'",
+                r"shell: batch endlocal depth 0",
+                r"shell: batch exec 'echo APRES-APPEL=avant'",
+                r"shell: batch if true 'echo SETLOCAL-RESTORE-OK'",
+                r"shell: findstr exited with 1",
+                r"shell: batch if false 'echo EL-NOT-UPDATED-WRONG'",
+                r"shell: batch if true 'echo EL-UPDATED-OK'",
+                r"shell: batch call :INNER -> line \d+",
+                r"shell: batch exec 'echo INNER=one'",
+                r"shell: batch exec 'echo NESTED-BACK'",
+                r"shell: batch goto '.*' -> line \d+",
+                r"shell: batch if true 'echo CALL-MARKER-OK'",
+                r"LOT15E-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot15e: missing proof %r" % pat)
+        for wrong in (r"EL-RC-WRONG", r"EL-GE-12-FAIL", r"EL-13-WRONG", r"EL-LT-12-WRONG",
+                      r"EL-NOT-UPDATED-WRONG"):
+            if re.search(r"shell: batch exec 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot15e: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot15e.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot15e -> call :label avec arguments, goto :eof, setlocal/endlocal locaux "
+          "dans un sous-programme, %errorlevel% et if errorlevel mis a jour")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -1191,6 +1488,11 @@ SCENARIOS = {
     "lot14c": run_lot14c,
     "lot14d": run_lot14d,
     "lot14e": run_lot14e,
+    "lot15a": run_lot15a,
+    "lot15b": run_lot15b,
+    "lot15c": run_lot15c,
+    "lot15d": run_lot15d,
+    "lot15e": run_lot15e,
 }
 
 

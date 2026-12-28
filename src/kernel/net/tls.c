@@ -322,7 +322,12 @@ static int build_request(uint8_t *b, int cap)
     for (int i = 0; h2[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)host[i];
     static const char hua[] = "\r\nUser-Agent: WindClone\r\nAccept: application/json, text/plain, */*";
-    for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hua[i];
+    if (!http_has_extra_header("User-Agent:"))
+        for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hua[i];
+    else {
+        static const char hacc0[] = "\r\nAccept: application/json, text/plain, */*";
+        for (int i = 0; hacc0[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hacc0[i];
+    }
     static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
     for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hacc[i];
     static const char hconn[] = "\r\nConnection: close";
@@ -347,7 +352,12 @@ static int build_request(uint8_t *b, int cap)
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
     const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
     if (post_len > 0) {
-        for (int i = 0; hct[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hct[i];
+        if (!http_has_extra_header("Content-Type:"))
+            for (int i = 0; hct[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hct[i];
+        else {
+            static const char hcl[] = "\r\nContent-Length: ";
+            for (int i = 0; hcl[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hcl[i];
+        }
         char rev[12]; int rp = 0, v = post_len;
         if (v == 0) rev[rp++] = '0';
         while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
@@ -358,6 +368,12 @@ static int build_request(uint8_t *b, int cap)
         static const char hc[] = "\r\nCookie: ";
         for (int i = 0; hc[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)hc[i];
         for (int i = 0; ck[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)ck[i];
+    }
+    for (int e = 0; e < http_extra_header_count(); e++) {
+        const char *eh = http_extra_header_at(e);
+        if (n + 1 < cap) b[n++] = '\r';
+        if (n + 1 < cap) b[n++] = '\n';
+        for (int i = 0; eh[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)eh[i];
     }
     static const char h3[] = "\r\n\r\n";
     for (int i = 0; h3[i] != '\0' && n + 1 < cap; i++) b[n++] = (uint8_t)h3[i];

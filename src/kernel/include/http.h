@@ -41,6 +41,18 @@ int http_cookie_clear_all(void);
 int http_cookie_delete(int idx);
 int http_cookie_clear_site(const char *host);
 
+/* Lot 15 : en-tetes personnalises et Cookie explicite pour curl. Les
+ * en-tetes sont ajoutes tels quels a la requete HTTP ou HTTPS apres les
+ * en-tetes par defaut ; http_set_cookie_override() remplace le Cookie du jar
+ * quand il est non vide (NULL ou "" rend la main au jar). */
+#define HTTP_EXTRA_HEADERS_MAX 6
+void http_clear_extra_headers(void);
+int  http_add_extra_header(const char *line);
+int  http_extra_header_count(void);
+const char *http_extra_header_at(int idx);
+int  http_has_extra_header(const char *name);
+void http_set_cookie_override(const char *value);
+
 /* Redirect hand-off from http_store() to the network pump: the latest 3xx
  * Location header is kept here so net.c can resolve it and issue the next
  * request without the caller seeing the intermediate body. */

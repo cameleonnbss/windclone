@@ -51,6 +51,7 @@
 #include "power.h"
 #include "desktop.h"
 #include "net.h"
+#include "http.h"
 #include "wcabi.h"
 #include "audio.h"
 #include "dns.h"
@@ -1724,6 +1725,7 @@ static int  bat_exit_code = 0;
 static int  bat_exit_req = 0;        /* EXIT /B en attente de retour (call :label) */
 static char bat_goto_req[160];       /* goto demande par IF/FOR/bloc */
 static int  bat_active;              /* un script s'execute (meme au niveau 0) */
+static int  keep_errorlevel;          /* EXIT /B : garde son code jusqu'au prochain programme */
 static int  shell_pause_wait = 0;    /* PAUSE attend une touche                */
 static char more_buf[4096];
 static int  more_len = 0, more_pos = 0, more_page = 0, more_pages = 1;
@@ -2694,6 +2696,7 @@ static int shell_script_mpy(const char *path)
 static int launch(int argc, const char *const *argv,
                   const char *verb, const char *origin)
 {
+    keep_errorlevel = 0;      /* un programme relance met a jour ERRORLEVEL */
     if (pe_name_exe(argv[0])) {
         char pepath[PROGRAM_PATH_MAX];
         if (pe_path_ok(argv[0], pepath, (int)sizeof pepath)) {
@@ -3680,7 +3683,9 @@ static int re_here(const char *s, int sl, const char *p, int pl, int icase)
         if (!re_atom_match(s[0], p, alen, icase)) return 0;
         s++; sl--; p += alen; pl -= alen;
     }
-    return sl == 0;
+    /* Lot 15 : motif epuise = trouve, meme s'il reste du texte apres ; `$`
+     * ci-dessus garde l'ancrage de fin, et findstr_has essaie chaque debut. */
+    return 1;
 }
 
 static int findstr_has(const char *line, int ll, const char *pat, int pl, int icase)
@@ -4528,10 +4533,39 @@ static int sh_try_raw(char *line, int len, const char *origin)
     return 1;
 }
 
+/* Lot 15 : curl garde ses guillemets jusqu'au parseur d'options, comme le
+ * vrai curl : `-H "X-Test: windclone"` et `-d "a=1&b=2"` restent un mot. */
+static void cmd_curl_raw(const char *rest)
+{
+    static char cargs[24][256];
+    static const char *argv[24];
+    int argc = 0;
+    argv[argc++] = "curl";
+    const char *p = rest;
+    while (*p != '\0' && argc < 24) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        int n = 0, q = 0;
+        while (*p != '\0' && (q || (*p != ' ' && *p != '\t'))) {
+            if (*p == '"') { q = !q; p++; continue; }
+            if (n < 255) cargs[argc][n++] = *p;
+            p++;
+        }
+        cargs[argc][n] = '\0';
+        argv[argc] = cargs[argc];
+        argc++;
+    }
+    cmd_curl(argc, argv);
+}
+
 static void run_line(char *line, int len, const char *origin)
 {
     if (sh_try_raw(line, len, origin))
         return;
+    if (is_word(line, "curl")) {
+        cmd_curl_raw(line + 4);
+        return;
+    }
 
     /* PowerShell owns the rest of the raw line, quotes included. The ordinary
      * tokeniser below cuts on spaces and would turn `-Command "Get-ChildItem
@@ -5171,7 +5205,6 @@ static void env_pop_to(int base)
  * is stated rather than hidden: it is the difference between this shell and one
  * that pretended to know. */
 static int last_errorlevel;
-static int keep_errorlevel;
 
 void shell_set_errorlevel(int code)
 {
@@ -5747,14 +5780,43 @@ static long long seta_shift(struct seta *c)
     return v;
 }
 
-static long long seta_and(struct seta *c)
+/* Lot 15 : comparaisons == != < <= > >= (priorite C, sous les decalages).
+ * Chaque comparaison rend 1 ou 0, ce que cmd utilise dans `set /a ok=3==3`. */
+static long long seta_rel(struct seta *c)
 {
     long long v = seta_shift(c);
     for (;;) {
         seta_ws(c);
+        int op = 0, adv = 1;
+        if (c->p[0] == '<' && c->p[1] == '=') { op = 1; adv = 2; }
+        else if (c->p[0] == '>' && c->p[1] == '=') { op = 2; adv = 2; }
+        else if (c->p[0] == '=' && c->p[1] == '=') { op = 3; adv = 2; }
+        else if (c->p[0] == '!' && c->p[1] == '=') { op = 4; adv = 2; }
+        else if (c->p[0] == '<' && c->p[1] != '<') op = 5;
+        else if (c->p[0] == '>' && c->p[1] != '>') op = 6;
+        else break;
+        c->p += adv;
+        long long r = seta_shift(c);
+        int res = 0;
+        if (op == 1) res = v <= r;
+        else if (op == 2) res = v >= r;
+        else if (op == 3) res = v == r;
+        else if (op == 4) res = v != r;
+        else if (op == 5) res = v < r;
+        else res = v > r;
+        v = res;
+    }
+    return v;
+}
+
+static long long seta_and(struct seta *c)
+{
+    long long v = seta_rel(c);
+    for (;;) {
+        seta_ws(c);
         if (*c->p != '&' || c->p[1] == '&') break;
         c->p++;
-        v = (long long)((uint64_t)v & (uint64_t)seta_shift(c));
+        v = (long long)((uint64_t)v & (uint64_t)seta_rel(c));
     }
     return v;
 }
@@ -5771,15 +5833,52 @@ static long long seta_xor(struct seta *c)
     return v;
 }
 
-static long long seta_expr(struct seta *c)
+static long long seta_or(struct seta *c)
 {
     long long v = seta_xor(c);
     for (;;) {
         seta_ws(c);
-        if (*c->p == ',') { c->p++; v = seta_xor(c); continue; }
         if (*c->p != '|' || c->p[1] == '|') break;
         c->p++;
         v = (long long)((uint64_t)v | (uint64_t)seta_xor(c));
+    }
+    return v;
+}
+
+/* Lot 15 : ET/OU logiques && et || (rendent 0 ou 1). */
+static long long seta_logand(struct seta *c)
+{
+    long long v = seta_or(c);
+    for (;;) {
+        seta_ws(c);
+        if (!(c->p[0] == '&' && c->p[1] == '&')) break;
+        c->p += 2;
+        long long r = seta_or(c);
+        v = (v != 0 && r != 0) ? 1 : 0;
+    }
+    return v;
+}
+
+static long long seta_logor(struct seta *c)
+{
+    long long v = seta_logand(c);
+    for (;;) {
+        seta_ws(c);
+        if (!(c->p[0] == '|' && c->p[1] == '|')) break;
+        c->p += 2;
+        long long r = seta_logand(c);
+        v = (v != 0 || r != 0) ? 1 : 0;
+    }
+    return v;
+}
+
+static long long seta_expr(struct seta *c)
+{
+    long long v = seta_logor(c);
+    for (;;) {
+        seta_ws(c);
+        if (*c->p == ',') { c->p++; v = seta_logor(c); continue; }
+        break;
     }
     return v;
 }
@@ -6798,7 +6897,21 @@ static void cmd_more(int argc, const char *const *argv)
     serial_write_dec((uint64_t)more_pages);
     serial_write("\n");
     if (lines == 0) { shell_set_errorlevel(0); more_pages = 0; return; }
+    /* Lot 15 : MORE pagine de facon synchrone, comme cmd : chaque page attend
+     * une touche avant que la suite du script ne reprenne. Q quitte. */
     more_show_next();
+    while (more_wait) {
+        int c = shell_read_key_sync();
+        if (c < 0) break;
+        if (c == 'q' || c == 'Q') {
+            more_wait = 0; more_pos = more_len;
+            serial_write("shell: more quit\n");
+            shell_set_errorlevel(0);
+            break;
+        }
+        if (c == ' ' || c == '\r' || c == '\n')
+            more_show_next();
+    }
 }
 
 static void cmd_rd(int argc, const char *const *argv)
@@ -7503,18 +7616,148 @@ static void cmd_tar(int argc, const char *const *argv, const char *origin)
     }
     serial_write("\n");
     cmd_program(n, targv, origin);
-    shell_set_errorlevel(0);
+    /* L'ERRORLEVEL vient de /bin/tar (0, 1 ou 2) ; ne pas l'ecraser. */
 }
 
 /* CURL : requete HTTP/HTTPS reelle via net_start_fetch/net_start_https, en
  * pompant net_visit() jusqu'a la fin (le shell remplace la boucle de repos).
- * -o FILE ecrit dans FILE (defaut /tmp/curl.out), -s n'affiche pas le corps. */
+ * -o FILE ecrit dans FILE (defaut /tmp/curl.out), -s n'affiche pas le corps.
+ * Lot 15 : -H en-tete, -b cookie (ligne ou jar), -c jar de sortie, -d
+ * formulaire cumulable, -f echec sur HTTP >= 400, codes de sortie curl. */
+static void curl_cleanup(void)
+{
+    http_clear_extra_headers();
+    http_set_cookie_override(NULL);
+}
+
+static int curl_vfs_path(const char *in, char *out, int cap)
+{
+    if (in == NULL || in[0] == '\0' || cap < 2)
+        return -1;
+    if (in[0] == '/') {
+        int k = 0;
+        for (; in[k] && k < cap - 1; k++) out[k] = in[k];
+        out[k] = '\0';
+        return 0;
+    }
+    char rel[160];
+    if (shell_path(in, rel, sizeof rel) != 0)
+        return -1;
+    out[0] = '/';
+    int k = 0;
+    for (; rel[k] && k < cap - 2; k++) out[k + 1] = rel[k];
+    out[k + 1] = '\0';
+    return 0;
+}
+
+static int curl_write_file(const char *path, const char *data, int len)
+{
+    int fd = (int)vfs_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return -1;
+    int off = 0;
+    while (off < len) {
+        int64_t w = vfs_write((int)fd, data + off, (uint64_t)(len - off));
+        if (w <= 0)
+            break;
+        off += (int)w;
+    }
+    vfs_close((int)fd);
+    return off == len ? 0 : -1;
+}
+
+static int curl_save_jar(const char *path)
+{
+    static char buf[4096];
+    int n = 0;
+    const char *hdr = "# Netscape HTTP Cookie File\n# WindClone curl cookie jar\n";
+    for (int i = 0; hdr[i] && n < (int)sizeof buf - 1; i++) buf[n++] = hdr[i];
+    int count = http_cookie_count();
+    for (int i = 0; i < count && i < 24; i++) {
+        char name[40], domain[72], value[100];
+        if (!http_cookie_get(i, name, sizeof name, domain, sizeof domain,
+                             value, sizeof value))
+            continue;
+        const char *parts[7] = { domain, "TRUE", "/", "FALSE", "0", name, value };
+        for (int p = 0; p < 7 && n < (int)sizeof buf - 2; p++) {
+            if (p > 0) buf[n++] = '\t';
+            for (int k = 0; parts[p][k] && n < (int)sizeof buf - 2; k++)
+                buf[n++] = parts[p][k];
+        }
+        if (n < (int)sizeof buf - 1) buf[n++] = '\n';
+    }
+    return curl_write_file(path, buf, n);
+}
+
+/* Lit un jar Netscape ou des lignes nom=valeur et rend un en-tete Cookie. */
+static int curl_load_cookie_file(const char *path, char *out, int cap)
+{
+    static char data[4096];
+    int n = shell_file_read(path, data, sizeof data);
+    if (n <= 0 || cap < 2)
+        return 0;
+    int o = 0, p = 0;
+    while (p < n && o < cap - 1) {
+        int e = p;
+        while (e < n && data[e] != '\n') e++;
+        int len = e - p;
+        if (len > 0 && data[p + len - 1] == '\r') len--;
+        if (len > 0 && data[p] != '#') {
+            char line[256];
+            int l = len > 254 ? 254 : len;
+            for (int k = 0; k < l; k++) line[k] = data[p + k];
+            line[l] = '\0';
+            char name[48], val[112];
+            name[0] = '\0'; val[0] = '\0';
+            int tabs[8], nt = 0;
+            for (int k = 0; k < l && nt < 8; k++)
+                if (line[k] == '\t') tabs[nt++] = k;
+            if (nt >= 5) {
+                int a = tabs[4] + 1, b = nt >= 6 ? tabs[5] : l;
+                int ni = 0;
+                for (int k = a; k < b && ni < (int)sizeof name - 1; k++) name[ni++] = line[k];
+                name[ni] = '\0';
+                int vi = 0;
+                int c = nt >= 6 ? tabs[5] + 1 : l;
+                for (int k = c; k < l && vi < (int)sizeof val - 1; k++) val[vi++] = line[k];
+                val[vi] = '\0';
+            } else {
+                int eq = -1;
+                for (int k = 0; k < l; k++) if (line[k] == '=') { eq = k; break; }
+                if (eq > 0) {
+                    int ni = 0;
+                    for (int k = 0; k < eq && ni < (int)sizeof name - 1; k++) name[ni++] = line[k];
+                    name[ni] = '\0';
+                    int vi = 0;
+                    for (int k = eq + 1; k < l && vi < (int)sizeof val - 1; k++) val[vi++] = line[k];
+                    val[vi] = '\0';
+                }
+            }
+            if (name[0] != '\0') {
+                if (o > 0 && o + 2 < cap - 1) { out[o++] = ';'; out[o++] = ' '; }
+                for (int k = 0; name[k] && o < cap - 1; k++) out[o++] = name[k];
+                if (o < cap - 1) out[o++] = '=';
+                for (int k = 0; val[k] && o < cap - 1; k++) out[o++] = val[k];
+            }
+        }
+        p = e + 1;
+    }
+    out[o] = '\0';
+    return o;
+}
+
 static void cmd_curl(int argc, const char *const *argv)
 {
-    const char *url = NULL, *out = NULL, *method = NULL, *data = NULL;
+    const char *url = NULL, *out = NULL, *method = NULL;
+    const char *cookie_src = NULL, *cookie_out = NULL;
+    static char form[2048];
+    int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
+    int fail = 0, headers_ok = 1;
     uint64_t resume_off = 0;
     int follow = 0;
+    http_clear_extra_headers();
+    http_set_cookie_override(NULL);
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if ((ci_equal(a, "-o") || ci_equal(a, "--output")) && i + 1 < argc) { out = argv[++i]; continue; }
@@ -7523,46 +7766,117 @@ static void cmd_curl(int argc, const char *const *argv)
         }
         if (ci_equal(a, "-L") || ci_equal(a, "--location")) { follow = 1; continue; }
         if (ci_equal(a, "-I") || ci_equal(a, "--head")) { head = 1; continue; }
+        if (ci_equal(a, "-f") || ci_equal(a, "--fail")) { fail = 1; continue; }
         if ((ci_equal(a, "-X") || ci_equal(a, "--request")) && i + 1 < argc) {
             method = argv[++i]; continue;
         }
-        if ((ci_equal(a, "-d") || ci_equal(a, "--data") || ci_equal(a, "--data-raw")) && i + 1 < argc) {
-            data = argv[++i]; continue;
+        if ((ci_equal(a, "-d") || ci_equal(a, "--data") || ci_equal(a, "--data-raw") ||
+             ci_equal(a, "--data-ascii")) && i + 1 < argc) {
+            const char *d = argv[++i];
+            if (form_len > 0 && form_len < (int)sizeof form - 1) form[form_len++] = '&';
+            for (int k = 0; d[k] && form_len < (int)sizeof form - 1; k++) form[form_len++] = d[k];
+            continue;
         }
-        if ((ci_equal(a, "-C") || ci_equal(a, "--continue-at")) && i + 1 < argc) {
+        if ((ci_equal(a, "-H") || ci_equal(a, "--header")) && i + 1 < argc) {
+            if (!http_add_extra_header(argv[++i])) headers_ok = 0;
+            continue;
+        }
+        if ((strcmp(a, "-b") == 0 || ci_equal(a, "--cookie")) && i + 1 < argc) {
+            cookie_src = argv[++i]; continue;
+        }
+        /* Les options courtes restent sensibles a la casse : -c (jar) et -C
+         * (reprise) sont deux options differentes chez curl. */
+        if ((strcmp(a, "-c") == 0 || ci_equal(a, "--cookie-jar")) && i + 1 < argc) {
+            cookie_out = argv[++i]; continue;
+        }
+        if ((strcmp(a, "-C") == 0 || ci_equal(a, "--continue-at")) && i + 1 < argc) {
             const char *v = argv[++i];
             if (v[0] == '-' && v[1] == '\0') resume_kind = 2;
             else { resume_kind = 1; resume_off = shell_ulong(v); }
             continue;
         }
-        if (a[0] == '-' && a[1] != '\0') continue;
+        if (a[0] == '-' && a[1] != '\0') {
+            put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-I] [-f] <URL>");
+            serial_write("shell: curl refused - unknown option exit=2\n");
+            curl_cleanup();
+            shell_set_errorlevel(2);
+            return;
+        }
         if (url == NULL) url = a;
     }
-    if (url == NULL) {
-        put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-C -|N] [-I] <URL>");
-        serial_write("shell: curl refused - usage\n");
-        shell_set_errorlevel(1);
+    if (url == NULL || !headers_ok) {
+        put_line("USAGE: CURL [-s] [-o FICHIER] [-X VERBE] [-d DONNEES] [-H EN-TETE] [-b COOKIE] [-c JAR] [-C -|N] [-I] [-f] <URL>");
+        serial_write(headers_ok ? "shell: curl refused - usage exit=2\n"
+                                : "shell: curl refused - bad header exit=2\n");
+        curl_cleanup();
+        shell_set_errorlevel(2);
         return;
     }
-    if (method == NULL) method = head ? "HEAD" : (data != NULL ? "POST" : "GET");
+    {
+        int sep = -1;
+        for (int k = 0; url[k] != '\0'; k++)
+            if (url[k] == ':' && url[k + 1] == '/' && url[k + 2] == '/') { sep = k; break; }
+        if (sep < 0 || url[sep + 3] == '\0' || url[sep + 3] == '/') {
+            put_line("CURL: URL INVALIDE.");
+            serial_write("shell: curl url=");
+            serial_write(url);
+            serial_write(" http=0 bytes=0 ok=0 secure=0 exit=3\n");
+            curl_cleanup();
+            shell_set_errorlevel(3);
+            return;
+        }
+        int http_scheme = (sep == 4 && strncmp(url, "http", 4) == 0);
+        int https_scheme = (sep == 5 && strncmp(url, "https", 5) == 0);
+        if (!http_scheme && !https_scheme) {
+            put_line("CURL: PROTOCOLE NON SUPPORTE.");
+            serial_write("shell: curl url=");
+            serial_write(url);
+            serial_write(" http=0 bytes=0 ok=0 secure=0 exit=1\n");
+            curl_cleanup();
+            shell_set_errorlevel(1);
+            return;
+        }
+    }
+    if (method == NULL) method = head ? "HEAD" : (form_len > 0 ? "POST" : "GET");
     (void)follow;
     char dest[160];
     if (out != NULL) {
-        char rel[160];
-        if (out[0] == '/') {
-            int k = 0; for (; out[k] && k < 159; k++) dest[k] = out[k]; dest[k] = '\0';
-        } else if (shell_path(out, rel, sizeof rel) == 0) {
-            dest[0] = '/';
-            int k = 0; for (; rel[k] && k < 158; k++) dest[k + 1] = rel[k]; dest[k + 1] = '\0';
-        } else {
+        if (curl_vfs_path(out, dest, sizeof dest) != 0) {
             put_line("CURL: FICHIER DE SORTIE INVALIDE.");
-            serial_write("shell: curl refused - bad output path\n");
-            shell_set_errorlevel(1);
+            serial_write("shell: curl refused - bad output path exit=23\n");
+            curl_cleanup();
+            shell_set_errorlevel(23);
             return;
         }
     } else {
         const char *def = "/tmp/curl.out";
         int k = 0; for (; def[k]; k++) dest[k] = def[k]; dest[k] = '\0';
+    }
+    char jar_dest[160];
+    jar_dest[0] = '\0';
+    if (cookie_out != NULL && curl_vfs_path(cookie_out, jar_dest, sizeof jar_dest) != 0) {
+        put_line("CURL: JAR DE COOKIES INVALIDE.");
+        serial_write("shell: curl refused - bad cookie jar exit=23\n");
+        curl_cleanup();
+        shell_set_errorlevel(23);
+        return;
+    }
+    if (cookie_src != NULL) {
+        int inline_cookie = 0;
+        for (int k = 0; cookie_src[k] != '\0'; k++)
+            if (cookie_src[k] == '=') { inline_cookie = 1; break; }
+        if (inline_cookie) {
+            http_set_cookie_override(cookie_src);
+        } else {
+            char jar_src[160];
+            if (curl_vfs_path(cookie_src, jar_src, sizeof jar_src) == 0) {
+                static char ck[512];
+                if (curl_load_cookie_file(jar_src, ck, sizeof ck) > 0)
+                    http_set_cookie_override(ck);
+                else
+                    serial_write("shell: curl cookie jar empty or missing\n");
+            }
+        }
     }
     if (resume_kind == 2) {
         int fd = (int)vfs_open(dest);
@@ -7572,22 +7886,21 @@ static void cmd_curl(int argc, const char *const *argv)
             resume_off = sz > 0 ? (uint64_t)sz : 0;
         }
     }
-    int sec = 0;
-    if (strncmp(url, "https://", 8) == 0) sec = 1;
+    int sec = (strncmp(url, "https://", 8) == 0);
     if (!net_resolved()) {
         put_line("CURL: RESEAU NON PRET (PAS DE BAIL).");
-        serial_write("shell: curl refused - network not ready\n");
-        shell_set_errorlevel(1);
+        serial_write("shell: curl refused - network not ready exit=7\n");
+        curl_cleanup();
+        shell_set_errorlevel(7);
         return;
     }
     const char *fetchdest = dest[0] == '/' ? dest + 1 : dest;
-    int blen = 0;
-    if (data != NULL) while (data[blen] != '\0') blen++;
-    int started = net_start_request(method, sec, url, fetchdest, data, blen, resume_off);
+    int started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
     if (!started) {
         put_line("CURL: REQUETE REFUSEE (RESEAU OCCUPE OU URL INVALIDE).");
-        serial_write("shell: curl refused - busy or bad url\n");
-        shell_set_errorlevel(1);
+        serial_write("shell: curl refused - busy or bad url exit=7\n");
+        curl_cleanup();
+        shell_set_errorlevel(7);
         return;
     }
     uint64_t deadline = timer_ticks() + 4500;
@@ -7603,6 +7916,34 @@ static void cmd_curl(int argc, const char *const *argv)
     }
     struct wc_net_status st;
     net_status_info(&st);
+    int hdr_count = http_extra_header_count();
+    curl_cleanup();
+
+    /* Codes de sortie de curl : 0 ok, 2 usage, 3 URL, 6 DNS, 7 connexion,
+     * 22 HTTP >= 400 avec -f, 23 ecriture, 28 delai, 35 TLS, 60 certificat. */
+    int exit_code = 0;
+    int http_ok_for_curl = 0;
+    if (timed_out) exit_code = 28;
+    else if (st.ok) { exit_code = 0; http_ok_for_curl = 1; }
+    else if (st.stage == WC_NET_STAGE_DNS) exit_code = 6;
+    else if (st.stage == WC_NET_STAGE_TCP) exit_code = 7;
+    else if (st.stage == WC_NET_STAGE_TLS) exit_code = 35;
+    else if (st.stage == WC_NET_STAGE_CERT) exit_code = 60;
+    else if (st.stage == WC_NET_STAGE_HTTP) {
+        if (st.http_code >= 400) {
+            if (fail) exit_code = 22;
+            else { exit_code = 0; http_ok_for_curl = 1; }
+        } else {
+            exit_code = 52;
+        }
+    } else {
+        exit_code = 7;
+    }
+    if (exit_code == 0 && !head && st.bytes > 0 && !vfs_exists(dest))
+        exit_code = 23;
+    int jar_count = http_cookie_count();
+    if (jar_dest[0] != '\0' && curl_save_jar(jar_dest) != 0 && exit_code == 0)
+        exit_code = 23;
     serial_write("shell: curl url=");
     serial_write(url);
     serial_write(" http=");
@@ -7618,8 +7959,14 @@ static void cmd_curl(int argc, const char *const *argv)
     serial_write(method);
     serial_write(" resume=");
     serial_write_dec(resume_off);
+    serial_write(" exit=");
+    serial_write_dec((uint64_t)(exit_code < 0 ? -exit_code : exit_code));
+    serial_write(" cookies=");
+    serial_write_dec((uint64_t)jar_count);
+    serial_write(" headers=");
+    serial_write_dec((uint64_t)hdr_count);
     serial_write("\n");
-    if (st.ok) {
+    if (exit_code == 0 && http_ok_for_curl) {
         put_line("CURL: OK");
         if (!silent && !head) {
             static char body[1024];
@@ -7640,12 +7987,11 @@ static void cmd_curl(int argc, const char *const *argv)
                 }
             }
         }
-        shell_set_errorlevel(0);
     } else {
         put_line("CURL: ECHEC.");
-        if (st.detail[0]) put_line(st.detail);
-        shell_set_errorlevel(1);
+        if (st.detail[0] && exit_code != 22) put_line(st.detail);
     }
+    shell_set_errorlevel(exit_code);
 }
 
 static void where_hit(const char *pat, const char *rel, int *found)
@@ -14310,9 +14656,11 @@ static int chain_run(char *work, int len, int is_batch)
     return 1;
 }
 
+static int set_a_line(const char *w);
+
 static int batch_run(char *work, int len)
 {
-    if (chain_has(work, len))
+    if (chain_has(work, len) && !set_a_line(work))
         return chain_run(work, len, 1);
     return batch_one(work, len);
 }
@@ -15438,9 +15786,21 @@ static void prompt_one(char *work, int len)
 }
 
 
+/* SET /A porte ses propres operateurs &&, ||, | : la ligne ne doit pas etre
+ * coupee en chaine de commandes avant d'atteindre do_set_a(). Lot 15. */
+static int set_a_line(const char *w)
+{
+    if (!is_word(w, "set"))
+        return 0;
+    const char *s = w + 3;
+    while (*s == ' ' || *s == '\t') s++;
+    return s[0] == '/' && upper(s[1]) == 'A' &&
+           (s[2] == ' ' || s[2] == '\t' || s[2] == '\0');
+}
+
 static void prompt_run(char *work, int len)
 {
-    if (chain_has(work, len)) {
+    if (chain_has(work, len) && !set_a_line(work)) {
         chain_run(work, len, 0);
         return;
     }

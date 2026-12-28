@@ -180,6 +180,83 @@ static char cookie_req_host[64];
 static char cookie_req_path[128] = "/";
 static int cookie_req_secure;
 
+/* Lot 15 : en-tetes personnalises (curl -H) et Cookie explicite (curl -b). */
+#define HTTP_EXTRA_LEN 176
+static char extra_headers[HTTP_EXTRA_HEADERS_MAX][HTTP_EXTRA_LEN];
+static int extra_header_n;
+static char cookie_override[512];
+
+void http_clear_extra_headers(void) { extra_header_n = 0; }
+
+int http_add_extra_header(const char *line)
+{
+    if (line == NULL || line[0] == '\0' || extra_header_n >= HTTP_EXTRA_HEADERS_MAX)
+        return 0;
+    int n = 0;
+    for (; line[n] != '\0'; n++) {
+        if (line[n] == '\r' || line[n] == '\n')
+            return 0;
+        if (n >= HTTP_EXTRA_LEN - 1)
+            return 0;
+    }
+    int slot = extra_header_n;
+    for (int i = 0; i < extra_header_n; i++) {
+        int k = 0, same = 1;
+        for (; line[k] != '\0' && line[k] != ':'; k++) {
+            int a = line[k], b = extra_headers[i][k];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) { same = 0; break; }
+        }
+        if (same && line[k] == ':' && extra_headers[i][k] == ':') {
+            slot = i;
+            break;
+        }
+    }
+    for (int i = 0; i < n; i++) extra_headers[slot][i] = line[i];
+    extra_headers[slot][n] = '\0';
+    if (slot == extra_header_n)
+        extra_header_n++;
+    return 1;
+}
+
+int http_extra_header_count(void) { return extra_header_n; }
+const char *http_extra_header_at(int idx)
+{
+    if (idx < 0 || idx >= extra_header_n) return "";
+    return extra_headers[idx];
+}
+
+/* 1 when a custom header already covers `name:` (case-insensitive). */
+int http_has_extra_header(const char *name)
+{
+    int nl = 0;
+    while (name[nl] != '\0') nl++;
+    for (int i = 0; i < extra_header_n; i++) {
+        int k = 0;
+        for (; k < nl; k++) {
+            int a = name[k], b = extra_headers[i][k];
+            if (a >= 'A' && a <= 'Z') a += 32;
+            if (b >= 'A' && b <= 'Z') b += 32;
+            if (a != b) break;
+        }
+        if (k == nl) return 1;
+    }
+    return 0;
+}
+
+void http_set_cookie_override(const char *value)
+{
+    int n = 0;
+    if (value != NULL) {
+        for (; value[n] != '\0' && n < (int)sizeof cookie_override - 1; n++) {
+            if (value[n] == '\r' || value[n] == '\n') break;
+            cookie_override[n] = value[n];
+        }
+    }
+    cookie_override[n] = '\0';
+}
+
 static int ck_lower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
 static int ck_ci_eq(const char *a, const char *b)
 {
@@ -390,6 +467,8 @@ const char *http_cookie_header(void)
 {
     cookie_ensure_user();
     cookie_header[0] = '\0';
+    if (cookie_override[0] != '\0')
+        return cookie_override;
     if (!settings_cookies_enabled())
         return cookie_header;
     int n = 0;
@@ -876,7 +955,12 @@ static int build_request(uint8_t *out, int cap)
     for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
     static const char hua[] = "\r\nUser-Agent: WindClone\r\nAccept: application/json, text/plain, */*";
-    for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hua[i];
+    if (!http_has_extra_header("User-Agent:"))
+        for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hua[i];
+    else {
+        static const char hacc0[] = "\r\nAccept: application/json, text/plain, */*";
+        for (int i = 0; hacc0[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hacc0[i];
+    }
     static const char hacc[] = "\r\nAccept-Encoding: gzip, deflate";
     for (int i = 0; hacc[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hacc[i];
     static const char hconn[] = "\r\nConnection: close";
@@ -901,7 +985,12 @@ static int build_request(uint8_t *out, int cap)
     static const char hct_json[] = "\r\nContent-Type: application/json\r\nContent-Length: ";
     const char *hct = (post_len > 0 && post_body[0] == '{') ? hct_json : hct_form;
     if (post_len > 0) {
-        for (int i = 0; hct[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hct[i];
+        if (!http_has_extra_header("Content-Type:"))
+            for (int i = 0; hct[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hct[i];
+        else {
+            static const char hcl[] = "\r\nContent-Length: ";
+            for (int i = 0; hcl[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hcl[i];
+        }
         char num[12]; int np = 0, v = post_len;
         if (v == 0) num[np++] = '0';
         char rev[12]; int rp = 0;
@@ -914,6 +1003,12 @@ static int build_request(uint8_t *out, int cap)
         static const char hc[] = "\r\nCookie: ";
         for (int i = 0; hc[i] && n + 1 < cap; i++) out[n++] = (uint8_t)hc[i];
         for (int i = 0; ck[i] && n + 1 < cap; i++) out[n++] = (uint8_t)ck[i];
+    }
+    for (int e = 0; e < http_extra_header_count(); e++) {
+        const char *eh = http_extra_header_at(e);
+        if (n + 1 < cap) out[n++] = '\r';
+        if (n + 1 < cap) out[n++] = '\n';
+        for (int i = 0; eh[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)eh[i];
     }
     static const char h3[] = "\r\n\r\n";
     for (int i = 0; h3[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h3[i];

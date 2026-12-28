@@ -425,3 +425,54 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   dédié ; la reprise suppose un serveur qui honore `Range`.
 - `tar` : seul gzip est compressé/décompressé (`-z`) ; pas de bzip2/xz.
 - `assoc`/`ftype` : les entrées restent des lignes brutes `clé=valeur`.
+
+## Lot 15 — curl cookies/en-têtes/formulaire/codes, batch complet, redirections et sous-programmes (0.1.683)
+
+- `ping` : IPv6 reste refusé explicitement (`reason=ipv6-unsupported`) car la
+  pile réseau du noyau est IPv4 seule ; prouvé par `ping -6 ::1` (code 1)
+  et le loopback IPv4 réel.
+- `tar` : gzip (`-z`) reste le seul format compressé. bzip2 (`-j`) et xz (`-J`)
+  sont refusés par `/bin/tar` avec le code 2 et le message « not supported » ;
+  aucun moteur bzip2/xz n'existe dans le projet et aucun code tiers n'a été
+  ajouté. Documenté dans les limites.
+- `curl` : options ajoutées `-b` (ligne `nom=valeur` ou jar Netscape),
+  `-c` (écriture d'un jar Netscape depuis le bac à cookies), `-H` (jusqu'à 6
+  en-têtes personnalisés, envoyés en HTTP et HTTPS, remplaçant User-Agent ou
+  Content-Type homonymes), `-d` cumulable (formulaire
+  `application/x-www-form-urlencoded`), `-f` (échec HTTP >= 400). Codes de
+  sortie alignés sur curl : 0 succès (même sur 404 sans `-f`), 1 protocole non
+  supporté, 2 usage, 3 URL invalide, 6 DNS impossible, 7 connexion/réseau non
+  prêt, 22 HTTP >= 400 avec `-f`, 23 erreur d'écriture, 28 délai dépassé,
+  35 échec TLS, 60 certificat refusé, 52 réponse HTTP vide. Journal :
+  `shell: curl url=... http=... bytes=... ok=... secure=... file=... timeout=... method=... resume=... exit=... cookies=... headers=...`.
+- Interpréteur batch : `for /f` (fichier ou commande, `delims=`, `tokens=`,
+  `skip=`, `eol=`, `usebackq`), `for /l`, `for %%i in (...)`, `for /r`, `/d`,
+  `call :label` avec arguments et appels imbriqués, `goto :eof`, `exit /b N`,
+  `set /a` étendu aux comparaisons `== != < <= > >=` et aux opérateurs
+  logiques `&&` et `||` (la ligne `set /a` n'est plus coupée par la chaîne de
+  commandes), `findstr /r` avec expressions régulières (recherche de motif
+  n'importe où dans la ligne, ancrages `^`/`$`, `.`, `*`, `+`, `?`, `[...]`,
+  `{n,m}`), `xcopy`, `robocopy`, `choice`, `timeout /t`, `start`.
+- Redirections : `>`, `>>`, `<`, `2>&1`, tubes entre commandes internes
+  (`type ... | findstr ...`, `dir | findstr ...`) et `| more` ; `more` pagine
+  maintenant de façon synchrone par pages de 8 lignes (Entrée/Espace : suite,
+  Q : quitter), donc un script attend réellement la lecture.
+- Sous-programmes : `setlocal`/`endlocal` dans un `call :label` isolent les
+  variables et le répertoire courant ; `%errorlevel%` et `if errorlevel N`
+  (vrai pour un code >= N) lisent un code réellement mis à jour par `exit /b`,
+  `findstr` et les programmes ; la retenue d'ERRORLEVEL d'un `exit /b` est
+  libérée au lancement du programme suivant.
+- Preuves : scripts `rootfs/tmp/lot15a.bat` à `lot15e.bat`, scénarios QEMU
+  `lot15a` à `lot15e` verts sur l'ISO 0.1.683, captures
+  `captures/cmd-lot15a.png` à `captures/cmd-lot15e.png`.
+
+### Limites restantes du lot 15
+
+- `ping` : IPv6 non pris en charge par la pile (IPv4 uniquement).
+- `tar` : pas de bzip2 ni de xz (aucun moteur), gzip seul.
+- `curl` : TLS 1.2 BearSSL, pas de proxy, pas de HTTP/2 ; le jar de cookies
+  utilise le format Netscape simplifié (domaine/chemin/expiration non
+  réécrits) ; pas de reprise d'envoi.
+- `findstr /r` : expressions de base sans alternative `|` ni groupes `()`.
+- `more` : 8 lignes par page ; `set /a` calcule en 64 bits signés (pas de
+  troncature 32 bits de Windows).
