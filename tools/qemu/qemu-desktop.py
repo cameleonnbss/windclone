@@ -8521,8 +8521,12 @@ def scenario_actions(sc, mon, W, H):
                 "mtworker did not advance while mblock was blocked: step %d -> %d"
                 % (step_pre_block, step_during_block))
 
+        # The child (/bin/bell 800) burns 1.6e9 loop iterations on purpose so
+        # mblock stays visibly blocked under KVM; on a TCG CI runner it can
+        # take substantially longer than 30 s. Wait for it, do not lower any
+        # of the scheduling fairness checks above.
         end, _ = wait_serial_after(
-            end, r"\[mblock\] woke pid \d+ code 0", timeout=30)
+            end, r"\[mblock\] woke pid \d+ code 0", timeout=150)
         end, _ = wait_serial_after(
             end, r"shell: mblock exited with 0", timeout=15)
         wait_serial(r"\[mtworker\] done", timeout=30)
