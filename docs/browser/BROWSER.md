@@ -327,7 +327,7 @@ persistants, formulaires POST, historique et favoris persistants dans
   (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
   au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.
 
-- 0.1.666 : images de fond CSS peintes. Le CSS maison extrait `url(...)`
+- 0.1.667 : images de fond CSS peintes. Le CSS maison extrait `url(...)`
   (guillemets simples, doubles ou sans) de `background-image` et du raccourci
   `background`, resout l'URL contre la page courante (`resolve_link`) et la
   range dans un petit pool (`g_bgurls`, 8 URL par rendu ; `g_style` ne garde

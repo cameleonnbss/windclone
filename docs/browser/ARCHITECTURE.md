@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.666 (images de fond CSS `background-image: url(...)` peintes ; 0.1.656 pour libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.667 (images de fond CSS `background-image: url(...)` peintes ; 0.1.656 pour libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 

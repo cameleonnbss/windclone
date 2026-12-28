@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Images de fond CSS background-image: url(...) dans WindClone (lot 0.1.666).
+"""Images de fond CSS background-image: url(...) dans WindClone (lot 0.1.667).
 
     python3 tools/tests/edge-bgimage.py [iso]
 
