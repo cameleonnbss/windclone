@@ -125,6 +125,9 @@ uint64_t    tmpfs_size(int idx);
 uint64_t    tmpfs_capacity(int idx);
 void        tmpfs_truncate(int idx);
 int64_t     tmpfs_resize(int idx, uint64_t len);
+/* ftruncate() on a descriptor already opened for writing: skips the mode-bit
+ * check that truncate() by path performs (POSIX ftruncate rule, 0.1.697). */
+int64_t     tmpfs_resize_fd(int idx, uint64_t len);
 
 /* Set or clear the owning account of an entry. "" makes it shared/system; the
  * owner is persisted in the disk index so isolation survives a reboot. */
@@ -149,6 +152,7 @@ void        tmpfs_set_mode(int idx, uint32_t mode);
 uint64_t    tmpfs_ctime(int idx);
 void        tmpfs_set_ctime(int idx, uint64_t ctime);
 uint64_t    tmpfs_atime(int idx);
+void        tmpfs_set_atime(int idx, uint64_t atime);
 void        tmpfs_touch_atime(int idx);
 
 /* Numeric owner and group of an entry (chown). */

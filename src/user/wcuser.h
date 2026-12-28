@@ -406,6 +406,40 @@ static inline long wc_isatty(long fd)
     return wc_call1(SYS_ISATTY, fd);
 }
 
+/* utimensat/futimens and descriptor-based metadata (0.1.697). `times` is two
+ * wc_timespec (atime, mtime) or NULL for "both = now"; WC_UTIME_NOW and
+ * WC_UTIME_OMIT are accepted in tv_nsec. Flags other than 0 are refused. */
+static inline long wc_utimensat(const char *path, const struct wc_timespec *times,
+                                long flags)
+{
+    return wc_call3(SYS_UTIMENSAT, (long)path, (long)times, flags);
+}
+
+static inline long wc_futimens(long fd, const struct wc_timespec *times)
+{
+    return wc_call2(SYS_FUTIMENS, fd, (long)times);
+}
+
+static inline long wc_fchmod(long fd, long mode)
+{
+    return wc_call2(SYS_FCHMOD, fd, mode);
+}
+
+static inline long wc_fchown(long fd, long uid, long gid)
+{
+    return wc_call3(SYS_FCHOWN, fd, uid, gid);
+}
+
+static inline long wc_ftruncate(long fd, unsigned long len)
+{
+    return wc_call2(SYS_FTRUNCATE, fd, (long)len);
+}
+
+static inline long wc_fstat(long fd, struct wc_stat *out)
+{
+    return wc_call2(SYS_FSTAT, fd, (long)out);
+}
+
 static inline long wc_proc_info(long pid, struct wc_proc_info *out)
 {
     return wc_call2(SYS_PROC_INFO, pid, (long)out);

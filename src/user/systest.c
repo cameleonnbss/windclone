@@ -609,6 +609,12 @@ static int test_statfs(void)
     if (before.blocks * before.bsize != before.files * 524288ULL)
         return 6;
 
+    /* Since the per-mount stores (0.1.660) /tmp has its own pool: compare
+     * the probe against /tmp's own counters, not the root store's. */
+    struct wc_statfs before_tmp;
+    if (wc_statfs("/tmp", &before_tmp) != 0)
+        return 22;
+
     const char *path = "/tmp/statfs-probe";
     long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0)
@@ -623,16 +629,21 @@ static int test_statfs(void)
     wc_close(fd);
     if (wc_statfs("/tmp", &st) != 0)
         return 9;
-    if (st.ffree + 1 != before.ffree)
+    if (st.ffree + 1 != before_tmp.ffree)
         return 10;
-    if (st.bfree + 1 != before.bfree)
+    /* Free blocks are whole 4 KiB blocks of the store's total bytes, so 100
+     * more bytes can fall inside the block already counted (drop 0 or 1). */
+    if (st.bfree > before_tmp.bfree || st.bfree + 1 < before_tmp.bfree)
         return 11;
     if (wc_unlink(path) != 0)
         return 12;
-    if (wc_statfs("/", &st) != 0)
+    if (wc_statfs("/tmp", &st) != 0)
         return 13;
-    if (st.bfree != before.bfree || st.ffree != before.ffree)
+    if (st.bfree != before_tmp.bfree || st.ffree != before_tmp.ffree)
         return 14;
+    if (wc_statfs("/", &st) != 0 || st.bfree != before.bfree ||
+        st.ffree != before.ffree)
+        return 23;
 
     if (wc_statfs("/etc/passwd", &st) != 0 || !wc_streq(st.fstype, "initrd"))
         return 15;
@@ -665,6 +676,69 @@ static int test_statfs(void)
 /* Identity and permissions (0.1.576): real uid/gid from the kernel, owner
  * check on chmod, root-only chown, read/write enforcement by open()/access().
  * Works both from a root shell and from the normal desktop account. */
+/* utimensat/futimens, fstat, fchmod, fchown and ftruncate on real tmpfs files
+ * (issue #107, 0.1.697). Runs before test_users because that one changes the
+ * process identity for its non-root branch. */
+static int test_fdmeta(void)
+{
+    const char *path = "/tmp/systest-fdmeta";
+    long fd = wc_open_flags(path, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 1;
+    if (wc_write(fd, "hello", 5) != 5) { wc_close(fd); return 2; }
+    struct wc_stat st;
+    if (wc_fstat(fd, &st) != 0 || st.size != 5) { wc_close(fd); return 3; }
+    if (wc_fchmod(fd, 0600) != 0) { wc_close(fd); return 4; }
+    if (wc_stat(path, &st) != 0 || (st.mode & 0777u) != 0600u) { wc_close(fd); return 5; }
+    struct wc_timespec ts[2];
+    ts[0].tv_sec = 1000000000;
+    ts[0].tv_nsec = 0;
+    ts[1].tv_sec = 1100000000;
+    ts[1].tv_nsec = 0;
+    if (wc_futimens(fd, ts) != 0) { wc_close(fd); return 6; }
+    if (wc_stat(path, &st) != 0 || st.mtime != 1100000000ULL ||
+        st.atime != 1000000000ULL) { wc_close(fd); return 7; }
+    /* UTIME_NOW stamps atime with the clock, UTIME_OMIT keeps mtime. */
+    ts[0].tv_sec = 0;
+    ts[0].tv_nsec = WC_UTIME_NOW;
+    ts[1].tv_sec = 0;
+    ts[1].tv_nsec = WC_UTIME_OMIT;
+    if (wc_utimensat(path, ts, 0) != 0) { wc_close(fd); return 8; }
+    if (wc_stat(path, &st) != 0 || st.mtime != 1100000000ULL ||
+        st.atime < 1000000000ULL) { wc_close(fd); return 9; }
+    /* NULL times = both fields to now; bad nanoseconds and flags refused. */
+    if (wc_utimensat(path, NULL, 0) != 0) { wc_close(fd); return 10; }
+    if (wc_stat(path, &st) != 0 || st.mtime < 1100000000ULL) { wc_close(fd); return 11; }
+    ts[0].tv_sec = 5;
+    ts[0].tv_nsec = 1000000000;
+    if (wc_utimensat(path, ts, 0) != WC_EINVAL) { wc_close(fd); return 12; }
+    if (wc_utimensat(path, NULL, WC_AT_SYMLINK_NOFOLLOW) != WC_EINVAL) { wc_close(fd); return 13; }
+    /* ftruncate only on a descriptor opened for writing. */
+    long ro = wc_open(path);
+    if (ro < 0) { wc_close(fd); return 14; }
+    if (wc_ftruncate(ro, 2) != WC_EBADF) { wc_close(ro); wc_close(fd); return 15; }
+    if (wc_fchmod(ro, 0400) != 0) { wc_close(ro); wc_close(fd); return 16; }
+    if (wc_futimens(ro, ts) != WC_EINVAL) { wc_close(ro); wc_close(fd); return 17; }
+    wc_close(ro);
+    if (wc_ftruncate(fd, 2) != 0) { wc_close(fd); return 18; }
+    if (wc_fstat(fd, &st) != 0 || st.size != 2) { wc_close(fd); return 19; }
+    long uid = wc_getuid(), gid = wc_getgid();
+    if (wc_fchown(fd, uid, gid) != 0) { wc_close(fd); return 20; }
+    if (uid != 0 && wc_fchown(fd, 0, 0) == 0) { wc_close(fd); return 21; }
+    /* Read-only archive entry and a missing name answer by path. */
+    ts[0].tv_sec = 42;
+    ts[0].tv_nsec = 0;
+    ts[1].tv_sec = 43;
+    ts[1].tv_nsec = 0;
+    if (wc_utimensat("/etc/motd", ts, 0) != WC_EPERM) { wc_close(fd); return 22; }
+    if (wc_utimensat("/tmp/systest-nope", ts, 0) != WC_ENOENT) { wc_close(fd); return 23; }
+    if (wc_fstat(999, &st) != WC_EBADF) { wc_close(fd); return 24; }
+    wc_close(fd);
+    wc_unlink(path);
+    out("systest: fd meta ok\n");
+    return 0;
+}
+
 static int test_users(void)
 {
     long uid0 = wc_getuid();
@@ -741,8 +815,12 @@ static int test_users(void)
     if (fd < 0)
         return 23;
     wc_close(fd);
-    if (wc_chown(q, 1000, 1000) == 0)
-        return 24;                 /* chown stays root-only */
+    /* chown to another uid stays root-only; the owner may re-affirm its own
+     * uid/gid (the own-group rule has been in vfs_chown since issue #49). */
+    if (wc_chown(q, 0, 0) == 0)
+        return 24;
+    if (wc_chown(q, 1000, 1000) != 0)
+        return 26;
     if (wc_unlink(q) != 0)
         return 25;
     out("systest: users ok\n");
@@ -762,6 +840,7 @@ void _start(int argc, char **argv)
     if ((r = test_proc_extended()) != 0) { out("systest: FAIL proc extended\n"); wc_exit(r); }
     if ((r = test_proc_sys_more()) != 0) { out("systest: FAIL proc sys more\n"); wc_exit(r); }
     if ((r = test_statfs()) != 0) { out("systest: FAIL statfs\n"); wc_exit(r); }
+    if ((r = test_fdmeta()) != 0) { out("systest: FAIL fd meta\n"); wc_exit(r); }
     if ((r = test_users()) != 0) { out("systest: FAIL users\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);

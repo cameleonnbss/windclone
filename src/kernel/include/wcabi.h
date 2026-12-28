@@ -319,6 +319,12 @@
 #define SYS_MOUNT2     113 /* (source, target, fstype, quota_bytes)           */
 #define SYS_UMOUNT2    114 /* (target, flags) flags=1 lazy                    */
 #define SYS_ISATTY     115 /* (fd) -> 1 if a terminal, 0 otherwise           */
+#define SYS_UTIMENSAT  116 /* (path, struct wc_timespec times[2], flags)     */
+#define SYS_FUTIMENS   117 /* (fd, struct wc_timespec times[2])              */
+#define SYS_FCHMOD     118 /* (fd, mode) -> 0 or -err                        */
+#define SYS_FCHOWN     119 /* (fd, uid, gid) -> 0 or -err; -1 keeps field    */
+#define SYS_FTRUNCATE  120 /* (fd, length) -> 0 or -err (writable fd only)   */
+#define SYS_FSTAT      121 /* (fd, struct wc_stat *out) -> 0 or -err         */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -405,6 +411,15 @@ struct wc_timeval {
     int64_t tv_sec;
     int64_t tv_usec;
 };
+
+/* --- utimensat / futimens (0.1.697) ------------------------------------ */
+struct wc_timespec {
+    int64_t tv_sec;
+    int64_t tv_nsec;                /* 0..999999999, or WC_UTIME_NOW/OMIT     */
+};
+#define WC_UTIME_NOW  ((int64_t)1073741823)  /* (1<<30)-1: stamp the clock  */
+#define WC_UTIME_OMIT ((int64_t)1073741822)  /* (1<<30)-2: keep the field   */
+#define WC_AT_SYMLINK_NOFOLLOW 0x100         /* recognised, refused: EINVAL */
 
 #define WC_F_OK 0
 #define WC_X_OK 1

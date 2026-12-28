@@ -54,6 +54,7 @@
 #include "log.h"      /* unknown syscalls land in the error journal */
 #include "desktop.h"  /* spawn_win opens a window for the child */
 #include "perm.h"     /* real uid/gid permission checks for access() */
+#include "utime_core.h" /* utimensat/futimens argument and permission rules */
 #include "timer.h"    /* ticks() for the video player's clock */
 #include "perf.h"
 #include "fds.h"
@@ -385,6 +386,22 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
         return n;
     }
     return WC_EBADF;
+}
+
+/* Map a process descriptor to the VFS descriptor behind it, for the f*
+ * metadata calls (0.1.697): only a PFD_VFS slot has a file behind it. Boot
+ * demos without a process pass the raw VFS descriptor. */
+static int64_t sys_vfs_fd(uint64_t fd)
+{
+    struct proc *cur = proc_current_proc();
+    if (cur == NULL)
+        return (int64_t)fd;
+    if (fd >= PROC_FD_MAX)
+        return WC_EBADF;
+    struct pfd *pf = fds_get(cur->fds, (int)fd);
+    if (pf == NULL || pf->kind != PFD_VFS)
+        return WC_EBADF;
+    return pf->arg;
 }
 
 /* read(fd, buf, len) — buf must be writable, which is the whole reason
@@ -2788,6 +2805,84 @@ void syscall_handler(struct syscall_frame *f)
         int64_t er = copy_user_path_resolved(f->rdi, tgt, sizeof tgt);
         if (er < 0) { f->rax = (uint64_t)er; break; }
         f->rax = (uint64_t)vfs_umount(tgt, f->rsi != 0);
+        break;
+    }
+
+    /* --- timestamps and descriptor-based metadata (0.1.697) ------------ */
+    case SYS_UTIMENSAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        if (f->rdx != 0) { f->rax = (uint64_t)(int64_t)WC_EINVAL; break; }
+        struct wc_timespec ts[2];
+        const struct wc_timespec *tp = NULL;
+        if (f->rsi != 0) {
+            if (!copy_from_user_buf(ts, f->rsi, sizeof ts)) {
+                f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                break;
+            }
+            tp = ts;
+        }
+        struct wc_utime_resolved spec;
+        int ur = wc_utime_resolve(tp, rtc_unix_now(), &spec);
+        if (ur < 0) { f->rax = (uint64_t)(int64_t)ur; break; }
+        f->rax = (uint64_t)vfs_utimes(path, &spec);
+        break;
+    }
+
+    case SYS_FUTIMENS: {
+        int64_t vfd = sys_vfs_fd(f->rdi);
+        if (vfd < 0) { f->rax = (uint64_t)vfd; break; }
+        struct wc_timespec ts[2];
+        const struct wc_timespec *tp = NULL;
+        if (f->rsi != 0) {
+            if (!copy_from_user_buf(ts, f->rsi, sizeof ts)) {
+                f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                break;
+            }
+            tp = ts;
+        }
+        struct wc_utime_resolved spec;
+        int ur = wc_utime_resolve(tp, rtc_unix_now(), &spec);
+        if (ur < 0) { f->rax = (uint64_t)(int64_t)ur; break; }
+        f->rax = (uint64_t)vfs_utimes_fd((int)vfd, &spec);
+        break;
+    }
+
+    case SYS_FCHMOD: {
+        int64_t vfd = sys_vfs_fd(f->rdi);
+        if (vfd < 0) { f->rax = (uint64_t)vfd; break; }
+        f->rax = (uint64_t)vfs_fchmod((int)vfd, (uint32_t)(f->rsi & 07777u));
+        break;
+    }
+
+    case SYS_FCHOWN: {
+        int64_t vfd = sys_vfs_fd(f->rdi);
+        if (vfd < 0) { f->rax = (uint64_t)vfd; break; }
+        f->rax = (uint64_t)vfs_fchown((int)vfd, (uint32_t)f->rsi,
+                                      (uint32_t)f->rdx);
+        break;
+    }
+
+    case SYS_FTRUNCATE: {
+        int64_t vfd = sys_vfs_fd(f->rdi);
+        if (vfd < 0) { f->rax = (uint64_t)vfd; break; }
+        f->rax = (uint64_t)vfs_ftruncate((int)vfd, f->rsi);
+        break;
+    }
+
+    case SYS_FSTAT: {
+        int64_t vfd = sys_vfs_fd(f->rdi);
+        if (vfd < 0) { f->rax = (uint64_t)vfd; break; }
+        if (!user_ptr_ok(f->rsi, sizeof(struct wc_stat), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_stat st;
+        int64_t sr = vfs_fstat((int)vfd, &st);
+        if (sr < 0) { f->rax = (uint64_t)sr; break; }
+        f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
+                                                          : (uint64_t)(int64_t)WC_EFAULT;
         break;
     }
 
