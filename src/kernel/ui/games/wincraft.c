@@ -1167,7 +1167,7 @@ static void log_mob_defs(void)
 #define EYE_HEIGHT 106168       /* 1.62 blocks in Q16 */
 #define PLAYER_HW  19661        /* 0.3 */
 #define PLAYER_H   117965       /* 1.8 */
-#define DAY_CYCLE  24000        /* ticks in a full day (240 s at 100 Hz) */
+#define DAY_CYCLE  60000        /* ticks in a full day (600 s = 10 min at 100 Hz) */
 
 static int active;
 static int g_state = WC_SC_TITLE;
@@ -1191,7 +1191,7 @@ static int hunger_timer, regen_timer, hurt_flash;
 static int air_meter = WC_SURV_AIR_MAX, air_timer, burn_ticks, burn_timer, was_in_water;
 static fix spawn_px, spawn_py, spawn_pz;
 static int spawn_yaw, spawn_set;
-static int day_time = 4800;      /* 0.20 of the cycle: morning */
+static int day_time = 12000;     /* 0.20 of the 600 s cycle: morning */
 /* cheat commands (see wincraft_cheats.h); not saved in world.wcd */
 static char cheat_buf[96];
 static int cheat_len, cheat_open, cheat_god, cheat_fly, cheat_mode;
@@ -1354,8 +1354,8 @@ static fix cloud_cr, cloud_cg, cloud_cb;
 /* Cloud density map: wcenv_clouds (64x64), baked from clouds.png. */
 static void compute_sky(void)
 {
-    cloud_x = (fix)((int64_t)day_time * 540);
-    cloud_z = (fix)((int64_t)day_time * 300);
+    cloud_x = (fix)((int64_t)day_time * 216);
+    cloud_z = (fix)((int64_t)day_time * 120);
     /* elevation = sin(2*pi*phase); phase 0 = sunrise, 0.25 = noon */
     int phase = (int)(((int64_t)day_time * 1024) / DAY_CYCLE) & 1023;
     int elev = qsin(phase);                       /* Q16 -1..1 */
@@ -2106,7 +2106,7 @@ static void start_panorama(void)
 {
     world_seed = PANO_SEED;
     edit_count = 0;
-    day_time = 4200;
+    day_time = 10500;
     gen_world(PANO_SEED);
     /* highest grassy hill whose surroundings are green (trees, meadow, a
      * little shore) and not the snow or desert biome */
@@ -2769,7 +2769,7 @@ static void start_solo(void)
     } else {
         world_seed = (uint32_t)timer_ticks() * 2654435761u + 0x2545F491u;
         edit_count = 0;
-        day_time = 4800;
+        day_time = 12000;
         gen_world(world_seed);
         wcui_reset_kit();
         wcui_chest_clear();
@@ -3025,7 +3025,8 @@ static void apply_cheat_line(const char *line)
         serial_write("\n");
         break;
     case WC_CHEAT_TIME:
-        day_time = c.a;
+        /* the cheat parser works on a 24000-tick day: scale to DAY_CYCLE */
+        day_time = (int)((int64_t)c.a * DAY_CYCLE / 24000);
         update_day(0);
         serial_write("wincraft: cheat time ");
         serial_write_dec((uint64_t)c.a);

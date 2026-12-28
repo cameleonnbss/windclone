@@ -257,7 +257,7 @@ def run():
     print("select shot")
 
     # night sky: wait for nightfall, then tilt the camera up
-    wait_for(r"wincraft: night\n", 150, max(0, len(log_text()) - 6000))
+    wait_for(r"wincraft: night\n", 320, max(0, len(log_text()) - 6000))
     print("night")
     time.sleep(7.0)
     cam.resync()
