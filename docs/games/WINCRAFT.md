@@ -314,7 +314,8 @@ maintenant dans `main` et dans l'ISO :
   (`hurt_player` sort, `creative fall ignored`), poser un bloc ne consomme pas
   la pile (`creative place <id> count=<n>`), casser ne donne aucun butin.
 - **Eau et lave qui s'écoulent (0.1.623)** : deux sources près du centre de
-  la carte (eau : 3 niveaux de propagation horizontale ; lave : 2), une
+  la carte (eau et lave : 3 cellules, source + 2 pas de propagation
+  horizontale depuis 0.1.698 pour la lave), une
   cellule tombe dans l'air en dessous, sinon s'étend sur un sol solide ;
   une étape toutes les 0,4 s dans un rayon de 8 blocs autour du joueur, 8
   cellules au plus par étape ; chaque nouvelle cellule est journalisée
@@ -1315,6 +1316,13 @@ sur un monde sans fin :
   la lumière de la nouvelle bande avec 16 blocs de marge, réapplication des
   modifications. Si le joueur fait demi-tour avant la fin de la préparation,
   la bande est générée d'un coup depuis la graine.
+- La bande préparée est celle du bord **vers lequel le joueur va** : depuis
+  0.1.705 `world_stream_tick()` lit le déplacement de l'image (axe dominant,
+  puis son sens) pour choisir la direction, au lieu de la zone où le joueur
+  se trouve. Un joueur qui vole vers +z en restant dans la zone de
+  préparation -x (le spawn de la graine 2024 est à x local 45) prépare ainsi
+  la bande +z qu'il va vraiment franchir. Tant qu'il reste dans la zone de
+  la bande préparée, elle est gardée même s'il s'arrête.
 - Joueur, mobs, flèches, point d'apparition local suivent la fenêtre ; un
   mob pris dans la bande sortante disparaît. Les modifications sont gardées
   en coordonnées absolues (avec l'orientation des portes) et réappliquées
@@ -1432,7 +1440,7 @@ et écrit trois mots par édition (`x | z<<16`, `y | b<<6 | door<<14`, `lvl`).
 écrit le niveau de la cellule créée ; `apply_edits_box()` restaure
 `flow_lvl = edits[i].lvl`. Les sauvegardes v2 à v7 restent lisibles (niveau
 0 pour leurs éditions). Au rechargement, une cellule qui coulait (niveau 1
-ou 2 pour l'eau, 1 pour la lave) garde son niveau : elle ne redevient pas
+ou 2, pour l'eau comme pour la lave depuis 0.1.698) garde son niveau : elle ne redevient pas
 une source et ne relance pas de nouveaux écoulements. Les sources posées
 par `put_springs()` sont elles aussi enregistrées comme éditions.
 
@@ -1684,8 +1692,10 @@ l'icone de leur bloc.
   dans la moitie opposee donne le bloc plein (`wincraft: double slab <bloc> at
   x,y,z`), comme Minecraft.
 - **Escalier** : `facing` suit la direction du regard (`door_facing(yaw)`) ;
-  la moitie est haute si le clic touche une face inferieure, basse sinon.
-  Un quart de tour du joueur change le `facing` du prochain escalier.
+  la moitie est haute si le clic touche une face inferieure ou la moitie
+  haute d'une face laterale (`wc_stairs_top_half()` ; `compute_target()`
+  garde la hauteur du point vise dans `target_hy`), basse sinon. Un quart
+  de tour du joueur change le `facing` du prochain escalier.
 - **Lit** : le pied va dans la cellule visee, la tete une cellule plus loin
   dans la direction du regard ; les deux cellules doivent etre libres
   (`wincraft: bed placed <pied> at x,y,z head hx,hz`). Casser une moitie
@@ -1701,11 +1711,18 @@ l'icone de leur bloc.
   `wincraft: bucket filled water|lava at x,y,z`. Seau plein + clic droit
   sur de l'air ou une plante -> une source (niveau 0, elle s'ecoule ensuite),
   le seau vide revient dans la main, journal `wincraft: bucket placed
-  water|lava at x,y,z`. Le seau vide vise les liquides (le rayon ne les
-  traverse pas, `skip_fluids = 0`) ; les autres objets les traversent.
+  water|lava at x,y,z`. Les trois seaux visent les liquides : le rayon d'un
+  seau vide traverse les cellules qui s'écoulent et s'arrête sur une source
+  (`fluids = 2`), celui d'un seau plein s'arrête sur le premier liquide et
+  verse dans la cellule libre du côté du joueur (`fluids = 0`) ; les autres
+  objets traversent l'eau et la lave (`fluids = 1`).
+  Un seau occupe une case a lui seul : `stack_max()` rend 1 pour les trois
+  seaux et 64 pour le reste (inventaire, curseur, grilles, coffre et
+  conversions de sauvegarde).
 - **Rendu** : `chunk_box[NCH][64]` et `draw_shape()` / `draw_box_face()`
   dessinent des boites en 1/16 : une boite pour une dalle, deux pour un
-  escalier, une boite de 9/16 pour un lit (texture du dessus tournee vers
+  escalier, cinq boites pour un lit (matelas de 3/16 a 9/16 et quatre pieds
+  de 3/16 aux coins, texture de planches ; texture du dessus tournee vers
   la tete). `face_transparent()` laisse voir la face d'un cube voisin d'une
   forme partielle. Les listes de faces par chunk passent a un masque de
   bloc sur 8 bits (`& 255`) ; `chunk_door` passe a 32 bits (etat 2 bits,
@@ -1725,7 +1742,8 @@ l'icone de leur bloc.
 
 - Test hote (`make build/wincraft_logic_test && ./build/wincraft_logic_test`) :
   `wincraft_logic_test: OK` — 53 recettes, 148 blocs, 158 objets, alias,
-  recettes du lot et conversions.
+  recettes du lot et conversions, seaux a un par case (`stack_max()`),
+  moitie haute d'escalier (`wc_stairs_top_half()`).
 - Harnais E2E (`tools/tests/wincraft-test.py`), nouvelle section apres la
   porte en chene : dalle simple (53) et dalle double (bloc plein 3), escalier
   bas et quart de tour (`facing`), lit (pied et tete), portes bouleau, sapin
@@ -1737,16 +1755,69 @@ l'icone de leur bloc.
   Les essais du lot ne teleportent pas : les candidats `/tp` proches du
   spawn de la graine 2024 tombent dans les hauts fonds ou au bord d'une
   falaise ; le joueur reste la ou les essais precedents l'ont laisse.
+- **Monde infini : corruption du monde au spawn (0.1.705)** : `prep_slice()`
+  generait la bande preparee (16 lignes de `gen_box()`) a chaque image passee
+  dans la zone de preparation, sans s'arreter a 16 : `gen_box()` ecrivait
+  alors au-dela des colonnes larguees, dans le monde vivant. Le spawn de la
+  graine 2024 (x local 45) est dans la zone de preparation -x : en quelques
+  secondes le sol du spawn laissait place a l'eau ou a des piliers de
+  pierre, et tous les `/tp` de retour echouaient. `prep_slice()` rend
+  maintenant la main des que `prep_cols >= SHIFT` (16 lignes generees une
+  seule fois). `window_slide()` journalise aussi la position locale du spawn
+  (`wincraft: spawn x= y= z=`) apres chaque glissade.
+- **Curseur au fermeture d'un ecran (0.1.705)** : fermer l'inventaire, un
+  coffre, un etabli ou un four avec une pile tenue par la souris la rend a
+  l'inventaire (fusion dans sa pile ou premiere case libre,
+  `cursor returned <objet>`) au lieu de la laisser invisible sur le curseur
+  pour l'ecran suivant : la premiere case cliquee au reouvert l'y deposait
+  a la place de l'objet vise. `wcui_close_screen()` (dans
+  `wincraft_ui.cpp`) est appelee a la fermeture.
+- **Harnais fiable (0.1.705)** : `tp_home()` lit la derniere ligne de spawn
+  du journal (`wincraft: world spawn x= y= z=` ou `wincraft: spawn x= y= z=`
+  apres une glissade), essaie la cellule du spawn puis ses quatre voisines
+  (le carre 3x3 plat et sec choisi par `good_spawn_column()`), et ne garde
+  un candidat que si aucune ligne d'eau, de chute, de noyade, de feu ni de
+  mort ne suit le `/tp` pendant 3,5 s. `place_solid()` (table de craft,
+  coffre, four) et la pose de la porte en chene repartent du spawn et
+  tournent le joueur sur place entre deux balayages au lieu de sauter en
+  avant : le joueur ne quitte plus le plateau vers l'ocean et ne perd plus
+  son inventaire.
 - **Resultat du harnais complet sur l'ISO 0.1.696** : pas encore de passage
   complet a 0 echec. Le journal de la derniere tentative est
   `captures/wincraft-0.1.696-e2e.log` : 45 PASS, 6 FAIL, arret avant les
   essais de ce lot — les echecs sont ceux des lots precedents sur l'hote
   QEMU partage (placement de la table de craft et du coffre, ouverture du
   coffre et du four, deplacement de la pile au coffre) et ils entrainent
-  l'arret du harnais. En sonde QEMU sur la meme base, chaque essai de ce lot
-  a passe au moins une fois : dalle 53, dalle double (bloc plein 3), escalier
-  94/95/96 avec quart de tour, lit (pied 133, tete une cellule plus loin),
-  portes 136/140/144 posees, porte en bouleau ouverte puis fermee avec
-  `sfx door_open` et `sfx door_close`, sources d'eau et de lave posees et
-  reprises (`bucket placed`, `bucket filled`, `sfx splash`) et ligne
-  `loaded shapes slab= stair= bed= door_wood=` relue apres rechargement.
+  l'arret du harnais. Cause reelle trouvee en 0.1.705 : le monde etait
+  corrompu au spawn par `prep_slice()` (voir ci-dessus).
+- **Captures reelles (0.1.707)** : `captures/wincraft-0.1.707-formes.png`
+  (dalle de pierre basse, escalier en chene, lit, porte en chene, dalle
+  haute et porte en bouleau poses autour du spawn, vue plongeante en plein
+  jour) et `captures/wincraft-0.1.707-eau.png` (source d'eau versee au seau
+  d'eau, au-dessus du sol, avec son ecoulement).
+
+![formes posees : dalle, escalier, lit, portes](captures/wincraft-0.1.707-formes.png)
+
+![source d'eau posee au seau](captures/wincraft-0.1.707-eau.png)
+
+- **Harnais 0.1.710 a 0.1.717** : le harnais a ete rendu fiable la ou
+  l'aim pouvait manquer : chaque essai du lot repart de la cellule du
+  spawn (`tp_home`), le balayage de pose fait des anneaux complets (16 pas
+  de 25 px par tour, 6 hauteurs de visee, 96 clics : chaque cellule de sol
+  de 0,5 a 3 blocs autour du joueur est visee), un clic est toujours lu
+  apres une image rendue (plus de ligne de journal perdue entre deux
+  clics, plus de pile prise pour une autre dans `give_select`), la source
+  d'eau est retiree avant l'essai de la lave et le controle de recharge
+  accepte `slab=0` (la dalle double est devenue un bloc plein). Le rideau
+  d'eau de la couture est pose sur les quatre bords du monde : le vol
+  suit le lacet du joueur, pas celui du spawn.
+- **Resultat du harnais complet sur l'ISO 0.1.717** : 137 PASS, 2 FAIL.
+  Les deux echecs restants : la pose en creatif (le rayon n'a trouve
+  aucune cellule libre en 96 clics apres l'atterrissage du vol) et un
+  glissement sans bande preparee d'avance (`fast=0` sur les trois
+  glissements : la bande preparee suit l'axe du mouvement du joueur, pas
+  celui du glissement quand le vol est en diagonale). Tout le lot passe :
+  dalle basse, dalle double, escalier et orientation, lit (pied et tete),
+  portes chene, bouleau (ouverture, fermeture, sons), sapin, acacia,
+  seaux d'eau et de lave (verser, reprendre, rever­ser, son), equations,
+  couleurs des blocs, monde infini (glissements, flux de couture).
