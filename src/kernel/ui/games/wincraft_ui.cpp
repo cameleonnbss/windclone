@@ -33,6 +33,7 @@ void gfx_text(int x, int y, const char *s, uint32_t rgb, int scale);
 int  gfx_text_width(const char *s, int scale);
 void wincraft_draw_item_icon(int item, int x, int y, int sz);
 void wincraft_draw_title_bg(int x, int y, int w, int h);
+void wincraft_draw_gui_bg(int x, int y, int w, int h);
 void wincraft_draw_logo(int cx, int top, int lw);
 int  wincraft_logo_h(int lw);
 void wincraft_log(const char *msg);
@@ -231,6 +232,19 @@ static int hit(int mx, int my, int x, int y, int w, int h)
     return mx >= x && mx < x + w && my >= y && my < y + h;
 }
 
+/* Minecraft screen veil: a vertical gradient, 0xC0 alpha at the top to 0xD0
+ * at the bottom over colour 0x101010, laid over the world (container screens,
+ * pause, options from the pause) or over the dirt backdrop (options from the
+ * title). One blend per row, exact integers, no dithering. */
+static void veil_v(int x, int y, int w, int h, uint32_t rgb, int a_top, int a_bot)
+{
+    if (w <= 0 || h <= 0) return;
+    for (int row = 0; row < h; row++) {
+        int a = a_top + (a_bot - a_top) * row / (h > 1 ? h - 1 : 1);
+        gfx_blend_rect(x, y + row, w, 1, rgb, a);
+    }
+}
+
 /* ---- real GUI images (tools/assets/mkwcgui.py, Rosources CC0 1.0) -------
  * One texture texel is a 2x2 px square (GUI scale 2), like the HUD icons.
  * Table pixels are 0xAARRGGBB, 0 = transparent. */
@@ -399,8 +413,14 @@ static void draw_title(int x, int y, int w, int h)
  * single 140x40 toggle); Retour 400x40 at y+h-147 */
 static void draw_options(int x, int y, int w, int h)
 {
-    wincraft_draw_title_bg(x, y, w, h);
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 110);
+    if (g_return_screen == WC_SC_TITLE) {
+        /* outside a world: the real dirt tile of the pack, then the veil */
+        wincraft_draw_gui_bg(x, y, w, h);
+        veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 96, 150);
+    } else {
+        /* in a world: gradient veil over the rendered frame */
+        veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 192, 208);
+    }
     const char *title = "Options";
     wct_big(x + (w - wct_bigw(title)) / 2, y + 20, title, gfx_rgb(0xFF, 0xFF, 0xFF));
     const char *names[4] = { "Distance d'affichage", "Sensibilité souris", "Sons", "Champ de vision" };
@@ -430,7 +450,7 @@ static void draw_options(int x, int y, int w, int h)
 /* ---- pause / dead ------------------------------------------------------ */
 static void draw_pause(int x, int y, int w, int h)
 {
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 150);
+    veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 192, 208);
     const char *title = "Partie en pause";
     wct_big(x + (w - wct_bigw(title)) / 2, y + h / 2 - 150, title, gfx_rgb(0xFF, 0xFF, 0xFF));
     int bw = 400, bh = 40, gap = 8;
@@ -445,7 +465,7 @@ static void draw_pause(int x, int y, int w, int h)
 
 static void draw_dead(int x, int y, int w, int h)
 {
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x60, 0x00, 0x00), 150);
+    veil_v(x, y, w, h, gfx_rgb(0x60, 0x10, 0x10), 150, 200);
     const char *title = "VOUS ÊTES MORT";
     wct_big(x + (w - wct_bigw(title)) / 2, y + h / 2 - 110, title, gfx_rgb(0xFF, 0x55, 0x55));
     int bw = 400, bh = 40, gap = 8;
@@ -691,7 +711,7 @@ static void draw_panel(const uint32_t *tex, int px, int py)
 
 static void draw_container(int x, int y, int w, int h)
 {
-    gfx_blend_rect(0, 0, 4096, 4096, gfx_rgb(0x00, 0x00, 0x00), 150);
+    veil_v(x, y, w, h, gfx_rgb(0x10, 0x10, 0x10), 192, 208);
     container_layout(0, 0, w, h);
     {   /* translate the local layout to the window position for drawing */
         int k;

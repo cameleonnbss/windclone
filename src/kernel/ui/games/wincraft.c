@@ -947,6 +947,32 @@ void wincraft_draw_title_bg(int x, int y, int w, int h)
     }
 }
 
+/* Menu backdrop outside a world (options opened from the title screen):
+ * the real texture-pack dirt tile repeated over the window. title_bg is the
+ * cached 256x256 chip of 16x16 dirt tiles baked from the Rosources pack in
+ * gen_textures(); the caller then lays the vertical gradient veil on top. */
+void wincraft_draw_gui_bg(int x, int y, int w, int h)
+{
+    if (w <= 0 || h <= 0) return;
+    for (int dy = 0; dy < h; dy++) {
+        const uint32_t *src = &title_bg[(dy & 255) * 256];
+        int runx = 0;
+        uint32_t runc = src[x & 255];
+        for (int dx = 0; dx <= w; dx++) {
+            uint32_t c = runc;
+            if (dx < w) c = src[(x + dx) & 255];
+            if (dx == 0) { runc = c; continue; }
+            if (dx == w || c != runc) {
+                gfx_fill(x + runx, y + dy, dx - runx, 1,
+                         gfx_rgb((uint8_t)(runc >> 16), (uint8_t)((runc >> 8) & 255),
+                                 (uint8_t)(runc & 255)));
+                runx = dx;
+                runc = c;
+            }
+        }
+    }
+}
+
 static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int transparent_zero)
 {
     if (sz < 1) sz = 1;

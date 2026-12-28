@@ -27,6 +27,7 @@ int  wincraft_take_quit(void);
 /* Callbacks used by wincraft_ui.cpp. */
 void wincraft_draw_item_icon(int item, int x, int y, int sz);
 void wincraft_draw_title_bg(int x, int y, int w, int h);
+void wincraft_draw_gui_bg(int x, int y, int w, int h);
 void wincraft_log(const char *msg);
 
 #ifdef __cplusplus
