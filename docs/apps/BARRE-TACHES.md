@@ -1,0 +1,93 @@
+# Barre des tâches Windows 11
+
+Issue #82 — lot applis Windows 11 (6). La barre des tâches reprend la
+disposition, les cibles et les journaux de Windows 11. Ce document décrit ce
+qui est réel, comment c'est mesuré et ce qui reste simulé.
+
+## Disposition centrée
+
+La barre est une bande acrylique (deux passes de flou + teinte, ou noir uni
+avec `ui_contrast`). Le groupe central est centré comme un bloc :
+
+| Élément | Largeur | Rôle |
+| --- | --- | --- |
+| Démarrer | `TB_BTN` = 44 px | logo, ouvre le menu Démarrer (`wm: start x N`) |
+| Pastille de recherche | `TB_SEARCH_W` = 160 px | loupe + « Rechercher » (i18n fr/en), ouvre la recherche (`wm: search opened`) |
+| Affichage des tâches | `TB_BTN` = 44 px | bascule des bureaux virtuels |
+| Applications et fenêtres | `TB_BTN` = 44 px chacune | épinglés et fenêtres ouvertes, réordonnables par glisser |
+
+`taskbar_group_x()` calcule la position du groupe à partir des largeurs
+ci-dessus et journalise `wm: start x N` à chaque changement. Les cibles de
+clic (`task_button_at`, `tb_button_index_from_mx`) et le rendu
+(`draw_taskbar`) lisent les mêmes constantes : elles ne peuvent pas dériver.
+
+À gauche, le bouton Widgets occupe le reste de la place (jusqu'à 156 px) et
+ouvre le panneau Widgets. À droite, la zone de notification garde l'ordre
+Windows 11 : chevron des icônes cachées, réseau, volume, batterie (aucune
+batterie détectée sur la machine QEMU), langue, horloge et date sur deux
+lignes, cloche de notifications avec pastille rouge, bande « Afficher le
+bureau ».
+
+## Recherche
+
+- Un clic sur la pastille ouvre le panneau `Recherche` (420×320) centré en
+  haut de l'écran ; un second clic le ferme.
+- La saisie filtre les applications connues, les pages de Paramètres et les
+  fichiers visibles dans le VFS (nom, type, chemin). Haut/Bas déplace la
+  sélection, Entrée ouvre le résultat, Échap ferme (`wm: search closed`).
+- Limite : la liste des applications cherchables est une table fixe de cinq
+  entrées (Invite de commandes, Paint, Paramètres, Bloc-notes, Explorateur de
+  fichiers) et non l'archive complète du menu Démarrer.
+
+## Widgets
+
+Le bouton gauche et le panneau acrylique 300×300 existent depuis 0.1.613. Le
+contenu est rendu par le moteur HTML interne depuis
+`/System/ui/widgets.html` avec trois valeurs réelles lues à chaque image :
+heure RTC (`{{time}}`), date RTC (`{{date}}`) et ville météo configurée dans
+Paramètres (`{{city}}`, `settings_weather_city()`). La météo affiche
+« hors ligne » et l'agenda « aucun événement aujourd'hui » : aucun bulletin
+réseau ni magasin d'événements n'existe encore.
+
+## Notifications et horloge
+
+- La cloche ouvre le centre de notifications : dernière notification en
+  premier, puis date et grille du mois, lue depuis la RTC (`rtc_now`,
+  `rtc_today`, `rtc_month_days`). Un clic sur l'horloge ouvre le panneau
+  calendrier/alarmes.
+- Clic droit sur l'horloge : menu contextuel « Ajuster la date et l'heure »
+  qui ouvre la page Heure et langue des Paramètres. Clic droit sur le volume :
+  mélangeur par application.
+- `taskbarclock` prouve ces deux chemins sur l'ISO réelle.
+
+## Aperçus au survol
+
+Survoler un bouton de fenêtre ouvre une carte (260×210) avec un aperçu réel
+du contenu de la fenêtre (`tb_render_preview`, journaux `wm: tasktip show`,
+`wm: thumbnail preview win=`, `wm: thumbnail show`). Cliquer la carte active
+ou réduit la fenêtre ; le bouton croix de la carte ferme la fenêtre.
+
+## Validation QEMU
+
+```sh
+python3 tools/qemu/qemu-desktop.py windclone.iso w11fid /tmp/w11fid.png
+python3 tools/qemu/qemu-desktop.py windclone.iso lot44keys /tmp/lot44keys.png
+python3 tools/qemu/qemu-desktop.py windclone.iso taskbarclock /tmp/taskbarclock.png
+```
+
+- `w11fid` : Mica/Acrylique réels, menu bureau (Propriétés, Ouvrir dans le
+  Terminal), Widgets (ouverture, capture, fermeture au clic extérieur),
+  aperçu au survol de la barre des tâches, pastille de recherche (ouverture,
+  saisie « note » filtrant sur Bloc-notes et fichiers, capture, Échap).
+  Le harnais lit la position du groupe dans le journal (`wm: start x N`) et
+  applique la même géométrie que le noyau (`tb_group_w`, `tb_first_app_off`,
+  `tb_search_pill_x`).
+- `lot44keys` : Alt+Tab avec aperçu réel, Win+D, Win+E, Ctrl+Shift+Esc, Win+L.
+- `taskbarclock` : clic droit horloge → Ajuster la date et l'heure, clic droit
+  volume → mélangeur par application.
+
+Captures réelles (QEMU 1024×768, ISO 0.1.668) :
+`captures/w11-82-widgets.png` (barre avec pastille « Rechercher » + panneau
+Widgets), `captures/w11-82-recherche.png` (pastille active + résultats de
+recherche « note »), `captures/w11-82-apercu.png` (aperçu de fenêtre au
+survol).
