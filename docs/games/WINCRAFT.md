@@ -1606,3 +1606,25 @@ Rosources (CC0 1.0), voir `docs/CREDITS.md` et `resources/games/wincraft/NOTICE.
   `wincraft-fidelite-test.py` rejoué plus tôt sur un ISO intermédiaire du même
   lot : cadence médiane 1 ips et 8 échecs (eau/noyade/lave par expiration des
   délais à 1 ips) ; non rejoué sur l'ISO finale.
+
+**Résultat E2E de ce lot.** L'essai de couture et la graine fixe passent en
+QEMU : « the dense-tree seed 2024 is loaded », « water curtain placed on
+the edge the flight crosses », biomes, cavernes, minerais, arbres (seed
+2024 : 4 essences, 116 arbres) et sources. Un passage complet vert de
+l'ISO du monde infini (0.1.662 puis 0.1.665 après rebasage) n'a pas encore
+été vu : sur l'hôte partagé, le premier seuil « frames rendered
+continuously » (médiane ≥ 4 images/s sur 40 échantillons, seuil non
+abaissé) tombe à 1-3 images/s quand un autre travail occupe le processeur
+(mesures : 0.1.662 → 3-4 images/s, 0.1.665 → 3 images/s). Les essais qui
+suivent ont aussi montré et corrigé : clics des menus perdus à 2 images/s
+(tenue bornée à 0,4 s réelles quand un menu est ouvert, car un menu ne
+produit ni ligne `fps` ni ligne `gfx: flip`), dérive du joueur dans
+l'océan voisin du spawn (`/tp 45 24 73` vérifié avant coffre, four, torche
+et porte), et vol de glissade qui sombrait (montée continue). Il reste à
+relancer le harnais complet sur un hôte au repos pour obtenir les
+108 PASS / 0 FAIL.
+
+Ce qui reste pour la suite : escaliers, dalles, lit, portes en plusieurs
+essences et seaux (eau, lave : prise et pose) ne sont pas encore faits ;
+les sons et la musique libres (CC0 OpenGameArt) sont déjà en place et
+crédités dans `docs/CREDITS.md` et `resources/games/wincraft/NOTICE.md`.
