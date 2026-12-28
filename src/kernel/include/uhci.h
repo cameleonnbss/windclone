@@ -1,0 +1,44 @@
+/* WindClone — UHCI host controller and USB HID gamepad (v0.1.716).
+ *
+ * The USB stack in WindClone is deliberately small:
+ *   - `src/kernel/drivers/uhci.c` drives an Intel PIIX3 UHCI controller
+ *     (PCI 8086:7020, the one QEMU's pc machine exposes with
+ *     `-device piix3-usb-uhci`): frame list, queue heads, transfer
+ *     descriptors, port reset and polling transfers (no IRQs);
+ *   - on top of it, a USB HID class driver enumerates the device with
+ *     standard control requests, parses the HID report descriptor and polls
+ *     the interrupt IN endpoint. The latest input report gives the six axes
+ *     and twelve buttons of a gamepad to the Win32 DirectInput8 layer.
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#ifndef WINDCLONE_UHCI_H
+#define WINDCLONE_UHCI_H
+
+#include <stdint.h>
+
+#define USBHID_GAMEPAD 3
+
+/* Probe the UHCI controller, enumerate HID devices on its root ports and
+ * start interrupt polling. Safe to call at boot even without a controller or
+ * without any attached device (returns 1 when a controller was found). */
+int  usbhid_init(void);
+
+/* Refresh the interrupt IN state from completed transfer descriptors. Cheap;
+ * called by the DirectInput gamepad calls (and safe at any time). */
+void usbhid_poll(void);
+
+/* Number of USB HID gamepads found (kind = USBHID_GAMEPAD). */
+int  usbhid_gamepad_count(void);
+
+/* Latest state of gamepad `idx`: six axes 0..255 (X, Y, Z, Rx, Ry, Rz) and a
+ * 12-bit button mask. Returns 0 on success, -1 when idx is out of range. */
+int  usbhid_gamepad_state(int idx, int axes[6], uint32_t *buttons);
+
+/* Identity of the idx-th HID device (any kind): vendor/product ids and the
+ * class kind parsed from its report descriptor (0 other, 1 keyboard,
+ * 2 mouse, 3 gamepad). Returns 0 on success. */
+int  usbhid_device_info(int idx, uint16_t *vid, uint16_t *pid, int *kind,
+                        int *nbtn, int *naxes);
+
+#endif

@@ -9,7 +9,10 @@
  *      target), RtlUnwindEx unwinds three frames (chain_c, chain_b, then the
  *      target inside chain_a) and each __finally runs once;
  *   3. a filter that returns EXCEPTION_CONTINUE_EXECUTION fixes the faulting
- *      registers and execution resumes at the faulting instruction.
+ *      registers and execution resumes at the faulting instruction;
+ *   4. RtlUnwindEx called from a filter unwinds the intermediate frames (their
+ *      __finally run once), stages the landing context the filter then edits
+ *      and resumes with CONTINUE_EXECUTION without returning through them.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -74,7 +77,7 @@ static void say_dec(long v)
 
 /* __finally blocks: the scope tables in hello_unwind.S point at these C
  * functions, the runtime runs them in ring 3 when the scope is left. Bits:
- * A=0x01 B=0x02 C=0x04 F=0x08 SA=0x10 SB=0x20. */
+ * A=0x01 B=0x02 C=0x04 F=0x08 SA=0x10 SB=0x20 RUMID=0x40 RUIN=0x80. */
 static void fin_hit(LONG bit, const char *name)
 {
     g_fin_count++;
@@ -90,6 +93,47 @@ void fin_c(void)  { fin_hit(0x04, "C"); }
 void fin_f(void)  { fin_hit(0x08, "F"); }
 void fin_sa(void) { fin_hit(0x10, "SA"); }
 void fin_sb(void) { fin_hit(0x20, "SB"); }
+void fin_rmid(void) { fin_hit(0x40, "RUMID"); }
+void fin_ruin(void) { fin_hit(0x80, "RUIN"); }
+
+/* v0.1.716: RtlUnwindEx called from the filter of ru_outer. The filter
+ * unwinds the two frames between the fault and ru_outer, gets back the
+ * landing CONTEXT, replaces RDX and answers CONTINUE_EXECUTION. */
+static volatile LONG g_ru_filters;
+static volatile LONG g_ru_ctx_ok;
+static volatile LONG g_ru_landed;
+
+extern int ru_outer(void);
+extern char ru_fault[], ru_resume[];
+
+long ru_landed(long rdx)
+{
+    g_ru_landed = 1;
+    say("pe-unwind: ru landed rdx=0x");
+    say_hex((unsigned long long)rdx);
+    say("\r\n");
+    return rdx == 0x1234 ? 0x999 : -8;
+}
+
+long unwind_filter_ru(EXCEPTION_POINTERS *ep, void *frame)
+{
+    CONTEXT *ctx = ep->ContextRecord;
+    g_ru_filters++;
+    say("pe-unwind: ru filter rtlunwindex\r\n");
+    RtlUnwindEx(frame, (void *)ru_resume, 0, (void *)0x99, 0, 0);
+    int ok = (ULONG_PTR)ctx->Rip == (ULONG_PTR)ru_resume &&
+             (ULONG_PTR)ctx->Rsp == (ULONG_PTR)frame &&
+             (ULONG_PTR)ctx->Rax == 0x99;
+    if (ok)
+        g_ru_ctx_ok = 1;
+    say("pe-unwind: ru filter ctx ");
+    say(ok ? "ok" : "bad");
+    say(" finallys=");
+    say_dec(g_fin_count);
+    say("\r\n");
+    ctx->Rdx = 0x1234;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
 
 /* Filter of the outer __try/__except in fin_probe: always takes the except
  * block; the runtime runs the nested __finally (fin_f) before jumping. */
@@ -171,9 +215,22 @@ void mainCRTStartup(void)
     say_dec(g_cont_filters);
     say("\r\n");
 
+    int rru = ru_outer();
+    say("pe-unwind: ru ret=0x");
+    say_hex((unsigned long long)(unsigned long)rru);
+    say(" filters=");
+    say_dec(g_ru_filters);
+    say(" finallys=");
+    say_dec(g_fin_count);
+    say("\r\n");
+    (void)ru_fault;
+    (void)ru_resume;
+
     int ok = (rn == 0x111 && rf == 0x222 && rs == 0x5555 && rc == 0xAAAA &&
-              g_fin_count == 7 && g_fin_mask == 0x3F &&
-              rcont == 14 && g_cont_filters == 1);
+              g_fin_count == 9 && g_fin_mask == 0xFF &&
+              rcont == 14 && g_cont_filters == 1 &&
+              rru == 0x999 && g_ru_filters == 1 && g_ru_ctx_ok == 1 &&
+              g_ru_landed == 1);
     say(ok ? "pe-unwind: OK unwound\r\n" : "pe-unwind: FAIL\r\n");
     ExitProcess(ok ? 0 : 1);
 }

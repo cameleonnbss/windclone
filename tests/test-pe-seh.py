@@ -19,12 +19,25 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     __except climbs to its caller frames via .pdata/.xdata, CONTINUE_SEARCH is
     propagated, the traversed __finally blocks run in order, and the caller's
     __except filter receives the fault context and runs its handler.
+  * /apps/HelloUnwind.exe (v0.1.716) — additionally: RtlUnwindEx called FROM
+    the filter itself unwinds the intermediate frames (their __finally run
+    once), hands the staged CONTEXT back to the filter, the filter replaces
+    RDX and resumes with EXCEPTION_CONTINUE_EXECUTION at the landing pad.
   * /apps/HelloInput.exe (v0.1.709) — DirectInput8Create, CreateDevice for the
     system keyboard and mouse, GetDeviceState, GetDeviceData, timeGetTime and
     GetTickCount64, driven by QEMU key/mouse/button/wheel events.
+  * /apps/HelloPad.exe (v0.1.716) — EnumDevices with a real callback for the
+    "Gamepad" device, CreateDevice(GUID_Joystick), GetCapabilities (6 axes,
+    12 buttons), GetDeviceState (DIJOYSTATE) driven by real USB HID input
+    reports from a virtual USB gamepad (QEMU usb-redir + the kernel's UHCI/HID
+    driver, served by tests/usb_gamepad.py).
+  * /apps/DoomWad.exe (v0.1.716) — loads /games/freedoom1.wad, builds E1M1
+    and raycasts it into a GDI window; W/S/A/D and arrow keys plus the mouse
+    come from DirectInput8, F12 quits.
 
 The real QEMU screenshots go to captures/pe-seh-01.png,
-captures/pe-unwind-01.png, captures/pe-prop-01.png and captures/pe-input-01.png.
+captures/pe-unwind-01.png, captures/pe-prop-01.png, captures/pe-input-01.png,
+captures/pe-pad-01.png, captures/pe-doom-01.png and captures/pe-doom-02.png.
 
 Usage: python3 tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
@@ -39,12 +52,14 @@ import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _wc_harness as h  # noqa: E402
+from usb_gamepad import GamepadServer  # noqa: E402
 
 ROOT = h.ROOT
 ISO = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "windclone.iso")
 LOG = "/tmp/wc-pe-seh.log"
 MON = "/tmp/wc-pe-seh-mon"
 QMP = "/tmp/wc-pe-seh-qmp"
+PAD = "/tmp/wc-usbpad.sock"
 
 
 def log_text():
@@ -154,11 +169,17 @@ def main():
         except FileNotFoundError:
             pass
 
+    # v0.1.716: the virtual USB gamepad server (QEMU usb-redir connects to
+    # this Unix socket) must be listening before QEMU starts.
+    pad_srv = GamepadServer(PAD, log=lambda s: print("  " + s)).start()
     args = ["qemu-system-x86_64", "-m", "512", "-display", "none",
             "-no-reboot", "-accel", "tcg,thread=multi",
             "-rtc", "base=2026-08-21T05:37:13,clock=vm",
             "-cdrom", ISO,
             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+            "-device", "piix3-usb-uhci",
+            "-chardev", "socket,id=usbpad,path=%s" % PAD,
+            "-device", "usb-redir,chardev=usbpad,id=pad",
             "-serial", "file:%s" % LOG,
             "-monitor", "unix:%s,server,nowait" % MON,
             "-qmp", "unix:%s,server,nowait" % QMP]
@@ -191,6 +212,11 @@ def main():
             mon.key("ret")
             require(r"wm: login session", timeout=60.0, what="desktop session")
         require(r"boot: startup demo complete", timeout=90.0, what="boot complete")
+        require(r"usb: ready gamepads=1", timeout=30.0,
+                what="USB HID gamepad enumerated by the kernel UHCI driver")
+        require(r"usb: HID gamepad ep_in=0x0*81 mps=8 report=8 bytes=54 "
+                r"buttons=12 axes=6 interval=10 product='USB HID Gamepad'",
+                start=0, timeout=1.0, what="HID report descriptor parsed: 12 buttons, 6 axes")
         time.sleep(0.8)
 
         tw = min(qd.TERM_W, W - 40)
@@ -324,6 +350,20 @@ def main():
                 what="CONTINUE_EXECUTION from a filter resumed the fault context")
         require(r"pe-unwind: cont ret=14 filters=1", start=mark,
                 what="resumed at the faulting div (100/7=14), __except never entered")
+        require(r"win32: RtlUnwindEx in filter frame=0x7[0-9a-f]+ ip=0x[0-9a-f]+ val=0x0*99",
+                start=mark, what="RtlUnwindEx accepted from inside the filter")
+        require(r"pe-unwind: finally RUIN", start=mark,
+                what="inner traversed frame __finally ran once during the filter unwind")
+        require(r"pe-unwind: finally RUMID", start=mark,
+                what="outer traversed frame __finally ran once during the filter unwind")
+        require(r"win32: RtlUnwindEx filter done frame=0x7[0-9a-f]+ ip=0x[0-9a-f]+",
+                start=mark, what="unwind returned to the filter frame with the staged CONTEXT")
+        require(r"pe-unwind: ru filter ctx ok finallys=9", start=mark,
+                what="filter got RIP=landing pad, RSP=frame, RAX=0x99, finallys ran exactly once")
+        require(r"pe-unwind: ru landed rdx=0x0*1234", start=mark,
+                what="CONTINUE_EXECUTION resumed at the landing pad with the filter's RDX")
+        require(r"pe-unwind: ru ret=0x0*999 filters=1 finallys=9", start=mark,
+                what="RtlUnwindEx-from-filter probe returned 0x999, 1 filter, 9 finallys")
         require(r"pe-unwind: OK unwound", start=mark, what="unwind example: all checks passed")
         require(r"pe: exit=0", start=mark, timeout=40.0, what="unwind example exit=0")
         if re.search(r"pe-unwind: FAIL", log_text()[mark:]):
@@ -447,11 +487,168 @@ def main():
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
 
+        print("[6] perun /apps/HelloPad.exe (manette USB HID via DirectInput8)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloPad.exe\n")
+        require(r"pe-pad: start", start=mark, timeout=40.0,
+                what="gamepad example started")
+        require(r"win32: dinput EnumDevices gamepad idx=\d+ vid=0x0*1209 pid=0x0*1 obj=0x[0-9a-f]+",
+                start=mark, what="EnumDevices callback invoked for the USB HID gamepad")
+        require(r"pe-pad: enum size=560 type=0x0*14 guid=0x0*6f1d2b70 name=Manette USB HID "
+                r"product=Manette USB HID \(UHCI\) ref=4660", start=mark,
+                what="DIDEVICEINSTANCEA: DI8DEVTYPE_GAMEPAD, GUID_Joystick, UTF-16 names, ref")
+        require(r"pe-pad: enum hr=0 calls=1 ok=1", start=mark,
+                what="test callback returned, enumeration completed")
+        require(r"win32: dinput CreateDevice gamepad obj=0x[0-9a-f]+", start=mark,
+                what="CreateDevice(GUID_Joystick) backed by the USB HID gamepad")
+        require(r"pe-pad: create hr=0 obj=0x[0-9a-f]+", start=mark,
+                what="gamepad device created")
+        require(r"pe-pad: caps hr=0 axes=6 buttons=12 devtype=0x0*14", start=mark,
+                what="GetCapabilities: 6 axes, 12 buttons, gamepad")
+        require(r"pe-pad: acquire hr=0", start=mark, what="gamepad acquired")
+        require(r"pe-pad: waiting report 1", start=mark, what="report 1 wait")
+        pad_srv.set_input([255, 0, 128, 130, 128, 128], 0x005)
+        require(r"win32: dinput gamepad state x=255 y=0 z=128 rx=130 ry=128 rz=128 buttons=0x0*5\b",
+                start=mark, timeout=10.0,
+                what="kernel got USB HID input report 1 (6 axes + buttons 1 and 3)")
+        require(r"pe-pad: state x=65535 y=0 z=32896 rx=33410 ry=32896 rz=32896 buttons=5",
+                start=mark, timeout=10.0,
+                what="GetDeviceState(DIJOYSTATE): axes scaled to 0..65535, 12 buttons")
+        require(r"pe-pad: report 1 ok", start=mark, what="report 1 ok")
+        require(r"pe-pad: waiting report 2", start=mark, what="report 2 wait")
+        pad_srv.set_input([0, 255, 64, 255, 0, 32], 0x801)
+        require(r"win32: dinput gamepad state x=0 y=255 z=64 rx=255 ry=0 rz=32 buttons=0x0*801\b",
+                start=mark, timeout=10.0,
+                what="kernel got USB HID input report 2 (other axes, buttons 1 and 12)")
+        require(r"pe-pad: state x=0 y=65535 z=16448 rx=65535 ry=0 rz=8224 buttons=2049",
+                start=mark, timeout=10.0,
+                what="GetDeviceState(DIJOYSTATE) followed the new report")
+        require(r"pe-pad: report 2 ok", start=mark, what="report 2 ok")
+        require(r"pe-pad: OK pad", start=mark, timeout=20.0,
+                what="gamepad example: all checks passed")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="gamepad example exit=0")
+        if re.search(r"pe-pad: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: HelloPad printed FAIL")
+        time.sleep(0.8)
+        mon.wait_frames(3, timeout=8)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-pad-01.png"),
+                          tx, ty, tw, qd.TERM_H)
+            print("  cap captures/pe-pad-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+
+        print("[7] perun /apps/DoomWad.exe (WAD E1M1 raycast, DirectInput keyboard+mouse)")
+        # Park the pointer in the terminal; DoomWad captures the mouse itself
+        # and turns with the relative motion.
+        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/DoomWad.exe\n")
+        require(r"pe-doom: start", start=mark, timeout=40.0,
+                what="Doom WAD example started")
+        require(r"pe-doom: wad /games/freedoom1\.wad size=28795076 lumps=3163",
+                start=mark, timeout=90.0,
+                what="real Freedoom1 WAD read through CreateFileA/ReadFile")
+        require(r"pe-doom: map E1M1 vertices=1196 linedefs=1175 sidedefs=1829 "
+                r"sectors=182 start=-416,256,0", start=mark, timeout=90.0,
+                what="E1M1 lumps parsed: vertices/linedefs/sidedefs/sectors")
+        require(r"pe-doom: window 480x300", start=mark, timeout=30.0,
+                what="GDI window created")
+        require(r"pe-doom: OK doom", start=mark, timeout=60.0,
+                what="first raycaster frame rendered")
+        require(r"pe-doom: pos x=-416 y=256 angle=0 frame=\d+", start=mark,
+                timeout=30.0, what="player at the E1M1 start")
+        time.sleep(1.0)
+        mon.wait_frames(3, timeout=10)
+        # Raise the Doom window (title bar click) so the capture shows the game.
+        mon.click(40 + 480 // 2, 40 + 10)
+        time.sleep(0.6)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-01.png"),
+                          32, 32, 500, 330)
+            print("  cap captures/pe-doom-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("w", True)
+        require(r"pe-doom: key W down", start=mark, timeout=10.0,
+                what="DirectInput keyboard saw W pressed")
+        time.sleep(1.6)
+        mon.qmp.key_event("w", False)
+        require(r"pe-doom: key W up", start=mark, timeout=10.0,
+                what="DirectInput keyboard saw W released")
+        m = re.search(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)",
+                      log_text()[mark:])
+        moved = False
+        for mm in re.finditer(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)",
+                              log_text()[mark:]):
+            if int(mm.group(1)) != -416 or int(mm.group(2)) != 256:
+                moved = True
+                break
+        if not moved:
+            raise SystemExit("test-pe-seh: DoomWad player did not move with W")
+        print("  ok  W moved the camera (pos x/y changed)")
+        angles = re.findall(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
+                            log_text()[mark:])
+        a0 = int(angles[-1]) if angles else 0
+        mon.qmp.key_event("d", True)
+        require(r"pe-doom: key D down", start=mark, timeout=10.0,
+                what="DirectInput keyboard saw D (strafe) pressed")
+        time.sleep(0.9)
+        mon.qmp.key_event("d", False)
+        require(r"pe-doom: key D up", start=mark, timeout=10.0,
+                what="D released")
+        mstart = len(log_text())
+        mon.move_rel(35, 0)
+        require(r"pe-doom: mouse dx=\d+", start=mstart, timeout=10.0,
+                what="DirectInput mouse turned the camera")
+        mon.qmp.button("left", True)
+        require(r"pe-doom: fire", start=mstart, timeout=10.0,
+                what="left click fired")
+        mon.qmp.button("left", False)
+        turned = False
+        deadline = time.time() + 8.0
+        while time.time() < deadline and not turned:
+            for mm in re.finditer(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
+                                  log_text()[mstart:]):
+                if int(mm.group(1)) != a0:
+                    turned = True
+                    break
+            if not turned:
+                time.sleep(0.2)
+        if not turned:
+            raise SystemExit("test-pe-seh: DoomWad angle did not change with the mouse")
+        print("  ok  mouse turned the camera (angle %d -> new)" % a0)
+        time.sleep(0.6)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-02.png"),
+                          32, 32, 500, 330)
+            print("  cap captures/pe-doom-02.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("f12", True)
+        require(r"pe-doom: key F12 down", start=mark, timeout=10.0,
+                what="F12 pressed")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-doom: exit frames=\d+ x=-?\d+ y=-?\d+ angle=-?\d+", start=mark,
+                timeout=15.0, what="DoomWad exited on F12 with its final position")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="DoomWad exit=0")
+        if re.search(r"pe-doom: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: DoomWad printed FAIL")
+
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
               "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE, "
-              "fault propagation to caller frames, DirectInput8 + precise timers")
+              "RtlUnwindEx from a filter + CONTINUE_EXECUTION, fault propagation "
+              "to caller frames, DirectInput8 + precise timers, USB HID gamepad "
+              "enumeration/state, playable Doom WAD raycast game")
     finally:
+        try:
+            pad_srv.close()
+        except Exception:
+            pass
         try:
             proc.terminate()
             proc.wait(timeout=5)
