@@ -315,6 +315,23 @@ persistants, formulaires POST, historique et favoris persistants dans
   l'ISO 0.1.656 (GitHub, Google -> DuckDuckGo, YouTube, lecture video,
   Wikipedia).
 
+- 0.1.669 : passerelle libcss etendue (issue #100). Le style calcule par
+  libcss fournit maintenant aussi `min-height` (px), `z-index`, 
+  `list-style-type` (`none` herite compris), `font-family` monospace
+  (generique ou nommee Consolas/Courier/Menlo/mono/code) et `overflow-y`,
+  et la bordure dessinee est le cote le plus large dont le style n'est ni
+  `none` ni `hidden` (un `border-bottom` de feuille externe s'affiche donc).
+  Scenario autonome `tools/tests/edge-libcss.py` : feuille externe `/app.css`
+  + `<style>`, attend `css=libcss sheets=3` et `h>=400` (min-height:420px),
+  capture `captures/edge-libcss.png`.
+  Meme lot : `background-repeat` (`repeat`, `repeat-x`, `repeat-y`,
+  `no-repeat`) et `background-position` (`left`/`right`/`top`/`bottom`/
+  `center` et longueurs px ; les pourcentages sont ignores) peignent une
+  mosaique a taille naturelle decalee dans le cadre (drapeaux 0x40/0x80 du
+  peintre `GI_IMG`, decalage dans `off`/`len`), y compris via le raccourci
+  `background` ; `tools/tests/edge-bgimage.py` ajoute `.tile`
+  (`background-repeat:repeat;background-position:center`) et attend `bgimg=4`.
+
 - Ce qui reste : images SVG/GIF/BMP/AVIF non decodees (les logos SVG de
   Wikipedia gardent un cadre « image ») ; WebP source au-dela d'environ
   480x300 refuse (arene 2 Mio) ou tronque si le fichier depasse 64 Kio ;
@@ -323,7 +340,7 @@ persistants, formulaires POST, historique et favoris persistants dans
   fin de l'article) ; pas d'application complete de `display:grid` par
   libcss (la grille maison `grid-template-columns/rows/gap` marche pour les
   `<style>` de page, pas encore pour toutes les feuilles externes) ; pas de
-  `background-image`, polices web, `@import`, ni de media queries fines
+  `background-repeat`/`background-position` en %, polices web, `@import`, ni de media queries fines
   (Wikipedia desktop reste tasse dans une fenetre de 612 px) ; transforms
   au-dela de 2 Mio et scripts au-dela de 7 Mio limites ; GLM/AVIF etc.
 

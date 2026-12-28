@@ -7,11 +7,12 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py :
   - .hero : background-image:url("/bg.png") + background-size:cover ;
   - .banner : raccourci background:#ffffff url('/bg.png') no-repeat center ;
   - un style en ligne background:url(/bg.png) no-repeat ;
-  - .fallback : couleur seule (le repli couleur doit rester correct).
+  - .fallback : couleur seule (le repli couleur doit rester correct) ;
+  - .tile : background-repeat:repeat + background-position:center (mosaique).
 Le meme fichier bg.png (32x32) est demande une seule fois et peint sur les
-trois elements : attend le journal
+quatre elements : attend le journal
 `gfx: image ok 32x32 http://10.0.2.2:8080/bg.png` puis
-`browser: gfx modern ... bgimg=3`.
+`browser: gfx modern ... bgimg=4`.
 Capture reelle : captures/edge-bgimage.png ; journal /tmp/wc-edgebg.log.
 """
 import importlib.util
@@ -55,11 +56,14 @@ h1{font-size:18px;color:#0f172a}
 .banner{width:180px;height:32px;margin-top:8px;color:#111827;
   background:#ffffff url('/bg.png') no-repeat center}
 .fallback{width:180px;height:32px;margin-top:8px;background-color:#065f46;color:#ffffff}
+.tile{width:180px;height:40px;margin-top:8px;background-color:#ffffff;color:#111827;
+  background-image:url("/bg.png");background-repeat:repeat;background-position:center}
 </style></head><body><h1>Images de fond CSS</h1>
 <div class="hero">cover</div>
 <div class="banner">raccourci</div>
 <div class="fallback">couleur seule</div>
 <div style="width:120px;height:28px;margin-top:8px;background:url(/bg.png) no-repeat">inline</div>
+<div class="tile">mosaique</div>
 </body></html>"""
 
 
@@ -89,8 +93,8 @@ def main():
         _, m = qd._settings_wait_after(
             log, mark, r"browser: gfx modern .*bgimg=([1-9]\d*)", 30)
         n = int(m.group(1))
-        if n != 3:
-            raise SystemExit("edge-bgimage: expected 3 background images, got %d" % n)
+        if n != 4:
+            raise SystemExit("edge-bgimage: expected 4 background images, got %d" % n)
         time.sleep(0.8)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "edge-bgimage.png"))

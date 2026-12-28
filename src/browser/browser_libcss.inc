@@ -710,6 +710,43 @@ static int lc_clamp16(int v)
 
 static uint32_t lc_rgb(css_color c) { return (uint32_t)(c & 0xffffffu); }
 
+static int lc_ci_has(const char *hay, const char *needle)
+{
+    int nl = (int)strlen(needle);
+    if (nl <= 0) return 0;
+    for (const char *p = hay; *p; p++) {
+        int ok = 1;
+        for (int k = 0; k < nl; k++) {
+            char a = p[k];
+            if (!a) { ok = 0; break; }
+            if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+            if (a != needle[k]) { ok = 0; break; }
+        }
+        if (ok) return 1;
+    }
+    return 0;
+}
+
+/* Width in pixels of one border side, 0 when the side is none or hidden. */
+static int lc_border_side(css_computed_style *cs, int side)
+{
+    css_fixed lv = 0;
+    css_unit lu = CSS_UNIT_PX;
+    uint8_t sty, w;
+    switch (side) {
+    case 0: sty = css_computed_border_top_style(cs); w = css_computed_border_top_width(cs, &lv, &lu); break;
+    case 1: sty = css_computed_border_right_style(cs); w = css_computed_border_right_width(cs, &lv, &lu); break;
+    case 2: sty = css_computed_border_bottom_style(cs); w = css_computed_border_bottom_width(cs, &lv, &lu); break;
+    default: sty = css_computed_border_left_style(cs); w = css_computed_border_left_width(cs, &lv, &lu); break;
+    }
+    if (sty == CSS_BORDER_STYLE_NONE || sty == CSS_BORDER_STYLE_HIDDEN) return 0;
+    if (w == CSS_BORDER_WIDTH_WIDTH) { int px = lc_px(lv, lu); return px > 0 ? g_z(px) : 0; }
+    if (w == CSS_BORDER_WIDTH_THIN) return g_z(1);
+    if (w == CSS_BORDER_WIDTH_MEDIUM) return g_z(3);
+    if (w == CSS_BORDER_WIDTH_THICK) return g_z(5);
+    return 0;
+}
+
 static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *st)
 {
     if (!lcss_active || ni == gd_root) return;
@@ -791,6 +828,24 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         ws == CSS_WHITE_SPACE_PRE_LINE) st->pre = 1;
     else if (ws == CSS_WHITE_SPACE_NORMAL || ws == CSS_WHITE_SPACE_NOWRAP) st->pre = 0;
 
+    /* font-family: only promote the monospace family to the bitmap mono font */
+    lwc_string **fams = NULL;
+    uint8_t ff = css_computed_font_family(cs, &fams);
+    if (ff == CSS_FONT_FAMILY_MONOSPACE) {
+        st->mono = 1;
+    } else {
+        for (int k = 0; fams && fams[k] && k < 8; k++) {
+            char fn[48];
+            lc_copy_lwc(fams[k], fn, sizeof fn, 1);
+            if (lc_ci_has(fn, "monospace") || lc_ci_has(fn, "courier") ||
+                lc_ci_has(fn, "consolas") || lc_ci_has(fn, "menlo") ||
+                lc_ci_has(fn, "mono") || lc_ci_has(fn, "code")) {
+                st->mono = 1;
+                break;
+            }
+        }
+    }
+
     /* margins */
     css_fixed v = 0;
     css_unit u = CSS_UNIT_PX;
@@ -817,27 +872,21 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     m = css_computed_padding_left(cs, &v, &u);
     if (m == CSS_PADDING_SET) { int px = lc_px(v, u); if (px >= 0) st->pl = (int16_t)lc_clamp16(g_z(px)); }
 
-    /* borders */
-    int bw = 0;
-    uint8_t bs = css_computed_border_top_style(cs);
-    uint8_t topw = css_computed_border_top_width(cs, &v, &u);
-    if (topw == CSS_BORDER_WIDTH_WIDTH) { int px = lc_px(v, u); if (px > 0) bw = g_z(px); }
-    else if (topw == CSS_BORDER_WIDTH_THIN) bw = g_z(1);
-    else if (topw == CSS_BORDER_WIDTH_MEDIUM) bw = g_z(3);
-    else if (topw == CSS_BORDER_WIDTH_THICK) bw = g_z(5);
-    if (bs == CSS_BORDER_STYLE_NONE || bs == CSS_BORDER_STYLE_HIDDEN) bw = 0;
-    int any_border = bw;
-    if (!any_border) {
-        css_fixed lv; css_unit lu;
-        uint8_t lw = css_computed_border_left_width(cs, &lv, &lu);
-        if (lw == CSS_BORDER_WIDTH_WIDTH) { int px = lc_px(lv, lu); if (px > 0) any_border = g_z(px); }
+    /* borders: the widest side whose style is not none or hidden draws the ring */
+    int any_border = 0;
+    for (int side = 0; side < 4; side++) {
+        int sw = lc_border_side(cs, side);
+        if (sw > any_border) any_border = sw;
     }
-    if (bs != CSS_BORDER_STYLE_INHERIT) {
-        st->border_w = (int16_t)bw;
+    uint8_t bs = css_computed_border_top_style(cs);
+    if (bs != CSS_BORDER_STYLE_INHERIT || any_border > 0) {
+        st->border_w = (int16_t)any_border;
         st->has_border = (uint8_t)(any_border > 0);
         if (any_border > 0) {
             css_color bc = 0;
             uint8_t bct = css_computed_border_left_color(cs, &bc);
+            if (bct != CSS_BORDER_COLOR_COLOR || !(bc >> 24))
+                bct = css_computed_border_top_color(cs, &bc);
             if (bct == CSS_BORDER_COLOR_COLOR && (bc >> 24)) st->border_c = lc_rgb(bc);
         }
     }
@@ -854,6 +903,16 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         else if (u == CSS_UNIT_PCT && v > 0) { int pc = (int)((v + (1 << 9)) >> 10); if (pc > 0 && pc <= 100) st->height_pct = (int16_t)pc; }
     }
 
+    /* min-height: raise only, never clear the value parsed by the built-in parser */
+    uint8_t mh = css_computed_min_height(cs, &v, &u);
+    if (mh == CSS_MIN_HEIGHT_SET) {
+        int px = lc_px(v, u);
+        if (px > 0) {
+            int zpx = lc_clamp16(g_z(px));
+            if (zpx > st->min_h) st->min_h = (int16_t)zpx;
+        }
+    }
+
     /* positioning */
     uint8_t pos = css_computed_position(cs);
     if (pos == CSS_POSITION_RELATIVE) st->pos = GP_REL;
@@ -868,6 +927,15 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     ot = css_computed_left(cs, &v, &u);
     if (ot == CSS_LEFT_SET) { int px = lc_px(v, u); if (px != -100000) { st->pos_left = (int16_t)lc_clamp16(g_z(px)); st->has_left = 1; } }
     else if (ot == CSS_LEFT_AUTO) st->has_left = 0;
+    int32_t zi = 0;
+    if (css_computed_z_index(cs, &zi) == CSS_Z_INDEX_SET) {
+        if (zi > 20) zi = 20;
+        if (zi < -10) zi = -10;
+        st->z_index = (int8_t)zi;
+    }
+    uint8_t lst = css_computed_list_style_type(cs);
+    if (lst == CSS_LIST_STYLE_TYPE_NONE) st->list_none = 1;
+    else if (lst != CSS_LIST_STYLE_TYPE_INHERIT && st->list_none) st->list_none = 0;
 
     /* line-height, opacity, overflow */
     uint8_t lh = css_computed_line_height(cs, &v, &u);
@@ -880,9 +948,11 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
         st->opacity = (uint8_t)o;
     }
     uint8_t ox = css_computed_overflow_x(cs);
-    if (ox == CSS_OVERFLOW_HIDDEN || ox == CSS_OVERFLOW_SCROLL || ox == CSS_OVERFLOW_AUTO)
+    uint8_t oy = css_computed_overflow_y(cs);
+    if (ox == CSS_OVERFLOW_HIDDEN || ox == CSS_OVERFLOW_SCROLL || ox == CSS_OVERFLOW_AUTO ||
+        oy == CSS_OVERFLOW_HIDDEN || oy == CSS_OVERFLOW_SCROLL || oy == CSS_OVERFLOW_AUTO)
         st->over_hidden = 1;
-    else if (ox == CSS_OVERFLOW_VISIBLE) st->over_hidden = 0;
+    else if (ox == CSS_OVERFLOW_VISIBLE && oy == CSS_OVERFLOW_VISIBLE) st->over_hidden = 0;
 
     (void)v;
 }
