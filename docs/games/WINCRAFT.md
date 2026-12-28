@@ -1420,3 +1420,80 @@ joueur (plus la bande de couture au moment de la glissade), les niveaux
 d'écoulement ne sont pas sauvegardés (une cellule qui coulait redevient une
 source au rechargement) et les sauvegardes d'avant le lot gardent leur
 `day_time` sur l'ancienne échelle.
+
+### Niveaux d'écoulement sauvegardés, preuve de couture et harnais sans hasard (lot 0.1.662)
+
+**Niveaux d'écoulement dans la sauvegarde (version 8).** Chaque édition
+porte désormais son niveau d'écoulement : la sauvegarde passe en version 8
+et écrit trois mots par édition (`x | z<<16`, `y | b<<6 | door<<14`, `lvl`).
+`record_edit()` remet le niveau à 0 (une édition neuve est une source),
+`edit_set_level()` pose le niveau après l'enregistrement et `flow_place()`
+écrit le niveau de la cellule créée ; `apply_edits_box()` restaure
+`flow_lvl = edits[i].lvl`. Les sauvegardes v2 à v7 restent lisibles (niveau
+0 pour leurs éditions). Au rechargement, une cellule qui coulait (niveau 1
+ou 2 pour l'eau, 1 pour la lave) garde son niveau : elle ne redevient pas
+une source et ne relance pas de nouveaux écoulements. Les sources posées
+par `put_springs()` sont elles aussi enregistrées comme éditions.
+
+**Couture : la marche de la bande neuve.** Dans `seam_flow()`, un liquide
+de la bande peut descendre une marche : la cellule voisine d'air dont le
+dessous est de l'air (ou de l'eau / lave) est acceptée, et la passe
+suivante fait tomber la cellule. Sans cette règle, un rideau d'eau posé sur
+la bordure ne débordait vers la bande neuve que là où le terrain gardait
+exactement la même hauteur.
+
+**Triches `/seed` et `/liquid`** (`src/kernel/include/wincraft_cheats.h`,
+test hôte `tests/cxx/wincraft_logic_test.cpp`) :
+- `/seed` sans argument journalise la graine ; `/seed <n>` appelle
+  `regen_world_seed(n)` (même chemin que « Solo » : lignes `world created
+  seed=`, biomes, cavernes, minerais, arbres, vue, spawn, eau de test) et
+  recentre la fenêtre sur le spawn.
+- `/liquid water|lava col|row <n>` pose une source sur chaque cellule de
+  la colonne `x=n` (ou de la rangée `z=n`) de la fenêtre, sur la première
+  cellule d'air au-dessus du sol ; journal `wincraft: cheat liquid water
+  col=127 cells=121` (variante `row`, `lava`).
+- Aide mise à jour : `give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|kill`.
+
+**Preuve de traversée de couture (QEMU, ISO 0.1.662, graine 2024).**
+`/seed 2024` donne `trees oak=52 birch=35 spruce=24 acacia=5` (116 arbres)
+et 6 biomes (ocean, beach, plains, forest, desert, snow) ; spawn
+(45, 31, 71) yaw 187 : `W` vole vers +x. `/liquid water col 127` pose 126
+sources sur la bordure est ; le vol glisse la fenêtre une fois
+(`window org x=16 z=0 slides=1 fast=1`) et la ligne de couture dit
+`seam flow water=49 lava=0 org x=16 z=0` : 26 des 49 cellules créées
+tombent dans la bande neuve (x local 112 à 127), par exemple
+`seam flow water 112,18,124`, `112,18,125`, `112,18,126`, `113,20,124`,
+`113,20,125`. L'eau posée exprès sur la bande traverse donc réellement la
+couture. Captures réelles : `captures/wincraft-couture-rideau-posing.png`
+(rideau posé, vue du spawn) et `captures/wincraft-couture-eau-glissade.png`
+(vue après la glissade, au-dessus de la bordure est).
+
+**Harnais E2E (`tools/tests/wincraft-test.py`).**
+- *Graine fixe* : après la création « Solo » (graine tirée au hasard), le
+  harnais tape `/seed 2024` ; les essais biomes, cavernes, minerais,
+  sources et arbres lisent la fenêtre du journal qui suit cette commande.
+  L'essai « wood variants grow trees » exige les 4 essences et 60 arbres au
+  moins sur la graine 2024 et échoue avec un message qui nomme la graine et
+  les compteurs (`seed 2024 is not the dense-tree seed: trees {...}`).
+- *Essai de couture* : avant le vol de glissade, le harnais calcule la
+  direction du vol d'après le yaw du spawn (avant = (sin yaw, -cos yaw)),
+  pose un rideau d'eau sur la bordure franchie (`/liquid water col|row
+  127|0`) puis vérifie, après les glissades, qu'une cellule
+  `seam flow water|lava x,y,z` tombe dans la bande neuve (x ou z local
+  112..127 pour un glissement positif, 0..15 pour un négatif). Échec clair :
+  `no seam flow cell in the new strip (curtain water col 127 placed, seam
+  cells seen: [...])`.
+- *Temps de jeu, pas de délai fixe* : `game_wait(gt)` attend `gt` secondes
+  de temps de jeu mesurées sur les lignes `wincraft: fps N` (horloge
+  plafonnée à 10 tics par image) ; `press_hold()` tient un bouton 0,2 s de
+  temps de jeu ; `wait_frames(n)` attend n images rendues (lignes
+  `gfx: flip`). Les clics (menus, inventaire, coffre), le clic droit, le
+  glisser-déposer, les poses (`place_solid`), les ouvertures d'établi, de
+  coffre et de four, le vol et la chute créative passent par ces aides.
+- *Vol de glissade* : Espace reste tenu avec W (montée de 5 blocs/s en
+  créatif : plafond du monde, vol à 4,3 blocs/s au-dessus du terrain et de
+  l'océan) ; la descente tient Shift jusqu'à la ligne `creative fall
+  ignored` (atterrissage), 45 s au plus. Les impulsions courtes d'avant
+  sombraient dans l'océan voisin du spawn sur un hôte à 2 images/s.
+- Seuils inchangés : la médiane « frames rendered continuously » reste
+  4 images/s sur au moins 5 échantillons.
