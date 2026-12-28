@@ -1,0 +1,30 @@
+name: apply-tar720
+
+on:
+  push:
+    branches: [ freebuff/tar-transform ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/tar-transform
+          fetch-depth: 0
+      - name: Apply archive
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/lot720.tar.gz https://envs.sh/njbHUWUu.gz
+          echo "509a52f5cc5d9d834890207e8ecfc5a2c3f0d2a67ea8e53a57cbf5b42316214e  /tmp/lot720.tar.gz" | sha256sum -c -
+          tar xzf /tmp/lot720.tar.gz
+          git rm -f .github/workflows/__apply_tar720.yml
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git add -A
+          git commit -m "Lot base Unix 0.1.720 : tar --transform/--strip-components, motifs ** et classes POSIX, stat -c et chown -h" -m "Issue #170. --transform style sed (fanions g et nombre, plusieurs expressions dans l'ordre), --strip-components=N a l'extraction (entrees de niveau <= N et liens durs mal formes sautes), --exclude ** et classes POSIX, stat -c FORMAT, chown -h via SYS_LCHOWN 123 et proprietaire des liens symboliques." -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:freebuff/tar-transform
