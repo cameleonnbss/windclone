@@ -10,7 +10,9 @@ struct wc_browser_box_in {
     int x, y, w, page_w;
     int width_px, width_pct, align, ml_auto, mr_auto;
     int mt, mr, mb, ml;
-    int bdr, pt, pr, pb, pl;
+    int bt, br, bb, bl;   /* border widths: top, right, bottom, left */
+    int pt, pr, pb, pl;   /* padding per side */
+    int box_sizing;       /* 0 content-box (default), 1 border-box */
 };
 
 struct wc_browser_box_out {

@@ -337,9 +337,11 @@ persistants, formulaires POST, historique et favoris persistants dans
   480x300 refuse (arene 2 Mio) ou tronque si le fichier depasse 64 Kio ;
   DOM JavaScript plafonne a 4 096 noeuds et libcss selectionne les 1 024
   premiers elements (Wikipedia ~6 900 noeuds : les scripts ne voient pas la
-  fin de l'article) ; pas d'application complete de `display:grid` par
-  libcss (la grille maison `grid-template-columns/rows/gap` marche pour les
-  `<style>` de page, pas encore pour toutes les feuilles externes) ; pas de
+  fin de l'article) ; la grille maison (`display:grid`,
+  `grid-template-columns` avec `repeat(N, 1fr)`, `gap`, `grid-column: span`)
+  marche pour les `<style>` de page et pour les feuilles externes, mais
+  reste simple (pas de placement explicite, pas de `grid-template-areas`) ;
+  pas de
   polices web telechargees (`@font-face` est reconnu et compte seulement) ;
   `@import` et les media queries simples (`min-width`, `max-width`,
   `orientation`, ...) sont lus par le parseur maison dans les feuilles
@@ -430,3 +432,26 @@ persistants, formulaires POST, historique et favoris persistants dans
   max des cotes, pas de jointures biseautees, `double` peint en `solid` ;
   cote libcss la feuille importee passe apres l'importatrice ; capture non
   regeneree (pas de QEMU dans l'environnement de redaction).
+
+- 0.1.681 : modele de boite par cote, coins carres en onglet, grille depuis
+  les feuilles externes. `wc_browser_box_in` porte `bt/br/bb/bl`, `pt/pr/pb/pl`
+  et `box_sizing` ; `block_box()` ajoute padding et bordures horizontaux a
+  une largeur explicite en `content-box` (defaut CSS) et les inclut en
+  `border-box` (`box-sizing: border-box` lu par `g_apply_decl()` et recopie
+  par `g_lcss_apply()`), le contenu commence a `x0 + bl + pl` et
+  `y0 + bt + pt` ; `height`/`min-height` suivent le meme modele ; cellules
+  de tableau et `g_measure_node()` utilisent les bordures reelles par cote.
+  Les coins carres des bordures par cote sont maintenant en onglet :
+  `g_emit_borders()` passe les largeurs des cotes voisins dans `off`/`len` du
+  `GI_BORDER` et `gf_rrect_side()` coupe le coin le long de la diagonale.
+  `display:grid` avec `grid-template-columns: repeat(N, 1fr)` et `gap`
+  fonctionne depuis les feuilles externes (parseur maison sur la feuille en
+  cache + `display` et `column-gap`/`row-gap` recopies de libcss). Scripts :
+  `edge-libcss.py` ajoute `.grid` (trois enfants, `grid=1/3` attendu dans le
+  journal), `.bbox` (border-box, padding et bordures par cote) et `.mitre`
+  (onglets) ; `edge-bgimage.py` ajoute `.sidebox`, `.cbox`/`.bbox2`
+  (content-box contre border-box) et `.miter`, et garde `bgimg=9`. Limites :
+  champs et boutons gardent une largeur approchee, pourcentages pris sur la
+  largeur du contenant, `double` peint en `solid`, `dashed`/`dotted` sans
+  onglet ; capture non regeneree (pas de QEMU dans l'environnement de
+  redaction).
