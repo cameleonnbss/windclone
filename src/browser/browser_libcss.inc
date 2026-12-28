@@ -727,6 +727,36 @@ static int lc_ci_has(const char *hay, const char *needle)
     return 0;
 }
 
+/* Colour of one border side when libcss resolved it to a real colour. */
+static int lc_border_color_side(css_computed_style *cs, int side, uint32_t *out)
+{
+    css_color bc = 0;
+    uint8_t t;
+    switch (side) {
+    case 0: t = css_computed_border_top_color(cs, &bc); break;
+    case 1: t = css_computed_border_right_color(cs, &bc); break;
+    case 2: t = css_computed_border_bottom_color(cs, &bc); break;
+    default: t = css_computed_border_left_color(cs, &bc); break;
+    }
+    if (t == CSS_BORDER_COLOR_COLOR && (bc >> 24)) { *out = lc_rgb(bc); return 1; }
+    return 0;
+}
+
+/* Style code of one border side: 0 solid, 1 dashed, 2 dotted. */
+static uint8_t lc_border_style_code(css_computed_style *cs, int side)
+{
+    uint8_t sty;
+    switch (side) {
+    case 0: sty = css_computed_border_top_style(cs); break;
+    case 1: sty = css_computed_border_right_style(cs); break;
+    case 2: sty = css_computed_border_bottom_style(cs); break;
+    default: sty = css_computed_border_left_style(cs); break;
+    }
+    if (sty == CSS_BORDER_STYLE_DASHED) return 1;
+    if (sty == CSS_BORDER_STYLE_DOTTED) return 2;
+    return 0;
+}
+
 /* Width in pixels of one border side, 0 when the side is none or hidden. */
 static int lc_border_side(css_computed_style *cs, int side)
 {
@@ -872,22 +902,30 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     m = css_computed_padding_left(cs, &v, &u);
     if (m == CSS_PADDING_SET) { int px = lc_px(v, u); if (px >= 0) st->pl = (int16_t)lc_clamp16(g_z(px)); }
 
-    /* borders: the widest side whose style is not none or hidden draws the ring */
-    int any_border = 0;
-    for (int side = 0; side < 4; side++) {
-        int sw = lc_border_side(cs, side);
-        if (sw > any_border) any_border = sw;
-    }
-    uint8_t bs = css_computed_border_top_style(cs);
-    if (bs != CSS_BORDER_STYLE_INHERIT || any_border > 0) {
-        st->border_w = (int16_t)any_border;
-        st->has_border = (uint8_t)(any_border > 0);
-        if (any_border > 0) {
-            css_color bc = 0;
-            uint8_t bct = css_computed_border_left_color(cs, &bc);
-            if (bct != CSS_BORDER_COLOR_COLOR || !(bc >> 24))
-                bct = css_computed_border_top_color(cs, &bc);
-            if (bct == CSS_BORDER_COLOR_COLOR && (bc >> 24)) st->border_c = lc_rgb(bc);
+    /* borders: libcss computed style is authoritative, side by side (width,
+     * style, colour); the background ring fields keep the widest width and
+     * the first resolved colour for the fields that still read them. */
+    {
+        int any_border = 0;
+        uint32_t first_c = 0;
+        int have_first = 0;
+        for (int side = 0; side < 4; side++) {
+            int sw = lc_border_side(cs, side);
+            st->bw_set |= (uint8_t)(1u << side);
+            st->bw_s[side] = (int16_t)sw;
+            st->bs_s[side] = sw > 0 ? lc_border_style_code(cs, side) : 0;
+            if (sw > any_border) any_border = sw;
+            uint32_t sc = 0;
+            if (lc_border_color_side(cs, side, &sc)) {
+                st->bc_set |= (uint8_t)(1u << side);
+                st->bc_s[side] = sc;
+                if (!have_first) { first_c = sc; have_first = 1; }
+            }
+        }
+        if (any_border > 0 || have_first) {
+            st->border_w = (int16_t)any_border;
+            st->has_border = (uint8_t)(any_border > 0);
+            if (have_first) st->border_c = first_c;
         }
     }
 

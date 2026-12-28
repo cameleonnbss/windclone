@@ -16,7 +16,11 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py :
   - .round : border-radius:24px + background-size:cover (l'image est rognee
     aux coins arrondis) ;
   - span.ibg : image de fond sur un fragment en ligne ;
-  - td.cell : image de fond sur une cellule de tableau.
+  - td.cell : image de fond sur une cellule de tableau ;
+  - .sides : bordures par cote (haut 3 px rouge, droite 6 px bleue en
+    pointilles, bas 2 px verte, gauche 0, coins arrondis) ;
+  - .ml : fragment en ligne colore qui passe sur plusieurs lignes (un
+    rectangle de fond par ligne, couleur seule pour garder bgimg=9).
 Le meme fichier bg.png (32x32) est demande une seule fois et peint sur les
 neuf elements : attend le journal
 `gfx: image ok 32x32 http://10.0.2.2:8080/bg.png` puis
@@ -80,6 +84,10 @@ table{border-collapse:collapse;margin-top:8px}
 td{width:120px;height:36px;padding:4px}
 td.cell{background-color:#dbeafe;color:#111827;background-image:url("/bg.png");
   background-size:cover}
+.sides{width:200px;height:36px;margin-top:8px;background-color:#ffffff;color:#111827;
+  border-top:3px solid #dc2626;border-right:6px dashed #2563eb;
+  border-bottom:2px solid #16a34a;border-left:0;border-radius:8px}
+.ml{background-color:#fde68a;color:#111827;border-radius:4px}
 </style></head><body><h1>Images de fond CSS</h1>
 <div class="hero">cover</div>
 <div class="banner">raccourci</div>
@@ -89,7 +97,9 @@ td.cell{background-color:#dbeafe;color:#111827;background-image:url("/bg.png");
 <div class="pct">50% 100%</div>
 <div class="edge">right 10px bottom 5px</div>
 <div class="round">coins</div>
+<div class="sides">bordures par cote</div>
 <p>texte <span class="ibg">fragment en ligne</span> texte</p>
+<p style="width:170px">avant <span class="ml">fragment colore long qui doit passer sur plusieurs lignes de texte pour montrer un fond par ligne</span> apres</p>
 <table><tr><td class="cell">cellule</td><td>normale</td></tr></table>
 </body></html>"""
 

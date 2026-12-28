@@ -168,6 +168,52 @@ static void gf_rrect_border(int x, int y, int w, int h, int r, int t, uint32_t c
     }
 }
 
+/* One border side of a rounded box: side 0 top, 1 right, 2 bottom, 3 left.
+ * The outer edge follows the rounded outline; the inner edge stops at t.
+ * Straight dashed/dotted sides are drawn as segments. */
+static void gf_rrect_side(int x, int y, int w, int h, int r, int t, uint32_t c, int side, int style)
+{
+    if (g_dry || w <= 0 || h <= 0 || t <= 0) return;
+    if (t > w / 2) t = w / 2;
+    if (t > h / 2) t = h / 2;
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    if (r <= 0 && style > 0) {
+        int on = style == 1 ? 3 * t : t;
+        int off = style == 1 ? 2 * t : t;
+        if (side == 0 || side == 2) {
+            int yy = side == 0 ? y : y + h - t;
+            for (int p = 0; p < w; p += on + off) {
+                int l = w - p < on ? w - p : on;
+                gf_fill(x + p, yy, l, t, c);
+            }
+        } else {
+            int xx = side == 3 ? x : x + w - t;
+            for (int p = 0; p < h; p += on + off) {
+                int l = h - p < on ? h - p : on;
+                gf_fill(xx, y + p, t, l, c);
+            }
+        }
+        return;
+    }
+    if (side == 0 || side == 2) {
+        int row0 = side == 0 ? 0 : h - t;
+        for (int row = row0; row < row0 + t && row < h; row++) {
+            int lo = 0, hi = w - 1;
+            if (r > 0) gf_rr_span(w, h, r, row, &lo, &hi);
+            if (hi >= lo) gf_fill(x + lo, y + row, hi - lo + 1, 1, c);
+        }
+        return;
+    }
+    for (int row = t; row < h - t; row++) {
+        int lo = 0, hi = w - 1;
+        if (r > 0) gf_rr_span(w, h, r, row, &lo, &hi);
+        if (hi < lo) continue;
+        if (side == 3) gf_fill(x + lo, y + row, t, 1, c);
+        else gf_fill(x + hi - t + 1, y + row, t, 1, c);
+    }
+}
+
 static void gf_rrect_blend(int x, int y, int w, int h, int r, uint32_t c, int alpha)
 {
     if (g_dry || alpha <= 0 || w <= 0 || h <= 0) return;
@@ -758,13 +804,28 @@ static int str_contains_ci(const char *s, const char *w);
 
 /* External stylesheets: collected while parsing <link rel=stylesheet>,
  * downloaded one by one from the main loop, then parsed on the next frame. */
-#define GCSS_LINKS 2
+#define GCSS_LINKS 3
 #define GCSS_CAP (256 * 1024)
 static char g_css_links[GCSS_LINKS][BR_URL_MAX];
 static int g_css_links_n;
 static char g_css_cache[GCSS_LINKS][GCSS_CAP];
 static int g_css_cache_len[GCSS_LINKS];
 static char g_css_cache_url[GCSS_LINKS][BR_URL_MAX];
+/* URL of the sheet being parsed, for relative @import resolution. */
+static char g_css_base[BR_URL_MAX];
+
+static void g_css_resolve(const char *base, const char *rel, char *out)
+{
+    if (!base || !base[0] || starts(rel, "http://") || starts(rel, "https://")) {
+        resolve_link(rel, out);
+        return;
+    }
+    char save[BR_URL_MAX];
+    scopy(save, sizeof save, current_url);
+    scopy(current_url, sizeof current_url, base);
+    resolve_link(rel, out);
+    scopy(current_url, sizeof current_url, save);
+}
 
 static void g_css_trim(const char **s, int *len)
 {
@@ -1007,7 +1068,67 @@ static void g_css_parse(const char *css, int len, int order_base)
             int cs = j, ce = j;
             while (ce < len && css[ce] != '{' && css[ce] != ';') ce++;
             if (ce >= len) break;
-            if (css[ce] == ';') { i = ce + 1; continue; }
+            if (css[ce] == ';') {
+                if (nl == 6 && gf_ci_eq_n(css + ns, "import", 6)) {
+                    /* @import url(...) [media]; or @import "..." [media]; */
+                    const char *s = css + cs;
+                    int n = ce - cs;
+                    g_css_trim(&s, &n);
+                    char raw[BR_URL_MAX];
+                    int rl = 0, q = 0;
+                    if (n >= 4 && gf_ci_eq_n(s, "url(", 4)) {
+                        q = 4;
+                        while (q < n && (s[q] == ' ' || s[q] == '"' || s[q] == '\'')) q++;
+                        while (q < n && s[q] != ')' && s[q] != ' ' && s[q] != '\t') {
+                            if (rl < BR_URL_MAX - 1) raw[rl++] = s[q];
+                            q++;
+                        }
+                        while (q < n && s[q] != ')') q++;
+                        if (q < n) q++;
+                    } else if (n > 0 && (s[0] == '"' || s[0] == '\'')) {
+                        char quote = s[0];
+                        q = 1;
+                        while (q < n && s[q] != quote) {
+                            if (rl < BR_URL_MAX - 1) raw[rl++] = s[q];
+                            q++;
+                        }
+                        if (q < n) q++;
+                    }
+                    raw[rl] = '\0';
+                    const char *mp = s + q;
+                    int mn = n - q;
+                    g_css_trim(&mp, &mn);
+                    int media_ok = mn <= 0 ? 1 : g_media_match(mp, mn);
+                    if (rl > 0 && media_ok) {
+                        char url[BR_URL_MAX];
+                        g_css_resolve(g_css_base, raw, url);
+                        if (starts(url, "http://") || starts(url, "https://")) {
+                            int found = -1;
+                            for (int z = 0; z < GCSS_LINKS; z++)
+                                if (seq(g_css_cache_url[z], url)) { found = z; break; }
+                            if (found >= 0 && g_css_cache_len[found] > 0) {
+                                /* cached: parse in place so imported rules come first */
+                                char save[BR_URL_MAX];
+                                scopy(save, sizeof save, g_css_base);
+                                scopy(g_css_base, sizeof g_css_base, url);
+                                g_css_parse(g_css_cache[found], g_css_cache_len[found], 0);
+                                scopy(g_css_base, sizeof g_css_base, save);
+                            } else if (found < 0) {
+                                /* queue for download (gfx_pump_css fetches g_css_links) */
+                                int dup = 0;
+                                for (int z = 0; z < g_css_links_n; z++)
+                                    if (seq(g_css_links[z], url)) { dup = 1; break; }
+                                if (!dup && g_css_links_n < GCSS_LINKS) {
+                                    scopy(g_css_links[g_css_links_n], BR_URL_MAX, url);
+                                    g_css_links_n++;
+                                }
+                            }
+                        }
+                    }
+                }
+                i = ce + 1;
+                continue;
+            }
             int ss2 = ce + 1, se2 = ce + 1, depth = 1;
             while (se2 < len && depth > 0) {
                 if (css[se2] == '{') depth++;
@@ -1094,6 +1215,10 @@ struct g_style {
     int16_t width_px, height_px;
     int16_t width_pct, height_pct;
     int16_t border_w, radius;
+    int16_t bw_s[4];        /* per-side widths (top,right,bottom,left) */
+    uint32_t bc_s[4];       /* per-side colours */
+    uint8_t bs_s[4];        /* per-side style: 0 solid, 1 dashed, 2 dotted */
+    uint8_t bw_set, bc_set; /* side bitmask: explicit width/style, explicit colour */
     int16_t line_h;
     int16_t min_h;
     uint8_t has_bg, has_border, bold, italic, underline, mono, align;
@@ -1425,6 +1550,82 @@ static void g_border_shorthand(struct g_style *st, const char *v)
     if (!have_c && !st->border_c) st->border_c = 0xd0d7de;
     st->border_w = (int16_t)w;
     st->has_border = w > 0;
+}
+
+/* Border style keyword: 0 solid, 1 dashed, 2 dotted, -1 none/hidden, -2 not a style. */
+static int g_bstyle_code(const char *tok)
+{
+    if (gf_ci_eq_n(tok, "dashed", 6)) return 1;
+    if (gf_ci_eq_n(tok, "dotted", 6)) return 2;
+    if (gf_ci_eq_n(tok, "solid", 5) || gf_ci_eq_n(tok, "double", 6) ||
+        gf_ci_eq_n(tok, "groove", 6) || gf_ci_eq_n(tok, "ridge", 5) ||
+        gf_ci_eq_n(tok, "inset", 5) || gf_ci_eq_n(tok, "outset", 6)) return 0;
+    if (gf_ci_eq_n(tok, "none", 4) || gf_ci_eq_n(tok, "hidden", 6)) return -1;
+    return -2;
+}
+
+/* border-top / border-right / border-bottom / border-left with optional
+ * -width / -color / -style suffix. kind: 0 shorthand, 1 width, 2 colour, 3 style. */
+static int g_border_side_name(const char *prop, int *kind)
+{
+    const char *p = prop;
+    if (!gf_ci_eq_n(p, "border-", 7)) return -1;
+    p += 7;
+    int side = -1;
+    if (gf_ci_eq_n(p, "top", 3)) { side = 0; p += 3; }
+    else if (gf_ci_eq_n(p, "right", 5)) { side = 1; p += 5; }
+    else if (gf_ci_eq_n(p, "bottom", 6)) { side = 2; p += 6; }
+    else if (gf_ci_eq_n(p, "left", 4)) { side = 3; p += 4; }
+    else return -1;
+    if (p[0] == '\0') { *kind = 0; return side; }
+    if (seq(p, "-width")) { *kind = 1; return side; }
+    if (seq(p, "-color")) { *kind = 2; return side; }
+    if (seq(p, "-style")) { *kind = 3; return side; }
+    return -1;
+}
+
+/* border-top: width style colour in any order, stored on one side only. */
+static void g_border_side_shorthand(struct g_style *st, int side, const char *v)
+{
+    int w = -1, sty = -1;
+    uint32_t c = 0;
+    int have_c = 0;
+    while (*v) {
+        while (*v == ' ') v++;
+        if (!*v) break;
+        const char *t = v;
+        while (*v && *v != ' ') v++;
+        char tok[24];
+        int tl = (int)(v - t);
+        if (tl > 23) tl = 23;
+        for (int i = 0; i < tl; i++) { tok[i] = t[i]; if (tok[i] >= 'A' && tok[i] <= 'Z') tok[i] = (char)(tok[i] + 32); }
+        tok[tl] = '\0';
+        int sc = g_bstyle_code(tok);
+        if (sc != -2) { sty = sc; continue; }
+        if (seq(tok, "thin")) { w = 1; continue; }
+        if (seq(tok, "medium")) { w = 2; continue; }
+        if (seq(tok, "thick")) { w = 4; continue; }
+        if (tok[0] >= '0' && tok[0] <= '9') {
+            int pct = 0;
+            w = g_len_val(tok, st->fpx > 0 ? st->fpx : 13, &pct);
+            continue;
+        }
+        if (gf_parse_color(tok, &c)) have_c = 1;
+    }
+    st->bw_set |= (uint8_t)(1u << side);
+    if (sty == -1 || w == 0) {
+        st->bw_s[side] = 0;
+        st->bs_s[side] = 0;
+    } else {
+        int ww = w >= 0 ? w : (st->border_w > 0 ? st->border_w : 1);
+        if (ww > 40) ww = 40;
+        st->bw_s[side] = (int16_t)ww;
+        st->bs_s[side] = (uint8_t)(sty > 0 ? sty : 0);
+    }
+    if (have_c) {
+        st->bc_set |= (uint8_t)(1u << side);
+        st->bc_s[side] = c;
+    }
 }
 
 static void g_set_font_size(struct g_style *st, const char *v)
@@ -2031,6 +2232,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         if (prop[0] == '-' && prop[1] == '-') continue;
         const char *v = val;
         uint32_t col;
+        int bkind = 0;
         if (seq(prop, "color")) {
             if (gf_parse_color(v, &col)) st->color = col;
         } else if (seq(prop, "background-color")) {
@@ -2265,15 +2467,54 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 if (pct) { st->height_pct = (int16_t)px; st->height_px = -1; }
                 else { st->height_px = (int16_t)px; st->height_pct = -1; }
             }
-        } else if (seq(prop, "border") || seq(prop, "border-top") || seq(prop, "border-bottom") ||
-                   seq(prop, "border-left") || seq(prop, "border-right")) {
+        } else if (seq(prop, "border")) {
             g_border_shorthand(st, v);
+            st->bw_set = 0; st->bc_set = 0;      /* all sides back to the uniform border */
         } else if (seq(prop, "border-color")) {
             g_border_color(st, v);
+            st->bc_set = 0;
         } else if (seq(prop, "border-width")) {
             int pct = 0;
             int w = g_len_val(v, st->fpx, &pct);
-            if (w > 0) { st->border_w = (int16_t)w; st->has_border = 1; }
+            if (w > 0) {
+                st->border_w = (int16_t)w; st->has_border = 1;
+                st->bw_set = 0;
+                st->bs_s[0] = st->bs_s[1] = st->bs_s[2] = st->bs_s[3] = 0;
+            }
+        } else if (seq(prop, "border-style")) {
+            int sc = g_bstyle_code(v);
+            if (sc == -1) { st->border_w = 0; st->has_border = 0; st->bw_set = 0; }
+            else if (sc >= 0) { if (st->border_w <= 0) st->border_w = 1; st->has_border = 1; st->bw_set = 0; }
+        } else if (prop[0] == 'b' && prop[1] == 'o' && g_border_side_name(prop, &bkind) >= 0) {
+            int side = g_border_side_name(prop, &bkind);
+            if (bkind == 0) {
+                g_border_side_shorthand(st, side, v);
+            } else if (bkind == 1) {
+                int pct = 0;
+                int w = g_len_val(v, st->fpx, &pct);
+                if (!pct && w >= 0) {
+                    if (w > 40) w = 40;
+                    st->bw_set |= (uint8_t)(1u << side);
+                    st->bw_s[side] = (int16_t)w;
+                    if (w == 0) st->bs_s[side] = 0;
+                }
+            } else if (bkind == 2) {
+                uint32_t c;
+                if (gf_parse_color(v, &c)) {
+                    st->bc_set |= (uint8_t)(1u << side);
+                    st->bc_s[side] = c;
+                }
+            } else {
+                int sc = g_bstyle_code(v);
+                if (sc == -1) {
+                    st->bw_set |= (uint8_t)(1u << side);
+                    st->bw_s[side] = 0; st->bs_s[side] = 0;
+                } else if (sc >= 0) {
+                    st->bw_set |= (uint8_t)(1u << side);
+                    if (st->bw_s[side] <= 0) st->bw_s[side] = st->border_w > 0 ? st->border_w : 1;
+                    st->bs_s[side] = (uint8_t)sc;
+                }
+            }
         } else if (seq(prop, "border-radius")) {
             int pct = 0;
             int r = g_len_val(v, st->fpx, &pct);
@@ -2819,6 +3060,17 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
             if (base.has_border) out->has_border = 1;
         }
     }
+    /* Per-side borders: the box model reserves the widest side as its
+     * uniform thickness; painting uses the exact width of each side. */
+    {
+        int mw = 0;
+        for (int sd = 0; sd < 4; sd++) {
+            int w = (out->bw_set & (1u << sd)) ? out->bw_s[sd] : (out->has_border ? out->border_w : 0);
+            if (w > mw) mw = w;
+        }
+        out->border_w = (int16_t)mw;
+        out->has_border = (uint8_t)(mw > 0);
+    }
     if (out->fpx < 8) out->fpx = 8;
     if (out->has_bg) out->eff_bg = out->bg;
     {
@@ -2853,6 +3105,7 @@ extern const unsigned char *br_js_canvas_pixels(int slot, int *w, int *h);
 struct g_item {
     uint8_t type, flags, link, radius;
     int16_t x, y, w, h;
+    int16_t line; /* inline line index when emitted (background boxes per line) */
     uint32_t color, bg, color2;
     uint16_t off, len;
     uint8_t font, pad;
@@ -2896,10 +3149,13 @@ static int g_pool_add(const char *s, int len)
     return off;
 }
 
+static int g_inl_line; /* incremented on every inline line break */
+
 static int g_emit(struct g_item it)
 {
     if (g_dry) return -1;
     if (g_items_n >= GI_MAX) return -1;
+    it.line = (int16_t)(g_inl_line & 0x7FFF);
     int idx = g_items_n++;
     g_items[idx] = it;
     return idx;
@@ -2937,6 +3193,69 @@ static int g_line_h(const struct g_style *st)
 static int g_bgimg_apply(int item_idx, int x, int y, int w, int h,
                          const struct g_style *st);
 
+static int g_side_w(const struct g_style *st, int side)
+{
+    if (st->bw_set & (1u << side)) return st->bw_s[side];
+    return st->has_border ? st->border_w : 0;
+}
+
+static uint32_t g_side_c(const struct g_style *st, int side)
+{
+    if (st->bc_set & (1u << side)) return st->bc_s[side];
+    return st->border_c;
+}
+
+/* Emit the border of a box: one ring when every side has the same width,
+ * colour and a solid style, otherwise one GI_BORDER item per visible side
+ * (flags 0x10 | side | style<<2). */
+static void g_emit_borders(int x, int y, int w, int h, const struct g_style *st)
+{
+    if (g_dry || w <= 0 || h <= 0) return;
+    int tw[4];
+    uint32_t tc[4];
+    int ts[4];
+    int any = 0, same = 1, first = 1, fw = 0, fs = 0;
+    uint32_t fc = 0;
+    for (int sd = 0; sd < 4; sd++) {
+        int sw = g_side_w(st, sd);
+        if (sw > 80) sw = 80;
+        if (sw < 0) sw = 0;
+        if (sw > w / 2) sw = w / 2;
+        if (sw > h / 2 && sd < 2) sw = h / 2;
+        tw[sd] = sw;
+        tc[sd] = g_side_c(st, sd);
+        ts[sd] = (st->bw_set & (1u << sd)) ? st->bs_s[sd] : 0;
+        if (sw > 0) {
+            any = 1;
+            if (first) { fw = sw; fc = tc[sd]; fs = ts[sd]; first = 0; }
+            else if (sw != fw || tc[sd] != fc || ts[sd] != fs) same = 0;
+        } else {
+            same = 0;
+        }
+    }
+    if (!any) return;
+    if (fs > 0) same = 0;   /* dashed/dotted: one item per side */
+    if (same) {
+        struct g_item bd = {0};
+        bd.type = GI_BORDER; bd.x = (int16_t)x; bd.y = (int16_t)y;
+        bd.w = (int16_t)w; bd.h = (int16_t)h; bd.color = fc;
+        bd.radius = (uint8_t)st->radius; bd.field = (uint16_t)fw;
+        bd.alpha = st->opacity;
+        g_emit(bd);
+        return;
+    }
+    for (int sd = 0; sd < 4; sd++) {
+        if (tw[sd] <= 0) continue;
+        struct g_item bd = {0};
+        bd.type = GI_BORDER; bd.x = (int16_t)x; bd.y = (int16_t)y;
+        bd.w = (int16_t)w; bd.h = (int16_t)h; bd.color = tc[sd];
+        bd.radius = (uint8_t)st->radius; bd.field = (uint16_t)tw[sd];
+        bd.flags = (uint8_t)(0x10 | sd | (ts[sd] << 2));
+        bd.alpha = st->opacity;
+        g_emit(bd);
+    }
+}
+
 static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
                              const struct g_style *st)
 {
@@ -2948,13 +3267,10 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
     g_items[item_idx].h = (int16_t)h;
     /* background-image: url(...) beats the colour fallback once loaded. */
     if (g_bgimg_apply(item_idx, x, y, w, h, st)) return;
-    if (st->has_border && st->border_w > 0 && !st->has_bg) {
-        /* turn the placeholder into the border ring */
-        g_items[item_idx].type = GI_BORDER;
-        g_items[item_idx].color = st->border_c;
-        g_items[item_idx].radius = (uint8_t)st->radius;
-        g_items[item_idx].field = (uint16_t)st->border_w;
-        g_items[item_idx].alpha = st->opacity;
+    if (st->has_border && st->border_w > 0 && !st->has_bg && !st->has_grad && st->bg_img <= 0) {
+        /* no background at all: hide the placeholder and paint the border sides */
+        g_items[item_idx].h = 0;
+        g_emit_borders(x, y, w, h, st);
     } else if (st->bg_img > 0 && !st->has_bg && !st->has_grad) {
         /* image pending (or failed) and no colour fallback: stay transparent */
         g_items[item_idx].h = 0;
@@ -3270,6 +3586,7 @@ static int g_inl_end(struct g_inl *in)
 
 static void g_inl_newline(struct g_inl *in)
 {
+    g_inl_line++;
     if (!in->started) { in->y += in->line_h0; return; }
     g_inl_align_line(in);
     in->y += in->line_h;
@@ -3288,6 +3605,7 @@ static void g_inl_break(struct g_inl *in)
     in->line_h = in->line_h0;
     in->started = 0;
     in->last_space = 1;
+    g_inl_line++;
 }
 
 static int g_inl_width(struct g_inl *in)
@@ -3305,16 +3623,8 @@ static void g_emit_text_run(struct g_inl *in, const char *s, int len, const stru
     }
     int font = g_style_font(st);
     int flags = (st->bold ? 1 : 0) | (st->italic ? 2 : 0) | (st->underline ? 4 : 0);
-    if (st->has_bg && st->bg && st->bg_img <= 0) {
-        /* inline elements with a background image paint one box around all
-         * their runs (g_inline_node); per-word colour boxes would cover it */
-        struct g_item bg = {0};
-        bg.type = GI_FILL;
-        bg.x = (int16_t)(in->x - 1); bg.y = (int16_t)(in->y + 1);
-        bg.w = (int16_t)(w + 2); bg.h = (int16_t)(g_line_h(st) - 2);
-        bg.color = st->bg;
-        g_emit(bg);
-    }
+    /* Inline element backgrounds (colour and image) are painted once per
+     * line by g_inline_node(), not per word here. */
     int off = g_pool_add(s, len);
     if (off >= 0) {
         struct g_item it = {0};
@@ -3407,6 +3717,7 @@ static void g_inline_text_node(int ni, const struct g_style *st, struct g_inl *i
                 g_inl_align_line(in);
                 in->y += in->line_h > 0 ? in->line_h : g_line_h(st);
                 in->x = in->left; in->line_h = g_line_h(st); in->started = 1;
+                g_inl_line++;
                 continue;
             }
             if (c == '\t') {
@@ -3767,10 +4078,13 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
         g_inl_break(in);
         return 0;
     }
-    /* background image on an inline fragment: one box around all the items
-     * the element emits (text runs, boxes, nested inline children). */
+    /* Background of an inline fragment (colour or image): one rectangle per
+     * line, spanning the items the element emits on that line. The
+     * placeholder is emitted first; after the children it becomes one
+     * background item per line (children are shifted past the extra items so
+     * every rectangle stays below the text in the paint list). */
     int ibg_idx = -1;
-    if (!g_dry && st.bg_img > 0) {
+    if (!g_dry && (st.bg_img > 0 || (st.has_bg && st.bg))) {
         struct g_item ib = {0};
         ib.type = GI_FILL; ib.color = st.bg; ib.radius = (uint8_t)st.radius;
         ibg_idx = g_emit(ib);
@@ -3782,20 +4096,55 @@ static int g_inline_node(int ni, const struct g_style *pst, struct g_inl *in,
         }
     }
     if (ibg_idx >= 0) {
-        int minx = 30000, miny = 30000, maxx = -30000, maxy = -30000;
+        int rx0[24], ry0[24], rx1[24], ry1[24], rln[24];
+        int nr = 0;
         for (int i = ibg_idx + 1; i < g_items_n; i++) {
             struct g_item *ci = &g_items[i];
             if (ci->h <= 0 || ci->w <= 0) continue;
+            if (ci->flags & 0x08) continue;       /* nested inline background boxes */
             if (ci->type == GI_SHADOW || ci->type == GI_BORDER) continue;
-            if (ci->x < minx) minx = ci->x;
-            if (ci->y < miny) miny = ci->y;
-            if (ci->x + ci->w > maxx) maxx = ci->x + ci->w;
-            if (ci->y + ci->h > maxy) maxy = ci->y + ci->h;
+            int ln = ci->line, k;
+            for (k = 0; k < nr; k++) if (rln[k] == ln) break;
+            if (k >= nr) {
+                if (nr < 24) {
+                    rln[nr] = ln;
+                    rx0[nr] = ci->x; ry0[nr] = ci->y;
+                    rx1[nr] = ci->x + ci->w; ry1[nr] = ci->y + ci->h;
+                    nr++;
+                    continue;
+                }
+                k = nr - 1;   /* more than 24 lines: merge into the last band */
+            }
+            if (ci->x < rx0[k]) rx0[k] = ci->x;
+            if (ci->y < ry0[k]) ry0[k] = ci->y;
+            if (ci->x + ci->w > rx1[k]) rx1[k] = ci->x + ci->w;
+            if (ci->y + ci->h > ry1[k]) ry1[k] = ci->y + ci->h;
         }
-        if (maxx > minx && maxy > miny)
-            g_emit_bg_border(ibg_idx, minx, miny, maxx - minx, maxy - miny, &st);
-        else
+        if (nr <= 0) {
             g_items[ibg_idx].h = 0;
+        } else {
+            if (nr > 1 && g_items_n + nr - 1 > GI_MAX) {
+                /* no room for one item per line: one bounding box instead */
+                for (int k = 1; k < nr; k++) {
+                    if (rx0[k] < rx0[0]) rx0[0] = rx0[k];
+                    if (ry0[k] < ry0[0]) ry0[0] = ry0[k];
+                    if (rx1[k] > rx1[0]) rx1[0] = rx1[k];
+                    if (ry1[k] > ry1[0]) ry1[0] = ry1[k];
+                }
+                nr = 1;
+            }
+            if (nr > 1) {
+                int n0 = g_items_n;
+                for (int i = n0 - 1; i >= ibg_idx + 1; i--)
+                    g_items[i + nr - 1] = g_items[i];
+                g_items_n = n0 + nr - 1;
+            }
+            for (int k = 0; k < nr; k++) {
+                int ri = ibg_idx + k;
+                g_emit_bg_border(ri, rx0[k], ry0[k], rx1[k] - rx0[k], ry1[k] - ry0[k], &st);
+                if (ri < g_items_n) g_items[ri].flags |= 0x08;
+            }
+        }
     }
     return 0;
 }
@@ -3909,14 +4258,9 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
     }
     if (nr == 0) {
         int bottom = g_layout_contents(ni, cx, cy, cw, &st, ctx, -1, depth + 1);
-        if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, bottom + st.pb + bw - y0, &st);
-        else if (!g_dry && st.has_border) {
-            struct g_item bd = {0};
-            bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
-            bd.w = (int16_t)avail; bd.h = (int16_t)(bottom + st.pb + bw - y0);
-            bd.color = st.border_c; bd.radius = (uint8_t)st.radius; bd.field = (uint16_t)bw;
-            g_emit(bd);
-        }
+        int hh = bottom + st.pb + bw - y0;
+        if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, hh, &st);
+        if (!g_dry && st.has_border && bw > 0) g_emit_borders(x0, y0, avail, hh, &st);
         return bottom + st.pb + bw + st.mb;
     }
     int ncols = 0;
@@ -3984,13 +4328,8 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
                     cst.bg_img > 0 && !cst.has_bg && !cst.has_grad)
                     g_items[ci].h = 0;   /* image pending, no colour fallback */
             }
-            if (!g_dry && cst.has_border && cst.border_w > 0) {
-                struct g_item bd = {0};
-                bd.type = GI_BORDER; bd.x = (int16_t)xx; bd.y = (int16_t)cy;
-                bd.w = (int16_t)cwid; bd.h = (int16_t)row_h; bd.color = cst.border_c;
-                bd.field = (uint16_t)cst.border_w;
-                g_emit(bd);
-            }
+            if (!g_dry && cst.has_border && cst.border_w > 0)
+                g_emit_borders(xx, cy, cwid, row_h, &cst);
             int ccw = cwid - cst.pl - cst.pr - cst.border_w * 2;
             if (ccw < 10) ccw = 10;
             g_layout_contents(c, xx + cst.border_w + cst.pl, cy + cst.border_w + cst.pt,
@@ -4002,13 +4341,7 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
     }
     int end_y = cy + st.pb + bw;
     if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, avail, end_y - y0, &st);
-    else if (!g_dry && st.has_border) {
-        struct g_item bd = {0};
-        bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
-        bd.w = (int16_t)avail; bd.h = (int16_t)(end_y - y0);
-        bd.color = st.border_c; bd.radius = (uint8_t)st.radius; bd.field = (uint16_t)bw;
-        g_emit(bd);
-    }
+    if (!g_dry && st.has_border && bw > 0) g_emit_borders(x0, y0, avail, end_y - y0, &st);
     return end_y + st.mb;
 }
 
@@ -4426,10 +4759,10 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         shadow_idx = g_emit(sh);
     }
     int bg_idx = -1;
-    if (!g_dry && (st.has_bg || st.bg_img > 0 || (st.has_border && bdr > 0))) {
+    if (!g_dry && (st.has_bg || st.bg_img > 0)) {
         struct g_item it = {0};
         it.type = GI_FILL;
-        it.color = st.has_bg ? st.bg : (st.has_border ? st.border_c : 0xffffff);
+        it.color = st.has_bg ? st.bg : 0xffffff;
         it.radius = (uint8_t)st.radius;
         it.field = 1;
         bg_idx = g_emit(it);
@@ -4489,26 +4822,8 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         if (bottom < cy + hh) bottom = cy + hh;
     }
     int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bdr);
-    if (bg_idx >= 0) {
-        if (st.has_bg || st.bg_img > 0)
-            g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
-        else {
-            g_items[bg_idx].x = (int16_t)x0; g_items[bg_idx].y = (int16_t)y0;
-            g_items[bg_idx].w = (int16_t)bw; g_items[bg_idx].h = (int16_t)(end_y - y0);
-            g_items[bg_idx].color = st.border_c;
-            /* placeholder was a fill; convert to border ring */
-            g_items[bg_idx].type = GI_BORDER;
-            g_items[bg_idx].field = (uint16_t)bdr;
-        }
-        if ((st.has_bg || st.bg_img > 0) && st.has_border && bdr > 0 && !g_dry) {
-            struct g_item bd = {0};
-            bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
-            bd.w = (int16_t)bw; bd.h = (int16_t)(end_y - y0);
-            bd.color = st.border_c; bd.radius = (uint8_t)st.radius;
-            bd.field = (uint16_t)bdr;
-            g_emit(bd);
-        }
-    }
+    if (bg_idx >= 0) g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
+    if (!g_dry && st.has_border && bdr > 0) g_emit_borders(x0, y0, bw, end_y - y0, &st);
     if (st.over_hidden) { /* no-op */ }
     int box_h = end_y - y0;
     if (shadow_idx >= 0) {
@@ -4763,6 +5078,7 @@ static void g_frame_reset(void)
     g_n_bgimg = 0;
     g_n_transition = g_n_fontface = 0;
     g_hover_trans_ms = 0;
+    g_inl_line = 0;
 }
 
 /* Parse HTML attributes into the DOM pool. */
@@ -5324,6 +5640,7 @@ static void gfx_rebuild(void)
     if (s[0] == '\0') { g_dirty = 0; return; }
     g_frame_reset();
     g_lcss_frame_reset();
+    scopy(g_css_base, sizeof g_css_base, current_url);
     g_zoom = zoom_pct;
     int len = (int)last_html_len;
     if (len > 400000) len = 400000;
@@ -5339,7 +5656,11 @@ static void gfx_rebuild(void)
         for (int cs = 0; cs < GCSS_LINKS; cs++) {
             if (g_css_cache_len[cs] > 0 && seq(g_css_cache_url[cs], g_css_links[ci])) {
                 g_lcss_src_add(g_css_cache[cs], g_css_cache_len[cs], 1);
-                                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
+                char save[BR_URL_MAX];
+                scopy(save, sizeof save, g_css_base);
+                scopy(g_css_base, sizeof g_css_base, g_css_cache_url[cs]);
+                g_css_parse(g_css_cache[cs], g_css_cache_len[cs], 0);
+                scopy(g_css_base, sizeof g_css_base, save);
                 break;
             }
         }
@@ -5427,8 +5748,15 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
         }
         break;
     case GI_BORDER:
-        gf_rrect_border(ox + it->x, oy + it->y, it->w, it->h, it->radius,
-                        it->field > 0 ? it->field : 1, it->color);
+        if (it->flags & 0x10) {
+            /* per-side border: flags low 2 bits = side, bits 2-3 = style */
+            gf_rrect_side(ox + it->x, oy + it->y, it->w, it->h, it->radius,
+                          it->field > 0 ? it->field : 1, it->color,
+                          it->flags & 3, (it->flags >> 2) & 3);
+        } else {
+            gf_rrect_border(ox + it->x, oy + it->y, it->w, it->h, it->radius,
+                            it->field > 0 ? it->field : 1, it->color);
+        }
         break;
     case GI_TEXT: {
         if (!it->len || it->off + it->len > g_pool_n) break;
