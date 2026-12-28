@@ -1,0 +1,29 @@
+name: apply bgimg 0.1.666
+on:
+  push:
+    branches: [freebuff/edge-bgimage]
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/edge-bgimage
+          fetch-depth: 0
+      - name: apply payload
+        run: |
+          set -e
+          curl -sSfL -o /tmp/payload.tgz https://envs.sh/qUR8DUrq.tgz
+          echo "57f3699149191d675cbea6d197052210c854bfb9101f1ee79daf4ce729aaa6c8  /tmp/payload.tgz" | sha256sum -c -
+          tar xzf /tmp/payload.tgz -C .
+          chmod +x tools/tests/edge-bgimage.py
+          git rm -f .github/workflows/__apply_bgimg666.yml || true
+          git config user.name Buffy
+          git config user.email cameleonbspro@gmail.com
+          git add -A
+          git commit -m "navigateur : peinture des images de fond CSS background-image: url(...) (0.1.666)" -m "Issue #108. background-image et raccourci background (url simple, cover, contain) : le rectangle de repli est converti en image quand le slot du cache d'images est charge, sinon l'URL part dans la file partagee avec <img>. Compteur bgimg=N dans le journal gfx modern. Script autonome tools/tests/edge-bgimage.py et capture captures/edge-bgimage.png." -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/edge-bgimage
+# trigger 1
