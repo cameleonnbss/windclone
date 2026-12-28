@@ -1109,12 +1109,20 @@ def run(proc):
         if got:
             sid = int(got.split()[3])
             print("PASS: right click places a bottom oak stair (block %d = 94 + facing %d)" % (sid, sid - 94))
-            got2 = place_at(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+", turn=400, verbose=True)
-            if got2 and int(got2.split()[3]) != sid:
-                print("PASS: stairs face the look direction (block %s after the quarter turn, %d before)"
+            # the turn depends on the yaw left by the sweep before: try
+            # several turns (three stairs left) until the facing changes
+            got2 = None
+            for k in range(3):
+                g2 = place_at(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+",
+                              turn=170 + k * 113, verbose=True)
+                if g2 and int(g2.split()[3]) != sid:
+                    got2 = g2
+                    break
+            if got2:
+                print("PASS: stairs face the look direction (block %s after the turn, %d before)"
                       % (got2.split()[3], sid))
             else:
-                fail("stairs face the look direction (got %r after block %d)" % (got2, sid))
+                fail("stairs face the look direction (still block %d after turning)" % sid)
         else:
             fail("right click places a bottom oak stair (block 94..97)")
     else:
@@ -1207,11 +1215,13 @@ def run(proc):
                 print("PASS: bucket use plays the splash sound")
             else:
                 fail("bucket use plays the splash sound")
-            p2 = len(log_text())
-            press_hold(m, "right", 0.15)        # the hand holds the filled bucket: it pours again
-            time.sleep(0.4)
-            if re.search(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, log_text()[p2:]):
-                print("PASS: after taking the %s source back the hand holds the %s again" % (liq, filled))
+            # the hand holds the filled bucket: it pours again. The cell the
+            # source came from is already refilled by the flow, so a new pour
+            # needs a free cell: same sweep as the first pour.
+            got3 = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq)
+            if got3:
+                print("PASS: after taking the %s source back the hand holds the %s again (%s)"
+                      % (liq, filled, got3))
             else:
                 fail("after taking the %s source back the hand should hold %r again" % (liq, name))
         else:
