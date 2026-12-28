@@ -125,6 +125,8 @@ struct aw_engine {
     char err[128];
     int exiting;
     int exit_code;
+    int utf8;                 /* LC_CTYPE locale is UTF-8 */
+    int french;               /* fr_FR.UTF-8 collation */
     void (*out)(void *ctx, const char *s, int len);
     void *out_ctx;
 };
@@ -160,6 +162,48 @@ static inline int aw_strcmp(const char *a, const char *b)
         b++;
     }
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+/* Character (code point) helpers for the UTF-8 locale mode (0.1.668). */
+static inline int aw_cp_count(const char *s, int utf8)
+{
+    if (!utf8)
+        return aw_len(s);
+    int n = 0;
+    while (*s != '\0') {
+        int cp;
+        s += lu_decode(s, &cp);
+        n++;
+    }
+    return n;
+}
+
+/* Byte offset of character index `chars` (0-based) in s. */
+static inline int aw_byte_of_char(const char *s, int chars, int utf8)
+{
+    int i = 0;
+    if (!utf8) {
+        int n = aw_len(s);
+        return chars < n ? chars : n;
+    }
+    while (chars > 0 && s[i] != '\0') {
+        int cp;
+        i += lu_decode(s + i, &cp);
+        chars--;
+    }
+    return i;
+}
+
+/* Number of complete characters in s[0..bytes). */
+static inline int aw_char_prefix(const char *s, int bytes)
+{
+    int i = 0, n = 0;
+    while (i < bytes && s[i] != '\0') {
+        int cp;
+        i += lu_decode(s + i, &cp);
+        n++;
+    }
+    return n;
 }
 
 static inline void aw_copy(char *dst, int cap, const char *src)
@@ -448,6 +492,114 @@ static inline void aw_add_field(struct aw_engine *e, const char *s, int len)
     e->nf++;
 }
 
+struct aw_span {
+    int start;
+    int len;
+};
+
+/* Split s[0..len) according to FS into byte spans.  With the engine in UTF-8
+ * mode (0.1.668): FS="" splits into code points, FS=" " treats Unicode
+ * whitespace as separators, and a single-character FS is one code point (an
+ * accented letter works).  In byte mode every rule is the legacy one. */
+static inline int aw_split_spans(const struct aw_engine *e, const char *s,
+                                 int len, const char *fs,
+                                 struct aw_span *sp, int max)
+{
+    int count = 0;
+    int u8 = e->utf8;
+    if (len <= 0)
+        return 0;
+    if (fs[0] == '\0') {
+        int i = 0;
+        while (i < len && count < max) {
+            int cl = 1;
+            if (u8) {
+                int cp;
+                cl = lu_decode(s + i, &cp);
+            }
+            if (i + cl > len)
+                cl = len - i;
+            sp[count].start = i;
+            sp[count].len = cl;
+            count++;
+            i += cl;
+        }
+        return count;
+    }
+    if (fs[0] == ' ' && fs[1] == '\0') {
+        int i = 0;
+        while (i < len) {
+            while (i < len) {
+                int cp, cl;
+                if (u8) {
+                    cl = lu_decode(s + i, &cp);
+                    if (!lu_cp_space(cp))
+                        break;
+                } else {
+                    char c = s[i];
+                    if (!(c == ' ' || c == '\t' || c == '\n' || c == '\r'))
+                        break;
+                    cl = 1;
+                }
+                i += cl;
+            }
+            if (i >= len)
+                break;
+            int start = i;
+            while (i < len) {
+                int cp, cl;
+                if (u8) {
+                    cl = lu_decode(s + i, &cp);
+                    if (lu_cp_space(cp))
+                        break;
+                } else {
+                    char c = s[i];
+                    if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+                        break;
+                    cl = 1;
+                }
+                i += cl;
+            }
+            if (count < max) {
+                sp[count].start = start;
+                sp[count].len = i - start;
+                count++;
+            }
+        }
+        return count;
+    }
+    int delim, dl = 1;
+    if (u8)
+        dl = lu_decode(fs, &delim);
+    else
+        delim = (unsigned char)fs[0];
+    int i = 0;
+    while (i < len) {
+        int start = i;
+        while (i < len) {
+            int cp, cl;
+            if (u8)
+                cl = lu_decode(s + i, &cp);
+            else {
+                cp = (unsigned char)s[i];
+                cl = 1;
+            }
+            if (cp == delim)
+                break;
+            i += cl;
+        }
+        if (count < max) {
+            sp[count].start = start;
+            sp[count].len = i - start;
+            count++;
+        }
+        if (i >= len)
+            break;
+        i += dl;                 /* skip the separator */
+    }
+    return count;
+}
+
 static inline void aw_split_record(struct aw_engine *e)
 {
     const char *fs = aw_var_get(e, "FS");
@@ -458,36 +610,10 @@ static inline void aw_split_record(struct aw_engine *e)
         aw_var_set_num_raw(e, "NF", 0);
         return;
     }
-    if (fs[0] == '\0') {
-        for (int i = 0; i < len; i++)
-            aw_add_field(e, e->rec + i, 1);
-    } else if (fs[0] == ' ' && fs[1] == '\0') {
-        int i = 0;
-        while (i < len) {
-            while (i < len && (e->rec[i] == ' ' || e->rec[i] == '\t' ||
-                               e->rec[i] == '\n' || e->rec[i] == '\r'))
-                i++;
-            if (i >= len)
-                break;
-            int start = i;
-            while (i < len && e->rec[i] != ' ' && e->rec[i] != '\t' &&
-                   e->rec[i] != '\n' && e->rec[i] != '\r')
-                i++;
-            aw_add_field(e, e->rec + start, i - start);
-        }
-    } else {
-        char delim = fs[0];
-        int i = 0;
-        while (i < len) {
-            int start = i;
-            while (i < len && e->rec[i] != delim)
-                i++;
-            aw_add_field(e, e->rec + start, i - start);
-            if (i >= len)
-                break;
-            i++;                 /* skip the separator */
-        }
-    }
+    struct aw_span sp[AW_FIELDS];
+    int count = aw_split_spans(e, e->rec, len, fs, sp, AW_FIELDS);
+    for (int i = 0; i < count; i++)
+        aw_add_field(e, e->rec + sp[i].start, sp[i].len);
     aw_var_set_num_raw(e, "NF", e->nf);
 }
 
@@ -548,57 +674,16 @@ static inline int aw_split_into(struct aw_engine *e, const char *arr,
                                 const char *s, const char *fs)
 {
     char key[24];
-    int count = 0;
     int len = aw_len(s);
 
     aw_arr_delete(e, arr, NULL);
-    if (fs[0] == '\0') {
-        for (int i = 0; i < len; i++) {
-            char one[2];
-            count++;
-            aw_long_str(key, count);
-            one[0] = s[i];
-            one[1] = '\0';
-            aw_arr_set(e, arr, key, one);
-        }
-        return count;
-    }
-    if (fs[0] == ' ' && fs[1] == '\0') {
-        int i = 0;
-        while (i < len) {
-            while (i < len && (s[i] == ' ' || s[i] == '\t' ||
-                               s[i] == '\n' || s[i] == '\r'))
-                i++;
-            if (i >= len)
-                break;
-            int start = i;
-            while (i < len && s[i] != ' ' && s[i] != '\t' &&
-                   s[i] != '\n' && s[i] != '\r')
-                i++;
-            char tmp[AW_STR];
-            aw_copy_n(tmp, AW_STR, s + start, i - start);
-            count++;
-            aw_long_str(key, count);
-            aw_arr_set(e, arr, key, tmp);
-        }
-        return count;
-    }
-    {
-        char delim = fs[0];
-        int i = 0;
-        while (i < len) {
-            int start = i;
-            while (i < len && s[i] != delim)
-                i++;
-            char tmp[AW_STR];
-            aw_copy_n(tmp, AW_STR, s + start, i - start);
-            count++;
-            aw_long_str(key, count);
-            aw_arr_set(e, arr, key, tmp);
-            if (i >= len)
-                break;
-            i++;
-        }
+    struct aw_span sp[AW_ARR_MAX];
+    int count = aw_split_spans(e, s, len, fs, sp, AW_ARR_MAX);
+    for (int i = 0; i < count; i++) {
+        char tmp[AW_STR];
+        aw_copy_n(tmp, AW_STR, s + sp[i].start, sp[i].len);
+        aw_long_str(key, i + 1);
+        aw_arr_set(e, arr, key, tmp);
     }
     return count;
 }
@@ -2053,9 +2138,19 @@ static inline int aw_do_sub(const char *input, const char *ere,
         if (!global)
             break;
         if (me == ms) {
-            if (pos < len)
-                aw_buf_put(out, cap, &o, input[pos]);
-            pos++;
+            if (pos < len) {
+                int cl = 1;
+                if (ur_get_utf8()) {
+                    int cp;
+                    cl = lu_decode(input + pos, &cp);
+                    if (pos + cl > len)
+                        cl = len - pos;
+                }
+                for (int k = 0; k < cl; k++)
+                    aw_buf_put(out, cap, &o, input[pos++]);
+            } else {
+                pos++;
+            }
             from = pos;
         } else {
             from = me;
@@ -2073,14 +2168,14 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
     const char *fn = n->text;
     int args = n->a;
 
-    if (aw_streq(fn, "length")) {
+            if (aw_streq(fn, "length")) {
         struct aw_val v;
         if (aw_arg_node(e, args, 0) < 0) {
             aw_val_set(&v, e->rec);
         } else if (aw_arg_get(e, args, 0, &v) < 0) {
             return -1;
         }
-        aw_long_str(out->s, aw_len(v.s));
+        aw_long_str(out->s, aw_cp_count(v.s, e->utf8));
         return 0;
     }
     if (aw_streq(fn, "substr")) {
@@ -2090,7 +2185,7 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
             return -1;
         long m = aw_num_prefix(mv.s);
         int len = aw_len(s.s);
-        int start = m < 1 ? 0 : (int)m - 1;
+        int start = aw_byte_of_char(s.s, m < 1 ? 0 : (int)m - 1, e->utf8);
         if (start > len)
             start = len;
         int nbytes = len - start;
@@ -2100,8 +2195,9 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
             long want = aw_num_prefix(nv.s);
             if (want < 0)
                 want = 0;
-            if (want < nbytes)
-                nbytes = (int)want;
+            int wb = aw_byte_of_char(s.s + start, (int)want, e->utf8);
+            if (wb < nbytes)
+                nbytes = wb;
         }
         aw_val_set_n(out, s.s + start, nbytes);
         return 0;
@@ -2115,6 +2211,26 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
         int found = 0;
         if (tl == 0) {
             found = 1;
+        } else if (e->utf8) {
+            /* character positions, matches only on code point boundaries */
+            const char *p = s.s;
+            int chars = 0;
+            while (*p != '\0') {
+                int ok = 1;
+                for (int k = 0; k < tl; k++) {
+                    if (p[k] != t.s[k]) {
+                        ok = 0;
+                        break;
+                    }
+                }
+                if (ok) {
+                    found = chars + 1;
+                    break;
+                }
+                int cp;
+                p += lu_decode(p, &cp);
+                chars++;
+            }
         } else {
             for (int i = 0; i + tl <= sl; i++) {
                 int ok = 1;
@@ -2137,6 +2253,23 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
         if (aw_arg_get(e, args, 0, &s) < 0)
             return -1;
         int lower = aw_streq(fn, "tolower");
+        if (e->utf8) {
+            char buf[AW_STR];
+            int o = 0;
+            const char *p = s.s;
+            while (*p != '\0' && o < AW_STR - 4) {
+                int cp;
+                p += lu_decode(p, &cp);
+                int v = lower ? lu_cp_to_lower(cp) : lu_cp_to_upper(cp);
+                char enc[4];
+                int el = lu_encode(v, enc);
+                for (int k = 0; k < el && o < AW_STR - 1; k++)
+                    buf[o++] = enc[k];
+            }
+            buf[o] = '\0';
+            aw_val_set(out, buf);
+            return 0;
+        }
         aw_val_set(out, s.s);
         for (int i = 0; out->s[i] != '\0'; i++) {
             char c = out->s[i];
@@ -2202,9 +2335,14 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
             return -1;
         int ms = 0, me = 0;
         if (aw_regex_search(s.s, rev.s, 0, &ms, &me, NULL)) {
-            aw_var_set_num_raw(e, "RSTART", ms + 1);
-            aw_var_set_num_raw(e, "RLENGTH", me - ms);
-            aw_long_str(out->s, ms + 1);
+            int rs = ms + 1, rl = me - ms;
+            if (e->utf8) {
+                rs = aw_char_prefix(s.s, ms) + 1;
+                rl = aw_char_prefix(s.s, me) - (rs - 1);
+            }
+            aw_var_set_num_raw(e, "RSTART", rs);
+            aw_var_set_num_raw(e, "RLENGTH", rl);
+            aw_long_str(out->s, rs);
         } else {
             aw_var_set_num_raw(e, "RSTART", 0);
             aw_var_set_num_raw(e, "RLENGTH", -1);
@@ -2351,8 +2489,14 @@ static inline int aw_eval(struct aw_engine *e, int node, struct aw_val *out)
             long x, y;
             int cmp;
             int nx = aw_is_num(a.s, &x), ny = aw_is_num(b.s, &y);
+            int ordering = (op == T_LT || op == T_LE || op == T_GT ||
+                            op == T_GE);
             if (nx && ny) {
                 cmp = (x < y) ? -1 : (x > y) ? 1 : 0;
+            } else if (ordering && e->utf8 && e->french) {
+                /* French collation for sorting: accents secondary, case
+                 * tertiary.  Equality stays byte-exact. */
+                cmp = lu_strcoll(a.s, b.s, 1, 1);
             } else {
                 cmp = aw_strcmp(a.s, b.s);
             }
@@ -2569,9 +2713,29 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
         struct aw_arr *ar = aw_arr_find(e, aname, 0);
         if (ar == NULL)
             return 0;
+        /* In UTF-8 locales the keys are visited in locale collation order
+         * (French: accents secondary); C locale keeps slot order. */
+        int order[AW_ARR_MAX];
+        int norder = 0;
         for (int i = 0; i < AW_ARR_MAX; i++) {
-            if (!ar->items[i].used)
-                continue;
+            if (ar->items[i].used)
+                order[norder++] = i;
+        }
+        if (e->utf8) {
+            for (int i = 1; i < norder; i++) {
+                int keyi = order[i];
+                int j = i - 1;
+                while (j >= 0 &&
+                       lu_strcoll(ar->items[order[j]].key,
+                                  ar->items[keyi].key, 1, e->french) > 0) {
+                    order[j + 1] = order[j];
+                    j--;
+                }
+                order[j + 1] = keyi;
+            }
+        }
+        for (int oi = 0; oi < norder; oi++) {
+            int i = order[oi];
             char key[AW_KEY];
             aw_copy(key, (int)sizeof key, ar->items[i].key);
             aw_set_var(e, vname, key);
@@ -2625,6 +2789,16 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
 /* public API                                                         */
 /* ------------------------------------------------------------------ */
 
+/* Select the character-type locale (canonical name from locale_core.h).
+ * UTF-8 for en_US.UTF-8 / fr_FR.UTF-8; french enables the fr_FR collation.
+ * Call after aw_init; the default is the legacy C byte mode. */
+static inline void aw_set_locale(struct aw_engine *e, const char *canon)
+{
+    e->utf8 = lu_utf8_locale(canon);
+    e->french = lu_french_locale(canon);
+    ur_set_utf8(e->utf8);
+}
+
 static inline void aw_init(struct aw_engine *e,
                            void (*out)(void *ctx, const char *s, int len),
                            void *out_ctx)
@@ -2634,6 +2808,7 @@ static inline void aw_init(struct aw_engine *e,
         p[i] = 0;
     e->out = out;
     e->out_ctx = out_ctx;
+    ur_set_utf8(0);
     aw_var_set_raw(e, "FS", " ");
     aw_var_set_raw(e, "OFS", " ");
     aw_var_set_raw(e, "ORS", "\n");

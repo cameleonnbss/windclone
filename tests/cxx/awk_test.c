@@ -97,6 +97,64 @@ static int run_awk(const char *program, const char *input, const char *expect,
     return 0;
 }
 
+/* Run a program under an explicit character-type locale (0.1.668). */
+static int run_awk_loc(const char *locale, const char *program,
+                       const char *input, const char *expect,
+                       const char *name)
+{
+    checks++;
+    outlen = 0;
+    outbuf[0] = '\0';
+    aw_init(&eng, collect, NULL);
+    aw_set_locale(&eng, locale);
+    if (aw_parse(&eng, program) < 0) {
+        printf("FAIL %s: parse error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (aw_run_begin(&eng) < 0) {
+        printf("FAIL %s: BEGIN error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (!eng.exiting && input != NULL) {
+        char line[AW_LINE];
+        const char *p = input;
+        int first = 1;
+        while (*p != '\0' && !eng.exiting) {
+            const char *nl = p;
+            while (*nl != '\0' && *nl != '\n')
+                nl++;
+            int len = (int)(nl - p);
+            if (len >= (int)sizeof line)
+                len = (int)sizeof line - 1;
+            memcpy(line, p, (size_t)len);
+            line[len] = '\0';
+            if (aw_run_record(&eng, line, "test", first) < 0) {
+                printf("FAIL %s: runtime error: %s\n", name, eng.err);
+                failures++;
+                return -1;
+            }
+            first = 0;
+            if (*nl == '\0')
+                break;
+            p = nl + 1;
+        }
+    }
+    if (aw_run_end(&eng) < 0) {
+        printf("FAIL %s: END error: %s\n", name, eng.err);
+        failures++;
+        return -1;
+    }
+    if (strcmp(outbuf, expect) != 0) {
+        printf("FAIL %s: output mismatch\n  expected: %s\n  got:      %s\n",
+               name, expect, outbuf);
+        failures++;
+        return -1;
+    }
+    return 0;
+}
+
 static void check_fail(const char *program, const char *input,
                        const char *name)
 {
@@ -247,6 +305,63 @@ int main(void)
     run_awk("NR == 2, NR == 4 { print $1 }", "a b\nc d\ne f\ng h\n", "c\ne\ng\n", 0, "range-two");
     run_awk("/x/,/y/ { print }", "y\nx\ny\nq\n", "x\ny\n", 0, "range-same-record-end");
     run_awk("/start/,/end/ { print }", "before\nstart\nend\nstart\nafter\n", "start\nend\nstart\nafter\n", 0, "range-restart");
+
+    /* Locale support (0.1.668): UTF-8 character semantics for fr_FR/en_US,
+     * legacy byte semantics for C. */
+    run_awk_loc("fr_FR.UTF-8", "{ printf \"%d|\", length($0) } END { print \"\" }",
+                "caf\xC3\xA9\ncote\n\xC3\x89" "cole\n", "4|4|5|\n", "utf8-length");
+    run_awk_loc("en_US.UTF-8",
+                "{ print length($0), substr($0, 4, 1), index($0, \"f\"), toupper($0) }",
+                "caf\xC3\xA9\n", "4 \xC3\xA9 3 CAF\xC3\x89\n", "utf8-substr-index-upper");
+    run_awk_loc("fr_FR.UTF-8", "{ print tolower($0) }",
+                "\xC3\x89" "COLE \xC5\x92UVRE\n", "\xC3\xA9" "cole \xC5\x93uvre\n",
+                "utf8-tolower-oe");
+    run_awk_loc("fr_FR.UTF-8", "{ print length($0) }", "caf\xC3\xA9\n", "4\n",
+                "utf8-length-cafe");
+    run_awk_loc("C", "{ print length($0), substr($0, 4, 1) }",
+                "caf\xC3\xA9\n", "5 \xC3\n", "C-stays-byte-based");
+    run_awk_loc("fr_FR.UTF-8", "{ printf \"%d|%s|%s|\\n\", NF, $1, $2 }",
+                "caf\xC3\xA9\n", "1|caf\xC3\xA9||\n", "utf8-fs-default-space");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { FS=\"\xC3\xA9\" } { print NF, $1, $2, $3 }",
+                "a\xC3\xA9" "b\xC3\xA9" "c\n", "3 a b c\n", "utf8-fs-accented-sep");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { FS=\"\" } { printf \"%d|%s|%s|\\n\", NF, $4, $5 }",
+                "caf\xC3\xA9\n", "4|\xC3\xA9||\n", "utf8-fs-empty-codepoints");
+    run_awk_loc("C", "BEGIN { FS=\"\" } { print NF }", "caf\xC3\xA9\n", "5\n",
+                "C-fs-empty-bytes");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { n=split(\"a\xC3\xA9" "b\xC3\xA9" "c\", p, \"\xC3\xA9\"); print n, p[1], p[2], p[3] }",
+                NULL, "3 a b c\n", "utf8-split-accented");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { FS=\" \" } { printf \"%d|%s|%s|\\n\", NF, $1, $2 }",
+                "a\xC2\xA0" "b c\n", "3|a|b|\n", "utf8-fs-unicode-space");
+    run_awk_loc("C",
+                "BEGIN { FS=\" \" } { printf \"%d|%s|\\n\", NF, $1 }",
+                "a\xC2\xA0" "b\n", "1|a\xC2\xA0" "b|\n", "C-fs-ascii-space-only");
+    run_awk_loc("fr_FR.UTF-8", "{ gsub(/./, \"X\"); print }",
+                "caf\xC3\xA9\n", "XXXX\n", "utf8-regex-dot");
+    run_awk_loc("fr_FR.UTF-8",
+                "{ gsub(/[\xC3\xA0-\xC3\xBF]/, \"A\"); print }",
+                "caf\xC3\xA9\n", "cafA\n", "utf8-regex-range");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { print match(\"caf\xC3\xA9\", /f./), RSTART, RLENGTH }",
+                NULL, "3 3 2\n", "utf8-match-positions");
+    run_awk_loc("C",
+                "BEGIN { print match(\"caf\xC3\xA9\", /f./), RSTART, RLENGTH }",
+                NULL, "3 3 2\n", "C-match-byte-dot");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { print (\"cote\" < \"c\xC3\xB4t\xC3\xA9\"), (\"c\xC3\xB4t\xC3\xA9\" < \"cote2\"), (\"\xC3\x89" "cole\" < \"fable\") }",
+                NULL, "1 1 1\n", "fr-collation-compare");
+    run_awk_loc("en_US.UTF-8",
+                "BEGIN { print (\"\xC3\x89" "cole\" < \"fable\") }",
+                NULL, "0\n", "en-decimal-byte-order");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { a[\"cote\"]=1; a[\"c\xC3\xB4t\xC3\xA9\"]=1; a[\"cote2\"]=1; s=\"\"; for (k in a) s = s k \" \"; print s }",
+                NULL, "cote c\xC3\xB4t\xC3\xA9 cote2 \n", "fr-forin-sorted");
+    run_awk_loc("fr_FR.UTF-8",
+                "BEGIN { print (\"cote\" == \"c\xC3\xB4t\xC3\xA9\") }",
+                NULL, "0\n", "fr-equality-stays-exact");
 
     /* Error paths: syntax errors and runtime errors must fail cleanly. */
     check_fail("BEGIN { print \"unterminated }", NULL, "parse-unterminated");
