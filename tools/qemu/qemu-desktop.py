@@ -15958,6 +15958,144 @@ def run_deskkbd_scenario(iso, shot=None):
         _wc_close(proc, mon)
     print("    ok: deskkbd -> fleches + Maj plage, Ctrl+A/C/X, F2, Suppr, F5, Entree")
 
+def run_lot47gestes_scenario(iso, shot=None):
+    """Lot 47 Windows 11 gestures: double-click a desktop folder, Ctrl+A/C/X/V
+    in Notepad, drag-drop onto WordPad and Photos, Win+arrows and the four
+    magnetic corners."""
+    disk = _fresh_disk("lot47gestes")
+    log, monp, qmpp = ("/tmp/wc-lot47gestes.log", "/tmp/wc-lot47gestes-mon", "/tmp/wc-lot47gestes-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo bonjour > /Bureau/un.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect '>' -> /Bureau/un\.txt", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /Bureau/DossierTest\n")
+        _settings_wait_after(log, mark, r"shell: md Bureau/DossierTest", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        time.sleep(0.4)
+        txt = open(log, errors="replace").read()
+        mf = re.findall(r"wm: bureau file DossierTest at (\d+),(\d+)", txt)
+        mu = re.findall(r"wm: bureau file un\.txt at (\d+),(\d+)", txt)
+        mi = re.findall(r"wm: bureau file image\.png at (\d+),(\d+)", txt)
+        if not mf or not mu or not mi:
+            raise SystemExit("lot47gestes: desktop file positions not logged")
+        fx, fy = int(mf[-1][0]) + 40, int(mf[-1][1]) + 40
+        ux, uy = int(mu[-1][0]) + 26, int(mu[-1][1]) + 30
+        ix, iy = int(mi[-1][0]) + 26, int(mi[-1][1]) + 30
+        # Double-click on a desktop folder opens it in Explorer.
+        mark = _log_size(log)
+        mon.double_click(fx, fy)
+        _settings_wait_after(log, mark, r"wm: desktop folder opened DossierTest", 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-lot47gestes-dossier.png")
+        if shot:
+            mon.shot(shot)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Drag a text file from the desktop onto WordPad.
+        _ui_start_pin(mon, log, W, H, 9, r"wordpad: opened new", 30)
+        time.sleep(0.4)
+        mon.drag(430, 73, 220, 0)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.drag(ux, uy, 700 - ux, 320 - uy)
+        _settings_wait_after(log, mark, r"wm: dnd wordpad /Bureau/un\.txt", 20)
+        _settings_wait_after(log, mark, r"wordpad: opened /Bureau/un\.txt 8 chars", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Drag an image from the desktop onto Photos.
+        _ui_start_pin(mon, log, W, H, 7, r"wm: photos opened via shell", 30)
+        time.sleep(0.4)
+        mon.drag(430, 78, 240, 0)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.drag(ix, iy, 700 - ix, 320 - iy)
+        _settings_wait_after(log, mark, r"wm: dnd photos /Bureau/image\.png", 20)
+        _settings_wait_after(log, mark, r"photo: show .*image\.png", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.35)
+        # Win+arrows on Notepad, then the four magnetic corners.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        time.sleep(0.4)
+        work = H - TASKBAR_H
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-left")
+        _settings_wait_after(log, mark, r"wm: shortcut Win\+Left", 20)
+        _settings_wait_after(log, mark, r"wm: snapped 1 %dx%d at 0,0" % (W // 2, work), 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-right")
+        _settings_wait_after(log, mark, r"wm: snapped 2 %dx%d at %d,0" % (W // 2, work, W // 2), 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-up")
+        _settings_wait_after(log, mark, r"wm: window maximised", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("meta_l-down")
+        _settings_wait_after(log, mark, r"wm: window restored", 20)
+        time.sleep(0.4)
+        # Notepad restored at (120,60,700,500): drag to the bottom-left corner.
+        gx, gy = 470, 79
+        mark = _log_size(log)
+        mon.drag(gx, gy, 6 - gx, (work - 6) - gy)
+        _settings_wait_after(log, mark, r"wm: snapped 5 %dx%d at 0,%d" % (W // 2, work // 2, work // 2), 20)
+        time.sleep(0.35)
+        # From that quarter, top-left, top-right, then bottom-right.
+        gx, gy = W // 4, work // 2 + 19
+        mark = _log_size(log)
+        mon.drag(gx, gy, 6 - gx, 6 - gy)
+        _settings_wait_after(log, mark, r"wm: snapped 3 %dx%d at 0,0" % (W // 2, work // 2), 20)
+        time.sleep(0.35)
+        gx, gy = W // 4, 19
+        mark = _log_size(log)
+        mon.drag(gx, gy, (W - 6) - gx, 6 - gy)
+        _settings_wait_after(log, mark, r"wm: snapped 4 %dx%d at %d,0" % (W // 2, work // 2, W // 2), 20)
+        time.sleep(0.35)
+        gx, gy = W // 2 + W // 4, 19
+        mark = _log_size(log)
+        mon.drag(gx, gy, (W - 6) - gx, (work - 6) - gy)
+        _settings_wait_after(log, mark, r"wm: snapped 6 %dx%d at %d,%d" % (W // 2, work // 2, W // 2, work // 2), 20)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-lot47gestes-coin.png")
+        if shot:
+            mon.shot(shot)
+        # Ctrl+A / Ctrl+X / Ctrl+V / Ctrl+C inside Notepad.
+        mon.click(W // 2 + W // 4, 150)
+        time.sleep(0.2)
+        mon.type_text("bonjour")
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+A", 20)
+        _settings_wait_after(log, mark, r"notewin: selected all 7", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
+        _settings_wait_after(log, mark, r"notewin: cut 7", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+V", 20)
+        _settings_wait_after(log, mark, r"notewin: pasted 7", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"notewin: selected all 7", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 20)
+        _settings_wait_after(log, mark, r"notewin: copied 7", 20)
+        time.sleep(0.4)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: lot47gestes -> double-clic dossier, glisser WordPad/Photos, Win+fleches, quatre coins, Ctrl+A/C/X/V Bloc-notes")
+
 def run_winkeys_scenario(iso, shot=None):
     disk = _fresh_disk("winkeys")
     log, monp, qmpp = ("/tmp/wc-winkeys.log", "/tmp/wc-winkeys-mon", "/tmp/wc-winkeys-qmp")
@@ -29866,6 +30004,7 @@ def main():
             ("winkeys", run_winkeys_scenario),
             ("deskgests", run_deskgests_scenario),
             ("deskkbd", run_deskkbd_scenario),
+            ("lot47gestes", run_lot47gestes_scenario),
             ("desktodrop", run_desktodrop_scenario),
             ("taskbtnmenu", run_taskbtnmenu_scenario),
             ("powershell2", run_powershell2_scenario),

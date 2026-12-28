@@ -130,7 +130,7 @@ Scénarios QEMU rejoués verts sur l'ISO réelle : `winfidelity` (journal
 `files=2 bytes=<n>`), `ctxmenu`, `deskctx`, `ctxkey11`, `deskgests`,
 `exfilemenu`, `exctxkey11`, `deskkbd`, `exkeys`, `fileundo`, `alttab`,
 `lot44keys`, `snap`, `snapkeys`, `snaprestore`, `snapz`, `lot44win`,
-`windesk`, `winkeys`. Le scénario `deskkbd` lit la position journalisée de
+`windesk`, `winkeys`, `lot47gestes`. Le scénario `deskkbd` lit la position journalisée de
 `image.png` quand les icônes passent sur une deuxième colonne, et vérifie en
 plus Ctrl+Z/Ctrl+Y sur le renommage F2 du bureau.
 
@@ -153,3 +153,36 @@ Journaux : `wm: desktop open with <chemin>`,
 
 Scénario `deskgests` : clic droit sur `un.txt` → **Ouvrir avec** → WordPad →
 Alt+F4, en plus d'**Ouvrir** (Bloc-notes) et des gestes de sélection multiple.
+
+
+## Étape 6 — gestes Windows 11 manquants (lot 47)
+
+- **Glisser-déposer vers une fenêtre** : un fichier du bureau lâché sur une
+  application ouverte s'ouvre dans cette application, quel que soit le type
+  qu'elle accepte — WordPad (`.txt`, `.rtf`, `.doc`, `.docx`), Photos
+  (`.png`, `.jpg`, `.jpeg`, `.bmp`, `.gif`), Visionneuse PDF (`.pdf`),
+  Lecteur multimédia (`.wav`, `.mp3`, `.mp4`, `.avi`), en plus du Bloc-notes
+  et de Paint déjà couverts. Journaux : `wm: dnd <application> <source>` puis
+  `wm: wordpad opened via shell`, `wm: photos opened via shell`,
+  `wm: pdf opened via shell` ou `wm: media opened via shell`.
+- **Double-clic sur un dossier du bureau** : le dossier s'ouvre directement
+  dans l'Explorateur, à son chemin (`wm: desktop folder opened <nom>`).
+- **Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V** : les combinaisons répondent dans le
+  Bloc-notes (sélection totale, copie, coupe, collage ; journaux
+  `wm: shortcut Ctrl+A`, `notewin: selected all <n>`, `notewin: copied <n>`,
+  `notewin: cut <n>`, `notewin: pasted <n>`) et dans l'Explorateur
+  (sélection totale, copie/coupe/collage de fichiers avec l'historique
+  partagé). WordPad et Paint reçoivent aussi Ctrl+A.
+- **Win+flèches** : Win+gauche/droite colle la fenêtre sur la moitié de
+  l'écran (`wm: snapped 1|2`), Win+haut la maximise (`wm: window maximised`)
+  et Win+bas la restaure (`wm: window restored`). Restauration corrigée :
+  après un collage puis une maximisation, Win+bas rend la fenêtre à sa taille
+  flottante d'origine et non à la moitié de l'écran.
+- **Coins magnétiques** : glisser une fenêtre dans un coin la colle sur le
+  quart correspondant (`wm: snapped 3|4|5|6`, bas-gauche, haut-gauche,
+  haut-droite, bas-droite) ; les quatre coins sont couverts.
+
+Scénario `lot47gestes` : double-clic sur `DossierTest`, glisser de `un.txt`
+sur WordPad et Photos, Win+gauche/droite/haut/bas, collage dans les quatre
+coins, puis Ctrl+A/C/X/V/A/C dans le Bloc-notes. Captures réelles :
+`captures/lot47-gestes-dossier.png` et `captures/lot47-gestes-coin.png`.

@@ -778,7 +778,11 @@ static void set_maximised(struct window *w, int on, int W, int H)
     if (on == w->max)
         return;
     if (on) {
-        w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+        /* A tiled window already holds the floating rect it came from; keep
+         * it so Win+Up then Win+Down returns there instead of to the tile. */
+        if (w->snap == SNAP_NONE) {
+            w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
+        }
         w->x = 0; w->y = taskbar_at_top ? TASKBAR_H : 0; w->w = W; w->h = H - TASKBAR_H;
         w->max = 1;
         w->fullscreen = 0;
@@ -2828,18 +2832,43 @@ static void dnd_resolve(int mx, int my, const char *src, int src_kind, struct dn
             dnd_validate_folder(src, t, copy);
             return;
         }
-        /* Bloc-notes and Paint accept dropped files in their window. */
-        if (w->kind == WIN_NOTE || w->kind == WIN_PAINT) {
+        /* The editors and viewers accept dropped files that match what they
+         * open: Bloc-notes/WordPad text, Paint/Photos images, PDF and media.
+         * Anything else in their window is refused, like Windows 11. */
+        if (w->kind == WIN_NOTE || w->kind == WIN_PAINT ||
+            w->kind == WIN_WORDPAD || w->kind == WIN_PHOTOS ||
+            w->kind == WIN_PDF || w->kind == WIN_MEDIA) {
             int ok = 0;
+            const char *ext = "";
             int sl = (int)strlen(src);
-            if (sl >= 4 && src[sl-4] == '.') {
-                const char *e = src + sl - 3;
-                if (w->kind == WIN_NOTE) {
-                    ok = (e[0]=='t'||e[0]=='T') && (e[1]=='x'||e[1]=='X') && (e[2]=='t'||e[2]=='T');
-                } else {
-                    ok = ((e[0]=='p'||e[0]=='P') && (e[1]=='n'||e[1]=='N') && (e[2]=='g'||e[2]=='G')) ||
-                         ((e[0]=='b'||e[0]=='B') && (e[1]=='m'||e[1]=='M') && (e[2]=='p'||e[2]=='P'));
-                }
+            for (int q = sl - 1; q >= 0; q--) {
+                if (src[q] == '.') { ext = src + q + 1; break; }
+                if (src[q] == '/' || src[q] == '\\') break;
+            }
+            char low[8];
+            int el = 0;
+            for (; ext[el] && el < 7; el++) {
+                char c = ext[el];
+                if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+                low[el] = c;
+            }
+            low[el] = '\0';
+            if (w->kind == WIN_NOTE) {
+                ok = strcmp(low, "txt") == 0;
+            } else if (w->kind == WIN_WORDPAD) {
+                ok = strcmp(low, "txt") == 0 || strcmp(low, "rtf") == 0 ||
+                     strcmp(low, "doc") == 0 || strcmp(low, "docx") == 0;
+            } else if (w->kind == WIN_PAINT) {
+                ok = strcmp(low, "png") == 0 || strcmp(low, "bmp") == 0;
+            } else if (w->kind == WIN_PHOTOS) {
+                ok = strcmp(low, "png") == 0 || strcmp(low, "bmp") == 0 ||
+                     strcmp(low, "jpg") == 0 || strcmp(low, "jpeg") == 0 ||
+                     strcmp(low, "gif") == 0;
+            } else if (w->kind == WIN_PDF) {
+                ok = strcmp(low, "pdf") == 0;
+            } else if (w->kind == WIN_MEDIA) {
+                ok = strcmp(low, "wav") == 0 || strcmp(low, "mp3") == 0 ||
+                     strcmp(low, "mp4") == 0 || strcmp(low, "avi") == 0;
             }
             t->kind = ok ? DND_T_APP : DND_T_INVALID;
             t->valid = ok ? 1 : 0;
@@ -2980,6 +3009,26 @@ static void dnd_execute(const char *src, int src_kind, int mx, int my)
             serial_write(src);
             serial_write("\n");
             paint_drop_file(src);
+        } else if (kind == WIN_WORDPAD) {
+            serial_write("wm: dnd wordpad ");
+            serial_write(src);
+            serial_write("\n");
+            desktop_open_wordpad(src);
+        } else if (kind == WIN_PHOTOS) {
+            serial_write("wm: dnd photos ");
+            serial_write(src);
+            serial_write("\n");
+            desktop_open_photo(src);
+        } else if (kind == WIN_PDF) {
+            serial_write("wm: dnd pdf ");
+            serial_write(src);
+            serial_write("\n");
+            desktop_open_pdf(src);
+        } else if (kind == WIN_MEDIA) {
+            serial_write("wm: dnd media ");
+            serial_write(src);
+            serial_write("\n");
+            desktop_open_media(src);
         }
         return;
     }
@@ -8480,7 +8529,10 @@ int desktop_selection_owned(void)
 int desktop_select_all_owned(void)
 {
     int id = focused();
-    return id < 0 || win_is_explorer(id);
+    if (id < 0 || win_is_explorer(id))
+        return 1;
+    int k = wins[id].kind;
+    return k == WIN_NOTE || k == WIN_WORDPAD || k == WIN_PAINT;
 }
 
 void desktop_touch_input(void)
@@ -10413,6 +10465,15 @@ void desktop_key(int ev)
         serial_write("wm: shortcut Ctrl+A\n");
         if (win_is_explorer(focused())) {
             explorer_select_all_inst(wins[focused()].ex_inst);
+            painted_once = 0;
+        } else if (focused() >= 0 && wins[focused()].kind == WIN_NOTE) {
+            notewin_key(1);
+            painted_once = 0;
+        } else if (focused() >= 0 && wins[focused()].kind == WIN_WORDPAD) {
+            wordpad_key(1);
+            painted_once = 0;
+        } else if (focused() >= 0 && wins[focused()].kind == WIN_PAINT) {
+            paint_key(1);
             painted_once = 0;
         } else if (focused() < 0) {
             desk_clear_sel();
@@ -12897,10 +12958,15 @@ static void handle_press(int mx, int my, int W, int H)
             for (int q = 0; desktop_files[i].name[q] && pi < 120; q++) path[pi++] = desktop_files[i].name[q];
             path[pi] = '\0';
             if (desktop_files[i].is_dir) {
-                explorer_open_at(path);
+                /* Un dossier du bureau s'ouvre dans l'Explorateur, comme sur
+                 * Windows 11. Le log nomme le dossier ouvert pour le test. */
                 wins[WIN_EXPLORER].open = 1;
                 wins[WIN_EXPLORER].min = 0;
+                explorer_open_at(path);
                 raise_window(WIN_EXPLORER);
+                serial_write("wm: desktop folder opened ");
+                serial_write(desktop_files[i].name);
+                serial_write("\n");
             } else {
                 desktop_open_file(path);
             }
