@@ -168,6 +168,7 @@ struct make_io {
     void (*out_fn)(void *ctx, const char *s);
     void (*err_fn)(void *ctx, const char *s);
     int dry_run;
+    int silent;         /* -s: do not echo recipe commands */
     /* Parallel jobs (0.1.673): when job_limit > 1 (or keep_going is set)
      * and the async callbacks are present, mk_run schedules independent
      * targets concurrently instead of the serial mk_build path.  Output of a
@@ -341,20 +342,47 @@ static inline void mk_init(struct make_db *db)
     mk_set_var(db, "MAKE", "make", 0);
 }
 
-/* MAKEFLAGS format used between make and its recursive children (0.1.675):
- * "-jN --jobserver-auth=/tmp/.make-js-PID". */
+/* Bit flags carried by MAKEFLAGS between make and its recursive children
+ * (0.1.675, extended 0.1.678). */
+#define MK_FLAG_KEEP   1
+#define MK_FLAG_DRY    2
+#define MK_FLAG_SILENT 4
+
+/* Token age limit (seconds) after which a jobserver token is treated as
+ * orphaned even if its recorded PID still exists (PID reuse).  24 hours. */
+#define MK_TOKEN_MAX_AGE 86400LL
+
+static inline int mk_token_expired(long long mtime, long long now)
+{
+    if (mtime <= 0 || now <= 0)
+        return 0;
+    return now > mtime + MK_TOKEN_MAX_AGE;
+}
+
+/* MAKEFLAGS format used between make and its recursive children:
+ * "-jN [-k] [-n] [-s] --jobserver-auth=/tmp/.make-js-PID". */
 static inline void mk_makeflags_put(char *buf, int cap, int jobs,
-                                    const char *pool, int keep_going)
+                                    const char *pool, int flags)
 {
     buf[0] = '\0';
     if (jobs > 1) {
         mk_append(buf, cap, "-j");
         mk_append_num(buf, cap, jobs);
     }
-    if (keep_going) {
+    if (flags & MK_FLAG_KEEP) {
         if (buf[0])
             mk_append(buf, cap, " ");
         mk_append(buf, cap, "-k");
+    }
+    if (flags & MK_FLAG_DRY) {
+        if (buf[0])
+            mk_append(buf, cap, " ");
+        mk_append(buf, cap, "-n");
+    }
+    if (flags & MK_FLAG_SILENT) {
+        if (buf[0])
+            mk_append(buf, cap, " ");
+        mk_append(buf, cap, "-s");
     }
     if (pool && pool[0]) {
         if (buf[0])
@@ -377,14 +405,15 @@ static inline int mk_inherit_jobs(int parent_jobs, int cli_jobs, int cli_set)
     return parent_jobs;
 }
 
-/* Parse our MAKEFLAGS subset.  Stores jobs (0 when absent) and the pool path
- * (empty when absent).  Unknown tokens are ignored.  Returns 0. */
+/* Parse our MAKEFLAGS subset.  Stores jobs (0 when absent), the pool path
+ * (empty when absent) and MK_FLAG_* bits.  Unknown tokens are ignored.
+ * Returns 0. */
 static inline int mk_makeflags_parse(const char *flags, int *jobs, char *pool,
-                                     int cap, int *keep_out)
+                                     int cap, int *flags_out)
 {
     *jobs = 0;
-    if (keep_out)
-        *keep_out = 0;
+    if (flags_out)
+        *flags_out = 0;
     if (pool && cap > 0)
         pool[0] = '\0';
     if (!flags)
@@ -413,12 +442,17 @@ static inline int mk_makeflags_parse(const char *flags, int *jobs, char *pool,
                 *jobs = n;
         } else if (len >= 2 && p[0] == '-' && p[1] != '-' &&
                    p[1] != 'j') {
-            int has_k = 0;
-            for (int i = 1; i < len; i++)
+            int bits = 0;
+            for (int i = 1; i < len; i++) {
                 if (p[i] == 'k')
-                    has_k = 1;
-            if (has_k && keep_out)
-                *keep_out = 1;
+                    bits |= MK_FLAG_KEEP;
+                else if (p[i] == 'n')
+                    bits |= MK_FLAG_DRY;
+                else if (p[i] == 's')
+                    bits |= MK_FLAG_SILENT;
+            }
+            if (flags_out)
+                *flags_out |= bits;
         } else if (len > 17 && p[0] == '-' && p[1] == '-' &&
                    mk_starts(p, "--jobserver-auth=")) {
             int n = len - 17;
@@ -2562,7 +2596,7 @@ static inline int mk_build(struct mk_exec *ex, int idx, int *did_work)
         c = mk_trim(c);
         if (*c == '\0')
             continue;
-        if (!silent || io->dry_run) {
+        if ((!silent && !io->silent) || io->dry_run) {
             char linebuf[MK_CMD_MAX + 2];
             mk_copy(linebuf, (int)sizeof linebuf, c);
             mk_append(linebuf, (int)sizeof linebuf, "\n");
@@ -3073,7 +3107,7 @@ static inline int mk_run_parallel(struct make_db *db, const struct make_io *io,
                     progress = 1;
                     continue;
                 }
-                if (!silent) {
+                if (!silent && !io->silent) {
                     mk_par_out_str(i, c);
                     mk_par_out_str(i, "\n");
                 }
