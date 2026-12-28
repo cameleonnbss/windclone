@@ -994,12 +994,84 @@ static void draw_scaled_tex(const uint32_t *tex, int x, int y, int sz, int trans
 static uint32_t icon32[WC_ITEM_COUNT][32 * 32];
 static uint8_t icon32_ok[WC_ITEM_COUNT];
 
+/* A block icon is the block itself in isometric view, built from the real
+ * 16x16 tiles of the Rosources pack (top = bdef.top, sides = bdef.side) in a
+ * 32x32 cache, nearest-neighbour, with the game's face shading (top bright,
+ * left side lighter than right). Cube vertices: top (16,0), right (31,8),
+ * bottom (16,16), left (1,8), front-bottom (16,31), so the cube fills the
+ * 32x32 cell. Non-cube blocks (torch, doors, plants, fluids) and items keep
+ * their flat 16x16 sprite. */
+static int block_is_cube(int item)
+{
+    if (item <= 0 || item >= WC_BLOCK_COUNT) return 0;
+    if (item == WC_B_TORCH || item == WC_B_TALL_GRASS || item == WC_B_FLOWER ||
+        item == WC_B_WATER || item == WC_B_LAVA ||
+        item == WC_B_DOOR || item == WC_B_DOOR_UP || item == WC_B_DOOR_OPEN ||
+        item == WC_B_DOOR_UP_OPEN)
+        return 0;
+    return 1;
+}
+
+static void iso_texel(uint32_t *dst, int x, int y, const uint32_t *tex, int tx, int ty, int shade)
+{
+    uint32_t c = tex[ty * 16 + tx];
+    if (c == 0) return;
+    int r = ((int)((c >> 16) & 255) * shade) >> 8;
+    int g = ((int)((c >> 8) & 255) * shade) >> 8;
+    int b = ((int)(c & 255) * shade) >> 8;
+    dst[y * 32 + x] = ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+
+static void build_block_cube_icon(uint32_t *dst, int item)
+{
+    const uint32_t *tt = tex_atlas[bdef[item].top];
+    const uint32_t *ts = tex_atlas[bdef[item].side];
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++) {
+            int cx2 = 2 * x + 1, cy2 = 2 * y + 1;
+            /* top face: T(16,0) R(31,8) B(16,16) L(1,8); u,v over 480 */
+            int dx2 = cx2 - 32, dy2 = cy2;
+            int un = 15 * dy2 + 8 * dx2, vn = 15 * dy2 - 8 * dx2;
+            if (un >= 0 && un <= 480 && vn >= 0 && vn <= 480) {
+                int tx = un * 16 / 482, ty = vn * 16 / 482;
+                if (tx > 15) tx = 15;
+                if (ty > 15) ty = 15;
+                iso_texel(dst, x, y, tt, tx, ty, 256);
+                continue;
+            }
+            /* left face: L(1,8) B(16,16) B'(16,31) L'(1,23); u,v over 450 */
+            dx2 = cx2 - 2; dy2 = cy2 - 16;
+            un = 15 * dx2; vn = 15 * dy2 - 8 * dx2;
+            if (un >= 0 && un <= 450 && vn >= 0 && vn <= 450) {
+                int tx = un * 16 / 452, ty = vn * 16 / 452;
+                if (tx > 15) tx = 15;
+                if (ty > 15) ty = 15;
+                iso_texel(dst, x, y, ts, tx, ty, 220);
+                continue;
+            }
+            /* right face: B(16,16) R(31,8) R'(31,23) B'(16,31); u,v over 450 */
+            dx2 = cx2 - 32; dy2 = cy2 - 32;
+            un = 15 * dx2; vn = 15 * dy2 + 8 * dx2;
+            if (un >= 0 && un <= 450 && vn >= 0 && vn <= 450) {
+                int tx = un * 16 / 452, ty = vn * 16 / 452;
+                if (tx > 15) tx = 15;
+                if (ty > 15) ty = 15;
+                iso_texel(dst, x, y, ts, tx, ty, 158);
+            }
+        }
+}
+
 static void build_icon32(int item)
 {
     uint32_t *dst = icon32[item];
+    for (int i = 0; i < 32 * 32; i++) dst[i] = 0;
+    if (block_is_cube(item)) {
+        build_block_cube_icon(dst, item);
+        icon32_ok[item] = 1;
+        return;
+    }
     const uint32_t *tex = item < WC_BLOCK_COUNT ? tex_atlas[bdef[item].side]
                                                 : item_tex[item - WC_I_STICK];
-    for (int i = 0; i < 32 * 32; i++) dst[i] = 0;
     for (int ty = 0; ty < 16; ty++)
         for (int tx = 0; tx < 16; tx++) {
             uint32_t c = tex[ty * 16 + tx];
@@ -1009,13 +1081,6 @@ static void build_icon32(int item)
             dst[(ty * 2 + 1) * 32 + tx * 2] = c;
             dst[(ty * 2 + 1) * 32 + tx * 2 + 1] = c;
         }
-    if (item < WC_BLOCK_COUNT) {
-        /* thin darker left edge so a block reads as an item in a slot */
-        for (int i = 0; i < 32; i++) {
-            uint32_t c = tex[(i / 2) * 16];
-            if (c) dst[i * 32] = c & 0xFEFEFE;
-        }
-    }
     icon32_ok[item] = 1;
 }
 
@@ -2963,7 +3028,7 @@ static void apply_cheat_line(const char *line)
         day_time = c.a;
         update_day(0);
         serial_write("wincraft: cheat time ");
-        serial_write_dec((uint64_t)day_time);
+        serial_write_dec((uint64_t)c.a);
         serial_write(" night=");
         serial_write_dec((uint64_t)(is_night_now ? 1 : 0));
         serial_write("\n");
