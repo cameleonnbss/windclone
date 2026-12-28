@@ -462,3 +462,40 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
 - Limites : pas de defilement horizontal, pas de `overflow: hidden/scroll`,
   `@media` evalue sur la largeur logique fixe 612 px, pas de validation de
   formulaire ni de televersement.
+
+## Placement explicite de grille et calc() mixte (0.1.698)
+
+- `g_style` porte `gc_start`/`gc_span` et `gr_start`/`gr_span` (ligne de
+  depart 1-based, 0 = auto, `span` 1..8), `grid_area_id` (nom interne du
+  `grid-area` de l'enfant) et le modele de zones du conteneur :
+  `area_n`, `area_cols`, `area_id[8]` et `area_r0/c0/r1/c1[8]`.
+  `g_parse_grid_areas()` lit `grid-template-areas` (une chaine entre
+  guillemets par rangee, `.` pour une case vide) ; `g_area_add()` interne
+  les noms par rendu (16 noms max). `g_style_for()` transforme
+  `grid-area: nom` en lignes contre le modele du parent ; un nom absent
+  laisse la case automatique.
+- Le placement est une fonction pure du moteur C++ :
+  `wcl::BrowserLayout::grid_place()` (C ABI `wc_browser_grid_place`,
+  `struct wc_browser_grid_item`/`wc_browser_grid_pos`). Grille
+  d'occupation 64 rangees x 8 colonnes : une case explicite garde sa
+  place si elle est libre, sinon cherche la premiere case libre (elle
+  n'ecrase pas une voisine) ; une case automatique suit un curseur
+  ligne/colonne ; `grid-row: 1 / span 2` occupe deux rangees.
+  `g_layout_grid()` calcule les largeurs de colonnes comme avant
+  (`grid-template-columns`, colonnes `1fr` par defaut hors modele,
+  `area_cols`), fait un passage a blanc pour les hauteurs de rangees,
+  etire la derniere rangee d'une case qui s'etend sur plusieurs rangees,
+  puis pose chaque case a `xs[k]`, `ys[row]` avec `gap`/`row-gap`.
+  Compteurs : `grid=N/M` (conteneurs/cases) et `gplace=K` (cases
+  explicites).
+- `calc()` mixte : `wcl::BrowserLayout::calc_length()` (C ABI
+  `wc_browser_calc`) analyse l'expression (`+`/`-` entre longueurs px et
+  %, `*`/`/` par un nombre pur, nombres en centiemes) et rend `px` +
+  `pct`. `g_calc_val()` l'appelle depuis `g_apply_decl()` : `width` et
+  `height` gardent la part px dans `width_cpx`/`height_cpx` (ajoutee a
+  la part % dans `block_box()` et dans les hauteurs de
+  `g_layout_block()`), `margin*`/`padding*` gardent une part % dans
+  `mt_pct`..`pl_pct`, resolue contre la largeur du contenant dans
+  `g_layout_block()`. Une expression refusee remet `width`/`height` a
+  `auto` et les marges/paddings a 0. Compteur `calc=N` (boites mises en
+  page avec une de ces valeurs).

@@ -338,9 +338,11 @@ persistants, formulaires POST, historique et favoris persistants dans
   DOM JavaScript plafonne a 4 096 noeuds et libcss selectionne les 1 024
   premiers elements (Wikipedia ~6 900 noeuds : les scripts ne voient pas la
   fin de l'article) ; la grille maison (`display:grid`,
-  `grid-template-columns` avec `repeat(N, 1fr)`, `gap`, `grid-column: span`)
-  marche pour les `<style>` de page et pour les feuilles externes, mais
-  reste simple (pas de placement explicite, pas de `grid-template-areas`) ;
+  `grid-template-columns`, `grid-template-rows`, `gap`, `grid-column`/`grid-row`
+  avec lignes explicites ou `span`, `grid-template-areas` + `grid-area`)
+  marche pour les `<style>` de page et pour les feuilles externes, avec
+  placement explicite sans chevauchement (pas de lignes negatives, pas de
+  `dense`, pas de `auto-fit`/`minmax` en rangees) ;
   pas de
   polices web telechargees (`@font-face` est reconnu et compte seulement) ;
   `@import` et les media queries simples (`min-width`, `max-width`,
@@ -514,3 +516,49 @@ persistants, formulaires POST, historique et favoris persistants dans
     pas de `position: sticky` dans les tableaux, `select` sans recherche ni
     `multiple`, pas de validation HTML5, pas de televersement de fichiers,
     polices web et SVG/GIF/BMP/AVIF toujours absents.
+
+- 0.1.698 : placement explicite dans la grille CSS et `calc()` mixte.
+  - Grille : `grid-column: 2 / 4`, `grid-column: 3 / span 2`,
+    `grid-column-start`/`grid-column-end`, `grid-row: 1 / span 2`,
+    `grid-row-start`/`grid-row-end`, `grid-template-areas` (une chaine
+    entre guillemets par rangee, un nom par case, `.` pour une case vide)
+    et `grid-area: nom` sur les enfants. Les noms de zones sont internes
+    par rendu (`g_area_names`, 16 noms) et resolus en lignes dans
+    `g_style_for()` contre le modele du parent ; `grid-template-areas`
+    fixe aussi le nombre de colonnes quand `grid-template-columns` manque
+    (colonnes `1fr` par defaut). Le placement lui-meme est fait par
+    `wcl::BrowserLayout::grid_place()` (C ABI `wc_browser_grid_place`) :
+    une case explicite garde sa position si elle est libre, se decale vers
+    la premiere case libre sinon (elle n'ecrase jamais une voisine), les
+    cases automatiques avancent avec un curseur ligne/colonne ; `gap` et
+    `row-gap` restent appliques, une case sur plusieurs rangees etire la
+    derniere rangee de sa portee. Journal : `gplace=N` (cases placees a la
+    main) ajoute en fin de ligne `browser: gfx modern`.
+  - `calc()` : `wcl::BrowserLayout::calc_length()` (C ABI
+    `wc_browser_calc`) evalue `calc()` avec `+` et `-` entre termes px et %
+    (melange autorise : `calc(50% - 20px)` donne 50 % et -20 px) et `*`/`/`
+    par un nombre pur. `width`/`height` gardent la part px dans
+    `width_cpx`/`height_cpx` (ajoutee a `width_pct`/`height_pct` dans
+    `block_box()` et dans le calcul des hauteurs), `margin*` et `padding*`
+    gardent une part % resolue contre la largeur du contenant dans
+    `g_layout_block()`. Une expression non supportee (unite `em`/`vw`,
+    nombres purs additionnes, division par zero, `var()`, parentheses
+    imbriquees, multiplication de deux longueurs) laisse `width`/`height`
+    en `auto` et `margin`/`padding` a 0 sans casser la page. Compteur
+    `calc=N` (boites mises en page avec une valeur calc) en fin de journal.
+  - Tests : `tests/cxx/browser_layout_test.cpp` passe a 67 controles (calc :
+    melange px/% , +, -, *, /, forms refusees, largeur calc dans
+    `block_box()` ; grille : `2 / 4`, `1 / span 2`, remplissage auto,
+    collision de deux cases explicites). `tools/tests/edge-libcss.py` ajoute
+    `.garea` (zones nommees), `.gplace` (`grid-column: 2 / 4` sur .gp1,
+    `grid-row: 1 / span 2` sur .gp2, .gp3 auto), `.calcbox` (quatre
+    proprietes en calc mixte) et `.badcalc` (quatre formes refusees) ; il
+    attend `grid=3/9 gplace=5 calc=1` en plus de `bgimg=4` et `h >= 400`.
+  - Limites : pas de lignes negatives (`-1`), pas de `grid-auto-flow:
+    dense`, pas de `grid-template` ni `grid` en raccourci, pas de
+    `auto-fit`/`auto-fill`, une zone nommee doit etre un rectangle (les
+    cellules d'un meme nom sont prises dans leur boite englobante), pas de
+    `minmax()`/`fit-content()` dans `calc()`, `calc()` avec `em`/`rem`/`vw`
+    non supporte, la part % des marges et paddings est resolue sur la
+    largeur du contenant ; capture `captures/edge-libcss.png` non regeneree
+    (pas de QEMU dans l'environnement de redaction).

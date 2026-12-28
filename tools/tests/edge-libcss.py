@@ -24,11 +24,21 @@ Boote l'ISO, ouvre le navigateur sur une page servie par tools/net/wcweb.py
   - .bbox : `box-sizing:border-box` avec largeur 200 px, padding et bordures
     par cote (gauche 6 px, droite 2 px, haut 2 px, bas 4 px, feuille externe) ;
   - .mitre : coins carres en onglet (haut 10 px bleu, gauche 10 px rouge,
-    droite 4 px vert, bas 4 px noir) depuis /extra.css.
+    droite 4 px vert, bas 4 px noir) depuis /extra.css ;
+  - .garea : grille nommee (`grid-template-areas: "head head head"
+    "side main main"`, trois enfants `grid-area: head|side|main`) ;
+  - .gplace : placement explicite (`grid-column: 2 / 4` sur .gp1,
+    `grid-row: 1 / span 2` sur .gp2, .gp3 auto) : les cases ne se
+    chevauchent pas ;
+  - .calcbox : `width: calc(50% - 20px)`, `height: calc(20px * 2)`,
+    `margin: calc(8px + 1%) 0 0 0`, `padding: calc(4px + 0.5%)` ;
+  - .badcalc : expressions non supportees (`calc(50% / 0)`,
+    `calc(10px * 2px)`, `calc(var(--m))`, `calc(2 + 3)`) qui retombent
+    sur auto sans casser la page.
 Attend le journal
-`browser: gfx modern flex=F/G grid=1/3 media=2/4 ... items=I h=<hauteur> ...
-css=libcss sheets=S ... bgimg=4` avec h >= 400 (sans le min-height venu de
-libcss la page ferait environ 180 px) et
+`browser: gfx modern flex=F/G grid=3/9 media=2/4 ... items=I h=<hauteur> ...
+css=libcss sheets=S ... bgimg=4 ... gplace=5 calc=1` avec h >= 400 (sans le
+min-height venu de libcss la page ferait environ 180 px) et
 `gfx: image ok 32x32 http://10.0.2.2:8081/bg.png`.
 Capture reelle : captures/edge-libcss.png ; journal /tmp/wc-edgelibcss.log.
 """
@@ -85,6 +95,10 @@ h1{font-size:18px;color:#0f172a}
 <div class="mq">media min-width</div>
 <div class="land">media landscape</div>
 <div class="grid"><div class="g1">un</div><div class="g2">deux</div><div class="g3">trois</div></div>
+<div class="garea"><div class="ga-head">tete</div><div class="ga-side">cote</div><div class="ga-main">principal</div></div>
+<div class="gplace"><div class="gp1">col 2-3</div><div class="gp2">lignes 1-2</div><div class="gp3">auto</div></div>
+<div class="calcbox">calc mixte</div>
+<div class="badcalc">calc invalide</div>
 <div class="bbox">border-box</div>
 <div class="mitre">onglets</div>
 </body></html>"""
@@ -119,6 +133,20 @@ table { border-collapse: collapse; margin-top: 8px; }
   border-left: 6px solid #b91c1c; border-right: 2px solid #1d4ed8;
   border-top: 2px solid #111827; border-bottom: 4px solid #16a34a;
   background-color: #fef3c7; color: #111827; }
+.garea { display: grid; grid-template-columns: 60px 1fr 1fr;
+  grid-template-areas: "head head head" "side main main"; gap: 6px; margin-top: 8px; }
+.ga-head { grid-area: head; height: 20px; background-color: #dbeafe; color: #111827; }
+.ga-side { grid-area: side; height: 32px; background-color: #e0f2fe; color: #111827; }
+.ga-main { grid-area: main; height: 32px; background-color: #ede9fe; color: #111827; }
+.gplace { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.gp1 { grid-column: 2 / 4; height: 24px; background-color: #dcfce7; color: #111827; }
+.gp2 { grid-row: 1 / span 2; height: 40px; background-color: #fef9c3; color: #111827; }
+.gp3 { height: 20px; background-color: #fce7f3; color: #111827; }
+.calcbox { width: calc(50% - 20px); height: calc(20px * 2); margin: calc(8px + 1%) 0 0 0;
+  padding: calc(4px + 0.5%); background-color: #dcfce7; color: #111827;
+  border-left: 3px solid #15803d; }
+.badcalc { width: calc(50% / 0); height: calc(10px * 2px); margin-left: calc(var(--m));
+  padding: 1px calc(2 + 3); background-color: #fee2e2; color: #111827; }
 """
 
 # Feuille importee par /app.css : styles propres et requetes media.
@@ -163,34 +191,40 @@ def main():
             log, mark,
             r"gfx: image ok 32x32 http://10\.0\.2\.2:8081/bg\.png", 40)
         pat = (r"browser: gfx modern .* grid=(\d+)/(\d+) media=(\d+)/(\d+) .* items=\d+ "
-               r"h=(\d+) [^\n]*css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)")
+               r"h=(\d+) [^\n]*css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)"
+               r"[^\n]*gplace=(\d+) [^\n]*calc=(\d+)")
         _, m = qd._settings_wait_after(log, mark, pat, 60)
-        gm, gi, mm, mt, h, sheets, nbg = (int(m.group(1)), int(m.group(2)),
-                                         int(m.group(3)), int(m.group(4)),
-                                         int(m.group(5)), int(m.group(6)),
-                                         int(m.group(7)))
+        gm, gi, mm, mt, h, sheets, nbg, gpl, gcl = (
+            int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
+            int(m.group(5)), int(m.group(6)), int(m.group(7)),
+            int(m.group(8)), int(m.group(9)))
         deadline = time.time() + 30
-        while (h < 400 or nbg != 4 or mm != 2 or mt != 4 or gm != 1 or gi != 3) \
-                and time.time() < deadline:
+        while (h < 400 or nbg != 4 or mm != 2 or mt != 4 or gm != 3 or gi != 9 or
+               gpl != 5 or gcl != 1) and time.time() < deadline:
             time.sleep(1.0)
             _, m = qd._settings_wait_after(log, mark, pat, 5)
-            gm, gi, mm, mt, h, sheets, nbg = (int(m.group(1)), int(m.group(2)),
-                                             int(m.group(3)), int(m.group(4)),
-                                             int(m.group(5)), int(m.group(6)),
-                                             int(m.group(7)))
+            gm, gi, mm, mt, h, sheets, nbg, gpl, gcl = (
+                int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
+                int(m.group(5)), int(m.group(6)), int(m.group(7)),
+                int(m.group(8)), int(m.group(9)))
         if h < 400:
             raise SystemExit("edge-libcss: expected page height >= 400, got %d" % h)
         if nbg != 4:
             raise SystemExit("edge-libcss: expected 4 background images, got %d" % nbg)
         if mm != 2 or mt != 4:
             raise SystemExit("edge-libcss: expected media=2/4, got %d/%d" % (mm, mt))
-        if gm != 1 or gi != 3:
-            raise SystemExit("edge-libcss: expected grid=1/3, got %d/%d" % (gm, gi))
+        if gm != 3 or gi != 9:
+            raise SystemExit("edge-libcss: expected grid=3/9, got %d/%d" % (gm, gi))
+        if gpl != 5:
+            raise SystemExit("edge-libcss: expected gplace=5, got %d" % gpl)
+        if gcl != 1:
+            raise SystemExit("edge-libcss: expected calc=1, got %d" % gcl)
         time.sleep(0.8)
         os.makedirs(os.path.join(ROOT, "captures"), exist_ok=True)
         qd._shot_png(mon, os.path.join(ROOT, "captures", "edge-libcss.png"))
-        print("    ok: edge-libcss -> css=libcss sheets=%d h=%d grid=%d/%d media=%d/%d bgimg=%d"
-              % (sheets, h, gm, gi, mm, mt, nbg))
+        print("    ok: edge-libcss -> css=libcss sheets=%d h=%d grid=%d/%d media=%d/%d "
+              "bgimg=%d gplace=%d calc=%d"
+              % (sheets, h, gm, gi, mm, mt, nbg, gpl, gcl))
     finally:
         qd._wc_close(proc, mon)
         try:

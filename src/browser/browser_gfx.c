@@ -823,6 +823,7 @@ static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
 static int g_n_objectfit;
 static int g_n_transition, g_n_fontface;
 static int g_n_float, g_n_clear, g_n_span, g_n_minmax, g_n_import, g_n_focusm, g_n_hoverm, g_n_scrollbox;
+static int g_n_grid_placed, g_n_calc;
 static int g_allow_hover = 1;
 static int g_hover_node = -1;
 static int g_focus_node = -1;
@@ -1282,7 +1283,16 @@ struct g_style {
     int16_t row_val[8];
     uint8_t row_kind[8];
     uint8_t row_n;
-    uint8_t gcol_span;
+    uint8_t gc_span, gr_span;     /* grid-column / grid-row span (>= 1) */
+    int8_t gc_start, gr_start;    /* grid line start, 1-based, 0 = auto */
+    int16_t grid_area_id;         /* grid-area name id, 0 = none */
+    int16_t width_cpx, height_cpx; /* px part of a calc() width/height */
+    int16_t mt_pct, mr_pct, mb_pct, ml_pct; /* % part of the margins */
+    int16_t pt_pct, pr_pct, pb_pct, pl_pct; /* % part of the paddings */
+    uint8_t area_n;               /* grid-template-areas entries */
+    uint8_t area_cols;            /* widest row of the area template */
+    int16_t area_id[8];
+    uint8_t area_r0[8], area_c0[8], area_r1[8], area_c1[8];
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
     uint8_t opacity, has_shadow, has_grad, tr_scale;
@@ -1862,6 +1872,193 @@ static void g_parse_grad(struct g_style *st, const char *v)
     st->has_bg = 1;
 }
 
+/* --- calc() and quick grid helpers ---------------------------------- */
+static int g_is_calc(const char *v)
+{
+    while (*v == ' ') v++;
+    return gf_ci_eq_n(v, "calc(", 5);
+}
+
+/* Evaluate a calc() expression through the layout engine: px and pct parts.
+ * Returns 1 on success, 0 when the expression is unsupported. */
+static int g_calc_val(const char *v, int *px, int *pct)
+{
+    int x = 0, p = 0;
+    if (!wc_browser_calc(v, &x, &p)) return 0;
+    if (x > 3000) x = 3000;
+    if (x < -3000) x = -3000;
+    if (p > 100) p = 100;
+    if (p < 0) p = 0;
+    *px = x;
+    *pct = p;
+    return 1;
+}
+
+/* Names of grid-template-areas, interned per frame (1-based ids). */
+#define GAREA_NAME_MAX 16
+#define GAREA_NAMES 16
+static char g_area_names[GAREA_NAMES][GAREA_NAME_MAX];
+static int g_area_names_n;
+
+static int g_area_add(const char *s, int len)
+{
+    if (len <= 0 || len >= GAREA_NAME_MAX) return 0;
+    for (int i = 0; i < g_area_names_n; i++) {
+        int k = 0;
+        while (k < len && g_area_names[i][k] == s[k]) k++;
+        if (k == len && g_area_names[i][len] == '\0') return i + 1;
+    }
+    if (g_area_names_n >= GAREA_NAMES) return 0;
+    int i = g_area_names_n++;
+    for (int k = 0; k < len; k++) g_area_names[i][k] = s[k];
+    g_area_names[i][len] = '\0';
+    return i + 1;
+}
+
+/* grid-template-areas: one quoted string per row, a name per cell, "." for
+ * an empty cell. Each name becomes the bounding box of its cells. */
+static void g_parse_grid_areas(struct g_style *st, const char *v)
+{
+    st->area_n = 0;
+    st->area_cols = 0;
+    int row = 0;
+    const char *p = v;
+    while (*p && row < 8) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        if (*p != '"' && *p != '\'') { p++; continue; }
+        char q = *p++;
+        const char *rs = p;
+        while (*p && *p != q) p++;
+        const char *re = p;
+        if (*p == q) p++;
+        int col = 0;
+        const char *c = rs;
+        while (c < re && col < 8) {
+            while (c < re && (*c == ' ' || *c == '\t')) c++;
+            if (c >= re) break;
+            const char *cs = c;
+            while (c < re && *c != ' ' && *c != '\t') c++;
+            int nl = (int)(c - cs);
+            int empty = 1;
+            for (int k = 0; k < nl; k++) if (cs[k] != '.') { empty = 0; break; }
+            if (!empty && nl > 0) {
+                int id = g_area_add(cs, nl);
+                if (id > 0) {
+                    int idx = -1;
+                    for (int k = 0; k < st->area_n; k++) if (st->area_id[k] == id) { idx = k; break; }
+                    if (idx < 0 && st->area_n < 8) {
+                        idx = st->area_n++;
+                        st->area_id[idx] = (int16_t)id;
+                        st->area_r0[idx] = st->area_r1[idx] = (uint8_t)row;
+                        st->area_c0[idx] = st->area_c1[idx] = (uint8_t)col;
+                    }
+                    if (idx >= 0) {
+                        if (row < st->area_r0[idx]) st->area_r0[idx] = (uint8_t)row;
+                        if (row > st->area_r1[idx]) st->area_r1[idx] = (uint8_t)row;
+                        if (col < st->area_c0[idx]) st->area_c0[idx] = (uint8_t)col;
+                        if (col > st->area_c1[idx]) st->area_c1[idx] = (uint8_t)col;
+                    }
+                }
+            }
+            col++;
+        }
+        if (col > st->area_cols) st->area_cols = (uint8_t)col;
+        row++;
+    }
+}
+
+static int g_grid_int(const char **pp)
+{
+    const char *p = *pp;
+    while (*p == ' ' || *p == '\t') p++;
+    int v = 0, any = 0;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; any = 1; }
+    while (*p == ' ' || *p == '\t') p++;
+    *pp = p;
+    return any ? v : -1;
+}
+
+static int g_grid_is_span(const char *p)
+{
+    while (*p == ' ' || *p == '\t') p++;
+    return gf_ci_eq_n(p, "span", 4) &&
+           (p[4] == ' ' || p[4] == '\t' || (p[4] >= '0' && p[4] <= '9'));
+}
+
+/* grid-column / grid-row shorthand: "2 / 4", "3 / span 2", "span 2". */
+static void g_parse_grid_axis(const char *v, int8_t *start, uint8_t *span)
+{
+    const char *p = v;
+    int a_start = 0, a_span = 0, b_line = 0, b_span = 0;
+    if (g_grid_is_span(p)) {
+        p += 4;
+        int k = g_grid_int(&p);
+        if (k > 0) a_span = k;
+    } else {
+        int n = g_grid_int(&p);
+        if (n > 0) a_start = n;
+    }
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p == '/') {
+        p++;
+        if (g_grid_is_span(p)) {
+            p += 4;
+            int k = g_grid_int(&p);
+            if (k > 0) b_span = k;
+        } else {
+            int n = g_grid_int(&p);
+            if (n > 0) b_line = n;
+        }
+    }
+    int st = 0, sp = 1;
+    if (a_start > 0) {
+        st = a_start;
+        if (b_line > st) sp = b_line - st;
+        else if (b_span > 0) sp = b_span;
+    } else if (a_span > 0) {
+        sp = a_span;
+    }
+    if (sp > 8) sp = 8;
+    if (sp < 1) sp = 1;
+    *start = (int8_t)st;
+    *span = (uint8_t)sp;
+}
+
+/* grid-column-start / grid-row-start: "3" or "span 2". */
+static void g_parse_grid_start(const char *v, int8_t *start, uint8_t *span)
+{
+    const char *p = v;
+    if (g_grid_is_span(p)) {
+        p += 4;
+        int k = g_grid_int(&p);
+        if (k > 0) *span = (uint8_t)(k > 8 ? 8 : k);
+        return;
+    }
+    int n = g_grid_int(&p);
+    if (n > 0) *start = (int8_t)(n > 8 ? 8 : n);
+    else if (gf_ci_eq_n(v, "auto", 4)) *start = 0;
+}
+
+/* grid-column-end / grid-row-end: "4" (relative to the start line) or span. */
+static void g_parse_grid_end(const char *v, int8_t *start, uint8_t *span)
+{
+    const char *p = v;
+    if (g_grid_is_span(p)) {
+        p += 4;
+        int k = g_grid_int(&p);
+        if (k > 0) *span = (uint8_t)(k > 8 ? 8 : k);
+        return;
+    }
+    int n = g_grid_int(&p);
+    if (n > 0 && *start > 0) {
+        int sp = n - (int)*start;
+        if (sp < 1) sp = 1;
+        if (sp > 8) sp = 8;
+        *span = (uint8_t)sp;
+    }
+}
+
 static void g_parse_grid_tpl(struct g_style *st, const char *v)
 {
     st->grid_n = 0;
@@ -1927,11 +2124,6 @@ static void g_parse_grid_tpl(struct g_style *st, const char *v)
             st->grid_val[st->grid_n] = (int16_t)val;
             st->grid_n++;
         }
-    }
-    if (st->grid_n == 0) {
-        st->grid_n = 1;
-        st->grid_kind[0] = 2;
-        st->grid_val[0] = 1;
     }
 }
 
@@ -2453,35 +2645,55 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
         } else if (seq(prop, "margin") || seq(prop, "padding")) {
             int is_pad = prop[0] == 'p';
             const char *p = v;
-            int vals[4] = {0, 0, 0, 0}, nv = 0;
+            int pxs[4] = {0, 0, 0, 0}, pcs[4] = {0, 0, 0, 0}, nv = 0;
             int autos[4] = {0, 0, 0, 0};
             while (*p && nv < 4) {
                 while (*p == ' ') p++;
                 if (!*p) break;
                 const char *t = p;
-                while (*p && *p != ' ') p++;
-                char tok[24];
+                int pd = 0;
+                while (*p) {
+                    if (*p == '(') pd++;
+                    else if (*p == ')') { if (pd > 0) pd--; }
+                    else if (*p == ' ' && pd == 0) break;
+                    p++;
+                }
+                char tok[64];
                 int tl = (int)(p - t);
-                if (tl > 23) tl = 23;
+                if (tl > 63) tl = 63;
                 for (int k = 0; k < tl; k++) tok[k] = t[k];
                 tok[tl] = '\0';
-                int pct = 0;
-                if (gf_ci_eq_n(tok, "auto", 4)) { autos[nv] = 1; vals[nv] = 0; }
+                if (gf_ci_eq_n(tok, "auto", 4)) autos[nv] = 1;
                 else if (gf_ci_eq_n(tok, "inherit", 7)) { /* ignore */ }
-                else if (pct) { vals[nv] = 0; }
-                else vals[nv] = g_len_val(tok, st->fpx, &pct);
+                else if (g_is_calc(tok)) {
+                    int cpx = 0, cpct = 0;
+                    if (g_calc_val(tok, &cpx, &cpct)) { pxs[nv] = cpx; pcs[nv] = cpct; }
+                } else {
+                    int pct = 0;
+                    int px = g_len_val(tok, st->fpx, &pct);
+                    if (pct) pcs[nv] = px;
+                    else pxs[nv] = px;
+                }
                 nv++;
             }
-            int t = nv > 0 ? vals[0] : 0;
-            int r = nv > 1 ? vals[1] : t;
-            int b = nv > 2 ? vals[2] : t;
-            int l = nv > 3 ? vals[3] : r;
+            int t = nv > 0 ? pxs[0] : 0;
+            int r = nv > 1 ? pxs[1] : t;
+            int b = nv > 2 ? pxs[2] : t;
+            int l = nv > 3 ? pxs[3] : r;
+            int tp = nv > 0 ? pcs[0] : 0;
+            int rp = nv > 1 ? pcs[1] : tp;
+            int bp = nv > 2 ? pcs[2] : tp;
+            int lp = nv > 3 ? pcs[3] : rp;
             if (is_pad) {
                 st->pt = (int16_t)t; st->pr = (int16_t)r;
                 st->pb = (int16_t)b; st->pl = (int16_t)l;
+                st->pt_pct = (int16_t)tp; st->pr_pct = (int16_t)rp;
+                st->pb_pct = (int16_t)bp; st->pl_pct = (int16_t)lp;
             } else {
                 st->mt = (int16_t)t; st->mr = (int16_t)r;
                 st->mb = (int16_t)b; st->ml = (int16_t)l;
+                st->mt_pct = (int16_t)tp; st->mr_pct = (int16_t)rp;
+                st->mb_pct = (int16_t)bp; st->ml_pct = (int16_t)lp;
                 if (nv == 1) { st->ml_auto = st->mr_auto = (uint8_t)autos[0]; }
                 else if (nv == 2) { st->ml_auto = st->mr_auto = (uint8_t)autos[1]; }
                 else if (nv == 3) { st->ml_auto = st->mr_auto = (uint8_t)autos[1]; }
@@ -2495,22 +2707,47 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             else if (seq(prop + slen(prop) - 6, "bottom")) side = 2;
             else if (seq(prop + slen(prop) - 4, "left")) side = 3;
             int auto_m = gf_ci_eq_n(v, "auto", 4);
-            int pct = 0;
-            int px = auto_m ? 0 : g_len_val(v, st->fpx, &pct);
+            int pct = 0, px = 0;
+            if (!auto_m && g_is_calc(v)) {
+                int cpx = 0, cpct = 0;
+                if (g_calc_val(v, &cpx, &cpct)) { px = cpx; pct = cpct; }
+            } else if (!auto_m) {
+                int pc = 0;
+                int pv = g_len_val(v, st->fpx, &pc);
+                if (pc) pct = pv;
+                else px = pv;
+            }
             if (is_pad) {
-                if (side == 0) st->pt = (int16_t)px;
-                else if (side == 1) st->pr = (int16_t)px;
-                else if (side == 2) st->pb = (int16_t)px;
-                else st->pl = (int16_t)px;
+                if (side == 0) { st->pt = (int16_t)px; st->pt_pct = (int16_t)pct; }
+                else if (side == 1) { st->pr = (int16_t)px; st->pr_pct = (int16_t)pct; }
+                else if (side == 2) { st->pb = (int16_t)px; st->pb_pct = (int16_t)pct; }
+                else { st->pl = (int16_t)px; st->pl_pct = (int16_t)pct; }
             } else {
-                if (side == 0) st->mt = (int16_t)px;
-                else if (side == 1) { st->mr = (int16_t)px; st->mr_auto = (uint8_t)auto_m; }
-                else if (side == 2) st->mb = (int16_t)px;
-                else { st->ml = (int16_t)px; st->ml_auto = (uint8_t)auto_m; }
+                if (side == 0) { st->mt = (int16_t)px; st->mt_pct = (int16_t)pct; }
+                else if (side == 1) { st->mr = (int16_t)px; st->mr_pct = (int16_t)pct; st->mr_auto = (uint8_t)auto_m; }
+                else if (side == 2) { st->mb = (int16_t)px; st->mb_pct = (int16_t)pct; }
+                else { st->ml = (int16_t)px; st->ml_pct = (int16_t)pct; st->ml_auto = (uint8_t)auto_m; }
             }
         } else if (seq(prop, "width") || seq(prop, "height") ||
                    seq(prop, "min-width") || seq(prop, "min-height") ||
                    seq(prop, "max-width") || seq(prop, "max-height")) {
+            if (g_is_calc(v) && (seq(prop, "width") || seq(prop, "height"))) {
+                int cpx = 0, cpct = 0;
+                int ok = g_calc_val(v, &cpx, &cpct);
+                /* Unsupported expression: the dimension falls back to auto. */
+                if (seq(prop, "width")) {
+                    st->width_cpx = 0;
+                    if (!ok || (cpct <= 0 && cpx <= 0)) { st->width_px = -1; st->width_pct = -1; }
+                    else if (cpct > 0) { st->width_pct = (int16_t)cpct; st->width_px = -1; st->width_cpx = (int16_t)cpx; }
+                    else { st->width_px = (int16_t)cpx; st->width_pct = -1; }
+                } else {
+                    st->height_cpx = 0;
+                    if (!ok || (cpct <= 0 && cpx <= 0)) { st->height_px = -1; st->height_pct = -1; }
+                    else if (cpct > 0) { st->height_pct = (int16_t)cpct; st->height_px = -1; st->height_cpx = (int16_t)cpx; }
+                    else { st->height_px = (int16_t)cpx; st->height_pct = -1; }
+                }
+                continue;
+            }
             int pct = 0;
             int px = g_len_val(v, st->fpx, &pct);
             if (gf_ci_eq_n(v, "auto", 4) || gf_ci_eq_n(v, "none", 4)) continue;
@@ -2522,9 +2759,11 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 if (pct) { if (px > 100) px = 100; if (px >= 1) st->max_w_pct = (int16_t)px; }
                 else if (px >= 0) st->max_w = (int16_t)px;
             } else if (seq(prop, "width")) {
+                st->width_cpx = 0;
                 if (pct) { st->width_pct = (int16_t)px; st->width_px = -1; }
                 else if (px >= 0) { st->width_px = (int16_t)px; st->width_pct = -1; }
             } else if (seq(prop, "height")) {
+                st->height_cpx = 0;
                 if (pct) { st->height_pct = (int16_t)px; st->height_px = -1; }
                 else if (px >= 0) { st->height_px = (int16_t)px; st->height_pct = -1; }
             }
@@ -2777,19 +3016,29 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             g_parse_grid_tpl(st, v);
         } else if (seq(prop, "grid-template-rows")) {
             g_parse_rows_tpl(st, v);
-        } else if (seq(prop, "grid-column") || seq(prop, "grid-column-start") || seq(prop, "grid-column-end")) {
-            int span = 1;
-            for (const char *p = v; *p; p++) {
-                if (gf_ci_eq_n(p, "span", 4)) {
-                    p += 4;
-                    while (*p == ' ') p++;
-                    int sv = 0;
-                    while (*p >= '0' && *p <= '9') { sv = sv * 10 + (*p - '0'); p++; }
-                    if (sv > 0) span = sv;
-                }
+        } else if (seq(prop, "grid-template-areas")) {
+            g_parse_grid_areas(st, v);
+        } else if (seq(prop, "grid-column")) {
+            g_parse_grid_axis(v, &st->gc_start, &st->gc_span);
+        } else if (seq(prop, "grid-row")) {
+            g_parse_grid_axis(v, &st->gr_start, &st->gr_span);
+        } else if (seq(prop, "grid-column-start")) {
+            g_parse_grid_start(v, &st->gc_start, &st->gc_span);
+        } else if (seq(prop, "grid-column-end")) {
+            g_parse_grid_end(v, &st->gc_start, &st->gc_span);
+        } else if (seq(prop, "grid-row-start")) {
+            g_parse_grid_start(v, &st->gr_start, &st->gr_span);
+        } else if (seq(prop, "grid-row-end")) {
+            g_parse_grid_end(v, &st->gr_start, &st->gr_span);
+        } else if (seq(prop, "grid-area")) {
+            const char *p = v;
+            while (*p == ' ') p++;
+            int nl = 0;
+            while (p[nl] && p[nl] != ' ' && p[nl] != '\t' && p[nl] != '/') nl++;
+            if (nl > 0 && !(p[0] >= '0' && p[0] <= '9') && p[0] != '.') {
+                int id = g_area_add(p, nl);
+                if (id > 0) st->grid_area_id = (int16_t)id;
             }
-            if (span > 4) span = 4;
-            st->gcol_span = (uint8_t)span;
         } else if (seq(prop, "box-sizing")) {
             st->box_sizing = (uint8_t)gf_ci_eq_n(v, "border-box", 10);
         } else if (seq(prop, "object-fit")) {
@@ -2832,7 +3081,8 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->has_bg = 0;
     st->border_c = 0xd0d7de;
     st->opacity = 255;
-    st->gcol_span = 1;
+    st->gc_span = 1;
+    st->gr_span = 1;
     st->align_self = 0xFF;
     st->row_n = 0;
 }
@@ -3118,6 +3368,18 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     g_style_attrs(ni, out);
     g_apply_rules(ni, out, parent);
     if (lcss_active) g_lcss_apply(ni, parent, out);
+    /* grid-area: resolve the named area against the parent grid template. */
+    if (out->grid_area_id > 0 && parent && out->gc_start <= 0 && out->gr_start <= 0) {
+        for (int k = 0; k < parent->area_n; k++) {
+            if (parent->area_id[k] == out->grid_area_id) {
+                out->gc_start = (int8_t)(parent->area_c0[k] + 1);
+                out->gc_span = (int8_t)(parent->area_c1[k] - parent->area_c0[k] + 1);
+                out->gr_start = (int8_t)(parent->area_r0[k] + 1);
+                out->gr_span = (int8_t)(parent->area_r1[k] - parent->area_r0[k] + 1);
+                break;
+            }
+        }
+    }
     if (ni == g_hover_node && g_allow_hover && g_hover_progress < 256) {
         struct g_style base;
         int save = g_allow_hover;
@@ -4864,17 +5126,23 @@ static int g_layout_flex(int ni, int cx, int cy, int cw, const struct g_style *s
 static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *st,
                          struct g_ctx *ctx, int link, int depth)
 {
-    int ncol = st->grid_n ? st->grid_n : 1;
+    int ncol = st->grid_n;
+    if (st->area_cols > ncol) ncol = st->area_cols;
+    if (ncol < 1) ncol = 1;
     if (ncol > 8) ncol = 8;
     int gap = st->gap > 0 ? st->gap : 0;
     int rgap = st->row_gap > 0 ? st->row_gap : gap;
-    int colw[8];
+    int colw[8], kinds[8], vals[8];
     int fixed_sum = 0, frsum = 0, nauto = 0;
     for (int k = 0; k < ncol; k++) {
-        int kind = st->grid_kind[k];
-        int v = st->grid_val[k];
+        /* Columns outside an explicit template are 1fr tracks. */
+        int kind = k < st->grid_n ? st->grid_kind[k] : 2;
+        int v = k < st->grid_n ? st->grid_val[k] : 1;
+        if (kind == 2 && v <= 0) v = 1;
+        kinds[k] = kind;
+        vals[k] = v;
         if (kind == 1) { colw[k] = cw * v / 100; fixed_sum += colw[k]; }
-        else if (kind == 2) { colw[k] = 0; frsum += v > 0 ? v : 1; }
+        else if (kind == 2) { colw[k] = 0; frsum += v; }
         else if (kind == 3) { colw[k] = 0; nauto++; }
         else { colw[k] = v > 0 ? v : 0; fixed_sum += colw[k]; }
     }
@@ -4883,18 +5151,19 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
     if (nauto > 0 && frsum > 0) {
         int each = rem / (nauto + frsum);
         for (int k = 0; k < ncol; k++) {
-            if (st->grid_kind[k] == 2) colw[k] = each * (st->grid_val[k] > 0 ? st->grid_val[k] : 1);
-            else if (st->grid_kind[k] == 3) colw[k] = each;
+            if (kinds[k] == 2) colw[k] = each * vals[k];
+            else if (kinds[k] == 3) colw[k] = each;
         }
     } else if (frsum > 0) {
         for (int k = 0; k < ncol; k++)
-            if (st->grid_kind[k] == 2)
-                colw[k] = rem * (st->grid_val[k] > 0 ? st->grid_val[k] : 1) / frsum;
+            if (kinds[k] == 2) colw[k] = rem * vals[k] / frsum;
     } else if (nauto > 0) {
         for (int k = 0; k < ncol; k++)
-            if (st->grid_kind[k] == 3) colw[k] = rem / nauto;
+            if (kinds[k] == 3) colw[k] = rem / nauto;
     }
     int kids[GFL_MAX];
+    struct wc_browser_grid_item spec[GFL_MAX];
+    struct wc_browser_grid_pos pos[GFL_MAX];
     int nk = 0;
     for (int c = gd[ni].first; c >= 0 && nk < GFL_MAX; c = gd[c].next) {
         if (gd[c].type != 1) continue;
@@ -4905,60 +5174,64 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
             g_layout_out_of_flow(c, cx, cy, cw, st, ctx, link, depth + 1);
             continue;
         }
-        kids[nk++] = c;
+        kids[nk] = c;
+        /* Explicit placement: grid-column / grid-row lines or a named area
+         * already resolved to lines by g_style_for. */
+        spec[nk].col_start = cs.gc_start;
+        spec[nk].col_span = cs.gc_span > 0 ? cs.gc_span : 1;
+        spec[nk].row_start = cs.gr_start;
+        spec[nk].row_span = cs.gr_span > 0 ? cs.gr_span : 1;
+        nk++;
     }
     if (nk == 0) return cy;
-    int i = 0, col = 0, y = cy;
-    int ridx = 0;
-    while (i < nk) {
-        int cells[8];
-        int spans[8];
-        int nc = 0;
-        int row_start = i;
-        while (i < nk && nc < 8) {
-            struct g_style cs;
-            g_style_for(kids[i], st, &cs);
-            int sp = cs.gcol_span > 0 ? cs.gcol_span : 1;
-            if (sp > ncol) sp = ncol;
-            if (col + sp > ncol) break;
-            cells[nc] = kids[i];
-            spans[nc] = sp;
-            nc++;
-            col += sp;
-            i++;
-            if (col >= ncol) break;
-        }
-        if (nc == 0) break;
-        int xs[8], ws[8];
-        for (int k = 0; k < nc; k++) {
-            int cstart = 0;
-            for (int z = 0; z < k; z++) cstart += spans[z];
-            int wsum = 0;
-            for (int s = 0; s < spans[k]; s++) {
-                int ci = cstart + s;
-                if (ci < ncol) wsum += colw[ci] + (s > 0 ? gap : 0);
-            }
-            int x0 = cx;
-            for (int ci = 0; ci < cstart; ci++) x0 += colw[ci] + gap;
-            xs[k] = x0;
-            ws[k] = wsum;
-        }
-        int row_h = 0;
-        for (int k = 0; k < nc; k++) {
-            g_dry++;
-            int h = g_layout_block(cells[k], 0, 0, ws[k], st, ctx, link, depth + 1);
-            g_dry--;
-            if (h > row_h) row_h = h;
-        }
-        if (st->row_n && ridx < st->row_n && st->row_kind[ridx] == 0 && st->row_val[ridx] > 0)
-            row_h = st->row_val[ridx];
-        for (int k = 0; k < nc; k++) {
-            g_layout_block(cells[k], xs[k], y, ws[k], st, ctx, link, depth + 1);
-        }
-        y += row_h + rgap;
-        ridx++;
-        col = 0;
-        if (i == row_start) break;
+    int nrows = wc_browser_grid_place(spec, nk, ncol, 64, pos);
+    if (nrows < 1) nrows = 1;
+    if (nrows > 64) nrows = 64;
+    int rowh[64], ys[64];
+    for (int r = 0; r < nrows; r++) rowh[r] = 0;
+    int xs[GFL_MAX], ws[GFL_MAX], hs[GFL_MAX];
+    for (int k = 0; k < nk; k++) {
+        int c0 = pos[k].col;
+        int cs = pos[k].col_span;
+        if (c0 < 0) c0 = 0;
+        if (cs < 1) cs = 1;
+        if (c0 + cs > ncol) cs = ncol - c0;
+        int x0 = cx;
+        for (int ci = 0; ci < c0; ci++) x0 += colw[ci] + gap;
+        int wsum = 0;
+        for (int s = 0; s < cs; s++) wsum += colw[c0 + s] + (s > 0 ? gap : 0);
+        xs[k] = x0;
+        ws[k] = wsum;
+        if (!g_dry && (spec[k].col_start || spec[k].row_start)) g_n_grid_placed++;
+        g_dry++;
+        int h = g_layout_block(kids[k], 0, 0, ws[k], st, ctx, link, depth + 1);
+        g_dry--;
+        hs[k] = h > 0 ? h : 0;
+        if (pos[k].row_span <= 1 && pos[k].row < nrows && hs[k] > rowh[pos[k].row])
+            rowh[pos[k].row] = hs[k];
+    }
+    for (int r = 0; r < nrows; r++)
+        if (st->row_n && r < st->row_n && st->row_kind[r] == 0 && st->row_val[r] > 0)
+            rowh[r] = st->row_val[r];
+    /* Items that span several rows grow the last row of their span. */
+    for (int k = 0; k < nk; k++) {
+        int r0 = pos[k].row, rs = pos[k].row_span;
+        if (rs <= 1 || r0 < 0) continue;
+        int sum = rgap * (rs - 1);
+        int last = r0 + rs - 1;
+        if (last >= nrows) last = nrows - 1;
+        for (int r = r0; r <= last; r++) sum += rowh[r];
+        if (hs[k] > sum && r0 <= last) rowh[last] += hs[k] - sum;
+    }
+    int y = cy;
+    for (int r = 0; r < nrows; r++) {
+        ys[r] = y;
+        y += rowh[r] + rgap;
+    }
+    for (int k = 0; k < nk; k++) {
+        int r0 = pos[k].row;
+        if (r0 < 0 || r0 >= nrows) r0 = 0;
+        g_layout_block(kids[k], xs[k], ys[r0], ws[k], st, ctx, link, depth + 1);
     }
     if (!g_dry) { g_n_grid++; g_n_grid_items += nk; }
     return y - (rgap ? rgap : 0);
@@ -4990,13 +5263,32 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     if (bb < 0) bb = 0;
     if (bl < 0) bl = 0;
     int bdr = st.has_border ? st.border_w : 0;
+    /* percentage margins and paddings resolve against the containing width */
+    int mt = st.mt + (st.mt_pct ? w * st.mt_pct / 100 : 0);
+    int mr = st.mr + (st.mr_pct ? w * st.mr_pct / 100 : 0);
+    int mb = st.mb + (st.mb_pct ? w * st.mb_pct / 100 : 0);
+    int ml = st.ml + (st.ml_pct ? w * st.ml_pct / 100 : 0);
+    int pt = st.pt + (st.pt_pct ? w * st.pt_pct / 100 : 0);
+    int pr = st.pr + (st.pr_pct ? w * st.pr_pct / 100 : 0);
+    int pb = st.pb + (st.pb_pct ? w * st.pb_pct / 100 : 0);
+    int pl = st.pl + (st.pl_pct ? w * st.pl_pct / 100 : 0);
+    if (mt < 0) mt = 0;
+    if (ml < 0) ml = 0;
+    if (mr < 0) mr = 0;
+    if (pt < 0) pt = 0;
+    if (pr < 0) pr = 0;
+    if (pb < 0) pb = 0;
+    if (pl < 0) pl = 0;
+    if (!g_dry && (st.width_cpx || st.height_cpx || st.mt_pct || st.mr_pct || st.mb_pct ||
+                   st.ml_pct || st.pt_pct || st.pr_pct || st.pb_pct || st.pl_pct))
+        g_n_calc++;
     struct wc_browser_box_in bin;
     bin.x = x; bin.y = y; bin.w = w; bin.page_w = GFX_W;
-    bin.width_px = st.width_px; bin.width_pct = st.width_pct;
+    bin.width_px = st.width_px; bin.width_pct = st.width_pct; bin.width_cpx = st.width_cpx;
     bin.align = st.align; bin.ml_auto = st.ml_auto; bin.mr_auto = st.mr_auto;
-    bin.mt = st.mt; bin.mr = st.mr; bin.mb = st.mb; bin.ml = st.ml;
+    bin.mt = mt; bin.mr = mr; bin.mb = mb; bin.ml = ml;
     bin.bt = bt; bin.br = br; bin.bb = bb; bin.bl = bl;
-    bin.pt = st.pt; bin.pr = st.pr; bin.pb = st.pb; bin.pl = st.pl;
+    bin.pt = pt; bin.pr = pr; bin.pb = pb; bin.pl = pl;
     bin.box_sizing = st.box_sizing;
     struct wc_browser_box_out bx;
     wc_browser_box(&bin, &bx);
@@ -5019,14 +5311,14 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         if (minw >= 0 && minw > nbw) nbw = minw;
         if (nbw != bw) {
             bw = nbw;
-            int nx0 = x + st.ml;
+            int nx0 = x + ml;
             if ((st.ml_auto && st.mr_auto) || st.align == 1) nx0 = x + (w - bw) / 2;
-            else if (st.align == 2) nx0 = x + w - bw - st.mr;
+            else if (st.align == 2) nx0 = x + w - bw - mr;
             if (nx0 < 0) nx0 = 0;
             if (nx0 + bw > GFX_W - 2) bw = GFX_W - 2 - nx0;
             x0 = nx0;
-            cx = x0 + bdr + st.pl;
-            cw = bw - 2 * bdr - st.pl - st.pr;
+            cx = x0 + bdr + pl;
+            cw = bw - 2 * bdr - pl - pr;
             if (cw < 12) cw = 12;
         }
     }
@@ -5110,14 +5402,14 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     }
     /* heights: content-box adds padding + border around the content;
      * border-box height already includes them. */
-    int vpad = bt + bb + st.pt + st.pb;
+    int vpad = bt + bb + pt + pb;
     int fixed_h = 0;
     if (st.over_auto) {
         if (st.height_px > 0) {
             fixed_h = st.box_sizing ? st.height_px - vpad : st.height_px;
             if (fixed_h < 0) fixed_h = 0;
         } else if (st.height_pct > 0) {
-            fixed_h = GFX_BODY_H * st.height_pct / 100;
+            fixed_h = GFX_BODY_H * st.height_pct / 100 + st.height_cpx;
             if (st.box_sizing) fixed_h -= vpad;
             if (fixed_h < 0) fixed_h = 0;
         }
@@ -5133,15 +5425,15 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         if (bottom < cy + hh) bottom = cy + hh;
     }
     if (st.height_pct > 0) {
-        int hh = GFX_BODY_H * st.height_pct / 100;
+        int hh = GFX_BODY_H * st.height_pct / 100 + st.height_cpx;
         if (st.box_sizing) hh -= vpad;
         if (hh > 0 && bottom < cy + hh) bottom = cy + hh;
     }
     if (fixed_h > 0) bottom = cy + fixed_h;
-    int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bb);
+    int end_y = wc_browser_border_bottom(y0, bottom, pb, bb);
     int scroll_idx = -1;
     if (st.over_auto && fixed_h > 0 && !g_dry) {
-        int full_bottom = wc_browser_border_bottom(y0, content_bottom, st.pb, bb);
+        int full_bottom = wc_browser_border_bottom(y0, content_bottom, pb, bb);
         int box_h = end_y - y0;
         int full_h = full_bottom - y0;
         if (full_h > box_h && g_scrolls_n < GSCROLL_MAX) {
@@ -5203,7 +5495,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
             hr->h = (int16_t)box_h;
         }
     }
-    return wc_browser_next_y(end_y, st.mb);
+    return wc_browser_next_y(end_y, mb);
 }
 
 static int g_layout_pre_block(int ni, int cx, int cy, int cw, const struct g_style *st,
@@ -5403,6 +5695,8 @@ static void g_log_modern(void)
     p = g_log_txt(p, " focus="); p = g_log_int(p, g_n_focusm);
     p = g_log_txt(p, " hover="); p = g_log_int(p, g_n_hoverm);
     p = g_log_txt(p, " scroll="); p = g_log_int(p, g_n_scrollbox);
+    p = g_log_txt(p, " gplace="); p = g_log_int(p, g_n_grid_placed);
+    p = g_log_txt(p, " calc="); p = g_log_int(p, g_n_calc);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -5428,6 +5722,8 @@ static void g_frame_reset(void)
     g_n_transition = g_n_fontface = 0;
     g_n_float = g_n_clear = g_n_span = g_n_minmax = g_n_import = 0;
     g_n_focusm = g_n_hoverm = g_n_scrollbox = 0;
+    g_n_grid_placed = g_n_calc = 0;
+    g_area_names_n = 0;
     g_hover_trans_ms = 0;
     g_inl_line = 0;
 }

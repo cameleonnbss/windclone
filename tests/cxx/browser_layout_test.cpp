@@ -72,6 +72,62 @@ int main()
     check("auto bw", auto1.bw, 800);
     check("auto cw", auto1.cw, 800 - 36);
 
+    /* calc() mixed px/%: addition, subtraction, multiplication and division
+     * by a plain number; unsupported forms report ok = 0. */
+    wcl::CalcLen c1 = layout.calc_length("calc(50% - 20px)", 0);
+    check("calc ok", c1.ok, 1);
+    check("calc pct", c1.pct, 50);
+    check("calc px", c1.px, -20);
+    wcl::CalcLen c2 = layout.calc_length("calc(10px + 2%)", 0);
+    check("calc add px", c2.px, 10);
+    check("calc add pct", c2.pct, 2);
+    wcl::CalcLen c3 = layout.calc_length("calc(20px * 2 + 4px)", 0);
+    check("calc mul px", c3.px, 44);
+    check("calc mul pct", c3.pct, 0);
+    wcl::CalcLen c4 = layout.calc_length("calc(100% / 2 - 5px)", 0);
+    check("calc div pct", c4.pct, 50);
+    check("calc div px", c4.px, -5);
+    wcl::CalcLen c5 = layout.calc_length("calc(100% - 2em)", 0);
+    check("calc unsupported", c5.ok, 0);
+    wcl::CalcLen c6 = layout.calc_length("calc(50% / 0)", 0);
+    check("calc div zero", c6.ok, 0);
+    wcl::CalcLen c7 = layout.calc_length("calc(2 + 3)", 0);
+    check("calc bare number", c7.ok, 0);
+    wcl::BlockBox cbx = layout.block_box(0, 0, 800, 1000, 0, 50, 0, 0, 0, 0, m, -20);
+    check("calc width", cbx.bw, 380);
+
+    /* Explicit grid placement: grid-column: 2 / 4, grid-row: 1 / span 2,
+     * areas resolved to lines by the caller, auto fill and collision. */
+    wcl::GridItemSpec gs[5];
+    wcl::GridPos gp[5];
+    std::memset(gs, 0, sizeof gs);
+    std::memset(gp, 0, sizeof gp);
+    gs[0].col_start = 2; gs[0].col_span = 2;
+    gs[3].row_start = 1; gs[3].row_span = 2;
+    int gr = layout.grid_place(gs, 5, 3, 32, gp);
+    check("grid rows", gr, 3);
+    check("grid manual col", gp[0].col, 1);
+    check("grid manual span", gp[0].col_span, 2);
+    check("grid manual row", gp[0].row, 0);
+    check("grid auto1 col", gp[1].col, 0);
+    check("grid auto1 row", gp[1].row, 0);
+    check("grid auto2 col", gp[2].col, 0);
+    check("grid auto2 row", gp[2].row, 1);
+    check("grid rowspan col", gp[3].col, 1);
+    check("grid rowspan row", gp[3].row, 1);
+    check("grid rowspan span", gp[3].row_span, 2);
+    check("grid auto3 col", gp[4].col, 2);
+    check("grid auto3 row", gp[4].row, 1);
+    wcl::GridItemSpec gc[2];
+    wcl::GridPos gcp[2];
+    std::memset(gc, 0, sizeof gc);
+    gc[0].col_start = 2; gc[0].col_span = 2;
+    gc[1].col_start = 2; gc[1].col_span = 2;
+    int gcr = layout.grid_place(gc, 2, 3, 32, gcp);
+    check("grid collide rows", gcr, 2);
+    check("grid collide row", gcp[1].row, 1);
+    check("grid collide col", gcp[1].col, 1);
+
     check("border bottom", layout.border_bottom(10, 20, 3, 1), 24);
     check("border min", layout.border_bottom(10, 10, 0, 0), 12);
     check("next y", layout.next_y(24, 6), 30);

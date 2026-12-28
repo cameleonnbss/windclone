@@ -32,6 +32,21 @@ struct InlinePlacement {
     int x, y, w;
 };
 
+/* Result of a length expression: px + pct% of the containing length. */
+struct CalcLen {
+    int ok;   /* 1 when the expression is supported */
+    int px, pct;
+};
+
+/* Explicit grid placement: start lines are 1-based, 0 means auto. */
+struct GridItemSpec {
+    int col_start, col_span, row_start, row_span;
+};
+
+struct GridPos {
+    int col, row, col_span, row_span;
+};
+
 typedef int (*MeasureFn)(const char *text, int len, int font, int bold);
 
 class BrowserLayout {
@@ -46,7 +61,19 @@ public:
      * auto centering, right alignment, page-edge clamp, min content width). */
     BlockBox block_box(int x, int y, int avail_w, int page_w, int width_px,
                        int width_pct, int align, int ml_auto, int mr_auto,
-                       int box_sizing, const BoxModel &m) const;
+                       int box_sizing, const BoxModel &m,
+                       int width_cpx = 0) const;
+
+    /* Evaluate a length expression: calc() with + - between px/% terms and
+     * * or / by a plain number, or a single plain length. Unsupported forms
+     * (nested functions, other units, division by zero) return ok = 0. */
+    CalcLen calc_length(const char *expr, int parent_px) const;
+
+    /* Place grid items into ncol columns (1..8). Explicit starts are kept
+     * when free, collisions move to the next free slot, auto items use a
+     * sparse row/column cursor. Returns the number of rows used. */
+    int grid_place(const GridItemSpec *items, int n, int ncol, int max_rows,
+                   GridPos *out) const;
 
     int border_bottom(int y0, int content_bottom, int padding_bottom,
                       int border_w) const;
