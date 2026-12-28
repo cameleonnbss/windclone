@@ -1004,11 +1004,13 @@ def run(proc):
     def place_expect(rx, tries=16, sweep=True, rounds=3, verbose=False):
         """Right click until the log matches rx; returns the matched text or
         None. Straight down the crosshair meets the player's own cell, which
-        refuses a block: each miss raises the view in a small step, so the aim
-        walks along the ground ahead (sweep=False keeps the aim for a click on
-        the block just placed, a door or a liquid source). When a whole sweep
-        finds no free cell (the player stands in the shallows, in a hollow), a
-        hop ahead and a fresh sweep (same as place_solid above)."""
+        refuses a block: the sweep turns a full ring (16 steps of 25 px, about
+        22 degrees) at one pitch, then raises the view by 10 px and turns the
+        next ring, so every ground cell from 0.5 to 3 blocks around the player
+        is aimed at once (sweep=False keeps the aim for a click on the block
+        just placed, a door or a liquid source). When a whole sweep finds no
+        free cell (the player stands in the shallows, in a hollow), a hop
+        ahead and a fresh sweep (same as place_solid above)."""
         for rnd in range(rounds):
             if rnd:
                 m.qmp.key_event("spc", True)
@@ -1018,7 +1020,7 @@ def run(proc):
                 m.qmp.key_event("spc", False)
                 wait_frames(1)
                 reaim()
-            for _ in range(tries):
+            for j in range(tries):
                 p = len(log_text())
                 press_hold(m, "right", 0.2)
                 time.sleep(0.4)
@@ -1034,7 +1036,7 @@ def run(proc):
                     m.move_rel(3, 0)
                     time.sleep(0.25)
                 if sweep:
-                    m.move_rel(45, -9)
+                    m.move_rel(25, -10 if (j % 16) == 15 else 0)
                     wait_frames(1)
         return None
 
@@ -1046,13 +1048,15 @@ def run(proc):
         tp_home()
         reaim()
 
-    def place_at(rx, spots=3, tries=12, turn=0, verbose=False):
-        """place_expect from a fresh aim straight down; when a whole sweep
-        finds no free cell, turn the player a bit and sweep again."""
+    def place_at(rx, spots=2, tries=96, turn=0, verbose=False):
+        """place_expect from a fresh aim straight down, raised 19 px to the
+        first ring (the ground 0.5 to 1 block ahead): 96 clicks = 6 rings of
+        16 yaws, from that ring out to about 3 blocks around the player."""
         for k in range(spots):
             reaim()
             if turn or k:
                 m.move_rel(turn + k * 137, 0)
+            m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
                 return got
