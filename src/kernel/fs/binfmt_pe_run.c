@@ -1002,6 +1002,9 @@ static int build_thunk(uint64_t entry, const uint64_t *callbacks, unsigned ncb)
         return -1;
     b += 0x100;
     n = 0;
+    /* Keep the upcall's return value (RAX) across the syscall number load:
+     * the handler's LONG result travels in R11 to win32_syscall_ret. */
+    emit8(b, &n, 0x49); emit8(b, &n, 0x89); emit8(b, &n, 0xC3); /* mov r11, rax */
     emit8(b, &n, 0xB8); emit32(b, &n, SYS_WIN32_RET); /* mov eax, SYS_WIN32_RET */
     emit8(b, &n, 0xCD); emit8(b, &n, 0x80);
     emit8(b, &n, 0xF4);
@@ -1137,6 +1140,14 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
         kfree(file);
         pe_unmap_all();
         reject(path, "invalid TLS directory");
+        return -1;
+    }
+
+    /* SEH page (v0.1.665): EXCEPTION_RECORD, CONTEXT and EXCEPTION_POINTERS
+     * written by win32.c and read by the program's exception handlers. */
+    if (pe_map_frames(PE_EXC_BASE, 1) != 0) {
+        kfree(dll_file); kfree(file); pe_unmap_all();
+        reject(path, "cannot map exception page");
         return -1;
     }
 

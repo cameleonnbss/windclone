@@ -178,10 +178,14 @@ correspondants (forme valide git : `Nom <email>` ou
 
 - Aucun fichier `wincraft*` touché par le lot jeux/.exe.
 - Livrés : DLL dynamique PE (0.1.553), threads Win32 et section critique (0.1.560).
-- Prochaines pistes du lot jeux/.exe : SEH basique (`__try`/`__except`, division
-  par zéro et accès invalide capturés proprement), entrées jeux (souris
-  relative/absolue, boutons, molette, manette USB, Doom jouable clavier +
-  souris), nouvelles cartes WAD et Tetris/Solitaire avec scores persistants.
+- Livré en 0.1.692 (issue #110) : SEH basique (filtres vectorisés,
+  `__try`/`__except` par table de portée, filtre non géré, division par zéro et
+  accès invalide capturés proprement, fin propre si non géré) — voir
+  `docs/system/WIN32.md`.
+- Prochaines pistes du lot jeux/.exe : `__finally`/`RaiseException`/`RtlUnwindEx`,
+  entrées jeux (souris relative/absolue, boutons, molette, manette USB, Doom
+  jouable clavier + souris), nouvelles cartes WAD et Tetris/Solitaire avec
+  scores persistants.
 - Limite actuelle des threads : 8 par programme, pas de mutex/événements, pas
   de `GetExitCodeThread`.
 
@@ -389,3 +393,4 @@ correspondants (forme valide git : `Nom <email>` ou
 - Limites : flou gaussien global aux surfaces Mica/Acrylique ; parallaxe 25 % ; Contacts sans édition/suppression ; To Do sans suppression ; Téléphone simulé ; Caméra toujours en repli image de test faute de périphérique exposé par le noyau.
 - Publication : clé de déploiement temporaire supprimée après push SSH ; branche supprimée après fusion directe sur main ; release officielle `v0.1.692` via tag et workflow `release.yml`.
 | 2026-12-28 | Buffy (cmd lot 16) | Issue #142 — lot cmd 0.1.693 : findstr /r complet (alternative |, groupes (), classes, /c: litteral, plusieurs motifs OR, /v, /s recursif, tube a regex), more pagine a la hauteur reelle du terminal (16 lignes, Espace page, Entree ligne, Q quitte), set /a entiers 32 bits signes avec echec sur division par zero et depassement, curl -T envoi + reprise -C N, -o fichier, --max-time -> 28, -k certificat auto-signe (60 sans -k, 0 avec -k), codes 0/2/22/26/28/60 ; script batch complet for /f + call :label + set /a + findstr /r + redirections + type + comp identique octet par octet ; scripts rootfs/tmp/lot16a..e.bat, scenarios QEMU lot16a..e, captures cmd-lot16a..e.png, docs CMD/CREDITS/COORDINATION, version 0.1.693 | `src/kernel/ui/desktop/shell.c`, `src/kernel/ui/desktop/shell_findstr16.inc`, `src/kernel/ui/desktop/shell_seta16.inc`, `src/kernel/net/tls.c`, `src/kernel/include/tls.h`, `src/kernel/include/version.h`, `rootfs/tmp/lot16a..e.bat`, `rootfs/tmp/lot13a.bat`, `rootfs/tmp/lot15d.bat`, `tools/tests/cmd-test.py`, `docs/system/CMD.md`, `docs/CREDITS.md`, `docs/dev/COORDINATION.md` | 0.1.693 | build `make -j4` OK apres rebase sur main 0.1.692, ISO 0.1.693, scenarios QEMU lot16a, lot16b, lot16c, lot16d, lot16e, lot13a, lot15d et lot15b verts sur l'ISO finale 0.1.693, captures cmd-lot16a..e.png copiees | build `make -j4`, ISO 0.1.693, QEMU verts lot16a..e + lot13a + lot15d + lot15b |
+| 2026-12-28 | Buffy (jeux/.exe) | Issue #110 — lot jeux/exe 0.1.692 : SEH basique pour PE32+ (`__try`/`__except` par `.pdata`/`.xdata` et table de portee, `__C_specific_handler` + thunks, filtre en ring 3, `EstablisherFrame` par deroulement virtuel du prologue, `JumpTarget` avec `RSP=EstablisherFrame`), filtres d'exception vectorises (`AddVectoredExceptionHandler`/`RemoveVectoredExceptionHandler` reels, 4 max), `SetUnhandledExceptionFilter` reel (reprise par `CONTEXT` ou fin propre `pe: exception unhandled` + signal Unix), codes NTSTATUS + parametres d'acces invalide, exemple `HelloSeh.exe`/`HelloSehCrash.exe` ecrit en asm+C (GAS `.seh_handler`), test hote `tests/cxx/win32_seh_test.c`, scenario `tests/test-pe-seh.py` (`make test-pe-seh`), capture `captures/pe-seh-01.png` | `src/kernel/include/{win32_seh.h,win32.h,win32_api.h,version.h}`, `src/kernel/compat/win32/win32.c`, `src/kernel/fs/binfmt_pe_run.c`, `src/kernel/arch/x86/idt.c`, `tests/pe/hello_seh.{S,c}`, `tests/cxx/win32_seh_test.c`, `Makefile`, `tools/build/mkinitrd.sh`, `docs/system/WIN32.md`, `docs/dev/COORDINATION.md` | 0.1.692 | build ISO OK, `make test-cxx` vert (dont 36 verifications SEH hote), `tests/test-pe.py` et `tests/test-pe-seh.py` verts sur l'ISO 0.1.692 (HelloSeh exit=0, HelloSehCrash fin propre puis HelloConsole exit=7) |

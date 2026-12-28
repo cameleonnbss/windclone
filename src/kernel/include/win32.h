@@ -33,6 +33,7 @@ struct syscall_frame;
 #define PE_TLS_BLOCK    0x63000000ULL   /* copied TLS template                  */
 #define PE_TLS_ARRAY    0x63001000ULL   /* ThreadLocalStoragePointer array      */
 #define PE_TEB_BASE     0x63002000ULL   /* minimal TEB (IA32_GS_BASE)           */
+#define PE_EXC_BASE     0x63100000ULL   /* SEH page: EXCEPTION_RECORD, CONTEXT  */
 #define PE_PEB_BASE     0x63004000ULL   /* minimal PEB (ImageBaseAddress)       */
 #define PE_STUB_BASE    0x64000000ULL   /* entry thunk + syscall return stub    */
 #define PE_KUSER_BASE   0x7FFE0000ULL   /* KUSER_SHARED_DATA (read-only page)   */
@@ -71,6 +72,15 @@ struct win32_run_info {
 
 void win32_begin(const struct win32_run_info *info);
 void win32_end(void);
+
+/* Basic SEH (v0.1.692): called by the CPU exception handler when a ring-3
+ * PE program faults. Builds EXCEPTION_RECORD + CONTEXT, runs vectored
+ * handlers, __try/__except scope filters and the unhandled filter as ring-3
+ * upcalls. Returns 1 when `f` was rewritten to enter a handler (or the fault
+ * was resolved), 0 when no handler exists and the caller should report the
+ * fault as before. */
+int win32_exception(struct syscall_frame *f, uint32_t vector, uint64_t cr2,
+                    uint64_t error_code);
 
 /* Answer one SYS_WIN32 call. Returns the value for rax. May rewrite `f`
  * (rip/rsp/registers) for a WM_PAINT callback upcall; when it does, the

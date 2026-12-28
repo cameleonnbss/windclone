@@ -509,6 +509,11 @@ build/taskmgr_model_test: tests/cxx/taskmgr_model_test.cpp src/kernel/include/ta
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror -o $@ tests/cxx/taskmgr_model_test.cpp src/kernel/ui/desktop/taskmgr_model.cpp
 
+# Host test for the SEH decoding helpers (win32_seh.h, 0.1.692).
+build/win32_seh_host_test: tests/cxx/win32_seh_test.c src/kernel/include/win32_seh.h
+	@mkdir -p build
+	$(CC) -O2 -Wall -Wextra -Werror -Isrc/kernel/include -o $@ tests/cxx/win32_seh_test.c
+
 # Host test for the awk language engine (/bin/awk, 0.1.545).
 build/awk_host_test: tests/cxx/awk_test.c src/user/awk_core.h src/user/uregex.h $(USER_HDRS)
 	@mkdir -p build
@@ -640,7 +645,7 @@ build/%_host_bin: src/user/%.c tests/host/wc_host.c tests/host/sh_host.c $(USER_
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c $< -o build/$*_host.o
 	$(CC) -o $@ build/$*_host.o build/wc_host.o build/sh_host_main.o
 
-test-cxx: build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/wcpkg_host_test
+test-cxx: build/make_host_test build/htmlui_test build/expr_host_test build/explorer_nat_test build/explorer_filter_test build/explorer_detail_test build/notewin_layout_test build/browser_layout_test build/taskmgr_model_test build/wincraft_logic_test build/wincraft_survival_test build/awk_host_test build/tar_host_test build/tar_host_bin build/cron_host_test build/dfdu_host_test build/locale_host_test build/wincraft_biomes_test build/wincraft_caves_test build/cu_host_test build/users_host_test build/sh_core_test build/top_test build/sh_host build/sed_host_bin build/grep_host_bin build/awk_host_bin build/ls_host_bin build/sort_host_bin build/head_host_bin build/tail_host_bin build/chmod_host_bin build/find_host_bin build/cu_host_bin build/tb_host build/wcpkg_host_test build/win32_seh_host_test
 	./build/htmlui_test
 	./build/expr_host_test
 	./build/explorer_nat_test
@@ -662,6 +667,7 @@ test-cxx: build/make_host_test build/htmlui_test build/expr_host_test build/expl
 	./build/cu_host_test
 	./build/users_host_test
 	./build/wcpkg_host_test
+	./build/win32_seh_host_test
 	./build/sh_core_test
 	./build/top_test
 	sh tests/host/sh_tests.sh build/sh_host
@@ -842,7 +848,8 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloDynamic.exe build/apps/HelloDll.dll \
                  build/apps/HelloThreads.exe build/apps/HelloDelay.exe \
                  build/apps/HelloProtect.exe build/apps/HelloNX.exe \
-                 build/apps/HelloWin32.exe
+                 build/apps/HelloWin32.exe build/apps/HelloSeh.exe \
+                 build/apps/HelloSehCrash.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -929,11 +936,30 @@ build/apps/HelloWin32.exe: tests/pe/hello_win32.c build/libkernel32.a build/libu
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_win32.c -o build/pe/hello_win32.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_win32.o build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwinmm.a
 
+# Basic SEH example (v0.1.692): HelloSeh.exe runs the vectored handler,
+# the __try/__except scope table (hello_seh.S) and the unhandled filter;
+# HelloSehCrash.exe declines an exception and must end cleanly.
+build/apps/HelloSeh.exe: tests/pe/hello_seh.c tests/pe/hello_seh.S build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_seh.S -o build/pe/hello_seh_asm.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_seh.c -o build/pe/hello_seh.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_seh.o build/pe/hello_seh_asm.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+build/apps/HelloSehCrash.exe: tests/pe/hello_seh.c tests/pe/hello_seh.S build/libkernel32.a build/libuser32.a build/libgdi32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -DSEH_CRASH -c tests/pe/hello_seh.S -o build/pe/hello_seh_crash_asm.o
+	$(MINGW_CC) $(MINGWFLAGS) -DSEH_CRASH -c tests/pe/hello_seh.c -o build/pe/hello_seh_crash.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_seh_crash.o build/pe/hello_seh_crash_asm.o build/libkernel32.a build/libuser32.a build/libgdi32.a
+
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 
 test-pe: windclone.iso tests/test-pe.py
 	python3 tests/test-pe.py windclone.iso
 	python3 tools/ci/boot-check.py windclone.iso 120
+
+# SEH scenario (v0.1.692): HelloSeh.exe / HelloSehCrash.exe, capture pe-seh-01.png.
+test-pe-seh: windclone.iso tests/test-pe-seh.py
+	python3 tests/test-pe-seh.py windclone.iso
 
 build/initrd.tar: tools/build/mkinitrd.sh $(ROOTFS_FILES) $(USER_BINS) build/libwc.so build/libgnu.so build/libver.so build/ld-wc.so $(WIN32_DLL) $(PE_APPS) $(wildcard resources/freeware/*.exe) build/mouse.wcm $(wildcard tests/python/*.py) $(wildcard lib/python/*.py) $(wildcard lib/js/*.js) $(wildcard lib/java/*.jar)
 	@mkdir -p build

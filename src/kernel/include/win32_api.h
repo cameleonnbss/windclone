@@ -413,7 +413,7 @@
 #define WIN32_API_tan                                    343  /* ucrt */
 #define WIN32_API_tanh                                   344  /* ucrt */
 #define WIN32_API_tgamma                                 345  /* ucrt */
-#define WIN32_API___C_specific_handler                   346  /* ucrt */
+#define WIN32_API___C_specific_handler                   346  /* kernel32 */
 #define WIN32_API___intrinsic_setjmpex                   347  /* ucrt */
 #define WIN32_API_longjmp                                348  /* ucrt */
 #define WIN32_API_memchr                                 349  /* ucrt */
