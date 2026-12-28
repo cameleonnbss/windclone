@@ -771,7 +771,7 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return 0;
     }
     case WIN32_API_RaiseException:
-        /* v0.1.695: real software exception through the SEH dispatcher. */
+        /* v0.1.696: real software exception through the SEH dispatcher. */
         return seh_raise(f, (uint32_t)a1, (uint32_t)a2, (uint32_t)a3, a4,
                          upcalled);
     case WIN32_API_RemoveVectoredExceptionHandler:

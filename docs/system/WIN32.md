@@ -709,7 +709,7 @@ vectorisé) et `HelloSehCrash.exe` (filtre non géré qui refuse : fin propre,
 puis le shell et `perun` fonctionnent encore). Scénario : `tests/test-pe-seh.py`
 (`make test-pe-seh`), capture `captures/pe-seh-01.png`.
 
-Exceptions logicielles et alias MSVC (lot 0.1.695, issue #145) :
+Exceptions logicielles et alias MSVC (lot 0.1.696, issue #145) :
 `RaiseException(code, flags, nargs, args)` est une vraie exception logicielle
 (adresse = adresse de retour de l'appelant, jusqu'a 15 arguments copies dans
 `EXCEPTION_RECORD.ExceptionInformation`, `flags` dans `ExceptionRecord.Flags`),
