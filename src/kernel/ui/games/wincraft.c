@@ -437,8 +437,12 @@ static int spring_ok(int x, int z, int pass, int *ty)
     return 1;
 }
 
+static void record_edit(int x, int y, int z, uint8_t b);
+
 /* Two springs (water then lava) on solid land, four to six blocks around
  * (sx, sz): water spreads at most 3 cells, lava at most 2 (see flow_tick).
+ * Each spring is an edit (absolute coordinates): it is saved with the
+ * world and comes back when the window covers it again.
  * If every preferred offset is water, a slope or blocked, the nearest flat
  * valid column within 8 blocks of the spawn is used instead, so both
  * springs always exist near spawn whatever the world seed. */
@@ -454,6 +458,7 @@ static void put_springs(int sx, int sz)
             int x = sx + off[i][0], z = sz + off[i][1];
             if (spring_ok(x, z, pass, &top)) {
                 world[widx(x, top, z)] = liq;
+                record_edit(x, top, z, liq);
                 placed = 1;
             }
         }
@@ -464,6 +469,7 @@ static void put_springs(int sx, int sz)
                     int x = sx + dx, z = sz + dz;
                     if (spring_ok(x, z, pass, &top)) {
                         world[widx(x, top, z)] = liq;
+                        record_edit(x, top, z, liq);
                         placed = 1;
                     }
                 }
@@ -2546,6 +2552,21 @@ static void key_place_or_use(void)
  * into the air below them, and spread sideways onto solid ground while
  * their distance from the source stays small (water 3 levels, lava 2).
  * Every new cell is logged: "wincraft: water flow x,y,z" (or lava). */
+/* A new liquid cell made by flow_tick (seam=0) or seam_flow (seam=1): the
+ * block, its flow level (after record_edit, which clears the level of a
+ * fresh edit) and the serial line. */
+static void flow_place(uint8_t b, int x, int y, int z, int lv, int seam)
+{
+    world[widx(x, y, z)] = b;
+    record_edit(x, y, z, b);
+    flow_lvl[widx(x, y, z)] = (uint8_t)lv;
+    serial_write(seam ? "wincraft: seam flow " : (b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow "));
+    if (seam) serial_write(b == WC_B_WATER ? "water " : "lava ");
+    serial_write_dec((uint64_t)x); serial_write(",");
+    serial_write_dec((uint64_t)y); serial_write(",");
+    serial_write_dec((uint64_t)z); serial_write("\n");
+}
+
 static void flow_tick(void)
 {
     int pcx = px >> 16, pcz = pz >> 16;
@@ -2570,13 +2591,7 @@ static void flow_tick(void)
                 if (below == WC_B_AIR) {
                     /* fall straight down; a falling cell keeps its level */
                     if (cell_hits_player(x, y - 1, z)) continue;
-                    world[widx(x, y - 1, z)] = b;
-                    flow_lvl[widx(x, y - 1, z)] = (uint8_t)lv;
-                    record_edit(x, y - 1, z, b);
-                    serial_write(b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow ");
-                    serial_write_dec((uint64_t)x); serial_write(",");
-                    serial_write_dec((uint64_t)(y - 1)); serial_write(",");
-                    serial_write_dec((uint64_t)z); serial_write("\n");
+                    flow_place(b, x, y - 1, z, lv, 0);
                     rebuild_faces_around(x, z);
                     light_update_at(x, z);
                     changes++;
@@ -2590,13 +2605,7 @@ static void flow_tick(void)
                     uint8_t under = world[widx(nx, y - 1, nz)];
                     if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
                     if (cell_hits_player(nx, y, nz)) continue;
-                    world[widx(nx, y, nz)] = b;
-                    flow_lvl[widx(nx, y, nz)] = (uint8_t)(lv + 1);
-                    record_edit(nx, y, nz, b);
-                    serial_write(b == WC_B_WATER ? "wincraft: water flow " : "wincraft: lava flow ");
-                    serial_write_dec((uint64_t)nx); serial_write(",");
-                    serial_write_dec((uint64_t)y); serial_write(",");
-                    serial_write_dec((uint64_t)nz); serial_write("\n");
+                    flow_place(b, nx, y, nz, lv + 1, 0);
                     rebuild_faces_around(nx, nz);
                     light_update_at(nx, nz);
                     changes++;
@@ -3534,6 +3543,69 @@ static void chunk_lists_move(int dx, int dz)
     }
 }
 
+/* Liquid flows from one strip to the other at the seam. Right after a
+ * slide, every water or lava cell of the new strip and of the 8 kept
+ * columns next to it runs a flow step with the rules of flow_tick (fall
+ * into air first, else spread on solid ground; water 3 levels, lava 2,
+ * never into the player). The sea and the cave lava generated in the new
+ * strip are sources like everywhere else, and the liquid kept at the old
+ * edge runs on into the new strip. Three passes let a cell cross the seam
+ * and still spread one step beyond it. The faces and the light of the band
+ * are rebuilt just after, with the chunks of the new strip. */
+static void seam_flow(int dx, int dz)
+{
+    int x0 = 1, x1 = WX - 2, z0 = 1, z1 = WZ - 2;
+    if (dx > 0) x0 = WX - SHIFT - 8;
+    else if (dx < 0) x1 = SHIFT + 8 - 1;
+    if (dz > 0) z0 = WZ - SHIFT - 8;
+    else if (dz < 0) z1 = SHIFT + 8 - 1;
+    static const int dxs[4] = { 1, -1, 0, 0 };
+    static const int dzs[4] = { 0, 0, 1, -1 };
+    int made = 0, mw = 0, ml = 0;
+    for (int pass = 0; pass < 3 && made < 96; pass++) {
+        int changes = 0;
+        for (int y = 1; y < WY - 1 && changes < 64; y++) {
+            for (int z = z0; z <= z1 && changes < 64; z++) {
+                for (int x = x0; x <= x1 && changes < 64; x++) {
+                    int idx = widx(x, y, z);
+                    uint8_t b = world[idx];
+                    if (b != WC_B_WATER && b != WC_B_LAVA) continue;
+                    int lv = flow_lvl[idx];
+                    int maxlv = (b == WC_B_WATER) ? 2 : 1;
+                    if (lv >= maxlv) continue;
+                    if (world[widx(x, y - 1, z)] == WC_B_AIR) {
+                        if (cell_hits_player(x, y - 1, z)) continue;
+                        flow_place(b, x, y - 1, z, lv, 1);
+                        changes++; made++;
+                        if (b == WC_B_WATER) mw++; else ml++;
+                        continue;   /* falls first, spreads sideways only when supported */
+                    }
+                    for (int d = 0; d < 4 && changes < 64; d++) {
+                        int nx = x + dxs[d], nz = z + dzs[d];
+                        if (nx < 1 || nx >= WX - 1 || nz < 1 || nz >= WZ - 1) continue;
+                        if (nx < x0 - 1 || nx > x1 + 1 || nz < z0 - 1 || nz > z1 + 1) continue;
+                        if (world[widx(nx, y, nz)] != WC_B_AIR) continue;
+                        uint8_t under = world[widx(nx, y - 1, nz)];
+                        if (under == WC_B_AIR || under == WC_B_WATER || under == WC_B_LAVA) continue;
+                        if (cell_hits_player(nx, y, nz)) continue;
+                        flow_place(b, nx, y, nz, lv + 1, 1);
+                        changes++; made++;
+                        if (b == WC_B_WATER) mw++; else ml++;
+                    }
+                }
+            }
+        }
+        if (!changes) break;
+    }
+    serial_write("wincraft: seam flow water=");
+    serial_write_dec((uint64_t)mw);
+    serial_write(" lava=");
+    serial_write_dec((uint64_t)ml);
+    serial_write(" org x="); serial_write_int(org_x);
+    serial_write(" z="); serial_write_int(org_z);
+    serial_write("\n");
+}
+
 /* Slide the window by dx or dz (+-SHIFT); the new strip is the prepared one
  * when ready, else it is generated at once from the seed. */
 static void window_slide(int dx, int dz)
@@ -3610,6 +3682,7 @@ static void window_slide(int dx, int dz)
         else gen_box(0, WX, s0, s1, world_seed, 0);
     }
     apply_edits_box(dx ? s0 : 0, dx ? s1 : WX, dz ? s0 : 0, dz ? s1 : WZ);
+    seam_flow(dx, dz);       /* water and lava run on across the seam */
     /* face lists follow the blocks; then the chunks of the new strip and the
      * chunk line that borders it on the inside are filled again */
     chunk_lists_move(dx, dz);
