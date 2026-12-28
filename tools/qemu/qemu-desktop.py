@@ -15160,7 +15160,7 @@ def run_shelltest_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"shelltest: if_elif ok", 30)
         mark, _ = wait_serial_after(mark, r"shelltest: ALL OK", 60)
         mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
-        # 0.1.659: interactive here-documents typed directly into /bin/sh.
+        # 0.1.660: interactive here-documents typed directly into /bin/sh.
         time.sleep(0.4)
         mon.type_text("sh\n")
         time.sleep(1.0)

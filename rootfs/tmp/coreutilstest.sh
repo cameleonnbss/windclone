@@ -96,7 +96,7 @@ if [ $? != 0 ]; then r=err; else r=ok; fi
 check dev_full "$r" err
 check dev_stat "$(stat /dev/null | grep -c 'character device')" 1
 
-# 0.1.659: per-mount stores, quota, underlying files kept, lazy umount.
+# 0.1.660: per-mount stores, quota, underlying files kept, lazy umount.
 mkdir -p /mnt/data
 printf 'under' > /mnt/data/under
 mount -t tmpfs none /mnt/data
