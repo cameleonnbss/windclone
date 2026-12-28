@@ -3,24 +3,33 @@
  *   crond [-n] [-f]
  *
  * A normal ring-3 program (no kernel or scheduler changes): once a minute it
- * reads the CMOS clock (wc_rtc), reloads /etc/crontab (parsed by
- * src/user/cron_core.h), runs matching jobs through /bin/sh -c and appends a
- * timestamped line per job to /var/log/cron.  @reboot jobs run when a valid
- * crontab is first loaded.  A missing or invalid crontab is logged once and
- * retried every minute, so `crontab FILE` can be installed while crond runs.
+ * reads the CMOS clock (wc_rtc), reloads /etc/crontab and the named crontabs
+ * in /etc/cron.d/NAME files (parsed by src/user/cron_core.h), runs matching jobs
+ * through /bin/sh -c and appends a timestamped line per job to /var/log/cron.
+ * @reboot jobs run once when a source is first loaded.  A missing or invalid
+ * crontab is logged once and retried every minute, so `crontab FILE` or a new
+ * /etc/cron.d file can be installed while crond runs.
+ *
+ * Named crontabs (0.1.672): every regular file in /etc/cron.d whose name
+ * matches cron_file_name_ok() ([A-Za-z0-9_-], no dot) is an independent
+ * crontab with its own CRON_TZ; the job and error lines carry its source
+ * label (cron.d/NAME), while /etc/crontab keeps the old unlabelled lines.
+ * Each reload rescans the directory, so added, changed and removed files are
+ * seen at the next minute without restarting crond.  Up to 8 files total
+ * (/etc/crontab included).
  *
  *   -n   dry-run: log what would run, do not execute commands
  *   -f   foreground (accepted; crond is always foreground in this system)
  *
  * It sleeps through wc_sleep until the next minute boundary and never blocks
  * the scheduler; each command is waited for before moving on to the next job
- * (jobs run sequentially).  NAME=VALUE lines of the crontab are exported in
- * the environment of each job (then unset).  An unescaped `%` in a command
+ * (jobs run sequentially).  NAME=VALUE lines of each crontab are exported in
+ * the environment of its jobs (then unset).  An unescaped `%` in a command
  * starts the stdin text, fed to the shell through /tmp/.cron-stdin.  Limits:
  * see src/user/cron_core.h (24 jobs, 16 environment variables, commands up
- * to 192 bytes, crontab up to 8 KiB).  CRON_TZ selects a fixed offset from
- * the CMOS clock (UTC, UTC+N, UTC-N, GMT variants; optional :MM) applied to
- * the date and weekday before matching; the log keeps the CMOS time.
+ * to 192 bytes, crontab up to 8 KiB per file); CRON_TZ selects a fixed offset
+ * from the CMOS clock (UTC, UTC+N, UTC-N, GMT variants; optional :MM) applied
+ * to the date and weekday before matching; the log keeps the CMOS time.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -28,12 +37,25 @@
 #include "cron_core.h"
 
 #define CRON_PATH      "/etc/crontab"
+#define CRON_DIR       "/etc/cron.d"
 #define CRON_LOGFILE   "/var/log/cron"
 #define CRON_FILE_MAX  8192
 #define CRON_LINE_BUF  512
+#define CRON_SRC_HIST  16
 
 static char cron_cfg[CRON_FILE_MAX + 1];
 static int log_warned = 0;
+static char last_err[CRON_ERR_MAX + 64];
+
+/* Currently loaded tables: slot 0 may be /etc/crontab (source ""), the
+ * following slots are /etc/cron.d files (source "cron.d/NAME"). */
+static struct cron_table cron_tabs[CRON_MAX_FILES];
+static char cron_srcs[CRON_MAX_FILES][CRON_SOURCE_MAX];
+static int cron_slot_count = 0;
+static char prev_srcs[CRON_SRC_HIST][CRON_SOURCE_MAX];
+static int prev_src_count = 0;
+static char boot_srcs[CRON_SRC_HIST][CRON_SOURCE_MAX];
+static int boot_src_count = 0;
 
 static void ca(char *dst, int cap, const char *src)
 {
@@ -114,6 +136,23 @@ static void cron_log(const char *line)
     wc_close(fd);
 }
 
+/* Log one error message once (deduplicated until the message changes). */
+static void report_err(const struct wc_rtc *t, const char *msg)
+{
+    if (cron_streq(msg, last_err))
+        return;
+    cron_copy(last_err, (int)sizeof last_err, msg);
+    char line[CRON_LINE_BUF];
+    line[0] = '\0';
+    cron_append_ts(line, (int)sizeof line, t);
+    ca(line, (int)sizeof line, msg);
+    ca(line, (int)sizeof line, "\n");
+    cron_log(line);
+    ut_err("crond: ");
+    ut_err(msg);
+    ut_err("\n");
+}
+
 /* Run one job command through /bin/sh -c.  When the crontab command had an
  * unescaped %, the stdin text was stored in cron_stdin: it is written to a
  * temporary file and the command runs inside a brace group redirected from
@@ -178,6 +217,10 @@ static void cron_run_job(const struct wc_rtc *t, const struct cron_table *tab,
     char line[CRON_LINE_BUF];
     line[0] = '\0';
     cron_append_ts(line, (int)sizeof line, t);
+    if (j->source[0] != '\0') {
+        ca(line, (int)sizeof line, j->source);
+        ca(line, (int)sizeof line, ": ");
+    }
     if (reboot)
         ca(line, (int)sizeof line, "@reboot ");
     ca(line, (int)sizeof line, "CMD ");
@@ -194,6 +237,66 @@ static void cron_run_job(const struct wc_rtc *t, const struct cron_table *tab,
     cron_log(line);
 }
 
+static int csrc_cmp(const char *a, const char *b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+static int csrc_in(char arr[][CRON_SOURCE_MAX], int n, const char *s)
+{
+    for (int i = 0; i < n; i++)
+        if (cron_streq(arr[i], s))
+            return 1;
+    return 0;
+}
+
+static void csrc_add(char arr[][CRON_SOURCE_MAX], int *n, const char *s)
+{
+    if (*n >= CRON_SRC_HIST || csrc_in(arr, *n, s))
+        return;
+    cron_copy(arr[*n], CRON_SOURCE_MAX, s);
+    (*n)++;
+}
+
+/* Read and parse one crontab file into cron_tabs[slot].  Returns 1 when the
+ * table is valid, 0 otherwise (errors logged once with the source label). */
+static int load_one(int slot, const char *path, const char *src,
+                    const struct wc_rtc *t)
+{
+    const char *label = src[0] != '\0' ? src : "crontab";
+    long n = ut_read_file(path, cron_cfg, CRON_FILE_MAX);
+    if (n < 0) {
+        if (src[0] == '\0')
+            report_err(t, "cannot read /etc/crontab");
+        return 0;
+    }
+    char msg[CRON_ERR_MAX + 64];
+    msg[0] = '\0';
+    if (n >= CRON_FILE_MAX) {
+        cron_copy(msg, (int)sizeof msg, label);
+        ca(msg, (int)sizeof msg, " larger than 8192 bytes");
+        report_err(t, msg);
+        return 0;
+    }
+    if (cron_parse_src(cron_cfg, (unsigned long)n, &cron_tabs[slot], src)
+            != 0) {
+        cron_copy(msg, (int)sizeof msg, label);
+        ca(msg, (int)sizeof msg, " line ");
+        ca_num(msg, (int)sizeof msg,
+               (unsigned long)cron_tabs[slot].err_line, 1);
+        ca(msg, (int)sizeof msg, ": ");
+        ca(msg, (int)sizeof msg, cron_tabs[slot].err);
+        report_err(t, msg);
+        return 0;
+    }
+    cron_copy(cron_srcs[slot], CRON_SOURCE_MAX, src);
+    return 1;
+}
+
 void _start(int argc, char **argv)
 {
     int dry_run = 0;
@@ -205,8 +308,9 @@ void _start(int argc, char **argv)
             /* foreground: the only mode this system runs */
         } else if (wc_streq(a, "-h") || wc_streq(a, "--help")) {
             wc_puts("usage: crond [-n] [-f]\n"
-                    "  reads /etc/crontab once a minute, runs jobs via /bin/sh -c\n"
-                    "  logs to /var/log/cron; -n logs without executing\n");
+                    "  reads /etc/crontab and /etc/cron.d/* once a minute,\n"
+                    "  runs jobs via /bin/sh -c, logs to /var/log/cron;\n"
+                    "  -n logs without executing\n");
             wc_exit(0);
         } else {
             ut_err("crond: invalid option '");
@@ -217,10 +321,6 @@ void _start(int argc, char **argv)
     }
 
     int last_key = -1;
-    int prev_ok = 0;
-    int reboot_done = 0;
-    char last_err[CRON_ERR_MAX + 48];
-    last_err[0] = '\0';
 
     for (;;) {
         struct wc_rtc t;
@@ -239,74 +339,123 @@ void _start(int argc, char **argv)
 
         if (key != last_key) {
             last_key = key;
-            char err[CRON_ERR_MAX + 48];
-            err[0] = '\0';
-            int ok = 0;
-            struct cron_table tab;
-            cron_init(&tab);
-            long n = ut_read_file(CRON_PATH, cron_cfg, CRON_FILE_MAX);
-            if (n < 0) {
-                ca(err, (int)sizeof err, "cannot read /etc/crontab");
-            } else if (n >= CRON_FILE_MAX) {
-                ca(err, (int)sizeof err, "crontab larger than 8192 bytes");
-            } else if (cron_parse(cron_cfg, (unsigned long)n, &tab) != 0) {
-                ca(err, (int)sizeof err, "crontab line ");
-                ca_num(err, (int)sizeof err, (unsigned long)tab.err_line, 1);
-                ca(err, (int)sizeof err, ": ");
-                ca(err, (int)sizeof err, tab.err);
-            } else {
-                ok = 1;
-            }
+            int nslots = 0;
 
-            if (ok) {
-                if (!prev_ok) {
+            /* /etc/crontab (unlabelled source) */
+            if (load_one(nslots, CRON_PATH, "", &t))
+                nslots++;
+
+            /* /etc/cron.d entries sorted by name, independent CRON_TZ per file */
+            char names[CRON_MAX_FILES][CRON_SOURCE_MAX];
+            int nn = 0;
+            struct wc_dirent de;
+            for (unsigned long i = 0; ; i++) {
+                if (wc_readdir(CRON_DIR, i, &de) != 0)
+                    break;
+                if (!cron_file_name_ok(de.name))
+                    continue;
+                if (nn < CRON_MAX_FILES) {
+                    int pos = nn;
+                    int dup = 0;
+                    for (int k = 0; k < nn; k++) {
+                        int c = csrc_cmp(de.name, names[k]);
+                        if (c == 0) {
+                            dup = 1;
+                            break;
+                        }
+                        if (c < 0) {
+                            pos = k;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        for (int k = nn; k > pos; k--)
+                            cron_copy(names[k], CRON_SOURCE_MAX, names[k - 1]);
+                        cron_copy(names[pos], CRON_SOURCE_MAX, de.name);
+                        nn++;
+                    }
+                }
+            }
+            for (int k = 0; k < nn; k++) {
+                if (nslots >= CRON_MAX_FILES) {
+                    report_err(&t, "too many cron.d files (8 files max)");
+                    break;
+                }
+                char path[sizeof CRON_DIR + CRON_SOURCE_MAX + 2];
+                char src[CRON_SOURCE_MAX];
+                path[0] = '\0';
+                ca(path, (int)sizeof path, CRON_DIR);
+                ca(path, (int)sizeof path, "/");
+                ca(path, (int)sizeof path, names[k]);
+                cron_copy(src, (int)sizeof src, "cron.d/");
+                ca(src, (int)sizeof src, names[k]);
+                if (load_one(nslots, path, src, &t))
+                    nslots++;
+            }
+            cron_slot_count = nslots;
+
+            /* Load transitions and @reboot (once per source name). */
+            for (int s = 0; s < cron_slot_count; s++) {
+                const char *src = cron_srcs[s];
+                const char *label = src[0] != '\0' ? src : "crontab";
+                if (!csrc_in(prev_srcs, prev_src_count, src)) {
                     char line[CRON_LINE_BUF];
                     line[0] = '\0';
                     cron_append_ts(line, (int)sizeof line, &t);
-                    ca(line, (int)sizeof line, "crontab loaded (");
-                    ca_num(line, (int)sizeof line, (unsigned long)tab.count, 1);
+                    ca(line, (int)sizeof line, label);
+                    ca(line, (int)sizeof line, " loaded (");
+                    ca_num(line, (int)sizeof line,
+                           (unsigned long)cron_tabs[s].count, 1);
                     ca(line, (int)sizeof line, " jobs)\n");
                     cron_log(line);
+                    csrc_add(prev_srcs, &prev_src_count, src);
                 }
-                prev_ok = 1;
-                last_err[0] = '\0';
-                if (!reboot_done) {
-                    reboot_done = 1;
-                    for (int j = 0; j < tab.count; j++) {
-                        if (cron_job_reboot(&tab.jobs[j]))
-                            cron_run_job(&t, &tab, &tab.jobs[j], 1, dry_run);
+                if (!csrc_in(boot_srcs, boot_src_count, src)) {
+                    csrc_add(boot_srcs, &boot_src_count, src);
+                    for (int j = 0; j < cron_tabs[s].count; j++) {
+                        if (cron_job_reboot(&cron_tabs[s].jobs[j]))
+                            cron_run_job(&t, &cron_tabs[s],
+                                         &cron_tabs[s].jobs[j], 1, dry_run);
                     }
                 }
+            }
+            /* Sources that vanished are no longer "currently loaded" (a later
+             * reappearance logs loaded again, without a second @reboot). */
+            int still = 0;
+            for (int p = 0; p < prev_src_count; p++) {
+                int alive = 0;
+                for (int s = 0; s < cron_slot_count; s++)
+                    if (cron_streq(cron_srcs[s], prev_srcs[p]))
+                        alive = 1;
+                if (alive) {
+                    if (still != p)
+                        cron_copy(prev_srcs[still], CRON_SOURCE_MAX,
+                                  prev_srcs[p]);
+                    still++;
+                }
+            }
+            prev_src_count = still;
+
+            for (int s = 0; s < cron_slot_count; s++) {
+                struct cron_table *tab = &cron_tabs[s];
+                if (tab->count == 0)
+                    continue;
                 int ey = year, emon = mon, eday = day;
                 int ehour = hour, emin = minute;
-                int off = cron_tz_offset(&tab);
+                int off = cron_tz_offset(tab);
                 if (off != 0)
                     cron_shift_minutes(year, mon, day, hour, minute, off,
                                        &ey, &emon, &eday, &ehour, &emin);
                 int wd = cron_weekday(eday, emon, ey);
                 if (wd < 0)
                     wd = 0;
-                for (int j = 0; j < tab.count; j++) {
-                    if (tab.jobs[j].reboot)
+                for (int j = 0; j < tab->count; j++) {
+                    if (tab->jobs[j].reboot)
                         continue;
-                    if (cron_job_match(&tab.jobs[j], emin, ehour, eday, emon,
-                                       wd))
-                        cron_run_job(&t, &tab, &tab.jobs[j], 0, dry_run);
+                    if (cron_job_match(&tab->jobs[j], emin, ehour, eday,
+                                       emon, wd))
+                        cron_run_job(&t, tab, &tab->jobs[j], 0, dry_run);
                 }
-            } else {
-                if (!cron_streq(err, last_err)) {
-                    char line[CRON_LINE_BUF];
-                    line[0] = '\0';
-                    cron_append_ts(line, (int)sizeof line, &t);
-                    ca(line, (int)sizeof line, err);
-                    ca(line, (int)sizeof line, "\n");
-                    cron_log(line);
-                    ut_err("crond: ");
-                    ut_err(err);
-                    ut_err("\n");
-                    ca(last_err, (int)sizeof last_err, err);
-                }
-                prev_ok = 0;
             }
         }
 

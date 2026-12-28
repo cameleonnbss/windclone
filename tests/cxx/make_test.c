@@ -1034,6 +1034,175 @@ static void test_order_only_and_cond_recipes(void)
           "nested conditional recipes in the else branch");
 }
 
+static void test_define_foreach_origin(void)
+{
+    struct make_db db;
+    char e[MK_VAL_MAX];
+
+    /* multi-line define: recursive body keeps newlines and tabs, := is fixed */
+    const char *mk =
+        "A = one\n"
+        "define MULTI\n"
+        "line1 $(A)\n"
+        "\tline2\n"
+        "endef\n"
+        "define GREET\n"
+        "hello\n"
+        "world\n"
+        "endef\n"
+        "define SIMPLE :=\n"
+        "[$(GREET)]\n"
+        "endef\n"
+        "A = ONE\n";
+    check(mk_parse(&db, mk, (unsigned long)strlen(mk)) == MAKE_OK,
+          "define fixture parses");
+    check(mk_expand(&db, "$(GREET)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "hello\nworld") == 0,
+          "define body joins lines with newlines");
+    check(mk_expand(&db, "$(MULTI)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "line1 ONE\n\tline2") == 0,
+          "recursive define expands lazily and keeps tabs");
+    check(mk_expand(&db, "$(SIMPLE)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "[hello\nworld]") == 0,
+          "define := expands at definition");
+
+    /* define ?=, += recursive and += immediate */
+    const char *mk2 =
+        "EXIST = keep\n"
+        "define EXIST ?=\n"
+        "new\n"
+        "endef\n"
+        "define FRESH ?=\n"
+        "added\n"
+        "endef\n"
+        "A = one\n"
+        "LIST = a\n"
+        "define LIST +=\n"
+        "b\n"
+        "c\n"
+        "endef\n"
+        "IMM := x\n"
+        "define IMM +=\n"
+        "$(A)\n"
+        "endef\n"
+        "A = two\n";
+    check(mk_parse(&db, mk2, (unsigned long)strlen(mk2)) == MAKE_OK,
+          "define operators parse");
+    check(mk_expand(&db, "$(EXIST)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "keep") == 0,
+          "define ?= keeps an existing variable");
+    check(mk_expand(&db, "$(FRESH)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "added") == 0,
+          "define ?= defines a missing variable");
+    check(mk_expand(&db, "$(LIST)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "a b\nc") == 0,
+          "define += appends to a recursive variable");
+    check(mk_expand(&db, "$(IMM)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "x one") == 0,
+          "define += on a simple variable expands immediately");
+
+    /* nested define, eval of a define body, inactive define skipped */
+    const char *mk3 =
+        "define OUTER\n"
+        "define INNER\n"
+        "inner $$(1)\n"
+        "endef\n"
+        "endef\n"
+        "$(eval $(OUTER))\n"
+        "ifeq (a,b)\n"
+        "define NOPE\n"
+        "x\n"
+        "endef\n"
+        "endif\n";
+    check(mk_parse(&db, mk3, (unsigned long)strlen(mk3)) == MAKE_OK,
+          "nested define and eval parse");
+    check(mk_expand(&db, "$(call INNER,ok)", e, (int)sizeof e, NULL, NULL,
+                    NULL, 0, 0) == MAKE_OK && strcmp(e, "inner ok") == 0,
+          "eval of a define body defines the inner template");
+    check(mk_expand(&db, "$(origin NOPE)", e, (int)sizeof e, NULL, NULL,
+                    NULL, 0, 0) == MAKE_OK && strcmp(e, "undefined") == 0,
+          "define inside a false branch is skipped");
+
+    /* define fast form: define NAME:= */
+    const char *mk4 =
+        "V = v\n"
+        "define FAST:=\n"
+        "[$(V)]\n"
+        "endef\n"
+        "V = changed\n";
+    check(mk_parse(&db, mk4, (unsigned long)strlen(mk4)) == MAKE_OK &&
+          mk_expand(&db, "$(FAST)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "[v]") == 0,
+          "define NAME:= without space is immediate");
+
+    /* define errors */
+    const char *bad1 = "define X\nbody\n";
+    check(mk_parse(&db, bad1, (unsigned long)strlen(bad1)) == MAKE_ERR_SYNTAX &&
+          strstr(db.err, "missing endef") != NULL,
+          "unterminated define rejected");
+    const char *bad2 = "endef\n";
+    check(mk_parse(&db, bad2, (unsigned long)strlen(bad2)) == MAKE_ERR_SYNTAX &&
+          strstr(db.err, "endef without define") != NULL,
+          "stray endef rejected");
+    const char *bad3 = "define X ??\nbody\nendef\n";
+    check(mk_parse(&db, bad3, (unsigned long)strlen(bad3)) == MAKE_ERR_SYNTAX &&
+          strstr(db.err, "bad define syntax") != NULL,
+          "bad define operator rejected");
+
+    /* foreach: joins results, restores the loop variable, empty list */
+    const char *mk5 =
+        "LIST = a b c\n"
+        "x = orig\n";
+    check(mk_parse(&db, mk5, (unsigned long)strlen(mk5)) == MAKE_OK,
+          "foreach fixture parses");
+    check(mk_expand(&db, "$(foreach x,$(LIST),<$(x)>)", e, (int)sizeof e,
+                    NULL, NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "<a> <b> <c>") == 0,
+          "foreach expands text per word and joins with spaces");
+    check(mk_expand(&db, "$(x)", e, (int)sizeof e, NULL, NULL, NULL, 0, 0)
+          == MAKE_OK && strcmp(e, "orig") == 0,
+          "foreach restores an existing variable");
+    check(mk_expand(&db, "$(foreach y,$(LIST),$(y))", e, (int)sizeof e,
+                    NULL, NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "a b c") == 0 &&
+          mk_expand(&db, "$(origin y)", e, (int)sizeof e, NULL, NULL, NULL,
+                    0, 0) == MAKE_OK && strcmp(e, "undefined") == 0,
+          "foreach removes a loop variable it created");
+    check(mk_expand(&db, "$(foreach z,,$(z)x)", e, (int)sizeof e, NULL, NULL,
+                    NULL, 0, 0) == MAKE_OK && strcmp(e, "") == 0,
+          "foreach over an empty list yields empty");
+    check(mk_expand(&db, "$(foreach x,$(LIST),$(foreach y,1 2,$(x)$(y)))",
+                    e, (int)sizeof e, NULL, NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "a1 a2 b1 b2 c1 c2") == 0,
+          "nested foreach");
+
+    /* origin and flavor */
+    check(mk_expand(&db, "$(origin LIST) $(origin NOPE) $(flavor LIST)", e,
+                    (int)sizeof e, NULL, NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "file undefined recursive") == 0,
+          "origin and flavor for variables");
+    check(mk_parse(&db, "S := v\n", 7) == MAKE_OK &&
+          mk_expand(&db, "$(flavor S) $(origin S)", e, (int)sizeof e, NULL,
+                    NULL, NULL, 0, 0) == MAKE_OK &&
+          strcmp(e, "simple file") == 0,
+          "flavor simple for := variables");
+
+    /* foreach + call + eval generate multi-line rules with recipes */
+    struct fake f;
+    fake_reset(&f);
+    const char *mk6 =
+        "define RULE\n"
+        "$(1):\n"
+        "\techo made $(1)\n"
+        "endef\n"
+        "$(foreach t,foo bar,$(eval $(call RULE,$(t))))\n"
+        "all: foo bar\n";
+    int r = run_text_host(mk6, "all", &f, NULL, &db);
+    check(r == MAKE_OK, "foreach+eval rule generation builds");
+    check(strcmp(f.log, "echo made foo;echo made bar;") == 0,
+          "generated rules have recipes and build in order");
+}
+
 static void test_grouped_targets(void)
 {
     struct fake f;
@@ -1181,6 +1350,7 @@ int main(void)
     test_include_and_wildcard();
     test_grouped_targets();
     test_call_and_eval();
+    test_define_foreach_origin();
     test_shell_function();
     test_order_only_and_cond_recipes();
     test_real_pattern_project();

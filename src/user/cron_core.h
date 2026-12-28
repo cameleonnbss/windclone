@@ -28,6 +28,13 @@
  * day/month/year over; the caller then matches and computes the weekday on
  * the shifted date.  An invalid CRON_TZ is a parse error.
  *
+ * Named crontabs (0.1.672): /etc/cron.d/NAME files are parsed into separate
+ * tables with cron_parse_src(); each job carries its source label (e.g.
+ * "cron.d/backup", empty for /etc/crontab) for the log and its own CRON_TZ
+ * offset, so each file has an independent timezone.  cron_file_name_ok()
+ * accepts only [A-Za-z0-9_-] names (no leading dot, no '~', no '.', max 31
+ * chars), like Vixie cron.
+ *
  * SPDX-License-Identifier: MIT
  */
 #ifndef WINDCLONE_CRON_CORE_H
@@ -41,6 +48,8 @@
 #define CRON_MAX_ENV        16
 #define CRON_ENV_NAME       32
 #define CRON_ENV_VAL        128
+#define CRON_SOURCE_MAX     40
+#define CRON_MAX_FILES      8
 
 struct cron_job {
     char minute[CRON_FIELD_MAX];
@@ -52,6 +61,8 @@ struct cron_job {
     char cron_stdin[CRON_CMD_MAX];
     int line;
     int reboot;
+    char source[CRON_SOURCE_MAX];
+    int tz_offset;
 };
 
 struct cron_env {
@@ -306,11 +317,30 @@ static inline int cron_job_reboot(const struct cron_job *j)
 }
 
 static inline int cron_tz_parse(const char *s, int *out_min);
+static inline int cron_tz_offset(const struct cron_table *t);
 
-/* Parse a whole crontab buffer.  Returns 0 on success, -1 on error (with
- * t->err_line and t->err set). */
-static inline int cron_parse(const char *text, unsigned long len,
-                             struct cron_table *t)
+/* Valid /etc/cron.d file name: non-empty, letters/digits/_/-, no dot. */
+static inline int cron_file_name_ok(const char *name)
+{
+    if (name == 0 || name[0] == '\0')
+        return 0;
+    int n = 0;
+    for (; name[n]; n++) {
+        char c = name[n];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return 0;
+        if (n >= CRON_SOURCE_MAX - 8)
+            return 0;
+    }
+    return 1;
+}
+
+/* Parse a crontab buffer and label its jobs with source ("" for the main
+ * /etc/crontab, "cron.d/NAME" for a named file).  Returns 0 on success, -1
+ * on error (with t->err_line and t->err set). */
+static inline int cron_parse_src(const char *text, unsigned long len,
+                                 struct cron_table *t, const char *source)
 {
     cron_init(t);
     unsigned long pos = 0;
@@ -417,6 +447,8 @@ static inline int cron_parse(const char *text, unsigned long len,
         struct cron_job *j = &t->jobs[t->count];
         j->line = line_no;
         j->reboot = 0;
+        j->tz_offset = 0;
+        cron_copy(j->source, (int)sizeof j->source, source ? source : "");
         j->command[0] = '\0';
         j->cron_stdin[0] = '\0';
         j->minute[0] = j->hour[0] = j->dom[0] = j->mon[0] = j->dow[0] = '\0';
@@ -578,7 +610,16 @@ static inline int cron_parse(const char *text, unsigned long len,
         j->cron_stdin[si] = '\0';
         t->count++;
     }
+    int off = cron_tz_offset(t);
+    for (int i = 0; i < t->count; i++)
+        t->jobs[i].tz_offset = off;
     return 0;
+}
+
+static inline int cron_parse(const char *text, unsigned long len,
+                             struct cron_table *t)
+{
+    return cron_parse_src(text, len, t, "");
 }
 
 /* Parse a fixed CRON_TZ value into minutes east of the reference clock.
