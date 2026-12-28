@@ -92,6 +92,44 @@ chk bzip_list_msg "$(printf '%s' "$msg" | grep -ci 'bzip2')" "1"
 "$TAR" -cJf "$TMP/x.xz" note.txt >/dev/null 2>&1
 chk xz_refused "$?" "2"
 
+# --- mtime restoration (0.1.699): tar -x restores the exact date with
+#     utimensat, -m/--touch keeps the extraction time, -p restores the exact
+#     mode with fchmod while the default is masked by umask ---
+OLD=1577934245
+printf 'dated\n' > "$SRC/dated.txt"
+chmod 640 "$SRC/dated.txt"
+touch -d "@$OLD" "$SRC/dated.txt"
+mkdir -p "$SRC/ddir"
+chmod 750 "$SRC/ddir"
+printf 'inner\n' > "$SRC/ddir/inner.txt"
+touch -d "@$OLD" "$SRC/ddir/inner.txt"
+touch -d "@$OLD" "$SRC/ddir"
+"$TAR" -cf "$TMP/dates.tar" dated.txt ddir
+chk dates_create_rc "$?" "0"
+mkdir -p "$TMP/outd"
+"$TAR" -xf "$TMP/dates.tar" -C "$TMP/outd"
+chk extract_mtime_exact "$(stat -c %Y "$TMP/outd/dated.txt")" "$OLD"
+chk extract_dir_mtime_exact "$(stat -c %Y "$TMP/outd/ddir")" "$OLD"
+chk extract_inner_mtime_exact "$(stat -c %Y "$TMP/outd/ddir/inner.txt")" "$OLD"
+mkdir -p "$TMP/outm"
+"$TAR" -xmf "$TMP/dates.tar" -C "$TMP/outm"
+t=$(stat -c %Y "$TMP/outm/dated.txt")
+if [ "$t" != "$OLD" ]; then r=now; else r=old; fi
+chk touch_flag_keeps_now "$r" now
+mkdir -p "$TMP/outm2"
+"$TAR" -x --touch -f "$TMP/dates.tar" -C "$TMP/outm2"
+t=$(stat -c %Y "$TMP/outm2/dated.txt")
+if [ "$t" != "$OLD" ]; then r=now; else r=old; fi
+chk touch_long_keeps_now "$r" now
+mkdir -p "$TMP/outp3" "$TMP/outp4"
+(umask 077; "$TAR" -xf "$TMP/dates.tar" -C "$TMP/outp3")
+(umask 077; "$TAR" -xpf "$TMP/dates.tar" -C "$TMP/outp4")
+chk umask_masks_file "$(stat -c %a "$TMP/outp3/dated.txt")" "600"
+chk umask_masks_dir "$(stat -c %a "$TMP/outp3/ddir")" "700"
+chk preserve_restores_file "$(stat -c %a "$TMP/outp4/dated.txt")" "640"
+chk preserve_restores_dir "$(stat -c %a "$TMP/outp4/ddir")" "750"
+chk preserve_keeps_mtime "$(stat -c %Y "$TMP/outp4/dated.txt")" "$OLD"
+
 # --- no temporary files left behind ---
 chk no_tmp_left "$(ls /tmp/.tar-*.tmp 2>/dev/null | wc -l | tr -d ' ')" "0"
 

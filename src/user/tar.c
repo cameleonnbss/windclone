@@ -19,14 +19,21 @@
  * et -J (bzip2/xz) sont refuses avec un message clair : le projet n'a ni
  * moteur bzip2 ni moteur xz.
  *
+ * Depuis 0.1.699 (issue #107) : l'extraction restaure la date de
+ * modification (et l'acces) avec utimensat ; -m/--touch (comme GNU tar) ne
+ * restaure pas les dates, et -p/--preserve-permissions restaure les bits de
+ * droits exacts avec fchmod sur le descripteur ouvert ; sans -p le umask
+ * masque le mode des fichiers et repertoires crees.  Les dates des
+ * repertoires sont appliquees apres leurs enfants (liste de 64 entrees).
+ *
  * Honest limits: ustar only (no pax/GNU longname extensions, so names up
  * to 255 bytes through the ustar prefix field), no bzip2/xz, no hardlink
  * creation (type '1' entries are skipped).  Extraction restores uid/gid
  * best-effort with wc_chown: root succeeds, an unprivileged caller keeps
- * the current owner (the VFS reserves chown to root).  mtime is stored in
- * the header but NOT restored: the kernel has no utime/utimensat syscall
- * yet (tracked by issue #107).  gzip archives are buffered in RAM (1 MiB
- * compressed, 1.25 MiB uncompressed) and hold one gzip member.
+ * the current owner (the VFS reserves chown to root).  Symlink dates are
+ * not restored (the kernel refuses WC_AT_SYMLINK_NOFOLLOW).  gzip archives
+ * are buffered in RAM (1 MiB compressed, 1.25 MiB uncompressed) and hold
+ * one gzip member.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -364,22 +371,70 @@ static int tar_list(long fd, int verbose)
     }
 }
 
-static int tar_extract(long fd, int verbose)
+#define TAR_PENDING_DIRS 64
+struct tar_pending_dir {
+    char path[TAR_PATH_MAX];
+    unsigned long long mtime;
+};
+static struct tar_pending_dir tar_pdir[TAR_PENDING_DIRS];
+static int tar_pdir_n;
+
+/* Restore the entry timestamp with utimensat (kernel resolution: seconds). */
+static int tar_set_times(const char *path, unsigned long long mtime)
+{
+    struct wc_timespec ts[2];
+    ts[0].tv_sec = (int64_t)mtime;
+    ts[0].tv_nsec = 0;
+    ts[1].tv_sec = (int64_t)mtime;
+    ts[1].tv_nsec = 0;
+    return (int)wc_utimensat(path, ts, 0);
+}
+
+static void tar_pending_dir(const char *path, unsigned long long mtime)
+{
+    if (tar_pdir_n >= TAR_PENDING_DIRS) {
+        (void)tar_set_times(path, mtime);
+        return;
+    }
+    int n = 0;
+    for (; path[n] != '\0' && n < TAR_PATH_MAX - 1; n++)
+        tar_pdir[tar_pdir_n].path[n] = path[n];
+    tar_pdir[tar_pdir_n].path[n] = '\0';
+    tar_pdir[tar_pdir_n].mtime = mtime;
+    tar_pdir_n++;
+}
+
+/* Apply directory dates after all children exist: creating a child updates
+ * its parent's mtime.  Last entries (deepest paths) first. */
+static void tar_pending_apply(void)
+{
+    for (int i = tar_pdir_n - 1; i >= 0; i--)
+        (void)tar_set_times(tar_pdir[i].path, tar_pdir[i].mtime);
+    tar_pdir_n = 0;
+}
+
+static int tar_extract(long fd, int verbose, int touch, int preserve)
 {
     char blk[TAR_BLOCK];
     struct tar_entry e;
+    unsigned long umask_bits = (unsigned long)wc_umask(-1) & 0777UL;
 
+    tar_pdir_n = 0;
     for (;;) {
         int rr = tar_read_block(fd, blk);
         if (rr < 0) {
             tar_err("read error", NULL);
             return -1;
         }
-        if (rr == 0)
+        if (rr == 0) {
+            tar_pending_apply();
             return 0;
+        }
         int pr = tar_parse_header(blk, &e);
-        if (pr == 1)
+        if (pr == 1) {
+            tar_pending_apply();
             return 0;
+        }
         if (pr < 0) {
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
@@ -400,9 +455,13 @@ static int tar_extract(long fd, int verbose)
             unsigned mode = e.mode & 0777u;
             if (mode == 0)
                 mode = 0755u;
+            if (!preserve)
+                mode &= ~umask_bits;
             (void)wc_chmod(safe, (long)mode);
             /* best-effort ownership restore: root succeeds, user keeps his */
             (void)wc_chown(safe, (long)e.uid, (long)e.gid);
+            if (!touch)
+                tar_pending_dir(safe, e.mtime);
             if (verbose) {
                 ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
                 ut_write_all(STDOUT_FILENO, "\n", 1);
@@ -451,12 +510,19 @@ static int tar_extract(long fd, int verbose)
                 }
                 left -= (unsigned long long)chunk;
             }
-            wc_close(out);
             unsigned mode = e.mode & 0777u;
             if (mode == 0)
                 mode = 0644u;
-            (void)wc_chmod(safe, (long)mode);
+            /* -p restores the archived bits on the open descriptor with
+             * fchmod; without -p the process umask masks the new file. */
+            if (preserve)
+                (void)wc_fchmod(out, (long)(mode & 0777u));
+            wc_close(out);
+            if (!preserve)
+                (void)wc_chmod(safe, (long)(mode & ~umask_bits));
             (void)wc_chown(safe, (long)e.uid, (long)e.gid);
+            if (!touch)
+                (void)tar_set_times(safe, e.mtime);
             if (verbose) {
                 ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
                 ut_write_all(STDOUT_FILENO, "\n", 1);
@@ -480,6 +546,8 @@ void _start(int argc, char **argv)
     int verbose = 0;
     int gzip = 0;
     int bzip = 0;               /* -j or -J: refused (no engine) */
+    int touch = 0;              /* -m/--touch: keep extraction date */
+    int preserve = 0;           /* -p: exact mode with fchmod */
     const char *archive = NULL;
     const char *cdir = NULL;
     int i = 1;
@@ -488,6 +556,17 @@ void _start(int argc, char **argv)
         if (wc_streq(argv[i], "--")) {
             i++;
             break;
+        }
+        if (wc_streq(argv[i], "--touch")) {
+            touch = 1;
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "--preserve-permissions") ||
+            wc_streq(argv[i], "--preserve")) {
+            preserve = 1;
+            i++;
+            continue;
         }
         const char *opt = argv[i];
         for (int k = 1; opt[k] != '\0'; k++) {
@@ -498,6 +577,10 @@ void _start(int argc, char **argv)
                 verbose = 1;
             } else if (c == 'z') {
                 gzip = 1;
+            } else if (c == 'm') {
+                touch = 1;
+            } else if (c == 'p') {
+                preserve = 1;
             } else if (c == 'j' || c == 'J') {
                 bzip = 1;
             } else if (c == 'f' || c == 'C') {
@@ -746,7 +829,8 @@ void _start(int argc, char **argv)
                 wc_exit(2);
             }
         }
-        ok = mode == 't' ? tar_list(fd, verbose) : tar_extract(fd, verbose);
+        ok = mode == 't' ? tar_list(fd, verbose)
+                         : tar_extract(fd, verbose, touch, preserve);
         if (fd != STDIN_FILENO)
             wc_close(fd);
         if (gzip)

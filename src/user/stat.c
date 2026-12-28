@@ -77,6 +77,9 @@ void _start(int argc, char **argv)
         else
             wc_puts("regular file");
         wc_puts("\n");
+        wc_puts("  Mtime: ");
+        wc_put_dec(STDOUT_FILENO, (unsigned long)st.mtime);
+        wc_puts("\n");
         if (link) {
             char target[UT_PATH_MAX];
             long n = wc_readlink(argv[i], target, sizeof target);

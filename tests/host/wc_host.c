@@ -42,26 +42,65 @@ static long host_open(const char *path, long flags)
     return open(path, f, 0644);
 }
 
+static void host_store_stat(const struct stat *st, struct wc_stat *out)
+{
+    memset(out, 0, sizeof *out);
+    out->size = (uint64_t)st->st_size;
+    out->mtime = (uint64_t)st->st_mtime;
+    out->atime = (uint64_t)st->st_atime;
+    out->ctime = (uint64_t)st->st_ctime;
+    out->mode = (uint32_t)st->st_mode;
+    out->uid = (uint32_t)st->st_uid;
+    out->gid = (uint32_t)st->st_gid;
+    if (S_ISDIR(st->st_mode))
+        out->type = WC_ENTRY_DIR;
+    else if (S_ISLNK(st->st_mode))
+        out->type = WC_ENTRY_LINK;
+    else
+        out->type = 0;
+}
+
 static long host_stat_common(const char *path, struct wc_stat *out, int follow)
 {
     struct stat st;
     int r = follow ? stat(path, &st) : lstat(path, &st);
     if (r < 0)
         return neg_errno();
-    memset(out, 0, sizeof *out);
-    out->size = (uint64_t)st.st_size;
-    out->mtime = (uint64_t)st.st_mtime;
-    out->atime = (uint64_t)st.st_atime;
-    out->ctime = (uint64_t)st.st_ctime;
-    out->mode = (uint32_t)st.st_mode;
-    out->uid = (uint32_t)st.st_uid;
-    out->gid = (uint32_t)st.st_gid;
-    if (S_ISDIR(st.st_mode))
-        out->type = WC_ENTRY_DIR;
-    else if (S_ISLNK(st.st_mode))
-        out->type = WC_ENTRY_LINK;
-    else
-        out->type = 0;
+    host_store_stat(&st, out);
+    return 0;
+}
+
+static long host_fd_stat(int fd, struct wc_stat *out)
+{
+    struct stat st;
+    if (fstat(fd, &st) < 0)
+        return neg_errno();
+    host_store_stat(&st, out);
+    return 0;
+}
+
+/* Convert wc_timespec[2] to timespec[2], refusing what the kernel refuses. */
+static long host_times(const struct wc_timespec *in, struct timespec ts[2],
+                       struct timespec **out)
+{
+    *out = NULL;
+    if (in == NULL)
+        return 0;
+    for (int i = 0; i < 2; i++) {
+        int64_t ns = in[i].tv_nsec;
+        if (in[i].tv_sec < 0)
+            return -EINVAL;
+        ts[i].tv_sec = (time_t)in[i].tv_sec;
+        if (ns == WC_UTIME_NOW)
+            ts[i].tv_nsec = UTIME_NOW;
+        else if (ns == WC_UTIME_OMIT)
+            ts[i].tv_nsec = UTIME_OMIT;
+        else if (ns < 0 || ns > 999999999)
+            return -EINVAL;
+        else
+            ts[i].tv_nsec = (long)ns;
+    }
+    *out = ts;
     return 0;
 }
 
@@ -197,8 +236,11 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
     case SYS_CHOWN:
         return chown((const char *)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
     case SYS_UMASK:
-        if ((unsigned long)a0 == ~0UL)
-            return umask(0);
+        if ((unsigned long)a0 == ~0UL) {
+            mode_t old = umask(0);
+            umask(old);
+            return (long)old;
+        }
         {
             mode_t old = umask((mode_t)a0 & 0777);
             return (long)old;
@@ -315,6 +357,36 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return truncate((const char *)a0, (off_t)a1) < 0 ? neg_errno() : 0;
     case SYS_LSEEK:
         return (long)lseek((int)a0, (off_t)a1, (int)a2);
+    case SYS_UTIMENSAT: {
+        struct timespec ts[2];
+        struct timespec *tp;
+        if (a2 != 0)
+            return -EINVAL;
+        long r = host_times((const struct wc_timespec *)a1, ts, &tp);
+        if (r < 0)
+            return r;
+        if (utimensat(AT_FDCWD, (const char *)a0, tp, 0) < 0)
+            return neg_errno();
+        return 0;
+    }
+    case SYS_FUTIMENS: {
+        struct timespec ts[2];
+        struct timespec *tp;
+        long r = host_times((const struct wc_timespec *)a1, ts, &tp);
+        if (r < 0)
+            return r;
+        if (futimens((int)a0, tp) < 0)
+            return neg_errno();
+        return 0;
+    }
+    case SYS_FCHMOD:
+        return fchmod((int)a0, (mode_t)a1) < 0 ? neg_errno() : 0;
+    case SYS_FCHOWN:
+        return fchown((int)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
+    case SYS_FTRUNCATE:
+        return ftruncate((int)a0, (off_t)a1) < 0 ? neg_errno() : 0;
+    case SYS_FSTAT:
+        return host_fd_stat((int)a0, (struct wc_stat *)a1);
     case SYS_SCHED_YIELD:
         return 0;
     case SYS_TICKS:
