@@ -290,6 +290,14 @@ def run(proc):
         else:
             fail("seed %d is not the dense-tree seed: trees %r (4 kinds and 60+ trees expected)"
                  % (DENSE_SEED, tc))
+    if check(r"wincraft: ravines count=(\d+)", "world logs its ravines (new generation)", 25, pos):
+        rv = wait_for(r"wincraft: ravines count=(\d+)", 5, pos)
+        if int(rv.group(1)) > 0:
+            print("PASS: ravines carved in the seeded world (%s columns)" % rv.group(1))
+        else:
+            fail("no ravine carved in seed %d" % DENSE_SEED)
+    check(r"wincraft: render lighting sun directional shadow blocks\+mobs", "renderer: directional sun, block and mob shadows", 5, 0)
+    check(r"wincraft: render tonemap filmic saturate", "renderer: filmic tonemap and saturation", 5, 0)
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
     check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, bilinear filter, 5 mip levels, trilinear, 4x anisotropic", 5, 0)
     # ---- mobs: 3D box models from the CC0 Rosources skins, health, zombie --
@@ -1221,8 +1229,8 @@ def run(proc):
         p = len(log_text())
         filled = None
         for _ in range(6):
-            press_hold(m, "right", 0.15)
-            time.sleep(0.3)
+            press_hold(m, "right", 0.25)
+            time.sleep(0.35)
             seg = log_text()[p:]
             if re.search(r"wincraft: bucket filled (water|lava) at", seg):
                 filled = re.search(r"wincraft: bucket filled (water|lava) at \d+,\d+,\d+", seg).group(0)

@@ -82,6 +82,7 @@ static inline int is_liquid(int b)
 static inline int face_transparent(int nb, int blk)
 {
     if (nb == WC_B_AIR) return 1;
+    if (nb == WC_B_GLASS) return blk != WC_B_GLASS;   /* see through a glass pane */
     if (wc_partial(nb)) return 1;     /* partial shapes never hide a full face */
     if (nb == blk) return 0;          /* one shell of faces per canopy / liquid body */
     if (is_plant(nb)) return 1;
@@ -171,9 +172,9 @@ static void fill_chunk(int cx, int cz)
                 if (is_plant(blk) || (!bdef[blk].solid && blk != WC_B_WATER && blk != WC_B_LAVA)) {
                     /* tall grass, flower: two crossed cut-out quads (torches
                      * took the billboard branch above) */
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (6u << 12) | ((uint32_t)blk << 15);
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (7u << 12) | ((uint32_t)blk << 15);
                     if (y < ymin) ymin = y;
                     if (y > ymax) ymax = y;
@@ -182,32 +183,32 @@ static void fill_chunk(int cx, int cz)
                 int lit = (blk == WC_B_LAVA || blk == WC_B_TORCH);
                 if ((lit || y + 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y + 1 >= WY || face_transparent(world[widx(x, y + 1, z)], blk))) {
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (2u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y - 1 >= top10[lz + 1][lx + 1] - 3) &&
                     (y == 0 || face_transparent(world[widx(x, y - 1, z)], blk))) {
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (3u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx + 2] - 3) &&
                     x + 1 < WX && face_transparent(world[widx(x + 1, y, z)], blk)) {
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (0u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 1][lx] - 3) &&
                     x > 0 && face_transparent(world[widx(x - 1, y, z)], blk)) {
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (1u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz + 2][lx + 1] - 3) &&
                     z + 1 < WZ && face_transparent(world[widx(x, y, z + 1)], blk)) {
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (4u << 12) | ((uint32_t)blk << 15);
                 }
                 if ((lit || y >= top10[lz][lx + 1] - 3) &&
                     z > 0 && face_transparent(world[widx(x, y, z - 1)], blk)) {
-                    if (is_liquid(blk)) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
+                    if (is_liquid(blk) || blk == WC_B_GLASS) { if (tn < TFACES_PER_CHUNK) chunk_tfaces[ci][tn++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15); }
                     else if (n < FACES_PER_CHUNK) chunk_faces[ci][n++] = (uint32_t)lx | ((uint32_t)lz << 3) | ((uint32_t)y << 6) | (5u << 12) | ((uint32_t)blk << 15);
                 }
                 if (y < ymin) ymin = y;
@@ -471,6 +472,10 @@ static void rcp8_init(void)
 static int r_m, r_cut, r_small, r_fast;   /* r_small: 16x16 sprite; r_fast: fast filter tier */
 static fix r_fogstart, r_fogk;
 static int r_fog_on, r_fr, r_fg, r_fb;
+/* lot 0.1.707: per-face colour tint (biome greens), water sky reflection
+ * weight and colour (0..256) */
+static int r_tint_r = 256, r_tint_g = 256, r_tint_b = 256;
+static int r_refl, r_rl_r, r_rl_g, r_rl_b;
 
 
 static void raster_tri(struct svert a, struct svert b, struct svert c)
@@ -558,6 +563,8 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
         uint32_t *frow = &view_fb[row];
         int fog_on = r_fog_on, fogst = r_fogstart >> 8, fogk = r_fogk >> 8;
         int rm = r_m, rcut = r_cut, rblend = r_blend;
+        int rt_r = r_tint_r, rt_g = r_tint_g, rt_b = r_tint_b, rrefl = r_refl;
+        int rl_r = r_rl_r, rl_g = r_rl_g, rl_b = r_rl_b;
         int32_t stu = du32 < 0 ? -du32 : du32, stv = dv32 < 0 ? -dv32 : dv32;
         int32_t tstep = (stu > stv ? stu : stv) >> 8;   /* texture step, per pixel */
         int rtl = r_tile;
@@ -670,12 +677,24 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
                     int r = (int)(((tc >> 16) & 255) * rm) >> 8;
                     int g = (int)(((tc >> 8) & 255) * rm) >> 8;
                     int b = (int)((tc & 255) * rm) >> 8;
+                    if (rt_r != 256 || rt_g != 256 || rt_b != 256) {
+                        r = (r * rt_r) >> 8; if (r > 255) r = 255;
+                        g = (g * rt_g) >> 8; if (g > 255) g = 255;
+                        b = (b * rt_b) >> 8; if (b > 255) b = 255;
+                    }
                     if (fog_on && zq8 > fogst) {
                         int f = (int)(((int64_t)(zq8 - fogst) * fogk) >> 8);
                         if (f > 256) f = 256;
                         r += ((r_fr - r) * f) >> 8;
                         g += ((r_fg - g) * f) >> 8;
                         b += ((r_fb - b) * f) >> 8;
+                    }
+                    if (rrefl) {
+                        /* water reflection: sky and horizon colour mixed in
+                         * by the grazing weight of the face (Fresnel-like) */
+                        r += ((rl_r - r) * rrefl) >> 8;
+                        g += ((rl_g - g) * rrefl) >> 8;
+                        b += ((rl_b - b) * rrefl) >> 8;
                     }
                     if (rblend) {
                         /* water / lava pass: blend over what is already
@@ -703,7 +722,27 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
     }
 }
 
-/* Brightness multiplier of a face: direction, day light, per-block variation. */
+/* 1 if a solid block lies between the cell (x,y,z) and the sun: block shadow
+ * cast on the faces behind it (lot 0.1.707). Half-block steps along the sun
+ * vector, up to 14 blocks; glass lets the sun through. */
+static int sun_occluded(int x, int y, int z)
+{
+    if (sun_dy <= 0) return 0;
+    fix ox = (fix)((x << 16) + 32768), oy = (fix)((y << 16) + 32768), oz = (fix)((z << 16) + 32768);
+    fix sx = sun_dx >> 1, sy = sun_dy >> 1, sz = sun_dz >> 1;
+    for (int i = 0; i < 28; i++) {
+        ox += sx; oy += sy; oz += sz;
+        int bx = ox >> 16, by = oy >> 16, bz = oz >> 16;
+        if (by >= WY) return 0;
+        if (by < 0 || bx < 0 || bx >= WX || bz < 0 || bz >= WZ) continue;
+        uint8_t b = world[widx(bx, by, bz)];
+        if (b != WC_B_AIR && b != WC_B_GLASS && bdef[b].solid) return 1;
+    }
+    return 0;
+}
+
+/* Brightness multiplier of a face: direction, day light, per-block variation,
+ * directional sun and block shadows. */
 static int face_shade(int dir, int blk, int x, int y, int z)
 {
     static const int dirshade[8] = { 153, 153, 256, 128, 204, 204, 232, 232 }; /* +X -X +Y -Y +Z -Z diagonals */
@@ -720,6 +759,21 @@ static int face_shade(int dir, int blk, int x, int y, int z)
         m = (dirshade[dir] * light) >> 8;
         uint32_t h = hash_u32((uint32_t)x, (uint32_t)y + (uint32_t)(z << 8), (uint32_t)z, 0x9E3779B9u);
         m = (m * (228 + (int)(h & 27))) >> 8;      /* +-6% per block, stays <= 255 */
+        int dayf = (int)(day_light >> 16);
+        if (dir < 6 && sun_dy > 0 && dayf > 40) {
+            int64_t dot = (int64_t)doff[dir][0] * sun_dx + (int64_t)doff[dir][1] * sun_dy +
+                          (int64_t)doff[dir][2] * sun_dz;     /* facing the sun > 0, Q16 */
+            int occ = sun_occluded(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2]);
+            if (occ) m = (m * 150) >> 8;                     /* block shadow */
+            if (dot > 0) {
+                int warm = (int)((dot * (occ ? 24 : 84)) >> 16);
+                m += (m * warm) >> 8;                        /* sunlit face brighter */
+            } else {
+                m = (m * 224) >> 8;                          /* facing away: cooler */
+            }
+        }
+        if (m > 255) m = 255;
+        if (m < 8) m = 8;
     }
     return m;
 }
@@ -759,8 +813,30 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     r_tile = tile;
     r_small = 0;
     r_m = face_shade(dir, blk, bx, by, bz);
-    r_cut = (is_plant(blk) || tile == T_LEAVES) ? 1 : 0;
+    r_cut = (is_plant(blk) || tile == T_LEAVES || tile == T_GLASS) ? 1 : 0;
     r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
+    if (tile == T_GRASS_TOP || tile == T_LEAVES || tile == T_BIRCH_LEAVES ||
+        tile == T_SPRUCE_LEAVES || tile == T_ACACIA_LEAVES) {
+        /* biome colour: lush forest greens, dry desert grass, pale snow */
+        int bi = (bx >= 0 && bx < WX && bz >= 0 && bz < WZ) ? biome_map[bz * WX + bx] : WC_BIOME_PLAINS;
+        if (bi == WC_BIOME_FOREST) { r_tint_r = 216; r_tint_g = 250; r_tint_b = 206; }
+        else if (bi == WC_BIOME_DESERT) { r_tint_r = 300; r_tint_g = 276; r_tint_b = 170; }
+        else if (bi == WC_BIOME_SNOW) { r_tint_r = 224; r_tint_g = 236; r_tint_b = 246; }
+        else if (bi == WC_BIOME_BEACH) { r_tint_r = 268; r_tint_g = 268; r_tint_b = 200; }
+        else if (bi == WC_BIOME_OCEAN) { r_tint_r = 204; r_tint_g = 240; r_tint_b = 216; }
+    }
+    if (blk == WC_B_WATER) {
+        /* reflection weight from the grazing angle: top faces seen from near
+         * the horizon mirror the sky, side faces reflect a little */
+        if (dir == 2) {
+            fix sp = cam_fy < 0 ? -cam_fy : cam_fy;
+            r_refl = 256 - (int)(sp >> 8);
+            if (r_refl < 40) r_refl = 40;
+            if (r_refl > 216) r_refl = 216;
+        } else r_refl = 32;
+    }
 
     struct cpoly in[4];
     for (int k = 0; k < 4; k++) {
@@ -867,6 +943,9 @@ static void draw_torch(int bx, int by, int bz, int kind, const uint32_t *tex)
     r_cut = 1;
     r_small = 1;
     r_fog_on = 0;
+    r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
     fix cxp = (fix)((bx << 16) + 32768), cyp = (fix)(by << 16), czp = (fix)((bz << 16) + 32768);
     fix upx = 0, upy = 0, upz = 0;                /* base centre -> top centre */
     if (kind == 0) {
@@ -941,6 +1020,8 @@ static void draw_door(int bx, int by, int bz, int kind)
     r_small = 0;
     r_fog_on = 1;
     r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
     const fix INS = FQ / 16;                      /* 1/16 block margin */
     fix x0 = (fix)(bx << 16), y0 = (fix)(by << 16), z0 = (fix)(bz << 16);
     /* slab mid-plane segment, in 1/16 block units from the cell origin:
@@ -1015,6 +1096,8 @@ static void draw_box_face(int bx, int by, int bz, int x0, int y0, int z0,
     r_cut = 0;
     r_fog_on = 1;
     r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
     const fix INS = FQ / 16;
     fix xs[2], ys[2], zs[2];
     xs[0] = (fix)(bx << 16) + (fix)x0 * INS; xs[1] = (fix)(bx << 16) + (fix)x1 * INS;
@@ -1146,6 +1229,8 @@ static void draw_selection_box(void)
     r_small = 1;
     r_fog_on = 0;
     r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
     for (int dir = 0; dir < 6; dir++) {
         struct cpoly in[4];
         for (int k = 0; k < 4; k++) {
@@ -1272,9 +1357,53 @@ static void draw_mob_box(const uint32_t *tex, fix mx, fix my, fix mz,
         r_small = 1;                   /* 16x16 face tile */
         r_fog_on = 1;
         r_blend = 0;
+        r_refl = 0;
+        r_tint_r = r_tint_g = r_tint_b = 256;
         r_tile = 0;
         raster_poly(in);
     }
+}
+
+/* Entity shadow: dark translucent quad on the ground under a mob, shifted
+ * away from the sun by the height over the sun elevation (lot 0.1.707).
+ * Drawn with the blended pass (view_lzb) over the ground, z-tested. */
+static uint32_t shadow_tex[256];
+static void draw_mob_shadow(struct mob *m)
+{
+    if (sun_dy <= 6000) return;
+    fix h = mobdefs[m->type].height_q;
+    int64_t den = sun_dy > 8000 ? sun_dy : 8000;
+    fix offx = (fix)(-((int64_t)sun_dx * (h >> 1)) / den);
+    fix offz = (fix)(-((int64_t)sun_dz * (h >> 1)) / den);
+    if (offx > 2 * FQ) offx = 2 * FQ;
+    if (offx < -2 * FQ) offx = -2 * FQ;
+    if (offz > 2 * FQ) offz = 2 * FQ;
+    if (offz < -2 * FQ) offz = -2 * FQ;
+    fix cx = m->x + offx, cz = m->z + offz;
+    fix top = (fix)((m->y >> 16) << 16) + 6144;
+    if (top > m->y + 16384) top = m->y + 6144;
+    fix hw = 23000 + (h >> 4);
+    r_tex = shadow_tex;
+    r_small = 1;
+    r_cut = 0;
+    r_m = 0;
+    r_blend = 108;
+    r_fog_on = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
+    r_tile = 0;
+    fix cwx[4] = { cx - hw, cx - hw, cx + hw, cx + hw };
+    fix cwz[4] = { cz - hw, cz + hw, cz + hw, cz - hw };
+    struct cpoly in[4];
+    for (int k = 0; k < 4; k++) {
+        fix wx = cwx[k] - cam_ox, wy = top - cam_oy, wz = cwz[k] - cam_oz;
+        in[k].x = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        in[k].y = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        in[k].z = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        in[k].u = 0;
+        in[k].v = 0;
+    }
+    raster_poly(in);
 }
 
 static void draw_mob_model(struct mob *m)
@@ -1314,6 +1443,8 @@ static void draw_arm_view(void)
     r_small = 1;
     r_fog_on = 0;
     r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
     r_tile = 0;
     for (int face = 0; face < 2; face++) {
         fix px[4], py[4], pz[4], uu[4], vv[4];
@@ -1345,6 +1476,35 @@ static void draw_arm_view(void)
     }
 }
 
+/* Filmic tonemap + saturation (lot 0.1.707): a gentle S-curve LUT lifts the
+ * contrast of the 8-bit render and the chroma is boosted by ~17%, so the
+ * picture is richer without clipping the highlights. */
+static uint8_t tm_lut[256];
+static int tm_ready;
+static void tonemap_init(void)
+{
+    for (int i = 0; i < 256; i++) {
+        int s = (int)(((int64_t)i * i * (3 * 255 - 2 * i)) / (255 * 255));
+        int v = ((i * 170 + s * 86) >> 8) + 8;
+        if (v < 0) v = 0;
+        if (v > 255) v = 255;
+        tm_lut[i] = (uint8_t)v;
+    }
+    tm_ready = 1;
+}
+static inline uint32_t tone_px(uint32_t c)
+{
+    int r = (int)((c >> 16) & 255), g = (int)((c >> 8) & 255), b = (int)(c & 255);
+    int l = (r * 77 + g * 150 + b * 29) >> 8;
+    r = l + (((r - l) * 300) >> 8);
+    g = l + (((g - l) * 300) >> 8);
+    b = l + (((b - l) * 300) >> 8);
+    if (r < 0) r = 0; else if (r > 255) r = 255;
+    if (g < 0) g = 0; else if (g > 255) g = 255;
+    if (b < 0) b = 0; else if (b > 255) b = 255;
+    return ((uint32_t)tm_lut[r] << 16) | ((uint32_t)tm_lut[g] << 8) | (uint32_t)tm_lut[b];
+}
+
 /* Panorama camera (title screen): the world seen from a slowly turning point. */
 static int pano_mode;
 static fix pano_x, pano_y, pano_z;
@@ -1366,9 +1526,11 @@ static void render_world(int ww, int wh)
     if (oh > MAX_OH) oh = MAX_OH;
     int ssaa = aa_ssaa;
     int half = aa_half && !ssaa;   /* auto fallback tier: half-res, upscaled 2x */
+    int ssf = ssaa ? (aa_ssf >= 3 ? 3 : 2) : 0;   /* supersampling factor: 2x or 3x */
+    if (ssf > 2 && (ow * ssf > MAX_RW || oh * ssf > MAX_RH)) ssf = 2;
     r_fast = !ssaa;                /* full trilinear + 4x aniso with SSAA, fast tier otherwise */
-    int rw = ssaa ? ow * 2 : half ? (ow + 1) / 2 : ow;
-    int rh = ssaa ? oh * 2 : half ? (oh + 1) / 2 : oh;
+    int rw = ssf ? ow * ssf : half ? (ow + 1) / 2 : ow;
+    int rh = ssf ? oh * ssf : half ? (oh + 1) / 2 : oh;
     if (rw > MAX_RW) { rw = ow = MAX_RW / 2; }
     if (rh > MAX_RH) { rh = oh = MAX_RH / 2; }
     view_w = ow; view_h = oh;
@@ -1419,6 +1581,10 @@ static void render_world(int ww, int wh)
     r_fogstart = fogstart;
     r_fogk = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
     r_fr = (int)(horizon_r >> 16); r_fg = (int)(horizon_g >> 16); r_fb = (int)(horizon_b >> 16);
+    /* water reflection colour: sky zenith blended with the horizon */
+    r_rl_r = ((int)(sky_r >> 16) + (int)(horizon_r >> 16)) / 2;
+    r_rl_g = ((int)(sky_g >> 16) + (int)(horizon_g >> 16)) / 2;
+    r_rl_b = ((int)(sky_b >> 16) + (int)(horizon_b >> 16)) / 2;
 
     /* --- sky: gradient, sun, moon, stars, clouds (coarse tiles) ----------- */
     fix denom = fmul(aspect, tanh);
@@ -1569,7 +1735,7 @@ static void render_world(int ww, int wh)
      * from the far one to the near one. Faces between two cells of the same
      * liquid do not exist (face_transparent). */
     {
-        enum { MAX_TF = 1536, WATER_ALPHA = 170, LAVA_ALPHA = 232 };
+        enum { MAX_TF = 1536, WATER_ALPHA = 140, GLASS_ALPHA = 168, LAVA_ALPHA = 232 };
         static int16_t tf_x0[MAX_TF], tf_z0[MAX_TF];
         static int32_t tf_d[MAX_TF];
         static uint32_t tf_f[MAX_TF];
@@ -1600,7 +1766,7 @@ static void render_world(int ww, int wh)
         for (int k = 0; k < ntf; k++) {
             uint32_t f = tf_f[k];
             int blk = (int)((f >> 15) & 255);
-            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : LAVA_ALPHA;
+            r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : (blk == WC_B_GLASS) ? GLASS_ALPHA : LAVA_ALPHA;
             draw_face(tf_x0[k] + (int)(f & 7), (int)((f >> 6) & 63), tf_z0[k] + (int)((f >> 3) & 7),
                       (int)((f >> 12) & 7), blk);
             r_blend = 0;
@@ -1636,6 +1802,7 @@ static void render_world(int ww, int wh)
             fix camz = fmul(vx, cam_fx) + fmul(vy, cam_fy) + fmul(vz, cam_fz);
             if (camz < 1 * FQ) continue;
             if (camz > max_t) continue;
+            draw_mob_shadow(m);
             draw_mob_model(m);
         }
         draw_arm_view();
@@ -1661,20 +1828,26 @@ static void render_world(int ww, int wh)
         }
     }
     if (ssaa) {
-        /* 2x supersampling resolve: box average of the 2x2 internal samples
-         * (view_fb is rw x rh = 2*ow x 2*oh). No post filter is needed: the
-         * geometry, textures and cut-out edges were already sampled at the
-         * 2x grid. */
+        /* Supersampling resolve: box average of the ssf x ssf internal samples
+         * (view_fb is rw x rh = ssf*ow x ssf*oh). 2x by default, 3x with
+         * /aa ssaa3 when the window fits (lot 0.1.707); no post filter is
+         * needed: geometry, textures and cut-out edges were sampled on the
+         * supersampled grid. */
+        int div = ssf * ssf;
         for (int y = 0; y < oh; y++) {
-            const uint32_t *r0 = &view_fb[(2 * y) * rw];
-            const uint32_t *r1 = &view_fb[(2 * y + 1) * rw];
             uint32_t *d = &view_out[y * ow];
             for (int x = 0; x < ow; x++) {
-                uint32_t a = r0[2 * x], b = r0[2 * x + 1];
-                uint32_t c = r1[2 * x], e = r1[2 * x + 1];
-                int rr = (((int)((a >> 16) & 255) + (int)((b >> 16) & 255) + (int)((c >> 16) & 255) + (int)((e >> 16) & 255)) + 2) >> 2;
-                int gg = (((int)((a >> 8) & 255) + (int)((b >> 8) & 255) + (int)((c >> 8) & 255) + (int)((e >> 8) & 255)) + 2) >> 2;
-                int bb = (((int)(a & 255) + (int)(b & 255) + (int)(c & 255) + (int)(e & 255)) + 2) >> 2;
+                int rr = 0, gg = 0, bb = 0;
+                for (int j = 0; j < ssf; j++) {
+                    const uint32_t *rp = &view_fb[(ssf * y + j) * rw];
+                    for (int i = 0; i < ssf; i++) {
+                        uint32_t a = rp[ssf * x + i];
+                        rr += (int)((a >> 16) & 255);
+                        gg += (int)((a >> 8) & 255);
+                        bb += (int)(a & 255);
+                    }
+                }
+                rr = (rr + div / 2) / div; gg = (gg + div / 2) / div; bb = (bb + div / 2) / div;
                 d[x] = ((uint32_t)rr << 16) | ((uint32_t)gg << 8) | (uint32_t)bb;
             }
         }
@@ -1727,6 +1900,12 @@ static void render_world(int ww, int wh)
                 } else d[x] = c;
             }
         }
+    }
+    /* filmic tonemap + saturation pass on the output frame */
+    if (!tm_ready) tonemap_init();
+    {
+        int np = ow * oh;
+        for (int i = 0; i < np; i++) view_out[i] = tone_px(view_out[i]);
     }
     view_valid = 1;
     r_fast = 0;

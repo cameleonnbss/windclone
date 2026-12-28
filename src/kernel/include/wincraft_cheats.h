@@ -7,7 +7,7 @@
  *   /seed [n]                    /god
  *   /fly                         /gamemode creative|survival
  *   /mob <name> [dist]           /kill
- *   /aa auto|fxaa|ssaa           /liquid water|lava col|row <n>
+ *   /aa auto|fxaa|ssaa|ssaa3     /liquid water|lava col|row <n>
  *   /help                        (springs along a column or row of the window)
  *
  * No allocation, no libc. SPDX-License-Identifier: MIT
@@ -264,6 +264,8 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         if (t1[0] == 'a' && t1[1] == 'u' && t1[2] == 't' && t1[3] == 'o' && t1[4] == 0) out->a = 0;
         else if (t1[0] == 'f' && t1[1] == 'x' && t1[2] == 'a' && t1[3] == 'a' && t1[4] == 0) out->a = 1;
         else if (t1[0] == 's' && t1[1] == 's' && t1[2] == 'a' && t1[3] == 'a' && t1[4] == 0) out->a = 2;
+        else if (t1[0] == 's' && t1[1] == 's' && t1[2] == 'a' && t1[3] == 'a' &&
+                 t1[4] == '3' && t1[5] == 0) out->a = 3;
         else return 2;
         return 0;
     }

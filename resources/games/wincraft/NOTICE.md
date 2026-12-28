@@ -196,3 +196,13 @@ blanche ambientCG (Fabric087, CC0) teintee ; icones des seaux = dessin
   `tools/assets/mkwctex.py` -> `src/kernel/ui/games/wctex_data.h`.
   La torche (4 images) et les 7 icones d'objets restent 16x16.
 - Aucun fichier de Mojang, aucune texture ou code proprietaire.
+
+## Lot 0.1.720 : cinq tuiles 64x64 ambientCG en plus
+
+- `hires/bedrock.png` : **Rock023**, ambientCG (https://ambientcg.com),
+  CC0 1.0 (`LICENCE-ambientCG.txt`).
+- `hires/log_oak_top.png`, `log_birch_top.png`, `log_spruce_top.png`,
+  `log_acacia_top.png` : **Wood066**, ambientCG, CC0 1.0.
+  Provenance dans `hires/SOURCES.txt`, generation par
+  `tools/assets/mkwchires.py`, cuisson dans `wctex_data.h`.
+- Aucun fichier de Mojang, aucune texture ou code proprietaire.

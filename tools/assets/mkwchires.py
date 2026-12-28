@@ -40,6 +40,11 @@ NATURAL = {
     "snow": ("Snow010A", (240, 244, 248)),
     "ice": ("Ice003", (150, 180, 220)),
     "wool_colored_white": ("Fabric087", (236, 236, 236)),
+    "bedrock": ("Rock023", (54, 54, 58)),
+    "log_oak_top": ("Wood066", (150, 118, 78)),
+    "log_birch_top": ("Wood066", (205, 190, 150)),
+    "log_spruce_top": ("Wood066", (96, 74, 48)),
+    "log_acacia_top": ("Wood066", (150, 90, 62)),
 }
 
 # tiles composed from two materials (same CC0 pack)
@@ -62,7 +67,9 @@ def fetch_color(asset, cache):
         if not os.path.exists(zip_path):
             url = "https://ambientcg.com/get?file=%s_1K-JPG.zip" % asset
             print("fetch", url)
-            urllib.request.urlretrieve(url, zip_path)
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (WindClone build)"})
+            with urllib.request.urlopen(req, timeout=120) as resp, open(zip_path, "wb") as fh:
+                fh.write(resp.read())
         with zipfile.ZipFile(zip_path) as z:
             name = None
             for n in z.namelist():

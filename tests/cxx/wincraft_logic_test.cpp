@@ -296,6 +296,7 @@ int main()
         CHECK(wc_cheat_parse_line("/gamemode survival", &c) == 0 && c.a == 0);
         CHECK(wc_cheat_parse_line("/gamemode hardcore", &c) == 2);
         CHECK(wc_cheat_parse_line("/aa ssaa", &c) == 0 && c.kind == WC_CHEAT_AA && c.a == 2);
+        CHECK(wc_cheat_parse_line("/aa ssaa3", &c) == 0 && c.kind == WC_CHEAT_AA && c.a == 3);
         CHECK(wc_cheat_parse_line("/aa fxaa", &c) == 0 && c.kind == WC_CHEAT_AA && c.a == 1);
         CHECK(wc_cheat_parse_line("/aa auto", &c) == 0 && c.kind == WC_CHEAT_AA && c.a == 0);
         CHECK(wc_cheat_parse_line("/aa off", &c) == 2);

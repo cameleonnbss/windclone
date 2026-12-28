@@ -5,6 +5,7 @@ map of the ambientCG material below, colour-balanced to the WinCraft
 palette.  ambientCG assets are released under CC0 1.0 (public
 domain): https://ambientcg.com/license
 
+bedrock.png            : Rock023
 brick.png              : Bricks105
 cobblestone.png        : PavingStones138
 cobblestone_mossy.png  : PavingStones138 + Grass001
@@ -14,9 +15,13 @@ grass_top.png          : Grass001
 gravel.png             : Gravel041
 ice.png                : Ice003
 log_acacia.png         : Bark012
+log_acacia_top.png     : Wood066
 log_birch.png          : Bark014
+log_birch_top.png      : Wood066
 log_oak.png            : Bark016
+log_oak_top.png        : Wood066
 log_spruce.png         : Bark012
+log_spruce_top.png     : Wood066
 planks_oak.png         : Planks040
 sand.png               : Ground054
 sandstone_normal.png   : Rock030
@@ -25,5 +30,5 @@ snow.png               : Snow010A
 stone.png              : Rock030
 wool_colored_white.png : Fabric087
 
-Materials downloaded (1K-JPG): Bark012, Bark014, Bark016, Bricks105, Fabric087, Grass001, Gravel041, Ground037, Ground054, Ice003, PavingStones138, Planks040, Rock030, Snow010A
+Materials downloaded (1K-JPG): Bark012, Bark014, Bark016, Bricks105, Fabric087, Grass001, Gravel041, Ground037, Ground054, Ice003, PavingStones138, Planks040, Rock023, Rock030, Snow010A, Wood066
 https://ambientcg.com/get?file=<AssetId>_1K-JPG.zip

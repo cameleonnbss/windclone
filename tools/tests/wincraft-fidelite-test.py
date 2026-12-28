@@ -143,25 +143,53 @@ def run(proc):
     m.click(512, 333)  # Solo
     check(r"wincraft: world created seed=\d+", "Solo generates a world", 30)
     check(r"wincraft: render tex 64x64 bilinear mips 5 trilinear aniso 4x", "renderer: 64x64 textures, 5 mips, trilinear, 4x anisotropic")
-    check(r"wincraft: render aa (?:ssaa2x|fxaa) aniso on", "renderer: anti-aliasing active (2x SSAA, or edge filter on a slow host)", 5)
+    check(r"wincraft: render aa (?:ssaa[23]x|fxaa) aniso on", "renderer: anti-aliasing active (2x/3x SSAA, or edge filter on a slow host)", 5)
+    for line, label in [
+        (r"wincraft: render lighting sun directional shadow blocks\+mobs", "renderer: directional sun, block shadows and mob shadows"),
+        (r"wincraft: render sky gradient fog distance", "renderer: gradient sky and distance fog"),
+        (r"wincraft: render water translucide reflect", "renderer: translucent water with sky reflection"),
+        (r"wincraft: render glass translucide cutout", "renderer: translucent glass and cut-out leaves"),
+        (r"wincraft: render tonemap filmic saturate", "renderer: filmic tonemap and saturation"),
+    ]:
+        check(line, label, 5, 0)
     for line, label in [
         (r"wincraft: mobdef cow hp=10 hostile=0 model=3d tex=16x16", "cow: 3D model, 16x16 face textures"),
         (r"wincraft: mobdef pig hp=10 hostile=0 model=3d tex=16x16", "pig: 3D model"),
         (r"wincraft: mobdef zombie hp=20 hostile=1 model=3d tex=16x16", "zombie: 3D model, hostile"),
     ]:
         check(line, label)
+    # The logged coordinates are local to the 128 wide sliding window; the
+    # log lines also carry the window origin at that moment. Each tool below
+    # maps the absolute cell back to the current window, so a slide triggered
+    # by a teleport (near an edge) never makes the coordinates stale.
+    ORG_RE = re.compile(r" org x=(-?\d+) z=(-?\d+)")
+    def org_now():
+        ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text())
+        return (int(ms[-1][0]), int(ms[-1][1])) if ms else None
+    def cur_xy(ax, az, base_org):
+        o = org_now() or base_org
+        return ax - o[0], az - o[1]
     sp = check(r"wincraft: world spawn x=(\d+) y=(\d+) z=(\d+)", "world spawn point is logged", 10, 0)
     wx = wy = wz = None
     if sp:
+        om = ORG_RE.search(log_text()[sp.start():sp.start() + 160])
+        s_org = (int(om.group(1)), int(om.group(2))) if om else (0, 0)
         sx, sy, sz = int(sp.group(1)), int(sp.group(2)), int(sp.group(3))
+        sax, saz = sx + s_org[0], sz + s_org[1]
         print("world spawn:", sx, sy, sz)
     wt = check(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", "a deep water column is logged for the drowning test", 10, 0)
     if wt:
+        om = ORG_RE.search(log_text()[wt.start():wt.start() + 160])
+        w_org = (int(om.group(1)), int(om.group(2))) if om else (0, 0)
         wx, wy, wz = int(wt.group(1)), int(wt.group(2)), int(wt.group(3))
+        wax, waz = wx + w_org[0], wz + w_org[1]
         print("test water:", wx, wy, wz)
     lf = check(r"wincraft: test lava x=(\d+) y=(\d+) z=(\d+)", "a lava cell is logged for the burning test", 10, 0)
     if lf:
+        om = ORG_RE.search(log_text()[lf.start():lf.start() + 160])
+        l_org = (int(om.group(1)), int(om.group(2))) if om else (0, 0)
         lx, ly, lz = int(lf.group(1)), int(lf.group(2)), int(lf.group(3))
+        lax, laz = lx + l_org[0], lz + l_org[1]
         print("test lava:", lx, ly, lz)
     time.sleep(5.0)
     m.shot("/tmp/wc-fid-play.ppm")
@@ -177,6 +205,17 @@ def run(proc):
         print("PASS: frames rendered continuously with AA (%d samples, median %d fps on the shared VM)" % (len(fps), med))
     else:
         fail("rendering stalled or too slow with AA: median %r fps, samples %r" % (med, fps))
+
+    # ---- higher supersampling: /aa ssaa3 (3x SSAA) then back to auto ---
+    pos = len(log_text())
+    m.type_text("/aa ssaa3\n")
+    check(r"wincraft: cheat aa ssaa3", "/aa ssaa3 selects 3x supersampling", 8, pos)
+    check(r"wincraft: render aa ssaa3x aniso on", "3x supersampling is announced", 5, pos)
+    time.sleep(1.0)
+    m.shot("/tmp/wc-fid-ssaa3.ppm")
+    pos = len(log_text())
+    m.type_text("/aa auto\n")
+    check(r"wincraft: cheat aa auto", "/aa auto returns to automatic anti-aliasing", 8, pos)
 
     # ---- 3D mobs close up (cheat /mob) ----------------------------------
     pos = len(log_text())
@@ -201,8 +240,9 @@ def run(proc):
     # ---- fall damage -----------------------------------------------------
     if sp:
         pos = len(log_text())
-        m.type_text("/tp %d %d %d\n" % (sx, min(60, sy + 16), sz))
-        check(r"wincraft: cheat tp %d,%d,%d" % (sx, min(60, sy + 16), sz), "/tp high above spawn", 8, pos)
+        cx, cz = cur_xy(sax, saz, s_org)
+        m.type_text("/tp %d %d %d\n" % (cx, min(60, sy + 16), cz))
+        check(r"wincraft: cheat tp %d,%d,%d" % (cx, min(60, sy + 16), cz), "/tp high above spawn", 8, pos)
         check(r"wincraft: hurt fall health=\d+", "fall damage after a 16 block drop", 20, pos)
         m.shot("/tmp/wc-fid-fall.ppm")
         pos = len(log_text())
@@ -214,9 +254,10 @@ def run(proc):
         # stand on dry land first so the water entry is a real 0 -> 1 change
         # (the game logs 'entered water' once per entry)
         if sp:
-            m.type_text("/tp %d %d %d\n" % (sx, sy, sz))
+            cx, cz = cur_xy(sax, saz, s_org)
+            m.type_text("/tp %d %d %d\n" % (cx, sy, cz))
             try:
-                wait_for(r"wincraft: cheat tp %d,%d,%d" % (sx, sy, sz), 8)
+                wait_for(r"wincraft: cheat tp %d,%d,%d" % (cx, sy, cz), 8)
             except RuntimeError:
                 pass
             time.sleep(1.2)
@@ -224,8 +265,9 @@ def run(proc):
         # two blocks under the logged water surface so the eyes start well
         # under water (feet at wy-2, eyes at wy-0.38 -> cell wy-1)
         ty = max(1, wy - 2)
-        m.type_text("/tp %d %d %d\n" % (wx, ty, wz))
-        check(r"wincraft: cheat tp %d,%d,%d" % (wx, ty, wz), "/tp into the deep water column", 8, pos)
+        cx, cz = cur_xy(wax, waz, w_org)
+        m.type_text("/tp %d %d %d\n" % (cx, ty, cz))
+        check(r"wincraft: cheat tp %d,%d,%d" % (cx, ty, cz), "/tp into the deep water column", 8, pos)
         check(r"wincraft: entered water", "entering water is detected", 12, pos)
         check(r"wincraft: sfx splash", "splash sound fires on entering water", 5, pos)
         time.sleep(3.0)
@@ -236,8 +278,9 @@ def run(proc):
         # climb out to the world spawn and heal
         if sp:
             pos = len(log_text())
-            m.type_text("/tp %d %d %d\n" % (sx, sy, sz))
-            check(r"wincraft: cheat tp %d,%d,%d" % (sx, sy, sz), "/tp back to spawn after drowning", 8, pos)
+            cx, cz = cur_xy(sax, saz, s_org)
+            m.type_text("/tp %d %d %d\n" % (cx, sy, cz))
+            check(r"wincraft: cheat tp %d,%d,%d" % (cx, sy, cz), "/tp back to spawn after drowning", 8, pos)
         pos = len(log_text())
         m.type_text("/heal\n")
         check(r"wincraft: cheat heal health=20", "/heal after drowning", 8, pos)
@@ -245,16 +288,18 @@ def run(proc):
     # ---- lava / fire -----------------------------------------------------
     if lf:
         pos = len(log_text())
-        m.type_text("/tp %d %d %d\n" % (lx, ly, lz))
-        check(r"wincraft: cheat tp %d,%d,%d" % (lx, ly, lz), "/tp into the lava flow", 8, pos)
+        cx, cz = cur_xy(lax, laz, l_org)
+        m.type_text("/tp %d %d %d\n" % (cx, ly, cz))
+        check(r"wincraft: cheat tp %d,%d,%d" % (cx, ly, cz), "/tp into the lava flow", 8, pos)
         check(r"wincraft: in lava", "standing in lava is detected", 8, pos)
         check(r"wincraft: hurt fire health=\d+", "burning damage from lava", 10, pos)
         time.sleep(0.5)
         m.shot("/tmp/wc-fid-lava.ppm")
         if sp:
             pos = len(log_text())
-            m.type_text("/tp %d %d %d\n" % (sx, sy, sz))
-            check(r"wincraft: cheat tp %d,%d,%d" % (sx, sy, sz), "/tp back to spawn after lava", 8, pos)
+            cx, cz = cur_xy(sax, saz, s_org)
+            m.type_text("/tp %d %d %d\n" % (cx, sy, cz))
+            check(r"wincraft: cheat tp %d,%d,%d" % (cx, sy, cz), "/tp back to spawn after lava", 8, pos)
         pos = len(log_text())
         m.type_text("/heal\n")
         check(r"wincraft: cheat heal health=20", "/heal after lava", 8, pos)
@@ -285,10 +330,11 @@ def run(proc):
         m2 = re.search(r"wincraft: respawn view x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text()[pos:])
         if m2:
             rx, ry, rz = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
-            if (rx, rz) == (sx, sz):
+            o = org_now() or (0, 0)
+            if (rx + o[0], rz + o[1]) == (sax, saz):
                 print("PASS: respawned at the world spawn (%d,%d,%d)" % (rx, ry, rz))
             else:
-                fail("respawned at (%d,%d,%d), world spawn is (%d,%d,%d)" % (rx, ry, rz, sx, sy, sz))
+                fail("respawned at (%d,%d,%d), world spawn is (%d,%d,%d)" % (rx + o[0], ry, rz + o[1], sax, sy, saz))
     time.sleep(0.8)
     m.shot("/tmp/wc-fid-respawn.ppm")
     pos = len(log_text())

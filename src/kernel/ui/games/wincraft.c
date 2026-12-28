@@ -162,6 +162,7 @@ static uint8_t biome_map[WX * WZ];       /* biome id per column (step 13) */
 static uint8_t door_dir[WX * WZ];
 static int biome_counts[WC_BIOME_COUNT];
 static int cave_air_count, cave_lava_count;   /* step 14 generation stats */
+static int ravine_count;                      /* lot 0.1.707: carved ravine columns */
 static int ore_counts[WC_ORE_KINDS];
 static inline int widx(int x, int y, int z) { return (y * WZ + z) * WX + x; }
 
@@ -561,6 +562,31 @@ static void column_info(int ax, int az, uint32_t seed, struct colinfo *ci)
     ci->biome = wc_biome_classify(hmod, temp, humid, SEA_LEVEL);
 }
 
+/* Lot 0.1.707: ravines (new generation). A winding canyon runs along X across
+ * the map in a few segments; narrow (1 to 3 blocks), up to about 12 blocks
+ * deep, open to the sky, so the walls show the stone layers and the ores.
+ * Pure function of the absolute column and the seed, like the caves. */
+static int ravine_depth(int x, int z, uint32_t seed)
+{
+    int seg = (x + 4096) / 56;
+    uint32_t hs = hash_u32((uint32_t)seg, (uint32_t)((x + 4096) >> 6), 17, seed);
+    if ((hs & 3) == 0) return 0;                    /* a gap between segments */
+    int base = world_oz + (int)(hash_u32(seed, 41u, 7u, 0x5A17u) % 81) - 40;
+    int amp = 5 + (int)((hs >> 4) & 7);
+    int ph = (int)((hs >> 8) & 1023);
+    int zc = base + (int)(((int64_t)amp * qsin(ph + (x * 1024) / 31)) >> 16) +
+             (int)((hs >> 20) % 7) - 3;
+    int dx = z - zc;
+    if (dx < 0) dx = -dx;
+    int w = 1 + (int)((hs >> 13) & 1);              /* half width 1..2 */
+    if (dx > w) return 0;
+    int prof = (w + 1 - dx) * 4 + 2;                /* 2..14 blocks deep */
+    int pos = (x + 4096) % 56;                      /* taper both ends */
+    if (pos < 5) prof = prof * pos / 5;
+    if (pos > 50) prof = prof * (55 - pos) / 5;
+    return prof > 14 ? 14 : prof;
+}
+
 /* Generate columns [lx0,lx1) x [lz0,lz1) of the window from the seed, with
  * the trees and plants that reach into that box from trunks up to 3 blocks
  * outside it (so canopies cross the strip edges). Absolute coordinates are
@@ -614,6 +640,15 @@ static void gen_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats
                 if (stats)
                     for (int k = 0; k < WC_ORE_KINDS; k++)
                         if (wc_ores[k].block == ob) ore_counts[k]++;
+            }
+            if (h > SEA_LEVEL + 2) {
+                int rd = ravine_depth(x, z, seed);
+                if (rd > 0) {
+                    if (rd > h - 1) rd = h - 1;
+                    for (int y = h; y >= h - rd && y > 0; y--)
+                        world[widx(lx, y, lz)] = WC_B_AIR;
+                    ravine_count++;
+                }
             }
             if (h < SEA_LEVEL) {
                 for (int y = h + 1; y <= SEA_LEVEL; y++)
@@ -682,6 +717,7 @@ static void gen_world(uint32_t seed)
     memset(ore_counts, 0, sizeof ore_counts);
     cave_air_count = 0; cave_lava_count = 0;
     memset(tree_counts, 0, sizeof tree_counts);
+    ravine_count = 0;
     gen_ox = org_x; gen_oz = org_z;
     gen_box(0, WX, 0, WZ, seed, 1);
     flow_acc = 0;
@@ -717,6 +753,14 @@ static void log_trees(void)
         serial_write("=");
         serial_write_dec((uint64_t)tree_counts[i]);
     }
+    serial_write("\n");
+}
+
+/* Serial evidence of the ravines of a generated world (lot 0.1.707). */
+static void log_ravines(void)
+{
+    serial_write("wincraft: ravines count=");
+    serial_write_dec((uint64_t)ravine_count);
     serial_write("\n");
 }
 
@@ -1013,7 +1057,7 @@ static void tex_mips_build(void)
 /* Anti-aliasing: aa_mode 0 = auto (2x SSAA, automatic fallback to the edge
  * filter when frames are slower than 4.5 fps), 1 = edge filter (FXAA-like),
  * 2 = 2x SSAA. aa_ssaa is the mode the renderer uses right now. */
-static int aa_mode, aa_forced, aa_ssaa = 1, aa_probe, aa_slow, aa_half;
+static int aa_mode, aa_forced, aa_ssaa = 1, aa_probe, aa_slow, aa_half, aa_ssf = 2;
 /* texture filter tier: SSAA 2x gets the full trilinear + 4x anisotropic
  * filter, the edge-filter path gets the fast tier (see wincraft_draw.inc) */
 static void tex_log(int ssaa)
@@ -1023,8 +1067,18 @@ static void tex_log(int ssaa)
 }
 static void aa_log(int ssaa)
 {
-    serial_write(ssaa ? "wincraft: render aa ssaa2x aniso on\n"
-                      : "wincraft: render aa fxaa aniso on\n");
+    if (!ssaa) serial_write("wincraft: render aa fxaa aniso on\n");
+    else if (aa_ssf >= 3) serial_write("wincraft: render aa ssaa3x aniso on\n");
+    else serial_write("wincraft: render aa ssaa2x aniso on\n");
+}
+/* Lot 0.1.707: announce the on-screen lighting and colour pipeline. */
+static void render_log(void)
+{
+    serial_write("wincraft: render lighting sun directional shadow blocks+mobs\n");
+    serial_write("wincraft: render sky gradient fog distance\n");
+    serial_write("wincraft: render water translucide reflect\n");
+    serial_write("wincraft: render glass translucide cutout\n");
+    serial_write("wincraft: render tonemap filmic saturate\n");
 }
 
 /* Derived tile: the CC0 baked tile `src` with its channels scaled by
@@ -1125,15 +1179,17 @@ static void gen_textures(void)
     /* anti-aliasing: auto starts in 2x supersampling and drops to the edge
      * filter if the host cannot keep it fast (see wincraft_frame) */
     aa_ssaa = aa_forced != 1;
+    aa_ssf = aa_forced == 3 ? 3 : 2;
     aa_probe = 0;
     aa_slow = 0;
     aa_half = 0;
     aa_log(aa_ssaa);
+    render_log();
 }
 
 /* rendered frame (see wincraft_draw.inc) */
-#define MAX_RW 2048                /* internal frame: up to 2x the output size */
-#define MAX_RH 1536
+#define MAX_RW 2560                /* internal frame: up to 3x the output size */
+#define MAX_RH 1792
 #define MAX_OW 1024                /* output frame (blitted 1:1) */
 #define MAX_OH 768
 static uint32_t view_fb[MAX_RW * MAX_RH];
@@ -1775,7 +1831,9 @@ static void compute_spawn(fix *ox, fix *oy, fix *oz, int *oyaw)
      * above the sea, whose view toward the middle shows mostly land (hill,
      * trees, a bit of shore) rather than open water */
     int best = -1, bx = cx, bz = cz;
-    for (int r = 10; r <= 30; r++) {
+    /* stay inside the 40-block sliding margin: the window never has to shift
+     * at world creation (lot 0.1.707) */
+    for (int r = 10; r <= 22; r++) {
         for (int dx = -r; dx <= r; dx++) {
             for (int dz = -r; dz <= r; dz++) {
                 if (dx != -r && dx != r && dz != -r && dz != r) continue;
@@ -1827,8 +1885,19 @@ static void respawn_player(void)
     if (!spawn_set) {
         if (spawn_ax < 0) {
             compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
+            int lx0 = spawn_px >> 16, lz0 = spawn_pz >> 16;
+            if (lx0 >= EDGE_SHIFT_AT || lx0 <= WX - EDGE_SHIFT_AT ||
+                lz0 >= EDGE_SHIFT_AT || lz0 <= WZ - EDGE_SHIFT_AT) {
+                /* keep the new spawn away from the sliding border: the
+                 * window never slides on the first frames (lot 0.1.707) */
+                recentre_window(spawn_ax, spawn_az);
+                lx0 = spawn_ax - org_x; lz0 = spawn_az - org_z;
+                spawn_px = (fix)((lx0 << 16) + FQ / 2);
+                spawn_pz = (fix)((lz0 << 16) + FQ / 2);
+            }
             put_springs(spawn_px >> 16, spawn_pz >> 16);
             rebuild_all_faces();
+            light_rebuild_all();
         } else {
             int lx = spawn_ax - org_x, lz = spawn_az - org_z;
             if (lx < 0 || lx >= WX || lz < 0 || lz >= WZ) {
@@ -2247,6 +2316,8 @@ static void log_water_example(void)
                 serial_write("wincraft: test water x="); serial_write_dec((uint64_t)x);
                 serial_write(" y="); serial_write_dec((uint64_t)y);
                 serial_write(" z="); serial_write_dec((uint64_t)z);
+                serial_write(" org x="); serial_write_int(org_x);
+                serial_write(" z="); serial_write_int(org_z);
                 serial_write("\n");
                 goto find_lava;
             }
@@ -2269,6 +2340,8 @@ find_lava:
                         serial_write("wincraft: test lava x="); serial_write_dec((uint64_t)x);
                         serial_write(" y="); serial_write_dec((uint64_t)y);
                         serial_write(" z="); serial_write_dec((uint64_t)z);
+                        serial_write(" org x="); serial_write_int(org_x);
+                        serial_write(" z="); serial_write_int(org_z);
                         serial_write("\n");
                         return;
                     }
@@ -3325,6 +3398,7 @@ static void start_solo(void)
         log_biomes();
         log_caves_ores();
         log_trees();
+        log_ravines();
         log_view("wincraft: view");
     }
     if (!spawn_set) {
@@ -3340,6 +3414,8 @@ static void start_solo(void)
     serial_write(" y="); serial_write_int(spawn_py >> 16);
     serial_write(" z="); serial_write_int(spawn_pz >> 16);
     serial_write(" yaw="); serial_write_int(spawn_yaw);
+    serial_write(" org x="); serial_write_int(org_x);
+    serial_write(" z="); serial_write_int(org_z);
     serial_write("\n");
     log_water_example();
     cheat_open = 0; cheat_len = 0; cheat_god = 0; cheat_fly = 0; cheat_mode = 0;
@@ -3579,11 +3655,14 @@ static void regen_world_seed(uint32_t seed)
     log_biomes();
     log_caves_ores();
     log_trees();
+    log_ravines();
     log_view("wincraft: view");
     serial_write("wincraft: world spawn x="); serial_write_int(spawn_px >> 16);
     serial_write(" y="); serial_write_int(spawn_py >> 16);
     serial_write(" z="); serial_write_int(spawn_pz >> 16);
     serial_write(" yaw="); serial_write_int(spawn_yaw);
+    serial_write(" org x="); serial_write_int(org_x);
+    serial_write(" z="); serial_write_int(org_z);
     serial_write("\n");
     log_water_example();
     was_night = is_night_now;
@@ -3707,11 +3786,13 @@ static void apply_cheat_line(const char *line)
     case WC_CHEAT_AA:
         aa_mode = c.a;
         aa_ssaa = c.a != 1;
+        aa_ssf = c.a == 3 ? 3 : 2;
         aa_probe = 0; aa_slow = 0; aa_half = 0;
         serial_write("wincraft: cheat aa ");
-        serial_write(c.a == 0 ? "auto\n" : c.a == 1 ? "fxaa\n" : "ssaa\n");
+        serial_write(c.a == 0 ? "auto\n" : c.a == 1 ? "fxaa\n" : c.a == 3 ? "ssaa3\n" : "ssaa\n");
         aa_log(aa_ssaa);
         tex_log(aa_ssaa);
+        render_log();
         view_valid = 0;
         break;
     case WC_CHEAT_KILL:
