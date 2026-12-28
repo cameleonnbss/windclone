@@ -965,7 +965,7 @@ ligne `<<EOF` tapee au clavier. `find` s'arrete a 11 niveaux et 64 entrees
 par repertoire ; les motifs `[...]` gerent plages et negation mais pas les
 classes POSIX `[[:alpha:]]`.
 
-## Lot base Unix 0.1.659
+## Lot base Unix 0.1.660
 
 - **Montages reels** : chaque point de montage possede son propre magasin
   (`store`) dans le pool tmpfs noyau avec quota de taille et de slots
@@ -1004,11 +1004,11 @@ classes POSIX `[[:alpha:]]`.
   Tout est du code WindClone MIT dans `src/user/cu.c`, sans composant tiers
   nouveau.
 
-Preuves QEMU sur l'ISO `windclone-0.1.659.iso` (captures et journaux
-`captures/*-0.1.659.{png,log}`) : scenario `coreutils` 72 controles
+Preuves QEMU sur l'ISO `windclone-0.1.660.iso` (captures et journaux
+`captures/*-0.1.660.{png,log}`) : scenario `coreutils` 72 controles
 `ALL OK` (montage, quota 8k, fichiers du dessous conserves, `umount -l`,
 busy, `find` classes POSIX, profondeur 25 > 11, 70 entrees > 64, nouvelles
-commandes et `sha512sum`), scenario `shelltest` 36 controles `ALL OK`
+commandes `pwd tty nproc hostname chgrp sync killall sha512sum` ; `truncate` et `pidof` venaient deja du lot 0.1.649), scenario `shelltest` 36 controles `ALL OK`
 (grands ici-documents script de 2700 octets et interactifs dans `/bin/sh`
 au terminal : `hello 42`, contenu cite `raw $x`, corps de 2300 octets >
 ancienne limite 2048), scenario `pkgtop` 25 controles `ALL OK` (colonnes
@@ -1016,6 +1016,12 @@ ancienne limite 2048), scenario `pkgtop` 25 controles `ALL OK` (colonnes
 (ancien `find` de compatibilite, `/bin/hello` 8616 octets -> `too big`,
 tous les marqueurs verts). `tests/host/sh_tests.sh` 57 controles et
 `tests/cxx/top_test.c` 17 controles verts.
+
+Le controle `make test-python` attend maintenant tous les marqueurs du
+auto-test noyau (les marqueurs `js` et `java` sortent apres `step: python
+ok`) au lieu de s'arreter au premier, ce qui corrige son echec CI ;
+`tools/tests/test-python.py windclone-0.1.660.iso` passe localement
+(`PYTHON TEST OK (59 script markers)`).
 
 Limites honnetes de ce lot : le pool tmpfs noyau reste un tableau statique
 de 64 slots partage entre les magasins (les quotas par magasin bornent

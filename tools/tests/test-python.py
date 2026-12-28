@@ -100,7 +100,9 @@ try:
         if os.path.exists(LOG):
             with open(LOG, "rb") as fh:
                 data = fh.read()
-            if b"step: python ok" in data or b"KERNEL PANIC" in data:
+            # Some markers (js, java) are printed after "step: python ok";
+            # wait for the whole self-test, not just that early line.
+            if b"KERNEL PANIC" in data or all(w.encode() in data for w in WANT):
                 ok = True
                 break
         time.sleep(0.2)

@@ -155,7 +155,7 @@ printf '#!/bin/sh\necho shebangok\n' > /tmp/shexec.sh
 chmod 755 /tmp/shexec.sh
 check shebang_exec x "$(/tmp/shexec.sh)" shebangok
 
-# 0.1.659: large here-documents stream to tmpfs, no 2048-byte body limit.
+# 0.1.660: large here-documents stream to tmpfs, no 2048-byte body limit.
 cat <<'BIGHD' > /tmp/sh_hd_big
 big line 000 0123456789abcdef
 big line 001 0123456789abcdef

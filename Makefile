@@ -756,7 +756,7 @@ build/gunzip: build/gzip
 CU_MULTI := true false yes basename dirname realpath mktemp seq printf test [ \
             uniq cut tr paste comm join split dd od diff timeout file xargs \
             md5sum sha256sum sha1sum sha512sum cal nohup \
-            pwd tty nproc hostname chgrp truncate sync pidof killall
+            pwd tty nproc hostname chgrp sync killall
 CU_BINS := $(addprefix build/,$(CU_MULTI))
 USER_BINS += $(CU_BINS)
 
