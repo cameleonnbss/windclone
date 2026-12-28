@@ -471,6 +471,19 @@ def run(proc):
         press_hold(m, "right", 0.2)
         wait_frames(1)
 
+    def tp_home():
+        """Back to the spawn column on dry land (seed 2024: 45, 31, 71) with
+        the /tp cheat. The hops and sweeps of the placement tests drift the
+        player a few blocks at a time; on the seed 2024 spawn the ocean is
+        two blocks east and the survival player sank and drowned there."""
+        p0 = len(log_text())
+        m.type_text("/tp 45 31 71\n")
+        try:
+            wait_for(r"wincraft: cheat tp 45,31,71", 10, p0)
+        except RuntimeError:
+            fail("the /tp cheat did not bring the player back to the spawn (45,31,71)")
+        wait_frames(2)
+
     def drag(p1, p2):
         # the button goes down on a frame at p1, the cursor moves, a frame
         # passes at p2, then the button goes up: all in game time
@@ -685,6 +698,7 @@ def run(proc):
     wait_for(r"wincraft: inventory closed", 6, pos)
     m.qmp.chord("9")
     time.sleep(0.3)
+    tp_home()
     place_solid("chest")
     time.sleep(0.5)
     pos = len(log_text())
@@ -1139,6 +1153,7 @@ def run(proc):
     else:
         fail("no seam flow cell in the new strip (curtain water %s %d placed, seam cells seen: %r)"
              % (curtain_axis, curtain_n, seam[:6]))
+    tp_home()
     pos = len(log_text())
     m.qmp.chord("g")
     check(r"wincraft: gamemode survival", "G switches back to survival mode", 4, pos)
