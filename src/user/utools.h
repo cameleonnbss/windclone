@@ -167,14 +167,23 @@ static inline int ut_remove_tree(const char *path)
         return (int)wc_unlink(path);
     if (!ut_is_dir(path))
         return (int)wc_unlink(path);
-    struct wc_dirent de;
-    for (unsigned long i = 0; i < 512; i++) {
-        if (wc_readdir(path, i, &de) != 0)
+    /* Always remove the first live child: deleting while walking indices
+     * would skip entries and leave the directory non-empty. No entry ceiling. */
+    for (;;) {
+        struct wc_dirent de;
+        int found = 0;
+        for (unsigned long i = 0; ; i++) {
+            if (wc_readdir(path, i, &de) != 0)
+                break;
+            unsigned long l = wc_strnlen(de.name, sizeof de.name);
+            if (l == 0 || (l == 1 && de.name[0] == '.') ||
+                (l == 2 && de.name[0] == '.' && de.name[1] == '.'))
+                continue;
+            found = 1;
             break;
-        unsigned long l = wc_strnlen(de.name, sizeof de.name);
-        if (l == 0 || (l == 1 && de.name[0] == '.') ||
-            (l == 2 && de.name[0] == '.' && de.name[1] == '.'))
-            continue;
+        }
+        if (!found)
+            break;
         char child[UT_PATH_MAX];
         ut_join(child, sizeof child, path, de.name);
         if (ut_remove_tree(child) != 0)

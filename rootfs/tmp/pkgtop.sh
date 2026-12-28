@@ -31,6 +31,11 @@ check top_proc "$(tail -n 1 /tmp/top.out | cut -d' ' -f1)" "top:"
 check top_processes "$(grep -c processes /tmp/top.out)" 1
 check ps_cpu_col "$(grep -c '%CPU' /tmp/ps.out)" 1
 check ps_rss_col "$(grep -c 'RSS' /tmp/ps.out)" 1
+check ps_time_col "$(grep -c 'TIME' /tmp/ps.out)" 1
+check top_time_col "$(grep -c 'TIME' /tmp/top.out)" 1
+check ps_row_time "$(awk 'NR>1{print $8; exit}' /tmp/ps.out | grep -c ':')" 1
+check top_state_col "$(grep -c 'STAT' /tmp/top.out)" 1
+check top_pri_col "$(grep -c 'PRI' /tmp/top.out)" 1
 cpuhog > /tmp/hog.out 2>&1 &
 hogpid=$!
 sleep 2
@@ -55,6 +60,7 @@ check top_cpu_live "$r" nonzero
 case "$m" in ""|0) r=zero;; *) r=nonzero;; esac
 check top_rss_live "$r" nonzero
 check top_second_header "$(grep -c 'top - WindClone' /tmp/top2.out)" 2
+check top_row_time "$(awk '$7=="cpuhog"{print $8}' /tmp/top2.out | head -n 1 | grep -c ':')" 1
 if [ $bad = 0 ]; then
     echo "pkgtop: ALL OK ($ok checks)"
 else

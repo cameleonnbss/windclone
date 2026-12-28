@@ -965,6 +965,66 @@ ligne `<<EOF` tapee au clavier. `find` s'arrete a 11 niveaux et 64 entrees
 par repertoire ; les motifs `[...]` gerent plages et negation mais pas les
 classes POSIX `[[:alpha:]]`.
 
+## Lot base Unix 0.1.659
+
+- **Montages reels** : chaque point de montage possede son propre magasin
+  (`store`) dans le pool tmpfs noyau avec quota de taille et de slots
+  (`stores[16]`, root store 0, `/tmp` store 1, montages runtime id >= 2).
+  `mount -t tmpfs -o size=8k none /mnt/q` cree le magasin et le quota ;
+  `umount` detache le magasin sans toucher aux fichiers du dessous ;
+  `umount -l` masque le point de montage immediatement et ne purge le
+  magasin qu'a la fermeture du dernier descripteur ouvert (`WC_EBUSY` pour
+  un `umount` normal avec descripteurs ouverts). Nouveaux appels
+  `SYS_MOUNT2` 113 (source, cible, type, quota), `SYS_UMOUNT2` 114
+  (cible, drapeau paresseux), `SYS_ISATTY` 115.
+- **`find`** : plus de limite de profondeur ni de nombre d'entrees (parcours
+  trie par balayages successifs, sans tableau de noms) ; classes POSIX
+  `[[:alpha:]]`, `[[:digit:]]`, etc. ; `unixfs` porte `ULIST_MAX` a 512 et
+  l'initrd accepte 1024 entrees (171 fichiers `/bin` reels). L'ancien
+  `find` de compatibilite garde sa limite documentee `FIND_MAX` 4096 pour
+  que `/bin/hello` (8616 octets) dise `too big` comme dans le scenario
+  d'origine.
+- **Ici-documents** : le shell ecrit le corps directement dans un fichier
+  tmpfs prive (plus de `HD_BODY_MAX` 2048, jusqu'a 64 ici-documents par
+  commande) ; en mode interactif, `<<EOF` tape au clavier demande le corps
+  avec l'invite `> ` jusqu'au delimiteur, puis redevient une redirection
+  d'entree. L'expansion des variables se fait en flux vers un second
+  fichier temporaire.
+- **Processus** : `nohup` n'ouvre `nohup.out` que si la sortie standard est
+  encore un terminal (`wc_isatty`), respecte une redirection explicite
+  `nohup cmd > file` et pointe stderr terminal sur stdout ; `ps` et `top`
+  ajoutent la colonne `TIME` (temps CPU reel en M:SS.cc depuis
+  `cpu_ticks` a 100 Hz) apres `NAME`, en conservant `PRI`, `STAT`,
+  `%CPU`, `RSS` et les positions de champs utilisees par `pkgtop.sh`.
+- **Commandes ajoutees** : `pwd`, `tty`, `nproc`, `hostname` (lecture et
+  ecriture de `/proc/sys/kernel/hostname`), `chgrp` (nom via `/etc/group`
+  ou gid numerique ; le proprietaire peut changer vers son propre groupe),
+  `truncate -s TAILLE`, `sync`, `pidof`, `killall [-SIG]`, `sha512sum`
+  (SHA-512 FIPS 180-4 en flux, attendu `ddaf35a1...54ca49f` pour `abc`).
+  Tout est du code WindClone MIT dans `src/user/cu.c`, sans composant tiers
+  nouveau.
+
+Preuves QEMU sur l'ISO `windclone-0.1.659.iso` (captures et journaux
+`captures/*-0.1.659.{png,log}`) : scenario `coreutils` 72 controles
+`ALL OK` (montage, quota 8k, fichiers du dessous conserves, `umount -l`,
+busy, `find` classes POSIX, profondeur 25 > 11, 70 entrees > 64, nouvelles
+commandes et `sha512sum`), scenario `shelltest` 36 controles `ALL OK`
+(grands ici-documents script de 2700 octets et interactifs dans `/bin/sh`
+au terminal : `hello 42`, contenu cite `raw $x`, corps de 2300 octets >
+ancienne limite 2048), scenario `pkgtop` 25 controles `ALL OK` (colonnes
+`TIME`/`STAT`/`PRI`, champs `%CPU`/`RSS` inchanges), scenario `find`
+(ancien `find` de compatibilite, `/bin/hello` 8616 octets -> `too big`,
+tous les marqueurs verts). `tests/host/sh_tests.sh` 57 controles et
+`tests/cxx/top_test.c` 17 controles verts.
+
+Limites honnetes de ce lot : le pool tmpfs noyau reste un tableau statique
+de 64 slots partage entre les magasins (les quotas par magasin bornent
+octets et slots, mais deux magasins ne peuvent pas depasser ensemble
+64 entrees vivantes ; augmenter le pool agrandit la BSS noyau et n'a pas
+ete garde ici). `find` n'a plus de plafond de parcours, mais les fichiers
+ecrits restent limites par ce pool. `SYS_MOUNT2` ne gere que `tmpfs` avec
+quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can

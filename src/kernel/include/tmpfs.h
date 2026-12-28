@@ -40,9 +40,27 @@
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
 #define TMPFS_FILE_MAX   524288 /* bytes per regular file: large HTML pages and HD video */
 #define TMPFS_NET_MAX    8454144 /* /net/fetched holds pages and 8 MiB scripts */
+#define TMPFS_STORES_MAX 16      /* separate mounts, each with its own quota */
+#define TMPFS_DEFAULT_BYTES (32u * 1024u * 1024u)
+#define TMPFS_DEFAULT_SLOTS 64u
+#define TMPFS_MOUNT_DEFAULT_BYTES (8u * 1024u * 1024u)
+#define TMPFS_MOUNT_DEFAULT_SLOTS 64u
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);
+
+/* Per-mount stores: id 0 is the root writable overlay, id 1 is /tmp; every
+ * runtime tmpfs mount gets a fresh id >= 2 with its own namespace quota.
+ * detach(lazy=0) refuses with -WC_EBUSY while descriptors still hold files;
+ * detach(lazy=1) hides the store at once and frees its slots when the last
+ * descriptor closes. */
+int  tmpfs_store_new(uint64_t quota_bytes, uint32_t quota_slots);
+int  tmpfs_store_detach(int store, int lazy);
+void tmpfs_store_ref(int store);
+void tmpfs_store_unref(int store);
+void tmpfs_store_info(int store, uint64_t *used_bytes, unsigned *used_slots,
+                      uint64_t *quota_bytes, unsigned *quota_slots);
+int  tmpfs_store_of(const char *name);
 
 /* Set the currently logged-in user. Files created afterwards are owned by
  * this user; "" means the shared/system context (boot, installer). */

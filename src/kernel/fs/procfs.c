@@ -836,7 +836,13 @@ static unsigned generate(char *out, unsigned cap, const char *path)
             sj(&b, mm->path);
             sj(&b, " ");
             sj(&b, mm->type);
-            sj(&b, mm->readonly ? " ro 0 0\n" : " rw 0 0\n");
+            if (mm->readonly) {
+                sj(&b, " ro 0 0\n");
+            } else {
+                sj(&b, " rw,size=");
+                sd(&b, mm->quota_bytes / 1024ULL);
+                sj(&b, "k 0 0\n");
+            }
         }
         int nv = volume_count();
         for (int i = 0; i < nv; i++) {

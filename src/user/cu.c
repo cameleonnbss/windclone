@@ -1782,12 +1782,22 @@ static int t_nohup(int argc, char **argv)
     sa.flags = 0;
     sa.reserved = 0;
     (void)wc_sigaction(SIGHUP, &sa, 0);
-    long ofd = wc_open_flags("nohup.out", WC_O_WRONLY | WC_O_CREAT | WC_O_APPEND);
-    if (ofd >= 0) {
-        err("nohup: appending output to 'nohup.out'\n");
-        wc_dup2(ofd, STDOUT_FILENO);
-        wc_dup2(ofd, STDERR_FILENO);
-        if (ofd > 2) wc_close(ofd);
+    /* POSIX/GNU nohup semantics: only redirect when the stream is still the
+     * terminal. An explicit `nohup cmd > file` keeps its stdout; a terminal
+     * stderr is pointed at the redirected stdout. */
+    if (wc_isatty(STDOUT_FILENO)) {
+        long ofd = wc_open_flags("nohup.out",
+                                 WC_O_WRONLY | WC_O_CREAT | WC_O_APPEND);
+        if (ofd >= 0) {
+            err("nohup: appending output to 'nohup.out'\n");
+            wc_dup2(ofd, STDOUT_FILENO);
+            wc_dup2(ofd, STDERR_FILENO);
+            if (ofd > 2) wc_close(ofd);
+        } else {
+            err("nohup: cannot open 'nohup.out'\n");
+        }
+    } else if (wc_isatty(STDERR_FILENO)) {
+        wc_dup2(STDOUT_FILENO, STDERR_FILENO);
     }
     char path[UT_PATH_MAX];
     resolve_cmd(argv[1], path, (int)sizeof path);
@@ -1800,6 +1810,348 @@ static int t_nohup(int argc, char **argv)
     int code = 0;
     wc_waitpid(pid, &code, 0);
     return code;
+}
+
+/* ---- missing coreutils/busybox tools (0.1.646) ------------------------ */
+
+static int t_pwd(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    char buf[512];
+    if (wc_getcwd(buf, sizeof buf) == 0) {
+        err("pwd: cannot read current directory\n");
+        return 1;
+    }
+    out(buf); out("\n");
+    return 0;
+}
+
+static int t_tty(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    if (wc_isatty(STDIN_FILENO)) {
+        out("/dev/console\n");
+        return 0;
+    }
+    out("not a tty\n");
+    return 1;
+}
+
+static int t_nproc(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    long fd = wc_open("/proc/cpuinfo");
+    if (fd < 0) { out("1\n"); return 0; }
+    char buf[512];
+    int n = 0;
+    for (;;) {
+        long r = wc_read(fd, buf, sizeof buf);
+        if (r <= 0) break;
+        for (long i = 0; i < r; i++) {
+            if ((i == 0 || buf[i - 1] == '\n') &&
+                i + 9 <= r && buf[i] == 'p' && buf[i+1] == 'r' &&
+                buf[i+2] == 'o' && buf[i+3] == 'c' && buf[i+4] == 'e' &&
+                buf[i+5] == 's' && buf[i+6] == 's' && buf[i+7] == 'o' &&
+                buf[i+8] == 'r')
+                n++;
+        }
+    }
+    wc_close(fd);
+    if (n < 1) n = 1;
+    put_long(n); out("\n");
+    return 0;
+}
+
+static int t_hostname(int argc, char **argv)
+{
+    const char *path = "/proc/sys/kernel/hostname";
+    if (argc >= 2) {
+        long fd = wc_open_flags(path, WC_O_WRONLY | WC_O_TRUNC);
+        if (fd < 0) { err("hostname: cannot write hostname\n"); return 1; }
+        long r = wc_write(fd, argv[1], wc_strlen(argv[1]));
+        wc_close(fd);
+        if (r < 0) { err("hostname: write failed\n"); return 1; }
+        return 0;
+    }
+    char buf[128];
+    long n = read_all_path(path, buf, (int)sizeof buf - 1);
+    if (n < 0) { err("hostname: cannot read hostname\n"); return 1; }
+    buf[n] = '\0';
+    while (n > 0 && (buf[n - 1] == '\n' || buf[n - 1] == '\r')) buf[--n] = '\0';
+    out(buf); out("\n");
+    return 0;
+}
+
+static int lookup_gid(const char *spec, long *gid)
+{
+    long v = 0; int any = 0;
+    const char *p = spec;
+    while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; any = 1; }
+    if (any && *p == '\0') { *gid = v; return 0; }
+    char buf[2048];
+    long n = read_all_path("/etc/group", buf, (int)sizeof buf - 1);
+    if (n < 0) return -1;
+    buf[n] = '\0';
+    long pos = 0;
+    while (pos < n) {
+        long end = pos;
+        while (end < n && buf[end] != '\n') end++;
+        /* name:x:gid:members */
+        const char *line = buf + pos;
+        long l = end - pos;
+        long c1 = 0; while (c1 < l && line[c1] != ':') c1++;
+        long c2 = c1 + 1; while (c2 < l && line[c2] != ':') c2++;
+        if (c1 == (long)wc_strlen(spec)) {
+            int eq = 1;
+            for (long k = 0; k < c1; k++) if (line[k] != spec[k]) eq = 0;
+            if (eq && c2 < l) {
+                long p2 = c2 + 1; long g = 0; int a = 0;
+                while (p2 < l && line[p2] >= '0' && line[p2] <= '9') {
+                    g = g * 10 + (line[p2] - '0'); p2++; a = 1;
+                }
+                if (a) { *gid = g; return 0; }
+            }
+        }
+        pos = end < n ? end + 1 : n;
+    }
+    return -1;
+}
+
+static int t_chgrp(int argc, char **argv)
+{
+    if (argc < 3) { err("usage: chgrp GROUP FILE...\n"); return 2; }
+    long gid = 0;
+    if (lookup_gid(argv[1], &gid) != 0) {
+        err("chgrp: unknown group\n"); return 1;
+    }
+    int rc = 0;
+    for (int i = 2; i < argc; i++) {
+        if (wc_chown(argv[i], -1, gid) != 0) {
+            err("chgrp: cannot change group of ");
+            err(argv[i]); err("\n");
+            rc = 1;
+        }
+    }
+    return rc;
+}
+
+static int parse_trunc_size(const char *s, unsigned long *out)
+{
+    int neg = 0;
+    if (*s == '+') s++;
+    else if (*s == '-') { neg = 1; s++; }
+    unsigned long v = 0; int any = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (unsigned long)(*s - '0'); s++; any = 1; }
+    if (!any) return -1;
+    if (*s == 'k' || *s == 'K') { v *= 1024UL; s++; }
+    else if (*s == 'm' || *s == 'M') { v *= 1024UL * 1024UL; s++; }
+    else if (*s == 'g' || *s == 'G') { v *= 1024UL * 1024UL * 1024UL; s++; }
+    if (*s != '\0') return -1;
+    (void)neg;
+    *out = v;
+    return 0;
+}
+
+static int t_truncate(int argc, char **argv)
+{
+    if (argc < 4 || !wc_streq(argv[1], "-s")) {
+        err("usage: truncate -s SIZE FILE...\n");
+        return 2;
+    }
+    unsigned long len = 0;
+    if (parse_trunc_size(argv[2], &len) != 0) {
+        err("truncate: invalid size\n");
+        return 2;
+    }
+    int rc = 0;
+    for (int i = 3; i < argc; i++) {
+        long r = wc_truncate(argv[i], len);
+        if (r < 0) {
+            long fd = wc_open_flags(argv[i], WC_O_WRONLY | WC_O_CREAT);
+            if (fd >= 0) {
+                wc_close(fd);
+                r = wc_truncate(argv[i], len);
+            }
+        }
+        if (r < 0) { err("truncate: cannot resize "); err(argv[i]); err("\n"); rc = 1; }
+    }
+    return rc;
+}
+
+static int t_sync(int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    (void)wc_disk_sync();
+    return 0;
+}
+
+static int t_pidof(int argc, char **argv)
+{
+    if (argc < 2) { err("usage: pidof NAME...\n"); return 2; }
+    struct wc_proc_entry list[64];
+    long n = wc_proc_list(list, 64);
+    int found = 0;
+    for (long i = 0; i < n; i++) {
+        for (int a = 1; a < argc; a++) {
+            if (wc_streq(list[i].name, argv[a])) {
+                if (found) out_ch(' ');
+                put_long(list[i].pid);
+                found = 1;
+                break;
+            }
+        }
+    }
+    if (found) out_ch('\n');
+    return found ? 0 : 1;
+}
+
+static int t_killall(int argc, char **argv)
+{
+    int sig = SIGTERM;
+    int ai = 1;
+    if (ai < argc && argv[ai][0] == '-') {
+        const char *sp = argv[ai] + 1;
+        if (wc_streq(sp, "9") || wc_streq(sp, "KILL")) sig = SIGKILL;
+        else if (wc_streq(sp, "15") || wc_streq(sp, "TERM")) sig = SIGTERM;
+        else if (wc_streq(sp, "1") || wc_streq(sp, "HUP")) sig = SIGHUP;
+        else if (wc_streq(sp, "2") || wc_streq(sp, "INT")) sig = SIGINT;
+        else { err("killall: unknown signal\n"); return 2; }
+        ai++;
+    }
+    if (ai >= argc) { err("usage: killall [-SIG] NAME...\n"); return 2; }
+    struct wc_proc_entry list[64];
+    long n = wc_proc_list(list, 64);
+    long self = wc_getpid();
+    int killed = 0;
+    for (long i = 0; i < n; i++) {
+        if (list[i].pid <= 1 || list[i].pid == self) continue;
+        for (int a = ai; a < argc; a++) {
+            if (wc_streq(list[i].name, argv[a])) {
+                if (wc_kill(list[i].pid, sig) == 0) killed++;
+                break;
+            }
+        }
+    }
+    return killed ? 0 : 1;
+}
+
+/* SHA-512 for /bin/sha512sum (FIPS 180-4, public domain algorithm). */
+static const uint64_t sha512_k[80] = {
+    0x428a2f98d728ae22ULL,0x7137449123ef65cdULL,0xb5c0fbcfec4d3b2fULL,0xe9b5dba58189dbbcULL,
+    0x3956c25bf348b538ULL,0x59f111f1b605d019ULL,0x923f82a4af194f9bULL,0xab1c5ed5da6d8118ULL,
+    0xd807aa98a3030242ULL,0x12835b0145706fbeULL,0x243185be4ee4b28cULL,0x550c7dc3d5ffb4e2ULL,
+    0x72be5d74f27b896fULL,0x80deb1fe3b1696b1ULL,0x9bdc06a725c71235ULL,0xc19bf174cf692694ULL,
+    0xe49b69c19ef14ad2ULL,0xefbe4786384f25e3ULL,0x0fc19dc68b8cd5b5ULL,0x240ca1cc77ac9c65ULL,
+    0x2de92c6f592b0275ULL,0x4a7484aa6ea6e483ULL,0x5cb0a9dcbd41fbd4ULL,0x76f988da831153b5ULL,
+    0x983e5152ee66dfabULL,0xa831c66d2db43210ULL,0xb00327c898fb213fULL,0xbf597fc7beef0ee4ULL,
+    0xc6e00bf33da88fc2ULL,0xd5a79147930aa725ULL,0x06ca6351e003826fULL,0x142929670a0e6e70ULL,
+    0x27b70a8546d22ffcULL,0x2e1b21385c26c926ULL,0x4d2c6dfc5ac42aedULL,0x53380d139d95b3dfULL,
+    0x650a73548baf63deULL,0x766a0abb3c77b2a8ULL,0x81c2c92e47edaee6ULL,0x92722c851482353bULL,
+    0xa2bfe8a14cf10364ULL,0xa81a664bbc423001ULL,0xc24b8b70d0f89791ULL,0xc76c51a30654be30ULL,
+    0xd192e819d6ef5218ULL,0xd69906245565a910ULL,0xf40e35855771202aULL,0x106aa07032bbd1b8ULL,
+    0x19a4c116b8d2d0c8ULL,0x1e376c085141ab53ULL,0x2748774cdf8eeb99ULL,0x34b0bcb5e19b48a8ULL,
+    0x391c0cb3c5c95a63ULL,0x4ed8aa4ae3418acbULL,0x5b9cca4f7763e373ULL,0x682e6ff3d6b2b8a3ULL,
+    0x748f82ee5defb2fcULL,0x78a5636f43172f60ULL,0x84c87814a1f0ab72ULL,0x8cc702081a6439ecULL,
+    0x90befffa23631e28ULL,0xa4506cebde82bde9ULL,0xbef9a3f7b2c67915ULL,0xc67178f2e372532bULL,
+    0xca273eceea26619cULL,0xd186b8c721c0c207ULL,0xeada7dd6cde0eb1eULL,0xf57d4f7fee6ed178ULL,
+    0x06f067aa72176fbaULL,0x0a637dc5a2c898a6ULL,0x113f9804bef90daeULL,0x1b710b35131c471bULL,
+    0x28db77f523047d84ULL,0x32caab7b40c72493ULL,0x3c9ebe0a15c9bebcULL,0x431d67c49c100d4cULL,
+    0x4cc5d4becb3e42b6ULL,0x597f299cfc657e2aULL,0x5fcb6fab3ad6faecULL,0x6c44198c4a475817ULL
+};
+static uint64_t sha512_h[8];
+static unsigned char sha512_blk[128];
+static unsigned sha512_blen;
+static uint64_t sha512_total;
+static uint64_t ror64(uint64_t x, unsigned n) { return (x >> n) | (x << (64 - n)); }
+static void sha512_transform(const unsigned char *p)
+{
+    uint64_t w[80];
+    for (int i = 0; i < 16; i++) {
+        uint64_t v = 0;
+        for (int j = 0; j < 8; j++) v = (v << 8) | p[i * 8 + j];
+        w[i] = v;
+    }
+    for (int i = 16; i < 80; i++) {
+        uint64_t s0 = ror64(w[i-15], 1) ^ ror64(w[i-15], 8) ^ (w[i-15] >> 7);
+        uint64_t s1 = ror64(w[i-2], 19) ^ ror64(w[i-2], 61) ^ (w[i-2] >> 6);
+        w[i] = w[i-16] + s0 + w[i-7] + s1;
+    }
+    uint64_t a = sha512_h[0], b = sha512_h[1], c = sha512_h[2], d = sha512_h[3];
+    uint64_t e = sha512_h[4], f = sha512_h[5], g = sha512_h[6], h = sha512_h[7];
+    for (int i = 0; i < 80; i++) {
+        uint64_t S1 = ror64(e, 14) ^ ror64(e, 18) ^ ror64(e, 41);
+        uint64_t ch = (e & f) ^ (~e & g);
+        uint64_t t1 = h + S1 + ch + sha512_k[i] + w[i];
+        uint64_t S0 = ror64(a, 28) ^ ror64(a, 34) ^ ror64(a, 39);
+        uint64_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint64_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    sha512_h[0] += a; sha512_h[1] += b; sha512_h[2] += c; sha512_h[3] += d;
+    sha512_h[4] += e; sha512_h[5] += f; sha512_h[6] += g; sha512_h[7] += h;
+}
+static void sha512_update(const unsigned char *p, unsigned long n)
+{
+    sha512_total += n;
+    while (n--) {
+        sha512_blk[sha512_blen++] = *p++;
+        if (sha512_blen == 128) { sha512_transform(sha512_blk); sha512_blen = 0; }
+    }
+}
+static void sha512_final(unsigned char out[64])
+{
+    uint64_t bits_lo = sha512_total * 8ULL;
+    uint64_t bits_hi = sha512_total >> 61;
+    unsigned char pad[256];
+    for (int i = 0; i < 256; i++) pad[i] = 0;
+    pad[0] = 0x80;
+    unsigned need = sha512_blen < 112 ? 112 - sha512_blen : 240 - sha512_blen;
+    sha512_update(pad, need);
+    unsigned char len[16];
+    for (int i = 0; i < 8; i++) len[i] = (unsigned char)(bits_hi >> (56 - 8 * i));
+    for (int i = 0; i < 8; i++) len[8 + i] = (unsigned char)(bits_lo >> (56 - 8 * i));
+    sha512_update(len, 16);
+    for (int i = 0; i < 8; i++)
+        for (int j = 0; j < 8; j++)
+            out[i * 8 + j] = (unsigned char)(sha512_h[i] >> (56 - 8 * j));
+}
+static int sha512_file(const char *path)
+{
+    long fd = open_in(path);
+    if (fd < 0) { err("sha512sum: cannot open input\n"); return 1; }
+    static const uint64_t init[8] = {
+        0x6a09e667f3bcc908ULL,0xbb67ae8584caa73bULL,0x3c6ef372fe94f82bULL,
+        0xa54ff53a5f1d36f1ULL,0x510e527fade682d1ULL,0x9b05688c2b3e6c1fULL,
+        0x1f83d9abfb41bd6bULL,0x5be0cd19137e2179ULL
+    };
+    for (int i = 0; i < 8; i++) sha512_h[i] = init[i];
+    sha512_blen = 0; sha512_total = 0;
+    unsigned char buf[256];
+    long r;
+    while ((r = wc_read(fd, buf, sizeof buf)) > 0)
+        sha512_update(buf, (unsigned long)r);
+    close_in(fd);
+    unsigned char dig[64];
+    sha512_final(dig);
+    char line[200]; int k = 0;
+    for (int i = 0; i < 64; i++) {
+        line[k++] = hexdig[dig[i] >> 4];
+        line[k++] = hexdig[dig[i] & 15];
+    }
+    line[k++] = ' '; line[k++] = ' ';
+    for (int i = 0; path[i] && k < 196; i++) line[k++] = path[i];
+    line[k++] = '\n';
+    wc_write(STDOUT_FILENO, line, (unsigned long)k);
+    return 0;
+}
+static int t_sha512(int argc, char **argv)
+{
+    if (argc < 2) return sha512_file("-");
+    int rc = 0;
+    for (int i = 1; i < argc; i++)
+        if (sha512_file(argv[i]) != 0) rc = 1;
+    return rc;
 }
 
 void _start(int argc, char **argv)
@@ -1843,6 +2195,16 @@ void _start(int argc, char **argv)
     else if (wc_streq(name, "sha1sum")) rc = t_sha1(argc, argv);
     else if (wc_streq(name, "cal")) rc = t_cal(argc, argv);
     else if (wc_streq(name, "nohup")) rc = t_nohup(argc, argv);
+    else if (wc_streq(name, "pwd")) rc = t_pwd(argc, argv);
+    else if (wc_streq(name, "tty")) rc = t_tty(argc, argv);
+    else if (wc_streq(name, "nproc")) rc = t_nproc(argc, argv);
+    else if (wc_streq(name, "hostname")) rc = t_hostname(argc, argv);
+    else if (wc_streq(name, "chgrp")) rc = t_chgrp(argc, argv);
+    else if (wc_streq(name, "truncate")) rc = t_truncate(argc, argv);
+    else if (wc_streq(name, "sync")) rc = t_sync(argc, argv);
+    else if (wc_streq(name, "pidof")) rc = t_pidof(argc, argv);
+    else if (wc_streq(name, "killall")) rc = t_killall(argc, argv);
+    else if (wc_streq(name, "sha512sum")) rc = t_sha512(argc, argv);
     else err("cu: unknown tool\n");
     wc_exit(rc);
 }

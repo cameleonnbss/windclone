@@ -384,9 +384,26 @@ static inline long wc_mount(const char *source, const char *target, const char *
     return wc_call3(SYS_MOUNT, (long)source, (long)target, (long)fstype);
 }
 
+static inline long wc_mount_opts(const char *source, const char *target,
+                                 const char *fstype, unsigned long quota)
+{
+    return wc_call4(SYS_MOUNT2, (long)source, (long)target, (long)fstype,
+                    (long)quota);
+}
+
 static inline long wc_umount(const char *target)
 {
     return wc_call1(SYS_UMOUNT, (long)target);
+}
+
+static inline long wc_umount_opts(const char *target, long flags)
+{
+    return wc_call2(SYS_UMOUNT2, (long)target, flags);
+}
+
+static inline long wc_isatty(long fd)
+{
+    return wc_call1(SYS_ISATTY, fd);
 }
 
 static inline long wc_proc_info(long pid, struct wc_proc_info *out)

@@ -26,6 +26,39 @@ static inline unsigned top_pct_tenths(uint64_t cpu_delta, uint64_t total_delta)
     return (unsigned)v;
 }
 
+/* Format a CPU time from 100 Hz ticks as M:SS.cc (no fixed-width fields). */
+static inline int top_fmt_time(uint64_t ticks, char *out, int cap)
+{
+    char tmp[32];
+    int n = 0;
+    uint64_t cs = ticks % 100ULL;
+    uint64_t sec = ticks / 100ULL;
+    uint64_t mins = sec / 60ULL;
+    unsigned s = (unsigned)(sec % 60ULL);
+    tmp[n++] = (char)('0' + (cs % 10ULL));
+    tmp[n++] = (char)('0' + (cs / 10ULL));
+    tmp[n++] = '.';
+    tmp[n++] = (char)('0' + (s % 10u));
+    tmp[n++] = (char)('0' + (s / 10u));
+    tmp[n++] = ':';
+    if (mins == 0) {
+        tmp[n++] = '0';
+    } else {
+        while (mins > 0) {
+            tmp[n++] = (char)('0' + (mins % 10ULL));
+            mins /= 10ULL;
+        }
+    }
+    if (n + 1 > cap) {
+        if (cap > 0) out[0] = '\0';
+        return 0;
+    }
+    for (int i = 0; i < n; i++)
+        out[i] = tmp[n - 1 - i];
+    out[n] = '\0';
+    return n;
+}
+
 /* Sort keys accepted by `top -o`. */
 enum top_key { TOP_KEY_CPU = 0, TOP_KEY_MEM, TOP_KEY_PID, TOP_KEY_NAME };
 

@@ -30,6 +30,13 @@ void mounts_init(void)
 int mount_add(const char *path, const char *type, const char *device,
               int readonly)
 {
+    return mount_add_ex(path, type, device, readonly, -1, 0, 0);
+}
+
+int mount_add_ex(const char *path, const char *type, const char *device,
+                 int readonly, int store, uint64_t quota_bytes,
+                 uint32_t quota_slots)
+{
     if (path == NULL || type == NULL)
         return -1;
     for (int i = 0; i < WC_MOUNT_MAX; i++)
@@ -53,6 +60,9 @@ int mount_add(const char *path, const char *type, const char *device,
         m->type = m_types[i];
         m->device = m_devs[i];
         m->readonly = readonly;
+        m->store = store;
+        m->quota_bytes = quota_bytes;
+        m->quota_slots = quota_slots;
         m->used = 1;
         n_mounts++;
         return 0;
@@ -82,6 +92,47 @@ int mount_exact(const char *path)
         if (mounts[i].used && strcmp(mounts[i].path, path) == 0)
             return 1;
     return 0;
+}
+
+const struct wc_mount *mount_find(const char *path)
+{
+    if (path == NULL)
+        return NULL;
+    for (int i = 0; i < WC_MOUNT_MAX; i++)
+        if (mounts[i].used && strcmp(mounts[i].path, path) == 0)
+            return &mounts[i];
+    return NULL;
+}
+
+/* Store id for a flat tmpfs name ("tmp/foo", "mnt/a/f"): longest matching
+ * tmpfs mount prefix, with the root writable store 0 as the fallback. */
+int mount_store_of_name(const char *flat)
+{
+    if (flat == NULL)
+        return 0;
+    int best_store = 0;
+    size_t best_len = 0;
+    for (int i = 0; i < WC_MOUNT_MAX; i++) {
+        if (!mounts[i].used || mounts[i].store < 0)
+            continue;
+        const char *mp = mounts[i].path;
+        while (*mp == '/')
+            mp++;
+        size_t ml = strlen(mp);
+        if (ml == 0) {
+            if (best_len == 0)
+                best_store = mounts[i].store;
+            continue;
+        }
+        if (strncmp(flat, mp, ml) == 0 &&
+            (flat[ml] == '\0' || flat[ml] == '/')) {
+            if (ml > best_len) {
+                best_len = ml;
+                best_store = mounts[i].store;
+            }
+        }
+    }
+    return best_store;
 }
 
 int mount_count(void) { return n_mounts; }

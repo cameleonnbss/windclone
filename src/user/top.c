@@ -103,7 +103,7 @@ static void snapshot(int first, int key, int reverse)
     out("uptime: ");
     show_file("/proc/uptime");
     show_file("/proc/meminfo");
-    out("  PID  PPID STAT PRI  %CPU    RSS NAME\n");
+    out("  PID  PPID STAT PRI  %CPU    RSS NAME       TIME\n");
 
     int rn = 0;
     for (long i = 0; i < n; i++) {
@@ -148,7 +148,14 @@ static void snapshot(int first, int key, int reverse)
         pad_s(r->prio, 3); out(" ");
         pad_pct(r->pct, 5); out(" ");
         pad_u((unsigned long)r->rss_kb, 6); out(" ");
-        out(r->name); out("\n");
+        out(r->name);
+        int nlen = 0;
+        while (r->name[nlen] != '\0') nlen++;
+        while (nlen < 10) { out(" "); nlen++; }
+        char tb[24];
+        top_fmt_time(r->ticks, tb, (int)sizeof tb);
+        out(tb);
+        out("\n");
     }
     out("top: ");
     out_num(rn);

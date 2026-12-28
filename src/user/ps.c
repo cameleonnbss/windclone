@@ -35,7 +35,7 @@ void _start(int argc, char **argv)
     long n = wc_proc_list(list, 64);
     if (n < 0) { ut_err("ps: cannot read the process table\n"); wc_exit(1); }
     uint64_t total = (uint64_t)wc_ticks();
-    put_text("  PID  PPID STAT PRI  %CPU    RSS NAME\n");
+    put_text("  PID  PPID STAT PRI  %CPU    RSS NAME       TIME\n");
     for (long i = 0; i < n; i++) {
         struct wc_proc_info pi;
         { char *z = (char *)&pi; for (unsigned k = 0; k < sizeof pi; k++) z[k] = 0; }
@@ -63,6 +63,12 @@ void _start(int argc, char **argv)
         while (k < 23 && list[i].name[k] != '\0') { name[k] = list[i].name[k]; k++; }
         name[k] = '\0';
         put_text(name);
+        int nl = 0;
+        while (name[nl] != '\0') nl++;
+        for (int z = nl; z < 10; z++) put_text(" ");
+        char tb[24];
+        top_fmt_time(pi.cpu_ticks, tb, (int)sizeof tb);
+        put_text(tb);
         put_text("\n");
     }
     wc_exit(0);

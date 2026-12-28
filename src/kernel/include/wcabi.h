@@ -316,6 +316,9 @@
 #define SYS_WM_CAPTION 110 /* (action) 0 minimise, 1 maximise/restore -> 0/1/-err */
 #define SYS_MOUNT      111 /* (source, target, fstype) -> 0 or -err          */
 #define SYS_UMOUNT     112 /* (target) -> 0 or -err                          */
+#define SYS_MOUNT2     113 /* (source, target, fstype, quota_bytes)           */
+#define SYS_UMOUNT2    114 /* (target, flags) flags=1 lazy                    */
+#define SYS_ISATTY     115 /* (fd) -> 1 if a terminal, 0 otherwise           */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */

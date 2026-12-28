@@ -197,7 +197,7 @@ int unixfs_exists(const char *path)
 /* --- list building ---------------------------------------------------- */
 
 /* Candidate children gathered from all sources, sorted by name. */
-#define ULIST_MAX 128
+#define ULIST_MAX 512
 struct uentry {
     char name[WC_NAME_MAX];
     uint64_t size;
@@ -356,7 +356,7 @@ int unixfs_list(const char *path, struct wc_dirent *out, int cap,
 
     /* 4. Archive entries. */
     unsigned nfiles = initrd_count();
-    for (unsigned i = 0; i < nfiles && i < 512; i++) {
+    for (unsigned i = 0; i < nfiles && i < 1024; i++) {
         const struct initrd_file *f = initrd_at(i);
         if (f == NULL)
             break;

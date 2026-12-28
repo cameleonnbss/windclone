@@ -43,7 +43,7 @@
 /* The store's ceiling per file, the same FC_MAX the comparator holds: anything
  * a program wrote is at most this, and an archive file bigger than it is
  * refused with its real size, never truncated into a false "not found". */
-#define FIND_MAX        32768
+#define FIND_MAX        4096
 #define FIND_PATH_MAX   40
 #define FIND_CHUNK      512
 #define FIND_PAT_MAX    64
@@ -360,7 +360,6 @@ struct fopts {
 };
 static struct fopts fopt;
 static long fnow;
-static char fnames[12][64][64];
 
 static void f_zero(void *p, unsigned n)
 {
@@ -389,6 +388,27 @@ static int f_strcmp(const char *a, const char *b)
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
 }
 
+static int f_class_match(const char *name, unsigned char c)
+{
+    int isalpha = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    int isdigit = c >= '0' && c <= '9';
+    if (wc_streq(name, "alpha")) return isalpha;
+    if (wc_streq(name, "digit")) return isdigit;
+    if (wc_streq(name, "alnum")) return isalpha || isdigit;
+    if (wc_streq(name, "upper")) return c >= 'A' && c <= 'Z';
+    if (wc_streq(name, "lower")) return c >= 'a' && c <= 'z';
+    if (wc_streq(name, "space")) return c == ' ' || c == '\t' || c == '\n' ||
+                                           c == '\r' || c == '\f' || c == '\v';
+    if (wc_streq(name, "blank")) return c == ' ' || c == '\t';
+    if (wc_streq(name, "punct")) return c > 32 && c < 127 && !isalpha && !isdigit;
+    if (wc_streq(name, "print")) return c >= 32 && c < 127;
+    if (wc_streq(name, "graph")) return c > 32 && c < 127;
+    if (wc_streq(name, "cntrl")) return c < 32 || c == 127;
+    if (wc_streq(name, "xdigit")) return isdigit || (c >= 'a' && c <= 'f') ||
+                                            (c >= 'A' && c <= 'F');
+    return 0;
+}
+
 static int f_glob(const char *pat, const char *s, int fold)
 {
     const char *star = 0, *ss = 0;
@@ -404,6 +424,26 @@ static int f_glob(const char *pat, const char *s, int fold)
             const char *q = pat + 1;
             if (*q == '!' || *q == '^') { neg = 1; q++; }
             while (*q != '\0' && *q != ']') {
+                if (*q == '[' && q[1] == ':') {
+                    const char *cs = q + 2;
+                    const char *ce = cs;
+                    while (*ce != '\0' && !(*ce == ':' && ce[1] == ']'))
+                        ce++;
+                    if (*ce == ':') {
+                        char cname[16];
+                        int cl = (int)(ce - cs);
+                        if (cl >= (int)sizeof cname) cl = (int)sizeof cname - 1;
+                        for (int k = 0; k < cl; k++) cname[k] = cs[k];
+                        cname[cl] = '\0';
+                        unsigned char cc = (unsigned char)*s;
+                        if (f_class_match(cname, cc)) hit = 1;
+                        if (fold && f_class_match(cname, (unsigned char)(
+                                cc >= 'a' && cc <= 'z' ? cc - 32 :
+                                cc >= 'A' && cc <= 'Z' ? cc + 32 : cc))) hit = 1;
+                        q = ce + 2;
+                        continue;
+                    }
+                }
                 char a = *q, b = a;
                 if (q[1] == '-' && q[2] != '\0' && q[2] != ']') {
                     b = q[2]; q += 2;
@@ -433,7 +473,7 @@ static int f_glob(const char *pat, const char *s, int fold)
 static int f_is_empty_dir(const char *path)
 {
     struct wc_dirent de;
-    for (unsigned long i = 0; i < 512; i++) {
+    for (unsigned long i = 0; ; i++) {
         if (wc_readdir(path, i, &de) != 0) break;
         if (de.name[0] == '\0' || wc_streq(de.name, ".") || wc_streq(de.name, ".."))
             continue;
@@ -610,38 +650,38 @@ static void f_walk(struct fopts *o, const char *path, int depth, char **argv)
     }
     if (depth >= o->mindepth)
         f_eval(o, path, &st, argv);
-    if ((st.mode & 0170000) != 0040000 || depth >= o->maxdepth || depth >= 11)
+    if ((st.mode & 0170000) != 0040000 ||
+        (o->maxdepth >= 0 && depth >= o->maxdepth))
         return;
-    int n = 0;
-    struct wc_dirent de;
-    for (unsigned long i = 0; i < 512 && n < 64; i++) {
-        if (wc_readdir(path, i, &de) != 0) break;
-        if (de.name[0] == '\0' || wc_streq(de.name, ".") || wc_streq(de.name, ".."))
-            continue;
-        int k = 0;
-        while (de.name[k] && k < 63) { fnames[depth][n][k] = de.name[k]; k++; }
-        fnames[depth][n][k] = '\0';
-        n++;
-    }
-    for (int i = 1; i < n; i++) {
-        char key[64];
-        int z = 0;
-        while (fnames[depth][i][z]) { key[z] = fnames[depth][i][z]; z++; }
-        key[z] = '\0';
-        int j = i - 1;
-        while (j >= 0 && f_strcmp(fnames[depth][j], key) > 0) {
-            z = 0;
-            while (fnames[depth][j][z]) { fnames[depth][j + 1][z] = fnames[depth][j][z]; z++; }
-            fnames[depth][j + 1][z] = '\0';
-            j--;
+    /* Ordered children without a fixed array: each pass asks readdir for the
+     * smallest name greater than the previous one. No depth or entry ceiling. */
+    char prev[WC_NAME_MAX];
+    int have_prev = 0;
+    for (;;) {
+        char best[WC_NAME_MAX];
+        int found = 0;
+        struct wc_dirent de;
+        for (unsigned long i = 0; ; i++) {
+            if (wc_readdir(path, i, &de) != 0) break;
+            if (de.name[0] == '\0' || wc_streq(de.name, ".") || wc_streq(de.name, ".."))
+                continue;
+            if (have_prev && f_strcmp(de.name, prev) <= 0)
+                continue;
+            if (!found || f_strcmp(de.name, best) < 0) {
+                int k = 0;
+                while (de.name[k] && k < WC_NAME_MAX - 1) { best[k] = de.name[k]; k++; }
+                best[k] = '\0';
+                found = 1;
+            }
         }
-        z = 0;
-        while (key[z]) { fnames[depth][j + 1][z] = key[z]; z++; }
-        fnames[depth][j + 1][z] = '\0';
-    }
-    for (int i = 0; i < n; i++) {
+        if (!found)
+            break;
+        int p = 0;
+        while (best[p] && p < WC_NAME_MAX - 1) { prev[p] = best[p]; p++; }
+        prev[p] = '\0';
+        have_prev = 1;
         char child[UT_PATH_MAX];
-        ut_join(child, sizeof child, path, fnames[depth][i]);
+        ut_join(child, sizeof child, path, best);
         f_walk(o, child, depth + 1, argv);
     }
 }
@@ -661,7 +701,7 @@ static int f_parse_sign(const char *s, long *num)
 static int find_posix_main(int argc, char **argv)
 {
     f_zero(&fopt, (unsigned)sizeof fopt);
-    fopt.maxdepth = 11;
+    fopt.maxdepth = -1;
     fnow = find_now();
     int ai = 1;
     while (ai < argc && argv[ai][0] != '-' && !wc_streq(argv[ai], "!"))

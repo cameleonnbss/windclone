@@ -55,15 +55,59 @@ static int list_mounts(const char *filter)
     return 0;
 }
 
+static int parse_size(const char *s, unsigned long *out)
+{
+    unsigned long v = 0;
+    int any = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (unsigned long)(*s - '0'); s++; any = 1; }
+    if (!any)
+        return -1;
+    if (*s == 'k' || *s == 'K') { v *= 1024UL; s++; }
+    else if (*s == 'm' || *s == 'M') { v *= 1024UL * 1024UL; s++; }
+    else if (*s == 'g' || *s == 'G') { v *= 1024UL * 1024UL * 1024UL; s++; }
+    else { v *= 1024UL; }                 /* bare number = KiB */
+    if (*s != '\0')
+        return -1;
+    *out = v;
+    return 0;
+}
+
+static int parse_opts(const char *opts, unsigned long *quota)
+{
+    /* comma-separated; recognise size=N */
+    while (*opts) {
+        const char *e = opts;
+        while (*e && *e != ',') e++;
+        if (e - opts > 5 && opts[0] == 's' && opts[1] == 'i' && opts[2] == 'z' &&
+            opts[3] == 'e' && opts[4] == '=') {
+            char tmp[32];
+            int n = (int)(e - opts - 5);
+            if (n >= (int)sizeof tmp) return -1;
+            for (int k = 0; k < n; k++) tmp[k] = opts[5 + k];
+            tmp[n] = '\0';
+            if (parse_size(tmp, quota) != 0) return -1;
+        }
+        opts = *e == ',' ? e + 1 : e;
+    }
+    return 0;
+}
+
 void _start(int argc, char **argv)
 {
     const char *filter = NULL;
+    unsigned long quota = 0;
     int i = 1;
     while (i < argc && argv[i][0] == '-') {
         if (wc_streq(argv[i], "-t") && i + 1 < argc) { filter = argv[++i]; i++; continue; }
-        if (wc_streq(argv[i], "-o") && i + 1 < argc) { i += 2; continue; }
+        if (wc_streq(argv[i], "-o") && i + 1 < argc) {
+            if (parse_opts(argv[i + 1], &quota) != 0) {
+                err("mount: invalid -o option\n");
+                wc_exit(2);
+            }
+            i += 2; continue;
+        }
         if (wc_streq(argv[i], "--")) { i++; break; }
-        err("usage: mount [-t TYPE] [SOURCE] TARGET\n");
+        err("usage: mount [-t TYPE] [-o size=SIZE] [SOURCE] TARGET\n");
         wc_exit(2);
     }
     int left = argc - i;
@@ -85,11 +129,11 @@ void _start(int argc, char **argv)
         wc_exit(2);
     }
     const char *type = filter != NULL ? filter : "tmpfs";
-    long r = wc_mount(src, tgt, type);
+    long r = wc_mount_opts(src, tgt, type, quota);
     if (r < 0) {
         err("mount: ");
         err(tgt);
-        err(": failed\n");
+        err(r == -17 ? ": already mounted or busy\n" : ": failed\n");
         wc_exit(1);
     }
     wc_exit(0);
