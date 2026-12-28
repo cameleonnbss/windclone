@@ -86,7 +86,7 @@ python3 tools/qemu/qemu-desktop.py windclone.iso taskbarclock /tmp/taskbarclock.
 - `taskbarclock` : clic droit horloge → Ajuster la date et l'heure, clic droit
   volume → mélangeur par application.
 
-Captures réelles (QEMU 1024×768, ISO 0.1.667) :
+Captures réelles (QEMU 1024×768, ISO 0.1.668) :
 `captures/w11-82-widgets.png` (barre avec pastille « Rechercher » + panneau
 Widgets), `captures/w11-82-recherche.png` (pastille active + résultats de
 recherche « note »), `captures/w11-82-apercu.png` (aperçu de fenêtre au

@@ -456,7 +456,7 @@ redimensionnement de sélection ; Retourner H/V efface la sélection courante.
 - Limites honnetes : le flou pleine surface est un flou local en espace d'ecran sur le fond d'ecran (pas un flou gaussien lineaire ni un echantillonnage des autres fenetres) ; les reglages deja presents restent ceux de main et seule la Confidentialite recoit un nouveau reglage persistant ; l'accent applique immediatement n'a pas ete verifie persistant par le scenario `w11fid2` (le scenario historique `settings` echoue sur ce point sur cette base main 0.1.660).
 
 
-## Lot applis Windows 11 — Barre des tâches, pastille de recherche (0.1.667, issue #82)
+## Lot applis Windows 11 — Barre des tâches, pastille de recherche (0.1.668, issue #82)
 
 La barre des tâches existante (Widgets, notifications, horloge RTC, zone de
 notification, aperçus réels au survol) est conservée et complétée par la
@@ -469,7 +469,7 @@ centré (`taskbar_group_x`), les cibles de clic (`task_button_at`,
 `tools/qemu/qemu-desktop.py` applique la même géométrie (`tb_group_w`,
 `tb_first_app_off`, `tb_search_pill_x`).
 
-Preuve QEMU sur l'ISO 0.1.667 : `w11fid` (pastille cliquée → `wm: search
+Preuve QEMU sur l'ISO 0.1.668 : `w11fid` (pastille cliquée → `wm: search
 opened`, saisie « note » filtrant sur Bloc-notes et fichiers, capture,
 Échap → `wm: search closed`, en plus de Mica/Acrylique, menu bureau, Widgets
 et aperçu au survol), `lot44keys` (Alt+Tab, Win+D, Win+E, Ctrl+Shift+Esc,
