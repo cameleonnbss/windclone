@@ -258,17 +258,37 @@ def run(proc):
 
     # ---- movement, look, break, place ----------------------------------
     pos = len(log_text())
-    m.qmp.key_event("w", True)
-    time.sleep(1.3)
-    m.qmp.key_event("w", False)
-    if not re.search(r"wincraft: sfx step_\w+", log_text()[pos:]):
-        # blocked or airborne ahead: step backwards on the ground behind
+    # One footstep needs 1.75 blocks walked on the ground; on a slow host
+    # 1.3 s of walking is under that, and a beach spawn can face the sea
+    # (wading makes no footstep). Walk until a step is logged: forward, then
+    # back, then again after turning to other headings; 4 s at most per try.
+    def walk_for_step(key, timeout=4.0, at=pos):
+        m.qmp.key_event(key, True)
+        t0 = time.time()
+        ok = False
+        while time.time() - t0 < timeout:
+            time.sleep(0.25)
+            if re.search(r"wincraft: sfx step_\w+", log_text()[at:]):
+                ok = True
+                break
+        m.qmp.key_event(key, False)
+        return ok
+    if not walk_for_step("w"):
         time.sleep(0.3)
-        m.qmp.key_event("s", True)
-        time.sleep(1.3)
-        m.qmp.key_event("s", False)
+        if not walk_for_step("s"):
+            for _ in range(2):
+                m.move_rel(180, 0)      # turn to another heading (land side)
+                time.sleep(0.3)
+                if walk_for_step("w"):
+                    break
     m.move_rel(60, 0)
-    m.move_rel(0, 200)  # look steeply down at the ground ahead of the feet
+    # Look steeply down but NOT straight down: at the pitch clamp the
+    # crosshair hits the cell at the player's feet, which refuses a solid
+    # block, and the player digs a shaft under himself. Saturate the clamp,
+    # then raise the view so the crosshair meets the ground about a block
+    # ahead: the block mined is the neighbour cell and it can be placed back.
+    m.move_rel(0, 200)
+    m.move_rel(0, -58)
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-look.ppm")
     # The pointer is captured and re-centred every frame: click where it is.
@@ -278,7 +298,7 @@ def run(proc):
     ok_break = ok_place = timed = False
     for attempt in range(5):
         if attempt:
-            m.move_rel(120, 0)
+            m.move_rel(120, -8)          # turn, and raise the aim a little
             time.sleep(0.35)
         prev = len(log_text())
         m.qmp.button("left", True)       # hold: the block breaks after its hardness time
@@ -305,7 +325,7 @@ def run(proc):
             continue
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: block placed \d+ at \d+,\d+,\d+", 1.6, prev)
@@ -480,18 +500,22 @@ def run(proc):
 
     # Look down and aside so the crosshair leaves the old ground, place the
     # crafting table, then right-click it open to use the 3x3 grid.
-    m.move_rel(60, 105)
+    # Saturate the pitch straight down first, then raise the view in small
+    # steps on each retry: straight down the crosshair hits the cell at the
+    # player's feet, which refuses a solid block, and stepping up walks the
+    # crosshair along the ground ahead until a free cell is found.
+    m.move_rel(60, 200)
     time.sleep(0.3)
     pos = len(log_text())
     prev = pos
     placed = False
-    for attempt in range(10):
+    for attempt in range(16):
         if attempt:
-            m.move_rel(70, 22)
+            m.move_rel(40, -9)
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         time.sleep(0.35)
         new = log_text()[prev:]
@@ -584,19 +608,19 @@ def run(proc):
     wait_for(r"wincraft: inventory closed", 6, pos)
     m.qmp.chord("9")
     time.sleep(0.3)
-    m.move_rel(90, -30)
-    m.move_rel(0, 80)
+    # straight down first, then raise in small steps (see the crafting table)
+    m.move_rel(90, 200)
     time.sleep(0.3)
     pos = len(log_text())
     prev = pos
     placed = False
-    for attempt in range(8):
+    for attempt in range(16):
         if attempt:
-            m.move_rel(70, 22)
+            m.move_rel(40, -9)
             time.sleep(0.35)
             prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         time.sleep(0.35)
         new = log_text()[prev:]
@@ -614,7 +638,7 @@ def run(proc):
     time.sleep(0.5)
     pos = len(log_text())
     m.qmp.button("right", True)
-    time.sleep(0.6)
+    time.sleep(0.9)
     m.qmp.button("right", False)
     if check(r"wincraft: chest opened", "right click opens the placed chest", 6, pos):
         check(r"wincraft: sfx chest_open", "opening the chest plays the chest sound", 2, pos)
@@ -656,15 +680,19 @@ def run(proc):
     wait_for(r"wincraft: inventory closed", 6, pos)
     time.sleep(0.3)
     # Look away from the chest we just used, then place the furnace.
-    # A right click that lands on an existing block opens its screen
-    # instead: close it and turn further before trying again.
-    m.move_rel(60, 140)   # look down at the ground, away from the chest
+    # First push the view straight down (a large downward move saturates the
+    # pitch clamp), then raise it in small steps on each retry: straight down
+    # the crosshair hits the cell at the player's feet, which refuses a solid
+    # block, and stepping up walks the crosshair along the ground ahead until
+    # a free cell is found. A right click that lands on an existing block
+    # opens its screen instead: close it and try the next angle.
+    m.move_rel(60, 200)   # saturate: straight down, away from the chest
     time.sleep(0.35)
     placed = False
-    for attempt in range(8):
+    for attempt in range(16):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
@@ -675,7 +703,7 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
-        m.move_rel(110, 24)
+        m.move_rel(45, -9)       # small pitch step, slight turn each retry
         time.sleep(0.35)
     if placed:
         print("PASS: right click places the furnace")
@@ -687,7 +715,7 @@ def run(proc):
     for attempt in range(4):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: furnace opened", 1.8, prev)
@@ -729,7 +757,7 @@ def run(proc):
         for attempt in range(4):
             prev = len(log_text())
             m.qmp.button("right", True)
-            time.sleep(0.6)
+            time.sleep(0.9)
             m.qmp.button("right", False)
             try:
                 wait_for(r"wincraft: furnace opened", 1.8, prev)
@@ -777,7 +805,7 @@ def run(proc):
     for attempt in range(8):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         time.sleep(0.45)
         new = log_text()[prev:]
@@ -822,7 +850,7 @@ def run(proc):
     for attempt in range(12):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)     # hold through at least one 4 fps frame
+        time.sleep(0.9)     # hold through at least one 4 fps frame
         m.qmp.button("right", False)
         try:
             wait_for(r"wincraft: block placed 41 ", 1.5, prev)
@@ -846,7 +874,7 @@ def run(proc):
     time.sleep(0.4)
     pos = len(log_text())
     m.qmp.button("right", True)
-    time.sleep(0.6)
+    time.sleep(0.9)
     m.qmp.button("right", False)
     if check(r"wincraft: door opened", "right click opens the door", 5, pos):
         check(r"wincraft: sfx door_open", "opening the door plays the door sound", 2, pos)
@@ -854,7 +882,7 @@ def run(proc):
         m.shot("/tmp/wc-b8-door.ppm")
         pos = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         if check(r"wincraft: door closed", "right click closes the door again", 5, pos):
             check(r"wincraft: sfx door_close", "closing the door plays the door sound", 2, pos)
@@ -946,7 +974,7 @@ def run(proc):
         if attempt:
             m.qmp.key_event("s", True)
             m.qmp.key_event("spc", True)
-        time.sleep(1.2 if attempt else 0.6)
+        time.sleep(2.0 if attempt else 1.2)
         m.shot("/tmp/wc-b8-creative.ppm")
         if attempt:
             m.qmp.key_event("s", False)
@@ -963,18 +991,18 @@ def run(proc):
     else:
         fail("a fall in creative mode deals no damage (missing 'wincraft: creative fall ignored')")
     time.sleep(0.6)
-    # The view already points at the ground ahead (about 25 degrees down).
-    # Sweep the aim on each retry so the click never lands on the feet cell,
-    # the door placed earlier or an opened block, and hold long enough for a
-    # slow frame to see the button.
+    # Start from a known aim: a large downward move saturates the pitch
+    # clamp (straight down). That first cell is the player's feet, which
+    # refuses a solid block; each retry raises the view in a small step so
+    # the crosshair walks along the ground ahead until a free cell is found.
+    # Hold long enough for a slow frame to see the button.
+    m.move_rel(0, 200)
+    time.sleep(0.35)
     placed_c = False
-    for attempt in range(10):
-        if attempt:
-            m.move_rel(35, -22 if attempt < 5 else -8)
-            time.sleep(0.35)
+    for attempt in range(16):
         prev = len(log_text())
         m.qmp.button("right", True)
-        time.sleep(0.6)
+        time.sleep(0.9)
         m.qmp.button("right", False)
         try:
             wait_for(r"creative place \d+ count=3", 1.5, prev)
@@ -993,16 +1021,18 @@ def run(proc):
             close_overlay(m)
             m.move_rel(3, 0)
             time.sleep(0.25)
+        m.move_rel(40, -9)
+        time.sleep(0.35)
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
         second_ok = False
-        for attempt in range(6):
+        for attempt in range(12):
             if attempt:
-                m.move_rel(25, -10)
+                m.move_rel(40, -9)
                 time.sleep(0.35)
             prev = len(log_text())
             m.qmp.button("right", True)
-            time.sleep(0.6)
+            time.sleep(0.9)
             m.qmp.button("right", False)
             try:
                 wait_for(r"creative place \d+ count=3", 1.5, prev)
@@ -1016,6 +1046,56 @@ def run(proc):
             fail("second creative placement should not consume the stack")
     else:
         fail("creative placement did not log with an unchanged stack")
+
+    # ---- infinite world: flying far slides the seeded window ------------
+    # Climb a little with space+W, then keep W alone: the creative hover
+    # comes down slowly while the player keeps moving forward, lands, and
+    # the 128 wide window slides each time an edge comes within 40 blocks
+    # (the strip is generated ahead of time in the far columns and copied in
+    # at the slide). Distances depend on the frame rate (the game clock is
+    # capped at 10 ticks per frame), so poll the slides instead of a fixed
+    # hold: stop as soon as three slides are logged, 100 s at most, then
+    # come down with shift and wait for the landing.
+    pos = len(log_text())
+    m.qmp.key_event("w", True)
+    slides = []
+    t0 = time.time()
+    while time.time() - t0 < 110:
+        # a short climb pulse lifts over pits, steps and trees; W stays held
+        m.qmp.key_event("spc", True)
+        time.sleep(1.2)
+        m.qmp.key_event("spc", False)
+        for _ in range(16):
+            time.sleep(0.5)
+            seg = log_text()[pos:]
+            slides = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+) slides=(\d+) fast=(\d)", seg)
+            if len(slides) >= 3:
+                break
+        if len(slides) >= 3:
+            break
+    m.qmp.key_event("w", False)
+    m.qmp.key_event("shift", True)      # descend (sneak is descend in creative)
+    time.sleep(4.0)
+    m.qmp.key_event("shift", False)
+    try:
+        wait_for(r"wincraft: creative fall ignored", 15, pos)
+    except RuntimeError:
+        pass
+    time.sleep(1.0)
+    m.shot("/tmp/wc-b8-window.ppm")
+    if slides:
+        print("PASS: moving far slides the seeded world window (%d slides, last org %s,%s)"
+              % (len(slides), slides[-1][0], slides[-1][1]))
+    else:
+        fail("moving far should slide the seeded world window (no 'window org' line)")
+    if len(slides) >= 2:
+        print("PASS: the window slid several times")
+    else:
+        fail("expected at least two slides, got %r" % (slides,))
+    if any(sl[3] == "1" for sl in slides):
+        print("PASS: the next strip was prepared ahead (fast slide)")
+    else:
+        fail("no slide used the strip prepared ahead: %r" % (slides,))
     pos = len(log_text())
     m.qmp.chord("g")
     check(r"wincraft: gamemode survival", "G switches back to survival mode", 4, pos)
