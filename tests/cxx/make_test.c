@@ -1732,7 +1732,8 @@ static void test_parallel_jobs(void)
     check(pj == 2 && pk == 1 && strcmp(pb, "/tmp/pool") == 0,
           "MAKEFLAGS parse finds jobs, -k and pool among unknown flags");
     mk_makeflags_parse("-sk", &pj, pb, (int)sizeof pb, &pk);
-    check(pk == 1, "combined short flag containing k sets keep-going");
+    check((pk & MK_FLAG_KEEP) && (pk & MK_FLAG_SILENT),
+          "combined short flag -sk sets keep-going and silent");
     mk_makeflags_parse("", &pj, pb, (int)sizeof pb, &pk);
     check(pj == 0 && pk == 0 && pb[0] == '\0',
           "empty MAKEFLAGS gives no jobs/pool/keep-going");
@@ -1740,6 +1741,69 @@ static void test_parallel_jobs(void)
     mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
     check(pj == 2 && pk == 1 && strcmp(pb, "/tmp/p") == 0,
           "child inherits both -k and the parent pool budget");
+
+    /* -n and -s propagation in MAKEFLAGS */
+    mk_makeflags_put(fb, (int)sizeof fb, 2, "/tmp/p",
+                     MK_FLAG_KEEP | MK_FLAG_DRY | MK_FLAG_SILENT);
+    check(strcmp(fb, "-j2 -k -n -s --jobserver-auth=/tmp/p") == 0,
+          "MAKEFLAGS format carries -k -n -s with jobs and pool");
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 2 && strcmp(pb, "/tmp/p") == 0 &&
+          pk == (MK_FLAG_KEEP | MK_FLAG_DRY | MK_FLAG_SILENT),
+          "parse -k -n -s round trip");
+    mk_makeflags_put(fb, (int)sizeof fb, 1, "", MK_FLAG_DRY);
+    check(strcmp(fb, "-n") == 0, "serial dry-run exports only -n");
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 0 && pk == MK_FLAG_DRY && pb[0] == '\0',
+          "parse -n alone gives dry-run without jobs/pool");
+    mk_makeflags_put(fb, (int)sizeof fb, 1, "", MK_FLAG_SILENT);
+    check(strcmp(fb, "-s") == 0, "serial silent exports only -s");
+    mk_makeflags_parse(fb, &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 0 && pk == MK_FLAG_SILENT && pb[0] == '\0',
+          "parse -s alone gives silent without jobs/pool");
+    mk_makeflags_parse("-kns -j3", &pj, pb, (int)sizeof pb, &pk);
+    check(pj == 3 && pk == (MK_FLAG_KEEP | MK_FLAG_DRY | MK_FLAG_SILENT),
+          "combined short flags -kns set keep, dry-run and silent");
+    mk_makeflags_parse("-s", &pj, pb, (int)sizeof pb, &pk);
+    check(pk == MK_FLAG_SILENT && !(pk & MK_FLAG_DRY) &&
+          !(pk & MK_FLAG_KEEP), "-s does not enable -n or -k");
+
+    /* orphan token age limit (24 h) */
+    check(mk_token_expired(1000, 1000 + 86400) == 0,
+          "token at the age limit is still valid");
+    check(mk_token_expired(1000, 1000 + 86401) == 1,
+          "token older than 24 h is expired");
+    check(mk_token_expired(0, 200000) == 0 &&
+          mk_token_expired(1000, 0) == 0,
+          "missing mtime or clock gives no expiry");
+    check(mk_token_expired(200000, 1000) == 0,
+          "clock before mtime does not expire a token");
+
+    /* global -s: recipe not echoed, command still runs */
+    struct fake fs;
+    fake_reset(&fs);
+    const char *mk_s = "app:\n\techo built\n";
+    struct make_db dbs;
+    check(mk_parse(&dbs, mk_s, strlen(mk_s)) == MAKE_OK,
+          "silent test makefile parses");
+    struct make_io ios;
+    memset(&ios, 0, sizeof ios);
+    ios.ctx = &fs;
+    ios.stat_fn = fake_stat;
+    ios.run_fn = fake_run;
+    ios.out_fn = cap_out;
+    ios.err_fn = cap_err;
+    ios.silent = 1;
+    int rs = mk_run(&dbs, &ios, NULL, 0);
+    check(rs == MAKE_OK && fs.run_calls == 1 &&
+          strstr(fs.out, "echo built") == NULL,
+          "-s suppresses recipe echo but still runs command");
+    ios.dry_run = 1;
+    ios.silent = 1;
+    fake_reset(&fs);
+    check(mk_run(&dbs, &ios, NULL, 0) == MAKE_OK && fs.run_calls == 0 &&
+          strstr(fs.out, "echo built") != NULL,
+          "-n -s still prints dry-run commands");
     check(mk_inherit_jobs(4, 0, 0) == 4 && mk_inherit_jobs(4, 2, 1) == 2 &&
           mk_inherit_jobs(4, 8, 1) == 4 && mk_inherit_jobs(0, 6, 1) == 6,
           "recursive child inherits parent budget and caps larger -j");

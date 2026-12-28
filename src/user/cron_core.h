@@ -651,7 +651,11 @@ static inline int cron_parse(const char *text, unsigned long len,
  * daylight time), 4 Chile (first Sunday of September 00:00 standard time to
  * first Sunday of April 00:00 daylight time), 5 Israel (Friday before the last
  * Sunday of March 02:00 standard time to last Sunday of October 02:00 daylight
- * time). */
+ * time), 6 Lord Howe (first Sunday of October 02:00 standard time to first
+ * Sunday of April 02:00 daylight time, 30-minute shift), 7 Morocco (UTC+0
+ * during Ramadan 2019-2026, permanent UTC+0 from 20 September 2026), 8 Egypt
+ * (last Friday of April 00:00 standard time to end of last Thursday of
+ * October 24:00 daylight time). */
 struct cron_named_zone {
     const char *name;
     int std_min;
@@ -731,6 +735,14 @@ static const struct cron_named_zone cron_named_zones[] = {
     /* Israel (rule 5: Friday before last Sunday Mar .. last Sunday Oct) */
     { "Asia/Jerusalem", 120, 5 },
     { "Asia/Tel_Aviv", 120, 5 },
+    /* Africa */
+    { "Africa/Cairo", 120, 8 },
+    { "Africa/Johannesburg", 120, 0 },
+    { "Africa/Lagos", 60, 0 },
+    { "Africa/Casablanca", 0, 7 },
+    { "Africa/Nairobi", 180, 0 },
+    /* Australia, 30-minute DST */
+    { "Australia/Lord_Howe", 630, 6 },
 };
 
 static inline const struct cron_named_zone *cron_zone_find(const char *s)
@@ -959,6 +971,113 @@ static inline int cron_il_summer_utc(int year, int mon, int day, int hour,
     return t < end;
 }
 
+/* Last given weekday in a month, weekday 0=Sunday..6=Saturday. */
+static inline int cron_last_weekday(int year, int month, int wd_target)
+{
+    static const int dim[12] = { 31, 28, 31, 30, 31, 30,
+                                 31, 31, 30, 31, 30, 31 };
+    int d = dim[month - 1];
+    if (month == 2 && cron_is_leap(year))
+        d = 29;
+    int wd = cron_weekday(d, month, year);
+    if (wd < 0)
+        wd = 0;
+    int back = (wd - wd_target + 7) % 7;
+    return d - back;
+}
+
+/* Lord Howe: first Sunday of October 02:00 standard (02:30 DST) to first
+ * Sunday of April 02:00 daylight (01:30 standard). */
+static inline int cron_lh_summer_utc(int year, int mon, int day, int hour,
+                                     int minute, int std_min)
+{
+    if (mon > 10 || mon < 4)
+        return 1;
+    if (mon > 4 && mon < 10)
+        return 0;
+    long long t = cron_days_from_civil(year, mon, day) * 1440LL +
+                  hour * 60LL + minute;
+    if (mon == 4) {
+        int sd = cron_nth_sunday(year, 4, 1);
+        long long end = cron_days_from_civil(year, 4, sd) * 1440LL +
+                        (120 - (std_min + 30));
+        return t < end;
+    }
+    int sd = cron_nth_sunday(year, 10, 1);
+    long long start = cron_days_from_civil(year, 10, sd) * 1440LL +
+                      (120 - std_min);
+    return t >= start;
+}
+
+/* Morocco (Africa/Casablanca), tzdb 2026f: UTC+1 from 28 October 2018 with
+ * UTC+0 pauses during Ramadan (dates fixed per year by decree), then UTC+0
+ * permanently from 20 September 2026 02:00 local (01:00 UTC). */
+static inline int cron_ma_offset_at(int year, int mon, int day, int hour,
+                                    int minute)
+{
+    long long t = cron_days_from_civil(year, mon, day) * 1440LL +
+                  hour * 60LL + minute;
+    if (year < 2018)
+        return 0;
+    if (year == 2018)
+        return t >= cron_days_from_civil(2018, 10, 28) * 1440LL + 120
+                   ? 60 : 0;
+    if (year > 2026)
+        return 0;
+    if (year == 2026 &&
+        t >= cron_days_from_civil(2026, 9, 20) * 1440LL + 60)
+        return 0;
+    static const struct {
+        short y;
+        unsigned char m1, d1, m2, d2;
+    } ram[] = {
+        { 2019, 5, 5, 6, 9 },
+        { 2020, 4, 19, 5, 31 },
+        { 2021, 4, 11, 5, 16 },
+        { 2022, 3, 27, 5, 8 },
+        { 2023, 3, 19, 4, 23 },
+        { 2024, 3, 10, 4, 14 },
+        { 2025, 2, 23, 4, 6 },
+        { 2026, 2, 15, 3, 22 },
+    };
+    for (unsigned i = 0; i < sizeof ram / sizeof ram[0]; i++) {
+        if (ram[i].y != year)
+            continue;
+        long long a = cron_days_from_civil(year, ram[i].m1, ram[i].d1) *
+                          1440LL + 120;
+        long long b = cron_days_from_civil(year, ram[i].m2, ram[i].d2) *
+                          1440LL + 120;
+        if (t >= a && t < b)
+            return 0;
+        break;
+    }
+    return 60;
+}
+
+/* Egypt: DST from last Friday of April 00:00 standard time (22:00 UTC on
+ * Thursday) to end of last Thursday of October 24:00 daylight time (21:00 UTC
+ * on Thursday). */
+static inline int cron_eg_summer_utc(int year, int mon, int day, int hour,
+                                     int minute, int std_min)
+{
+    if (mon > 4 && mon < 10)
+        return 1;
+    if (mon < 4 || mon > 10)
+        return 0;
+    long long t = cron_days_from_civil(year, mon, day) * 1440LL +
+                  hour * 60LL + minute;
+    if (mon == 4) {
+        int fri = cron_last_weekday(year, 4, 5);
+        long long start = cron_days_from_civil(year, 4, fri) * 1440LL +
+                          (0 - std_min);
+        return t >= start;
+    }
+    int thu = cron_last_weekday(year, 10, 4);
+    long long end = cron_days_from_civil(year, 10, thu) * 1440LL +
+                    (1440 - (std_min + 60));
+    return t < end;
+}
+
 /* Offset in minutes of CRON_TZ s at a UTC reference instant. */
 static inline int cron_tz_offset_at(const char *s, int year, int mon,
                                     int day, int hour, int minute,
@@ -986,6 +1105,14 @@ static inline int cron_tz_offset_at(const char *s, int year, int mon,
         off += 60;
     else if (z->dst_rule == 5 &&
              cron_il_summer_utc(year, mon, day, hour, minute, z->std_min))
+        off += 60;
+    else if (z->dst_rule == 6 &&
+             cron_lh_summer_utc(year, mon, day, hour, minute, z->std_min))
+        off += 30;
+    else if (z->dst_rule == 7)
+        off = cron_ma_offset_at(year, mon, day, hour, minute);
+    else if (z->dst_rule == 8 &&
+             cron_eg_summer_utc(year, mon, day, hour, minute, z->std_min))
         off += 60;
     *out_min = off;
     return 0;

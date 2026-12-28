@@ -789,17 +789,27 @@ New Unix tools added by the Unix base:
   by the waiting make.  A leftover `/tmp/.make-js-PID` directory whose PID is
   the current make's own PID (reused after SIGKILL) is cleaned and recreated
   before a new pool is refused.
+  `-n`/`-s` propagation and token age limit (0.1.679, issue #134):
+  `MAKEFLAGS` carries `-n` (dry-run) and `-s` (silent) next to `-k`, for
+  example `-j4 -k -n -s --jobserver-auth=...`, or plain `-n`/`-s` when
+  serial.  A child parses them (alone or combined, e.g. `-kns`), turns on its
+  own dry-run/silent mode and re-exports them; in dry-run mode no sub-make
+  runs any command.  A token older than 24 hours (`MK_TOKEN_MAX_AGE`, checked
+  against the token file mtime and the CMOS clock) is treated as orphaned and
+  reclaimed even when its recorded PID still exists (PID reuse).
   Limits: 8 jobs / 8 tokens max, `MAKEFLAGS` parsed subset is `-jN`,
-  `--jobserver-auth=PATH` and `-k`; `-n`/other flags are not propagated, PID
-  reuse can make a dead owner look alive (token stays busy until the pool is
-  cleaned), token files from older versions without a PID stay busy, token
-  polling sleeps 10 ms when completely idle.  The host test runs inside
-  `make test-cxx` and has 174 checks: 18 new checks since 0.1.674 cover
-  `$(MAKE)` default and override in a recipe, `MAKEFLAGS` format/round-trip
-  (including `-k`, `-k` alone, combined short flags and `-k` with pool),
-  inherited-budget rules (`mk_inherit_jobs`), a shared token pool with `-j4`
-  capped to 2 and to 1 concurrent children, tokens returned after success
-  and after an aborted build.
+  `--jobserver-auth=PATH`, `-k`, `-n` and `-s` (other flags such as `-f` or
+  `-C` are not propagated), token age needs a working CMOS clock (without it
+  only the `/proc/PID` check applies), token files from older versions without
+  a PID stay busy until the pool is cleaned, token polling sleeps 10 ms when
+  completely idle.  The host test runs inside `make test-cxx` and has 189
+  checks: checks since 0.1.674 cover `$(MAKE)` default and override in a
+  recipe, `MAKEFLAGS` format/round-trip (`-jN`, `-k`, `-n`, `-s`, combined
+  short flags and flags with pool), inherited-budget rules
+  (`mk_inherit_jobs`), a shared token pool with `-j4` capped to 2 and to 1
+  concurrent children, tokens returned after success and after an aborted
+  build, the 24-hour token age limit and global `-s` (recipe not echoed,
+  command still runs, `-n -s` still prints dry-run commands).
 
 - `crond [-n] [-f]` and `crontab -l | -r | FILE | -` (0.1.549) provide cron
   in userland without any kernel or scheduler change. `crontab FILE` (or
@@ -894,11 +904,25 @@ New Unix tools added by the Unix base:
   UTC) au premier dimanche d'avril 00:00 heure d'ete (03:00 UTC) ; Israel
   `Asia/Jerusalem` et `Asia/Tel_Aviv` (UTC+2/UTC+3) : du vendredi avant le
   dernier dimanche de mars 02:00 heure standard (00:00 UTC) au dernier
-  dimanche d'octobre 02:00 heure d'ete (23:00 UTC le samedi). Limits: 66 zones
-  dans la table, regles UE, US, Australie, Chili et Israel seulement (pas de
-  tzdata, pas de secondes de transition, pas d'Etat australien a DST 30 min
-  comme Lord Howe), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
-  (`make test-cxx`, 268 controles) couvre le parsing,
+  dimanche d'octobre 02:00 heure d'ete (23:00 UTC le samedi). Depuis 0.1.679
+  (issue #134), la table contient 72 zones : Afrique avec `Africa/Cairo`
+  (UTC+2/+3, regle egyptienne : dernier vendredi d'avril 00:00 heure standard
+  = jeudi 22:00 UTC, jusqu'a la fin du dernier jeudi d'octobre 24:00 heure
+  d'ete = jeudi 21:00 UTC), `Africa/Johannesburg` (UTC+2 fixe), `Africa/Lagos`
+  (UTC+1 fixe), `Africa/Nairobi` (UTC+3 fixe) et `Africa/Casablanca` (regle
+  particuliere, tzdb 2026f : UTC+1 depuis le 28 octobre 2018 avec pauses
+  UTC+0 pendant le Ramadan, dates par an 2019-2026 : 5 mai-9 juin 2019, 19
+  avril-31 mai 2020, 11 avril-16 mai 2021, 27 mars-8 mai 2022, 19 mars-23
+  avril 2023, 10 mars-14 avril 2024, 23 fevrier-6 avril 2025, 15 fevrier-22
+  mars 2026, puis UTC+0 permanent depuis le 20 septembre 2026 01:00 UTC) ;
+  `Australia/Lord_Howe` (UTC+10:30 standard, UTC+11 en ete, decalage de 30
+  min : debut premier dimanche d'octobre 02:00 standard = samedi 15:30 UTC,
+  fin premier dimanche d'avril 02:00 heure d'ete = samedi 15:00 UTC). Limits:
+  72 zones dans la table, regles UE, US, Australie (dont Lord Howe), Chili,
+  Israel, Egypte, Maroc (2018-2026 seulement, UTC+0 permanent ensuite) et
+  zones fixes d'Afrique seulement (pas de tzdata, pas de secondes de
+  transition), marqueur 1024 octets. Host test: `tests/cxx/cron_test.c`
+  (`make test-cxx`, 299 controles) couvre le parsing,
   commentaires/variables/macros, noms de mois et jours, `%`/`\%`, plages,
   listes, pas, dimanche 0/7, semantique jour-du-mois/jour-de-semaine, dates de
   la semaine, `CRON_TZ` (formes valides/invalides, decalages +2 h, -5 h,
@@ -913,8 +937,12 @@ New Unix tools added by the Unix base:
   Kathmandu +5:45, offset par table US), les fuseaux Australie/Chili/Israel
   (hiver/ete, transitions exactes 2026, Adelaide +9:30/+10:30, Brisbane et
   Perth fixes, Santiago 5 avril 03:00 UTC / 6 septembre 04:00 UTC, Jerusalem
-  27 mars 00:00 UTC / 24 octobre 23:00 UTC, tables CRON_TZ), erreurs avec
-  numero de ligne et limites de taille.
+  27 mars 00:00 UTC / 24 octobre 23:00 UTC, tables CRON_TZ), les fuseaux
+  Afrique/Lord Howe (Cairo hiver/ete et transitions exactes 2026-2027,
+  Johannesburg/Lagos/Nairobi fixes, Casablanca Ramadan 2025 et 2026 puis UTC+0
+  permanent au 20 septembre 2026, Lord Howe +10:30/+11 avec transitions
+  15:00/15:30 UTC, tables CRON_TZ), erreurs avec numero de ligne et limites de
+  taille.
 
 - Locales de base (0.1.552) : `LANG`, `LC_MESSAGES` et `LC_ALL` sont
   résolus avec la précédence `LC_ALL` > `LC_MESSAGES` > `LANG` et un repli
