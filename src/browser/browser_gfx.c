@@ -823,7 +823,11 @@ static int g_n_sticky, g_n_rel, g_n_shadow, g_n_grad, g_n_transform;
 static int g_n_objectfit;
 static int g_n_transition, g_n_fontface;
 static int g_n_float, g_n_clear, g_n_span, g_n_minmax, g_n_import, g_n_focusm, g_n_hoverm, g_n_scrollbox;
-static int g_n_grid_placed, g_n_calc;
+static int g_n_grid_placed, g_n_calc, g_n_dense;
+/* Expressions of width/height that need the containing width at layout
+ * time (min()/max()/clamp() with a percentage); 1-based offsets. */
+static char g_calc_expr[512];
+static int g_calc_expr_n;
 static int g_allow_hover = 1;
 static int g_hover_node = -1;
 static int g_focus_node = -1;
@@ -1293,6 +1297,8 @@ struct g_style {
     uint8_t area_cols;            /* widest row of the area template */
     int16_t area_id[8];
     uint8_t area_r0[8], area_c0[8], area_r1[8], area_c1[8];
+    uint8_t gflow_dense;          /* grid-auto-flow: row dense */
+    int16_t width_expr, height_expr; /* 1 + offset in g_calc_expr: min()/max()/clamp() waiting for the container width */
     uint8_t has_top, has_left, has_right, has_bottom;
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
     uint8_t opacity, has_shadow, has_grad, tr_scale;
@@ -1876,15 +1882,19 @@ static void g_parse_grad(struct g_style *st, const char *v)
 static int g_is_calc(const char *v)
 {
     while (*v == ' ') v++;
-    return gf_ci_eq_n(v, "calc(", 5);
+    return gf_ci_eq_n(v, "calc(", 5) || gf_ci_eq_n(v, "min(", 4) ||
+           gf_ci_eq_n(v, "max(", 4) || gf_ci_eq_n(v, "clamp(", 6);
 }
 
-/* Evaluate a calc() expression through the layout engine: px and pct parts.
+/* Evaluate a calc()/min()/max()/clamp() expression through the layout engine:
+ * px and pct parts. parent_px is the containing width used to compare
+ * percentages inside min()/max()/clamp(); font_px/root_px resolve em/rem.
  * Returns 1 on success, 0 when the expression is unsupported. */
-static int g_calc_val(const char *v, int *px, int *pct)
+static int g_calc_val_ex(const char *v, int parent_px, int font_px, int root_px,
+                         int *px, int *pct)
 {
     int x = 0, p = 0;
-    if (!wc_browser_calc(v, &x, &p)) return 0;
+    if (!wc_browser_calc_ex(v, parent_px, font_px, root_px, &x, &p)) return 0;
     if (x > 3000) x = 3000;
     if (x < -3000) x = -3000;
     if (p > 100) p = 100;
@@ -1892,6 +1902,20 @@ static int g_calc_val(const char *v, int *px, int *pct)
     *px = x;
     *pct = p;
     return 1;
+}
+
+/* Remember an expression for g_layout_block(); returns 1 + offset, 0 when
+ * the pool is full. */
+static int g_calc_expr_add(const char *s)
+{
+    int l = slen(s);
+    if (l <= 0 || l >= 80) return 0;
+    if (g_calc_expr_n + l + 1 > (int)sizeof g_calc_expr) return 0;
+    int off = g_calc_expr_n;
+    for (int i = 0; i < l; i++) g_calc_expr[off + i] = s[i];
+    g_calc_expr[off + l] = '\0';
+    g_calc_expr_n += l + 1;
+    return off + 1;
 }
 
 /* Names of grid-template-areas, interned per frame (1-based ids). */
@@ -2175,6 +2199,33 @@ static void g_parse_rows_tpl(struct g_style *st, const char *v)
             st->row_n++;
         }
     }
+}
+
+/* grid-template: <rows> / <columns> (optionally with quoted area strings)
+ * and grid: auto-flow [dense] / <columns> (or <rows> / <columns>). The split
+ * is done by wcl::BrowserLayout::grid_shorthand(); both shorthands switch the
+ * box to display:grid. */
+static void g_parse_grid_shorthand(struct g_style *st, const char *v, int is_grid)
+{
+    struct wc_browser_grid_short gs;
+    int ok = wc_browser_grid_shorthand(v, is_grid, &gs);
+    if (ok == 0) return;
+    if (ok == 2) {
+        st->grid_n = 0; st->row_n = 0; st->area_n = 0; st->area_cols = 0;
+        st->gflow_dense = 0;
+        return;
+    }
+    st->display = GD_GRID;
+    if (is_grid) {
+        st->row_n = 0;
+        st->gflow_dense = 0;
+        if (!gs.cols[0]) st->grid_n = 0;
+    }
+    if (gs.cols[0]) g_parse_grid_tpl(st, gs.cols);
+    if (gs.has_areas) g_parse_grid_areas(st, gs.areas);
+    if (gs.auto_flow) st->row_n = 0;
+    else if (gs.rows[0]) g_parse_rows_tpl(st, gs.rows);
+    if (is_grid && gs.dense) st->gflow_dense = 1;
 }
 
 static int g_trans_ms_of(const char *v)
@@ -2667,7 +2718,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 else if (gf_ci_eq_n(tok, "inherit", 7)) { /* ignore */ }
                 else if (g_is_calc(tok)) {
                     int cpx = 0, cpct = 0;
-                    if (g_calc_val(tok, &cpx, &cpct)) { pxs[nv] = cpx; pcs[nv] = cpct; }
+                    if (g_calc_val_ex(tok, 0, st->fpx, g_root_fpx, &cpx, &cpct)) { pxs[nv] = cpx; pcs[nv] = cpct; }
                 } else {
                     int pct = 0;
                     int px = g_len_val(tok, st->fpx, &pct);
@@ -2710,7 +2761,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             int pct = 0, px = 0;
             if (!auto_m && g_is_calc(v)) {
                 int cpx = 0, cpct = 0;
-                if (g_calc_val(v, &cpx, &cpct)) { px = cpx; pct = cpct; }
+                if (g_calc_val_ex(v, 0, st->fpx, g_root_fpx, &cpx, &cpct)) { px = cpx; pct = cpct; }
             } else if (!auto_m) {
                 int pc = 0;
                 int pv = g_len_val(v, st->fpx, &pc);
@@ -2732,18 +2783,33 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                    seq(prop, "min-width") || seq(prop, "min-height") ||
                    seq(prop, "max-width") || seq(prop, "max-height")) {
             if (g_is_calc(v) && (seq(prop, "width") || seq(prop, "height"))) {
+                int is_w = seq(prop, "width");
                 int cpx = 0, cpct = 0;
-                int ok = g_calc_val(v, &cpx, &cpct);
-                /* Unsupported expression: the dimension falls back to auto. */
-                if (seq(prop, "width")) {
-                    st->width_cpx = 0;
-                    if (!ok || (cpct <= 0 && cpx <= 0)) { st->width_px = -1; st->width_pct = -1; }
-                    else if (cpct > 0) { st->width_pct = (int16_t)cpct; st->width_px = -1; st->width_cpx = (int16_t)cpx; }
+                /* em/rem and px-only min()/max()/clamp() resolve now against
+                 * the node font (st->fpx) and the document font (g_root_fpx). */
+                int ok = g_calc_val_ex(v, 0, st->fpx, g_root_fpx, &cpx, &cpct);
+                int defer = 0;
+                if (!ok) {
+                    /* A min()/max()/clamp() with a percentage needs the
+                     * containing width: valid with a trial width, resolved in
+                     * g_layout_block(). Still unsupported -> auto. */
+                    int tpx = 0, tpct = 0;
+                    if (g_calc_val_ex(v, 1000, st->fpx, g_root_fpx, &tpx, &tpct))
+                        defer = g_calc_expr_add(v);
+                }
+                if (is_w) { st->width_expr = 0; st->width_cpx = 0; }
+                else { st->height_expr = 0; st->height_cpx = 0; }
+                if (defer > 0) {
+                    if (is_w) { st->width_px = -1; st->width_pct = -1; st->width_expr = (int16_t)defer; }
+                    else { st->height_px = -1; st->height_pct = -1; st->height_expr = (int16_t)defer; }
+                } else if (!ok || (cpct <= 0 && cpx <= 0)) {
+                    if (is_w) { st->width_px = -1; st->width_pct = -1; }
+                    else { st->height_px = -1; st->height_pct = -1; }
+                } else if (is_w) {
+                    if (cpct > 0) { st->width_pct = (int16_t)cpct; st->width_px = -1; st->width_cpx = (int16_t)cpx; }
                     else { st->width_px = (int16_t)cpx; st->width_pct = -1; }
                 } else {
-                    st->height_cpx = 0;
-                    if (!ok || (cpct <= 0 && cpx <= 0)) { st->height_px = -1; st->height_pct = -1; }
-                    else if (cpct > 0) { st->height_pct = (int16_t)cpct; st->height_px = -1; st->height_cpx = (int16_t)cpx; }
+                    if (cpct > 0) { st->height_pct = (int16_t)cpct; st->height_px = -1; st->height_cpx = (int16_t)cpx; }
                     else { st->height_px = (int16_t)cpx; st->height_pct = -1; }
                 }
                 continue;
@@ -3012,6 +3078,14 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                     }
                 }
             }
+        } else if (seq(prop, "grid-template")) {
+            g_parse_grid_shorthand(st, v, 0);
+        } else if (seq(prop, "grid")) {
+            g_parse_grid_shorthand(st, v, 1);
+        } else if (seq(prop, "grid-auto-flow")) {
+            /* row dense: auto items fill holes left by explicit items.
+             * column flow is treated as row flow. */
+            st->gflow_dense = (uint8_t)g_ci_word(v, "dense");
         } else if (seq(prop, "grid-template-columns")) {
             g_parse_grid_tpl(st, v);
         } else if (seq(prop, "grid-template-rows")) {
@@ -3053,7 +3127,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                    seq(prop, "content") || seq(prop, "flex-shrink") ||
                    seq(prop, "min-width") || seq(prop, "animation") || seq(prop, "box-sizing") ||
                    seq(prop, "white-space") || seq(prop, "user-select") || seq(prop, "pointer-events") ||
-                   seq(prop, "grid-auto-flow") || seq(prop, "order")) {
+                   seq(prop, "order")) {
             /* accepted and ignored: layout keeps its approximation */
         }
     }
@@ -5184,7 +5258,8 @@ static int g_layout_grid(int ni, int cx, int cy, int cw, const struct g_style *s
         nk++;
     }
     if (nk == 0) return cy;
-    int nrows = wc_browser_grid_place(spec, nk, ncol, 64, pos);
+    int nrows = wc_browser_grid_place_ex(spec, nk, ncol, 64, st->gflow_dense, pos);
+    if (!g_dry && st->gflow_dense) g_n_dense++;
     if (nrows < 1) nrows = 1;
     if (nrows > 64) nrows = 64;
     int rowh[64], ys[64];
@@ -5279,12 +5354,34 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     if (pr < 0) pr = 0;
     if (pb < 0) pb = 0;
     if (pl < 0) pl = 0;
-    if (!g_dry && (st.width_cpx || st.height_cpx || st.mt_pct || st.mr_pct || st.mb_pct ||
+    /* Width/height held in g_calc_expr (min()/max()/clamp() with a
+     * percentage) resolve here against the containing width w. Height
+     * percentages use the page body height like height_pct. */
+    int wpx = st.width_px, wpct = st.width_pct, wcpx = st.width_cpx;
+    int hpx = st.height_px, hpct = st.height_pct, hcpx = st.height_cpx;
+    if (st.width_expr > 0 && st.width_expr <= g_calc_expr_n) {
+        int rpx = 0, rpct = 0;
+        if (g_calc_val_ex(g_calc_expr + st.width_expr - 1, w, st.fpx, g_root_fpx, &rpx, &rpct) &&
+            (rpct > 0 || rpx > 0)) {
+            if (rpct > 0) { wpct = (int16_t)rpct; wpx = -1; wcpx = (int16_t)rpx; }
+            else { wpx = (int16_t)rpx; wpct = -1; wcpx = 0; }
+        } else { wpx = -1; wpct = -1; wcpx = 0; }
+    }
+    if (st.height_expr > 0 && st.height_expr <= g_calc_expr_n) {
+        int rpx = 0, rpct = 0;
+        if (g_calc_val_ex(g_calc_expr + st.height_expr - 1, GFX_BODY_H, st.fpx, g_root_fpx, &rpx, &rpct) &&
+            (rpct > 0 || rpx > 0)) {
+            if (rpct > 0) { hpct = (int16_t)rpct; hpx = -1; hcpx = (int16_t)rpx; }
+            else { hpx = (int16_t)rpx; hpct = -1; hcpx = 0; }
+        } else { hpx = -1; hpct = -1; hcpx = 0; }
+    }
+    if (!g_dry && (wcpx || hcpx || st.width_expr || st.height_expr ||
+                   st.mt_pct || st.mr_pct || st.mb_pct ||
                    st.ml_pct || st.pt_pct || st.pr_pct || st.pb_pct || st.pl_pct))
         g_n_calc++;
     struct wc_browser_box_in bin;
     bin.x = x; bin.y = y; bin.w = w; bin.page_w = GFX_W;
-    bin.width_px = st.width_px; bin.width_pct = st.width_pct; bin.width_cpx = st.width_cpx;
+    bin.width_px = wpx; bin.width_pct = wpct; bin.width_cpx = wcpx;
     bin.align = st.align; bin.ml_auto = st.ml_auto; bin.mr_auto = st.mr_auto;
     bin.mt = mt; bin.mr = mr; bin.mb = mb; bin.ml = ml;
     bin.bt = bt; bin.br = br; bin.bb = bb; bin.bl = bl;
@@ -5405,11 +5502,11 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     int vpad = bt + bb + pt + pb;
     int fixed_h = 0;
     if (st.over_auto) {
-        if (st.height_px > 0) {
-            fixed_h = st.box_sizing ? st.height_px - vpad : st.height_px;
+        if (hpx > 0) {
+            fixed_h = st.box_sizing ? hpx - vpad : hpx;
             if (fixed_h < 0) fixed_h = 0;
-        } else if (st.height_pct > 0) {
-            fixed_h = GFX_BODY_H * st.height_pct / 100 + st.height_cpx;
+        } else if (hpct > 0) {
+            fixed_h = GFX_BODY_H * hpct / 100 + hcpx;
             if (st.box_sizing) fixed_h -= vpad;
             if (fixed_h < 0) fixed_h = 0;
         }
@@ -5419,13 +5516,13 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         int mh = st.box_sizing ? st.min_h - vpad : st.min_h;
         if (mh > 0 && bottom < cy + mh) bottom = cy + mh;
     }
-    if (st.height_px > 0) {
-        int hh = st.box_sizing ? st.height_px - vpad : st.height_px;
+    if (hpx > 0) {
+        int hh = st.box_sizing ? hpx - vpad : hpx;
         if (hh < 0) hh = 0;
         if (bottom < cy + hh) bottom = cy + hh;
     }
-    if (st.height_pct > 0) {
-        int hh = GFX_BODY_H * st.height_pct / 100 + st.height_cpx;
+    if (hpct > 0) {
+        int hh = GFX_BODY_H * hpct / 100 + hcpx;
         if (st.box_sizing) hh -= vpad;
         if (hh > 0 && bottom < cy + hh) bottom = cy + hh;
     }
@@ -5697,6 +5794,7 @@ static void g_log_modern(void)
     p = g_log_txt(p, " scroll="); p = g_log_int(p, g_n_scrollbox);
     p = g_log_txt(p, " gplace="); p = g_log_int(p, g_n_grid_placed);
     p = g_log_txt(p, " calc="); p = g_log_int(p, g_n_calc);
+    p = g_log_txt(p, " dense="); p = g_log_int(p, g_n_dense);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -5722,7 +5820,8 @@ static void g_frame_reset(void)
     g_n_transition = g_n_fontface = 0;
     g_n_float = g_n_clear = g_n_span = g_n_minmax = g_n_import = 0;
     g_n_focusm = g_n_hoverm = g_n_scrollbox = 0;
-    g_n_grid_placed = g_n_calc = 0;
+    g_n_grid_placed = g_n_calc = g_n_dense = 0;
+    g_calc_expr_n = 0;
     g_area_names_n = 0;
     g_hover_trans_ms = 0;
     g_inl_line = 0;

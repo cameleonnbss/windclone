@@ -499,3 +499,40 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   `g_layout_block()`. Une expression refusee remet `width`/`height` a
   `auto` et les marges/paddings a 0. Compteur `calc=N` (boites mises en
   page avec une de ces valeurs).
+
+## Raccourcis de grille et calcul de taille moderne (0.1.704)
+
+- `wcl::BrowserLayout::grid_shorthand(v, is_grid, out)` (C ABI
+  `wc_browser_grid_shorthand`, `struct wc_browser_grid_short`) coupe
+  `grid-template` et `grid` au `/` de premier niveau (hors guillemets et
+  parentheses) : le cote gauche donne les rangees (`rows`), les zones
+  entre guillemets (`areas`, `has_areas`) et les drapeaux `auto-flow` /
+  `dense` / `row` / `column` (le flux `column` est traite comme `row`) ;
+  le cote droit donne les colonnes (`cols`). `ok` vaut 1 (analyse),
+  2 (`none`) ou 0. Cote navigateur, `g_parse_grid_shorthand()` pousse
+  `cols` dans `g_parse_grid_tpl()`, `rows` dans `g_parse_rows_tpl()`,
+  `areas` dans `g_parse_grid_areas()`, passe la boite en `display:grid`
+  et pose `gflow_dense` pour le raccourci `grid`.
+- `grid_place(..., dense)` (`wc_browser_grid_place_ex`) : la branche des
+  cases sans place explicite scanne la grille d'occupation depuis
+  `(0, 0)` quand `dense` est vrai, au lieu de partir du curseur
+  ligne/colonne. Les cases explicites et les collisions gardent la regle
+  0.1.698. `g_layout_grid()` passe `st->gflow_dense` et compte les
+  conteneurs denses (`dense=N`).
+- `calc_length_ex(expr, parent_px, font_px, root_px)` (C ABI
+  `wc_browser_calc_ex`) ajoute `em` (`px100 = valeur * font_px`) et `rem`
+  (`px100 = valeur * root_px`) dans `cl_factor()`, et les fonctions
+  `min()`, `max()`, `clamp()` (`cl_value()`, `cl_fn_value()`) dont chaque
+  argument est une expression de longueur evaluee en centiemes de px
+  (`px + parent_px * pct / 100`) ; le gagnant revient en px absolu. Une
+  fonction qui a besoin de `parent_px` echoue quand il vaut 0.
+  `g_calc_val_ex()` passe `st->fpx` et `g_root_fpx` ; dans
+  `g_apply_decl()`, une expression `width`/`height` refusee avec
+  `parent_px = 0` mais acceptee avec la largeur d'essai 1000 est stockee
+  dans `g_calc_expr` (`width_expr`/`height_expr`, offset + 1) ;
+  `g_layout_block()` la re-evalue contre la largeur du contenant `w`
+  (hauteur : `GFX_BODY_H`) avant `wc_browser_box()`. Une expression
+  toujours refusee laisse la dimension en `auto`. Compteur `calc=N`
+  inchange (boites avec `width_cpx`/`height_cpx`, expression differee,
+  marge ou padding en %). Journal : `... calc=C dense=D`.
+

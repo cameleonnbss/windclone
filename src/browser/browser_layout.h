@@ -28,6 +28,14 @@ struct wc_browser_box_out {
     int x0, y0, bw, cx, cy, cw;
 };
 
+/* Split of the grid-template / grid shorthands: rows and columns in the
+ * syntax of grid-template-rows / grid-template-columns, area rows (with
+ * their quotes) in areas, auto-flow flags. ok: 0 invalid, 1 parsed, 2 none. */
+struct wc_browser_grid_short {
+    int ok, auto_flow, dense, has_areas;
+    char rows[64], cols[64], areas[120];
+};
+
 void wc_browser_layout_set_measure(int (*fn)(const char *, int, int, int));
 int wc_browser_text_w(const char *s, int len, int font, int bold);
 void wc_browser_box(const struct wc_browser_box_in *in, struct wc_browser_box_out *out);
@@ -35,8 +43,13 @@ int wc_browser_border_bottom(int y0, int bottom, int pb, int bdr);
 int wc_browser_next_y(int end_y, int mb);
 int wc_browser_inline_wrap(int x, int left, int right, int started, int ww);
 int wc_browser_calc(const char *expr, int *px, int *pct);
+int wc_browser_calc_ex(const char *expr, int parent_px, int font_px, int root_px,
+                       int *px, int *pct);
 int wc_browser_grid_place(const struct wc_browser_grid_item *items, int n, int ncol,
                           int max_rows, struct wc_browser_grid_pos *out);
+int wc_browser_grid_place_ex(const struct wc_browser_grid_item *items, int n, int ncol,
+                             int max_rows, int dense, struct wc_browser_grid_pos *out);
+int wc_browser_grid_shorthand(const char *v, int is_grid, struct wc_browser_grid_short *out);
 
 #ifdef __cplusplus
 }

@@ -50,7 +50,13 @@ int wc_browser_inline_wrap(int x, int left, int right, int started, int ww)
 
 int wc_browser_calc(const char *expr, int *px, int *pct)
 {
-    wcl::CalcLen r = g_layout.calc_length(expr, 0);
+    return wc_browser_calc_ex(expr, 0, 0, 0, px, pct);
+}
+
+int wc_browser_calc_ex(const char *expr, int parent_px, int font_px, int root_px,
+                       int *px, int *pct)
+{
+    wcl::CalcLen r = g_layout.calc_length_ex(expr, parent_px, font_px, root_px);
     if (px) *px = r.px;
     if (pct) *pct = r.pct;
     return r.ok;
@@ -58,6 +64,12 @@ int wc_browser_calc(const char *expr, int *px, int *pct)
 
 int wc_browser_grid_place(const struct wc_browser_grid_item *items, int n, int ncol,
                           int max_rows, struct wc_browser_grid_pos *out)
+{
+    return wc_browser_grid_place_ex(items, n, ncol, max_rows, 0, out);
+}
+
+int wc_browser_grid_place_ex(const struct wc_browser_grid_item *items, int n, int ncol,
+                             int max_rows, int dense, struct wc_browser_grid_pos *out)
 {
     if (!items || !out) return 0;
     wcl::GridItemSpec spec[48] = {};
@@ -69,7 +81,7 @@ int wc_browser_grid_place(const struct wc_browser_grid_item *items, int n, int n
         spec[i].row_start = items[i].row_start;
         spec[i].row_span = items[i].row_span;
     }
-    int rows = g_layout.grid_place(spec, n, ncol, max_rows, pos);
+    int rows = g_layout.grid_place(spec, n, ncol, max_rows, pos, dense);
     for (int i = 0; i < n; i++) {
         out[i].col = pos[i].col;
         out[i].row = pos[i].row;
@@ -77,4 +89,11 @@ int wc_browser_grid_place(const struct wc_browser_grid_item *items, int n, int n
         out[i].row_span = pos[i].row_span;
     }
     return rows;
+}
+
+int wc_browser_grid_shorthand(const char *v, int is_grid,
+                              struct wc_browser_grid_short *out)
+{
+    if (!out) return 0;
+    return g_layout.grid_shorthand(v, is_grid, out);
 }
