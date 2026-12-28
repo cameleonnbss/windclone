@@ -6325,6 +6325,63 @@ static int google_login_rewrite(char *s, unsigned n, unsigned *newlen)
     return 1;
 }
 
+/* Google renvoie une page « activez JavaScript » (redirection enablejs)
+ * sans aucun resultat quand le client n'execute pas JS. On extrait la
+ * requete q= de l'URL de recherche et on interroge DuckDuckGo HTML. */
+static int google_search_query(const char *u, char *q, unsigned cap)
+{
+    if (!(starts(u, "https://www.google.") || starts(u, "http://www.google.") ||
+          starts(u, "https://google.") || starts(u, "http://google.")))
+        return 0;
+    const char *s = 0;
+    for (const char *p = u; *p; p++)
+        if (seq_n(p, "/search?", 8)) { s = p + 8; break; }
+    if (!s) return 0;
+    const char *qq = 0;
+    for (const char *p = s; *p; p++) {
+        if ((p == s || p[-1] == '&') && seq_n(p, "q=", 2)) { qq = p + 2; break; }
+    }
+    if (!qq) return 0;
+    unsigned n = 0;
+    for (const char *p = qq; *p && *p != '&' && n + 2 < cap; p++) {
+        if (*p == '+') q[n++] = ' ';
+        else if (*p == '%' && yt_hex_val(p[1]) >= 0 && yt_hex_val(p[2]) >= 0) {
+            q[n++] = (char)(yt_hex_val(p[1]) * 16 + yt_hex_val(p[2]));
+            p += 2;
+        } else q[n++] = *p;
+    }
+    while (n > 0 && q[n - 1] == ' ') n--;
+    q[n] = '\0';
+    return n > 0;
+}
+
+static int google_needs_js(const char *page, unsigned n)
+{
+    return html_find(page, n, "httpservice/retry/enablejs", 0) >= 0 ||
+           html_find(page, n, "enablejs", 0) >= 0;
+}
+
+static void google_ddg_url(const char *q, char *out, unsigned cap)
+{
+    const char *pre = "https://html.duckduckgo.com/html/?q=";
+    unsigned o = 0;
+    for (const char *p = pre; *p && o + 1 < cap; p++) out[o++] = *p;
+    static const char hex[] = "0123456789ABCDEF";
+    for (const unsigned char *p = (const unsigned char *)q; *p && o + 4 < cap; p++) {
+        unsigned char c = *p;
+        if (c == ' ') out[o++] = '+';
+        else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                 (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~')
+            out[o++] = (char)c;
+        else {
+            out[o++] = '%';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        }
+    }
+    out[o] = '\0';
+}
+
 static int github_clean_page(char *s, unsigned n, unsigned *newlen)
 {
     int gh = html_find(s, n, "github.com/", 0) >= 0 ||
@@ -6388,6 +6445,25 @@ static void load_fetched(void)
         current_secure = starts(display, "https://");
     }
     check_session(display[0] != '\0' ? display : addr);
+
+    if (!nav_youtube && nav_has_url && display[0] != '\0') {
+        char gq[256];
+        if (google_search_query(display, gq, sizeof gq) && google_needs_js(page, plen)) {
+            char ddg[BR_URL_MAX];
+            google_ddg_url(gq, ddg, sizeof ddg);
+            say_url("browser: google sans js -> ", ddg);
+            if (fetch_sync(ddg) == 0) {
+                unsigned long dn = read_net_into((unsigned char *)page, BR_PAGE_MAX);
+                if (dn > 0) {
+                    page[dn] = '\0';
+                    plen = (unsigned)dn;
+                    scopy(nav_url, sizeof nav_url, ddg);
+                    display = nav_url;
+                    log_str("browser: duckduckgo html results", "");
+                }
+            }
+        }
+    }
 
     if (!nav_youtube && display[0] != '\0') {
         unsigned glen = 0;
