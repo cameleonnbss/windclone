@@ -630,6 +630,7 @@ def run(proc):
                 wait_frames(1)
         fail("right click places the %s" % label)
         return False
+    tp_home()            # leave the spawn plateau: a dry spot near the beach
     place_solid("crafting table")
 
     def put_cells(slot, cells):
@@ -932,12 +933,8 @@ def run(proc):
 
     # ---- lot 0.1.670: slabs (single and double), stairs, bed, doors in
     # ---- four woods, buckets (pour and take a water or lava source) ------
-    tp_home()
-    m.move_rel(60, 200)      # aim straight down: the sweep raises the view from here
-    wait_frames(2)
-
     def reaim():
-        m.move_rel(60, 200)
+        m.move_rel(60, 200)      # aim straight down: the sweeps rise from there
         wait_frames(2)
 
     def inv_storage():
@@ -949,7 +946,11 @@ def run(proc):
         wx, wy, ww, wh = [int(v) for v in mm.groups()]
         px = wx + max(4, (ww - 352) // 2)
         py = wy + max(4, (wh - 332) // 2)
-        return [(px + 14 + (i % 9) * 36 + 18, py + 166 + (i // 9) * 36 + 18) for i in range(27)]
+        slots = [(px + 14 + (i % 9) * 36 + 18, py + 166 + (i // 9) * 36 + 18) for i in range(27)]
+        # the nine hotbar slots (a /give stack lands there when the 27 storage
+        # slots are full, as they are near the end of the harness)
+        slots += [(px + 14 + i * 36 + 18, py + 282 + 18) for i in range(9)]
+        return slots
 
     def give_select(token, name, count=1):
         """/give <token> <count>, then move its stack to hotbar slot 9 through
@@ -966,7 +967,7 @@ def run(proc):
         time.sleep(0.25)
         st = inv_storage()
         found, p1 = -1, 0
-        for i in range(27):
+        for i in range(36):
             p1 = len(log_text())
             lc(*st[i])
             time.sleep(0.12)
@@ -991,60 +992,118 @@ def run(proc):
         time.sleep(0.3)
         return True
 
-    def place_expect(rx, tries=14, sweep=True):
+    def place_expect(rx, tries=16, sweep=True, rounds=3, verbose=False):
         """Right click until the log matches rx; returns the matched text or
         None. Straight down the crosshair meets the player's own cell, which
         refuses a block: each miss raises the view in a small step, so the aim
         walks along the ground ahead (sweep=False keeps the aim for a click on
-        the block just placed, a door or a liquid source)."""
-        for _ in range(tries):
-            p = len(log_text())
-            press_hold(m, "right", 0.2)
-            time.sleep(0.4)
-            seg = log_text()[p:]
-            mm = re.search(rx, seg)
-            if mm:
-                return mm.group(0)
-            if "opened" in seg:
-                close_overlay(m)
-                m.move_rel(3, 0)
-                time.sleep(0.25)
-            if sweep:
-                m.move_rel(45, -9)
+        the block just placed, a door or a liquid source). When a whole sweep
+        finds no free cell (the player stands in the shallows, in a hollow), a
+        hop ahead and a fresh sweep (same as place_solid above)."""
+        for rnd in range(rounds):
+            if rnd:
+                m.qmp.key_event("spc", True)
+                m.qmp.key_event("w", True)
+                game_wait(0.15)
+                m.qmp.key_event("w", False)
+                m.qmp.key_event("spc", False)
                 wait_frames(1)
+                reaim()
+            for _ in range(tries):
+                p = len(log_text())
+                press_hold(m, "right", 0.2)
+                time.sleep(0.4)
+                seg = log_text()[p:]
+                mm = re.search(rx, seg)
+                if verbose:
+                    hit = re.findall(r"wincraft: (block placed \d+ at [\d,]+|bed placed [^\n]*|double slab [^\n]*|bucket \w+ \w+ at [\d,]+|door \w+)", seg)
+                    print("  sweep rnd %d click -> %s" % (rnd, hit[-1] if hit else "-"))
+                if mm:
+                    return mm.group(0)
+                if "opened" in seg:
+                    close_overlay(m)
+                    m.move_rel(3, 0)
+                    time.sleep(0.25)
+                if sweep:
+                    m.move_rel(45, -9)
+                    wait_frames(1)
         return None
 
-    # slabs: stone bottom slab then a top slab on it
-    if give_select("slab_stone", "Dalle en pierre", 2):
+    def fresh_spot():
+        """Aim straight down again; the player stays where the previous test
+        left them. The /tp candidates near the seed 2024 spawn land in the
+        ocean shallows (the player sinks there) or on a cliff edge (the hop
+        walks off it), so the section never teleports."""
+        reaim()
+
+    def place_at(rx, spots=3, tries=12, turn=0, verbose=False):
+        """place_expect from a fresh aim straight down; when a whole sweep
+        finds no free cell, turn the player a bit and sweep again."""
+        for k in range(spots):
+            reaim()
+            if turn or k:
+                m.move_rel(turn + k * 137, 0)
+            got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
+            if got:
+                return got
+        return None
+
+    # no fall, drown or burn damage for the whole section (the lava bucket
+    # pours a source at the player's feet); /heal puts the hearts back
+    m.type_text("/god\n")
+    try:
+        wait_for(r"wincraft: cheat god on", 6)
+    except RuntimeError:
+        pass
+
+    # slabs: a stone bottom slab, then a top slab clicked on its top face
+    fresh_spot()
+    if give_select("slab_stone", "Dalle en pierre", 3):
         print("PASS: /give gives a stone slab, selected in hotbar slot 9")
     else:
         fail("/give slab_stone then hotbar slot 9")
-    if place_expect(r"wincraft: block placed 53 at \d+,\d+,\d+"):
+    placed = place_at(r"wincraft: block placed 53 at \d+,\d+,\d+", verbose=True)
+    if placed:
         print("PASS: right click places a stone bottom slab (block 53)")
+        # a second bottom slab on top of the first one (the same aim now meets
+        # the slab placed: the cell above it takes the next slab); it stays in
+        # the world, so the reload still counts one slab
+        placed2 = place_expect(r"wincraft: block placed 53 at (\d+),(\d+),(\d+)", tries=3, verbose=True)
+        if not placed2:
+            print("NOTE: no second bottom slab placed (the reload slab count needs one)")
+        # the crosshair meets the slab just placed: its top face (half a block
+        # lower) is reached by raising the view a notch at a time.
+        if give_select("slab_stone_top", "Dalle en pierre", 4):
+            got = None
+            for step in range(10):
+                got = place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=1, sweep=False, rounds=1,
+                                   verbose=True)
+                if got:
+                    break
+                m.move_rel(0, -3)
+                wait_frames(1)
+            if got:
+                print("PASS: a top slab on a bottom slab of the same stone gives the full block (%s)" % got)
+            else:
+                fail("a top slab on a bottom slab of the same stone gives the full block")
+        else:
+            fail("/give slab_stone_top then hotbar slot 9")
     else:
         fail("right click places a stone bottom slab (block 53)")
-    if give_select("slab_stone_top", "Dalle en pierre", 1):
-        if place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=4, sweep=False):
-            print("PASS: a top slab on a bottom slab of the same stone gives the full block (double slab)")
-        else:
-            fail("a top slab on a bottom slab of the same stone gives the full block")
-    else:
-        fail("/give slab_stone_top then hotbar slot 9")
 
     # stairs: bottom oak stair, facing in the low bits; a quarter turn turns it
+    fresh_spot()
     m.move_rel(300, 0)
     reaim()
     if give_select("stairs_oak", "Escalier en chêne", 4):
-        got = place_expect(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+")
+        got = place_at(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+", verbose=True)
         if got:
-            sid = int(got.split()[2])
+            sid = int(got.split()[3])
             print("PASS: right click places a bottom oak stair (block %d = 94 + facing %d)" % (sid, sid - 94))
-            m.move_rel(400, 0)               # quarter turn: the facing must follow the look
-            reaim()
-            got2 = place_expect(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+")
-            if got2 and int(got2.split()[2]) != sid:
+            got2 = place_at(r"wincraft: block placed (9[4-7]) at \d+,\d+,\d+", turn=400, verbose=True)
+            if got2 and int(got2.split()[3]) != sid:
                 print("PASS: stairs face the look direction (block %s after the quarter turn, %d before)"
-                      % (got2.split()[2], sid))
+                      % (got2.split()[3], sid))
             else:
                 fail("stairs face the look direction (got %r after block %d)" % (got2, sid))
         else:
@@ -1053,10 +1112,11 @@ def run(proc):
         fail("/give stairs_oak then hotbar slot 9")
 
     # bed: foot where the block would go, head one cell further along the look
+    fresh_spot()
     m.move_rel(300, 0)
     reaim()
     if give_select("bed", "Lit", 1):
-        got = place_expect(r"wincraft: bed placed (12[7-9]|13[0-4]) at (\d+),(\d+),(\d+) head (\d+),(\d+)")
+        got = place_at(r"wincraft: bed placed (12[7-9]|13[0-4]) at \d+,\d+,\d+ head \d+,\d+", verbose=True)
         if got:
             mm = re.search(r"bed placed (\d+) at (\d+),(\d+),(\d+) head (\d+),(\d+)", got)
             bf, fx, fy, fz, hx, hz = [int(v) for v in mm.groups()]
@@ -1078,19 +1138,20 @@ def run(proc):
     for tok, name, base in (("birch_door", "Porte en bouleau", 136),
                             ("spruce_door", "Porte en sapin", 140),
                             ("acacia_door", "Porte en acacia", 144)):
+        fresh_spot()
         m.move_rel(300, 0)
         reaim()
         if not give_select(tok, name, 1):
             fail("/give %s then hotbar slot 9" % tok)
             continue
-        got = place_expect(r"wincraft: block placed (%d|%d) at \d+,\d+,\d+" % (base, base + 1))
+        got = place_at(r"wincraft: block placed (%d|%d) at \d+,\d+,\d+" % (base, base + 1), verbose=True)
         if not got:
             fail("right click places a %s door (blocks %d/%d)" % (name, base, base + 1))
             continue
         print("PASS: right click places a %s door (blocks %d/%d)" % (name, base, base + 1))
         if tok == "birch_door":
             p = len(log_text())
-            press_hold(m, "right", 0.2)
+            press_hold(m, "right", 0.2)      # no pause: click the door just placed
             if check(r"wincraft: door opened", "right click opens the birch door", 5, p):
                 check(r"wincraft: sfx door_open", "opening the birch door plays the door sound", 2, p)
                 p = len(log_text())
@@ -1098,37 +1159,59 @@ def run(proc):
                 if check(r"wincraft: door closed", "right click closes the birch door", 5, p):
                     check(r"wincraft: sfx door_close", "closing the birch door plays the door sound", 2, p)
 
+    m.move_rel(0, -70)       # raise the view: the shapes placed stand in front
+    wait_frames(1)
+    m.shot("/tmp/wc-b8-formes.ppm")
+    reaim()
+
     # buckets: a filled bucket pours a source, the empty one takes it back
-    m.type_text("/god\n")
-    try:
-        wait_for(r"wincraft: cheat god on", 6)
-    except RuntimeError:
-        pass
-    for tok, liq, name in (("water_bucket", "water", "Seau d'eau"), ("lava_bucket", "lava", "Seau de lave")):
+    for tok, liq, name, filled in (("water_bucket", "water", "Seau d'eau", "Seau d'eau"),
+                                   ("lava_bucket", "lava", "Seau de lave", "Seau de lave")):
+        fresh_spot()
         m.move_rel(300, 0)
         reaim()
         if not give_select(tok, name, 1):
             fail("/give %s then hotbar slot 9" % tok)
             continue
-        got = place_expect(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, tries=10)
+        got = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, verbose=True)
         if got:
             print("PASS: a %s pours a %s source (%s)" % (name, liq, got))
+            wait_frames(1)
+            m.shot("/tmp/wc-b8-%s.ppm" % ("eau" if liq == "water" else "lave"))
         else:
             fail("a %s pours a %s source" % (name, liq))
-        time.sleep(0.5)
+            continue
+        # take the source back at once, same aim, no pause: the player can
+        # drift off the ledge between two clicks
         p = len(log_text())
-        got = place_expect(r"wincraft: bucket filled %s at \d+,\d+,\d+" % liq, tries=4, sweep=False)
-        if got:
-            print("PASS: the empty bucket takes the %s source back (%s)" % (liq, got))
+        filled = None
+        for _ in range(6):
+            press_hold(m, "right", 0.15)
+            time.sleep(0.3)
+            seg = log_text()[p:]
+            if re.search(r"wincraft: bucket filled (water|lava) at", seg):
+                filled = re.search(r"wincraft: bucket filled (water|lava) at \d+,\d+,\d+", seg).group(0)
+                break
+        if filled and ("bucket filled " + liq) in filled:
+            print("PASS: the empty bucket takes the %s source back (%s)" % (liq, filled))
             if re.search(r"wincraft: sfx splash", log_text()[p:]):
                 print("PASS: bucket use plays the splash sound")
             else:
                 fail("bucket use plays the splash sound")
+            p2 = len(log_text())
+            press_hold(m, "right", 0.15)        # the hand holds the filled bucket: it pours again
+            time.sleep(0.4)
+            if re.search(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, log_text()[p2:]):
+                print("PASS: after taking the %s source back the hand holds the %s again" % (liq, filled))
+            else:
+                fail("after taking the %s source back the hand should hold %r again" % (liq, name))
         else:
-            fail("the empty bucket takes the %s source back" % liq)
+            fail("the empty bucket takes the %s source back (got %r)" % (liq, filled))
+            continue
         m.type_text("/heal\n")
         time.sleep(0.3)
-    m.type_text("/god\n")
+    close_overlay(m)
+    m.type_text("/god\n")                    # back to survival rules
     time.sleep(0.3)
     close_overlay(m)
 
