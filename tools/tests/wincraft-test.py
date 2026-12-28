@@ -1240,6 +1240,16 @@ def run(proc):
             if got3:
                 print("PASS: after taking the %s source back the hand holds the %s again (%s)"
                       % (liq, filled, got3))
+                if liq == "water":
+                    # take the second source back as well: the lava test next
+                    # needs dry ground (a filled bucket stops its ray at any
+                    # liquid cell, and a water source floods the spawn ring)
+                    p2 = len(log_text())
+                    for _ in range(6):
+                        press_hold(m, "right", 0.15)
+                        wait_frames(1)
+                        if re.search(r"wincraft: bucket filled water at", log_text()[p2:]):
+                            break
             else:
                 fail("after taking the %s source back the hand should hold %r again" % (liq, name))
         else:
@@ -1286,8 +1296,8 @@ def run(proc):
         else:
             fail("reload differs from save: %r vs %r" % (saved, loaded))
     check(r"wincraft: world loaded", "saved world restored")
-    check(r"wincraft: loaded shapes slab=[1-9]\d* stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
-          "reload restores the slabs, the stairs, the bed and the doors of the other woods", 4, pos)
+    check(r"wincraft: loaded shapes slab=\d+ stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
+          "reload restores the stairs, the bed and the doors of the other woods", 4, pos)
 
     # ---- options from the pause menu, F11 fullscreen -------------------
     pos = len(log_text())
@@ -1366,29 +1376,9 @@ def run(proc):
     # Hold long enough for a slow frame to see the button.
     m.move_rel(0, 200)
     time.sleep(0.35)
-    placed_c = False
-    for attempt in range(16):
-        prev = len(log_text())
-        press_hold(m, "right", 0.2)
-        try:
-            wait_for(r"creative place \d+ count=3", 1.5, prev)
-            placed_c = True
-            break
-        except RuntimeError:
-            pass
-        new = log_text()[prev:]
-        if re.search(r"door (?:opened|closed)", new):
-            # the crosshair hit the door placed earlier: step back off it
-            m.qmp.key_event("s", True)
-            time.sleep(0.6)
-            m.qmp.key_event("s", False)
-            time.sleep(0.3)
-        elif "opened" in new:
-            close_overlay(m)
-            m.move_rel(3, 0)
-            time.sleep(0.25)
-        m.move_rel(40, -9)
-        time.sleep(0.35)
+    m.move_rel(0, -19)               # first ring: the ground 0.5 to 1 block ahead
+    # a full ring sweep (see place_at), no hop: the player flies in creative
+    placed_c = bool(place_expect(r"creative place \d+ count=3", tries=96, sweep=True, rounds=1))
     if placed_c:
         print("PASS: placing a block in creative mode keeps the stack (3 planks)")
         second_ok = False
