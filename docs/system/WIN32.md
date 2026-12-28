@@ -46,7 +46,7 @@ Toutes les adresses sont dans la fenêtre utilisateur de WindClone
 | `0x40000000` | Image du `.exe` (relocalisée ici si son `ImageBase` diffère). |
 | `0x50000000` | `WIN32.DLL` (base d'image prévue par l'édition de liens). |
 | `0x51000000` | DLL dynamiques `LoadLibraryA` : emplacement `i` à `0x51000000 + i * 0x00800000` (8 Mio par module, 8 modules max, jusqu'à `0x59000000`). |
-| `0x60000000` | Tas `HeapAlloc`, 1 Mio de pages (bump allocator). |
+| `0x60000000` | Tas `HeapAlloc` / UCRT, 8 Mio de pages (bump allocator) depuis 0.1.662. |
 | `0x62000000` | Ligne de commande (`GetCommandLineA`), une page. |
 | `0x63000000` | Bloc TLS copié depuis le modèle `.tls`. |
 | `0x63001000` | Tableau `ThreadLocalStoragePointer` (une entrée). |
@@ -261,7 +261,7 @@ RW+NX.
 - Pas de TLS dynamique (`TlsAlloc`) ; chaque thread a sa copie du bloc TLS
   statique de l'image, et les callbacks TLS ne tournent que pour le thread
   principal au chargement.
-- `HeapAlloc` est un compteur croissant dans une fenêtre de 1 Mio;
+- `HeapAlloc` est un compteur croissant dans une fenêtre de 8 Mio (1 Mio avant 0.1.662, pas assez pour jq);
   `HeapFree` ne recycle pas (sauf remise à zéro de la fenêtre à la sortie).
 - La boucle de messages est simulée : `WM_PAINT`, `WM_DESTROY` et `WM_QUIT`
   seulement; pas de clavier/souris vers la fenêtre du programme.
@@ -480,8 +480,9 @@ même sans répertoire TLS PE.
   noyau compilé avec `-msse2 -mfpmath=sse`, XMM sauvés/restaurés par
   `fxsave64`/`fxrstor64`, échange de bits `uint64_t` uniquement).
 - **Preuve** : `tools/tests/freeware-test.py` sur l'ISO, captures
-  `captures/freeware-fzf-01.png`, `captures/freeware-shfmt-01.png` et
-  `captures/freeware-jq-01.png`.
+  `captures/freeware-fzf-01.png`, `captures/freeware-shfmt-01.png`,
+  `captures/freeware-jq-01.png` (`--version`) et `captures/freeware-jq-02.png`
+  (`jq -n 41+1` affiche `42` et sort avec `pe: exit=0`).
 
 ## Troisième exécutable libre réel (lot jeux 0.1.637)
 
@@ -531,3 +532,30 @@ Scenarios jeux rejoues sur l'ISO finale 0.1.662 : `test-pe.py`,
 `freeware-test.py`, `snake-test.py`, `doom-test.py` (gere la demo
 d'attraction Freedoom avant E1M1), `games-test.py`, `games-save-test.py`,
 `gameinput-test.py`, tous verts.
+
+## jq 1.7.1 : panne initiale, correctifs et preuve (0.1.662)
+
+Avant l'UCRT de 0.1.662, `perun /apps/jq.exe --version` et
+`echo '{}' | perun /apps/jq.exe .` ne lancaient pas jq : le chargeur refusait
+l'import `KERNEL32.dll!AreFileApisANSI`, puis les DLL `api-ms-win-crt-*.dll`
+et `ucrtbase.dll` n'etaient pas reconnues (voir la ligne Issue #78 de
+`docs/dev/COORDINATION.md`). L'UCRT maison (`win32_ucrt.h`, ids 259..429) et
+l'alias des DLL CRT ont supprime ces refus ; jq affiche alors `jq-1.7.1` et
+sort avec `pe: exit=0`.
+
+Pour qu'un filtre s'evalue vraiment, deux corrections ont ete faites apres
+la premiere version du lot :
+- le tas Win32 passe de 1 Mio a 8 Mio (`PE_HEAP_SIZE`, 0x60000000..0x60800000) :
+  avec 1 Mio, `jq -n 41+1` echouait sur `ucrt: alloc failed 1024` puis
+  `jq: error: cannot allocate memory` et sortait avec le code 3 ;
+- `_isatty` rend 0 : la console WindClone ne traite pas les codes ANSI, et
+  jq colorait `42` avec `ESC[0;39m` quand `_isatty` repondait 1.
+
+Preuve executee sur l'ISO 0.1.662 reconstruite : `tools/tests/freeware-test.py`
+est vert (fzf, shfmt, jq `--version`, jq `-n 41+1` -> `42`, deux `pe: exit=0`),
+avec les captures `captures/freeware-jq-01.png` et
+`captures/freeware-jq-02.png`. Limites restantes : l'entree fichier de jq
+passe par `_wfopen`/`_open`/`fread`/`fgets`, qui restent des stubs (0 ou -1),
+et le stdin des pipes du shell n'est pas relie aux programmes `perun` ;
+`jq --version` et les filtres autonomes `-n` fonctionnent, mais pas encore
+`echo '{}' | jq .` ni `jq . fichier.json`.

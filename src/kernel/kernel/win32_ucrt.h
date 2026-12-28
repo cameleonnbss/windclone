@@ -6,8 +6,12 @@
 static uint64_t ucrt_heap_ptr(uint64_t bytes, uint64_t *size_out)
 {
     uint64_t p = heap_alloc_user(bytes + 16, 0);
-    if (p == 0)
+    if (p == 0) {
+        serial_write("ucrt: alloc failed ");
+        serial_write_dec(bytes);
+        serial_write("\n");
         return 0;
+    }
     uint64_t sz = bytes;
     if (!u_write(p, &sz, 8))
         return 0;
@@ -1017,7 +1021,7 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         if (a1 <= 2) return (int64_t)(STD_OUTPUT_HANDLE);
         return (int64_t)(0x100 + (a1 & 0xFF));
     case WIN32_API__isatty:
-        return a1 <= 2 ? 1 : 0;
+        return 0;   /* la console WindClone ne traite pas les codes ANSI */
     case WIN32_API__open:
         return -1;
     case WIN32_API__setmode:

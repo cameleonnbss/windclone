@@ -28,7 +28,7 @@ struct syscall_frame;
 #define PE_LOAD_BASE    0x40000000ULL   /* exe image, relocated here if needed */
 #define PE_DLL_BASE     0x50000000ULL   /* WIN32.DLL                            */
 #define PE_HEAP_BASE    0x60000000ULL   /* HeapAlloc bump region                */
-#define PE_HEAP_SIZE    0x00100000ULL   /* 1 MiB, mapped as user RW pages       */
+#define PE_HEAP_SIZE    0x00800000ULL   /* 8 MiB, mapped as user RW pages       */
 #define PE_PARAM_BASE   0x62000000ULL   /* one page: command line string        */
 #define PE_TLS_BLOCK    0x63000000ULL   /* copied TLS template                  */
 #define PE_TLS_ARRAY    0x63001000ULL   /* ThreadLocalStoragePointer array      */

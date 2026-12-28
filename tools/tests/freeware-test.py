@@ -6,12 +6,15 @@
 Boote l'ISO, ouvre un terminal et lance :
   - perun /apps/fzf.exe --version : fzf 0.60.3 (Go, MIT) doit afficher sa
     version et sortir avec le code 0 ;
-  - perun /apps/jq.exe --version : jq 1.7.1 (MIT) est refuse proprement
-    (import AreFileApisANSI absent, puis DLL UCRT api-ms-win-crt-* non
-    fournies par WindClone) ; ce blocage est documente dans
-    docs/system/WIN32.md.
-Les captures vont dans captures/freeware-fzf-01.png et
-captures/freeware-jq-01.png ; le journal serie est /tmp/wc-freeware.log.
+  - perun /apps/shfmt.exe --version : shfmt v3.7.0 (Go, BSD-3-Clause) doit
+    afficher sa version et sortir avec le code 0 ;
+  - perun /apps/jq.exe --version : jq 1.7.1 (C, MIT) doit afficher
+    jq-1.7.1 et sortir avec le code 0 (UCRT maison, docs/system/WIN32.md) ;
+  - perun /apps/jq.exe -n 41+1 : jq evalue un filtre autonome (41+1 -> 42)
+    et sort avec le code 0 ; les entrees fichier (_wfopen/_open) et le
+    stdin des pipes restent hors du perimetre de ce lot.
+Les captures vont dans captures/freeware-{fzf,shfmt,jq}-01.png et
+captures/freeware-jq-02.png ; le journal serie est /tmp/wc-freeware.log.
 """
 import importlib.util
 import os
@@ -149,6 +152,17 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-01.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-jq-fail.png")
+
+    time.sleep(0.8)
+    # --- jq : filtre autonome (pas de fichier ni de stdin), sortie 0 ------
+    mark = len(log_text())
+    mon.type_text("perun /apps/jq.exe -n 41+1\n")
+    if check(r"\n42\n", "jq.exe evalue un filtre (41+1 = 42)", 40, mark):
+        check(r"pe: exit=0", "jq.exe filtre sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-02.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-jq2-fail.png")
     mon.close()
 
 
