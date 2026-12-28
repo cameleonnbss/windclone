@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 #include "uregex.h"
+#include "locale_user.h"
 
 #define SED_PAT  UR_PAT_MAX
 #define SED_REPL 256
@@ -236,7 +237,9 @@ static int parse_one(const char **sp, struct sed_cmd *c)
             return -1;
         if (parse_delim_str(sp, delim, c->repl, sizeof c->repl, &n2) != 0)
             return -1;
-        if (n1 != n2)
+        /* byte counts must match in C mode; in UTF-8 mode the code point
+         * counts are checked after parsing (see _start) */
+        if (!ur_get_utf8() && n1 != n2)
             return -1;
         c->ylen = n1;
         c->op = 'y';
@@ -399,10 +402,21 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
         if (!c->global)
             break;
         if (me == ms) {
-            if (pos < len && o < cap - 1)
-                out[o++] = line[pos];
-            pos++;
-            from = pos;
+            if (pos < len) {
+                int cl = 1;
+                if (ur_get_utf8()) {
+                    int cp;
+                    cl = lu_decode(line + pos, &cp);
+                }
+                if (pos + cl > len)
+                    cl = len - pos;
+                for (int k = 0; k < cl; k++) {
+                    if (o < cap - 1)
+                        out[o++] = line[pos + k];
+                }
+                pos += cl;
+            }
+            from = pos < len ? pos : len + 1;
         } else {
             from = me;
         }
@@ -502,12 +516,48 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet)
                 continue;
             }
             if (c->op == 'y') {
-                for (int k = 0; work[k] != '\0'; k++)
-                    for (int j = 0; j < c->ylen; j++)
-                        if (work[k] == c->pat[j]) {
-                            work[k] = c->repl[j];
-                            break;
+                if (ur_get_utf8()) {
+                    /* Transliterate whole code points: accented letters and
+                     * multi-byte sources are matched as characters. */
+                    char ybuf[UT_LINE_MAX];
+                    int yo = 0;
+                    const char *yp = work;
+                    while (*yp != '\0' && yo < (int)sizeof ybuf - 4) {
+                        int cp;
+                        const char *q = yp;
+                        yp += lu_decode(yp, &cp);
+                        int repl = -1;
+                        const char *ps = c->pat, *rs = c->repl;
+                        while (*ps != '\0' && *rs != '\0') {
+                            int pc, rc;
+                            ps += lu_decode(ps, &pc);
+                            rs += lu_decode(rs, &rc);
+                            if (pc == cp) {
+                                repl = rc;
+                                break;
+                            }
                         }
+                        if (repl >= 0) {
+                            char enc[4];
+                            int el = lu_encode(repl, enc);
+                            for (int k = 0; k < el && yo < (int)sizeof ybuf - 1; k++)
+                                ybuf[yo++] = enc[k];
+                        } else {
+                            for (const char *r = q; r < yp && yo < (int)sizeof ybuf - 1; r++)
+                                ybuf[yo++] = *r;
+                        }
+                    }
+                    ybuf[yo] = '\0';
+                    for (int k = 0; k <= yo; k++)
+                        work[k] = ybuf[k];
+                } else {
+                    for (int k = 0; work[k] != '\0'; k++)
+                        for (int j = 0; j < c->ylen; j++)
+                            if (work[k] == c->pat[j]) {
+                                work[k] = c->repl[j];
+                                break;
+                            }
+                }
                 continue;
             }
             if (c->op == 's') {
@@ -633,8 +683,23 @@ static int sed_inplace(const char *path, struct sed_prog *p, int quiet)
     return off == got ? 0 : 1;
 }
 
+static int sed_cp_count(const char *s)
+{
+    int n = 0;
+    while (*s != '\0') {
+        int cp;
+        s += lu_decode(s, &cp);
+        n++;
+    }
+    return n;
+}
+
 void _start(int argc, char **argv)
 {
+    /* Character type from LC_ALL > LC_CTYPE > LANG (UTF-8 or byte mode). */
+    char loc[LOC_NAME_MAX];
+    loc_env_ctype(loc, (int)sizeof loc);
+    ur_set_utf8(loc_utf8_mode(loc));
     int quiet = 0, ere = 0, inplace = 0;
     char scriptbuf[SED_SCRIPT_MAX];
     const char *script = NULL;
@@ -700,6 +765,16 @@ void _start(int argc, char **argv)
     if (parse_script(script, &p) != 0) {
         ut_err("sed: invalid script\n");
         wc_exit(2);
+    }
+    if (ur_get_utf8()) {
+        /* y/// needs the same number of source and target characters. */
+        for (int ci = 0; ci < p.n; ci++) {
+            if (p.cmds[ci].op == 'y' &&
+                sed_cp_count(p.cmds[ci].pat) != sed_cp_count(p.cmds[ci].repl)) {
+                ut_err("sed: invalid script\n");
+                wc_exit(2);
+            }
+        }
     }
     if (ere) {
         for (int ci = 0; ci < p.n; ci++) {

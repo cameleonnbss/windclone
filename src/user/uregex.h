@@ -7,8 +7,23 @@
 #define WINDCLONE_UREGEX_H
 
 #include "wcstr.h"
+#include "locale_utf8.h"
 
 #define UR_PAT_MAX 256
+
+/* UTF-8 mode (0.1.668): set by grep/sed/awk from the LC_CTYPE locale.  When 0
+ * the matcher stays byte-oriented, which is the legacy C behaviour. */
+static int ur_utf8 = 0;
+
+static inline void ur_set_utf8(int on)
+{
+    ur_utf8 = on;
+}
+
+static inline int ur_get_utf8(void)
+{
+    return ur_utf8;
+}
 
 /* Capture state used by the BRE matcher (groups \( ... \)). */
 static int ur_caps[10][2];
@@ -145,6 +160,26 @@ static inline int ur_chr_eq(char a, char b, int icase)
     return a == b;
 }
 
+static inline int ur_ascii_lower(int c)
+{
+    return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+}
+
+/* Compare two code points (bytes when UTF-8 mode is off). */
+static inline int ur_cp_eq(int a, int b, int icase)
+{
+    if (icase) {
+        if (ur_utf8) {
+            a = lu_cp_to_lower(a);
+            b = lu_cp_to_lower(b);
+        } else {
+            a = ur_ascii_lower(a);
+            b = ur_ascii_lower(b);
+        }
+    }
+    return a == b;
+}
+
 static inline int ur_is_word(char c)
 {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -156,39 +191,14 @@ static inline int ur_is_digit(char c)
     return c >= '0' && c <= '9';
 }
 
-static inline int ur_class_named(const char *n, int len, char c)
-{
-#define UR_CN(s) (len == (int)sizeof(s) - 1 && \
-    n[0] == s[0] && n[1] == s[1] && n[2] == s[2] && \
-    (sizeof(s) <= 4 || n[3] == s[3]) && \
-    (sizeof(s) <= 5 || n[4] == s[4]) && \
-    (sizeof(s) <= 6 || n[5] == s[5]) && \
-    (sizeof(s) <= 7 || n[6] == s[6]) && \
-    (sizeof(s) <= 8 || n[7] == s[7]))
-    if (UR_CN("alpha")) return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-    if (UR_CN("digit")) return ur_is_digit(c);
-    if (UR_CN("alnum")) return ur_is_word(c) && c != '_';
-    if (UR_CN("space")) return c == ' ' || c == '\t' || c == '\n' ||
-                               c == '\r' || c == '\f' || c == '\v';
-    if (UR_CN("blank")) return c == ' ' || c == '\t';
-    if (UR_CN("upper")) return c >= 'A' && c <= 'Z';
-    if (UR_CN("lower")) return c >= 'a' && c <= 'z';
-    if (UR_CN("punct")) return c > 32 && c < 127 && !ur_is_word(c);
-    if (UR_CN("xdigit")) return ur_is_digit(c) ||
-        (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    if (UR_CN("cntrl")) return (unsigned char)c < 32 || c == 127;
-    if (UR_CN("graph")) return c > 32 && c < 127;
-    if (UR_CN("print")) return c >= 32 && c < 127;
-#undef UR_CN
-    return 0;
-}
-
-/* Does the character class atom[0..alen) accept c?  atom starts with '[' and
- * ends with ']'. */
-static inline int ur_class_matches(const char *atom, int alen, char c, int icase)
+/* Does the character class atom[0..alen) accept cp?  atom starts with '[' and
+ * ends with ']'.  In UTF-8 mode literals, ranges and classes are evaluated on
+ * code points (Latin-1 + Latin Extended-A), with case folding when icase. */
+static inline int ur_class_matches(const char *atom, int alen, int cp, int icase)
 {
     int i = 1;
     int neg = 0;
+    int u8 = ur_utf8;
     if (i < alen - 1 && atom[i] == '^') {
         neg = 1;
         i++;
@@ -200,46 +210,81 @@ static inline int ur_class_matches(const char *atom, int alen, char c, int icase
             while (j + 1 < alen && !(atom[j] == ':' && atom[j + 1] == ']'))
                 j++;
             if (j + 1 < alen) {
-                if (ur_class_named(atom + i + 2, j - (i + 2), c))
+                if (lu_class_named(atom + i + 2, j - (i + 2), cp, u8))
                     hit = 1;
                 i = j + 2;
                 continue;
             }
         }
-        char lo = atom[i++];
-        if (lo == '\\' && i < alen - 1)
-            lo = atom[i++];
+        int lo, adv;
+        if (atom[i] == '\\' && i + 1 < alen - 1) {
+            i++;
+            if (u8) {
+                adv = lu_decode(atom + i, &lo);
+                i += adv;
+            } else {
+                lo = (unsigned char)atom[i++];
+            }
+        } else if (u8) {
+            adv = lu_decode(atom + i, &lo);
+            i += adv;
+        } else {
+            lo = (unsigned char)atom[i++];
+        }
         if (atom[i] == '-' && i + 1 < alen - 1) {
             i++;
-            char hi = atom[i++];
-            if (hi == '\\' && i < alen - 1)
-                hi = atom[i++];
-            char cc = c;
+            int hi;
+            if (atom[i] == '\\' && i + 1 < alen - 1) {
+                i++;
+                if (u8) {
+                    adv = lu_decode(atom + i, &hi);
+                    i += adv;
+                } else {
+                    hi = (unsigned char)atom[i++];
+                }
+            } else if (u8) {
+                adv = lu_decode(atom + i, &hi);
+                i += adv;
+            } else {
+                hi = (unsigned char)atom[i++];
+            }
+            int cc = cp;
             if (icase) {
-                if (lo >= 'A' && lo <= 'Z') lo = (char)(lo - 'A' + 'a');
-                if (hi >= 'A' && hi <= 'Z') hi = (char)(hi - 'A' + 'a');
-                if (cc >= 'A' && cc <= 'Z') cc = (char)(cc - 'A' + 'a');
+                if (u8) {
+                    lo = lu_cp_to_lower(lo);
+                    hi = lu_cp_to_lower(hi);
+                    cc = lu_cp_to_lower(cc);
+                } else {
+                    lo = ur_ascii_lower(lo);
+                    hi = ur_ascii_lower(hi);
+                    cc = ur_ascii_lower(cc);
+                }
             }
             if (cc >= lo && cc <= hi)
                 hit = 1;
             continue;
         }
-        if (ur_chr_eq(c, lo, icase))
+        if (ur_cp_eq(cp, lo, icase))
             hit = 1;
     }
     return neg ? !hit : hit;
 }
 
-/* Match one atom against one character.  Returns 1 on match. */
-static inline int ur_atom_matches(char c, const char *atom, int alen, int icase)
+/* Match one atom against one code point (byte in C mode). */
+static inline int ur_atom_matches(int cp, const char *atom, int alen, int icase)
 {
     if (atom[0] == '[' && alen >= 2 && atom[alen - 1] == ']')
-        return ur_class_matches(atom, alen, c, icase);
+        return ur_class_matches(atom, alen, cp, icase);
     if (alen == 1 && atom[0] == '.')
         return 1;
     if (atom[0] == '\\' && alen == 2)
-        return ur_chr_eq(c, atom[1], icase);
-    return ur_chr_eq(c, atom[0], icase);
+        return ur_cp_eq(cp, (unsigned char)atom[1], icase);
+    if (ur_utf8 && (unsigned char)atom[0] >= 0x80) {
+        int lit;
+        lu_decode(atom, &lit);
+        return ur_cp_eq(cp, lit, icase);
+    }
+    return ur_cp_eq(cp, (unsigned char)atom[0], icase);
 }
 
 static inline int ur_parse_interval(const char **qp, int *min_rep,
@@ -377,6 +422,9 @@ static inline const char *ur_match_here(const char *s, const char *p,
             alen = 1;                 /* unmatched '[' is a literal */
     } else if (*p == '\\' && p[1] != '\0') {
         alen = 2;
+    } else if (ur_utf8 && (unsigned char)*p >= 0x80) {
+        int lit;
+        alen = lu_decode(p, &lit);
     } else {
         alen = 1;
     }
@@ -405,15 +453,32 @@ static inline const char *ur_match_here(const char *s, const char *p,
 
     int count = 0;
     const char *ss = s;
-    while (*ss != '\0' && (unbounded || count < max_rep) &&
-           ur_atom_matches(*ss, atom, alen, icase)) {
-        ss++;
+    while (*ss != '\0' && (unbounded || count < max_rep)) {
+        int cp, cl;
+        if (ur_utf8) {
+            cl = lu_decode(ss, &cp);
+        } else {
+            cp = (unsigned char)*ss;
+            cl = 1;
+        }
+        if (!ur_atom_matches(cp, atom, alen, icase))
+            break;
+        ss += cl;
         count++;
     }
     if (count < min_rep)
         return NULL;
     for (int k = count; k >= min_rep; k--) {
-        const char *r = ur_match_here(s + k, rest, icase, line);
+        const char *at = s;
+        if (ur_utf8) {
+            for (int j = 0; j < k; j++) {
+                int c2;
+                at += lu_decode(at, &c2);
+            }
+        } else {
+            at = s + k;
+        }
+        const char *r = ur_match_here(at, rest, icase, line);
         if (r != NULL)
             return r;
     }
@@ -427,6 +492,8 @@ static inline int ur_search_branch(const char *line, const char *pat,
     if (start > len)
         start = len;
     for (int i = start; i <= len; i++) {
+        if (ur_utf8 && i < len && ((unsigned char)line[i] & 0xC0) == 0x80)
+            continue;
         ur_next_group = 1;
         for (int k = 0; k < 10; k++) {
             ur_caps[k][0] = -1;
@@ -539,6 +606,41 @@ static inline int ur_fixed_search(const char *line, const char *pat, int icase,
         *mstart = start;
         *mend = start;
         return 1;
+    }
+    if (ur_utf8) {
+        int i = start;
+        while (i <= len) {
+            if (i < len && ((unsigned char)line[i] & 0xC0) == 0x80) {
+                i++;
+                continue;
+            }
+            int ip = i, pp = 0, ok = 1;
+            while (pp < plen) {
+                if (ip >= len) {
+                    ok = 0;
+                    break;
+                }
+                int lc, pc;
+                int ll = lu_decode(line + ip, &lc);
+                int pl = lu_decode(pat + pp, &pc);
+                if (!ur_cp_eq(lc, pc, icase)) {
+                    ok = 0;
+                    break;
+                }
+                ip += ll;
+                pp += pl;
+            }
+            if (ok) {
+                *mstart = i;
+                *mend = ip;
+                return 1;
+            }
+            if (i >= len)
+                break;
+            int tmp;
+            i += lu_decode(line + i, &tmp);
+        }
+        return 0;
     }
     for (int i = start; i + plen <= len; i++) {
         int ok = 1;

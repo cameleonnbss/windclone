@@ -1,6 +1,6 @@
 # Architecture du navigateur WindClone
 
-Mise a jour : lot 0.1.656 (libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
+Mise a jour : lot 0.1.667 (images de fond CSS `background-image: url(...)` peintes ; 0.1.656 pour libcss 4,5 Mio, DOM 4 096 noeuds, scripts 7 Mio, WebP, repli Google).
 
 ## Brique integree : gumbo-parser (HTML5)
 
@@ -220,3 +220,21 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   relative dans libcss (`resolve`) renvoie CSS_INVALID (pas de chargement
   d'`@import`/`url()` par libcss), et seuls les 1 024 premiers elements sont
   selectionnes par libcss par rendu.
+
+## Images de fond CSS (`background-image`)
+
+- `src/browser/browser_gfx.c` : `g_parse_bg_url()` lit `url(...)` dans
+  `background-image` et dans le raccourci `background` (une URL par element),
+  la resout avec `resolve_link()` et l'ajoute au pool `g_bgurls[8]` remis a
+  zero a chaque rendu (`g_frame_reset`). `struct g_style` porte `bg_img`
+  (index+1, 0 = aucun) et `bg_size` (0 etirement, 1 `cover`, 2 `contain`).
+- Peinture : `g_bgimg_apply()` transforme l'element de liste de repli
+  (`GI_FILL`, couleur ou degrade) en `GI_IMG` quand le slot image est charge
+  (`gfx_img_lookup`) ; sinon `gfx_img_pending_add()` met l'URL dans la file
+  partagee avec `<img>` et le repli reste visible. `cover` reutilise le
+  drapeau `0x10` du peintre `GI_IMG` (recadrage), `contain` reduit le
+  rectangle d'affichage en gardant le ratio. Compteur `g_n_bgimg` publie
+  dans `browser: gfx modern ... bgimg=N` et dans la cle de journal.
+- Limites : pas de repetition (mosaique), pas de `background-position`
+  fine, image non rogree aux coins arrondis, pas de `data:`/`about:`,
+  elements bloc / cellules de tableau / enfants flex et grid uniquement.

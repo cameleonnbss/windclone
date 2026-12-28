@@ -11,6 +11,7 @@
  */
 #include "utools.h"
 #include "awk_core.h"
+#include "locale_user.h"
 
 #define AWK_PROG_MAX 6144
 #define AWK_MAX_ASSIGN 16
@@ -176,6 +177,12 @@ void _start(int argc, char **argv)
     }
 
     aw_init(&g_awk, awk_out, NULL);
+    {
+        /* Character type from LC_ALL > LC_CTYPE > LANG (UTF-8 or byte). */
+        char loc[LOC_NAME_MAX];
+        loc_env_ctype(loc, (int)sizeof loc);
+        aw_set_locale(&g_awk, loc);
+    }
     for (int a = 0; a < nassign; a++) {
         const char *text = assigns[a].text;
         int eq = 0;

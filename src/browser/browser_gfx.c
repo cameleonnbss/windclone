@@ -1116,6 +1116,8 @@ struct g_style {
     uint8_t has_basis, pos, flex_dir, flex_just, flex_align, flex_wrap, align_self;
     uint8_t opacity, has_shadow, has_grad, tr_scale;
     uint8_t object_fit; /* 0 contain legacy, 1 fill, 2 cover, 3 contain, 4 scale-down, 5 none */
+    int16_t bg_img; /* CSS background-image: url(...): index+1 in g_bgurls, 0 = none */
+    uint8_t bg_size; /* background-size: 0 stretch (default), 1 cover, 2 contain */
     uint16_t flex_grow, trans_ms;
     int8_t z_index;
 };
@@ -1794,6 +1796,70 @@ static void g_parse_translate(struct g_style *st, const char *v)
     }
 }
 
+/* --- CSS background images -------------------------------------------- */
+/* Resolved background-image URLs of the current page build. g_style only
+ * carries an index (1-based, 0 = none) so it stays small on the layout stack. */
+#define GBG_URLS 8
+static char g_bgurls[GBG_URLS][BR_URL_MAX];
+static int g_bgurls_n;
+static int g_n_bgimg;
+
+static int g_bgurl_add(const char *url)
+{
+    for (int i = 0; i < g_bgurls_n; i++)
+        if (seq(g_bgurls[i], url)) return i + 1;
+    if (g_bgurls_n >= GBG_URLS) return 0;
+    scopy(g_bgurls[g_bgurls_n], BR_URL_MAX, url);
+    return ++g_bgurls_n;
+}
+
+/* Case-insensitive whole-word search for CSS value keywords ("cover",
+ * "contain", "url(" with its open paren accepted as a trailing boundary). */
+static int g_ci_word(const char *hay, const char *needle)
+{
+    int nl = slen(needle);
+    if (nl <= 0) return 0;
+    for (const char *p = hay; *p; p++) {
+        if (!gf_ci_eq_n(p, needle, nl)) continue;
+        if (p > hay) {
+            char b = p[-1];
+            if (!(b == ' ' || b == '\t' || b == ',' || b == '/' || b == ':')) continue;
+        }
+        char e = p[nl];
+        if (e && needle[nl - 1] != '(' &&
+            !(e == ' ' || e == '\t' || e == ',' || e == ';' || e == ')' || e == '/'))
+            continue;
+        return 1;
+    }
+    return 0;
+}
+
+/* Extract `url(...)` from a background / background-image value, resolve it
+ * against the current page and remember it in the URL pool. */
+static void g_parse_bg_url(struct g_style *st, const char *v)
+{
+    const char *p = v;
+    while (*p && !gf_ci_eq_n(p, "url(", 4)) p++;
+    if (!*p) return;
+    p += 4;
+    while (*p == ' ' || *p == '\t' || *p == '"' || *p == '\'') p++;
+    char raw[BR_URL_MAX];
+    int n = 0;
+    while (*p && *p != ')' && *p != '"' && *p != '\'' && *p != ' ' && *p != '\t' &&
+           n < BR_URL_MAX - 1)
+        raw[n++] = *p++;
+    raw[n] = '\0';
+    if (n <= 0) return;
+    /* data: and about: sources are not images for this engine. */
+    if (gf_ci_eq_n(raw, "data:", 5) || gf_ci_eq_n(raw, "about:", 6)) return;
+    char res[BR_URL_MAX];
+    res[0] = '\0';
+    resolve_link(raw, res);
+    if (!res[0]) return;
+    int id = g_bgurl_add(res);
+    if (id > 0) st->bg_img = (int16_t)id;
+}
+
 static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
 {
     int i = 0;
@@ -1839,8 +1905,17 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             if (gf_parse_color(v, &col)) { st->bg = col; st->has_bg = 1; }
         } else if (seq(prop, "background-image")) {
             if (g_str_has(v, "gradient(")) g_parse_grad(st, v);
+            else if (gf_ci_eq_n(v, "none", 4)) st->bg_img = 0;
+            else g_parse_bg_url(st, v);
+        } else if (seq(prop, "background-size")) {
+            if (g_ci_word(v, "cover")) st->bg_size = 1;
+            else if (g_ci_word(v, "contain")) st->bg_size = 2;
+            else st->bg_size = 0;
         } else if (seq(prop, "background")) {
             if (g_str_has(v, "gradient(")) g_parse_grad(st, v);
+            if (g_ci_word(v, "url(")) g_parse_bg_url(st, v);
+            if (g_ci_word(v, "cover")) st->bg_size = 1;
+            else if (g_ci_word(v, "contain")) st->bg_size = 2;
             /* First colour token wins; linear-gradient() falls back to its first colour. */
             const char *p = v;
             int found = st->has_grad;
@@ -1863,7 +1938,7 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                     }
                 }
             }
-            if (!found && gf_ci_eq_n(v, "none", 4)) { st->bg = 0; st->has_bg = 0; }
+            if (!found && gf_ci_eq_n(v, "none", 4)) { st->bg = 0; st->has_bg = 0; st->bg_img = 0; }
         } else if (seq(prop, "font-size")) {
             g_set_font_size(st, v);
         } else if (seq(prop, "font-weight")) {
@@ -2676,6 +2751,9 @@ static int g_line_h(const struct g_style *st)
     return gf_fonts[g_style_font(st)]->line_h + 1;
 }
 
+static int g_bgimg_apply(int item_idx, int x, int y, int w, int h,
+                         const struct g_style *st);
+
 static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
                              const struct g_style *st)
 {
@@ -2685,6 +2763,8 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
     g_items[item_idx].y = (int16_t)y;
     g_items[item_idx].w = (int16_t)w;
     g_items[item_idx].h = (int16_t)h;
+    /* background-image: url(...) beats the colour fallback once loaded. */
+    if (g_bgimg_apply(item_idx, x, y, w, h, st)) return;
     if (st->has_border && st->border_w > 0 && !st->has_bg) {
         /* turn the placeholder into the border ring */
         g_items[item_idx].type = GI_BORDER;
@@ -2756,6 +2836,58 @@ static void gfx_img_pending_add(const char *url, int mw, int mh)
     g_pending[g_pending_n].maxw = (int16_t)mw;
     g_pending[g_pending_n].maxh = (int16_t)mh;
     g_pending_n++;
+}
+
+static const char *g_bgimg_url(const struct g_style *st)
+{
+    if (st->bg_img <= 0 || st->bg_img > g_bgurls_n) return 0;
+    const char *u = g_bgurls[st->bg_img - 1];
+    return u[0] ? u : 0;
+}
+
+/* Find the background image slot; queue a lazy fetch when not loaded yet. */
+static int g_bgimg_slot(const struct g_style *st, int w, int h)
+{
+    const char *u = g_bgimg_url(st);
+    if (!u) return -1;
+    int sl = gfx_img_lookup(u);
+    if (sl < 0 && !gfx_img_failed(u)) gfx_img_pending_add(u, w, h);
+    return sl;
+}
+
+/* Turn the placeholder item at item_idx into the painted background image
+ * once the image is loaded; returns 1 when it did. The placeholder keeps
+ * showing the background colour (or gradient) while the image is pending. */
+static int g_bgimg_apply(int item_idx, int x, int y, int w, int h,
+                         const struct g_style *st)
+{
+    if (g_dry || item_idx < 0 || w <= 0 || h <= 0) return 0;
+    int sl = g_bgimg_slot(st, w, h);
+    if (sl < 0) return 0;
+    struct g_item *it = &g_items[item_idx];
+    int dx = x, dy = y, dw = w, dh = h;
+    int flags = 0;
+    int iw = g_img_slots[sl].w, ih = g_img_slots[sl].h;
+    if (iw > 0 && ih > 0) {
+        if (st->bg_size == 1) {
+            flags |= 0x10;             /* cover: crop the source to the box */
+        } else if (st->bg_size == 2) {
+            /* contain: fit the whole image inside the box, centred */
+            if (w * ih > h * iw) dw = h * iw / ih; else dh = w * ih / iw;
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            dx = x + (w - dw) / 2;
+            dy = y + (h - dh) / 2;
+        }
+    }
+    it->type = GI_IMG;
+    it->x = (int16_t)dx; it->y = (int16_t)dy;
+    it->w = (int16_t)dw; it->h = (int16_t)dh;
+    it->field = (uint16_t)sl;
+    it->flags = (uint8_t)(flags | 0x20); /* 0x20: background image */
+    it->alpha = st->opacity ? st->opacity : 255;
+    g_n_bgimg++;
+    return 1;
 }
 
 static int gfx_img_slot_alloc(void)
@@ -3533,7 +3665,7 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
         }
     }
     int bg_idx = -1;
-    if (!g_dry && st.has_bg) {
+    if (!g_dry && (st.has_bg || st.bg_img > 0)) {
         struct g_item it = {0};
         it.type = GI_FILL; it.color = st.bg; it.bg = 0; it.radius = (uint8_t)st.radius;
         bg_idx = g_emit(it);
@@ -3605,11 +3737,13 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
             struct g_style cst;
             g_style_for(c, &st, &cst);
             int cwid = col_w[col];
-            if (cst.has_bg) {
+            if (!g_dry && (cst.has_bg || cst.bg_img > 0)) {
                 struct g_item it = {0};
                 it.type = GI_FILL; it.x = (int16_t)xx; it.y = (int16_t)cy;
                 it.w = (int16_t)cwid; it.h = (int16_t)row_h; it.color = cst.bg;
-                g_emit(it);
+                it.radius = (uint8_t)cst.radius;
+                int ci = g_emit(it);
+                g_bgimg_apply(ci, xx, cy, cwid, row_h, &cst);
             }
             if (!g_dry && cst.has_border && cst.border_w > 0) {
                 struct g_item bd = {0};
@@ -4053,7 +4187,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
         shadow_idx = g_emit(sh);
     }
     int bg_idx = -1;
-    if (!g_dry && (st.has_bg || (st.has_border && bdr > 0))) {
+    if (!g_dry && (st.has_bg || st.bg_img > 0 || (st.has_border && bdr > 0))) {
         struct g_item it = {0};
         it.type = GI_FILL;
         it.color = st.has_bg ? st.bg : (st.has_border ? st.border_c : 0xffffff);
@@ -4117,7 +4251,8 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
     }
     int end_y = wc_browser_border_bottom(y0, bottom, st.pb, bdr);
     if (bg_idx >= 0) {
-        if (st.has_bg) g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
+        if (st.has_bg || st.bg_img > 0)
+            g_emit_bg_border(bg_idx, x0, y0, bw, end_y - y0, &st);
         else {
             g_items[bg_idx].x = (int16_t)x0; g_items[bg_idx].y = (int16_t)y0;
             g_items[bg_idx].w = (int16_t)bw; g_items[bg_idx].h = (int16_t)(end_y - y0);
@@ -4126,7 +4261,7 @@ static int g_layout_block(int ni, int x, int y, int w, const struct g_style *pst
             g_items[bg_idx].type = GI_BORDER;
             g_items[bg_idx].field = (uint16_t)bdr;
         }
-        if (st.has_bg && st.has_border && bdr > 0 && !g_dry) {
+        if ((st.has_bg || st.bg_img > 0) && st.has_border && bdr > 0 && !g_dry) {
             struct g_item bd = {0};
             bd.type = GI_BORDER; bd.x = (int16_t)x0; bd.y = (int16_t)y0;
             bd.w = (int16_t)bw; bd.h = (int16_t)(end_y - y0);
@@ -4328,6 +4463,8 @@ static void g_log_modern(void)
     kp = g_log_int(kp, g_items_n);
     *kp++ = '/';
     kp = g_log_int(kp, g_n_objectfit);
+    *kp++ = '/';
+    kp = g_log_int(kp, g_n_bgimg);
     *kp = '\0';
     if (seq(key, g_log_key)) return;
     scopy(g_log_key, sizeof g_log_key, key);
@@ -4361,6 +4498,8 @@ static void g_log_modern(void)
     p = g_log_int(p, lcss_selected);
     p = g_log_txt(p, " arena=");
     p = g_log_int(p, (int)wc_lcss_used());
+    p = g_log_txt(p, " bgimg=");
+    p = g_log_int(p, g_n_bgimg);
     *p++ = '\n';
     wc_write(STDOUT_FILENO, line, (unsigned)(p - line));
 }
@@ -4370,6 +4509,7 @@ static void g_frame_reset(void)
     g_items_n = 0; g_pool_n = 0; g_hits_n = 0; g_hrefs_n = 0;
     gd_n = 0; gd_txt_n = 0; gd_attr_n = 1; gd_attr[0] = 0;
     g_pending_n = 0;
+    g_bgurls_n = 0;
     g_css_links_n = 0;
     g_sel_n = 1; g_decl_n = 1; g_sel_pool[0] = 0; g_decl_pool[0] = 0;
     g_page_h = 0;
@@ -4381,6 +4521,7 @@ static void g_frame_reset(void)
     g_n_media = g_n_media_match = g_n_supports = g_n_abs = g_n_fixed = 0;
     g_n_sticky = g_n_rel = g_n_shadow = g_n_grad = g_n_transform = 0;
     g_n_objectfit = 0;
+    g_n_bgimg = 0;
     g_n_transition = g_n_fontface = 0;
     g_hover_trans_ms = 0;
 }

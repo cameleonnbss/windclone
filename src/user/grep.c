@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 #include "uregex.h"
+#include "locale_user.h"
 
 struct grep_opts {
     const char *pat;
@@ -35,6 +36,39 @@ static int search_from(const struct grep_opts *o, const char *line, int from,
     return ur_bre_search(line, o->pat, o->icase, from, ms, me);
 }
 
+/* Word characters for -w: alphanumeric plus underscore; in UTF-8 mode the
+ * code point before/after the match is decoded (accented letters are word
+ * characters). */
+static int grep_is_word_cp(int cp)
+{
+    return lu_cp_alpha(cp) || lu_cp_digit(cp) || cp == '_';
+}
+
+static int grep_word_before(const char *line, int pos)
+{
+    if (pos <= 0)
+        return 0;
+    if (!ur_get_utf8())
+        return ur_is_word(line[pos - 1]);
+    int j = pos - 1;
+    while (j > 0 && ((unsigned char)line[j] & 0xC0) == 0x80)
+        j--;
+    int cp;
+    lu_decode(line + j, &cp);
+    return grep_is_word_cp(cp);
+}
+
+static int grep_word_after(const char *line, int pos)
+{
+    if (line[pos] == '\0')
+        return 0;
+    if (!ur_get_utf8())
+        return ur_is_word(line[pos]);
+    int cp;
+    lu_decode(line + pos, &cp);
+    return grep_is_word_cp(cp);
+}
+
 static int line_matches(const struct grep_opts *o, const char *line)
 {
     int ms = 0, me = 0;
@@ -45,9 +79,9 @@ static int line_matches(const struct grep_opts *o, const char *line)
         if (o->whole)
             ok = (ms == 0 && me == len);
         else if (o->word) {
-            if (ms > 0 && ur_is_word(line[ms - 1]))
+            if (grep_word_before(line, ms))
                 ok = 0;
-            if (me < len && ur_is_word(line[me]))
+            if (grep_word_after(line, me))
                 ok = 0;
         }
         if (ok)
@@ -99,8 +133,8 @@ static int grep_stream(long fd, const char *label, int many,
             int ms = 0, me = 0, from = 0;
             int len = (int)wc_strlen(line);
             while (search_from(o, line, from, &ms, &me)) {
-                if (o->word && ((ms > 0 && ur_is_word(line[ms - 1])) ||
-                                (me < len && ur_is_word(line[me])))) {
+                if (o->word && (grep_word_before(line, ms) ||
+                                grep_word_after(line, me))) {
                     from = (me > ms) ? me : ms + 1;
                     if (from > len) break;
                     continue;
@@ -227,6 +261,11 @@ static int grep_walk(const char *dir, const struct grep_opts *o, int *rc, int de
 
 void _start(int argc, char **argv)
 {
+    /* Character type from LC_ALL > LC_CTYPE > LANG: UTF-8 classes and
+     * ranges for the shipped UTF-8 locales, byte mode for C/POSIX. */
+    char loc[LOC_NAME_MAX];
+    loc_env_ctype(loc, (int)sizeof loc);
+    ur_set_utf8(loc_utf8_mode(loc));
     struct grep_opts o;
     o.pat = NULL;
     o.icase = o.number = o.invert = o.count = o.only = o.quiet = 0;

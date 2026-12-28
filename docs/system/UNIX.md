@@ -415,6 +415,19 @@ New Unix tools added by the Unix base:
   per directory, at most 16 levels and 160 entries per directory, paths up
   to 511 bytes), printing `path:line` and with `-l` the matching paths; a
   directory given without `-r` is not searched)
+  Locales (0.1.668, issue #113): the character type comes from
+  `LC_ALL` > `LC_CTYPE` > `LANG` (`src/user/locale_user.h`, same shipped
+  locales as `/bin/locale`). `C`/`POSIX` (and `C.UTF-8`, canonicalized to
+  `C`) keep the legacy byte matcher. `en_US.UTF-8` and `fr_FR.UTF-8` enable
+  UTF-8 mode (`src/user/uregex.h` + `src/user/locale_utf8.h`): `.` matches one
+  code point, `[a-z]`-style ranges and `[[:alpha:]]`/`[[:upper:]]`/`[[:punct:]]`
+  etc. are evaluated on code points (ASCII, Latin-1 Supplement, Latin
+  Extended-A, guillemets/punctuation, NBSP/narrow NBSP as space), `-i` folds
+  accented case (`é`/`É`, `œ`/`Œ`), `-w` decodes the code points around the
+  match, `-F` matches whole code points, `-o`/`-x` keep byte offsets on
+  character boundaries. Limits: no full Unicode tables (Greek, Cyrillic,
+  CJK are not letters; classes beyond Latin fall back to non-letters),
+  invalid UTF-8 bytes are treated as one-byte code points.
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
@@ -426,6 +439,13 @@ New Unix tools added by the Unix base:
   rewrites each named file in place through a temporary sibling (up to
   256 KiB, tmpfs files only; read-only initrd files fail with an error and
   stay untouched)
+  Locales (0.1.668, issue #113): same `LC_ALL` > `LC_CTYPE` > `LANG`
+  resolution and UTF-8 mode as `grep` (C/POSIX unchanged byte mode,
+  en_US/fr_FR UTF-8). Addresses, `s///` patterns and backreferences use the
+  UTF-8 matcher; `s///g` advances one code point after an empty match;
+  `y///` transliterates whole code points (`y/éè/eE/` works, mismatched
+  character counts are rejected with `invalid script`, code 2); `-E`/`-r`
+  conversion keeps multibyte literals intact.
 - `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
   KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
@@ -459,8 +479,23 @@ New Unix tools added by the Unix base:
   6144 bytes; single-character `FS` (or the default whitespace split) rather
   than a regex `FS`; no user-defined `function`, no `do`/`while`, no
   `getline`, no `printf` output redirection and no `%f`/`%e` conversion.
-  The host test `tests/cxx/awk_test.c` (run by `make test-cxx`) covers 49
-  cases of the same engine (including range patterns since 0.1.595).
+  Locales (0.1.668, issue #113): `LC_ALL` > `LC_CTYPE` > `LANG` as for
+  `grep`/`sed`; `C`/`POSIX` keep the legacy byte semantics (length/substr/
+  index in bytes, ASCII `FS`, byte comparison). `en_US.UTF-8`/`fr_FR.UTF-8`
+  enable UTF-8 mode: `length`, `substr`, `index`, `match`/`RSTART`/`RLENGTH`
+  count characters; `toupper`/`tolower` fold accented letters and `œ`/`Œ`;
+  `FS=""` splits into code points, a single-code-point `FS` separates on
+  that character (`-F'é'`), `FS=" "` treats Unicode spaces (NBSP, narrow
+  NBSP, U+2000..U+200A, U+3000) as separators; regex `.`, ranges and classes
+  are UTF-8 aware. Sorting: in `fr_FR.UTF-8` the ordering comparisons
+  (`<`, `<=`, `>`, `>=`) and `for (k in array)` use French collation (case and
+  accents ignored at the primary level with `œ`/`æ` expanded, accents then
+  case as tie-breakers), while `==` stays byte-exact; `en_US.UTF-8` uses code
+  point/byte order. Limits: no full Unicode tables, no locale collation
+  outside fr_FR, `FS` with more than one character is not a regex.
+  The host test `tests/cxx/awk_test.c` (run by `make test-cxx`) covers 69
+  cases of the same engine (including range patterns since 0.1.595 and
+  locale cases since 0.1.668).
   Fix found by the E2E run: the kernel now releases a pipe slot when its last
   read/write descriptor closes (`src/kernel/kernel/fds.c`), so a long script
   can chain more than 16 pipelines (`PIPE_MAX`); `tests/host/text_tests.sh`
@@ -469,10 +504,13 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 40 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 87 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`, grep `-i -v -n -c -l -E -F -r -r -l`
-  with alternation and anchors, and awk fields/`-F`/BEGIN-END/patterns/ranges/
-  `-v`/printf/sub/gsub. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
+  with alternation and anchors, awk fields/`-F`/BEGIN-END/patterns/ranges/
+  `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
+  `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
+  `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
+  with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
   through the QEMU scenario `texttools` (`tools/qemu/qemu-desktop.py`, wrapper
   `tools/tests/texttools-e2e.py`).
 
