@@ -472,17 +472,28 @@ def run(proc):
         wait_frames(1)
 
     def tp_home():
-        """Back to the spawn column on dry land (seed 2024: 45, 31, 71) with
-        the /tp cheat. The hops and sweeps of the placement tests drift the
-        player a few blocks at a time; on the seed 2024 spawn the ocean is
-        two blocks east and the survival player sank and drowned there."""
-        p0 = len(log_text())
-        m.type_text("/tp 45 31 71\n")
-        try:
-            wait_for(r"wincraft: cheat tp 45,31,71", 10, p0)
-        except RuntimeError:
-            fail("the /tp cheat did not bring the player back to the spawn (45,31,71)")
-        wait_frames(2)
+        """Back on dry ground next to the spawn with the /tp cheat. The hops
+        and sweeps of the placement tests drift the player a few blocks at a
+        time; on the seed 2024 spawn the ocean is two blocks east and the
+        survival player sank and drowned there. Candidates are tried in
+        order until no fall, splash, drown or burn line follows the
+        teleport (window coordinates; y 24 lands on the beach at level 22)."""
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire"
+        for cand in ("45 24 73", "44 24 73", "45 25 74", "42 33 73", "45 31 71"):
+            p0 = len(log_text())
+            m.type_text("/tp %s\n" % cand)
+            try:
+                wait_for(r"wincraft: cheat tp %s\b" % cand.replace(" ", ","), 10, p0)
+            except RuntimeError:
+                continue
+            t0 = time.time()
+            while time.time() - t0 < 2.0:
+                time.sleep(0.1)
+                if re.search(bad, log_text()[p0:]):
+                    break
+            if not re.search(bad, log_text()[p0:]):
+                return
+        fail("no /tp candidate put the player on dry ground next to the spawn")
 
     def drag(p1, p2):
         # the button goes down on a frame at p1, the cursor moves, a frame
