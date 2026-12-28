@@ -80,15 +80,14 @@ def check(pattern, msg, timeout=30.0, start=0):
         return False
 
 
-def click_hold(m, x, y, hold=0.6):
-    # Hold through at least one slow frame (4 fps = 250 ms) so the game
-    # sees the press even when the shared VM renders at 2-3 fps.
+def click_hold(m, x, y, hold=None):
+    # The game sees a click on a rendered frame: let the cursor arrive
+    # (one frame), then hold the button for 0.2 s of GAME time (the fps
+    # lines, at least one frame) so a slow host does not swallow the click.
     m.move_to(x, y)
-    time.sleep(0.25)
-    m.qmp.button("left", True)
-    time.sleep(hold)
-    m.qmp.button("left", False)
-    time.sleep(0.15)
+    wait_frames(1)
+    press_hold(m, "left", 0.2)
+    wait_frames(1)
 
 def fps_values(txt):
     return [int(x) for x in re.findall(r"wincraft: fps (\d+)", txt)]
@@ -459,21 +458,22 @@ def run(proc):
 
     def rc(x, y):
         m.move_to(x, y)
-        time.sleep(0.1)
-        m.qmp.button("right", True)
-        time.sleep(0.5)
-        m.qmp.button("right", False)
-        time.sleep(0.18)
+        wait_frames(1)
+        press_hold(m, "right", 0.2)
+        wait_frames(1)
 
     def drag(p1, p2):
+        # the button goes down on a frame at p1, the cursor moves, a frame
+        # passes at p2, then the button goes up: all in game time
         m.move_to(p1[0], p1[1])
-        time.sleep(0.15)
+        wait_frames(1)
         m.qmp.button("left", True)
-        time.sleep(0.25)
+        game_wait(0.15)
         m.move_to(p2[0], p2[1])
-        time.sleep(0.28)
+        wait_frames(1)
+        game_wait(0.15)
         m.qmp.button("left", False)
-        time.sleep(0.3)
+        wait_frames(1)
 
     pos = len(log_text())
     m.qmp.chord("e")
