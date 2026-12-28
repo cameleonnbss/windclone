@@ -237,6 +237,8 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
         return chmod((const char *)a0, (mode_t)a1) < 0 ? neg_errno() : 0;
     case SYS_CHOWN:
         return chown((const char *)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
+    case SYS_LCHOWN:
+        return lchown((const char *)a0, (uid_t)a1, (gid_t)a2) < 0 ? neg_errno() : 0;
     case SYS_UMASK:
         if ((unsigned long)a0 == ~0UL) {
             mode_t old = umask(0);

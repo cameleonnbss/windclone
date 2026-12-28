@@ -104,6 +104,8 @@ static int holds_file(int idx);
 struct vfs_link {
     int used;
     int symlink;
+    uint32_t uid;                  /* owner of a symlink itself (lchown)      */
+    uint32_t gid;
     char path[VFS_LINK_PATH];      /* flat, no leading slash */
     char target[VFS_LINK_TARGET];  /* raw symlink target or flat hardlink */
 };
@@ -204,6 +206,8 @@ static int link_add(const char *path, const char *target, int symlink)
         if (!links[i].used) {
             links[i].used = 1;
             links[i].symlink = symlink;
+            links[i].uid = 0;
+            links[i].gid = 0;
             memcpy(links[i].path, flat, strlen(flat) + 1);
             memcpy(links[i].target, target, (size_t)tl + 1);
             return 0;
@@ -337,7 +341,17 @@ int64_t vfs_symlink(const char *target, const char *linkpath)
         return WC_EINVAL;
     if (link_find(linkpath) >= 0 || unixfs_exists(linkpath) || procfs_exists(linkpath))
         return WC_EEXIST;
-    return link_add(linkpath, target, 1);
+    int64_t lr = link_add(linkpath, target, 1);
+    if (lr == 0) {
+        int li = link_find(linkpath);
+        if (li >= 0) {
+            uint32_t cuid = 0, cgid = 0;
+            vfs_current_ids(&cuid, &cgid);
+            links[li].uid = cuid;
+            links[li].gid = cgid;
+        }
+    }
+    return lr;
 }
 
 int64_t vfs_link(const char *oldpath, const char *newpath)
@@ -399,6 +413,8 @@ int64_t vfs_lstat(const char *path, struct wc_stat *st)
             st->size = strlen(links[li].target);
             st->mode = 0120777u;
             st->type = WC_ENTRY_LINK;
+            st->uid = links[li].uid;
+            st->gid = links[li].gid;
             return 0;
         }
         char resolved[512];
@@ -1821,6 +1837,45 @@ int64_t vfs_chown(const char *path, uint32_t uid, uint32_t gid)
             return WC_EACCES;
     }
     tmpfs_set_uidgid(idx, uid, gid);
+    return 0;
+}
+
+/* lchown: change ownership of the final name itself; a symbolic link keeps
+ * its own owner instead of following to the target. */
+int64_t vfs_lchown(const char *path, uint32_t uid, uint32_t gid)
+{
+    if (path == NULL || path[0] == '\0')
+        return WC_EINVAL;
+    char scratch[VFS_FAT_PATH_MAX + TMPFS_NAME_MAX];
+    const char *rpath = NULL;
+    int fatvol = -1;
+    int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
+    if (rr < 0) return rr;
+    if (fatvol >= 0 || initrd_find(rpath) != NULL ||
+        unixfs_is_std_dir(rpath) || procfs_exists(rpath))
+        return WC_EPERM;
+    char lp[512];
+    if (vfs_resolve_links(rpath, lp, sizeof lp, 0) == 0)
+        rpath = lp;
+    char flat[VFS_LINK_PATH];
+    if (link_flat(rpath, flat, sizeof flat) != 0)
+        return WC_EINVAL;
+    int li = link_find_flat(flat);
+    if (li < 0 || !links[li].symlink)
+        return vfs_chown(path, uid, gid);
+    uint32_t cuid = 0, cgid = 0;
+    vfs_current_ids(&cuid, &cgid);
+    if (!perm_can_chown(cuid)) {
+        int own_group = (uid == (uint32_t)-1 || uid == links[li].uid) &&
+                        (gid == (uint32_t)-1 || gid == cgid) &&
+                        links[li].uid == cuid;
+        if (!own_group)
+            return WC_EACCES;
+    }
+    if (uid != (uint32_t)-1)
+        links[li].uid = uid;
+    if (gid != (uint32_t)-1)
+        links[li].gid = gid;
     return 0;
 }
 

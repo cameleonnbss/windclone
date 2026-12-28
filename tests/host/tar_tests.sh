@@ -305,6 +305,136 @@ else
     chk owner_foreign_gid "$(stat -c %g "$TMP/own/out/foreign.txt")" "$(id -g)"
 fi
 
+# --- --transform, --strip-components, ** and POSIX classes (0.1.720) ---
+rm -rf "$TMP/tr"
+mkdir -p "$TMP/tr/src/olddir/sub" "$TMP/tr/out" "$TMP/tr/out2"
+printf 'file\n' > "$TMP/tr/src/olddir/file.txt"
+printf 'inner\n' > "$TMP/tr/src/olddir/sub/inner.txt"
+printf 'aaa\n' > "$TMP/tr/src/aaa"
+( cd "$TMP/tr/src" && "$TAR" -cf "$TMP/tr/plain.tar" olddir aaa )
+chk transform_plain_rc "$?" "0"
+( cd "$TMP/tr/src" && "$TAR" -cf "$TMP/tr/t1.tar" --transform 's/old/new/' olddir )
+out=$("$TAR" -tf "$TMP/tr/t1.tar" | tr '\n' ',')
+chk transform_create_list "$out" "newdir/,newdir/file.txt,newdir/sub/,newdir/sub/inner.txt,"
+( cd "$TMP/tr/src" && "$TAR" -cf "$TMP/tr/t2.tar" --transform 's/old/new/' --transform 's/newdir/FINAL/' olddir )
+out=$("$TAR" -tf "$TMP/tr/t2.tar" | tr '\n' ',')
+chk transform_multiple_order "$out" "FINAL/,FINAL/file.txt,FINAL/sub/,FINAL/sub/inner.txt,"
+( cd "$TMP/tr/src" && "$TAR" -cf "$TMP/tr/nth.tar" --transform 's/a/X/2' aaa )
+out=$("$TAR" -tf "$TMP/tr/nth.tar" | tr '\n' ',')
+chk transform_nth "$out" "aXa,"
+( cd "$TMP/tr/src" && "$TAR" -cf "$TMP/tr/g.tar" --transform 's/a/X/g' aaa )
+out=$("$TAR" -tf "$TMP/tr/g.tar" | tr '\n' ',')
+chk transform_global "$out" "XXX,"
+( cd "$TMP/tr/src" && "$TAR" -cf "$TMP/tr/ng.tar" --transform 's/a/X/2g' aaa )
+out=$("$TAR" -tf "$TMP/tr/ng.tar" | tr '\n' ',')
+chk transform_nth_global "$out" "aXX,"
+"$TAR" -xf "$TMP/tr/plain.tar" -C "$TMP/tr/out" --transform 's/old/new/'
+chk transform_extract_rc "$?" "0"
+chk transform_extract_new "$(cat "$TMP/tr/out/newdir/sub/inner.txt" 2>/dev/null)" "inner"
+chk transform_extract_old "$([ -e "$TMP/tr/out/olddir" ] && echo present || echo absent)" "absent"
+out=$("$TAR" -tf "$TMP/tr/plain.tar" --transform 's/old/new/' | tr '\n' ',')
+chk transform_list_ignored "$out" "olddir/,olddir/file.txt,olddir/sub/,olddir/sub/inner.txt,aaa,"
+
+rm -rf "$TMP/st"
+mkdir -p "$TMP/st/src/top/sub" "$TMP/st/out" "$TMP/st/out2" "$TMP/st/bad"
+printf 'shallow\n' > "$TMP/st/src/top/a.txt"
+printf 'deep\n' > "$TMP/st/src/top/sub/f.txt"
+ln "$TMP/st/src/top/sub/f.txt" "$TMP/st/src/top/h.txt"
+ln -s sub/f.txt "$TMP/st/src/top/l.txt"
+( cd "$TMP/st/src" && "$TAR" -cf "$TMP/st/st.tar" top )
+chk strip_create_rc "$?" "0"
+"$TAR" -xf "$TMP/st/st.tar" -C "$TMP/st/out" --strip-components=1
+chk strip1_rc "$?" "0"
+chk strip1_top_absent "$([ -e "$TMP/st/out/top" ] && echo present || echo absent)" "absent"
+chk strip1_file "$(cat "$TMP/st/out/a.txt" 2>/dev/null)" "shallow"
+chk strip1_nested "$(cat "$TMP/st/out/sub/f.txt" 2>/dev/null)" "deep"
+chk strip1_hardlink "$(stat -c %i "$TMP/st/out/h.txt")" "$(stat -c %i "$TMP/st/out/sub/f.txt")"
+chk strip1_symlink "$(readlink "$TMP/st/out/l.txt")" "sub/f.txt"
+out=$("$TAR" -tf "$TMP/st/st.tar" --strip-components=1 | tr '\n' ',')
+chk strip_list_ignored "$out" "top/,top/a.txt,top/h.txt,top/l.txt,top/sub/,top/sub/f.txt,"
+rm -rf "$TMP/st/s2" "$TMP/st/src2" "$TMP/st/out2"
+mkdir -p "$TMP/st/src2/top/sub" "$TMP/st/out2"
+printf 'shallow\n' > "$TMP/st/src2/top/a.txt"
+printf 'deep2\n' > "$TMP/st/src2/top/sub/f.txt"
+( cd "$TMP/st/src2" && "$TAR" -cf "$TMP/st/st2.tar" top )
+"$TAR" -xf "$TMP/st/st2.tar" -C "$TMP/st/out2" --strip-components=2
+chk strip2_rc "$?" "0"
+chk strip2_skips_shallow "$([ -e "$TMP/st/out2/a.txt" ] && echo present || echo absent)" "absent"
+chk strip2_keeps_deep "$(cat "$TMP/st/out2/f.txt" 2>/dev/null)" "deep2"
+python3 - "$TMP/st/malformed.tar" <<'PY'
+import sys, tarfile, io
+with tarfile.open(sys.argv[1], "w", format=tarfile.USTAR_FORMAT) as tf:
+    ti = tarfile.TarInfo("top/h.txt"); ti.type = tarfile.LNKTYPE
+    ti.linkname = "single"; ti.mode = 0o644
+    tf.addfile(ti)
+    data = b"kept\n"
+    ti = tarfile.TarInfo("top/keep.txt"); ti.size = len(data); ti.mode = 0o644
+    tf.addfile(ti, io.BytesIO(data))
+PY
+"$TAR" -xf "$TMP/st/malformed.tar" -C "$TMP/st/bad" --strip-components=1
+chk strip_malformed_hardlink_rc "$?" "0"
+chk strip_malformed_hardlink_skipped "$([ -e "$TMP/st/bad/h.txt" ] && echo present || echo absent)" "absent"
+chk strip_malformed_hardlink_kept "$(cat "$TMP/st/bad/keep.txt" 2>/dev/null)" "kept"
+
+rm -rf "$TMP/gl"
+mkdir -p "$TMP/gl/src/a/b/c" "$TMP/gl/src/a/b/d"
+printf 'keep\n' > "$TMP/gl/src/a/b/c/keep.txt"
+printf 'drop\n' > "$TMP/gl/src/a/drop.tmp"
+printf 'drop\n' > "$TMP/gl/src/a/b/drop.tmp"
+printf 'drop\n' > "$TMP/gl/src/a/b/c/drop.tmp"
+printf 'f1\n' > "$TMP/gl/src/f1.txt"
+printf 'fA\n' > "$TMP/gl/src/fA.txt"
+printf 'fspace\n' > "$TMP/gl/src/f .txt"
+( cd "$TMP/gl/src" && "$TAR" -cf "$TMP/gl/star.tar" --exclude 'a/**/drop.tmp' a )
+out=$("$TAR" -tf "$TMP/gl/star.tar" | tr '\n' ',')
+chk exclude_doublestar "$out" "a/,a/b/,a/b/c/,a/b/c/keep.txt,a/b/d/,"
+( cd "$TMP/gl/src" && "$TAR" -cf "$TMP/gl/star2.tar" --exclude '**/*.tmp' a )
+out=$("$TAR" -tf "$TMP/gl/star2.tar" | tr '\n' ',')
+chk exclude_doublestar_lead "$out" "a/,a/b/,a/b/c/,a/b/c/keep.txt,a/b/d/,"
+( cd "$TMP/gl/src" && "$TAR" -cf "$TMP/gl/digit.tar" --exclude 'f[[:digit:]].txt' f1.txt fA.txt 'f .txt' )
+out=$("$TAR" -tf "$TMP/gl/digit.tar" | tr '\n' ',')
+chk exclude_posix_digit "$out" "fA.txt,f .txt,"
+( cd "$TMP/gl/src" && "$TAR" -cf "$TMP/gl/alpha.tar" --exclude 'f[[:alpha:]].txt' f1.txt fA.txt 'f .txt' )
+out=$("$TAR" -tf "$TMP/gl/alpha.tar" | tr '\n' ',')
+chk exclude_posix_alpha "$out" "f1.txt,f .txt,"
+( cd "$TMP/gl/src" && "$TAR" -cf "$TMP/gl/space.tar" --exclude 'f[[:space:]].txt' f1.txt fA.txt 'f .txt' )
+out=$("$TAR" -tf "$TMP/gl/space.tar" | tr '\n' ',')
+chk exclude_posix_space "$out" "f1.txt,fA.txt,"
+( cd "$TMP/gl/src" && "$TAR" -cf "$TMP/gl/neg.tar" --exclude 'f[![:digit:]].txt' f1.txt fA.txt 'f .txt' )
+out=$("$TAR" -tf "$TMP/gl/neg.tar" | tr '\n' ',')
+chk exclude_posix_neg "$out" "f1.txt,"
+
+# --- ln, stat -c and chown -h coherence (0.1.720) ---
+rm -rf "$TMP/tools"
+mkdir -p "$TMP/tools/dir"
+printf 'data\n' > "$TMP/tools/file"
+chmod 640 "$TMP/tools/file"
+chmod 750 "$TMP/tools/dir"
+"$B/ln_host_bin" -s file "$TMP/tools/link"
+chk ln_symlink_rc "$?" "0"
+"$B/ln_host_bin" "$TMP/tools/file" "$TMP/tools/hard"
+chk ln_hardlink_rc "$?" "0"
+chk ln_hardlink_inode "$(stat -c %i "$TMP/tools/hard")" "$(stat -c %i "$TMP/tools/file")"
+u="$(stat -c %U:%G "$TMP/tools/file")"
+chk stat_c_file "$("$B/stat_host_bin" -c '%a %U:%G %n' "$TMP/tools/file")" "640 $u $TMP/tools/file"
+chk stat_c_dir "$("$B/stat_host_bin" -c '%a %U:%G %n' "$TMP/tools/dir")" "750 $u $TMP/tools/dir"
+lid="$(id -u):$(id -g)"
+ulink="$(stat -c %U:%G "$TMP/tools/link")"
+chk stat_c_link "$("$B/stat_host_bin" -c '%a %U:%G %n' "$TMP/tools/link")" "777 $ulink $TMP/tools/link"
+if [ "$(id -u)" = "0" ]; then
+    "$B/chown_host_bin" -h 4242:4343 "$TMP/tools/link"
+    chk chown_h_rc "$?" "0"
+    chk chown_h_link_uid "$(stat -c %u "$TMP/tools/link")" "4242"
+    chk chown_h_link_gid "$(stat -c %g "$TMP/tools/link")" "4343"
+    chk chown_h_target_untouched "$(stat -c %u "$TMP/tools/file")" "0"
+    chk stat_c_link_after "$("$B/stat_host_bin" -c '%a %n' "$TMP/tools/link")" "777 $TMP/tools/link"
+else
+    "$B/chown_host_bin" -h "$lid" "$TMP/tools/link"
+    chk chown_h_self_rc "$?" "0"
+    chk chown_h_self_link "$(stat -c %u:%g "$TMP/tools/link")" "$lid"
+    chk chown_h_self_target "$(stat -c %u:%g "$TMP/tools/file")" "$lid"
+fi
+
 # --- no temporary files left behind ---
 chk no_tmp_left "$(ls /tmp/.tar-*.tmp 2>/dev/null | wc -l | tr -d ' ')" "0"
 

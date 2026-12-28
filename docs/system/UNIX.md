@@ -658,6 +658,36 @@ New Unix tools added by the Unix base:
     chemin, lignes vides ignorees, jusqu'a 128 chemins et 8 fichiers) : a la
     creation, ajoute les chemins listes (recursif pour un repertoire) ; avec
     `-t`/`-x`, filtre les entrees au nom liste ou sous un repertoire liste.
+  Depuis 0.1.720, les archives et les outils de metadonnees vont plus loin :
+  - `--transform EXPR` (repete jusqu'a 16 fois, applique dans l'ordre) :
+    expression sed simple `s/ancien/nouveau/flags` avec un delimiteur
+    quelconque, motif d'expression reguliere de base (comme `sed`), `&` et
+    `\1`..`\9` dans le remplacement, fanion `g` (toutes les occurrences) et
+    nombre N (la N-ieme seule, ou a partir de la N-ieme avec `g`). Applique
+    aux noms a la creation (les liens durs pointent vers le nom transforme)
+    et a l'extraction ; `-t` montre toujours les noms stockes dans l'archive ;
+  - `--strip-components=N` a l'extraction : retire les N premiers composants
+    du chemin (les entrees de niveau inferieur ou egal a N sont sautees, ainsi
+    que les liens durs dont la cible ne garde plus de nom apres decoupe, sans
+    faire echouer l'archive) ; les cibles des liens durs valides sont
+    decoupees de la meme facon ; `-t` n'est pas modifie ;
+  - `--exclude` reconnait `**` (traverse les repertoires ; une double etoile
+    suivie d'un `/` couvre zero ou plusieurs niveaux : `a/**/b` saute `a/b`,
+    `a/x/b` et `a/x/y/b`) et les classes POSIX `[[:alpha:]]`, `[[:digit:]]`,
+    `[[:space:]]`, `[[:alnum:]]`, `[[:upper:]]`, `[[:lower:]]`, `[[:punct:]]`,
+    `[[:print:]]`, `[[:graph:]]`, `[[:blank:]]`, `[[:cntrl:]]`, `[[:xdigit:]]`
+    (seules ou avec plages et negation) ;
+  - `/bin/stat -c FORMAT` (ou `--format`) : `%a` mode octal sans zero de tete,
+    `%A` chaine de mode, `%U`/`%G` nom du proprietaire/groupe (repli numerique
+    si inconnu), `%n` nom, `%N` nom et cible du lien, `%s`, `%u`, `%g`, `%Y`,
+    `%i`, `%h`, `%F`, `%%` et `\n`/`\t` ; sans `-L`, un lien symbolique est
+    decrit lui-meme (`stat -c '%a %U:%G %n'` donne `777` et son proprietaire) ;
+  - `/bin/chown -h` (ou `--no-dereference`, cumulable avec `-R`) change le
+    proprietaire du lien symbolique lui-meme via `SYS_LCHOWN` 123 et non celui
+    de sa cible ; `wc_lchown` cote utilisateur, `vfs_lchown` dans le noyau, le
+    lien cree par `ln -s` appartient au compte appelant et `vfs_lstat` expose
+    son uid/gid ; les liens durs de `ln` partagent toujours l'inode et ses
+    metadonnees.
   Limites restantes : ustar pur (pas de pax ni de noms longs GNU, pas de
   bzip2/xz), pas de restauration des dates des liens symboliques, pas de
   restauration uid/gid des repertoires par descripteur (chemin seul), les 32
@@ -665,8 +695,13 @@ New Unix tools added by the Unix base:
   systeme de fichiers, noms de liens durs limites a 100 octets dans l'archive,
   `--owner`/`--group` ne consultent pas de base de comptes (sans `:ID` le
   nom est ecrit dans l'en-tete mais l'uid/gid reste celui de la source),
-  `--exclude` ne connait pas `**` ni les classes POSIX `[[:alpha:]]` ;
-  `-T -` et `-f -` ne peuvent pas lire tous deux stdin en `-t`/`-x`.
+  `--transform` ne connait que `s///` (pas `y`, petits `i`/`p`/`w` ni
+  adresses sed), les expressions regulieres restent limitees au moteur BRE
+  partage (`uregex.h`) et une transformation qui vide un nom ou produit `..`
+  est refusee ; `--strip-components` ne s'applique qu'a l'extraction (pas a
+  `-t` ni a la creation) et le proprietaire d'un lien symbolique n'est
+  restaure par aucune option de `tar` ; `-T -` et `-f -` ne peuvent pas lire
+  tous deux stdin en `-t`/`-x`.
   Preuve hote reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
   `tests/host/tar_tests.sh` (aller-retour texte + binaire 0..255, repertoire,
   lien symbolique, mode, `-czf`/`-tzf`/`-xzf`, auto-detection, tubes `-f -`,
@@ -674,8 +709,11 @@ New Unix tools added by the Unix base:
   `-p` et umask, liens durs type `1` avec inode partage, `--exclude` etendu,
   ordre trie, `--exclude-from`/`-X`, `--exclude-backups`/`--exclude-vcs`,
   `--owner`/`--group`/`--numeric-owner`, `-T` fichier et stdin, `-C` a
-  l'extraction, `-p` uid/gid silencieux hors root) ; le scenario QEMU
-  `utimes` (`rootfs/tmp/utimestest.sh`) couvre les memes cas dans l'ISO.
+  l'extraction, `-p` uid/gid silencieux hors root, `--transform` fanions et
+  ordre, `--strip-components` niveaux et lien dur mal forme, `**` et classes
+  POSIX, et `ln`/`stat -c`/`chown -h` via `build/{ln,stat,chown}_host_bin`) ;
+  le scenario QEMU `utimes` (`rootfs/tmp/utimestest.sh`) couvre les memes cas
+  dans l'ISO.
 
 - `gzip [-cdfkt123456789] [FILE...]` and `gunzip [-cfkt] [FILE...]` (0.1.547,
   moteur DEFLATE miniz depuis 0.1.648) are a real gzip implementation:

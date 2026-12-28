@@ -283,9 +283,64 @@ static inline int tar_safe_name(const char *in, char *out, int cap)
     return 0;
 }
 
+/* POSIX bracket classes ([[:alpha:]], [[:digit:]], [[:space:]], ...). */
+static inline int tar_posix_class(const char *name, int len, char c)
+{
+    unsigned char u = (unsigned char)c;
+    int alpha = (u >= 'a' && u <= 'z') || (u >= 'A' && u <= 'Z');
+    int digit = u >= '0' && u <= '9';
+    int space = c == ' ' || c == '\t' || c == '\n' || c == '\r' ||
+                c == '\v' || c == '\f';
+    int upper = u >= 'A' && u <= 'Z';
+    int lower = u >= 'a' && u <= 'z';
+    int print = u >= 0x20 && u <= 0x7e;
+    int graph = print && c != ' ';
+    int cntrl = u < 0x20 || u == 0x7f;
+    int punct = graph && !alpha && !digit;
+    int xdigit = digit || (u >= 'a' && u <= 'f') || (u >= 'A' && u <= 'F');
+    if (len == 5 && name[0] == 'a' && name[1] == 'l' && name[2] == 'p' &&
+        name[3] == 'h' && name[4] == 'a')
+        return alpha;
+    if (len == 5 && name[0] == 'a' && name[1] == 'l' && name[2] == 'n' &&
+        name[3] == 'u' && name[4] == 'm')
+        return alpha || digit;
+    if (len == 5 && name[0] == 'd' && name[1] == 'i' && name[2] == 'g' &&
+        name[3] == 'i' && name[4] == 't')
+        return digit;
+    if (len == 5 && name[0] == 's' && name[1] == 'p' && name[2] == 'a' &&
+        name[3] == 'c' && name[4] == 'e')
+        return space;
+    if (len == 5 && name[0] == 'u' && name[1] == 'p' && name[2] == 'p' &&
+        name[3] == 'e' && name[4] == 'r')
+        return upper;
+    if (len == 5 && name[0] == 'l' && name[1] == 'o' && name[2] == 'w' &&
+        name[3] == 'e' && name[4] == 'r')
+        return lower;
+    if (len == 5 && name[0] == 'p' && name[1] == 'r' && name[2] == 'i' &&
+        name[3] == 'n' && name[4] == 't')
+        return print;
+    if (len == 5 && name[0] == 'g' && name[1] == 'r' && name[2] == 'a' &&
+        name[3] == 'p' && name[4] == 'h')
+        return graph;
+    if (len == 5 && name[0] == 'p' && name[1] == 'u' && name[2] == 'n' &&
+        name[3] == 'c' && name[4] == 't')
+        return punct;
+    if (len == 5 && name[0] == 'b' && name[1] == 'l' && name[2] == 'a' &&
+        name[3] == 'n' && name[4] == 'k')
+        return c == ' ' || c == '\t';
+    if (len == 5 && name[0] == 'c' && name[1] == 'n' && name[2] == 't' &&
+        name[3] == 'r' && name[4] == 'l')
+        return cntrl;
+    if (len == 6 && name[0] == 'x' && name[1] == 'd' && name[2] == 'i' &&
+        name[3] == 'g' && name[4] == 'i' && name[5] == 't')
+        return xdigit;
+    return 0;
+}
+
 /* Match one character against a bracket class starting at '['.  Supports
- * ranges a-z and leading negation '!' or '^'.  *end is set after ']'.
- * Returns 1 match, 0 no match, -1 when '[' has no closing ']'. */
+ * ranges a-z, POSIX classes [[:alpha:]] etc. and leading negation '!' or
+ * '^'.  *end is set after ']'.  Returns 1 match, 0 no match, -1 when '['
+ * has no closing ']'. */
 static inline int tar_match_class(const char *pat, char c, const char **end)
 {
     const char *p = pat + 1;
@@ -297,6 +352,18 @@ static inline int tar_match_class(const char *pat, char c, const char **end)
     int hit = 0;
     int first = 1;
     while (*p != '\0' && (*p != ']' || first)) {
+        if (*p == '[' && p[1] == ':') {
+            const char *q = p + 2;
+            while (*q != '\0' && !(q[0] == ':' && q[1] == ']'))
+                q++;
+            if (*q != '\0') {
+                if (tar_posix_class(p + 2, (int)(q - (p + 2)), c))
+                    hit = 1;
+                p = q + 2;
+                first = 0;
+                continue;
+            }
+        }
         char lo = *p;
         p++;
         if (*p == '-' && p[1] != '\0' && p[1] != ']') {
@@ -317,15 +384,29 @@ static inline int tar_match_class(const char *pat, char c, const char **end)
 }
 
 /* Shell-style pattern match for --exclude: '*' matches any run of
- * characters (including '/'), '?' matches one character, '[...]' matches a
- * character class (ranges, '!'/'^' negation), everything else is literal.
+ * characters (including '/'), '**' also crosses directories and a double
+ * star followed by a slash matches zero or more directory levels
+ * ('a' slash double-star slash 'b' matches 'a/b' and 'a/x/b'), '?'
+ * matches one character, '[...]' matches a character class
+ * (ranges, POSIX classes, '!'/'^' negation), everything else is literal.
  * Returns 1 on match. */
 static inline int tar_match_pattern(const char *pat, const char *name)
 {
     while (*pat != '\0') {
         if (*pat == '*') {
-            while (*pat == '*')
-                pat++;
+            int stars = 0;
+            while (pat[stars] == '*')
+                stars++;
+            if (stars >= 2 && pat[stars] == '/') {
+                const char *rest = pat + stars + 1;
+                if (tar_match_pattern(rest, name))
+                    return 1;
+                for (const char *q = name; *q != '\0'; q++)
+                    if (*q == '/' && tar_match_pattern(rest, q + 1))
+                        return 1;
+                return 0;
+            }
+            pat += stars;
             if (*pat == '\0')
                 return 1;
             for (; *name != '\0'; name++)

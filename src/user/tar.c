@@ -33,6 +33,15 @@
  * sinon) ; --exclude MOTIF (repetable, '*' et '?') filtre la creation,
  * l'extraction et le listage ; -C DIR change de repertoire avant l'operation.
  *
+ * Depuis 0.1.720 : --transform EXPR (style sed s/ancien/nouveau/flags :
+ * fanions 'g' et nombre, plusieurs expressions appliquees dans l'ordre) sur
+ * la creation et l'extraction, --strip-components=N a l'extraction (les
+ * entrees de niveau <= N sont sautees, les cibles de liens durs mal formees
+ * aussi) ; motifs --exclude avec double etoile (traverse les repertoires,
+ * double etoile suivie d'un slash = zero ou plusieurs niveaux) et classes
+ * POSIX [[:alpha:]] [[:digit:]] [[:space:]]
+ * etc.
+ *
  * Depuis 0.1.710 : le parcours des repertoires est trie par nom (ordre
  * deterministe quel que soit readdir) ; --exclude connait '*' '?' '[...]'
  * (ranges, '!'/'^'), s'applique au chemin complet et au nom de base, et
@@ -61,6 +70,7 @@
 #include "utools.h"
 #include "tar_core.h"
 #include "gzip_core.h"
+#include "uregex.h"
 
 #define TAR_MAX_DEPTH 10
 #define TAR_GZ_IN_MAX  (1024UL * 1024UL)
@@ -244,6 +254,212 @@ static unsigned long tar_owner_id, tar_group_id;
 static char tar_owner_name[32], tar_group_name[32];
 static int tar_owner_named, tar_group_named;
 static int tar_numeric_owner;
+
+/* --transform EXPR and --strip-components=N (0.1.720). */
+#define TAR_XF_MAX 16
+#define TAR_XF_FIELD 128
+struct tar_xform {
+    char pat[TAR_XF_FIELD];
+    char repl[TAR_XF_FIELD];
+    int global;
+    int nth;
+};
+static struct tar_xform tar_xfs[TAR_XF_MAX];
+static int tar_xf_n;
+static int tar_strip_components;
+
+static int tar_xf_field(const char *s, int *ip, char delim, char *out)
+{
+    int n = 0;
+    while (s[*ip] != '\0' && s[*ip] != delim) {
+        if (s[*ip] == '\\' && s[*ip + 1] != '\0') {
+            if (s[*ip + 1] == delim) {
+                if (n >= TAR_XF_FIELD - 1)
+                    return -1;
+                out[n++] = delim;
+            } else {
+                if (n >= TAR_XF_FIELD - 2)
+                    return -1;
+                out[n++] = '\\';
+                out[n++] = s[*ip + 1];
+            }
+            *ip += 2;
+            continue;
+        }
+        if (n >= TAR_XF_FIELD - 1)
+            return -1;
+        out[n++] = s[*ip];
+        (*ip)++;
+    }
+    out[n] = '\0';
+    if (s[*ip] != delim)
+        return -1;
+    (*ip)++;
+    return 0;
+}
+
+static int tar_parse_transform(const char *s)
+{
+    if (s == NULL || s[0] != 's' || s[1] == '\0')
+        return -1;
+    if (tar_xf_n >= TAR_XF_MAX)
+        return -1;
+    char delim = s[1];
+    if (delim == '\\' || delim == '\0')
+        return -1;
+    struct tar_xform *x = &tar_xfs[tar_xf_n];
+    int i = 2;
+    if (tar_xf_field(s, &i, delim, x->pat) != 0 || x->pat[0] == '\0')
+        return -1;
+    if (tar_xf_field(s, &i, delim, x->repl) != 0)
+        return -1;
+    x->global = 0;
+    x->nth = 0;
+    for (; s[i] != '\0'; i++) {
+        char c = s[i];
+        if (c == 'g') {
+            x->global = 1;
+        } else if (c >= '0' && c <= '9') {
+            int n = 0;
+            while (s[i] >= '0' && s[i] <= '9') {
+                n = n * 10 + (s[i] - '0');
+                if (n > 999)
+                    return -1;
+                i++;
+            }
+            i--;
+            if (n == 0)
+                return -1;
+            x->nth = n;
+        } else {
+            return -1;
+        }
+    }
+    tar_xf_n++;
+    return 0;
+}
+
+static int tar_xf_apply(const struct tar_xform *x, const char *in, char *out,
+                        int cap)
+{
+    int len = (int)wc_strlen(in);
+    int o = 0, pos = 0, from = 0, count = 0;
+    for (;;) {
+        if (from > len)
+            break;
+        int ms = 0, me = 0;
+        int caps[10][2];
+        if (!ur_bre_search_cap(in, x->pat, 0, from, &ms, &me, caps))
+            break;
+        count++;
+        int do_rep;
+        if (x->nth > 0)
+            do_rep = x->global ? (count >= x->nth) : (count == x->nth);
+        else
+            do_rep = 1;
+        if (!do_rep) {
+            if (me == ms) {
+                if (ms >= len)
+                    break;
+                from = ms + 1;
+            } else {
+                from = me;
+            }
+            continue;
+        }
+        while (pos < ms && o < cap - 1)
+            out[o++] = in[pos++];
+        const char *r = x->repl;
+        while (*r != '\0') {
+            if (*r == '&') {
+                for (int k = ms; k < me && o < cap - 1; k++)
+                    out[o++] = in[k];
+                r++;
+            } else if (*r == '\\' && r[1] >= '1' && r[1] <= '9') {
+                int g = r[1] - '0';
+                if (caps[g][0] >= 0 && caps[g][1] >= caps[g][0]) {
+                    for (int k = caps[g][0];
+                         k < caps[g][1] && o < cap - 1; k++)
+                        out[o++] = in[k];
+                }
+                r += 2;
+            } else if (*r == '\\' && r[1] != '\0') {
+                r++;
+                if (o < cap - 1)
+                    out[o++] = *r;
+                r++;
+            } else {
+                if (o < cap - 1)
+                    out[o++] = *r;
+                r++;
+            }
+        }
+        pos = me;
+        if (!x->global)
+            break;
+        if (me == ms) {
+            if (pos < len) {
+                if (o < cap - 1)
+                    out[o++] = in[pos++];
+            } else {
+                break;
+            }
+        }
+        from = pos;
+    }
+    while (pos < len && o < cap - 1)
+        out[o++] = in[pos++];
+    out[o] = '\0';
+    return o < cap ? 0 : -1;
+}
+
+static int tar_transform_name(const char *in, char *out)
+{
+    char a[TAR_PATH_MAX], b[TAR_PATH_MAX];
+    int n = (int)wc_strlen(in);
+    if (n >= TAR_PATH_MAX)
+        return -1;
+    if (tar_xf_n == 0) {
+        for (int i = 0; i <= n; i++)
+            out[i] = in[i];
+        return 0;
+    }
+    for (int i = 0; i <= n; i++)
+        a[i] = in[i];
+    for (int k = 0; k < tar_xf_n; k++) {
+        if (tar_xf_apply(&tar_xfs[k], a, b, TAR_PATH_MAX) != 0)
+            return -1;
+        int m = (int)wc_strlen(b);
+        for (int i = 0; i <= m; i++)
+            a[i] = b[i];
+    }
+    int m = (int)wc_strlen(a);
+    for (int i = 0; i <= m; i++)
+        out[i] = a[i];
+    return 0;
+}
+
+/* Strip N leading components; -1 when the entry has N components or less. */
+static int tar_strip_name(const char *in, int n, char *out)
+{
+    const char *p = in;
+    for (int i = 0; i < n; i++) {
+        while (*p != '\0' && *p != '/')
+            p++;
+        if (*p != '/')
+            return -1;
+        p++;
+        while (*p == '/')
+            p++;
+        if (*p == '\0')
+            return -1;
+    }
+    int k = 0;
+    for (; p[k] != '\0' && k < TAR_PATH_MAX - 1; k++)
+        out[k] = p[k];
+    out[k] = '\0';
+    return 0;
+}
 
 static const char *tar_long_opt(int argc, char **argv, int *ip,
                                 const char *name,
@@ -520,6 +736,18 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
     }
     if (tar_is_excluded(name))
         return 0;
+    char stored[TAR_PATH_MAX], tcheck[TAR_PATH_MAX];
+    if (tar_transform_name(name, stored) != 0 ||
+        tar_safe_name(stored, tcheck, (int)sizeof tcheck) != 0) {
+        tar_err("unsafe or empty transformed name '", stored);
+        return -1;
+    }
+    {
+        int q = 0;
+        for (; tcheck[q] != '\0'; q++)
+            stored[q] = tcheck[q];
+        stored[q] = '\0';
+    }
     int is_link = (st.mode & WC_S_IFLNK) == WC_S_IFLNK ||
                   st.type == WC_ENTRY_LINK;
     int is_dir = st.type == WC_ENTRY_DIR || (st.mode & WC_S_IFDIR) != 0;
@@ -538,11 +766,11 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
         if (n > TAR_NAME_MAX)
             n = TAR_NAME_MAX;
         target[n] = '\0';
-        if (tar_make_header_ex(blk, name, 0, 0777, '2', target, st.mtime,
+        if (tar_make_header_ex(blk, stored, 0, 0777, '2', target, st.mtime,
                                (unsigned)tar_hdr_uid(st.uid),
                                (unsigned)tar_hdr_gid(st.gid),
                                tar_hdr_uname(), tar_hdr_gname()) < 0) {
-            tar_err("name too long for ustar: ", name);
+            tar_err("name too long for ustar: ", stored);
             return -1;
         }
         if (tar_write_block(outfd, blk) < 0) {
@@ -550,27 +778,27 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
             return -1;
         }
         if (verbose) {
-            ut_write_all(STDOUT_FILENO, name, wc_strlen(name));
+            ut_write_all(STDOUT_FILENO, stored, wc_strlen(stored));
             ut_write_all(STDOUT_FILENO, "\n", 1);
         }
         return 0;
     }
     if (is_dir) {
         char dname[TAR_PATH_MAX];
-        int l = (int)wc_strlen(name);
+        int l = (int)wc_strlen(stored);
         if (l >= TAR_PATH_MAX - 2) {
             tar_err("name too long for ustar: ", name);
             return -1;
         }
         for (int i = 0; i < l; i++)
-            dname[i] = name[i];
+            dname[i] = stored[i];
         dname[l] = '/';
         dname[l + 1] = '\0';
         if (tar_make_header_ex(blk, dname, 0, mode, '5', NULL, st.mtime,
                                (unsigned)tar_hdr_uid(st.uid),
                                (unsigned)tar_hdr_gid(st.gid),
                                tar_hdr_uname(), tar_hdr_gname()) < 0) {
-            tar_err("name too long for ustar: ", name);
+            tar_err("name too long for ustar: ", stored);
             return -1;
         }
         if (tar_write_block(outfd, blk) < 0) {
@@ -632,11 +860,11 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
     if (st.ino != 0 && st.nlink > 1) {
         const char *prev = tar_hl_find(st.ino);
         if (prev != NULL) {
-            if (tar_make_header_ex(blk, name, 0, mode, '1', prev, st.mtime,
+            if (tar_make_header_ex(blk, stored, 0, mode, '1', prev, st.mtime,
                                    (unsigned)tar_hdr_uid(st.uid),
                                    (unsigned)tar_hdr_gid(st.gid),
                                    tar_hdr_uname(), tar_hdr_gname()) < 0) {
-                tar_err("name too long for ustar: ", name);
+                tar_err("name too long for ustar: ", stored);
                 return -1;
             }
             if (tar_write_block(outfd, blk) < 0) {
@@ -644,19 +872,19 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
                 return -1;
             }
             if (verbose) {
-                ut_write_all(STDOUT_FILENO, name, wc_strlen(name));
+                ut_write_all(STDOUT_FILENO, stored, wc_strlen(stored));
                 ut_write_all(STDOUT_FILENO, "\n", 1);
             }
             return 0;
         }
-        if (wc_strlen(name) <= TAR_NAME_MAX)
-            tar_hl_add(st.ino, name);
+        if (wc_strlen(stored) <= TAR_NAME_MAX)
+            tar_hl_add(st.ino, stored);
     }
-    if (tar_make_header_ex(blk, name, (unsigned long long)st.size, mode, '0',
+    if (tar_make_header_ex(blk, stored, (unsigned long long)st.size, mode, '0',
                            NULL, st.mtime, (unsigned)tar_hdr_uid(st.uid),
                            (unsigned)tar_hdr_gid(st.gid), tar_hdr_uname(),
                            tar_hdr_gname()) < 0) {
-        tar_err("name too long for ustar: ", name);
+        tar_err("name too long for ustar: ", stored);
         return -1;
     }
     if (tar_write_block(outfd, blk) < 0) {
@@ -691,7 +919,7 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
     }
     wc_close(fd);
     if (verbose) {
-        ut_write_all(STDOUT_FILENO, name, wc_strlen(name));
+        ut_write_all(STDOUT_FILENO, stored, wc_strlen(stored));
         ut_write_all(STDOUT_FILENO, "\n", 1);
     }
     return 0;
@@ -858,6 +1086,31 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             }
             continue;
         }
+        {
+            char xname[TAR_PATH_MAX], final[TAR_PATH_MAX];
+            if (tar_transform_name(safe, xname) != 0 ||
+                tar_safe_name(xname, final, (int)sizeof final) != 0) {
+                tar_err("unsafe or empty transformed name '", xname);
+                return -1;
+            }
+            if (tar_strip_components > 0) {
+                if (tar_strip_name(final, tar_strip_components, safe) != 0) {
+                    if (tar_skip_data(fd, e.size, blk) < 0) {
+                        tar_err("truncated archive", NULL);
+                        return -1;
+                    }
+                    continue;
+                }
+                int q = 0;
+                for (; safe[q] != '\0'; q++)
+                    final[q] = safe[q];
+                final[q] = '\0';
+            }
+            int q = 0;
+            for (; final[q] != '\0'; q++)
+                safe[q] = final[q];
+            safe[q] = '\0';
+        }
         int len = (int)wc_strlen(e.name);
         int is_dir = e.type == '5' ||
                      (e.type == '0' && len > 0 && e.name[len - 1] == '/');
@@ -899,10 +1152,32 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             continue;
         }
         if (e.type == '1') {
-            char target[TAR_PATH_MAX];
-            if (tar_safe_name(e.linkname, target, (int)sizeof target) != 0) {
+            char target[TAR_PATH_MAX], tbase[TAR_PATH_MAX];
+            char tx[TAR_PATH_MAX], tstrip[TAR_PATH_MAX];
+            if (tar_safe_name(e.linkname, tbase, (int)sizeof tbase) != 0) {
                 tar_err("unsafe hard link target '", e.linkname);
                 return -1;
+            }
+            if (tar_transform_name(tbase, tx) != 0 ||
+                tar_safe_name(tx, target, (int)sizeof target) != 0) {
+                tar_err("unsafe hard link target '", e.linkname);
+                return -1;
+            }
+            if (tar_strip_components > 0) {
+                if (tar_strip_name(target, tar_strip_components,
+                                   tstrip) != 0) {
+                    /* Malformed hard link: its target has no name left
+                     * after stripping, so skip the link, not the archive. */
+                    if (tar_skip_data(fd, e.size, blk) < 0) {
+                        tar_err("truncated archive", NULL);
+                        return -1;
+                    }
+                    continue;
+                }
+                int q = 0;
+                for (; tstrip[q] != '\0'; q++)
+                    target[q] = tstrip[q];
+                target[q] = '\0';
             }
             if (tar_ensure_parent(safe) != 0) {
                 tar_err("cannot create parent of '", safe);
@@ -1089,6 +1364,34 @@ void _start(int argc, char **argv)
                     tar_err("bad --group value: ", val != NULL ? val : "");
                     wc_exit(2);
                 }
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "transform",
+                                           &is_opt);
+            if (is_opt) {
+                if (val == NULL || tar_parse_transform(val) != 0) {
+                    tar_err("bad --transform expression: ",
+                            val != NULL ? val : "");
+                    wc_exit(2);
+                }
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i,
+                                           "strip-components", &is_opt);
+            if (is_opt) {
+                unsigned long n = 0;
+                if (val == NULL || tar_parse_id(val, &n) != 0 || n > 999) {
+                    tar_err("bad --strip-components value: ",
+                            val != NULL ? val : "");
+                    wc_exit(2);
+                }
+                tar_strip_components = (int)n;
                 continue;
             }
         }
