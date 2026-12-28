@@ -1080,17 +1080,27 @@ def run(proc):
         placed2 = place_expect(r"wincraft: block placed 53 at (\d+),(\d+),(\d+)", tries=3, verbose=True)
         if not placed2:
             print("NOTE: no second bottom slab placed (the reload slab count needs one)")
-        # the crosshair meets the slab just placed: its top face (half a block
-        # lower) is reached by raising the view a notch at a time.
-        if give_select("slab_stone_top", "Dalle en pierre", 4):
+        # The ray that enters the cell of the bottom slab (any face, the slab
+        # shape is ignored by the ray) gives the full block. From straight
+        # down the view rises a notch at a time: the ray walks the ground from
+        # the player's feet outwards and meets the slab cell; four more yaw
+        # spots cover a miss of the first line. A click on a free cell before
+        # that places a top slab (32 in the stack).
+        if give_select("slab_stone_top", "Dalle en pierre", 32):
             got = None
-            for step in range(10):
-                got = place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=1, sweep=False, rounds=1,
-                                   verbose=True)
+            for k in range(5):
+                reaim()
+                if k:
+                    m.move_rel(k * 113, 0)
+                for step in range(22):
+                    got = place_expect(r"wincraft: double slab 3 at \d+,\d+,\d+", tries=1, sweep=False,
+                                       rounds=1, verbose=True)
+                    if got:
+                        break
+                    m.move_rel(0, -5)
+                    wait_frames(1)
                 if got:
                     break
-                m.move_rel(0, -3)
-                wait_frames(1)
             if got:
                 print("PASS: a top slab on a bottom slab of the same stone gives the full block (%s)" % got)
             else:
