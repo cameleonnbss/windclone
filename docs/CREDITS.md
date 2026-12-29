@@ -873,9 +873,9 @@ Aucun code tiers nouveau. `src/user/awk_core.h`, `src/user/awk.c`,
 (lignes/valeurs 2047 octets, 128 champs, 128 entrees par tableau, 16 tableaux,
 160 variables, 1024 jetons/noeuds, programme 8192 octets).
 
-## Base Unix : less (0.1.724)
+## Base Unix : vi (0.1.725)
 
-Aucun code tiers nouveau. `src/user/tui.h`, `src/user/less.c` et les cas
-ajoutes a `tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits
-pour ce depot (MIT) : decodeur de touches VT100 partage et paginateur avec
-defilement, recherche, numeros de ligne et retour a la ligne.
+Aucun code tiers nouveau. `src/user/vi.c` et les cas vi ajoutes a
+`tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits pour ce
+depot (MIT) : editeur modal (modes insertion et commande, enregistrement,
+annulation, recherche) qui reutilise le decodeur de touches `src/user/tui.h`.

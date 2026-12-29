@@ -226,7 +226,7 @@ static int unix_only_bin(const char *base)
         "head", "tail", "wc", "uname", "env", "which", "tee", "sed",
         "ps", "kill", "rusthello", "mpy", "true", "false",
         "ln", "readlink", "stat", "chmod", "chown", "umask",
-        "posixdemo", "sleep", "awk", "less", "tar", "gzip", "gunzip", "make", "crond", "crontab", "locale", "localedef", "df", "du",
+        "posixdemo", "sleep", "awk", "less", "vi", "tar", "gzip", "gunzip", "make", "crond", "crontab", "locale", "localedef", "df", "du",
         "yes", "basename", "dirname", "realpath", "mktemp", "seq", "printf", "test", "[",
         "uniq", "cut", "tr", "paste", "comm", "join", "split", "dd", "od", "diff",
         "md5sum", "sha256sum", "top",

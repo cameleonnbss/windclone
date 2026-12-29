@@ -470,6 +470,18 @@ New Unix tools added by the Unix base:
   content to stdout and exits 0; that keeps pipelines and scripts working.
   Limits: 512 KiB per file, 131072 lines, substring search (no regex), files
   are read whole into a static buffer.
+- `vi [FILE]` (0.1.725) is a modal editor. Command mode: `h j k l` and arrows,
+  `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown, `i a I A o O`,
+  `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u` (single-level undo), `/pattern`
+  and `n`, `:w [FILE]`, `:q`, `:q!`, `:wq`, `:x`, `:N` (line number).
+  Insert mode: printable text, Enter, Backspace, Delete, arrows, ESC.
+  `:q` refuses to discard changes (`E37`) and `:w` on an unwritable target
+  reports `cannot write` without touching the file; new buffers save with
+  `:w FILE`, and a saved buffer without a trailing newline gets one (as vi
+  does). The cursor cell is coloured with the terminal's in-band FS escape
+  because there is no cursor-addressing sequence; `TUI_PLAIN` disables that
+  highlight for tests. Limits: 256 KiB buffer, one line register, no visual
+  mode, no regex search, no `:e`/`:set`/`:%s`, one-level undo.
 - `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
   KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
@@ -537,12 +549,13 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 142 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 174 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
-  `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less` screens
-  (`-N`, `-S`, paging, search).
+  `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less`/`vi` screens
+  (`-N`, `-S`, paging, search, and for vi insert/edit/save, `:q!`, read-only
+  save).
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
   with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
@@ -1481,8 +1494,7 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   ramenées à la seconde entière, la seule résolution que le VFS stocke
   réellement (`tmpfs` et `stat` gardent des secondes Unix). Une date
   négative ou des nanosecondes hors plage répondent `-WC_EINVAL` ; un
-  drapeau inconnu aussi. `WC_AT_SYMLINK_NOFOLLOW` est accepté depuis
-  0.1.724 (voir plus bas).
+  drapeau non nul (dont `WC_AT_SYMLINK_NOFOLLOW`) aussi.
 - **Droits** : fixer une date explicite exige le propriétaire ou root ;
   `UTIME_NOW` / `UTIME_OMIT` n'exigent que le droit d'écriture (ou le
   propriétaire), comme POSIX. Un fichier `0444` appartenant à un autre
@@ -1542,8 +1554,8 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   restaure pas les dates (comme GNU tar), `-p`/`--preserve-permissions`
   restaure les bits exacts avec `fchmod` sur le descripteur du fichier
   ouvert ; sans `-p` le umask masque le mode (fichiers et repertoires).
-  Limites : dates des liens symboliques non restaurees a l'epoque (c'est
-  fait depuis 0.1.724), resolution a la seconde.
+  Limites : dates des liens symboliques non restaurees
+  (`WC_AT_SYMLINK_NOFOLLOW` refuse par le noyau), resolution a la seconde.
 - **`cp`** : `-p`/`--preserve` (et `-a` = `-r -p`) garde les dates source
   (atime/mtime via `utimensat`) et le mode des repertoires ; les options
   courtes peuvent etre combinees (`-rp`).
@@ -1617,53 +1629,6 @@ partagé de 32 Mio en blocs de 4 Kio) ; `sudo` applique une
 politique simple (root et règles déclarées, pas de groupe `%wheel`) ; `pkg`
 gère le dépôt local `.wcpkg` (le gestionnaire winget/apt reste décrit plus
 haut).
-
-## Dates de liens, appels *at et statfs/fstatfs 0.1.724 (issue #171)
-
-- **Appels** : `SYS_LUTIMES` 124 `(chemin, times[2])`, `SYS_RENAMEAT` 125,
-  `SYS_LINKAT` 126, `SYS_SYMLINKAT` 127, `SYS_READLINKAT` 128,
-  `SYS_MKDIRAT` 129, `SYS_UNLINKAT` 130 (drapeaux 0 ou `WC_AT_REMOVEDIR`),
-  `SYS_FSTATFS` 131 (`SYS_LCHOWN` 123 vient du lot base Unix 0.1.720). `WC_AT_FDCWD` (`-100`) resout le chemin par rapport au
-  repertoire courant ; un chemin absolu ou `X:/...` ignore le `dirfd`.
-  WindClone n'ouvre pas les repertoires : un autre `dirfd` repond
-  `-WC_EBADF` s'il ne designe aucun descripteur ouvert, sinon `-WC_ENOTDIR`.
-  `linkat` n'accepte que `flags == 0` (pas de `AT_SYMLINK_FOLLOW`).
-- **Dates des liens symboliques** : la table des liens stocke pour chaque
-  lien son propre `atime`/`mtime`/`ctime` et son `uid`/`gid`. `lutimes` et
-  `utimensat(..., WC_AT_SYMLINK_NOFOLLOW)` modifient le lien lui-meme
-  (meme regle de droits : date explicite par le proprietaire ou root,
-  `UTIME_NOW`/`UTIME_OMIT` par le proprietaire ou un ecrivain) ; `stat` du
-  lien suit toujours la cible, `lstat` et `stat` du binaire montrent la date
-  du lien. Un `rename`/`renameat` du lien ou d'un fichier garde les dates.
-  `/bin/touch -h` / `--no-dereference` appelle `lutimes`.
-- **`tar`** : a l'extraction, la date d'un lien symbolique est posee avec
-  `utimensat(AT_SYMLINK_NOFOLLOW)` ; les en-tetes etendus pax `x` (local) et
-  `g` (global) sont lus et leur enregistrement `mtime=` remplace la date de
-  l'en-tete ustar (partie fractionnaire ramenee a la seconde). Les
-  repertoires restent dates apres leurs enfants, `-m`/`--touch` ne restaure
-  rien, `-t` n'affiche plus les en-tetes etendus. Limites : pax limite a
-  `mtime=` (pas de `path=`, `linkpath=`, `size=` ni GNU longname) ; une date
-  negative n'est pas appliquee.
-- **`statfs`/`fstatfs`** : `fstatfs` utilise les memes compteurs vivants que
-  `statfs` ; un descripteur FAT rapporte le volume monte par le pilote
-  (`bsize` = taille de cluster, `blocks` = `total_clusters`, `bfree`/`bavail`
-  = clusters libres, `fat12`/`fat16`/`fat32`), un descripteur tmpfs le magasin
-  de son chemin (`blocks` = quota / 4096, `bfree` = blocs libres du quota,
-  `files`/`ffree` = slots), proc/sysfs/initrd comme `statfs`.
-- **Tests** : `tests/cxx/tar_test.c` (pax `mtime=`, record tronque refuse),
-  `tests/host/tar_tests.sh` (139 controles : date d'un lien apres creation
-  et extraction, pax qui remplace l'en-tete ustar), `tests/host/utimes_tests.sh`
-  (33 controles : `mv` garde date d'un fichier et d'un lien), shim hote
-  `tests/host/wc_host.c` (lutimes, *at, fstatfs). Scenario QEMU dedie
-  `datesfs` (`tools/qemu/qemu-desktop.py`) : disque FAT16 monte en `D:`,
-  `/bin/systest` verifie `lutimes`, `AT_SYMLINK_NOFOLLOW`, `UTIME_NOW`/`OMIT`,
-  `rename`/`renameat`, les appels *at, `statfs`/`fstatfs` tmpfs et FAT
-  (marqueur `systest: dates fs ok`), puis `utimestest.sh` rejoue `touch -h`,
-  `tar` d'un lien, `mv` et un tar pax (marqueurs `link_tar_link_mtime`,
-  `link_mv_mtime`, `file_mv_mtime`, `pax_mtime`) ; la fin historique de
-  `utimestest.sh` (sections chown/exclude) demande root et reste hors de ce
-  scenario ; scenario `abi2` etendu au nouveau marqueur ; captures reelles
-  dans `captures/`.
 
 ## What remains
 

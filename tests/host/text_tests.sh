@@ -9,6 +9,7 @@ SED="$B/sed_host_bin"
 GREP="$B/grep_host_bin"
 AWK="$B/awk_host_bin"
 LESS="$B/less_host_bin"
+VI="$B/vi_host_bin"
 TMP=${TMPDIR:-/tmp}/wc_text_tests_$$
 mkdir -p "$TMP" || exit 1
 trap 'rm -rf "$TMP"' EXIT
@@ -398,6 +399,130 @@ if [ "$st" = 1 ] && contains "$(cat "$TMP/err")" "cannot open"; then pass=$((pas
 out=$(printf 'x\ny\n' | "$LESS" 2>"$TMP/err")
 if [ "$out" = "x
 y" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_stdin: got=[$out]"; fi
+
+# ---- vi ----
+vi_run() { # file keys ; sets vi_st and vi_out, keys accept \033 octal
+    printf '%b' "$2" | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$1" > "$TMP/vo" 2>"$TMP/err"
+    vi_st=$?
+    vi_out=$(tr -d '\014' < "$TMP/vo")
+}
+vi_file() { # path expected-content-with-newlines-shown-as-commas
+    got=$(tr '\n' ',' < "$1")
+    if [ "$got" = "$2" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $3: got=[$got] want=[$2]"; fi
+}
+
+rm -f "$TMP/v1"
+vi_run "$TMP/v1" 'ihello world\033:wq\n'
+if [ "$vi_st" = 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL vi_create_st: $vi_st"; fi
+vi_file "$TMP/v1" "hello world," vi_create
+
+rm -f "$TMP/v1"
+vi_run "$TMP/v1" 'iabc\ndef\033:wq\n'
+vi_file "$TMP/v1" "abc,def," vi_insert_newline
+
+rm -f "$TMP/v1"
+vi_run "$TMP/v1" 'iabc\177\033:wq\n'
+vi_file "$TMP/v1" "ab," vi_backspace
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'A!\033:wq\n'
+vi_file "$TMP/v1" "abc!," vi_append
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'aXY\033:wq\n'
+vi_file "$TMP/v1" "aXYbc," vi_a_after
+
+printf 'abc\ndef\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'jOtop\033:wq\n'
+vi_file "$TMP/v1" "abc,top,def," vi_open_above
+
+printf 'one' > "$TMP/v1"
+vi_run "$TMP/v1" 'Gonew\033:wq\n'
+vi_file "$TMP/v1" "one,new," vi_open_below_no_newline
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'x:wq\n'
+vi_file "$TMP/v1" "bc," vi_x
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'llx:wq\n'
+vi_file "$TMP/v1" "ab," vi_x_at_end
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'jllx:wq\n'
+vi_file "$TMP/v1" "one,tw,three," vi_move_delete
+
+printf 'a\nb\nc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'jdd:wq\n'
+vi_file "$TMP/v1" "a,c," vi_dd
+
+printf 'a\nb\nc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'yyjp:wq\n'
+vi_file "$TMP/v1" "a,b,a,c," vi_yy_p
+
+printf 'a\nb\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'jyykP:wq\n'
+vi_file "$TMP/v1" "b,a,b," vi_yy_P
+
+printf 'a\nb\nc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'ddu :wq\n'
+vi_file "$TMP/v1" "a,b,c," vi_undo
+
+printf 'alpha\nbeta\ngamma\nbeta2\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/beta\nA!\033:wq\n'
+vi_file "$TMP/v1" "alpha,beta!,gamma,beta2," vi_search_save
+check_has vi_search_status "$vi_out" "line 2/4"
+printf 'alpha\nbeta\ngamma\nbeta2\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/beta\nnA!\033:wq\n'
+vi_file "$TMP/v1" "alpha,beta,gamma,beta2!," vi_search_n
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':2\niX\033:wq\n'
+vi_file "$TMP/v1" "one,Xtwo,three," vi_colon_line
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'lrX:wq\n'
+vi_file "$TMP/v1" "aXc," vi_r
+
+printf 'abcdef\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'llD:wq\n'
+vi_file "$TMP/v1" "ab," vi_D
+
+printf 'abcdef\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'llCXY\033:wq\n'
+vi_file "$TMP/v1" "abXY," vi_C
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\033[B\033[Cx:wq\n'
+vi_file "$TMP/v1" "one,to,three," vi_arrows
+
+# :q refuses to drop changes, :q! discards them
+printf 'abc\n' > "$TMP/v1"
+printf 'x:q\n' | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$TMP/v1" > "$TMP/vo" 2>"$TMP/err"
+vi_out=$(tr -d '\014' < "$TMP/vo")
+vi_file "$TMP/v1" "abc," vi_q_guard_file
+check_has vi_q_guard_msg "$vi_out" "E37"
+check_has vi_q_guard_dirty "$vi_out" "[+]"
+printf 'x:q!\n' | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$TMP/v1" > "$TMP/vo" 2>"$TMP/err"
+vi_file "$TMP/v1" "abc," vi_q_bang_file
+
+# unnamed buffer saved with :w FILE, then :q
+rm -f "$TMP/v2"
+printf 'iabc\033:w %s\n:q\n' "$TMP/v2" | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" > "$TMP/vo" 2>"$TMP/err"; st=$?
+if [ "$st" = 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL vi_unnamed_st: $st"; fi
+vi_file "$TMP/v2" "abc," vi_unnamed_write
+printf ':wq\n' | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" > "$TMP/vo" 2>"$TMP/err"
+vi_out=$(tr -d '\014' < "$TMP/vo")
+check_has vi_unnamed_wq_msg "$vi_out" "E32"
+
+# a read-only file refuses the save and keeps its old bytes
+printf 'ro\n' > "$TMP/vro"
+chmod 444 "$TMP/vro"
+printf 'x:w\n:q!\n' | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$TMP/vro" > "$TMP/vo" 2>"$TMP/err"
+vi_out=$(tr -d '\014' < "$TMP/vo")
+vi_file "$TMP/vro" "ro," vi_readonly_unchanged
+check_has vi_readonly_msg "$vi_out" "cannot write"
+chmod 644 "$TMP/vro"
 
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

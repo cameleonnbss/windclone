@@ -123,6 +123,16 @@ printf '/three\nq' | env COLUMNS=30 LINES=6 less /tmp/ttl > /tmp/ttlo
 r=$(grep -c '3/3' /tmp/ttlo)
 check less_search "$r" "1"
 
+rm -f /tmp/ttvi
+printf 'ihello\e:wq\n' | vi /tmp/ttvi > /tmp/ttvo
+check vi_create "$(cat /tmp/ttvi)" "hello"
+printf 'jdd:wq\n' | vi /tmp/ttl > /tmp/ttlo
+check vi_dd "$(cat /tmp/ttl | tr '\n' ',')" "one,three,"
+printf '/three\nA!\e:wq\n' | vi /tmp/ttl > /tmp/ttlo
+check vi_search_append "$(cat /tmp/ttl | tr '\n' ',')" "one,three!,"
+printf ':q\n' | vi /tmp/ttl > /tmp/ttlo
+check vi_q "$(cat /tmp/ttl | tr '\n' ',')" "one,three!,"
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else
