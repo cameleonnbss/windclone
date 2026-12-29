@@ -601,7 +601,7 @@ def main():
         require(r"pe: exit=0", start=mark, timeout=40.0,
                 what="pe: exit=0 (HelloCompat reader)")
 
-        # ---- 11. jeux/compat .exe (v0.1.768) ------------------------------
+        # ---- 11. jeux/compat .exe (v0.1.770) ------------------------------
         print("[11] HelloCompat filemap/fileops/wincreate and /apps/snakeqr.exe")
 
         mark = len(log_text())
@@ -705,6 +705,46 @@ def main():
         mon.key("alt-f4")
         require(r"pe: exit=0", start=mark, timeout=20.0,
                 what="snakeqr.exe closed and exited 0")
+        # ---- 12. PE resources and string tables (v0.1.769) ---------------
+        print("[12] perun /apps/HelloResource.exe (FindResourceA/W, LoadResource, LoadStringA/W)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloResource.exe\n")
+        require(r"pe-rsrc: module ok", start=mark, what="GetModuleHandleA(0)")
+        require(r"pe-rsrc: named type size=18 text=ok", start=mark,
+                what="FindResourceA named type CUSTOM + LoadResource/LockResource")
+        require(r"pe-rsrc: rcdataW size=25 text=ok", start=mark,
+                what="FindResourceW RCDATA + SizeofResource")
+        require(r"pe-rsrc: stringA n=16 text=ok", start=mark,
+                what="LoadStringA from STRINGTABLE block")
+        require(r"pe-rsrc: stringW n=18 text=ok", start=mark,
+                what="LoadStringW Unicode string")
+        require(r"pe-rsrc: missing name err=1814", start=mark,
+                what="FindResource missing name sets ERROR_RESOURCE_NAME_NOT_FOUND")
+        require(r"pe-rsrc: missing type err=1813", start=mark,
+                what="FindResource missing type sets ERROR_RESOURCE_TYPE_NOT_FOUND")
+        require(r"pe: exit=0", start=mark, what="HelloResource.exe exit=0")
+
+        # ---- 13. forwarded and ordinal exports from a home DLL (v0.1.769) --
+        print("[13] perun /apps/HelloFwd.exe (GetProcAddress ordinal + forwarded export)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloFwd.exe\n")
+        require(r"win32: LoadLibraryA 'HelloFwd\.dll' -> 0x51[0-9a-f]+", start=mark,
+                what="LoadLibraryA HelloFwd.dll")
+        require(r"pe-fwd: load ok", start=mark, what="home DLL loaded")
+        require(r"pe-fwd: ordinal1 AddN=42 ok", start=mark,
+                what="GetProcAddress(h, MAKEINTRESOURCE(1)) resolves ordinal export")
+        require(r"pe-fwd: name AddN=42 ok", start=mark,
+                what="GetProcAddress by name")
+        require(r"pe-fwd: forward SleepFwd ok", start=mark,
+                what="forwarded export SleepFwd = KERNEL32.Sleep runs")
+        require(r"pe-fwd: forward ordinal2 same", start=mark,
+                what="forwarded export resolved by ordinal")
+        require(r"pe-fwd: missing ", start=mark,
+                what="GetProcAddress unknown name starts")
+        require(r"win32: GetProcAddress NoSuchExport -> failed[\s\S]*?\nnull\r?\n", start=mark,
+                what="GetProcAddress unknown name returns NULL")
+        require(r"pe-fwd: done", start=mark, what="forward/ordinal example finished")
+        require(r"pe: exit=0", start=mark, what="HelloFwd.exe exit=0")
 
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
@@ -715,6 +755,7 @@ def main():
               "drawing), file-backed sections with real offsets, file dates/"
               "attrs/search/copy/move/fullpath/tempfile, offscreen GDI "
               "bitmaps/DrawEdge/syscolors, CreateWindowA and /apps/snakeqr.exe, "
+              "PE resources/string tables and forwarded/ordinal exports, "
               "all through WIN32.DLL")
     finally:
         try:

@@ -48,6 +48,9 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | BadAcronym (CPong) | Jeu `resources/freeware/pong/` (GPL-3.0) | `Co-authored-by: BadAcronym <BadAcronym@users.noreply.github.com>` |
 | Anames-dex (Snake) | Jeu `resources/freeware/snake.asm` (MIT) | `Co-authored-by: Anames-dex <Anames-dex@users.noreply.github.com>` |
 | Jean-loup Gailly et Mark Adler (zlib) | Source zlib `resources/freeware/zlib-1.3.1-source.tar.gz` (licence zlib) | `Co-authored-by: Jean-loup Gailly <jloup@gzip.org>` |
+| ReactOS (Thomas Sandford, Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner et contributeurs) | Algorithmes de ressources PE (`sdk/lib/rtl/res.c`, LGPL-2.1 ou ultérieure) repris dans le chargeur et `WIN32.DLL` | `Co-authored-by: ReactOS <ros-dev@reactos.org>` |
+| Wine (Thomas Sandford, Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner, Dmitry Timoshkov) | Ressources PE (`dlls/ntdll/resource.c`) et forwarders d'exports (`dlls/ntdll/loader.c`), LGPL-2.1 ou ultérieure | `Co-authored-by: Wine project <wine-devel@winehq.org>` |
+| Ben Hoyt (goawk v1.24.0) | Binaire, source et licence MIT de `resources/freeware/goawk.exe` | `Co-authored-by: Ben Hoyt (goawk) <benhoyt@users.noreply.github.com>` |
 | Claude | Toujours ajouté comme co-auteur | `Co-authored-by: Claude <noreply@anthropic.com>` |
 
 Règle pour tout nouveau lot : si le commit touche du code ou des ressources

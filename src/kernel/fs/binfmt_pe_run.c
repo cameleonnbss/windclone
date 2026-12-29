@@ -56,6 +56,7 @@
 
 #define DIR_EXPORT   0
 #define DIR_IMPORT   1
+#define DIR_RESOURCE 2
 #define DIR_BASEREL  5
 #define DIR_TLS      9
 #define DIR_DELAY    13
@@ -97,6 +98,10 @@ static void pe_unmap_range(uint64_t base, uint64_t size)
     }
     pe_npages = w;
 }
+
+/* Base and size of the running exe: resource lookups use them (0.1.769). */
+static uint64_t g_exe_base;
+static uint32_t g_exe_size;
 
 static void pe_unmap_all(void)
 {
@@ -403,6 +408,8 @@ static void protect_image(const uint8_t *data, const struct pe_module *m)
     serial_write(" (nx=1)\n");
 }
 
+static int pe_dll_known(const char *dll);
+
 /* --- export table of WIN32.DLL --------------------------------------- */
 struct pe_exports {
     uint64_t base;
@@ -446,7 +453,146 @@ static uint32_t export_rva(const struct pe_exports *ex, unsigned idx)
     return g32(p);
 }
 
+/* Forward declaration of the dynamic DLL table for forwarded exports. */
+struct pe_dyn_dll {
+    int used;
+    char name[64];              /* basename, for forwarded exports */
+    struct pe_module m;
+    struct pe_exports ex;
+};
+static struct pe_dyn_dll pe_dyn[PE_MAX_DYNDLLS];
+static struct pe_exports g_win_ex;      /* exports of WIN32.DLL, for imports */
+static int g_win_ex_ok;
+
+static uint64_t export_resolve_name(const struct pe_exports *ex,
+                                    const char *name, int depth);
+static uint64_t export_resolve_ord(const struct pe_exports *ex, unsigned ord,
+                                   int depth);
+
 static uint64_t export_by_name(const struct pe_exports *ex, const char *name)
+{
+    return export_resolve_name(ex, name, 0);
+}
+
+static uint64_t export_by_ordinal(const struct pe_exports *ex, unsigned ord)
+{
+    return export_resolve_ord(ex, ord, 0);
+}
+
+/* Compare two module names without the directory and without a trailing
+ * ".dll", case-insensitively (KERNEL32 = kernel32.dll). */
+static int dll_name_same(const char *a, const char *b)
+{
+    while (*a == '.' || *a == '/' || *a == '\\') a++;
+    while (*b == '.' || *b == '/' || *b == '\\') b++;
+    unsigned la = 0, lb = 0;
+    while (a[la]) la++;
+    while (b[lb]) lb++;
+    if (la > 4) {
+        const char *e = a + la - 4;
+        if ((e[0] == '.') && (e[1] == 'd' || e[1] == 'D') &&
+            (e[2] == 'l' || e[2] == 'L') && (e[3] == 'l' || e[3] == 'L'))
+            la -= 4;
+    }
+    if (lb > 4) {
+        const char *e = b + lb - 4;
+        if ((e[0] == '.') && (e[1] == 'd' || e[1] == 'D') &&
+            (e[2] == 'l' || e[2] == 'L') && (e[3] == 'l' || e[3] == 'L'))
+            lb -= 4;
+    }
+    if (la != lb)
+        return 0;
+    for (unsigned i = 0; i < la; i++) {
+        char ca = a[i], cb = b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + 32);
+        if (ca != cb)
+            return 0;
+    }
+    return 1;
+}
+
+/* Forwarded export ("KERNEL32.Sleep" or "OTHER.#12"). The algorithm follows
+ * Wine's find_forwarded_export() (dlls/ntdll/loader.c, LGPL-2.1), adapted to
+ * this loader: every known system DLL is an alias of WIN32.DLL and home DLLs
+ * live in the pe_dyn slots. */
+static uint64_t export_forward(const struct pe_exports *ex, uint32_t frva,
+                               int depth)
+{
+    if (depth >= 8 || frva < ex->exp_rva ||
+        frva >= ex->exp_rva + ex->exp_size || frva >= ex->image_size)
+        return 0;
+    const char *fwd = (const char *)(uintptr_t)(ex->base + frva);
+    uint32_t limit = ex->exp_size - (frva - ex->exp_rva);
+    uint32_t end = 0;
+    while (end < limit && fwd[end] != '\0')
+        end++;
+    if (end == 0 || end >= limit)
+        return 0;
+    int dot = -1;
+    for (int i = (int)end - 1; i > 0; i--)
+        if (fwd[i] == '.') { dot = i; break; }
+    if (dot <= 0 || dot + 1 >= (int)end)
+        return 0;
+    char mod[64], sym[160];
+    unsigned ml = (unsigned)dot;
+    if (ml >= sizeof mod) return 0;
+    for (unsigned i = 0; i < ml; i++)
+        mod[i] = fwd[i];
+    mod[ml] = '\0';
+    unsigned sl = end - (unsigned)dot - 1;
+    if (sl == 0 || sl >= sizeof sym) return 0;
+    for (unsigned i = 0; i < sl; i++)
+        sym[i] = fwd[dot + 1 + (int)i];
+    sym[sl] = '\0';
+
+    const struct pe_exports *target = NULL;
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used && pe_dyn[i].name[0] &&
+            dll_name_same(pe_dyn[i].name, mod)) {
+            target = &pe_dyn[i].ex;
+            break;
+        }
+    }
+    if (target == NULL && g_win_ex_ok) {
+        /* Forwarders name the target without ".dll" (KERNEL32.Sleep). */
+        char moddll[80];
+        unsigned ml2 = 0;
+        while (mod[ml2] && ml2 + 5 < sizeof moddll) {
+            moddll[ml2] = mod[ml2];
+            ml2++;
+        }
+        moddll[ml2] = '\0';
+        int has_dot = 0;
+        for (unsigned i = 0; i < ml2; i++)
+            if (moddll[i] == '.') has_dot = 1;
+        if (!has_dot) {
+            moddll[ml2++] = '.';
+            moddll[ml2++] = 'd';
+            moddll[ml2++] = 'l';
+            moddll[ml2++] = 'l';
+            moddll[ml2] = '\0';
+        }
+        if (pe_dll_known(moddll) || dll_name_same(mod, "win32.dll"))
+            target = &g_win_ex;
+    }
+    if (target == NULL || target == ex)
+        return 0;
+    if (sym[0] == '#') {
+        unsigned ord = 0;
+        if (sym[1] == '\0') return 0;
+        for (unsigned i = 1; sym[i]; i++) {
+            if (sym[i] < '0' || sym[i] > '9') return 0;
+            ord = ord * 10 + (unsigned)(sym[i] - '0');
+            if (ord > 65535) return 0;
+        }
+        return export_resolve_ord(target, ord, depth + 1);
+    }
+    return export_resolve_name(target, sym, depth + 1);
+}
+
+static uint64_t export_resolve_name(const struct pe_exports *ex,
+                                    const char *name, int depth)
 {
     for (unsigned i = 0; i < ex->nnames; i++) {
         const uint8_t *np = (const uint8_t *)(uintptr_t)(ex->base + ex->names + i * 4);
@@ -461,14 +607,17 @@ static uint64_t export_by_name(const struct pe_exports *ex, const char *name)
         if (idx >= ex->nfuncs)
             return 0;
         uint32_t frva = export_rva(ex, idx);
+        if (frva == 0)
+            return 0;
         if (frva >= ex->exp_rva && frva < ex->exp_rva + ex->exp_size)
-            return 0;                   /* a forwarder: not supported */
+            return export_forward(ex, frva, depth);
         return ex->base + frva;
     }
     return 0;
 }
 
-static uint64_t export_by_ordinal(const struct pe_exports *ex, unsigned ord)
+static uint64_t export_resolve_ord(const struct pe_exports *ex, unsigned ord,
+                                   int depth)
 {
     if (ord < ex->base_ord)
         return 0;
@@ -476,18 +625,14 @@ static uint64_t export_by_ordinal(const struct pe_exports *ex, unsigned ord)
     if (idx >= ex->nfuncs)
         return 0;
     uint32_t frva = export_rva(ex, idx);
-    if (frva >= ex->exp_rva && frva < ex->exp_rva + ex->exp_size)
+    if (frva == 0)
         return 0;
+    if (frva >= ex->exp_rva && frva < ex->exp_rva + ex->exp_size)
+        return export_forward(ex, frva, depth);
     return ex->base + frva;
 }
 
 /* --- dynamically loaded DLLs (v0.1.547) ------------------------------ */
-struct pe_dyn_dll {
-    int used;
-    struct pe_module m;
-    struct pe_exports ex;
-};
-
 /* v0.1.662: noms de DLL systeme acceptes, dont la famille UCRT. */
 static int pe_dll_known(const char *dll)
 {
@@ -509,15 +654,13 @@ static int pe_dll_known(const char *dll)
     return 1;
 }
 
-static struct pe_dyn_dll pe_dyn[PE_MAX_DYNDLLS];
-static struct pe_exports g_win_ex;      /* exports of WIN32.DLL, for imports */
-static int g_win_ex_ok;
-
 static void pe_dyn_reset(void)
 {
     for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++)
         pe_dyn[i].used = 0;
     g_win_ex_ok = 0;
+    g_exe_base = 0;
+    g_exe_size = 0;
 }
 
 /* --- imports --------------------------------------------------------- */
@@ -790,6 +933,15 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
     struct pe_dyn_dll *d = &pe_dyn[slot];
     memset(d, 0, sizeof *d);
     d->used = 1;
+    const char *bn = path;
+    for (const char *q = path; *q; q++)
+        if (*q == '/' || *q == '\\') bn = q + 1;
+    unsigned bl = 0;
+    while (bn[bl] && bl + 1 < sizeof d->name) {
+        d->name[bl] = bn[bl];
+        bl++;
+    }
+    d->name[bl] = '\0';
     d->m = m;
     d->ex = exp;
 
@@ -855,6 +1007,179 @@ int pe_forget_dll(uint64_t module)
             return 1;
         }
     }
+    return 0;
+}
+
+/* --- PE resources (0.1.769) ------------------------------------------- */
+/* Resource directory walk adapted from ReactOS sdk/lib/rtl/res.c and Wine
+ * dlls/ntdll/resource.c (LGPL-2.1-or-later; authors Thomas Sandford, Martin
+ * von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner and
+ * ReactOS contributors). The lookup uses the sorted named/id arrays and the
+ * three-level type -> name -> language walk of those loaders, implemented
+ * here for WindClone's kernel. */
+static int pe_module_bounds(uint64_t module, uint64_t *base, uint32_t *size)
+{
+    if (module == 0 || module == g_exe_base) {
+        if (g_exe_base == 0)
+            return -1;
+        *base = g_exe_base;
+        *size = g_exe_size;
+        return 0;
+    }
+    if (g_win_ex_ok && module == g_win_ex.base) {
+        *base = g_win_ex.base;
+        *size = g_win_ex.image_size;
+        return 0;
+    }
+    for (unsigned i = 0; i < PE_MAX_DYNDLLS; i++) {
+        if (pe_dyn[i].used && pe_dyn[i].m.base == module) {
+            *base = pe_dyn[i].m.base;
+            *size = pe_dyn[i].m.image_size;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int rsrc_match_name(const uint8_t *root, uint32_t rsize,
+                           uint32_t entry_off, const uint16_t *str)
+{
+    uint32_t noff = g32(root + entry_off) & 0x7FFFFFFFu;
+    if (noff + 2 > rsize)
+        return 0;
+    uint16_t len = g16(root + noff);
+    if (noff + 2u + (uint32_t)len * 2u > rsize)
+        return 0;
+    unsigned i = 0;
+    for (; i < len; i++) {
+        uint16_t rc = g16(root + noff + 2 + i * 2);
+        uint16_t sc = str[i];
+        if (sc == 0)
+            return 0;
+        if (rc >= 'a' && rc <= 'z') rc = (uint16_t)(rc - 32);
+        if (sc >= 'a' && sc <= 'z') sc = (uint16_t)(sc - 32);
+        if (rc != sc)
+            return 0;
+    }
+    return str[i] == 0;
+}
+
+/* Find an entry in the resource directory at `dir_off` (relative to root).
+ * `want_dir` selects a subdirectory (1) or a data entry (0). */
+static int rsrc_find(const uint8_t *root, uint32_t rsize, uint32_t dir_off,
+                     uint32_t id, const uint16_t *str, int want_dir,
+                     uint32_t *out_off)
+{
+    if (dir_off + 16 > rsize)
+        return 0;
+    uint16_t named = g16(root + dir_off + 12);
+    uint16_t ids = g16(root + dir_off + 14);
+    uint32_t total = (uint32_t)named + (uint32_t)ids;
+    if (total > 4096 || dir_off + 16 + total * 8 > rsize)
+        return 0;
+    for (uint32_t i = 0; i < total; i++) {
+        uint32_t e = dir_off + 16 + i * 8;
+        uint32_t nf = g32(root + e);
+        int by_str = (nf >> 31) & 1;
+        int match = 0;
+        if (str != NULL) {
+            if (by_str)
+                match = rsrc_match_name(root, rsize, e, str);
+        } else if (!by_str) {
+            match = ((nf & 0xFFFF) == (id & 0xFFFF));
+        }
+        if (!match)
+            continue;
+        uint32_t df = g32(root + e + 4);
+        int is_dir = (df >> 31) & 1;
+        if (is_dir != want_dir)
+            continue;
+        uint32_t off = df & 0x7FFFFFFFu;
+        if (off >= rsize)
+            return 0;
+        *out_off = off;
+        return 1;
+    }
+    return 0;
+}
+
+int pe_find_resource(uint64_t module, uint32_t type_id, const uint16_t *type_str,
+                     uint32_t name_id, const uint16_t *name_str, uint32_t lang,
+                     uint64_t *hrsrc_out, uint64_t *data_out, uint32_t *size_out)
+{
+    uint64_t base = 0;
+    uint32_t image_size = 0, rsize = 0, rsrc_rva = 2;
+    if (pe_module_bounds(module, &base, &image_size) != 0)
+        return -4;
+    /* Directory entry 2 in the PE32+ optional header data directories. */
+    uint32_t lfanew = g32((const uint8_t *)(uintptr_t)base + 0x3c);
+    if (lfanew + 24 + 112 + 24 > image_size)
+        return -4;
+    uint32_t magic = g16((const uint8_t *)(uintptr_t)base + lfanew + 24);
+    if (magic != 0x20b)
+        return -4;
+    uint32_t dd = lfanew + 24 + 112 + 2 * 8;
+    rsrc_rva = g32((const uint8_t *)(uintptr_t)base + dd);
+    rsize = g32((const uint8_t *)(uintptr_t)base + dd + 4);
+    if (rsrc_rva == 0 || rsize < 16 || (uint64_t)rsrc_rva + rsize > image_size)
+        return -4;
+    const uint8_t *root = (const uint8_t *)(uintptr_t)(base + rsrc_rva);
+    uint32_t type_off = 0, name_off = 0, lang_off = 0;
+    if (!rsrc_find(root, rsize, 0, type_id, type_str, 1, &type_off))
+        return -1;
+    if (!rsrc_find(root, rsize, type_off, name_id, name_str, 1, &name_off))
+        return -2;
+    if (lang != 0) {
+        if (!rsrc_find(root, rsize, name_off, lang, NULL, 0, &lang_off))
+            return -3;
+    } else {
+        /* First language entry of the name directory. */
+        if (name_off + 16 > rsize)
+            return -3;
+        uint32_t total = (uint32_t)g16(root + name_off + 12) +
+                         (uint32_t)g16(root + name_off + 14);
+        if (total == 0 || name_off + 16 + total * 8 > rsize)
+            return -3;
+        uint32_t df = g32(root + name_off + 16 + 4);
+        if (((df >> 31) & 1) != 0)
+            return -3;
+        lang_off = df & 0x7FFFFFFFu;
+        if (lang_off >= rsize)
+            return -3;
+    }
+    if (lang_off + 16 > rsize)
+        return -3;
+    uint32_t data_rva = g32(root + lang_off);
+    uint32_t data_size = g32(root + lang_off + 4);
+    if ((uint64_t)data_rva + data_size > image_size)
+        return -4;
+    if (hrsrc_out != NULL)
+        *hrsrc_out = base + rsrc_rva + lang_off;
+    if (data_out != NULL)
+        *data_out = base + data_rva;
+    if (size_out != NULL)
+        *size_out = data_size;
+    return 0;
+}
+
+int pe_resource_info(uint64_t module, uint64_t hrsrc, uint64_t *data_out,
+                     uint32_t *size_out)
+{
+    uint64_t base = 0;
+    uint32_t image_size = 0;
+    if (pe_module_bounds(module, &base, &image_size) != 0)
+        return -1;
+    if (hrsrc < base || hrsrc + 16 > base + image_size || hrsrc + 16 < hrsrc)
+        return -1;
+    const uint8_t *e = (const uint8_t *)(uintptr_t)hrsrc;
+    uint32_t rva = g32(e);
+    uint32_t size = g32(e + 4);
+    if ((uint64_t)rva + size > image_size)
+        return -1;
+    if (data_out != NULL)
+        *data_out = base + rva;
+    if (size_out != NULL)
+        *size_out = size;
     return 0;
 }
 
@@ -1218,6 +1543,8 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
     kfree(dll_file);
     kfree(file);
 
+    g_exe_base = exe.base;
+    g_exe_size = exe.image_size;
     struct win32_run_info wi;
     wi.exe_base = exe.base;
     wi.dll_base = dll.base;

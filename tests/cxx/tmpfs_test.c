@@ -29,8 +29,8 @@ int mount_store_of_name(const char *flat)
     return 0;
 }
 uint64_t rtc_unix_now(void) { return 1700000000ULL; }
-/* FIFO slots are only allocated by the kernel pipe layer; this host test
- * never creates a FIFO, so the cleanup hook has nothing to release. */
+/* FIFO objects belong to the kernel pipe pool; this host test does not create
+ * any, so removal only needs the link symbol. */
 void pipe_destroy(int id) { (void)id; }
 
 static int has_sub(const char *s, const char *n)
