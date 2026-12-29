@@ -828,3 +828,54 @@ permet de comparer a charge egale.
 Le cout du cadre baisse de 24 ms en mediane (difference appariee mediane
 -36 ms, 3 paires sur 5 en baisse nette). Le total et la phase desktop restent
 dans le bruit du TCG, domines par la demo ring 3 ; aucune regression.
+
+## Stabilite memoire, robustesse et vitesse de demarrage (0.1.752 -> 0.1.758)
+
+- `module.c` valide les bornes ELF avant de lire une table ou une chaine
+  (`str_in_bounds`, sections, relocations, `.wcm_meta`) et libere `sec_base`,
+  `mem` et le slot `mods[]` quand le chargement echoue.
+- `kfree()` valide le pointeur contre la liste des blocs avant de le
+  dereferencer : un pointeur etranger, un bloc corrompu ou un double free
+  produit une ligne `kerror` claire et laisse le systeme vivant. `kerrtest`
+  couvre le double free et un pointeur de pile (`kerrtest: bad free ok`).
+- Compteur de memoire libre : `pmm.c/h` tient le plus bas niveau depuis
+  `pmm_init` (`pmm_min_free_frames()`, `pmm_total_bytes()`,
+  `pmm_free_bytes()`, `pmm_min_free_bytes()`). Il est visible dans
+  `perf` (`perf: memfree free_kb=... total_kb=... min_free_kb=...`),
+  `mmstats` (`mmstats: memfree ...`), `meminfo` (`meminfo: free_kb ...`),
+  `/proc/meminfo` (`MemFreeLow:`) et la nouvelle commande shell `memfree`.
+  Releve 0.1.757 : `free_kb=59056 total_kb=74084 min_free_kb=52864`
+  (environ 59 Mio libres, plus bas niveau 52 Mio).
+- Fuites et bornes : `gfx_local_backdrop` libere l'ancien tampon `low` quand
+  il grandit ; `wall_blur_build` libere l'ancien `wall_blur` si les dimensions
+  changent ; `gfx_alloc_surface` refuse w/h > 16384 et `gfx_alloc_backbuffer`
+  refuse une taille nulle ou > 32 Mio.
+- Demarrage : `initrd.c` construit un index ouvert de 1024 seaux (FNV-1a)
+  remplacant le parcours lineaire des 396 chemins a chaque `initrd_find` ;
+  `serial.c` pousse le journal par blocs de 16 octets dans la FIFO 16550 ;
+  `desktop.c` ajoute des marques perf un-shot `wallpaper`, `wallblit`,
+  `winpaint`, `taskbar` et `compose` pour mesurer la premiere image.
+- `kerrtest` remplit maintenant `/tmp/kerrtest.bin` au-dela de la limite de
+  4 Mio par fichier (1200 x 4 Kio au lieu de 300 x 4 Kio) : le chemin
+  `ENOSPC` est de nouveau atteint et `kerrtest: PASS` passe.
+
+Mesures QEMU TCG (512 Mio, e1000, `python3 tools/ci/kernel-perf.py`). La charge
+de l'hote fait varier les temps TCG de +/-20 a 30 % : les paires alternees
+sont donnees a cote des releves extremes.
+
+| Mesure | Avant 0.1.751 (reference) | Apres 0.1.757 (releve bas) | Paire alternee finale avant / apres |
+|---|---:|---:|---:|
+| `perf: boot desktop` | 164.071 ms | 108.540 ms | 184.853 / 181.758 ms |
+| `perf: boot total` | 3480.013 ms | 3157.514 ms | 3939.696 / 4266.768 ms |
+| `perf: bench text_ui` x400 | 15 ms | 16 ms | 20 / 21 ms |
+| `perf: bench text8` x400 | 16 ms | 9 ms | 12 / 11 ms |
+| `perf: bench flip` 8 x 320x200 | 2 ms | 1 ms | 1 / 1 ms |
+
+Sous-charges de la premiere image 0.1.757 : `wallpaper` +22.4 ms
+(construction du fond et flou), `wallblit` +4.4 ms, `winpaint` +26.5 ms
+(Mica locale et fenetre), `taskbar` +7.5 ms, `compose` +0.5 ms, `desktop`
++1.7 ms. La difference en paire alternee reste dans le bruit TCG ; aucune
+regression n'est observee sur `bootfast` (247.7 ms < 300 ms sous charge),
+`localplay` (557 images >= 500, `audio_ms=20030`, `drift_ms=0`), `kerr`
+(`kerrtest: PASS`) et `memisol` (PMM 14442 -> 14442). `make test-cxx` et
+`make test-rust` sont verts.

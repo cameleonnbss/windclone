@@ -140,3 +140,26 @@ régler les dates réelles, pas seulement par chemin :
   deux `cpuhog` et la nouvelle fenetre terminal. Les controles de partage
   CPU (80 ticks guest, ecart <= 20 %), de blocage visible dans `tasklist` et
   de progression de `mtworker` restent inchanges.
+
+## Stabilite memoire et diagnostic (0.1.752 -> 0.1.758)
+
+- `src/kernel/kernel/module.c` : `str_in_bounds()` et controles de bornes sur
+  les tables ELF (sections, symboles, relocations, metadonnees `.wcm_meta`) ;
+  sur echec, `sec_base`, `mem` et le slot sont liberes/remis a zero.
+- `src/kernel/mm/kmalloc.c` : `kfree()` recherche le bloc dans la liste avant
+  toute lecture ; pointeur etranger, bloc corrompu ou double free sont ignores
+  avec un message `kerror`, sans panique. `shell.c` teste ces cas dans
+  `kerrtest` (`kerrtest: bad free ok`).
+- `src/kernel/mm/pmm.c` + `include/pmm.h` : compteur `min_free_frames` tenu a
+  jour par `pmm_alloc_frame()` et accesseurs `pmm_total_bytes()`,
+  `pmm_free_bytes()`, `pmm_min_free_bytes()`. Affichage dans `perf.c`
+  (`perf: memfree`), `mm/zones.c` (`mmstats: memfree`), `fs/procfs.c`
+  (`MemFreeLow:`), `shell.c` (`meminfo: free_kb ...` et commande `memfree`).
+- `src/kernel/drivers/gfx.c` et `src/kernel/ui/desktop/desktop.c` : liberation
+  des anciens tampons `low` et `wall_blur` avant reallocation, bornes de
+  `gfx_alloc_surface` (16384 px par cote) et `gfx_alloc_backbuffer` (32 Mio).
+- `src/kernel/fs/initrd.c` : index FNV-1a de 1024 seaux pour `initrd_find`,
+  construit apres le parsing du tar. `src/kernel/drivers/serial.c` : envoi du
+  journal par blocs de 16 octets dans la FIFO. `src/kernel/ui/desktop/desktop.c` :
+  marques perf `wallpaper`, `wallblit`, `winpaint`, `taskbar`, `compose` sur
+  la premiere image du bureau.
