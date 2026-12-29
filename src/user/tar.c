@@ -15,9 +15,12 @@
  * de WindClone (src/user/gzip_core.h, miniz 3.0.2 MIT deja credite).
  * Depuis 0.1.665 (issue #111) : -t et -x reconnaissent le magic gzip
  * (1f 8b) sans -z, sur un fichier comme sur stdin ; un stdin non gzip est
- * recopie dans un fichier temporaire pour etre relu depuis le debut.  -j
- * et -J (bzip2/xz) sont refuses avec un message clair : le projet n'a ni
- * moteur bzip2 ni moteur xz.
+ * recopie dans un fichier temporaire pour etre relu depuis le debut.
+ * Depuis le lot 17 : -j/--bzip2 (libbzip2 1.0.8 BSD-style,
+ * vendor/bzip2/ + adaptateur src/user/bz2_wc.c) et -J/--xz/--lzma2
+ * (decompression xz-embedded 0BSD, vendor/xz-embedded/ ; creation d'un
+ * flux .xz valide a tranches LZMA2 non compressees) ; -t/-x detectent aussi
+ * les magics bzip2 "BZh" et xz FD 37 7A 58 5A 00 sans option.
  *
  * Depuis 0.1.699 (issue #107) : l'extraction restaure la date de
  * modification (et l'acces) avec utimensat ; -m/--touch (comme GNU tar) ne
@@ -67,7 +70,10 @@
  * --transform et --strip-components comme -x ; l'extraction d'un lien
  * symbolique restaure son uid/gid avec wc_lchown (SYS_LCHOWN 123).
  *
- * Honest limits: no bzip2/xz; --format=ustar refuse les noms ou cibles
+ * Honest limits: xz creation is uncompressed LZMA2 (valid .xz, no size
+ * gain); compressed archives (gzip, bzip2, xz) are buffered in RAM (1 MiB
+ * compressed, 1.25 MiB uncompressed) and hold one stream/member;
+ * --format=ustar refuse les noms ou cibles
  * non representables en ustar (prefix 155 + name 100), les autres formats
  * passent par pax/GNU ; pax global 'g' n'apporte que mtime=.  Extraction
  * without -p still tries wc_chown best-effort: root succeeds, an
@@ -82,6 +88,8 @@
 #include "utools.h"
 #include "tar_core.h"
 #include "gzip_core.h"
+#include "xz_core.h"
+#include "bz2_wc.h"
 #include "uregex.h"
 
 #define TAR_MAX_DEPTH 10
@@ -124,12 +132,56 @@ static int tar_write_bytes(long fd, const unsigned char *buf, unsigned long len)
     return 0;
 }
 
-/* Decompress the gzip member in tar_gz_in into the temporary tar file. */
-static int tar_gz_to_tmp(unsigned long n)
+/* Compression des archives : gzip (miniz), bzip2 (libbzip2 1.0.8) et xz
+ * (xz-embedded 0BSD pour la lecture, flux LZMA2 non compresse pour
+ * l'ecriture).  Le meme tampon tar_gz_in/tar_gz_out sert aux trois formats,
+ * donc les limites restent 1 Mio compresse et 1,25 Mio decompresse. */
+static void tar_err(const char *msg, const char *arg);
+
+enum tar_codec { TAR_CODEC_NONE = 0, TAR_CODEC_GZIP, TAR_CODEC_BZIP2, TAR_CODEC_XZ };
+
+static void tar_set_codec(int *codec, int c)
+{
+    if (*codec != TAR_CODEC_NONE && *codec != c) {
+        tar_err("conflicting compression options", NULL);
+        wc_exit(2);
+    }
+    *codec = c;
+}
+
+static const char *tar_codec_name(int codec)
+{
+    if (codec == TAR_CODEC_GZIP) return "gzip";
+    if (codec == TAR_CODEC_BZIP2) return "bzip2";
+    if (codec == TAR_CODEC_XZ) return "xz";
+    return "archive";
+}
+
+/* Compresse tar_gz_in[0..n) dans tar_gz_out selon le format. */
+static int tar_compress_buf(int codec, unsigned long n, unsigned long *outlen)
+{
+    *outlen = 0;
+    if (codec == TAR_CODEC_GZIP)
+        return gz_compress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, outlen)
+               == GZ_OK ? 0 : -1;
+    if (codec == TAR_CODEC_BZIP2)
+        return wc_bz2_compress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, outlen);
+    return wc_xz_compress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, outlen);
+}
+
+/* Decompresse tar_gz_in[0..n) dans le fichier tar temporaire. */
+static int tar_decompress_to_tmp(int codec, unsigned long n)
 {
     unsigned long outlen = 0;
-    if (gz_decompress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, &outlen)
-            != GZ_OK)
+    int r;
+    if (codec == TAR_CODEC_GZIP)
+        r = gz_decompress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, &outlen)
+            == GZ_OK ? 0 : -1;
+    else if (codec == TAR_CODEC_BZIP2)
+        r = wc_bz2_decompress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, &outlen);
+    else
+        r = wc_xz_decompress(tar_gz_in, n, tar_gz_out, TAR_GZ_OUT_MAX, &outlen);
+    if (r != 0)
         return -1;
     long tf = wc_open_flags(tar_tmp_path, WC_O_WRONLY | WC_O_CREAT |
                                            WC_O_TRUNC);
@@ -1692,8 +1744,7 @@ void _start(int argc, char **argv)
 {
     int mode = 0;                /* 'c', 't' or 'x' */
     int verbose = 0;
-    int gzip = 0;
-    int bzip = 0;               /* -j or -J: refused (no engine) */
+    int codec = TAR_CODEC_NONE; /* -z gzip, -j bzip2, -J xz, auto-detect */
     int touch = 0;              /* -m/--touch: keep extraction date */
     int preserve = 0;           /* -p: exact mode with fchmod */
     const char *archive = NULL;
@@ -1704,6 +1755,23 @@ void _start(int argc, char **argv)
         if (wc_streq(argv[i], "--")) {
             i++;
             break;
+        }
+        if (wc_streq(argv[i], "--gzip") || wc_streq(argv[i], "--gunzip") ||
+            wc_streq(argv[i], "--ungzip")) {
+            tar_set_codec(&codec, TAR_CODEC_GZIP);
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "--bzip2") || wc_streq(argv[i], "--bunzip2")) {
+            tar_set_codec(&codec, TAR_CODEC_BZIP2);
+            i++;
+            continue;
+        }
+        if (wc_streq(argv[i], "--xz") || wc_streq(argv[i], "--unxz") ||
+            wc_streq(argv[i], "--lzma2")) {
+            tar_set_codec(&codec, TAR_CODEC_XZ);
+            i++;
+            continue;
         }
         if (wc_streq(argv[i], "--touch")) {
             touch = 1;
@@ -1869,13 +1937,15 @@ void _start(int argc, char **argv)
             } else if (c == 'v') {
                 verbose = 1;
             } else if (c == 'z') {
-                gzip = 1;
+                tar_set_codec(&codec, TAR_CODEC_GZIP);
             } else if (c == 'm') {
                 touch = 1;
             } else if (c == 'p') {
                 preserve = 1;
-            } else if (c == 'j' || c == 'J') {
-                bzip = 1;
+            } else if (c == 'j') {
+                tar_set_codec(&codec, TAR_CODEC_BZIP2);
+            } else if (c == 'J') {
+                tar_set_codec(&codec, TAR_CODEC_XZ);
             } else if (c == 'f' || c == 'C' || c == 'X' || c == 'T') {
                 const char *val = opt[k + 1] != '\0' ? &opt[k + 1] : NULL;
                 if (val == NULL) {
@@ -1930,11 +2000,6 @@ void _start(int argc, char **argv)
         tar_err("option -f is required", NULL);
         wc_exit(2);
     }
-    if (bzip) {
-        tar_err("-j/-J not supported: WindClone has no bzip2 or xz engine",
-                NULL);
-        wc_exit(2);
-    }
     for (int k = 0; k < tar_xsrc_n; k++) {
         if (tar_read_lines(tar_xsrc[k], 0) != 0)
             wc_exit(2);
@@ -1959,9 +2024,9 @@ void _start(int argc, char **argv)
             tar_err("-c needs at least one file", NULL);
             wc_exit(2);
         }
-        const char *outpath = gzip ? tar_tmp_path : archive;
+        const char *outpath = codec != TAR_CODEC_NONE ? tar_tmp_path : archive;
         long fd;
-        if (!gzip && wc_streq(archive, "-")) {
+        if (codec == TAR_CODEC_NONE && wc_streq(archive, "-")) {
             fd = STDOUT_FILENO;
         } else {
             fd = wc_open_flags(outpath, WC_O_WRONLY | WC_O_CREAT |
@@ -1996,22 +2061,25 @@ void _start(int argc, char **argv)
         }
         if (fd != STDOUT_FILENO)
             wc_close(fd);
-        if (gzip) {
+        if (codec != TAR_CODEC_NONE) {
             long in = wc_open(tar_tmp_path);
             int too_big = 0;
             long n = in < 0 ? -1 : tar_read_all(in, tar_gz_in, TAR_GZ_IN_MAX, &too_big);
             if (in >= 0) wc_close(in);
             wc_unlink(tar_tmp_path);
             if (ok == 0 && n < 0) {
-                tar_err(too_big ? "archive too large for gzip buffer"
+                tar_err(too_big ? "archive too large for compression buffer"
                                 : "cannot read temporary tar", NULL);
+                ok = -1;
+            }
+            if (ok == 0 && n == 0) {
+                tar_err("empty archive cannot be compressed", NULL);
                 ok = -1;
             }
             if (ok == 0) {
                 unsigned long outlen = 0;
-                if (gz_compress(tar_gz_in, (unsigned long)n, tar_gz_out,
-                                TAR_GZ_OUT_MAX, &outlen) != GZ_OK) {
-                    tar_err("gzip compression failed", NULL);
+                if (tar_compress_buf(codec, (unsigned long)n, &outlen) != 0) {
+                    tar_err(tar_codec_name(codec), " compression failed");
                     ok = -1;
                 } else {
                     long outfd;
@@ -2053,22 +2121,33 @@ void _start(int argc, char **argv)
                 wc_exit(2);
             }
         }
-        /* Auto-detect a gzip member (magic 1f 8b) when -z was not given. */
-        if (!gzip) {
-            unsigned char magic[2];
+        /* Auto-detection des magics quand aucune compression n'est demandee :
+         * gzip 1f 8b, bzip2 "BZh", xz FD 37 7A 58 5A 00. */
+        if (codec == TAR_CODEC_NONE) {
+            unsigned char magic[6];
             int got = 0;
-            while (got < 2) {
-                long r = wc_read(fd, magic + got, (unsigned long)(2 - got));
+            while (got < 6) {
+                long r = wc_read(fd, magic + got, (unsigned long)(6 - got));
                 if (r <= 0)
                     break;
                 got += (int)r;
             }
-            if (got == 2 && magic[0] == 0x1f && magic[1] == 0x8b) {
-                gzip = 1;
+            int det = TAR_CODEC_NONE;
+            if (got >= 2 && magic[0] == 0x1f && magic[1] == 0x8b)
+                det = TAR_CODEC_GZIP;
+            else if (got >= 3 && magic[0] == 'B' && magic[1] == 'Z' &&
+                     magic[2] == 'h')
+                det = TAR_CODEC_BZIP2;
+            else if (got >= 6 && magic[0] == 0xFD && magic[1] == '7' &&
+                     magic[2] == 'z' && magic[3] == 'X' && magic[4] == 'Z' &&
+                     magic[5] == 0x00)
+                det = TAR_CODEC_XZ;
+            if (det != TAR_CODEC_NONE) {
+                codec = det;
                 gz_buffered = 1;
-                tar_gz_in[0] = magic[0];
-                tar_gz_in[1] = magic[1];
-                gz_n = 2;
+                for (int k = 0; k < got; k++)
+                    tar_gz_in[k] = magic[k];
+                gz_n = (unsigned long)got;
                 while (gz_n < TAR_GZ_IN_MAX) {
                     long r = wc_read(fd, tar_gz_in + gz_n,
                                      TAR_GZ_IN_MAX - gz_n);
@@ -2083,13 +2162,13 @@ void _start(int argc, char **argv)
                 if (gz_n >= TAR_GZ_IN_MAX) {
                     unsigned char probe;
                     if (wc_read(fd, &probe, 1) > 0) {
-                        tar_err("gzip archive too large for 1 MiB buffer",
+                        tar_err("compressed archive too large for 1 MiB buffer",
                                 NULL);
                         wc_exit(2);
                     }
                 }
             } else {
-                /* Not gzip: rewind a seekable file, spool a pipe. */
+                /* Pas compresse : rembobine un fichier, recopie un tube. */
                 if (fd != STDIN_FILENO && wc_lseek(fd, 0, 0) == 0) {
                     /* rewound in place */
                 } else if (got > 0) {
@@ -2132,7 +2211,7 @@ void _start(int argc, char **argv)
                 }
             }
         }
-        if (gzip) {
+        if (codec != TAR_CODEC_NONE) {
             if (!gz_buffered) {
                 int too_big = 0;
                 long n = tar_read_all(fd, tar_gz_in, TAR_GZ_IN_MAX,
@@ -2140,7 +2219,7 @@ void _start(int argc, char **argv)
                 if (n < 0) {
                     if (fd != STDIN_FILENO)
                         wc_close(fd);
-                    tar_err(too_big ? "gzip archive too large for 1 MiB buffer"
+                    tar_err(too_big ? "compressed archive too large for 1 MiB buffer"
                                     : "read error", NULL);
                     wc_exit(2);
                 }
@@ -2148,9 +2227,9 @@ void _start(int argc, char **argv)
             }
             if (fd != STDIN_FILENO)
                 wc_close(fd);
-            if (tar_gz_to_tmp(gz_n) != 0) {
+            if (tar_decompress_to_tmp(codec, gz_n) != 0) {
                 wc_unlink(tar_tmp_path);
-                tar_err("gzip decompression failed", NULL);
+                tar_err(tar_codec_name(codec), " decompression failed");
                 wc_exit(2);
             }
             fd = wc_open(tar_tmp_path);
@@ -2164,7 +2243,7 @@ void _start(int argc, char **argv)
                          : tar_extract(fd, verbose, touch, preserve);
         if (fd != STDIN_FILENO)
             wc_close(fd);
-        if (gzip)
+        if (codec != TAR_CODEC_NONE)
             wc_unlink(tar_tmp_path);
         if (spooled)
             wc_unlink(tar_tmp_in);

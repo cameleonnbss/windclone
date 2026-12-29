@@ -52,6 +52,9 @@ int  http_extra_header_count(void);
 const char *http_extra_header_at(int idx);
 int  http_has_extra_header(const char *name);
 void http_set_cookie_override(const char *value);
+/* Lot 17 : requete HTTP envoyee a un proxy : la ligne de requete porte la
+ * cible absolue `abs` (http://hote:port/chemin) au lieu du chemin seul. */
+void http_set_proxy_target(const char *abs);
 
 /* Redirect hand-off from http_store() to the network pump: the latest 3xx
  * Location header is kept here so net.c can resolve it and issue the next

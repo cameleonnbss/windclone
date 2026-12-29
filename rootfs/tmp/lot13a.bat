@@ -1,5 +1,5 @@
 @echo off
-echo === SET /A 32 BITS SIGNES ===
+echo === SET /A 64 BITS SIGNES ===
 set /a MAX=2147483647
 echo MAX=%MAX%
 set /a POW=1<<10
@@ -7,14 +7,17 @@ echo POW=%POW%
 set /a LOW=-2147483648
 echo LOW=%LOW%
 set /a BIG=MAX+1
+echo BIG=%BIG%
+set /a WIDE=4294967296+1
+echo WIDE=%WIDE%
+set /a OCT=010
+echo OCT=%OCT%
+set /a HUGE=9223372036854775807+1
 if errorlevel 1 echo SETA-OVERFLOW-OK
-set /a BIG=4294967296+1
-if errorlevel 1 echo SETA-BIG-OVERFLOW-OK
 set /a DIV=10/0
 if errorlevel 1 echo SETA-DIVZERO-OK
 set /a MUL=100000*100000
-if errorlevel 1 echo SETA-MUL-OVERFLOW-OK
-echo BIG=%BIG%
+echo MUL=%MUL%
 echo === REG TYPES ===
 reg add HKLM\Software\WCLot13 /v Bin /t REG_BINARY /d DEADBEEF
 reg query HKLM\Software\WCLot13 /v Bin
@@ -54,6 +57,6 @@ ping -n 1 -w 1500 10.0.2.2
 if errorlevel 1 echo PING-GW-WRONG
 ping -n 1 -l 40 127.0.0.1
 if errorlevel 1 echo PING-LOOP-WRONG
-ping -6 ::1
-if errorlevel 1 echo PING-DNS-REFUSED-OK
+ping -6 -n 2 ::1
+if errorlevel 1 echo PING6-FAIL
 echo LOT13A-TERMINE

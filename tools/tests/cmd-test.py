@@ -173,7 +173,7 @@ def run_lot3(iso, shot=None):
                 r"shell: schtasks delete task=Backup hive=/schtasks\.hive",
                 r"shell: net user simulate local-accounts",
                 r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1",
-                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=4 received=4",
                 r"shell: ipconfig ip ",
                 r"shell: chkdsk readonly vfs-root=ok disk-blocks=not-checked",
                 r"shell: taskkill refused - no such process"):
@@ -319,7 +319,7 @@ def run_lot5(iso, shot=None):
                 r"shell: reg query HKLM\\Software\\WindClone /v Owner value=Matt",
                 r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1 count=2 received=2",
                 r"timeout_ms=100 ttl=128 size=32",
-                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=3 received=3",
                 r"shell: taskkill /im sleep killed=1",
                 r"shell: batch if true 'echo TASKKILL-IM-OK'"):
             if not re.search(pat, text):
@@ -371,7 +371,7 @@ def run_lot12(iso, shot=None):
         for pat in (
                 r"shell: ipconfig ip ",
                 r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1",
-                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=4 received=4",
                 r"shell: net user add name=alice hive=/net\.hive",
                 r"shell: net user add name=bobby hive=/net\.hive",
                 r"shell: net user list count=2 hive=/net\.hive",
@@ -726,13 +726,17 @@ def run_lot13a(iso, shot=None):
                 r"shell: batch exec 'echo POW=1024'",
                 r"shell: batch set LOW=-2147483648",
                 r"shell: batch exec 'echo LOW=-2147483648'",
+                r"shell: batch set BIG=2147483648",
+                r"shell: batch exec 'echo BIG=2147483648'",
+                r"shell: batch set WIDE=4294967297",
+                r"shell: batch exec 'echo WIDE=4294967297'",
+                r"shell: batch set OCT=8",
                 r"shell: batch set /a refused - overflow",
                 r"shell: batch set /a refused - division by zero",
                 r"shell: batch if true 'echo SETA-OVERFLOW-OK'",
-                r"shell: batch if true 'echo SETA-BIG-OVERFLOW-OK'",
                 r"shell: batch if true 'echo SETA-DIVZERO-OK'",
-                r"shell: batch if true 'echo SETA-MUL-OVERFLOW-OK'",
-                r"shell: batch exec 'echo BIG='",
+                r"shell: batch set MUL=10000000000",
+                r"shell: batch exec 'echo MUL=10000000000'",
                 r"shell: reg add HKLM\\Software\\WCLot13 /v Bin value=DEADBEEF hive=/registry\.hive type=REG_BINARY",
                 r"shell: reg query HKLM\\Software\\WCLot13 /v Bin value=DEADBEEF hive=/registry\.hive type=REG_BINARY",
                 r"shell: reg add HKLM\\Software\\WCLot13 /v Multi value=un;deux hive=/registry\.hive type=REG_MULTI_SZ",
@@ -752,12 +756,12 @@ def run_lot13a(iso, shot=None):
                 r"shell: ping real host=10\.0\.2\.2 ip=10\.0\.2\.2 icmp-real=1 loopback=0 count=1 received=1",
                 r"icmp: echo reply from 127\.0\.0\.1 seq 1 ttl \d+ bytes 40 rtt_ms \d+ loopback=1",
                 r"shell: ping real host=127\.0\.0\.1 ip=127\.0\.0\.1 icmp-real=1 loopback=1 count=1 received=1",
-                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
-                r"shell: batch if true 'echo PING-DNS-REFUSED-OK'",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=2 received=2",
+                r"shell: batch if false 'echo PING6-FAIL'",
                 r"LOT13A-TERMINE"):
             if not re.search(pat, text):
                 raise SystemExit("cmd-test lot13a: missing proof %r" % pat)
-        for wrong in (r"PING-GW-WRONG", r"PING-LOOP-WRONG", r"COMP-SAME-WRONG"):
+        for wrong in (r"PING-GW-WRONG", r"PING-LOOP-WRONG", r"PING6-FAIL", r"COMP-SAME-WRONG"):
             if re.search(r"shell: batch exec 'echo " + wrong, text):
                 raise SystemExit("cmd-test lot13a: wrong branch ran: %s" % wrong)
         time.sleep(0.4)
@@ -766,7 +770,7 @@ def run_lot13a(iso, shot=None):
             mon.shot(shot)
     finally:
         qd._wc_close(proc, mon)
-    print("    ok: lot13a -> set /a 32 bits signes (bornes, depassement, division par zero), "
+    print("    ok: lot13a -> set /a 64 bits (MAX+1, 4294967296+1, octal 010, depassement, division par zero), "
           "reg REG_BINARY/REG_MULTI_SZ + export/import, findstr {n,m}, "
           "xcopy attributs (r/s/h/a), ping ICMP reel 10.0.2.2 + loopback noyau")
 
@@ -991,7 +995,7 @@ def run_lot14a(iso, shot=None):
                 r"dns: resolved example\.com -> \d+\.\d+\.\d+\.\d+",
                 r"shell: ping real host=example\.com ip=\d+\.\d+\.\d+\.\d+ icmp-real=1 .* dns=1",
                 r"shell: ping refused host=nom-introuvable-wc\.invalid reason=dns-failed icmp-real=0",
-                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=2 received=2",
                 r"LOT14A-TERMINE"):
             if not re.search(pat, text):
                 raise SystemExit("cmd-test lot14a: missing proof %r" % pat)
@@ -1229,13 +1233,19 @@ def run_lot15a(iso, shot=None):
         wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot15a\.bat", 30, mark)
         text = read_log(log)[mark:]
         for pat in (
-                r"shell: ping refused host=::1 reason=ipv6-unsupported icmp-real=0",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=2 received=2",
                 r"shell: ping real host=localhost ip=127\.0\.0\.1 icmp-real=1 loopback=1 count=1 received=1 .* dns=0",
                 r"shell: batch if false 'echo PING6-WRONG'",
                 r"shell: tar -cjf /tmp/l15a/a\.tar\.bz2 -C /tmp/l15a a\.txt",
                 r"shell: batch if false 'echo TAR-BZIP2-WRONG'",
                 r"shell: tar -cJf /tmp/l15a/a\.tar\.xz -C /tmp/l15a a\.txt",
                 r"shell: batch if false 'echo TAR-XZ-WRONG'",
+                r"shell: tar -xjf /tmp/l15a/a\.tar\.bz2 -C /tmp/l15a/outbz",
+                r"shell: comp a=tmp/l15a/a\.txt b=tmp/l15a/outbz/a\.txt identical=1",
+                r"shell: tar -xJf /tmp/l15a/a\.tar\.xz -C /tmp/l15a/outxz",
+                r"shell: comp a=tmp/l15a/a\.txt b=tmp/l15a/outxz/a\.txt identical=1",
+                r"shell: batch if false 'echo TAR-BZ2-COMP-FAIL'",
+                r"shell: batch if false 'echo TAR-XZ-COMP-FAIL'",
                 r"shell: tar -czf /tmp/l15a/a\.tar\.gz -C /tmp/l15a a\.txt",
                 r"shell: batch if false 'echo TAR-GZIP-WRONG'",
                 r"shell: findstr pattern=\"a\.txt\" matches=\d+",
@@ -1250,8 +1260,8 @@ def run_lot15a(iso, shot=None):
             mon.shot(shot)
     finally:
         qd._wc_close(proc, mon)
-    print("    ok: lot15a -> ping IPv6 refuse explicitement, ping IPv4 loopback reel, "
-          "tar -j/-J refuses (errorlevel 2), tar gzip cree/liste/extrait")
+    print("    ok: lot15a -> ping IPv6 ::1 reel, ping IPv4 loopback reel, "
+          "tar bzip2/xz/gzip cree, extrait et compare octet par octet")
 
 
 def run_lot15b(iso, shot=None):
@@ -1523,15 +1533,32 @@ class H(http.server.BaseHTTPRequestHandler):
         body = self.rfile.read(n)
         rng = self.headers.get("Content-Range") or "none"
         ct = self.headers.get("Content-Type") or "none"
-        resp = b"UPLOAD:" + body + b"\nRANGE:" + rng.encode() + b"\nCT:" + ct.encode() + b"\n"
+        if self.path == "/uploadbig":
+            resp = (b"RECV:" + str(len(body)).encode() + b"\nRANGE:" + rng.encode() +
+                    b"\nHEAD:" + body[:16] + b"\nTAIL:" + body[-16:] + b"\n")
+        else:
+            resp = b"UPLOAD:" + body + b"\nRANGE:" + rng.encode() + b"\nCT:" + ct.encode() + b"\n"
         self.send_body(200, resp)
+class P(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.0"
+    def log_message(self, *a):
+        pass
+    def do_GET(self):
+        body = ("PROXY-TARGET:%s\nPROXY-HOST:%s\nproxy-body-lot17\n" %
+                (self.path, self.headers.get("Host", ""))).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 socketserver.TCPServer.allow_reuse_address = True
 httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 8080), H)
 httpsd = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), H)
+proxyd = http.server.ThreadingHTTPServer(("127.0.0.1", 8888), P)
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain("/tmp/wc-lot16-cert.pem", "/tmp/wc-lot16-key.pem")
 httpsd.socket = ctx.wrap_socket(httpsd.socket, server_side=True)
 threading.Thread(target=httpd.serve_forever, daemon=True).start()
+threading.Thread(target=proxyd.serve_forever, daemon=True).start()
 httpsd.serve_forever()
 '''
 
@@ -1627,23 +1654,25 @@ def run_lot16c(iso, shot=None):
         wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot16c\.bat", 30, mark)
         text = read_log(log)[mark:]
         for pat in (
-                r"shell: batch set MAX=2147483647",
-                r"shell: batch exec 'echo MAX=2147483647'",
-                r"shell: batch set MIN=-2147483648",
-                r"shell: batch exec 'echo MIN=-2147483648'",
-                r"shell: batch set SUM=2147483640",
-                r"shell: batch set POW=1024",
+                r"shell: batch set MAX=9223372036854775807",
+                r"shell: batch exec 'echo MAX=9223372036854775807'",
+                r"shell: batch set MIN=-9223372036854775808",
+                r"shell: batch exec 'echo MIN=-9223372036854775808'",
+                r"shell: batch set SUM=9223372036854775800",
+                r"shell: batch set POW=1099511627776",
                 r"shell: batch set Q=3",
+                r"shell: batch set OCT=8",
+                r"shell: batch set HEX=4294967295",
+                r"shell: batch set /a refused - bad expression",
                 r"shell: batch set /a refused - overflow",
                 r"shell: batch set /a refused - division by zero",
+                r"shell: batch if true 'echo BADOCT-OK'",
                 r"shell: batch if true 'echo OVERFLOW-ADD-OK'",
-                r"shell: batch if true 'echo OVERFLOW-MUL-OK'",
+                r"shell: batch set MUL=1000000000000000000",
                 r"shell: batch if true 'echo DIVZERO-OK'",
                 r"shell: batch if true 'echo NEG-OVERFLOW-OK'",
                 r"shell: batch if true 'echo LITERAL-OVERFLOW-OK'",
-                r"shell: batch exec 'echo SHIFT= MUL= DIV= NEGMIN= LIT='",
-                r"shell: batch set EDGE=-2147483648",
-                r"shell: batch exec 'echo EDGE=-2147483648'",
+                r"shell: batch exec 'echo OVER= DIV= NEG= LIT='",
                 r"LOT16C-TERMINE"):
             if not re.search(pat, text):
                 raise SystemExit("cmd-test lot16c: missing proof %r" % pat)
@@ -1653,8 +1682,8 @@ def run_lot16c(iso, shot=None):
             mon.shot(shot)
     finally:
         qd._wc_close(proc, mon)
-    print("    ok: lot16c -> set /a entiers 32 bits signes (INT_MIN/INT_MAX, 1<<10, 7/2=3), "
-          "depassement +/*/-/% et division par zero echouent errorlevel 1 sans affecter")
+    print("    ok: lot16c -> set /a entiers 64 bits signes (INT64_MIN/INT64_MAX, 1<<40, 7/2=3), "
+          "octal 010=8, hexa 0xFFFFFFFF, depassement 64 bits, octal invalide et division par zero")
 
 
 def run_lot16d(iso, shot=None):
@@ -1772,6 +1801,324 @@ def run_lot16e(iso, shot=None):
           "redirige dans result.txt, type l'affiche, comp identique octet par octet (41 octets)")
 
 
+def _start_lot17_server():
+    import subprocess
+    cert = "/tmp/wc-lot16-cert.pem"
+    key = "/tmp/wc-lot16-key.pem"
+    if not os.path.exists(cert) or not os.path.exists(key):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key, "-out", cert, "-days", "2", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=IP:10.0.2.2"],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv_path = "/tmp/wc-lot16-http.py"
+    with open(srv_path, "w") as fh:
+        fh.write(LOT16_SERVER)
+    srv = subprocess.Popen([sys.executable, srv_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.8)
+    return srv
+
+
+def _stop_server(srv):
+    srv.terminate()
+    try:
+        srv.wait(timeout=5)
+    except Exception:
+        srv.kill()
+
+
+def run_lot17a(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot17a")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot17a\n")
+        wait_for(log, r"shell: batch file /tmp/lot17a\.bat", 30, mark)
+        wait_for(log, r"LOT17A-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot17a\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: findstr pattern=\"\^\[\[:alpha:\]\]\*\$\" matches=2",
+                r"shell: findstr pattern=\"\^\[\[:digit:\]\]\[\[:digit:\]\]\*\$\" matches=1",
+                r"shell: findstr pattern=\"\^\[\[:alnum:\]\]\*\$\" matches=5",
+                r"shell: findstr pattern=\"\^\[\[:punct:\]\]\{4\}\$\" matches=0",
+                r"shell: findstr pattern=\"\^a\{4\}\$\" matches=1",
+                r"shell: findstr pattern=\"\^a\{3,5\}\$\" matches=1",
+                r"shell: findstr pattern=\"\^z\{1,2\}\$\" matches=0",
+                r"shell: findstr pattern=\"a\{4\}\" matches=1",
+                r"shell: findstr pattern=\"Hello\" matches=6",
+                r"shell: findstr patterns=65 matches=7",
+                r"shell: batch if false 'echo POSIX-ALPHA-FAIL'",
+                r"shell: batch if false 'echo POSIX-DIGIT-FAIL'",
+                r"shell: batch if false 'echo POSIX-ALNUM-FAIL'",
+                r"shell: batch if false 'echo POSIX-PUNCT-FAIL'",
+                r"shell: batch if false 'echo QEXACT-FAIL'",
+                r"shell: batch if false 'echo QRANGE-FAIL'",
+                r"shell: batch if false 'echo QNOMATCH-FAIL'",
+                r"shell: batch if false 'echo C-LITERAL-FAIL'",
+                r"shell: batch if false 'echo V-INVERT-FAIL'",
+                r"shell: batch if false 'echo P65-FAIL'",
+                r"LOT17A-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot17a: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot17a.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot17a -> findstr classes POSIX [[:alpha:]]/[[:digit:]]/[[:alnum:]]/[[:punct:]], "
+          "quantificateurs {n}/{n,m}, /c: et /v, 65 motifs")
+
+
+def run_lot17b(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot17b")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot17b\n")
+        wait_for(log, r"shell: batch file /tmp/lot17b\.bat", 30, mark)
+        wait_for(log, r"LOT17B-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot17b\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch set BIG=4294967297",
+                r"shell: batch exec 'echo BIG=4294967297'",
+                r"shell: batch set SH=1099511627776",
+                r"shell: batch set MAX64=9223372036854775807",
+                r"shell: batch set MIN64=-9223372036854775808",
+                r"shell: batch set MUL64=1000000000000000000",
+                r"shell: batch set DIV=333333333333",
+                r"shell: batch set OCT=8",
+                r"shell: batch set OCT2=511",
+                r"shell: batch set NEGOCT=-8",
+                r"shell: batch set HEX=4294967295",
+                r"shell: batch set HEX64=9223372036854775807",
+                r"shell: batch set /a refused - bad expression",
+                r"shell: batch set /a refused - overflow",
+                r"shell: batch set /a refused - division by zero",
+                r"shell: batch if true 'echo BADOCT-OK'",
+                r"shell: batch if true 'echo OVF64-OK'",
+                r"shell: batch if true 'echo NEGOVF-OK'",
+                r"shell: batch if true 'echo LIT64-OK'",
+                r"shell: batch if true 'echo DIVZ-OK'",
+                r"shell: batch exec 'echo OVF= NEGOVF= BAD='",
+                r"LOT17B-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot17b: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot17b.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot17b -> set /a 64 bits (4294967296+1, 1<<40, INT64_MIN/MAX, "
+          "1000000000^2), octaux 010/0777/-010, hexa 64 bits, depassements refuses")
+
+
+def run_lot17c(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot17c")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot17c\n")
+        wait_for(log, r"shell: batch file /tmp/lot17c\.bat", 30, mark)
+        wait_for(log, r"shell: more pause page 1/3", 90, mark)
+        mon.type_fast(" ")
+        wait_for(log, r"shell: more pause page 2/3", 30, mark)
+        mon.key("pgup")
+        wait_for(log, r"shell: more scroll back line=1/40", 30, mark)
+        wait_for(log, r"shell: more pause page 1/3", 30, mark)
+        mon.key("up")
+        wait_for(log, r"shell: more at top", 30, mark)
+        mon.key("pgdn")
+        wait_for(log, r"shell: more pagedown", 30, mark)
+        wait_for(log, r"shell: more pause page 2/3", 30, mark)
+        mon.key("down")
+        time.sleep(0.6)
+        mon.type_fast(" \n") if False else None
+        for _ in range(3):
+            mon.type_fast(" ")
+            time.sleep(0.6)
+        wait_for(log, r"LOT17C-TERMINE", 60, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: more source=pipe",
+                r"shell: more lines=40 pages=3 rows=16",
+                r"shell: more page 1/3",
+                r"shell: more pause page 1/3",
+                r"shell: more page 2/3",
+                r"shell: more pause page 2/3",
+                r"shell: more scroll back line=1/40",
+                r"shell: more at top",
+                r"shell: more pagedown",
+                r"shell: more done pages=3",
+                r"LOT17C-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot17c: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot17c.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot17c -> more 40 lignes pages=3 rows=16, PageDown/PageUp/fleches, "
+          "defilement arriere reel jusqu'en haut (at top) puis reprise")
+
+
+def run_lot17d(iso, shot=None):
+    srv = _start_lot17_server()
+    try:
+        proc, mon, W, H, log = open_cmd(iso, "lot17d", real_rtc=True)
+        try:
+            mark = len(read_log(log))
+            mon.type_fast("bat lot17d\n")
+            wait_for(log, r"shell: batch file /tmp/lot17d\.bat", 30, mark)
+            wait_for(log, r"LOT17D-TERMINE", 300, mark)
+            text = read_log(log)[mark:]
+            for pat in (
+                    r"shell: curl url=http://10\.0\.2\.2:8080/uploadbig http=200 bytes=\d+ ok=1 secure=0 .* method=PUT resume=0 exit=0 .* upload=/tmp/l17d/big\.txt http2=0",
+                    r"shell: batch exec 'echo RCUP=0'",
+                    r"shell: findstr pattern=\"RECV:3025\" matches=1",
+                    r"shell: findstr pattern=\"TAIL:6789-0123456789\" matches=1",
+                    r"shell: findstr pattern=\"RANGE:none\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/uploadbig http=200 bytes=\d+ ok=1 secure=0 .* method=PUT resume=5 exit=0 .* upload=/tmp/l17d/big\.txt http2=0",
+                    r"shell: batch exec 'echo RCUR=0'",
+                    r"shell: findstr pattern=\"RECV:3020\" matches=1",
+                    r"shell: findstr pattern=\"RANGE:bytes 5-\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/file http=200 bytes=\d+ ok=1 secure=0 .* exit=0 .* proxy=10\.0\.2\.2:8888 http2=0",
+                    r"shell: batch exec 'echo RCP1=0'",
+                    r"shell: findstr pattern=\"PROXY-TARGET:http://10\.0\.2\.2:8080/file\" matches=1",
+                    r"shell: findstr pattern=\"PROXY-HOST:10\.0\.2\.2:8080\" matches=1",
+                    r"shell: curl url=http://10\.0\.2\.2:8080/status404 http=200 bytes=\d+ ok=1 secure=0 .* exit=0 .* proxy=10\.0\.2\.2:8888 http2=0",
+                    r"shell: batch exec 'echo RCP2=0'",
+                    r"shell: findstr pattern=\"PROXY-TARGET:http://10\.0\.2\.2:8080/status404\" matches=1",
+                    r"shell: curl refused - https proxy unsupported exit=1",
+                    r"shell: batch exec 'echo RCP3=1'",
+                    r"shell: curl http2 unsupported - using HTTP/1.1",
+                    r"shell: batch if false 'echo CURL-HTTP2-FALLBACK-FAIL'",
+                    r"shell: findstr pattern=\"file-body-lot16\" matches=1",
+                    r"LOT17D-TERMINE"):
+                if not re.search(pat, text):
+                    raise SystemExit("cmd-test lot17d: missing proof %r" % pat)
+            for wrong in (r"CURL-BIGUP-FAIL", r"CURL-BIGUP-LEN-FAIL", r"CURL-BIGUP-TAIL-FAIL",
+                          r"CURL-BIGUP-RANGE-FAIL", r"CURL-BIGRESUME-FAIL", r"CURL-BIGRESUME-LEN-FAIL",
+                          r"CURL-BIGRESUME-RANGE-FAIL", r"CURL-PROXY-ENV-FAIL",
+                          r"CURL-PROXY-ENV-TARGET-FAIL", r"CURL-PROXY-ENV-HOST-FAIL",
+                          r"CURL-PROXY-OPT-FAIL", r"CURL-PROXY-OPT-TARGET-FAIL",
+                          r"CURL-PROXY-HTTPS-WRONG", r"CURL-HTTP2-FALLBACK-FAIL"):
+                if re.search(r"shell: batch exec 'echo " + wrong + r"'", text):
+                    raise SystemExit("cmd-test lot17d: wrong branch ran: %s" % wrong)
+            time.sleep(0.4)
+            mon.shot("/tmp/wc-cmd-lot17d.png")
+            if shot:
+                mon.shot(shot)
+        finally:
+            qd._wc_close(proc, mon)
+    finally:
+        _stop_server(srv)
+    print("    ok: lot17d -> curl -T corps 3025 octets, -C 5 reprise 3020 octets, "
+          "proxy HTTP par HTTP_PROXY et --proxy (cible absolue), proxy HTTPS refuse, --http2 -> HTTP/1.1")
+
+
+def run_lot17e(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot17e")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot17e\n")
+        wait_for(log, r"shell: batch file /tmp/lot17e\.bat", 30, mark)
+        wait_for(log, r"LOT17E-TERMINE", 120, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot17e\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: batch if true 'echo FOR-SUB-TROIS-OK'",
+                r"shell: batch exec 'echo SUB2=un COUNT=1'",
+                r"shell: batch block lines 1, else 1 -> then",
+                r"shell: batch block lines 1, else 1 -> else",
+                r"shell: batch exec 'echo CALL-IN-IF-OK'",
+                r"shell: batch exec 'echo CALL-IN-ELSE-OK'",
+                r"shell: batch if true 'echo CALL-IF-ARGS-EMPTY-OK'",
+                r"shell: findstr pattern=\"cannot open\" matches=1",
+                r"shell: batch if false 'echo R2AND1-GT-FAIL'",
+                r"shell: findstr pattern=\"cannot open\" matches=2",
+                r"shell: batch if false 'echo R2AND1-APPEND-FAIL'",
+                r"shell: batch if false 'echo R2AND1-PIPE-FAIL'",
+                r"shell: batch if false 'echo R2AND1-INTERNAL-FAIL'",
+                r"shell: batch if false 'echo ORDER2-NOFILE-FAIL'",
+                r"shell: batch if false 'echo ORDER2-STDERR-IN-FILE-FAIL'",
+                r"shell: batch exec 'echo AVANT=a,b,c,d,e'",
+                r"shell: batch exec 'echo STAR=a b c d e'",
+                r"shell: batch shift args now %1=c n=2",
+                r"shell: batch exec 'echo APRES=c,d,e'",
+                r"shell: batch exec 'echo STAR2=c d e'",
+                r"shell: batch shift args now %1=d n=1",
+                r"shell: batch exec 'echo APRES2=d,e'",
+                r"LOT17E-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot17e: missing proof %r" % pat)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot17e.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot17e -> call :label dans for /f et blocs if/else, 2>&1 sur > >> | et "
+          "commande interne, 2>&1 > fichier laisse stderr hors fichier, shift /2 et shift")
+
+
+def run_lot17f(iso, shot=None):
+    proc, mon, W, H, log = open_cmd(iso, "lot17f")
+    try:
+        mark = len(read_log(log))
+        mon.type_fast("bat lot17f\n")
+        wait_for(log, r"shell: batch file /tmp/lot17f\.bat", 30, mark)
+        wait_for(log, r"LOT17F-TERMINE", 240, mark)
+        wait_for(log, r"shell: batch ran \d+ commands from /tmp/lot17f\.bat", 30, mark)
+        text = read_log(log)[mark:]
+        for pat in (
+                r"shell: cmdcmdline C:\\Windows\\system32\\cmd\.exe /c C:\\tmp\\lot17f\.bat",
+                r"shell: batch if false 'echo CMDCMD-WRONG'",
+                r"shell: findstr pattern=\"C:\\Windows\\system32\\cmd\.exe /c C:\\tmp\\lot17f\.bat\" matches=1",
+                r"shell: batch setx WCL17=bonjour",
+                r"shell: batch if false 'echo SETX-USER-FAIL'",
+                r"shell: batch exec 'echo WCL17=bonjour'",
+                r"shell: batch setx PATH=C:\\outils",
+                r"shell: setx PATH propagated sys\+user",
+                r"shell: batch exec 'echo PATH=C:\\Windows\\system32;C:\\Windows;C:\\outils'",
+                r"shell: tar -cjf /tmp/l17f/a\.tar\.bz2 -C /tmp/l17f src",
+                r"shell: batch if false 'echo TAR-BZ2-CREATE-FAIL'",
+                r"shell: tar -cJf /tmp/l17f/a\.tar\.xz -C /tmp/l17f src",
+                r"shell: batch if false 'echo TAR-XZ-CREATE-FAIL'",
+                r"shell: findstr pattern=\"src/a\.txt\" matches=1",
+                r"shell: batch if false 'echo TAR-BZ2-LIST-MISS-FAIL'",
+                r"shell: findstr pattern=\"src/b\.txt\" matches=1",
+                r"shell: batch if false 'echo TAR-XZ-LIST-MISS-FAIL'",
+                r"shell: batch if false 'echo TAR-BZ2-EXTRACT-FAIL'",
+                r"shell: comp a=tmp/l17f/src/a\.txt b=tmp/l17f/outb/src/a\.txt identical=1",
+                r"shell: batch if false 'echo TAR-BZ2-COMP-FAIL'",
+                r"shell: batch if false 'echo TAR-XZ-EXTRACT-FAIL'",
+                r"shell: comp a=tmp/l17f/src/b\.txt b=tmp/l17f/outx/src/b\.txt identical=1",
+                r"shell: batch if false 'echo TAR-XZ-COMP-FAIL'",
+                r"shell: ping6 real host=::1 icmp6-real=1 loopback=1 count=2 received=2",
+                r"shell: batch if false 'echo PING6-LOOP-FAIL'",
+                r"shell: ping6 real host=fec0::2 icmp6-real=1 loopback=0 count=1 received=1",
+                r"shell: batch if false 'echo PING6-FEC0-FAIL'",
+                r"LOT17F-TERMINE"):
+            if not re.search(pat, text):
+                raise SystemExit("cmd-test lot17f: missing proof %r" % pat)
+        for wrong in (r"CMDCMD-WRONG", r"SETX-USER-FAIL", r"SETX-PATH-FAIL",
+                      r"TAR-BZ2-CREATE-FAIL", r"TAR-XZ-CREATE-FAIL", r"TAR-BZ2-LIST-FAIL",
+                      r"TAR-BZ2-LIST-MISS-FAIL", r"TAR-XZ-LIST-FAIL", r"TAR-XZ-LIST-MISS-FAIL",
+                      r"TAR-BZ2-EXTRACT-FAIL", r"TAR-BZ2-COMP-FAIL", r"TAR-XZ-EXTRACT-FAIL",
+                      r"TAR-XZ-COMP-FAIL", r"PING6-LOOP-FAIL", r"PING6-FEC0-FAIL"):
+            if re.search(r"shell: batch exec 'echo " + wrong + r"'", text):
+                raise SystemExit("cmd-test lot17f: wrong branch ran: %s" % wrong)
+        time.sleep(0.4)
+        mon.shot("/tmp/wc-cmd-lot17f.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        qd._wc_close(proc, mon)
+    print("    ok: lot17f -> %cmdcmdline% = cmd.exe /c C:\\tmp\\lot17f.bat, setx + PATH "
+          "propages sys+user, tar bzip2/xz cree/liste/extrait, ping6 ::1 et fec0::2 reels")
+
+
 SCENARIOS = {
     "lot1": run_lot1,
     "lot2": run_lot2,
@@ -1804,6 +2151,12 @@ SCENARIOS = {
     "lot16c": run_lot16c,
     "lot16d": run_lot16d,
     "lot16e": run_lot16e,
+    "lot17a": run_lot17a,
+    "lot17b": run_lot17b,
+    "lot17c": run_lot17c,
+    "lot17d": run_lot17d,
+    "lot17e": run_lot17e,
+    "lot17f": run_lot17f,
 }
 
 

@@ -552,8 +552,13 @@ build/gzip: build/gzip.o build/miniz_wc.o linkers/user.ld
 	$(CC) $(ULDFLAGS) -o $@ build/gzip.o build/miniz_wc.o
 
 # tar -z (lot 14) reutilise le moteur gzip/miniz de /bin/gzip.
-build/tar: build/tar.o build/miniz_wc.o linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/tar.o build/miniz_wc.o
+build/tar: build/tar.o build/miniz_wc.o build/bz2_wc.o linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/tar.o build/miniz_wc.o build/bz2_wc.o
+
+# libbzip2 1.0.8 (lot 17) : vendor/bzip2/ inclus par bz2_wc.c.
+build/bz2_wc.o: src/user/bz2_wc.c src/user/bz2_wc.h vendor/bzip2/bzlib.h vendor/bzip2/bzlib_private.h $(USER_HDRS)
+	@mkdir -p build
+	$(CC) $(UCFLAGS) -c $< -o $@
 
 # Host test for the gzip/DEFLATE engine (/bin/gzip, /bin/gunzip, 0.1.547 ;
 # moteur miniz depuis 0.1.648).
@@ -568,13 +573,14 @@ build/tar_host_test: tests/cxx/tar_test.c src/user/tar_core.h
 
 # Real /bin/tar host binary (tar.c + gzip/miniz, 0.1.665) for the -z
 # round-trip script tests/host/tar_tests.sh.
-build/tar_host_bin: src/user/tar.c src/user/tar_core.h src/user/gzip_core.h src/user/uregex.h src/user/locale_utf8.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
+build/tar_host_bin: src/user/tar.c src/user/tar_core.h src/user/gzip_core.h src/user/xz_core.h src/user/xz_config.h src/user/bz2_wc.c src/user/bz2_wc.h src/user/uregex.h src/user/locale_utf8.h src/user/miniz_wc.c src/user/miniz_wc.h vendor/miniz/miniz.c vendor/miniz/miniz.h vendor/xz-embedded/xz_dec_stream.c vendor/xz-embedded/xz_dec_lzma2.c vendor/xz-embedded/xz_dec_bcj.c vendor/xz-embedded/xz_crc32.c vendor/xz-embedded/xz_crc64.c vendor/xz-embedded/xz_sha256.c vendor/bzip2/bzlib.c vendor/bzip2/compress.c vendor/bzip2/decompress.c vendor/bzip2/blocksort.c vendor/bzip2/huffman.c vendor/bzip2/randtable.c vendor/bzip2/crctable.c tests/host/wc_host.c tests/host/sh_host.c $(USER_HDRS)
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/wc_host.c -o build/wc_host.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -Isrc/kernel/include -Isrc/user -Isrc -c tests/host/sh_host.c -o build/sh_host_main.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -DWC_HOST -D_start=wc_sh_start -Isrc/kernel/include -Isrc/user -Isrc -c src/user/tar.c -o build/tar_host.o
 	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -fno-builtin -iquote src/kernel/include -Isrc/user -c src/user/miniz_wc.c -o build/miniz_wc_host.o
-	$(CC) -o $@ build/tar_host.o build/miniz_wc_host.o build/wc_host.o build/sh_host_main.o
+	$(CC) -std=gnu11 -O2 -Wall -Wextra -Werror -c src/user/bz2_wc.c -o build/bz2_wc_host.o
+	$(CC) -o $@ build/tar_host.o build/miniz_wc_host.o build/bz2_wc_host.o build/wc_host.o build/sh_host_main.o
 
 # Host binaries for cp/mv/install (0.1.699): timestamp restoration tests
 # in tests/host/utimes_tests.sh.

@@ -77,20 +77,115 @@ mkdir -p "$TMP/outp2"
 "$TAR" -czf - sub/inner.txt | "$TAR" -xzf - -C "$TMP/outp2"
 chk pipe_extract "$(cat "$TMP/outp2/sub/inner.txt" 2>/dev/null)" "inner"
 
-# --- corrupt gzip and unsupported compressors are refused cleanly ---
+# --- corrupt gzip and compressed streams are refused cleanly ---
 printf '\037\213\010\000garbage-not-deflate' > "$TMP/bad.tgz"
 "$TAR" -tzf "$TMP/bad.tgz" >/dev/null 2>&1
 chk corrupt_gz_fails "$?" "2"
 "$TAR" -xf "$TMP/bad.tgz" -C "$TMP" >/dev/null 2>&1
 chk corrupt_gz_x_fails "$?" "2"
-msg=$("$TAR" -cjf "$TMP/x.tbz" note.txt 2>&1)
-chk bzip_create_rc "$?" "2"
-chk bzip_create_msg "$(printf '%s' "$msg" | grep -ci 'bzip2')" "1"
+
+# --- bzip2 (lot 17): creation -cjf/--bzip2, listing -tjf, extraction -xjf,
+#     auto-detection from magic "BZh", real streams made by Python bz2 ---
+"$TAR" -cjf "$TMP/a.tbz" note.txt bin.dat sub link
+chk bzip_create_rc "$?" "0"
+chk bzip_magic "$(od -An -tc -N3 "$TMP/a.tbz" | tr -d ' ')" "BZh"
+python3 - "$TMP/a.tbz" "$TMP/a.tbz.tar" <<'PY'
+import bz2, sys
+open(sys.argv[2], "wb").write(bz2.decompress(open(sys.argv[1], "rb").read()))
+PY
+chk bzip_python_valid "$?" "0"
+out=$("$TAR" -tf "$TMP/a.tbz.tar" | tr '\n' ',')
+chk bzip_tar_members "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+out=$("$TAR" -tjf "$TMP/a.tbz" | tr '\n' ',')
+chk bzip_list_j "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+out=$("$TAR" -tf "$TMP/a.tbz" | tr '\n' ',')
+chk bzip_list_auto "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+out=$("$TAR" --bzip2 -tf "$TMP/a.tbz" | tr '\n' ',')
+chk bzip_long_opt "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+mkdir -p "$TMP/outbz"
+"$TAR" -xjf "$TMP/a.tbz" -C "$TMP/outbz"
+chk bzip_extract_rc "$?" "0"
+chk bzip_extract_bin "$(cmp -s "$TMP/outbz/bin.dat" "$SRC/bin.dat"; echo $?)" "0"
+chk bzip_extract_text "$(cat "$TMP/outbz/note.txt" | tr '\n' '|')" "hello tar gzip|line two|"
+mkdir -p "$TMP/outbz2"
+"$TAR" -xf "$TMP/a.tbz" -C "$TMP/outbz2"
+chk bzip_extract_auto "$(cat "$TMP/outbz2/sub/inner.txt")" "inner"
+python3 - "$TMP/ref.tbz" "$TMP/p.tar" <<'PY'
+import bz2, sys
+open(sys.argv[1], "wb").write(bz2.compress(open(sys.argv[2], "rb").read(), 9))
+PY
+out=$("$TAR" -tf "$TMP/ref.tbz" | tr '\n' ',')
+chk bzip_ref_list "$out" "note.txt,bin.dat,"
+mkdir -p "$TMP/outbz3"
+"$TAR" -xjf "$TMP/ref.tbz" -C "$TMP/outbz3"
+chk bzip_ref_extract "$(cmp -s "$TMP/outbz3/bin.dat" "$SRC/bin.dat"; echo $?)" "0"
+out=$("$TAR" -cjf - note.txt | "$TAR" -tf - | tr '\n' ',')
+chk bzip_pipe_auto "$out" "note.txt,"
+out=$("$TAR" -cjf - note.txt | "$TAR" -tjf - | tr '\n' ',')
+chk bzip_pipe_j "$out" "note.txt,"
 msg=$("$TAR" -tjf "$TMP/a.tgz" 2>&1)
-chk bzip_list_rc "$?" "2"
-chk bzip_list_msg "$(printf '%s' "$msg" | grep -ci 'bzip2')" "1"
-"$TAR" -cJf "$TMP/x.xz" note.txt >/dev/null 2>&1
-chk xz_refused "$?" "2"
+chk bzip_wrong_opt_rc "$?" "2"
+chk bzip_wrong_opt_msg "$(printf '%s' "$msg" | grep -ci 'bzip2')" "1"
+printf 'BZh9garbage-not-bzip2' > "$TMP/bad.tbz"
+"$TAR" -tjf "$TMP/bad.tbz" >/dev/null 2>&1
+chk corrupt_bzip_fails "$?" "2"
+"$TAR" -xf "$TMP/bad.tbz" -C "$TMP" >/dev/null 2>&1
+chk corrupt_bzip_x_fails "$?" "2"
+"$TAR" -czjf "$TMP/conflict.tgz" note.txt >/dev/null 2>&1
+chk conflict_zj "$?" "2"
+
+# --- xz (lot 17): creation -cJf/--xz/--lzma2 (valid .xz, LZMA2 chunks
+#     uncompressed), listing -tJf, extraction -xJf, auto-detection from the
+#     magic, real LZMA-compressed streams made by Python lzma ---
+"$TAR" -cJf "$TMP/a.txz" note.txt bin.dat sub link
+chk xz_create_rc "$?" "0"
+chk xz_magic "$(od -An -tx1 -N6 "$TMP/a.txz" | tr -d ' \n')" "fd377a585a00"
+python3 - "$TMP/a.txz" "$TMP/a.txz.tar" <<'PY'
+import lzma, sys
+open(sys.argv[2], "wb").write(lzma.decompress(open(sys.argv[1], "rb").read()))
+PY
+chk xz_python_valid "$?" "0"
+out=$("$TAR" -tf "$TMP/a.txz.tar" | tr '\n' ',')
+chk xz_tar_members "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+out=$("$TAR" -tJf "$TMP/a.txz" | tr '\n' ',')
+chk xz_list_J "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+out=$("$TAR" -tf "$TMP/a.txz" | tr '\n' ',')
+chk xz_list_auto "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+out=$("$TAR" --xz -tf "$TMP/a.txz" | tr '\n' ',')
+chk xz_long_opt "$out" "note.txt,bin.dat,sub/,sub/inner.txt,link,"
+mkdir -p "$TMP/outxz"
+"$TAR" -xJf "$TMP/a.txz" -C "$TMP/outxz"
+chk xz_extract_rc "$?" "0"
+chk xz_extract_bin "$(cmp -s "$TMP/outxz/bin.dat" "$SRC/bin.dat"; echo $?)" "0"
+chk xz_extract_text "$(cat "$TMP/outxz/note.txt" | tr '\n' '|')" "hello tar gzip|line two|"
+python3 - "$TMP/ref.txz" "$TMP/p.tar" <<'PY'
+import lzma, sys
+open(sys.argv[1], "wb").write(lzma.compress(open(sys.argv[2], "rb").read(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6))
+PY
+out=$("$TAR" -tf "$TMP/ref.txz" | tr '\n' ',')
+chk xz_ref_list "$out" "note.txt,bin.dat,"
+out=$("$TAR" -tJf "$TMP/ref.txz" | tr '\n' ',')
+chk xz_ref_list_J "$out" "note.txt,bin.dat,"
+mkdir -p "$TMP/outxz2"
+"$TAR" -xf "$TMP/ref.txz" -C "$TMP/outxz2"
+chk xz_ref_extract "$(cmp -s "$TMP/outxz2/bin.dat" "$SRC/bin.dat"; echo $?)" "0"
+out=$("$TAR" -cJf - note.txt | "$TAR" -tf - | tr '\n' ',')
+chk xz_pipe_auto "$out" "note.txt,"
+out=$("$TAR" -cJf - note.txt | "$TAR" -tJf - | tr '\n' ',')
+chk xz_pipe_J "$out" "note.txt,"
+printf '\3757zXZ\000garbage' > "$TMP/bad.txz"
+"$TAR" -tJf "$TMP/bad.txz" >/dev/null 2>&1
+chk corrupt_xz_fails "$?" "2"
+"$TAR" -xf "$TMP/bad.txz" -C "$TMP" >/dev/null 2>&1
+chk corrupt_xz_x_fails "$?" "2"
+"$TAR" -cJzf "$TMP/conflict2.tgz" note.txt >/dev/null 2>&1
+chk conflict_Jz "$?" "2"
+if command -v xz >/dev/null 2>&1; then
+    xz -t "$TMP/a.txz"
+    chk xz_gnu_tool "$?" "0"
+    bzip2 -t "$TMP/a.tbz" 2>/dev/null
+    chk bzip_gnu_tool "$?" "0"
+fi
 
 # --- mtime restoration (0.1.699): tar -x restores the exact date with
 #     utimensat, -m/--touch keeps the extraction time, -p restores the exact

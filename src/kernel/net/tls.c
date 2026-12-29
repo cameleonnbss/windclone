@@ -55,7 +55,7 @@ static int      tls_stream_chunked = 0;
 static char     url[2048];
 static char     dest[64];
 static char     host[64];
-static char     post_body[2048];
+static char     post_body[4096];
 static int      post_len;
 static uint64_t range_lo, range_hi;
 static char     req_method[8];
@@ -622,7 +622,7 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     http_store_set_resume(resume_mode ? range_start : 0);
     post_len = 0;
     if (post != 0 && plen > 0) {
-        if (plen > 2048) plen = 2048;
+        if (plen > (int)sizeof post_body) plen = (int)sizeof post_body;
         for (int i = 0; i < plen; i++) post_body[i] = post[i];
         post_len = plen;
     }
@@ -852,7 +852,7 @@ int tls_visit(void)
             cert_valid = 1;
 
         if ((st & BR_SSL_SENDAPP) && !get_sent) {
-            uint8_t req[2560];
+            uint8_t req[4608];
             int rlen = build_request(req, (int)sizeof req);
             for (int off = 0; off < rlen; ) {
                 size_t cap = 0;

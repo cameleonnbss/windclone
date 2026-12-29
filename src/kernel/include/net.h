@@ -124,6 +124,9 @@ void net_status_info(struct wc_net_status *out);
  * RTT bounds in milliseconds, the reply TTL and whether the target was the
  * kernel loopback (127.0.0.1).  Returns 0 on success, -1 bad address, -2 no
  * lease/network not ready, -3 transmit refused. */
+/* Lot 17 : proxy HTTP (http://hote:port) utilise par la requete suivante. */
+void net_set_proxy(const char *host, int port);
+void net_clear_proxy(void);
 int net_ping_ip(const char *ip, int count, int timeout_ms, int size, int ttl,
                 int *sent_out, int *recv_out, int *rtt_min, int *rtt_max,
                 int *reply_ttl, int *is_loopback);

@@ -535,3 +535,86 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
 - `curl` : corps d'envoi plafonné à 2048 octets, reprise d'envoi par offset
   explicite seulement (pas de `-C -` avec `-T`), `--max-time` en secondes
   entières, TLS 1.2 BearSSL uniquement.
+
+
+## Lot 17 — cmd.exe/batch : findstr POSIX/{n}/{n,m}/>64 motifs, more arrière, set /a 64 bits/octal, curl corps long/proxy, call dans for/if, setx/%cmdcmdline%/2>&1/shift, tar bzip2/xz, ping IPv6 (0.1.752)
+
+- `findstr /r` : classes POSIX `[[:alpha:]]`, `[[:digit:]]`, `[[:alnum:]]`,
+  `[[:punct:]]` (et les autres classes usuelles), quantificateurs `{n}` et
+  `{n,m}` (répétitions bornées à 127), jusqu'à 128 motifs (`shell: findstr
+  patterns=K matches=N`) lus par `cmd_findstr_raw` sans la limite de 16 mots
+  du tokeniser général ; `/c:` reste littéral (même avec `/r`), `/v` inverse,
+  `/s` et les motifs multiples inchangés. `BAT_LINE_MAX` passe à 256 octets.
+- `more` : pagination sur la hauteur réelle (`rows = term.grid_rows - 1`, 16
+  lignes sur la fenêtre 17x62), touches fléchées/PageUp/PageDown décodées
+  (séquences CSI `ESC [ A/B` et `ESC [ 5~/6~`) : PageUp et flèche haut
+  réaffichent la page précédente (`shell: more scroll back line=K/N`,
+  `shell: more at top` en haut), PageDown (`shell: more pagedown`), flèche bas
+  et Entrée avancent ; Espace/PageDown page suivante, Q quitte. Le script
+  `lot17c.bat` fait 40 lignes sur 3 pages avec retour arrière réel.
+- `set /a` : évaluateur 64 bits signés (`src/kernel/ui/desktop/shell_seta17.inc`),
+  littéraux octaux `0...` (`010` = 8, `-010` = -8, chiffre 8/9 refusé),
+  hexadécimal 64 bits (`0xFFFFFFFF`, `0x7FFFFFFFFFFFFFFF`), décimal
+  `INT64_MIN`..`INT64_MAX`. Dépassement en `+`, `-`, `*`, négation,
+  `INT64_MIN/-1` ou littéral hors plage : message `SET /A: DEPASSEMENT 64
+  BITS.`, journal `shell: <qui> set /a refused - overflow`, errorlevel 1 sans
+  modifier la variable ; division/modulo par zéro et expression invalide
+  inchangés. Les décalages restent 64 bits (compteur `& 63`).
+- `curl` : corps d'envoi jusqu'à 4095 octets (tampons `form`, `upbuf`,
+  `post_body`, `req_post` portés à 4096, file TCP `TX_MAX` à 8192), `-T`
+  PUT jusqu'à 3025 octets testés et `-C 5` qui reprend à l'octet 5
+  (`Content-Range: bytes 5-...`, 3020 octets envoyés). Proxy HTTP :
+  `--proxy URL`/`-x URL` ou variables `HTTP_PROXY`/`ALL_PROXY` ; la requête est
+  envoyée au proxy avec une ligne absolue `GET http://hote:port/chemin` et un
+  en-tête `Host` d'origine (`hote:port` hors port 80), journal
+  `proxy=hote:port`. Proxy HTTPS (`CONNECT`) refusé explicitement (errorlevel
+  1, `shell: curl refused - https proxy unsupported exit=1`). `--http2` est
+  reconnu mais non pris en charge par le client HTTP/1.1 embarqué : message
+  `CURL: HTTP/2 NON PRIS EN CHARGE (HTTP/1.1).`, journal
+  `shell: curl http2 unsupported - using HTTP/1.1`, puis requête HTTP/1.1
+  normale ; journal `http2=0`.
+- `call :label` : autorisé dans un corps `for /f` et dans les blocs `if`/
+  `else`, par exécution en ligne du texte du label (`shell: batch call :LABEL
+  -> line N inline`, `bat_call_label_inline`) sans quitter le script courant.
+- `setx` et `%cmdcmdline%` : `%cmdcmdline%` vaut
+  `C:\Windows\system32\cmd.exe` au démarrage, et
+  `C:\Windows\system32\cmd.exe /c C:\chemin\script.bat` pendant un script
+  (`shell: cmdcmdline ...`), restauré après. `setx PATH=valeur` propage
+  immédiatement la valeur utilisateur en fin de PATH système (ou du PATH
+  système par défaut `C:\Windows\system32;C:\Windows`) :
+  `shell: setx PATH propagated sys+user` ; au démarrage, les PATH système et
+  utilisateur persistés sont combinés (`shell: path user propagated sys+user`).
+- Redirections `2>&1` : vérifiées avec `> fichier 2>&1`, `>> fichier 2>&1`,
+  `2>&1 | prog` et sur une commande interne ; `shift /n` décale `%1..%9` et
+  `%*` de n rangs (`shell: batch shift args now %1=... n=N`), `shift /2` et
+  `shift` testés.
+- `tar` : bzip2 (`-j`/`--bzip2`, `-xjf`, `-tjf`) et xz (`-J`/`--xz`/`--lzma2`,
+  `-xJf`, `-tJf`) réels en création, listage et extraction, avec auto-détection
+  des magics BZh et xz pour `-xf`/`-tf` ; `-xf`/`-tf` gzip inchangés. La
+  création xz produit un flux LZMA2 valide à tranches non compressées (pas de
+  gain de taille, décodage complet par xz-embedded).
+- `ping -6` : IPv6 réel (`src/kernel/net/icmp6.c`) : `::1` en boucle locale
+  noyau (`shell: ping6 real host=::1 icmp6-real=1 loopback=1 ...`), adresses
+  on-link résolues par NDP (NS/NA, multicast 33:33) puis écho ICMPv6 réel avec
+  somme de contrôle pseudo-en-tête (`shell: ping6 real host=fec0::2
+  icmp6-real=1 loopback=0 ... received=1`). Les IPv4 et le refus des noms non
+  résolus restent inchangés.
+- Preuves : scripts `rootfs/tmp/lot17a.bat` à `lot17f.bat`, scénarios QEMU
+  `lot17a` à `lot17f` verts sur l'ISO 0.1.752, captures
+  `captures/cmd-lot17a.png` à `captures/cmd-lot17f.png` et journaux
+  `captures/cmd-lot17*.log`. `lot13a.bat`, `lot15a.bat`, `lot16c.bat` adaptés
+  à la sémantique 64 bits / IPv6 / tar bzip2-xz, et scénarios existants
+  `lot1` à `lot16e` rejoués sans régression.
+
+### Limites restantes du lot 17
+
+- `set /a` : opérateurs logiques binaires et `%VAR%` restent ceux du lot 16 ;
+  pas de débordement de décalage (compteur `& 63`).
+- `curl` : HTTP/2 non supporté (HTTP/1.1 seulement), proxy HTTPS CONNECT non
+  supporté, corps d'envoi plafonné à 4095 octets par les tampons noyau ;
+  `Host` n'ajoute le port que hors port 80.
+- `more` : pas de recherche dans le fichier.
+- `tar` : la création xz n'utilise pas de compresseur LZMA2 (tranches non
+  compressées valides) ; bzip2 compresse réellement.
+- `ping -6` : pas de NDP hors lien, pas de résolution DNS IPv6 ni de zone
+  `%iface`.

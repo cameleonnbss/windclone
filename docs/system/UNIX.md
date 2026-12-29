@@ -718,9 +718,19 @@ New Unix tools added by the Unix base:
   depuis 0.1.665 (issue #111) : `-t`/`-x` reconnaissent le magic gzip
   (`1f 8b`) sans `-z` sur un fichier comme sur stdin (un stdin non gzip est
   recopie dans `/tmp/.tar-in.tmp` puis relu), un flux gzip corrompu ou trop
-  gros (1 Mio compresse, 1.25 Mio decompresse) echoue avec le code 2, et
-  `-j`/`-J` sont refuses avec un message clair (`WindClone has no bzip2 or xz
-  engine`, code 2) car le projet n'a ni moteur bzip2 ni moteur xz. Extraction :
+  gros (1 Mio compresse, 1.25 Mio decompresse) echoue avec le code 2.
+  Depuis le lot 17 (0.1.752) : `-j`/`--bzip2` et `-J`/`--xz`/`--lzma2`
+  compressent et decompressent reellement ; `-t`/`-x` detectent aussi sans
+  option les magics bzip2 (`BZh`) et xz (`FD 37 7A 58 5A 00`). bzip2 utilise
+  libbzip2 1.0.8 (BSD-style, `vendor/bzip2/`, adapte sans libc dans
+  `src/user/bz2_wc.c`, arene statique de 7 Mio ; blocs de 100 Kio a la
+  creation, blocs jusqu'a 900 Kio acceptes a la lecture). xz lit avec
+  xz-embedded (0BSD, `vendor/xz-embedded/`, LZMA2 + BCJ + CRC32/CRC64/SHA-256,
+  mode simple appel dans `src/user/xz_core.h`) et cree un flux `.xz` valide
+  (CRC64, un bloc LZMA2 en tranches non compressees de 64 Kio au plus :
+  lisible par GNU xz, Python lzma et xz-embedded, sans gain de taille) ; les
+  trois formats partagent les memes tampons (1 Mio compresse, 1.25 Mio
+  decompresse). Extraction :
   uid/gid restaures au mieux par `wc_chown` (root reussit, un appelant non
   privilegie garde son proprietaire). Depuis 0.1.699, l'extraction restaure
   la date de modification (et l'acces) avec `wc_utimensat` : les dates des
@@ -827,7 +837,9 @@ New Unix tools added by the Unix base:
   - les chemins internes montent jusqu'a 512 octets (`TAR_PATH_MAX`) et
     l'extraction cree les repertoires parents avec `tar_mkdirs`, sans la
     limite de 256 octets de `ut_mkdir_p`.
-  Limites restantes : pas de bzip2/xz, pas de restauration uid/gid des
+  Limites restantes : la creation xz n'est pas compressee (LZMA2 non
+  compresse, gain nul) et bzip2 cree en blocs de 100 Kio (pas de -1..-9
+  selectif) ; pas de restauration uid/gid des
   repertoires par
   descripteur (chemin seul), les 32 entrees de la table de liens du VFS
   bornent le nombre de liens durs d'un systeme de fichiers,
@@ -845,7 +857,9 @@ New Unix tools added by the Unix base:
   Preuve hote reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
   `tests/host/tar_tests.sh` (aller-retour texte + binaire 0..255, repertoire,
   lien symbolique, mode, `-czf`/`-tzf`/`-xzf`, auto-detection, tubes `-f -`,
-  gzip corrompu refuse, `-j` refuse, date exacte restauree, `-m`/`--touch`,
+  gzip corrompu refuse, bzip2/xz creation, lecture, extraction, magics
+  auto-detectes, flux reels Python `bz2`/`lzma` et options longues, date
+  exacte restauree, `-m`/`--touch`,
   `-p` et umask, liens durs type `1` avec inode partage, `--exclude` etendu,
   ordre trie, `--exclude-from`/`-X`, `--exclude-backups`/`--exclude-vcs`,
   `--owner`/`--group`/`--numeric-owner`, `-T` fichier et stdin, `-C` a

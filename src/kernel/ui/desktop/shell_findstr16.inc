@@ -1,23 +1,27 @@
-/* WindClone — FINDSTR, lot 16 : /r complet, /c:, plusieurs motifs, /v, /s.
+/* WindClone — FINDSTR, lot 16 et 17 : /r complet, classes POSIX, quantificateurs
+ * etendus, /c:, plusieurs motifs, /v, /s.
  *
  * Inclus par shell.c a la place de l'ancien FINDSTR. Le moteur d'expressions
  * regulieres est un petit automate a retour arriere : alternative `|`, groupes
- * `()`, classes `[a-z]` / `[^...]`, ancrages `^` `$`, quantificateurs `* + ?
- * {n,m}` et echappement `\`. Chaque motif est une sous-chaine (le debut du
- * texte peut suivre), comme findstr. Un motif /c: reste litteral. Les motifs
- * passent en OR ; /v inverse le resultat. /s parcourt un dossier ou un motif
- * de fichiers avec `*` et `?`.
+ * `()`, classes `[a-z]` / `[^...]` et classes POSIX `[[:alpha:]]`, ancrages
+ * `^` `$`, quantificateurs `* + ? {n,m}` et echappement `\`. Chaque motif est
+ * une sous-chaine (le debut du texte peut suivre), comme findstr. Un motif /c:
+ * reste litteral. Les motifs passent en OR ; /v inverse le resultat. /s
+ * parcourt un dossier ou un motif de fichiers avec `*` et `?`.
  *
+ * Lot 17 : classes POSIX (alpha, alnum, digit, xdigit, upper, lower, space,
+ * blank, punct, print, graph, cntrl), jusqu'a 64 motifs, repartition des
+ * repetitions jusqu'a 128 (au-dela, la longueur de la ligne borne).
  * SPDX-License-Identifier: MIT
  */
 static int for_wild_match(const char *pat, const char *s);
 
-#define FS_MAX_PATS 8
-#define FS_MAX_ENDS 64
-#define FS_MAX_FILES 8
+#define FS_MAX_PATS 128
+#define FS_MAX_ENDS 128
+#define FS_MAX_FILES 16
 #define FS_LINE_OUT 250
 
-struct fs_pat { char s[128]; int len; int literal; };
+struct fs_pat { char s[256]; int len; int literal; };
 
 static int findstr_fold(int c)
 {
@@ -33,14 +37,61 @@ static int fs_add_end(int *arr, int n, int max, int v)
     return n;
 }
 
+static int fs_isalpha(int c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+static int fs_isdigit(int c) { return c >= '0' && c <= '9'; }
+static int fs_isxdigit(int c) { return fs_isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+/* Nom de classe POSIX entre p[i]=='[' (p[i+1]==':') et ":]" ; rend la longueur
+ * totale (avec les crochets de la classe) ou 0 si ce n'est pas une classe. */
+static int fs_posix_len(const char *p, int pl)
+{
+    if (pl < 4 || p[0] != '[' || p[1] != ':') return 0;
+    for (int i = 2; i + 1 < pl; i++) {
+        if (p[i] == ':' && p[i + 1] == ']') return i + 2;
+    }
+    return 0;
+}
+
+static int fs_posix_match(int cc, const char *name, int nl, int icase)
+{
+    char nm[16];
+    int n = 0;
+    for (int i = 0; i < nl && n < 15; i++) nm[n++] = (char)findstr_fold((unsigned char)name[i]);
+    nm[n] = '\0';
+    int a = icase ? findstr_fold(cc) : cc;
+#define FS_NM(s) (n == (int)sizeof(s) - 1 && nm[0] == (s)[0] && \
+                  (n < 2 || nm[1] == (s)[1]) && (n < 3 || nm[2] == (s)[2]) && \
+                  (n < 4 || nm[3] == (s)[3]) && (n < 5 || nm[4] == (s)[4]) && \
+                  (n < 6 || nm[5] == (s)[5]) && (n < 7 || nm[6] == (s)[6]) && \
+                  (n < 8 || nm[7] == (s)[7]))
+    if (FS_NM("alpha")) return fs_isalpha(a);
+    if (FS_NM("alnum")) return fs_isalpha(a) || fs_isdigit(a);
+    if (FS_NM("digit")) return fs_isdigit(a);
+    if (FS_NM("xdigit")) return fs_isxdigit(a);
+    if (FS_NM("lower")) return icase ? fs_isalpha(a) : (a >= 'a' && a <= 'z');
+    if (FS_NM("upper")) return icase ? fs_isalpha(a) : (a >= 'A' && a <= 'Z');
+    if (FS_NM("space")) return a == ' ' || a == '\t' || a == '\n' || a == '\v' || a == '\f' || a == '\r';
+    if (FS_NM("blank")) return a == ' ' || a == '\t';
+    if (FS_NM("punct")) return a >= 33 && a <= 126 && !fs_isalpha(a) && !fs_isdigit(a);
+    if (FS_NM("graph")) return a >= 33 && a <= 126;
+    if (FS_NM("print")) return a >= 32 && a <= 126;
+    if (FS_NM("cntrl")) return (cc >= 0 && cc < 32) || cc == 127;
+#undef FS_NM
+    return 0;
+}
+
 static int fs_class_len(const char *p, int pl)
 {
     int i = 1;
     if (i < pl && p[i] == '^') i++;
     if (i < pl && p[i] == ']') i++;
     while (i < pl && p[i] != ']') {
-        if (p[i] == '\\' && i + 1 < pl) i += 2;
-        else i++;
+        if (p[i] == '\\' && i + 1 < pl) { i += 2; continue; }
+        if (p[i] == '[' && p[i + 1] == ':') {
+            int cl = fs_posix_len(p + i, pl - i);
+            if (cl > 0) { i += cl; continue; }
+        }
+        i++;
     }
     return i < pl ? i + 1 : pl;
 }
@@ -51,6 +102,14 @@ static int fs_class_match(int c, const char *p, int pl, int icase)
     if (i < pl - 1 && p[i] == '^') { neg = 1; i++; }
     int cc = icase ? findstr_fold(c) : c;
     while (i < pl - 1) {
+        if (p[i] == '[' && p[i + 1] == ':') {
+            int cl = fs_posix_len(p + i, pl - i);
+            if (cl > 0) {
+                if (fs_posix_match(c, p + i + 2, cl - 4, icase)) hit = 1;
+                i += cl;
+                continue;
+            }
+        }
         int lo, hi;
         if (p[i] == '\\' && i + 1 < pl - 1) { lo = hi = (unsigned char)p[i + 1]; i += 2; }
         else if (i + 2 < pl - 1 && p[i + 1] == '-') { lo = (unsigned char)p[i]; hi = (unsigned char)p[i + 2]; i += 3; }
@@ -114,21 +173,21 @@ static int fs_quant(const char *q, int ql, int *min, int *max, int *used)
 {
     *used = 0; *min = 1; *max = 1;
     if (ql <= 0) return 0;
-    if (q[0] == '*') { *min = 0; *max = 63; *used = 1; return 1; }
-    if (q[0] == '+') { *min = 1; *max = 63; *used = 1; return 1; }
+    if (q[0] == '*') { *min = 0; *max = FS_MAX_ENDS - 1; *used = 1; return 1; }
+    if (q[0] == '+') { *min = 1; *max = FS_MAX_ENDS - 1; *used = 1; return 1; }
     if (q[0] == '?') { *min = 0; *max = 1; *used = 1; return 1; }
     if (q[0] == '{') {
         int i = 1, mn = 0, mx = 0, any = 0, ok = 1;
-        while (i < ql && q[i] >= '0' && q[i] <= '9') { mn = mn * 10 + (q[i] - '0'); i++; any = 1; }
+        while (i < ql && q[i] >= '0' && q[i] <= '9') { mn = mn * 10 + (q[i] - '0'); i++; any = 1; if (mn > 100000) mn = 100000; }
         if (!any) ok = 0;
         if (ok && i < ql && q[i] == ',') {
             i++; mx = 0; any = 0;
-            while (i < ql && q[i] >= '0' && q[i] <= '9') { mx = mx * 10 + (q[i] - '0'); i++; any = 1; }
-            if (!any) mx = 63;
+            while (i < ql && q[i] >= '0' && q[i] <= '9') { mx = mx * 10 + (q[i] - '0'); i++; any = 1; if (mx > 100000) mx = 100000; }
+            if (!any) mx = FS_MAX_ENDS - 1;
         } else if (ok) mx = mn;
         if (ok && i < ql && q[i] == '}') {
-            if (mn > 64) mn = 64;
-            if (mx > 64) mx = 64;
+            if (mn > FS_MAX_ENDS - 1) mn = FS_MAX_ENDS - 1;
+            if (mx > FS_MAX_ENDS - 1) mx = FS_MAX_ENDS - 1;
             if (mx < mn) mx = mn;
             *min = mn; *max = mx; *used = i + 1;
             return 1;
@@ -373,7 +432,7 @@ static void cmp_findstr_reset(void) { }
 static void cmd_findstr(int argc, const char *const *argv)
 {
     int icase = 1, numbers = 0, invert = 0, regex_mode = 0, rec = 0;
-    struct fs_pat pats[FS_MAX_PATS];
+    static struct fs_pat pats[FS_MAX_PATS];
     int np = 0;
     const char *files[FS_MAX_FILES];
     int nf = 0;
@@ -393,7 +452,7 @@ static void cmd_findstr(int argc, const char *const *argv)
         }
         if ((a[0] == '/' && (a[1] == 'c' || a[1] == 'C') && a[2] == ':')) {
             if (np < FS_MAX_PATS) {
-                static char cbuf[256];
+                static char cbuf[258];
                 int cn = 0;
                 const char *src = a + 3;
                 while (*src && cn < 250) cbuf[cn++] = *src++;

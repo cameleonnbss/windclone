@@ -36,7 +36,7 @@
 #define MAX_TRIES     100u      /* puis abandon : le pair ne repond pas     */
 #define MSS           1000      /* octets utiles par segment emis           */
 #define RX_MAX        16384     /* tampon de flux entrant par connexion     */
-#define TX_MAX        2048      /* file d'emission par connexion            */
+#define TX_MAX        8192      /* file d'emission par connexion (lot 17)    */
 #define OUR_WINDOW    8000      /* fenetre annoncee, en octets              */
 
 enum { TCPC_IDLE, TCPC_LISTEN, TCPC_SYN_SENT, TCPC_SYN_RCVD, TCPC_ESTAB,

@@ -1015,3 +1015,21 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 | Sons WinCraft (`resources/games/wincraft/sounds/`) | rubberduck et wolfgang (OpenGameArt) | CC0 1.0, `resources/games/wincraft/sounds/LICENCE-CC0.txt` |
 | zlib (`resources/freeware/zlib-1.3.1-source.tar.gz`) | Jean-loup Gailly et Mark Adler | zlib, `resources/freeware/zlib-LICENSE.txt` |
 | fzf, shfmt, jq, CPong, Snake (`resources/freeware/`) | junegunn, mvdan, jqlang, BadAcronym, Anames-dex | Licences dans `resources/freeware/` (`fzf-LICENSE.txt`, `shfmt-LICENSE.txt`, `jq-LICENSE.txt`, `pong/LICENSE`, `snake-LICENSE.txt`) |
+
+## Lot cmd 17 : tar bzip2/xz, ICMPv6 (0.1.751)
+
+- **libbzip2 1.0.8** (Julian Seward, licence BSD-style, `vendor/bzip2/`) :
+  archive C de compression/decompression bzip2 utilisee par `src/user/bz2_wc.c`
+  pour `tar -j`/`-xjf`/`-tjf` ; fichiers de licence conserves dans le dossier
+  vendor.
+- **xz-embedded** (Lasse Collin, Igor Pavlov et contributeurs, licence 0BSD,
+  `vendor/xz-embedded/`, master du 2026-12-29) : decodeur xz/LZMA2 embarque
+  utilise par `src/user/xz_core.h` pour `tar -J`/`-xJf`/`-tJf` ; licence 0BSD
+  conservee dans le dossier vendor.
+- Le reste du lot (`shell_findstr16.inc`, `shell_seta17.inc`, `shell.c`,
+  `icmp6.c`/`icmp6.h`, `http.c`/`net.c`/`tls.c`, `tcp.c`, tests hotes et
+  scenarios QEMU) a ete ecrit pour ce depot (MIT), sans code Microsoft ni
+  binaire Windows.
+- Captures `captures/cmd-lot17a.png` a `cmd-lot17f.png` et journaux
+  `captures/cmd-lot17*.log` : copies reelles QEMU sur l'ISO WindClone 0.1.751 ;
+  captures et journaux des scenarios existants rejoues dans `captures/`.

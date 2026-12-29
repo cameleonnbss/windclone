@@ -51,6 +51,7 @@
 #include "power.h"
 #include "desktop.h"
 #include "net.h"
+#include "icmp6.h"
 #include "http.h"
 #include "tls.h"
 #include "wcabi.h"
@@ -4247,6 +4248,7 @@ static void cmd_beep(int argc, const char *const *argv);
 static int  do_setlocal(const char *work, const char *who);
 static void cmd_tar(int argc, const char *const *argv, const char *origin);
 static void cmd_curl(int argc, const char *const *argv);
+static void cmd_findstr(int argc, const char *const *argv);
 static void cmd_where(int argc, const char *const *argv);
 static void cmd_comp(int argc, const char *const *argv);
 static void cmd_timeout(int argc, const char *const *argv);
@@ -4460,12 +4462,42 @@ static void cmd_curl_raw(const char *rest)
     cmd_curl(argc, argv);
 }
 
+/* Lot 17 : findstr accepte jusqu'a 64 motifs, donc plus que USER_ARG_MAX.
+ * La ligne est decoupee ici en gardant les guillemets (le moteur les retire),
+ * sans la limite de 16 mots du tokeniser general. */
+static void cmd_findstr_raw(const char *rest)
+{
+    static char fargs[96][260];
+    static const char *argv[96];
+    int argc = 0;
+    argv[argc++] = "findstr";
+    const char *p = rest;
+    while (*p != '\0' && argc < 96) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == '\0') break;
+        int n = 0, q = 0;
+        while (*p != '\0' && (q || (*p != ' ' && *p != '\t'))) {
+            if (*p == '"') q = !q;
+            if (n < 259) fargs[argc][n++] = *p;
+            p++;
+        }
+        fargs[argc][n] = '\0';
+        argv[argc] = fargs[argc];
+        argc++;
+    }
+    cmd_findstr(argc, argv);
+}
+
 static void run_line(char *line, int len, const char *origin)
 {
     if (sh_try_raw(line, len, origin))
         return;
     if (is_word(line, "curl")) {
         cmd_curl_raw(line + 4);
+        return;
+    }
+    if (is_word(line, "findstr")) {
+        cmd_findstr_raw(line + 7);
         return;
     }
 
@@ -4853,7 +4885,7 @@ static void run_line(char *line, int len, const char *origin)
  * syscall that simple, but the rule is worth having anyway). */
 #define BAT_NAME_MAX   12         /* same rule /bin/save uses: a word, not a path */
 #define BAT_PATH_MAX   48         /* "/tmp/" + name + ".bat" + NUL, with room */
-#define BAT_LINE_MAX   128        /* one script command (prompt lines stay shorter) */
+#define BAT_LINE_MAX   256        /* one script command ; lot 17 : plus de 64 motifs findstr */
 #define BAT_MAX        4096       /* same ceiling as the writable store's files */
 #define BAT_MAX_LINES  128        /* commands a script may run, loops included    */
 #define BAT_MAX_JUMPS  256        /* GOTO steering, bounded on its own          */
@@ -4878,11 +4910,14 @@ struct bat_args {
  * file once per level and never re-reads it, so a CALL is a copy in RAM and not
  * a second trip through the VFS. */
 static char bat_pool[BAT_CALL_MAX + 1][BAT_MAX];
+static const char *bat_cur_text;      /* texte du script en cours (lot 17) */
+static char bat_cur_path[BAT_PATH_MAX]; /* chemin du script en cours */
 
 /* Declared here because the batch dispatcher below and the prompt share them:
  * a block head, a CALL, and the two helpers that recognise their spelling. */
 static int  bat_block_open(const char *work, char *cond, int cap);
 static int  bat_call_local(const char *work);
+static void bat_call_label_inline(char *work);
 static int  bat_call_operators(const char *line);
 static void bat_call_line(char *work);
 static void bat_call_script(const char *name, int argc,
@@ -4945,7 +4980,7 @@ static int bat_path(const char *name, char *out, int cap)
  * IF) each say so where they are defined. */
 #define BAT_ENV_MAX   24                /* variables held for the session      */
 #define BAT_ENV_NAME  16
-#define BAT_ENV_VAL   64                /* a value with spaces in it still fits */
+#define BAT_ENV_VAL   128               /* un chemin utilisateur combine tient */
 
 static char env_name[BAT_ENV_MAX][BAT_ENV_NAME];
 static char env_val[BAT_ENV_MAX][BAT_ENV_VAL];
@@ -5558,7 +5593,7 @@ static int ci_equal(const char *a, const char *b)
  * 32 bits; this parser keeps the same rule). /P reads one line for a
  * variable: from a `< file` redirect when one is active, otherwise from the
  * keyboard, synchronously, the way cmd blocks on the prompt. */
-#include "shell_seta16.inc"
+#include "shell_seta17.inc"
 
 /* Read one line: from a `< file` redirect when the line carried one, else
  * synchronously from the keyboard queue. Returns the length (may be 0). */
@@ -5784,6 +5819,23 @@ static int do_setx(const char *work, const char *who)
         serial_write("=");
         serial_write(val);
         serial_write("\n");
+        /* Lot 17 : une PATH utilisateur se propage en fin de PATH systeme
+         * dans la session courante, comme le chemin effectif de Windows. */
+        if (!sx_sys && strcmp(folded, "PATH") == 0) {
+            char sp[64] = "";
+            if (!settings_setx_get_ex("PATH", sp, (int)sizeof sp, 1) || sp[0] == '\0') {
+                const char *defp = "C:\\Windows\\system32;C:\\Windows";
+                int dk = 0; while (defp[dk] && dk < (int)sizeof sp - 1) { sp[dk] = defp[dk]; dk++; }
+                sp[dk] = '\0';
+            }
+            char comb[130]; int cn = 0;
+            for (int k = 0; sp[k] && cn < (int)sizeof comb - 1; k++) comb[cn++] = sp[k];
+            if (cn > 0 && comb[cn - 1] != ';' && cn < (int)sizeof comb - 1) comb[cn++] = ';';
+            for (int k = 0; val[k] && cn < (int)sizeof comb - 1; k++) comb[cn++] = val[k];
+            comb[cn] = '\0';
+            env_set("PATH", 4, comb);
+            serial_write("shell: setx PATH propagated sys+user\n");
+        }
         shell_set_errorlevel(0);
     } else {
         put_line("SETX IMPOSSIBLE : NOM OU VALEUR INVALIDE");
@@ -6399,35 +6451,71 @@ static void cmd_type(int argc, const char *const *argv)
     shell_set_errorlevel(errors ? 1 : 0);
 }
 
-/* Lot 16 : la page est la hauteur reelle de la grille du terminal, moins la
- * ligne du prompt "-- PLUS --" (SHELL_ROWS - 1 = 16 lignes sur la fenetre de
- * 17 lignes). Espace affiche une page, Entree une seule ligne, Q quitte. */
+/* Lot 16/17 : la page est la hauteur reelle de la grille du terminal, moins
+ * la ligne du prompt "-- PLUS --" (16 lignes sur la fenetre de 17 lignes,
+ * plus si la fenetre est agrandie). Espace/PageDown page suivante, Entree
+ * une ligne, PageUp/fleche haut reculent, fleche bas avance, Q quitte. */
+static int more_rows, more_top, more_nlines;
+static int more_lstart[2048];
+
 static int more_page_rows(void)
 {
-    int r = SHELL_ROWS - 1;
+    int gr = term.grid_rows > 0 ? term.grid_rows : SHELL_ROWS;
+    int r = gr - 1;
     return r > 0 ? r : 1;
 }
 
-static void more_show_lines(int want, int enter)
+static void more_put_line(int idx)
 {
-    if (more_pos >= more_len) { more_wait = 0; return; }
-    int rows = want > 0 ? want : 1;
+    int st = more_lstart[idx];
+    int en = (idx + 1 < more_nlines) ? more_lstart[idx + 1] : more_len;
     char line[SHELL_COLS + 1];
-    int shown = 0;
-    for (int r = 0; r < rows && more_pos < more_len; r++) {
-        int k = 0;
-        while (more_pos < more_len && more_buf[more_pos] != '\n') {
-            char c = more_buf[more_pos++];
-            if (c != '\r' && k < SHELL_COLS) line[k++] = c;
-        }
-        if (more_pos < more_len && more_buf[more_pos] == '\n') more_pos++;
-        line[k] = '\0';
-        put_line(line);
-        shown++;
+    int k = 0;
+    while (st < en && more_buf[st] != '\n') {
+        char c = more_buf[st++];
+        if (c != '\r' && k < SHELL_COLS) line[k++] = c;
     }
-    more_done_lines += shown;
-    int base = more_page_rows();
-    more_page = (more_done_lines + base - 1) / base;
+    line[k] = '\0';
+    put_line(line);
+}
+
+static void more_finish(void)
+{
+    more_wait = 0;
+    serial_write("shell: more done pages=");
+    serial_write_dec((uint64_t)more_pages);
+    serial_write("\n");
+    shell_set_errorlevel(0);
+}
+
+/* Affiche les lignes [more_pos, end) puis met a jour page, top et pause. */
+static void more_show_to(int end, int enter, int reprint, int top)
+{
+    if (end > more_nlines) end = more_nlines;
+    if (enter) {
+        int shown = end > more_pos ? end - more_pos : 0;
+        (void)shown;
+    }
+    if (reprint) {
+        int last = top + more_rows;
+        if (last > more_nlines) last = more_nlines;
+        for (int i = top; i < last; i++) more_put_line(i);
+        more_top = top;
+        more_pos = last;
+        more_done_lines = last;
+        more_page = top / more_rows + 1;
+    } else {
+        int start = more_pos;
+        if (end > more_len) end = more_len;
+        while (more_pos < more_nlines && more_pos < end)
+            more_put_line(more_pos++);
+        (void)start;
+        more_done_lines = more_pos;
+        more_page = (more_pos + more_rows - 1) / more_rows;
+        if (more_page < 1) more_page = 1;
+        if (more_page > more_pages) more_page = more_pages;
+        more_top = (more_page - 1) * more_rows;
+    }
     if (more_page < 1) more_page = 1;
     if (more_page > more_pages) more_page = more_pages;
     if (enter) {
@@ -6442,20 +6530,81 @@ static void more_show_lines(int want, int enter)
     serial_write("/");
     serial_write_dec((uint64_t)more_pages);
     serial_write("\n");
-    if (more_pos < more_len) {
+    if (more_pos < more_nlines) {
         more_wait = 1;
-        put_line("-- PLUS -- (ESPACE: PAGE, ENTREE: LIGNE, Q: QUITTER)");
+        put_line("-- PLUS -- (ESPACE/PAGEDOWN: PAGE, PAGEUP/HAUT: ARRIERE, ENTREE: LIGNE, Q: QUITTER)");
         serial_write("shell: more pause page ");
         serial_write_dec((uint64_t)more_page);
         serial_write("/");
         serial_write_dec((uint64_t)more_pages);
         serial_write("\n");
     } else {
-        more_wait = 0;
-        serial_write("shell: more done pages=");
-        serial_write_dec((uint64_t)more_pages);
+        more_finish();
+    }
+}
+
+static void more_show_lines(int want, int enter)
+{
+    if (more_pos >= more_nlines) { more_wait = 0; return; }
+    int rows = want > 0 ? want : 1;
+    int end = more_pos + rows;
+    more_show_to(end, enter, 0, 0);
+}
+
+static void more_scroll(int dir, int page, int key_fwd)
+{
+    int nt;
+    if (dir < 0) {
+        nt = more_top - (page ? more_rows : 1);
+        if (nt < 0) nt = 0;
+        if (nt == more_top) {
+            serial_write("shell: more at top\n");
+            return;
+        }
+        serial_write("shell: more scroll back line=");
+        serial_write_dec((uint64_t)(nt + 1));
+        serial_write("/");
+        serial_write_dec((uint64_t)more_total_lines);
         serial_write("\n");
-        shell_set_errorlevel(0);
+        more_show_to(0, 0, 1, nt);
+        return;
+    }
+    /* Forward from the current page top. */
+    if (key_fwd) {
+        more_show_lines(page ? more_rows : 1, 0);
+        return;
+    }
+    (void)nt;
+}
+
+/* Lit une touche, en decodant les sequences CSI des fleches et PageUp/PageDown.
+ * Rend : 1000+='up', 1001+='down', 1002+='pgup', 1003+='pgdn', sinon le byte. */
+static int more_key(void)
+{
+    int c = shell_read_key_sync();
+    if (c != 27)
+        return c;
+    int c2 = shell_read_key_sync();
+    if (c2 != '[')
+        return 27;
+    char par[12]; int pn = 0;
+    for (;;) {
+        int b = shell_read_key_sync();
+        if (b < 0) return -1;
+        if ((b >= '0' && b <= '9') || b == ';') {
+            if (pn < 10) par[pn++] = (char)b;
+            continue;
+        }
+        par[pn] = '\0';
+        if (b == 'A') return 1000;
+        if (b == 'B') return 1001;
+        if (b == '~') {
+            int num = 0;
+            for (int i = 0; i < pn; i++) if (par[i] >= '0' && par[i] <= '9') num = num * 10 + (par[i] - '0');
+            if (num == 5) return 1002;
+            if (num == 6) return 1003;
+        }
+        return 27;
     }
 }
 
@@ -6463,6 +6612,7 @@ static void cmd_more(int argc, const char *const *argv)
 {
     static char fbuf[4096];
     more_len = 0; more_pos = 0; more_page = 0; more_wait = 0;
+    more_top = 0; more_nlines = 0;
     if (argc < 2) {
         if (pipe_in != NULL) {
             int n = (int)pipe_in_len;
@@ -6508,7 +6658,17 @@ static void cmd_more(int argc, const char *const *argv)
     if (more_len < 0) more_len = 0;
     if (more_len > (int)sizeof more_buf - 1) more_len = (int)sizeof more_buf - 1;
     more_buf[more_len] = '\0';
+    /* Index des debuts de ligne. */
+    more_nlines = 0;
+    if (more_len > 0) {
+        more_lstart[more_nlines++] = 0;
+        for (int i = 0; i < more_len && more_nlines < (int)(sizeof more_lstart / sizeof more_lstart[0]); i++) {
+            if (more_buf[i] == '\n' && i + 1 < more_len) more_lstart[more_nlines++] = i + 1;
+        }
+    }
+    if (more_nlines < lines) lines = more_nlines;
     int rows = more_page_rows();
+    more_rows = rows;
     more_total_lines = lines;
     more_done_lines = 0;
     more_pages = (lines + rows - 1) / rows;
@@ -6521,22 +6681,33 @@ static void cmd_more(int argc, const char *const *argv)
     serial_write_dec((uint64_t)rows);
     serial_write("\n");
     if (lines == 0) { shell_set_errorlevel(0); more_pages = 0; return; }
-    /* Lot 16 : pagination synchrone a la taille reelle du terminal ; Espace
-     * avance d'une page, Entree d'une ligne, Q quitte. */
     more_show_lines(rows, 0);
     while (more_wait) {
-        int c = shell_read_key_sync();
+        int c = more_key();
         if (c < 0) break;
         if (c == 'q' || c == 'Q') {
-            more_wait = 0; more_pos = more_len;
+            more_wait = 0; more_pos = more_nlines;
             serial_write("shell: more quit\n");
             shell_set_errorlevel(0);
             break;
         }
-        if (c == ' ')
-            more_show_lines(rows, 0);
-        else if (c == '\r' || c == '\n')
-            more_show_lines(1, 1);
+        if (c == ' ' || c == 1003) {
+            if (more_pos < more_top + more_rows || more_pos >= more_nlines) {
+                int end = more_top + more_rows;
+                if (end > more_nlines) end = more_nlines;
+                more_show_to(end, 0, 0, 0);
+            } else {
+                int nt = more_top + more_rows;
+                more_show_to(nt + more_rows, 0, 0, 0);
+            }
+            if (c == 1003) serial_write("shell: more pagedown\n");
+        } else if (c == '\r' || c == '\n' || c == 1001) {
+            more_show_lines(1, c == '\r' || c == '\n');
+        } else if (c == 1002) {
+            more_scroll(-1, 1, 0);
+        } else if (c == 1000) {
+            more_scroll(-1, 0, 0);
+        }
     }
 }
 
@@ -7254,6 +7425,35 @@ static void curl_cleanup(void)
 {
     http_clear_extra_headers();
     http_set_cookie_override(NULL);
+    net_clear_proxy();
+}
+
+/* Lot 17 : analyse une URL de proxy HTTP (http://hote[:port] ou hote:port).
+ * Rend 0 ok, -1 invalide, -2 proxy HTTPS (CONNECT) non supporte. */
+static int curl_parse_proxy(const char *s, char *host, int hcap, int *port)
+{
+    if (s == NULL || s[0] == '\0' || hcap < 2) return -1;
+    if (strncmp(s, "https://", 8) == 0) return -2;
+    if (strncmp(s, "http://", 7) == 0) s += 7;
+    else {
+        for (int k = 0; s[k] != '\0'; k++)
+            if (s[k] == ':' && s[k + 1] == '/' && s[k + 2] == '/') return -1;
+    }
+    int hn = 0;
+    while (*s && *s != ':' && *s != '/' && hn < hcap - 1) host[hn++] = *s++;
+    if (hn == 0) return -1;
+    host[hn] = '\0';
+    if (*s == ':') {
+        s++;
+        int v = 0, any = 0;
+        while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; any = 1; if (v > 65535) return -1; }
+        if (!any || v <= 0) return -1;
+        *port = v;
+    } else {
+        *port = 80;
+    }
+    if (*s != '\0' && *s != '/') return -1;
+    return 0;
 }
 
 static int curl_vfs_path(const char *in, char *out, int cap)
@@ -7377,10 +7577,13 @@ static void cmd_curl(int argc, const char *const *argv)
     const char *url = NULL, *out = NULL, *method = NULL;
     const char *cookie_src = NULL, *cookie_out = NULL;
     const char *upload_file = NULL;
-    static char form[2048];
+    const char *proxy_arg = NULL;
+    static char form[4096];
     int form_len = 0;
     int silent = 0, head = 0, resume_kind = 0; /* 1 = offset, 2 = size existante */
     int fail = 0, headers_ok = 1, insecure = 0, max_time = 0;
+    int proxy_used = 0, http2_asked = 0;
+    char proxy_host[64]; int proxy_port = 0;
     uint64_t resume_off = 0;
     int follow = 0;
     http_clear_extra_headers();
@@ -7395,6 +7598,12 @@ static void cmd_curl(int argc, const char *const *argv)
         if (ci_equal(a, "-I") || ci_equal(a, "--head")) { head = 1; continue; }
         if (ci_equal(a, "-f") || ci_equal(a, "--fail")) { fail = 1; continue; }
         if (strcmp(a, "-k") == 0 || ci_equal(a, "--insecure")) { insecure = 1; continue; }
+        if ((ci_equal(a, "--proxy") || strcmp(a, "-x") == 0) && i + 1 < argc) {
+            proxy_arg = argv[++i]; continue;
+        }
+        if (ci_equal(a, "--http2") || ci_equal(a, "--http2-prior-knowledge")) {
+            http2_asked = 1; continue;
+        }
         if ((strcmp(a, "-m") == 0 || ci_equal(a, "--max-time")) && i + 1 < argc) {
             const char *v = argv[++i];
             int sec = 0; int ok = v[0] != '\0';
@@ -7483,6 +7692,40 @@ static void cmd_curl(int argc, const char *const *argv)
             shell_set_errorlevel(1);
             return;
         }
+        {
+            const char *penv = proxy_arg;
+            if (penv == NULL || penv[0] == '\0') penv = env_get("HTTP_PROXY");
+            if (penv == NULL || penv[0] == '\0') penv = env_get("ALL_PROXY");
+            if (penv != NULL && penv[0] != '\0') {
+                int pr = curl_parse_proxy(penv, proxy_host, (int)sizeof proxy_host, &proxy_port);
+                if (pr == -2) {
+                    put_line("CURL: PROXY HTTPS (CONNECT) NON SUPPORTE.");
+                    serial_write("shell: curl refused - https proxy unsupported exit=1\n");
+                    curl_cleanup();
+                    shell_set_errorlevel(1);
+                    return;
+                }
+                if (pr != 0) {
+                    put_line("CURL: PROXY INVALIDE.");
+                    serial_write("shell: curl refused - bad proxy exit=2\n");
+                    curl_cleanup();
+                    shell_set_errorlevel(2);
+                    return;
+                }
+                if (https_scheme) {
+                    put_line("CURL: PROXY HTTPS (CONNECT) NON SUPPORTE.");
+                    serial_write("shell: curl refused - https proxy unsupported exit=1\n");
+                    curl_cleanup();
+                    shell_set_errorlevel(1);
+                    return;
+                }
+                proxy_used = 1;
+            }
+        }
+    }
+    if (http2_asked) {
+        put_line("CURL: HTTP/2 NON PRIS EN CHARGE (HTTP/1.1).");
+        serial_write("shell: curl http2 unsupported - using HTTP/1.1\n");
     }
     if (method == NULL) method = head ? "HEAD" : (form_len > 0 ? "POST" : (upload_file != NULL ? "PUT" : "GET"));
     (void)follow;
@@ -7544,7 +7787,7 @@ static void cmd_curl(int argc, const char *const *argv)
     if (upload_file != NULL) {
         /* Lot 16 : -T envoie le fichier (PUT par defaut) ; avec -C N, seuls
          * les octets a partir de N partent, avec Content-Range. */
-        static char upbuf[2048];
+        static char upbuf[4096];
         int un = shell_file_read(upload_file, upbuf, (int)sizeof upbuf);
         if (un < 0) {
             put_line("CURL: FICHIER A ENVOYER INTROUVABLE.");
@@ -7604,7 +7847,10 @@ static void cmd_curl(int argc, const char *const *argv)
     }
     const char *fetchdest = dest[0] == '/' ? dest + 1 : dest;
     tls_set_insecure(sec && insecure);
+    if (proxy_used) net_set_proxy(proxy_host, proxy_port);
+    else net_clear_proxy();
     int started = net_start_request(method, sec, url, fetchdest, form, form_len, resume_off);
+    net_clear_proxy();
     if (!started) {
         put_line("CURL: REQUETE REFUSEE (RESEAU OCCUPE OU URL INVALIDE).");
         serial_write("shell: curl refused - busy or bad url exit=7\n");
@@ -7684,6 +7930,13 @@ static void cmd_curl(int argc, const char *const *argv)
         serial_write(" upload=");
         serial_write(upload_file);
     }
+    if (proxy_used) {
+        serial_write(" proxy=");
+        serial_write(proxy_host);
+        serial_write(":");
+        serial_write_dec((uint64_t)proxy_port);
+    }
+    serial_write(" http2=0");
     serial_write("\n");
     tls_set_insecure(0);
     if (exit_code == 0 && http_ok_for_curl) {
@@ -9575,11 +9828,71 @@ static void cmd_ping(int argc, const char *const *argv)
     for (int i = 0; host[i] != '\0'; i++)
         if (host[i] == ':') ipv6 = 1;
     if (ipv6) {
-        put_line("PING: IPv6 NON PRISE EN CHARGE PAR LA PILE RESEAU.");
-        serial_write("shell: ping refused host=");
+        uint8_t addr6[16];
+        if (!ipv6_ping_parse(host, addr6)) {
+            put_line("PING: ADRESSE IPV6 INVALIDE.");
+            serial_write("shell: ping refused host=");
+            serial_write(host);
+            serial_write(" reason=bad-ipv6 icmp-real=0\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        int s6 = 0, r6 = 0, mn6 = 0, mx6 = 0, hl6 = 0, lo6 = 0;
+        int rr6 = net_ping_ip6(host, count, timeout_ms, size, &s6, &r6, &mn6, &mx6, &hl6, &lo6);
+        if (rr6 < 0) {
+            put_line(rr6 == -2 ? "PING: ECHEC - IPV6 RESEAU NON PRET." :
+                                 rr6 == -3 ? "PING: ECHEC - ENVOI IPV6 REFUSE." :
+                                             "PING: ADRESSE IPV6 INVALIDE.");
+            serial_write("shell: ping refused host=");
+            serial_write(host);
+            serial_write(rr6 == -2 ? " reason=ipv6-no-network icmp6-real=0\n" :
+                                      rr6 == -3 ? " reason=ipv6-send-refused icmp6-real=0\n" :
+                                                  " reason=bad-ipv6 icmp6-real=0\n");
+            shell_set_errorlevel(1);
+            return;
+        }
+        char row[SHELL_COLS + 1]; int k = 0;
+        const char *rp = "Reponse IPv6 de ";
+        for (int j = 0; rp[j] && k < SHELL_COLS; j++) row[k++] = rp[j];
+        for (int j = 0; host[j] && k < SHELL_COLS - 16; j++) row[k++] = host[j];
+        const char *rt = " : octets=";
+        for (int j = 0; rt[j] && k < SHELL_COLS; j++) row[k++] = rt[j];
+        int vv = size; char d[12]; int di = 0;
+        if (vv == 0) d[di++] = '0';
+        while (vv > 0 && di < 11) { d[di++] = (char)('0' + vv % 10); vv /= 10; }
+        for (int j = di - 1; j >= 0 && k < SHELL_COLS; j--) row[k++] = d[j];
+        const char *ms = "ms TTL=";
+        for (int j = 0; ms[j] && k < SHELL_COLS; j++) row[k++] = ms[j];
+        vv = hl6; di = 0; if (vv == 0) d[di++] = '0';
+        while (vv > 0 && di < 11) { d[di++] = (char)('0' + vv % 10); vv /= 10; }
+        for (int j = di - 1; j >= 0 && k < SHELL_COLS; j--) row[k++] = d[j];
+        row[k] = '\0';
+        for (int i = 0; i < r6; i++) put_line(row);
+        put_line("Statistiques Ping IPv6 :");
+        int lost6 = s6 - r6;
+        int pct6 = s6 > 0 ? lost6 * 100 / s6 : 0;
+        serial_write("shell: ping6 real host=");
         serial_write(host);
-        serial_write(" reason=ipv6-unsupported icmp-real=0\n");
-        shell_set_errorlevel(1);
+        serial_write(" icmp6-real=1 loopback=");
+        serial_write_dec((uint64_t)lo6);
+        serial_write(" count=");
+        serial_write_dec((uint64_t)s6);
+        serial_write(" received=");
+        serial_write_dec((uint64_t)r6);
+        serial_write(" lost=");
+        serial_write_dec((uint64_t)lost6);
+        serial_write(" timeout_ms=");
+        serial_write_dec((uint64_t)timeout_ms);
+        serial_write(" size=");
+        serial_write_dec((uint64_t)size);
+        serial_write(" rtt_ms=");
+        serial_write_dec((uint64_t)mx6);
+        serial_write(" hop_limit=");
+        serial_write_dec((uint64_t)hl6);
+        serial_write(" loss_pct=");
+        serial_write_dec((uint64_t)pct6);
+        serial_write("\n");
+        shell_set_errorlevel(r6 > 0 ? 0 : 1);
         return;
     }
     char ipbuf[64];
@@ -14286,8 +14599,7 @@ static int batch_one(char *work, int len)
      * as GOTO, stated rather than half-honoured. */
     if (is_word(work, "call")) {
         if (bat_call_local(work)) {
-            serial_write("shell: batch call refused - a label needs a script line\n");
-            put_line("CALL :LABEL DOIT ETRE SEUL SUR SA LIGNE.");
+            bat_call_label_inline(work);
             return 0;
         }
         if (bat_call_operators(work)) {
@@ -14859,9 +15171,13 @@ static int bat_block_lines(struct bat_span *spans, int n,
             continue;
         }
 
-        if (is_word(work, "goto") || bat_call_local(work)) {
+        if (is_word(work, "goto")) {
             serial_write("shell: batch block refused - a control line inside a block\n");
-            put_line("PAS DE GOTO NI DE CALL :LABEL DANS UN BLOC.");
+            put_line("PAS DE GOTO DANS UN BLOC.");
+            continue;
+        }
+        if (bat_call_local(work)) {
+            bat_call_label_inline(work);
             continue;
         }
 
@@ -14998,10 +15314,15 @@ static void bat_run_text(const char *path, char *text, const char *name,
     int env_base = env_depth;
     int echo_saved = bat_echo_on;
     int delayed_saved = delayed_expand;
+    const char *saved_text = bat_cur_text;
+    char saved_path[BAT_PATH_MAX];
+    { int k = 0; while (bat_cur_path[k] && k < BAT_PATH_MAX - 1) { saved_path[k] = bat_cur_path[k]; k++; } saved_path[k] = '\0'; }
     const char *p = text;
 
     bat_depth = depth;
     bat_active = 1;
+    bat_cur_text = text;
+    { int k = 0; while (path != NULL && path[k] && k < BAT_PATH_MAX - 1) { bat_cur_path[k] = path[k]; k++; } bat_cur_path[k] = '\0'; }
     bat_goto_req[0] = '\0';
     bat_exit_req = 0;
     bat_args_init(&args, name, path, argc, argv);
@@ -15300,6 +15621,81 @@ if (g == 2 && bat_exit_req) {
     serial_write("\n");
     bat_depth = saved_depth;
     bat_active = saved_active;
+    bat_cur_text = saved_text;
+    { int k = 0; while (saved_path[k] && k < BAT_PATH_MAX - 1) { bat_cur_path[k] = saved_path[k]; k++; } bat_cur_path[k] = '\0'; }
+}
+
+/* CALL :label depuis un corps FOR /F ou un bloc IF (lot 17). Le lecteur du
+ * script en cours n'est pas sur la pile d'appel : on relance bat_run_text()
+ * sur le texte a partir du label, avec ses propres arguments et un niveau
+ * de plus ; goto :eof termine ce niveau et rend la main au corps appelant. */
+static void bat_call_label_inline(char *work)
+{
+    char *q = work + 4;
+    while (*q == ' ')
+        q++;
+    if (*q != ':')
+        return;
+    q++;
+    char *lab = q;
+    while (*q != '\0' && *q != ' ')
+        q++;
+    if (*q == ' ')
+        *q++ = '\0';
+    while (*q == ' ')
+        q++;
+    const char *cargv[BAT_ARGS - 1];
+    int cargc = 0;
+    while (*q != '\0' && cargc < BAT_ARGS - 1) {
+        cargv[cargc++] = q;
+        while (*q != '\0' && *q != ' ')
+            q++;
+        if (*q == ' ')
+            *q++ = '\0';
+        while (*q == ' ')
+            q++;
+    }
+    int llen = 0;
+    while (lab[llen] != '\0')
+        llen++;
+    char shown[BAT_ARG_MAX];
+    upper_word(shown, sizeof shown, lab, llen);
+    if (bat_cur_text == NULL) {
+        serial_write("shell: batch call refused - a label needs a script line\n");
+        put_line("CALL :LABEL DOIT ETRE DANS UN SCRIPT.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int ln = 0;
+    const char *to = bat_find_label(bat_cur_text, shown, &ln);
+    if (to == NULL) {
+        serial_write("shell: batch call :");
+        serial_write(shown);
+        serial_write(" - no such label\n");
+        put_line("LABEL INTROUVABLE POUR CALL.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    int level = bat_depth + 1;
+    if (level > BAT_CALL_MAX) {
+        serial_write("shell: batch call refused - label nesting\n");
+        put_line("TROP D'APPELS DE LABEL IMBRIQUES.");
+        shell_set_errorlevel(1);
+        return;
+    }
+    char path_copy[BAT_PATH_MAX];
+    { int k = 0; while (bat_cur_path[k] && k < BAT_PATH_MAX - 1) { path_copy[k] = bat_cur_path[k]; k++; } path_copy[k] = '\0'; }
+    char script[BAT_ARG_MAX];
+    const char *base = bat_cur_path;
+    int k = 0;
+    while (base[k] && k < BAT_ARG_MAX - 1) { script[k] = base[k]; k++; }
+    script[k] = '\0';
+    serial_write("shell: batch call :");
+    serial_write(shown);
+    serial_write(" -> line ");
+    serial_write_dec((uint64_t)ln);
+    serial_write(" inline\n");
+    bat_run_text(path_copy, (char *)to, script, cargc, cargv, level);
 }
 
 /* CALL <script> [words...] from a script line or the prompt. The callee gets
@@ -15407,7 +15803,25 @@ static void cmd_bat(int argc, const char *const *argv)
     serial_write_dec((uint64_t)have);
     serial_write(" bytes)\n");
 
-    bat_run_text(path, bat_pool[0], argv[1], argc - 2, argv + 2, 0);
+    {
+        /* Lot 17 : la ligne de commande courante vue par le script. */
+        const char *old = env_get("CMDCMDLINE");
+        char oldv[BAT_ENV_VAL]; int on = 0;
+        if (old != NULL) { while (old[on] && on < BAT_ENV_VAL - 1) { oldv[on] = old[on]; on++; } }
+        oldv[on] = '\0';
+        char cl[BAT_ENV_VAL]; int cn = 0;
+        const char *pre = "C:\\Windows\\system32\\cmd.exe /c ";
+        for (int k = 0; pre[k] && cn < BAT_ENV_VAL - 1; k++) cl[cn++] = pre[k];
+        if (path[0] == '/' && cn < BAT_ENV_VAL - 3) { cl[cn++] = 'C'; cl[cn++] = ':'; }
+        for (int k = 0; path[k] && cn < BAT_ENV_VAL - 1; k++) cl[cn++] = path[k] == '/' ? '\\' : path[k];
+        cl[cn] = '\0';
+        env_set("CMDCMDLINE", 10, cl);
+        serial_write("shell: cmdcmdline ");
+        serial_write(cl);
+        serial_write("\n");
+        bat_run_text(path, bat_pool[0], argv[1], argc - 2, argv + 2, 0);
+        if (old != NULL) env_set("CMDCMDLINE", 10, oldv);
+    }
 }
 
 /* Run a .bat file from any path, used by the desktop file association. */
@@ -15782,11 +16196,18 @@ void shell_init(void)
     env_depth = 0;
     env_count = 0;
     delayed_expand = 0;
+    /* Lot 17 : %cmdcmdline% est la ligne qui a lance cmd.exe. */
+    env_set("CMDCMDLINE", 10, "C:\\Windows\\system32\\cmd.exe");
     {
+        char sys_path[64] = "", user_path[64] = "";
         int sn = settings_setx_count_ex(1);
         for (int i = 0; i < sn; i++) {
             char nm[24], val[64];
             if (!settings_setx_get_at_ex(1, i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
+            if (strcmp(nm, "PATH") == 0) {
+                int k = 0; while (val[k] && k < (int)sizeof sys_path - 1) { sys_path[k] = val[k]; k++; }
+                sys_path[k] = '\0';
+            }
             int nl = 0; while (nm[nl]) nl++;
             env_set(nm, nl, val);
         }
@@ -15794,8 +16215,28 @@ void shell_init(void)
         for (int i = 0; i < sn; i++) {
             char nm[24], val[64];
             if (!settings_setx_get_at(i, nm, (int)sizeof nm, val, (int)sizeof val)) continue;
+            if (strcmp(nm, "PATH") == 0) {
+                int k = 0; while (val[k] && k < (int)sizeof user_path - 1) { user_path[k] = val[k]; k++; }
+                user_path[k] = '\0';
+            }
             int nl = 0; while (nm[nl]) nl++;
             env_set(nm, nl, val);
+        }
+        if (sys_path[0] == '\0') {
+            const char *defp = "C:\\Windows\\system32;C:\\Windows";
+            int dk = 0; while (defp[dk] && dk < (int)sizeof sys_path - 1) { sys_path[dk] = defp[dk]; dk++; }
+            sys_path[dk] = '\0';
+        }
+        if (user_path[0] != '\0') {
+            char comb[130]; int cn = 0;
+            for (int k = 0; sys_path[k] && cn < (int)sizeof comb - 1; k++) comb[cn++] = sys_path[k];
+            if (cn > 0 && comb[cn - 1] != ';' && cn < (int)sizeof comb - 1) comb[cn++] = ';';
+            for (int k = 0; user_path[k] && cn < (int)sizeof comb - 1; k++) comb[cn++] = user_path[k];
+            comb[cn] = '\0';
+            env_set("PATH", 4, comb);
+            serial_write("shell: path user propagated sys+user\n");
+        } else {
+            env_set("PATH", 4, sys_path);
         }
     }
     ps_mode = 0;

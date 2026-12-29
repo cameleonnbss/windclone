@@ -145,8 +145,24 @@ static void copy_str(char *dst, int cap, const char *src, const char *dflt)
 /* Request builder: GET, or POST with a form body when post_len > 0. Every
  * request carries the cookie jar when it has a value, and POST announces its
  * content type and length so Python's handler can read the body. */
-static char post_body[2048];
+static char post_body[4096];
 static int post_len;
+/* Lot 17 : cible absolue "http://hote:port/chemin" pour un proxy HTTP. */
+static char proxy_target[2048];
+static int proxy_mode;
+static int http_port = 80;
+void http_set_proxy_target(const char *abs)
+{
+    proxy_mode = 0;
+    proxy_target[0] = '\0';
+    if (abs == NULL || abs[0] == '\0')
+        return;
+    int i = 0;
+    for (; abs[i] != '\0' && i < (int)sizeof proxy_target - 1; i++)
+        proxy_target[i] = abs[i];
+    proxy_target[i] = '\0';
+    proxy_mode = 1;
+}
 static uint64_t range_lo, range_hi;
 
 /* Cookie jar: full RFC-style attributes (name, value, domain, path, expiry,
@@ -950,10 +966,36 @@ static int build_request(uint8_t *out, int cap)
                     (post_len > 0 ? "POST" : "GET");
     while (*m && n + 1 < cap) out[n++] = (uint8_t)*m++;
     if (n + 1 < cap) out[n++] = ' ';
-    for (int i = 0; url[i] && n + 1 < cap; i++) out[n++] = (uint8_t)url[i];
+    const char *tgt = (proxy_mode && proxy_target[0] != '\0') ? proxy_target : url;
+    for (int i = 0; tgt[i] && n + 1 < cap; i++) out[n++] = (uint8_t)tgt[i];
     static const char h2[] = " HTTP/1.1\r\nHost: ";
     for (int i = 0; h2[i] && n + 1 < cap; i++) out[n++] = (uint8_t)h2[i];
     for (int i = 0; host[i] && n + 1 < cap; i++) out[n++] = (uint8_t)host[i];
+    /* Lot 17 : Host porte le port d'origine quand ce n'est pas 80 (et, via un
+     * proxy, le port de l'URL absolue et non celui du proxy). */
+    {
+        int hport = http_port;
+        if (proxy_mode && proxy_target[0] != '\0') {
+            const char *q = proxy_target;
+            hport = 80;
+            while (q[0] != '\0' && !(q[0] == ':' && q[1] == '/' && q[2] == '/')) q++;
+            if (q[0] != '\0') {
+                q += 3;
+                while (*q != '\0' && *q != ':' && *q != '/') q++;
+                if (*q == ':') {
+                    q++; int v = 0;
+                    while (*q >= '0' && *q <= '9') { v = v * 10 + (*q - '0'); q++; }
+                    if (v > 0) hport = v;
+                }
+            }
+        }
+        if (hport != 80 && hport > 0 && n + 5 < cap) {
+            out[n++] = ':';
+            char rev[8]; int rp = 0, v = hport;
+            while (v > 0) { rev[rp++] = (char)('0' + v % 10); v /= 10; }
+            while (rp > 0 && n + 1 < cap) out[n++] = (uint8_t)rev[--rp];
+        }
+    }
     static const char hua[] = "\r\nUser-Agent: WindClone\r\nAccept: application/json, text/plain, */*";
     if (!http_has_extra_header("User-Agent:"))
         for (int i = 0; hua[i] != '\0' && n + 1 < cap; i++) out[n++] = (uint8_t)hua[i];
@@ -1017,7 +1059,6 @@ static int build_request(uint8_t *out, int cap)
     return n;
 }
 
-static int http_port;
 
 void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
                 const uint8_t *mac, const char *h, int port,
@@ -1041,8 +1082,8 @@ void http_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     store_resume_off = resume_mode ? range_start : 0;
     stream_base = 0;
     post_len = 0;
-    if (post != 0 && plen > 0 && plen <= (int)sizeof post_body) {
-        if (plen > 2048) plen = 2048;
+    if (post != 0 && plen > 0) {
+        if (plen > (int)sizeof post_body) plen = (int)sizeof post_body;
         for (int i = 0; i < plen; i++) post_body[i] = post[i];
         post_len = plen;
     }
@@ -1465,7 +1506,7 @@ int http_visit(void)
     }
 
     if (!req_sent && tcp_connected()) {
-        uint8_t req[2560];
+        uint8_t req[4608];
         int rlen = build_request(req, (int)sizeof req);
         int sent = tcp_send(req, rlen);
         if (sent != rlen) {

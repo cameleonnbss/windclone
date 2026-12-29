@@ -59,8 +59,33 @@ static int      req_port;
 static uint8_t  req_dst_ip[4];
 static int      req_dns_pending;
 static int      req_dns_done;
-static char     req_post[2048];
+static char     req_post[4096];
 static int      req_post_len;
+/* Lot 17 : proxy HTTP (http://hote:port) et cible absolue de la requete. */
+static int      proxy_cfg_on;
+static char     proxy_cfg_host[64];
+static int      proxy_cfg_port;
+static int      req_proxy_on;
+static char     req_proxy_host[64];
+static int      req_proxy_port;
+static char     req_abs[2048];
+
+void net_set_proxy(const char *host, int port)
+{
+    proxy_cfg_on = 0;
+    proxy_cfg_host[0] = '\0';
+    proxy_cfg_port = 0;
+    if (host == NULL || host[0] == '\0' || port <= 0)
+        return;
+    int i = 0;
+    for (; host[i] != '\0' && i < (int)sizeof proxy_cfg_host - 1; i++)
+        proxy_cfg_host[i] = host[i];
+    proxy_cfg_host[i] = '\0';
+    proxy_cfg_port = port;
+    proxy_cfg_on = 1;
+}
+
+void net_clear_proxy(void) { proxy_cfg_on = 0; }
 static int      req_redirects;
 static uint64_t req_range_lo, req_range_hi;
 static char     req_method[8];
@@ -1191,6 +1216,18 @@ static int queue_request(int secure, const char *url, const char *dest,
     req_resume = resume && range_lo > 0;
     req_dns_pending = 0;
     req_dns_done = 0;
+    req_abs[0] = '\0';
+    req_proxy_on = 0;
+    if (proxy_cfg_on && !secure && strncmp(url, "http://", 7) == 0) {
+        int i = 0;
+        for (; url[i] != '\0' && i < (int)sizeof req_abs - 1; i++) req_abs[i] = url[i];
+        req_abs[i] = '\0';
+        req_proxy_on = 1;
+        i = 0;
+        for (; proxy_cfg_host[i] != '\0' && i < (int)sizeof req_proxy_host - 1; i++) req_proxy_host[i] = proxy_cfg_host[i];
+        req_proxy_host[i] = '\0';
+        req_proxy_port = proxy_cfg_port;
+    }
     parse_target(url, &req_secure);
 
     copy_req(req_dest, (int)sizeof req_dest,
@@ -1362,16 +1399,17 @@ void net_visit(void)
         /* Resolve the host first if needed. */
         if (!req_dns_done) {
             if (!req_dns_pending) {
+                const char *dns_name = req_proxy_on ? req_proxy_host : req_host;
                 int is_ip = 1;
-                for (int i = 0; req_host[i]; i++) {
-                    char c = req_host[i];
+                for (int i = 0; dns_name[i]; i++) {
+                    char c = dns_name[i];
                     if (!((c >= '0' && c <= '9') || c == '.')) { is_ip = 0; break; }
                 }
-                if (is_ip && req_host[0]) {
+                if (is_ip && dns_name[0]) {
                     /* parse dotted quad */
                     int idx = 0, v = 0;
                     for (int i = 0; ; i++) {
-                        char c = req_host[i];
+                        char c = dns_name[i];
                         if (c == '.' || c == '\0') {
                             req_dst_ip[idx++] = (uint8_t)v;
                             v = 0;
@@ -1382,7 +1420,7 @@ void net_visit(void)
                     }
                     req_dns_done = 1;
                 } else {
-                    if (!dns_resolve(req_host)) {
+                    if (!dns_resolve(dns_name)) {
                         /* DNS busy; retry later */
                         return;
                     }
@@ -1435,7 +1473,9 @@ void net_visit(void)
                       req_range_lo, req_range_hi, req_method, req_resume);
             state = NET_TLS;
         } else {
-            http_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest, pb, pl,
+            http_set_proxy_target(req_proxy_on ? req_abs : "");
+            http_start(lease_ip, req_dst_ip, gw_mac, req_host,
+                       req_proxy_on ? req_proxy_port : req_port, req_url, req_dest, pb, pl,
                        req_range_lo, req_range_hi, req_method, req_resume);
             state = NET_HTTP;
         }
