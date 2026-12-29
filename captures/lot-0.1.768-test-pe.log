@@ -1,0 +1,218 @@
+  ok  desktop up
+  ok  OOBE skipped
+  ok  boot complete
+[1] perun /apps/HelloConsole.exe arg1
+  ok  pe: exit=7
+  ok  loader mapped 9 sections at 0x40000000, 5 relocations
+  ok  imports bound to win32.dll
+  ok  TLS directory parsed
+  ok  entry in ring 3 with its own pages
+  ok  TLS callback ran before entry
+  ok  WriteConsoleA output
+  ok  GetCommandLineA
+  ok  DIR64 relocation applied
+  ok  HeapAlloc/HeapFree
+  ok  CreateFileA/WriteFile
+  ok  CreateFileA/ReadFile
+  ok  GetTickCount/Sleep
+  ok  ExitProcess(7)
+  ok  kernel ExitProcess code 7
+[2] run /apps/HelloWindow.exe
+  ok  pe: exit=0
+  ok  loader mapped GUI PE32+ image
+  ok  RegisterClassA
+  ok  MessageBoxA
+  ok  CreateWindowExA
+  ok  ShowWindow
+  ok  WM_PAINT callback into ring 3 (BeginPaint/FillRect/TextOutA/EndPaint)
+[3] explorer /apps/HelloConsole.exe
+  ok  Explorer hands MZ file to PE loader
+  ok  console ran from Explorer path
+  ok  Explorer-launched exit=7
+[4] run /apps/HelloDynamic.exe (LoadLibraryA HelloDll.dll)
+  ok  pe: exit=0 (dynamic DLL)
+  ok  HelloDll.dll mapped at 0x51000000
+  ok  HelloDll imports bound to win32.dll
+  ok  LoadLibraryA returns the module base
+  ok  DllMain DLL_PROCESS_ATTACH upcall in ring 3
+  ok  GetProcAddress DllBanner
+  ok  GetProcAddress AddNumbers
+  ok  GetProcAddress DllGreet
+  ok  code in HelloDll computed 20 + 22 = 42
+  ok  HelloDll's own import WriteFile ran
+  ok  relocated pointer inside HelloDll (.data)
+  ok  RegisterClassA on the dynamic exe
+  ok  CreateWindowExA 320x180 Dynamic DLL PE
+  ok  WM_PAINT callback painted the DLL banner
+  ok  DllMain DLL_PROCESS_DETACH upcall in ring 3
+  ok  FreeLibrary ok
+  ok  FreeLibrary unmapped the DLL
+  ok  LoadLibraryA refuses a missing DLL
+  ok  LoadLibraryA returns the WIN32.DLL handle for kernel32.dll
+  ok  GetProcAddress resolves kernel32!GetTickCount in WIN32.DLL
+  ok  GetProcAddress resolves an API number as an ordinal
+  ok  FreeLibrary leaves the system DLL mapped
+  ok  SetLastError/GetLastError agree (42)
+  ok  LoadLibraryA failure sets ERROR_MOD_NOT_FOUND (126)
+  ok  LoadLibraryA(kernel32.dll) succeeded in ring 3
+  ok  GetTickCount called through the system handle
+  ok  ordinal 12 returns the same GetTickCount address
+  ok  GetProcAddress failure sets ERROR_PROC_NOT_FOUND (127)
+  ok  FreeLibrary on the system handle returns success
+  ok  CreateFileA failure sets ERROR_FILE_NOT_FOUND (2)
+  ok  capture: captures/pe-dll-01.png
+[5] run /apps/HelloThreads.exe (CreateThread, ExitThread, WaitForSingleObject, critical section)
+  ok  pe: exit=0 (threads)
+  ok  thread 1 has its own stack at 0x70040000
+  ok  thread 2 stack
+  ok  thread 3 stack
+  ok  CreateThread spinner -> handle 2
+  ok  spinner ran while main was in Sleep (real preemption)
+  ok  main blocked in WaitForSingleObject on the spinner
+  ok  spinner ExitThread(77)
+  ok  worker 1 entered critical section #1
+  ok  worker 2 entered critical section #2
+  ok  worker 3 entered critical section #3
+  ok  EnterCriticalSection blocked a waiter
+  ok  LeaveCriticalSection woke waiters
+  ok  ExitThread code 101
+  ok  ExitThread code 102
+  ok  ExitThread code 103
+  ok  WaitForSingleObject joined the 3 workers in order
+  ok  final join line
+  ok  ExitThread contender code 201
+  ok  ExitThread contender code 203
+  ok  critical section serialized 3 contenders
+  ok  pure compute worker preempted by the timer tick, exit code 55
+  ok  CreateMutexA
+  ok  ReleaseMutex woke a waiter
+  ok  CreateEventA
+  ok  SetEvent woke the waiter
+  ok  CreateSemaphoreA
+  ok  ReleaseSemaphore woke waiters
+  ok  mutex/event/semaphore and timed waits (258 = WAIT_TIMEOUT)
+  ok  sync summary ok
+  ok  CreateWindowExA 320x160 Win32 Threads PE
+  ok  WM_PAINT painted the thread results
+  ok  capture: captures/pe-threads-01.png
+[6] perun /apps/HelloDelay.exe (delay-load directory 13)
+  ok  delay-import descriptor parsed, name + ordinal bound
+  ok  section protections applied (RX/RW/NX)
+  ok  delay IAT filled before entry (no lazy helper needed)
+  ok  delay import by name executed
+  ok  delay import by ordinal executed
+  ok  delay example done
+  ok  delay example exit=0
+  ok  capture: captures/pe-delay-01.png
+[7] perun /apps/HelloProtect.exe (write .text must fault)
+  ok  program reached the .text write probe
+  ok  write to RX .text raised a ring-3 page fault
+  ok  page fault reports the faulting address
+  ok  process terminated by signal 11, machine kept running
+[8] perun /apps/HelloNX.exe (execute .data must fault)
+  ok  program reached the .data exec probe
+  ok  jump into NX .data raised a ring-3 page fault
+  ok  NX fault reports the faulting address
+  ok  NX process terminated by signal 11, machine kept running
+[9] perun /apps/HelloWin32.exe (files, vmem, TLS, GDI, input, winmm)
+  ok  pe: exit=0 (extended Win32 example)
+  ok  GetModuleFileNameA
+  ok  GetSystemDirectoryA
+  ok  GetModuleHandleA
+  ok  GetEnvironmentVariableA
+  ok  GetSystemInfo AMD64
+  ok  GetFileSize/SetFilePointer/GetFileAttributesA
+  ok  FindFirstFileA/MoveFileA/CreateDirectoryA/DeleteFileA
+  ok  GetCurrentDirectoryA/GetTempPathA/GetFileType
+  ok  VirtualAlloc/VirtualProtect/VirtualFree, LocalAlloc, TLS
+  ok  lstr* and MultiByteToWideChar/WideCharToMultiByte
+  ok  WriteConsoleW
+  ok  QueryPerformanceCounter/timers/GetSystemTime/timeGetTime
+  ok  winmm joyGetNumDevs/joyGetPosEx (unplugged, honest)
+  ok  user32 window/cursor/capture/GetAsyncKeyState
+  ok  GDI Rectangle/Ellipse/Polygon/LineTo/SetPixel/GetPixel/DrawTextA
+  ok  CreateDIBSection + BitBlt
+  ok  StretchDIBits
+  ok  SetTimer/KillTimer/WM_TIMER
+  ok  extended example finished
+[10] perun /apps/HelloCompat.exe writer then reader
+  ok  shell env WCENVTEST=compat
+  ok  HelloCompat writer mode
+  ok  qsort comparator upcalls
+  ok  qsort sorted 9 ints
+  ok  bsearch comparator upcalls
+  ok  bsearch found 19 and missed 77
+  ok  _stat64 on a directory
+  ok  _stat64 dir mode
+  ok  _stat64 on a file with real size
+  ok  _stat64 file ok
+  ok  GetEnvironmentStringsA real environment
+  ok  WCENVTEST=compat in the environment block
+  ok  CreatePipe anonymous pipe
+  ok  WriteFile/ReadFile on the pipe
+  ok  _popen read ran /bin/sh -c and captured stdout
+  ok  _popen read data
+  ok  _popen read ok
+  ok  _popen write ran /bin/sh -c at _pclose
+  ok  _popen write fed the child stdin
+  ok  _popen write ok
+  ok  CreateFileMappingA named section
+  ok  MapViewOfFile mapped the section
+  ok  UnmapViewOfFile
+  ok  shared memory written
+  ok  CreateDIBSection 48x32 24bpp
+  ok  GDI drawing on the DIB surface
+  ok  DIB surface ok
+  ok  HelloCompat writer done
+  ok  pe: exit=0 (HelloCompat writer)
+  ok  HelloCompat reader mode
+  ok  second process reopened the named section
+  ok  second process read the shared memory
+  ok  shm read ok
+  ok  HelloCompat reader done
+  ok  pe: exit=0 (HelloCompat reader)
+[11] HelloCompat filemap/fileops/wincreate and /apps/snakeqr.exe
+  ok  CreateFileMappingA on a real file
+  ok  MapViewOfFile at real offset 4096
+  ok  file-backed section flushed to disk
+  ok  writer read the file bytes at offset 4096
+  ok  filemap write ok
+  ok  pe: exit=0 (filemapwrite)
+  ok  second process mapped the same file
+  ok  second process mapped offset 4096
+  ok  second process read bytes written at offset 4096
+  ok  non page-aligned MapViewOfFile offset refused (87)
+  ok  filemap read ok
+  ok  pe: exit=0 (filemapread)
+  ok  GetFileAttributesExA
+  ok  FindFirstFileA '*.txt' matched only two .txt files
+  ok  GetFileTime
+  ok  SetFileTime set 2024-01-02 03:04:05 UTC
+  ok  file time ok
+  ok  SetFileAttributesA readonly on/off
+  ok  file attrs ok
+  ok  CopyFileA
+  ok  MoveFileExA with MOVEFILE_REPLACE_EXISTING
+  ok  copy/move ok
+  ok  GetFullPathNameA resolved '..' segments
+  ok  full path ok
+  ok  GetTempFileNameA created a unique file
+  ok  temp file ok
+  ok  RemoveDirectoryA
+  ok  rmdir ok
+  ok  CreateCompatibleBitmap real 32bpp surface
+  ok  DrawEdge 3D bevel on the bitmap
+  ok  offscreen GDI bitmap + DrawEdge + GetSysColor ok
+  ok  fileops all ok
+  ok  pe: exit=0 (fileops)
+  ok  CreateWindowA id 473
+  ok  CreateWindowA returned a hwnd
+  ok  pe: exit=0 (wincreate)
+  ok  snakeqr.exe is a real GUI PE32+
+  ok  snakeqr.exe registered class SNAKE
+  ok  snakeqr.exe created its 640x480 window
+  ok  snakeqr.exe timer running
+  ok  snakeqr.exe painted through ring-3 WM_PAINT
+  ok  snakeqr.exe got VK_RIGHT
+  ok  snakeqr.exe closed and exited 0
+TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, GUI window painted, Explorer launch, dynamic DLL load/call/free, Win32 threads run/join in order, delay-load name+ordinal, RX .text / RW+NX .data enforced, extended Win32 APIs (files/vmem/TLS/GDI/DIB/input/timers/winmm) and games/compat (qsort/bsearch/_stat64/env/CreatePipe/_popen/shared memory/DIB drawing), file-backed sections with real offsets, file dates/attrs/search/copy/move/fullpath/tempfile, offscreen GDI bitmaps/DrawEdge/syscolors, CreateWindowA and /apps/snakeqr.exe, all through WIN32.DLL
