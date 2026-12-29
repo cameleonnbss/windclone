@@ -7,6 +7,7 @@ void contactswin_close(void);
 void contactswin_draw(int x, int y, int w, int h);
 void contactswin_click(int mx, int my, int x, int y, int w, int h);
 void contactswin_key(int ch);
+void contactswin_wheel(int delta);
 
 /* Annuaire partagé avec le Téléphone, persisté dans /Users/<user>/contacts.txt. */
 void contacts_store_load(void);
@@ -15,6 +16,7 @@ const char *contacts_store_name(int i);
 const char *contacts_store_phone(int i);
 const char *contacts_store_email(int i);
 const char *contacts_store_role(int i);
+const char *contacts_store_photo(int i);
 
 /* Journal d'appels partagé, persisté dans /Users/<user>/calls.txt. */
 void calls_store_load(void);

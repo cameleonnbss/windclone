@@ -820,6 +820,64 @@ static void draw_alarms(int x, int y, int w, int h)
 
 /* --- dessin : page Horloge mondiale ----------------------------------- */
 
+/* Aiguilles du cadran analogique : directions entieres (1000 = rayon),
+ * 0 = midi, sens horaire, interpolees depuis les 12 directions de 30 deg. */
+static void dial_dir(int i, int *dx, int *dy)
+{
+    static const int tx[12] = { 0, 500, 866, 1000, 866, 500, 0, -500, -866, -1000, -866, -500 };
+    static const int ty[12] = { -1000, -866, -500, 0, 500, 866, 1000, 866, 500, 0, -500, -866 };
+    i %= 60;
+    if (i < 0) i += 60;
+    int q = i / 5, r = i % 5, q2 = (q + 1) % 12;
+    *dx = (tx[q] * (5 - r) + tx[q2] * r) / 5;
+    *dy = (ty[q] * (5 - r) + ty[q2] * r) / 5;
+}
+
+static void dial_line(int cx, int cy, int idx, int len, int thick, uint32_t col)
+{
+    int dx, dy;
+    dial_dir(idx, &dx, &dy);
+    int ex = cx + dx * len / 1000, ey = cy + dy * len / 1000;
+    int steps = len < 4 ? 4 : len * 2;
+    for (int s = 0; s <= steps; s++) {
+        int px = cx + (ex - cx) * s / steps;
+        int py = cy + (ey - cy) * s / steps;
+        gfx_fill(px - thick / 2, py - thick / 2, thick, thick, col);
+    }
+}
+
+static void draw_dial(int cx, int cy, int r, int hh, int mm, int ss)
+{
+    /* Cadran : bord, 60 graduations (12 heures renforcees), chiffres cardinaux. */
+    gfx_round_rect(cx - r - 2, cy - r - 2, 2 * r + 4, 2 * r + 4, r + 2, C_EDGE);
+    gfx_round_rect(cx - r, cy - r, 2 * r, 2 * r, r, C_CARD);
+    for (int i = 0; i < 60; i++) {
+        int dx, dy;
+        dial_dir(i, &dx, &dy);
+        int major = (i % 5) == 0;
+        int r1 = r - 3, r0 = major ? r - 9 : r - 6;
+        int x0 = cx + dx * r0 / 1000, y0 = cy + dy * r0 / 1000;
+        int x1 = cx + dx * r1 / 1000, y1 = cy + dy * r1 / 1000;
+        if (major) gfx_fill(x0 - 1, y0 - 1, 3, 3, C_INK);
+        else gfx_fill(x0, y0, 1, 1, C_MUTED);
+        (void)x1; (void)y1;
+    }
+    static const char *const nums[4] = { "12", "3", "6", "9" };
+    for (int k = 0; k < 4; k++) {
+        int dx, dy;
+        dial_dir(k * 15, &dx, &dy);
+        int nx = cx + dx * (r - 16) / 1000, ny = cy + dy * (r - 16) / 1000;
+        int tw = gfx_text_ui_width(nums[k]);
+        text(nx - tw / 2, ny - 7, nums[k], C_MUTED);
+    }
+    int ha = ((hh % 12) * 60 + mm) % 720;      /* 0..719 demi-degres */
+    int hi = ha / 12;                            /* index 0..59 (6 deg) */
+    dial_line(cx, cy, hi, r - 18, 3, C_INK);
+    dial_line(cx, cy, mm, r - 11, 2, C_INK);
+    dial_line(cx, cy, ss, r - 7, 1, C_ACCENT);
+    gfx_round_rect(cx - 3, cy - 3, 6, 6, 3, C_ACCENT);
+}
+
 static void draw_world(int x, int y, int w, int h)
 {
     text_b(x, y + 20, "Horloge mondiale", C_INK);
@@ -843,6 +901,26 @@ static void draw_world(int x, int y, int w, int h)
     card(x, y + 64, w, 84);
     char tb[12]; fmt_hms(tb, hh, mm, ss);
     gfx_text_ui_big_scaled(x + 16, y + 74, tb, C_INK, 200);
+    /* Cadran analogique RTC dans la carte de l'heure locale. */
+    {
+        int dr = 36;
+        int dcx = x + w - 16 - dr, dcy = y + 64 + 42;
+        draw_dial(dcx, dcy, dr, hh, mm, ss);
+        static int dial_last = -1;
+        int ds = hh * 3600 + mm * 60 + ss;
+        if (ds != dial_last) {
+            dial_last = ds;
+            serial_write("clock: dial time=");
+            serial_write(tb);
+            serial_write(" hour_deg=");
+            serial_write_dec((uint64_t)((hh % 12) * 30 + mm / 2));
+            serial_write(" minute_deg=");
+            serial_write_dec((uint64_t)(mm * 6));
+            serial_write(" second_deg=");
+            serial_write_dec((uint64_t)(ss * 6));
+            serial_write("\n");
+        }
+    }
     char date[64]; int dn = 0; date[0] = '\0';
     int wd = rtc_weekday(yy, mo, dd);
     if (wd >= 0 && wd < 7) { pstr(date, (int)sizeof date, &dn, wdays[wd]); pstr(date, (int)sizeof date, &dn, " "); }

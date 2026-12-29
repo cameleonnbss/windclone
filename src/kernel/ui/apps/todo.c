@@ -14,6 +14,7 @@
 #include "serial.h"
 #include "state.h"
 #include "rtc.h"
+#include "string.h"
 
 #define TODO_MAX 48
 #define TODO_LISTS 3
@@ -33,6 +34,13 @@ static int selected;
 static int input_active;
 static char input[64];
 static int input_len;
+static int sort_due;          /* tri par echeance, persiste dans todo.ini */
+static int sort_loaded;
+static int due_edit;          /* saisie explicite AAAA-MM-JJ */
+static int due_edit_idx = -1;
+static char due_buf[12];
+static int due_len;
+static int key_seq, key_num;
 
 static const char *const list_names[TODO_LISTS] = { "Aujourd'hui", "Travail", "Courses" };
 static const char *const list_short[TODO_LISTS] = { "today", "travail", "courses" };
@@ -163,6 +171,30 @@ static void due_label(const char *due, char *out, int cap)
 static void todo_path(char *out, int cap)
 {
     contacts_user_path(out, cap, "todo.txt");
+}
+
+static void todo_ini_load(void)
+{
+    if (sort_loaded) return;
+    sort_loaded = 1;
+    sort_due = 0;
+    char path[96];
+    contacts_user_path(path, (int)sizeof path, "todo.ini");
+    char buf[128];
+    int n = state_load(path, buf, (int)sizeof buf - 1);
+    if (n > 0) {
+        buf[n] = '\0';
+        for (int i = 0; i + 8 <= n; i++) {
+            if (strncmp(buf + i, "sort=due", 8) == 0) { sort_due = 1; break; }
+        }
+    }
+}
+
+static void todo_ini_save(void)
+{
+    char path[96];
+    contacts_user_path(path, (int)sizeof path, "todo.ini");
+    state_save(path, sort_due ? "sort=due\n" : "sort=none\n", sort_due ? 9 : 10);
 }
 
 static void todo_log_saved(void)
@@ -305,7 +337,13 @@ void todowin_open(void)
     input_active = 0;
     input_len = 0;
     input[0] = '\0';
+    due_edit = 0;
+    due_edit_idx = -1;
+    key_seq = 0;
+    sort_loaded = 0;
+    todo_ini_load();
     serial_write("todo: opened\n");
+    serial_write(sort_due ? "todo: sort due\n" : "todo: sort none\n");
     todo_load();
 }
 
@@ -331,15 +369,44 @@ static int list_done(int li)
     for (int i = 0; i < task_n; i++) if (tasks[i].list == li && tasks[i].done) n++;
     return n;
 }
+static int due_cmp(const char *a, const char *b)
+{
+    int ae = !a || !a[0], be = !b || !b[0];
+    if (ae && be) return 0;
+    if (ae) return 1;
+    if (be) return -1;
+    for (int i = 0; a[i] || b[i]; i++) {
+        unsigned char ca = (unsigned char)a[i], cb = (unsigned char)b[i];
+        if (ca != cb) return ca < cb ? -1 : 1;
+    }
+    return 0;
+}
+
 static int task_at(int li, int k)
 {
-    int n = 0;
-    for (int i = 0; i < task_n; i++) {
-        if (tasks[i].list != li) continue;
-        if (n == k) return i;
-        n++;
+    if (!sort_due) {
+        int n = 0;
+        for (int i = 0; i < task_n; i++) {
+            if (tasks[i].list != li) continue;
+            if (n == k) return i;
+            n++;
+        }
+        return -1;
     }
-    return -1;
+    static unsigned char used[TODO_MAX];
+    for (int i = 0; i < TODO_MAX; i++) used[i] = 0;
+    int found = -1;
+    for (int n = 0; n <= k; n++) {
+        int best = -1;
+        for (int i = 0; i < task_n; i++) {
+            if (tasks[i].list != li || used[i]) continue;
+            if (best < 0 || due_cmp(tasks[i].due, tasks[best].due) < 0) best = i;
+        }
+        if (best < 0) return -1;
+        used[best] = 1;
+        found = best;
+    }
+    return found;
 }
 
 static void todo_add(const char *title)
@@ -394,6 +461,92 @@ static void todo_due_cycle(int i)
     serial_write(" ");
     serial_write(tasks[i].due);
     serial_write("\n");
+}
+
+static void todo_sort_toggle(void)
+{
+    sort_due = !sort_due;
+    todo_ini_save();
+    selected = -1;
+    serial_write(sort_due ? "todo: sort due\n" : "todo: sort none\n");
+    int k = 0;
+    for (int i = 0; i < 8; i++) {
+        int ti = task_at(active_list, i);
+        if (ti < 0) break;
+        serial_write("todo: order ");
+        serial_write_dec((uint64_t)k++);
+        serial_write(" due=");
+        serial_write(tasks[ti].due);
+        serial_write(" title=");
+        serial_write(tasks[ti].title);
+        serial_write("\n");
+    }
+}
+
+static void todo_delete(int i)
+{
+    if (i < 0 || i >= task_n) return;
+    char title[64];
+    scopy(title, (int)sizeof title, tasks[i].title);
+    for (int k = i; k + 1 < task_n; k++) tasks[k] = tasks[k + 1];
+    task_n--;
+    if (selected >= task_n) selected = task_n - 1;
+    if (selected < 0) selected = -1;
+    todo_save();
+    serial_write("todo: delete ");
+    serial_write(title);
+    serial_write(" tasks=");
+    serial_write_dec((uint64_t)task_n);
+    serial_write("\n");
+}
+
+static void due_edit_start(int i)
+{
+    if (i < 0 || i >= task_n) {
+        int ti = task_at(active_list, 0);
+        if (ti < 0) return;
+        i = ti;
+    }
+    due_edit = 1;
+    due_edit_idx = i;
+    due_len = 0;
+    due_buf[0] = '\0';
+    input_active = 0;
+    serial_write("todo: due edit " );
+    serial_write(tasks[i].title);
+    serial_write(" current=");
+    serial_write(tasks[i].due);
+    serial_write("\n");
+}
+
+static int valid_date_str(const char *s)
+{
+    int y = 0, m = 0, d = 0;
+    if (!parse_ymd(s, &y, &m, &d)) return 0;
+    if (y < 1970 || y > 2100 || m < 1 || m > 12) return 0;
+    if (d < 1 || d > month_days(y, m)) return 0;
+    return 1;
+}
+
+static void due_edit_commit(void)
+{
+    due_buf[due_len] = '\0';
+    if (due_edit_idx < 0 || due_edit_idx >= task_n) { due_edit = 0; return; }
+    if (!valid_date_str(due_buf)) {
+        serial_write("todo: due invalid ");
+        serial_write(due_buf);
+        serial_write("\n");
+        return;
+    }
+    scopy(tasks[due_edit_idx].due, (int)sizeof tasks[due_edit_idx].due, due_buf);
+    todo_save();
+    serial_write("todo: due ");
+    serial_write(tasks[due_edit_idx].title);
+    serial_write(" ");
+    serial_write(tasks[due_edit_idx].due);
+    serial_write("\n");
+    due_edit = 0;
+    due_edit_idx = -1;
 }
 
 static void todo_focus_input(void)
@@ -478,6 +631,8 @@ void todowin_draw(int x, int y, int w, int h)
     pb[po] = '\0';
     txt(mx + 18, y + 44, pb, w11_muted());
     w11_button(gh_add_x(x, w), y + 18, 112, 32, "+ Ajouter", 0, 1, 1);
+    w11_button(gh_add_x(x, w) - 124, y + 18, 116, 32,
+               sort_due ? "Tri : échéance" : "Tri : défaut", 0, sort_due, 1);
     w11_separator(mx + 18, y + 66, mw - 36);
 
     int rx = mx + 18, rw = mw - 36;
@@ -508,13 +663,23 @@ void todowin_draw(int x, int y, int w, int h)
         char dl[24];
         due_label(t->due, dl, (int)sizeof dl);
         int dw = gfx_text_ui_width(dl);
-        int dbx = rx + rw - 112, dby = ry + 13;
+        int dbx = rx + rw - 142, dby = ry + 13;
         w11_box(dbx, dby, 98, 26, 6, t->done ? w11_layer() : w11_accent_soft(), w11_border());
         txt(dbx + (98 - dw) / 2, dby + 6, dl, t->done ? w11_muted() : w11_accent());
+        w11_button(rx + rw - 34, ry + 12, 26, 28, "x", 0, 0, 1);
         shown++;
     }
     if (shown == 0)
         txt(rx + 8, y + 92, "Aucune tâche dans cette liste. Ajoutez-en une.", w11_muted());
+    if (due_edit) {
+        int ey = gh_input_y(y, h) - 104;
+        if (ey < y + 74) ey = y + 74;
+        w11_panel(rx, ey, rw, 56, 8);
+        bold(rx + 14, ey + 8, "Échéance (AAAA-MM-JJ)", w11_ink());
+        w11_box(rx + 14, ey + 26, 140, 24, 5, w11_field(), w11_accent());
+        txt(rx + 22, ey + 31, due_buf[0] ? due_buf : "2026-12-31", due_buf[0] ? w11_ink() : w11_muted());
+        txt(rx + 166, ey + 31, "Entrée : valider   Échap : annuler", w11_muted());
+    }
 
     /* Champ d'ajout */
     int fx = gh_input_x(x), fy = gh_input_y(y, h), fw = gh_input_w(w);
@@ -529,7 +694,7 @@ void todowin_draw(int x, int y, int w, int h)
         txt(fx + 10, fy + 10, "Nouvelle tâche... (Entrée pour ajouter)", w11_muted());
     }
     w11_button(fx + fw + 10, fy, 100, 36, "Ajouter", 0, input_active, 1);
-    txt(x + w - 246, y + h - 18, "N : ajouter  L : liste  D : échéance", w11_muted());
+    txt(x + w - 330, y + h - 18, "N : ajouter  L : liste  D : échéance  E : date  T : tri  X : supprimer", w11_muted());
 }
 
 void todowin_click(int mx, int my, int x, int y, int w, int h)
@@ -551,12 +716,17 @@ void todowin_click(int mx, int my, int x, int y, int w, int h)
         }
         return;
     }
-    /* Bouton + Ajouter (en-tête) */
+    /* Bouton + Ajouter (en-tête) et tri par echeance */
     int ax = gh_add_x(x, w);
     if (mx >= ax && mx < ax + 112 && my >= y + 18 && my < y + 50) {
         todo_focus_input();
         return;
     }
+    if (mx >= ax - 124 && mx < ax - 8 && my >= y + 18 && my < y + 50) {
+        todo_sort_toggle();
+        return;
+    }
+    if (due_edit) return;
     /* Champ d'ajout et bouton Ajouter */
     int fx = gh_input_x(x), fy = gh_input_y(y, h), fw = gh_input_w(w);
     if (my >= fy && my < fy + 36) {
@@ -584,9 +754,14 @@ void todowin_click(int mx, int my, int x, int y, int w, int h)
             return;
         }
         /* Pastille d'échéance */
-        int dbx = rx + rw - 112;
+        int dbx = rx + rw - 142;
         if (mx >= dbx && mx < dbx + 98 && my >= ry + 10 && my < ry + 44) {
             todo_due_cycle(ti);
+            return;
+        }
+        /* Bouton supprimer de la ligne */
+        if (mx >= rx + rw - 36 && mx < rx + rw - 6 && my >= ry + 10 && my < ry + 44) {
+            todo_delete(ti);
             return;
         }
         selected = ti;
@@ -618,7 +793,47 @@ void todowin_key(int ch)
         }
         return;
     }
-    if (ch == 'n' || ch == 'N') {
+    if (due_edit) {
+        if (ch == '\n' || ch == '\r') {
+            due_edit_commit();
+        } else if (ch == 27) {
+            due_edit = 0;
+            due_edit_idx = -1;
+            serial_write("todo: due cancel\n");
+        } else if (ch == 8 || ch == 127) {
+            if (due_len > 0) due_buf[--due_len] = '\0';
+        } else if (((ch >= '0' && ch <= '9') || ch == '-') && due_len < 10) {
+            due_buf[due_len++] = (char)ch;
+            due_buf[due_len] = '\0';
+        }
+        return;
+    }
+    if (key_seq == 1) {
+        if (ch == '[') { key_seq = 2; key_num = 0; return; }
+        key_seq = 0;
+    } else if (key_seq == 2) {
+        if (ch >= '0' && ch <= '9') { key_seq = 3; key_num = ch - '0'; return; }
+        key_seq = 0;
+    } else if (key_seq == 3) {
+        if (ch >= '0' && ch <= '9') { key_num = key_num * 10 + (ch - '0'); return; }
+        key_seq = 0;
+        if (ch == '~' && key_num == 3) {
+            int ti = selected;
+            if (ti < 0 || ti >= task_n || tasks[ti].list != active_list) ti = task_at(active_list, 0);
+            if (ti >= 0) todo_delete(ti);
+            return;
+        }
+    }
+    if (ch == 27) { key_seq = 1; return; }
+    if (ch == 'x' || ch == 'X') {
+        int ti = selected;
+        if (ti < 0 || ti >= task_n || tasks[ti].list != active_list) ti = task_at(active_list, 0);
+        if (ti >= 0) todo_delete(ti);
+    } else if (ch == 'e' || ch == 'E') {
+        due_edit_start(selected);
+    } else if (ch == 't' || ch == 'T') {
+        todo_sort_toggle();
+    } else if (ch == 'n' || ch == 'N') {
         todo_focus_input();
     } else if (ch == 'l' || ch == 'L') {
         active_list = (active_list + 1) % TODO_LISTS;

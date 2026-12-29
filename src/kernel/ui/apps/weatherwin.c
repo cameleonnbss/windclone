@@ -399,13 +399,104 @@ static const char *code_text(int c)
     return tr("weather_unknown");
 }
 
+/* Coherence des previsions : dates AAAA-MM-JJ valides et strictement
+ * croissantes, min <= max, code WMO connu. Refuse une journee incoherente
+ * plutot que d'afficher n'importe quoi. */
+static int wx_temp_tenths(const char *s, int *out)
+{
+    int sign = 1, v = 0, any = 0;
+    if (!s) return 0;
+    if (*s == '-') { sign = -1; s++; }
+    else if (*s == '+') s++;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (*s - '0'); s++; any = 1; if (v > 9999) return 0; }
+    if (!any) return 0;
+    int frac = 0;
+    if (*s == '.') {
+        s++;
+        if (*s >= '0' && *s <= '9') { frac = *s - '0'; s++; }
+    }
+    if (*s) return 0;
+    *out = sign * (v * 10 + frac);
+    return 1;
+}
+
+static int wx_date_ok(const char *d)
+{
+    if (!d) return 0;
+    for (int i = 0; i < 10; i++) {
+        if (i == 4 || i == 7) { if (d[i] != '-') return 0; }
+        else if (d[i] < '0' || d[i] > '9') return 0;
+    }
+    if (d[10]) return 0;
+    int y = (d[0]-'0')*1000 + (d[1]-'0')*100 + (d[2]-'0')*10 + (d[3]-'0');
+    int m = (d[5]-'0')*10 + (d[6]-'0');
+    int day = (d[8]-'0')*10 + (d[9]-'0');
+    if (y < 1970 || y > 2100 || m < 1 || m > 12 || day < 1) return 0;
+    static const int mdays[12] = { 31,28,31,30,31,30,31,31,30,31,30,31 };
+    int lim = mdays[m - 1];
+    if (m == 2 && ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0)) lim = 29;
+    return day <= lim;
+}
+
+static int wx_code_ok(int c)
+{
+    if (c == 0 || c == 1 || c == 2 || c == 3 || c == 45 || c == 48) return 1;
+    if (c >= 51 && c <= 57) return 1;
+    if (c >= 61 && c <= 67) return 1;
+    if (c >= 71 && c <= 77) return 1;
+    if (c >= 80 && c <= 86) return 1;
+    if (c == 95 || c == 96 || c == 99) return 1;
+    return 0;
+}
+
+static int wx_forecast_valid(int days)
+{
+    if (days < 1) return 0;
+    char prev[12]; prev[0] = '\0';
+    for (int i = 0; i < days; i++) {
+        int mn, mx;
+        if (!wx_date_ok(d_date[i])) {
+            serial_write("weather: forecast check invalid day=");
+            serial_write_dec((uint64_t)i); serial_write(" reason=date\n");
+            return 0;
+        }
+        if (prev[0] && strcmp(d_date[i], prev) <= 0) {
+            serial_write("weather: forecast check invalid day=");
+            serial_write_dec((uint64_t)i); serial_write(" reason=order\n");
+            return 0;
+        }
+        if (!wx_temp_tenths(d_min[i], &mn) || !wx_temp_tenths(d_max[i], &mx)) {
+            serial_write("weather: forecast check invalid day=");
+            serial_write_dec((uint64_t)i); serial_write(" reason=temp\n");
+            return 0;
+        }
+        if (mn > mx) {
+            serial_write("weather: forecast check invalid day=");
+            serial_write_dec((uint64_t)i); serial_write(" reason=min_gt_max\n");
+            return 0;
+        }
+        if (!wx_code_ok(d_code[i])) {
+            serial_write("weather: forecast check invalid day=");
+            serial_write_dec((uint64_t)i); serial_write(" reason=code\n");
+            return 0;
+        }
+        wcopy(prev, sizeof prev, d_date[i]);
+    }
+    serial_write("weather: forecast check ok days=");
+    serial_write_dec((uint64_t)days);
+    serial_write("\n");
+    return 1;
+}
+
 static int parse_file(void)
 {
     static char body[8192];
     int n = read_small(WX_DEST, body, (int)sizeof body);
     if (n <= 0) return 0;
     if (!parse_weather(body, n)) return 0;
-    parse_codes(body, n);
+    int codes = parse_codes(body, n);
+    for (int i = codes; i < w_days && i < 3; i++) d_code[i] = 0;
+    if (!wx_forecast_valid(w_days)) return 0;
     return 1;
 }
 
@@ -481,22 +572,48 @@ static void cache_save(void)
     cb[cn] = '\0';
     n = wx_append(b, n, sizeof b, "\ncode=");
     n = wx_append(b, n, sizeof b, cb);
+    for (int i = 0; i < w_days && i < 3; i++) {
+        n = wx_append(b, n, sizeof b, "\nday");
+        char db[4]; db[0] = (char)('0' + i); db[1] = '='; db[2] = '\0';
+        n = wx_append(b, n, sizeof b, db);
+        n = wx_append(b, n, sizeof b, d_date[i]);
+        n = wx_append(b, n, sizeof b, "|");
+        n = wx_append(b, n, sizeof b, d_min[i]);
+        n = wx_append(b, n, sizeof b, "|");
+        n = wx_append(b, n, sizeof b, d_max[i]);
+        n = wx_append(b, n, sizeof b, "|");
+        int v2 = d_code[i];
+        char nb[8]; int nn = 0;
+        if (v2 == 0) nb[nn++] = '0';
+        else { char t[8]; int ti = 0; while (v2 > 0) { t[ti++] = (char)('0' + v2 % 10); v2 /= 10; } while (ti > 0) nb[nn++] = t[--ti]; }
+        nb[nn] = '\0';
+        n = wx_append(b, n, sizeof b, nb);
+    }
     n = wx_append(b, n, sizeof b, "\n");
     state_save("/" WX_CACHE, b, n);
     serial_write("weather: cache saved city=");
     serial_write(w_city);
     serial_write(" temp=");
     serial_write(w_temp);
+    serial_write(" days=");
+    serial_write_dec((uint64_t)w_days);
     serial_write("\n");
 }
 static int cache_load(const char *city)
 {
-    char b[512];
+    char b[768];
     int n = state_load("/" WX_CACHE, b, (int)sizeof b - 1);
     if (n <= 0) return 0;
     b[n] = '\0';
     char cc[48], tt[12], hh[12], ww[12], uu[16], cod[8];
     cc[0] = tt[0] = hh[0] = ww[0] = uu[0] = cod[0] = '\0';
+    char cday_date[3][12], cday_min[3][12], cday_max[3][12];
+    int cday_code[3];
+    int cday_n = 0;
+    for (int i = 0; i < 3; i++) {
+        cday_date[i][0] = cday_min[i][0] = cday_max[i][0] = '\0';
+        cday_code[i] = -1;
+    }
     int p = 0;
     while (p < n) {
         int e = p; while (e < n && b[e] != '\n') e++;
@@ -509,6 +626,33 @@ static int cache_load(const char *city)
         else if (strncmp(line, "wind=", 5) == 0) wcopy(ww, sizeof ww, line + 5);
         else if (strncmp(line, "updated=", 8) == 0) wcopy(uu, sizeof uu, line + 8);
         else if (strncmp(line, "code=", 5) == 0) wcopy(cod, sizeof cod, line + 5);
+        else if (strncmp(line, "day", 3) == 0 && line[3] >= '0' && line[3] <= '2' && line[4] == '=') {
+            int di = line[3] - '0';
+            const char *f = line + 5;
+            const char *s1 = f; while (*s1 && *s1 != '|') s1++;
+            const char *s2 = (*s1 == '|') ? s1 + 1 : s1; while (*s2 && *s2 != '|') s2++;
+            const char *s3 = (*s2 == '|') ? s2 + 1 : s2; while (*s3 && *s3 != '|') s3++;
+            const char *s4 = (*s3 == '|') ? s3 + 1 : s3;
+            if (*s1 == '|' && *s2 == '|' && *s3 == '|') {
+                int l1 = (int)(s1 - f);
+                if (l1 > 11) l1 = 11;
+                for (int i = 0; i < l1; i++) { cday_date[di][i] = f[i]; }
+                cday_date[di][l1] = '\0';
+                int l2 = (int)(s2 - s1 - 1);
+                if (l2 > 11) l2 = 11;
+                for (int i = 0; i < l2; i++) { cday_min[di][i] = s1[1 + i]; }
+                cday_min[di][l2] = '\0';
+                int l3 = (int)(s3 - s2 - 1);
+                if (l3 > 11) l3 = 11;
+                for (int i = 0; i < l3; i++) { cday_max[di][i] = s2[1 + i]; }
+                cday_max[di][l3] = '\0';
+                int cv = 0, any = 0;
+                for (const char *q = s4; *q && *q != '|' && *q != '\n'; q++) {
+                    if (*q >= '0' && *q <= '9') { cv = cv * 10 + (*q - '0'); any = 1; }
+                }
+                cday_code[di] = any ? cv : -1;
+            }
+        }
         p = e;
         while (p < n && (b[p] == '\n' || b[p] == '\r')) p++;
     }
@@ -520,10 +664,31 @@ static int cache_load(const char *city)
     w_code = 0;
     for (const char *q = cod; *q; q++) if (*q >= '0' && *q <= '9') w_code = w_code * 10 + (*q - '0');
     w_days = 0;
+    int di = 0;
+    for (int i = 0; i < 3; i++) {
+        if (!cday_date[i][0]) continue;
+        int mn, mx;
+        if (!wx_date_ok(cday_date[i]) || !wx_temp_tenths(cday_min[i], &mn) ||
+            !wx_temp_tenths(cday_max[i], &mx) || mn > mx || !wx_code_ok(cday_code[i])) {
+            serial_write("weather: cache forecast discarded day=");
+            serial_write_dec((uint64_t)i);
+            serial_write("\n");
+            continue;
+        }
+        wcopy(d_date[di], sizeof d_date[di], cday_date[i]);
+        wcopy(d_min[di], sizeof d_min[di], cday_min[i]);
+        wcopy(d_max[di], sizeof d_max[di], cday_max[i]);
+        d_code[di] = cday_code[i];
+        di++;
+    }
+    w_days = di;
+    (void)cday_n;
     serial_write("weather: cache loaded city=");
     serial_write(city);
     serial_write(" temp=");
     serial_write(w_temp);
+    serial_write(" days=");
+    serial_write_dec((uint64_t)w_days);
     serial_write("\n");
     return 1;
 }

@@ -974,3 +974,14 @@ verifier que la ligne de statut est dessinee en bas (code du depot, MIT).
 - Captures `captures/edge-fidelite-*.png`, `captures/edge-v2-real-*.png` et
   journaux `captures/edge-*.log`, `captures/browser*.log` : copies reelles
   QEMU sur l'ISO WindClone 0.1.742.
+
+## Lot applis Windows 11 0.1.748
+
+Aucun code, police, icone ou ressource tiers nouveau. Les modifications de
+`gfx.c`, `desktop.c`, `contacts.c`, `phone.c`, `todo.c`, `camera.c`,
+`clockwin.c`, `weatherwin.c`, les scenarios `mica743`, `contacts743`,
+`phone743`, `todo743`, `camera743`, `clock743`, `weather743`, `taskbar743` et
+les captures `captures/w11-748-*.png` ont ete ecrits pour ce depot (MIT) ;
+les donnees de test meteo sont servies par `tools/net/wcweb.py` du depot.
+Les journaux filtres `captures/w11-748-*.log` sont des extraits reels des
+journaux serie QEMU des scenarios du lot.

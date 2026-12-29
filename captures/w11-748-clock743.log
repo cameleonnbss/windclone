@@ -1,0 +1,74 @@
+settings: loaded
+settings: weather city=Lille security protection=active last=none files=0
+wm: taskbar loaded
+wm: monitors count=1
+wm: mica surface blur real
+wm: mica local backdrop real
+wm: mica title blur real
+wm: mica monitor sign window=C:\Windows\System32\cmd.exe mon=0 x=0 w=1024 sig=15649189
+wm: start x 340
+wm: taskbar buttons win:0 win:2
+wm: taskbar clock format 24
+wm: taskbar clock tz offset 0
+wm: taskbar date lang=fr
+wm: calendar firstday=mon
+settings: saved
+settings: saved
+wm: taskbar date lang=en
+clock: alarms saved 1
+log ring (most recent): wm: taskbar date lang=en | user: /bin/hello exited with 0 | user: /bin/motd exited with 0 | arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
+wm: window raised pid 0
+wm: window closing 'À propos de WindClone'
+wm: window closing
+wm: window closed
+wm: start x 363
+wm: taskbar buttons win:2
+log ring (most recent): tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection | wm: window closing | wm: window closed
+wm: window raised pid 0
+wm: window closing 'C:\Windows\System32\cmd.exe'
+wm: window closing
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+wm: window raised pid 0
+wm: window opened from a panel
+clock: opened
+clock: alarms loaded 0 cities 4
+clock: opened via shell
+wm: mica offset x=180 y=126 dx=45 dy=31 blur=4 bg=143577 w=620 h=500 mon=0 sig=15649189
+wm: start x 363
+wm: taskbar buttons win:22
+wm: mica offset x=180 y=100 dx=45 dy=25 blur=4 bg=213228 w=620 h=500 mon=0 sig=15649189
+wm: window raised pid 0
+clock: tab world
+clock: dial time=05:38:26 hour_deg=169 minute_deg=228 second_deg=156
+log ring (most recent): key: 'k' down (sc 0x25) | key: code 10 down (sc 0x1c) | wm: run dialog closed | wm: window opened from a panel
+clock: dial time=05:38:27 hour_deg=169 minute_deg=228 second_deg=162
+clock: dial time=05:38:28 hour_deg=169 minute_deg=228 second_deg=168
+clock: dial time=05:38:29 hour_deg=169 minute_deg=228 second_deg=174
+clock: dial time=05:38:30 hour_deg=169 minute_deg=228 second_deg=180
+clock: dial time=05:38:31 hour_deg=169 minute_deg=228 second_deg=186
+wm: window raised pid 0
+clock: tab alarms
+clock: alarm now 05:38:31
+log ring (most recent): key: 'k' down (sc 0x25) | key: code 10 down (sc 0x1c) | wm: run dialog closed | wm: window opened from a panel
+wm: window raised pid 0
+clock: alarm new
+clock: alarm now 05:38:35
+wm: window raised pid 0
+clock: alarm added 07:30
+clock: closed
+wm: window closing 'Horloge'
+wm: window closing
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+wm: window raised pid 0
+wm: window opened from a panel
+clock: opened
+clock: alarms loaded 1 cities 4
+clock: opened via shell
+wm: mica offset x=180 y=126 dx=45 dy=31 blur=4 bg=143320 w=620 h=500 mon=0 sig=15649189
+wm: start x 363
+wm: taskbar buttons win:22
+wm: mica offset x=180 y=100 dx=45 dy=25 blur=4 bg=212971 w=620 h=500 mon=0 sig=15649189

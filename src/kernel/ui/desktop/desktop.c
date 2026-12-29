@@ -164,6 +164,65 @@ int taskbar_seconds = 0;
 int taskbar_small_icons = 0;
 int taskbar_autohide = 0;
 static int taskbar_hidden = 0;
+
+/* Logical monitors for the per-monitor Mica signature. The default is one
+ * monitor covering the framebuffer; /monitors.ini with count=2 splits the
+ * desktop into two side-by-side logical screens so a window moved across the
+ * midpoint changes monitor, backdrop crop and tint signature. */
+#define DESK_MON_MAX 4
+static int monitor_count = 1;
+static void monitors_reload(void)
+{
+    char buf[128];
+    int n = state_load("/monitors.ini", buf, (int)sizeof buf - 1);
+    int count = 1;
+    if (n > 0) {
+        buf[n] = '\0';
+        for (int i = 0; i < n; i++) {
+            if (buf[i] == 'c' && i + 6 <= n && buf[i + 1] == 'o' && buf[i + 2] == 'u' &&
+                buf[i + 3] == 'n' && buf[i + 4] == 't' && buf[i + 5] == '=') {
+                int v = 0, any = 0, k = i + 6;
+                while (k < n && buf[k] >= '0' && buf[k] <= '9') { v = v * 10 + (buf[k] - '0'); k++; any = 1; }
+                if (any) count = v;
+                break;
+            }
+        }
+    }
+    if (count < 1) count = 1;
+    if (count > DESK_MON_MAX) count = DESK_MON_MAX;
+    static int logged = -1;
+    monitor_count = count;
+    if (logged != count) {
+        logged = count;
+        serial_write("wm: monitors count=");
+        serial_write_dec((uint64_t)count);
+        serial_write("\n");
+    }
+}
+static int monitor_at_x(int cx, int W)
+{
+    if (monitor_count <= 1 || W <= 0) return 0;
+    int m = cx * monitor_count / W;
+    if (m < 0) m = 0;
+    if (m >= monitor_count) m = monitor_count - 1;
+    return m;
+}
+static void monitor_rect(int m, int W, int H, int *x0, int *y0, int *x1, int *y1)
+{
+    if (m < 0) m = 0;
+    if (m >= monitor_count) m = monitor_count - 1;
+    *x0 = (int)((long)W * m / monitor_count);
+    *x1 = (int)((long)W * (m + 1) / monitor_count);
+    *y0 = 0; *y1 = H;
+}
+static uint32_t monitor_signature(int m, int W, int H)
+{
+    uint32_t h = 2166136261u;
+    h ^= (uint32_t)(m + 1) * 0x9E3779B1u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    h ^= (uint32_t)(W * 31 + H * 17 + m * 97);
+    return (h ^ (h >> 16)) & 0xFFFFFFu;
+}
 #define TITLE_H     38
 #define BTN_W       46
 #define BTN_H       38
@@ -3854,6 +3913,8 @@ static void draw_window(const struct window *w, int front)
      * frame, before the frame paints over them. The blur is therefore local to
      * each window and not a fixed copy of the wallpaper. */
     int local_ok = 0;
+    int mon = 0;
+    uint32_t msig = 0;
     int fx = w->x + 1, fy = w->y + 1, fw = w->w - 2, fh = w->h - 2;
     static uint32_t *mica_bg;
     static int mica_bg_w, mica_bg_h;
@@ -3865,16 +3926,24 @@ static void draw_window(const struct window *w, int front)
                 mica_bg_w = SW; mica_bg_h = SH;
             }
             if (mica_bg != NULL) {
-                /* Windows 11 background offset: the Mica/Acrylic backdrop is
-                 * sampled with a parallax shift that follows the window
-                 * position, instead of copying the exact pixels behind it. */
-                int moff_x = w->x / 4;
-                int moff_y = w->y / 4;
+                /* Per-monitor Mica: the window belongs to the logical monitor
+                 * that holds its centre. Its backdrop is sampled from that
+                 * monitor's own crop, clamped to the monitor edges, with a
+                 * parallax offset relative to that monitor's origin. */
+                int mx0, my0, mx1, my1;
+                mon = monitor_at_x(w->x + w->w / 2, SW);
+                monitor_rect(mon, SW, SH, &mx0, &my0, &mx1, &my1);
+                msig = monitor_signature(mon, SW, SH);
+                int moff_x = (w->x - mx0) / 4;
+                int moff_y = (w->y - my0) / 4;
+                if (moff_x < 0) moff_x = 0;
+                if (moff_y < 0) moff_y = 0;
                 int x0 = fx < 0 ? 0 : fx, y0 = fy < 0 ? 0 : fy;
                 int x1 = fx + fw > SW ? SW : fx + fw;
                 int y1 = fy + fh > SH ? SH : fy + fh;
                 if (x1 > x0 && y1 > y0) {
                     gfx_local_backdrop(x0, y0, x1 - x0, y1 - y0, moff_x, moff_y,
+                                       mx0, my0, mx1, my1,
                                        mica_bg + (uint32_t)y0 * (uint32_t)SW + (uint32_t)x0,
                                        SW);
                     local_ok = 1;
@@ -3922,8 +3991,25 @@ static void draw_window(const struct window *w, int front)
                     
                 }
             }
+            uint32_t body_tint = C_BODY;
+            if (!console && monitor_count > 1) {
+                /* Each screen signs its own Mica: a tiny printable tint shift
+                 * derived from the monitor signature, so the same window on
+                 * another screen is visibly that screen's glass. */
+                int d = (int)(msig & 3u) - 1;
+                int cr = (int)((body_tint >> 16) & 0xFF) + d;
+                int cg = (int)((body_tint >> 8) & 0xFF) + d;
+                int cb = (int)(body_tint & 0xFF) + d;
+                if (cr < 0) { cr = 0; }
+                if (cr > 255) { cr = 255; }
+                if (cg < 0) { cg = 0; }
+                if (cg > 255) { cg = 255; }
+                if (cb < 0) { cb = 0; }
+                if (cb > 255) { cb = 255; }
+                body_tint = ((uint32_t)cr << 16) | ((uint32_t)cg << 8) | (uint32_t)cb;
+            }
             gfx_round_blend_rect(fx, fy, fw, fh, r ? r - 1 : 0,
-                                 console ? gfx_rgb(0x0C, 0x0C, 0x0C) : C_BODY,
+                                 console ? gfx_rgb(0x0C, 0x0C, 0x0C) : body_tint,
                                  console ? 190 : 150);
             gfx_round_rect(w->x, w->y, w->w, w->h, r, border);
             static int mica_surface_logged = 0, acrylic_surface_logged = 0;
@@ -3946,27 +4032,60 @@ static void draw_window(const struct window *w, int front)
             }
             if (local_ok && front) {
                 static int off_last_x = -99999, off_last_y = -99999, off_last_c = -1, off_last_blur = -1;
+                static int off_last_mon = -1, off_last_w = -1, off_last_h = -1;
                 int cur_blur = gfx_blur_radius();
-                if (w->x != off_last_x || w->y != off_last_y || console != off_last_c || cur_blur != off_last_blur) {
-                    off_last_x = w->x; off_last_y = w->y; off_last_c = console; off_last_blur = cur_blur;
+                if (w->x != off_last_x || w->y != off_last_y || console != off_last_c ||
+                    cur_blur != off_last_blur || mon != off_last_mon ||
+                    w->w != off_last_w || w->h != off_last_h) {
+                    int mon_changed = (mon != off_last_mon);
+                    off_last_x = w->x; off_last_y = w->y; off_last_c = console;
+                    off_last_blur = cur_blur; off_last_mon = mon;
+                    off_last_w = w->w; off_last_h = w->h;
                     int SWl = gfx_width(), SHl = gfx_height();
                     int cx2 = fx + fw / 2, cy2 = fy + fh / 2;
                     if (cx2 < 0) cx2 = 0; else if (cx2 >= SWl) cx2 = SWl - 1;
                     if (cy2 < 0) cy2 = 0; else if (cy2 >= SHl) cy2 = SHl - 1;
                     uint32_t bgp = mica_bg[(uint32_t)cy2 * (uint32_t)mica_bg_w + (uint32_t)cx2];
+                    int mx0, my0, mx1, my1;
+                    monitor_rect(mon, SWl, SHl, &mx0, &my0, &mx1, &my1);
+                    int dxv = (w->x - mx0) / 4;
+                    int dyv = (w->y - my0) / 4;
+                    if (dxv < 0) dxv = 0;
+                    if (dyv < 0) dyv = 0;
                     serial_write(console ? "wm: acrylic offset x=" : "wm: mica offset x=");
                     serial_write_dec((uint64_t)w->x);
                     serial_write(" y=");
                     serial_write_dec((uint64_t)w->y);
                     serial_write(" dx=");
-                    serial_write_dec((uint64_t)(w->x / 4));
+                    serial_write_dec((uint64_t)dxv);
                     serial_write(" dy=");
-                    serial_write_dec((uint64_t)(w->y / 4));
+                    serial_write_dec((uint64_t)dyv);
                     serial_write(" blur=");
                     serial_write_dec((uint64_t)gfx_blur_radius());
                     serial_write(" bg=");
                     serial_write_dec((uint64_t)(bgp & 0xFFFFFFu));
+                    serial_write(" w=");
+                    serial_write_dec((uint64_t)w->w);
+                    serial_write(" h=");
+                    serial_write_dec((uint64_t)w->h);
+                    serial_write(" mon=");
+                    serial_write_dec((uint64_t)mon);
+                    serial_write(" sig=");
+                    serial_write_dec((uint64_t)msig);
                     serial_write("\n");
+                    if (mon_changed) {
+                        serial_write("wm: mica monitor sign window=");
+                        serial_write(w->title ? w->title : "");
+                        serial_write(" mon=");
+                        serial_write_dec((uint64_t)mon);
+                        serial_write(" x=");
+                        serial_write_dec((uint64_t)mx0);
+                        serial_write(" w=");
+                        serial_write_dec((uint64_t)(mx1 - mx0));
+                        serial_write(" sig=");
+                        serial_write_dec((uint64_t)msig);
+                        serial_write("\n");
+                    }
                 }
             }
         }
@@ -16008,6 +16127,11 @@ void desktop_frame(void)
 
     if (!laid_out)
         layout();
+    {
+        static int mon_tick = 0;
+        if (mon_tick == 0) monitors_reload();
+        if (++mon_tick >= 20) mon_tick = 0;
+    }
 
     /* Game focus tracking (v0.1.590): when the focused window stops being a
      * game, release its keys and relative mouse capture, and drop simulated
@@ -16168,6 +16292,59 @@ void desktop_frame(void)
         }
     }
     if (mid_press && !mid_used) {
+        /* Clic milieu sur un bouton de la barre des taches : ouvre une
+         * nouvelle instance du programme (ou du programme epingle) et le
+         * journalise, comme le clic milieu de Windows 11. */
+        int tid = task_button_at(mx, my, W, H);
+        if (tid >= WIN_TOTAL || (tid >= 0 && tid < WIN_TOTAL && wins[tid].open)) {
+            const char *prog = "";
+            char pbuf[32];
+            if (tid >= WIN_TOTAL) {
+                int ai = tid - WIN_TOTAL;
+                if (ai >= 0 && ai < tb_app_pin_n) prog = tb_app_pins[ai];
+            } else {
+                switch (wins[tid].kind) {
+                case WIN_EXPLORER: case WIN_EXPLORER2: prog = "explorer"; break;
+                case WIN_CALC: prog = "calc"; break;
+                case WIN_NOTE: prog = "note"; break;
+                case WIN_PAINT: prog = "paint"; break;
+                case WIN_TASKMGR: prog = "tasklist"; break;
+                case WIN_EVENTLOG: prog = "eventlog"; break;
+                case WIN_MEDIA: prog = "media"; break;
+                case WIN_PHOTOS: prog = "imgview"; break;
+                case WIN_WORDPAD: prog = "wordpad"; break;
+                case WIN_WEATHER: prog = "weather"; break;
+                case WIN_RECORDER: prog = "recorder"; break;
+                case WIN_CONTROL: prog = "control"; break;
+                case WIN_REGEDIT: prog = "regedit"; break;
+                case WIN_DEVMGR: prog = "devmgr"; break;
+                case WIN_SNIP: prog = "snip"; break;
+                case WIN_CALENDAR: prog = "calendar"; break;
+                case WIN_CLOCK: prog = "clock"; break;
+                case WIN_VIDEO: prog = "video"; break;
+                case WIN_CAMERA: prog = "camera"; break;
+                case WIN_CONTACTS: prog = "contacts"; break;
+                case WIN_PHONE: prog = "phone"; break;
+                case WIN_TODO: prog = "todo"; break;
+                case WIN_PROGRAM: prog = wins[tid].title ? wins[tid].title : ""; break;
+                default: break;
+                }
+            }
+            if (prog && prog[0]) {
+                int n = 0;
+                while (prog[n] && n < 31) { pbuf[n] = prog[n]; n++; }
+                pbuf[n] = '\0';
+                serial_write("wm: taskbar middle open ");
+                serial_write(pbuf);
+                serial_write("\n");
+                if (strcmp(pbuf, "explorer") == 0) explorer_open_at("");
+                else launch_program(pbuf);
+                painted_once = 0;
+                mid_used = 1;
+            }
+        }
+    }
+    if (mid_press && !mid_used) {
         for (int wi = 0; wi < 2; wi++) {
             int wid = wi ? WIN_EXPLORER2 : WIN_EXPLORER;
             struct window *we = &wins[wid];
@@ -16255,6 +16432,9 @@ void desktop_frame(void)
                 painted_once = 0;
             } else if (g->kind == WIN_PHOTOS) {
                 photowin_wheel(wheel);
+                painted_once = 0;
+            } else if (g->kind == WIN_CONTACTS) {
+                contactswin_wheel(wheel);
                 painted_once = 0;
             } else if (g->kind == WIN_NOTE) {
                 if (focused() == WIN_NOTE && keyboard_ctrl_down()) {
@@ -16642,7 +16822,7 @@ void desktop_frame(void)
                 int gids[WIN_TOTAL];
                 hcount = task_group_of(t, gids, WIN_TOTAL);
                 if (hcount <= 0) hcount = 1;
-                if (hcount > 1 && win_is_explorer(focused())) {
+                if (hcount > 1) {
                     for (int gi = 0; gi < hcount; gi++)
                         if (gids[gi] == focused()) { hid = gids[gi]; break; }
                 }

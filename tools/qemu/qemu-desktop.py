@@ -31574,10 +31574,12 @@ def run_camera684_scenario(iso, shot=None):
         mon.type_text("camera")
         mon.key("ret")
         _settings_wait_after(log, mark, r"camera: opened", 20)
-        _settings_wait_after(log, mark, r"camera: no camera device detected, test frame fallback", 20)
+        _settings_wait_after(log, mark, r"camera: no physical camera detected, virtual device active", 20)
+        _settings_wait_after(log, mark, r"camera: device virtual-1 name=Caméra virtuelle 1", 20)
+        _settings_wait_after(log, mark, r"camera: virtual stream generated on the fly device=virtual-1", 20)
         time.sleep(0.6)
         _shot_png(mon, "/tmp/wc-w11-684-camera.png")
-        # Le repli image de test permet encore de prendre une photo reelle.
+        # Le flux virtuel genere a la volee permet de prendre une photo reelle.
         mark = _log_size(log)
         mon.click(307, 575)
         _settings_wait_after(log, mark, r"camera: photo saved #1", 20)
@@ -31586,10 +31588,612 @@ def run_camera684_scenario(iso, shot=None):
             mon.shot(shot)
     finally:
         _wc_close(proc, mon)
-    print("    ok: camera684 -> Aucune camera detectee affiche, repli image de test et photo BMP toujours fonctionnels")
+    print("    ok: camera684 -> peripherique video virtuel actif, flux genere a la volee et photo BMP toujours fonctionnels")
 
 
-def run_lang_en_scenario(iso, shot=None):
+def run_mica743_scenario(iso, shot=None):
+    """0.1.743 : Mica par moniteur logique (/monitors.ini count=2) : la meme
+    fenetre change de signature et de teinte en passant d'un ecran a l'autre,
+    le flou local suit deplacement et redimensionnement."""
+    disk = _fresh_disk("w11mica743")
+    log, monp, qmpp = ("/tmp/wc-w11mica743.log", "/tmp/wc-w11mica743-mon", "/tmp/wc-w11mica743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo count=2 > /monitors.ini\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _settings_wait(log, r"wm: monitors count=2", 20)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 188 + 30)
+        _settings_wait_after(log, mark, r"wm: settings opened", 30)
+        _, m0 = _settings_wait_after(log, mark,
+            r"wm: mica monitor sign window=.* mon=0 x=0 w=512 sig=(\d+)", 30)
+        _settings_wait(log, r"wm: mica local backdrop real", 20)
+        sig0 = int(m0.group(1))
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-mica-mon0.png")
+        # Deplacement de la fenetre au-dela du milieu de l'ecran : moniteur 1.
+        mark = _log_size(log)
+        mon.drag(360, 72, 400, 72)
+        _, m1 = _settings_wait_after(log, mark,
+            r"wm: mica monitor sign window=.* mon=1 x=512 w=512 sig=(\d+)", 30)
+        sig1 = int(m1.group(1))
+        if sig0 == sig1:
+            raise SystemExit("mica743: same signature on both logical monitors")
+        rx = re.compile(r"wm: mica offset x=(\d+) y=(\d+) dx=(\d+) dy=(\d+) blur=(\d+) bg=(\d+) w=(\d+) h=(\d+) mon=(\d+) sig=(\d+)")
+        _, mo1 = _settings_wait_after(log, mark, rx.pattern, 20)
+        x1, y1, dx1, dy1, b1, bg1, w1, h1, mon1, msig1 = map(int, mo1.groups())
+        if mon1 != 1 or msig1 != sig1 or b1 != 4:
+            raise SystemExit("mica743: bad monitor offset log %r" % (mo1.groups(),))
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-mica-mon1.png")
+        if shot:
+            mon.shot(shot)
+        # Redimensionnement par le bord gauche : le flou local suit la largeur.
+        mark = _log_size(log)
+        mon.drag(x1 + 2, 300, x1 + 120, 300)
+        latest = None
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            data = open(log, errors="replace").read()[mark:]
+            for mm in rx.finditer(data):
+                vals = tuple(map(int, mm.groups()))
+                if vals[6] != w1:
+                    latest = vals
+            if latest:
+                break
+            time.sleep(0.25)
+        if not latest:
+            raise SystemExit("mica743: resize did not update the local backdrop")
+        x2, y2, dx2, dy2, b2, bg2, w2, h2, mon2, sig2 = latest
+        if x2 <= x1 or y2 != y1 or w2 >= w1 - 10 or x2 + w2 != x1 + w1 or h2 != h1 or mon2 != 1:
+            raise SystemExit("mica743: resize result incoherent %r" % (latest,))
+        if dx2 < 0 or dy2 < 0:
+            raise SystemExit("mica743: negative offset %r" % (latest,))
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-mica-redim.png")
+        print("    ok: mica743 -> mica signe mon=0 sig=%d puis mon=1 sig=%d, flou local suit deplacement et redimensionnement w=%d -> w=%d" % (sig0, sig1, w1, w2))
+    finally:
+        _wc_close(proc, mon)
+
+
+def run_contacts743_scenario(iso, shot=None):
+    """0.1.743 : Contacts : edition reelle (nom, telephone, mail, photo BMP),
+    suppression, plus de 12 contacts, defilement, le tout persistant apres
+    redemarrage."""
+    disk = _fresh_disk("w11contacts743")
+    log, monp, qmpp = ("/tmp/wc-w11contacts743.log", "/tmp/wc-w11contacts743-mon", "/tmp/wc-w11contacts743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # Une photo BMP reelle d'abord : capture par la camera virtuelle.
+        mark = _ui_run_open(mon, log, "camera", r"camera: opened", 30)
+        _settings_wait_after(log, mark, r"camera: virtual stream generated on the fly device=virtual-1", 20)
+        mark = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, mark, r"camera: wrote /Images/Camera1\.bmp bytes=57654", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mark = _ui_run_open(mon, log, "contacts", r"contacts: opened", 25)
+        _settings_wait_after(log, mark, r"contacts: seeded defaults", 20)
+        # Nouveau contact avec photo : N + 5 champs.
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"contacts: new focus field=nom", 20)
+        mon.type_text("Zoe Photo")
+        mon.key("tab")
+        mon.type_text("0611000000")
+        mon.key("tab")
+        mon.type_text("zoe@photo.fr")
+        mon.key("tab")
+        mon.type_text("Travail")
+        mon.key("tab")
+        mon.type_text("/Images/Camera1.bmp")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: new saved Zoe Photo total=6", 20)
+        _settings_wait_after(log, mark, r"contacts: photo loaded path=/Images/Camera1\.bmp size=160x120", 20)
+        time.sleep(0.4)
+        # Edition : nom, telephone, mail ; le groupe et la photo sont conserves.
+        mark = _log_size(log)
+        mon.key("e")
+        _settings_wait_after(log, mark, r"contacts: edit Zoe Photo focus field=nom", 20)
+        for _ in range(9):
+            mon.key("backspace")
+        mon.type_text("Zoe Edit")
+        mon.key("tab")
+        for _ in range(10):
+            mon.key("backspace")
+        mon.type_text("0699887766")
+        mon.key("tab")
+        for _ in range(12):
+            mon.key("backspace")
+        mon.type_text("zoe.edit@exemple.fr")
+        mon.key("tab")
+        mon.key("tab")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: edited Zoe Edit phone=0699887766 email=zoe\.edit@exemple\.fr photo=/Images/Camera1\.bmp total=6", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-contacts-edition.png")
+        # Contact jetable puis suppression.
+        mark = _log_size(log)
+        mon.key("n")
+        mon.type_text("Temp Delete")
+        mon.key("tab")
+        mon.key("tab")
+        mon.key("tab")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: new saved Temp Delete total=7", 20)
+        mark = _log_size(log)
+        mon.key("f")
+        _settings_wait_after(log, mark, r"contacts: search focus", 20)
+        mon.type_text("temp")
+        _settings_wait_after(log, mark, r"contacts: search q=temp results=1", 20)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"contacts: fiche Temp Delete", 20)
+        mark = _log_size(log)
+        mon.key("x")
+        _settings_wait_after(log, mark, r"contacts: deleted Temp Delete remaining=6", 20)
+        mark = _log_size(log)
+        mon.key("f")
+        _settings_wait_after(log, mark, r"contacts: search focus", 20)
+        for _ in range(4):
+            mon.key("backspace")
+        _settings_wait_after(log, mark, r"contacts: search q=\(vide\) results=6", 20)
+        mon.key("tab")
+        time.sleep(0.3)
+        # Plus de 12 contacts : 8 ajouts supplementaires (total 14).
+        for i in range(1, 9):
+            mark = _log_size(log)
+            mon.key("n")
+            _settings_wait_after(log, mark, r"contacts: new focus field=nom", 20)
+            mon.type_text("Contact %d" % i)
+            mon.key("tab")
+            mon.key("tab")
+            mon.key("tab")
+            mon.key("ret")
+            _settings_wait_after(log, mark, r"contacts: new saved Contact %d total=%d" % (i, 6 + i), 20)
+        time.sleep(0.4)
+        # Defilement a la molette dans la liste (plus de 12 contacts).
+        mon.move_to(300, 420)
+        off = 0
+        for _ in range(4):
+            mark = _log_size(log)
+            mon.wheel(-2)
+            _, ms = _settings_wait_after(log, mark, r"contacts: scroll offset=(\d+) selected=\d+", 20)
+            off = int(ms.group(1))
+            if off > 0:
+                break
+        if off <= 0:
+            raise SystemExit("contacts743: list did not scroll with 14 contacts")
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-contacts-defilement.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11contacts743b.log", "/tmp/wc-w11contacts743b-mon", "/tmp/wc-w11contacts743b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _ui_run_open(mon2, log2, "contacts", r"contacts: opened", 25)
+        _settings_wait_after(log2, mark, r"contacts: loaded 14 contacts", 20)
+        mark = _log_size(log2)
+        mon2.key("f")
+        _settings_wait_after(log2, mark, r"contacts: search focus", 20)
+        mon2.type_text("zoe")
+        _settings_wait_after(log2, mark, r"contacts: search q=zoe results=1", 20)
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"contacts: fiche Zoe Edit phone=0699887766 email=zoe\.edit@exemple\.fr photo=/Images/Camera1\.bmp", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-743-contacts-reboot.png")
+        print("    ok: contacts743 -> edition nom/telephone/mail/photo, suppression, 14 contacts avec defilement, persistant apres redemarrage")
+    finally:
+        _wc_close(proc2, mon2)
+
+
+def run_phone743_scenario(iso, shot=None):
+    """0.1.743 : Telephone : favoris reels (ajout, ordre, retrait), appel
+    depuis un favori, favoris persistants apres redemarrage."""
+    disk = _fresh_disk("w11phone743")
+    log, monp, qmpp = ("/tmp/wc-w11phone743.log", "/tmp/wc-w11phone743-mon", "/tmp/wc-w11phone743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "phone", r"phone: opened", 25)
+        _settings_wait_after(log, mark, r"contacts: seeded defaults", 20)
+        _settings_wait_after(log, mark, r"phone: favorites loaded 0", 20)
+        # Favoris : Amina, Camille, Hugo.
+        mark = _log_size(log)
+        mon.key("f")
+        _settings_wait_after(log, mark, r"phone: favorite add Amina Diallo n=1", 20)
+        mon.key("tab")
+        mon.key("f")
+        _settings_wait_after(log, mark, r"phone: favorite add Camille Martin n=2", 20)
+        mon.key("tab")
+        mon.key("f")
+        _settings_wait_after(log, mark, r"phone: favorite add Hugo Bernard n=3", 20)
+        # Ordre : Hugo remonte en position 2 (bouton Monter).
+        mark = _log_size(log)
+        mon.click(560, 430)
+        _settings_wait_after(log, mark, r"phone: favorite move Hugo Bernard up pos=2 n=3", 20)
+        _settings_wait_after(log, mark, r"phone: favorites Amina Diallo, Hugo Bernard, Camille Martin", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-telephone-favoris.png")
+        # Appel direct depuis la premiere pastille favorite (Amina).
+        mark = _log_size(log)
+        mon.click(500, 392)
+        _settings_wait_after(log, mark, r"phone: favorite call Amina Diallo", 20)
+        _settings_wait_after(log, mark, r"phone: calling Amina Diallo \+33 6 12 34 56 78", 20)
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(492, 326)
+        _settings_wait_after(log, mark, r"phone: call ended Amina Diallo duration=\d+s", 20)
+        _settings_wait_after(log, mark, r"calllog: added Amina Diallo duration=\d+s outgoing=1 calls=1", 20)
+        # Retrait de Camille (favori suivant selectionne par Tab).
+        mark = _log_size(log)
+        mon.key("tab")
+        mon.key("f")
+        _settings_wait_after(log, mark, r"phone: favorite remove Camille Martin n=2", 20)
+        _settings_wait_after(log, mark, r"phone: favorites Amina Diallo, Hugo Bernard", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-telephone-appel.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11phone743b.log", "/tmp/wc-w11phone743b-mon", "/tmp/wc-w11phone743b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _ui_run_open(mon2, log2, "phone", r"phone: opened", 25)
+        _settings_wait_after(log2, mark, r"phone: favorites loaded 2", 20)
+        _settings_wait_after(log2, mark, r"phone: favorites Amina Diallo, Hugo Bernard", 20)
+        time.sleep(0.4)
+        # Appel depuis le deuxieme favori (Hugo) apres redemarrage.
+        mark = _log_size(log2)
+        mon2.click(600, 392)
+        _settings_wait_after(log2, mark, r"phone: favorite call Hugo Bernard", 20)
+        _settings_wait_after(log2, mark, r"phone: calling Hugo Bernard \+33 7 08 77 62 41", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-743-telephone-reboot.png")
+        print("    ok: phone743 -> favoris ajoutes/tries/retires, appel depuis un favori, favoris persistants apres redemarrage")
+    finally:
+        _wc_close(proc2, mon2)
+
+
+def run_todo743_scenario(iso, shot=None):
+    """0.1.743 : To Do : echeance saisie AAAA-MM-JJ, tri par echeance
+    persistant, suppression d'une tache, persistance apres redemarrage."""
+    disk = _fresh_disk("w11todo743")
+    log, monp, qmpp = ("/tmp/wc-w11todo743.log", "/tmp/wc-w11todo743-mon", "/tmp/wc-w11todo743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "todo", r"todo: opened", 25)
+        _settings_wait_after(log, mark, r"todo: seeded 4 tasks", 20)
+        # Echeance explicite sur la premiere tache (2026-12-31).
+        mark = _log_size(log)
+        mon.key("e")
+        _settings_wait_after(log, mark, r"todo: due edit Préparer la démo WindClone", 20)
+        mon.type_text("2026-12-31")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"todo: due Préparer la démo WindClone 2026-12-31", 20)
+        _settings_wait_after(log, mark, r"todo: saved", 20)
+        # Ajout d'une tache urgente (echeance du jour).
+        mark = _log_size(log)
+        mon.click(500, 555)
+        _settings_wait_after(log, mark, r"todo: add focus", 20)
+        mon.type_text("Tache urgente")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"todo: added Tache urgente list=\w+ due=\d{4}-\d\d-\d\d tasks=5", 20)
+        # Tri par echeance : les taches du jour d'abord, 2026-12-31 en dernier.
+        mark = _log_size(log)
+        mon.key("t")
+        _settings_wait_after(log, mark, r"todo: sort due", 20)
+        _settings_wait_after(log, mark, r"todo: order 0 due=\d{4}-\d\d-\d\d title=Relire les notes de version", 20)
+        _settings_wait_after(log, mark, r"todo: order 1 due=\d{4}-\d\d-\d\d title=Tache urgente", 20)
+        _settings_wait_after(log, mark, r"todo: order 2 due=2026-12-31 title=Préparer la démo WindClone", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-todo-tri.png")
+        # Suppression de la premiere tache de la liste triee (Relire...).
+        mark = _log_size(log)
+        mon.qmp.chord("delete")
+        _settings_wait_after(log, mark, r"todo: delete Relire les notes de version tasks=4", 20)
+        _settings_wait_after(log, mark, r"todo: saved", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-todo-suppression.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11todo743b.log", "/tmp/wc-w11todo743b-mon", "/tmp/wc-w11todo743b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _ui_run_open(mon2, log2, "todo", r"todo: opened", 25)
+        _settings_wait_after(log2, mark, r"todo: sort due", 20)
+        _settings_wait_after(log2, mark, r"todo: loaded 4 tasks", 20)
+        _settings_wait_after(log2, mark, r"todo: task 0 list=\w+ done=0 due=2026-12-31 title=Préparer la démo WindClone", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-743-todo-reboot.png")
+        print("    ok: todo743 -> echeance explicite, tri par echeance, suppression, persistance apres redemarrage")
+    finally:
+        _wc_close(proc2, mon2)
+
+
+def run_camera743_scenario(iso, shot=None):
+    """0.1.743 : Camera : deux peripheriques virtuels animes generes a la
+    volee, changement de peripherique dans l'interface, photos BMP ecrites
+    sur disque et conservees apres redemarrage."""
+    disk = _fresh_disk("w11camera743")
+    log, monp, qmpp = ("/tmp/wc-w11camera743.log", "/tmp/wc-w11camera743-mon", "/tmp/wc-w11camera743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "camera", r"camera: opened", 25)
+        _settings_wait_after(log, mark, r"camera: no physical camera detected, virtual device active", 20)
+        _settings_wait_after(log, mark, r"camera: device virtual-1 name=Caméra virtuelle 1 mode=animated landscape", 20)
+        _settings_wait_after(log, mark, r"camera: virtual stream generated on the fly device=virtual-1 mode=animated landscape", 20)
+        _settings_wait_after(log, mark, r"camera: virtual stream frame device=virtual-1 .*frame=\d+", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-camera-paysage.png")
+        mark = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, mark, r"camera: photo saved #1 device=virtual-1", 20)
+        _settings_wait_after(log, mark, r"camera: wrote /Images/Camera1\.bmp bytes=57654", 20)
+        # Changement de peripherique : mire animee.
+        mark = _log_size(log)
+        mon.key("d")
+        _settings_wait_after(log, mark, r"camera: device virtual-2 name=Mire virtuelle 2 mode=animated test pattern", 20)
+        _settings_wait_after(log, mark, r"camera: virtual stream frame device=virtual-2 .*frame=\d+", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-camera-mire.png")
+        mark = _log_size(log)
+        mon.key("spc")
+        _settings_wait_after(log, mark, r"camera: photo saved #2 device=virtual-2", 20)
+        _settings_wait_after(log, mark, r"camera: wrote /Images/Camera2\.bmp bytes=57654", 20)
+        mark = _log_size(log)
+        mon.key("d")
+        _settings_wait_after(log, mark, r"camera: device virtual-1 name=Caméra virtuelle 1", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11camera743b.log", "/tmp/wc-w11camera743b-mon", "/tmp/wc-w11camera743b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        mark = _log_size(log2)
+        _ui_term_type(mon2, W2, H2, "ls /Images\n")
+        _settings_wait_after(log2, mark, r"Camera1\.bmp", 30)
+        _settings_wait_after(log2, mark, r"Camera2\.bmp", 20)
+        print("    ok: camera743 -> flux virtuel paysage puis mire, changement de peripherique, Camera1.bmp et Camera2.bmp conserves apres redemarrage")
+    finally:
+        _wc_close(proc2, mon2)
+
+
+def run_clock743_scenario(iso, shot=None):
+    """0.1.743 : Horloge : cadran analogique RTC (aiguilles heure/minute/
+    seconde) et alarme reelle persistante."""
+    disk = _fresh_disk("w11clock743")
+    log, monp, qmpp = ("/tmp/wc-w11clock743.log", "/tmp/wc-w11clock743-mon", "/tmp/wc-w11clock743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    OX, OY = 181, 138
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "clock", r"clock: opened via shell", 25)
+        _settings_wait_after(log, mark, r"clock: alarms loaded 0 cities 4", 20)
+        mark = _log_size(log)
+        mon.click(OX + 76, OY + 138)              # rail Horloge mondiale
+        _settings_wait_after(log, mark, r"clock: tab world", 20)
+        _, md = _settings_wait_after(log, mark,
+            r"clock: dial time=(\d\d):(\d\d):(\d\d) hour_deg=(\d+) minute_deg=(\d+) second_deg=(\d+)", 20)
+        hh, mm, ss = int(md.group(1)), int(md.group(2)), int(md.group(3))
+        hdg, mdeg, sdeg = int(md.group(4)), int(md.group(5)), int(md.group(6))
+        if hh > 23 or mm > 59 or ss > 59 or hdg > 359 or mdeg != mm * 6 or sdeg != ss * 6:
+            raise SystemExit("clock743: bad dial log %r" % (md.groups(),))
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-horloge-cadran.png")
+        # Alarme 07:30 ajoutee puis relue a la reouverture.
+        mark = _log_size(log)
+        mon.click(OX + 76, OY + 94)               # rail Alarmes
+        _settings_wait_after(log, mark, r"clock: tab alarms", 20)
+        mark = _log_size(log)
+        mon.click(OX + 174 + 280, OY + 35)        # + Nouvelle alarme
+        _settings_wait_after(log, mark, r"clock: alarm now \d\d:\d\d:\d\d", 20)
+        mon.type_text("0730")
+        mark = _log_size(log)
+        mon.click(OX + 174 + 334 + 35, OY + 64 + 110 + 13)  # Ajouter
+        _settings_wait_after(log, mark, r"clock: alarm added 07:30", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-horloge-alarme.png")
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"clock: closed", 20)
+        mark = _ui_run_open(mon, log, "clock", r"clock: opened via shell", 25)
+        _settings_wait_after(log, mark, r"clock: alarms loaded 1 cities 4", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-horloge-alarme-relue.png")
+        if shot:
+            mon.shot(shot)
+        print("    ok: clock743 -> cadran analogique RTC %02d:%02d:%02d (h=%d m=%d s=%d), alarme 07:30 ajoutee et relue" % (hh, mm, ss, hdg, mdeg, sdeg))
+    finally:
+        _wc_close(proc, mon)
+
+
+def run_weather743_scenario(iso, shot=None):
+    """0.1.743 : Meteo : previsions 3 jours coherentes (dates croissantes,
+    min <= max, codes WMO), cache disque avec previsions, et persistance des
+    reglages et du cache apres redemarrage hors ligne."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-weather743-")
+    with open(os.path.join(webdir, "forecast.json"), "w") as fh:
+        fh.write('{"current":{"time":"2026-12-29T05:00","temperature_2m":12.5,'
+                 '"relative_humidity_2m":64,"wind_speed_10m":9.0,"weather_code":2},'
+                 '"daily":{"time":["2026-12-29","2026-12-30","2026-12-31"],'
+                 '"weather_code":[2,3,61],"temperature_2m_max":[15.0,16.0,14.0],'
+                 '"temperature_2m_min":[7.0,8.0,6.0]}}')
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18084", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11weather743")
+    log, monp, qmpp = ("/tmp/wc-w11weather743.log", "/tmp/wc-w11weather743-mon", "/tmp/wc-w11weather743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18084/forecast.json > /weather.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        time.sleep(0.5)
+        mark = _log_size(log)
+        mon.click(450, 640)
+        _settings_wait_after(log, mark, r"settings: editing weather city", 20)
+        mon.type_text("Lyon")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"settings: weather city Lyon", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        bx, by = title_button((90, 56, 820, 640), 2)
+        mon.click(bx, by)
+        time.sleep(0.4)
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: city from settings Lyon", 20)
+        _settings_wait_after(log, mark, r"weather: fetch http://10\.0\.2\.2:18084/forecast\.json", 20)
+        _settings_wait_after(log, mark, r"weather: data temp=12\.5", 30)
+        _settings_wait_after(log, mark, r"weather: forecast check ok days=3", 20)
+        _settings_wait_after(log, mark, r"weather: forecast 0 2026-12-29 min=7\.0 max=15\.0 code=2", 20)
+        _settings_wait_after(log, mark, r"weather: forecast 1 2026-12-30 min=8\.0 max=16\.0 code=3", 20)
+        _settings_wait_after(log, mark, r"weather: forecast 2 2026-12-31 min=6\.0 max=14\.0 code=61", 20)
+        _settings_wait_after(log, mark, r"weather: cache saved city=Lyon temp=12\.5 days=3", 20)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-w11-743-meteo-previsions.png")
+        # Serveur coupe : hors ligne, derniere valeur et previsions conservees.
+        web.terminate()
+        try:
+            web.wait(timeout=5)
+        except Exception:
+            web.kill()
+        mark = _log_size(log)
+        mon.key("r")
+        _settings_wait_after(log, mark, r"weather: refresh", 20)
+        _settings_wait_after(log, mark, r"weather: offline weather_offline_", 40)
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"weather: closed", 20)
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: cache loaded city=Lyon temp=12\.5 days=3", 20)
+        _settings_wait_after(log, mark, r"weather: offline weather_offline_", 40)
+        time.sleep(0.6)
+        _shot_png(mon, "/tmp/wc-w11-743-meteo-cache.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11weather743b.log", "/tmp/wc-w11weather743b-mon", "/tmp/wc-w11weather743b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        txt = open(log2, errors="replace").read()
+        if "weather city=Lyon" not in txt:
+            raise SystemExit("weather743 reboot: weather city setting not restored")
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _ui_run_open(mon2, log2, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log2, mark, r"weather: cache loaded city=Lyon temp=12\.5 days=3", 20)
+        _settings_wait_after(log2, mark, r"weather: offline weather_offline_", 40)
+        time.sleep(0.6)
+        _shot_png(mon2, "/tmp/wc-w11-743-meteo-reboot.png")
+        print("    ok: weather743 -> previsions 3 jours coherentes, cache avec previsions, ville Lyon et cache persistants apres redemarrage hors ligne")
+    finally:
+        _wc_close(proc2, mon2)
+        shutil.rmtree(webdir, ignore_errors=True)
+
+
+def run_taskbar743_scenario(iso, shot=None):
+    """0.1.743 : barre des taches : regroupement de fenetres, apercu avec
+    titre reel, jumplist au clic droit, zone de notification et clic milieu
+    qui ouvre une nouvelle instance."""
+    disk = _fresh_disk("w11taskbar743")
+    log, monp, qmpp = ("/tmp/wc-w11taskbar743.log", "/tmp/wc-w11taskbar743-mon", "/tmp/wc-w11taskbar743-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        for _ in range(2):
+            _ui_run_open(mon, log, "hello", r"wm: program window opened 'hello' pid \d+", 30)
+            time.sleep(0.4)
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + tb_first_app_off()
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show hello", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip group 2 hello", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show hello", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-743-taskbar-apercu.png")
+        # Clic droit : menu + jumplist de la barre.
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup hello 2", 20)
+        _settings_wait_after(log, mark, r"wm: jumplist opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-taskbar-jumplist.png")
+        mon.click(820, 320)                 # ferme le menu contextuel de la barre
+        time.sleep(0.35)
+        # Clic milieu sur le bouton : nouvelle instance du programme groupe.
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        mon.qmp.button("middle", True)
+        time.sleep(0.08)
+        mon.qmp.button("middle", False)
+        _settings_wait_after(log, mark, r"wm: taskbar middle open hello", 20)
+        _settings_wait_after(log, mark, r"wm: program window opened 'hello' pid \d+", 30)
+        time.sleep(0.4)
+        # Zone de notification : cloche, clic droit horloge, calendrier.
+        mark = _log_size(log)
+        bxp, byp = tray_pos("bell", W, H)
+        mon.click(bxp, byp)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-taskbar-notifications.png")
+        mon.key("esc")
+        time.sleep(0.25)
+        mark = _log_size(log)
+        cxp, cyp = tray_pos("clock", W, H)
+        mon.right_click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: clock context menu", 20)
+        time.sleep(0.3)
+        mon.key("esc")
+        time.sleep(0.2)
+        mark = _log_size(log)
+        mon.click(cxp, cyp)
+        _settings_wait_after(log, mark, r"wm: calendar opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-743-taskbar-calendrier.png")
+        if shot:
+            mon.shot(shot)
+        print("    ok: taskbar743 -> regroupement 2 fenetres, apercu titre reel, jumplist, notifications, horloge et clic milieu nouvelle instance")
+    finally:
+        _wc_close(proc, mon)
+
+
+def main():
+
     """Lot fin de l'anglais et notifications : libelles du bureau et menu
     contextuel en anglais, verrouillage QWERTY sans bascule FRA, presse-papiers
     et annuler/retablir dans le Bloc-notes et l'Explorateur, notifications
@@ -32360,6 +32964,30 @@ def main():
         return
     if sc == "camera684":
         run_camera684_scenario(iso, shot)
+        return
+    if sc == "mica743":
+        run_mica743_scenario(iso, shot)
+        return
+    if sc == "contacts743":
+        run_contacts743_scenario(iso, shot)
+        return
+    if sc == "phone743":
+        run_phone743_scenario(iso, shot)
+        return
+    if sc == "todo743":
+        run_todo743_scenario(iso, shot)
+        return
+    if sc == "camera743":
+        run_camera743_scenario(iso, shot)
+        return
+    if sc == "clock743":
+        run_clock743_scenario(iso, shot)
+        return
+    if sc == "weather743":
+        run_weather743_scenario(iso, shot)
+        return
+    if sc == "taskbar743":
+        run_taskbar743_scenario(iso, shot)
         return
     if sc == "mica682":
         run_mica682_scenario(iso, shot)

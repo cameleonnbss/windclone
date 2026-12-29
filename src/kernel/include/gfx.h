@@ -183,10 +183,14 @@ int  gfx_blur_radius(void);
 
 /* Build a blurred backdrop of the composed pixels in (x,y,w,h) into dst
  * (row stride dst_stride), sampling the source shifted by (offx,offy) for the
- * Windows 11 background offset. The source is sampled at quarter resolution,
- * blurred by a real separable Gaussian with the Settings radius, then
- * expanded: local Mica/Acrylic stays soft and per-window. */
+ * Windows 11 background offset and clamped to monitor bounds (bx0,by0)-(bx1,by1).
+ * The source is sampled at quarter resolution with a two-cell halo, blurred by
+ * a real separable Gaussian with the Settings radius, then expanded with
+ * bilinear filtering: local Mica/Acrylic stays soft and per-window, follows
+ * moves and resizes without block steps, and never smears a clamped window
+ * edge. */
 void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
+                        int bx0, int by0, int bx1, int by1,
                         uint32_t *dst, int dst_stride);
 
 /* --- double buffer, clip, and damage ---------------------------------

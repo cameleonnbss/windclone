@@ -1386,6 +1386,7 @@ static void gfx_blur_buffer_gauss(uint32_t *buf, int w, int h, int r)
 }
 
 void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
+                        int bx0, int by0, int bx1, int by1,
                         uint32_t *dst, int dst_stride)
 {
     if (tgt == NULL || dst == NULL || w <= 0 || h <= 0 || dst_stride <= 0)
@@ -1393,8 +1394,20 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
     int SW = gfx_width(), SH = gfx_height();
     if (SW <= 0 || SH <= 0)
         return;
+    /* Clamp the sampling bounds to the monitor that owns this window, so a
+     * window crossing a boundary samples its own screen's backdrop. */
+    if (bx0 < 0) bx0 = 0;
+    if (by0 < 0) by0 = 0;
+    if (bx1 > SW) bx1 = SW;
+    if (by1 > SH) by1 = SH;
+    if (bx1 <= bx0) { bx0 = 0; bx1 = SW; }
+    if (by1 <= by0) { by0 = 0; by1 = SH; }
 
-    int lw = (w + 3) >> 2, lh = (h + 3) >> 2;
+    /* Two low-resolution cells of margin on every side: the Gaussian reads
+     * real pixels outside the window rectangle instead of smearing its own
+     * clamped edge, and the upscale blends four cells so a moved or resized
+     * window shows no block steps. */
+    int lw = ((w + 3) >> 2) + 4, lh = ((h + 3) >> 2) + 4;
     if (lw <= 0 || lh <= 0 || lw > 2048 || lh > 2048)
         return;
 
@@ -1413,15 +1426,15 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
     /* Windows 11 background offset: sample the composed pixels shifted by
      * the parallax offset (window x/4, y/4), then blur with a real Gaussian. */
     for (int row = 0; row < lh; row++) {
-        int sy = y + (row << 2) - offy;
-        if (sy < 0) sy = 0;
-        if (sy >= SH) sy = SH - 1;
+        int sy = y - 8 + (row << 2) - offy;
+        if (sy < by0) sy = by0;
+        if (sy >= by1) sy = by1 - 1;
         const uint32_t *src = tgt + (uint32_t)sy * (uint32_t)tgt_stride;
         uint32_t *lrow = low + (uint32_t)row * (uint32_t)lw;
         for (int col = 0; col < lw; col++) {
-            int sx = x + (col << 2) - offx;
-            if (sx < 0) sx = 0;
-            if (sx >= SW) sx = SW - 1;
+            int sx = x - 8 + (col << 2) - offx;
+            if (sx < bx0) sx = bx0;
+            if (sx >= bx1) sx = bx1 - 1;
             lrow[col] = src[sx];
         }
     }
@@ -1429,10 +1442,29 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
     gfx_blur_buffer_gauss(low, lw, lh, lr);
 
     for (int row = 0; row < h; row++) {
-        const uint32_t *srow = low + (uint32_t)(row >> 2) * (uint32_t)lw;
+        int fy = ((row + 8) & 3) << 6;
+        int ry = (row + 8) >> 2;
+        const uint32_t *r0 = low + (uint32_t)ry * (uint32_t)lw;
+        const uint32_t *r1 = r0 + lw;
         uint32_t *drow = dst + (uint32_t)row * (uint32_t)dst_stride;
-        for (int col = 0; col < w; col++)
-            drow[col] = srow[col >> 2];
+        for (int col = 0; col < w; col++) {
+            int fx = ((col + 8) & 3) << 6;
+            int cx = (col + 8) >> 2;
+            uint32_t a = r0[cx], b = r0[cx + 1];
+            uint32_t c = r1[cx], d = r1[cx + 1];
+            uint32_t top = 0, bot = 0, out = 0;
+            for (int sh = 0; sh <= 16; sh += 8) {
+                uint32_t av = (a >> sh) & 0xFF, bv = (b >> sh) & 0xFF;
+                uint32_t cv = (c >> sh) & 0xFF, dv = (d >> sh) & 0xFF;
+                uint32_t t = av * (64 - fx) + bv * fx;
+                uint32_t u = cv * (64 - fx) + dv * fx;
+                top = (t * (64 - fy) + u * fy) >> 12;
+                bot = top; /* keep the compiler from reordering channels */
+                out |= (top & 0xFF) << sh;
+                (void)bot;
+            }
+            drow[col] = out;
+        }
     }
 }
 

@@ -100,3 +100,19 @@ Le scenario `taskbar682` rejoue sur l'ISO 0.1.682 le survol avec apercu, le clic
 ## Revalidation 0.1.692 (lot 0.1.684, issue #143)
 
 Le lot 0.1.691 (0.1.684) ne modifie pas le rendu de la barre des taches. Les apercus au survol, la jumplist, la cloche, le centre de notifications, l'horloge et le calendrier restent ceux revalides en 0.1.682 (`taskbar682`). Les nouveaux boutons To Do, Telephone, Contacts et Camera restent lancables depuis la barre et Executer ; les preuves de ce tour sont les scenarios `contacts684`, `phone684`, `todo684`, `camera684` et les captures `captures/w11-684-*.png`.
+
+## Finitions 0.1.748 (issue #187)
+
+Le scenario `taskbar743` rejoue le regroupement de fenetres (deux puis trois
+fenetres `hello` sur un seul bouton, `wm: tasktip group N hello`), l'apercu au
+survol avec le titre reel de la fenetre focalisee (`wm: thumbnail show hello`),
+le clic droit avec liste de taches et jumplist, la zone de notification
+(cloche, clic droit horloge, calendrier) et le clic milieu sur un bouton de
+la barre qui ouvre une nouvelle instance du programme
+(`wm: taskbar middle open hello`, troisieme fenetre `hello`). L'apercu groupe
+suit desormais n'importe quel membre focalise du groupe, plus seulement
+l'Explorateur. Captures : `captures/w11-748-taskbar-apercu.png`,
+`captures/w11-748-taskbar-jumplist.png`,
+`captures/w11-748-taskbar-notifications.png`,
+`captures/w11-748-taskbar-calendrier.png`. `taskbar682` reste vert sur l'ISO
+0.1.743.

@@ -1,8 +1,11 @@
 /* WindClone — Caméra.
  *
- * Aperçu de test (aucune webcam n'est exposée par le noyau), sélecteur
- * Photo / Vidéo, déclencheur et galerie des prises. Chaque photo est aussi
- * écrite en BMP réel dans /Images/CameraN.bmp sur le disque de données.
+ * Périphérique vidéo virtuel : aucun capteur physique n'est exposé par le
+ * noyau, donc l'application expose deux caméras virtuelles propres dont le
+ * flux est généré à la volée (paysage animé, mire animée), avec changement
+ * de périphérique dans l'interface. Sélecteur Photo / Vidéo, déclencheur et
+ * galerie des prises. Chaque photo est aussi écrite en BMP réel dans
+ * /Images/CameraN.bmp sur le disque de données.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -16,6 +19,7 @@
 #include "disk.h"
 
 #define CAM_MAX 10
+#define CAM_DEV_N 2
 struct cam_shot {
     int kind;              /* 0 photo, 1 vidéo */
     int duration;          /* centièmes de seconde pour une vidéo */
@@ -28,11 +32,27 @@ static int recording;
 static uint64_t rec_start;
 static int selected = -1;
 static int photo_n, video_n;
+static int dev_idx;
+static uint64_t last_frame, last_log;
+static uint32_t frame_no;
 
 #define CAM_BMP_W 160
 #define CAM_BMP_H 120
 #define CAM_BMP_BYTES (54 + CAM_BMP_W * CAM_BMP_H * 3)
 static uint8_t cam_bmp[CAM_BMP_BYTES];
+
+static const char *dev_name(int d)
+{
+    return d == 1 ? "Mire virtuelle 2" : "Caméra virtuelle 1";
+}
+static const char *dev_slug(int d)
+{
+    return d == 1 ? "virtual-2" : "virtual-1";
+}
+static const char *dev_mode(int d)
+{
+    return d == 1 ? "animated test pattern" : "animated landscape";
+}
 
 static void cam_put16(uint8_t *p, int v)
 {
@@ -47,13 +67,84 @@ static void cam_put32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)((v >> 24) & 255);
 }
 
-/* Write the current test frame as a real 24-bit BMP, bottom-up, so Photos and
- * Explorer open it and it survives a reboot like any other user file. */
+/* One pixel of the virtual video stream, generated from the device and the
+ * current 100 Hz tick so the picture moves every frame. Used both on screen
+ * (preview and gallery) and by the BMP writer. */
+static uint32_t frame_pixel(int dev, int x, int y, int w, int h, uint64_t tick)
+{
+    int sec = (int)(tick / 100);
+    int cs = (int)(tick % 100);
+    if (w <= 0 || h <= 0) return 0;
+    if (dev == 1) {
+        /* Mire animée : barres verticales, balayage horizontal et carré
+         * rebondissant, ce qui rend le flux visiblement vivant. */
+        static const uint32_t cols[8] = {
+            0xFFFFFF, 0xE8E81C, 0x1CE8E8, 0x1CE81C, 0xE81CE8, 0xE81C1C, 0x1C1CE8, 0x303030
+        };
+        int bi = x * 8 / w;
+        uint32_t c = cols[bi & 7];
+        if (y > h * 3 / 4) {
+            int g = 255 - ((x + y) & 31);
+            if (x < w / 2) c = ((uint32_t)g << 16) | ((uint32_t)g << 8) | (uint32_t)g;
+            else {
+                int v = (x * 255) / w;
+                c = ((uint32_t)(v) << 16) | ((uint32_t)(v) << 8) | (uint32_t)(v);
+            }
+        }
+        int sweep = (sec * 37 + cs / 4) % w;
+        int d = x - sweep;
+        if (d >= -3 && d <= 3) c = 0xFFFFFF;
+        int bx = (int)((long)(sec * 23 + cs / 4) % (long)(w - 20));
+        int by = (int)((long)(sec * 17 + 20) % (long)(h / 2));
+        by = h / 2 - by;
+        if (x >= bx && x < bx + 18 && y >= by && y < by + 18) c = 0xFF4000;
+        return c;
+    }
+    /* Paysage animé : dégradé de ciel, soleil qui monte et descend, nuages qui
+     * défilent, collines et bandes d'herbe qui ondulent. */
+    int sh = h * 58 / 100;
+    if (y < sh) {
+        static const uint32_t sky[6] = {
+            0x2F6CB5, 0x3D7FC8, 0x4E8FD4, 0x629FDC, 0x7CB1E3, 0x9EC6EA
+        };
+        int band = y * 6 / sh;
+        if (band < 0) band = 0;
+        if (band > 5) band = 5;
+        uint32_t c = sky[band];
+        int sun = w / 7;
+        if (sun < 26) sun = 26;
+        if (sun > 54) sun = 54;
+        int sx = w - sun - w / 8;
+        int sy = sh / 6 + ((sec / 2) % 9) - 4;
+        int dx = x - (sx + sun / 2), dy = y - (sy + sun / 2);
+        if (dx * dx + dy * dy < (sun / 2 + 3) * (sun / 2 + 3)) c = 0xF6C353;
+        if (dx * dx + dy * dy < (sun / 2) * (sun / 2)) c = 0xFFE28A;
+        /* Nuages : trois amas arrondis qui défilent à des vitesses différentes. */
+        for (int k = 0; k < 3; k++) {
+            int cw = w / 5 + k * 12;
+            int cx = (int)((long)(sec * (9 + k * 5) + k * 97) % (long)(w + cw + 40)) - cw - 20;
+            int cy = sh / 5 + k * sh / 8;
+            int ex = cw / 2;
+            int qx = x - (cx + cw / 2), qy = y - cy;
+            if (qx * qx * 9 + qy * qy * 25 < ex * ex * 9) c = 0xFFFFFF;
+        }
+        return c;
+    }
+    int ground = y - sh;
+    int wave = (x * 14 / w + (sec / 2) + (dev * 7)) % 26;
+    if (ground < 16 + wave) return 0x3F7A55;
+    if (ground < 28 + wave / 2) return 0x2E6347;
+    if (y >= h - 8) {
+        static const uint32_t bars[4] = { 0xE74C3C, 0xF1C40F, 0x2ECC71, 0x3498DB };
+        return bars[((x * 4 / w) + (sec / 3)) & 3];
+    }
+    return 0x1F4A38;
+}
+
+/* Write the current virtual frame as a real 24-bit BMP, bottom-up, so Photos
+ * and Explorer open it and it survives a reboot like any other user file. */
 static void camera_save_bmp(int n)
 {
-    static const uint32_t skies[3] = { 0x2F6CB5, 0x4E8FD4, 0x8FBEE8 };
-    uint32_t sky = skies[(n < 0 ? 0 : n) % 3];
-    int sr = (int)((sky >> 16) & 255), sg = (int)((sky >> 8) & 255), sb = (int)(sky & 255);
     cam_bmp[0] = 'B'; cam_bmp[1] = 'M';
     cam_put32(cam_bmp + 2, (uint32_t)CAM_BMP_BYTES);
     cam_put32(cam_bmp + 6, 0);
@@ -70,31 +161,14 @@ static void camera_save_bmp(int n)
     cam_put32(cam_bmp + 46, 0);
     cam_put32(cam_bmp + 50, 0);
     uint8_t *px = cam_bmp + 54;
+    uint64_t tick = timer_ticks() + (uint64_t)n * 7;
     for (int row = 0; row < CAM_BMP_H; row++) {
         int sy = CAM_BMP_H - 1 - row;       /* BMP rows are bottom-up */
         for (int col = 0; col < CAM_BMP_W; col++) {
-            int r, g, b;
-            int horizon = CAM_BMP_H * 58 / 100;
-            if (sy < horizon) {
-                int t = sy * 100 / horizon;
-                r = sr + (190 - sr) * t / 100;
-                g = sg + (220 - sg) * t / 100;
-                b = sb + (240 - sb) * t / 100;
-                int dx = col - (CAM_BMP_W - 34), dy = sy - 22;
-                if (dx * dx + dy * dy < 14 * 14) { r = 0xFF; g = 0xE2; b = 0x8A; }
-            } else {
-                int ridge = (col * 14 / CAM_BMP_W + (n % 3) * 7) % 26;
-                if (sy < horizon + 16 + ridge) { r = 0x3F; g = 0x7A; b = 0x55; }
-                else { r = 0x1F; g = 0x4A; b = 0x38; }
-                if (sy >= CAM_BMP_H - 8) {
-                    static const uint32_t bars[4] = { 0xE74C3C, 0xF1C40F, 0x2ECC71, 0x3498DB };
-                    int bi = (col * 4 / CAM_BMP_W + n) % 4;
-                    r = (int)((bars[bi] >> 16) & 255);
-                    g = (int)((bars[bi] >> 8) & 255);
-                    b = (int)(bars[bi] & 255);
-                }
-            }
-            *px++ = (uint8_t)b; *px++ = (uint8_t)g; *px++ = (uint8_t)r;
+            uint32_t c = frame_pixel(dev_idx, col, sy, CAM_BMP_W, CAM_BMP_H, tick);
+            *px++ = (uint8_t)(c & 255);
+            *px++ = (uint8_t)((c >> 8) & 255);
+            *px++ = (uint8_t)((c >> 16) & 255);
         }
     }
     vfs_mkdir("/Images");
@@ -143,13 +217,58 @@ static void fmt_secs(char *out, int cs)
     out[5] = '\0';
 }
 
+static void camera_log_stream(const char *why)
+{
+    serial_write("camera: virtual stream ");
+    serial_write(why);
+    serial_write(" device=");
+    serial_write(dev_slug(dev_idx));
+    serial_write(" mode=");
+    serial_write(dev_mode(dev_idx));
+    serial_write(" frame=");
+    serial_write_dec((uint64_t)frame_no);
+    serial_write("\n");
+}
+
+static void camera_select_device(int d)
+{
+    if (d < 0) d = 0;
+    d %= CAM_DEV_N;
+    if (recording) {
+        recording = 0;
+        serial_write("camera: video cancelled\n");
+    }
+    dev_idx = d;
+    selected = -1;
+    serial_write("camera: device ");
+    serial_write(dev_slug(dev_idx));
+    serial_write(" name=");
+    serial_write(dev_name(dev_idx));
+    serial_write(" mode=");
+    serial_write(dev_mode(dev_idx));
+    serial_write("\n");
+    camera_log_stream("generated on the fly");
+}
+
 void camerawin_open(void)
 {
     active = 1;
     recording = 0;
     selected = -1;
+    dev_idx = 0;
+    frame_no = 0;
+    last_frame = 0;
+    last_log = 0;
     serial_write("camera: opened\n");
-    serial_write("camera: no camera device detected, test frame fallback\n");
+    serial_write("camera: no physical camera detected, virtual device active\n");
+    serial_write("camera: device ");
+    serial_write(dev_slug(dev_idx));
+    serial_write(" name=");
+    serial_write(dev_name(dev_idx));
+    serial_write(" mode=");
+    serial_write(dev_mode(dev_idx));
+    serial_write("\n");
+    camera_log_stream("generated on the fly");
 }
 
 int camerawin_active(void) { return active; }
@@ -167,59 +286,53 @@ void camerawin_close(void)
 
 int camerawin_tick(void)
 {
-    return active && recording;
+    if (!active) return 0;
+    uint64_t tk = timer_ticks();
+    uint64_t fr = tk / 20;              /* flux virtuel a 5 images/s */
+    if (fr == last_frame) return 0;
+    last_frame = fr;
+    frame_no++;
+    if (tk - last_log >= 100 || last_log == 0) {
+        last_log = tk;
+        camera_log_stream("frame");
+    }
+    return 1;
 }
 
-/* Image de test : ciel dégradé, soleil, collines et repère de cadrage. */
-static void draw_test_frame(int x, int y, int w, int h, int variant)
+/* Aperçu du flux virtuel courant, dessiné à la volée (pas d'image fixe). */
+static void draw_virtual_frame(int x, int y, int w, int h, int dev, uint64_t tick)
 {
-    static const uint32_t skies[3] = {
-        0x4A90D9, 0x6FA8DC, 0x8FBEE8
-    };
-    int sky = skies[(variant < 0 ? 0 : variant) % 3];
-    gfx_fill(x, y, w, h, gfx_rgb(0x10, 0x14, 0x1A));
-    int sh = h * 58 / 100;
-    for (int i = 0; i < 6; i++) {
-        int yy = y + i * sh / 6;
-        int hh = sh / 6 + 1;
-        uint32_t c = sky;
-        if (i == 0) c = gfx_rgb(0x2F, 0x6C, 0xB5);
-        else if (i == 1) c = gfx_rgb(0x3D, 0x7F, 0xC8);
-        else if (i == 2) c = gfx_rgb(0x4E, 0x8F, 0xD4);
-        else if (i == 3) c = gfx_rgb(0x62, 0x9F, 0xDC);
-        else if (i == 4) c = gfx_rgb(0x7C, 0xB1, 0xE3);
-        else c = gfx_rgb(0x9E, 0xC6, 0xEA);
-        gfx_fill(x, yy, w, hh, c);
+    if (w <= 0 || h <= 0) return;
+    int step = 2;
+    if (w > 480) step = 4;
+    for (int py = 0; py < h; py += step) {
+        for (int px = 0; px < w; px += step) {
+            uint32_t c = frame_pixel(dev, px, py, w, h, tick);
+            gfx_fill(x + px, y + py, (px + step <= w) ? step : w - px,
+                     (py + step <= h) ? step : h - py, c);
+        }
     }
-    /* Soleil */
-    int sun = w / 7;
-    if (sun < 26) sun = 26;
-    if (sun > 54) sun = 54;
-    int sx = x + w - sun - w / 8;
-    int sy = y + sh / 6;
-    gfx_round_rect(sx - 4, sy - 4, sun + 8, sun + 8, (sun + 8) / 2, gfx_rgb(0xF6, 0xC3, 0x53));
-    gfx_round_rect(sx, sy, sun, sun, sun / 2, gfx_rgb(0xFF, 0xE2, 0x8A));
-    /* Collines */
-    gfx_round_rect(x - w / 8, y + sh - h / 10, w / 2 + w / 8, h / 2, h / 4, gfx_rgb(0x3F, 0x7A, 0x55));
-    gfx_round_rect(x + w / 2 - w / 12, y + sh - h / 8, w / 2 + w / 6, h / 2, h / 4, gfx_rgb(0x2E, 0x63, 0x47));
-    gfx_fill(x, y + sh + h / 8, w, h - sh - h / 8, gfx_rgb(0x1F, 0x4A, 0x38));
-    /* Repère central */
+    /* Repère central, comme un viseur de caméra. */
     int cx = x + w / 2, cy = y + h / 2;
-    uint32_t mark = gfx_rgb(0xFF, 0xFF, 0xFF);
-    gfx_fill(cx - 18, cy, 12, 1, mark);
-    gfx_fill(cx + 6, cy, 12, 1, mark);
-    gfx_fill(cx, cy - 18, 1, 12, mark);
-    gfx_fill(cx, cy + 6, 1, 12, mark);
-    /* Variante de prise : bandes colorées discrètes en bas */
-    if (variant > 0) {
-        static const uint32_t cols[4] = { 0xE74C3C, 0xF1C40F, 0x2ECC71, 0x3498DB };
-        int bw = w / 8;
-        for (int i = 0; i < 4; i++)
-            gfx_fill(x + (i + (variant % 4)) * bw % (w - bw), y + h - 8, bw, 8,
-                     gfx_rgb((cols[(i + variant) % 4] >> 16) & 255,
-                             (cols[(i + variant) % 4] >> 8) & 255,
-                             cols[(i + variant) % 4] & 255));
+    uint32_t mark = 0xFFFFFF;
+    if ((tick / 50) % 2 == 0) {
+        gfx_fill(cx - 18, cy, 12, 1, mark);
+        gfx_fill(cx + 6, cy, 12, 1, mark);
+        gfx_fill(cx, cy - 18, 1, 12, mark);
+        gfx_fill(cx, cy + 6, 1, 12, mark);
     }
+    /* Horodatage et numéro de flux, générés à la volée. */
+    char ov[32];
+    int o = 0;
+    const char *p = "LIVE ";
+    while (*p) ov[o++] = *p++;
+    ov[o++] = (char)('0' + ((tick / 100) % 10));
+    ov[o++] = '.';
+    ov[o++] = (char)('0' + ((tick / 10) % 10));
+    ov[o++] = 's';
+    ov[o] = '\0';
+    gfx_round_rect(x + 8, y + h - 28, 100, 20, 5, 0x10141A);
+    txt(x + 14, y + h - 24, ov, 0xFFFFFF);
 }
 
 /* Aperçu d'une prise de la galerie : motif coloré avec repère. */
@@ -247,44 +360,45 @@ static int gx_of(int x, int w) { return x + w - 222; }
 static int gw_of(void) { return 204; }
 static int shutter_x(int x, int w) { return px_of(x, w) + (pw_of(w) - 190) / 2; }
 static int shutter_y(int y, int h) { return y + h - 54; }
+static int dev_btn_x(int x) { return x + 96; }
+static int dev_btn_w(int x, int w) { return (x + w - 252) - (x + 96) - 10; }
 
 void camerawin_draw(int x, int y, int w, int h)
 {
     if (!active) return;
+    if (dev_btn_w(x, w) < 120) { /* small windows: keep the device button usable */ }
     gfx_fill(x, y, w, h, w11_bg());
     /* Barre supérieure */
     gfx_fill(x, y, w, 46, w11_layer());
     w11_separator(x, y + 45, w);
     bold(x + 18, y + 14, "Caméra", w11_ink());
+    int dbx = dev_btn_x(x), dbw = dev_btn_w(x, w);
+    if (dbw < 150) dbw = 150;
+    w11_box(dbx, y + 8, dbw, 30, 6, w11_control(), w11_border_strong());
+    txt(dbx + 10, y + 15, dev_name(dev_idx), w11_ink());
     int mx = x + w - 252;
     w11_pivot(mx, y + 8, 112, 30, "Photo", mode_video == 0, 0);
     w11_pivot(mx + 116, y + 8, 112, 30, "Vidéo", mode_video != 0, 0);
 
-    /* Aperçu */
+    /* Aperçu du flux virtuel généré à la volée */
     int px = px_of(x, w), py = py_of(y), pw = pw_of(w), ph = ph_of(h);
     w11_panel(px, py, pw, ph, 10);
     int ix = px + 8, iy = py + 8, iw = pw - 16, ih = ph - 16;
     if (selected >= 0 && selected < shot_count)
         draw_shot_frame(ix, iy, iw, ih, selected);
     else
-        draw_test_frame(ix, iy, iw, ih, shot_count);
+        draw_virtual_frame(ix, iy, iw, ih, dev_idx, timer_ticks());
     /* Bandeau d'information dans l'aperçu */
-    gfx_round_rect(ix + 8, iy + 8, 178, 22, 6, gfx_rgb(0x10, 0x14, 0x1A));
-    txt(ix + 16, iy + 12, "Aucune caméra · image de test", w11_white());
-    /* Message clair, comme Windows Camera quand aucun périphérique n'est
-     * présent ; l'image de test reste affichée derrière en repli. */
+    gfx_round_rect(ix + 8, iy + 8, 238, 22, 6, gfx_rgb(0x10, 0x14, 0x1A));
     {
-        int cw = iw - 32;
-        if (cw > 430) cw = 430;
-        int chh = 54;
-        int cx2 = ix + (iw - cw) / 2;
-        int cy2 = iy + ih - chh - 12;
-        if (cy2 < iy + 36) cy2 = iy + 36;
-        gfx_round_rect(cx2, cy2, cw, chh, 8, gfx_rgb(0x10, 0x14, 0x1A));
-        gfx_text_ui_bold(cx2 + 14, cy2 + 10, "Aucune caméra détectée", w11_white());
-        txt(cx2 + 14, cy2 + 31,
-            "Branchez une webcam puis rouvrez Caméra. Image de test affichée.",
-            gfx_rgb(0xD0, 0xD7, 0xE0));
+        char hdr[64];
+        int o = 0;
+        const char *p = "Flux virtuel · ";
+        while (*p && o < 40) hdr[o++] = *p++;
+        const char *nm = dev_name(dev_idx);
+        while (*nm && o < 60) hdr[o++] = *nm++;
+        hdr[o] = '\0';
+        txt(ix + 16, iy + 12, hdr, w11_white());
     }
     if (recording) {
         gfx_round_rect(ix + iw - 132, iy + 8, 124, 22, 6, gfx_rgb(0xB4, 0x24, 0x1E));
@@ -357,7 +471,7 @@ void camerawin_draw(int x, int y, int w, int h)
     gfx_fill(x, by, w, 62, w11_layer());
     w11_separator(x, by, w);
     txt(x + 22, by + 12, mode_video ? "Mode vidéo" : "Mode photo", w11_ink());
-    txt(x + 22, by + 30, recording ? "Enregistrement en cours…" : "Aucune caméra détectée - image de test",
+    txt(x + 22, by + 30, recording ? "Enregistrement en cours…" : "Périphérique virtuel - flux généré à la volée",
         w11_muted());
     int sx = shutter_x(x, w), sy = shutter_y(y, h);
     if (mode_video && recording) {
@@ -367,12 +481,41 @@ void camerawin_draw(int x, int y, int w, int h)
     } else {
         w11_button(sx, sy, 190, 36, mode_video ? "Enregistrer la vidéo" : "Prendre la photo", 0, 1, 1);
     }
-    txt(x + w - 190, by + 23, "Espace : déclencher  M : mode", w11_muted());
+    txt(x + w - 250, by + 23, "Espace : déclencher  M : mode  D : périphérique", w11_muted());
+}
+
+static void camera_capture_photo(void)
+{
+    if (shot_count >= CAM_MAX) {
+        serial_write("camera: gallery full\n");
+        return;
+    }
+    shots[shot_count].kind = 0;
+    shots[shot_count].duration = 0;
+    shot_count++;
+    photo_n++;
+    selected = shot_count - 1;
+    serial_write("camera: photo saved #");
+    serial_write_dec((uint64_t)photo_n);
+    serial_write(" device=");
+    serial_write(dev_slug(dev_idx));
+    serial_write("\n");
+    serial_write("camera: gallery ");
+    serial_write_dec((uint64_t)shot_count);
+    serial_write(" shots\n");
+    camera_save_bmp(photo_n);
 }
 
 void camerawin_click(int mx, int my, int x, int y, int w, int h)
 {
     if (!active) return;
+    /* Bouton de changement de peripherique virtuel. */
+    int dbx = dev_btn_x(x), dbw = dev_btn_w(x, w);
+    if (dbw < 150) dbw = 150;
+    if (mx >= dbx && mx < dbx + dbw && my >= y + 8 && my < y + 38) {
+        camera_select_device(dev_idx + 1);
+        return;
+    }
     /* Onglets de mode */
     int mtx = x + w - 252;
     if (my >= y + 8 && my < y + 38) {
@@ -392,22 +535,7 @@ void camerawin_click(int mx, int my, int x, int y, int w, int h)
     int sx = shutter_x(x, w), sy = shutter_y(y, h);
     if (mx >= sx && mx < sx + 190 && my >= sy && my < sy + 36) {
         if (!mode_video) {
-            if (shot_count >= CAM_MAX) {
-                serial_write("camera: gallery full\n");
-                return;
-            }
-            shots[shot_count].kind = 0;
-            shots[shot_count].duration = 0;
-            shot_count++;
-            photo_n++;
-            selected = shot_count - 1;
-            serial_write("camera: photo saved #");
-            serial_write_dec((uint64_t)photo_n);
-            serial_write("\n");
-            serial_write("camera: gallery ");
-            serial_write_dec((uint64_t)shot_count);
-            serial_write(" shots\n");
-            camera_save_bmp(photo_n);
+            camera_capture_photo();
         } else if (!recording) {
             recording = 1;
             rec_start = timer_ticks();
@@ -459,19 +587,7 @@ void camerawin_key(int ch)
     if (!active) return;
     if (ch == ' ') {
         if (!mode_video) {
-            if (shot_count >= CAM_MAX) return;
-            shots[shot_count].kind = 0;
-            shots[shot_count].duration = 0;
-            shot_count++;
-            photo_n++;
-            selected = shot_count - 1;
-            serial_write("camera: photo saved #");
-            serial_write_dec((uint64_t)photo_n);
-            serial_write("\n");
-            serial_write("camera: gallery ");
-            serial_write_dec((uint64_t)shot_count);
-            serial_write(" shots\n");
-            camera_save_bmp(photo_n);
+            camera_capture_photo();
         } else if (!recording) {
             recording = 1;
             rec_start = timer_ticks();
@@ -495,6 +611,8 @@ void camerawin_key(int ch)
                 serial_write(" shots\n");
             }
         }
+    } else if (ch == 'd' || ch == 'D') {
+        camera_select_device(dev_idx + 1);
     } else if (ch == 'm' || ch == 'M') {
         if (mode_video && recording) { recording = 0; serial_write("camera: video cancelled\n"); }
         mode_video = !mode_video;

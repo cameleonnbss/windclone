@@ -1,0 +1,95 @@
+settings: loaded
+settings: weather city=Lille security protection=active last=none files=0
+wm: taskbar loaded
+wm: monitors count=1
+wm: mica surface blur real
+wm: mica local backdrop real
+wm: mica title blur real
+wm: mica monitor sign window=C:\Windows\System32\cmd.exe mon=0 x=0 w=1024 sig=15649189
+wm: start x 340
+wm: taskbar buttons win:0 win:2
+wm: taskbar clock format 24
+wm: taskbar clock tz offset 0
+wm: taskbar date lang=fr
+wm: calendar firstday=mon
+settings: saved
+settings: saved
+wm: taskbar date lang=en
+clock: alarms saved 1
+log ring (most recent): wm: taskbar date lang=en | user: /bin/hello exited with 0 | user: /bin/motd exited with 0 | arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
+wm: window raised pid 0
+shell: echo started, pid 44 (running)
+shell: echo ran and returned
+shell: echo exited with 0
+wm: window raised pid 0
+wm: window closing 'À propos de WindClone'
+wm: window closing
+wm: window closed
+wm: start x 363
+wm: taskbar buttons win:2
+log ring (most recent): key: 'l' down (sc 0x26) | key: code 10 down (sc 0x1c) | wm: window closing | wm: window closed
+wm: window raised pid 0
+wm: window closing 'C:\Windows\System32\cmd.exe'
+wm: window closing
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+log ring (most recent): wm: window closing | wm: window closed | wm: window closing | wm: window closed
+wm: window raised pid 0
+wm: mica offset x=90 y=56 dx=22 dy=14 blur=4 bg=141509 w=820 h=660 mon=0 sig=15649189
+wm: start x 363
+wm: taskbar buttons win:4
+log ring (most recent): wm: window closed | wm: context menu desktop | wm: context menu closed | wm: settings page 1
+wm: window raised pid 0
+wm: window raised pid 0
+settings: saved
+settings: weather city Lyon
+wm: window raised pid 0
+wm: window closing 'Paramètres'
+wm: window closing
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+wm: window raised pid 0
+wm: window opened from a panel
+weather: city from settings Lyon
+weather: local url http://10.0.2.2:18084/forecast.json
+weather: opened
+weather: cities 2 active=Lyon
+weather: fetch http://10.0.2.2:18084/forecast.json
+wm: mica offset x=130 y=96 dx=32 dy=24 blur=4 bg=13022 w=720 h=520 mon=0 sig=15649189
+wm: start x 363
+wm: taskbar buttons win:14
+wm: mica offset x=130 y=79 dx=32 dy=19 blur=4 bg=80360 w=720 h=520 mon=0 sig=15649189
+wm: mica offset x=130 y=72 dx=32 dy=18 blur=4 bg=15602 w=720 h=520 mon=0 sig=15649189
+wm: mica offset x=130 y=70 dx=32 dy=17 blur=4 bg=16728057 w=720 h=520 mon=0 sig=15649189
+weather: forecast check ok days=3
+weather: cache saved city=Lyon temp=12.5 days=3
+weather: data temp=12.5 wind=9.0 hum=64 code=2 days=3
+weather: forecast 0 2026-12-29 min=7.0 max=15.0 code=2
+weather: forecast 1 2026-12-30 min=8.0 max=16.0 code=3
+weather: forecast 2 2026-12-31 min=6.0 max=14.0 code=61
+weather: refresh
+weather: fetch http://10.0.2.2:18084/forecast.json
+weather: offline weather_offline_unreach
+weather: closed
+wm: window closing 'Météo'
+wm: window closing
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+log ring (most recent): key: 'a' down (sc 0x1e) | wm: window closed | key: 't' down (sc 0x14) | key: 'h' down (sc 0x23)
+wm: window raised pid 0
+wm: window opened from a panel
+weather: city from settings Lyon
+weather: local url http://10.0.2.2:18084/forecast.json
+weather: cache loaded city=Lyon temp=12.5 days=3
+weather: opened
+weather: cities 2 active=Lyon
+weather: fetch http://10.0.2.2:18084/forecast.json
+wm: mica offset x=130 y=96 dx=32 dy=24 blur=4 bg=79324 w=720 h=520 mon=0 sig=15649189
+wm: start x 363
+wm: taskbar buttons win:14
+wm: mica offset x=130 y=79 dx=32 dy=19 blur=4 bg=212194 w=720 h=520 mon=0 sig=15649189
+wm: mica offset x=130 y=70 dx=32 dy=17 blur=4 bg=16663020 w=720 h=520 mon=0 sig=15649189
+weather: offline weather_offline_unreach

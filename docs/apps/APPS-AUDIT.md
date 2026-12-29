@@ -968,3 +968,82 @@ recherche en ligne vers un serveur local, sans téléchargement ni redémarrage.
   rollback automatique après application, noms canoniques internes français
   conservés pour les tests et journaux.
 
+## 0.1.748 — Applis Windows 11, flou local et Mica par moniteur (issue #187)
+
+- **Flou de fond par application** : `gfx_local_backdrop` échantillonne le
+  fond autour de la fenêtre avec un halo de 2 cellules et borne la source au
+  moniteur logique, puis agrandit en bilinéaire ; le flou couvre toute la
+  fenêtre (Mica pour les fenêtres, Acrylic pour les consoles), pas seulement
+  la barre de titre, et suit déplacement et redimensionnement (journal
+  `wm: mica offset x=.. y=.. dx=.. dy=.. blur=.. bg=.. w=.. h=.. mon=.. sig=..`).
+- **Mica signé par moniteur** : `/monitors.ini` (`count=1..4`, défaut 1)
+  découpe le framebuffer en écrans logiques (pas de second écran physique) ;
+  la fenêtre appartient au moniteur de son centre, le fond est borné à ce
+  moniteur, les décalages sont relatifs à son origine et la teinte du verre
+  est dérivée de la signature du moniteur. Journaux `wm: monitors count=N`,
+  `wm: mica monitor sign window=.. mon=.. x=.. w=.. sig=..`. Scénario `mica743` :
+  même fenêtre Paramètres passée de mon=0 à mon=1 (signatures distinctes),
+  puis redimensionnée.
+- **Contacts** : jusqu'à 64 fiches `nom|phone|email|role|photo` (anciennes
+  lignes 4 champs tolérées), photo BMP réelle affichée en vignette, édition
+  (`E`/Modifier) des cinq champs, suppression (`X`/Supprimer), molette,
+  Page préc/suiv, flèches et barre de défilement. Journaux `contacts: edit`,
+  `contacts: edited`, `contacts: deleted`, `contacts: photo loaded`,
+  `contacts: scroll offset=`. Scénario `contacts743` : photo prise par la
+  caméra virtuelle, édition nom/téléphone/mail/photo, suppression, 14
+  contacts avec défilement, persistance après redémarrage ; `contacts684`
+  reste vert.
+- **To Do** : suppression (touche Suppr, `X` ou bouton `x` par ligne),
+  échéance saisie explicitement `AAAA-MM-JJ` (`E`, validation de date),
+  tri par échéance (`T`, bouton Tri, dates vides en dernier, ordre d'insertion
+  conservé à échéance égale) persisté dans `/Users/<user>/todo.ini`.
+  Journaux `todo: delete`, `todo: due edit`, `todo: due`, `todo: sort due`,
+  `todo: order`. Scénarios `todo743` et `todo684`.
+- **Téléphone** : favoris réels persistés dans `/Users/<user>/phone.ini`
+  (ajout/retrait `F`, bouton ★, ordre Monter/Descendre, maximum 12), pastilles
+  cliquables qui appellent directement le contact, journal d'appels inchangé.
+  Journaux `phone: favorites loaded`, `phone: favorite add/remove/move/call`.
+  Scénario `phone743` (ajout, ordre, appel depuis favori, retrait, favoris
+  relus et rappelés après redémarrage) et `phone684`.
+- **Caméra** : plus de repli sur une image fixe ; deux périphériques vidéo
+  virtuels dont le flux est généré à la volée à partir de `timer_ticks()`
+  (Caméra virtuelle 1 : paysage animé ; Mire virtuelle 2 : barres, balayage
+  et carré animés), changement par clic sur le bouton périphérique ou touche
+  `D`. `camera_save_bmp` capture le flux courant en BMP 160×120 de 57 654
+  octets dans `/Images/CameraN.bmp`. Journaux `camera: no physical camera
+  detected, virtual device active`, `camera: device`, `camera: virtual stream`,
+  `camera: photo saved #N device=..`. Scénarios `camera743` (deux flux, deux
+  BMP relus après redémarrage) et `camera684` (marqueur mis à jour).
+- **Barre des tâches** : regroupement de fenêtres par programme, aperçu au
+  survol du membre focalisé avec titre réel, jumplist au clic droit, zone de
+  notification (cloche, horloge, calendrier) et clic milieu sur un bouton de
+  la barre qui ouvre une nouvelle instance du programme (`wm: taskbar middle
+  open <programme>`). Scénario `taskbar743` ; `taskbar682` reste vert.
+- **Horloge** : cadran analogique RTC (graduations, chiffres cardinaux,
+  aiguilles heure/minute/seconde) sur la page Horloge mondiale, journal
+  `clock: dial time=HH:MM:SS hour_deg=.. minute_deg=.. second_deg=..` ; les
+  alarmes réelles et `/horloge.ini` restent en place. Scénario `clock743`.
+- **Météo** : validation de cohérence des prévisions (dates `AAAA-MM-JJ`
+  valides et strictement croissantes, `min <= max`, codes WMO connus ; journal
+  `weather: forecast check ok days=N` ou `weather: forecast check invalid`),
+  cache `/weather-cache.ini` étendu aux trois jours (`days=N`, lignes `dayN`)
+  et relu hors ligne avec les prévisions, réglages `/weather.ini` persistants.
+  Scénario `weather743` (serveur local, 3 jours cohérents, serveur coupé,
+  redémarrage hors ligne avec ville Lyon, cache et prévisions) ; `weathernet`
+  reste vert.
+
+Preuves du lot : scénarios `mica743`, `contacts743`, `phone743`, `todo743`,
+`camera743`, `clock743`, `weather743`, `taskbar743` verts sur l'ISO 0.1.748,
+captures `captures/w11-748-*.png` et journaux `captures/w11-748-*.log` ;
+régressions `gauss684`, `offset684`, `contacts684`, `phone684`, `todo684`,
+`camera684`, `camera682`, `settings`, `exribbon`, `mica682`, `taskbar682`,
+`notesave` vertes, `make test-cxx` et `test-python.py` (59 marqueurs) verts.
+
+Limites : le Mica par moniteur repose sur des moniteurs logiques découpant
+un seul framebuffer QEMU 1024×768 (pas de seconde sortie physique testée) ;
+la caméra reste un flux virtuel généré (aucun capteur matériel) ; les appels
+du Téléphone restent simulés ; les aperçus groupés de la barre des tâches
+partagent le titre réel de la fenêtre focalisée ; les échéances To Do sont des
+dates calendaires sans heure ; la validation météo rejette une réponse
+incohérente mais le scénario ne couvre que la réponse valide et le cache hors
+ligne.

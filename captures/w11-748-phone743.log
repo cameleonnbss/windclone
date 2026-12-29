@@ -1,0 +1,67 @@
+settings: loaded
+settings: weather city=Lille security protection=active last=none files=0
+wm: taskbar loaded
+wm: monitors count=1
+wm: mica surface blur real
+wm: mica local backdrop real
+wm: mica title blur real
+wm: mica monitor sign window=C:\Windows\System32\cmd.exe mon=0 x=0 w=1024 sig=15649189
+wm: start x 340
+wm: taskbar buttons win:0 win:2
+wm: taskbar clock format 24
+wm: taskbar clock tz offset 0
+wm: taskbar date lang=fr
+wm: calendar firstday=mon
+settings: saved
+settings: saved
+wm: taskbar date lang=en
+clock: alarms saved 1
+log ring (most recent): wm: taskbar date lang=en | user: /bin/hello exited with 0 | user: /bin/motd exited with 0 | arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
+wm: window raised pid 0
+wm: window closing 'À propos de WindClone'
+wm: window closing
+wm: window closed
+wm: start x 363
+wm: taskbar buttons win:2
+wm: window raised pid 0
+wm: window closing 'C:\Windows\System32\cmd.exe'
+wm: window closing
+log ring (most recent): wm: cursor resize 0 | wm: window closing | wm: window closed | wm: window closing
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+wm: window raised pid 0
+wm: window opened from a panel
+contacts: saved 5 contacts in /Users/user/contacts.txt
+contacts: seeded defaults in /Users/user/contacts.txt
+calllog: loaded 0 calls from /Users/user/calls.txt
+phone: favorites loaded 0
+phone: opened
+phone: journal 0 calls
+phone: opened via shell
+wm: mica offset x=140 y=106 dx=35 dy=26 blur=4 bg=142802 w=760 h=540 mon=0 sig=15649189
+wm: start x 363
+wm: taskbar buttons win:26
+wm: mica offset x=140 y=80 dx=35 dy=20 blur=4 bg=211427 w=760 h=540 mon=0 sig=15649189
+phone: favorite add Amina Diallo n=1
+phone: favorites Amina Diallo
+phone: select Camille Martin
+phone: favorite add Camille Martin n=2
+phone: favorites Amina Diallo, Camille Martin
+phone: select Hugo Bernard
+phone: favorite add Hugo Bernard n=3
+phone: favorites Amina Diallo, Camille Martin, Hugo Bernard
+wm: window raised pid 0
+phone: favorite move Hugo Bernard up pos=2 n=3
+phone: favorites Amina Diallo, Hugo Bernard, Camille Martin
+wm: window raised pid 0
+phone: favorite call Amina Diallo
+phone: calling Amina Diallo +33 6 12 34 56 78
+wm: window raised pid 0
+phone: call ended Amina Diallo duration=3s
+calllog: saved 1 calls in /Users/user/calls.txt
+calllog: added Amina Diallo duration=3s outgoing=1 calls=1
+phone: journal 1 calls
+phone: select Camille Martin
+phone: favorite remove Camille Martin n=2
+phone: favorites Amina Diallo, Hugo Bernard
