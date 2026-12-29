@@ -639,7 +639,10 @@ static int pe_dll_known(const char *dll)
     static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll",
         "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll",
         "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll",
-        "dinput8.dll" };
+        "dinput8.dll", "shell32.dll", "comdlg32.dll", "comctl32.dll",
+        "ole32.dll", "oleaut32.dll", "windowscodecs.dll", "msimg32.dll",
+        "dwmapi.dll", "msvcrt.dll", "vcruntime140.dll", "vcruntime140_1.dll",
+        "msvcp140.dll", "gdiplus.dll", "uuid.dll", "shcore.dll", "version.dll" };
     for (unsigned n = 0; n < sizeof names / sizeof names[0]; n++)
         if (ci_eq(dll, names[n]))
             return 1;
@@ -1561,7 +1564,8 @@ int pe_win32_run(const char *path, int *exit_code, int argc,
     usermode_set_last_exit(-1);
     uint64_t old_gs = rdmsr64(0xC0000101u);
     wrmsr64(0xC0000101u, PE_TEB_BASE);
-    usermode_enter(PE_STUB_BASE, USER_STACK_TOP - 16, 0, 0, 0);
+    /* Leave room for the 32-byte Win64 shadow space above the entry call. */
+    usermode_enter(PE_STUB_BASE, USER_STACK_TOP - 0x100, 0, 0, 0);
     wrmsr64(0xC0000101u, old_gs);
 
     int code = usermode_last_exit();

@@ -51,20 +51,73 @@
 #define WIN32_MAX_W 1024
 #define WIN32_MAX_H 768
 #define WIN32_MAX_FILE_HANDLES 16
-#define WIN32_MAX_CLASSES 4
-#define WIN32_MAX_WINDOWS 4
+#define WIN32_MAX_CLASSES 16
+#define WIN32_MAX_WINDOWS 48
+#define WIN32_MAX_EDITS 8
+#define WIN32_EDIT_MAX 8192
+#define WIN32_MAX_MENUS 16
+#define WIN32_MAX_MENU_ITEMS 32
 
 #define WM_CREATE  0x0001
 #define WM_DESTROY 0x0002
 #define WM_PAINT   0x000F
 #define WM_CLOSE   0x0010
 #define WM_QUIT    0x0012
+#define WM_SIZE    0x0005
+#define WM_MOVE    0x0003
+#define WM_SETFOCUS 0x0007
+#define WM_KILLFOCUS 0x0008
+#define WM_ENABLE  0x000A
+#define WM_SETTEXT 0x000C
+#define WM_GETTEXT 0x000D
+#define WM_GETTEXTLENGTH 0x000E
+#define WM_CLOSE   0x0010
+#define WM_COMMAND 0x0111
+#define WM_SYSCOMMAND 0x0112
+#define WM_TIMER   0x0113
+#define WM_KEYDOWN 0x0100
+#define WM_KEYUP   0x0101
+#define WM_CHAR    0x0102
+#define WM_SYSKEYDOWN 0x0104
+#define WM_SYSKEYUP 0x0105
+#define WM_MOUSEMOVE 0x0200
+#define WM_LBUTTONDOWN 0x0201
+#define WM_LBUTTONUP 0x0202
+#define WM_LBUTTONDBLCLK 0x0203
+#define WM_RBUTTONDOWN 0x0204
+#define WM_RBUTTONUP 0x0205
+#define WM_MOUSEWHEEL 0x020A
+#define WM_NOTIFY  0x004E
+#define WM_SETFONT  0x0030
+#define WM_ERASEBKGND 0x0014
 
 struct win32_class {
     int used;
     char name[64];
     uint64_t proc;
     uint32_t brush;
+    int is_wide;
+};
+
+struct win32_edit {
+    int used;
+    uint64_t hwnd;
+    uint16_t *text;
+    int len, cap, sel, sel_end, limit;
+};
+
+struct win32_menu_item {
+    int sep;
+    int popup;             /* popup menu handle when MF_POPUP */
+    int id;
+    char label[48];
+};
+
+struct win32_menu {
+    int used;
+    int is_popup;
+    int n;
+    struct win32_menu_item items[WIN32_MAX_MENU_ITEMS];
 };
 
 struct win32_window {
@@ -81,6 +134,22 @@ struct win32_window {
     int gdi_bkmode;
     int cur_x, cur_y;
     int enabled;
+    /* lot GUI 0.1.782 : fenetres enfants, controles, menus */
+    int is_child;
+    uint64_t parent;
+    uint64_t ctrl_id;
+    uint32_t style, exstyle;
+    int ctrl;              /* 0 fenetre, 1 BUTTON, 2 STATIC, 3 EDIT, 4 TAB, 5 STATUS, 6 controle utilisateur */
+    uint16_t wtext[256];
+    uint16_t wtext2[128];
+    uint64_t menu;
+    int client_dy;         /* hauteur de la barre de menu */
+    int pressed;
+    int tab_sel;
+    int tab_n;
+    int edit;              /* index dans st.edits, ou -1 */
+    int gdi_font_h;
+    uint64_t userdata;
 };
 
 struct win32_file {
@@ -93,7 +162,7 @@ static void copy_str(char *dst, unsigned cap, const char *src);
 
 #define WIN32_MAX_FINDS 8
 #define WIN32_MAX_TIMERS 8
-#define WIN32_MAX_MSGS 8
+#define WIN32_MAX_MSGS 256
 #define WIN32_MAX_DIBS 8
 #define WIN32_MAX_MEMDC 4
 #define WIN32_TLS_SLOTS 64
@@ -131,6 +200,7 @@ struct win32_memdc {
     uint32_t brush, pen, text, bk;
     int bkmode;
     int cur_x, cur_y;
+    int font_h;
 };
 
 /* v0.1.764: a named (or anonymous) shared section mapped into a PE process.
@@ -196,6 +266,16 @@ struct win32_state {
     uint64_t enum_cb, enum_ref;
     int enum_idx;
     struct syscall_frame cb_saved;
+    /* lot GUI 0.1.782 */
+    int interactive;
+    int kbd_shift;
+    struct win32_edit edits[WIN32_MAX_EDITS];
+    struct win32_menu menus[WIN32_MAX_MENUS];
+    int mouse_valid, mouse_x, mouse_y, mouse_left, mouse_rleft;
+    uint64_t mouse_down_hwnd, mouse_hover;
+    int open_menu;         /* index d'entree du menu deroulant ouvert, -1 */
+    int popup_x, popup_y, popup_w, popup_h, popup_menu, popup_item_h;
+    int menu_title_x[16], menu_title_w[16], menu_title_idx[16], menu_n;
 };
 
 #define CB_DISPATCH   1
@@ -208,6 +288,7 @@ struct win32_state {
 #define CB_SEH_UEF    8
 #define CB_SEH_FINALLY 9
 #define CB_ENUM_DEV  10
+#define CB_CREATE    11
 
 #define DLL_PROCESS_DETACH 0
 #define DLL_PROCESS_ATTACH 1
@@ -982,10 +1063,14 @@ static void raster_fill(struct win32_window *w, int x0, int y0, int x1, int y1,
             st.raster[y * w->w + x] = rgb;
 }
 
+static void gui_render_overlays(struct win32_window *w);
 static void present_window(struct win32_window *w)
 {
-    if (w->slot >= 0)
+    if (w->slot >= 0) {
+        if (!w->is_child)
+            gui_render_overlays(w);
         shell_win32_surface_put(w->slot, st.raster, w->w, w->h);
+    }
 }
 
 /* A synchronous perun program never returns to the kernel idle loop while it
@@ -1029,8 +1114,8 @@ static int win32_system_dll(const char *raw)
     for (const char *p = raw; *p; p++)
         if (*p == '/' || *p == '\\' || *p == ':')
             base = p + 1;
-    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll", "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "dinput8.dll" };
-    for (unsigned n = 0; n < 16; n++) {
+    static const char *names[] = { "kernel32.dll", "user32.dll", "gdi32.dll", "winmm.dll", "advapi32.dll", "ntdll.dll", "ws2_32.dll", "win32.dll", "bcryptprimitives.dll", "bcrypt.dll", "shlwapi.dll", "ucrtbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "dinput8.dll", "shell32.dll", "comdlg32.dll", "comctl32.dll", "ole32.dll", "oleaut32.dll", "windowscodecs.dll", "msimg32.dll", "dwmapi.dll", "msvcrt.dll", "gdiplus.dll", "uuid.dll", "shcore.dll", "version.dll" };
+    for (unsigned n = 0; n < sizeof names / sizeof names[0]; n++) {
         const char *a = base, *b = names[n];
         while (*a && *b) {
             char ca = *a, cb = *b;
@@ -1055,7 +1140,7 @@ static int win32_system_dll(const char *raw)
             return 1;
     }
     /* "kernel32", "user32", ... without the .dll suffix (Go's lazy DLL). */
-    for (unsigned n = 0; n < 14; n++) {
+    for (unsigned n = 0; n < sizeof names / sizeof names[0]; n++) {
         const char *a = base, *b = names[n];
         while (*a && *b && *b != '.') {
             char ca = *a, cb = *b;
@@ -1350,6 +1435,7 @@ struct gdi_t {
     uint32_t pen, brush, text, bk;
     int bkmode;
     struct win32_memdc *md;
+    int oy, font_h;
 };
 
 static int gdi_begin_dc(uint64_t dc, struct gdi_t *t)
@@ -1363,6 +1449,7 @@ static int gdi_begin_dc(uint64_t dc, struct gdi_t *t)
         t->text = md->text;
         t->bk = md->bk;
         t->bkmode = md->bkmode;
+        t->font_h = md->font_h;
         if (md->dib >= 0) {
             struct win32_dib *d = &st.dibs[md->dib];
             t->w = NULL;
@@ -1382,6 +1469,9 @@ static int gdi_begin_dc(uint64_t dc, struct gdi_t *t)
             t->bpp = 32;
             t->stride = w->w * 4;
             t->topdown = 1;
+            t->oy = w->client_dy;
+            t->hpx = w->h - w->client_dy;
+            t->font_h = w->gdi_font_h;
             return 1;
         }
         return 0;
@@ -1391,7 +1481,9 @@ static int gdi_begin_dc(uint64_t dc, struct gdi_t *t)
         return 0;
     t->w = w;
     t->wpx = w->w;
-    t->hpx = w->h;
+    t->hpx = w->h - (w->is_child ? 0 : w->client_dy);
+    t->oy = w->is_child ? 0 : w->client_dy;
+    t->font_h = w->gdi_font_h;
     t->bpp = 32;
     t->stride = w->w * 4;
     t->topdown = 1;
@@ -1405,6 +1497,7 @@ static int gdi_begin_dc(uint64_t dc, struct gdi_t *t)
 
 static void gt_px(struct gdi_t *t, int x, int y, uint32_t rgb)
 {
+    y += t->oy;
     if (x < 0 || y < 0 || x >= t->wpx || y >= t->hpx)
         return;
     if (t->w != NULL) {
@@ -1425,6 +1518,7 @@ static void gt_px(struct gdi_t *t, int x, int y, uint32_t rgb)
 
 static uint32_t gt_get(struct gdi_t *t, int x, int y)
 {
+    y += t->oy;
     if (x < 0 || y < 0 || x >= t->wpx || y >= t->hpx)
         return 0xFFFFFFFFu;
     if (t->w != NULL)
@@ -1495,13 +1589,16 @@ static void gt_ellipse(struct gdi_t *t, int l, int tp, int r, int b,
 
 static void gt_text(struct gdi_t *t, int x, int y, const char *s, uint32_t rgb)
 {
-    for (; *s; s++, x += 8) {
+    int sc = t->font_h >= 16 ? 2 : 1;
+    for (; *s; s++, x += 8 * sc) {
         const uint8_t *rows = wc_font8[(unsigned char)*s];
         for (int row = 0; row < 8; row++) {
             uint8_t bits = rows[row];
             for (int col = 0; col < 8; col++)
                 if (bits & (1u << col))
-                    gt_px(t, x + col, y + row, rgb);
+                    for (int sy = 0; sy < sc; sy++)
+                        for (int sx = 0; sx < sc; sx++)
+                            gt_px(t, x + col * sc + sx, y + row * sc + sy, rgb);
         }
     }
 }
@@ -1553,6 +1650,20 @@ static uint32_t win32_vk_from_scancode(uint8_t base)
     case 0x31: return 0x4E;   /* N */
     case 0x32: return 0x4D;   /* M */
     case 0x39: return 0x20;   /* space */
+    case 0x0C: return 0xBD;   /* - */
+    case 0x0D: return 0xBB;   /* = / + */
+    case 0x1A: return 0xDB;   /* [ */
+    case 0x1B: return 0xDD;   /* ] */
+    case 0x27: return 0xBA;   /* ; */
+    case 0x28: return 0xDE;   /* ' */
+    case 0x29: return 0xC0;   /* ` */
+    case 0x2B: return 0xDC;   /* \ */
+    case 0x33: return 0xBC;   /* , */
+    case 0x34: return 0xBE;   /* . */
+    case 0x35: return 0xBF;   /* / */
+    case 0x37: return 0x6A;   /* keypad * */
+    case 0x4A: return 0x6D;   /* keypad - */
+    case 0x4E: return 0x6B;   /* keypad + */
     case 0x80 | 0x48: return 0x26; /* up */
     case 0x80 | 0x50: return 0x28; /* down */
     case 0x80 | 0x4B: return 0x25; /* left */
@@ -1569,19 +1680,35 @@ static uint32_t win32_vk_from_scancode(uint8_t base)
  * WM_PAINT and PostMessageA messages. */
 static void win32_pump_keys(void)
 {
-    if (st.last_win < 0 || !st.wins[st.last_win].used)
+    struct win32_window *focus = NULL;
+    if (st.focus_hwnd != 0)
+        focus = win_for(st.focus_hwnd);
+    if (focus == NULL && st.last_win >= 0 && st.wins[st.last_win].used)
+        focus = &st.wins[st.last_win];
+    if (focus == NULL || !focus->used)
+        return;
+    struct win32_window *top = focus;
+    while (top != NULL && top->is_child)
+        top = win_for(top->parent);
+    if (top == NULL || !top->visible)
         return;
     int ev;
     while ((ev = keyboard_take_raw()) >= 0) {
         int down = (ev & 0x100) != 0;
-        uint32_t vk = win32_vk_from_scancode((uint8_t)(ev & 0xFF));
+        uint8_t sc = (uint8_t)(ev & 0xFF);
+        if (sc == 0x2A || sc == 0x36) {
+            st.kbd_shift = down;
+            continue;
+        }
+        uint32_t vk = win32_vk_from_scancode(sc);
         if (vk == 0 || st.msg_count >= WIN32_MAX_MSGS)
             continue;
         struct win32_pmsg *m = &st.msgs[st.msg_count++];
-        m->hwnd = st.wins[st.last_win].hwnd;
+        m->hwnd = focus->hwnd;
         m->msg = down ? 0x0100 : 0x0101;   /* WM_KEYDOWN / WM_KEYUP */
         m->wparam = vk;
-        m->lparam = down ? 1 : 0xC0000001ULL; /* bits 30 and 31 on release */
+        m->lparam = down ? (1ULL | (st.kbd_shift ? (1ULL << 29) : 0))
+                         : (0xC0000001ULL | (st.kbd_shift ? (1ULL << 29) : 0));
         serial_write(down ? "win32: WM_KEYDOWN " : "win32: WM_KEYUP ");
         serial_write_dec(vk);
         serial_write("\n");
@@ -1747,7 +1874,7 @@ static void valloc_reset(void)
 /* ---- qsort / bsearch via upcalls into the user comparator ---- */
 #define WSORT_QSORT   1
 #define WSORT_BSEARCH 2
-#define CB_SORT       11
+#define CB_SORT       12
 struct wsort_state {
     int active, kind;
     uint64_t base, n, width, cmp, key;
@@ -2320,85 +2447,6 @@ static int win32_resolve_full(const char *raw, char *out, unsigned cap)
     return (int)o;
 }
 
-static int64_t win32_window_create(uint64_t classarg, uint64_t titlearg,
-                                   uint32_t style, int64_t x, int64_t y,
-                                   int64_t w, int64_t h, const char *apiname)
-{
-    char clsname[64];
-    struct win32_class *cl = NULL;
-    if (classarg != 0 && classarg < 0x10000) {
-        cl = class_for(classarg);
-    } else {
-        if (u_cstr(classarg, clsname, sizeof clsname) < 0)
-            return 0;
-        for (unsigned i = 0; i < WIN32_MAX_CLASSES; i++)
-            if (st.classes[i].used && strcmp(st.classes[i].name, clsname) == 0)
-                cl = &st.classes[i];
-    }
-    if (cl == NULL)
-        return 0;
-    char title[64];
-    if (u_cstr(titlearg, title, sizeof title) < 0)
-        title[0] = '\0';
-    /* CW_USEDEFAULT (0x80000000) garde la taille par defaut historique
-     * 520x616 ; une taille explicite peut aller jusqu'a 1024x768. */
-    if ((int32_t)w == (int32_t)0x80000000u) w = 520;
-    else if (w <= 0 || w > WIN32_MAX_W) w = WIN32_MAX_W;
-    if ((int32_t)h == (int32_t)0x80000000u) h = 616;
-    else if (h <= 0 || h > WIN32_MAX_H) h = WIN32_MAX_H;
-    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
-        if (st.wins[i].used)
-            continue;
-        struct win32_window *win = &st.wins[i];
-        memset(win, 0, sizeof *win);
-        win->used = 1;
-        win->hwnd = i + 1;
-        win->proc = cl->proc;
-        win->w = (int)w;
-        win->h = (int)h;
-        win->x = (int)x;
-        win->y = (int)y;
-        win->slot = -1;
-        win->gdi_brush = 0;
-        win->gdi_pen = 0xFFFFFF;
-        win->gdi_text = 0xFFFFFF;
-        win->gdi_bk = 0;
-        win->gdi_bkmode = 2;
-        win->enabled = 1;
-        win->bg = (cl->brush & 0xFF000000ULL) == 0x01000000ULL
-                      ? colorref_to_rgb(cl->brush) : 0x0B1220u;
-        copy_str(win->title, sizeof win->title, title);
-        if (style & 0x10000000u) {
-            win->visible = 1;
-            raster_fill(win, 0, 0, win->w, win->h, win->bg);
-        }
-        win->slot = shell_win32_surface_open(title);
-        present_window(win);
-        st.last_win = (int)i;
-        while (keyboard_take_raw() >= 0) { }
-        if (st.msg_count < WIN32_MAX_MSGS) {
-            struct win32_pmsg *m = &st.msgs[st.msg_count++];
-            m->hwnd = win->hwnd;
-            m->msg = WM_CREATE;
-            m->wparam = 0;
-            m->lparam = 0;
-        }
-        serial_write("win32: ");
-        serial_write(apiname);
-        serial_write(" hwnd ");
-        serial_write_hex(win->hwnd);
-        serial_write(" ");
-        serial_write_dec((uint64_t)win->w);
-        serial_write("x");
-        serial_write_dec((uint64_t)win->h);
-        serial_write(" title '");
-        serial_write(title);
-        serial_write("'\n");
-        return (int64_t)win->hwnd;
-    }
-    return 0;
-}
-
 static uint32_t win32_syscolor(uint64_t idx)
 {
     switch ((int)idx) {
@@ -2456,10 +2504,14 @@ static void w32_civil_from_days(int64_t z, int *y, unsigned *m, unsigned *d)
     *y = yy + (*m <= 2u);
 }
 
+#include "win32_gui.inc"
+
 static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
                                  uint64_t a1, uint64_t a2, uint64_t a3,
                                  uint64_t a4, int *upcalled)
 {
+    if (id >= WIN32_API_RegisterClassW)
+        return win32_gui_call(f, id, a1, a2, a3, a4, upcalled);
     switch (id) {
     case WIN32_API_bsearch:
         return win32_bsearch_call(f, a1, a2, a3, a4, arg_on_stack(f, 5), upcalled);
@@ -2910,12 +2962,13 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
     case WIN32_API_FreeEnvironmentStringsA:
         return 1;
     case WIN32_API_CreateWindowA:
-        return win32_window_create(a1, a2, (uint32_t)a3,
-                                   (int32_t)a4,
-                                   (int32_t)arg_on_stack(f, 5),
-                                   (int32_t)arg_on_stack(f, 6),
-                                   (int32_t)arg_on_stack(f, 7),
-                                   "CreateWindowA");
+        return gui_create_window(f, 0, a1, a2, (uint32_t)a3,
+                                 (int32_t)a4,
+                                 (int32_t)arg_on_stack(f, 5),
+                                 (int32_t)arg_on_stack(f, 6),
+                                 (int32_t)arg_on_stack(f, 7),
+                                 arg_on_stack(f, 8), arg_on_stack(f, 9),
+                                 0, 0, "CreateWindowA", upcalled);
     case WIN32_API_GetFileTime: {
         struct win32_file *fh = file_for(a1);
         struct wc_stat stt;
@@ -3711,6 +3764,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 st.classes[i].used = 1;
                 st.classes[i].proc = proc;
                 st.classes[i].brush = brush;
+                st.classes[i].is_wide = 0;
                 copy_str(st.classes[i].name, sizeof st.classes[i].name, name);
                 serial_write("win32: RegisterClassA ");
                 serial_write(name);
@@ -3721,28 +3775,23 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return 0;
     }
     case WIN32_API_CreateWindowExA:
-        return win32_window_create(a2, a3, (uint32_t)a4,
-                                   (int32_t)arg_on_stack(f, 5),
-                                   (int32_t)arg_on_stack(f, 6),
-                                   (int32_t)arg_on_stack(f, 7),
-                                   (int32_t)arg_on_stack(f, 8),
-                                   "CreateWindowExA");
+        return gui_create_window(f, a1, a2, a3, (uint32_t)a4,
+                                 (int32_t)arg_on_stack(f, 5),
+                                 (int32_t)arg_on_stack(f, 6),
+                                 (int32_t)arg_on_stack(f, 7),
+                                 (int32_t)arg_on_stack(f, 8),
+                                 arg_on_stack(f, 9), arg_on_stack(f, 10),
+                                 0, 0, "CreateWindowExA", upcalled);
     case WIN32_API_DefWindowProcA: {
-        if ((uint32_t)a2 == WM_CLOSE) {
-            struct win32_window *w = win_for(a1);
-            if (w != NULL)
-                w->used = 0;
-        }
-        return 0;
+        struct win32_window *w = win_for(a1);
+        return gui_def_window_proc(w, (uint32_t)a2, a3, a4);
     }
     case WIN32_API_ShowWindow: {
         struct win32_window *w = win_for(a1);
         if (w == NULL)
             return 0;
         int prev = w->visible;
-        w->visible = 1;
-        raster_fill(w, 0, 0, w->w, w->h, w->bg);
-        present_window(w);
+        gui_show_window(w, (int)a2);
         serial_write("win32: ShowWindow hwnd ");
         serial_write_hex(w->hwnd);
         serial_write("\n");
@@ -3758,100 +3807,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         return 1;
     }
-    case WIN32_API_GetMessageA: {
-        uint8_t msg[48];
-        if (a1 == 0 || !u_ok(a1, sizeof msg, 1))
-            return -1;
-        struct win32_pmsg m;
-        uint64_t idle_since = timer_ticks();
-        for (;;) {
-            memset(&m, 0, sizeof m);
-            /* Alt+F4 (touche systeme du bureau) ferme la fenetre Win32 active
-             * meme quand le jeu attend dans GetMessageA. */
-            int sysk;
-            while ((sysk = keyboard_take_syskey()) != WC_SYS_NONE) {
-                if (sysk == WC_SYS_CLOSE && st.last_win >= 0 &&
-                    st.wins[st.last_win].used && st.msg_count < WIN32_MAX_MSGS) {
-                    struct win32_pmsg *cm = &st.msgs[st.msg_count++];
-                    cm->hwnd = st.wins[st.last_win].hwnd;
-                    cm->msg = WM_CLOSE;
-                    cm->wparam = 0;
-                    cm->lparam = 0;
-                    serial_write("win32: WM_CLOSE hwnd ");
-                    serial_write_hex(cm->hwnd);
-                    serial_write("\n");
-                }
-            }
-            win32_pump_keys();
-            if (win32_pop_msg(&m, 1)) {
-                msg_to_user(msg, &m);
-                if (!u_write(a1, msg, sizeof msg))
-                    return -1;
-                return 1;
-            }
-            if (st.quit_posted)
-                break;
-            /* No message yet: sleep one tick with interrupts on, then look
-             * again. Keeps timers and the PS/2 ring live while an interactive
-             * Win32 window waits in its message loop. */
-            uint64_t t0 = timer_ticks();
-            unsigned long fl;
-            __asm__ volatile("pushfq; pop %0" : "=r"(fl));
-            __asm__ volatile("sti");
-            while (timer_ticks() == t0)
-                __asm__ volatile("pause");
-            if (!(fl & 0x200))
-                __asm__ volatile("cli");
-            /* Un jeu Win32 qui attend dans GetMessageA (boucle de messages
-             * bloquante) ne doit pas geler le compositeur : on avance les
-             * animations et on repeint les surfaces sales pendant l'attente. */
-            shell_program_pump();
-            if (desktop_wants_frame() || shell_program_dirty_any()) {
-                desktop_frame();
-                shell_program_clear_dirty_all();
-            }
-            int timers_active = 0;
-            for (unsigned i = 0; i < WIN32_MAX_TIMERS; i++)
-                if (st.timers[i].used)
-                    timers_active = 1;
-            /* Legacy apps (hello_window etc.) have no timer and no key; keep
-             * their old contract: one WM_PAINT then WM_QUIT after an idle
-             * second. Interactive apps (timer, keys, PostMessage) keep
-             * blocking until PostQuitMessage / WM_QUIT. */
-            if (!timers_active && timer_ticks() - idle_since >= 100)
-                break;
-        }
-        memset(msg, 0, sizeof msg);
-        uint32_t message = WM_QUIT;
-        memcpy(msg + 8, &message, 4);
-        if (!u_write(a1, msg, sizeof msg))
-            return -1;
-        return 0;
-    }
-    case WIN32_API_DispatchMessageA: {
-        uint8_t msg[48];
-        if (!u_read(a1, msg, sizeof msg))
-            return 0;
-        uint64_t hwnd = 0, wparam = 0, lparam = 0;
-        uint32_t message = 0;
-        memcpy(&hwnd, msg, 8);
-        memcpy(&message, msg + 8, 4);
-        memcpy(&wparam, msg + 16, 8);
-        memcpy(&lparam, msg + 24, 8);
-        struct win32_window *w = win_for(hwnd);
-        if (w == NULL)
-            return 0;
-        if (message == WM_PAINT) {
-            serial_write("win32: WM_PAINT hwnd ");
-            serial_write_hex(hwnd);
-            serial_write("\n");
-        }
-        if (start_upcall(f, w, message, wparam, lparam, CB_DISPATCH)) {
-            *upcalled = 1;
-            return 0;
-        }
-        return 0;
-    }
+    case WIN32_API_GetMessageA:
+        return gui_get_message(f, a1, 0);
+    case WIN32_API_DispatchMessageA:
+        return gui_dispatch_message(f, a1, 0, upcalled);
     case WIN32_API_MessageBoxA: {
         char text[128], caption[64];
         if (u_cstr(a2, text, sizeof text) < 0)
@@ -3876,7 +3835,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         memset(ps, 0, sizeof ps);
         uint64_t hdc = 0x8000 | w->hwnd;
         memcpy(ps, &hdc, 8);
-        int32_t r[4] = { 0, 0, w->w, w->h };
+        int32_t r[4] = { 0, 0, w->w, w->h - (w->is_child ? 0 : w->client_dy) };
         memcpy(ps + 12, r, 16);
         if (!u_write(a2, ps, sizeof ps))
             return 0;
@@ -3893,7 +3852,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         struct win32_window *w = win_for(a1);
         if (w == NULL)
             return 0;
-        int32_t r[4] = { 0, 0, w->w, w->h };
+        int32_t r[4] = { 0, 0, w->w, w->h - (w->is_child ? 0 : w->client_dy) };
         if (!u_write(a2, r, 16))
             return 0;
         return 1;
@@ -3905,9 +3864,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         struct win32_window *w = win_for(a1);
         if (w == NULL)
             return 0;
-        if (w->slot >= 0)
-            shell_win32_surface_close(w->slot);
-        w->used = 0;
+        if (!w->is_child && w->proc != 0) {
+            /* WM_DESTROY runs from the message loop; the window stays valid
+             * until the application posts WM_QUIT and exits. */
+            gui_post_message(w->hwnd, WM_DESTROY, 0, 0);
+            gui_show_window(w, 0);
+        } else {
+            gui_destroy_window(w);
+        }
         serial_write("win32: DestroyWindow hwnd ");
         serial_write_hex(a1);
         serial_write("\n");
@@ -4768,23 +4732,13 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_SetWindowTextA: {
         struct win32_window *w = win_for(a1);
         if (w == NULL) return 0;
-        char t[64];
-        if (u_cstr(a2, t, sizeof t) < 0) t[0] = '\0';
-        copy_str(w->title, sizeof w->title, t);
+        gui_set_window_text(w, a2, 0);
         return 1;
     }
     case WIN32_API_GetWindowTextA: {
         struct win32_window *w = win_for(a1);
-        if (w == NULL || a2 == 0) return 0;
-        uint64_t n = 0;
-        while (w->title[n]) n++;
-        uint64_t cap = a3 > 0 ? a3 - 1 : 0;
-        if (n > cap) n = cap;
-        for (uint64_t i = 0; i <= n; i++) {
-            char c = i < n ? w->title[i] : '\0';
-            if (!u_write(a2 + i, &c, 1)) return 0;
-        }
-        return (int64_t)n;
+        if (w == NULL) return 0;
+        return gui_get_window_text(w, a2, a3, 0);
     }
     case WIN32_API_EnableWindow: {
         struct win32_window *w = win_for(a1);
@@ -4796,26 +4750,16 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_MoveWindow: {
         struct win32_window *w = win_for(a1);
         if (w == NULL) return 0;
-        int nw = (int32_t)a3, nh = (int32_t)a4;
-        if (nw <= 0 || nw > WIN32_MAX_W) nw = WIN32_MAX_W;
-        if (nh <= 0 || nh > WIN32_MAX_H) nh = WIN32_MAX_H;
-        w->x = (int32_t)a2;
-        w->y = (int)(int32_t)arg_on_stack(f, 5);
-        w->w = nw;
-        w->h = nh;
-        present_window(w);
+        gui_move_window(w, (int32_t)a2, (int32_t)a3, (int32_t)a4,
+                        (int32_t)arg_on_stack(f, 5), 1);
         return 1;
     }
     case WIN32_API_SetWindowPos: {
         struct win32_window *w = win_for(a1);
         if (w == NULL) return 0;
-        w->x = (int32_t)a3;
-        w->y = (int32_t)a4;
-        int nw = (int32_t)arg_on_stack(f, 6);
-        int nh = (int32_t)arg_on_stack(f, 7);
-        if (nw > 0 && nw <= WIN32_MAX_W) w->w = nw;
-        if (nh > 0 && nh <= WIN32_MAX_H) w->h = nh;
-        present_window(w);
+        gui_move_window(w, (int32_t)a3, (int32_t)a4,
+                        (int32_t)arg_on_stack(f, 5),
+                        (int32_t)arg_on_stack(f, 6), 1);
         return 1;
     }
     case WIN32_API_ShowCursor: {
@@ -4857,60 +4801,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             serial_write("win32: MessageBeep absent\n");
         }
         return 1;
-    case WIN32_API_PeekMessageA: {
-        uint8_t msg[48];
-        struct win32_pmsg m;
-        int remove = (int)arg_on_stack(f, 5) == 1;   /* PM_REMOVE */
-        win32_pump_keys();
-        if (!win32_pop_msg(&m, remove ? 1 : 0)) {
-            /* A game loop that spins on PeekMessageA (no GetMessageA) would
-             * never let the compositor run its window animation or repaint.
-             * Yield one tick with interrupts on, then look once more. */
-            uint64_t t0 = timer_ticks();
-            unsigned long fl;
-            __asm__ volatile("pushfq; pop %0" : "=r"(fl));
-            __asm__ volatile("sti");
-            while (timer_ticks() == t0)
-                __asm__ volatile("pause");
-            if (!(fl & 0x200))
-                __asm__ volatile("cli");
-            win32_pump_desktop();
-            win32_pump_keys();
-            if (!win32_pop_msg(&m, remove ? 1 : 0))
-                return 0;
-        }
-        msg_to_user(msg, &m);
-        if (!u_write(a1, msg, sizeof msg)) return 0;
-        return 1;
-    }
+    case WIN32_API_PeekMessageA:
+        return gui_peek_message(f, a1, (int)arg_on_stack(f, 5) == 1, 0);
     case WIN32_API_TranslateMessage:
-        return 1;
-    case WIN32_API_PostMessageA: {
-        if (a2 == WM_QUIT) { st.quit_posted = 1; return 1; }
-        if (st.msg_count >= WIN32_MAX_MSGS) return 0;
-        struct win32_pmsg *m = &st.msgs[st.msg_count++];
-        m->hwnd = a1;
-        m->msg = (uint32_t)a2;
-        m->wparam = a3;
-        m->lparam = a4;
-        return 1;
-    }
-    case WIN32_API_SendMessageA: {
-        struct win32_window *w = win_for(a1);
-        if (w == NULL || w->proc == 0) return 0;
-        if ((uint32_t)a2 == WM_PAINT || (uint32_t)a2 == WM_DESTROY) {
-            if (start_upcall(f, w, (uint32_t)a2, a3, a4, CB_DISPATCH)) {
-                *upcalled = 1;
-                return 0;
-            }
-            return 0;
-        }
-        if ((uint32_t)a2 == WM_CLOSE) {
-            w->used = 0;
-            return 0;
-        }
-        return 1;
-    }
+        return gui_translate_message(a1);
+    case WIN32_API_PostMessageA:
+        return gui_post_message(a1, (uint32_t)a2, a3, a4);
+    case WIN32_API_SendMessageA:
+        return gui_send_message(f, a1, (uint32_t)a2, a3, a4, 0, upcalled);
     case WIN32_API_LoadCursorA:
     case WIN32_API_SetCursor:
         return 1;
@@ -5094,8 +4992,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 md->dib = (int)(d - st.dibs);
                 return (int64_t)(old >= 0 ? st.dibs[old].handle : 0);
             }
-            if ((a2 & 0xFF000000ULL) == 0x04000000ULL)
+            if ((a2 & 0xFF000000ULL) == 0x04000000ULL) {
+                md->font_h = (int)((a2 >> 8) & 0xFF);
                 return 1;
+            }
             if ((a2 & 0xFF000000ULL) == 0x01000000ULL) {
                 uint32_t old = md->brush;
                 md->brush = colorref_to_rgb(col);
@@ -5110,8 +5010,10 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         struct win32_window *w = win_for_dc(a1);
         if (w == NULL) return 0;
-        if ((a2 & 0xFF000000ULL) == 0x04000000ULL)
+        if ((a2 & 0xFF000000ULL) == 0x04000000ULL) {
+            w->gdi_font_h = (int)((a2 >> 8) & 0xFF);
             return 1;                  /* police GDI (CreateFontA) */
+        }
         if ((a2 & 0xFF000000ULL) == 0x01000000ULL) {
             uint32_t old = w->gdi_brush;
             w->gdi_brush = colorref_to_rgb(col);
@@ -5406,12 +5308,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (len > 0 && !u_read(a2, text, (uint64_t)len)) return 0;
             text[len] = '\0';
         }
+        int sc = t.font_h >= 16 ? 2 : 1;
+        int cw = 8 * sc, lh = 8 * sc;
         int tw = 0;
-        for (const char *p = text; *p; p++) tw += 8;
+        for (const char *p = text; *p; p++) tw += cw;
         int x = rc[0], y = rc[1];
         if (flags & 1) x = (rc[0] + rc[2] - tw) / 2;       /* DT_CENTER */
         if (flags & 2) x = rc[2] - tw;                     /* DT_RIGHT  */
-        if (flags & 4) y = (rc[1] + rc[3] - 8) / 2;        /* DT_VCENTER */
+        if (flags & 4) y = (rc[1] + rc[3] - lh) / 2;       /* DT_VCENTER */
         if (flags & 0x20) {                                /* DT_SINGLELINE */
             gt_text(&t, x, y, text, t.text ? t.text : 0xFFFFFFu);
         } else {
@@ -6815,8 +6719,10 @@ void win32_begin(const struct win32_run_info *info)
     st.veh_next_id = 1;
 }
 
+static void gui_end(void);
 void win32_end(void)
 {
+    gui_end();
     for (unsigned i = 0; i < WIN32_MAX_FILE_HANDLES; i++) {
         if (st.files[i].used) {
             vfs_close(st.files[i].fd);
@@ -8101,7 +8007,7 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
             return (int64_t)f->rax;
         return 0;
     }
-    if (kind >= CB_SEH_VEH) {
+    if (kind >= CB_SEH_VEH && kind <= CB_SEH_FINALLY) {
         st.cb_active = 0;
         st.cb_module = 0;
         *f = saved;
@@ -8113,6 +8019,8 @@ int64_t win32_syscall_ret(struct syscall_frame *f)
     int64_t ret = 1;
     if (kind == CB_DISPATCH) {
         ret = (int64_t)result;
+    } else if (kind == CB_CREATE) {
+        ret = (int64_t)cb_ret;
     } else if (kind == CB_DLL_ATTACH) {
         if (result == 0) {
             /* DllMain returned FALSE: LoadLibraryA fails and unloads it. */

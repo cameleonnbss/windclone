@@ -1139,3 +1139,35 @@ SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
 `tools/tests/test-pe.py` (`tests/pe/hello_compat.c`), piece fantome de
 `tests/pe/tetris.c` et test dans `tools/tests/games-test.py`, documentation
 `docs/system/WIN32.md`. Aucun code Microsoft ni aucun asset Windows.
+
+
+## Lot programmes Windows graphiques libres 0.1.782
+
+- **TinyCalc** : `resources/freeware/TinyCalc.exe` (49 664 octets, PE32+ amd64,
+  sha256 `6dcfa2c4e92aef60aaef0680791c2dd0e55b100d0ccaf52049262f5ec1db34da`),
+  source `resources/freeware/TinyCalc-calc.cpp`, `TinyCalc-README.md`.
+  Logiciel libre et open source ; le README ne nomme pas d'auteur.
+- **TinyNotebook** — Copyright (c) 2026 Isaac Hronopoulos, licence MIT
+  (`resources/freeware/TinyNotebook-LICENSE.txt`, source
+  `resources/freeware/TinyNotebook-tinynotebook.c`, README
+  `TinyNotebook-README.md`, https://github.com/iSaaacH/TinyNotebook).
+  Binaire `resources/freeware/TinyNotebook.exe` (26 112 octets, sha256
+  `a0d80203ae7c864efac7d9df2b76c36e7875507cfd12682798ac3b5d28a46dde`)
+  reconstruit depuis la source avec mingw-w64 (base 0x40000000, sans
+  table de relocations).
+- **Shiyin** — auteurs du depot https://github.com/zuihaodmianhua/shiyin,
+  licence MPL-2.0 (`resources/freeware/Shiyin-LICENSE.txt`, source
+  `resources/freeware/Shiyin-source.tar.gz`, README
+  `resources/freeware/Shiyin-README.md`). Binaire
+  `resources/freeware/Shiyin.exe` (292 531 octets, sha256
+  `260fae864206f7bbab108132429722bf462a65790bdc40620c712089f0490438`)
+  reconstruit en x64 depuis la source avec mingw-w64. L'exemple audio
+  `resources/freeware/Shiyin-demo.wav` (9 966 octets) est genere par
+  `resources/freeware/Shiyin-make_media.py` (code original WindClone, MIT).
+- La couche Win32 GUI (ids 515..733), les correctifs `wcstod`/XMM0, la file
+  de messages, le clavier protege, le routage des controles enfants et les
+  tests `tools/tests/gui-test.py` sont du code original WindClone sous
+  licence MIT. Aucun code Windows proprietaire n'a ete ajoute.
+- Captures `docs/screenshots/gui-tinycalc.png`,
+  `docs/screenshots/gui-notebook.png`, `docs/screenshots/gui-shiyin.png` :
+  copies d'ecran reelles de QEMU sur l'ISO WindClone 0.1.782.

@@ -274,7 +274,67 @@ int64_t win32_math_call(unsigned id, uint64_t a1, uint64_t a2, uint64_t a3)
     default: r.u = 0; break;
     }
     __asm__ volatile("fxrstor64 (%0)" : : "r"(fx) : "memory");
-    return (int64_t)r.u;
+    uint64_t rb = r.u;
+    __asm__ volatile("movq %0, %%xmm0" : : "r"(rb));
+    return (int64_t)rb;
+}
+
+void win32_math_set_xmm0(uint64_t bits)
+{
+    __asm__ volatile("movq %0, %%xmm0" : : "r"(bits));
+}
+
+uint64_t win32_math_wcstod(const uint16_t *chars, int maxc, int *used)
+{
+    uint8_t fx[512] __attribute__((aligned(16)));
+    __asm__ volatile("fxsave64 (%0)" : : "r"(fx) : "memory");
+    int i = 0;
+    while (i < maxc && (chars[i] == ' ' || chars[i] == '\t')) i++;
+    double sign = 1.0;
+    if (i < maxc && chars[i] == '-') { sign = -1.0; i++; }
+    else if (i < maxc && chars[i] == '+') i++;
+    double d = 0.0;
+    while (i < maxc && chars[i] >= '0' && chars[i] <= '9') {
+        d = d * 10.0 + (double)(chars[i] - '0'); i++;
+    }
+    if (i < maxc && chars[i] == '.') {
+        double frac = 0.1;
+        i++;
+        while (i < maxc && chars[i] >= '0' && chars[i] <= '9') {
+            d += (double)(chars[i] - '0') * frac; frac *= 0.1; i++;
+        }
+    }
+    if (i < maxc && (chars[i] == 'e' || chars[i] == 'E')) {
+        int es = 1, ev = 0, save = i;
+        i++;
+        if (i < maxc && chars[i] == '-') { es = -1; i++; }
+        else if (i < maxc && chars[i] == '+') i++;
+        int digits = 0;
+        while (i < maxc && chars[i] >= '0' && chars[i] <= '9') {
+            ev = ev * 10 + (chars[i] - '0'); i++; digits++;
+        }
+        if (digits == 0) i = save;
+        else while (ev-- > 0) d *= es > 0 ? 10.0 : 0.1;
+    }
+    d *= sign;
+    if (used) *used = i;
+    uf_bits r;
+    r.d = d;
+    __asm__ volatile("fxrstor64 (%0)" : : "r"(fx) : "memory");
+    return r.u;
+}
+
+void win32_math_sincos_bits(uint64_t xb, uint64_t *sb, uint64_t *cb)
+{
+    uint8_t fx[512] __attribute__((aligned(16)));
+    __asm__ volatile("fxsave64 (%0)" : : "r"(fx) : "memory");
+    uf_bits x, s, c;
+    x.u = xb;
+    s.d = uf_sin(x.d);
+    c.d = uf_cos(x.d);
+    if (sb) *sb = s.u;
+    if (cb) *cb = c.u;
+    __asm__ volatile("fxrstor64 (%0)" : : "r"(fx) : "memory");
 }
 
 uint64_t win32_math_frexp(uint64_t bits, int32_t *exp_out)

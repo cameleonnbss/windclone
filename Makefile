@@ -946,7 +946,9 @@ build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_a
 	python3 tools/assets/make-win32-dll.py
 	@touch $@
 
-build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def build/dinput8.def: build/win32_abi.stamp
+-include build/win32_import_libs.mk
+
+build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gdi32.def build/winmm.def build/dinput8.def build/win32_import_libs.mk: build/win32_abi.stamp
 
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
@@ -974,6 +976,9 @@ build/libwinmm.a: build/winmm.def build/win32_abi.stamp
 
 build/libdinput8.a: build/dinput8.def build/win32_abi.stamp
 	$(MINGW_DLLTOOL) -d build/dinput8.def -l $@
+
+# Import libraries for every DLL in win32_api.h (lot GUI 0.1.782).
+-include build/win32_import_libs.mk
 
 build/apps/HelloConsole.exe: tests/pe/hello_console.c tests/pe/hello_console_tls.S build/libkernel32.a
 	@mkdir -p build/apps build/pe

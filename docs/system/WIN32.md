@@ -1231,3 +1231,131 @@ Base `main` 0.1.780, version finale 0.1.781, issue #208.
   tomberait un largage dur) et journalisent `tetris: ghost row=N` / 
   `pe-tetris: ghost row=N` a chaque apparition ; `games-test.py` verifie
   `tetris: ghost row=N` en plus des controles existants.
+
+
+## Lot 0.1.782 : programmes Windows graphiques libres
+
+Base `main` 0.1.781, version finale 0.1.782.
+
+### Programme Windows libre : TinyCalc
+
+- `resources/freeware/TinyCalc.exe` (49 664 octets, PE32+ amd64, sha256
+  `6dcfa2c4e92aef60aaef0680791c2dd0e55b100d0ccaf52049262f5ec1db34da`), source `TinyCalc-calc.cpp` et `TinyCalc-README.md`
+  (logiciel libre sans auteur nomme dans le README). Lance dans `/apps`.
+- Fenetre `Calc` 260x340 avec un controle STATIC (affichage) et 24 boutons
+  BUTTON. Le journal montre la creation des enfants, la peinture, la saisie
+  clavier `2+3=` -> `SetWindowText child hwnd 0x2 '5'`, puis le clic reel
+  sur le bouton C -> `'0'`, et Alt+F4 rend `pe: exit=0`.
+- La correction `wcstod`/`_wtof` (retour du double dans XMM0 via
+  `win32_math_set_xmm0`) etait necessaire au calcul et au formatage interne.
+
+### Programme Windows libre : TinyNotebook
+
+- `resources/freeware/TinyNotebook.exe` (26 112 octets, PE32+ amd64, sha256
+  `a0d80203ae7c864efac7d9df2b76c36e7875507cfd12682798ac3b5d28a46dde`), source `TinyNotebook-tinynotebook.c` (45 108
+  octets), `TinyNotebook-LICENSE.txt` (MIT, Copyright (c) 2026 Isaac
+  Hronopoulos), `TinyNotebook-README.md`, depot
+  https://github.com/iSaaacH/TinyNotebook. L'exe officiel x64 n'a pas de
+  table de relocations ; il est reconstruit depuis la source avec mingw-w64
+  (`-nostdlib -nostartfiles -Wl,--entry=WinMainCRTStartup
+  -Wl,--subsystem,windows -Wl,--image-base,0x40000000`).
+- Fenetre `Tiny Notebook` 520x616 avec barre de menus (File, Edit, View,
+  Tools, Help), onglets TAB (`SysTabControl32`), EDIT multicouche et barre
+  d'etat STATUS. La frappe `Bonjour WindClone` apparait dans l'EDIT
+  (`win32: EDIT insert hwnd 0x4 ...`), l'onglet reprend le titre et la
+  capture `docs/screenshots/gui-notebook.png` montre le menu, l'onglet, le
+  texte et le curseur. Le sous-classing EDIT est route directement vers
+  `gui_control_proc` (pas d'upcall imbrique).
+
+### Programme Windows libre : Shiyin
+
+- `resources/freeware/Shiyin.exe` (292 531 octets, PE32+ amd64, sha256
+  `260fae864206f7bbab108132429722bf462a65790bdc40620c712089f0490438`), source `Shiyin-source.tar.gz` (219 614 octets),
+  `Shiyin-LICENSE.txt` (MPL-2.0, depot
+  https://github.com/zuihaodmianhua/shiyin), `Shiyin-README.md`, exemple audio
+  `Shiyin-demo.wav` (9 966 octets, 440 Hz, 0,45 s) et generateur
+  `Shiyin-make_media.py`. L'exe officiel est un PE32 i386 non supporte ; il
+  est reconstruit en x64 depuis les objets de la source avec mingw-w64
+  (`-nostdlib -nostartfiles -Wl,--entry=sy_entry -Wl,--subsystem,windows:4.0
+  -Wl,--dynamicbase`).
+- Lance avec `/apps/Shiyin-demo.wav` : fenetre `Shiyin`, `WM_PAINT`,
+  `win32: waveOutWrite 4408 bytes` repete (flux PCM 16 bits 44,1 kHz),
+  Alt+F4 -> `DestroyWindow` -> `WM_DESTROY` -> `ExitProcess code 0`,
+  `pe: exit=0`. Capture `docs/screenshots/gui-shiyin.png`.
+- Le rendu GDI personnalise de Shiyin (double tampon, polices, formes) reste
+  partiel : la fenetre et sa peinture sont bien executees, mais la capture
+  montre surtout le fond sombre (voir Limites).
+
+### Couche Win32 GUI etendue (ids 515..733, `WIN32_API_COUNT` 733)
+
+- Code principal : `src/kernel/compat/win32/win32_gui.inc` (inclus par
+  `win32.c`), `win32.c`, `win32_math.c`, `src/kernel/include/win32_api.h`,
+  `tools/assets/make-win32-dll.py`, `src/kernel/include/desktop.h`,
+  `src/kernel/ui/desktop/desktop.c`.
+- Fenetres : `CreateWindowExA/W` etendus (controles enfants, styles,
+  `lpParam`, `CW_USEDEFAULT`), `DestroyWindow` differe avec `WM_DESTROY` puis
+  `PostQuitMessage`, `ShowWindow`, `UpdateWindow`, `MoveWindow`,
+  `SetWindowPos` (largeur = 5e argument pile, hauteur = 6e, drapeaux = 7e),
+  `GetClientRect`, `GetWindowRect`, `ScreenToClient`/`ClientToScreen`,
+  `SetWindowTextA/W`, `GetWindowTextA/W`, `GetWindowLongPtrA/W`,
+  `SetWindowLongPtrA/W`, `GetParent`, `GetDlgItem`, `EnableWindow`,
+  `SetFocus`, `GetFocus`, `IsWindowVisible`.
+- Messages : file portee a `WIN32_MAX_MSGS 256`, `GetMessageA/W`,
+  `PeekMessageA/W`, `TranslateMessage`, `DispatchMessageA/W`,
+  `SendMessageA/W`, `PostMessageA/W`, `PostQuitMessage`, `DefWindowProcA/W`.
+  Sont traites `WM_CREATE`, `WM_DESTROY`, `WM_SIZE`, `WM_PAINT`, `WM_CLOSE`,
+  `WM_COMMAND`, `WM_NOTIFY` (TAB), `WM_KEYDOWN/UP`, `WM_CHAR`,
+  `WM_MOUSEMOVE`, `WM_LBUTTONDOWN/UP`, `WM_SETTEXT`, `WM_GETTEXT`,
+  `WM_TIMER`, `WM_HSCROLL`, `WM_VSCROLL`, `WM_SETFOCUS`, `WM_KILLFOCUS`.
+- Menus : `CreateMenu`, `CreatePopupMenu`, `AppendMenuA/W`,
+  `InsertMenuA/W`, `SetMenu`, `TrackPopupMenu`, `GetSystemMetrics`,
+  `DrawMenuBar` ; barres de titre, barres de dialogue et message box.
+  Controles : BUTTON, STATIC, EDIT (saisie, curseur, selection, sous-classing,
+  notifications), TAB (`SysTabControl32`), STATUS (`msctls_statusbar32`),
+  COMBOBOX (creation et sort). `InitCommonControlsEx` (731), `GlobalLock`
+  (732), `GlobalUnlock` (733).
+- Souris et clavier : pompe PS/2 vers les messages de la fenetre active,
+  garde de visibilite (une fenetre cachee ne recoit pas les touches),
+  `SetCapture`/`ReleaseCapture`, `GetKeyState`, `GetCursorPos`,
+  `SetCursor`, `LoadCursor`.
+- GDI de base : `GetDC`/`ReleaseDC`, `BeginPaint`/`EndPaint` (rcPaint plein
+  client), `CreateCompatibleDC`, `CreateCompatibleBitmap`, `SelectObject`,
+  `DeleteDC`/`DeleteObject`, `FillRect`, `FrameRect`, `Rectangle`,
+  `RoundRect`, `Ellipse`, `LineTo`, `MoveToEx`, `Polygon`, `Polyline`,
+  `TextOutA/W`, `DrawTextA/W`, `ExtTextOutA/W`, `SetTextColor`,
+  `SetBkColor`, `SetBkMode`, `CreateFontA/W`, `CreateFontIndirectA/W`,
+  `CreatePen`, `CreateSolidBrush`, `CreateHatchBrush`, `GetStockObject`,
+  `CreateRectRgn`, `SelectClipRgn`, `IntersectClipRect`, `BitBlt`,
+  `StretchBlt`, `PatBlt`, `GetPixel`, `SetPixel`, `GetDeviceCaps`,
+  `CreateDIBSection` (surface reelle), `GetTextExtentPoint32A/W`,
+  `GetTextMetricsA/W`.
+- Audio : `waveOutOpen`, `waveOutPrepareHeader`, `waveOutWrite`,
+  `waveOutReset`, `waveOutClose`, `waveOutUnprepareHeader` (PCM 16 bits
+  journalise et emis vers le peripherique audio).
+- Preuve : `tools/tests/gui-test.py` (TinyCalc -> Shiyin -> TinyNotebook)
+  se termine par `GUI TEST OK` (15 PASS) ; captures
+  `docs/screenshots/gui-tinycalc.png`, `gui-notebook.png`, `gui-shiyin.png`.
+
+### Tailles ajoutees
+
+| Ressource | Taille |
+| --- | --- |
+| `TinyCalc.exe` + source + README | 49 664 + 6 361 + 2 462 octets |
+| `TinyNotebook.exe` reconstruit + source + licence + README | 26 112 + 45 108 + 1 074 + 4 418 octets |
+| `Shiyin.exe` reconstruit + source + licence + README + demo wav + script | 292 531 + 219 614 + 16 726 + 12 175 + 9 966 + 8 581 octets |
+| Captures PNG (3) | environ 1,4 Mio |
+| Couche GUI `win32_gui.inc` + runtime | environ 100 Kio de source |
+
+### Ce qui manque encore
+
+- Controles LISTBOX et LISTVIEW reels, dialogues communs (ouvrir/enregistrer,
+  choisir une police ou une couleur), barres de defilement et zones de
+  dialogue enfants.
+- GDI avance et double tampon complet : le DC memoire reutilise la surface
+  de la derniere fenetre et `BitBlt`/`StretchBlt` ne composent pas encore un
+  bitmap hors ecran independant ; le rendu riche de Shiyin reste donc
+  partiel. Les DIB, polices Unicode et anticrenelage sont limitees.
+- UCRT : `__stdio_common_vfwprintf` reste un stub, donc les programmes qui
+  formatent via `swprintf`/`printf` UCRT echouent encore.
+- Programmes libres non integres : archive (7-Zip), lecteur PDF
+  (SumatraPDF), visionneuse d'images (voir liste des restants).
