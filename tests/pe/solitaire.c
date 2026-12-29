@@ -21,10 +21,12 @@
  *     deal, F12 quits;
  *   - score: +10 per card moved to a foundation, +5 per card moved onto a
  *     tableau, +5 when a face-down tableau card is flipped face up, -1 per
- *     stock draw (never below 0). The best scores (up to 8, sorted
- *     descending) are kept in the file /tmp/solitaire.hsc (the only writable
- *     filesystem of the runtime is /tmp, a RAM tmpfs), loaded at startup and
- *     saved on exit;
+ *     stock draw (never below 0). The best score is kept in the disk file
+ *     D:/scores.ini (then E:, F:, else /tmp/scores.ini), a small text file of
+ *     key=value lines shared by the games (solitaire=..., tetris=...,
+ *     doom=...); it is loaded at startup, updated when a new best is reached
+ *     and saved on exit; other keys are preserved. The file lives on a real
+ *     FAT volume so it survives a reboot;
  *   - the window is a 512x298 top-down 32bpp DIB stretched with
  *     StretchDIBits into a GDI window ("SOLITAIRE", 512x298); the HUD line
  *     (SCORE, MOVES, BEST) is drawn with TextOutA on top of the DIB.
@@ -32,8 +34,8 @@
  * Serial log lines (`pe-sol: ...`) are what tests/test-pe-seh.py reads:
  *   pe-sol: start
  *   pe-sol: window 512x298
- *   pe-sol: highscores file /tmp/solitaire.hsc
- *   pe-sol: highscores loaded n=<n> best=<b>
+ *   pe-sol: scores file D:/scores.ini | none
+ *   pe-sol: scores loaded solitaire=<n>
  *   pe-sol: deal seed=12345 stock=24 waste=0 foundations=0
  *   pe-sol: OK solitaire                       (after the first frame)
  *   pe-sol: key LEFT|RIGHT|ENTER|SPACE|D|N|F12 down|up
@@ -46,8 +48,8 @@
  *   pe-sol: move <from> -> <to> score=<s> moves=<m>
  *            from/to = waste | foundation<N> | tableau<N>
  *   pe-sol: win moves=<m> score=<s>
- *   pe-sol: highscore new score=<s> rank=<r>
- *   pe-sol: highscores saved n=<n> best=<b>
+ *   pe-sol: highscore new score=<s>
+ *   pe-sol: scores saved solitaire=<s> file <path>
  *   pe-sol: exit score=<s> moves=<m>
  *   pe-sol: FAIL <what>                        (on any error, exit code 1)
  *
@@ -231,107 +233,180 @@ static char suit_char(int suit)
     return s[suit & 3];
 }
 
-/* --- high scores: /tmp/solitaire.hsc ------------------------------------ */
-#define HS_PATH "/tmp/solitaire.hsc"
-#define HS_MAX 8
+/* --- persistent best score: scores.ini (0.1.733) -------------------------
+ * The best score lives in a small text file on the first readable disk
+ * volume: D:/scores.ini, E:/scores.ini, F:/scores.ini, else /tmp/scores.ini
+ * (RAM tmpfs). The file holds key=value lines shared by the games
+ * (solitaire=..., tetris=..., doom=...); every line not owned by this game
+ * is preserved when the file is rewritten. */
+static const char *const SCORE_CAND[] = {
+    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini", "/tmp/scores.ini"
+};
+#define NSCORE 4
+#define SCORE_BUF 512
 
-static int g_hs[HS_MAX];
-static int g_nhs;
+static char g_scores_raw[SCORE_BUF];
+static int g_scores_raw_len;
+static int g_scores_idx = -1;
+static int g_best;
+
+static int key_eq(const char *line, int len, const char *key)
+{
+    int k = slen(key);
+    if (len < k + 1 || line[k] != '=')
+        return 0;
+    for (int i = 0; i < k; i++)
+        if (line[i] != key[i])
+            return 0;
+    return 1;
+}
+
+static int line_int(const char *p, int n)
+{
+    int i = 0, v = 0;
+    while (i < n && p[i] >= '0' && p[i] <= '9') {
+        v = v * 10 + (p[i] - '0');
+        i++;
+    }
+    return v;
+}
+
+static int scores_parse(const char *key)
+{
+    int i = 0, v = 0;
+    while (i < g_scores_raw_len) {
+        int s = i;
+        while (i < g_scores_raw_len && g_scores_raw[i] != '\n')
+            i++;
+        int len = i - s;
+        if (key_eq(g_scores_raw + s, len, key))
+            v = line_int(g_scores_raw + s + slen(key) + 1, len - slen(key) - 1);
+        if (i < g_scores_raw_len)
+            i++;
+    }
+    return v;
+}
+
+/* Build the file content: every line we do not own, then key=<val>. */
+static int scores_build(char *out, int cap, const char *key, int val)
+{
+    int n = 0, i = 0;
+    while (i < g_scores_raw_len) {
+        int s = i;
+        while (i < g_scores_raw_len && g_scores_raw[i] != '\n')
+            i++;
+        int len = i - s;
+        if (i < g_scores_raw_len)
+            i++;
+        if (len <= 0 || key_eq(g_scores_raw + s, len, key))
+            continue;
+        if (n + len + 24 > cap)
+            break;
+        for (int j = 0; j < len; j++)
+            out[n++] = g_scores_raw[s + j];
+        out[n++] = '\n';
+    }
+    int k = slen(key);
+    if (n + k + 24 > cap)
+        return n;
+    for (int j = 0; j < k; j++)
+        out[n++] = key[j];
+    out[n++] = '=';
+    n = (int)(put_d(out + n, val) - out);
+    out[n++] = '\n';
+    return n;
+}
+
+static void scores_load(const char *key)
+{
+    g_scores_idx = -1;
+    g_scores_raw_len = 0;
+    g_scores_raw[0] = 0;
+    for (int c = 0; c < NSCORE && g_scores_idx < 0; c++) {
+        HANDLE h = CreateFileA(SCORE_CAND[c], GENERIC_READ, FILE_SHARE_READ, 0,
+                               OPEN_EXISTING, 0, 0);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        DWORD r = 0;
+        if (ReadFile(h, g_scores_raw, SCORE_BUF - 1, &r, 0))
+            g_scores_raw_len = (int)r;
+        CloseHandle(h);
+        g_scores_raw[g_scores_raw_len] = 0;
+        g_scores_idx = c;
+    }
+    if (g_scores_idx >= 0) {
+        say("pe-sol: scores file ");
+        say(SCORE_CAND[g_scores_idx]);
+        say("\r\n");
+        g_best = scores_parse(key);
+    } else {
+        say("pe-sol: scores file none\r\n");
+        g_best = 0;
+    }
+    say("pe-sol: scores loaded ");
+    say(key);
+    say("=");
+    say_dec(g_best);
+    say("\r\n");
+}
+
+static void scores_save(const char *key, int val)
+{
+    char out[SCORE_BUF + 48];
+    int n = scores_build(out, (int)sizeof out, key, val);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int c = 0; c < NSCORE; c++) {
+            if (pass == 0 && c != g_scores_idx)
+                continue;
+            if (pass == 1 && c == g_scores_idx)
+                continue;
+            HANDLE h = CreateFileA(SCORE_CAND[c], GENERIC_WRITE, 0, 0,
+                                   CREATE_ALWAYS, 0, 0);
+            if (h == INVALID_HANDLE_VALUE)
+                continue;
+            DWORD w = 0;
+            int ok = WriteFile(h, out, (DWORD)n, &w, 0) && w == (DWORD)n;
+            CloseHandle(h);
+            if (!ok)
+                continue;
+            g_scores_idx = c;
+            if (n < SCORE_BUF) {
+                memcpy(g_scores_raw, out, (size_t)n);
+                g_scores_raw_len = n;
+                g_scores_raw[n] = 0;
+            }
+            say("pe-sol: scores saved ");
+            say(key);
+            say("=");
+            say_dec(val);
+            say(" file ");
+            say(SCORE_CAND[c]);
+            say("\r\n");
+            return;
+        }
+    }
+    say("pe-sol: scores saved ");
+    say(key);
+    say("=");
+    say_dec(val);
+    say(" fail\r\n");
+}
 
 static int best_score(void)
 {
-    return g_nhs > 0 ? g_hs[0] : 0;
+    return g_best;
 }
 
-static void hs_load(void)
+/* A score above the persisted best becomes the new best and is saved. */
+static void best_update(void)
 {
-    say("pe-sol: highscores file " HS_PATH "\r\n");
-    g_nhs = 0;
-    HANDLE h = CreateFileA(HS_PATH, GENERIC_READ, FILE_SHARE_READ, 0,
-                           OPEN_EXISTING, 0, 0);
-    if (h != INVALID_HANDLE_VALUE) {
-        char buf[256];
-        DWORD r = 0;
-        if (ReadFile(h, buf, sizeof buf - 1, &r, 0) && r > 0) {
-            int i = 0, len = (int)r;
-            while (i < len && g_nhs < HS_MAX) {
-                while (i < len && (buf[i] < '0' || buf[i] > '9'))
-                    i++;
-                if (i >= len)
-                    break;
-                int v = 0;
-                while (i < len && buf[i] >= '0' && buf[i] <= '9') {
-                    v = v * 10 + (buf[i] - '0');
-                    i++;
-                }
-                g_hs[g_nhs++] = v;
-            }
-        }
-        CloseHandle(h);
+    if (g_score > g_best) {
+        g_best = g_score;
+        say("pe-sol: highscore new score=");
+        say_dec(g_best);
+        say("\r\n");
+        scores_save("solitaire", g_best);
     }
-    /* sort descending */
-    for (int a = 1; a < g_nhs; a++) {
-        int v = g_hs[a], b = a - 1;
-        while (b >= 0 && g_hs[b] < v) {
-            g_hs[b + 1] = g_hs[b];
-            b--;
-        }
-        g_hs[b + 1] = v;
-    }
-    say("pe-sol: highscores loaded n=");
-    say_dec(g_nhs);
-    say(" best=");
-    say_dec(best_score());
-    say("\r\n");
-}
-
-static void hs_save(void)
-{
-    char buf[160];
-    char *p = buf;
-    for (int i = 0; i < g_nhs; i++) {
-        p = put_d(p, g_hs[i]);
-        *p++ = '\n';
-    }
-    int ok = 0;
-    HANDLE h = CreateFileA(HS_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
-    if (h != INVALID_HANDLE_VALUE) {
-        DWORD w = 0;
-        if (WriteFile(h, buf, (DWORD)(p - buf), &w, 0))
-            ok = 1;
-        CloseHandle(h);
-    }
-    say("pe-sol: highscores saved n=");
-    say_dec(g_nhs);
-    say(" best=");
-    say_dec(best_score());
-    say(ok ? "\r\n" : " fail\r\n");
-    if (!ok)
-        g_ok = 0;
-}
-
-static void hs_submit(int score)
-{
-    if (score <= 0)
-        return;
-    int pos = g_nhs;
-    for (int i = 0; i < g_nhs; i++)
-        if (score > g_hs[i]) {
-            pos = i;
-            break;
-        }
-    if (pos >= HS_MAX)
-        return;
-    int n = g_nhs < HS_MAX ? g_nhs + 1 : HS_MAX;
-    for (int i = n - 1; i > pos; i--)
-        g_hs[i] = g_hs[i - 1];
-    g_hs[pos] = score;
-    g_nhs = n;
-    say("pe-sol: highscore new score=");
-    say_dec(score);
-    say(" rank=");
-    say_dec(pos + 1);
-    say("\r\n");
 }
 
 /* --- deal (fixed-seed LCG, seed 12345) ---------------------------------- */
@@ -1106,7 +1181,7 @@ int WINAPI WinMainCRTStartup(void)
         fail_line("framebuffer");
         return 1;
     }
-    hs_load();
+    scores_load("solitaire");
     deal_game();
 
     WNDCLASSA wc;
@@ -1180,6 +1255,7 @@ int WINAPI WinMainCRTStartup(void)
         poll_input();
         if (g_quit)
             break;
+        best_update();
         render_frame();
         present();
         frames++;
@@ -1191,8 +1267,8 @@ int WINAPI WinMainCRTStartup(void)
     }
 
     cleanup();
-    hs_submit(g_score);
-    hs_save();
+    best_update();
+    scores_save("solitaire", g_best);
     say("pe-sol: exit score=");
     say_dec(g_score);
     say(" moves=");

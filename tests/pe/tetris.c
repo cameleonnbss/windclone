@@ -7,11 +7,21 @@
  *     soft drop, hard drop (Space), line clear and a score;
  *   - deterministic piece sequence (LCG seed 12345) so the QEMU scenario is
  *     reproducible;
+ *   - persistent best score in the disk file D:/scores.ini (then E:, F:,
+ *     else /tmp/scores.ini): key=value lines shared with the other games
+ *     (tetris=..., solitaire=..., doom=...); other keys are preserved;
+ *   - the current game is saved to D:/tetris.sav (then E:, F:, /tmp) on exit
+ *     (magic WCT1, 232 bytes: piece, next, rotation, x/y, score, lines, RNG
+ *     state, 10x20 board) and resumed automatically at the next launch;
  *   - drawn in a 300x440 top-down DIB through StretchDIBits, with GDI text
- *     (TextOutA) for the side panel: score, lines and next piece;
+ *     (TextOutA) for the side panel: score, lines, best and next piece;
  *   - read from DirectInput8 (GUID_SysKeyboard): Left/Right move, Up rotate,
  *     Down soft drop, Space hard drop, R restart, F12 quit.
- * Serial log lines (`pe-tetris: ...`) are what the QEMU scenario reads.
+ * Serial log lines (`pe-tetris: ...`) are what the QEMU scenario reads:
+ *   pe-tetris: scores file <path> | none, scores loaded tetris=<n>
+ *   pe-tetris: save file <path>, resume board=<n> score=<s> lines=<l> piece=<X> x=<n> y=<n>
+ *   pe-tetris: save file <path>, save board=<n> score=<s> lines=<l> piece=<X>
+ *   pe-tetris: highscore new score=<s>, scores saved tetris=<n> file <path>
  *
  * SPDX-License-Identifier: MIT
  */
@@ -80,6 +90,21 @@ static void say_dec(long long v)
         char c = b[--n];
         WriteConsoleA(g_out, &c, 1, 0, 0);
     }
+}
+
+static int put_dec(char *b, long long v)
+{
+    char t[24];
+    int n = 0, m = 0;
+    if (v == 0)
+        t[n++] = '0';
+    while (v > 0) {
+        t[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    while (n > 0)
+        b[m++] = t[--n];
+    return m;
 }
 
 /* --- board, pieces, scoring -------------------------------------------- */
@@ -224,6 +249,339 @@ static void fail_line(const char *what)
     say("\r\n");
 }
 
+/* --- persistent best score + saved game (0.1.733) ------------------------
+ * scores.ini: text key=value lines shared by the games, on the first
+ * readable disk volume D:, E:, F:, else /tmp (RAM tmpfs). tetris.sav: 232
+ * bytes, magic WCT1, the whole current game. */
+static const char *const SCORE_CAND[] = {
+    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini", "/tmp/scores.ini"
+};
+#define NSCORE 4
+#define SCORE_BUF 512
+
+static const char *const SAVE_CAND[] = {
+    "D:/tetris.sav", "E:/tetris.sav", "F:/tetris.sav", "/tmp/tetris.sav"
+};
+#define NSAVE 4
+#define SAVE_SIZE 232
+
+static char g_scores_raw[SCORE_BUF];
+static int g_scores_raw_len;
+static int g_scores_idx = -1;
+static int g_best;
+static int g_save_idx = -1;
+
+static int key_eq(const char *line, int len, const char *key)
+{
+    int k = slen(key);
+    if (len < k + 1 || line[k] != '=')
+        return 0;
+    for (int i = 0; i < k; i++)
+        if (line[i] != key[i])
+            return 0;
+    return 1;
+}
+
+static int line_int(const char *p, int n)
+{
+    int i = 0, v = 0;
+    while (i < n && p[i] >= '0' && p[i] <= '9') {
+        v = v * 10 + (p[i] - '0');
+        i++;
+    }
+    return v;
+}
+
+static int scores_parse(const char *key)
+{
+    int i = 0, v = 0;
+    while (i < g_scores_raw_len) {
+        int s = i;
+        while (i < g_scores_raw_len && g_scores_raw[i] != '\n')
+            i++;
+        int len = i - s;
+        if (key_eq(g_scores_raw + s, len, key))
+            v = line_int(g_scores_raw + s + slen(key) + 1, len - slen(key) - 1);
+        if (i < g_scores_raw_len)
+            i++;
+    }
+    return v;
+}
+
+static int scores_build(char *out, int cap, const char *key, int val)
+{
+    int n = 0, i = 0;
+    while (i < g_scores_raw_len) {
+        int s = i;
+        while (i < g_scores_raw_len && g_scores_raw[i] != '\n')
+            i++;
+        int len = i - s;
+        if (i < g_scores_raw_len)
+            i++;
+        if (len <= 0 || key_eq(g_scores_raw + s, len, key))
+            continue;
+        if (n + len + 24 > cap)
+            break;
+        for (int j = 0; j < len; j++)
+            out[n++] = g_scores_raw[s + j];
+        out[n++] = '\n';
+    }
+    int k = slen(key);
+    if (n + k + 24 > cap)
+        return n;
+    for (int j = 0; j < k; j++)
+        out[n++] = key[j];
+    out[n++] = '=';
+    n += put_dec(out + n, val);
+    out[n++] = '\n';
+    return n;
+}
+
+static void scores_load(const char *key)
+{
+    g_scores_idx = -1;
+    g_scores_raw_len = 0;
+    g_scores_raw[0] = 0;
+    for (int c = 0; c < NSCORE && g_scores_idx < 0; c++) {
+        HANDLE h = CreateFileA(SCORE_CAND[c], GENERIC_READ, FILE_SHARE_READ, 0,
+                               OPEN_EXISTING, 0, 0);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        DWORD r = 0;
+        if (ReadFile(h, g_scores_raw, SCORE_BUF - 1, &r, 0))
+            g_scores_raw_len = (int)r;
+        CloseHandle(h);
+        g_scores_raw[g_scores_raw_len] = 0;
+        g_scores_idx = c;
+    }
+    if (g_scores_idx >= 0) {
+        say("pe-tetris: scores file ");
+        say(SCORE_CAND[g_scores_idx]);
+        say("\r\n");
+        g_best = scores_parse(key);
+    } else {
+        say("pe-tetris: scores file none\r\n");
+        g_best = 0;
+    }
+    say("pe-tetris: scores loaded ");
+    say(key);
+    say("=");
+    say_dec(g_best);
+    say("\r\n");
+}
+
+static void scores_save(const char *key, int val)
+{
+    char out[SCORE_BUF + 48];
+    int n = scores_build(out, (int)sizeof out, key, val);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int c = 0; c < NSCORE; c++) {
+            if (pass == 0 && c != g_scores_idx)
+                continue;
+            if (pass == 1 && c == g_scores_idx)
+                continue;
+            HANDLE h = CreateFileA(SCORE_CAND[c], GENERIC_WRITE, 0, 0,
+                                   CREATE_ALWAYS, 0, 0);
+            if (h == INVALID_HANDLE_VALUE)
+                continue;
+            DWORD w = 0;
+            int ok = WriteFile(h, out, (DWORD)n, &w, 0) && w == (DWORD)n;
+            CloseHandle(h);
+            if (!ok)
+                continue;
+            g_scores_idx = c;
+            if (n < SCORE_BUF) {
+                memcpy(g_scores_raw, out, (size_t)n);
+                g_scores_raw_len = n;
+                g_scores_raw[n] = 0;
+            }
+            say("pe-tetris: scores saved ");
+            say(key);
+            say("=");
+            say_dec(val);
+            say(" file ");
+            say(SCORE_CAND[c]);
+            say("\r\n");
+            return;
+        }
+    }
+    say("pe-tetris: scores saved ");
+    say(key);
+    say("=");
+    say_dec(val);
+    say(" fail\r\n");
+}
+
+/* A score above the persisted best becomes the new best and is saved. */
+static void best_update(void)
+{
+    if (g_score > g_best) {
+        g_best = g_score;
+        say("pe-tetris: highscore new score=");
+        say_dec(g_best);
+        say("\r\n");
+        scores_save("tetris", g_best);
+    }
+}
+
+static void wr16(unsigned char *p, int v)
+{
+    p[0] = (unsigned char)v;
+    p[1] = (unsigned char)(v >> 8);
+}
+
+static void wr32(unsigned char *p, long v)
+{
+    unsigned long u = (unsigned long)v;
+    for (int i = 0; i < 4; i++)
+        p[i] = (unsigned char)(u >> (8 * i));
+}
+
+static int rd16s(const unsigned char *p)
+{
+    int v = (int)p[0] | ((int)p[1] << 8);
+    return v >= 0x8000 ? v - 0x10000 : v;
+}
+
+static unsigned long rd32u(const unsigned char *p)
+{
+    return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
+           ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+}
+
+/* Read tetris.sav and restore the exact game. Returns 1 when resumed. */
+static int load_game(void)
+{
+    unsigned char b[SAVE_SIZE];
+    for (int c = 0; c < NSAVE; c++) {
+        HANDLE h = CreateFileA(SAVE_CAND[c], GENERIC_READ, FILE_SHARE_READ, 0,
+                               OPEN_EXISTING, 0, 0);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        DWORD r = 0;
+        int ok = ReadFile(h, b, SAVE_SIZE, &r, 0) ? (int)r : -1;
+        CloseHandle(h);
+        if (ok != SAVE_SIZE || b[0] != 'W' || b[1] != 'C' || b[2] != 'T' || b[3] != '1')
+            continue;
+        int kind = b[4], next = b[5], n = b[6];
+        if (kind >= 7 || next >= 7 || n != 4)
+            continue;
+        struct piece cur;
+        cur.n = 4;
+        int sane = 1;
+        for (int i = 0; i < 4; i++) {
+            cur.r[i] = b[7 + i];
+            cur.c[i] = b[11 + i];
+            if (cur.r[i] > 4 || cur.c[i] > 4)
+                sane = 0;
+        }
+        int px = rd16s(b + 16), py = rd16s(b + 18);
+        long score = (long)rd32u(b + 20);
+        long lines = (long)rd32u(b + 24);
+        if (!sane || px < 0 || px >= BW || py < -4 || py >= BH ||
+            score < 0 || score > 1000000L || lines < 0 || lines > 100000L)
+            continue;
+        g_save_idx = c;
+        g_cur_kind = kind;
+        g_cur = cur;
+        g_next_kind = next;
+        piece_base(next, &g_next);
+        g_px = px;
+        g_py = py;
+        g_score = score;
+        g_lines = lines;
+        g_seed = (unsigned)rd32u(b + 28);
+        memcpy(g_board, b + 32, BH * BW);
+        for (int r2 = 0; r2 < BH; r2++)
+            for (int c2 = 0; c2 < BW; c2++)
+                if (g_board[r2][c2] > 7)
+                    g_board[r2][c2] = 0;
+        count_board();
+        say("pe-tetris: save file ");
+        say(SAVE_CAND[c]);
+        say("\r\n");
+        say("pe-tetris: resume board=");
+        say_dec(g_filled);
+        say(" score=");
+        say_dec(g_score);
+        say(" lines=");
+        say_dec(g_lines);
+        say(" piece=");
+        {
+            char nm[2];
+            nm[0] = g_pname[g_cur_kind];
+            nm[1] = '\0';
+            say(nm);
+        }
+        say(" x=");
+        say_dec(g_px);
+        say(" y=");
+        say_dec(g_py);
+        say("\r\n");
+        return 1;
+    }
+    return 0;
+}
+
+/* Write the current game to tetris.sav (D:, E:, F:, else /tmp). */
+static int save_game(void)
+{
+    unsigned char b[SAVE_SIZE];
+    memset(b, 0, sizeof b);
+    b[0] = 'W'; b[1] = 'C'; b[2] = 'T'; b[3] = '1';
+    b[4] = (unsigned char)g_cur_kind;
+    b[5] = (unsigned char)g_next_kind;
+    b[6] = (unsigned char)g_cur.n;
+    for (int i = 0; i < 4; i++) {
+        b[7 + i] = (unsigned char)(g_cur.r[i] & 0xFF);
+        b[11 + i] = (unsigned char)(g_cur.c[i] & 0xFF);
+    }
+    wr16(b + 16, g_px);
+    wr16(b + 18, g_py);
+    wr32(b + 20, g_score);
+    wr32(b + 24, g_lines);
+    wr32(b + 28, (long)g_seed);
+    memcpy(b + 32, g_board, BH * BW);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int c = 0; c < NSAVE; c++) {
+            if (pass == 0 && c != g_save_idx)
+                continue;
+            if (pass == 1 && c == g_save_idx)
+                continue;
+            HANDLE h = CreateFileA(SAVE_CAND[c], GENERIC_WRITE, 0, 0,
+                                   CREATE_ALWAYS, 0, 0);
+            if (h == INVALID_HANDLE_VALUE)
+                continue;
+            DWORD w = 0;
+            int ok = WriteFile(h, b, SAVE_SIZE, &w, 0) && w == SAVE_SIZE;
+            CloseHandle(h);
+            if (!ok)
+                continue;
+            g_save_idx = c;
+            say("pe-tetris: save file ");
+            say(SAVE_CAND[c]);
+            say("\r\n");
+            say("pe-tetris: save board=");
+            say_dec(g_filled);
+            say(" score=");
+            say_dec(g_score);
+            say(" lines=");
+            say_dec(g_lines);
+            say(" piece=");
+            {
+                char nm[2];
+                nm[0] = g_pname[g_cur_kind];
+                nm[1] = '\0';
+                say(nm);
+            }
+            say("\r\n");
+            return 1;
+        }
+    }
+    say("pe-tetris: save fail\r\n");
+    return 0;
+}
+
 static void spawn_piece(void)
 {
     g_cur_kind = g_next_kind;
@@ -252,6 +610,7 @@ static void spawn_piece(void)
         say(" lines=");
         say_dec(g_lines);
         say("\r\n");
+        best_update();
         memset(g_board, 0, sizeof g_board);
         g_score = 0;
         g_lines = 0;
@@ -297,6 +656,7 @@ static void lock_piece(void)
     say(" board=");
     say_dec(g_filled);
     say("\r\n");
+    best_update();
     spawn_piece();
 }
 
@@ -472,6 +832,11 @@ static void poll_input(void)
 }
 
 /* --- rendering --------------------------------------------------------- */
+static long best_display(void)
+{
+    return g_score > g_best ? g_score : g_best;
+}
+
 static void fill_rect(int x, int y, int w, int h, unsigned long rgb)
 {
     for (int yy = y; yy < y + h; yy++) {
@@ -566,36 +931,15 @@ static void present(void)
     TextOutA(dc, 220, 160, "SCORE", 5);
     TextOutA(dc, 220, 200, "LINES", 5);
     TextOutA(dc, 220, 240, "NEXT", 4);
+    TextOutA(dc, 220, 280, "BEST", 4);
     {
         char b[16];
-        int n = 0;
-        long long v = g_score;
-        if (v == 0)
-            b[n++] = '0';
-        while (v > 0) {
-            b[n++] = (char)('0' + (v % 10));
-            v /= 10;
-        }
-        for (int i = 0; i < n / 2; i++) {
-            char t = b[i];
-            b[i] = b[n - 1 - i];
-            b[n - 1 - i] = t;
-        }
+        int n = put_dec(b, g_score);
         TextOutA(dc, 220, 176, b, n);
-        n = 0;
-        v = g_lines;
-        if (v == 0)
-            b[n++] = '0';
-        while (v > 0) {
-            b[n++] = (char)('0' + (v % 10));
-            v /= 10;
-        }
-        for (int i = 0; i < n / 2; i++) {
-            char t = b[i];
-            b[i] = b[n - 1 - i];
-            b[n - 1 - i] = t;
-        }
+        n = put_dec(b, g_lines);
         TextOutA(dc, 220, 216, b, n);
+        n = put_dec(b, best_display());
+        TextOutA(dc, 220, 296, b, n);
     }
     TextOutA(dc, 14, 398, "LEFT/RIGHT move  UP rotate  DOWN soft  SPACE drop  F12 quit", 61);
     EndPaint(g_hwnd, &ps);
@@ -616,6 +960,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             TextOutA(dc, 220, 160, "SCORE", 5);
             TextOutA(dc, 220, 200, "LINES", 5);
             TextOutA(dc, 220, 240, "NEXT", 4);
+            TextOutA(dc, 220, 280, "BEST", 4);
+            {
+                char b[16];
+                int n = put_dec(b, best_display());
+                TextOutA(dc, 220, 296, b, n);
+            }
             TextOutA(dc, 14, 398,
                      "LEFT/RIGHT move  UP rotate  DOWN soft  SPACE drop  F12 quit", 61);
         }
@@ -689,10 +1039,13 @@ int WINAPI WinMainCRTStartup(void)
     dev_set_coop(g_kb, g_hwnd, 5);
     dev_acquire(g_kb);
 
-    g_seed = 12345u;
-    g_next_kind = next_kind();
-    piece_base(g_next_kind, &g_next);
-    spawn_piece();
+    scores_load("tetris");
+    if (!load_game()) {
+        g_seed = 12345u;
+        g_next_kind = next_kind();
+        piece_base(g_next_kind, &g_next);
+        spawn_piece();
+    }
 
     unsigned long long t0 = GetTickCount64();
     unsigned long long last_fall = t0;
@@ -765,6 +1118,9 @@ int WINAPI WinMainCRTStartup(void)
     }
 
     cleanup();
+    best_update();
+    scores_save("tetris", g_best);
+    save_game();
     say("pe-tetris: exit frames=");
     say_dec(g_frames);
     say(" score=");

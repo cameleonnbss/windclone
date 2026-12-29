@@ -40,6 +40,7 @@
 #include "disk.h"
 #include "proc.h"
 #include "uhci.h"
+#include "audio.h"
 
 #define INVALID_HANDLE_VALUE ((uint64_t)-1)
 #define STD_INPUT_HANDLE     ((uint64_t)(int64_t)-10)
@@ -596,6 +597,97 @@ static int u_write(uint64_t addr, const void *src, uint64_t len)
     return 1;
 }
 
+/* v0.1.733: in-memory RIFF/WAVE (PCM mono 8/16-bit) -> SB16 queue.
+ * Returns 1 when queued, 0 when the audio card is absent, -1 when the
+ * WAV is invalid (PlaySoundA then returns FALSE). */
+static uint8_t psnd_buf[20000];
+
+static int win32_playsound_mem(uint64_t ptr)
+{
+    uint8_t hdr[12];
+    if (ptr == 0 || !u_read(ptr, hdr, 12) ||
+        memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WAVE", 4) != 0)
+        return -1;
+    unsigned fmt = 0, ch = 0, rate = 0, bits = 0;
+    uint64_t dptr = 0;
+    unsigned dlen = 0;
+    uint64_t pos = 12;
+    for (unsigned guard = 0; guard < 16; guard++) {
+        uint8_t ch8[8];
+        if (!u_read(ptr + pos, ch8, 8))
+            return -1;
+        uint32_t sz = (uint32_t)ch8[4] | ((uint32_t)ch8[5] << 8) |
+                      ((uint32_t)ch8[6] << 16) | ((uint32_t)ch8[7] << 24);
+        if (memcmp(ch8, "fmt ", 4) == 0) {
+            uint8_t fb[16];
+            if (sz < 16 || !u_read(ptr + pos + 8, fb, 16))
+                return -1;
+            fmt = (unsigned)fb[0] | ((unsigned)fb[1] << 8);
+            ch = (unsigned)fb[2] | ((unsigned)fb[3] << 8);
+            rate = (unsigned)fb[4] | ((unsigned)fb[5] << 8) |
+                   ((unsigned)fb[6] << 16) | ((unsigned)fb[7] << 24);
+            bits = (unsigned)fb[14] | ((unsigned)fb[15] << 8);
+        } else if (memcmp(ch8, "data", 4) == 0) {
+            dptr = ptr + pos + 8;
+            dlen = sz;
+            break;
+        }
+        pos += 8 + (uint64_t)sz + (uint64_t)(sz & 1u);
+    }
+    if (dptr == 0 || fmt != 1 || ch != 1 ||
+        (bits != 8 && bits != 16) ||
+        rate < AUDIO_RATE_MIN || rate > AUDIO_RATE_MAX)
+        return -1;
+    unsigned maxsamples = (rate * 9u) / 10u;      /* at most 0.9 s */
+    if (maxsamples > sizeof psnd_buf)
+        maxsamples = (unsigned)sizeof psnd_buf;
+    unsigned n = 0;
+    if (bits == 8) {
+        n = dlen < maxsamples ? dlen : maxsamples;
+        if (n == 0 || !u_read(dptr, psnd_buf, n))
+            return -1;
+    } else {
+        uint8_t tmp[1024];
+        unsigned samples = dlen / 2u;
+        if (samples > maxsamples)
+            samples = maxsamples;
+        unsigned have = 0;
+        while (have < samples) {
+            unsigned chunk = samples - have;
+            if (chunk > sizeof tmp / 2)
+                chunk = (unsigned)(sizeof tmp / 2);
+            if (!u_read(dptr + (uint64_t)have * 2u, tmp, chunk * 2u))
+                return -1;
+            for (unsigned i = 0; i < chunk; i++) {
+                int s = ((int16_t)((uint16_t)tmp[i * 2] |
+                                   ((uint16_t)tmp[i * 2 + 1] << 8))) >> 8;
+                s += 128;
+                if (s < 0) s = 0;
+                if (s > 255) s = 255;
+                psnd_buf[have + i] = (uint8_t)s;
+            }
+            have += chunk;
+        }
+        n = samples;
+    }
+    if (n == 0)
+        return -1;
+    serial_write("win32: PlaySoundA memory wav=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" rate=");
+    serial_write_dec((uint64_t)rate);
+    if (!audio_present()) {
+        serial_write(" -> absent\n");
+        return 0;
+    }
+    if (audio_queue_pcm(psnd_buf, n, rate) != 0) {
+        serial_write(" -> bad\n");
+        return -1;
+    }
+    serial_write(" -> ok\n");
+    return 1;
+}
+
 static int u_cstr(uint64_t addr, char *out, unsigned cap)
 {
     unsigned i = 0;
@@ -680,16 +772,33 @@ static struct win32_file *file_for(uint64_t handle)
 }
 
 /* Windows path -> WindClone VFS path: backslashes become slashes, a leading
- * drive letter is dropped and relative paths get a leading slash. */
+ * C: (the flat store) is dropped, other drive letters stay as X:/ so the VFS
+ * routes them to the mounted FAT volume, and relative paths get a slash. */
 static int win32_normalize_path(const char *raw, char *path, unsigned cap)
 {
     unsigned o = 0;
-    if (raw[0] != '\0' && raw[1] == ':')
-        raw += 2;
+    int drive = 0;
+    if (raw[0] != '\0' && raw[1] == ':') {
+        if (raw[0] == 'C' || raw[0] == 'c') {
+            raw += 2;
+        } else if ((raw[0] >= 'A' && raw[0] <= 'Z') ||
+                   (raw[0] >= 'a' && raw[0] <= 'z')) {
+            if (cap < 5)
+                return -1;
+            drive = 1;
+            path[o++] = (raw[0] >= 'a' && raw[0] <= 'z') ?
+                        (char)(raw[0] - 'a' + 'A') : raw[0];
+            path[o++] = ':';
+            path[o++] = '/';
+            raw += 2;
+            while (*raw == '/' || *raw == '\\')
+                raw++;
+        }
+    }
     for (unsigned i = 0; raw[i] && o + 2 < cap; i++)
         path[o++] = raw[i] == '\\' ? '/' : raw[i];
     path[o] = '\0';
-    if (path[0] != '/') {
+    if (!drive && path[0] != '/') {
         char tmp[128];
         if (cap > sizeof tmp)
             cap = sizeof tmp;
@@ -2889,6 +2998,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_GetKeyState:
         return (win32_vk_down((uint32_t)a1, 0) ? 0x8000 : 0);
     case WIN32_API_MessageBeep:
+        if (audio_present()) {
+            (void)audio_queue_beep(880, 60);
+            serial_write("win32: MessageBeep queued\n");
+        } else {
+            serial_write("win32: MessageBeep absent\n");
+        }
         return 1;
     case WIN32_API_PeekMessageA: {
         uint8_t msg[48];
@@ -3451,8 +3566,18 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (id == WIN32_API_joyGetPos) u_write(a2, &off, 4);
         }
         return 167;             /* JOYERR_UNPLUGGED: no HID driver in WindClone */
-    case WIN32_API_PlaySoundA:
+    case WIN32_API_PlaySoundA: {
+        /* v0.1.733: SND_MEMORY in-memory WAV -> SB16 queue (async). */
+        unsigned flags = (unsigned)a3;
+        if (a1 == 0)
+            return 1;
+        if (flags & 0x0004u) {
+            int r = win32_playsound_mem(a1);
+            return r >= 0 ? 1 : 0;
+        }
+        serial_write("win32: PlaySoundA ignored\n");
         return 1;
+    }
 
     /* --- v0.1.605: APIs pour outils réels (fzf) ----------------------- */
     case WIN32_API_VirtualQuery: {
