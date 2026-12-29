@@ -1,0 +1,33 @@
+name: __apply_games_save
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply lot 7 patch on latest main
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          curl -fsSL https://envs.sh/Td6cyqFi.tgz -o /tmp/lot7.tgz
+          echo "0e736ffb8d2c53aba6a8c5c1edbdd107cc37fd95e6e6b8d30e57e766d8a56503  /tmp/lot7.tgz" | sha256sum -c -
+          rm -rf /tmp/lot7 && mkdir -p /tmp/lot7 && tar xzf /tmp/lot7.tgz -C /tmp/lot7
+          git fetch origin main
+          git checkout -B freebuff/games-save origin/main
+          git apply --binary --index /tmp/lot7/lot7.patch
+          rm -f .github/workflows/__apply_*.yml
+          cur=$(sed -n 's/^#define WC_VERSION "\([0-9.]*\)"/\1/p' src/kernel/include/version.h | head -1)
+          next=$(python3 -c "import sys; v=sys.argv[1].split('.'); v[-1]=str(int(v[-1])+1); print('.'.join(v))" "$cur")
+          sed -i "s/#define WC_VERSION \"$cur\"/#define WC_VERSION \"$next\"/" src/kernel/include/version.h
+          grep WC_VERSION src/kernel/include/version.h
+          git add -A
+          git commit -m "jeux : scores et sauvegardes sur disque, Doom (imps, portes, sons SB16, sols textures) ($next)"
+          git push --force origin HEAD:refs/heads/freebuff/games-save
