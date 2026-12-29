@@ -100,7 +100,7 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
   sous licence MIT. Aucun code Microsoft ni aucun asset Windows n'a ete ajoute.
 - Captures `captures/freeware-snakeqr-01.png` et
   `captures/freeware-snakeqr-02.png` : copies d'ecran reelles de QEMU sur
-  l'ISO WindClone 0.1.771.
+  l'ISO WindClone 0.1.772.
 
 ## Lot jeux et compatibilite .exe 0.1.685 (issue #139)
 
@@ -1059,7 +1059,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
   `captures/cmd-lot17*.log` : copies reelles QEMU sur l'ISO WindClone 0.1.751 ;
   captures et journaux des scenarios existants rejoues dans `captures/`.
 
-## Lot applis Windows 11 0.1.771 — moniteurs physiques multiples (issue #204)
+## Lot applis Windows 11 0.1.772 — moniteurs physiques multiples (issue #204)
 
 - Aucune ressource tierce téléchargée ni importée. Le pilote `bochs-display`
   (`src/kernel/drivers/gfx.c`), la composition virtuelle multi-écrans, la
@@ -1070,8 +1070,8 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
   publique du périphérique `bochs-display` de QEMU 8.2.2
   (`include/hw/display/bochs-vbe.h`, QEMU, licence GPL-2.0) ; aucun code QEMU
   n'a été copié dans WindClone.
-- Les captures `captures/w11-771-*.png` sont des captures réelles QEMU de
-  l'ISO WindClone 0.1.771 : `screendump` HMP pour l'écran 0 et QMP
+- Les captures `captures/w11-772-*.png` sont des captures réelles QEMU de
+  l'ISO WindClone 0.1.772 : `screendump` HMP pour l'écran 0 et QMP
   `screendump` (`device: "mon2"`) pour le second écran, converties en PNG sans
   perte depuis les PPM.
 

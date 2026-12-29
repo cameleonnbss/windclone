@@ -166,7 +166,7 @@ Limites : luminosité simulée par voile, nom d'appareil local uniquement
 (pas de mise à jour DHCP/mDNS), curseurs cliquables sans glisser.
 
 
-## 0.1.771 — Écrans physiques (issue #204)
+## 0.1.772 — Écrans physiques (issue #204)
 
 Paramètres > Affichage ajoute une carte compacte en tête de page : résolution
 du second écran physique (800x600, 1024x768, 1280x720), position relative à
