@@ -167,6 +167,9 @@ def run(proc):
     if check(r"doom: started \(doomgeneric, Freedoom phase 1\)", "the engine starts and loads the Freedoom IWAD", 30):
         check(r"doom: frames 60", "the game loop draws frames", 25)
     check(r"doom: sound init 8 voices 11025 hz dmx", "the sound mixer starts (8 voices, DMX 11025 Hz)", 10)
+    check(r"doom: music init midi synth 11025 hz", "the MIDI music synth starts", 10)
+    check(r"doom: music \w+", "the title screen starts a music track (Freedoom MIDI)", 15)
+    check(r"doom: music start midi synth", "the MIDI synth plays the song", 5)
     time.sleep(3.0)
     m.shot("/tmp/wc-b8-doom1.ppm")          # title screen
 
@@ -190,6 +193,7 @@ def run(proc):
             break
     if ok:
         print("PASS: New Game / E1M1 starts a real game (GS_LEVEL)")
+        check(r"doom: music e1m1", "E1M1 starts its own music track (doom: music e1m1)", 8)
     else:
         fail("New Game / E1M1 starts a real game (GS_LEVEL) (missing 'doom: level 1 1')")
     time.sleep(2.0)

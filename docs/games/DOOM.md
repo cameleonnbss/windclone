@@ -172,3 +172,43 @@ pas l'atteindre). Le test vérifie maintenant aussi `doom: closed`,
 Résultat réel sur l'ISO 0.1.620 : `DOOM TEST OK` ; `games-test.py`,
 `games-save-test.py`, `test-pe.py` et `gameinput-test.py` verts sur la même
 ISO. Capture : `captures/doom-lot3.png` (écran E1M1).
+
+## Musique (0.1.778)
+
+La musique joue sous DOOM. Les lumps de musique du WAD de Freedoom
+(`d_introa`, `d_e1m1`, `d_e1m6`, ...) sont des **fichiers MIDI standard**
+(format 1 : une piste « chef d'orchestre » avec le tempo, puis une piste par
+canal, 96 ticks par noire) — pas des MORPH/MUS d'origine, que ce WAD
+n'utilise pas. `vendor/doom/i_wcsound.c` contient maintenant le module
+`DG_music_module` complet :
+
+- `WC_RegisterSong` lit l'en-tête `MThd` (division en grand-boutiste), parcourt
+  les blocs `MTrk` et garde jusqu'à 16 pistes ; `WC_PlaySong(handle, looping)`
+  remet toutes les pistes au début et les joue en parallèle dans l'ordre des
+  temps (suivi par piste, « running status », delta en VLQ).
+- Événements lus : note on/off, changement de programme (0..127 → 4 formes
+  d'onde : carré, impulsion 25 %, triangle, dent de scie, `programme >> 1 &
+  3`), contrôleur 7 (volume du canal), méta 0x51 (tempo), fin de piste 0x2F ;
+  le canal 10 (percussions, index 9) est ignoré ; pitch bend, pression et
+  sysex sont sautés. Un morceau en boucle (`looping`) repart du début, comme
+  la musique de niveaux de DOOM.
+- Synthèse : un oscillateur par canal MIDI (accumulateur de phase 32 bits,
+  table de demi-tons, note 60 = Doom 4), enveloppe de décroissance et
+  relâchement court, volume `SetMusicVolume` (0..127) ; le résultat est
+  mélangé aux effets DMX dans le même flux 11025 Hz mono vers le SB16
+  (`doom_sound_tick`). Aucun OPL n'est émulé : le timbre est un son
+  d'oscillateur simple.
+- Journal : `doom: music init midi synth 11025 hz`, `doom: music <nom>`
+  (`s_sound.c`, `S_ChangeMusic` : `introa`, `e1m1`, `e1m6`, ...),
+  `doom: music start midi synth` (à chaque `I_PlaySong`).
+- `tools/tests/doom-test.py` vérifie `doom: music init midi synth 11025 hz`,
+  la musique du titre (`doom: music <nom>`), `doom: music start midi synth`
+  et `doom: music e1m1` au démarrage du niveau.
+
+Résultat sur l'ISO 0.1.778 : `DOOM TEST OK`, 23 effets distincts, musique du
+titre et d'E1M1 lancées. Ce qui reste : timbre synthé simple (pas de FM OPL),
+percussions ignorées, pas de pitch bend ni de changement de volume par note.
+
+Crédit : la musique est constituée des pistes MIDI livrées dans
+`resources/games/freedoom1.wad` par le **projet Freedoom** (licence BSD
+modifiée, voir `docs/CREDITS.md` et `resources/games/FREEDOOM-LICENSE.md`).

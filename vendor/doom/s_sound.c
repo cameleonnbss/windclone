@@ -642,6 +642,14 @@ void S_ChangeMusic(int musicnum, int looping)
     handle = I_RegisterSong(music->data, W_LumpLength(music->lumpnum));
     music->handle = handle;
     I_PlaySong(handle, looping);
+#ifdef WINDCLONE_SOUND
+    {
+        extern void serial_write(const char *);
+        serial_write("doom: music ");
+        serial_write(music->name);
+        serial_write("\n");
+    }
+#endif
 
     mus_playing = music;
 }
