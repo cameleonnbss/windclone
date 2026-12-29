@@ -70,11 +70,15 @@ until the first stable 1.0.
   grids nested in grids, explicit grid lines, the `grid-template`/`grid`
   shorthands, `grid-auto-flow: row|column [dense]`, `minmax()`/
   `fit-content()` tracks and `repeat(auto-fill|auto-fit, ...)` in columns and
-  rows), percentage gaps in grid and flex, `calc()` with px/%/em/rem and
+  rows, live `auto-fill` tracks, `align-items`/`justify-items`/`place-items`
+  and `align-self`/`justify-self`/`place-self` on grid and flex items,
+  `gap`/`row-gap`/`column-gap` in px/em/rem/% and percentage gaps in grid and
+  flex, `overflow: auto` boxes with real scrollbars (wheel, thumb drag,
+  keyboard), `calc()` with px/%/em/rem and
   viewport/character units (`vw`, `vh`, `vmin`, `vmax`, `ch`, `ex`) plus
   `min()`, `max()` and `clamp()`, text `line-height`, spacing and
-  `white-space`/`overflow-wrap` modes, `aspect-ratio` and `border-box` as the
-  default box sizing.
+  `white-space`/`overflow-wrap` modes, `aspect-ratio` on blocks and images,
+  and `border-box` as the default box sizing.
 - **Real web pages and video.** The YouTube home page loads with its video
   grid, and github.com loads over HTTPS with a verified certificate. The video
   player reads YouTube DASH streams, decodes fMP4/H.264 video and separate AAC
