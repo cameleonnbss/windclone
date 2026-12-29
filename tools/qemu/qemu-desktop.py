@@ -13849,7 +13849,7 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
@@ -13866,7 +13866,11 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         # otherwise be tried first and stall the zero-filled boot code.
         args += ["-boot", "d"]
     if disk:
-        args += ["-drive", "file=%s,format=raw" % disk]
+        args += ["-drive", "file=%s,format=raw%s" %
+                 (disk, ",if=ide,index=0" if extra_disks else "")]
+    if extra_disks:
+        for idx, ed in enumerate(extra_disks, start=1):
+            args += ["-drive", "file=%s,format=raw,if=ide,index=%d" % (ed, idx)]
     if audio_wav:
         args += ["-audiodev", "wav,id=snd0,path=%s" % audio_wav,
                  "-device", "sb16,audiodev=snd0"]
@@ -14677,6 +14681,70 @@ def _fresh_disk(name):
     with open(path, "wb") as fh:
         fh.truncate(64 * 1024 * 1024)
     return path
+
+
+def _fresh_fat32_disk(name):
+    """Real 64 MiB FAT32 superfloppy (label WIN32, LFN support), built in Python
+    so the QEMU test has no dependency on mkfs.fat/mtools."""
+    import struct
+    path = "/tmp/wc-%s-scenario.img" % name
+    total = 64 * 1024 * 1024 // 512
+    reserved, nfats, fatsz, spc = 32, 2, 1009, 1
+    data_start = reserved + nfats * fatsz
+    clusters = total - data_start
+    img = bytearray(total * 512)
+    bs = bytearray(512)
+    bs[0:3] = b"\xEB\x58\x90"
+    bs[3:11] = b"MSWIN4.1"
+    struct.pack_into("<HBHBHHBHHHII", bs, 11,
+                     512, spc, reserved, nfats, 0, 0, 0xF8, 0, 63, 255, 0, total)
+    struct.pack_into("<IHHIHH", bs, 36, fatsz, 0, 0, 2, 1, 6)
+    bs[64] = 0x80
+    bs[65] = 0
+    bs[66] = 0x29
+    struct.pack_into("<I", bs, 67, 0x1234ABCD)
+    bs[71:82] = b"WIN32      "
+    bs[82:90] = b"FAT32   "
+    bs[510:512] = b"\x55\xAA"
+    fsi = bytearray(512)
+    struct.pack_into("<I", fsi, 0, 0x41615252)
+    struct.pack_into("<I", fsi, 484, 0x61417272)
+    struct.pack_into("<I", fsi, 488, clusters - 1)
+    struct.pack_into("<I", fsi, 492, 3)
+    struct.pack_into("<I", fsi, 508, 0xAA550000)
+    for base in (0, 6):
+        img[base * 512:(base + 1) * 512] = bs
+        img[(base + 1) * 512:(base + 2) * 512] = fsi
+    for i in range(nfats):
+        off = (reserved + i * fatsz) * 512
+        struct.pack_into("<III", img, off, 0x0FFFFFF8, 0x0FFFFFFF, 0x0FFFFFFF)
+    # Root directory cluster 2: volume label entry matching the boot label.
+    root = data_start * 512
+    img[root:root + 11] = b"WIN32      "
+    img[root + 11] = 0x08
+    with open(path, "wb") as fh:
+        fh.write(img)
+    return path
+
+
+def _fat32_root_names(img):
+    """Return the long file names stored in the root directory of the test
+    FAT32 image built by _fresh_fat32_disk (reserved=32, 2 FATs of 1009)."""
+    ds = (32 + 2 * 1009) * 512
+    root = img[ds:ds + 512]
+    names, chunks = [], {}
+    for i in range(16):
+        e = root[i * 32:(i + 1) * 32]
+        if not e or e[0] == 0:
+            break
+        if e[11] == 0x0F and e[0] != 0xE5:
+            seq = e[0] & 0x1F
+            chars = (e[1:11] + e[14:26] + e[28:32]).decode("utf-16-le", "replace")
+            chunks[seq] = chars.rstrip("\x00\uffff")
+        elif chunks:
+            names.append("".join(chunks[k] for k in sorted(chunks)))
+            chunks = {}
+    return names
 
 
 def run_newfolder_scenario(iso, shot=None):
@@ -32192,8 +32260,7 @@ def run_taskbar743_scenario(iso, shot=None):
         _wc_close(proc, mon)
 
 
-def main():
-
+def run_lang_en_scenario(iso, shot=None):
     """Lot fin de l'anglais et notifications : libelles du bureau et menu
     contextuel en anglais, verrouillage QWERTY sans bascule FRA, presse-papiers
     et annuler/retablir dans le Bloc-notes et l'Explorateur, notifications
@@ -32201,27 +32268,52 @@ def main():
     webdir = tempfile.mkdtemp(prefix="wcweb-langen-")
     cur_ver = wc_version()
     nxt_ver = wc_next_version(cur_ver)
+    after_ver = wc_next_version(nxt_ver)
     subprocess.run([sys.executable, os.path.join(HERE, "..", "build", "mkupdate.py"),
                     "--version", nxt_ver, "--outdir", webdir], check=True)
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18083", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    import atexit
+
+    def _stop_web():
+        if web.poll() is None:
+            web.terminate()
+            try:
+                web.wait(timeout=5)
+            except Exception:
+                web.kill()
+        shutil.rmtree(webdir, ignore_errors=True)
+
+    atexit.register(_stop_web)
     time.sleep(1.0)
     disk = _fresh_disk("lang-en")
+    ddisk = _fresh_fat32_disk("lang-en-d")
     log, monp, qmpp = ("/tmp/wc-lang-en.log", "/tmp/wc-lang-en-mon", "/tmp/wc-lang-en-qmp")
-    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, extra_disks=[ddisk])
     try:
+        # The second ATA disk is a real FAT32 volume mounted read-write as D:
+        # with a TestDisk-like mount integrity check.
+        _settings_wait(log, r'mount: D: FAT32 mounted read-write label="WIN32" check=ok errors=0', 30)
+        _settings_wait(log, r"fsck: FAT32 label=WIN32 errors=0 repaired=0", 20)
         # Prepare the update URL and Explorer clipboard folder while the
         # boot terminal is still open.
         mark = _log_size(log)
         _ui_term_type(mon, W, H, "echo http://10.0.2.2:18083/version.txt > /update.url\n")
-        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
         mark = _log_size(log)
         _ui_term_type(mon, W, H, "md /docs/LangClip\n")
         _settings_wait_after(log, mark, r"shell: md docs/LangClip", 30)
         mark = _log_size(log)
         _ui_term_type(mon, W, H, "echo alpha > /docs/LangClip/source.txt\n")
-        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
+        # Real FAT32 write with a long file name, read back immediately.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo fat32-persist > D:/LongUpdateStorage.txt\n")
+        _settings_wait_after(log, mark, r"shell: redirect closed fd \d+", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "type D:/LongUpdateStorage.txt\n")
+        _settings_wait_after(log, mark, r"fat32-persist", 30)
         time.sleep(0.3)
         _wc_clean_desktop(mon, W, H)
 
@@ -32504,8 +32596,10 @@ def main():
         _wc_close(proc, mon)
     time.sleep(0.5)
     log2, mon2p, qmp2p = ("/tmp/wc-lang-en-2.log", "/tmp/wc-lang-en-2-mon", "/tmp/wc-lang-en-2-qmp")
-    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2p, qmp2p)
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2p, qmp2p, extra_disks=[ddisk])
     try:
+        _settings_wait(log2, r'mount: D: FAT32 mounted read-write label="WIN32" check=ok errors=0', 30)
+        _settings_wait(log2, r"fsck: FAT32 label=WIN32 errors=0 repaired=0", 20)
         _settings_wait(log2, r"update: verified sha256 ok version=" + nxt_re, 60)
         _settings_wait(log2, r"update: installed /windows/windclone-update\.txt", 30)
         _settings_wait(log2, r"update: installed /etc/motd", 30)
@@ -32551,13 +32645,135 @@ def main():
         mon2.type_text("C:/var/log")
         mon2.key("ret")
         _settings_wait_after(log2, mark, r"wm: explorer address var/log", 20)
-        _settings_wait_after(log2, mark, r"wm: explorer rows [12]", 15)
+        _settings_wait_after(log2, mark, r"wm: explorer rows 3", 15)
         time.sleep(0.4)
         _shot_png(mon2, "/tmp/wc-lang-en-journal.png")
+        # Read back the long-named file from the real FAT32 D: volume after reboot.
+        mark = _log_size(log2)
+        mon2.key("ctrl-l")
+        _settings_wait_after(log2, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon2.type_text("D:/")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: explorer (?:address D:|drive D: WIN32 FAT32)", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer rows 1", 15)
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-lang-en-explorateur-disque-d.png")
+        dimg = open(ddisk, "rb").read()
+        if b"fat32-persist" not in dimg:
+            raise SystemExit("lang-en: FAT32 D: file content missing from disk image after reboot")
+        if "LongUpdateStorage.txt" not in _fat32_root_names(dimg):
+            raise SystemExit("lang-en: FAT32 D: long file name not stored on disk (got %r)"
+                             % (_fat32_root_names(dimg),))
+        # Stage a newer package (0.1.749) then corrupt its payload on the raw
+        # disk between boots: the next boot must refuse it and roll back.
+        subprocess.run([sys.executable, os.path.join(HERE, "..", "build", "mkupdate.py"),
+                        "--version", after_ver, "--outdir", webdir], check=True)
+        mark = _log_size(log2)
+        mon2.qmp.chord("alt-f4")
+        _settings_wait_after(log2, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        _ui_open_settings_page(mon2, log2, 13, "mise_a_jour")
+        _settings_wait(log2, r"settings: update page installed=" + re.escape(nxt_ver) +
+                       r" build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(480, 374)
+        _settings_wait_after(log2, mark, r"settings: update online ok installed=" + re.escape(nxt_ver) +
+                             r" remote=" + re.escape(after_ver) + r" available=1", 40)
+        _settings_wait_after(log2, mark, r"settings: update last=\d{4}-\d{2}-\d{2} \d\d:\d\d result=Mise à jour disponible : " + re.escape(after_ver), 20)
+        time.sleep(0.3)
+        mark = _log_size(log2)
+        mon2.click(808, 374)
+        _settings_wait_after(log2, mark, r"settings: update download ok version=" + re.escape(after_ver) +
+                             r" verified=1 sha256=ok source=checksum-file staged=1 path=/update/staged\.pkg", 60)
+        _settings_wait_after(log2, mark, r"settings: update staged for reboot", 20)
+        mark = _log_size(log2)
+        try:
+            mon2.click(808, 374)   # Restart to update
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log2, mark, r"settings: update apply requested", 20)
+        _settings_wait_after(log2, mark, r"settings: update reboot requested", 20)
+        _settings_wait_after(log2, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log2, mark, r"power: syncing open files", 20)
+        try:
+            proc2.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("lang-en: second restart-to-update did not reset the machine")
         if shot:
             mon2.shot(shot)
     finally:
         _wc_close(proc2, mon2)
+    time.sleep(0.5)
+    # Corrupt the staged update package payload on the raw disk: SHA-256 check
+    # at the next boot must fail, restore/keep the installed files and log rollback.
+    raw = bytearray(open(disk, "rb").read())
+    needle = ("WCUPD1\nversion=%s\n" % after_ver).encode()
+    # The persistent store may still hold stale copies of the staged package
+    # from earlier disk_save() passes; corrupt the payload of every copy so
+    # the active one read at boot is guaranteed to fail its SHA-256 check.
+    start = 0
+    corrupted = 0
+    while True:
+        pos = raw.find(needle, start)
+        if pos < 0:
+            break
+        hdr_end = raw.find(b"\n\n", pos)
+        if hdr_end < 0:
+            raise SystemExit("lang-en: staged package header end not found")
+        raw[hdr_end + 2] ^= 0x01
+        corrupted += 1
+        start = pos + len(needle)
+    if corrupted == 0:
+        raise SystemExit("lang-en: staged package %s not found on disk" % after_ver)
+    with open(disk, "wb") as fh:
+        fh.write(raw)
+    log3, mon3p, qmp3p = ("/tmp/wc-lang-en-3.log", "/tmp/wc-lang-en-3-mon", "/tmp/wc-lang-en-3-qmp")
+    proc3, mon3, W3, H3 = _wc_boot(iso, disk, log3, mon3p, qmp3p, extra_disks=[ddisk])
+    try:
+        _settings_wait(log3, r"update: verify failed code=\d+", 60)
+        _settings_wait(log3, r"update: rollback reason=sha256-mismatch installed=" + re.escape(nxt_ver), 30)
+        _settings_wait(log3, r"update: rollback complete installed=" + re.escape(nxt_ver), 30)
+        _settings_wait(log3, r"update: journal=/var/log/update\.log bytes=\d+", 30)
+        _settings_wait(log3, r"version: runtime " + re.escape(nxt_ver), 30)
+        _settings_wait(log3, r'mount: D: FAT32 mounted read-write label="WIN32" check=ok errors=0', 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon3, W3, H3)
+        _ui_open_settings_page(mon3, log3, 13, "mise_a_jour")
+        _settings_wait(log3, r"settings: update page installed=" + re.escape(nxt_ver) +
+                       r" build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        time.sleep(0.5)
+        _shot_png(mon3, "/tmp/wc-lang-en-maj-rollback.png")
+        mark = _log_size(log3)
+        mon3.qmp.chord("alt-f4")
+        _settings_wait_after(log3, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        mark = _log_size(log3)
+        mon3.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log3, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log3)
+        mon3.key("ctrl-l")
+        _settings_wait_after(log3, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon3.type_text("C:/var/log")
+        mon3.key("ret")
+        _settings_wait_after(log3, mark, r"wm: explorer address var/log", 20)
+        _settings_wait_after(log3, mark, r"wm: explorer rows 3", 15)
+        time.sleep(0.4)
+        _shot_png(mon3, "/tmp/wc-lang-en-journal-rollback-liste.png")
+        # Open update.log (third row, after messages and mount) to show the
+        # English rollback lines. Click once to leave the address field, then
+        # double-click the row; .log files open in the text viewer.
+        mon3.click(400, 299)
+        time.sleep(0.8)
+        mon3.double_click(400, 299)
+        _settings_wait(log3, r"view: opened /var/log/update\.log", 20)
+        time.sleep(0.5)
+        _shot_png(mon3, "/tmp/wc-lang-en-journal-rollback.png")
+        if shot:
+            mon3.shot(shot)
+    finally:
+        _wc_close(proc3, mon3)
         try:
             web.terminate()
             web.wait(timeout=5)
@@ -32567,7 +32783,7 @@ def main():
             except Exception:
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
-    print("    ok: lang-en -> bureau et menu en anglais, verrouillage QWERTY sans FRA, presse-papiers + undo/redo Bloc-notes/Explorateur, notifications Bloc-notes, Calculatrice (action toast) et Mise a jour Windows reelle installee (%s -> %s, journal /var/log/update.log)" % (cur_ver, nxt_ver))
+    print("    ok: lang-en -> anglais complet, FAT32 D: monte en ecriture avec noms longs et controle d'integrite, mise a jour Windows reelle (%s -> %s) puis rollback sur SHA-256 faux (version %s conservee, journal /var/log/update.log)" % (cur_ver, nxt_ver, nxt_ver))
 
 def run_w11desktop_scenario(iso, shot=None):
     """Desktop shell in English: localized Start labels, English app search,

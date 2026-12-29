@@ -1,4 +1,4 @@
-# Bureau Windows 11 — anglais complet et mise à jour réelle (0.1.746)
+# Bureau Windows 11 — anglais complet, mise à jour robuste et stockage FAT32 (0.1.751)
 
 Ce document décrit le lot `lang-en` : libellés du bureau et menu contextuel en
 anglais, notifications réelles (Bloc-notes, Calculatrice, Mise à jour Windows),
@@ -8,7 +8,11 @@ l'anglais (corps complet des Paramètres, libellés internes de l'Explorateur,
 titres de fenêtres) et rend la mise à jour Windows réelle de bout en bout
 (téléchargement, vérification SHA-256, préparation, redémarrage, copie des
 fichiers de l'archive sur le disque système, journal `/var/log/update.log`,
-version système affichée qui change).
+version système affichée qui change). Le lot 0.1.751 ajoute le rollback
+automatique de la mise à jour (sauvegarde avant écriture, restauration et
+journal « rollback »), le refus d'une version plus ancienne, et une vraie
+partition FAT32 montée en écriture sous `D:` avec contrôle d'intégrité au
+montage et journal `/var/log/mount.log`.
 
 ## 1. Libellés du bureau en anglais
 
@@ -182,96 +186,120 @@ d'opérations avec le bureau :
   infobulles de la barre des tâches localisés. Les noms de fichiers créés par
   l'utilisateur ne sont jamais traduits.
 
+## 5 ter. Mise à jour robuste (rollback) et stockage FAT32 D: (0.1.751)
+
+### Rollback de la mise à jour
+
+`update_boot()` applique le paquet préparé de façon transactionnelle :
+
+- vérification SHA-256 de l'en-tête et de la longueur avant toute écriture ;
+  un SHA-256 faux journalise et affiche `update: rollback
+  reason=sha256-mismatch installed=<version>` puis `update: rollback complete
+  installed=<version>` ;
+- refus de toute version candidate inférieure ou égale à la version en place
+  (`update: rollback reason=version-not-newer candidate=<v> installed=<v>`) ;
+- avant chaque écriture, le fichier remplacé est sauvegardé (`backup /<chemin>
+  bytes=N` ou `new`) dans un journal transactionnel ; en cas d'échec (archive
+  tronquée, fichier trop grand, écriture incomplète, version après écriture
+  incorrecte), les fichiers sont restaurés dans l'ordre inverse
+  (`rollback restored /<chemin>`) et `etc/version` revient à la version en
+  place ; le journal `/var/log/update.log` contient les lignes `update
+  rollback reason=...` et `rollback complete installed=...` ;
+- après application, la version de `/etc/version` est relue et comparée à la
+  version en place ; elle doit être strictement plus récente. En cas de succès
+  le journal contient `installed /<chemin> bytes=N` et `applied
+  version=<version> files=N reboot=done`, et `wc_version()` bascule.
+
+### Stockage persistant FAT32 pointé par D:
+
+En plus du stockage `C:` (partition WindClone ou disque de données), le noyau
+monte chaque volume FAT12/16/32 en écriture et lui attribue une lettre
+`D:`, `E:`, ... Le scénario `lang-en` attache un vrai disque FAT32 de 64 Mio
+(label `WIN32`, noms longs LFN) comme second disque ATA :
+
+- au montage, `fat_check_volume()` fait un contrôle type TestDisk : géométrie
+  du secteur de démarrage, comparaison des copies FAT (réparation de la copie
+  si elle diffère), entrées réservées `FAT[0]`/`FAT[1]`, pointeurs de chaînes
+  dans les bornes et chaîne du répertoire racine sans boucle. Messages :
+  `fsck: FAT32 label=WIN32 errors=0 repaired=0 (boot, FAT copies, reserved
+  entries, chains, root)` puis `mount: D: FAT32 mounted read-write
+  label="WIN32" check=ok errors=0` ;
+- sans volume FAT, le démarrage journalise clairement `mount: D: missing - no
+  FAT32 volume attached; insert a FAT32 disk` ;
+- le rapport de montage est aussi écrit dans le journal lisible
+  `/var/log/mount.log` (lignes anglaises `mount: ...` et `check=...`) ;
+- le scénario écrit `D:/LongUpdateStorage.txt` (contenu `fat32-persist`),
+  vérifie le nom long et le contenu dans l'image disque, puis les relit après
+  redémarrage depuis l'Explorateur (`D:` avec 1 entrée) ; le journal
+  `/var/log/mount.log` et `update.log` sont visibles dans `C:/var/log`.
+
 ## 6. Scénario QEMU `lang-en`
 
 Scénario : `tools/qemu/qemu-desktop.py`, fonction `run_lang_en_scenario`.
 Commande :
 
 ```sh
-python3 tools/qemu/qemu-desktop.py windclone-0.1.746.iso lang-en
+python3 tools/qemu/qemu-desktop.py windclone-0.1.751.iso lang-en
 ```
 
-Étapes vérifiées sur disque neuf :
+Le scénario attache deux disques : le disque de données WindClone (`C:`) et un
+disque FAT32 de 64 Mio (`D:`, label `WIN32`, construit en Python sans outil
+hôte). Il vérifie :
 
-1. préparation de `/update.url` vers un serveur HTTP local (`wcweb.py`,
-   port 18083, dépôt `mkupdate.py` de la version suivante) et de
-   `/docs/LangClip/source.txt` ;
-2. passage en anglais dans Paramètres > Heure et langue
-   (`settings: language en`), capture du bureau ;
-3. menu contextuel au clavier : `View`, `Sort by`, `Refresh` (capture),
-   `New`, `New folder` -> création réelle puis renommage en `LangFolder` ;
-4. `Ctrl+Alt+L` : `wm: lock screen layout qwerty`, capture de l'écran de
-   verrouillage, Entrée -> `wm: unlocked`, `wm: login session layout=qwerty`,
-   aucun `azerty` dans le segment, capture de la barre des tâches `ENG` ;
-5. Bloc-notes : `hello`, `Ctrl+A/C/X/V`, `Ctrl+Z/Y`, capture, fermeture avec
-   modifications non enregistrées -> notification `Notepad` / `Unsaved
-   changes`, capture du toast ;
-6. Calculatrice : `12+30=42`, fermeture -> notification `Calculator` /
-   `Unsaved calculations`, capture du toast, clic sur **Open** ->
-   `wm: toast action Calculator`, `calc: ready`, capture de la Calculatrice
-   rouverte ;
-7. Paramètres > Mise à jour : recherche en ligne -> `available=1`,
-   notification `Windows Update` / `Update available: 0.1.747`, capture du
-   toast, clic sur **Open** -> `wm: toast action Windows Update`,
-   `wm: notification opened update`, capture de la page Mise à jour ;
-8. centre de notifications (5 entrées, capture), **Clear all**, capture vide ;
-9. Explorateur : dossier `docs/LangClip`, `source.txt` sélectionné,
-   `Ctrl+C/V/Z/Y`, `Ctrl+A`, `Ctrl+X`, captures ;
-10. Mise à jour réelle : **Check for updates** (`available=1`), **Download
-    update** (`staged=1 path=/update/staged.pkg`, `Update downloaded and
-    verified - ready to restart 0.1.747`), capture, **Restart to update** ->
-    `settings: update reboot requested`, `power: reboot requested`, reset de
-    la machine ;
-11. second démarrage sur le même disque : `update: installed
-    /windows/windclone-update.txt`, `update: installed /etc/motd`,
-    `update: journal=/var/log/update.log bytes=N`, `update: applied
-    version=0.1.747 reboot=done`, `version: runtime 0.1.747` ; capture de la
-    page Mise à jour (`Installed version: 0.1.747`), capture de À propos
-    (`version 0.1.747`), Explorer dans `C:/windows`
-    (`windclone-update.txt`) et dans `C:/var/log` (`update.log`), captures.
+1. montage FAT32 : `fsck: FAT32 label=WIN32 errors=0 repaired=0`, `mount: D:
+   FAT32 mounted read-write label="WIN32" check=ok errors=0` ; écriture réelle
+   de `D:/LongUpdateStorage.txt` puis relecture (`fat32-persist`) ;
+2. préparation de `/update.url` vers `wcweb.py` (port 18083, dépôt `mkupdate.py`
+   de la version suivante), de `/docs/LangClip/source.txt` ; passage en
+   anglais (`settings: language en`), menu contextuel, verrouillage QWERTY,
+   Bloc-notes, Calculatrice, notifications, Explorateur (comme aux lots
+   précédents) ;
+3. **Check for updates**, **Download update** sur `0.1.752`, capture
+   `lang-en-maj-prete.png`, **Restart to update** -> redémarrage réel ;
+4. second démarrage sur le même disque et le même disque FAT32 : application
+   réelle (`update: installed /windows/windclone-update.txt`, `/etc/motd`,
+   `update: applied version=0.1.752 reboot=done`, `version: runtime 0.1.752`),
+   captures `maj-installee`, `apropos`, `explorateur-windows`, `journal` ;
+   relecture de `D:/LongUpdateStorage.txt` dans l'Explorateur (capture
+   `lang-en-explorateur-disque-d.png`), contrôle du nom long LFN et du contenu
+   dans l'image FAT32 ;
+5. remplacement du dépôt servi par `0.1.753`, téléchargement et préparation du
+   paquet, **Restart to update** ; entre les deux démarrages, le scénario
+   altère le premier octet du payload du paquet préparé dans l'image disque
+   brute (SHA-256 faux) ;
+6. troisième démarrage : `update: verify failed code=...`, `update: rollback
+   reason=sha256-mismatch installed=0.1.752`, `update: rollback complete
+   installed=0.1.752`, `update: journal=/var/log/update.log bytes=N`,
+   `version: runtime 0.1.752` (version conservée), page Mise à jour toujours
+   `0.1.752` (capture `lang-en-maj-rollback.png`), Explorateur dans
+   `C:/var/log` avec `mount.log` et `update.log` (captures
+   `lang-en-journal-rollback-liste.png` et `lang-en-journal-rollback.png`).
 
-Captures réelles (QEMU 1024x768, regardées) dans `captures/` :
-
-- `lang-en-bureau.png` : bureau anglais et barre des tâches `ENG` ;
-- `lang-en-menu.png` : menu contextuel anglais avec `Refresh` sélectionné ;
-- `lang-en-verrouillage.png` : écran de verrouillage anglais ;
-- `lang-en-barre.png` : bureau après déverrouillage, barre `ENG` ;
-- `lang-en-bloc-notes.png` : Bloc-notes avec `hello` après le cycle
-  presse-papiers et annuler/rétablir ;
-- `lang-en-toast-bloc-notes.png`, `lang-en-toast-calculatrice.png`,
-  `lang-en-toast-maj.png` : toasts anglais avec bouton `Open` ;
-- `lang-en-calculatrice-ouverte.png` : Calculatrice rouverte par le toast ;
-- `lang-en-maj.png` : page `Windows Update` en anglais (`Check for updates`,
-  `Download update`, `Update available: 0.1.747`) ;
-- `lang-en-maj-prete.png` : paquet préparé (`Update downloaded and verified -
-  ready to restart 0.1.747`, `Restart to update`) ;
-- `lang-en-maj-installee.png` : après redémarrage, `Installed version:
-  0.1.747` ;
-- `lang-en-apropos.png` : page `About` en anglais avec `Version: 0.1.747` ;
-- `lang-en-notifications.png`, `lang-en-notifications-vide.png` : centre de
-  notifications plein puis vidé ;
-- `lang-en-explorateur.png` : explorateur anglais dans `docs/LangClip` ;
-- `lang-en-explorateur-windows.png` : `C:\windows\windclone-update.txt`
-  installé par la mise à jour ;
-- `lang-en-journal.png` : `C:\var\log\update.log` écrit au redémarrage.
+Captures réelles (QEMU 1024x768, regardées) dans `captures/` : les captures
+`lang-en-*.png` du lot 0.1.746 sont refaites sur l'ISO 0.1.751, plus
+`lang-en-explorateur-disque-d.png`, `lang-en-maj-rollback.png`,
+`lang-en-journal-rollback-liste.png` et `lang-en-journal-rollback.png`.
 
 ## 7. Limites
 
-- La mise à jour copie réellement les fichiers de l'archive dans le stockage
-  persistant plat de WindClone (`windows/...`, `etc/...`, `docs/...`), écrit
-  le journal `/var/log/update.log`, sauvegarde le disque et bascule la version
-  d'exécution : il n'y a ni table de partitions ni système de fichiers NTFS
-  réel derrière `D:/windows`; le chemin `windows/...` est le chemin système
-  prévu du stockage.
-- L'installation est atomique au niveau du paquet préparé (un seul paquet,
-  vérification SHA-256 de l'en-tête et du fichier détaché) mais il n'y a pas de
-  rollback automatique si un fichier ne peut pas être écrit ; le paquet est
-  supprimé après application.
+- Le stockage système `C:` reste le stockage persistant plat de WindClone
+  (`windows/...`, `etc/...`, `docs/...`) : ce n'est pas une partition NTFS.
+  La demande de stockage FAT/NTFS est satisfaite par un vrai volume FAT32
+  (noms longs LFN) monté en écriture et pointé par `D:` ; NTFS n'est pas
+  implémenté (trop lourd pour ce lot).
+- Le rollback restaure les fichiers remplacés et `etc/version` à partir d'une
+  sauvegarde en mémoire prise avant écriture ; il ne répare pas un disque
+  physiquement illisible et ne conserve pas d'instantané après un succès.
+- Le contrôle FAT au montage vérifie le secteur de démarrage, les copies FAT,
+  les entrées réservées, les pointeurs de chaînes et la racine ; il ne fait pas
+  une réparation complète de tous les répertoires ni un scan de surface.
 - Les noms de dossiers canoniques stockés (`Bureau`, `Telechargements`, etc.)
   restent français ; seul leur affichage est traduit. Les noms de fichiers
   créés par l'utilisateur ne sont pas traduits.
-- Les tests internes et journaux gardent leurs valeurs françaises
-  (`result=Mise à jour disponible : X`, `type=Document texte`) pour ne pas
-  casser les tests existants ; l'affichage en `lang=en` passe par `tr()`.
+- Les valeurs internes journalisées et testées restent françaises pour ne pas
+  casser les tests existants ; les messages internes de mise à jour et de
+  montage sont en anglais (`update: ...`, `rollback ...`, `mount: ...`,
+  `fsck: ...`), et les journaux lisibles `/var/log/update.log` et
+  `/var/log/mount.log` sont en anglais.
 - `make test-cxx` est vert ; le scénario QEMU `lang-en` a été rejoué vert sur
-  l'ISO 0.1.746 (deux démarrages, paquet servi par `mkupdate.py`).
+  l'ISO 0.1.751 (trois démarrages, FAT32 D: et rollback SHA-256).
