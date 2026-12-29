@@ -9,6 +9,56 @@
 #include "serial.h"
 #include "string.h"
 #include "kassert.h"
+#include "rtc.h"
+
+/* Update journal: copied with the payload into the persistent store at
+ * var/log/update.log before the staged package is removed. */
+static char upd_journal[4096];
+static int upd_jn;
+
+static void jput(const char *s)
+{
+    while (s && *s && upd_jn < (int)sizeof upd_journal - 2)
+        upd_journal[upd_jn++] = *s++;
+}
+
+static void jput_dec(unsigned long v)
+{
+    char t[24];
+    int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0 && n < 23) { t[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n > 0 && upd_jn < (int)sizeof upd_journal - 2)
+        upd_journal[upd_jn++] = t[--n];
+}
+
+static void jstamp(void)
+{
+    int hh = -1, mm = -1, dd = 0, mo = 0, yr = 0;
+    rtc_now(&hh, &mm, NULL);
+    if (rtc_today(&dd, &mo, &yr) && hh >= 0 && mm >= 0) {
+        char b[32];
+        int n = 0;
+        const int vals[5] = { yr, mo, dd, hh, mm };
+        const int wids[5] = { 4, 2, 2, 2, 2 };
+        const char seps[5] = { '-', '-', ' ', ':', 0 };
+        for (int k = 0; k < 5; k++) {
+            int v = vals[k], w = wids[k], div = 1;
+            for (int q = 1; q < w; q++) div *= 10;
+            for (int q = 0; q < w; q++) {
+                b[n++] = (char)('0' + (v / div) % 10);
+                div /= 10;
+            }
+            if (seps[k]) b[n++] = seps[k];
+        }
+        b[n] = '\0';
+        jput("[");
+        jput(b);
+        jput("] ");
+    } else {
+        jput("[unknown] ");
+    }
+}
 
 /* src/kernel/rust/wc_update.rs: header parsing, version/length checks and SHA-256 over
  * the payload are implemented in no_std Rust and reached through this C ABI. */
@@ -112,6 +162,12 @@ static int apply_tar(const uint8_t *tar, int len)
                     tmpfs_truncate(idx);
                     if (size > 0) tmpfs_write(idx, 0, tar + off, (uint64_t)size);
                     files++;
+                    jstamp();
+                    jput("installed /");
+                    jput(dst);
+                    jput(" bytes=");
+                    jput_dec((unsigned long)size);
+                    jput("\n");
                     serial_write("update: installed /");
                     serial_write(dst);
                     serial_write("\n");
@@ -178,11 +234,32 @@ void update_boot(void)
     serial_write(" payload=");
     serial_write_dec((uint64_t)plen);
     serial_write("\n");
+    upd_jn = 0;
+    jstamp();
+    jput("update start version=");
+    jput(pver);
+    jput(" payload=");
+    jput_dec((unsigned long)plen);
+    jput("\n");
     int files = apply_tar(buf + poff, plen);
     write_file_str("etc/version", pver, (int)strlen(pver));
+    jstamp();
+    jput("installed /etc/version bytes=");
+    jput_dec((unsigned long)strlen(pver));
+    jput("\n");
+    jstamp();
+    jput("applied version=");
+    jput(pver);
+    jput(" files=");
+    jput_dec((unsigned long)(files + 1));
+    jput(" reboot=done\n");
+    write_file_str("var/log/update.log", upd_journal, upd_jn);
     vfs_remove("/update/staged.pkg");
     wc_version_set(pver);
     disk_save();
+    serial_write("update: journal=/var/log/update.log bytes=");
+    serial_write_dec((uint64_t)upd_jn);
+    serial_write("\n");
     serial_write("update: installed files=");
     serial_write_dec((uint64_t)files);
     serial_write("\n");

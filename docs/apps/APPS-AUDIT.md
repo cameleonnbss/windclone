@@ -934,3 +934,37 @@ libellés internes français (titre, panneau de navigation) ; le bouton `Open`
 du toast n'est cliqué par le scénario que pour la Calculatrice et la Mise à
 jour Windows ; la notification de mise à jour est simulée par la vraie
 recherche en ligne vers un serveur local, sans téléchargement ni redémarrage.
+
+## 0.1.746 — Anglais complet et mise à jour Windows réelle (issue #188)
+
+- **Paramètres en anglais** : tout le corps des pages passe par `tr()` quand
+  `lang=en` (titres, sections, descriptions, boutons, états), y compris la
+  page À propos (HTML anglais rendu quand `lang=en`), la page Mise à jour
+  (`Check for updates`, `Download update`, `Restart to update`, résultat
+  traduit via `upd_result_show()`), Stockage, Son, Réseau, Comptes,
+  Confidentialité et Applications. Les valeurs internes testées et journalisées
+  restent françaises.
+- **Explorateur** : titre `File Explorer`, colonnes, barre d'état, panneau
+  latéral, ruban, menus, dialogues et propriétés en anglais ; chemins affichés
+  localisés (`C:\\Users\\...`). Noms canoniques et journaux inchangés.
+- **Mise à jour réelle** : `mkupdate.py` ajoute
+  `windows/windclone-update.txt` ; le paquet préparé est téléchargé, vérifié
+  (SHA-256 en-tête + fichier détaché), installé au redémarrage par
+  `update_boot()` : copie réelle des fichiers de l'archive dans le stockage
+  persistant (`windows/...`, `etc/motd`, `etc/version`, `docs/...`), journal
+  horodaté `/var/log/update.log`, `update: journal=/var/log/update.log
+  bytes=N`, `update: applied version=<version> reboot=done`, suppression du
+  paquet et version d'exécution basculée (`version: runtime <version>`).
+- **Scénario QEMU `lang-en`** étendu : téléchargement du vrai paquet servi par
+  `mkupdate.py`, préparation, clic sur **Restart to update**, reset réel,
+  second démarrage sur le même disque, assertions sur `update: installed
+  /windows/windclone-update.txt`, `/etc/motd`, `update: journal=...`,
+  `update: applied version=...`, page Mise à jour et page À propos en 0.1.747,
+  captures Explorer `C:/windows` et `C:/var/log`. Captures réelles regardées :
+  `captures/lang-en-maj-prete.png`, `captures/lang-en-maj-installee.png`,
+  `captures/lang-en-apropos.png`, `captures/lang-en-explorateur-windows.png`,
+  `captures/lang-en-journal.png` et les captures `lang-en-*.png` mises à jour.
+- **Limites** : stockage persistant plat (pas de partition NTFS réelle), pas de
+  rollback automatique après application, noms canoniques internes français
+  conservés pour les tests et journaux.
+
