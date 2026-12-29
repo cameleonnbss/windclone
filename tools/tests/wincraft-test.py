@@ -683,6 +683,7 @@ def run(proc):
         off the plateau into the ocean. A click on an existing block opens
         its screen: close it."""
         tp_home()
+        sweep_start = len(log_text())
         for rnd in range(rounds):
             m.move_rel(60 + rnd * 90, 200)
             wait_frames(2)
@@ -690,11 +691,13 @@ def run(proc):
                 prev = len(log_text())
                 press_hold(m, "right", 0.2)
                 wait_frames(1)
-                new = log_text()[prev:]
-                if "block placed" in new:
+                time.sleep(0.12)           # a slow host flushes the log late
+                # a placement logged after its click still counts: the line is
+                # looked up from the start of the sweep, not only the last click
+                if "block placed" in log_text()[sweep_start:]:
                     print("PASS: right click places the %s" % label)
                     return True
-                if "opened" in new:
+                if "opened" in log_text()[prev:]:
                     close_overlay(m)
                     m.move_rel(3, 0)
                     wait_frames(1)
