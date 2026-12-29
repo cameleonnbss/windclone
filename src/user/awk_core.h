@@ -22,17 +22,21 @@
 #include "utools.h"
 #include "uregex.h"
 
-#define AW_STR      256
-#define AW_KEY      128
-#define AW_LINE     768
-#define AW_TOKS     768
-#define AW_NODES    768
-#define AW_STMTS    384
-#define AW_RULES    64
-#define AW_VARS     96
+#define AW_STR      2048
+#define AW_KEY      256
+#define AW_LINE     2048
+#define AW_TOKS     1024
+#define AW_NODES    1024
+#define AW_STMTS    640
+#define AW_RULES    128
+#define AW_VARS     160
 #define AW_ARRAYS   16
-#define AW_ARR_MAX  64
-#define AW_FIELDS   48
+#define AW_ARR_MAX  128
+#define AW_FIELDS   128
+#define AW_FUNCS    16
+#define AW_PARAMS   8
+#define AW_CALL_DEPTH 16
+#define AW_FNAME    32
 #define AW_LONG_MAX 999999999999999999L
 
 /* Token kinds.  Operator and keyword tokens double as AST operators. */
@@ -40,12 +44,13 @@ enum aw_tok_kind {
     T_EOF = 0, T_NL, T_SEMI, T_NUM, T_STR, T_IDENT, T_REGEX,
     T_LBRACE, T_RBRACE, T_LPAREN, T_RPAREN, T_LBRACKET, T_RBRACKET,
     T_COMMA, T_DOLLAR, T_QUESTION, T_COLON,
-    T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT,
+    T_PLUS, T_MINUS, T_STAR, T_SLASH, T_PERCENT, T_POW,
     T_ASSIGN, T_PLUSEQ, T_MINUSEQ, T_STAREQ, T_SLASHEQ, T_MODEQ,
     T_EQ, T_NE, T_LT, T_LE, T_GT, T_GE, T_AND, T_OR, T_NOT,
     T_MATCH, T_NMATCH, T_INC, T_DEC,
     T_BEGIN, T_END, T_IF, T_ELSE, T_WHILE, T_FOR, T_IN,
-    T_BREAK, T_CONTINUE, T_NEXT, T_EXIT, T_PRINT, T_PRINTF, T_DELETE
+    T_BREAK, T_CONTINUE, T_NEXT, T_EXIT, T_PRINT, T_PRINTF, T_DELETE,
+    T_FUNCTION, T_RETURN
 };
 
 /* AST node kinds. */
@@ -57,7 +62,8 @@ enum aw_node_kind {
 /* Statement kinds. */
 enum aw_stmt_kind {
     SK_EXPR = 0, SK_PRINT, SK_PRINTF, SK_IF, SK_WHILE, SK_FOR, SK_FORIN,
-    SK_BLOCK, SK_BREAK, SK_CONTINUE, SK_NEXT, SK_EXIT, SK_DELETE
+    SK_BLOCK, SK_BREAK, SK_CONTINUE, SK_NEXT, SK_EXIT, SK_DELETE,
+    SK_RETURN
 };
 
 /* Rule kinds. */
@@ -110,6 +116,14 @@ struct aw_arr {
     unsigned char used;
 };
 
+struct aw_func {
+    char name[AW_FNAME];
+    char params[AW_PARAMS][32];
+    int nparams;
+    int body;
+    unsigned char used;
+};
+
 struct aw_engine {
     int ntok, pos;
     int nnode, nstmt, nrules;
@@ -122,6 +136,14 @@ struct aw_engine {
     char rec[AW_LINE];
     char fields[AW_FIELDS][AW_STR];
     int nf;
+    struct aw_func funcs[AW_FUNCS];
+    char ret_val[AW_STR];
+    int call_depth;
+    char call_saved[AW_CALL_DEPTH][AW_PARAMS][AW_STR];
+    char call_args[AW_CALL_DEPTH][AW_PARAMS][AW_STR];
+    unsigned char call_used[AW_CALL_DEPTH][AW_PARAMS];
+    int skip_record;
+    int parsing_func;
     char err[128];
     int exiting;
     int exit_code;
@@ -374,6 +396,13 @@ static inline void aw_var_set_raw(struct aw_engine *e, const char *name,
     aw_copy(v->val, (int)sizeof v->val, val);
 }
 
+static inline void aw_var_unset(struct aw_engine *e, const char *name)
+{
+    struct aw_var *v = aw_var_find(e, name);
+    if (v != NULL)
+        v->used = 0;
+}
+
 static inline void aw_var_set_num_raw(struct aw_engine *e, const char *name,
                                       long num)
 {
@@ -568,6 +597,43 @@ static inline int aw_split_spans(const struct aw_engine *e, const char *s,
         }
         return count;
     }
+    if (fs[1] != '\0') {
+        /* Multi-character FS is an ERE (gawk behaviour); zero-length
+         * matches never split a field. */
+        char bre[UR_PAT_MAX * 2];
+        ur_ere_to_bre(fs, bre, (int)sizeof bre);
+        int pos = 0, from = 0;
+        for (;;) {
+            int ms = 0, me = 0;
+            if (from > len || !ur_bre_search(s, bre, 0, from, &ms, &me))
+                break;
+            if (me <= ms) {
+                if (ms >= len)
+                    break;
+                int cp, cl = 1;
+                if (u8) {
+                    cl = lu_decode(s + ms, &cp);
+                    if (ms + cl > len)
+                        cl = len - ms;
+                }
+                from = ms + cl;
+                continue;
+            }
+            if (count < max) {
+                sp[count].start = pos;
+                sp[count].len = ms - pos;
+                count++;
+            }
+            pos = me;
+            from = me;
+        }
+        if (count < max) {
+            sp[count].start = pos;
+            sp[count].len = len - pos;
+            count++;
+        }
+        return count;
+    }
     int delim, dl = 1;
     if (u8)
         dl = lu_decode(fs, &delim);
@@ -738,6 +804,8 @@ static inline int aw_keyword(const char *s)
     if (aw_streq(s, "print")) return T_PRINT;
     if (aw_streq(s, "printf")) return T_PRINTF;
     if (aw_streq(s, "delete")) return T_DELETE;
+    if (aw_streq(s, "function") || aw_streq(s, "func")) return T_FUNCTION;
+    if (aw_streq(s, "return")) return T_RETURN;
     return 0;
 }
 
@@ -955,6 +1023,10 @@ static inline int aw_tokenize(struct aw_engine *e, const char *s)
             if (aw_push_tok(e, T_MINUSEQ, NULL, 0) < 0) return -1;
             i += 2; regex_ok = 1; continue;
         }
+        if (c == '*' && s[i + 1] == '*') {
+            if (aw_push_tok(e, T_POW, NULL, 0) < 0) return -1;
+            i += 2; regex_ok = 1; continue;
+        }
         if (c == '*' && s[i + 1] == '=') {
             if (aw_push_tok(e, T_STAREQ, NULL, 0) < 0) return -1;
             i += 2; regex_ok = 1; continue;
@@ -985,6 +1057,7 @@ static inline int aw_tokenize(struct aw_engine *e, const char *s)
             case '*': kind = T_STAR; break;
             case '/': kind = T_SLASH; break;
             case '%': kind = T_PERCENT; break;
+            case '^': kind = T_POW; break;
             case '=': kind = T_ASSIGN; break;
             case ';': kind = T_SEMI; break;
             default: break;
@@ -1260,16 +1333,31 @@ static inline int aw_parse_unary(struct aw_engine *e)
     return aw_parse_postfix(e);
 }
 
-static inline int aw_parse_mul(struct aw_engine *e)
+static inline int aw_parse_pow(struct aw_engine *e)
 {
     int left = aw_parse_unary(e);
+    if (left < 0)
+        return -1;
+    if (aw_cur(e) == T_POW) {
+        aw_advance(e);
+        int right = aw_parse_pow(e);
+        if (right < 0)
+            return -1;
+        return aw_bin_node(e, T_POW, left, right);
+    }
+    return left;
+}
+
+static inline int aw_parse_mul(struct aw_engine *e)
+{
+    int left = aw_parse_pow(e);
     if (left < 0)
         return -1;
     while (aw_cur(e) == T_STAR || aw_cur(e) == T_SLASH ||
            aw_cur(e) == T_PERCENT) {
         int op = aw_cur(e);
         aw_advance(e);
-        int right = aw_parse_unary(e);
+        int right = aw_parse_pow(e);
         if (right < 0)
             return -1;
         left = aw_bin_node(e, op, left, right);
@@ -1671,6 +1759,23 @@ static inline int aw_parse_stmt(struct aw_engine *e)
         return s;
     }
 
+    if (kind == T_RETURN) {
+        if (!e->parsing_func)
+            return aw_errcpy(e, "return outside function");
+        aw_advance(e);
+        int ex = -1;
+        if (aw_starts_expr(aw_cur(e))) {
+            ex = aw_parse_expr(e);
+            if (ex < 0)
+                return -1;
+        }
+        int s = aw_new_stmt(e, SK_RETURN);
+        if (s < 0)
+            return -1;
+        e->stmts[s].a = ex;
+        return s;
+    }
+
     if (kind == T_EXIT) {
         aw_advance(e);
         int code = -1;
@@ -1782,6 +1887,52 @@ static inline int aw_parse_rules(struct aw_engine *e)
         aw_skip_seps(e);
         if (aw_cur(e) == T_EOF)
             break;
+        if (aw_cur(e) == T_FUNCTION) {
+            aw_advance(e);
+            if (aw_cur(e) != T_IDENT)
+                return aw_errcpy(e, "expected function name");
+            char fname[AW_FNAME];
+            aw_copy(fname, (int)sizeof fname, e->toks[e->pos].text);
+            aw_advance(e);
+            if (aw_expect(e, T_LPAREN, "expected '(' after function name") < 0)
+                return -1;
+            struct aw_func *nf = NULL;
+            for (int fi = 0; fi < AW_FUNCS; fi++) {
+                if (!e->funcs[fi].used) {
+                    nf = &e->funcs[fi];
+                    break;
+                }
+            }
+            if (nf == NULL)
+                return aw_errcpy(e, "too many functions");
+            nf->used = 1;
+            aw_copy(nf->name, AW_FNAME, fname);
+            nf->nparams = 0;
+            nf->body = -1;
+            while (aw_cur(e) != T_RPAREN) {
+                if (aw_cur(e) != T_IDENT)
+                    return aw_errcpy(e, "expected parameter name");
+                if (nf->nparams >= AW_PARAMS)
+                    return aw_errcpy(e, "too many function parameters");
+                aw_copy(nf->params[nf->nparams], 32, e->toks[e->pos].text);
+                nf->nparams++;
+                aw_advance(e);
+                if (aw_cur(e) == T_COMMA) {
+                    aw_advance(e);
+                    continue;
+                }
+                if (aw_cur(e) != T_RPAREN)
+                    return aw_errcpy(e, "expected ',' or ')' in parameter list");
+            }
+            aw_advance(e);
+            aw_skip_nl(e);
+            e->parsing_func = 1;
+            nf->body = aw_parse_block(e);
+            e->parsing_func = 0;
+            if (nf->body < 0)
+                return -1;
+            continue;
+        }
         if (e->nrules >= AW_RULES)
             return aw_errcpy(e, "too many rules");
         int kind = RK_NORMAL, pat = -1, action = -1;
@@ -2362,7 +2513,55 @@ static inline int aw_eval_call(struct aw_engine *e, struct aw_node *n,
         aw_val_set(out, buf);
         return 0;
     }
-    return aw_errcpy(e, "unknown function (user functions are not supported)");
+    for (int fi = 0; fi < AW_FUNCS; fi++) {
+        struct aw_func *f = &e->funcs[fi];
+        if (!f->used || !aw_streq(f->name, fn))
+            continue;
+        if (e->call_depth >= AW_CALL_DEPTH)
+            return aw_errcpy(e, "function recursion too deep");
+        int d = e->call_depth;
+        /* Evaluate arguments in the caller's environment before binding. */
+        for (int i = 0; i < f->nparams; i++) {
+            struct aw_val av;
+            if (aw_arg_get(e, args, i, &av) < 0)
+                return -1;
+            aw_copy(e->call_args[d][i], AW_STR, av.s);
+        }
+        /* Save the caller's variables that have the parameter names. */
+        for (int i = 0; i < f->nparams; i++) {
+            struct aw_var *old = aw_var_find(e, f->params[i]);
+            e->call_used[d][i] = old != NULL ? 1 : 0;
+            if (old != NULL)
+                aw_copy(e->call_saved[d][i], AW_STR, old->val);
+            else
+                e->call_saved[d][i][0] = '\0';
+        }
+        e->call_depth = d + 1;
+        for (int i = 0; i < f->nparams; i++)
+            aw_var_set_raw(e, f->params[i], e->call_args[d][i]);
+        e->ret_val[0] = '\0';
+        int r = aw_exec_stmt(e, f->body);
+        for (int i = 0; i < f->nparams; i++) {
+            if (e->call_used[d][i])
+                aw_var_set_raw(e, f->params[i], e->call_saved[d][i]);
+            else
+                aw_var_unset(e, f->params[i]);
+        }
+        e->call_depth = d;
+        if (r < 0)
+            return -1;
+        if (r == 3)
+            e->skip_record = 1;
+        if (r == 4)
+            e->exiting = 1;
+        if (r == 5) {
+            aw_val_set(out, e->ret_val);
+            return 0;
+        }
+        out->s[0] = '\0';
+        return 0;
+    }
+    return aw_errcpy(e, "unknown function");
 }
 
 static inline int aw_eval(struct aw_engine *e, int node, struct aw_val *out)
@@ -2467,12 +2666,28 @@ static inline int aw_eval(struct aw_engine *e, int node, struct aw_val *out)
         if (aw_eval(e, n->a, &a) < 0 || aw_eval(e, n->b, &b) < 0)
             return -1;
         if (op == T_PLUS || op == T_MINUS || op == T_STAR ||
-            op == T_SLASH || op == T_PERCENT) {
+            op == T_SLASH || op == T_PERCENT || op == T_POW) {
             long x = aw_num_prefix(a.s), y = aw_num_prefix(b.s), r = 0;
             if (op == T_PLUS) r = x + y;
             else if (op == T_MINUS) r = x - y;
             else if (op == T_STAR) r = x * y;
-            else if (op == T_SLASH) {
+            else if (op == T_POW) {
+                if (y < 0) {
+                    r = (x == 1) ? 1 : (x == -1) ? ((y & 1) ? -1 : 1) : 0;
+                } else {
+                    r = 1;
+                    long base = x, exp = y;
+                    while (exp > 0 && r < AW_LONG_MAX / 2) {
+                        if (exp & 1)
+                            r *= base;
+                        exp >>= 1;
+                        if (exp > 0)
+                            base *= base;
+                    }
+                    if (exp > 0)
+                        r = AW_LONG_MAX;
+                }
+            } else if (op == T_SLASH) {
                 if (y == 0)
                     return aw_errcpy(e, "division by zero");
                 r = x / y;
@@ -2601,6 +2816,10 @@ static inline int aw_exec_list(struct aw_engine *e, int first)
         int r = aw_exec_stmt(e, si);
         if (r != 0)
             return r;
+        if (e->skip_record)
+            return 3;
+        if (e->exiting)
+            return 4;
         si = e->stmts[si].next;
     }
     return 0;
@@ -2757,6 +2976,17 @@ static inline int aw_exec_stmt(struct aw_engine *e, int stmt)
         return 2;
     case SK_NEXT:
         return 3;
+    case SK_RETURN: {
+        if (s->a >= 0) {
+            struct aw_val v;
+            if (aw_eval(e, s->a, &v) < 0)
+                return -1;
+            aw_copy(e->ret_val, AW_STR, v.s);
+        } else {
+            e->ret_val[0] = '\0';
+        }
+        return 5;
+    }
     case SK_EXIT: {
         long code = 0;
         if (s->a >= 0) {
@@ -2831,6 +3061,12 @@ static inline int aw_parse(struct aw_engine *e, const char *src)
     e->err[0] = '\0';
     e->exiting = 0;
     e->exit_code = 0;
+    e->call_depth = 0;
+    e->skip_record = 0;
+    e->parsing_func = 0;
+    e->ret_val[0] = '\0';
+    for (int fi = 0; fi < AW_FUNCS; fi++)
+        e->funcs[fi].used = 0;
     if (aw_tokenize(e, src) < 0)
         return -1;
     return aw_parse_rules(e);
@@ -2850,10 +3086,10 @@ static inline int aw_run_begin(struct aw_engine *e)
         int r = aw_exec_stmt(e, e->rules[i].action);
         if (r < 0)
             return -1;
-        if (r == 4) {
+        if (r == 4)
             e->exiting = 1;
+        if (e->exiting)
             break;
-        }
     }
     return 0;
 }
@@ -2870,6 +3106,7 @@ static inline int aw_run_record(struct aw_engine *e, const char *line,
     aw_var_set_num_raw(e, "NR", aw_num_prefix(aw_var_get(e, "NR")) + 1);
     aw_copy(e->rec, AW_LINE, line);
     aw_split_record(e);
+    e->skip_record = 0;
     for (int i = 0; i < e->nrules; i++) {
         struct aw_rule *rule = &e->rules[i];
         if (rule->kind != RK_NORMAL)
@@ -2902,12 +3139,14 @@ static inline int aw_run_record(struct aw_engine *e, const char *line,
                                   : aw_print_record(e);
         if (r < 0)
             return -1;
-        if (r == 3)
+        if (r == 3 || e->skip_record)
             break;               /* next record */
         if (r == 4) {
             e->exiting = 1;
             break;
         }
+        if (e->exiting)
+            break;
     }
     return 0;
 }
@@ -2921,6 +3160,8 @@ static inline int aw_run_end(struct aw_engine *e)
         if (r < 0)
             return -1;
         if (r == 4)
+            e->exiting = 1;
+        if (e->exiting)
             break;
     }
     return 0;

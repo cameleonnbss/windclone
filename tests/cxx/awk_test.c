@@ -363,7 +363,77 @@ int main(void)
                 "BEGIN { print (\"cote\" == \"c\xC3\xB4t\xC3\xA9\") }",
                 NULL, "0\n", "fr-equality-stays-exact");
 
+    /* 0.1.723: raised limits, regex/multi-char FS, power, user functions. */
+    run_awk("BEGIN { FS=\"::\" } { print NF, $2 }", "a::b::c\n", "3 b\n", 0,
+            "fs-multichar");
+    run_awk("BEGIN { FS=\"[,;]+\" } { for (i=1; i<=NF; i++) print i, $i }",
+            "a1,b;c\n", "1 a1\n2 b\n3 c\n", 0, "fs-regex-class");
+    run_awk("BEGIN { FS=\"[ ]+\" } { print NF, $2 }", "x   y  z\n",
+            "3 y\n", 0, "fs-regex-space");
+    run_awk("BEGIN { n=split(\"p::q::r\", a, \"::\"); print n, a[3] }", NULL,
+            "3 r\n", 0, "split-multichar");
+    run_awk("BEGIN { print 2^10, 2**3, 2^3^2, 5^0, (-1)^3 }", NULL,
+            "1024 8 512 1 -1\n", 0, "power");
+    run_awk("function fact(n) { if (n <= 1) return 1; return n * fact(n - 1) }"
+            " BEGIN { print fact(6) }", NULL, "720\n", 0, "function-recursion");
+    run_awk("function fib(n) { if (n < 2) return n; return fib(n-1) + fib(n-2) }"
+            " BEGIN { print fib(10) }", NULL, "55\n", 0, "function-fib");
+    run_awk("function add(a, b, tmp) { tmp = a + b; return tmp }"
+            " BEGIN { tmp = 99; print add(2, 3), tmp }", NULL, "5 99\n", 0,
+            "function-local-param");
+    run_awk("BEGIN { print twice(21) } function twice(x) { return x * 2 }",
+            NULL, "42\n", 0, "function-defined-after-use");
+    run_awk("function inner(x) { return x + 1 }"
+            " function outer(x) { return inner(x) * 2 }"
+            " BEGIN { print outer(4) }", NULL, "10\n", 0, "function-nested");
+    run_awk("function noret(x) { x = 5 } BEGIN { print \"[\" noret(1) \"]\" }",
+            NULL, "[]\n", 0, "function-no-return");
+    run_awk("function skip() { next } { if ($0 == \"y\") skip(); print $0 }",
+            "x\ny\nz\n", "x\nz\n", 0, "function-next");
+    run_awk("function bail() { exit 3 } { bail(); print $0 } END { print \"end\" }",
+            "a\nb\n", "end\n", 3, "function-exit");
+    run_awk("{ $4 = \"d\"; print NF, $0; NF = 2; print NF, $0 }", "a b\n",
+            "4 a b  d\n2 a b\n", 0, "field-assign-grow-nf");
+    run_awk("{ $0 = \"x y z\"; print NF, $2 }", "a:b\n", "3 y\n", 0,
+            "field-assign-zero");
+    run_awk("BEGIN { for (i=1; i<=120; i++) a[i] = i;"
+            " delete a[60]; n=0; for (k in a) n++; print n, a[120] }",
+            NULL, "119 120\n", 0, "array-120-delete");
+    {
+        static char big[1602];
+        for (int i = 0; i < 1600; i++)
+            big[i] = 'a';
+        big[1600] = '\n';
+        big[1601] = '\0';
+        run_awk("{ print length($0), substr($0, 1598, 3) }", big,
+                "1600 aaa\n", 0, "long-line-1600");
+    }
+    {
+        static char many[1024];
+        int o = 0;
+        for (int i = 1; i <= 120; i++) {
+            char num[8];
+            int nl = 0, v = i;
+            while (v > 0) { num[nl++] = (char)('0' + v % 10); v /= 10; }
+            while (nl > 0)
+                many[o++] = num[--nl];
+            many[o++] = ' ';
+        }
+        many[o - 1] = '\n';
+        many[o] = '\0';
+        run_awk("{ print NF, $120, $1 }", many, "120 120 1\n", 0,
+                "fields-120");
+    }
+    run_awk("BEGIN { s=\"\"; for (i=1; i<=400; i++) s = s \"x\"; print length(s) }",
+            NULL, "400\n", 0, "string-400");
+
     /* Error paths: syntax errors and runtime errors must fail cleanly. */
+    check_fail("BEGIN { return 1 }", NULL, "return-outside-function");
+    check_fail("function f(n) { return f(n+1) } BEGIN { f(1) }", NULL,
+               "function-recursion-limit");
+    check_fail("function f(a,b,c,d,e,g,h,i,j) { return a } BEGIN { f(1) }",
+               NULL, "function-too-many-params");
+
     check_fail("BEGIN { print \"unterminated }", NULL, "parse-unterminated");
     check_fail("BEGIN { x = 1 / 0 }", NULL, "divide-by-zero");
     check_fail("BEGIN { print nosuchfunc(1) }", NULL, "unknown-function");

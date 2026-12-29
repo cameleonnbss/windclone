@@ -127,6 +127,18 @@ run awk_sum '0' '12345' "$AWK" 'BEGIN { printf "%s", "12345" }'
 run awk_gsub '0' 'halla warld' "$AWK" '{ gsub(/o/, "a"); gsub(/e/, "a"); print }' "$TMP/a4"
 run awk_toupper '0' 'ALPHA BETA GAMMA DELTA ' "$AWK" '{ printf "%s ", toupper($0) }' "$TMP/a5"
 
+# ---- awk 0.1.723 : champs multi-caracteres, fonctions, puissance ----
+printf 'a::b::c\n' > "$TMP/a6"
+printf 'a1,b;c\n' > "$TMP/a7"
+printf 'a\tb\tc\n' > "$TMP/a8"
+printf 'x\ny\nz\n' > "$TMP/a9"
+run awk_fs_multichar '0' '3 b' "$AWK" -F'::' '{ print NF, $2 }' "$TMP/a6"
+run awk_fs_regex '0' '1=a1 2=b 3=c ' "$AWK" -F'[,;]+' '{ for (i=1; i<=NF; i++) printf "%d=%s ", i, $i }' "$TMP/a7"
+run awk_fs_tab '0' 'b' "$AWK" -F'\t' '{ print $2 }' "$TMP/a8"
+run awk_function '0' '720 5 99' "$AWK" 'function fact(n) { if (n<=1) return 1; return n*fact(n-1) } function add(a,b,tmp){tmp=a+b; return tmp} BEGIN { tmp=99; print fact(6), add(2,3), tmp }'
+run awk_power '0' '1024 8' "$AWK" 'BEGIN { print 2^10, 2**3 }'
+run awk_func_next '0' 'x|z|' "$AWK" 'function skip(){next} { if ($0=="y") skip(); printf "%s|", $0 }' "$TMP/a9"
+
 # ---- locales in sed/grep/awk (0.1.668) ----
 # LC_ALL=fr_FR.UTF-8/en_US.UTF-8 selects UTF-8 mode; LC_ALL=C keeps the
 # legacy byte behaviour.

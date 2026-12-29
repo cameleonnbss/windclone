@@ -482,13 +482,21 @@ New Unix tools added by the Unix base:
   awk '/^#/ { next } NF { count[$1]++ } END { for (w in count) print w, count[w] }' FILE
   ```
 
+  Since 0.1.723 it also has user-defined `function name(a, b, ...) { ... }`
+  with `return`, recursion (depth 16), local extra parameters and calls
+  before or after the definition; `next` and `exit` inside a function stop
+  the record or run END as usual; `^`/`**` integer power (right-associative);
+  a multi-character `FS` is an ERE (`-F'[,;]+'`, `-F'::'`), `-F` decodes
+  `\t`/`\n`/`\r`/`\\` escapes, and field/`NF` assignment rebuilds `$0`.
+  Raised limits: lines and values up to 2047 bytes, 128 fields, 128 entries
+  per array, 16 arrays, 160 variables, 1024 body tokens/nodes, programs up to
+  8192 bytes.
+
   Honest limits: values are 64-bit signed integers and strings (no floating
   point — userland is built without SSE/x87); integers only in source, no
-  decimal literals; lines up to 767 bytes, strings/values up to 255 bytes,
-  48 fields, 48 entries per array, 16 arrays, 96 variables, programs up to
-  6144 bytes; single-character `FS` (or the default whitespace split) rather
-  than a regex `FS`; no user-defined `function`, no `do`/`while`, no
-  `getline`, no `printf` output redirection and no `%f`/`%e` conversion.
+  decimal literals; arrays cannot be passed to user functions; no `do`/`while`,
+  no `getline`, no `printf` output redirection, no `%f`/`%e` conversion and no
+  array in `length()`.
   Locales (0.1.668, issue #113): `LC_ALL` > `LC_CTYPE` > `LANG` as for
   `grep`/`sed`; `C`/`POSIX` keep the legacy byte semantics (length/substr/
   index in bytes, ASCII `FS`, byte comparison). `en_US.UTF-8`/`fr_FR.UTF-8`
@@ -502,10 +510,11 @@ New Unix tools added by the Unix base:
   accents ignored at the primary level with `œ`/`æ` expanded, accents then
   case as tie-breakers), while `==` stays byte-exact; `en_US.UTF-8` uses code
   point/byte order. Limits: no full Unicode tables, no locale collation
-  outside fr_FR, `FS` with more than one character is not a regex.
-  The host test `tests/cxx/awk_test.c` (run by `make test-cxx`) covers 69
-  cases of the same engine (including range patterns since 0.1.595 and
-  locale cases since 0.1.668).
+  outside fr_FR. A multi-character `FS` is matched as a UTF-8 ERE; empty regex
+  matches never split a field.
+  The host test `tests/cxx/awk_test.c` (run by `make test-cxx`) covers 91
+  cases of the same engine (including range patterns since 0.1.595, locale
+  cases since 0.1.668 and functions/FS regex/raised limits since 0.1.723).
   Fix found by the E2E run: the kernel now releases a pipe slot when its last
   read/write descriptor closes (`src/kernel/fs/fds.c`), so a long script
   can chain more than 16 pipelines (`PIPE_MAX`); `tests/host/text_tests.sh`
@@ -514,9 +523,9 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 108 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 114 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
-  with alternation and anchors, awk fields/`-F`/BEGIN-END/patterns/ranges/
+  with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared

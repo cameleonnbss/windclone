@@ -863,3 +863,12 @@ Aucun code tiers nouveau. `src/user/sed.c` et les cas ajoutes a
 `-i[SUFFIX]`, flux sans plafond memoire, lignes jusqu'a 8191 octets, `s///N`,
 echappements de remplacement, `//` reutilise, commandes `= l Q z F` et
 commentaires.
+
+## Base Unix : awk etendu (0.1.723)
+
+Aucun code tiers nouveau. `src/user/awk_core.h`, `src/user/awk.c`,
+`tests/cxx/awk_test.c` et `tests/host/text_tests.sh` sont ecrits pour ce depot
+(MIT) : fonctions utilisateur avec `return` et recursion, puissance entiere
+`^`/`**`, `FS` multi-caracteres en ERE, echappements de `-F`, limites elevees
+(lignes/valeurs 2047 octets, 128 champs, 128 entrees par tableau, 16 tableaux,
+160 variables, 1024 jetons/noeuds, programme 8192 octets).

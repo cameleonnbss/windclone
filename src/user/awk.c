@@ -13,7 +13,7 @@
 #include "awk_core.h"
 #include "locale_user.h"
 
-#define AWK_PROG_MAX 6144
+#define AWK_PROG_MAX 8192
 #define AWK_MAX_ASSIGN 16
 
 static struct aw_engine g_awk;
@@ -110,9 +110,16 @@ void _start(int argc, char **argv)
                 v = argv[++i];
             }
             int n = 0;
-            while (v[n] != '\0' && n < AW_STR - 1) {
-                fsval[n] = v[n];
-                n++;
+            for (int k = 0; v[k] != '\0' && n < AW_STR - 1; k++) {
+                char ch = v[k];
+                if (ch == '\\' && v[k + 1] != '\0') {
+                    char nx = v[k + 1];
+                    if (nx == 't') { ch = '\t'; k++; }
+                    else if (nx == 'n') { ch = '\n'; k++; }
+                    else if (nx == 'r') { ch = '\r'; k++; }
+                    else if (nx == '\\') { ch = '\\'; k++; }
+                }
+                fsval[n++] = ch;
             }
             fsval[n] = '\0';
             have_fs = 1;
