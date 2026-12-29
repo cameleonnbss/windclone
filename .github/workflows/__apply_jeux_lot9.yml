@@ -1,0 +1,28 @@
+name: __apply_jeux_lot9
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Merge main into freebuff/jeux-lot9
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          git fetch origin main freebuff/jeux-lot9
+          git checkout -B freebuff/jeux-lot9 origin/freebuff/jeux-lot9
+          git merge --no-commit --no-ff origin/main || true
+          git checkout --theirs Makefile tools/build/mkinitrd.sh
+          git checkout --theirs src/kernel/include/version.h
+          sed -i 's/#define WC_VERSION ".*"/#define WC_VERSION "0.1.782"/' src/kernel/include/version.h
+          git add -A
+          git commit -m "jeux : lot 9 - fusion de main (version 0.1.782)"
+          git push --force origin HEAD:refs/heads/freebuff/jeux-lot9
