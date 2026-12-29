@@ -1772,13 +1772,15 @@ haut).
   type 0 (utilisable) 308 KiB + 72 140 KiB, soit 70,45 MiB ; type 5
   (bootloader récupérable) ~12,6 MiB ; type 6 (exécutable + modules)
   69 096 + 53 980 + 315 280 KiB = 438 356 KiB (noyau + `initrd.tar` +
-  `install.img`) ; framebuffer 3 MiB. `pmm: frames=18266 free=18010` puis
-  `perf: memfree total_kb=73064 free_kb=58036` et `/proc/meminfo` :
-  `MemTotal=73064 kB MemFree=55856 kB MemUsed=17208 kB MemAvailable=61592 kB
-  MemFreeLow=51836 kB`. Le chiffre « 72 Mio de RAM utilisable » du lot
-  navigateur est donc réel : il vient de la carte Limine (512 Mio QEMU moins
-  le noyau, l'initrd et l'image d'installation chargés en modules), pas d'une
-  fuite ; `src/kernel/mm/pmm.c` affiche désormais cette carte au boot.
+  `install.img`) ; framebuffer 3 MiB. Sur l'ISO 0.1.770, `pmm: frames=16781
+  free=16525` puis `perf: memfree total_kb=67124 free_kb=52096` et
+  `/proc/meminfo` : `MemTotal=67124 kB MemFree=49916 kB MemUsed=17208 kB
+  MemAvailable=55652 kB MemFreeLow=45896 kB` (65,6 Mio : l'initrd a grossi
+  depuis avec les ressources freeware de main 0.1.769). Le chiffre « 72 Mio
+  de RAM utilisable » du lot navigateur est donc réel : il vient de la carte
+  Limine (512 Mio QEMU moins le noyau, l'initrd et l'image d'installation
+  chargés en modules), pas d'une fuite ; `src/kernel/mm/pmm.c` affiche
+  désormais cette carte au boot.
   Côté fuites : `rootfs/tmp/unixmem.sh` vérifie les compteurs, `mounts`,
   puis 20 fork/exec, `mmaptest` et 8 écritures/suppressions tmpfs avec
   `fork_delta=0 kB` et `mmap_churn_delta=0 kB` (tolérance 128 KiB et jusqu'à 4
