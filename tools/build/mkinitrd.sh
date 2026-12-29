@@ -34,6 +34,17 @@ if [ -f resources/games/freedoom1.wad ]; then
     mkdir -p "$STAGE/games"
     cp resources/games/freedoom1.wad "$STAGE/games/freedoom1.wad"
 fi
+# Free fonts read by the browser vector engine (resources/fonts/, see
+# docs/CREDITS.md): Selawik (sans), Crimson Text (serif regular/bold/italic)
+# and JetBrains Mono (mono).
+mkdir -p "$STAGE/usr/share/fonts/windclone"
+for f in selawk.ttf CrimsonText-Regular.ttf CrimsonText-Bold.ttf CrimsonText-Italic.ttf JetBrainsMono-Regular.ttf; do
+    if [ -f "resources/fonts/$f" ]; then
+        cp "resources/fonts/$f" "$STAGE/usr/share/fonts/windclone/$f"
+    else
+        echo "[mkinitrd] WARNING: resources/fonts/$f is missing" >&2
+    fi
+done
 for prog in js hello motd ls cat echo tick spin exit waiter bell reaper vanish whoami id su login orphan nest hold save keys note view copy fc find sort certutil where date time pkg browser unzip imgview vidplay vptest fault deep calc audiotest badptr hog udptest procinfo cpuhog mtworker mblock killme expr asmbench sh cp mv install rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill ln readlink stat chmod chown umask posixdemo sleep sigtest polltest mmaptest systest pietest texttest tlstest libtest interptest dltest vertest awk less vi tar gzip gunzip make crond crontab locale localedef df du mpy true false yes basename dirname realpath mktemp seq printf test [ uniq cut tr paste comm join split dd od diff timeout file xargs md5sum sha256sum sha1sum cal nohup top tb xxd readelf patch base64 base32 rev tac nl fold fmt strings cmp expand factor shuf free uptime printenv unlink clear usleep hexdump hd unexpand uuencode uudecode dos2unix unix2dos cksum crc32 truncate tsort pidof mount umount apt winget sha512sum pwd tty nproc hostname chgrp sync killall at atq atrm atd useradd userdel passwd sudo groups getent; do    if [ ! -f "build/$prog" ]; then
         echo "[mkinitrd] WARNING: build/$prog is missing, /bin/$prog will not exist" >&2
         continue

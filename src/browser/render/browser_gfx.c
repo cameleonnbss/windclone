@@ -6,9 +6,12 @@
  *
  * Pipeline: HTML -> a small DOM pool -> a CSS cascade (style blocks, inline
  * style, presentational attributes, a UA sheet) -> block/inline/table layout
- * -> a display list (rects, text, images, fields, video) -> pixels. Fonts are
- * Selawik and JetBrains Mono atlases (gfxfont.c, both SIL OFL 1.1). Images
- * are fetched through the kernel HTTP/TLS stack and decoded by jpeg.h/png.h.
+ * -> a display list (rects, text, images, fields, video) -> pixels. Page text
+ * uses the vector font engine (browser_fonts.inc): Selawik (sans), Crimson
+ * Text (serif regular/bold/italic) and JetBrains Mono (mono) read from the
+ * initrd, plus TTF/WOFF loaded for @font-face; the Selawik/JetBrains atlases
+ * in gfxfont.c stay as fallback and for the chrome. Images are fetched
+ * through the kernel HTTP/TLS stack and decoded by jpeg.h/png.h.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -295,6 +298,7 @@ static void gf_grad_fill(int x, int y, int w, int h, int r, uint32_t c1, uint32_
 }
 
 /* --- text ------------------------------------------------------------- */
+#include "browser_fonts.inc"
 static const struct gf_font *const gf_fonts[7] = {
     &gf_font10, &gf_font13, &gf_font17, &gf_font22, &gf_font28,
     &gf_mono11, &gf_mono13
@@ -350,6 +354,16 @@ static const struct gf_glyph *gf_glyph(const struct gf_font *f, unsigned cp)
 
 static int gf_text_w(const char *s, int len, int font, int bold)
 {
+    if (font >= 7) {
+        int w = 0, i = 0;
+        while (i < len) {
+            int used;
+            unsigned cp = gf_utf8_next(s + i, len - i, &used);
+            i += used > 0 ? used : 1;
+            w += gf_ttf_advance(font, cp, bold);
+        }
+        return w;
+    }
     const struct gf_font *f = gf_fonts[font];
     int w = 0, i = 0;
     while (i < len) {
@@ -367,11 +381,58 @@ static int gf_text_w(const char *s, int len, int font, int bold)
     return w;
 }
 
+static void gf_draw_text_ttf(int x, int y, const char *s, int len, int code,
+                             uint32_t color, int bold, int italic, int underline,
+                             int _alpha, int lsp)
+{
+    int ti = code - 7;
+    if (ti < 0 || ti >= gf_ftab_n || !gf_ftab[ti].used) return;
+    int family = gf_ftab[ti].family;
+    int px = gf_ftab[ti].px;
+    int asc = gf_ttf_ascent(code);
+    int embolden = bold && family != GF_FAM_SERIF;
+    int real_it = italic && family == GF_FAM_SERIF && !bold;
+    int shear_px = (italic && !real_it) ? px / 6 : 0;
+    if (italic && !real_it && shear_px < 1) shear_px = 1;
+    int pen = x, i = 0;
+    struct gf_tglyph gl;
+    while (i < len) {
+        int used;
+        unsigned cp = gf_utf8_next(s + i, len - i, &used);
+        i += used > 0 ? used : 1;
+        if (!gf_ttf_glyph(code, bold, italic, cp, &gl)) { pen += px / 2 + lsp; continue; }
+        for (int row = 0; row < gl.h; row++) {
+            int rel = asc + gl.oy + row;
+            int sh = (shear_px && rel > 0) ? (rel * shear_px) / px : 0;
+            const uint8_t *brow = gl.alpha + row * gl.w;
+            int gy = y + rel;
+            for (int col = 0; col < gl.w; col++) {
+                int a = brow[col];
+                if (!a) continue;
+                int gx = pen + gl.ox + col + sh;
+                int aa = _alpha >= 255 ? a : (a * _alpha) / 255;
+                gf_blend_px(gx, gy, color, aa);
+                if (embolden) gf_blend_px(gx + 1, gy, color, aa);
+            }
+        }
+        pen += gl.adv + lsp;
+    }
+    if (underline) {
+        int w = gf_text_w(s, len, code, bold) + lsp * len;
+        int uy = y + asc + 2;
+        for (int k = 0; k < w; k++) gf_blend_px(x + k, uy, color, _alpha);
+    }
+}
+
 static void gf_draw_text_a(int x, int y, const char *s, int len, int font,
                            uint32_t color, int bold, int italic, int underline, int _alpha,
                            int lsp)
 {
     if (g_dry) return;
+    if (font >= 7) {
+        gf_draw_text_ttf(x, y, s, len, font, color, bold, italic, underline, _alpha, lsp);
+        return;
+    }
     const struct gf_font *f = gf_fonts[font];
     int pen = x, i = 0;
     int t = (italic && f->px >= 13) ? (f->px / 6) : 0;
@@ -836,6 +897,48 @@ struct g_fontface {
 };
 static struct g_fontface g_fontfaces[GFONTFACE_MAX];
 static int g_fontfaces_n;
+
+static int g_fam_has(const char *s, int n, const char *lit)
+{
+    int ll = slen(lit);
+    if (ll <= 0 || ll > n) return 0;
+    for (int i = 0; i + ll <= n; i++)
+        if (gf_ci_eq_n(s + i, lit, ll)) return 1;
+    return 0;
+}
+
+/* Map a CSS font-family value (single name or comma list) to a family id:
+ * @font-face families first, then the three embedded faces and the usual
+ * web font names. Returns -1 when nothing matches. */
+static int g_fam_for_name(const char *s, int n)
+{
+    while (n > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '"' || s[0] == '\'')) { s++; n--; }
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '"' || s[n - 1] == '\'')) n--;
+    for (int k = 0; k < g_fontfaces_n && k < GF_DYN_MAX; k++) {
+        int fl = slen(g_fontfaces[k].family);
+        if (fl == n && fl > 0 && gf_ci_eq_n(s, g_fontfaces[k].family, n))
+            return GF_FAM_DYN + k;
+    }
+    if (g_fam_has(s, n, "mono") || g_fam_has(s, n, "courier") ||
+        g_fam_has(s, n, "consolas") || g_fam_has(s, n, "menlo") ||
+        g_fam_has(s, n, "code"))
+        return GF_FAM_MONO;
+    if (g_fam_has(s, n, "sans") || g_fam_has(s, n, "arial") ||
+        g_fam_has(s, n, "helvetica") || g_fam_has(s, n, "segoe") ||
+        g_fam_has(s, n, "selawik") || g_fam_has(s, n, "system-ui") ||
+        g_fam_has(s, n, "verdana") || g_fam_has(s, n, "tahoma") ||
+        g_fam_has(s, n, "roboto") || g_fam_has(s, n, "inter") ||
+        g_fam_has(s, n, "lato") || g_fam_has(s, n, "open sans") ||
+        g_fam_has(s, n, "noto sans"))
+        return GF_FAM_SANS;
+    if (g_fam_has(s, n, "serif") || g_fam_has(s, n, "times") ||
+        g_fam_has(s, n, "georgia") || g_fam_has(s, n, "garamond") ||
+        g_fam_has(s, n, "cambria") || g_fam_has(s, n, "palatino") ||
+        g_fam_has(s, n, "crimson") || g_fam_has(s, n, "merriweather") ||
+        g_fam_has(s, n, "lora") || g_fam_has(s, n, "playfair"))
+        return GF_FAM_SERIF;
+    return -1;
+}
 static int g_n_grid_placed, g_n_calc, g_n_dense;
 static int g_n_gcol, g_n_rowfit, g_n_gap_pct, g_n_vunits;
 static int g_n_tracks, g_n_autofit, g_n_text, g_n_aspect, g_n_bbox;
@@ -1311,6 +1414,7 @@ struct g_style {
     uint8_t text_indent_pct, owrap; /* text-indent in %, overflow-wrap break-word */
     int16_t min_h;
     uint8_t has_bg, has_border, bold, italic, underline, mono, align;
+    uint8_t family;     /* 0 sans, 1 serif, 2 mono, 3+ @font-face slot */
     uint8_t display, pre, list_none, ml_auto, mr_auto, over_hidden, upper;
     uint8_t text_valign; /* unused, keeps struct room */
     uint8_t box_sizing; /* 1 border-box (default), 0 content-box */
@@ -2616,12 +2720,11 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
             if (gf_ci_eq_n(v, "italic", 6) || gf_ci_eq_n(v, "oblique", 7)) st->italic = 1;
             else if (gf_ci_eq_n(v, "normal", 6)) st->italic = 0;
         } else if (seq(prop, "font-family")) {
-            if (gf_ci_eq_n(v, "monospace", 9) || seq_ci(v, "courier") || seq_ci(v, "consolas") ||
-                seq_ci(v, "menlo") || seq_ci(v, "mono") || seq_ci(v, "code"))
-                st->mono = 1;
-            else if (gf_ci_eq_n(v, "sans-serif", 10) || seq_ci(v, "segoe") ||
-                     seq_ci(v, "arial") || seq_ci(v, "helvetica") || seq_ci(v, "selawik"))
-                st->mono = 0;
+            int fam = g_fam_for_name(v, slen(v));
+            if (fam >= 0) {
+                st->family = (uint8_t)fam;
+                st->mono = (uint8_t)(fam == GF_FAM_MONO);
+            }
         } else if (seq(prop, "font")) {
             /* font shorthand: size is the first token that parses as a length. */
             const char *p = v;
@@ -2636,7 +2739,11 @@ static void g_apply_decl(struct g_style *st, const char *decl, int dlen)
                 tok[tl] = '\0';
                 if (tok[0] >= '0' && tok[0] <= '9') {
                     g_set_font_size(st, tok);
-                    if (seq_ci(v, "monospace") || seq_ci(v, "mono")) st->mono = 1;
+                    int fam = g_fam_for_name(v, slen(v));
+                    if (fam >= 0) {
+                        st->family = (uint8_t)fam;
+                        st->mono = (uint8_t)(fam == GF_FAM_MONO);
+                    }
                     break;
                 } else if (seq(tok, "bold")) st->bold = 1;
                 else if (seq(tok, "italic")) st->italic = 1;
@@ -3204,6 +3311,7 @@ static void g_style_inherit(struct g_style *st, const struct g_style *p)
     st->bold = p->bold;
     st->italic = p->italic;
     st->mono = p->mono;
+    st->family = p->family;
     st->align = p->align;
     st->pre = p->pre;
     st->vis_hidden = p->vis_hidden;
@@ -3281,10 +3389,10 @@ static void g_style_ua(int ni, struct g_style *st)
         st->bg = 0xfff8c5; st->has_bg = 1;
     } else if (gd_tag_is(ni, "code") || gd_tag_is(ni, "kbd") || gd_tag_is(ni, "samp") ||
                gd_tag_is(ni, "tt")) {
-        st->mono = 1; st->fpx = (int16_t)g_z(11);
+        st->mono = 1; st->family = GF_FAM_MONO; st->fpx = (int16_t)g_z(11);
         st->bg = 0xeff1f3; st->has_bg = 1;
     } else if (gd_tag_is(ni, "pre")) {
-        st->display = GD_BLOCK; st->mono = 1; st->fpx = (int16_t)g_z(13);
+        st->display = GD_BLOCK; st->mono = 1; st->family = GF_FAM_MONO; st->fpx = (int16_t)g_z(13);
         st->pre = 1; st->bg = 0xf6f8fa; st->has_bg = 1;
         st->mt = st->mb = (int16_t)g_z(8);
         st->pt = st->pb = (int16_t)g_z(8); st->pl = st->pr = (int16_t)g_z(10);
@@ -3405,7 +3513,10 @@ static void g_style_attrs(int ni, struct g_style *st)
             static const int sz[8] = {0, 10, 11, 13, 17, 20, 24, 28};
             st->fpx = (int16_t)g_z(sz[v[0] - '0']);
         }
-        if (gd_get_attr(ni, "face", v, sizeof v) && seq_ci(v, "mono")) st->mono = 1;
+        if (gd_get_attr(ni, "face", v, sizeof v)) {
+            int fam = g_fam_for_name(v, slen(v));
+            if (fam >= 0) { st->family = (uint8_t)fam; st->mono = (uint8_t)(fam == GF_FAM_MONO); }
+        }
     }
     if (gd_tag_is(ni, "input")) {
         if (gd_get_attr(ni, "type", v, sizeof v)) {
@@ -3692,13 +3803,18 @@ static int g_href_register(const char *href)
 
 static int g_style_font(const struct g_style *st)
 {
+    int fam = st->mono ? GF_FAM_MONO : (int)st->family;
+    int code = gf_ttf_code(fam, st->fpx);
+    if (code) return code;
     return gf_font_index(st->fpx, st->mono);
 }
 
 static int g_line_h(const struct g_style *st)
 {
     if (st->line_h > 0) return st->line_h;
-    return gf_fonts[g_style_font(st)]->line_h + 1;
+    int f = g_style_font(st);
+    if (f >= 7) return gf_ttf_line_h(f) + 1;
+    return gf_fonts[f]->line_h + 1;
 }
 
 static int g_bgimg_apply(int item_idx, int x, int y, int w, int h,
@@ -7152,9 +7268,9 @@ static void gfx_pump_css(void)
     }
 }
 
-/* Fetch one pending @font-face file and record its container format. The
- * glyphs stay with the built-in bitmap fonts; this proves the declaration is
- * reachable and the resource valid. */
+/* Fetch one pending @font-face file, record its container format and load
+ * TrueType/WOFF data into the vector font engine. OTF (CFF) and WOFF2
+ * (Brotli) stay on the built-in bitmap fonts as a fallback. */
 static void gfx_pump_fonts(void)
 {
     if (g_dry) return;
@@ -7177,6 +7293,7 @@ static void gfx_pump_fonts(void)
         g_fontfaces[i].state = 1;
         g_fontfaces[i].kind = (uint8_t)kind;
         g_fontfaces[i].bytes = fl;
+        int vec = gf_dyn_register(i, d, fl, kind);
         char lb[BR_URL_MAX + 48];
         int n = 0;
         const char *pre = "gfx: font ok ";
@@ -7190,8 +7307,10 @@ static void gfx_pump_fonts(void)
         while (m > 0 && n < (int)sizeof lb - 2) lb[n++] = num[--m];
         if (n < (int)sizeof lb - 2) lb[n++] = ' ';
         for (int k = 0; g_fontfaces[i].url[k] && n < (int)sizeof lb - 2; k++) lb[n++] = g_fontfaces[i].url[k];
-        lb[n++] = '\n';
+        const char *suf = vec ? " vector\n" : " bitmap\n";
+        while (*suf && n < (int)sizeof lb - 1) lb[n++] = *suf++;
         wc_write(STDOUT_FILENO, lb, (unsigned)n);
+        if (vec) { g_dirty = 1; render_screen(); }
         return;
     }
 }

@@ -884,3 +884,41 @@ persistants, formulaires POST, historique et favoris persistants dans
   `/photo.avif`) : les trois pages s'affichent avec leur titre et leur texte
   (captures `/tmp/pimg-svg.png`, `/tmp/pimg-avif.png`), l'apercu SVG 160x80 est
   decode, l'AVIF est sauvegarde (88 octets).
+
+## Polices libres vectorielles et @font-face (0.1.733)
+
+- Le texte des pages n'utilise plus une police bitmap unique : un moteur
+  TrueType entier (`src/browser/render/browser_fonts.inc`, point fixe 16.16
+  sans flottant) lit `cmap` (formats 4 et 12), `head`, `hhea`, `maxp`, `hmtx`,
+  `loca` et `glyf` (contours simples et composites), aplatit les courbes
+  quadratiques, remplit en winding non nul avec 4 sous-lignes verticales et
+  couverture horizontale exacte, et met en cache les glyphes (2 048 entrées,
+  ~7 Mio de bitmaps) dans une zone anonyme `mmap` de 16 Mio.
+- Trois familles libres sont embarquees dans l'initrd sous
+  `/usr/share/fonts/windclone/` par `tools/build/mkinitrd.sh` :
+  Selawik (`sans-serif`, regular, gras et italique synthetiques),
+  Crimson Text regular/bold/italic (`serif`, vrais gras et vrais italiques)
+  et JetBrains Mono (`monospace`). Licences dans `docs/CREDITS.md` et
+  `resources/fonts/CRIMSONTEXT-OFL.txt` (SIL OFL 1.1).
+- Correspondance CSS : `sans-serif`/`system-ui`/Arial/Helvetica/Segoe UI... ->
+  Selawik ; `serif`/Georgia/Times/Cambria... -> Crimson Text ;
+  `monospace`/Courier/Consolas/Menlo... -> JetBrains Mono ; les familles
+  declarees par `@font-face` sont reconnues en priorite (noms avant la
+  generique, comme libcss les conserve).
+- `@font-face` : `gfx_pump_fonts()` telecharge le fichier, reconnait TTF,
+  OTF, WOFF et WOFF2, puis `gf_dyn_register()` charge les TTF directement et
+  convertit les WOFF 1.0 en sfnt (tables zlib decompressees par
+  `inflate_bytes()`), avant de relancer le rendu. **OTF (CFF) et WOFF2
+  (Brotli) ne sont pas decodes** : la famille retombe sur la police bitmap
+  existante et le journal indique `bitmap` (`gfx: font ok woff ... vector`
+  quand le decodage reussit). Les faces integrees servent de repli si un
+  fichier est absent ou invalide (`browser: police illisible|invalide ...`).
+- Verification QEMU : page locale avec Selawik 17 px, Crimson Text 24 px
+  (gras + italique), JetBrains Mono 14 px, `@font-face` TTF (Selawik via
+  HTTP) et `@font-face` WOFF (JetBrains Mono converti) : chaque ligne a sa
+  police, `gfx: font ok ttf ... vector` et `gfx: font ok woff ... vector`
+  (capture `/tmp/pfonts.png`) ; Wikipedia fr « Windows 11 » s'affiche en
+  Crimson Text, `nodes=3536`, molette `delta=30 down scroll=180`, hauteur
+  13 318 px ; `tools/tests/edge-libcss.py` passe (styles, grilles, images et
+  `.mono` conserves) ; ELF navigateur : `dec` 61 862 110 octets (bss
+  59 297 728), soit encore ~4,7 Mio sous le plafond.

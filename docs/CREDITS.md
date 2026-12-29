@@ -265,9 +265,17 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
-| `resources/fonts/` | `selawk.ttf` (police d'interface), `DejaVuSansMono.ttf`, `JetBrainsMono-Regular.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1, licence DejaVu, EULA Microsoft — fichiers de licence à côté des polices |
+| `resources/fonts/` | `selawk.ttf` (police d'interface, sans), `CrimsonText-Regular.ttf`, `CrimsonText-Bold.ttf`, `CrimsonText-Italic.ttf` (serif), `JetBrainsMono-Regular.ttf` (mono), `DejaVuSansMono.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), Crimson Text (Sebastian Kosch / Google Fonts), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1 (`SELAWIK-LICENSE.txt`, `CRIMSONTEXT-OFL.txt`, `JETBRAINSMono-OFL.txt`, `MINECRAFT-FONT-OFL.txt`), licence DejaVu (`DEJAVU-LICENSE.txt`), EULA Microsoft |
 | `resources/icons/` | `windows/` (49 ICO du pack Windows), `free/` (3 icônes libres : Win11-icon-theme, Fluent UI System Icons) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
+
+Le moteur de rendu du navigateur embarque les polices libres dans l'initrd
+sous `/usr/share/fonts/windclone/` (`tools/build/mkinitrd.sh`) : Selawik pour
+`sans-serif`, Crimson Text (regular, bold, italic) pour `serif` et JetBrains
+Mono pour `monospace` ; les polices TTF/WOFF chargées par CSS `@font-face`
+sont décodées par le même moteur (`src/browser/render/browser_fonts.inc`).
+Crimson Text est distribué sous SIL Open Font License 1.1
+(`resources/fonts/CRIMSONTEXT-OFL.txt`).
 
 Les atlas de glyphes et les tableaux d'icônes du noyau sont générés depuis ces
 fichiers par `tools/assets/mkfont.py`, `mkmonofont.py`, `mkgfxfont.py`,

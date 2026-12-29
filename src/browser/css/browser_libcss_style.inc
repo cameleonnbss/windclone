@@ -373,22 +373,30 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     else if (ws == CSS_WHITE_SPACE_PRE_LINE) { st->ws_mode = 4; st->pre = 0; }
     else if (ws == CSS_WHITE_SPACE_NORMAL) { st->ws_mode = 0; st->pre = 0; }
 
-    /* font-family: only promote the monospace family to the bitmap mono font */
+    /* font-family: map generics and named families to the embedded faces
+     * (sans Selawik, serif Crimson Text, mono JetBrains Mono) and to
+     * @font-face families. INHERIT keeps the family copied from the parent. */
     lwc_string **fams = NULL;
     uint8_t ff = css_computed_font_family(cs, &fams);
-    if (ff == CSS_FONT_FAMILY_MONOSPACE) {
-        st->mono = 1;
-    } else {
+    if (ff != CSS_FONT_FAMILY_INHERIT) {
+        /* libcss keeps only the names declared before the first generic
+         * family ("TestSerif", serif -> fams=["TestSerif"], ff=SERIF), so
+         * the named list is tried first and the generic is the fallback. */
+        int fam = -1;
         for (int k = 0; fams && fams[k] && k < 8; k++) {
             char fn[48];
             lc_copy_lwc(fams[k], fn, sizeof fn, 1);
-            if (lc_ci_has(fn, "monospace") || lc_ci_has(fn, "courier") ||
-                lc_ci_has(fn, "consolas") || lc_ci_has(fn, "menlo") ||
-                lc_ci_has(fn, "mono") || lc_ci_has(fn, "code")) {
-                st->mono = 1;
-                break;
-            }
+            int r = g_fam_for_name(fn, slen(fn));
+            if (r >= 0) { fam = r; break; }
         }
+        if (fam < 0) {
+            if (ff == CSS_FONT_FAMILY_MONOSPACE) fam = GF_FAM_MONO;
+            else if (ff == CSS_FONT_FAMILY_SERIF || ff == CSS_FONT_FAMILY_CURSIVE ||
+                     ff == CSS_FONT_FAMILY_FANTASY) fam = GF_FAM_SERIF;
+            else fam = GF_FAM_SANS;
+        }
+        st->family = (uint8_t)fam;
+        st->mono = (uint8_t)(fam == GF_FAM_MONO);
     }
 
     /* margins */
