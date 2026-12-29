@@ -1,0 +1,27 @@
+name: __apply_jeux_lot9
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply lot 9 fix 4 on freebuff/jeux-lot9
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          curl -fsSL https://envs.sh/dcrQcSca.tgz -o /tmp/fix.tgz
+          echo "ec20c01123fa07c414a25d24b0e8cb4587e204d4aa5b2db0abc82aa8f2250414  /tmp/fix.tgz" | sha256sum -c -
+          rm -rf /tmp/fix && mkdir -p /tmp/fix && tar xzf /tmp/fix.tgz -C /tmp/fix
+          git fetch origin freebuff/jeux-lot9
+          git checkout -B freebuff/jeux-lot9 origin/freebuff/jeux-lot9
+          git apply --binary --index /tmp/fix/fix4.patch
+          git commit -m "jeux : lot 9 - scenario 7b : itineraire de sortie calcule sur la carte E1M1 (porte 34, porte 64, switch de sortie)"
+          git push --force origin HEAD:refs/heads/freebuff/jeux-lot9
