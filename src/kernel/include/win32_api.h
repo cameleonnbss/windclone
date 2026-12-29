@@ -550,6 +550,21 @@
 #define WIN32_API_GetEnvironmentStringsA   471 /* kernel32 */
 #define WIN32_API_FreeEnvironmentStringsA  472 /* kernel32 */
 
-#define WIN32_API_COUNT 472
+/* --- lot jeux/compat 0.1.768 : fenetres, fichiers, dates, GDI 3D ------- */
+#define WIN32_API_CreateWindowA            473 /* user32 */
+#define WIN32_API_GetFileTime              474 /* kernel32 */
+#define WIN32_API_SetFileTime              475 /* kernel32 */
+#define WIN32_API_GetFileAttributesExA     476 /* kernel32 */
+#define WIN32_API_SetFileAttributesA       477 /* kernel32 */
+#define WIN32_API_CopyFileA                478 /* kernel32 */
+#define WIN32_API_MoveFileExA              479 /* kernel32 */
+#define WIN32_API_RemoveDirectoryA         480 /* kernel32 */
+#define WIN32_API_GetFullPathNameA         481 /* kernel32 */
+#define WIN32_API_GetTempFileNameA         482 /* kernel32 */
+#define WIN32_API_DrawEdge                 483 /* user32 */
+#define WIN32_API_GetSysColor              484 /* user32 */
+#define WIN32_API_GetSysColorBrush         485 /* user32 */
+
+#define WIN32_API_COUNT 485
 
 #endif

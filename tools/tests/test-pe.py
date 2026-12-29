@@ -601,13 +601,121 @@ def main():
         require(r"pe: exit=0", start=mark, timeout=40.0,
                 what="pe: exit=0 (HelloCompat reader)")
 
+        # ---- 11. jeux/compat .exe (v0.1.768) ------------------------------
+        print("[11] HelloCompat filemap/fileops/wincreate and /apps/snakeqr.exe")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe filemapwrite\n")
+        require(r"win32: CreateFileMappingA '/tmp/compat_map\.bin' pages 3 file size 12288",
+                start=mark, timeout=30.0,
+                what="CreateFileMappingA on a real file")
+        require(r"win32: MapViewOfFile '/tmp/compat_map\.bin' va 0x[0-9a-f]+ offset 4096 pages 1",
+                start=mark, what="MapViewOfFile at real offset 4096")
+        require(r"win32: flushed file mapping '/tmp/compat_map\.bin' 12288 bytes",
+                start=mark, what="file-backed section flushed to disk")
+        require(r"pe-compat: filemap writer view 'PAGE1-ORIGINAL-768'",
+                start=mark, what="writer read the file bytes at offset 4096")
+        require(r"pe-compat: filemap write ok", start=mark,
+                what="filemap write ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (filemapwrite)")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe filemapread\n")
+        require(r"win32: CreateFileMappingA '/tmp/compat_map\.bin' pages 3 file size 12288",
+                start=mark, timeout=30.0,
+                what="second process mapped the same file")
+        require(r"win32: MapViewOfFile '/tmp/compat_map\.bin' va 0x[0-9a-f]+ offset 4096 pages 1",
+                start=mark, what="second process mapped offset 4096")
+        require(r"pe-compat: filemap reader offset 4096 'WRITTEN-AT-4096'",
+                start=mark, timeout=30.0,
+                what="second process read bytes written at offset 4096")
+        require(r"pe-compat: filemap bad offset ok", start=mark,
+                what="non page-aligned MapViewOfFile offset refused (87)")
+        require(r"pe-compat: filemap read ok", start=mark,
+                what="filemap read ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (filemapread)")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe fileops\n")
+        require(r"win32: GetFileAttributesExA '/tmp/compat_ops/alpha\.txt'",
+                start=mark, timeout=30.0,
+                what="GetFileAttributesExA")
+        require(r"pe-compat: find wildcard=2", start=mark,
+                what="FindFirstFileA '*.txt' matched only two .txt files")
+        require(r"win32: GetFileTime write \d+", start=mark,
+                what="GetFileTime")
+        require(r"win32: SetFileTime mtime 1704164645", start=mark,
+                what="SetFileTime set 2024-01-02 03:04:05 UTC")
+        require(r"pe-compat: file time=ok", start=mark, what="file time ok")
+        require(r"win32: SetFileAttributesA '/tmp/compat_ops/beta\.txt'",
+                start=mark, what="SetFileAttributesA readonly on/off")
+        require(r"pe-compat: file attrs=ok", start=mark, what="file attrs ok")
+        require(r"win32: CopyFileA '/tmp/compat_ops/alpha\.txt' -> '/tmp/compat_ops/copy\.txt'",
+                start=mark, what="CopyFileA")
+        require(r"win32: MoveFileExA '/tmp/compat_ops/moved\.txt' -> '/tmp/compat_ops/copy\.txt' flags 0x1",
+                start=mark, what="MoveFileExA with MOVEFILE_REPLACE_EXISTING")
+        require(r"pe-compat: copy move=ok", start=mark, what="copy/move ok")
+        require(r"win32: GetFullPathNameA '/tmp/compat_ops/alpha\.txt'",
+                start=mark, what="GetFullPathNameA resolved '..' segments")
+        require(r"pe-compat: fullpath '/tmp/compat_ops/alpha\.txt' ok",
+                start=mark, what="full path ok")
+        require(r"win32: GetTempFileNameA '/tmp/wct[0-9A-F]{4}\.tmp'",
+                start=mark, what="GetTempFileNameA created a unique file")
+        require(r"pe-compat: tempfile ok", start=mark, what="temp file ok")
+        require(r"win32: RemoveDirectoryA '/tmp/compat_ops'", start=mark,
+                what="RemoveDirectoryA")
+        require(r"pe-compat: rmdir ok", start=mark, what="rmdir ok")
+        require(r"win32: CreateCompatibleBitmap 32x24 32 bpp handle 0x[0-9a-f]+",
+                start=mark, what="CreateCompatibleBitmap real 32bpp surface")
+        require(r"win32: DrawEdge edge 0x5 flags 0xf", start=mark,
+                what="DrawEdge 3D bevel on the bitmap")
+        require(r"pe-compat: gdi bitmap=ok", start=mark,
+                what="offscreen GDI bitmap + DrawEdge + GetSysColor ok")
+        require(r"pe-compat: fileops ok", start=mark, what="fileops all ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (fileops)")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe wincreate\n")
+        require(r"win32: CreateWindowA hwnd 0x1 320x200 title 'Compat CreateWindowA'",
+                start=mark, timeout=30.0, what="CreateWindowA id 473")
+        require(r"pe-compat: CreateWindowA ok", start=mark,
+                what="CreateWindowA returned a hwnd")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (wincreate)")
+
+        mark = len(log_text())
+        mon.type_text("perun /apps/snakeqr.exe\n")
+        require(r"pe: /apps/snakeqr\.exe PE32\+ GUI image", start=mark,
+                timeout=35.0, what="snakeqr.exe is a real GUI PE32+")
+        require(r"win32: RegisterClassA SNAKE", start=mark,
+                what="snakeqr.exe registered class SNAKE")
+        require(r"win32: CreateWindowExA hwnd 0x1 640x480 title 'SNAKE'",
+                start=mark, what="snakeqr.exe created its 640x480 window")
+        require(r"win32: SetTimer id 1 every 150 ms", start=mark,
+                what="snakeqr.exe timer running")
+        require(r"win32: WM_PAINT hwnd 0x1", start=mark,
+                what="snakeqr.exe painted through ring-3 WM_PAINT")
+        mon.key("right")
+        require(r"win32: WM_KEYDOWN 39", start=mark,
+                what="snakeqr.exe got VK_RIGHT")
+        time.sleep(0.7)
+        mon.key("alt-f4")
+        require(r"pe: exit=0", start=mark, timeout=20.0,
+                what="snakeqr.exe closed and exited 0")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "
               "RX .text / RW+NX .data enforced, extended Win32 APIs "
               "(files/vmem/TLS/GDI/DIB/input/timers/winmm) and games/compat "
               "(qsort/bsearch/_stat64/env/CreatePipe/_popen/shared memory/DIB "
-              "drawing), all through WIN32.DLL")
+              "drawing), file-backed sections with real offsets, file dates/"
+              "attrs/search/copy/move/fullpath/tempfile, offscreen GDI "
+              "bitmaps/DrawEdge/syscolors, CreateWindowA and /apps/snakeqr.exe, "
+              "all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below
