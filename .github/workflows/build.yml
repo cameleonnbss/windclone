@@ -127,6 +127,7 @@ jobs:
       # boot under OVMF, the two-stage MBR, and the window manager driven by
       # real PS/2 clicks injected through the QEMU monitor.
       - name: Boot + window-manager smoke tests
+        id: smoke
         timeout-minutes: 15
         continue-on-error: true
         run: |
@@ -134,9 +135,9 @@ jobs:
           timeout 720 env TIMEOUT=180 ./tools/tests/local-test.sh --ci-core 2>&1 | tee /tmp/windclone-smoke.log
 
       - name: Report smoke test failure
-        if: failure()
+        if: failure() && steps.smoke.outcome == 'failure'
         run: |
-          msg=$(grep -aE 'FAIL:|serial never said|did not finish|Traceback' /tmp/windclone-smoke.log | tail -8 | tr '\n' ' ')
+          msg=$(grep -aE 'FAIL:|serial never said|did not finish|Traceback' /tmp/windclone-smoke.log | tail -8 | tr '\n' ' ' || true)
           echo "::error title=Smoke test failure::${msg:-see the smoke test log}"
           tail -60 /tmp/windclone-smoke.log
           tail -50 /tmp/windclone-smoke.log
