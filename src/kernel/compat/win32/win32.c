@@ -41,14 +41,15 @@
 #include "proc.h"
 #include "uhci.h"
 #include "audio.h"
+#include "utime_core.h"
 
 #define INVALID_HANDLE_VALUE ((uint64_t)-1)
 #define STD_INPUT_HANDLE     ((uint64_t)(int64_t)-10)
 #define STD_OUTPUT_HANDLE    ((uint64_t)(int64_t)-11)
 #define STD_ERROR_HANDLE     ((uint64_t)(int64_t)-12)
 
-#define WIN32_MAX_W 520
-#define WIN32_MAX_H 616
+#define WIN32_MAX_W 1024
+#define WIN32_MAX_H 768
 #define WIN32_MAX_FILE_HANDLES 16
 #define WIN32_MAX_CLASSES 4
 #define WIN32_MAX_WINDOWS 4
@@ -85,7 +86,10 @@ struct win32_window {
 struct win32_file {
     int used;
     int fd;
+    char path[128];
 };
+
+static void copy_str(char *dst, unsigned cap, const char *src);
 
 #define WIN32_MAX_FINDS 8
 #define WIN32_MAX_TIMERS 8
@@ -97,6 +101,7 @@ struct win32_file {
 struct win32_find {
     int used;
     char dir[128];
+    char pat[64];
     uint64_t idx;
 };
 
@@ -914,6 +919,7 @@ static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp,
         if (!st.files[i].used) {
             st.files[i].used = 1;
             st.files[i].fd = (int)fd;
+            copy_str(st.files[i].path, sizeof st.files[i].path, path);
             return 0x100 + i;
         }
     }
@@ -2000,11 +2006,45 @@ int win32_pipe_fd_close(int fd)
 #define WIN32_VIEW_STRIDE 0x00200000ULL
 struct win32_section {
     int used, named, handles, views;
+    int file_backed;
     char name[64];
+    char path[128];
+    uint64_t file_size;
     uint32_t npages;
     uint64_t frames[WIN32_SECTION_PAGES];
 };
 static struct win32_section wsecs[WIN32_MAX_SECTIONS];
+
+static const char *wsec_label(const struct win32_section *s)
+{
+    if (s->name[0])
+        return s->name;
+    if (s->file_backed)
+        return s->path;
+    return "";
+}
+
+static void wsec_flush_file(struct win32_section *s)
+{
+    if (!s->used || !s->file_backed || s->path[0] == '\0')
+        return;
+    int64_t fd = vfs_open_flags(s->path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return;
+    uint64_t remaining = s->file_size;
+    for (uint32_t i = 0; i < s->npages && remaining > 0; i++) {
+        uint64_t chunk = remaining > 4096 ? 4096 : remaining;
+        vfs_write((int)fd, (const void *)(uintptr_t)pmm_phys_to_virt(s->frames[i]), chunk);
+        remaining -= chunk;
+    }
+    vfs_close((int)fd);
+    serial_write("win32: flushed file mapping '");
+    serial_write(s->path);
+    serial_write("' ");
+    serial_write_dec(s->file_size);
+    serial_write(" bytes\n");
+}
+
 
 static struct win32_section *wsec_for_handle(uint64_t h)
 {
@@ -2151,6 +2191,240 @@ static int64_t win32_pclose_call(uint64_t stream)
 }
 
 /* ---- dispatch for the nine new APIs of lot 0.1.764 ---- */
+/* ---- lot 0.1.768 : helpers for file dates, search, temp files and GDI ---- */
+static uint64_t win32_unix_to_filetime(uint64_t sec)
+{
+    return (sec + 11644473600ULL) * 10000000ULL;
+}
+
+static int win32_wild_match(const char *p, const char *n)
+{
+    while (*p) {
+        if (*p == '*') {
+            while (*p == '*')
+                p++;
+            if (*p == '\0')
+                return 1;
+            for (; *n; n++)
+                if (win32_wild_match(p, n))
+                    return 1;
+            return 0;
+        }
+        if (*p == '?') {
+            if (*n == '\0')
+                return 0;
+            p++;
+            n++;
+            continue;
+        }
+        char a = *p, b = *n;
+        if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+        if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+        if (a != b)
+            return 0;
+        p++;
+        n++;
+    }
+    return *n == '\0';
+}
+
+static void win32_find_fill(const char *full, const char *name,
+                            const struct wc_dirent *de, uint8_t *fd)
+{
+    memset(fd, 0, 320);
+    uint32_t attr = (de->flags & WC_ENTRY_DIR) ? 0x10u : 0xA0u;
+    struct wc_stat stt;
+    int have = vfs_stat(full, &stt) == 0;
+    if (full[0] && vfs_is_readonly(full))
+        attr |= 1u;
+    if ((de->flags & WC_ENTRY_HIDDEN) || (full[0] && vfs_is_hidden(full)))
+        attr |= 2u;
+    if (full[0] && vfs_is_system(full))
+        attr |= 4u;
+    uint64_t size = have ? stt.size : de->size;
+    uint64_t ct = have ? win32_unix_to_filetime(stt.ctime ? stt.ctime : stt.mtime) : 0;
+    uint64_t at = have ? win32_unix_to_filetime(stt.atime ? stt.atime : stt.mtime) : 0;
+    uint64_t wt = have ? win32_unix_to_filetime(stt.mtime) : 0;
+    uint32_t hi = (uint32_t)(size >> 32), lo = (uint32_t)size;
+    memcpy(fd, &attr, 4);
+    memcpy(fd + 4, &ct, 8);
+    memcpy(fd + 12, &at, 8);
+    memcpy(fd + 20, &wt, 8);
+    memcpy(fd + 28, &hi, 4);
+    memcpy(fd + 32, &lo, 4);
+    copy_str((char *)fd + 44, 260, name);
+}
+
+static int win32_resolve_full(const char *raw, char *out, unsigned cap)
+{
+    char joined[256], norm[256];
+    if (raw[0] == '/' || (raw[0] && raw[1] == ':')) {
+        copy_str(joined, sizeof joined, raw);
+    } else {
+        const char *cwd = proc_getcwd();
+        if (cwd == NULL)
+            cwd = "/";
+        unsigned n = 0;
+        while (cwd[n] && n + 2 < sizeof joined) {
+            joined[n] = cwd[n];
+            n++;
+        }
+        if (n == 0 || joined[n - 1] != '/')
+            joined[n++] = '/';
+        for (unsigned i = 0; raw[i] && n + 1 < sizeof joined; i++)
+            joined[n++] = raw[i];
+        joined[n] = '\0';
+    }
+    if (win32_normalize_path(joined, norm, sizeof norm) != 0)
+        return -1;
+    unsigned o = 0;
+    unsigned i = 0;
+    if (norm[1] == ':') {
+        out[o++] = norm[0];
+        out[o++] = ':';
+        i = 2;
+    }
+    while (norm[i] == '/')
+        i++;
+    while (norm[i] && o + 2 < cap) {
+        unsigned start = i;
+        while (norm[i] && norm[i] != '/')
+            i++;
+        unsigned len = i - start;
+        if (len == 1 && norm[start] == '.')
+            ;
+        else if (len == 2 && norm[start] == '.' && norm[start + 1] == '.') {
+            while (o > 0 && out[o - 1] != '/')
+                o--;
+            if (o > 0 && !(o == 3 && out[1] == ':'))
+                o--;
+            if (o == 0 && out[0] != '\0' && out[1] != ':')
+                o = 0;
+        } else {
+            out[o++] = '/';
+            for (unsigned k = 0; k < len && o + 1 < cap; k++)
+                out[o++] = norm[start + k];
+        }
+        while (norm[i] == '/')
+            i++;
+    }
+    if (o == 0 || (o == 2 && out[1] == ':'))
+        out[o++] = '/';
+    out[o] = '\0';
+    return (int)o;
+}
+
+static int64_t win32_window_create(uint64_t classarg, uint64_t titlearg,
+                                   uint32_t style, int64_t x, int64_t y,
+                                   int64_t w, int64_t h, const char *apiname)
+{
+    char clsname[64];
+    struct win32_class *cl = NULL;
+    if (classarg != 0 && classarg < 0x10000) {
+        cl = class_for(classarg);
+    } else {
+        if (u_cstr(classarg, clsname, sizeof clsname) < 0)
+            return 0;
+        for (unsigned i = 0; i < WIN32_MAX_CLASSES; i++)
+            if (st.classes[i].used && strcmp(st.classes[i].name, clsname) == 0)
+                cl = &st.classes[i];
+    }
+    if (cl == NULL)
+        return 0;
+    char title[64];
+    if (u_cstr(titlearg, title, sizeof title) < 0)
+        title[0] = '\0';
+    /* CW_USEDEFAULT (0x80000000) garde la taille par defaut historique
+     * 520x616 ; une taille explicite peut aller jusqu'a 1024x768. */
+    if ((int32_t)w == (int32_t)0x80000000u) w = 520;
+    else if (w <= 0 || w > WIN32_MAX_W) w = WIN32_MAX_W;
+    if ((int32_t)h == (int32_t)0x80000000u) h = 616;
+    else if (h <= 0 || h > WIN32_MAX_H) h = WIN32_MAX_H;
+    for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
+        if (st.wins[i].used)
+            continue;
+        struct win32_window *win = &st.wins[i];
+        memset(win, 0, sizeof *win);
+        win->used = 1;
+        win->hwnd = i + 1;
+        win->proc = cl->proc;
+        win->w = (int)w;
+        win->h = (int)h;
+        win->x = (int)x;
+        win->y = (int)y;
+        win->slot = -1;
+        win->gdi_brush = 0;
+        win->gdi_pen = 0xFFFFFF;
+        win->gdi_text = 0xFFFFFF;
+        win->gdi_bk = 0;
+        win->gdi_bkmode = 2;
+        win->enabled = 1;
+        win->bg = (cl->brush & 0xFF000000ULL) == 0x01000000ULL
+                      ? colorref_to_rgb(cl->brush) : 0x0B1220u;
+        copy_str(win->title, sizeof win->title, title);
+        if (style & 0x10000000u) {
+            win->visible = 1;
+            raster_fill(win, 0, 0, win->w, win->h, win->bg);
+        }
+        win->slot = shell_win32_surface_open(title);
+        present_window(win);
+        st.last_win = (int)i;
+        while (keyboard_take_raw() >= 0) { }
+        if (st.msg_count < WIN32_MAX_MSGS) {
+            struct win32_pmsg *m = &st.msgs[st.msg_count++];
+            m->hwnd = win->hwnd;
+            m->msg = WM_CREATE;
+            m->wparam = 0;
+            m->lparam = 0;
+        }
+        serial_write("win32: ");
+        serial_write(apiname);
+        serial_write(" hwnd ");
+        serial_write_hex(win->hwnd);
+        serial_write(" ");
+        serial_write_dec((uint64_t)win->w);
+        serial_write("x");
+        serial_write_dec((uint64_t)win->h);
+        serial_write(" title '");
+        serial_write(title);
+        serial_write("'\n");
+        return (int64_t)win->hwnd;
+    }
+    return 0;
+}
+
+static uint32_t win32_syscolor(uint64_t idx)
+{
+    switch ((int)idx) {
+    case 0: return 0xC0C0C0u;
+    case 1: return 0x00C0C0C0u;
+    case 2: return 0x00804000u;
+    case 3: return 0x00808080u;
+    case 4: return 0x00F0F0F0u;
+    case 5: return 0x00FFFFFFu;
+    case 6: return 0x00000000u;
+    case 7: return 0x00000000u;
+    case 8: return 0x00000000u;
+    case 9: return 0x00FFFFFFu;
+    case 10: return 0x00F0F0F0u;
+    case 11: return 0x00F0F0F0u;
+    case 12: return 0x00C0C0C0u;
+    case 13: return 0x00CC6600u;
+    case 14: return 0x00FFFFFFu;
+    case 15: return 0x00F0F0F0u;
+    case 16: return 0x00A0A0A0u;
+    case 17: return 0x00808080u;
+    case 18: return 0x00000000u;
+    case 19: return 0x00C0C0C0u;
+    case 20: return 0x00FFFFFFu;
+    case 21: return 0x00696969u;
+    case 22: return 0x00E3E3E3u;
+    case 23: return 0x00000000u;
+    case 24: return 0x00E1FFFFu;
+    default: return 0x00F0F0F0u;
+    }
+}
+
 static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
                                  uint64_t a1, uint64_t a2, uint64_t a3,
                                  uint64_t a4, int *upcalled)
@@ -2187,10 +2461,34 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         uint32_t hi = (uint32_t)a4;
         uint32_t lo = (uint32_t)arg_on_stack(f, 5);
         uint64_t upname = arg_on_stack(f, 6);
+        int file_backed = 0;
+        char fpath[128];
+        uint64_t fsize = 0;
+        struct win32_file *fh = NULL;
+        fpath[0] = '\0';
         if ((int64_t)hfile != -1) {
-            serial_write("win32: CreateFileMappingA file-backed refused\n");
-            st.last_error = 87;
-            return 0;
+            fh = file_for(hfile);
+            if (fh == NULL) {
+                serial_write("win32: CreateFileMappingA bad file handle\n");
+                st.last_error = 6;
+                return 0;
+            }
+            int64_t fsz = vfs_size(fh->fd);
+            if (fsz <= 0) {
+                serial_write("win32: CreateFileMappingA empty or invalid file\n");
+                st.last_error = 87;
+                return 0;
+            }
+            uint64_t want = ((uint64_t)hi << 32) | lo;
+            if (hi != 0 || want > (uint64_t)fsz) {
+                st.last_error = 87;
+                return 0;
+            }
+            if (want == 0)
+                want = (uint64_t)fsz;
+            file_backed = 1;
+            fsize = want;
+            copy_str(fpath, sizeof fpath, fh->path);
         }
         char name[64];
         name[0] = '\0';
@@ -2213,8 +2511,8 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
                 }
             }
         }
-        uint32_t size = lo;
-        if (hi != 0 || size == 0) { st.last_error = 87; return 0; }
+        uint32_t size = file_backed ? (uint32_t)fsize : lo;
+        if (!file_backed && (hi != 0 || size == 0)) { st.last_error = 87; return 0; }
         uint32_t pages = (size + 4095u) / 4096u;
         if (pages == 0) pages = 1;
         if (pages > WIN32_SECTION_PAGES) { st.last_error = 8; return 0; }
@@ -2243,11 +2541,33 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
             memset((void *)(uintptr_t)pmm_phys_to_virt(phys), 0, 4096);
             sec->frames[i] = phys;
         }
+        if (file_backed) {
+            sec->file_backed = 1;
+            sec->file_size = fsize;
+            copy_str(sec->path, sizeof sec->path, fpath);
+            int64_t oldpos = vfs_seek(fh->fd, 0, 1);
+            if (oldpos < 0) oldpos = 0;
+            vfs_seek(fh->fd, 0, 0);
+            uint64_t remaining = fsize;
+            for (uint32_t i = 0; i < pages && remaining > 0; i++) {
+                uint64_t chunk = remaining > 4096 ? 4096 : remaining;
+                int64_t got = vfs_read(fh->fd, (void *)(uintptr_t)pmm_phys_to_virt(sec->frames[i]), chunk);
+                if (got < (int64_t)chunk && got >= 0) {
+                    /* fill any short tail with the bytes actually read */
+                }
+                remaining -= (uint64_t)chunk;
+            }
+            vfs_seek(fh->fd, oldpos, 0);
+        }
         uint64_t h = 0x6B000000ULL + (uint64_t)slot;
         serial_write("win32: CreateFileMappingA '");
-        serial_write(sec->name);
+        serial_write(wsec_label(sec));
         serial_write("' pages ");
         serial_write_dec((uint64_t)pages);
+        if (file_backed) {
+            serial_write(" file size ");
+            serial_write_dec(fsize);
+        }
         serial_write(" handle ");
         serial_write_hex(h);
         serial_write("\n");
@@ -2258,14 +2578,21 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         (void)a2;
         uint32_t hi = (uint32_t)a3, lo = (uint32_t)a4;
         uint64_t nbytes = arg_on_stack(f, 5);
-        if (sec == NULL || hi != 0 || lo != 0) {
+        uint64_t offset = ((uint64_t)hi << 32) | lo;
+        if (sec == NULL || (offset & 4095ULL) != 0) {
             st.last_error = 87;
             return 0;
         }
-        uint32_t pages = sec->npages;
+        uint64_t page_off = offset >> 12;
+        if (page_off >= sec->npages) {
+            st.last_error = 87;
+            return 0;
+        }
+        uint32_t pages = sec->npages - (uint32_t)page_off;
         if (nbytes > 0) {
             uint64_t want = (nbytes + 4095ULL) / 4096ULL;
             if (want > pages) { st.last_error = 87; return 0; }
+            pages = (uint32_t)want;
         }
         int slot = -1;
         for (unsigned i = 0; i < 8; i++)
@@ -2273,7 +2600,8 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         if (slot < 0) { st.last_error = 8; return 0; }
         uint64_t va = WIN32_VIEW_BASE + (uint64_t)slot * WIN32_VIEW_STRIDE;
         for (uint32_t i = 0; i < pages; i++)
-            paging_map_page(va + (uint64_t)i * 4096, sec->frames[i],
+            paging_map_page(va + (uint64_t)i * 4096,
+                            sec->frames[page_off + i],
                             PTE_WRITE | PTE_USER);
         st.views[slot].used = 1;
         st.views[slot].va = va;
@@ -2281,9 +2609,11 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         st.views[slot].npages = pages;
         sec->views++;
         serial_write("win32: MapViewOfFile '");
-        serial_write(sec->name);
+        serial_write(wsec_label(sec));
         serial_write("' va ");
         serial_write_hex(va);
+        serial_write(" offset ");
+        serial_write_dec(offset);
         serial_write(" pages ");
         serial_write_dec((uint64_t)pages);
         serial_write("\n");
@@ -2299,6 +2629,8 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
             if (sec->views > 0)
                 sec->views--;
             st.views[i].used = 0;
+            if (sec->file_backed)
+                wsec_flush_file(sec);
             serial_write("win32: UnmapViewOfFile va ");
             serial_write_hex(a1);
             serial_write("\n");
@@ -2440,26 +2772,38 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         struct wc_stat stt;
         if (vfs_stat(path, &stt) != 0) { st.last_error = 2; return 0; }
         if (a3 == 0 || !u_ok(a3, 36, 1)) { st.last_error = 87; return 0; }
-        uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0x80u;
+        uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0xA0u;
         if (vfs_is_readonly(path)) attr |= 1u;
-        uint64_t ft[3];
-        ft[0] = (stt.ctime + 11644473600ULL) * 10000000ULL;
-        ft[1] = (stt.atime + 11644473600ULL) * 10000000ULL;
-        ft[2] = (stt.mtime + 11644473600ULL) * 10000000ULL;
+        if (vfs_is_hidden(path)) attr |= 2u;
+        if (vfs_is_system(path)) attr |= 4u;
+        uint64_t ct = win32_unix_to_filetime(stt.ctime ? stt.ctime : stt.mtime);
+        uint64_t at = win32_unix_to_filetime(stt.atime ? stt.atime : stt.mtime);
+        uint64_t wt = win32_unix_to_filetime(stt.mtime);
         uint32_t hi = (uint32_t)(stt.size >> 32), lo = (uint32_t)stt.size;
         uint8_t buf[36];
         for (int i = 0; i < 4; i++) buf[i] = (uint8_t)(attr >> (8 * i));
+        uint64_t ft[3];
+        ft[0] = ct; ft[1] = at; ft[2] = wt;
         for (int k = 0; k < 3; k++)
             for (int i = 0; i < 8; i++)
                 buf[4 + k * 8 + i] = (uint8_t)(ft[k] >> (8 * i));
         for (int i = 0; i < 4; i++) buf[28 + i] = (uint8_t)(hi >> (8 * i));
         for (int i = 0; i < 4; i++) buf[32 + i] = (uint8_t)(lo >> (8 * i));
         if (!u_write(a3, buf, 36)) { st.last_error = 87; return 0; }
+        if (!wide) {
+            serial_write("win32: GetFileAttributesExA '");
+            serial_write(path);
+            serial_write("' attr ");
+            serial_write_hex(attr);
+            serial_write(" size ");
+            serial_write_dec(stt.size);
+            serial_write("\n");
+        }
         return 1;
     }
     case WIN32_API_GetFullPathNameA:
     case WIN32_API_GetFullPathNameW: {
-        char raw[128], path[128];
+        char raw[128], full[256];
         int wide = (id == WIN32_API_GetFullPathNameW);
         if (wide) {
             if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0) {
@@ -2468,33 +2812,32 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         } else if (u_cstr(a1, raw, sizeof raw) < 0) {
             st.last_error = 3; return 0;
         }
-        if (win32_normalize_path(raw, path, sizeof path) != 0) {
-            unsigned n = 0;
-            while (raw[n] && n + 1 < sizeof path) { path[n] = raw[n]; n++; }
-            path[n] = '\0';
-        }
-        unsigned n = 0;
-        while (path[n]) n++;
+        int n = win32_resolve_full(raw, full, sizeof full);
+        if (n < 0) { st.last_error = 2; return 0; }
+        unsigned len = (unsigned)n;
         unsigned last = 0;
-        for (unsigned i = 0; i < n; i++)
-            if (path[i] == '/' || path[i] == '\\') last = i + 1;
-        if (a2 == 0 || a3 == 0 || a2 < n + 1) return (int64_t)(n + 1);
-        uint16_t wbuf[128];
+        for (unsigned i = 0; i < len; i++)
+            if (full[i] == '/' || full[i] == '\\') last = i + 1;
+        if (a2 == 0 || a3 == 0 || a2 < len + 1) return (int64_t)(len + 1);
         if (wide) {
-            ascii_to_wtext(path, wbuf, 128);
-            if (!u_write(a3, wbuf, (n + 1) * 2)) return 0;
+            uint16_t wbuf[256];
+            ascii_to_wtext(full, wbuf, 256);
+            if (!u_write(a3, wbuf, (len + 1) * 2)) return 0;
             if (a4 != 0) {
                 uint64_t part = a3 + (uint64_t)last * 2;
                 u_write(a4, &part, 8);
             }
         } else {
-            if (!u_write(a3, path, n + 1)) return 0;
+            if (!u_write(a3, full, len + 1)) return 0;
             if (a4 != 0) {
                 uint64_t part = a3 + last;
                 u_write(a4, &part, 8);
             }
+            serial_write("win32: GetFullPathNameA '");
+            serial_write(full);
+            serial_write("'\n");
         }
-        return (int64_t)n;
+        return (int64_t)len;
     }
     case WIN32_API_CreateFileW: {
         int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5), 1);
@@ -2535,6 +2878,246 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         return win32_env_strings_a();
     case WIN32_API_FreeEnvironmentStringsA:
         return 1;
+    case WIN32_API_CreateWindowA:
+        return win32_window_create(a1, a2, (uint32_t)a3,
+                                   (int32_t)a4,
+                                   (int32_t)arg_on_stack(f, 5),
+                                   (int32_t)arg_on_stack(f, 6),
+                                   (int32_t)arg_on_stack(f, 7),
+                                   "CreateWindowA");
+    case WIN32_API_GetFileTime: {
+        struct win32_file *fh = file_for(a1);
+        struct wc_stat stt;
+        if (fh == NULL || vfs_fstat(fh->fd, &stt) != 0) {
+            st.last_error = 6;
+            return 0;
+        }
+        uint64_t ct = win32_unix_to_filetime(stt.ctime ? stt.ctime : stt.mtime);
+        uint64_t at = win32_unix_to_filetime(stt.atime ? stt.atime : stt.mtime);
+        uint64_t wt = win32_unix_to_filetime(stt.mtime);
+        if (a2 != 0 && !u_write(a2, &ct, 8)) return 0;
+        if (a3 != 0 && !u_write(a3, &at, 8)) return 0;
+        if (a4 != 0 && !u_write(a4, &wt, 8)) return 0;
+        serial_write("win32: GetFileTime write ");
+        serial_write_dec(stt.mtime);
+        serial_write("\n");
+        return 1;
+    }
+    case WIN32_API_SetFileTime: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        struct wc_utime_resolved res;
+        memset(&res, 0, sizeof res);
+        res.explicit_time = 1;
+        if (a3 != 0) {
+            uint64_t ft;
+            if (!u_read(a3, &ft, 8)) return 0;
+            res.set_atime = 1;
+            res.atime = ft / 10000000ULL > 11644473600ULL
+                            ? ft / 10000000ULL - 11644473600ULL : 0;
+        }
+        if (a4 != 0) {
+            uint64_t ft;
+            if (!u_read(a4, &ft, 8)) return 0;
+            res.set_mtime = 1;
+            res.mtime = ft / 10000000ULL > 11644473600ULL
+                            ? ft / 10000000ULL - 11644473600ULL : 0;
+        }
+        if (!res.set_atime && !res.set_mtime)
+            return 1;
+        if (vfs_utimes_fd(fh->fd, &res) != 0) {
+            st.last_error = 5;
+            return 0;
+        }
+        serial_write("win32: SetFileTime mtime ");
+        serial_write_signed((int)res.mtime);
+        serial_write("\n");
+        return 1;
+    }
+    case WIN32_API_SetFileAttributesA: {
+        char raw[128], path[128];
+        if (u_cstr(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 2;
+            return 0;
+        }
+        struct wc_stat stt;
+        if (vfs_stat(path, &stt) != 0) { st.last_error = 2; return 0; }
+        if (vfs_set_readonly(path, (a2 & 1u) ? 1 : 0) != 0 ||
+            vfs_set_hidden(path, (a2 & 2u) ? 1 : 0) != 0 ||
+            vfs_set_system(path, (a2 & 4u) ? 1 : 0) != 0) {
+            st.last_error = 5;
+            return 0;
+        }
+        serial_write("win32: SetFileAttributesA '");
+        serial_write(path);
+        serial_write("' attr ");
+        serial_write_hex(a2);
+        serial_write("\n");
+        return 1;
+    }
+    case WIN32_API_CopyFileA: {
+        char rawa[128], rawb[128], pa[128], pb[128];
+        if (u_cstr(a1, rawa, sizeof rawa) < 0 ||
+            u_cstr(a2, rawb, sizeof rawb) < 0 ||
+            win32_normalize_path(rawa, pa, sizeof pa) != 0 ||
+            win32_normalize_path(rawb, pb, sizeof pb) != 0) {
+            st.last_error = 2;
+            return 0;
+        }
+        if (a3 && vfs_exists(pb)) { st.last_error = 80; return 0; }
+        if (vfs_copy_path(pa, pb, NULL, NULL) != 0) {
+            st.last_error = 2;
+            return 0;
+        }
+        serial_write("win32: CopyFileA '");
+        serial_write(pa);
+        serial_write("' -> '");
+        serial_write(pb);
+        serial_write("'\n");
+        return 1;
+    }
+    case WIN32_API_MoveFileExA: {
+        char rawa[128], rawb[128], pa[128], pb[128];
+        if (u_cstr(a1, rawa, sizeof rawa) < 0 ||
+            u_cstr(a2, rawb, sizeof rawb) < 0 ||
+            win32_normalize_path(rawa, pa, sizeof pa) != 0 ||
+            win32_normalize_path(rawb, pb, sizeof pb) != 0) {
+            st.last_error = 2;
+            return 0;
+        }
+        if ((a3 & 1u) && vfs_exists(pb) && vfs_remove(pb) != 0) {
+            st.last_error = 5;
+            return 0;
+        }
+        if (vfs_rename(pa, pb) != 0) {
+            st.last_error = 2;
+            return 0;
+        }
+        serial_write("win32: MoveFileExA '");
+        serial_write(pa);
+        serial_write("' -> '");
+        serial_write(pb);
+        serial_write("' flags ");
+        serial_write_hex(a3);
+        serial_write("\n");
+        return 1;
+    }
+    case WIN32_API_RemoveDirectoryA: {
+        char raw[128], path[128];
+        if (u_cstr(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3;
+            return 0;
+        }
+        if (vfs_rmdir(path) != 0) {
+            st.last_error = vfs_exists(path) ? 145 : 3;
+            return 0;
+        }
+        serial_write("win32: RemoveDirectoryA '");
+        serial_write(path);
+        serial_write("'\n");
+        return 1;
+    }
+    case WIN32_API_GetTempFileNameA: {
+        char raw[128], dir[128];
+        if (a1 != 0 && u_cstr(a1, raw, sizeof raw) == 0 && raw[0] != '\0') {
+            if (win32_normalize_path(raw, dir, sizeof dir) != 0)
+                copy_str(dir, sizeof dir, "/tmp");
+        } else {
+            copy_str(dir, sizeof dir, "/tmp");
+        }
+        unsigned dl = 0;
+        while (dir[dl]) dl++;
+        while (dl > 1 && dir[dl - 1] == '/')
+            dir[--dl] = '\0';
+        char pre[8];
+        char rawpre[16];
+        rawpre[0] = '\0';
+        if (a2 != 0)
+            u_cstr(a2, rawpre, sizeof rawpre);
+        int pn = 0;
+        for (int i = 0; rawpre[i] && pn < 3; i++) {
+            char c = rawpre[i];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                (c >= '0' && c <= '9') || c == '_')
+                pre[pn++] = c;
+        }
+        if (pn == 0) { pre[0] = 't'; pre[1] = 'm'; pre[2] = 'p'; pn = 3; }
+        pre[pn] = '\0';
+        uint32_t start = (uint32_t)a3;
+        if (start == 0)
+            start = (uint32_t)(timer_ticks() & 0xFFFFu);
+        static const char hex[] = "0123456789ABCDEF";
+        for (uint32_t attempt = 0; attempt < 256; attempt++) {
+            uint32_t v = (start + attempt) & 0xFFFFu;
+            char path[256];
+            unsigned o = 0;
+            for (unsigned i = 0; i < dl && o + 10 < sizeof path; i++)
+                path[o++] = dir[i];
+            path[o++] = '/';
+            for (int i = 0; i < pn && o + 10 < sizeof path; i++)
+                path[o++] = pre[i];
+            path[o++] = hex[(v >> 12) & 15];
+            path[o++] = hex[(v >> 8) & 15];
+            path[o++] = hex[(v >> 4) & 15];
+            path[o++] = hex[v & 15];
+            path[o++] = '.';
+            path[o++] = 't';
+            path[o++] = 'm';
+            path[o++] = 'p';
+            path[o] = '\0';
+            int64_t fd = vfs_open_flags(path, WC_O_RDWR | WC_O_CREAT | WC_O_EXCL);
+            if (fd >= 0) {
+                vfs_close((int)fd);
+                if (a4 != 0 && !u_write(a4, path, o + 1)) return 0;
+                serial_write("win32: GetTempFileNameA '");
+                serial_write(path);
+                serial_write("'\n");
+                return (int64_t)v;
+            }
+        }
+        st.last_error = 80;
+        return 0;
+    }
+    case WIN32_API_DrawEdge: {
+        int32_t r[4];
+        if (!u_read(a2, r, 4 * 4)) return 0;
+        struct gdi_t t;
+        if (!gdi_begin_dc(a1, &t)) return 0;
+        uint32_t edge = (uint32_t)a3, flags = (uint32_t)a4;
+        if (flags == 0) flags = 15;
+        uint32_t light = 0x00FFFFFFu, shadow = 0x00808080u, dark = 0x00404040u;
+        int outer_raised = (edge & 1u) != 0;
+        int inner_raised = (edge & 4u) != 0;
+        if (!outer_raised && !(edge & 2u)) outer_raised = 1;
+        if (!inner_raised && !(edge & 8u)) inner_raised = 1;
+        uint32_t out_tl = outer_raised ? light : shadow;
+        uint32_t out_br = outer_raised ? dark : light;
+        uint32_t in_tl = inner_raised ? light : dark;
+        uint32_t in_br = inner_raised ? shadow : light;
+        int l = r[0], tp = r[1], rt = r[2] - 1, bt = r[3] - 1;
+        if (rt < l) { int tmp = l; l = rt; rt = tmp; }
+        if (bt < tp) { int tmp = tp; tp = bt; bt = tmp; }
+        if (flags & 1u) gt_line(&t, l, tp, l, bt, out_tl);
+        if (flags & 2u) gt_line(&t, l, tp, rt, tp, out_tl);
+        if (flags & 4u) gt_line(&t, rt, tp, rt, bt, out_br);
+        if (flags & 8u) gt_line(&t, l, bt, rt, bt, out_br);
+        if (flags & 1u) gt_line(&t, l + 1, tp + 1, l + 1, bt - 1, in_tl);
+        if (flags & 2u) gt_line(&t, l + 1, tp + 1, rt - 1, tp + 1, in_tl);
+        if (flags & 4u) gt_line(&t, rt - 1, tp + 1, rt - 1, bt - 1, in_br);
+        if (flags & 8u) gt_line(&t, l + 1, bt - 1, rt - 1, bt - 1, in_br);
+        serial_write("win32: DrawEdge edge ");
+        serial_write_hex(edge);
+        serial_write(" flags ");
+        serial_write_hex(flags);
+        serial_write("\n");
+        return 1;
+    }
+    case WIN32_API_GetSysColor:
+        return (int64_t)win32_syscolor(a1);
+    case WIN32_API_GetSysColorBrush:
+        return (int64_t)(0x01000000ULL | win32_syscolor(a1));
     default:
         return 0;
     }
@@ -2567,8 +3150,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     if (id == WIN32_API___C_specific_handler)
         return 0;
-    if ((id >= WIN32_API_bsearch && id <= WIN32_API_FreeEnvironmentStringsA) ||
-        (id >= WIN32_API_FindResourceA && id <= WIN32_API_GetFileInformationByHandle))
+    if (id >= WIN32_API_bsearch && id <= WIN32_API_COUNT)
         return win32_compat_call(f, id, a1, a2, a3, a4, upcalled);
     if (id >= WIN32_API_AreFileApisANSI)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
@@ -2933,75 +3515,13 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         return 0;
     }
-    case WIN32_API_CreateWindowExA: {
-        char clsname[64];
-        struct win32_class *cl = NULL;
-        if (a2 != 0 && a2 < 0x10000) {
-            cl = class_for(a2);
-        } else {
-            if (u_cstr(a2, clsname, sizeof clsname) < 0)
-                return 0;
-            for (unsigned i = 0; i < WIN32_MAX_CLASSES; i++)
-                if (st.classes[i].used && strcmp(st.classes[i].name, clsname) == 0)
-                    cl = &st.classes[i];
-        }
-        if (cl == NULL)
-            return 0;
-        char title[64];
-        if (u_cstr(a3, title, sizeof title) < 0)
-            title[0] = '\0';
-        int64_t x = (int32_t)arg_on_stack(f, 5);
-        int64_t y = (int32_t)arg_on_stack(f, 6);
-        int64_t w = (int32_t)arg_on_stack(f, 7);
-        int64_t h = (int32_t)arg_on_stack(f, 8);
-        if (w <= 0 || w > WIN32_MAX_W) w = WIN32_MAX_W;
-        if (h <= 0 || h > WIN32_MAX_H) h = WIN32_MAX_H;
-        for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
-            if (st.wins[i].used)
-                continue;
-            struct win32_window *win = &st.wins[i];
-            memset(win, 0, sizeof *win);
-            win->used = 1;
-            win->hwnd = i + 1;
-            win->proc = cl->proc;
-            win->w = (int)w;
-            win->h = (int)h;
-            win->x = (int)x;
-            win->y = (int)y;
-            win->slot = -1;
-            win->gdi_brush = 0;
-            win->gdi_pen = 0xFFFFFF;
-            win->gdi_text = 0xFFFFFF;
-            win->gdi_bk = 0;
-            win->gdi_bkmode = 2;
-            win->enabled = 1;
-            win->bg = (cl->brush & 0xFF000000ULL) == 0x01000000ULL
-                          ? colorref_to_rgb(cl->brush) : 0x0B1220u;
-            copy_str(win->title, sizeof win->title, title);
-            win->slot = shell_win32_surface_open(title);
-            present_window(win);
-            st.last_win = (int)i;
-            while (keyboard_take_raw() >= 0) { }   /* drop pre-launch keys */
-            if (st.msg_count < WIN32_MAX_MSGS) {
-                struct win32_pmsg *m = &st.msgs[st.msg_count++];
-                m->hwnd = win->hwnd;
-                m->msg = WM_CREATE;
-                m->wparam = 0;
-                m->lparam = 0;
-            }
-            serial_write("win32: CreateWindowExA hwnd ");
-            serial_write_hex(win->hwnd);
-            serial_write(" ");
-            serial_write_dec((uint64_t)win->w);
-            serial_write("x");
-            serial_write_dec((uint64_t)win->h);
-            serial_write(" title '");
-            serial_write(title);
-            serial_write("'\n");
-            return (int64_t)win->hwnd;
-        }
-        return 0;
-    }
+    case WIN32_API_CreateWindowExA:
+        return win32_window_create(a2, a3, (uint32_t)a4,
+                                   (int32_t)arg_on_stack(f, 5),
+                                   (int32_t)arg_on_stack(f, 6),
+                                   (int32_t)arg_on_stack(f, 7),
+                                   (int32_t)arg_on_stack(f, 8),
+                                   "CreateWindowExA");
     case WIN32_API_DefWindowProcA: {
         if ((uint32_t)a2 == WM_CLOSE) {
             struct win32_window *w = win_for(a1);
@@ -3041,6 +3561,22 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         uint64_t idle_since = timer_ticks();
         for (;;) {
             memset(&m, 0, sizeof m);
+            /* Alt+F4 (touche systeme du bureau) ferme la fenetre Win32 active
+             * meme quand le jeu attend dans GetMessageA. */
+            int sysk;
+            while ((sysk = keyboard_take_syskey()) != WC_SYS_NONE) {
+                if (sysk == WC_SYS_CLOSE && st.last_win >= 0 &&
+                    st.wins[st.last_win].used && st.msg_count < WIN32_MAX_MSGS) {
+                    struct win32_pmsg *cm = &st.msgs[st.msg_count++];
+                    cm->hwnd = st.wins[st.last_win].hwnd;
+                    cm->msg = WM_CLOSE;
+                    cm->wparam = 0;
+                    cm->lparam = 0;
+                    serial_write("win32: WM_CLOSE hwnd ");
+                    serial_write_hex(cm->hwnd);
+                    serial_write("\n");
+                }
+            }
             win32_pump_keys();
             if (win32_pop_msg(&m, 1)) {
                 msg_to_user(msg, &m);
@@ -3061,6 +3597,14 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 __asm__ volatile("pause");
             if (!(fl & 0x200))
                 __asm__ volatile("cli");
+            /* Un jeu Win32 qui attend dans GetMessageA (boucle de messages
+             * bloquante) ne doit pas geler le compositeur : on avance les
+             * animations et on repeint les surfaces sales pendant l'attente. */
+            shell_program_pump();
+            if (desktop_wants_frame() || shell_program_dirty_any()) {
+                desktop_frame();
+                shell_program_clear_dirty_all();
+            }
             int timers_active = 0;
             for (unsigned i = 0; i < WIN32_MAX_TIMERS; i++)
                 if (st.timers[i].used)
@@ -3092,6 +3636,11 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         struct win32_window *w = win_for(hwnd);
         if (w == NULL)
             return 0;
+        if (message == WM_PAINT) {
+            serial_write("win32: WM_PAINT hwnd ");
+            serial_write_hex(hwnd);
+            serial_write("\n");
+        }
         if (start_upcall(f, w, message, wparam, lparam, CB_DISPATCH)) {
             *upcalled = 1;
             return 0;
@@ -3447,7 +3996,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         struct wc_stat stt;
         if (vfs_stat(path, &stt) != 0) { st.last_error = 2; return 0xFFFFFFFFu; }
-        uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0x80u;
+        uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0xA0u;
         if (vfs_is_readonly(path)) attr |= 1u;
         return (int64_t)attr;
     }
@@ -3522,15 +4071,21 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         char raw[128], path[128];
         if (u_cstr(a1, raw, sizeof raw) < 0 || win32_normalize_path(raw, path, sizeof path) != 0)
             return INVALID_HANDLE_VALUE;
-        char dir[128];
+        char dir[128], pat[64];
         int last = -1;
         for (int i = 0; path[i]; i++) if (path[i] == '/') last = i;
-        if (last < 0) { copy_str(dir, sizeof dir, "/"); }
-        else { copy_str(dir, sizeof dir, path); dir[last > 0 ? last : 1] = '\0'; }
+        if (last < 0) { copy_str(dir, sizeof dir, "/"); copy_str(pat, sizeof pat, path); }
+        else {
+            copy_str(dir, sizeof dir, path);
+            dir[last > 0 ? last : 1] = '\0';
+            copy_str(pat, sizeof pat, path + last + 1);
+        }
+        if (pat[0] == '\0') copy_str(pat, sizeof pat, "*");
         for (unsigned i = 0; i < WIN32_MAX_FINDS; i++) {
             if (st.finds[i].used) continue;
             st.finds[i].used = 1;
             copy_str(st.finds[i].dir, sizeof st.finds[i].dir, dir);
+            copy_str(st.finds[i].pat, sizeof st.finds[i].pat, pat);
             st.finds[i].idx = 0;
             uint64_t h = 0x400 + i;
             struct win32_find *fnd = &st.finds[i];
@@ -3548,13 +4103,19 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
                 }
                 if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0)
                     continue;
+                if (!win32_wild_match(fnd->pat, de.name))
+                    continue;
+                char full[256];
+                unsigned o = 0;
+                for (unsigned k = 0; fnd->dir[k] && o + 80 < sizeof full; k++)
+                    full[o++] = fnd->dir[k];
+                if (o == 0 || full[o - 1] != '/')
+                    full[o++] = '/';
+                for (unsigned k = 0; de.name[k] && o + 65 < sizeof full; k++)
+                    full[o++] = de.name[k];
+                full[o] = '\0';
                 uint8_t fd[320];
-                memset(fd, 0, sizeof fd);
-                uint32_t attr = (de.flags & WC_ENTRY_DIR) ? 0x10u : 0x80u;
-                memcpy(fd, &attr, 4);
-                uint32_t lo = (uint32_t)de.size;
-                memcpy(fd + 32, &lo, 4);
-                copy_str((char *)fd + 44, 260, de.name);
+                win32_find_fill(full, de.name, &de, fd);
                 if (!u_write(a2, fd, sizeof fd)) return INVALID_HANDLE_VALUE;
                 return (int64_t)h;
             }
@@ -3574,13 +4135,19 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
             if (de.name[0] == '\0') return 0;
             if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0)
                 continue;
+            if (!win32_wild_match(fnd->pat, de.name))
+                continue;
+            char full[256];
+            unsigned o = 0;
+            for (unsigned k = 0; fnd->dir[k] && o + 80 < sizeof full; k++)
+                full[o++] = fnd->dir[k];
+            if (o == 0 || full[o - 1] != '/')
+                full[o++] = '/';
+            for (unsigned k = 0; de.name[k] && o + 65 < sizeof full; k++)
+                full[o++] = de.name[k];
+            full[o] = '\0';
             uint8_t fd[320];
-            memset(fd, 0, sizeof fd);
-            uint32_t attr = (de.flags & WC_ENTRY_DIR) ? 0x10u : 0x80u;
-            memcpy(fd, &attr, 4);
-            uint32_t lo = (uint32_t)de.size;
-            memcpy(fd + 32, &lo, 4);
-            copy_str((char *)fd + 44, 260, de.name);
+            win32_find_fill(full, de.name, &de, fd);
             if (!u_write(a2, fd, sizeof fd)) return 0;
             return 1;
         }
@@ -4368,8 +4935,38 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         }
         return 0;
     }
-    case WIN32_API_CreateCompatibleBitmap:
-        return 0x05000000ULL;
+    case WIN32_API_CreateCompatibleBitmap: {
+        int bw = (int32_t)a2, bh = (int32_t)a3;
+        if (bw <= 0 || bh <= 0 || bw > WIN32_MAX_W || bh > WIN32_MAX_H) {
+            st.last_error = 87;
+            return 0;
+        }
+        for (unsigned i = 0; i < WIN32_MAX_DIBS; i++) {
+            if (st.dibs[i].used) continue;
+            int stride = bw * 4;
+            uint64_t bytes = (uint64_t)stride * (uint64_t)bh;
+            uint64_t p = heap_alloc_user(bytes, 1);
+            if (p == 0) return 0;
+            struct win32_dib *d = &st.dibs[i];
+            d->used = 1;
+            d->bits = p;
+            d->w = bw;
+            d->h = bh;
+            d->bpp = 32;
+            d->stride = stride;
+            d->topdown = 1;
+            d->handle = 0x03000000ULL | i;
+            serial_write("win32: CreateCompatibleBitmap ");
+            serial_write_dec((uint64_t)bw);
+            serial_write("x");
+            serial_write_dec((uint64_t)bh);
+            serial_write(" 32 bpp handle ");
+            serial_write_hex(d->handle);
+            serial_write("\n");
+            return (int64_t)d->handle;
+        }
+        return 0;
+    }
     case WIN32_API_DeleteDC: {
         struct win32_memdc *md = memdc_for(a1);
         if (md != NULL) { md->used = 0; md->dib = -1; return 1; }
@@ -6042,6 +6639,8 @@ void win32_end(void)
     for (unsigned i = 0; i < WIN32_MAX_SECTIONS; i++) {
         if (!wsecs[i].used)
             continue;
+        if (wsecs[i].file_backed)
+            wsec_flush_file(&wsecs[i]);
         if (wsecs[i].named) {
             wsecs[i].handles = 0;
         } else {

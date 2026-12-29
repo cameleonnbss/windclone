@@ -79,6 +79,29 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
   64x64) et journal `captures/wincraft-0.1.666-qemu.log` : copies d'ecran et
   journal reels de QEMU sur l'ISO WindClone 0.1.666 (`wincraft-fidelite-shots.py`).
 
+## Lot jeux et compatibilite .exe 0.1.768 (issue #205)
+
+- **Snake QR** (Sacode / https://github.com/EimaMei/snake-qr, C99 Win32/GDI,
+  licence **MIT**) : code original Copyright (c) 2020 MattKC, fork Sacode
+  Copyright (c) 2023 Sacode ; source `resources/freeware/snakeqr/snake.c`
+  (10082 octets, sha256
+  `5be58c4b93cb5910291ab18f1e608a14362201b463b77bd104219beb3806251d`),
+  licence `resources/freeware/snakeqr/LICENSE`, demarrage
+  `resources/freeware/snakeqr/crt.c` (MIT, WindClone, avec un pointeur absolu
+  `snakeqr_tag` pour forcer une relocation DIR64). Compile avec mingw-w64
+  contre `WIN32.dll` WindClone (`-include stdint.h -Du64=uint64_t -nostdlib
+  -Wl,--subsystem,windows -Wl,-e,mainCRTStartup -Wl,--enable-reloc-section`).
+  Binaire libre `resources/freeware/snakeqr.exe` (13935 octets, sha256
+  `8678f93275704ed1d04014239a09db885705703434e70a4e7bdd1ab9cca82243`),
+  lance et joue pour de vrai dans QEMU (`/apps/snakeqr.exe`).
+- Le reste du lot (mapping fichier et offset, APIs Win32 491..501 (plus GetFileAttributesExA 485 et GetFullPathNameA 487 partagees avec le lot 0.769), GDI hors
+  ecran, pompage du compositeur dans `GetMessageA`, test section 11 de
+  `test-pe.py` (sections 12 et 13 ajoutees par le lot 0.769), `tools/tests/snakeqr-test.py`) est du code original WindClone
+  sous licence MIT. Aucun code Microsoft ni aucun asset Windows n'a ete ajoute.
+- Captures `captures/freeware-snakeqr-01.png` et
+  `captures/freeware-snakeqr-02.png` : copies d'ecran reelles de QEMU sur
+  l'ISO WindClone 0.1.771.
+
 ## Lot jeux et compatibilite .exe 0.1.685 (issue #139)
 
 - **CPong** (BadAcronym/CPong, C99 Win32/GDI, licence **GPL-3.0**,
@@ -1016,6 +1039,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 | Sons WinCraft (`resources/games/wincraft/sounds/`) | rubberduck et wolfgang (OpenGameArt) | CC0 1.0, `resources/games/wincraft/sounds/LICENCE-CC0.txt` |
 | zlib (`resources/freeware/zlib-1.3.1-source.tar.gz`) | Jean-loup Gailly et Mark Adler | zlib, `resources/freeware/zlib-LICENSE.txt` |
 | fzf, shfmt, jq, CPong, Snake (`resources/freeware/`) | junegunn, mvdan, jqlang, BadAcronym, Anames-dex | Licences dans `resources/freeware/` (`fzf-LICENSE.txt`, `shfmt-LICENSE.txt`, `jq-LICENSE.txt`, `pong/LICENSE`, `snake-LICENSE.txt`) |
+| Snake QR (`resources/freeware/snakeqr.exe`) | Sacode, MattKC | MIT, `resources/freeware/snakeqr/LICENSE` |
 
 ## Lot cmd 17 : tar bzip2/xz, ICMPv6 (0.1.751)
 

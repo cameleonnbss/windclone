@@ -55,6 +55,9 @@ int memcmp(const void *a, const void *b, size_t n)
 #undef FreeEnvironmentStrings
 extern __declspec(dllimport) char *WINAPI GetEnvironmentStringsA(void);
 extern __declspec(dllimport) BOOL WINAPI FreeEnvironmentStringsA(char *);
+#undef CreateWindowA
+extern __declspec(dllimport) HWND WINAPI CreateWindowA(LPCSTR, LPCSTR, DWORD,
+    int, int, int, int, HWND, HMENU, HINSTANCE, LPVOID);
 
 /* UCRT entry points imported from win32.dll (not in the mingw headers we use). */
 extern void __cdecl qsort(void *base, size_t num, size_t width,
@@ -435,6 +438,325 @@ static void test_dib(void)
     say(ok ? "ok\n" : "FAIL\n");
 }
 
+/* --- 0.1.768 : file-backed CreateFileMappingA with a real offset ------- */
+static void test_filemap_write(void)
+{
+    HANDLE h = CreateFileA("/tmp/compat_map.bin", GENERIC_READ | GENERIC_WRITE,
+                           0, 0, CREATE_ALWAYS, 0, 0);
+    int ok = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        static char page[4096];
+        DWORD w = 0;
+        for (int p = 0; p < 3; p++) {
+            char fill = (char)('A' + p);
+            for (int i = 0; i < 4096; i++)
+                page[i] = fill;
+            if (p == 1) {
+                const char *tag = "PAGE1-ORIGINAL-768";
+                for (int i = 0; tag[i]; i++)
+                    page[i] = tag[i];
+            }
+            WriteFile(h, page, 4096, &w, 0);
+        }
+        HANDLE hm = CreateFileMappingA(h, 0, PAGE_READWRITE, 0, 0, 0);
+        if (hm) {
+            char *view = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
+                                               4096, 4096);
+            if (view) {
+                say("pe-compat: filemap writer view '");
+                for (int i = 0; i < 18; i++) {
+                    char c[2] = { view[i], 0 };
+                    say(c);
+                }
+                say("'\n");
+                if (memcmp(view, "PAGE1-ORIGINAL-768", 18) == 0) {
+                    const char *nw = "WRITTEN-AT-4096";
+                    memcpy(view, nw, 16);
+                    if (memcmp(view, nw, 16) == 0)
+                        ok = 1;
+                }
+                UnmapViewOfFile(view);
+            } else {
+                say("pe-compat: filemap writer map failed err=");
+                say_num(GetLastError());
+                say("\n");
+            }
+            CloseHandle(hm);
+        } else {
+            say("pe-compat: filemap writer create failed err=");
+            say_num(GetLastError());
+            say("\n");
+        }
+        CloseHandle(h);
+    }
+    say("pe-compat: filemap write ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+static void test_filemap_read(void)
+{
+    HANDLE h = CreateFileA("/tmp/compat_map.bin", GENERIC_READ | GENERIC_WRITE,
+                           0, 0, OPEN_EXISTING, 0, 0);
+    int ok = 0, bad = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        HANDLE hm = CreateFileMappingA(h, 0, PAGE_READWRITE, 0, 0, 0);
+        if (hm) {
+            char *v1 = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
+                                             4096, 4096);
+            if (v1) {
+                say("pe-compat: filemap reader offset 4096 '");
+                for (int i = 0; i < 16; i++) {
+                    char c[2] = { v1[i], 0 };
+                    say(c);
+                }
+                say("'\n");
+                if (memcmp(v1, "WRITTEN-AT-4096", 16) == 0 && v1[100] == 'B')
+                    ok = 1;
+                UnmapViewOfFile(v1);
+            }
+            char *v2 = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
+                                             8192, 4096);
+            if (v2) {
+                if (v2[0] == 'C' && v2[4095] == 'C')
+                    ok = ok && 1;
+                else
+                    ok = 0;
+                UnmapViewOfFile(v2);
+            } else {
+                ok = 0;
+            }
+            char *vbad = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
+                                               100, 4096);
+            if (vbad == 0 && GetLastError() == 87)
+                bad = 1;
+            CloseHandle(hm);
+        }
+        CloseHandle(h);
+    }
+    say("pe-compat: filemap bad offset ");
+    say(bad ? "ok\n" : "FAIL\n");
+    say("pe-compat: filemap read ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+/* --- 0.1.768 : dates, attributs, recherche, copie, noms, GDI surface ---- */
+static LRESULT CALLBACK compat_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    return DefWindowProcA(h, m, w, l);
+}
+
+static FILETIME unix_ft(ULONGLONG sec)
+{
+    ULONGLONG ticks = (sec + 11644473600ULL) * 10000000ULL;
+    FILETIME ft;
+    ft.dwLowDateTime = (DWORD)ticks;
+    ft.dwHighDateTime = (DWORD)(ticks >> 32);
+    return ft;
+}
+
+static void test_fileops(void)
+{
+    int ok = 1;
+    CreateDirectoryA("/tmp/compat_ops", 0);
+    const char *names[3] = { "alpha.txt", "beta.txt", "gamma.log" };
+    const char *contents[3] = { "alpha-compat-768", "beta-768", "gamma-768" };
+    for (int i = 0; i < 3; i++) {
+        char path[64];
+        const char *pre = "/tmp/compat_ops/";
+        int o = 0;
+        while (pre[o]) { path[o] = pre[o]; o++; }
+        for (int k = 0; names[i][k]; k++) path[o++] = names[i][k];
+        path[o] = 0;
+        HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+        DWORD w = 0;
+        if (h == INVALID_HANDLE_VALUE) ok = 0;
+        else {
+            unsigned n = slen(contents[i]);
+            WriteFile(h, contents[i], n, &w, 0);
+            CloseHandle(h);
+        }
+    }
+
+    /* wildcard search */
+    WIN32_FIND_DATAA fd;
+    ZeroMemory(&fd, sizeof fd);
+    HANDLE hf = FindFirstFileA("/tmp/compat_ops/*.txt", &fd);
+    int found_alpha = 0, found_beta = 0, found_gamma = 0, fcount = 0;
+    if (hf != INVALID_HANDLE_VALUE) {
+        do {
+            fcount++;
+            if (streq(fd.cFileName, "alpha.txt")) {
+                found_alpha++;
+                if (fd.nFileSizeLow != slen(contents[0]) ||
+                    (fd.dwFileAttributes & FILE_ATTRIBUTE_ARCHIVE) == 0 ||
+                    (fd.ftLastWriteTime.dwLowDateTime == 0 &&
+                     fd.ftLastWriteTime.dwHighDateTime == 0))
+                    ok = 0;
+            } else if (streq(fd.cFileName, "beta.txt")) {
+                found_beta++;
+            } else if (streq(fd.cFileName, "gamma.log")) {
+                found_gamma++;
+            }
+            ZeroMemory(&fd, sizeof fd);
+        } while (FindNextFileA(hf, &fd));
+        FindClose(hf);
+    }
+    if (fcount != 2 || found_alpha != 1 || found_beta != 1 || found_gamma != 0)
+        ok = 0;
+    say("pe-compat: find wildcard=");
+    say_num((unsigned)fcount);
+    say("\n");
+
+    /* attributes and dates */
+    WIN32_FILE_ATTRIBUTE_DATA fad;
+    ZeroMemory(&fad, sizeof fad);
+    int gae = GetFileAttributesExA("/tmp/compat_ops/alpha.txt",
+                                    GetFileExInfoStandard, &fad) != 0;
+    if (!gae || (fad.dwFileAttributes & FILE_ATTRIBUTE_ARCHIVE) == 0 ||
+        fad.nFileSizeLow != slen(contents[0]))
+        ok = 0;
+
+    HANDLE ha = CreateFileA("/tmp/compat_ops/alpha.txt", GENERIC_READ | GENERIC_WRITE,
+                            0, 0, OPEN_EXISTING, 0, 0);
+    FILETIME ftw, ftnew;
+    ZeroMemory(&ftw, sizeof ftw);
+    int gft = 0, sft = 0, tick_ok = 0;
+    if (ha != INVALID_HANDLE_VALUE) {
+        gft = GetFileTime(ha, 0, 0, &ftw) != 0 &&
+              (ftw.dwLowDateTime != 0 || ftw.dwHighDateTime != 0);
+        FILETIME want = unix_ft(1704164645ULL);  /* 2024-01-02 03:04:05 UTC */
+        sft = SetFileTime(ha, 0, 0, &want) != 0;
+        ZeroMemory(&ftnew, sizeof ftnew);
+        if (GetFileTime(ha, 0, 0, &ftnew) != 0 &&
+            ftnew.dwLowDateTime == want.dwLowDateTime &&
+            ftnew.dwHighDateTime == want.dwHighDateTime)
+            tick_ok = 1;
+        CloseHandle(ha);
+    }
+    if (!gft || !sft || !tick_ok)
+        ok = 0;
+    say("pe-compat: file time=");
+    say(tick_ok ? "ok\n" : "FAIL\n");
+
+    int ro1 = SetFileAttributesA("/tmp/compat_ops/beta.txt",
+                                 FILE_ATTRIBUTE_READONLY) != 0;
+    DWORD attr_ro = GetFileAttributesA("/tmp/compat_ops/beta.txt");
+    int ro2 = SetFileAttributesA("/tmp/compat_ops/beta.txt",
+                                 FILE_ATTRIBUTE_NORMAL) != 0;
+    DWORD attr_norm = GetFileAttributesA("/tmp/compat_ops/beta.txt");
+    if (!ro1 || !ro2 || (attr_ro & FILE_ATTRIBUTE_READONLY) == 0 ||
+        (attr_norm & FILE_ATTRIBUTE_READONLY) != 0)
+        ok = 0;
+    say("pe-compat: file attrs=");
+    say((ro1 && ro2 && (attr_ro & 1) && !(attr_norm & 1)) ? "ok\n" : "FAIL\n");
+
+    /* copy, move with replace, full path, temp file, remove dir */
+    int cp1 = CopyFileA("/tmp/compat_ops/alpha.txt",
+                        "/tmp/compat_ops/copy.txt", TRUE) != 0;
+    int cpdup = CopyFileA("/tmp/compat_ops/alpha.txt",
+                          "/tmp/compat_ops/copy.txt", TRUE) == 0;
+    int cp2 = CopyFileA("/tmp/compat_ops/alpha.txt",
+                        "/tmp/compat_ops/copy2.txt", FALSE) != 0;
+    int mv1 = MoveFileExA("/tmp/compat_ops/copy2.txt",
+                          "/tmp/compat_ops/moved.txt", 0) != 0;
+    int mv2 = MoveFileExA("/tmp/compat_ops/moved.txt",
+                          "/tmp/compat_ops/copy.txt",
+                          MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!cp1 || !cpdup || !cp2 || !mv1 || !mv2)
+        ok = 0;
+    say("pe-compat: copy move=");
+    say((cp1 && cpdup && cp2 && mv1 && mv2) ? "ok\n" : "FAIL\n");
+
+    char full[128];
+    char *part = 0;
+    DWORD flen = GetFullPathNameA("/tmp/compat_ops/../compat_ops/alpha.txt",
+                                  sizeof full, full, &part);
+    int full_ok = flen > 0 && streq(full, "/tmp/compat_ops/alpha.txt") &&
+                  part != 0 && streq(part, "alpha.txt");
+    if (!full_ok)
+        ok = 0;
+    say("pe-compat: fullpath '");
+    say(full);
+    say("' ");
+    say(full_ok ? "ok\n" : "FAIL\n");
+
+    char tmpname[128];
+    tmpname[0] = 0;
+    UINT tu = GetTempFileNameA("/tmp", "wct", 0, tmpname);
+    int tmp_ok = 0;
+    if (tu != 0 && tmpname[0]) {
+        HANDLE th = CreateFileA(tmpname, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
+        if (th != INVALID_HANDLE_VALUE) {
+            tmp_ok = 1;
+            CloseHandle(th);
+            DeleteFileA(tmpname);
+        }
+    }
+    if (!tmp_ok)
+        ok = 0;
+    say("pe-compat: tempfile ");
+    say(tmp_ok ? "ok\n" : "FAIL\n");
+
+    DeleteFileA("/tmp/compat_ops/alpha.txt");
+    DeleteFileA("/tmp/compat_ops/beta.txt");
+    DeleteFileA("/tmp/compat_ops/gamma.log");
+    DeleteFileA("/tmp/compat_ops/copy.txt");
+    int rd = RemoveDirectoryA("/tmp/compat_ops") != 0;
+    if (!rd)
+        ok = 0;
+    say("pe-compat: rmdir ");
+    say(rd ? "ok\n" : "FAIL\n");
+
+    /* offscreen compatible bitmap + DrawEdge + system colors */
+    HDC screen = GetDC(0);
+    HDC mem = CreateCompatibleDC(screen);
+    HBITMAP hb = CreateCompatibleBitmap(screen, 32, 24);
+    int gdi_ok = 0;
+    if (hb && mem) {
+        SelectObject(mem, hb);
+        HBRUSH br = CreateSolidBrush(RGB(1, 2, 3));
+        RECT rc = { 0, 0, 32, 24 };
+        FillRect(mem, &rc, br);
+        SetPixel(mem, 10, 10, RGB(250, 0, 0));
+        RECT er = { 2, 2, 22, 18 };
+        DrawEdge(mem, &er, EDGE_RAISED, BF_RECT);
+        COLORREF bg = GetPixel(mem, 5, 5) & 0xFFFFFF;
+        COLORREF red = GetPixel(mem, 10, 10) & 0xFFFFFF;
+        COLORREF edge = GetPixel(mem, 2, 2) & 0xFFFFFF;
+        COLORREF face = GetSysColor(COLOR_BTNFACE) & 0xFFFFFF;
+        HBRUSH sb = GetSysColorBrush(COLOR_BTNFACE);
+        if (bg == RGB(1, 2, 3) && red == RGB(250, 0, 0) &&
+            edge != RGB(1, 2, 3) && face == 0xF0F0F0 && sb != 0)
+            gdi_ok = 1;
+        DeleteObject(br);
+        DeleteDC(mem);
+    }
+    if (screen)
+        ReleaseDC(0, screen);
+    if (!gdi_ok)
+        ok = 0;
+    say("pe-compat: gdi bitmap=");
+    say(gdi_ok ? "ok\n" : "FAIL\n");
+
+    say("pe-compat: fileops ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+static void test_wincreate(void)
+{
+    WNDCLASSA wc;
+    ZeroMemory(&wc, sizeof wc);
+    wc.lpfnWndProc = compat_wndproc;
+    wc.hbrBackground = GetStockObject(BLACK_BRUSH);
+    wc.lpszClassName = "CompatCreateCls";
+    RegisterClassA(&wc);
+    HWND h = CreateWindowA("CompatCreateCls", "Compat CreateWindowA",
+                           WS_OVERLAPPEDWINDOW, 20, 20, 320, 200,
+                           0, 0, 0, 0);
+    say("pe-compat: CreateWindowA ");
+    say(h != 0 ? "ok\n" : "FAIL\n");
+}
+
 void mainCRTStartup(void)
 {
     hout = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -446,13 +768,23 @@ void mainCRTStartup(void)
     else if (has_word(arg, "reader"))
         say("pe-compat: mode reader\n");
 
-    test_sort();
-    test_stat();
-    test_env();
-    test_pipe();
-    test_popen();
-    test_shm(arg);
-    test_dib();
+    if (has_word(arg, "filemapwrite")) {
+        test_filemap_write();
+    } else if (has_word(arg, "filemapread")) {
+        test_filemap_read();
+    } else if (has_word(arg, "fileops")) {
+        test_fileops();
+    } else if (has_word(arg, "wincreate")) {
+        test_wincreate();
+    } else {
+        test_sort();
+        test_stat();
+        test_env();
+        test_pipe();
+        test_popen();
+        test_shm(arg);
+        test_dib();
+    }
 
     say("pe-compat: done\n");
     ExitProcess(0);

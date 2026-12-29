@@ -878,8 +878,9 @@ surface choisie (fenetre ou DIB en memoire).
   (`paging_map_page` en `PTE_WRITE|PTE_USER`), `UnmapViewOfFile` (id 470)
   demappe la vue. `win32_end` libere les vues, les sections anonymes et les
   tubes du processus ; les sections nommees restent dans le registre noyau.
-- Limites assumees : `hFile != INVALID_HANDLE_VALUE` (fichier sur disque)
-  refuse avec `ERROR_INVALID_PARAMETER` (87), offset 0 seulement.
+- Limites assumees a l'epoque : `hFile != INVALID_HANDLE_VALUE` (fichier sur
+  disque) refuse avec `ERROR_INVALID_PARAMETER` (87), offset 0 seulement.
+  Ces deux limites sont levees dans le lot 0.1.768 ci-dessous.
 - Journaux : `win32: CreateFileMappingA '<nom>' pages N handle 0x...`,
   `win32: CreateFileMappingA reopen '<nom>' pages N`,
   `win32: MapViewOfFile '<nom>' va 0x... pages N`, `win32: UnmapViewOfFile
@@ -946,6 +947,135 @@ surface choisie (fenetre ou DIB en memoire).
   finale ; journaux copies dans `captures/lot-0.1.764-*.log`.
 
 
+## Lot jeux et compatibilite .exe 0.1.768 : mapping fichier, dates/attributs, GDI hors ecran, Snake QR
+
+Base `main` 0.1.768 puis fusion `main` 0.1.770, version finale 0.1.771, issue #205. Onze nouvelles APIs passent de stub a implementation reelle (table
+`win32_api.h`, ids 491 a 501, `WIN32_API_COUNT` 501) ; `GetFileAttributesExA`
+(485) et `GetFullPathNameA` (487) du lot 0.769 recoivent le meme comportement
+que les autres (archive, dates, resolution de `..`). Le moteur Win32 leve aussi deux limites qui
+bloquaient les jeux a boucle de messages bloquante et les fenetres > 520 px.
+
+### CreateFileMappingA sur un vrai fichier et offset de vue non nul
+
+- `CreateFileMappingA` (id 468) avec `hFile != INVALID_HANDLE_VALUE` ouvre
+  maintenant une section adossee au fichier : `win32_file.path` est rempli par
+  `CreateFileA`, la taille du fichier est lue par `vfs_size`, les frames
+  physiques sont remplies depuis le fichier (position du descripteur sauvee
+  puis restauree) et le reste de la derniere page est zero. Un handle inconnu
+  rend l'erreur 6, un fichier vide, une taille demandee superieure au fichier
+  ou > 4 Gio rendent 87. Taille max 1 Mio (256 pages), 6 sections.
+- `MapViewOfFile` (id 469) accepte un offset non nul multiple de 4096
+  (`offHigh:offLow`), mappe `frames[page_off + k]` a
+  `0x68000000 + slot*0x200000` et limite la vue a `nbytes` arrondi a la page
+  (ou jusqu'a la fin de la section si `nbytes == 0`). Un offset non aligne sur
+  une page ou hors section rend 87 (l'alignement Windows 64 Kio n'est pas
+  impose : 4096 suffit).
+- `UnmapViewOfFile` et `win32_end` ecrivent les pages de la section dans le
+  fichier d'origine (`wsec_flush_file`, `vfs_open_flags` + `vfs_write`) et
+  journalisent `win32: flushed file mapping '<chemin>' N bytes`. Les sections
+  nommees restent dans le registre noyau comme avant.
+- Journaux : `win32: CreateFileMappingA '<chemin ou nom>' pages N file size N
+  handle 0x...`, `win32: MapViewOfFile '<...>' va 0x... offset N pages N`.
+- Test : section 11 de `test-pe.py` ; `HelloCompat.exe filemapwrite` cree
+  `/tmp/compat_map.bin` (3 pages), mappe l'offset 4096, verifie
+  `PAGE1-ORIGINAL-768`, ecrit `WRITTEN-AT-4096` ; un second processus
+  `HelloCompat.exe filemapread` rouvre le fichier, mappe 4096 et 8192, relit
+  `WRITTEN-AT-4096` et `'C'` en page 2, et verifie qu'un offset 100 rend 0
+  avec l'erreur 87.
+
+### Dates, attributs, recherche, copies et noms de fichiers (ids 492..498)
+
+- `GetFileTime` (492) / `SetFileTime` (493) : conversion Unix <-> FILETIME
+  (100 ns depuis 1601), lecture par `vfs_fstat`, ecriture de `atime`/`mtime`
+  par `vfs_utimes_fd` ; `lpCreationTime` est lu mais pas stocke (pas de champ
+  creation distinct). Journal `win32: GetFileTime write N`,
+  `win32: SetFileTime mtime N`.
+- `GetFileAttributesExA` (485, partagee avec le lot 0.769) remplit `WIN32_FILE_ATTRIBUTE_DATA` (attribut,
+  trois FILETIME, taille 64 bits) depuis `vfs_stat` ; les fichiers ordinaires
+  portent `FILE_ATTRIBUTE_ARCHIVE` (0x20) et l'ancien bit 0x80 pour compat.
+  `SetFileAttributesA` (494) applique readonly/hidden/system par
+  `vfs_set_readonly`/`vfs_set_hidden`/`vfs_set_system` ; le bit dossier n'est
+  pas modifiable et le bit archive reste pose sur les fichiers ordinaires.
+- `FindFirstFileA`/`FindNextFileA` comparent maintenant le nom au motif
+  (`*`, `?`, insensible a la casse) et remplissent les dates, la taille
+  64 bits et les attributs de chaque entree ; pas de recherche recursive
+  implicite. `FindClose` inchange. Journal `win32: GetFileAttributesExA
+  '<chemin>' attr 0x... size N`, `win32: SetFileAttributesA '<chemin>' attr 0x...`.
+- `CopyFileA` (495) passe par `vfs_copy_path` et rend 80 si la destination
+  existe et `bFailIfExists` est vrai. `MoveFileExA` (496) gere
+  `MOVEFILE_REPLACE_EXISTING` (supprime la destination puis `vfs_rename`) ;
+  les autres fanions (`COPY_ALLOWED`, ecriture differee) sont ignores.
+  `RemoveDirectoryA` (497) passe par `vfs_rmdir` (145 si non vide, 3 si absent).
+- `GetFullPathNameA` (487, partagee avec le lot 0.769) normalise le chemin par rapport au repertoire
+  courant (`proc_getcwd`), resout `.` et `..`, ecrit le chemin et le pointeur
+  de nom ; le separateur reste `/` (pas de conversion en `\`).
+- `GetTempFileNameA` (498) cree `/tmp/<prefixe3><4 hex>.tmp` avec
+  `WC_O_CREAT|WC_O_EXCL`, essaie jusqu'a 256 numeros, rend le numero et ecrit
+  le chemin.
+- Test : `HelloCompat.exe fileops` dans la section 11 de `test-pe.py` :
+  `*.txt` ne retient que alpha/beta, dates relues apres
+  `SetFileTime(2024-01-02 03:04:05 UTC)`, readonly pose/retire, copies,
+  deplacement avec remplacement, chemin plein avec `..`, fichier temporaire,
+  suppression du dossier.
+
+### GDI hors ecran et couleurs systeme (ids 499..501)
+
+- `CreateCompatibleBitmap` n'est plus un handle factice : il alloue un vrai
+  DIB 32 bpp top-down (memes slots que `CreateDIBSection`, handle
+  `0x03000000|i`) zero, selectionnable dans un memory DC ; `FillRect`,
+  `SetPixel`/`GetPixel`, `Rectangle`, `TextOutA`, `DrawEdge` et `BitBlt`
+  dessinent dessus. Journal `win32: CreateCompatibleBitmap WxH 32 bpp handle
+  0x...`.
+- `DrawEdge` (499) dessine un biseau 3D (2 lignes par bord, `BF_LEFT/TOP/
+  RIGHT/BOTTOM/RECT`, `EDGE_RAISED/SUNKEN/ETCHED/BUMP`) avec les couleurs
+  fixes clair `0xFFFFFF`, ombre `0x808080`, sombre `0x404040` (elle n'appelle
+  pas `GetSysColor`). `GetSysColor` (500) et `GetSysColorBrush` (501)
+  repondent une palette fixe (boutons 0xF0F0F0, ombre 0xA0A0A0, surbrillance
+  0xCC6600, etc.).
+- Test : `HelloCompat.exe fileops` cree une bitmap 32x24, verifie un fond
+  `RGB(1,2,3)`, un pixel rouge, un bord de `DrawEdge` different du fond,
+  `GetSysColor(COLOR_BTNFACE)==0xF0F0F0` et un pinceau systeme non nul.
+
+### Moteur de jeux : surfaces 1024x768, compositeur pendant GetMessageA, Alt+F4
+
+- Les surfaces de fenetre Win32 passent de 520x616 a **1024x768** (tampon
+  `raster` statique de 3 Mio) ; `WS_VISIBLE` a la creation marque la fenetre
+  visible et peint son fond. `CW_USEDEFAULT` en largeur/hauteur garde la
+  taille historique 520x616 (CPong), une taille explicite va jusqu'a
+  1024x768 ; Snake QR demande 640x480.
+- Pendant l'attente bloquante de `GetMessageA` (boucle de jeu Win32 sans
+  `PeekMessageA`), le noyau appelle `shell_program_pump`, `desktop_frame`
+  quand une animation ou une surface sale le demande, et vide les touche
+  systeme : les animations d'ouverture se terminent, `WM_PAINT` et
+  `InvalidateRect` sont traites et l'ecran se met a jour. Les touches
+  systeme `WC_SYS_CLOSE` (Alt+F4) sont transformees en `WM_CLOSE` pour la
+  derniere fenetre Win32 active (`win32: WM_CLOSE hwnd 0x...`).
+- `CreateWindowA` (491) est un vrai export qui partage
+  `win32_window_create` avec `CreateWindowExA` (les en-tetes mingw developpent
+  toutefois `CreateWindowA` en `CreateWindowExA(0, ...)`).
+- Test : `HelloCompat.exe wincreate` verifie `win32: CreateWindowA hwnd 0x1
+  320x200` ; `tools/tests/snakeqr-test.py` lance `/apps/snakeqr.exe` dans
+  QEMU, verifie classe SNAKE, fenetre 640x480, timer 150 ms, `WM_PAINT`,
+  envoie VK_RIGHT, compare deux captures (le serpent a bouge), ferme par
+  Alt+F4 et attend `pe: exit=0`. Captures
+  `captures/freeware-snakeqr-01.png` et `-02.png`.
+
+### Snake QR, cinquieme jeu .exe libre
+
+- Source et licence : `resources/freeware/snakeqr/snake.c` (MIT, Copyright
+  (c) 2020 MattKC, fork Sacode 2023, https://github.com/EimaMei/snake-qr),
+  `resources/freeware/snakeqr/LICENSE`, `resources/freeware/snakeqr/crt.c`
+  (MIT WindClone, `mainCRTStartup` -> `main` + `ExitProcess`, pointeur
+  `snakeqr_tag` en `.data` pour obtenir une relocation DIR64).
+- Binaire `resources/freeware/snakeqr.exe` (13935 octets), copie dans
+  `/apps/snakeqr.exe` par `tools/build/mkinitrd.sh`, importe
+  `CreateWindowExA` et 16 autres fonctions de `WIN32.dll`. Credite dans
+  `docs/CREDITS.md` et `NOTICE.md`.
+- Limites restantes : pas de creation de bitmap compatible 24 bpp (toujours
+  32 bpp), pas de `StretchBlt`, palettes systeme fixes, pas de vraie date de
+  creation de fichier, pas de recherche recursive automatique, sections
+  limitees a 1 Mio, un seul jeu a la fois dans le raster Win32 (les fenetres
+  restent dessinees sur la derniere surface Win32 active).
 ## Lot 0.1.769 : s'appuyer sur l'existant libre (Wine, ReactOS)
 
 ### Étude de Wine et ReactOS

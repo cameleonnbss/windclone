@@ -1,0 +1,23 @@
+PASS: Tetris opens from the desktop icon
+PASS: a first piece spawns
+PASS: Space drops a piece and it locks
+PASS: three hard drops locked three pieces
+PASS: P pauses the game
+PASS: P resumes the game
+PASS: R starts a new game
+PASS: the X button closes Tetris
+PASS: the window manager sees the Tetris window closed
+PASS: Solitaire opens from the desktop icon
+PASS: a new deal is on the table (24 in the stock)
+PASS: a click on the stock turns one card to the waste
+PASS: a click picks the face-up card of the first column
+PASS: a second click drops the selection
+PASS: the waste card can be picked
+PASS: a click on a foundation answers (ace up or refused)
+PASS: N deals a new game
+PASS: the X button closes Solitaire
+PASS: the window manager sees the Solitaire window closed
+PASS: Tetris launches from the Start-menu search
+PASS: the Start-menu launch shows a live board
+PASS: the second Tetris window closes
+GAMES TEST OK
