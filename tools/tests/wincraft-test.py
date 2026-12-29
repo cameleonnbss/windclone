@@ -1735,7 +1735,7 @@ def run(proc):
     # there. Three tries: each one turns the player and lands two blocks
     # further along a new direction (the first landing can be in water, where
     # the ray passes the liquid and the cell refuses the block).
-    placed_c = False
+    placed_c = None
     for attempt in range(3):
         if attempt:
             m.move_rel(150, 0)
