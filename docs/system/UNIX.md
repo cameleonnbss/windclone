@@ -478,28 +478,42 @@ New Unix tools added by the Unix base:
   with `-I` or smart-case with `-i`. Limits: 512 KiB per file, 131072 lines,
   a regex sees the first 4095 bytes of a line, files are read whole into a
   static buffer.
-- `vi [FILE]` (0.1.725, extended 0.1.734) is a modal editor. Command mode:
+- `vi [FILE]` (0.1.725, extended 0.1.734, 0.1.737) is a modal editor. Command mode:
   `h j k l` and arrows, `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown,
   `i a I A o O`, `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u`, `/` and `?`
   regex search with `n`/`N`, `:w [FILE]`, `:q`, `:q!`, `:wq`, `:x`, `:N`
   (line number), `:e[!] [FILE]` to reload or switch files, and
   `:[%]s/pat/repl/[g]` with `&`, `\1`..`\9` backreferences. Patterns use the
   shared basic regex engine: `.`, `*`, `^`, `$`, `[...]`, `\(...\)`, `\+`,
-  `\?`, `\{m,n\}`, `\|`. `v` starts character visual mode and `V` line
-  visual mode; there `d`/`x` delete, `y` yank, `c` change, `p` replace, `o`
-  swaps the ends, ESC cancels. Registers: `"` unnamed plus `"a`..`"z` named
+  `\?`, `\{m,n\}`, `\|`. `v` starts character visual mode, `V` line
+  visual mode and Ctrl-V (`0x16`) block visual mode; there `d`/`x` delete,
+  `y` yank, `c` change, `p` replace (character and line modes), `o` swaps
+  the ends, ESC cancels. In block mode the rectangle is selected from the
+  anchor column to the cursor column on all lines between them; `d`/`x`
+  delete its cells, `y` yanks them as one line per row, `c` deletes then
+  inserts at the top-left cell. Registers: `"` unnamed plus `"a`..`"z` named
   (`"A`..`"Z` append, `"_` black hole) before `y`, `d`, `x`, `D`, `C`, `p` or
-  `P`. `u` walks up to 8 undo levels. Insert mode: printable text, Enter,
-  Backspace, Delete, arrows, ESC. `:q` and `:e` without `!` refuse to discard
-  changes (`E37`); `:w` on an unwritable target reports `cannot write`
-  without touching the file; new buffers save with `:w FILE`, and a saved
-  buffer without a trailing newline gets one (as vi does). The cursor cell is
-  coloured with the terminal's in-band FS escape because there is no
-  cursor-addressing sequence (selection cells use palette 2); `TUI_PLAIN`
-  disables those highlights for tests. Limits: 256 KiB buffer, 8 undo levels,
-  registers of 4 KiB, no block visual mode, no macros, no `:set`, no
-  newline in a `:s` replacement, one search expression per line limited to
-  the first 1023 bytes for a match and 8191 bytes for `:s`.
+  `P`. `u` walks up to 8 undo levels and Ctrl-R (`0x12`) redoes; a new change
+  clears the redo states. `q{a-z}` starts recording a macro into register
+  `a`..`z` (keys are recorded as they execute, up to 4 KiB) and a `q` in
+  command mode stops it; `@{a-z}` replays it, `@@` replays the last macro.
+  `:set number`/`nu` shows line numbers on the left, `:set nonumber`/`nonu`
+  hides them, `:set ignorecase`/`ic` folds case in `/`, `?`, `n`, `N` and
+  `:s`, `:set noignorecase`/`noic` restores case-sensitive matching; `:set`
+  alone prints the active options and an unknown option reports `E518`.
+  Insert mode: printable text, Enter, Backspace, Delete, arrows, ESC. `:q`
+  and `:e` without `!` refuse to discard changes (`E37`); `:w` on an
+  unwritable target reports `cannot write` without touching the file; new
+  buffers save with `:w FILE`, and a saved buffer without a trailing newline
+  gets one (as vi does). The cursor cell is coloured with the terminal's
+  in-band FS escape because there is no cursor-addressing sequence (selection
+  cells use palette 2); `TUI_PLAIN` disables those highlights for tests.
+  Limits: 256 KiB buffer, 8 undo levels, registers and macros of 4 KiB,
+  macros record single-byte keys only (arrow/special keys are skipped),
+  nested `@` inside a running macro is ignored, block `p`/`I`/`A` are not
+  implemented and block columns are byte columns (a tab counts as one cell),
+  no newline in a `:s` replacement, one search expression per line limited
+  to the first 1023 bytes for a match and 8191 bytes for `:s`.
 - `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
   KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
@@ -567,13 +581,14 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 211 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 229 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
   `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less`/`vi` screens
   (`-N`, `-S`, paging, search, and for vi insert/edit/save, `:q!`, read-only
-  save, regex search, visual mode, registers, undo levels, `:e`, `:%s`).
+  save, regex search, visual mode, registers, undo levels, `:e`, `:%s`,
+  `:set`, redo, macros and block visual mode).
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
   with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO

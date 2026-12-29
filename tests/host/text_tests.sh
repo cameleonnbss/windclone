@@ -653,5 +653,76 @@ vi_run "$TMP/v1" ':s/zzz/y/\n:q\n'
 vi_file "$TMP/v1" "abc," vi_subst_nomatch_file
 check_has vi_subst_nomatch_msg "$vi_out" "E486"
 
+# ---- vi :set, redo, macros, block visual ----
+printf 'alpha\nbeta\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':set number\n:q\n'
+check_has vi_set_number_line1 "$vi_out" "    1 alpha"
+
+printf 'alpha\nbeta\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':set nu\n:q\n'
+check_has vi_set_number_alias "$vi_out" "    1 alpha"
+check_has vi_set_number_beta "$vi_out" "    2 beta"
+
+printf 'alpha\nbeta\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':set number\n:set nonumber\n:q\n'
+last=$(tr '\014' '\n' < "$TMP/vo" | tail -n 8)
+check_lacks vi_set_nonumber "$last" "    1 alpha"
+
+printf 'alpha\nbeta\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':set bogus\n:q\n'
+check_has vi_set_unknown "$vi_out" "E518: Unknown option: bogus"
+
+printf 'beta\nAlpha\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/alpha\nA!\033:wq\n'
+vi_file "$TMP/v1" "beta!,Alpha," vi_search_case_sensitive
+
+printf 'beta\nAlpha\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':set ignorecase\n/alpha\nA!\033:wq\n'
+vi_file "$TMP/v1" "beta,Alpha!," vi_set_ignorecase
+
+printf 'beta\nAlpha\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':set ic\n:set noic\n/alpha\nA!\033:wq\n'
+vi_file "$TMP/v1" "beta!,Alpha," vi_set_noignorecase
+
+printf 'a\nb\nc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'dddduu\022:wq\n'
+vi_file "$TMP/v1" "b,c," vi_redo_once
+
+printf 'a\nb\nc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'dddduu\022\022:wq\n'
+vi_file "$TMP/v1" "c," vi_redo_twice
+
+printf 'a\nb\nc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'ddu\022\022:wq\n'
+vi_file "$TMP/v1" "b,c," vi_redo_empty_noop
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'qaA!\033jq@a:wq\n'
+vi_file "$TMP/v1" "one!,two!,three," vi_macro_record_play
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'qaA!\033jq@a@@:wq\n'
+vi_file "$TMP/v1" "one!,two!,three!," vi_macro_repeat_at_at
+
+printf 'one\ntwo\n' > "$TMP/v1"
+vi_run "$TMP/v1" '@z:wq\n'
+vi_file "$TMP/v1" "one,two," vi_macro_empty_file
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026jld:wq\n'
+vi_file "$TMP/v1" "e,o,three," vi_block_delete
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026jlcX\033:wq\n'
+vi_file "$TMP/v1" "Xe,o,three," vi_block_change
+
+printf 'one\ntwo\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026jly:q\n'
+check_has vi_block_yank_msg "$vi_out" "yanked block"
+
+printf 'one\ntwo\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026'
+check_has vi_block_status "$vi_out" "VISUAL BLOCK"
+
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

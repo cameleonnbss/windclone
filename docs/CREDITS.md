@@ -914,3 +914,10 @@ Aucun code tiers nouveau. `src/kernel/fs/tmpfs.c`, `src/kernel/include/tmpfs.h`,
 les messages de `src/user/{cp,install,mv}.c` et `tests/cxx/tmpfs_test.c` sont
 evolues pour ce depot (MIT) : blocs par fichier portes a 1024 (4 Mio), pool
 partage a 16384 blocs (64 Mio), raison explicite de saturation ENOSPC.
+
+## Base Unix : vi set, redo, macros et visuel par blocs (0.1.737)
+
+Aucun code tiers nouveau. `src/user/vi.c` (options `:set number` et
+`ignorecase`, redo `Ctrl-R`, macros `q`/`@`, mode visuel par blocs `Ctrl-V`)
+et les cas ajoutes a `tests/host/text_tests.sh` sont ecrits pour ce depot
+(MIT).

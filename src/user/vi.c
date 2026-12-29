@@ -9,9 +9,11 @@
  *
  * Command mode: h j k l and arrows, 0 ^ $ Home End, w b, g/G, PgUp/PgDn,
  * i a I A o O, x X D C r<char>, dd yy p P, "a.."z named registers (append
- * with "A.."Z, "_ black hole), u / multiple undo levels, v/V visual mode
- * (d, y, c, o, p), / and ? regex search, n/N next/previous, :w [:file],
- * :q, :q!, :wq, :x, :N (line number), :e[!] [file], :[%]s/pat/repl/[g].
+ * with "A.."Z, "_ black hole), u undo and Ctrl-R redo (8 levels), v/V/Ctrl-V
+ * visual mode (character, line, block: d, y, c, o, p), q{reg} / @{reg}
+ * macros, / and ? regex search, n/N next/previous, :w [:file],
+ * :q, :q!, :wq, :x, :N (line number), :e[!] [file], :[%]s/pat/repl/[g],
+ * :set number|nonumber|ignorecase|noignorecase.
  * Insert mode: printable text, Enter, Backspace, Delete, arrows, ESC.
  *
  * Patterns use the shared basic regex engine (src/user/uregex.h): ., *,
@@ -51,6 +53,9 @@ static int dlen, dpos;
 static char undo_docs[VI_UNDO_LEVELS][VI_DOC_MAX];
 static int undo_len[VI_UNDO_LEVELS], undo_pos[VI_UNDO_LEVELS];
 static int undo_head, undo_count;
+static char redo_docs[VI_UNDO_LEVELS][VI_DOC_MAX];
+static int redo_len[VI_UNDO_LEVELS], redo_pos[VI_UNDO_LEVELS];
+static int redo_head, redo_count;
 static char vpath[UT_PATH_MAX];
 static int dirty;
 static char msg[VI_MSG_MAX];
@@ -76,8 +81,15 @@ static int reg_sel;              /* 0 unnamed, 1..26, -1 black hole */
 static int reg_append;
 static int pending_quote;
 
-static int vismode;               /* 0 none, 1 char, 2 line */
+static int vismode;               /* 0 none, 1 char, 2 line, 3 block */
 static int vis_anchor;
+static int blk_l1, blk_c1, blk_l2, blk_c2;
+static int opt_number, opt_ignorecase;
+
+static int macro_rec;             /* 0 none, 1..26 = recording into a..z */
+static int macro_last;            /* last @ register, 1..26, 0 = none */
+static unsigned char play_buf[VI_REG_MAX];
+static int play_len, play_pos, macro_playing;
 
 static char pending_cmd;
 
@@ -213,8 +225,8 @@ static int vi_cursor_line(void)
     return vi_line_of_pos(dpos);
 }
 
-/* Push a snapshot of the whole buffer on the ring of undo levels. */
-static void vi_snapshot(void)
+/* Push the current buffer on the ring of undo levels (no redo clearing). */
+static void vi_undo_push_raw(void)
 {
     vi_copy(undo_docs[undo_head], doc, dlen);
     undo_len[undo_head] = dlen;
@@ -224,10 +236,30 @@ static void vi_snapshot(void)
         undo_count++;
 }
 
+/* A new change: save the previous state and forget any redo states. */
+static void vi_snapshot(void)
+{
+    redo_head = 0;
+    redo_count = 0;
+    vi_undo_push_raw();
+}
+
+static void vi_redo_push_raw(void)
+{
+    vi_copy(redo_docs[redo_head], doc, dlen);
+    redo_len[redo_head] = dlen;
+    redo_pos[redo_head] = dpos;
+    redo_head = (redo_head + 1) % VI_UNDO_LEVELS;
+    if (redo_count < VI_UNDO_LEVELS)
+        redo_count++;
+}
+
 static void vi_undo_clear(void)
 {
     undo_head = 0;
     undo_count = 0;
+    redo_head = 0;
+    redo_count = 0;
 }
 
 static void vi_insert_at(int at, const char *s, int n)
@@ -685,6 +717,98 @@ static void vi_vis_paste(void)
     vi_clamp_cursor();
 }
 
+/* --- block visual mode (Ctrl-V) --------------------------------------- */
+
+static void vi_block_bounds(void)
+{
+    int al = vi_line_of_pos(vis_anchor);
+    int ac = vis_anchor - vi_line_start(vis_anchor);
+    int cl = vi_line_of_pos(dpos);
+    int cc = dpos - vi_line_start(dpos);
+    if (al > cl) {
+        int t = al;
+        al = cl;
+        cl = t;
+    }
+    if (ac > cc) {
+        int t = ac;
+        ac = cc;
+        cc = t;
+    }
+    blk_l1 = al;
+    blk_l2 = cl;
+    blk_c1 = ac;
+    blk_c2 = cc;
+}
+
+/* Copy the rectangle into out as text, one line per selected row. */
+static int vi_block_extract(char *out, int cap)
+{
+    int on = 0;
+    for (int li = blk_l1; li <= blk_l2; li++) {
+        int ls = vi_line_start_n(li);
+        int le = vi_line_end(ls);
+        int len = le - ls;
+        int a = blk_c1 > len ? len : blk_c1;
+        int b = blk_c2 >= len ? len - 1 : blk_c2;
+        for (int k = a; k <= b && k < len; k++) {
+            if (on < cap - 1)
+                out[on++] = doc[ls + k];
+        }
+        if (li < blk_l2 && on < cap - 1)
+            out[on++] = '\n';
+    }
+    out[on] = '\0';
+    return on;
+}
+
+static void vi_block_delete(int to_insert)
+{
+    int r = vi_take_reg();
+    vi_block_bounds();
+    char tmp[VI_REG_MAX];
+    int tn = vi_block_extract(tmp, (int)sizeof tmp);
+    vi_snapshot();
+    vi_reg_store(r, tmp, tn, 0);
+    for (int li = blk_l2; li >= blk_l1; li--) {
+        int ls = vi_line_start_n(li);
+        int le = vi_line_end(ls);
+        int len = le - ls;
+        int a = blk_c1 > len ? len : blk_c1;
+        int b = blk_c2 + 1;
+        if (b > len)
+            b = len;
+        if (a < b)
+            vi_delete_at(ls + a, ls + b);
+    }
+    int ls = vi_line_start_n(blk_l1);
+    int le = vi_line_end(ls);
+    int off = blk_c1 > le - ls ? le - ls : blk_c1;
+    dpos = ls + off;
+    dirty = 1;
+    vismode = 0;
+    if (to_insert) {
+        mode_ins = 1;
+    } else {
+        vi_clamp_cursor();
+    }
+}
+
+static void vi_block_yank(void)
+{
+    int r = vi_take_reg();
+    vi_block_bounds();
+    char tmp[VI_REG_MAX];
+    int tn = vi_block_extract(tmp, (int)sizeof tmp);
+    vi_reg_store(r, tmp, tn, 0);
+    int ls = vi_line_start_n(blk_l1);
+    int le = vi_line_end(ls);
+    dpos = ls + (blk_c1 > le - ls ? le - ls : blk_c1);
+    vismode = 0;
+    vi_clamp_cursor();
+    vi_msg("yanked block", NULL, NULL);
+}
+
 /* --- editing commands -------------------------------------------------- */
 
 static void vi_enter_insert(void)
@@ -849,6 +973,7 @@ static void vi_undo(void)
         vi_msg("Already at oldest change", NULL, NULL);
         return;
     }
+    vi_redo_push_raw();
     int slot = (undo_head - 1 + VI_UNDO_LEVELS) % VI_UNDO_LEVELS;
     undo_head = slot;
     undo_count--;
@@ -860,6 +985,26 @@ static void vi_undo(void)
     vismode = 0;
     vi_clamp_cursor();
     vi_msg("undo", NULL, NULL);
+}
+
+static void vi_redo(void)
+{
+    if (redo_count <= 0) {
+        vi_msg("Already at newest change", NULL, NULL);
+        return;
+    }
+    int slot = (redo_head - 1 + VI_UNDO_LEVELS) % VI_UNDO_LEVELS;
+    redo_head = slot;
+    redo_count--;
+    vi_undo_push_raw();
+    int n = redo_len[slot];
+    vi_copy(doc, redo_docs[slot], n);
+    dlen = n;
+    dpos = redo_pos[slot];
+    dirty = 1;
+    vismode = 0;
+    vi_clamp_cursor();
+    vi_msg("redo", NULL, NULL);
 }
 
 /* --- search (basic regular expressions through uregex.h) -------------- */
@@ -880,12 +1025,12 @@ static int vi_line_matches(int li, const char *pat, int from, int dir,
     if (dir > 0) {
         if (from > len)
             from = len;
-        if (!ur_bre_search(lb, pat, 0, from, &ms, &me))
+        if (!ur_bre_search(lb, pat, opt_ignorecase, from, &ms, &me))
             return 0;
     } else {
         int best = -1, beste = -1, st = 0;
         for (;;) {
-            if (!ur_bre_search(lb, pat, 0, st, &ms, &me))
+            if (!ur_bre_search(lb, pat, opt_ignorecase, st, &ms, &me))
                 break;
             if (ms < from) {
                 best = ms;
@@ -1082,7 +1227,7 @@ static int vi_sub_line(int li, const char *pat, const char *rep, int global,
     for (;;) {
         int ms = 0, me = 0;
         int caps[10][2];
-        if (!ur_bre_search_cap(line, pat, 0, pos, &ms, &me, caps))
+        if (!ur_bre_search_cap(line, pat, opt_ignorecase, pos, &ms, &me, caps))
             break;
         if (ms < pos)
             break;
@@ -1216,6 +1361,47 @@ static void vi_edit_cmd(const char *c)
     vi_msg("\"", ut_base(vpath), "\" loaded");
 }
 
+static void vi_set_cmd(const char *arg)
+{
+    while (*arg == ' ' || *arg == '\t')
+        arg++;
+    if (*arg == '\0') {
+        if (opt_number && opt_ignorecase)
+            vi_msg("number ignorecase", NULL, NULL);
+        else if (opt_number)
+            vi_msg("number", NULL, NULL);
+        else if (opt_ignorecase)
+            vi_msg("ignorecase", NULL, NULL);
+        else
+            vi_msg("no options", NULL, NULL);
+        return;
+    }
+    char tok[32];
+    while (*arg != '\0') {
+        while (*arg == ' ' || *arg == '\t')
+            arg++;
+        if (*arg == '\0')
+            break;
+        int n = 0;
+        while (*arg != '\0' && *arg != ' ' && *arg != '\t' && n < 31)
+            tok[n++] = *arg++;
+        tok[n] = '\0';
+        if (wc_streq(tok, "number") || wc_streq(tok, "nu")) {
+            opt_number = 1;
+        } else if (wc_streq(tok, "nonumber") || wc_streq(tok, "nonu")) {
+            opt_number = 0;
+        } else if (wc_streq(tok, "ignorecase") || wc_streq(tok, "ic")) {
+            opt_ignorecase = 1;
+        } else if (wc_streq(tok, "noignorecase") || wc_streq(tok, "noic")) {
+            opt_ignorecase = 0;
+        } else {
+            vi_msg("E518: Unknown option: ", tok, NULL);
+            return;
+        }
+    }
+    vi_msg("set", NULL, NULL);
+}
+
 static void vi_run_colon(const char *input)
 {
     const char *c = input;
@@ -1225,7 +1411,18 @@ static void vi_run_colon(const char *input)
         vi_msg("E: empty command", NULL, NULL);
         return;
     }
-    if ((c[0] == '%' && c[1] == 's') || c[0] == 's') {
+    if (vi_starts(c, "set") && (c[3] == '\0' || c[3] == ' ' || c[3] == '\t')) {
+        vi_set_cmd(c + 3);
+        return;
+    }
+    int is_sub = 0;
+    if (c[0] == '%' && c[1] == 's')
+        is_sub = 1;
+    else if (c[0] == 's' && c[1] != '\0' && c[1] != ' ' &&
+             !(c[1] >= 'a' && c[1] <= 'z') &&
+             !(c[1] >= 'A' && c[1] <= 'Z'))
+        is_sub = 1;
+    if (is_sub) {
         char pat[256], rep[256];
         int all = 0, global = 0;
         if (!vi_parse_subst(c, &all, pat, sizeof pat, rep, sizeof rep,
@@ -1313,7 +1510,8 @@ static void vo_color(char digit)
     vo_putc(digit);
 }
 
-static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b)
+static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b,
+                           int width)
 {
     int ls = vi_line_start_n(li);
     int le = vi_line_end(ls);
@@ -1335,10 +1533,16 @@ static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b)
         } else {
             ch = (c < 32 || c == 127) ? '?' : (char)c;
         }
-        int selected = (vismode != 0 && i >= sel_a && i < sel_b && !plain);
+        int selected;
+        if (vismode == 3) {
+            selected = !plain && li >= blk_l1 && li <= blk_l2 &&
+                       (i - ls) >= blk_c1 && (i - ls) <= blk_c2;
+        } else {
+            selected = (vismode != 0 && i >= sel_a && i < sel_b && !plain);
+        }
         for (int k = 0; k < cells; k++) {
             int cc = col + k;
-            if (cc >= left_col && outn < vcols) {
+            if (cc >= left_col && outn < width) {
                 int is_cursor = !plain && cursor_on && !at_end && cc == ccol;
                 if (is_cursor)
                     vo_color('4');
@@ -1353,12 +1557,12 @@ static void vi_render_line(int li, int cursor_line, int sel_a, int sel_b)
         col += cells;
         i++;
     }
-    if (cursor_on && at_end && ccol >= left_col && ccol < left_col + vcols) {
-        while (outn < ccol - left_col && outn < vcols) {
+    if (cursor_on && at_end && ccol >= left_col && ccol < left_col + width) {
+        while (outn < ccol - left_col && outn < width) {
             vo_putc(' ');
             outn++;
         }
-        if (outn == ccol - left_col && outn < vcols) {
+        if (outn == ccol - left_col && outn < width) {
             if (!plain)
                 vo_color('4');
             vo_putc(' ');
@@ -1415,17 +1619,23 @@ static void vi_render(void)
     if (top_line < 0)
         top_line = 0;
 
+    int prefix = opt_number ? 6 : 0;
+    int width = vcols - prefix;
+    if (width < 8)
+        width = 8;
     int ls = vi_line_start(dpos);
     int ccol = vi_display_col(ls, dpos);
     if (ccol < left_col)
         left_col = ccol;
-    if (ccol >= left_col + vcols)
-        left_col = ccol - vcols + 1;
+    if (ccol >= left_col + width)
+        left_col = ccol - width + 1;
     if (left_col < 0)
         left_col = 0;
 
     int sel_a = -1, sel_b = -1;
-    if (vismode != 0)
+    if (vismode == 3)
+        vi_block_bounds();
+    else if (vismode != 0)
         vi_vis_range(&sel_a, &sel_b);
 
     vo_reset();
@@ -1433,8 +1643,23 @@ static void vi_render(void)
     for (int r = 0; r < body_rows; r++) {
         int li = top_line + r;
         if (li < lines) {
-            vi_render_line(li, cur, sel_a, sel_b);
+            if (opt_number) {
+                char nb[8];
+                int nn = 0, v = li + 1;
+                while (v > 0 && nn < 5) {
+                    nb[nn++] = (char)('0' + v % 10);
+                    v /= 10;
+                }
+                for (int pad = 5 - nn; pad > 0; pad--)
+                    vo_putc(' ');
+                while (nn > 0)
+                    vo_putc(nb[--nn]);
+                vo_putc(' ');
+            }
+            vi_render_line(li, cur, sel_a, sel_b, width);
         } else {
+            if (opt_number)
+                vo_puts("      ");
             vo_putc('~');
         }
         vo_putc('\n');
@@ -1460,6 +1685,8 @@ static void vi_render(void)
         n = st_str(status, n, vcols, "  VISUAL");
     else if (vismode == 2)
         n = st_str(status, n, vcols, "  VISUAL LINE");
+    else if (vismode == 3)
+        n = st_str(status, n, vcols, "  VISUAL BLOCK");
     for (int i = 0; i < n; i++)
         vo_putc(status[i]);
     vo_putc('\n');
@@ -1475,6 +1702,8 @@ static void vi_render(void)
         vo_puts("-- VISUAL --");
     } else if (vismode == 2) {
         vo_puts("-- VISUAL LINE --");
+    } else if (vismode == 3) {
+        vo_puts("-- VISUAL BLOCK --");
     }
     vo_flush();
 }
@@ -1491,7 +1720,7 @@ static void vi_visual_key(int c)
         }
         return;
     }
-    if (c == TUI_ESC || c == 3 || c == 'v' || c == 'V') {
+    if (c == TUI_ESC || c == 3 || c == 'v' || c == 'V' || c == 22) {
         vismode = 0;
         return;
     }
@@ -1507,6 +1736,15 @@ static void vi_visual_key(int c)
     }
     if (c == 'g') {
         pending_cmd = 'g';
+        return;
+    }
+    if (vismode == 3) {
+        if (c == 'd' || c == 'x')
+            vi_block_delete(0);
+        else if (c == 'y')
+            vi_block_yank();
+        else if (c == 'c')
+            vi_block_delete(1);
         return;
     }
     if (c == 'd' || c == 'x')
@@ -1569,6 +1807,49 @@ static void vi_cmd_key(int c)
             vi_reg_clear();
             return;
         }
+        if (p == 'q') {
+            if (c >= 'a' && c <= 'z') {
+                int r = c - 'a' + 1;
+                macro_rec = r;
+                macro_last = r;
+                regs[r].len = 0;
+                regs[r].line = 0;
+                regs[r].valid = 1;
+                char rb[2];
+                rb[0] = (char)c;
+                rb[1] = '\0';
+                vi_msg("recording @", rb, NULL);
+            } else {
+                vi_msg("E: invalid register", NULL, NULL);
+            }
+            vi_reg_clear();
+            return;
+        }
+        if (p == '@') {
+            int r = 0;
+            if (c == '@') {
+                r = macro_last;
+            } else if (c >= 'a' && c <= 'z') {
+                r = c - 'a' + 1;
+                macro_last = r;
+            }
+            if (macro_playing) {
+                vi_msg("E: nested macro ignored", NULL, NULL);
+            } else if (r <= 0 || !regs[r].valid || regs[r].len <= 0) {
+                vi_msg("E: macro is empty", NULL, NULL);
+            } else {
+                int n = regs[r].len;
+                if (n > (int)sizeof play_buf)
+                    n = (int)sizeof play_buf;
+                for (int i = 0; i < n; i++)
+                    play_buf[i] = (unsigned char)regs[r].data[i];
+                play_len = n;
+                play_pos = 0;
+                macro_playing = 1;
+            }
+            vi_reg_clear();
+            return;
+        }
         vi_reg_clear();
         return;
     }
@@ -1580,6 +1861,15 @@ static void vi_cmd_key(int c)
     }
 
     switch (c) {
+    case 22:                     /* Ctrl-V: block visual mode */
+        if (vismode == 3) {
+            vismode = 0;
+        } else {
+            vismode = 3;
+            vis_anchor = dpos;
+        }
+        vi_reg_clear();
+        break;
     case 'V':
         if (vismode == 2) {
             vismode = 0;
@@ -1676,6 +1966,18 @@ static void vi_cmd_key(int c)
     case 'u':
         vi_reg_clear();
         vi_undo();
+        break;
+    case 18:                     /* Ctrl-R: redo */
+        vi_reg_clear();
+        vi_redo();
+        break;
+    case 'q':
+        vi_reg_clear();
+        pending_cmd = 'q';
+        break;
+    case '@':
+        vi_reg_clear();
+        pending_cmd = '@';
         break;
     case 'n':
         vi_reg_clear();
@@ -1859,6 +2161,13 @@ void _start(int argc, char **argv)
     reg_append = 0;
     pending_quote = 0;
     pending_cmd = 0;
+    macro_rec = 0;
+    macro_last = 0;
+    macro_playing = 0;
+    play_len = 0;
+    play_pos = 0;
+    opt_number = 0;
+    opt_ignorecase = 0;
     vi_undo_clear();
     if (file != NULL) {
         vi_copy_path(file);
@@ -1872,10 +2181,35 @@ void _start(int argc, char **argv)
 
     for (;;) {
         vi_render();
-        int c = tui_getc();
+        int c;
+        if (play_pos < play_len) {
+            c = play_buf[play_pos++];
+            if (play_pos >= play_len)
+                macro_playing = 0;
+        } else {
+            macro_playing = 0;
+            c = tui_getc();
+        }
         if (c < 0)
             break;
         msg[0] = '\0';
+        if (macro_rec != 0 && !macro_playing) {
+            if (cmd_active == 0 && mode_ins == 0 && vismode == 0 &&
+                pending_cmd == 0 && pending_quote == 0 && c == 'q') {
+                macro_rec = 0;
+                vi_msg("macro recorded", NULL, NULL);
+                continue;
+            }
+            if (c >= 0 && c < 256) {
+                struct vreg *mr = &regs[macro_rec];
+                if (mr->len < VI_REG_MAX - 1)
+                    mr->data[mr->len++] = (char)c;
+                else {
+                    macro_rec = 0;
+                    vi_msg("E: macro full", NULL, NULL);
+                }
+            }
+        }
         if (cmd_active)
             vi_prompt_key(c);
         else if (mode_ins)
