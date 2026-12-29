@@ -1103,6 +1103,17 @@ const char *wcui_recipe_name(int idx) { return (idx >= 0 && idx < g_craft.n) ? g
 
 int  wcui_inv_count(int id) { return g_inv.count(id); }
 void wcui_inv_add(int id, int n) { g_inv.give(id, n); }
+int  wcui_inv_room(int id) { return g_inv.room_for(id); }
+/* Q drop: one item leaves the selected hotbar stack, 0 when it is empty */
+int  wcui_take_selected_one(void)
+{
+    int i = 27 + g_inv.sel;
+    if (g_inv.sn[i] <= 0 || g_inv.sid[i] <= 0) return 0;
+    int id = g_inv.sid[i];
+    g_inv.sn[i]--;
+    if (g_inv.sn[i] <= 0) { g_inv.sn[i] = 0; g_inv.sid[i] = 0; }
+    return id;
+}
 /* Closing a container screen (E, Echap): a stack still held by the mouse
  * goes back to the inventory (merged into its stack or the first free
  * slot) instead of staying on the cursor, invisible, for the next screen. */

@@ -1424,6 +1424,49 @@ static void draw_mob_model(struct mob *m)
     }
 }
 
+/* Dropped item: one camera-facing cut-out quad of its 16x16 icon, 0.25
+ * block wide, bobbing a little above the ground where it lies. Lit by the
+ * cell light like a mob, depth-tested in the world z-buffer. */
+static void draw_drop(struct drop *d)
+{
+    int bx = d->x >> 16, by = d->y >> 16, bz = d->z >> 16;
+    int dx = bx - (cam_ox >> 16), dy = by - (cam_oy >> 16), dz = bz - (cam_oz >> 16);
+    int md = r_maxd + 1;
+    if (dx * dx + dy * dy + dz * dz > md * md) return;
+    fix bob = (fix)(((timer_ticks() >> 1) & 15) << 11);
+    fix cx = d->x, cy = d->y + (fix)(FQ / 6) + bob, cz = d->z;
+    fix hw = FQ / 8, hh = FQ / 4;
+    int lr, lg, lb;
+    light_sample(bx, by + 1, bz, &lr, &lg, &lb);
+    int l = (lr * 2 + lg * 3 + lb) / 6;
+    if (l > 255) l = 255;
+    if (l < 48) l = 48;
+    r_tex = d->tex;
+    r_m = l;
+    r_cut = 1;
+    r_small = 1;
+    r_fog_on = 1;
+    r_blend = 0;
+    r_refl = 0;
+    r_tint_r = r_tint_g = r_tint_b = 256;
+    r_tile = 0;
+    fix hx = fmul(cam_rx, hw), hz = fmul(cam_rz, hw);
+    const fix T16 = 16 * FQ;
+    struct cpoly in[4];
+    in[0].x = cx - hx; in[0].y = cy;      in[0].z = cz - hz; in[0].u = 0;   in[0].v = T16;
+    in[1].x = cx + hx; in[1].y = cy;      in[1].z = cz + hz; in[1].u = T16; in[1].v = T16;
+    in[2].x = cx + hx; in[2].y = cy + hh; in[2].z = cz + hz; in[2].u = T16; in[2].v = 0;
+    in[3].x = cx - hx; in[3].y = cy + hh; in[3].z = cz - hz; in[3].u = 0;   in[3].v = 0;
+    for (int k = 0; k < 4; k++) {
+        fix wx = in[k].x - cam_ox, wy = in[k].y - cam_oy, wz = in[k].z - cam_oz;
+        fix qx = fmul(wx, cam_rx) + fmul(wz, cam_rz);
+        fix qy = fmul(wx, cam_ux) + fmul(wy, cam_uy) + fmul(wz, cam_uz);
+        fix qz = fmul(wx, cam_fx) + fmul(wy, cam_fy) + fmul(wz, cam_fz);
+        in[k].x = qx; in[k].y = qy; in[k].z = qz;
+    }
+    raster_poly(in);
+}
+
 /* First-person arm: two textured quads in camera space (top and inner face of
  * a blocky arm entering from the bottom right), texture wchand_arm (16x16:
  * the sleeve then the skin of steve.png's right arm, CC0 Rosources). */
@@ -1806,6 +1849,8 @@ static void render_world(int ww, int wh)
             draw_mob_model(m);
         }
         draw_arm_view();
+        for (int i = 0; i < MAX_DROPS; i++)
+            if (drops[i].alive) draw_drop(&drops[i]);
         for (int i = 0; i < MAX_ARROWS; i++) {
             if (!arrows[i].alive) continue;
             struct arrow *a = &arrows[i];

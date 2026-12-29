@@ -1316,6 +1316,28 @@ def run(proc):
     time.sleep(0.3)
     close_overlay(m)
 
+    # ---- dropped items: Q throws the held item, the player picks it up ---
+    prev = len(log_text())
+    m.type_text("q")
+    md = None
+    try:
+        md = wait_for(r"wincraft: dropped (\d+) count=1 at (-?\d+),(-?\d+),(-?\d+)", 8, prev)
+    except RuntimeError:
+        pass
+    if md:
+        print("PASS: Q throws the held item on the ground (item %s at %s,%s,%s)" % md.groups())
+        try:
+            wait_for(r"wincraft: picked up %s count=1 at " % md.group(1), 12, prev)
+            print("PASS: the dropped item goes back to the inventory when the player is close")
+        except RuntimeError:
+            # the item lies out of reach: step onto its cell with /tp
+            m.type_text("/tp %s %s %s\n" % (md.group(2), md.group(3), md.group(4)))
+            if check(r"wincraft: picked up %s count=1 at " % md.group(1),
+                     "the dropped item goes back to the inventory when the player is close", 10, prev):
+                pass
+    else:
+        fail("Q throws the held item on the ground")
+
     # ---- pause, save, back to title, reload ----------------------------
     pos = len(log_text())
     m.qmp.chord("esc")

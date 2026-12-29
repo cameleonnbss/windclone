@@ -49,6 +49,8 @@ extern void wcui_key(int ch);
 extern int  wcui_try_craft(int idx);
 extern int  wcui_inv_count(int id);
 extern void wcui_inv_add(int id, int n);
+extern int  wcui_inv_room(int id);
+extern int  wcui_take_selected_one(void);
 extern void wcui_close_screen(void);
 extern void wcui_bucket_swap(int from, int to);
 extern int  wcui_inv_take(int id, int n);
@@ -1439,8 +1441,14 @@ struct mob {
     fix sx, sz;                     /* spawn position, for the move log */
 };
 struct arrow { int alive, life; fix x, y, z, vx, vy, vz; };
+/* dropped items: the Q key throws one item of the selected hotbar stack on
+ * the ground; the item falls, rests there and goes back to the inventory
+ * when the player comes within a block of it */
+#define MAX_DROPS 16
+struct drop { int alive, item, count, age, on_ground; fix x, y, z, vx, vy, vz; uint32_t tex[256]; };
 static struct mob mobs[MAX_MOBS];
 static struct arrow arrows[MAX_ARROWS];
+static struct drop drops[MAX_DROPS];
 
 struct mobdef { const char *name; int hostile; int hp; int speed_q; int height_q; int dmg; };
 static const struct mobdef mobdefs[MOB_TYPES] = {
@@ -1877,6 +1885,7 @@ static void recentre_window(int ax, int az)
     light_rebuild_all();
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     view_valid = 0;
 }
 
@@ -2117,6 +2126,7 @@ static int load_world(void)
     on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0; creative = 0; fly_was_up = 0;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     view_valid = 0;
     serial_write("wincraft: loaded " SAVE_PATH " edits=");
     serial_write_dec((uint64_t)edit_count);
@@ -3224,6 +3234,86 @@ static void update_arrows(fix dt)
     }
 }
 
+/* ---- dropped items (Q throws, walking close picks up) ------------------ */
+static void make_drop_tex(struct drop *d)
+{
+    int id = d->item;
+    for (int i = 0; i < 256; i++) d->tex[i] = 0;
+    if (id <= 0 || id >= WC_ITEM_COUNT) return;
+    if (id < WC_BLOCK_COUNT) {
+        const uint32_t *src = tex_atlas[bdef[id].side];    /* 64x64 -> 16x16 */
+        for (int y = 0; y < 16; y++)
+            for (int x = 0; x < 16; x++)
+                d->tex[y * 16 + x] = src[(y * 4 + 1) * TEX_SIZE + (x * 4 + 1)];
+    } else {
+        int k = id - WC_I_STICK;
+        if (k >= 0 && k < 10)
+            for (int i = 0; i < 256; i++) d->tex[i] = item_tex[k][i];
+    }
+}
+
+static void log_dropped(const char *what, struct drop *d, int n)
+{
+    serial_write("wincraft: ");
+    serial_write(what);
+    serial_write(" ");
+    serial_write_dec((uint64_t)d->item);
+    serial_write(" count=");
+    serial_write_dec((uint64_t)n);
+    serial_write(" at ");
+    serial_write_int(d->x >> 16); serial_write(",");
+    serial_write_int(d->y >> 16); serial_write(",");
+    serial_write_int(d->z >> 16);
+    serial_write("\n");
+}
+
+/* Q in play mode: one item leaves the selected hotbar stack and lands in
+ * front of the player. */
+static void drop_selected(void)
+{
+    int id = wcui_take_selected_one();
+    if (id <= 0) return;
+    int slot = -1;
+    for (int i = 0; i < MAX_DROPS; i++) if (!drops[i].alive) { slot = i; break; }
+    if (slot < 0) { wcui_inv_add(id, 1); return; }     /* no free drop: keep it */
+    int fx, fy, fz, rx, rz, ux, uy, uz;
+    look_vectors(&fx, &fy, &fz, &rx, &rz, &ux, &uy, &uz);
+    struct drop *d = &drops[slot];
+    d->alive = 1; d->item = id; d->count = 1; d->age = 0; d->on_ground = 0;
+    d->x = px + fmul(fx, 2 * FQ / 5);
+    d->y = py + FQ - FQ / 4;
+    d->z = pz + fmul(fz, 2 * FQ / 5);
+    d->vx = fmul(fx, FQ); d->vy = 0; d->vz = fmul(fz, FQ);
+    make_drop_tex(d);
+    log_dropped("dropped", d, 1);
+}
+
+static void update_drops(fix dt, int steps)
+{
+    for (int i = 0; i < MAX_DROPS; i++) {
+        struct drop *d = &drops[i];
+        if (!d->alive) continue;
+        d->age += steps;                  /* 0.01 s per step */
+        if (!d->on_ground) d->vy -= fmul(28 * FQ, dt);
+        move_entity(&d->x, &d->y, &d->z, &d->vx, &d->vy, &d->vz, dt,
+                    FQ / 8, FQ / 4, &d->on_ground);
+        if (d->on_ground) { d->vx = 0; d->vz = 0; }
+        if (d->y < 0) { d->y = 0; d->vy = 0; d->on_ground = 1; }
+        if (d->age < 25) continue;        /* short delay like Minecraft */
+        fix dx = d->x - px, dy = d->y - py, dz = d->z - pz;
+        if (dx < 0) dx = -dx;
+        if (dz < 0) dz = -dz;
+        if (dy < 0) dy = -dy;
+        if ((int64_t)dx * dx + (int64_t)dz * dz < (int64_t)FQ * FQ && dy < 2 * FQ) {
+            if (wcui_inv_room(d->item) < 1) continue;
+            wcui_inv_add(d->item, 1);
+            d->count--;
+            log_dropped("picked up", d, 1);
+            if (d->count <= 0) d->alive = 0;
+        }
+    }
+}
+
 static void update_mobs(fix dt)
 {
     for (int i = 0; i < MAX_MOBS; i++) {
@@ -3424,6 +3514,7 @@ static void start_solo(void)
     was_night = is_night_now;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     spawn_timer = 50;
     view_valid = 0;
     last_frame_tick = timer_ticks();
@@ -3668,6 +3759,7 @@ static void regen_world_seed(uint32_t seed)
     was_night = is_night_now;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     spawn_timer = 50;
     view_valid = 0;
     compute_target();
@@ -3848,6 +3940,8 @@ void wincraft_key(int ch)
             wincraft_log(creative ? "gamemode creative" : "gamemode survival");
         } else if (ch >= '1' && ch <= '9') {
             wcui_select_slot(ch - '1');
+        } else if (ch == 'q' || ch == 'Q') {
+            drop_selected();
         } else if (ch == '/' || ch == 't' || ch == 'T') {
             cheat_open = 1; cheat_len = 0; cheat_buf[0] = 0;
             if (ch == '/') cheat_buf[cheat_len++] = '/';
@@ -4440,6 +4534,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (g_state == WC_SC_PLAY) {
         update_player(dt, steps);
         update_mobs(dt);
+        update_drops(dt, steps);
         wcui_furnace_tick(steps);
         update_biome_hud();
     }
