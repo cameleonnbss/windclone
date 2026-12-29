@@ -799,3 +799,20 @@ persistants, formulaires POST, historique et favoris persistants dans
   mais pas le reste de l'espace libre ; `edge-layout2.py` et les captures
   n'ont pas ete rejoues (pas de QEMU dans l'environnement de redaction).
 
+
+## Defilement des pages (0.1.726)
+
+- La molette est routée vers la **fenêtre visible la plus haute sous le
+  pointeur** (ordre de z de `order[]`), plus seulement d'après le rectangle
+  d'une fenêtre fixe. Le terminal (ou Photos, Explorateur, Bloc-notes) placé
+  derrière la fenêtre du navigateur consommait auparavant la molette dès que
+  le pointeur tombait dans leur rectangle : sur Wikipédia, la fenêtre du
+  navigateur recouvre le terminal et `wikipedia_scroll` restait à 0.
+- Chaque type de fenêtre garde son traitement : WinCraft (si focalisé),
+  terminal (scrollback), Photos, Bloc-notes (Ctrl + molette si focalisé),
+  Explorateur (les deux instances via `ex_inst`), programme (`WIN_PROGRAM`
+  avec `pid > 0`, cumul dans `prog_wheel_pending`).
+- Verification : sonde QEMU sur `fr.wikipedia.org/wiki/Windows_11` sans
+  deplacer le pointeur (au centre, sur le navigateur) : la molette arrive
+  apres le rendu complet (`browser: wheel delta=18 down scroll=108`), puis
+  `delta=28 down scroll=276`.

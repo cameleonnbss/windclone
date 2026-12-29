@@ -16046,69 +16046,51 @@ void desktop_frame(void)
         return;
     }
     if (wheel != 0) {
-        int consumed = 0;
-        for (int wi2 = WIN_TOTAL - 1; wi2 >= 0 && !consumed; wi2--) {
-            struct window *g = &wins[order[wi2]];
-            if (!g->open || g->min || (g->desktop != -1 && g->desktop != current_desktop))
+        /* The wheel belongs to the topmost visible window under the pointer.
+         * Fixed windows (terminal, Photos, Explorer...) live at lower z-order
+         * than a program window opened in front of them: matching them by
+         * their rectangle alone let the terminal swallow every notch over a
+         * browser page drawn on top of it. */
+        int top = -1;
+        for (int wi = WIN_TOTAL - 1; wi >= 0; wi--) {
+            struct window *g = &wins[order[wi]];
+            if (!g->open || g->min || g->anim_close ||
+                (g->desktop != -1 && g->desktop != current_desktop))
                 continue;
             if (mx >= g->x && mx < g->x + g->w && my >= g->y && my < g->y + g->h) {
-                if (g->kind == WIN_WINCRAFT && focused() == order[wi2]) {
-                    wincraft_wheel(wheel);
-                    painted_once = 0;
-                    consumed = 1;
-                }
+                top = order[wi];
                 break;
             }
         }
-        /* Wheel over the terminal scrolls its scrollback view (issue #84). */
-        struct window *wt = &wins[WIN_TERM];
-        if (!consumed && wt->open && !wt->min &&
-            mx >= wt->x && mx < wt->x + wt->w &&
-            my >= wt->y && my < wt->y + wt->h) {
-            shell_term_wheel(wheel);
-            painted_once = 0;
-            consumed = 1;
-        }
-        struct window *wp = &wins[WIN_PHOTOS];
-        if (wp->open && !wp->min && mx >= wp->x && mx < wp->x + wp->w &&
-            my >= wp->y && my < wp->y + wp->h) {
-            photowin_wheel(wheel);
-            painted_once = 0;
-            consumed = 1;
-        }
-        struct window *wn = &wins[WIN_NOTE];
-        if (wn->open && !wn->min && focused() == WIN_NOTE &&
-            mx >= wn->x && mx < wn->x + wn->w &&
-            my >= wn->y && my < wn->y + wn->h && keyboard_ctrl_down()) {
-            notewin_wheel(wheel);
-            painted_once = 0;
-            consumed = 1;
-        }
-        for (int wi = 0; wi < 2 && !consumed; wi++) {
-            int wid = wi ? WIN_EXPLORER2 : WIN_EXPLORER;
-            struct window *we = &wins[wid];
-            if (!consumed && we->open && !we->min && mx >= we->x && mx < we->x + we->w &&
-                my >= we->y && my < we->y + we->h) {
-                explorer_wheel_inst(we->ex_inst, we->x + 1, we->y + TITLE_H, we->w - 2,
-                                    we->h - TITLE_H - 1, mx, my, wheel);
+        if (top >= 0) {
+            struct window *g = &wins[top];
+            if (g->kind == WIN_WINCRAFT) {
+                if (focused() == top) {
+                    wincraft_wheel(wheel);
+                    painted_once = 0;
+                }
+            } else if (g->kind == WIN_TERM) {
+                /* Wheel over the terminal scrolls its scrollback view (issue #84). */
+                shell_term_wheel(wheel);
                 painted_once = 0;
-                consumed = 1;
-            }
-        }
-        if (!consumed) {
-            for (int i = WIN_TOTAL - 1; i >= 0; i--) {
-                struct window *w = &wins[order[i]];
-                if (!w->open || w->min || w->kind != WIN_PROGRAM || w->pid <= 0)
-                    continue;
-                if (mx < w->x || mx >= w->x + w->w ||
-                    my < w->y || my >= w->y + w->h)
-                    continue;
-                if (prog_wheel_pid != w->pid) {
-                    prog_wheel_pid = w->pid;
+            } else if (g->kind == WIN_PHOTOS) {
+                photowin_wheel(wheel);
+                painted_once = 0;
+            } else if (g->kind == WIN_NOTE) {
+                if (focused() == WIN_NOTE && keyboard_ctrl_down()) {
+                    notewin_wheel(wheel);
+                    painted_once = 0;
+                }
+            } else if (g->kind == WIN_EXPLORER) {
+                explorer_wheel_inst(g->ex_inst, g->x + 1, g->y + TITLE_H, g->w - 2,
+                                    g->h - TITLE_H - 1, mx, my, wheel);
+                painted_once = 0;
+            } else if (g->kind == WIN_PROGRAM && g->pid > 0) {
+                if (prog_wheel_pid != g->pid) {
+                    prog_wheel_pid = g->pid;
                     prog_wheel_pending = 0;
                 }
                 prog_wheel_pending += wheel;
-                break;
             }
         }
     }
