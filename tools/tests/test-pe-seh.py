@@ -1772,6 +1772,55 @@ def main():
             raise SystemExit("test-pe-seh: DoomWad did not pick up %s (pos %s)"
                              % (what, doom_pos()))
 
+        def doom_clean(since, rng=300.0, quiet_s=1.2):
+            # Kill the imps that come within rng of where the player stands,
+            # one target at a time: aimed pistol shots (bookkeeping in
+            # state["pistol"]), stop as soon as "kill imp score=" confirms the
+            # kill, never fire at nothing. If one gets within 80 (adjacent,
+            # movement blocked) step back toward the doorway first.
+            t_end = time.time() + 40.0
+            quiet = time.time()
+            while time.time() < t_end:
+                if time.time() - quiet > quiet_s:
+                    return
+                if re.search(r"pe-doom: dead score=", log_text()[mark:]):
+                    raise SystemExit("test-pe-seh: DoomWad player died in the armor room fight")
+                im = doom_imp(since)
+                if im is None or im[2] > rng:
+                    time.sleep(0.1)
+                    continue
+                if im[2] <= 80:
+                    doom_walk_to(636, 720, stop=10.0, what="back off toward the armor door",
+                                 max_rounds=2)
+                    im = doom_imp(since)
+                    if im is None or im[2] > rng:
+                        quiet = time.time()
+                        continue
+                kb = doom_kills()
+                for _k in range(3):
+                    if doom_kills() > kb:
+                        break
+                    im = doom_imp(since)
+                    if im is None or im[2] > rng:
+                        break
+                    doom_aim_at_imp()
+                    k = len(log_text())
+                    mon.qmp.button("left", True)
+                    state["pistol"] += 1
+                    require(r"pe-doom: fire ammo=%d\b" % (50 - ammo9 - state["pistol"]),
+                            start=k, timeout=10.0,
+                            what="clean shot at an imp of the armor room (d=%d, ammo %d -> %d)"
+                            % (im[2], 51 - ammo9 - state["pistol"], 50 - ammo9 - state["pistol"]))
+                    time.sleep(0.12)
+                    mon.qmp.button("left", False)
+                    time.sleep(0.25)
+                quiet = time.time()
+
+        def doom_health():
+            hs = re.findall(r"pe-doom: hud health=(\d+) armor=\d+ ammo=\d+",
+                            log_text()[mark:])
+            return int(hs[-1]) if hs else 100
+
         # 1. Corridor imp (800,400): killed from range (ammo 50 -> 47).
         pmark = len(log_text())
         doom_goto(222, 256, stop=20.0, what="toward the corridor imp")
@@ -1779,6 +1828,18 @@ def main():
         if not ok:
             raise SystemExit("test-pe-seh: DoomWad corridor imp did not show up (imp %s)"
                              % (doom_imp(pmark),))
+        # 1b. Before the armor room: if the corridor imp hurt the player, go
+        # back to the medikit of the alcove (32,480) and come back to 100.
+        if doom_health() < 100:
+            mmed = len(log_text())
+            doom_goto(20, 256, stop=24.0, what="back down the corridor to the alcove")
+            doom_goto(32, 472, stop=14.0, what="the medikit alcove")
+            require(r"pe-doom: pickup medikit health=100\b", start=mmed, timeout=10.0,
+                    what="the medikit at (32,480) raised health back to 100")
+            require(r"pe-doom: hud health=100 armor=0 ammo=%d\b" % (50 - ammo9), start=mmed,
+                    timeout=10.0, what="HUD health 100 after the medikit (before the armor room)")
+            print("  ok  health back to 100 with the medikit before the armor room")
+            doom_goto(20, 256, stop=24.0, what="back to the start corridor")
         # 2. Main door, then the shotgun (816,624) just past it.
         doom_goto(832, 256, what="hallway toward the door")
         doom_turn(90)
@@ -1809,6 +1870,13 @@ def main():
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
         time.sleep(0.40)
+        # Clean the room from the doorway before stepping in: the imp at
+        # (544,804) runs at the player as soon as the door opens. Shoot the
+        # imps that come within 300 of the door, one at a time, until 1.2 s
+        # pass without a close living imp (each kill is confirmed by "kill imp").
+        doom_clean(pmark, 300.0)
+        if re.search(r"pe-doom: dead score=", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: DoomWad player died at the armor door")
         doom_fetch_run(516, 712, r"pe-doom: pickup armor armor=100\b", pmark,
                        "the green armor at (516,712)")
         ma = require(r"pe-doom: pickup armor armor=(\d+)\b", start=pmark, timeout=8.0,
