@@ -1895,3 +1895,11 @@ un essai du harnais ; les essais precedents restent verts.
   `Q` jette l'objet tenu au sol puis le joueur proche le ramasse ; la pioche
   en bois se fabrique au clavier dans la table 3x3 ; le rechargement rend la
   position sauvegardee.
+- Resultat du harnais complet sur l'ISO 0.1.746 : **147 PASS, 0 FAIL**
+  (`WINCRAFT TEST OK`). Les 144 essais precedents restent verts ; les
+  nouveaux essais passent : `Q` jette l'objet tenu au sol puis le joueur
+  proche le ramasse, la pioche en bois se fabrique au clavier seul dans la
+  table 3x3, et le rechargement rend la position sauvegardee
+  (`pos=43,31,66`). Limites connues inchangees : escalier en haut de
+  l'anneau du spawn, lave, un seau par case, pieds du lit, blocs casses
+  ajoutes directement a l'inventaire, objets au sol non sauvegardes.
