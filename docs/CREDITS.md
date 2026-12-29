@@ -971,8 +971,7 @@ verifier que la ligne de statut est dessinee en bas (code du depot, MIT).
 - **Silkscreen** (Jason Kottke, <https://kottke.org/plus/type/silkscreen/>),
   police TrueType OFL 1.1 utilisee uniquement comme police de test
   `@font-face` : `tools/tests/assets/silkscreen.ttf` (32 220 octets, sha256
-  `c845473330b94c2079ce9af01c51ac8ba2d99c24f4d14c039843bbb8e642ebd8`) et texte de licence `tools/tests/assets/SILKSCREEN-OFL.txt`
-  (copie `docs/browser/SILKSCREEN-OFL.txt`). Aucune autre police ni code tiers
+  `c845473330b94c2079ce9af01c51ac8ba2d99c24f4d14c039843bbb8e642ebd8`) et texte de licence `tools/tests/assets/SILKSCREEN-OFL.txt`. Aucune autre police ni code tiers
   n'a ete ajoute pour ce lot ; `browser_ttf.h`, `browser_gifanim.h` et les
   correctifs CSS/formulaires sont ecrits pour ce depot (MIT).
 - Captures `captures/edge-fidelite-*.png`, `captures/edge-v2-real-*.png` et
@@ -1007,7 +1006,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 | Helix MP3 et AAC (`src/kernel/lib/media/helix_mp3/`, `src/user/audio_aac.c`) | RealNetworks, Inc. (Helix DNA Technology) ; portage ESP8266Audio par earlephilhower | RPSL 1.0 / RCSL 1.0 (bloc de licence dans chaque source Helix) |
 | Limine (`limine.conf`, téléchargement `tools/build/fetch-limine.sh`) | mintsuki et contributeurs Limine | BSD-2-Clause, `limine/` téléchargé par le script |
 | Crimson Text (`resources/fonts/CrimsonText-*.ttf`) | The Crimson Text Project Authors (Sebastian Kosch / Google Fonts) | SIL OFL 1.1, `resources/fonts/CRIMSONTEXT-OFL.txt` |
-| Silkscreen (`tools/tests/assets/silkscreen.ttf`) | Jason Kottke | SIL OFL 1.1, `tools/tests/assets/SILKSCREEN-OFL.txt` et copie `docs/browser/SILKSCREEN-OFL.txt` |
+| Silkscreen (`tools/tests/assets/silkscreen.ttf`) | Jason Kottke | SIL OFL 1.1, `tools/tests/assets/SILKSCREEN-OFL.txt` |
 | Contour de sélection WinCraft (`resources/games/wincraft/selection/panel-border-015.png`) | Kenney, pack Fantasy UI Borders 1.0 | CC0 1.0, `resources/games/wincraft/selection/License.txt` |
 | Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, `resources/games/wincraft/LICENCE-ambientCG.txt`, `hires/SOURCES.txt` |
 | Fonds d'écran (`docs/wallpaper.png`, `resources/icons/NOTICE.md`) | viridivn/windows11wallpapers | Voir `resources/icons/NOTICE.md` (Bloom Windows 11, usage documenté) |
