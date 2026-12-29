@@ -537,7 +537,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   entières, TLS 1.2 BearSSL uniquement.
 
 
-## Lot 17 — cmd.exe/batch : findstr POSIX/{n}/{n,m}/>64 motifs, more arrière, set /a 64 bits/octal, curl corps long/proxy, call dans for/if, setx/%cmdcmdline%/2>&1/shift, tar bzip2/xz, ping IPv6 (0.1.759)
+## Lot 17 — cmd.exe/batch : findstr POSIX/{n}/{n,m}/>64 motifs, more arrière, set /a 64 bits/octal, curl corps long/proxy, call dans for/if, setx/%cmdcmdline%/2>&1/shift, tar bzip2/xz, ping IPv6 (0.1.763)
 
 - `findstr /r` : classes POSIX `[[:alpha:]]`, `[[:digit:]]`, `[[:alnum:]]`,
   `[[:punct:]]` (et les autres classes usuelles), quantificateurs `{n}` et
@@ -600,7 +600,7 @@ scénario QEMU `lot5`, captures `captures/cmd-lot5.png` et
   icmp6-real=1 loopback=0 ... received=1`). Les IPv4 et le refus des noms non
   résolus restent inchangés.
 - Preuves : scripts `rootfs/tmp/lot17a.bat` à `lot17f.bat`, scénarios QEMU
-  `lot17a` à `lot17f` verts sur l'ISO 0.1.759, captures
+  `lot17a` à `lot17f` verts sur l'ISO 0.1.763, captures
   `captures/cmd-lot17a.png` à `captures/cmd-lot17f.png` et journaux
   `captures/cmd-lot17*.log`. `lot13a.bat`, `lot15a.bat`, `lot16c.bat` adaptés
   à la sémantique 64 bits / IPv6 / tar bzip2-xz, et scénarios existants

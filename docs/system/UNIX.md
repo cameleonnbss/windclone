@@ -719,7 +719,7 @@ New Unix tools added by the Unix base:
   (`1f 8b`) sans `-z` sur un fichier comme sur stdin (un stdin non gzip est
   recopie dans `/tmp/.tar-in.tmp` puis relu), un flux gzip corrompu ou trop
   gros (1 Mio compresse, 1.25 Mio decompresse) echoue avec le code 2.
-  Depuis le lot 17 (0.1.759) : `-j`/`--bzip2` et `-J`/`--xz`/`--lzma2`
+  Depuis le lot 17 (0.1.763) : `-j`/`--bzip2` et `-J`/`--xz`/`--lzma2`
   compressent et decompressent reellement ; `-t`/`-x` detectent aussi sans
   option les magics bzip2 (`BZh`) et xz (`FD 37 7A 58 5A 00`). bzip2 utilise
   libbzip2 1.0.8 (BSD-style, `vendor/bzip2/`, adapte sans libc dans
