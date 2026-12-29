@@ -1,0 +1,44 @@
+name: __apply_langen4
+on:
+  push:
+    branches: [ freebuff/lang-en-5 ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply lang-en 4 lot
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          mkdir -p /tmp/lot
+          curl -fsSL https://envs.sh/OzGshVkf.patch -o /tmp/lot/lot.patch
+          echo "d3bd1b462c700a011bb2f7f897ef4d3503834639dc6a0350a8dfca697522c269  /tmp/lot/lot.patch" | sha256sum -c -
+          curl -fsSL https://envs.sh/DKTkLJu5.tgz -o /tmp/lot/captures1.tgz
+          echo "3fba22e77f07b3e5c317be3e193dcfa660454bf39c7e7002c5f998069e50891a  /tmp/lot/captures1.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/L6Omjzw1.tgz -o /tmp/lot/captures2.tgz
+          echo "cf30afc8d7be4c5016e7cf3083a10a395999df7c5fa0f2d51b679e36d3978386  /tmp/lot/captures2.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/FR1PWmQZ.tgz -o /tmp/lot/captures3.tgz
+          echo "c078eb08d5033a8074579a3cb83a11d1f2e8967a204fa58ba478ee10a5b3996f  /tmp/lot/captures3.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/vqE2rG6p.tgz -o /tmp/lot/captures4.tgz
+          echo "bc76c990806f5872264c6b170bf1ca9baef98e78ab4debf2181bbd17a089e071  /tmp/lot/captures4.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/UV7kGk21.tgz -o /tmp/lot/captures5.tgz
+          echo "c5ba26090271b2c06932f85597a1463eb8be3e4a658c0f18e562a9dd039267fe  /tmp/lot/captures5.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/vX5Dg6VV.tgz -o /tmp/lot/captures6.tgz
+          echo "7c1e2135ecc80c77df4adf61cff2f2c79c2afb08aa27d79778002a78f2b4fa01  /tmp/lot/captures6.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/4t0dXjQK.tgz -o /tmp/lot/captures7.tgz
+          echo "6a04da84bb78767e8a2d5dd850775689586336adab119b0b9668c39ce71a8d37  /tmp/lot/captures7.tgz" | sha256sum -c -
+          for i in 1 2 3 4 5 6 7; do tar xzf /tmp/lot/captures$i.tgz -C /tmp/lot; done
+          git apply --binary --index /tmp/lot/lot.patch
+          cp -r /tmp/lot/captures/. captures/
+          rm -f .github/workflows/__apply_langen4.yml
+          grep WC_VERSION src/kernel/include/version.h
+          git add -A
+          git commit -m "Anglais complet des Parametres/Explorateur et mise a jour Windows reelle (0.1.746)" -m "Issue #188" -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/lang-en-5
