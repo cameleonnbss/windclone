@@ -408,11 +408,62 @@ static inline long wc_isatty(long fd)
 
 /* utimensat/futimens and descriptor-based metadata (0.1.697). `times` is two
  * wc_timespec (atime, mtime) or NULL for "both = now"; WC_UTIME_NOW and
- * WC_UTIME_OMIT are accepted in tv_nsec. Flags other than 0 are refused. */
+ * WC_UTIME_OMIT are accepted in tv_nsec. WC_AT_SYMLINK_NOFOLLOW acts on the
+ * link itself; any other flag is refused. */
 static inline long wc_utimensat(const char *path, const struct wc_timespec *times,
                                 long flags)
 {
     return wc_call3(SYS_UTIMENSAT, (long)path, (long)times, flags);
+}
+
+/* lutimes(path, times) — never follows the final symbolic link (0.1.724). */
+static inline long wc_lutimes(const char *path, const struct wc_timespec *times)
+{
+    return wc_call2(SYS_LUTIMES, (long)path, (long)times);
+}
+
+/* *at calls (0.1.724): dirfd is WC_AT_FDCWD for a path resolved against the
+ * current directory.  WindClone cannot open a directory, so another dirfd
+ * answers -WC_ENOTDIR (or -WC_EBADF when it names no open descriptor). */
+static inline long wc_renameat(long olddirfd, const char *oldpath,
+                               long newdirfd, const char *newpath)
+{
+    return wc_call4(SYS_RENAMEAT, olddirfd, (long)oldpath, newdirfd,
+                    (long)newpath);
+}
+
+static inline long wc_linkat(long olddirfd, const char *oldpath,
+                             long newdirfd, const char *newpath, long flags)
+{
+    return wc_call5(SYS_LINKAT, olddirfd, (long)oldpath, newdirfd,
+                    (long)newpath, flags);
+}
+
+static inline long wc_symlinkat(const char *target, long newdirfd,
+                                const char *linkpath)
+{
+    return wc_call3(SYS_SYMLINKAT, (long)target, newdirfd, (long)linkpath);
+}
+
+static inline long wc_readlinkat(long dirfd, const char *path, char *buf,
+                                 unsigned long len)
+{
+    return wc_call4(SYS_READLINKAT, dirfd, (long)path, (long)buf, (long)len);
+}
+
+static inline long wc_mkdirat(long dirfd, const char *path, long mode)
+{
+    return wc_call3(SYS_MKDIRAT, dirfd, (long)path, mode);
+}
+
+static inline long wc_unlinkat(long dirfd, const char *path, long flags)
+{
+    return wc_call3(SYS_UNLINKAT, dirfd, (long)path, flags);
+}
+
+static inline long wc_fstatfs(long fd, struct wc_statfs *out)
+{
+    return wc_call2(SYS_FSTATFS, fd, (long)out);
 }
 
 static inline long wc_futimens(long fd, const struct wc_timespec *times)

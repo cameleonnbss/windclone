@@ -339,6 +339,44 @@ static int64_t copy_user_path_resolved(uint64_t upath, char *out, size_t cap)
     return (int64_t)strlen(out);
 }
 
+/* Resolve (dirfd, path) for the *at calls (0.1.724).  WC_AT_FDCWD and an
+ * absolute or drive-qualified path resolve normally.  WindClone cannot open
+ * a directory, so any other descriptor is either unknown (EBADF) or names a
+ * non-directory object (ENOTDIR), never a usable directory base. */
+static int64_t copy_user_path_at(uint64_t udirfd, uint64_t upath, char *out,
+                                 size_t cap)
+{
+    char raw[USER_PATH_MAX];
+    int64_t n = copy_user_path(upath, raw, sizeof raw);
+    if (n < 0)
+        return n;
+    int dirfd = (int)(int32_t)udirfd;
+    if (dirfd != WC_AT_FDCWD && raw[0] != '/' &&
+        !(raw[0] != '\0' && raw[1] == ':')) {
+        struct proc *cur = proc_current_proc();
+        if (cur == NULL)
+            return WC_EBADF;
+        struct pfd *pf = (dirfd >= 0 && dirfd < PROC_FD_MAX)
+                       ? fds_get(cur->fds, dirfd) : NULL;
+        if (pf == NULL)
+            return WC_EBADF;
+        return WC_ENOTDIR;
+    }
+    if (raw[0] != '\0' && raw[1] == ':') {
+        if ((size_t)n + 1 > cap)
+            return WC_ENAMETOOLONG;
+        memcpy(out, raw, (size_t)n + 1);
+        return n;
+    }
+    const char *cwd = "/";
+    if (proc_current_proc() != NULL)
+        cwd = proc_getcwd();
+    int r = unixfs_resolve(raw, cwd, out, (unsigned)cap);
+    if (r < 0)
+        return r;
+    return (int64_t)strlen(out);
+}
+
 /* write(fd, buf, len) */
 static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
                          uint64_t len)
@@ -582,12 +620,8 @@ static int64_t sys_stat(uint64_t upath, uint64_t uout)
     return copy_to_user_buf(uout, &st, sizeof st) ? 0 : (int64_t)WC_EFAULT;
 }
 
-static int64_t sys_mkdir(uint64_t upath, uint64_t mode)
+static int64_t sys_mkdir_path(const char *path, uint64_t mode)
 {
-    char path[USER_PATH_MAX];
-    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
-    if (n < 0)
-        return n;
     int64_t r = vfs_mkdir(path);
     if (r == 0 && (mode & 0777u) != 0) {
         struct proc *cur = proc_current_proc();
@@ -595,6 +629,15 @@ static int64_t sys_mkdir(uint64_t upath, uint64_t mode)
         (void)vfs_chmod(path, (uint32_t)(mode & 0777u) & ~um);
     }
     return r;
+}
+
+static int64_t sys_mkdir(uint64_t upath, uint64_t mode)
+{
+    char path[USER_PATH_MAX];
+    int64_t n = copy_user_path_resolved(upath, path, sizeof path);
+    if (n < 0)
+        return n;
+    return sys_mkdir_path(path, mode);
 }
 
 static int64_t sys_rmdir(uint64_t upath)
@@ -2823,12 +2866,11 @@ void syscall_handler(struct syscall_frame *f)
         break;
     }
 
-    /* --- timestamps and descriptor-based metadata (0.1.697) ------------ */
-    case SYS_UTIMENSAT: {
+    /* --- symlink dates and *at file calls (0.1.724) ---------------------- */
+    case SYS_LUTIMES: {
         char path[USER_PATH_MAX];
         int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
         if (er < 0) { f->rax = (uint64_t)er; break; }
-        if (f->rdx != 0) { f->rax = (uint64_t)(int64_t)WC_EINVAL; break; }
         struct wc_timespec ts[2];
         const struct wc_timespec *tp = NULL;
         if (f->rsi != 0) {
@@ -2841,7 +2883,110 @@ void syscall_handler(struct syscall_frame *f)
         struct wc_utime_resolved spec;
         int ur = wc_utime_resolve(tp, rtc_unix_now(), &spec);
         if (ur < 0) { f->rax = (uint64_t)(int64_t)ur; break; }
-        f->rax = (uint64_t)vfs_utimes(path, &spec);
+        f->rax = (uint64_t)vfs_utimes_at(path, &spec, 1);
+        break;
+    }
+
+    case SYS_RENAMEAT: {
+        char from[USER_PATH_MAX], to[USER_PATH_MAX];
+        int64_t er = copy_user_path_at(f->rdi, f->rsi, from, sizeof from);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_at(f->rdx, f->r10, to, sizeof to);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_rename(from, to);
+        break;
+    }
+
+    case SYS_LINKAT: {
+        if (f->r8 != 0) { f->rax = (uint64_t)(int64_t)WC_EINVAL; break; }
+        char oldpath[USER_PATH_MAX], newpath[USER_PATH_MAX];
+        int64_t er = copy_user_path_at(f->rdi, f->rsi, oldpath, sizeof oldpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_at(f->rdx, f->r10, newpath, sizeof newpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_link(oldpath, newpath);
+        break;
+    }
+
+    case SYS_SYMLINKAT: {
+        char target[192], linkpath[USER_PATH_MAX];
+        int64_t er = copy_user_path(f->rdi, target, sizeof target);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = copy_user_path_at(f->rsi, f->rdx, linkpath, sizeof linkpath);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)vfs_symlink(target, linkpath);
+        break;
+    }
+
+    case SYS_READLINKAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_at(f->rdi, f->rsi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        uint64_t len = f->r10;
+        if (len == 0 || f->rdx == 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        char tbuf[192];
+        int64_t r = vfs_readlink(path, tbuf, sizeof tbuf);
+        if (r < 0) { f->rax = (uint64_t)r; break; }
+        uint64_t n = (uint64_t)r;
+        if (n > len) n = len;
+        if (!copy_to_user_buf(f->rdx, tbuf, (size_t)n)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        char zero = '\0';
+        if (n < len)
+            (void)copy_to_user_buf(f->rdx + n, &zero, 1);
+        f->rax = n;
+        break;
+    }
+
+    case SYS_MKDIRAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_at(f->rdi, f->rsi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        f->rax = (uint64_t)sys_mkdir_path(path, f->rdx);
+        break;
+    }
+
+    case SYS_UNLINKAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_at(f->rdi, f->rsi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        if (f->rdx == 0)
+            f->rax = (uint64_t)vfs_remove(path);
+        else if (f->rdx == (uint64_t)WC_AT_REMOVEDIR)
+            f->rax = (uint64_t)vfs_rmdir(path);
+        else
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+        break;
+    }
+
+    /* --- timestamps and descriptor-based metadata (0.1.697) ------------ */
+    case SYS_UTIMENSAT: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        if ((f->rdx & ~(uint64_t)WC_AT_SYMLINK_NOFOLLOW) != 0) {
+            f->rax = (uint64_t)(int64_t)WC_EINVAL;
+            break;
+        }
+        int nofollow = (f->rdx & (uint64_t)WC_AT_SYMLINK_NOFOLLOW) != 0;
+        struct wc_timespec ts[2];
+        const struct wc_timespec *tp = NULL;
+        if (f->rsi != 0) {
+            if (!copy_from_user_buf(ts, f->rsi, sizeof ts)) {
+                f->rax = (uint64_t)(int64_t)WC_EFAULT;
+                break;
+            }
+            tp = ts;
+        }
+        struct wc_utime_resolved spec;
+        int ur = wc_utime_resolve(tp, rtc_unix_now(), &spec);
+        if (ur < 0) { f->rax = (uint64_t)(int64_t)ur; break; }
+        f->rax = (uint64_t)vfs_utimes_at(path, &spec, nofollow);
         break;
     }
 
@@ -2895,6 +3040,21 @@ void syscall_handler(struct syscall_frame *f)
         }
         struct wc_stat st;
         int64_t sr = vfs_fstat((int)vfd, &st);
+        if (sr < 0) { f->rax = (uint64_t)sr; break; }
+        f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
+                                                          : (uint64_t)(int64_t)WC_EFAULT;
+        break;
+    }
+
+    case SYS_FSTATFS: {
+        int64_t vfd = sys_vfs_fd(f->rdi);
+        if (vfd < 0) { f->rax = (uint64_t)vfd; break; }
+        if (!user_ptr_ok(f->rsi, sizeof(struct wc_statfs), 1)) {
+            f->rax = (uint64_t)(int64_t)WC_EFAULT;
+            break;
+        }
+        struct wc_statfs st;
+        int64_t sr = vfs_fstatfs((int)vfd, &st);
         if (sr < 0) { f->rax = (uint64_t)sr; break; }
         f->rax = copy_to_user_buf(f->rsi, &st, sizeof st) ? 0
                                                           : (uint64_t)(int64_t)WC_EFAULT;

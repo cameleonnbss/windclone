@@ -327,6 +327,15 @@
 #define SYS_FSTAT      121 /* (fd, struct wc_stat *out) -> 0 or -err         */
 #define SYS_RUID       122 /* () -> real uid saved before a setuid exec      */
 #define SYS_LCHOWN     123 /* (path, uid, gid) -> 0 or -err; -1 keeps, no link follow */
+/* --- symlink dates and *at file calls (0.1.724) ------------------------- */
+#define SYS_LUTIMES    124 /* (path, struct wc_timespec times[2]) -> 0/-err  */
+#define SYS_RENAMEAT   125 /* (olddirfd, oldpath, newdirfd, newpath) -> 0/-err */
+#define SYS_LINKAT     126 /* (olddirfd, oldpath, newdirfd, newpath, flags)  */
+#define SYS_SYMLINKAT  127 /* (target, newdirfd, linkpath) -> 0 or -err      */
+#define SYS_READLINKAT 128 /* (dirfd, path, buf, len) -> target length/-err  */
+#define SYS_MKDIRAT    129 /* (dirfd, path, mode) -> 0 or -err               */
+#define SYS_UNLINKAT   130 /* (dirfd, path, flags) -> 0 or -err              */
+#define SYS_FSTATFS    131 /* (fd, struct wc_statfs *out) -> 0 or -err       */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
 /* --- fcntl / signals (v0.1.492) --------------------------------------- */
@@ -421,7 +430,9 @@ struct wc_timespec {
 };
 #define WC_UTIME_NOW  ((int64_t)1073741823)  /* (1<<30)-1: stamp the clock  */
 #define WC_UTIME_OMIT ((int64_t)1073741822)  /* (1<<30)-2: keep the field   */
-#define WC_AT_SYMLINK_NOFOLLOW 0x100         /* recognised, refused: EINVAL */
+#define WC_AT_SYMLINK_NOFOLLOW 0x100         /* act on the link itself      */
+#define WC_AT_REMOVEDIR        0x200         /* unlinkat: remove a directory */
+#define WC_AT_FDCWD            (-100)        /* *at: resolve against cwd     */
 
 #define WC_F_OK 0
 #define WC_X_OK 1

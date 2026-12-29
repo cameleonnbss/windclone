@@ -82,5 +82,20 @@ chk install_d_mode "$(stat -c %a "$TMP/idir")" "750"
 chk install_long_mtime "$(stat -c %Y "$TMP/inst_long.txt")" "$OLD"
 chk install_long_mode "$(stat -c %a "$TMP/inst_long.txt")" "600"
 
+# --- mv keeps the dates of a file and of a symbolic link (0.1.724) ---
+mkdir -p "$TMP/slink"
+printf 'target\n' > "$TMP/slink/target.txt"
+ln -s target.txt "$TMP/slink/link"
+touch -d "@$OLD" "$TMP/slink/target.txt"
+touch -h -d "@$OLD" "$TMP/slink/link"
+"$MV" "$TMP/slink/link" "$TMP/slink/link2"
+chk mv_link_rc "$?" "0"
+chk mv_link_mtime "$(stat -c %Y "$TMP/slink/link2")" "$OLD"
+chk mv_link_target "$(readlink "$TMP/slink/link2")" "target.txt"
+"$MV" "$TMP/slink/link2" "$TMP/slink/link3"
+chk mv_link_mtime_again "$(stat -c %Y "$TMP/slink/link3")" "$OLD"
+"$MV" "$TMP/slink/target.txt" "$TMP/slink/target2.txt"
+chk mv_file_mtime "$(stat -c %Y "$TMP/slink/target2.txt")" "$OLD"
+
 echo "utimes host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

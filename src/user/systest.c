@@ -192,7 +192,9 @@ static int test_sys_write(void)
     char buf[128];
     if (read_all("/sys/kernel/hostname", buf, sizeof buf) <= 0)
         return 1;
-    if (!contains(buf, "windclone"))
+    /* 0.1.719 desktop settings apply the default device name WINDCLONE-PC;
+     * the initrd console default is lowercase.  Accept both spellings. */
+    if (!contains(buf, "windclone") && !contains(buf, "WINDCLONE"))
         return 2;
     long fd = wc_open_flags("/sys/kernel/hostname", WC_O_WRONLY);
     if (fd < 0)
@@ -606,7 +608,8 @@ static int test_statfs(void)
         return 4;
     if (before.files == 0 || before.ffree > before.files)
         return 5;
-    if (before.blocks * before.bsize != before.files * 524288ULL)
+    /* 0.1.721: / is a 32 MiB block-backed pool (8192 x 4 KiB) with 256 slots. */
+    if (before.blocks * before.bsize != 32ULL * 1024 * 1024)
         return 6;
 
     /* Since the per-mount stores (0.1.660) /tmp has its own pool: compare
@@ -712,7 +715,8 @@ static int test_fdmeta(void)
     ts[0].tv_sec = 5;
     ts[0].tv_nsec = 1000000000;
     if (wc_utimensat(path, ts, 0) != WC_EINVAL) { wc_close(fd); return 12; }
-    if (wc_utimensat(path, NULL, WC_AT_SYMLINK_NOFOLLOW) != WC_EINVAL) { wc_close(fd); return 13; }
+    if (wc_utimensat(path, NULL, 0x400) != WC_EINVAL) { wc_close(fd); return 13; }
+    if (wc_utimensat(path, NULL, WC_AT_SYMLINK_NOFOLLOW) != 0) { wc_close(fd); return 26; }
     /* ftruncate only on a descriptor opened for writing. */
     long ro = wc_open(path);
     if (ro < 0) { wc_close(fd); return 14; }
@@ -736,6 +740,209 @@ static int test_fdmeta(void)
     wc_close(fd);
     wc_unlink(path);
     out("systest: fd meta ok\n");
+    return 0;
+}
+
+/* Symlink dates (lutimes / AT_SYMLINK_NOFOLLOW), metadata across a rename,
+ * the *at calls with AT_FDCWD, and statfs/fstatfs consistency (0.1.724). */
+static int test_datesfs(void)
+{
+    const char *tgt = "/tmp/datesfs-target";
+    const char *tgt2 = "/tmp/datesfs-target2";
+    const char *lnk = "/tmp/datesfs-link";
+    const char *lnk2 = "/tmp/datesfs-link2";
+    const char *adir = "/tmp/datesfs-adir";
+    const char *af = "/tmp/datesfs-adir/f";
+    const char *af2 = "/tmp/datesfs-adir/f2";
+    const char *al = "/tmp/datesfs-adir/l";
+    const char *al2 = "/tmp/datesfs-adir/l2";
+    const char *szp = "/tmp/datesfs-size";
+    const char *rel = "/tmp/datesfs-rel";
+    struct wc_stat st;
+    struct wc_statfs pfs, ffs;
+    char lb[32];
+
+    wc_unlink(tgt); wc_unlink(tgt2); wc_unlink(lnk); wc_unlink(lnk2);
+    wc_unlink(af); wc_unlink(af2); wc_unlink(al); wc_unlink(al2);
+    wc_unlinkat(WC_AT_FDCWD, adir, WC_AT_REMOVEDIR);
+    wc_unlink(szp); wc_unlinkat(WC_AT_FDCWD, rel, WC_AT_REMOVEDIR);
+
+    long fd = wc_open_flags(tgt, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 1;
+    (void)wc_write(fd, "x", 1);
+    wc_close(fd);
+    struct wc_timespec ts[2];
+    ts[0].tv_sec = 1200000000; ts[0].tv_nsec = 0;
+    ts[1].tv_sec = 1200000000; ts[1].tv_nsec = 0;
+    if (wc_utimensat(tgt, ts, 0) != 0)
+        return 2;
+    if (wc_symlink("datesfs-target", lnk) != 0)
+        return 3;
+
+    /* lutimes changes the link itself, never the target. */
+    ts[0].tv_sec = 1250000000;
+    ts[1].tv_sec = 1300000000;
+    if (wc_lutimes(lnk, ts) != 0)
+        return 4;
+    if (wc_lstat(lnk, &st) != 0 || st.type != WC_ENTRY_LINK ||
+        st.mtime != 1300000000ULL || st.atime != 1250000000ULL)
+        return 5;
+    if (wc_stat(lnk, &st) != 0 || st.mtime != 1200000000ULL)
+        return 6;
+
+    /* utimensat with AT_SYMLINK_NOFOLLOW, UTIME_NOW and UTIME_OMIT. */
+    ts[0].tv_sec = 0; ts[0].tv_nsec = WC_UTIME_NOW;
+    ts[1].tv_sec = 0; ts[1].tv_nsec = WC_UTIME_OMIT;
+    if (wc_utimensat(lnk, ts, WC_AT_SYMLINK_NOFOLLOW) != 0)
+        return 7;
+    if (wc_lstat(lnk, &st) != 0 || st.mtime != 1300000000ULL ||
+        st.atime < 1300000000ULL)
+        return 8;
+    ts[0].tv_sec = 1250000000; ts[0].tv_nsec = 0;
+    ts[1].tv_sec = 1300000000; ts[1].tv_nsec = 0;
+    if (wc_utimensat(lnk, ts, WC_AT_SYMLINK_NOFOLLOW) != 0)
+        return 9;
+    if (wc_utimensat(lnk, ts, 0x400) != WC_EINVAL)
+        return 10;
+    if (wc_lutimes("/tmp/datesfs-nope", NULL) != WC_ENOENT)
+        return 11;
+
+    /* A rename keeps the mtime of the file and of the symbol itself. */
+    ts[0].tv_sec = 1500000000; ts[1].tv_sec = 1500000000;
+    if (wc_utimensat(tgt, ts, 0) != 0)
+        return 12;
+    if (wc_renameat(WC_AT_FDCWD, tgt, WC_AT_FDCWD, tgt2) != 0)
+        return 13;
+    if (wc_stat(tgt2, &st) != 0 || st.mtime != 1500000000ULL)
+        return 14;
+    if (wc_rename(lnk, lnk2) != 0)
+        return 15;
+    if (wc_lstat(lnk2, &st) != 0 || st.mtime != 1300000000ULL)
+        return 16;
+    lb[0] = '\0';
+    if (wc_readlinkat(WC_AT_FDCWD, lnk2, lb, 32) <= 0 ||
+        !wc_streq(lb, "datesfs-target"))
+        return 17;
+
+    /* The *at calls with AT_FDCWD. */
+    if (wc_mkdirat(WC_AT_FDCWD, adir, 0755) != 0)
+        return 18;
+    fd = wc_open_flags(af, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 19;
+    wc_close(fd);
+    if (wc_linkat(WC_AT_FDCWD, af, WC_AT_FDCWD, af2, 0) != 0)
+        return 20;
+    if (wc_unlinkat(WC_AT_FDCWD, af, 0) != 0)
+        return 21;
+    if (wc_stat(af2, &st) != 0)
+        return 22;
+    fd = wc_open(af2);
+    if (fd < 0)
+        return 23;
+    if (wc_mkdirat(fd, "nope", 0755) != WC_ENOTDIR) { wc_close(fd); return 24; }
+    if (wc_mkdirat(999, "nope", 0755) != WC_EBADF) { wc_close(fd); return 25; }
+    wc_close(fd);
+    if (wc_symlinkat("f2", WC_AT_FDCWD, al) != 0) return 26;
+    lb[0] = '\0';
+    if (wc_readlinkat(WC_AT_FDCWD, al, lb, 32) <= 0 || !wc_streq(lb, "f2"))
+        return 27;
+    if (wc_renameat(WC_AT_FDCWD, al, WC_AT_FDCWD, al2) != 0)
+        return 28;
+    if (wc_unlinkat(WC_AT_FDCWD, al2, 0) != 0) return 29;
+    if (wc_unlinkat(WC_AT_FDCWD, af2, 0) != 0) return 30;
+    if (wc_unlinkat(WC_AT_FDCWD, adir, WC_AT_REMOVEDIR) != 0)
+        return 31;
+    if (wc_unlinkat(WC_AT_FDCWD, "/tmp/datesfs-nope", 0x400) != WC_EINVAL)
+        return 32;
+
+    /* Relative names through AT_FDCWD use the current directory. */
+    if (wc_chdir("/tmp") != 0)
+        return 33;
+    if (wc_mkdirat(WC_AT_FDCWD, "datesfs-rel", 0755) != 0) {
+        (void)wc_chdir("/");
+        return 34;
+    }
+    if (wc_lstat("datesfs-rel", &st) != 0 || st.type != WC_ENTRY_DIR) {
+        (void)wc_chdir("/");
+        return 35;
+    }
+    if (wc_unlinkat(WC_AT_FDCWD, "datesfs-rel", WC_AT_REMOVEDIR) != 0) {
+        (void)wc_chdir("/");
+        return 36;
+    }
+    (void)wc_chdir("/");
+
+    /* fstatfs agrees with statfs on the mounted tmpfs store, and its free
+     * blocks follow a real write. */
+    fd = wc_open_flags(szp, WC_O_RDWR | WC_O_CREAT | WC_O_TRUNC);
+    if (fd < 0)
+        return 37;
+    if (wc_statfs("/tmp", &pfs) != 0 || wc_fstatfs(fd, &ffs) != 0) {
+        wc_close(fd);
+        return 38;
+    }
+    if (!wc_streq(ffs.fstype, "tmpfs") || ffs.blocks != pfs.blocks ||
+        ffs.bsize != pfs.bsize || ffs.bfree != pfs.bfree ||
+        ffs.files != pfs.files || ffs.ffree != pfs.ffree) {
+        wc_close(fd);
+        return 39;
+    }
+    char blk[256];
+    for (int i = 0; i < 256; i++)
+        blk[i] = 'z';
+    for (int i = 0; i < 32; i++) {
+        if (wc_write(fd, blk, 256) != 256) {
+            wc_close(fd);
+            return 40;
+        }
+    }
+    if (wc_fstatfs(fd, &ffs) != 0 || !wc_streq(ffs.fstype, "tmpfs")) {
+        wc_close(fd);
+        return 41;
+    }
+    /* 8192 bytes = exactly two 4 KiB blocks of the tmpfs store. */
+    if (ffs.blocks != pfs.blocks || pfs.bfree < 2 ||
+        ffs.bfree + 2 != pfs.bfree) {
+        wc_close(fd);
+        return 42;
+    }
+    wc_close(fd);
+    wc_unlink(szp);
+    if (wc_fstatfs(999, &ffs) != WC_EBADF)
+        return 43;
+
+    /* A mounted FAT volume (D: in the QEMU scenario) reports its own real
+     * cluster counters by path and by descriptor, and a new file uses them. */
+    if (wc_statfs("D:/", &pfs) == 0) {
+        if (!wc_streq(pfs.fstype, "fat12") && !wc_streq(pfs.fstype, "fat16") &&
+            !wc_streq(pfs.fstype, "fat32"))
+            return 44;
+        if (pfs.blocks == 0 || pfs.bfree > pfs.blocks || pfs.bsize == 0)
+            return 45;
+        wc_unlink("D:/FSTEST.TXT");
+        fd = wc_open_flags("D:/FSTEST.TXT", WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+        if (fd < 0)
+            return 46;
+        if (wc_write(fd, blk, 256) != 256) { wc_close(fd); return 47; }
+        wc_close(fd);
+        fd = wc_open("D:/FSTEST.TXT");
+        if (fd < 0)
+            return 48;
+        if (wc_fstatfs(fd, &ffs) != 0 || !wc_streq(ffs.fstype, pfs.fstype) ||
+            ffs.blocks != pfs.blocks || ffs.bfree >= pfs.bfree) {
+            wc_close(fd);
+            return 49;
+        }
+        wc_close(fd);
+        if (wc_fstatfs(999, &ffs) != WC_EBADF)
+            return 50;
+        wc_unlink("D:/FSTEST.TXT");
+    }
+
+    wc_unlink(tgt2); wc_unlink(lnk2);
+    out("systest: dates fs ok\n");
     return 0;
 }
 
@@ -841,6 +1048,7 @@ void _start(int argc, char **argv)
     if ((r = test_proc_sys_more()) != 0) { out("systest: FAIL proc sys more\n"); wc_exit(r); }
     if ((r = test_statfs()) != 0) { out("systest: FAIL statfs\n"); wc_exit(r); }
     if ((r = test_fdmeta()) != 0) { out("systest: FAIL fd meta\n"); wc_exit(r); }
+    if ((r = test_datesfs()) != 0) { out("systest: FAIL dates fs\n"); wc_exit(r); }
     if ((r = test_users()) != 0) { out("systest: FAIL users\n"); wc_exit(r); }
     out("systest: ALL OK\n");
     wc_exit(0);

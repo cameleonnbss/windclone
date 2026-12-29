@@ -101,6 +101,38 @@ check install_new_mtime_fresh "$r" now
 install -d -m 0750 /tmp/utd/idir
 check install_d_mode "$(pm /tmp/utd/idir)" "0750"
 
+# Symlink dates (0.1.724): touch -h sets the link itself, tar restores it
+# with utimensat(AT_SYMLINK_NOFOLLOW), and mv keeps it.
+rm -rf /tmp/utd/sl
+mkdir -p /tmp/utd/sl/src /tmp/utd/sl/out
+printf 'link target\n' > /tmp/utd/sl/src/target.txt
+ln -s target.txt /tmp/utd/sl/src/link
+touch -d @$OLD /tmp/utd/sl/src/target.txt
+touch -h -d @$OLD /tmp/utd/sl/src/link
+check link_setup_mtime "$(sm /tmp/utd/sl/src/link)" "$OLD"
+cd /tmp/utd/sl/src
+tar -cf /tmp/utd/sl/links.tar target.txt link
+check link_tar_create "$?" 0
+cd /
+tar -xf /tmp/utd/sl/links.tar -C /tmp/utd/sl/out
+check link_tar_extract_rc "$?" 0
+check link_tar_target_mtime "$(sm /tmp/utd/sl/out/target.txt)" "$OLD"
+check link_tar_link_mtime "$(sm /tmp/utd/sl/out/link)" "$OLD"
+check link_tar_readlink "$(stat /tmp/utd/sl/out/link | grep 'Link:' | tr -d ' ')" "Link:->target.txt"
+mv /tmp/utd/sl/out/link /tmp/utd/sl/out/link2
+check link_mv_rc "$?" 0
+check link_mv_mtime "$(sm /tmp/utd/sl/out/link2)" "$OLD"
+mv /tmp/utd/sl/out/target.txt /tmp/utd/sl/out/target2.txt
+check file_mv_mtime "$(sm /tmp/utd/sl/out/target2.txt)" "$OLD"
+
+# pax header mtime overrides the ustar header (0.1.724).
+rm -rf /tmp/utd/pax
+mkdir -p /tmp/utd/pax
+tar -xf /tmp/pax-mtime.tar -C /tmp/utd/pax
+check pax_extract_rc "$?" 0
+check pax_mtime "$(sm /tmp/utd/pax/pax.txt)" "1577934245"
+check pax_content "$(cat /tmp/utd/pax/pax.txt)" "pax dated"
+
 # Hard links (0.1.705): type '1' in the archive, wc_link on extraction.
 rm -rf /tmp/utd/hl
 mkdir -p /tmp/utd/hl/src /tmp/utd/hl/out
@@ -115,6 +147,13 @@ check hardlink_extract_rc "$?" 0
 check hardlink_content "$(cat /tmp/utd/hl/out/two.txt)" "hardlink data"
 printf 'more\n' >> /tmp/utd/hl/out/one.txt
 check hardlink_shared "$(grep -c more /tmp/utd/hl/out/two.txt)" 1
+
+# /tmp is a small tmpfs: free the archives and copies made so far so the
+# exclude/owner sections below keep room.
+rm -rf /tmp/utd/sl /tmp/utd/pax /tmp/utd/hl /tmp/utd/out /tmp/utd/outm \
+       /tmp/utd/outp /tmp/utd/outq /tmp/utd/dates.tar /tmp/utd/cp.txt \
+       /tmp/utd/mv.txt /tmp/utd/mv_p.txt /tmp/utd/inst_p.txt /tmp/utd/inst_new.txt
+rm -f /tmp/pax-mtime.tar
 
 # --exclude patterns on create, list and extract (0.1.705).
 rm -rf /tmp/utd/ex

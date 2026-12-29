@@ -26,6 +26,12 @@
  * masque le mode des fichiers et repertoires crees.  Les dates des
  * repertoires sont appliquees apres leurs enfants (liste de 64 entrees).
  *
+ * Depuis 0.1.724 : la date d'un lien symbolique est restauree avec
+ * utimensat(AT_SYMLINK_NOFOLLOW) (lutimes), et les en-tetes etendus pax
+ * ('x' local, 'g' global) sont lus pour leur enregistrement `mtime=` qui
+ * remplace alors la date de l'en-tete ustar (partie fractionnaire ramenee
+ * a la seconde).  -t ignore ces en-tetes etendus.
+ *
  * Depuis 0.1.706 (issue #156) : les liens durs sont archives comme type '1'
  * (premier nom avec les donnees, suivants avec linkname) et recreees par
  * wc_link a l'extraction ; -p/--preserve-permissions restaure aussi uid/gid
@@ -58,8 +64,9 @@
  * linknames are limited to 100 bytes (ustar linkname field); a hardlink
  * whose first archived name is longer is stored as a full file.  Extraction
  * without -p still tries wc_chown best-effort: root succeeds, an
- * unprivileged caller keeps the current owner.  Symlink dates are
- * not restored (the kernel refuses WC_AT_SYMLINK_NOFOLLOW).  gzip archives
+ * unprivileged caller keeps the current owner.  pax support is limited to
+ * reading `mtime=`; pax `path=`, `linkpath=`, `size=` and GNU long-name
+ * entries are still skipped.  gzip archives
  * are buffered in RAM (1 MiB compressed, 1.25 MiB uncompressed) and hold
  * one gzip member.  --owner/--group ne consulte pas de base de comptes :
  * sans ':ID' le nom est ecrit dans l'en-tete mais l'uid/gid reste celui de
@@ -978,6 +985,14 @@ static int tar_list(long fd, int verbose)
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
         }
+        if (e.type == 'x' || e.type == 'g') {
+            /* pax extended headers are not entries: skip their payload. */
+            if (tar_skip_data(fd, e.size, blk) < 0) {
+                tar_err("truncated archive", NULL);
+                return -1;
+            }
+            continue;
+        }
         if (!tar_is_excluded(e.name) && tar_selected(e.name)) {
             if (verbose) {
                 char ms[11];
@@ -1023,6 +1038,17 @@ static int tar_set_times(const char *path, unsigned long long mtime)
     return (int)wc_utimensat(path, ts, 0);
 }
 
+/* Same for a symbolic link itself (does not follow it). */
+static int tar_set_times_link(const char *path, unsigned long long mtime)
+{
+    struct wc_timespec ts[2];
+    ts[0].tv_sec = (int64_t)mtime;
+    ts[0].tv_nsec = 0;
+    ts[1].tv_sec = (int64_t)mtime;
+    ts[1].tv_nsec = 0;
+    return (int)wc_utimensat(path, ts, WC_AT_SYMLINK_NOFOLLOW);
+}
+
 static void tar_pending_dir(const char *path, unsigned long long mtime)
 {
     if (tar_pdir_n >= TAR_PENDING_DIRS) {
@@ -1046,11 +1072,32 @@ static void tar_pending_apply(void)
     tar_pdir_n = 0;
 }
 
+/* Read a pax extended header payload (up to cap bytes kept, the rest
+ * consumed block by block), then parse its mtime record. */
+static int tar_pax_consume(long fd, unsigned long long size, char *buf,
+                           int cap, char *blk)
+{
+    unsigned long long left = size;
+    int got = 0;
+    while (left > 0) {
+        int rr = tar_read_block(fd, blk);
+        if (rr != 1)
+            return -1;
+        int chunk = left > TAR_BLOCK ? TAR_BLOCK : (int)left;
+        for (int i = 0; i < chunk && got < cap; i++)
+            buf[got++] = blk[i];
+        left -= (unsigned long long)chunk;
+    }
+    return got;
+}
+
 static int tar_extract(long fd, int verbose, int touch, int preserve)
 {
     char blk[TAR_BLOCK];
     struct tar_entry e;
     unsigned long umask_bits = (unsigned long)wc_umask(-1) & 0777UL;
+    int pax_pending = 0, pax_global = 0;
+    unsigned long long pax_local_mtime = 0, pax_global_mtime = 0;
 
     tar_pdir_n = 0;
     int ov_uid = tar_owner_has_id ? (int)tar_owner_id : -1;
@@ -1073,6 +1120,34 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
         if (pr < 0) {
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
+        }
+        if (e.type == 'x' || e.type == 'g') {
+            char pax[4096];
+            int pn = tar_pax_consume(fd, e.size, pax, (int)sizeof pax, blk);
+            if (pn < 0) {
+                tar_err("truncated archive", NULL);
+                return -1;
+            }
+            unsigned long long pm = 0;
+            if (tar_pax_mtime(pax, pn, &pm)) {
+                if (e.type == 'g') {
+                    pax_global = 1;
+                    pax_global_mtime = pm;
+                } else {
+                    pax_pending = 1;
+                    pax_local_mtime = pm;
+                }
+            }
+            continue;
+        }
+        /* pax mtime overrides the ustar header when present (local 'x' first,
+         * then a global 'g'); the next real entry consumes the local one. */
+        unsigned long long eff_mtime = e.mtime;
+        if (pax_pending) {
+            eff_mtime = pax_local_mtime;
+            pax_pending = 0;
+        } else if (pax_global) {
+            eff_mtime = pax_global_mtime;
         }
         char safe[TAR_PATH_MAX];
         if (tar_safe_name(e.name, safe, (int)sizeof safe) != 0) {
@@ -1129,7 +1204,7 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             (void)wc_chown(safe, ov_uid >= 0 ? (long)ov_uid : (long)e.uid,
                            ov_gid >= 0 ? (long)ov_gid : (long)e.gid);
             if (!touch)
-                tar_pending_dir(safe, e.mtime);
+                tar_pending_dir(safe, eff_mtime);
             if (verbose) {
                 ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
                 ut_write_all(STDOUT_FILENO, "\n", 1);
@@ -1145,6 +1220,8 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
                 tar_err("cannot create symlink '", safe);
                 return -1;
             }
+            if (!touch)
+                (void)tar_set_times_link(safe, eff_mtime);
             if (verbose) {
                 ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
                 ut_write_all(STDOUT_FILENO, "\n", 1);
@@ -1187,6 +1264,8 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
                 tar_err("cannot create hard link '", safe);
                 return -1;
             }
+            if (!touch)
+                (void)tar_set_times(safe, eff_mtime);
             if (e.size > 0 && tar_skip_data(fd, e.size, blk) < 0) {
                 tar_err("truncated archive", NULL);
                 return -1;
@@ -1244,7 +1323,7 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             (void)wc_chown(safe, ov_uid >= 0 ? (long)ov_uid : (long)e.uid,
                            ov_gid >= 0 ? (long)ov_gid : (long)e.gid);
             if (!touch)
-                (void)tar_set_times(safe, e.mtime);
+                (void)tar_set_times(safe, eff_mtime);
             if (verbose) {
                 ut_write_all(STDOUT_FILENO, safe, wc_strlen(safe));
                 ut_write_all(STDOUT_FILENO, "\n", 1);
