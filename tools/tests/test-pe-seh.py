@@ -1778,43 +1778,70 @@ def main():
         # (7 pellets of 8 damage against 60 hp: two blasts each), then wait
         # 2.5 s without a close imp.
         kval = len(log_text())
-        bl = 0
+        bl = {"n": 0}
+
+        def doom_blast(since, what):
+            # Aim at the nearest logged imp and fire one shotgun blast.
+            im = doom_imp(since)
+            if im is None:
+                return False
+            for _ in range(3):
+                p = doom_pos(since)
+                if p is None:
+                    break
+                ang = math.degrees(math.atan2(im[1] - p[1], im[0] - p[0]))
+                if abs(((ang - p[2] + 180) % 360) - 180) <= 2:
+                    break
+                doom_turn(ang)
+            k = len(log_text())
+            mon.qmp.button("left", True)
+            bl["n"] += 1
+            require(r"pe-doom: fire shotgun shells=%d\b" % (19 - bl["n"]), start=k,
+                    timeout=10.0,
+                    what="%s: shotgun blast %d (shells %d -> %d)"
+                    % (what, bl["n"], 20 - bl["n"], 19 - bl["n"]))
+            time.sleep(0.12)
+            mon.qmp.button("left", False)
+            time.sleep(0.25)
+            return True
+
+        def doom_sweep(rng=200.0, maxbl=2):
+            # Blast the imps that come within rng while travelling: a close
+            # imp blocks the player (the walker stops at it).
+            for _ in range(maxbl):
+                if 19 - bl["n"] <= 2:
+                    return
+                im = doom_imp()
+                if im is None or im[2] > rng:
+                    return
+                doom_blast(None, "an imp in the way out")
+
+        def doom_run(wx, wy, what, stop=12.0, rounds=14):
+            # Closed-loop travel: walk toward the waypoint; when an imp stands
+            # in the way the walker stops, the sweep kills it, then go on.
+            for _ in range(rounds):
+                p = doom_pos()
+                if p is not None and math.hypot(wx - p[0], wy - p[1]) <= stop + 12:
+                    return p
+                if re.search(r"pe-doom: dead score=", log_text()[mark:]):
+                    raise SystemExit("test-pe-seh: DoomWad player died during the "
+                                     "lot 9 run (%s)" % what)
+                doom_sweep()
+                doom_walk_to(wx, wy, stop=stop, what=what, max_rounds=2)
+                time.sleep(0.15)
+            raise SystemExit("test-pe-seh: DoomWad did not reach (%d,%d) (%s, pos %s)"
+                             % (wx, wy, what, doom_pos()))
+
         quiet = time.time()
-        while bl < 6:
+        while bl["n"] < 6:
             im = doom_imp(kval)
             if im is not None and im[2] <= 110:
                 quiet = time.time()
-                p = doom_pos()
-                if p is not None:
-                    doom_turn(math.degrees(math.atan2(im[1] - p[1], im[0] - p[0])))
-                mon.qmp.button("left", True)
-                bl += 1
-                require(r"pe-doom: fire shotgun shells=%d\b" % (19 - bl), start=kval,
-                        timeout=10.0,
-                        what="shotgun blast %d at an imp in the armor room "
-                        "(shells %d -> %d)" % (bl + 1, 20 - bl, 19 - bl))
-                time.sleep(0.12)
-                mon.qmp.button("left", False)
-                time.sleep(0.25)
+                doom_blast(kval, "an imp in the armor room")
             elif time.time() - quiet > 2.5:
                 break
             else:
                 time.sleep(0.1)
-        kills = doom_kills()
-        sc = 100 * kills
-        hi = sc if sc > 100 else 100
-        sh = 19 - bl
-        SAVED["doom_hi"] = hi
-        print("  ok  armor room fight: %d blast(s), %d imp(s) killed with the "
-              "shotgun, shells left %d, score %d hi %d"
-              % (bl, kills - 1 - (1 if ok else 0), sh, sc, hi))
-        if bl > 0:
-            # (the HUD line of a blast is logged before its pellets land, so the
-            # score of the last kill follows on the kill line only)
-            require(r"pe-doom: hud health=\d+ armor=\d+ ammo=%d shells=%d weapon=shotgun "
-                    % (50 - ammo9, sh), start=kval, timeout=10.0,
-                    what="HUD after the shotgun fight: ammo %d, shells %d, weapon=shotgun"
-                    % (50 - ammo9, sh))
         if re.search(r"pe-doom: dead score=", log_text()[mark:]):
             raise SystemExit("test-pe-seh: DoomWad player died during the lot 9 run")
         # 7. Open the armor door again from the west side and run for the
@@ -1830,7 +1857,7 @@ def main():
         for wx, wy, ww in ((600, 728, "through door 48 back east"),
                            (652, 832, "toward door 34"), (652, 904, "toward door 34"),
                            (590, 1024, "in front of door 34")):
-            doom_goto(wx, wy, stop=12.0, what=ww)
+            doom_run(wx, wy, ww)
         zs = len(log_text())
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: key SPACE down", start=zs, timeout=10.0, what="SPACE at door 34")
@@ -1842,7 +1869,7 @@ def main():
         for wx, wy, ww in ((500, 1088, "through door 34"), (468, 1232, "the medikit spot"),
                            (364, 1256, "west corridor"), (196, 1480, "west corridor"),
                            (60, 1480, "near the armor bonus")):
-            doom_goto(wx, wy, stop=12.0, what=ww)
+            doom_run(wx, wy, ww)
         doom_fetch(32, 1440, r"pe-doom: pickup armor bonus armor=", pmark,
                    "the armor bonus at (32,1440)")
         mb = require(r"pe-doom: pickup armor bonus armor=(\d+)\b", start=pmark,
@@ -1853,7 +1880,7 @@ def main():
                              % bonus_armor)
         # 8. Door 64 (midpoints (-224,1400)/(-224,1392)) then the E1M1 exit
         # switch line 407 (special 11 S1 at (-400,1296)).
-        doom_goto(-204, 1416, stop=12.0, what="in front of door 64")
+        doom_run(-204, 1416, "in front of door 64")
         zs = len(log_text())
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: key SPACE down", start=zs, timeout=10.0, what="SPACE at door 64")
@@ -1862,13 +1889,31 @@ def main():
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
         time.sleep(0.55)
-        doom_goto(-224, 1380, stop=12.0, what="through door 64")
-        doom_goto(-332, 1312, stop=12.0, what="exit corridor")
-        p = doom_goto(-356, 1304, stop=10.0, what="in front of the exit switch")
+        doom_run(-224, 1380, "through door 64")
+        doom_run(-332, 1312, "exit corridor")
+        p = doom_run(-356, 1304, "in front of the exit switch", stop=10.0)
         if math.hypot(-400 - p[0], 1296 - p[1]) > 80:
             raise SystemExit("test-pe-seh: DoomWad player is not within range of "
                              "the exit switch (pos %s)" % (p,))
         doom_turn(180)
+        # Final counters of the E1M1 run: every blast spent a shell, every imp
+        # killed (corridor + armor room + on the way out) gives +100.
+        kills = doom_kills()
+        sc = 100 * kills
+        hi = sc if sc > 100 else 100
+        sh = 19 - bl["n"]
+        SAVED["doom_hi"] = hi
+        print("  ok  E1M1 run: %d shotgun blast(s), %d imp(s) killed, shells left "
+              "%d, score %d hi %d" % (bl["n"], kills - 1 - (1 if ok else 0), sh, sc, hi))
+        if bl["n"] > 0 and not ok:
+            # (the HUD line of a blast is logged before its pellets land, so the
+            # score of the last kill follows on the kill line only)
+            require(r"pe-doom: hud health=\d+ armor=\d+ ammo=%d shells=%d weapon=shotgun "
+                    % (50 - ammo9, sh), start=kval, timeout=10.0,
+                    what="HUD after the shotgun fight: ammo %d, shells %d, weapon=shotgun"
+                    % (50 - ammo9, sh))
+        if re.search(r"pe-doom: dead score=", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: DoomWad player died during the lot 9 run")
         mstart = len(log_text())
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: key SPACE down", start=mstart, timeout=10.0,
