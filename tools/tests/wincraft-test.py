@@ -1194,7 +1194,11 @@ def run(proc):
         Same safety rule as tp_home: the spot is kept only when no fall,
         splash, drown, burn or death line follows the teleport."""
         bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
-        for cand in ("45 31 71", "42 33 73", "45 25 74", "45 24 73"):
+        # surface cells (feet level): the spawn code of the game places the
+        # mob on the solid block below the feet, 44,39,73 is 39 (ground 38),
+        # 46,38,73 / 43,38,72 are 38, 45,37,70 is 36; a cell below the surface
+        # (45,31,71) left the player underground and the mobs out of reach.
+        for cand in ("44 39 73", "46 38 73", "43 38 72", "45 37 70", "42 31 65"):
             p0 = len(log_text())
             m.type_text("/tp %s\n" % cand)
             try:
