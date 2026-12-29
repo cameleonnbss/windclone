@@ -255,8 +255,8 @@ réelles déjà listées dans le tableau ci-dessus — `WC_ICON_PHOTOS`,
 HaydenReeve/WindowsIcons, artwork Microsoft) et `WC_ICON_PAINT_APP`
 (vraie icône Windows `paint.ico` du même pack HaydenReeve/WindowsIcons,
 artwork Microsoft). Le pack Windows et son `NOTICE.md` portent à 49 ICO ;
-seule l'icône `wincraft.ico` reste une recréation libre Win11-icon-theme
-(GPL-3.0) et `tetris.ico` une icône Fluent UI (MIT). Détail des
+les icônes `wincraft.ico` et `doom.ico` restent des recréations libres
+Win11-icon-theme (GPL-3.0) et `tetris.ico` une icône Fluent UI (MIT). Détail des
 fonctions et des preuves dans `docs/apps/APPS-AUDIT.md` et `docs/ICONES.md`.
 
 ## Ressources libres du bureau

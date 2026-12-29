@@ -49,6 +49,24 @@ multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 | `WC_ICON_SETTINGS` | `resources/icons/windows/applications/settings.ico` | Inchangée | Vraie icône Windows déjà utilisée (Paramètres) |
 | `WC_ICON_EXPLORER` | `resources/icons/windows/folders/explorer.ico` | Inchangée | Vraie icône Windows déjà utilisée (Explorateur) |
 
+## Autres applications et surfaces
+
+Les applications sans identifiant d'icône propre réutilisent une vraie icône
+Windows du pack ou un symbole Segoe Fluent réel ; aucune n'est un dessin
+improvisé.
+
+| Application ou élément | Icône | Fichier source | Statut |
+| --- | --- | --- | --- |
+| Lecteur multimédia, Lecteur vidéo | `WC_ICON_FILE_VIDEO` | `resources/icons/windows/files/video.ico` | Vraie icône Windows, inchangée |
+| Magnétophone | `WC_ICON_FILE_AUDIO` | `resources/icons/windows/files/audio.ico` | Vraie icône Windows, inchangée |
+| Visionneuse PDF | `WC_ICON_FILE_DOC` | `resources/icons/windows/files/document.ico` | Vraie icône Windows, inchangée |
+| Gestionnaire des tâches, Observateur d'événements | `WC_ICON_SYSTEM` | `resources/icons/windows/devices/monitors/monitor.ico` | Vraie icône Windows, inchangée |
+| Horloge, date et heure | `WC_ICON_CLOCK` | `resources/icons/windows/emblems/time.ico` | Vraie icône Windows, inchangée |
+| Météo | `WC_ICON_NETWORK_GLOBE` | glyphe Segoe Fluent `U+E774` | Symbole Windows réel utilisé par WindClone, inchangé |
+| Paquets, Store, Applications | `WC_ICON_STORE` | `resources/icons/windows/applications/store.ico` | Vraie icône Windows, inchangée |
+| Explorateur, dossiers et fichiers | `WC_ICON_EXPLORER`, `WC_ICON_FOLDER`, `WC_ICON_FILE_*` | `resources/icons/windows/` | Vraies icônes Windows, inchangées |
+| Paramètres rapides, zone de notification, boutons de fenêtre | glyphes Segoe Fluent | `resources/fonts/Segoe Fluent Icons.ttf` | Symboles Windows réels de la coque, pas des icônes d'application |
+
 ## Lot applis Windows 11 (0.1.651 à 0.658)
 
 Photos, Calculatrice, Paint et Paramètres utilisent les icônes réelles déjà
@@ -72,3 +90,36 @@ pixels réels aux cinq tailles, ne soit pas un aplat ni un doublon, que chaque
 ICO cité soit présent et que `docs/ICONS.md` corresponde aux sources. Avec ce lot :
 74 identifiants, 370 tableaux (16/24/32/48/64 px), aucun placeholder, aucun
 doublon.
+
+## Vérification réelle (QEMU, 1024×768)
+
+Vérifié dans une session graphique QEMU réelle (captures relues une à une)
+sur les ISO 0.1.721 (bureau, barre des tâches, Explorateur, 10 applis
+ouvertes) puis 0.1.730 (menu Démarrer, recherches, épinglage, lancement
+Tetris, bureau, Explorateur) :
+
+- **Bureau** : les 10 applis et jeux remplacés (Paint, Outil Capture,
+  Caméra, Contacts, Téléphone, To Do, WinCraft, DOOM, Tetris, Solitaire)
+  affichent leur vraie icône ou leur recréation libre, nette, sans
+  étirement.
+- **Barre des tâches** : les 10 mêmes applis, ouvertes depuis leurs icônes
+  du bureau, ont une icône nette sur leur bouton de barre des tâches
+  (grandeur native). Caméra épinglée depuis le menu Démarrer montre aussi
+  sa vraie icône dans la barre.
+- **Menu Démarrer** : les tuiles épinglées montrent la vraie icône Paint.
+  La vue « Toutes les applications » (60 lignes visibles sur 106) affiche
+  désormais en priorité les applis et jeux du noyau et de `/bin` (Paint,
+  Outil Capture, Caméra, Contacts, Téléphone, To Do, Calendrier, Horloge,
+  Vidéo, WinCraft, DOOM, Tetris, Solitaire, Calculatrice, Bloc-notes,
+  Navigateur, Photos, Paquets, etc.) avec leur icône. La recherche
+  `paint`, `snip`, `camera`, `contacts`, `phone`, `todo`, `wincraft`,
+  `doom`, `tetris` et `solitaire` renvoie chaque fois 1 application avec
+  son icône ; `tetris` lancé depuis la recherche ouvre le jeu avec son
+  icône dans la barre des tâches et la notification.
+- **Explorateur** : icônes de fichiers, dossiers et lecteurs réelles,
+  nettes, sans étirement.
+
+Aucune icône d'application ou de jeu ne reste à trouver : WinCraft est un
+jeu original sans icône officielle (manette Win11-icon-theme), la Météo
+utilise le symbole Windows réel `U+E774`, et les autres applis réutilisent
+les vraies icônes Windows du pack.

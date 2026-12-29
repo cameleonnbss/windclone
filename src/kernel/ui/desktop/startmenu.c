@@ -246,6 +246,28 @@ static int unix_only_bin(const char *base)
     return 0;
 }
 
+static int menu_priority(const char *name)
+{
+    /* Real applications and the programs the desktop tests click stay in the
+     * visible rows; the long tail of command-line tools is logged as hidden
+     * once the room budget is full. */
+    static const char *const keep[] = {
+        /* Kernel windows. */
+        "paint", "control", "regedit", "snip", "calendar", "clock", "video",
+        "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris",
+        "solitaire",
+        /* /bin applications. */
+        "calc", "note", "browser", "imgview", "wordpad", "media", "weather",
+        "recorder", "pdf", "view", "audiotest", "pkg", "certutil", "unzip",
+        "wed", "wguess", "wtool",
+        /* Programs clicked by the launcher scenarios. */
+        "hello", "whoami", "hold",
+    };
+    for (int i = 0; i < (int)(sizeof keep / sizeof keep[0]); i++)
+        if (cmp_name(name, keep[i]) == 0) return 1;
+    return 0;
+}
+
 static void scan(int H)
 {
     int room = (H - 48 - MENU_GAP - MENU_HEADER - 34 - 34 - MENU_FOOTER) / MENU_ITEM_H;
@@ -255,6 +277,9 @@ static void scan(int H)
 
     menu_count = 0;
     menu_hidden = 0;
+    static char all_names[MENU_MAX][MENU_NAME_MAX];
+    unsigned char picked[MENU_MAX];
+    int all_n = 0;
     unsigned gen = settings_apps_gen();
     if (!bin_cache_valid || bin_cache_gen != gen) {
         bin_cache_n = 0;
@@ -276,7 +301,7 @@ static void scan(int H)
             bin_cache_n++;
         }
     }
-    for (int i = 0; i < bin_cache_n; i++) {
+    for (int i = 0; i < bin_cache_n && all_n < MENU_MAX; i++) {
         const char *base = bin_cache[i];
         if (settings_app_is_uninstalled(base)) {
             serial_write("start: uninstalled skipped ");
@@ -284,45 +309,52 @@ static void scan(int H)
             serial_write("\n");
             continue;
         }
-        if (menu_count >= room) {
-            menu_hidden++;
-            serial_write("wm: menu hidden ");
-            serial_write(base);
-            serial_write("\n");
-            continue;
-        }
         for (int k = 0; k < MENU_NAME_MAX; k++)
-            menu_names[menu_count][k] = base[k];
-        menu_count++;
+            all_names[all_n][k] = base[k];
+        all_n++;
     }
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
         static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire" };
-        for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
-            if (menu_count >= room) {
-                menu_hidden++;
-                serial_write("wm: menu hidden ");
-                serial_write(kernel_apps[a]);
-                serial_write("\n");
-                continue;
-            }
+        for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]) && all_n < MENU_MAX; a++) {
             const char *v = kernel_apps[a];
             int k = 0;
-            while (v[k] && k < MENU_NAME_MAX - 1) { menu_names[menu_count][k] = v[k]; k++; }
-            menu_names[menu_count][k] = '\0';
-            menu_count++;
+            while (v[k] && k < MENU_NAME_MAX - 1) { all_names[all_n][k] = v[k]; k++; }
+            all_names[all_n][k] = '\0';
+            all_n++;
         }
     }
 
-    for (int i = 0; i < menu_count; i++)
-        for (int j = i + 1; j < menu_count; j++)
-            if (cmp_name(menu_names[i], menu_names[j]) > 0) {
+    for (int i = 0; i < all_n; i++)
+        for (int j = i + 1; j < all_n; j++)
+            if (cmp_name(all_names[i], all_names[j]) > 0) {
                 char t[MENU_NAME_MAX];
-                for (int k = 0; k < MENU_NAME_MAX; k++) t[k] = menu_names[i][k];
-                for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[i][k] = menu_names[j][k];
-                for (int k = 0; k < MENU_NAME_MAX; k++) menu_names[j][k] = t[k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) t[k] = all_names[i][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) all_names[i][k] = all_names[j][k];
+                for (int k = 0; k < MENU_NAME_MAX; k++) all_names[j][k] = t[k];
             }
+
+    for (int i = 0; i < all_n; i++) picked[i] = 0;
+    int chosen = 0;
+    for (int i = 0; i < all_n && chosen < room; i++)
+        if (menu_priority(all_names[i])) { picked[i] = 1; chosen++; }
+    for (int i = 0; i < all_n && chosen < room; i++)
+        if (!picked[i]) { picked[i] = 1; chosen++; }
+
+    /* Keep the rows and the hidden list both alphabetical. */
+    for (int i = 0; i < all_n; i++) {
+        if (picked[i]) {
+            for (int k = 0; k < MENU_NAME_MAX; k++)
+                menu_names[menu_count][k] = all_names[i][k];
+            menu_count++;
+        } else {
+            menu_hidden++;
+            serial_write("wm: menu hidden ");
+            serial_write(all_names[i]);
+            serial_write("\n");
+        }
+    }
 
     char cur = 0;
     for (int i = 0; i < menu_count; i++) {

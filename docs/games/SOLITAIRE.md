@@ -1,9 +1,10 @@
 # Solitaire
 
 Solitaire (patience Klondike) est un jeu de cartes maison de WindClone, dans une
-fenêtre Windows 11 : icône libre Win11-icon-theme (cartes à jouer, GPL-3.0) sur le
-bureau et dans le menu Démarrer, lancement par l'icône du bureau, par la
-recherche du menu Démarrer
+fenêtre Windows 11 : vraie icône Windows `solitaire.ico` du pack
+HaydenReeve/WindowsIcons (`resources/icons/windows/applications/solitaire.ico`,
+artwork Microsoft) sur le bureau, dans la barre des tâches et dans le menu
+Démarrer, lancement par l'icône du bureau, par la recherche du menu Démarrer
 (« solitaire »), par la commande `solitaire` du terminal ou par la boîte
 Exécuter.
 
@@ -42,7 +43,7 @@ Exécuter.
 | `src/kernel/include/solitaire.h` | API C pour le bureau (`solitaire_open`, `solitaire_click`, `solitaire_key`, `solitaire_draw`, `solitaire_close`) |
 | `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_SOLITAIRE` (640×640), icône du bureau (508,28), clic routé au jeu, Échap = annuler la sélection |
 | `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `solitaire` |
-| `tools/assets/mkfreeicons.py`, `tools/assets/mkicons.py` | Icône `WC_ICON_SOLITAIRE_APP` : cartes à jouer Win11-icon-theme (`gnome-aisleriot.svg`, GPL-3.0) ; SVG source et `COPYING` dans `resources/icons/free/win11-theme/` |
+| `tools/assets/mkicons.py` | Icône `WC_ICON_SOLITAIRE_APP` : vraie icône Windows `solitaire.ico` (`resources/icons/windows/applications/solitaire.ico`, artwork Microsoft) ; plus de recréation libre |
 | `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
 | `tools/tests/games-save-test.py` | Test QEMU sauvegardes disque + redémarrage (3 jeux) |
 
