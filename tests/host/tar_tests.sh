@@ -376,7 +376,7 @@ chk transform_extract_rc "$?" "0"
 chk transform_extract_new "$(cat "$TMP/tr/out/newdir/sub/inner.txt" 2>/dev/null)" "inner"
 chk transform_extract_old "$([ -e "$TMP/tr/out/olddir" ] && echo present || echo absent)" "absent"
 out=$("$TAR" -tf "$TMP/tr/plain.tar" --transform 's/old/new/' | tr '\n' ',')
-chk transform_list_ignored "$out" "olddir/,olddir/file.txt,olddir/sub/,olddir/sub/inner.txt,aaa,"
+chk transform_list_applied "$out" "newdir/,newdir/file.txt,newdir/sub/,newdir/sub/inner.txt,aaa,"
 
 rm -rf "$TMP/st"
 mkdir -p "$TMP/st/src/top/sub" "$TMP/st/out" "$TMP/st/out2" "$TMP/st/bad"
@@ -394,7 +394,7 @@ chk strip1_nested "$(cat "$TMP/st/out/sub/f.txt" 2>/dev/null)" "deep"
 chk strip1_hardlink "$(stat -c %i "$TMP/st/out/h.txt")" "$(stat -c %i "$TMP/st/out/sub/f.txt")"
 chk strip1_symlink "$(readlink "$TMP/st/out/l.txt")" "sub/f.txt"
 out=$("$TAR" -tf "$TMP/st/st.tar" --strip-components=1 | tr '\n' ',')
-chk strip_list_ignored "$out" "top/,top/a.txt,top/h.txt,top/l.txt,top/sub/,top/sub/f.txt,"
+chk strip_list_applied "$out" "a.txt,h.txt,l.txt,sub/,sub/f.txt,"
 rm -rf "$TMP/st/s2" "$TMP/st/src2" "$TMP/st/out2"
 mkdir -p "$TMP/st/src2/top/sub" "$TMP/st/out2"
 printf 'shallow\n' > "$TMP/st/src2/top/a.txt"
@@ -477,6 +477,156 @@ else
     chk chown_h_self_link "$(stat -c %u:%g "$TMP/tools/link")" "$lid"
     chk chown_h_self_target "$(stat -c %u:%g "$TMP/tools/file")" "$lid"
 fi
+
+# --- pax and GNU long headers + symlink owner (0.1.725) ---
+rm -rf "$TMP/ext"
+mkdir -p "$TMP/ext/src" "$TMP/ext/out" "$TMP/ext/outg" "$TMP/ext/outp"
+DEEP=$(python3 -c 'print("/".join(["dir%02d" % i + "y" * 35 for i in range(6)]))')
+mkdir -p "$TMP/ext/src/$DEEP"
+printf 'deep pax\n' > "$TMP/ext/src/$DEEP/file.txt"
+( cd "$TMP/ext/src" && ln -s "$DEEP/file.txt" longlink && printf 'short\n' > top.txt && "$TAR" -cf "$TMP/ext/pax.tar" "$DEEP" longlink top.txt )
+chk pax_create_rc "$?" "0"
+chk pax_first_type "$(python3 -c 'import sys; print(chr(open(sys.argv[1],"rb").read()[156]))' "$TMP/ext/pax.tar")" "x"
+chk pax_fields "$(python3 - "$TMP/ext/pax.tar" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as tf:
+    ms = tf.getmembers()
+    d = ms[1]; s = ms[2]
+    print("%s %s %s %s" % ("path" in d.pax_headers, "size" in d.pax_headers, "mtime" in d.pax_headers, "linkpath" in s.pax_headers))
+PY
+)" "True True True True"
+out=$("$TAR" -tf "$TMP/ext/pax.tar" | tr '\n' ',')
+chk pax_list "$out" "$DEEP/,$DEEP/file.txt,longlink,top.txt,"
+"$TAR" -xf "$TMP/ext/pax.tar" -C "$TMP/ext/out"
+chk pax_extract_rc "$?" "0"
+chk pax_deep_content "$(cat "$TMP/ext/out/$DEEP/file.txt" 2>/dev/null)" "deep pax"
+chk pax_long_link "$(readlink "$TMP/ext/out/longlink")" "$DEEP/file.txt"
+( cd "$TMP/ext/src" && "$TAR" --format=pax -cf "$TMP/ext/force.tar" top.txt )
+chk format_pax_rc "$?" "0"
+chk format_pax_fields "$(python3 - "$TMP/ext/force.tar" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as tf:
+    m = tf.getmembers()[0]
+    print("%s %s %s" % (m.pax_headers.get("path"), m.pax_headers.get("size"), m.pax_headers.get("mtime") is not None))
+PY
+)" "top.txt 6 True"
+"$TAR" --format=ustar -cf "$TMP/ext/u.tar" "$DEEP" >/dev/null 2>&1
+chk format_ustar_refuses_long "$?" "2"
+( cd "$TMP/ext/src" && "$TAR" --format=gnu -cf "$TMP/ext/gnu.tar" "$DEEP" longlink top.txt )
+chk gnu_create_rc "$?" "0"
+chk gnu_types "$(python3 - "$TMP/ext/gnu.tar" <<'PY'
+import sys
+d = open(sys.argv[1], "rb").read()
+types = set()
+for i in range(0, len(d) - 511, 512):
+    if d[i:i+100].strip(b"\0"):
+        t = d[i+156:i+157]
+        if t in (b"L", b"K", b"0", b"2", b"5"):
+            types.add(t.decode())
+print("K L" if "K" in types and "L" in types else "".join(sorted(types)))
+PY
+)" "K L"
+chk gnu_py_name "$(python3 - "$TMP/ext/gnu.tar" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1]) as tf:
+    ms = tf.getmembers()
+    print("%d %d %d %d %d" % (len(ms), len(ms[1].name) > 200, len(ms[2].linkname) > 200, ms[2].linkname == ms[1].name, ms[1].name == ms[0].name + "/file.txt"))
+PY
+)" "4 1 1 1 1"
+out=$("$TAR" -tf "$TMP/ext/gnu.tar" | tr '\n' ',')
+chk gnu_list "$out" "$DEEP/,$DEEP/file.txt,longlink,top.txt,"
+"$TAR" -xf "$TMP/ext/gnu.tar" -C "$TMP/ext/outg"
+chk gnu_extract_rc "$?" "0"
+chk gnu_deep_content "$(cat "$TMP/ext/outg/$DEEP/file.txt" 2>/dev/null)" "deep pax"
+chk gnu_long_link "$(readlink "$TMP/ext/outg/longlink")" "$DEEP/file.txt"
+# GNU longname/longlink written by Python tarfile, read by our tar.
+python3 - "$TMP/ext/gpy.tar" <<'PY'
+import sys, tarfile, io
+deep="/".join(["g%02d" % i + "w" * 35 for i in range(6)])
+with tarfile.open(sys.argv[1], "w", format=tarfile.GNU_FORMAT) as tf:
+    data = b"gnu py\n"
+    ti = tarfile.TarInfo(deep + "/f.txt"); ti.size = len(data); ti.mode = 0o644; ti.mtime = 1000
+    tf.addfile(ti, io.BytesIO(data))
+    ti = tarfile.TarInfo("gl"); ti.type = tarfile.SYMTYPE; ti.linkname = deep + "/f.txt"; ti.mode = 0o777; ti.mtime = 1000
+    tf.addfile(ti)
+PY
+GWD=$(python3 -c 'print("/".join(["g%02d" % i + "w" * 35 for i in range(6)]))')
+out=$("$TAR" -tf "$TMP/ext/gpy.tar" | tr '\n' ',')
+chk gnu_read_list "$out" "$GWD/f.txt,gl,"
+mkdir -p "$TMP/ext/outgnu"
+"$TAR" -xf "$TMP/ext/gpy.tar" -C "$TMP/ext/outgnu"
+chk gnu_read_extract_rc "$?" "0"
+chk gnu_read_content "$(cat "$TMP/ext/outgnu/$GWD/f.txt" 2>/dev/null)" "gnu py"
+chk gnu_read_link "$(readlink "$TMP/ext/outgnu/gl")" "$GWD/f.txt"
+# pax path/linkpath/mtime written by Python tarfile + symlink owner via lchown.
+python3 - "$TMP/ext/py.tar" <<'PY'
+import sys, tarfile, io
+with tarfile.open(sys.argv[1], "w", format=tarfile.PAX_FORMAT) as tf:
+    deep = "/".join(["p%02d" % i + "z" * 35 for i in range(6)])
+    data = b"pax deep\n"
+    ti = tarfile.TarInfo(deep + "/f.txt"); ti.size = len(data); ti.mode = 0o640
+    ti.mtime = 1577934245; ti.uid = 4242; ti.gid = 4343
+    tf.addfile(ti, io.BytesIO(data))
+    ti = tarfile.TarInfo("sl"); ti.type = tarfile.SYMTYPE; ti.linkname = deep + "/f.txt"
+    ti.uid = 4242; ti.gid = 4343; ti.mtime = 1577934245
+    tf.addfile(ti)
+PY
+PDEEP=$(python3 -c 'print("/".join(["p%02d" % i + "z" * 35 for i in range(6)]))')
+out=$("$TAR" -tf "$TMP/ext/py.tar" | tr '\n' ',')
+chk pax_read_list "$out" "$PDEEP/f.txt,sl,"
+chk pax_read_list_path "$(python3 -c 'import sys; print(len(sys.argv[1]))' "$PDEEP")" "233"
+"$TAR" -xf "$TMP/ext/py.tar" -C "$TMP/ext/outp"
+chk pax_read_extract_rc "$?" "0"
+chk pax_read_content "$(cat "$TMP/ext/outp/$PDEEP/f.txt" 2>/dev/null)" "pax deep"
+chk pax_read_mode "$(stat -c %a "$TMP/ext/outp/$PDEEP/f.txt")" "640"
+chk pax_read_mtime "$(stat -c %Y "$TMP/ext/outp/$PDEEP/f.txt")" "1577934245"
+chk pax_read_link "$(readlink "$TMP/ext/outp/sl")" "$PDEEP/f.txt"
+if [ "$(id -u)" = "0" ]; then
+    chk symlink_lchown_uid "$(stat -c %u "$TMP/ext/outp/sl")" "4242"
+    chk symlink_lchown_gid "$(stat -c %g "$TMP/ext/outp/sl")" "4343"
+else
+    chk symlink_lchown_uid "$(stat -c %u "$TMP/ext/outp/sl")" "$(id -u)"
+    chk symlink_lchown_gid "$(stat -c %g "$TMP/ext/outp/sl")" "$(id -g)"
+fi
+# pax size= overrides the ustar size field (0 in the fallback header).
+python3 - "$TMP/ext/size.tar" <<'PY'
+import sys
+def hdr(name, size, typ=b"0"):
+    b = bytearray(512)
+    b[0:len(name)] = name.encode(); b[100:108] = b"0000644\0"
+    b[108:116] = b"0000000\0"; b[116:124] = b"0000000\0"
+    b[124:136] = ("%011o\0" % size).encode(); b[136:148] = b"00000000000\0"
+    b[148:156] = b"        "; b[156:157] = typ
+    b[257:263] = b"ustar\0"; b[263:265] = b"00"
+    b[148:156] = ("%06o\0 " % sum(b)).encode()
+    return bytes(b)
+def rec(kv):
+    body = kv.encode() + b"\n"; n = len(body) + 2
+    while len(str(n)) + 1 + len(body) != n:
+        n = len(str(n)) + 1 + len(body)
+    return str(n).encode() + b" " + body
+body = rec("size=6") + rec("path=p.txt")
+ph = hdr("PaxHeaders/p.txt", len(body), b"x")
+payload = (body + b"\0" * 512)[:((len(body) + 511) // 512) * 512]
+open(sys.argv[1], "wb").write(ph + payload + hdr("trunc", 0) + b"hello\n" + b"\0" * 506 + hdr("after.txt", 3) + b"ok\n" + b"\0" * 509 + b"\0" * 1024)
+PY
+mkdir -p "$TMP/ext/outsize"
+"$TAR" -xf "$TMP/ext/size.tar" -C "$TMP/ext/outsize"
+chk pax_size_rc "$?" "0"
+chk pax_size_content "$(cat "$TMP/ext/outsize/p.txt" 2>/dev/null)" "hello"
+chk pax_size_next "$(cat "$TMP/ext/outsize/after.txt" 2>/dev/null)" "ok"
+# -t applies --transform and --strip-components, even on pax names.
+out=$("$TAR" -tf "$TMP/ext/pax.tar" --transform 's/dir/d/' --strip-components=1 | tr '\n' ',')
+LISTEXP=$(python3 -c 'd="/".join(["dir%02d" % i + "y" * 35 for i in range(1, 6)]); print(d+"/,"+d+"/file.txt,")')
+chk pax_list_xform_strip "$out" "$LISTEXP"
+# -z gzip round trip with pax long names.
+( cd "$TMP/ext/src" && "$TAR" -czf "$TMP/ext/long.tgz" "$DEEP" longlink )
+chk pax_gzip_create_rc "$?" "0"
+mkdir -p "$TMP/ext/outz"
+"$TAR" -xzf "$TMP/ext/long.tgz" -C "$TMP/ext/outz"
+chk pax_gzip_extract_rc "$?" "0"
+chk pax_gzip_content "$(cat "$TMP/ext/outz/$DEEP/file.txt" 2>/dev/null)" "deep pax"
+chk pax_gzip_link "$(readlink "$TMP/ext/outz/longlink")" "$DEEP/file.txt"
 
 # --- no temporary files left behind ---
 chk no_tmp_left "$(ls /tmp/.tar-*.tmp 2>/dev/null | wc -l | tr -d ' ')" "0"

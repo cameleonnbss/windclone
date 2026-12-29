@@ -733,20 +733,48 @@ New Unix tools added by the Unix base:
     lien cree par `ln -s` appartient au compte appelant et `vfs_lstat` expose
     son uid/gid ; les liens durs de `ln` partagent toujours l'inode et ses
     metadonnees.
-  Limites restantes : ustar pur (pas de pax ni de noms longs GNU, pas de
-  bzip2/xz), pas de restauration des dates des liens symboliques, pas de
-  restauration uid/gid des repertoires par descripteur (chemin seul), les 32
-  entrees de la table de liens du VFS bornent le nombre de liens durs d'un
-  systeme de fichiers, noms de liens durs limites a 100 octets dans l'archive,
+  Depuis 0.1.726, les formats d'archive et les en-tetes longs :
+  - pax (POSIX.1-2001) : les en-tetes etendus type `x` portant `path=`,
+    `linkpath=`, `size=` et `mtime=` sont lus et appliques a l'entree
+    suivante (le `size=` remplace la taille du champ ustar) ; un en-tete `g`
+    global ne transmet que `mtime=` ; a la creation, un en-tete pax precede
+    l'entree quand le nom ou la cible depasse l'ustar (ou avec
+    `--format=pax`) et contient `path=`, `linkpath=` pour les liens,
+    `size=` et `mtime=` ;
+  - GNU longname/longlink : les entrees type `L` et `K` (`././@LongLink`,
+    charge utile terminee par NUL) sont lues et ecrites avec
+    `--format=gnu` ; le nom et la cible sont portes jusqu'a 511 octets ;
+  - `--format=auto|pax|posix|gnu|ustar` (creation seulement) : `auto` (defaut)
+    ecrit de l'ustar pur et bascule en pax si necessaire, `pax`/`posix`
+    force l'en-tete etendu, `gnu` ecrit `L`/`K`, `ustar` refuse (code 2) un
+    nom ou une cible non representable en ustar ;
+  - `tar -t` applique desormais `--transform` et `--strip-components` comme
+    `-x` (les entrees entierement retirees par la decoupe ne sont pas
+    listees ; un repertoire transforme garde son `/` final) ;
+  - a l'extraction, le proprietaire d'un lien symbolique est restaure lui-meme
+    avec `wc_lchown` (`SYS_LCHOWN` 123, sans suivre le lien) ; sans privilege
+    l'appel echoue silencieusement et le lien garde le compte appelant ;
+  - `-z` (gzip) etait deja en place depuis 0.1.663 : ecriture et lecture
+    passent par le moteur DEFLATE miniz 3.0.2 du projet, auto-detection du
+    magic gzip comprise ; les noms longs pax/GNU passent par `-z` ;
+  - les chemins internes montent jusqu'a 512 octets (`TAR_PATH_MAX`) et
+    l'extraction cree les repertoires parents avec `tar_mkdirs`, sans la
+    limite de 256 octets de `ut_mkdir_p`.
+  Limites restantes : pas de bzip2/xz, pas de restauration uid/gid des
+  repertoires par
+  descripteur (chemin seul), les 32 entrees de la table de liens du VFS
+  bornent le nombre de liens durs d'un systeme de fichiers,
   `--owner`/`--group` ne consultent pas de base de comptes (sans `:ID` le
   nom est ecrit dans l'en-tete mais l'uid/gid reste celui de la source),
   `--transform` ne connait que `s///` (pas `y`, petits `i`/`p`/`w` ni
   adresses sed), les expressions regulieres restent limitees au moteur BRE
   partage (`uregex.h`) et une transformation qui vide un nom ou produit `..`
-  est refusee ; `--strip-components` ne s'applique qu'a l'extraction (pas a
-  `-t` ni a la creation) et le proprietaire d'un lien symbolique n'est
-  restaure par aucune option de `tar` ; `-T -` et `-f -` ne peuvent pas lire
-  tous deux stdin en `-t`/`-x`.
+  est refusee ; `--strip-components` s'applique a `-t` et `-x` (pas a la
+  creation) ; les en-tetes pax `g` autres que `mtime=` ne sont pas
+  appliques, les enregistrements pax `uid`/`gid`/`uname`/`gname` ne sont pas
+  lus, et `--format=ustar` limite encore les noms a 255 octets et les cibles
+  de liens a 100 octets ; `-T -` et `-f -` ne peuvent pas lire tous deux
+  stdin en `-t`/`-x`.
   Preuve hote reelle : `build/tar_host_bin` (tar.c compile en `-DWC_HOST`) et
   `tests/host/tar_tests.sh` (aller-retour texte + binaire 0..255, repertoire,
   lien symbolique, mode, `-czf`/`-tzf`/`-xzf`, auto-detection, tubes `-f -`,
@@ -756,7 +784,10 @@ New Unix tools added by the Unix base:
   `--owner`/`--group`/`--numeric-owner`, `-T` fichier et stdin, `-C` a
   l'extraction, `-p` uid/gid silencieux hors root, `--transform` fanions et
   ordre, `--strip-components` niveaux et lien dur mal forme, `**` et classes
-  POSIX, et `ln`/`stat -c`/`chown -h` via `build/{ln,stat,chown}_host_bin`) ;
+  POSIX, `ln`/`stat -c`/`chown -h` via `build/{ln,stat,chown}_host_bin`,
+  pax/GNU longueurs >200 octets avec `path=`/`linkpath=`/`size=`/`mtime=`,
+  `--format=pax`/`gnu`/`ustar`, `-t` transforme/decoupe, `lchown` du lien
+  symbolique et `-z` avec noms longs) ;
   le scenario QEMU `utimes` (`rootfs/tmp/utimestest.sh`) couvre les memes cas
   dans l'ISO.
 

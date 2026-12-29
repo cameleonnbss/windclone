@@ -13,11 +13,12 @@
 #define TAR_BLOCK      512
 #define TAR_NAME_MAX   100
 #define TAR_PREFIX_MAX 155
-#define TAR_PATH_MAX   256
+#define TAR_PATH_MAX   512
+#define TAR_LINK_MAX   512
 
 struct tar_entry {
     char name[TAR_PATH_MAX];
-    char linkname[TAR_NAME_MAX + 1];
+    char linkname[TAR_LINK_MAX];
     unsigned long long size;
     unsigned long long mtime;
     unsigned mode;
@@ -436,13 +437,46 @@ static inline int tar_match_pattern(const char *pat, const char *name)
 }
 
 /* pax extended header payload (type 'x' local or 'g' global): records are
- * "LEN key=value\n" where LEN counts the whole record.  Scan for the mtime
- * record and return 1 with whole Unix seconds in *out (the fractional part
- * is floored; the VFS stores seconds).  Returns 0 when no usable mtime
- * record is present. */
-static inline int tar_pax_mtime(const char *data, int len,
-                                unsigned long long *out)
+ * "LEN key=value\n" where LEN counts the whole record.  The fields kept are
+ * path, linkpath, size and mtime (whole Unix seconds; a fractional part is
+ * floored since the VFS stores seconds). */
+struct tar_pax_fields {
+    char path[TAR_PATH_MAX];
+    char linkpath[TAR_LINK_MAX];
+    int has_path;
+    int has_linkpath;
+    int has_size;
+    int has_mtime;
+    unsigned long long size;
+    unsigned long long mtime;
+};
+
+static inline int tar_str_eq(const char *a, const char *b, int n)
 {
+    for (int i = 0; i < n; i++)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+static inline void tar_pax_copy(char *dst, int cap, const char *v, int n)
+{
+    int o = 0;
+    for (int i = 0; i < n && o < cap - 1; i++) {
+        if (v[i] == '\0')
+            break;
+        dst[o++] = v[i];
+    }
+    dst[o] = '\0';
+}
+
+/* Parse a pax payload into *f.  Malformed or truncated records stop the
+ * scan.  Returns the number of usable records found. */
+static inline int tar_pax_parse(const char *data, int len,
+                                struct tar_pax_fields *f)
+{
+    tar_zero((char *)f, (int)sizeof *f);
+    int found = 0;
     int pos = 0;
     while (pos < len) {
         int rec_len = 0, digits = 0;
@@ -450,41 +484,77 @@ static inline int tar_pax_mtime(const char *data, int len,
                data[pos + digits] <= '9') {
             rec_len = rec_len * 10 + (data[pos + digits] - '0');
             if (rec_len > 1048576)
-                return 0;
+                return found;
             digits++;
         }
-        if (digits == 0 || pos + digits >= len || data[pos + digits] != ' ' ||
-            rec_len <= digits + 1 || pos + rec_len > len)
-            return 0;
+        if (digits == 0 || pos + digits >= len ||
+            data[pos + digits] != ' ' || rec_len <= digits + 1 ||
+            pos + rec_len > len)
+            break;
         int k = pos + digits + 1;
         int end = pos + rec_len - 1;
-        if (end > k && data[end] == '\n' && end - k >= 6 &&
-            data[k] == 'm' && data[k + 1] == 't' && data[k + 2] == 'i' &&
-            data[k + 3] == 'm' && data[k + 4] == 'e' && data[k + 5] == '=') {
-            int p = k + 6;
+        pos += rec_len;
+        if (end <= k || data[end] != '\n')
+            continue;
+        int eq = k;
+        while (eq < end && data[eq] != '=')
+            eq++;
+        if (eq >= end)
+            continue;
+        int klen = eq - k;
+        const char *val = data + eq + 1;
+        int vlen = end - eq - 1;
+        const char *key = data + k;
+        if (klen == 4 && tar_str_eq(key, "path", 4)) {
+            tar_pax_copy(f->path, (int)sizeof f->path, val, vlen);
+            f->has_path = f->path[0] != '\0';
+            if (f->has_path)
+                found++;
+        } else if (klen == 8 && tar_str_eq(key, "linkpath", 8)) {
+            tar_pax_copy(f->linkpath, (int)sizeof f->linkpath, val, vlen);
+            f->has_linkpath = 1;
+            found++;
+        } else if ((klen == 4 && tar_str_eq(key, "size", 4)) ||
+                   (klen == 5 && tar_str_eq(key, "mtime", 5))) {
+            int p = 0;
             unsigned long long v = 0;
-            int any = 0, ok = 1;
-            while (p < end && data[p] >= '0' && data[p] <= '9') {
+            int any = 0;
+            while (p < vlen && val[p] >= '0' && val[p] <= '9') {
                 any = 1;
                 if (v < 0x1FFFFFFFFFFFFFFFULL / 10ULL)
-                    v = v * 10ULL + (unsigned long long)(data[p] - '0');
+                    v = v * 10ULL + (unsigned long long)(val[p] - '0');
                 p++;
             }
-            if (p < end && data[p] == '.') {
+            if (klen == 5 && p < vlen && val[p] == '.') {
                 p++;
-                while (p < end && data[p] >= '0' && data[p] <= '9')
+                while (p < vlen && val[p] >= '0' && val[p] <= '9')
                     p++;
             }
-            if (p != end)
-                ok = 0;
-            if (ok && any) {
-                *out = v;
-                return 1;
+            if (any && p == vlen) {
+                if (klen == 4) {
+                    f->size = v;
+                    f->has_size = 1;
+                } else {
+                    f->mtime = v;
+                    f->has_mtime = 1;
+                }
+                found++;
             }
         }
-        pos += rec_len;
     }
-    return 0;
+    return found;
+}
+
+/* Compatibility wrapper: 1 when an mtime record is present. */
+static inline int tar_pax_mtime(const char *data, int len,
+                                unsigned long long *out)
+{
+    struct tar_pax_fields f;
+    tar_pax_parse(data, len, &f);
+    if (!f.has_mtime)
+        return 0;
+    *out = f.mtime;
+    return 1;
 }
 
 /* ls-style mode string (10 chars + NUL), for tar -tv. */

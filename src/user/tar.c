@@ -59,14 +59,19 @@
  * pour la creation et filtre -t/-x ; -T et --exclude-from lisent '-' sur
  * stdin.
  *
- * Honest limits: ustar only (no pax/GNU longname extensions, so names up
- * to 255 bytes through the ustar prefix field), no bzip2/xz.  Hardlink
- * linknames are limited to 100 bytes (ustar linkname field); a hardlink
- * whose first archived name is longer is stored as a full file.  Extraction
+ * Depuis 0.1.726 : en-tetes etendus pax (type 'x' avec
+ * path=, linkpath=, size=, mtime=) et GNU longname/longlink ('L'/'K')
+ * lus et ecrits ; --format=pax|gnu|ustar|auto choisit le format de
+ * creation (auto = pax quand le nom ou la cible depasse l'ustar) ; noms
+ * jusqu'a 511 octets et cibles de liens jusqu'a 511 octets ; -t applique
+ * --transform et --strip-components comme -x ; l'extraction d'un lien
+ * symbolique restaure son uid/gid avec wc_lchown (SYS_LCHOWN 123).
+ *
+ * Honest limits: no bzip2/xz; --format=ustar refuse les noms ou cibles
+ * non representables en ustar (prefix 155 + name 100), les autres formats
+ * passent par pax/GNU ; pax global 'g' n'apporte que mtime=.  Extraction
  * without -p still tries wc_chown best-effort: root succeeds, an
- * unprivileged caller keeps the current owner.  pax support is limited to
- * reading `mtime=`; pax `path=`, `linkpath=`, `size=` and GNU long-name
- * entries are still skipped.  gzip archives
+ * unprivileged caller keeps the current owner.  gzip archives
  * are buffered in RAM (1 MiB compressed, 1.25 MiB uncompressed) and hold
  * one gzip member.  --owner/--group ne consulte pas de base de comptes :
  * sans ':ID' le nom est ecrit dans l'en-tete mais l'uid/gid reste celui de
@@ -275,6 +280,13 @@ static struct tar_xform tar_xfs[TAR_XF_MAX];
 static int tar_xf_n;
 static int tar_strip_components;
 
+/* --format: auto (pax when needed), pax forced, gnu longname, pure ustar. */
+#define TAR_FMT_AUTO  0
+#define TAR_FMT_PAX   1
+#define TAR_FMT_GNU   2
+#define TAR_FMT_USTAR 3
+static int tar_format = TAR_FMT_AUTO;
+
 static int tar_xf_field(const char *s, int *ip, char delim, char *out)
 {
     int n = 0;
@@ -465,6 +477,31 @@ static int tar_strip_name(const char *in, int n, char *out)
     for (; p[k] != '\0' && k < TAR_PATH_MAX - 1; k++)
         out[k] = p[k];
     out[k] = '\0';
+    return 0;
+}
+
+/* Apply --transform then --strip-components to an already safe name.
+ * Returns 0 with out set, 1 when stripping removes the whole entry, and -1
+ * when the transformed name is unsafe or too long. */
+static int tar_map_name(const char *safe, char *out)
+{
+    char xname[TAR_PATH_MAX], final[TAR_PATH_MAX];
+    if (tar_transform_name(safe, xname) != 0 ||
+        tar_safe_name(xname, final, (int)sizeof final) != 0)
+        return -1;
+    if (tar_strip_components > 0) {
+        char stripped[TAR_PATH_MAX];
+        if (tar_strip_name(final, tar_strip_components, stripped) != 0)
+            return 1;
+        int q = 0;
+        for (; stripped[q] != '\0'; q++)
+            final[q] = stripped[q];
+        final[q] = '\0';
+    }
+    int q = 0;
+    for (; final[q] != '\0'; q++)
+        out[q] = final[q];
+    out[q] = '\0';
     return 0;
 }
 
@@ -722,6 +759,206 @@ static void tar_hl_add(unsigned long long ino, const char *name)
     tar_hl_n++;
 }
 
+/* ---- Extended headers: pax 'x' records and GNU 'L'/'K' long names ---- */
+static int tar_write_padded(long fd, const char *data, unsigned long len)
+{
+    char blk[TAR_BLOCK];
+    unsigned long off = 0;
+    while (off < len) {
+        unsigned long chunk = len - off;
+        if (chunk > TAR_BLOCK)
+            chunk = TAR_BLOCK;
+        tar_zero(blk, TAR_BLOCK);
+        for (unsigned long i = 0; i < chunk; i++)
+            blk[i] = data[off + i];
+        if (tar_write_block(fd, blk) < 0)
+            return -1;
+        off += chunk;
+    }
+    return 0;
+}
+
+static void tar_put_dec(char *out, unsigned long long v)
+{
+    char tmp[24];
+    int n = 0;
+    do {
+        tmp[n++] = (char)('0' + (int)(v % 10ULL));
+        v /= 10ULL;
+    } while (v > 0);
+    for (int i = 0; i < n; i++)
+        out[i] = tmp[n - 1 - i];
+    out[n] = '\0';
+}
+
+static int tar_pax_add_record(char *buf, int cap, int *used,
+                              const char *key, const char *val)
+{
+    int klen = (int)wc_strlen(key);
+    int vlen = (int)wc_strlen(val);
+    int body = klen + 1 + vlen + 1;
+    int total = body + 1;
+    for (;;) {
+        int digits = 0, t = total;
+        do {
+            digits++;
+            t /= 10;
+        } while (t > 0);
+        int next = body + digits + 1;
+        if (next == total)
+            break;
+        total = next;
+    }
+    if (*used + total > cap)
+        return -1;
+    char num[16];
+    int d = 0, t = total;
+    while (t > 0) {
+        num[d++] = (char)('0' + t % 10);
+        t /= 10;
+    }
+    for (int i = d - 1; i >= 0; i--)
+        buf[(*used)++] = num[i];
+    buf[(*used)++] = ' ';
+    for (int i = 0; i < klen; i++)
+        buf[(*used)++] = key[i];
+    buf[(*used)++] = '=';
+    for (int i = 0; i < vlen; i++)
+        buf[(*used)++] = val[i];
+    buf[(*used)++] = '\n';
+    return 0;
+}
+
+/* Emit a pax extended header (type 'x') with path, linkpath, size and mtime,
+ * followed by the regular header is left to the caller. */
+static int tar_write_pax(long fd, char *blk, const char *name,
+                         const char *link, int has_link,
+                         unsigned long long size, unsigned long long mtime,
+                         const char *uname, const char *gname)
+{
+    char body[TAR_PATH_MAX * 3 + 128];
+    char num[24];
+    int used = 0;
+    if (tar_pax_add_record(body, (int)sizeof body, &used, "path", name) != 0)
+        return -1;
+    if (has_link &&
+        tar_pax_add_record(body, (int)sizeof body, &used, "linkpath", link)
+            != 0)
+        return -1;
+    tar_put_dec(num, size);
+    if (tar_pax_add_record(body, (int)sizeof body, &used, "size", num) != 0)
+        return -1;
+    tar_put_dec(num, mtime);
+    if (tar_pax_add_record(body, (int)sizeof body, &used, "mtime", num) != 0)
+        return -1;
+    char hname[TAR_NAME_MAX + 1];
+    int o = 0;
+    const char *pfx = "PaxHeaders/";
+    for (; pfx[o] != '\0' && o < TAR_NAME_MAX; o++)
+        hname[o] = pfx[o];
+    int start = 0;
+    int nl = (int)wc_strlen(name);
+    while (nl > 1 && name[nl - 1] == '/')
+        nl--;
+    for (int i = 0; i < nl; i++)
+        if (name[i] == '/')
+            start = i + 1;
+    for (int i = start; i < nl && o < TAR_NAME_MAX; i++)
+        hname[o++] = name[i];
+    hname[o] = '\0';
+    if (tar_make_header_ex(blk, hname, (unsigned long long)used, 0644, 'x',
+                           NULL, mtime, 0, 0, uname, gname) < 0)
+        return -1;
+    if (tar_write_block(fd, blk) < 0)
+        return -1;
+    return tar_write_padded(fd, body, (unsigned long)used);
+}
+
+/* Emit a GNU long name ('L') or long link ('K') entry with a NUL-terminated
+ * payload, like GNU tar's ././@LongLink. */
+static int tar_write_gnu_long(long fd, char *blk, char type,
+                              const char *value, unsigned long long mtime,
+                              const char *uname, const char *gname)
+{
+    char buf[TAR_PATH_MAX];
+    int n = 0;
+    for (; value[n] != '\0' && n < TAR_PATH_MAX - 1; n++)
+        buf[n] = value[n];
+    buf[n++] = '\0';
+    if (tar_make_header_ex(blk, "././@LongLink", (unsigned long long)n, 0,
+                           type, NULL, mtime, 0, 0, uname, gname) < 0)
+        return -1;
+    if (tar_write_block(fd, blk) < 0)
+        return -1;
+    return tar_write_padded(fd, buf, (unsigned long)n);
+}
+
+/* Write one archive entry header using the selected format, preceded by pax
+ * or GNU extended headers when needed.  Returns 0 on success, -1 on error or
+ * when the name cannot be represented in the selected format. */
+static int tar_write_entry(long fd, char *blk, const char *name,
+                           unsigned long long size, unsigned mode, char type,
+                           const char *link, unsigned long long mtime,
+                           unsigned uid, unsigned gid,
+                           const char *uname, const char *gname)
+{
+    char prefix[TAR_PREFIX_MAX + 1];
+    char base[TAR_NAME_MAX + 1];
+    char tmp[TAR_NAME_MAX + 1];
+    int nlen = (int)wc_strlen(name);
+    int llen = link != NULL ? (int)wc_strlen(link) : 0;
+    int no_split = tar_split_name(name, prefix, base) != 0;
+
+    if (tar_format == TAR_FMT_USTAR) {
+        if (no_split || llen > TAR_NAME_MAX)
+            return -1;
+        if (tar_make_header_ex(blk, name, size, mode, type, link, mtime,
+                               uid, gid, uname, gname) < 0)
+            return -1;
+        return tar_write_block(fd, blk);
+    }
+    if (tar_format == TAR_FMT_GNU) {
+        if (nlen > TAR_NAME_MAX &&
+            tar_write_gnu_long(fd, blk, 'L', name, mtime, uname, gname) != 0)
+            return -1;
+        if (link != NULL && llen > TAR_NAME_MAX &&
+            tar_write_gnu_long(fd, blk, 'K', link, mtime, uname, gname) != 0)
+            return -1;
+        const char *hname = name;
+        if (no_split || nlen > TAR_NAME_MAX) {
+            tar_copy_field(tmp, TAR_NAME_MAX + 1, name, TAR_NAME_MAX);
+            hname = tmp;
+        }
+        if (tar_make_header_ex(blk, hname, size, mode, type, link, mtime,
+                               uid, gid, uname, gname) < 0)
+            return -1;
+        return tar_write_block(fd, blk);
+    }
+    int use_pax = tar_format == TAR_FMT_PAX || no_split ||
+                  llen > TAR_NAME_MAX || size > 077777777777ULL ||
+                  mtime > 077777777777ULL;
+    if (use_pax) {
+        if (tar_write_pax(fd, blk, name, link, link != NULL && llen > 0,
+                          size, mtime, uname, gname) != 0)
+            return -1;
+        const char *hname = name;
+        if (no_split || nlen > TAR_NAME_MAX) {
+            tar_copy_field(tmp, TAR_NAME_MAX + 1, name, TAR_NAME_MAX);
+            hname = tmp;
+        }
+        unsigned long long hsize = size <= 077777777777ULL ? size : 0;
+        unsigned long long hmtime = mtime <= 077777777777ULL ? mtime : 0;
+        if (tar_make_header_ex(blk, hname, hsize, mode, type, link, hmtime,
+                               uid, gid, uname, gname) < 0)
+            return -1;
+        return tar_write_block(fd, blk);
+    }
+    if (tar_make_header_ex(blk, name, size, mode, type, link, mtime,
+                           uid, gid, uname, gname) < 0)
+        return -1;
+    return tar_write_block(fd, blk);
+}
+
 static int tar_add_path(long outfd, const char *fspath, const char *arcname,
                         int verbose, int depth)
 {
@@ -763,25 +1000,21 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
         mode = is_dir ? 0755u : 0644u;
 
     if (is_link) {
-        char target[TAR_NAME_MAX + 1];
+        char target[TAR_LINK_MAX];
         target[0] = '\0';
-        long n = wc_readlink(fspath, target, TAR_NAME_MAX);
+        long n = wc_readlink(fspath, target, TAR_LINK_MAX - 1);
         if (n < 0) {
             tar_err("cannot read link '", fspath);
             return -1;
         }
-        if (n > TAR_NAME_MAX)
-            n = TAR_NAME_MAX;
+        if (n > TAR_LINK_MAX - 1)
+            n = TAR_LINK_MAX - 1;
         target[n] = '\0';
-        if (tar_make_header_ex(blk, stored, 0, 0777, '2', target, st.mtime,
-                               (unsigned)tar_hdr_uid(st.uid),
-                               (unsigned)tar_hdr_gid(st.gid),
-                               tar_hdr_uname(), tar_hdr_gname()) < 0) {
+        if (tar_write_entry(outfd, blk, stored, 0, 0777, '2', target,
+                            st.mtime, (unsigned)tar_hdr_uid(st.uid),
+                            (unsigned)tar_hdr_gid(st.gid),
+                            tar_hdr_uname(), tar_hdr_gname()) < 0) {
             tar_err("name too long for ustar: ", stored);
-            return -1;
-        }
-        if (tar_write_block(outfd, blk) < 0) {
-            tar_err("write error", NULL);
             return -1;
         }
         if (verbose) {
@@ -801,15 +1034,11 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
             dname[i] = stored[i];
         dname[l] = '/';
         dname[l + 1] = '\0';
-        if (tar_make_header_ex(blk, dname, 0, mode, '5', NULL, st.mtime,
-                               (unsigned)tar_hdr_uid(st.uid),
-                               (unsigned)tar_hdr_gid(st.gid),
-                               tar_hdr_uname(), tar_hdr_gname()) < 0) {
+        if (tar_write_entry(outfd, blk, dname, 0, mode, '5', NULL, st.mtime,
+                            (unsigned)tar_hdr_uid(st.uid),
+                            (unsigned)tar_hdr_gid(st.gid),
+                            tar_hdr_uname(), tar_hdr_gname()) < 0) {
             tar_err("name too long for ustar: ", stored);
-            return -1;
-        }
-        if (tar_write_block(outfd, blk) < 0) {
-            tar_err("write error", NULL);
             return -1;
         }
         if (verbose) {
@@ -848,7 +1077,7 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
                 prev[p] = best[p];
             prev[p] = '\0';
             have_prev = 1;
-            char child_fs[UT_PATH_MAX];
+            char child_fs[TAR_PATH_MAX];
             char child_arc[TAR_PATH_MAX];
             tar_append_path(child_fs, (int)sizeof child_fs, fspath, best);
             if (tar_append_path(child_arc, (int)sizeof child_arc, name,
@@ -867,15 +1096,11 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
     if (st.ino != 0 && st.nlink > 1) {
         const char *prev = tar_hl_find(st.ino);
         if (prev != NULL) {
-            if (tar_make_header_ex(blk, stored, 0, mode, '1', prev, st.mtime,
-                                   (unsigned)tar_hdr_uid(st.uid),
-                                   (unsigned)tar_hdr_gid(st.gid),
-                                   tar_hdr_uname(), tar_hdr_gname()) < 0) {
+            if (tar_write_entry(outfd, blk, stored, 0, mode, '1', prev,
+                                st.mtime, (unsigned)tar_hdr_uid(st.uid),
+                                (unsigned)tar_hdr_gid(st.gid),
+                                tar_hdr_uname(), tar_hdr_gname()) < 0) {
                 tar_err("name too long for ustar: ", stored);
-                return -1;
-            }
-            if (tar_write_block(outfd, blk) < 0) {
-                tar_err("write error", NULL);
                 return -1;
             }
             if (verbose) {
@@ -884,18 +1109,13 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
             }
             return 0;
         }
-        if (wc_strlen(stored) <= TAR_NAME_MAX)
-            tar_hl_add(st.ino, stored);
+        tar_hl_add(st.ino, stored);
     }
-    if (tar_make_header_ex(blk, stored, (unsigned long long)st.size, mode, '0',
-                           NULL, st.mtime, (unsigned)tar_hdr_uid(st.uid),
-                           (unsigned)tar_hdr_gid(st.gid), tar_hdr_uname(),
-                           tar_hdr_gname()) < 0) {
+    if (tar_write_entry(outfd, blk, stored, (unsigned long long)st.size, mode,
+                        '0', NULL, st.mtime, (unsigned)tar_hdr_uid(st.uid),
+                        (unsigned)tar_hdr_gid(st.gid), tar_hdr_uname(),
+                        tar_hdr_gname()) < 0) {
         tar_err("name too long for ustar: ", stored);
-        return -1;
-    }
-    if (tar_write_block(outfd, blk) < 0) {
-        tar_err("write error", NULL);
         return -1;
     }
     long fd = wc_open(fspath);
@@ -932,11 +1152,39 @@ static int tar_add_path(long outfd, const char *fspath, const char *arcname,
     return 0;
 }
 
+/* Create a directory and its missing parents, up to TAR_PATH_MAX (longer
+ * than the generic ut_mkdir_p buffer so pax/GNU deep paths work). */
+static int tar_mkdirs(const char *path)
+{
+    char tmp[TAR_PATH_MAX];
+    int n = 0;
+    for (int i = 0; path[i] != '\0' && n < TAR_PATH_MAX - 1; i++)
+        tmp[n++] = path[i];
+    tmp[n] = '\0';
+    while (n > 1 && tmp[n - 1] == '/')
+        tmp[--n] = '\0';
+    if (n == 0)
+        return -1;
+    for (int i = 1; i < n; i++) {
+        if (tmp[i] != '/')
+            continue;
+        tmp[i] = '\0';
+        if (wc_mkdir(tmp, 0777) != 0 && !ut_is_dir(tmp)) {
+            tmp[i] = '/';
+            return -1;
+        }
+        tmp[i] = '/';
+    }
+    if (wc_mkdir(tmp, 0777) != 0 && !ut_is_dir(tmp))
+        return -1;
+    return 0;
+}
+
 static int tar_ensure_parent(const char *path)
 {
-    char tmp[UT_PATH_MAX];
+    char tmp[TAR_PATH_MAX];
     int n = 0;
-    for (int i = 0; path[i] != '\0' && n < (int)sizeof tmp - 1; i++)
+    for (int i = 0; path[i] != '\0' && n < TAR_PATH_MAX - 1; i++)
         tmp[n++] = path[i];
     tmp[n] = '\0';
     int last = -1;
@@ -949,7 +1197,7 @@ static int tar_ensure_parent(const char *path)
     if (last <= 0)
         return 0;
     tmp[last] = '\0';
-    return ut_mkdir_p(tmp);
+    return tar_mkdirs(tmp);
 }
 
 static int tar_skip_data(long fd, unsigned long long size, char *blk)
@@ -965,10 +1213,130 @@ static int tar_skip_data(long fd, unsigned long long size, char *blk)
     return 0;
 }
 
+/* Read an extended header payload up to cap bytes (the rest is still
+ * consumed block by block from the archive). */
+static int tar_pax_consume(long fd, unsigned long long size, char *buf,
+                           int cap, char *blk)
+{
+    unsigned long long left = size;
+    int got = 0;
+    while (left > 0) {
+        int rr = tar_read_block(fd, blk);
+        if (rr != 1)
+            return -1;
+        int chunk = left > TAR_BLOCK ? TAR_BLOCK : (int)left;
+        for (int i = 0; i < chunk && got < cap; i++)
+            buf[got++] = blk[i];
+        left -= (unsigned long long)chunk;
+    }
+    return got;
+}
+
+static void tar_meta_copy(char *dst, int cap, const char *src)
+{
+    int o = 0;
+    for (; src[o] != '\0' && o < cap - 1; o++)
+        dst[o] = src[o];
+    dst[o] = '\0';
+}
+
+/* Pending extended metadata (pax 'x' local, GNU 'L'/'K' long names) that
+ * applies to the next real entry; the global 'g' record keeps its mtime. */
+struct tar_meta {
+    int has_path;
+    char path[TAR_PATH_MAX];
+    int has_linkpath;
+    char linkpath[TAR_LINK_MAX];
+    int has_size;
+    unsigned long long size;
+    int has_mtime;
+    unsigned long long mtime;
+    int has_global_mtime;
+    unsigned long long global_mtime;
+};
+
+/* Handle pax/global/GNU long headers.  Returns 1 when the header was
+ * consumed (skip to the next block), 0 when *e is a real entry with pending
+ * metadata applied, -1 on a truncated archive. */
+static int tar_meta_header(long fd, struct tar_entry *e, struct tar_meta *m,
+                           char *blk, unsigned long long *eff_mtime)
+{
+    if (e->type == 'x' || e->type == 'g') {
+        char pax[4096];
+        int pn = tar_pax_consume(fd, e->size, pax, (int)sizeof pax, blk);
+        if (pn < 0)
+            return -1;
+        struct tar_pax_fields pf;
+        tar_pax_parse(pax, pn, &pf);
+        if (e->type == 'g') {
+            if (pf.has_mtime) {
+                m->has_global_mtime = 1;
+                m->global_mtime = pf.mtime;
+            }
+        } else {
+            if (pf.has_path) {
+                tar_meta_copy(m->path, (int)sizeof m->path, pf.path);
+                m->has_path = m->path[0] != '\0';
+            }
+            if (pf.has_linkpath) {
+                tar_meta_copy(m->linkpath, (int)sizeof m->linkpath,
+                              pf.linkpath);
+                m->has_linkpath = 1;
+            }
+            if (pf.has_size) {
+                m->has_size = 1;
+                m->size = pf.size;
+            }
+            if (pf.has_mtime) {
+                m->has_mtime = 1;
+                m->mtime = pf.mtime;
+            }
+        }
+        return 1;
+    }
+    if (e->type == 'L' || e->type == 'K') {
+        char lbuf[TAR_PATH_MAX + 1];
+        int ln = tar_pax_consume(fd, e->size, lbuf, TAR_PATH_MAX, blk);
+        if (ln < 0)
+            return -1;
+        lbuf[ln < TAR_PATH_MAX ? ln : TAR_PATH_MAX] = '\0';
+        if (e->type == 'L') {
+            tar_meta_copy(m->path, (int)sizeof m->path, lbuf);
+            m->has_path = m->path[0] != '\0';
+        } else {
+            tar_meta_copy(m->linkpath, (int)sizeof m->linkpath, lbuf);
+            m->has_linkpath = 1;
+        }
+        return 1;
+    }
+    if (m->has_path) {
+        tar_meta_copy(e->name, (int)sizeof e->name, m->path);
+        m->has_path = 0;
+    }
+    if (m->has_linkpath) {
+        tar_meta_copy(e->linkname, (int)sizeof e->linkname, m->linkpath);
+        m->has_linkpath = 0;
+    }
+    if (m->has_size) {
+        e->size = m->size;
+        m->has_size = 0;
+    }
+    *eff_mtime = e->mtime;
+    if (m->has_mtime) {
+        *eff_mtime = m->mtime;
+        m->has_mtime = 0;
+    } else if (m->has_global_mtime) {
+        *eff_mtime = m->global_mtime;
+    }
+    return 0;
+}
+
 static int tar_list(long fd, int verbose)
 {
     char blk[TAR_BLOCK];
     struct tar_entry e;
+    struct tar_meta meta;
+    tar_zero((char *)&meta, (int)sizeof meta);
 
     for (;;) {
         int rr = tar_read_block(fd, blk);
@@ -985,25 +1353,46 @@ static int tar_list(long fd, int verbose)
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
         }
-        if (e.type == 'x' || e.type == 'g') {
-            /* pax extended headers are not entries: skip their payload. */
-            if (tar_skip_data(fd, e.size, blk) < 0) {
-                tar_err("truncated archive", NULL);
+        unsigned long long eff_mtime = 0;
+        int mr = tar_meta_header(fd, &e, &meta, blk, &eff_mtime);
+        if (mr < 0) {
+            tar_err("truncated archive", NULL);
+            return -1;
+        }
+        if (mr == 1)
+            continue;
+        char safe[TAR_PATH_MAX];
+        if (tar_safe_name(e.name, safe, (int)sizeof safe) == 0 &&
+            !tar_is_excluded(safe) && tar_selected(safe)) {
+            char final[TAR_PATH_MAX];
+            int map = tar_map_name(safe, final);
+            if (map < 0) {
+                tar_err("unsafe or empty transformed name '", safe);
                 return -1;
             }
-            continue;
-        }
-        if (!tar_is_excluded(e.name) && tar_selected(e.name)) {
-            if (verbose) {
-                char ms[11];
-                tar_mode_string(e.mode, e.type, ms);
-                ut_write_all(STDOUT_FILENO, ms, 10);
-                ut_write_all(STDOUT_FILENO, " ", 1);
-                wc_put_dec(STDOUT_FILENO, (unsigned long)e.size);
-                ut_write_all(STDOUT_FILENO, " ", 1);
+            if (map == 0) {
+                char show[TAR_PATH_MAX];
+                int sl = (int)wc_strlen(final);
+                int el = (int)wc_strlen(e.name);
+                int want_slash = el > 0 && e.name[el - 1] == '/';
+                for (int i = 0; i < sl && i < TAR_PATH_MAX - 2; i++)
+                    show[i] = final[i];
+                if (sl < TAR_PATH_MAX - 1) {
+                    if (want_slash && (sl == 0 || show[sl - 1] != '/'))
+                        show[sl++] = '/';
+                }
+                show[sl] = '\0';
+                if (verbose) {
+                    char ms[11];
+                    tar_mode_string(e.mode, e.type, ms);
+                    ut_write_all(STDOUT_FILENO, ms, 10);
+                    ut_write_all(STDOUT_FILENO, " ", 1);
+                    wc_put_dec(STDOUT_FILENO, (unsigned long)e.size);
+                    ut_write_all(STDOUT_FILENO, " ", 1);
+                }
+                ut_write_all(STDOUT_FILENO, show, wc_strlen(show));
+                ut_write_all(STDOUT_FILENO, "\n", 1);
             }
-            ut_write_all(STDOUT_FILENO, e.name, wc_strlen(e.name));
-            ut_write_all(STDOUT_FILENO, "\n", 1);
         }
         if (e.type == '0' || e.type == '\0') {
             if (tar_skip_data(fd, e.size, blk) < 0) {
@@ -1072,33 +1461,14 @@ static void tar_pending_apply(void)
     tar_pdir_n = 0;
 }
 
-/* Read a pax extended header payload (up to cap bytes kept, the rest
- * consumed block by block), then parse its mtime record. */
-static int tar_pax_consume(long fd, unsigned long long size, char *buf,
-                           int cap, char *blk)
-{
-    unsigned long long left = size;
-    int got = 0;
-    while (left > 0) {
-        int rr = tar_read_block(fd, blk);
-        if (rr != 1)
-            return -1;
-        int chunk = left > TAR_BLOCK ? TAR_BLOCK : (int)left;
-        for (int i = 0; i < chunk && got < cap; i++)
-            buf[got++] = blk[i];
-        left -= (unsigned long long)chunk;
-    }
-    return got;
-}
-
 static int tar_extract(long fd, int verbose, int touch, int preserve)
 {
     char blk[TAR_BLOCK];
     struct tar_entry e;
+    struct tar_meta meta;
     unsigned long umask_bits = (unsigned long)wc_umask(-1) & 0777UL;
-    int pax_pending = 0, pax_global = 0;
-    unsigned long long pax_local_mtime = 0, pax_global_mtime = 0;
 
+    tar_zero((char *)&meta, (int)sizeof meta);
     tar_pdir_n = 0;
     int ov_uid = tar_owner_has_id ? (int)tar_owner_id : -1;
     int ov_gid = tar_group_has_id ? (int)tar_group_id : -1;
@@ -1121,34 +1491,14 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             tar_err("corrupt ustar header (checksum or magic)", NULL);
             return -1;
         }
-        if (e.type == 'x' || e.type == 'g') {
-            char pax[4096];
-            int pn = tar_pax_consume(fd, e.size, pax, (int)sizeof pax, blk);
-            if (pn < 0) {
-                tar_err("truncated archive", NULL);
-                return -1;
-            }
-            unsigned long long pm = 0;
-            if (tar_pax_mtime(pax, pn, &pm)) {
-                if (e.type == 'g') {
-                    pax_global = 1;
-                    pax_global_mtime = pm;
-                } else {
-                    pax_pending = 1;
-                    pax_local_mtime = pm;
-                }
-            }
+        unsigned long long eff_mtime = 0;
+        int mr = tar_meta_header(fd, &e, &meta, blk, &eff_mtime);
+        if (mr < 0) {
+            tar_err("truncated archive", NULL);
+            return -1;
+        }
+        if (mr == 1)
             continue;
-        }
-        /* pax mtime overrides the ustar header when present (local 'x' first,
-         * then a global 'g'); the next real entry consumes the local one. */
-        unsigned long long eff_mtime = e.mtime;
-        if (pax_pending) {
-            eff_mtime = pax_local_mtime;
-            pax_pending = 0;
-        } else if (pax_global) {
-            eff_mtime = pax_global_mtime;
-        }
         char safe[TAR_PATH_MAX];
         if (tar_safe_name(e.name, safe, (int)sizeof safe) != 0) {
             tar_err("unsafe entry name '", e.name);
@@ -1162,24 +1512,18 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
             continue;
         }
         {
-            char xname[TAR_PATH_MAX], final[TAR_PATH_MAX];
-            if (tar_transform_name(safe, xname) != 0 ||
-                tar_safe_name(xname, final, (int)sizeof final) != 0) {
-                tar_err("unsafe or empty transformed name '", xname);
+            char final[TAR_PATH_MAX];
+            int map = tar_map_name(safe, final);
+            if (map < 0) {
+                tar_err("unsafe or empty transformed name '", safe);
                 return -1;
             }
-            if (tar_strip_components > 0) {
-                if (tar_strip_name(final, tar_strip_components, safe) != 0) {
-                    if (tar_skip_data(fd, e.size, blk) < 0) {
-                        tar_err("truncated archive", NULL);
-                        return -1;
-                    }
-                    continue;
+            if (map == 1) {
+                if (tar_skip_data(fd, e.size, blk) < 0) {
+                    tar_err("truncated archive", NULL);
+                    return -1;
                 }
-                int q = 0;
-                for (; safe[q] != '\0'; q++)
-                    final[q] = safe[q];
-                final[q] = '\0';
+                continue;
             }
             int q = 0;
             for (; final[q] != '\0'; q++)
@@ -1190,7 +1534,7 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
         int is_dir = e.type == '5' ||
                      (e.type == '0' && len > 0 && e.name[len - 1] == '/');
         if (is_dir) {
-            if (ut_mkdir_p(safe) != 0) {
+            if (tar_mkdirs(safe) != 0) {
                 tar_err("cannot create directory '", safe);
                 return -1;
             }
@@ -1220,6 +1564,9 @@ static int tar_extract(long fd, int verbose, int touch, int preserve)
                 tar_err("cannot create symlink '", safe);
                 return -1;
             }
+            /* restore the symlink owner itself (SYS_LCHOWN, no follow) */
+            (void)wc_lchown(safe, ov_uid >= 0 ? (long)ov_uid : (long)e.uid,
+                            ov_gid >= 0 ? (long)ov_gid : (long)e.gid);
             if (!touch)
                 (void)tar_set_times_link(safe, eff_mtime);
             if (verbose) {
@@ -1441,6 +1788,29 @@ void _start(int argc, char **argv)
             if (is_opt) {
                 if (val == NULL || tar_set_owner(val, 1) != 0) {
                     tar_err("bad --group value: ", val != NULL ? val : "");
+                    wc_exit(2);
+                }
+                continue;
+            }
+        }
+        {
+            int is_opt = 0;
+            const char *val = tar_long_opt(argc, argv, &i, "format",
+                                           &is_opt);
+            if (is_opt) {
+                if (val != NULL && wc_streq(val, "pax")) {
+                    tar_format = TAR_FMT_PAX;
+                } else if (val != NULL && wc_streq(val, "posix")) {
+                    tar_format = TAR_FMT_PAX;
+                } else if (val != NULL && wc_streq(val, "gnu")) {
+                    tar_format = TAR_FMT_GNU;
+                } else if (val != NULL && wc_streq(val, "ustar")) {
+                    tar_format = TAR_FMT_USTAR;
+                } else if (val != NULL && wc_streq(val, "auto")) {
+                    tar_format = TAR_FMT_AUTO;
+                } else {
+                    tar_err("bad --format value: ",
+                            val != NULL ? val : "");
                     wc_exit(2);
                 }
                 continue;
