@@ -8922,6 +8922,32 @@ static void browser_esc_modal_close(void)
     }
 }
 
+/* Keyboard scroll: the focused overflow:auto box first, then the page.
+ * what: 0 up, 1 down, 2 page up, 3 page down, 4 home, 5 end. */
+static int scroll_key(int what)
+{
+    if (page_mode && !addr_edit && !img_mode && !field_active && !fav_page && !dl_open &&
+        gfx_scrollbox_key(what)) {
+        render_screen();
+        return 1;
+    }
+    if (!page_mode || addr_edit || img_mode || fav_page || dl_open) return 0;
+    int max_scroll = nlines - BR_BODY;
+    if (max_scroll < 0) max_scroll = 0;
+    int before = scroll;
+    if (what == 0) scroll--;
+    else if (what == 1) scroll++;
+    else if (what == 2) scroll -= BR_BODY - 2;
+    else if (what == 3) scroll += BR_BODY - 2;
+    else if (what == 4) scroll = 0;
+    else if (what == 5) scroll = max_scroll;
+    if (scroll < 0) scroll = 0;
+    if (scroll > max_scroll) scroll = max_scroll;
+    if (scroll == before) return 0;
+    render_screen();
+    return 1;
+}
+
 static void handle_key(unsigned char c)
 {
     if (!img_mode && !addr_edit && !find_open && !dl_open && gfx_site_yt_key(c))
@@ -8939,6 +8965,10 @@ static void handle_key(unsigned char c)
             if (esc_num == 23) fullscreen_toggle();
             else if (esc_num == 20) reader_toggle();
             else if (esc_num == 15) { wc_puts("browser: reload f5\n"); browser_reload(); }
+            else if (esc_num == 5) scroll_key(2);          /* PgUp */
+            else if (esc_num == 6) scroll_key(3);          /* PgDn */
+            else if (esc_num == 1 || esc_num == 7) scroll_key(4);  /* Home */
+            else if (esc_num == 4 || esc_num == 8) scroll_key(5);  /* End */
             return;
         }
         esc_state = 0;
@@ -8953,10 +8983,16 @@ static void handle_key(unsigned char c)
         if (c == 'D') hist_back();
         else if (c == 'C') hist_forward();
         if (c == 'A') {
+            if (scroll_key(0)) return;
             if (scroll > 0) scroll--, render_screen();
         } else if (c == 'B') {
+            if (scroll_key(1)) return;
             scroll++;
             render_screen();
+        } else if (c == 'H') {
+            scroll_key(4);
+        } else if (c == 'F') {
+            scroll_key(5);
         }
         return;
     }
@@ -9468,6 +9504,11 @@ void _start(int argc, char **argv)
             browser_pointer_map(&pi);
             wm_last_x = pi.x; wm_last_y = pi.y;
             wm_shift = (pi.reserved & 2) ? 1 : 0;
+            /* A held left button keeps dragging the inner scrollbar thumb. */
+            if (g_sb_drag >= 0) {
+                if (pi.left) gfx_scrollbox_drag(pi.x, pi.y);
+                else gfx_scrollbox_drag_end();
+            }
             if (popup_open)
                 gfx_popup_hover(pi.x, pi.y);
             if (pi.clicked)

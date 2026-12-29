@@ -59,14 +59,14 @@ header p{margin:0;color:#cbd5e1}
 .post{max-width:560px;margin:0 auto;padding:10px 0}
 .post h2{font-size:17px;margin:12px 0 6px 0}
 .post p{line-height:1.6;margin:0 0 8px 0}
-.lead{line-height:150%;font-size:14px}
+.lead{line-height:150%%;font-size:14px}
 .indent{text-indent:24px}
 .spaced{word-spacing:4px;letter-spacing:1px}
 .wrap{white-space:pre-wrap;background:#ffffff;border:1px solid #cbd5e1;padding:6px}
 .nowrap{white-space:nowrap;background:#fef9c3;padding:4px}
 .preline{white-space:pre-line;background:#e0f2fe;padding:6px}
 .long{overflow-wrap:break-word;word-wrap:break-word;background:#fee2e2;padding:6px}
-.hero{width:100%;max-width:520px;aspect-ratio:16 / 9;margin:10px 0;
+.hero{width:100%%;max-width:520px;aspect-ratio:16 / 9;margin:10px 0;
   background-color:#0f6cbd;color:#ffffff;padding:8px}
 .gallery{display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));
   gap:10px;margin:12px 0}
@@ -74,9 +74,9 @@ header p{margin:0;color:#cbd5e1}
   gap:8px;margin:12px 0}
 .solo{display:grid;grid-template-columns:repeat(auto-fit, minmax(240px, 1fr));
   gap:10px;margin:12px 0}
-.card{width:240px;max-width:100%;padding:10px;border:1px solid #94a3b8;
+.card{width:240px;max-width:100%%;padding:10px;border:1px solid #94a3b8;
   background-color:#ffffff;height:64px}
-.solo .card{width:100%}
+.solo .card{width:100%%}
 .galleryfill .tile{height:48px;padding:6px;border:1px solid #94a3b8;
   background-color:#e0f2fe}
 .sidegrid{display:grid;grid-template-columns:fit-content(180px) minmax(120px, 1fr);
@@ -163,8 +163,8 @@ def main():
                 raise SystemExit("edge-blog: expected grid=4/10, got %d/%d" % (gm, gi))
             if trk < 4:
                 raise SystemExit("edge-blog: expected tracks>=4, got %d" % trk)
-            if af < 3:
-                raise SystemExit("edge-blog: expected autofit>=3, got %d" % af)
+            if af < 2:
+                raise SystemExit("edge-blog: expected autofit>=2, got %d" % af)
             if txt < 4:
                 raise SystemExit("edge-blog: expected text>=4, got %d" % txt)
             if asp < 1:

@@ -726,3 +726,35 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   tampons du navigateur ont ete reduits (netbuf JS 1,5 Mio, tas Duktape
   2 Mio, en-tete video 1 Mio, page 1 Mio, arene WebP 2 Mio) pour tenir avec
   la marge dynamique ; le decodeur video autonome garde ses tailles.
+## Mise en page, suite (0.1.746)
+
+- `auto-fill` : `wcl::BrowserLayout::tr_repeat_count` retire les pistes
+  explicites et leurs gaps avant de compter les pistes repetees (plafond 8),
+  `tr_track_min` lit le plancher de `minmax(auto, Npx)`. Le mode
+  `gcols.auto_mode == 1` (auto-fill) garde les pistes en place ;
+  `g_layout_grid()` incremente `g_n_fill` pour auto-fill et `g_n_autofit`
+  pour auto-fit.
+- Alignement : `g_style.justify_items` (defaut `GFA_STRETCH`) et
+  `justify_self` (defaut 0xFF = herite) ; `g_align_kw()` decode les mots-cles,
+  `place-items`/`place-self` lisent axe bloc puis axe inline. En grille,
+  `galign[]`/`gjust[]`/`gwpx[]` (par element de la grille) portent
+  `align-self` et `justify-self` ; en flex, les memes valeurs decalent
+  l'element sur l'axe principal et transversal. Compteur `g_n_align`.
+- `gap` en `em`/`rem` : plafond porte a 240 px dans la resolution
+  (`g_len_val`/`calc`) ; `row-gap` et `column-gap` restent separes.
+- `aspect-ratio` : `g_layout_block()` traite les `<img>` de niveau bloc
+  (largeur explicite, hauteur deduite du ratio, sinon ratio dans la largeur
+  disponible, `aspect_h = 0` quand la hauteur est posee) ; les images en
+  ligne incrementent aussi `g_n_aspect`.
+- Defilement interne : `g_scroll_focus`, `g_sb_drag`, `g_sb_grab` dans
+  `browser_gfx.c` ; `gfx_scrollbox_geom/hit/key/drag_begin/drag/drag_end`
+  dans `browser_gfx_ui.c` ; `g_scrollbox_log()` ecrit
+  `browser: scrollbox N scroll=S max=M [wheel|key|page|drag]` ;
+  `scroll_key()` dans `browser.c` route Page haut/bas, fleches, Debut/Fin
+  vers la boite focalisee avant la page. Journal : `fill= align=
+  scrollkey= scrolldrag=` apres `vunits=` (tampon de ligne porte a 1024).
+  Tests : `browser_layout_test.cpp` passe a 230 controles ; scenario QEMU
+  `tools/tests/edge-css3.py` (port 8084) et captures
+  `captures/edge-css3-{top,scroll,align,bottom}.png` ; `edge-blog.py` et
+  `edge-layout2.py` rejoues avec captures `captures/edge-blog-after-*.png`
+  et `captures/edge-layout2-after-*.png`.
