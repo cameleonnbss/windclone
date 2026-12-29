@@ -20,6 +20,7 @@ static uint8_t bitmap[PMM_MAX_FRAMES / 8];
 static uint64_t hhdm;            /* HHDM offset, cached for translations   */
 static uint64_t top_frame;       /* first frame *above* managed RAM        */
 static uint64_t free_frames;     /* allocatable frames right now           */
+static uint64_t min_free_frames; /* lowest free_frames seen since pmm_init */
 static uint64_t total_frames;
 
 static inline void set_used(uint64_t f)
@@ -27,6 +28,8 @@ static inline void set_used(uint64_t f)
     if (f < top_frame && !(bitmap[f / 8] & (1u << (f % 8)))) {
         bitmap[f / 8] |= (uint8_t)(1u << (f % 8));
         free_frames--;
+        if (free_frames < min_free_frames)
+            min_free_frames = free_frames;
     }
 }
 
@@ -93,6 +96,7 @@ void pmm_init(struct limine_memmap_response *memmap,
      * blocs buddy (ordre 0..BUDDY_MAX_ORDER). Le repere de pmm reste la
      * source de verite pour free_frames et pour pmm_free_frames(). */
     buddy_init(hhdm, top_frame, bitmap, set_used, set_free);
+    min_free_frames = free_frames;
 
     serial_write("pmm: frames=");
     serial_write_dec(total_frames);
@@ -158,6 +162,10 @@ uint64_t pmm_virt_to_phys(void *virt)
 
 uint64_t pmm_total_frames(void) { return total_frames; }
 uint64_t pmm_free_frames(void)  { return free_frames; }
+uint64_t pmm_min_free_frames(void) { return min_free_frames; }
+uint64_t pmm_total_bytes(void)  { return total_frames * FRAME_SIZE; }
+uint64_t pmm_free_bytes(void)   { return free_frames * FRAME_SIZE; }
+uint64_t pmm_min_free_bytes(void) { return min_free_frames * FRAME_SIZE; }
 
 /* Statistiques par zone : compte les pages gerees et libres dans
  * [lo_phys, hi_phys). Utilise par mm/zones.c et la commande mmstats. */

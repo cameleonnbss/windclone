@@ -784,6 +784,7 @@ static unsigned generate(char *out, unsigned cap, const char *path)
         if (avail > total) avail = total;
         sj(&b, "MemTotal:       "); sd(&b, total); sj(&b, " kB\n");
         sj(&b, "MemFree:        "); sd(&b, freek); sj(&b, " kB\n");
+        sj(&b, "MemFreeLow:     "); sd(&b, pmm_min_free_frames() * 4); sj(&b, " kB\n");
         sj(&b, "MemAvailable:   "); sd(&b, avail); sj(&b, " kB\n");
         sj(&b, "MemUsed:        "); sd(&b, used); sj(&b, " kB\n");
         sj(&b, "Buffers:        "); sd(&b, buffers); sj(&b, " kB\n");

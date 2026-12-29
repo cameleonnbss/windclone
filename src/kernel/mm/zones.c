@@ -124,6 +124,15 @@ void mm_stats_print(void)
     serial_write(" free ");
     serial_write_dec(h.free_calls);
     serial_write("\n");
+    serial_write("mmstats: memfree free_kb ");
+    serial_write_dec(pmm_free_bytes() / 1024);
+    serial_write(" total_kb ");
+    serial_write_dec(pmm_total_bytes() / 1024);
+    serial_write(" min_free_kb ");
+    serial_write_dec(pmm_min_free_bytes() / 1024);
+    serial_write(" heap_live ");
+    serial_write_dec(h.live_bytes);
+    serial_write("\n");
     serial_write("mmstats: protect null_guard=");
     serial_write(paging_translate(0) == 0 ? "ok" : "fail");
     serial_write(" user_nx=");

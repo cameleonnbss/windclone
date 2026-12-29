@@ -4216,6 +4216,7 @@ static void cmd_launchprio(int argc, const char *const *argv);
 static void cmd_kstack(int argc, const char *const *argv);
 static void cmd_meminfo(int argc, const char *const *argv);
 static void cmd_mmstats(int argc, const char *const *argv);
+static void cmd_memfree(int argc, const char *const *argv);
 static void cmd_drivers(int argc, const char *const *argv);
 static void cmd_mounts(int argc, const char *const *argv);
 static void cmd_modules(int argc, const char *const *argv);
@@ -4668,6 +4669,8 @@ static void run_line(char *line, int len, const char *origin)
         cmd_meminfo(argc, argv);
     else if (ci_equal(argv[0], "mmstats"))
         cmd_mmstats(argc, argv);
+    else if (ci_equal(argv[0], "memfree"))
+        cmd_memfree(argc, argv);
     else if (ci_equal(argv[0], "drivers"))
         cmd_drivers(argc, argv);
     else if (ci_equal(argv[0], "mounts"))
@@ -8726,6 +8729,9 @@ static void cmd_kerrtest(int argc, const char *const *argv)
     if (tiny != NULL) kfree(tiny);
     else { serial_write("kerrtest: zero alloc FAILED\n"); fails++; }
 
+    /* Bad frees must be reported and ignored, never panic: freeing the same
+     * block twice and freeing a stack address leave the heap and the machine
+     * alive for the next command. */
     void *hold = kmalloc(64);
     if (hold != NULL) {
         kfree(hold);
@@ -8835,6 +8841,13 @@ static void cmd_meminfo(int argc, const char *const *argv)
     serial_write(" udp ");
     serial_write_dec((uint64_t)net_udp_used_count());
     serial_write("\n");
+    serial_write("meminfo: free_kb ");
+    serial_write_dec(pmm_free_bytes() / 1024);
+    serial_write(" total_kb ");
+    serial_write_dec(pmm_total_bytes() / 1024);
+    serial_write(" min_free_kb ");
+    serial_write_dec(pmm_min_free_bytes() / 1024);
+    serial_write("\n");
     for (int i = 0; i < count; i++) {
         serial_write("meminfo: pid ");
         serial_write_dec((uint64_t)list[i].pid);
@@ -8888,6 +8901,31 @@ static void cmd_mmstats(int argc, const char *const *argv)
     (void)argc; (void)argv;
     mm_stats_print();
     serial_write("shell: mmstats done\n");
+}
+
+/* MEMFREE: one-line free-memory counter for the diagnostic shell. Reports
+ * KiB free now, total managed Ki, the low-water mark since boot and the
+ * percentage still free. The same counter is in `perf`, `mmstats`, `meminfo`
+ * and /proc/meminfo (MemFree / MemFreeLow). */
+static void cmd_memfree(int argc, const char *const *argv)
+{
+    (void)argc; (void)argv;
+    uint64_t total = pmm_total_bytes() / 1024;
+    uint64_t free_kb = pmm_free_bytes() / 1024;
+    uint64_t low_kb = pmm_min_free_bytes() / 1024;
+    uint64_t pct = total ? (free_kb * 100ULL) / total : 0;
+    serial_write("memfree: free_kb=");
+    serial_write_dec(free_kb);
+    serial_write(" total_kb=");
+    serial_write_dec(total);
+    serial_write(" used_kb=");
+    serial_write_dec(total > free_kb ? total - free_kb : 0);
+    serial_write(" min_free_kb=");
+    serial_write_dec(low_kb);
+    serial_write(" free_pct=");
+    serial_write_dec(pct);
+    serial_write("\n");
+    serial_write("shell: memfree done\n");
 }
 
 static void cmd_diskcache(int argc, const char *const *argv)

@@ -227,6 +227,17 @@ void perf_report(void)
     }
     serial_write("\n");
 
+    /* Free-memory counter readable from the diagnostic `perf` command and the
+     * boot log: KiB free right now, total managed KiB and the low-water mark
+     * reached since pmm_init (the lowest free count under load). */
+    serial_write("perf: memfree free_kb=");
+    serial_write_dec(pmm_free_bytes() / 1024);
+    serial_write(" total_kb=");
+    serial_write_dec(pmm_total_bytes() / 1024);
+    serial_write(" min_free_kb=");
+    serial_write_dec(pmm_min_free_bytes() / 1024);
+    serial_write("\n");
+
     if (tsc_per_ms) {
         /* RDTSC cycles per ms is TSC frequency in kHz * 1000 / 1000... the
          * value calibrated above is ticks per millisecond; report the bench
