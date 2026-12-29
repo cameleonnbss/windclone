@@ -592,12 +592,22 @@ New Unix tools added by the Unix base:
   9000-byte line, a 3 MiB file with 70000 lines). The QEMU scenario
   `textkeys` (wrapper `tests/textkeys-e2e.py`, 0.1.740) types with the
   emulated 8042 keyboard directly in the desktop terminal, without a script
-  or pipe: it creates `/tmp/keyv` with `touch` and `echo`, runs `vi` (`:set
-  number`, `:set ic`, `/gamma`, `A!`, `:wq`), checks the saved file with
-  `cat`, then runs `less` (`/gamma`, `q`). Each step must show its frame or
-  its `shell: <prog> exited with 0` line in the serial log. Captures:
-  `docs/screenshots/unix-textkeys.png` (vi window with line numbers) and
-  `docs/screenshots/unix-textkeys-less.png` (less after `/gamma`).
+  or pipe: it creates `/tmp/keyv` with `echo` (no `touch` since 0.1.743),
+  runs `vi` (`:set number`, `:set ic`, `/gamma`, `A!`, `:wq`), checks the
+  saved file with `cat`, then runs `less` (`/gamma`, `q`). Each step must show
+  its frame or its `shell: <prog> exited with 0` line in the serial log.
+  Captures: `docs/screenshots/unix-textkeys.png` (vi window with line
+  numbers) and `docs/screenshots/unix-textkeys-less.png` (less after
+  `/gamma`).
+  File ownership (0.1.743): the shell built-ins and desktop apps run on the
+  idle loop, outside any process, and used to create files as uid 0 while the
+  session account `user` is uid 1000. `vfs_current_ids()` now falls back to
+  `proc_session_ids()` when there is no current process: a shell redirect, a
+  file saved by Notepad or any file created from the desktop belongs to the
+  signed-in user (root or an empty session stays uid 0). The QEMU scenario
+  `fileown` (wrapper `tests/fileown-e2e.py`) checks the owner read back by
+  `stat`: `echo > /tmp/own.txt`, a new file written by `vi /tmp/ownvi` without
+  `touch`, and Notepad's `/tmp/sans_titre.txt` all report `1000:1000`.
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
   with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO

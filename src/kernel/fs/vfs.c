@@ -1311,8 +1311,16 @@ int64_t vfs_set_archive(const char *path, int archive)
 static void vfs_current_ids(uint32_t *uid, uint32_t *gid)
 {
     struct proc *p = proc_current_proc();
-    *uid = p ? p->uid : 0u;
-    *gid = p ? p->gid : 0u;
+    if (p != NULL) {
+        *uid = p->uid;
+        *gid = p->gid;
+        return;
+    }
+    /* Shell built-ins and desktop apps run on the idle loop, without a
+     * current process. They act as the signed-in session account, not root,
+     * so a shell redirect or a file saved by a desktop app belongs to the
+     * user who created it. */
+    proc_session_ids(uid, gid);
 }
 
 int64_t vfs_truncate(const char *path, uint64_t len)

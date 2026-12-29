@@ -434,6 +434,11 @@ int  proc_scheduler_active(void);
  * new pid, or -1. The caller keeps running; the child enters the READY set. */
 int  proc_spawn_path(const char *path);
 
+/* Identity of the signed-in session: uid/gid 1000 for a normal account, 0 for
+ * root or an empty session. A new process inherits it; kernel-context file
+ * creation (shell redirection, desktop apps) uses it too. */
+void proc_session_ids(uint32_t *uid, uint32_t *gid);
+
 /* --- the shell as a process -------------------------------------------
  * The desktop's command line is kernel code, so it never had an entry in the
  * table it drives: every program the prompt or the start menu started was an

@@ -15378,9 +15378,8 @@ def run_textkeys_scenario(iso, shot=None):
         tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
         mon.click(tx + tw // 2, ty + TITLE_H // 2)
         time.sleep(0.3)
-        mark = len(read_log())
-        mon.type_text("touch /tmp/keyv\n")
-        mark, _ = wait_serial_after(mark, r"shell: touch exited with 0", 20)
+        # No `touch` before the redirect: the shell runs as the signed-in user,
+        # so /tmp/keyv is created owned by that user and vi can save it.
         mark = len(read_log())
         mon.type_text("echo alpha beta > /tmp/keyv\n")
         time.sleep(0.5)
@@ -15433,6 +15432,83 @@ def run_textkeys_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: textkeys -> vi and less typed keys in the desktop window")
+
+
+def run_fileown_scenario(iso, shot=None):
+    """File ownership of the signed-in user (0.1.743).
+
+    A shell redirection, a file vi creates itself, and a file saved by a
+    desktop app (Notepad) must all belong to the session account (uid/gid
+    1000), not root. The scenario types in the terminal and in Notepad with
+    the emulated keyboard and reads the owner back with stat."""
+    disk = _fresh_disk("fileown")
+    log, monp, qmpp = ("/tmp/wc-fileown.log", "/tmp/wc-fileown-mon",
+                       "/tmp/wc-fileown-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("echo alpha beta > /tmp/own.txt\n")
+        mark, _ = wait_serial_after(mark, r"shell: redirect '>' -> /tmp/own.txt", 20)
+        mark = len(read_log())
+        mon.type_text("stat -c '%u:%g' /tmp/own.txt\n")
+        mark, _ = wait_serial_after(mark, r"1000:1000", 20)
+        mark, _ = wait_serial_after(mark, r"shell: stat exited with 0", 20)
+
+        # vi creates a new file itself (no touch, no echo) and saves it.
+        mark = len(read_log())
+        mon.type_text("vi /tmp/ownvi\n")
+        mark, _ = wait_serial_after(mark, r"shell: running 'vi' from the prompt", 30)
+        mon.type_text("ihello from vi")
+        mon.key("esc")
+        mark = len(read_log())
+        mon.type_text(":wq\n")
+        mark, _ = wait_serial_after(mark, r"shell: vi exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("cat /tmp/ownvi\n")
+        mark, _ = wait_serial_after(mark, r"hello from vi", 20)
+        mark = len(read_log())
+        mon.type_text("stat -c '%u:%g' /tmp/ownvi\n")
+        mark, _ = wait_serial_after(mark, r"1000:1000", 20)
+
+        # A desktop app saving a file: Notepad writes it through the VFS.
+        mark = len(read_log())
+        mon.qmp.chord("meta_l-r")
+        mark, _ = wait_serial_after(mark, r"wm: run dialog opened", 20)
+        mark = len(read_log())
+        mon.type_text("notepad")
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"wm: note opened via shell", 20)
+        time.sleep(0.4)
+        mon.type_text("deskfile")
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.key("ctrl-shift-s")
+        mark, _ = wait_serial_after(mark, r"notewin: saveas propose sans_titre\.txt dir /tmp", 20)
+        time.sleep(0.3)
+        mon.key("ret")
+        mark, _ = wait_serial_after(mark, r"wm: notewin saved /?tmp/sans_titre\.txt", 20)
+        time.sleep(0.3)
+        mon.key("alt-f4")
+        time.sleep(0.5)
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("stat -c '%u:%g' /tmp/sans_titre.txt\n")
+        mark, _ = wait_serial_after(mark, r"1000:1000", 20)
+        mark = len(read_log())
+        mon.type_text("cat /tmp/sans_titre.txt\n")
+        mark, _ = wait_serial_after(mark, r"deskfile", 20)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: fileown -> shell, vi and desktop files belong to uid 1000")
 
 
 def run_coreutils_scenario(iso, shot=None):
@@ -32244,6 +32320,9 @@ def main():
     if sc == "textkeys":
         run_textkeys_scenario(iso, shot)
         return
+    if sc == "fileown":
+        run_fileown_scenario(iso, shot)
+        return
     if sc == "coreutils":
         run_coreutils_scenario(iso, shot)
         return
@@ -32509,6 +32588,7 @@ def main():
             ("shelltest", run_shelltest_scenario),
             ("texttools", run_texttools_scenario),
             ("textkeys", run_textkeys_scenario),
+            ("fileown", run_fileown_scenario),
             ("coreutils", run_coreutils_scenario),
             ("utimes", run_utimes_scenario),
             ("datesfs", run_datesfs_scenario),

@@ -668,8 +668,10 @@ int proc_kstack_corrupt(int pid)
 
 /* Default Unix identity for a fresh process: the session account "user" is
  * the normal account (uid/gid 1000); root, the boot context and any other
- * session stay uid 0. fork() inherits the parent instead. */
-static void proc_session_ids(uint32_t *uid, uint32_t *gid)
+ * session stay uid 0. fork() inherits the parent instead. Also used by the
+ * VFS for kernel-context work (shell redirection, desktop apps), which has no
+ * current process but still belongs to the signed-in user. */
+void proc_session_ids(uint32_t *uid, uint32_t *gid)
 {
     const char *u = tmpfs_current_user();
     int normal = u != NULL && u[0] != '\0' && strcmp(u, "root") != 0;

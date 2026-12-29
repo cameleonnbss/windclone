@@ -936,6 +936,16 @@ captures `docs/screenshots/unix-textkeys.png` et
 `docs/screenshots/unix-textkeys-less.png` sont ecrits pour ce depot (MIT) :
 frappe au clavier emule dans la fenetre du bureau, sans script ni tube.
 
+## Base Unix : fichiers de l'utilisateur, pas de root (0.1.743)
+
+Aucun code tiers nouveau. `src/kernel/fs/vfs.c` (`vfs_current_ids`),
+`src/kernel/sched/proc.c` et `src/kernel/include/proc.h`
+(`proc_session_ids`) sont modifies pour ce depot (MIT) : une redirection du
+shell ou un fichier enregistre depuis le bureau appartient au compte de la
+session (uid/gid 1000), plus a root. Le scenario `fileown` de
+`tools/qemu/qemu-desktop.py` et son lanceur `tests/fileown-e2e.py` sont
+ajoutes pour ce depot (MIT).
+
 ## Lot navigateur fidelite de rendu 0.1.742
 
 - **Silkscreen** (Jason Kottke, <https://kottke.org/plus/type/silkscreen/>),
