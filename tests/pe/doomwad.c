@@ -646,6 +646,7 @@ static int g_health = 100;
 /* Test-only flag: --test-invulnerable floors health at 20 so a scripted
  * run never dies. Never set by default; the rest of the game is normal. */
 static int g_test_invulnerable;
+static int g_test_inv_after;  /* active after the first restart only */
 static int g_armor;             /* green armor + armor bonuses, 0..200 */
 static int g_ammo = 50;         /* pistol bullets, 0..200 */
 static int g_shells;            /* shotgun shells, 0..50 */
@@ -2455,6 +2456,8 @@ static void restart_scene(void)
     g_score = 0;
     g_dead = 0;
     g_dead_t = 0.0f;
+    if (g_test_invulnerable)
+        g_test_inv_after = 1;
     g_imp_log_t = 0.0f;
     g_block_log_t = 0.0f;
     g_w1_prev = 0;
@@ -2734,7 +2737,7 @@ static void update(float dt)
             g_health -= 10 - absorb;
             if (g_health < 0)
                 g_health = 0;
-            if (g_test_invulnerable && g_health < 20)
+            if (g_test_invulnerable && g_test_inv_after && g_health < 20)
                 g_health = 20;
             say("pe-doom: hurt dmg=10 health=");
             say_dec(g_health);

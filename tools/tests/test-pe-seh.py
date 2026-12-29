@@ -472,7 +472,7 @@ def run_second_boot(iso, disk):
         mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
         time.sleep(0.3)
         mark = len(log_text())
-        mon.type_text("perun /apps/DoomWad.exe\n")
+        mon.type_text("perun /apps/DoomWad.exe --test-invulnerable\n")
         require(r"pe-doom: start", start=mark, timeout=40.0, what="Doom started")
         require(r"pe-doom: scores file D:/scores\.ini", start=mark, timeout=20.0,
                 what="scores.ini opened on D: after the reboot")
@@ -1175,7 +1175,7 @@ def main():
         mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
         time.sleep(0.3)
         mark = len(log_text())
-        mon.type_text("perun /apps/DoomWad.exe\n")
+        mon.type_text("perun /apps/DoomWad.exe --test-invulnerable\n")
         require(r"pe-doom: start", start=mark, timeout=40.0,
                 what="Doom WAD example started")
         require(r"pe-doom: wad /games/freedoom1\.wad size=28795076 lumps=3163",
