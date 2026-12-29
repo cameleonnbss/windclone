@@ -4,6 +4,7 @@
 #include "notewin.h"
 #include "notewin_layout.h"
 #include "desktop.h"
+#include "i18n.h"
 #include "kmalloc.h"
 #include "gfx.h"
 #include "serial.h"
@@ -42,6 +43,7 @@ static int buf_len = 0;
 static int caret = 0;
 static int scroll = 0;
 static int dirty = 0;
+static int close_dirty = 0;
 static char filename[128];
 static int has_file = 0;
 static int wrap = 1;
@@ -1782,8 +1784,22 @@ void notewin_open(const char *path){
 
 int notewin_active(void){ return active; }
 void notewin_session_save(void){ if(active) note_state_save(); }
-void notewin_close(void){ if(!active) return; note_state_save(); active=0; dlg=DLG_NONE; sel_anchor=-1; tab_close_pending=0; }
-int notewin_request_close(void){ if(!active) return 0; note_state_save(); if(dirty){ tab_close_pending=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; } active=0; return 0; }
+void notewin_close(void){
+    if(!active) return;
+    int changed = close_dirty || dirty;
+    int still_dirty = dirty;
+    close_dirty = 0;
+    note_state_save();
+    active=0; dlg=DLG_NONE; sel_anchor=-1; tab_close_pending=0;
+    if (changed)
+        desktop_notify(tr("app_note"), still_dirty ? tr("note_unsaved_notif") : tr("note_saved_notif"), -1);
+}
+int notewin_request_close(void){
+    if(!active) return 0;
+    note_state_save();
+    if(dirty){ close_dirty = 1; tab_close_pending=0; dlg=DLG_CLOSE; serial_write("notewin: close confirm\n"); return 1; }
+    active=0; return 0;
+}
 
 /* find */
 static int note_word_ch(char c){
@@ -2209,7 +2225,7 @@ void notewin_key(int ch){
     if(ch==27){
         /* A single Escape cancels an open dialog at once; only inside the
          * document does it start a CSI key sequence. */
-        if(dlg==DLG_CLOSE){ serial_write(tab_close_pending ? "notewin: tab close cancel\n" : "notewin: close cancel\n"); tab_close_pending=0; dlg=DLG_NONE; return; }
+        if(dlg==DLG_CLOSE){ serial_write(tab_close_pending ? "notewin: tab close cancel\n" : "notewin: close cancel\n"); if(!tab_close_pending) close_dirty=0; tab_close_pending=0; dlg=DLG_NONE; return; }
         if(dlg==DLG_OPEN||dlg==DLG_SAVEAS||dlg==DLG_FIND||dlg==DLG_REPLACE||dlg==DLG_GOTO){ dlg=DLG_NONE; return; }
         esc_state=1; esc_tick=timer_ticks(); return;
     }
@@ -2223,7 +2239,7 @@ void notewin_key(int ch){
         }
         if(ch=='y'||ch=='Y'||ch=='\n'){ serial_write("notewin: close save\n"); do_save(); dlg=DLG_NONE; notewin_close(); return; }
         if(ch=='n'||ch=='N'){ serial_write("notewin: close discard\n"); dlg=DLG_NONE; notewin_close(); return; }
-        if(ch==27){ serial_write("notewin: close cancel\n"); dlg=DLG_NONE; return; }
+        if(ch==27){ serial_write("notewin: close cancel\n"); close_dirty=0; dlg=DLG_NONE; return; }
         return;
     }
     if(dlg==DLG_OPEN||dlg==DLG_SAVEAS){
@@ -2313,7 +2329,7 @@ void notewin_key(int ch){
     if(ch==8){ /* Ctrl+H replace */ dlg=DLG_REPLACE; find_focus=0; repl_count=0; serial_write("notewin: replace dialog opened\n"); return; }
     if(ch==20){ /* Ctrl+T new tab */ tab_new(); return; }
     if(ch==23){ /* Ctrl+W close tab */ tab_close_request(curtab); return; }
-    if(ch==17){ /* Ctrl+Q quit */ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
+    if(ch==17){ /* Ctrl+Q quit */ tab_close_pending=0; if(dirty){ close_dirty=1; note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); return; }
     if(ch=='\b'){ backspace(); return; }
     if(ch==127){ delete_char(); return; }
     if(ch=='\n'){ insert_char('\n'); return; }
@@ -2373,7 +2389,7 @@ void notewin_click(int mx,int my,int wx,int wy,int ww,int wh){
             else if(i==5){ dlg=DLG_FIND; find_focus=0; }
             else if(i==6){ font_menu=!font_menu; format_menu=0; }
             else if(i==7){ format_menu=!format_menu; font_menu=0; }
-            else if(i==8){ tab_close_pending=0; if(dirty){ note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
+            else if(i==8){ tab_close_pending=0; if(dirty){ close_dirty=1; note_state_save(); dlg=DLG_CLOSE; } else notewin_close(); }
             else if(i==9){ do_pdf_export(); }
             else if(i==10){ do_print_real(); }
             else if(i==11){ note_preview_open(); }

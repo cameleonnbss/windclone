@@ -15748,15 +15748,23 @@ def run_allprograms_scenario(iso, shot=None):
         txt = _settings_wait(log, r"wm: menu rows (\d+), hidden (\d+)", 20)
         names = [m.group(2) for m in re.finditer(r"wm: menu row (\d+) (\w+)", txt)]
         hidden = [m.group(1) for m in re.finditer(r"wm: menu hidden (\w+)", txt)]
-        # Every /bin entry is present, alphabetically sorted in the visible rows
-        # (plus control/regedit); entries past the screen's rows are named on
-        # the kernel's hidden list instead of disappearing.
+        labels = [m.group(1).strip() for m in re.finditer(r"wm: menu label \d+ ([^\n]+)", txt)]
+        # Every /bin entry is present, alphabetically sorted by its localized
+        # display label in the visible rows (plus control/regedit); entries
+        # past the screen's rows are named on the kernel's hidden list instead
+        # of disappearing.
         bins = "audiotest badptr bell browser calc cat certutil copy cpuhog date deep echo exit fault fc find hello hog hold imgview keys ls mblock motd mtworker nest note orphan pkg procinfo reaper save sort spin tick time udptest unzip vanish vidplay view vptest waiter where whoami".split()
         missing = [b for b in bins if b not in names and b not in hidden]
         if missing:
             raise SystemExit("allprograms: /bin entries missing from the list: %r" % missing)
-        if names != sorted(names):
-            raise SystemExit("allprograms: list is not alphabetical: %r" % names[:12])
+        import unicodedata
+        def fold_label(s):
+            return "".join(c for c in unicodedata.normalize("NFD", s.lower())
+                           if unicodedata.category(c) != "Mn")
+        if len(labels) != len(names):
+            raise SystemExit("allprograms: missing menu labels: %d labels for %d rows" % (len(labels), len(names)))
+        if [fold_label(l) for l in labels] != sorted(fold_label(l) for l in labels):
+            raise SystemExit("allprograms: list is not alphabetical by label: %r" % labels[:12])
         time.sleep(0.4)
         mon.shot("/tmp/wc-allprograms-list.png")
         # Typing while the all-apps list is open starts the same keyboard
@@ -31428,6 +31436,191 @@ def run_camera684_scenario(iso, shot=None):
     print("    ok: camera684 -> Aucune camera detectee affiche, repli image de test et photo BMP toujours fonctionnels")
 
 
+def run_w11desktop_scenario(iso, shot=None):
+    """Desktop shell in English: localized Start labels, English app search,
+    sorted All apps, notification centre with real close-with-changes
+    notifications, taskbar grouping/preview/right-click menu, lock screen
+    Enter/click return and Ctrl+Alt+L."""
+    disk = _fresh_disk("w11desktop")
+    log, monp, qmpp = ("/tmp/wc-w11desktop.log", "/tmp/wc-w11desktop-mon", "/tmp/wc-w11desktop-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # 1) Switch the interface to English from Settings > Time & language.
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        txt = _settings_wait(log, r"settings: time_language state time24=\d+ lang=(fr|en) tz=\d+ firstday=\w+", 20)
+        cur = re.findall(r"settings: time_language state time24=\d+ lang=(fr|en)", txt)[-1]
+        if cur == "en":
+            mark = _log_size(log)
+            mon.click(407, 291)
+            _settings_wait_after(log, mark, r"settings: language fr", 20)
+        mark = _log_size(log)
+        mon.click(539, 291)
+        _settings_wait_after(log, mark, r"settings: language en", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-langue-en.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        # 2) Start menu: English pinned labels, sorted All apps, English search.
+        mark = _log_size(log)
+        mon.click(*_wc_start_button(log, H))
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        _settings_wait_after(log, mark, r"wm: anim menu done tick", 20)
+        _settings_wait_after(log, mark, r"start: list \d+ apps", 20)
+        seg = open(log, encoding="utf-8", errors="replace").read()[mark:]
+        labels = [m.group(1).strip() for m in re.finditer(r"wm: menu label \d+ ([^\n]+)", seg)]
+        if not labels:
+            raise SystemExit("w11desktop: no Start menu labels logged")
+        for want in ("Calculator", "Notepad", "Task Manager", "Media Player"):
+            if want not in labels:
+                raise SystemExit("w11desktop: missing English Start label %r in %r" % (want, labels[:12]))
+        if any(l in labels for l in ("Calculatrice", "Bloc-notes", "Gestionnaire des taches",
+                                     "Gestionnaire des tâches", "Explorateur de fichiers")):
+            raise SystemExit("w11desktop: French labels remained with lang=en: %r" % labels[:12])
+        import unicodedata
+        def fold_label(s):
+            return "".join(c for c in unicodedata.normalize("NFD", s.lower())
+                           if unicodedata.category(c) != "Mn")
+        if [fold_label(l) for l in labels] != sorted(fold_label(l) for l in labels):
+            raise SystemExit("w11desktop: All apps labels are not sorted: %r" % labels[:12])
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-start-en.png")
+        mark = _log_size(log)
+        mon.click(menu_x() + MENU_W // 2, menu_all_button_y(H))
+        _settings_wait_after(log, mark, r"wm: menu view all", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-allapps-en.png")
+        mark = _log_size(log)
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"wm: start menu closed", 20)
+        mark = _log_size(log)
+        mon.click(*_wc_start_button(log, H))
+        _settings_wait_after(log, mark, r"wm: start menu opened", 20)
+        mark = _log_size(log)
+        mon.type_text("notepad")
+        _settings_wait_after(log, mark, r"wm: start search notepad apps=1 files=\d+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-search-en.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: menu enter note", 20)
+        _settings_wait_after(log, mark, r"shell: launched 'note' from the start menu", 20)
+        time.sleep(0.5)
+
+        # 3) Closing Notepad with changes emits a real notification.
+        mark = _log_size(log)
+        mon.type_text("draft")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Notepad", 20)
+        _settings_wait_after(log, mark, r"notif: saved \d+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-toast-en.png")
+
+        # 4) Notification centre: icon, list, Clear all.
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: opened", 20)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-notifications-en.png")
+        saved = re.findall(r"notif: saved (\d+)", open(log, encoding="utf-8", errors="replace").read())
+        n_notif = int(saved[-1]) if saved else 1
+        if n_notif < 1:
+            raise SystemExit("w11desktop: notification history is empty")
+        px = W - 300 - 8
+        py = H - TASKBAR_H - (n_notif * 40 + 72) - 8
+        mark = _log_size(log)
+        mon.click(px + 300 - 110 + 44, py + (n_notif * 40 + 72) - 28 + 11)
+        _settings_wait_after(log, mark, r"notif: cleared", 20)
+        _settings_wait_after(log, mark, r"wm: notifications cleared", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-notifications-vide.png")
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: closed", 20)
+        time.sleep(0.3)
+
+        # 5) Lock screen: Ctrl+Alt+L, Enter returns, click returns.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-alt-l")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Alt\+L", 20)
+        _settings_wait_after(log, mark, r"wm: hotkey ctrl-alt-l", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=\d+ notifs=\d+", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11desktop-lock.png")
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: lock screen enter", 20)
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-bureau-en.png")
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-alt-l")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Alt\+L", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=\d+ notifs=\d+", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(80, 80)
+        _settings_wait_after(log, mark, r"wm: lock screen click", 20)
+        _settings_wait_after(log, mark, r"wm: unlocked", 20)
+        time.sleep(0.4)
+
+        # 6) Taskbar: two hello windows grouped, hover preview, right-click menu.
+        for _ in range(2):
+            mark = _log_size(log)
+            _ui_run_open(mon, log, "hello", r"wm: program window opened 'hello' pid \d+", 30)
+            time.sleep(0.4)
+        sx, _ = _wc_start_button(log, H)
+        tb_x = sx + tb_first_app_off()
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.move_to(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: tasktip show hello", 20)
+        _settings_wait_after(log, mark, r"wm: tasktip group 2 hello", 20)
+        _settings_wait_after(log, mark, r"wm: thumbnail show hello", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-taskbar-preview.png")
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup hello 2", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 0 hello", 20)
+        _settings_wait_after(log, mark, r"wm: taskgroup item 1 hello", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11desktop-taskbar-menu.png")
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 40)
+        _settings_wait_after(log, mark, r"wm: jumplist action pin", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar pinned", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.right_click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: task menu", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(tb_x + 100, tb_y - 16)
+        _settings_wait_after(log, mark, r"wm: jumplist action close", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: w11desktop -> menu Demarrer en anglais (libelles, tri, recherche), centre de notifications + notification reelle, barre des taches (groupe, apercu, menu), verrouillage Ctrl+Alt+L + Entree/clic")
+
+
 def run_w11apps87_scenario(iso, shot=None):
     """Windows 11 apps lot: Mica + rounded corners + theme caption, Settings
     Personalization (wallpaper, accent, light/dark) and System (device name,
@@ -31808,6 +32001,10 @@ def main():
 
     if sc == "w11apps87":
         run_w11apps87_scenario(iso, shot)
+        return
+
+    if sc == "w11desktop":
+        run_w11desktop_scenario(iso, shot)
         return
 
     if sc == "iconpersist":

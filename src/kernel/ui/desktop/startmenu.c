@@ -53,18 +53,18 @@ static const struct pin {
     int action;
     const char *payload;
 } pins[] = {
-    { "Calculatrice", WC_ICON_CALC_APP, SM_ACT_PROGRAM,  "calc" },
-    { "Explorateur",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
-    { "Paramètres",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
-    { "Lecteur multimédia", WC_ICON_FILE_VIDEO, SM_ACT_PROGRAM, "media" },
-    { "Magnétophone", WC_ICON_FILE_AUDIO, SM_ACT_PROGRAM, "recorder" },
-    { "Bloc-notes",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
-    { "Navigateur",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
-    { "Photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
-    { "Gestionnaire des tâches", WC_ICON_SYSTEM, SM_ACT_PROGRAM, "tasklist" },
-    { "WordPad",      WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "wordpad" },
-    { "Météo",        WC_ICON_NETWORK_GLOBE, SM_ACT_PROGRAM, "weather" },
-    { "Paint",        WC_ICON_PAINT_APP, SM_ACT_PAINT,     NULL },
+    { "app_calc", WC_ICON_CALC_APP, SM_ACT_PROGRAM,  "calc" },
+    { "app_explorer",  WC_ICON_EXPLORER, SM_ACT_EXPLORER, "docs" },
+    { "settings",   WC_ICON_SETTINGS, SM_ACT_SETTINGS, "1" },
+    { "app_media", WC_ICON_FILE_VIDEO, SM_ACT_PROGRAM, "media" },
+    { "app_recorder", WC_ICON_FILE_AUDIO, SM_ACT_PROGRAM, "recorder" },
+    { "app_note",   WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "note" },
+    { "app_browser",   WC_ICON_BROWSER,  SM_ACT_PROGRAM,  "browser" },
+    { "app_photos",       WC_ICON_PHOTOS,   SM_ACT_PROGRAM,  "imgview" },
+    { "app_taskmgr", WC_ICON_SYSTEM, SM_ACT_PROGRAM, "tasklist" },
+    { "app_wordpad",      WC_ICON_NOTEPAD,  SM_ACT_PROGRAM,  "wordpad" },
+    { "app_weather",        WC_ICON_NETWORK_GLOBE, SM_ACT_PROGRAM, "weather" },
+    { "app_paint",        WC_ICON_PAINT_APP, SM_ACT_PAINT,     NULL },
 };
 #define PIN_N ((int)(sizeof pins / sizeof pins[0]))
 
@@ -84,6 +84,9 @@ static const char *start_settings[] = {
 };
 static const char *start_settings_page[] = {
     "2", "6", "0", "1", "3", "4",
+};
+static const char *start_settings_label[] = {
+    "network", "display", "sound", "personalization", "accounts", "applications",
 };
 #define START_SETTINGS_N ((int)(sizeof start_settings / sizeof start_settings[0]))
 
@@ -161,6 +164,7 @@ static int starts_bin(const char *name)
 }
 
 static int cmp_name(const char *a, const char *b);
+static int ci_char(char c);
 static void capitalise(const char *src, char *dst, int cap);
 static int count_matches(void);
 static int count_settings_matches(void);
@@ -175,38 +179,39 @@ static void log_search_groups(void);
  * /bin name; only what the person reads changes. */
 static const char *display_name(const char *name, char *buf, int cap)
 {
-    static const struct { const char *bin; const char *label; } names[] = {
-        { "calc", "Calculatrice" }, { "note", "Bloc-notes" },
-        { "paint", "Paint" },
-        { "media", "Lecteur multimédia" },
-        { "wordpad", "WordPad" }, { "weather", "Météo" }, { "view", "Lecteur de texte" }, { "imgview", "Photos" },
-        { "recorder", "Magnétophone" }, { "pdf", "Visionneuse PDF" },
-        { "browser", "Navigateur" }, { "unzip", "Décompresseur" },
-        { "find", "Rechercher" }, { "fc", "Comparer" },
-        { "ls", "Liste des fichiers" }, { "cat", "Afficher" },
-        { "echo", "Écho" }, { "sort", "Trier" },
-        { "where", "Où est" }, { "date", "Date" }, { "time", "Heure" },
-        { "pkg", "Paquets" }, { "apt", "Paquets (apt)" }, { "winget", "Paquets (winget)" },
-        { "wed", "Windle (éditeur)" }, { "wguess", "Windle (devinette)" },
-        { "wtool", "Outil Windle" }, { "copy", "Copier" },
-        { "control", "Panneau de configuration" }, { "regedit", "Éditeur de registre" },
-        { "snip", "Outil Capture d'écran" },
-        { "calendar", "Calendrier" },
-        { "clock", "Horloge" },
-        { "video", "Lecteur vidéo" },
-        { "camera", "Caméra" },
-        { "contacts", "Contacts" },
-        { "phone", "Téléphone" },
-        { "todo", "To Do" },
-        { "wincraft", "WinCraft" },
-        { "doom", "DOOM" },
-        { "tetris", "Tetris" },
-        { "solitaire", "Solitaire" },
-        { "certutil", "Certificats" }, { "whoami", "Utilisateur" },
+    static const struct { const char *bin; const char *key; } names[] = {
+        { "calc", "app_calc" }, { "note", "app_note" },
+        { "tasklist", "app_taskmgr" },
+        { "paint", "app_paint" },
+        { "media", "app_media" },
+        { "wordpad", "app_wordpad" }, { "weather", "app_weather" }, { "view", "app_view" }, { "imgview", "app_photos" },
+        { "recorder", "app_recorder" }, { "pdf", "app_pdf" },
+        { "browser", "app_browser" }, { "unzip", "app_unzip" },
+        { "find", "app_find" }, { "fc", "app_fc" },
+        { "ls", "app_ls" }, { "cat", "app_cat" },
+        { "echo", "app_echo" }, { "sort", "app_sort" },
+        { "where", "app_where" }, { "date", "app_date" }, { "time", "app_time" },
+        { "pkg", "app_pkg" }, { "apt", "app_apt" }, { "winget", "app_winget" },
+        { "wed", "app_wed" }, { "wguess", "app_wguess" },
+        { "wtool", "app_wtool" }, { "copy", "app_copy" },
+        { "control", "app_control" }, { "regedit", "app_regedit" },
+        { "snip", "app_snip" },
+        { "calendar", "app_calendar" },
+        { "clock", "app_clock" },
+        { "video", "app_video" },
+        { "camera", "app_camera" },
+        { "contacts", "app_contacts" },
+        { "phone", "app_phone" },
+        { "todo", "app_todo" },
+        { "wincraft", "app_wincraft" },
+        { "doom", "app_doom" },
+        { "tetris", "app_tetris" },
+        { "solitaire", "app_solitaire" },
+        { "certutil", "app_certutil" }, { "whoami", "app_whoami" },
     };
     for (int i = 0; i < (int)(sizeof names / sizeof names[0]); i++)
         if (cmp_name(name, names[i].bin) == 0)
-            return names[i].label;
+            return tr(names[i].key);
     capitalise(name, buf, cap);
     return buf;
 }
@@ -215,6 +220,62 @@ static int cmp_name(const char *a, const char *b)
 {
     while (*a != '\0' && *a == *b) { a++; b++; }
     return (int)(unsigned char)*a - (int)(unsigned char)*b;
+}
+
+/* Lower-case ASCII sort key: accented Latin letters fold to their base letter
+ * so "Écho" sorts with the E words in either language. */
+static void label_fold(const char *src, char *out, int cap)
+{
+    int o = 0;
+    for (int i = 0; src[i] && o < cap - 1; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == 0xC3 && src[i + 1]) {
+            unsigned char d = (unsigned char)src[++i];
+            char base = 0;
+            if (d == 0x89 || d == 0xA9 || d == 0x88 || d == 0xA8 || d == 0x8A || d == 0xAA || d == 0x8B || d == 0xAB) base = 'e';
+            else if (d == 0x80 || d == 0xA0 || d == 0x82 || d == 0xA2 || d == 0x84 || d == 0xA4) base = 'a';
+            else if (d == 0x87 || d == 0xA7) base = 'c';
+            else if (d == 0x8E || d == 0xAE || d == 0x8F || d == 0xAF) base = 'i';
+            else if (d == 0x94 || d == 0xB4 || d == 0x96 || d == 0xB6) base = 'o';
+            else if (d == 0x99 || d == 0xB9 || d == 0x9B || d == 0xBB || d == 0x9C || d == 0xBC) base = 'u';
+            if (base) { out[o++] = base; continue; }
+            c = d;
+        }
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)(c - 'A' + 'a');
+        out[o++] = (char)c;
+    }
+    out[o] = '\0';
+}
+
+/* Compare two displayed app labels, then their /bin names. */
+static int label_cmp(const char *a_bin, const char *b_bin)
+{
+    char ab[MENU_NAME_MAX + 8], bb[MENU_NAME_MAX + 8];
+    char af[MENU_NAME_MAX + 8], bf[MENU_NAME_MAX + 8];
+    const char *al = display_name(a_bin, ab, (int)sizeof ab);
+    const char *bl = display_name(b_bin, bb, (int)sizeof bb);
+    label_fold(al, af, (int)sizeof af);
+    label_fold(bl, bf, (int)sizeof bf);
+    int c = cmp_name(af, bf);
+    if (c != 0) return c;
+    return cmp_name(a_bin, b_bin);
+}
+
+/* Search by /bin name or by the displayed (localized) app name. */
+static int app_match(const char *bin, const char *q, int qlen)
+{
+    if (qlen <= 0) return 1;
+    int hit = 1;
+    for (int k = 0; k < qlen; k++) {
+        if (bin[k] == '\0' || ci_char(bin[k]) != ci_char(q[k])) { hit = 0; break; }
+    }
+    if (hit) return 1;
+    char labelbuf[MENU_NAME_MAX + 8];
+    const char *label = display_name(bin, labelbuf, (int)sizeof labelbuf);
+    for (int k = 0; k < qlen; k++) {
+        if (label[k] == '\0' || ci_char(label[k]) != ci_char(q[k])) return 0;
+    }
+    return 1;
 }
 
 /* Unix-only commands live in /bin for the POSIX shell and the Linux command
@@ -255,7 +316,7 @@ static int menu_priority(const char *name)
         /* Kernel windows. */
         "paint", "control", "regedit", "snip", "calendar", "clock", "video",
         "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris",
-        "solitaire",
+        "solitaire", "tasklist",
         /* /bin applications. */
         "calc", "note", "browser", "imgview", "wordpad", "media", "weather",
         "recorder", "pdf", "view", "audiotest", "pkg", "certutil", "unzip",
@@ -316,7 +377,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire" };
+        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire", "tasklist", "media", "wordpad", "weather", "recorder" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]) && all_n < MENU_MAX; a++) {
             const char *v = kernel_apps[a];
             int k = 0;
@@ -328,7 +389,7 @@ static void scan(int H)
 
     for (int i = 0; i < all_n; i++)
         for (int j = i + 1; j < all_n; j++)
-            if (cmp_name(all_names[i], all_names[j]) > 0) {
+            if (label_cmp(all_names[i], all_names[j]) > 0) {
                 char t[MENU_NAME_MAX];
                 for (int k = 0; k < MENU_NAME_MAX; k++) t[k] = all_names[i][k];
                 for (int k = 0; k < MENU_NAME_MAX; k++) all_names[i][k] = all_names[j][k];
@@ -358,7 +419,10 @@ static void scan(int H)
 
     char cur = 0;
     for (int i = 0; i < menu_count; i++) {
-        char fl = menu_names[i][0];
+        char labelbuf[MENU_NAME_MAX + 8], folded[MENU_NAME_MAX + 8];
+        const char *label = display_name(menu_names[i], labelbuf, (int)sizeof labelbuf);
+        label_fold(label, folded, (int)sizeof folded);
+        char fl = folded[0];
         if (fl >= 'a' && fl <= 'z') fl = (char)(fl - 'a' + 'A');
         if (fl != cur) {
             cur = fl;
@@ -371,6 +435,11 @@ static void scan(int H)
         serial_write_dec((uint64_t)i);
         serial_write(" ");
         serial_write(menu_names[i]);
+        serial_write("\n");
+        serial_write("wm: menu label ");
+        serial_write_dec((uint64_t)i);
+        serial_write(" ");
+        serial_write(label);
         serial_write("\n");
     }
     serial_write("wm: menu rows ");
@@ -527,15 +596,8 @@ static int count_matches(void)
     if (query_len == 0)
         return menu_count;
     int n = 0;
-    for (int i = 0; i < menu_count; i++) {
-        int hit = 1;
-        for (int k = 0; k < query_len; k++) {
-            if (menu_names[i][k] == '\0' ||
-                ci_char(menu_names[i][k]) != ci_char(query[k]))
-                { hit = 0; break; }
-        }
-        if (hit) n++;
-    }
+    for (int i = 0; i < menu_count; i++)
+        if (app_match(menu_names[i], query, query_len)) n++;
     return n;
 }
 
@@ -545,15 +607,25 @@ static int match_at(int idx)
         return idx;
     int n = 0;
     for (int i = 0; i < menu_count; i++) {
-        int hit = 1;
-        for (int k = 0; k < query_len; k++)
-            if (menu_names[i][k] == '\0' ||
-                ci_char(menu_names[i][k]) != ci_char(query[k]))
-                { hit = 0; break; }
-        if (hit && n++ == idx)
+        if (app_match(menu_names[i], query, query_len) && n++ == idx)
             return i;
     }
     return -1;
+}
+
+static int settings_query_hit(int i)
+{
+    int hit = 1;
+    const char *keys[2] = { start_settings[i], tr(start_settings_label[i]) };
+    for (int ki = 0; ki < 2; ki++) {
+        hit = 1;
+        for (int k = 0; k < query_len; k++) {
+            char c = (k < (int)strlen(keys[ki])) ? keys[ki][k] : '\0';
+            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
+        }
+        if (hit) return 1;
+    }
+    return 0;
 }
 
 static int settings_match_at(int idx)
@@ -561,12 +633,7 @@ static int settings_match_at(int idx)
     if (query_len == 0) return -1;
     int n = 0;
     for (int i = 0; i < START_SETTINGS_N; i++) {
-        int hit = 1;
-        for (int k = 0; k < query_len; k++) {
-            char c = (k < (int)strlen(start_settings[i])) ? start_settings[i][k] : '\0';
-            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
-        }
-        if (hit && n++ == idx) return i;
+        if (settings_query_hit(i) && n++ == idx) return i;
     }
     return -1;
 }
@@ -575,14 +642,8 @@ static int count_settings_matches(void)
 {
     if (query_len == 0) return 0;
     int n = 0;
-    for (int i = 0; i < START_SETTINGS_N; i++) {
-        int hit = 1;
-        for (int k = 0; k < query_len; k++) {
-            char c = (k < (int)strlen(start_settings[i])) ? start_settings[i][k] : '\0';
-            if (c == '\0' || ci_char(c) != ci_char(query[k])) { hit = 0; break; }
-        }
-        if (hit) n++;
-    }
+    for (int i = 0; i < START_SETTINGS_N; i++)
+        if (settings_query_hit(i)) n++;
     return n;
 }
 
@@ -611,7 +672,7 @@ static int count_recent_app_matches(void)
     int n = 0;
     for (int i = 0; i < recent_app_count; i++) {
         if (settings_app_is_uninstalled(recent_apps[i])) continue;
-        if (prefix_match(recent_apps[i])) n++;
+        if (app_match(recent_apps[i], query, query_len)) n++;
     }
     return n;
 }
@@ -623,7 +684,7 @@ static int recent_app_match_at(int idx)
     int n = 0;
     for (int i = 0; i < recent_app_count; i++) {
         if (settings_app_is_uninstalled(recent_apps[i])) continue;
-        if (!prefix_match(recent_apps[i])) continue;
+        if (!app_match(recent_apps[i], query, query_len)) continue;
         if (n++ == idx) return i;
     }
     return -1;
@@ -1703,9 +1764,9 @@ int startmenu_click(int mx, int my, int W, int H)
         int rx = left + 140;
         for (int i = 0; i < recent_app_count; i++) {
             if (settings_app_is_uninstalled(recent_apps[i])) continue;
-            char label[MENU_NAME_MAX];
-            capitalise(recent_apps[i], label, MENU_NAME_MAX);
-            int w = gfx_text_ui_width(label) + 18;
+            char label[MENU_NAME_MAX + 8];
+            const char *rlab = display_name(recent_apps[i], label, (int)sizeof label);
+            int w = gfx_text_ui_width(rlab) + 18;
             if (w < 44) w = 44;
             if (rx + w > left + MENU_W - 12) break;
             if (mx >= rx && mx < rx + w) {
@@ -1730,7 +1791,7 @@ int startmenu_click(int mx, int my, int W, int H)
             serial_write("wm: startmenu press tile ");
             serial_write_dec((uint64_t)t);
             serial_write(" ");
-            serial_write(k == 0 ? pins[idx].label : extra_pins[idx]);
+            serial_write(k == 0 ? tr(pins[idx].label) : extra_pins[idx]);
             serial_write("\n");
             if (k == 0) {
                 choose(pins[idx].action, pins[idx].payload);
@@ -2069,14 +2130,14 @@ void startmenu_draw(int W, int H, int slide)
     if (query_len > 0) {
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
                            left + 18, top + MENU_HEADER + 7, C_INK_M);
-        gfx_text_ui(left + 34, top + MENU_HEADER + 10, "Recherche", C_INK_M);
-        gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width("Résultats"),
-                    top + MENU_HEADER + 10, "Résultats", C_MUTED_M);
+        gfx_text_ui(left + 34, top + MENU_HEADER + 10, tr("search_heading"), C_INK_M);
+        gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width(tr("results")),
+                    top + MENU_HEADER + 10, tr("results"), C_MUTED_M);
 
         struct srch_layout L;
         srch_layout_build(&L);
-        static const char *const glabels[4] = {
-            "Récents", "Applications", "Fichiers", "Paramètres"
+        static const char *const gkeys[4] = {
+            "recent", "applications", "files", "settings"
         };
         int colw = (MENU_W - 20 - 4) / 2;
         int base = 0;
@@ -2085,7 +2146,7 @@ void startmenu_draw(int W, int H, int slide)
             int gy = top + MENU_HEADER + 34 + g->y;
             char hdr[40];
             int hi = 0;
-            const char *gl = glabels[g->kind];
+            const char *gl = tr(gkeys[g->kind]);
             while (gl[hi] && hi < 30) { hdr[hi] = gl[hi]; hi++; }
             hdr[hi] = '\0';
             gfx_text_ui_bold(left + 12, gy, hdr, C_MUTED_M);
@@ -2126,7 +2187,7 @@ void startmenu_draw(int W, int H, int slide)
                 } else {
                     int si = settings_match_at(i);
                     if (si >= 0) {
-                        label = start_settings[si];
+                        label = tr(start_settings_label[si]);
                         ic = WC_ICON_SETTINGS;
                     }
                 }
@@ -2137,7 +2198,7 @@ void startmenu_draw(int W, int H, int slide)
         }
         if (L.n == 0)
             gfx_text_ui(left + 24, top + MENU_HEADER + 56,
-                        "Aucun résultat", C_MUTED_M);
+                        tr("no_results"), C_MUTED_M);
 
         int sy = top + MENU_HEADER + 34 + srch_content_height() + 8;
         gfx_fill(left + 10, sy - 4, MENU_W - 20, 1, C_BORDER_M);
@@ -2149,7 +2210,7 @@ void startmenu_draw(int W, int H, int slide)
     } else if (view_all) {
         gfx_blit_argb_tint(wc_icon_pixels(WC_ICON_CHEVRON_LEFT, 16), 16,
                            left + 18, top + MENU_HEADER + 7, C_INK_M);
-        gfx_text_ui(left + 34, top + MENU_HEADER + 10, "Retour", C_INK_M);
+        gfx_text_ui(left + 34, top + MENU_HEADER + 10, tr("back"), C_INK_M);
         gfx_text_ui(left + MENU_W - 20 - gfx_text_ui_width(tr("applications")),
                     top + MENU_HEADER + 10, tr("applications"), C_MUTED_M);
 
@@ -2184,7 +2245,7 @@ void startmenu_draw(int W, int H, int slide)
         }
         if (rows == 0)
             gfx_text_ui(left + 24, top + MENU_HEADER + 56,
-                        "Aucun résultat", C_MUTED_M);
+                        tr("no_results"), C_MUTED_M);
 
         int sy = top + MENU_HEADER + 34 + per * MENU_ITEM_H + 8;
         gfx_fill(left + 10, sy - 4, MENU_W - 20, 1, C_BORDER_M);
@@ -2198,20 +2259,20 @@ void startmenu_draw(int W, int H, int slide)
         /* Lot 28: recent applications at the top of the Start menu, on the
          * pinned title line, clickable and persisted across reboots. */
         if (recent_app_count > 0) {
-            gfx_text_ui(left + 94, top + MENU_HEADER + 4, "Récents", C_MUTED_M);
+            gfx_text_ui(left + 94, top + MENU_HEADER + 4, tr("recent"), C_MUTED_M);
             int rx = left + 140;
             for (int i = 0; i < recent_app_count; i++) {
                 if (settings_app_is_uninstalled(recent_apps[i])) continue;
-                char label[MENU_NAME_MAX];
-                capitalise(recent_apps[i], label, MENU_NAME_MAX);
-                int w = gfx_text_ui_width(label) + 18;
+                char label[MENU_NAME_MAX + 8];
+                const char *lab = display_name(recent_apps[i], label, (int)sizeof label);
+                int w = gfx_text_ui_width(lab) + 18;
                 if (w < 44) w = 44;
                 if (rx + w > left + MENU_W - 12) break;
                 int ry = top + MENU_HEADER + 2;
                 int hot = mx >= rx && mx < rx + w && my >= ry && my < ry + 22;
                 gfx_round_rect(rx, ry, w, 22, 11, hot ? C_HOVER_M : C_WHITE_M);
                 gfx_round_rect(rx, ry, w, 22, 11, C_BORDER_M);
-                gfx_text_ui_ellipsis(rx + 9, ry + 6, label, w - 14, C_INK_M);
+                gfx_text_ui_ellipsis(rx + 9, ry + 6, lab, w - 14, C_INK_M);
                 rx += w + 6;
             }
         }
@@ -2225,13 +2286,10 @@ void startmenu_draw(int W, int H, int slide)
             const char *plab;
             enum wc_icon picon;
             if (k == 0) {
-                plab = pins[idx].label;
-                if (pins[idx].payload && strcmp(pins[idx].payload, "recorder") == 0)
-                    plab = tr("recorder_title");
+                plab = tr(pins[idx].label);
                 picon = pins[idx].icon;
             } else {
-                capitalise(extra_pins[idx], label, MENU_NAME_MAX);
-                plab = label;
+                plab = display_name(extra_pins[idx], label, MENU_NAME_MAX);
                 picon = program_icon(extra_pins[idx]);
             }
             int fx = 100;
@@ -2266,7 +2324,7 @@ void startmenu_draw(int W, int H, int slide)
 
         int ry = top + MENU_HEADER + 26 + grid_h + 28;
         gfx_text_ui_bold(left + 20, ry - 20, tr("recommended"), C_INK_M);
-        static const char *const rec[] = { "Documents", "Téléchargements", "Corbeille" };
+        static const char *const reckeys[] = { "documents", "downloads", "recycle_bin" };
         static const enum wc_icon ric[] = { WC_ICON_DOCUMENTS, WC_ICON_DOWNLOAD, WC_ICON_TRASH };
         for (int i = 0; i < 3; i++) {
             int rry = ry + i * 32;
@@ -2275,13 +2333,13 @@ void startmenu_draw(int W, int H, int slide)
             if (hot)
                 gfx_round_rect(left + 10, rry, MENU_W - 20, 30, 4, C_HOVER_M);
             gfx_blit_argb(wc_icon_pixels(ric[i], 24), 24, left + 18, rry + 3);
-            gfx_text_ui(left + 54, rry + 8, rec[i], C_INK_M);
+            gfx_text_ui(left + 54, rry + 8, tr(reckeys[i]), C_INK_M);
         }
 
         int fqy = freq_y(top);
         gfx_text_ui_bold(left + 20, fqy, tr("most_used"), C_INK_M);
         if (freq_n == 0) {
-            gfx_text_ui(left + 20, fqy + 24, "Lancez des applications pour les voir ici", C_MUTED_M);
+            gfx_text_ui(left + 20, fqy + 24, tr("launch_apps_hint"), C_MUTED_M);
         } else {
             int order[FREQ_MAX];
             int shown = freq_order(order);
@@ -2295,9 +2353,9 @@ void startmenu_draw(int W, int H, int slide)
                     gfx_round_rect(rx, ry2, colw, 22, 4, C_HOVER_M);
                 const char *fn = freq_names[order[fi]];
                 gfx_blit_argb(wc_icon_pixels(program_icon(fn), 16), 16, rx + 6, ry2 + 3);
-                char label[MENU_NAME_MAX];
-                capitalise(fn, label, MENU_NAME_MAX);
-                gfx_text_ui_ellipsis(rx + 28, ry2 + 5, label, colw - 64, C_INK_M);
+                char label[MENU_NAME_MAX + 8];
+                const char *flab = display_name(fn, label, (int)sizeof label);
+                gfx_text_ui_ellipsis(rx + 28, ry2 + 5, flab, colw - 64, C_INK_M);
                 char cnt[12]; int ci = 0; int v = freq_counts[order[fi]];
                 char rev[12]; int ri = 0;
                 if (v == 0) rev[ri++] = '0';
@@ -2349,7 +2407,7 @@ void startmenu_draw(int W, int H, int slide)
         }
     }
     gfx_text_ui_ellipsis(left + 54, fy + 9, settings_display_name(), MENU_W - 330, C_INK_M);
-    gfx_text_ui(left + 54, fy + 25, settings_account_type() ? "Standard" : "Administrateur",
+    gfx_text_ui(left + 54, fy + 25, settings_account_type() ? tr("standard_user") : tr("administrateur"),
                 C_MUTED_M);
 
     int show_hot = mx >= left + MENU_W - 234 && mx < left + MENU_W - 64 &&
@@ -2394,28 +2452,28 @@ void startmenu_draw(int W, int H, int slide)
         }
         if (ctx_show_tb()) {
             CTX_HOVER_ROW();
-            gfx_text_ui(cx + 14, y + 6, ctx_tb_pinned ? "Désépingler" : "Épingler à la barre des tâches", C_INK_M);
+            gfx_text_ui(cx + 14, y + 6, ctx_tb_pinned ? tr("unpin_taskbar") : tr("pin_taskbar"), C_INK_M);
             y += 24;
         }
         if (ctx_is_extra()) {
             CTX_HOVER_ROW();
-            gfx_text_ui(cx + 14, y + 6, "Monter", C_INK_M);
+            gfx_text_ui(cx + 14, y + 6, tr("move_up"), C_INK_M);
             y += 24;
             CTX_HOVER_ROW();
-            gfx_text_ui(cx + 14, y + 6, "Descendre", C_INK_M);
+            gfx_text_ui(cx + 14, y + 6, tr("move_down"), C_INK_M);
             y += 24;
         }
         if (ctx_is_tile) {
-            static const char *const szl[] = { "Petite", "Moyenne", "Grande" };
+            static const char *const szk[] = { "size_small", "size_medium", "size_large" };
             for (int sz = 0; sz < 3; sz++) {
                 CTX_HOVER_ROW();
-                gfx_text_ui(cx + 14, y + 6, szl[sz], C_INK_M);
+                gfx_text_ui(cx + 14, y + 6, tr(szk[sz]), C_INK_M);
                 y += 24;
             }
         }
         if (ctx_show_uninstall()) {
             CTX_HOVER_ROW();
-            gfx_text_ui(cx + 14, y + 6, "Désinstaller", C_INK_M);
+            gfx_text_ui(cx + 14, y + 6, tr("desinstaller"), C_INK_M);
             y += 24;
         }
 #undef CTX_HOVER_ROW

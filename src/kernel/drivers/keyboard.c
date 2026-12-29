@@ -654,6 +654,11 @@ static void keyboard_decode(uint8_t sc)
         win_down = 0;
         return;
     }
+    /* Ctrl+Alt+L also locks the session, without needing the Win key. */
+    if (!release && base == 0x26 && ctrl_down && alt_down && !win_down) {
+        sys_push(WC_SYS_LOCK_ALT);
+        return;
+    }
     /* Win+E opens File Explorer. */
     if (base == 0x12 && win_down && !desktop_run_is_open()) {
         sys_push(WC_SYS_EXPLORER);

@@ -832,3 +832,60 @@ noir (comme dans le panneau Paramètres rapides), pas par le rétroéclairage
 d'un écran physique ; le repli Mica plein est choisi par le contraste élevé
 (seul mode sans compositeur côté noyau), pas par une détection matérielle
 de GPU.
+
+## 0.1.734 — Interface du bureau en anglais (issue #179)
+
+- **Menu Démarrer localisé** : les libellés des applications épinglées et de
+  « Toutes les applications » passent par `tr()` (`app_*` dans `i18n.c`) :
+  Calculator, Explorer, Settings, Media Player, Voice Recorder, Notepad,
+  Browser, Photos, Task Manager, WordPad, Weather, Paint, etc. quand
+  `lang=en`. La liste est triée par libellé affiché localisé
+  (`label_cmp` / `label_fold`, accents repliés, nom /bin en départage) et
+  journalise `wm: menu label N <libellé>` en plus de `wm: menu row N <bin>`.
+  La barre de recherche trouve une application par son nom /bin **ou** par
+  son libellé localisé (`app_match`) : `notepad` lance Notepad, `task
+  trouve Task Manager. Les applications noyau sans binaire /bin
+  (Task Manager, Media Player, WordPad, Weather, Voice Recorder) entrent
+  dans la liste prioritaire de « Toutes les applications ». En-têtes,
+  résultats, « Récents », « Aucun résultat », « Retour », panneau latéral
+  et menu contextuel suivent aussi la langue.
+- **Centre de notifications** : icône cloche dans la zone de notification,
+  panneau localisé (Notifications, Ne pas déranger, Aucune notification,
+  Tout effacer, mois anglais, `notif_from`/`notif_to`), liste avec titre,
+  texte et heure, bouton Tout effacer. Le Bloc-notes émet une vraie
+  notification à la fermeture avec changements (`note_saved_notif` /
+  `note_unsaved_notif` selon Enregistrer ou Ne pas enregistrer, journal
+  `wm: notification pushed Notepad`) ; la Calculatrice émet
+  `calc_changed_notif` après une modification (`calc_changed`).
+- **Barre des tâches** : regroupement des fenêtres par application
+  (compteur `wm: tasktip group N <titre>`), aperçu au survol avec vignette et
+  indication anglaise `Click: switch  X: close`, clic droit avec Épingler à
+  la barre des tâches / Fermer la fenêtre (et Fichiers récents) localisés.
+- **Écran de verrouillage** : heure, date (mois localisés), fond, carte de
+  session localisée (Keyboard layout, Password, Unlock, Switch user,
+  `Enter or click to return to the desktop`). Sans mot de passe ni PIN,
+  Entrée (`wm: lock screen enter`) ou un clic n'importe où sur l'écran
+  (`wm: lock screen click`) revient au bureau (`wm: unlocked`). Le raccourci
+  **Ctrl+Alt+L** (`WC_SYS_LOCK_ALT`, `wm: shortcut Ctrl+Alt+L`,
+  `wm: hotkey ctrl-alt-l`) verrouille la session en plus de Win+L.
+- **Scénario QEMU `w11desktop`** sur l'ISO 0.1.734 : passage Français ->
+  English dans Paramètres > Heure et langue, menu Démarrer anglais (libellés
+  épinglés et triés), « Toutes les applications » trié, recherche `notepad`
+  et lancement, fermeture du Bloc-notes modifié -> notification réelle,
+  centre de notifications et Tout effacer, Ctrl+Alt+L + retour par Entrée
+  puis par clic, deux fenêtres `hello` groupées, aperçu au survol, menu
+  contextuel Épingler / Fermer la fenêtre. Captures réelles (QEMU 1024x768) :
+  `captures/w11desktop-langue-en.png`, `w11desktop-start-en.png`,
+  `w11desktop-allapps-en.png`, `w11desktop-search-en.png`,
+  `w11desktop-toast-en.png`, `w11desktop-notifications-en.png`,
+  `w11desktop-notifications-vide.png`, `w11desktop-lock.png`,
+  `w11desktop-bureau-en.png`, `w11desktop-taskbar-preview.png`,
+  `w11desktop-taskbar-menu.png`.
+
+Limites : les raccourcis du bureau autres que la Corbeille gardent leurs
+libellés français ; la disposition clavier choisie sur l'écran de
+verrouillage par défaut est AZERTY (l'indicateur de langue de la barre des
+tâches passe à FRA après déverrouillage) ; la notification de fermeture de
+la Calculatrice est câblée comme celle du Bloc-notes mais le scénario ne
+couvre que le Bloc-notes ; la recherche porte sur les applications et les
+fichiers de la racine, pas sur le contenu des documents.

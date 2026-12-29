@@ -134,6 +134,7 @@ enum {
     WC_SYS_DESK_LEFT,    /* Left: move it left                            */
     WC_SYS_DESK_RIGHT,   /* Right: move it right                          */
     WC_SYS_DELETE_PERMANENT, /* Shift+Delete: delete without Recycle Bin   */
+    WC_SYS_LOCK_ALT,     /* Ctrl+Alt+L: lock the session                  */
 };
 
 /* Next system event, or WC_SYS_NONE when the ring is empty. */
