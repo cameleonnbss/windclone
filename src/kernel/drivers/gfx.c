@@ -447,14 +447,30 @@ void gfx_blit_surface(const uint32_t *src, int x, int y, int w, int h, int strid
     int x1 = x + w > cl_x1 ? cl_x1 : x + w;
     int y1 = y + h > cl_y1 ? cl_y1 : y + h;
 
+    int n = x1 - x0;
+    if (n <= 0)
+        return;
     for (int row = y0; row < y1; row++) {
         const uint32_t *s = src + (uint32_t)(row - y) * (uint32_t)stride
                           + (uint32_t)(x0 - x);
-        uint32_t *d = tgt != NULL
+        uint32_t *row_d = tgt != NULL
             ? tgt + (uint32_t)row * (uint32_t)tgt_stride
             : (uint32_t *)fb + (uint32_t)row * stride_px;
-        for (int col = x0; col < x1; col++)
-            d[col] = *s++;
+        uint32_t *d = row_d + x0;
+        /* Two pixels per 64-bit store when the destination is aligned; the
+         * wallpaper blit copies 786k pixels at boot under TCG, so halving the
+         * store count is measurable. */
+        int i = 0;
+        if (((uintptr_t)d & 7) != 0) {
+            d[0] = s[0];
+            i = 1;
+        }
+        for (; i + 1 < n; i += 2) {
+            uint64_t v = ((uint64_t)s[i + 1] << 32) | (uint64_t)s[i];
+            *(volatile uint64_t *)(d + i) = v;
+        }
+        if (i < n)
+            d[i] = s[i];
     }
 }
 
@@ -555,14 +571,27 @@ void gfx_blit_surface_rect(const uint32_t *src, int stride,
     int x1 = dx + w > cl_x1 ? cl_x1 : dx + w;
     int y1 = dy + h > cl_y1 ? cl_y1 : dy + h;
 
+    int n = x1 - x0;
+    if (n <= 0)
+        return;
     for (int row = y0; row < y1; row++) {
         const uint32_t *s = src + (uint32_t)(sy + (row - dy)) * (uint32_t)stride
                           + (uint32_t)(sx + (x0 - dx));
-        uint32_t *d = tgt != NULL
+        uint32_t *row_d = tgt != NULL
             ? tgt + (uint32_t)row * (uint32_t)tgt_stride
             : (uint32_t *)fb + (uint32_t)row * stride_px;
-        for (int col = x0; col < x1; col++)
-            d[col] = *s++;
+        uint32_t *d = row_d + x0;
+        int i = 0;
+        if (((uintptr_t)d & 7) != 0) {
+            d[0] = s[0];
+            i = 1;
+        }
+        for (; i + 1 < n; i += 2) {
+            uint64_t v = ((uint64_t)s[i + 1] << 32) | (uint64_t)s[i];
+            *(volatile uint64_t *)(d + i) = v;
+        }
+        if (i < n)
+            d[i] = s[i];
     }
 }
 

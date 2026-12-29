@@ -1687,7 +1687,19 @@ static void wall_blur_build(int W, int H)
     for (int y = 0; y < H; y++) {
         const uint32_t *src = low + (y >> 2) * lw;
         uint32_t *dst = wall_blur + (uint32_t)y * (uint32_t)W;
-        for (int x = 0; x < W; x++)
+        /* Each low-res pixel feeds four horizontal pixels: expand two pairs
+         * per source load instead of one 32-bit store at a time. */
+        int x = 0;
+        if (((uintptr_t)dst & 7) == 0) {
+            for (; x + 3 < W; x += 4) {
+                uint32_t p = src[x >> 2];
+                uint64_t pair = ((uint64_t)p << 32) | (uint64_t)p;
+                uint64_t *d64 = (uint64_t *)(dst + x);
+                d64[0] = pair;
+                d64[1] = pair;
+            }
+        }
+        for (; x < W; x++)
             dst[x] = src[x >> 2];
     }
     kfree(low);

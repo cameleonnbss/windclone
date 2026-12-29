@@ -803,3 +803,26 @@ corrections navigateur (apres).
 Ecart dans le bruit du TCG (meme nombre de syscalls, de frames et de memoire
 allouee : `syscalls=21982`, `pmm_free=32795`, `frames=7`), aucune regression
 de boot.
+
+## Vitesse : blit 64 bits du fond et expansion du flou (0.1.731)
+
+Le premier cadre du bureau copie le fond en cache (1024x768 pixels) dans le
+tampon arriere, puis etend le flou quart de resolution vers `wall_blur` (meme
+surface). Les deux boucles ecrivaient un pixel 32 bits a la fois. Elles ecrivent
+maintenant deux pixels par magasin 64 bits (blit aligne, `gfx_blit_surface` et
+`gfx_blit_surface_rect`) et quatre pixels par source dans l'expansion du flou
+(`wall_blur_build`). Le rendu et les seuils ne changent pas.
+
+Mesures avec `python3 tools/ci/kernel-perf.py windclone.iso` (QEMU TCG,
+`-m 512`, e1000), trois runs avant et trois runs apres sur la meme machine.
+Avant = `84678bec` sans le correctif ; apres = avec le correctif.
+
+| Mesure | Avant (mediane) | Apres (mediane) | Plage avant | Plage apres |
+|---|---:|---:|---:|---:|
+| `perf: boot desktop` | 238.1 ms | 131.7 ms | 224.2 - 257.1 ms | 119.6 - 147.6 ms |
+| cout du cadre (`+` apres `backbuffer`) | 133.0 ms | 67.0 ms | 120.4 - 138.9 ms | 65.1 - 83.1 ms |
+| `perf: boot total` | 4089.9 ms | 3906.1 ms | 3687.5 - 4857.6 ms | 3434.9 - 4235.7 ms |
+
+La phase desktop baisse de 106 ms en mediane et le cout du cadre de 66 ms
+(environ la moitie). Le total reste domine par la demo ring 3 (~3,5 a 4,5 s)
+et varie avec la charge TCG ; la baisse du total suit celle du desktop.
