@@ -1,0 +1,48 @@
+name: __apply_update_storage
+on:
+  push:
+    branches: [ freebuff/update-storage-2 ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply update rollback and FAT32 lot
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          mkdir -p /tmp/lot
+          curl -fsSL https://envs.sh/5eB0aMeO.patch -o /tmp/lot/lot.patch
+          echo "e5f50f7475783f294b88e9dc2d4e26969533b0af80243ef2205a13cbba481e1b  /tmp/lot/lot.patch" | sha256sum -c -
+          curl -fsSL https://envs.sh/uRqhX5ex.tgz -o /tmp/lot/caps1.tgz
+          echo "b812ec36aabe6394b8307d902df1885186eff9ea1b22feb4506ed20e738efa73  /tmp/lot/caps1.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/XSK1Y2fj.tgz -o /tmp/lot/caps2.tgz
+          echo "bd5427bd737baf65b8d764e98f1ee8ab13ed916db0aa062baae84efdffea6413  /tmp/lot/caps2.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/S0KsageM.tgz -o /tmp/lot/caps3.tgz
+          echo "706d4cca83c28d6f5a5787810da2523f23e7169ff738d5c23de8f44e1b33d80f  /tmp/lot/caps3.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/oGPO9gZw.tgz -o /tmp/lot/caps4.tgz
+          echo "80922aa7785ff446c27fd1e922cff36a08b1da18985b614e3ec930315528634e  /tmp/lot/caps4.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/sgyW1Vl6.tgz -o /tmp/lot/caps5.tgz
+          echo "1b5c934f80ca20c3af1838b385ce631ae26766b3bc90dbc6b0db47ba76bd781d  /tmp/lot/caps5.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/LzqKCQnK.tgz -o /tmp/lot/caps6.tgz
+          echo "dab1e282eca44f73b402584ef4127503daf819d39307213d2d0bff0630e7e4e5  /tmp/lot/caps6.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/7TgWAPk0.tgz -o /tmp/lot/caps7.tgz
+          echo "8b0e25262ddf63e4095bd4735c13d6b7616064d392a994955e880790190e0eff  /tmp/lot/caps7.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/rPSZOInv.tgz -o /tmp/lot/caps8.tgz
+          echo "97fd75ffa9566e641cd7c8df10a5307ae7508a151526e84ad09a8cbcdf7f19d5  /tmp/lot/caps8.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/tKt3rAQU.tgz -o /tmp/lot/caps9.tgz
+          echo "c386dde436bf7fe41b7f09a7d1c535cec006713c5a584dccf990aaec4c9c1dc5  /tmp/lot/caps9.tgz" | sha256sum -c -
+          for i in 1 2 3 4 5 6 7 8 9; do tar xzf /tmp/lot/caps$i.tgz -C /tmp/lot; done
+          git apply --binary --index /tmp/lot/lot.patch
+          cp -r /tmp/lot/captures/. captures/
+          rm -f .github/workflows/__apply_update_storage.yml
+          grep WC_VERSION src/kernel/include/version.h
+          git add -A
+          git commit -m "Mise a jour Windows robuste (rollback + refus version) et stockage FAT32 D: avec controle d integrite (0.1.751)" -m "Issue #193" -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/update-storage-2
