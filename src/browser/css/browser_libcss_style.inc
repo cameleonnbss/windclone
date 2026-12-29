@@ -539,10 +539,9 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     st->over_auto = (uint8_t)((ox == CSS_OVERFLOW_AUTO || ox == CSS_OVERFLOW_SCROLL ||
                                oy == CSS_OVERFLOW_AUTO || oy == CSS_OVERFLOW_SCROLL) ? 1 : 0);
 
-    /* visibility: hidden/collapse hides the element (and its inherited subtree). */
-    uint8_t vis = css_computed_visibility(cs);
-    if (vis == CSS_VISIBILITY_HIDDEN || vis == CSS_VISIBILITY_COLLAPSE) st->vis_hidden = 1;
-    else if (vis == CSS_VISIBILITY_VISIBLE) st->vis_hidden = 0;
+    /* visibility is left to the home cascade: libcss does not receive the
+     * inline style attribute, so its computed VISIBLE would clear an inline
+     * visibility:hidden. g_style_for() turns vis_hidden into display:none. */
 
     (void)v;
 }

@@ -3514,6 +3514,14 @@ static int g_style_for(int ni, const struct g_style *parent, struct g_style *out
     g_style_attrs(ni, out);
     g_apply_rules(ni, out, parent);
     if (lcss_active) g_lcss_apply(ni, parent, out);
+    /* libcss does not see the inline style attribute (css_select_style gets
+     * no inline sheet): re-apply it after the bridge so an inline
+     * display:none or visibility:hidden keeps precedence over the computed
+     * stylesheet values. */
+    if (lcss_active && gd[ni].style_off) {
+        const char *inl = gd_attr_s(ni, gd[ni].style_off);
+        g_apply_decl(out, inl, slen(inl));
+    }
     /* grid-area: resolve the named area against the parent grid template. */
     if (out->grid_area_id > 0 && parent && out->gc_start <= 0 && out->gr_start <= 0) {
         for (int k = 0; k < parent->area_n; k++) {

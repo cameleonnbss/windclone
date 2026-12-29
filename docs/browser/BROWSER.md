@@ -816,3 +816,22 @@ persistants, formulaires POST, historique et favoris persistants dans
   deplacer le pointeur (au centre, sur le navigateur) : la molette arrive
   apres le rendu complet (`browser: wheel delta=18 down scroll=108`), puis
   `delta=28 down scroll=276`.
+
+## `visibility:hidden` en mise en page (0.1.727)
+
+- `visibility:hidden` (et `collapse`) reste traite comme `display:none` pour
+  la mise en page : le noeud ne reserve plus de place, ne peint rien et ses
+  descendants ne sont pas visites.
+- Le bridge libcss ne touche plus `vis_hidden` : `css_select_style()` ne
+  recoit pas l'attribut `style` inline, donc son `VISIBLE` calcule effacait
+  un `visibility:hidden` inline (un `<div style="visibility:hidden">` restait
+  visible). `visibility` est desormais resolu par la cascade maison, qui voit
+  les feuilles, les regles et l'attribut `style`.
+- L'attribut `style` inline est re-applique apres `g_lcss_apply()` : un
+  `display:none` ou `visibility:hidden` inline garde la priorite sur les
+  valeurs calculees par libcss (qui ignore aussi l'inline pour `display`).
+- Verification : page locale avec trois barres vertes de 40 px separees par
+  un bloc `.hid{visibility:hidden;height:120px}` (feuille), un bloc
+  `style="visibility:hidden"` avec enfant bleu de 90 px et un bloc
+  `style="display:none"` de 50 px : les trois barres sont contigues, aucun
+  bloc masque n'apparait (capture `/tmp/pvis.png`).
