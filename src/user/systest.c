@@ -608,8 +608,8 @@ static int test_statfs(void)
         return 4;
     if (before.files == 0 || before.ffree > before.files)
         return 5;
-    /* 0.1.721: / is a 32 MiB block-backed pool (8192 x 4 KiB) with 256 slots. */
-    if (before.blocks * before.bsize != 32ULL * 1024 * 1024)
+    /* 0.1.736: / is a 64 MiB block-backed pool (16384 x 4 KiB) with 256 slots. */
+    if (before.blocks * before.bsize != 64ULL * 1024 * 1024)
         return 6;
 
     /* Since the per-mount stores (0.1.660) /tmp has its own pool: compare

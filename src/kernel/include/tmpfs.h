@@ -37,10 +37,10 @@
 
 #define TMPFS_MAX_FILES  256    /* files in the store (was 64 before 0.1.721) */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
-#define TMPFS_FILE_MAX   524288 /* bytes per regular file: large HTML pages and HD video */
+#define TMPFS_FILE_MAX   (4 * 1024 * 1024) /* 4 MiB per regular file (1024 blocks) */
 #define TMPFS_BLOCK      4096   /* data is stored in 4 KiB blocks shared by all files */
-#define TMPFS_BLOCKS_PER_FILE (TMPFS_FILE_MAX / TMPFS_BLOCK)
-#define TMPFS_POOL_BLOCKS 8192  /* 32 MiB total data pool for every store */
+#define TMPFS_BLOCKS_PER_FILE (TMPFS_FILE_MAX / TMPFS_BLOCK) /* 1024 */
+#define TMPFS_POOL_BLOCKS 16384 /* 64 MiB total data pool for every store */
 #define TMPFS_POOL_BYTES ((uint64_t)TMPFS_POOL_BLOCKS * TMPFS_BLOCK)
 #define TMPFS_NET_MAX    8454144 /* /net/fetched holds pages and 8 MiB scripts */
 #define TMPFS_STORES_MAX 16      /* separate mounts, each with its own quota */
@@ -51,6 +51,10 @@
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);
+
+/* Human-readable reason for the most recent -WC_ENOSPC from tmpfs (empty
+ * string when nothing failed): which limit is full and how to free it. */
+const char *tmpfs_full_reason(void);
 
 /* Per-mount stores: id 0 is the root writable overlay, id 1 is /tmp; every
  * runtime tmpfs mount gets a fresh id >= 2 with its own namespace quota.

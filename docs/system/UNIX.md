@@ -54,10 +54,14 @@ Base files in `/etc`: `passwd`, `group`, `hosts`, `fstab`, `os-release`,
 `/etc/os-release` names the system `WindClone Unix` with `ID=windclone` and
 `ID_LIKE=linux`.
 
-Writable files live in tmpfs (up to 256 files since 0.1.721, 512 KiB per
-file, modes enforced). File bytes come from a shared 32 MiB pool of 4 KiB
-blocks, so a small file costs one block and the 256-file limit costs no
-extra RAM (64 inline slots before 0.1.721). Archive files are read-only; `cp` copies them into writable storage.
+Writable files live in tmpfs (up to 256 files since 0.1.721, 4 MiB per file
+since 0.1.736, modes enforced). File bytes come from a shared 64 MiB pool of
+4 KiB blocks (16384 blocks; 32 MiB before 0.1.736, 128 blocks or 512 KiB per
+file before 0.1.736), so a small file costs one block. When the pool, the
+file table, the per-file cap or a mount quota is exhausted the kernel returns
+`ENOSPC`, `tmpfs_full_reason()` names the limit, and `cp`, `install` and `mv`
+print `No space left on device (tmpfs full)` after their "cannot copy/move"
+line. Archive files are read-only; `cp` copies them into writable storage.
 Each entry carries `uid` and `gid` (default `0:0`); `chown` and `chmod` change
 them, `stat` shows them, and each process has a `umask` (default `0022`) applied
 when it creates files (`0666 & ~umask`) and directories. Symbolic links
@@ -817,7 +821,7 @@ New Unix tools added by the Unix base:
   overwrite). The source file is removed after success unless `-k`, `-c` or
   `-t` is given. Engine: `src/user/gzip_core.h` + `src/user/miniz_wc.c`
   (miniz) ; CLI/VFS side: `src/user/gzip.c`. Limits: buffers cap input at
-  1 MiB and output at 1.25 MiB (tmpfs files are capped at 512 KiB);
+  1 MiB and output at 1.25 MiB (tmpfs files are capped at 4 MiB);
   compression uses level 6, so `-1..-9` are accepted but do not change the
   ratio; concatenated gzip members and pipes larger than the buffers are not
   supported. Host test:
@@ -1185,10 +1189,12 @@ New Unix tools added by the Unix base:
   renvoie `struct wc_statfs` (`bsize`, `blocks`, `bfree`, `bavail`, `files`,
   `ffree`, `namelen`, `fstype`) calculé sur les compteurs vivants du noyau :
   - `tmpfs` (`/` et toute autre entrée sans archive ni FAT) : capacité
-    le quota du montage (32 Mio par defaut, 256 fichiers depuis 0.1.721 ;
-    donnees dans un pool partage de blocs de 4 Kio), occupé = somme
-    des tailles des fichiers vivants (`tmpfs_stats()`), libre = capacité −
-    occupé, `files` = 64, `ffree` = 64 − entrées vivantes ;
+    le quota du montage (64 Mio pour la racine et le pool partagé depuis
+    0.1.736, 16 Mio pour /tmp, 8 Mio pour un montage cree, 256 fichiers
+    depuis 0.1.721 ; donnees dans un pool partage de blocs de 4 Kio),
+    occupé = somme des tailles des fichiers vivants (`tmpfs_stats()`),
+    libre = capacité − occupé, `files` = 256, `ffree` = 256 − entrées
+    vivantes ;
   - `initrd` (chemin présent uniquement dans l'archive) : `blocks` = taille du
     module initrd / 4096, `bfree`/`bavail` = 0 (lecture seule), `files` =
     nombre d'entrées de l'archive ;
@@ -1669,8 +1675,9 @@ main 0.1.702) ajoute :
   réelles `captures/unix-*-0.1.703.png`.
 
 Limites : la granularité de cron et at est la minute ; les files tmpfs
-restent limitées à 256 fichiers et 512 Kio par fichier depuis 0.1.721 (pool
-partagé de 32 Mio en blocs de 4 Kio) ; `sudo` applique une
+restent limitées à 256 fichiers, 4 Mio par fichier et un pool partagé de
+64 Mio en blocs de 4 Kio depuis 0.1.736 (512 Kio et 32 Mio auparavant) ;
+`sudo` applique une
 politique simple (root et règles déclarées, pas de groupe `%wheel`) ; `pkg`
 gère le dépôt local `.wcpkg` (le gestionnaire winget/apt reste décrit plus
 haut).

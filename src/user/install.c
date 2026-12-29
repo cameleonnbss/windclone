@@ -35,8 +35,12 @@ static int install_file(const char *src, const char *dst, unsigned long mode,
         ut_err2("install: omitting directory '", src);
         return 1;
     }
-    if (ut_copy_file(src, dst, 0) != 0) {
+    int cr = ut_copy_file(src, dst, 0);
+    if (cr != 0) {
         ut_err3("install: cannot copy '", src, "'");
+        ut_err("install: ");
+        ut_err(ut_err_text(cr));
+        ut_err("\n");
         return 1;
     }
     (void)wc_chmod(dst, (long)mode);

@@ -33,8 +33,8 @@ struct tfile {
     uint16_t store;      /* store id: one namespace per mount point */
     uint16_t pad_store;
     /* Data blocks (4 KiB each) from the shared pool, in file order. Each
-     * file can hold at most TMPFS_BLOCKS_PER_FILE of them, and consumes
-     * only as many blocks as its current size needs. 0xFFFF = hole. */
+     * file can hold at most TMPFS_BLOCKS_PER_FILE (1024 = 4 MiB) of them, and
+     * consumes only as many blocks as its current size needs. 0xFFFF = hole. */
     uint16_t blocks[TMPFS_BLOCKS_PER_FILE];
 };
 
@@ -54,10 +54,33 @@ static int store_of_name(const char *name);
 /* Metadata pool in .bss: 256 entries (was 64) with no inline data. */
 static struct tfile pool[TMPFS_MAX_FILES];
 /* File bytes live in one shared pool of 4 KiB blocks: a small file costs one
- * block, a 512 KiB file costs 128, and a file larger than its blocks never
- * allocates them. The pool is the same 32 MiB the 64 inline slots used to
- * take, so raising the file limit costs no extra RAM. */
+ * block, a 512 KiB file costs 128, a 4 MiB file costs 1024. The pool is
+ * 64 MiB (16384 blocks) for every store together. */
 static uint8_t data_pool[TMPFS_POOL_BLOCKS][TMPFS_BLOCK];
+/* Last ENOSPC cause, for tmpfs_full_reason(). */
+static int full_why;
+static int enospc(int why)
+{
+    full_why = why;
+    return WC_ENOSPC;
+}
+/* A quota failure on the root store (quota == pool) means the shared 64 MiB
+ * pool is full; other stores have their own smaller quota. */
+static int quota_enospc(const struct tstore *st)
+{
+    return enospc(st->quota_bytes == TMPFS_POOL_BYTES ? 2 : 3);
+}
+const char *tmpfs_full_reason(void)
+{
+    switch (full_why) {
+    case 1: return "tmpfs full: all 256 file entries are in use";
+    case 2: return "tmpfs full: the 64 MiB data pool is exhausted";
+    case 3: return "tmpfs full: the mount quota is exhausted";
+    case 4: return "tmpfs full: the 4 MiB per-file limit is reached";
+    case 5: return "tmpfs full: no usable mount store";
+    default: return "";
+    }
+}
 static uint8_t block_used[TMPFS_POOL_BLOCKS / 8];
 static unsigned block_hint;
 /* Full fetched pages live in their own buffer so a page larger than the
@@ -171,6 +194,7 @@ void tmpfs_init(void)
     memset(block_used, 0, sizeof block_used);
     block_hint = 0;
     memset(stores, 0, sizeof stores);
+    full_why = 0;
     live = 0;
     current_user[0] = '\0';
     tmpfs_migrated = 0;
@@ -195,7 +219,7 @@ int tmpfs_store_new(uint64_t quota_bytes, uint32_t quota_slots)
                                               : TMPFS_MOUNT_DEFAULT_SLOTS;
         return sid;
     }
-    return WC_ENOSPC;
+    return enospc(5);
 }
 
 static void store_purge(int sid)
@@ -353,9 +377,9 @@ int tmpfs_create(const char *name)
         return WC_EEXIST;
     int sid = store_of_name(name);
     if (!stores[sid].used || stores[sid].detached)
-        return WC_ENOSPC;
+        return enospc(5);
     if (stores[sid].used_slots >= stores[sid].quota_slots)
-        return WC_ENOSPC;
+        return enospc(1);
 
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
         if (pool[i].used)
@@ -398,7 +422,7 @@ int tmpfs_create(const char *name)
         live++;
         return i;
     }
-    return WC_ENOSPC;
+    return enospc(1);
 }
 
 int tmpfs_mkdir(const char *name)
@@ -674,11 +698,11 @@ static int64_t resize_common(int idx, uint64_t len, int check_mode)
         return WC_EPERM;
     uint64_t cap = file_cap(f);
     if (len > cap)
-        return WC_ENOSPC;
+        return enospc(4);
     struct tstore *st = &stores[f->store < TMPFS_STORES_MAX ? f->store : 0];
     uint64_t base_used = st->used_bytes >= f->size ? st->used_bytes - f->size : 0;
     if (len > st->quota_bytes || base_used + len > st->quota_bytes)
-        return WC_ENOSPC;
+        return quota_enospc(st);
     uint64_t old_size = f->size;
     if (is_net_file(f)) {
         /* The network buffer is contiguous and not block-backed. */
@@ -705,11 +729,11 @@ static int64_t resize_common(int idx, uint64_t len, int check_mode)
                         f->blocks[j] = 0xFFFFu;
                     }
                 }
-                return WC_ENOSPC;
+                return enospc(2);
             }
         }
         if (!file_zero_range(f, old_size, len))
-            return WC_ENOSPC;
+            return enospc(2);
     } else if (len < old_size) {
         (void)file_zero_range(f, len, old_size);
         unsigned keep = (unsigned)((len + TMPFS_BLOCK - 1) / TMPFS_BLOCK);
@@ -909,17 +933,19 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
      * KiB into a 4 KiB file stores 4 KiB and says so, instead of failing the
      * whole call and leaving the program guessing how much landed. */
     uint64_t cap = file_cap(f);
-    if (off >= cap)
+    if (off >= cap) {
+        full_why = 4;
         return 0;
+    }
     uint64_t room = cap - off;
     if (len < room) room = len;
     struct tstore *st = &stores[f->store < TMPFS_STORES_MAX ? f->store : 0];
     uint64_t other = st->used_bytes >= f->size ? st->used_bytes - f->size : 0;
     if (st->quota_bytes <= other)
-        return WC_ENOSPC;
+        return quota_enospc(st);
     uint64_t qlimit = st->quota_bytes - other;   /* max end offset */
     if (off >= qlimit)
-        return WC_ENOSPC;
+        return quota_enospc(st);
     if (off + room > qlimit)
         room = qlimit - off;
     uint64_t n = room;
@@ -943,7 +969,7 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
     /* A write past end-of-file leaves a zero-filled gap (POSIX). */
     if (off > f->size) {
         if (!file_zero_range(f, f->size, off))
-            return WC_ENOSPC;
+            return enospc(2);
         f->size = off;
     }
     uint64_t written = 0;
@@ -956,8 +982,12 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
         if (chunk > n - written)
             chunk = n - written;
         uint16_t b = file_block(f, bi, 1);
-        if (b == 0xFFFFu)
+        if (b == 0xFFFFu) {
+            if (written == 0)
+                return enospc(2);
+            full_why = 2;
             break;                          /* block pool full: short write */
+        }
         memcpy(data_pool[b] + bo, in + written, (size_t)chunk);
         written += chunk;
     }

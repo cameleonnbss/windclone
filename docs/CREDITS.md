@@ -907,3 +907,10 @@ Aucun code tiers nouveau. `src/user/less.c` reutilise le moteur
 `src/user/uregex.h` deja credite et les cas ajoutes a
 `tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits pour ce
 depot (MIT).
+
+## Base Unix : tmpfs agrandi (0.1.736)
+
+Aucun code tiers nouveau. `src/kernel/fs/tmpfs.c`, `src/kernel/include/tmpfs.h`,
+les messages de `src/user/{cp,install,mv}.c` et `tests/cxx/tmpfs_test.c` sont
+evolues pour ce depot (MIT) : blocs par fichier portes a 1024 (4 Mio), pool
+partage a 16384 blocs (64 Mio), raison explicite de saturation ENOSPC.

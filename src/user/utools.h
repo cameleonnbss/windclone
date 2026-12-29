@@ -38,6 +38,22 @@ static inline void ut_err3(const char *a, const char *b, const char *c)
     ut_err("\n");
 }
 
+/* One-line reason for a negative WC_* code, used after "cannot copy/move". */
+static inline const char *ut_err_text(long e)
+{
+    if (e == WC_ENOSPC)
+        return "No space left on device (tmpfs full)";
+    if (e == WC_EPERM || e == WC_EACCES)
+        return "Permission denied";
+    if (e == WC_ENOENT)
+        return "No such file or directory";
+    if (e == WC_EEXIST)
+        return "File exists";
+    if (e == WC_EISDIR)
+        return "Is a directory";
+    return "I/O error";
+}
+
 static inline const char *ut_base(const char *path)
 {
     const char *base = path;
@@ -125,39 +141,47 @@ static inline int ut_write_all(long fd, const char *buf, int len)
     return 0;
 }
 
-/* Copy one regular file.  Returns 0 on success, -1 on an I/O failure. */
+/* Copy one regular file.  Returns 0 on success, or the negative WC_* error of
+ * the first failed open/read/write (WC_ENOSPC when the target store is full). */
 static inline int ut_copy_file(const char *src, const char *dst, int append)
 {
     static char cbuf[2048];
     long in = wc_open(src);
     if (in < 0)
-        return -1;
+        return (int)in;
     long flags = WC_O_WRONLY | WC_O_CREAT | (append ? WC_O_APPEND : WC_O_TRUNC);
     long out = wc_open_flags(dst, flags);
     if (out < 0) {
         wc_close(in);
-        return -1;
+        return (int)out;
     }
-    int ok = 0;
+    long ok = 0;
     for (;;) {
         long r = wc_read(in, cbuf, sizeof cbuf);
         if (r == 0)
             break;
         if (r < 0) {
-            ok = -1;
+            ok = r;
             break;
         }
-        if (ut_write_all(out, cbuf, (int)r) != 0) {
-            ok = -1;
-            break;
+        long done = 0;
+        while (done < r) {
+            long w = wc_write(out, cbuf + done, (unsigned long)(r - done));
+            if (w <= 0) {
+                ok = w < 0 ? w : WC_ENOSPC;
+                break;
+            }
+            done += w;
         }
+        if (ok != 0)
+            break;
     }
     struct wc_stat st;
     if (ok == 0 && wc_stat(src, &st) == 0 && (st.mode & 0777u) != 0)
         (void)wc_chmod(dst, (long)(st.mode & 0777u));
     wc_close(out);
     wc_close(in);
-    return ok;
+    return (int)ok;
 }
 
 /* Remove a file, or a directory and everything under it. */

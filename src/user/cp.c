@@ -53,8 +53,12 @@ static int copy_any(const char *src, const char *dst, int recursive,
         }
         return rc;
     }
-    if (ut_copy_file(src, dst, 0) != 0) {
+    int cr = ut_copy_file(src, dst, 0);
+    if (cr != 0) {
         ut_err3("cp: cannot copy '", src, "'");
+        ut_err("cp: ");
+        ut_err(ut_err_text(cr));
+        ut_err("\n");
         return 1;
     }
     if (preserve)

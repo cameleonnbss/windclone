@@ -30,6 +30,17 @@ int mount_store_of_name(const char *flat)
 }
 uint64_t rtc_unix_now(void) { return 1700000000ULL; }
 
+static int has_sub(const char *s, const char *n)
+{
+    if (s == NULL) return 0;
+    for (; *s; s++) {
+        const char *p = s, *q = n;
+        while (*p && *q && *p == *q) { p++; q++; }
+        if (!*q) return 1;
+    }
+    return 0;
+}
+
 static void fill(unsigned char *b, int n, unsigned seed)
 {
     for (int i = 0; i < n; i++) b[i] = (unsigned char)(seed + i * 7);
@@ -75,6 +86,9 @@ int main(void)
     }
     ok(extra == 56, "slot quota stops at 256 files");
     ok(tmpfs_create("many/over") == WC_ENOSPC, "257th file ENOSPC");
+    const char *why = tmpfs_full_reason();
+    ok(why != NULL && has_sub(why, "full") && has_sub(why, "256"),
+       "slot full reason is clear");
     ok(tmpfs_count() == 256, "count is 256");
 
     /* Remove all files: blocks are freed and the pool reusable. */
@@ -116,7 +130,8 @@ int main(void)
     ok(tmpfs_read(a, 4100, got, 2) == 2 && got[0] == 'X' && got[1] == 'Y',
        "sparse tail data");
 
-    /* Per-file 512 KiB cap and max-size file still works with blocks. */
+    /* Per-file 4 MiB cap (1024 blocks, past the old 128-block limit) and a
+     * max-size file still works with blocks. */
     int big = tmpfs_create("big");
     ok(big >= 0, "create big");
     static unsigned char chunk[32768];
@@ -128,9 +143,16 @@ int main(void)
         if (w <= 0) { all = 0; break; }
         off += (uint64_t)w;
     }
-    ok(all && tmpfs_size(big) == TMPFS_FILE_MAX, "512 KiB file fills exactly");
+    ok(all && tmpfs_size(big) == TMPFS_FILE_MAX, "4 MiB file fills exactly (1024 blocks)");
+    ok(TMPFS_BLOCKS_PER_FILE > 128, "more than 128 blocks per file");
+    ok(tmpfs_read(big, 524288 + 100, got, 16) == 16 &&
+       memcmp(got, chunk + 100, 16) == 0,
+       "read beyond the old 512 KiB limit");
     ok(tmpfs_read(big, TMPFS_FILE_MAX - 64, got, 128) == 64, "big tail read");
     ok(tmpfs_write(big, TMPFS_FILE_MAX, "x", 1) == 0, "write past cap clipped");
+    ok(tmpfs_resize(big, TMPFS_FILE_MAX + 1) == WC_ENOSPC, "resize past 4 MiB ENOSPC");
+    why = tmpfs_full_reason();
+    ok(why != NULL && has_sub(why, "4 MiB"), "file cap reason is clear");
 
     /* Runtime store quota (small) clips writes and rejects oversize resize. */
     int sid = tmpfs_store_new(8192, 4);
@@ -138,6 +160,54 @@ int main(void)
     (void)sid;  /* mount_store_of_name only knows store 0/1 in this stub */
     tmpfs_remove("big");
     tmpfs_remove("tmp/a");
+    ok(tmpfs_count() == 0, "root and tmp stores cleared before pool test");
+
+    /* Shared pool past 32 MiB: sixteen 4 MiB files fill the 64 MiB pool. */
+    static unsigned char pchunk[32768];
+    fill(pchunk, sizeof pchunk, 21);
+    int pidx[16];
+    int pool_ok = 1;
+    for (int f = 0; f < 16; f++) {
+        char pn[32];
+        snprintf(pn, sizeof pn, "pool/f%02d", f);
+        pidx[f] = tmpfs_create(pn);
+        if (pidx[f] < 0) { pool_ok = 0; break; }
+        for (int k = 0; k < 128; k++) {
+            int64_t w = tmpfs_write(pidx[f], (uint64_t)k * sizeof pchunk,
+                                    pchunk, sizeof pchunk);
+            if (w != (int64_t)sizeof pchunk) { pool_ok = 0; break; }
+        }
+        if (!pool_ok) break;
+    }
+    ok(pool_ok, "sixteen 4 MiB files fill the 64 MiB pool");
+    uint64_t used = 0;
+    unsigned slots = 0;
+    tmpfs_stats(&used, &slots);
+    ok(used == TMPFS_POOL_BYTES && used > 32ULL * 1024 * 1024,
+       "pool holds more than 32 MiB (64 MiB used)");
+    ok(tmpfs_read(pidx[15], 524288, got, 16) == 16 &&
+       memcmp(got, pchunk, 16) == 0,
+       "last file data intact beyond 32 MiB of pool");
+    int over = tmpfs_create("pool/over");
+    ok(over >= 0, "create over pool");
+    ok(tmpfs_write(over, 0, "x", 1) == WC_ENOSPC, "write when pool full ENOSPC");
+    why = tmpfs_full_reason();
+    ok(why != NULL && has_sub(why, "full") && has_sub(why, "64 MiB"),
+       "pool full reason is clear");
+    ok(tmpfs_resize(over, 1) == WC_ENOSPC, "resize when pool full ENOSPC");
+    why = tmpfs_full_reason();
+    ok(why != NULL && has_sub(why, "64 MiB"), "resize pool reason is clear");
+    ok(tmpfs_write(over, 0, "x", 1) == WC_ENOSPC && tmpfs_size(over) == 0,
+       "file stays empty when pool is full");
+    for (int f = 0; f < 16; f++) {
+        char pn[32];
+        snprintf(pn, sizeof pn, "pool/f%02d", f);
+        ok(tmpfs_remove(pn) == 0, "remove pool file");
+    }
+    tmpfs_remove("pool/over");
+    ok(tmpfs_write(tmpfs_create("pool/again"), 0, "ok", 2) == 2,
+       "pool blocks reusable after remove");
+    tmpfs_remove("pool/again");
 
     /* Missing slot accessors are safe. */
     ok(tmpfs_name(9999) == NULL, "bad index name NULL");

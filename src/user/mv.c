@@ -76,11 +76,17 @@ void _start(int argc, char **argv)
         if (wc_rename(argv[k], target) != 0) {
             int is_dir = st.type == WC_ENTRY_DIR ||
                          (st.mode & WC_S_IFDIR) != 0;
-            if (!is_dir && ut_copy_file(argv[k], target, 0) == 0) {
+            int cr = is_dir ? -1 : ut_copy_file(argv[k], target, 0);
+            if (!is_dir && cr == 0) {
                 mv_set_times(target, &st);
                 wc_unlink(argv[k]);
             } else {
                 ut_err2("mv: cannot move '", argv[k]);
+                if (!is_dir) {
+                    ut_err("mv: ");
+                    ut_err(ut_err_text(cr));
+                    ut_err("\n");
+                }
                 rc = 1;
             }
         }
