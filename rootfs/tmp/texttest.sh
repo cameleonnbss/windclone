@@ -98,6 +98,31 @@ check awk_range "$r" "start,mid,end,"
 r=$(awk -v x=5 'BEGIN { y = x + 2; print "x=" x, "y=" y }')
 check awk_vars "$r" "x=5 y=7"
 
+# 0.1.720s additions: sed nth/-i.bak, awk functions/FS regex, less, vi
+printf 'foo foo foo\n' > /tmp/tts2
+r=$(sed 's/foo/X/2' /tmp/tts2)
+check sed_nth "$r" "foo X foo"
+
+cp /tmp/tt4 /tmp/tts3
+sed -i.bak 's/^b$/B/' /tmp/tts3
+check sed_inplace_bak "$(cat /tmp/tts3 | tr '\n' ',')" "a,B,c,d,e,"
+check sed_inplace_bakfile "$(cat /tmp/tts3.bak | tr '\n' ',')" "a,b,c,d,e,"
+
+r=$(awk 'function sq(n) { return n * n } BEGIN { print sq(7) }')
+check awk_function "$r" "49"
+
+printf 'a::b::c\n' > /tmp/tta2
+r=$(awk -F'::' '{ print NF, $2 }' /tmp/tta2)
+check awk_fs_regex "$r" "3 b"
+
+printf 'one\ntwo\nthree\n' > /tmp/ttl
+printf 'q' | env COLUMNS=30 LINES=6 less /tmp/ttl > /tmp/ttlo
+r=$(grep -c 'two' /tmp/ttlo)
+check less_show "$r" "1"
+printf '/three\nq' | env COLUMNS=30 LINES=6 less /tmp/ttl > /tmp/ttlo
+r=$(grep -c '3/3' /tmp/ttlo)
+check less_search "$r" "1"
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else

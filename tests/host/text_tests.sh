@@ -8,6 +8,7 @@ case "$B" in /*) ;; *) B="$PWD/$B" ;; esac
 SED="$B/sed_host_bin"
 GREP="$B/grep_host_bin"
 AWK="$B/awk_host_bin"
+LESS="$B/less_host_bin"
 TMP=${TMPDIR:-/tmp}/wc_text_tests_$$
 mkdir -p "$TMP" || exit 1
 trap 'rm -rf "$TMP"' EXIT
@@ -303,6 +304,100 @@ fi
 printf 'a\302\240b c\n' > "$TMP/u5"
 run awk_utf8_nbsp '0' '3|a|b|' env LC_ALL=fr_FR.UTF-8 "$AWK" 'BEGIN { FS=" " } { printf "%d|%s|%s|\n", NF, $1, $2 }' "$TMP/u5"
 run awk_C_nbsp '0' '2|a b|' env LC_ALL=C "$AWK" 'BEGIN { FS=" " } { printf "%d|%s|\n", NF, $1 }' "$TMP/u5"
+
+# ---- less / vi (0.1.724) ----
+contains() { case "$1" in *"$2"*) return 0 ;; esac; return 1; }
+check_has() { if contains "$2" "$3"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: missing [$3]"; fi; }
+check_lacks() { if contains "$2" "$3"; then fail=$((fail + 1)); echo "FAIL $1: unexpected [$3]"; else pass=$((pass + 1)); fi; }
+
+i=1
+while [ $i -le 12 ]; do
+    n=$(printf '%02d' $i)
+    if [ $i = 3 ]; then printf 'needle three\n'
+    elif [ $i = 8 ]; then printf 'needle eight\n'
+    else printf 'a%s\n' "$n"; fi
+    i=$((i + 1))
+done > "$TMP/l12"
+printf 'abcdefghijklmnopqrstuvwxyz\n' > "$TMP/lwrap"
+printf 'one\n' > "$TMP/lf1"
+printf 'two\n' > "$TMP/lf2"
+printf 'a b\n' > "$TMP/dummy"
+
+# less: first screen with line numbers
+printf 'q' | env COLUMNS=20 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"; st=$?
+out=$(tr -d '\014' < "$TMP/o")
+if [ "$st" = 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_show: st=$st"; fi
+check_has less_show_lines "$out" "a01"
+check_has less_show_lines4 "$out" "a04"
+check_has less_show_status "$out" "l12 1/12"
+
+# page down with space
+printf ' q' | env COLUMNS=20 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+out=$(tr -d '\014' < "$TMP/o")
+check_has less_page_line "$out" "a05"
+check_has less_page_status "$out" "5/12"
+
+# j/j/k then last frame shows line 2 at top
+printf 'jjkq' | env COLUMNS=20 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_scroll_top "$last" "a02"
+check_has less_scroll_status "$last" "2/12"
+
+# search forward, then n to the next hit
+printf '/needle\nq' | env COLUMNS=30 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_search_hit "$last" "needle three"
+check_has less_search_status "$last" "3/12"
+printf '/needle\nnq' | env COLUMNS=30 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_search_next "$last" "needle eight"
+check_has less_search_next_status "$last" "8/12"
+
+# backward search from line 8 finds line 3
+printf '?needle\nq' | env COLUMNS=30 LINES=5 "$LESS" +8 "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_search_back "$last" "needle three"
+check_has less_search_back_status "$last" "3/12"
+
+# -i ignores case
+printf '/NEEDLE\nq' | env COLUMNS=30 LINES=5 "$LESS" -i "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_search_ignorecase "$last" "needle three"
+
+# G shows the last screenful, +N and :N jump
+printf 'Gq' | env COLUMNS=20 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_end_line "$last" "a09"
+check_has less_end_status "$last" "9/12"
+printf 'q' | env COLUMNS=20 LINES=5 "$LESS" -N +8 "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+check_has less_plus "$(tr -d '\014' < "$TMP/o")" "8/12"
+printf ':10\nq' | env COLUMNS=20 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_colon_line "$last" "a10"
+check_has less_colon_status "$last" "10/12"
+
+# long lines wrap by default and are chopped by -S
+printf 'q' | env COLUMNS=20 LINES=6 "$LESS" -N "$TMP/lwrap" > "$TMP/o" 2>"$TMP/err"
+out=$(tr -d '\014' < "$TMP/o")
+check_has less_wrap_first "$out" "abcdefghijklm"
+check_has less_wrap_cont "$out" "nopqrstuvwxyz"
+printf 'q' | env COLUMNS=20 LINES=6 "$LESS" -N -S "$TMP/lwrap" > "$TMP/o" 2>"$TMP/err"
+out=$(tr -d '\014' < "$TMP/o")
+check_has less_chop_first "$out" "abcdefghijklm"
+check_lacks less_chop_cut "$out" "nopqrstuvwxyz"
+
+# multiple files with :n and the error path
+printf ':n\nq' | env COLUMNS=30 LINES=5 "$LESS" "$TMP/lf1" "$TMP/lf2" > "$TMP/o" 2>"$TMP/err"
+last=$(tr '\014' '\n' < "$TMP/o" | tail -n 5)
+check_has less_multifile "$last" "lf2 (2/2)"
+check_has less_multifile_text "$last" "two"
+"$LESS" "$TMP/no-such-file" </dev/null > "$TMP/o" 2>"$TMP/err"; st=$?
+if [ "$st" = 1 ] && contains "$(cat "$TMP/err")" "cannot open"; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_missing: st=$st"; fi
+
+# piped stdin is copied straight through (no key channel in this system)
+out=$(printf 'x\ny\n' | "$LESS" 2>"$TMP/err")
+if [ "$out" = "x
+y" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_stdin: got=[$out]"; fi
 
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

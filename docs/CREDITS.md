@@ -872,3 +872,10 @@ Aucun code tiers nouveau. `src/user/awk_core.h`, `src/user/awk.c`,
 `^`/`**`, `FS` multi-caracteres en ERE, echappements de `-F`, limites elevees
 (lignes/valeurs 2047 octets, 128 champs, 128 entrees par tableau, 16 tableaux,
 160 variables, 1024 jetons/noeuds, programme 8192 octets).
+
+## Base Unix : less (0.1.724)
+
+Aucun code tiers nouveau. `src/user/tui.h`, `src/user/less.c` et les cas
+ajoutes a `tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits
+pour ce depot (MIT) : decodeur de touches VT100 partage et paginateur avec
+defilement, recherche, numeros de ligne et retour a la ligne.

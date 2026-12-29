@@ -401,7 +401,7 @@ boot checks. `backup` and `findfile` are exercised by the boot self-test
 New Unix tools added by the Unix base:
 
 `cp mv install rm mkdir rmdir touch grep head tail wc uname env which tee sed ps kill`
-`ln readlink stat chmod chown umask posixdemo sleep awk tar gzip gunzip make crond crontab locale localedef`
+`ln readlink stat chmod chown umask posixdemo sleep awk less vi tar gzip gunzip make crond crontab locale localedef`
 
 - `cp [-r] [-p]` (`-p`/`--preserve` garde les dates source via utimensat
   et le mode des répertoires ; `-a` = `-r -p`), `mv`, `install [-p] [-m MODE]`
@@ -456,6 +456,20 @@ New Unix tools added by the Unix base:
   `y///` transliterates whole code points (`y/éè/eE/` works, mismatched
   character counts are rejected with `invalid script`, code 2); `-E`/`-r`
   conversion keeps multibyte literals intact.
+- `less [-N] [-S] [-i] [+N] [FILE...]` (0.1.724) is a full-screen pager:
+  `-N` numbers lines, `-S` chops long lines instead of wrapping, `-i`
+  ignores case while searching, `+N` starts at line N. Keys: `q`, space/`f`/
+  PageDown, `b`/PageUp, `j`/`k`/arrows, `d`/`u` half page, `g`/`G`/Home/End,
+  `/pattern` forward, `?pattern` backward, `n`/`N` next/previous match,
+  `:N` go to line, `:n`/`:p` next/previous file, `:q`, `h`. Rendering uses
+  the terminal's form-feed clear and one row per line; the last row is the
+  status (file, line/total, percent) or the search/command prompt. Size comes
+  from `COLUMNS`/`LINES` (default 62x17, the shell terminal's grid).
+  `cmd | less` at a prompt cannot read keys (this system has no `/dev/tty` and
+  the pipe is the content), so with no file name and piped stdin it copies the
+  content to stdout and exits 0; that keeps pipelines and scripts working.
+  Limits: 512 KiB per file, 131072 lines, substring search (no regex), files
+  are read whole into a static buffer.
 - `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
   KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
@@ -523,10 +537,12 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 114 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 142 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
+  `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less` screens
+  (`-N`, `-S`, paging, search).
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
   with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
