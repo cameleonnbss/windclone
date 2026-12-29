@@ -487,6 +487,8 @@ static int64_t ucrt_fd_read(int fd, uint64_t ubuf, uint64_t count)
             got = 0;
     } else if (fd == 1 || fd == 2) {
         got = -1;
+    } else if (fd >= WIN32_PIPE_FD_BASE) {
+        got = win32_pipe_fd_read(fd, tmp, count);
     } else {
         got = vfs_read(fd, tmp, count);
         if (got < 0)
@@ -512,6 +514,8 @@ static int64_t ucrt_fd_read_k(int fd, void *dst, uint64_t count)
     }
     if (fd == 1 || fd == 2)
         return -1;
+    if (fd >= WIN32_PIPE_FD_BASE)
+        return win32_pipe_fd_read(fd, dst, count);
     return vfs_read(fd, dst, count);
 }
 
@@ -523,6 +527,8 @@ static int64_t ucrt_fd_write_k(int fd, const void *src, uint64_t count)
         return -1;
     if (fd == 1 || fd == 2)
         return vfs_write(fd, src, count);
+    if (fd >= WIN32_PIPE_FD_BASE)
+        return win32_pipe_fd_write(fd, src, count);
     return vfs_write(fd, src, count);
 }
 
@@ -543,7 +549,9 @@ static int64_t ucrt_fd_write(int fd, uint64_t buf, uint64_t count)
         kfree(tmp);
         return 0;
     }
-    int64_t w = vfs_write(fd, tmp, count);
+    int64_t w = (fd >= WIN32_PIPE_FD_BASE)
+                    ? win32_pipe_fd_write(fd, tmp, count)
+                    : vfs_write(fd, tmp, count);
     kfree(tmp);
     return w;
 }
@@ -645,14 +653,16 @@ static int64_t ucrt_stdout_printf(uint64_t stream, uint64_t ufmt, uint64_t va)
     return n;
 }
 
-static void ucrt_fill_stat(uint64_t buf, int64_t size)
+static void ucrt_fill_stat_ex(uint64_t buf, int64_t size, int is_dir, uint64_t mtime)
 {
     uint8_t b[64];
     memset(b, 0, sizeof b);
-    uint16_t mode = 0x81A4;
+    uint16_t mode = is_dir ? 0x41ED : 0x81A4;
     int16_t nlink = 1;
-    int64_t sz = size < 0 ? 0 : size;
+    int64_t sz = is_dir ? 0 : (size < 0 ? 0 : size);
     int64_t now = 1767225600 + (int64_t)(timer_ticks() / 100);
+    if (mtime != 0)
+        now = (int64_t)mtime;
     memcpy(b + 6, &mode, 2);
     memcpy(b + 8, &nlink, 2);
     memcpy(b + 16, &sz, 8);
@@ -662,6 +672,12 @@ static void ucrt_fill_stat(uint64_t buf, int64_t size)
     u_write(buf, b, 48);
 }
 
+static void ucrt_fill_stat(uint64_t buf, int64_t size)
+{
+    ucrt_fill_stat_ex(buf, size, 0, 0);
+}
+
+/* v0.1.764: _stat64 on real files and directories through vfs_stat. */
 static int64_t ucrt_stat_path(uint64_t upath, uint64_t ubuf)
 {
     char raw[128], path[128];
@@ -669,12 +685,23 @@ static int64_t ucrt_stat_path(uint64_t upath, uint64_t ubuf)
         return -1;
     if (win32_normalize_path(raw, path, sizeof path) != 0)
         return -1;
-    int64_t fd = vfs_open(path);
-    if (fd < 0)
+    struct wc_stat ws;
+    memset(&ws, 0, sizeof ws);
+    if (vfs_stat(path, &ws) != 0) {
+        serial_write("ucrt: _stat64 '");
+        serial_write(raw);
+        serial_write("' failed\n");
         return -1;
-    int64_t sz = vfs_size((int)fd);
-    vfs_close((int)fd);
-    ucrt_fill_stat(ubuf, sz);
+    }
+    int is_dir = ws.type == WC_ENTRY_DIR;
+    ucrt_fill_stat_ex(ubuf, (int64_t)ws.size, is_dir, ws.mtime);
+    serial_write("ucrt: _stat64 '");
+    serial_write(raw);
+    serial_write("' type ");
+    serial_write(is_dir ? "dir" : "file");
+    serial_write(" size ");
+    serial_write_dec(is_dir ? 0 : ws.size);
+    serial_write("\n");
     return 0;
 }
 
@@ -729,6 +756,7 @@ static uint64_t ucrt_make_tm(const struct ucrt_tm *tm)
 }
 
 extern int64_t win32_math_call(unsigned id, uint64_t a1, uint64_t a2, uint64_t a3);
+extern int64_t win32_qsort_call(struct syscall_frame *f, uint64_t base, uint64_t num, uint64_t width, uint64_t cmp, int *upcalled);
 extern uint64_t win32_math_frexp(uint64_t bits, int32_t *exp_out);
 extern uint64_t win32_math_modf(uint64_t bits, uint64_t *ip_out);
 
@@ -1253,7 +1281,9 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
             return -1;
         int fd = (int)ucrt_stream_fd(a1);
         int owned = ucrt_stream_get(a1, 12);
-        if (fd > 2 && owned)
+        if (owned && fd >= WIN32_PIPE_FD_BASE)
+            win32_pipe_fd_close(fd);
+        else if (fd > 2 && owned)
             vfs_close(fd);
         int32_t dead = -1;
         u_write(a1, &dead, 4);
@@ -1282,6 +1312,8 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         int fd = (int)a1;
         if (fd < 3)
             return -1;
+        if (fd >= WIN32_PIPE_FD_BASE)
+            return win32_pipe_fd_close(fd) == 0 ? 0 : -1;
         return vfs_close(fd) == 0 ? 0 : -1;
     }
     case WIN32_API__fileno:
@@ -1579,7 +1611,7 @@ static int64_t ucrt_dispatch(struct syscall_frame *f, unsigned id,
         return 0;
     }
     case WIN32_API_qsort:
-        return 0;
+        return win32_qsort_call(f, a1, a2, a3, a4, upcalled);
 
     default:
         break;

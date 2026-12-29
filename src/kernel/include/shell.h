@@ -161,4 +161,15 @@ uint64_t shell_pipe_read(void *dst, uint64_t len);
 int      shell_input_bound(void);
 uint64_t shell_input_read(void *dst, uint64_t len);
 
+/* --- lot jeux/exe 0.1.764 : environnement reel et processus enfant _popen - */
+/* The shell session's own environment (SET variables, PATH/CMDCMDLINE from
+ * the session bootstrap): what GetEnvironmentStringsA returns for a PE. */
+int      shell_env_count(void);
+int      shell_env_at(int index, char *out, int cap);
+int      shell_env_get(const char *name, char *out, int cap);
+/* Run `/bin/sh -c <cmd>` as a real child process to completion, optionally
+ * feeding `in` as its stdin and routing its stdout to Win32 pipe `sink_pipe`. */
+int      shell_popen_run(const char *cmd, const char *in, int in_len,
+                         int sink_pipe, int *exit_code);
+
 #endif

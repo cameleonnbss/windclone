@@ -1,0 +1,18 @@
+PASS: fzf.exe --version affiche sa version reelle
+PASS: fzf.exe sort avec le code 0
+PASS: shfmt.exe --version affiche sa version reelle
+PASS: shfmt.exe sort avec le code 0
+PASS: jq.exe --version affiche sa version reelle
+PASS: jq.exe sort avec le code 0
+PASS: jq.exe evalue un filtre (41+1 = 42)
+PASS: jq.exe filtre sort avec le code 0
+PASS: jq.exe lit le stdin du tube (type fichier | jq .)
+PASS: jq.exe sort l'objet JSON recu par le tube
+PASS: jq.exe stdin sort avec le code 0
+PASS: jq.exe affiche {} recu par le tube (echo '{}' | jq .)
+PASS: jq.exe objet vide sort avec le code 0
+PASS: jq.exe lit un vrai fichier JSON (_wfopen/fgets)
+PASS: jq.exe affiche tout le contenu du fichier
+PASS: jq.exe fichier sort avec le code 0
+FREEWARE TEST OK
+exit=0
