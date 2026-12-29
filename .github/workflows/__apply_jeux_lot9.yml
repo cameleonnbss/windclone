@@ -1,0 +1,21 @@
+name: __apply_jeux_lot9
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Restore freebuff/jeux-lot9 to 644a11c0
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          git fetch origin freebuff/jeux-lot9 644a11c0d38082ab5713ac880a577821739ac365
+          git push --force origin 644a11c0d38082ab5713ac880a577821739ac365:refs/heads/freebuff/jeux-lot9
