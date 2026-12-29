@@ -218,10 +218,14 @@ par id Software ; le jeu utilise uniquement le contenu libre Freedoom.
 
 Jeux originaux de WindClone, écrits pour ce dépôt (MIT) : `src/kernel/ui/games/tetris.c`
 et `src/kernel/ui/games/solitaire.c` — règles, dessin, clavier et clics maison, aucune
-ressource externe. Icônes libres : `WC_ICON_TETRIS_APP` = pièce de puzzle couleur
-Fluent UI System Icons (MIT, Microsoft), `WC_ICON_SOLITAIRE_APP` = cartes de
-Win11-icon-theme (GPL-3.0, yeyushengfan258), converties en ICO par
-`tools/assets/mkfreeicons.py`. Voir `docs/games/TETRIS.md` et
+ressource externe. Icônes libres : `WC_ICON_TETRIS_APP` = blocs tombants
+Fluent UI System Icons (`assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg`,
+MIT, Microsoft, commit `acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331`, rempli en bleu
+d'accent `#0078D4` pour la barre sombre ; l'original est `#212121`),
+`WC_ICON_SOLITAIRE_APP` = vraie icône Windows `solitaire.ico` du pack
+HaydenReeve/WindowsIcons (artwork Microsoft). Le tout converti en ICO par
+`tools/assets/mkfreeicons.py` (Tetris) et généré en tableaux noyau par
+`tools/assets/mkicons.py`. Voir `docs/games/TETRIS.md` et
 `docs/games/SOLITAIRE.md`.
 
 ## Icônes d'applications et de jeux
@@ -235,7 +239,7 @@ Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` 
 | --- | --- | --- |
 | Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`, `WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` : calculator, notepad, edge, photos, store, calendar, terminal, settings, explorer, paint, snippingtool, camera, solitaire, people, yourphone, tasks | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
 | WinCraft (`WC_ICON_WINCRAFT_APP`), DOOM (`WC_ICON_DOOM_APP`) | Recréations libres Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` : manette `input-gamepad.svg` et logo DOOM `src/apps/scalable/doom.svg` (commit `af5b3d6d`, 2025-03-14) | GPL-3.0 ; sources SVG et `COPYING` dans le dossier |
-| Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons couleur (Microsoft), `resources/icons/free/fluentui/` (pièce de puzzle, `ic_fluent_puzzle_piece_48_color.svg`) | MIT (copyright 2020 Microsoft Corporation) |
+| Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons (Microsoft), `resources/icons/free/fluentui/` : blocs tombants `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` (commit `acc9fdaa`), remplis en bleu d'accent `#0078D4` pour rester lisibles sur la barre sombre | MIT (copyright 2020 Microsoft Corporation) |
 
 Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
 (zone de notification, boutons de fenêtre, chevrons, flèches, menu Démarrer),

@@ -1,8 +1,9 @@
 # Tetris
 
 Tetris est un jeu de blocs maison de WindClone, dans une fenêtre Windows 11 :
-icône libre Fluent UI System Icons (pièce de puzzle couleur, MIT) sur le bureau
-et dans le menu Démarrer,
+icône libre Fluent UI System Icons (blocs tombants « Tetris App », MIT,
+recolorés en bleu d'accent pour rester lisibles sur la barre sombre) sur le
+bureau, dans la barre des tâches et dans le menu Démarrer,
 lancement par l'icône du bureau, par la recherche du menu Démarrer (« tetris »),
 par la commande `tetris` du terminal ou par la boîte Exécuter.
 
@@ -37,7 +38,7 @@ par la commande `tetris` du terminal ou par la boîte Exécuter.
 | `src/kernel/include/tetris.h` | API C pour le bureau (`tetris_open`, `tetris_frame`, `tetris_draw`, `tetris_close`…) |
 | `src/kernel/ui/desktop/desktop.c` | Fenêtre `WIN_TETRIS` (400×600), icône du bureau (268,586), boucle d'image (`tetris_frame` quand la fenêtre a le focus), clavier brut |
 | `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c`, `src/kernel/include/desktop.h` | Entrée du menu Démarrer, commande `tetris` |
-| `tools/assets/mkfreeicons.py`, `tools/assets/mkicons.py` | Icône `WC_ICON_TETRIS_APP` : pièce de puzzle couleur Fluent UI System Icons (MIT, Microsoft) ; SVG source et `LICENSE` dans `resources/icons/free/fluentui/` |
+| `tools/assets/mkfreeicons.py`, `tools/assets/mkicons.py` | Icône `WC_ICON_TETRIS_APP` : blocs tombants Fluent UI System Icons (MIT, Microsoft, `ic_fluent_tetris_app_48_filled.svg`, commit `acc9fdaa`), remplis en `#0078D4` au lieu de `#212121` ; SVG source et `LICENSE` dans `resources/icons/free/fluentui/` |
 | `tools/tests/games-test.py` | Test de bout en bout dans QEMU (Tetris + Solitaire) |
 | `tools/tests/games-save-test.py` | Test QEMU sauvegardes disque + redémarrage (3 jeux) |
 

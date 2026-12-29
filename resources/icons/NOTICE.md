@@ -71,7 +71,7 @@ resource or artwork is used.
 
 ### Fluent UI System Icons - Tetris (`resources/icons/free/fluentui/`)
 
-One colour icon from Microsoft's open-source Fluent UI System Icons:
+One icon from Microsoft's open-source Fluent UI System Icons:
 https://github.com/microsoft/fluentui-system-icons (commit
 acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331), MIT licence (copyright 2020
 Microsoft Corporation; `LICENSE` copied in the folder). The original SVG is
@@ -79,7 +79,11 @@ committed in `sources/`:
 
 | ICO | Original SVG (path in the Fluent repository) | Icon drawn |
 |---|---|---|
-| `tetris.ico` | `assets/Puzzle Piece/SVG/ic_fluent_puzzle_piece_48_color.svg` | Puzzle Piece (`WC_ICON_TETRIS_APP`) |
+| `tetris.ico` | `assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg` | Falling tetrominoes for Tetris (`WC_ICON_TETRIS_APP`) |
+
+Only the fill colour of the SVG is changed, from the original `#212121` to
+the Windows accent blue `#0078D4`, so the icon stays readable on the dark
+taskbar. The drawing itself is unchanged.
 
 ## Rights
 
