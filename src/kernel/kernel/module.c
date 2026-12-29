@@ -99,6 +99,19 @@ struct elf64_rela {
 static struct wcm_module mods[WCM_MAX];
 static int n_mods;
 
+/* Bounded string check on untrusted ELF tables: the offset must be inside
+ * [0, size) and a NUL must appear before the end. Used before any strcmp or
+ * copy from a section that comes from a .wcm file. */
+static int str_in_bounds(const char *base, uint64_t size, uint64_t off)
+{
+    if (base == NULL || off >= size)
+        return 0;
+    for (uint64_t i = off; i < size; i++)
+        if (base[i] == '\0')
+            return 1;
+    return 0;
+}
+
 int module_count(void) { return n_mods; }
 const struct wcm_module *module_at(int i)
 {
@@ -141,10 +154,31 @@ int module_load(const char *path)
         serial_write("\n");
         return -1;
     }
-    if (eh->e_shoff + (uint64_t)eh->e_shnum * sizeof(struct elf64_shdr) > f->size)
+    if (eh->e_shnum == 0 || eh->e_shnum > 4096 ||
+        eh->e_shoff > f->size ||
+        (uint64_t)eh->e_shnum * sizeof(struct elf64_shdr) >
+            f->size - eh->e_shoff ||
+        eh->e_shstrndx >= eh->e_shnum) {
+        serial_write("module: bad section table in ");
+        serial_write(path);
+        serial_write("\n");
         return -1;
+    }
     const struct elf64_shdr *sh = (const struct elf64_shdr *)(img + eh->e_shoff);
     uint32_t shnum = eh->e_shnum;
+
+    /* Every section that lives in the file must fit inside it. */
+    for (uint32_t i = 0; i < shnum; i++) {
+        if (sh[i].sh_type == SHT_NOBITS)
+            continue;
+        if (sh[i].sh_offset > f->size ||
+            sh[i].sh_size > f->size - sh[i].sh_offset) {
+            serial_write("module: section outside the file in ");
+            serial_write(path);
+            serial_write("\n");
+            return -1;
+        }
+    }
 
     /* Taille totale des sections allouees. */
     uint64_t total = 0;
@@ -152,7 +186,13 @@ int module_load(const char *path)
         if (!(sh[i].sh_flags & SHF_ALLOC))
             continue;
         uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
+        if (align > 4096)
+            align = 4096;
         total = (total + align - 1) & ~(align - 1);
+        if (sh[i].sh_size > 512 * 1024 - total) {
+            total = 513 * 1024;
+            break;
+        }
         total += sh[i].sh_size;
     }
     if (total == 0 || total > 512 * 1024) {
@@ -162,27 +202,44 @@ int module_load(const char *path)
         return -1;
     }
     uint8_t *mem = (uint8_t *)kmalloc((size_t)total + 64);
-    if (mem == NULL)
+    if (mem == NULL) {
+        serial_write("module: out of memory for ");
+        serial_write(path);
+        serial_write("\n");
         return -1;
+    }
     memset(mem, 0, (size_t)total + 64);
 
     uint64_t *sec_base = (uint64_t *)kmalloc(shnum * sizeof(uint64_t));
-    if (sec_base == NULL)
+    if (sec_base == NULL) {
+        serial_write("module: out of memory for section table\n");
+        kfree(mem);
         return -1;
+    }
     uint64_t off = 0;
     for (uint32_t i = 0; i < shnum; i++) {
         sec_base[i] = 0;
         if (!(sh[i].sh_flags & SHF_ALLOC))
             continue;
         uint64_t align = sh[i].sh_addralign ? sh[i].sh_addralign : 16;
+        if (align > 4096)
+            align = 4096;
         off = (off + align - 1) & ~(align - 1);
+        if (off + sh[i].sh_size > total) {
+            serial_write("module: section layout overflow in ");
+            serial_write(path);
+            serial_write("\n");
+            kfree(sec_base);
+            kfree(mem);
+            return -1;
+        }
         sec_base[i] = (uint64_t)(uintptr_t)(mem + off);
-        if (sh[i].sh_type != SHT_NOBITS && sh[i].sh_offset + sh[i].sh_size <= f->size)
+        if (sh[i].sh_type != SHT_NOBITS)
             memcpy(mem + off, img + sh[i].sh_offset, (size_t)sh[i].sh_size);
         off += sh[i].sh_size;
     }
 
-    int mod_idx = n_mods++;
+    int mod_idx = n_mods;
     struct wcm_module *m = &mods[mod_idx];
     memset(m, 0, sizeof *m);
     m->used = 1;
@@ -192,21 +249,31 @@ int module_load(const char *path)
     /* Table des symboles du module. */
     const struct elf64_sym *symtab = NULL;
     const char *strtab = NULL;
+    uint64_t strtab_size = 0;
     uint32_t nsym = 0;
     for (uint32_t i = 0; i < shnum; i++) {
         if (sh[i].sh_type == SHT_SYMTAB) {
             symtab = (const struct elf64_sym *)(img + sh[i].sh_offset);
             nsym = (uint32_t)(sh[i].sh_size / sizeof(struct elf64_sym));
-            if (sh[i].sh_link < shnum)
+            if (sh[i].sh_link < shnum &&
+                sh[sh[i].sh_link].sh_type != SHT_NOBITS) {
                 strtab = (const char *)(img + sh[sh[i].sh_link].sh_offset);
+                strtab_size = sh[sh[i].sh_link].sh_size;
+            }
             break;
         }
     }
-    if (symtab == NULL || strtab == NULL)
-        return -1;
+    if (symtab == NULL || strtab == NULL) {
+        serial_write("module: missing symbol table in ");
+        serial_write(path);
+        serial_write("\n");
+        goto fail;
+    }
 
     /* Symboles globaux definis par le module (pour module_find_symbol). */
     for (uint32_t i = 1; i < nsym && m->nsyms < WCM_SYMS; i++) {
+        if (!str_in_bounds(strtab, strtab_size, symtab[i].st_name))
+            continue;
         const char *name = strtab + symtab[i].st_name;
         if (name[0] == '\0' || symtab[i].st_shndx == SHN_UNDEF ||
             symtab[i].st_shndx >= shnum)
@@ -215,6 +282,8 @@ int module_load(const char *path)
             continue;
         uint32_t sec = symtab[i].st_shndx;
         if (!(sh[sec].sh_flags & SHF_ALLOC))
+            continue;
+        if (symtab[i].st_value > sh[sec].sh_size)
             continue;
         uint64_t addr = sec_base[sec] + symtab[i].st_value;
         size_t nl = strlen(name);
@@ -240,17 +309,40 @@ int module_load(const char *path)
             uint32_t type = R_TYPE(rel[r].r_info);
             if (si >= nsym)
                 continue;
+            /* The relocation must fit inside the section it patches. */
+            uint64_t width = (type == R_X86_64_64 || type == R_X86_64_PC64) ? 8 : 4;
+            if (rel[r].r_offset > sh[target].sh_size ||
+                width > sh[target].sh_size - rel[r].r_offset) {
+                serial_write("module: relocation outside its section in ");
+                serial_write(path);
+                serial_write("\n");
+                goto fail;
+            }
             uint64_t S = 0;
             if (symtab[si].st_shndx != SHN_UNDEF && symtab[si].st_shndx < shnum) {
-                S = sec_base[symtab[si].st_shndx] + symtab[si].st_value;
+                uint32_t ssec = symtab[si].st_shndx;
+                if (!(sh[ssec].sh_flags & SHF_ALLOC) ||
+                    symtab[si].st_value > sh[ssec].sh_size) {
+                    serial_write("module: symbol outside its section in ");
+                    serial_write(path);
+                    serial_write("\n");
+                    goto fail;
+                }
+                S = sec_base[ssec] + symtab[si].st_value;
             } else {
+                if (!str_in_bounds(strtab, strtab_size, symtab[si].st_name)) {
+                    serial_write("module: bad symbol name in ");
+                    serial_write(path);
+                    serial_write("\n");
+                    goto fail;
+                }
                 const char *name = strtab + symtab[si].st_name;
                 S = ksym_lookup(name);
                 if (S == 0) {
                     serial_write("module: unresolved symbol ");
                     serial_write(name);
                     serial_write("\n");
-                    return -1;
+                    goto fail;
                 }
             }
             uint64_t P = sec_base[target] + rel[r].r_offset;
@@ -278,23 +370,44 @@ int module_load(const char *path)
                 serial_write("module: unsupported relocation ");
                 serial_write_dec(type);
                 serial_write("\n");
-                return -1;
+                goto fail;
             }
         }
     }
     /* Metadonnees .wcm_meta : repere par son nom dans shstrtab. */
     const struct wcm_meta *meta = NULL;
+    uint64_t meta_size = 0;
     const char *shstr = NULL;
-    if (eh->e_shstrndx < shnum)
+    uint64_t shstr_size = 0;
+    if (eh->e_shstrndx < shnum && sh[eh->e_shstrndx].sh_type != SHT_NOBITS) {
         shstr = (const char *)(img + sh[eh->e_shstrndx].sh_offset);
+        shstr_size = sh[eh->e_shstrndx].sh_size;
+    }
     for (uint32_t i = 0; i < shnum && shstr != NULL; i++) {
+        if (!str_in_bounds(shstr, shstr_size, sh[i].sh_name))
+            continue;
         const char *sn = shstr + sh[i].sh_name;
         if (strcmp(sn, ".wcm_meta") == 0 && (sh[i].sh_flags & SHF_ALLOC)) {
             meta = (const struct wcm_meta *)(uintptr_t)sec_base[i];
+            meta_size = sh[i].sh_size;
             break;
         }
     }
-    if (meta != NULL && meta->magic == WCM_MAGIC) {
+    if (meta != NULL && meta_size >= sizeof(struct wcm_meta) &&
+        meta->magic == WCM_MAGIC) {
+        uint64_t base = (uint64_t)(uintptr_t)meta - (uint64_t)(uintptr_t)mem;
+        const char *mname = (const char *)(uintptr_t)meta->name;
+        const char *mlic = (const char *)(uintptr_t)meta->license;
+        if (!str_in_bounds((const char *)mem, total,
+                           (uint64_t)(uintptr_t)meta->name - (uint64_t)(uintptr_t)mem) ||
+            !str_in_bounds((const char *)mem, total,
+                           (uint64_t)(uintptr_t)meta->license - (uint64_t)(uintptr_t)mem)) {
+            (void)base; (void)mname; (void)mlic;
+            serial_write("module: bad metadata strings in ");
+            serial_write(path);
+            serial_write("\n");
+            goto fail;
+        }
         size_t nl = strlen(meta->name);
         if (nl >= sizeof m->name) nl = sizeof m->name - 1;
         memcpy(m->name, meta->name, nl);
@@ -307,7 +420,7 @@ int module_load(const char *path)
         serial_write("module: missing .wcm_meta in ");
         serial_write(path);
         serial_write("\n");
-        return -1;
+        goto fail;
     }
 
     serial_write("module: loaded ");
@@ -332,7 +445,14 @@ int module_load(const char *path)
         serial_write("\n");
     }
     kfree(sec_base);
+    n_mods = mod_idx + 1;
     return 0;
+
+fail:
+    kfree(sec_base);
+    kfree(mem);
+    memset(m, 0, sizeof *m);
+    return -1;
 }
 
 void modules_init(void)

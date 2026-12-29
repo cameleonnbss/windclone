@@ -1,6 +1,6 @@
 #ifndef WINDCLONE_VERSION_H
 #define WINDCLONE_VERSION_H
 
-#define WC_VERSION "0.1.751"
+#define WC_VERSION "0.1.752"
 
 #endif
