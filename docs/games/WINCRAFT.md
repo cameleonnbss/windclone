@@ -2041,4 +2041,24 @@ marchent maintenant souvent (phases de 1 a 3 s), mais :
   <nom>` des qu'un mob passif **commence** une phase de marche (en plus du
   journal a 0,5 bloc parcouru). L'essai du harnais est ainsi stable.
 
-Resultat du troisieme essai complet : voir le message de livraison.
+Troisieme essai complet (ISO 0.1.777, harnais avec saut + teleport de
+secours) : 151 PASS, 7 FAIL. Les portes en sapin et en acacia passent, la cow
+passive marche (`mob move cow` a la reprise de marche), le Pointer Lock est
+verifie (capture au clic, liberation par Echap, recapture apres
+rechargement). Les 7 FAIL restants viennent du harnais et de la carte du
+spawn, pas du jeu :
+- `reload restores the stairs, the bed and the doors...` : le harnais lisait
+  la ligne `wincraft: loaded shapes slab=0 stair=3 bed=2 door_wood=4` (loggee
+  par le chargement) a partir d'une position de journal prise apres elle ;
+  corrige en 0.1.777 (le test du Pointer Lock ne deplace plus `pos`).
+- `picked up 136 ...` apres rechargement, `creative fall ignored`, `window
+  org` et les 3 essais de la fenetre glissante : le saut de `place_at` a
+  laisse le joueur sur la case voisine 43,31,65 et le seau d'eau verse plus
+  tot a 41,32,65 a inonde la case 42,31,65 ; apres le rechargement le joueur
+  reapparait dans l'eau (journal `entered water`), ne peut plus voler en
+  creatif et la fenetre ne glisse pas. Ces essais passaient sur l'ISO 0.1.773
+  (153 PASS, 1 FAIL : la cow) et sur la version 0.1.750 avant le lot.
+
+Etat final : le code du jeu n'a pas ete modifie pour ces 7 FAIL ; il reste a
+fiabiliser le harnais (remettre le joueur sur une case seche avant les essais
+de creatif et ne pas laisser le saut deplace la position de reference).

@@ -1555,9 +1555,11 @@ def run(proc):
             fail("the items on the ground are not restored: saved %r loaded %r, block drop %r"
                  % (saved.get("drops"), loaded.get("drops"), drop_item))
     check(r"wincraft: world loaded", "saved world restored")
-    pos = len(log_text())
+    # pos stays at the Solo click: the "loaded shapes" line was logged by the
+    # load itself, before the pointer-lock click below
+    pos_pl = len(log_text())
     click_hold(m, 500, 300)
-    check(r"wincraft: pointer captured", "a click in the 3D view captures the pointer again after a reload", 6, pos)
+    check(r"wincraft: pointer captured", "a click in the 3D view captures the pointer again after a reload", 6, pos_pl)
     check(r"wincraft: loaded shapes slab=\d+ stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
           "reload restores the stairs, the bed and the doors of the other woods", 4, pos)
     if drop_item and drop_cell:
