@@ -737,6 +737,51 @@ static int u_wcstr(uint64_t addr, char *out, unsigned cap)
     return -1;
 }
 
+/* Wide-string helpers for resources and Go's file APIs (0.1.769). */
+static int u_wstr_ascii(uint64_t addr, char *out, unsigned cap)
+{
+    return u_wcstr(addr, out, cap);
+}
+
+static void ascii_to_wtext(const char *src, uint16_t *out, unsigned cap)
+{
+    unsigned i = 0;
+    for (; src[i] && i + 1 < cap; i++)
+        out[i] = (uint8_t)src[i];
+    out[i] = 0;
+}
+
+static void wtext_to_ascii(const uint16_t *src, char *out, unsigned cap)
+{
+    unsigned i = 0;
+    for (; src[i] && i + 1 < cap; i++) {
+        uint16_t ch = src[i];
+        if (ch < 0x80) out[i] = (char)ch;
+        else if (ch == 0x2190) out[i] = '<';
+        else if (ch == 0x2192) out[i] = '>';
+        else if (ch == 0x00D7) out[i] = 'x';
+        else out[i] = '?';
+    }
+    out[i] = '\0';
+}
+
+/* Exact wide-string read (no truncation) for resource names and lookup. */
+static int u_wstr_exact(uint64_t addr, uint16_t *out, unsigned cap)
+{
+    if (addr == 0)
+        return -1;
+    for (unsigned i = 0; i < cap; i++) {
+        uint16_t ch = 0;
+        if (!u_read(addr + (uint64_t)i * 2, &ch, 2))
+            return -1;
+        out[i] = ch;
+        if (ch == 0)
+            return (int)i;
+    }
+    out[cap - 1] = 0;
+    return -1;
+}
+
 /* Win64 stack arguments: [user_rsp] is the return address, then 32 bytes of
  * shadow space, then the fifth argument at +0x28. */
 static uint64_t arg_on_stack(const struct syscall_frame *f, unsigned n)
@@ -835,11 +880,16 @@ static int vfs_file_exists(const char *path)
     return 1;
 }
 
-static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp)
+static uint64_t api_create_file(uint64_t upath, uint64_t access, uint64_t disp,
+                                int wide)
 {
     char raw[128], path[128];
-    if (u_cstr(upath, raw, sizeof raw) < 0)
+    if (wide) {
+        if (u_wstr_ascii(upath, raw, sizeof raw) < 0)
+            return INVALID_HANDLE_VALUE;
+    } else if (u_cstr(upath, raw, sizeof raw) < 0) {
         return INVALID_HANDLE_VALUE;
+    }
     if (win32_normalize_path(raw, path, sizeof path) != 0)
         return INVALID_HANDLE_VALUE;
 
@@ -2256,6 +2306,231 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         }
         return 0;
     }
+    /* --- lot 0.1.769 : PE resources, forwarders, Go 1.20 -------------- */
+    case WIN32_API_FindResourceA:
+    case WIN32_API_FindResourceW:
+    case WIN32_API_FindResourceExA:
+    case WIN32_API_FindResourceExW: {
+        int wide = (id == WIN32_API_FindResourceW ||
+                    id == WIN32_API_FindResourceExW);
+        int ex = (id == WIN32_API_FindResourceExA ||
+                  id == WIN32_API_FindResourceExW);
+        uint16_t nbuf[128], tbuf[128];
+        uint32_t nid = 0, tid = 0;
+        const uint16_t *nstr = NULL, *tstr = NULL;
+        if ((a2 >> 16) == 0)
+            nid = (uint32_t)a2;
+        else if (wide) {
+            if (u_wstr_exact(a2, nbuf, 128) < 0) nbuf[0] = 0;
+            nstr = nbuf;
+        } else {
+            char tmp[128];
+            if (u_cstr(a2, tmp, sizeof tmp) < 0) tmp[0] = '\0';
+            ascii_to_wtext(tmp, nbuf, 128);
+            nstr = nbuf;
+        }
+        if ((a3 >> 16) == 0)
+            tid = (uint32_t)a3;
+        else if (wide) {
+            if (u_wstr_exact(a3, tbuf, 128) < 0) tbuf[0] = 0;
+            tstr = tbuf;
+        } else {
+            char tmp[128];
+            if (u_cstr(a3, tmp, sizeof tmp) < 0) tmp[0] = '\0';
+            ascii_to_wtext(tmp, tbuf, 128);
+            tstr = tbuf;
+        }
+        uint32_t lang = ex ? (uint32_t)a4 : 0;
+        uint64_t hrsrc = 0;
+        int rc = pe_find_resource(a1, tid, tstr, nid, nstr, lang,
+                                  &hrsrc, NULL, NULL);
+        if (rc != 0) {
+            st.last_error = (uint32_t)(rc == -1 ? 1813 : rc == -2 ? 1814 :
+                                       rc == -3 ? 1815 : 1812);
+            return 0;
+        }
+        return (int64_t)hrsrc;
+    }
+    case WIN32_API_LoadResource: {
+        uint64_t data = 0;
+        uint32_t size = 0;
+        if (pe_resource_info(a1, a2, &data, &size) != 0)
+            return 0;
+        return (int64_t)data;
+    }
+    case WIN32_API_LockResource:
+        return (int64_t)a1;
+    case WIN32_API_SizeofResource: {
+        uint64_t data = 0;
+        uint32_t size = 0;
+        if (pe_resource_info(a1, a2, &data, &size) != 0)
+            return 0;
+        return (int64_t)size;
+    }
+    case WIN32_API_FreeResource:
+        return 0;
+    case WIN32_API_LoadStringA:
+    case WIN32_API_LoadStringW: {
+        int wide = (id == WIN32_API_LoadStringW);
+        if (a3 == 0 || a4 == 0)
+            return 0;
+        uint32_t sid = (uint32_t)a2;
+        uint64_t hrsrc = 0, data = 0;
+        uint32_t size = 0;
+        if (pe_find_resource(a1, 6, NULL, (sid >> 4) + 1, NULL, 0,
+                             &hrsrc, &data, &size) != 0)
+            return 0;
+        const uint8_t *p = (const uint8_t *)(uintptr_t)data;
+        uint32_t off = 0;
+        unsigned want = sid & 15;
+        for (unsigned i = 0; i <= want; i++) {
+            if (off + 2 > size)
+                return 0;
+            uint16_t len = 0;
+            memcpy(&len, p + off, 2);
+            off += 2;
+            if (off + (uint32_t)len * 2 > size)
+                return 0;
+            if (i == want) {
+                uint16_t wbuf[512];
+                unsigned n = len < 511 ? len : 511;
+                for (unsigned k = 0; k < n; k++) {
+                    uint16_t ch = 0;
+                    memcpy(&ch, p + off + k * 2, 2);
+                    wbuf[k] = ch;
+                }
+                wbuf[n] = 0;
+                if (wide) {
+                    unsigned cap = (unsigned)a4;
+                    if (n > cap - 1) n = cap - 1;
+                    if (!u_write(a3, wbuf, (uint64_t)(n + 1) * 2))
+                        return 0;
+                    return (int64_t)n;
+                }
+                char abuf[512];
+                wtext_to_ascii(wbuf, abuf, sizeof abuf);
+                unsigned n2 = 0;
+                while (abuf[n2] && n2 + 1 < (unsigned)a4) n2++;
+                if (!u_write(a3, abuf, n2 + 1))
+                    return 0;
+                return (int64_t)n2;
+            }
+            off += (uint32_t)len * 2;
+        }
+        return 0;
+    }
+    case WIN32_API_CreateWaitableTimerA: {
+        uint64_t h = ws_create(WS_EVENT, 1, 0, 0, 0);
+        return (int64_t)h;
+    }
+    case WIN32_API_GetFileAttributesExA:
+    case WIN32_API_GetFileAttributesExW: {
+        char raw[128], path[128];
+        int wide = (id == WIN32_API_GetFileAttributesExW);
+        if (wide) {
+            if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0) {
+                st.last_error = 3; return 0;
+            }
+        } else if (u_cstr(a1, raw, sizeof raw) < 0) {
+            st.last_error = 3; return 0;
+        }
+        if (win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3; return 0;
+        }
+        struct wc_stat stt;
+        if (vfs_stat(path, &stt) != 0) { st.last_error = 2; return 0; }
+        if (a3 == 0 || !u_ok(a3, 36, 1)) { st.last_error = 87; return 0; }
+        uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0x80u;
+        if (vfs_is_readonly(path)) attr |= 1u;
+        uint64_t ft[3];
+        ft[0] = (stt.ctime + 11644473600ULL) * 10000000ULL;
+        ft[1] = (stt.atime + 11644473600ULL) * 10000000ULL;
+        ft[2] = (stt.mtime + 11644473600ULL) * 10000000ULL;
+        uint32_t hi = (uint32_t)(stt.size >> 32), lo = (uint32_t)stt.size;
+        uint8_t buf[36];
+        for (int i = 0; i < 4; i++) buf[i] = (uint8_t)(attr >> (8 * i));
+        for (int k = 0; k < 3; k++)
+            for (int i = 0; i < 8; i++)
+                buf[4 + k * 8 + i] = (uint8_t)(ft[k] >> (8 * i));
+        for (int i = 0; i < 4; i++) buf[28 + i] = (uint8_t)(hi >> (8 * i));
+        for (int i = 0; i < 4; i++) buf[32 + i] = (uint8_t)(lo >> (8 * i));
+        if (!u_write(a3, buf, 36)) { st.last_error = 87; return 0; }
+        return 1;
+    }
+    case WIN32_API_GetFullPathNameA:
+    case WIN32_API_GetFullPathNameW: {
+        char raw[128], path[128];
+        int wide = (id == WIN32_API_GetFullPathNameW);
+        if (wide) {
+            if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0) {
+                st.last_error = 3; return 0;
+            }
+        } else if (u_cstr(a1, raw, sizeof raw) < 0) {
+            st.last_error = 3; return 0;
+        }
+        if (win32_normalize_path(raw, path, sizeof path) != 0) {
+            unsigned n = 0;
+            while (raw[n] && n + 1 < sizeof path) { path[n] = raw[n]; n++; }
+            path[n] = '\0';
+        }
+        unsigned n = 0;
+        while (path[n]) n++;
+        unsigned last = 0;
+        for (unsigned i = 0; i < n; i++)
+            if (path[i] == '/' || path[i] == '\\') last = i + 1;
+        if (a2 == 0 || a3 == 0 || a2 < n + 1) return (int64_t)(n + 1);
+        uint16_t wbuf[128];
+        if (wide) {
+            ascii_to_wtext(path, wbuf, 128);
+            if (!u_write(a3, wbuf, (n + 1) * 2)) return 0;
+            if (a4 != 0) {
+                uint64_t part = a3 + (uint64_t)last * 2;
+                u_write(a4, &part, 8);
+            }
+        } else {
+            if (!u_write(a3, path, n + 1)) return 0;
+            if (a4 != 0) {
+                uint64_t part = a3 + last;
+                u_write(a4, &part, 8);
+            }
+        }
+        return (int64_t)n;
+    }
+    case WIN32_API_CreateFileW: {
+        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5), 1);
+        if (fh == -1)
+            st.last_error = 2;
+        return fh;
+    }
+    case WIN32_API_ReadConsoleW: {
+        uint32_t zero = 0;
+        if (a4 != 0) u_write(a4, &zero, 4);
+        return 1;
+    }
+    case WIN32_API_GetFileInformationByHandle: {
+        struct win32_file *fh = file_for(a1);
+        if (fh == NULL) { st.last_error = 6; return 0; }
+        if (a2 == 0 || !u_ok(a2, 52, 1)) { st.last_error = 87; return 0; }
+        uint8_t b[52];
+        for (int i = 0; i < 52; i++) b[i] = 0;
+        uint32_t attr = 0x80u;
+        uint64_t sz = (uint64_t)vfs_size(fh->fd);
+        uint64_t key = 0;
+        vfs_file_key(fh->fd, &key);
+        for (int i = 0; i < 4; i++) b[i] = (uint8_t)(attr >> (8 * i));
+        uint32_t vol = 0x57494E44u;
+        for (int i = 0; i < 4; i++) b[28 + i] = (uint8_t)(vol >> (8 * i));
+        uint32_t hi = (uint32_t)(sz >> 32), lo = (uint32_t)sz;
+        for (int i = 0; i < 4; i++) b[32 + i] = (uint8_t)(hi >> (8 * i));
+        for (int i = 0; i < 4; i++) b[36 + i] = (uint8_t)(lo >> (8 * i));
+        uint32_t links = 1;
+        for (int i = 0; i < 4; i++) b[40 + i] = (uint8_t)(links >> (8 * i));
+        uint32_t khi = (uint32_t)(key >> 32), klo = (uint32_t)key;
+        for (int i = 0; i < 4; i++) b[44 + i] = (uint8_t)(khi >> (8 * i));
+        for (int i = 0; i < 4; i++) b[48 + i] = (uint8_t)(klo >> (8 * i));
+        if (!u_write(a2, b, 52)) { st.last_error = 87; return 0; }
+        return 1;
+    }
     case WIN32_API_GetEnvironmentStringsA:
         return win32_env_strings_a();
     case WIN32_API_FreeEnvironmentStringsA:
@@ -2292,7 +2567,8 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     }
     if (id == WIN32_API___C_specific_handler)
         return 0;
-    if (id >= WIN32_API_bsearch && id <= WIN32_API_FreeEnvironmentStringsA)
+    if ((id >= WIN32_API_bsearch && id <= WIN32_API_FreeEnvironmentStringsA) ||
+        (id >= WIN32_API_FindResourceA && id <= WIN32_API_GetFileInformationByHandle))
         return win32_compat_call(f, id, a1, a2, a3, a4, upcalled);
     if (id >= WIN32_API_AreFileApisANSI)
         return ucrt_dispatch(f, id, a1, a2, a3, a4, upcalled);
@@ -2334,7 +2610,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_HeapFree:
         return 1;
     case WIN32_API_CreateFileA: {
-        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5));
+        int64_t fh = (int64_t)api_create_file(a1, a2, arg_on_stack(f, 5), 0);
         if (fh == -1)
             st.last_error = 2;              /* ERROR_FILE_NOT_FOUND */
         return fh;
@@ -3649,7 +3925,12 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
     case WIN32_API_FreeEnvironmentStringsW:
         return 1;
     case WIN32_API_GetConsoleMode: {
+        int32_t h32 = (int32_t)a1;
         uint32_t mode = 7;
+        if (h32 != -10 && h32 != -11 && h32 != -12) {
+            st.last_error = 6;          /* ERROR_INVALID_HANDLE */
+            return 0;
+        }
         if (!u_write(a2, &mode, 4)) return 0;
         return 1;
     }

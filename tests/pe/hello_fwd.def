@@ -1,0 +1,4 @@
+LIBRARY HelloFwd.dll
+EXPORTS
+  AddN @1
+  SleepFwd = KERNEL32.Sleep

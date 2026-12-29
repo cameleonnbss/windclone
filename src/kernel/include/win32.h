@@ -105,6 +105,11 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
 uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal);
 int pe_find_dll(uint64_t module, uint64_t *entry_out);
 int pe_forget_dll(uint64_t module);
+int pe_find_resource(uint64_t module, uint32_t type_id, const uint16_t *type_str,
+                     uint32_t name_id, const uint16_t *name_str, uint32_t lang,
+                     uint64_t *hrsrc_out, uint64_t *data_out, uint32_t *size_out);
+int pe_resource_info(uint64_t module, uint64_t hrsrc, uint64_t *data_out,
+                     uint32_t *size_out);
 
 /* --- lot jeux/exe 0.1.764 : tubes Win32 et _popen ----------------------- */
 /* A Win32 pipe end is exposed as a fake VFS fd in this range so a UCRT FILE*
