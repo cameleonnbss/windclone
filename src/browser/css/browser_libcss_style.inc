@@ -12,6 +12,7 @@ static void g_lcss_frame_reset(void)
     for (int i = 0; i < lcss_nsheets; i++) {
         if (lcss_sheet_list[i]) css_stylesheet_destroy(lcss_sheet_list[i]);
     }
+    if (lcss_empty_import) { css_stylesheet_destroy(lcss_empty_import); lcss_empty_import = NULL; }
     wc_lcss_arena_reset();
     wc_lwapcaplet_reset();
     lcss_nsheets = 0;
@@ -109,6 +110,35 @@ static void g_lcss_build(void)
             e = css_stylesheet_append_data(sheet, (const uint8_t *)(css + off), (size_t)n);
         }
         if (e == CSS_OK || e == CSS_NEEDDATA) e = css_stylesheet_data_done(sheet);
+        if (e == CSS_IMPORTS_PENDING) {
+            /* @import rules stay out of libcss: the page parser fetches and
+             * registers the imported sheet separately. Register an empty
+             * child for each pending import so the parent sheet is valid. */
+            if (!lcss_empty_import) {
+                css_stylesheet_params ep;
+                memset(&ep, 0, sizeof ep);
+                ep.params_version = CSS_STYLESHEET_PARAMS_VERSION_1;
+                ep.level = CSS_LEVEL_3;
+                ep.charset = "UTF-8";
+                ep.url = "wc:empty.css";
+                ep.title = "wc-empty";
+                ep.resolve = lc_resolve;
+                if (css_stylesheet_create(&ep, &lcss_empty_import) != CSS_OK)
+                    lcss_empty_import = NULL;
+                else if (css_stylesheet_data_done(lcss_empty_import) != CSS_OK) {
+                    css_stylesheet_destroy(lcss_empty_import);
+                    lcss_empty_import = NULL;
+                }
+            }
+            if (lcss_empty_import) {
+                lwc_string *iu = NULL;
+                while (css_stylesheet_next_pending_import(sheet, &iu) == CSS_OK) {
+                    if (iu) { lwc_string_unref(iu); iu = NULL; }
+                    css_stylesheet_register_import(sheet, lcss_empty_import);
+                }
+                e = CSS_OK;
+            }
+        }
         if (e == CSS_OK &&
             css_select_ctx_append_sheet(lcss_ctx, sheet,
                 lcss_blk[i].ua ? CSS_ORIGIN_AUTHOR : CSS_ORIGIN_AUTHOR, NULL) == CSS_OK)

@@ -24,6 +24,7 @@ static css_computed_style *lcss_styles[LCSS_MAX_NODES];
 static css_select_results *lcss_res[LCSS_MAX_NODES];
 static uint8_t lcss_composed[LCSS_MAX_NODES];
 static css_stylesheet *lcss_sheet_list[LCSS_BLKS + 2];
+static css_stylesheet *lcss_empty_import;
 static int lcss_nsheets;
 static int lcss_ncache;
 

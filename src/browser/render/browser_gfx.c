@@ -1153,10 +1153,19 @@ static void g_css_parse(const char *css, int len, int order_base)
                     int rl = 0, q = 0;
                     if (n >= 4 && gf_ci_eq_n(s, "url(", 4)) {
                         q = 4;
-                        while (q < n && (s[q] == ' ' || s[q] == '"' || s[q] == '\'')) q++;
-                        while (q < n && s[q] != ')' && s[q] != ' ' && s[q] != '\t') {
-                            if (rl < BR_URL_MAX - 1) raw[rl++] = s[q];
-                            q++;
+                        while (q < n && (s[q] == ' ' || s[q] == '\t')) q++;
+                        if (q < n && (s[q] == '"' || s[q] == '\'')) {
+                            char quote = s[q++];
+                            while (q < n && s[q] != quote) {
+                                if (rl < BR_URL_MAX - 1) raw[rl++] = s[q];
+                                q++;
+                            }
+                            if (q < n) q++;
+                        } else {
+                            while (q < n && s[q] != ')' && s[q] != ' ' && s[q] != '\t') {
+                                if (rl < BR_URL_MAX - 1) raw[rl++] = s[q];
+                                q++;
+                            }
                         }
                         while (q < n && s[q] != ')') q++;
                         if (q < n) q++;

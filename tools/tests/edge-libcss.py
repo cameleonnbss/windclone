@@ -213,7 +213,7 @@ def main():
         pat = (r"browser: gfx modern .* grid=(\d+)/(\d+) media=(\d+)/(\d+) .* items=\d+ "
                r"h=(\d+) [^\n]*css=libcss sheets=([3-9]\d*) [^\n]*bgimg=([1-9]\d*)"
                r"[^\n]*gplace=(\d+) [^\n]*calc=(\d+) [^\n]*dense=(\d+)")
-        _, m = qd._settings_wait_after(log, mark, pat, 60)
+        mark, m = qd._settings_wait_after(log, mark, pat, 60)
         gm, gi, mm, mt, h, sheets, nbg, gpl, gcl, gdn = (
             int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
             int(m.group(5)), int(m.group(6)), int(m.group(7)),
@@ -222,7 +222,7 @@ def main():
         while (h < 400 or nbg != 4 or mm != 2 or mt != 4 or gm != 5 or gi != 15 or
                gpl != 5 or gcl != 3 or gdn != 1) and time.time() < deadline:
             time.sleep(1.0)
-            _, m = qd._settings_wait_after(log, mark, pat, 5)
+            mark, m = qd._settings_wait_after(log, mark, pat, 5)
             gm, gi, mm, mt, h, sheets, nbg, gpl, gcl, gdn = (
                 int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
                 int(m.group(5)), int(m.group(6)), int(m.group(7)),
