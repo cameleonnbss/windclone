@@ -1814,7 +1814,7 @@ def run(proc):
                 break
             flat = abs(cw[1] - cw[4]) <= 1 and abs(cw[0] - cw[3]) <= 2 and abs(cw[2] - cw[5]) <= 2
             try:
-                wait_for(r"wincraft: mob move cow", 45 if flat else 12, p2)
+                wait_for(r"wincraft: mob move cow", 60 if flat else 12, p2)
                 moved = True
                 break
             except RuntimeError:

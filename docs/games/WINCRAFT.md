@@ -2009,3 +2009,15 @@ libre, le curseur est visible et une aide s'affiche sous la visee
   (`wincraft: pointer released`), et un clic le recapture apres un
   rechargement de sauvegarde. Captures : `docs/screenshots/wincraft-61-inventaire-fleches.png`,
   `wincraft-62-monde.png`.
+
+## Correctif 0.1.776 : les mobs passifs marchent plus souvent
+
+Le premier essai complet du lot 0.1.773 sur l'ISO a donne 153 PASS et 1 FAIL :
+`a passive mob walks around after spawning (no 'wincraft: mob move cow' line)`.
+En cause, le minuteur de l'errance passive : chaque phase durait 150 a 405
+images (15 a 80 s sur l'hote lent, ou la simulation tourne a moitie vitesse)
+et un repos d'une phase sur quatre ; une vache fraichement apparue pouvait
+rester immobile plus longtemps que l'attente de l'essai. `update_mobs` choisit
+maintenant une phase de 60 a 187 images (1 a 3 s) et ne se repose qu'une fois
+sur huit ; le harnais attend 60 s par vache (trois essais). La vache marche
+donc en quelques secondes, ce qui rend aussi le jeu plus vivant.

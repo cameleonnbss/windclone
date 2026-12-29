@@ -3479,10 +3479,10 @@ static void update_mobs(fix dt)
         } else {
             /* passive wandering */
             if (m->ai_timer <= 0) {
-                uint32_t r = hash_u32((uint32_t)(timer_ticks() & 0xffff), (uint32_t)i, 99, world_seed);
-                m->ai_timer = 150 + (int)(r & 255);
+                uint32_t r = hash_u32((uint32_t)(timer_ticks() & 0x7fff), (uint32_t)i, 99, world_seed);
+                m->ai_timer = 60 + (int)(r & 127);     /* 1 to 3 s per phase */
                 m->tx = (int)((r >> 8) & 1023);
-                m->state = ((r >> 20) & 3) == 0 ? 0 : 1;
+                m->state = ((r >> 20) & 7) == 0 ? 0 : 1;  /* resting 1 time in 8 */
             } else m->ai_timer--;
             if (m->state) {
                 m->vx = fmul(qsin(m->tx), d->speed_q);
