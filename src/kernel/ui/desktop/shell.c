@@ -8764,7 +8764,9 @@ static void cmd_kerrtest(int argc, const char *const *argv)
         uint64_t total = 0;
         int short_write = 0;
         int64_t last = 0;
-        for (int i = 0; i < 300; i++) {
+        /* 4 MiB is the per-file tmpfs cap: 1200 * 4 KiB = 4.8 MiB makes the
+         * write clip or fail, so the short-write path is actually reached. */
+        for (int i = 0; i < 1200; i++) {
             last = vfs_write((int)fd, fill, sizeof fill);
             if (last <= 0) {
                 short_write = 1;
