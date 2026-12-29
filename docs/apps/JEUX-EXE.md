@@ -329,20 +329,72 @@ des points de vie pendant la course (sante 50 au ramassage dans le dernier
 run, il peut mourir apres le ramassage sans faire echouer le test) ; F12 sans
 nouveau record (aucune ligne `scores saved`).
 
-Limites : une seule carte (E1M1 de Freedoom1), pas d'armes/objets/
-ascenseurs, pas de textures animees, pas de chargement d'autres cartes ; les
-imps ne poursuivent que tout droit (pas de calcul de chemin, ils s'arretent
-aux murs, n'ouvrent pas les portes, ne se distinguent pas par angle, toujours
-de face) ; une seule boule de feu par imp, pas de zombieman ; les portes
-s'ouvrent avec Espace sans verification du special ni de la cle (le tag
-journalise est celui du linedef, 0 pour la porte du scenario), la feuille
-monte comme une porte de garage (hauteur de secteur 0..150, pas de plafond
-texture anime au-dessus de la feuille) ; le son est tronque a 0,9 s cote
-noyau, deux voix au plus sont mixees sur l'unique canal DMA du SB16 (mixage
-logiciel, pas deux canaux materiels), pas de boucle ni de volume ; le HUD est
-du texte GDI (pas de barre Doom) ; la souris est en mode capture cooperative
-(un clic n'importe ou dans la fenetre tire aussi) ; le chargeur donne toujours
-+10 munitions (max 200).
+## DoomWad.exe : soins, armures, fusil a pompe, sortie E1M1 -> E1M2 (lot 0.1.778)
+
+- **Soins et armures au sol** : les `THINGS` de Freedoom1 sont ramassables en
+  passant a moins de 24 unites : medikit type 2012 (+25 sante, max 100,
+  seulement si sante < 100), stimpack 2011 (+10), armure verte 2018 (armure =
+  100 si < 100), bonus d'armure 2015 (+1, max 200). Positions E1M1 : medikit
+  (32,480) et (464,1232), stimpack (-32,480), armure verte (516,712), bonus
+  d'armure (32,1440), (-16,1440), (-64,1440), etc. Journal :
+  `pe-doom: pickup medikit health=<h>`, `pickup stimpack health=<h>`,
+  `pickup armor armor=<r>`, `pickup armor bonus armor=<r>`. L'armure absorbe
+  1/3 des degats : une boule de feu (10) retire 3 armure et 7 sante tant
+  qu'il reste de l'armure (`pe-doom: hurt dmg=10 health=<h> armor=<r>`).
+  Ligne d'init : `pe-doom: pickups clips=<n> medikits=<n> stimpacks=<n>
+  armors=<n> shotguns=<n> shells=<n>` (en plus de l'ancienne
+  `pe-doom: pickups clips=3`).
+- **HUD** : `HEALTH <h>  ARMOR <r>  AMMO <a>  SHELLS <s>  SCORE <sc>  HI <hi>
+  PISTOL|SHOTGUN` ; journal a chaque changement : `pe-doom: hud health=<h>
+  armor=<r> ammo=<a> shells=<s> weapon=<pistol|shotgun> score=<sc> hi=<hi>`.
+- **Fusil a pompe** : `THINGS` 2001 (positions E1M1 : (816,624) juste apres
+  la porte du depart, (784,-552), (2288,-384)). Ramasse : `pe-doom: pickup
+  shotgun`. Touches **1** (pistolet) et **2** (fusil, seulement si possede,
+  sinon `pe-doom: weapon none`), journal `pe-doom: key 1|2 down|up` et
+  `pe-doom: weapon pistol|shotgun` ; bascule dans les deux sens. Le fusil
+  consomme 1 cartouche par tir et lance 7 plombs dans un eventail de +/-10
+  degres (8 degats par plomb, portee 600) : `pe-doom: fire shotgun
+  shells=<n>`, `pe-doom: fire empty` sans cartouche. Cartouches : boite 2049
+  (864,832) et (864,960) = +20, petits tas 2008 (416,864), (368,864) = +4,
+  max 50 (`pe-doom: pickup shells shells=<n>`). Le pistolet garde ses
+  munitions (type 2007, 25 degats). Le redemarrage apres mort remet armure 0,
+  cartouches 0, pistolet, fusil non possede, objets et imps d'origine.
+- **Sortie de niveau reelle** : la ligne 407 de E1M1 (special 11, S1 Exit,
+  milieu (-400,1296)) s'active avec Espace a moins de 80 unites (comme une
+  porte) ; les lignes 52/124 (W1) se declenchent en marchant a moins de 24
+  unites. Journal : `pe-doom: exit E1M1 -> E1M2`, puis chargement du map
+  suivant du WAD (`load_level` generique : cherche `<MAP>` puis ses 10 lumps
+  THINGS/LINEDEFS/... dans le repertoire) : `pe-doom: level E1M2
+  verts=2231 lines=2290 sectors=380 start=608,48,270`, `level E1M2 textures
+  real=<n> fallback=<n>`, `level E1M2 flats real=<n> fallback=<n>`,
+  `level E1M2 ready imps=42 clips=12 doors=31` ; le joueur est teleporte au
+  depart de E1M2, le titre devient `DOOM - E1M2`, et sante, armure,
+  munitions, cartouches, arme, score et record sont conserves. E1M1 -> E1M2
+  -> E1M3 ... ; si le map suivant manque ou ne tient pas dans les buffers :
+  `pe-doom: exit <MAP> -> none` / `pe-doom: exit failed -> none`.
+
+Le scenario ouvre les portes du chemin par Espace (la porte 48 vers l'armure
+verte, la porte 34 vers le couloir ouest, la porte 64 avant le couloir de
+sortie), ramasse le medikit (32,480) apres le premier degat, le fusil en
+passant la porte principale, la boite de cartouches (864,832), l'armure verte
+(516,712) et un bonus d'armure (32,1440), tire un coup de fusil, puis declenche
+le switch de sortie line 407 : `exit E1M1 -> E1M2`, chargement E1M2, capture
+`captures/pe-doom-08.png` (`DOOM - E1M2`), F12. Le HUD et les lignes `hurt`
+sont au nouveau format (`hud health=<h> armor=<r> ammo=<a> shells=<s>
+weapon=<p> score=<s> hi=<hi>`, `hurt dmg=10 health=<h> armor=<r>`).
+
+Limites : seuls les imps (type 3001) sont des monstres (les autres types de
+`THINGS` sont ignores) ; les pickups se ramassent sans ligne de vue ; pas
+d'ascenseurs ni de plateformes ni de textures animees ; les portes s'ouvrent
+avec Espace sans verification du special ni de la cle, la feuille monte comme
+une porte de garage (hauteur de secteur) ; E1M2 -> E1M3 charge aussi le map
+suivant (meme code) mais seul E1M1 -> E1M2 est exerce par le scenario ; un map
+trop grand pour les buffers fixes (`MAX_TEX` 192, `MAX_FLAT` 96, `MAX_PICK`
+256) est refuse (`exit failed -> none`) ; le son est tronque a 0,9 s cote
+noyau, deux voix au plus sont mixees sur l'unique canal DMA du SB16, pas de
+boucle ni de volume ; le HUD est du texte GDI ; la souris est en mode capture
+cooperative (un clic n'importe ou dans la fenetre tire aussi) ; chargeur +10
+(max 200), cartouches +20 (boite) ou +4 (tas), max 50.
 
 ## Tetris.exe en detail (lot 0.1.732, scores et reprise 0.1.733)
 
@@ -489,7 +541,60 @@ Limites : un seul jeu (Klondike, tirage 1 carte), pas de glisser-deposer
 (clic puis clic), pas de son ; le pointeur est un pointeur virtuel interne au
 jeu, pas le curseur du bureau ; une seule sauvegarde (`D:/solitaire.sav`,
 ecrasee a chaque nouvelle donne) ; la sauvegarde ne contient pas le pointeur
-ni la selection en cours (reinitialises a la reprise).
+ni la selection en cours (reinitialises a la reprise) ; annulation limitee a
+64 coups en RAM (perdue a la reprise ou a une nouvelle donne), pas de retablir
+(redo).
+
+## Setup.exe, installateur .exe Windows (lot 0.1.778)
+
+`Setup.exe` est un vrai PE32+ GUI (`tests/pe/setup.c`, fenetre GDI
+`Setup - Tetris` 460x230) qui installe Tetris comme le fait `winget` cote
+natif, mais uniquement avec les appels Win32 :
+
+1. **copie** : lit `/apps/Tetris.exe` sur le support de demarrage
+   (`CreateFileA`/`ReadFile`) et l'ecrit dans **`/Program Files/tetris.exe`**
+   (`CreateFileA`/`WriteFile`/`FlushFileBuffers`), puis le relit pour verifier
+   la taille et la signature `MZ`. Le chemin Windows `C:/Program Files/...`
+   est un alias de `/bin/...` (Program Files dans l'Explorateur) ;
+   `win32_normalize_path()` le traduit ; le fichier vit donc dans le store
+   systeme (`C:`), a l'emplacement ou l'Explorateur montre « Program Files ».
+2. **entree de desinstallation** : ecrit (ou remplace) la ligne
+   `tetris 1.0 bin/tetris.exe` dans `/var/lib/winget/installed.db`, le format
+   que lit `winget` (`wcpkg_db_load/save`), en gardant les autres paquets ; et
+   retire toute ligne `app=tetris` / `app=tetris.exe` de `/uninstalled.ini`
+   pour que le panneau Applications et le menu Demarrer reaffichent l'appli.
+   Journal : `pe-setup: uninstall entry tetris 1.0 file=bin/tetris.exe`.
+3. **raccourci bureau** : ecrit `/Bureau/Tetris.lnk`, un petit fichier texte
+   contenant le chemin de la cible (`/bin/tetris.exe`). Le bureau analyse
+   `/Bureau` (`desktop_scan_bureau`) et l'icone apparait a chaud
+   (`win32.c` appelle `desktop_files_changed()` quand un fichier est cree dans
+   `/Bureau`) ; `desktop_open_file()` sait ouvrir un `.lnk` : il lit la cible
+   et lance `perun <cible>` (ou ouvre le dossier/fichier vise). Journal :
+   `pe-setup: shortcut /Bureau/Tetris.lnk -> /bin/tetris.exe`.
+4. **journal et fenetre** : `pe-setup: start`, `pe-setup: window 460x230`,
+   `pe-setup: copy /apps/Tetris.exe -> /Program Files/tetris.exe bytes=<n>`,
+   `pe-setup: installed tetris 1.0`, `pe-setup: OK setup`, `pe-setup: exit`,
+   `pe: exit=0` ; en cas d'echec `pe-setup: FAIL <etape> err=<n>` et code 1.
+   La fenetre se ferme sur Entree/Echap, sur la croix ou seule apres 8 s.
+
+L'appli apparait comme installee partout : `winget list` affiche
+`tetris  1.0`, Parametres > Applications liste `tetris.exe` avec sa taille et
+son bouton Uninstall (`settings: app tetris.exe size=<n> system=0`), le menu
+Demarrer la liste, et `winget uninstall tetris` supprime vraiment
+`/bin/tetris.exe` et la ligne de `installed.db` (`winget: uninstalled tetris
+1.0`). `FlushFileBuffers` sauvegarde le store sur le disque de donnees
+(`disk_save()` dans `win32.c`) : l'appli installee, sa ligne de
+desinstallation et son raccourci survivent au redemarrage. Apres une
+reinstallation, le scenario les retrouve au second demarrage
+(`winget list` -> `tetris  1.0`, `ls /Bureau` -> `Tetris.lnk`).
+
+Limites : `Setup.exe` installe toujours Tetris 1.0 depuis `/apps/Tetris.exe`
+(pas d'argument pour choisir l'appli) ; la fenetre n'a pas de barre de
+progression ni de bouton Annuler ; `winget uninstall tetris` n'efface pas le
+raccourci `/Bureau/Tetris.lnk` (il reste sur le bureau et ne trouve plus sa
+cible) ; la desinstallation par le panneau Applications marque seulement
+l'appli (`app=tetris.exe` dans `/uninstalled.ini`) ; sur une ISO bootee sans
+disque de donnees, le store reste en RAM (perdu a l'extinction).
 
 ## Scores, sauvegardes et son sur disque (lots 0.1.733 et 0.1.740)
 
@@ -510,6 +615,18 @@ ni la selection en cours (reinitialises a la reprise).
   VFS FAT reecrit le fichier a la fermeture.
 - **`tetris.sav`** : 232 octets, magie `WCT1`, a la racine de `D:`
   (`D:/tetris.sav`, repli `E:`, `F:`, `/tmp/tetris.sav`).
+- **Annulation Solitaire (0.1.778)** : la touche `U` (DIK 0x16) annule le
+  dernier coup. Avant chaque coup reel (pioche, recyclage, carte vers une
+  fondation ou une colonne, y compris les retours de carte face visible), le
+  jeu empile l'image WCS1 de 360 octets de la position (64 niveaux en RAM).
+  `U` depile, restaure exactement pioche, defausse, fondations, colonnes et
+  drapeaux face visible, le score et le nombre de coups d'avant le coup,
+  efface la selection, reecrit `D:/solitaire.sav`, puis journalise
+  `pe-sol: undo score=<s> moves=<m> stock=<n> waste=<n>` apres la ligne
+  `pe-sol: save ...` ; pile vide : `pe-sol: undo none`. Journal des touches :
+  `pe-sol: key U down|up`. La pile n'est pas sauvegardee : elle est vide
+  apres une reprise de partie ou une nouvelle donne. Le meilleur score
+  (`scores.ini`) n'est pas abaisse par une annulation.
 - **`solitaire.sav` (0.1.740)** : 360 octets, magie `WCS1`, a la racine de `D:`
   (`D:/solitaire.sav`, repli `E:`, `F:`, `/tmp/solitaire.sav`) : partie en
   cours (pioche, defausse, fondations, colonnes, score, coups), relue au
@@ -535,8 +652,10 @@ ni la selection en cours (reinitialises a la reprise).
   premier QEMU, garde le meme chemin pour les deux demarrages et verifie a la
   fin, cote hote, que les octets `solitaire=8`, `tetris=`, `doom=100`, `WCT1`
   et `WCS1` sont bien presents dans l'image (`SECOND-BOOT OK`). Captures :
-  `pe-doom-01.png` a `pe-doom-07.png`, `pe-tetris-01.png`, `pe-tetris-02.png`,
-  `pe-sol-01.png`, `pe-sol-02.png`, `pe-sol-04.png`.
+  `pe-doom-01.png` a `pe-doom-08.png` (08 = E1M2 apres la sortie),
+  `pe-tetris-01.png`, `pe-tetris-02.png`, `pe-sol-01.png`, `pe-sol-02.png`,
+  `pe-sol-04.png`, `pe-setup-01.png` (fenetre Setup + `winget list`) et
+  `pe-setup-02.png` (Parametres > Applications avec `tetris.exe`).
 - **CI (0.1.740)** : le workflow `.github/workflows/build.yml` a un job `jeux`
   (`ubuntu-24.04`) qui installe la meme chaine d'outils que les autres jobs,
   construit l'ISO (`make -j"$(nproc)" windclone.iso`), lance `python3 -u
@@ -569,18 +688,20 @@ ni la selection en cours (reinitialises a la reprise).
   `EnumObjects`/`GetObjectInfo` sans callback ; les codes E0 PS/2 (fleches,
   Inser, Suppr, Debut, Fin, Page haut/bas) sont rapportes par DirectInput,
   seuls le clavier et la souris systeme restent uniques.
-- `DoomWad.exe` : une seule carte (E1M1 de Freedoom1), textures et flats sans
-  animation, pas d'armes/ascenseurs ; seuls les imps existent (pas de
+- `DoomWad.exe` : E1M1 -> E1M2 -> E1M3 ... (maps Freedoom1), textures et
+  flats sans animation, pas d'ascenseurs ; seuls les imps existent (pas de
   zombieman ni d'autre monstre) ; ils poursuivent tout droit (pas de calcul de
   chemin, arret aux murs, n'ouvrent pas les portes) et sont toujours dessines
   de face ; un cadavre par imp (sprite fixe, pas d'animation de mort) ; les
-  portes s'ouvrent sur Espace sans verification du special ni de la cle
-  (special de linedef ignore), la feuille monte de 0 a 150 unites comme une
-  porte de garage (pas de plafond de secteur texture anime au-dessus) ; le
-  son est tronque (0,9 s, deux voix mixees au plus sur l'unique canal DMA du
-  SB16, pas de boucle ni de volume) ; sauvegarde limitee au meilleur score ;
-  le HUD est du texte GDI ; un clic n'importe ou dans la fenetre tire aussi ;
-  le chargeur donne toujours +10 munitions (max 200).
+  portes s'ouvrent sur Espace sans verification du special ni de la cle, la
+  feuille monte de 0 a 150 unites comme une porte de garage (pas de plafond de
+  secteur texture anime au-dessus) ; le son est tronque (0,9 s, deux voix
+  mixees au plus sur l'unique canal DMA du SB16, pas de boucle ni de volume) ;
+  sauvegarde limitee au meilleur score ; le HUD est du texte GDI ; un clic
+  n'importe ou dans la fenetre tire aussi ; le chargeur donne toujours +10
+  munitions (max 200) ; cartouches max 50 (+20 par boite, +4 par tas) ;
+  medikit/stimpack/armure seulement si la reserve n'est pas pleine ; E1M2 ->
+  E1M3 n'est pas exerce par le scenario.
 - `Tetris.exe` : un seul mode de jeu, pas de niveau ni de pause, pas de son ;
   la suite de pieces est deterministe (graine fixe) ; une seule sauvegarde
   (`D:/tetris.sav`, ecrasee a chaque sortie/partie) et pas de sauvegarde en
@@ -590,7 +711,8 @@ ni la selection en cours (reinitialises a la reprise).
   glisser-deposer (clic puis clic), pas de son ; le pointeur est un pointeur
   virtuel interne au jeu, pas le curseur du bureau ; une seule sauvegarde
   (`D:/solitaire.sav`, ecrasee a chaque nouvelle donne) qui ne contient pas
-  le pointeur ni la selection en cours.
+  le pointeur, la selection en cours ni la pile d'annulation (64 coups au
+  plus, en RAM, vide a la reprise ou a une nouvelle donne ; pas de redo).
 - Disques et son : `scores.ini` n'a pas de verrou (un seul jeu ecrit a la
   fois), la taille est lue jusqu'a 512 octets, les cles inconnues sont
   conservees ; sans disque FAT les jeux retombent sur `/tmp` (RAM, perdu au

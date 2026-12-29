@@ -2492,8 +2492,8 @@ static int desktop_file_icon(const char *name, int is_dir)
     if (!strcmp(e, "pdf") || !strcmp(e, "rtf") || !strcmp(e, "doc")) return WC_ICON_FILE_DOC;
     /* zip */
     if (!strcmp(e, "zip") || !strcmp(e, "tar") || !strcmp(e, "gz")) return WC_ICON_FILE_ZIP;
-    /* exe */
-    if (!strcmp(e, "exe")) return WC_ICON_FILE_EXE;
+    /* exe, and .lnk shortcuts (v0.1.778: an installer's desktop shortcut) */
+    if (!strcmp(e, "exe") || !strcmp(e, "lnk")) return WC_ICON_FILE_EXE;
     return WC_ICON_FILE_GENERIC;
 }
 
@@ -15167,7 +15167,72 @@ void desktop_open_file(const char *path)
     serial_write("wm: assoc file ");
     serial_write(path);
     serial_write("\n");
-    if (strcmp(ext, "bat") == 0) {
+    if (strcmp(ext, "lnk") == 0) {
+        /* v0.1.778: a desktop shortcut is a small text file holding the path
+         * of the program it starts (one line, e.g. /bin/tetris.exe). */
+        char target[128];
+        int tn = 0;
+        int64_t fd = vfs_open(path);
+        if (fd >= 0) {
+            char raw[128];
+            int64_t got = vfs_read(fd, raw, sizeof raw - 1);
+            vfs_close((int)fd);
+            int i = 0;
+            if (got > 0) {
+                raw[got] = '\0';
+                while (i < (int)got && (raw[i] == ' ' || raw[i] == '\t')) i++;
+                while (i < (int)got && raw[i] != '\r' && raw[i] != '\n' && raw[i] != '\0' && tn < 126) {
+                    char c = raw[i++];
+                    if (c == '\\') c = '/';
+                    target[tn++] = c;
+                }
+            }
+        }
+        while (tn > 0 && (target[tn - 1] == ' ' || target[tn - 1] == '\t')) tn--;
+        target[tn] = '\0';
+        if (tn == 0) {
+            serial_write("wm: assoc lnk bad ");
+            serial_write(path);
+            serial_write("\n");
+        } else {
+            /* Drop a C: drive prefix: the store is the VFS root. */
+            const char *t = target;
+            if (t[1] == ':' && (t[0] == 'C' || t[0] == 'c')) t += 2;
+            char full[140];
+            int fn = 0;
+            if (t[0] != '/' && fn < 139) full[fn++] = '/';
+            for (int i = 0; t[i] && fn < 139; i++) full[fn++] = t[i];
+            full[fn] = '\0';
+            serial_write("wm: assoc lnk ");
+            serial_write(full);
+            serial_write("\n");
+            int fl = fn;
+            if (fl > 4 && full[fl - 4] == '.' &&
+                (full[fl - 3] == 'e' || full[fl - 3] == 'E') &&
+                (full[fl - 2] == 'x' || full[fl - 2] == 'X') &&
+                (full[fl - 1] == 'e' || full[fl - 1] == 'E')) {
+                char line[160];
+                int ln = 0;
+                const char *pre = "perun ";
+                for (int i = 0; pre[i] && ln < 150; i++) line[ln++] = pre[i];
+                for (int i = 0; full[i] && ln < 158; i++) line[ln++] = full[i];
+                line[ln] = '\0';
+                serial_write("wm: shortcut run ");
+                serial_write(full);
+                serial_write("\n");
+                shell_exec_line(line);
+            } else if (vfs_isdir(full) == 1) {
+                explorer_open_at(full);
+                wins[WIN_EXPLORER].open = 1; wins[WIN_EXPLORER].min = 0; raise_window(WIN_EXPLORER);
+            } else if (vfs_exists(full)) {
+                desktop_open_file(full);
+            } else {
+                serial_write("wm: shortcut missing ");
+                serial_write(full);
+                serial_write("\n");
+            }
+        }
+    } else if (strcmp(ext, "bat") == 0) {
         serial_write("wm: assoc bat shell ");
         serial_write(path);
         serial_write("\n");

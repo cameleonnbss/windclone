@@ -17,8 +17,10 @@
  *   - keyboard through DirectInput8 (GUID_SysKeyboard): Left/Right move a
  *     column cursor over the piles (stock, waste, foundation 1..4,
  *     tableau 1..7), Enter/Space acts on the cursor pile exactly like a
- *     click (draw / select / move), D draws from the stock, N starts a new
- *     deal, F12 quits;
+ *     click (draw / select / move), D draws from the stock, U undoes the
+ *     last move (the snapshot taken before it returns every card, the score
+ *     and the move count to exactly where they were), N starts a new deal,
+ *     F12 quits;
  *   - score: +10 per card moved to a foundation, +5 per card moved onto a
  *     tableau, +5 when a face-down tableau card is flipped face up, -1 per
  *     stock draw (never below 0). The best score is kept in the disk file
@@ -43,7 +45,7 @@
  *   pe-sol: scores loaded solitaire=<n>
  *   pe-sol: deal seed=12345 stock=24 waste=0 foundations=0
  *   pe-sol: OK solitaire                       (after the first frame)
- *   pe-sol: key LEFT|RIGHT|ENTER|SPACE|D|N|F12 down|up
+ *   pe-sol: key LEFT|RIGHT|ENTER|SPACE|D|U|N|F12 down|up
  *   pe-sol: mouse dx=<dx> dy=<dy> vx=<vx> vy=<vy>
  *   pe-sol: click x=<x> y=<y>                  (virtual pointer, client coords)
  *   pe-sol: select waste | select tableau<N> | select none
@@ -58,6 +60,8 @@
  *   pe-sol: save file <path>                   (save path read or first written)
  *   pe-sol: save score=<s> moves=<m> stock=<n> waste=<n>
  *   pe-sol: resume score=<s> moves=<m> stock=<n> waste=<n>
+ *   pe-sol: undo score=<s> moves=<m> stock=<n> waste=<n>  (after save)
+ *   pe-sol: undo none                          (empty undo stack)
  *   pe-sol: save fail
  *   pe-sol: exit score=<s> moves=<m>
  *   pe-sol: FAIL <what>                        (on any error, exit code 1)
@@ -447,6 +451,11 @@ static const char *const SAVE_CAND[] = {
 static int g_save_idx = -1;      /* candidate holding the save (read/written) */
 static int g_save_logged = -1;   /* candidate already announced by save file */
 
+/* Undo stack: WCS1 snapshots taken before each move (RAM only). */
+#define UNDO_MAX 64
+static unsigned char g_undo[UNDO_MAX][SAVE_LEN];
+static int g_undo_n;
+
 static unsigned char save_card(struct card c)
 {
     return (unsigned char)((c.up ? 0x80 : 0) | ((c.suit & 3) << 4) |
@@ -614,6 +623,7 @@ static int load_game(void)
         g_moves = (int)get_u32(b + SAVE_OFF_MOVES);
         g_sel_kind = 0;
         g_cursor = 0;
+        g_undo_n = 0;
         g_save_idx = c;
         g_save_logged = c;
         say("pe-sol: save file ");
@@ -675,6 +685,69 @@ static void save_game(void)
     say("pe-sol: save fail\r\n");
 }
 
+/* --- undo stack (v0.1.778) ----------------------------------------------
+ * Before each state-changing move (draw, recycle, move to foundation or
+ * tableau) the 360-byte WCS1 image of the position is pushed here. U pops
+ * the last snapshot and restores it exactly: cards, face-up flags, score and
+ * moves go back to their values before the move. The stack lives in RAM only
+ * (cleared by a new deal and by a resume from disk). */
+static void snap_push(void)
+{
+    if (g_undo_n >= UNDO_MAX) {
+        for (int i = 0; i + 1 < UNDO_MAX; i++)
+            memcpy(g_undo[i], g_undo[i + 1], SAVE_LEN);
+        g_undo_n = UNDO_MAX - 1;
+    }
+    save_build(g_undo[g_undo_n]);
+    g_undo_n++;
+}
+
+static void snap_restore(const unsigned char *b)
+{
+    g_nstock = b[8];
+    g_nwaste = b[9];
+    for (int f = 0; f < 4; f++)
+        g_nfound[f] = b[10 + f];
+    for (int p = 0; p < 7; p++)
+        g_ntab[p] = b[14 + p];
+    for (int i = 0; i < g_nstock; i++)
+        g_stock[i] = load_card(b[SAVE_OFF_CARDS + i]);
+    for (int i = 0; i < g_nwaste; i++)
+        g_waste[i] = load_card(b[SAVE_OFF_CARDS + 52 + i]);
+    for (int f = 0; f < 4; f++)
+        for (int i = 0; i < g_nfound[f]; i++)
+            g_found[f][i] = load_card(b[SAVE_OFF_FOUND + f * 13 + i]);
+    for (int p = 0; p < 7; p++)
+        for (int i = 0; i < g_ntab[p]; i++)
+            g_tab[p][i] = load_card(b[SAVE_OFF_TAB + p * 24 + i]);
+    g_score = (int)get_u32(b + SAVE_OFF_SCORE);
+    g_moves = (int)get_u32(b + SAVE_OFF_MOVES);
+    g_sel_kind = 0;
+    g_sel_count = 0;
+    g_sel_index = 0;
+    g_sel_pile = 0;
+}
+
+static void do_undo(void)
+{
+    if (g_undo_n <= 0) {
+        say("pe-sol: undo none\r\n");
+        return;
+    }
+    g_undo_n--;
+    snap_restore(g_undo[g_undo_n]);
+    save_game();
+    say("pe-sol: undo score=");
+    say_dec(g_score);
+    say(" moves=");
+    say_dec(g_moves);
+    say(" stock=");
+    say_dec(g_nstock);
+    say(" waste=");
+    say_dec(g_nwaste);
+    say("\r\n");
+}
+
 /* --- deal (fixed-seed LCG, seed 12345) ---------------------------------- */
 static void deal_game(void)
 {
@@ -703,6 +776,7 @@ static void deal_game(void)
     g_moves = 0;
     g_sel_kind = 0;
     g_cursor = 0;
+    g_undo_n = 0;
     int d = 0;
     for (int p = 0; p < 7; p++) {
         g_ntab[p] = 0;
@@ -1051,6 +1125,7 @@ static void do_move_found(int f)
 {
     struct card c = sel_first();
     int fk, fi;
+    snap_push();
     if (g_sel_kind == 1) {
         fk = 1;
         fi = 0;
@@ -1076,6 +1151,7 @@ static void do_move_tab(int to)
 {
     int count = g_sel_count;
     int fk, fi;
+    snap_push();
     if (g_sel_kind == 1) {
         fk = 1;
         fi = 0;
@@ -1102,6 +1178,9 @@ static void do_move_tab(int to)
 
 static void do_draw(void)
 {
+    if (g_nstock == 0 && g_nwaste == 0)
+        return;
+    snap_push();
     if (g_nstock == 0) {
         if (g_nwaste == 0)
             return;
@@ -1313,7 +1392,7 @@ struct mouse_state { long x, y, z; unsigned char btn[4]; };
 static struct { const char *name; int dik; int down; } g_keys[] = {
     { "LEFT", 0xCB, 0 }, { "RIGHT", 0xCD, 0 }, { "ENTER", 0x1C, 0 },
     { "SPACE", 0x39, 0 }, { "D", 0x20, 0 }, { "N", 0x31, 0 },
-    { "F12", 0x58, 0 },
+    { "F12", 0x58, 0 }, { "U", 0x16, 0 },
 };
 #define NKEYS ((int)(sizeof g_keys / sizeof g_keys[0]))
 
@@ -1330,6 +1409,7 @@ static void key_fire(int k)
         break;
     case 5: deal_game(); break;                          /* N */
     case 6: g_quit = 1; break;                           /* F12 */
+    case 7: do_undo(); break;                            /* U */
     }
 }
 
