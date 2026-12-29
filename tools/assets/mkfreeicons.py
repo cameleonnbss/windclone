@@ -10,8 +10,6 @@ frames into the kernel tables named by ICONS.md.
 Sets and rights (full text in resources/icons/NOTICE.md):
   win11-theme  - yeyushengfan258/Win11-icon-theme, GPL-3.0 (COPYING, AUTHORS)
   fluentui     - microsoft/fluentui-system-icons, MIT (LICENSE)
-  freedoom     - freedoom/freedoom.github.io favicon, BSD-3-Clause (COPYING.md)
-  tetris       - FreeSVG.org #119569, CC0 1.0 (public domain)
 
 Run: PYTHONPATH=/path/to/pillow:/path/to/resvg-py python3 tools/assets/mkfreeicons.py
 Requires Pillow and resvg-py (resvg_py).
@@ -31,13 +29,11 @@ SIZES = (16, 24, 32, 48, 64, 256)
 # set -> [(output name, source file in sources/)]
 ICONS = {
     "win11-theme": [
+        ("doom", "doom.svg"),
         ("wincraft", "wincraft.svg"),
     ],
     "fluentui": [
         ("tetris", "tetris.svg"),
-    ],
-    "freedoom": [
-        ("doom", "favicon.png"),
     ],
 }
 

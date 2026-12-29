@@ -203,7 +203,7 @@ Voir `docs/games/DOOM.md`.
 | Données de jeu (`resources/games/freedoom1.wad`, 28 Mo, phases 1) | Projet Freedoom 0.13.0, https://freedoom.github.io | BSD modifiée (licence du projet Freedoom ; voir https://github.com/freedoom/freedoom/blob/master/COPYING.adoc) |
 | Portage WindClone (`src/kernel/ui/games/doom_wc.c` : clavier, trame, temps ; `src/kernel/ui/games/doom_libc.c` : stdio sur l'initrd, malloc sur le tas noyau, printf série) | Équipe WindClone, écrit pour ce dépôt | MIT |
 | Intégration au bureau (`src/kernel/ui/desktop/desktop.c`, `src/kernel/ui/desktop/startmenu.c`, `src/kernel/ui/desktop/shell.c` : fenêtre, icône, menu Démarrer, commande `doom`) | Équipe WindClone | MIT |
-| Icône d'application (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel du site Freedoom (`freedoom.github.io/favicon.png`, projet Freedoom), convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` ; aucune ressource ni artwork de id Software | BSD-3-Clause (`resources/icons/free/freedoom/COPYING.md`) |
+| Icône d'application (`WC_ICON_DOOM_APP`) | Logo DOOM de Win11-icon-theme (yeyushengfan258), `src/apps/scalable/doom.svg` (commit `af5b3d6d289ddefb675cf8214a9fa25d5bb2236a`, 2025-03-14), source dans `resources/icons/free/win11-theme/sources/doom.svg`, convertie en ICO multi-tailles par `tools/assets/mkfreeicons.py` puis en tableau noyau par `tools/assets/mkicons.py` ; aucune ressource ni artwork de id Software | GPL-3.0 (Win11-icon-theme ; `COPYING` dans `resources/icons/free/win11-theme/`) |
 | Test de bout en bout (`tools/tests/doom-test.py`) | Équipe WindClone | MIT |
 
 Obligation GPL-2.0 : le binaire WindClone qui contient le moteur DOOM est
@@ -234,9 +234,8 @@ Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` 
 | Icône | Source | Licence |
 | --- | --- | --- |
 | Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`, `WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` : calculator, notepad, edge, photos, store, calendar, terminal, settings, explorer, paint, snippingtool, camera, solitaire, people, yourphone, tasks | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
-| WinCraft (`WC_ICON_WINCRAFT_APP`) | Recréation libre Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` (manette, `input-gamepad.svg`) | GPL-3.0 ; source SVG et `COPYING` dans le dossier |
+| WinCraft (`WC_ICON_WINCRAFT_APP`), DOOM (`WC_ICON_DOOM_APP`) | Recréations libres Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` : manette `input-gamepad.svg` et logo DOOM `src/apps/scalable/doom.svg` (commit `af5b3d6d`, 2025-03-14) | GPL-3.0 ; sources SVG et `COPYING` dans le dossier |
 | Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons couleur (Microsoft), `resources/icons/free/fluentui/` (pièce de puzzle, `ic_fluent_puzzle_piece_48_color.svg`) | MIT (copyright 2020 Microsoft Corporation) |
-| DOOM (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel de Freedoom (`freedoom.github.io`), `resources/icons/free/freedoom/` | BSD-3-Clause (projet Freedoom) |
 
 Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
 (zone de notification, boutons de fenêtre, chevrons, flèches, menu Démarrer),
@@ -263,7 +262,7 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface), `DejaVuSansMono.ttf`, `JetBrainsMono-Regular.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1, licence DejaVu, EULA Microsoft — fichiers de licence à côté des polices |
-| `resources/icons/` | `windows/` (49 ICO du pack Windows), `free/` (4 icônes libres : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT ; BSD-3-Clause) |
+| `resources/icons/` | `windows/` (49 ICO du pack Windows), `free/` (3 icônes libres : Win11-icon-theme, Fluent UI System Icons) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Les atlas de glyphes et les tableaux d'icônes du noyau sont générés depuis ces

@@ -15,9 +15,8 @@ chevrons, flèches, menu Démarrer), pas des icônes d'application ou de jeu.
 | Source | Dossier | Licence | Crédit |
 | --- | --- | --- | --- |
 | Pack HaydenReeve/WindowsIcons (49 ICO) | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Recréations Win11-icon-theme (yeyushengfan258) : WinCraft | `resources/icons/free/win11-theme/` (ICO, `sources/*.svg`, `COPYING` GPL-3.0, `AUTHORS`) | GPL-3.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Recréations Win11-icon-theme (yeyushengfan258) : WinCraft, DOOM | `resources/icons/free/win11-theme/` (ICO, `sources/*.svg` dont `doom.svg`, `COPYING` GPL-3.0, `AUTHORS`) | GPL-3.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Fluent UI System Icons couleur (Microsoft) : Tetris | `resources/icons/free/fluentui/` (ICO, `sources/*.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Favicon officiel du site Freedoom : DOOM | `resources/icons/free/freedoom/` (ICO, `sources/favicon.png`, `COPYING.md` BSD-3-Clause) | BSD-3-Clause, projet Freedoom | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 
 Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub) sont
 committés à côté des ICO. `tools/assets/mkfreeicons.py` reconstruit chaque ICO
@@ -38,7 +37,7 @@ multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 | `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Phone Link) |
 | `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Microsoft To Do) |
 | `WC_ICON_WINCRAFT_APP` | Glyphe Segoe Fluent `U+E7FC` | `resources/icons/free/win11-theme/wincraft.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (jeu original, pas d'icône officielle ; manette, source `input-gamepad.svg`) |
-| `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/freedoom/doom.ico` (favicon officiel Freedoom, BSD-3-Clause) | Remplacée ; tête du marine de Freedoom, aucune ressource id Software |
+| `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/win11-theme/doom.ico` (Win11-icon-theme, GPL-3.0) | Remplacée par le logo DOOM de Win11-icon-theme (source `src/apps/scalable/doom.svg`, commit `af5b3d6d`, 2025-03-14) ; aucune ressource id Software |
 | `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Puzzle Piece, MIT) | Remplacée (jeu original, pas d'icône officielle ; source `ic_fluent_puzzle_piece_48_color.svg`) |
 | `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/windows/applications/solitaire.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Solitaire) |
 | `WC_ICON_NOTEPAD` | `resources/icons/windows/applications/notepad.ico` | Inchangée | Vraie icône Windows déjà utilisée (Bloc-notes, WordPad) |

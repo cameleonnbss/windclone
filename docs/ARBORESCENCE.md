@@ -91,7 +91,7 @@ leurs licences et les crédits dans `docs/CREDITS.md`.
 | Dossier | Contenu |
 | --- | --- |
 | `resources/fonts/` | Polices libres et licences : Selawik (interface), DejaVu Sans Mono, JetBrains Mono, Minecraft-Font, Segoe Fluent Icons (EULA). |
-| `resources/icons/` | Icônes ICO : pack Windows (`windows/`), icônes libres d'applications et de jeux (`free/` : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` (origine et droits). |
+| `resources/icons/` | Icônes ICO : pack Windows (`windows/`), icônes libres d'applications et de jeux (`free/` : Win11-icon-theme, Fluent UI System Icons) et `NOTICE.md` (origine et droits). |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1), copié dans l'initrd sous `/games/freedoom1.wad`, et sources libres de WinCraft (`wincraft/` : textures CC0, sons, polices) avec leurs fichiers de licence et `NOTICE.md`. |
 | `resources/freeware/` | Programmes libres réels exécutés sous la couche Win32 (`fzf.exe`, `jq.exe`, `snake.exe`, etc.) et leurs licences. |
 

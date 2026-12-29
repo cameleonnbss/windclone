@@ -53,18 +53,21 @@ application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).
 
-### Win11-icon-theme - WinCraft (`resources/icons/free/win11-theme/`)
+### Win11-icon-theme - WinCraft and DOOM (`resources/icons/free/win11-theme/`)
 
-One free recreation of a Windows 11 style icon from
-https://github.com/yeyushengfan258/Win11-icon-theme (commit
-a5b460a407da143b32f19a503d7fcebb3edf2371), released under GPL-3.0: the
-licence is copied in the folder as `COPYING` and the project AUTHORS file as
-`AUTHORS` (it credits yaru-icon-theme, https://github.com/ubuntu/yaru, among
-its sources). The original SVG file is committed in `sources/`:
+Two free recreations of Windows 11 style icons from
+https://github.com/yeyushengfan258/Win11-icon-theme, released under GPL-3.0:
+the licence is copied in the folder as `COPYING` and the project AUTHORS file
+as `AUTHORS` (it credits yaru-icon-theme, https://github.com/ubuntu/yaru,
+among its sources). The original SVG files are committed in `sources/`:
 
 | ICO | Original SVG (path in the theme repository) | Icon drawn |
 |---|---|---|
 | `wincraft.ico` | `alternative/devices/scalable/input-gamepad.svg` | Gamepad for WinCraft (`WC_ICON_WINCRAFT_APP`) |
+| `doom.ico` | `src/apps/scalable/doom.svg` (commit `af5b3d6d289ddefb675cf8214a9fa25d5bb2236a`, 2025-03-14) | DOOM logo for the free DOOM port (`WC_ICON_DOOM_APP`) |
+
+The DOOM icon is the theme's free recreation of the game logo. No id Software
+resource or artwork is used.
 
 ### Fluent UI System Icons - Tetris (`resources/icons/free/fluentui/`)
 
@@ -77,16 +80,6 @@ committed in `sources/`:
 | ICO | Original SVG (path in the Fluent repository) | Icon drawn |
 |---|---|---|
 | `tetris.ico` | `assets/Puzzle Piece/SVG/ic_fluent_puzzle_piece_48_color.svg` | Puzzle Piece (`WC_ICON_TETRIS_APP`) |
-
-### Freedoom - DOOM icon (`resources/icons/free/freedoom/`)
-
-`doom.ico` (drawn by `WC_ICON_DOOM_APP`) is the Freedoom marine face, taken
-from the official Freedoom website favicon:
-https://github.com/freedoom/freedoom.github.io (`favicon.png`, commit
-19366ab56fdb2b7aafe16f9886078d1a0a180eff). It is original Freedoom artwork
-(copyright 2001-2027 the Freedoom project contributors), released under the
-modified 3-clause BSD licence; `COPYING.md` from the Freedoom repository is
-copied in the folder. No id Software resource or artwork is used.
 
 ## Rights
 
