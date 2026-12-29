@@ -4,6 +4,21 @@ Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
 and keyboard input (the monitor sequence of `tools/qemu/qemu-desktop.py`). They are
 not mock-ups.
 
+The 0.1.762 icon audit set (`tools/shots/icons-shots.py`, ISO 0.1.762, same
+icons and rendering as 0.1.765) verifies every replaced application and game
+icon on screen, in the taskbar, the Start menu and Explorer:
+
+| File | Scenario |
+|---|---|
+| `icones-bureau.png` | Desktop: the 10 replaced application and game icons plus the Windows pack icons |
+| `icones-menu-demarrer.png` | Start menu pinned view: Calculator, Explorer, Settings, Paint and the other pinned tiles |
+| `icones-menu-recherche-doom.png` | Start menu search `doom`: DOOM result at 16 px with its icon |
+| `icones-menu-applis.png` | Start menu all-apps view (60 of 106 rows): every replaced app and game with its 16 px icon |
+| `icones-explorateur.png` | Explorer: toolbar, quick-access, folder and file icons at 20 px |
+| `icones-barre-taches-1.png` | Taskbar with Paint, Snipping Tool, Camera, Contacts and Phone open (native 24 px icons) |
+| `icones-barre-taches-2.png` | Taskbar with To Do, WinCraft, DOOM, Tetris and Solitaire open (native 24 px icons) |
+| `icones-zoom.png` | Nearest-neighbour zoom of real crops of the 10 replaced icons: desktop 44 px (3x), taskbar 24 px (4x), Start menu 16 px (6x) |
+
 The 0.1.478 set (notification area, Windows 11 layout, scenario `traywin11`,
 captured on the tray branch before the 0.1.478 release):
 
