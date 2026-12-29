@@ -468,7 +468,12 @@ New Unix tools added by the Unix base:
   `/pattern` forward, `?pattern` backward, `n`/`N` next/previous match,
   `:N` go to line, `:n`/`:p` next/previous file, `:q`, `h`. Rendering uses
   the terminal's form-feed clear and one row per line; the last row is the
-  status (file, line/total, percent) or the search/command prompt. Size comes
+  status (file, line/total, percent) or the search/command prompt. Since
+  0.1.745 blank body rows carry one space and the status row ends with a
+  newline, so the terminal commits all rows and the status sits at the bottom
+  of the window (the QEMU capture test checks its pixels); before that the
+  terminal dropped empty rows and never committed the unterminated status,
+  which appeared just under the text. Size comes
   from `COLUMNS`/`LINES` (default 62x17, the shell terminal's grid).
   `cmd | less` at a prompt cannot read keys (this system has no `/dev/tty` and
   the pipe is the content), so with no file name and piped stdin it copies the
@@ -590,7 +595,7 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 243 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 244 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
@@ -599,7 +604,7 @@ New Unix tools added by the Unix base:
   save, regex search, visual mode, registers, undo levels, `:e`, `:%s`,
   `:set`, redo, macros (with an arrow key, nested `@`), block visual mode
   (`d`/`c`/`y`/`p`/`I`/`A`), full-line regex on a 9000-byte line, a 3 MiB
-  file with 70000 lines). The QEMU scenario
+  file with 70000 lines, and a less status line terminated by a newline). The QEMU scenario
   `textkeys` (wrapper `tests/textkeys-e2e.py`, 0.1.740) types with the
   emulated 8042 keyboard directly in the desktop terminal, without a script
   or pipe: it creates `/tmp/keyv` with `echo` (no `touch` since 0.1.743),

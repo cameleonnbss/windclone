@@ -331,6 +331,8 @@ if [ "$st" = 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL l
 check_has less_show_lines "$out" "a01"
 check_has less_show_lines4 "$out" "a04"
 check_has less_show_status "$out" "l12 1/12"
+lastbyte=$(tail -c 1 "$TMP/o" | od -An -tu1 | tr -d ' ')
+if [ "$lastbyte" = 10 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_status_newline: last=$lastbyte"; fi
 
 # page down with space
 printf ' q' | env COLUMNS=20 LINES=5 "$LESS" -N "$TMP/l12" > "$TMP/o" 2>"$TMP/err"

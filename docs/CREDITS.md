@@ -953,6 +953,15 @@ encodage des touches speciales dans le flux de macro, `p`/`I`/`A` en mode
 visuel par blocs) et les cas ajoutes a `tests/host/text_tests.sh` sont
 evolues pour ce depot (MIT).
 
+## Base Unix : ligne de statut de less visible en bas (0.1.745)
+
+Aucun code tiers nouveau. `src/user/less.c` remplit les lignes vides du
+corps d'un espace (le terminal ignore une ligne vide) et termine la ligne de
+statut par un saut de ligne (le terminal ne valide une ligne que sur `\n`),
+`tests/host/text_tests.sh` verifie ce saut de ligne et
+`tests/textkeys-e2e.py` decode la capture PNG de la fenetre less pour
+verifier que la ligne de statut est dessinee en bas (code du depot, MIT).
+
 ## Lot navigateur fidelite de rendu 0.1.742
 
 - **Silkscreen** (Jason Kottke, <https://kottke.org/plus/type/silkscreen/>),

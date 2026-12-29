@@ -383,6 +383,7 @@ static void render(void)
     out_putc('\f');
     int ln = top_line, sg = top_seg;
     for (int r = 0; r < body_rows; r++) {
+        int before = olen;
         if (ln < nlines) {
             render_row(ln, sg);
             int segs = line_segs(ln);
@@ -393,9 +394,19 @@ static void render(void)
                 sg = 0;
             }
         }
+        /* A blank row needs one space to be a row: the terminal only commits
+         * a line when it is non-empty, so empty newlines were dropped and the
+         * status jumped up under the last text line instead of staying at the
+         * bottom of the window. */
+        if (olen == before)
+            out_putc(' ');
         out_putc('\n');
     }
     render_status();
+    /* End the status row with a newline: the terminal commits a row only on
+     * '\n' (or wrap), so without it the bottom row stayed pending and never
+     * reached the window. */
+    out_putc('\n');
     out_flush();
 }
 
