@@ -1876,9 +1876,14 @@ def main():
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
         time.sleep(0.55)
-        for wx, wy, ww in ((600, 728, "through door 48 back east"),
-                           (652, 832, "toward door 34"), (652, 904, "toward door 34"),
-                           (590, 1024, "in front of door 34")):
+        # Route from the WAD map: south of the north room, door 34 (two leaves
+        # at (528,960..1088)/(560,960..1088)) crossed westwards at y ~ 996, the
+        # west corridor down to the south corridor.
+        for wx, wy, ww in ((564, 716, "through door 48 back east"),
+                           (612, 796, "south of the north room"),
+                           (676, 860, "south of the north room"),
+                           (620, 932, "toward door 34"),
+                           (590, 1010, "in front of door 34")):
             doom_run(wx, wy, ww)
         zs = len(log_text())
         mon.qmp.key_event("spc", True)
@@ -1888,9 +1893,12 @@ def main():
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
         time.sleep(0.55)
-        for wx, wy, ww in ((500, 1088, "through door 34"), (468, 1232, "the medikit spot"),
-                           (364, 1256, "west corridor"), (196, 1480, "west corridor"),
-                           (60, 1480, "near the armor bonus")):
+        for wx, wy, ww in ((500, 996, "through door 34"), (460, 996, "west corridor"),
+                           (364, 996, "west corridor"), (268, 996, "west corridor"),
+                           (228, 1084, "west wall"), (228, 1180, "west wall"),
+                           (228, 1276, "west wall"), (228, 1372, "south west wall"),
+                           (228, 1468, "south west wall"), (140, 1508, "south corridor"),
+                           (44, 1508, "near the armor bonus")):
             doom_run(wx, wy, ww)
         doom_fetch_run(32, 1440, r"pe-doom: pickup armor bonus armor=", pmark,
                        "the armor bonus at (32,1440)")
@@ -1902,7 +1910,11 @@ def main():
                              % bonus_armor)
         # 8. Door 64 (midpoints (-224,1400)/(-224,1392)) then the E1M1 exit
         # switch line 407 (special 11 S1 at (-400,1296)).
-        doom_run(-204, 1416, "in front of door 64")
+        for wx, wy, ww in ((44, 1508, "back from the armor bonus"),
+                           (-52, 1508, "south corridor"), (-148, 1508, "south corridor"),
+                           (-228, 1460, "toward door 64")):
+            doom_run(wx, wy, ww)
+        doom_run(-228, 1436, "in front of door 64", stop=6.0)
         zs = len(log_text())
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: key SPACE down", start=zs, timeout=10.0, what="SPACE at door 64")
@@ -1911,9 +1923,9 @@ def main():
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
         time.sleep(0.55)
-        doom_run(-224, 1380, "through door 64")
-        doom_run(-332, 1312, "exit corridor")
-        p = doom_run(-356, 1304, "in front of the exit switch", stop=10.0)
+        doom_run(-228, 1364, "through door 64")
+        doom_run(-316, 1340, "exit corridor")
+        p = doom_run(-356, 1308, "in front of the exit switch", stop=10.0)
         if math.hypot(-400 - p[0], 1296 - p[1]) > 80:
             raise SystemExit("test-pe-seh: DoomWad player is not within range of "
                              "the exit switch (pos %s)" % (p,))
