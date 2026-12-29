@@ -542,7 +542,7 @@ def run(proc):
         four neighbours (the 3x3 flat dry patch chosen for the spawn). A
         candidate is kept only when no fall, splash, drown, burn or death
         line follows the teleport for 3.5 s."""
-        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|in lava|inventory lost"
         cands = []
         ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
         if ms:
@@ -571,7 +571,7 @@ def run(proc):
     def tp_safe(cand, dwell=2.0):
         """One /tp candidate: True when the teleport lands and no fall,
         water, drown, fire or death line follows for dwell seconds."""
-        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|in lava|inventory lost"
         p0 = len(log_text())
         m.type_text("/tp %s\n" % cand)
         try:
@@ -1211,7 +1211,7 @@ def run(proc):
         first air cell above a solid floor at the player's level or above.
         The spot is kept when the cow lands at the player's level (+-1) and
         no fall, splash, drown, burn or death line follows the teleport."""
-        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|in lava|inventory lost"
         ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
         sx, sy, sz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
         offs = ((4, 4), (4, -4), (-4, 4), (-4, -4), (5, 1), (1, 5), (-5, -1), (-1, -5), (0, 0))
@@ -1281,8 +1281,20 @@ def run(proc):
                 return got
         # last resort: the ground around the spawn cell is full (ISO 0.1.777:
         # the spruce door found no free cell even after the hop): teleport to
-        # a clean dry spot away from it and sweep from there.
-        for cand in ("45 31 71", "42 33 73"):
+        # a clean dry spot away from it (clean_spot: dry surface, away from
+        # the spawn ring and from the water and lava poured there) and sweep
+        # from there. The old fixed candidates are kept as a second choice,
+        # expressed from the last spawn line so a window slide does not make
+        # them point elsewhere.
+        if clean_spot():
+            m.move_rel(0, -19)
+            got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
+            if got:
+                back_home()
+                return got
+        ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
+        hx, hy, hz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
+        for cand in ("%d %d %d" % (hx + 3, hy, hz + 6), "%d %d %d" % (hx, hy + 2, hz + 8)):
             p0 = len(log_text())
             m.type_text("/tp %s\n" % cand)
             try:
@@ -1292,7 +1304,7 @@ def run(proc):
             t0 = time.time()
             while time.time() - t0 < 1.5:
                 time.sleep(0.1)
-            if re.search(r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost",
+            if re.search(r"hurt fall|entered water|drowning|hurt drown|hurt fire|in lava|inventory lost",
                          log_text()[p0:]):
                 continue
             reaim()
