@@ -515,6 +515,23 @@ def run(proc):
                 return
         fail("no /tp candidate put the player on dry ground at the spawn")
 
+    def tp_safe(cand, dwell=2.0):
+        """One /tp candidate: True when the teleport lands and no fall,
+        water, drown, fire or death line follows for dwell seconds."""
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
+        p0 = len(log_text())
+        m.type_text("/tp %s\n" % cand)
+        try:
+            wait_for(r"wincraft: cheat tp %s\b" % cand.replace(" ", ","), 10, p0)
+        except RuntimeError:
+            return False
+        t0 = time.time()
+        while time.time() - t0 < dwell:
+            time.sleep(0.1)
+            if re.search(bad, log_text()[p0:]):
+                return False
+        return True
+
     def drag(p1, p2):
         # the button goes down on a frame at p1, the cursor moves, a frame
         # passes at p2, then the button goes up: all in game time
@@ -1210,13 +1227,42 @@ def run(proc):
     # buckets: a filled bucket pours a source, the empty one takes it back
     for tok, liq, name, filled in (("water_bucket", "water", "Seau d'eau", "Seau d'eau"),
                                    ("lava_bucket", "lava", "Seau de lave", "Seau de lave")):
-        fresh_spot()
-        m.move_rel(300, 0)
-        reaim()
+        # The water test on the spawn cell leaves flowing water cells in the
+        # head-level cells around it (a flowing cell never dries here), and a
+        # filled bucket stops its ray at any liquid cell: the spawn ring is a
+        # closed well where the lava can no longer pour. The lava test starts
+        # from a dry corner of the spawn 3x3 patch (the flat dry square that
+        # tp_home checks), the water test stays on the spawn cell.
+        corners = []
+        if liq == "lava":
+            ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
+            if ms:
+                hx, hy, hz = [int(v) for v in ms[-1]]
+                corners = ["%d %d %d" % (hx + dx, hy, hz + dz)
+                           for dx, dz in ((1, 1), (-1, -1), (1, -1), (-1, 1))]
+            if not corners:
+                fail("the lava test needs a dry corner around the spawn")
+                continue
+        else:
+            fresh_spot()
+            m.move_rel(300, 0)
+            reaim()
         if not give_select(tok, name, 1):
             fail("/give %s then hotbar slot 9" % tok)
             continue
-        got = place_at(r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq, verbose=True)
+        rx = r"wincraft: bucket placed %s at \d+,\d+,\d+" % liq
+        if liq == "water":
+            got = place_at(rx, verbose=True)
+        else:
+            got = None
+            for cand in corners:
+                if not tp_safe(cand):
+                    continue
+                m.move_rel(300, 0)
+                reaim()
+                got = place_at(rx, verbose=True)
+                if got:
+                    break
         if got:
             print("PASS: a %s pours a %s source (%s)" % (name, liq, got))
             wait_frames(1)
