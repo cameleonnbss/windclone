@@ -1660,10 +1660,10 @@ def main():
 
         print("[7b] perun /apps/DoomWad.exe (lot 9 : fusil a pompe, 1/2, cartouches, armure, medikit, sortie E1M1 -> E1M2)")
         flush_shell()
-        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
         time.sleep(0.3)
         mark = len(log_text())
-        mon.type_text("perun /apps/DoomWad.exe\n")
+        mon.type_text("perun /apps/DoomWad.exe --test-invulnerable\n")
         require(r"pe-doom: start", start=mark, timeout=40.0,
                 what="DoomWad started for the lot 9 run")
         require(r"pe-doom: wad /games/freedoom1\.wad size=28795076 lumps=3163", start=mark,

@@ -69,6 +69,17 @@ int WINAPI WinMainCRTStartup(void);
 /* One absolute pointer keeps a .reloc directory in the image. */
 void *doom_reloc_anchor = (void *)&WinMainCRTStartup;
 
+static int has_flag(const char *s, const char *f)
+{
+    for (const char *p = s; p && *p; p++) {
+        const char *a = p, *b = f;
+        while (*a && *b && *a == *b) { a++; b++; }
+        if (!*b)
+            return 1;
+    }
+    return 0;
+}
+
 /* --- tiny stdlib replacements ----------------------------------------- */
 void *memset(void *d, int c, size_t n)
 {
@@ -632,6 +643,9 @@ static void build_shpal(void)
 
 /* --- shared game state -------------------------------------------------- */
 static int g_health = 100;
+/* Test-only flag: --test-invulnerable floors health at 20 so a scripted
+ * run never dies. Never set by default; the rest of the game is normal. */
+static int g_test_invulnerable;
 static int g_armor;             /* green armor + armor bonuses, 0..200 */
 static int g_ammo = 50;         /* pistol bullets, 0..200 */
 static int g_shells;            /* shotgun shells, 0..50 */
@@ -2720,6 +2734,8 @@ static void update(float dt)
             g_health -= 10 - absorb;
             if (g_health < 0)
                 g_health = 0;
+            if (g_test_invulnerable && g_health < 20)
+                g_health = 20;
             say("pe-doom: hurt dmg=10 health=");
             say_dec(g_health);
             say(" armor=");
@@ -2945,6 +2961,10 @@ int WINAPI WinMainCRTStartup(void)
 {
     g_out = GetStdHandle(STD_OUTPUT_HANDLE);
     say("pe-doom: start\r\n");
+    if (GetCommandLineA() && has_flag(GetCommandLineA(), "--test-invulnerable")) {
+        g_test_invulnerable = 1;
+        say("pe-doom: test-invulnerable\r\n");
+    }
 
     HANDLE h = CreateFileA("C:/games/freedoom1.wad", GENERIC_READ, 0, 0,
                            OPEN_EXISTING, 0, 0);
