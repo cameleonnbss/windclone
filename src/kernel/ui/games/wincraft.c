@@ -1497,6 +1497,7 @@ static int need_recenter;
  * Resuming from pause, respawning and closing a container capture it again. */
 static int pointer_locked;
 static int pointer_swallow_left;   /* the click that captures the mouse does nothing else */
+static int cursor_lock;            /* dedicated cursor of the container screens (0.1.778) */
 static void pointer_capture(void)
 {
     if (pointer_locked) return;
@@ -3640,7 +3641,13 @@ void wincraft_open(void)
 }
 
 int wincraft_active(void) { return active; }
-int wincraft_captures_mouse(void) { return active && g_focused && g_state == WC_SC_PLAY && !cheat_open && pointer_locked; }
+int wincraft_captures_mouse(void)
+{
+    if (!active || !g_focused || cheat_open) return 0;
+    if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE)
+        return 1;                      /* cursor lock of the slot screens (0.1.778) */
+    return g_state == WC_SC_PLAY && pointer_locked;
+}
 int wincraft_take_quit(void) { int q = g_quit; g_quit = 0; return q; }
 int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS); }
 
@@ -4609,6 +4616,20 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         return 1;
     }
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+        /* dedicated cursor lock: the pointer belongs to the game in the slot
+         * screens (desktop cursor hidden, wincraft_captures_mouse() true,
+         * WinCraft draws its own arrow) and it stays inside the window */
+        if (!cursor_lock) { cursor_lock = 1; wincraft_log("cursor lock on"); }
+        {
+            int cmx = mx, cmy = my;
+            if (cmx < wx) cmx = wx; else if (cmx > wx + ww - 1) cmx = wx + ww - 1;
+            if (cmy < wy) cmy = wy; else if (cmy > wy + wh - 1) cmy = wy + wh - 1;
+            if (cmx != mx || cmy != my) {
+                mouse_warp(cmx, cmy);
+                mx = cmx; my = cmy;
+                wcui_set_mouse(mx - wx, my - wy);
+            }
+        }
         if (wc_csi == 1 && (int)timer_ticks() - wc_csi_tick > 3) { container_close(); return 0; }
         if (wc_csi == 2 && (int)timer_ticks() - wc_csi_tick > 3) wc_csi = 0;
         if (layout_logged != g_state) {
@@ -4628,6 +4649,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         wcui_mouse_frame(mx - wx, my - wy, left, right);
         return 0;
     }
+    if (cursor_lock) { cursor_lock = 0; wincraft_log("cursor lock off"); }
     layout_logged = 0;                  /* log the layout again on the next open */
     if (g_state != WC_SC_PLAY) {
         return 0;

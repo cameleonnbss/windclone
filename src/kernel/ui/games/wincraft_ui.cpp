@@ -1005,6 +1005,31 @@ void wcui_set_mouse(int mx, int my) { g_mx = mx; g_my = my; }
 int  wcui_screen(void) { return g_screen; }
 void wcui_set_screen(int s) { if (s != g_screen) g_kb = -1; g_screen = s; }
 
+/* Dedicated cursor of the container screens (0.1.778): the pointer belongs to
+ * the game there (wincraft_captures_mouse() is true, the desktop draws no
+ * cursor) and WinCraft paints this arrow at the pointer position, confined to
+ * the client area. White arrow with a black outline. */
+static void wcui_draw_cursor(int x, int y, int w, int h)
+{
+    static const char *const arrow[14] = {
+        "W.......", "WW......", "W#W.....", "W##W....", "W###W...",
+        "W####W..", "W#####W.", "W######W", "W#######", "W####W..",
+        "W#W#W...", "WW.W#W..", "W...W#W.", ".....WW.",
+    };
+    int cx = g_mx, cy = g_my;
+    if (cx < 0) cx = 0;
+    if (cx > w - 9) cx = w - 9;
+    if (cy < 0) cy = 0;
+    if (cy > h - 15) cy = h - 15;
+    uint32_t black = gfx_rgb(0x00, 0x00, 0x00), white = gfx_rgb(0xFF, 0xFF, 0xFF);
+    for (int row = 0; row < 14; row++)
+        for (int col = 0; arrow[row][col]; col++) {
+            char c = arrow[row][col];
+            if (c == '#') gfx_fill(x + cx + col, y + cy + row, 1, 1, black);
+            else if (c == 'W') gfx_fill(x + cx + col, y + cy + row, 1, 1, white);
+        }
+}
+
 void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hunger, int night)
 {
     (void)health; (void)hunger; (void)night;
@@ -1025,6 +1050,9 @@ void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hu
     default: break;
     }
     g_mx = lmx; g_my = lmy;
+    if (screen == WC_SC_INV || screen == WC_SC_CRAFT || screen == WC_SC_CHEST ||
+        screen == WC_SC_FURNACE)
+        wcui_draw_cursor(x, y, w, h);
 }
 
 /* HUD is drawn by the C renderer after the 3D frame; this helper paints the
