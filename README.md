@@ -10,9 +10,20 @@
 
 **A Unix/POSIX-style hobby operating system for x86_64 with a Windows 11-inspired desktop and Windows applications on top.**
 
-[![Status: Beta](https://img.shields.io/badge/status-beta%20%C2%B7%200.1.781-b91c1c?style=flat-square&labelColor=0d1117)](#project-status)
-[![Release](https://img.shields.io/github/v/release/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/releases)
+[![Build](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/build.yml)
+[![Distro](https://github.com/cameleonnbss/windclone/actions/workflows/distro.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/distro.yml)
+[![Jeux](https://github.com/cameleonnbss/windclone/actions/workflows/jeux.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/jeux.yml)
+[![Release](https://github.com/cameleonnbss/windclone/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/cameleonnbss/windclone/actions/workflows/release.yml)
+[![Release version](https://img.shields.io/github/v/release/cameleonnbss/windclone?style=flat-square&labelColor=0d1117&color=b91c1c)](https://github.com/cameleonnbss/windclone/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0d1117?style=flat-square&labelColor=b91c1c)](LICENSE)
+
+[![C](https://img.shields.io/badge/C-kernel%20%26%20userland-b91c1c?style=flat-square&labelColor=0d1117&logo=c&logoColor=white)](https://github.com/cameleonnbss/windclone/tree/main/src)
+[![C++](https://img.shields.io/badge/C%2B%2B-explorer%20%26%20kernel%20components-b91c1c?style=flat-square&labelColor=0d1117&logo=cplusplus&logoColor=white)](https://github.com/cameleonnbss/windclone/tree/main/src)
+[![Rust](https://img.shields.io/badge/Rust-text%20%26%20CSS%20rules-b91c1c?style=flat-square&labelColor=0d1117&logo=rust&logoColor=white)](https://github.com/cameleonnbss/windclone/tree/main/src)
+[![Assembly](https://img.shields.io/badge/x86__64-assembly-b91c1c?style=flat-square&labelColor=0d1117)](https://github.com/cameleonnbss/windclone/tree/main/src)
+[![HTML/CSS/JS](https://img.shields.io/badge/HTML%2FCSS%2FJS-Gumbo%20%C2%B7%20libcss%20%C2%B7%20Duktape-b91c1c?style=flat-square&labelColor=0d1117&logo=html5&logoColor=white)](docs/browser/BROWSER.md)
+[![Java](https://img.shields.io/badge/Java-JVM%20%26%20JARs-c9a227?style=flat-square&labelColor=0d1117&logo=openjdk&logoColor=white)](https://github.com/cameleonnbss/windclone/blob/main/src/user/jvm.cpp)
+[![Python / MicroPython](https://img.shields.io/badge/Python%20%2F%20MicroPython-tools%20%26%20runtime-c9a227?style=flat-square&labelColor=0d1117&logo=python&logoColor=white)](#tests)
 
 **English** · [Français](README.fr.md)
 
