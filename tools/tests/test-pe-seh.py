@@ -1337,13 +1337,17 @@ def main():
             time.sleep(0.25)
         vals = [int(d) for d in re.findall(
             r"pe-doom: imp x=-?\d+ y=-?\d+ d=(\d+)", log_text()[mark:])]
-        k = len(vals) - 1
-        while k > 0 and vals[k - 1] > vals[k]:
+        # The imp walks straight at the player until it is adjacent (d = 30):
+        # stop at the first arrival, then keep the descent that leads to it
+        # (once adjacent the imp circles, so the samples bounce 30, 52, 30).
+        first = next((i for i, v in enumerate(vals) if v <= 40), None)
+        k = first if first is not None else len(vals) - 1
+        while k > 0 and vals[k - 1] >= vals[k] - 10:
             k -= 1
-        run = vals[k:]
-        if not vals or vals[-1] > 40 or len(run) < 8 or run[0] < run[-1] + 200:
+        run = vals[k:first + 1] if first is not None else []
+        if first is None or len(run) < 8 or run[0] < run[-1] + 200:
             raise SystemExit("test-pe-seh: DoomWad imp did not chase the player "
-                             "(d %s)" % vals[-8:])
+                             "(d %s)" % vals[-10:])
         print("  ok  an imp chased the player: nearest imp distance %d -> %d "
               "(%d samples)" % (run[0], run[-1], len(run)))
         require(r"pe-doom: imp fire", start=mark, timeout=10.0,
