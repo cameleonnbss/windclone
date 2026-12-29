@@ -1520,6 +1520,7 @@ def run(proc):
         m.type_text("/tp %s %s %s\n" % tuple(drop_cell))
         check(r"wincraft: picked up %s count=1 at " % drop_item,
               "after the reload the block item on the ground goes back to the inventory", 10, p2)
+        tp_home()                  # back on the spawn cell, as after the reload
 
     # ---- options from the pause menu, F11 fullscreen -------------------
     pos = len(log_text())
@@ -1544,13 +1545,20 @@ def run(proc):
 
     # ---- creative mode: G, flight, infinite blocks, no damage ----------
     pos = len(log_text())
+    # the keyboard crafting test used the planks up and a broken block now
+    # gives its item on the ground: ask for 3 dirt for the creative test
+    m.type_text("/give dirt 3\n")
+    check(r"wincraft: cheat give \d+ 3\b", "three dirt given for the creative test", 8, pos)
+    time.sleep(0.25)
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory opened", 6, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
-    # the keyboard crafting test used the planks up: take the 3 dirt left in
-    # storage slot 0 from the first broken block instead
-    lc(*g["storage"][0])
+    kd = key_nav(lambda kind, idx, name, n: kind == "inv" and name == "Terre" and n >= 1)
+    if kd is None:
+        fail("keyboard cursor reaches the given dirt stack")
+    else:
+        key_act(" ")                                # pick the dirt on the cursor
     m.qmp.chord("2")
     check(r"wincraft: hotbar slot Terre", "dirt moved to hotbar slot 2 with key 2", 2, pos)
     lc(*g["storage"][10])   # park whatever stack was swapped out
@@ -1724,17 +1732,30 @@ def run(proc):
     m.type_text("/mob cow 3\n")
     try:
         mc = wait_for(r"wincraft: mob spawn cow dist=3 x=(-?\d+) y=(-?\d+) z=(-?\d+) px=(-?\d+) py=(-?\d+) pz=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 8, p0)
-        # /mob puts the cow along the player's yaw: only the pitch needs aiming
-        # (mouse sensitivity 5: one mouse pixel is one unit of yaw or pitch)
-        mx_, my_, mz_, pcx, pcy, pcz, yaw0, pitch0 = [int(v) for v in mc.groups()]
-        ddx = (mx_ + 0.5) - (pcx + 0.5); ddz = (mz_ + 0.5) - (pcz + 0.5)
-        ddy = (my_ + 0.45) - (pcy + 1.62)
-        tyaw = int(round(math.atan2(ddx, -ddz) * 1024 / (2 * math.pi))) & 1023
-        dyaw = (tyaw - yaw0 + 512) & 1023
-        if dyaw > 512: dyaw -= 1024
-        tpitch = int(round(math.atan2(ddy, math.hypot(ddx, ddz)) * 1024 / (2 * math.pi)))
-        m.move_rel(dyaw, -(tpitch - pitch0))
-        time.sleep(0.5)
+        cow = [int(v) for v in mc.groups()[:3]]
+
+        def view():
+            """Current player cell and view from the V log line."""
+            pv = len(log_text())
+            m.type_text("v")
+            mv = wait_for(r"wincraft: view x=(-?\d+) y=(-?\d+) z=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 4, pv)
+            return tuple(int(v) for v in mv.groups())
+
+        # aim the view at the centre of the cow's body (0.7 block above its
+        # feet); the mouse move is checked after each step with the V log line
+        for _ in range(6):
+            vx, vy, vz, yaw_v, pitch_v = view()
+            ddx = (cow[0] + 0.5) - (vx + 0.5); ddz = (cow[2] + 0.5) - (vz + 0.5)
+            ddy = (cow[1] + 0.7) - (vy + 1.62)
+            tyaw = int(round(math.atan2(ddx, -ddz) * 1024 / (2 * math.pi)))
+            dyaw = (tyaw - yaw_v + 512) & 1023
+            if dyaw > 512: dyaw -= 1024
+            tpitch = int(round(math.atan2(ddy, math.hypot(ddx, ddz)) * 1024 / (2 * math.pi)))
+            dp = tpitch - pitch_v
+            if abs(dyaw) <= 10 and abs(dp) <= 10:
+                break
+            m.move_rel(max(-60, min(60, dyaw)), max(-60, min(60, -dp)))
+            time.sleep(0.35)
         hits = 0
         killed = False
         for _ in range(6):

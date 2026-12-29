@@ -1888,6 +1888,7 @@ static void recentre_window(int ax, int az)
     light_rebuild_all();
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     view_valid = 0;
 }
 
@@ -2165,7 +2166,6 @@ static int load_world(void)
     on_ground = 0; fall_peak = py; pvx = pvy = pvz = 0; creative = 0; fly_was_up = 0;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
-    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     view_valid = 0;
     serial_write("wincraft: loaded " SAVE_PATH " edits=");
     serial_write_dec((uint64_t)edit_count);
@@ -3585,7 +3585,6 @@ static void start_solo(void)
     was_night = is_night_now;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
-    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     spawn_timer = 50;
     view_valid = 0;
     last_frame_tick = timer_ticks();
@@ -4029,6 +4028,9 @@ void wincraft_key(int ch)
             wcui_select_slot(ch - '1');
         } else if (ch == 'q' || ch == 'Q') {
             drop_selected();
+        } else if (ch == 'v' || ch == 'V') {
+            /* V: log the current view (position, yaw, pitch) for the harness */
+            log_view("wincraft: view");
         } else if (ch == '/' || ch == 't' || ch == 'T') {
             cheat_open = 1; cheat_len = 0; cheat_buf[0] = 0;
             if (ch == '/') cheat_buf[cheat_len++] = '/';
