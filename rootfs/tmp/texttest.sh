@@ -133,6 +133,23 @@ check vi_search_append "$(cat /tmp/ttl | tr '\n' ',')" "one,three!,"
 printf ':q\n' | vi /tmp/ttl > /tmp/ttlo
 check vi_q "$(cat /tmp/ttl | tr '\n' ',')" "one,three!,"
 
+# 0.1.734 vi: regex search, visual, undo levels, :%s
+printf 'alpha\nbeta\ngamma\n' > /tmp/ttv1
+printf '/^g.*a$\nA!\e:wq\n' | vi /tmp/ttv1 > /tmp/ttvo
+check vi_regex "$(cat /tmp/ttv1 | tr '\n' ',')" "alpha,beta,gamma!,"
+
+printf 'hello world\n' > /tmp/ttv2
+printf ':%%s/hello/hi/\n:wq\n' | vi /tmp/ttv2 > /tmp/ttvo
+check vi_subst "$(cat /tmp/ttv2)" "hi world"
+
+printf 'a\nb\nc\n' > /tmp/ttv3
+printf 'dddduu:wq\n' | vi /tmp/ttv3 > /tmp/ttvo
+check vi_undo_levels "$(cat /tmp/ttv3 | tr '\n' ',')" "a,b,c,"
+
+printf 'one\ntwo\nthree\n' > /tmp/ttv4
+printf 'Vjd:wq\n' | vi /tmp/ttv4 > /tmp/ttvo
+check vi_visual "$(cat /tmp/ttv4)" "three"
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else

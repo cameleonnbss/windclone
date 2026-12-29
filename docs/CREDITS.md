@@ -892,3 +892,11 @@ Aucun code tiers nouveau. `src/user/vi.c` et les cas vi ajoutes a
 `tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits pour ce
 depot (MIT) : editeur modal (modes insertion et commande, enregistrement,
 annulation, recherche) qui reutilise le decodeur de touches `src/user/tui.h`.
+
+## Base Unix : vi etendu (0.1.734)
+
+Aucun code tiers nouveau. `src/user/vi.c` (recherche par expression reguliere
+via `src/user/uregex.h` deja credite, mode visuel, registres nommes,
+annulation a 8 niveaux, `:e`, `:%s`) et les cas ajoutes a
+`tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits pour ce
+depot (MIT).

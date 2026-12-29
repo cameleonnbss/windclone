@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host functional tests for sed, grep and awk (0.1.595).
+# Host functional tests for sed, grep, awk, less and vi (0.1.734).
 # Usage: tests/host/text_tests.sh [build-dir]
 # The three binaries are compiled for the host with -DWC_HOST against the
 # POSIX syscall shim tests/host/wc_host.c and launcher tests/host/sh_host.c.
@@ -523,6 +523,102 @@ vi_out=$(tr -d '\014' < "$TMP/vo")
 vi_file "$TMP/vro" "ro," vi_readonly_unchanged
 check_has vi_readonly_msg "$vi_out" "cannot write"
 chmod 644 "$TMP/vro"
+
+# ---- vi 0.1.734: regex search, visual mode, registers, undo levels, :e, :%s ----
+printf 'alpha\nbeta\ngamma\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/^g.*a$\nA!\033:wq\n'
+vi_file "$TMP/v1" "alpha,beta,gamma!," vi_regex_anchor
+
+printf 'alpha\nbeta\ngamma\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/b[a-z]\+a\nA!\033:wq\n'
+vi_file "$TMP/v1" "alpha,beta!,gamma," vi_regex_class
+
+printf 'alpha\nbeta\ngamma\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/beta\|gamma\nA!\033:wq\n'
+vi_file "$TMP/v1" "alpha,beta!,gamma," vi_regex_alt
+
+printf 'alpha\nbeta\ngamma\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'G?alpha\nA!\033:wq\n'
+vi_file "$TMP/v1" "alpha!,beta,gamma," vi_regex_backward
+
+printf 'alpha\nbeta\ngamma\n' > "$TMP/v1"
+vi_run "$TMP/v1" '/^b.*\|^g.*\nnA!\033:wq\n'
+vi_file "$TMP/v1" "alpha,beta,gamma!," vi_regex_n
+
+printf 'abcdef\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'lvlld:wq\n'
+vi_file "$TMP/v1" "aef," vi_visual_delete
+
+printf 'abcdef\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'lvllcX\033:wq\n'
+vi_file "$TMP/v1" "aXef," vi_visual_change
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'Vjd:wq\n'
+vi_file "$TMP/v1" "three," vi_visual_line_delete
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'VjyGp:wq\n'
+vi_file "$TMP/v1" "one,two,three,one,two," vi_visual_line_yank_paste
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '"ayyj"byyj"ap:wq\n'
+vi_file "$TMP/v1" "one,two,three,one," vi_reg_a_paste
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '"ayyj"byyG"ap"bP:wq\n'
+vi_file "$TMP/v1" "one,two,three,two,one," vi_reg_a_b_paste
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '"ayyj"AyyG"ap:wq\n'
+vi_file "$TMP/v1" "one,two,three,one,two," vi_reg_append
+
+printf 'a\nb\nc\nd\ne\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'dddddduuu:wq\n'
+vi_file "$TMP/v1" "a,b,c,d,e," vi_undo_levels
+
+printf 'a\nb\nc\nd\ne\nf\ng\nh\ni\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'dddddddddddddddddduuuuuuuu:wq\n'
+vi_file "$TMP/v1" "b,c,d,e,f,g,h,i," vi_undo_levels_limit
+
+printf 'old\n' > "$TMP/v1"
+printf 'new\n' > "$TMP/v2"
+vi_run "$TMP/v1" ":e $TMP/v2\nA!\033:wq\n"
+vi_file "$TMP/v2" "new!," vi_edit_switch
+vi_file "$TMP/v1" "old," vi_edit_switch_keeps_old
+
+printf 'abc\n' > "$TMP/v1"
+printf 'x:e\n:q!\n' | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$TMP/v1" > "$TMP/vo" 2>"$TMP/err"
+vi_out=$(tr -d '\014' < "$TMP/vo")
+vi_file "$TMP/v1" "abc," vi_edit_dirty_guard_file
+check_has vi_edit_dirty_guard_msg "$vi_out" "E37"
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'x:e!\n:q\n'
+vi_file "$TMP/v1" "abc," vi_edit_bang_reload
+last=$(tr '\014' '\n' < "$TMP/vo" | tail -n 8)
+check_lacks vi_edit_bang_clean "$last" "[+]"
+
+printf 'foo bar\nfoo foo\nbaz\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':%s/foo/X/g\n:wq\n'
+vi_file "$TMP/v1" "X bar,X X,baz," vi_subst_all
+
+printf 'foo bar\nfoo foo\nbaz\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':s/foo/X/\n:wq\n'
+vi_file "$TMP/v1" "X bar,foo foo,baz," vi_subst_current_first
+
+printf 'hello world\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':s/\(hello\) \(world\)/\\2 \\1/\n:wq\n'
+vi_file "$TMP/v1" "world hello," vi_subst_backref
+
+printf 'foo bar\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':s/o/[]&[]/g\n:wq\n'
+vi_file "$TMP/v1" "f[]o[][]o[] bar," vi_subst_amp
+
+printf 'abc\n' > "$TMP/v1"
+vi_run "$TMP/v1" ':s/zzz/y/\n:q\n'
+vi_file "$TMP/v1" "abc," vi_subst_nomatch_file
+check_has vi_subst_nomatch_msg "$vi_out" "E486"
 
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

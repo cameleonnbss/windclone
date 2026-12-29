@@ -470,18 +470,28 @@ New Unix tools added by the Unix base:
   content to stdout and exits 0; that keeps pipelines and scripts working.
   Limits: 512 KiB per file, 131072 lines, substring search (no regex), files
   are read whole into a static buffer.
-- `vi [FILE]` (0.1.725) is a modal editor. Command mode: `h j k l` and arrows,
-  `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown, `i a I A o O`,
-  `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u` (single-level undo), `/pattern`
-  and `n`, `:w [FILE]`, `:q`, `:q!`, `:wq`, `:x`, `:N` (line number).
-  Insert mode: printable text, Enter, Backspace, Delete, arrows, ESC.
-  `:q` refuses to discard changes (`E37`) and `:w` on an unwritable target
-  reports `cannot write` without touching the file; new buffers save with
-  `:w FILE`, and a saved buffer without a trailing newline gets one (as vi
-  does). The cursor cell is coloured with the terminal's in-band FS escape
-  because there is no cursor-addressing sequence; `TUI_PLAIN` disables that
-  highlight for tests. Limits: 256 KiB buffer, one line register, no visual
-  mode, no regex search, no `:e`/`:set`/`:%s`, one-level undo.
+- `vi [FILE]` (0.1.725, extended 0.1.734) is a modal editor. Command mode:
+  `h j k l` and arrows, `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown,
+  `i a I A o O`, `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u`, `/` and `?`
+  regex search with `n`/`N`, `:w [FILE]`, `:q`, `:q!`, `:wq`, `:x`, `:N`
+  (line number), `:e[!] [FILE]` to reload or switch files, and
+  `:[%]s/pat/repl/[g]` with `&`, `\1`..`\9` backreferences. Patterns use the
+  shared basic regex engine: `.`, `*`, `^`, `$`, `[...]`, `\(...\)`, `\+`,
+  `\?`, `\{m,n\}`, `\|`. `v` starts character visual mode and `V` line
+  visual mode; there `d`/`x` delete, `y` yank, `c` change, `p` replace, `o`
+  swaps the ends, ESC cancels. Registers: `"` unnamed plus `"a`..`"z` named
+  (`"A`..`"Z` append, `"_` black hole) before `y`, `d`, `x`, `D`, `C`, `p` or
+  `P`. `u` walks up to 8 undo levels. Insert mode: printable text, Enter,
+  Backspace, Delete, arrows, ESC. `:q` and `:e` without `!` refuse to discard
+  changes (`E37`); `:w` on an unwritable target reports `cannot write`
+  without touching the file; new buffers save with `:w FILE`, and a saved
+  buffer without a trailing newline gets one (as vi does). The cursor cell is
+  coloured with the terminal's in-band FS escape because there is no
+  cursor-addressing sequence (selection cells use palette 2); `TUI_PLAIN`
+  disables those highlights for tests. Limits: 256 KiB buffer, 8 undo levels,
+  registers of 4 KiB, no block visual mode, no macros, no `:set`, no
+  newline in a `:s` replacement, one search expression per line limited to
+  the first 1023 bytes for a match and 8191 bytes for `:s`.
 - `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
   KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
@@ -549,13 +559,13 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 174 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 200 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
   `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less`/`vi` screens
   (`-N`, `-S`, paging, search, and for vi insert/edit/save, `:q!`, read-only
-  save).
+  save, regex search, visual mode, registers, undo levels, `:e`, `:%s`).
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
   with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
