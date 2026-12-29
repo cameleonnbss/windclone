@@ -1128,7 +1128,7 @@ Preuves : scénarios `todo766`, `weather766`, `taskbar766` et les régressions
 demandées verts sur l'ISO 0.1.766, captures `captures/w11-766-*.png` et
 journaux `captures/w11-766-*.log`.
 
-## 0.1.767 — Moniteurs physiques multiples (issue #204)
+## 0.1.771 — Moniteurs physiques multiples (issue #204, fusionné sur main 0.1.770)
 
 - **Second framebuffer réel** : en plus de l'écran Limine (`std-vga`,
   1024x768), le noyau détecte une carte PCI `bochs-display` QEMU
@@ -1183,9 +1183,9 @@ journaux `captures/w11-766-*.log`.
   glisser terminal écran 1 -> écran 0 -> écran 1, maximisation sur chaque
   écran, changement de résolution/position/écran principal dans Paramètres,
   redémarrage sur le même disque et vérification de la géométrie et des
-  réglages restaurés. Captures `captures/w11-767-*.png` (écrans 0 et 1,
+  réglages restaurés. Captures `captures/w11-771-*.png` (écrans 0 et 1,
   avant/après déplacement, maximisés, Paramètres, redémarrage) et journaux
-  `captures/w11-767-*.log`.
+  `captures/w11-771-*.log`.
 - **Correctif de scénario annexe** : `where` (builtin shell) journalise désormais `shell: where exited with 0|1`, attendu par le scénario `shelltree` ; sans cette ligne le scénario échouait sur `serial never said shell: where exited with 0`. Aucun changement de comportement de `where`.
 - **Limites / non vérifié** : deux écrans physiques maximum ; le second est
   un `bochs-display` QEMU (pas d'autre pilote GPU PCI réel) ; QEMU branche

@@ -1,5 +1,5 @@
 gfx: screen 1 bochs-display pci=0:4.0 vram=0xfd000000 mmio=0xfebb9000 id=0xb0c5 mode=800x600 bpp=32
-boot: windclone 0.1.767, firmware x86 BIOS, usable RAM 71 MiB
+boot: windclone 0.1.771, firmware x86 BIOS, usable RAM 64 MiB
 gfx: screens pending second=800x600 right primary=0
 settings: screens pos=right res=0 primary=0
 gfx: second physical screen active
@@ -9,14 +9,12 @@
 wm: acrylic offset x=1176 y=280 dx=38 dy=28 blur=4 bg=346807 w=600 h=380 mon=1 sig=16347916
 settings: saved
 settings: saved
-wm: acrylic offset x=1076 y=280 dx=13 dy=28 blur=4 bg=16659870 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=976 y=280 dx=0 dy=28 blur=4 bg=270698 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=876 y=280 dx=0 dy=28 blur=4 bg=467327 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=776 y=280 dx=0 dy=28 blur=4 bg=468625 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=676 y=280 dx=169 dy=70 blur=4 bg=4298496 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=576 y=280 dx=144 dy=70 blur=4 bg=74178 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=476 y=280 dx=119 dy=70 blur=4 bg=2726398 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=2330619 w=600 h=380 mon=0 sig=15690052
+wm: acrylic offset x=1076 y=280 dx=13 dy=28 blur=4 bg=16660641 w=600 h=380 mon=1 sig=16347916
+wm: acrylic offset x=776 y=280 dx=0 dy=28 blur=4 bg=468108 w=600 h=380 mon=1 sig=16347916
+wm: acrylic offset x=676 y=280 dx=169 dy=70 blur=4 bg=3511806 w=600 h=380 mon=0 sig=15690052
+wm: acrylic offset x=576 y=280 dx=144 dy=70 blur=4 bg=205762 w=600 h=380 mon=0 sig=15690052
+wm: acrylic offset x=476 y=280 dx=119 dy=70 blur=4 bg=2726395 w=600 h=380 mon=0 sig=15690052
+wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=2921981 w=600 h=380 mon=0 sig=15690052
 wm: acrylic offset x=276 y=280 dx=69 dy=70 blur=4 bg=15066597 w=600 h=380 mon=0 sig=15690052
 wm: window geometry file saved entries=1125
 wm: maximize screen 0 x=0 y=0 w=1024 h=720
@@ -24,31 +22,25 @@
 wm: acrylic offset x=0 y=0 dx=0 dy=0 blur=4 bg=14475231 w=1024 h=720 mon=0 sig=15690052
 wm: window geometry file saved entries=1124
 wm: acrylic offset x=276 y=280 dx=69 dy=70 blur=4 bg=15066597 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=11608572 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=476 y=280 dx=119 dy=70 blur=4 bg=2792957 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=576 y=280 dx=144 dy=70 blur=4 bg=8124 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=676 y=280 dx=169 dy=70 blur=4 bg=2659582 w=600 h=380 mon=0 sig=15690052
-wm: acrylic offset x=876 y=280 dx=0 dy=28 blur=4 bg=731019 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=976 y=280 dx=0 dy=28 blur=4 bg=205423 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=1076 y=280 dx=13 dy=28 blur=4 bg=14243 w=600 h=380 mon=1 sig=16347916
-wm: acrylic offset x=1176 y=280 dx=38 dy=28 blur=4 bg=975156 w=600 h=380 mon=1 sig=16347916
+wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=3712254 w=600 h=380 mon=0 sig=15690052
+wm: acrylic offset x=876 y=280 dx=0 dy=28 blur=4 bg=267352 w=600 h=380 mon=1 sig=16347916
+wm: acrylic offset x=1176 y=280 dx=38 dy=28 blur=4 bg=346807 w=600 h=380 mon=1 sig=16347916
 wm: window geometry file saved entries=1125
 wm: maximize screen 1 x=1024 y=168 w=800 h=552
 wm: window geometry file saved entries=1126
-wm: acrylic offset x=1024 y=168 dx=0 dy=0 blur=4 bg=15545258 w=800 h=552 mon=1 sig=16347916
+wm: acrylic offset x=1024 y=168 dx=0 dy=0 blur=4 bg=477617 w=800 h=552 mon=1 sig=16347916
 wm: window geometry file saved entries=1126
-wm: acrylic offset x=1176 y=280 dx=38 dy=28 blur=4 bg=346039 w=600 h=380 mon=1 sig=16347916
+wm: acrylic offset x=1176 y=280 dx=38 dy=28 blur=4 bg=473515 w=600 h=380 mon=1 sig=16347916
 gfx: screens reconfigured second=1024x768 right primary=0
 gfx: screens count=2 virtual=2048x768 primary=0 second=right pos=1024,0
 wm: wallpaper resized 2048x768
 settings: saved
 settings: screen resolution 1024
-log ring (most recent): wm: settings page 6 | wm: cursor resize 1 | wm: cursor resize 0 | wm: wallpaper resized 2048x768
 gfx: screens reconfigured second=1024x768 left primary=0
 gfx: screens count=2 virtual=2048x768 primary=0 second=left pos=0,0
 settings: saved
 settings: screen position left
-log ring (most recent): wm: settings page 6 | wm: cursor resize 1 | wm: cursor resize 0 | wm: wallpaper resized 2048x768
+log ring (most recent): wm: context menu closed | wm: settings page 1 | wm: settings page 6 | wm: wallpaper resized 2048x768
 gfx: screens reconfigured second=1024x768 left primary=1
 gfx: screens count=2 virtual=2048x768 primary=1 second=left pos=1024,0
 settings: saved

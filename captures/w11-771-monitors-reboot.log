@@ -1,4 +1,4 @@
-boot: windclone 0.1.767, firmware x86 BIOS, usable RAM 71 MiB
+boot: windclone 0.1.771, firmware x86 BIOS, usable RAM 64 MiB
 gfx: screens pending second=1024x768 left primary=1
 settings: screens pos=left res=1 primary=1
 gfx: screens count=2 virtual=2048x768 primary=1 second=left pos=1024,0
@@ -16,15 +16,3 @@
 wm: window geometry restored count=32
 wm: monitors count=2
 gfx: desktop composited 2048x768 (wallpaper, taskbar, one window)
-gfx: flip 1 rects, 1572864 px
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]
-gfx: flip 1 rects, 1572864 px [ambient]

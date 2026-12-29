@@ -1,4 +1,4 @@
-Scenarios 0.1.767 (ISO finale sha256 4cd3c2f67e25fc0cec55ca28ad1bc6e131b54d5c06ebe3581845f44a634e4bb5)
+Scenarios 0.1.771 (ISO finale sha256 8ed21c9eaaac456003022d69be56c97613de432ac5a371de5d3893791ae30cf9)
 [monitors767]     ok: monitors767 -> second framebuffer 800x600, mica par ecran, glisser entre ecrans, maximise par ecran, geometrie et config ecrans restaurees
 [mica682]     ok: mica682 -> Mica/Acrylique local par fenetre + separateur du terminal redimensionne a la souris, saisie gauche apres redimensionnement
 [mica743]     ok: mica743 -> mica signe mon=0 sig=15649189 puis mon=1 sig=16305197, flou local suit deplacement et redimensionnement w=820 -> w=494
@@ -11,7 +11,7 @@ Scenarios 0.1.767 (ISO finale sha256 4cd3c2f67e25fc0cec55ca28ad1bc6e131b54d5c06e
 [taskbar766]     ok: taskbar766 -> reduite restauree au clic, note epinglee relancable apres redemarrage, fuseau Europe/Paris +60, historique de notifications restaure
 [todo743]     ok: todo743 -> echeance explicite, tri par echeance, suppression, persistance apres redemarrage
 [weather743]     ok: weather743 -> previsions 3 jours coherentes, cache avec previsions, ville Lyon et cache persistants apres redemarrage hors ligne
-[clock743]     ok: clock743 -> cadran analogique RTC 05:38:25 (h=169 m=228 s=150), alarme 07:30 ajoutee et relue
+[clock743]     ok: clock743 -> cadran analogique RTC 05:38:42 (h=169 m=228 s=252), alarme 07:30 ajoutee et relue
 [camera743]     ok: camera743 -> flux virtuel paysage puis mire, changement de peripherique, Camera1.bmp et Camera2.bmp conserves apres redemarrage
 [desktopselect]     ok: desktopselect -> no rectangle on press, 110x130 rectangle after drag
 [allprograms]     ok: allprograms -> full alphabetical /bin list, search arrows + Enter launch

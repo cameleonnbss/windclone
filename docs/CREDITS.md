@@ -1035,7 +1035,7 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
   `captures/cmd-lot17*.log` : copies reelles QEMU sur l'ISO WindClone 0.1.751 ;
   captures et journaux des scenarios existants rejoues dans `captures/`.
 
-## Lot applis Windows 11 0.1.767 — moniteurs physiques multiples (issue #204)
+## Lot applis Windows 11 0.1.771 — moniteurs physiques multiples (issue #204)
 
 - Aucune ressource tierce téléchargée ni importée. Le pilote `bochs-display`
   (`src/kernel/drivers/gfx.c`), la composition virtuelle multi-écrans, la
@@ -1046,8 +1046,8 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
   publique du périphérique `bochs-display` de QEMU 8.2.2
   (`include/hw/display/bochs-vbe.h`, QEMU, licence GPL-2.0) ; aucun code QEMU
   n'a été copié dans WindClone.
-- Les captures `captures/w11-767-*.png` sont des captures réelles QEMU de
-  l'ISO WindClone 0.1.767 : `screendump` HMP pour l'écran 0 et QMP
+- Les captures `captures/w11-771-*.png` sont des captures réelles QEMU de
+  l'ISO WindClone 0.1.771 : `screendump` HMP pour l'écran 0 et QMP
   `screendump` (`device: "mon2"`) pour le second écran, converties en PNG sans
   perte depuis les PPM.
 
