@@ -900,3 +900,10 @@ via `src/user/uregex.h` deja credite, mode visuel, registres nommes,
 annulation a 8 niveaux, `:e`, `:%s`) et les cas ajoutes a
 `tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits pour ce
 depot (MIT).
+
+## Base Unix : less et recherche par expression reguliere (0.1.735)
+
+Aucun code tiers nouveau. `src/user/less.c` reutilise le moteur
+`src/user/uregex.h` deja credite et les cas ajoutes a
+`tests/host/text_tests.sh` et `rootfs/tmp/texttest.sh` sont ecrits pour ce
+depot (MIT).

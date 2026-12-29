@@ -10,7 +10,8 @@
  * a frame is repainted from the top for every key that changes the view.
  *
  * Keys: q quit, space/f/PgDn page down, b/PgUp page up, j/k/Up/Down one row,
- * d/u half page, g/G/Home/End first/last, /? forward/backward search, n/N
+ * d/u half page, g/G/Home/End first/last, /? forward/backward search (POSIX
+ * extended regular expressions through src/user/uregex.h), n/N
  * next/previous match, :n/:p next/previous file, :N go to line, h help.
  * ESC is decoded by tui.h.  When stdin is a pipe and no file is named (the
  * usual `cmd | less` inside this system, where there is no /dev/tty), the
@@ -19,18 +20,21 @@
  *
  * Limits: files up to 512 KiB, 131072 lines, display width from COLUMNS
  * (default 62), height from LINES (default 17); lines longer than the screen
- * wrap by default or are chopped with -S.
+ * wrap by default or are chopped with -S.  A regex is matched against the
+ * first 4095 bytes of a line.
  *
  * SPDX-License-Identifier: MIT
  */
 #include "utools.h"
 #include "tui.h"
+#include "uregex.h"
 
 #define LESS_BUF_MAX    (512 * 1024)
 #define LESS_MAX_LINES  131072
 #define LESS_MAX_FILES  16
 #define LESS_OUT_MAX    16384
 #define LESS_STATUS_MAX 256
+#define LESS_SEARCH_LINE 4096
 
 struct less_line {
     int off;
@@ -396,30 +400,20 @@ static void render(void)
     out_flush();
 }
 
-static int contains_ci(const char *hay, int len, const char *needle, int ci)
+/* Does line li match the POSIX extended regex pat?  The shared engine
+ * matches basic regexes, so the ERE is converted once by the caller. */
+static int line_matches_bre(int li, const char *bre, int ci)
 {
-    int nl = 0;
-    while (needle[nl] != '\0')
-        nl++;
-    if (nl == 0)
-        return 1;
-    for (int i = 0; i + nl <= len; i++) {
-        int ok = 1;
-        for (int k = 0; k < nl; k++) {
-            char a = hay[i + k], b = needle[k];
-            if (ci) {
-                if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
-                if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
-            }
-            if (a != b) {
-                ok = 0;
-                break;
-            }
-        }
-        if (ok)
-            return 1;
-    }
-    return 0;
+    int len = llines[li].len;
+    if (len > LESS_SEARCH_LINE - 1)
+        len = LESS_SEARCH_LINE - 1;
+    char lb[LESS_SEARCH_LINE];
+    const char *src = lbuf + llines[li].off;
+    for (int i = 0; i < len; i++)
+        lb[i] = src[i];
+    lb[len] = '\0';
+    int ms = 0, me = 0;
+    return ur_bre_search(lb, bre, ci, 0, &ms, &me);
 }
 
 static int search_from(int start, const char *pat, int dir)
@@ -434,13 +428,16 @@ static int search_from(int start, const char *pat, int dir)
             if (pat[i] >= 'A' && pat[i] <= 'Z')
                 ci = 0;
     }
+    char bre[UR_PAT_MAX];
+    if (ur_ere_to_bre(pat, bre, (int)sizeof bre) <= 0)
+        return -1;
     for (int k = 0; k < nlines; k++) {
         int li;
         if (dir > 0)
             li = (start + k) % nlines;
         else
             li = ((start - k) % nlines + nlines) % nlines;
-        if (contains_ci(lbuf + llines[li].off, llines[li].len, pat, ci))
+        if (line_matches_bre(li, bre, ci))
             return li;
     }
     return -1;
@@ -556,7 +553,7 @@ static void copy_lmsg(const char *s)
 
 static void help_msg(void)
 {
-    copy_lmsg("q quit  space/b page  j/k row  / ? search  n/N next  g/G ends");
+    copy_lmsg("q quit  space/b page  j/k row  / ? regex  n/N next  g/G ends");
 }
 
 /* Non-interactive stdin copy: `cmd | less` has no keyboard channel. */

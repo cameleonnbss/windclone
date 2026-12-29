@@ -150,6 +150,15 @@ printf 'one\ntwo\nthree\n' > /tmp/ttv4
 printf 'Vjd:wq\n' | vi /tmp/ttv4 > /tmp/ttvo
 check vi_visual "$(cat /tmp/ttv4)" "three"
 
+# 0.1.735 less: regex search (ERE)
+printf 'alpha one\nbeta two\ngamma three\ndelta 42\n' > /tmp/ttlr
+printf '/^delta [0-9]+$\nq' | env COLUMNS=30 LINES=6 less /tmp/ttlr > /tmp/ttlo
+r=$(grep -c '4/4' /tmp/ttlo)
+check less_regex "$r" "1"
+printf '/gamma|beta\nq' | env COLUMNS=30 LINES=6 less /tmp/ttlr > /tmp/ttlo
+r=$(grep -c '2/4' /tmp/ttlo)
+check less_regex_alt "$r" "1"
+
 if [ $bad = 0 ]; then
     echo "texttest: ALL OK ($ok checks)"
 else

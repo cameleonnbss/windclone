@@ -458,7 +458,8 @@ New Unix tools added by the Unix base:
   conversion keeps multibyte literals intact.
 - `less [-N] [-S] [-i] [+N] [FILE...]` (0.1.724) is a full-screen pager:
   `-N` numbers lines, `-S` chops long lines instead of wrapping, `-i`
-  ignores case while searching, `+N` starts at line N. Keys: `q`, space/`f`/
+  is smart-case and `-I` ignores case while searching, `+N` starts at line N.
+  Keys: `q`, space/`f`/
   PageDown, `b`/PageUp, `j`/`k`/arrows, `d`/`u` half page, `g`/`G`/Home/End,
   `/pattern` forward, `?pattern` backward, `n`/`N` next/previous match,
   `:N` go to line, `:n`/`:p` next/previous file, `:q`, `h`. Rendering uses
@@ -468,8 +469,11 @@ New Unix tools added by the Unix base:
   `cmd | less` at a prompt cannot read keys (this system has no `/dev/tty` and
   the pipe is the content), so with no file name and piped stdin it copies the
   content to stdout and exits 0; that keeps pipelines and scripts working.
-  Limits: 512 KiB per file, 131072 lines, substring search (no regex), files
-  are read whole into a static buffer.
+  Search uses POSIX extended regular expressions through the shared engine
+  (`^`, `$`, `.`, `*`, `+`, `?`, `[...]`, `(...)`, `|`, `{m,n}`), case-folded
+  with `-I` or smart-case with `-i`. Limits: 512 KiB per file, 131072 lines,
+  a regex sees the first 4095 bytes of a line, files are read whole into a
+  static buffer.
 - `vi [FILE]` (0.1.725, extended 0.1.734) is a modal editor. Command mode:
   `h j k l` and arrows, `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown,
   `i a I A o O`, `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u`, `/` and `?`
@@ -559,7 +563,7 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 200 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 211 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under

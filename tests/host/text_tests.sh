@@ -400,6 +400,39 @@ out=$(printf 'x\ny\n' | "$LESS" 2>"$TMP/err")
 if [ "$out" = "x
 y" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_stdin: got=[$out]"; fi
 
+# ---- less 0.1.735: regex search (POSIX ERE) ----
+printf 'alpha one\nbeta two\ngamma three\ndelta 42\n' > "$TMP/lre"
+lastfn() { tr '\014' '\n' < "$TMP/o" | tail -n 7; }
+
+printf '/^beta\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lre" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_anchor "$last" "beta two"
+check_has less_re_anchor_status "$last" "2/4"
+
+printf '/delta [0-9]+\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lre" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_plus "$last" "delta 42"
+check_has less_re_plus_status "$last" "4/4"
+
+printf '/gamma|beta\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lre" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_alt "$last" "beta two"
+check_has less_re_alt_status "$last" "2/4"
+
+printf '/^DELTA [0-9]+$\nq' | env COLUMNS=30 LINES=6 "$LESS" -I "$TMP/lre" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_ignorecase "$last" "delta 42"
+check_has less_re_ignorecase_status "$last" "4/4"
+
+printf '?gamma\nq' | env COLUMNS=30 LINES=6 "$LESS" +4 "$TMP/lre" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_back "$last" "gamma three"
+check_has less_re_back_status "$last" "3/4"
+
+printf '/^zzz[0-9]+$\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lre" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_nomatch "$last" "Pattern not found"
+
 # ---- vi ----
 vi_run() { # file keys ; sets vi_st and vi_out, keys accept \033 octal
     printf '%b' "$2" | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$1" > "$TMP/vo" 2>"$TMP/err"
