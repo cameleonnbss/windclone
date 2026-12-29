@@ -335,7 +335,7 @@ def run(proc):
         m2 = re.search(r"wincraft: respawn view x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text()[pos:])
         if m2:
             rx, ry, rz = int(m2.group(1)), int(m2.group(2)), int(m2.group(3))
-            o = org_now() or (0, 0)
+            o = org_now() or s_org
             if (rx + o[0], rz + o[1]) == (sax, saz):
                 print("PASS: respawned at the world spawn (%d,%d,%d)" % (rx, ry, rz))
             else:

@@ -3535,6 +3535,19 @@ static void update_particles(fix dt, int steps)
                 }
             }
         }
+    /* standing in lava always announces its embers, once per contact, even
+     * when another lava pool already set the one-shot flag earlier */
+    {
+        static int fire_touch;
+        int fbx = px >> 16, fbz = pz >> 16;
+        int touch = get_block(fbx, py >> 16, fbz) == WC_B_LAVA ||
+                    get_block(fbx, (py + FQ) >> 16, fbz) == WC_B_LAVA;
+        if (!touch) fire_touch = 0;
+        else if (nf > 0 && !fire_touch) {
+            fire_touch = 1;
+            wincraft_log("particles fire on");
+        }
+    }
 }
 
 static void update_day(int ticks)

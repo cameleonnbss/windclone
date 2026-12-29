@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Capture the 0.1.764 WinCraft proof screenshots inside QEMU.
+"""Capture the 0.1.780 WinCraft proof screenshots inside QEMU.
 
     python3 tools/shots/wincraft-66-shots.py [iso]
 
