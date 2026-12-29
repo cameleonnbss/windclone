@@ -7,8 +7,10 @@
  *     descriptors, port reset and polling transfers (no IRQs);
  *   - on top of it, a USB HID class driver enumerates the device with
  *     standard control requests, parses the HID report descriptor and polls
- *     the interrupt IN endpoint. The latest input report gives the six axes
- *     and twelve buttons of a gamepad to the Win32 DirectInput8 layer.
+ *     the interrupt IN endpoint. The latest input report gives the six axes,
+ *     twelve buttons and POV hat switch of a gamepad to the Win32 DirectInput8
+ *     layer. Root ports are polled for detach/attach so an unplugged and
+ *     plugged-back gamepad is re-enumerated while a game runs.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -34,6 +36,11 @@ int  usbhid_gamepad_count(void);
 /* Latest state of gamepad `idx`: six axes 0..255 (X, Y, Z, Rx, Ry, Rz) and a
  * 12-bit button mask. Returns 0 on success, -1 when idx is out of range. */
 int  usbhid_gamepad_state(int idx, int axes[6], uint32_t *buttons);
+
+/* Latest POV (hat switch) of gamepad `idx`: -1 when centered, or the HID hat
+ * value 0..7 (0 = N, 1 = NE, 2 = E, 3 = SE, 4 = S, 5 = SW, 6 = W, 7 = NW).
+ * Returns 0 on success, -1 when idx is out of range. */
+int  usbhid_gamepad_pov(int idx, int *pov);
 
 /* Identity of the idx-th HID device (any kind): vendor/product ids and the
  * class kind parsed from its report descriptor (0 other, 1 keyboard,

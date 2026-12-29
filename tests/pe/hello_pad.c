@@ -1,14 +1,19 @@
-/* WindClone — USB HID gamepad example (v0.1.716), mingw-w64.
+/* WindClone — USB HID gamepad example (v0.1.732), mingw-w64.
  *
  * HelloPad.exe drives the USB HID gamepad the way a game does:
  *   - IDirectInput8::EnumDevices(DI8DEVCLASS_GAMECTRL, callback, ref, ...)
  *     must invoke the callback for the enumerated "Gamepad" (DIDEVICEINSTANCEA
  *     with dwDevType = DI8DEVTYPE_GAMEPAD, GUID_Joystick, UTF-16 name);
  *   - IDirectInput8::CreateDevice(GUID_Joystick), SetDataFormat,
- *     SetCooperativeLevel, Acquire, Poll, GetCapabilities (6 axes, 12 buttons);
+ *     SetCooperativeLevel, Acquire, Poll, GetCapabilities (6 axes, 12 buttons,
+ *     1 POV);
  *   - GetDeviceState returns DIJOYSTATE: the 6 axes (0..65535, from the HID
- *     report bytes 0..255 x 257) and the 12 buttons (rgbButtons[0..11],
- *     0x80 = pressed).
+ *     report bytes 0..255 x 257), the 12 buttons (rgbButtons[0..11],
+ *     0x80 = pressed) and the hat switch in rgdwPOV[0] (0..31500 in 1/100
+ *     degree, -1 centered);
+ *   - v0.1.732: hotplug — when the pad is unplugged GetDeviceState returns
+ *     DIERR_INPUTLOST (0x8007001E), then succeeds again once the kernel
+ *     re-enumerates the pad (new report 3).
  * The QEMU harness (tests/test-pe-seh.py section [7]) drives the virtual USB
  * gamepad served by tests/usb_gamepad.py (QEMU usb-redir): the reports reach
  * the guest through the real UHCI + USB HID driver of the kernel.
@@ -213,9 +218,11 @@ static void zero_mem(void *p, unsigned n)
         b[i] = 0;
 }
 
-/* Wait for one DIJOYSTATE matching the six raw HID axis bytes (0..255) and
- * the 12-bit button mask, then print it. Returns 1 when it arrived. */
-static int wait_state(void *pad, const int raw[6], unsigned btns, int step)
+/* Wait for one DIJOYSTATE matching the six raw HID axis bytes (0..255), the
+ * 12-bit button mask and the POV angle (-1 centered or 0..31500), then print
+ * it. Returns 1 when it arrived. */
+static int wait_state(void *pad, const int raw[6], unsigned btns, int step,
+                      int want_pov)
 {
     struct DIJOYSTATE_MY js;
     say("pe-pad: waiting report ");
@@ -238,6 +245,8 @@ static int wait_state(void *pad, const int raw[6], unsigned btns, int step)
             if (js.rgbButtons[b] != wantb)
                 ok = 0;
         }
+        if ((long)(unsigned int)js.rgdwPOV[0] != (long)want_pov)
+            ok = 0;
         if (ok) {
             say("pe-pad: state x=");
             say_dec(js.lX);
@@ -253,6 +262,8 @@ static int wait_state(void *pad, const int raw[6], unsigned btns, int step)
             say_dec(js.lRz);
             say(" buttons=");
             say_dec((long long)btns);
+            say(" pov=");
+            say_dec((long long)want_pov);
             say("\r\n");
             return 1;
         }
@@ -316,9 +327,11 @@ void mainCRTStartup(void)
     say_dec(caps.dwButtons);
     say(" devtype=0x");
     say_hex(caps.dwDevType);
+    say(" povs=");
+    say_dec(caps.dwPOVs);
     say("\r\n");
     if (hc != 0 || caps.dwAxes != 6 || caps.dwButtons != 12 ||
-        caps.dwDevType != 0x14)
+        caps.dwDevType != 0x14 || caps.dwPOVs != 1)
         pad_fail("caps");
 
     pad_set_format(pad, 0);
@@ -330,19 +343,62 @@ void mainCRTStartup(void)
     if (ac != 0)
         pad_fail("acquire");
 
-    /* Report 1: full X, center stick, buttons 1 and 3 (0x005). */
+    /* Report 1: full X, center stick, buttons 1 and 3 (0x005), POV up (0). */
     const int raw1[6] = { 255, 0, 128, 130, 128, 128 };
-    if (!wait_state(pad, raw1, 0x005u, 1))
+    if (!wait_state(pad, raw1, 0x005u, 1, 0))
         pad_fail("report 1");
     else
         say("pe-pad: report 1 ok\r\n");
 
-    /* Report 2: inverted stick, buttons 1 and 12 (0x801 = 2049). */
+    /* Report 2: inverted stick, buttons 1 and 12 (0x801), POV east (9000). */
     const int raw2[6] = { 0, 255, 64, 255, 0, 32 };
-    if (!wait_state(pad, raw2, 0x801u, 2))
+    if (!wait_state(pad, raw2, 0x801u, 2, 9000))
         pad_fail("report 2");
     else
         say("pe-pad: report 2 ok\r\n");
+
+    /* Hotplug: the pad is unplugged; GetDeviceState must fail with
+     * DIERR_INPUTLOST (0x8007001E) until the kernel re-enumerates it. */
+    if (!g_fail) {
+        struct DIJOYSTATE_MY js;
+        say("pe-pad: waiting unplug\r\n");
+        long lhr = 0;
+        unsigned long long t0 = GetTickCount64();
+        while ((long long)(GetTickCount64() - t0) < 15000) {
+            pad_poll(pad);
+            lhr = pad_state(pad, sizeof js, &js);
+            if (lhr != 0)
+                break;
+            Sleep(5);
+        }
+        if (lhr == 0) {
+            pad_fail("unplug");
+        } else {
+            say("pe-pad: lost hr=0x");
+            say_hex((unsigned long long)(unsigned int)lhr);
+            say("\r\n");
+            long bhr = lhr;
+            t0 = GetTickCount64();
+            while ((long long)(GetTickCount64() - t0) < 15000) {
+                pad_poll(pad);
+                bhr = pad_state(pad, sizeof js, &js);
+                if (bhr == 0)
+                    break;
+                Sleep(5);
+            }
+            if (bhr != 0) {
+                pad_fail("replug");
+            } else {
+                say("pe-pad: pad back\r\n");
+                /* Report 3 after re-enumeration: POV centered (-1). */
+                const int raw3[6] = { 10, 20, 30, 40, 50, 60 };
+                if (!wait_state(pad, raw3, 0x100u, 3, -1))
+                    pad_fail("report 3");
+                else
+                    say("pe-pad: report 3 ok\r\n");
+            }
+        }
+    }
 
     pad_unacquire(pad);
     pad_release(pad);

@@ -1,19 +1,27 @@
-/* WindClone — mini DOOM (WAD reader + raycaster) example (v0.1.716).
+/* WindClone — mini DOOM (WAD reader + textured raycaster) example (v0.1.732).
  *
  * DoomWad.exe is a small, real playable game built with mingw-w64 against the
  * Win32 runtime of WindClone:
  *   - opens the real Freedoom IWAD at /games/freedoom1.wad with CreateFileA /
  *     SetFilePointer / ReadFile, reads the 12-byte header and the lump
  *     directory, then loads the E1M1 lumps (THINGS, LINEDEFS, SIDEDEFS,
- *     VERTEXES, SECTORS, PLAYPAL);
+ *     VERTEXES, SECTORS, PLAYPAL) plus TEXTURE1/TEXTURE2, PNAMES and the
+ *     patch lumps for the wall textures;
+ *   - builds a 64x64 pattern of PLAYPAL indices for every wall texture used
+ *     by E1M1's sidedefs by composing its patches (column posts, 0 = clear),
+ *     with a deterministic two-tone 64x64 pattern as fallback when the WAD
+ *     has no usable texture definition;
  *   - starts at the player-1 start thing of E1M1 and renders the map with a
- *     320x200 segment raycast (colored walls from the sidedef texture names,
- *     floor and ceiling colors from the sector flats, distance shading, a
- *     HUD line), scaled into a 480x300 window through a top-down DIB and
- *     StretchDIBits + TextOutA;
+ *     320x200 segment raycast: walls sample their 64x64 texel pattern (U from
+ *     the hit position along the segment, V from the slice height), floor and
+ *     ceiling colours come from the sector flats, with distance shading via a
+ *     precomputed shaded palette; the 320x200 buffer is scaled into a 480x300
+ *     window through a top-down DIB and StretchDIBits, with a GDI HUD
+ *     (health, ammo) drawn by TextOutA;
  *   - reads the keyboard and the mouse through DirectInput8 (GUID_SysKeyboard
  *     and GUID_SysMouse): W/S forward/back, A/D strafe, Left/Right arrows turn,
- *     relative mouse X turns, left mouse button "fires", F12 quits.
+ *     relative mouse X turns, left mouse button "fires" (one bullet of the 50
+ *     of the HUD), F12 quits.
  * Serial log lines (`pe-doom: ...`) are what tests/test-pe-seh.py reads.
  *
  * No C runtime: small local string/memory helpers, no libm (own sine).
@@ -305,15 +313,16 @@ static unsigned line_back(unsigned i)
     return rd16(wad_line + i * 14 + 12);
 }
 
-/* Sidedef (30 bytes): sector(2) xoff(2) yoff(2) toptex(8) bottex(8) midtex(8). */
+/* Sidedef (30 bytes), Doom mapsidedef_t layout: xoff(2) yoff(2) toptex(8)
+ * bottex(8) midtex(8) sector(2). */
 static const unsigned char *side_tex(unsigned i, int which)
 {
-    return wad_side + i * 30 + 6 + which * 8;
+    return wad_side + i * 30 + 4 + which * 8;
 }
 
 static unsigned side_sector(unsigned i)
 {
-    return rd16(wad_side + i * 30);
+    return rd16(wad_side + i * 30 + 28);
 }
 
 static const unsigned char *sect_flat(unsigned i, int ceil)
@@ -327,6 +336,260 @@ static int g_deg;
 static int g_start_x, g_start_y, g_start_a;
 
 static const unsigned char g_none_tex[8] = { '-', 0, 0, 0, 0, 0, 0, 0 };
+
+/* --- wall textures (TEXTURE1/TEXTURE2 + PNAMES + patches) ---------------- */
+#define MAX_TEX 128
+#define TEX_W 64
+#define TEX_H 64
+#define TBUF_W 256
+#define TBUF_H 128
+#define PATCH_MAX 65536
+
+static unsigned char g_texbits[MAX_TEX][TEX_W * TEX_H];
+static unsigned char g_texname[MAX_TEX][8];
+static unsigned g_ntex;
+static unsigned g_stat_patches, g_stat_real, g_stat_fallback;
+static unsigned char g_side_tex[MAX_SIDE];      /* 255 = none */
+static unsigned char g_tbuf[TBUF_W * TBUF_H];
+static unsigned char g_patch[PATCH_MAX];
+static unsigned char *g_tex1, *g_tex2, *g_pnames;
+static unsigned g_tex1_size, g_tex2_size, g_pnames_size;
+
+static unsigned char *load_tex_lump(HANDLE h, const struct wad_dir *dir,
+                                    unsigned nlump, const char *name,
+                                    unsigned cap, unsigned *size_out)
+{
+    for (unsigned i = 0; i < nlump; i++) {
+        const char *a = dir[i].name, *b = name;
+        while (*a && *b && *a == *b) { a++; b++; }
+        if (*a || *b)
+            continue;
+        if (dir[i].size == 0 || dir[i].size > cap)
+            return 0;
+        unsigned char *buf = (unsigned char *)VirtualAlloc(0, cap, 0x3000, 0x04);
+        if (buf == 0)
+            return 0;
+        for (unsigned k = 0; k < cap; k++)
+            buf[k] = 0;
+        if (read_at(h, dir[i].off, buf, dir[i].size) != 0)
+            return 0;
+        if (size_out)
+            *size_out = dir[i].size;
+        return buf;
+    }
+    return 0;
+}
+
+/* Last lump whose 8-byte name matches `nm8` (a PNAMES entry). */
+static const struct wad_dir *find_patch_lump(const struct wad_dir *dir,
+                                             unsigned nlump,
+                                             const unsigned char *nm8)
+{
+    const struct wad_dir *found = 0;
+    for (unsigned i = 0; i < nlump; i++) {
+        int same = 1;
+        for (int k = 0; k < 8; k++)
+            if ((unsigned char)dir[i].name[k] != nm8[k]) { same = 0; break; }
+        if (same)
+            found = &dir[i];
+    }
+    return found;
+}
+
+/* Draw one patch (column posts) into the 256x128 composition buffer. */
+static void compose_patch(const unsigned char *p, unsigned psz, int ox,
+                          int oy, unsigned th)
+{
+    if (psz < 12)
+        return;
+    unsigned pw = rd16(p);
+    if (pw == 0 || pw > TBUF_W || 8 + pw * 2 > psz)
+        return;
+    for (unsigned cx = 0; cx < pw; cx++) {
+        int x = ox + (int)cx;
+        if (x < 0 || x >= TBUF_W)
+            continue;
+        unsigned cp = rd16(p + 8 + cx * 2);
+        if (cp >= psz)
+            continue;
+        while (cp + 1 < psz) {
+            int td = p[cp];
+            if (td == 0xFF)
+                break;
+            unsigned ln = p[cp + 1];
+            cp += 3;
+            if (cp + ln > psz)
+                break;
+            for (unsigned k = 0; k < ln; k++) {
+                int y = oy + td + (int)k;
+                if (y < 0 || y >= TBUF_H || y >= (int)th)
+                    continue;
+                unsigned char px = p[cp + k];
+                if (px)
+                    g_tbuf[(unsigned)y * TBUF_W + (unsigned)x] = px;
+            }
+            cp += ln + 1;
+        }
+    }
+}
+
+/* Find a texture definition by its 8-byte name in TEXTURE1 or TEXTURE2. */
+static int texdef_find(const unsigned char *nm8, const unsigned char *buf,
+                       unsigned bsz, unsigned *w_out, unsigned *h_out,
+                       unsigned *np_out, const unsigned char **base_out)
+{
+    if (buf == 0 || bsz < 4)
+        return 0;
+    unsigned nt = rd32(buf);
+    if (nt == 0 || 4 + nt * 4 > bsz)
+        return 0;
+    for (unsigned i = 0; i < nt; i++) {
+        unsigned off = rd32(buf + 4 + i * 4);
+        if (off + 22 > bsz)
+            continue;
+        const unsigned char *p = buf + off;
+        int same = 1;
+        for (int k = 0; k < 8; k++)
+            if (p[k] != nm8[k]) { same = 0; break; }
+        if (!same)
+            continue;
+        unsigned np = rd16(p + 20);
+        if (off + 22 + np * 10 > bsz)
+            return 0;
+        *w_out = rd16(p + 12);
+        *h_out = rd16(p + 14);
+        *np_out = np;
+        *base_out = p;
+        return 1;
+    }
+    return 0;
+}
+
+/* Texture id for a wall texture name: real 64x64 pattern composed from the
+ * WAD patches, or a deterministic two-tone 64x64 fallback. */
+static int tex_for_name(HANDLE h, const struct wad_dir *dir, unsigned nlump,
+                        const unsigned char *nm8)
+{
+    for (unsigned i = 0; i < g_ntex; i++) {
+        int same = 1;
+        for (int k = 0; k < 8; k++)
+            if (g_texname[i][k] != nm8[k]) { same = 0; break; }
+        if (same)
+            return (int)i;
+    }
+    if (g_ntex >= MAX_TEX)
+        return 0;
+    unsigned id = g_ntex;
+    int made = 0;
+    if (g_pnames != 0) {
+        unsigned tw = 0, th = 0, np = 0;
+        const unsigned char *base = 0;
+        int found = texdef_find(nm8, g_tex1, g_tex1_size, &tw, &th, &np, &base);
+        if (!found)
+            found = texdef_find(nm8, g_tex2, g_tex2_size, &tw, &th, &np, &base);
+        if (found && tw > 0 && th > 0 && tw <= TBUF_W && th <= TBUF_H) {
+            unsigned npat = rd32(g_pnames);
+            for (unsigned k = 0; k < TBUF_W * TBUF_H; k++)
+                g_tbuf[k] = 0;
+            for (unsigned j = 0; j < np; j++) {
+                const unsigned char *tp = base + 22 + j * 10;
+                int ox = rd16s(tp);
+                int oy = rd16s(tp + 2);
+                unsigned pidx = rd16(tp + 4);
+                if (g_pnames_size < 4 || pidx >= npat ||
+                    4 + pidx * 8 + 8 > g_pnames_size)
+                    continue;
+                const struct wad_dir *pl =
+                    find_patch_lump(dir, nlump, g_pnames + 4 + pidx * 8);
+                if (pl == 0 || pl->size == 0 || pl->size > sizeof g_patch)
+                    continue;
+                if (read_at(h, pl->off, g_patch, pl->size) != 0)
+                    continue;
+                compose_patch(g_patch, pl->size, ox, oy, th);
+                g_stat_patches++;
+            }
+            int nz = 0;
+            for (unsigned k = 0; k < TBUF_W * TBUF_H; k++)
+                if (g_tbuf[k]) { nz = 1; break; }
+            if (nz) {
+                for (unsigned y = 0; y < TEX_H; y++) {
+                    unsigned sy = (y * th) >> 6;
+                    if (sy >= TBUF_H)
+                        sy = TBUF_H - 1;
+                    for (unsigned x = 0; x < TEX_W; x++) {
+                        unsigned sx = (x * tw) >> 6;
+                        if (sx >= TBUF_W)
+                            sx = TBUF_W - 1;
+                        g_texbits[id][y * TEX_W + x] = g_tbuf[sy * TBUF_W + sx];
+                    }
+                }
+                made = 1;
+                g_stat_real++;
+            }
+        }
+    }
+    if (!made) {
+        unsigned h1 = name_hash(nm8, 0x61);
+        unsigned h2 = name_hash(nm8, 0x62);
+        unsigned char a = g_ngood ? g_good[h1 % g_ngood] : 0x77;
+        unsigned char b = g_ngood ? g_good[h2 % g_ngood] : 0x05;
+        unsigned kind = h1 & 3;
+        for (unsigned y = 0; y < TEX_H; y++) {
+            for (unsigned x = 0; x < TEX_W; x++) {
+                int pick;
+                if (kind == 0)
+                    pick = (((x >> 3) + (y >> 3)) & 1);
+                else if (kind == 1)
+                    pick = (((x + y) >> 3) & 1);
+                else if (kind == 2)
+                    pick = ((x >> 2) & 1);
+                else
+                    pick = (((x >> 4) + (y >> 2)) & 1);
+                g_texbits[id][y * TEX_W + x] = pick ? a : b;
+            }
+        }
+        g_stat_fallback++;
+    }
+    for (int k = 0; k < 8; k++)
+        g_texname[id][k] = nm8[k];
+    g_ntex++;
+    return (int)id;
+}
+
+/* Load the texture lumps, build every sidedef's pattern, log counts. */
+static void build_textures(HANDLE h, const struct wad_dir *dir, unsigned nlump)
+{
+    g_tex1 = load_tex_lump(h, dir, nlump, "TEXTURE1", 131072, &g_tex1_size);
+    g_tex2 = load_tex_lump(h, dir, nlump, "TEXTURE2", 65536, &g_tex2_size);
+    g_pnames = load_tex_lump(h, dir, nlump, "PNAMES", 16384, &g_pnames_size);
+    for (unsigned i = 0; i < MAX_SIDE; i++)
+        g_side_tex[i] = 255;
+    for (unsigned i = 0; i < nside; i++) {
+        const unsigned char *wt = side_tex(i, 2);
+        if (wt[0] == '-' || wt[0] == 0)
+            wt = g_none_tex;
+        g_side_tex[i] = (unsigned char)tex_for_name(h, dir, nlump, wt);
+    }
+    say("pe-doom: textures patches=");
+    say_dec((long long)g_stat_patches);
+    say(" real=");
+    say_dec((long long)g_stat_real);
+    say(" fallback=");
+    say_dec((long long)g_stat_fallback);
+    say("\r\n");
+}
+
+/* 9 distance-shade levels (128..256, step 16) of the PLAYPAL. */
+static unsigned long g_shpal[9][256];
+
+static void build_shpal(void)
+{
+    for (int l = 0; l < 9; l++) {
+        int sh = 128 + l * 16;
+        for (int i = 0; i < 256; i++)
+            g_shpal[l][i] = shade_rgb(pal_rgb((unsigned char)i), sh);
+    }
+}
 
 /* Does the 2D point (px,py) collide with a solid (one-sided) wall? */
 static int blocked(float px, float py)
@@ -353,12 +616,15 @@ static int blocked(float px, float py)
     return 0;
 }
 
-/* Cast one ray; returns hit distance (0 = no wall) and fills the colour. */
+/* Cast one ray; returns hit distance (0 = no wall), the fallback wall colour,
+ * the ceiling/floor colours, the wall texture id and the hit position along
+ * the wall segment in map units (texture U). */
 static float cast_ray(float ox, float oy, float dx, float dy,
                       unsigned long *wall_rgb, unsigned long *ceil_rgb,
-                      unsigned long *floor_rgb)
+                      unsigned long *floor_rgb, int *wall_tex, float *wall_u)
 {
     float best = 1e30f;
+    float best_u = 0, best_len = 0;
     int hit = -1;
     for (unsigned i = 0; i < nline; i++) {
         if (line_back(i) != 0xFFFF)
@@ -377,10 +643,14 @@ static float cast_ray(float ox, float oy, float dx, float dy,
         if (u < 0.0f || u > 1.0f)
             continue;
         best = t;
+        best_u = u;
+        best_len = fsqrt_(sx * sx + sy * sy);
         hit = (int)i;
     }
     if (hit < 0) {
         *wall_rgb = 0;
+        *wall_tex = -1;
+        *wall_u = 0;
         *ceil_rgb = shade_rgb(pal_rgb(pal_index(g_none_tex, 0x11)), 96);
         *floor_rgb = shade_rgb(pal_rgb(pal_index(g_none_tex, 0x22)), 64);
         return 0;
@@ -392,6 +662,9 @@ static float cast_ray(float ox, float oy, float dx, float dy,
         wt = g_none_tex;
     unsigned char pi = pal_index(wt, 0x33);
     *wall_rgb = pal_rgb(pi);
+    *wall_tex = (front < MAX_SIDE && g_side_tex[front] < g_ntex)
+                ? (int)g_side_tex[front] : 0;
+    *wall_u = best_u * best_len;
     if (sd < nsect) {
         *ceil_rgb = pal_rgb(pal_index(sect_flat(sd, 1), 0x44));
         *floor_rgb = pal_rgb(pal_index(sect_flat(sd, 0), 0x55));
@@ -413,16 +686,18 @@ static void render_frame(void)
         float dx = dirx + planex * camx;
         float dy = diry + planey * camx;
         unsigned long wc = 0, cc = 0, fc = 0;
-        float t = cast_ray(g_x, g_y, dx, dy, &wc, &cc, &fc);
+        float wu = 0;
+        int wt = 0;
+        float t = cast_ray(g_x, g_y, dx, dy, &wc, &cc, &fc, &wt, &wu);
         float perp = 1e30f;
         if (t > 0) {
             float norm = fsqrt_(1.0f + camx * camx);
             perp = t / norm;
         }
-        int top = 0, bot = FB_H - 1;
+        int top = 0, bot = FB_H - 1, lineh = 0;
         if (t > 0) {
             float h = 150.0f * 320.0f / (perp > 1.0f ? perp : 1.0f);
-            int lineh = (int)h;
+            lineh = (int)h;
             if (lineh > 4000)
                 lineh = 4000;
             int mid = FB_H / 2;
@@ -437,21 +712,43 @@ static void render_frame(void)
         if (shade_f > 224) shade_f = 224;
         int shade_c = 208 - (int)(perp * 0.10f);
         if (shade_c < 96) shade_c = 96;
-        /* Vertical banding + the column parity make the walls read as
-         * coloured texels from a distance. */
-        int band = ((x >> 1) + (x >> 3)) & 1 ? 160 : 256;
-        unsigned long wrgb = shade_rgb(wc, (shade_w * band) >> 8);
+        int lev = (shade_w - 128) >> 4;
+        if (lev > 8) lev = 8;
+        if (lev < 0) lev = 0;
         unsigned long crgb = shade_rgb(cc, shade_c);
         unsigned long frgb = shade_rgb(fc, shade_f);
-        for (int y = 0; y < FB_H; y++) {
-            unsigned long rgb;
-            if (y < top)
-                rgb = crgb;
-            else if (y > bot)
-                rgb = frgb;
-            else
-                rgb = wrgb;
-            g_fb[y * FB_W + x] = rgb;
+        if (t > 0 && lineh > 0) {
+            /* Sample the 64x64 wall texture: U from the hit position along
+             * the segment, V from the row inside the wall slice. */
+            const unsigned char *bits = g_texbits[wt >= 0 && wt < MAX_TEX ? wt : 0];
+            int tx = (int)wu & (TEX_W - 1);
+            int y0 = top < 0 ? 0 : top;
+            int y1 = bot > FB_H - 1 ? FB_H - 1 : bot;
+            for (int y = 0; y < FB_H; y++) {
+                unsigned long rgb;
+                if (y < y0)
+                    rgb = crgb;
+                else if (y > y1)
+                    rgb = frgb;
+                else {
+                    int ty = ((y - top) * TEX_H) / lineh;
+                    if (ty < 0) ty = 0;
+                    if (ty >= TEX_H) ty = TEX_H - 1;
+                    rgb = g_shpal[lev][bits[ty * TEX_W + tx]];
+                }
+                g_fb[y * FB_W + x] = rgb;
+            }
+        } else {
+            for (int y = 0; y < FB_H; y++) {
+                unsigned long rgb;
+                if (y < top)
+                    rgb = crgb;
+                else if (y > bot)
+                    rgb = frgb;
+                else
+                    rgb = wc;
+                g_fb[y * FB_W + x] = rgb;
+            }
         }
     }
 }
@@ -540,6 +837,8 @@ static int g_ok = 1;
 static int g_quit;
 static int g_fire_down;
 static int g_first_frame;
+static int g_health = 100;
+static int g_ammo = 50;
 
 static void fail_line(const char *what)
 {
@@ -581,8 +880,21 @@ static void poll_input(void)
             say("\r\n");
         }
         int fire = (ms.btn[0] & 0x80) ? 1 : 0;
-        if (fire && !g_fire_down)
-            say("pe-doom: fire\r\n");
+        if (fire && !g_fire_down) {
+            if (g_ammo > 0) {
+                g_ammo--;
+                say("pe-doom: fire ammo=");
+                say_dec(g_ammo);
+                say("\r\n");
+                say("pe-doom: hud health=");
+                say_dec(g_health);
+                say(" ammo=");
+                say_dec(g_ammo);
+                say("\r\n");
+            } else {
+                say("pe-doom: fire empty\r\n");
+            }
+        }
         g_fire_down = fire;
     }
 }
@@ -630,16 +942,61 @@ static void update(float dt)
 }
 
 /* --- window ------------------------------------------------------------- */
-static void present(void)
+static char g_hud[32];
+
+static void hud_text(void)
 {
-    HDC dc = GetDC(g_hwnd);
-    if (dc == 0)
-        return;
+    int n = 0;
+    const char *hs = "HEALTH ";
+    for (int i = 0; hs[i]; i++)
+        g_hud[n++] = hs[i];
+    int h = g_health;
+    char b[8];
+    int k = 0;
+    if (h == 0)
+        b[k++] = '0';
+    while (h > 0) {
+        b[k++] = (char)('0' + (h % 10));
+        h /= 10;
+    }
+    while (k > 0)
+        g_hud[n++] = b[--k];
+    const char *as = "  AMMO ";
+    for (int i = 0; as[i]; i++)
+        g_hud[n++] = as[i];
+    int a = g_ammo;
+    k = 0;
+    if (a == 0)
+        b[k++] = '0';
+    while (a > 0) {
+        b[k++] = (char)('0' + (a % 10));
+        a /= 10;
+    }
+    while (k > 0)
+        g_hud[n++] = b[--k];
+    g_hud[n] = '\0';
+}
+
+static void draw_screen(HDC dc)
+{
     StretchDIBits(dc, 0, 0, WIN_W, WIN_H, 0, 0, FB_W, FB_H, g_fb, &g_bmi,
                   DIB_RGB_COLORS, SRCCOPY);
     TextOutA(dc, 8, 6, "DOOM E1M1 - FREEDOOM", 20);
+    hud_text();
+    TextOutA(dc, 8, WIN_H - 34, g_hud, slen(g_hud));
     TextOutA(dc, 8, WIN_H - 18, "W/S move  A/D strafe  arrows/mouse turn  F12 quit", 49);
-    ReleaseDC(g_hwnd, dc);
+}
+
+static void present(void)
+{
+    /* EndPaint pushes the raster (DIB + GDI text) to the window surface;
+     * GetDC/ReleaseDC alone would leave the TextOutA HUD unpublished. */
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(g_hwnd, &ps);
+    if (dc == 0)
+        return;
+    draw_screen(dc);
+    EndPaint(g_hwnd, &ps);
 }
 
 static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -648,13 +1005,8 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(hwnd, &ps);
-        if (dc != 0) {
-            StretchDIBits(dc, 0, 0, WIN_W, WIN_H, 0, 0, FB_W, FB_H, g_fb,
-                          &g_bmi, DIB_RGB_COLORS, SRCCOPY);
-            TextOutA(dc, 8, 6, "DOOM E1M1 - FREEDOOM", 20);
-            TextOutA(dc, 8, WIN_H - 18,
-                     "W/S move  A/D strafe  arrows/mouse turn  F12 quit", 49);
-        }
+        if (dc != 0)
+            draw_screen(dc);
         EndPaint(hwnd, &ps);
         return 0;
     }
@@ -783,6 +1135,8 @@ int WINAPI WinMainCRTStartup(void)
         if (luma >= 45 && luma <= 220)
             g_good[g_ngood++] = (unsigned char)i;
     }
+    build_shpal();
+    build_textures(h, dir, nlump);
 
     /* Player 1 start (thing type 1). */
     g_start_x = 0;
@@ -876,6 +1230,11 @@ int WINAPI WinMainCRTStartup(void)
     present();
     frames++;
     say("pe-doom: OK doom\r\n");
+    say("pe-doom: hud health=");
+    say_dec(g_health);
+    say(" ammo=");
+    say_dec(g_ammo);
+    say("\r\n");
     g_first_frame = 1;
 
     while (!g_quit) {

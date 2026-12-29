@@ -904,7 +904,8 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloWin32.exe build/apps/HelloSeh.exe \
                  build/apps/HelloSehCrash.exe build/apps/HelloUnwind.exe \
                  build/apps/HelloPropagate.exe build/apps/HelloInput.exe \
-                 build/apps/HelloPad.exe build/apps/DoomWad.exe
+                 build/apps/HelloPad.exe build/apps/DoomWad.exe \
+                 build/apps/Tetris.exe build/apps/Solitaire.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1034,8 +1035,9 @@ build/apps/HelloInput.exe: tests/pe/hello_input.c build/libdinput8.a build/libke
 # Playable mini-DOOM (v0.1.716): reads the Freedoom E1M1 map from
 # /games/freedoom1.wad and renders it with DirectInput keyboard + mouse
 # (tests/pe/doomwad.c).
-# USB HID gamepad example (v0.1.716, tests/pe/hello_pad.c): EnumDevices
-# callback, CreateDevice(GUID_Joystick), 6 axes + 12 buttons via DirectInput8.
+# USB HID gamepad example (v0.1.732, tests/pe/hello_pad.c): EnumDevices
+# callback, CreateDevice(GUID_Joystick), 6 axes + 12 buttons + POV via
+# DirectInput8, unplug/replug re-enumeration.
 build/apps/HelloPad.exe: tests/pe/hello_pad.c build/libdinput8.a build/libkernel32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_pad.c -o build/pe/hello_pad.o
@@ -1045,6 +1047,18 @@ build/apps/DoomWad.exe: tests/pe/doomwad.c build/libkernel32.a build/libuser32.a
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/doomwad.c -o build/pe/doomwad.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/doomwad.o build/libdinput8.a build/libwinmm.a build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Tetris (v0.1.732, tests/pe/tetris.c): 10x20 board, arrows + Space, GDI window.
+build/apps/Tetris.exe: tests/pe/tetris.c build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwinmm.a build/libdinput8.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/tetris.c -o build/pe/tetris.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/tetris.o build/libdinput8.a build/libwinmm.a build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Solitaire (v0.1.732, tests/pe/solitaire.c): Klondike, mouse + keyboard, high scores.
+build/apps/Solitaire.exe: tests/pe/solitaire.c build/libkernel32.a build/libuser32.a build/libgdi32.a build/libwinmm.a build/libdinput8.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/solitaire.c -o build/pe/solitaire.o
+	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/solitaire.o build/libdinput8.a build/libwinmm.a build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 

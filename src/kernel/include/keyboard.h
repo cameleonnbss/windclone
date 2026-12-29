@@ -23,6 +23,11 @@ int  keyboard_shift_down(void);
  * Games poll this for continuous movement (WASD, Space, Shift). */
 int  keyboard_scancode_down(int base);
 
+/* 1 while the E0-prefixed key with second make code `base` (0..127) is
+ * held: arrows (Left 0x4B, Right 0x4D, Up 0x48, Down 0x50), Home/End,
+ * Delete, Page Up/Down. DirectInput reports them as DIK 0x80|base. */
+int  keyboard_ext_down(int base);
+
 /* Raw make/break events for a game (DOOM): (down << 8) | base, base is the
  * set-1 scancode (0..0x7F), with 0x80 set for E0-prefixed keys (arrows).
  * -1 when empty. The desktop only drains it while DOOM is open. */
