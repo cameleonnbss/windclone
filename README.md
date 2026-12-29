@@ -254,6 +254,22 @@ games, a Unix/POSIX base and a disk installer. It is not ready to replace
 Windows or Linux as a daily system. Interfaces, storage and compatibility may
 change before 1.0.
 
+### Workstreams
+
+| Workstream | State | Details |
+|---|---|---|
+| Unix/POSIX base | Done, extended | POSIX shell, base tools, `/proc`, `/sys`, users and groups, `cron`/`at`, `apt`, ELF64 userland. |
+| Kernel and drivers | Done, active | Freestanding C/C++/Rust/assembly kernel, ring-3 scheduler, VFS/tmpfs, networking, storage, input, sound and framebuffer. |
+| Windows 11 desktop | Done, active polish | Compositor, Start menu, taskbar, window manager, Explorer, Settings, themes, accounts and security screen. |
+| Built-in applications | Done, active | Notepad, Paint, WordPad, Calculator, Task Manager, Photos, Media Player, Snipping Tool, Registry Editor, Terminal. |
+| Browser | Active | HTTPS/TLS, Gumbo/libcss/Duktape, AVIF/WebP images, tabs, favorites, downloads and session restore. Complex web apps remain limited. |
+| Win32 PE32+ compatibility | Active, subset | PE loader, `WIN32.DLL`, DLL loading, threads and SEH; the API subset is not a complete Windows API. |
+| Games | Done, active | WinCraft, DOOM, Tetris, Solitaire, Snake and freeware `.exe` games. |
+| Packages | Done | `.wcpkg` v1 format, `apt` and `winget`. |
+| Installer, update and recovery | Done | Disk install, persistent partition, update package, fsck, USB image, unattended install and recovery console. |
+| Real hardware | Limited | QEMU is the tested target; real hardware support is narrow. |
+| Stable 1.0 | Not started | The project is in beta (0.1.x); no date is promised. |
+
 ### Limits
 
 - **Hardware:** the tested target is QEMU with PS/2 input, e1000 networking,
@@ -276,6 +292,27 @@ change before 1.0.
   Microsoft and their authors. See [Credits and licences](docs/CREDITS.md).
 
 If a feature is not listed above, assume it is not implemented yet.
+
+## Activity
+
+![Commit activity per month](docs/activity-commits.svg)
+
+![Languages in the source tree](docs/activity-languages.svg)
+
+These graphs are generated from the repository itself with
+`python3 tools/ci/readme-stats.py`: commit counts come from `git log`, and the
+language shares come from the tracked source files (captures, docs, vendor and
+binary resources are excluded).
+
+## Repositories
+
+| Repository | Role | Links |
+|---|---|---|
+| [cameleonnbss/windclone](https://github.com/cameleonnbss/windclone) | Source code, kernel, userland, applications, games, documentation, screenshots and CI workflows. | `main` branch · [Releases](https://github.com/cameleonnbss/windclone/releases) · [Issues](https://github.com/cameleonnbss/windclone/issues) · [Actions](https://github.com/cameleonnbss/windclone/actions) |
+
+Vendored third-party components live inside the same repository under
+`vendor/` and `resources/`; they are listed with their licences in
+[docs/CREDITS.md](docs/CREDITS.md).
 
 ## Documentation
 

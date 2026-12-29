@@ -265,6 +265,22 @@ navigateur, des jeux, une base Unix/POSIX et un installeur disque. Il n'est pas
 encore prêt à remplacer Windows ou Linux tous les jours. Les interfaces, le
 stockage et la compatibilité peuvent changer avant la 1.0.
 
+### Chantiers
+
+| Chantier | État | Détails |
+|---|---|---|
+| Base Unix/POSIX | Fait, étendue | Shell POSIX, outils de base, `/proc`, `/sys`, utilisateurs et groupes, `cron`/`at`, `apt`, espace utilisateur ELF64. |
+| Noyau et pilotes | Fait, actif | Noyau autonome C/C++/Rust/assembleur, ordonnanceur ring 3, VFS/tmpfs, réseau, stockage, entrée, son et framebuffer. |
+| Bureau Windows 11 | Fait, finitions actives | Compositeur, menu Démarrer, barre des tâches, gestionnaire de fenêtres, Explorateur, Paramètres, thèmes, comptes et écran de sécurité. |
+| Applications intégrées | Fait, actif | Bloc-notes, Paint, WordPad, Calculatrice, Gestionnaire des tâches, Photos, Lecteur multimédia, Outil Capture, Éditeur de registre, Terminal. |
+| Navigateur | Actif | HTTPS/TLS, Gumbo/libcss/Duktape, images AVIF/WebP, onglets, favoris, téléchargements et restauration de session. Les applications web complexes restent limitées. |
+| Compatibilité Win32 PE32+ | Actif, sous-ensemble | Chargeur PE, `WIN32.DLL`, chargement de DLL, threads et SEH ; le sous-ensemble d'API n'est pas l'API Windows complète. |
+| Jeux | Fait, actif | WinCraft, DOOM, Tetris, Solitaire, Snake et jeux `.exe` libres. |
+| Paquets | Fait | Format `.wcpkg` v1, `apt` et `winget`. |
+| Installeur, mise à jour et récupération | Fait | Installation disque, partition persistante, paquet de mise à jour, fsck, image USB, installation automatique et console de récupération. |
+| Matériel réel | Limité | QEMU est la cible testée ; la prise en charge du matériel réel reste étroite. |
+| Version stable 1.0 | Pas commencé | Le projet est en bêta (0.1.x) ; aucune date n'est promise. |
+
 ### Limites
 
 - **Matériel :** la cible testée est QEMU avec entrée PS/2, réseau e1000, son
@@ -291,6 +307,26 @@ stockage et la compatibilité peuvent changer avant la 1.0.
 
 Si une fonction n'est pas listée ci-dessus, considérez qu'elle n'est pas encore
 implémentée.
+
+## Activité
+
+![Activité des commits par mois](docs/activity-commits.svg)
+
+![Langages dans l'arborescence source](docs/activity-languages.svg)
+
+Ces graphiques sont générés depuis le dépôt lui-même avec
+`python3 tools/ci/readme-stats.py` : les commits viennent de `git log`, et la
+part des langages vient des fichiers source suivis (captures, documentation,
+fournisseurs et ressources binaires exclus).
+
+## Dépôts
+
+| Dépôt | Rôle | Liens |
+|---|---|---|
+| [cameleonnbss/windclone](https://github.com/cameleonnbss/windclone) | Code source, noyau, espace utilisateur, applications, jeux, documentation, captures et workflows CI. | Branche `main` · [Versions](https://github.com/cameleonnbss/windclone/releases) · [Issues](https://github.com/cameleonnbss/windclone/issues) · [Actions](https://github.com/cameleonnbss/windclone/actions) |
+
+Les composants tiers intégrés au dépôt vivent dans `vendor/` et `resources/` ;
+ils sont listés avec leurs licences dans [docs/CREDITS.md](docs/CREDITS.md).
 
 ## Documentation
 

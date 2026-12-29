@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="300" viewBox="0 0 760 300" role="img" aria-label="Languages in the source tree">
+<rect width="760" height="300" rx="14" fill="#0d1117"/>
+<rect x="1" y="1" width="758" height="298" rx="13" fill="none" stroke="#b91c1c" stroke-opacity="0.55" stroke-width="2"/>
+<text x="24" y="34" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="18" font-weight="700" fill="#c9d1d9">Languages in the source tree</text>
+<text x="24" y="55" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#8b949e">Source bytes, excluding captures, docs, vendor and binary resources</text>
+<text x="158" y="95" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">C</text>
+<rect x="168" y="82" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="82" width="452.0" height="14" rx="4" fill="#ef4444"/>
+<text x="628" y="94" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">90.6% · 35.2 MiB</text>
+<text x="158" y="119" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">Python / MicroPython</text>
+<rect x="168" y="106" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="106" width="35.0" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="118" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">7.0% · 2.7 MiB</text>
+<text x="158" y="143" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">Shell / Make / other</text>
+<rect x="168" y="130" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="130" width="5.0" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="142" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">1.0% · 402 KiB</text>
+<text x="158" y="167" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">C++</text>
+<rect x="168" y="154" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="154" width="4.8" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="166" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">1.0% · 385 KiB</text>
+<text x="158" y="191" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">Rust</text>
+<rect x="168" y="178" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="178" width="2.0" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="190" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">0.2% · 92 KiB</text>
+<text x="158" y="215" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">Assembly</text>
+<rect x="168" y="202" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="202" width="2.0" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="214" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">0.1% · 48 KiB</text>
+<text x="158" y="239" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">HTML/CSS/JS</text>
+<rect x="168" y="226" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="226" width="2.0" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="238" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">0.0% · 5 KiB</text>
+<text x="158" y="263" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="12" fill="#c9d1d9">Java</text>
+<rect x="168" y="250" width="452.0" height="14" rx="4" fill="#b91c1c" fill-opacity="0.25"/>
+<rect x="168" y="250" width="2.0" height="14" rx="4" fill="#b91c1c"/>
+<text x="628" y="262" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">0.0% · 1 KiB</text>
+<text x="736" y="288" text-anchor="end" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, DejaVu Sans, sans-serif" font-size="11" fill="#8b949e">946 source files measured</text>
+</svg>
