@@ -604,6 +604,14 @@ static void spawn_piece(void)
     say(" y=");
     say_dec(g_py);
     say("\r\n");
+    {
+        int gy = g_py;
+        while (!collision(&g_cur, g_px, gy + 1))
+            gy++;
+        say("pe-tetris: ghost row=");
+        say_dec(gy);
+        say("\r\n");
+    }
     if (collision(&g_cur, g_px, g_py)) {
         say("pe-tetris: game over score=");
         say_dec(g_score);
@@ -888,6 +896,21 @@ static void render_frame(void)
             if (v)
                 draw_cell(BX + c * CELL + 1, BY + r * CELL + 1,
                           g_pal[v], CELL - 2);
+        }
+    }
+    /* ghost piece where a hard drop would land */
+    {
+        int gy = g_py;
+        while (!collision(&g_cur, g_px, gy + 1))
+            gy++;
+        if (gy > g_py) {
+            unsigned long gcol = blend(g_pal[g_cur_kind + 1], 0x06080Cul, 170);
+            for (int i = 0; i < g_cur.n; i++) {
+                int r = gy + g_cur.r[i], c = g_px + g_cur.c[i];
+                if (r >= 0 && r < BH && c >= 0 && c < BW)
+                    draw_cell(BX + c * CELL + 1, BY + r * CELL + 1,
+                              gcol, CELL - 2);
+            }
         }
     }
     /* current piece */

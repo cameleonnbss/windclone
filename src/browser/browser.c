@@ -23,14 +23,15 @@
 #define JPEG_WITH_WEBP 1
 #define JPEG_WITH_IMAGES 1
 #include "jpeg.h"
-/* Browser copy: smaller video header/ring buffers to fit the RAM left by the
- * 0.1.736+ kernel (the standalone vidplay keeps the full 4 MiB + 512 KiB). */
-#define VIDBUF_HDR_CAP   (1 << 20)
-#define VIDBUF_RING_CAP  (1 << 18)
+/* Embedded video reader: full 4 MiB cached header + 512 KiB ring like the
+ * standalone player. vidbuf.h maps both buffers on demand with mmap, so the
+ * browser image keeps its size and only downloaded video touches RAM. */
+#define VIDBUF_HDR_CAP   (1 << 22)
+#define VIDBUF_RING_CAP  (1 << 19)
 #include "vidplay_embed.c"
 #include "js/browser_js.h"
 
-#define BR_PAGE_MAX    1048576
+#define BR_PAGE_MAX    (4 * 1024 * 1024)
 #define BR_LINE_MAX    160
 #define BR_COLS        60
 #define BR_ROWS        17
@@ -44,12 +45,13 @@
 #define BR_HIST_MAX    32
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
-#define BR_LAST_MAX    (512 * 1024)
+#define BR_LAST_MAX    (2 * 1024 * 1024)
 #define BR_FAV_MAX     8
 #define BR_RECENT_MAX  12
-#define BR_INI_MAX     6144
-/* 256 KiB: SVG icons, wordmarks and thumbnails are larger than 64 KiB. */
-#define BR_IMG_FILE_MAX 262144
+#define BR_INI_MAX     8192
+/* 512 KiB: AVIF/WebP/SVG images and thumbnails; mapped on demand or held in
+ * a compact buffer, the rest of the page buffers live in BSS. */
+#define BR_IMG_FILE_MAX 524288
 #define BR_READER_CHUNK 12000
 #define BR_TAB_MAX     4
 #define BR_INI_PATH    "/browser.ini"
@@ -127,6 +129,10 @@ static int zoom_pct = 100;
 static char zoom_sites[BR_ZOOM_SITES][64];
 static int zoom_site_pct[BR_ZOOM_SITES];
 static int zoom_sites_n;
+/* Per-site mute: hosts whose tabs start muted, persisted in /browser.ini. */
+#define BR_MUTE_SITES 16
+static char mute_sites[BR_MUTE_SITES][64];
+static int mute_sites_n;
 static int fav_bar = 1;
 static int dl_open, dl_sel, dl_n;
 static char dl_name[BR_DL_MAX][48];
@@ -158,6 +164,10 @@ static void fav_toggle_bar(void);
 static void fav_open_idx(int idx);
 static void fav_page_open(void);
 static void fav_remove(int idx);
+static void fav_rename_start(void);
+static void fav_move(int dir);
+static void history_page_query(const char *q);
+static void hist_page_render(void);
 static void dl_toggle(void);
 static void dl_scan(void);
 static void dl_open_entry(int idx);
@@ -165,6 +175,7 @@ static void find_open_box(void);
 static void find_close_box(void);
 static void find_reset_silent(void);
 static void zoom_step(int dir);
+static void mute_restore_site(const char *url);
 static void tab_open_background(const char *url);
 static void browser_open_new_window(const char *url);
 /* Modifier bits from the last click (reserved: 1 = Ctrl, 2 = Shift). */
@@ -240,9 +251,15 @@ static char favs[BR_FAV_MAX][BR_URL_MAX];
 static char fav_title[BR_FAV_MAX][BR_TITLE_MAX];
 static int fav_n;
 static int fav_page;            /* internal Favoris page is shown */
+/* Favorites manager: selected row, inline rename prompt, move/delete. */
+static int fav_sel;
+static int fav_edit_active;
+static int fav_edit_idx;
+static char fav_edit_buf[BR_TITLE_MAX];
 static char recent_url[BR_RECENT_MAX][BR_URL_MAX];
 static char recent_title[BR_RECENT_MAX][BR_TITLE_MAX];
 static int recent_n;
+static char hist_query[128];
 /* Session restored at next start: tab URLs and active index from
  * [session] in /browser.ini. */
 static int sess_n, sess_active;
@@ -1411,7 +1428,7 @@ static int has_download_ext(const char *u)
 {
     static const char *exts[] = {
         ".mp4", ".mjpeg", ".mjpg", ".avi", ".zip", ".bin", ".jpg",
-        ".jpeg", ".png", ".gif", ".webp", ".bmp", ".ico", ".pdf",
+        ".jpeg", ".png", ".gif", ".webp", ".avif", ".bmp", ".ico", ".pdf",
         ".gz", ".tgz", ".tar", ".7z", ".rar", ".exe", ".msi", ".iso",
         ".img", ".mp3", ".wav", ".ogg", ".flac", ".doc", ".docx",
         ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".csv", ".txt",
@@ -5128,6 +5145,12 @@ __attribute__((noinline)) static void ini_save(void)
         n = app_dec(inibuf, n, (unsigned long)zoom_site_pct[i], BR_INI_MAX);
         n = ini_put(inibuf, n, BR_INI_MAX, "\n");
     }
+    n = ini_put(inibuf, n, BR_INI_MAX, "[mute]\n");
+    for (int i = 0; i < mute_sites_n; i++) {
+        n = ini_put(inibuf, n, BR_INI_MAX, "site=");
+        n = ini_put_val(inibuf, n, BR_INI_MAX, mute_sites[i]);
+        n = ini_put(inibuf, n, BR_INI_MAX, "\n");
+    }
     n = ini_put(inibuf, n, BR_INI_MAX, "[session]\nactive=");
     {
         int act = tab_idx;
@@ -5161,6 +5184,7 @@ static void ini_load(void)
     recent_n = 0;
     dl_hist_n = 0;
     zoom_sites_n = 0;
+    mute_sites_n = 0;
     ck_block_n = 0;
     long fd = wc_open(BR_INI_PATH);
     if (fd < 0) return;
@@ -5193,6 +5217,7 @@ static void ini_load(void)
             else if (starts(line, "[zoom]")) section = 4;
             else if (starts(line, "[session]")) { section = 5; sess_n = 0; sess_active = 0; }
             else if (starts(line, "[cookieblock]")) section = 6;
+            else if (starts(line, "[mute]")) section = 7;
             else section = 0;
             last = -1;
             continue;
@@ -5240,6 +5265,11 @@ static void ini_load(void)
             if (starts(line, "host=") && line[5] != '\0' && ck_block_n < BR_CK_BLOCK_MAX) {
                 scopy(ck_block[ck_block_n], 64, line + 5);
                 ck_block_n++;
+            }
+        } else if (section == 7) {
+            if (starts(line, "site=") && line[5] != '\0' && mute_sites_n < BR_MUTE_SITES) {
+                scopy(mute_sites[mute_sites_n], 64, line + 5);
+                mute_sites_n++;
             }
         } else if (section == 5) {
             if (starts(line, "active=")) {
@@ -5380,10 +5410,13 @@ static void fav_line_pad(struct br_line *l, int to)
     }
 }
 
-/* Internal favorites manager page: one clickable line per favorite with a
- * delete marker [X] at the right edge. Built directly into lines[]. */
+/* Internal favorites manager page: one line per favorite with move up/down,
+ * rename and delete buttons, plus an inline rename prompt. Built directly
+ * into lines[] so the legacy text view and the click zones agree. */
 static void fav_page_build(void)
 {
+    if (fav_sel < 0) fav_sel = 0;
+    if (fav_sel >= fav_n) fav_sel = fav_n > 0 ? fav_n - 1 : 0;
     nlines = 0;
     link_n = 0;
     scroll = 0;
@@ -5405,7 +5438,7 @@ static void fav_page_build(void)
         l->len = 0; l->align = 0;
         fav_line_put(l, "Aucun favori - utilisez l'etoile pour ajouter une page.", INK_DIM, BR_COLS);
     } else {
-        for (int i = 0; i < fav_n && nlines < BR_BODY - 1; i++) {
+        for (int i = 0; i < fav_n && nlines < BR_BODY - 3; i++) {
             l = &lines[nlines++];
             l->len = 0; l->align = 0;
             char pre2[8]; int pn = 0;
@@ -5414,16 +5447,31 @@ static void fav_page_build(void)
             pre2[pn++] = ']';
             pre2[pn++] = ' ';
             pre2[pn] = '\0';
-            fav_line_put(l, pre2, INK_LINK, 4);
+            int rowink = (i == fav_sel) ? INK_WARN : INK_LINK;
+            fav_line_put(l, pre2, rowink, 4);
             const char *tt = fav_title[i][0] ? fav_title[i] : favs[i];
-            fav_line_put(l, tt, INK_LINK, 53);
-            fav_line_pad(l, 56);
+            fav_line_put(l, tt, rowink, 46);
+            fav_line_pad(l, 46);
+            fav_line_put(l, "[<]", i > 0 ? INK_LINK : INK_DIM, 49);
+            fav_line_put(l, "[>]", i + 1 < fav_n ? INK_LINK : INK_DIM, 52);
+            fav_line_put(l, "[R]", rowink, 55);
             fav_line_put(l, "[X]", INK_RED, BR_COLS);
+        }
+    }
+    if (fav_edit_active) {
+        l = &lines[nlines++];
+        l->len = 0; l->align = 0;
+        fav_line_put(l, "RENOMMER: ", INK_WARN, BR_COLS);
+        fav_line_put(l, fav_edit_buf, INK_TEXT, BR_COLS - 1);
+        if (l->len < BR_COLS - 1) {
+            l->text[l->len] = '_';
+            l->ink[l->len] = INK_WARN;
+            l->len++;
         }
     }
     l = &lines[nlines++];
     l->len = 0; l->align = 0;
-    fav_line_put(l, "CLIC: OUVRIR   [X]: SUPPRIMER", INK_DIM, BR_COLS);
+    fav_line_put(l, "FLECHES SELECTION  R RENOMMER  X SUPPRIMER  [ ] DEPLACER", INK_DIM, BR_COLS);
 }
 
 static void fav_page_open(void)
@@ -5436,6 +5484,8 @@ static void fav_page_open(void)
     page_mode = 1;
     fav_page = 1;
     scroll = 0;
+    fav_sel = 0;
+    fav_edit_active = 0;
     fav_page_build();
     scopy(addr, sizeof addr, "about:favoris");
     addr_len = slen(addr);
@@ -5469,6 +5519,8 @@ static void fav_remove(int idx)
     fav_n--;
     favs[fav_n][0] = '\0';
     fav_title[fav_n][0] = '\0';
+    if (fav_sel >= fav_n) fav_sel = fav_n > 0 ? fav_n - 1 : 0;
+    fav_edit_active = 0;
     ini_save();
     wc_puts("browser: favorite remove ");
     wc_puts(u);
@@ -5476,6 +5528,65 @@ static void fav_remove(int idx)
     scopy(status, sizeof status, "FAVORI SUPPRIME");
     if (fav_page && page_mode)
         fav_page_build();
+    render_screen();
+}
+
+static void fav_rename_start(void)
+{
+    if (fav_sel < 0 || fav_sel >= fav_n) return;
+    fav_edit_active = 1;
+    fav_edit_idx = fav_sel;
+    scopy(fav_edit_buf, sizeof fav_edit_buf,
+          fav_title[fav_sel][0] ? fav_title[fav_sel] : favs[fav_sel]);
+    scopy(status, sizeof status, "RENOMMER - ENTREE VALIDER ECHAP ANNULER");
+    if (fav_page && page_mode) fav_page_build();
+    render_screen();
+}
+
+static void fav_rename_commit(void)
+{
+    fav_edit_active = 0;
+    if (fav_edit_idx < 0 || fav_edit_idx >= fav_n) { render_screen(); return; }
+    const char *tt = fav_edit_buf;
+    while (*tt == ' ') tt++;
+    if (*tt == '\0') tt = favs[fav_edit_idx];
+    clean_title(fav_title[fav_edit_idx], BR_TITLE_MAX, tt);
+    ini_save();
+    char lb[BR_URL_MAX + BR_TITLE_MAX + 40];
+    unsigned n = app(lb, 0, "browser: favorite rename ", sizeof lb);
+    n = app(lb, n, favs[fav_edit_idx], sizeof lb);
+    n = app(lb, n, " -> ", sizeof lb);
+    n = app(lb, n, fav_title[fav_edit_idx], sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    scopy(status, sizeof status, "FAVORI RENOMME");
+    if (fav_page && page_mode) fav_page_build();
+    render_screen();
+}
+
+static void fav_move(int dir)
+{
+    int from = fav_sel;
+    int to = from + dir;
+    if (from < 0 || from >= fav_n || to < 0 || to >= fav_n) return;
+    char u[BR_URL_MAX], t[BR_TITLE_MAX];
+    scopy(u, sizeof u, favs[from]);
+    scopy(t, sizeof t, fav_title[from]);
+    scopy(favs[from], BR_URL_MAX, favs[to]);
+    scopy(fav_title[from], BR_TITLE_MAX, fav_title[to]);
+    scopy(favs[to], BR_URL_MAX, u);
+    scopy(fav_title[to], BR_TITLE_MAX, t);
+    fav_sel = to;
+    ini_save();
+    char lb[96];
+    unsigned n = app(lb, 0, "browser: favorite move ", sizeof lb);
+    n = app_dec(lb, n, (unsigned long)(from + 1), sizeof lb);
+    n = app(lb, n, " -> ", sizeof lb);
+    n = app_dec(lb, n, (unsigned long)(to + 1), sizeof lb);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, n);
+    scopy(status, sizeof status, "FAVORI DEPLACE");
+    if (fav_page && page_mode) fav_page_build();
     render_screen();
 }
 
@@ -6521,12 +6632,12 @@ static void load_fetched(void)
                 o = h_app(htmlbuf, o, "</body></html>", sizeof htmlbuf);
                 say_url("browser: image notice gif ", display);
             } else {
-                o = h_app(htmlbuf, o, "<html><head><title>Image AVIF non prise en charge</title></head><body>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<h1>Image AVIF non prise en charge</h1>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<p>Le format AVIF (AV1 dans un conteneur ISO) n'est pas decode par ce navigateur. Le fichier a ete enregistre dans /Telechargements.</p>", sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "<p><a href=\"", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<html><head><title>Image AVIF - premiere image</title></head><body>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<h1>Image AVIF : premiere image seulement</h1>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<p>Cette image est au format AVIF (AV1 dans un conteneur ISO), decodee par dav1d. Les images animees AVIF et les sequences ne sont pas lues.</p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "<img src=\"", sizeof htmlbuf);
                 o = h_app(htmlbuf, o, display, sizeof htmlbuf);
-                o = h_app(htmlbuf, o, "\">Adresse de l'image</a></p>", sizeof htmlbuf);
+                o = h_app(htmlbuf, o, "\" alt=\"Apercu AVIF\">", sizeof htmlbuf);
                 o = h_app(htmlbuf, o, "</body></html>", sizeof htmlbuf);
                 say_url("browser: image notice avif ", display);
             }
@@ -7179,6 +7290,16 @@ static void cache_store(const char *url)
 
 static int fetch_url(const char *input, int kind)
 {
+    if (starts(input, "about:favoris")) { fav_page_open(); return 0; }
+    if (starts(input, "about:historique")) {
+        const char *q = input + 16;
+        if (*q == '?') q++;
+        if (starts(q, "q=")) q += 2;
+        else q = "";
+        history_page_query(q);
+        return 0;
+    }
+    if (starts(input, "about:cookies")) { cookie_page(); return 0; }
     if (starts(input, "ytq:")) {
         int cap = 0, p = 4;
         while (input[p] >= '0' && input[p] <= '9') { cap = cap * 10 + (input[p] - '0'); p++; }
@@ -7250,6 +7371,7 @@ static int fetch_url(const char *input, int kind)
     addr_len = slen(addr);
     edge_error_active = 0;
     zoom_restore_site(full);
+    mute_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
     nav_has_url = 1;
@@ -7516,6 +7638,7 @@ static int fetch_post(const char *input, const char *body, int blen)
     addr_len = slen(addr);
     edge_error_active = 0;
     zoom_restore_site(full);
+    mute_restore_site(full);
     current_secure = secure;
     scopy(nav_url, sizeof nav_url, full);
     nav_has_url = 1;
@@ -7929,6 +8052,7 @@ static void tab_reopen(void)
     hb[n++] = '\n';
     wc_write(STDOUT_FILENO, hb, n);
     tab_restore_state(t);
+    ini_save();
 }
 
 static void tab_close(void)
@@ -8228,10 +8352,67 @@ static void browser_play_inline(const char *vurl, const char *aurl)
     render_screen();
 }
 
+static int mute_site_lookup(const char *host)
+{
+    for (int i = 0; i < mute_sites_n; i++)
+        if (seq(mute_sites[i], host)) return 1;
+    return 0;
+}
+
+static void mute_site_remember(const char *url, int on)
+{
+    char host[64];
+    if (!zoom_host_of(url, host, (int)sizeof host)) return;
+    int idx = -1;
+    for (int i = 0; i < mute_sites_n; i++)
+        if (seq(mute_sites[i], host)) { idx = i; break; }
+    if (on) {
+        if (idx < 0) {
+            if (mute_sites_n < BR_MUTE_SITES) {
+                idx = mute_sites_n++;
+            } else {
+                idx = BR_MUTE_SITES - 1;
+            }
+            scopy(mute_sites[idx], 64, host);
+        }
+    } else if (idx >= 0) {
+        for (int i = idx + 1; i < mute_sites_n; i++)
+            scopy(mute_sites[i - 1], 64, mute_sites[i]);
+        mute_sites_n--;
+    }
+    ini_save();
+    char line[160];
+    unsigned n = app(line, 0, "browser: mute site ", sizeof line);
+    n = app(line, n, host, sizeof line);
+    n = app(line, n, on ? " on\n" : " off\n", sizeof line);
+    wc_write(STDOUT_FILENO, line, n);
+}
+
+static void mute_restore_site(const char *url)
+{
+    char host[64];
+    if (!zoom_host_of(url, host, (int)sizeof host)) return;
+    int muted = mute_site_lookup(host) ? 1 : 0;
+    if (tab_idx >= 0 && tab_idx < BR_TAB_MAX)
+        tab_muted[tab_idx] = muted;
+    if (muted) {
+        char line[160];
+        unsigned n = app(line, 0, "browser: mute restored ", sizeof line);
+        n = app(line, n, host, sizeof line);
+        line[n++] = '\n';
+        wc_write(STDOUT_FILENO, line, n);
+    }
+}
+
 static void toggle_tab_mute(int t)
 {
     if (t < 0 || t >= tab_count) return;
     tab_muted[t] = !tab_muted[t];
+    {
+        const char *u = current_url[0] ? current_url : addr;
+        if (u[0])
+            mute_site_remember(u, tab_muted[t]);
+    }
     char lb[128];
     unsigned n = wc_app_str(lb, 0, "browser: tab mute ");
     n = wc_app_dec(lb, n, (unsigned long)(t + 1));
@@ -8672,34 +8853,107 @@ static void reader_toggle(void)
     render_screen();
 }
 
+static void hist_decode(char *out, int cap, const char *in)
+{
+    int o = 0;
+    for (const char *p = in; p && *p && o + 1 < cap; p++) {
+        if (*p == '+') { out[o++] = ' '; continue; }
+        if (*p == '%' && p[1] && p[2]) {
+            int h1 = p[1], h2 = p[2];
+            int v1 = (h1 >= '0' && h1 <= '9') ? h1 - '0' :
+                     (h1 >= 'a' && h1 <= 'f') ? h1 - 'a' + 10 :
+                     (h1 >= 'A' && h1 <= 'F') ? h1 - 'A' + 10 : -1;
+            int v2 = (h2 >= '0' && h2 <= '9') ? h2 - '0' :
+                     (h2 >= 'a' && h2 <= 'f') ? h2 - 'a' + 10 :
+                     (h2 >= 'A' && h2 <= 'F') ? h2 - 'A' + 10 : -1;
+            if (v1 >= 0 && v2 >= 0) {
+                out[o++] = (char)(v1 * 16 + v2);
+                p += 2;
+                continue;
+            }
+        }
+        out[o++] = *p;
+    }
+    out[o] = '\0';
+}
+
 static void history_page(void)
 {
     menu_open = 0;
+    hist_page_render();
+}
+
+static void history_page_query(const char *q)
+{
+    hist_decode(hist_query, (int)sizeof hist_query, q ? q : "");
+    history_page();
+}
+
+static void hist_page_render(void)
+{
+    menu_open = 0;
     int n = 0;
+    int shown = 0;
     n = ini_put(homebuf, n, BR_INI_MAX,
         "<html><head><title>Historique</title><style>h1{color:#0f172a}"
         "p{color:#334155}a{color:#0969da}</style></head><body><h1>Historique</h1>");
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "<form action=\"about:historique\"><input type=\"text\" name=\"q\" value=\"");
+    n = home_esc(homebuf, n, BR_INI_MAX, hist_query);
+    n = ini_put(homebuf, n, BR_INI_MAX,
+        "\"><input type=\"submit\" value=\"Rechercher\"></form>");
+    if (hist_query[0]) {
+        char hb[96];
+        int hn = 0;
+        const char *p1 = "Resultats pour ";
+        for (int k = 0; p1[k] && hn < 40; k++) hb[hn++] = p1[k];
+        hb[hn++] = '\'';
+        for (int k = 0; hist_query[k] && hn < 70; k++) hb[hn++] = hist_query[k];
+        hb[hn++] = '\'';
+        hb[hn] = '\0';
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p><b>");
+        n = home_esc(homebuf, n, BR_INI_MAX, hb);
+        n = ini_put(homebuf, n, BR_INI_MAX, "</b></p>");
+    }
     if (recent_n > 0)
         n = ini_put(homebuf, n, BR_INI_MAX,
             "<p><a href=\"about:vider\">Effacer</a></p>");
-    if (recent_n == 0) {
-        n = ini_put(homebuf, n, BR_INI_MAX, "<p>Aucune visite enregistree.</p>");
-    } else {
-        for (int i = 0; i < recent_n; i++) {
-            n = ini_put(homebuf, n, BR_INI_MAX, "<p><a href=\"");
-            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
-            n = ini_put(homebuf, n, BR_INI_MAX, "\">");
-            n = home_esc(homebuf, n, BR_INI_MAX,
-                         recent_title[i][0] ? recent_title[i] : recent_url[i]);
-            n = ini_put(homebuf, n, BR_INI_MAX, "</a> - ");
-            n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
-            n = ini_put(homebuf, n, BR_INI_MAX, "</p>");
-        }
+    for (int i = 0; i < recent_n; i++) {
+        const char *tt = recent_title[i][0] ? recent_title[i] : recent_url[i];
+        if (hist_query[0] && !str_contains_ci(tt, hist_query) &&
+            !str_contains_ci(recent_url[i], hist_query)) continue;
+        shown++;
+        n = ini_put(homebuf, n, BR_INI_MAX, "<p><a href=\"");
+        n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+        n = ini_put(homebuf, n, BR_INI_MAX, "\">");
+        n = home_esc(homebuf, n, BR_INI_MAX, tt);
+        n = ini_put(homebuf, n, BR_INI_MAX, "</a> - ");
+        n = home_esc(homebuf, n, BR_INI_MAX, recent_url[i]);
+        n = ini_put(homebuf, n, BR_INI_MAX, "</p>");
+    }
+    if (shown == 0) {
+        n = ini_put(homebuf, n, BR_INI_MAX,
+                    hist_query[0] ? "<p>Aucun resultat.</p>" :
+                                    "<p>Aucune visite enregistree.</p>");
     }
     n = ini_put(homebuf, n, BR_INI_MAX, "</body></html>");
     render_html(homebuf);
-    scopy(title, sizeof title, "Historique");
-    scopy(addr, sizeof addr, "about:historique");
+    scopy(title, sizeof title, hist_query[0] ? "Historique - recherche" : "Historique");
+    if (hist_query[0]) {
+        char ab[BR_URL_MAX];
+        unsigned an = app(ab, 0, "about:historique?q=", sizeof ab);
+        for (int k = 0; hist_query[k] && an + 1 < sizeof ab; k++) {
+            char ch = hist_query[k];
+            if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')
+                ab[an++] = ch;
+            else if (ch == ' ') ab[an++] = '+';
+        }
+        ab[an] = '\0';
+        scopy(addr, sizeof addr, ab);
+    } else {
+        scopy(addr, sizeof addr, "about:historique");
+    }
     addr_len = slen(addr);
     scopy(current_url, sizeof current_url, "about:historique");
     current_secure = 0;
@@ -8710,11 +8964,19 @@ static void history_page(void)
     fav_page = 0;
     dl_open = 0;
     {
-        char lb[64];
+        char lb[96];
         unsigned ln = app(lb, 0, "browser: history page ", sizeof lb);
         ln = app_dec(lb, ln, (unsigned long)recent_n, sizeof lb);
         lb[ln++] = '\n';
         wc_write(STDOUT_FILENO, lb, ln);
+        if (hist_query[0]) {
+            ln = app(lb, 0, "browser: history search ", sizeof lb);
+            ln = app(lb, ln, hist_query, sizeof lb);
+            ln = app(lb, ln, " shown=", sizeof lb);
+            ln = app_dec(lb, ln, (unsigned long)shown, sizeof lb);
+            lb[ln++] = '\n';
+            wc_write(STDOUT_FILENO, lb, ln);
+        }
     }
     ini_save();
     render_screen();
@@ -8906,6 +9168,11 @@ static void browser_esc_modal_close(void)
         img_mode = 0;
         scopy(status, sizeof status, "PAGE CHARGEE - TAB POUR ADRESSE");
         render_screen();
+    } else if (fav_edit_active) {
+        fav_edit_active = 0;
+        scopy(status, sizeof status, "RENOMMAGE ANNULE");
+        if (fav_page && page_mode) fav_page_build();
+        render_screen();
     } else if (field_active) {
         field_active = 0;
         field_focus = 0;
@@ -8983,9 +9250,21 @@ static void handle_key(unsigned char c)
         if (c == 'D') hist_back();
         else if (c == 'C') hist_forward();
         if (c == 'A') {
+            if (fav_page && page_mode && !fav_edit_active) {
+                if (fav_sel > 0) fav_sel--;
+                fav_page_build();
+                render_screen();
+                return;
+            }
             if (scroll_key(0)) return;
             if (scroll > 0) scroll--, render_screen();
         } else if (c == 'B') {
+            if (fav_page && page_mode && !fav_edit_active) {
+                if (fav_sel + 1 < fav_n) fav_sel++;
+                fav_page_build();
+                render_screen();
+                return;
+            }
             if (scroll_key(1)) return;
             scroll++;
             render_screen();
@@ -8999,7 +9278,7 @@ static void handle_key(unsigned char c)
     if (c == 27) {
         esc_state = 1;
         esc_modal = (menu_open || popup_open || find_open || dl_open || img_mode ||
-                     field_active || addr_edit) ? 1 : 0;
+                     field_active || addr_edit || fav_edit_active) ? 1 : 0;
         return;
     }
     if (popup_open) {
@@ -9050,6 +9329,39 @@ static void handle_key(unsigned char c)
             return;
         }
         return;
+        }
+    }
+    if (fav_page && page_mode && !addr_edit && !dl_open) {
+        if (fav_edit_active) {
+            if (c == '\n' || c == '\r') { fav_rename_commit(); return; }
+            if (c == 8 || c == 127) {
+                int l = slen(fav_edit_buf);
+                if (l > 0) fav_edit_buf[l - 1] = '\0';
+                fav_page_build();
+                render_screen();
+                return;
+            }
+            if (c >= 32 && c < 127) {
+                int l = slen(fav_edit_buf);
+                if (l < BR_TITLE_MAX - 1) {
+                    fav_edit_buf[l] = (char)c;
+                    fav_edit_buf[l + 1] = '\0';
+                }
+                fav_page_build();
+                render_screen();
+                return;
+            }
+            return;
+        }
+        if (c == 'r' || c == 'R') { fav_rename_start(); return; }
+        if (c == 'x' || c == 'X' || c == 127) { fav_remove(fav_sel); return; }
+        if (c == '[') { fav_move(-1); return; }
+        if (c == ']') { fav_move(1); return; }
+        if (c == '\n' || c == '\r') { fav_open_idx(fav_sel); return; }
+        if (c >= '1' && c <= '8') {
+            int idx = c - '1';
+            if (idx < fav_n) { fav_sel = idx; fav_open_idx(idx); }
+            return;
         }
     }
     if (c == 17)                       /* Ctrl+Q: close the browser */
@@ -9449,6 +9761,20 @@ void _start(int argc, char **argv)
          * in background tabs. */
         int act = sess_active;
         if (act < 0 || act >= sess_n) act = 0;
+        /* Rebuild the tab strip in place from the saved URLs: the active
+         * tab keeps its index so its first fetch does not overwrite the
+         * URL of tab 0, and the other tabs load without adding slots. */
+        tab_count = sess_n > BR_TAB_MAX ? BR_TAB_MAX : sess_n;
+        tab_idx = act;
+        for (int i = 0; i < tab_count; i++) {
+            tab_saved[i] = 0;
+            tab_loading[i] = 0;
+            tab_muted[i] = 0;
+            tab_pinned[i] = 0;
+            tab_title[i][0] = '\0';
+            hist_n[i] = 0;
+            hist_pos[i] = -1;
+        }
         char first[BR_URL_MAX];
         scopy(first, sizeof first, tab_url[act]);
         say_url("browser: tab restore ", first);
@@ -9458,13 +9784,23 @@ void _start(int argc, char **argv)
             history_page();
         } else if (seq(first, "about:cookies")) {
             cookie_page();
+        } else if (seq(first, "about:favoris")) {
+            fav_page_open();
         } else {
             home_page();
         }
-        for (int i = 0; i < sess_n; i++) {
+        for (int i = 0; i < tab_count; i++) {
             if (i == act) continue;
-            if (starts(tab_url[i], "http://") || starts(tab_url[i], "https://"))
-                tab_open_background(tab_url[i]);
+            if (starts(tab_url[i], "http://") || starts(tab_url[i], "https://")) {
+                char lb[64];
+                unsigned n = wc_app_str(lb, 0, "browser: tab background ");
+                n = wc_app_dec(lb, n, (unsigned long)(i + 1));
+                n = wc_app_str(lb, n, "/");
+                n = wc_app_dec(lb, n, (unsigned long)tab_count);
+                lb[n++] = '\n';
+                wc_write(STDOUT_FILENO, lb, n);
+                tab_load_in_background(i);
+            }
         }
     } else {
         int r = read_fetched();
@@ -9498,12 +9834,13 @@ void _start(int argc, char **argv)
             esc_modal = 0;
             browser_esc_modal_close();
         }
-        static int wm_last_x = -1, wm_last_y = -1, wm_shift = 0;
+        static int wm_last_x = -1, wm_last_y = -1, wm_shift = 0, wm_ctrl = 0;
         struct wc_pointer_info pi;
         if (browser_pointer_poll(&pi) == 0) {
             browser_pointer_map(&pi);
             wm_last_x = pi.x; wm_last_y = pi.y;
             wm_shift = (pi.reserved & 2) ? 1 : 0;
+            wm_ctrl = (pi.reserved & 1) ? 1 : 0;
             /* A held left button keeps dragging the inner scrollbar thumb. */
             if (g_sb_drag >= 0) {
                 if (pi.left) gfx_scrollbox_drag(pi.x, pi.y);
@@ -9524,7 +9861,9 @@ void _start(int argc, char **argv)
         if (wd != 0) {
             int delta = (int)wd;
             int before = scroll;
-            if (page_mode && !addr_edit && !img_mode && !field_active &&
+            if (wm_ctrl && page_mode && !addr_edit && !img_mode && !field_active) {
+                zoom_step(delta > 0 ? 1 : -1);
+            } else if (page_mode && !addr_edit && !img_mode && !field_active &&
                 (wm_shift ? gfx_scroll_at_xy(wm_last_x, wm_last_y, delta, 0, scroll * 11)
                           : gfx_scroll_at_xy(wm_last_x, wm_last_y, 0, delta, scroll * 11))) {
                 render_screen();

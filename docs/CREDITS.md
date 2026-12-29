@@ -1096,3 +1096,46 @@ ressources dans `src/kernel/fs/binfmt_pe_run.c` et
 `tests/pe/hello_fwd.*`, `tests/pe/hello_fwd_client.c`, règles `Makefile`,
 `tools/build/mkinitrd.sh`, `tools/tests/test-pe.py` et
 `tools/tests/freeware-test.py`.
+
+## Lot navigateur 0.1.780 (issue #207)
+
+- **dav1d 1.5.0** (VideoLAN et contributeurs, decodeur AV1 libre,
+  <https://code.videolan.org/videolan/dav1d>, licence BSD-2-Clause, texte
+  complet dans `vendor/dav1d/COPYING`, README dans `vendor/dav1d/README.md`) :
+  source C 8 bits vendorisee dans `vendor/dav1d/` (~1,8 Mio, 107 fichiers),
+  compilee sans assembleur, sans journal et en mono-thread. Elle decode le
+  flux AV1 des images AVIF dans `src/browser/avif/avif_decode.c` ; le parseur
+  ISOBMFF/AVIF, la conversion YUV vers RGB BT.601/709/2020 et l'allocateur
+  freestanding `wc_dav_malloc`/`free`/`calloc`/`realloc`/`aligned_alloc`
+  (arene `mmap` de 6 Mio remise a zero avant chaque image) sont du code
+  original WindClone sous licence MIT.
+- **Image de test `tools/tests/assets/pic.avif`** (321 octets, sha256
+  `517daa78a8785780d0251c22459edbb0bc7e2dd65d491b138658588272f708a7`,
+  64x48 vert `#0c8f4c`) : image AVIF generee pour ce depot avec ffmpeg
+  (libaom-av1, format yuv420p limite BT.709) ; aucune image tierce
+  telechargee.
+- `src/user/wcbig.h`, les tampons `mmap` a la demande (page, JavaScript,
+  Gumbo, Duktape, WebP, vidbuffers), la correction sticky cumulee, le mute
+  par site, le zoom Ctrl+molette par site et le surlignage Ctrl+F du rendu
+  moderne sont du code original WindClone sous licence MIT.
+- Le proxy HTTPS CONNECT (`src/kernel/net/tls.c`, `net.c`, `shell.c`), les
+  favoris editables (renommer/deplacer/supprimer), la recherche dans
+  l'historique et la sauvegarde de session a la reouverture d'onglet sont du
+  code original WindClone sous licence MIT ; aucun code Microsoft ni asset
+  Windows n'a ete utilise.
+- Captures `captures/navigateur-lot3-*.png` et journaux
+  `captures/navigateur-lot3-boot*.log`, `captures/navigateur-lot2.log`,
+  `captures/cmd-lot17d.log`, captures et journaux des scenarios existants
+  rejoues dans `captures/` : copies reelles QEMU sur l'ISO WindClone 0.1.780.
+
+## Lot jeux et compatibilite .exe 0.1.781 — gron v0.7.1
+
+| Projet | Provenance | Licence | Copie et modifications locales |
+| --- | --- | --- | --- |
+| gron v0.7.1 (Tom Hudson) | `https://github.com/tomnomnom/gron/releases/download/v0.7.1/gron-windows-amd64-0.7.1.zip` (`gron.exe`, sha256 `0a71ee15455ff202bfce1cf4f1b3b917db55ba0224e72339ea554d255b57412e`) | MIT (Copyright (c) 2016 Tom Hudson) | Binaire Windows amd64 non modifie dans `resources/freeware/gron.exe`, licence dans `resources/freeware/gron-LICENSE.txt`, copie dans `/apps/gron.exe` par `tools/build/mkinitrd.sh`, teste par `tools/tests/freeware-test.py` (`gron.exe --version`, aplatissement de `/tmp/jqtest.json`). |
+
+Code original WindClone (MIT) du lot : APIs 502 a 512 et conversions
+SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
+`tools/tests/test-pe.py` (`tests/pe/hello_compat.c`), piece fantome de
+`tests/pe/tetris.c` et test dans `tools/tests/games-test.py`, documentation
+`docs/system/WIN32.md`. Aucun code Microsoft ni aucun asset Windows.

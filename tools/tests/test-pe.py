@@ -746,6 +746,48 @@ def main():
         require(r"pe-fwd: done", start=mark, what="forward/ordinal example finished")
         require(r"pe: exit=0", start=mark, what="HelloFwd.exe exit=0")
 
+        # ---- 14. named file-backed mapping across two processes (v0.1.781) --
+        print("[14] HelloCompat named file mapping offset 4096, writer then reader")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe filemapnamedwrite\n")
+        require(r"win32: CreateFileMappingA 'WC_FILEMAP_NAMED_781' pages 3 file size 12288",
+                start=mark, timeout=30.0,
+                what="CreateFileMappingA named on a real file")
+        require(r"win32: MapViewOfFile 'WC_FILEMAP_NAMED_781' va 0x[0-9a-f]+ offset 4096 pages 1",
+                start=mark, what="writer mapped offset 4096")
+        require(r"win32: flushed file mapping '/tmp/compat_named\.bin' 12288 bytes",
+                start=mark, what="named file mapping flushed to disk")
+        require(r"pe-compat: filemap named writer offset 4096 'B{18}'", start=mark,
+                what="writer read page 1 at offset 4096")
+        require(r"pe-compat: filemap named write ok", start=mark,
+                what="writer wrote NAMED-WRITTEN-4096 at offset 4096")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (filemapnamedwrite)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe filemapnamedread\n")
+        require(r"win32: CreateFileMappingA reopen 'WC_FILEMAP_NAMED_781' pages 3",
+                start=mark, timeout=30.0,
+                what="second process reopened the same mapping name")
+        require(r"win32: MapViewOfFile 'WC_FILEMAP_NAMED_781' va 0x[0-9a-f]+ offset 4096 pages 1",
+                start=mark, what="second process mapped offset 4096")
+        require(r"pe-compat: filemap named reader offset 4096 'NAMED-WRITTEN-4096'",
+                start=mark, timeout=30.0,
+                what="second process read bytes written at offset 4096")
+        require(r"pe-compat: filemap named read ok", start=mark,
+                what="named file mapping read ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (filemapnamedread)")
+
+        # ---- 15. Win32 W APIs and SYSTEMTIME/FILETIME conversions (v0.1.781) --
+        print("[15] HelloCompat wideops (SetCurrentDirectoryW, GetTempPathW, attributs W, heures)")
+        mark = len(log_text())
+        mon.type_text("perun /apps/HelloCompat.exe wideops\n")
+        require(r"pe-compat: wideops time=ok dir=ok files=ok", start=mark,
+                timeout=30.0, what="SYSTEMTIME/FILETIME round trip and W dir/file APIs")
+        require(r"pe-compat: wideops ok", start=mark, what="wideops ok")
+        require(r"pe: exit=0", start=mark, timeout=40.0,
+                what="pe: exit=0 (wideops)")
+
         print("TEST-PE OK: console at 0x40000000 with relocs/TLS/imports, "
               "GUI window painted, Explorer launch, dynamic DLL load/call/free, "
               "Win32 threads run/join in order, delay-load name+ordinal, "
@@ -756,7 +798,8 @@ def main():
               "attrs/search/copy/move/fullpath/tempfile, offscreen GDI "
               "bitmaps/DrawEdge/syscolors, CreateWindowA and /apps/snakeqr.exe, "
               "PE resources/string tables and forwarded/ordinal exports, "
-              "all through WIN32.DLL")
+              "named file-backed mapping reopened at offset 4096 by a second "
+              "process, Win32 W directory/file/time APIs, all through WIN32.DLL")
     finally:
         try:
             mon.shot  # noqa: B018 - touch nothing; shutdown via monitor below

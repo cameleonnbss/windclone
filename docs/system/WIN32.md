@@ -1167,3 +1167,67 @@ auteurs et la licence sont crédités dans `docs/CREDITS.md` et
   existants et le chargement de vraies DLL Windows ne sont pas traités.
 - La suite complète des scénarios (hors `make test-pe`) garde le scénario
   `settings` en échec de timeout (hors périmètre de ce lot).
+
+## Lot jeux et compatibilite .exe 0.1.781 : mapping fichier nomme, APIs W, gron, piece fantome
+
+Base `main` 0.1.780, version finale 0.1.781, issue #208.
+
+### Mapping fichier nomme relu par un second processus
+
+- `CreateFileMappingA` avec un vrai fichier et un nom (`WC_FILEMAP_NAMED_781`)
+  cree une section fichier-backed nommee : les pages viennent du fichier,
+  `UnmapViewOfFile` et `win32_end` ecrivent les pages dans le fichier
+  (`win32: flushed file mapping '/tmp/compat_named.bin' 12288 bytes`) et la
+  section nommee reste dans le registre noyau apres la fin du processus.
+- Un second processus appelle `CreateFileMappingA(INVALID_HANDLE_VALUE, ...,
+  "WC_FILEMAP_NAMED_781")` : le journal montre
+  `win32: CreateFileMappingA reopen 'WC_FILEMAP_NAMED_781' pages 3`, puis
+  `MapViewOfFile` a `dwFileOffsetLow = 4096` retrouve les octets ecrits par le
+  premier processus (`NAMED-WRITTEN-4096`). Un offset non multiple de 4096
+  rend toujours 87.
+- Preuve : section 14 de `test-pe.py` (`HelloCompat.exe filemapnamedwrite`
+  puis `filemapnamedread`, processus separes, meme nom de mapping).
+
+### APIs Win32 etendues (ids 502 a 514, `WIN32_API_COUNT` 514)
+
+- `GetModuleFileNameW` (502) : chemin large de l'exe ou de `WIN32.DLL`.
+- `GetCurrentDirectoryW` (503), `SetCurrentDirectoryA` (504),
+  `SetCurrentDirectoryW` (505) : lecture du repertoire courant par
+  `proc_getcwd`, changement par `proc_setcwd` apres normalisation (le
+  separateur reste `/`) ; erreur 3 si le chemin est invalide.
+- `GetTempPathW` (506) : `/tmp/` en UTF-16, longueur 5.
+- `GetFileAttributesW` (507) : dossier 0x10, fichier ordinaire 0xA0, bits
+  readonly/hidden/system via `vfs_is_*` ; 0xFFFFFFFF et erreur 2/3 sinon.
+  `GetFileAttributesA` expose aussi hidden/system depuis ce lot.
+- `DeleteFileW` (508), `CreateDirectoryW` (509) : `vfs_remove` / `vfs_mkdir`.
+- `GetSystemTimePreciseAsFileTime` (510) : meme horloge que
+  `GetSystemTimeAsFileTime` (100 ns depuis 1601).
+- `SystemTimeToFileTime` (511) et `FileTimeToSystemTime` (512) : conversion
+  reelle du calendrier (algorithme civil de Howard Hinnant), validation des
+  champs (erreur 87), jour de la semaine calcule (0 = dimanche).
+- `GetConsoleScreenBufferInfo` (513) remplit une console 80x25 (curseur 0,0,
+  attribut 7, fenetre 0..79 x 0..24) ; `SetConsoleTextAttribute` (514) rend 1.
+  Ces deux APIs sont utilisees par le runtime Go de gron.exe.
+- `GetCurrentDirectoryA/W` et `SetCurrentDirectoryA/W` utilisent le repertoire
+  courant propre au processus Win32 (`st.cwd`, initialise depuis le shell).
+- Preuve : section 15 de `test-pe.py` (`HelloCompat.exe wideops`), aller-retour
+  `2024-01-02 03:04:05` (mardi), `SetCurrentDirectoryW(L"/tmp")` +
+  `GetCurrentDirectoryW`, `CreateDirectoryW`, attributs, `DeleteFileW`.
+
+### Nouvel executable libre : gron v0.7.1
+
+- `gron.exe` v0.7.1 (Tom Hudson, licence MIT, binaire Windows amd64 telecharge
+  depuis `https://github.com/tomnomnom/gron/releases/download/v0.7.1/gron-windows-amd64-0.7.1.zip`,
+  sha256 `0a71ee15455ff202bfce1cf4f1b3b917db55ba0224e72339ea554d255b57412e`),
+  copie dans `/apps/gron.exe` par `tools/build/mkinitrd.sh` et credite dans
+  `docs/CREDITS.md` et `NOTICE.md`. Outil Go qui aplatit du JSON en
+  affectations ; teste par `freeware-test.py` (`--version` puis
+  `gron.exe /tmp/jqtest.json`).
+
+### Moteur de jeux : piece fantome dans Tetris
+
+- `src/kernel/ui/games/tetris.c` (Tetris du bureau) et `tests/pe/tetris.c`
+  calculent et dessinent la piece fantome (contour attenue a la ligne ou
+  tomberait un largage dur) et journalisent `tetris: ghost row=N` / 
+  `pe-tetris: ghost row=N` a chaque apparition ; `games-test.py` verifie
+  `tetris: ghost row=N` en plus des controles existants.

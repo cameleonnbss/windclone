@@ -13,6 +13,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "wcbig.h"
 
 #define SIMPLEWEBP_DISABLE_STDIO
 #define SIMPLEWEBP_NO_STDLIB
@@ -53,10 +54,10 @@ static int swebp_abs(int x) { return x < 0 ? -x : x; }
 #undef memcmp
 #undef abs
 
-/* 3 MiB: 480x300 RGB is 432 KiB, the VP8 workspace and the decoded plane
- * push real Wikipedia pictures past the old 2 MiB arena. */
-#define WEBP_ARENA (2u * 1024u * 1024u)
-static uint8_t webp_arena[WEBP_ARENA];
+/* 4 MiB, mapped on demand with mmap: the arena only costs the pages a
+ * decoded picture actually touches, and does not grow the ELF image. */
+#define WEBP_ARENA (4u * 1024u * 1024u)
+static uint8_t *webp_arena;
 static size_t webp_arena_used;
 
 static void *webp_arena_alloc(size_t n)
@@ -64,6 +65,11 @@ static void *webp_arena_alloc(size_t n)
     n = (n + 15u) & ~(size_t)15u;
     if (n < 16u)
         n = 16u;
+    if (!webp_arena) {
+        webp_arena = (uint8_t *)wc_big_alloc((void **)(void *)&webp_arena, WEBP_ARENA);
+        if (!webp_arena)
+            return NULL;
+    }
     if (webp_arena_used + n > WEBP_ARENA)
         return NULL;
     void *p = webp_arena + webp_arena_used;

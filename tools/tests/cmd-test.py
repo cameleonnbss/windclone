@@ -1550,6 +1550,37 @@ class P(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+    def do_CONNECT(self):
+        # Lot 18 : vrai tunnel CONNECT vers le serveur HTTPS local.
+        import socket, select
+        try:
+            host, port = self.path.rsplit(":", 1)
+            up = socket.create_connection(("127.0.0.1", int(port)), timeout=5)
+        except Exception:
+            self.send_error(502, "connect refused")
+            return
+        self.wfile.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        self.wfile.flush()
+        down = self.connection
+        socks = [down, up]
+        try:
+            while True:
+                r, _, _ = select.select(socks, [], [], 10)
+                if not r:
+                    break
+                for s in r:
+                    data = s.recv(65536)
+                    if not data:
+                        raise EOFError
+                    (up if s is down else down).sendall(data)
+        except Exception:
+            pass
+        finally:
+            try:
+                up.close()
+            except Exception:
+                pass
+        self.close_connection = True
 socketserver.TCPServer.allow_reuse_address = True
 httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 8080), H)
 httpsd = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), H)
@@ -1989,8 +2020,9 @@ def run_lot17d(iso, shot=None):
                     r"shell: curl url=http://10\.0\.2\.2:8080/status404 http=200 bytes=\d+ ok=1 secure=0 .* exit=0 .* proxy=10\.0\.2\.2:8888 http2=0",
                     r"shell: batch exec 'echo RCP2=0'",
                     r"shell: findstr pattern=\"PROXY-TARGET:http://10\.0\.2\.2:8080/status404\" matches=1",
-                    r"shell: curl refused - https proxy unsupported exit=1",
-                    r"shell: batch exec 'echo RCP3=1'",
+                    r"shell: curl url=https://10\.0\.2\.2:8443/secure http=200 bytes=\d+ ok=1 secure=1 .* exit=0 .* insecure=1.* proxy=10\.0\.2\.2:8888 http2=0",
+                    r"shell: batch exec 'echo RCP3=0'",
+                    r"shell: findstr pattern=\"secure-lot16\" matches=1",
                     r"shell: curl http2 unsupported - using HTTP/1.1",
                     r"shell: batch if false 'echo CURL-HTTP2-FALLBACK-FAIL'",
                     r"shell: findstr pattern=\"file-body-lot16\" matches=1",
@@ -2002,7 +2034,7 @@ def run_lot17d(iso, shot=None):
                           r"CURL-BIGRESUME-RANGE-FAIL", r"CURL-PROXY-ENV-FAIL",
                           r"CURL-PROXY-ENV-TARGET-FAIL", r"CURL-PROXY-ENV-HOST-FAIL",
                           r"CURL-PROXY-OPT-FAIL", r"CURL-PROXY-OPT-TARGET-FAIL",
-                          r"CURL-PROXY-HTTPS-WRONG", r"CURL-HTTP2-FALLBACK-FAIL"):
+                          r"CURL-PROXY-HTTPS-WRONG", r"CURL-PROXY-HTTPS-BODY-FAIL", r"CURL-HTTP2-FALLBACK-FAIL"):
                 if re.search(r"shell: batch exec 'echo " + wrong + r"'", text):
                     raise SystemExit("cmd-test lot17d: wrong branch ran: %s" % wrong)
             time.sleep(0.4)
@@ -2014,7 +2046,7 @@ def run_lot17d(iso, shot=None):
     finally:
         _stop_server(srv)
     print("    ok: lot17d -> curl -T corps 3025 octets, -C 5 reprise 3020 octets, "
-          "proxy HTTP par HTTP_PROXY et --proxy (cible absolue), proxy HTTPS refuse, --http2 -> HTTP/1.1")
+          "proxy HTTP par HTTP_PROXY et --proxy (cible absolue), HTTPS via proxy CONNECT (curl -k), --http2 -> HTTP/1.1")
 
 
 def run_lot17e(iso, shot=None):

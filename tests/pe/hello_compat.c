@@ -539,6 +539,158 @@ static void test_filemap_read(void)
     say(ok ? "ok\n" : "FAIL\n");
 }
 
+/* --- 0.1.781 : named file-backed mapping across two processes ---------- */
+static void test_filemap_named_write(void)
+{
+    HANDLE h = CreateFileA("/tmp/compat_named.bin", GENERIC_READ | GENERIC_WRITE,
+                           0, 0, CREATE_ALWAYS, 0, 0);
+    int ok = 0;
+    if (h != INVALID_HANDLE_VALUE) {
+        static char page[4096];
+        DWORD w = 0;
+        for (int p = 0; p < 3; p++) {
+            char fill = (char)('A' + p);
+            for (int i = 0; i < 4096; i++)
+                page[i] = fill;
+            WriteFile(h, page, 4096, &w, 0);
+        }
+        HANDLE hm = CreateFileMappingA(h, 0, PAGE_READWRITE, 0, 0,
+                                       "WC_FILEMAP_NAMED_781");
+        if (hm) {
+            char *view = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
+                                               4096, 4096);
+            if (view) {
+                say("pe-compat: filemap named writer offset 4096 '");
+                for (int i = 0; i < 18; i++) {
+                    char c[2] = { view[i], 0 };
+                    say(c);
+                }
+                say("'\n");
+                const char *nw = "NAMED-WRITTEN-4096";
+                memcpy(view, nw, 18);
+                if (memcmp(view, nw, 18) == 0)
+                    ok = 1;
+                UnmapViewOfFile(view);
+            } else {
+                say("pe-compat: filemap named writer map failed err=");
+                say_num(GetLastError());
+                say("\n");
+            }
+            CloseHandle(hm);
+        } else {
+            say("pe-compat: filemap named writer create failed err=");
+            say_num(GetLastError());
+            say("\n");
+        }
+        CloseHandle(h);
+    }
+    say("pe-compat: filemap named write ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+static void test_filemap_named_read(void)
+{
+    /* Second process: same mapping name, no file handle at all. */
+    HANDLE hm = CreateFileMappingA(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE,
+                                   0, 4096, "WC_FILEMAP_NAMED_781");
+    int ok = 0;
+    if (hm) {
+        char *view = (char *)MapViewOfFile(hm, FILE_MAP_ALL_ACCESS, 0,
+                                           4096, 4096);
+        if (view) {
+            say("pe-compat: filemap named reader offset 4096 '");
+            for (int i = 0; i < 18; i++) {
+                char c[2] = { view[i], 0 };
+                say(c);
+            }
+            say("'\n");
+            if (memcmp(view, "NAMED-WRITTEN-4096", 18) == 0 && view[100] == 'B')
+                ok = 1;
+            UnmapViewOfFile(view);
+        } else {
+            say("pe-compat: filemap named reader map failed err=");
+            say_num(GetLastError());
+            say("\n");
+        }
+        CloseHandle(hm);
+    } else {
+        say("pe-compat: filemap named reader create failed err=");
+        say_num(GetLastError());
+        say("\n");
+    }
+    say("pe-compat: filemap named read ");
+    say(ok ? "ok\n" : "FAIL\n");
+}
+
+/* --- 0.1.781 : APIs W (repertoires, attributs, heures) ------------------ */
+static void test_wideops(void)
+{
+    int tok = 0, wok = 0, fok = 0;
+    SYSTEMTIME st;
+    FILETIME ft;
+    ZeroMemory(&st, sizeof st);
+    ZeroMemory(&ft, sizeof ft);
+    st.wYear = 2024; st.wMonth = 1; st.wDay = 2;
+    st.wHour = 3; st.wMinute = 4; st.wSecond = 5; st.wMilliseconds = 0;
+    if (SystemTimeToFileTime(&st, &ft)) {
+        SYSTEMTIME rt;
+        ZeroMemory(&rt, sizeof rt);
+        if (FileTimeToSystemTime(&ft, &rt) &&
+            rt.wYear == 2024 && rt.wMonth == 1 && rt.wDay == 2 &&
+            rt.wDayOfWeek == 2 && rt.wHour == 3 && rt.wMinute == 4 &&
+            rt.wSecond == 5)
+            tok = 1;
+    }
+    WCHAR buf[128];
+    ZeroMemory(buf, sizeof buf);
+    DWORD n = GetTempPathW(128, buf);
+    if (n == 5 && buf[0] == '/' && buf[1] == 't' && buf[2] == 'm' &&
+        buf[3] == 'p' && buf[4] == '/') {
+        /* SetCurrentDirectoryW + GetCurrentDirectoryW round trip */
+        DWORD sr = (DWORD)SetCurrentDirectoryW(L"/tmp");
+        DWORD gn = (DWORD)GetCurrentDirectoryW(128, buf);
+        say("pe-compat: wideops dirw set="); say_num(sr);
+        say(" len="); say_num(gn);
+        say(" c0="); say_num(buf[0]); say(" c1="); say_num(buf[1]);
+        say(" c2="); say_num(buf[2]); say(" c3="); say_num(buf[3]);
+        say("\n");
+        if (sr && gn == 4 &&
+            buf[0] == '/' && buf[1] == 't' && buf[2] == 'm' && buf[3] == 'p')
+            wok = 1;
+    }
+    DWORD mlen = GetModuleFileNameW(0, buf, 128);
+    if (mlen > 0) {
+        int ok = 1;
+        CreateDirectoryW(L"/tmp/compat_w", 0);
+        HANDLE h = CreateFileW(L"/tmp/compat_w/f.txt", GENERIC_WRITE, 0, 0,
+                               CREATE_ALWAYS, 0, 0);
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+        else
+            ok = 0;
+        DWORD da = GetFileAttributesW(L"/tmp/compat_w");
+        DWORD fa = GetFileAttributesW(L"/tmp/compat_w/f.txt");
+        if (da != 0x10 || fa == 0xFFFFFFFF || !(fa & 0x20))
+            ok = 0;
+        if (!DeleteFileW(L"/tmp/compat_w/f.txt"))
+            ok = 0;
+        if (GetFileAttributesW(L"/tmp/compat_w/f.txt") != 0xFFFFFFFF)
+            ok = 0;
+        RemoveDirectoryA("/tmp/compat_w");
+        SetCurrentDirectoryA("/");
+        if (ok) fok = 1;
+    }
+    say("pe-compat: wideops time=");
+    say(tok ? "ok" : "FAIL");
+    say(" dir=");
+    say(wok ? "ok" : "FAIL");
+    say(" files=");
+    say(fok ? "ok" : "FAIL");
+    say("\n");
+    say("pe-compat: wideops ");
+    say((tok && wok && fok) ? "ok\n" : "FAIL\n");
+}
+
 /* --- 0.1.768 : dates, attributs, recherche, copie, noms, GDI surface ---- */
 static LRESULT CALLBACK compat_wndproc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
@@ -772,6 +924,12 @@ void mainCRTStartup(void)
         test_filemap_write();
     } else if (has_word(arg, "filemapread")) {
         test_filemap_read();
+    } else if (has_word(arg, "filemapnamedwrite")) {
+        test_filemap_named_write();
+    } else if (has_word(arg, "filemapnamedread")) {
+        test_filemap_named_read();
+    } else if (has_word(arg, "wideops")) {
+        test_wideops();
     } else if (has_word(arg, "fileops")) {
         test_fileops();
     } else if (has_word(arg, "wincreate")) {

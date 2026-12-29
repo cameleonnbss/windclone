@@ -1188,25 +1188,49 @@ def run(proc):
         reaim()
 
     def clean_spot():
-        """Dry, uncluttered cell away from the spawn ring, for the tests that
-        need room (creative flight and fall, window slides): the shape tests
-        fill the ring around the spawn cell and the water bucket floods it.
-        Same safety rule as tp_home: the spot is kept only when no fall,
-        splash, drown, burn or death line follows the teleport."""
+        """Dry cell on the real surface, away from the spawn ring, for the
+        tests that need room (creative flight and fall, window slides, cow):
+        the shape tests fill the ring around the spawn cell, the water bucket
+        floods it, and the world window slides under the player (fixed
+        coordinates put the player underground once the terrain moved).
+
+        The candidates are taken around the world spawn read from the log
+        ('world spawn'/'spawn' lines, in window coordinates). The ground
+        level of a candidate is measured with the game's own mob placement:
+        `/mob cow 2` logs `mob spawn cow dist=2 x= y= z=` where y is the
+        first air cell above a solid floor at the player's level or above.
+        The spot is kept when the cow lands at the player's level (+-1) and
+        no fall, splash, drown, burn or death line follows the teleport."""
         bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
-        for cand in ("45 31 71", "42 33 73", "45 25 74", "45 24 73"):
-            p0 = len(log_text())
-            m.type_text("/tp %s\n" % cand)
-            try:
-                wait_for(r"wincraft: cheat tp %s\b" % cand.replace(" ", ","), 8, p0)
-            except RuntimeError:
-                continue
-            t0 = time.time()
-            while time.time() - t0 < 2.0:
-                time.sleep(0.1)
-            if not re.search(bad, log_text()[p0:]):
-                reaim()
-                return cand
+        ms = re.findall(r"wincraft: (?:world spawn|spawn) x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
+        sx, sy, sz = [int(v) for v in ms[-1]] if ms else (42, 31, 65)
+        offs = ((4, 4), (4, -4), (-4, 4), (-4, -4), (5, 1), (1, 5), (-5, -1), (-1, -5), (0, 0))
+        for dx, dz in offs:
+            x, z, y = sx + dx, sz + dz, sy
+            for _ in range(3):
+                p0 = len(log_text())
+                m.type_text("/tp %d %d %d\n" % (x, y, z))
+                try:
+                    wait_for(r"wincraft: cheat tp %d,%d,%d\b" % (x, y, z), 8, p0)
+                except RuntimeError:
+                    break
+                t0 = time.time()
+                while time.time() - t0 < 2.0:
+                    time.sleep(0.1)
+                if re.search(bad, log_text()[p0:]):
+                    break
+                reaim()                     # yaw at the reference: the cow test
+                                            # spawns its first cow this way
+                pp = len(log_text())
+                m.type_text("/mob cow 2\n")
+                try:
+                    mc = wait_for(r"wincraft: mob spawn cow dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+)", 8, pp)
+                except RuntimeError:
+                    break
+                gy = int(mc.group(2))
+                if abs(gy - y) <= 1:
+                    return "%d %d %d" % (x, y, z)
+                y = gy                      # move the guess to the floor level
         tp_home()
         reaim()
         return None
@@ -1509,7 +1533,10 @@ def run(proc):
         fail("Q throws the held item on the ground")
 
     # ---- broken blocks give their item on the ground (real reward) -----
-    tp_home()
+    # dig from the clean surface spot, not from the spawn ring: the shapes
+    # placed earlier (the bed at 42,32,66 sits right in front of the spawn)
+    # must stay intact for the reload test that checks them.
+    clean_spot()
     m.move_rel(0, 200)          # pitch at the clamp, then raise the view so
     m.move_rel(0, -95)          # the crosshair meets the ground ~2.5 blocks ahead
     time.sleep(0.4)

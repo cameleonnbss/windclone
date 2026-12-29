@@ -2062,3 +2062,56 @@ spawn, pas du jeu :
 Etat final : le code du jeu n'a pas ete modifie pour ces 7 FAIL ; il reste a
 fiabiliser le harnais (remettre le joueur sur une case seche avant les essais
 de creatif et ne pas laisser le saut deplace la position de reference).
+
+## Lot 0.1.778 : harnais fiable (case seche, retour au spawn) et verrou de curseur des ecrans a cases
+
+Quatrieme essai complet (ISO 0.1.777, harnais d'avant ce lot) : 151 PASS, 7
+FAIL, tous venus du harnais et de l'etat de la carte autour du spawn apres
+les essais de formes, du seau d'eau et le glissement de la fenetre.
+
+**Harnais** (`tools/tests/wincraft-test.py`) :
+
+- `place_at()` ramene le joueur au spawn (`tp_home()` puis `reaim()`) apres
+  chaque saut d'une case ou teleport de secours : la position de reference
+  ne bouge plus apres un saut.
+- `clean_spot()` remet le joueur sur une case seche et de surface avant les
+  essais qui dependent de la carte (vol et chute en creatif, fenetre
+  glissante, vache passive, bloc casse). Il part du spawn courant lu dans le
+  journal (`world spawn` / `spawn`, en coordonnees fenetre), essaie des cases
+  autour (`+4,+4`, `+4,-4`, ...) et mesure le sol avec la ligne du jeu
+  `wincraft: mob spawn cow dist=2 x= y= z=` : la case est gardee si la vache
+  se pose au niveau du joueur (+-1) et si aucune ligne de chute, d'eau, de
+  noyade, de feu ou de mort ne suit le teleport. Les essais qui creusaient
+  depuis le spawn (bloc casse) creusent depuis cette case : le lit pose a
+  42,32,66 reste intact pour l'essai de rechargement.
+- `tools/tests/doom-test.py` verifie en plus la musique (voir DOOM.md).
+
+**Verrou de curseur des ecrans a cases** (`src/kernel/ui/games/wincraft.c`,
+`src/kernel/ui/games/wincraft_ui.cpp`) : dans l'inventaire, la table de craft,
+le coffre et le four, le pointeur appartient au jeu :
+
+- `wincraft_captures_mouse()` renvoie 1 aussi dans ces quatre ecrans : le
+  bureau ne dessine plus son curseur systeme (desktop.c l.17924, 17936,
+  17946, 18090).
+- WinCraft dessine sa propre fleche (blanche a contour noir,
+  `wcui_draw_cursor`) a la position du pointeur, bornee a la zone cliente de
+  la fenetre, apres le panneau de cases (`wcui_draw_screen`).
+- Le pointeur n'est pas deplace par le jeu dans ces ecrans (la souris reste
+  absolue) : un `mouse_warp` de bornage cassait les clics absolus du harnais.
+- Journal : `wincraft: cursor lock on` a l'ouverture d'un ecran a cases,
+  `wincraft: cursor lock off` a sa fermeture ; le harnais verifie les deux
+  a l'ouverture et a la fermeture de l'inventaire.
+
+Essais complets sur l'ISO 0.1.778 (chaque FAIL restant venait du harnais, pas
+du jeu) :
+- 158 PASS, 1 FAIL : `no cow spawned on flat ground near the player` — la
+  case propre fixe (45,31,71 puis 44,39,73) etait sous la surface ou le
+  devenait apres le glissement de la fenetre ; `clean_spot()` mesure
+  maintenant le sol avec la sonde `/mob cow 2`.
+- 158 PASS, 1 FAIL : `reload restores the stairs, the bed and the doors...`
+  (`loaded shapes slab=0 stair=3 bed=0 door_wood=6`) — l'essai « bloc casse »
+  creusait depuis le spawn et cassait le lit a 42,32,66 ; il creuse depuis
+  `clean_spot()`.
+- Dernier essai complet (harnais de `de61464a`) : **159 PASS, 0 FAIL**
+  (`WINCRAFT TEST OK`). Journal : `/tmp/wc-e2e.out`, ISO :
+  `/tmp/wc-e2e-778h.iso`.

@@ -219,6 +219,12 @@ static void spawn(void)
         serial_write_dec((uint64_t)lines);
         serial_write("\n");
         tetris_save("game over");
+    } else {
+        int gy = py;
+        while (!collides(ptype, prot, px, gy + 1)) gy++;
+        serial_write("tetris: ghost row=");
+        serial_write_dec((uint64_t)gy);
+        serial_write("\n");
     }
     dirty = 1;
 }
@@ -505,8 +511,23 @@ void tetris_draw(int x, int y, int w, int h)
     for (int yy = 1; yy < BH; yy++)
         gfx_fill(bx, by + yy * cell, bw, 1, gfx_rgb(0x24, 0x28, 0x36));
 
-    /* falling piece */
+    /* falling piece and ghost piece where a hard drop lands */
     if (state != 2) {
+        int gy0 = py;
+        while (!collides(ptype, prot, px, gy0 + 1)) gy0++;
+        if (gy0 > py) {
+            for (int i = 0; i < 4; i++) {
+                int cx, cy;
+                cell_xy(ptype, prot, i, &cx, &cy);
+                int gx = px + cx, gy = gy0 + cy;
+                if (gy >= 0) {
+                    gfx_blend_rect(bx + gx * cell + 1, by + gy * cell + 1,
+                                   cell - 2, cell - 2, pcol[ptype], 70);
+                    gfx_frame(bx + gx * cell + 1, by + gy * cell + 1,
+                              cell - 2, cell - 2, pcol[ptype]);
+                }
+            }
+        }
         for (int i = 0; i < 4; i++) {
             int cx, cy;
             cell_xy(ptype, prot, i, &cx, &cy);

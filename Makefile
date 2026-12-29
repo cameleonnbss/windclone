@@ -815,12 +815,36 @@ LCM_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
 build/lcm_%.o: vendor/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LCM_CFLAGS) -c $< -o $@
+# dav1d 1.5.0 (BSD-2-Clause, VideoLAN) for AVIF still images: pure C, 8-bit,
+# no asm, no logging. avif_decode.c holds the AVIF container parser, the
+# YUV->RGB conversion and the mmap-backed bump allocator dav1d uses.
+DAV1D_SRC := cdf.c cpu.c ctx.c data.c decode.c dequant_tables.c getbits.c intra_edge.c itx_1d.c lf_mask.c lib.c log.c mem.c msac.c obu.c pal.c picture.c qm.c ref.c refmvs.c scan.c tables.c thread_task.c warpmv.c wedge.c
+DAV1D_TMPL := cdef_apply_tmpl.c cdef_tmpl.c fg_apply_tmpl.c filmgrain_tmpl.c ipred_prepare_tmpl.c ipred_tmpl.c itx_tmpl.c lf_apply_tmpl.c loopfilter_tmpl.c looprestoration_tmpl.c lr_apply_tmpl.c mc_tmpl.c recon_tmpl.c
+DAV1D_OBJ := $(patsubst %.c,build/dav1d/%.o,$(DAV1D_SRC)) $(patsubst %.c,build/dav1d/%.o,$(DAV1D_TMPL)) build/dav1d/avif_decode.o
+DAV1D_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
+                -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+                -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+                -DNDEBUG -U_FORTIFY_SOURCE \
+                -Dmalloc=wc_dav_malloc -Dfree=wc_dav_free -Dcalloc=wc_dav_calloc \
+                -Drealloc=wc_dav_realloc -Daligned_alloc=wc_dav_aligned_alloc -Dabort=wc_dav_abort \
+                -Ivendor/dav1d/shim -Ivendor/dav1d -Ivendor/dav1d/include \
+                -Isrc/kernel/include -Isrc/user -Isrc
+$(patsubst %.c,build/dav1d/%.o,$(filter-out $(DAV1D_TMPL),$(DAV1D_SRC))): build/dav1d/%.o: vendor/dav1d/src/%.c
+	@mkdir -p build/dav1d
+	$(CC) $(DAV1D_CFLAGS) -c $< -o $@
+$(patsubst %.c,build/dav1d/%.o,$(DAV1D_TMPL)): build/dav1d/%.o: vendor/dav1d/src/%.c
+	@mkdir -p build/dav1d
+	$(CC) $(DAV1D_CFLAGS) -DBITDEPTH=8 -c $< -o $@
+build/dav1d/avif_decode.o: src/browser/avif/avif_decode.c src/user/avif.h
+	@mkdir -p build/dav1d
+	$(CC) $(DAV1D_CFLAGS) -c $< -o $@
 build/libcss_port.o: src/browser/css/libcss_port.c src/browser/css/libcss_port.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin -Ivendor/libcss/shim -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/include -Ivendor/libcss/src -Ivendor/libparserutils/src -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP -c $< -o $@
 LCM_USER_OBJ := build/libcss_port.o $(LCM_OBJ)
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ)
+BROWSER_EXTRA_OBJ := $(DAV1D_OBJ)
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) $(BROWSER_EXTRA_OBJ) linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) $(BROWSER_EXTRA_OBJ)
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h
@@ -915,8 +939,7 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloPad.exe build/apps/DoomWad.exe \
                  build/apps/Tetris.exe build/apps/Solitaire.exe \
                  build/apps/HelloCompat.exe build/apps/HelloResource.exe \
-                 build/apps/HelloFwd.dll build/apps/HelloFwd.exe \
-                 build/apps/Setup.exe
+                 build/apps/HelloFwd.dll build/apps/HelloFwd.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -928,11 +951,11 @@ build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gd
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
 
-# Grouped target (&:): with make -j the two outputs must come from ONE dlltool
-# run; a plain multi-target rule runs dlltool twice in parallel and the two
-# runs race on the same temporary stub object (bfd_open failed reopen stub).
-build/win32_exp.o build/libwin32.a &: build/win32.def build/win32_abi.stamp
-	$(MINGW_DLLTOOL) -d build/win32.def -e build/win32_exp.o -l build/libwin32.a
+build/win32_exp.o: build/win32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/win32.def -e build/win32_exp.o
+
+build/libwin32.a: build/win32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/win32.def -l build/libwin32.a
 
 $(WIN32_DLL): build/win32_stubs.o build/win32_exp.o
 	$(MINGW_LD) --dll -e 0 --image-base 0x50000000 --subsystem windows -o $@ build/win32_stubs.o build/win32_exp.o
@@ -1080,15 +1103,6 @@ build/apps/Solitaire.exe: tests/pe/solitaire.c build/libkernel32.a build/libuser
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/solitaire.c -o build/pe/solitaire.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/solitaire.o build/libdinput8.a build/libwinmm.a build/libkernel32.a build/libuser32.a build/libgdi32.a
-
-# Windows-style installer example (v0.1.778, tests/pe/setup.c): copies
-# /apps/Tetris.exe to /Program Files/tetris.exe (alias /bin), writes its
-# uninstall entry into /var/lib/winget/installed.db, clears any
-# /uninstalled.ini mark and creates the /Bureau/Tetris.lnk shortcut.
-build/apps/Setup.exe: tests/pe/setup.c build/libkernel32.a build/libuser32.a build/libgdi32.a
-	@mkdir -p build/apps build/pe
-	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/setup.c -o build/pe/setup.o
-	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/setup.o build/libkernel32.a build/libuser32.a build/libgdi32.a
 
 # Resource and forwarded/ordinal export examples (v0.1.769).
 build/apps/HelloResource.exe: tests/pe/hello_resource.c tests/pe/hello_resource.rc tests/pe/hello_rsrc.txt tests/pe/hello_rsrc2.txt build/libkernel32.a

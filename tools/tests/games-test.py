@@ -135,6 +135,7 @@ def run(proc):
     m.double_click(294, 608)
     check(r"tetris: opened", "Tetris opens from the desktop icon")
     if check(r"tetris: started", "a first piece spawns"):
+        check(r"tetris: ghost row=\d+", "Tetris affiche la piece fantome (ghost piece)")
         time.sleep(1.0)
         m.shot("/tmp/wc-b8-games1.ppm")          # fresh board
         # move left, rotate, then hard-drop three pieces
