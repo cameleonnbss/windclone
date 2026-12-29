@@ -14,9 +14,9 @@ reelles pour le chargeur PE et le runtime Win32 (`docs/system/WIN32.md`).
 | `HelloPropagate.exe` | `tests/pe/hello_propagate.S`, `tests/pe/hello_propagate.c` | Faute dans une fonction sans `__except` chercule dans les trames appelantes via `.pdata`/`.xdata`, `CONTINUE_SEARCH` propage, `__finally` des trames traversees dans l'ordre (`inner`, `mid`, `outer`), `__except` de l'appelant execute avec le CONTEXT de la faute (retour `0x777`) | `tests/test-pe-seh.py` section 4, `captures/pe-prop-01.png` |
 | `HelloInput.exe` | `tests/pe/hello_input.c` | `DirectInput8Create`, `CreateDevice` clavier + souris, `GetDeviceState` (touche W, mouvement, bouton, molette), `GetDeviceData` (axes + transitions de boutons), `timeGetTime`/`GetTickCount64` au milliseconde | `tests/test-pe-seh.py` section 5, `captures/pe-input-01.png` |
 | `HelloPad.exe` | `tests/pe/hello_pad.c` | `EnumDevices` avec callback de test (DIDEVICEINSTANCEA 560 octets, `DI8DEVTYPE_GAMEPAD`, `GUID_Joystick`, noms UTF-16), `CreateDevice(GUID_Joystick)`, `GetCapabilities` (6 axes, 12 boutons, 1 POV), `Acquire`, `GetDeviceState` (`DIJOYSTATE` 80 octets : axes, boutons et `rgdwPOV[0]`) alimente par de vrais rapports d'entree USB HID via le pilote noyau UHCI/HID et la manette virtuelle `tests/usb_gamepad.py` (QEMU `usb-redir`, `reconnect=1`) ; debranchement (`pad_srv.drop()`, `DIERR_INPUTLOST`, `usb: disconnect port 1`) puis rebranchement (re-enumeration noyau, `win32: dinput gamepad back`, rapport 3) ; sans force feedback | `tests/test-pe-seh.py` section 6, `captures/pe-pad-01.png` |
-| `DoomWad.exe` | `tests/pe/doomwad.c` | Petit moteur maison jouable : lit `/games/freedoom1.wad` (Freedoom1, 28 795 076 octets, 3163 lumps) avec `CreateFileA`/`ReadFile`, construit E1M1 (1196 sommets, 1175 linedefs, 1829 sidedefs, 182 secteurs), textures de murs 64x64 reelles composees depuis `TEXTURE1`/`PNAMES`/patches (77 textures reelles, 2 de repli) et sols/plafonds textures depuis les flats `F_START`..`F_END` (32 flats reels), raycaste 320x200 dans une fenetre GDI 480x300 (`StretchDIBits`, `TextOutA`) avec HUD GDI `HEALTH`/`AMMO`/`SCORE`/`HI` ; en 0.1.733 : 18 imps en billboards qui tirent des boules de feu (sante 100 -> -10 par touche, mort a 0), tir hitscan au clic gauche (25 degats, 3 tirs tuent un imp, +100 au score), 20 secteurs de porte ouverts avec Espace, sons du WAD (`DSPISTOL`, `DSFIRSHT`, `DSPODTH1`, `DSPLPAIN`, `DSDOROPN`) joues par winmm `PlaySoundA` sur le SB16, meilleur score dans `D:/scores.ini` ; se deplace a W/S/A/D + fleches gauche/droite et a la souris via DirectInput8, F12 quitte et sauvegarde | `tests/test-pe-seh.py` section 7 et 10c, `captures/pe-doom-01.png` a `pe-doom-04.png`, `pe-doom-05.png` |
+| `DoomWad.exe` | `tests/pe/doomwad.c` | Petit moteur maison jouable : lit `/games/freedoom1.wad` (Freedoom1, 28 795 076 octets, 3163 lumps) avec `CreateFileA`/`ReadFile`, construit E1M1 (1196 sommets, 1175 linedefs, 1829 sidedefs, 182 secteurs), textures de murs 64x64 reelles composees depuis `TEXTURE1`/`PNAMES`/patches (77 textures reelles, 2 de repli) et sols/plafonds textures depuis les flats `F_START`..`F_END` (32 flats reels), raycaste 320x200 dans une fenetre GDI 480x300 (`StretchDIBits`, `TextOutA`) avec HUD GDI `HEALTH`/`AMMO`/`SCORE`/`HI` ; en 0.1.733 : 18 imps en billboards qui tirent des boules de feu (sante 100 -> -10 par touche), tir hitscan au clic gauche (25 degats, 3 tirs tuent un imp, +100 au score), 20 secteurs de porte ouverts avec Espace, sons du WAD (`DSPISTOL`, `DSFIRSHT`, `DSPODTH1`, `DSPLPAIN`, `DSDOROPN`, `DSDORCLS`, `DSITEMUP`) joues par winmm `PlaySoundA` sur le SB16 (deux sons peuvent se chevaucher, mixage 2 voix), meilleur score dans `D:/scores.ini` ; en 0.1.740 : les imps poursuivent le joueur (70 unites/s, arret aux murs), bloquent le passage au contact, laissent un cadavre ; mort reelle du joueur (ecran de mort `YOU DIED`, relance de la scene avec sante 100 et 50 munitions) ; munitions limitees (max 200) avec 3 chargeurs a ramasser (+10) ; portes a vraie hauteur de secteur (la feuille monte, on passe dessous des 56 unites, fermeture apres ~4 s) ; se deplace a W/S/A/D + fleches gauche/droite et a la souris via DirectInput8, F12 quitte et sauvegarde | `tests/test-pe-seh.py` sections 7 et 10c, `captures/pe-doom-01.png` a `pe-doom-07.png` |
 | `Tetris.exe` | `tests/pe/tetris.c` | Tetris jouable 10x20 en fenetre GDI 300x440 : 7 tetrominoes, rotation avec coin-kick, gravite 600 ms, chute douce (Bas), chute dure (Espace), lignes et score, suite deterministe (graine 12345, premiere piece `I x=3 y=0`), clavier DirectInput8 : fleches gauche/droite, haut = rotation, bas = chute douce, Espace = chute dure, R = nouvelle partie, F12 quitte ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `tetris`, HUD `BEST`) et position complete sauvee dans `D:/tetris.sav` a la sortie, reprise automatiquement au lancement suivant (y compris apres redemarrage) | `tests/test-pe-seh.py` section 8 et 10b, `captures/pe-tetris-01.png`, `pe-tetris-02.png` |
-| `Solitaire.exe` | `tests/pe/solitaire.c` | Klondike jouable en fenetre GDI 512x298 (repertoire 7 colonnes, pioche, defausse, 4 fondations) : souris (pointeur virtuel dans la fenetre, clic = selection puis clic = destination, clic sur la pioche = piocher) et clavier (Gauche/Droite = curseur de pile, Entree = agir, D = piocher, N = nouvelle donne, F12 quitte) ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `solitaire`, HUD `BEST`), ecrit des le nouveau record et relu au demarrage suivant (y compris apres redemarrage) | `tests/test-pe-seh.py` section 9, 9b et 10a, `captures/pe-sol-01.png` a `pe-sol-04.png` |
+| `Solitaire.exe` | `tests/pe/solitaire.c` | Klondike jouable en fenetre GDI 512x298 (repertoire 7 colonnes, pioche, defausse, 4 fondations) : souris (pointeur virtuel dans la fenetre, clic = selection puis clic = destination, clic sur la pioche = piocher) et clavier (Gauche/Droite = curseur de pile, Entree = agir, D = piocher, N = nouvelle donne, F12 quitte) ; 0.1.733 : meilleur score dans `D:/scores.ini` (cle `solitaire`, HUD `BEST`), ecrit des le nouveau record et relu au demarrage suivant (y compris apres redemarrage) ; 0.1.740 : la partie en cours est sauvegardee dans `D:/solitaire.sav` (magie `WCS1`) apres chaque coup et a la sortie, et reprise exactement au lancement suivant | `tests/test-pe-seh.py` sections 9, 9b et 10a, `captures/pe-sol-01.png` a `pe-sol-04.png` |
 
 Commande : `make test-pe-seh` (ou `python3 tests/test-pe-seh.py windclone.iso`).
 
@@ -178,16 +178,42 @@ patches et les flats) construit le niveau E1M1 de Freedoom1 et le raycaste en
   `d = 24000 / |y - 100|`, point monde `joueur + rayon * d`, motif 64x64
   replie, assombrissement par distance via la palette ombree). Freedoom1 :
   32 flats reels, 0 de repli. Journal : `pe-doom: flats real=32 fallback=0`.
-- **Imps (0.1.733)** : les 18 monstres `THINGS` type 3001 (imp, 60 points de
-  vie) sont dessines en billboards 16x24 (corps marron, yeux jaunes) tries du
-  plus loin au plus proche, masques par un z-buffer par colonne (murs et
-  portes). Un imp actif (joueur a moins de 900 unites, ligne de vue libre)
-  lance une boule de feu toutes les 2,2 s (180 unites/s, duree 4 s, meurt sur
-  un mur) ; une boule qui atteint le joueur a moins de 16 unites retire 10
-  points de sante (`pe-doom: hurt dmg=10 health=<h>`, `pe-doom: hud
-  health=<h> ammo=<a>`, son `DSPLPAIN`). A 0 : `pe-doom: dead score=<s>`, la
-  partie s'arrete proprement (meme chemin de sortie que F12). Journal :
-  `pe-doom: monsters imps=18`, `pe-doom: imp fire`.
+- **Imps (0.1.733, poursuite/blocage/cadavres 0.1.740)** : les 18 monstres
+  `THINGS` type 3001 (imp, 60 points de vie) sont dessines en billboards 16x24
+  (corps marron, yeux jaunes) tries du plus loin au plus proche, masques par
+  un z-buffer par colonne (murs et portes). Un imp actif (joueur a moins de
+  900 unites, ligne de vue libre, portes fermees bloquantes) lance une boule
+  de feu toutes les 2,2 s (180 unites/s, duree 4 s, meurt sur un mur) ; une
+  boule qui atteint le joueur a moins de 16 unites retire 10 points de sante
+  (`pe-doom: hurt dmg=10 health=<h>`, `pe-doom: hud health=<h> ammo=<a>`, son
+  `DSPLPAIN`). En 0.1.740 l'imp qui voit le joueur **poursuit** : marche simple
+  vers le joueur a ~70 unites/s, s'arrete aux murs (et aux portes pas assez
+  ouvertes), garde ~28 unites du joueur et des autres imps, n'ouvre pas les
+  portes. Un imp vivant **bloque** le joueur : impossible de le traverser
+  (`pe-doom: blocked imp`, au plus une ligne toutes les 0,4 s). A sa mort il
+  laisse un **cadavre** (sprite aplati et assombri, non bloquant, non
+  tirable) : `pe-doom: corpse x=<x> y=<y>` juste apres `pe-doom: kill imp
+  score=<n>` ; cadavres et imps sont remis a zero au redemarrage de la scene.
+  Journal : `pe-doom: monsters imps=18`, `pe-doom: imp fire`, et toutes les
+  0,5 s la position de l'imp vivant le plus proche : `pe-doom: imp x=<x>
+  y=<y> d=<n>` (d = distance au joueur).
+- **Mort reelle du joueur (0.1.740)** : a sante 0, `pe-doom: dead score=<s>`
+  puis `pe-doom: death screen score=<s> hi=<hi>` : l'ecran est teint de rouge
+  avec `YOU DIED`, le score et le record (GDI), le meilleur score est
+  sauvegarde, puis apres ~2,5 s de jeu la scene **redemarre sur place** :
+  joueur a (-416,256) angle 0, sante 100, munitions 50, score 0, 18 imps,
+  chargeurs, portes et cadavres reinitialises (`pe-doom: restart health=100
+  ammo=50`, `pe-doom: hud health=100 ammo=50`, `pe-doom: pos x=-416 y=256
+  angle=0 ...`). La partie ne s'arrete plus a la mort : seul F12 quitte et
+  sauvegarde.
+- **Munitions limitees et chargeur (0.1.740)** : 50 munitions au depart,
+  maximum 200 ; le tir consomme 1 munition (`pe-doom: fire ammo=<n>`), a 0
+  `pe-doom: fire empty`. Les 3 chargeurs de E1M1 (THINGS type 2007, positions
+  (320,864), (608,1056), (608,992)) sont dessines comme des boites et
+  ramassables en passant a moins de 24 unites : +10 munitions, log
+  `pe-doom: pickup clip ammo=<n>` (+ ligne HUD), son `DSITEMUP`. Les
+  chargeurs reviennent au redemarrage de la scene. Journal : `pe-doom:
+  pickups clips=3` a l'initialisation.
 - **Tir hitscan (0.1.733)** : le clic gauche consomme une munition
   (`pe-doom: fire ammo=<n>`, `pe-doom: fire empty`) et touche l'imp vivant le
   plus proche dans un cone de +/-6 degres autour de la direction de la vue
@@ -195,26 +221,45 @@ patches et les flats) construit le niveau E1M1 de Freedoom1 et le raycaste en
   3 tirs tuent un imp (`pe-doom: hit imp hp=35`, `pe-doom: hit imp hp=10`,
   `pe-doom: kill imp score=<n>`, +100 au score ; `pe-doom: score <s> hi <hi>`
   a chaque changement).
-- **Portes et Espace (0.1.733)** : une porte est un linedef a deux cotes dont
-  le secteur arriere est ferme (plafond == sol, 0 de haut) ; E1M1 en a 20
-  (59 cotes, groupes par secteur de porte, texture de face avant, par ex.
-  `AQDOOR02`). Fermee, elle bloque rayons, tirs, ligne de vue et deplacement
-  et s'affiche comme une tranche de mur qui retrecit avec l'ouverture ;
-  Espace (`DIK_SPACE` 0x39, `pe-doom: key SPACE down|up`) ouvre la porte dont
-  le milieu est a moins de 80 unites du joueur (`pe-doom: door open tag=<t>`,
-  son `DSDOROPN`, puis `pe-doom: door fully open tag=<t>` apres 0,8 s ; sinon
-  `pe-doom: door none`). Une fois ouverte (85 %), elle ne bloque plus et le
-  joueur passe dans la piece au-dela. Les lignes a deux cotes qui ne sont pas
-  des portes restent traversables.
+- **Portes a vraie hauteur de secteur (0.1.733, hauteur 0.1.740)** : une
+  porte est un linedef a deux cotes dont le secteur arriere est ferme
+  (plafond == sol, 0 de haut) ; E1M1 en a 20 (59 cotes, groupes par secteur de
+  porte, texture de face avant, par ex. `AQDOOR02`). Chaque secteur de porte
+  a une hauteur d'ouverture `h` de 0 (fermee) a 150 (hauteur des murs du
+  moteur). Fermee, la feuille bloque rayons, tirs, ligne de vue et
+  deplacement. Espace (`DIK_SPACE` 0x39, `pe-doom: key SPACE down|up`) ouvre
+  la porte dont le milieu est a moins de 80 unites du joueur (`pe-doom: door
+  open tag=<t>`, son `DSDOROPN`, puis `pe-doom: door fully open tag=<t>`
+  apres 0,8 s ; sinon `pe-doom: door none`). La feuille monte comme une porte
+  de garage : la partie solide est ancree en haut et s'affiche de la hauteur
+  `h` jusqu'au plafond (texture de porte), tandis que le rayon continue
+  derriere la feuille pour dessiner la salle visible par l'ouverture (murs,
+  sols/plafonds textures, sprites masques au-dessus du bas de la feuille). Le
+  joueur passe **sous** la porte des que `h >= 56` (~0,3 s apres Espace) ;
+  tant que `h < 56` elle bloque deplacement, rayons, tirs et ligne de vue.
+  Une fois ouverte elle reste ouverte ~4 s, puis se referme en 0,8 s :
+  `pe-doom: door closing tag=<t>` (+ son `DSDORCLS`) puis `pe-doom: door
+  closed tag=<t>`. La fermeture est repoussee tant que le joueur (a moins de
+  40 unites d'une feuille) ou un imp vivant est dans l'embrasure. Espace sur
+  une porte ouverte relance le maintien de 4 s ; sur une porte en fermeture,
+  elle se rouvre (`door open tag=<t>`, `DSDOROPN`). Les lignes a deux cotes
+  qui ne sont pas des portes restent traversables.
 - **Sons du WAD (0.1.733)** : `play_sound()` lit le lump DMX `DS*` (format 3,
   frequence, longueur, PCM 8 bits non signe), construit un WAV RIFF en
   memoire (44 octets + PCM, tronque a 12 000 echantillons) et appelle winmm
   `PlaySoundA(mem, 0, SND_MEMORY|SND_ASYNC)`. Evenements : tir `DSPISTOL`,
-  porte `DSDOROPN`, tir d'imp `DSFIRSHT`, mort d'imp `DSPODTH1`, douleur
-  joueur `DSPLPAIN` ; chaque evenement journalise `pe-doom: sound <lump>`.
-  Cote noyau, `win32: PlaySoundA memory wav=<n> rate=<hz> -> ok` decode le WAV
-  et le met en file sur le SB16 (`audio: pcm start <n> bytes at <hz> Hz
-  through SB16 DMA`, `audio: pcm done ...`) ; sans SB16 : `-> absent`.
+  porte `DSDOROPN`, fermeture `DSDORCLS`, chargeur `DSITEMUP`, tir d'imp
+  `DSFIRSHT`, mort d'imp `DSPODTH1`, douleur joueur `DSPLPAIN` ; chaque
+  evenement journalise `pe-doom: sound <lump>`. Cote noyau, `win32:
+  PlaySoundA memory wav=<n> rate=<hz> -> ok` decode le WAV et le passe a
+  `audio_mix_pcm()` : sans son en cours, file SB16 classique (`audio: pcm
+  start <n> bytes at <hz> Hz through SB16 DMA`) ; si un son joue deja, le
+  nouveau est **mixte** avec le reste du precedent (2 voix, reechantillonnage
+  au plus proche, addition saturee, 8 bits mono) sur l'unique canal DMA du
+  SB16 : `audio: pcm mix voices=2 len=<n> rate=<hz> left=<reste>
+  out_rate=<hz> bytes=<n>` puis `audio: pcm done ...` a la fin du plus long
+  des deux. Un tir suivi d'une porte sous 0,5 s ne coupe donc plus le tir.
+  Sans SB16 : `-> absent`.
 - **Meilleur score sur disque (0.1.733)** : `D:/scores.ini` (sinon `E:`, `F:`,
   `/tmp/scores.ini`), cle `doom=<n>`, HUD `HEALTH <h>  AMMO <a>  SCORE <s>  HI
   <hi>`. Journal : `pe-doom: scores file <chemin|none>`, `pe-doom: scores
@@ -229,49 +274,75 @@ patches et les flats) construit le niveau E1M1 de Freedoom1 et le raycaste en
 Journal : `pe-doom: wad /games/freedoom1.wad size=28795076 lumps=3163`,
 `pe-doom: map E1M1 vertices=1196 linedefs=1175 sidedefs=1829 sectors=182
 start=-416,256,0`, `pe-doom: textures ...`, `pe-doom: flats ...`,
-`pe-doom: doors n=20`, `pe-doom: monsters imps=18`, `pe-doom: scores file
-...`, `pe-doom: scores loaded doom=...`, `pe-doom: window 480x300`,
-`pe-doom: OK doom`, `pe-doom: hud health=100 ammo=50`, `pe-doom: key
-W|S|A|D|LEFT|RIGHT|F12|SPACE down|up`, `pe-doom: mouse dx=...`, `pe-doom:
-fire ...`, `pe-doom: hit imp ...`, `pe-doom: kill imp ...`, `pe-doom: score
-... hi ...`, `pe-doom: imp fire`, `pe-doom: hurt ...`, `pe-doom: door ...`,
-`pe-doom: sound ...`, `pe-doom: pos x=... y=... angle=... frame=...` (toutes
-les 5 images), `pe-doom: scores saved doom=...`, `pe-doom: exit frames=...
-x=... y=... angle=...`.
+`pe-doom: doors n=20`, `pe-doom: monsters imps=18`, `pe-doom: pickups
+clips=3`, `pe-doom: scores file ...`, `pe-doom: scores loaded doom=...`,
+`pe-doom: window 480x300`, `pe-doom: OK doom`, `pe-doom: hud health=100
+ammo=50`, `pe-doom: key W|S|A|D|LEFT|RIGHT|F12|SPACE down|up`, `pe-doom: mouse
+dx=...`, `pe-doom: fire ...`, `pe-doom: hit imp ...`, `pe-doom: kill imp ...`,
+`pe-doom: corpse x=... y=...`, `pe-doom: score ... hi ...`, `pe-doom: imp
+fire`, `pe-doom: imp x=... y=... d=...` (toutes les 0,5 s), `pe-doom: blocked
+imp`, `pe-doom: hurt ...`, `pe-doom: dead ...`, `pe-doom: death screen score=...
+hi=...`, `pe-doom: restart health=100 ammo=50`, `pe-doom: pickup clip
+ammo=...`, `pe-doom: door open|fully open|closing|closed|none ...`, `pe-doom:
+sound ...`, `pe-doom: pos x=... y=... angle=... frame=...` (toutes les 5
+images), `pe-doom: scores saved doom=...`, `pe-doom: exit frames=... x=...
+y=... angle=...`.
 
 Scenario `tests/test-pe-seh.py` section 7 (disque FAT16 vierge attache en D:,
 QEMU `-device sb16`) : lance Doom, verifie textures, flats, portes, imps,
-`DSPISTOL` -> `win32: PlaySoundA memory ... -> ok` -> `audio: pcm start ...
-through SB16 DMA`, capture `captures/pe-doom-01.png` (couloir de depart,
-sols/plafonds textures, imp au loin, HUD `HEALTH 100 AMMO 49 SCORE 0 HI 0`) ;
-avance jusqu'a l'imp (boules de feu : `imp fire`, `sound DSFIRSHT`, `hurt
-dmg=10 health=90`, HUD et `DSPLPAIN`), vise a la souris (dx=22, +0,24 rad),
-capture `captures/pe-doom-02.png` (imp et boule de feu en vue, `HEALTH 90`),
-3 clics -> `hit imp hp=35`, `hit imp hp=10`, `kill imp score=100`, `sound
-DSPODTH1`, `score 100 hi 100`, capture `captures/pe-doom-03.png` ; marche
-jusqu'a la porte `AQDOOR02` (832,512), Espace -> `key SPACE down`, `door open
-tag=0`, `sound DSDOROPN`, capture `captures/pe-doom-04.png` (porte en cours
-d'ouverture, vue de tres pres : la texture emplit l'ecran), `door fully open
-tag=0`, traverse (y >= 550) ; fleches
-gauche/droite ; F12 -> `scores saved doom=100`, `exit ...`, `pe: exit=0`.
+chargeurs (`pickups clips=3`), `DSPISTOL` -> `win32: PlaySoundA memory ... ->
+ok` -> `audio: pcm start ... through SB16 DMA`, capture `captures/pe-doom-01.png`
+(couloir de depart, sols/plafonds textures, imp au loin, HUD `HEALTH 100 AMMO
+49 SCORE 0 HI 0`) ; avance dans le couloir : l'imp poursuit le joueur (les
+lignes `imp x= y= d=` montrent la distance qui retrecit de 1107 a 30), tire
+(`imp fire`, `sound DSFIRSHT`, `hurt dmg=10`, HUD, `sound DSPLPAIN`) ; au
+contact, W pousse contre l'imp -> `blocked imp`, capture
+`captures/pe-doom-02.png` (imp colle au joueur) ; le joueur reste sans tirer :
+sante 0 -> `dead score=0`, `death screen score=0 hi=0`, capture
+`captures/pe-doom-03.png` (ecran `YOU DIED`), puis apres ~2,5 s `restart
+health=100 ammo=50`, `hud health=100 ammo=50`, `pos x=-416 y=256 angle=0` ;
+il repart dans le couloir, l'imp poursuit a nouveau, le joueur vise l'imp
+mobile (`imp x= y=` + `pos`), 3 clics -> `hit imp hp=35`, `hit imp hp=10`,
+`kill imp score=100`, `corpse x= y=`, `sound DSPODTH1`, `score 100 hi 100`,
+capture `captures/pe-doom-05.png` (cadavre au sol, `SCORE 100 HI 100`) ;
+marche jusqu'a la porte `AQDOOR02` (832,512) : tir puis Espace sous 0,5 s ->
+`door open tag=0`, `sound DSDOROPN` et `audio: pcm mix voices=2 len=...
+rate=... left=... out_rate=... bytes=...` (le son de porte est mixe avec le
+tir en cours), capture `captures/pe-doom-04.png` (feuille a mi-hauteur, salle
+visible dessous), le joueur passe sous la porte qui monte (`y >= 550`),
+`door fully open tag=0`, fleches gauche/droite, puis apres ~4 s de maintien
+`door closing tag=0`, `sound DSDORCLS`, `door closed tag=0` ; F12 -> `scores
+saved doom=100`, `exit ...`, `pe: exit=0`. Au depart (aucune porte a moins
+de 80 unites), Espace journalise `door none`.
 Section 10c (second demarrage sur la meme image) : `scores file
-D:/scores.ini`, `scores loaded doom=100`, capture `captures/pe-doom-05.png`
-(HUD `HEALTH 100 AMMO 50 SCORE 0 HI 100`), F12 sans nouveau record (aucune
-ligne `scores saved`). Le pointeur est replace dans la zone de jeu avant les
-tirs : deux clics sur la barre de titre maximisent la fenetre.
+D:/scores.ini`, `scores loaded doom=100`, `pickups clips=3`, `hud health=100
+ammo=50`, capture `captures/pe-doom-06.png` (HUD `HEALTH 100 AMMO 50 SCORE 0
+HI 100`) ; le pointeur est replace dans la zone de jeu avant les tirs (sinon
+les clics DirectInput tombent sur le terminal et le ramenent au premier plan).
+Le joueur descend le couloir, tue l'imp du couloir qui le poursuit (3 tirs,
+`kill imp score=100`, ammo 50 -> 47), ouvre la porte (832,512) avec Espace et
+court en ligne droite jusqu'au chargeur (608,992) de la salle au-dela (les
+3 chargeurs de E1M1 sont dans cette salle, gardee par 4 imps qui poursuivent
+et tirent) : `pickup clip ammo=57` (+10), `sound DSITEMUP`, `hud health=...
+ammo=57`, capture `captures/pe-doom-07.png` (HUD `AMMO 57`) ; le joueur perd
+des points de vie pendant la course (sante 50 au ramassage dans le dernier
+run, il peut mourir apres le ramassage sans faire echouer le test) ; F12 sans
+nouveau record (aucune ligne `scores saved`).
 
 Limites : une seule carte (E1M1 de Freedoom1), pas d'armes/objets/
 ascenseurs, pas de textures animees, pas de chargement d'autres cartes ; les
-imps ne poursuivent pas et ne bloquent pas le joueur, ne sont pas distingues
-par angle (toujours de face), pas de cadavres ni d'animations, seule la
-boule de feu est un projectile (pas de zombieman) ; les portes s'ouvrent en
-faisant retrecir la tranche de mur (pas de vrai plafond de secteur anime),
-toutes les portes s'ouvrent avec Espace sans verification du special ni de
-la cle, le tag journalise est celui du linedef (0 pour la porte du scenario) ;
-le son est tronque a 0,9 s cote noyau, une seule file DMA (un son en coupe un
-autre), pas de boucle ni de volume ; le HUD est du texte GDI (pas de barre
-Doom) ; la souris est en mode capture cooperative (un clic n'importe ou dans
-la fenetre tire aussi).
+imps ne poursuivent que tout droit (pas de calcul de chemin, ils s'arretent
+aux murs, n'ouvrent pas les portes, ne se distinguent pas par angle, toujours
+de face) ; une seule boule de feu par imp, pas de zombieman ; les portes
+s'ouvrent avec Espace sans verification du special ni de la cle (le tag
+journalise est celui du linedef, 0 pour la porte du scenario), la feuille
+monte comme une porte de garage (hauteur de secteur 0..150, pas de plafond
+texture anime au-dessus de la feuille) ; le son est tronque a 0,9 s cote
+noyau, deux voix au plus sont mixees sur l'unique canal DMA du SB16 (mixage
+logiciel, pas deux canaux materiels), pas de boucle ni de volume ; le HUD est
+du texte GDI (pas de barre Doom) ; la souris est en mode capture cooperative
+(un clic n'importe ou dans la fenetre tire aussi) ; le chargeur donne toujours
++10 munitions (max 200).
 
 ## Tetris.exe en detail (lot 0.1.732, scores et reprise 0.1.733)
 
@@ -362,8 +433,26 @@ cartes piochees sont 6C, 5C, 5H, 7H, 6D).
   les autres cles du fichier sont conservees).
 - **HUD** : `TextOutA` `SCORE <s>  MOVES <m>  BEST <b>`.
 
+- **Sauvegarde de la partie en cours (0.1.740)** : `D:/solitaire.sav` (sinon
+  `E:`, `F:`, `/tmp/solitaire.sav`), format binaire fixe de 360 octets, magie
+  `WCS1` (version 1, longueur 360, controle FNV-1a) : nombre de cartes de la
+  pioche et de la defausse, ordre de la pioche et de la defausse, les 4
+  fondations, les 7 colonnes du tableau (carte + face visible), score et
+  coups. Le fichier est ecrit apres chaque action (pioche, recyclage, coup,
+  retournement), a chaque nouvelle donne et a la sortie F12 ; au lancement, un
+  fichier valide est relu et la partie reprend exactement (aucune nouvelle
+  donne) : `pe-sol: save file <chemin>`, `pe-sol: save score=<s> moves=<m>
+  stock=<n> waste=<n>` a chaque ecriture, `pe-sol: resume score=<s>
+  moves=<m> stock=<n> waste=<n>` au chargement. Un fichier absent, tronque,
+  de mauvaise magie ou incoherent (52 cartes distinctes attendues) est
+  ignore : donne deterministe normale. `N` (ou une victoire) redistribue une
+  nouvelle donne et ecrase la sauvegarde.
+- **HUD** : `TextOutA` `SCORE <s>  MOVES <m>  BEST <b>`.
+
 Journal : `pe-sol: start`, `pe-sol: window 512x298`, `pe-sol: scores file ...`,
-`pe-sol: scores loaded solitaire=...`, `pe-sol: deal seed=12345 stock=24
+`pe-sol: scores loaded solitaire=...`, `pe-sol: save file ...`, `pe-sol: save
+score=<s> moves=<m> stock=<n> waste=<n>`, `pe-sol: resume score=<s>
+moves=<m> stock=<n> waste=<n>`, `pe-sol: deal seed=12345 stock=24
 waste=0 foundations=0`, `pe-sol: OK solitaire`, `pe-sol: key
 LEFT|RIGHT|ENTER|SPACE|D|N|F12 down|up`, `pe-sol: mouse dx=... dy=... vx=...
 vy=...`, `pe-sol: click x=... y=...`, `pe-sol: select waste|tableau<N>|none`,
@@ -372,26 +461,37 @@ stock=<n> score=<s>`, `pe-sol: flip tableau<N>`, `pe-sol: highscore new
 score=<s>`, `pe-sol: scores saved solitaire=<s> file <chemin>`, `pe-sol: exit
 score=<s> moves=<m>`.
 
-Scenario `tests/test-pe-seh.py` section 9 : premiere partie (D x3 pour piocher
-6C, 5C, 5H ; souris : clic defausse puis clic sur le 6S du tableau 4 -> 5H
-pose sur le 6S, score 5 -> `highscore new score=5`, `scores saved
-solitaire=5 file D:/scores.ini` ; D x2 pour piocher 7H puis 6D, score 3 ;
-clavier : Droite (curseur sur la defausse), Entree (selectionne le 6D),
-Droite x7 (curseur sur le tableau 3), Entree -> 6D pose sur le 7C, score 8, 2
-coups ; capture `captures/pe-sol-01.png` ; F12 -> `highscore new score=8`,
-`scores saved solitaire=8 file D:/scores.ini`), puis second lancement dans la
-meme session : `scores file D:/scores.ini`, `scores loaded solitaire=8`
-(capture `captures/pe-sol-02.png` avec `BEST 8`), pioche une carte
-(`score=0`), F12 -> meilleur 8 conserve. Section 10a (second demarrage sur la
-meme image) : `scores loaded solitaire=8`, capture `captures/pe-sol-04.png`
-(`SCORE 0 MOVES 0 BEST 8`), F12.
+Scenario `tests/test-pe-seh.py` section 9 : premiere partie sur disque vierge
+(`scores file D:/scores.ini` deja cree par Doom, `scores loaded
+solitaire=0`, donne deterministe et `save file D:/solitaire.sav`, `save
+score=0 moves=0 stock=24 waste=0`) : D x3 pour piocher 6C, 5C, 5H ; souris :
+clic defausse puis clic sur le 6S du tableau 4 -> 5H pose sur le 6S, score 5
+-> `highscore new score=5`, `scores saved solitaire=5 file D:/scores.ini` ; D
+x2 pour piocher 7H puis 6D, score 3 ; clavier : Droite (curseur sur la
+defausse), Entree (selectionne le 6D), Droite x7 (curseur sur le tableau 3),
+Entree -> 6D pose sur le 7C, score 8, 2 coups, `save score=8 moves=2 stock=19
+waste=3` ; capture `captures/pe-sol-01.png` ; F12 -> `save score=8 moves=2
+stock=19 waste=3`, `highscore new score=8`, `scores saved solitaire=8 file
+D:/scores.ini`, `exit score=8 moves=2`. Section 9b (second lancement dans la
+meme session) : `save file D:/solitaire.sav`, `resume score=8 moves=2 stock=19
+waste=3` (aucune ligne `deal`), la partie reprise s'affiche (capture
+`captures/pe-sol-02.png`, `SCORE 8 MOVES 2 BEST 8`) ; `N` redistribue la donne
+deterministe (`deal seed=12345 ...`, `save score=0 moves=0 stock=24 waste=0`),
+`D` pioche une carte (`draw waste=1 stock=23 score=0`, `save score=0 moves=0
+stock=23 waste=1`), F12 -> `save score=0 moves=0 stock=23 waste=1`,
+`exit score=0 moves=0`, meilleur 8 conserve. Section 10a (second demarrage sur
+la meme image) : `scores loaded solitaire=8`, `save file D:/solitaire.sav`,
+`resume score=0 moves=0 stock=23 waste=1` (aucune donnee neuve), capture
+`captures/pe-sol-04.png`, F12 -> `save score=0 moves=0 stock=23 waste=1`,
+`exit score=0 moves=0`.
 
-Limites : un seul jeu (Klondike, tirage 1 carte), pas de sauvegarde de la
-partie en cours (seul le meilleur score est sur disque), pas de
-glisser-deposer (clic puis clic), pas de son ; le pointeur est un pointeur
-virtuel interne au jeu, pas le curseur du bureau.
+Limites : un seul jeu (Klondike, tirage 1 carte), pas de glisser-deposer
+(clic puis clic), pas de son ; le pointeur est un pointeur virtuel interne au
+jeu, pas le curseur du bureau ; une seule sauvegarde (`D:/solitaire.sav`,
+ecrasee a chaque nouvelle donne) ; la sauvegarde ne contient pas le pointeur
+ni la selection en cours (reinitialises a la reprise).
 
-## Scores, sauvegardes et son sur disque (lot 0.1.733)
+## Scores, sauvegardes et son sur disque (lots 0.1.733 et 0.1.740)
 
 - **Disque** : le scenario QEMU attache une image FAT16 vierge de 16 Mio
   (`qd.make_fat16_blank`, superfloppy label `BOOTFAST`) en premier disque IDE
@@ -410,22 +510,43 @@ virtuel interne au jeu, pas le curseur du bureau.
   VFS FAT reecrit le fichier a la fermeture.
 - **`tetris.sav`** : 232 octets, magie `WCT1`, a la racine de `D:`
   (`D:/tetris.sav`, repli `E:`, `F:`, `/tmp/tetris.sav`).
+- **`solitaire.sav` (0.1.740)** : 360 octets, magie `WCS1`, a la racine de `D:`
+  (`D:/solitaire.sav`, repli `E:`, `F:`, `/tmp/solitaire.sav`) : partie en
+  cours (pioche, defausse, fondations, colonnes, score, coups), relue au
+  lancement suivant.
 - **Son** : `winmm!PlaySoundA` (0.1.733) accepte un WAV RIFF en memoire
   (`SND_MEMORY`), PCM 1 canal 8 ou 16 bits (16 bits converti en 8 bits non
-  signe), frequence 4000..22050 Hz, tronque a 0,9 s ; il met le PCM en file
-  sur le SB16 (`audio_queue_pcm`) sans bloquer et journalise `win32:
-  PlaySoundA memory wav=<n> rate=<hz> -> ok|absent|bad` ; un nom de fichier
-  est ignore (`win32: PlaySoundA ignored`). `MessageBeep` met un bip de 880 Hz
-  60 ms (`win32: MessageBeep queued|absent`). Le scenario ajoute `-device
-  sb16` a QEMU : le noyau journalise `audio: SB16 DSP 4.5 ready at 0x220`,
-  chaque son joue donne `win32: PlaySoundA memory ... -> ok` puis `audio: pcm
-  start <n> bytes at <hz> Hz through SB16 DMA` et `audio: pcm done ...`.
+  signe), frequence 4000..22050 Hz, tronque a 0,9 s ; il passe le PCM a
+  `audio_mix_pcm()` sans bloquer et journalise `win32: PlaySoundA memory
+  wav=<n> rate=<hz> -> ok|absent|bad` ; un nom de fichier est ignore (`win32:
+  PlaySoundA ignored`). En 0.1.740, `audio_mix_pcm()` (0.1.740) ne coupe plus
+  le son en cours : sans lecture, il demarre la file SB16 (`audio: pcm start
+  <n> bytes at <hz> Hz through SB16 DMA`) ; si un son joue deja, le nouveau
+  est mixe avec le reste du precedent sur le **meme** canal DMA (2 voix,
+  reechantillonnage au plus proche vers la frequence de la piste, addition
+  saturee, 8 bits mono) et journalise `audio: pcm mix voices=2 len=<n>
+  rate=<hz> left=<reste> out_rate=<hz> bytes=<n>` ; `audio: pcm done ...`
+  arrive a la fin du plus long. Les autres appelants (`audio_queue_pcm`,
+  lecteur video, bips) gardent leur comportement (remplacement de la piste).
+  `MessageBeep` met un bip de 880 Hz 60 ms (`win32: MessageBeep
+  queued|absent`). Le scenario ajoute `-device sb16` a QEMU : le noyau
+  journalise `audio: SB16 DSP 4.5 ready at 0x220`.
 - **Scenario** : `tests/test-pe-seh.py` construit l'image FAT16 avant le
   premier QEMU, garde le meme chemin pour les deux demarrages et verifie a la
-  fin, cote hote, que les octets `solitaire=8`, `tetris=`, `doom=100` et
-  `WCT1` sont bien presents dans l'image (`SECOND-BOOT OK`). Captures :
-  `pe-doom-01.png` a `pe-doom-04.png`, `pe-doom-05.png`, `pe-tetris-01.png`,
-  `pe-tetris-02.png`, `pe-sol-01.png`, `pe-sol-02.png`, `pe-sol-04.png`.
+  fin, cote hote, que les octets `solitaire=8`, `tetris=`, `doom=100`, `WCT1`
+  et `WCS1` sont bien presents dans l'image (`SECOND-BOOT OK`). Captures :
+  `pe-doom-01.png` a `pe-doom-07.png`, `pe-tetris-01.png`, `pe-tetris-02.png`,
+  `pe-sol-01.png`, `pe-sol-02.png`, `pe-sol-04.png`.
+- **CI (0.1.740)** : le workflow `.github/workflows/build.yml` a un job `jeux`
+  (`ubuntu-24.04`) qui installe la meme chaine d'outils que les autres jobs,
+  construit l'ISO (`make -j"$(nproc)" windclone.iso`), lance `python3 -u
+  tests/test-pe-seh.py windclone.iso` (timeout 30 min ; l'image FAT16 est
+  creee par le script lui-meme, QEMU est lance avec `-device sb16`) et
+  archive toujours (`if: always()`) l'artefact `jeux-captures` contenant
+  `captures/pe-*.png`, `/tmp/pe-seh.log` et les journaux serie
+  `/tmp/wc-pe-seh*.log`. Le scenario tourne donc sur les runners GitHub comme
+  en local.
+
 
 ## Limites
 
@@ -449,26 +570,35 @@ virtuel interne au jeu, pas le curseur du bureau.
   Inser, Suppr, Debut, Fin, Page haut/bas) sont rapportes par DirectInput,
   seuls le clavier et la souris systeme restent uniques.
 - `DoomWad.exe` : une seule carte (E1M1 de Freedoom1), textures et flats sans
-  animation, pas d'armes/objets/ascenseurs ; seuls les imps existent (pas de
-  zombieman ni d'autre monstre), ils ne poursuivent pas, ne bloquent pas le
-  joueur et sont toujours dessines de face ; pas de cadavres ; les portes
-  s'ouvrent en retrecissant la tranche de mur sur Espace (special de linedef
-  ignore) ; le son est tronque (0,9 s, une file DMA, pas de boucle) ;
-  sauvegarde limitee au meilleur score ; le HUD est du texte GDI ; un clic
-  n'importe ou dans la fenetre tire aussi.
+  animation, pas d'armes/ascenseurs ; seuls les imps existent (pas de
+  zombieman ni d'autre monstre) ; ils poursuivent tout droit (pas de calcul de
+  chemin, arret aux murs, n'ouvrent pas les portes) et sont toujours dessines
+  de face ; un cadavre par imp (sprite fixe, pas d'animation de mort) ; les
+  portes s'ouvrent sur Espace sans verification du special ni de la cle
+  (special de linedef ignore), la feuille monte de 0 a 150 unites comme une
+  porte de garage (pas de plafond de secteur texture anime au-dessus) ; le
+  son est tronque (0,9 s, deux voix mixees au plus sur l'unique canal DMA du
+  SB16, pas de boucle ni de volume) ; sauvegarde limitee au meilleur score ;
+  le HUD est du texte GDI ; un clic n'importe ou dans la fenetre tire aussi ;
+  le chargeur donne toujours +10 munitions (max 200).
 - `Tetris.exe` : un seul mode de jeu, pas de niveau ni de pause, pas de son ;
   la suite de pieces est deterministe (graine fixe) ; une seule sauvegarde
   (`D:/tetris.sav`, ecrasee a chaque sortie/partie) et pas de sauvegarde en
   cours de partie sans quitter ; le score de gravite (+1 par ligne descendue)
   peut changer entre la reprise et la resauvegarde.
 - `Solitaire.exe` : un seul jeu (Klondike, tirage 1 carte), pas de
-  sauvegarde de la partie en cours (seul le meilleur score est sur disque),
-  pas de glisser-deposer (clic puis clic), pas de son ; le pointeur est un
-  pointeur virtuel interne au jeu, pas le curseur du bureau.
+  glisser-deposer (clic puis clic), pas de son ; le pointeur est un pointeur
+  virtuel interne au jeu, pas le curseur du bureau ; une seule sauvegarde
+  (`D:/solitaire.sav`, ecrasee a chaque nouvelle donne) qui ne contient pas
+  le pointeur ni la selection en cours.
 - Disques et son : `scores.ini` n'a pas de verrou (un seul jeu ecrit a la
   fois), la taille est lue jusqu'a 512 octets, les cles inconnues sont
   conservees ; sans disque FAT les jeux retombent sur `/tmp` (RAM, perdu au
   redemarrage). Le SB16 n'est present que si QEMU est lance avec `-device
   sb16` (sinon `audio: no Sound Blaster 16` et `PlaySoundA ... -> absent`,
-  les jeux continuent sans son). Le scenario demarre sur le CD avec
-  `-boot order=d` a cause du secteur de boot de l'image FAT16.
+  les jeux continuent sans son) ; le chevauchement de deux sons est un
+  mixage logiciel sur l'unique canal DMA 8 bits du SB16 (pas deux canaux
+  materiels), limite a deux voix simultanees. Le scenario demarre sur le CD
+  avec `-boot order=d` a cause du secteur de boot de l'image FAT16. Le job
+  CI `jeux` de `build.yml` tourne sur `ubuntu-24.04` avec QEMU TCG (pas de
+  KVM) : le scenario y est plus lent que sur une machine avec KVM.

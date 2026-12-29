@@ -12,20 +12,30 @@
  *     with a deterministic two-tone 64x64 pattern as fallback when the WAD
  *     has no usable texture definition;
  *   - draws floors and ceilings with flat casting from the real 64x64 flat
- *     lumps (F_START..F_END), and doors (two-sided leaves whose back sector
- *     is a closed door sector) opened with SPACE;
+ *     lumps (F_START..F_END), and doors with a real opening height: the leaf
+ *     (two-sided line whose back sector is a closed door sector) slides up
+ *     from the ceiling when SPACE is pressed nearby, the player walks under
+ *     it once the opening reaches 56 units, and it closes again after a 4 s
+ *     hold (unless someone stands in the doorway); the gap under the leaf
+ *     shows the room behind;
  *   - starts at the player-1 start thing of E1M1 and renders the map with a
  *     320x200 segment raycast: walls sample their 64x64 texel pattern (U from
  *     the hit position along the segment, V from the slice height), with
  *     distance shading via a precomputed shaded palette; the 320x200 buffer is
  *     scaled into a 480x300 window through a top-down DIB and StretchDIBits,
  *     with a GDI HUD (health, ammo, score, high score) drawn by TextOutA;
- *   - imps (THINGS type 3001) are drawn as billboard sprites, throw fireballs
- *     that hurt the player (health) and die after three hitscan shots from the
- *     left mouse button (+100 score); the high score lives in D:/scores.ini
- *     (or E:/, F:, /tmp/scores.ini) and is reloaded at startup;
- *   - WAD sounds (DSPISTOL, DSDOROPN, DSFIRSHT, DSPODTH1, DSPLPAIN) are played
- *     as in-memory WAV files through winmm PlaySoundA;
+ *   - imps (THINGS type 3001) are drawn as billboard sprites, chase the player
+ *     when they see them (70 units/s, stopping at walls, each other and the
+ *     player), block the player's path when adjacent and leave a corpse when
+ *     they die after three hitscan shots from the left mouse button (+100
+ *     score); they throw fireballs that hurt the player (10 per hit); at 0
+ *     health a death screen shows for 2.5 s and the scene restarts in place
+ *     with health 100 and ammo 50; ammo is limited (50 start, 200 max) and
+ *     the three ammo clip things (THINGS type 2007) give +10 when walked
+ *     over; the high score lives in D:/scores.ini (or E:/, F:,
+ *     /tmp/scores.ini) and is reloaded at startup;
+ *   - WAD sounds (DSPISTOL, DSDOROPN, DSDORCLS, DSFIRSHT, DSPODTH1, DSPLPAIN,
+ *     DSITEMUP) are played as in-memory WAV files through winmm PlaySoundA;
  *   - reads the keyboard and the mouse through DirectInput8 (GUID_SysKeyboard
  *     and GUID_SysMouse): W/S forward/back, A/D strafe, Left/Right arrows turn,
  *     relative mouse X turns, left mouse button fires, SPACE opens a door,
@@ -604,6 +614,10 @@ static int g_health = 100;
 static int g_ammo = 50;
 static int g_quit;
 static int g_score, g_hi, g_hi_start;
+static int g_dead;              /* death screen until the scene restarts */
+static float g_dead_t;
+static float g_block_log_t;     /* rate limit for the "blocked imp" line */
+static float g_imp_log_t;       /* nearest living imp trace every 0.5 s */
 
 /* --- WAD sounds (DMX lumps -> in-memory WAV -> winmm PlaySoundA) --------- */
 #define WAV_PCM_MAX 12000
@@ -918,16 +932,27 @@ static void save_scores(void)
     }
 }
 
-/* --- monsters (imps type 3001) + their fireballs ------------------------ */
+/* --- monsters (imps type 3001), fireballs, corpses and ammo clips ------ */
 #define MAX_MON 64
 #define MAX_BALL 64
-struct mon { float x, y; int hp; int alive; float t_attack; };
+#define MAX_PICK 16
+struct mon { float x, y; int hp; int alive; int corpse; float t_attack; };
 static struct mon g_mon[MAX_MON];
 static int g_nmon;
 struct fball { float x, y, vx, vy, ttl; int alive; };
 static struct fball g_ball[MAX_BALL];
+struct pickup { float x, y; int got; };
+static struct pickup g_pick[MAX_PICK];
+static int g_npick;
 
-static void init_monsters(void)
+static int iround(float v)
+{
+    return (int)(v < 0 ? v - 0.5f : v + 0.5f);
+}
+
+/* (Re)spawn the 18 E1M1 imps and the ammo clips (THINGS type 2007) at their
+ * map positions; used at start and after the death screen. */
+static void actors_reset(void)
 {
     g_nmon = 0;
     for (unsigned i = 0; i < nthing && g_nmon < MAX_MON; i++) {
@@ -938,26 +963,84 @@ static void init_monsters(void)
         g_mon[g_nmon].y = (float)rd16s(t + 2);
         g_mon[g_nmon].hp = 60;
         g_mon[g_nmon].alive = 1;
+        g_mon[g_nmon].corpse = 0;
         g_mon[g_nmon].t_attack = 1.0f + (float)(g_nmon % 4) * 0.35f;
         g_nmon++;
     }
+    g_npick = 0;
+    for (unsigned i = 0; i < nthing && g_npick < MAX_PICK; i++) {
+        const unsigned char *t = wad_thing + i * 10;
+        if (rd16(t + 6) != 2007)        /* ammo clip: +10 bullets */
+            continue;
+        g_pick[g_npick].x = (float)rd16s(t);
+        g_pick[g_npick].y = (float)rd16s(t + 2);
+        g_pick[g_npick].got = 0;
+        g_npick++;
+    }
     for (int b = 0; b < MAX_BALL; b++)
         g_ball[b].alive = 0;
+}
+
+static void init_monsters(void)
+{
+    actors_reset();
     say("pe-doom: monsters imps=");
     say_dec((long long)g_nmon);
+    say("\r\n");
+    say("pe-doom: pickups clips=");
+    say_dec((long long)g_npick);
     say("\r\n");
 }
 
 /* --- doors: two-sided leaves whose back sector is closed (height 0) ----- */
 #define MAX_DOOR 64
+#define DOOR_TOP 150.0f         /* renderer world height of the ceiling */
+#define DOOR_PASS 56.0f         /* opening height where the player fits under */
+#define DOOR_SPEED (DOOR_TOP / 0.8f)
+#define DOOR_HOLD 4.0f
+enum { DOOR_CLOSED, DOOR_OPENING, DOOR_OPEN, DOOR_CLOSING };
 static int g_line_door[MAX_LINE];       /* group index or -1 */
 static int g_door_sect[MAX_DOOR];
 static int g_door_tag[MAX_DOOR];
 static int g_door_tex[MAX_DOOR];
-static float g_door_frac[MAX_DOOR];     /* 0 closed .. 1 fully open */
-static int g_door_opening[MAX_DOOR];
+static float g_door_h[MAX_DOOR];        /* opening height: 0 closed .. 150 open */
+static int g_door_state[MAX_DOOR];
+static float g_door_hold[MAX_DOOR];
 static int g_ndoor;
 static int g_door_sect_group[MAX_SECT];
+
+static float point_seg_dist(float px, float py, unsigned i)
+{
+    unsigned a = line_v1(i), b = line_v2(i);
+    float ax = (float)vx(a), ay = (float)vy(a);
+    float sx = (float)(vx(b) - vx(a)), sy = (float)(vy(b) - vy(a));
+    float l2 = sx * sx + sy * sy;
+    if (l2 < 0.01f)
+        return 1e30f;
+    float t = ((px - ax) * sx + (py - ay) * sy) / l2;
+    if (t < 0) t = 0;
+    if (t > 1) t = 1;
+    float cx = ax + sx * t, cy = ay + sy * t;
+    float dx = px - cx, dy = py - cy;
+    return fsqrt_(dx * dx + dy * dy);
+}
+
+/* 1 when the player or a living imp stands in a door opening: a closing door
+ * then waits instead of closing on top of them. */
+static int door_occupied(int g)
+{
+    for (unsigned i = 0; i < nline && i < MAX_LINE; i++) {
+        if (g_line_door[i] != g)
+            continue;
+        if (point_seg_dist(g_x, g_y, i) < 40.0f)
+            return 1;
+        for (int m = 0; m < g_nmon; m++)
+            if (g_mon[m].alive &&
+                point_seg_dist(g_mon[m].x, g_mon[m].y, i) < 32.0f)
+                return 1;
+    }
+    return 0;
+}
 
 static void init_doors(HANDLE h, const struct wad_dir *dir, unsigned nlump)
 {
@@ -991,8 +1074,9 @@ static void init_doors(HANDLE h, const struct wad_dir *dir, unsigned nlump)
             g_door_sect_group[back] = g;
             g_door_sect[g] = (int)back;
             g_door_tex[g] = tex_for_name(h, dir, nlump, tt);
-            g_door_frac[g] = 0.0f;
-            g_door_opening[g] = 0;
+            g_door_h[g] = 0.0f;
+            g_door_state[g] = DOOR_CLOSED;
+            g_door_hold[g] = 0.0f;
             int tg = (int)rd16(wad_line + i * 14 + 8);
             if (tg == 0)
                 tg = (int)rd16(wad_sect + back * 26 + 24);
@@ -1026,9 +1110,14 @@ static void door_use(void)
         return;
     }
     int g = g_line_door[best];
-    if (g_door_frac[g] > 0.0f)
+    if (g_door_state[g] == DOOR_OPEN) {         /* hold it open longer */
+        g_door_hold[g] = DOOR_HOLD;
         return;
-    g_door_opening[g] = 1;
+    }
+    if (g_door_state[g] == DOOR_OPENING)
+        return;
+    /* closed, or closing: open again */
+    g_door_state[g] = DOOR_OPENING;
     say("pe-doom: door open tag=");
     say_dec(g_door_tag[g]);
     say("\r\n");
@@ -1036,14 +1125,14 @@ static void door_use(void)
 }
 
 /* A line blocks rays and movement when it is one-sided, or a door leaf whose
- * door sector is not (almost) open yet. */
+ * opening is below the player height (DOOR_PASS). */
 static int wall_blocks(unsigned i)
 {
     if (line_back(i) == 0xFFFF)
         return 1;
     if (i < MAX_LINE) {
         int g = g_line_door[i];
-        if (g >= 0 && g_door_frac[g] < 0.85f)
+        if (g >= 0 && g_door_h[g] < DOOR_PASS)
             return 1;
     }
     return 0;
@@ -1144,9 +1233,15 @@ static void player_fire(void)
     if (g_mon[best].hp <= 0) {
         g_mon[best].hp = 0;
         g_mon[best].alive = 0;
+        g_mon[best].corpse = 1;
         g_score += 100;
         say("pe-doom: kill imp score=");
         say_dec(g_score);
+        say("\r\n");
+        say("pe-doom: corpse x=");
+        say_dec(iround(g_mon[best].x));
+        say(" y=");
+        say_dec(iround(g_mon[best].y));
         say("\r\n");
         score_changed();
         play_sound("DSPODTH1");
@@ -1157,20 +1252,21 @@ static void player_fire(void)
     }
 }
 
-/* Cast one ray; returns hit distance (0 = no wall), the fallback wall colour,
- * the ceiling/floor colours, the wall texture id, the hit position along the
- * wall segment (U), the sector of the hit wall and the door closed fraction. */
-static float cast_ray(float ox, float oy, float dx, float dy,
-                      unsigned long *wall_rgb, unsigned long *ceil_rgb,
-                      unsigned long *floor_rgb, int *wall_tex, float *wall_u,
-                      int *sect_out, float *closed_out)
+/* One ray/segment hit used by the column renderer: nearest line that is
+ * either one-sided or a door leaf with a visible slice (0 < h < DOOR_TOP).
+ * Returns the distance to that line (0 with *line_out = -1 if none). */
+static float cast_hit(float ox, float oy, float dx, float dy,
+                      int *line_out, float *u_out, float *len_out)
 {
     float best = 1e30f;
-    float best_u = 0, best_len = 0;
+    float bu = 0, blen = 1;
     int hit = -1;
     for (unsigned i = 0; i < nline; i++) {
-        if (!wall_blocks(i))
-            continue;
+        if (line_back(i) != 0xFFFF) {
+            int g = (i < MAX_LINE) ? g_line_door[i] : -1;
+            if (g < 0 || g_door_h[g] >= DOOR_TOP)
+                continue;
+        }
         unsigned a = line_v1(i), b = line_v2(i);
         float ax = (float)vx(a), ay = (float)vy(a);
         float sx = (float)(vx(b) - vx(a)), sy = (float)(vy(b) - vy(a));
@@ -1185,47 +1281,21 @@ static float cast_ray(float ox, float oy, float dx, float dy,
         if (u < 0.0f || u > 1.0f)
             continue;
         best = t;
-        best_u = u;
-        best_len = fsqrt_(sx * sx + sy * sy);
+        bu = u;
+        blen = fsqrt_(sx * sx + sy * sy);
         hit = (int)i;
     }
-    *closed_out = 1.0f;
-    *sect_out = -1;
-    if (hit < 0) {
-        *wall_rgb = 0;
-        *wall_tex = -1;
-        *wall_u = 0;
-        *ceil_rgb = shade_rgb(pal_rgb(pal_index(g_none_tex, 0x11)), 96);
-        *floor_rgb = shade_rgb(pal_rgb(pal_index(g_none_tex, 0x22)), 64);
+    *line_out = hit;
+    *u_out = bu;
+    *len_out = blen;
+    if (hit < 0)
         return 0;
-    }
-    unsigned front = line_front((unsigned)hit);
-    unsigned sd = side_sector(front);
-    const unsigned char *wt = side_tex(front, 2);     /* middle texture */
-    if (wt[0] == '-' || wt[0] == 0)
-        wt = g_none_tex;
-    unsigned char pi = pal_index(wt, 0x33);
-    *wall_rgb = pal_rgb(pi);
-    *sect_out = (sd < nsect) ? (int)sd : -1;
-    int dg = ((unsigned)hit < MAX_LINE) ? g_line_door[hit] : -1;
-    if (dg >= 0) {
-        *wall_tex = g_door_tex[dg];
-        *closed_out = 1.0f - g_door_frac[dg];
-    } else {
-        *closed_out = 1.0f;
-        *wall_tex = (front < MAX_SIDE && g_side_tex[front] < g_ntex)
-                    ? (int)g_side_tex[front] : 0;
-    }
-    *wall_u = best_u * best_len;
-    if (sd < nsect) {
-        *ceil_rgb = pal_rgb(pal_index(sect_flat(sd, 1), 0x44));
-        *floor_rgb = pal_rgb(pal_index(sect_flat(sd, 0), 0x55));
-    } else {
-        *ceil_rgb = 0x404040ul;
-        *floor_rgb = 0x202020ul;
-    }
     return best;
 }
+
+/* A door leaf that is partly open: the ray sees the room behind it through
+ * the gap below the leaf, then the top-anchored leaf slice is drawn over. */
+struct dslice { float t, perp, wu, h; int tex, fsect; };
 
 /* 16x24 imp sprite: B body, C light body, E eyes, W mouth, . transparent. */
 static const char *g_imp_sprite[24] = {
@@ -1255,16 +1325,42 @@ static const char *g_imp_sprite[24] = {
     "................",
 };
 
-static float g_zbuf[FB_W];        /* wall distance per screen column */
+static float g_zbuf[FB_W];        /* full occluder distance per screen column */
+static float g_doort[FB_W];       /* nearest partly open door leaf t per column */
+static int g_doory[FB_W];         /* leaf bottom screen row per column, -1 none */
 struct sprite_draw { float depth, cx; int kind, idx; };
+
+/* 1 when a sprite pixel at (x, y) on a sprite at `depth` is hidden by the
+ * nearest partly open door leaf (the gap below the leaf stays transparent). */
+static int door_hides(int x, int y, float depth)
+{
+    return depth >= g_doort[x] && y <= g_doory[x];
+}
+
+/* 10x8 ammo clip pickup: G dark box, Y bullets, W highlight, . transparent */
+static const char *g_clip_sprite[8] = {
+    "..GGGGGG..",
+    ".GGGGGGGG.",
+    "GYYYYYYYYG",
+    "GYWYYYYYWG",
+    "GYWYYYYYWG",
+    "GYYYYYYYYG",
+    ".GGGGGGGG.",
+    "..GGGGGG..",
+};
 
 static void draw_sprites(float dirx, float diry, float planex, float planey)
 {
-    struct sprite_draw sp[MAX_MON + MAX_BALL];
+    struct sprite_draw sp[MAX_MON * 2 + MAX_BALL + MAX_PICK];
     int n = 0;
     const float fov = 0.66f;
     for (int i = 0; i < g_nmon; i++) {
-        if (!g_mon[i].alive)
+        int kind;
+        if (g_mon[i].alive)
+            kind = 0;
+        else if (g_mon[i].corpse)
+            kind = 2;
+        else
             continue;
         float rx = g_mon[i].x - g_x, ry = g_mon[i].y - g_y;
         float depth = rx * dirx + ry * diry;
@@ -1277,7 +1373,25 @@ static void draw_sprites(float dirx, float diry, float planex, float planey)
             continue;
         sp[n].depth = depth;
         sp[n].cx = cx;
-        sp[n].kind = 0;
+        sp[n].kind = kind;
+        sp[n].idx = i;
+        n++;
+    }
+    for (int i = 0; i < g_npick; i++) {
+        if (g_pick[i].got)
+            continue;
+        float rx = g_pick[i].x - g_x, ry = g_pick[i].y - g_y;
+        float depth = rx * dirx + ry * diry;
+        if (depth < 8.0f)
+            continue;
+        float lat = rx * planex + ry * planey;
+        float cx = (float)FB_W * 0.5f +
+                   (lat / (depth * fov)) * ((float)FB_W * 0.5f);
+        if (cx < -30.0f || cx > (float)FB_W + 30.0f)
+            continue;
+        sp[n].depth = depth;
+        sp[n].cx = cx;
+        sp[n].kind = 3;
         sp[n].idx = i;
         n++;
     }
@@ -1326,11 +1440,92 @@ static void draw_sprites(float dirx, float diry, float planex, float planey)
                     float r2 = ddx * ddx + ddy * ddy;
                     if (r2 > rpx * rpx)
                         continue;
-                    if (depth >= g_zbuf[x])
+                    if (depth >= g_zbuf[x] || door_hides(x, y, depth))
                         continue;
                     unsigned long c = (r2 < rpx * rpx * 0.35f) ? 0xFFE080ul
                                                                : 0xE07010ul;
                     g_fb[y * FB_W + x] = shade_rgb(c, sh);
+                }
+            }
+            continue;
+        }
+        if (sp[s].kind == 3) {
+            /* ammo clip pickup: small box on the floor */
+            float hpx = 12.0f * 320.0f / depth;
+            float wpx = 16.0f * 320.0f / depth;
+            if (wpx < 2.0f) wpx = 2.0f;
+            int sh = 256 - (int)(depth * 0.10f);
+            if (sh < 120) sh = 120;
+            if (sh > 256) sh = 256;
+            float floorY = (float)(FB_H / 2) + 75.0f * 320.0f / depth;
+            float topY = floorY - hpx;
+            int x0 = (int)(cx - wpx * 0.5f), x1 = (int)(cx + wpx * 0.5f);
+            int ya = (int)topY, yb = (int)floorY;
+            if (x0 < 0) x0 = 0;
+            if (x1 > FB_W - 1) x1 = FB_W - 1;
+            if (ya < 0) ya = 0;
+            if (yb > FB_H - 1) yb = FB_H - 1;
+            for (int x = x0; x <= x1; x++) {
+                if (depth >= g_zbuf[x])
+                    continue;
+                int u = (int)(((float)x - (cx - wpx * 0.5f)) * 10.0f / wpx);
+                if (u < 0 || u > 9)
+                    continue;
+                for (int y = ya; y <= yb; y++) {
+                    if (door_hides(x, y, depth))
+                        continue;
+                    int v = (int)(((float)y - topY) * 8.0f / hpx);
+                    if (v < 0 || v > 7)
+                        continue;
+                    char c = g_clip_sprite[v][u];
+                    if (c == '.' || c == 0)
+                        continue;
+                    unsigned long rgb;
+                    if (c == 'G') rgb = 0x55551Aul;
+                    else if (c == 'W') rgb = 0xE8E070ul;
+                    else rgb = 0xB0A030ul;
+                    g_fb[y * FB_W + x] = shade_rgb(rgb, sh);
+                }
+            }
+            continue;
+        }
+        if (sp[s].kind == 2) {
+            /* dead imp: the same sprite squashed flat and darkened */
+            float hpx = 14.0f * 320.0f / depth;
+            float wpx = 26.0f * 320.0f / depth;
+            if (wpx < 3.0f) wpx = 3.0f;
+            int sh = 150 - (int)(depth * 0.12f);
+            if (sh < 70) sh = 70;
+            if (sh > 150) sh = 150;
+            float floorY = (float)(FB_H / 2) + 75.0f * 320.0f / depth;
+            float topY = floorY - hpx;
+            int x0 = (int)(cx - wpx * 0.5f), x1 = (int)(cx + wpx * 0.5f);
+            int ya = (int)topY, yb = (int)floorY;
+            if (x0 < 0) x0 = 0;
+            if (x1 > FB_W - 1) x1 = FB_W - 1;
+            if (ya < 0) ya = 0;
+            if (yb > FB_H - 1) yb = FB_H - 1;
+            for (int x = x0; x <= x1; x++) {
+                if (depth >= g_zbuf[x])
+                    continue;
+                int u = (int)(((float)x - (cx - wpx * 0.5f)) * 16.0f / wpx);
+                if (u < 0 || u > 15)
+                    continue;
+                for (int y = ya; y <= yb; y++) {
+                    if (door_hides(x, y, depth))
+                        continue;
+                    int v = (int)(((float)y - topY) * 24.0f / hpx);
+                    if (v < 0 || v > 23)
+                        continue;
+                    char c = g_imp_sprite[v][u];
+                    if (c == '.' || c == 0)
+                        continue;
+                    unsigned long rgb;
+                    if (c == 'B') rgb = 0x4A2412ul;
+                    else if (c == 'C') rgb = 0x6A3A1Aul;
+                    else if (c == 'E') rgb = 0x806020ul;
+                    else rgb = 0x0E0606ul;
+                    g_fb[y * FB_W + x] = shade_rgb(rgb, sh);
                 }
             }
             continue;
@@ -1360,6 +1555,8 @@ static void draw_sprites(float dirx, float diry, float planex, float planey)
             for (int y = ya; y <= yb; y++) {
                 if (y < 0 || y >= FB_H)
                     continue;
+                if (door_hides(x, y, depth))
+                    continue;
                 int v = (int)(((float)y - topY) * 24.0f / hpx);
                 if (v < 0 || v > 23)
                     continue;
@@ -1388,28 +1585,70 @@ static void render_frame(void)
         float camx = (2.0f * (float)x + 1.0f) / (float)FB_W - 1.0f;
         float dx = dirx + planex * camx;
         float dy = diry + planey * camx;
-        unsigned long wc = 0, cc = 0, fc = 0;
-        float wu = 0, wclosed = 1.0f;
-        int wt = 0, sd = -1;
-        float t = cast_ray(g_x, g_y, dx, dy, &wc, &cc, &fc, &wt, &wu, &sd,
-                           &wclosed);
-        float perp = 1e30f;
-        if (t > 0) {
-            float norm = fsqrt_(1.0f + camx * camx);
-            perp = t / norm;
+        float norm = fsqrt_(1.0f + camx * camx);
+
+        /* Walk the ray through partly open door leaves (the leaf slides up
+         * from the ceiling, so the gap below it lets the ray continue) until
+         * it reaches a full wall. */
+        struct dslice sl[4];
+        int nsl = 0;
+        float tbase = 0.0f;
+        int wline = -1;
+        float wt_t = 0, wt_u = 0;
+        for (int hop = 0; hop < 5; hop++) {
+            int li = -1;
+            float u = 0, len = 1;
+            float tt = cast_hit(g_x + dx * tbase, g_y + dy * tbase, dx, dy,
+                                &li, &u, &len);
+            if (li < 0)
+                break;
+            float ttot = tbase + tt;
+            int g = (li < MAX_LINE) ? g_line_door[li] : -1;
+            if (line_back((unsigned)li) != 0xFFFF && g >= 0 &&
+                g_door_h[g] > 0.0f && nsl < 4) {
+                sl[nsl].t = ttot;
+                sl[nsl].perp = ttot / norm;
+                sl[nsl].wu = u * len;
+                sl[nsl].h = g_door_h[g];
+                sl[nsl].tex = g_door_tex[g];
+                sl[nsl].fsect = (int)side_sector(line_front((unsigned)li));
+                nsl++;
+                tbase = ttot + 0.15f;
+                continue;
+            }
+            wline = li;
+            wt_t = ttot;
+            wt_u = u;
+            break;
         }
-        g_zbuf[x] = t > 0 ? t : 1e30f;
+
+        float perp = 1e30f;
+        if (wline >= 0)
+            perp = wt_t / norm;
+        g_zbuf[x] = wline >= 0 ? wt_t : 1e30f;
         int top = 0, bot = FB_H - 1, lineh = 0;
-        if (t > 0) {
+        unsigned long cc = 0x404040ul, fc = 0x202020ul;
+        int wt = 0, sd = -1;
+        if (wline >= 0) {
             float h = 150.0f * 320.0f / (perp > 1.0f ? perp : 1.0f);
             lineh = (int)h;
             if (lineh > 4000)
                 lineh = 4000;
-            int half = lineh / 2;
-            if (wclosed < 1.0f)
-                half = (int)((float)half * wclosed);
-            top = mid - half;
-            bot = mid + half;
+            top = mid - lineh / 2;
+            bot = mid + lineh / 2;
+            unsigned front = line_front((unsigned)wline);
+            sd = (int)side_sector(front);
+            int dg = (wline < MAX_LINE) ? g_line_door[wline] : -1;
+            if (dg >= 0) {
+                wt = g_door_tex[dg];
+            } else {
+                wt = (front < MAX_SIDE && g_side_tex[front] < g_ntex)
+                     ? (int)g_side_tex[front] : 0;
+            }
+            if (sd >= 0 && sd < (int)nsect) {
+                cc = pal_rgb(pal_index(sect_flat((unsigned)sd, 1), 0x44));
+                fc = pal_rgb(pal_index(sect_flat((unsigned)sd, 0), 0x55));
+            }
         }
         int shade_w = 256 - (int)(perp * 0.16f);
         if (shade_w < 128) shade_w = 128;
@@ -1425,11 +1664,10 @@ static void render_frame(void)
         unsigned long crgb = shade_rgb(cc, shade_c);
         unsigned long frgb = shade_rgb(fc, shade_f);
         const unsigned char *bits = g_texbits[wt >= 0 && wt < MAX_TEX ? wt : 0];
-        int tx = (int)wu & (TEX_W - 1);
+        int tx = (int)wt_u & (TEX_W - 1);
         int y0 = top < 0 ? 0 : top;
         int y1 = bot > FB_H - 1 ? FB_H - 1 : bot;
-        const unsigned char *cflat = 0;
-        const unsigned char *fflat = 0;
+        const unsigned char *cflat = 0, *fflat = 0;
         if (sd >= 0 && sd < MAX_SECT) {
             if (g_sect_flat[sd][1] < g_nflat)
                 cflat = g_flatbits[g_sect_flat[sd][1]];
@@ -1438,7 +1676,7 @@ static void render_frame(void)
         }
         for (int y = 0; y < FB_H; y++) {
             unsigned long rgb;
-            if (t > 0 && lineh > 0 && y >= y0 && y <= y1) {
+            if (wline >= 0 && lineh > 0 && y >= y0 && y <= y1) {
                 int ty = ((y - top) * TEX_H) / lineh;
                 if (ty < 0) ty = 0;
                 if (ty >= TEX_H) ty = TEX_H - 1;
@@ -1475,8 +1713,74 @@ static void render_frame(void)
             }
             g_fb[y * FB_W + x] = rgb;
         }
+
+        /* Draw the partly open door leaves over the geometry behind them,
+         * far leaf first.  The gap below the leaf shows the front floor. */
+        g_doort[x] = 1e30f;
+        g_doory[x] = -1;
+        for (int si = nsl - 1; si >= 0; si--) {
+            const struct dslice *s = &sl[si];
+            float p = s->perp > 1.0f ? s->perp : 1.0f;
+            float hgt = 150.0f * 320.0f / p;
+            float topf = (float)mid - hgt * 0.5f;
+            float botf = topf + (DOOR_TOP - s->h) * 320.0f / p;
+            int ytop = (int)topf;
+            int ybot = (int)botf;
+            const unsigned char *sflat = 0;
+            if (s->fsect >= 0 && s->fsect < MAX_SECT &&
+                g_sect_flat[s->fsect][0] < g_nflat)
+                sflat = g_flatbits[g_sect_flat[s->fsect][0]];
+            int gy0 = ybot + 1;
+            if (gy0 < mid + 1) gy0 = mid + 1;
+            for (int y = gy0; y < FB_H; y++) {
+                int dyv = y - mid;
+                float d = 24000.0f / (float)dyv;
+                unsigned long rgb = 0x202020ul;
+                if (sflat) {
+                    int fxi = ((int)(g_x + dx * d)) & 63;
+                    int fyi = ((int)(g_y + dy * d)) & 63;
+                    int lf = 8 - (int)(d / 110.0f);
+                    if (lf < 0) lf = 0;
+                    if (lf > 8) lf = 8;
+                    rgb = g_shpal[lf][sflat[fyi * 64 + fxi]];
+                }
+                g_fb[y * FB_W + x] = rgb;
+            }
+            int sh = 256 - (int)(p * 0.16f);
+            if (sh < 128) sh = 128;
+            if (sh > 256) sh = 256;
+            int slev = (sh - 128) >> 4;
+            if (slev > 8) slev = 8;
+            if (slev < 0) slev = 0;
+            const unsigned char *sbits =
+                g_texbits[s->tex >= 0 && s->tex < MAX_TEX ? s->tex : 0];
+            int stx = (int)s->wu & (TEX_W - 1);
+            int sy0 = ytop < 0 ? 0 : ytop;
+            int sy1 = ybot > FB_H - 1 ? FB_H - 1 : ybot;
+            for (int y = sy0; y <= sy1; y++) {
+                int ty = (int)(((float)y - topf) * (float)TEX_H / hgt);
+                if (ty < 0) ty = 0;
+                if (ty >= TEX_H) ty = TEX_H - 1;
+                g_fb[y * FB_W + x] = g_shpal[slev][sbits[ty * TEX_W + stx]];
+            }
+            if (si == 0) {
+                g_doort[x] = s->t;
+                g_doory[x] = sy1;
+            }
+        }
     }
     draw_sprites(dirx, diry, planex, planey);
+    if (g_dead) {
+        for (int i = 0; i < FB_W * FB_H; i++) {
+            unsigned long px = g_fb[i];
+            unsigned long r = (px >> 16) & 255, gg = (px >> 8) & 255, b = px & 255;
+            r = r / 2 + 96;
+            if (r > 255) r = 255;
+            gg /= 4;
+            b /= 4;
+            g_fb[i] = (r << 16) | (gg << 8) | b;
+        }
+    }
 }
 
 /* --- DirectInput8 (same minimal COM surface as tests/pe/hello_input.c) -- */
@@ -1644,22 +1948,111 @@ static float norm_deg(float a)
     return d;
 }
 
+static void restart_scene(void)
+{
+    g_x = (float)g_start_x;
+    g_y = (float)g_start_y;
+    g_angle = (float)g_start_a * PI / 180.0f;
+    g_health = 100;
+    g_ammo = 50;
+    g_score = 0;
+    g_dead = 0;
+    g_dead_t = 0.0f;
+    g_imp_log_t = 0.0f;
+    g_block_log_t = 0.0f;
+    actors_reset();
+    for (int g = 0; g < g_ndoor; g++) {
+        g_door_h[g] = 0.0f;
+        g_door_state[g] = DOOR_CLOSED;
+        g_door_hold[g] = 0.0f;
+    }
+    say("pe-doom: restart health=100 ammo=50\r\n");
+    say("pe-doom: hud health=100 ammo=50\r\n");
+}
+
+/* 1 when a living imp stands within 32 units of (px, py): blocks the player. */
+static int imp_blocks(float px, float py)
+{
+    for (int i = 0; i < g_nmon; i++) {
+        if (!g_mon[i].alive)
+            continue;
+        float dx = px - g_mon[i].x, dy = py - g_mon[i].y;
+        if (dx * dx + dy * dy < 32.0f * 32.0f)
+            return 1;
+    }
+    return 0;
+}
+
+/* 1 when an imp can move to (x, y): no wall, not inside the personal space
+ * of the player or of another living imp. */
+static int imp_spot_ok(int self, float x, float y)
+{
+    if (blocked_at(x, y, 16.0f))
+        return 0;
+    float dx = x - g_x, dy = y - g_y;
+    if (dx * dx + dy * dy < 28.0f * 28.0f)
+        return 0;
+    for (int j = 0; j < g_nmon; j++) {
+        if (j == self || !g_mon[j].alive)
+            continue;
+        dx = x - g_mon[j].x;
+        dy = y - g_mon[j].y;
+        if (dx * dx + dy * dy < 28.0f * 28.0f)
+            return 0;
+    }
+    return 1;
+}
+
 static void update(float dt)
 {
-    /* doors opening */
+    /* doors: open in 0.8 s, stay open 4 s (wait while occupied), close 0.8 s */
     for (int g = 0; g < g_ndoor; g++) {
-        if (!g_door_opening[g])
-            continue;
-        g_door_frac[g] += dt / 0.8f;
-        if (g_door_frac[g] >= 1.0f) {
-            g_door_frac[g] = 1.0f;
-            g_door_opening[g] = 0;
-            say("pe-doom: door fully open tag=");
-            say_dec(g_door_tag[g]);
-            say("\r\n");
+        if (g_door_state[g] == DOOR_OPENING) {
+            g_door_h[g] += DOOR_SPEED * dt;
+            if (g_door_h[g] >= DOOR_TOP) {
+                g_door_h[g] = DOOR_TOP;
+                g_door_state[g] = DOOR_OPEN;
+                g_door_hold[g] = DOOR_HOLD;
+                say("pe-doom: door fully open tag=");
+                say_dec(g_door_tag[g]);
+                say("\r\n");
+            }
+        } else if (g_door_state[g] == DOOR_OPEN) {
+            g_door_hold[g] -= dt;
+            if (g_door_hold[g] <= 0.0f) {
+                if (door_occupied(g)) {
+                    g_door_hold[g] = 0.25f;
+                } else {
+                    g_door_state[g] = DOOR_CLOSING;
+                    say("pe-doom: door closing tag=");
+                    say_dec(g_door_tag[g]);
+                    say("\r\n");
+                    play_sound("DSDORCLS");
+                }
+            }
+        } else if (g_door_state[g] == DOOR_CLOSING) {
+            g_door_h[g] -= DOOR_SPEED * dt;
+            if (g_door_h[g] <= 0.0f) {
+                g_door_h[g] = 0.0f;
+                g_door_state[g] = DOOR_CLOSED;
+                say("pe-doom: door closed tag=");
+                say_dec(g_door_tag[g]);
+                say("\r\n");
+            }
         }
     }
-    /* imps: wake on line of sight, throw a fireball every 2.2 s */
+    if (g_block_log_t > 0.0f)
+        g_block_log_t -= dt;
+
+    if (g_dead) {
+        g_dead_t -= dt;
+        if (g_dead_t <= 0.0f)
+            restart_scene();
+        return;
+    }
+
+    /* imps: when they see the player they walk toward them (stopping at
+     * walls and at each other) and throw a fireball every 2.2 s */
     for (int i = 0; i < g_nmon; i++) {
         struct mon *m = &g_mon[i];
         if (!m->alive)
@@ -1670,6 +2063,26 @@ static void update(float dt)
             continue;
         if (!clear_line(m->x, m->y, g_x, g_y))
             continue;
+        if (dist > 30.0f) {
+            float ux = mx / dist, uy = my / dist;
+            float step = 70.0f * dt;
+            if (dist - step < 30.0f)
+                step = dist - 30.0f;
+            if (step > 0.0f) {
+                float nx = m->x + ux * step, ny = m->y + uy * step;
+                if (imp_spot_ok(i, nx, ny)) {
+                    m->x = nx;
+                    m->y = ny;
+                } else if (imp_spot_ok(i, nx, m->y)) {
+                    m->x = nx;
+                } else if (imp_spot_ok(i, m->x, ny)) {
+                    m->y = ny;
+                }
+            }
+            mx = g_x - m->x;
+            my = g_y - m->y;
+            dist = fsqrt_(mx * mx + my * my);
+        }
         m->t_attack -= dt;
         if (m->t_attack > 0.0f)
             continue;
@@ -1689,6 +2102,50 @@ static void update(float dt)
             play_sound("DSFIRSHT");
             break;
         }
+    }
+    /* nearest living imp trace, every 0.5 s for the scenario */
+    g_imp_log_t -= dt;
+    if (g_imp_log_t <= 0.0f) {
+        g_imp_log_t = 0.5f;
+        int best = -1;
+        float bd = 1e30f;
+        for (int i = 0; i < g_nmon; i++) {
+            if (!g_mon[i].alive)
+                continue;
+            float dx = g_mon[i].x - g_x, dy = g_mon[i].y - g_y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < bd) { bd = d2; best = i; }
+        }
+        if (best >= 0) {
+            say("pe-doom: imp x=");
+            say_dec(iround(g_mon[best].x));
+            say(" y=");
+            say_dec(iround(g_mon[best].y));
+            say(" d=");
+            say_dec((long long)(fsqrt_(bd) + 0.5f));
+            say("\r\n");
+        }
+    }
+    /* ammo clips: walk over them for +10 bullets (max 200) */
+    for (int i = 0; i < g_npick; i++) {
+        if (g_pick[i].got)
+            continue;
+        float dx = g_pick[i].x - g_x, dy = g_pick[i].y - g_y;
+        if (dx * dx + dy * dy > 24.0f * 24.0f)
+            continue;
+        g_pick[i].got = 1;
+        g_ammo += 10;
+        if (g_ammo > 200)
+            g_ammo = 200;
+        say("pe-doom: pickup clip ammo=");
+        say_dec(g_ammo);
+        say("\r\n");
+        say("pe-doom: hud health=");
+        say_dec(g_health);
+        say(" ammo=");
+        say_dec(g_ammo);
+        say("\r\n");
+        play_sound("DSITEMUP");
     }
     /* fireballs: move, die on walls, hurt the player within 16 units */
     for (int b = 0; b < MAX_BALL; b++) {
@@ -1720,12 +2177,21 @@ static void update(float dt)
                 say("pe-doom: dead score=");
                 say_dec(g_score);
                 say("\r\n");
-                g_quit = 1;
-            } else {
-                play_sound("DSPLPAIN");
+                g_dead = 1;
+                g_dead_t = 2.5f;
+                say("pe-doom: death screen score=");
+                say_dec(g_score);
+                say(" hi=");
+                say_dec(g_hi);
+                say("\r\n");
+                save_scores();
+                break;
             }
+            play_sound("DSPLPAIN");
         }
     }
+    if (g_dead)
+        return;
     float dirx = fcos(g_angle), diry = fsin(g_angle);
     float rightx = -diry, righty = dirx;
     float fwd = 0.0f, strafe = 0.0f, turn = 0.0f;
@@ -1742,10 +2208,23 @@ static void update(float dt)
     float len = fsqrt_(fwd * fwd + strafe * strafe);
     float vx_ = (dirx * fwd + rightx * strafe) / len * 220.0f * dt;
     float vy_ = (diry * fwd + righty * strafe) / len * 220.0f * dt;
-    if (!blocked(g_x + vx_, g_y))
-        g_x += vx_;
-    if (!blocked(g_x, g_y + vy_))
-        g_y += vy_;
+    int impblk = 0;
+    if (!blocked(g_x + vx_, g_y)) {
+        if (!imp_blocks(g_x + vx_, g_y))
+            g_x += vx_;
+        else
+            impblk = 1;
+    }
+    if (!blocked(g_x, g_y + vy_)) {
+        if (!imp_blocks(g_x, g_y + vy_))
+            g_y += vy_;
+        else
+            impblk = 1;
+    }
+    if (impblk && g_block_log_t <= 0.0f) {
+        g_block_log_t = 0.4f;
+        say("pe-doom: blocked imp\r\n");
+    }
 }
 
 /* --- window ------------------------------------------------------------- */
@@ -1787,6 +2266,28 @@ static void hud_text(void)
     g_hud[n] = '\0';
 }
 
+static int app_str(char *b, int n, const char *s)
+{
+    while (*s && n < 46)
+        b[n++] = *s++;
+    return n;
+}
+
+static int app_num(char *b, int n, int v)
+{
+    char t[12];
+    int k = 0;
+    if (v == 0)
+        t[k++] = '0';
+    while (v > 0 && k < 11) {
+        t[k++] = (char)('0' + v % 10);
+        v /= 10;
+    }
+    while (k > 0 && n < 46)
+        b[n++] = t[--k];
+    return n;
+}
+
 static void draw_screen(HDC dc)
 {
     StretchDIBits(dc, 0, 0, WIN_W, WIN_H, 0, 0, FB_W, FB_H, g_fb, &g_bmi,
@@ -1795,6 +2296,16 @@ static void draw_screen(HDC dc)
     hud_text();
     TextOutA(dc, 8, WIN_H - 34, g_hud, slen(g_hud));
     TextOutA(dc, 8, WIN_H - 18, g_help, slen(g_help));
+    if (g_dead) {
+        char b[48];
+        int k = 0;
+        TextOutA(dc, 176, 108, "YOU DIED", 8);
+        k = app_str(b, k, "SCORE ");
+        k = app_num(b, k, g_score);
+        k = app_str(b, k, "  HI ");
+        k = app_num(b, k, g_hi);
+        TextOutA(dc, 150, 128, b, k);
+    }
 }
 
 static void present(void)

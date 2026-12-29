@@ -680,7 +680,7 @@ static int win32_playsound_mem(uint64_t ptr)
         serial_write(" -> absent\n");
         return 0;
     }
-    if (audio_queue_pcm(psnd_buf, n, rate) != 0) {
+    if (audio_mix_pcm(psnd_buf, n, rate) != 0) {
         serial_write(" -> bad\n");
         return -1;
     }
