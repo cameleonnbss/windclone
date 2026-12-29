@@ -41,6 +41,7 @@ DOOM_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -no-pie \
                -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
                -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
                -DNORMALUNIX -DLINUX -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
+               -DFEATURE_SOUND -DWINDCLONE_SOUND \
                -nostdinc -Ivendor/doom/wclib -Ivendor/doom \
                -I$(shell $(CC) -print-file-name=include)
 

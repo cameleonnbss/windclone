@@ -18,7 +18,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#if defined(FEATURE_SOUND) && !defined(__DJGPP__)
+/* WindClone: real sfx come from i_wcsound.c (DG_sound_module); the SDL_mixer
+ * headers are only for builds that keep the SDL sound module. */
+#if defined(FEATURE_SOUND) && !defined(__DJGPP__) && !defined(WINDCLONE_SOUND)
 #include <SDL_mixer.h>
 #endif
 
@@ -408,7 +410,7 @@ void I_BindSoundVariables(void)
     M_BindVariable("snd_samplerate",    &snd_samplerate);
     M_BindVariable("snd_cachesize",     &snd_cachesize);
 
-#ifdef FEATURE_SOUND
+#if defined(FEATURE_SOUND) && !defined(WINDCLONE_SOUND)
     M_BindVariable("use_libsamplerate",   &use_libsamplerate);
     M_BindVariable("libsamplerate_scale", &libsamplerate_scale);
 #endif

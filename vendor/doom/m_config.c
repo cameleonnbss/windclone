@@ -1076,7 +1076,7 @@ static default_t extra_defaults_list[] =
 
     CONFIG_VARIABLE_INT(dclick_use),
 
-#ifdef FEATURE_SOUND
+#if defined(FEATURE_SOUND) && !defined(WINDCLONE_SOUND)
 
     //!
     // Controls whether libsamplerate support is used for performing

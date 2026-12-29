@@ -22,6 +22,9 @@
 
 extern void *doom_jmp_buf[8];
 extern int doom_jmp_armed;
+/* vendor/doom/i_wcsound.c: DMX sfx mixer streamed to the kernel SB16 queue */
+extern void doom_sound_tick(void);
+extern void doom_sound_stop(void);
 
 static int doom_running;
 static int doom_want_quit;
@@ -190,6 +193,7 @@ extern int gameepisode, gamemap;
 void DG_DrawFrame(void)
 {
     /* DG_ScreenBuffer already holds the 640x400 frame; the desktop blits it */
+    doom_sound_tick();
     doom_frames++;
     if (doom_frames % 60 == 0) {
         serial_write("doom: frames ");
@@ -298,6 +302,7 @@ void doom_close(void)
     if (!doom_running) return;
     /* closing with the window's X must persist the config too (v0.1.592) */
     M_SaveDefaults();
+    doom_sound_stop();
     doom_running = 0;
     doom_log("closed");
 }

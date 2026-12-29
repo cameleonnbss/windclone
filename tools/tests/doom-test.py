@@ -122,6 +122,7 @@ def main():
            "-no-reboot", "-accel", "tcg,thread=multi",
            "-rtc", "base=2026-08-21T05:37:13,clock=vm",
            "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+           "-device", "sb16",     # real SB16 so the DMX mixer streams PCM
            "-serial", "file:" + LOG, "-monitor", "unix:" + MON + ",server,nowait",
            "-qmp", "unix:" + QMP + ",server,nowait"]
     qdd = os.environ.get("QEMU_DATA_DIR", "")
@@ -165,6 +166,7 @@ def run(proc):
     check(r"doom: opened", "DOOM opens from the desktop icon")
     if check(r"doom: started \(doomgeneric, Freedoom phase 1\)", "the engine starts and loads the Freedoom IWAD", 30):
         check(r"doom: frames 60", "the game loop draws frames", 25)
+    check(r"doom: sound init 8 voices 11025 hz dmx", "the sound mixer starts (8 voices, DMX 11025 Hz)", 10)
     time.sleep(3.0)
     m.shot("/tmp/wc-b8-doom1.ppm")          # title screen
 
@@ -223,6 +225,9 @@ def run(proc):
     m.key("spc")
     time.sleep(0.6)
     m.shot("/tmp/wc-b8-doom7.ppm")          # after turning, firing, using
+    # ---- sound: the pistol shot streams to the SB16 mixer --------------
+    check(r"audio: pcm stream start", "sound samples stream to the SB16 (audio: pcm stream start)", 8)
+    check(r"doom: sfx pistol \(shot\)", "firing plays the pistol sound (doom: sfx pistol)", 8)
     txt = log_text()
     if re.search(r"doom: key 173\b", txt):
         print("PASS: the up arrow reaches the engine (KEY_UPARROW)")
@@ -280,6 +285,14 @@ def run(proc):
     pos = len(log_text())
     m.key("alt-f4")
     check(r"doom: closed", "Alt+F4 closes the second window", 8, pos)
+
+    # ---- the mixer decoded more than shots (doors, monsters, pickups) ---
+    names = sorted(set(re.findall(r"doom: sfx (\w+)", log_text())))
+    print("sound effects played:", ", ".join(names))
+    if len(names) >= 3:
+        print("PASS: several distinct effects are mixed (%d: %s)" % (len(names), ", ".join(names)))
+    else:
+        fail("fewer than 3 distinct sound effects were played (%r)" % names)
 
 
 if __name__ == "__main__":

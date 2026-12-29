@@ -17,7 +17,7 @@ démarrage du jeu. Aucun fichier d'id Software n'est utilisé.
 
 | Fichier | Rôle |
 | --- | --- |
-| `vendor/doom/` | Sources du moteur (79 fichiers `.c`, en-têtes, `LICENSE` GPL-2.0, `README.doomgeneric.md`). Patchs WindClone : conversion des flottants en entiers pour compiler sans SSE (`g_game.c`, `m_config.c`, `v_video.c`) |
+| `vendor/doom/` | Sources du moteur (80 fichiers `.c`, en-têtes, `LICENSE` GPL-2.0, `README.doomgeneric.md`). Patchs WindClone : conversion des flottants en entiers pour compiler sans SSE (`g_game.c`, `m_config.c`, `v_video.c`) ; `i_wcsound.c` (mélangeur DMX vers le SB16 du noyau) ; gardes `WINDCLONE_SOUND` dans `i_sound.c`/`m_config.c` |
 | `vendor/doom/wclib/` | Petits en-têtes libc (stdio, stdlib, string, ctype, math, errno…) qui déclarent ce que `src/kernel/ui/games/doom_libc.c` fournit |
 | `src/kernel/ui/games/doom_libc.c` | Bibliothèque C minimale du moteur : `fopen`/`fread`/`fseek` sur l'initrd (lecture seule), `malloc`/`free` sur le tas du noyau (`kmalloc`), `printf` vers le journal série, `exit()` qui revient au bureau par `longjmp`, tri, chaînes |
 | `src/kernel/ui/games/doom_wc.c` | Portage : `DG_Init`, `DG_DrawFrame`, `DG_SleepMs` (pauses `hlt` sur le minuteur 100 Hz), `DG_GetTicksMs`, `DG_GetKey` ; file de touches depuis les codes bruts du clavier (`keyboard_take_raw`) ; `doom_open`/`doom_frame`/`doom_draw`/`doom_close` |
@@ -35,7 +35,9 @@ règles du noyau (sans SSE, `-mcmodel=kernel`, `-mno-red-zone`, sans pile
 d'exécution) mais sans `-Werror`, avec `-nostdinc -Ivendor/doom/wclib` et
 l'en-tête du compilateur. `build/doom_libc.o` et `build/doom_wc.o` suivent les
 règles normales du noyau (`CFLAGS` avec `-Werror`). Le lien ajoute `-lgcc`.
-L'enregistrement audio (module son) n'est pas compilé : le jeu est silencieux.
+Le son est compilé : `DOOM_CFLAGS` définit `-DFEATURE_SOUND -DWINDCLONE_SOUND`,
+le module `DG_sound_module` de `vendor/doom/i_wcsound.c` remplace le module SDL
+(voir « Son »).
 
 ## Commandes
 
@@ -96,6 +98,40 @@ Journal : `doom: saved /Doom/... bytes=N`, `doom: renamed ...`,
 (sauvegarde du slot 0, config, redémarrage sur le même disque, relecture de la
 config et du slot 0). Capture : `captures/doom-lot4.png`.
 
+## Son (0.1.774)
+
+Le jeu n'est plus silencieux. Les effets DMX livrés dans le WAD de Freedoom
+(format 3 : PCM 8 bits non signé, mono, 11025 Hz) sont décodés et mélangés
+par `vendor/doom/i_wcsound.c` :
+
+- `DG_sound_module` implémente l'interface `sound_module_t` du moteur
+  (`Init`, `Shutdown`, `GetSfxLumpNum`, `Update`, `UpdateSoundParams`,
+  `StartSound`, `StopSound`, `SoundIsPlaying`, `CacheSounds`). Le nom du son
+  `xxx` devient le lump `dsxxx` (`W_CheckNumForName`), l'en-tête DMX de 8
+  octets est lu (format, taux, longueur).
+- 8 voix simultanées (les canaux de `s_sound.c`, qui calcule le volume et
+  l'éloignement) ; chaque voix avance à pas fixe 16.16 vers 11025 Hz (taux
+  lu dans l'en-tête), la sommation est bornée puis convertie en 16 bits.
+- `doom_sound_tick()` est appelé par `DG_DrawFrame` : il génère les échantillons
+dus à l'horloge `DG_GetTicksMs()` (250 ms maximum après un arrêt) et les
+ajoute à la file continue du noyau, `audio_play_pcm16_append` (SB16, DMA,
+8 bits mono), que `audio_pump()` vide depuis la boucle d'inactivité. Le flux
+est coupé à la fermeture (`doom_sound_stop` dans `doom_close`).
+- Sans carte son (`audio_present()` = 0), le mélangeur reste actif mais
+  n'envoie rien.
+- Journal : `doom: sound init 8 voices 11025 hz dmx` (suivi de ` (no sb16)`
+  sans carte), `doom: sfx <nom>` une fois par effet distinct (par exemple
+  `pistol (shot)`, `popain`, `posact`, `bgsit1`, `swtchn`, `itemup`), et les
+  lignes du pilote `audio: pcm stream start 1024 samples at 11025 Hz`.
+- La musique (MUS/OPL) n'est pas rendue : `DG_music_module` est un module
+  muet (mêmes points d'entrée, sans effet) pour que `S_ChangeMusic` continue
+  de fonctionner sans appareil musique. Les sons sont libres (Freedoom, BSD).
+
+Test : `doom-test.py` lance QEMU avec `-device sb16` et vérifie
+`doom: sound init`, `audio: pcm stream start`, `doom: sfx pistol (shot)` après
+les tirs au Ctrl, et au moins 3 effets distincts sur la session (22 relevés :
+tirs, morts et agonies des monstres, interrupteurs, ramassages).
+
 ## Tests
 
 ```sh
@@ -116,7 +152,8 @@ utilise, ouvre le menu avec Échap, ferme par Alt+F4 (la souris est capturée pa
 le jeu, la croix de la barre de titre est donc inatteignable, comme sous
 Windows), puis relance DOOM par la recherche du menu Démarrer. Captures : `/tmp/wc-b8-doom1..13.ppm` ; journal :
 `/tmp/wc-b8-doom.log`. Lignes utiles : `doom: opened`, `doom: started`, `doom:
-frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`.
+frames N`, `doom: state`, `doom: level 1 1`, `doom: key <code>`, `doom: closed`,
+`doom: sound init`, `doom: sfx <nom>`, `audio: pcm stream start`.
 
 ## Licence
 
