@@ -1381,7 +1381,10 @@ def main():
         # while the imp's fireball has lowered health. The imp follows slowly.
         mstart_med = len(log_text())
         doom_goto(20, 256, stop=30.0, what="back down the corridor to the alcove")
-        doom_goto(32, 472, stop=6.0, what="the medikit alcove")
+        # The imp can reach the alcove first and stand between the player and
+        # (32,472) (adjacent, d=30, "blocked imp"): the medikit is picked up
+        # from within 24 of (32,480), so being 22 from the waypoint is enough.
+        doom_goto(32, 472, stop=14.0, what="the medikit alcove")
         mm = require(r"pe-doom: pickup medikit health=(\d+)\b", start=mstart_med,
                      timeout=12.0,
                      what="the medikit at (32,480) was picked up (health < 100)")
