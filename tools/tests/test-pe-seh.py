@@ -2112,11 +2112,30 @@ def main():
             raise SystemExit("test-pe-seh: DoomWad printed FAIL during the lot 9 run")
 
         print("[7c] perun /apps/Setup.exe (installateur .exe : /Program Files, desinstallation, raccourci)")
+        def cap_setup(name):
+            try:
+                shot_crop_png(mon, os.path.join(ROOT, "captures", name), 0, 0, W, H)
+            except Exception as e:  # noqa: BLE001
+                print("  (capture failed: %s)" % e)
         flush_shell()
-        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
-        time.sleep(0.3)
+        cap_setup("pe-setup-00-before.png")
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)  # title bar, not the text area
+        time.sleep(0.4)
+        cap_setup("pe-setup-01-click.png")
         mark = len(log_text())
         mon.type_text("perun /apps/Setup.exe\n")
+        time.sleep(1.5)
+        cap_setup("pe-setup-02-enter.png")
+        if not re.search(r"shell: term saved", log_text()[mark:]):
+            print("  [7c] retry: title bar click again and retype")
+            mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+            time.sleep(0.4)
+            mon.qmp.key_event("ret", True)
+            time.sleep(0.1)
+            mon.qmp.key_event("ret", False)
+            time.sleep(0.4)
+            mon.type_text("perun /apps/Setup.exe\n")
+        require(r"shell: term saved", start=mark, timeout=10.0, what="terminal focused, shell accepted the command")
         require(r"pe-setup: start", start=mark, timeout=40.0, what="Setup.exe started")
         require(r"pe-setup: window 460x230", start=mark, timeout=20.0,
                 what="Setup window created")
