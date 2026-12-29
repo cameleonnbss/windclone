@@ -1,32 +1,116 @@
 /* WindClone — freestanding platform glue for NetSurf libcss, libparserutils
- * and libwapcaplet (MIT).  A reset-per-render bump arena backs malloc/free;
- * realloc keeps the old block header so it copies the right byte count. */
+ * and libwapcaplet (MIT).  The arena is a 16 MiB anonymous mmap region with a
+ * real first-fit allocator (free list, coalescing) instead of the old bump
+ * pointer whose free() was a no-op: libcss allocates and frees temporary
+ * selector/property blocks for every element, and reclaiming them keeps the
+ * peak for a 5 000-node page far below the arena.  The mapping replaces the
+ * former static 4.5 MiB BSS array, so the bridge can select every node of the
+ * DOM (GD_MAX = 12 288) without competing with the 64 MiB ELF image ceiling. */
 #include <stddef.h>
 #include <stdint.h>
+#include "wcuser.h"
 #include "libcss_port.h"
 
-/* 4.5 MiB: Wikipedia needs the UA sheet, inline styles, two load.php sheets
- * (193 KiB + 55 KiB) and up to 1024 computed styles in the same arena. */
-#define WC_LCSS_ARENA (4608u * 1024u)
-typedef union { long double ld; void *p; long l; } lcss_align;
-typedef struct { size_t size; size_t pad; lcss_align a; } lcss_hdr;
-static unsigned char lcss_arena[WC_LCSS_ARENA] __attribute__((aligned(16)));
-static size_t lcss_used;
+#define WC_LCSS_ARENA (16u * 1024u * 1024u)
+#define LCSS_HDR 32u
+#define LCSS_FOOT 4u
+#define LCSS_MIN 48u
 
-void wc_lcss_reset(void) { lcss_used = 0; }
-size_t wc_lcss_used(void) { return lcss_used; }
+typedef struct lcss_blk {
+    uint32_t size;            /* total block bytes: header + payload + footer */
+    uint32_t free;            /* 1 when the block is on the free list        */
+    struct lcss_blk *next;    /* next free block                             */
+    struct lcss_blk **pprev;  /* link that points to this free block         */
+    uint64_t pad;
+} lcss_blk;
+_Static_assert(sizeof(lcss_blk) == LCSS_HDR, "libcss block header size");
+
+static unsigned char *lcss_arena;
+static size_t lcss_arena_size;
+static lcss_blk *lcss_free;
+static size_t lcss_live, lcss_peak;
+static int lcss_map_tried, lcss_map_ok;
+
+static uint32_t lcss_align(size_t n) { return (uint32_t)((n + 15u) & ~(size_t)15u); }
+static uint32_t *lcss_footer(lcss_blk *b)
+{
+    return (uint32_t *)(void *)((unsigned char *)b + b->size - LCSS_FOOT);
+}
+static void lcss_fl_remove(lcss_blk *b)
+{
+    *b->pprev = b->next;
+    if (b->next) b->next->pprev = b->pprev;
+    b->next = 0;
+    b->pprev = 0;
+}
+static void lcss_fl_add(lcss_blk *b)
+{
+    b->next = lcss_free;
+    b->pprev = &lcss_free;
+    if (lcss_free) lcss_free->pprev = &b->next;
+    lcss_free = b;
+}
+
+static void lcss_arena_init(void)
+{
+    if (lcss_map_tried) return;
+    lcss_map_tried = 1;
+    void *p = wc_mmap(0, WC_LCSS_ARENA, WC_PROT_READ | WC_PROT_WRITE,
+                      WC_MAP_PRIVATE | WC_MAP_ANONYMOUS, -1, 0);
+    if (p == 0 || p == WC_MAP_FAILED || (long)p < 0) return;
+    lcss_arena = (unsigned char *)p;
+    lcss_arena_size = WC_LCSS_ARENA;
+    lcss_map_ok = 1;
+}
+
+void wc_lcss_reset(void)
+{
+    lcss_arena_init();
+    lcss_live = 0;
+    lcss_peak = 0;
+    lcss_free = 0;
+    if (!lcss_map_ok) return;
+    lcss_blk *b = (lcss_blk *)(void *)lcss_arena;
+    b->size = (uint32_t)lcss_arena_size;
+    b->free = 1;
+    b->next = 0;
+    b->pprev = &lcss_free;
+    b->pad = 0;
+    *lcss_footer(b) = b->size;
+    lcss_free = b;
+}
+
+size_t wc_lcss_used(void) { return lcss_peak; }
 
 void *wc_lcss_malloc(size_t n)
 {
-    n = (n + 15u) & ~(size_t)15u;
-    if (n == 0) n = 16;
-    if (lcss_used + sizeof(lcss_hdr) + n > WC_LCSS_ARENA) return 0;
-    lcss_hdr *h = (lcss_hdr *)(lcss_arena + lcss_used);
-    h->size = n;
-    h->pad = 0;
-    lcss_used += sizeof(lcss_hdr) + n;
-    return (void *)(h + 1);
+    if (n == 0) n = 1;
+    if (n > 0x7fffffffUL) return 0;
+    uint32_t need = lcss_align((size_t)LCSS_HDR + n + LCSS_FOOT);
+    if (need < LCSS_MIN) need = LCSS_MIN;
+    for (lcss_blk *b = lcss_free; b; b = b->next) {
+        if (b->size < need) continue;
+        lcss_fl_remove(b);
+        if (b->size >= need + LCSS_MIN) {
+            lcss_blk *r = (lcss_blk *)(void *)((unsigned char *)b + need);
+            r->size = b->size - need;
+            r->free = 1;
+            r->next = 0;
+            r->pprev = 0;
+            r->pad = 0;
+            *lcss_footer(r) = r->size;
+            lcss_fl_add(r);
+            b->size = need;
+            *lcss_footer(b) = b->size;
+        }
+        b->free = 0;
+        lcss_live += b->size;
+        if (lcss_live > lcss_peak) lcss_peak = lcss_live;
+        return (void *)(b + 1);
+    }
+    return 0;
 }
+
 void *wc_lcss_calloc(size_t n, size_t sz)
 {
     size_t t = n * sz;
@@ -37,19 +121,49 @@ void *wc_lcss_calloc(size_t n, size_t sz)
     for (size_t i = 0; i < t; i++) b[i] = 0;
     return p;
 }
+
+void wc_lcss_free(void *p)
+{
+    if (!p || !lcss_map_ok) return;
+    lcss_blk *b = (lcss_blk *)p - 1;
+    if (b->free) return;
+    if (lcss_live >= b->size) lcss_live -= b->size;
+    else lcss_live = 0;
+    b->free = 1;
+    lcss_blk *nb = (lcss_blk *)(void *)((unsigned char *)b + b->size);
+    if ((unsigned char *)nb + LCSS_MIN <= lcss_arena + lcss_arena_size && nb->free) {
+        lcss_fl_remove(nb);
+        b->size += nb->size;
+        *lcss_footer(b) = b->size;
+    }
+    if ((unsigned char *)b > lcss_arena) {
+        uint32_t psz = *(uint32_t *)(void *)((unsigned char *)b - LCSS_FOOT);
+        lcss_blk *pb = (lcss_blk *)(void *)((unsigned char *)b - psz);
+        if (psz >= LCSS_MIN && (unsigned char *)pb >= lcss_arena && pb->free) {
+            lcss_fl_remove(pb);
+            pb->size += b->size;
+            *lcss_footer(pb) = pb->size;
+            b = pb;
+        }
+    }
+    lcss_fl_add(b);
+}
+
 void *wc_lcss_realloc(void *p, size_t n)
 {
     if (!p) return wc_lcss_malloc(n);
-    lcss_hdr *h = (lcss_hdr *)p - 1;
-    size_t old = h->size;
+    if (n == 0) { wc_lcss_free(p); return 0; }
+    lcss_blk *h = (lcss_blk *)p - 1;
+    size_t old = (size_t)h->size - LCSS_HDR - LCSS_FOOT;
     void *q = wc_lcss_malloc(n);
     if (!q) return 0;
     size_t k = old < n ? old : n;
     unsigned char *d = (unsigned char *)q, *s = (unsigned char *)p;
     for (size_t i = 0; i < k; i++) d[i] = s[i];
+    wc_lcss_free(p);
     return q;
 }
-void wc_lcss_free(void *p) { (void)p; }
+
 int abs(int x) { return x < 0 ? -x : x; }
 char *strdup(const char *s)
 {

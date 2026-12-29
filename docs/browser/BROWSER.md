@@ -835,3 +835,29 @@ persistants, formulaires POST, historique et favoris persistants dans
   `style="visibility:hidden"` avec enfant bleu de 90 px et un bloc
   `style="display:none"` de 50 px : les trois barres sont contigues, aucun
   bloc masque n'apparait (capture `/tmp/pvis.png`).
+
+## Libcss sans plafond de 1 024 elements (0.1.728)
+
+- `LCSS_MAX_NODES` passe de 1 024 a `GD_MAX` (12 288) : tous les elements du
+  DOM sont selectionnes par libcss (Wikipedia : `nodes=3536` au lieu de
+  `nodes=1024`).
+- `libcss_port.c` : l'arene de 4,5 Mio en BSS (allocateur bump dont `free()`
+  ne rendait rien) est remplacee par une zone anonyme `mmap` de 16 Mio avec
+  un vrai allocateur first-fit (liste de blocs libres, fusion des voisins,
+  `free()`/`realloc()` effectifs). Le pic mesure sur Wikipedia est de
+  2,5 Mio (`arena=2506544`) pour 3 536 elements, contre 4,45 Mio pour
+  1 024 elements avec l'ancien bump.
+- Les tableaux de cache par noeud (`lcss_styles`, `lcss_res`,
+  `lcss_composed`) ne sont plus des tableaux statiques de 1 024 entrees :
+  ils sont alloues dans l'arene pour `gd_n` noeuds a chaque rendu. Le DOM
+  peut donc grandir jusqu'a `GD_MAX` sans cout BSS.
+- `g_lcss_style()` detruit le `css_select_results` brut des que le style
+  compose est obtenu (le style compose est autonome) ; seuls les styles non
+  composes (racine) gardent leur resultat jusqu'a la fin du rendu.
+- Bilan ELF : `dec` 61 806 366 octets (texte 2 493 958, donnees 44 920, bss
+  59 267 488) au lieu de 66 540 478 : 4,7 Mio de BSS liberes, 1 165 pages
+  ELF disponibles sous le plafond de 16 392.
+- Verification : page locale de 1 100 `<div></div>` vides suivis d'un bloc
+  `.late` style par feuille (`nodes=1104`, `items=5`, `arena=534736`, texte
+  « bloc tardif » rendu) ; Wikipedia en QEMU : `css=libcss sheets=5
+  nodes=3536 items=6481 h=13336`, molette `delta=30 down scroll=180`.

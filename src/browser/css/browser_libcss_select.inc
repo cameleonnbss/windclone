@@ -5,12 +5,13 @@
  * counters); libcss computes the standard CSS 2.1/3 properties (display,
  * colors, fonts, margins, padding, borders, sizes, positioning, alignment)
  * and overrides the home style field by field.  The CSS text is pooled per
- * render, libcss has its own bump arena reset at the same time, and at most
- * LCSS_MAX_NODES elements are selected so a huge page cannot exhaust memory.
+ * render, libcss uses its own reset-per-render arena, and every DOM node can
+ * be selected (LCSS_MAX_NODES = GD_MAX = 12 288).  The per-node cache arrays
+ * are allocated from that arena for gd_n nodes at each render, not in BSS.
  */
 #define LCSS_POOL_CAP (384 * 1024)
 #define LCSS_BLKS 16
-#define LCSS_MAX_NODES 1024
+#define LCSS_MAX_NODES GD_MAX
 
 static char lcss_pool[LCSS_POOL_CAP];
 static int lcss_pool_n, lcss_nblk;
@@ -20,9 +21,9 @@ static css_select_ctx *lcss_ctx;
 static css_media lcss_media;
 static css_unit_ctx lcss_uctx;
 static uint16_t lcss_slot[GD_MAX];
-static css_computed_style *lcss_styles[LCSS_MAX_NODES];
-static css_select_results *lcss_res[LCSS_MAX_NODES];
-static uint8_t lcss_composed[LCSS_MAX_NODES];
+static css_computed_style **lcss_styles;
+static css_select_results **lcss_res;
+static uint8_t *lcss_composed;
 static css_stylesheet *lcss_sheet_list[LCSS_BLKS + 2];
 static css_stylesheet *lcss_empty_import;
 static int lcss_nsheets;

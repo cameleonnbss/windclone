@@ -2,11 +2,13 @@
  * Included by browser_gfx.c right after browser_libcss_select.inc. */
 static void g_lcss_frame_reset(void)
 {
-    for (int i = 0; i < lcss_ncache; i++) {
-        if (lcss_composed[i] && lcss_styles[i]) css_computed_style_destroy(lcss_styles[i]);
-    }
-    for (int i = 0; i < lcss_ncache; i++) {
-        if (lcss_res[i]) css_select_results_destroy(lcss_res[i]);
+    if (lcss_styles && lcss_res && lcss_composed) {
+        for (int i = 0; i < lcss_ncache; i++) {
+            if (lcss_composed[i] && lcss_styles[i]) css_computed_style_destroy(lcss_styles[i]);
+        }
+        for (int i = 0; i < lcss_ncache; i++) {
+            if (lcss_res[i]) css_select_results_destroy(lcss_res[i]);
+        }
     }
     if (lcss_ctx) { css_select_ctx_destroy(lcss_ctx); lcss_ctx = NULL; }
     for (int i = 0; i < lcss_nsheets; i++) {
@@ -26,6 +28,9 @@ static void g_lcss_frame_reset(void)
     lcss_failed = 0;
     lcss_ctx = NULL;
     lcss_ncache = 0;
+    lcss_styles = NULL;
+    lcss_res = NULL;
+    lcss_composed = NULL;
     memset(lcss_slot, 0, sizeof lcss_slot);
     wc_lcss_reset();
 }
@@ -56,7 +61,19 @@ static void g_lcss_build(void)
     memset(lcss_slot, 0, sizeof lcss_slot);
     lcss_ctx = NULL;
     lcss_sheets = 0;
+    lcss_styles = NULL;
+    lcss_res = NULL;
+    lcss_composed = NULL;
     if (lcss_failed) return;
+    int cap = gd_n > 0 ? gd_n : 1;
+    if (cap > LCSS_MAX_NODES) cap = LCSS_MAX_NODES;
+    lcss_styles = (css_computed_style **)wc_lcss_malloc((size_t)cap * sizeof *lcss_styles);
+    lcss_res = (css_select_results **)wc_lcss_malloc((size_t)cap * sizeof *lcss_res);
+    lcss_composed = (uint8_t *)wc_lcss_malloc((size_t)cap * sizeof *lcss_composed);
+    if (!lcss_styles || !lcss_res || !lcss_composed) {
+        lcss_styles = NULL; lcss_res = NULL; lcss_composed = NULL;
+        return;
+    }
     lcss_handler_init();
     memset(&lcss_media, 0, sizeof lcss_media);
     lcss_media.type = CSS_MEDIA_SCREEN;
@@ -161,7 +178,10 @@ static css_computed_style *g_lcss_style(int ni, int depth)
     css_select_results *res = NULL;
     css_error e = css_select_style(lcss_ctx, lc_node(ni), &lcss_uctx, &lcss_media,
                                    NULL, &lcss_handler, NULL, &res);
-    if (e != CSS_OK || !res || !res->styles[CSS_PSEUDO_ELEMENT_NONE]) return NULL;
+    if (e != CSS_OK || !res || !res->styles[CSS_PSEUDO_ELEMENT_NONE]) {
+        if (res) css_select_results_destroy(res);
+        return NULL;
+    }
     css_computed_style *raw = res->styles[CSS_PSEUDO_ELEMENT_NONE];
     css_computed_style *out = raw;
     int composed = 0;
@@ -171,6 +191,13 @@ static css_computed_style *g_lcss_style(int ni, int depth)
             out = comp;
             composed = 1;
         }
+    }
+    if (composed) {
+        /* The composed style owns copies of every property: release the raw
+         * selection result now instead of keeping one per node until the
+         * next render. */
+        css_select_results_destroy(res);
+        res = NULL;
     }
     int slot = lcss_ncache++;
     lcss_styles[slot] = out;
