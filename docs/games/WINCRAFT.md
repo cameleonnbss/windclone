@@ -2141,3 +2141,70 @@ Captures reelles prises dans QEMU sur cette ISO, rangees dans
 Elles sont refaites sur l'ISO finale 0.1.783 par
 `python3 tools/shots/wincraft-docs-shots.py windclone.iso` (captures PPM dans
 `/tmp/wc-docs-*.ppm`, converties en PNG avec `_ppm_to_png`).
+## Lot 0.1.795 : particules et météo, ombres douces, brouillard par hauteur, bords eau/verre, villages et biomes
+
+Suite de la fidélité après le verdict « textures encore trop pixelisées » : le
+lot `0.1.721` avait livré les tuiles 64×64, les ombres de blocs et de mobs,
+l'eau et le verre translucides, le tonemap, le SSAA 3× et le cycle jour/nuit.
+Ce lot ajoute ce qui manquait encore dans la liste de Matt, sans fichier
+Mojang et sans ressource externe nouvelle (aucun crédit à ajouter).
+
+### Rendu
+
+- **Particules** (`update_particles` dans `wincraft.c`, `draw_particles` dans
+  `wincraft_draw.inc`) : jusqu'à 192 particules, testées en profondeur contre
+  le z-buffer opaque. Fumée grise au-dessus des torches proches (9×9 colonnes
+  autour du joueur, montée lente, grossit et pâlit), braises orange sur la
+  lave à l'air libre, et pluie en traînées inclinées quand le temps est
+  pluvieux. Journaux uniques au premier effet : `wincraft: particles smoke on`,
+  `wincraft: particles fire on`, `wincraft: particles rain on` ;
+  `wincraft: render particles smoke fire rain` au démarrage.
+- **Météo** : `weather_rain` avec une averse automatique courte en fin de
+  cycle de jour (derniers 10 % du cycle, 25 s), et le cheat
+  `/weather clear|rain` (`weather_auto` est alors coupé jusqu'au prochain
+  monde). La pluie assombrit le ciel et l'horizon (×0,81) et les nuages
+  (×0,8) ; journaux `wincraft: weather rain` / `weather clear` et
+  `wincraft: cheat weather rain|clear`.
+- **Ombres douces** (`sun_occlusion`) : quatre rayons décalés autour de la
+  case (au lieu d'un seul) ; chaque rayon bloqué retire 26/256 de lumière
+  (quatre rayons = l'ombre pleine d'avant, 152/256) et réduit la chaleur du
+  soleil direct. Journal `wincraft: render soft shadows 4tap`.
+- **Brouillard par hauteur** : `draw_face` ajuste le début du brouillard
+  selon l'altitude de la face : brume plus proche (×0,46) au niveau de la mer
+  et en dessous, plus lointaine (×0,56) au-dessus de 14 blocs. Journal
+  `wincraft: render fog distance height`.
+- **Bords eau et verre** (`draw_edge_line`) : écume claire sur les arêtes
+  des faces supérieures d'eau dont la case voisine n'est ni eau ni glace, et
+  cadre clair sur les quatre arêtes de chaque face de verre. Journal
+  `wincraft: render water glass edges foam frame`.
+
+### Monde
+
+- **Villages simples** : sur une grille absolue de 64×64 (ancre déterministe
+  par graine, 3 cases sur 4), une maison 5×5 est générée en plaines ou en
+  forêt, à plus de 32 blocs du centre du spawn : sol et angles en pavés,
+  murs en planches, une fenêtre en verre par côté, porte en chêne au milieu
+  de la façade, toit en planches, torche intérieure ; le terrain sous le sol
+  est comblé en pavés et les arbres proches sont écartés. Si la fenêtre
+  initiale n'a aucune ancre valide, une maison y est forcée. Les villages
+  suivent la fenêtre glissante (ancre absolue). Journaux
+  `wincraft: structures village count=<n>` et, par maison visible,
+  `wincraft: structure village x= y= z= org x= z=` (coordonnées locales
+  comme le spawn).
+- **Biomes plus marqués** : cactus du désert 16 → 24 %, sapins de neige
+  3 → 8 % sur la grille de 3×3, teintes de feuillage et d'herbe plus
+  contrastées (forêt plus verte, désert plus jaune, neige plus froide).
+  Les densités d'arbres des plaines et de la forêt restent inchangées pour
+  ne pas changer les mondes de graine 2024 utilisés par le harnais.
+
+### Limites et reste à faire
+
+- Redstone simple (levier, torche de redstone, porte en fer) non fait : il
+  faut de nouveaux identifiants de blocs, une conversion de sauvegarde et
+  des tuiles dédiées.
+- Sélection de monde au menu non faite (le titre garde Solo / Options /
+  Quitter).
+- Déjà livrés par les lots précédents, rien de neuf ici : squelettes et
+  araignées et comportement jour/nuit (0.1.621), coffres et four à cases,
+  fabrication guidée (0.1.621), sons de pas et de blocs CC0 (0.1.623/0.1.640),
+  menus pause/options et HUD (0.1.621).

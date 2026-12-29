@@ -301,6 +301,10 @@ int main()
         CHECK(wc_cheat_parse_line("/aa auto", &c) == 0 && c.kind == WC_CHEAT_AA && c.a == 0);
         CHECK(wc_cheat_parse_line("/aa off", &c) == 2);
         CHECK(wc_cheat_parse_line("/kill", &c) == 0 && c.kind == WC_CHEAT_KILL);
+        CHECK(wc_cheat_parse_line("/weather rain", &c) == 0 && c.kind == WC_CHEAT_WEATHER && c.a == 1);
+        CHECK(wc_cheat_parse_line("/weather clear", &c) == 0 && c.kind == WC_CHEAT_WEATHER && c.a == 0);
+        CHECK(wc_cheat_parse_line("/weather storm", &c) == 2);
+        CHECK(wc_cheat_parse_line("/weather", &c) == 2);
         CHECK(wc_cheat_parse_line("/help", &c) == 0 && c.kind == WC_CHEAT_HELP);
         CHECK(wc_cheat_parse_line("/give slab_stone 6", &c) == 0 && c.item == WC_B_SLAB_STONE);
         CHECK(wc_cheat_parse_line("/give slab_oak_top", &c) == 0 && c.item == WC_B_SLAB_OAK_TOP);

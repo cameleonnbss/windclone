@@ -471,6 +471,7 @@ static void rcp8_init(void)
 }
 static int r_m, r_cut, r_small, r_fast;   /* r_small: 16x16 sprite; r_fast: fast filter tier */
 static fix r_fogstart, r_fogk;
+static fix r_fogstart0, r_fogk0, r_fogmaxt;   /* base fog, before height tuning */
 static int r_fog_on, r_fr, r_fg, r_fb;
 /* lot 0.1.707: per-face colour tint (biome greens), water sky reflection
  * weight and colour (0..256) */
@@ -722,23 +723,30 @@ static void raster_tri(struct svert a, struct svert b, struct svert c)
     }
 }
 
-/* 1 if a solid block lies between the cell (x,y,z) and the sun: block shadow
- * cast on the faces behind it (lot 0.1.707). Half-block steps along the sun
- * vector, up to 14 blocks; glass lets the sun through. */
-static int sun_occluded(int x, int y, int z)
+/* Number of blocked sun rays among 4 taps around the cell (x,y,z): a soft
+ * block shadow (lot 0.1.764). The taps sit in the horizontal plane around
+ * the cell centre; each marches in half-block steps up to 12 blocks; glass
+ * lets the sun through. */
+static int sun_occlusion(int x, int y, int z)
 {
     if (sun_dy <= 0) return 0;
-    fix ox = (fix)((x << 16) + 32768), oy = (fix)((y << 16) + 32768), oz = (fix)((z << 16) + 32768);
+    static const int16_t tapx[4] = { 0, 15000, -15000, 0 };
+    static const int16_t tapz[4] = { 0, 15000, 15000, -18000 };
+    fix ox0 = (fix)((x << 16) + 32768), oy0 = (fix)((y << 16) + 32768), oz0 = (fix)((z << 16) + 32768);
     fix sx = sun_dx >> 1, sy = sun_dy >> 1, sz = sun_dz >> 1;
-    for (int i = 0; i < 28; i++) {
-        ox += sx; oy += sy; oz += sz;
-        int bx = ox >> 16, by = oy >> 16, bz = oz >> 16;
-        if (by >= WY) return 0;
-        if (by < 0 || bx < 0 || bx >= WX || bz < 0 || bz >= WZ) continue;
-        uint8_t b = world[widx(bx, by, bz)];
-        if (b != WC_B_AIR && b != WC_B_GLASS && bdef[b].solid) return 1;
+    int occ = 0;
+    for (int t = 0; t < 4; t++) {
+        fix ox = ox0 + (fix)tapx[t], oy = oy0, oz = oz0 + (fix)tapz[t];
+        for (int i = 0; i < 24; i++) {
+            ox += sx; oy += sy; oz += sz;
+            int bx = ox >> 16, by = oy >> 16, bz = oz >> 16;
+            if (by >= WY) break;
+            if (by < 0 || bx < 0 || bx >= WX || bz < 0 || bz >= WZ) continue;
+            uint8_t b = world[widx(bx, by, bz)];
+            if (b != WC_B_AIR && b != WC_B_GLASS && bdef[b].solid) { occ++; break; }
+        }
     }
-    return 0;
+    return occ;
 }
 
 /* Brightness multiplier of a face: direction, day light, per-block variation,
@@ -763,10 +771,11 @@ static int face_shade(int dir, int blk, int x, int y, int z)
         if (dir < 6 && sun_dy > 0 && dayf > 40) {
             int64_t dot = (int64_t)doff[dir][0] * sun_dx + (int64_t)doff[dir][1] * sun_dy +
                           (int64_t)doff[dir][2] * sun_dz;     /* facing the sun > 0, Q16 */
-            int occ = sun_occluded(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2]);
-            if (occ) m = (m * 150) >> 8;                     /* block shadow */
+            int occ = sun_occlusion(x + doff[dir][0], y + doff[dir][1], z + doff[dir][2]);
+            if (occ) m = (m * (256 - occ * 26)) >> 8;        /* soft block shadow, 4 taps */
             if (dot > 0) {
-                int warm = (int)((dot * (occ ? 24 : 84)) >> 16);
+                int warm = (int)((dot * (84 - occ * 15)) >> 16);
+                if (warm < 0) warm = 0;
                 m += (m * warm) >> 8;                        /* sunlit face brighter */
             } else {
                 m = (m * 224) >> 8;                          /* facing away: cooler */
@@ -815,15 +824,24 @@ static void draw_face(int bx, int by, int bz, int dir, int blk)
     r_m = face_shade(dir, blk, bx, by, bz);
     r_cut = (is_plant(blk) || tile == T_LEAVES || tile == T_GLASS) ? 1 : 0;
     r_fog_on = !(blk == WC_B_TORCH || blk == WC_B_LAVA);
+    if (r_fog_on) {
+        /* height fog: low faces sit in thicker mist, high ones clear earlier */
+        fix fs = r_fogstart0;
+        if (by <= SEA_LEVEL + 1) fs = fmul(r_fogstart0, 30000);
+        else if (by >= SEA_LEVEL + 14) fs = fmul(r_fogstart0, 56000);
+        if (fs >= r_fogmaxt) fs = fmul(r_fogmaxt, 30000);
+        r_fogstart = fs;
+        r_fogk = (fix)(((int64_t)256 << 16) / (r_fogmaxt - fs));
+    }
     r_refl = 0;
     r_tint_r = r_tint_g = r_tint_b = 256;
     if (tile == T_GRASS_TOP || tile == T_LEAVES || tile == T_BIRCH_LEAVES ||
         tile == T_SPRUCE_LEAVES || tile == T_ACACIA_LEAVES) {
         /* biome colour: lush forest greens, dry desert grass, pale snow */
         int bi = (bx >= 0 && bx < WX && bz >= 0 && bz < WZ) ? biome_map[bz * WX + bx] : WC_BIOME_PLAINS;
-        if (bi == WC_BIOME_FOREST) { r_tint_r = 216; r_tint_g = 250; r_tint_b = 206; }
-        else if (bi == WC_BIOME_DESERT) { r_tint_r = 300; r_tint_g = 276; r_tint_b = 170; }
-        else if (bi == WC_BIOME_SNOW) { r_tint_r = 224; r_tint_g = 236; r_tint_b = 246; }
+        if (bi == WC_BIOME_FOREST) { r_tint_r = 200; r_tint_g = 252; r_tint_b = 190; }
+        else if (bi == WC_BIOME_DESERT) { r_tint_r = 318; r_tint_g = 278; r_tint_b = 158; }
+        else if (bi == WC_BIOME_SNOW) { r_tint_r = 212; r_tint_g = 230; r_tint_b = 252; }
         else if (bi == WC_BIOME_BEACH) { r_tint_r = 268; r_tint_g = 268; r_tint_b = 200; }
         else if (bi == WC_BIOME_OCEAN) { r_tint_r = 204; r_tint_g = 240; r_tint_b = 216; }
     }
@@ -1553,6 +1571,117 @@ static int pano_mode;
 static fix pano_x, pano_y, pano_z;
 static int pano_yaw, pano_pitch;
 
+
+/* Thin blended line between two world points (Q16), z-tested against the
+ * opaque z-buffer: shoreline foam along water edges and the glass frame. */
+static void draw_edge_line(fix x0, fix y0, fix z0, fix x1, fix y1, fix z1,
+                           int r, int g, int b, int alpha)
+{
+    fix ax = x0 - cam_ox, ay = y0 - cam_oy, az = z0 - cam_oz;
+    fix bx = x1 - cam_ox, by = y1 - cam_oy, bz = z1 - cam_oz;
+    fix da = fmul(ax, cam_fx) + fmul(ay, cam_fy) + fmul(az, cam_fz);
+    fix db = fmul(bx, cam_fx) + fmul(by, cam_fy) + fmul(bz, cam_fz);
+    if (da < FQ / 4 || db < FQ / 4) return;
+    fix acx = fmul(ax, cam_rx) + fmul(az, cam_rz);
+    fix acy = fmul(ax, cam_ux) + fmul(ay, cam_uy) + fmul(az, cam_uz);
+    fix bcx = fmul(bx, cam_rx) + fmul(bz, cam_rz);
+    fix bcy = fmul(bx, cam_ux) + fmul(by, cam_uy) + fmul(bz, cam_uz);
+    fix ia = rcp16(da), ib = rcp16(db);
+    fix fa = fmul(cam_focal_q, ia), fb = fmul(cam_focal_q, ib);
+    int x0p = view_rw / 2 + (int)(((int64_t)acx * fa) >> 32);
+    int y0p = view_rh / 2 - (int)(((int64_t)acy * fa) >> 32);
+    int x1p = view_rw / 2 + (int)(((int64_t)bcx * fb) >> 32);
+    int y1p = view_rh / 2 - (int)(((int64_t)bcy * fb) >> 32);
+    int dx = x1p - x0p, dy = y1p - y0p;
+    int sx = dx < 0 ? -dx : dx, sy = dy < 0 ? -dy : dy;
+    int steps = sx > sy ? sx : sy;
+    if (steps < 1) steps = 1;
+    if (steps > 500) return;
+    for (int i = 0; i <= steps; i++) {
+        int x = x0p + (dx * i) / steps, y = y0p + (dy * i) / steps;
+        if (x < 0 || y < 0 || x >= view_rw || y >= view_rh) continue;
+        int p = y * view_rw + x;
+        int32_t invz = (int32_t)(ia + ((int64_t)(ib - ia) * i) / steps);
+        if ((uint32_t)invz <= view_zb[p]) continue;
+        uint32_t dst = view_fb[p];
+        int k = alpha, ik = 256 - k;
+        int dr = (((int)((dst >> 16) & 255)) * ik + r * k) >> 8;
+        int dg = (((int)((dst >> 8) & 255)) * ik + g * k) >> 8;
+        int dbl = (((int)(dst & 255)) * ik + b * k) >> 8;
+        view_fb[p] = pack_rgb(dr, dg, dbl);
+    }
+}
+
+/* Particles (lot 0.1.764): camera-facing soft dots for torch smoke and lava
+ * embers, short slanted streaks for rain, blended over the frame and depth
+ * tested against the opaque z-buffer. */
+static void draw_particles(void)
+{
+    int dayl = (int)(day_light >> 16);
+    if (dayl < 40) dayl = 40;
+    for (int i = 0; i < MAX_PARTICLES; i++) {
+        struct particle *p = &parts[i];
+        if (!p->life) continue;
+        fix vx = p->x - cam_ox, vy = p->y - cam_oy, vz = p->z - cam_oz;
+        fix camx = fmul(vx, cam_rx) + fmul(vz, cam_rz);
+        fix camy = fmul(vx, cam_ux) + fmul(vy, cam_uy) + fmul(vz, cam_uz);
+        fix camz = fmul(vx, cam_fx) + fmul(vy, cam_fy) + fmul(vz, cam_fz);
+        if (camz < FQ / 2) continue;
+        if (camz > (r_maxd << 16)) continue;
+        fix fc = fmul(cam_focal_q, rcp16(camz));
+        uint32_t invz = (uint32_t)rcp16(camz);
+        int sx = view_rw / 2 + (int)(((int64_t)camx * fc) >> 32);
+        int sy = view_rh / 2 - (int)(((int64_t)camy * fc) >> 32);
+        if (p->kind == PART_RAIN) {
+            int len = (int)(((int64_t)(FQ * 2 / 5) * fc) >> 32);
+            if (len < 2) len = 2;
+            if (len > 16) len = 16;
+            int slant = len / 4;
+            int fade = 150 * p->life / p->maxlife;
+            for (int t = 0; t <= len; t++) {
+                int x = sx - (slant * t) / len, y = sy + t;
+                if (x < 0 || y < 0 || x >= view_rw || y >= view_rh) continue;
+                int q = y * view_rw + x;
+                if (invz <= view_zb[q]) continue;
+                uint32_t dst = view_fb[q];
+                int k = fade, ik = 256 - k;
+                view_fb[q] = pack_rgb((((int)((dst >> 16) & 255)) * ik + 190 * k) >> 8,
+                                      (((int)((dst >> 8) & 255)) * ik + 210 * k) >> 8,
+                                      (((int)(dst & 255)) * ik + 240 * k) >> 8);
+            }
+            continue;
+        }
+        int rad = (int)(((int64_t)(p->kind == PART_SMOKE ? (FQ / 7) : (FQ / 14)) * fc) >> 32);
+        if (p->kind == PART_SMOKE) rad += p->size;
+        if (rad < 1) rad = 1;
+        if (rad > 9) rad = 9;
+        int lifeq = (int)p->life * 200 / (int)p->maxlife;
+        int cr, cg, cb;
+        if (p->kind == PART_SMOKE) {
+            cr = 170 * dayl / 255; cg = 170 * dayl / 255; cb = 176 * dayl / 255;
+        } else {
+            cr = 255; cg = 150 + (int)((p->life * 70) % 70); cb = 48;
+        }
+        int r2 = rad * rad;
+        for (int dy = -rad; dy <= rad; dy++) {
+            int y = sy + dy;
+            if (y < 0 || y >= view_rh) continue;
+            for (int dx = -rad; dx <= rad; dx++) {
+                if (dx * dx + dy * dy > r2) continue;
+                int x = sx + dx;
+                if (x < 0 || x >= view_rw) continue;
+                int q = y * view_rw + x;
+                if (invz <= view_zb[q]) continue;
+                uint32_t dst = view_fb[q];
+                int k = lifeq, ik = 256 - k;
+                view_fb[q] = pack_rgb((((int)((dst >> 16) & 255)) * ik + cr * k) >> 8,
+                                      (((int)((dst >> 8) & 255)) * ik + cg * k) >> 8,
+                                      (((int)(dst & 255)) * ik + cb * k) >> 8);
+            }
+        }
+    }
+}
+
 static void render_world(int ww, int wh)
 {
     /* Anti-aliasing mode (aa_ssaa in wincraft.c, /aa and auto fallback):
@@ -1592,8 +1721,14 @@ static void render_world(int ww, int wh)
     }
 
     compute_sky();
+    if (weather_rain) {
+        /* rainy sky: darker zenith and horizon, greyer clouds */
+        sky_r = fmul(sky_r, 53000); sky_g = fmul(sky_g, 53000); sky_b = fmul(sky_b, 53000);
+        horizon_r = fmul(horizon_r, 53000); horizon_g = fmul(horizon_g, 53000); horizon_b = fmul(horizon_b, 53000);
+    }
     {
         int l = (int)(day_light >> 16);
+        if (weather_rain) l = l * 4 / 5;
         if (l > 235) l = 235;
         int cr = l + 18, cg = l + 18, cb = l + 24;
         if (cr > 255) cr = 255;
@@ -1621,8 +1756,11 @@ static void render_world(int ww, int wh)
     r_maxd = maxdist;
     fix max_t = maxdist << 16;
     fix fogstart = fmul(max_t, 43000);
+    r_fogstart0 = fogstart;
+    r_fogmaxt = max_t;
+    r_fogk0 = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
     r_fogstart = fogstart;
-    r_fogk = (fix)(((int64_t)256 << 16) / (max_t - fogstart));
+    r_fogk = r_fogk0;
     r_fr = (int)(horizon_r >> 16); r_fg = (int)(horizon_g >> 16); r_fb = (int)(horizon_b >> 16);
     /* water reflection colour: sky zenith blended with the horizon */
     r_rl_r = ((int)(sky_r >> 16) + (int)(horizon_r >> 16)) / 2;
@@ -1810,9 +1948,30 @@ static void render_world(int ww, int wh)
             uint32_t f = tf_f[k];
             int blk = (int)((f >> 15) & 255);
             r_blend = (blk == WC_B_WATER) ? WATER_ALPHA : (blk == WC_B_GLASS) ? GLASS_ALPHA : LAVA_ALPHA;
-            draw_face(tf_x0[k] + (int)(f & 7), (int)((f >> 6) & 63), tf_z0[k] + (int)((f >> 3) & 7),
-                      (int)((f >> 12) & 7), blk);
+            int bx_ = tf_x0[k] + (int)(f & 7), by_ = (int)((f >> 6) & 63), bz_ = tf_z0[k] + (int)((f >> 3) & 7);
+            int fdir = (int)((f >> 12) & 7);
+            draw_face(bx_, by_, bz_, fdir, blk);
             r_blend = 0;
+            if (blk == WC_B_WATER && fdir == 2) {
+                /* shoreline foam: bright line along each top edge whose
+                 * horizontal neighbour is not water */
+                fix x0w = (fix)(bx_ << 16), x1w = (fix)((bx_ + 1) << 16);
+                fix z0w = (fix)(bz_ << 16), z1w = (fix)((bz_ + 1) << 16);
+                fix yw = (fix)((by_ << 16) + 4500);
+                int nb;
+                if (bx_ > 0) { nb = world[widx(bx_ - 1, by_, bz_)]; if (nb != WC_B_WATER && nb != WC_B_ICE) draw_edge_line(x0w, yw, z0w, x0w, yw, z1w, 232, 244, 255, 120); }
+                if (bx_ < WX - 1) { nb = world[widx(bx_ + 1, by_, bz_)]; if (nb != WC_B_WATER && nb != WC_B_ICE) draw_edge_line(x1w, yw, z0w, x1w, yw, z1w, 232, 244, 255, 120); }
+                if (bz_ > 0) { nb = world[widx(bx_, by_, bz_ - 1)]; if (nb != WC_B_WATER && nb != WC_B_ICE) draw_edge_line(x0w, yw, z0w, x1w, yw, z0w, 232, 244, 255, 120); }
+                if (bz_ < WZ - 1) { nb = world[widx(bx_, by_, bz_ + 1)]; if (nb != WC_B_WATER && nb != WC_B_ICE) draw_edge_line(x0w, yw, z1w, x1w, yw, z1w, 232, 244, 255, 120); }
+            } else if (blk == WC_B_GLASS) {
+                /* glass frame: bright outline on each edge of the pane */
+                for (int e = 0; e < 4; e++) {
+                    const struct fcorner *c0 = &fcorn[fdir][e], *c1 = &fcorn[fdir][(e + 1) & 3];
+                    draw_edge_line((fix)((bx_ + c0->dx) << 16), (fix)((by_ + c0->dy) << 16), (fix)((bz_ + c0->dz) << 16),
+                                   (fix)((bx_ + c1->dx) << 16), (fix)((by_ + c1->dy) << 16), (fix)((bz_ + c1->dz) << 16),
+                                   240, 248, 255, 90);
+                }
+            }
         }
     }
 
@@ -1871,6 +2030,7 @@ static void render_world(int ww, int wh)
                     view_fb[y2 * rw + x2] = 0xD8D0B8;
                 }
         }
+        draw_particles();
     }
     if (ssaa) {
         /* Supersampling resolve: box average of the ssf x ssf internal samples

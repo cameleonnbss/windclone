@@ -41,8 +41,8 @@ static const struct wc_biome_info wc_biomes[WC_BIOME_COUNT] = {
     /* BEACH  */ { "beach",  WC_B_SAND,      WC_B_SAND,      3, 0,  0,  0, 5 },
     /* PLAINS */ { "plains", WC_B_GRASS,     WC_B_DIRT,      4, 4, 30, 25, 0 },
     /* FOREST */ { "forest", WC_B_GRASS,     WC_B_DIRT,      4, 16, 16, 15, 0 },
-    /* DESERT */ { "desert", WC_B_SAND,      WC_B_SANDSTONE, 4, 8,  0,  0, 16 },
-    /* SNOW   */ { "snow",   WC_B_SNOW,      WC_B_DIRT,      3, 3,  0,  0, 0 }
+    /* DESERT */ { "desert", WC_B_SAND,      WC_B_SANDSTONE, 4, 8,  0,  0, 24 },
+    /* SNOW   */ { "snow",   WC_B_SNOW,      WC_B_DIRT,      3, 8,  0,  0, 0 }
 };
 
 /* Climate-only biome, used to shape the terrain before the final height is

@@ -150,6 +150,10 @@ def run(proc):
         (r"wincraft: render water translucide reflect", "renderer: translucent water with sky reflection"),
         (r"wincraft: render glass translucide cutout", "renderer: translucent glass and cut-out leaves"),
         (r"wincraft: render tonemap filmic saturate", "renderer: filmic tonemap and saturation"),
+        (r"wincraft: render soft shadows 4tap", "renderer: soft block shadows (4 taps)"),
+        (r"wincraft: render fog distance height", "renderer: height-aware distance fog"),
+        (r"wincraft: render water glass edges foam frame", "renderer: water foam edges and glass frame"),
+        (r"wincraft: render particles smoke fire rain", "renderer: smoke, fire and rain particles"),
     ]:
         check(line, label, 5, 0)
     for line, label in [
@@ -292,6 +296,7 @@ def run(proc):
         m.type_text("/tp %d %d %d\n" % (cx, ly, cz))
         check(r"wincraft: cheat tp %d,%d,%d" % (cx, ly, cz), "/tp into the lava flow", 8, pos)
         check(r"wincraft: in lava", "standing in lava is detected", 8, pos)
+        check(r"wincraft: particles fire on", "lava emits fire embers (particles)", 12, pos)
         check(r"wincraft: hurt fire health=\d+", "burning damage from lava", 10, pos)
         time.sleep(0.5)
         m.shot("/tmp/wc-fid-lava.ppm")
@@ -344,6 +349,19 @@ def run(proc):
     m.shot("/tmp/wc-fid-inventory-empty.ppm")
     m.type_text("e\n")
     time.sleep(0.5)
+
+    # ---- weather: rain particles and darker sky, then back to clear ----
+    pos = len(log_text())
+    m.type_text("/weather rain\n")
+    check(r"wincraft: cheat weather rain", "/weather rain sets the rainy weather", 8, pos)
+    check(r"wincraft: weather rain", "rain weather is logged", 5, pos)
+    check(r"wincraft: particles rain on", "rain streaks are emitted (particles)", 15, pos)
+    time.sleep(1.5)
+    m.shot("/tmp/wc-fid-rain.ppm")
+    pos = len(log_text())
+    m.type_text("/weather clear\n")
+    check(r"wincraft: cheat weather clear", "/weather clear returns to clear weather", 8, pos)
+    check(r"wincraft: weather clear", "clear weather is logged", 5, pos)
 
 
 if __name__ == "__main__":

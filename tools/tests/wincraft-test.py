@@ -296,6 +296,14 @@ def run(proc):
             print("PASS: ravines carved in the seeded world (%s columns)" % rv.group(1))
         else:
             fail("no ravine carved in seed %d" % DENSE_SEED)
+    if check(r"wincraft: structures village count=(\d+)", "world logs its generated villages", 25, pos):
+        sv = wait_for(r"wincraft: structures village count=(\d+)", 5, pos)
+        if int(sv.group(1)) >= 1:
+            print("PASS: villages generated in the seeded world (%s in the window)" % sv.group(1))
+        else:
+            fail("no village generated in seed %d" % DENSE_SEED)
+    if check(r"wincraft: structure village x=\d+ y=\d+ z=\d+", "a village house position is logged", 5, pos):
+        print("PASS: village houses are placed in the world")
     check(r"wincraft: render lighting sun directional shadow blocks\+mobs", "renderer: directional sun, block and mob shadows", 5, 0)
     check(r"wincraft: render tonemap filmic saturate", "renderer: filmic tonemap and saturation", 5, 0)
     check(r"wincraft: hud biome (ocean|beach|plains|forest|desert|snow)", "HUD logs the biome under the player")
@@ -1004,6 +1012,8 @@ def run(proc):
     if check(r"wincraft: torch light 14 at \d+,\d+,\d+", "a torch emits block light 14", 4, tpos):
         time.sleep(0.6)
         m.shot("/tmp/wc-b8-torch.ppm")
+    check(r"wincraft: particles smoke on", "the placed torch emits smoke particles", 25, tpos)
+    check(r"wincraft: particles smoke on", "the placed torch emits smoke particles", 25, tpos)
 
     # ---- door: select it in slot 7, place it, open and close it --------
     pos = len(log_text())

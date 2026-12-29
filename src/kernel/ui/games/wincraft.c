@@ -590,6 +590,128 @@ static int ravine_depth(int x, int z, uint32_t seed)
     return prof > 14 ? 14 : prof;
 }
 
+
+/* Simple villages (lot 0.1.764): deterministic houses on a 64x64 absolute grid. */
+static void serial_write_int(int v);
+#define VILLAGE_CELL 64
+struct village_rec { int ax, ay, az; };
+static int village_count, village_nrec;
+static struct village_rec villages[32];
+/* ---- villages (lot 0.1.764) ----------------------------------------- */
+static int vfloor(int v) { return v >= 0 ? v / VILLAGE_CELL : -((-v + VILLAGE_CELL - 1) / VILLAGE_CELL); }
+static void village_pos(int ci, int cj, uint32_t seed, int *ax, int *az)
+{
+    uint32_t hs = hash_u32((uint32_t)ci, (uint32_t)cj, 71, seed);
+    *ax = ci * VILLAGE_CELL + 16 + (int)((hs >> 4) & 31);
+    *az = cj * VILLAGE_CELL + 16 + (int)((hs >> 14) & 31);
+}
+static int village_anchor(int ci, int cj, uint32_t seed, int *ax, int *az)
+{
+    uint32_t hs = hash_u32((uint32_t)ci, (uint32_t)cj, 71, seed);
+    if ((hs & 3) == 0) return 0;
+    village_pos(ci, cj, seed, ax, az);
+    return 1;
+}
+static int village_ok(int ax, int az, uint32_t seed, int *hout)
+{
+    int dx = ax - world_ox, dz = az - world_oz;
+    if (dx * dx + dz * dz < 32 * 32) return 0;      /* keep the spawn plateau free */
+    struct colinfo ci;
+    column_info(ax, az, seed, &ci);
+    if (ci.biome != WC_BIOME_PLAINS && ci.biome != WC_BIOME_FOREST) return 0;
+    if (ci.h <= SEA_LEVEL + 2 || ci.h > WY - 14) return 0;
+    if (hout) *hout = ci.h;
+    return 1;
+}
+static int near_village(int ax, int az, uint32_t seed)
+{
+    int ci = vfloor(ax), cj = vfloor(az);
+    for (int dj = -1; dj <= 1; dj++)
+        for (int di = -1; di <= 1; di++) {
+            int vx, vz;
+            if (!village_anchor(ci + di, cj + dj, seed, &vx, &vz)) continue;
+            if (ax >= vx - 4 && ax <= vx + 8 && az >= vz - 4 && az <= vz + 8) return 1;
+        }
+    return 0;
+}
+static void put_clip(int ax, int y, int az, uint8_t b)
+{
+    int lx = ax - gen_ox, lz = az - gen_oz;
+    if (lx < clip_x0 || lx >= clip_x1 || lz < clip_z0 || lz >= clip_z1) return;
+    if (y < 1 || y >= WY) return;
+    world[widx(lx, y, lz)] = b;
+    if (b == WC_B_AIR || b == WC_B_DOOR || b == WC_B_DOOR_UP) door_dir[lz * WX + lx] = 0;
+    if (b == WC_B_DOOR || b == WC_B_DOOR_UP) door_dir[lz * WX + lx] = 2;   /* faces +z: front wall */
+}
+/* One 5x5 house: cobble floor and corners, plank walls, glass windows on
+ * the four sides, oak door in the middle of the +z front wall, plank roof,
+ * a torch inside. Terrain below the floor is filled with cobblestone. */
+static void build_house(int ax, int h0, int az, uint32_t seed)
+{
+    for (int dx = 0; dx < 5; dx++)
+        for (int dz = 0; dz < 5; dz++) {
+            int wx = ax + dx, wz = az + dz;
+            for (int y = h0 + 1; y <= h0 + 8; y++) put_clip(wx, y, wz, WC_B_AIR);
+            struct colinfo ci;
+            column_info(wx, wz, seed, &ci);
+            for (int y = ci.h + 1; y <= h0; y++) put_clip(wx, y, wz, WC_B_COBBLESTONE);
+            put_clip(wx, h0, wz, WC_B_COBBLESTONE);
+        }
+    for (int dx = 0; dx < 5; dx++)
+        for (int dz = 0; dz < 5; dz++) {
+            int wx = ax + dx, wz = az + dz;
+            int edge = dx == 0 || dx == 4 || dz == 0 || dz == 4;
+            if (!edge) { put_clip(wx, h0 + 4, wz, WC_B_PLANKS); continue; }
+            for (int y = h0 + 1; y <= h0 + 3; y++) {
+                uint8_t b = ((dx == 0 || dx == 4) && (dz == 0 || dz == 4)) ? WC_B_COBBLESTONE : WC_B_PLANKS;
+                if (y == h0 + 2 && ((dx == 2 && (dz == 0 || dz == 4)) || (dz == 2 && (dx == 0 || dx == 4))))
+                    b = WC_B_GLASS;
+                if (dx == 2 && dz == 0 && y <= h0 + 2) b = (y == h0 + 1) ? WC_B_DOOR : WC_B_DOOR_UP;
+                put_clip(wx, y, wz, b);
+            }
+            put_clip(wx, h0 + 4, wz, WC_B_PLANKS);
+        }
+    put_clip(ax + 1, h0 + 1, az + 1, WC_B_TORCH);
+}
+static void record_village(int ax, int h0, int az)
+{
+    village_count++;
+    if (village_nrec < 32) {
+        villages[village_nrec].ax = ax; villages[village_nrec].ay = h0; villages[village_nrec].az = az;
+        village_nrec++;
+    }
+}
+static void generate_villages(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats)
+{
+    int ca0 = vfloor(gen_ox + lx0 - 6), ca1 = vfloor(gen_ox + lx1 + 6);
+    int cb0 = vfloor(gen_oz + lz0 - 6), cb1 = vfloor(gen_oz + lz1 + 6);
+    for (int cj = cb0; cj <= cb1; cj++)
+        for (int ci = ca0; ci <= ca1; ci++) {
+            int ax, az, h0;
+            if (!village_anchor(ci, cj, seed, &ax, &az)) continue;
+            if (!village_ok(ax, az, seed, &h0)) continue;
+            build_house(ax, h0, az, seed);
+            if (stats && ax >= gen_ox + lx0 && ax < gen_ox + lx1 && az >= gen_oz + lz0 && az < gen_oz + lz1)
+                record_village(ax, h0, az);
+        }
+}
+static void force_village(uint32_t seed)
+{
+    if (village_count > 0) return;
+    int ca0 = vfloor(gen_ox), ca1 = vfloor(gen_ox + WX - 1);
+    int cb0 = vfloor(gen_oz), cb1 = vfloor(gen_oz + WZ - 1);
+    for (int cj = cb0; cj <= cb1; cj++)
+        for (int ci = ca0; ci <= ca1; ci++) {
+            int ax, az, h0;
+            village_pos(ci, cj, seed, &ax, &az);
+            if (!village_ok(ax, az, seed, &h0)) continue;
+            clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
+            build_house(ax, h0, az, seed);
+            record_village(ax, h0, az);
+            return;
+        }
+}
+
 /* Generate columns [lx0,lx1) x [lz0,lz1) of the window from the seed, with
  * the trees and plants that reach into that box from trunks up to 3 blocks
  * outside it (so canopies cross the strip edges). Absolute coordinates are
@@ -683,7 +805,8 @@ static void gen_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats
                 (hash_u32((uint32_t)X, (uint32_t)Z, 3, seed) & 7) == 0)
                 tb = WC_B_GRAVEL;
             int can_tree = (biome == WC_BIOME_PLAINS || biome == WC_BIOME_FOREST ||
-                            biome == WC_BIOME_SNOW || biome == WC_BIOME_DESERT);
+                            biome == WC_BIOME_SNOW || biome == WC_BIOME_DESERT) &&
+                           !near_village(X, Z, seed);
             int lx = X - gen_ox, lz = Z - gen_oz;
             int in_box = lx >= lx0 && lx < lx1 && lz >= lz0 && lz < lz1;
             if (can_tree && (int)(r % 100) < bi->tree_pct && tb == bi->surface &&
@@ -709,6 +832,11 @@ static void gen_box(int lx0, int lx1, int lz0, int lz1, uint32_t seed, int stats
         }
     }
     clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
+    /* villages are placed after the terrain and the trees so a house clears
+     * everything inside its footprint */
+    clip_x0 = lx0; clip_x1 = lx1; clip_z0 = lz0; clip_z1 = lz1;
+    generate_villages(lx0, lx1, lz0, lz1, seed, stats);
+    clip_x0 = 0; clip_x1 = WX; clip_z0 = 0; clip_z1 = WZ;
 }
 
 static void gen_world(uint32_t seed)
@@ -721,8 +849,10 @@ static void gen_world(uint32_t seed)
     cave_air_count = 0; cave_lava_count = 0;
     memset(tree_counts, 0, sizeof tree_counts);
     ravine_count = 0;
+    village_count = 0; village_nrec = 0;
     gen_ox = org_x; gen_oz = org_z;
     gen_box(0, WX, 0, WZ, seed, 1);
+    if (!village_count) force_village(seed);
     flow_acc = 0;
     rebuild_all_faces();
 }
@@ -768,6 +898,27 @@ static void log_ravines(void)
 }
 
 /* Serial evidence of the biome map: one count per biome of the world. */
+/* Serial evidence of the generated villages of the current window. */
+static void log_structures(void)
+{
+    serial_write("wincraft: structures village count=");
+    serial_write_dec((uint64_t)village_count);
+    serial_write("\n");
+    for (int i = 0; i < village_nrec; i++) {
+        serial_write("wincraft: structure village x=");
+        serial_write_int(villages[i].ax - org_x);
+        serial_write(" y=");
+        serial_write_int(villages[i].ay);
+        serial_write(" z=");
+        serial_write_int(villages[i].az - org_z);
+        serial_write(" org x=" );
+        serial_write_int(org_x);
+        serial_write(" z=");
+        serial_write_int(org_z);
+        serial_write("\n");
+    }
+}
+
 static void log_biomes(void)
 {
     serial_write("wincraft: biomes");
@@ -1082,6 +1233,10 @@ static void render_log(void)
     serial_write("wincraft: render water translucide reflect\n");
     serial_write("wincraft: render glass translucide cutout\n");
     serial_write("wincraft: render tonemap filmic saturate\n");
+    serial_write("wincraft: render soft shadows 4tap\n");
+    serial_write("wincraft: render fog distance height\n");
+    serial_write("wincraft: render water glass edges foam frame\n");
+    serial_write("wincraft: render particles smoke fire rain\n");
 }
 
 /* Derived tile: the CC0 baked tile `src` with its channels scaled by
@@ -1542,6 +1697,16 @@ static fix target_hy;           /* world y of the crosshair hit, Q16 */
 static fix sky_r, sky_g, sky_b, horizon_r, horizon_g, horizon_b;
 static int is_night_now;
 static fix sun_dx, sun_dy, sun_dz;
+
+/* Lot 0.1.764: weather (rain) and particles (torch smoke, lava embers, rain).
+ * weather_rain is driven by the automatic shower window or by /weather. */
+static int weather_rain, weather_auto = 1, weather_logged;
+#define MAX_PARTICLES 192
+enum { PART_SMOKE = 0, PART_FIRE = 1, PART_RAIN = 2 };
+struct particle { fix x, y, z, vx, vy, vz; uint16_t life, maxlife; uint8_t kind, size; };
+static struct particle parts[MAX_PARTICLES];
+static int part_next, part_tick, log_smoke, log_fire, log_rain;
+
 
 static int textures_ready;
 static uint64_t last_frame_tick, fps_start_tick;
@@ -3272,11 +3437,119 @@ static void update_player(fix dt, int steps)
     if (hurt_flash > 0) hurt_flash--;
 }
 
+/* ---- particles (lot 0.1.764): torch smoke, lava embers, rain ----------- */
+static uint32_t part_rng = 0x9E3779B9u;
+static uint32_t part_rand(void)
+{
+    part_rng ^= part_rng << 13; part_rng ^= part_rng >> 17; part_rng ^= part_rng << 5;
+    return part_rng;
+}
+static struct particle *part_new(int kind, uint16_t life)
+{
+    for (int i = 0; i < MAX_PARTICLES; i++) {
+        int k = (part_next + i) % MAX_PARTICLES;
+        if (parts[k].life) continue;
+        part_next = k + 1;
+        struct particle *p = &parts[k];
+        p->kind = (uint8_t)kind; p->life = life; p->maxlife = life; p->size = 0;
+        p->vx = p->vy = p->vz = 0;
+        return p;
+    }
+    return 0;
+}
+static void update_particles(fix dt, int steps)
+{
+    /* advance every live particle, kill rain that reaches a solid block */
+    for (int i = 0; i < MAX_PARTICLES; i++) {
+        struct particle *p = &parts[i];
+        if (!p->life) continue;
+        if ((int)p->life <= steps) { p->life = 0; continue; }
+        p->life = (uint16_t)(p->life - steps);
+        p->x += fmul(p->vx, dt); p->y += fmul(p->vy, dt); p->z += fmul(p->vz, dt);
+        if (p->kind == PART_RAIN) {
+            int bx = p->x >> 16, by = p->y >> 16, bz = p->z >> 16;
+            if (by < 1 || by >= WY) { p->life = 0; continue; }
+            if (bx >= 0 && bx < WX && bz >= 0 && bz < WZ) {
+                uint8_t b = world[widx(bx, by, bz)];
+                if (b != WC_B_AIR && bdef[b].solid) p->life = 0;
+            }
+        } else if (p->kind == PART_SMOKE) {
+            p->size = (uint8_t)((p->maxlife - p->life) >> 5);
+        }
+    }
+    part_tick += steps;
+    if (part_tick < 6) return;
+    part_tick = 0;
+    /* rain: streaks falling around the camera while the weather is rainy */
+    if (weather_rain) {
+        int live = 0;
+        for (int i = 0; i < MAX_PARTICLES; i++) if (parts[i].life && parts[i].kind == PART_RAIN) live++;
+        for (int n = 0; n < 3 && live < 120; n++) {
+            struct particle *p = part_new(PART_RAIN, 60);
+            if (!p) break;
+            p->x = px + (fix)((int)(part_rand() % (16 << 16)) - (8 << 16));
+            p->y = py + (fix)((int)(part_rand() % (8 << 16)) + (6 << 16));
+            p->z = pz + (fix)((int)(part_rand() % (16 << 16)) - (8 << 16));
+            p->vx = -FQ / 4;
+            p->vy = -(FQ * 9);
+            live++;
+            if (!log_rain) { log_rain = 1; wincraft_log("particles rain on"); }
+        }
+    }
+    /* smoke above torches and embers on lava, scanned in a small box around
+     * the player (torches and lava worlds only, so nothing spawns in snow) */
+    int cx = px >> 16, cy = py >> 16, cz = pz >> 16;
+    int ns = 0, nf = 0;
+    for (int dz = -4; dz <= 4 && (ns < 2 || nf < 2); dz++)
+        for (int dx = -4; dx <= 4 && (ns < 2 || nf < 2); dx++) {
+            int wx = cx + dx, wz = cz + dz;
+            if (wx < 0 || wx >= WX || wz < 0 || wz >= WZ) continue;
+            for (int y = cy - 3; y <= cy + 5; y++) {
+                if (y < 1 || y >= WY - 1) continue;
+                uint8_t b = world[widx(wx, y, wz)];
+                if (is_torch(b) && ns < 2 && (part_rand() & 3) == 0) {
+                    struct particle *p = part_new(PART_SMOKE, (uint16_t)(90 + (part_rand() & 31)));
+                    if (p) {
+                        p->x = (fix)((wx << 16) + 32768 + (int)(part_rand() % 12000) - 6000);
+                        p->y = (fix)(((y + 1) << 16) - 4000);
+                        p->z = (fix)((wz << 16) + 32768 + (int)(part_rand() % 12000) - 6000);
+                        p->vx = (fix)((int)(part_rand() % 16000) - 8000);
+                        p->vy = (fix)((int)(part_rand() % 30000) + 50000);
+                        p->vz = (fix)((int)(part_rand() % 16000) - 8000);
+                        ns++;
+                        if (!log_smoke) { log_smoke = 1; wincraft_log("particles smoke on"); }
+                    }
+                } else if (b == WC_B_LAVA && world[widx(wx, y + 1, wz)] == WC_B_AIR &&
+                           nf < 2 && (part_rand() & 3) == 0) {
+                    struct particle *p = part_new(PART_FIRE, (uint16_t)(40 + (part_rand() & 31)));
+                    if (p) {
+                        p->x = (fix)((wx << 16) + 32768 + (int)(part_rand() % 20000) - 10000);
+                        p->y = (fix)(((y + 1) << 16) + 3000);
+                        p->z = (fix)((wz << 16) + 32768 + (int)(part_rand() % 20000) - 10000);
+                        p->vx = (fix)((int)(part_rand() % 40000) - 20000);
+                        p->vy = (fix)((int)(part_rand() % 50000) + 90000);
+                        p->vz = (fix)((int)(part_rand() % 40000) - 20000);
+                        nf++;
+                        if (!log_fire) { log_fire = 1; wincraft_log("particles fire on"); }
+                    }
+                }
+            }
+        }
+}
+
 static void update_day(int ticks)
 {
     day_time += ticks;
     if (day_time >= DAY_CYCLE) day_time %= DAY_CYCLE;
+    if (weather_auto) {
+        /* one short automatic shower near the end of each day cycle */
+        weather_rain = day_time >= DAY_CYCLE * 9 / 10 && day_time < DAY_CYCLE * 9 / 10 + 2500;
+    }
     compute_sky();
+    if (weather_rain != weather_logged) {
+        weather_logged = weather_rain;
+        wincraft_log(weather_rain ? "weather rain" : "weather clear");
+    }
     if (is_night_now != was_night) {
         was_night = is_night_now;
         wincraft_log(is_night_now ? "night" : "day");
@@ -3578,11 +3851,12 @@ static void start_solo(void)
         serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
         serial_write("\n");
         log_biomes();
-        log_caves_ores();
-        log_trees();
-        log_ravines();
-        log_view("wincraft: view");
-    }
+    log_caves_ores();
+    log_trees();
+    log_ravines();
+    log_structures();
+    log_view("wincraft: view");
+}
     if (!spawn_set) {
         if (spawn_ax < 0) compute_spawn(&spawn_px, &spawn_py, &spawn_pz, &spawn_yaw);
         else {
@@ -3606,6 +3880,9 @@ static void start_solo(void)
     was_night = is_night_now;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
+    for (int i = 0; i < MAX_PARTICLES; i++) parts[i].life = 0;
+    weather_auto = 1;
     spawn_timer = 50;
     view_valid = 0;
     last_frame_tick = timer_ticks();
@@ -3845,6 +4122,7 @@ static void regen_world_seed(uint32_t seed)
     log_caves_ores();
     log_trees();
     log_ravines();
+    log_structures();
     log_view("wincraft: view");
     serial_write("wincraft: world spawn x="); serial_write_int(spawn_px >> 16);
     serial_write(" y="); serial_write_int(spawn_py >> 16);
@@ -3858,6 +4136,8 @@ static void regen_world_seed(uint32_t seed)
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
     for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
+    for (int i = 0; i < MAX_PARTICLES; i++) parts[i].life = 0;
+    weather_auto = 1;
     spawn_timer = 50;
     view_valid = 0;
     compute_target();
@@ -3985,6 +4265,13 @@ static void apply_cheat_line(const char *line)
         render_log();
         view_valid = 0;
         break;
+    case WC_CHEAT_WEATHER:
+        weather_auto = 0;
+        weather_rain = c.a;
+        update_day(0);
+        serial_write("wincraft: cheat weather ");
+        serial_write(c.a ? "rain\n" : "clear\n");
+        break;
     case WC_CHEAT_KILL:
         health = 0; hurt_flash = 0;
         g_state = WC_SC_DEAD; wcui_set_screen(WC_SC_DEAD);
@@ -3992,7 +4279,7 @@ static void apply_cheat_line(const char *line)
         serial_write("wincraft: cheat kill\n");
         break;
     case WC_CHEAT_HELP:
-        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill\n");
+        serial_write("wincraft: cheat help give|time|heal|tp|seed|liquid|god|fly|gamemode|mob|aa|kill|weather\n");
         break;
     default:
         break;
@@ -4680,6 +4967,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         update_player(dt, steps);
         update_mobs(dt);
         update_drops(dt, steps);
+        update_particles(dt, steps);
         wcui_furnace_tick(steps);
         update_biome_hud();
     }

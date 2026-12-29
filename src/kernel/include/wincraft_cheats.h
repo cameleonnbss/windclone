@@ -8,7 +8,8 @@
  *   /fly                         /gamemode creative|survival
  *   /mob <name> [dist]           /kill
  *   /aa auto|fxaa|ssaa|ssaa3     /liquid water|lava col|row <n>
- *   /help                        (springs along a column or row of the window)
+ *   /weather clear|rain          /help
+ *                                (springs along a column or row of the window)
  *
  * No allocation, no libc. SPDX-License-Identifier: MIT
  */
@@ -32,6 +33,7 @@ enum {
     WC_CHEAT_AA,
     WC_CHEAT_KILL,
     WC_CHEAT_LIQUID,
+    WC_CHEAT_WEATHER,
     WC_CHEAT_HELP
 };
 
@@ -285,6 +287,16 @@ static inline int wc_cheat_parse_line(const char *line, struct wc_cheat *out)
         else if (t2[0] == 'r' && t2[1] == 'o' && t2[2] == 'w' && t2[3] == 0) out->c = 0;  /* row z: out->a */
         else return 2;
         if (!wc_cheat_int(t3, &out->a) || out->a < 0 || out->a > 127) return 2;
+        return 0;
+    }
+    if (cmd[0] == 'w' && cmd[1] == 'e' && cmd[2] == 'a' && cmd[3] == 't' &&
+        cmd[4] == 'h' && cmd[5] == 'e' && cmd[6] == 'r' && cmd[7] == 0) {
+        out->kind = WC_CHEAT_WEATHER;
+        if (!wc_cheat_tok(line, &pos, t1, sizeof t1)) return 2;
+        if (t1[0] == 'r' && t1[1] == 'a' && t1[2] == 'i' && t1[3] == 'n' && t1[4] == 0) out->a = 1;
+        else if (t1[0] == 'c' && t1[1] == 'l' && t1[2] == 'e' && t1[3] == 'a' &&
+                 t1[4] == 'r' && t1[5] == 0) out->a = 0;
+        else return 2;
         return 0;
     }
     if (cmd[0] == 'h' && cmd[1] == 'e' && cmd[2] == 'l' && cmd[3] == 'p' && cmd[4] == 0) {
