@@ -1188,10 +1188,22 @@ def run(proc):
     def place_at(rx, spots=2, tries=96, turn=0, verbose=False):
         """place_expect from a fresh aim straight down, raised 19 px to the
         first ring (the ground 0.5 to 1 block ahead): 96 clicks = 6 rings of
-        16 yaws, from that ring out to about 3 blocks around the player."""
-        for k in range(spots):
+        16 yaws, from that ring out to about 3 blocks around the player.
+        The ring around the spawn cell fills up with the blocks placed by the
+        earlier tests (lot 0.1.776: the spruce and acacia doors found no free
+        cell left there), so after the sweeps a last try hops one cell ahead
+        and sweeps from the new cell."""
+        for k in range(spots + 1):
             reaim()
-            if turn or k:
+            if k == spots:
+                m.qmp.key_event("spc", True)
+                m.qmp.key_event("w", True)
+                game_wait(0.15)
+                m.qmp.key_event("w", False)
+                m.qmp.key_event("spc", False)
+                wait_frames(1)
+                reaim()
+            elif turn or k:
                 m.move_rel(turn + k * 137, 0)
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
@@ -1652,7 +1664,10 @@ def run(proc):
         m.move_rel(0, 200)
         time.sleep(0.3)
         m.move_rel(0, -19)
-        second_ok = bool(place_expect(r"creative place \d+ count=%s" % dirt_n, tries=96, sweep=True, rounds=1))
+        # rounds=2: if the ring around the landing spot has no free cell left
+        # (or the rays only meet the dirt just placed), place_expect hops
+        # ahead and sweeps again
+        second_ok = bool(place_expect(r"creative place \d+ count=%s" % dirt_n, tries=96, sweep=True, rounds=2))
         if second_ok:
             print("PASS: a second creative placement still keeps the stack")
         else:

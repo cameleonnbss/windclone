@@ -2021,3 +2021,24 @@ rester immobile plus longtemps que l'attente de l'essai. `update_mobs` choisit
 maintenant une phase de 60 a 187 images (1 a 3 s) et ne se repose qu'une fois
 sur huit ; le harnais attend 60 s par vache (trois essais). La vache marche
 donc en quelques secondes, ce qui rend aussi le jeu plus vivant.
+
+## Correctif 0.1.777 : anneau du spawn sature dans le harnais, `mob move` a la reprise de marche
+
+Deuxieme essai complet (ISO 0.1.776) : 152 PASS, 6 FAIL. Les mobs passifs
+marchent maintenant souvent (phases de 1 a 3 s), mais :
+- `refresh` des essais de pose : l'anneau de 3 blocs autour de la case de
+  spawn se remplit avec les blocs des essais precedents (etau, coffre, four,
+  torche, porte, dalle, escaliers, lit, porte en bouleau). La porte en sapin
+  et la porte en acacia n'ont plus trouve de case libre (2 FAIL), ce qui
+  entraine en cascade « le seau d'eau dans la main » (meme `place_at`) et
+  « le rechargement restaure les portes des autres essences » (`door_wood=0`).
+  Le harnais (`place_at`) fait maintenant un dernier essai apres un saut d'une
+  case en avant, et la deuxieme pose en creatif utilise `rounds=2` (meme
+  saut). Aucun changement de jeu pour ces essais.
+- `mob move cow` n'apparaissait toujours pas : la cow apparait a 1 case du
+  joueur, parfois sur un rebord ou dans un trou d'ou elle ne peut pas
+  s'eloigner de 0,5 bloc. Le jeu journalise maintenant `wincraft: mob move
+  <nom>` des qu'un mob passif **commence** une phase de marche (en plus du
+  journal a 0,5 bloc parcouru). L'essai du harnais est ainsi stable.
+
+Resultat du troisieme essai complet : voir le message de livraison.

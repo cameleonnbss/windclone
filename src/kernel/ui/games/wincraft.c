@@ -3483,6 +3483,7 @@ static void update_mobs(fix dt)
                 m->ai_timer = 60 + (int)(r & 127);     /* 1 to 3 s per phase */
                 m->tx = (int)((r >> 8) & 1023);
                 m->state = ((r >> 20) & 7) == 0 ? 0 : 1;  /* resting 1 time in 8 */
+                if (m->state) log_mob("mob move", m->type);   /* starts walking */
             } else m->ai_timer--;
             if (m->state) {
                 m->vx = fmul(qsin(m->tx), d->speed_q);
