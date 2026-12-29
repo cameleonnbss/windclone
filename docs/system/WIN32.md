@@ -827,3 +827,213 @@ de la trame fautive dans la chaine `.pdata` (le filtre lui-meme n'est pas une
 trame de la pile utilisateur) ; un filtre qui rend `CONTINUE_EXECUTION` sans
 appeler `RtlUnwindEx` reprend le CONTEXT de la faute sans depiler les trames
 intermediaires (pas de `RtlUnwindEx` implicite avant reprise).
+## Lot jeux et compatibilite .exe 0.1.764 : tri, tubes, sections, environnement, DIB
+
+Base initiale `main` 0.1.763 (`7ef3aa6`), rebase/fusion sur `main` 0.1.766 (`45fb311`), version finale 0.1.767. Neuf APIs passent de
+stub a implementation reelle (table `win32_api.h`, ids 464 a 472,
+`WIN32_API_COUNT` 472) et les primitives GDI dessinent maintenant sur la
+surface choisie (fenetre ou DIB en memoire).
+
+### qsort et bsearch reels
+
+- `qsort` (UCRT, id 426) et `bsearch` (id 464) sont executes dans le noyau par
+  une machine a etat `wsort` et un upcall `CB_SORT` : le comparateur du
+  programme est appele en ring 3 pour chaque comparaison, les echanges de
+  `qsort` passent par `u_read`/`u_write` (tri par insertion reel), `bsearch`
+  fait une vraie dichotomie et rend l'adresse de l'element ou 0.
+- Journaux : `ucrt: qsort compare N`, `ucrt: bsearch compare mid N`.
+- Test : `tests/pe/hello_compat.c` trie 9 entiers, cherche 19 (trouve) et 77
+  (absent) ; preuve dans `tools/tests/test-pe.py` section 10.
+
+### CreatePipe, _popen et _pclose reels entre processus
+
+- `CreatePipe` (id 467) alloue un tube anonyme (8 tubes max, tampon de 64 Kio
+  en kmalloc, handles `0x6A000000+`) ; `WriteFile`/`ReadFile`/`CloseHandle`
+  lisent et ecrivent reellement dans les deux sens, avec comptage des
+  references de lecture et d'ecriture.
+- `_popen` (id 465) lance `/bin/sh -c <commande>` comme vrai processus enfant
+  (`proc_spawn_async` + `proc_sched_visit` dans `shell_popen_run`). En mode
+  `r`, la sortie standard de l'enfant est routee par `console_router` vers le
+  tube Win32 (`win32_pipe_feed`) et relue par `_read`/`fread` sur le fd
+  factice `0x4D000000+`. En mode `w`, les octets ecrits dans le tube sont
+  fournis sur l'entree standard de l'enfant au moment de `_pclose`.
+- `_pclose` (id 466) attend la fin de l'enfant, rend son code de sortie et
+  libere le tube. Les ancres ring 3 de `stubs.asm` sont sauvegardees puis
+  restaurees autour du run enfant pour que l'`ExitProcess` du PE parental
+  revienne toujours au shell.
+- Journaux : `win32: CreatePipe read ... write ...`, `shell: popen child pid
+  ... cmd '...'`, `shell: popen child done pid ... exit N`, `ucrt: _popen
+  '...' mode 'r' exit N bytes N`, `ucrt: _pclose '...' mode 'w' exit N`,
+  `ucrt: _pclose exit N`.
+- Test : `echo popen-ro-764` relu dans le PE, `cat > /tmp/compat_popen_w.txt`
+  ecrit par le PE puis relu par `CreateFileA`/`ReadFile`.
+
+### CreateFileMappingA, MapViewOfFile et UnmapViewOfFile (memoire partagee)
+
+- `CreateFileMappingA` (id 468) cree une section nommee (registre `wsecs`,
+  6 sections max, 256 pages max = 1 Mio) avec de vraies frames physiques
+  allouees par `pmm_alloc_frame` et zeroes. Un nom deja present est rouvert
+  (`CreateFileMappingA reopen`) : un second processus relit les memes frames.
+- `MapViewOfFile` (id 469) mappe la section a `0x68000000 + slot*0x200000`
+  (`paging_map_page` en `PTE_WRITE|PTE_USER`), `UnmapViewOfFile` (id 470)
+  demappe la vue. `win32_end` libere les vues, les sections anonymes et les
+  tubes du processus ; les sections nommees restent dans le registre noyau.
+- Limites assumees : `hFile != INVALID_HANDLE_VALUE` (fichier sur disque)
+  refuse avec `ERROR_INVALID_PARAMETER` (87), offset 0 seulement.
+- Journaux : `win32: CreateFileMappingA '<nom>' pages N handle 0x...`,
+  `win32: CreateFileMappingA reopen '<nom>' pages N`,
+  `win32: MapViewOfFile '<nom>' va 0x... pages N`, `win32: UnmapViewOfFile
+  va 0x...`.
+- Test : `HelloCompat.exe writer` ecrit `shared-0.1.764`, puis un second
+  processus `HelloCompat.exe reader` rouvre le meme nom et relit la chaine.
+
+### GetEnvironmentStringsA avec l'environnement reel du processus
+
+- `GetEnvironmentStringsA` (id 471) et `FreeEnvironmentStringsA` (id 472)
+  construisent le bloc `NOM=valeur\0...\0\0` a partir de la table
+  d'environnement de la session du shell (`shell_env_count/at/get` dans
+  `shell.c`), pas des valeurs par defaut. `GetEnvironmentVariableA/W`
+  utilisent aussi cette table en premier, avec repli sur les valeurs par
+  defaut. `set WCENVTEST=compat` au terminal est relu dans le bloc par le PE.
+- Journal : `win32: GetEnvironmentStringsA N entries`.
+
+### _stat64 sur dossiers et fichiers
+
+- `_stat64` (id 289, UCRT) passe par `vfs_stat` : type dossier/fichier,
+  taille reelle, date de modification reelle, mode `0x41ED` (dossier) ou
+  `0x81A4` (fichier), `nlink=1`. Un chemin absent rend -1.
+- Journaux : `ucrt: _stat64 '<chemin>' type dir|file size N` ou `failed`.
+- Test : `/tmp` -> `dir`, `/tmp/compat_stat.txt` de 15 octets -> `file size
+  15`.
+
+### CreateDIBSection et dessin GDI sur la surface
+
+- `CreateDIBSection` stocke l'orientation (`biHeight < 0` = top-down) dans
+  `struct win32_dib` ; `SelectObject` gere desormais pinceaux, stylos et
+  polices sur un memory DC (`struct win32_memdc`), avec conversion COLORREF
+  vers RGB interne.
+- Les primitives GDI passent par une abstraction de surface `struct gdi_t`
+  (`gdi_begin_dc`, `gt_px`, `gt_get`, `gt_fill`, `gt_line`, `gt_rect`,
+  `gt_ellipse`, `gt_text`) : `FillRect`, `TextOutA`, `Rectangle`, `Ellipse`,
+  `Polygon`, `MoveToEx`, `LineTo`, `SetPixel`, `GetPixel`, `DrawTextA`,
+  `FloodFill`, `SetTextColor`, `SetBkColor`, `SetBkMode` dessinent et lisent
+  directement dans les bits du DIB 24/32 bpp selectionne (ou dans le raster
+  de la fenetre). `BitBlt` copie un DIB (top-down ou bottom-up) vers une
+  fenetre ou un autre DIB.
+- Test : DIB 48x32 24 bpp top-down, `FillRect`, `SetPixel`/`GetPixel`,
+  `LineTo`, `Rectangle`, `TextOutA` ; 34 pixels de texte allumes verifies par
+  `GetPixel` (`pe-compat: dib draw lit=34`, `pe-compat: dib surface ok`).
+  La capture de `HelloWin32.exe` (section 9 de `test-pe.py`) couvre le
+  `BitBlt` DIB vers fenetre.
+
+### Fichiers du lot
+
+- `src/kernel/include/win32_api.h`, `src/kernel/include/win32.h`,
+  `src/kernel/include/shell.h`, `src/kernel/include/version.h`,
+  `src/kernel/arch/x86/stubs.asm`, `src/kernel/ui/desktop/shell.c`,
+  `src/kernel/compat/win32/win32.c`,
+  `src/kernel/compat/win32/win32_ucrt.h`, `tests/pe/hello_compat.c`,
+  `Makefile`, `tools/build/mkinitrd.sh`, `tools/tests/test-pe.py`,
+  `docs/system/WIN32.md`, `docs/dev/COORDINATION.md`.
+- Aucun code ni asset externe ajoute : `docs/CREDITS.md` et `NOTICE.md` restent
+  inchanges.
+
+### Verification
+
+- `make -j4` et ISO 0.1.767 ; `tools/tests/test-pe.py` (sections 1 a 10),
+  `freeware-test.py`, `doom-test.py`, `games-test.py`, `games-save-test.py`,
+  `pong-test.py`, `minigzip-test.py` et `test-python.py` verts sur l'ISO
+  finale ; journaux copies dans `captures/lot-0.1.764-*.log`.
+
+
+## Lot 0.1.769 : s'appuyer sur l'existant libre (Wine, ReactOS)
+
+### Étude de Wine et ReactOS
+
+Sources lues (téléchargées pendant l'étude, non copiées dans le dépôt) :
+
+- ReactOS `sdk/lib/rtl/res.c` (LGPL-2.1 ou ultérieure ; auteurs Thomas Sandford,
+  Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner) :
+  parcours de l'arbre de ressources PE (répertoires type → nom → langue,
+  entrées nommées et numérotées, chaînes UTF-16 comparées sans tenir compte de
+  la casse) et calcul des tailles.
+- Wine `dlls/ntdll/resource.c` (LGPL-2.1 ou ultérieure ; mêmes auteurs, d'après
+  le code Win16 de `loader/resource.c`) : mêmes parcours, `FindResourceEx`,
+  tables `RT_STRING` par blocs de 16 chaînes.
+- Wine `dlls/ntdll/loader.c` (LGPL-2.1 ou ultérieure ; Alexandre Julliard,
+  Dmitry Timoshkov) : résolution des exports directs, des ordinaux et des
+  forwarders (`DLL.Fonction`, récursifs).
+
+Le code de WindClone (`pe_find_resource`, `pe_resource_info`, `export_forward`,
+`export_resolve_name`, `export_resolve_ord` dans `src/kernel/fs/binfmt_pe_run.c`,
+et les handlers de `src/kernel/compat/win32/win32.c`) est une réécriture adaptée à
+l'allocateur noyau et au format WindClone, pas une copie littérale. Les
+auteurs et la licence sont crédités dans `docs/CREDITS.md` et
+`CONTRIBUTORS.md`.
+
+### Chargeur PE et WIN32.DLL plus complets
+
+- **Ressources** : section `.rsrc` lue dans l'image mappée ; nouvelles APIs
+  473 à 482 (`FindResourceA/W`, `FindResourceExA/W`, `LoadResource`,
+  `LockResource`, `SizeofResource`, `FreeResource`, `LoadStringA/W`) ; erreurs
+  `ERROR_RESOURCE_TYPE_NOT_FOUND` (1813), `ERROR_RESOURCE_NAME_NOT_FOUND`
+  (1814), `ERROR_RESOURCE_LANG_NOT_FOUND` (1815) ; `LoadString` lit les blocs
+  `RT_STRING` (16 chaînes par bloc, UTF-16).
+- **Forwarders et ordinaux** : `GetProcAddress` et les imports résolvent les
+  exports par nom, par ordinal (base d'ordinaux) et les forwarders
+  (`KERNEL32.Sleep`, avec ou sans `.dll`) ; un export direct reste prioritaire ;
+  les DLL maison de `/apps` sont chargées par `LoadLibraryA/W`.
+- **Sections et TLS** : déjà gérés aux lots précédents (relocations, `.text`
+  RX, `.data` RW+NX, TLS PE et callbacks) ; les nouveaux exemples forcent une
+  section `.reloc` réelle (pointeur absolu en `.data`) pour rester des images
+  PE réalistes. Limites : les forwarders ne ciblent que `WIN32.DLL` et les
+  DLL déjà chargées ; les callbacks TLS des DLL ne sont pas appelés au-delà de
+  ceux du processus ; les DLL système réelles (`kernel32.dll`, etc.) ne sont
+  pas chargées depuis le disque.
+- **Fichiers et console (pour Go 1.20)** : APIs 483 à 490
+  (`CreateWaitableTimerA`, `GetFileAttributesExA/W`, `GetFullPathNameA/W`,
+  `CreateFileW`, `ReadConsoleW`, `GetFileInformationByHandle`) ;
+  `GetConsoleMode` échoue maintenant avec `ERROR_INVALID_HANDLE` (6) pour un
+  fichier, sinon Go prenait un fichier ouvert pour la console et le lisait avec
+  `ReadConsoleW` (programme vide).
+- **Preuve** : `tools/tests/test-pe.py` étapes 11 et 12 :
+  `HelloResource.exe` (RCDATA, type nommé `CUSTOM`, `STRINGTABLE` A/W,
+  erreurs 1813/1814) et `HelloFwd.dll` + `HelloFwd.exe` (`AddN` ordinal 1,
+  `SleepFwd = KERNEL32.Sleep` par nom et par ordinal 2, export absent → NULL).
+  `make test-pe` passe. Le total d'APIs de `win32_api.h` est maintenant 490 (`WIN32_API_COUNT`), 18 APIs ajoutées par ce lot.
+
+### Vrais .exe testés dans ce lot
+
+- **goawk v1.24.0** (Ben Hoyt, MIT, Go 1.20.6, `resources/freeware/goawk.exe`,
+  sha256 `7c8cd8f795ed2d187ae206f4d8b0b93374440344f803e1cfa857d2717c51a29d`) :
+  passe. `perun /apps/goawk.exe -f /apps/goawk-test.awk` (fichier
+  `BEGIN { print 6*7 }`) affiche `42` et sort avec `pe: exit=0`. Source
+  `goawk-v1.24.0-source.tar.gz`, licence `goawk-LICENSE.txt`. Blocages
+  corrigés : `CreateWaitableTimerA`, `GetFileAttributesExW`,
+  `GetFullPathNameW`, `CreateFileW`, `ReadConsoleW`,
+  `GetFileInformationByHandle`, et `GetConsoleMode` honnête.
+- **goawk v1.34.0** (Go 1.24, sha256 `783b2796...`) : échoue. Le runtime Go
+  1.21+ réserve ses index de scavenging puis demande un `VirtualAlloc` de
+  commit à `0x10180000` (ou `0x11ad5000`), hors des arènes de l'allocateur
+  Win32 de WindClone, puis faute noyau. Les versions 1.26.0 (Go 1.21) et
+  1.29.0 (Go 1.23) échouent de même ; v1.24.0 (Go 1.20.6) est la dernière
+  construite avec Go 1.20 et fonctionne.
+- **7z.exe x64** (7-Zip) : échoue au chargement statique (imports
+  `OLEAUT32` ordinaux 2, 4, 6, 7, 9, 10, 149, 40 APIs kernel32 et 15 msvcrt
+  manquantes).
+- **sqlite3.exe x64** : échoue (82 APIs kernel32 manquantes dans l'import
+  statique).
+- **xxhsum.exe** : échoue (18 anciennes fonctions msvcrt manquantes).
+
+### Limites restantes
+
+- Le runtime Go 1.21+ demande des commits `VirtualAlloc` dans une zone que
+  l'allocateur Win32 actuel refuse ; les binaires Go 1.20 restent la cible
+  testée.
+- Les ressources ne sont pas encore exposées à `EnumResourceNames` ni aux
+  DLL autres que l'exe ; seules `WIN32.DLL` et les DLL maison de `/apps` sont
+  chargées, sans forwarders vers une DLL non encore chargée.
+- Les callbacks TLS de DLL, les TLS dynamiques par thread au-delà des slots
+  existants et le chargement de vraies DLL Windows ne sont pas traités.
+- La suite complète des scénarios (hors `make test-pe`) garde le scénario
+  `settings` en échec de timeout (hors périmètre de ce lot).

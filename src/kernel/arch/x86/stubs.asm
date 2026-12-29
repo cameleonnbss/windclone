@@ -387,6 +387,13 @@ syscall_stub:
     iretq
 
 section .data
+global user_kernel_rsp
+global user_kernel_rbp
+global user_saved_rbx
+global user_saved_r12
+global user_saved_r13
+global user_saved_r14
+global user_saved_r15
 user_kernel_rsp: dq 0
 user_kernel_rbp: dq 0
 user_saved_rbx:  dq 0

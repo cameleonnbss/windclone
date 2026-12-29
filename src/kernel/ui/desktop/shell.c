@@ -1349,6 +1349,9 @@ static const char *pipe_in;       /* the bytes a running stage reads as stdin  *
 static uint64_t pipe_in_len;
 static uint64_t pipe_in_pos;
 static int      pipe_in_bound;
+/* Lot jeux/exe 0.1.764 : stdout capture of a _popen child process goes into
+ * the Win32 pipe `popen_sink` (index in win32.c) instead of a shell buffer. */
+static int      popen_sink = -1;
 
 static void pipe_append(const char *s, uint64_t n)
 {
@@ -2519,6 +2522,13 @@ static void console_router(int fd, const char *data, uint64_t len)
             return;
         }
         /* merged: fall through and be handled exactly as stdout would be. */
+    }
+
+    /* _popen (lot 0.1.764): the child process's stdout lands in the Win32
+     * pipe its parent will read through the handle CreatePipe handed out. */
+    if (popen_sink >= 0) {
+        win32_pipe_feed(popen_sink, data, (uint64_t)len);
+        return;
     }
 
     /* A pipeline stage's stdout is kept, not painted: whichever buffer is the
@@ -5036,6 +5046,53 @@ static int env_set(const char *name, int nlen, const char *val)
         env_val[slot][m++] = val[i];
     env_val[slot][m] = '\0';
     return 1;
+}
+
+/* Lot jeux/exe 0.1.764 : expose the shell session's real environment to the
+ * Win32 layer (GetEnvironmentStringsA / GetEnvironmentVariableA). The shell is
+ * the process context a perun program runs in, so its table is that process's
+ * environment: SET variables, PATH and CMDCMDLINE included. */
+int shell_env_count(void)
+{
+    return env_count;
+}
+
+int shell_env_at(int index, char *out, int cap)
+{
+    if (index < 0 || index >= env_count || out == NULL || cap <= 1)
+        return 0;
+    int n = 0;
+    for (const char *p = env_name[index]; *p && n + 2 < cap; p++)
+        out[n++] = *p;
+    if (n + 2 < cap)
+        out[n++] = '=';
+    for (const char *p = env_val[index]; *p && n + 1 < cap; p++)
+        out[n++] = *p;
+    out[n] = '\0';
+    return n;
+}
+
+int shell_env_get(const char *name, char *out, int cap)
+{
+    if (name == NULL || out == NULL || cap <= 0)
+        return -1;
+    char folded[BAT_ENV_NAME];
+    int n = 0;
+    for (; name[n] && n < BAT_ENV_NAME - 1; n++) {
+        char c = name[n];
+        if (c >= 'a' && c <= 'z')
+            c = (char)(c - 'a' + 'A');
+        folded[n] = c;
+    }
+    folded[n] = '\0';
+    const char *v = env_get(folded);
+    if (v == NULL)
+        return -1;
+    int m = 0;
+    for (; v[m] && m < cap - 1; m++)
+        out[m] = v[m];
+    out[m] = '\0';
+    return m;
 }
 
 /* --- SETLOCAL / ENDLOCAL ------------------------------------------------
@@ -16880,4 +16937,81 @@ uint64_t shell_pipe_read(void *dst, uint64_t len)
         out[i] = pipe_in[pipe_in_pos + i];
     pipe_in_pos += len;
     return len;
+}
+
+/* Lot jeux/exe 0.1.764 : run `/bin/sh -c <cmd>` as a real child process for
+ * UCRT _popen. The child gets `in` (when not NULL) as its stdin through the
+ * same pipeline border the shell uses, and its stdout is routed to the Win32
+ * pipe `sink_pipe` (or left on the terminal when sink_pipe < 0). The function
+ * drives the idle scheduler the way a pipeline stage does, waits for the
+ * child, records its exit code and restores every shell input state it
+ * borrowed. Returns 0 when the child ran, -1 when it could not be started. */
+int shell_popen_run(const char *cmd, const char *in, int in_len,
+                    int sink_pipe, int *exit_code)
+{
+    if (exit_code != NULL)
+        *exit_code = -1;
+    if (cmd == NULL || cmd[0] == '\0' || !vfs_exists("/bin/sh"))
+        return -1;
+
+    const char *save_in = pipe_in;
+    uint64_t save_len = pipe_in_len, save_pos = pipe_in_pos;
+    int save_bound = pipe_in_bound, save_sink = popen_sink;
+    int save_capture = pipe_capture;
+
+    /* The scheduler visit uses the single ring-3 return anchor (stubs.asm);
+     * save the PE program's anchor so its eventual ExitProcess returns to the
+     * shell and not into this function's stack frame. */
+    extern uint64_t user_kernel_rsp, user_kernel_rbp, user_saved_rbx;
+    extern uint64_t user_saved_r12, user_saved_r13, user_saved_r14, user_saved_r15;
+    uint64_t a_rsp = user_kernel_rsp, a_rbp = user_kernel_rbp, a_rbx = user_saved_rbx;
+    uint64_t a_r12 = user_saved_r12, a_r13 = user_saved_r13;
+    uint64_t a_r14 = user_saved_r14, a_r15 = user_saved_r15;
+
+    const char *argv[4] = { "sh", "-c", cmd, NULL };
+    int pid = 0;
+
+    pipe_in = in;
+    pipe_in_len = (in != NULL && in_len > 0) ? (uint64_t)in_len : 0;
+    pipe_in_pos = 0;
+    pipe_in_bound = in != NULL ? 1 : 0;
+    pipe_capture = 0;
+    popen_sink = sink_pipe;
+
+    int r = proc_spawn_async("/bin/sh", 3, argv, &pid);
+    if (r == 0) {
+        serial_write("shell: popen child pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" cmd '");
+        serial_write(cmd);
+        serial_write("'\n");
+        int guard = 0;
+        while (proc_pid_live(pid) && guard++ < 4000000)
+            proc_sched_visit();
+        int code = 0;
+        if (proc_exit_status(pid, &code) == 0 && exit_code != NULL)
+            *exit_code = code;
+        serial_write("shell: popen child done pid ");
+        serial_write_dec((uint64_t)pid);
+        serial_write(" exit ");
+        serial_write_signed((exit_code != NULL) ? *exit_code : -1);
+        serial_write("\n");
+        if (proc_pid_live(pid))
+            proc_kill_kernel(pid, "popen timeout");
+    }
+
+    pipe_in = save_in;
+    pipe_in_len = save_len;
+    pipe_in_pos = save_pos;
+    pipe_in_bound = save_bound;
+    pipe_capture = save_capture;
+    popen_sink = save_sink;
+    user_kernel_rsp = a_rsp;
+    user_kernel_rbp = a_rbp;
+    user_saved_rbx = a_rbx;
+    user_saved_r12 = a_r12;
+    user_saved_r13 = a_r13;
+    user_saved_r14 = a_r14;
+    user_saved_r15 = a_r15;
+    return r == 0 ? 0 : -1;
 }

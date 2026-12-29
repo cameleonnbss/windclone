@@ -105,5 +105,22 @@ uint64_t pe_load_dll(const char *path, uint64_t *entry_out,
 uint64_t pe_get_proc(uint64_t module, const char *name, unsigned ordinal);
 int pe_find_dll(uint64_t module, uint64_t *entry_out);
 int pe_forget_dll(uint64_t module);
+int pe_find_resource(uint64_t module, uint32_t type_id, const uint16_t *type_str,
+                     uint32_t name_id, const uint16_t *name_str, uint32_t lang,
+                     uint64_t *hrsrc_out, uint64_t *data_out, uint32_t *size_out);
+int pe_resource_info(uint64_t module, uint64_t hrsrc, uint64_t *data_out,
+                     uint32_t *size_out);
+
+/* --- lot jeux/exe 0.1.764 : tubes Win32 et _popen ----------------------- */
+/* A Win32 pipe end is exposed as a fake VFS fd in this range so a UCRT FILE*
+ * opened with _popen can read/write through the same stream functions. */
+#define WIN32_PIPE_FD_BASE     0x4D000000
+#define WIN32_PIPE_HANDLE_BASE 0x6A000000
+int64_t win32_pipe_fd_read(int fd, void *dst, uint64_t len);
+int64_t win32_pipe_fd_write(int fd, const void *src, uint64_t len);
+int     win32_pipe_fd_close(int fd);
+/* Console output of a child process spawned by _popen goes to the pipe `id`
+ * through this hook (win32.c); shell.c calls it from console_router. */
+void    win32_pipe_feed(int id, const char *data, uint64_t len);
 
 #endif

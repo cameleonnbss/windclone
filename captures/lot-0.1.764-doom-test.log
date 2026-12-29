@@ -1,0 +1,17 @@
+PASS: DOOM opens from the desktop icon
+PASS: the engine starts and loads the Freedoom IWAD
+PASS: the game loop draws frames
+PASS: New Game / E1M1 starts a real game (GS_LEVEL)
+PASS: walking forward changes the view (211520 pixels differ)
+PASS: the up arrow reaches the engine (KEY_UPARROW)
+PASS: the right arrow reaches the engine (KEY_RIGHTARROW)
+PASS: Ctrl fire reaches the engine (KEY_FIRE)
+PASS: Space use reaches the engine (KEY_USE)
+PASS: Alt+F4 closes DOOM while the mouse is captured
+PASS: closing releases the mouse capture
+PASS: the window manager sees the window closed
+PASS: DOOM launches from the Start-menu search
+PASS: the second session starts
+PASS: Alt+F4 closes the second window
+DOOM TEST OK
+exit=0

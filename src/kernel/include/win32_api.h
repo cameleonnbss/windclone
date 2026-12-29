@@ -539,6 +539,37 @@
 #define WIN32_API_DInputDevice_GetDeviceInfo  462 /* dinput8 */
 #define WIN32_API_DInputDevice_GetObjectInfo  463 /* dinput8 */
 
-#define WIN32_API_COUNT 463
+/* --- lot jeux/exe 0.1.764 : stubs restants (tri, tubes, IPC, GDI) ---- */
+#define WIN32_API_bsearch                  464 /* ucrt */
+#define WIN32_API__popen                   465 /* ucrt */
+#define WIN32_API__pclose                  466 /* ucrt */
+#define WIN32_API_CreatePipe               467 /* kernel32 */
+#define WIN32_API_CreateFileMappingA       468 /* kernel32 */
+#define WIN32_API_MapViewOfFile            469 /* kernel32 */
+#define WIN32_API_UnmapViewOfFile          470 /* kernel32 */
+#define WIN32_API_GetEnvironmentStringsA   471 /* kernel32 */
+#define WIN32_API_FreeEnvironmentStringsA  472 /* kernel32 */
+
+/* --- lot 0.1.769 : ressources PE, forwarders, Go 1.20 ---------------- */
+#define WIN32_API_FindResourceA            473 /* kernel32 */
+#define WIN32_API_FindResourceW            474 /* kernel32 */
+#define WIN32_API_FindResourceExA          475 /* kernel32 */
+#define WIN32_API_FindResourceExW          476 /* kernel32 */
+#define WIN32_API_LoadResource             477 /* kernel32 */
+#define WIN32_API_LockResource             478 /* kernel32 */
+#define WIN32_API_SizeofResource           479 /* kernel32 */
+#define WIN32_API_FreeResource             480 /* kernel32 */
+#define WIN32_API_LoadStringA              481 /* kernel32 */
+#define WIN32_API_LoadStringW              482 /* kernel32 */
+#define WIN32_API_CreateWaitableTimerA     483 /* kernel32 */
+#define WIN32_API_GetFileAttributesExW     484 /* kernel32 */
+#define WIN32_API_GetFileAttributesExA     485 /* kernel32 */
+#define WIN32_API_GetFullPathNameW         486 /* kernel32 */
+#define WIN32_API_GetFullPathNameA         487 /* kernel32 */
+#define WIN32_API_CreateFileW              488 /* kernel32 */
+#define WIN32_API_ReadConsoleW             489 /* kernel32 */
+#define WIN32_API_GetFileInformationByHandle 490 /* kernel32 */
+
+#define WIN32_API_COUNT 490
 
 #endif

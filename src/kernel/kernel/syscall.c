@@ -414,8 +414,11 @@ static int64_t sys_write(struct syscall_frame *f, uint64_t fd, uint64_t buf,
         if (!copy_from_user_buf(sys_bounce, buf, len))
             return WC_EFAULT;
         int64_t n = pipe_try_write(pf->arg, sys_bounce, len);
-        if (n > 0)
+        if (n > 0) {
+            if (pipe_named(pf->arg))
+                proc_pipe_wake(pf->arg, 0);    /* FIFO: wake a waiting reader */
             proc_poll_notify();
+        }
         if (n == WC_EAGAIN && f != NULL && proc_scheduler_active() &&
             proc_current_proc() != NULL) {
             proc_pipe_block(f, 1, pf->arg, (int)fd, buf, len);
@@ -482,8 +485,11 @@ static int64_t sys_read(struct syscall_frame *f, uint64_t fd, uint64_t buf,
             }
             return WC_EAGAIN;
         }
-        if (n > 0)
+        if (n > 0) {
+            if (pipe_named(pf->arg))
+                proc_pipe_wake(pf->arg, 1);    /* FIFO: wake a writer for room */
             proc_poll_notify();
+        }
         if (n > 0 && !copy_to_user_buf(buf, sys_bounce, (uint64_t)n))
             return WC_EFAULT;
         return n;
@@ -519,6 +525,26 @@ static int64_t sys_open_common(uint64_t upath, uint64_t flags, int has_flags)
         return n;
     struct wc_stat pre;
     int existed = (vfs_lstat(path, &pre) == 0);
+    if (existed && pre.type == WC_ENTRY_FIFO) {
+        int64_t id = vfs_fifo_id(path);
+        if (id < 0) {
+            int nid = pipe_alloc();
+            if (nid < 0)
+                return nid;
+            pipe_mark_named(nid);
+            if (vfs_fifo_set_id(path, nid) < 0) {
+                pipe_destroy(nid);
+                return WC_ENOENT;
+            }
+            id = nid;
+        }
+        int acc = (int)(masked & WC_O_ACCMODE);
+        int kind = (acc == (int)WC_O_WRONLY || acc == 2) ? PFD_PIPE_W : PFD_PIPE_R;
+        int fd = fds_alloc(cur->fds, kind, (int)id, (int)masked);
+        if (fd < 0)
+            return fd;
+        return fd;
+    }
     int64_t vfd = vfs_open_flags(path, masked);
     if (vfd < 0)
         return vfd;
@@ -1475,7 +1501,13 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
             f->rax = (uint64_t)(int64_t)WC_EFAULT;
             return;
         }
-        f->rax = (uint64_t)pipe_try_write(id, sys_bounce, len);
+        int64_t wn = pipe_try_write(id, sys_bounce, len);
+        if (wn > 0) {
+            if (pipe_named(id))
+                proc_pipe_wake(id, 0);
+            proc_poll_notify();
+        }
+        f->rax = (uint64_t)wn;
         return;
     }
 
@@ -1492,8 +1524,11 @@ void unix_pipe_resume(struct proc *q, struct syscall_frame *f)
     int64_t n = pipe_try_read(id, sys_bounce, len);
     if (n > 0 && !copy_to_user_buf(ubuf, sys_bounce, (uint64_t)n))
         n = WC_EFAULT;
-    if (n > 0)
+    if (n > 0) {
+        if (pipe_named(id))
+            proc_pipe_wake(id, 1);
         proc_poll_notify();
+    }
     f->rax = (uint64_t)n;
 }
 
@@ -2823,6 +2858,20 @@ void syscall_handler(struct syscall_frame *f)
         er = copy_user_path_resolved(f->rsi, newpath, sizeof newpath);
         if (er < 0) { f->rax = (uint64_t)er; break; }
         f->rax = (uint64_t)vfs_link(oldpath, newpath);
+        break;
+    }
+
+    case SYS_MKFIFO: {
+        char path[USER_PATH_MAX];
+        int64_t er = copy_user_path_resolved(f->rdi, path, sizeof path);
+        if (er < 0) { f->rax = (uint64_t)er; break; }
+        er = vfs_mkfifo(path);
+        if (er == 0) {
+            struct proc *cur = proc_current_proc();
+            uint32_t um = cur != NULL ? (cur->umask & 0777u) : 022u;
+            (void)vfs_chmod(path, 0666u & ~um);
+        }
+        f->rax = (uint64_t)er;
         break;
     }
 

@@ -201,6 +201,16 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-jq-04.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-jq4-fail.png")
+
+    time.sleep(0.8)
+    # --- goawk : vrai binaire Go, interpreteur AWK (MIT) --------------------
+    mark = len(log_text())
+    mon.type_text("perun /apps/goawk.exe -f /apps/goawk-test.awk\n")
+    if check(r"(?m)^42\r?$", "goawk.exe BEGIN{print 6*7} affiche 42", 40, mark):
+        check(r"pe: exit=0", "goawk.exe sort avec le code 0", 10, mark)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-goawk-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-goawk-fail.png")
     mon.close()
 
 

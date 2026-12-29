@@ -335,6 +335,7 @@
 #define SYS_READLINKAT 128 /* (dirfd, path, buf, len) -> target length/-err  */
 #define SYS_MKDIRAT    129 /* (dirfd, path, mode) -> 0 or -err               */
 #define SYS_UNLINKAT   130 /* (dirfd, path, flags) -> 0 or -err              */
+#define SYS_MKFIFO     132 /* (path) -> 0 or -err; create a named pipe        */
 #define SYS_FSTATFS    131 /* (fd, struct wc_statfs *out) -> 0 or -err       */
 #define WC_WNOHANG     1    /* waitpid: return 0 at once if still running     */
 
@@ -446,6 +447,7 @@ struct wc_timespec {
 #define WC_S_IFREG 0100000u
 #define WC_S_IFLNK 0120000u
 #define WC_S_IFCHR 0020000u
+#define WC_S_IFIFO 0010000u
 
 struct wc_stat {
     uint64_t size;
@@ -635,6 +637,8 @@ struct wc_dirent {
 #define WC_ENTRY_DIR 1
 #define WC_ENTRY_HIDDEN 2
 #define WC_ENTRY_LINK 4
+#define WC_ENTRY_FIFO 8
+#define WC_ENTRY_FIFO 8
 
 /* --- the three standard descriptors ----------------------------------- */
 #define STDIN_FILENO   0

@@ -376,6 +376,296 @@ static int pkg_cmd_add(int argc, char **argv)
     return rc;
 }
 
+/* --- upgrade support (0.1.764): local repo scan + dependency-aware upgrade. */
+static void up_copy(char *dst, int cap, const char *src)
+{
+    int i = 0;
+    if (cap <= 0) return;
+    while (src[i] != '\0' && i < cap - 1) { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+struct up_cand {
+    char name[WCPKG_NAME_MAX];
+    char version[WCPKG_VER_MAX];
+    char path[200];
+};
+static struct up_cand up_cands[32];
+static int up_ncands;
+
+/* Numeric dotted version compare (1.10.0 > 1.2.0); a non-numeric suffix is
+ * compared bytewise so 2.0.0-rc1 still orders below 2.0.0. */
+static int up_vercmp(const char *a, const char *b)
+{
+    while (*a != '\0' || *b != '\0') {
+        if (*a >= '0' && *a <= '9' && *b >= '0' && *b <= '9') {
+            long x = 0, y = 0;
+            while (*a >= '0' && *a <= '9') { x = x * 10 + (*a - '0'); a++; }
+            while (*b >= '0' && *b <= '9') { y = y * 10 + (*b - '0'); b++; }
+            if (x < y) return -1;
+            if (x > y) return 1;
+            continue;
+        }
+        if (*a != *b)
+            return (unsigned char)*a < (unsigned char)*b ? -1 : 1;
+        if (*a != '\0') a++;
+        if (*b != '\0') b++;
+    }
+    return 0;
+}
+
+static int up_ends_wcpkg(const char *s)
+{
+    const char *ext = ".wcpkg";
+    long l = (long)wc_strlen(s);
+    if (l < 6) return 0;
+    for (int i = 0; i < 6; i++)
+        if (s[l - 6 + i] != ext[i]) return 0;
+    return 1;
+}
+
+/* Scan every .wcpkg file in /var/lib/pkg/repo and keep the highest version of
+ * each package name. The legacy index/hello/demo payloads are skipped. */
+static void up_scan_repo(void)
+{
+    up_ncands = 0;
+    for (unsigned long i = 0; ; i++) {
+        struct wc_dirent de;
+        if (wc_readdir(PKG_REPO_DIR, i, &de) != 0)
+            break;
+        if (de.flags & WC_ENTRY_DIR)
+            continue;
+        char fname[WC_NAME_MAX + 1];
+        unsigned long fl = wc_strnlen(de.name, sizeof de.name);
+        if (fl >= sizeof fname) fl = sizeof fname - 1;
+        for (unsigned long k = 0; k < fl; k++) fname[k] = de.name[k];
+        fname[fl] = '\0';
+        if (!up_ends_wcpkg(fname))
+            continue;
+        char path[200];
+        ut_join(path, sizeof path, PKG_REPO_DIR, fname);
+        long n = ut_read_file(path, pkg_fbuf, PKG_BUF_MAX - 1);
+        if (n < 0 || n >= PKG_BUF_MAX - 1)
+            continue;
+        pkg_fbuf[n] = '\0';
+        char why[160];
+        struct wcpkg_pkg pkg;
+        if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0)
+            continue;
+        int found = -1;
+        for (int k = 0; k < up_ncands; k++)
+            if (wc_streq(up_cands[k].name, pkg.name)) { found = k; break; }
+        if (found < 0) {
+            if (up_ncands >= (int)(sizeof up_cands / sizeof up_cands[0]))
+                continue;
+            found = up_ncands++;
+            wcpkg_copy(up_cands[found].name, sizeof up_cands[found].name,
+                       pkg.name, wcpkg_strlen(pkg.name));
+            wcpkg_copy(up_cands[found].version, sizeof up_cands[found].version,
+                       pkg.version, wcpkg_strlen(pkg.version));
+            wcpkg_copy(up_cands[found].path, sizeof up_cands[found].path,
+                       path, wcpkg_strlen(path));
+        } else if (up_vercmp(pkg.version, up_cands[found].version) > 0) {
+            wcpkg_copy(up_cands[found].version, sizeof up_cands[found].version,
+                       pkg.version, wcpkg_strlen(pkg.version));
+            wcpkg_copy(up_cands[found].path, sizeof up_cands[found].path,
+                       path, wcpkg_strlen(path));
+        }
+    }
+}
+
+static int up_cand_for(const char *name, char *path, int pcap,
+                       char *ver, int vcap)
+{
+    for (int k = 0; k < up_ncands; k++) {
+        if (!wc_streq(up_cands[k].name, name))
+            continue;
+        up_copy(path, pcap, up_cands[k].path);
+        up_copy(ver, vcap, up_cands[k].version);
+        return 1;
+    }
+    return 0;
+}
+
+/* Upgrade one installed package from `path`, upgrading (or installing) its
+ * dependencies first. Prints one `pkg: upgraded OLD -> NEW` line per real
+ * upgrade and sets *did when at least one package changed. */
+static int pkg_upgrade_one(const char *path, struct wcpkg_db *db, int depth,
+                           char stack[][WCPKG_NAME_MAX], int nstack, int *did)
+{
+    if (depth > 8) {
+        ut_err2("pkg: dependency too deep: ", path);
+        return 1;
+    }
+    long n = ut_read_file(path, pkg_fbuf, PKG_BUF_MAX - 1);
+    if (n < 0) {
+        ut_err2("pkg: cannot open ", path);
+        return 1;
+    }
+    if (n >= PKG_BUF_MAX - 1) {
+        ut_err2("pkg: package too large: ", path);
+        return 1;
+    }
+    pkg_fbuf[n] = '\0';
+    char why[160];
+    struct wcpkg_pkg pkg;
+    if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0) {
+        ut_err("pkg: invalid package: ");
+        ut_err(why);
+        ut_err("\n");
+        return 1;
+    }
+    for (int k = 0; k < nstack; k++) {
+        if (wc_streq(stack[k], pkg.name)) {
+            ut_err2("pkg: dependency cycle at ", pkg.name);
+            return 1;
+        }
+    }
+    int old = wcpkg_db_find(db, pkg.name);
+    if (old >= 0 && up_vercmp(db->rec[old].version, pkg.version) >= 0)
+        return 0;                       /* already at this version or newer */
+    char oldver[WCPKG_VER_MAX];
+    if (old >= 0)
+        up_copy(oldver, (int)sizeof oldver, db->rec[old].version);
+    else
+        oldver[0] = '\0';
+    if (old < 0) {
+        /* The target itself is not installed yet (upgrade called for a
+         * dependency): install it through the normal path. */
+        return pkg_install_one(path, db, depth, stack, nstack);
+    }
+    for (int d = 0; d < pkg.ndeps; d++) {
+        const char *dep = pkg.deps[d];
+        char nextstack[9][WCPKG_NAME_MAX];
+        if (nstack >= 8) {
+            ut_err2("pkg: dependency too deep: ", pkg.name);
+            return 1;
+        }
+        for (int k = 0; k < nstack; k++)
+            for (int c = 0; c < WCPKG_NAME_MAX; c++)
+                nextstack[k][c] = stack[k][c];
+        for (int c = 0; c < WCPKG_NAME_MAX; c++)
+            nextstack[nstack][c] = pkg.name[c];
+        char dpath[200], dver[WCPKG_VER_MAX];
+        int di = wcpkg_db_find(db, dep);
+        if (di < 0) {
+            if (up_cand_for(dep, dpath, (int)sizeof dpath, dver, (int)sizeof dver)) {
+                if (pkg_install_one(dpath, db, depth + 1, nextstack, nstack + 1) != 0)
+                    return 1;
+            } else {
+                if (!pkg_dep_path(path, dep, dpath, (int)sizeof dpath)) {
+                    ut_err2("pkg: missing dependency: ", dep);
+                    return 1;
+                }
+                if (pkg_install_one(dpath, db, depth + 1, nextstack, nstack + 1) != 0)
+                    return 1;
+            }
+        } else if (up_cand_for(dep, dpath, (int)sizeof dpath, dver, (int)sizeof dver) &&
+                   up_vercmp(dver, db->rec[di].version) > 0) {
+            if (pkg_upgrade_one(dpath, db, depth + 1, nextstack, nstack + 1, did) != 0)
+                return 1;
+        }
+    }
+    /* Dependencies may have reused pkg_fbuf and changed db: reload this file. */
+    n = ut_read_file(path, pkg_fbuf, PKG_BUF_MAX - 1);
+    if (n < 0) {
+        ut_err2("pkg: cannot open ", path);
+        return 1;
+    }
+    pkg_fbuf[n] = '\0';
+    if (wcpkg_pkg_parse(pkg_fbuf, (size_t)n, &pkg, why, sizeof why) != 0) {
+        ut_err("pkg: invalid package: ");
+        ut_err(why);
+        ut_err("\n");
+        return 1;
+    }
+    old = wcpkg_db_find(db, pkg.name);
+    if (old >= 0) {
+        for (int f = 0; f < db->rec[old].nfiles; f++)
+            (void)wcpkg_vfs_remove(0, db->rec[old].files[f]);
+    }
+    struct wcpkg_target t;
+    wcpkg_vfs_target(&t);
+    if (wcpkg_pkg_install_buf(&pkg, pkg_fbuf, (size_t)n, (uint8_t *)pkg_sbuf,
+                              sizeof pkg_sbuf, &t, why, sizeof why) != 0) {
+        ut_err2("pkg: install failed: ", why);
+        return 1;
+    }
+    if (wcpkg_db_set(db, pkg.name, pkg.version, &pkg) != 0) {
+        ut_err("pkg: cannot update installed database");
+        return 1;
+    }
+    (void)ut_mkdir_p("/var/lib/pkg");
+    if (wcpkg_db_save(PKG_DB, db) != 0) {
+        ut_err("pkg: cannot save installed database");
+        return 1;
+    }
+    wc_disk_sync();
+    pkg_say("pkg: upgraded ");
+    pkg_say(pkg.name);
+    pkg_say(" ");
+    pkg_say(oldver);
+    pkg_say(" -> ");
+    pkg_say(pkg.version);
+    pkg_say("\n");
+    *did = 1;
+    return 0;
+}
+
+static int pkg_cmd_upgrade(int argc, char **argv)
+{
+    static struct wcpkg_db db;
+    wcpkg_db_load(PKG_DB, &db);
+    up_scan_repo();
+    int rc = 0, did = 0;
+    if (argc >= 3) {
+        for (int a = 2; a < argc; a++) {
+            const char *name = argv[a];
+            int idx = wcpkg_db_find(&db, name);
+            if (idx < 0) {
+                ut_err2("pkg: package not installed: ", name);
+                rc = 1;
+                continue;
+            }
+            char path[200], ver[WCPKG_VER_MAX];
+            if (!up_cand_for(name, path, (int)sizeof path, ver, (int)sizeof ver)) {
+                ut_err2("pkg: package not found: ", name);
+                rc = 1;
+                continue;
+            }
+            if (up_vercmp(ver, db.rec[idx].version) <= 0) {
+                pkg_say("pkg: ");
+                pkg_say(name);
+                pkg_say(" is up to date\n");
+                continue;
+            }
+            char stack[9][WCPKG_NAME_MAX];
+            if (pkg_upgrade_one(path, &db, 0, stack, 0, &did) != 0)
+                rc = 1;
+        }
+        return rc;
+    }
+    /* No name: upgrade every installed package that has a newer candidate. */
+    for (int i = 0; i < db.count; i++) {
+        char name[WCPKG_NAME_MAX];
+        up_copy(name, (int)sizeof name, db.rec[i].name);
+        int idx = wcpkg_db_find(&db, name);
+        if (idx < 0)
+            continue;
+        char path[200], ver[WCPKG_VER_MAX];
+        if (!up_cand_for(name, path, (int)sizeof path, ver, (int)sizeof ver))
+            continue;
+        if (up_vercmp(ver, db.rec[idx].version) <= 0)
+            continue;
+        char stack[9][WCPKG_NAME_MAX];
+        if (pkg_upgrade_one(path, &db, 0, stack, 0, &did) != 0)
+            rc = 1;
+    }
+    if (rc == 0 && !did)
+        pkg_say("pkg: no packages to upgrade\n");
+    return rc;
+}
+
 static int pkg_cmd_remove(const char *name)
 {
     static struct wcpkg_db db;
@@ -590,11 +880,14 @@ void _start(int argc, char **argv)
             pkg_print_db(0);
             wc_exit(0);
         }
+        if (wc_streq(cmd, "upgrade")) {
+            wc_exit(pkg_cmd_upgrade(argc, argv));
+        }
         if (wc_streq(cmd, "remove")) {
             if (argc < 3) { wc_write(STDOUT_FILENO, "usage: pkg remove NAME\n", wc_strlen("usage: pkg remove NAME\n")); wc_exit(2); }
             wc_exit(pkg_cmd_remove(argv[2]));
         }
-        wc_write(STDOUT_FILENO, "usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME]\n", wc_strlen("usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME]\n"));
+        wc_write(STDOUT_FILENO, "usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME|upgrade [NAME...]]\n", wc_strlen("usage: pkg [add FILE.wcpkg...|list [--installed]|search WORD|installed|install NAME|remove NAME|upgrade [NAME...]]\n"));
         wc_exit(2);
     }
 
