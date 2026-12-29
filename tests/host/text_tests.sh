@@ -750,5 +750,26 @@ printf 'one\ntwo\n' > "$TMP/v1"
 vi_run "$TMP/v1" '\026'
 check_has vi_block_status "$vi_out" "VISUAL BLOCK"
 
+# ---- vi 0.1.744: arrows in macros, nested @, block p/I/A ----
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'qa\033[BA!\033q@a:wq\n'
+vi_file "$TMP/v1" "one,two!,three!," vi_macro_arrow
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" 'qaA!\033jqqb@aq@b:wq\n'
+vi_file "$TMP/v1" "one!,two!,three!," vi_macro_nested
+
+printf 'one\ntwo\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026jlIX\033:wq\n'
+vi_file "$TMP/v1" "Xone,Xtwo," vi_block_insert
+
+printf 'one\ntwo\nthree\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026lljjAZ\033:wq\n'
+vi_file "$TMP/v1" "oneZ,twoZ,thrZee," vi_block_append
+
+printf 'abc\ndef\nghi\njkl\n' > "$TMP/v1"
+vi_run "$TMP/v1" '\026jlyjj\026jlp:wq\n'
+vi_file "$TMP/v1" "abc,def,abi,del," vi_block_paste
+
 echo "text host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

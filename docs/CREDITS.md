@@ -946,6 +946,13 @@ session (uid/gid 1000), plus a root. Le scenario `fileown` de
 `tools/qemu/qemu-desktop.py` et son lanceur `tests/fileown-e2e.py` sont
 ajoutes pour ce depot (MIT).
 
+## Base Unix : vi macros avec fleches, @ imbrique et bloc p/I/A (0.1.744)
+
+Aucun code tiers nouveau. `src/user/vi.c` (pile de macros a 8 niveaux,
+encodage des touches speciales dans le flux de macro, `p`/`I`/`A` en mode
+visuel par blocs) et les cas ajoutes a `tests/host/text_tests.sh` sont
+evolues pour ce depot (MIT).
+
 ## Lot navigateur fidelite de rendu 0.1.742
 
 - **Silkscreen** (Jason Kottke, <https://kottke.org/plus/type/silkscreen/>),

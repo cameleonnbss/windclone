@@ -27,8 +27,10 @@
  * highlight (the host tests use it).
  *
  * Limits: buffer up to 256 KiB; 8 undo levels; 26 named registers of
- * VI_REG_MAX bytes plus the unnamed register; visual mode is character- or
- * linewise (no block mode); no block operations, no macros, no :set.
+ * VI_REG_MAX bytes plus the unnamed register; block visual supports
+ * d/x/y/c/p/I/A but not o (corners) or text drawn outside the block; macros
+ * nest up to 8 levels and keep arrows/Home/End/PgUp/PgDn as keys; :set has
+ * number and ignorecase only.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -88,8 +90,17 @@ static int opt_number, opt_ignorecase;
 
 static int macro_rec;             /* 0 none, 1..26 = recording into a..z */
 static int macro_last;            /* last @ register, 1..26, 0 = none */
-static unsigned char play_buf[VI_REG_MAX];
-static int play_len, play_pos, macro_playing;
+#define VI_MACRO_DEPTH 8
+struct macro_frame {
+    unsigned char buf[VI_REG_MAX];
+    int len, pos;
+};
+static struct macro_frame macro_frames[VI_MACRO_DEPTH];
+static int macro_depth;           /* 0 not playing; >0 frames on the stack */
+
+/* Block insert/append (I/A in visual block) state. */
+static int blk_ins_active;
+static int blk_ins_l1, blk_ins_l2, blk_ins_col, blk_ins_n;
 
 static char pending_cmd;
 
@@ -807,6 +818,87 @@ static void vi_block_yank(void)
     vismode = 0;
     vi_clamp_cursor();
     vi_msg("yanked block", NULL, NULL);
+}
+
+/* Paste the register as a rectangle over the selected block: the block is
+ * removed and each register line is inserted at the block's left column,
+ * starting on the block's first row. Missing rows are created. */
+static void vi_block_paste(void)
+{
+    int r = vi_take_reg();
+    reg_append = 0;
+    struct vreg *v = &regs[r < 0 ? 0 : r];
+    if (!v->valid || v->len <= 0) {
+        vismode = 0;
+        vi_msg("E: register is empty", NULL, NULL);
+        return;
+    }
+    vi_block_bounds();
+    int l1 = blk_l1, l2 = blk_l2, c1 = blk_c1, c2 = blk_c2;
+    char data[VI_REG_MAX];
+    int rn = v->len;
+    if (rn > (int)sizeof data)
+        rn = (int)sizeof data;
+    vi_copy(data, v->data, rn);
+    vi_snapshot();
+    for (int li = l2; li >= l1; li--) {
+        int ls = vi_line_start_n(li);
+        int le = vi_line_end(ls);
+        int len = le - ls;
+        int a = c1 > len ? len : c1;
+        int b = c2 + 1;
+        if (b > len)
+            b = len;
+        if (a < b)
+            vi_delete_at(ls + a, ls + b);
+    }
+    int li = l1;
+    int p = 0;
+    while (p <= rn && li - l1 <= VI_REG_MAX) {
+        int e = p;
+        while (e < rn && data[e] != '\n')
+            e++;
+        int seg = e - p;
+        if (li >= vi_line_count()) {
+            if (dlen > 0 && doc[dlen - 1] != '\n')
+                vi_insert_at(dlen, "\n", 1);
+        }
+        int ls = vi_line_start_n(li);
+        int le = vi_line_end(ls);
+        int len = le - ls;
+        int at = c1 > len ? len : c1;
+        if (seg > 0)
+            vi_insert_at(ls + at, data + p, seg);
+        li++;
+        if (e >= rn)
+            break;
+        p = e + 1;
+    }
+    int ls = vi_line_start_n(l1);
+    int le = vi_line_end(ls);
+    dpos = ls + (c1 > le - ls ? le - ls : c1);
+    dirty = 1;
+    vismode = 0;
+    vi_clamp_cursor();
+}
+
+/* I (append=0) inserts at the block's left column on every selected row;
+ * A (append=1) inserts just after the block's right column. Typed text is
+ * applied to all rows live and ESC ends the insert. */
+static void vi_block_insert_begin(int append)
+{
+    vi_block_bounds();
+    vi_snapshot();
+    blk_ins_active = 1;
+    blk_ins_l1 = blk_l1;
+    blk_ins_l2 = blk_l2;
+    blk_ins_col = append ? blk_c2 + 1 : blk_c1;
+    blk_ins_n = 0;
+    int ls = vi_line_start_n(blk_ins_l1);
+    int le = vi_line_end(ls);
+    dpos = ls + (blk_ins_col > le - ls ? le - ls : blk_ins_col);
+    vismode = 0;
+    mode_ins = 1;
 }
 
 /* --- editing commands -------------------------------------------------- */
@@ -1745,6 +1837,12 @@ static void vi_visual_key(int c)
             vi_block_yank();
         else if (c == 'c')
             vi_block_delete(1);
+        else if (c == 'p' || c == 'P')
+            vi_block_paste();
+        else if (c == 'I')
+            vi_block_insert_begin(0);
+        else if (c == 'A')
+            vi_block_insert_begin(1);
         return;
     }
     if (c == 'd' || c == 'x')
@@ -1833,19 +1931,20 @@ static void vi_cmd_key(int c)
                 r = c - 'a' + 1;
                 macro_last = r;
             }
-            if (macro_playing) {
-                vi_msg("E: nested macro ignored", NULL, NULL);
-            } else if (r <= 0 || !regs[r].valid || regs[r].len <= 0) {
+            if (r <= 0 || !regs[r].valid || regs[r].len <= 0) {
                 vi_msg("E: macro is empty", NULL, NULL);
+            } else if (macro_depth >= VI_MACRO_DEPTH) {
+                vi_msg("E: macro nesting too deep", NULL, NULL);
             } else {
+                struct macro_frame *f = &macro_frames[macro_depth];
                 int n = regs[r].len;
-                if (n > (int)sizeof play_buf)
-                    n = (int)sizeof play_buf;
+                if (n > VI_REG_MAX)
+                    n = VI_REG_MAX;
                 for (int i = 0; i < n; i++)
-                    play_buf[i] = (unsigned char)regs[r].data[i];
-                play_len = n;
-                play_pos = 0;
-                macro_playing = 1;
+                    f->buf[i] = (unsigned char)regs[r].data[i];
+                f->len = n;
+                f->pos = 0;
+                macro_depth++;
             }
             vi_reg_clear();
             return;
@@ -2030,6 +2129,58 @@ static void vi_cmd_key(int c)
 
 static void vi_insert_key(int c)
 {
+    if (blk_ins_active) {
+        if (c == TUI_ESC || c == 3) {
+            blk_ins_active = 0;
+            mode_ins = 0;
+            vi_clamp_cursor();
+            return;
+        }
+        if (c == TUI_BS || c == 8) {
+            if (blk_ins_n > 0) {
+                for (int li = blk_ins_l2; li >= blk_ins_l1; li--) {
+                    int ls = vi_line_start_n(li);
+                    int le = vi_line_end(ls);
+                    int at = blk_ins_col + blk_ins_n - 1;
+                    if (at >= le - ls)
+                        at = le - ls - 1;
+                    if (at >= 0)
+                        vi_delete_at(ls + at, ls + at + 1);
+                }
+                blk_ins_n--;
+                dirty = 1;
+                int ls = vi_line_start_n(blk_ins_l1);
+                int le = vi_line_end(ls);
+                int at = blk_ins_col + blk_ins_n;
+                if (at > le - ls)
+                    at = le - ls;
+                dpos = ls + at;
+            }
+            return;
+        }
+        if (c == '\n' || c == '\r')
+            return;              /* block insert is one line of text per row */
+        if (c == '\t' || (c >= 32 && c < 127) || c >= 128) {
+            char ch = (char)c;
+            for (int li = blk_ins_l1; li <= blk_ins_l2; li++) {
+                int ls = vi_line_start_n(li);
+                int le = vi_line_end(ls);
+                int at = blk_ins_col + blk_ins_n;
+                if (at > le - ls)
+                    at = le - ls;
+                vi_insert_at(ls + at, &ch, 1);
+            }
+            blk_ins_n++;
+            dirty = 1;
+            int ls = vi_line_start_n(blk_ins_l1);
+            int le = vi_line_end(ls);
+            int at = blk_ins_col + blk_ins_n;
+            if (at > le - ls)
+                at = le - ls;
+            dpos = ls + at;
+        }
+        return;
+    }
     if (c == TUI_ESC || c == 3) {
         mode_ins = 0;
         int ls = vi_line_start(dpos);
@@ -2163,9 +2314,9 @@ void _start(int argc, char **argv)
     pending_cmd = 0;
     macro_rec = 0;
     macro_last = 0;
-    macro_playing = 0;
-    play_len = 0;
-    play_pos = 0;
+    macro_depth = 0;
+    blk_ins_active = 0;
+    blk_ins_n = 0;
     opt_number = 0;
     opt_ignorecase = 0;
     vi_undo_clear();
@@ -2181,33 +2332,63 @@ void _start(int argc, char **argv)
 
     for (;;) {
         vi_render();
-        int c;
-        if (play_pos < play_len) {
-            c = play_buf[play_pos++];
-            if (play_pos >= play_len)
-                macro_playing = 0;
-        } else {
-            macro_playing = 0;
-            c = tui_getc();
+        int c = 0;
+        int from_macro = macro_depth > 0;
+        if (from_macro) {
+            for (;;) {
+                struct macro_frame *f = &macro_frames[macro_depth - 1];
+                if (f->pos >= f->len) {
+                    macro_depth--;
+                    if (macro_depth == 0) {
+                        from_macro = 0;
+                        break;
+                    }
+                    continue;
+                }
+                unsigned b = f->buf[f->pos++];
+                if (b == 0) {
+                    if (f->pos + 2 > f->len) {
+                        macro_depth--;
+                        if (macro_depth == 0) {
+                            from_macro = 0;
+                            break;
+                        }
+                        continue;
+                    }
+                    int hi = f->buf[f->pos++];
+                    int lo = f->buf[f->pos++];
+                    c = (hi << 8) | lo;
+                } else {
+                    c = (int)b;
+                }
+                break;
+            }
         }
+        if (!from_macro)
+            c = tui_getc();
         if (c < 0)
             break;
         msg[0] = '\0';
-        if (macro_rec != 0 && !macro_playing) {
+        if (macro_rec != 0 && !from_macro) {
             if (cmd_active == 0 && mode_ins == 0 && vismode == 0 &&
                 pending_cmd == 0 && pending_quote == 0 && c == 'q') {
                 macro_rec = 0;
                 vi_msg("macro recorded", NULL, NULL);
                 continue;
             }
-            if (c >= 0 && c < 256) {
-                struct vreg *mr = &regs[macro_rec];
-                if (mr->len < VI_REG_MAX - 1)
+            struct vreg *mr = &regs[macro_rec];
+            int need = (c >= 0 && c < 256) ? 1 : 3;
+            if (mr->len <= VI_REG_MAX - 1 - need) {
+                if (need == 1) {
                     mr->data[mr->len++] = (char)c;
-                else {
-                    macro_rec = 0;
-                    vi_msg("E: macro full", NULL, NULL);
+                } else {
+                    mr->data[mr->len++] = 0;
+                    mr->data[mr->len++] = (char)((c >> 8) & 0xff);
+                    mr->data[mr->len++] = (char)(c & 0xff);
                 }
+            } else {
+                macro_rec = 0;
+                vi_msg("E: macro full", NULL, NULL);
             }
         }
         if (cmd_active)

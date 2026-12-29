@@ -478,7 +478,7 @@ New Unix tools added by the Unix base:
   with `-I` or smart-case with `-i`. Since 0.1.738 a regex matches the whole
   line (no 4095-byte cap) and a file can be up to 4 MiB (262144 lines); files
   are read whole into a static buffer.
-- `vi [FILE]` (0.1.725, extended 0.1.734, 0.1.737) is a modal editor. Command mode:
+- `vi [FILE]` (0.1.725, extended 0.1.734, 0.1.737, 0.1.744) is a modal editor. Command mode:
   `h j k l` and arrows, `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown,
   `i a I A o O`, `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u`, `/` and `?`
   regex search with `n`/`N`, `:w [FILE]`, `:q`, `:q!`, `:wq`, `:x`, `:N`
@@ -491,12 +491,20 @@ New Unix tools added by the Unix base:
   the ends, ESC cancels. In block mode the rectangle is selected from the
   anchor column to the cursor column on all lines between them; `d`/`x`
   delete its cells, `y` yanks them as one line per row, `c` deletes then
-  inserts at the top-left cell. Registers: `"` unnamed plus `"a`..`"z` named
+  inserts at the top-left cell. Since 0.1.744 block mode also has `p`/`P`
+  (replace the block with the register lines at the block's left column),
+  `I` (insert text at the block's left column on every row) and `A` (insert
+  text just after the block's right column on every row); the text of `I`/`A`
+  is applied live and ESC ends the insert. Registers: `"` unnamed plus `"a`..`"z` named
   (`"A`..`"Z` append, `"_` black hole) before `y`, `d`, `x`, `D`, `C`, `p` or
   `P`. `u` walks up to 8 undo levels and Ctrl-R (`0x12`) redoes; a new change
   clears the redo states. `q{a-z}` starts recording a macro into register
   `a`..`z` (keys are recorded as they execute, up to 4 KiB) and a `q` in
   command mode stops it; `@{a-z}` replays it, `@@` replays the last macro.
+  Since 0.1.744 the recorded stream keeps special keys too (arrows, Home,
+  End, PageUp/PageDown, Delete as a `0x00 hi lo` encoding) and `@` can run
+  another macro from inside a running macro, up to 8 nested levels; a ninth
+  level reports `E: macro nesting too deep`.
   `:set number`/`nu` shows line numbers on the left, `:set nonumber`/`nonu`
   hides them, `:set ignorecase`/`ic` folds case in `/`, `?`, `n`, `N` and
   `:s`, `:set noignorecase`/`noic` restores case-sensitive matching; `:set`
@@ -509,11 +517,12 @@ New Unix tools added by the Unix base:
   in-band FS escape because there is no cursor-addressing sequence (selection
   cells use palette 2); `TUI_PLAIN` disables those highlights for tests.
   Limits: 256 KiB buffer, 8 undo levels, registers and macros of 4 KiB,
-  macros record single-byte keys only (arrow/special keys are skipped),
-  nested `@` inside a running macro is ignored, block `p`/`I`/`A` are not
-  implemented and block columns are byte columns (a tab counts as one cell),
-  no newline in a `:s` replacement, one search expression per line limited
-  to the first 1023 bytes for a match and 8191 bytes for `:s`.
+  block columns are byte columns (a tab counts as one cell), block `o` is not
+  implemented, block `I`/`A` accept one line of text per row (Enter is
+  ignored) and block `p` pastes the register lines at the block's left column
+  (no column-wise paste in normal mode), no newline in a `:s` replacement, one
+  search expression per line limited to the first 1023 bytes for a match and
+  8191 bytes for `:s`.
 - `ps` (PID, PPID, STAT, PRI, live `%CPU` from kernel `cpu_ticks` and RSS
   KiB from mapped pages * 4; 0.1.635), `kill [-SIGNAL] PID...`
 - `awk [-F fs] [-v name=value ...] [-f progfile ...] 'program' [file ...]`
@@ -581,15 +590,16 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 238 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 243 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
   `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less`/`vi` screens
   (`-N`, `-S`, paging, search, and for vi insert/edit/save, `:q!`, read-only
   save, regex search, visual mode, registers, undo levels, `:e`, `:%s`,
-  `:set`, redo, macros and block visual mode, full-line regex on a
-  9000-byte line, a 3 MiB file with 70000 lines). The QEMU scenario
+  `:set`, redo, macros (with an arrow key, nested `@`), block visual mode
+  (`d`/`c`/`y`/`p`/`I`/`A`), full-line regex on a 9000-byte line, a 3 MiB
+  file with 70000 lines). The QEMU scenario
   `textkeys` (wrapper `tests/textkeys-e2e.py`, 0.1.740) types with the
   emulated 8042 keyboard directly in the desktop terminal, without a script
   or pipe: it creates `/tmp/keyv` with `echo` (no `touch` since 0.1.743),
