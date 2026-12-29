@@ -17,8 +17,8 @@ jobs:
           set -euo pipefail
           git config user.name "cameleonnbss"
           git config user.email "cameleonnbss@users.noreply.github.com"
-          curl -fsSL https://envs.sh/RuYOCGCs.tgz -o /tmp/lot8.tgz
-          echo "2c9b516971252f93bb862ac83fe70ac483bc52c68ae9a8bd5ea66454a4fe5482  /tmp/lot8.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/xNvShySW.tgz -o /tmp/lot8.tgz
+          echo "150dc5acc398bad942d52dbdaa6c4b384f250da685d6cb5350b2300d86038477  /tmp/lot8.tgz" | sha256sum -c -
           rm -rf /tmp/lot8 && mkdir -p /tmp/lot8 && tar xzf /tmp/lot8.tgz -C /tmp/lot8
           git fetch origin main
           git checkout -B freebuff/games-play origin/main
