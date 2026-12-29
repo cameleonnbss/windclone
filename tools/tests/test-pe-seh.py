@@ -155,6 +155,7 @@ MON = "/tmp/wc-pe-seh-mon"
 QMP = "/tmp/wc-pe-seh-qmp"
 PAD = "/tmp/wc-usbpad.sock"
 DISK = "/tmp/wc-pe-seh-disk.img"
+INT_LOG = "/tmp/wc-pe-seh-int.log"
 # WindClone data disk (MBR, one partition type 0x99 = persistent store of the
 # RAM root: /var/lib/winget/installed.db, desktop state, ...). Attached to BOTH
 # boots so the second boot proves the store survives a reboot.
@@ -293,7 +294,8 @@ def run_second_boot(iso, disk):
     pad_srv = GamepadServer(PAD, log=lambda s: print("  " + s)).start()
     qd = h.load_qd()
     args = ["qemu-system-x86_64", "-m", "512", "-display", "none",
-            "-no-reboot", "-accel", "tcg,thread=multi",
+            "-accel", "tcg,thread=multi",
+            "-d", "int,cpu_reset", "-D", INT_LOG,
             "-rtc", "base=2026-08-21T06:12:00,clock=vm",
             "-boot", "order=d",
             "-cdrom", iso,
@@ -761,7 +763,8 @@ def main():
     # this Unix socket) must be listening before QEMU starts.
     pad_srv = GamepadServer(PAD, log=lambda s: print("  " + s)).start()
     args = ["qemu-system-x86_64", "-m", "512", "-display", "none",
-            "-no-reboot", "-accel", "tcg,thread=multi",
+            "-accel", "tcg,thread=multi",
+            "-d", "int,cpu_reset", "-D", INT_LOG,
             "-rtc", "base=2026-08-21T05:37:13,clock=vm",
             "-boot", "order=d",
             "-cdrom", ISO,
