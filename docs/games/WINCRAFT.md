@@ -2146,8 +2146,12 @@ Elles sont refaites sur l'ISO finale 0.1.783 par
 Suite de la fidélité après le verdict « textures encore trop pixelisées » : le
 lot `0.1.721` avait livré les tuiles 64×64, les ombres de blocs et de mobs,
 l'eau et le verre translucides, le tonemap, le SSAA 3× et le cycle jour/nuit.
-Ce lot ajoute ce qui manquait encore dans la liste de Matt, sans fichier
-Mojang et sans ressource externe nouvelle (aucun crédit à ajouter).
+Ce lot est rebasé sur main `0.1.781` (les lots WinCraft `0.1.773` à `0.1.778`
+restent au-dessus : flèches, objets au sol sauvegardés, Pointer Lock, errance
+des mobs) et prend le numéro `0.1.795`, au-dessus de la série en cours pour
+rester stable pendant les essais. Il ajoute ce qui manquait encore dans la
+liste de Matt, sans fichier Mojang et sans ressource externe nouvelle (aucun
+crédit à ajouter).
 
 ### Rendu
 
