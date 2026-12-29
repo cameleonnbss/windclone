@@ -8,11 +8,13 @@
 #include "locale_user.h"
 
 #define SED_PAT  UR_PAT_MAX
-#define SED_REPL 256
-#define SED_TEXT 256
+#define SED_REPL 512
+#define SED_TEXT 512
 #define SED_PATH 160
-#define SED_CMD_MAX 32
-#define SED_SCRIPT_MAX 1024
+#define SED_CMD_MAX 48
+#define SED_SCRIPT_MAX 4096
+#define SED_LINE_MAX 8192
+#define SED_HAS_SUFFIX   0x02
 
 enum { A_NONE = 0, A_LINE, A_LAST, A_REGEX };
 
@@ -31,6 +33,7 @@ struct sed_cmd {
     char text[SED_TEXT];
     char filename[SED_PATH];
     int global, print, icase;
+    int nth;                 /* s///N: replace only the Nth match (plus g) */
     int ylen;
     int wfd;                 /* opened lazily by w */
     int active;              /* range state */
@@ -50,6 +53,23 @@ static void put_line(const char *s)
 {
     put_text(s);
     wc_write(STDOUT_FILENO, "\n", 1);
+}
+
+/* Last regular expression seen while parsing: an empty // reuses it (sed). */
+static char sed_last_re[SED_PAT];
+
+static void sed_set_last_re(const char *re)
+{
+    int i = 0;
+    while (re[i] != '\0' && i < SED_PAT - 1) { sed_last_re[i] = re[i]; i++; }
+    sed_last_re[i] = '\0';
+}
+
+static void sed_get_last_re(char *out, int cap)
+{
+    int i = 0;
+    while (sed_last_re[i] != '\0' && i < cap - 1) { out[i] = sed_last_re[i]; i++; }
+    out[i] = '\0';
 }
 
 static void skip_ws(const char **sp)
@@ -83,6 +103,15 @@ static int parse_addr(const char **sp, struct sed_addr *a)
     }
     if (*s == '/') {
         s++;
+        if (*s == '/') {
+            /* Empty regex reuses the last one parsed. */
+            if (sed_last_re[0] == '\0')
+                return -1;
+            sed_get_last_re(a->re, SED_PAT);
+            a->type = A_REGEX;
+            *sp = s + 1;
+            return 1;
+        }
         int n = 0;
         while (*s != '\0' && *s != '/') {
             if (*s == '\\' && s[1] != '\0') {
@@ -100,6 +129,7 @@ static int parse_addr(const char **sp, struct sed_addr *a)
         if (*s != '/')
             return -1;
         a->re[n] = '\0';
+        sed_set_last_re(a->re);
         a->type = A_REGEX;
         *sp = s + 1;
         return 1;
@@ -211,7 +241,8 @@ static int parse_one(const char **sp, struct sed_cmd *c)
         skip_ws(sp);
     }
     char op = **sp;
-    if (op == 'd' || op == 'p' || op == 'q') {
+    if (op == 'd' || op == 'p' || op == 'q' || op == 'Q' || op == '=' ||
+        op == 'l' || op == 'z' || op == 'F') {
         c->op = op;
         (*sp)++;
         return 0;
@@ -270,6 +301,13 @@ static int parse_one(const char **sp, struct sed_cmd *c)
         return -1;
     c->pat[n] = '\0';
     (*sp)++;
+    if (c->pat[0] == '\0') {
+        if (sed_last_re[0] == '\0')
+            return -1;
+        sed_get_last_re(c->pat, SED_PAT);
+    } else {
+        sed_set_last_re(c->pat);
+    }
     n = 0;
     while (**sp != '\0' && **sp != delim) {
         if (**sp == '\\' && (*sp)[1] != '\0') {
@@ -294,12 +332,19 @@ static int parse_one(const char **sp, struct sed_cmd *c)
     c->repl[n] = '\0';
     (*sp)++;
     while (**sp == 'g' || **sp == 'p' || **sp == 'I' || **sp == 'i' ||
-           **sp == ' ' || **sp == '\t') {
+           **sp == ' ' || **sp == '\t' ||
+           (**sp >= '0' && **sp <= '9')) {
         if (**sp == 'g') c->global = 1;
         else if (**sp == 'p') c->print = 1;
         else if (**sp == 'I' || **sp == 'i') c->icase = 1;
+        else if (**sp >= '0' && **sp <= '9') {
+            if (c->nth < 100000)
+                c->nth = c->nth * 10 + (**sp - '0');
+        }
         (*sp)++;
     }
+    if (c->nth == 0)
+        c->nth = 1;
     c->op = 's';
     return 0;
 }
@@ -307,11 +352,17 @@ static int parse_one(const char **sp, struct sed_cmd *c)
 static int parse_script(const char *script, struct sed_prog *p)
 {
     p->n = 0;
+    sed_last_re[0] = '\0';
     const char *s = script;
     for (;;) {
         while (*s == ';' || *s == '\n' || *s == '\r' ||
                *s == ' ' || *s == '\t')
             s++;
+        if (*s == '#') {
+            while (*s != '\0' && *s != '\n')
+                s++;
+            continue;
+        }
         if (*s == '\0')
             break;
         if (p->n >= SED_CMD_MAX)
@@ -347,7 +398,11 @@ static int command_applies(struct sed_cmd *c, int lineno, int is_last,
     } else if (!c->active) {
         if (addr_match(&c->a1, lineno, is_last, text)) {
             in = 1;
-            if (!addr_match(&c->a2, lineno, is_last, text))
+            /* POSIX: a regex second address is not tested on the same line
+             * that opened the range; a numeric one can close it at once. */
+            if (c->a2.type == A_REGEX)
+                c->active = 1;
+            else if (!addr_match(&c->a2, lineno, is_last, text))
                 c->active = 1;
         }
     } else {
@@ -366,11 +421,36 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
 {
     int len = (int)wc_strlen(line);
     int o = 0, pos = 0, from = 0, changed = 0;
+    int occur = 0;
     while (from <= len) {
         int ms = 0, me = 0;
         int caps[10][2];
         if (!ur_bre_search_cap(line, c->pat, c->icase, from, &ms, &me, caps))
             break;
+        occur++;
+        if (occur < c->nth) {
+            while (pos < me && o < cap - 1)
+                out[o++] = line[pos++];
+            if (me == ms) {
+                if (pos < len) {
+                    int cl = 1;
+                    if (ur_get_utf8()) {
+                        int cp;
+                        cl = lu_decode(line + pos, &cp);
+                    }
+                    if (pos + cl > len)
+                        cl = len - pos;
+                    for (int k = 0; k < cl; k++)
+                        if (o < cap - 1)
+                            out[o++] = line[pos + k];
+                    pos += cl;
+                }
+                from = pos < len ? pos : len + 1;
+            } else {
+                from = me;
+            }
+            continue;
+        }
         while (pos < ms && o < cap - 1)
             out[o++] = line[pos++];
         const char *r = c->repl;
@@ -388,8 +468,12 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
                 r += 2;
             } else if (*r == '\\' && r[1] != '\0') {
                 r++;
+                char e = *r;
+                if (e == 'n') e = '\n';
+                else if (e == 't') e = '\t';
+                else if (e == 'r') e = '\r';
                 if (o < cap - 1)
-                    out[o++] = *r;
+                    out[o++] = e;
                 r++;
             } else {
                 if (o < cap - 1)
@@ -427,6 +511,42 @@ static int apply_sub(const struct sed_cmd *c, const char *line, char *out,
     return changed;
 }
 
+/* l command: escape bytes and wrap long output with a trailing backslash. */
+static void sed_put_escaped(const char *line, int width)
+{
+    static char obuf[SED_LINE_MAX * 4];
+    int o = 0;
+    int col = 0;
+    for (int i = 0; line[i] != '\0'; i++) {
+        unsigned char ch = (unsigned char)line[i];
+        char tmp[8];
+        int tn = 0;
+        if (ch == '\\') { tmp[0] = '\\'; tmp[1] = '\\'; tn = 2; }
+        else if (ch == '\n') { tmp[0] = '\\'; tmp[1] = 'n'; tn = 2; }
+        else if (ch == '\t') { tmp[0] = '\\'; tmp[1] = 't'; tn = 2; }
+        else if (ch == '\r') { tmp[0] = '\\'; tmp[1] = 'r'; tn = 2; }
+        else if (ch >= 32 && ch < 127) { tmp[0] = (char)ch; tn = 1; }
+        else {
+            tmp[0] = '\\';
+            tmp[1] = (char)('0' + ((ch >> 6) & 7));
+            tmp[2] = (char)('0' + ((ch >> 3) & 7));
+            tmp[3] = (char)('0' + (ch & 7));
+            tn = 4;
+        }
+        if (width > 0 && col + tn > width - 1) {
+            obuf[o++] = '\\';
+            obuf[o++] = '\n';
+            col = 0;
+        }
+        for (int k = 0; k < tn && o < (int)sizeof obuf - 4; k++)
+            obuf[o++] = tmp[k];
+        col += tn;
+    }
+    obuf[o++] = '$';
+    obuf[o++] = '\n';
+    wc_write(STDOUT_FILENO, obuf, (unsigned long)o);
+}
+
 static void sed_print_file(const char *path)
 {
     long fd = wc_open(path);
@@ -457,11 +577,11 @@ static void sed_write_line(struct sed_cmd *c, const char *line)
     wc_write(c->wfd, "\n", 1);
 }
 
-static int sed_stream(long fd, struct sed_prog *p, int quiet)
+static int sed_stream(long fd, struct sed_prog *p, int quiet, const char *name)
 {
     struct ut_reader r;
-    char cur[UT_LINE_MAX], next[UT_LINE_MAX], work[UT_LINE_MAX];
-    char out[UT_LINE_MAX * 2];
+    static char cur[SED_LINE_MAX], next[SED_LINE_MAX], work[SED_LINE_MAX];
+    static char out[SED_LINE_MAX * 2];
     ut_reader_init(&r, fd);
     int have = ut_getline(&r, cur, sizeof cur);
     int lineno = 0;
@@ -491,6 +611,37 @@ static int sed_stream(long fd, struct sed_prog *p, int quiet)
             if (c->op == 'q') {
                 quit = 1;
                 break;
+            }
+            if (c->op == 'Q') {
+                quit = 1;
+                deleted = 1;
+                break;
+            }
+            if (c->op == '=') {
+                char nb[24];
+                int nl = 0;
+                long v = lineno;
+                char t[24];
+                int tl = 0;
+                if (v == 0) t[tl++] = '0';
+                while (v > 0 && tl < 23) { t[tl++] = (char)('0' + v % 10); v /= 10; }
+                while (tl > 0) nb[nl++] = t[--tl];
+                nb[nl++] = '\n';
+                wc_write(STDOUT_FILENO, nb, (unsigned long)nl);
+                continue;
+            }
+            if (c->op == 'l') {
+                sed_put_escaped(work, 70);
+                continue;
+            }
+            if (c->op == 'z') {
+                work[0] = '\0';
+                continue;
+            }
+            if (c->op == 'F') {
+                const char *fn = name ? name : "-";
+                put_line(fn);
+                continue;
             }
             if (c->op == 'i') {
                 put_line(c->text);
@@ -624,17 +775,58 @@ static int read_script_file(const char *path, char *buf, int cap)
     return 0;
 }
 
-/* sed -i (0.1.595): process the file into a temporary sibling, then copy it
- * back over the original.  Works on tmpfs files; read-only initrd files fail
- * cleanly with an error and the original is untouched. */
-static int sed_inplace(const char *path, struct sed_prog *p, int quiet)
+/* sed -i (0.1.595, extended 0.1.722): process the file into a temporary
+ * sibling, then move it over the original.  With a suffix (-i.bak) the original
+ * is renamed to path+suffix first, GNU style.  The copy is streamed, so the
+ * old 256 KiB in-memory ceiling is gone.  Works on tmpfs files; read-only
+ * initrd files fail cleanly with an error and the original is untouched. */
+static int sed_copy_path(const char *src, const char *dst, unsigned mode, int have_mode)
+{
+    long in = wc_open(src);
+    if (in < 0)
+        return -1;
+    long out = wc_open_flags(dst, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+    if (out < 0) {
+        wc_close(in);
+        return -1;
+    }
+    int ok = 0;
+    char buf[4096];
+    for (;;) {
+        long r = wc_read(in, buf, sizeof buf);
+        if (r == 0)
+            break;
+        if (r < 0) { ok = -1; break; }
+        long off = 0;
+        while (off < r) {
+            long w = wc_write(out, buf + off, (unsigned long)(r - off));
+            if (w <= 0) { ok = -1; break; }
+            off += w;
+        }
+        if (ok != 0)
+            break;
+    }
+    wc_close(in);
+    wc_close(out);
+    if (ok == 0 && have_mode)
+        (void)wc_chmod(dst, (long)(mode & 0777u));
+    return ok;
+}
+
+static int sed_inplace(const char *path, struct sed_prog *p, int quiet,
+                       int flags, const char *suffix)
 {
     long fd = wc_open(path);
     if (fd < 0) {
         ut_err2("sed: cannot open '", path);
         return 1;
     }
-    char tmp[400];
+    struct wc_stat st;
+    unsigned mode = 0;
+    int have_mode = wc_stat(path, &st) == 0 && (st.mode & 0777u) != 0;
+    if (have_mode)
+        mode = st.mode;
+    char tmp[UT_PATH_MAX + 16];
     int n = 0;
     for (int k = 0; path[k] != '\0' && n < (int)sizeof tmp - 16; k++)
         tmp[n++] = path[k];
@@ -650,37 +842,41 @@ static int sed_inplace(const char *path, struct sed_prog *p, int quiet)
     }
     long saved = wc_dup(STDOUT_FILENO);
     wc_dup2(out, STDOUT_FILENO);
-    sed_stream(fd, p, quiet);
+    sed_stream(fd, p, quiet, path);
     wc_dup2(saved, STDOUT_FILENO);
     wc_close(saved);
     wc_close(out);
     wc_close(fd);
-    long tmpfd = wc_open(tmp);
-    if (tmpfd < 0) {
-        ut_err2("sed: cannot read '", tmp);
-        wc_unlink(tmp);
-        return 1;
-    }
-    static char buf[262144];
-    long got = ut_read_fd(tmpfd, buf, (int)sizeof buf);
-    wc_close(tmpfd);
-    wc_unlink(tmp);
-    if (got < 0)
-        got = 0;
-    long dst = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
-    if (dst < 0) {
+    int rc = 0;
+    if ((flags & SED_HAS_SUFFIX) && suffix != NULL) {
+        char bak[UT_PATH_MAX + 64];
+        int bn = 0;
+        for (int k = 0; path[k] != '\0' && bn < (int)sizeof bak - 2; k++)
+            bak[bn++] = path[k];
+        for (int k = 0; suffix[k] != '\0' && bn < (int)sizeof bak - 1; k++)
+            bak[bn++] = suffix[k];
+        bak[bn] = '\0';
+        (void)wc_unlink(bak);
+        if (wc_rename(path, bak) != 0) {
+            ut_err2("sed: cannot back up '", path);
+            wc_unlink(tmp);
+            return 1;
+        }
+        if (wc_rename(tmp, path) != 0) {
+            if (sed_copy_path(tmp, path, mode, have_mode) != 0) {
+                ut_err2("sed: cannot replace '", path);
+                rc = 1;
+            }
+            wc_unlink(tmp);
+        } else if (have_mode) {
+            (void)wc_chmod(path, (long)(mode & 0777u));
+        }
+    } else if (sed_copy_path(tmp, path, mode, have_mode) != 0) {
         ut_err2("sed: cannot replace '", path);
-        return 1;
+        rc = 1;
     }
-    long off = 0;
-    while (off < got) {
-        long w = wc_write(dst, buf + off, (unsigned long)(got - off));
-        if (w <= 0)
-            break;
-        off += w;
-    }
-    wc_close(dst);
-    return off == got ? 0 : 1;
+    wc_unlink(tmp);
+    return rc;
 }
 
 static int sed_cp_count(const char *s)
@@ -700,7 +896,9 @@ void _start(int argc, char **argv)
     char loc[LOC_NAME_MAX];
     loc_env_ctype(loc, (int)sizeof loc);
     ur_set_utf8(loc_utf8_mode(loc));
-    int quiet = 0, ere = 0, inplace = 0;
+    int quiet = 0, ere = 0, inplace = 0, inplace_flags = 0;
+    char inplace_suffix[64];
+    inplace_suffix[0] = '\0';
     char scriptbuf[SED_SCRIPT_MAX];
     const char *script = NULL;
     scriptbuf[0] = '\0';
@@ -710,53 +908,59 @@ void _start(int argc, char **argv)
             i++;
             break;
         }
-        if (wc_streq(argv[i], "-n")) {
-            quiet = 1;
-            i++;
-            continue;
+        if (argv[i][1] == '-') {
+            ut_err2("sed: invalid option '", argv[i]);
+            wc_exit(2);
         }
-        if (wc_streq(argv[i], "-E") || wc_streq(argv[i], "-r")) {
-            ere = 1;
-            i++;
-            continue;
-        }
-        if (wc_streq(argv[i], "-i")) {
-            inplace = 1;
-            i++;
-            continue;
-        }
-        if (wc_streq(argv[i], "-f")) {
-            if (i + 1 >= argc) {
-                ut_err("sed: option -f needs a file\n");
-                wc_exit(2);
+        /* Cluster of short options: -n, -E/-r, -i[SUFFIX], -e SCRIPT, -f FILE. */
+        int j = 1;
+        while (argv[i][j] != '\0') {
+            char o = argv[i][j++];
+            if (o == 'n') { quiet = 1; continue; }
+            if (o == 'E' || o == 'r') { ere = 1; continue; }
+            if (o == 'i') {
+                inplace = 1;
+                if (argv[i][j] != '\0') {
+                    int k = 0;
+                    while (argv[i][j] != '\0' && k < (int)sizeof inplace_suffix - 1)
+                        inplace_suffix[k++] = argv[i][j++];
+                    inplace_suffix[k] = '\0';
+                    inplace_flags |= SED_HAS_SUFFIX;
+                }
+                continue;
             }
-            if (read_script_file(argv[i + 1], scriptbuf, sizeof scriptbuf) != 0) {
-                ut_err2("sed: cannot open '", argv[i + 1]);
-                wc_exit(2);
+            if (o == 'e' || o == 'f') {
+                const char *arg = argv[i][j] != '\0' ? &argv[i][j] : NULL;
+                if (arg == NULL) {
+                    if (i + 1 >= argc) {
+                        ut_err(o == 'e' ? "sed: option -e needs a script\n"
+                                        : "sed: option -f needs a file\n");
+                        wc_exit(2);
+                    }
+                    arg = argv[++i];
+                }
+                if (o == 'e') {
+                    append_script(scriptbuf, sizeof scriptbuf, arg);
+                } else {
+                    if (read_script_file(arg, scriptbuf, sizeof scriptbuf) != 0) {
+                        ut_err2("sed: cannot open '", arg);
+                        wc_exit(2);
+                    }
+                }
+                script = scriptbuf;
+                j = 0;
+                break;
             }
-            script = scriptbuf;
-            i += 2;
-            continue;
+            ut_err("sed: invalid option '-");
+            wc_write(STDERR_FILENO, &o, 1);
+            ut_err("'\n");
+            wc_exit(2);
         }
-        if (wc_streq(argv[i], "-e") || wc_streq(argv[i], "-ne") ||
-            wc_streq(argv[i], "-en")) {
-            if (wc_streq(argv[i], "-ne") || wc_streq(argv[i], "-en"))
-                quiet = 1;
-            if (i + 1 >= argc) {
-                ut_err("sed: option -e needs a script\n");
-                wc_exit(2);
-            }
-            append_script(scriptbuf, sizeof scriptbuf, argv[i + 1]);
-            script = scriptbuf;
-            i += 2;
-            continue;
-        }
-        ut_err2("sed: invalid option '", argv[i]);
-        wc_exit(2);
+        i++;
     }
     if (script == NULL) {
         if (i >= argc) {
-            wc_puts("usage: sed [-n] [-E] [-i] [-e SCRIPT] [SCRIPT] [FILE...]\n");
+            wc_puts("usage: sed [-n] [-E] [-i[SUFFIX]] [-e SCRIPT] [-f FILE] [SCRIPT] [FILE...]\n");
             wc_exit(2);
         }
         script = argv[i++];
@@ -805,7 +1009,7 @@ void _start(int argc, char **argv)
             ut_err("sed: no input files, and stdin here is the keyboard\n");
             wc_exit(2);
         }
-        wc_exit(sed_stream(STDIN_FILENO, &p, quiet));
+        wc_exit(sed_stream(STDIN_FILENO, &p, quiet, "-"));
     }
     int rc = 0;
     for (; i < argc; i++) {
@@ -819,7 +1023,8 @@ void _start(int argc, char **argv)
             fd = STDIN_FILENO;
         } else {
             if (inplace) {
-                if (sed_inplace(argv[i], &p, quiet) != 0)
+                if (sed_inplace(argv[i], &p, quiet, inplace_flags,
+                                inplace_suffix[0] ? inplace_suffix : NULL) != 0)
                     rc = 1;
                 continue;
             }
@@ -836,12 +1041,13 @@ void _start(int argc, char **argv)
                 rc = 1;
             } else {
                 wc_close(fd);
-                if (sed_inplace(argv[i], &p, quiet) != 0)
+                if (sed_inplace(argv[i], &p, quiet, inplace_flags,
+                                inplace_suffix[0] ? inplace_suffix : NULL) != 0)
                     rc = 1;
             }
             continue;
         }
-        sed_stream(fd, &p, quiet);
+        sed_stream(fd, &p, quiet, argv[i]);
         if (fd != STDIN_FILENO)
             wc_close(fd);
     }

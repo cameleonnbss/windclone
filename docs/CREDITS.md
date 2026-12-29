@@ -855,3 +855,11 @@ et le test `tests/cxx/tmpfs_test.c` sont ecrits pour ce depot (MIT) : le stockag
 tmpfs passe de 64 blocs contigus de 512 Kio a 256 entrees dont les donnees
 vivent dans un pool partage de 32 Mio en blocs de 4 Kio, ce qui augmente la
 limite de fichiers sans augmenter la memoire noyau.
+
+## Base Unix : sed etendu (0.1.722)
+
+Aucun code tiers nouveau. `src/user/sed.c` et les cas ajoutes a
+`tests/host/text_tests.sh` sont ecrits pour ce depot (MIT) : options groupees,
+`-i[SUFFIX]`, flux sans plafond memoire, lignes jusqu'a 8191 octets, `s///N`,
+echappements de remplacement, `//` reutilise, commandes `= l Q z F` et
+commentaires.

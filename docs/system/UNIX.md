@@ -436,14 +436,19 @@ New Unix tools added by the Unix base:
 - `head [-n N]`, `tail [-n N]`, `wc [-lwc]` (files or stdin)
 - `uname [-a|-s|-n|-r|-v|-m]` (reports `Linux`, host `windclone`)
 - `env [NAME=VALUE...] [COMMAND...]`, `which NAME...`
-- `tee [-a] [FILE...]`, `sed [-n] [-e] [-f FILE] [-E] [-i] SCRIPT [FILE...]` with
+- `tee [-a] [FILE...]`, `sed [-n] [-E|-r] [-i[SUFFIX]] [-e SCRIPT] [-f FILE] [SCRIPT] [FILE...]` with
   addresses `N`, `$`, `/re/`, ranges `N,M`, negation `!`, commands
-  `s/re/repl/[gpI]`, `d`, `p`, `q`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`,
-  `&` and `\1`..`\9` backreferences in replacements, the same basic regex
-  operators as `grep`, and extended regex syntax with `-E`/`-r`; `-i`
-  rewrites each named file in place through a temporary sibling (up to
-  256 KiB, tmpfs files only; read-only initrd files fail with an error and
-  stay untouched)
+  `s/re/repl/[gpI]` (and `s///N` / `s///Ng` to target the Nth match),
+  `d`, `p`, `q`, `Q`, `=`, `l`, `z`, `F`, `a`, `i`, `c`, `y///`, `r FILE`, `w FILE`,
+  `&` and `\1`..`\9` backreferences in replacements, `\n`/`\t`/`\r` escapes in
+  the replacement, empty `//` reusing the last regex, `#` comments, the same
+  basic regex operators as `grep`, extended regex syntax with `-E`/`-r`, and
+  short-option clusters (`-ni`, `-ne`, `-i.bak`). Since 0.1.722 lines up to
+  8191 bytes are processed (was 511), a regex second address is not tested on
+  the line that opens a range (POSIX), and `-i` streams through a temporary
+  sibling with no 256 KiB ceiling (tmpfs files only; with a suffix the original
+  is kept as `FILE+SUFFIX`); read-only initrd files fail with an error and
+  stay untouched
   Locales (0.1.668, issue #113): same `LC_ALL` > `LC_CTYPE` > `LANG`
   resolution and UTF-8 mode as `grep` (C/POSIX unchanged byte mode,
   en_US/fr_FR UTF-8). Addresses, `s///` patterns and backreferences use the
@@ -509,8 +514,8 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 87 checks covering sed substitution/global/
-  backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`, grep `-i -v -n -c -l -E -F -r -r -l`
+  `build/awk_host_bin`) runs 108 checks covering sed substitution/global/
+  backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,

@@ -211,6 +211,83 @@ run awk_C_len '0' '5' env LC_ALL=C "$AWK" '{ print length($0) }' "$TMP/u4"
 run awk_C_fs_empty '0' '5' env LC_ALL=C "$AWK" 'BEGIN { FS="" } { print NF }' "$TMP/u4"
 run awk_utf8_ctype '0' '4' env -u LC_ALL LC_CTYPE=fr_FR.UTF-8 LANG=C "$AWK" '{ print length($0) }' "$TMP/u4"
 
+# ---- sed edge cases (0.1.722): long lines, nth match, escapes, -i suffix ----
+printf 'foo foo foo\n' > "$TMP/s7"
+printf 'one\ntwo\nthree\n' > "$TMP/s8"
+run sed_nth '0' 'foo X foo' "$SED" 's/foo/X/2' "$TMP/s7"
+run sed_nth_g '0' 'foo X X' "$SED" 's/foo/X/2g' "$TMP/s7"
+run sed_repl_nl '0' 'a
+b foo foo' "$SED" 's/foo/a\nb/' "$TMP/s7"
+run sed_repl_tab '0' 'foo	 foo foo' "$SED" 's/foo/foo\t/' "$TMP/s7"
+run sed_amp '0' '[foo] foo foo' "$SED" 's/foo/[&]/' "$TMP/s7"
+run sed_esc_amp '0' '& foo foo' "$SED" 's/foo/\&/' "$TMP/s7"
+run sed_reuse_re '0' 'X Y foo' "$SED" 's/foo/X/; s//Y/' "$TMP/s7"
+run sed_reuse_addr '0' 'two
+two' "$SED" -n '/two/p; //p' "$TMP/s8"
+run sed_eq '0' '1
+2
+3' "$SED" -n '=' "$TMP/s8"
+run sed_comment '0' 'BAR bar' "$SED" '# a comment
+s/foo/BAR/' "$TMP/s1"
+run sed_Q '0' 'one' "$SED" '2Q' "$TMP/s8"
+run sed_range_re '0' 'b
+c
+d
+e' "$SED" -n '/b/,/b/p' "$TMP/s4"
+run sed_range_re2 '0' 'a
+b
+c' "$SED" -n '1,/c/p' "$TMP/s4"
+run sed_ne '0' 'one
+three' "$SED" -ne '1p' -ne '3p' "$TMP/s8"
+run sed_F '0' "$TMP/s8" "$SED" -n '1F' "$TMP/s8"
+printf 'a\tb\001z\n' > "$TMP/s9"
+run sed_l '0' 'a\tb\001z$' "$SED" -n 'l' "$TMP/s9"
+run sed_z '0' 'before foo bar after' "$SED" 's/^/before /; s/x*//; s/$/ after/' "$TMP/s1"
+# long line (well past the old 512-byte UT_LINE_MAX)
+head -c 6000 /dev/zero | tr '\0' 'a' > "$TMP/long1"
+printf 'END\n' >> "$TMP/long1"
+out=$("$SED" 's/^a/A/; s/END$/fin/' "$TMP/long1" </dev/null 2>"$TMP/err")
+first=$(printf '%s' "$out" | head -c 1)
+last=$(printf '%s' "$out" | tail -c 3)
+if [ "$first" = "A" ] && [ "$last" = "fin" ] && [ "${#out}" -gt 6000 ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL sed_long_line: first=[$first] last=[$last]"
+fi
+# -i[SUFFIX] keeps a backup and rewrites the file
+cp "$TMP/s4" "$TMP/s10"
+"$SED" -i.bak 's/^b$/B/' "$TMP/s10" </dev/null 2>"$TMP/err"
+st=$?
+got=$(cat "$TMP/s10" | tr '\n' ',')
+bak=$(cat "$TMP/s10.bak" | tr '\n' ',')
+if [ "$st" = 0 ] && [ "$got" = "a,B,c,d,e," ] && [ "$bak" = "a,b,c,d,e," ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL sed_inplace_suffix: st=$st got=[$got] bak=[$bak]"
+    cat "$TMP/err"
+fi
+# -i streams files larger than the old 256 KiB buffer
+yes 'padding line' | head -n 25000 > "$TMP/bigfile"
+"$SED" -i 's/^padding/PADDING/' "$TMP/bigfile" </dev/null 2>"$TMP/err"
+st=$?
+lines=$(wc -l < "$TMP/bigfile" | tr -d ' ')
+last=$(tail -n 1 "$TMP/bigfile")
+if [ "$st" = 0 ] && [ "$lines" = 25000 ] && [ "$last" = "PADDING line" ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL sed_inplace_big: st=$st lines=$lines last=[$last]"
+    cat "$TMP/err"
+fi
+# combined -ni with -e is accepted like GNU sed
+cp "$TMP/s8" "$TMP/s11"
+"$SED" -ni -e '2p' "$TMP/s11" </dev/null 2>"$TMP/err"
+got=$(cat "$TMP/s11" | tr '\n' ',')
+if [ "$got" = "two," ]; then
+    pass=$((pass + 1))
+else
+    fail=$((fail + 1)); echo "FAIL sed_combined_ni: got=[$got]"
+fi
+
 printf 'a\302\240b c\n' > "$TMP/u5"
 run awk_utf8_nbsp '0' '3|a|b|' env LC_ALL=fr_FR.UTF-8 "$AWK" 'BEGIN { FS=" " } { printf "%d|%s|%s|\n", NF, $1, $2 }' "$TMP/u5"
 run awk_C_nbsp '0' '2|a b|' env LC_ALL=C "$AWK" 'BEGIN { FS=" " } { printf "%d|%s|\n", NF, $1 }' "$TMP/u5"
