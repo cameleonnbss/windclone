@@ -4,26 +4,26 @@ WindClone serial console online (COM1)
 step: error journal ok (record, copy, clear)
 step: base revision ok
 step: hhdm ok
-pmm: frames=18486 free=18230 (bitmap covers 4096 MiB)
+pmm: frames=18421 free=18165 (bitmap covers 4096 MiB)
 step: pmm ok
 paging: own P4 live; vga window mapped at 0xB8000
 paging: self-checks passed (VGA translates, NULL page traps)
-mm: zones DMA total=4096 free=3840 | NORMAL total=14390 free=14386
-mm: buddy selftest ok free=18226 blocks o0=0 o3=0
+mm: zones DMA total=4096 free=3840 | NORMAL total=14325 free=14321
+mm: buddy selftest ok free=18161 blocks o0=1 o3=0
 step: paging ok
 gfx: framebuffer 1024x768 bpp=32 pitch=4096 physical=0xfd000000
 vga: text console live (MMIO round-trip ok)
 kmalloc: heap live at 0x4000000000, 64 KiB mapped
-kmalloc selftest ok (heap 64 KiB mapped, free frames 18206)
+kmalloc selftest ok (heap 64 KiB mapped, free frames 18141)
 step: heap ok
 step: console ready
 step: memmap ok
 firmware: x86 BIOS
 RAM (usable): 71 MiB
-boot: windclone 0.1.751, firmware x86 BIOS, usable RAM 71 MiB
+boot: windclone 0.1.752, firmware x86 BIOS, usable RAM 71 MiB
 boot: error journal armed (32 entries)
 gdt: our own table live, ring-3 selectors + TSS ready
-gdt: base=0xffffffff80bd2460 limit=0x37
+gdt: base=0xffffffff80bd4460 limit=0x37
 live selectors: cs=0x8 ds=0x10 ss=0x10
   gdt[0] access=0x0 (absent)
   gdt[1] access=0x9a (code)
@@ -493,7 +493,8 @@ WindClone serial console online (COM1)
 [ata] secondary slave: absent
 ahci: no PCI AHCI controller (class 0x010601)
 [ata] ahci0: absent
-vol: C: WindClone "WindClone" 67108864 bytes, free 67108864 bytes
+mount: D: missing - no FAT32 volume attached; insert a FAT32 disk
+vol: C: WindClone "WindClone" 67108864 bytes, free 67108746 bytes
 disk: present, sectors=131072 on ata 0
 disk: no windclone filesystem, persistence empty
 journal: replayed
@@ -520,17 +521,17 @@ WindClone serial console online (COM1)
 wm: taskbar loaded
 wm: oobe activated
 boot complete - CPU is in long mode, paging active
-perf: tsc 3353 kHz/1000 calibrated over 50 ms
-perf: boot pmm 1.718 ms (+1.718 ms)
-perf: boot paging 3.043 ms (+1.324 ms)
-perf: boot gfx 3.552 ms (+0.509 ms)
-perf: boot heap 4.871 ms (+1.318 ms)
-perf: boot interrupts 11.087 ms (+6.216 ms)
-perf: boot initrd 27.998 ms (+16.910 ms)
-perf: boot vfs 36.901 ms (+8.903 ms)
-perf: boot disk 40.481 ms (+3.579 ms)
-perf: boot total 45.333 ms
-rtc: hardware clock 05:37:27 24h bcd
+perf: tsc 3083 kHz/1000 calibrated over 50 ms
+perf: boot pmm 1.976 ms (+1.976 ms)
+perf: boot paging 3.565 ms (+1.589 ms)
+perf: boot gfx 4.195 ms (+0.630 ms)
+perf: boot heap 5.445 ms (+1.249 ms)
+perf: boot interrupts 12.723 ms (+7.277 ms)
+perf: boot initrd 32.532 ms (+19.808 ms)
+perf: boot vfs 43.011 ms (+10.479 ms)
+perf: boot disk 48.185 ms (+5.174 ms)
+perf: boot total 54.305 ms
+rtc: hardware clock 05:37:25 24h bcd
 rtc: date day 21 month 8 year 26
 mouse: pilote du module ps2mouse
 mouse: IntelliMouse wheel live (4-byte packets)
@@ -576,7 +577,7 @@ WindClone serial console online (COM1)
 icons: 74 ids x 5 sizes, 370 arrays, 0 placeholders, real icons from the ISO
 e1000: found 82540EM at 00:03.0
 e1000: link up, mac 52:54:00:12:34:56
-e1000: rx ring 8 desc @0x3d31000, tx ring 8 desc @0x3d32000
+e1000: rx ring 8 desc @0x3d72000, tx ring 8 desc @0x3d73000
 e1000: tx probe 60 bytes, descriptor done
 audio: no Sound Blaster 16 at 0x220 - sound disabled
 net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000
@@ -599,12 +600,13 @@ WindClone serial console online (COM1)
 wm: tray battery absent
 gfx: flip 3 rects, 228384 px
 wm: frame painted
+keyboard: key decoded end-to-end
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 1
 wm: frame painted
-keyboard: key decoded end-to-end
 profile: /users/user
 profile: /users/user
+disk_save: file /var/log/mount.log
 disk_save: file /settings.ini
 disk_save: begin
 journal: begin
@@ -613,10 +615,11 @@ WindClone serial console online (COM1)
 disk_save: header written (commit)
 disk_save: readback done
 journal: committed
-persist: saved 1 files
+persist: saved 2 files
 disk_save: done
 settings: saved
 settings: name set to user
+disk_save: file /var/log/mount.log
 disk_save: file /settings.ini
 disk_save: file /etc/accounts
 disk_save: begin
@@ -626,30 +629,12 @@ WindClone serial console online (COM1)
 disk_save: header written (commit)
 disk_save: readback done
 journal: committed
-persist: saved 2 files
+persist: saved 3 files
 disk_save: done
 account: renamed user
 shell: user user
 profile: /users/user
-disk_save: file /etc/accounts
-disk_save: file /settings.ini
-disk_save: begin
-journal: begin
-disk_save: index written
-disk_save: data written
-disk_save: header written (commit)
-disk_save: readback done
-journal: committed
-persist: saved 2 files
-disk_save: done
-settings: saved
-settings: lang en
-wm: oobe complete user=user
-wm: oobe session user=user
-wm: taskbar date lang=en
-gfx: flip 1 rects, 786432 px
-wm: frame painted
-disk_save: file /clock.ini
+disk_save: file /var/log/mount.log
 disk_save: file /etc/accounts
 disk_save: file /settings.ini
 disk_save: begin
@@ -661,8 +646,43 @@ WindClone serial console online (COM1)
 journal: committed
 persist: saved 3 files
 disk_save: done
+settings: saved
+settings: lang en
+wm: oobe complete user=user
+wm: oobe session user=user
+wm: taskbar date lang=en
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+disk_save: file /var/log/mount.log
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 4 files
+disk_save: done
 clock: alarms saved 1
-uptime: 1s (ticks 128)
+uptime: 1s (ticks 101)
 user: starting /bin/hello from the initrd
 user: /bin/hello elf64, entry 0x400000, 2 segments, 2 pages (2 read-only), 103 bytes loaded, 0 zeroed, argv 1, entering ring 3
 hello from ring 3: this line was written by a user program
@@ -746,16 +766,16 @@ WindClone serial console online (COM1)
 rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
 rust: valid package ok; rejected bad magic, bad length and corrupted payload
 step: rust update ok (wc_update no_std package verifier for update.c)
-asmbench: memcpy 4096B x128 = 6237 cycles/call
-asmbench: memcpy 64B x4096 = 154 cycles/call
-asmbench: memset 4096B x256 = 2680 cycles/call
-asmbench: strlen 255B x4096 = 374 cycles/call
-asmbench: ctxcopy 176B x4096 = 185 cycles/call
-asmbench: memmove 4096B x256 ref=39207 cycles/call asm=4959 cycles/call gain=87%
+asmbench: memcpy 4096B x128 = 3288 cycles/call
+asmbench: memcpy 64B x4096 = 148 cycles/call
+asmbench: memset 4096B x256 = 2884 cycles/call
+asmbench: strlen 255B x4096 = 2350 cycles/call
+asmbench: ctxcopy 176B x4096 = 260 cycles/call
+asmbench: memmove 4096B x256 ref=54298 cycles/call asm=9320 cycles/call gain=82%
 step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
 user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 958 bytes loaded, 288 zeroed, argv 1, entering ring 3
-asmbench: ticks 20000 calls = 2350 cycles/call (SYS_TICKS, asm fast path)
-asmbench: lang 20000 calls = 2582 cycles/call (SYS_LANG, full C path)
+asmbench: ticks 20000 calls = 1276 cycles/call (SYS_TICKS, asm fast path)
+asmbench: lang 20000 calls = 1891 cycles/call (SYS_LANG, full C path)
 asmbench: user selftest ok
 user: exit(0) - back to ring 0
 step: asm ok (asm byte copies + syscall fast path, benchmarked)
@@ -824,17 +844,18 @@ WindClone serial console online (COM1)
 proc: forked pid 8 from 2
 WindClone system report
 hostname: WINDCLONE-PC
-kernel: Linux version 0.1.751 (WindClone Unix) #1 SMP x86_64
-uptime: 1.93 s
-memory: 73944 kB total, 55924 kB free
+kernel: Linux version 0.1.752 (WindClone Unix) #1 SMP x86_64
+uptime: 1.79 s
+memory: 73684 kB total, 55664 kB free
 report saved: /tmp/sysinfo.txt 161 bytes
-PYTEST sysinfo: WINDCLONE-PC uptime 1.93 version ok True
-PYTEST mem: 73944 kB 55924 kB
+PYTEST sysinfo: WINDCLONE-PC uptime 1.79 version ok True
+PYTEST mem: 73684 kB 55664 kB
 proc: forked pid 9 from 2
 WindClone system report
 proc: forked pid 10 from 2
 PYTEST wc: 9 74 396 /etc/motd
 proc: forked pid 11 from 2
+disk_save: file /var/log/mount.log
 disk_save: file /clock.ini
 disk_save: file /etc/accounts
 disk_save: file /settings.ini
@@ -848,7 +869,7 @@ WindClone serial console online (COM1)
 disk_save: header written (commit)
 disk_save: readback done
 journal: committed
-persist: saved 6 files
+persist: saved 7 files
 disk_save: done
 backup: archived 11 files, 0 dirs, 3215 bytes -> /tmp/backup.tar
 PYTEST backup: python 11 3215
@@ -872,17 +893,18 @@ WindClone serial console online (COM1)
 WindClone system information
 ----------------------------------------
 Host        : WINDCLONE-PC
-Kernel      : Linux version 0.1.751 (WindClone Unix) #1 SMP x86_64
-Uptime      : 2.14 s
+Kernel      : Linux version 0.1.752 (WindClone Unix) #1 SMP x86_64
+Uptime      : 2.03 s
 Processes   : 3
-Memory total: 73944 kB
-Memory free : 55924 kB
+Memory total: 73684 kB
+Memory free : 55664 kB
 Python libs : 7 modules in /lib/python
 wcinfo: report saved: /tmp/wcinfo.txt 286 bytes
-PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.751 (WindClone Unix) #1 SMP x86_64 mem 73944 kB procs True pkgs True
+PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.752 (WindClone Unix) #1 SMP x86_64 mem 73684 kB procs True pkgs True
 proc: forked pid 18 from 16
 WindClone system information
 proc: forked pid 19 from 16
+disk_save: file /var/log/mount.log
 disk_save: file /clock.ini
 disk_save: file /etc/accounts
 disk_save: file /settings.ini
@@ -910,7 +932,7 @@ WindClone serial console online (COM1)
 disk_save: header written (commit)
 disk_save: readback done
 journal: committed
-persist: saved 20 files
+persist: saved 21 files
 disk_save: done
 wcbackup: restored 11 files, 1 dirs, 3215 bytes -> /tmp/restored
 PYTEST wcbackup restore: 11 3215 True
@@ -993,14 +1015,14 @@ WindClone serial console online (COM1)
 [spin A] round 1
 [spin B] round 2
 [spin A] round 2
-[spin A] round 3
 [spin B] round 3
+[spin A] round 3
 [spin A] round 4
 [spin B] round 4
-[spin B] round 5
-[spin B] done
 [spin A] round 5
 [spin A] done
+[spin B] round 5
+[spin B] done
 sched: all processes exited
 step: preemption ok (timer switched a busy process)
 proc: one parent, two children, a blocking wait
@@ -1057,36 +1079,36 @@ WindClone serial console online (COM1)
 shell: reaped pid 43 code 7
 sched: all processes exited
 step: adoption ok (an orphan is re-parented and its exit code comes back)
-perf: boot pmm 1.718 ms (+1.718 ms)
-perf: boot paging 3.043 ms (+1.324 ms)
-perf: boot gfx 3.552 ms (+0.509 ms)
-perf: boot heap 4.871 ms (+1.318 ms)
-perf: boot interrupts 11.087 ms (+6.216 ms)
-perf: boot initrd 27.998 ms (+16.910 ms)
-perf: boot vfs 36.901 ms (+8.903 ms)
-perf: boot disk 40.481 ms (+3.579 ms)
-perf: boot rtc 45.650 ms (+5.168 ms)
-perf: boot mouse 49.996 ms (+4.346 ms)
-perf: boot shell-init 51.504 ms (+1.507 ms)
-perf: boot backbuffer 54.890 ms (+3.386 ms)
-perf: boot desktop 166.885 ms (+111.995 ms)
-perf: boot icons 171.038 ms (+4.152 ms)
-perf: boot e1000 174.034 ms (+2.995 ms)
-perf: boot audio 174.210 ms (+0.176 ms)
-perf: boot net 174.390 ms (+0.180 ms)
-perf: boot dns 174.424 ms (+0.033 ms)
-perf: boot rand 177.287 ms (+2.863 ms)
-perf: boot bench 205.669 ms (+28.381 ms)
-perf: boot demo 3616.081 ms (+3410.412 ms)
-perf: boot total 3617.055 ms
-perf: syscalls=21983 heap_live=12808704 heap_peak=12808704 heap_mapped=12939264 heap_used=12939264 heap_allocs=17 heap_frees=7 heap_blocks=16 ctx=83 ctx_avg=190758 cycles
-perf: pmm_free=14713 procs=0 frames=3 frame_avg=31 ms frame_max=35 ms
-perf: bench text_ui=400 reps 16 ms text8=400 reps 10 ms flip=8x320x200 1 ms
+perf: boot pmm 1.976 ms (+1.976 ms)
+perf: boot paging 3.565 ms (+1.589 ms)
+perf: boot gfx 4.195 ms (+0.630 ms)
+perf: boot heap 5.445 ms (+1.249 ms)
+perf: boot interrupts 12.723 ms (+7.277 ms)
+perf: boot initrd 32.532 ms (+19.808 ms)
+perf: boot vfs 43.011 ms (+10.479 ms)
+perf: boot disk 48.185 ms (+5.174 ms)
+perf: boot rtc 54.724 ms (+6.539 ms)
+perf: boot mouse 55.820 ms (+1.095 ms)
+perf: boot shell-init 57.591 ms (+1.771 ms)
+perf: boot backbuffer 58.447 ms (+0.856 ms)
+perf: boot desktop 147.623 ms (+89.175 ms)
+perf: boot icons 170.465 ms (+22.841 ms)
+perf: boot e1000 176.017 ms (+5.552 ms)
+perf: boot audio 176.497 ms (+0.479 ms)
+perf: boot net 176.835 ms (+0.338 ms)
+perf: boot dns 176.893 ms (+0.057 ms)
+perf: boot rand 180.728 ms (+3.834 ms)
+perf: boot bench 214.968 ms (+34.240 ms)
+perf: boot demo 3961.088 ms (+3746.119 ms)
+perf: boot total 3962.150 ms
+perf: syscalls=21983 heap_live=12808704 heap_peak=12808704 heap_mapped=12939264 heap_used=12939264 heap_allocs=17 heap_frees=7 heap_blocks=16 ctx=83 ctx_avg=256292 cycles
+perf: pmm_free=14648 procs=0 frames=8 frame_avg=36 ms frame_max=46 ms
+perf: bench text_ui=400 reps 20 ms text8=400 reps 11 ms flip=8x320x200 1 ms
 boot: startup demo complete
 arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
 gfx: flip 3 rects, 228384 px
 wm: frame painted
-uptime: 3s (ticks 325)
+uptime: 3s (ticks 329)
 icmp: echo request to 10.0.2.2 (seq 0)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 16
@@ -1123,7 +1145,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 19
 wm: frame painted
-uptime: 4s (ticks 425)
+uptime: 4s (ticks 429)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 18
 wm: frame painted
@@ -1145,7 +1167,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
-uptime: 5s (ticks 525)
+uptime: 5s (ticks 529)
 log ring (most recent): dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3 | tcp: syn sent | tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
@@ -1168,7 +1190,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
 wm: frame painted
-uptime: 6s (ticks 625)
+uptime: 6s (ticks 629)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 8
 wm: frame painted
@@ -1178,32 +1200,10 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
 wm: frame painted
+mouse: first packet decoded (dx/dy sign bits ok)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
 wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 7s (ticks 725)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
-wm: frame painted
-mouse: first packet decoded (dx/dy sign bits ok)
 wm: cursor resize 4
 gfx: flip 3 rects, 23184 px
 wm: frame painted
@@ -1214,7 +1214,32 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+uptime: 7s (ticks 729)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1223,13 +1248,26 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 8s (ticks 825)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 8s (ticks 829)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 2
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
@@ -1241,90 +1279,51 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
+gfx: flip 3 rects, 15584 px
+wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 4
 wm: frame painted
-gfx: flip 2 rects, 384 px
+gfx: flip 3 rects, 15584 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
+gfx: flip 3 rects, 15584 px
 wm: frame painted
 shell: cursor blink on
-gfx: flip 3 rects, 228384 px
+gfx: flip 4 rects, 243584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 5
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
+gfx: flip 3 rects, 15584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
 wm: frame painted
-uptime: 9s (ticks 925)
-gfx: flip 2 rects, 384 px
-wm: frame painted
+uptime: 9s (ticks 929)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 3 rects, 15584 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
-wm: frame painted
-gfx: flip 3 rects, 15584 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 243584 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
-wm: frame painted
-gfx: flip 3 rects, 15584 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
-wm: frame painted
-uptime: 10s (ticks 1025)
-log ring (most recent): tcp: seg flags=0x14 seq=0 ack=610804568 plen=0 | tcp: peer reset the connection | wm: cursor resize 4 | wm: cursor resize 0
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 243584 px
 wm: frame painted
 wm: window raised pid 0
 wm: window closing 'À propos de WindClone'
 wm: window closing
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
+shell: cursor blink off
+gfx: flip 4 rects, 243584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 13
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 8
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 9
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1340,11 +1339,7 @@ WindClone serial console online (COM1)
 gfx: flip 4 rects, 243584 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 10
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1356,13 +1351,16 @@ WindClone serial console online (COM1)
 wm: start x 363
 wm: taskbar buttons win:2
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 16
 wm: frame painted
-uptime: 11s (ticks 1127)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+uptime: 10s (ticks 1029)
+log ring (most recent): wm: cursor resize 4 | wm: cursor resize 0 | wm: window closing | wm: window closed
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
+wm: wallpaper phase 12
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1372,52 +1370,12 @@ WindClone serial console online (COM1)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
+wm: wallpaper phase 13
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-shell: cursor blink on
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-uptime: 12s (ticks 1227)
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 14
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
@@ -1429,16 +1387,54 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 14
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-uptime: 13s (ticks 1327)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 13
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 11s (ticks 1131)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 20
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 12s (ticks 1231)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
@@ -1446,14 +1442,14 @@ WindClone serial console online (COM1)
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 12
+wm: wallpaper phase 17
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 11
+wm: wallpaper phase 16
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
@@ -1463,18 +1459,18 @@ WindClone serial console online (COM1)
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 10
+wm: wallpaper phase 15
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 9
+wm: wallpaper phase 14
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
-uptime: 14s (ticks 1427)
+uptime: 13s (ticks 1331)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
+wm: wallpaper phase 13
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 251184 px
@@ -1486,7 +1482,7 @@ WindClone serial console online (COM1)
 wm: frame painted
 shell: terminal resize rows=16 cols=62
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 7
+wm: wallpaper phase 12
 wm: frame painted
 shell: terminal resize rows=15 cols=62
 gfx: flip 1 rects, 786432 px [anim]
@@ -1499,16 +1495,14 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
 shell: terminal resize rows=8 cols=62
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 11
 wm: frame painted
 shell: terminal resize rows=6 cols=62
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 6
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1523,13 +1517,11 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-gfx: flip 1 rects, 786432 px [anim]
-wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 5
+wm: wallpaper phase 10
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1548,7 +1540,7 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 4
+wm: wallpaper phase 9
 wm: frame painted
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
@@ -1560,10 +1552,9 @@ WindClone serial console online (COM1)
 wm: tray apps 0
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-uptime: 15s (ticks 1527)
-log ring (most recent): wm: window closing | wm: window closed | wm: window closing | wm: window closed
+uptime: 14s (ticks 1431)
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
+wm: wallpaper phase 8
 wm: frame painted
 wm: shortcut Win+R
 wm: hotkey win-r
@@ -1576,21 +1567,21 @@ WindClone serial console online (COM1)
 gfx: flip 3 rects, 74304 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 2
+wm: wallpaper phase 7
 wm: frame painted
 gfx: flip 3 rects, 74304 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
+wm: wallpaper phase 6
 wm: frame painted
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 0
+wm: wallpaper phase 5
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 1
+wm: wallpaper phase 4
 wm: frame painted
 wm: run dialog closed
 run: history
@@ -1598,55 +1589,94 @@ WindClone serial console online (COM1)
 shell: running 'cmd' from the prompt
 wm: window raised pid 0
 wm: window opened from a panel
-wm: acrylic offset x=376 y=306 dx=94 dy=76 blur=4 bg=16587180 w=600 h=380 mon=0 sig=15649189
+wm: acrylic offset x=376 y=306 dx=94 dy=76 blur=4 bg=16461489 w=600 h=380 mon=0 sig=15649189
 shell: terminal resize rows=17 cols=62
 wm: start x 363
 wm: taskbar buttons win:2
 wm: tray apps 1
 gfx: flip 1 rects, 786432 px
 wm: frame painted
-uptime: 16s (ticks 1629)
-wm: acrylic offset x=376 y=295 dx=94 dy=73 blur=4 bg=7214838 w=600 h=380 mon=0 sig=15649189
+wm: acrylic offset x=376 y=294 dx=94 dy=73 blur=4 bg=1524187 w=600 h=380 mon=0 sig=15649189
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-wm: acrylic offset x=376 y=288 dx=94 dy=72 blur=4 bg=8660 w=600 h=380 mon=0 sig=15649189
+uptime: 15s (ticks 1533)
+log ring (most recent): key: 'd' down (sc 0x20) | key: code 10 down (sc 0x1c) | wm: run dialog closed | wm: window opened from a panel
+wm: acrylic offset x=376 y=286 dx=94 dy=71 blur=4 bg=1490727 w=600 h=380 mon=0 sig=15649189
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-wm: acrylic offset x=376 y=282 dx=94 dy=70 blur=4 bg=16658651 w=600 h=380 mon=0 sig=15649189
+wm: acrylic offset x=376 y=281 dx=94 dy=70 blur=4 bg=411102 w=600 h=380 mon=0 sig=15649189
 gfx: flip 1 rects, 786432 px [anim]
 wm: frame painted
-wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=16660705 w=600 h=380 mon=0 sig=15649189
-wm: anim open 0 done tick 1643
+wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=16659932 w=600 h=380 mon=0 sig=15649189
+wm: anim open 0 done tick 1543
 gfx: flip 1 rects, 786432 px [anim]
-wm: wallpaper phase 2
+wm: wallpaper phase 3
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 3
+wm: wallpaper phase 2
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
+wm: wallpaper phase 1
 wm: frame painted
 shell: cursor blink on
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
+wm: wallpaper phase 0
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 16s (ticks 1633)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 6
 wm: frame painted
-uptime: 17s (ticks 1729)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 17s (ticks 1733)
 gfx: flip 2 rects, 384 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 2 rects, 384 px
 wm: frame painted
 shell: cursor blink off
 gfx: flip 3 rects, 228384 px
@@ -1665,6 +1695,8 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
 shell: cursor blink on
 gfx: flip 3 rects, 228384 px
 wm: frame painted
@@ -1678,70 +1710,32 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 2 rects, 384 px
 wm: frame painted
-uptime: 18s (ticks 1829)
-gfx: flip 2 rects, 384 px
+uptime: 18s (ticks 1833)
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 12
 wm: frame painted
-shell: cursor blink off
-gfx: flip 3 rects, 228384 px
+gfx: flip 3 rects, 23184 px
 wm: frame painted
-gfx: flip 2 rects, 384 px
+shell: cursor blink off
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
+gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
 shell: cursor blink on
-gfx: flip 3 rects, 228384 px
+gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
-wm: frame painted
-gfx: flip 2 rects, 384 px
-wm: frame painted
-uptime: 19s (ticks 1929)
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 251184 px
-wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
-wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 251184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 20
 wm: frame painted
 wm: window raised pid 0
 gfx: flip 1 rects, 786432 px
@@ -1756,38 +1750,45 @@ WindClone serial console online (COM1)
 wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 19
-wm: frame painted
 gfx: flip 3 rects, 23184 px
 wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-gfx: flip 3 rects, 23184 px
-wm: frame painted
-uptime: 20s (ticks 2029)
-log ring (most recent): key: 'd' down (sc 0x20) | key: code 10 down (sc 0x1c) | wm: run dialog closed | wm: window opened from a panel
 gfx: flip 3 rects, 23184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 18
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+uptime: 19s (ticks 1933)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
 wm: frame painted
 shell: cursor blink off
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 17
-wm: frame painted
-gfx: flip 4 rects, 251184 px
-wm: frame painted
-gfx: flip 4 rects, 251184 px
+wm: wallpaper phase 18
 wm: frame painted
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 16
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 4 rects, 251184 px
 wm: frame painted
@@ -1802,6 +1803,7 @@ WindClone serial console online (COM1)
 shell: cursor blink on
 gfx: flip 4 rects, 251184 px
 wm: frame painted
+disk_save: file /var/log/mount.log
 disk_save: file /clock.ini
 disk_save: file /etc/accounts
 disk_save: file /settings.ini
@@ -1830,7 +1832,7 @@ WindClone serial console online (COM1)
 disk_save: header written (commit)
 disk_save: readback done
 journal: committed
-persist: saved 21 files
+persist: saved 22 files
 disk_save: done
 shell: term saved
 shell: batch file /tmp/lot17e.bat (1672 bytes)
@@ -1847,6 +1849,7 @@ WindClone serial console online (COM1)
 shell: batch sync 'echo' pid 44 done
 shell: batch exec 'md /tmp/l17e'
 shell: md tmp/l17e
+disk_save: file /var/log/mount.log
 disk_save: file /clock.ini
 disk_save: file /etc/accounts
 disk_save: file /settings.ini
@@ -1876,7 +1879,7 @@ WindClone serial console online (COM1)
 disk_save: header written (commit)
 disk_save: readback done
 journal: committed
-persist: saved 22 files
+persist: saved 23 files
 disk_save: done
 shell: batch call :MAKE -> line 40
 shell: batch label 'MAKE'
@@ -2217,12 +2220,35 @@ WindClone serial console online (COM1)
 gfx: flip 4 rects, 251184 px
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 20
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+uptime: 20s (ticks 2033)
+log ring (most recent): key: '1' down (sc 0x02) | key: '7' down (sc 0x08) | key: 'e' down (sc 0x12) | key: code 10 down (sc 0x1c)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 15
 wm: frame painted
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 14
 wm: frame painted
-uptime: 21s (ticks 2129)
+uptime: 21s (ticks 2133)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 13
 wm: frame painted
@@ -2244,27 +2270,4 @@ WindClone serial console online (COM1)
 gfx: flip 1 rects, 786432 px [ambient]
 wm: wallpaper phase 9
 wm: frame painted
-uptime: 22s (ticks 2229)
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 8
-wm: frame painted
-shell: cursor blink off
-gfx: flip 4 rects, 251184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 7
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 6
-wm: frame painted
-shell: cursor blink on
-gfx: flip 4 rects, 251184 px
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 5
-wm: frame painted
-gfx: flip 1 rects, 786432 px [ambient]
-wm: wallpaper phase 4
-wm: frame painted
-uptime: 23s (ticks 2329)
 
