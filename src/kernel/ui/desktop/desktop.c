@@ -2253,6 +2253,7 @@ static struct {
 };
 #define SHELL_ICON_N ((int)(sizeof icons / sizeof icons[0]))
 static int icon_removed[24];
+static const char *icon_show_label(int i);
 
 static int shell_icon_is_installer(int i)
 {
@@ -3282,9 +3283,7 @@ static int dnd_active_info(int *src_kind, int *builtin_idx, char *src, int srcca
         icon_drag_idx < (int)(sizeof icons / sizeof icons[0])) {
         *src_kind = 0;
         *builtin_idx = icon_drag_idx;
-        const char *ilab = (icons[icon_drag_idx].win == WIN_TRASH &&
-                            strcmp(icons[icon_drag_idx].label, "Corbeille") == 0)
-                           ? tr("recycle_bin") : icons[icon_drag_idx].label;
+        const char *ilab = icon_show_label(icon_drag_idx);
         dnd_copy(label, labcap, ilab);
         *ic = window_icon_for(ilab, icons[icon_drag_idx].win);
         return 1;
@@ -3416,9 +3415,28 @@ static void draw_icon(int x, const char *label, int win, int y, int link)
  * survive a language change. A user rename wins over the translation. */
 static const char *icon_show_label(int i)
 {
-    if (icons[i].win == WIN_TRASH && strcmp(icons[i].label, "Corbeille") == 0)
-        return tr("recycle_bin");
-    return icons[i].label;
+    /* The canonical French label stays in icons[] (layout, drag payloads,
+     * logs); the visible label follows the interface language until the user
+     * renames the icon, then the user's text wins. */
+    const char *l = icons[i].label;
+    if (strcmp(l, "Ordinateur") == 0) return tr("desktop_this_pc");
+    if (strcmp(l, "Explorateur") == 0) return tr("desktop_documents");
+    if (strcmp(l, "Paramètres") == 0) return tr("parametres");
+    if (strcmp(l, "Navigateur") == 0) return tr("app_browser");
+    if (strcmp(l, "Corbeille") == 0) return tr("recycle_bin");
+    if (strcmp(l, "Installer Windclone") == 0) return tr("desktop_installer");
+    if (strcmp(l, "Caméra") == 0) return tr("app_camera");
+    if (strcmp(l, "Contacts") == 0) return tr("app_contacts");
+    if (strcmp(l, "Téléphone") == 0) return tr("app_phone");
+    if (strcmp(l, "To Do") == 0) return tr("app_todo");
+    if (strcmp(l, "Calculatrice") == 0) return tr("app_calc");
+    if (strcmp(l, "Paint") == 0) return tr("app_paint");
+    if (strcmp(l, "Outil Capture") == 0) return tr("desktop_snip");
+    if (strcmp(l, "WinCraft") == 0) return tr("app_wincraft");
+    if (strcmp(l, "DOOM") == 0) return tr("app_doom");
+    if (strcmp(l, "Tetris") == 0) return tr("app_tetris");
+    if (strcmp(l, "Solitaire") == 0) return tr("app_solitaire");
+    return l;
 }
 
 /* /desktop.ini is shared by the shell icons and the files in /Bureau/: each
@@ -6489,20 +6507,20 @@ static const char *ctx_label(int row)
     }
     if (ctx_kind == CTX_ICON) {
         switch (row) {
-        case 0: return "Ouvrir";
-        case 1: return "Renommer";
+        case 0: return tr("open");
+        case 1: return tr("rename");
         case 2: return (icons[ctx_icon].win == WIN_TRASH) ? tr("vider_la_corbeille") : tr("delete");
         default: return tr("proprietes");
         }
     }
     if (ctx_kind == CTX_DESKTOP_FILE) {
         switch (row) {
-        case 0: return "Ouvrir";
-        case 1: return "Ouvrir avec";
-        case 2: return "Renommer";
-        case 3: return "Copier";
-        case 4: return "Couper";
-        case 5: return "Supprimer";
+        case 0: return tr("open");
+        case 1: return tr("open_with");
+        case 2: return tr("rename");
+        case 3: return tr("copy");
+        case 4: return tr("cut");
+        case 5: return tr("delete");
         default: return tr("proprietes");
         }
     }
@@ -6528,15 +6546,15 @@ static const char *ctx_label(int row)
     }
 
     switch (row) {
-    case 0: return "Affichage";
-    case 1: return "Trier par";
-    case 2: return "Actualiser";
-    case 3: return "Nouveau";
+    case 0: return tr("view");
+    case 1: return tr("ctx_sort_by");
+    case 2: return tr("refresh");
+    case 3: return tr("ctx_new");
     case 4: return tr("new_folder");
     case 5: return tr("paste");
     case 6: return tr("parametres_daffichage");
-    case 7: return "Personnaliser";
-    case 8: return "Ouvrir dans le Terminal";
+    case 7: return tr("ctx_personalize");
+    case 8: return tr("ctx_open_terminal");
     case 9: return tr("proprietes");
     default: return "";
     }
@@ -6648,21 +6666,21 @@ static const char *ctx_sub_label(int i)
     }
     if (ctx_sub == 0) {
         switch (i) {
-        case 0: return "Petites icones";
-        case 1: return "Icones moyennes";
-        case 2: return "Grandes icones";
-        default: return "Aligner sur la grille";
+        case 0: return tr("ctx_small_icons");
+        case 1: return tr("ctx_medium_icons");
+        case 2: return tr("ctx_large_icons");
+        default: return tr("ctx_align_grid");
         }
     }
     if (ctx_sub == 1) {
         switch (i) {
-        case 0: return "Nom";
-        case 1: return "Date de modification";
-        case 2: return "Type";
-        default: return "Taille";
+        case 0: return tr("ctx_sort_name");
+        case 1: return tr("ctx_sort_date");
+        case 2: return tr("ctx_sort_type");
+        default: return tr("ctx_sort_size");
         }
     }
-    return i == 0 ? "Dossier" : "Document texte";
+    return i == 0 ? tr("folder_item") : tr("text_document");
 }
 
 static void ctx_sub_rect(int W, int H, int *sx, int *sy)
@@ -6887,7 +6905,7 @@ static void ctx_act_legacy(int row, int W, int H)
                 for (int b = a + 1; b < n; b++) {
                     if (icon_removed[a] || icon_removed[b]) continue;
                     int swap = 0;
-                    if (strcmp(icons[a].label, icons[b].label) > 0) swap = 1;
+                    if (strcmp(icon_show_label(a), icon_show_label(b)) > 0) swap = 1;
                     if (swap) {
                         struct { int x, y; char label[32]; int win, link; } tmp;
                         tmp.x = icons[a].x; tmp.y = icons[a].y;
@@ -6935,7 +6953,7 @@ static void ctx_act_legacy(int row, int W, int H)
             int attempt = 0;
             for (;;) {
                 int ni = 0;
-                const char *base = "Nouveau dossier";
+                const char *base = tr("new_folder");
                 for (int q = 0; base[q]; q++) name[ni++] = base[q];
                 if (attempt > 0) {
                     name[ni++] = ' '; name[ni++] = '(';
@@ -7001,7 +7019,7 @@ static void ctx_act_legacy(int row, int W, int H)
             int attempt = 0;
             for (;;) {
                 int ni = 0;
-                const char *base = "Nouveau document texte";
+                const char *base = tr("new_text_document");
                 for (int q = 0; base[q]; q++) name[ni++] = base[q];
                 if (attempt > 0) {
                     name[ni++] = ' '; name[ni++] = '(';
@@ -7106,13 +7124,14 @@ static void ctx_act_legacy(int row, int W, int H)
             /* Renommer: start rename input */
             icon_renaming = 1;
             icon_rename_idx = idx;
+            const char *rlab = icon_show_label(idx);
             int i = 0;
-            while (icons[idx].label[i] && i < 31) { icon_rename_buf[i] = icons[idx].label[i]; i++; }
+            while (rlab[i] && i < 31) { icon_rename_buf[i] = rlab[i]; i++; }
             icon_rename_buf[i] = '\0';
             icon_rename_len = i;
             painted_once = 0;
             serial_write("wm: icon rename ");
-            serial_write(icons[idx].label);
+            serial_write(rlab);
             serial_write("\n");
         } else if (row == 2) {
             if (icons[idx].win == WIN_TRASH) {
@@ -7616,6 +7635,7 @@ static int snip_hx, snip_hy, snip_hw, snip_hh;
 
 /* toast */
 static int toast_open;
+static int toast_target = -1;   /* app window id, WIN_TOTAL for Windows Update */
 static char toast_title[32];
 static char toast_text[64];
 static uint64_t toast_until;
@@ -7790,13 +7810,14 @@ static void notif_push(const char *t, const char *x, int icon)
 
     /* toast */
     toast_open = 1;
+    toast_target = (icon >= 0 && icon <= WIN_TOTAL) ? icon : -1;
     int k = 0;
     while (t && t[k] && k < 31) { toast_title[k] = t[k]; k++; }
     toast_title[k] = '\0';
     k = 0;
     while (x && x[k] && k < 63) { toast_text[k] = x[k]; k++; }
     toast_text[k] = '\0';
-    toast_until = timer_ticks() + 400;
+    toast_until = timer_ticks() + 800;
 }
 
 static void notif_quiet_flush(void)
@@ -10830,7 +10851,8 @@ void desktop_key(int ev)
                 icon_renaming = 1;
                 icon_rename_idx = sel_icon;
                 int i = 0;
-                while (icons[sel_icon].label[i] && i < 31) { icon_rename_buf[i] = icons[sel_icon].label[i]; i++; }
+                const char *slab = icon_show_label(sel_icon);
+                while (slab[i] && i < 31) { icon_rename_buf[i] = slab[i]; i++; }
                 icon_rename_buf[i] = '\0';
                 icon_rename_len = i;
                 painted_once = 0;
@@ -11185,6 +11207,79 @@ static void open_fixed(int id)
     if (id == WIN_CALC) desktop_notify(tr("app_calc"), tr("window_opened"), WIN_CALC);
     if (id == WIN_NOTE) desktop_notify(tr("app_note"), tr("window_opened"), WIN_NOTE);
     if (id == WIN_WORDPAD) desktop_notify(tr("app_wordpad"), tr("window_opened"), WIN_WORDPAD);
+}
+
+/* Open the window a notification points at. The update notification uses
+ * WIN_TOTAL as its target and opens Settings on the Windows Update page. */
+static void desktop_notif_restore_window(int id)
+{
+    struct window *w = &wins[id];
+    w->open = 1;
+    w->min = 0;
+    w->anim_min = 0;
+    w->anim_open = anim_clock();
+    w->paint_slide = ANIM_TRAVEL;
+    w->opened_tick = timer_ticks();
+    w->desktop = current_desktop;
+    raise_window(id);
+}
+
+static void desktop_notif_open_target(int target)
+{
+    if (target == WIN_TOTAL) {
+        for (int w = 0; w < WIN_TOTAL; w++)
+            if (wins[w].kind == WIN_SETTINGS) desktop_notif_restore_window(w);
+        settings_open_page(13);
+        serial_write("wm: notification opened update\n");
+        klog("wm: notification opened update");
+        painted_once = 0;
+        return;
+    }
+    if (target == WIN_CALC) {
+        if (!calcwin_active()) calcwin_open();
+        desktop_notif_restore_window(WIN_CALC);
+        serial_write("wm: notification opened app\n");
+        painted_once = 0;
+        return;
+    }
+    if (target == WIN_NOTE) {
+        if (!notewin_active()) notewin_open(0);
+        desktop_notif_restore_window(WIN_NOTE);
+        serial_write("wm: notification opened app\n");
+        painted_once = 0;
+        return;
+    }
+    if (target >= 0 && target < WIN_TOTAL) {
+        desktop_notif_restore_window(target);
+        serial_write("wm: notification opened app\n");
+        painted_once = 0;
+    }
+}
+
+void desktop_notify_calc_changed(void)
+{
+    desktop_notify(tr("app_calc"), tr("calc_changed_notif"), WIN_CALC);
+}
+
+void desktop_notify_note_closed(int still_dirty)
+{
+    desktop_notify(tr("app_note"), still_dirty ? tr("note_unsaved_notif")
+                                                 : tr("note_saved_notif"), WIN_NOTE);
+}
+
+void desktop_notify_update(const char *version, int staged)
+{
+    char text[64]; int n = 0;
+    if (staged || !version || !version[0]) {
+        const char *p = tr("update_ready_notif");
+        while (p && p[n] && n < 63) { text[n] = p[n]; n++; }
+    } else {
+        const char *p = tr("update_available_prefix");
+        while (p && *p && n < 63) text[n++] = *p++;
+        for (int i = 0; version[i] && n < 63; i++) text[n++] = version[i];
+    }
+    text[n] = '\0';
+    desktop_notify(tr("windows_update"), text, WIN_TOTAL);
 }
 
 /* Shared launcher for the Start menu and pinned taskbar apps. */
@@ -12498,6 +12593,17 @@ static void handle_press(int mx, int my, int W, int H)
         int tx = W - tw - 8;
         int ty = H - TASKBAR_H - th - 8;
         if (mx >= tx && mx < tx + tw && my >= ty && my < ty + th) {
+            if (toast_target >= 0 && mx >= tx + tw - 64 && mx < tx + tw - 10 &&
+                my >= ty + 16 && my < ty + 40) {
+                int tgt = toast_target;
+                toast_open = 0;
+                painted_once = 0;
+                serial_write("wm: toast action ");
+                serial_write(toast_title);
+                serial_write("\n");
+                desktop_notif_open_target(tgt);
+                return;
+            }
             toast_open = 0;
             notif_open = 1;
             painted_once = 0;
@@ -12605,13 +12711,8 @@ static void handle_press(int mx, int my, int W, int H)
                 notif_save();
                 serial_write("notif: dismissed\n");
                 painted_once = 0;
-                /* open the related app */
-                if (nicon >= 0 && nicon < WIN_TOTAL) {
-                    wins[nicon].open = 1;
-                    wins[nicon].min = 0;
-                    raise_window(nicon);
-                    serial_write("wm: notification opened app\n");
-                }
+                /* open the related app or the Windows Update page */
+                desktop_notif_open_target(nicon);
             }
             return;
         }
@@ -15038,6 +15139,14 @@ static void login_lock(void)
 {
     login_active = 1;
     login_locked = 1;
+    /* The lock screen starts with the layout that matches the interface
+     * language: QWERTY for English, AZERTY for French. The session keeps that
+     * layout after unlock, so the tray no longer flips to FRA on resume. */
+    login_azerty = settings_lang() ? 0 : 1;
+    keyboard_set_layout(login_azerty);
+    login_layout_set = 1;
+    serial_write(login_azerty ? "wm: lock screen layout azerty\n" :
+                                "wm: lock screen layout qwerty\n");
     login_err = 0;
     login_fail_count = 0;
     login_lockout_until = 0;
@@ -15513,6 +15622,7 @@ static void draw_login(int W, int H)
     login_rects(W, H, &x, &y);
 
     if (!login_layout_set) {
+        login_azerty = settings_lang() ? 0 : 1;
         keyboard_set_layout(login_azerty);
         login_layout_set = 1;
     }
@@ -17410,7 +17520,9 @@ void desktop_frame(void)
         } else {
             for (int i = 0; i < notif_count; i++) {
                 int ry = y + 42 + i * NOTIF_ROW;
-                if (notif_icon[i] >= 0 && notif_icon[i] < WIN_TOTAL) {
+                if (notif_icon[i] == WIN_TOTAL) {
+                    gfx_blit_argb(wc_icon_pixels(WC_ICON_UPDATE, 16), 16, x + 12, ry);
+                } else if (notif_icon[i] >= 0 && notif_icon[i] < WIN_TOTAL) {
                     gfx_blit_argb(wc_icon_pixels(window_icon_for(wins[notif_icon[i]].title, wins[notif_icon[i]].kind), 16), 16,
                                   x + 12, ry);
                 }
@@ -17469,8 +17581,17 @@ void desktop_frame(void)
             gfx_round_rect(tx, ty, tw, th, 10, C_CHROME_EDGE);
             gfx_round_rect(tx + 1, ty + 1, tw - 2, th - 2, 9, C_BODY);
             gfx_round_rect(tx + 10, ty + 14, 3, th - 28, 2, C_ACCENT);
-            gfx_text_ui_bold(tx + 20, ty + 8, toast_title, C_INK);
-            gfx_text_ui(tx + 20, ty + 28, toast_text, C_MUTED);
+            int has_action = toast_target >= 0;
+            int textw = has_action ? tw - 88 : tw - 32;
+            gfx_text_ui_ellipsis(tx + 20, ty + 8, toast_title, textw, C_INK);
+            gfx_text_ui_ellipsis(tx + 20, ty + 28, toast_text, textw, C_MUTED);
+            if (has_action) {
+                int ax = tx + tw - 64, ay = ty + 16;
+                int ah = mx >= ax && mx < ax + 54 && my >= ay && my < ay + 24;
+                gfx_round_rect(ax, ay, 54, 24, 5, ah ? C_HOVER : C_ACCENT);
+                gfx_text_ui(ax + (54 - gfx_text_ui_width(tr("open"))) / 2, ay + 5,
+                            tr("open"), C_WHITE);
+            }
         }
     }
     if (help_html_open)

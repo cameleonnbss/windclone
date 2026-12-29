@@ -1259,7 +1259,7 @@ void calcwin_close(void){
     calc_save();
     active=0;
     serial_write("calc: closed\n");
-    if (changed) desktop_notify(tr("app_calc"), tr("calc_changed_notif"), -1);
+    if (changed) desktop_notify_calc_changed();
 }
 
 void calcwin_key(int ch){

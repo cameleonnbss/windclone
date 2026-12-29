@@ -889,3 +889,48 @@ tâches passe à FRA après déverrouillage) ; la notification de fermeture de
 la Calculatrice est câblée comme celle du Bloc-notes mais le scénario ne
 couvre que le Bloc-notes ; la recherche porte sur les applications et les
 fichiers de la racine, pas sur le contenu des documents.
+
+## 0.1.741 — Fin de l'anglais et notifications (issue #184)
+
+- **Libellés du bureau en anglais** : `icon_show_label()` localise les icônes
+  intégrées quand `lang=en` (This PC, Documents, Settings, Browser, Recycle
+  Bin, Install WindClone, Snipping Tool, Calculator, etc.) sans changer le nom
+  canonique stocké dans `icons[]`, `/desktop.ini` et les journaux. Le
+  renommage démarre avec le libellé visible, le tri par nom compare les
+  libellés visibles, le nouveau dossier s'appelle `New folder` et le nouveau
+  document texte `New text document`.
+- **Menu contextuel du bureau** : libellés et sous-menus passent par `tr()`
+  (View, Sort by, Refresh, New, New folder, Paste, Display settings,
+  Personalize, Open in Terminal, Properties ; Small/Medium/Large icons,
+  Align to grid ; Name, Date modified, Type, Size ; Text document, New text
+  document). Les identifiants canoniques des entrées journalisées restent
+  inchangés ; la navigation clavier journalise le libellé affiché.
+- **Notifications** : fermeture de la Calculatrice avec calculs non
+  enregistrés -> notification ciblée `Calculator` / `Unsaved calculations`
+  (Bloc-notes : `Notepad` / `Unsaved changes`). Toast avec bouton `Open` /
+  `Ouvrir` quand la notification a une cible : `wm: toast action <titre>`,
+  rouvre la Calculatrice ou le Bloc-notes (`wm: notification opened app`),
+  ouvre Paramètres > Mise à jour pour Windows Update
+  (`wm: notification opened update`). Le toast reste 8 s. Le chemin réel de
+  recherche de mise à jour appelle `desktop_notify_update()` : version
+  distante plus récente (`Update available: <version>`) ou paquet préparé
+  (`Update ready to install`) ; le centre de notifications affiche l'icône
+  de mise à jour et ouvre la page 13 au clic.
+- **Écran de verrouillage** : `login_lock()` aligne la disposition sur la
+  langue (`lang=en` -> QWERTY, `lang=fr` -> AZERTY) et journalise
+  `wm: lock screen layout qwerty|azerty` ; après déverrouillage la session
+  garde la disposition (`wm: login session layout=qwerty`, pas de bascule
+  FRA/AZERTY). Le premier écran de connexion suit aussi la langue.
+- **Presse-papiers et annuler/rétablir** : couverts dans le scénario pour le
+  Bloc-notes (`Ctrl+A/C/X/V/Z/Y`) et l'Explorateur (`Ctrl+C/V/Z/Y`, `Ctrl+A`,
+  `Ctrl+X`), avec l'historique fichiers partagé et les journaux
+  `wm: explorer copy/paste/cut`, `wm: file undo/redo copy`.
+- **Scénario QEMU `lang-en`** et captures réelles : voir
+  `docs/apps/W11-BUREAU.md` et `captures/lang-en-*.png`.
+
+Limites : les pages de Paramètres gardent des textes français dans certains
+contenus (corps de la page Mise à jour) ; l'Explorateur garde quelques
+libellés internes français (titre, panneau de navigation) ; le bouton `Open`
+du toast n'est cliqué par le scénario que pour la Calculatrice et la Mise à
+jour Windows ; la notification de mise à jour est simulée par la vraie
+recherche en ligne vers un serveur local, sans téléchargement ni redémarrage.
