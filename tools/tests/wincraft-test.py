@@ -593,6 +593,7 @@ def run(proc):
     pos = len(log_text())
     m.qmp.chord("e")
     check(r"wincraft: inventory opened", "E opens the inventory", 6, pos)
+    check(r"wincraft: cursor lock on", "the inventory screen locks its own cursor (cursor lock on)", 3, pos)
     time.sleep(0.4)
     g = get_layout(3, pos)
     m.shot("/tmp/wc-b8-inventory-open.ppm")
@@ -674,6 +675,7 @@ def run(proc):
     m.shot("/tmp/wc-b8-inventory.ppm")
     m.qmp.chord("e")
     check(r"wincraft: inventory closed", "E closes the inventory", 6, pos)
+    check(r"wincraft: cursor lock off", "closing the inventory gives the cursor back (cursor lock off)", 3, pos)
     time.sleep(0.3)
 
     # Place the crafting table, then right-click it open for the 3x3 grid.
@@ -1185,6 +1187,30 @@ def run(proc):
         tp_home()
         reaim()
 
+    def clean_spot():
+        """Dry, uncluttered cell away from the spawn ring, for the tests that
+        need room (creative flight and fall, window slides): the shape tests
+        fill the ring around the spawn cell and the water bucket floods it.
+        Same safety rule as tp_home: the spot is kept only when no fall,
+        splash, drown, burn or death line follows the teleport."""
+        bad = r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost"
+        for cand in ("45 31 71", "42 33 73", "45 25 74", "45 24 73"):
+            p0 = len(log_text())
+            m.type_text("/tp %s\n" % cand)
+            try:
+                wait_for(r"wincraft: cheat tp %s\b" % cand.replace(" ", ","), 8, p0)
+            except RuntimeError:
+                continue
+            t0 = time.time()
+            while time.time() - t0 < 2.0:
+                time.sleep(0.1)
+            if not re.search(bad, log_text()[p0:]):
+                reaim()
+                return cand
+        tp_home()
+        reaim()
+        return None
+
     def place_at(rx, spots=2, tries=96, turn=0, verbose=False):
         """place_expect from a fresh aim straight down, raised 19 px to the
         first ring (the ground 0.5 to 1 block ahead): 96 clicks = 6 rings of
@@ -1193,6 +1219,13 @@ def run(proc):
         earlier tests (lot 0.1.776: the spruce and acacia doors found no free
         cell left there), so after the sweeps a last try hops one cell ahead
         and sweeps from the new cell."""
+        # a hop or a safety teleport moves the player: the spawn cell is the
+        # reference position (the drop, save and reload tests depend on it),
+        # so the player goes back there before this function returns.
+        def back_home():
+            tp_home()
+            reaim()
+        moved = False
         for k in range(spots + 1):
             reaim()
             if k == spots:
@@ -1202,12 +1235,15 @@ def run(proc):
                 m.qmp.key_event("w", False)
                 m.qmp.key_event("spc", False)
                 wait_frames(1)
+                moved = True
                 reaim()
             elif turn or k:
                 m.move_rel(turn + k * 137, 0)
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
+                if moved:
+                    back_home()
                 return got
         # last resort: the ground around the spawn cell is full (ISO 0.1.777:
         # the spruce door found no free cell even after the hop): teleport to
@@ -1229,7 +1265,10 @@ def run(proc):
             m.move_rel(0, -19)
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
+                back_home()
                 return got
+        if moved:
+            back_home()
         return None
 
     # no fall, drown or burn damage for the whole section (the lava bucket
@@ -1591,6 +1630,8 @@ def run(proc):
     time.sleep(0.5)
 
     # ---- creative mode: G, flight, infinite blocks, no damage ----------
+    clean_spot()                    # dry, uncluttered ground: the spawn ring is full
+    m.move_rel(0, 200)
     pos = len(log_text())
     # the keyboard crafting test used the planks up and a broken block now
     # gives its item on the ground: ask for 3 dirt for the creative test
@@ -1771,7 +1812,7 @@ def run(proc):
     else:
         fail("no seam flow cell in the new strip (curtains on 4 edges, seam cells seen: %r)"
              % (seam[:6],))
-    tp_home()
+    clean_spot()                    # a clean dry cell for the window-slide flight
     pos = len(log_text())
     m.qmp.chord("g")
     check(r"wincraft: gamemode survival", "G switches back to survival mode", 4, pos)
