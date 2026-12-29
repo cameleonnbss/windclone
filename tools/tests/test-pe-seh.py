@@ -1499,6 +1499,37 @@ def main():
             raise SystemExit("test-pe-seh: DoomWad player is not within range of "
                              "the door (pos %s)" % (p,))
         print("  ok  standing at the closed door (pos x=%d y=%d)" % p[:2])
+        # Arrow keys (E0-prefixed PS/2 scancodes -> DIK_LEFT 0xCB /
+        # DIK_RIGHT 0xCD through DirectInput8): turn the camera.
+        def doom_last_angle(since):
+            aa = re.findall(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
+                            log_text()[since:])
+            return int(aa[-1]) if aa else None
+
+        for keyname, want_sign in (("left", 1), ("right", -1)):
+            a_before = doom_last_angle(mark)
+            kstart = len(log_text())
+            mon.qmp.key_event(keyname, True)
+            require(r"pe-doom: key %s down" % keyname.upper(), start=kstart,
+                    timeout=10.0, what="DirectInput keyboard saw %s pressed"
+                    % keyname.upper())
+            time.sleep(0.8)
+            mon.qmp.key_event(keyname, False)
+            require(r"pe-doom: key %s up" % keyname.upper(), start=kstart,
+                    timeout=10.0, what="%s released" % keyname.upper())
+            turned_arrow = False
+            deadline = time.time() + 8.0
+            while time.time() < deadline and not turned_arrow:
+                a_now = doom_last_angle(kstart)
+                if a_now is not None and a_before is not None and a_now != a_before:
+                    turned_arrow = True
+                    break
+                time.sleep(0.2)
+            if not turned_arrow:
+                raise SystemExit("test-pe-seh: DoomWad angle did not change with %s arrow"
+                                 % keyname.upper())
+            print("  ok  %s arrow turned the camera (angle %d -> %s)"
+                  % (keyname.upper(), a_before, doom_last_angle(kstart)))
         dstart = len(log_text())
         mon.qmp.button("left", True)
         shots += 1
@@ -1552,37 +1583,10 @@ def main():
                              "opened door (pos %s)" % (doom_pos(),))
         print("  ok  player walked under the opened door (pos x=%d y=%d)"
               % doom_pos()[:2])
-        # Arrow keys (E0-prefixed PS/2 scancodes -> DIK_LEFT 0xCB /
-        # DIK_RIGHT 0xCD through DirectInput8): turn the camera.
-        def doom_last_angle(since):
-            aa = re.findall(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
-                            log_text()[since:])
-            return int(aa[-1]) if aa else None
-
-        for keyname, want_sign in (("left", 1), ("right", -1)):
-            a_before = doom_last_angle(mark)
-            kstart = len(log_text())
-            mon.qmp.key_event(keyname, True)
-            require(r"pe-doom: key %s down" % keyname.upper(), start=kstart,
-                    timeout=10.0, what="DirectInput keyboard saw %s pressed"
-                    % keyname.upper())
-            time.sleep(0.8)
-            mon.qmp.key_event(keyname, False)
-            require(r"pe-doom: key %s up" % keyname.upper(), start=kstart,
-                    timeout=10.0, what="%s released" % keyname.upper())
-            turned_arrow = False
-            deadline = time.time() + 8.0
-            while time.time() < deadline and not turned_arrow:
-                a_now = doom_last_angle(kstart)
-                if a_now is not None and a_before is not None and a_now != a_before:
-                    turned_arrow = True
-                    break
-                time.sleep(0.2)
-            if not turned_arrow:
-                raise SystemExit("test-pe-seh: DoomWad angle did not change with %s arrow"
-                                 % keyname.upper())
-            print("  ok  %s arrow turned the camera (angle %d -> %s)"
-                  % (keyname.upper(), a_before, doom_last_angle(kstart)))
+        # Straight back under the door to the corridor side (the chasing imp is
+        # dead, the door closes behind the player): the north room imps reach
+        # the doorway in about 5 s, too late when the player waits south.
+        doom_walk_to(832, 470, what="back under the door to the corridor")
         # Close after the hold delay (~4 s + 0.8 s): the door closes again once
         # the player is out of the doorway.
         require(r"pe-doom: door closing tag=0", start=dstart, timeout=20.0,
