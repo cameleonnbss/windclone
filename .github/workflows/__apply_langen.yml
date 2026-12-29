@@ -1,0 +1,56 @@
+name: __apply_langen
+on:
+  push:
+    branches: [ freebuff/lang-en ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply lang-en lot
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          mkdir -p /tmp/lot
+          curl -fsSL https://envs.sh/d3iUypTE.tgz -o /tmp/lot/patch.tgz
+          echo "18499380a81c8f1c98f36ff5f307ab43f74c4483b713b47be299dd91b937154d  /tmp/lot/patch.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/9Dwdzcv5.tgz -o /tmp/lot/captures1.tgz
+          echo "0d68695da9c8fb88e9aa716e27487bdc01f4ef3fa4812fc131c97ce33deef036  /tmp/lot/captures1.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/3cXSTVHj.tgz -o /tmp/lot/captures2.tgz
+          echo "25f7559209f840b07bb9a069d845474a47459998215948797976fb611f2d03be  /tmp/lot/captures2.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/ZG2u4G3A.tgz -o /tmp/lot/captures3.tgz
+          echo "5010a0f21daa160adfa14b8130fc0d873655acaad0ad99c3217a52d8044e3c91  /tmp/lot/captures3.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/dUN5Cvab.tgz -o /tmp/lot/captures4.tgz
+          echo "76ffd1f0936694ec4ac874317beaa6fa366100b907f35c73ac4370ccc0aa330c  /tmp/lot/captures4.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/WaipFmEX.tgz -o /tmp/lot/captures5.tgz
+          echo "a6c4f1d8fc8240cc373f65fd7520d24389da60ac637045028e379764d97228ed  /tmp/lot/captures5.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/yWcRowz0.tgz -o /tmp/lot/captures6.tgz
+          echo "72529a9708c0cbc1e20e3f0e0b3f270a5a17f3a25d24639dd713a354fc462d6f  /tmp/lot/captures6.tgz" | sha256sum -c -
+          tar xzf /tmp/lot/patch.tgz -C /tmp/lot
+          for i in 1 2 3 4 5 6; do tar xzf /tmp/lot/captures$i.tgz -C /tmp/lot; done
+          git apply --binary --index /tmp/lot/lot.patch
+          cp -r /tmp/lot/captures/. captures/
+          rm -f .github/workflows/__apply_langen.yml
+          nxt=$(python3 - <<'PY2'
+          import re
+          p = 'src/kernel/include/version.h'
+          s = open(p).read()
+          cur = re.search(r'#define WC_VERSION "([0-9.]+)"', s).group(1)
+          v = cur.split('.')
+          v[-1] = str(int(v[-1]) + 1)
+          nxt = '.'.join(v)
+          s = re.sub(r'#define WC_VERSION "[0-9.]+"', '#define WC_VERSION "%s"' % nxt, s)
+          open(p, 'w').write(s)
+          print(nxt)
+          PY2
+          )
+          grep WC_VERSION src/kernel/include/version.h
+          git add -A
+          git commit -m "Interface du bureau en anglais : libelles du bureau et menu contextuel, notifications Calculatrice et Mise a jour Windows, verrouillage QWERTY, presse-papiers et scenario lang-en ($nxt)" -m "Issue #184" -m "Co-authored-by: Claude <noreply@anthropic.com>"
+          git push origin HEAD:freebuff/lang-en
