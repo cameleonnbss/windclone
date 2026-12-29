@@ -55,19 +55,19 @@
 /* tokens */
 enum {
     T_EOF = 0, T_WORD, T_SEMI, T_PIPE, T_AND, T_OR, T_BG,
-    T_LT, T_GT, T_GTGT, T_2GT, T_2GTGT, T_2GTA1,
+    T_LT, T_GT, T_GTGT, T_2GT, T_2GTGT, T_2GTA1, T_HERESTR,
     T_LPAREN, T_RPAREN, T_DSEMI,
 };
 
 /* AST node kinds */
 enum {
     N_SIMPLE = 1, N_PIPE, N_AND, N_OR, N_LIST, N_BG, N_IF, N_WHILE,
-    N_FOR, N_CASE, N_FUNC, N_BRACE, N_SUBSHELL, N_REDIR, N_NOT,
+    N_FOR, N_SELECT, N_CASE, N_FUNC, N_BRACE, N_SUBSHELL, N_REDIR, N_NOT,
 };
 
 /* redirection kinds */
 enum {
-    R_IN = 1, R_OUT, R_APPEND, R_ERR, R_ERRAPPEND, R_ERRTOOUT,
+    R_IN = 1, R_OUT, R_APPEND, R_ERR, R_ERRAPPEND, R_ERRTOOUT, R_HERESTR,
 };
 
 struct sh_token {
@@ -287,6 +287,7 @@ struct xw {
 static struct xw xw_tmp;
 static char argstore[SH_ARGS_MAX][SH_FIELD_MAX];
 static char redir_targets[8][SH_FIELD_MAX];
+static int herestr_seq;
 static char csub_buf[6144];
 static char split_buf[SH_MAX_FIELDS][SH_FIELD_MAX];
 static char scratch[SH_SCRIPT_MAX + 1];
@@ -768,7 +769,16 @@ static void lex_token(struct lexer *lx, struct sh_token *t)
     if (c == '&') { lx->i++; t->type = T_BG; return; }
     if (c == '(') { lx->i++; t->type = T_LPAREN; return; }
     if (c == ')') { lx->i++; t->type = T_RPAREN; return; }
-    if (c == '<') { lx->i++; t->type = T_LT; return; }
+    if (c == '<') {
+        if (lx->s[lx->i + 1] == '<' && lx->s[lx->i + 2] == '<') {
+            lx->i += 3;
+            t->type = T_HERESTR;
+            return;
+        }
+        lx->i++;
+        t->type = T_LT;
+        return;
+    }
     if (c == '>') {
         if (lx->s[lx->i + 1] == '>') { lx->i += 2; t->type = T_GTGT; }
         else { lx->i++; t->type = T_GT; }
@@ -917,7 +927,7 @@ static int parse_command(struct parser *p);
 static int is_redir_token(int type)
 {
     return type == T_LT || type == T_GT || type == T_GTGT || type == T_2GT ||
-           type == T_2GTGT || type == T_2GTA1;
+           type == T_2GTGT || type == T_2GTA1 || type == T_HERESTR;
 }
 
 static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
@@ -931,6 +941,7 @@ static void parse_redir_into(struct parser *p, int *rstart, int *rcount)
         int tp = p->cur.type;
         r.target = -1;
         if (tp == T_LT) r.type = R_IN;
+        else if (tp == T_HERESTR) r.type = R_HERESTR;
         else if (tp == T_GT) r.type = R_OUT;
         else if (tp == T_GTGT) r.type = R_APPEND;
         else if (tp == T_2GT || tp == T_2GTGT || tp == T_2GTA1) {
@@ -1129,6 +1140,59 @@ static int parse_compound(struct parser *p)
         par_advance(p);
         return finish_compound(p, node_new(N_FOR, body, wi, nameoff));
     }
+    if (tok_is_word(&p->cur, "select")) {
+        par_advance(p);
+        if (p->cur.type != T_WORD || !valid_name(p->cur.raw)) {
+            par_err(p, "select");
+            return -1;
+        }
+        int nameoff = spool_add(p->cur.raw, -1);
+        if (nameoff < 0) {
+            par_err(p, "script too long");
+            return -1;
+        }
+        par_advance(p);
+        int wi = -1;
+        if (tok_is_word(&p->cur, "in")) {
+            par_advance(p);
+            if (nwlists >= SH_MAX_WLISTS) {
+                par_err(p, "too many select lists");
+                return -1;
+            }
+            wi = nwlists++;
+            wlists[wi].n = 0;
+            while (p->cur.type == T_WORD) {
+                if (wlists[wi].n >= SH_WLISTS_MAX) {
+                    par_err(p, "too many select words");
+                    return -1;
+                }
+                int off = spool_add(p->cur.raw, -1);
+                if (off < 0) {
+                    par_err(p, "script too long");
+                    return -1;
+                }
+                wlists[wi].off[wlists[wi].n++] = off;
+                par_advance(p);
+            }
+        }
+        while (p->cur.type == T_SEMI)
+            par_advance(p);
+        if (!tok_is_word(&p->cur, "do")) {
+            par_err(p, "do");
+            return -1;
+        }
+        par_advance(p);
+        static const char *const st_done[] = { "done" };
+        int body = parse_list(p, st_done, 1);
+        if (p->err)
+            return -1;
+        if (!tok_is_word(&p->cur, "done")) {
+            par_err(p, "done");
+            return -1;
+        }
+        par_advance(p);
+        return finish_compound(p, node_new(N_SELECT, body, wi, nameoff));
+    }
     if (tok_is_word(&p->cur, "while") || tok_is_word(&p->cur, "until")) {
         int until = tok_is_word(&p->cur, "until");
         par_advance(p);
@@ -1309,7 +1373,7 @@ static int parse_command(struct parser *p)
     if (p->cur.type == T_LPAREN || tok_is_word(&p->cur, "if") ||
         tok_is_word(&p->cur, "for") || tok_is_word(&p->cur, "while") ||
         tok_is_word(&p->cur, "until") || tok_is_word(&p->cur, "case") ||
-        tok_is_word(&p->cur, "{")) {
+        tok_is_word(&p->cur, "select") || tok_is_word(&p->cur, "{")) {
         result = parse_compound(p);
         p->depth--;
         return result;
@@ -2747,6 +2811,11 @@ static int hd_prepare(const char *in, char *out, int cap)
             }
             continue;
         }
+        if (c == '<' && p[1] == '<' && p[2] == '<') {
+            if (o < cap - 3) { out[o++] = '<'; out[o++] = '<'; out[o++] = '<'; }
+            p += 3;
+            continue;
+        }
         if (c == '<' && p[1] == '<' && p[2] != '<') {
             const char *q = p + 2;
             int strip = 0;
@@ -2934,6 +3003,11 @@ static int hd_interactive_prepare(const char *in, char *out, int cap)
             }
             continue;
         }
+        if (c == '<' && p[1] == '<' && p[2] == '<') {
+            if (o < cap - 3) { out[o++] = '<'; out[o++] = '<'; out[o++] = '<'; }
+            p += 3;
+            continue;
+        }
         if (c == '<' && p[1] == '<' && p[2] != '<') {
             const char *q = p + 2;
             int strip = 0;
@@ -3067,6 +3141,33 @@ static int apply_redirs(const struct gredir *rs, int nr, char targets[][SH_FIELD
             }
             if (fd != STDERR_FILENO) {
                 wc_dup2(fd, STDERR_FILENO);
+                wc_close(fd);
+            }
+            break;
+        }
+        case R_HERESTR: {
+            char path[64];
+            int o = 0;
+            app_strn(path, &o, (int)sizeof path, "/tmp/.shhs");
+            app_num(path, &o, (int)sizeof path, wc_getpid());
+            app_ch(path, &o, (int)sizeof path, '-');
+            app_num(path, &o, (int)sizeof path, (long)(herestr_seq++));
+            path[o] = '\0';
+            long wf = wc_open_flags(path, WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
+            if (wf < 0) {
+                err2("sh: ", path, ": cannot create");
+                return -1;
+            }
+            wc_write(wf, t, wc_strlen(t));
+            wc_write(wf, "\n", 1);
+            wc_close(wf);
+            long fd = wc_open(path);
+            if (fd < 0) {
+                err2("sh: ", path, ": cannot open");
+                return -1;
+            }
+            if (fd != STDIN_FILENO) {
+                wc_dup2(fd, STDIN_FILENO);
                 wc_close(fd);
             }
             break;
@@ -4735,6 +4836,91 @@ static int exec_for(int ni, int cond_mode)
     return status;
 }
 
+static int exec_select(int ni, int cond_mode)
+{
+    int body = nodes[ni].a;
+    int wi = nodes[ni].b;
+    const char *name = spool_get(nodes[ni].c);
+    char values[64][SH_FIELD_MAX];
+    int nvals = 0;
+    if (wi < 0) {
+        for (int i = 0; i < npos && nvals < 64; i++)
+            copy_bounded(values[nvals++], SH_FIELD_MAX, pos_params[i]);
+    } else {
+        for (int w = 0; w < wlists[wi].n; w++) {
+            expand_word_mode(spool_get(wlists[wi].off[w]), &xw_tmp, 0);
+            for (int k = 0; k < xw_tmp.n && nvals < 64; k++)
+                copy_bounded(values[nvals++], SH_FIELD_MAX, xw_tmp.f[k].s);
+        }
+    }
+    int status = 0;
+    loop_depth++;
+    for (;;) {
+        for (int i = 0; i < nvals; i++) {
+            out_str(STDERR_FILENO, " ");
+            wc_put_dec(STDERR_FILENO, (unsigned long)(i + 1));
+            out_str(STDERR_FILENO, ") ");
+            out_str(STDERR_FILENO, values[i]);
+            out_str(STDERR_FILENO, "\n");
+        }
+        const char *ps3 = var_get("PS3");
+        out_str(STDERR_FILENO, (ps3 != 0 && ps3[0] != '\0') ? ps3 : "#? ");
+        char line[SH_LINE_MAX];
+        int n = 0;
+        int got = 0;
+        for (;;) {
+            char ch = 0;
+            long r = wc_read(STDIN_FILENO, &ch, 1);
+            if (r <= 0)
+                break;
+            got = 1;
+            if (ch == '\n')
+                break;
+            if (ch == '\r')
+                continue;
+            if (n + 1 < (int)sizeof line)
+                line[n++] = ch;
+        }
+        if (!got) {
+            status = 1;
+            break;
+        }
+        line[n] = '\0';
+        const char *p = line;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        long choice = 0;
+        int digits = 0;
+        while (*p >= '0' && *p <= '9') {
+            if (choice < 1000000)
+                choice = choice * 10 + (*p - '0');
+            p++;
+            digits = 1;
+        }
+        while (*p == ' ' || *p == '\t' || *p == '\r')
+            p++;
+        if (!digits || *p != '\0' || choice < 1 || choice > nvals)
+            var_set(name, "", 0);
+        else
+            var_set(name, values[choice - 1], 0);
+        status = exec_node(body, cond_mode);
+        last_status = status;
+        if (shell_exit_flag || return_flag)
+            break;
+        if (break_count > 0) {
+            break_count--;
+            break;
+        }
+        if (continue_count > 0) {
+            continue_count--;
+            if (continue_count > 0)
+                break;
+        }
+    }
+    loop_depth--;
+    return status;
+}
+
 static int exec_while(int ni, int cond_mode)
 {
     int cond = nodes[ni].a;
@@ -4838,6 +5024,8 @@ static int exec_node(int ni, int cond_mode)
         return exec_while(ni, cond_mode);
     case N_FOR:
         return exec_for(ni, cond_mode);
+    case N_SELECT:
+        return exec_select(ni, cond_mode);
     case N_CASE:
         return exec_case(ni, cond_mode);
     case N_FUNC:

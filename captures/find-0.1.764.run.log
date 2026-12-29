@@ -1,0 +1,1 @@
+    ok: find -> find: /src/hello.c | find: 1 matches | find: 2 matches | find: 0 matches | shell: find exited with 0 | shell: find exited with 1 | find: /tmp/fnd.bat | find: 2: two | find: 4: two | find: one | find: three | find: usage find | find: cannot open /tmp/nofind | find: too big | shell: find exited with 2

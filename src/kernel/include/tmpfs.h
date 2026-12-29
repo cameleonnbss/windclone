@@ -93,6 +93,12 @@ int tmpfs_mkdir(const char *name);
 /* 1 = the live entry is a directory, 0 = a file, -1 = no such entry. */
 int tmpfs_isdir(const char *name);
 
+/* Named FIFO (0.1.764): a marker entry with no bytes, backed by a pipe id. */
+int tmpfs_mkfifo(const char *name);
+int tmpfs_isfifo(const char *name);
+int tmpfs_fifo_id(const char *name);
+int tmpfs_set_fifo_id(const char *name, int id);
+
 /* Forget a file and free its slot. 0 / -WC_ENOENT. */
 int tmpfs_remove(const char *name);
 

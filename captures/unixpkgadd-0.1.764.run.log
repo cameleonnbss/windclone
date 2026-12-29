@@ -1,0 +1,2 @@
+    ok: unixpkgadd -> sh /tmp/unixpkgadd.sh (ALL OK)
+    ok: unixpkgadd -> reboot on same disk PERSIST OK

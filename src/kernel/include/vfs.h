@@ -111,6 +111,12 @@ int64_t vfs_remove_tree(const char *path);
  * full. A directory has no bytes; it is a name that children use as a prefix. */
 int64_t vfs_mkdir(const char *path);
 
+/* Named FIFO in the writable store (0.1.764). Same rules as mkdir; the
+ * backing pipe object is bound on first open and released on unlink. */
+int64_t vfs_mkfifo(const char *path);
+int64_t vfs_fifo_id(const char *path);
+int64_t vfs_fifo_set_id(const char *path, int id);
+
 /* Is this path a store directory? 1 yes, 0 no (a file or the archive), -1 no
  * such path. */
 /* Path following: resolve links and return the target path, or -WC_ELOOP. */

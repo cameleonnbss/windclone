@@ -11,10 +11,13 @@
 #include "string.h"
 #include "rtc.h"
 #include "mount.h"
+#include "pipes.h"
 
 struct tfile {
     int      used;
     int      isdir;      /* a name other names use as a prefix; no bytes */
+    int      isfifo;     /* named FIFO marker entry                     */
+    int      fifo_id;    /* pipe object backing the FIFO, -1 if none   */
     uint32_t gen;        /* bumped on every create; 0 means this slot is free */
     char     name[TMPFS_NAME_MAX];
     char     owner[32];  /* user that owns this entry; "" = shared/system */
@@ -230,6 +233,10 @@ static void store_purge(int sid)
         file_clear_blocks(&pool[i]);
         pool[i].used = 0;
         pool[i].isdir = 0;
+        if (pool[i].isfifo && pool[i].fifo_id >= 0)
+            pipe_destroy(pool[i].fifo_id);
+        pool[i].isfifo = 0;
+        pool[i].fifo_id = -1;
         pool[i].name[0] = '\0';
         pool[i].owner[0] = '\0';
         pool[i].size = 0;
@@ -392,6 +399,8 @@ int tmpfs_create(const char *name)
          * file — see tmpfs_gen(). */
         pool[i].gen++;
         pool[i].isdir = 0;
+        pool[i].isfifo = 0;
+        pool[i].fifo_id = -1;
         for (unsigned bi = 0; bi < TMPFS_BLOCKS_PER_FILE; bi++)
             pool[i].blocks[bi] = 0xFFFFu;
         size_t l = strlen(name);
@@ -443,6 +452,42 @@ int tmpfs_isdir(const char *name)
     return pool[idx].isdir ? 1 : 0;
 }
 
+int tmpfs_mkfifo(const char *name)
+{
+    int idx = tmpfs_create(name);
+    if (idx >= 0) {
+        pool[idx].isfifo = 1;
+        pool[idx].fifo_id = -1;
+        pool[idx].mode = 0010644;
+    }
+    return idx;
+}
+
+int tmpfs_isfifo(const char *name)
+{
+    int idx = find_by_name(name);
+    if (idx < 0)
+        return 0;
+    return pool[idx].isfifo ? 1 : 0;
+}
+
+int tmpfs_fifo_id(const char *name)
+{
+    int idx = find_by_name(name);
+    if (idx < 0 || !pool[idx].isfifo)
+        return -1;
+    return pool[idx].fifo_id;
+}
+
+int tmpfs_set_fifo_id(const char *name, int id)
+{
+    int idx = find_by_name(name);
+    if (idx < 0 || !pool[idx].isfifo)
+        return WC_ENOENT;
+    pool[idx].fifo_id = id;
+    return 0;
+}
+
 int tmpfs_has_children(const char *name)
 {
     size_t l = strlen(name);
@@ -472,8 +517,12 @@ int tmpfs_remove(const char *name)
         }
     }
     file_clear_blocks(&pool[idx]);
+    if (pool[idx].isfifo && pool[idx].fifo_id >= 0)
+        pipe_destroy(pool[idx].fifo_id);
     pool[idx].used = 0;
     pool[idx].isdir = 0;
+    pool[idx].isfifo = 0;
+    pool[idx].fifo_id = -1;
     pool[idx].name[0] = '\0';
     pool[idx].owner[0] = '\0';
     pool[idx].size = 0;
@@ -1026,7 +1075,7 @@ int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)
         out->name[l] = '\0';
         out->namelen = l;
         out->size = pool[i].isdir ? 0 : pool[i].size;
-        out->flags = (pool[i].isdir ? WC_ENTRY_DIR : 0) | (pool[i].hidden ? WC_ENTRY_HIDDEN : 0);
+        out->flags = (pool[i].isdir ? WC_ENTRY_DIR : 0) | (pool[i].isfifo ? WC_ENTRY_FIFO : 0) | (pool[i].hidden ? WC_ENTRY_HIDDEN : 0);
         return 0;
     }
     return WC_ENOENT;

@@ -343,6 +343,35 @@ big line 089 $x-0123456789
 EOF
 check heredoc_big_expand x "$(grep -c 'world-0123456789' /tmp/sh_hd_bigx)" 90
 
+# 0.1.764: special parameters, select and here-strings.
+set -- "a" "b c" "d"
+r=$(printf '%s|%s|' "$#" "$*"; for x in "$@"; do printf '%s|' "$x"; done)
+check special_star_at x "$r" '3|a b c d|a|b c|d|'
+case $$ in ""|0) r=bad;; *) r=ok;; esac
+check special_dollar x "$r" ok
+(sleep 1) > /tmp/sh_bg2.out &
+bpid2=$!
+case "$bpid2" in ""|0) r=bad;; *) r=ok;; esac
+check special_bang x "$r" ok
+wait
+
+r=$(cat <<< "hello world")
+check herestring_basic x "$r" 'hello world'
+hv=abc
+r=$(cat <<< "$hv def")
+check herestring_expand x "$r" 'abc def'
+r=$(cat <<< "")
+check herestring_empty x "$r" ''
+
+r=$(select x in a b; do echo "pick=$x"; break; done <<< 2)
+check select_choice x "$r" 'pick=b'
+r=$(select x in a b; do echo "[$x]"; break; done <<< 9)
+check select_invalid x "$r" '[]'
+printf '1\n2\n' > /tmp/sh_selin
+r=$(select x in one two; do echo "got=$x"; if [ "$x" = two ]; then break; fi; done < /tmp/sh_selin)
+check select_two x "$r" 'got=one
+got=two'
+
 if [ $bad = 0 ]; then
     echo "shelltest: ALL OK ($ok checks)"
 else

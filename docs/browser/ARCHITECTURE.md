@@ -726,6 +726,10 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   tampons du navigateur ont ete reduits (netbuf JS 1,5 Mio, tas Duktape
   2 Mio, en-tete video 1 Mio, page 1 Mio, arene WebP 2 Mio) pour tenir avec
   la marge dynamique ; le decodeur video autonome garde ses tailles.
+  Verification 0.1.764 : ce chiffre est la RAM réellement utilisable par le
+  PMM (MemTotal 73 088 kB, soit 71,4 Mio ; carte Limine mesurée dans
+  `docs/system/UNIX.md` et `docs/kernel/KERNEL_STRUCTURE.md`), pas une fuite ;
+  le scénario `unixmem` mesure fork/mmap sans fuite (deltas 0 kB).
 ## Mise en page, suite (0.1.746)
 
 - `auto-fill` : `wcl::BrowserLayout::tr_repeat_count` retire les pistes

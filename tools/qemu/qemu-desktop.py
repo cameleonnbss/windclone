@@ -15875,6 +15875,36 @@ def run_unix770_scenario(iso, shot, sc, script, okpat, timeout=120,
         LOG = log0
 
 
+def run_unixfat_scenario(iso, shot=None):
+    """Real FAT16 disk proof (0.1.764): boots a 16 MiB FAT16 superfloppy as the
+    data disk, runs /tmp/unixfat.sh to write/read/stat D:/UNIXFAT.TXT through
+    the VFS, then checks the raw image on the host holds the written bytes."""
+    disk = "/tmp/wc-unixfat.img"
+    make_fat16_blank(disk)
+    log, monp, qmpp = ("/tmp/wc-unixfat.log", "/tmp/wc-unixfat-mon",
+                       "/tmp/wc-unixfat-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/unixfat.sh\n")
+        mark, _ = wait_serial_after(mark, r"unixfat: ALL OK", 60)
+        mark, _ = wait_serial_after(mark, r"shell: sh exited with 0", 30)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    with open(disk, "rb") as fh:
+        if b"unixfat-proof" not in fh.read():
+            raise SystemExit("unixfat: FAT16 image on host lacks unixfat-proof")
+    print("    ok: unixfat -> sh /tmp/unixfat.sh (ALL OK), FAT16 image holds unixfat-proof")
+
+
 def run_unixshots_scenario(iso, shot=None):
     """Regenerate the four Unix base captures in docs/screenshots/."""
     disk = _fresh_disk("unixshots")
@@ -33309,6 +33339,23 @@ def main():
                              "unixcronat_persist.sh",
                              r"cronat: PERSIST OK", 180)
         return
+    if sc == "unixfifo":
+        run_unix770_scenario(iso, shot, sc, "fifotest.sh",
+                             r"fifotest: ALL OK", 120)
+        return
+    if sc == "unixpkupgrade":
+        run_unix770_scenario(iso, shot, sc, "pkgupgrade.sh",
+                             r"pkgupgrade: ALL OK", 120,
+                             "pkgupgrade_persist.sh",
+                             r"pkgupgrade: PERSIST OK", 120)
+        return
+    if sc == "unixmem":
+        run_unix770_scenario(iso, shot, sc, "unixmem.sh",
+                             r"unixmem: ALL OK", 180)
+        return
+    if sc == "unixfat":
+        run_unixfat_scenario(iso, shot)
+        return
 
     if sc == "shellcore":
         run_shellcore_scenario(iso, shot)
@@ -33539,6 +33586,10 @@ def main():
             ("unixpkgadd", lambda i, s=None: run_unix770_scenario(i, s, "unixpkgadd", "unixpkgadd.sh", r"pkgadd: ALL OK", 120, "unixpkgadd_persist.sh", r"pkgadd: PERSIST OK", 120)),
             ("unixusers", lambda i, s=None: run_unix770_scenario(i, s, "unixusers", "unixusers.sh", r"unixusers: ALL OK", 120, "unixusers_persist.sh", r"unixusers: PERSIST OK", 120)),
             ("unixcronat", lambda i, s=None: run_unix770_scenario(i, s, "unixcronat", "unixcronat.sh", r"cronat: ALL OK", 180, "unixcronat_persist.sh", r"cronat: PERSIST OK", 180)),
+            ("unixfifo", lambda i, s=None: run_unix770_scenario(i, s, "unixfifo", "fifotest.sh", r"fifotest: ALL OK", 120)),
+            ("unixpkupgrade", lambda i, s=None: run_unix770_scenario(i, s, "unixpkupgrade", "pkgupgrade.sh", r"pkgupgrade: ALL OK", 120, "pkgupgrade_persist.sh", r"pkgupgrade: PERSIST OK", 120)),
+            ("unixmem", lambda i, s=None: run_unix770_scenario(i, s, "unixmem", "unixmem.sh", r"unixmem: ALL OK", 180)),
+            ("unixfat", lambda i, s=None: run_unixfat_scenario(i, s)),
             ("allprograms", run_allprograms_scenario),
             ("mediaplay", run_mediaplay_scenario),
             ("trashicon", run_trashicon_scenario),

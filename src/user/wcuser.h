@@ -799,6 +799,11 @@ static inline long wc_link(const char *oldpath, const char *newpath)
     return wc_call2(SYS_LINK, (long)oldpath, (long)newpath);
 }
 
+static inline long wc_mkfifo(const char *path)
+{
+    return wc_call1(SYS_MKFIFO, (long)path);
+}
+
 static inline long wc_chown(const char *path, long uid, long gid)
 {
     return wc_call3(SYS_CHOWN, (long)path, uid, gid);

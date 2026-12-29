@@ -1,0 +1,2 @@
+    ok: unixcronat -> sh /tmp/unixcronat.sh (ALL OK)
+    ok: unixcronat -> reboot on same disk PERSIST OK

@@ -217,9 +217,13 @@ static int t_realpath(int argc, char **argv)
                 pos = 0;
                 continue;
             }
-            for (int q = 0; cand[q] != '\0' && rn < (int)sizeof res - 1; q++)
-                res[rn++] = cand[q];
-            res[rn] = '\0';
+            {
+                int q = 0;
+                for (; cand[q] != '\0' && q < (int)sizeof res - 1; q++)
+                    res[q] = cand[q];
+                res[q] = '\0';
+                rn = q;
+            }
         }
         struct wc_stat resst;
         if (!ok || (!missing_ok && wc_stat(res, &resst) != 0)) {
@@ -388,16 +392,42 @@ static int t_printf(int argc, char **argv)
 static int test_unary(const char *op, const char *arg)
 {
     struct wc_stat st;
+    unsigned ftype;
     if (wc_streq(op, "-n")) return arg[0] != '\0';
     if (wc_streq(op, "-z")) return arg[0] == '\0';
     if (wc_streq(op, "-e")) return wc_stat(arg, &st) == 0;
-    if (wc_streq(op, "-f")) return wc_stat(arg, &st) == 0 && st.type != WC_ENTRY_DIR && !(st.mode & WC_S_IFDIR);
+    if (wc_streq(op, "-f")) {
+        if (wc_stat(arg, &st) != 0) return 0;
+        ftype = st.mode & 0170000u;
+        if (st.type == WC_ENTRY_DIR || ftype == WC_S_IFDIR) return 0;
+        if (ftype == 0010000u || ftype == 0020000u || ftype == 0060000u) return 0;
+#ifdef WC_ENTRY_FIFO
+        if (st.type == WC_ENTRY_FIFO) return 0;
+#endif
+        return 1;
+    }
     if (wc_streq(op, "-d")) return ut_is_dir(arg);
+    if (wc_streq(op, "-b")) return wc_stat(arg, &st) == 0 && (st.mode & 0170000u) == 0060000u;
+    if (wc_streq(op, "-c")) return wc_stat(arg, &st) == 0 && (st.mode & 0170000u) == 0020000u;
+    if (wc_streq(op, "-p")) {
+        if (wc_stat(arg, &st) != 0) return 0;
+#ifdef WC_ENTRY_FIFO
+        if (st.type == WC_ENTRY_FIFO) return 1;
+#endif
+        return (st.mode & 0170000u) == 0010000u;
+    }
+    if (wc_streq(op, "-S")) return 0; /* no socket type in this VFS */
     if (wc_streq(op, "-s")) return wc_stat(arg, &st) == 0 && st.size > 0;
     if (wc_streq(op, "-r")) return wc_access(arg, WC_R_OK) == 0;
     if (wc_streq(op, "-w")) return wc_access(arg, WC_W_OK) == 0;
     if (wc_streq(op, "-x")) return wc_access(arg, WC_X_OK) == 0;
     if (wc_streq(op, "-L") || wc_streq(op, "-h")) return ut_is_symlink(arg);
+    if (wc_streq(op, "-u")) return wc_stat(arg, &st) == 0 && (st.mode & 04000u) != 0;
+    if (wc_streq(op, "-g")) return wc_stat(arg, &st) == 0 && (st.mode & 02000u) != 0;
+    if (wc_streq(op, "-k")) return wc_stat(arg, &st) == 0 && (st.mode & 01000u) != 0;
+    if (wc_streq(op, "-t")) return wc_isatty(cub_atol(arg)) == 1;
+    if (wc_streq(op, "-O")) return wc_getuid() == 0;
+    if (wc_streq(op, "-G")) return wc_getgid() == 0;
     return -1;
 }
 
@@ -426,9 +456,20 @@ static int test_primary(char **av, int n, int *pos, int *errp)
     if (*pos + 2 < n) {
         const char *op = av[*pos + 1];
         const char *b = av[*pos + 2];
-        if (wc_streq(op, "=") || wc_streq(op, "==") || wc_streq(op, "!=")) {
-            int eq = wc_streq(tok, b);
-            if (wc_streq(op, "!=")) eq = !eq;
+        if (wc_streq(op, "=") || wc_streq(op, "==") || wc_streq(op, "!=") ||
+            wc_streq(op, "<") || wc_streq(op, ">")) {
+            int eq;
+            if (wc_streq(op, "<") || wc_streq(op, ">")) {
+                int cmp = 0;
+                for (int k = 0;; k++) {
+                    if (tok[k] != b[k]) { cmp = (unsigned char)tok[k] < (unsigned char)b[k] ? -1 : 1; break; }
+                    if (tok[k] == '\0') break;
+                }
+                eq = wc_streq(op, "<") ? cmp < 0 : cmp > 0;
+            } else {
+                eq = wc_streq(tok, b);
+                if (wc_streq(op, "!=")) eq = !eq;
+            }
             (*pos) += 3;
             return eq;
         }
@@ -710,9 +751,10 @@ static int t_paste(int argc, char **argv)
     int dn = 1;
     int i = 1;
     while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
-        if (wc_streq(argv[i], "-d")) {
-            if (i + 1 >= argc) { err("paste: missing delimiter\n"); return 2; }
-            const char *d = argv[++i];
+        if (argv[i][1] == 'd' && (argv[i][2] != '\0' || i + 1 < argc)) {
+            const char *d;
+            if (argv[i][2] != '\0') d = argv[i] + 2;
+            else d = argv[++i];
             dn = 0;
             for (int k = 0; d[k] != '\0' && dn < (int)sizeof dels - 1; k++) {
                 if (d[k] == '\\' && d[k + 1] != '\0') {
@@ -810,18 +852,22 @@ static int t_comm(int argc, char **argv)
             }
         }
         if (cmp < 0) {
-            if (!s1) out(a);
-            out("\n");
+            if (!s1) { out(a); out("\n"); }
             ha = ut_getline(&r1, a, (int)sizeof a);
         } else if (cmp > 0) {
-            if (!s2) out("\t");
-            if (!s2) out(b);
-            out("\n");
+            if (!s2) {
+                if (!s1) out("\t");
+                out(b);
+                out("\n");
+            }
             hb = ut_getline(&r2, b, (int)sizeof b);
         } else {
-            if (!s1 && !s2 && !s3) out("\t\t");
-            else if (!s3 && (s1 || s2)) out("\t");
-            if (!s3) { out(a); out("\n"); }
+            if (!s3) {
+                if (!s1) out("\t");
+                if (!s2) out("\t");
+                out(a);
+                out("\n");
+            }
             ha = ut_getline(&r1, a, (int)sizeof a);
             hb = ut_getline(&r2, b, (int)sizeof b);
         }
@@ -1246,6 +1292,12 @@ static int resolve_cmd(const char *cmd, char *out, int cap)
 static int t_timeout(int argc, char **argv)
 {
     if (argc < 3) { err("usage: timeout SECONDS COMMAND [ARG...]\n"); return 125; }
+    if (argv[1][0] == '\0') { err("timeout: bad duration\n"); return 125; }
+    for (int k = 0; argv[1][k] != '\0'; k++)
+        if (argv[1][k] < '0' || argv[1][k] > '9') {
+            err("timeout: bad duration\n");
+            return 125;
+        }
     long secs = cub_atol(argv[1]);
     if (secs < 0) { err("timeout: bad duration\n"); return 125; }
     char path[UT_PATH_MAX];
@@ -1773,6 +1825,112 @@ static int t_cal(int argc, char **argv)
     return 0;
 }
 
+/* mkfifo [-m MODE] NAME...: create named pipes in the writable store. */
+static int t_mkfifo(int argc, char **argv)
+{
+    int i = 1;
+    long mode = -1;
+    if (i < argc && wc_streq(argv[i], "--"))
+        i++;
+    else if (i < argc && wc_streq(argv[i], "-m") && i + 1 < argc) {
+        const char *m = argv[i + 1];
+        long v = 0;
+        int ok = *m != '\0';
+        while (*m) {
+            if (*m < '0' || *m > '7') { ok = 0; break; }
+            v = v * 8 + (*m - '0');
+            m++;
+        }
+        if (!ok || v > 07777) { err("mkfifo: invalid mode\n"); return 1; }
+        mode = v;
+        i += 2;
+    }
+    if (i >= argc) {
+        err("usage: mkfifo [-m MODE] NAME...\n");
+        return 1;
+    }
+    int rc = 0;
+    for (; i < argc; i++) {
+        long r = wc_mkfifo(argv[i]);
+        if (r < 0) {
+            err("mkfifo: cannot create ");
+            err(argv[i]);
+            err("\n");
+            rc = 1;
+        } else if (mode >= 0) {
+            (void)wc_chmod(argv[i], mode);
+        }
+    }
+    return rc;
+}
+
+/* nice [-n N | -N] [COMMAND [ARG...]]: no kernel priority syscall exists,
+ * so the accepted niceness is validated ([-20,19], POSIX range) and the
+ * command runs with its normal priority. Without COMMAND the current
+ * niceness (0) is printed, like GNU nice. */
+static int t_nice(int argc, char **argv)
+{
+    int i = 1;
+    long adj = 10;
+    if (i < argc && wc_streq(argv[i], "--")) {
+        i++;
+    } else {
+        while (i < argc && argv[i][0] == '-' && argv[i][1] != '\0') {
+            const char *v = NULL;
+            if (wc_streq(argv[i], "-n") && i + 1 < argc) {
+                v = argv[i + 1];
+                i += 2;
+            } else if (argv[i][1] == 'n' && argv[i][2] != '\0') {
+                v = argv[i] + 2;
+                i++;
+            } else if (argv[i][1] >= '0' && argv[i][1] <= '9') {
+                int ok = 1;
+                for (int k = 1; argv[i][k] != '\0'; k++)
+                    if (argv[i][k] < '0' || argv[i][k] > '9') ok = 0;
+                if (!ok) { err("nice: invalid adjustment\n"); return 125; }
+                v = argv[i] + 1;
+                i++;
+            } else {
+                err("usage: nice [-n N | -N] [COMMAND [ARG...]]\n");
+                return 125;
+            }
+            int sign = 1;
+            const char *p = v;
+            if (*p == '+') p++;
+            else if (*p == '-') { sign = -1; p++; }
+            if (*p < '0' || *p > '9') { err("nice: invalid adjustment\n"); return 125; }
+            long n = 0;
+            while (*p >= '0' && *p <= '9') {
+                n = n * 10 + (*p - '0');
+                if (n > 100000) { n = 100000; }
+                p++;
+            }
+            if (*p != '\0') { err("nice: invalid adjustment\n"); return 125; }
+            adj = sign < 0 ? -n : n;
+            break;
+        }
+    }
+    if (i >= argc) {
+        out("0\n");
+        return 0;
+    }
+    (void)adj; /* validated; this kernel has no per-process nice value */
+    char path[UT_PATH_MAX];
+    resolve_cmd(argv[i], path, (int)sizeof path);
+    long pid = wc_fork();
+    if (pid < 0) { err("nice: fork failed\n"); return 126; }
+    if (pid == 0) {
+        wc_exec(path, argc - i, &argv[i], 0);
+        wc_exit(127);
+    }
+    int code = 0;
+    long r;
+    do {
+        r = wc_waitpid(pid, &code, 0);
+    } while (r == WC_EAGAIN);
+    return r == pid ? code : 127;
+}
+
 static int t_nohup(int argc, char **argv)
 {
     if (argc < 2) { err("usage: nohup COMMAND [ARG...]\n"); return 125; }
@@ -2195,6 +2353,8 @@ void _start(int argc, char **argv)
     else if (wc_streq(name, "sha1sum")) rc = t_sha1(argc, argv);
     else if (wc_streq(name, "cal")) rc = t_cal(argc, argv);
     else if (wc_streq(name, "nohup")) rc = t_nohup(argc, argv);
+    else if (wc_streq(name, "nice")) rc = t_nice(argc, argv);
+    else if (wc_streq(name, "mkfifo")) rc = t_mkfifo(argc, argv);
     else if (wc_streq(name, "pwd")) rc = t_pwd(argc, argv);
     else if (wc_streq(name, "tty")) rc = t_tty(argc, argv);
     else if (wc_streq(name, "nproc")) rc = t_nproc(argc, argv);
