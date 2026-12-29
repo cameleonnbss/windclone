@@ -177,6 +177,7 @@ static const char *display_name(const char *name, char *buf, int cap)
 {
     static const struct { const char *bin; const char *label; } names[] = {
         { "calc", "Calculatrice" }, { "note", "Bloc-notes" },
+        { "paint", "Paint" },
         { "media", "Lecteur multimédia" },
         { "wordpad", "WordPad" }, { "weather", "Météo" }, { "view", "Lecteur de texte" }, { "imgview", "Photos" },
         { "recorder", "Magnétophone" }, { "pdf", "Visionneuse PDF" },
@@ -297,7 +298,7 @@ static void scan(int H)
 
     /* Kernel windows that are real apps but are not /bin programs. */
     {
-        static const char *const kernel_apps[] = { "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire" };
+        static const char *const kernel_apps[] = { "paint", "control", "regedit", "snip", "calendar", "clock", "video", "camera", "contacts", "phone", "todo", "wincraft", "doom", "tetris", "solitaire" };
         for (int a = 0; a < (int)(sizeof kernel_apps / sizeof kernel_apps[0]); a++) {
             if (menu_count >= room) {
                 menu_hidden++;
@@ -1932,7 +1933,8 @@ static enum wc_icon program_icon(const char *name)
         { "media",    WC_ICON_FILE_VIDEO },
         { "note",     WC_ICON_NOTEPAD },
         { "browser",  WC_ICON_BROWSER },
-        { "imgview",  WC_ICON_FILE_IMAGE },
+        { "imgview",  WC_ICON_PHOTOS },
+        { "paint",    WC_ICON_PAINT_APP },
         { "wordpad",  WC_ICON_NOTEPAD },
         { "weather",  WC_ICON_NETWORK_GLOBE },
         { "recorder", WC_ICON_FILE_AUDIO },

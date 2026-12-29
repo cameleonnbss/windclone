@@ -2,7 +2,7 @@
 
 ## Icons: the Windows ICO pack
 
-`resources/icons/windows/` holds 42 ICO files selected from the 521-icon pack at
+`resources/icons/windows/` holds 49 ICO files selected from the 521-icon pack at
 https://github.com/HaydenReeve/WindowsIcons, which is the catalogue this
 project was given. Each file is committed unchanged, with every frame it
 shipped with (16, 24, 32, 48 and 256 px where the artist drew them). The
@@ -53,36 +53,29 @@ application or game icon is left as a Segoe Fluent replacement glyph: the
 glyphs that remain are shell symbols (notification area, window caption
 buttons, chevrons, arrows, Start menu).
 
-### Win11-icon-theme - Paint, Snipping Tool, Camera, Solitaire, WinCraft (`resources/icons/free/win11-theme/`)
+### Win11-icon-theme - WinCraft (`resources/icons/free/win11-theme/`)
 
-Five free recreations of Windows 11 style icons from
+One free recreation of a Windows 11 style icon from
 https://github.com/yeyushengfan258/Win11-icon-theme (commit
 a5b460a407da143b32f19a503d7fcebb3edf2371), released under GPL-3.0: the
 licence is copied in the folder as `COPYING` and the project AUTHORS file as
 `AUTHORS` (it credits yaru-icon-theme, https://github.com/ubuntu/yaru, among
-its sources). The original SVG files are committed in `sources/`:
+its sources). The original SVG file is committed in `sources/`:
 
 | ICO | Original SVG (path in the theme repository) | Icon drawn |
 |---|---|---|
-| `paint.ico` | `src/apps/scalable/gnome-paint.svg` | Paint palette and brush (`WC_ICON_PAINT_APP`) |
-| `snip.ico` | `alternative/apps/scalable/accessories-screenshot.svg` | Snipping Tool scissors (`WC_ICON_SNIP_APP`) |
-| `camera.ico` | `alternative/apps/scalable/accessories-camera.svg` | Camera (`WC_ICON_CAMERA`) |
-| `solitaire.ico` | `src/apps/scalable/gnome-aisleriot.svg` | Solitaire playing cards (`WC_ICON_SOLITAIRE_APP`) |
 | `wincraft.ico` | `alternative/devices/scalable/input-gamepad.svg` | Gamepad for WinCraft (`WC_ICON_WINCRAFT_APP`) |
 
-### Fluent UI System Icons - Contacts, Phone, To Do, Tetris (`resources/icons/free/fluentui/`)
+### Fluent UI System Icons - Tetris (`resources/icons/free/fluentui/`)
 
-Four colour icons from Microsoft's open-source Fluent UI System Icons:
+One colour icon from Microsoft's open-source Fluent UI System Icons:
 https://github.com/microsoft/fluentui-system-icons (commit
 acc9fdaa5aa29883ff9acf9b5c944c18d2eb7331), MIT licence (copyright 2020
-Microsoft Corporation; `LICENSE` copied in the folder). The original SVGs are
+Microsoft Corporation; `LICENSE` copied in the folder). The original SVG is
 committed in `sources/`:
 
 | ICO | Original SVG (path in the Fluent repository) | Icon drawn |
 |---|---|---|
-| `contacts.ico` | `assets/People/SVG/ic_fluent_people_48_color.svg` | People (`WC_ICON_CONTACTS`) |
-| `phone.ico` | `assets/Phone/SVG/ic_fluent_phone_48_color.svg` | Phone (`WC_ICON_PHONE`) |
-| `todo.ico` | `assets/Clipboard Task/SVG/ic_fluent_clipboard_task_24_color.svg` | Clipboard Task (`WC_ICON_TODO`) |
 | `tetris.ico` | `assets/Puzzle Piece/SVG/ic_fluent_puzzle_piece_48_color.svg` | Puzzle Piece (`WC_ICON_TETRIS_APP`) |
 
 ### Freedoom - DOOM icon (`resources/icons/free/freedoom/`)

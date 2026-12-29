@@ -233,9 +233,9 @@ Segoe Fluent de remplacement. Le détail avant/après est dans `docs/ICONES.md` 
 
 | Icône | Source | Licence |
 | --- | --- | --- |
-| Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
-| Paint, Outil Capture, Caméra, Solitaire, WinCraft (`WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_WINCRAFT_APP`) | Recréations libres Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` | GPL-3.0 ; sources SVG et `COPYING` dans le dossier |
-| Contacts, Téléphone, To Do, Tetris (`WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`, `WC_ICON_TETRIS_APP`) | Fluent UI System Icons couleur (Microsoft), `resources/icons/free/fluentui/` | MIT (copyright 2020 Microsoft Corporation) |
+| Applications du pack Windows (`WC_ICON_CALC_APP`, `WC_ICON_NOTEPAD`, `WC_ICON_BROWSER`, `WC_ICON_PHOTOS`, `WC_ICON_STORE`, `WC_ICON_CALENDAR`, `WC_ICON_TERMINAL`, `WC_ICON_SETTINGS`, `WC_ICON_EXPLORER`, `WC_ICON_PAINT_APP`, `WC_ICON_SNIP_APP`, `WC_ICON_CAMERA`, `WC_ICON_SOLITAIRE_APP`, `WC_ICON_CONTACTS`, `WC_ICON_PHONE`, `WC_ICON_TODO`) | ICO du pack HaydenReeve/WindowsIcons, `resources/icons/windows/` : calculator, notepad, edge, photos, store, calendar, terminal, settings, explorer, paint, snippingtool, camera, solitaire, people, yourphone, tasks | Artwork Microsoft, voir `resources/icons/NOTICE.md` |
+| WinCraft (`WC_ICON_WINCRAFT_APP`) | Recréation libre Win11-icon-theme (yeyushengfan258), `resources/icons/free/win11-theme/` (manette, `input-gamepad.svg`) | GPL-3.0 ; source SVG et `COPYING` dans le dossier |
+| Tetris (`WC_ICON_TETRIS_APP`) | Fluent UI System Icons couleur (Microsoft), `resources/icons/free/fluentui/` (pièce de puzzle, `ic_fluent_puzzle_piece_48_color.svg`) | MIT (copyright 2020 Microsoft Corporation) |
 | DOOM (`WC_ICON_DOOM_APP`) | Tête du marine du favicon officiel de Freedoom (`freedoom.github.io`), `resources/icons/free/freedoom/` | BSD-3-Clause (projet Freedoom) |
 
 Les glyphes Segoe Fluent restants dans `ICONS.md` sont des symboles de coque
@@ -250,8 +250,10 @@ nouvelle n'a été créée : ces quatre applications réutilisent les icônes
 réelles déjà listées dans le tableau ci-dessus — `WC_ICON_PHOTOS`,
 `WC_ICON_CALC_APP` et `WC_ICON_SETTINGS` (pack Windows
 HaydenReeve/WindowsIcons, artwork Microsoft) et `WC_ICON_PAINT_APP`
-(recréation libre Win11-icon-theme de yeyushengfan258, GPL-3.0, dossier
-`resources/icons/free/win11-theme/` avec source SVG et `COPYING`). Détail des
+(vraie icône Windows `paint.ico` du même pack HaydenReeve/WindowsIcons,
+artwork Microsoft). Le pack Windows et son `NOTICE.md` portent à 49 ICO ;
+seule l'icône `wincraft.ico` reste une recréation libre Win11-icon-theme
+(GPL-3.0) et `tetris.ico` une icône Fluent UI (MIT). Détail des
 fonctions et des preuves dans `docs/apps/APPS-AUDIT.md` et `docs/ICONES.md`.
 
 ## Ressources libres du bureau
@@ -261,7 +263,7 @@ Les polices, icônes et contenus de jeu tiers sont regroupés dans `resources/` 
 | Dossier | Contenu | Origine | Licence |
 | --- | --- | --- | --- |
 | `resources/fonts/` | `selawk.ttf` (police d'interface), `DejaVuSansMono.ttf`, `JetBrainsMono-Regular.ttf`, `Minecraft.otf`, `Segoe Fluent Icons.ttf` | Selawik (Microsoft), DejaVu (Bitstream/Vera), JetBrains Mono, Minecraft-Font (Idrees Hassan), Segoe Fluent Icons (Microsoft) | SIL OFL 1.1, licence DejaVu, EULA Microsoft — fichiers de licence à côté des polices |
-| `resources/icons/` | `windows/` (42 ICO du pack Windows), `free/` (10 icônes libres : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT ; BSD-3-Clause) |
+| `resources/icons/` | `windows/` (49 ICO du pack Windows), `free/` (4 icônes libres : Win11-icon-theme, Fluent UI System Icons, Freedoom) et `NOTICE.md` | Pack HaydenReeve/WindowsIcons, yeyushengfan258/Win11-icon-theme, Microsoft Fluent UI System Icons, projet Freedoom | Voir `resources/icons/NOTICE.md` (artwork Microsoft ; GPL-3.0 ; MIT ; BSD-3-Clause) |
 | `resources/games/` | `freedoom1.wad` (Freedoom phase 1, 28 Mo) | Projet Freedoom 0.13.0 | BSD modifiée (voir section DOOM) |
 
 Les atlas de glyphes et les tableaux d'icônes du noyau sont générés depuis ces

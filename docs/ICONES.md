@@ -14,9 +14,9 @@ chevrons, flèches, menu Démarrer), pas des icônes d'application ou de jeu.
 
 | Source | Dossier | Licence | Crédit |
 | --- | --- | --- | --- |
-| Pack HaydenReeve/WindowsIcons (42 ICO) | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Recréations Win11-icon-theme (yeyushengfan258) : Paint, Outil Capture, Caméra, Solitaire, WinCraft | `resources/icons/free/win11-theme/` (ICO, `sources/*.svg`, `COPYING` GPL-3.0, `AUTHORS`) | GPL-3.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
-| Fluent UI System Icons couleur (Microsoft) : Contacts, Téléphone, To Do, Tetris | `resources/icons/free/fluentui/` (ICO, `sources/*.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Pack HaydenReeve/WindowsIcons (49 ICO) | `resources/icons/windows/` | artwork Microsoft, voir `resources/icons/NOTICE.md` | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Recréations Win11-icon-theme (yeyushengfan258) : WinCraft | `resources/icons/free/win11-theme/` (ICO, `sources/*.svg`, `COPYING` GPL-3.0, `AUTHORS`) | GPL-3.0 | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
+| Fluent UI System Icons couleur (Microsoft) : Tetris | `resources/icons/free/fluentui/` (ICO, `sources/*.svg`, `LICENSE` MIT) | MIT, copyright 2020 Microsoft Corporation | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 | Favicon officiel du site Freedoom : DOOM | `resources/icons/free/freedoom/` (ICO, `sources/favicon.png`, `COPYING.md` BSD-3-Clause) | BSD-3-Clause, projet Freedoom | `docs/CREDITS.md`, `resources/icons/NOTICE.md`, `CONTRIBUTORS.md` |
 
 Les fichiers sources d'origine (SVG ou PNG téléchargés sur GitHub) sont
@@ -31,16 +31,16 @@ multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 | Icône | Avant | Après | Note |
 | --- | --- | --- | --- |
 | `WC_ICON_CALC_APP` | Glyphe Segoe Fluent `U+E8EF` | `resources/icons/windows/applications/calculator.ico` (vraie icône Windows) | Remplacée ; `WC_ICON_CALC` (ancien doublon de `calculator.ico`, utilisé par `settings.c`) est supprimé et `settings.c` utilise `WC_ICON_CALC_APP` |
-| `WC_ICON_PAINT_APP` | Glyphe Segoe Fluent `U+E790` | `resources/icons/free/win11-theme/paint.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (recréation libre : palette et pinceau, source `gnome-paint.svg`) |
-| `WC_ICON_SNIP_APP` | Glyphe Segoe Fluent `U+F7ED` | `resources/icons/free/win11-theme/snip.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (recréation libre : ciseaux, source `accessories-screenshot.svg`) |
-| `WC_ICON_CAMERA` | Glyphe Segoe Fluent `U+E722` | `resources/icons/free/win11-theme/camera.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (recréation libre, source `accessories-camera.svg`) |
-| `WC_ICON_CONTACTS` | Glyphe Segoe Fluent `U+E77B` | `resources/icons/free/fluentui/contacts.ico` (Fluent UI People, MIT) | Remplacée (icône libre couleur, source `ic_fluent_people_48_color.svg`) |
-| `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/free/fluentui/phone.ico` (Fluent UI Phone, MIT) | Remplacée (icône libre couleur, source `ic_fluent_phone_48_color.svg`) |
-| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/free/fluentui/todo.ico` (Fluent UI Clipboard Task, MIT) | Remplacée (icône libre couleur, source `ic_fluent_clipboard_task_24_color.svg`) |
+| `WC_ICON_PAINT_APP` | Glyphe Segoe Fluent `U+E790` | `resources/icons/windows/applications/paint.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Paint) |
+| `WC_ICON_SNIP_APP` | Glyphe Segoe Fluent `U+F7ED` | `resources/icons/windows/applications/snippingtool.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Outil Capture) |
+| `WC_ICON_CAMERA` | Glyphe Segoe Fluent `U+E722` | `resources/icons/windows/applications/camera.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Caméra) |
+| `WC_ICON_CONTACTS` | Glyphe Segoe Fluent `U+E77B` | `resources/icons/windows/applications/people.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Contacts) |
+| `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Phone Link) |
+| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Microsoft To Do) |
 | `WC_ICON_WINCRAFT_APP` | Glyphe Segoe Fluent `U+E7FC` | `resources/icons/free/win11-theme/wincraft.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (jeu original, pas d'icône officielle ; manette, source `input-gamepad.svg`) |
 | `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/freedoom/doom.ico` (favicon officiel Freedoom, BSD-3-Clause) | Remplacée ; tête du marine de Freedoom, aucune ressource id Software |
 | `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Puzzle Piece, MIT) | Remplacée (jeu original, pas d'icône officielle ; source `ic_fluent_puzzle_piece_48_color.svg`) |
-| `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/free/win11-theme/solitaire.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (jeu original, pas d'icône officielle ; cartes, source `gnome-aisleriot.svg`) |
+| `WC_ICON_SOLITAIRE_APP` | Glyphe Segoe Fluent `U+EB51` | `resources/icons/windows/applications/solitaire.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Solitaire) |
 | `WC_ICON_NOTEPAD` | `resources/icons/windows/applications/notepad.ico` | Inchangée | Vraie icône Windows déjà utilisée (Bloc-notes, WordPad) |
 | `WC_ICON_BROWSER` | `resources/icons/windows/applications/edge.ico` | Inchangée | Vraie icône Windows déjà utilisée (Navigateur) |
 | `WC_ICON_PHOTOS` | `resources/icons/windows/applications/photos.ico` | Inchangée | Vraie icône Windows déjà utilisée (Photos) |
@@ -56,8 +56,8 @@ Photos, Calculatrice, Paint et Paramètres utilisent les icônes réelles déjà
 présentes et déjà créditées ci-dessus : `WC_ICON_PHOTOS` et
 `WC_ICON_CALC_APP` et `WC_ICON_SETTINGS` viennent du pack Windows
 HaydenReeve/WindowsIcons (`resources/icons/windows/`), `WC_ICON_PAINT_APP`
-de la recréation libre Win11-icon-theme, yeyushengfan258
-(`resources/icons/free/win11-theme/paint.ico`, GPL-3.0). Aucune icône n'a
+aussi (`resources/icons/windows/applications/paint.ico`, vraie icône Windows
+du pack, artwork Microsoft). Aucune icône n'a
 été dessinée à la main ni ajoutée pour ce lot : le total reste 74
 identifiants et 370 tableaux.
 

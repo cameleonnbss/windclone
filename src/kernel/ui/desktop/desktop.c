@@ -2176,9 +2176,25 @@ static enum wc_icon window_icon_for(const char *title, int kind)
     if (name_is(title, "calc"))         return WC_ICON_CALC_APP;
     if (name_is(title, "browser"))      return WC_ICON_BROWSER;
     if (name_is(title, "note"))         return WC_ICON_NOTEPAD;
-    if (name_is(title, "imgview"))      return WC_ICON_FILE_IMAGE;
+    if (name_is(title, "imgview"))      return WC_ICON_PHOTOS;
     if (name_is(title, "view"))         return WC_ICON_FILE_TEXT;
     if (name_is(title, "explorer"))     return WC_ICON_EXPLORER;
+    /* Pinned apps before they open: the taskbar passes the program name,
+     * not a window kind, so each app needs its own entry here. */
+    if (name_is(title, "paint"))        return WC_ICON_PAINT_APP;
+    if (name_is(title, "snip") || name_is(title, "snippingtool")) return WC_ICON_SNIP_APP;
+    if (name_is(title, "camera"))       return WC_ICON_CAMERA;
+    if (name_is(title, "contacts"))     return WC_ICON_CONTACTS;
+    if (name_is(title, "phone") || name_is(title, "telephone")) return WC_ICON_PHONE;
+    if (name_is(title, "todo") || name_is(title, "taches")) return WC_ICON_TODO;
+    if (name_is(title, "wincraft"))     return WC_ICON_WINCRAFT_APP;
+    if (name_is(title, "doom"))         return WC_ICON_DOOM_APP;
+    if (name_is(title, "tetris"))       return WC_ICON_TETRIS_APP;
+    if (name_is(title, "solitaire"))    return WC_ICON_SOLITAIRE_APP;
+    if (name_is(title, "calendar") || name_is(title, "calendrier")) return WC_ICON_CALENDAR;
+    if (name_is(title, "clock") || name_is(title, "horloge")) return WC_ICON_CLOCK;
+    if (name_is(title, "video") || name_is(title, "lecteurvideo")) return WC_ICON_FILE_VIDEO;
+    if (name_is(title, "control") || name_is(title, "panneau")) return WC_ICON_SETTINGS;
     return WC_ICON_FILE_GENERIC;
 }
 
@@ -11163,6 +11179,7 @@ static void launch_program(const char *p)
         desktop_open_note(NULL);
         return;
     }
+    if (strcmp(p, "paint") == 0) { desktop_open_paint(NULL); return; }
     if (strcmp(p, "media") == 0) { desktop_open_media(NULL); return; }
     if (strcmp(p, "imgview") == 0) { desktop_open_photo(NULL); return; }
     if (strcmp(p, "wordpad") == 0) { desktop_open_wordpad(NULL); return; }
@@ -11260,6 +11277,11 @@ static void perform_menu_action(int action)
         if (p[0] == 'n' && p[1] == 'o' && p[2] == 't' && p[3] == 'e' && p[4] == '\0') {
             serial_write("shell: launched 'note' from the start menu\n");
             desktop_open_note(NULL);
+            break;
+        }
+        if (strcmp(p, "paint") == 0) {
+            serial_write("shell: launched 'paint' from the start menu\n");
+            desktop_open_paint(NULL);
             break;
         }
         if (strcmp(p, "media") == 0) {
