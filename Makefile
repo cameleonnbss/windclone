@@ -951,8 +951,11 @@ build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gd
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
 
-build/win32_exp.o build/libwin32.a: build/win32.def build/win32_abi.stamp
-	$(MINGW_DLLTOOL) -d build/win32.def -e build/win32_exp.o -l build/libwin32.a
+build/win32_exp.o: build/win32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/win32.def -e build/win32_exp.o
+
+build/libwin32.a: build/win32.def build/win32_abi.stamp
+	$(MINGW_DLLTOOL) -d build/win32.def -l build/libwin32.a
 
 $(WIN32_DLL): build/win32_stubs.o build/win32_exp.o
 	$(MINGW_LD) --dll -e 0 --image-base 0x50000000 --subsystem windows -o $@ build/win32_stubs.o build/win32_exp.o
