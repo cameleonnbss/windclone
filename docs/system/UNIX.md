@@ -1767,15 +1767,15 @@ haut).
   `rootfs/tmp/coreutilstest.sh` dans QEMU : `paste join comm split nl fold fmt
   shuf timeout nice nohup stat realpath readlink mktemp seq expr test` (`nl`,
   `fold`, `fmt`, `shuf` via `/bin/tb`).
-- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.764) :
+- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.768) :
   le journal de boot `pmm: memmap entries=16` montre la carte Limine réelle :
   type 0 (utilisable) 308 KiB + 72 140 KiB, soit 70,45 MiB ; type 5
   (bootloader récupérable) ~12,6 MiB ; type 6 (exécutable + modules)
   69 096 + 53 980 + 315 280 KiB = 438 356 KiB (noyau + `initrd.tar` +
-  `install.img`) ; framebuffer 3 MiB. `pmm: frames=18272 free=18016` puis
-  `perf: memfree total_kb=73088 free_kb=58060` et `/proc/meminfo` :
-  `MemTotal=73088 kB MemFree=55880 kB MemUsed=17208 kB MemAvailable=61616 kB
-  MemFreeLow=51860 kB`. Le chiffre « 72 Mio de RAM utilisable » du lot
+  `install.img`) ; framebuffer 3 MiB. `pmm: frames=18266 free=18010` puis
+  `perf: memfree total_kb=73064 free_kb=58036` et `/proc/meminfo` :
+  `MemTotal=73064 kB MemFree=55856 kB MemUsed=17208 kB MemAvailable=61592 kB
+  MemFreeLow=51836 kB`. Le chiffre « 72 Mio de RAM utilisable » du lot
   navigateur est donc réel : il vient de la carte Limine (512 Mio QEMU moins
   le noyau, l'initrd et l'image d'installation chargés en modules), pas d'une
   fuite ; `src/kernel/mm/pmm.c` affiche désormais cette carte au boot.
@@ -1808,7 +1808,7 @@ haut).
   hôte), `unixpkupgrade` (25 contrôles + PERSIST 13) ; régressions
   `shelltest`, `coreutils`, `unixbasecmd`, `unixbgjobs`, `unixpkgadd`,
   `unixusers`, `unixcronat`, `texttools`, `pkgtop`, `find` rejouées sur
-  l'ISO finale, journaux et captures dans `captures/*-0.1.764.*`.
+  l'ISO finale, journaux et captures dans `captures/*-0.1.768.*`.
 
 ## What remains
 
