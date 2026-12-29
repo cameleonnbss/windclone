@@ -2,7 +2,7 @@ PASS: DOOM opens from the desktop icon
 PASS: the engine starts and loads the Freedoom IWAD
 PASS: the game loop draws frames
 PASS: New Game / E1M1 starts a real game (GS_LEVEL)
-PASS: walking forward changes the view (210805 pixels differ)
+PASS: walking forward changes the view (211520 pixels differ)
 PASS: the up arrow reaches the engine (KEY_UPARROW)
 PASS: the right arrow reaches the engine (KEY_RIGHTARROW)
 PASS: Ctrl fire reaches the engine (KEY_FIRE)
