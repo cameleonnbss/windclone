@@ -188,6 +188,61 @@ int main(void)
         check(tar_pax_mtime(pax, pn, &v) == 0, "pax-no-mtime");
     }
 
+    /* pax path/linkpath/size/mtime records (0.1.726). */
+    {
+        char pax[1024];
+        char pf_buf[512];
+        struct tar_pax_fields pf;
+        int pn = 0;
+        pn += pax_make(pax + pn, (int)sizeof pax - pn, "path=deep/dir/file.txt");
+        pn += pax_make(pax + pn, (int)sizeof pax - pn, "linkpath=target/with/long/name");
+        pn += pax_make(pax + pn, (int)sizeof pax - pn, "size=42");
+        pn += pax_make(pax + pn, (int)sizeof pax - pn, "mtime=77.5");
+        check(tar_pax_parse(pax, pn, &pf) == 4, "pax-parse-four-records");
+        check(pf.has_path && strcmp(pf.path, "deep/dir/file.txt") == 0,
+              "pax-parse-path");
+        check(pf.has_linkpath &&
+              strcmp(pf.linkpath, "target/with/long/name") == 0,
+              "pax-parse-linkpath");
+        check(pf.has_size && pf.size == 42ULL, "pax-parse-size");
+        check(pf.has_mtime && pf.mtime == 77ULL, "pax-parse-mtime-floor");
+
+        /* Long path (233 bytes, above the 155+100 ustar split capacity). */
+        char longpath[TAR_PATH_MAX];
+        int lo = 0;
+        for (int i = 0; i < 230; i++)
+            longpath[lo++] = (char)('a' + (i % 26));
+        longpath[lo] = '\0';
+        char kv[TAR_PATH_MAX + 16];
+        snprintf(kv, sizeof kv, "path=%s", longpath);
+        pn = pax_make(pf_buf, (int)sizeof pf_buf, kv);
+        check(tar_pax_parse(pf_buf, pn, &pf) == 1 && pf.has_path &&
+              strcmp(pf.path, longpath) == 0, "pax-parse-long-path");
+
+        /* Truncated tail stops the scan but keeps earlier records. */
+        pn = pax_make(pf_buf, (int)sizeof pf_buf, "path=kept");
+        int tail = pax_make(pf_buf + pn, (int)sizeof pf_buf - pn, "size=9");
+        pn += tail;
+        check(tar_pax_parse(pf_buf, pn - 1, &pf) == 1 && pf.has_path &&
+              !pf.has_size, "pax-parse-truncated-tail");
+        pn = pax_make(pf_buf, (int)sizeof pf_buf, "size=abc");
+        check(tar_pax_parse(pf_buf, pn, &pf) == 0 && !pf.has_size,
+              "pax-parse-bad-size");
+        pn = pax_make(pf_buf, (int)sizeof pf_buf, "comment=ignored");
+        check(tar_pax_parse(pf_buf, pn, &pf) == 0, "pax-parse-other-key");
+
+        /* Header core accepts long names up to TAR_PATH_MAX (512). */
+        char toolong2[TAR_PATH_MAX];
+        for (int i = 0; i < TAR_PATH_MAX - 1; i++)
+            toolong2[i] = 'z';
+        toolong2[TAR_PATH_MAX - 1] = '\0';
+        check(TAR_PATH_MAX == 512, "tar-path-max-512");
+        check(tar_make_header(blk, toolong2, 0, 0644, '0', NULL, 0, 0, 0) ==
+              -1, "ustar-rejects-512-name");
+        check(tar_safe_name(toolong2, safe, (int)sizeof safe) == 0 &&
+              tar_strlen(safe) == TAR_PATH_MAX - 1, "safe-name-512");
+    }
+
     /* Mode string for tar -tv. */
     char ms[11];
     tar_mode_string(0755, '0', ms);
