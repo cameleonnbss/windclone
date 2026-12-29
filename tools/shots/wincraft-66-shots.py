@@ -96,57 +96,84 @@ def run(proc):
         print("  ", line)
     for line in re.findall(r"wincraft: structures? [^\r\n]*", log_text()):
         print("  ", line)
+    def cur_org():
+        """Window origin right now: last slide, else the world spawn line."""
+        ms = re.findall(r"wincraft: window org x=(-?\d+) z=(-?\d+)", log_text())
+        if ms:
+            return int(ms[-1][0]), int(ms[-1][1])
+        ms = re.findall(r"wincraft: world spawn x=-?\d+ y=-?\d+ z=-?\d+ yaw=-?\d+ org x=(-?\d+) z=(-?\d+)", log_text())
+        return (int(ms[-1][0]), int(ms[-1][1])) if ms else (0, 0)
+
+    def tp_abs(ax, ay, az):
+        """/tp takes window coordinates: subtract the current origin."""
+        o = cur_org()
+        m.type_text("/tp %d %d %d\n" % (ax - o[0], ay, az - o[1]))
+        time.sleep(0.6)
+
+    def line_org(txt, m):
+        OM = re.search(r" org x=(-?\d+) z=(-?\d+)", txt[m.start():m.start() + 160])
+        return (int(OM.group(1)), int(OM.group(2))) if OM else (0, 0)
+
     time.sleep(5.0)            # let the auto anti-aliasing decide
     m.type_text("/time set 6000\n")
     wait_for(r"wincraft: cheat time 6000", 10)
-    # 1. rain at noon
+    # 1. rain at noon, eyes raised toward the sky and the clouds
     pos = len(log_text())
     m.type_text("/weather rain\n")
     wait_for(r"wincraft: particles rain on", 15, pos)
+    m.move_rel(0, -160)        # pitch -78 -> about 29 degrees up
     time.sleep(2.0)
     m.shot("/tmp/wc66-pluie.ppm")
     m.type_text("/weather clear\n")
     wait_for(r"wincraft: weather clear", 10, pos)
     time.sleep(1.0)
-    # 2. village house from above, then inside near its torch (smoke)
-    vs = re.findall(r"wincraft: structure village x=(-?\d+) y=(-?\d+) z=(-?\d+)", log_text())
+    # 2. village house from above, then inside at the torch (smoke)
+    vs = re.findall(r"wincraft: structure village x=(-?\d+) y=(-?\d+) z=(-?\d+) org x=(-?\d+) z=(-?\d+)", log_text())
     if vs:
-        vx, vy, vz = (int(v) for v in vs[-1])
+        vo = (int(vs[-1][3]), int(vs[-1][4]))
+        vx, vy, vz = int(vs[-1][0]) + vo[0], int(vs[-1][1]), int(vs[-1][2]) + vo[1]
+        print("  village at", vx, vy, vz)
         m.type_text("/fly\n")
         time.sleep(0.6)
-        m.type_text("/tp %d %d %d\n" % (vx + 2, vy + 8, vz + 2))
-        time.sleep(1.2)
-        m.move_rel(0, 170)     # look down at the roof and the glass windows
+        tp_abs(vx + 2, vy + 7, vz + 2)
+        m.move_rel(0, 400)     # pitch clamp down: roof, windows
         time.sleep(1.8)
         m.shot("/tmp/wc66-village.ppm")
-        pos = len(log_text())
-        m.type_text("/tp %d %d %d\n" % (vx + 2, vy + 1, vz + 3))
-        try:
-            wait_for(r"wincraft: particles smoke on", 20, pos)
-        except RuntimeError:
-            print("no torch smoke line near the village house")
-        time.sleep(1.5)
+        # inside, in the corner opposite the torch at (ax+1, h0+1, az+1)
+        tp_abs(vx + 3, vy + 1, vz + 3)
+        views = re.findall(r"wincraft: view x=-?\d+ y=-?\d+ z=-?\d+ yaw=(-?\d+) pitch=(-?\d+)", log_text())
+        y0 = int(views[-1][0]) if views else 0
+        target_yaw = ((-45 * 1024 // 360) + 1024) & 1023   # toward (-1,-1)
+        delta = ((target_yaw - y0 + 512) & 1023) - 512
+        m.move_rel(delta, 0)   # sensitivity 5 -> 1 unit per pixel
+        m.move_rel(0, -124)    # from the clamp (-185) to pitch -61: at the torch
+        time.sleep(2.5)
         m.shot("/tmp/wc66-fumee.ppm")
     else:
         print("no village logged")
-    # 3. water column: foam edges on the surface
-    wts = re.findall(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", log_text())
+    # 3. water column: foam edges on the surface, seen from above
+    wts = list(re.finditer(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", log_text()))
     if wts:
-        wx, wy, wz = (int(v) for v in wts[-1])
-        m.type_text("/tp %d %d %d\n" % (wx, wy + 3, wz))
-        time.sleep(1.5)
+        wo = line_org(log_text(), wts[-1])
+        wx, wy, wz = int(wts[-1].group(1)) + wo[0], int(wts[-1].group(2)), int(wts[-1].group(3)) + wo[1]
+        print("  water at", wx, wy, wz)
+        tp_abs(wx, wy + 4, wz)
+        m.move_rel(0, 400)
+        time.sleep(1.8)
         m.shot("/tmp/wc66-eau.ppm")
-    # 4. lava cell: fire embers
-    lfs = re.findall(r"wincraft: test lava x=(\d+) y=(\d+) z=(\d+)", log_text())
+    # 4. lava cell: fire embers, seen from above
+    lfs = list(re.finditer(r"wincraft: test lava x=(\d+) y=(\d+) z=(\d+)", log_text()))
     if lfs:
-        lx, ly, lz = (int(v) for v in lfs[-1])
+        lo = line_org(log_text(), lfs[-1])
+        lx, ly, lz = int(lfs[-1].group(1)) + lo[0], int(lfs[-1].group(2)), int(lfs[-1].group(3)) + lo[1]
+        print("  lava at", lx, ly, lz)
         pos = len(log_text())
-        m.type_text("/tp %d %d %d\n" % (lx, ly + 3, lz))
+        tp_abs(lx, ly + 3, lz)
         try:
-            wait_for(r"wincraft: particles fire on", 20, pos)
+            wait_for(r"wincraft: particles fire on", 15, pos)
         except RuntimeError:
-            print("no fire particles near the lava cell")
-        time.sleep(1.5)
+            print("no new fire particles line near the lava cell")
+        time.sleep(1.8)
         m.shot("/tmp/wc66-feu.ppm")
     print("fps tail:", re.findall(r"wincraft: fps (\d+)", log_text())[-8:])
 
