@@ -928,7 +928,10 @@ build/win32.def build/win32_stubs.S build/kernel32.def build/user32.def build/gd
 build/win32_stubs.o: build/win32_stubs.S build/win32_abi.stamp
 	$(MINGW_CC) -c $< -o $@
 
-build/win32_exp.o build/libwin32.a: build/win32.def build/win32_abi.stamp
+# Grouped target (&:): with make -j the two outputs must come from ONE dlltool
+# run; a plain multi-target rule runs dlltool twice in parallel and the two
+# runs race on the same temporary stub object (bfd_open failed reopen stub).
+build/win32_exp.o build/libwin32.a &: build/win32.def build/win32_abi.stamp
 	$(MINGW_DLLTOOL) -d build/win32.def -e build/win32_exp.o -l build/libwin32.a
 
 $(WIN32_DLL): build/win32_stubs.o build/win32_exp.o

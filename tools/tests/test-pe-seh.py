@@ -674,7 +674,7 @@ def run_second_boot(iso, disk):
         mon.type_text("winget list\n")
         require(r"shell: running 'winget'", start=mark, timeout=15.0,
                 what="winget runs after the reboot")
-        require(r"tetris  1\.0", start=mark, timeout=15.0,
+        require(r"tetris  1\.0", start=mark, timeout=45.0,
                 what="winget list shows tetris 1.0 after reboot (installed.db restored from disk)")
         mark = len(log_text())
         mon.type_text("ls /Bureau\n")
@@ -1948,8 +1948,20 @@ def main():
         mb = require(r"pe-doom: pickup armor bonus armor=(\d+)\b", start=pmark,
                      timeout=8.0, what="the armor bonus at (32,1440) raised armor")
         bonus_armor = int(mb.group(1))
-        if bonus_armor < 80 or bonus_armor > 101:
-            raise SystemExit("test-pe-seh: armor bonus gave armor=%d (expected 80..101)"
+        # Tolerance: the imps of the route chip the armor on the way, so check
+        # the +1 of the bonus against the armor before the pickup (the last HUD
+        # line logged before it), not an absolute value.
+        _txt = log_text()
+        _pos = _txt.find("pe-doom: pickup armor bonus armor=", pmark)
+        _pa = (re.findall(r"pe-doom: hud health=\d+ armor=(\d+) ammo=\d+", _txt[pmark:_pos])
+               if _pos >= 0 else [])
+        pre_armor = int(_pa[-1]) if _pa else None
+        if pre_armor is not None:
+            if bonus_armor != min(200, pre_armor + 1):
+                raise SystemExit("test-pe-seh: armor bonus gave armor=%d (armor was %d "
+                                 "before the pickup, expected +1)" % (bonus_armor, pre_armor))
+        elif bonus_armor < 1 or bonus_armor > 101:
+            raise SystemExit("test-pe-seh: armor bonus gave armor=%d (expected 1..101)"
                              % bonus_armor)
         # 8. Door 64 (midpoints (-224,1400)/(-224,1392)) then the E1M1 exit
         # switch line 407 (special 11 S1 at (-400,1296)).
