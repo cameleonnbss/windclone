@@ -155,6 +155,23 @@ MON = "/tmp/wc-pe-seh-mon"
 QMP = "/tmp/wc-pe-seh-qmp"
 PAD = "/tmp/wc-usbpad.sock"
 DISK = "/tmp/wc-pe-seh-disk.img"
+# WindClone data disk (MBR, one partition type 0x99 = persistent store of the
+# RAM root: /var/lib/winget/installed.db, desktop state, ...). Attached to BOTH
+# boots so the second boot proves the store survives a reboot.
+DATA_DISK = "/tmp/wc-pe-seh-data.img"
+
+
+def make_wc_data_disk(path, sectors=40960, part_start=2048):
+    """20 MiB raw disk: MBR with one type 0x99 partition, zero-filled."""
+    img = bytearray(sectors * 512)
+    mbr = img
+    p = 446
+    mbr[p + 4] = 0x99                       # partition type: WindClone data
+    mbr[p + 8:p + 12] = part_start.to_bytes(4, "little")
+    mbr[p + 12:p + 16] = (sectors - part_start).to_bytes(4, "little")
+    mbr[510:512] = b"\x55\xAA"
+    with open(path, "wb") as fh:
+        fh.write(img)
 LOG2 = "/tmp/wc-pe-seh2.log"
 MON2 = "/tmp/wc-pe-seh2-mon"
 QMP2 = "/tmp/wc-pe-seh2-qmp"
@@ -281,6 +298,7 @@ def run_second_boot(iso, disk):
             "-boot", "order=d",
             "-cdrom", iso,
             "-drive", "file=%s,format=raw,if=ide,index=0" % disk,
+            "-drive", "file=%s,format=raw,if=ide,index=1" % DATA_DISK,
             "-device", "sb16",
             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
             "-device", "piix3-usb-uhci",
@@ -306,6 +324,15 @@ def run_second_boot(iso, disk):
         require(r'vol: D: FAT16 "BOOTFAST" 16777216 bytes, free \d+ bytes, ata=0',
                 timeout=5.0,
                 what="the FAT16 disk is still mounted as D: after the reboot")
+        require(r"disk: present, sectors=40960 on ata 1",
+                timeout=5.0,
+                what="the WindClone data disk (0x99 partition) is attached on the second boot")
+        require(r"disk: data partition start=2048 sectors=38912 type=0x99",
+                timeout=5.0,
+                what="the data partition 0x99 is mounted as the persistent store")
+        require(r"persist: loading \d+ files",
+                timeout=5.0,
+                what="the persistent store was read back at boot")
         if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
             mon.key("ret")
             require(r"wm: oobe complete", timeout=60.0, what="OOBE skipped")
@@ -719,6 +746,11 @@ def main():
     except FileNotFoundError:
         pass
     qd.make_fat16_blank(DISK)
+    try:
+        os.remove(DATA_DISK)
+    except FileNotFoundError:
+        pass
+    make_wc_data_disk(DATA_DISK)
     for f in (LOG, MON, QMP, PAD):
         try:
             os.remove(f)
@@ -734,6 +766,7 @@ def main():
             "-boot", "order=d",
             "-cdrom", ISO,
             "-drive", "file=%s,format=raw,if=ide,index=0" % DISK,
+            "-drive", "file=%s,format=raw,if=ide,index=1" % DATA_DISK,
             "-device", "sb16",
             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
             "-device", "piix3-usb-uhci",
