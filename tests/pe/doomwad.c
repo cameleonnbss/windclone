@@ -1,4 +1,4 @@
-/* WindClone — mini DOOM (WAD reader + textured raycaster) example (v0.1.732).
+/* WindClone — mini DOOM (WAD reader + textured raycaster) example (v0.1.733).
  *
  * DoomWad.exe is a small, real playable game built with mingw-w64 against the
  * Win32 runtime of WindClone:
@@ -11,17 +11,25 @@
  *     by E1M1's sidedefs by composing its patches (column posts, 0 = clear),
  *     with a deterministic two-tone 64x64 pattern as fallback when the WAD
  *     has no usable texture definition;
+ *   - draws floors and ceilings with flat casting from the real 64x64 flat
+ *     lumps (F_START..F_END), and doors (two-sided leaves whose back sector
+ *     is a closed door sector) opened with SPACE;
  *   - starts at the player-1 start thing of E1M1 and renders the map with a
  *     320x200 segment raycast: walls sample their 64x64 texel pattern (U from
- *     the hit position along the segment, V from the slice height), floor and
- *     ceiling colours come from the sector flats, with distance shading via a
- *     precomputed shaded palette; the 320x200 buffer is scaled into a 480x300
- *     window through a top-down DIB and StretchDIBits, with a GDI HUD
- *     (health, ammo) drawn by TextOutA;
+ *     the hit position along the segment, V from the slice height), with
+ *     distance shading via a precomputed shaded palette; the 320x200 buffer is
+ *     scaled into a 480x300 window through a top-down DIB and StretchDIBits,
+ *     with a GDI HUD (health, ammo, score, high score) drawn by TextOutA;
+ *   - imps (THINGS type 3001) are drawn as billboard sprites, throw fireballs
+ *     that hurt the player (health) and die after three hitscan shots from the
+ *     left mouse button (+100 score); the high score lives in D:/scores.ini
+ *     (or E:/, F:, /tmp/scores.ini) and is reloaded at startup;
+ *   - WAD sounds (DSPISTOL, DSDOROPN, DSFIRSHT, DSPODTH1, DSPLPAIN) are played
+ *     as in-memory WAV files through winmm PlaySoundA;
  *   - reads the keyboard and the mouse through DirectInput8 (GUID_SysKeyboard
  *     and GUID_SysMouse): W/S forward/back, A/D strafe, Left/Right arrows turn,
- *     relative mouse X turns, left mouse button "fires" (one bullet of the 50
- *     of the HUD), F12 quits.
+ *     relative mouse X turns, left mouse button fires, SPACE opens a door,
+ *     F12 quits.
  * Serial log lines (`pe-doom: ...`) are what tests/test-pe-seh.py reads.
  *
  * No C runtime: small local string/memory helpers, no libm (own sine).
@@ -591,12 +599,460 @@ static void build_shpal(void)
     }
 }
 
-/* Does the 2D point (px,py) collide with a solid (one-sided) wall? */
-static int blocked(float px, float py)
+/* --- shared game state -------------------------------------------------- */
+static int g_health = 100;
+static int g_ammo = 50;
+static int g_quit;
+static int g_score, g_hi, g_hi_start;
+
+/* --- WAD sounds (DMX lumps -> in-memory WAV -> winmm PlaySoundA) --------- */
+#define WAV_PCM_MAX 12000
+static unsigned char g_wav[44 + WAV_PCM_MAX];
+static HANDLE g_sh;
+static const struct wad_dir *g_sdir;
+static unsigned g_snlump;
+
+static int nm8_eq(const char *nm, const char *lit)
 {
-    const float rad = 16.0f;
+    for (int k = 0; k < 8; k++) {
+        char c = lit[k];
+        if (nm[k] != c)
+            return 0;
+        if (c == 0)
+            return 1;
+    }
+    return 1;
+}
+
+static void play_sound(const char *name)
+{
+    if (g_sh == 0 || g_sdir == 0)
+        return;
+    const struct wad_dir *d = 0;
+    for (unsigned i = 0; i < g_snlump; i++) {
+        if (nm8_eq(g_sdir[i].name, name)) { d = &g_sdir[i]; break; }
+    }
+    if (d == 0 || d->size < 16)
+        return;
+    unsigned char hdr[8];
+    if (read_at(g_sh, d->off, hdr, 8) != 0)
+        return;
+    unsigned fmt = rd16(hdr), rate = rd16(hdr + 2);
+    unsigned len = rd32(hdr + 4);
+    if (fmt != 3 && fmt != 1)
+        return;
+    if (rate < 4000 || rate > 48000)
+        rate = 11025;
+    if (len > d->size - 8)
+        len = d->size - 8;
+    if (len > WAV_PCM_MAX)
+        len = WAV_PCM_MAX;
+    if (len < 16)
+        return;
+    if (read_at(g_sh, d->off + 8, g_wav + 44, len) != 0)
+        return;
+    unsigned char *w = g_wav;
+    unsigned riff = 36 + len;
+    w[0] = 'R'; w[1] = 'I'; w[2] = 'F'; w[3] = 'F';
+    w[4] = (unsigned char)riff; w[5] = (unsigned char)(riff >> 8);
+    w[6] = (unsigned char)(riff >> 16); w[7] = (unsigned char)(riff >> 24);
+    w[8] = 'W'; w[9] = 'A'; w[10] = 'V'; w[11] = 'E';
+    w[12] = 'f'; w[13] = 'm'; w[14] = 't'; w[15] = ' ';
+    w[16] = 16; w[17] = 0; w[18] = 0; w[19] = 0;
+    w[20] = 1; w[21] = 0;                    /* PCM */
+    w[22] = 1; w[23] = 0;                    /* mono */
+    w[24] = (unsigned char)rate; w[25] = (unsigned char)(rate >> 8);
+    w[26] = (unsigned char)(rate >> 16); w[27] = (unsigned char)(rate >> 24);
+    w[28] = (unsigned char)rate; w[29] = (unsigned char)(rate >> 8);
+    w[30] = (unsigned char)(rate >> 16); w[31] = (unsigned char)(rate >> 24);
+    w[32] = 1; w[33] = 0;                    /* block align */
+    w[34] = 8; w[35] = 0;                    /* bits */
+    w[36] = 'd'; w[37] = 'a'; w[38] = 't'; w[39] = 'a';
+    w[40] = (unsigned char)len; w[41] = (unsigned char)(len >> 8);
+    w[42] = (unsigned char)(len >> 16); w[43] = (unsigned char)(len >> 24);
+    PlaySoundA((const char *)g_wav, 0, 0x0005);   /* SND_MEMORY|SND_ASYNC */
+    say("pe-doom: sound ");
+    say(name);
+    say("\r\n");
+}
+
+/* --- flats (F_START..F_END, 64x64 palette indices) --------------------- */
+#define MAX_FLAT 32
+#define FLAT_N 4096
+static unsigned char g_flatbits[MAX_FLAT][FLAT_N];
+static unsigned char g_flatname[MAX_FLAT][8];
+static unsigned g_nflat;
+static unsigned g_flat_real, g_flat_fallback;
+static unsigned char g_sect_flat[MAX_SECT][2];   /* 255 = fallback colour */
+
+static int flat_for_name(HANDLE h, const struct wad_dir *dir, unsigned nlump,
+                         unsigned fstart, unsigned fend,
+                         const unsigned char *nm8)
+{
+    for (unsigned i = 0; i < g_nflat; i++) {
+        int same = 1;
+        for (int k = 0; k < 8; k++)
+            if (g_flatname[i][k] != nm8[k]) { same = 0; break; }
+        if (same)
+            return (int)i;
+    }
+    if (g_nflat >= MAX_FLAT)
+        return -1;
+    int found = 0;
+    for (unsigned i = fstart + 1; i < fend && i < nlump; i++) {
+        int same = 1;
+        for (int k = 0; k < 8; k++)
+            if ((unsigned char)dir[i].name[k] != nm8[k]) { same = 0; break; }
+        if (!same)
+            continue;
+        if (dir[i].size == FLAT_N &&
+            read_at(h, dir[i].off, g_flatbits[g_nflat], FLAT_N) == 0)
+            found = 1;
+        break;
+    }
+    if (!found) {
+        g_flat_fallback++;
+        return -1;
+    }
+    unsigned id = g_nflat++;
+    for (int k = 0; k < 8; k++)
+        g_flatname[id][k] = nm8[k];
+    g_flat_real++;
+    return (int)id;
+}
+
+static void build_flats(HANDLE h, const struct wad_dir *dir, unsigned nlump)
+{
+    unsigned fstart = nlump, fend = nlump;
+    for (unsigned i = 0; i < nlump; i++) {
+        if (nm8_eq(dir[i].name, "F_START")) { fstart = i; break; }
+    }
+    for (unsigned i = fstart + 1; i < nlump; i++) {
+        if (nm8_eq(dir[i].name, "F_END")) { fend = i; break; }
+    }
+    for (unsigned i = 0; i < MAX_SECT; i++) {
+        g_sect_flat[i][0] = 255;
+        g_sect_flat[i][1] = 255;
+    }
+    for (unsigned s = 0; s < nsect && s < MAX_SECT; s++) {
+        for (int ce = 0; ce < 2; ce++) {
+            const unsigned char *nm = sect_flat(s, ce);
+            if (nm[0] == '-' || nm[0] == 0 || fend == nlump || fend <= fstart)
+                continue;
+            int id = flat_for_name(h, dir, nlump, fstart, fend, nm);
+            if (id >= 0)
+                g_sect_flat[s][ce] = (unsigned char)id;
+        }
+    }
+    say("pe-doom: flats real=");
+    say_dec((long long)g_flat_real);
+    say(" fallback=");
+    say_dec((long long)g_flat_fallback);
+    say("\r\n");
+}
+
+/* --- persistent high scores: D:/scores.ini, E:, F:, /tmp/scores.ini ---- */
+static char g_score_path[32];
+static const char *const g_score_cand[4] = {
+    "D:/scores.ini", "E:/scores.ini", "F:/scores.ini", "/tmp/scores.ini"
+};
+
+static int scores_read(const char *path, char *buf, int cap)
+{
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0,
+                           OPEN_EXISTING, 0, 0);
+    if (h == INVALID_HANDLE_VALUE)
+        return -1;
+    DWORD sz = GetFileSize(h, 0);
+    if (sz == (DWORD)-1) {
+        CloseHandle(h);
+        return -1;
+    }
+    if ((int)sz > cap - 1)
+        sz = (DWORD)(cap - 1);
+    DWORD got = 0;
+    if (sz > 0)
+        ReadFile(h, buf, sz, &got, 0);
+    buf[got] = 0;
+    CloseHandle(h);
+    return (int)got;
+}
+
+static int scores_key(const char *buf, const char *key, int *out)
+{
+    int klen = slen(key);
+    int i = 0;
+    while (buf[i]) {
+        int j = i;
+        while (buf[j] && buf[j] != '\n' && buf[j] != '\r')
+            j++;
+        int m = 1;
+        for (int k = 0; k < klen; k++) {
+            if (buf[i + k] != key[k]) { m = 0; break; }
+        }
+        if (m && buf[i + klen] == '=') {
+            int v = 0, n = 0, p = i + klen + 1;
+            while (buf[p] >= '0' && buf[p] <= '9') {
+                v = v * 10 + (buf[p] - '0');
+                p++;
+                n++;
+            }
+            if (n > 0) { *out = v; return 1; }
+        }
+        i = j;
+        while (buf[i] == '\n' || buf[i] == '\r')
+            i++;
+    }
+    return 0;
+}
+
+static void load_scores(void)
+{
+    char buf[512];
+    g_score_path[0] = 0;
+    g_hi = 0;
+    g_hi_start = 0;
+    for (int c = 0; c < 4; c++) {
+        if (scores_read(g_score_cand[c], buf, (int)sizeof buf) < 0)
+            continue;
+        for (int k = 0; g_score_cand[c][k] && k < 31; k++)
+            g_score_path[k] = g_score_cand[c][k];
+        g_score_path[slen(g_score_cand[c])] = 0;
+        say("pe-doom: scores file ");
+        say(g_score_cand[c]);
+        say("\r\n");
+        int v = 0;
+        if (scores_key(buf, "doom", &v))
+            g_hi = v;
+        g_hi_start = g_hi;
+        say("pe-doom: scores loaded doom=");
+        say_dec(g_hi);
+        say("\r\n");
+        return;
+    }
+    say("pe-doom: scores file none\r\n");
+    say("pe-doom: scores loaded doom=0\r\n");
+}
+
+static void save_scores(void)
+{
+    if (g_score > g_hi)
+        g_hi = g_score;
+    if (g_hi <= g_hi_start)
+        return;
+    char in[512];
+    int has_in = 0;
+    if (g_score_path[0] && scores_read(g_score_path, in, (int)sizeof in) >= 0)
+        has_in = 1;
+    char out[512];
+    int n = 0;
+    if (has_in) {
+        int i = 0;
+        while (in[i]) {
+            int j = i;
+            while (in[j] && in[j] != '\n' && in[j] != '\r')
+                j++;
+            int l = j - i;
+            int isdoom = (l >= 5 && in[i] == 'd' && in[i + 1] == 'o' &&
+                          in[i + 2] == 'o' && in[i + 3] == 'm' && in[i + 4] == '=');
+            if (!isdoom && l > 0 && n + l + 2 < (int)sizeof out) {
+                for (int k = 0; k < l; k++)
+                    out[n++] = in[i + k];
+                out[n++] = '\n';
+            }
+            i = j;
+            while (in[i] == '\n' || in[i] == '\r')
+                i++;
+        }
+    }
+    if (n + 24 < (int)sizeof out) {
+        const char *dk = "doom=";
+        for (int k = 0; dk[k]; k++)
+            out[n++] = dk[k];
+        int v = g_hi;
+        char b[12];
+        int nb = 0;
+        if (v == 0)
+            b[nb++] = '0';
+        while (v > 0) {
+            b[nb++] = (char)('0' + v % 10);
+            v /= 10;
+        }
+        while (nb > 0)
+            out[n++] = b[--nb];
+        out[n++] = '\n';
+    }
+    out[n] = 0;
+    int wrote = 0;
+    if (g_score_path[0]) {
+        HANDLE h = CreateFileA(g_score_path, GENERIC_WRITE, 0, 0,
+                               CREATE_ALWAYS, 0, 0);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD w = 0;
+            WriteFile(h, out, (DWORD)n, &w, 0);
+            CloseHandle(h);
+            wrote = 1;
+        }
+    }
+    for (int c = 0; c < 4 && !wrote; c++) {
+        HANDLE h = CreateFileA(g_score_cand[c], GENERIC_WRITE, 0, 0,
+                               CREATE_ALWAYS, 0, 0);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        DWORD w = 0;
+        WriteFile(h, out, (DWORD)n, &w, 0);
+        CloseHandle(h);
+        wrote = 1;
+        for (int k = 0; g_score_cand[c][k] && k < 31; k++)
+            g_score_path[k] = g_score_cand[c][k];
+        g_score_path[slen(g_score_cand[c])] = 0;
+        say("pe-doom: scores file ");
+        say(g_score_cand[c]);
+        say("\r\n");
+    }
+    if (wrote) {
+        g_hi_start = g_hi;
+        say("pe-doom: scores saved doom=");
+        say_dec(g_hi);
+        say("\r\n");
+    }
+}
+
+/* --- monsters (imps type 3001) + their fireballs ------------------------ */
+#define MAX_MON 64
+#define MAX_BALL 64
+struct mon { float x, y; int hp; int alive; float t_attack; };
+static struct mon g_mon[MAX_MON];
+static int g_nmon;
+struct fball { float x, y, vx, vy, ttl; int alive; };
+static struct fball g_ball[MAX_BALL];
+
+static void init_monsters(void)
+{
+    g_nmon = 0;
+    for (unsigned i = 0; i < nthing && g_nmon < MAX_MON; i++) {
+        const unsigned char *t = wad_thing + i * 10;
+        if (rd16(t + 6) != 3001)
+            continue;
+        g_mon[g_nmon].x = (float)rd16s(t);
+        g_mon[g_nmon].y = (float)rd16s(t + 2);
+        g_mon[g_nmon].hp = 60;
+        g_mon[g_nmon].alive = 1;
+        g_mon[g_nmon].t_attack = 1.0f + (float)(g_nmon % 4) * 0.35f;
+        g_nmon++;
+    }
+    for (int b = 0; b < MAX_BALL; b++)
+        g_ball[b].alive = 0;
+    say("pe-doom: monsters imps=");
+    say_dec((long long)g_nmon);
+    say("\r\n");
+}
+
+/* --- doors: two-sided leaves whose back sector is closed (height 0) ----- */
+#define MAX_DOOR 64
+static int g_line_door[MAX_LINE];       /* group index or -1 */
+static int g_door_sect[MAX_DOOR];
+static int g_door_tag[MAX_DOOR];
+static int g_door_tex[MAX_DOOR];
+static float g_door_frac[MAX_DOOR];     /* 0 closed .. 1 fully open */
+static int g_door_opening[MAX_DOOR];
+static int g_ndoor;
+static int g_door_sect_group[MAX_SECT];
+
+static void init_doors(HANDLE h, const struct wad_dir *dir, unsigned nlump)
+{
+    for (unsigned i = 0; i < MAX_LINE; i++)
+        g_line_door[i] = -1;
+    for (unsigned i = 0; i < MAX_SECT; i++)
+        g_door_sect_group[i] = -1;
+    g_ndoor = 0;
+    for (unsigned i = 0; i < nline && i < MAX_LINE; i++) {
+        if (line_back(i) == 0xFFFF)
+            continue;
+        unsigned back = side_sector(line_back(i));
+        unsigned front = line_front(i);
+        if (back >= nsect || front >= nside)
+            continue;
+        int fh = (int)rd16s(wad_sect + back * 26 + 2) -
+                 (int)rd16s(wad_sect + back * 26);
+        if (fh > 0)
+            continue;                       /* not a closed door sector */
+        const unsigned char *tt = side_tex(front, 0);
+        if (tt[0] == '-' || tt[0] == 0) {
+            tt = side_tex(front, 2);
+            if (tt[0] == '-' || tt[0] == 0)
+                tt = g_none_tex;
+        }
+        int g = g_door_sect_group[back];
+        if (g < 0) {
+            if (g_ndoor >= MAX_DOOR)
+                continue;
+            g = g_ndoor++;
+            g_door_sect_group[back] = g;
+            g_door_sect[g] = (int)back;
+            g_door_tex[g] = tex_for_name(h, dir, nlump, tt);
+            g_door_frac[g] = 0.0f;
+            g_door_opening[g] = 0;
+            int tg = (int)rd16(wad_line + i * 14 + 8);
+            if (tg == 0)
+                tg = (int)rd16(wad_sect + back * 26 + 24);
+            g_door_tag[g] = tg;
+            if (g_door_tex[g] < 0)
+                g_door_tex[g] = 0;
+        }
+        g_line_door[i] = g;
+    }
+    say("pe-doom: doors n=");
+    say_dec(g_ndoor);
+    say("\r\n");
+}
+
+static void door_use(void)
+{
+    int best = -1;
+    float bd = 1e30f;
+    for (unsigned i = 0; i < nline && i < MAX_LINE; i++) {
+        if (g_line_door[i] < 0)
+            continue;
+        unsigned a = line_v1(i), b = line_v2(i);
+        float mx = ((float)vx(a) + (float)vx(b)) * 0.5f;
+        float my = ((float)vy(a) + (float)vy(b)) * 0.5f;
+        float dx = mx - g_x, dy = my - g_y;
+        float d2 = dx * dx + dy * dy;
+        if (d2 < bd) { bd = d2; best = (int)i; }
+    }
+    if (best < 0 || bd > 80.0f * 80.0f) {
+        say("pe-doom: door none\r\n");
+        return;
+    }
+    int g = g_line_door[best];
+    if (g_door_frac[g] > 0.0f)
+        return;
+    g_door_opening[g] = 1;
+    say("pe-doom: door open tag=");
+    say_dec(g_door_tag[g]);
+    say("\r\n");
+    play_sound("DSDOROPN");
+}
+
+/* A line blocks rays and movement when it is one-sided, or a door leaf whose
+ * door sector is not (almost) open yet. */
+static int wall_blocks(unsigned i)
+{
+    if (line_back(i) == 0xFFFF)
+        return 1;
+    if (i < MAX_LINE) {
+        int g = g_line_door[i];
+        if (g >= 0 && g_door_frac[g] < 0.85f)
+            return 1;
+    }
+    return 0;
+}
+
+static int blocked_at(float px, float py, float rad)
+{
     for (unsigned i = 0; i < nline; i++) {
-        if (line_back(i) != 0xFFFF)
+        if (!wall_blocks(i))
             continue;
         unsigned a = line_v1(i), b = line_v2(i);
         float ax = (float)vx(a), ay = (float)vy(a);
@@ -616,18 +1072,104 @@ static int blocked(float px, float py)
     return 0;
 }
 
+static int blocked(float px, float py)
+{
+    return blocked_at(px, py, 16.0f);
+}
+
+/* 1 when the segment a->b meets no blocking wall or closed door leaf. */
+static int clear_line(float ax, float ay, float bx, float by)
+{
+    float dx = bx - ax, dy = by - ay;
+    float dist = fsqrt_(dx * dx + dy * dy);
+    if (dist < 1.0f)
+        return 1;
+    dx /= dist;
+    dy /= dist;
+    for (unsigned i = 0; i < nline; i++) {
+        if (!wall_blocks(i))
+            continue;
+        unsigned a = line_v1(i), b = line_v2(i);
+        float sx = (float)(vx(b) - vx(a)), sy = (float)(vy(b) - vy(a));
+        float den = dx * sy - dy * sx;
+        if (den > -0.00001f && den < 0.00001f)
+            continue;
+        float qx = (float)vx(a) - ax, qy = (float)vy(a) - ay;
+        float t = (qx * sy - qy * sx) / den;
+        if (t <= 0.5f || t >= dist - 2.0f)
+            continue;
+        float u = (qx * dy - qy * dx) / den;
+        if (u < 0.0f || u > 1.0f)
+            continue;
+        return 0;
+    }
+    return 1;
+}
+
+static void score_changed(void)
+{
+    if (g_score > g_hi)
+        g_hi = g_score;
+    say("pe-doom: score ");
+    say_dec(g_score);
+    say(" hi ");
+    say_dec(g_hi);
+    say("\r\n");
+}
+
+/* Hitscan along the view direction: nearest alive imp in a 6 degree cone. */
+static void player_fire(void)
+{
+    float dirx = fcos(g_angle), diry = fsin(g_angle);
+    int best = -1;
+    float bd = 1e30f;
+    for (int i = 0; i < g_nmon; i++) {
+        if (!g_mon[i].alive)
+            continue;
+        float dx = g_mon[i].x - g_x, dy = g_mon[i].y - g_y;
+        float dist = fsqrt_(dx * dx + dy * dy);
+        if (dist < 8.0f || dist > 900.0f)
+            continue;
+        float dot = (dx * dirx + dy * diry) / dist;
+        if (dot < 0.9945f)          /* cos(6 degrees) */
+            continue;
+        if (!clear_line(g_x, g_y, g_mon[i].x, g_mon[i].y))
+            continue;
+        if (dist < bd) { bd = dist; best = i; }
+    }
+    play_sound("DSPISTOL");
+    if (best < 0)
+        return;
+    g_mon[best].hp -= 25;
+    if (g_mon[best].hp <= 0) {
+        g_mon[best].hp = 0;
+        g_mon[best].alive = 0;
+        g_score += 100;
+        say("pe-doom: kill imp score=");
+        say_dec(g_score);
+        say("\r\n");
+        score_changed();
+        play_sound("DSPODTH1");
+    } else {
+        say("pe-doom: hit imp hp=");
+        say_dec(g_mon[best].hp);
+        say("\r\n");
+    }
+}
+
 /* Cast one ray; returns hit distance (0 = no wall), the fallback wall colour,
- * the ceiling/floor colours, the wall texture id and the hit position along
- * the wall segment in map units (texture U). */
+ * the ceiling/floor colours, the wall texture id, the hit position along the
+ * wall segment (U), the sector of the hit wall and the door closed fraction. */
 static float cast_ray(float ox, float oy, float dx, float dy,
                       unsigned long *wall_rgb, unsigned long *ceil_rgb,
-                      unsigned long *floor_rgb, int *wall_tex, float *wall_u)
+                      unsigned long *floor_rgb, int *wall_tex, float *wall_u,
+                      int *sect_out, float *closed_out)
 {
     float best = 1e30f;
     float best_u = 0, best_len = 0;
     int hit = -1;
     for (unsigned i = 0; i < nline; i++) {
-        if (line_back(i) != 0xFFFF)
+        if (!wall_blocks(i))
             continue;
         unsigned a = line_v1(i), b = line_v2(i);
         float ax = (float)vx(a), ay = (float)vy(a);
@@ -647,6 +1189,8 @@ static float cast_ray(float ox, float oy, float dx, float dy,
         best_len = fsqrt_(sx * sx + sy * sy);
         hit = (int)i;
     }
+    *closed_out = 1.0f;
+    *sect_out = -1;
     if (hit < 0) {
         *wall_rgb = 0;
         *wall_tex = -1;
@@ -662,8 +1206,16 @@ static float cast_ray(float ox, float oy, float dx, float dy,
         wt = g_none_tex;
     unsigned char pi = pal_index(wt, 0x33);
     *wall_rgb = pal_rgb(pi);
-    *wall_tex = (front < MAX_SIDE && g_side_tex[front] < g_ntex)
-                ? (int)g_side_tex[front] : 0;
+    *sect_out = (sd < nsect) ? (int)sd : -1;
+    int dg = ((unsigned)hit < MAX_LINE) ? g_line_door[hit] : -1;
+    if (dg >= 0) {
+        *wall_tex = g_door_tex[dg];
+        *closed_out = 1.0f - g_door_frac[dg];
+    } else {
+        *closed_out = 1.0f;
+        *wall_tex = (front < MAX_SIDE && g_side_tex[front] < g_ntex)
+                    ? (int)g_side_tex[front] : 0;
+    }
     *wall_u = best_u * best_len;
     if (sd < nsect) {
         *ceil_rgb = pal_rgb(pal_index(sect_flat(sd, 1), 0x44));
@@ -675,34 +1227,189 @@ static float cast_ray(float ox, float oy, float dx, float dy,
     return best;
 }
 
+/* 16x24 imp sprite: B body, C light body, E eyes, W mouth, . transparent. */
+static const char *g_imp_sprite[24] = {
+    "......BBBB......",
+    "....BBBBBBBB....",
+    "...BBBBBBBBBB...",
+    "...BBEBBBBEBB...",
+    "...BBEBBBBEBB...",
+    "...BBBBBBBBBB...",
+    "....BBWWWWBB....",
+    ".....BWWWWB.....",
+    "......BBBB......",
+    "...CCBBBBBBCC...",
+    "..CCBBBBBBBBCC..",
+    "..CBBBBBBBBBBC..",
+    "...BBBBBBBBBB...",
+    "....BBBBBBBB....",
+    "....BB....BB....",
+    "....BB....BB....",
+    "....BB....BB....",
+    "....BB....BB....",
+    "....BB....BB....",
+    "...BBB....BBB...",
+    "..BBBB....BBBB..",
+    "..BBB......BBB..",
+    "................",
+    "................",
+};
+
+static float g_zbuf[FB_W];        /* wall distance per screen column */
+struct sprite_draw { float depth, cx; int kind, idx; };
+
+static void draw_sprites(float dirx, float diry, float planex, float planey)
+{
+    struct sprite_draw sp[MAX_MON + MAX_BALL];
+    int n = 0;
+    const float fov = 0.66f;
+    for (int i = 0; i < g_nmon; i++) {
+        if (!g_mon[i].alive)
+            continue;
+        float rx = g_mon[i].x - g_x, ry = g_mon[i].y - g_y;
+        float depth = rx * dirx + ry * diry;
+        if (depth < 8.0f)
+            continue;
+        float lat = rx * planex + ry * planey;
+        float cx = (float)FB_W * 0.5f +
+                   (lat / (depth * fov)) * ((float)FB_W * 0.5f);
+        if (cx < -80.0f || cx > (float)FB_W + 80.0f)
+            continue;
+        sp[n].depth = depth;
+        sp[n].cx = cx;
+        sp[n].kind = 0;
+        sp[n].idx = i;
+        n++;
+    }
+    for (int i = 0; i < MAX_BALL; i++) {
+        if (!g_ball[i].alive)
+            continue;
+        float rx = g_ball[i].x - g_x, ry = g_ball[i].y - g_y;
+        float depth = rx * dirx + ry * diry;
+        if (depth < 6.0f)
+            continue;
+        float lat = rx * planex + ry * planey;
+        float cx = (float)FB_W * 0.5f +
+                   (lat / (depth * fov)) * ((float)FB_W * 0.5f);
+        if (cx < -20.0f || cx > (float)FB_W + 20.0f)
+            continue;
+        sp[n].depth = depth;
+        sp[n].cx = cx;
+        sp[n].kind = 1;
+        sp[n].idx = i;
+        n++;
+    }
+    for (int i = 1; i < n; i++) {           /* far to near */
+        struct sprite_draw key = sp[i];
+        int j = i - 1;
+        while (j >= 0 && sp[j].depth < key.depth) { sp[j + 1] = sp[j]; j--; }
+        sp[j + 1] = key;
+    }
+    for (int s = 0; s < n; s++) {
+        float depth = sp[s].depth, cx = sp[s].cx;
+        if (sp[s].kind == 1) {
+            float rpx = 2400.0f / depth;   /* fireball world radius 7.5 */
+            if (rpx < 1.2f) rpx = 1.2f;
+            if (rpx > 40.0f) rpx = 40.0f;
+            float cy = (float)(FB_H / 2);
+            int sh = 256 - (int)(depth * 0.10f);
+            if (sh < 140) sh = 140;
+            int x0 = (int)(cx - rpx), x1 = (int)(cx + rpx);
+            int y0 = (int)(cy - rpx), y1 = (int)(cy + rpx);
+            for (int y = y0; y <= y1; y++) {
+                if (y < 0 || y >= FB_H)
+                    continue;
+                for (int x = x0; x <= x1; x++) {
+                    if (x < 0 || x >= FB_W)
+                        continue;
+                    float ddx = (float)x - cx, ddy = (float)y - cy;
+                    float r2 = ddx * ddx + ddy * ddy;
+                    if (r2 > rpx * rpx)
+                        continue;
+                    if (depth >= g_zbuf[x])
+                        continue;
+                    unsigned long c = (r2 < rpx * rpx * 0.35f) ? 0xFFE080ul
+                                                               : 0xE07010ul;
+                    g_fb[y * FB_W + x] = shade_rgb(c, sh);
+                }
+            }
+            continue;
+        }
+        float hpx = 56.0f * 320.0f / depth;    /* imp world height 56 */
+        float wpx = hpx * (16.0f / 24.0f);
+        if (wpx < 2.0f) wpx = 2.0f;
+        int sh = 256 - (int)(depth * 0.10f);
+        if (sh < 110) sh = 110;
+        if (sh > 256) sh = 256;
+        float floorY = (float)(FB_H / 2) + 75.0f * 320.0f / depth;
+        float topY = floorY - hpx;
+        int x0 = (int)(cx - wpx * 0.5f), x1 = (int)(cx + wpx * 0.5f);
+        int ya = (int)topY, yb = (int)floorY;
+        if (x0 < 0) x0 = 0;
+        if (x1 > FB_W - 1) x1 = FB_W - 1;
+        if (ya < 0) ya = 0;
+        if (yb > FB_H - 1) yb = FB_H - 1;
+        for (int x = x0; x <= x1; x++) {
+            if (x < 0 || x >= FB_W)
+                continue;
+            if (depth >= g_zbuf[x])
+                continue;
+            int u = (int)(((float)x - (cx - wpx * 0.5f)) * 16.0f / wpx);
+            if (u < 0 || u > 15)
+                continue;
+            for (int y = ya; y <= yb; y++) {
+                if (y < 0 || y >= FB_H)
+                    continue;
+                int v = (int)(((float)y - topY) * 24.0f / hpx);
+                if (v < 0 || v > 23)
+                    continue;
+                char c = g_imp_sprite[v][u];
+                if (c == '.' || c == 0)
+                    continue;
+                unsigned long rgb;
+                if (c == 'B') rgb = 0x8A4A26ul;
+                else if (c == 'C') rgb = 0xC47A3Cul;
+                else if (c == 'E') rgb = 0xFFE040ul;
+                else rgb = 0x1A0C0Cul;
+                g_fb[y * FB_W + x] = shade_rgb(rgb, sh);
+            }
+        }
+    }
+}
+
 static void render_frame(void)
 {
     const float fov_plane = 0.66f;           /* tan(33 deg) */
     float dirx = fcos(g_angle), diry = fsin(g_angle);
     float planex = -diry * fov_plane, planey = dirx * fov_plane;
+    const int mid = FB_H / 2;
 
     for (int x = 0; x < FB_W; x++) {
         float camx = (2.0f * (float)x + 1.0f) / (float)FB_W - 1.0f;
         float dx = dirx + planex * camx;
         float dy = diry + planey * camx;
         unsigned long wc = 0, cc = 0, fc = 0;
-        float wu = 0;
-        int wt = 0;
-        float t = cast_ray(g_x, g_y, dx, dy, &wc, &cc, &fc, &wt, &wu);
+        float wu = 0, wclosed = 1.0f;
+        int wt = 0, sd = -1;
+        float t = cast_ray(g_x, g_y, dx, dy, &wc, &cc, &fc, &wt, &wu, &sd,
+                           &wclosed);
         float perp = 1e30f;
         if (t > 0) {
             float norm = fsqrt_(1.0f + camx * camx);
             perp = t / norm;
         }
+        g_zbuf[x] = t > 0 ? t : 1e30f;
         int top = 0, bot = FB_H - 1, lineh = 0;
         if (t > 0) {
             float h = 150.0f * 320.0f / (perp > 1.0f ? perp : 1.0f);
             lineh = (int)h;
             if (lineh > 4000)
                 lineh = 4000;
-            int mid = FB_H / 2;
-            top = mid - lineh / 2;
-            bot = mid + lineh / 2;
+            int half = lineh / 2;
+            if (wclosed < 1.0f)
+                half = (int)((float)half * wclosed);
+            top = mid - half;
+            bot = mid + half;
         }
         int shade_w = 256 - (int)(perp * 0.16f);
         if (shade_w < 128) shade_w = 128;
@@ -717,40 +1424,59 @@ static void render_frame(void)
         if (lev < 0) lev = 0;
         unsigned long crgb = shade_rgb(cc, shade_c);
         unsigned long frgb = shade_rgb(fc, shade_f);
-        if (t > 0 && lineh > 0) {
-            /* Sample the 64x64 wall texture: U from the hit position along
-             * the segment, V from the row inside the wall slice. */
-            const unsigned char *bits = g_texbits[wt >= 0 && wt < MAX_TEX ? wt : 0];
-            int tx = (int)wu & (TEX_W - 1);
-            int y0 = top < 0 ? 0 : top;
-            int y1 = bot > FB_H - 1 ? FB_H - 1 : bot;
-            for (int y = 0; y < FB_H; y++) {
-                unsigned long rgb;
-                if (y < y0)
+        const unsigned char *bits = g_texbits[wt >= 0 && wt < MAX_TEX ? wt : 0];
+        int tx = (int)wu & (TEX_W - 1);
+        int y0 = top < 0 ? 0 : top;
+        int y1 = bot > FB_H - 1 ? FB_H - 1 : bot;
+        const unsigned char *cflat = 0;
+        const unsigned char *fflat = 0;
+        if (sd >= 0 && sd < MAX_SECT) {
+            if (g_sect_flat[sd][1] < g_nflat)
+                cflat = g_flatbits[g_sect_flat[sd][1]];
+            if (g_sect_flat[sd][0] < g_nflat)
+                fflat = g_flatbits[g_sect_flat[sd][0]];
+        }
+        for (int y = 0; y < FB_H; y++) {
+            unsigned long rgb;
+            if (t > 0 && lineh > 0 && y >= y0 && y <= y1) {
+                int ty = ((y - top) * TEX_H) / lineh;
+                if (ty < 0) ty = 0;
+                if (ty >= TEX_H) ty = TEX_H - 1;
+                rgb = g_shpal[lev][bits[ty * TEX_W + tx]];
+            } else if (y < mid) {
+                /* textured ceiling (flat casting) */
+                int dyv = mid - y;
+                float d = 24000.0f / (float)dyv;
+                if (cflat) {
+                    int fxi = ((int)(g_x + dx * d)) & 63;
+                    int fyi = ((int)(g_y + dy * d)) & 63;
+                    int lf = 8 - (int)(d / 110.0f);
+                    if (lf < 0) lf = 0;
+                    if (lf > 8) lf = 8;
+                    rgb = g_shpal[lf][cflat[fyi * 64 + fxi]];
+                } else {
                     rgb = crgb;
-                else if (y > y1)
-                    rgb = frgb;
-                else {
-                    int ty = ((y - top) * TEX_H) / lineh;
-                    if (ty < 0) ty = 0;
-                    if (ty >= TEX_H) ty = TEX_H - 1;
-                    rgb = g_shpal[lev][bits[ty * TEX_W + tx]];
                 }
-                g_fb[y * FB_W + x] = rgb;
-            }
-        } else {
-            for (int y = 0; y < FB_H; y++) {
-                unsigned long rgb;
-                if (y < top)
-                    rgb = crgb;
-                else if (y > bot)
+            } else {
+                /* textured floor (flat casting) */
+                int dyv = y - mid;
+                if (dyv < 1) dyv = 1;
+                float d = 24000.0f / (float)dyv;
+                if (fflat) {
+                    int fxi = ((int)(g_x + dx * d)) & 63;
+                    int fyi = ((int)(g_y + dy * d)) & 63;
+                    int lf = 8 - (int)(d / 110.0f);
+                    if (lf < 0) lf = 0;
+                    if (lf > 8) lf = 8;
+                    rgb = g_shpal[lf][fflat[fyi * 64 + fxi]];
+                } else {
                     rgb = frgb;
-                else
-                    rgb = wc;
-                g_fb[y * FB_W + x] = rgb;
+                }
             }
+            g_fb[y * FB_W + x] = rgb;
         }
     }
+    draw_sprites(dirx, diry, planex, planey);
 }
 
 /* --- DirectInput8 (same minimal COM surface as tests/pe/hello_input.c) -- */
@@ -826,19 +1552,19 @@ struct mouse_state { long x, y, z; unsigned char btn[4]; };
 /* --- game state / controls --------------------------------------------- */
 static const int DIK_W = 0x11, DIK_A = 0x1E, DIK_S = 0x1F, DIK_D = 0x20;
 static const int DIK_F12 = 0x58, DIK_LEFT = 0xCB, DIK_RIGHT = 0xCD;
+static const int DIK_SPACE = 0x39;
 
 static struct { const char *name; int dik; int down; } g_keys[] = {
     { "W", 0x11, 0 }, { "S", 0x1F, 0 }, { "A", 0x1E, 0 }, { "D", 0x20, 0 },
     { "LEFT", 0xCB, 0 }, { "RIGHT", 0xCD, 0 }, { "F12", 0x58, 0 },
+    { "SPACE", 0x39, 0 },
 };
 #define NKEYS ((int)(sizeof g_keys / sizeof g_keys[0]))
 
 static int g_ok = 1;
-static int g_quit;
 static int g_fire_down;
 static int g_first_frame;
-static int g_health = 100;
-static int g_ammo = 50;
+static int g_space_prev;
 
 static void fail_line(const char *what)
 {
@@ -891,6 +1617,7 @@ static void poll_input(void)
                 say(" ammo=");
                 say_dec(g_ammo);
                 say("\r\n");
+                player_fire();
             } else {
                 say("pe-doom: fire empty\r\n");
             }
@@ -919,6 +1646,86 @@ static float norm_deg(float a)
 
 static void update(float dt)
 {
+    /* doors opening */
+    for (int g = 0; g < g_ndoor; g++) {
+        if (!g_door_opening[g])
+            continue;
+        g_door_frac[g] += dt / 0.8f;
+        if (g_door_frac[g] >= 1.0f) {
+            g_door_frac[g] = 1.0f;
+            g_door_opening[g] = 0;
+            say("pe-doom: door fully open tag=");
+            say_dec(g_door_tag[g]);
+            say("\r\n");
+        }
+    }
+    /* imps: wake on line of sight, throw a fireball every 2.2 s */
+    for (int i = 0; i < g_nmon; i++) {
+        struct mon *m = &g_mon[i];
+        if (!m->alive)
+            continue;
+        float mx = g_x - m->x, my = g_y - m->y;
+        float dist = fsqrt_(mx * mx + my * my);
+        if (dist > 900.0f)
+            continue;
+        if (!clear_line(m->x, m->y, g_x, g_y))
+            continue;
+        m->t_attack -= dt;
+        if (m->t_attack > 0.0f)
+            continue;
+        m->t_attack = 2.2f;
+        for (int b = 0; b < MAX_BALL; b++) {
+            if (g_ball[b].alive)
+                continue;
+            float nx = dist > 1.0f ? mx / dist : 1.0f;
+            float ny = dist > 1.0f ? my / dist : 0.0f;
+            g_ball[b].x = m->x;
+            g_ball[b].y = m->y;
+            g_ball[b].vx = nx * 180.0f;
+            g_ball[b].vy = ny * 180.0f;
+            g_ball[b].ttl = 4.0f;
+            g_ball[b].alive = 1;
+            say("pe-doom: imp fire\r\n");
+            play_sound("DSFIRSHT");
+            break;
+        }
+    }
+    /* fireballs: move, die on walls, hurt the player within 16 units */
+    for (int b = 0; b < MAX_BALL; b++) {
+        struct fball *fb = &g_ball[b];
+        if (!fb->alive)
+            continue;
+        fb->x += fb->vx * dt;
+        fb->y += fb->vy * dt;
+        fb->ttl -= dt;
+        if (fb->ttl <= 0.0f || blocked_at(fb->x, fb->y, 4.0f)) {
+            fb->alive = 0;
+            continue;
+        }
+        float bx = fb->x - g_x, by = fb->y - g_y;
+        if (bx * bx + by * by < 16.0f * 16.0f) {
+            fb->alive = 0;
+            g_health -= 10;
+            if (g_health < 0)
+                g_health = 0;
+            say("pe-doom: hurt dmg=10 health=");
+            say_dec(g_health);
+            say("\r\n");
+            say("pe-doom: hud health=");
+            say_dec(g_health);
+            say(" ammo=");
+            say_dec(g_ammo);
+            say("\r\n");
+            if (g_health <= 0) {
+                say("pe-doom: dead score=");
+                say_dec(g_score);
+                say("\r\n");
+                g_quit = 1;
+            } else {
+                play_sound("DSPLPAIN");
+            }
+        }
+    }
     float dirx = fcos(g_angle), diry = fsin(g_angle);
     float rightx = -diry, righty = dirx;
     float fwd = 0.0f, strafe = 0.0f, turn = 0.0f;
@@ -942,38 +1749,41 @@ static void update(float dt)
 }
 
 /* --- window ------------------------------------------------------------- */
-static char g_hud[32];
+static char g_hud[96];
+static const char g_help[] =
+    "W/S/A/D move  mouse turn  click fire  SPACE door  F12 quit";
+
+static void hud_str(int *n, const char *s)
+{
+    for (int i = 0; s[i] && *n < 92; i++)
+        g_hud[(*n)++] = s[i];
+}
+
+static void hud_num(int *n, int v)
+{
+    char b[12];
+    int k = 0;
+    if (v == 0)
+        b[k++] = '0';
+    while (v > 0 && k < 11) {
+        b[k++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    while (k > 0 && *n < 92)
+        g_hud[(*n)++] = b[--k];
+}
 
 static void hud_text(void)
 {
     int n = 0;
-    const char *hs = "HEALTH ";
-    for (int i = 0; hs[i]; i++)
-        g_hud[n++] = hs[i];
-    int h = g_health;
-    char b[8];
-    int k = 0;
-    if (h == 0)
-        b[k++] = '0';
-    while (h > 0) {
-        b[k++] = (char)('0' + (h % 10));
-        h /= 10;
-    }
-    while (k > 0)
-        g_hud[n++] = b[--k];
-    const char *as = "  AMMO ";
-    for (int i = 0; as[i]; i++)
-        g_hud[n++] = as[i];
-    int a = g_ammo;
-    k = 0;
-    if (a == 0)
-        b[k++] = '0';
-    while (a > 0) {
-        b[k++] = (char)('0' + (a % 10));
-        a /= 10;
-    }
-    while (k > 0)
-        g_hud[n++] = b[--k];
+    hud_str(&n, "HEALTH ");
+    hud_num(&n, g_health);
+    hud_str(&n, "  AMMO ");
+    hud_num(&n, g_ammo);
+    hud_str(&n, "  SCORE ");
+    hud_num(&n, g_score);
+    hud_str(&n, "  HI ");
+    hud_num(&n, g_hi);
     g_hud[n] = '\0';
 }
 
@@ -984,7 +1794,7 @@ static void draw_screen(HDC dc)
     TextOutA(dc, 8, 6, "DOOM E1M1 - FREEDOOM", 20);
     hud_text();
     TextOutA(dc, 8, WIN_H - 34, g_hud, slen(g_hud));
-    TextOutA(dc, 8, WIN_H - 18, "W/S move  A/D strafe  arrows/mouse turn  F12 quit", 49);
+    TextOutA(dc, 8, WIN_H - 18, g_help, slen(g_help));
 }
 
 static void present(void)
@@ -1135,8 +1945,15 @@ int WINAPI WinMainCRTStartup(void)
         if (luma >= 45 && luma <= 220)
             g_good[g_ngood++] = (unsigned char)i;
     }
+    g_sh = h;
+    g_sdir = dir;
+    g_snlump = nlump;
     build_shpal();
     build_textures(h, dir, nlump);
+    build_flats(h, dir, nlump);
+    init_doors(h, dir, nlump);
+    init_monsters();
+    load_scores();
 
     /* Player 1 start (thing type 1). */
     g_start_x = 0;
@@ -1249,6 +2066,9 @@ int WINAPI WinMainCRTStartup(void)
         if (g_quit)
             break;
         poll_input();
+        if (key_down(DIK_SPACE) && !g_space_prev)
+            door_use();
+        g_space_prev = key_down(DIK_SPACE);
         if (key_down(DIK_F12)) {
             g_quit = 1;
             break;
@@ -1283,6 +2103,7 @@ int WINAPI WinMainCRTStartup(void)
         }
     }
 
+    save_scores();
     g_deg = (int)norm_deg(g_angle);
     cleanup();
     say("pe-doom: exit frames=");

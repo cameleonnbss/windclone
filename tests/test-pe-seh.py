@@ -34,24 +34,48 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     tests/usb_gamepad.py); the pad is then unplugged (server drops the
     usbredir connection, QEMU reconnects with reconnect=1), the game sees
     DIERR_INPUTLOST and the kernel re-enumerates the pad on replug.
-  * /apps/DoomWad.exe (v0.1.732) — loads /games/freedoom1.wad, builds E1M1
-    with real 64x64 wall textures from TEXTURE1/PNAMES/patches and raycasts
-    it into a GDI window with a HEALTH/AMMO HUD; W/S/A/D and LEFT/RIGHT
-    arrow keys plus the mouse come from DirectInput8, F12 quits.
-  * /apps/Tetris.exe (v0.1.732) — playable 10x20 Tetris in a GDI window,
-    driven by the arrow keys and Space through DirectInput8.
-  * /apps/Solitaire.exe (v0.1.732) — Klondike solitaire: mouse clicks and
-    keyboard both move cards, the score is saved to /tmp/solitaire.hsc and
-    reloaded on the next launch.
+  * /apps/DoomWad.exe (v0.1.732, monsters/doors/sounds/flats 0.1.733) — loads
+    /games/freedoom1.wad, builds E1M1 with real 64x64 wall textures from
+    TEXTURE1/PNAMES/patches and textured floors/ceilings from the F_START..
+    F_END flats, and raycasts it into a GDI window with a GDI HUD
+    HEALTH/AMMO/SCORE/HI.  18 imps throw fireballs (health drops by 10 per
+    hit, 0 = death), the left click hitscans (3 shots kill an imp, +100
+    score), SPACE opens the closed doors (the player walks through), WAD
+    DS* lumps are played through winmm PlaySoundA on the SB16 (QEMU
+    -device sb16), the high score is saved to D:/scores.ini; W/S/A/D and
+    LEFT/RIGHT arrow keys plus the mouse come from DirectInput8, F12 quits.
+  * /apps/Tetris.exe (v0.1.732, disk scores + resume 0.1.733) — playable
+    10x20 Tetris in a GDI window driven by the arrow keys and Space through
+    DirectInput8; best score in D:/scores.ini (key tetris, HUD BEST), the
+    exact position is saved to D:/tetris.sav on F12 and resumed at the next
+    launch (HUD, piece, board, score, lines).
+  * /apps/Solitaire.exe (v0.1.732, disk score 0.1.733) — Klondike solitaire:
+    mouse clicks and keyboard both move cards, the best score is written to
+    D:/scores.ini (key solitaire) as soon as it is beaten and reloaded on
+    the next launch.
+  * [10] second boot on the same FAT16 disk image: the scores.ini written and
+    the tetris.sav saved during the first boot (Doom 100, Tetris resumed
+    position, Solitaire 8) are read back after a full VM reboot; a host-side
+    check confirms the bytes (solitaire=8, tetris=, doom=100, WCT1) are in
+    the image.
+
+Both boots attach a fresh 16 MiB FAT16 superfloppy (mounted D: by the kernel)
+and a Sound Blaster 16 (-device sb16); the BIOS boots the CD first
+(-boot order=d) because the FAT16 image carries a 0x55AA boot signature.
 
 The real QEMU screenshots go to captures/pe-seh-01.png,
 captures/pe-unwind-01.png, captures/pe-prop-01.png, captures/pe-input-01.png,
-captures/pe-pad-01.png, captures/pe-doom-01.png, captures/pe-doom-02.png,
-captures/pe-tetris-01.png, captures/pe-sol-01.png and captures/pe-sol-02.png.
+captures/pe-pad-01.png, captures/pe-doom-01.png (start corridor, imp ahead,
+textured flats), pe-doom-02.png (imp + fireball, HEALTH 90), pe-doom-03.png
+(imp killed, SCORE 100 HI 100), pe-doom-04.png (door opening), pe-doom-05.png
+(second boot, HUD HI 100), captures/pe-tetris-01.png, pe-tetris-02.png
+(resumed after reboot), captures/pe-sol-01.png, pe-sol-02.png and
+pe-sol-04.png (best 8 reloaded after reboot).
 
 Usage: python3 tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
 """
+import math
 import os
 import re
 import struct
@@ -70,6 +94,12 @@ LOG = "/tmp/wc-pe-seh.log"
 MON = "/tmp/wc-pe-seh-mon"
 QMP = "/tmp/wc-pe-seh-qmp"
 PAD = "/tmp/wc-usbpad.sock"
+DISK = "/tmp/wc-pe-seh-disk.img"
+LOG2 = "/tmp/wc-pe-seh2.log"
+MON2 = "/tmp/wc-pe-seh2-mon"
+QMP2 = "/tmp/wc-pe-seh2-qmp"
+PAD2 = "/tmp/wc-usbpad2.sock"
+SAVED = {}
 
 
 def log_text():
@@ -170,22 +200,28 @@ def shot_crop_png(mon, path, cx, cy, cw, ch):
         fh.write(chunk(b"IEND", b""))
 
 
-def main():
-    if not os.path.isfile(ISO):
-        raise SystemExit("test-pe-seh: missing ISO %s (run make first)" % ISO)
-    for f in (LOG, MON, QMP):
+
+def run_second_boot(iso, disk):
+    """Second VM boot on the SAME disk image: the scores and the Tetris save
+    written during the first boot must be read back from D:/scores.ini and
+    D:/tetris.sav after the reboot."""
+    global LOG, MON, QMP, PAD
+    LOG, MON, QMP, PAD = LOG2, MON2, QMP2, PAD2
+    for f in (LOG, MON, QMP, PAD):
         try:
             os.remove(f)
         except FileNotFoundError:
             pass
-
-    # v0.1.716: the virtual USB gamepad server (QEMU usb-redir connects to
-    # this Unix socket) must be listening before QEMU starts.
+    print("[10] second boot on the same disk (D:/scores.ini + D:/tetris.sav)")
     pad_srv = GamepadServer(PAD, log=lambda s: print("  " + s)).start()
+    qd = h.load_qd()
     args = ["qemu-system-x86_64", "-m", "512", "-display", "none",
             "-no-reboot", "-accel", "tcg,thread=multi",
-            "-rtc", "base=2026-08-21T05:37:13,clock=vm",
-            "-cdrom", ISO,
+            "-rtc", "base=2026-08-21T06:12:00,clock=vm",
+            "-boot", "order=d",
+            "-cdrom", iso,
+            "-drive", "file=%s,format=raw,if=ide,index=0" % disk,
+            "-device", "sb16",
             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
             "-device", "piix3-usb-uhci",
             "-chardev", "socket,id=usbpad,path=%s,reconnect=1" % PAD,
@@ -202,12 +238,245 @@ def main():
         deadline = time.time() + 10.0
         while time.time() < deadline and not os.path.exists(MON):
             time.sleep(0.05)
-        qd = h.load_qd()
+        mon = qd.Monitor(MON, LOG)
+        mon.qmp = qd.Qmp(QMP)
+        m = require(r"gfx: desktop composited (\d+)x(\d+)", timeout=180.0,
+                    what="desktop up on the second boot")
+        W, H = int(m.group(1)), int(m.group(2))
+        require(r'vol: D: FAT16 "BOOTFAST" 16777216 bytes, free \d+ bytes, ata=0',
+                timeout=5.0,
+                what="the FAT16 disk is still mounted as D: after the reboot")
+        if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
+            mon.key("ret")
+            require(r"wm: oobe complete", timeout=60.0, what="OOBE skipped")
+        if "wm: login ready" in log_text():
+            lx, ly = max(0, (W - 640) // 2), max(0, (H - 460) // 2)
+            for _ in range(4):
+                mon.click(lx + 455, ly + 175)
+                time.sleep(0.4)
+                if "wm: login layout qwerty" in log_text():
+                    break
+            mon.key("ret")
+            require(r"wm: login session", timeout=60.0, what="desktop session")
+        require(r"boot: startup demo complete", timeout=90.0, what="boot complete")
+        require(r"usb: ready gamepads=1", timeout=30.0,
+                what="USB HID gamepad enumerated")
+        time.sleep(0.8)
+        tw = min(qd.TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - qd.TASKBAR_H - qd.TERM_H - 60
+        mon.click(tx + tw // 2, ty + qd.TITLE_H // 2)
+        time.sleep(0.3)
+
+        def flush():
+            time.sleep(0.4)
+            mon.qmp.key_event("ret", True)
+            time.sleep(0.1)
+            mon.qmp.key_event("ret", False)
+            time.sleep(0.6)
+
+        # (a) Solitaire: best score 8 read back from D:/scores.ini.
+        print("[10a] Solitaire: best score reloaded from D:/scores.ini after reboot")
+        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/Solitaire.exe\n")
+        require(r"pe-sol: start", start=mark, timeout=40.0,
+                what="Solitaire started")
+        require(r"pe-sol: scores file D:/scores\.ini", start=mark, timeout=10.0,
+                what="scores.ini opened on D: after the reboot")
+        require(r"pe-sol: scores loaded solitaire=8\b", start=mark, timeout=10.0,
+                what="Solitaire best score 8 read back from the disk")
+        require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0",
+                start=mark, timeout=10.0, what="deterministic deal")
+        require(r"pe-sol: OK solitaire", start=mark, timeout=30.0,
+                what="first frame drawn")
+        time.sleep(0.7)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-sol-04.png"),
+                          165, 92, 580, 400)
+            print("  cap captures/pe-sol-04.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("f12", True)
+        require(r"pe-sol: key F12 down", start=mark, timeout=10.0,
+                what="F12 pressed")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-sol: exit score=0 moves=0", start=mark, timeout=15.0,
+                what="Solitaire exited without playing")
+        require(r"pe-sol: scores saved solitaire=8 file D:/scores\.ini", start=mark,
+                timeout=15.0, what="best score 8 kept in D:/scores.ini")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="Solitaire exit=0")
+        if re.search(r"pe-sol: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Solitaire printed FAIL on the second boot")
+
+        # (b) Tetris: exact position resumed from D:/tetris.sav.
+        print("[10b] Tetris: position resumed from D:/tetris.sav after reboot")
+        flush()
+        mark = len(log_text())
+        mon.type_text("perun /apps/Tetris.exe\n")
+        require(r"pe-tetris: start", start=mark, timeout=40.0,
+                what="Tetris started")
+        require(r"pe-tetris: scores file D:/scores\.ini", start=mark, timeout=10.0,
+                what="scores.ini opened on D:")
+        require(r"pe-tetris: scores loaded tetris=(\d+)", start=mark, timeout=10.0,
+                what="Tetris best score read back from the disk")
+        require(r"pe-tetris: save file D:/tetris\.sav", start=mark, timeout=10.0,
+                what="D:/tetris.sav read back after the reboot")
+        tb, ts, tl, tp = SAVED["tetris"]
+        m = require(r"pe-tetris: resume board=(\d+) score=(\d+) lines=(\d+) "
+                    r"piece=([IOJTSZL]) x=(-?\d+) y=(-?\d+)", start=mark, timeout=10.0,
+                    what="Tetris resumed the saved position")
+        if (int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)) != \
+                (tb, ts, tl, tp):
+            raise SystemExit("test-pe-seh: Tetris resumed a different position "
+                             "(board=%s score=%s lines=%s piece=%s, saved "
+                             "board=%d score=%d lines=%d piece=%s)"
+                             % (m.group(1), m.group(2), m.group(3), m.group(4),
+                                tb, ts, tl, tp))
+        print("  ok  resumed board=%d score=%d lines=%d piece=%s x=%s y=%s"
+              % (tb, ts, tl, tp, m.group(5), m.group(6)))
+        require(r"pe-tetris: OK tetris", start=mark, timeout=30.0,
+                what="first frame of the resumed game drawn")
+        time.sleep(0.5)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-tetris-02.png"),
+                          120, 60, 500, 480)
+            print("  cap captures/pe-tetris-02.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("f12", True)
+        require(r"pe-tetris: key F12 down", start=mark, timeout=10.0,
+                what="F12 pressed in the resumed game")
+        mon.qmp.key_event("f12", False)
+        ms = require(r"pe-tetris: save board=(\d+) score=(\d+) lines=(\d+) piece=([IOJTSZL])",
+                     start=mark, timeout=15.0,
+                     what="resumed position saved again on F12")
+        if (int(ms.group(1)), int(ms.group(3)), ms.group(4)) != (tb, tl, tp) or \
+                int(ms.group(2)) < ts:
+            raise SystemExit("test-pe-seh: resumed game saved an unexpected state "
+                             "(board=%s score=%s lines=%s piece=%s, resumed "
+                             "board=%d score=%d lines=%d piece=%s)"
+                             % (ms.group(1), ms.group(2), ms.group(3), ms.group(4),
+                                tb, ts, tl, tp))
+        print("  ok  resumed game saved board=%s score=%s lines=%s piece=%s "
+              "(gravity added %d point(s))"
+              % (ms.group(1), ms.group(2), ms.group(3), ms.group(4),
+                 int(ms.group(2)) - ts))
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="Tetris exit=0")
+        if re.search(r"pe-tetris: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Tetris printed FAIL on the second boot")
+
+        # (c) Doom: high score 100 in the HUD, loaded from D:/scores.ini.
+        print("[10c] Doom: high score reloaded from D:/scores.ini after reboot")
+        flush()
+        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/DoomWad.exe\n")
+        require(r"pe-doom: start", start=mark, timeout=40.0, what="Doom started")
+        require(r"pe-doom: scores file D:/scores\.ini", start=mark, timeout=20.0,
+                what="scores.ini opened on D: after the reboot")
+        require(r"pe-doom: scores loaded doom=100\b", start=mark, timeout=10.0,
+                what="Doom high score 100 read back from the disk (HUD HI 100)")
+        require(r"pe-doom: OK doom", start=mark, timeout=60.0,
+                what="first Doom frame drawn")
+        time.sleep(0.6)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-05.png"),
+                          110, 40, 620, 470)
+            print("  cap captures/pe-doom-05.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("f12", True)
+        require(r"pe-doom: key F12 down", start=mark, timeout=10.0,
+                what="F12 pressed")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-doom: exit frames=\d+ x=-?\d+ y=-?\d+ angle=-?\d+", start=mark,
+                timeout=15.0, what="Doom exited on F12")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="Doom exit=0")
+        if re.search(r"pe-doom: scores saved", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Doom rewrote scores.ini without a new kill")
+        if re.search(r"pe-doom: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Doom printed FAIL on the second boot")
+
+        # (d) Host-side proof that the bytes really live on the disk image.
+        with open(disk, "rb") as fh:
+            img = fh.read()
+        for needle in (b"solitaire=8", b"tetris=", b"doom=100", b"WCT1"):
+            if img.find(needle) < 0:
+                raise SystemExit("test-pe-seh: %r not found in the disk image %s"
+                                 % (needle, disk))
+        print("  ok  host image check: solitaire=8, tetris=, doom=100 and WCT1 "
+              "present in %s" % disk)
+        print("SECOND-BOOT OK: disk scores and Tetris save survive the reboot")
+    finally:
+        try:
+            pad_srv.close()
+        except Exception:
+            pass
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+            proc.wait()
+
+
+def main():
+    if not os.path.isfile(ISO):
+        raise SystemExit("test-pe-seh: missing ISO %s (run make first)" % ISO)
+    qd = h.load_qd()
+    # v0.1.733: fresh 16 MiB FAT16 disk (mounted D: by the kernel) holding the
+    # games' scores.ini and tetris.sav. It is NOT wiped between the two boots
+    # so the second boot proves the scores and the Tetris save survive a reboot.
+    try:
+        os.remove(DISK)
+    except FileNotFoundError:
+        pass
+    qd.make_fat16_blank(DISK)
+    for f in (LOG, MON, QMP, PAD):
+        try:
+            os.remove(f)
+        except FileNotFoundError:
+            pass
+
+    # v0.1.716: the virtual USB gamepad server (QEMU usb-redir connects to
+    # this Unix socket) must be listening before QEMU starts.
+    pad_srv = GamepadServer(PAD, log=lambda s: print("  " + s)).start()
+    args = ["qemu-system-x86_64", "-m", "512", "-display", "none",
+            "-no-reboot", "-accel", "tcg,thread=multi",
+            "-rtc", "base=2026-08-21T05:37:13,clock=vm",
+            "-boot", "order=d",
+            "-cdrom", ISO,
+            "-drive", "file=%s,format=raw,if=ide,index=0" % DISK,
+            "-device", "sb16",
+            "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
+            "-device", "piix3-usb-uhci",
+            "-chardev", "socket,id=usbpad,path=%s,reconnect=1" % PAD,
+            "-device", "usb-redir,chardev=usbpad,id=pad",
+            "-serial", "file:%s" % LOG,
+            "-monitor", "unix:%s,server,nowait" % MON,
+            "-qmp", "unix:%s,server,nowait" % QMP]
+    qd_data = os.environ.get("QEMU_DATA_DIR", "")
+    if qd_data:
+        args[1:1] = ["-L", qd_data]
+    proc = subprocess.Popen(args, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.time() + 10.0
+        while time.time() < deadline and not os.path.exists(MON):
+            time.sleep(0.05)
         mon = qd.Monitor(MON, LOG)
         mon.qmp = qd.Qmp(QMP)
 
         m = require(r"gfx: desktop composited (\d+)x(\d+)", timeout=180.0,
                     what="desktop up")
+        require(r'vol: D: FAT16 "BOOTFAST" 16777216 bytes, free \d+ bytes, ata=0',
+                start=0, timeout=5.0,
+                what="fresh FAT16 disk mounted as D: (ata=0)")
         W, H = int(m.group(1)), int(m.group(2))
         if "wm: oobe activated" in log_text() and "wm: oobe complete" not in log_text():
             mon.key("ret")
@@ -582,7 +851,7 @@ def main():
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
 
-        print("[7] perun /apps/DoomWad.exe (WAD E1M1 raycast, DirectInput keyboard+mouse)")
+        print("[7] perun /apps/DoomWad.exe (E1M1 texturé, imps, portes, sons SB16, score)")
         # Park the pointer in the terminal; DoomWad captures the mouse itself
         # and turns with the relative motion.
         mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
@@ -605,6 +874,23 @@ def main():
                              % m.group(2))
         print("  ok  real wall textures=%s patches=%s fallback=%s"
               % (m.group(2), m.group(1), m.group(3)))
+        m = require(r"pe-doom: flats real=(\d+) fallback=(\d+)", start=mark,
+                    timeout=60.0,
+                    what="floors and ceilings textured from the WAD F_START..F_END flats")
+        if int(m.group(1)) < 4:
+            raise SystemExit("test-pe-seh: DoomWad used too few real flats (%s)"
+                             % m.group(1))
+        print("  ok  textured flats real=%s fallback=%s" % (m.group(1), m.group(2)))
+        require(r"pe-doom: doors n=20", start=mark, timeout=10.0,
+                what="20 closed door sectors found in E1M1")
+        require(r"pe-doom: monsters imps=18", start=mark, timeout=10.0,
+                what="18 imps (THINGS type 3001) loaded from E1M1")
+        require(r"pe-doom: scores file none", start=mark, timeout=10.0,
+                what="no scores.ini on the blank disk yet")
+        require(r"pe-doom: scores loaded doom=0", start=mark, timeout=10.0,
+                what="Doom high score starts at 0")
+        require(r"audio: SB16 DSP \d+\.\d+ ready at 0x220", start=0, timeout=5.0,
+                what="SB16 DSP ready at 0x220 (QEMU -device sb16)")
         require(r"pe-doom: window 480x300", start=mark, timeout=30.0,
                 what="GDI window created")
         require(r"pe-doom: OK doom", start=mark, timeout=60.0,
@@ -613,12 +899,97 @@ def main():
                 what="GDI HUD shows HEALTH 100 and AMMO 50")
         require(r"pe-doom: pos x=-416 y=256 angle=0 frame=\d+", start=mark,
                 timeout=30.0, what="player at the E1M1 start")
-        time.sleep(1.0)
+
+        def doom_pos(since=None):
+            # Last logged player position/angle (x, y, angle degrees).
+            xs = re.findall(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=\d+",
+                            log_text()[mark if since is None else since:])
+            if not xs:
+                return None
+            x, y, a = xs[-1]
+            return int(x), int(y), int(a)
+
+        def doom_turn(target):
+            # Turn the camera to `target` degrees using the logged angle.
+            for _ in range(8):
+                p = doom_pos()
+                if p is None:
+                    time.sleep(0.2)
+                    continue
+                delta = ((target - p[2] + 180) % 360) - 180
+                if abs(delta) <= 1:
+                    return p
+                dx = int(round(delta * 3.14159265 / 180.0 / 0.011))
+                if dx == 0:
+                    dx = 1 if delta > 0 else -1
+                mon.move_rel(dx, 0)
+                time.sleep(0.45)
+            p = doom_pos()
+            if p is None or abs(((target - p[2] + 180) % 360) - 180) > 2:
+                raise SystemExit("test-pe-seh: DoomWad could not turn to %d deg "
+                                 "(stuck at %s)" % (target, p))
+            return p
+
+        def doom_key_w(hold_s, what):
+            ks = len(log_text())
+            mon.qmp.key_event("w", True)
+            require(r"pe-doom: key W down", start=ks, timeout=10.0,
+                    what="DirectInput keyboard saw W pressed (%s)" % what)
+            time.sleep(hold_s)
+            mon.qmp.key_event("w", False)
+            require(r"pe-doom: key W up", start=ks, timeout=10.0,
+                    what="DirectInput keyboard saw W released (%s)" % what)
+
+        def doom_walk_to(wx, wy, stop=16.0, what="waypoint", max_rounds=8,
+                         speed=200.0):
+            # Face a waypoint and hold W in short legs, re-reading the logged
+            # position after each leg (closed loop; the guest runs ~200 u/s).
+            for _ in range(max_rounds):
+                p = doom_pos()
+                if p is None:
+                    raise SystemExit("test-pe-seh: DoomWad printed no position")
+                dist = math.hypot(wx - p[0], wy - p[1])
+                if dist <= stop:
+                    return p
+                doom_turn(math.degrees(math.atan2(wy - p[1], wx - p[0])))
+                hold = min(3.5, max(0.15, (dist - stop) / speed))
+                doom_key_w(hold, what)
+                time.sleep(0.3)
+                q = doom_pos()
+                if q is not None and abs(q[0] - p[0]) + abs(q[1] - p[1]) < 3:
+                    return q          # blocked by a wall or a closed door
+            return doom_pos()
+
+        time.sleep(0.6)
         mon.wait_frames(3, timeout=10)
         # Raise the Doom window (title bar click) so the capture shows the
-        # game. The click is global for DirectInput: it also fires one round.
+        # game. The click is global for DirectInput: it also fires one round
+        # and the pointer motion spins the camera, so re-aim before shooting.
         mon.click(400, 74)
-        time.sleep(0.6)
+        require(r"pe-doom: fire ammo=49\b", start=mark, timeout=10.0,
+                what="window-raise click fired one round (ammo 50 -> 49)")
+        shots = 1
+        require(r"pe-doom: sound DSPISTOL\b", start=mark, timeout=10.0,
+                what="firing played the WAD DSPISTOL sound")
+        require(r"win32: PlaySoundA memory wav=\d+ rate=\d+", start=mark,
+                timeout=10.0, what="winmm PlaySoundA decoded the in-memory WAV")
+        require(r"(?s)win32: PlaySoundA memory .{0,240}-> ok", start=mark,
+                timeout=10.0, what="winmm PlaySoundA queued it on the SB16")
+        require(r"audio: pcm start \d+ bytes at 22050 Hz through SB16 DMA",
+                start=mark, timeout=10.0,
+                what="SB16 DMA really started the pistol sound")
+        # Move the pointer off the title bar and into the game view: two
+        # clicks on the title bar are a double-click (maximise) for the WM,
+        # and the three firing clicks below must land in the client area.
+        mon.move_rel(-140, 120)
+        time.sleep(0.3)
+        mstart = len(log_text())
+        doom_turn(0)
+        require(r"pe-doom: mouse dx=", start=mstart, timeout=10.0,
+                what="DirectInput mouse turned the camera back to angle 0")
+        print("  ok  mouse turned the camera (pos x=%d y=%d angle=%d)"
+              % doom_pos()[:3])
+        time.sleep(0.3)
         mon.wait_frames(3, timeout=10)
         try:
             shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-01.png"),
@@ -626,68 +997,118 @@ def main():
             print("  cap captures/pe-doom-01.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
-        mon.qmp.key_event("w", True)
-        require(r"pe-doom: key W down", start=mark, timeout=10.0,
-                what="DirectInput keyboard saw W pressed")
-        time.sleep(1.6)
-        mon.qmp.key_event("w", False)
-        require(r"pe-doom: key W up", start=mark, timeout=10.0,
-                what="DirectInput keyboard saw W released")
-        m = re.search(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)",
-                      log_text()[mark:])
-        moved = False
-        for mm in re.finditer(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=(\d+)",
-                              log_text()[mark:]):
-            if int(mm.group(1)) != -416 or int(mm.group(2)) != 256:
-                moved = True
-                break
-        if not moved:
-            raise SystemExit("test-pe-seh: DoomWad player did not move with W")
-        print("  ok  W moved the camera (pos x/y changed)")
-        angles = re.findall(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
-                            log_text()[mark:])
-        a0 = int(angles[-1]) if angles else 0
-        mon.qmp.key_event("d", True)
-        require(r"pe-doom: key D down", start=mark, timeout=10.0,
-                what="DirectInput keyboard saw D (strafe) pressed")
-        time.sleep(0.9)
-        mon.qmp.key_event("d", False)
-        require(r"pe-doom: key D up", start=mark, timeout=10.0,
-                what="D released")
+        # Walk down the start corridor: the imp at (800,400) comes in range
+        # and throws fireballs at the player (health drops).
+        doom_walk_to(222, 256, what="toward the first imp")
+        require(r"pe-doom: imp fire", start=mark, timeout=10.0,
+                what="an imp in line of sight threw a fireball")
+        require(r"pe-doom: sound DSFIRSHT\b", start=mark, timeout=5.0,
+                what="imp attack played DSFIRSHT from the WAD")
+        m = require(r"pe-doom: hurt dmg=10 health=(\d+)", start=mark,
+                    timeout=15.0, what="an imp fireball hit the player and lowered health")
+        health_hit = int(m.group(1))
+        if health_hit >= 100:
+            raise SystemExit("test-pe-seh: DoomWad health did not drop (%d)" % health_hit)
+        require(r"pe-doom: hud health=%d ammo=49\b" % health_hit, start=mark,
+                timeout=10.0, what="GDI HUD health follows the damage (%d)" % health_hit)
+        require(r"pe-doom: sound DSPLPAIN\b", start=mark, timeout=10.0,
+                what="player pain sound DSPLPAIN from the WAD")
+        # Aim at the imp at (800,400) from the logged player position.
+        px, py, _ = doom_pos()
+        imp_ang = math.degrees(math.atan2(400 - py, 800 - px))
         mstart = len(log_text())
-        hud_ammo = re.findall(r"pe-doom: hud health=100 ammo=(\d+)", log_text()[mark:])
-        ammo_before = int(hud_ammo[-1]) if hud_ammo else 50
-        mon.move_rel(35, 0)
-        require(r"pe-doom: mouse dx=\d+", start=mstart, timeout=10.0,
-                what="DirectInput mouse turned the camera")
-        mon.qmp.button("left", True)
-        require(r"pe-doom: fire ammo=%d\b" % (ammo_before - 1), start=mstart,
-                timeout=10.0, what="left click fired and spent one round (ammo %d -> %d)"
-                % (ammo_before, ammo_before - 1))
-        require(r"pe-doom: hud health=100 ammo=%d\b" % (ammo_before - 1), start=mstart,
-                timeout=10.0, what="GDI HUD ammo count went down by one")
-        mon.qmp.button("left", False)
-        turned = False
-        deadline = time.time() + 8.0
-        while time.time() < deadline and not turned:
-            for mm in re.finditer(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
-                                  log_text()[mstart:]):
-                if int(mm.group(1)) != a0:
-                    turned = True
-                    break
-            if not turned:
-                time.sleep(0.2)
-        if not turned:
-            raise SystemExit("test-pe-seh: DoomWad angle did not change with the mouse")
-        print("  ok  mouse turned the camera (angle %d -> new)" % a0)
-        time.sleep(0.3)
-        mon.wait_frames(3, timeout=10)
+        doom_turn(imp_ang)
+        if not re.search(r"pe-doom: mouse dx=", log_text()[mstart:]):
+            raise SystemExit("test-pe-seh: DoomWad mouse did not turn toward the imp")
+        print("  ok  aimed at the imp (target %.1f deg, now %s)"
+              % (imp_ang, doom_pos()))
+        time.sleep(0.4)
+        mon.wait_frames(2, timeout=10)
         try:
             shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-02.png"),
                           130, 44, 560, 420)
             print("  cap captures/pe-doom-02.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+        # Three shots kill the imp (25 damage each, 60 hp).
+        mstart = len(log_text())
+        for n in range(3):
+            mon.qmp.button("left", True)
+            shots += 1
+            require(r"pe-doom: fire ammo=%d\b" % (50 - shots), start=mstart,
+                    timeout=10.0, what="shot %d fired (ammo %d -> %d)"
+                    % (n + 1, 51 - shots, 50 - shots))
+            time.sleep(0.15)
+            mon.qmp.button("left", False)
+            time.sleep(0.25)
+        require(r"pe-doom: hit imp hp=35\b", start=mstart, timeout=10.0,
+                what="first shot hit the imp (hp 60 -> 35)")
+        require(r"pe-doom: hit imp hp=10\b", start=mstart, timeout=10.0,
+                what="second shot hit the imp (hp 35 -> 10)")
+        require(r"pe-doom: kill imp score=100\b", start=mstart, timeout=10.0,
+                what="third shot killed the imp (+100 score)")
+        require(r"pe-doom: sound DSPODTH1\b", start=mstart, timeout=10.0,
+                what="imp death sound DSPODTH1 from the WAD")
+        require(r"pe-doom: score 100 hi 100\b", start=mstart, timeout=10.0,
+                what="score 100 became the high score (HI 100)")
+        time.sleep(0.5)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-03.png"),
+                          130, 44, 560, 420)
+            print("  cap captures/pe-doom-03.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        # Door: walk to (832,256), turn +90 deg (+y) and walk up to the closed
+        # door leaf at y=512 (midpoint (832,512), texture AQDOOR02); SPACE
+        # opens it, W then walks through into the room beyond.
+        doom_walk_to(832, 256, what="hallway toward the door")
+        doom_turn(90)
+        p = doom_walk_to(832, 640, what="against the closed door")
+        if p is None or math.hypot(832 - p[0], 512 - p[1]) > 80:
+            raise SystemExit("test-pe-seh: DoomWad player is not within range of "
+                             "the door (pos %s)" % (p,))
+        print("  ok  standing at the closed door (pos x=%d y=%d)" % p[:2])
+        dstart = len(log_text())
+        mon.qmp.key_event("spc", True)
+        require(r"pe-doom: key SPACE down", start=dstart, timeout=10.0,
+                what="DirectInput keyboard saw SPACE pressed")
+        require(r"pe-doom: door open tag=0", start=dstart, timeout=10.0,
+                what="SPACE opened the nearby door (tag 0)")
+        require(r"pe-doom: sound DSDOROPN\b", start=dstart, timeout=5.0,
+                what="door opening played DSDOROPN from the WAD")
+        mon.qmp.key_event("spc", False)
+        require(r"pe-doom: key SPACE up", start=dstart, timeout=10.0,
+                what="SPACE released")
+        time.sleep(0.3)
+        mon.wait_frames(2, timeout=8)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-04.png"),
+                          130, 44, 560, 420)
+            print("  cap captures/pe-doom-04.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        require(r"pe-doom: door fully open tag=0", start=dstart, timeout=10.0,
+                what="door finished opening (0.8 s)")
+        p = doom_walk_to(832, 620, what="through the open door")
+        if p is None or p[1] < 560:
+            raise SystemExit("test-pe-seh: DoomWad player did not walk through the "
+                             "opened door (pos %s)" % (p,))
+        through = False
+        deadline = time.time() + 8.0
+        while time.time() < deadline and not through:
+            for mm in re.finditer(r"pe-doom: pos x=-?\d+ y=(-?\d+) angle=-?\d+ frame=\d+",
+                                  log_text()[dstart:]):
+                if int(mm.group(1)) >= 550:
+                    through = True
+                    break
+            if not through:
+                time.sleep(0.2)
+        if not through:
+            raise SystemExit("test-pe-seh: DoomWad player did not walk through the "
+                             "opened door (pos %s)" % (doom_pos(),))
+        print("  ok  player walked through the opened door (pos x=%d y=%d)"
+              % doom_pos()[:2])
         # Arrow keys (E0-prefixed PS/2 scancodes -> DIK_LEFT 0xCB /
         # DIK_RIGHT 0xCD through DirectInput8): turn the camera.
         def doom_last_angle(since):
@@ -719,15 +1140,19 @@ def main():
                                  % keyname.upper())
             print("  ok  %s arrow turned the camera (angle %d -> %s)"
                   % (keyname.upper(), a_before, doom_last_angle(kstart)))
+        mstart = len(log_text())
         mon.qmp.key_event("f12", True)
-        require(r"pe-doom: key F12 down", start=mark, timeout=10.0,
+        require(r"pe-doom: key F12 down", start=mstart, timeout=10.0,
                 what="F12 pressed")
         mon.qmp.key_event("f12", False)
-        require(r"pe-doom: exit frames=\d+ x=-?\d+ y=-?\d+ angle=-?\d+", start=mark,
+        require(r"pe-doom: scores saved doom=100\b", start=mstart, timeout=15.0,
+                what="high score 100 written to D:/scores.ini")
+        require(r"pe-doom: exit frames=\d+ x=-?\d+ y=-?\d+ angle=-?\d+", start=mstart,
                 timeout=15.0, what="DoomWad exited on F12 with its final position")
-        require(r"pe: exit=0", start=mark, timeout=40.0, what="DoomWad exit=0")
+        require(r"pe: exit=0", start=mstart, timeout=40.0, what="DoomWad exit=0")
         if re.search(r"pe-doom: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: DoomWad printed FAIL")
+        SAVED["doom"] = 100
 
         # The kernel keyboard decoder also feeds the terminal's character
         # ring, so keys pressed in a game can leave stray characters on the
@@ -747,6 +1172,10 @@ def main():
         mon.type_text("perun /apps/Tetris.exe\n")
         require(r"pe-tetris: start", start=mark, timeout=40.0,
                 what="Tetris started")
+        require(r"pe-tetris: scores file D:/scores\.ini", start=mark, timeout=10.0,
+                what="scores.ini created by Doom found on the FAT disk D:")
+        require(r"pe-tetris: scores loaded tetris=0", start=mark, timeout=10.0,
+                what="no Tetris best score in it yet (tetris=0)")
         require(r"pe-tetris: window 300x440", start=mark, timeout=20.0,
                 what="Tetris window created")
         require(r"pe-tetris: piece I x=3 y=0", start=mark, timeout=20.0,
@@ -827,6 +1256,15 @@ def main():
         require(r"pe-tetris: key F12 down", start=mark, timeout=10.0,
                 what="F12 pressed in Tetris")
         mon.qmp.key_event("f12", False)
+        require(r"pe-tetris: scores saved tetris=(\d+) file D:/scores\.ini", start=mark,
+                timeout=15.0, what="Tetris best score written to D:/scores.ini")
+        require(r"pe-tetris: save file D:/tetris\.sav", start=mark, timeout=10.0,
+                what="Tetris position written to D:/tetris.sav on F12")
+        ms = require(r"pe-tetris: save board=(\d+) score=(\d+) lines=(\d+) piece=([IOJTSZL])",
+                     start=mark, timeout=10.0,
+                     what="Tetris saved board, score, lines and current piece")
+        SAVED["tetris"] = (int(ms.group(1)), int(ms.group(2)), int(ms.group(3)),
+                           ms.group(4))
         require(r"pe-tetris: exit frames=\d+ score=\d+ lines=\d+", start=mark,
                 timeout=15.0, what="Tetris exited on F12 with its final score")
         require(r"pe: exit=0", start=mark, timeout=40.0, what="Tetris exit=0")
@@ -847,10 +1285,10 @@ def main():
         mon.type_text("perun /apps/Solitaire.exe\n")
         require(r"pe-sol: start", start=mark, timeout=40.0,
                 what="Solitaire started")
-        require(r"pe-sol: highscores file /tmp/solitaire\.hsc", start=mark,
-                timeout=10.0, what="high-scores file path chosen")
-        require(r"pe-sol: highscores loaded n=0 best=0", start=mark, timeout=10.0,
-                what="no high score yet on the first launch")
+        require(r"pe-sol: scores file D:/scores\.ini", start=mark, timeout=10.0,
+                what="scores.ini already on the FAT disk D: (doom=100, tetris=..)")
+        require(r"pe-sol: scores loaded solitaire=0", start=mark, timeout=10.0,
+                what="no Solitaire high score in it yet (solitaire=0)")
         require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=mark,
                 timeout=10.0, what="deterministic deal (seed 12345, 24 stock cards)")
         require(r"pe-sol: window 512x298", start=mark, timeout=10.0,
@@ -914,6 +1352,10 @@ def main():
                 what="left click on tableau 4 recorded at (249,139)")
         require(r"pe-sol: move waste -> tableau4 score=5 moves=1", start=cstart,
                 timeout=10.0, what="mouse moved 5H onto the 6S of tableau 4 (+5)")
+        require(r"pe-sol: highscore new score=5", start=cstart, timeout=10.0,
+                what="first move (+5) became the new best score")
+        require(r"pe-sol: scores saved solitaire=5 file D:/scores\.ini", start=cstart,
+                timeout=10.0, what="score 5 persisted in D:/scores.ini on the FAT disk")
         # (c) two more draws: 7H (score 5->4) then 6D (score 4->3)
         dstart = len(log_text())
         press_draw()
@@ -966,10 +1408,10 @@ def main():
         require(r"pe-sol: key F12 down", start=mark, timeout=10.0,
                 what="F12 pressed in Solitaire")
         mon.qmp.key_event("f12", False)
-        require(r"pe-sol: highscore new score=8 rank=1", start=mark, timeout=15.0,
-                what="score 8 entered the high-score list at rank 1")
-        require(r"pe-sol: highscores saved n=1 best=8", start=mark, timeout=15.0,
-                what="high scores written to /tmp/solitaire.hsc")
+        require(r"pe-sol: highscore new score=8", start=mark, timeout=15.0,
+                what="score 8 became the new best score")
+        require(r"pe-sol: scores saved solitaire=8 file D:/scores\.ini", start=mark,
+                timeout=15.0, what="best score 8 written to D:/scores.ini")
         require(r"pe-sol: exit score=8 moves=2", start=mark, timeout=15.0,
                 what="Solitaire exited on F12 with score 8, 2 moves")
         require(r"pe: exit=0", start=mark, timeout=40.0, what="Solitaire exit=0")
@@ -982,8 +1424,10 @@ def main():
         mon.type_text("perun /apps/Solitaire.exe\n")
         require(r"pe-sol: start", start=mark2, timeout=40.0,
                 what="Solitaire started a second time")
-        require(r"pe-sol: highscores loaded n=1 best=8", start=mark2, timeout=10.0,
-                what="high scores reloaded from /tmp/solitaire.hsc: n=1 best=8")
+        require(r"pe-sol: scores file D:/scores\.ini", start=mark2, timeout=10.0,
+                what="scores.ini found on the FAT disk D:")
+        require(r"pe-sol: scores loaded solitaire=8", start=mark2, timeout=10.0,
+                what="best score 8 reloaded from D:/scores.ini")
         require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=mark2,
                 timeout=10.0, what="second deal")
         require(r"pe-sol: OK solitaire", start=mark2, timeout=30.0,
@@ -1009,20 +1453,23 @@ def main():
         mon.qmp.key_event("f12", False)
         require(r"pe-sol: exit score=0 moves=0", start=mark2, timeout=15.0,
                 what="second run exited with score 0")
-        require(r"pe-sol: highscores saved n=1 best=8", start=mark2, timeout=15.0,
-                what="high-score list unchanged (n=1 best=8)")
+        require(r"pe-sol: scores saved solitaire=8 file D:/scores\.ini", start=mark2,
+                timeout=15.0, what="best score 8 kept in D:/scores.ini")
         require(r"pe: exit=0", start=mark2, timeout=40.0, what="second Solitaire exit=0")
         if re.search(r"pe-sol: FAIL", log_text()[mark2:]):
             raise SystemExit("test-pe-seh: Solitaire printed FAIL on the second run")
 
+        SAVED["solitaire"] = 8
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
               "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE, "
               "RtlUnwindEx from a filter + CONTINUE_EXECUTION, fault propagation "
               "to caller frames, DirectInput8 + precise timers, USB HID gamepad "
-              "enumeration/state/POV/hotplug, playable Doom WAD raycast game with "
-              "real wall textures, arrows and HUD, Tetris, Solitaire with persisted "
-              "high scores")
+              "enumeration/state/POV/hotplug, Doom WAD raycast game with real wall "
+              "textures and flats, imps that shoot and die, doors opened with "
+              "SPACE, WAD sounds through winmm PlaySoundA on the SB16, high score "
+              "in the HUD, Tetris with save/resume, Solitaire, and disk scores "
+              "surviving a reboot")
     finally:
         try:
             pad_srv.close()
@@ -1034,6 +1481,7 @@ def main():
         except Exception:
             proc.kill()
             proc.wait()
+    run_second_boot(ISO, DISK)
 
 
 if __name__ == "__main__":
