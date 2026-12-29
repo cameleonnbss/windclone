@@ -1513,7 +1513,10 @@ def run(proc):
         fail("Q throws the held item on the ground")
 
     # ---- broken blocks give their item on the ground (real reward) -----
-    tp_home()
+    # dig from the clean surface spot, not from the spawn ring: the shapes
+    # placed earlier (the bed at 42,32,66 sits right in front of the spawn)
+    # must stay intact for the reload test that checks them.
+    clean_spot()
     m.move_rel(0, 200)          # pitch at the clamp, then raise the view so
     m.move_rel(0, -95)          # the crosshair meets the ground ~2.5 blocks ahead
     time.sleep(0.4)
