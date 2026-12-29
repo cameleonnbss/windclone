@@ -81,23 +81,31 @@ The 0.1.430 set (beta):
 | `parametres-son.png` | Settings > Son with the volume slider |
 | `parametres-son-muet.png` | Settings > Son with mute enabled |
 
-The real web set (0.1.713, scenario `realweb`, real pages over the
-network, captured with the QEMU monitor; the browser window leaves the
-left 34 px rail in front of the page; `web-wikipedia-sommaire.png` and
-`web-wikipedia-article.png` are still the 0.1.656 captures because the
-0.1.713 `realweb` run reports `wikipedia_scroll=0`: on this main base
-(0.1.708+) the complete Wikipedia sheet puts the Vector menu first and
-the article lower, and the wheel does not reach the page):
+The real web set (after 0.1.750, real pages over the network, captured with
+the QEMU monitor; the browser window leaves the left 34 px rail in front of
+the page). The `web-avant-*.png` files are the 0.1.722 baseline captures:
+single bitmap font and the wheel did not scroll Wikipedia
+(`wikipedia_scroll=0`). After the five browser fixes (0.1.726 to 0.1.733,
+rebased on 0.1.750): Selawik for sans-serif, Crimson Text for serif
+(regular, bold, italic), JetBrains Mono for monospace, TTF/WOFF `@font-face`,
+and Wikipedia scrolls (`wheel delta=24 down scroll=144`, `nodes=3797`).
 
-| File | Page |
-|---|---|
-| `web-github-windclone.png` | `github.com/cameleonnbss/windclone`: header, Sign in / Sign up, tabs, branch `main`, root files, Code button |
-| `web-google-recherche.png` | Google search `?q=windclone` without JavaScript: the browser falls back to DuckDuckGo HTML (`windclone at DuckDuckGo`: « Including results for windclone », « Winclone 10 Standard - TwoCanoes ») |
-| `web-youtube-accueil.png` | YouTube home: logo, search field, chips, real video thumbnails and titles |
-| `web-youtube-lecture.png` | YouTube watch page `dQw4w9WgXcQ`: real thumbnail, title, playback bar (`v` plays the stream) |
-| `web-wikipedia.png` | `fr.wikipedia.org/wiki/Windows_11` top: logo, search field, menu |
-| `web-wikipedia-sommaire.png` | (0.1.656) Same page after a few wheel notches: infobox rows and styles from the Wikipedia `load.php` sheets (libcss) |
-| `web-wikipedia-article.png` | (0.1.656) Same page further down: the article text with its blue links, spaces kept between inline words |
+| File | Version | Page |
+|---|---|---|
+| `web-avant-github-windclone.png` | 0.1.722 | Before: GitHub repository with the single Selawik bitmap atlas |
+| `web-github-windclone.png` | 0.1.750 | After: `github.com/cameleonnbss/windclone`: header, Sign in / Sign up, tabs, branch `main`, root files, Code button in vector Selawik |
+| `web-google-recherche.png` | 0.1.713 | Google search `?q=windclone` without JavaScript: fallback to DuckDuckGo HTML (`windclone at DuckDuckGo`: « Including results for windclone », « Winclone 10 Standard - TwoCanoes »). Kept from 0.1.713: on the 0.1.750 runs the DuckDuckGo stylesheet did not load cleanly |
+| `web-youtube-accueil.png` | 0.1.713 | YouTube home (kept from 0.1.713: the 0.1.750 run got the skeleton page while YouTube hydrated) |
+| `web-youtube-lecture.png` | 0.1.750 | YouTube watch page `dQw4w9WgXcQ`: real thumbnail, title, playback bar (`v` plays the stream) |
+| `web-avant-wikipedia.png` | 0.1.722 | Before: `fr.wikipedia.org/wiki/Windows_11` top in the single bitmap font, Vector menu broken |
+| `web-avant-wikipedia-defilement.png` | 0.1.722 | Before: same page after 24 wheel notches, still stuck on the top menu (`wikipedia_scroll=0`) |
+| `web-wikipedia.png` | 0.1.750 | After: same page top, Vector menu, search box and serif/sans vector fonts |
+| `web-wikipedia-sommaire.png` | 0.1.750 | After: 24 wheel notches scroll to the article (Crimson Text serif, blue links, `scroll=144`) |
+| `web-wikipedia-article.png` | 0.1.750 | After: further down the article after more wheel notches |
+| `web-polices-libres.png` | 0.1.750 | Local fixture for the five families: Selawik 17 px, Crimson Text 24 px (real bold and italic), JetBrains Mono 14 px, `@font-face` TTF Selawik and `@font-face` WOFF JetBrains Mono converted to sfnt (`gfx: font ok ... vector`) |
+| `web-image-svg.png` | 0.1.750 | Direct navigation to a `.svg`: notice page « Image SVG : rendu statique seulement » with the decoded 160x80 preview |
+| `web-image-avif.png` | 0.1.750 | Direct navigation to a `.avif`: notice page « Image AVIF non prise en charge », file saved to `/Telechargements` |
+| `web-visibility-hidden.png` | 0.1.750 | Local fixture for `visibility:hidden` and `display:none` (class and inline): three contiguous green 40 px bars, hidden blocks and children removed from layout |
 | `navigateur-0.1.713-edgecss.png` | `edgecss` scenario (ISO 0.1.713): CSS grid (1fr auto 2fr, rows, gap), flex-wrap, sticky, fixed, shadows, `@media` and `@font-face` (`flex=1/6 grid=1/6 media=1/2 fixed=1 sticky=1 shadow=6 fontface=1`, `css=libcss sheets=3 nodes=22 arena=283024`) |
 
 The Unix base set, regenerated at 0.1.502 with the `unixshots` scenario
