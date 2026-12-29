@@ -901,6 +901,7 @@ user: $(USER_BINS)
 MINGW_CC      ?= x86_64-w64-mingw32-gcc
 MINGW_LD      ?= x86_64-w64-mingw32-ld
 MINGW_DLLTOOL ?= x86_64-w64-mingw32-dlltool
+MINGW_RC      ?= x86_64-w64-mingw32-windres
 MINGWFLAGS    := -ffreestanding -fno-stack-protector -O2 -mno-red-zone -Wall
 WIN32_DLL     := build/win32.dll
 PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
@@ -912,7 +913,8 @@ PE_APPS       := build/apps/HelloConsole.exe build/apps/HelloWindow.exe \
                  build/apps/HelloPropagate.exe build/apps/HelloInput.exe \
                  build/apps/HelloPad.exe build/apps/DoomWad.exe \
                  build/apps/Tetris.exe build/apps/Solitaire.exe \
-                 build/apps/HelloCompat.exe
+                 build/apps/HelloCompat.exe build/apps/HelloResource.exe \
+                 build/apps/HelloFwd.dll build/apps/HelloFwd.exe
 
 build/win32_abi.stamp: tools/assets/make-win32-dll.py src/kernel/include/win32_api.h
 	@mkdir -p build
@@ -1073,6 +1075,24 @@ build/apps/Solitaire.exe: tests/pe/solitaire.c build/libkernel32.a build/libuser
 	@mkdir -p build/apps build/pe
 	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/solitaire.c -o build/pe/solitaire.o
 	$(MINGW_LD) -nostdlib -e WinMainCRTStartup --subsystem windows --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/solitaire.o build/libdinput8.a build/libwinmm.a build/libkernel32.a build/libuser32.a build/libgdi32.a
+
+# Resource and forwarded/ordinal export examples (v0.1.769).
+build/apps/HelloResource.exe: tests/pe/hello_resource.c tests/pe/hello_resource.rc tests/pe/hello_rsrc.txt tests/pe/hello_rsrc2.txt build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_RC) -i tests/pe/hello_resource.rc -o build/pe/hello_resource_rc.o
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_resource.c -o build/pe/hello_resource.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_resource.o build/pe/hello_resource_rc.o build/libkernel32.a
+
+build/apps/HelloFwd.dll: tests/pe/hello_fwd.c tests/pe/hello_fwd.def
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_fwd.c -o build/pe/hello_fwd.o
+	$(MINGW_DLLTOOL) -d tests/pe/hello_fwd.def -e build/pe/hello_fwd_exp.o -l build/libhellofwd.a --dllname HelloFwd.dll
+	$(MINGW_LD) --dll -e DllMainCRTStartup --subsystem windows --image-base 0x180000000 --enable-reloc-section -o $@ build/pe/hello_fwd.o build/pe/hello_fwd_exp.o
+
+build/apps/HelloFwd.exe: tests/pe/hello_fwd_client.c build/libkernel32.a
+	@mkdir -p build/apps build/pe
+	$(MINGW_CC) $(MINGWFLAGS) -c tests/pe/hello_fwd_client.c -o build/pe/hello_fwd_client.o
+	$(MINGW_LD) -nostdlib -e mainCRTStartup --subsystem console --image-base 0x140000000 --enable-reloc-section -o $@ build/pe/hello_fwd_client.o build/libkernel32.a
 
 pe-examples: $(WIN32_DLL) $(PE_APPS)
 

@@ -17,6 +17,7 @@ est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
   source `resources/freeware/fzf-v0.60.3-source.tar.gz`, https://github.com/junegunn/fzf) :
   binaire libre `resources/freeware/fzf.exe`, sha256 `6a65d688df05d3c2cbd87097648ac16a71b5b3f57dee7f78483f62a669fe56ec`.
 - **shfmt v3.7.0** (mvdan/sh, Go, licence BSD-3-Clause, `resources/freeware/shfmt-LICENSE.txt`,
+- **goawk v1.24.0** — Ben Hoyt, licence MIT, <https://github.com/benhoyt/goawk/releases/tag/v1.24.0> (`goawk_v1.24.0_windows_amd64.zip`), binaire `resources/freeware/goawk.exe`, sha256 `7c8cd8f795ed2d187ae206f4d8b0b93374440344f803e1cfa857d2717c51a29d`. Source `resources/freeware/goawk-v1.24.0-source.tar.gz` (<https://codeload.github.com/benhoyt/goawk/tar.gz/refs/tags/v1.24.0>), licence `resources/freeware/goawk-LICENSE.txt`, script `resources/freeware/goawk-test.awk`. Interpréteur AWK écrit en Go 1.20.6 ; `perun /apps/goawk.exe -f /apps/goawk-test.awk` affiche `42` et sort avec le code 0 depuis 0.1.769 (voir `docs/system/WIN32.md`).
   source `resources/freeware/shfmt-v3.7.0-source.tar.gz`, https://github.com/mvdan/sh) :
   binaire libre `resources/freeware/shfmt.exe`, sha256 `2807b4af91fbbd961b68716de06c044f1b4f897457fc89fba216e5e2e351c64f`.
 - **jq 1.7.1** (jqlang/jq, C, licence MIT, `resources/freeware/jq-LICENSE.txt`,
@@ -1041,3 +1042,18 @@ Aucun code tiers nouveau : shell (`select`, `<<<`), FIFO nommés, `nice`,
 `mkfifo`, `test`, `pkg upgrade`, support `stat` FAT et tests ont été écrits
 pour WindClone (licence MIT du projet). Les composants tiers existants
 (toybox, Limine, etc.) gardent leurs crédits ci-dessus.
+## Lot 0.1.769 — Wine, ReactOS et goawk
+
+| Projet | Provenance | Licence | Copie et modifications locales |
+| --- | --- | --- | --- |
+| ReactOS (Thomas Sandford, Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner et contributeurs) | `https://github.com/reactos/reactos`, fichier `sdk/lib/rtl/res.c` (ligne `master`) | LGPL-2.1 ou ultérieure | Algorithmes de parcours des ressources PE (répertoire type → nom → langue, entrées nommées/numérotées, chaînes UTF-16 insensibles à la casse) réécrits dans `src/kernel/fs/binfmt_pe_run.c` (`pe_find_resource`, `pe_resource_info`) et handlers `FindResourceA/W`, `FindResourceExA/W`, `LoadResource`, `LockResource`, `SizeofResource`, `FreeResource`, `LoadStringA/W` dans `src/kernel/compat/win32/win32.c`. |
+| Wine (Thomas Sandford, Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner) | `https://github.com/wine-mirror/wine`, fichier `dlls/ntdll/resource.c` (ligne `master`) | LGPL-2.1 ou ultérieure | Même algorithmes de ressources et tables `RT_STRING` par blocs de 16 chaînes ; réécriture adaptée au noyau WindClone. |
+| Wine (Alexandre Julliard, Dmitry Timoshkov) | `https://github.com/wine-mirror/wine`, fichier `dlls/ntdll/loader.c` (ligne `master`) | LGPL-2.1 ou ultérieure | Résolution des exports par nom, par ordinal et des forwarders (`DLL.Fonction`) d'après `find_forwarded_export`, réécrite dans `export_forward`, `export_resolve_name`, `export_resolve_ord` (`src/kernel/fs/binfmt_pe_run.c`). |
+| goawk v1.24.0 (Ben Hoyt) | `https://github.com/benhoyt/goawk/releases/tag/v1.24.0` (`goawk_v1.24.0_windows_amd64.zip`) | MIT | `resources/freeware/goawk.exe` (sha256 `7c8cd8f795ed2d187ae206f4d8b0b93374440344f803e1cfa857d2717c51a29d`), source `resources/freeware/goawk-v1.24.0-source.tar.gz`, licence `resources/freeware/goawk-LICENSE.txt`, script de test `resources/freeware/goawk-test.awk` (écrit pour ce dépôt). Interpréteur AWK en Go exécuté par WindClone et testé par `tools/tests/freeware-test.py`. |
+
+Code original WindClone (MIT) du lot : modifications du chargeur PE et des
+ressources dans `src/kernel/fs/binfmt_pe_run.c` et
+`src/kernel/compat/win32/win32.c`, exemples `tests/pe/hello_resource.*`,
+`tests/pe/hello_fwd.*`, `tests/pe/hello_fwd_client.c`, règles `Makefile`,
+`tools/build/mkinitrd.sh`, `tools/tests/test-pe.py` et
+`tools/tests/freeware-test.py`.

@@ -1,0 +1,7 @@
+1 RCDATA "tests/pe/hello_rsrc.txt"
+2 CUSTOM "tests/pe/hello_rsrc2.txt"
+STRINGTABLE
+BEGIN
+  101 "Hello string 101"
+  102 "Unicode string 102"
+END

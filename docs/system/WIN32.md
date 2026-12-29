@@ -945,3 +945,95 @@ surface choisie (fenetre ou DIB en memoire).
   `pong-test.py`, `minigzip-test.py` et `test-python.py` verts sur l'ISO
   finale ; journaux copies dans `captures/lot-0.1.764-*.log`.
 
+
+## Lot 0.1.769 : s'appuyer sur l'existant libre (Wine, ReactOS)
+
+### Étude de Wine et ReactOS
+
+Sources lues (téléchargées pendant l'étude, non copiées dans le dépôt) :
+
+- ReactOS `sdk/lib/rtl/res.c` (LGPL-2.1 ou ultérieure ; auteurs Thomas Sandford,
+  Martin von Loewis, Alexandre Julliard, Robert J. Amstadt, Marcus Meissner) :
+  parcours de l'arbre de ressources PE (répertoires type → nom → langue,
+  entrées nommées et numérotées, chaînes UTF-16 comparées sans tenir compte de
+  la casse) et calcul des tailles.
+- Wine `dlls/ntdll/resource.c` (LGPL-2.1 ou ultérieure ; mêmes auteurs, d'après
+  le code Win16 de `loader/resource.c`) : mêmes parcours, `FindResourceEx`,
+  tables `RT_STRING` par blocs de 16 chaînes.
+- Wine `dlls/ntdll/loader.c` (LGPL-2.1 ou ultérieure ; Alexandre Julliard,
+  Dmitry Timoshkov) : résolution des exports directs, des ordinaux et des
+  forwarders (`DLL.Fonction`, récursifs).
+
+Le code de WindClone (`pe_find_resource`, `pe_resource_info`, `export_forward`,
+`export_resolve_name`, `export_resolve_ord` dans `src/kernel/fs/binfmt_pe_run.c`,
+et les handlers de `src/kernel/compat/win32/win32.c`) est une réécriture adaptée à
+l'allocateur noyau et au format WindClone, pas une copie littérale. Les
+auteurs et la licence sont crédités dans `docs/CREDITS.md` et
+`CONTRIBUTORS.md`.
+
+### Chargeur PE et WIN32.DLL plus complets
+
+- **Ressources** : section `.rsrc` lue dans l'image mappée ; nouvelles APIs
+  473 à 482 (`FindResourceA/W`, `FindResourceExA/W`, `LoadResource`,
+  `LockResource`, `SizeofResource`, `FreeResource`, `LoadStringA/W`) ; erreurs
+  `ERROR_RESOURCE_TYPE_NOT_FOUND` (1813), `ERROR_RESOURCE_NAME_NOT_FOUND`
+  (1814), `ERROR_RESOURCE_LANG_NOT_FOUND` (1815) ; `LoadString` lit les blocs
+  `RT_STRING` (16 chaînes par bloc, UTF-16).
+- **Forwarders et ordinaux** : `GetProcAddress` et les imports résolvent les
+  exports par nom, par ordinal (base d'ordinaux) et les forwarders
+  (`KERNEL32.Sleep`, avec ou sans `.dll`) ; un export direct reste prioritaire ;
+  les DLL maison de `/apps` sont chargées par `LoadLibraryA/W`.
+- **Sections et TLS** : déjà gérés aux lots précédents (relocations, `.text`
+  RX, `.data` RW+NX, TLS PE et callbacks) ; les nouveaux exemples forcent une
+  section `.reloc` réelle (pointeur absolu en `.data`) pour rester des images
+  PE réalistes. Limites : les forwarders ne ciblent que `WIN32.DLL` et les
+  DLL déjà chargées ; les callbacks TLS des DLL ne sont pas appelés au-delà de
+  ceux du processus ; les DLL système réelles (`kernel32.dll`, etc.) ne sont
+  pas chargées depuis le disque.
+- **Fichiers et console (pour Go 1.20)** : APIs 483 à 490
+  (`CreateWaitableTimerA`, `GetFileAttributesExA/W`, `GetFullPathNameA/W`,
+  `CreateFileW`, `ReadConsoleW`, `GetFileInformationByHandle`) ;
+  `GetConsoleMode` échoue maintenant avec `ERROR_INVALID_HANDLE` (6) pour un
+  fichier, sinon Go prenait un fichier ouvert pour la console et le lisait avec
+  `ReadConsoleW` (programme vide).
+- **Preuve** : `tools/tests/test-pe.py` étapes 11 et 12 :
+  `HelloResource.exe` (RCDATA, type nommé `CUSTOM`, `STRINGTABLE` A/W,
+  erreurs 1813/1814) et `HelloFwd.dll` + `HelloFwd.exe` (`AddN` ordinal 1,
+  `SleepFwd = KERNEL32.Sleep` par nom et par ordinal 2, export absent → NULL).
+  `make test-pe` passe. Le total d'APIs de `win32_api.h` est maintenant 490 (`WIN32_API_COUNT`), 18 APIs ajoutées par ce lot.
+
+### Vrais .exe testés dans ce lot
+
+- **goawk v1.24.0** (Ben Hoyt, MIT, Go 1.20.6, `resources/freeware/goawk.exe`,
+  sha256 `7c8cd8f795ed2d187ae206f4d8b0b93374440344f803e1cfa857d2717c51a29d`) :
+  passe. `perun /apps/goawk.exe -f /apps/goawk-test.awk` (fichier
+  `BEGIN { print 6*7 }`) affiche `42` et sort avec `pe: exit=0`. Source
+  `goawk-v1.24.0-source.tar.gz`, licence `goawk-LICENSE.txt`. Blocages
+  corrigés : `CreateWaitableTimerA`, `GetFileAttributesExW`,
+  `GetFullPathNameW`, `CreateFileW`, `ReadConsoleW`,
+  `GetFileInformationByHandle`, et `GetConsoleMode` honnête.
+- **goawk v1.34.0** (Go 1.24, sha256 `783b2796...`) : échoue. Le runtime Go
+  1.21+ réserve ses index de scavenging puis demande un `VirtualAlloc` de
+  commit à `0x10180000` (ou `0x11ad5000`), hors des arènes de l'allocateur
+  Win32 de WindClone, puis faute noyau. Les versions 1.26.0 (Go 1.21) et
+  1.29.0 (Go 1.23) échouent de même ; v1.24.0 (Go 1.20.6) est la dernière
+  construite avec Go 1.20 et fonctionne.
+- **7z.exe x64** (7-Zip) : échoue au chargement statique (imports
+  `OLEAUT32` ordinaux 2, 4, 6, 7, 9, 10, 149, 40 APIs kernel32 et 15 msvcrt
+  manquantes).
+- **sqlite3.exe x64** : échoue (82 APIs kernel32 manquantes dans l'import
+  statique).
+- **xxhsum.exe** : échoue (18 anciennes fonctions msvcrt manquantes).
+
+### Limites restantes
+
+- Le runtime Go 1.21+ demande des commits `VirtualAlloc` dans une zone que
+  l'allocateur Win32 actuel refuse ; les binaires Go 1.20 restent la cible
+  testée.
+- Les ressources ne sont pas encore exposées à `EnumResourceNames` ni aux
+  DLL autres que l'exe ; seules `WIN32.DLL` et les DLL maison de `/apps` sont
+  chargées, sans forwarders vers une DLL non encore chargée.
+- Les callbacks TLS de DLL, les TLS dynamiques par thread au-delà des slots
+  existants et le chargement de vraies DLL Windows ne sont pas traités.
+- La suite complète des scénarios (hors `make test-pe`) garde le scénario
+  `settings` en échec de timeout (hors périmètre de ce lot).
