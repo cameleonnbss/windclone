@@ -592,53 +592,46 @@ def run_second_boot(iso, disk):
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: door open tag=0", start=ostart, timeout=10.0,
                 what="SPACE opened the door to the clip room")
-        time.sleep(0.45)
+        time.sleep(0.2)
         mon.qmp.key_event("spc", False)
 
-        def doom_sprint_to(wx, wy):
-            # One straight leg: face the target, hold W for dist/200 s, no
-            # extra pause (the imps of the room are chasing).
-            p = doom_pos()
-            if p is None:
-                return
-            dist = math.hypot(wx - p[0], wy - p[1])
-            if dist < 8:
-                return
-            doom_turn(math.degrees(math.atan2(wy - p[1], wx - p[0])))
-            q = doom_pos()
-            dist = math.hypot(wx - q[0], wy - q[1])
-            mon.qmp.key_event("w", True)
-            time.sleep(max(0.12, min(3.5, (dist + 6) / 200.0)))
-            mon.qmp.key_event("w", False)
-            time.sleep(0.12)
+        def doom_sprint_to(wx, wy, boost=14.0):
+            # One straight leg at full speed (220 u/s), no pause between legs:
+            # the imps of the room are chasing. The turn is skipped when the
+            # heading is already within 6 degrees (a mouse turn costs 0.45 s).
+            for _h in range(3):
+                p = doom_pos()
+                if p is None:
+                    return
+                dist = math.hypot(wx - p[0], wy - p[1])
+                if dist < 8:
+                    return
+                ang = math.degrees(math.atan2(wy - p[1], wx - p[0]))
+                if abs(((ang - p[2] + 180) % 360) - 180) > 6.0:
+                    doom_turn(ang)
+                p = doom_pos()
+                if p is None:
+                    return
+                dist = math.hypot(wx - p[0], wy - p[1])
+                if dist < 8:
+                    return
+                mon.qmp.key_event("w", True)
+                time.sleep(max(0.12, min(3.5, (dist + boost) / 220.0)))
+                mon.qmp.key_event("w", False)
+                time.sleep(0.04)
+                q = doom_pos()
+                if q is None or math.hypot(wx - q[0], wy - q[1]) >= dist - 4:
+                    return              # a wall or an imp stops the leg
 
-        for _round in range(6):
+        # Straight run: just past the door (786,589), then the diagonal to the
+        # clip at (608,992) (clear of the pillar at (627,832)-(639,895)). The
+        # pickup radius is 24, so the player does not stop on the clip.
+        for _round in range(4):
             if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
                 break
-            for wx, wy in ((656, 592), (656, 908), (608, 992)):
+            for wx, wy in ((786, 589), (608, 992)):
                 if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
                     break
-                # Imps of the room can close in and stand against the player
-                # (d <= 30, movement blocked): shoot the close one first.
-                im = doom_imp(pmark)
-                if im is not None and im[2] <= 44:
-                    for _k in range(3):
-                        if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
-                            break
-                        im = doom_imp(pmark)
-                        if im is None or im[2] > 200:
-                            break
-                        doom_aim_at_imp()
-                        ks = len(log_text())
-                        mon.qmp.button("left", True)
-                        s10 += 1
-                        require(r"pe-doom: fire ammo=%d\b" % (50 - s10), start=ks,
-                                timeout=10.0,
-                                what="shot %d fired at an imp in the clip room "
-                                "(ammo %d -> %d)" % (s10, 51 - s10, 50 - s10))
-                        time.sleep(0.12)
-                        mon.qmp.button("left", False)
-                        time.sleep(0.2)
                 doom_sprint_to(wx, wy)
         require(r"pe-doom: door fully open tag=0", start=ostart, timeout=10.0,
                 what="door finished opening behind the player")
