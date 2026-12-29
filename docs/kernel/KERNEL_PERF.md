@@ -783,3 +783,23 @@ puis exécutés au boot via `/bin/sh` : `java primecount: 46`,
   ecart <= 20 %), de blocage `bloque` dans `tasklist` et de progression
   `mtworker` ne changent pas ; `multitask` redevient vert en local
   (`cpuhog 44=24 / 45=24 ticks`, woke apres `[bell] done`).
+
+## Stabilite CI et mesures de boot avant/apres (0.1.724 -> 0.1.725)
+
+Les corrections de ce lot touchent le navigateur (`@import` CSS, pont libcss)
+et les tests/CI, pas le chemin de demarrage du noyau. Mesures faites avec
+`python3 tools/ci/kernel-perf.py` (QEMU TCG, `-m 512`, e1000), trois runs par
+ISO, sur la meme base 0.1.724 : parent `b2a276ca` (avant) contre les
+corrections navigateur (apres).
+
+| Mesure | Avant (mediane) | Apres (mediane) | Plage avant | Plage apres |
+|---|---:|---:|---:|---:|
+| `perf: boot desktop` | 172.8 ms | 199.0 ms | 158.7 - 270.2 ms | 133.5 - 293.4 ms |
+| `perf: boot total` | 4562.3 ms | 4586.9 ms | 3510.2 - 5073.4 ms | 3357.0 - 4723.3 ms |
+| `perf: bench text_ui` x400 | 24 ms | 23 ms | 18 - 26 ms | 19 - 27 ms |
+| `perf: bench text8` x400 | 14 ms | 11 ms | 9 - 17 ms | 10 - 14 ms |
+| `perf: bench flip` 8 x 320x200 | 1 ms | 1 ms | 1 - 2 ms | 1 - 3 ms |
+
+Ecart dans le bruit du TCG (meme nombre de syscalls, de frames et de memoire
+allouee : `syscalls=21982`, `pmm_free=32795`, `frames=7`), aucune regression
+de boot.
