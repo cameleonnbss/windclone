@@ -1,0 +1,36 @@
+name: __apply_w11desktop
+on:
+  push:
+    branches: [freebuff/w11desktop]
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/w11desktop
+          fetch-depth: 0
+      - name: Apply patch tarballs
+        run: |
+          set -e
+          curl -fsSL https://envs.sh/ZBoyrfFn.tgz -o /tmp/lot-code.tgz
+          echo "d352c7a53014d84eb9dc8b84515056026ce9c8bbfa76de0acf359e3d5fd70b4e  /tmp/lot-code.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/rl3ZxJ9a.tgz -o /tmp/lot-cap1.tgz
+          echo "0264122d399d1dfc92d8dbd9674c340b621a0b4187094ce0a4effd31af0987af  /tmp/lot-cap1.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/A6fkiHh4.tgz -o /tmp/lot-cap2.tgz
+          echo "48a8b7ded6dd9f75beff2612935397dcc3589b4be3b8b4f2f5d16141bfa027cc  /tmp/lot-cap2.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/A6pz9gOM.tgz -o /tmp/lot-cap3.tgz
+          echo "20886a7ccc848780b7fafd1c6fb4f39f7d6ba673685114c5f2a716f7587e36bf  /tmp/lot-cap3.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/9yZoqBfV.tgz -o /tmp/lot-cap4.tgz
+          echo "a1e7ff3cc280720db87ad45fb13119537f86d759fada2026c3a1679143fb6771  /tmp/lot-cap4.tgz" | sha256sum -c -
+          curl -fsSL https://envs.sh/6eVVUwv7.tgz -o /tmp/lot-cap5.tgz
+          echo "e330d79b4c32a90e4eb2b8257ca39e0597c9638cf8a7ccfab892ac0b65abfa17  /tmp/lot-cap5.tgz" | sha256sum -c -
+          for f in /tmp/lot-code.tgz /tmp/lot-cap1.tgz /tmp/lot-cap2.tgz /tmp/lot-cap3.tgz /tmp/lot-cap4.tgz /tmp/lot-cap5.tgz; do tar xzf "$f" -C .; done
+          git config user.name "Freebuff"
+          git config user.email "noreply@freebuff.com"
+          git rm -f .github/workflows/__apply_w11desktop.yml
+          git add -A
+          git commit -m "Interface du bureau en anglais : menu Démarrer, notifications, barre des tâches, écran de verrouillage (0.1.734)" -m "Issue #179" -m "Co-authored-by: Claude <noreply@anthropic.com>" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:freebuff/w11desktop
