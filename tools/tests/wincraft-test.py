@@ -1791,9 +1791,31 @@ def run(proc):
             print("PASS: a passive mob can be hit with the mouse (cow hurt %d times then killed)" % hits)
         else:
             fail("hitting the cow with the mouse: hurt %d times, killed %r" % (hits, killed))
-        p2 = len(log_text())
-        m.type_text("/mob cow 5\n")
-        check(r"wincraft: mob move cow", "a passive mob walks around after spawning", 90, p2)
+        # a second cow: the passive mob walks around on its own. A cow that
+        # falls at the bottom of a cliff or in water cannot walk far, so a
+        # fresh cow is spawned on the player's level a few times if needed.
+        moved = False
+        for attempt in range(3):
+            p2 = len(log_text())
+            m.type_text("/mob cow 2\n")
+            try:
+                mw = wait_for(r"wincraft: mob spawn cow dist=2 x=(-?\d+) y=(-?\d+) z=(-?\d+) px=(-?\d+) py=(-?\d+) pz=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 8, p2)
+                cw = [int(v) for v in mw.groups()[:6]]
+            except RuntimeError:
+                break
+            flat = abs(cw[1] - cw[4]) <= 1 and abs(cw[0] - cw[3]) <= 2 and abs(cw[2] - cw[5]) <= 2
+            try:
+                wait_for(r"wincraft: mob move cow", 45 if flat else 12, p2)
+                moved = True
+                break
+            except RuntimeError:
+                pass
+            m.move_rel(150, 0)
+            time.sleep(0.4)
+        if moved:
+            print("PASS: a passive mob walks around after spawning")
+        else:
+            fail("a passive mob walks around after spawning (no 'wincraft: mob move cow' line)")
 
     # ---- night, hostile/passive mobs -----------------------------------
     pos = len(log_text())
