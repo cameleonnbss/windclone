@@ -34,7 +34,7 @@
 extern const br_x509_trust_anchor br_ssl_trust_anchors[];
 extern const size_t br_ssl_trust_anchors_num;
 
-enum { TLS_IDLE, TLS_HELLO, TLS_APP, TLS_DONE, TLS_FAIL };
+enum { TLS_IDLE, TLS_CONNECT, TLS_HELLO, TLS_APP, TLS_DONE, TLS_FAIL };
 
 static int      tstate;
 static int      tls_cipher;
@@ -68,6 +68,11 @@ static char     cert_reject[128];
 static char     summary[192];
 
 static int      tls_port;
+static int      tls_proxy_port;
+static int      connect_sent, connect_rx_len;
+static char     connect_rx[384];
+
+void tls_set_proxy(int port) { tls_proxy_port = port > 0 ? port : 0; }
 
 static br_ssl_client_context sc;
 static br_x509_minimal_context xc;
@@ -626,7 +631,8 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
         for (int i = 0; i < plen; i++) post_body[i] = post[i];
         post_len = plen;
     }
-    tstate = TLS_HELLO;
+    tstate = tls_proxy_port ? TLS_CONNECT : TLS_HELLO;
+    connect_sent = connect_rx_len = 0;
     last_fail_stage = 0;
     last_error[0] = '\0';
     http_reset_result();
@@ -678,7 +684,7 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
     }
     http_cookie_context(host, url, 1);
 
-    tcp_connect(src_ip, dst_ip, gw_mac, tls_port);
+    tcp_connect(src_ip, dst_ip, gw_mac, tls_proxy_port ? tls_proxy_port : tls_port);
     serial_write("tls: connecting to ");
     serial_write(host);
     serial_write(":");
@@ -692,7 +698,13 @@ void tls_start(const uint8_t *src_ip, const uint8_t *dst_ip,
         serial_write(num);
     }
     serial_write(url);
-    serial_write(" - tls 1.2, BearSSL client, racines root_store\n");
+    if (tls_proxy_port) {
+        serial_write(" via proxy CONNECT port ");
+        { char nb[8]; int np=0, v=tls_proxy_port; char rv[8]; int rp=0; if(!v) nb[np++]='0'; while(v){rv[rp++]=(char)('0'+v%10);v/=10;} while(rp) nb[np++]=rv[--rp]; nb[np++]='\0'; serial_write(nb); }
+        serial_write(" - tls 1.2, BearSSL client, racines root_store\n");
+    } else {
+        serial_write(" - tls 1.2, BearSSL client, racines root_store\n");
+    }
 }
 
 const char *tls_summary(void) { return have_summary ? summary : (const char *)0; }
@@ -788,6 +800,76 @@ int tls_visit(void)
         else
             fail_at(WC_NET_STAGE_TLS, "TCP connection failed during TLS handshake");
         return 1;
+    }
+    if (tstate == TLS_CONNECT) {
+        if (!tcp_connected())
+            return 0;
+        if (!connect_sent) {
+            char cb[256];
+            int cn = 0;
+            const char *p1 = "CONNECT ";
+            for (int i = 0; p1[i]; i++) cb[cn++] = p1[i];
+            for (int i = 0; host[i] && cn < 180; i++) cb[cn++] = host[i];
+            cb[cn++] = ':';
+            { char rv[8]; int rp = 0, v = tls_port; if (!v) rv[rp++] = '0'; while (v) { rv[rp++] = (char)('0' + v % 10); v /= 10; } while (rp && cn < 200) cb[cn++] = rv[--rp]; }
+            const char *p2 = " HTTP/1.1\r\nHost: ";
+            for (int i = 0; p2[i]; i++) cb[cn++] = p2[i];
+            for (int i = 0; host[i] && cn < 300; i++) cb[cn++] = host[i];
+            cb[cn++] = ':';
+            { char rv[8]; int rp = 0, v = tls_port; if (!v) rv[rp++] = '0'; while (v) { rv[rp++] = (char)('0' + v % 10); v /= 10; } while (rp && cn < 320) cb[cn++] = rv[--rp]; }
+            const char *p3 = "\r\nProxy-Connection: keep-alive\r\n\r\n";
+            for (int i = 0; p3[i]; i++) cb[cn++] = p3[i];
+            int w = tcp_send((const uint8_t *)cb, cn);
+            if (w <= 0)
+                return 0;
+            connect_sent = 1;
+            serial_write("tls: proxy CONNECT ");
+            serial_write(host);
+            serial_write(":");
+            { char rv[8]; int rp = 0, v = tls_port; if (!v) rv[rp++] = '0'; while (v) { rv[rp++] = (char)('0' + v % 10); v /= 10; } while (rp) serial_write((char[]){ rv[--rp], 0 }); }
+            serial_write("\n");
+        }
+        if (peer_closed) {
+            fail_at(WC_NET_STAGE_TLS, "proxy closed the connection before CONNECT reply");
+            return 1;
+        }
+        int n = tcp_read((uint8_t *)connect_rx + connect_rx_len, (int)sizeof connect_rx - 1 - connect_rx_len);
+        if (n == -2) {
+            fail_at(WC_NET_STAGE_TLS, "proxy connection reset during CONNECT");
+            return 1;
+        }
+        if (n == -1)
+            peer_closed = 1;
+        else if (n > 0)
+            connect_rx_len += n;
+        if (connect_rx_len > 0) {
+            connect_rx[connect_rx_len] = '\0';
+            int end = -1;
+            for (int i = 0; i + 3 < connect_rx_len; i++)
+                if (connect_rx[i] == '\r' && connect_rx[i+1] == '\n' && connect_rx[i+2] == '\r' && connect_rx[i+3] == '\n') { end = i; break; }
+            if (end >= 0) {
+                int sp = -1;
+                for (int i = 0; i < end; i++) if (connect_rx[i] == ' ') { sp = i; break; }
+                int code = 0;
+                if (sp >= 0 && sp + 3 < end)
+                    code = (connect_rx[sp+1]-'0')*100 + (connect_rx[sp+2]-'0')*10 + (connect_rx[sp+3]-'0');
+                if (code != 200) {
+                    fail_at(WC_NET_STAGE_TLS, code == 403 ? "proxy CONNECT refuse: 403" : "proxy CONNECT refuse");
+                    return 1;
+                }
+                serial_write("tls: proxy CONNECT established 200\n");
+                klog("tls: proxy CONNECT %s:%d -> 200", host, tls_port);
+                connect_rx_len = 0;
+                rx_off = rx_len = 0;
+                tstate = TLS_HELLO;
+                return 0;
+            }
+            if (connect_rx_len >= (int)sizeof connect_rx - 1) {
+                fail_at(WC_NET_STAGE_TLS, "proxy CONNECT reply too large");
+                return 1;
+            }
+        }
+        return 0;
     }
     if (!eng_started) {
         if (!tcp_connected())

@@ -38,10 +38,12 @@ echo RCP2=%RCP2%
 if not "%RCP2%"=="0" echo CURL-PROXY-OPT-FAIL
 findstr /c:"PROXY-TARGET:http://10.0.2.2:8080/status404" /tmp/l17d/proxy2.txt
 if errorlevel 1 echo CURL-PROXY-OPT-TARGET-FAIL
-curl -s --proxy http://10.0.2.2:8888 -o /tmp/l17d/proxy3.txt https://10.0.2.2:8443/secure
+curl -s -k --proxy http://10.0.2.2:8888 -o /tmp/l17d/proxy3.txt https://10.0.2.2:8443/secure
 set RCP3=%errorlevel%
 echo RCP3=%RCP3%
-if not "%RCP3%"=="1" echo CURL-PROXY-HTTPS-WRONG
+if not "%RCP3%"=="0" echo CURL-PROXY-HTTPS-WRONG
+findstr /c:"secure-lot16" /tmp/l17d/proxy3.txt
+if errorlevel 1 echo CURL-PROXY-HTTPS-BODY-FAIL
 echo === CURL HTTP/2 ===
 curl -s --http2 -o /tmp/l17d/h2.txt http://10.0.2.2:8080/file
 findstr /c:"file-body-lot16" /tmp/l17d/h2.txt

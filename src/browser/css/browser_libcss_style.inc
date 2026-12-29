@@ -502,8 +502,17 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     else if (pos == CSS_POSITION_STATIC) st->pos = GP_STATIC;
     uint8_t ot;
     ot = css_computed_top(cs, &v, &u);
-    if (ot == CSS_TOP_SET) { int px = lc_px(v, u); if (px != -100000) { st->pos_top = (int16_t)lc_clamp16(g_z(px)); st->has_top = 1; } }
-    else if (ot == CSS_TOP_AUTO) st->has_top = 0;
+    /* Keep the legacy parser's `top` when libcss reports auto: libcss drops
+     * offsets it considers inapplicable to sticky boxes, and clearing the
+     * value here made nested sticky table headers stick at 0 instead of
+     * their CSS offset (overlapping the sticky section header). */
+    if (ot == CSS_TOP_SET) {
+        int px = lc_px(v, u);
+        if (px != -100000 && px >= 0) {
+            st->pos_top = (int16_t)lc_clamp16(g_z(px));
+            st->has_top = 1;
+        }
+    }
     ot = css_computed_left(cs, &v, &u);
     if (ot == CSS_LEFT_SET) { int px = lc_px(v, u); if (px != -100000) { st->pos_left = (int16_t)lc_clamp16(g_z(px)); st->has_left = 1; } }
     else if (ot == CSS_LEFT_AUTO) st->has_left = 0;

@@ -1218,7 +1218,7 @@ static int queue_request(int secure, const char *url, const char *dest,
     req_dns_done = 0;
     req_abs[0] = '\0';
     req_proxy_on = 0;
-    if (proxy_cfg_on && !secure && strncmp(url, "http://", 7) == 0) {
+    if (proxy_cfg_on && (strncmp(url, "http://", 7) == 0 || strncmp(url, "https://", 8) == 0)) {
         int i = 0;
         for (; url[i] != '\0' && i < (int)sizeof req_abs - 1; i++) req_abs[i] = url[i];
         req_abs[i] = '\0';
@@ -1469,6 +1469,7 @@ void net_visit(void)
         const char *pb = req_post_len > 0 ? req_post : 0;
         int pl = req_post_len;
         if (req_secure) {
+            tls_set_proxy(req_proxy_on ? req_proxy_port : 0);
             tls_start(lease_ip, req_dst_ip, gw_mac, req_host, req_port, req_url, req_dest, pb, pl,
                       req_range_lo, req_range_hi, req_method, req_resume);
             state = NET_TLS;

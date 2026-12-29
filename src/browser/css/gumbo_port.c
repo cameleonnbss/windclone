@@ -5,12 +5,13 @@
 #include <stdint.h>
 #include <stdarg.h>
 #include "gumbo_port.h"
+#include "wcbig.h"
 
 /* Big real pages need several MiB: the Wikipedia article Windows 11
  * (400 Kio of HTML) uses 4,645,920 bytes of arena with this bump allocator.
  * The arena is only touched as gumbo allocates, and reset before each page. */
-#define WC_GUMBO_ARENA (5632 * 1024)
-static unsigned char arena[WC_GUMBO_ARENA];
+#define WC_GUMBO_ARENA (12 * 1024 * 1024)
+static unsigned char *arena;
 static size_t arena_used;
 
 void wc_gumbo_reset(void) { arena_used = 0; }
@@ -20,8 +21,12 @@ void *wc_gumbo_alloc(void *ud, size_t size)
     (void)ud;
     size = (size + 15u) & ~(size_t)15u;
     if (size == 0) size = 16;
+    if (!arena) {
+        arena = (unsigned char *)wc_big_alloc((void **)(void *)&arena, WC_GUMBO_ARENA);
+        if (!arena) return 0;
+    }
     if (arena_used + size > WC_GUMBO_ARENA) return 0;
-    void *p = &arena[arena_used];
+    void *p = arena + arena_used;
     arena_used += size;
     return p;
 }

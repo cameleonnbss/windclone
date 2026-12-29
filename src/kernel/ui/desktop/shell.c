@@ -7769,13 +7769,8 @@ static void cmd_curl(int argc, const char *const *argv)
                     shell_set_errorlevel(2);
                     return;
                 }
-                if (https_scheme) {
-                    put_line("CURL: PROXY HTTPS (CONNECT) NON SUPPORTE.");
-                    serial_write("shell: curl refused - https proxy unsupported exit=1\n");
-                    curl_cleanup();
-                    shell_set_errorlevel(1);
-                    return;
-                }
+                /* Lot 18 : une URL https:// passe par le proxy HTTP en
+                 * CONNECT (le nom d'hote reste verifie par BearSSL). */
                 proxy_used = 1;
             }
         }

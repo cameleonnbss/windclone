@@ -13,6 +13,7 @@
 #include "browser_js.h"
 #include "duk_port.h"
 #include "wcuser.h"
+#include "wcbig.h"
 #include "duktape.h"
 #include "../render/gfxfont.h"
 #include "js_prelude.h"
@@ -23,16 +24,17 @@
 #define JS_CLS_MAX       96
 #define JS_ATTR_MAX      200
 #define JS_TEXT_MAX      512
-/* Attributes and text share this arena: one 1.125 MiB pool for the whole
+/* Attributes and text share this arena: one 2 MiB pool for the whole
  * 8 192-node DOM instead of a 512-byte union inside every node. */
-#define JS_STR_MAX       (1152u * 1024u)
+#define JS_STR_MAX       (2u * 1024u * 1024u)
 #define JS_SCRIPT_MAX    64
-/* 1.5 MiB for one script (netbuf holds a fetched script); the async/await
- * transform and module buffers are 1 MiB each, above which the raw source
- * is compiled. The browser must fit the RAM left by the 0.1.736+ kernel. */
-#define JS_SCRIPT_LIMIT  (1536u * 1024u)
-#define JS_XFORM_LIMIT   (1024u * 1024u)
-#define JS_MODULE_LIMIT  (1024u * 1024u)
+/* One script up to 4 MiB (netbuf holds a fetched script); the async/await
+ * transform and module buffers are 2 MiB each, above which the raw source
+ * is compiled. All four buffers are mmap'd on demand (wcbig.h), so only the
+ * bytes a big page really uses take physical RAM. */
+#define JS_SCRIPT_LIMIT  (4u * 1024u * 1024u)
+#define JS_XFORM_LIMIT   (2u * 1024u * 1024u)
+#define JS_MODULE_LIMIT  (2u * 1024u * 1024u)
 #define JS_TOTAL_BUDGET  (32u * 1024u * 1024u)
 #define JS_NET_MAX       (JS_SCRIPT_LIMIT + 16u)
 #define JS_XFORM_MAX     (JS_XFORM_LIMIT + 64u)
@@ -68,8 +70,9 @@ struct js_script {
     int is_module;
 };
 
-/* DOM, script pool and network buffer live in BSS: no malloc and no heap
- * fragmentation outside Duktape's own fixed 4 MiB arena (duk_port.c). */
+/* DOM and scripts descriptors live in BSS; the big shared string, network,
+ * transform and module buffers are mmap'd on demand (wcbig.h), as is
+ * Duktape's heap (duk_port.c). */
 static struct js_node nodes[JS_NODE_MAX];
 static int node_count;
 static int body_id = -1, head_id = -1, html_id = -1, title_id = -1;
@@ -77,9 +80,9 @@ static int body_id = -1, head_id = -1, html_id = -1, title_id = -1;
 static struct js_script scripts[JS_SCRIPT_MAX];
 static int script_count;
 
-static char netbuf[JS_NET_MAX];
-static char xform_buf[JS_XFORM_MAX];
-static char module_buf[JS_MODULE_LIMIT + 16u];
+static char *netbuf;
+static char *xform_buf;
+static char *module_buf;
 static char ser_tmp[JS_SER_MAX];
 static char *ser_out;
 static unsigned ser_cap, ser_len;
@@ -564,7 +567,7 @@ static int jseq_ci(const char *a, const char *b)
 
 /* Shared string arena for node attributes and text. Append-only: a rewritten
  * string takes a new slot, the previous bytes stay until the next page. */
-static char js_str[JS_STR_MAX];
+static char *js_str;
 static unsigned long js_str_used = 1;
 
 static const char *jstr(int id)
@@ -3013,10 +3016,18 @@ static int fetch_url_resolved(const char *method, const char *full,
     if (fd < 0)
         return 0;
     unsigned long n = 0;
+    /* Read through a small stack buffer: the kernel refuses a syscall buffer
+     * whose pages are not present yet, and out may be a demand-paged mmap
+     * arena. Copying in user mode faults the pages in normally. */
+    char chunk[4096];
     while (n + 1 < cap) {
-        long got = wc_read(fd, out + n, cap - 1 - n);
+        unsigned long room = cap - 1 - n;
+        unsigned long want = room < sizeof chunk ? room : sizeof chunk;
+        long got = wc_read(fd, chunk, want);
         if (got <= 0)
             break;
+        for (long i = 0; i < got; i++)
+            out[n + (unsigned long)i] = chunk[i];
         n += (unsigned long)got;
     }
     fetch_total_size = n;
@@ -3118,7 +3129,7 @@ static duk_ret_t js_host_fetch(duk_context *ctx)
                         JSEQ(method, "HEAD") || JSEQ(method, "PUT") ||
                         JSEQ(method, "DELETE") || JSEQ(method, "OPTIONS");
         if (!cross || method_ok) {
-            ok = fetch_url_resolved(method, full, secure, body, netbuf, sizeof netbuf);
+            ok = fetch_url_resolved(method, full, secure, body, netbuf, JS_NET_MAX);
             if (ok && cross && !JSEQ(cors_last, full)) {
                 jcopy(cors_last, sizeof cors_last, full);
                 js_log_line("js: fetch cors ", full);
@@ -3991,7 +4002,7 @@ static int run_module_source(const char *source, unsigned len, const char *base,
 {
     if (len > JS_MODULE_LIMIT) {
         log_script_skip(idx, "module trop volumineux", (unsigned long)len,
-                        "2 Mio", src_name, line_base);
+                        "4 Mio", src_name, line_base);
         return 1;
     }
     if (wc_ticks() > page_deadline) {
@@ -3999,7 +4010,7 @@ static int run_module_source(const char *source, unsigned len, const char *base,
         return 1;
     }
     mod_import_count = 0;
-    unsigned long slen = module_strip(source, len, module_buf, sizeof module_buf, 1);
+    unsigned long slen = module_strip(source, len, module_buf, (JS_MODULE_LIMIT + 16u), 1);
     for (int n = 0; n < mod_import_count; n++) {
         if (wc_ticks() > page_deadline) {
             log_js_error(idx, "budget JavaScript de la page depasse", src_name, line_base);
@@ -4015,10 +4026,10 @@ static int run_module_source(const char *source, unsigned len, const char *base,
             continue;
         }
         if (!mod_visited_add(full)) continue;
-        if (!fetch_url_resolved("GET", full, secure, "", netbuf, sizeof netbuf)) {
+        if (!fetch_url_resolved("GET", full, secure, "", netbuf, JS_NET_MAX)) {
             if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
                 log_script_skip(idx, "module trop volumineux", fetch_total_size,
-                                "7 Mio", full, 0);
+                                "4 Mio", full, 0);
             else
                 log_js_error(idx, "module import introuvable", full, 0);
             continue;
@@ -4027,7 +4038,7 @@ static int run_module_source(const char *source, unsigned len, const char *base,
         if (dlen > JS_SCRIPT_LIMIT) continue;
         /* Strip dependency syntax in place; netbuf is no longer needed by
          * the parent because the parent lives in module_buf. */
-        unsigned dl = (unsigned)module_strip(netbuf, dlen, netbuf, sizeof netbuf, 0);
+        unsigned dl = (unsigned)module_strip(netbuf, dlen, netbuf, JS_NET_MAX, 0);
         netbuf[dl] = '\0';
         eval_script(netbuf, dl, idx, page_deadline, full, 1);
     }
@@ -4049,7 +4060,7 @@ static int eval_script(const char *code, unsigned len, int idx,
         unsigned xl = 0;
         /* Always copy through the transform: strips BOM/NUL and repairs
          * invalid UTF-8 even when no async/await appears. */
-        if (xform_async(code, len, xform_buf, (unsigned)sizeof xform_buf, &xl)) {
+        if (xform_async(code, len, xform_buf, (unsigned)JS_XFORM_MAX, &xl)) {
             eval_code = xform_buf;
             eval_len = xl;
         }
@@ -4091,10 +4102,29 @@ static int eval_script(const char *code, unsigned len, int idx,
 
 void br_js_live_reset(void);
 
+static int js_bufs_init(void)
+{
+    if (!netbuf)
+        netbuf = (char *)wc_big_alloc((void **)(void *)&netbuf, JS_NET_MAX);
+    if (!xform_buf)
+        xform_buf = (char *)wc_big_alloc((void **)(void *)&xform_buf, JS_XFORM_MAX);
+    if (!module_buf)
+        module_buf = (char *)wc_big_alloc((void **)(void *)&module_buf,
+                                          JS_MODULE_LIMIT + 16u);
+    if (!js_str)
+        js_str = (char *)wc_big_alloc((void **)(void *)&js_str, JS_STR_MAX);
+    return netbuf && xform_buf && module_buf && js_str;
+}
+
 unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                         unsigned cap)
 {
     unsigned long start = wc_ticks();
+    if (!js_bufs_init()) {
+        log_js_error(1, "memoire JavaScript insuffisante", url ? url : "", 1);
+        return 0;
+    }
+    js_str[0] = '\0';
     br_js_live_reset();
     node_count = 0;
     js_str_used = 1;
@@ -4172,11 +4202,11 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
                 errors++;
                 continue;
             }
-            if (!fetch_url_any("GET", sc->src, "", netbuf, sizeof netbuf,
+            if (!fetch_url_any("GET", sc->src, "", netbuf, JS_NET_MAX,
                                full, sizeof full, &secure)) {
                 if (fetch_too_big || fetch_total_size > JS_SCRIPT_LIMIT)
                     log_script_skip(i + 1, "script trop volumineux",
-                                    fetch_total_size, "7 Mio", full, 0);
+                                    fetch_total_size, "4 Mio", full, 0);
                 else
                     log_js_error(i + 1, "script externe introuvable", full, 0);
                 errors++;
@@ -4190,7 +4220,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
             src_name = base_url && base_url[0] ? base_url : "inline";
             if (sc->too_big || sc->len > JS_SCRIPT_LIMIT) {
                 log_script_skip(i + 1, "script trop volumineux",
-                                (unsigned long)sc->len, "2 Mio",
+                                (unsigned long)sc->len, "4 Mio",
                                 src_name, line_base);
                 errors++;
                 continue;
@@ -4200,7 +4230,7 @@ unsigned br_js_run_page(char *pagebuf, unsigned plen, const char *url,
         }
         if ((unsigned long)len > JS_SCRIPT_LIMIT) {
             log_script_skip(i + 1, "script trop volumineux",
-                            (unsigned long)len, "7 Mio", src_name, line_base);
+                            (unsigned long)len, "4 Mio", src_name, line_base);
             errors++;
             continue;
         }
