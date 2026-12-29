@@ -3853,6 +3853,7 @@ static void start_solo(void)
         edit_count = 0;
         day_time = 12000;
         org_x = 0; org_z = 0; spawn_ax = -1;
+        for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;   /* new world: no old ground items */
         gen_world(world_seed);
         wcui_reset_kit();
         wcui_chest_clear();
@@ -3893,7 +3894,9 @@ static void start_solo(void)
     was_night = is_night_now;
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
-    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
+    /* the ground items are saved since v9: keep the ones load_world() has
+     * just restored instead of wiping them here (only a new world clears
+     * them, in the branch above) */
     for (int i = 0; i < MAX_PARTICLES; i++) parts[i].life = 0;
     weather_auto = 1;
     spawn_timer = 50;
