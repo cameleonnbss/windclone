@@ -341,7 +341,7 @@ static const char *search_page_key(int id)
 }
 static void search_label(int id, char *out, int cap)
 {
-    const char *s = id < NAV_N ? tr(nav[id].key) : search_extra_labels[id - 15];
+    const char *s = id < NAV_N ? tr(nav[id].key) : tr(search_extra_labels[id - 15]);
     int i = 0;
     while (s && s[i] && i < cap - 1) { out[i] = s[i]; i++; }
     out[i] = '\0';
@@ -541,10 +541,10 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(rbx + (80 - gfx_text_ui_width(rbtn)) / 2, rby + 6, rbtn, C_WHITE_S);
     }
     int colw = (w - 44) / 2;
-    row(x + 22, y + 110, colw - 12, tr("processor"), "x86_64, 1 cœur");
-    row(x + 22 + colw, y + 110, colw - 12, tr("memory"), "512 Mo");
-    row(x + 22, y + 132, colw - 12, tr("kernel"), "Monolithique, ring 0/3");
-    row(x + 22 + colw, y + 132, colw - 12, tr("graphics"), "Logicielle (framebuffer)");
+    row(x + 22, y + 110, colw - 12, tr("processor"), tr("x86_64, 1 cœur"));
+    row(x + 22 + colw, y + 110, colw - 12, tr("memory"), tr("512 Mo"));
+    row(x + 22, y + 132, colw - 12, tr("kernel"), tr("Monolithique, ring 0/3"));
+    row(x + 22 + colw, y + 132, colw - 12, tr("graphics"), tr("Logicielle (framebuffer)"));
     {
         char vb[48]; int vn = 0;
         const char *vp = "WindClone ";
@@ -651,7 +651,7 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
     }
     gfx_text_ui(x, ly + 54, tr("restart_needed"), C_MUTED_S);
     int ix = x + 250;
-    gfx_text_ui_bold(ix, ly, "Taille des icones du bureau", C_INK_S);
+    gfx_text_ui_bold(ix, ly, tr("Taille des icones du bureau"), C_INK_S);
     static const char *const isz_labels[3] = { "Petites", "Moyennes", "Grandes" };
     for (int i = 0; i < 3; i++) {
         int bx = ix + i * 96;
@@ -659,16 +659,16 @@ static void page_system(int x, int y, int w, int h, int mx, int my)
         uint32_t fg = (i == desktop_icon_size) ? C_WHITE_S : C_INK_S;
         gfx_round_rect(bx, ly + 22, 88, 24, 4, bg);
         if (i != desktop_icon_size) gfx_round_rect(bx, ly + 22, 88, 24, 4, C_BORDER_S);
-        gfx_text_ui(bx + (88 - gfx_text_ui_width(isz_labels[i])) / 2, ly + 28, isz_labels[i], fg);
+        gfx_text_ui(bx + (88 - gfx_text_ui_width(tr(isz_labels[i]))) / 2, ly + 28, tr(isz_labels[i]), fg);
     }
 
     /* Multitasking: Snap Layouts, Alt+Tab thumbnails and virtual desktops. */
     int my2 = y + 476;
     gfx_fill(x, my2 - 8, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, my2, "Multitache", C_INK_S);
-    mt_toggle(x, my2 + 24, w, "Snap Layouts", "Alignement des fenetres", setting_mt_snap);
-    mt_toggle(x, my2 + 50, w, "Alt+Tab (vignettes)", "Apercu des fenetres", setting_mt_alttab);
-    mt_toggle(x, my2 + 76, w, "Bureaux virtuels", "Bureau supplementaire", setting_mt_vdesk);
+    gfx_text_ui_bold(x, my2, tr("Multitache"), C_INK_S);
+    mt_toggle(x, my2 + 24, w, tr("Snap Layouts"), tr("Alignement des fenetres"), setting_mt_snap);
+    mt_toggle(x, my2 + 50, w, tr("Alt+Tab (vignettes)"), tr("Apercu des fenetres"), setting_mt_alttab);
+    mt_toggle(x, my2 + 76, w, tr("Bureaux virtuels"), tr("Bureau supplementaire"), setting_mt_vdesk);
 }
 
 static void page_personalisation(int x, int y, int w, int h, int mx, int my)
@@ -703,13 +703,13 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
             gfx_round_rect(tx + tw / 3, ty + th / 3, tw / 3, th / 3, th / 5,
                            gfx_rgb(0x1B, 0x4F, 0x96));
         }
-        const char *name = i == 0 ? "Photo" : i == 1 ? "Aurore" : "Nuit";
+        const char *name = i == 0 ? tr("Photo") : i == 1 ? tr("Aurore") : tr("Nuit");
         gfx_text_ui(tx, ty + th + 8, name,
                     selected ? C_ACCENT_S : C_MUTED_S);
     }
 
     int ay = y + 90 + th + 40;
-    gfx_text_ui_bold(x, ay, "Couleur d'accent", C_INK_S);
+    gfx_text_ui_bold(x, ay, tr("Couleur d'accent"), C_INK_S);
     for (int i = 0; i < 5; i++) {
         int cx = x + 22 + i * 38, cy = ay + 36;
         uint32_t col = i == 0 ? gfx_rgb(0x00, 0x78, 0xD4)
@@ -723,7 +723,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     }
 
     /* Desktop icon size: 32, 44 or 56 px (index 0, 1, 2). */
-    gfx_text_ui_bold(x + 220, ay, "Taille des icones", C_INK_S);
+    gfx_text_ui_bold(x + 220, ay, tr("Taille des icones"), C_INK_S);
     static const char *const isz_px[3] = { "32", "44", "56" };
     for (int i = 0; i < 3; i++) {
         int bx = x + 220 + i * 78;
@@ -737,13 +737,13 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     }
 
     int ey = ay + 80;
-    gfx_text_ui_bold(x, ey, "Effets", C_INK_S);
+    gfx_text_ui_bold(x, ey, tr("Effets"), C_INK_S);
     gfx_text_ui(x, ey + 24, tr("animations_des_fenetres_et_des_menus"), C_MUTED_S);
     int tgx = x + w - 52, tgy = ey + 18;
     gfx_round_rect(tgx, tgy, 44, 24, 12, ui_anim ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tgx + (ui_anim ? 22 : 2), tgy + 2, 20, 20, 10, C_WHITE_S);
     /* Rayon du flou gaussien Mica/Acrylique : presets cliquables. */
-    gfx_text_ui_bold(x + 250, ey, "Flou Mica (gaussien)", C_INK_S);
+    gfx_text_ui_bold(x + 250, ey, tr("Flou Mica (gaussien)"), C_INK_S);
     {
         static const int bl_opts[5] = { 2, 4, 6, 8, 10 };
         static const char *const bl_lbl[5] = { "2", "4", "6", "8", "10" };
@@ -759,10 +759,10 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
 
     int ty = ey + 60;
     gfx_text_ui_bold(x, ty, tr("theme"), C_INK_S);
-    gfx_text_ui(x, ty + 24, setting_theme ? "Sombre" : "Clair", C_MUTED_S);
+    gfx_text_ui(x, ty + 24, setting_theme ? tr("Sombre") : tr("Clair"), C_MUTED_S);
     for (int i = 0; i < 2; i++) {
         int bx = x + 150 + i * 84, by = ty + 14;
-        const char *lbl = i ? "Sombre" : "Clair";
+        const char *lbl = i ? tr("Sombre") : tr("Clair");
         uint32_t bg = (setting_theme == i) ? C_ACCENT_S : C_CARD_S;
         uint32_t fg = (setting_theme == i) ? C_WHITE_S : C_INK_S;
         gfx_round_rect(bx, by, 76, 28, 4, bg);
@@ -774,13 +774,13 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(thx + (setting_theme ? 22 : 2), thy + 2, 20, 20, 10, C_WHITE_S);
 
     int sy = ty + 60;
-    gfx_text_ui_bold(x, sy, "Taille de l'interface", C_INK_S);
-    gfx_text_ui(x, sy + 24, setting_size ? "Grande" : "Normale", C_MUTED_S);
+    gfx_text_ui_bold(x, sy, tr("Taille de l'interface"), C_INK_S);
+    gfx_text_ui(x, sy + 24, setting_size ? tr("Grande") : tr("Normale"), C_MUTED_S);
     int tsx = x + w - 52, tsy = sy + 18;
     gfx_round_rect(tsx, tsy, 44, 24, 12, setting_size ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tsx + (setting_size ? 22 : 2), tsy + 2, 20, 20, 10, C_WHITE_S);
 
-    gfx_text_ui_bold(x + 200, sy, "Écran de veille", C_INK_S);
+    gfx_text_ui_bold(x + 200, sy, tr("Écran de veille"), C_INK_S);
     {
         static const int ss_opts[3] = { 1, 5, 10 };
         static const char *const ss_lbl[3] = { "1 min", "5 min", "10 min" };
@@ -797,7 +797,7 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
     /* Images de /Images : vignettes reelles decodees depuis le dossier. */
     wall_images_scan();
     int iy = sy + 58;
-    gfx_text_ui_bold(x, iy, "Images de /Images", C_INK_S);
+    gfx_text_ui_bold(x, iy, tr("Images de /Images"), C_INK_S);
     int iw = 116, ih = 44, gap = 10;
     for (int i = 0; i < wall_img_n && i < WALL_IMG_MAX; i++) {
         int tx = x + i * (iw + gap), ty2 = iy + 22;
@@ -812,11 +812,11 @@ static void page_personalisation(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui_ellipsis(tx, ty2 + ih + 5, wall_imgs[i], iw,
                              sel ? C_ACCENT_S : C_MUTED_S);
     }
-    if (wall_img_n == 0) gfx_text_ui(x, iy + 26, "Aucune image dans /Images", C_MUTED_S);
+    if (wall_img_n == 0) gfx_text_ui(x, iy + 26, tr("Aucune image dans /Images"), C_MUTED_S);
 
     /* Auto-hide taskbar switch, persisted in /settings.ini. */
     int tgax = x + w - 52, tgay = y + 4;
-    gfx_text_ui_bold(tgax - 170, tgay + 4, "Masquer la barre des taches", C_INK_S);
+    gfx_text_ui_bold(tgax - 170, tgay + 4, tr("Masquer la barre des taches"), C_INK_S);
     gfx_round_rect(tgax, tgay, 44, 24, 12, setting_taskbar_auto ? C_ACCENT_S : gfx_rgb(0x9A, 0xA5, 0xB4));
     gfx_round_rect(tgax + (setting_taskbar_auto ? 22 : 2), tgay + 2, 20, 20, 10, C_WHITE_S);
 }
@@ -1087,11 +1087,11 @@ static void page_storage(int x, int y, int w, int h)
 
     card(x, y + 64, w, 176);
     app_fmt_size(s.total, a);
-    row(x + 20, y + 82, w - 40, "Espace total", a);
+    row(x + 20, y + 82, w - 40, tr("Espace total"), a);
     app_fmt_size(s.used, b);
-    row(x + 20, y + 110, w - 40, "Espace utilise", b);
+    row(x + 20, y + 110, w - 40, tr("Espace utilise"), b);
     app_fmt_size(s.free, c);
-    row(x + 20, y + 138, w - 40, "Espace libre", c);
+    row(x + 20, y + 138, w - 40, tr("Espace libre"), c);
     int bx = x + 20, bw = w - 40, by = y + 166, bh = 16;
     gfx_round_rect(bx, by, bw, bh, 8, gfx_rgb(0xDD, 0xDD, 0xDD));
     int uw = 0;
@@ -1101,17 +1101,22 @@ static void page_storage(int x, int y, int w, int h)
     int pct = 0;
     if (s.total > 0) pct = (int)((s.used * 100ull) / s.total);
     char pb[32]; int pn = app_u64(pb, (uint64_t)pct);
-    pb[pn++] = ' '; pb[pn++] = '%'; pb[pn++] = ' '; pb[pn++] = 'u'; pb[pn++] = 't'; pb[pn++] = 'i'; pb[pn++] = 'l'; pb[pn++] = 'i'; pb[pn++] = 's'; pb[pn++] = 'e'; pb[pn] = '\0';
+    pb[pn++] = ' '; pb[pn++] = '%'; pb[pn++] = ' ';
+    {
+        const char *u = tr("utilise");
+        for (int k = 0; u[k] && pn < 30; k++) pb[pn++] = u[k];
+    }
+    pb[pn] = '\0';
     gfx_text_ui(x + 20, y + 196, pb, C_MUTED_S);
 
     card(x, y + 248, w, 232);
-    gfx_text_ui_bold(x + 20, y + 264, "Detail par dossier", C_INK_S);
+    gfx_text_ui_bold(x + 20, y + 264, tr("Detail par dossier"), C_INK_S);
     static const char *const labels[4] = { "Documents", "Images", "Telechargements", "Autres" };
     uint64_t vals[4] = { s.docs, s.imgs, s.dl, s.other };
     for (int i = 0; i < 4; i++) {
         int ry = y + 290 + i * 42;
         char sz[24]; app_fmt_size(vals[i], sz);
-        row(x + 20, ry, w - 40, labels[i], sz);
+        row(x + 20, ry, w - 40, tr(labels[i]), sz);
         int dbx = x + 20, dbw = w - 40;
         gfx_round_rect(dbx, ry + 18, dbw, 8, 4, gfx_rgb(0xE4, 0xE4, 0xE4));
         int dw = 0;
@@ -1207,7 +1212,7 @@ static void page_apps(int x, int y, int w, int h)
 static void page_sound(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
-    heading(x, y, tr("sound"), "Volume, applications, peripheriques et sons");
+    heading(x, y, tr("sound"), tr("Volume, applications, peripheriques et sons"));
     card(x, y + 64, w, 230);
     gfx_text_ui_bold(x + 20, y + 86, tr("volume"), C_INK_S);
     int vx = x + 20, vw = w - 40 - 72;
@@ -1221,12 +1226,12 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
     else { if (pv >= 10) pbuf[pn++] = (char)('0' + pv / 10); pbuf[pn++] = (char)('0' + pv % 10); }
     pbuf[pn++] = ' '; pbuf[pn++] = '%'; pbuf[pn] = '\0';
     gfx_text_ui(x + w - 20 - gfx_text_ui_width(pbuf), y + 118, pbuf, C_INK_S);
-    gfx_text_ui(x + 20, y + 156, setting_sound ? "Sortie audio active" : "Sortie audio coupee (muet)",
+    gfx_text_ui(x + 20, y + 156, setting_sound ? tr("Sortie audio active") : tr("Sortie audio coupee (muet)"),
                 setting_sound ? C_INK_S : C_ACCENT_S);
-    gfx_text_ui(x + 20, y + 180, "Le volume agit sur le lecteur audio du systeme.", C_MUTED_S);
+    gfx_text_ui(x + 20, y + 180, tr("Le volume agit sur le lecteur audio du systeme."), C_MUTED_S);
     gfx_fill(x + 20, y + 208, w - 40, 1, C_BORDER_S);
-    gfx_text_ui_bold(x + 20, y + 226, "Muet", C_INK_S);
-    gfx_text_ui(x + 20, y + 248, setting_sound ? "Cliquez pour couper le son" : "Cliquez pour retablir le son",
+    gfx_text_ui_bold(x + 20, y + 226, tr("Muet"), C_INK_S);
+    gfx_text_ui(x + 20, y + 248, setting_sound ? tr("Cliquez pour couper le son") : tr("Cliquez pour retablir le son"),
                 C_MUTED_S);
     int bx = x + w - 52, by = y + 222;
     gfx_round_rect(bx, by, 28, 28, 4, setting_sound ? C_CARD_S : C_ACCENT_S);
@@ -1238,7 +1243,7 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
     }
 
     /* Volume par application. */
-    gfx_text_ui_bold(x + 14, y + 302, "Volume par application", C_INK_S);
+    gfx_text_ui_bold(x + 14, y + 302, tr("Volume par application"), C_INK_S);
     for (int i = 0; i < APP_VOL_N; i++) {
         int ry = y + 324 + i * 20;
         int track_x = x + 158, track_w = 220;
@@ -1247,7 +1252,7 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
         if (nv >= 100) { vb[vn++] = '1'; vb[vn++] = '0'; vb[vn++] = '0'; }
         else { if (nv >= 10) vb[vn++] = (char)('0' + nv / 10); vb[vn++] = (char)('0' + nv % 10); }
         vb[vn++] = '%'; vb[vn] = '\0';
-        gfx_text_ui(x + 14, ry + 4, app_vol_labels[i], C_INK_S);
+        gfx_text_ui(x + 14, ry + 4, tr(app_vol_labels[i]), C_INK_S);
         gfx_round_rect(track_x, ry + 7, track_w, 6, 3, gfx_rgb(0xDD, 0xDD, 0xDD));
         gfx_round_rect(track_x, ry + 7, track_w * nv / 100, 6, 3, C_ACCENT_S);
         gfx_round_rect(track_x + track_w * nv / 100 - 4, ry + 3, 8, 14, 4, C_ACCENT_S);
@@ -1262,8 +1267,8 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
     }
 
     /* Entrees et sorties. */
-    gfx_text_ui_bold(x + 14, y + 432, "Sortie", C_INK_S);
-    gfx_text_ui_bold(x + 274, y + 432, "Entree", C_INK_S);
+    gfx_text_ui_bold(x + 14, y + 432, tr("Sortie"), C_INK_S);
+    gfx_text_ui_bold(x + 274, y + 432, tr("Entree"), C_INK_S);
     static const char *const outs[2] = { "Haut-parleurs (SB16)", "Casque" };
     static const char *const ins[2] = { "Microphone (SB16)", "Ligne (SB16)" };
     for (int i = 0; i < 2; i++) {
@@ -1271,26 +1276,26 @@ static void page_sound(int x, int y, int w, int h, int mx, int my)
         int osel = setting_audio_out == i;
         gfx_round_rect(x + 14, oy, 240, 22, 4, osel ? C_ACCENT_S : C_CARD_S);
         if (!osel) gfx_round_rect(x + 14, oy, 240, 22, 4, C_BORDER_S);
-        gfx_text_ui(x + 24, oy + 7, outs[i], osel ? C_WHITE_S : C_INK_S);
+        gfx_text_ui(x + 24, oy + 7, tr(outs[i]), osel ? C_WHITE_S : C_INK_S);
         int isel = setting_audio_in == i;
         gfx_round_rect(x + 274, oy, 240, 22, 4, isel ? C_ACCENT_S : C_CARD_S);
         if (!isel) gfx_round_rect(x + 274, oy, 240, 22, 4, C_BORDER_S);
-        gfx_text_ui(x + 284, oy + 7, ins[i], isel ? C_WHITE_S : C_INK_S);
+        gfx_text_ui(x + 284, oy + 7, tr(ins[i]), isel ? C_WHITE_S : C_INK_S);
     }
 
     /* Test et interrupteurs de sons systeme. */
     int ty = y + 524;
     gfx_round_rect(x + 14, ty, 80, 26, 4, C_ACCENT_S);
-    gfx_text_ui(x + 14 + (80 - gfx_text_ui_width("Tester")) / 2, ty + 8, "Tester", C_WHITE_S);
+    gfx_text_ui(x + 14 + (80 - gfx_text_ui_width(tr("Tester"))) / 2, ty + 8, tr("Tester"), C_WHITE_S);
     int sbx = x + 104;
     gfx_round_rect(sbx, ty, 160, 26, 4, setting_startup_sound ? C_ACCENT_S : C_CARD_S);
     if (!setting_startup_sound) gfx_round_rect(sbx, ty, 160, 26, 4, C_BORDER_S);
-    gfx_text_ui(sbx + 8, ty + 8, setting_startup_sound ? "Sons demarrage : ON" : "Sons demarrage : OFF",
+    gfx_text_ui(sbx + 8, ty + 8, setting_startup_sound ? tr("Sons demarrage : ON") : tr("Sons demarrage : OFF"),
                 setting_startup_sound ? C_WHITE_S : C_INK_S);
     int nbx = x + 272;
     gfx_round_rect(nbx, ty, 170, 26, 4, setting_notif_sound ? C_ACCENT_S : C_CARD_S);
     if (!setting_notif_sound) gfx_round_rect(nbx, ty, 170, 26, 4, C_BORDER_S);
-    gfx_text_ui(nbx + 8, ty + 8, setting_notif_sound ? "Sons notification : ON" : "Sons notification : OFF",
+    gfx_text_ui(nbx + 8, ty + 8, setting_notif_sound ? tr("Sons notification : ON") : tr("Sons notification : OFF"),
                 setting_notif_sound ? C_WHITE_S : C_INK_S);
     (void)mx; (void)my;
 }
@@ -1392,7 +1397,7 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x + 438, y + 150, 66, 20, 4, C_CARD_S);
     gfx_round_rect(x + 438, y + 150, 66, 20, 4, C_BORDER_S);
     gfx_text_ui(x + 438 + (66 - gfx_text_ui_width(tr("effacer"))) / 2, y + 154, tr("effacer"), C_INK_S);
-    const char *pstat = pin_status[0] ? pin_status :
+    const char *pstat = pin_status[0] ? tr(pin_status) :
                         (desktop_account_has_pin() ? tr("pin_actif__4_chiffres_") : tr("aucun_pin"));
     gfx_text_ui_ellipsis(x + 300, y + 172, pstat, w - 304, C_MUTED_S);
 
@@ -1479,7 +1484,7 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x, y + 478, 160, 28, 4, C_ACCENT_S);
     gfx_text_ui(x + (160 - gfx_text_ui_width(tr("ajouter_un_compte"))) / 2, y + 505 - 20,
                 tr("ajouter_un_compte"), C_WHITE_S);
-    if (add_status[0]) gfx_text_ui(x, y + 538, add_status, C_MUTED_S);
+    if (add_status[0]) gfx_text_ui(x, y + 538, tr(add_status), C_MUTED_S);
 
     /* Password change form (right column). */
     gfx_text_ui_bold(x + 266, y + 392, tr("changer_le_mot_de_passe"), C_INK_S);
@@ -1504,7 +1509,7 @@ static void page_accounts(int x, int y, int w, int h, int mx, int my)
     gfx_round_rect(x + 266, y + 506, 180, 26, 4, C_ACCENT_S);
     gfx_text_ui(x + 266 + (180 - gfx_text_ui_width(tr("changer_le_mot_de_passe"))) / 2, y + 513,
                 tr("changer_le_mot_de_passe"), C_WHITE_S);
-    if (pw_status[0]) gfx_text_ui(x + 266, y + 538, pw_status, C_MUTED_S);
+    if (pw_status[0]) gfx_text_ui(x + 266, y + 538, tr(pw_status), C_MUTED_S);
 }
 
 static void ip_to_str(const uint8_t *a, char *out)
@@ -1732,7 +1737,7 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
         char lb[72]; int n = 0;
         const char *parts[8] = { tr("lien___"), linked ? tr("actif") : tr("inactif"),
                                  "  -  ", tr("adressage___"),
-                                 setting_net_dhcp ? "DHCP" : "statique" };
+                                 setting_net_dhcp ? "DHCP" : tr("statique") };
         for (int i = 0; i < 6 && n < 68; i++) {
             const char *s = parts[i];
             while (s && *s && n < 68) lb[n++] = *s++;
@@ -1808,7 +1813,7 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
         gfx_round_rect(x, ry, w, 26, 4, sel ? C_ACCENT_S : C_BORDER_S);
         gfx_text_ui_bold(x + 12, ry + 6, wifi_nets[i].ssid, C_INK_S);
         char sig[24]; int sn = 0;
-        const char *s1 = "Signal ";
+        const char *s1 = tr("Signal ");
         for (int k = 0; s1[k]; k++) sig[sn++] = s1[k];
         sig[sn++] = (char)('0' + wifi_nets[i].signal); sig[sn++] = '/'; sig[sn++] = '4';
         sig[sn] = '\0';
@@ -1839,7 +1844,7 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
         const char *okp = tr("connecte_a___");
         if (strncmp(wifi_status, bad, strlen(bad)) == 0) col = gfx_rgb(0xC4, 0x2B, 0x1C);
         else if (strncmp(wifi_status, okp, strlen(okp)) == 0) col = gfx_rgb(0x10, 0x7C, 0x10);
-        gfx_text_ui(x, y + 538, wifi_status, col);
+        gfx_text_ui(x, y + 538, tr(wifi_status), col);
     } else {
         gfx_text_ui(x, y + 538, tr("choisissez_un_reseau_puis_saisissez_son_mot_de_passe_"), C_MUTED_S);
     }
@@ -1852,7 +1857,7 @@ static const char *const display_res_lbl[4] = { "800 x 600", "1024 x 768", "1280
 static void page_display(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, tr("display"), "Resolution, densite et echelle du texte");
+    heading(x, y, tr("display"), tr("Resolution, densite et echelle du texte"));
 
     char rbuf[24]; int rp = 0;
     int rw = gfx_width();
@@ -1868,13 +1873,13 @@ static void page_display(int x, int y, int w, int h, int mx, int my)
     rbuf[rp] = '\0';
 
     card(x, y + 64, w, 110);
-    row(x + 22, y + 88, w - 44, "Resolution fournie par le systeme", rbuf);
-    row(x + 22, y + 118, w - 44, "Densite active",
-        setting_size ? "Grande" : "Normale");
+    row(x + 22, y + 88, w - 44, tr("Resolution fournie par le systeme"), rbuf);
+    row(x + 22, y + 118, w - 44, tr("Densite active"),
+        setting_size ? tr("Grande") : tr("Normale"));
 
-    gfx_text_ui_bold(x, y + 204, "Densite de l'interface", C_INK_S);
+    gfx_text_ui_bold(x, y + 204, tr("Densite de l'interface"), C_INK_S);
     gfx_text_ui(x, y + 228,
-                "Le changement s'applique tout de suite au bureau", C_MUTED_S);
+                tr("Le changement s'applique tout de suite au bureau"), C_MUTED_S);
     static const char *const dlabels[2] = { "Normale", "Grande" };
     for (int i = 0; i < 2; i++) {
         int bx = x + i * 150, by = y + 256;
@@ -1882,17 +1887,17 @@ static void page_display(int x, int y, int w, int h, int mx, int my)
         uint32_t fg = (i == setting_size) ? C_WHITE_S : C_INK_S;
         gfx_round_rect(bx, by, 136, 32, 4, bg);
         if (i != setting_size) gfx_round_rect(bx, by, 136, 32, 4, C_BORDER_S);
-        gfx_text_ui(bx + (136 - gfx_text_ui_width(dlabels[i])) / 2, by + 9,
-                    dlabels[i], fg);
+        gfx_text_ui(bx + (136 - gfx_text_ui_width(tr(dlabels[i]))) / 2, by + 9,
+                    tr(dlabels[i]), fg);
     }
     gfx_text_ui(x, y + 304,
-                setting_size ? "Densite active : Grande" : "Densite active : Normale",
+                setting_size ? tr("Densite active : Grande") : tr("Densite active : Normale"),
                 C_MUTED_S);
 
     /* Proposed resolutions, selected one kept in /settings.ini. */
     gfx_fill(x, y + 332, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 348, "Resolutions proposees", C_INK_S);
-    gfx_text_ui(x, y + 372, "Choisissez la resolution logique du bureau", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 348, tr("Resolutions proposees"), C_INK_S);
+    gfx_text_ui(x, y + 372, tr("Choisissez la resolution logique du bureau"), C_MUTED_S);
     for (int i = 0; i < 4; i++) {
         int bx = x + (i % 2) * 248, by = y + 396 + (i / 2) * 44;
         uint32_t bg = (i == setting_res) ? C_ACCENT_S : C_CARD_S;
@@ -1905,8 +1910,8 @@ static void page_display(int x, int y, int w, int h, int mx, int my)
 
     /* Text scale, really applied through gfx_set_text_scale(). */
     gfx_fill(x, y + 482, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 496, "Echelle du texte", C_INK_S);
-    gfx_text_ui(x, y + 520, "Echelle appliquee au texte de l'interface", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 496, tr("Echelle du texte"), C_INK_S);
+    gfx_text_ui(x, y + 520, tr("Echelle appliquee au texte de l'interface"), C_MUTED_S);
     static const char *const slabels[3] = { "100 %", "125 %", "150 %" };
     for (int i = 0; i < 3; i++) {
         int bx = x + i * 150, by = y + 544;
@@ -1931,14 +1936,14 @@ static void notif_switch_draw(int bx, int by, int on, int mxx, int myy)
 static void page_notifications(int x, int y, int w, int h, int mx, int my)
 {
     (void)h;
-    heading(x, y, "Notifications", "Alertes des applications et Ne pas deranger");
+    heading(x, y, tr("Notifications"), tr("Alertes des applications et Ne pas deranger"));
 
     card(x, y + 64, w, 70);
-    gfx_text_ui_bold(x + 16, y + 78, "Ne pas deranger", C_INK_S);
+    gfx_text_ui_bold(x + 16, y + 78, tr("Ne pas deranger"), C_INK_S);
     {
         int st = setting_dnd_start, en = setting_dnd_end;
         char range[24]; int n = 0;
-        const char *pre = "Plage : ";
+        const char *pre = tr("Plage : ");
         while (*pre && n < 20) range[n++] = *pre++;
         range[n++] = (char)('0' + st / 10);
         range[n++] = (char)('0' + st % 10);
@@ -1946,7 +1951,7 @@ static void page_notifications(int x, int y, int w, int h, int mx, int my)
         range[n++] = (char)('0' + en / 10);
         range[n++] = (char)('0' + en % 10);
         range[n++] = 'h';
-        const char *suf = setting_dnd_on ? " (actif)" : " (inactif)";
+        const char *suf = setting_dnd_on ? tr(" (actif)") : tr(" (inactif)");
         for (int i = 0; suf[i] && n < 23; i++) range[n++] = suf[i];
         range[n] = '\0';
         gfx_text_ui(x + 16, y + 104, range, C_MUTED_S);
@@ -1954,11 +1959,11 @@ static void page_notifications(int x, int y, int w, int h, int mx, int my)
     notif_switch_draw(x + w - 138, y + 82, setting_dnd_on, mx, my);
 
     card(x, y + 148, w, 316);
-    gfx_text_ui_bold(x + 16, y + 160, "Applications", C_INK_S);
+    gfx_text_ui_bold(x + 16, y + 160, tr("Applications"), C_INK_S);
     for (int i = 0; i < 5; i++) {
         int ry = y + 184 + i * 58;
-        gfx_text_ui_bold(x + 16, ry + 12, notif_app_labels[i], C_INK_S);
-        gfx_text_ui(x + 16, ry + 30, setting_notif_app[i] ? "Notifications autorisees" : "Notifications bloquees",
+        gfx_text_ui_bold(x + 16, ry + 12, tr(notif_app_labels[i]), C_INK_S);
+        gfx_text_ui(x + 16, ry + 30, setting_notif_app[i] ? tr("Notifications autorisees") : tr("Notifications bloquees"),
                     C_MUTED_S);
         notif_switch_draw(x + w - 138, ry + 9, setting_notif_app[i], mx, my);
     }
@@ -1969,10 +1974,10 @@ static void page_power(int x, int y, int w, int h, int mx, int my)
     (void)h; (void)mx; (void)my;
     static const int popts[5] = { 1, 5, 10, 30, 0 };
     static const char *const plbl[5] = { "1 min", "5 min", "10 min", "30 min", "Jamais" };
-    heading(x, y, "Alimentation", "Extinction de l'ecran et mise en veille");
+    heading(x, y, tr("Alimentation"), tr("Extinction de l'ecran et mise en veille"));
 
-    gfx_text_ui_bold(x, y + 64, "Extinction de l'ecran", C_INK_S);
-    gfx_text_ui(x, y + 88, "Delai d'inactivite avant extinction de l'ecran", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 64, tr("Extinction de l'ecran"), C_INK_S);
+    gfx_text_ui(x, y + 88, tr("Delai d'inactivite avant extinction de l'ecran"), C_MUTED_S);
     for (int i = 0; i < 5; i++) {
         int bx = x + i * 104, by = y + 112;
         int sel = (setting_screen_off == popts[i]);
@@ -1980,12 +1985,12 @@ static void page_power(int x, int y, int w, int h, int mx, int my)
         uint32_t fg = sel ? C_WHITE_S : C_INK_S;
         gfx_round_rect(bx, by, 96, 32, 4, bg);
         if (!sel) gfx_round_rect(bx, by, 96, 32, 4, C_BORDER_S);
-        gfx_text_ui(bx + (96 - gfx_text_ui_width(plbl[i])) / 2, by + 9, plbl[i], fg);
+        gfx_text_ui(bx + (96 - gfx_text_ui_width(tr(plbl[i]))) / 2, by + 9, tr(plbl[i]), fg);
     }
 
     gfx_fill(x, y + 174, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 194, "Mise en veille", C_INK_S);
-    gfx_text_ui(x, y + 218, "Delai d'inactivite avant mise en veille de l'ordinateur", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 194, tr("Mise en veille"), C_INK_S);
+    gfx_text_ui(x, y + 218, tr("Delai d'inactivite avant mise en veille de l'ordinateur"), C_MUTED_S);
     for (int i = 0; i < 5; i++) {
         int bx = x + i * 104, by = y + 242;
         int sel = (setting_sleep == popts[i]);
@@ -1993,13 +1998,13 @@ static void page_power(int x, int y, int w, int h, int mx, int my)
         uint32_t fg = sel ? C_WHITE_S : C_INK_S;
         gfx_round_rect(bx, by, 96, 32, 4, bg);
         if (!sel) gfx_round_rect(bx, by, 96, 32, 4, C_BORDER_S);
-        gfx_text_ui(bx + (96 - gfx_text_ui_width(plbl[i])) / 2, by + 9, plbl[i], fg);
+        gfx_text_ui(bx + (96 - gfx_text_ui_width(tr(plbl[i]))) / 2, by + 9, tr(plbl[i]), fg);
     }
 
     char info[128]; int n = 0;
-    const char *pre = "Valeurs enregistrees : ecran ";
+    const char *pre = tr("Valeurs enregistrees : ecran ");
     while (*pre && n < 90) info[n++] = *pre++;
-    const char *sv = setting_screen_off == 0 ? "Jamais" : NULL;
+    const char *sv = setting_screen_off == 0 ? tr("Jamais") : NULL;
     char snum[16]; int sl = 0;
     if (sv == NULL) {
         int v = setting_screen_off;
@@ -2011,9 +2016,9 @@ static void page_power(int x, int y, int w, int h, int mx, int my)
         sv = snum;
     }
     while (*sv && n < 100) info[n++] = *sv++;
-    const char *mid = ", veille ";
+    const char *mid = tr(", veille ");
     while (*mid && n < 105) info[n++] = *mid++;
-    const char *lv = setting_sleep == 0 ? "Jamais" : NULL;
+    const char *lv = setting_sleep == 0 ? tr("Jamais") : NULL;
     char lnum[16]; int ll = 0;
     if (lv == NULL) {
         int v = setting_sleep;
@@ -2133,14 +2138,14 @@ int settings_dst_auto(void) { return setting_dst_auto; }
 static void page_datetime(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, "Date et heure", "Heure et date manuelles, fuseau horaire et heure d'ete automatique");
+    heading(x, y, tr("Date et heure"), tr("Heure et date manuelles, fuseau horaire et heure d'ete automatique"));
     int hh, mm, d, mo, yy;
     dt_current_values(&hh, &mm, &d, &mo, &yy);
     char curT[16], curD[16];
     dt_format(hh, mm, d, mo, yy, curT, curD);
 
-    gfx_text_ui_bold(x, y + 58, "Heure (HH:MM)", C_INK_S);
-    gfx_text_ui_bold(x + 166, y + 58, "Date (JJ/MM/AAAA)", C_INK_S);
+    gfx_text_ui_bold(x, y + 58, tr("Heure (HH:MM)"), C_INK_S);
+    gfx_text_ui_bold(x + 166, y + 58, tr("Date (JJ/MM/AAAA)"), C_INK_S);
     gfx_round_rect(x, y + 82, 150, 34, 4, C_FIELD_S);
     gfx_round_rect(x, y + 82, 150, 34, 4, dt_focus == 1 ? C_ACCENT_S : C_BORDER_S);
     if (dt_focus == 1) {
@@ -2158,17 +2163,17 @@ static void page_datetime(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(x + 176, y + 91, b, C_INK_S);
     } else gfx_text_ui(x + 176, y + 91, curD, C_INK_S);
     gfx_round_rect(x + 360, y + 82, 140, 34, 4, C_ACCENT_S);
-    gfx_text_ui(x + 360 + (140 - gfx_text_ui_width("Appliquer")) / 2, y + 91, "Appliquer", C_WHITE_S);
+    gfx_text_ui(x + 360 + (140 - gfx_text_ui_width(tr("Appliquer"))) / 2, y + 91, tr("Appliquer"), C_WHITE_S);
 
     static const char *const qlabels[4] = { "-1 h", "+1 h", "-1 j", "+1 j" };
     for (int i = 0; i < 4; i++) {
         int qx = x + i * 86, qy = y + 128;
         gfx_round_rect(qx, qy, 80, 28, 4, C_CARD_S);
         gfx_round_rect(qx, qy, 80, 28, 4, C_BORDER_S);
-        gfx_text_ui(qx + (80 - gfx_text_ui_width(qlabels[i])) / 2, qy + 7, qlabels[i], C_INK_S);
+        gfx_text_ui(qx + (80 - gfx_text_ui_width(tr(qlabels[i]))) / 2, qy + 7, tr(qlabels[i]), C_INK_S);
     }
     char pv[80]; int pn = 0;
-    const char *pre = "Apercu : ";
+    const char *pre = tr("Apercu : ");
     for (int i = 0; pre[i]; i++) pv[pn++] = pre[i];
     for (int i = 0; curD[i] && pn < 60; i++) pv[pn++] = curD[i];
     pv[pn++] = ' ';
@@ -2177,7 +2182,7 @@ static void page_datetime(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x, y + 170, pv, C_MUTED_S);
 
     gfx_fill(x, y + 198, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 208, "Fuseau horaire", C_INK_S);
+    gfx_text_ui_bold(x, y + 208, tr("Fuseau horaire"), C_INK_S);
     for (int i = 0; i < TZ_COUNT; i++) {
         int bx = x + (i % 2) * 268;
         int by = y + 232 + (i / 2) * 32;
@@ -2188,13 +2193,13 @@ static void page_datetime(int x, int y, int w, int h, int mx, int my)
     }
 
     gfx_fill(x, y + 376, w, 1, C_BORDER_S);
-    gfx_text_ui_bold(x, y + 386, "Heure d'ete automatique", C_INK_S);
+    gfx_text_ui_bold(x, y + 386, tr("Heure d'ete automatique"), C_INK_S);
     int on = setting_dst_auto;
     gfx_round_rect(x, y + 410, 300, 34, 4, on ? C_ACCENT_S : C_CARD_S);
     if (!on) gfx_round_rect(x, y + 410, 300, 34, 4, C_BORDER_S);
-    gfx_text_ui(x + 12, y + 419, on ? "Heure d'ete automatique : Oui" : "Heure d'ete automatique : Non",
+    gfx_text_ui(x + 12, y + 419, on ? tr("Heure d'ete automatique : Oui") : tr("Heure d'ete automatique : Non"),
                 on ? C_WHITE_S : C_INK_S);
-    gfx_text_ui(x, y + 452, "La date, l'heure et le fuseau s'appliquent tout de suite et restent dans /settings.ini.",
+    gfx_text_ui(x, y + 452, tr("La date, l'heure et le fuseau s'appliquent tout de suite et restent dans /settings.ini."),
                 C_MUTED_S);
 }
 
@@ -2316,7 +2321,7 @@ static void settings_log_about(void)
 static void page_about(int x, int y, int w, int h)
 {
     (void)h;
-    heading(x, y, "A propos", "Informations sur WindClone");
+    heading(x, y, tr("A propos"), tr("Informations sur WindClone"));
     uint64_t total = pmm_total_frames();
     uint64_t freem = pmm_free_frames();
     uint64_t totmb = (total * 4096) / (1024 * 1024);
@@ -2328,6 +2333,20 @@ static void page_about(int x, int y, int w, int h)
     static char ahtml[1024], acss[2048];
     int hn = wc_html_read_file("/System/ui/about.html", ahtml, (int)sizeof ahtml);
     int cn = wc_html_read_file("/etc/theme.css", acss, (int)sizeof acss);
+    static const char about_en[] =
+        "<div class=\"card\" style=\"padding: 14px; border-color: #dcdcdc\">\n"
+        "<h2>About</h2>\n"
+        "<p>WindClone - desktop computer</p>\n"
+        "<p class=\"muted\">User: {{user}}</p>\n"
+        "<p class=\"muted\">Version: {{version}}</p>\n"
+        "<p class=\"muted\">Built on: {{date}}</p>\n"
+        "<p class=\"muted\">Memory: {{used}} MiB used of {{total}} MiB</p>\n"
+        "</div>\n";
+    if (hn > 0 && i18n_lang == 1) {
+        hn = (int)sizeof about_en - 1;
+        for (int i = 0; i < hn; i++) ahtml[i] = about_en[i];
+        ahtml[hn] = '\0';
+    }
     if (hn > 0) {
         const char *names[5] = { "user", "version", "date", "used", "total" };
         const char *vals[5] = { setting_name[0] ? setting_name : "user",
@@ -2335,18 +2354,18 @@ static void page_about(int x, int y, int w, int h)
         wc_html_draw(ahtml, hn, acss, cn, x, y + 64, w, names, vals, 5);
     } else {
         card(x, y + 64, w, 160);
-        row(x + 22, y + 84, w - 44, "Nom de l'utilisateur", setting_name);
-        row(x + 22, y + 108, w - 44, "Numero de version", wc_version());
+        row(x + 22, y + 84, w - 44, tr("Nom de l'utilisateur"), setting_name);
+        row(x + 22, y + 108, w - 44, tr("Numero de version"), wc_version());
     }
     gfx_round_rect(x, y + 380, 180, 30, 4, C_ACCENT_S);
-    gfx_text_ui(x + (180 - gfx_text_ui_width("Rechercher des mises a jour")) / 2, y + 388,
-                "Rechercher des mises a jour", C_WHITE_S);
+    gfx_text_ui(x + (180 - gfx_text_ui_width(tr("Rechercher des mises a jour"))) / 2, y + 388,
+                tr("Rechercher des mises a jour"), C_WHITE_S);
 }
 
 static void page_default_apps(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, tr("applications_par_defaut"), "Programme qui ouvre chaque type de fichier");
+    heading(x, y, tr("applications_par_defaut"), tr("Programme qui ouvre chaque type de fichier"));
     static const char *const ext_lbl[3] = { ".txt", ".png", ".mp4" };
     static const char *const type_lbl[3] = { "Document texte", "Image", "Video" };
     static const char *const opts[3][2] = {
@@ -2359,7 +2378,7 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
         int ry = y + 82 + k * 104;
         card(x, ry, w, 88);
         gfx_text_ui_bold(x + 20, ry + 14, ext_lbl[k], C_INK_S);
-        gfx_text_ui(x + 86, ry + 14, type_lbl[k], C_MUTED_S);
+        gfx_text_ui(x + 86, ry + 14, tr(type_lbl[k]), C_MUTED_S);
         for (int i = 0; i < 2; i++) {
             int bx = x + 20 + i * 194, by = ry + 42;
             int sel = vals[k] == i;
@@ -2378,7 +2397,7 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
     };
     int vals2[6] = { setting_app_md, setting_app_csv, setting_app_jpg,
                      setting_app_bmp, setting_app_pdf, setting_app_zip };
-    gfx_text_ui_bold(x, y + 392, "Autres extensions", C_INK_S);
+    gfx_text_ui_bold(x, y + 392, tr("Autres extensions"), C_INK_S);
     int cardw = (w - 8) / 2;
     for (int e = 0; e < 6; e++) {
         int col = e % 2, row = e / 2;
@@ -2395,7 +2414,7 @@ static void page_default_apps(int x, int y, int w, int h, int mx, int my)
                         opt2[e][i], sel ? C_WHITE_S : C_INK_S);
         }
     }
-    gfx_text_ui(x, y + 572, "Le choix est conserve apres redemarrage et s'applique a l'ouverture des fichiers.",
+    gfx_text_ui(x, y + 572, tr("Le choix est conserve apres redemarrage et s'applique a l'ouverture des fichiers."),
                 C_MUTED_S);
 }
 
@@ -2459,7 +2478,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui_bold(x + 15 + (38 - gfx_text_ui_bold_width(ini)) / 2, y + 49, ini, C_ACCENT_S);
     }
     gfx_text_ui_ellipsis(x + 62, y + 43, settings_display_name(), SIDE_W - 108, C_INK_S);
-    gfx_text_ui(x + 62, y + 63, setting_account_type ? "Standard" : "Administrateur", C_MUTED_S);
+    gfx_text_ui(x + 62, y + 63, setting_account_type ? tr("Standard") : tr("Administrateur"), C_MUTED_S);
 
     rail_row(x, y + 82, WC_ICON_DRIVE, tr("stockage"), page == 15,
              mx >= x + 8 && mx < x + SIDE_W - 8 && my >= y + 82 && my < y + 118);
@@ -2481,10 +2500,10 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
             gfx_text_ui(tx, sy + 6, search_buf, C_INK_S);
             if (search_focus) gfx_fill(tx + gfx_text_ui_width(search_buf), sy + 5, 1, 15, C_INK_S);
         } else if (search_focus) {
-            gfx_text_ui(tx, sy + 6, "Rechercher un paramètre", C_MUTED_S);
+            gfx_text_ui(tx, sy + 6, tr("Rechercher un paramètre"), C_MUTED_S);
             gfx_fill(tx, sy + 5, 1, 15, C_INK_S);
         } else {
-            gfx_text_ui_ellipsis(tx, sy + 6, "Rechercher un paramètre", sx + sw - 6 - tx, C_MUTED_S);
+            gfx_text_ui_ellipsis(tx, sy + 6, tr("Rechercher un paramètre"), sx + sw - 6 - tx, C_MUTED_S);
         }
         if (search_focus && search_len > 0) {
             int ids[SEARCH_MAX]; int tot = 0;
@@ -2495,7 +2514,7 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
             gfx_round_rect(px, py, pw, phh, 8, C_CARD_S);
             gfx_frame(px, py, pw, phh, C_BORDER_S);
             if (n == 0) {
-                gfx_text_ui(px + 12, py + 12, "Aucun résultat", C_MUTED_S);
+                gfx_text_ui(px + 12, py + 12, tr("Aucun résultat"), C_MUTED_S);
             } else {
                 for (int i = 0; i < n; i++) {
                     int ry = py + 4 + i * 32;
@@ -2507,11 +2526,11 @@ static void draw_rail(int x, int y, int w, int h, int mx, int my)
                     gfx_blit_argb(wc_icon_pixels(ic, 16), 16, px + 8, ry + 7);
                     char lbl[48];
                     search_label(id, lbl, (int)sizeof lbl);
-                    gfx_text_ui_ellipsis(px + 32, ry + 8, lbl, pw - 40, C_INK_S);
+                    gfx_text_ui_ellipsis(px + 32, ry + 8, tr(lbl), pw - 40, C_INK_S);
                 }
                 if (tot > n) {
                     char more[48]; int mn = 0;
-                    const char *p = "Autres résultats : ";
+                    const char *p = tr("Autres résultats : ");
                     while (p[mn]) { more[mn] = p[mn]; mn++; }
                     int v = tot - n, ti = 0; char tmp[12];
                     if (v == 0) tmp[ti++] = '0';
@@ -3583,7 +3602,7 @@ void settings_load(void)
         settings_wifi_reconnect_boot();
     else {
         wifi_connected = -1;
-        wifi_status_set(setting_airplane ? "Mode avion" : "Desactive");
+        wifi_status_set(setting_airplane ? tr("Mode avion") : tr("Desactive"));
         serial_write(setting_airplane ? "wifi: radio off (mode avion)\n" : "wifi: radio off\n");
     }
     serial_write("settings: quickset wifi=");
@@ -3648,14 +3667,14 @@ static void settings_net_test(void)
     serial_write(dns);
     serial_write("\n");
     if (!net_resolved() || !net_start_fetch("/", "net/test")) {
-        const char *s = "Echec de la connexion";
+        const char *s = tr("Echec de la connexion");
         int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
         net_test_status[i] = '\0';
         serial_write("settings: network test failed\n");
         return;
     }
     net_test_active = 1;
-    const char *s = "Test en cours...";
+    const char *s = tr("Test en cours...");
     int i = 0; while (s[i] && i < 39) { net_test_status[i] = s[i]; i++; }
     net_test_status[i] = '\0';
     serial_write("settings: network test started\n");
@@ -3666,7 +3685,7 @@ static void settings_add_submit(void)
     add_name[add_name_len] = '\0';
     add_pw[add_pw_len] = '\0';
     if (add_name_len == 0) {
-        const char *s = "Nom requis";
+        const char *s = tr("Nom requis");
         int i = 0; while (s[i] && i < 63) { add_status[i] = s[i]; i++; }
         add_status[i] = '\0';
         serial_write("settings: account add refused empty\n");
@@ -3674,7 +3693,7 @@ static void settings_add_submit(void)
     }
     int r = desktop_account_add(add_name, add_pw);
     if (r == 0) {
-        const char *s = "Compte ajoute";
+        const char *s = tr("Compte ajoute");
         int i = 0; while (s[i] && i < 63) { add_status[i] = s[i]; i++; }
         add_status[i] = '\0';
         serial_write("settings: account added ");
@@ -3684,7 +3703,7 @@ static void settings_add_submit(void)
         add_pw_len = 0; add_pw[0] = '\0';
         add_focus = 0;
     } else {
-        const char *s = r == -2 ? "Ce compte existe deja" : r == -3 ? "Compte refuse" : "Erreur";
+        const char *s = r == -2 ? tr("Ce compte existe deja") : r == -3 ? tr("Compte refuse") : tr("Erreur");
         int i = 0; while (s[i] && i < 63) { add_status[i] = s[i]; i++; }
         add_status[i] = '\0';
         serial_write("settings: account add refused ");
@@ -3698,19 +3717,19 @@ static void settings_pw_submit(void)
     pw_old[pw_len[0]] = '\0'; pw_new[pw_len[1]] = '\0'; pw_confirm[pw_len[2]] = '\0';
     const char *msg = NULL;
     if (pw_len[1] == 0) {
-        msg = "Nouveau mot de passe requis";
+        msg = tr("Nouveau mot de passe requis");
         serial_write("account: password refused empty\n");
     } else if (strcmp(pw_new, pw_confirm) != 0) {
-        msg = "Les mots de passe ne correspondent pas";
+        msg = tr("Les mots de passe ne correspondent pas");
         serial_write("account: password refused mismatch\n");
     } else {
         int r = desktop_account_change_password(pw_old, pw_new);
         if (r == -1) {
-            msg = "Ancien mot de passe incorrect";
+            msg = tr("Ancien mot de passe incorrect");
         } else if (r == 0) {
-            msg = "Mot de passe change";
+            msg = tr("Mot de passe change");
         } else {
-            msg = r == -2 ? "Nouveau mot de passe requis" : "Mot de passe refuse";
+            msg = r == -2 ? tr("Nouveau mot de passe requis") : tr("Mot de passe refuse");
         }
     }
     pw_len[0] = pw_len[1] = pw_len[2] = 0;
@@ -3727,10 +3746,10 @@ static void settings_pin_submit(void)
     int r = desktop_account_set_pin(pin_buf);
     const char *msg;
     if (r == 0) {
-        msg = "PIN defini";
+        msg = tr("PIN defini");
         serial_write("settings: pin status PIN defini\n");
     } else {
-        msg = "PIN refuse : 4 chiffres requis";
+        msg = tr("PIN refuse : 4 chiffres requis");
         serial_write("account: pin refused\n");
         serial_write("settings: pin status PIN refuse : 4 chiffres requis\n");
     }
@@ -4079,9 +4098,9 @@ int settings_key(int ch)
 static void page_access(int x, int y, int w, int h, int mx, int my)
 {
     (void)w; (void)h; (void)mx; (void)my;
-    heading(x, y, tr("accessibilite"), "Taille du texte et contraste eleve");
-    gfx_text_ui_bold(x, y + 64, "Taille du texte", C_INK_S);
-    gfx_text_ui(x, y + 88, "Menus et titres de fenetres : 100 %, 125 % ou 150 %", C_MUTED_S);
+    heading(x, y, tr("accessibilite"), tr("Taille du texte et contraste eleve"));
+    gfx_text_ui_bold(x, y + 64, tr("Taille du texte"), C_INK_S);
+    gfx_text_ui(x, y + 88, tr("Menus et titres de fenetres : 100 %, 125 % ou 150 %"), C_MUTED_S);
     static const char *const labels[3] = { "100 %", "125 %", "150 %" };
     for (int i = 0; i < 3; i++) {
         int bx = x + i * 124, by = y + 112;
@@ -4096,8 +4115,8 @@ static void page_access(int x, int y, int w, int h, int mx, int my)
         gfx_text_ui(bx + (110 - gfx_text_ui_width(labels[i])) / 2, by + 9,
                     labels[i], fg);
     }
-    gfx_text_ui_bold(x, y + 170, "Contraste eleve", C_INK_S);
-    gfx_text_ui(x, y + 194, "Fonds sombres, texte blanc et jaune, bordures nettes", C_MUTED_S);
+    gfx_text_ui_bold(x, y + 170, tr("Contraste eleve"), C_INK_S);
+    gfx_text_ui(x, y + 194, tr("Fonds sombres, texte blanc et jaune, bordures nettes"), C_MUTED_S);
     int by = y + 222;
     int on = setting_contrast;
     gfx_round_rect(x, by, 260, 36, 4, on ? C_ACCENT_S : C_CARD_S);
@@ -4105,10 +4124,10 @@ static void page_access(int x, int y, int w, int h, int mx, int my)
         gfx_round_rect(x, by, 260, 36, 4, C_BORDER_S);
         gfx_round_rect(x + 1, by + 1, 258, 34, 3, C_CARD_S);
     }
-    gfx_text_ui(x + 14, by + 10, on ? "Contraste eleve : active" : "Contraste eleve : desactive",
+    gfx_text_ui(x + 14, by + 10, on ? tr("Contraste eleve : active") : tr("Contraste eleve : desactive"),
                 on ? C_WHITE_S : C_INK_S);
     char info[64]; int n = 0;
-    const char *pre = "Taille appliquee : ";
+    const char *pre = tr("Taille appliquee : ");
     while (*pre && n < 50) info[n++] = *pre++;
     const char *val = labels[setting_text_scale];
     while (*val && n < 60) info[n++] = *val++;
@@ -4119,10 +4138,10 @@ static void page_access(int x, int y, int w, int h, int mx, int my)
 static void page_privacy(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, "Confidentialité", "Cookies, suivi et données du navigateur");
+    heading(x, y, tr("Confidentialité"), tr("Cookies, suivi et données du navigateur"));
     int n = http_cookie_count();
     char cnt[64]; int cn = 0;
-    const char *pre = "Cookies enregistres : ";
+    const char *pre = tr("Cookies enregistres : ");
     while (*pre && cn < 50) cnt[cn++] = *pre++;
     char num[12]; int ni = 0;
     int v = n;
@@ -4132,18 +4151,18 @@ static void page_privacy(int x, int y, int w, int h, int mx, int my)
     cnt[cn] = '\0';
     card(x, y + 64, w, 74);
     gfx_text_ui_bold(x + 18, y + 78, cnt, C_INK_S);
-    gfx_text_ui(x + 18, y + 102, "Cookies persistants dans /Users/<utilisateur>/cookies.txt", C_MUTED_S);
+    gfx_text_ui(x + 18, y + 102, tr("Cookies persistants dans /Users/<utilisateur>/cookies.txt"), C_MUTED_S);
 
     /* Real privacy switch: blocking cookies stops Set-Cookie storage and
      * removes the Cookie request header immediately, and persists through
      * /privacy_cookies_off across reboots. */
     card(x, y + 150, w, 52);
-    mt_toggle(x + 12, y + 163, w - 24, "Enregistrer les cookies",
-              setting_cookies ? "Autorise" : "Bloque", setting_cookies);
+    mt_toggle(x + 12, y + 163, w - 24, tr("Enregistrer les cookies"),
+              setting_cookies ? tr("Autorise") : tr("Bloque"), setting_cookies);
 
     card(x, y + 220, w, 240);
     if (n == 0) {
-        gfx_text_ui(x + 18, y + 242, "Aucun cookie enregistre.", C_MUTED_S);
+        gfx_text_ui(x + 18, y + 242, tr("Aucun cookie enregistre."), C_MUTED_S);
     } else {
         for (int i = 0; i < n && i < 9; i++) {
             char name[40], domain[72], value[100];
@@ -4158,12 +4177,12 @@ static void page_privacy(int x, int y, int w, int h, int mx, int my)
             gfx_text_ui_ellipsis(x + 18, ry, line, w - 210, C_INK_S);
             gfx_text_ui_ellipsis(x + w - 180, ry, domain, 162, C_MUTED_S);
         }
-        if (n > 9) gfx_text_ui(x + 18, y + 438, "... et d'autres cookies", C_MUTED_S);
+        if (n > 9) gfx_text_ui(x + 18, y + 438, tr("... et d'autres cookies"), C_MUTED_S);
     }
     gfx_round_rect(x, y + 480, 200, 32, 4, C_ACCENT_S);
-    gfx_text_ui(x + (200 - gfx_text_ui_width("Effacer les cookies")) / 2, y + 489,
-                "Effacer les cookies", C_WHITE_S);
-    if (privacy_status[0]) gfx_text_ui(x + 216, y + 489, privacy_status, C_MUTED_S);
+    gfx_text_ui(x + (200 - gfx_text_ui_width(tr("Effacer les cookies"))) / 2, y + 489,
+                tr("Effacer les cookies"), C_WHITE_S);
+    if (privacy_status[0]) gfx_text_ui(x + 216, y + 489, tr(privacy_status), C_MUTED_S);
 }
 
 static int sec_prefix_user(const char *name)
@@ -4223,7 +4242,7 @@ static void security_scan(void)
         sec_last[n++] = (char)('0' + mm % 10);
         sec_last[n] = '\0';
     } else {
-        set_copy(sec_last, "date inconnue", (int)sizeof sec_last);
+        set_copy(sec_last, tr("date inconnue"), (int)sizeof sec_last);
     }
     sec_files = files;
     settings_save();
@@ -4260,7 +4279,7 @@ static void upd_stamp_now(char *out, int cap)
         }
         out[n] = '\0';
     } else {
-        set_copy(out, "date inconnue", cap);
+        set_copy(out, tr("date inconnue"), cap);
     }
 }
 
@@ -4492,7 +4511,7 @@ static void upd_stage_result(int sha_checked, const char *pver)
     upd_available = 0;
     char msg[160];
     int ml = 0;
-    const char *pre = "Mise à jour téléchargée et vérifiée — prête pour redémarrage ";
+    const char *pre = tr("Mise à jour téléchargée et vérifiée - prête pour redémarrage ");
     for (int i = 0; pre[i] && ml < (int)sizeof msg - 2; i++) msg[ml++] = pre[i];
     for (int i = 0; pver[i] && ml < (int)sizeof msg - 1; i++) msg[ml++] = pver[i];
     msg[ml] = '\0';
@@ -4721,8 +4740,8 @@ static void settings_update_poll(void)
                 if (net_start_fetch(upd_ver_url, "net/updver"))
                     return;
             }
-            settings_update_fail(github ? "reponse API releases illisible"
-                                        : "fichier de version illisible", code);
+            settings_update_fail(github ? tr("reponse API releases illisible")
+                                        : tr("fichier de version illisible"), code);
             return;
         }
         serial_write("settings: update channel=");
@@ -4826,7 +4845,7 @@ static void settings_update_start(void)
     serial_write(url);
     serial_write("\n");
     if (!net_start_fetch(url, "net/updver")) {
-        settings_update_fail("reseau non pret", 0);
+        settings_update_fail(tr("reseau non pret"), 0);
         return;
     }
     upd_pending = 1;
@@ -4837,6 +4856,56 @@ void settings_tick(void)
 {
     settings_update_poll();
     settings_update_download_poll();
+}
+
+static const char *upd_result_show(void)
+{
+    static char buf[160];
+    const char *s = upd_result[0] ? upd_result : tr("Aucune vérification effectuée");
+    {
+        const char *av = "Mise à jour disponible : ";
+        int al = 0; while (av[al]) al++;
+        int k = 0; while (k < al && s[k] == av[k]) k++;
+        if (k == al && strcmp(s + al, wc_version()) == 0)
+            return tr("À jour");
+    }
+    static const char *const prefixes[] = {
+        "Réseau indisponible : vérification impossible",
+        "Impossible d'enregistrer la mise à jour",
+        "Mise à jour téléchargée et vérifiée - prête pour redémarrage ",
+        "Mise à jour déjà prête : redémarrer pour mettre à jour",
+        "Vérifiez d'abord les mises à jour",
+        "Téléchargement de la mise à jour...",
+        "Réseau indisponible : téléchargement impossible",
+        "Paquet de mise à jour introuvable",
+        "Échec de vérification : empreinte incorrecte",
+        "Paquet de mise à jour invalide",
+        "Paquet incohérent : version différente",
+        "Paquet déjà installé (aucune mise à jour)",
+        "Mise à jour disponible : ",
+        "À jour",
+        "Version en ligne plus ancienne : ",
+        "Vérification en cours...",
+        "fichier de version illisible",
+        "reponse API releases illisible",
+        "reseau non pret",
+    };
+    for (int i = 0; i < (int)(sizeof prefixes / sizeof prefixes[0]); i++) {
+        int l = 0;
+        while (prefixes[i][l]) l++;
+        int k = 0;
+        while (k < l && s[k] == prefixes[i][k]) k++;
+        if (k == l) {
+            const char *t = tr(prefixes[i]);
+            int n = 0;
+            while (t[n] && n < 158) { buf[n] = t[n]; n++; }
+            const char *rest = s + l;
+            while (*rest && n < 158) buf[n++] = *rest++;
+            buf[n] = '\0';
+            return buf;
+        }
+    }
+    return tr(s);
 }
 
 static void page_update(int x, int y, int w, int h, int mx, int my)
@@ -4855,19 +4924,19 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
         serial_write(__TIME__);
         serial_write("\n");
     }
-    heading(x, y, "Mise à jour Windows", "Version installee et recherche de la derniere version en ligne");
+    heading(x, y, tr("Mise à jour Windows"), tr("Version installee et recherche de la derniere version en ligne"));
     card(x, y + 64, w, 176);
     gfx_blit_argb(wc_icon_pixels(WC_ICON_UPDATE, 48), 48, x + 22, y + 84);
     gfx_text_ui_bold(x + 86, y + 84, "WindClone", C_INK_S);
     char vline[80]; int vn = 0;
-    const char *vpre = "Version installee : ";
+    const char *vpre = tr("Version installee : ");
     for (int i = 0; vpre[i] && vn < 75; i++) vline[vn++] = vpre[i];
     const char *ver = wc_version();
     for (int i = 0; ver[i] && vn < 78; i++) vline[vn++] = ver[i];
     vline[vn] = '\0';
     gfx_text_ui(x + 86, y + 106, vline, C_INK_S);
     char bline[96]; int bn = 0;
-    const char *bpre = "Date de build : ";
+    const char *bpre = tr("Date de build : ");
     for (int i = 0; bpre[i] && bn < 60; i++) bline[bn++] = bpre[i];
     const char *bd = __DATE__ " " __TIME__;
     for (int i = 0; bd[i] && bn < 94; i++) bline[bn++] = bd[i];
@@ -4875,17 +4944,17 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     gfx_text_ui(x + 86, y + 128, bline, C_MUTED_S);
     char lastline[80];
     int ln = 0;
-    const char *pre = "Dernière vérification : ";
+    const char *pre = tr("Dernière vérification : ");
     for (int i = 0; pre[i]; i++) lastline[ln++] = pre[i];
-    const char *lv = upd_last[0] ? upd_last : "jamais";
+    const char *lv = tr(upd_last[0] ? upd_last : "jamais");
     for (int i = 0; lv[i] && ln < 78; i++) lastline[ln++] = lv[i];
     lastline[ln] = '\0';
     gfx_text_ui(x + 86, y + 150, lastline, C_MUTED_S);
-    gfx_text_ui_bold(x + 22, y + 194, "État :", C_INK_S);
-    gfx_text_ui_ellipsis(x + 90, y + 194, upd_result[0] ? upd_result : "Aucune vérification effectuée", w - 112,
+    gfx_text_ui_bold(x + 22, y + 194, tr("État :"), C_INK_S);
+    gfx_text_ui_ellipsis(x + 90, y + 194, upd_result_show(), w - 112,
                          upd_result[0] ? C_INK_S : C_MUTED_S);
     gfx_round_rect(x, y + 244, 270, 36, 5, C_ACCENT_S);
-    const char *btn = "Rechercher des mises à jour";
+    const char *btn = tr("Rechercher des mises à jour");
     gfx_text_ui(x + (270 - gfx_text_ui_width(btn)) / 2, y + 253, btn, C_WHITE_S);
     /* The package download is a real command of this page again: the
      * updater still verifies the header hash and the detached SHA-256, but
@@ -4893,46 +4962,46 @@ static void page_update(int x, int y, int w, int h, int mx, int my)
     int can_dl = (upd_available && !upd_staged) || upd_dl_pending;
     int dx = x + 282;
     gfx_round_rect(dx, y + 244, 300, 36, 5, can_dl ? C_ACCENT_S : C_BORDER_S);
-    const char *dl_label = upd_staged ? "Redémarrer pour mettre à jour" :
-                           upd_dl_pending ? "Téléchargement en cours..." :
-                           "Télécharger la mise à jour";
+    const char *dl_label = upd_staged ? tr("Redémarrer pour mettre à jour") :
+                           upd_dl_pending ? tr("Téléchargement en cours...") :
+                           tr("Télécharger la mise à jour");
     gfx_text_ui(dx + (300 - gfx_text_ui_width(dl_label)) / 2, y + 253,
                 dl_label, (can_dl || upd_staged) ? C_WHITE_S : C_MUTED_S);
-    gfx_text_ui(x, y + 300, "Vérifie la dernière version en ligne (GitHub ou serveur configuré).", C_MUTED_S);
-    gfx_text_ui(x, y + 324, upd_staged ? "La mise à jour vérifiée s'installe au redémarrage." :
-                                          "Téléchargez la mise à jour, puis redémarrez pour l'installer.", C_MUTED_S);
+    gfx_text_ui(x, y + 300, tr("Vérifie la dernière version en ligne (GitHub ou serveur configuré)."), C_MUTED_S);
+    gfx_text_ui(x, y + 324, upd_staged ? tr("La mise à jour vérifiée s'installe au redémarrage.") :
+                                          tr("Téléchargez la mise à jour, puis redémarrez pour l'installer."), C_MUTED_S);
 }
 
 static void page_security(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
-    heading(x, y, "Securite", "Protection et analyse rapide des dossiers utilisateur");
+    heading(x, y, tr("Securite"), tr("Protection et analyse rapide des dossiers utilisateur"));
     card(x, y + 64, w, 96);
-    gfx_text_ui_bold(x + 18, y + 80, "Protection : Active", C_INK_S);
-    gfx_text_ui(x + 18, y + 108, "Bouclier navigateur et surveillance des fichiers actifs.", C_MUTED_S);
+    gfx_text_ui_bold(x + 18, y + 80, tr("Protection : Active"), C_INK_S);
+    gfx_text_ui(x + 18, y + 108, tr("Bouclier navigateur et surveillance des fichiers actifs."), C_MUTED_S);
     card(x, y + 176, w, 112);
-    gfx_text_ui_bold(x + 18, y + 192, "Derniere analyse", C_INK_S);
+    gfx_text_ui_bold(x + 18, y + 192, tr("Derniere analyse"), C_INK_S);
     char last[64]; int ln = 0;
-    const char *pre = sec_last[0] ? sec_last : "Aucune analyse";
+    const char *pre = sec_last[0] ? tr(sec_last) : tr("Aucune analyse");
     for (int i = 0; pre[i] && ln < 60; i++) last[ln++] = pre[i];
     last[ln] = '\0';
     gfx_text_ui(x + 18, y + 216, last, C_INK_S);
     char cnt[64]; int cn = 0;
-    const char *c1 = "Fichiers verifies : ";
+    const char *c1 = tr("Fichiers verifies : ");
     for (int i = 0; c1[i]; i++) cnt[cn++] = c1[i];
     char num[16]; int ni = 0;
     int v = sec_files;
     if (v == 0) num[ni++] = '0';
     else { char rv[16]; int ri = 0; while (v > 0) { rv[ri++] = (char)('0' + v % 10); v /= 10; } while (ri > 0) num[ni++] = rv[--ri]; }
     for (int i = 0; i < ni; i++) cnt[cn++] = num[i];
-    const char *c2 = "  Menaces : 0";
+    const char *c2 = tr("  Menaces : 0");
     for (int i = 0; c2[i]; i++) cnt[cn++] = c2[i];
     cnt[cn] = '\0';
     gfx_text_ui(x + 18, y + 242, cnt, C_MUTED_S);
-    gfx_text_ui(x + 18, y + 264, sec_last[0] ? "Analyse precedente conservee apres redemarrage." : "Lancez une analyse rapide pour verifier les fichiers.", C_MUTED_S);
+    gfx_text_ui(x + 18, y + 264, sec_last[0] ? tr("Analyse precedente conservee apres redemarrage.") : tr("Lancez une analyse rapide pour verifier les fichiers."), C_MUTED_S);
     gfx_round_rect(x, y + 316, 250, 36, 5, C_ACCENT_S);
-    gfx_text_ui(x + (250 - gfx_text_ui_width("Analyse rapide")) / 2, y + 325, "Analyse rapide", C_WHITE_S);
-    gfx_text_ui(x + 270, y + 325, "Dossiers : Bureau, Documents, Images...", C_MUTED_S);
+    gfx_text_ui(x + (250 - gfx_text_ui_width(tr("Analyse rapide"))) / 2, y + 325, tr("Analyse rapide"), C_WHITE_S);
+    gfx_text_ui(x + 270, y + 325, tr("Dossiers : Bureau, Documents, Images..."), C_MUTED_S);
 }
 
 void settings_draw(int x, int y, int w, int h)
@@ -4971,14 +5040,14 @@ void settings_draw(int x, int y, int w, int h)
         gfx_blend_rect(cx, y + 24, cw, h - 24, gfx_rgb(0, 0, 0), 90);
         gfx_round_rect(mx0, my0, mw, mh, 8, C_CARD_S);
         gfx_round_rect(mx0, my0, mw, mh, 8, C_BORDER_S);
-        gfx_text_ui_bold(mx0 + 20, my0 + 18, "Desinstaller cette application ?", C_INK_S);
+        gfx_text_ui_bold(mx0 + 20, my0 + 18, tr("Desinstaller cette application ?"), C_INK_S);
         gfx_text_ui_ellipsis(mx0 + 20, my0 + 48, uninstall_name, mw - 40, C_INK_S);
-        gfx_text_ui(mx0 + 20, my0 + 70, "L'application sera retiree du menu Demarrer.", C_MUTED_S);
+        gfx_text_ui(mx0 + 20, my0 + 70, tr("L'application sera retiree du menu Demarrer."), C_MUTED_S);
         int by = my0 + mh - 48;
         int hov = mx >= mx0 + 24 && mx < mx0 + 24 + 130 && my >= by && my < by + 30;
         gfx_round_rect(mx0 + 24, by, 130, 30, 5, hov ? C_HOVER_S : C_CARD_S);
         gfx_round_rect(mx0 + 24, by, 130, 30, 5, C_BORDER_S);
-        const char *cl = "Annuler";
+        const char *cl = tr("Annuler");
         gfx_text_ui(mx0 + 24 + (130 - gfx_text_ui_width(cl)) / 2, by + 8, cl, C_INK_S);
         int bx2 = mx0 + mw - 24 - 150;
         int hov2 = mx >= bx2 && mx < bx2 + 150 && my >= by && my < by + 30;
@@ -5420,7 +5489,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             http_cookie_clear_all();
             serial_write("settings: cookies cleared\n");
             klog("settings: cookies cleared");
-            const char *st = "Cookies effaces";
+            const char *st = tr("Cookies effaces");
             int i = 0; while (st[i] && i < 47) { privacy_status[i] = st[i]; i++; }
             privacy_status[i] = '\0';
             return 1;
@@ -5893,7 +5962,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
                 wifi_edit = 0;
                 wifi_pw_len = 0;
                 wifi_pw[0] = '\0';
-                wifi_status_set("Selectionne : ");
+                wifi_status_set(tr("Selectionne : "));
                 int l = 0; while (wifi_status[l]) l++;
                 set_copy(wifi_status + l, wifi_nets[i].ssid, (int)sizeof wifi_status - l);
                 serial_write("settings: wifi select "); serial_write(wifi_nets[i].ssid); serial_write("\n");
@@ -5935,7 +6004,7 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
             pin_focus = 0;
             int had = desktop_account_has_pin();
             desktop_account_clear_pin();
-            const char *msg = had ? "PIN supprime" : "Aucun PIN";
+            const char *msg = had ? tr("PIN supprime") : tr("Aucun PIN");
             int n = 0; while (msg[n] && n < 63) { pin_status[n] = msg[n]; n++; }
             pin_status[n] = '\0';
             serial_write("settings: pin status ");
@@ -6385,7 +6454,7 @@ void settings_set_airplane(int on)
         setting_wifi_on = 0;
         setting_bt_on = 0;
         wifi_connected = -1;
-        wifi_status_set("Mode avion");
+        wifi_status_set(tr("Mode avion"));
         net_set_enabled(0);
         serial_write("wifi: radio off\n");
         serial_write("settings: reseau desactive\n");
@@ -6398,7 +6467,7 @@ void settings_set_airplane(int on)
         serial_write("settings: reseau actif\n");
         serial_write("wifi: radio on\n");
         settings_wifi_reconnect_boot();
-        if (wifi_connected < 0) wifi_status_set("Desactive");
+        if (wifi_connected < 0) wifi_status_set(tr("Desactive"));
     }
     settings_save();
     serial_write("settings: saved\n");

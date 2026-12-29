@@ -30,6 +30,7 @@ def make_payload(version, extra):
     files = {
         "version": (version + "\n").encode(),
         "etc/motd": ("WindClone %s\nMise a jour appliquee au demarrage.\n" % version).encode(),
+        "windows/windclone-update.txt": ("WindClone %s\nUpdate package copied to the system disk at boot.\n" % version).encode(),
         "docs/mise-a-jour.txt": ("WindClone %s - paquet de mise a jour.\n" % version).encode(),
     }
     for item in extra or []:

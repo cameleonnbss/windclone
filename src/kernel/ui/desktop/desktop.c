@@ -4073,7 +4073,7 @@ static void draw_window(const struct window *w, int front)
             } else {
                 int avail = w->w - 3 * BTN_W - 92;
                 if (avail < 90) avail = 90;
-                int tw = gfx_text_ui_width(w->title) + 54;
+                int tw = gfx_text_ui_width(tr(w->title)) + 54;
                 if (tw > avail) tw = avail;
                 gfx_round_top(w->x + 8, w->y + 3, tw, TITLE_H - 3, 7,
                               gfx_rgb(0x2D, 0x2D, 0x2D));
@@ -4081,7 +4081,7 @@ static void draw_window(const struct window *w, int front)
                               gfx_rgb(0x60, 0xCD, 0xFF));
                 gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16), 16,
                               w->x + 12, cap_ty);
-                gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
+                gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, tr(w->title),
                                      tw - 20 - 30, C_WHITE);
             }
         } else {
@@ -4089,7 +4089,7 @@ static void draw_window(const struct window *w, int front)
                           w->x + 12, cap_ty);
             /* A long title stops before the first caption button: text under a
              * button is text nobody can read and a click nobody means. */
-            gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, w->title,
+            gfx_text_ui_ellipsis(w->x + 34, cap_ty + 1, tr(w->title),
                                  w->w - 34 - 3 * BTN_W - 10,
                                  front ? C_INK : C_MUTED);
         }
@@ -4333,12 +4333,12 @@ static void draw_switcher(int W, int H)
         if (sel) {
             gfx_fill(cx + 1, cy + SW_TH_H + 16, SW_CARD_W - 2,
                      SW_CARD_H - SW_TH_H - 17, C_ACCENT);
-            gfx_text_ui_ellipsis(cx + 8, cy + SW_TH_H + 25, w->title,
+            gfx_text_ui_ellipsis(cx + 8, cy + SW_TH_H + 25, tr(w->title),
                                  SW_CARD_W - 16, C_WHITE);
         } else {
             gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
                           16, cx + 8, cy + SW_TH_H + 23);
-            gfx_text_ui_ellipsis(cx + 28, cy + SW_TH_H + 25, w->title,
+            gfx_text_ui_ellipsis(cx + 28, cy + SW_TH_H + 25, tr(w->title),
                                  SW_CARD_W - 36, C_INK);
         }
     }
@@ -4789,7 +4789,7 @@ static void draw_taskview(int W, int H)
         gfx_round_rect(tx + 1, ty + 1, thumb_w - 2, thumb_h - 2, 7, C_BODY);
         /* Title bar */
         gfx_round_rect(tx + 1, ty + 1, thumb_w - 2, 24, 7, C_TASKBAR);
-        gfx_text_ui_ellipsis(tx + 8, ty + 6, w->title, thumb_w - 16, C_INK);
+        gfx_text_ui_ellipsis(tx + 8, ty + 6, tr(w->title), thumb_w - 16, C_INK);
         /* Icon */
         gfx_blit_argb(wc_icon_pixels(window_icon_for(w->title, w->kind), 16),
                       16, tx + 4, ty + 4);
@@ -4848,18 +4848,18 @@ static void draw_mixer(int W, int H)
     gfx_round_rect(x, y, MIXER_W, mh, 8, C_CHROME_EDGE);
     gfx_round_rect(x + 1, y + 1, MIXER_W - 2, mh - 2, 7, C_WHITE);
     gfx_blend_rect(x + 1, y + 1, MIXER_W - 2, mh - 2, gfx_rgb(0xFB, 0xFC, 0xFE), 230);
-    gfx_text_ui_bold(x + 14, y + 12, "Mélangeur de volume", C_INK);
-    gfx_text_ui(x + MIXER_W - 14 - gfx_text_ui_width("Par application"), y + 12,
-                "Par application", C_MUTED);
+    gfx_text_ui_bold(x + 14, y + 12, tr("Mélangeur de volume"), C_INK);
+    gfx_text_ui(x + MIXER_W - 14 - gfx_text_ui_width(tr("Par application")), y + 12,
+                tr("Par application"), C_MUTED);
     if (n == 0) {
-        gfx_text_ui(x + 14, y + 48, "Aucune application ouverte", C_MUTED);
+        gfx_text_ui(x + 14, y + 48, tr("Aucune application ouverte"), C_MUTED);
         return;
     }
     for (int k = 0; k < n; k++) {
         int id = ids[k];
         const char *title = wins[id].title ? wins[id].title : "Application";
         int ry = y + 40 + k * MIXER_ROW;
-        gfx_text_ui_ellipsis(x + 14, ry, title, MIXER_W - 80, C_INK);
+        gfx_text_ui_ellipsis(x + 14, ry, tr(title), MIXER_W - 80, C_INK);
         int mbx = x + MIXER_W - 52, mby = ry - 3;
         int mhot = mx >= mbx && mx < mbx + 28 && my >= mby && my < mby + 22;
         if (mhot) gfx_round_rect(mbx, mby, 28, 22, 4, C_HOVER);
@@ -17316,7 +17316,7 @@ void desktop_frame(void)
             if (!xhot) gfx_frame(xb, yb, 24, 24, C_CHROME_EDGE);
             gfx_text_ui(xb + 8, yb + 5, "x", xhot ? C_WHITE : C_INK);
         }
-        gfx_text_ui_ellipsis(cx + 10, cy + 166, tb_tip_title,
+        gfx_text_ui_ellipsis(cx + 10, cy + 166, tr(tb_tip_title),
                              TB_CARD_W - 42 - (tb_tip_count > 1 ? 28 : 0), C_INK);
         if (tb_tip_count > 1) {
             char nb[8]; nb[0] = '('; nb[1] = (char)('0' + (tb_tip_count > 9 ? 9 : tb_tip_count)); nb[2] = ')'; nb[3] = '\0';
@@ -17425,7 +17425,7 @@ void desktop_frame(void)
         gfx_round_rect(x + 1, y + 1, TB_CTX_W - 2, mh - 2, 7, C_BODY);
         const char *title = tb_ctx_app[0] ? tb_app_title(tb_ctx_app)
                           : (tb_ctx_id >= 0 && tb_ctx_id < WIN_TOTAL) ? wins[tb_ctx_id].title : "";
-        gfx_text_ui_ellipsis(x + 10, y + 7, title, TB_CTX_W - 20, C_INK);
+        gfx_text_ui_ellipsis(x + 10, y + 7, tr(title), TB_CTX_W - 20, C_INK);
         gfx_fill(x + 6, y + TB_CTX_HDR - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
         int ryy = y + TB_CTX_HDR + 2;
         if (tb_ctx_count > 1) {
@@ -17435,7 +17435,7 @@ void desktop_frame(void)
                 if (hot) gfx_round_rect(x + 4, ry, TB_CTX_W - 8, TB_CTX_ROW, 4, C_HOVER);
                 int mid = tb_ctx_ids[k];
                 const char *mt = (mid >= 0 && mid < WIN_TOTAL) ? wins[mid].title : "";
-                gfx_text_ui_ellipsis(x + 18, ry + 6, mt, TB_CTX_W - 28, C_INK);
+                gfx_text_ui_ellipsis(x + 18, ry + 6, tr(mt), TB_CTX_W - 28, C_INK);
             }
             ryy += tb_ctx_count * TB_CTX_ROW;
             gfx_fill(x + 6, ryy - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);

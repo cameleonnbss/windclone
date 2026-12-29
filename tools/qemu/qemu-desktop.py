@@ -31597,8 +31597,8 @@ def run_lang_en_scenario(iso, shot=None):
     webdir = tempfile.mkdtemp(prefix="wcweb-langen-")
     cur_ver = wc_version()
     nxt_ver = wc_next_version(cur_ver)
-    with open(os.path.join(webdir, "version.txt"), "w") as fh:
-        fh.write(nxt_ver + "\n")
+    subprocess.run([sys.executable, os.path.join(HERE, "..", "build", "mkupdate.py"),
+                    "--version", nxt_ver, "--outdir", webdir], check=True)
     web = subprocess.Popen(
         [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18083", webdir],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -31759,8 +31759,9 @@ def run_lang_en_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"calc: closed", 20)
         _settings_wait_after(log, mark, r"wm: window closed", 20)
 
-        # 6) Windows Update: simulated update available notification, then the
-        # toast action opens Settings on the update page.
+        # 6) Windows Update: real update check against the served repository,
+        # update available notification, then the toast action opens Settings
+        # on the update page.
         _ui_open_settings_page(mon, log, 13, "mise_a_jour")
         ver_re, nxt_re = _wc_release_versions()
         _settings_wait(log, r"settings: update page installed=" + ver_re +
@@ -31854,10 +31855,105 @@ def run_lang_en_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: explorer cut docs/LangClip/source(?: - Copie)?\.txt", 20)
         time.sleep(0.4)
         _shot_png(mon, "/tmp/wc-lang-en-explorateur.png")
-        if shot:
-            mon.shot(shot)
+
+        # 9) Real Windows Update install: download the served package, stage
+        # it, request reboot, then boot the same disk again: update_boot
+        # copies the archive files into the store, writes the journal and the
+        # runtime version changes to the new one.
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        _settings_wait(log, r"settings: update page installed=" + ver_re +
+                       r" build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 374)   # Check for updates
+        _settings_wait_after(log, mark, r"settings: update online ok installed=" + ver_re +
+                             r" remote=" + nxt_re + r" available=1", 40)
+        _settings_wait_after(log, mark, r"settings: update last=\d{4}-\d{2}-\d{2} \d\d:\d\d result=Mise à jour disponible : " + nxt_re, 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(808, 374)   # Download the update
+        _settings_wait_after(log, mark, r"settings: update download start http://10\.0\.2\.2:18083/update\.wcup", 20)
+        _settings_wait_after(log, mark, r"settings: update checksum fetch http://10\.0\.2\.2:18083/update\.wcup\.sha256", 30)
+        _settings_wait_after(log, mark, r"settings: update download ok version=" + nxt_re +
+                             r" verified=1 sha256=ok source=checksum-file staged=1 path=/update/staged\.pkg", 60)
+        _settings_wait_after(log, mark, r"settings: update staged for reboot", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-lang-en-maj-prete.png")
+        mark = _log_size(log)
+        try:
+            mon.click(808, 374)   # Restart to update
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        _settings_wait_after(log, mark, r"settings: update apply requested", 20)
+        _settings_wait_after(log, mark, r"settings: update reboot requested", 20)
+        _settings_wait_after(log, mark, r"power: reboot requested", 20)
+        _settings_wait_after(log, mark, r"power: syncing open files", 20)
+        try:
+            proc.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            raise SystemExit("lang-en: restart-to-update button did not reset the machine")
     finally:
         _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, mon2p, qmp2p = ("/tmp/wc-lang-en-2.log", "/tmp/wc-lang-en-2-mon", "/tmp/wc-lang-en-2-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, mon2p, qmp2p)
+    try:
+        _settings_wait(log2, r"update: verified sha256 ok version=" + nxt_re, 60)
+        _settings_wait(log2, r"update: installed /windows/windclone-update\.txt", 30)
+        _settings_wait(log2, r"update: installed /etc/motd", 30)
+        _settings_wait(log2, r"update: journal=/var/log/update\.log bytes=\d+", 30)
+        _settings_wait(log2, r"update: applied version=" + nxt_re + r" reboot=done", 60)
+        _settings_wait(log2, r"version: runtime " + nxt_re, 30)
+        time.sleep(0.4)
+        _wc_clean_desktop(mon2, W2, H2)
+        _ui_open_settings_page(mon2, log2, 13, "mise_a_jour")
+        _settings_wait(log2, r"settings: update page installed=" + nxt_re +
+                       r" build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-lang-en-maj-installee.png")
+        mark = _log_size(log2)
+        mon2.qmp.chord("alt-f4")
+        _settings_wait_after(log2, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        _ui_open_settings_page(mon2, log2, 5, "about")
+        _settings_wait(log2, r"settings: about name=WindClone version=" + nxt_re, 30)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-lang-en-apropos.png")
+        mark = _log_size(log2)
+        mon2.qmp.chord("alt-f4")
+        _settings_wait_after(log2, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # Explorer views of the installed payload and the update journal.
+        mark = _log_size(log2)
+        mon2.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log2, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        mark = _log_size(log2)
+        mon2.key("ctrl-l")
+        _settings_wait_after(log2, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon2.type_text("C:/windows")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: explorer address windows", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer rows 1", 15)
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-lang-en-explorateur-windows.png")
+        mark = _log_size(log2)
+        mon2.key("ctrl-l")
+        _settings_wait_after(log2, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon2.type_text("C:/var/log")
+        mon2.key("ret")
+        _settings_wait_after(log2, mark, r"wm: explorer address var/log", 20)
+        _settings_wait_after(log2, mark, r"wm: explorer rows [12]", 15)
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-lang-en-journal.png")
+        if shot:
+            mon2.shot(shot)
+    finally:
+        _wc_close(proc2, mon2)
         try:
             web.terminate()
             web.wait(timeout=5)
@@ -31867,8 +31963,7 @@ def run_lang_en_scenario(iso, shot=None):
             except Exception:
                 pass
         shutil.rmtree(webdir, ignore_errors=True)
-    print("    ok: lang-en -> bureau et menu en anglais, verrouillage QWERTY sans FRA, presse-papiers + undo/redo Bloc-notes/Explorateur, notifications Bloc-notes, Calculatrice (action toast) et Mise a jour Windows (%s -> %s)" % (cur_ver, nxt_ver))
-
+    print("    ok: lang-en -> bureau et menu en anglais, verrouillage QWERTY sans FRA, presse-papiers + undo/redo Bloc-notes/Explorateur, notifications Bloc-notes, Calculatrice (action toast) et Mise a jour Windows reelle installee (%s -> %s, journal /var/log/update.log)" % (cur_ver, nxt_ver))
 
 def run_w11desktop_scenario(iso, shot=None):
     """Desktop shell in English: localized Start labels, English app search,
