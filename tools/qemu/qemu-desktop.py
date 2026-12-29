@@ -2956,7 +2956,7 @@ def scenario_actions(sc, mon, W, H):
         wait_serial(r"wm: context menu desktop")
         _desk_menu_click(mon, W // 2, 24, 3, 1)   # Nouveau > Document texte
         wait_serial(r"desk: file created")
-        wait_serial(r"wm: notewin opened /Bureau/Nouveau document texte\.txt")
+        wait_serial(r"wm: notewin opened /Bureau/(?:Nouveau document texte|New text document)\.txt")
         mon.key("alt-f4")                         # close the fresh Notepad over the desktop
         wait_serial(r"wm: window closed")
         time.sleep(0.4)
@@ -17946,7 +17946,7 @@ def run_notifpage_scenario(iso, shot=None):
         # Muted app: opening Notepad logs app muted and is not saved.
         mark = _log_size(log1)
         _ui_run_open(mon, log1, "notepad", r"wm: note opened via shell", 30)
-        _settings_wait_after(log1, mark, r"notif: app muted Bloc-notes", 20)
+        _settings_wait_after(log1, mark, r"notif: app muted (?:Bloc-notes|Notepad)", 20)
         seg = open(log1, errors="replace").read()[mark:]
         if "notif: saved" in seg:
             raise SystemExit("notifpage: muted app notification was saved")
@@ -17955,7 +17955,7 @@ def run_notifpage_scenario(iso, shot=None):
         # Do Not Disturb is on and the boot clock is inside 22-7: Calc is held.
         mark = _log_size(log1)
         _ui_run_open(mon, log1, "calc", r"calc: ready", 25)
-        _settings_wait_after(log1, mark, r"notif: quiet held Calculatrice", 20)
+        _settings_wait_after(log1, mark, r"notif: quiet held (?:Calculatrice|Calculator)", 20)
         seg = open(log1, errors="replace").read()[mark:]
         if "notif: saved" in seg:
             raise SystemExit("notifpage: notification was saved during DND")
@@ -26070,18 +26070,18 @@ def run_ctxkey11_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: desktop menu affichage trier-par actualiser nouveau nouveau-dossier coller parametres-affichage personnaliser", 20)
         mark = _log_size(log)
         mon.key("down")
-        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        _settings_wait_after(log, mark, r"wm: context key row 0 (?:Affichage|View)", 20)
         mark = _log_size(log)
         mon.key("down")
-        _settings_wait_after(log, mark, r"wm: context key row 1 Trier par", 20)
+        _settings_wait_after(log, mark, r"wm: context key row 1 (?:Trier par|Sort by)", 20)
         mark = _log_size(log)
         mon.key("down")
-        _settings_wait_after(log, mark, r"wm: context key row 2 Actualiser", 20)
+        _settings_wait_after(log, mark, r"wm: context key row 2 (?:Actualiser|Refresh)", 20)
         time.sleep(0.3)
         mon.shot("/tmp/wc-menu-clavier.png")
         mark = _log_size(log)
         mon.key("ret")
-        _settings_wait_after(log, mark, r"wm: context key activate row 2 Actualiser", 20)
+        _settings_wait_after(log, mark, r"wm: context key activate row 2 (?:Actualiser|Refresh)", 20)
         _settings_wait_after(log, mark, r"wm: desktop refreshed", 20)
         # Sous-menu Affichage : droite ouvre, bas selectionne, Entree applique.
         mark = _log_size(log)
@@ -26089,7 +26089,7 @@ def run_ctxkey11_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
         mark = _log_size(log)
         mon.key("down")
-        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        _settings_wait_after(log, mark, r"wm: context key row 0 (?:Affichage|View)", 20)
         mark = _log_size(log)
         mon.key("right")
         _settings_wait_after(log, mark, r"wm: context key submenu affichage", 20)
@@ -26108,7 +26108,7 @@ def run_ctxkey11_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: context menu desktop", 30)
         mark = _log_size(log)
         mon.key("down")
-        _settings_wait_after(log, mark, r"wm: context key row 0 Affichage", 20)
+        _settings_wait_after(log, mark, r"wm: context key row 0 (?:Affichage|View)", 20)
         mon.key("right")
         _settings_wait_after(log, mark, r"wm: context key submenu affichage", 20)
         mark = _log_size(log)
@@ -27089,7 +27089,7 @@ def run_ctx85_scenario(iso, shot=None):
         _settings_wait_after(log, mark, r"wm: desktop new folder", 20)
         mon.type_text("Dossier85")
         mon.key("ret")
-        _settings_wait_after(log, mark, r"wm: desktop rename /Bureau/Nouveau dossier -> /Bureau/Dossier85", 20)
+        _settings_wait_after(log, mark, r"wm: desktop rename /Bureau/(?:Nouveau dossier|New folder) -> /Bureau/Dossier85", 20)
         time.sleep(0.4)
         _shot_png(mon, "/tmp/wc-ctx85-bureau-dossier.png")
         # 3. Menu d'une icone de bureau (le dossier Dossier85).
@@ -31513,6 +31513,287 @@ def run_camera684_scenario(iso, shot=None):
     print("    ok: camera684 -> Aucune camera detectee affiche, repli image de test et photo BMP toujours fonctionnels")
 
 
+def run_lang_en_scenario(iso, shot=None):
+    """Lot fin de l'anglais et notifications : libelles du bureau et menu
+    contextuel en anglais, verrouillage QWERTY sans bascule FRA, presse-papiers
+    et annuler/retablir dans le Bloc-notes et l'Explorateur, notifications
+    Calculatrice (action du toast) et Mise a jour Windows."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-langen-")
+    cur_ver = wc_version()
+    nxt_ver = wc_next_version(cur_ver)
+    with open(os.path.join(webdir, "version.txt"), "w") as fh:
+        fh.write(nxt_ver + "\n")
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18083", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("lang-en")
+    log, monp, qmpp = ("/tmp/wc-lang-en.log", "/tmp/wc-lang-en-mon", "/tmp/wc-lang-en-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        # Prepare the update URL and Explorer clipboard folder while the
+        # boot terminal is still open.
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18083/version.txt > /update.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "md /docs/LangClip\n")
+        _settings_wait_after(log, mark, r"shell: md docs/LangClip", 30)
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo alpha > /docs/LangClip/source.txt\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        time.sleep(0.3)
+        _wc_clean_desktop(mon, W, H)
+
+        # 1) Switch the interface to English from Settings > Time & language.
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        _settings_wait(log, r"settings: time_language state time24=\d+ lang=(fr|en) tz=\d+ firstday=\w+", 20)
+        mark = _log_size(log)
+        mon.click(539, 291)
+        _settings_wait_after(log, mark, r"settings: language en", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-lang-en-bureau.png")
+
+        # 2) Desktop context menu in English: keyboard rows, Refresh and
+        # New folder with the English default name.
+        mark = _log_size(log)
+        mon.right_click(512, 24)
+        _settings_wait_after(log, mark, r"wm: context menu desktop", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 0 View", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 1 Sort by", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 2 Refresh", 20)
+        time.sleep(0.35)
+        _shot_png(mon, "/tmp/wc-lang-en-menu.png")
+        # Down to row 4 New folder -> real folder named "New folder".
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 3 New", 20)
+        mark = _log_size(log)
+        mon.key("down")
+        _settings_wait_after(log, mark, r"wm: context key row 4 New folder", 20)
+        mark = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: context key activate row 4 New folder", 20)
+        _settings_wait_after(log, mark, r"wm: desktop new folder", 20)
+        mon.type_text("LangFolder")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: desktop rename /Bureau/New folder -> /Bureau/LangFolder", 20)
+        time.sleep(0.4)
+
+        # 3) Lock screen: English interface -> QWERTY, and no AZERTY/FRA flip
+        # after Enter resumes the session.
+        mark = _log_size(log)
+        mon.qmp.chord("ctrl-alt-l")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Alt\+L", 20)
+        _settings_wait_after(log, mark, r"wm: hotkey ctrl-alt-l", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen layout qwerty", 20)
+        _settings_wait_after(log, mark, r"wm: locked", 20)
+        _settings_wait_after(log, mark, r"wm: lock screen ready wall=\d+ notifs=\d+", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-lang-en-verrouillage.png")
+        mark2 = _log_size(log)
+        mon.key("ret")
+        _settings_wait_after(log, mark2, r"wm: lock screen enter", 20)
+        _settings_wait_after(log, mark2, r"wm: unlocked", 20)
+        _settings_wait_after(log, mark2, r"wm: login session layout=qwerty", 20)
+        seg = open(log, encoding="utf-8", errors="replace").read()[mark:]
+        if "azerty" in seg.lower():
+            raise SystemExit("lang-en: AZERTY flip after lock/unlock: %r" % seg[-300:])
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-lang-en-barre.png")
+
+        # 4) Notepad: Ctrl+A/C/X/V, then Ctrl+Z / Ctrl+Y, close with unsaved
+        # changes -> Notepad notification with target and toast action.
+        _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 30)
+        mark = _log_size(log)
+        mon.type_text("hello")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+A", 20)
+        _settings_wait_after(log, mark, r"notewin: selected all 5", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 20)
+        _settings_wait_after(log, mark, r"notewin: copied 5", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
+        _settings_wait_after(log, mark, r"notewin: cut 5", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+V", 20)
+        _settings_wait_after(log, mark, r"notewin: pasted 5", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-z")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Z", 20)
+        _settings_wait_after(log, mark, r"notewin: undo", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-y")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Y", 20)
+        _settings_wait_after(log, mark, r"notewin: redo", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"notewin: selected all 5", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-lang-en-bloc-notes.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _settings_wait_after(log, mark, r"notif: saved \d+", 20)
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-lang-en-toast-bloc-notes.png")
+
+        # 5) Calculator full cycle: close with unsaved calculations, capture
+        # the toast, click its Open action -> Calculator reopens.
+        _ui_run_open(mon, log, "calc", r"calc: ready", 25)
+        mark = _log_size(log)
+        mon.type_text("12+30=")
+        _settings_wait_after(log, mark, r"calc: 12 \+ 30 = 42", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"calc: closed", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _settings_wait_after(log, mark, r"notif: saved \d+", 20)
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-lang-en-toast-calculatrice.png")
+        mark = _log_size(log)
+        mon.click(W - 45, H - 76)                  # toast Open action button
+        _settings_wait_after(log, mark, r"wm: toast action Calculator", 20)
+        _settings_wait_after(log, mark, r"calc: ready", 20)
+        _settings_wait_after(log, mark, r"wm: notification opened app", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-lang-en-calculatrice-ouverte.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"calc: closed", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+
+        # 6) Windows Update: simulated update available notification, then the
+        # toast action opens Settings on the update page.
+        _ui_open_settings_page(mon, log, 13, "mise_a_jour")
+        ver_re, nxt_re = _wc_release_versions()
+        _settings_wait(log, r"settings: update page installed=" + ver_re +
+                       r" build=[A-Z][a-z]{2} [ 0-9][0-9] [0-9]{4} \d\d:\d\d:\d\d", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.click(480, 374)
+        _settings_wait_after(log, mark, r"settings: update online ok installed=" + ver_re +
+                             r" remote=" + nxt_re + r" available=1", 40)
+        _settings_wait_after(log, mark, r"notif: saved \d+", 20)
+        time.sleep(0.2)
+        _shot_png(mon, "/tmp/wc-lang-en-toast-maj.png")
+        mark = _log_size(log)
+        mon.click(W - 45, H - 76)                  # toast Open action button
+        _settings_wait_after(log, mark, r"wm: toast action Windows Update", 20)
+        _settings_wait_after(log, mark, r"wm: notification opened update", 20)
+        _settings_wait_after(log, mark, r"wm: settings page 13", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-lang-en-maj.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+
+        # 7) Notification centre holds the three English notifications; clear
+        # all empties it.
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: opened", 20)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-lang-en-notifications.png")
+        saved = re.findall(r"notif: saved (\d+)", open(log, encoding="utf-8", errors="replace").read())
+        n_notif = int(saved[-1]) if saved else 1
+        if n_notif < 5:
+            raise SystemExit("lang-en: expected 5 notifications, got %d" % n_notif)
+        px = W - 300 - 8
+        py = H - TASKBAR_H - (n_notif * 40 + 72) - 8
+        mark = _log_size(log)
+        mon.click(px + 300 - 110 + 44, py + (n_notif * 40 + 72) - 28 + 11)
+        _settings_wait_after(log, mark, r"notif: cleared", 20)
+        _settings_wait_after(log, mark, r"wm: notifications cleared", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-lang-en-notifications-vide.png")
+        mark = _log_size(log)
+        mon.click(*tray_pos("bell", W, H))
+        _settings_wait_after(log, mark, r"notif: closed", 20)
+        time.sleep(0.3)
+
+        # 8) Explorer clipboard and undo/redo: Ctrl+C/V/Z/Y, Ctrl+A, Ctrl+X.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        _settings_wait_after(log, mark, r"wm: explorer tab DOCS", 20)
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.key("ctrl-l")
+        _settings_wait_after(log, mark, r"wm: explorer address edit ctrl-l", 15)
+        mon.type_text("C:/Users/user/Documents/LangClip")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"wm: explorer address docs/LangClip", 20)
+        _settings_wait_after(log, mark, r"wm: explorer rows 1", 15)
+        time.sleep(0.4)
+        mon.click(400, 245)
+        _settings_wait(log, r"wm: explorer select source\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-c")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+C", 20)
+        _settings_wait_after(log, mark, r"wm: explorer copy docs/LangClip/source\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-v")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+V", 20)
+        _settings_wait_after(log, mark, r"wm: explorer paste docs/LangClip/source\.txt -> docs/LangClip/source - Copie\.txt", 20)
+        _settings_wait_after(log, mark, r"wm: file history copy count=1", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-z")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Z", 20)
+        _settings_wait_after(log, mark, r"wm: file undo copy docs/LangClip/source\.txt -> docs/LangClip/source - Copie\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-y")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+Y", 20)
+        _settings_wait_after(log, mark, r"wm: file redo copy docs/LangClip/source\.txt -> docs/LangClip/source - Copie\.txt", 20)
+        mark = _log_size(log)
+        mon.key("ctrl-a")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+A", 20)
+        _settings_wait_after(log, mark, r"wm: explorer select all", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.key("ctrl-x")
+        _settings_wait_after(log, mark, r"wm: shortcut Ctrl\+X", 20)
+        _settings_wait_after(log, mark, r"wm: explorer cut docs/LangClip/source(?: - Copie)?\.txt", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-lang-en-explorateur.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: lang-en -> bureau et menu en anglais, verrouillage QWERTY sans FRA, presse-papiers + undo/redo Bloc-notes/Explorateur, notifications Bloc-notes, Calculatrice (action toast) et Mise a jour Windows (%s -> %s)" % (cur_ver, nxt_ver))
+
+
 def run_w11desktop_scenario(iso, shot=None):
     """Desktop shell in English: localized Start labels, English app search,
     sorted All apps, notification centre with real close-with-changes
@@ -32085,6 +32366,10 @@ def main():
 
     if sc == "w11desktop":
         run_w11desktop_scenario(iso, shot)
+        return
+
+    if sc == "lang-en":
+        run_lang_en_scenario(iso, shot)
         return
 
     if sc == "iconpersist":

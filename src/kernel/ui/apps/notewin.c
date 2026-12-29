@@ -1792,7 +1792,7 @@ void notewin_close(void){
     note_state_save();
     active=0; dlg=DLG_NONE; sel_anchor=-1; tab_close_pending=0;
     if (changed)
-        desktop_notify(tr("app_note"), still_dirty ? tr("note_unsaved_notif") : tr("note_saved_notif"), -1);
+        desktop_notify_note_closed(still_dirty);
 }
 int notewin_request_close(void){
     if(!active) return 0;

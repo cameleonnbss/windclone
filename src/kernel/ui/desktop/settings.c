@@ -4503,6 +4503,7 @@ static void upd_stage_result(int sha_checked, const char *pver)
     serial_write(sha_checked ? " source=checksum-file" : " source=package-header");
     serial_write(" staged=1 path=/update/staged.pkg\n");
     serial_write("settings: update staged for reboot\n");
+    desktop_notify_update(pver, 1);
     desktop_request_paint();
 }
 
@@ -4746,6 +4747,7 @@ static void settings_update_poll(void)
             serial_write(" available=1 source=");
             serial_write(upd_source[0] ? upd_source : "server");
             serial_write("\n");
+            desktop_notify_update(remote, 0);
         } else if (cmp == 0) {
             set_copy(upd_result, "À jour", (int)sizeof upd_result);
             upd_available = 0;
