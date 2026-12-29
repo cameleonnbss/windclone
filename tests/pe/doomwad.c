@@ -1291,8 +1291,12 @@ static int load_level(const char *name)
 
 static void say_map_name(const char *s)
 {
-    for (int k = 0; k < 8 && s[k]; k++)
-        say(&s[k]);
+    char b[9];
+    int k = 0;
+    for (; k < 8 && s[k]; k++)
+        b[k] = s[k];
+    b[k] = '\0';
+    say(b);
 }
 
 /* The exit switch was used (or a walk-over exit line crossed): move to the
