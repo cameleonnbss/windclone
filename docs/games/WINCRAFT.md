@@ -1819,10 +1819,19 @@ l'icone de leur bloc.
   prioritaire ; la bande en cours est gardee a 25 % pres) : plus de
   redemarrage de la preparation en vol diagonal, les glissements sont
   rapides (`fast=1`).
-- **Resultat du harnais complet sur l'ISO 0.1.721** : 139 PASS, 1 FAIL.
-  Seul echec : le seau de lave ne verse pas de source dans son essai (les
-  192 clics du balayage ne trouvent aucune cellule : l'eau versee juste
-  avant, reprise deux fois, laisse un ecoulement autour de l'anneau du
-  spawn et un seau plein arrete son rayon sur toute cellule liquide). Tout
-  le reste passe, dont la pose en creatif, les glissements rapides, le flux
-  de couture et la recharge.
+- **Harnais : essai du seau de lave** : l'eau versee sur la cellule du
+  spawn, reprise deux fois, laisse un ecoulement dans les cases de tete
+  autour d'elle (une cellule qui coule ne seche jamais), et un seau plein
+  arrete son rayon sur toute cellule liquide : l'anneau du spawn devient
+  un puits clos ou la lave ne peut plus se verser. L'essai de la lave
+  part donc d'un coin sec du carre 3x3 du spawn (le carre plat et sec que
+  `tp_home` verifie), valide par `tp_safe` (aucune ligne de chute, d'eau,
+  de noyade, de feu ni de mort apres le `/tp`), et essaie les quatre coins
+  l'un apres l'autre ; l'essai de l'eau reste sur la cellule du spawn.
+- **Resultat du harnais complet sur l'ISO 0.1.721** (lance sur main
+  0.1.731 ; le code WinCraft n'a pas change depuis 0.1.721) : **144 PASS,
+  0 FAIL** (`WINCRAFT TEST OK`). Le seau d'eau et le seau de lave versent
+  leur source, la reprennent et la versent de nouveau ; la pose en
+  creatif, les glissements rapides, le flux de couture et la recharge
+  passent aussi. Limites connues inchangees : escalier en haut de
+  l'anneau du spawn, lave, un seau par case, pieds du lit.
