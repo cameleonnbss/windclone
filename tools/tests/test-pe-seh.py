@@ -1740,6 +1740,8 @@ def main():
                 return
             if state["armed"] != "pistol" and 20 - state["shells"] <= 2:
                 return
+            if state["armed"] == "pistol" and im[2] <= 150:
+                return                  # close imps: the shotgun loop handles them
             doom_shoot(None, "an imp in the way")
 
         def doom_run(wx, wy, what, stop=12.0, rounds=18):
@@ -1771,50 +1773,6 @@ def main():
                 return
             raise SystemExit("test-pe-seh: DoomWad did not pick up %s (pos %s)"
                              % (what, doom_pos()))
-
-        def doom_clean(since, rng=300.0, quiet_s=1.2):
-            # Kill the imps that come within rng of where the player stands,
-            # one target at a time: aimed pistol shots (bookkeeping in
-            # state["pistol"]), stop as soon as "kill imp score=" confirms the
-            # kill, never fire at nothing. If one gets within 80 (adjacent,
-            # movement blocked) step back toward the doorway first.
-            t_end = time.time() + 40.0
-            quiet = time.time()
-            while time.time() < t_end:
-                if time.time() - quiet > quiet_s:
-                    return
-                if re.search(r"pe-doom: dead score=", log_text()[mark:]):
-                    raise SystemExit("test-pe-seh: DoomWad player died in the armor room fight")
-                im = doom_imp(since)
-                if im is None or im[2] > rng:
-                    time.sleep(0.1)
-                    continue
-                if im[2] <= 80:
-                    doom_walk_to(636, 720, stop=10.0, what="back off toward the armor door",
-                                 max_rounds=2)
-                    im = doom_imp(since)
-                    if im is None or im[2] > rng:
-                        quiet = time.time()
-                        continue
-                kb = doom_kills()
-                for _k in range(3):
-                    if doom_kills() > kb:
-                        break
-                    im = doom_imp(since)
-                    if im is None or im[2] > rng:
-                        break
-                    doom_aim_at_imp()
-                    k = len(log_text())
-                    mon.qmp.button("left", True)
-                    state["pistol"] += 1
-                    require(r"pe-doom: fire ammo=%d\b" % (50 - ammo9 - state["pistol"]),
-                            start=k, timeout=10.0,
-                            what="clean shot at an imp of the armor room (d=%d, ammo %d -> %d)"
-                            % (im[2], 51 - ammo9 - state["pistol"], 50 - ammo9 - state["pistol"]))
-                    time.sleep(0.12)
-                    mon.qmp.button("left", False)
-                    time.sleep(0.25)
-                quiet = time.time()
 
         def doom_health():
             hs = re.findall(r"pe-doom: hud health=(\d+) armor=\d+ ammo=\d+",
@@ -1870,13 +1828,9 @@ def main():
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=zs, timeout=10.0, what="SPACE released")
         time.sleep(0.40)
-        # Clean the room from the doorway before stepping in: the imp at
-        # (544,804) runs at the player as soon as the door opens. Shoot the
-        # imps that come within 300 of the door, one at a time, until 1.2 s
-        # pass without a close living imp (each kill is confirmed by "kill imp").
-        doom_clean(pmark, 300.0)
-        if re.search(r"pe-doom: dead score=", log_text()[mark:]):
-            raise SystemExit("test-pe-seh: DoomWad player died at the armor door")
+        # No line of sight from the door to the imp at (544,804): the room is
+        # cleaned from inside, with the shotgun (step 6), never with the
+        # pistol at close range (aim on a 0.5 s old log misses a moving imp).
         doom_fetch_run(516, 712, r"pe-doom: pickup armor armor=100\b", pmark,
                        "the green armor at (516,712)")
         ma = require(r"pe-doom: pickup armor armor=(\d+)\b", start=pmark, timeout=8.0,
