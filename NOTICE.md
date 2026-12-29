@@ -79,3 +79,9 @@ Les adaptations WindClone (portage freestanding, arene `mmap`, parseur AVIF,
 proxy CONNECT, favoris/historique/session) sont du code original sous licence
 MIT du projet. Aucun code Microsoft ni asset Windows n'est inclus.
 
+## gron v0.7.1
+
+`resources/freeware/gron.exe` (sha256 0a71ee15455ff202bfce1cf4f1b3b917db55ba0224e72339ea554d255b57412e)
+is the unmodified gron v0.7.1 Windows amd64 binary by Tom Hudson, distributed
+under the MIT License; the full license text is in
+`resources/freeware/gron-LICENSE.txt`. Source: https://github.com/tomnomnom/gron

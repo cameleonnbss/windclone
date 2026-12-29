@@ -169,6 +169,7 @@ struct win32_state {
     int env_a_count;
     struct win32_view views[8]; /* v0.1.764: MapViewOfFile mappings */
     int cursor_show;
+    char cwd[128];          /* v0.1.781: per-process Win32 current directory */
     uint64_t capture_hwnd;
     uint64_t focus_hwnd;
     uint32_t last_vk_poll;
@@ -873,6 +874,11 @@ static int win32_normalize_path(const char *raw, char *path, unsigned cap)
         memcpy(path, tmp, n + 1);
     }
     return o > 0 ? 0 : -1;
+}
+
+static const char *win32_cwd(void)
+{
+    return st.cwd[0] ? st.cwd : "/";
 }
 
 /* Does a VFS file exist? Used to find a bare DLL name under /apps first. */
@@ -2425,6 +2431,31 @@ static uint32_t win32_syscolor(uint64_t idx)
     }
 }
 
+/* --- v0.1.781 : conversions SYSTEMTIME <-> FILETIME (Howard Hinnant) --- */
+static int64_t w32_days_from_civil(int y, unsigned m, unsigned d)
+{
+    y -= m <= 2;
+    int era = (y >= 0 ? y : y - 399) / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153u * (m + (m > 2 ? (unsigned)-3 : 9u)) + 2u) / 5u + d - 1u;
+    unsigned doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    return (int64_t)era * 146097LL + (int64_t)doe - 719468LL;
+}
+
+static void w32_civil_from_days(int64_t z, int *y, unsigned *m, unsigned *d)
+{
+    z += 719468LL;
+    int era = (z >= 0 ? (int)(z / 146097LL) : (int)((z - 146096LL) / 146097LL));
+    unsigned doe = (unsigned)(z - (int64_t)era * 146097LL);
+    unsigned yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    int yy = (int)yoe + era * 400;
+    unsigned doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);
+    unsigned mp = (5u * doy + 2u) / 153u;
+    *d = doy - (153u * mp + 2u) / 5u + 1u;
+    *m = mp < 10u ? mp + 3u : mp - 9u;
+    *y = yy + (*m <= 2u);
+}
+
 static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
                                  uint64_t a1, uint64_t a2, uint64_t a3,
                                  uint64_t a4, int *upcalled)
@@ -3118,6 +3149,180 @@ static int64_t win32_compat_call(struct syscall_frame *f, unsigned id,
         return (int64_t)win32_syscolor(a1);
     case WIN32_API_GetSysColorBrush:
         return (int64_t)(0x01000000ULL | win32_syscolor(a1));
+    case WIN32_API_SetConsoleTextAttribute:
+        return 1;
+    case WIN32_API_GetConsoleScreenBufferInfo: {
+        if (a2 == 0 || !u_ok(a2, 22, 1)) { st.last_error = 87; return 0; }
+        int16_t info[11];
+        info[0] = 80; info[1] = 25;      /* dwSize */
+        info[2] = 0; info[3] = 0;        /* dwCursorPosition */
+        info[4] = 7;                     /* wAttributes */
+        info[5] = 0; info[6] = 0;        /* srWindow.Left/Top */
+        info[7] = 79; info[8] = 24;      /* srWindow.Right/Bottom */
+        info[9] = 80; info[10] = 25;     /* dwMaximumWindowSize */
+        if (!u_write(a2, info, sizeof info)) { st.last_error = 87; return 0; }
+        return 1;
+    }
+    case WIN32_API_GetModuleFileNameW: {
+        char path[128];
+        if (a1 != 0 && a1 == st.dll_base) {
+            copy_str(path, sizeof path, "C:\\Windows\\System32\\win32.dll");
+        } else {
+            unsigned i = 0;
+            char c = 0;
+            while (i + 1 < sizeof path && u_read(st.cmdline + i, &c, 1) && c && c != ' ') {
+                path[i++] = c;
+            }
+            path[i] = '\0';
+        }
+        uint16_t wbuf[256];
+        ascii_to_wtext(path, wbuf, 256);
+        uint64_t n = 0;
+        while (path[n]) n++;
+        if (a3 == 0 || !u_ok(a2, (n + 1) * 2, 1)) return 0;
+        if (!u_write(a2, wbuf, (n + 1) * 2)) return 0;
+        if (a3 > n) return (int64_t)n;
+        return (int64_t)(a3 - 1);
+    }
+    case WIN32_API_GetCurrentDirectoryW: {
+        const char *cwd = win32_cwd();
+        uint64_t n = 0;
+        while (cwd[n]) n++;
+        uint16_t wbuf[256];
+        ascii_to_wtext(cwd, wbuf, 256);
+        if (a1 == 0 || a2 == 0) return (int64_t)(n + 1);
+        uint64_t w = a1 > n + 1 ? n + 1 : a1;
+        if (!u_ok(a2, w * 2, 1)) return 0;
+        if (!u_write(a2, wbuf, w * 2)) return 0;
+        return (int64_t)n;
+    }
+    case WIN32_API_SetCurrentDirectoryA: {
+        char raw[128], path[128];
+        if (u_cstr(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3;
+            return 0;
+        }
+        copy_str(st.cwd, sizeof st.cwd, path);
+        serial_write("win32: SetCurrentDirectoryA '");
+        serial_write(st.cwd);
+        serial_write("'\n");
+        return 1;
+    }
+    case WIN32_API_SetCurrentDirectoryW: {
+        char raw[128], path[128];
+        if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3;
+            return 0;
+        }
+        copy_str(st.cwd, sizeof st.cwd, path);
+        serial_write("win32: SetCurrentDirectoryW '");
+        serial_write(st.cwd);
+        serial_write("'\n");
+        return 1;
+    }
+    case WIN32_API_GetTempPathW: {
+        const char *tmp = "/tmp/";
+        uint16_t wbuf[8];
+        ascii_to_wtext(tmp, wbuf, 8);
+        if (a1 > 5) {
+            if (!u_ok(a2, 12, 1) || !u_write(a2, wbuf, 6 * 2)) return 0;
+        }
+        return 5;
+    }
+    case WIN32_API_GetFileAttributesW: {
+        char raw[128], path[128];
+        if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3;
+            return 0xFFFFFFFFu;
+        }
+        struct wc_stat stt;
+        if (vfs_stat(path, &stt) != 0) {
+            st.last_error = 2;
+            return 0xFFFFFFFFu;
+        }
+        uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0xA0u;
+        if (vfs_is_readonly(path)) attr |= 1u;
+        if (vfs_is_hidden(path)) attr |= 2u;
+        if (vfs_is_system(path)) attr |= 4u;
+        return (int64_t)attr;
+    }
+    case WIN32_API_DeleteFileW: {
+        char raw[128], path[128];
+        if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3;
+            return 0;
+        }
+        if (vfs_remove(path) != 0) { st.last_error = 2; return 0; }
+        return 1;
+    }
+    case WIN32_API_CreateDirectoryW: {
+        char raw[128], path[128];
+        if (a1 == 0 || u_wstr_ascii(a1, raw, sizeof raw) < 0 ||
+            win32_normalize_path(raw, path, sizeof path) != 0) {
+            st.last_error = 3;
+            return 0;
+        }
+        if (vfs_mkdir(path) != 0) { st.last_error = 5; return 0; }
+        return 1;
+    }
+    case WIN32_API_GetSystemTimePreciseAsFileTime: {
+        uint64_t v = 134416000000000000ULL + timer_us() * 10ULL;
+        if (!u_write(a1, &v, 8)) return 0;
+        return 0;
+    }
+    case WIN32_API_SystemTimeToFileTime: {
+        uint16_t stime[8];
+        if (a1 == 0 || a2 == 0 || !u_read(a1, stime, 16)) {
+            st.last_error = 87;
+            return 0;
+        }
+        unsigned y = stime[0], mo = stime[1], d = stime[3];
+        unsigned hh = stime[4], mm = stime[5], ss = stime[6], ms = stime[7];
+        if (y < 1601 || mo < 1 || mo > 12 || d < 1 || d > 31 ||
+            hh > 23 || mm > 59 || ss > 59 || ms > 999) {
+            st.last_error = 87;
+            return 0;
+        }
+        int64_t days = w32_days_from_civil((int)y, mo, d);
+        int64_t secs = days * 86400LL + (int64_t)hh * 3600LL +
+                       (int64_t)mm * 60LL + (int64_t)ss;
+        uint64_t ft = (uint64_t)(secs + 11644473600LL) * 10000000ULL +
+                      (uint64_t)ms * 10000ULL;
+        if (!u_write(a2, &ft, 8)) return 0;
+        return 1;
+    }
+    case WIN32_API_FileTimeToSystemTime: {
+        uint64_t ft = 0;
+        if (a1 == 0 || a2 == 0 || !u_read(a1, &ft, 8)) {
+            st.last_error = 87;
+            return 0;
+        }
+        int64_t secs = (int64_t)(ft / 10000000ULL) - 11644473600LL;
+        uint32_t ms = (uint32_t)((ft % 10000000ULL) / 10000ULL);
+        int64_t days = secs / 86400LL;
+        int64_t rem = secs % 86400LL;
+        if (rem < 0) { rem += 86400LL; days--; }
+        int y = 0;
+        unsigned mo = 0, d = 0;
+        w32_civil_from_days(days, &y, &mo, &d);
+        int dow = (int)((days + 4) % 7);
+        if (dow < 0) dow += 7;
+        uint16_t stime[8];
+        stime[0] = (uint16_t)y;
+        stime[1] = (uint16_t)mo;
+        stime[2] = (uint16_t)dow;
+        stime[3] = (uint16_t)d;
+        stime[4] = (uint16_t)(rem / 3600);
+        stime[5] = (uint16_t)((rem / 60) % 60);
+        stime[6] = (uint16_t)(rem % 60);
+        stime[7] = (uint16_t)ms;
+        if (!u_write(a2, stime, 16)) return 0;
+        return 1;
+    }
     default:
         return 0;
     }
@@ -3998,6 +4203,8 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         if (vfs_stat(path, &stt) != 0) { st.last_error = 2; return 0xFFFFFFFFu; }
         uint32_t attr = stt.type == WC_ENTRY_DIR ? 0x10u : 0xA0u;
         if (vfs_is_readonly(path)) attr |= 1u;
+        if (vfs_is_hidden(path)) attr |= 2u;
+        if (vfs_is_system(path)) attr |= 4u;
         return (int64_t)attr;
     }
     case WIN32_API_DeleteFileA: {
@@ -4022,8 +4229,7 @@ static int64_t api_call(struct syscall_frame *f, unsigned id, int *upcalled)
         return vfs_mkdir(path) == 0 ? 1 : 0;
     }
     case WIN32_API_GetCurrentDirectoryA: {
-        const char *cwd = proc_getcwd();
-        if (cwd == NULL) cwd = "/";
+        const char *cwd = win32_cwd();
         uint64_t n = 0;
         while (cwd[n]) n++;
         if (a1 == 0 || !u_ok(a2, n + 1, 1)) return 0;
@@ -6564,6 +6770,10 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
 void win32_begin(const struct win32_run_info *info)
 {
     memset(&st, 0, sizeof st);
+    {
+        const char *icwd = proc_getcwd();
+        copy_str(st.cwd, sizeof st.cwd, icwd != NULL && icwd[0] != '\0' ? icwd : "/");
+    }
     memset(threads, 0, sizeof threads);
     memset(&wsort, 0, sizeof wsort);
     ucrt_reset();

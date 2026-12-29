@@ -582,6 +582,21 @@
 #define WIN32_API_GetSysColor              500 /* user32 */
 #define WIN32_API_GetSysColorBrush         501 /* user32 */
 
-#define WIN32_API_COUNT 501
+/* --- lot jeux/compat .exe 0.1.781 : APIs W, repertoires, heures --------- */
+#define WIN32_API_GetModuleFileNameW       502 /* kernel32 */
+#define WIN32_API_GetCurrentDirectoryW     503 /* kernel32 */
+#define WIN32_API_SetCurrentDirectoryA     504 /* kernel32 */
+#define WIN32_API_SetCurrentDirectoryW     505 /* kernel32 */
+#define WIN32_API_GetTempPathW             506 /* kernel32 */
+#define WIN32_API_GetFileAttributesW       507 /* kernel32 */
+#define WIN32_API_DeleteFileW              508 /* kernel32 */
+#define WIN32_API_CreateDirectoryW         509 /* kernel32 */
+#define WIN32_API_GetSystemTimePreciseAsFileTime 510 /* kernel32 */
+#define WIN32_API_SystemTimeToFileTime     511 /* kernel32 */
+#define WIN32_API_FileTimeToSystemTime     512 /* kernel32 */
+#define WIN32_API_GetConsoleScreenBufferInfo 513 /* kernel32 */
+#define WIN32_API_SetConsoleTextAttribute  514 /* kernel32 */
+
+#define WIN32_API_COUNT 514
 
 #endif

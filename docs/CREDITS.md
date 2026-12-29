@@ -1128,3 +1128,14 @@ ressources dans `src/kernel/fs/binfmt_pe_run.c` et
   `captures/cmd-lot17d.log`, captures et journaux des scenarios existants
   rejoues dans `captures/` : copies reelles QEMU sur l'ISO WindClone 0.1.780.
 
+## Lot jeux et compatibilite .exe 0.1.781 — gron v0.7.1
+
+| Projet | Provenance | Licence | Copie et modifications locales |
+| --- | --- | --- | --- |
+| gron v0.7.1 (Tom Hudson) | `https://github.com/tomnomnom/gron/releases/download/v0.7.1/gron-windows-amd64-0.7.1.zip` (`gron.exe`, sha256 `0a71ee15455ff202bfce1cf4f1b3b917db55ba0224e72339ea554d255b57412e`) | MIT (Copyright (c) 2016 Tom Hudson) | Binaire Windows amd64 non modifie dans `resources/freeware/gron.exe`, licence dans `resources/freeware/gron-LICENSE.txt`, copie dans `/apps/gron.exe` par `tools/build/mkinitrd.sh`, teste par `tools/tests/freeware-test.py` (`gron.exe --version`, aplatissement de `/tmp/jqtest.json`). |
+
+Code original WindClone (MIT) du lot : APIs 502 a 512 et conversions
+SYSTEMTIME/FILETIME dans `src/kernel/compat/win32/win32.c`, section 14 et 15 de
+`tools/tests/test-pe.py` (`tests/pe/hello_compat.c`), piece fantome de
+`tests/pe/tetris.c` et test dans `tools/tests/games-test.py`, documentation
+`docs/system/WIN32.md`. Aucun code Microsoft ni aucun asset Windows.

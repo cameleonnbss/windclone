@@ -211,6 +211,28 @@ def run():
         qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-goawk-01.png"))
     else:
         qd._shot_png(mon, "/tmp/wc-freeware-goawk-fail.png")
+
+    time.sleep(0.8)
+    # --- gron : vrai binaire Go, aplatit JSON (MIT, Tom Hudson) ------------
+    mark = len(log_text())
+    mon.type_text("perun /apps/gron.exe --version\n")
+    if check(r"gron version \S+", "gron.exe --version affiche sa version reelle", 40, mark):
+        check(r"pe: exit=0", "gron.exe sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-gron-01.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-gron-fail.png")
+
+    time.sleep(0.8)
+    mark = len(log_text())
+    mon.type_text("perun /apps/gron.exe /tmp/jqtest.json\n")
+    if check(r'json\.windclone = "ok"', "gron.exe aplatit le fichier JSON /tmp/jqtest.json", 40, mark):
+        check(r'json\.n = 7', "gron.exe aplatit aussi la cle numerique", 10, mark)
+        check(r"pe: exit=0", "gron.exe fichier sort avec le code 0", 10, mark)
+        time.sleep(0.6)
+        qd._shot_png(mon, os.path.join(ROOT, "captures", "freeware-gron-02.png"))
+    else:
+        qd._shot_png(mon, "/tmp/wc-freeware-gron2-fail.png")
     mon.close()
 
 
