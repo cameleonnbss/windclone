@@ -55,6 +55,8 @@ static uint32_t pcm_base_abs;     /* absolute output index of pcm[0] */
 static uint32_t pcm_start_abs;    /* absolute output index at pcm_start_tick */
 static uint64_t pcm_start_tick;   /* timer tick when playback began */
 static uint64_t pcm_chunk_end;    /* tick at which the current block ends */
+static uint64_t pcm_chunk_start;  /* tick at which the current block began */
+static uint32_t pcm_chunk_bytes;  /* bytes handed in the current block */
 static int      volume_pct = 54;
 static int      mixer_applied = -1;
 static int      ui_sounds = 1;
@@ -266,7 +268,9 @@ static int next_chunk(void)
     uint64_t ticks = ((uint64_t)n * 100ULL + pcm_rate - 1) / pcm_rate;
     if (ticks < 1)
         ticks = 1;
-    pcm_chunk_end = timer_ticks() + ticks;
+    pcm_chunk_start = timer_ticks();
+    pcm_chunk_end = pcm_chunk_start + ticks;
+    pcm_chunk_bytes = n;
     pcm_pos += n;
     return 0;
 }
@@ -288,6 +292,8 @@ static int begin_track(uint32_t total, uint32_t rate)
     pcm_rate = rate;
     pcm_total = total;
     pcm_pos = 0;
+    pcm_chunk_bytes = 0;
+    pcm_chunk_start = timer_ticks();
     pcm_start_tick = timer_ticks();
     if (next_chunk() != 0) {
         halt_engine();
@@ -316,6 +322,76 @@ int audio_queue_pcm(const uint8_t *src, uint32_t len, uint32_t rate)
     serial_write_dec(rate);
     serial_write(" Hz through SB16 DMA\n");
     klog("audio: pcm start %u bytes %u Hz (8-bit mono, async)", len, rate);
+    return 0;
+}
+
+/* Byte offset into pcm[] that the DSP is playing right now, estimated from
+ * the block start tick and the 100 Hz clock. */
+static uint32_t pcm_play_pos(void)
+{
+    if (!pcm_active || pcm_chunk_bytes == 0)
+        return pcm_pos;
+    uint32_t chunk_begin = pcm_pos - pcm_chunk_bytes;
+    uint64_t elapsed = timer_ticks() - pcm_chunk_start;
+    uint64_t drift = (elapsed * (uint64_t)pcm_rate) / 100ULL;
+    if (drift > pcm_chunk_bytes)
+        drift = pcm_chunk_bytes;
+    return chunk_begin + (uint32_t)drift;
+}
+
+/* Overlay a short PCM sound on top of what is playing (used by winmm
+ * PlaySoundA for game sounds). With no active track this is the normal
+ * audio_queue_pcm() start; with a track already playing, the remaining part
+ * of the current sound and the new one are mixed sample by sample (8-bit
+ * unsigned, mono, resampled by nearest neighbour to the current rate) and
+ * handed back to the same 8237 DMA channel, so a door no longer cuts a shot.
+ * Several overlays in a row accumulate in the remaining track. */
+int audio_mix_pcm(const uint8_t *src, uint32_t len, uint32_t rate)
+{
+    if (src == 0 || !pcm_args_ok(len, rate))
+        return -1;
+    if (!pcm_active || pcm_stream_mode)
+        return audio_queue_pcm(src, len, rate);
+    uint32_t out_rate = pcm_rate;
+    uint32_t cur = pcm_play_pos();
+    if (cur > pcm_total)
+        cur = pcm_total;
+    uint32_t remain = pcm_total - cur;
+    uint32_t scaled = (uint32_t)(((uint64_t)len * out_rate) / rate);
+    if (scaled == 0)
+        scaled = 1;
+    uint32_t outlen = remain > scaled ? remain : scaled;
+    if (outlen > AUDIO_PCM_MAX)
+        outlen = AUDIO_PCM_MAX;
+    /* In place: pcm[cur + i] is read before pcm[i] is written and cur + i >= i,
+     * so the untouched tail of the old sound is never overwritten early. */
+    for (uint32_t i = 0; i < outlen; i++) {
+        int a = 0x80, b = 0x80;
+        if (i < remain)
+            a = pcm[cur + i];
+        uint64_t j = ((uint64_t)i * rate) / out_rate;
+        if (j < len)
+            b = src[(uint32_t)j];
+        int s = (a - 0x80) + (b - 0x80);
+        if (s < -128) s = -128;
+        if (s > 127) s = 127;
+        pcm[i] = (uint8_t)(s + 0x80);
+    }
+    if (begin_track(outlen, out_rate) != 0)
+        return -1;
+    serial_write("audio: pcm mix voices=2 len=");
+    serial_write_dec(len);
+    serial_write(" rate=");
+    serial_write_dec(rate);
+    serial_write(" left=");
+    serial_write_dec(remain);
+    serial_write(" out_rate=");
+    serial_write_dec(out_rate);
+    serial_write(" bytes=");
+    serial_write_dec(outlen);
+    serial_write("\n");
+    klog("audio: pcm mix voices=2 %u bytes %u Hz + %u bytes left at %u Hz -> %u bytes",
+         len, rate, remain, out_rate, outlen);
     return 0;
 }
 

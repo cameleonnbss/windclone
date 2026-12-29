@@ -56,6 +56,12 @@ int audio_play_pcm16_append(const int16_t *samples, unsigned len, unsigned rate)
  * audio_pump(). Stops any previous track first. Returns 0 or -1. */
 int audio_queue_pcm(const uint8_t *src, uint32_t len, uint32_t rate);
 
+/* Overlay a short 8-bit unsigned mono sound on the track that is playing.
+ * With nothing playing this starts a normal track; otherwise the remaining
+ * samples and the new sound are mixed into one DMA stream (winmm PlaySoundA
+ * for game sounds). Returns 0 or -1. */
+int audio_mix_pcm(const uint8_t *src, uint32_t len, uint32_t rate);
+
 /* Convert signed 16-bit mono to unsigned 8-bit and queue it asynchronously. */
 int audio_queue_pcm16(const int16_t *src, uint32_t len, uint32_t rate);
 

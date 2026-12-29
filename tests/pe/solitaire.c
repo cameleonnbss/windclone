@@ -27,6 +27,11 @@
  *     doom=...); it is loaded at startup, updated when a new best is reached
  *     and saved on exit; other keys are preserved. The file lives on a real
  *     FAT volume so it survives a reboot;
+ *   - the game in progress is saved to D:/solitaire.sav (then E:, F:, else
+ *     /tmp/solitaire.sav), magic WCS1, after every state change and on
+ *     exit, and resumed exactly at launch when the file is valid (stock,
+ *     waste, foundations, tableau, score, moves); N deals a fresh game and
+ *     overwrites the save, a won game deals a new one and saves it;
  *   - the window is a 512x298 top-down 32bpp DIB stretched with
  *     StretchDIBits into a GDI window ("SOLITAIRE", 512x298); the HUD line
  *     (SCORE, MOVES, BEST) is drawn with TextOutA on top of the DIB.
@@ -50,6 +55,10 @@
  *   pe-sol: win moves=<m> score=<s>
  *   pe-sol: highscore new score=<s>
  *   pe-sol: scores saved solitaire=<s> file <path>
+ *   pe-sol: save file <path>                   (save path read or first written)
+ *   pe-sol: save score=<s> moves=<m> stock=<n> waste=<n>
+ *   pe-sol: resume score=<s> moves=<m> stock=<n> waste=<n>
+ *   pe-sol: save fail
  *   pe-sol: exit score=<s> moves=<m>
  *   pe-sol: FAIL <what>                        (on any error, exit code 1)
  *
@@ -409,6 +418,263 @@ static void best_update(void)
     }
 }
 
+/* --- saved game: solitaire.sav (0.1.740) -------------------------------
+ * The game in progress is written to a small binary file on the first disk
+ * volume: D:/solitaire.sav, E:/solitaire.sav, F:/solitaire.sav, else
+ * /tmp/solitaire.sav (RAM tmpfs). Layout (little-endian, fixed 360 bytes):
+ *   0   "WCS1" magic
+ *   4   u16 version (1)          6   u16 total length (360)
+ *   8   u8 nstock, u8 nwaste, u8 nfound[4], u8 ntab[7]   (offsets 8..20)
+ *   21  cards, one byte each: bit7 face up, bits 4-5 suit, bits 0-3 rank
+ *       stock[52] at 21, waste[52] at 73, found[4][13] at 125,
+ *       tab[7][24] at 177 (unused slots zero)
+ *   345 i32 score   349 i32 moves   353 u32 FNV-1a over bytes 0..352
+ * A file with a bad magic/version/length/checksum, out-of-range counts or
+ * duplicate cards is ignored and a fresh deal is used. */
+static const char *const SAVE_CAND[] = {
+    "D:/solitaire.sav", "E:/solitaire.sav", "F:/solitaire.sav",
+    "/tmp/solitaire.sav"
+};
+#define NSAVE 4
+#define SAVE_LEN 360
+#define SAVE_OFF_CARDS 21
+#define SAVE_OFF_FOUND (SAVE_OFF_CARDS + 104)
+#define SAVE_OFF_TAB (SAVE_OFF_CARDS + 156)
+#define SAVE_OFF_SCORE 345
+#define SAVE_OFF_MOVES 349
+#define SAVE_OFF_SUM 353
+
+static int g_save_idx = -1;      /* candidate holding the save (read/written) */
+static int g_save_logged = -1;   /* candidate already announced by save file */
+
+static unsigned char save_card(struct card c)
+{
+    return (unsigned char)((c.up ? 0x80 : 0) | ((c.suit & 3) << 4) |
+                           (c.rank & 15));
+}
+
+static struct card load_card(unsigned char b)
+{
+    struct card c;
+    c.rank = (unsigned char)(b & 15);
+    c.suit = (unsigned char)((b >> 4) & 3);
+    c.up = (unsigned char)((b >> 7) & 1);
+    return c;
+}
+
+static void put_u16(unsigned char *p, int v)
+{
+    p[0] = (unsigned char)(v & 255);
+    p[1] = (unsigned char)((v >> 8) & 255);
+}
+
+static void put_u32(unsigned char *p, unsigned int v)
+{
+    p[0] = (unsigned char)(v & 255);
+    p[1] = (unsigned char)((v >> 8) & 255);
+    p[2] = (unsigned char)((v >> 16) & 255);
+    p[3] = (unsigned char)((v >> 24) & 255);
+}
+
+static unsigned int get_u16(const unsigned char *p)
+{
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8);
+}
+
+static unsigned int get_u32(const unsigned char *p)
+{
+    return (unsigned int)p[0] | ((unsigned int)p[1] << 8) |
+           ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
+}
+
+static unsigned int save_sum(const unsigned char *p, int n)
+{
+    unsigned int h = 2166136261u;
+    for (int i = 0; i < n; i++) {
+        h ^= p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static void save_build(unsigned char *b)
+{
+    memset(b, 0, SAVE_LEN);
+    b[0] = 'W';
+    b[1] = 'C';
+    b[2] = 'S';
+    b[3] = '1';
+    put_u16(b + 4, 1);
+    put_u16(b + 6, SAVE_LEN);
+    b[8] = (unsigned char)g_nstock;
+    b[9] = (unsigned char)g_nwaste;
+    for (int f = 0; f < 4; f++)
+        b[10 + f] = (unsigned char)g_nfound[f];
+    for (int p = 0; p < 7; p++)
+        b[14 + p] = (unsigned char)g_ntab[p];
+    for (int i = 0; i < g_nstock && i < 52; i++)
+        b[SAVE_OFF_CARDS + i] = save_card(g_stock[i]);
+    for (int i = 0; i < g_nwaste && i < 52; i++)
+        b[SAVE_OFF_CARDS + 52 + i] = save_card(g_waste[i]);
+    for (int f = 0; f < 4; f++)
+        for (int i = 0; i < g_nfound[f] && i < 13; i++)
+            b[SAVE_OFF_FOUND + f * 13 + i] = save_card(g_found[f][i]);
+    for (int p = 0; p < 7; p++)
+        for (int i = 0; i < g_ntab[p] && i < 24; i++)
+            b[SAVE_OFF_TAB + p * 24 + i] = save_card(g_tab[p][i]);
+    put_u32(b + SAVE_OFF_SCORE, (unsigned int)g_score);
+    put_u32(b + SAVE_OFF_MOVES, (unsigned int)g_moves);
+    put_u32(b + SAVE_OFF_SUM, save_sum(b, SAVE_OFF_SUM));
+}
+
+static int save_take(unsigned char byte, unsigned long long *seen)
+{
+    unsigned int r = byte & 15, su = (byte >> 4) & 3;
+    if (r < 1 || r > 13)
+        return 0;
+    unsigned long long bit = 1ULL << (su * 13 + r - 1);
+    if (*seen & bit)
+        return 0;
+    *seen |= bit;
+    return 1;
+}
+
+static int save_valid(const unsigned char *b)
+{
+    if (b[0] != 'W' || b[1] != 'C' || b[2] != 'S' || b[3] != '1')
+        return 0;
+    if (get_u16(b + 4) != 1 || get_u16(b + 6) != SAVE_LEN)
+        return 0;
+    if (get_u32(b + SAVE_OFF_SUM) != save_sum(b, SAVE_OFF_SUM))
+        return 0;
+    int ns = b[8], nw = b[9];
+    if (ns > 52 || nw > 52)
+        return 0;
+    int total = ns + nw;
+    for (int f = 0; f < 4; f++) {
+        if (b[10 + f] > 13)
+            return 0;
+        total += b[10 + f];
+    }
+    for (int p = 0; p < 7; p++) {
+        if (b[14 + p] > 24)
+            return 0;
+        total += b[14 + p];
+    }
+    if (total != 52)
+        return 0;
+    unsigned long long seen = 0;
+    for (int i = 0; i < ns; i++)
+        if (!save_take(b[SAVE_OFF_CARDS + i], &seen))
+            return 0;
+    for (int i = 0; i < nw; i++)
+        if (!save_take(b[SAVE_OFF_CARDS + 52 + i], &seen))
+            return 0;
+    for (int f = 0; f < 4; f++)
+        for (int i = 0; i < b[10 + f]; i++)
+            if (!save_take(b[SAVE_OFF_FOUND + f * 13 + i], &seen))
+                return 0;
+    for (int p = 0; p < 7; p++)
+        for (int i = 0; i < b[14 + p]; i++)
+            if (!save_take(b[SAVE_OFF_TAB + p * 24 + i], &seen))
+                return 0;
+    return seen == 0xFFFFFFFFFFFFFULL;
+}
+
+static int load_game(void)
+{
+    unsigned char b[SAVE_LEN + 1];
+    for (int c = 0; c < NSAVE; c++) {
+        HANDLE h = CreateFileA(SAVE_CAND[c], GENERIC_READ, FILE_SHARE_READ, 0,
+                               OPEN_EXISTING, 0, 0);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        DWORD r = 0;
+        int got = ReadFile(h, b, SAVE_LEN + 1, &r, 0) ? 1 : 0;
+        CloseHandle(h);
+        if (!got || r != SAVE_LEN || !save_valid(b))
+            continue;
+        g_nstock = b[8];
+        g_nwaste = b[9];
+        for (int f = 0; f < 4; f++)
+            g_nfound[f] = b[10 + f];
+        for (int p = 0; p < 7; p++)
+            g_ntab[p] = b[14 + p];
+        for (int i = 0; i < g_nstock; i++)
+            g_stock[i] = load_card(b[SAVE_OFF_CARDS + i]);
+        for (int i = 0; i < g_nwaste; i++)
+            g_waste[i] = load_card(b[SAVE_OFF_CARDS + 52 + i]);
+        for (int f = 0; f < 4; f++)
+            for (int i = 0; i < g_nfound[f]; i++)
+                g_found[f][i] = load_card(b[SAVE_OFF_FOUND + f * 13 + i]);
+        for (int p = 0; p < 7; p++)
+            for (int i = 0; i < g_ntab[p]; i++)
+                g_tab[p][i] = load_card(b[SAVE_OFF_TAB + p * 24 + i]);
+        g_score = (int)get_u32(b + SAVE_OFF_SCORE);
+        g_moves = (int)get_u32(b + SAVE_OFF_MOVES);
+        g_sel_kind = 0;
+        g_cursor = 0;
+        g_save_idx = c;
+        g_save_logged = c;
+        say("pe-sol: save file ");
+        say(SAVE_CAND[c]);
+        say("\r\n");
+        say("pe-sol: resume score=");
+        say_dec(g_score);
+        say(" moves=");
+        say_dec(g_moves);
+        say(" stock=");
+        say_dec(g_nstock);
+        say(" waste=");
+        say_dec(g_nwaste);
+        say("\r\n");
+        return 1;
+    }
+    return 0;
+}
+
+static void save_game(void)
+{
+    unsigned char b[SAVE_LEN];
+    save_build(b);
+    for (int pass = 0; pass < 2; pass++) {
+        for (int c = 0; c < NSAVE; c++) {
+            if (pass == 0 && c != g_save_idx)
+                continue;
+            if (pass == 1 && c == g_save_idx)
+                continue;
+            HANDLE h = CreateFileA(SAVE_CAND[c], GENERIC_WRITE, 0, 0,
+                                   CREATE_ALWAYS, 0, 0);
+            if (h == INVALID_HANDLE_VALUE)
+                continue;
+            DWORD w = 0;
+            int ok = WriteFile(h, b, (DWORD)SAVE_LEN, &w, 0) &&
+                     w == (DWORD)SAVE_LEN;
+            CloseHandle(h);
+            if (!ok)
+                continue;
+            g_save_idx = c;
+            if (g_save_logged != c) {
+                g_save_logged = c;
+                say("pe-sol: save file ");
+                say(SAVE_CAND[c]);
+                say("\r\n");
+            }
+            say("pe-sol: save score=");
+            say_dec(g_score);
+            say(" moves=");
+            say_dec(g_moves);
+            say(" stock=");
+            say_dec(g_nstock);
+            say(" waste=");
+            say_dec(g_nwaste);
+            say("\r\n");
+            return;
+        }
+    }
+    say("pe-sol: save fail\r\n");
+}
+
 /* --- deal (fixed-seed LCG, seed 12345) ---------------------------------- */
 static void deal_game(void)
 {
@@ -454,6 +720,7 @@ static void deal_game(void)
     say("pe-sol: deal seed=12345 stock=");
     say_dec(g_nstock);
     say(" waste=0 foundations=0\r\n");
+    save_game();
 }
 
 /* --- pile geometry ------------------------------------------------------- */
@@ -720,7 +987,8 @@ static int total_found(void)
     return t;
 }
 
-static void check_win(void)
+/* Returns 1 when the game is won; a won board deals and saves a fresh game. */
+static int check_win(void)
 {
     if (total_found() == 52) {
         say("pe-sol: win moves=");
@@ -728,7 +996,10 @@ static void check_win(void)
         say(" score=");
         say_dec(g_score);
         say("\r\n");
+        deal_game();
+        return 1;
     }
+    return 0;
 }
 
 static void say_pile(int kind, int idx)
@@ -796,7 +1067,9 @@ static void do_move_found(int f)
     if (fk == 3)
         flip_exposed(fi);
     log_move(fk, fi, 2, f);
-    check_win();
+    if (check_win())
+        return;
+    save_game();
 }
 
 static void do_move_tab(int to)
@@ -822,7 +1095,9 @@ static void do_move_tab(int to)
     if (fk == 3)
         flip_exposed(fi);
     log_move(fk, fi, 3, to);
-    check_win();
+    if (check_win())
+        return;
+    save_game();
 }
 
 static void do_draw(void)
@@ -852,6 +1127,7 @@ static void do_draw(void)
     say(" score=");
     say_dec(g_score);
     say("\r\n");
+    save_game();
 }
 
 /* Slots: 0 stock, 1 waste, 2..5 foundation 1..4, 6..12 tableau 1..7.
@@ -1182,7 +1458,8 @@ int WINAPI WinMainCRTStartup(void)
         return 1;
     }
     scores_load("solitaire");
-    deal_game();
+    if (!load_game())
+        deal_game();
 
     WNDCLASSA wc;
     memset(&wc, 0, sizeof wc);
@@ -1268,6 +1545,7 @@ int WINAPI WinMainCRTStartup(void)
 
     cleanup();
     best_update();
+    save_game();
     scores_save("solitaire", g_best);
     say("pe-sol: exit score=");
     say_dec(g_score);

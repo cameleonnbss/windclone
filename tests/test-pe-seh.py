@@ -34,43 +34,70 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     tests/usb_gamepad.py); the pad is then unplugged (server drops the
     usbredir connection, QEMU reconnects with reconnect=1), the game sees
     DIERR_INPUTLOST and the kernel re-enumerates the pad on replug.
-  * /apps/DoomWad.exe (v0.1.732, monsters/doors/sounds/flats 0.1.733) — loads
+  * /apps/DoomWad.exe (v0.1.732, monsters/doors/sounds/flats 0.1.733,
+    chase/death/ammo/sector-height doors 0.1.740) — loads
     /games/freedoom1.wad, builds E1M1 with real 64x64 wall textures from
     TEXTURE1/PNAMES/patches and textured floors/ceilings from the F_START..
     F_END flats, and raycasts it into a GDI window with a GDI HUD
     HEALTH/AMMO/SCORE/HI.  18 imps throw fireballs (health drops by 10 per
-    hit, 0 = death), the left click hitscans (3 shots kill an imp, +100
-    score), SPACE opens the closed doors (the player walks through), WAD
-    DS* lumps are played through winmm PlaySoundA on the SB16 (QEMU
-    -device sb16), the high score is saved to D:/scores.ini; W/S/A/D and
-    LEFT/RIGHT arrow keys plus the mouse come from DirectInput8, F12 quits.
+    hit), the left click hitscans (3 shots kill an imp, +100 score), SPACE
+    opens the nearby door, WAD DS* lumps are played through winmm PlaySoundA
+    on the SB16 (QEMU -device sb16) where two sounds overlap in a 2-voice
+    software mix (audio: pcm mix voices=2), the high score is saved to
+    D:/scores.ini; W/S/A/D and LEFT/RIGHT arrow keys plus the mouse come from
+    DirectInput8, F12 quits.  0.1.740: imps that see the player walk toward
+    them (~70 u/s, stop at walls), block the player at contact and leave a
+    corpse when killed; the player can die for real (YOU DIED death screen,
+    then the scene restarts in place with health 100 and ammo 50); limited
+    ammo (start 50, max 200) with 3 ammo clips to walk over (+10 each);
+    doors are a leaf sliding up with the room visible under it (the player
+    passes under once h >= 56, the door closes again after ~4 s).
   * /apps/Tetris.exe (v0.1.732, disk scores + resume 0.1.733) — playable
     10x20 Tetris in a GDI window driven by the arrow keys and Space through
     DirectInput8; best score in D:/scores.ini (key tetris, HUD BEST), the
     exact position is saved to D:/tetris.sav on F12 and resumed at the next
     launch (HUD, piece, board, score, lines).
-  * /apps/Solitaire.exe (v0.1.732, disk score 0.1.733) — Klondike solitaire:
-    mouse clicks and keyboard both move cards, the best score is written to
-    D:/scores.ini (key solitaire) as soon as it is beaten and reloaded on
-    the next launch.
+  * /apps/Solitaire.exe (v0.1.732, disk score 0.1.733, save/resume 0.1.740) —
+    Klondike solitaire: mouse clicks and keyboard both move cards, the best
+    score is written to D:/scores.ini (key solitaire) as soon as it is beaten
+    and reloaded on the next launch; the game in progress is saved to
+    D:/solitaire.sav (magic WCS1: stock, waste, foundations, tableau, score,
+    moves) after every move and on F12, and resumed exactly at the next
+    launch (pe-sol: resume ...) instead of dealing a new game (N deals).
+  * [7] Doom: textured flats, sound, an imp chases the player to contact and
+    blocks W (blocked imp), the imp kills the player (dead, death screen,
+    capture pe-doom-03), the scene restarts with health 100/ammo 50, the
+    chasing imp is killed from range (corpse, +100 score, capture
+    pe-doom-05), then the door: shot + SPACE overlap DSPISTOL/DSDOROPN
+    (audio: pcm mix voices=2), capture pe-doom-04 of the rising leaf, the
+    player passes under it, the door closes after ~4 s (door closing, door
+    closed); SPACE at the spawn (no door in range) logs door none.
   * [10] second boot on the same FAT16 disk image: the scores.ini written and
-    the tetris.sav saved during the first boot (Doom 100, Tetris resumed
-    position, Solitaire 8) are read back after a full VM reboot; a host-side
-    check confirms the bytes (solitaire=8, tetris=, doom=100, WCT1) are in
+    the tetris.sav / solitaire.sav saved during the first boot (Doom 100,
+    Tetris resumed position, Solitaire resumed game and best 8) are read back
+    after a full VM reboot; Doom's ammo clip pickup is exercised in this
+    second boot: corridor imp killed (3 shots, ammo 50 -> 47), door opened
+    with SPACE, sprint to the clip (608,992) in the guarded room beyond
+    (+10 -> ammo 57, capture pe-doom-07), F12; a host-side check
+    confirms the bytes (solitaire=8, tetris=, doom=100, WCT1, WCS1) are in
     the image.
 
 Both boots attach a fresh 16 MiB FAT16 superfloppy (mounted D: by the kernel)
 and a Sound Blaster 16 (-device sb16); the BIOS boots the CD first
 (-boot order=d) because the FAT16 image carries a 0x55AA boot signature.
+The same script runs on the GitHub runners in the `jeux` job of
+.github/workflows/build.yml (artifact `jeux-captures`).
 
 The real QEMU screenshots go to captures/pe-seh-01.png,
 captures/pe-unwind-01.png, captures/pe-prop-01.png, captures/pe-input-01.png,
-captures/pe-pad-01.png, captures/pe-doom-01.png (start corridor, imp ahead,
-textured flats), pe-doom-02.png (imp + fireball, HEALTH 90), pe-doom-03.png
-(imp killed, SCORE 100 HI 100), pe-doom-04.png (door opening), pe-doom-05.png
-(second boot, HUD HI 100), captures/pe-tetris-01.png, pe-tetris-02.png
-(resumed after reboot), captures/pe-sol-01.png, pe-sol-02.png and
-pe-sol-04.png (best 8 reloaded after reboot).
+captures/pe-pad-01.png, pe-doom-01.png (start corridor, imp ahead, textured
+flats), pe-doom-02.png (imp chasing at contact), pe-doom-03.png (YOU DIED
+death screen), pe-doom-04.png (door leaf half raised, room visible under it),
+pe-doom-05.png (corpse, SCORE 100 HI 100), pe-doom-06.png (second boot, HUD
+HI 100), pe-doom-07.png (second boot, ammo clip picked up, AMMO 57),
+captures/pe-tetris-01.png, pe-tetris-02.png (resumed after reboot),
+captures/pe-sol-01.png, pe-sol-02.png (resumed game in the same boot) and
+pe-sol-04.png (resumed after reboot, BEST 8).
 
 Usage: python3 tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
@@ -286,8 +313,13 @@ def run_second_boot(iso, disk):
                 what="scores.ini opened on D: after the reboot")
         require(r"pe-sol: scores loaded solitaire=8\b", start=mark, timeout=10.0,
                 what="Solitaire best score 8 read back from the disk")
-        require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0",
-                start=mark, timeout=10.0, what="deterministic deal")
+        require(r"pe-sol: save file D:/solitaire\.sav", start=mark, timeout=10.0,
+                what="game in progress read back from D:/solitaire.sav")
+        require(r"pe-sol: resume " + SAVED["sol_resume"], start=mark, timeout=10.0,
+                what="game resumed exactly after reboot (%s)" % SAVED["sol_resume"])
+        if re.search(r"pe-sol: deal ", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Solitaire dealt after the reboot "
+                             "instead of resuming D:/solitaire.sav")
         require(r"pe-sol: OK solitaire", start=mark, timeout=30.0,
                 what="first frame drawn")
         time.sleep(0.7)
@@ -298,10 +330,13 @@ def run_second_boot(iso, disk):
             print("  cap captures/pe-sol-04.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+        f12mark = len(log_text())
         mon.qmp.key_event("f12", True)
-        require(r"pe-sol: key F12 down", start=mark, timeout=10.0,
+        require(r"pe-sol: key F12 down", start=f12mark, timeout=10.0,
                 what="F12 pressed")
         mon.qmp.key_event("f12", False)
+        require(r"pe-sol: save " + SAVED["sol_resume"], start=f12mark,
+                timeout=15.0, what="resumed game saved again on F12")
         require(r"pe-sol: exit score=0 moves=0", start=mark, timeout=15.0,
                 what="Solitaire exited without playing")
         require(r"pe-sol: scores saved solitaire=8 file D:/scores\.ini", start=mark,
@@ -368,8 +403,9 @@ def run_second_boot(iso, disk):
         if re.search(r"pe-tetris: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: Tetris printed FAIL on the second boot")
 
-        # (c) Doom: high score 100 in the HUD, loaded from D:/scores.ini.
-        print("[10c] Doom: high score reloaded from D:/scores.ini after reboot")
+        # (c) Doom: high score 100 in the HUD reloaded from D:/scores.ini, and
+        # the limited ammo refilled by walking over an ammo clip (+10).
+        print("[10c] Doom: high score reloaded, ammo clip pickup")
         flush()
         mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
         time.sleep(0.3)
@@ -380,38 +416,216 @@ def run_second_boot(iso, disk):
                 what="scores.ini opened on D: after the reboot")
         require(r"pe-doom: scores loaded doom=100\b", start=mark, timeout=10.0,
                 what="Doom high score 100 read back from the disk (HUD HI 100)")
+        require(r"pe-doom: pickups clips=3\b", start=mark, timeout=10.0,
+                what="3 ammo clips loaded from the E1M1 THINGS")
         require(r"pe-doom: OK doom", start=mark, timeout=60.0,
                 what="first Doom frame drawn")
+        require(r"pe-doom: hud health=100 ammo=50\b", start=mark, timeout=10.0,
+                what="HUD starts at HEALTH 100 AMMO 50 HI 100")
         time.sleep(0.6)
         mon.wait_frames(3, timeout=10)
         try:
-            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-05.png"),
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-06.png"),
                           110, 40, 620, 470)
-            print("  cap captures/pe-doom-05.png")
+            print("  cap captures/pe-doom-06.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+
+        def doom_pos(since=None):
+            xs = re.findall(r"pe-doom: pos x=(-?\d+) y=(-?\d+) angle=(-?\d+) frame=\d+",
+                            log_text()[mark if since is None else since:])
+            if not xs:
+                return None
+            x, y, a = xs[-1]
+            return int(x), int(y), int(a)
+
+        def doom_turn(target):
+            for _ in range(8):
+                p = doom_pos()
+                if p is None:
+                    time.sleep(0.2)
+                    continue
+                delta = ((target - p[2] + 180) % 360) - 180
+                if abs(delta) <= 1:
+                    return p
+                dx = int(round(delta * 3.14159265 / 180.0 / 0.011))
+                if dx == 0:
+                    dx = 1 if delta > 0 else -1
+                mon.move_rel(dx, 0)
+                time.sleep(0.45)
+            return doom_pos()
+
+        def doom_key_w(hold_s, what):
+            ks = len(log_text())
+            mon.qmp.key_event("w", True)
+            require(r"pe-doom: key W down", start=ks, timeout=10.0,
+                    what="W pressed (%s)" % what)
+            time.sleep(hold_s)
+            mon.qmp.key_event("w", False)
+            require(r"pe-doom: key W up", start=ks, timeout=10.0,
+                    what="W released (%s)" % what)
+
+        def doom_walk_to(wx, wy, stop=16.0, what="waypoint", max_rounds=8,
+                         speed=200.0):
+            for _ in range(max_rounds):
+                p = doom_pos()
+                if p is None:
+                    raise SystemExit("test-pe-seh: DoomWad printed no position")
+                dist = math.hypot(wx - p[0], wy - p[1])
+                if dist <= stop:
+                    return p
+                doom_turn(math.degrees(math.atan2(wy - p[1], wx - p[0])))
+                hold = min(3.5, max(0.15, (dist - stop) / speed))
+                doom_key_w(hold, what)
+                time.sleep(0.3)
+                q = doom_pos()
+                if q is not None and abs(q[0] - p[0]) + abs(q[1] - p[1]) < 3:
+                    return q
+            return doom_pos()
+
+        def doom_imp(since=None):
+            # Last logged position/distance of the nearest living imp.
+            xs = re.findall(r"pe-doom: imp x=(-?\d+) y=(-?\d+) d=(\d+)",
+                            log_text()[mark if since is None else since:])
+            if not xs:
+                return None
+            x, y, d = xs[-1]
+            return int(x), int(y), int(d)
+
+        def doom_aim_at_imp(max_turns=4, tol=1.5):
+            # Re-aim at the moving imp from the last logged imp/player lines.
+            for _ in range(max_turns):
+                p = doom_pos()
+                im = doom_imp()
+                if p is None or im is None:
+                    return p
+                ang = math.degrees(math.atan2(im[1] - p[1], im[0] - p[0]))
+                doom_turn(ang)
+                q = doom_pos()
+                if q is None:
+                    return p
+                cur = math.degrees(math.atan2(im[1] - q[1], im[0] - q[0]))
+                if abs(((cur - q[2] + 180) % 360) - 180) <= tol:
+                    return q
+            return doom_pos()
+
+        # Ammo clip pickup: the 3 clips of E1M1 are in the room beyond the
+        # door at (832,512) (one at (608,992) and (608,1056), one at (320,864)).
+        # Walk down the corridor, open the door with SPACE, then sprint to the
+        # clip at (608,992) with straight legs before the imps of the room can
+        # block the way or kill the player (movement is ~200 u/s in TCG).
+        # Park the desktop pointer inside the Doom view: the left clicks below
+        # are global for DirectInput and a click over the terminal behind
+        # would raise it over the game (hiding the HUD in the capture).
+        mon.move_to(260, 194)
+        time.sleep(0.3)
+        doom_turn(0)
+        pmark = len(log_text())
+        # The corridor imp (800,400) chases the player down the corridor; kill
+        # it first (3 shots, as in [7]) so it cannot stand in the doorway and
+        # block the sprint to the clip.
+        doom_walk_to(222, 256, what="along the corridor")
+        deadline = time.time() + 45.0
+        while time.time() < deadline:
+            im = doom_imp(pmark)
+            if im is not None and im[2] <= 550:
+                break
+            time.sleep(0.25)
+        s10 = 0
+        kstart = len(log_text())
+        for _n in range(3):
+            doom_aim_at_imp()
+            mon.qmp.button("left", True)
+            s10 += 1
+            require(r"pe-doom: fire ammo=%d\b" % (50 - s10), start=kstart,
+                    timeout=10.0, what="shot %d fired at the corridor imp "
+                    "(ammo %d -> %d)" % (_n + 1, 51 - s10, 50 - s10))
+            time.sleep(0.12)
+            mon.qmp.button("left", False)
+            time.sleep(0.25)
+        require(r"pe-doom: kill imp score=100\b", start=kstart, timeout=10.0,
+                what="the corridor imp was killed before the door")
+        doom_walk_to(832, 256, what="hallway toward the door")
+        doom_turn(90)
+        p = doom_walk_to(832, 640, what="against the closed door")
+        if p is None or math.hypot(832 - p[0], 512 - p[1]) > 80:
+            raise SystemExit("test-pe-seh: DoomWad player is not at the door "
+                             "(pos %s)" % (p,))
+        ostart = len(log_text())
+        mon.qmp.key_event("spc", True)
+        require(r"pe-doom: door open tag=0", start=ostart, timeout=10.0,
+                what="SPACE opened the door to the clip room")
+        time.sleep(0.45)
+        mon.qmp.key_event("spc", False)
+
+        def doom_sprint_to(wx, wy):
+            # One straight leg: face the target, hold W for dist/200 s, no
+            # extra pause (the imps of the room are chasing).
+            p = doom_pos()
+            if p is None:
+                return
+            dist = math.hypot(wx - p[0], wy - p[1])
+            if dist < 8:
+                return
+            doom_turn(math.degrees(math.atan2(wy - p[1], wx - p[0])))
+            q = doom_pos()
+            dist = math.hypot(wx - q[0], wy - q[1])
+            mon.qmp.key_event("w", True)
+            time.sleep(max(0.12, min(3.5, (dist + 6) / 200.0)))
+            mon.qmp.key_event("w", False)
+            time.sleep(0.12)
+
+        for _round in range(2):
+            if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
+                break
+            for wx, wy in ((656, 592), (656, 908), (608, 992)):
+                if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
+                    break
+                doom_sprint_to(wx, wy)
+        require(r"pe-doom: door fully open tag=0", start=ostart, timeout=10.0,
+                what="door finished opening behind the player")
+        m = require(r"pe-doom: pickup clip ammo=(\d+)\b", start=pmark, timeout=10.0,
+                    what="walking over the clip picked it up (+10 ammo)")
+        if int(m.group(1)) != 50 - s10 + 10:
+            raise SystemExit("test-pe-seh: clip pickup gave ammo=%s, expected %d"
+                             % (m.group(1), 50 - s10 + 10))
+        require(r"pe-doom: sound DSITEMUP\b", start=pmark, timeout=5.0,
+                what="clip pickup played DSITEMUP from the WAD")
+        require(r"pe-doom: hud health=\d+ ammo=%d\b" % (50 - s10 + 10),
+                start=pmark, timeout=10.0,
+                what="HUD ammo shows %d after the pickup" % (50 - s10 + 10))
+        # The imps of the room are shooting: grab the frame right away, before
+        # the remaining fireballs can kill the player.
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-07.png"),
+                          110, 40, 620, 470)
+            print("  cap captures/pe-doom-07.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mstart = len(log_text())
         mon.qmp.key_event("f12", True)
-        require(r"pe-doom: key F12 down", start=mark, timeout=10.0,
+        require(r"pe-doom: key F12 down", start=mstart, timeout=10.0,
                 what="F12 pressed")
         mon.qmp.key_event("f12", False)
-        require(r"pe-doom: exit frames=\d+ x=-?\d+ y=-?\d+ angle=-?\d+", start=mark,
+        require(r"pe-doom: exit frames=\d+ x=-?\d+ y=-?\d+ angle=-?\d+", start=mstart,
                 timeout=15.0, what="Doom exited on F12")
-        require(r"pe: exit=0", start=mark, timeout=40.0, what="Doom exit=0")
+        require(r"pe: exit=0", start=mstart, timeout=40.0, what="Doom exit=0")
         if re.search(r"pe-doom: scores saved", log_text()[mark:]):
-            raise SystemExit("test-pe-seh: Doom rewrote scores.ini without a new kill")
+            raise SystemExit("test-pe-seh: Doom rewrote scores.ini without a new high score")
         if re.search(r"pe-doom: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: Doom printed FAIL on the second boot")
 
         # (d) Host-side proof that the bytes really live on the disk image.
         with open(disk, "rb") as fh:
             img = fh.read()
-        for needle in (b"solitaire=8", b"tetris=", b"doom=100", b"WCT1"):
+        for needle in (b"solitaire=8", b"tetris=", b"doom=100", b"WCT1", b"WCS1"):
             if img.find(needle) < 0:
                 raise SystemExit("test-pe-seh: %r not found in the disk image %s"
                                  % (needle, disk))
-        print("  ok  host image check: solitaire=8, tetris=, doom=100 and WCT1 "
+        print("  ok  host image check: solitaire=8, tetris=, doom=100, WCT1 and WCS1 "
               "present in %s" % disk)
-        print("SECOND-BOOT OK: disk scores and Tetris save survive the reboot")
+        print("SECOND-BOOT OK: disk scores, Tetris save and Solitaire save survive "
+              "the reboot")
     finally:
         try:
             pad_srv.close()
@@ -885,6 +1099,8 @@ def main():
                 what="20 closed door sectors found in E1M1")
         require(r"pe-doom: monsters imps=18", start=mark, timeout=10.0,
                 what="18 imps (THINGS type 3001) loaded from E1M1")
+        require(r"pe-doom: pickups clips=3", start=mark, timeout=10.0,
+                what="3 ammo clips (THINGS type 2007) loaded from E1M1")
         require(r"pe-doom: scores file none", start=mark, timeout=10.0,
                 what="no scores.ini on the blank disk yet")
         require(r"pe-doom: scores loaded doom=0", start=mark, timeout=10.0,
@@ -980,7 +1196,7 @@ def main():
                 what="SB16 DMA really started the pistol sound")
         # Move the pointer off the title bar and into the game view: two
         # clicks on the title bar are a double-click (maximise) for the WM,
-        # and the three firing clicks below must land in the client area.
+        # and the firing clicks below must land in the client area.
         mon.move_rel(-140, 120)
         time.sleep(0.3)
         mstart = len(log_text())
@@ -997,15 +1213,80 @@ def main():
             print("  cap captures/pe-doom-01.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
-        # Walk down the start corridor: the imp at (800,400) comes in range
-        # and throws fireballs at the player (health drops).
+        # No door near the spawn: SPACE logs door none.
+        zstart = len(log_text())
+        mon.qmp.key_event("spc", True)
+        require(r"pe-doom: key SPACE down", start=zstart, timeout=10.0,
+                what="SPACE pressed at the spawn (no door nearby)")
+        require(r"pe-doom: door none", start=zstart, timeout=10.0,
+                what="SPACE away from any door logs door none")
+        mon.qmp.key_event("spc", False)
+        require(r"pe-doom: key SPACE up", start=zstart, timeout=10.0,
+                what="SPACE released")
+
+        def doom_imp(since=None):
+            # Last logged position/distance of the nearest living imp.
+            xs = re.findall(r"pe-doom: imp x=(-?\d+) y=(-?\d+) d=(\d+)",
+                            log_text()[mark if since is None else since:])
+            if not xs:
+                return None
+            x, y, d = xs[-1]
+            return int(x), int(y), int(d)
+
+        def doom_aim_at_imp(max_turns=4, tol=1.5):
+            # Re-aim at the moving imp from the last logged imp/player lines.
+            for _ in range(max_turns):
+                p = doom_pos()
+                im = doom_imp()
+                if p is None or im is None:
+                    return p
+                ang = math.degrees(math.atan2(im[1] - p[1], im[0] - p[0]))
+                doom_turn(ang)
+                q = doom_pos()
+                if q is None:
+                    return p
+                cur = math.degrees(math.atan2(im[1] - q[1], im[0] - q[0]))
+                if abs(((cur - q[2] + 180) % 360) - 180) <= tol:
+                    return q
+            return doom_pos()
+
+        # Walk down the start corridor: the imp at (800,400) sees the player
+        # and chases them (~70 u/s, simple steer toward the player); the
+        # nearest-imp log shows the distance shrinking until it is adjacent.
         doom_walk_to(222, 256, what="toward the first imp")
+        deadline = time.time() + 50.0
+        shot_chase = False
+        while time.time() < deadline:
+            im = doom_imp(mark)
+            if im is not None and im[2] <= 180 and not shot_chase:
+                shot_chase = True
+                try:
+                    shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-02.png"),
+                                  130, 44, 560, 420)
+                    print("  cap captures/pe-doom-02.png")
+                except Exception as e:  # noqa: BLE001
+                    print("  (capture failed: %s)" % e)
+                continue
+            if im is not None and im[2] <= 40:
+                break
+            time.sleep(0.25)
+        vals = [int(d) for d in re.findall(
+            r"pe-doom: imp x=-?\d+ y=-?\d+ d=(\d+)", log_text()[mark:])]
+        k = len(vals) - 1
+        while k > 0 and vals[k - 1] > vals[k]:
+            k -= 1
+        run = vals[k:]
+        if not vals or vals[-1] > 40 or len(run) < 8 or run[0] < run[-1] + 200:
+            raise SystemExit("test-pe-seh: DoomWad imp did not chase the player "
+                             "(d %s)" % vals[-8:])
+        print("  ok  an imp chased the player: nearest imp distance %d -> %d "
+              "(%d samples)" % (run[0], run[-1], len(run)))
         require(r"pe-doom: imp fire", start=mark, timeout=10.0,
                 what="an imp in line of sight threw a fireball")
         require(r"pe-doom: sound DSFIRSHT\b", start=mark, timeout=5.0,
                 what="imp attack played DSFIRSHT from the WAD")
         m = require(r"pe-doom: hurt dmg=10 health=(\d+)", start=mark,
-                    timeout=15.0, what="an imp fireball hit the player and lowered health")
+                    timeout=30.0, what="an imp fireball hit the player and lowered health")
         health_hit = int(m.group(1))
         if health_hit >= 100:
             raise SystemExit("test-pe-seh: DoomWad health did not drop (%d)" % health_hit)
@@ -1013,32 +1294,71 @@ def main():
                 timeout=10.0, what="GDI HUD health follows the damage (%d)" % health_hit)
         require(r"pe-doom: sound DSPLPAIN\b", start=mark, timeout=10.0,
                 what="player pain sound DSPLPAIN from the WAD")
-        # Aim at the imp at (800,400) from the logged player position.
-        px, py, _ = doom_pos()
-        imp_ang = math.degrees(math.atan2(400 - py, 800 - px))
-        mstart = len(log_text())
-        doom_turn(imp_ang)
-        if not re.search(r"pe-doom: mouse dx=", log_text()[mstart:]):
-            raise SystemExit("test-pe-seh: DoomWad mouse did not turn toward the imp")
-        print("  ok  aimed at the imp (target %.1f deg, now %s)"
-              % (imp_ang, doom_pos()))
-        time.sleep(0.4)
-        mon.wait_frames(2, timeout=10)
+        # The imp is adjacent (d <= 40): walking into it is blocked.
+        bstart = len(log_text())
+        for _ in range(4):
+            p = doom_pos()
+            im = doom_imp()
+            if p is None or im is None:
+                break
+            doom_turn(math.degrees(math.atan2(im[1] - p[1], im[0] - p[0])))
+            doom_key_w(0.5, "into the adjacent imp")
+            if re.search(r"pe-doom: blocked imp", log_text()[bstart:]):
+                break
+        require(r"pe-doom: blocked imp", start=bstart, timeout=5.0,
+                what="the adjacent imp blocks the player's movement (idle imp stops W)")
+        # Stand still without firing: the imp kills the player for real (10
+        # hits of 10), the death screen is drawn, then the scene restarts.
+        dmark = len(log_text())
+        require(r"pe-doom: dead score=0\b", start=dmark, timeout=90.0,
+                what="the imp killed the player (health 0 -> dead score=0)")
+        require(r"pe-doom: death screen score=0 hi=0\b", start=dmark, timeout=10.0,
+                what="death screen drawn with SCORE 0 and HI 0")
+        # Let the guest paint the death frame before the screendump.
+        time.sleep(0.15)
+        mon.wait_frames(2, timeout=3)
         try:
-            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-02.png"),
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-03.png"),
                           130, 44, 560, 420)
-            print("  cap captures/pe-doom-02.png")
+            print("  cap captures/pe-doom-03.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
-        # Three shots kill the imp (25 damage each, 60 hp).
+        require(r"pe-doom: restart health=100 ammo=50\b", start=dmark, timeout=15.0,
+                what="scene restarted in place after the death screen (health 100, ammo 50)")
+        require(r"pe-doom: hud health=100 ammo=50\b", start=dmark, timeout=10.0,
+                what="HUD back to HEALTH 100 AMMO 50 after the restart")
+        require(r"pe-doom: pos x=-416 y=256 angle=0 frame=\d+", start=dmark,
+                timeout=15.0, what="player back at the E1M1 start after the restart")
+        rmark = len(log_text())
+        shots = 0                      # the restart refilled the ammo to 50
+        # After the restart: walk down the corridor again and kill the chasing
+        # imp from range (25 damage per shot, 60 hp): it leaves a corpse and
+        # +100 score.
+        doom_walk_to(222, 256, what="toward the chasing imp")
+        deadline = time.time() + 45.0
+        while time.time() < deadline:
+            im = doom_imp(dmark)
+            if im is not None and im[2] <= 550:
+                break
+            time.sleep(0.25)
+        im = doom_imp(dmark)
+        if im is None or im[2] > 550:
+            raise SystemExit("test-pe-seh: DoomWad imp did not chase after the "
+                             "restart (imp %s)" % (im,))
+        print("  ok  imp chasing again after the restart (imp %s)" % (im,))
+        time.sleep(0.2)
+        doom_aim_at_imp()
+        print("  ok  aimed at the chasing imp (now %s, imp %s)"
+              % (doom_pos(), doom_imp()))
         mstart = len(log_text())
         for n in range(3):
+            doom_aim_at_imp()
             mon.qmp.button("left", True)
             shots += 1
             require(r"pe-doom: fire ammo=%d\b" % (50 - shots), start=mstart,
                     timeout=10.0, what="shot %d fired (ammo %d -> %d)"
                     % (n + 1, 51 - shots, 50 - shots))
-            time.sleep(0.15)
+            time.sleep(0.12)
             mon.qmp.button("left", False)
             time.sleep(0.25)
         require(r"pe-doom: hit imp hp=35\b", start=mstart, timeout=10.0,
@@ -1047,52 +1367,70 @@ def main():
                 what="second shot hit the imp (hp 35 -> 10)")
         require(r"pe-doom: kill imp score=100\b", start=mstart, timeout=10.0,
                 what="third shot killed the imp (+100 score)")
+        require(r"pe-doom: corpse x=-?\d+ y=-?\d+", start=mstart, timeout=10.0,
+                what="the dead imp left a corpse in the level")
         require(r"pe-doom: sound DSPODTH1\b", start=mstart, timeout=10.0,
                 what="imp death sound DSPODTH1 from the WAD")
         require(r"pe-doom: score 100 hi 100\b", start=mstart, timeout=10.0,
                 what="score 100 became the high score (HI 100)")
-        time.sleep(0.5)
+        time.sleep(0.4)
         mon.wait_frames(3, timeout=10)
         try:
-            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-03.png"),
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-05.png"),
                           130, 44, 560, 420)
-            print("  cap captures/pe-doom-03.png")
+            print("  cap captures/pe-doom-05.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
         # Door: walk to (832,256), turn +90 deg (+y) and walk up to the closed
-        # door leaf at y=512 (midpoint (832,512), texture AQDOOR02); SPACE
-        # opens it, W then walks through into the room beyond.
+        # door leaf at y=512 (midpoint (832,512), texture AQDOOR02). Firing a
+        # shot and pressing SPACE right away overlaps DSPISTOL and DSDOROPN on
+        # the SB16 (audio: pcm mix voices=2: one DMA stream, two voices mixed).
         doom_walk_to(832, 256, what="hallway toward the door")
         doom_turn(90)
-        p = doom_walk_to(832, 640, what="against the closed door")
+        # Stop ~50 units before the door (still within the 80 units the SPACE
+        # open needs) so the capture shows the whole leaf and the room under it.
+        p = doom_walk_to(832, 455, stop=20, what="near the closed door")
         if p is None or math.hypot(832 - p[0], 512 - p[1]) > 80:
             raise SystemExit("test-pe-seh: DoomWad player is not within range of "
                              "the door (pos %s)" % (p,))
         print("  ok  standing at the closed door (pos x=%d y=%d)" % p[:2])
         dstart = len(log_text())
+        mon.qmp.button("left", True)
+        shots += 1
+        require(r"pe-doom: fire ammo=%d\b" % (50 - shots), start=dstart, timeout=10.0,
+                what="one shot fired at the door (ammo %d -> %d)"
+                % (51 - shots, 50 - shots))
+        time.sleep(0.1)
+        mon.qmp.button("left", False)
         mon.qmp.key_event("spc", True)
         require(r"pe-doom: key SPACE down", start=dstart, timeout=10.0,
                 what="DirectInput keyboard saw SPACE pressed")
         require(r"pe-doom: door open tag=0", start=dstart, timeout=10.0,
-                what="SPACE opened the nearby door (tag 0)")
+                what="SPACE started opening the nearby door (tag 0)")
         require(r"pe-doom: sound DSDOROPN\b", start=dstart, timeout=5.0,
                 what="door opening played DSDOROPN from the WAD")
+        require(r"audio: pcm mix voices=2 len=\d+ rate=\d+ left=\d+ out_rate=\d+",
+                start=dstart, timeout=5.0,
+                what="DSDOROPN mixed with the still-playing pistol shot (2 voices on the SB16)")
         mon.qmp.key_event("spc", False)
         require(r"pe-doom: key SPACE up", start=dstart, timeout=10.0,
                 what="SPACE released")
-        time.sleep(0.3)
-        mon.wait_frames(2, timeout=8)
+        time.sleep(0.1)
+        mon.wait_frames(1, timeout=8)
         try:
             shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-04.png"),
                           130, 44, 560, 420)
             print("  cap captures/pe-doom-04.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+        # The leaf slides up from the floor: the player passes under it as soon
+        # as the opening is high enough (h >= 56, ~0.3 s after SPACE), before
+        # the fully-open log at 0.8 s.
+        p = doom_walk_to(832, 620, what="under the rising door")
         require(r"pe-doom: door fully open tag=0", start=dstart, timeout=10.0,
                 what="door finished opening (0.8 s)")
-        p = doom_walk_to(832, 620, what="through the open door")
         if p is None or p[1] < 560:
-            raise SystemExit("test-pe-seh: DoomWad player did not walk through the "
+            raise SystemExit("test-pe-seh: DoomWad player did not walk under the "
                              "opened door (pos %s)" % (p,))
         through = False
         deadline = time.time() + 8.0
@@ -1107,7 +1445,7 @@ def main():
         if not through:
             raise SystemExit("test-pe-seh: DoomWad player did not walk through the "
                              "opened door (pos %s)" % (doom_pos(),))
-        print("  ok  player walked through the opened door (pos x=%d y=%d)"
+        print("  ok  player walked under the opened door (pos x=%d y=%d)"
               % doom_pos()[:2])
         # Arrow keys (E0-prefixed PS/2 scancodes -> DIK_LEFT 0xCB /
         # DIK_RIGHT 0xCD through DirectInput8): turn the camera.
@@ -1140,6 +1478,16 @@ def main():
                                  % keyname.upper())
             print("  ok  %s arrow turned the camera (angle %d -> %s)"
                   % (keyname.upper(), a_before, doom_last_angle(kstart)))
+        # Close after the hold delay (~4 s + 0.8 s): the door closes again once
+        # the player is out of the doorway.
+        require(r"pe-doom: door closing tag=0", start=dstart, timeout=20.0,
+                what="door started closing after the open hold delay (~4 s)")
+        require(r"pe-doom: sound DSDORCLS\b", start=dstart, timeout=5.0,
+                what="door closing played DSDORCLS from the WAD")
+        require(r"pe-doom: door closed tag=0", start=dstart, timeout=10.0,
+                what="door fully closed again (leaf back at the floor)")
+        if re.search(r"pe-doom: dead score=", log_text()[rmark:]):
+            raise SystemExit("test-pe-seh: DoomWad player died again after the restart")
         mstart = len(log_text())
         mon.qmp.key_event("f12", True)
         require(r"pe-doom: key F12 down", start=mstart, timeout=10.0,
@@ -1273,11 +1621,23 @@ def main():
 
         print("[9] perun /apps/Solitaire.exe (Klondike souris + clavier, meilleurs scores)")
         flush_shell()
-        def lclick():
-            mon.qmp.button("left", True)
-            time.sleep(0.12)
-            mon.qmp.button("left", False)
-            time.sleep(0.3)
+        def sol_click(pat, tries=6):
+            # A short press can fall between two polls under TCG: press until
+            # the game logged `pat`, waiting >1 s after each release so a
+            # click that was received is not sent twice (a second click would
+            # toggle the selection).
+            rx = re.compile(pat)
+            for _ in range(tries):
+                since = len(log_text())
+                mon.qmp.button("left", True)
+                time.sleep(0.18)
+                mon.qmp.button("left", False)
+                t0 = time.time()
+                while time.time() - t0 < 1.3:
+                    if rx.search(log_text()[since:]):
+                        return True
+                    time.sleep(0.08)
+            return False
 
         mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
         time.sleep(0.3)
@@ -1291,6 +1651,10 @@ def main():
                 what="no Solitaire high score in it yet (solitaire=0)")
         require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=mark,
                 timeout=10.0, what="deterministic deal (seed 12345, 24 stock cards)")
+        require(r"pe-sol: save file D:/solitaire\.sav", start=mark, timeout=10.0,
+                what="current game saved to D:/solitaire.sav on the FAT disk")
+        require(r"pe-sol: save score=0 moves=0 stock=24 waste=0", start=mark,
+                timeout=10.0, what="fresh deal saved (score 0, moves 0, stock 24, waste 0)")
         require(r"pe-sol: window 512x298", start=mark, timeout=10.0,
                 what="Solitaire window created")
         require(r"pe-sol: OK solitaire", start=mark, timeout=30.0,
@@ -1300,10 +1664,16 @@ def main():
         # QD, 3C, 7C, 6S, JH, 4C, JD; stock 24, first draws 6C, 5C, 5H, 7H, 6D.
         # (a) three draws with the keyboard (D): 6C, 5C, 5H (5H can go on 6S)
         def press_draw():
-            mon.qmp.key_event("d", True)
-            time.sleep(0.08)
-            mon.qmp.key_event("d", False)
-            time.sleep(0.25)
+            # Each draw rewrites D:/solitaire.sav on the FAT disk, which can
+            # delay the guest a little: retry if the draw was not seen.
+            for _ in range(4):
+                since = len(log_text())
+                mon.qmp.key_event("d", True)
+                time.sleep(0.12)
+                mon.qmp.key_event("d", False)
+                time.sleep(0.3)
+                if re.search(r"pe-sol: draw ", log_text()[since:]):
+                    return
 
         dstart = len(log_text())
         press_draw()
@@ -1337,7 +1707,9 @@ def main():
             raise SystemExit("test-pe-seh: Solitaire virtual pointer did not reach (105,56)")
         print("  ok  mouse moved the game pointer to waste (105,56)")
         cstart = len(log_text())
-        lclick()
+        if not sol_click(r"pe-sol: click x=105 y=56"):
+            raise SystemExit("test-pe-seh: Solitaire did not see the click on "
+                             "the waste (105,56)")
         require(r"pe-sol: click x=105 y=56", start=cstart, timeout=10.0,
                 what="left click on the waste recorded at (105,56)")
         require(r"pe-sol: select waste", start=cstart, timeout=10.0,
@@ -1347,7 +1719,9 @@ def main():
         if not sol_wait_vxy(249, 139, vmark):
             raise SystemExit("test-pe-seh: Solitaire virtual pointer did not reach (249,139)")
         cstart = len(log_text())
-        lclick()
+        if not sol_click(r"pe-sol: click x=249 y=139"):
+            raise SystemExit("test-pe-seh: Solitaire did not see the click on "
+                             "tableau 4 (249,139)")
         require(r"pe-sol: click x=249 y=139", start=cstart, timeout=10.0,
                 what="left click on tableau 4 recorded at (249,139)")
         require(r"pe-sol: move waste -> tableau4 score=5 moves=1", start=cstart,
@@ -1367,35 +1741,62 @@ def main():
                 what="fifth draw: 6D, one more point spent")
         # (d) keyboard: RIGHT moves the cursor 0 (stock) -> 1 (waste), ENTER
         # selects the 6D; RIGHT x7 moves 1 -> 8 (tableau 3, top 7C), ENTER
-        # puts the red 6 on the black 7 (+5 -> score 8).
+        # puts the red 6 on the black 7 (+5 -> score 8).  Each key is held
+        # until the game logged the down edge, then released and waited for
+        # the up edge: under TCG a frame can be slower than a short tap, and a
+        # missed tap is simply pressed again (cursor moves by one per edge).
+        def sol_tap(qname, kname, tries=8, hold=0.2):
+            for _ in range(tries):
+                since = len(log_text())
+                mon.qmp.key_event(qname, True)
+                time.sleep(hold)
+                mon.qmp.key_event(qname, False)
+                t0 = time.time()
+                if not wait_ok(r"pe-sol: key %s down" % kname, since, 1.5):
+                    time.sleep(0.3)
+                    continue
+                t0 = time.time()
+                wait_ok(r"pe-sol: key %s up" % kname, since, 2.0)
+                time.sleep(0.15)
+                return True
+            return False
+
+        def wait_ok(pat, since, limit):
+            rx = re.compile(pat)
+            t0 = time.time()
+            while time.time() - t0 < limit:
+                if rx.search(log_text()[since:]):
+                    return True
+                time.sleep(0.08)
+            return False
+
         kstart = len(log_text())
-        mon.qmp.key_event("right", True)
-        time.sleep(0.08)
-        mon.qmp.key_event("right", False)
-        time.sleep(0.2)
+        if not sol_tap("right", "RIGHT"):
+            raise SystemExit("test-pe-seh: Solitaire did not see RIGHT pressed")
         require(r"pe-sol: key RIGHT down", start=kstart, timeout=10.0,
                 what="RIGHT arrow moved the Solitaire cursor to the waste")
-        mon.qmp.key_event("ret", True)
-        time.sleep(0.08)
-        mon.qmp.key_event("ret", False)
-        time.sleep(0.2)
+        require(r"pe-sol: key RIGHT up", start=kstart, timeout=10.0,
+                what="RIGHT arrow released")
+        if not sol_tap("ret", "ENTER"):
+            raise SystemExit("test-pe-seh: Solitaire did not see ENTER pressed")
         require(r"pe-sol: key ENTER down", start=kstart, timeout=10.0,
                 what="ENTER pressed")
         require(r"pe-sol: select waste", start=kstart, timeout=10.0,
                 what="keyboard selected the 6D in the waste")
         for _ in range(7):
-            mon.qmp.key_event("right", True)
-            time.sleep(0.06)
-            mon.qmp.key_event("right", False)
-            time.sleep(0.12)
-        require(r"pe-sol: key RIGHT up", start=kstart, timeout=10.0,
+            if not sol_tap("right", "RIGHT"):
+                raise SystemExit("test-pe-seh: Solitaire missed a RIGHT press "
+                                 "while moving to tableau 3")
+        require(r"pe-sol: key RIGHT down", start=kstart, timeout=10.0,
                 what="RIGHT arrow moved the cursor to tableau 3")
-        mon.qmp.key_event("ret", True)
-        time.sleep(0.08)
-        mon.qmp.key_event("ret", False)
-        time.sleep(0.3)
+        if not sol_tap("ret", "ENTER"):
+            raise SystemExit("test-pe-seh: Solitaire did not see the second ENTER")
+        require(r"pe-sol: key ENTER down", start=kstart, timeout=10.0,
+                what="second ENTER pressed")
         require(r"pe-sol: move waste -> tableau3 score=8 moves=2", start=kstart,
                 timeout=10.0, what="keyboard moved 6D onto the 7C of tableau 3 (+5)")
+        require(r"pe-sol: save score=8 moves=2 stock=19 waste=3", start=kstart,
+                timeout=10.0, what="game saved after the move (score 8, moves 2, stock 19, waste 3)")
         time.sleep(0.6)
         mon.wait_frames(3, timeout=10)
         try:
@@ -1404,10 +1805,13 @@ def main():
             print("  cap captures/pe-sol-01.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+        f12mark = len(log_text())
         mon.qmp.key_event("f12", True)
-        require(r"pe-sol: key F12 down", start=mark, timeout=10.0,
+        require(r"pe-sol: key F12 down", start=f12mark, timeout=10.0,
                 what="F12 pressed in Solitaire")
         mon.qmp.key_event("f12", False)
+        require(r"pe-sol: save score=8 moves=2 stock=19 waste=3", start=f12mark,
+                timeout=15.0, what="F12 saved the game state to D:/solitaire.sav")
         require(r"pe-sol: highscore new score=8", start=mark, timeout=15.0,
                 what="score 8 became the new best score")
         require(r"pe-sol: scores saved solitaire=8 file D:/scores\.ini", start=mark,
@@ -1418,7 +1822,7 @@ def main():
         if re.search(r"pe-sol: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: Solitaire printed FAIL")
 
-        print("[9b] perun /apps/Solitaire.exe (rechargement des meilleurs scores)")
+        print("[9b] perun /apps/Solitaire.exe (reprise de la partie sauvegardee)")
         flush_shell()
         mark2 = len(log_text())
         mon.type_text("perun /apps/Solitaire.exe\n")
@@ -1428,10 +1832,16 @@ def main():
                 what="scores.ini found on the FAT disk D:")
         require(r"pe-sol: scores loaded solitaire=8", start=mark2, timeout=10.0,
                 what="best score 8 reloaded from D:/scores.ini")
-        require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=mark2,
-                timeout=10.0, what="second deal")
+        mt = require(r"pe-sol: save file D:/solitaire\.sav", start=mark2, timeout=10.0,
+                     what="D:/solitaire.sav read back from the FAT disk")
+        mr = require(r"pe-sol: resume score=8 moves=2 stock=19 waste=3", start=mt.end(),
+                     timeout=10.0,
+                     what="exact game resumed: score 8, 2 moves, stock 19, waste 3")
+        if re.search(r"pe-sol: deal ", log_text()[mark2:mark2 + mr.start()]):
+            raise SystemExit("test-pe-seh: Solitaire dealt a new game instead of "
+                             "resuming the saved one")
         require(r"pe-sol: OK solitaire", start=mark2, timeout=30.0,
-                what="first frame of the second Solitaire run drawn")
+                what="first frame of the resumed Solitaire game drawn")
         time.sleep(0.7)
         mon.wait_frames(3, timeout=10)
         try:
@@ -1440,17 +1850,45 @@ def main():
             print("  cap captures/pe-sol-02.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
-        mon.qmp.key_event("d", True)
-        require(r"pe-sol: key D down", start=mark2, timeout=10.0,
+        # N deals a fresh deterministic game (and saves it), D draws one card.
+        nstart = len(log_text())
+        for _ in range(4):
+            mon.qmp.key_event("n", True)
+            time.sleep(0.12)
+            mon.qmp.key_event("n", False)
+            time.sleep(0.3)
+            if re.search(r"pe-sol: deal ", log_text()[nstart:]):
+                break
+        require(r"pe-sol: key N down", start=nstart, timeout=10.0,
+                what="N pressed for a new deal")
+        require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=nstart,
+                timeout=10.0, what="N dealt the deterministic fresh game")
+        require(r"pe-sol: save score=0 moves=0 stock=24 waste=0", start=nstart,
+                timeout=10.0, what="new deal saved over D:/solitaire.sav")
+        require(r"pe-sol: key N up", start=nstart, timeout=10.0, what="N released")
+        dmark = len(log_text())
+        for _ in range(4):
+            since = len(log_text())
+            mon.qmp.key_event("d", True)
+            time.sleep(0.12)
+            mon.qmp.key_event("d", False)
+            time.sleep(0.3)
+            if re.search(r"pe-sol: draw ", log_text()[since:]):
+                break
+        require(r"pe-sol: key D down", start=dmark, timeout=10.0,
                 what="D pressed in the second run")
-        require(r"pe-sol: draw waste=1 stock=23 score=0", start=mark2, timeout=10.0,
-                what="second run drew one card")
-        mon.qmp.key_event("d", False)
-        require(r"pe-sol: key D up", start=mark2, timeout=10.0, what="D released")
+        require(r"pe-sol: draw waste=1 stock=23 score=0", start=dmark, timeout=10.0,
+                what="second run drew one card after the new deal")
+        require(r"pe-sol: save score=0 moves=0 stock=23 waste=1", start=dmark,
+                timeout=10.0, what="one-card draw saved (score 0, moves 0, stock 23, waste 1)")
+        require(r"pe-sol: key D up", start=dmark, timeout=10.0, what="D released")
+        f12mark = len(log_text())
         mon.qmp.key_event("f12", True)
-        require(r"pe-sol: key F12 down", start=mark2, timeout=10.0,
+        require(r"pe-sol: key F12 down", start=f12mark, timeout=10.0,
                 what="F12 pressed in the second run")
         mon.qmp.key_event("f12", False)
+        require(r"pe-sol: save score=0 moves=0 stock=23 waste=1", start=f12mark,
+                timeout=15.0, what="F12 saved the one-card game")
         require(r"pe-sol: exit score=0 moves=0", start=mark2, timeout=15.0,
                 what="second run exited with score 0")
         require(r"pe-sol: scores saved solitaire=8 file D:/scores\.ini", start=mark2,
@@ -1460,6 +1898,7 @@ def main():
             raise SystemExit("test-pe-seh: Solitaire printed FAIL on the second run")
 
         SAVED["solitaire"] = 8
+        SAVED["sol_resume"] = "score=0 moves=0 stock=23 waste=1"
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
               "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE, "
