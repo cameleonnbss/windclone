@@ -32260,6 +32260,284 @@ def run_taskbar743_scenario(iso, shot=None):
         _wc_close(proc, mon)
 
 
+def run_todo766_scenario(iso, shot=None):
+    """Lot 0.1.766 : To Do : echeance avec heure (AAAA-MM-JJ HH:MM),
+    rappel visuel (toast + notification + journal, une seule fois), retard
+    signale, entree d'heure invalide refusee, persistance apres redemarrage."""
+    disk = _fresh_disk("w11todo766")
+    log, monp, qmpp = ("/tmp/wc-w11todo766.log", "/tmp/wc-w11todo766-mon", "/tmp/wc-w11todo766-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "todo", r"todo: opened", 25)
+        _settings_wait_after(log, mark, r"todo: seeded 4 tasks", 20)
+        txt = open(log, errors="replace").read()
+        m = re.search(r"rtc: date day (\d+) month (\d+) year (\d+)", txt)
+        if not m:
+            raise SystemExit("todo766: cannot read rtc date")
+        today = "20%02d-%02d-%02d" % (int(m.group(3)), int(m.group(2)), int(m.group(1)))
+        # Echeance avec heure deja passee (today 00:00) : retard + rappel
+        # immediat (rattrapage) une seule fois.
+        mark = _log_size(log)
+        mon.key("e")
+        _settings_wait_after(log, mark, r"todo: due edit Préparer la démo WindClone", 20)
+        mon.type_text(today + " 00:00")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"todo: due Préparer la démo WindClone " + today + r" 00:00", 20)
+        _settings_wait_after(log, mark, r"todo: saved", 20)
+        _settings_wait_after(log, mark, r"todo: reminder Préparer la démo WindClone " + today + r" 00:00", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed To Do", 20)
+        _settings_wait_after(log, mark, r"notif: saved \d+", 20)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-766-todo-rappel.png")
+        time.sleep(1.5)
+        txt = open(log, errors="replace").read()
+        reminders = len(re.findall(r"todo: reminder Préparer la démo WindClone", txt))
+        if reminders != 1:
+            raise SystemExit("todo766: reminder fired %d times, expected 1" % reminders)
+        # Heure invalide refusee, l'echeance deja enregistree reste intacte.
+        mark = _log_size(log)
+        mon.key("e")
+        _settings_wait_after(log, mark, r"todo: due edit Préparer la démo WindClone current=" + today + r" 00:00", 20)
+        mon.type_text(today + " 25:00")
+        mon.key("ret")
+        _settings_wait_after(log, mark, r"todo: due invalid " + today + r" 25:00", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-766-todo-invalide.png")
+        mon.key("esc")
+        _settings_wait_after(log, mark, r"todo: closed", 20)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    log2, monp2, qmpp2 = ("/tmp/wc-w11todo766b.log", "/tmp/wc-w11todo766b-mon", "/tmp/wc-w11todo766b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _ui_run_open(mon2, log2, "todo", r"todo: opened", 25)
+        _settings_wait_after(log2, mark, r"todo: loaded 4 tasks", 20)
+        _settings_wait_after(log2, mark, r"todo: task 0 list=\w+ done=0 due=" + today + r" title=Préparer la démo WindClone time=00:00", 20)
+        time.sleep(1.2)
+        txt = open(log2, errors="replace").read()
+        if "todo: reminder Préparer la démo WindClone" in txt:
+            raise SystemExit("todo766: overdue task re-notified after reboot")
+        print("    ok: todo766 -> echeance date+heure, rappel unique toast/notification, retard signale, 25:00 refuse, heure persistee apres redemarrage")
+    finally:
+        _wc_close(proc2, mon2)
+
+
+def run_weather766_scenario(iso, shot=None):
+    """Lot 0.1.766 : Meteo : les previsions incoherentes (min > max, dates
+    hors ordre, date invalide, code WMO inconnu, temperature non numerique)
+    sont refusees avec la raison, sans ecraser le cache valide."""
+    webdir = tempfile.mkdtemp(prefix="wcweb-weather766-")
+    base = {
+        "current": {"time": "2026-12-29T05:00", "temperature_2m": 12.5,
+                    "relative_humidity_2m": 64, "wind_speed_10m": 9.0,
+                    "weather_code": 2},
+        "daily": {"time": ["2026-12-29", "2026-12-30", "2026-12-31"],
+                  "weather_code": [2, 3, 61],
+                  "temperature_2m_max": [15.0, 16.0, 14.0],
+                  "temperature_2m_min": [7.0, 8.0, 6.0]},
+    }
+    def variant(name, edit):
+        import copy
+        d = copy.deepcopy(base)
+        edit(d["daily"])
+        with open(os.path.join(webdir, name), "w") as fh:
+            json.dump(d, fh, separators=(",", ":"))
+    with open(os.path.join(webdir, "valid.json"), "w") as fh:
+        json.dump(base, fh, separators=(",", ":"))
+    variant("bad_min.json", lambda d: d.update(temperature_2m_max=[5.0, 16.0, 14.0]))
+    variant("bad_order.json", lambda d: d.update(time=["2026-12-30", "2026-12-29", "2026-12-31"]))
+    variant("bad_date.json", lambda d: d.update(time=["2026-12-29", "2026-02-30", "2026-12-31"]))
+    variant("bad_code.json", lambda d: d.update(weather_code=[2, 999, 61]))
+    variant("bad_temp.json", lambda d: d.update(temperature_2m_max=["abc", 16.0, 14.0]))
+    web = subprocess.Popen(
+        [sys.executable, os.path.join(HERE, "..", "net", "wcweb.py"), "18085", webdir],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1.0)
+    disk = _fresh_disk("w11weather766")
+    log, monp, qmpp = ("/tmp/wc-w11weather766.log", "/tmp/wc-w11weather766-mon", "/tmp/wc-w11weather766-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        mark = _log_size(log)
+        _ui_term_type(mon, W, H, "echo http://10.0.2.2:18085/valid.json > /weather.url\n")
+        _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+        _wc_clean_desktop(mon, W, H)
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: fetch http://10\.0\.2\.2:18085/valid\.json", 20)
+        _settings_wait_after(log, mark, r"weather: data temp=12\.5", 30)
+        _settings_wait_after(log, mark, r"weather: forecast check ok days=3", 20)
+        _settings_wait_after(log, mark, r"weather: cache saved city=Lille temp=12\.5 days=3", 20)
+        mark = _log_size(log)
+        mon.key("q")
+        _settings_wait_after(log, mark, r"weather: closed", 20)
+        # Terminal pour changer weather.url entre chaque essai.
+        _ui_run_open(mon, log, "cmd", r"shell: running 'cmd' from the prompt", 20)
+        cases = [
+            ("bad_min.json", "day=0 reason=min_gt_max"),
+            ("bad_order.json", "day=1 reason=order"),
+            ("bad_date.json", "day=1 reason=date"),
+            ("bad_code.json", "day=1 reason=code"),
+            ("bad_temp.json", "day=0 reason=temp"),
+        ]
+        for fname, expect in cases:
+            mark = _log_size(log)
+            _ui_term_type(mon, W, H, "echo http://10.0.2.2:18085/%s > /weather.url\n" % fname)
+            _settings_wait_after(log, mark, r"shell: echo exited with 0", 30)
+            mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+            _settings_wait_after(log, mark, r"weather: fetch http://10\.0\.2\.2:18085/" + fname.replace(".", r"\."), 20)
+            _settings_wait_after(log, mark, r"weather: forecast check invalid " + expect, 20)
+            _settings_wait_after(log, mark, r"weather: offline weather_offline_data", 30)
+            time.sleep(0.3)
+            saves = len(re.findall(r"weather: cache saved", open(log, errors="replace").read()))
+            if saves != 1:
+                raise SystemExit("weather766: invalid %s overwrote cache (saves=%d)" % (fname, saves))
+            mark = _log_size(log)
+            mon.key("q")
+            _settings_wait_after(log, mark, r"weather: closed", 20)
+        # Rouvrir avec la derniere URL invalide : le cache valide est intact.
+        mark = _ui_run_open(mon, log, "weather", r"wm: weather opened via shell", 30)
+        _settings_wait_after(log, mark, r"weather: cache loaded city=Lille temp=12\.5 days=3", 20)
+        _settings_wait_after(log, mark, r"weather: offline weather_offline_data", 30)
+        time.sleep(0.5)
+        _shot_png(mon, "/tmp/wc-w11-766-meteo-cache-conserve.png")
+        if shot:
+            mon.shot(shot)
+    finally:
+        try:
+            web.terminate()
+            web.wait(timeout=5)
+        except Exception:
+            try:
+                web.kill()
+            except Exception:
+                pass
+        _wc_close(proc, mon)
+        shutil.rmtree(webdir, ignore_errors=True)
+    print("    ok: weather766 -> 5 reponses incoherentes refusees avec raison (min_gt_max, order, date, code, temp), cache valide 12.5/3 jours conserve")
+
+
+def run_taskbar766_scenario(iso, shot=None):
+    """Lot 0.1.766 : barre des taches : fenetre reduite restauree au clic,
+    epinglage d'une appli persistant apres redemarrage, fuseau horaire
+    applique a l'horloge, historique du centre de notifications conserve."""
+    disk = _fresh_disk("w11taskbar766")
+    log, monp, qmpp = ("/tmp/wc-w11taskbar766.log", "/tmp/wc-w11taskbar766-mon", "/tmp/wc-w11taskbar766-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        # 1) Reduire puis restaurer l'Explorateur au clic sur son bouton.
+        mark = _log_size(log)
+        mon.double_click(ICON_X + ICON_W // 2, 108 + 30)
+        _settings_wait_after(log, mark, r"wm: explorer opened", 30)
+        time.sleep(0.4)
+        sxc, _ = _wc_start_button(log, H)
+        tb_x = sxc + tb_first_app_off()
+        tb_y = H - TASKBAR_H + 22
+        mark = _log_size(log)
+        mon.click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: window minimised", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-766-taskbar-reduite.png")
+        mark = _log_size(log)
+        mon.click(tb_x, tb_y)
+        _settings_wait_after(log, mark, r"wm: window restored from taskbar", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-766-taskbar-restauree.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.4)
+        # 2) Epingler le Bloc-notes depuis le menu Demarrer.
+        left, top, mh, rx, ry = _start_search_note(mon, log, W, H)
+        mon.right_click(rx, ry)
+        _settings_wait(log, r"wm: start menu context menu", 20)
+        time.sleep(0.35)
+        x, y = _start_ctx_item_xy(W, H, left, top, mh, rx, ry, 2)
+        mon.click(x, y)
+        _settings_wait(log, r"wm: taskbar app pinned note", 20)
+        _settings_wait(log, r"wm: taskbar pinned", 20)
+        mon.key("esc")
+        mon.key("esc")
+        _settings_wait(log, r"wm: start menu closed", 20)
+        time.sleep(0.4)
+        # 3) Notification reelle (Bloc-notes ferme avec modifications).
+        mark = _ui_run_open(mon, log, "notepad", r"wm: note opened via shell", 40)
+        mon.type_text("draft")
+        _settings_wait_after(log, mark, r"notewin: status line 1 col \d+", 20)
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"notewin: close confirm", 20)
+        mark = _log_size(log)
+        mon.key("n")
+        _settings_wait_after(log, mark, r"notewin: close discard", 20)
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        _settings_wait_after(log, mark, r"wm: notification pushed Notepad", 20)
+        _settings_wait_after(log, mark, r"notif: saved \d+", 20)
+        time.sleep(0.4)
+        # 4) Fuseau horaire Europe/Paris applique tout de suite a la barre.
+        _ui_open_settings_page(mon, log, 7, "time_language")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(720, 378)
+        _settings_wait_after(log, mark, r"settings: timezone 1 offset 60 name=Europe/Paris", 20)
+        _settings_wait_after(log, mark, r"wm: taskbar clock tz offset 60", 20)
+        _settings_wait_after(log, mark, r"settings: saved", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-766-taskbar-fuseau.png")
+        mark = _log_size(log)
+        mon.qmp.chord("alt-f4")
+        _settings_wait_after(log, mark, r"wm: window closed", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        bxp, byp = tray_pos("bell", W, H)
+        mon.click(bxp, byp)
+        _settings_wait_after(log, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-766-taskbar-notifications.png")
+        mon.key("esc")
+        time.sleep(0.2)
+        if shot:
+            mon.shot(shot)
+    finally:
+        _wc_close(proc, mon)
+    time.sleep(0.5)
+    # Redemarrage : epinglage, fuseau et historique de notifications relus.
+    log2, monp2, qmpp2 = ("/tmp/wc-w11taskbar766b.log", "/tmp/wc-w11taskbar766b-mon", "/tmp/wc-w11taskbar766b-qmp")
+    proc2, mon2, W2, H2 = _wc_boot(iso, disk, log2, monp2, qmpp2)
+    try:
+        _settings_wait(log2, r"wm: taskbar app restored note", 30)
+        _settings_wait(log2, r"wm: taskbar loaded", 30)
+        _settings_wait(log2, r"settings: timezone 1 offset 60 name=Europe/Paris", 30)
+        _settings_wait(log2, r"wm: taskbar clock tz offset 60", 30)
+        _settings_wait(log2, r"notif: restored \d+", 30)
+        _wc_clean_desktop(mon2, W2, H2)
+        mark = _log_size(log2)
+        bxp, byp = tray_pos("bell", W2, H2)
+        mon2.click(bxp, byp)
+        _settings_wait_after(log2, mark, r"wm: notifications opened", 20)
+        time.sleep(0.4)
+        _shot_png(mon2, "/tmp/wc-w11-766-taskbar-historique.png")
+        mon2.key("esc")
+        time.sleep(0.25)
+        # Le bouton epingle reste present et lance le Bloc-notes.
+        mm = re.findall(r"wm: start x (\d+)", open(log2, errors="replace").read())
+        gx = int(mm[-1]) if mm else max(8, (W2 - tb_group_w(0)) // 2)
+        app_x = gx + tb_first_app_off() + TB_BTN // 2
+        mark = _log_size(log2)
+        mon2.click(app_x, H2 - TASKBAR_H + 22)
+        _settings_wait_after(log2, mark, r"wm: taskbar app launch note", 20)
+        _settings_wait_after(log2, mark, r"wm: note opened via shell", 20)
+        time.sleep(0.5)
+        _shot_png(mon2, "/tmp/wc-w11-766-taskbar-epingle.png")
+        print("    ok: taskbar766 -> reduite restauree au clic, note epinglee relancable apres redemarrage, fuseau Europe/Paris +60, historique de notifications restaure")
+    finally:
+        _wc_close(proc2, mon2)
+
+
 def run_lang_en_scenario(iso, shot=None):
     """Lot fin de l'anglais et notifications : libelles du bureau et menu
     contextuel en anglais, verrouillage QWERTY sans bascule FRA, presse-papiers
@@ -33204,6 +33482,15 @@ def main():
         return
     if sc == "taskbar743":
         run_taskbar743_scenario(iso, shot)
+        return
+    if sc == "todo766":
+        run_todo766_scenario(iso, shot)
+        return
+    if sc == "weather766":
+        run_weather766_scenario(iso, shot)
+        return
+    if sc == "taskbar766":
+        run_taskbar766_scenario(iso, shot)
         return
     if sc == "mica682":
         run_mica682_scenario(iso, shot)

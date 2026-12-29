@@ -1081,3 +1081,49 @@ ligne.
 - **Limites** : `C:` reste le stockage persistant plat (pas de NTFS) ; le
   contrôle FAT ne répare pas tous les répertoires ; le rollback utilise une
   sauvegarde en mémoire avant écriture.
+
+## 0.1.766 — To Do heure et rappels, météo invalide testée, barre des tâches persistante (issue #201)
+
+- **To Do** : l'échéance garde sa date (`AAAA-MM-JJ`) et accepte maintenant une
+  heure `HH:MM` dans le même champ (`E`, exemple `2026-12-31 09:30`). La saisie
+  est validée strictement (date réelle, heure 00:00..23:59 ; `25:00` est refusé
+  avec `todo: due invalid` et la tâche reste inchangée). Une échéance datée et
+  horodatée pousse un rappel visuel unique à l'heure dite (ou en rattrapage si
+  l'heure est déjà passée dans la session) : toast + notification
+  `wm: notification pushed To Do`, journal `todo: reminder <titre> <date>
+  <heure>` ; une tâche en retard s'affiche en rouge avec son heure. Le fichier
+  `/Users/<user>/todo.txt` passe à 5 champs `liste|fait|date|heure|titre` et
+  relit encore l'ancien format à 4 champs ; au chargement, une échéance déjà
+  atteinte ne renotifie pas. Le tri par échéance départage les tâches d'un même
+  jour par heure. Scénario `todo766` (rappel unique, 25:00 refusé, heure relue
+  après redémarrage) ; `todo743` et `todo684` restent verts.
+- **Météo** : la validation des prévisions incohérentes est maintenant couverte
+  par un scénario. `weather766` sert cinq réponses invalides (min > max, dates
+  hors ordre, date impossible `2026-02-30`, code WMO 999, température `abc`) et
+  vérifie le refus avec la raison (`weather: forecast check invalid day=..
+  reason=min_gt_max|order|date|code|temp`), l'état hors ligne
+  (`weather: offline weather_offline_data`), et surtout que le cache valide
+  (12.5 °C, 3 jours) n'est pas écrasé : `weather: cache saved` ne s'exécute
+  qu'une fois et la réouverture relit `weather: cache loaded city=Lille
+  temp=12.5 days=3`. `weather743` reste vert.
+- **Barre des tâches** : le scénario `taskbar766` prouve sur l'ISO réelle la
+  fenêtre réduite puis restaurée au clic sur son bouton
+  (`wm: window minimised`, `wm: window restored from taskbar`), l'épinglage du
+  Bloc-notes depuis le menu Démarrer relu après redémarrage
+  (`wm: taskbar app restored note`, clic -> `wm: taskbar app launch note`),
+  le fuseau Europe/Paris appliqué immédiatement (`settings: timezone 1 offset
+  60 name=Europe/Paris`, `wm: taskbar clock tz offset 60`) et conservé au
+  redémarrage, et l'historique du centre de notifications rechargé
+  (`notif: restored N`, panneau ouvert par la cloche). `taskbar743` et
+  `taskbar682` restent verts.
+
+Hors de ce lot : la gestion de plusieurs moniteurs **physiques** (second
+framebuffer réel avec sa résolution et un pilote d'affichage dédié) reste à
+faire ; les moniteurs logiques Mica de 0.1.748 sont inchangés. Le Calendrier
+persistant, la Voix (enregistreur), la galerie de l'Appareil photo, la
+Calculatrice scientifique, la recherche des Paramètres et les fonctions de
+l'Explorateur (copier/coller, renommer, glisser-déposer, barre d'adresse,
+lecteur de lecteurs) existaient déjà sur `main` et sont rejoués en régression.
+Preuves : scénarios `todo766`, `weather766`, `taskbar766` et les régressions
+demandées verts sur l'ISO 0.1.766, captures `captures/w11-766-*.png` et
+journaux `captures/w11-766-*.log`.

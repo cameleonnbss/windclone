@@ -17147,6 +17147,7 @@ void desktop_frame(void)
     int rec_tick = recorder_tick();
     int snip_tick = snipwin_tick();
     int cal_tick = calendarwin_tick();
+    int todo_tick = todowin_tick();
     int clock_tick = clockwin_tick();
     int camera_tick = camerawin_tick();
     int phone_tick = phonewin_tick();
@@ -17160,7 +17161,7 @@ void desktop_frame(void)
      * credited to - or hidden behind - a program's output. When both are due,
      * the event wins this tick and the motion is painted on the next one. */
     int structural = press || right_press || clock_ctx_open || dragging || resizing || snap_now
-                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || clock_tick || camera_tick || phone_tick
+                  || paint_changed || photo_tick || media_tick || weather_tick || rec_tick || snip_tick || cal_tick || todo_tick || clock_tick || camera_tick || phone_tick
                   || (startmenu_is_open() != prev_menu_open)
                   || (qs_open != prev_qs_open)
                   || (tray_hidden_open != prev_tray_hidden_open)
