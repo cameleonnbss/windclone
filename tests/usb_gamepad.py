@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Virtual USB HID gamepad for the WindClone USB test (v0.1.716).
+"""Virtual USB HID gamepad for the WindClone USB test (v0.1.732).
 
 QEMU has no built-in USB gamepad device, so the QEMU scenario attaches a
 `usb-redir` device whose chardev is served by this file. It speaks the
@@ -9,8 +9,9 @@ and emulates one full-speed USB HID gamepad:
   * device descriptor  idVendor 0x1209 idProduct 0x0001, class per-interface;
   * one HID interface (class 3) with one interrupt IN endpoint (0x81,
     bInterval 10 ms, wMaxPacketSize 8);
-  * HID report descriptor: 12 buttons (bits 0..11 of the first 2 bytes,
-    4 padding bits) then six 8-bit axes X, Y, Z, Rx, Ry, Rz (bytes 2..7);
+  * HID report descriptor: 12 buttons (bits 0..11 of the first 2 bytes), a
+    4-bit hat switch / POV (bits 12..15, null state = centered) then six
+    8-bit axes X, Y, Z, Rx, Ry, Rz (bytes 2..7);
   * standard / class control requests (GET_DESCRIPTOR, SET_CONFIGURATION,
     SET_IDLE, GET_REPORT, SET_REPORT, ...);
   * interrupt IN reports pushed when the test changes the pad state.
@@ -19,6 +20,10 @@ The guest side is the WindClone UHCI host controller driver + USB HID driver
 (`src/kernel/drivers/uhci.c`), which enumerates the device over real control
 transfers and reads real 8-byte input reports from the interrupt endpoint.
 
+Hotplug: `drop()` closes the current usbredir connection only (unplug); the
+server keeps listening and QEMU's chardev is started with `reconnect=1`, so
+QEMU connects again (plug) and the server sends hello + device_connect anew.
+
 Used from tests/test-pe-seh.py:
 
     from usb_gamepad import GamepadServer
@@ -26,6 +31,8 @@ Used from tests/test-pe-seh.py:
     pad.start()
     ...
     pad.set_input([255, 0, 128, 130, 128, 128], 0x5)   # X Y Z Rx Ry Rz, buttons
+    pad.set_input([128] * 6, 0x100, pov=2)               # hat switch East
+    pad.drop()                                           # unplug, then replug
     ...
     pad.close()
 
@@ -42,7 +49,7 @@ import struct
 import threading
 import time
 
-VERSION = "windclone-gamepad 1.0"
+VERSION = "windclone-gamepad 1.1"
 
 # Capability bit 4: the ep_info packet carries max_packet_size[32].
 CAP_EP_INFO_MAX_PACKET_SIZE = 1 << 4
@@ -89,9 +96,16 @@ REPORT_DESC = bytes([
     0x75, 0x01,              #   Report Size (1)
     0x95, 0x0C,              #   Report Count (12)
     0x81, 0x02,              #   Input (Data, Variable, Absolute)
-    0x75, 0x01,              #   Report Size (1)
-    0x95, 0x04,              #   Report Count (4)
-    0x81, 0x03,              #   Input (Constant)  -> padding to 2 bytes
+    0x05, 0x01,              #   Usage Page (Generic Desktop)
+    0x09, 0x39,              #   Usage (Hat switch)
+    0x15, 0x00,              #   Logical Minimum (0)
+    0x25, 0x07,              #   Logical Maximum (7)
+    0x35, 0x00,              #   Physical Minimum (0)
+    0x46, 0x3B, 0x01,        #   Physical Maximum (315)
+    0x65, 0x14,              #   Unit (Degrees)
+    0x75, 0x04,              #   Report Size (4)
+    0x95, 0x01,              #   Report Count (1)
+    0x81, 0x42,              #   Input (Data, Var, Abs, Null State) -> bits 12..15
     0x05, 0x01,              #   Usage Page (Generic Desktop)
     0x09, 0x30,              #   Usage (X)
     0x09, 0x31,              #   Usage (Y)
@@ -107,8 +121,11 @@ REPORT_DESC = bytes([
     0xC0,                    # End Collection
 ])
 
-# How a test drives the pad: six axes 0..255 and a 12-bit button mask.
+# How a test drives the pad: six axes 0..255, a 12-bit button mask and the
+# hat switch (POV): 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW, 8+ = centered.
 AXIS_X, AXIS_Y, AXIS_Z, AXIS_RX, AXIS_RY, AXIS_RZ = range(6)
+POV_CENTER = 8
+POV_N, POV_NE, POV_E, POV_SE, POV_S, POV_SW, POV_W, POV_NW = range(8)
 
 
 def _str_desc(text):
@@ -135,6 +152,7 @@ class GamepadServer:
         self._last_sent = None
         self._axes = [128] * 6
         self._buttons = 0
+        self._pov = POV_CENTER
         self._connected = False
 
     # ----- descriptor helpers -------------------------------------------
@@ -186,23 +204,46 @@ class GamepadServer:
         return None
 
     # ----- state driven by the test -------------------------------------
-    def set_input(self, axes, buttons=0):
-        """Set the six axes (0..255) and the 12-button mask, send a report."""
+    def set_input(self, axes, buttons=0, pov=POV_CENTER):
+        """Set the six axes (0..255), the 12-button mask and the hat switch
+        (0..7 = N..NW, None or 8..15 = centered), send a report."""
         with self._slock:
             self._axes = [max(0, min(255, int(a))) for a in axes[:6]]
             while len(self._axes) < 6:
                 self._axes.append(128)
             self._buttons = int(buttons) & 0xFFF
+            if pov is None:
+                self._pov = POV_CENTER
+            else:
+                p = int(pov) & 0xF
+                self._pov = p if p <= 7 else POV_CENTER
         self._push_report()
 
     def report_bytes(self):
         with self._slock:
-            b = self._buttons & 0xFFF
+            b = (self._buttons & 0xFFF) | ((self._pov & 0xF) << 12)
             return struct.pack("<H6B", b, *self._axes)
 
     def get_input(self):
         with self._slock:
-            return list(self._axes), self._buttons
+            return list(self._axes), self._buttons, self._pov
+
+    def drop(self):
+        """Close the current usbredir connection only (unplug). The listening
+        socket stays open so QEMU's chardev (reconnect=1) connects again."""
+        with self._wlock:
+            conn = self.conn
+            self.conn = None
+        if conn is None:
+            return
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            conn.close()
+        except OSError:
+            pass
 
     # ----- socket plumbing ------------------------------------------------
     def start(self):
@@ -245,6 +286,7 @@ class GamepadServer:
             self._started_ep = None
             self._last_sent = None
             self._config = 0
+            self._int_id = 0
             self.log("usbpad: qemu connected")
             try:
                 # hello packets always use the 32-bit id header.
@@ -264,8 +306,9 @@ class GamepadServer:
     def _send(self, ptype, pid, payload=b""):
         data = struct.pack("<III", ptype, len(payload), pid & 0xFFFFFFFF) + payload
         with self._wlock:
-            if self.conn is not None:
-                self.conn.sendall(data)
+            conn = self.conn
+            if conn is not None:
+                conn.sendall(data)
 
     def _read_loop(self, conn):
         while self._running:
@@ -434,7 +477,7 @@ def main():
     import sys
     path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/wc-usbpad.sock"
     srv = GamepadServer(path).start()
-    print("usbpad: listening on %s; type 'x y z rx ry rz buttons' or 'quit'"
+    print("usbpad: listening on %s; type 'x y z rx ry rz buttons [pov]' or 'quit'"
           % path, flush=True)
     try:
         for line in sys.stdin:
@@ -446,7 +489,8 @@ def main():
             parts = line.split()
             if len(parts) >= 6:
                 btns = int(parts[6], 0) if len(parts) > 6 else 0
-                srv.set_input([int(p, 0) for p in parts[:6]], btns)
+                pov = int(parts[7], 0) if len(parts) > 7 else POV_CENTER
+                srv.set_input([int(p, 0) for p in parts[:6]], btns, pov)
     finally:
         srv.close()
 

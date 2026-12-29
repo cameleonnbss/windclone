@@ -1,0 +1,1208 @@
+/* WindClone — Klondike solitaire example (v0.1.732), mingw-w64.
+ *
+ * Solitaire.exe is a small, real playable Klondike solitaire built against the
+ * Win32 runtime of WindClone like tests/pe/doomwad.c: freestanding PE32+
+ * windows-subsystem EXE, no C runtime, no libm.
+ *   - 52 cards, fixed-seed shuffle (seed 12345, LCG) so the deal is
+ *     reproducible: 7 tableau piles (1..7 cards, top face up), 24 in the
+ *     stock, waste, 4 foundations (one per suit: S, H, D, C);
+ *   - mouse through DirectInput8 (GUID_SysMouse): the runtime gives relative
+ *     lX/lY and the button bytes; the game keeps a virtual pointer in client
+ *     coordinates (raster 512x298) starting at (256,160) and moved by the
+ *     relative deltas, drawn as an arrow in the back buffer. Left click
+ *     selects a card (waste top, or a face-up card + its valid run in a
+ *     tableau pile) and a second left click moves the selection to a
+ *     foundation or a tableau pile (click the same pile again to deselect);
+ *     clicking the stock draws one card (empty stock recycles the waste);
+ *   - keyboard through DirectInput8 (GUID_SysKeyboard): Left/Right move a
+ *     column cursor over the piles (stock, waste, foundation 1..4,
+ *     tableau 1..7), Enter/Space acts on the cursor pile exactly like a
+ *     click (draw / select / move), D draws from the stock, N starts a new
+ *     deal, F12 quits;
+ *   - score: +10 per card moved to a foundation, +5 per card moved onto a
+ *     tableau, +5 when a face-down tableau card is flipped face up, -1 per
+ *     stock draw (never below 0). The best scores (up to 8, sorted
+ *     descending) are kept in the file /tmp/solitaire.hsc (the only writable
+ *     filesystem of the runtime is /tmp, a RAM tmpfs), loaded at startup and
+ *     saved on exit;
+ *   - the window is a 512x298 top-down 32bpp DIB stretched with
+ *     StretchDIBits into a GDI window ("SOLITAIRE", 512x298); the HUD line
+ *     (SCORE, MOVES, BEST) is drawn with TextOutA on top of the DIB.
+ *
+ * Serial log lines (`pe-sol: ...`) are what tests/test-pe-seh.py reads:
+ *   pe-sol: start
+ *   pe-sol: window 512x298
+ *   pe-sol: highscores file /tmp/solitaire.hsc
+ *   pe-sol: highscores loaded n=<n> best=<b>
+ *   pe-sol: deal seed=12345 stock=24 waste=0 foundations=0
+ *   pe-sol: OK solitaire                       (after the first frame)
+ *   pe-sol: key LEFT|RIGHT|ENTER|SPACE|D|N|F12 down|up
+ *   pe-sol: mouse dx=<dx> dy=<dy> vx=<vx> vy=<vy>
+ *   pe-sol: click x=<x> y=<y>                  (virtual pointer, client coords)
+ *   pe-sol: select waste | select tableau<N> | select none
+ *   pe-sol: draw waste=<n> stock=<n> score=<s>
+ *   pe-sol: recycle stock=<n>
+ *   pe-sol: flip tableau<N>
+ *   pe-sol: move <from> -> <to> score=<s> moves=<m>
+ *            from/to = waste | foundation<N> | tableau<N>
+ *   pe-sol: win moves=<m> score=<s>
+ *   pe-sol: highscore new score=<s> rank=<r>
+ *   pe-sol: highscores saved n=<n> best=<b>
+ *   pe-sol: exit score=<s> moves=<m>
+ *   pe-sol: FAIL <what>                        (on any error, exit code 1)
+ *
+ * Layout (client coordinates, 512x298):
+ *   card 50x64, 7 columns at x = 8 + 72*i (8, 80, 152, 224, 296, 368, 440);
+ *   top row y 24..88: stock at column 0 (x 8..57), waste at column 1
+ *   (x 80..129), foundations 1..4 at columns 3..6 (x 224, 296, 368, 440);
+ *   tableau starts at y 94; face-down cards step 5 px, face-up cards step
+ *   14 px (compressed proportionally when a pile would pass y 294).
+ *
+ * SPDX-License-Identifier: MIT
+ */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <mmsystem.h>
+
+void *memset(void *d, int c, size_t n);
+void *memcpy(void *d, const void *s, size_t n);
+
+void mainCRTStartup(void);
+int WINAPI WinMainCRTStartup(void);
+
+/* One absolute pointer keeps a .reloc directory in the image. */
+void *sol_reloc_anchor = (void *)&WinMainCRTStartup;
+
+/* --- tiny stdlib replacements ----------------------------------------- */
+void *memset(void *d, int c, size_t n)
+{
+    unsigned char *p = (unsigned char *)d;
+    for (size_t i = 0; i < n; i++)
+        p[i] = (unsigned char)c;
+    return d;
+}
+
+void *memcpy(void *d, const void *s, size_t n)
+{
+    unsigned char *p = (unsigned char *)d;
+    const unsigned char *q = (const unsigned char *)s;
+    for (size_t i = 0; i < n; i++)
+        p[i] = q[i];
+    return d;
+}
+
+static int slen(const char *s)
+{
+    int n = 0;
+    while (s[n])
+        n++;
+    return n;
+}
+
+static HANDLE g_out;
+
+static void say(const char *s)
+{
+    DWORD w = 0;
+    WriteConsoleA(g_out, s, (DWORD)slen(s), &w, 0);
+}
+
+static void say_dec(long long v)
+{
+    char b[24];
+    int n = 0;
+    if (v < 0) {
+        say("-");
+        v = -v;
+    }
+    if (v == 0)
+        b[n++] = '0';
+    while (v > 0) {
+        b[n++] = (char)('0' + (v % 10));
+        v /= 10;
+    }
+    while (n > 0) {
+        char c = b[--n];
+        WriteConsoleA(g_out, &c, 1, 0, 0);
+    }
+}
+
+static char *put_s(char *p, const char *s)
+{
+    while (*s)
+        *p++ = *s++;
+    return p;
+}
+
+static char *put_d(char *p, int v)
+{
+    char t[12];
+    int n = 0;
+    if (v < 0) {
+        *p++ = '-';
+        v = -v;
+    }
+    if (v == 0)
+        t[n++] = '0';
+    while (v > 0) {
+        t[n++] = (char)('0' + v % 10);
+        v /= 10;
+    }
+    while (n > 0)
+        *p++ = t[--n];
+    return p;
+}
+
+/* --- layout: 512x298 back buffer, 512x298 window ------------------------ */
+#define FB_W 512
+#define FB_H 298
+#define WIN_W 512
+#define WIN_H 298
+#define CARD_W 50
+#define CARD_H 64
+#define COL_PITCH 72
+#define COL_X(i) (8 + (i) * COL_PITCH)
+#define TOP_Y 24
+#define TAB_Y 94
+#define BOTTOM_Y 294
+
+#define C_FELT 0x0B5E38ul
+#define C_SLOT 0x0F7A4Aul
+#define C_FACE 0xFBFBF2ul
+#define C_EDGE 0x18202Aul
+#define C_RED  0xD81C1Cul
+#define C_BLACK 0x141414ul
+#define C_BACK 0x2A4A8Aul
+#define C_BACK2 0x7C96D2ul
+#define C_SEL  0xFFE020ul
+#define C_CURS 0x38E0FFul
+
+static unsigned long *g_fb;
+static HWND g_hwnd;
+static BITMAPINFO g_bmi;
+static char g_hud[80];
+static int g_hud_len;
+
+/* --- cards -------------------------------------------------------------- */
+/* Suits: 0 = spades (S), 1 = hearts (H), 2 = diamonds (D), 3 = clubs (C). */
+struct card {
+    unsigned char rank;   /* 1 = Ace .. 13 = King */
+    unsigned char suit;
+    unsigned char up;     /* 1 = face up */
+};
+
+static struct card g_stock[52];
+static int g_nstock;             /* top of the stock = g_stock[g_nstock-1] */
+static struct card g_waste[52];
+static int g_nwaste;
+static struct card g_found[4][14];
+static int g_nfound[4];          /* foundation f holds suit f */
+static struct card g_tab[7][24];
+static int g_ntab[7];
+
+static int g_score, g_moves;
+static int g_sel_kind;           /* 0 none, 1 waste, 2 tableau */
+static int g_sel_pile;           /* tableau pile 0..6 */
+static int g_sel_index;          /* first selected card in the pile */
+static int g_sel_count;
+static int g_cursor;             /* 0 stock, 1 waste, 2..5 found, 6..12 tableau */
+static int g_vx = 256, g_vy = 160;   /* virtual pointer, client coordinates */
+static int g_mouse_down;
+static int g_synced;            /* first poll only records the key states */
+static int g_quit;
+static int g_ok = 1;
+
+static int is_red(struct card c)
+{
+    return c.suit == 1 || c.suit == 2;
+}
+
+static char rank_char(int rank)
+{
+    static const char r[] = "A23456789TJQK";
+    if (rank < 1) rank = 1;
+    if (rank > 13) rank = 13;
+    return r[rank - 1];
+}
+
+static char suit_char(int suit)
+{
+    static const char s[] = "SHDC";
+    return s[suit & 3];
+}
+
+/* --- high scores: /tmp/solitaire.hsc ------------------------------------ */
+#define HS_PATH "/tmp/solitaire.hsc"
+#define HS_MAX 8
+
+static int g_hs[HS_MAX];
+static int g_nhs;
+
+static int best_score(void)
+{
+    return g_nhs > 0 ? g_hs[0] : 0;
+}
+
+static void hs_load(void)
+{
+    say("pe-sol: highscores file " HS_PATH "\r\n");
+    g_nhs = 0;
+    HANDLE h = CreateFileA(HS_PATH, GENERIC_READ, FILE_SHARE_READ, 0,
+                           OPEN_EXISTING, 0, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        char buf[256];
+        DWORD r = 0;
+        if (ReadFile(h, buf, sizeof buf - 1, &r, 0) && r > 0) {
+            int i = 0, len = (int)r;
+            while (i < len && g_nhs < HS_MAX) {
+                while (i < len && (buf[i] < '0' || buf[i] > '9'))
+                    i++;
+                if (i >= len)
+                    break;
+                int v = 0;
+                while (i < len && buf[i] >= '0' && buf[i] <= '9') {
+                    v = v * 10 + (buf[i] - '0');
+                    i++;
+                }
+                g_hs[g_nhs++] = v;
+            }
+        }
+        CloseHandle(h);
+    }
+    /* sort descending */
+    for (int a = 1; a < g_nhs; a++) {
+        int v = g_hs[a], b = a - 1;
+        while (b >= 0 && g_hs[b] < v) {
+            g_hs[b + 1] = g_hs[b];
+            b--;
+        }
+        g_hs[b + 1] = v;
+    }
+    say("pe-sol: highscores loaded n=");
+    say_dec(g_nhs);
+    say(" best=");
+    say_dec(best_score());
+    say("\r\n");
+}
+
+static void hs_save(void)
+{
+    char buf[160];
+    char *p = buf;
+    for (int i = 0; i < g_nhs; i++) {
+        p = put_d(p, g_hs[i]);
+        *p++ = '\n';
+    }
+    int ok = 0;
+    HANDLE h = CreateFileA(HS_PATH, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        DWORD w = 0;
+        if (WriteFile(h, buf, (DWORD)(p - buf), &w, 0))
+            ok = 1;
+        CloseHandle(h);
+    }
+    say("pe-sol: highscores saved n=");
+    say_dec(g_nhs);
+    say(" best=");
+    say_dec(best_score());
+    say(ok ? "\r\n" : " fail\r\n");
+    if (!ok)
+        g_ok = 0;
+}
+
+static void hs_submit(int score)
+{
+    if (score <= 0)
+        return;
+    int pos = g_nhs;
+    for (int i = 0; i < g_nhs; i++)
+        if (score > g_hs[i]) {
+            pos = i;
+            break;
+        }
+    if (pos >= HS_MAX)
+        return;
+    int n = g_nhs < HS_MAX ? g_nhs + 1 : HS_MAX;
+    for (int i = n - 1; i > pos; i--)
+        g_hs[i] = g_hs[i - 1];
+    g_hs[pos] = score;
+    g_nhs = n;
+    say("pe-sol: highscore new score=");
+    say_dec(score);
+    say(" rank=");
+    say_dec(pos + 1);
+    say("\r\n");
+}
+
+/* --- deal (fixed-seed LCG, seed 12345) ---------------------------------- */
+static void deal_game(void)
+{
+    struct card deck[52];
+    unsigned rng = 12345u;
+    int n = 0;
+    for (int s = 0; s < 4; s++)
+        for (int r = 1; r <= 13; r++) {
+            deck[n].rank = (unsigned char)r;
+            deck[n].suit = (unsigned char)s;
+            deck[n].up = 0;
+            n++;
+        }
+    for (int i = 51; i > 0; i--) {
+        rng = rng * 1103515245u + 12345u;
+        int j = (int)((rng >> 16) & 0x7FFF) % (i + 1);
+        struct card t = deck[i];
+        deck[i] = deck[j];
+        deck[j] = t;
+    }
+    g_nstock = 0;
+    g_nwaste = 0;
+    for (int f = 0; f < 4; f++)
+        g_nfound[f] = 0;
+    g_score = 0;
+    g_moves = 0;
+    g_sel_kind = 0;
+    g_cursor = 0;
+    int d = 0;
+    for (int p = 0; p < 7; p++) {
+        g_ntab[p] = 0;
+        for (int k = 0; k <= p; k++) {
+            struct card c = deck[d++];
+            c.up = (unsigned char)(k == p);
+            g_tab[p][g_ntab[p]++] = c;
+        }
+    }
+    while (d < 52) {
+        struct card c = deck[d++];
+        c.up = 0;
+        g_stock[g_nstock++] = c;
+    }
+    say("pe-sol: deal seed=12345 stock=");
+    say_dec(g_nstock);
+    say(" waste=0 foundations=0\r\n");
+}
+
+/* --- pile geometry ------------------------------------------------------- */
+static void pile_offsets(int p, int *dn, int *up)
+{
+    int nd = 0, nu = 0;
+    for (int k = 0; k < g_ntab[p]; k++) {
+        if (g_tab[p][k].up)
+            nu++;
+        else
+            nd++;
+    }
+    int slots = nd * 5 + (nu > 0 ? (nu - 1) * 14 : 0);
+    *dn = 5;
+    *up = 14;
+    if (slots > 136) {                 /* BOTTOM_Y - TAB_Y - CARD_H */
+        *dn = 5 * 136 / slots;
+        if (*dn < 2)
+            *dn = 2;
+        *up = 14 * 136 / slots;
+        if (*up < 5)
+            *up = 5;
+    }
+}
+
+static int card_y(int p, int k)
+{
+    int dn = 5, up = 14;
+    pile_offsets(p, &dn, &up);
+    int y = TAB_Y;
+    for (int j = 0; j < k; j++)
+        y += g_tab[p][j].up ? up : dn;
+    return y;
+}
+
+/* --- drawing ------------------------------------------------------------- */
+static void px(int x, int y, unsigned long rgb)
+{
+    if (x < 0 || x >= FB_W || y < 0 || y >= FB_H)
+        return;
+    g_fb[y * FB_W + x] = rgb;
+}
+
+static void fill_rect(int x, int y, int w, int h, unsigned long rgb)
+{
+    for (int yy = y; yy < y + h; yy++) {
+        if (yy < 0 || yy >= FB_H)
+            continue;
+        for (int xx = x; xx < x + w; xx++) {
+            if (xx < 0 || xx >= FB_W)
+                continue;
+            g_fb[yy * FB_W + xx] = rgb;
+        }
+    }
+}
+
+static void frame_rect(int x, int y, int w, int h, unsigned long rgb)
+{
+    for (int xx = x; xx < x + w; xx++) {
+        px(xx, y, rgb);
+        px(xx, y + h - 1, rgb);
+    }
+    for (int yy = y; yy < y + h; yy++) {
+        px(x, yy, rgb);
+        px(x + w - 1, yy, rgb);
+    }
+}
+
+struct glyph {
+    char ch;
+    unsigned char row[7];   /* 5 bits per row, bit 4 = leftmost */
+};
+
+static const struct glyph g_glyphs[] = {
+    { 'A', { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { '2', { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F } },
+    { '3', { 0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E } },
+    { '4', { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02 } },
+    { '5', { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E } },
+    { '6', { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E } },
+    { '7', { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08 } },
+    { '8', { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E } },
+    { '9', { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C } },
+    { 'T', { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04 } },
+    { 'J', { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C } },
+    { 'Q', { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D } },
+    { 'K', { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11 } },
+    { 'S', { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E } },
+    { 'H', { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11 } },
+    { 'D', { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E } },
+    { 'C', { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E } },
+};
+
+static void draw_glyph(char ch, int x, int y, int scale, unsigned long rgb)
+{
+    for (unsigned i = 0; i < sizeof g_glyphs / sizeof g_glyphs[0]; i++) {
+        if (g_glyphs[i].ch != ch)
+            continue;
+        for (int r = 0; r < 7; r++)
+            for (int c = 0; c < 5; c++)
+                if (g_glyphs[i].row[r] & (1u << (4 - c)))
+                    fill_rect(x + c * scale, y + r * scale, scale, scale, rgb);
+        return;
+    }
+}
+
+static void draw_card(int x, int y, struct card c)
+{
+    if (!c.up) {
+        fill_rect(x, y, CARD_W, CARD_H, C_BACK);
+        frame_rect(x, y, CARD_W, CARD_H, 0xF0F0F0ul);
+        for (int yy = 4; yy < CARD_H - 4; yy += 4)
+            for (int xx = 4; xx < CARD_W - 4; xx++)
+                if (((xx + yy) & 3) == 0)
+                    px(x + xx, y + yy, C_BACK2);
+        return;
+    }
+    fill_rect(x, y, CARD_W, CARD_H, C_FACE);
+    frame_rect(x, y, CARD_W, CARD_H, C_EDGE);
+    unsigned long ink = is_red(c) ? C_RED : C_BLACK;
+    draw_glyph(rank_char(c.rank), x + 4, y + 3, 2, ink);
+    draw_glyph(suit_char(c.suit), x + 4, y + 22, 2, ink);
+}
+
+static void highlight(int x, int y, int w, int h, unsigned long rgb)
+{
+    frame_rect(x - 2, y - 2, w + 4, h + 4, rgb);
+    frame_rect(x - 1, y - 1, w + 2, h + 2, rgb);
+}
+
+/* A small arrow at the virtual pointer: black shadow then white shape. */
+static const unsigned char g_ptr_rows[11] = {
+    0x40, 0x60, 0x70, 0x78, 0x7C, 0x7E, 0x7F, 0x78, 0x6C, 0x4C, 0x06
+};
+
+static void draw_pointer(int x, int y)
+{
+    for (int pass = 0; pass < 2; pass++) {
+        unsigned long rgb = pass == 0 ? 0x00000000ul : 0xFFFFFFul;
+        for (int r = 0; r < 11; r++)
+            for (int b = 0; b < 7; b++)
+                if (g_ptr_rows[r] & (1u << (6 - b))) {
+                    if (pass == 0)
+                        fill_rect(x + b - 1, y + r - 1, 3, 3, rgb);
+                    else
+                        px(x + b, y + r, rgb);
+                }
+    }
+}
+
+static void render_frame(void)
+{
+    fill_rect(0, 0, FB_W, FB_H, C_FELT);
+    /* top row: stock, waste, 4 foundations */
+    frame_rect(COL_X(0), TOP_Y, CARD_W, CARD_H, C_SLOT);
+    frame_rect(COL_X(1), TOP_Y, CARD_W, CARD_H, C_SLOT);
+    for (int f = 0; f < 4; f++) {
+        int x = COL_X(3 + f);
+        frame_rect(x, TOP_Y, CARD_W, CARD_H, C_SLOT);
+        if (g_nfound[f] == 0)
+            draw_glyph(suit_char(f), x + 20, TOP_Y + 25, 2, C_SLOT);
+        else
+            draw_card(x, TOP_Y, g_found[f][g_nfound[f] - 1]);
+    }
+    if (g_nstock > 0) {
+        struct card b = g_stock[g_nstock - 1];
+        b.up = 0;
+        draw_card(COL_X(0), TOP_Y, b);
+    }
+    if (g_nwaste > 0)
+        draw_card(COL_X(1), TOP_Y, g_waste[g_nwaste - 1]);
+    /* tableau */
+    for (int p = 0; p < 7; p++) {
+        int x = COL_X(p);
+        if (g_ntab[p] == 0) {
+            frame_rect(x, TAB_Y, CARD_W, CARD_H, C_SLOT);
+            continue;
+        }
+        for (int k = 0; k < g_ntab[p]; k++)
+            draw_card(x, card_y(p, k), g_tab[p][k]);
+    }
+    /* selection */
+    if (g_sel_kind == 1)
+        highlight(COL_X(1), TOP_Y, CARD_W, CARD_H, C_SEL);
+    if (g_sel_kind == 2 && g_sel_pile >= 0 && g_sel_pile < 7) {
+        int y0 = card_y(g_sel_pile, g_sel_index);
+        int y1 = card_y(g_sel_pile, g_ntab[g_sel_pile] - 1) + CARD_H;
+        highlight(COL_X(g_sel_pile), y0, CARD_W, y1 - y0, C_SEL);
+    }
+    /* keyboard cursor */
+    int cx, cy;
+    if (g_cursor == 0) {
+        cx = COL_X(0);
+        cy = TOP_Y;
+    } else if (g_cursor == 1) {
+        cx = COL_X(1);
+        cy = TOP_Y;
+    } else if (g_cursor <= 5) {
+        cx = COL_X(3 + g_cursor - 2);
+        cy = TOP_Y;
+    } else {
+        int p = g_cursor - 6;
+        cx = COL_X(p);
+        cy = g_ntab[p] ? card_y(p, g_ntab[p] - 1) : TAB_Y;
+    }
+    frame_rect(cx - 2, cy - 2, CARD_W + 4, CARD_H + 4, C_CURS);
+    frame_rect(cx - 1, cy - 1, CARD_W + 2, CARD_H + 2, C_CURS);
+    /* HUD updated in the same pass */
+    {
+        char *h = g_hud;
+        h = put_s(h, "SCORE ");
+        h = put_d(h, g_score);
+        h = put_s(h, "  MOVES ");
+        h = put_d(h, g_moves);
+        h = put_s(h, "  BEST ");
+        h = put_d(h, best_score());
+        g_hud_len = (int)(h - g_hud);
+    }
+    draw_pointer(g_vx, g_vy);
+}
+
+/* --- rules --------------------------------------------------------------- */
+static struct card sel_first(void)
+{
+    if (g_sel_kind == 1)
+        return g_waste[g_nwaste - 1];
+    return g_tab[g_sel_pile][g_sel_index];
+}
+
+static int found_can(int f, struct card c)
+{
+    return c.suit == f && c.rank == g_nfound[f] + 1;
+}
+
+static int tab_can(int p, struct card c)
+{
+    if (g_ntab[p] == 0)
+        return c.rank == 13;
+    struct card top = g_tab[p][g_ntab[p] - 1];
+    if (!top.up)
+        return 0;
+    return is_red(c) != is_red(top) && c.rank + 1 == top.rank;
+}
+
+static int valid_run(int p, int k)
+{
+    for (int i = k; i < g_ntab[p]; i++) {
+        if (!g_tab[p][i].up)
+            return 0;
+        if (i > k) {
+            struct card a = g_tab[p][i - 1], b = g_tab[p][i];
+            if (is_red(a) == is_red(b) || b.rank + 1 != a.rank)
+                return 0;
+        }
+    }
+    return 1;
+}
+
+static int total_found(void)
+{
+    int t = 0;
+    for (int f = 0; f < 4; f++)
+        t += g_nfound[f];
+    return t;
+}
+
+static void check_win(void)
+{
+    if (total_found() == 52) {
+        say("pe-sol: win moves=");
+        say_dec(g_moves);
+        say(" score=");
+        say_dec(g_score);
+        say("\r\n");
+    }
+}
+
+static void say_pile(int kind, int idx)
+{
+    if (kind == 1) {
+        say("waste");
+    } else if (kind == 2) {
+        say("foundation");
+        say_dec(idx + 1);
+    } else {
+        say("tableau");
+        say_dec(idx + 1);
+    }
+}
+
+static void log_move(int fk, int fi, int tk, int ti)
+{
+    say("pe-sol: move ");
+    say_pile(fk, fi);
+    say(" -> ");
+    say_pile(tk, ti);
+    say(" score=");
+    say_dec(g_score);
+    say(" moves=");
+    say_dec(g_moves);
+    say("\r\n");
+}
+
+static void flip_exposed(int p)
+{
+    if (g_ntab[p] > 0 && !g_tab[p][g_ntab[p] - 1].up) {
+        g_tab[p][g_ntab[p] - 1].up = 1;
+        g_score += 5;
+        say("pe-sol: flip tableau");
+        say_dec(p + 1);
+        say("\r\n");
+    }
+}
+
+static void clear_sel(void)
+{
+    if (g_sel_kind) {
+        g_sel_kind = 0;
+        say("pe-sol: select none\r\n");
+    }
+}
+
+static void do_move_found(int f)
+{
+    struct card c = sel_first();
+    int fk, fi;
+    if (g_sel_kind == 1) {
+        fk = 1;
+        fi = 0;
+        g_nwaste--;
+    } else {
+        fk = 3;
+        fi = g_sel_pile;
+        g_ntab[fi]--;
+    }
+    g_found[f][g_nfound[f]++] = c;
+    g_score += 10;
+    g_moves++;
+    g_sel_kind = 0;
+    if (fk == 3)
+        flip_exposed(fi);
+    log_move(fk, fi, 2, f);
+    check_win();
+}
+
+static void do_move_tab(int to)
+{
+    int count = g_sel_count;
+    int fk, fi;
+    if (g_sel_kind == 1) {
+        fk = 1;
+        fi = 0;
+        struct card c = g_waste[--g_nwaste];
+        g_tab[to][g_ntab[to]++] = c;
+        g_score += 5;
+    } else {
+        fk = 3;
+        fi = g_sel_pile;
+        for (int i = 0; i < count; i++)
+            g_tab[to][g_ntab[to]++] = g_tab[fi][g_sel_index + i];
+        g_ntab[fi] -= count;
+        g_score += 5 * count;
+    }
+    g_moves++;
+    g_sel_kind = 0;
+    if (fk == 3)
+        flip_exposed(fi);
+    log_move(fk, fi, 3, to);
+    check_win();
+}
+
+static void do_draw(void)
+{
+    if (g_nstock == 0) {
+        if (g_nwaste == 0)
+            return;
+        for (int i = 0; i < g_nwaste; i++) {
+            struct card c = g_waste[g_nwaste - 1 - i];
+            c.up = 0;
+            g_stock[g_nstock++] = c;
+        }
+        g_nwaste = 0;
+        say("pe-sol: recycle stock=");
+        say_dec(g_nstock);
+        say("\r\n");
+    }
+    struct card c = g_stock[--g_nstock];
+    c.up = 1;
+    g_waste[g_nwaste++] = c;
+    if (g_score > 0)
+        g_score--;
+    say("pe-sol: draw waste=");
+    say_dec(g_nwaste);
+    say(" stock=");
+    say_dec(g_nstock);
+    say(" score=");
+    say_dec(g_score);
+    say("\r\n");
+}
+
+/* Slots: 0 stock, 1 waste, 2..5 foundation 1..4, 6..12 tableau 1..7.
+ * card_idx is the clicked tableau card, or -1 for the top card. */
+static void activate_slot(int slot, int card_idx)
+{
+    if (slot < 0 || slot > 12) {
+        clear_sel();
+        return;
+    }
+    if (g_sel_kind) {
+        if ((g_sel_kind == 1 && slot == 1) ||
+            (g_sel_kind == 2 && slot >= 6 && slot - 6 == g_sel_pile)) {
+            clear_sel();
+            return;
+        }
+        if (slot >= 2 && slot <= 5) {
+            int f = slot - 2;
+            if (g_sel_count == 1 && found_can(f, sel_first()))
+                do_move_found(f);
+            else
+                clear_sel();
+            return;
+        }
+        if (slot >= 6) {
+            int p = slot - 6;
+            if (tab_can(p, sel_first()))
+                do_move_tab(p);
+            else
+                clear_sel();
+            return;
+        }
+        clear_sel();
+        return;
+    }
+    if (slot == 0) {
+        do_draw();
+        return;
+    }
+    if (slot == 1) {
+        if (g_nwaste > 0) {
+            g_sel_kind = 1;
+            g_sel_count = 1;
+            say("pe-sol: select waste\r\n");
+        }
+        return;
+    }
+    if (slot >= 6) {
+        int p = slot - 6;
+        int k = card_idx >= 0 ? card_idx : g_ntab[p] - 1;
+        if (k < 0 || k >= g_ntab[p])
+            return;
+        if (!g_tab[p][k].up || !valid_run(p, k))
+            return;
+        g_sel_kind = 2;
+        g_sel_pile = p;
+        g_sel_index = k;
+        g_sel_count = g_ntab[p] - k;
+        say("pe-sol: select tableau");
+        say_dec(p + 1);
+        say("\r\n");
+    }
+}
+
+/* Hit test: returns slot 0..12 or -1; *card_idx is the tableau card. */
+static int hit_test(int x, int y, int *card_idx)
+{
+    *card_idx = -1;
+    if (y >= TOP_Y && y < TOP_Y + CARD_H) {
+        if (x >= COL_X(0) && x < COL_X(0) + CARD_W)
+            return 0;
+        if (x >= COL_X(1) && x < COL_X(1) + CARD_W)
+            return 1;
+        for (int f = 0; f < 4; f++)
+            if (x >= COL_X(3 + f) && x < COL_X(3 + f) + CARD_W)
+                return 2 + f;
+        return -1;
+    }
+    if (y >= TAB_Y && y < BOTTOM_Y) {
+        for (int p = 0; p < 7; p++) {
+            int cx = COL_X(p);
+            if (x < cx || x >= cx + CARD_W)
+                continue;
+            if (g_ntab[p] == 0)
+                return y < TAB_Y + CARD_H ? 6 + p : -1;
+            for (int k = 0; k < g_ntab[p]; k++) {
+                int y0 = card_y(p, k);
+                int y1 = (k + 1 < g_ntab[p]) ? card_y(p, k + 1) : y0 + CARD_H;
+                if (y >= y0 && y < y1) {
+                    *card_idx = k;
+                    return 6 + p;
+                }
+            }
+            return -1;
+        }
+    }
+    return -1;
+}
+
+static void handle_click(int x, int y)
+{
+    say("pe-sol: click x=");
+    say_dec(x);
+    say(" y=");
+    say_dec(y);
+    say("\r\n");
+    int card_idx = -1;
+    int slot = hit_test(x, y, &card_idx);
+    activate_slot(slot, card_idx);
+}
+
+/* --- DirectInput8 (same minimal COM surface as tests/pe/hello_input.c) -- */
+typedef struct { unsigned long d1; unsigned short d2, d3; unsigned char d4[8]; } MYGUID;
+
+static const MYGUID GUID_SysKeyboard = {
+    0x6F1D2B61u, 0xD5A0, 0x11CF, { 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0 }
+};
+static const MYGUID GUID_SysMouse = {
+    0x6F1D2B60u, 0xD5A0, 0x11CF, { 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0, 0 }
+};
+static const MYGUID IID_IDirectInput8A = {
+    0xBF798030u, 0x483A, 0x4DA2, { 0xAA, 0x99, 0x5D, 0x64, 0xED, 0x36, 0x97, 0x00 }
+};
+
+extern long DirectInput8Create(void *hinst, unsigned long version, const void *riid,
+                               void **out, void *outer);
+
+#define VT(d, i) (((void **)(((void **)(d))[0]))[i])
+
+static long dinput_create_device(void *di, const void *guid, void **dev, void *outer)
+{
+    typedef long (*fn_t)(void *, const void *, void **, void *);
+    return ((fn_t)VT(di, 3))(di, guid, dev, outer);
+}
+
+static long dev_release(void *dev)
+{
+    typedef long (*fn_t)(void *);
+    return ((fn_t)VT(dev, 2))(dev);
+}
+
+static long dev_set_format(void *dev, const void *fmt)
+{
+    typedef long (*fn_t)(void *, const void *);
+    return ((fn_t)VT(dev, 11))(dev, fmt);
+}
+
+static long dev_set_coop(void *dev, void *hwnd, unsigned long flags)
+{
+    typedef long (*fn_t)(void *, void *, unsigned long);
+    return ((fn_t)VT(dev, 13))(dev, hwnd, flags);
+}
+
+static long dev_acquire(void *dev)
+{
+    typedef long (*fn_t)(void *);
+    return ((fn_t)VT(dev, 7))(dev);
+}
+
+static long dev_unacquire(void *dev)
+{
+    typedef long (*fn_t)(void *);
+    return ((fn_t)VT(dev, 8))(dev);
+}
+
+static long dev_poll(void *dev)
+{
+    typedef long (*fn_t)(void *);
+    return ((fn_t)VT(dev, 25))(dev);
+}
+
+static long dev_state(void *dev, unsigned long cb, void *data)
+{
+    typedef long (*fn_t)(void *, unsigned long, void *);
+    return ((fn_t)VT(dev, 9))(dev, cb, data);
+}
+
+static void *g_kb, *g_mouse;
+
+struct mouse_state { long x, y, z; unsigned char btn[4]; };
+
+/* --- input --------------------------------------------------------------- */
+static struct { const char *name; int dik; int down; } g_keys[] = {
+    { "LEFT", 0xCB, 0 }, { "RIGHT", 0xCD, 0 }, { "ENTER", 0x1C, 0 },
+    { "SPACE", 0x39, 0 }, { "D", 0x20, 0 }, { "N", 0x31, 0 },
+    { "F12", 0x58, 0 },
+};
+#define NKEYS ((int)(sizeof g_keys / sizeof g_keys[0]))
+
+static void key_fire(int k)
+{
+    switch (k) {
+    case 0: g_cursor = (g_cursor + 12) % 13; break;      /* LEFT */
+    case 1: g_cursor = (g_cursor + 1) % 13; break;       /* RIGHT */
+    case 2:                                              /* ENTER */
+    case 3: activate_slot(g_cursor, -1); break;          /* SPACE */
+    case 4:                                              /* D */
+        clear_sel();
+        do_draw();
+        break;
+    case 5: deal_game(); break;                          /* N */
+    case 6: g_quit = 1; break;                           /* F12 */
+    }
+}
+
+static void fail_line(const char *what)
+{
+    g_ok = 0;
+    say("pe-sol: FAIL ");
+    say(what);
+    say("\r\n");
+}
+
+static void poll_input(void)
+{
+    unsigned char ks[256];
+    struct mouse_state ms;
+    memset(ks, 0, sizeof ks);
+    memset(&ms, 0, sizeof ms);
+    if (g_kb) {
+        dev_poll(g_kb);
+        dev_state(g_kb, sizeof ks, ks);
+        for (int i = 0; i < NKEYS; i++) {
+            int now = (ks[g_keys[i].dik] & 0x80) ? 1 : 0;
+            if (!g_synced) {
+                g_keys[i].down = now;
+                continue;
+            }
+            if (now == g_keys[i].down)
+                continue;
+            g_keys[i].down = now;
+            say("pe-sol: key ");
+            say(g_keys[i].name);
+            say(now ? " down\r\n" : " up\r\n");
+            if (now)
+                key_fire(i);
+        }
+    }
+    if (g_mouse) {
+        dev_poll(g_mouse);
+        dev_state(g_mouse, sizeof ms, &ms);
+        int down = (ms.btn[0] & 0x80) ? 1 : 0;
+        if (!g_synced) {
+            g_mouse_down = down;
+        } else {
+            if (ms.x != 0 || ms.y != 0) {
+                g_vx += (int)ms.x;
+                g_vy += (int)ms.y;
+                if (g_vx < 0) g_vx = 0;
+                if (g_vx > FB_W - 1) g_vx = FB_W - 1;
+                if (g_vy < 0) g_vy = 0;
+                if (g_vy > FB_H - 1) g_vy = FB_H - 1;
+                say("pe-sol: mouse dx=");
+                say_dec(ms.x);
+                say(" dy=");
+                say_dec(ms.y);
+                say(" vx=");
+                say_dec(g_vx);
+                say(" vy=");
+                say_dec(g_vy);
+                say("\r\n");
+            }
+            if (down && !g_mouse_down)
+                handle_click(g_vx, g_vy);
+            g_mouse_down = down;
+        }
+    }
+    g_synced = 1;
+}
+
+/* --- window ------------------------------------------------------------- */
+static void present(void)
+{
+    /* EndPaint pushes the raster (DIB + GDI text) to the window surface. */
+    PAINTSTRUCT ps;
+    HDC dc = BeginPaint(g_hwnd, &ps);
+    if (dc == 0)
+        return;
+    StretchDIBits(dc, 0, 0, WIN_W, WIN_H, 0, 0, FB_W, FB_H, g_fb, &g_bmi,
+                  DIB_RGB_COLORS, SRCCOPY);
+    if (g_hud_len > 0)
+        TextOutA(dc, 8, 5, g_hud, g_hud_len);
+    EndPaint(g_hwnd, &ps);
+}
+
+static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        if (dc != 0) {
+            StretchDIBits(dc, 0, 0, WIN_W, WIN_H, 0, 0, FB_W, FB_H, g_fb,
+                          &g_bmi, DIB_RGB_COLORS, SRCCOPY);
+            if (g_hud_len > 0)
+                TextOutA(dc, 8, 5, g_hud, g_hud_len);
+        }
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    case WM_DESTROY:
+        PostQuitMessage(0);
+        return 0;
+    case WM_CLOSE:
+        g_quit = 1;
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wp, lp);
+}
+
+static void cleanup(void)
+{
+    if (g_mouse) { dev_unacquire(g_mouse); dev_release(g_mouse); g_mouse = 0; }
+    if (g_kb) { dev_unacquire(g_kb); dev_release(g_kb); g_kb = 0; }
+}
+
+/* --- main --------------------------------------------------------------- */
+int WINAPI WinMainCRTStartup(void)
+{
+    g_out = GetStdHandle(STD_OUTPUT_HANDLE);
+    say("pe-sol: start\r\n");
+
+    g_fb = (unsigned long *)VirtualAlloc(0, (unsigned long)FB_W * FB_H * 4,
+                                         0x3000, 0x04);
+    if (g_fb == 0) {
+        fail_line("framebuffer");
+        return 1;
+    }
+    hs_load();
+    deal_game();
+
+    WNDCLASSA wc;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = WndProc;
+    wc.hbrBackground = (HBRUSH)CreateSolidBrush(RGB(0, 0, 0));
+    wc.lpszClassName = "SolitaireClass";
+    RegisterClassA(&wc);
+    g_hwnd = CreateWindowExA(0, "SolitaireClass", "SOLITAIRE",
+                             WS_OVERLAPPEDWINDOW, 30, 30, WIN_W, WIN_H,
+                             0, 0, (HINSTANCE)0, 0);
+    if (g_hwnd == 0) {
+        fail_line("window");
+        return 1;
+    }
+    ShowWindow(g_hwnd, SW_SHOW);
+    memset(&g_bmi, 0, sizeof g_bmi);
+    g_bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    g_bmi.bmiHeader.biWidth = FB_W;
+    g_bmi.bmiHeader.biHeight = -FB_H;
+    g_bmi.bmiHeader.biPlanes = 1;
+    g_bmi.bmiHeader.biBitCount = 32;
+    g_bmi.bmiHeader.biCompression = BI_RGB;
+    say("pe-sol: window ");
+    say_dec(WIN_W);
+    say("x");
+    say_dec(WIN_H);
+    say("\r\n");
+
+    void *di = 0;
+    long hr = DirectInput8Create(0, 0x0800, &IID_IDirectInput8A, &di, 0);
+    if (hr != 0 || di == 0) {
+        fail_line("dinput");
+        return 1;
+    }
+    if (dinput_create_device(di, &GUID_SysKeyboard, &g_kb, 0) != 0 || g_kb == 0) {
+        fail_line("dinput kbd");
+        return 1;
+    }
+    if (dinput_create_device(di, &GUID_SysMouse, &g_mouse, 0) != 0 || g_mouse == 0) {
+        fail_line("dinput mouse");
+        return 1;
+    }
+    dev_set_format(g_kb, 0);
+    dev_set_format(g_mouse, 0);
+    dev_set_coop(g_kb, g_hwnd, 5);
+    dev_set_coop(g_mouse, g_hwnd, 5);
+    dev_acquire(g_kb);
+    dev_acquire(g_mouse);
+
+    /* First frame, baseline the input state, then the loop. */
+    unsigned long long t0 = GetTickCount64();
+    long frames = 0;
+    render_frame();
+    present();
+    frames++;
+    poll_input();
+    say("pe-sol: OK solitaire\r\n");
+
+    while (!g_quit) {
+        MSG msg;
+        while (PeekMessageA(&msg, 0, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT) {
+                g_quit = 1;
+                break;
+            }
+            DispatchMessageA(&msg);
+        }
+        if (g_quit)
+            break;
+        poll_input();
+        if (g_quit)
+            break;
+        render_frame();
+        present();
+        frames++;
+        Sleep(8);
+        if ((GetTickCount64() - t0) > 600000ULL) {
+            fail_line("timeout");
+            g_quit = 1;
+        }
+    }
+
+    cleanup();
+    hs_submit(g_score);
+    hs_save();
+    say("pe-sol: exit score=");
+    say_dec(g_score);
+    say(" moves=");
+    say_dec(g_moves);
+    say("\r\n");
+    ExitProcess(g_ok ? 0 : 1);
+    return g_ok ? 0 : 1;
+}
+
+void mainCRTStartup(void)
+{
+    WinMainCRTStartup();
+}

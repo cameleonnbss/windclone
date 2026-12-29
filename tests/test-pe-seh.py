@@ -26,18 +26,28 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
   * /apps/HelloInput.exe (v0.1.709) — DirectInput8Create, CreateDevice for the
     system keyboard and mouse, GetDeviceState, GetDeviceData, timeGetTime and
     GetTickCount64, driven by QEMU key/mouse/button/wheel events.
-  * /apps/HelloPad.exe (v0.1.716) — EnumDevices with a real callback for the
+  * /apps/HelloPad.exe (v0.1.732) — EnumDevices with a real callback for the
     "Gamepad" device, CreateDevice(GUID_Joystick), GetCapabilities (6 axes,
-    12 buttons), GetDeviceState (DIJOYSTATE) driven by real USB HID input
-    reports from a virtual USB gamepad (QEMU usb-redir + the kernel's UHCI/HID
-    driver, served by tests/usb_gamepad.py).
-  * /apps/DoomWad.exe (v0.1.716) — loads /games/freedoom1.wad, builds E1M1
-    and raycasts it into a GDI window; W/S/A/D and arrow keys plus the mouse
-    come from DirectInput8, F12 quits.
+    12 buttons, 1 POV), GetDeviceState (DIJOYSTATE axes, buttons and the
+    D-pad hat) driven by real USB HID input reports from a virtual USB
+    gamepad (QEMU usb-redir + the kernel's UHCI/HID driver, served by
+    tests/usb_gamepad.py); the pad is then unplugged (server drops the
+    usbredir connection, QEMU reconnects with reconnect=1), the game sees
+    DIERR_INPUTLOST and the kernel re-enumerates the pad on replug.
+  * /apps/DoomWad.exe (v0.1.732) — loads /games/freedoom1.wad, builds E1M1
+    with real 64x64 wall textures from TEXTURE1/PNAMES/patches and raycasts
+    it into a GDI window with a HEALTH/AMMO HUD; W/S/A/D and LEFT/RIGHT
+    arrow keys plus the mouse come from DirectInput8, F12 quits.
+  * /apps/Tetris.exe (v0.1.732) — playable 10x20 Tetris in a GDI window,
+    driven by the arrow keys and Space through DirectInput8.
+  * /apps/Solitaire.exe (v0.1.732) — Klondike solitaire: mouse clicks and
+    keyboard both move cards, the score is saved to /tmp/solitaire.hsc and
+    reloaded on the next launch.
 
 The real QEMU screenshots go to captures/pe-seh-01.png,
 captures/pe-unwind-01.png, captures/pe-prop-01.png, captures/pe-input-01.png,
-captures/pe-pad-01.png, captures/pe-doom-01.png and captures/pe-doom-02.png.
+captures/pe-pad-01.png, captures/pe-doom-01.png, captures/pe-doom-02.png,
+captures/pe-tetris-01.png, captures/pe-sol-01.png and captures/pe-sol-02.png.
 
 Usage: python3 tests/test-pe-seh.py [windclone.iso]
 SPDX-License-Identifier: MIT
@@ -178,7 +188,7 @@ def main():
             "-cdrom", ISO,
             "-device", "e1000,netdev=n0", "-netdev", "user,id=n0",
             "-device", "piix3-usb-uhci",
-            "-chardev", "socket,id=usbpad,path=%s" % PAD,
+            "-chardev", "socket,id=usbpad,path=%s,reconnect=1" % PAD,
             "-device", "usb-redir,chardev=usbpad,id=pad",
             "-serial", "file:%s" % LOG,
             "-monitor", "unix:%s,server,nowait" % MON,
@@ -214,9 +224,10 @@ def main():
         require(r"boot: startup demo complete", timeout=90.0, what="boot complete")
         require(r"usb: ready gamepads=1", timeout=30.0,
                 what="USB HID gamepad enumerated by the kernel UHCI driver")
-        require(r"usb: HID gamepad ep_in=0x0*81 mps=8 report=8 bytes=54 "
-                r"buttons=12 axes=6 interval=10 product='USB HID Gamepad'",
-                start=0, timeout=1.0, what="HID report descriptor parsed: 12 buttons, 6 axes")
+        require(r"usb: HID gamepad ep_in=0x0*81 mps=8 report=8 bytes=69 "
+                r"buttons=12 axes=6 interval=10 product='USB HID Gamepad' povs=1",
+                start=0, timeout=1.0,
+                what="HID report descriptor parsed: 12 buttons, 6 axes, hat switch (POV)")
         time.sleep(0.8)
 
         tw = min(qd.TERM_W, W - 40)
@@ -487,7 +498,7 @@ def main():
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
 
-        print("[6] perun /apps/HelloPad.exe (manette USB HID via DirectInput8)")
+        print("[6] perun /apps/HelloPad.exe (manette USB HID: POV + debranchement/rebranchement)")
         mark = len(log_text())
         mon.type_text("perun /apps/HelloPad.exe\n")
         require(r"pe-pad: start", start=mark, timeout=40.0,
@@ -503,27 +514,60 @@ def main():
                 what="CreateDevice(GUID_Joystick) backed by the USB HID gamepad")
         require(r"pe-pad: create hr=0 obj=0x[0-9a-f]+", start=mark,
                 what="gamepad device created")
-        require(r"pe-pad: caps hr=0 axes=6 buttons=12 devtype=0x0*14", start=mark,
-                what="GetCapabilities: 6 axes, 12 buttons, gamepad")
+        require(r"pe-pad: caps hr=0 axes=6 buttons=12 devtype=0x0*14 povs=1", start=mark,
+                what="GetCapabilities: 6 axes, 12 buttons, 1 POV, gamepad")
         require(r"pe-pad: acquire hr=0", start=mark, what="gamepad acquired")
         require(r"pe-pad: waiting report 1", start=mark, what="report 1 wait")
-        pad_srv.set_input([255, 0, 128, 130, 128, 128], 0x005)
-        require(r"win32: dinput gamepad state x=255 y=0 z=128 rx=130 ry=128 rz=128 buttons=0x0*5\b",
+        pad_srv.set_input([255, 0, 128, 130, 128, 128], 0x005, 0)
+        require(r"usb: gamepad report x=255 y=0 z=128 rx=130 ry=128 rz=128 buttons=0x0*5 pov=0",
                 start=mark, timeout=10.0,
-                what="kernel got USB HID input report 1 (6 axes + buttons 1 and 3)")
-        require(r"pe-pad: state x=65535 y=0 z=32896 rx=33410 ry=32896 rz=32896 buttons=5",
+                what="kernel HID driver parsed report 1: 6 axes, buttons, hat=POV up")
+        require(r"win32: dinput gamepad state x=255 y=0 z=128 rx=130 ry=128 rz=128 buttons=0x0*5 pov=0",
                 start=mark, timeout=10.0,
-                what="GetDeviceState(DIJOYSTATE): axes scaled to 0..65535, 12 buttons")
+                what="DirectInput state: axes, buttons 1+3 and POV up (0)")
+        require(r"pe-pad: state x=65535 y=0 z=32896 rx=33410 ry=32896 rz=32896 buttons=5 pov=0",
+                start=mark, timeout=10.0,
+                what="GetDeviceState(DIJOYSTATE): axes scaled to 0..65535, 12 buttons, rgdwPOV[0]=0")
         require(r"pe-pad: report 1 ok", start=mark, what="report 1 ok")
         require(r"pe-pad: waiting report 2", start=mark, what="report 2 wait")
-        pad_srv.set_input([0, 255, 64, 255, 0, 32], 0x801)
-        require(r"win32: dinput gamepad state x=0 y=255 z=64 rx=255 ry=0 rz=32 buttons=0x0*801\b",
+        pad_srv.set_input([0, 255, 64, 255, 0, 32], 0x801, 2)
+        require(r"win32: dinput gamepad state x=0 y=255 z=64 rx=255 ry=0 rz=32 buttons=0x0*801 pov=9000",
                 start=mark, timeout=10.0,
-                what="kernel got USB HID input report 2 (other axes, buttons 1 and 12)")
-        require(r"pe-pad: state x=0 y=65535 z=16448 rx=65535 ry=0 rz=8224 buttons=2049",
+                what="DirectInput state: other axes, buttons 1+12 and POV east (9000)")
+        require(r"pe-pad: state x=0 y=65535 z=16448 rx=65535 ry=0 rz=8224 buttons=2049 pov=9000",
                 start=mark, timeout=10.0,
-                what="GetDeviceState(DIJOYSTATE) followed the new report")
+                what="GetDeviceState(DIJOYSTATE) followed report 2 including the hat")
         require(r"pe-pad: report 2 ok", start=mark, what="report 2 ok")
+        # Unplug: the virtual pad drops the usbredir connection, QEMU's
+        # usb-redir device detaches from the guest port, the game's
+        # GetDeviceState returns DIERR_INPUTLOST, then QEMU reconnects
+        # (chardev reconnect=1) and the kernel re-enumerates the pad.
+        require(r"pe-pad: waiting unplug", start=mark, what="unplug wait")
+        time.sleep(0.3)
+        pad_srv.drop()
+        require(r"usb: disconnect port 1 addr=1", start=mark, timeout=15.0,
+                what="kernel saw the gamepad unplug on the UHCI port")
+        require(r"win32: dinput gamepad lost", start=mark, timeout=15.0,
+                what="DirectInput reported the lost gamepad")
+        require(r"pe-pad: lost hr=0x0*8007001e", start=mark, timeout=15.0,
+                what="GetDeviceState returned DIERR_INPUTLOST while unplugged")
+        require(r"usb: port 1 connected", start=mark, timeout=25.0,
+                what="kernel saw the gamepad plugged back in")
+        require(r"usb: HID gamepad ep_in=0x0*81 .*product='USB HID Gamepad' povs=1",
+                start=mark, timeout=25.0,
+                what="kernel re-enumerated the HID gamepad after replug")
+        require(r"win32: dinput gamepad back", start=mark, timeout=15.0,
+                what="DirectInput saw the gamepad come back")
+        require(r"pe-pad: pad back", start=mark, timeout=15.0,
+                what="GetDeviceState returned DI_OK again")
+        pad_srv.set_input([10, 20, 30, 40, 50, 60], 0x100, 8)
+        require(r"win32: dinput gamepad state x=10 y=20 z=30 rx=40 ry=50 rz=60 buttons=0x0*100 pov=-1",
+                start=mark, timeout=10.0,
+                what="DirectInput state after replug: new axes, button 9, hat centered")
+        require(r"pe-pad: state x=2570 y=5140 z=7710 rx=10280 ry=12850 rz=15420 buttons=256 pov=-1",
+                start=mark, timeout=10.0,
+                what="GetDeviceState(DIJOYSTATE) after replug")
+        require(r"pe-pad: report 3 ok", start=mark, what="report 3 ok")
         require(r"pe-pad: OK pad", start=mark, timeout=20.0,
                 what="gamepad example: all checks passed")
         require(r"pe: exit=0", start=mark, timeout=40.0, what="gamepad example exit=0")
@@ -553,21 +597,32 @@ def main():
         require(r"pe-doom: map E1M1 vertices=1196 linedefs=1175 sidedefs=1829 "
                 r"sectors=182 start=-416,256,0", start=mark, timeout=90.0,
                 what="E1M1 lumps parsed: vertices/linedefs/sidedefs/sectors")
+        m = require(r"pe-doom: textures patches=(\d+) real=(\d+) fallback=(\d+)",
+                    start=mark, timeout=60.0,
+                    what="wall textures composed from TEXTURE1/PNAMES/patches")
+        if int(m.group(2)) < 10:
+            raise SystemExit("test-pe-seh: DoomWad used too few real wall textures (%s)"
+                             % m.group(2))
+        print("  ok  real wall textures=%s patches=%s fallback=%s"
+              % (m.group(2), m.group(1), m.group(3)))
         require(r"pe-doom: window 480x300", start=mark, timeout=30.0,
                 what="GDI window created")
         require(r"pe-doom: OK doom", start=mark, timeout=60.0,
                 what="first raycaster frame rendered")
+        require(r"pe-doom: hud health=100 ammo=50", start=mark, timeout=10.0,
+                what="GDI HUD shows HEALTH 100 and AMMO 50")
         require(r"pe-doom: pos x=-416 y=256 angle=0 frame=\d+", start=mark,
                 timeout=30.0, what="player at the E1M1 start")
         time.sleep(1.0)
         mon.wait_frames(3, timeout=10)
-        # Raise the Doom window (title bar click) so the capture shows the game.
-        mon.click(40 + 480 // 2, 40 + 10)
+        # Raise the Doom window (title bar click) so the capture shows the
+        # game. The click is global for DirectInput: it also fires one round.
+        mon.click(400, 74)
         time.sleep(0.6)
         mon.wait_frames(3, timeout=10)
         try:
             shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-01.png"),
-                          32, 32, 500, 330)
+                          130, 44, 560, 420)
             print("  cap captures/pe-doom-01.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
@@ -600,12 +655,17 @@ def main():
         require(r"pe-doom: key D up", start=mark, timeout=10.0,
                 what="D released")
         mstart = len(log_text())
+        hud_ammo = re.findall(r"pe-doom: hud health=100 ammo=(\d+)", log_text()[mark:])
+        ammo_before = int(hud_ammo[-1]) if hud_ammo else 50
         mon.move_rel(35, 0)
         require(r"pe-doom: mouse dx=\d+", start=mstart, timeout=10.0,
                 what="DirectInput mouse turned the camera")
         mon.qmp.button("left", True)
-        require(r"pe-doom: fire", start=mstart, timeout=10.0,
-                what="left click fired")
+        require(r"pe-doom: fire ammo=%d\b" % (ammo_before - 1), start=mstart,
+                timeout=10.0, what="left click fired and spent one round (ammo %d -> %d)"
+                % (ammo_before, ammo_before - 1))
+        require(r"pe-doom: hud health=100 ammo=%d\b" % (ammo_before - 1), start=mstart,
+                timeout=10.0, what="GDI HUD ammo count went down by one")
         mon.qmp.button("left", False)
         turned = False
         deadline = time.time() + 8.0
@@ -620,14 +680,45 @@ def main():
         if not turned:
             raise SystemExit("test-pe-seh: DoomWad angle did not change with the mouse")
         print("  ok  mouse turned the camera (angle %d -> new)" % a0)
-        time.sleep(0.6)
+        time.sleep(0.3)
         mon.wait_frames(3, timeout=10)
         try:
             shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-doom-02.png"),
-                          32, 32, 500, 330)
+                          130, 44, 560, 420)
             print("  cap captures/pe-doom-02.png")
         except Exception as e:  # noqa: BLE001
             print("  (capture failed: %s)" % e)
+        # Arrow keys (E0-prefixed PS/2 scancodes -> DIK_LEFT 0xCB /
+        # DIK_RIGHT 0xCD through DirectInput8): turn the camera.
+        def doom_last_angle(since):
+            aa = re.findall(r"pe-doom: pos x=-?\d+ y=-?\d+ angle=(-?\d+) frame=\d+",
+                            log_text()[since:])
+            return int(aa[-1]) if aa else None
+
+        for keyname, want_sign in (("left", 1), ("right", -1)):
+            a_before = doom_last_angle(mark)
+            kstart = len(log_text())
+            mon.qmp.key_event(keyname, True)
+            require(r"pe-doom: key %s down" % keyname.upper(), start=kstart,
+                    timeout=10.0, what="DirectInput keyboard saw %s pressed"
+                    % keyname.upper())
+            time.sleep(0.8)
+            mon.qmp.key_event(keyname, False)
+            require(r"pe-doom: key %s up" % keyname.upper(), start=kstart,
+                    timeout=10.0, what="%s released" % keyname.upper())
+            turned_arrow = False
+            deadline = time.time() + 8.0
+            while time.time() < deadline and not turned_arrow:
+                a_now = doom_last_angle(kstart)
+                if a_now is not None and a_before is not None and a_now != a_before:
+                    turned_arrow = True
+                    break
+                time.sleep(0.2)
+            if not turned_arrow:
+                raise SystemExit("test-pe-seh: DoomWad angle did not change with %s arrow"
+                                 % keyname.upper())
+            print("  ok  %s arrow turned the camera (angle %d -> %s)"
+                  % (keyname.upper(), a_before, doom_last_angle(kstart)))
         mon.qmp.key_event("f12", True)
         require(r"pe-doom: key F12 down", start=mark, timeout=10.0,
                 what="F12 pressed")
@@ -638,12 +729,300 @@ def main():
         if re.search(r"pe-doom: FAIL", log_text()[mark:]):
             raise SystemExit("test-pe-seh: DoomWad printed FAIL")
 
+        # The kernel keyboard decoder also feeds the terminal's character
+        # ring, so keys pressed in a game can leave stray characters on the
+        # shell line once the game exits: flush that line with an Enter.
+        def flush_shell():
+            time.sleep(0.4)
+            mon.qmp.key_event("ret", True)
+            time.sleep(0.1)
+            mon.qmp.key_event("ret", False)
+            time.sleep(0.6)
+
+        print("[8] perun /apps/Tetris.exe (Tetris clavier: fleches + espace)")
+        flush_shell()
+        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/Tetris.exe\n")
+        require(r"pe-tetris: start", start=mark, timeout=40.0,
+                what="Tetris started")
+        require(r"pe-tetris: window 300x440", start=mark, timeout=20.0,
+                what="Tetris window created")
+        require(r"pe-tetris: piece I x=3 y=0", start=mark, timeout=20.0,
+                what="first deterministic piece I spawned at x=3 y=0")
+        require(r"pe-tetris: OK tetris", start=mark, timeout=30.0,
+                what="first Tetris frame drawn")
+        time.sleep(0.15)
+        mon.qmp.key_event("left", True)
+        require(r"pe-tetris: key LEFT down", start=mark, timeout=10.0,
+                what="DirectInput keyboard saw LEFT pressed")
+        require(r"pe-tetris: moved x=2", start=mark, timeout=10.0,
+                what="LEFT moved the falling piece from x=3 to x=2")
+        mon.qmp.key_event("left", False)
+        require(r"pe-tetris: key LEFT up", start=mark, timeout=10.0,
+                what="LEFT released")
+        mon.qmp.key_event("right", True)
+        require(r"pe-tetris: key RIGHT down", start=mark, timeout=10.0,
+                what="RIGHT pressed")
+        require(r"pe-tetris: moved x=3", start=mark, timeout=10.0,
+                what="RIGHT moved the piece back to x=3")
+        mon.qmp.key_event("right", False)
+        require(r"pe-tetris: key RIGHT up", start=mark, timeout=10.0,
+                what="RIGHT released")
+        mon.qmp.key_event("up", True)
+        require(r"pe-tetris: key UP down", start=mark, timeout=10.0,
+                what="UP pressed")
+        require(r"pe-tetris: rotated", start=mark, timeout=10.0,
+                what="UP rotated the piece")
+        mon.qmp.key_event("up", False)
+        require(r"pe-tetris: key UP up", start=mark, timeout=10.0,
+                what="UP released")
+        mon.qmp.key_event("down", True)
+        require(r"pe-tetris: key DOWN down", start=mark, timeout=10.0,
+                what="DOWN pressed (soft drop)")
+        time.sleep(0.35)
+        mon.qmp.key_event("down", False)
+        require(r"pe-tetris: key DOWN up", start=mark, timeout=10.0,
+                what="DOWN released")
+        mon.qmp.key_event("spc", True)
+        require(r"pe-tetris: key SPACE down", start=mark, timeout=10.0,
+                what="SPACE pressed")
+        require(r"pe-tetris: hard drop cells=\d+ score=\d+ lines=\d+", start=mark,
+                timeout=10.0, what="SPACE hard-dropped the piece and scored it")
+        require(r"pe-tetris: locked score=\d+ lines=\d+ board=\d+", start=mark,
+                timeout=10.0, what="the dropped piece locked on the board")
+        mon.qmp.key_event("spc", False)
+        require(r"pe-tetris: key SPACE up", start=mark, timeout=10.0,
+                what="SPACE released")
+        # Drop two more pieces so the capture shows a real stack in the well.
+        def tetris_pieces():
+            return len(re.findall(r"pe-tetris: piece [IOJTSZL] x=\d+ y=\d+",
+                                  log_text()[mark:]))
+
+        for want in (2, 3):
+            deadline = time.time() + 15.0
+            while time.time() < deadline and tetris_pieces() < want:
+                time.sleep(0.1)
+            if tetris_pieces() < want:
+                raise SystemExit("test-pe-seh: Tetris did not spawn piece %d" % want)
+            time.sleep(0.1)
+            smark = len(log_text())
+            mon.qmp.key_event("spc", True)
+            require(r"pe-tetris: hard drop cells=\d+ score=\d+ lines=\d+",
+                    start=smark, timeout=10.0,
+                    what="hard drop of piece %d" % want)
+            time.sleep(0.08)
+            mon.qmp.key_event("spc", False)
+            time.sleep(0.15)
+        time.sleep(0.4)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-tetris-01.png"),
+                          150, 72, 450, 450)
+            print("  cap captures/pe-tetris-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("f12", True)
+        require(r"pe-tetris: key F12 down", start=mark, timeout=10.0,
+                what="F12 pressed in Tetris")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-tetris: exit frames=\d+ score=\d+ lines=\d+", start=mark,
+                timeout=15.0, what="Tetris exited on F12 with its final score")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="Tetris exit=0")
+        if re.search(r"pe-tetris: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Tetris printed FAIL")
+
+        print("[9] perun /apps/Solitaire.exe (Klondike souris + clavier, meilleurs scores)")
+        flush_shell()
+        def lclick():
+            mon.qmp.button("left", True)
+            time.sleep(0.12)
+            mon.qmp.button("left", False)
+            time.sleep(0.3)
+
+        mon.move_to(tx + tw // 2, ty + qd.TERM_H // 2)
+        time.sleep(0.3)
+        mark = len(log_text())
+        mon.type_text("perun /apps/Solitaire.exe\n")
+        require(r"pe-sol: start", start=mark, timeout=40.0,
+                what="Solitaire started")
+        require(r"pe-sol: highscores file /tmp/solitaire\.hsc", start=mark,
+                timeout=10.0, what="high-scores file path chosen")
+        require(r"pe-sol: highscores loaded n=0 best=0", start=mark, timeout=10.0,
+                what="no high score yet on the first launch")
+        require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=mark,
+                timeout=10.0, what="deterministic deal (seed 12345, 24 stock cards)")
+        require(r"pe-sol: window 512x298", start=mark, timeout=10.0,
+                what="Solitaire window created")
+        require(r"pe-sol: OK solitaire", start=mark, timeout=30.0,
+                what="first Solitaire frame drawn")
+        time.sleep(0.5)
+        # Real deterministic deal (seed 12345, suits S,H,D,C): tableau tops
+        # QD, 3C, 7C, 6S, JH, 4C, JD; stock 24, first draws 6C, 5C, 5H, 7H, 6D.
+        # (a) three draws with the keyboard (D): 6C, 5C, 5H (5H can go on 6S)
+        def press_draw():
+            mon.qmp.key_event("d", True)
+            time.sleep(0.08)
+            mon.qmp.key_event("d", False)
+            time.sleep(0.25)
+
+        dstart = len(log_text())
+        press_draw()
+        require(r"pe-sol: key D down", start=dstart, timeout=10.0,
+                what="DirectInput keyboard saw D pressed")
+        require(r"pe-sol: draw waste=1 stock=23 score=0", start=dstart, timeout=10.0,
+                what="D drew 6C from the stock into the waste")
+        require(r"pe-sol: key D up", start=dstart, timeout=10.0, what="D released")
+        dstart = len(log_text())
+        press_draw()
+        require(r"pe-sol: draw waste=2 stock=22 score=0", start=dstart, timeout=10.0,
+                what="second draw: 5C, score still 0 (floor)")
+        dstart = len(log_text())
+        press_draw()
+        require(r"pe-sol: draw waste=3 stock=21 score=0", start=dstart, timeout=10.0,
+                what="third draw: 5H, score still 0")
+        # (b) mouse: click the waste (virtual pointer 256,160 -> 105,56), then
+        # click the 6S top card of tableau 4 (249,139): 5H goes down (+5).
+        def sol_wait_vxy(vx, vy, since):
+            rx = re.compile(r"pe-sol: mouse dx=-?\d+ dy=-?\d+ vx=%d vy=%d\b" % (vx, vy))
+            deadline = time.time() + 8.0
+            while time.time() < deadline:
+                if rx.search(log_text()[since:]):
+                    return True
+                time.sleep(0.1)
+            return False
+
+        vmark = len(log_text())
+        mon.move_rel(-151, -104)
+        if not sol_wait_vxy(105, 56, vmark):
+            raise SystemExit("test-pe-seh: Solitaire virtual pointer did not reach (105,56)")
+        print("  ok  mouse moved the game pointer to waste (105,56)")
+        cstart = len(log_text())
+        lclick()
+        require(r"pe-sol: click x=105 y=56", start=cstart, timeout=10.0,
+                what="left click on the waste recorded at (105,56)")
+        require(r"pe-sol: select waste", start=cstart, timeout=10.0,
+                what="waste top card (5H) selected with the mouse")
+        vmark = len(log_text())
+        mon.move_rel(144, 83)
+        if not sol_wait_vxy(249, 139, vmark):
+            raise SystemExit("test-pe-seh: Solitaire virtual pointer did not reach (249,139)")
+        cstart = len(log_text())
+        lclick()
+        require(r"pe-sol: click x=249 y=139", start=cstart, timeout=10.0,
+                what="left click on tableau 4 recorded at (249,139)")
+        require(r"pe-sol: move waste -> tableau4 score=5 moves=1", start=cstart,
+                timeout=10.0, what="mouse moved 5H onto the 6S of tableau 4 (+5)")
+        # (c) two more draws: 7H (score 5->4) then 6D (score 4->3)
+        dstart = len(log_text())
+        press_draw()
+        require(r"pe-sol: draw waste=3 stock=20 score=4", start=dstart, timeout=10.0,
+                what="fourth draw: 7H, one point spent (waste back to 3)")
+        dstart = len(log_text())
+        press_draw()
+        require(r"pe-sol: draw waste=4 stock=19 score=3", start=dstart, timeout=10.0,
+                what="fifth draw: 6D, one more point spent")
+        # (d) keyboard: RIGHT moves the cursor 0 (stock) -> 1 (waste), ENTER
+        # selects the 6D; RIGHT x7 moves 1 -> 8 (tableau 3, top 7C), ENTER
+        # puts the red 6 on the black 7 (+5 -> score 8).
+        kstart = len(log_text())
+        mon.qmp.key_event("right", True)
+        time.sleep(0.08)
+        mon.qmp.key_event("right", False)
+        time.sleep(0.2)
+        require(r"pe-sol: key RIGHT down", start=kstart, timeout=10.0,
+                what="RIGHT arrow moved the Solitaire cursor to the waste")
+        mon.qmp.key_event("ret", True)
+        time.sleep(0.08)
+        mon.qmp.key_event("ret", False)
+        time.sleep(0.2)
+        require(r"pe-sol: key ENTER down", start=kstart, timeout=10.0,
+                what="ENTER pressed")
+        require(r"pe-sol: select waste", start=kstart, timeout=10.0,
+                what="keyboard selected the 6D in the waste")
+        for _ in range(7):
+            mon.qmp.key_event("right", True)
+            time.sleep(0.06)
+            mon.qmp.key_event("right", False)
+            time.sleep(0.12)
+        require(r"pe-sol: key RIGHT up", start=kstart, timeout=10.0,
+                what="RIGHT arrow moved the cursor to tableau 3")
+        mon.qmp.key_event("ret", True)
+        time.sleep(0.08)
+        mon.qmp.key_event("ret", False)
+        time.sleep(0.3)
+        require(r"pe-sol: move waste -> tableau3 score=8 moves=2", start=kstart,
+                timeout=10.0, what="keyboard moved 6D onto the 7C of tableau 3 (+5)")
+        time.sleep(0.6)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-sol-01.png"),
+                          195, 106, 520, 360)
+            print("  cap captures/pe-sol-01.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("f12", True)
+        require(r"pe-sol: key F12 down", start=mark, timeout=10.0,
+                what="F12 pressed in Solitaire")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-sol: highscore new score=8 rank=1", start=mark, timeout=15.0,
+                what="score 8 entered the high-score list at rank 1")
+        require(r"pe-sol: highscores saved n=1 best=8", start=mark, timeout=15.0,
+                what="high scores written to /tmp/solitaire.hsc")
+        require(r"pe-sol: exit score=8 moves=2", start=mark, timeout=15.0,
+                what="Solitaire exited on F12 with score 8, 2 moves")
+        require(r"pe: exit=0", start=mark, timeout=40.0, what="Solitaire exit=0")
+        if re.search(r"pe-sol: FAIL", log_text()[mark:]):
+            raise SystemExit("test-pe-seh: Solitaire printed FAIL")
+
+        print("[9b] perun /apps/Solitaire.exe (rechargement des meilleurs scores)")
+        flush_shell()
+        mark2 = len(log_text())
+        mon.type_text("perun /apps/Solitaire.exe\n")
+        require(r"pe-sol: start", start=mark2, timeout=40.0,
+                what="Solitaire started a second time")
+        require(r"pe-sol: highscores loaded n=1 best=8", start=mark2, timeout=10.0,
+                what="high scores reloaded from /tmp/solitaire.hsc: n=1 best=8")
+        require(r"pe-sol: deal seed=12345 stock=24 waste=0 foundations=0", start=mark2,
+                timeout=10.0, what="second deal")
+        require(r"pe-sol: OK solitaire", start=mark2, timeout=30.0,
+                what="first frame of the second Solitaire run drawn")
+        time.sleep(0.7)
+        mon.wait_frames(3, timeout=10)
+        try:
+            shot_crop_png(mon, os.path.join(ROOT, "captures", "pe-sol-02.png"),
+                          215, 118, 530, 350)
+            print("  cap captures/pe-sol-02.png")
+        except Exception as e:  # noqa: BLE001
+            print("  (capture failed: %s)" % e)
+        mon.qmp.key_event("d", True)
+        require(r"pe-sol: key D down", start=mark2, timeout=10.0,
+                what="D pressed in the second run")
+        require(r"pe-sol: draw waste=1 stock=23 score=0", start=mark2, timeout=10.0,
+                what="second run drew one card")
+        mon.qmp.key_event("d", False)
+        require(r"pe-sol: key D up", start=mark2, timeout=10.0, what="D released")
+        mon.qmp.key_event("f12", True)
+        require(r"pe-sol: key F12 down", start=mark2, timeout=10.0,
+                what="F12 pressed in the second run")
+        mon.qmp.key_event("f12", False)
+        require(r"pe-sol: exit score=0 moves=0", start=mark2, timeout=15.0,
+                what="second run exited with score 0")
+        require(r"pe-sol: highscores saved n=1 best=8", start=mark2, timeout=15.0,
+                what="high-score list unchanged (n=1 best=8)")
+        require(r"pe: exit=0", start=mark2, timeout=40.0, what="second Solitaire exit=0")
+        if re.search(r"pe-sol: FAIL", log_text()[mark2:]):
+            raise SystemExit("test-pe-seh: Solitaire printed FAIL on the second run")
+
         print("TEST-PE-SEH OK: vectored handlers, __try/__except scope tables, "
               "unhandled filter, clean end on unhandled fault, machine alive, "
               "__try/__finally, RtlUnwind/RtlUnwindEx chain walk, filter CONTINUE, "
               "RtlUnwindEx from a filter + CONTINUE_EXECUTION, fault propagation "
               "to caller frames, DirectInput8 + precise timers, USB HID gamepad "
-              "enumeration/state, playable Doom WAD raycast game")
+              "enumeration/state/POV/hotplug, playable Doom WAD raycast game with "
+              "real wall textures, arrows and HUD, Tetris, Solitaire with persisted "
+              "high scores")
     finally:
         try:
             pad_srv.close()

@@ -121,6 +121,10 @@ int keyboard_layout(void)
 
 static int shift_down, caps_lock;
 static uint8_t key_down[128];
+/* Held state of the E0-prefixed keys (arrows, Home/End/Delete/PgUp/PgDn...),
+ * indexed by their second set-1 make code (0..127). DirectInput reports them
+ * as DIK codes 0x80|base. v0.1.732. */
+static uint8_t ext_down[128];
 
 /* Raw make/break ring for a game that runs its own key handling (DOOM):
  * one entry per scancode, (down << 8) | base, base 0x80|n for E0 keys.
@@ -388,6 +392,7 @@ static void kb_extended(uint8_t base)
 static void keyboard_decode(uint8_t sc)
 {
     if (kb_state == K_E0) {
+        ext_down[sc & 0x7F] = (sc & 0x80) ? 0 : 1;
         kb_raw_push(0x80 | (sc & 0x7F), (sc & 0x80) != 0);
         kb_state = K_NORMAL;
         /* The Windows key is the one E0 key with no character and a job: a
@@ -922,4 +927,12 @@ int keyboard_scancode_down(int base)
 {
     if (base < 0 || base >= 128) return 0;
     return key_down[base] ? 1 : 0;
+}
+
+/* 1 while the E0-prefixed key whose second make code is `base` (0..127) is
+ * held (arrows: Left 0x4B, Right 0x4D, Up 0x48, Down 0x50). */
+int keyboard_ext_down(int base)
+{
+    if (base < 0 || base >= 128) return 0;
+    return ext_down[base] ? 1 : 0;
 }

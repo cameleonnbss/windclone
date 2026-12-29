@@ -76,6 +76,9 @@ struct hid_dev {
     uint32_t seq;
     int axes[6];
     uint32_t buttons;
+    int pov;                     /* -1 centered, 0..7 hat switch (N, NE, E, ...) */
+    int npov;
+    uint8_t pov_bit, pov_size;
     /* interrupt transfer objects (one frame) */
     uint64_t qh_phys, td_phys, buf_phys;
 };
@@ -83,6 +86,12 @@ struct hid_dev {
 static struct hid_dev hid[MAX_HID];
 static int usb_ready;
 static int usb_ports;
+/* Hotplug bookkeeping per root port: which USB address the port holds (0 =
+ * empty), the CCS level already handled, and whether an enumeration attempt
+ * failed while the device stayed attached (wait for a disconnect). */
+static uint8_t port_addr[4];
+static uint8_t port_ccs_last[4];
+static uint8_t port_tried[4];
 static uint16_t io_base;
 static uint64_t fl_phys;          /* 1024-entry frame list (4 KiB) */
 static uint64_t ctrl_phys;        /* control QH + 3 TDs + setup/data buffers */
@@ -256,6 +265,8 @@ struct hid_layout {
     uint8_t ax_bit[8];
     uint8_t ax_size[8];
     uint8_t ax_sign[8];
+    int npov;
+    uint8_t pov_bit, pov_size;
 };
 
 static void hid_parse(const uint8_t *d, int len, struct hid_layout *out)
@@ -271,6 +282,8 @@ static void hid_parse(const uint8_t *d, int len, struct hid_layout *out)
     int bits = 0;
     int kind = 0;
     int nbtn = 0, naxes = 0;
+    int npov = 0;
+    uint8_t pov_bit = 0, pov_size = 0;
 
     for (int i = 0; i < len; ) {
         uint8_t b = d[i++];
@@ -352,6 +365,12 @@ static void hid_parse(const uint8_t *d, int len, struct hid_layout *out)
                             if (nbtn < 16)
                                 out->btn_bit[nbtn++] = (uint8_t)bits;
                             (void)code;
+                        } else if (page == 0x01 && code == 0x39) {
+                            if (npov < 1) {
+                                pov_bit = (uint8_t)bits;
+                                pov_size = (uint8_t)rep_size;
+                                npov = 1;
+                            }
                         } else if (page == 0x01 && code >= 0x30 && code <= 0x35) {
                             a = (int)(code - 0x30);
                             if (naxes < 8) {
@@ -381,6 +400,9 @@ static void hid_parse(const uint8_t *d, int len, struct hid_layout *out)
     out->report_bits = bits;
     out->nbtn = nbtn;
     out->naxes = naxes;
+    out->npov = npov;
+    out->pov_bit = pov_bit;
+    out->pov_size = pov_size;
 }
 
 static uint32_t report_bits_get(const uint8_t *rep, int len, int bit, int size)
@@ -403,9 +425,19 @@ static void hid_apply_report(struct hid_dev *h)
         len = (int)sizeof h->last;
     uint32_t buttons = 0;
     uint32_t was_btn = h->buttons;
+    int was_pov = h->pov;
     int was_ax[6];
     for (int a = 0; a < 6; a++)
         was_ax[a] = h->axes[a];
+    /* Hat switch (usage 0x39): raw 0..7 = N, NE, E, SE, S, SW, W, NW;
+     * 8..15 is the null state, reported as centered (-1). */
+    int pov = -1;
+    if (h->npov && h->pov_size > 0 && h->pov_size <= 8) {
+        uint32_t raw = report_bits_get(h->last, len, h->pov_bit, h->pov_size);
+        if (raw <= 7u)
+            pov = (int)raw;
+    }
+    h->pov = pov;
     for (int i = 0; i < h->nbtn && i < 16; i++) {
         int bit = h->btn_bit[i];
         if (bit / 8 < len && (h->last[bit / 8] & (1u << (bit & 7))))
@@ -452,7 +484,7 @@ static void hid_apply_report(struct hid_dev *h)
             val = 255;
         h->axes[u] = (int)val;
     }
-    if (buttons != was_btn || h->axes[0] != was_ax[0] ||
+    if (buttons != was_btn || pov != was_pov || h->axes[0] != was_ax[0] ||
         h->axes[1] != was_ax[1] || h->axes[2] != was_ax[2] ||
         h->axes[3] != was_ax[3] || h->axes[4] != was_ax[4] ||
         h->axes[5] != was_ax[5]) {
@@ -471,6 +503,11 @@ static void hid_apply_report(struct hid_dev *h)
         serial_dec32((uint32_t)h->axes[5]);
         serial_write(" buttons=0x");
         serial_hex32(tmp);
+        serial_write(" pov=");
+        if (pov < 0)
+            serial_write("-1");
+        else
+            serial_dec32((uint32_t)pov);
         serial_write("\n");
     }
 }
@@ -640,6 +677,7 @@ static int usb_enumerate_port(unsigned port, uint8_t addr)
         lay.ax_usage[i] = 0; lay.ax_bit[i] = 0;
         lay.ax_size[i] = 0; lay.ax_sign[i] = 0;
     }
+    lay.npov = 0; lay.pov_bit = 0; lay.pov_size = 0;
     hid_parse(rdesc, (int)rgot, &lay);
 
     unsigned slot = MAX_HID;
@@ -680,6 +718,10 @@ static int usb_enumerate_port(unsigned port, uint8_t addr)
         h->ax_size[i] = lay.ax_size[i];
         h->ax_sign[i] = lay.ax_sign[i];
     }
+    h->npov = lay.npov;
+    h->pov_bit = lay.pov_bit;
+    h->pov_size = lay.pov_size;
+    h->pov = -1;
     h->report_len = (lay.report_bits + 7) / 8;
     if (h->report_len <= 0 || h->report_len > 64)
         h->report_len = 8;
@@ -726,9 +768,75 @@ static int usb_enumerate_port(unsigned port, uint8_t addr)
     serial_dec32((uint32_t)interval);
     serial_write(" product='");
     serial_write(name);
-    serial_write("'\n");
+    serial_write("' povs=");
+    serial_dec32((uint32_t)(h->npov ? 1 : 0));
+    serial_write("\n");
     (void)i_man;
     return 0;
+}
+
+/* Unplug: free the hid slot of USB address `addr` and unlink its interrupt
+ * queue head from the schedule. */
+static void usb_remove_device(uint8_t addr)
+{
+    for (unsigned i = 0; i < MAX_HID; i++) {
+        struct hid_dev *h = &hid[i];
+        if (!h->used || h->addr != addr)
+            continue;
+        for (unsigned q = 1; q < qh_count; q++) {
+            if (qh_phys[q] != h->qh_phys)
+                continue;
+            for (unsigned k = q + 1; k < qh_count; k++)
+                qh_phys[k - 1] = qh_phys[k];
+            qh_count--;
+            break;
+        }
+        for (unsigned k = 0; k < sizeof *h; k++)
+            ((uint8_t *)h)[k] = 0;
+        rebuild_schedule();
+        return;
+    }
+}
+
+/* Poll the root ports for attach/detach transitions. Called from
+ * usbhid_poll() (DirectInput Poll/GetDeviceState) so a game notices a pad
+ * unplugged and plugged back while it runs. */
+static void usb_poll_ports(void)
+{
+    for (unsigned p = 0; p < (unsigned)usb_ports && p < 4; p++) {
+        uint16_t psc = (uint16_t)(UHCI_PORTSC1 + p * 2);
+        uint16_t st = ur16(psc);
+        int ccs = (st & PORT_CCS) != 0;
+        if (port_addr[p] != 0) {
+            if (ccs)
+                continue;
+            uint8_t addr = port_addr[p];
+            serial_write("usb: disconnect port ");
+            serial_dec32(p + 1);
+            serial_write(" addr=");
+            serial_dec32(addr);
+            serial_write("\n");
+            usb_remove_device(addr);
+            port_addr[p] = 0;
+            port_ccs_last[p] = 0;
+            port_tried[p] = 0;
+            uw16(psc, PORT_CSC);
+            continue;
+        }
+        if (!ccs) {
+            port_ccs_last[p] = 0;
+            port_tried[p] = 0;
+            continue;
+        }
+        if (port_ccs_last[p] || port_tried[p])
+            continue;
+        port_ccs_last[p] = 1;
+        uint8_t addr = (uint8_t)(1 + p);
+        if (usb_enumerate_port(p, addr) == 0)
+            port_addr[p] = addr;
+        else
+            port_tried[p] = 1;
+    }
 }
 
 int usbhid_init(void)
@@ -790,10 +898,12 @@ int usbhid_init(void)
     serial_hex32((uint32_t)fl_phys);
     serial_write("\n");
     usb_ports = 2;
-    for (unsigned p = 0; p < (unsigned)usb_ports; p++) {
-        if (ur16((uint16_t)(UHCI_PORTSC1 + p * 2)) & PORT_CCS)
-            (void)usb_enumerate_port(p, (uint8_t)(1 + p));
+    for (unsigned p = 0; p < 4; p++) {
+        port_addr[p] = 0;
+        port_ccs_last[p] = 0;
+        port_tried[p] = 0;
     }
+    usb_poll_ports();
     usb_ready = 1;
     serial_write("usb: ready gamepads=");
     serial_dec32((uint32_t)usbhid_gamepad_count());
@@ -805,6 +915,7 @@ void usbhid_poll(void)
 {
     if (!usb_ready)
         return;
+    usb_poll_ports();
     for (unsigned i = 0; i < MAX_HID; i++) {
         struct hid_dev *h = &hid[i];
         if (!h->used)
@@ -876,6 +987,21 @@ int usbhid_device_info(int idx, uint16_t *vid, uint16_t *pid, int *kind,
         if (kind) *kind = hid[i].kind;
         if (nbtn) *nbtn = hid[i].nbtn;
         if (naxes) *naxes = hid[i].naxes;
+        return 0;
+    }
+    return -1;
+}
+
+int usbhid_gamepad_pov(int idx, int *pov)
+{
+    usbhid_poll();
+    int n = 0;
+    for (unsigned i = 0; i < MAX_HID; i++) {
+        if (!hid[i].used || hid[i].kind != USBHID_GAMEPAD)
+            continue;
+        if (n++ != idx)
+            continue;
+        if (pov) *pov = hid[i].pov;
         return 0;
     }
     return -1;

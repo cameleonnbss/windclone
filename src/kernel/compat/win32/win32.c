@@ -168,7 +168,8 @@ struct win32_state {
     /* v0.1.709: DirectInput8 devices (1 = keyboard, 2 = mouse, 3 = USB HID gamepad) */
     struct dinput_dev { uint64_t obj; int kind; int acquired; int refs;
                         uint32_t prev_btn; uint8_t prev_kbd[256];
-                        int pad_idx; int prev_pad[6]; } dinput[4];
+                        int pad_idx; int prev_pad[6]; int prev_pov;
+                        int pad_lost; } dinput[4];
     unsigned ndinput;
     uint32_t dinput_seq;
     /* v0.1.716: IDirectInput8::EnumDevices callback iteration */
@@ -4292,6 +4293,7 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         if (kind == 3) {
             for (int a = 0; a < 6; a++)
                 d->prev_pad[a] = 128;
+            d->prev_pov = -1;
         }
         u_write(a3, &obj, 8);
         serial_write("win32: dinput CreateDevice ");
@@ -4338,10 +4340,21 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
                                  d->kind == 2 ? 0x12u : 0x14u;
         uint32_t axes = d->kind == 1 ? 0 : (d->kind == 2 ? 3 : 6);
         uint32_t buttons = d->kind == 1 ? 256 : (d->kind == 2 ? 8 : 12);
+        uint32_t povs = d->kind == 3 ? 1 : 0;
         memcpy(caps + 4, &flags, 4);
         memcpy(caps + 8, &dtype, 4);
         memcpy(caps + 12, &axes, 4);
         memcpy(caps + 16, &buttons, 4);
+        memcpy(caps + 20, &povs, 4);
+        if (d->kind == 3) {
+            serial_write("win32: dinput caps gamepad axes=");
+            serial_write_dec((uint64_t)axes);
+            serial_write(" buttons=");
+            serial_write_dec((uint64_t)buttons);
+            serial_write(" povs=");
+            serial_write_dec((uint64_t)povs);
+            serial_write("\n");
+        }
         uint32_t cb = a3 > 44 ? 44 : (uint32_t)a3;
         u_write(a2, caps, cb);
         return 0;
@@ -4355,7 +4368,9 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
             uint8_t ks[256];
             int down = 0, first = 0;
             for (unsigned i = 0; i < 256; i++) {
-                int dn = keyboard_scancode_down((int)(i & 0x7F));
+                /* v0.1.732: DIK 0x80|base are the E0-prefixed keys (arrows). */
+                int dn = (i & 0x80) ? keyboard_ext_down((int)(i & 0x7F))
+                                    : keyboard_scancode_down((int)(i & 0x7F));
                 ks[i] = dn ? 0x80 : 0;
                 if (dn) {
                     if (!down)
@@ -4378,30 +4393,45 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
         }
         if (d->kind == 3) {
             /* v0.1.716: DIJOYSTATE (80 bytes) from the USB HID gamepad input
-             * report: 6 axes 0..255 scaled to 0..65535, 12 buttons. */
+             * report: 6 axes 0..255 scaled to 0..65535, 12 buttons, POV.
+             * v0.1.732: POV hat in rgdwPOV[0] (0..31500 or -1), hotplug:
+             * DIERR_INPUTLOST while the pad is unplugged. */
             usbhid_poll();
             int axes[6];
             uint32_t btns = 0;
+            int kpov = -1;
             for (int a = 0; a < 6; a++)
                 axes[a] = 128;
             if (usbhid_gamepad_state(d->pad_idx, axes, &btns) != 0) {
-                for (int a = 0; a < 6; a++)
-                    axes[a] = d->prev_pad[a];
-                btns = d->prev_btn;
+                if (d->acquired && !d->pad_lost) {
+                    d->pad_lost = 1;
+                    serial_write("win32: dinput gamepad lost\n");
+                }
+                return 0x8007001Eu;
             }
+            if (d->pad_lost) {
+                d->pad_lost = 0;
+                serial_write("win32: dinput gamepad back\n");
+            }
+            extern int usbhid_gamepad_pov(int idx, int *pov);
+            if (usbhid_gamepad_pov(d->pad_idx, &kpov) != 0)
+                kpov = -1;
             uint8_t js[80];
             memset(js, 0, sizeof js);
             for (int a = 0; a < 6; a++) {
                 int32_t v = axes[a] * 257;
                 memcpy(js + a * 4, &v, 4);
             }
-            int32_t pov = -1;
+            static const int32_t pov_angle[8] = {
+                0, 4500, 9000, 13500, 18000, 22500, 27000, 31500
+            };
+            int32_t pov = (kpov >= 0 && kpov < 8) ? pov_angle[kpov] : -1;
             for (int i = 0; i < 4; i++)
                 memcpy(js + 32 + i * 4, &pov, 4);
             for (int i = 0; i < 12; i++)
                 js[48 + i] = ((btns >> i) & 1u) ? 0x80 : 0;
             u_write(a3, js, cb > 80 ? 80 : cb);
-            int changed = (btns != d->prev_btn);
+            int changed = (btns != d->prev_btn) || (pov != d->prev_pov);
             for (int a = 0; a < 6; a++)
                 if (axes[a] != d->prev_pad[a])
                     changed = 1;
@@ -4420,10 +4450,13 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
                 serial_write_dec((uint64_t)axes[5]);
                 serial_write(" buttons=");
                 serial_write_hex(btns);
+                serial_write(" pov=");
+                serial_write_signed((int64_t)pov);
                 serial_write("\n");
                 for (int a = 0; a < 6; a++)
                     d->prev_pad[a] = axes[a];
                 d->prev_btn = btns;
+                d->prev_pov = pov;
             }
             return 0;
         }
@@ -4474,10 +4507,23 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
             usbhid_poll();
             int axes[6];
             uint32_t btns = 0;
+            int kpov = -1;
             for (int a = 0; a < 6; a++)
                 axes[a] = 128;
-            if (usbhid_gamepad_state(d->pad_idx, axes, &btns) != 0)
+            if (usbhid_gamepad_state(d->pad_idx, axes, &btns) != 0) {
+                for (int a = 0; a < 6; a++)
+                    axes[a] = d->prev_pad[a];
                 btns = d->prev_btn;
+            }
+            extern int usbhid_gamepad_pov(int idx, int *pov);
+            if (usbhid_gamepad_pov(d->pad_idx, &kpov) != 0)
+                kpov = -1;
+            static const int32_t pov_angle_d[8] = {
+                0, 4500, 9000, 13500, 18000, 22500, 27000, 31500
+            };
+            int32_t pov = (kpov >= 0 && kpov < 8 &&
+                           usbhid_gamepad_count() > 0)
+                          ? pov_angle_d[kpov] : -1;
             struct { uint32_t ofs; int32_t data; } ev[24];
             unsigned ne = 0;
             for (int a = 0; a < 6 && ne < 24; a++) {
@@ -4497,7 +4543,13 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
                     ne++;
                 }
             }
+            if (pov != d->prev_pov && ne < 24) {
+                ev[ne].ofs = 32;
+                ev[ne].data = pov;
+                ne++;
+            }
             d->prev_btn = btns;
+            d->prev_pov = pov;
             uint32_t ts32 = (uint32_t)timer_ms();
             uint32_t stride = (uint32_t)a2 ? (uint32_t)a2 : 16;
             if (stride > 16)
@@ -4519,6 +4571,8 @@ static int64_t dinput_call(struct syscall_frame *f, unsigned id,
                 serial_write_dec((uint64_t)ne);
                 serial_write(" buttons=");
                 serial_write_hex(btns);
+                serial_write(" pov=");
+                serial_write_signed((int64_t)pov);
                 serial_write("\n");
             }
             return 0;
