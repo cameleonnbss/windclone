@@ -329,7 +329,7 @@ des points de vie pendant la course (sante 50 au ramassage dans le dernier
 run, il peut mourir apres le ramassage sans faire echouer le test) ; F12 sans
 nouveau record (aucune ligne `scores saved`).
 
-## DoomWad.exe : soins, armures, fusil a pompe, sortie E1M1 -> E1M2 (lot 0.1.778)
+## DoomWad.exe : soins, armures, fusil a pompe, sortie E1M1 -> E1M2 (lot 0.1.779)
 
 - **Soins et armures au sol** : les `THINGS` de Freedoom1 sont ramassables en
   passant a moins de 24 unites : medikit type 2012 (+25 sante, max 100,
@@ -545,7 +545,7 @@ ni la selection en cours (reinitialises a la reprise) ; annulation limitee a
 64 coups en RAM (perdue a la reprise ou a une nouvelle donne), pas de retablir
 (redo).
 
-## Setup.exe, installateur .exe Windows (lot 0.1.778)
+## Setup.exe, installateur .exe Windows (lot 0.1.779)
 
 `Setup.exe` est un vrai PE32+ GUI (`tests/pe/setup.c`, fenetre GDI
 `Setup - Tetris` 460x230) qui installe Tetris comme le fait `winget` cote
@@ -615,7 +615,7 @@ disque de donnees, le store reste en RAM (perdu a l'extinction).
   VFS FAT reecrit le fichier a la fermeture.
 - **`tetris.sav`** : 232 octets, magie `WCT1`, a la racine de `D:`
   (`D:/tetris.sav`, repli `E:`, `F:`, `/tmp/tetris.sav`).
-- **Annulation Solitaire (0.1.778)** : la touche `U` (DIK 0x16) annule le
+- **Annulation Solitaire (0.1.779)** : la touche `U` (DIK 0x16) annule le
   dernier coup. Avant chaque coup reel (pioche, recyclage, carte vers une
   fondation ou une colonne, y compris les retours de carte face visible), le
   jeu empile l'image WCS1 de 360 octets de la position (64 niveaux en RAM).

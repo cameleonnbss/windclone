@@ -51,14 +51,14 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     then the scene restarts in place with health 100 and ammo 50); limited
     ammo (start 50, max 200) with 3 ammo clips to walk over (+10 each);
     doors are a leaf sliding up with the room visible under it (the player
-    passes under once h >= 56, the door closes again after ~4 s).  0.1.778:
+    passes under once h >= 56, the door closes again after ~4 s).  0.1.779:
     medikit/stimpack/armor pickups with HUD counters (HEALTH ARMOR AMMO
     SHELLS SCORE HI + weapon), armor absorbs 1/3 of the damage, the shotgun
     (THINGS 2001) is a second weapon with its own shells (7 pellets per
     blast) switched both ways with keys 1/2, and the real E1M1 exit switch
     (linedef 407, special 11) loads E1M2 from the WAD (pe-doom: exit E1M1 ->
     E1M2, level E1M2 ...) keeping the player's health/armor/ammo/score.
-  * /apps/Setup.exe (v0.1.778, tests/pe/setup.c) — a Windows-style GUI
+  * /apps/Setup.exe (v0.1.779, tests/pe/setup.c) — a Windows-style GUI
     installer: copies /apps/Tetris.exe to /Program Files/tetris.exe (the
     Program Files alias of /bin), writes the uninstall entry
     `tetris 1.0 bin/tetris.exe` into /var/lib/winget/installed.db, clears
@@ -78,7 +78,7 @@ Boots the live ISO, opens the terminal and runs the two SEH examples built by
     D:/solitaire.sav (magic WCS1: stock, waste, foundations, tableau, score,
     moves) after every move and on F12, and resumed exactly at the next
     launch (pe-sol: resume ...) instead of dealing a new game (N deals).
-    0.1.778: key U undoes the last move (snapshot stack in RAM, 64 levels):
+    0.1.779: key U undoes the last move (snapshot stack in RAM, 64 levels):
     the card goes back to its exact place, score and moves are restored, the
     save file is rewritten (`pe-sol: undo score=... moves=... stock=...
     waste=...`, `pe-sol: undo none` when empty or after a resume).
