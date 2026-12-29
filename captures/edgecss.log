@@ -1,0 +1,2144 @@
+WindClone serial console online (COM1)
+step: log ring armed (48 x 128 bytes)
+errlog: recorded t=0s error journal selftest 42
+step: error journal ok (record, copy, clear)
+step: base revision ok
+step: hhdm ok
+pmm: frames=18700 free=18444 (bitmap covers 4096 MiB)
+step: pmm ok
+paging: own P4 live; vga window mapped at 0xB8000
+paging: self-checks passed (VGA translates, NULL page traps)
+mm: zones DMA total=4096 free=3840 | NORMAL total=14604 free=14600
+mm: buddy selftest ok free=18440 blocks o0=0 o3=1
+step: paging ok
+gfx: framebuffer 1024x768 bpp=32 pitch=4096 physical=0xfd000000
+vga: text console live (MMIO round-trip ok)
+kmalloc: heap live at 0x4000000000, 64 KiB mapped
+kmalloc selftest ok (heap 64 KiB mapped, free frames 18420)
+step: heap ok
+step: console ready
+step: memmap ok
+firmware: x86 BIOS
+RAM (usable): 72 MiB
+boot: windclone 0.1.741, firmware x86 BIOS, usable RAM 72 MiB
+boot: error journal armed (32 entries)
+gdt: our own table live, ring-3 selectors + TSS ready
+gdt: base=0xffffffff80bbe460 limit=0x37
+live selectors: cs=0x8 ds=0x10 ss=0x10
+  gdt[0] access=0x0 (absent)
+  gdt[1] access=0x9a (code)
+  gdt[2] access=0x93 (data)
+  gdt[3] access=0xf2 (data) DPL3
+  gdt[4] access=0xfa (code) DPL3
+  gdt[5] access=0x8b (code)
+step: gdt audited
+step: idt loaded, pic remapped
+irq: pic_unmask slave cascade selftest ok
+syscall: int 0x80 gate installed (DPL 3)
+cpu: user TLS base 0x7f7f000 (fs:0x28 canary for C++ runtime)
+pci: scanning configuration space (mechanism #1, ports 0xcf8/0xcfc)
+pci 00:00.0 vendor=0x8086 device=0x1237 class=0x060000
+pci 00:01.0 vendor=0x8086 device=0x7000 class=0x060100
+pci 00:01.1 vendor=0x8086 device=0x7010 class=0x010180
+  bar4=io@0xc040
+pci 00:02.0 vendor=0x1234 device=0x1111 class=0x030000
+  bar0=mem32@0xfd000000
+  bar2=mem32@0xfebb0000
+pci 00:03.0 vendor=0x8086 device=0x100e class=0x020000
+  bar0=mem32@0xfeb80000
+  bar1=io@0xc000
+pci: host bridge present (class 0x06) - enumeration works
+pci: enumeration done: 5 devices, 3 mmio bars, 2 io bars
+keyboard: 8042 live, translated set 1 (irq1 armed)
+step: keyboard live
+usb: no UHCI controller (8086:7020)
+irq0: timer interrupt firing
+step: interrupts armed (PIT 100Hz + PS/2 keyboard)
+initrd: /boot/initrd.tar (54835200 bytes), 396 files
+initrd: /Bureau/image.png (328 bytes)
+initrd: /Bureau/script.bat (28 bytes)
+initrd: /Bureau/notes.txt (52 bytes)
+initrd: /Users/user/readme.txt (18 bytes)
+initrd: /Users/user/.placeholder (0 bytes)
+initrd: /media/demo_long.mp4 (2218189 bytes)
+initrd: /media/demo_fast.mp4 (21649 bytes)
+initrd: /media/demo.mjpeg (65318 bytes)
+initrd: /media/demo_h264.mp4 (47086 bytes)
+initrd: /media/demo.avi (61534 bytes)
+initrd: /media/demo30.mp4 (21649 bytes)
+initrd: /media/demo_p.mp4 (21347 bytes)
+initrd: /media/demo720.jpg (42457 bytes)
+initrd: /media/demo640.jpg (14222 bytes)
+initrd: /media/demo.mp4 (56116 bytes)
+initrd: /media/demo.jpg (2884 bytes)
+initrd: /media/demo_hd.mp4 (57511 bytes)
+initrd: /bin/od (54936 bytes)
+initrd: /bin/make (72016 bytes)
+initrd: /bin/dltest (13136 bytes)
+initrd: /bin/killall (54936 bytes)
+initrd: /bin/pietest (13368 bytes)
+initrd: /bin/tsort (151992 bytes)
+initrd: /bin/sort (13624 bytes)
+initrd: /bin/cksum (151992 bytes)
+initrd: /bin/unzip (13616 bytes)
+initrd: /bin/expr (58976 bytes)
+initrd: /bin/locale (12904 bytes)
+initrd: /bin/texttest (14400 bytes)
+initrd: /bin/su (13240 bytes)
+initrd: /bin/waiter (8664 bytes)
+initrd: /bin/reaper (8744 bytes)
+initrd: /bin/at (13256 bytes)
+initrd: /bin/hog (8576 bytes)
+initrd: /bin/hd (151992 bytes)
+initrd: /bin/less (25016 bytes)
+initrd: /bin/browser (2617704 bytes)
+initrd: /bin/calc (14720 bytes)
+initrd: /bin/ls (12984 bytes)
+initrd: /bin/tail (8752 bytes)
+initrd: /bin/fc (8904 bytes)
+initrd: /bin/wcinfo (2039 bytes)
+initrd: /bin/sync (54936 bytes)
+initrd: /bin/which (8600 bytes)
+initrd: /bin/localedef (14080 bytes)
+initrd: /bin/nproc (54936 bytes)
+initrd: /bin/nest (8600 bytes)
+initrd: /bin/base64 (151992 bytes)
+initrd: /bin/keys (8704 bytes)
+initrd: /bin/basename (54936 bytes)
+initrd: /bin/tee (8688 bytes)
+initrd: /bin/stat (13696 bytes)
+initrd: /bin/sigtest (8664 bytes)
+initrd: /bin/realpath (54936 bytes)
+initrd: /bin/motd (12720 bytes)
+initrd: /bin/chown (12864 bytes)
+initrd: /bin/unlink (151992 bytes)
+initrd: /bin/note (31936 bytes)
+initrd: /bin/pidof (151992 bytes)
+initrd: /bin/pwd (54936 bytes)
+initrd: /bin/asmbench (8760 bytes)
+initrd: /bin/wc (8712 bytes)
+initrd: /bin/cpuhog (8600 bytes)
+initrd: /bin/date (14760 bytes)
+initrd: /bin/hello (8616 bytes)
+initrd: /bin/diff (54936 bytes)
+initrd: /bin/rmdir (8648 bytes)
+initrd: /bin/readlink (8616 bytes)
+initrd: /bin/wcbackup (7713 bytes)
+initrd: /bin/shuf (151992 bytes)
+initrd: /bin/atrm (8784 bytes)
+initrd: /bin/passwd (13392 bytes)
+initrd: /bin/unexpand (151992 bytes)
+initrd: /bin/where (8728 bytes)
+initrd: /bin/strings (151992 bytes)
+initrd: /bin/orphan (8632 bytes)
+initrd: /bin/libtest (13488 bytes)
+initrd: /bin/hold (8600 bytes)
+initrd: /bin/rev (151992 bytes)
+initrd: /bin/crc32 (151992 bytes)
+initrd: /bin/crond (36736 bytes)
+initrd: /bin/find (21808 bytes)
+initrd: /bin/false (54936 bytes)
+initrd: /bin/clear (151992 bytes)
+initrd: /bin/mpy (156104 bytes)
+initrd: /bin/killme (8600 bytes)
+initrd: /bin/atq (8648 bytes)
+initrd: /bin/free (151992 bytes)
+initrd: /bin/file (54936 bytes)
+initrd: /bin/uniq (54936 bytes)
+initrd: /bin/paste (54936 bytes)
+initrd: /bin/posixdemo (8800 bytes)
+initrd: /bin/winget (27264 bytes)
+initrd: /bin/sha1sum (54936 bytes)
+initrd: /bin/env (8648 bytes)
+initrd: /bin/chmod (8712 bytes)
+initrd: /bin/tb (151992 bytes)
+initrd: /bin/getent (8696 bytes)
+initrd: /bin/printf (54936 bytes)
+initrd: /bin/grep (26136 bytes)
+initrd: /bin/install (9312 bytes)
+initrd: /bin/yes (54936 bytes)
+initrd: /bin/echo (8560 bytes)
+initrd: /bin/imgview (18112 bytes)
+initrd: /bin/certutil (9080 bytes)
+initrd: /bin/time (8768 bytes)
+initrd: /bin/cut (54936 bytes)
+initrd: /bin/sleep (8608 bytes)
+initrd: /bin/mktemp (54936 bytes)
+initrd: /bin/printenv (151992 bytes)
+initrd: /bin/tick (8592 bytes)
+initrd: /bin/tty (54936 bytes)
+initrd: /bin/cal (54936 bytes)
+initrd: /bin/java (45744 bytes)
+initrd: /bin/pkg (31256 bytes)
+initrd: /bin/apt (31640 bytes)
+initrd: /bin/truncate (151992 bytes)
+initrd: /bin/true (54936 bytes)
+initrd: /bin/kill (8744 bytes)
+initrd: /bin/tac (151992 bytes)
+initrd: /bin/fault (8752 bytes)
+initrd: /bin/dos2unix (151992 bytes)
+initrd: /bin/cmp (151992 bytes)
+initrd: /bin/mkdir (14072 bytes)
+initrd: /bin/vptest (291328 bytes)
+initrd: /bin/useradd (13352 bytes)
+initrd: /bin/hexdump (151992 bytes)
+initrd: /bin/xargs (54936 bytes)
+initrd: /bin/sed (30256 bytes)
+initrd: /bin/whoami (8680 bytes)
+initrd: /bin/cp (9440 bytes)
+initrd: /bin/tr (54936 bytes)
+initrd: /bin/du (8648 bytes)
+initrd: /bin/test (54936 bytes)
+initrd: /bin/base32 (151992 bytes)
+initrd: /bin/atd (8792 bytes)
+initrd: /bin/polltest (8824 bytes)
+initrd: /bin/sha512sum (54936 bytes)
+initrd: /bin/mv (9048 bytes)
+initrd: /bin/cat (14120 bytes)
+initrd: /bin/systest (27816 bytes)
+initrd: /bin/spin (8600 bytes)
+initrd: /bin/dirname (54936 bytes)
+initrd: /bin/deep (12712 bytes)
+initrd: /bin/md5sum (54936 bytes)
+initrd: /bin/mmaptest (8936 bytes)
+initrd: /bin/id (8672 bytes)
+initrd: /bin/dd (54936 bytes)
+initrd: /bin/timeout (54936 bytes)
+initrd: /bin/login (8864 bytes)
+initrd: /bin/awk (85712 bytes)
+initrd: /bin/findpkg (3074 bytes)
+initrd: /bin/ps (8656 bytes)
+initrd: /bin/groups (8720 bytes)
+initrd: /bin/backup (7713 bytes)
+initrd: /bin/readelf (151992 bytes)
+initrd: /bin/hostname (54936 bytes)
+initrd: /bin/js (359424 bytes)
+initrd: /bin/udptest (8840 bytes)
+initrd: /bin/vi (41392 bytes)
+initrd: /bin/nl (151992 bytes)
+initrd: /bin/rm (13320 bytes)
+initrd: /bin/umount (8632 bytes)
+initrd: /bin/mount (8800 bytes)
+initrd: /bin/save (9112 bytes)
+initrd: /bin/patch (151992 bytes)
+initrd: /bin/vidplay (291328 bytes)
+initrd: /bin/factor (151992 bytes)
+initrd: /bin/uudecode (151992 bytes)
+initrd: /bin/comm (54936 bytes)
+initrd: /bin/sha256sum (54936 bytes)
+initrd: /bin/sysinfo (1284 bytes)
+initrd: /bin/bell (8600 bytes)
+initrd: /bin/expand (151992 bytes)
+initrd: /bin/umask (8576 bytes)
+initrd: /bin/procinfo (8712 bytes)
+initrd: /bin/gzip (42328 bytes)
+initrd: /bin/copy (8904 bytes)
+initrd: /bin/badptr (8936 bytes)
+initrd: /bin/sh (90552 bytes)
+initrd: /bin/uname (8808 bytes)
+initrd: /bin/df (8800 bytes)
+initrd: /bin/nohup (54936 bytes)
+initrd: /bin/touch (8840 bytes)
+initrd: /bin/interptest (13568 bytes)
+initrd: /bin/fold (151992 bytes)
+initrd: /bin/seq (54936 bytes)
+initrd: /bin/ln (8760 bytes)
+initrd: /bin/view (13736 bytes)
+initrd: /bin/mtworker (8592 bytes)
+initrd: /bin/audiotest (8776 bytes)
+initrd: /bin/xxd (151992 bytes)
+initrd: /bin/chgrp (54936 bytes)
+initrd: /bin/uuencode (151992 bytes)
+initrd: /bin/top (12976 bytes)
+initrd: /bin/unix2dos (151992 bytes)
+initrd: /bin/split (54936 bytes)
+initrd: /bin/userdel (13280 bytes)
+initrd: /bin/head (8752 bytes)
+initrd: /bin/uptime (151992 bytes)
+initrd: /bin/sudo (17544 bytes)
+initrd: /bin/tar (76576 bytes)
+initrd: /bin/vanish (8616 bytes)
+initrd: /bin/mblock (8640 bytes)
+initrd: /bin/vertest (13576 bytes)
+initrd: /bin/gunzip (42328 bytes)
+initrd: /bin/exit (8576 bytes)
+initrd: /bin/usleep (151992 bytes)
+initrd: /bin/tlstest (13280 bytes)
+initrd: /bin/fmt (151992 bytes)
+initrd: /bin/[ (54936 bytes)
+initrd: /bin/join (54936 bytes)
+initrd: /bin/findfile (3466 bytes)
+initrd: /bin/crontab (20232 bytes)
+initrd: /games/freedoom1.wad (28795076 bytes)
+initrd: /root/.profile (51 bytes)
+initrd: /home/user/.profile (71 bytes)
+initrd: /Musique/bonjour.wav (22094 bytes)
+initrd: /docs/lisez-moi.txt (403 bytes)
+initrd: /docs/notes.md (341 bytes)
+initrd: /docs/aide/commandes.html (623 bytes)
+initrd: /docs/aide/interface.html (583 bytes)
+initrd: /docs/aide/index.html (609 bytes)
+initrd: /docs/commandes.txt (486 bytes)
+initrd: /docs/demo.pdf (1149 bytes)
+initrd: /docs/donnees.csv (132 bytes)
+initrd: /lib/libver.so (13296 bytes)
+initrd: /lib/libwc.so (13640 bytes)
+initrd: /lib/python/findpkg.py (3074 bytes)
+initrd: /lib/python/wcinfo.py (2039 bytes)
+initrd: /lib/python/sysinfo.py (1284 bytes)
+initrd: /lib/python/wclib.py (185 bytes)
+initrd: /lib/python/wordcount.py (340 bytes)
+initrd: /lib/python/findfile.py (3466 bytes)
+initrd: /lib/python/backup.py (7713 bytes)
+initrd: /lib/libgnu.so (13144 bytes)
+initrd: /lib/java/argsinfo.jar (1046 bytes)
+initrd: /lib/java/primecount.jar (1142 bytes)
+initrd: /lib/ld-wc.so (12864 bytes)
+initrd: /lib/js/jsonfmt.js (360 bytes)
+initrd: /lib/js/findword.js (481 bytes)
+initrd: /lib/js/stats.js (574 bytes)
+initrd: /System/ui/about.html (330 bytes)
+initrd: /System/ui/widgets.html (398 bytes)
+initrd: /System/ui/login.html (230 bytes)
+initrd: /tests/python/slices.py (369 bytes)
+initrd: /tests/python/iofile.py (537 bytes)
+initrd: /tests/python/dict.py (306 bytes)
+initrd: /tests/python/float.py (360 bytes)
+initrd: /tests/python/fail.py (164 bytes)
+initrd: /tests/python/modtest.py (115 bytes)
+initrd: /tests/python/imports.py (353 bytes)
+initrd: /tests/python/sort.py (262 bytes)
+initrd: /tests/python/fib.py (335 bytes)
+initrd: /tests/python/strings.py (230 bytes)
+initrd: /tests/python/hello.py (184 bytes)
+initrd: /src/sub.bat (25 bytes)
+initrd: /src/call.bat (125 bytes)
+initrd: /src/blk.bat (136 bytes)
+initrd: /src/photo.jpg (1400 bytes)
+initrd: /src/pe42.exe (1024 bytes)
+initrd: /src/logo.png (328 bytes)
+initrd: /src/sample.zip (1292 bytes)
+initrd: /src/hello.exe (2048 bytes)
+initrd: /src/big.c (3275 bytes)
+initrd: /src/logo.bmp (4662 bytes)
+initrd: /src/hello.c (1819 bytes)
+initrd: /usr/share/locale/en_US/LC_MESSAGES/windclone.msg (973 bytes)
+initrd: /usr/share/locale/fr_FR/LC_MESSAGES/windclone.msg (1054 bytes)
+initrd: /usr/share/locale/src/fr_FR.UTF-8.src (1054 bytes)
+initrd: /usr/share/locale/src/en_US.UTF-8.src (973 bytes)
+initrd: /usr/share/fonts/windclone/selawk.ttf (44224 bytes)
+initrd: /usr/share/fonts/windclone/CrimsonText-Italic.ttf (110216 bytes)
+initrd: /usr/share/fonts/windclone/JetBrainsMono-Regular.ttf (270224 bytes)
+initrd: /usr/share/fonts/windclone/CrimsonText-Regular.ttf (107200 bytes)
+initrd: /usr/share/fonts/windclone/CrimsonText-Bold.ttf (112796 bytes)
+initrd: /usr/share/doc/windclone/unix.txt (200 bytes)
+initrd: /etc/os-release (270 bytes)
+initrd: /etc/theme.css (634 bytes)
+initrd: /etc/motd (396 bytes)
+initrd: /etc/keyboard (2 bytes)
+initrd: /etc/passwd (71 bytes)
+initrd: /etc/apt/sources.list (32 bytes)
+initrd: /etc/hosts (48 bytes)
+initrd: /etc/sudoers (373 bytes)
+initrd: /etc/wc-langues.json (115 bytes)
+initrd: /etc/hostname (10 bytes)
+initrd: /etc/profile (179 bytes)
+initrd: /etc/group (23 bytes)
+initrd: /etc/fstab (232 bytes)
+initrd: /etc/issue (30 bytes)
+initrd: /etc/reglages.ini (136 bytes)
+initrd: /tmp/lot11b.bat (184 bytes)
+initrd: /tmp/lot13b2.bat (218 bytes)
+initrd: /tmp/lot12b.bat (219 bytes)
+initrd: /tmp/lot14d2.bat (242 bytes)
+initrd: /tmp/lot8.bat (1043 bytes)
+initrd: /tmp/demo.bat (138 bytes)
+initrd: /tmp/lot15d.bat (857 bytes)
+initrd: /tmp/pkgmgr_persist.sh (2203 bytes)
+initrd: /tmp/shelltest.sh (8977 bytes)
+initrd: /tmp/lot15b.bat (2495 bytes)
+initrd: /tmp/lot15e.bat (1077 bytes)
+initrd: /tmp/lot14a.bat (368 bytes)
+initrd: /tmp/pkgtop.sh (2666 bytes)
+initrd: /tmp/unixpkgadd_persist.sh (1015 bytes)
+initrd: /tmp/lot13b.bat (942 bytes)
+initrd: /tmp/lot14b.bat (1131 bytes)
+initrd: /tmp/texttest.sh (5154 bytes)
+initrd: /tmp/input.txt (6 bytes)
+initrd: /tmp/lot9.bat (565 bytes)
+initrd: /tmp/lot12.bat (363 bytes)
+initrd: /tmp/lot16d.bat (2471 bytes)
+initrd: /tmp/lot14c.bat (624 bytes)
+initrd: /tmp/toytest.sh (7386 bytes)
+initrd: /tmp/install.bat (348 bytes)
+initrd: /tmp/lot11.bat (741 bytes)
+initrd: /tmp/unixbasecmd.sh (3197 bytes)
+initrd: /tmp/lot3.bat (354 bytes)
+initrd: /tmp/lot15c.bat (1476 bytes)
+initrd: /tmp/lot7.bat (798 bytes)
+initrd: /tmp/unixusers.sh (4336 bytes)
+initrd: /tmp/utimestest.sh (12170 bytes)
+initrd: /tmp/lot14d.bat (1115 bytes)
+initrd: /tmp/lot6b.bat (175 bytes)
+initrd: /tmp/lot1.bat (873 bytes)
+initrd: /tmp/lot16b.bat (168 bytes)
+initrd: /tmp/lot16a.bat (1188 bytes)
+initrd: /tmp/coreutilstest.sh (7671 bytes)
+initrd: /tmp/lot6.bat (194 bytes)
+initrd: /tmp/hello-src.txt (5312 bytes)
+initrd: /tmp/lot8sub.bat (59 bytes)
+initrd: /tmp/lot14e.bat (381 bytes)
+initrd: /tmp/lot13a.bat (1807 bytes)
+initrd: /tmp/lot13d.bat (339 bytes)
+initrd: /tmp/backup.bat (286 bytes)
+initrd: /tmp/pax-mtime.tar (10240 bytes)
+initrd: /tmp/unixusers_persist.sh (971 bytes)
+initrd: /tmp/lot16c.bat (647 bytes)
+initrd: /tmp/lot16e.bat (1020 bytes)
+initrd: /tmp/unixcronat.sh (6119 bytes)
+initrd: /tmp/lot13c.bat (570 bytes)
+initrd: /tmp/jqtest.json (25 bytes)
+initrd: /tmp/lot2.bat (484 bytes)
+initrd: /tmp/unixbgjobs.sh (3720 bytes)
+initrd: /tmp/menu.bat (451 bytes)
+initrd: /tmp/unixpkgadd.sh (3889 bytes)
+initrd: /tmp/lot5.bat (2291 bytes)
+initrd: /tmp/pkgmgr.sh (8228 bytes)
+initrd: /tmp/subparams.bat (277 bytes)
+initrd: /tmp/lot10.bat (1115 bytes)
+initrd: /tmp/unixcronat_persist.sh (1347 bytes)
+initrd: /tmp/lot5b.bat (266 bytes)
+initrd: /tmp/lot15a.bat (782 bytes)
+initrd: /tmp/obj.json (3 bytes)
+initrd: /apps/minigzip.exe (79232 bytes)
+initrd: /apps/HelloThreads.exe (21369 bytes)
+initrd: /apps/HelloSeh.exe (12743 bytes)
+initrd: /apps/HelloDll.dll (8620 bytes)
+initrd: /apps/jq.exe (985088 bytes)
+initrd: /apps/HelloProtect.exe (7942 bytes)
+initrd: /apps/shfmt.exe (3129856 bytes)
+initrd: /apps/HelloWin32.exe (40363 bytes)
+initrd: /apps/HelloInput.exe (13078 bytes)
+initrd: /apps/fzf.exe (4522496 bytes)
+initrd: /apps/Solitaire.exe (33403 bytes)
+initrd: /apps/DoomWad.exe (48056 bytes)
+initrd: /apps/Tetris.exe (31902 bytes)
+initrd: /apps/HelloPad.exe (13381 bytes)
+initrd: /apps/snake.exe (24664 bytes)
+initrd: /apps/pong.exe (19274 bytes)
+initrd: /apps/HelloDynamic.exe (17855 bytes)
+initrd: /apps/HelloWindow.exe (11577 bytes)
+initrd: /apps/HelloConsole.exe (11916 bytes)
+initrd: /apps/HelloPropagate.exe (10992 bytes)
+initrd: /apps/HelloDelay.exe (9526 bytes)
+initrd: /apps/HelloUnwind.exe (15698 bytes)
+initrd: /apps/HelloNX.exe (7881 bytes)
+initrd: /apps/HelloSehCrash.exe (10297 bytes)
+initrd: /win32/win32.dll (26952 bytes)
+initrd: /Images/ocean.png (55613 bytes)
+initrd: /Images/foret.png (84621 bytes)
+initrd: /Images/coucher.png (1434 bytes)
+initrd: /Images/aube.png (34550 bytes)
+initrd: /var/lib/pkg/repo/demo (34 bytes)
+initrd: /var/lib/pkg/repo/hello (30 bytes)
+initrd: /var/lib/pkg/repo/libbase.wcpkg (287 bytes)
+initrd: /var/lib/pkg/repo/wapp.wcpkg (320 bytes)
+initrd: /var/lib/pkg/repo/index (63 bytes)
+initrd: /var/lib/apt/repo/hello.wcpkg (11844 bytes)
+initrd: /var/lib/apt/repo/index (291 bytes)
+initrd: /var/lib/apt/repo/wtool.wcpkg (12388 bytes)
+initrd: /var/log/messages (38 bytes)
+initrd: /modules/mouse.wcm (8712 bytes)
+initrd: /Vidéos/demo.avi (61534 bytes)
+initrd: /Vidéos/demo.srt (230 bytes)
+initrd: /etc/motd, straight out of the archive:
+---8<---
+Welcome to WindClone.
+
+This text is not compiled into the kernel. The bootloader loaded
+it as a module (a plain ustar tar archive), and the kernel parsed
+that archive in place and read this file out of it.
+
+That is the whole point of an initrd: userland data the kernel does
+not have to be rebuilt to change. Phase 4 grows this into a real
+filesystem, an ELF loader and the first ring-3 process.
+---8<---
+initrd: missing path lookup returns NULL (ok)
+initrd: 396 files from /boot/initrd.tar
+step: initrd ok
+vfs: mounts / (initrd, ro) + /tmp (tmpfs, rw)
+vfs: descriptor table live (fd 0/1/2 = console, fd 3+ = initrd read-only + tmpfs writable)
+tmpfs: writable store live (RAM only, so nothing here survives a reboot)
+module: loaded /modules/mouse.wcm name=ps2mouse license=MIT size=3984 symbols=16
+mouse: module ps2mouse init ok
+module: ps2mouse init=ok
+vfs: read-back, offset, ebadf and enoent checks passed
+vfs: exists + dirent enumeration matches the archive
+vfs: merged enumeration lists the store and the archive
+tmpfs: write, read-back, eexist, eperm and stale-fd checks passed
+vfs: 396 files behind 8 descriptor slots, plus 256 tmpfs slots
+step: vfs ok
+[ata] slot primary master: QEMU HARDDISK, sectors=131072 (LBA28)
+[ata] slot slave: no device
+[ata] primary slave: absent
+[ata] slot secondary master: ATAPI device, not a disk
+[ata] secondary master: absent
+[ata] slot slave: no device
+[ata] secondary slave: absent
+ahci: no PCI AHCI controller (class 0x010601)
+[ata] ahci0: absent
+vol: C: WindClone "WindClone" 67108864 bytes, free 67108864 bytes
+disk: present, sectors=131072 on ata 0
+disk: no windclone filesystem, persistence empty
+journal: replayed
+update: runtime version default
+update: no staged package
+wm: sticky loaded 0
+wm: account loaded from disk
+settings: warning: no FAT disk, using RAM store
+settings: loaded
+settings: using initrd default, first boot
+settings: theme.css parsed by Rust wc_css
+wm: wallpaper style 1
+wm: wallpaper style 1
+wm: accent 1
+wm: animations on
+wm: theme light
+wm: interface size normal
+wm: volume 54
+profile: /users/user
+settings: weather city=Lille security protection=active last=none files=0
+settings: update last=none result=none
+settings: profile display=user type=0 photo=none
+settings: values iconsize=1 timeformat=24 accent=0 blur=4 lang=0 privacy_cookies=1
+wm: taskbar loaded
+wm: oobe activated
+boot complete - CPU is in long mode, paging active
+perf: tsc 3005 kHz/1000 calibrated over 50 ms
+perf: boot pmm 7.522 ms (+7.522 ms)
+perf: boot paging 10.636 ms (+3.114 ms)
+perf: boot gfx 12.396 ms (+1.760 ms)
+perf: boot heap 16.117 ms (+3.720 ms)
+perf: boot interrupts 64.483 ms (+48.366 ms)
+perf: boot initrd 96.457 ms (+31.974 ms)
+perf: boot vfs 111.371 ms (+14.913 ms)
+perf: boot disk 129.277 ms (+17.906 ms)
+perf: boot total 146.964 ms
+rtc: hardware clock 05:37:38 24h bcd
+rtc: date day 21 month 8 year 26
+mouse: pilote du module ps2mouse
+mouse: IntelliMouse wheel live (4-byte packets)
+mouse: 8042 aux channel live (irq12 armed)
+shell: user user
+proc: shell is pid 1, owner of every program it starts
+shell: term restore none
+gfx: back buffer 3145728 bytes
+wm: bureau file image.png at 108,28
+wm: bureau file script.bat at 108,108
+wm: bureau file notes.txt at 108,188
+wm: wallpaper cached 1024x768
+wm: wallpaper animated, 5 px/s
+trash: window count 0
+trash: icon empty 0
+wm: mica surface blur real
+wm: mica local backdrop real
+wm: mica title blur real
+wm: acrylic surface blur real
+wm: acrylic local backdrop real
+wm: acrylic offset x=376 y=280 dx=94 dy=70 blur=4 bg=1012732
+wm: acrylic title blur real
+wm: start x 340
+wm: taskbar buttons win:0 win:2
+wm: tray net icon disconnected
+wm: tray net icon disconnected
+wm: tray items chevron network volume language clock bell showdesk
+wm: tray items chevron network volume language clock bell showdesk
+wm: tray battery absent
+wm: tray battery absent
+wm: tray apps 1
+wm: taskbar clock format 24
+wm: taskbar clock tz offset 0
+wm: taskbar date lang=fr
+wm: calendar firstday=mon
+gfx: flip 1 rects, 786432 px
+boot: desktop ready
+startup: 0 entries 0 enabled
+gfx: desktop composited 1024x768 (wallpaper, taskbar, one window)
+gfx: desktop up
+icons: 74 ids x 5 sizes, 370 arrays, 0 placeholders, real icons from the ISO
+e1000: found 82540EM at 00:03.0
+e1000: link up, mac 52:54:00:12:34:56
+e1000: rx ring 8 desc @0x3c5b000, tx ring 8 desc @0x3c5c000
+e1000: tx probe 60 bytes, descriptor done
+audio: no Sound Blaster 16 at 0x220 - sound disabled
+net: arp/icmp/dhcp client armed for 10.0.2.2 on top of e1000
+udp: socket 0 bound port 9010 pid 0
+udp: socket 0 closed port 9010
+sockets: udp bind/getsockname/close ok
+sockets: tcp open/send/close ok
+sockets: 4 concurrent tcp sockets table ok
+sockets: selftest ok
+drivers: registered 13 serial timer rtc keyboard mouse pci vga gfx ata ahci disk e1000 audio
+rand: no hardware entropy - chacha20 drbg from tsc, tick count and cmos (weaker, see rand.c)
+rand: chacha20 selftest ok
+rand: hw selftest skipped (no hardware source)
+arp: who-has 10.0.2.2 (broadcast)
+wm: tray net icon connected
+wm: tray net icon connected
+wm: tray items chevron network volume language clock bell showdesk
+wm: tray items chevron network volume language clock bell showdesk
+wm: tray battery absent
+wm: tray battery absent
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+keyboard: key decoded end-to-end
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+profile: /users/user
+profile: /users/user
+disk_save: file /settings.ini
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 1 files
+disk_save: done
+settings: saved
+settings: name set to user
+disk_save: file /settings.ini
+disk_save: file /etc/accounts
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 2 files
+disk_save: done
+account: renamed user
+shell: user user
+profile: /users/user
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 2 files
+disk_save: done
+settings: saved
+settings: lang en
+wm: oobe complete user=user
+wm: oobe session user=user
+wm: taskbar date lang=en
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 3 files
+disk_save: done
+clock: alarms saved 1
+uptime: 1s (ticks 104)
+user: starting /bin/hello from the initrd
+user: /bin/hello elf64, entry 0x400000, 2 segments, 2 pages (2 read-only), 103 bytes loaded, 0 zeroed, argv 1, entering ring 3
+hello from ring 3: this line was written by a user program
+user: exit(0) - back to ring 0
+user: program ended, exit code 0
+user: /bin/hello exited with 0
+user: starting /bin/motd from the initrd
+user: /bin/motd elf64, entry 0x400090, 3 segments, 4 pages (2 read-only), 955 bytes loaded, 4256 zeroed, argv 1, entering ring 3
+[motd] elf64 program: open()/read()/close() through the vfs
+[motd] segments: .data marker=0x5a5a .bss counter=0
+Welcome to WindClone.
+
+This text is not compiled into the kernel. The bootloader loaded
+it as a module (a plain ustar tar archive), and the kernel parsed
+that archive in place and read this file out of it.
+
+That is the whole point of an initrd: userland data the kernel does
+not have to be rebuilt to change. Phase 4 grows this into a real
+filesystem, an ELF loader and the first ring-3 process.
+[motd] closed. bytes read: 396
+[motd] read after close returned -9
+user: exit(0) - back to ring 0
+user: program ended, exit code 0
+user: /bin/motd exited with 0
+step: userland ok (elf64 + ring 3 round trip)
+cxx: ring 3 expression selftest (objects, RAII, exceptions)
+user: /bin/expr elf64, entry 0x4001c0, 3 segments, 39 pages (13 read-only), 49326 bytes loaded, 102320 zeroed, argv 2, entering ring 3
+expr: 2+3*4 = 14
+user: exit(0) - back to ring 0
+user: /bin/expr elf64, entry 0x4001c0, 3 segments, 39 pages (13 read-only), 49326 bytes loaded, 102320 zeroed, argv 2, entering ring 3
+expr: (1+2)*3 = 9
+user: exit(0) - back to ring 0
+user: /bin/expr elf64, entry 0x4001c0, 3 segments, 39 pages (13 read-only), 49326 bytes loaded, 102320 zeroed, argv 2, entering ring 3
+expr: error: division by zero
+user: exit(2) - back to ring 0
+user: /bin/expr elf64, entry 0x4001c0, 3 segments, 39 pages (13 read-only), 49326 bytes loaded, 102320 zeroed, argv 2, entering ring 3
+expr: error: syntax error at 2
+user: exit(2) - back to ring 0
+step: cxx ok (C++ objects, RAII, exceptions in ring 3)
+cxx: explorer natural-order selftest (C++ template, RAII-free core)
+cxx: natural f2<f10, leading zeros, case folding and raw ties ok
+step: cxx explorer ok (C++ natural sort shared with Explorer)
+cxx: explorer filter selftest (query + type/date/size, C++17)
+cxx: query substring/wildcard/AND/exclude and type/date/size filters ok
+step: cxx explorer filter ok (C++ query matcher + type/date/size filters)
+cxx: explorer detail selftest (columns + sort, C++17)
+cxx: columns for folder/bin, header hit test and name/size/date/orig sort ok
+step: cxx explorer detail ok (C++ columns + sort shared with Explorer)
+cxx: notewin layout selftest (ribbon + tabs + editor metrics, C++17)
+cxx: ribbon widths/hit, dropdowns, tab strip, line height, wrap and caret column ok
+step: cxx notewin layout ok (C++ layout engine shared with Bloc-notes)
+cxx: taskmgr model selftest (sort, refresh, selection, cpu)
+cxx: taskmgr sort 0/1/2/3/4 + refresh keep-pid + cpu pct ok
+step: cxx taskmgr model ok (C++ sort/refresh for Task Manager)
+cxx: htmlui selftest (HTML/CSS layout engine)
+cxx: htmlui nodes=11 rects=1 texts=11 height=86
+step: cxx htmlui ok (HTML/CSS engine used by login, settings, widgets, help)
+rust: wc_text selftest (safe UTF-8 validation + codepoints)
+rust: valid cafe=4 emoji=1; rejected truncated, overlong, surrogate, >U+10FFFF, bad continuation
+step: rust ok (wc_text no_std module, UTF-8 validation shared with Notepad)
+rust: wc_json selftest (JSON parser/encoder + INI/TOML reader)
+rust: wc_json valid/tag=0.1.10 escape=14 cfg=ini+toml
+step: rust json ok (wc_json no_std parser/encoder + ini/toml reader)
+rust: wc_css selftest (CSS colour/decl/rules + HTML entities)
+rust: wc_css color/decl/rules/entities ok
+step: rust css ok (wc_css no_std CSS parser + HTML entities)
+rust: wc_clock selftest (Gregorian calendar service)
+rust: valid leap/feb/weekday/civil; rejected month 13 and 29 Feb 2026
+step: rust clock ok (wc_clock no_std calendar service for RTC)
+rust: wc_keys selftest (keyboard layout + CSI encoder)
+rust: valid QWERTY/AZERTY/shift/caps/ctrl+Z/Y and CSI arrows/Delete/PgUp; rejected unknown scancode
+step: rust keys ok (wc_keys no_std keyboard layout + CSI encoder)
+rust: wc_sched selftest (process scheduling policy)
+rust: weights/levels/quanta, vruntime pick and preemption rule ok
+step: rust sched ok (wc_sched no_std scheduler policy used by sched.c)
+threads: selftest (threads noyau cooperatifs, listes, rbtree, mutex, attente, IPC)
+threads: listes, rbtree, mutex et wait queue ok
+ipc: msgqueue ok (blocage et reveil sur file vide)
+ipc: semaphore ok
+threads: selftest ok
+rust: wc_update selftest (WCUPD1 header + SHA-256 payload verifier)
+rust: valid package ok; rejected bad magic, bad length and corrupted payload
+step: rust update ok (wc_update no_std package verifier for update.c)
+asmbench: memcpy 4096B x128 = 4586 cycles/call
+asmbench: memcpy 64B x4096 = 206 cycles/call
+asmbench: memset 4096B x256 = 1789 cycles/call
+asmbench: strlen 255B x4096 = 443 cycles/call
+asmbench: ctxcopy 176B x4096 = 188 cycles/call
+asmbench: memmove 4096B x256 ref=35864 cycles/call asm=43679 cycles/call gain=0%
+step: asm copy ok (memcpy/memmove/memset/memcmp/strlen selftest)
+user: /bin/asmbench elf64, entry 0x4001a0, 3 segments, 3 pages (2 read-only), 958 bytes loaded, 288 zeroed, argv 1, entering ring 3
+asmbench: ticks 20000 calls = 1974 cycles/call (SYS_TICKS, asm fast path)
+asmbench: lang 20000 calls = 3422 cycles/call (SYS_LANG, full C path)
+asmbench: user selftest ok
+user: exit(0) - back to ring 0
+step: asm ok (asm byte copies + syscall fast path, benchmarked)
+py: MicroPython scripts
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST hello: WindClone 14 9
+PYTEST loop 0 0
+PYTEST loop 1 1
+PYTEST loop 2 4
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST fib: 0 1 1 2 3 5 8 13 21 34
+PYTEST fib sum: 88
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST sort: [1, 2, 3, 5, 7, 9]
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST dict: ['c', 'd', 'e', 'i', 'l', 'n', 'o', 'w'] 1 2 8
+PYTEST comp: [1, 9, 25]
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST str: PYTHON yth hon mpython 2
+PYTEST split: ['a', 'b', 'c'] a-b-c
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST float: 3.75 2.5 10.0 7.0 3.5
+PYTEST float2: -7 3 1024 1.5 8.0
+PYTEST float3: 3.14 2 4 4.25
+PYTEST float4: True 1000.0 0.25
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST slice str: wncoe enolcdniw idl eocnw
+PYTEST slice bytes: b'ace' b'fedcba'
+PYTEST slice tuple: (0, 2, 4) (5, 3, 1) (1, 3)
+PYTEST slice list: [0, 3, 6, 9] [9, 6, 3, 0] [8, 6, 4]
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST import: 8 42 modtest wclib 1 2.0
+PYTEST argv: True True True
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST io: 28 hello windclone 2 second line True True
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 3, entering ring 3
+PYTEST inline: 42
+user: exit(0) - back to ring 0
+user: /bin/mpy elf64, entry 0x4003f9, 3 segments, 199 pages (37 read-only), 149245 bytes loaded, 660320 zeroed, argv 2, entering ring 3
+PYTEST fail: before error
+Traceback (most recent call last):
+  File "<stdin>", in <module>
+ValueError: intentional
+user: exit(1) - back to ring 0
+py: /bin/sh -c /bin/mpy
+proc: spawned /bin/sh as pid 2, pages 392, entry 0x413190, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: forked pid 3 from 2
+PYTEST str: PYTHON yth hon mpython 2
+PYTEST split: ['a', 'b', 'c'] a-b-c
+proc: forked pid 4 from 2
+PYTEST sh: 42
+proc: forked pid 5 from 2
+proc: forked pid 6 from 2
+proc: forked pid 7 from 6
+PYTEST repl: 3.5
+proc: forked pid 8 from 2
+WindClone system report
+hostname: WINDCLONE-PC
+kernel: Linux version 0.1.741 (WindClone Unix) #1 SMP x86_64
+uptime: 2.29 s
+memory: 74800 kB total, 56780 kB free
+report saved: /tmp/sysinfo.txt 161 bytes
+PYTEST sysinfo: WINDCLONE-PC uptime 2.29 version ok True
+PYTEST mem: 74800 kB 56780 kB
+proc: forked pid 9 from 2
+WindClone system report
+proc: forked pid 10 from 2
+PYTEST wc: 9 74 396 /etc/motd
+proc: forked pid 11 from 2
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: file /tmp/mpy_io.txt
+disk_save: file /tmp/sysinfo.txt
+disk_save: file /tmp/backup.tar
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 6 files
+disk_save: done
+backup: archived 11 files, 0 dirs, 3215 bytes -> /tmp/backup.tar
+PYTEST backup: python 11 3215
+proc: forked pid 12 from 2
+PYTEST backup tar: True True True
+sched: all processes exited
+proc: spawned /bin/sh as pid 13, pages 392, entry 0x413190, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: forked pid 14 from 13
+/tests/python/fib.py
+findfile: 1 match(es) for fib.py in /tests/python
+PYTEST findfile: True 1
+proc: forked pid 15 from 13
+/tests/python/fib.py
+findfile: 1 match(es) for text 'PYTEST fib' in /tests/python
+PYTEST findfile: False 1
+sched: all processes exited
+proc: spawned /bin/sh as pid 16, pages 392, entry 0x413190, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: forked pid 17 from 16
+WindClone system information
+----------------------------------------
+Host        : WINDCLONE-PC
+Kernel      : Linux version 0.1.741 (WindClone Unix) #1 SMP x86_64
+Uptime      : 2.64 s
+Processes   : 3
+Memory total: 74800 kB
+Memory free : 56780 kB
+Python libs : 7 modules in /lib/python
+wcinfo: report saved: /tmp/wcinfo.txt 286 bytes
+PYTEST wcinfo: WINDCLONE-PC kernel Linux version 0.1.741 (WindClone Unix) #1 SMP x86_64 mem 74800 kB procs True pkgs True
+proc: forked pid 18 from 16
+WindClone system information
+proc: forked pid 19 from 16
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: file /tmp/mpy_io.txt
+disk_save: file /tmp/sysinfo.txt
+disk_save: file /tmp/backup.tar
+disk_save: file /tmp/wcinfo.txt
+disk_save: file /tmp/restored
+disk_save: file /tmp/restored/python
+disk_save: file /tmp/restored/python/dict.py
+disk_save: file /tmp/restored/python/fail.py
+disk_save: file /tmp/restored/python/fib.py
+disk_save: file /tmp/restored/python/float.py
+disk_save: file /tmp/restored/python/hello.py
+disk_save: file /tmp/restored/python/imports.py
+disk_save: file /tmp/restored/python/iofile.py
+disk_save: file /tmp/restored/python/modtest.py
+disk_save: file /tmp/restored/python/slices.py
+disk_save: file /tmp/restored/python/sort.py
+disk_save: file /tmp/restored/python/strings.py
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 20 files
+disk_save: done
+wcbackup: restored 11 files, 1 dirs, 3215 bytes -> /tmp/restored
+PYTEST wcbackup restore: 11 3215 True
+sched: all processes exited
+proc: spawned /bin/sh as pid 20, pages 392, entry 0x413190, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: forked pid 21 from 20
+/tmp/restored/python/fib.py
+findfile: 1 match(es) for fib.py in /tmp/restored
+PYTEST findfile: True 1
+proc: forked pid 22 from 20
+PYTEST restored: True
+proc: forked pid 23 from 20
+/lib/python/wcinfo.py - !/bin/mpy
+/lib/python/wclib.py - WindClone embedded Python helper library (imported from /lib/python).
+findpkg: 2 match(es) for wc* in /lib/python
+PYTEST findpkg: 2 wcinfo.py wclib.py
+sched: all processes exited
+step: python ok (MicroPython interpreter /bin/mpy, scripts via /bin/sh)
+js: Duktape tool scripts via /bin/js
+proc: spawned /bin/sh as pid 24, pages 392, entry 0x413190, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: forked pid 25 from 24
+PYTEST js: 42
+proc: forked pid 26 from 24
+js stats: lines=9 words=74 bytes=396
+proc: forked pid 27 from 24
+1: Welcome to WindClone.
+js findword: 1
+proc: forked pid 28 from 24
+{
+  "langages": [
+    "C",
+    "C++",
+    "Rust",
+    "Python",
+    "JavaScript",
+    "Java",
+    "ASM"
+  ],
+  "projet": "WindClone",
+  "lot": 7
+}
+js jsonfmt: ok
+sched: all processes exited
+step: js ok (Duktape /bin/js tool scripts: stats, findword, jsonfmt)
+java: machine Java libre (classfile + jar) via /bin/java
+proc: spawned /bin/sh as pid 29, pages 392, entry 0x413190, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: forked pid 30 from 29
+java primecount: 46
+proc: forked pid 31 from 29
+java argsinfo: argc = 2
+arg: WindClone
+arg: Java
+sched: all processes exited
+step: java ok (JVM /bin/java, jars primecount et argsinfo)
+sched: building two processes
+proc: spawned /bin/tick as pid 32, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+proc: spawned /bin/tick as pid 33, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+sched: two processes live, interleaving now
+sched: round-robin over the process table
+[tick A] step 1 pid 32
+[tick B] step 1 pid 33
+[tick A] step 2 pid 32
+[tick B] step 2 pid 33
+[tick A] step 3 pid 32
+[tick B] step 3 pid 33
+[tick A] done
+[tick B] done
+sched: all processes exited
+step: scheduler ok (two processes, round-robin)
+sched: two compute-heavy procs, no yields
+proc: spawned /bin/spin as pid 34, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+proc: spawned /bin/spin as pid 35, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+[spin A] start pid 34
+[spin B] start pid 35
+[spin A] round 1
+[spin B] round 1
+[spin B] round 2
+[spin A] round 2
+[spin A] round 3
+[spin B] round 3
+[spin A] round 4
+[spin B] round 4
+[spin A] round 5
+[spin A] done
+[spin B] round 5
+[spin B] done
+sched: all processes exited
+step: preemption ok (timer switched a busy process)
+proc: one parent, two children, a blocking wait
+proc: spawned /bin/waiter as pid 36, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: spawned /bin/exit as pid 37, pages 131, entry 0x4000c0, prio 0, level 1, quantum 4t
+[waiter] spawned pid 37 code 7
+proc: spawned /bin/exit as pid 38, pages 131, entry 0x4000c0, prio 0, level 1, quantum 4t
+[waiter] spawned pid 38 code 9
+[exit] code 7 pid 37
+[exit] code 9 pid 38
+[waiter] reaped pid 37 code 7
+[waiter] reaped pid 38 code 9
+[waiter] all children reaped
+sched: all processes exited
+step: wait ok (spawn with argv + blocking wait + reaping)
+proc: a parent that kills, and a process that ends itself
+proc: spawned /bin/reaper as pid 39, pages 131, entry 0x4000d0, prio 0, level 1, quantum 4t
+proc: spawned /bin/vanish as pid 40, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: spawned /bin/bell as pid 41, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+[reaper] spawned pid 41
+[vanish] bye pid 40
+proc: killed pid 40 (signal 9) by pid 40
+[bell] ringing pid 41
+[bell] round 1
+[bell] round 2
+[bell] round 3
+[bell] round 4
+[bell] round 5
+proc: killed pid 41 (signal 9) by pid 39
+[reaper] kill 41 -> 0
+[reaper] reaped pid 41 code -9
+[reaper] kill again -> -3
+[reaper] kill sig 1 -> -3
+[reaper] wait again -> -10
+[reaper] child killed and reaped
+sched: all processes exited
+step: kill ok (SIGKILL ends a process, its parent reaps it)
+proc: a parent that dies before its child does
+proc: spawned /bin/orphan as pid 42, pages 131, entry 0x4000d0, prio 0, level 1, quantum 4t
+sched: round-robin over the process table
+proc: spawned /bin/nest as pid 43, pages 131, entry 0x400000, prio 0, level 1, quantum 4t
+[orphan] pid 42 ppid 0 child 43
+[orphan] leaving now, I will not wait
+proc: pid 43 adopted by pid 1 (parent 42 is gone)
+[nest] round 1 pid 43 ppid 1
+[nest] round 2 pid 43 ppid 1
+[nest] round 3 pid 43 ppid 1
+[nest] round 4 pid 43 ppid 1
+[nest] round 5 pid 43 ppid 1
+[nest] round 6 pid 43 ppid 1
+[nest] exiting pid 43 code 7
+shell: reaped pid 43 code 7
+sched: all processes exited
+step: adoption ok (an orphan is re-parented and its exit code comes back)
+perf: boot pmm 7.522 ms (+7.522 ms)
+perf: boot paging 10.636 ms (+3.114 ms)
+perf: boot gfx 12.396 ms (+1.760 ms)
+perf: boot heap 16.117 ms (+3.720 ms)
+perf: boot interrupts 64.483 ms (+48.366 ms)
+perf: boot initrd 96.457 ms (+31.974 ms)
+perf: boot vfs 111.371 ms (+14.913 ms)
+perf: boot disk 129.277 ms (+17.906 ms)
+perf: boot rtc 147.411 ms (+18.133 ms)
+perf: boot mouse 149.292 ms (+1.880 ms)
+perf: boot shell-init 154.100 ms (+4.808 ms)
+perf: boot backbuffer 163.974 ms (+9.874 ms)
+perf: boot desktop 327.574 ms (+163.599 ms)
+perf: boot icons 335.765 ms (+8.190 ms)
+perf: boot e1000 344.172 ms (+8.406 ms)
+perf: boot audio 344.408 ms (+0.236 ms)
+perf: boot net 344.664 ms (+0.255 ms)
+perf: boot dns 344.697 ms (+0.033 ms)
+perf: boot rand 349.345 ms (+4.648 ms)
+perf: boot bench 401.004 ms (+51.658 ms)
+perf: boot demo 5510.862 ms (+5109.858 ms)
+perf: boot total 5511.872 ms
+perf: syscalls=21983 heap_live=12801696 heap_peak=12801696 heap_mapped=12939264 heap_used=12939264 heap_allocs=17 heap_frees=7 heap_blocks=16 ctx=83 ctx_avg=391180 cycles
+perf: pmm_free=14927 procs=0 frames=6 frame_avg=52 ms frame_max=100 ms
+perf: bench text_ui=400 reps 28 ms text8=400 reps 19 ms flip=8x320x200 3 ms
+boot: startup demo complete
+arp: 10.0.2.2 is at 52:55:0a:00:02:02 - gateway resolved
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 4s (ticks 498)
+icmp: echo request to 10.0.2.2 (seq 0)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+icmp: reply from 10.0.2.2: seq 0 ttl 255 - host reachable
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+dhcp: discover broadcast
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+dhcp: offer 10.0.2.15 from 10.0.2.2 - lease understood
+dhcp: request 10.0.2.15 from 10.0.2.2
+dhcp: ack 10.0.2.15 from 10.0.2.2 - lease bound 86400 s
+dhcp: netmask 255.255.255.0 gateway 10.0.2.2 dns 10.0.2.3
+tcp: connecting to 10.0.2.2:8080/ from the leased address
+tcp: syn sent
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+tcp: seg flags=0x12 seq=64001 ack=610804568 plen=0
+tcp: syn-ack received - connection established
+tcp: ack sent seq=610804568 ack=64002 win=16384 tx=60
+http: GET / sent, awaiting response
+tcp: seg flags=0x10 seq=64002 ack=610804719 plen=0
+tcp: seg flags=0x18 seq=64002 ack=610804719 plen=420
+tcp: ack sent seq=610804719 ack=64422 win=15964 tx=60
+tcp: seg flags=0x11 seq=64422 ack=610804719 plen=0
+tcp: ack sent seq=610804719 ack=64423 win=15964 tx=60
+http: status 200, 420 bytes read - first web fetch over tcp: /
+http: stored 265 body bytes into /net/fetched - a page installed from http
+tcp: seg flags=0x10 seq=64423 ack=610804720 plen=0
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+uptime: 5s (ticks 598)
+log ring (most recent): tcp: seg flags=0x11 seq=64422 ack=610804719 plen=0 | tcp: ack sent seq=610804719 ack=64423 win=15964 tx=60 | http: status 200, 420 bytes read - first web fetch over tcp: / | tcp: seg flags=0x10 seq=64423 ack=610804720 plen=0
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+uptime: 6s (ticks 698)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+mouse: first packet decoded (dx/dy sign bits ok)
+wm: cursor resize 4
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+wm: cursor resize 0
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 7s (ticks 798)
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 8s (ticks 898)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 3 rects, 15584 px
+wm: frame painted
+gfx: flip 3 rects, 15584 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 243584 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+wm: window raised pid 0
+wm: window closing 'À propos de WindClone'
+wm: window closing
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+uptime: 10s (ticks 1008)
+log ring (most recent): tcp: seg flags=0x10 seq=64423 ack=610804720 plen=0 | wm: cursor resize 4 | wm: cursor resize 0 | wm: window closing
+shell: cursor blink on
+gfx: flip 4 rects, 243584 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 10
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 11
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 12
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 243584 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 13
+wm: frame painted
+wm: window closed
+wm: start x 363
+wm: taskbar buttons win:2
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+uptime: 11s (ticks 1114)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 20
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 12s (ticks 1214)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+uptime: 13s (ticks 1314)
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 3 rects, 23184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+shell: cursor blink on
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+wm: window raised pid 0
+wm: window closing 'C:\Windows\System32\cmd.exe'
+wm: window closing
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: terminal resize rows=15 cols=62
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+uptime: 14s (ticks 1415)
+shell: terminal resize rows=12 cols=62
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+shell: terminal resize rows=10 cols=62
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 9
+wm: frame painted
+shell: terminal resize rows=8 cols=62
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+shell: terminal resize rows=6 cols=62
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+shell: terminal resize rows=4 cols=62
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 8
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+shell: cursor blink off
+gfx: flip 4 rects, 251184 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+wm: window closed
+wm: start x 386
+wm: taskbar buttons
+wm: tray apps 0
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 15s (ticks 1515)
+log ring (most recent): wm: window closing | wm: window closed | wm: window closing | wm: window closed
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 16s (ticks 1615)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+uptime: 17s (ticks 1715)
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 2 rects, 384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+uptime: 18s (ticks 1815)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 19s (ticks 1915)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 20
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 20s (ticks 2015)
+log ring (most recent): key: 'w' down (sc 0x11) | key: 's' down (sc 0x1f) | key: 'e' down (sc 0x12) | key: 'r' down (sc 0x13)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 21s (ticks 2115)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 22s (ticks 2215)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 23s (ticks 2315)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 0
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+uptime: 24s (ticks 2415)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 1
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 2
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 3
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+uptime: 25s (ticks 2515)
+log ring (most recent): key: '2' down (sc 0x03) | key: ':' down (sc 0x27) | key: '8' down (sc 0x09) | key: '0' down (sc 0x0b)
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+uptime: 26s (ticks 2615)
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+uptime: 27s (ticks 2715)
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 18
+wm: frame painted
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 19
+wm: frame painted
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: file /tmp/mpy_io.txt
+disk_save: file /tmp/sysinfo.txt
+disk_save: file /tmp/backup.tar
+disk_save: file /tmp/wcinfo.txt
+disk_save: file /tmp/restored
+disk_save: file /tmp/restored/python
+disk_save: file /tmp/restored/python/dict.py
+disk_save: file /tmp/restored/python/fail.py
+disk_save: file /tmp/restored/python/fib.py
+disk_save: file /tmp/restored/python/float.py
+disk_save: file /tmp/restored/python/hello.py
+disk_save: file /tmp/restored/python/imports.py
+disk_save: file /tmp/restored/python/iofile.py
+disk_save: file /tmp/restored/python/modtest.py
+disk_save: file /tmp/restored/python/slices.py
+disk_save: file /tmp/restored/python/sort.py
+disk_save: file /tmp/restored/python/strings.py
+disk_save: file /net/fetched
+disk_save: file /term.ini
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 22 files
+disk_save: done
+shell: term saved
+shell: running 'browser' from the prompt
+proc: spawned /bin/browser as pid 44, pages 10470, entry 0x4fbe50, prio 0, level 1, quantum 4t
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: file /tmp/mpy_io.txt
+disk_save: file /tmp/sysinfo.txt
+disk_save: file /tmp/backup.tar
+disk_save: file /tmp/wcinfo.txt
+disk_save: file /tmp/restored
+disk_save: file /tmp/restored/python
+disk_save: file /tmp/restored/python/dict.py
+disk_save: file /tmp/restored/python/fail.py
+disk_save: file /tmp/restored/python/fib.py
+disk_save: file /tmp/restored/python/float.py
+disk_save: file /tmp/restored/python/hello.py
+disk_save: file /tmp/restored/python/imports.py
+disk_save: file /tmp/restored/python/iofile.py
+disk_save: file /tmp/restored/python/modtest.py
+disk_save: file /tmp/restored/python/slices.py
+disk_save: file /tmp/restored/python/sort.py
+disk_save: file /tmp/restored/python/strings.py
+disk_save: file /net/fetched
+disk_save: file /term.ini
+disk_save: file /notifications
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 23 files
+disk_save: done
+notif: saved 1
+wm: notification badge
+wm: notification pushed Browser
+audio: notification sound unavailable (no card)
+wm: window raised pid 44
+wm: anim open 44 start tick 2828
+wm: program window opened 'browser' pid 44
+shell: browser started, pid 44 (running)
+shell: cursor blink on
+wm: start x 363
+wm: taskbar buttons win:32
+wm: tray apps 1
+wm: notification badge
+gfx: flip 1 rects, 786432 px
+wm: frame painted
+browser: navigate http://10.0.2.2:8080/css.html
+wm: routed output pid 44
+wm: screen cleared pid 44
+wm: image 612x368 pid 44
+uptime: 28s (ticks 2833)
+tcp: connecting to 10.0.2.2:8080/css.html from the leased address
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+tcp: syn sent
+gfx: flip 1 rects, 786432 px [anim]
+wm: frame painted
+tcp: seg flags=0x12 seq=1472001 ack=610808664 plen=0
+tcp: syn-ack received - connection established
+tcp: ack sent seq=610808664 ack=1472002 win=16384 tx=60
+http: GET /css.html sent, awaiting response
+wm: anim open 44 done tick 2846
+gfx: flip 1 rects, 786432 px [anim]
+wm: wallpaper phase 18
+wm: frame painted
+tcp: seg flags=0x10 seq=1472002 ack=610808823 plen=0
+tcp: seg flags=0x18 seq=1472002 ack=610808823 plen=187
+tcp: ack sent seq=610808823 ack=1472189 win=16197 tx=60
+tcp: seg flags=0x10 seq=1472189 ack=610808823 plen=1440
+tcp: ack sent seq=610808823 ack=1473629 win=14757 tx=60
+tcp: seg flags=0x18 seq=1473629 ack=610808823 plen=331
+tcp: ack sent seq=610808823 ack=1473960 win=14426 tx=60
+tcp: seg flags=0x11 seq=1473960 ack=610808823 plen=0
+tcp: ack sent seq=610808823 ack=1473961 win=14426 tx=60
+http: status 200, 1958 bytes read - first web fetch over tcp: /css.html
+http: stored 1771 body bytes into /net/fetched - a page installed from http
+browser: cache store http://10.0.2.2:8080/css.html
+browser: session absente url=http://10.0.2.2:8080/css.html
+browser: read 1771 bytes from /net/fetched pid 44
+browser: css rules 13 bold 0 italic 0 colors 8
+browser: backgrounds 8
+disk_save: file /clock.ini
+disk_save: file /etc/accounts
+disk_save: file /settings.ini
+disk_save: file /tmp/mpy_io.txt
+disk_save: file /tmp/sysinfo.txt
+disk_save: file /tmp/backup.tar
+disk_save: file /tmp/wcinfo.txt
+disk_save: file /tmp/restored
+disk_save: file /tmp/restored/python
+disk_save: file /tmp/restored/python/dict.py
+disk_save: file /tmp/restored/python/fail.py
+disk_save: file /tmp/restored/python/fib.py
+disk_save: file /tmp/restored/python/float.py
+disk_save: file /tmp/restored/python/hello.py
+disk_save: file /tmp/restored/python/imports.py
+disk_save: file /tmp/restored/python/iofile.py
+disk_save: file /tmp/restored/python/modtest.py
+disk_save: file /tmp/restored/python/slices.py
+disk_save: file /tmp/restored/python/sort.py
+disk_save: file /tmp/restored/python/strings.py
+disk_save: file /net/fetched
+disk_save: file /term.ini
+disk_save: file /notifications
+disk_save: file /cache
+disk_save: file /cache/c4861b421.html
+disk_save: file /browser.ini
+disk_save: begin
+journal: begin
+disk_save: index written
+disk_save: data written
+disk_save: header written (commit)
+disk_save: readback done
+journal: committed
+persist: saved 26 files
+disk_save: done
+shell: cursor blink off
+gfx: flip 4 rects, 453600 px
+wm: frame painted
+tcp: seg flags=0x10 seq=1473961 ack=610808824 plen=0
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 17
+wm: frame painted
+browser: gfx modern flex=1/6 grid=1/6 media=1/2 abs=0 fixed=1 sticky=1 rel=0 shadow=6 gradient=0 transform=0 transition=0 fontface=1 items=66 h=505 objfit=0 html5=gumbo css=libcss sheets=3 nodes=22 arena=187968 bgimg=0 float=0 clear=0 span=0 minmax=0 import=0 focus=0 hover=0 scroll=0 gplace=0 calc=0 dense=0 tracks=0 autofit=0 text=0 aspect=0 bbox=7 gcol=0 rowfit=0 gappct=0 vunits=0 anim=0
+browser: rendered 1771 bytes, 48 tags, digest 0x9f76b86a
+browser: links 0
+browser: at http://10.0.2.2:8080/css.html
+browser: title Page CSS Edge
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+browser: url=http://10.0.2.2:8080/css.html code=200 bytes=1771 title=Page CSS Edge
+browser: status url=http://10.0.2.2:8080/css.html code=200 bytes=1771 duration=160ms cert=aucun (http) stage=OK
+browser: text Page CSS Edge ------------------------------------------------------------   ------------------------------------------------------------ ------------------------------------------------------------ A 1fr ------------------------------------------------------------ ------------------------------------------------------------ ------------------------------------------------------------ ------------------------------------------------------------ B auto ------------------------------------------------------------ ------------------------------------------------------------ ------------------------------------------------------------ ------------------------------------------------------------ C 2fr ------...
+browser: layout lines=30 cols=60
+tcp: connecting to 10.0.2.2:8080/px.png from the leased address
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+tcp: syn sent
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 16
+wm: frame painted
+tcp: seg flags=0x12 seq=1600001 ack=610812760 plen=0
+tcp: syn-ack received - connection established
+tcp: ack sent seq=610812760 ack=1600002 win=16384 tx=60
+http: GET /px.png sent, awaiting response
+tcp: seg flags=0x10 seq=1600002 ack=610812917 plen=0
+tcp: seg flags=0x18 seq=1600002 ack=610812917 plen=307
+tcp: ack sent seq=610812917 ack=1600309 win=16077 tx=60
+tcp: seg flags=0x11 seq=1600309 ack=610812917 plen=0
+tcp: ack sent seq=610812917 ack=1600310 win=16077 tx=60
+http: status 200, 307 bytes read - first web fetch over tcp: /px.png
+http: stored 121 body bytes into /net/fetched - a page installed from http
+tcp: connecting to 10.0.2.2:8080/font.woff2 from the leased address
+gfx: flip 3 rects, 225600 px
+wm: frame painted
+tcp: syn sent
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+tcp: seg flags=0x12 seq=1664001 ack=610816856 plen=0
+tcp: syn-ack received - connection established
+tcp: ack sent seq=610816856 ack=1664002 win=16384 tx=60
+http: GET /font.woff2 sent, awaiting response
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 15
+wm: frame painted
+tcp: seg flags=0x10 seq=1664002 ack=610817017 plen=0
+tcp: seg flags=0x18 seq=1664002 ack=610817017 plen=185
+tcp: ack sent seq=610817017 ack=1664187 win=16199 tx=60
+tcp: seg flags=0x18 seq=1664187 ack=610817017 plen=335
+tcp: ack sent seq=610817017 ack=1664522 win=15864 tx=60
+tcp: seg flags=0x11 seq=1664522 ack=610817017 plen=0
+tcp: ack sent seq=610817017 ack=1664523 win=15864 tx=60
+http: status 404, 520 bytes read - first web fetch over tcp: /font.woff2
+http: stored 335 body bytes into /net/fetched - a page installed from http
+net: fetch failed stage=http code=404 bytes=335 detail=HTTP status >= 400
+tcp: seg flags=0x10 seq=1664523 ack=610817018 plen=0
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 14
+wm: frame painted
+uptime: 29s (ticks 2933)
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 13
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 12
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 11
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 10
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 9
+wm: frame painted
+uptime: 30s (ticks 3033)
+log ring (most recent): tcp: seg flags=0x11 seq=1664522 ack=610817017 plen=0 | tcp: ack sent seq=610817017 ack=1664523 win=15864 tx=60 | http: status 404, 520 bytes read - first web fetch over tcp: /font.woff2 | tcp: seg flags=0x10 seq=1664523 ack=610817018 plen=0
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 8
+wm: frame painted
+shell: cursor blink off
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 7
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 6
+wm: frame painted
+shell: cursor blink on
+gfx: flip 3 rects, 228384 px
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 5
+wm: frame painted
+gfx: flip 1 rects, 786432 px [ambient]
+wm: wallpaper phase 4
+wm: frame painted
+uptime: 31s (ticks 3133)
+

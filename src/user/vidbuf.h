@@ -10,8 +10,12 @@
 #ifndef VIDBUF_H
 #define VIDBUF_H
 
+#ifndef VIDBUF_HDR_CAP
 #define VIDBUF_HDR_CAP   (1 << 22)   /* 4 MiB cached header (full file)   */
+#endif
+#ifndef VIDBUF_RING_CAP
 #define VIDBUF_RING_CAP  (1 << 19)   /* 512 KiB sliding window            */
+#endif
 
 static char     vb_hdr[VIDBUF_HDR_CAP];
 static unsigned long vb_hdr_len;

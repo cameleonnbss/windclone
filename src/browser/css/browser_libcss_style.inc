@@ -567,12 +567,12 @@ static void g_lcss_apply(int ni, const struct g_style *parent, struct g_style *s
     }
     uint8_t ox = css_computed_overflow_x(cs);
     uint8_t oy = css_computed_overflow_y(cs);
-    if (ox == CSS_OVERFLOW_HIDDEN || ox == CSS_OVERFLOW_SCROLL || ox == CSS_OVERFLOW_AUTO ||
-        oy == CSS_OVERFLOW_HIDDEN || oy == CSS_OVERFLOW_SCROLL || oy == CSS_OVERFLOW_AUTO)
-        st->over_hidden = 1;
-    else if (ox == CSS_OVERFLOW_VISIBLE && oy == CSS_OVERFLOW_VISIBLE) st->over_hidden = 0;
-    st->over_auto = (uint8_t)((ox == CSS_OVERFLOW_AUTO || ox == CSS_OVERFLOW_SCROLL ||
-                               oy == CSS_OVERFLOW_AUTO || oy == CSS_OVERFLOW_SCROLL) ? 1 : 0);
+    if (ox == CSS_OVERFLOW_HIDDEN || ox == CSS_OVERFLOW_SCROLL || ox == CSS_OVERFLOW_AUTO)
+        st->over_x = (uint8_t)((ox == CSS_OVERFLOW_HIDDEN) ? 1 : 2);
+    else if (ox == CSS_OVERFLOW_VISIBLE) st->over_x = 0;
+    if (oy == CSS_OVERFLOW_HIDDEN || oy == CSS_OVERFLOW_SCROLL || oy == CSS_OVERFLOW_AUTO)
+        st->over_y = (uint8_t)((oy == CSS_OVERFLOW_HIDDEN) ? 1 : 2);
+    else if (oy == CSS_OVERFLOW_VISIBLE) st->over_y = 0;
 
     /* visibility is left to the home cascade: libcss does not receive the
      * inline style attribute, so its computed VISIBLE would clear an inline

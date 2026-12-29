@@ -28,7 +28,7 @@ void wc_browser_box(const struct wc_browser_box_in *in,
     wcl::BlockBox b = g_layout.block_box(in->x, in->y, in->w, in->page_w,
                                          in->width_px, in->width_pct, in->align,
                                          in->ml_auto, in->mr_auto, in->box_sizing, m,
-                                         in->width_cpx);
+                                         in->width_cpx, in->allow_wide);
     out->x0 = b.x0; out->y0 = b.y0; out->bw = b.bw;
     out->cx = b.cx; out->cy = b.cy; out->cw = b.cw;
 }

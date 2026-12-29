@@ -677,3 +677,52 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   `tools/tests/edge-layout2.py` (port 8083, captures `edge-layout2-<tag>-top`
   et `-mid`).
 
+
+
+## Fidelite de rendu et de comportement (0.1.742)
+
+- Defilement horizontal reel : `overflow-x` cree une boite de defilement
+  (journal `browser: scrollbox N hscroll=... max=...`), Shift+molette et la
+  barre horizontale la font defiler ; un `overflow` imbrique sur deux axes
+  garde des positions independantes par boite.
+- `position: sticky` sur en-tetes de tableaux et de sections : les items et
+  les zones cliquables collent au bord de leur boite de defilement
+  (`g_set_sticky`, `sticky_top`, compteur `sticky=` du journal modern).
+- `@media` re-evalue au redimensionnement : `gfx_view_update(w,h)` borne le
+  viewport (plancher 360x240, plafond 612x368), journalise
+  `browser: viewport LxH`, et la cle de deduplication du journal modern
+  inclut le viewport pour journaliser un nouveau `media=N/M`.
+- Formulaires HTML5 : `required`, types `email`/`url`/`number`, `min`/`max`/
+  `pattern`, pseudo-classes `:invalid`/`:valid`/`:required`/`:optional`
+  (peinture rouge du champ invalide), banniere d'erreur au submit
+  (`browser: form invalid field=...`), effacee des que le champ redevient
+  valide, submit valide encode en query (`browser: form valid`).
+  `<select multiple>` : Ctrl+clic bascule une option, hauteur minimale
+  `max(height_px, rows*14+8)`, journal `browser: select multi tags N`.
+- `<input type=file>` : selectionneur de fichiers du FS WindClone
+  (`gfx_file_pick_load`), fichiers tries avant dossiers puis alphabetiquement,
+  journal `browser: file pick /chemin`.
+- Images : SVG (deja), GIF anime multi-images (`browser_gifanim.h`, log
+  `gfx: gif anim frames=N delay=...`), BMP ; AVIF non decode (aucun decodeur
+  AV1 ne tient dans la marge memoire du processus, voir limites).
+- `@font-face` TTF : parseur et rasterizer freestanding
+  (`browser_ttf.h`, glyphes TrueType outlines, caps 36 Kio de donnees,
+  24 glyphes en cache, hauteur bitmap 18 px), journal
+  `gfx: font ttf ready <famille>` / `gfx: font ok ttf <octets>` ; police de
+  test Silkscreen (OFL, `tools/tests/assets/silkscreen.ttf`).
+- Animations CSS : `@keyframes` parsee (bornes correctes), interpolation
+  `@keyframes`/`transform`/`opacity` a chaque tick, journal modern `anim=1` ;
+  re-rendu periodique tant qu'une animation ou un GIF anime tourne.
+- Grid/flex avances et resize : memes chemins de layout, viewport mis a jour
+  et `@media` re-evalue ; page HTTPS lourde (fr.wikipedia.org/wiki/Windows_11)
+  chargee et defilee dans le test.
+- Test : `tools/tests/edge-fidelite.py` (ISO 0.1.742), captures
+  `captures/edge-fidelite-*.png`, journaux `captures/edge-*.log` et
+  `captures/browser*.log`. Non-regression : `edge-v2-real.py`, scenarios QEMU
+  `edgecss`, `edgechrome`, `browserjs`, `browserhttps`.
+- Limites : AVIF non implemente ; le GIF anime et les animations CSS
+  reconstruisent la page a chaque tick (cout CPU/bande passante WM). Apres
+  rebase sur main 0.1.740 (noyau 0.1.736 : 72 Mio de RAM utilisable), les
+  tampons du navigateur ont ete reduits (netbuf JS 1,5 Mio, tas Duktape
+  2 Mio, en-tete video 1 Mio, page 1 Mio, arene WebP 2 Mio) pour tenir avec
+  la marge dynamique ; le decodeur video autonome garde ses tailles.

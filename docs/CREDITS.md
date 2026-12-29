@@ -935,3 +935,16 @@ Aucun code tiers nouveau. Le scenario `textkeys` de
 captures `docs/screenshots/unix-textkeys.png` et
 `docs/screenshots/unix-textkeys-less.png` sont ecrits pour ce depot (MIT) :
 frappe au clavier emule dans la fenetre du bureau, sans script ni tube.
+
+## Lot navigateur fidelite de rendu 0.1.742
+
+- **Silkscreen** (Jason Kottke, <https://kottke.org/plus/type/silkscreen/>),
+  police TrueType OFL 1.1 utilisee uniquement comme police de test
+  `@font-face` : `tools/tests/assets/silkscreen.ttf` (32 220 octets, sha256
+  `c845473330b94c2079ce9af01c51ac8ba2d99c24f4d14c039843bbb8e642ebd8`) et texte de licence `tools/tests/assets/SILKSCREEN-OFL.txt`
+  (copie `docs/browser/SILKSCREEN-OFL.txt`). Aucune autre police ni code tiers
+  n'a ete ajoute pour ce lot ; `browser_ttf.h`, `browser_gifanim.h` et les
+  correctifs CSS/formulaires sont ecrits pour ce depot (MIT).
+- Captures `captures/edge-fidelite-*.png`, `captures/edge-v2-real-*.png` et
+  journaux `captures/edge-*.log`, `captures/browser*.log` : copies reelles
+  QEMU sur l'ISO WindClone 0.1.742.

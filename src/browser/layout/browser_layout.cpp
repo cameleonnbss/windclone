@@ -14,7 +14,7 @@ int BrowserLayout::text_width(const char *s, int len, int font, int bold) const
 BlockBox BrowserLayout::block_box(int x, int y, int avail_w, int page_w,
                                   int width_px, int width_pct, int align,
                                   int ml_auto, int mr_auto, int box_sizing,
-                                  const BoxModel &m, int width_cpx) const
+                                  const BoxModel &m, int width_cpx, int allow_wide) const
 {
     BlockBox b;
     int ml = m.margin.left, mr = m.margin.right;
@@ -30,7 +30,7 @@ BlockBox BrowserLayout::block_box(int x, int y, int avail_w, int page_w,
         if (inner < 0) inner = 0;
         bw = box_sizing ? inner : inner + hpad;
     }
-    if (bw > avail_w) bw = avail_w;
+    if (!allow_wide && bw > avail_w) bw = avail_w;
     if (bw < 12) bw = 12;
     int x0 = x + ml;
     if (width_px > 0 || width_pct > 0) {
@@ -39,7 +39,7 @@ BlockBox BrowserLayout::block_box(int x, int y, int avail_w, int page_w,
         else if (align == 2) x0 = x + avail_w - bw - mr;
     }
     if (x0 < 0) x0 = 0;
-    if (x0 + bw > page_w - 2) bw = page_w - 2 - x0;
+    if (!allow_wide && x0 + bw > page_w - 2) bw = page_w - 2 - x0;
     int y0 = y + m.margin.top;
     int cx = x0 + m.border.left + m.padding.left;
     int cy = y0 + m.border.top + m.padding.top;

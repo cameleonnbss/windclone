@@ -79,18 +79,46 @@ static void gfx_emit_frame(void)
     wc_write(STDOUT_FILENO, hdr, sizeof hdr);
     char out[4095];
     unsigned on = 0;
-    for (int i = 0; i < GFX_W * GFX_H; i++) {
-        uint32_t c = gfx_fb[i];
-        out[on++] = (char)((c >> 16) & 255);
-        out[on++] = (char)((c >> 8) & 255);
-        out[on++] = (char)(c & 255);
-        if (on >= sizeof out - 3) {
-            long w = wc_write(STDOUT_FILENO, out, on);
-            if (w <= 0) return;
-            on = 0;
+    for (int yy = 0; yy < GFX_H; yy++) {
+        for (int xx = 0; xx < GFX_W; xx++) {
+            uint32_t c = gfx_fb[yy * GFX_MAX_W + xx];
+            out[on++] = (char)((c >> 16) & 255);
+            out[on++] = (char)((c >> 8) & 255);
+            out[on++] = (char)(c & 255);
+            if (on >= sizeof out - 3) {
+                long w = wc_write(STDOUT_FILENO, out, on);
+                if (w <= 0) return;
+                on = 0;
+            }
         }
     }
     if (on > 0) wc_write(STDOUT_FILENO, out, on);
+}
+
+/* Follow the window content area: the logical viewport shrinks with the window
+ * (down to a 360x240 floor) and never grows past the 612x368 canvas, which the
+ * desktop scales up as before. A change marks the page dirty so the layout and
+ * every @media query are evaluated again for the new viewport. */
+static int gfx_view_update(int w, int h)
+{
+    if (w <= 0 || h <= 0) return 0;
+    int nw = w < 360 ? 360 : (w > GFX_MAX_W ? GFX_MAX_W : w);
+    int nh = h < 240 ? 240 : (h > GFX_MAX_H ? GFX_MAX_H : h);
+    if (nw == g_vw && nh == g_vh) return 0;
+    g_vw = nw;
+    g_vh = nh;
+    g_dirty = 1;
+    char lb[80];
+    int n = 0;
+    const char *pre = "browser: viewport ";
+    while (*pre) lb[n++] = *pre++;
+    n = wc_app_dec(lb, (unsigned)n, (unsigned long)nw);
+    lb[n++] = 'x';
+    n = wc_app_dec(lb, (unsigned)n, (unsigned long)nh);
+    lb[n++] = '\n';
+    wc_write(STDOUT_FILENO, lb, (unsigned)n);
+    render_screen();
+    return 1;
 }
 
 /* --- chrome ----------------------------------------------------------- */
@@ -104,7 +132,7 @@ static void gfx_emit_frame(void)
 static void gf_px(int x, int y, uint32_t c)
 {
     if (x >= 0 && x < GFX_W && y >= 0 && y < GFX_H)
-        gfx_fb[y * GFX_W + x] = c;
+        gfx_fb[y * GFX_MAX_W + x] = c;
 }
 
 static void gfx_mask(int x, int y, const char *const *rows, int n, uint32_t color)
@@ -228,11 +256,21 @@ static int tab_drag_from = -1, tab_drag_start_x, tab_drag_x, tab_drag_active;
 
 static int tab_slot(int t, int *px, int *pw)
 {
+    /* Regular tabs shrink when the window is narrow, leaving room for the
+     * caption cluster on the right (92px + 18px margin). */
+    int regs = 0, pins = 0;
+    for (int i = 0; i < tab_count; i++) {
+        if (tab_pinned[i]) pins++; else regs++;
+    }
+    int tw = 116;
+    int avail = GFX_W - 110 - 6 - pins * BR_TABP_W;
+    if (regs > 0 && avail / regs < tw) tw = avail / regs;
+    if (tw < 48) tw = 48;
     int x = 6;
     for (int i = 0; i < t && i < tab_count; i++)
-        x += tab_pinned[i] ? BR_TABP_W : 116;
+        x += tab_pinned[i] ? BR_TABP_W : tw;
     if (px) *px = x;
-    int w = (t >= 0 && t < tab_count && tab_pinned[t]) ? BR_TABP_W : 116;
+    int w = (t >= 0 && t < tab_count && tab_pinned[t]) ? BR_TABP_W : tw;
     if (pw) *pw = w;
     return w;
 }
@@ -442,10 +480,12 @@ static void gfx_draw_chrome(void)
         gf_rrect_fill(px, 6, 22, 18, 5, 0x2c2c2c);
         gfx_mask(px + 7, 11, ico_plus, 9, 0xd8d8d8);
     }
-    /* Edge window caption buttons at the right of the title/tab strip */
-    gfx_draw_caption_btn(520, 0, 0);
-    gfx_draw_caption_btn(550, 1, 0);
-    gfx_draw_caption_btn(580, 2, 0);
+    /* Edge window caption buttons at the right of the title/tab strip.
+     * The right cluster slides left when the window is narrower than 612. */
+    int chs = GFX_W - GFX_MAX_W;
+    gfx_draw_caption_btn(520 + chs, 0, 0);
+    gfx_draw_caption_btn(550 + chs, 1, 0);
+    gfx_draw_caption_btn(580 + chs, 2, 0);
 
     /* Toolbar: back, forward, reload, home, omnibox, star, collections,
      * profile, three-dot menu. */
@@ -463,8 +503,10 @@ static void gfx_draw_chrome(void)
     /* omnibox */
     {
         int editing = addr_edit && !ui_newtab;
-        gf_rrect_fill(114, 32, 350, 22, 11, editing ? 0x1f1f1f : 0x3b3b3b);
-        gf_rrect_border(114, 32, 350, 22, 11, 1, editing ? 0x4cc2ff : 0x4a4a4a);
+        int omw = 350 + chs;
+        if (omw < 100) omw = 100;
+        gf_rrect_fill(114, 32, omw, 22, 11, editing ? 0x1f1f1f : 0x3b3b3b);
+        gf_rrect_border(114, 32, omw, 22, 11, 1, editing ? 0x4cc2ff : 0x4a4a4a);
         gfx_mask(123, 39, current_secure ? ico_lock : ico_page, 9,
                  current_secure ? 0x9ae6b4 : 0xb0b0b0);
         gfx_mask(139, 39, ico_search, 9, 0xb0b0b0);
@@ -475,26 +517,26 @@ static void gfx_draw_chrome(void)
             const char *ph = "Rechercher ou entrer une adresse Web";
             gf_draw_text(155, 36, ph, slen(ph), 0, 0x9a9a9a, 0, 0, 0);
         } else if (editing) {
-            int ul = slen(u), maxw = 292;
+            int ul = slen(u), maxw = 292 + chs;
             int start = 0;
             while (start < ul && gf_text_w(u + start, ul - start, 1, 0) > maxw) start++;
             gf_draw_text(155, 35, u + start, ul - start, 1, 0xf5f5f5, 0, 0, 0);
             int cw = gf_text_w(u + start, ul - start, 1, 0);
             gf_fill(155 + cw + 1, 36, 1, 13, 0x4cc2ff);
         } else {
-            gfx_text_clip(155, 35, u, 1, 0xf0f0f0, 292);
+            gfx_text_clip(155, 35, u, 1, 0xf0f0f0, 292 + chs);
         }
     }
-    gfx_mask(476, 39, ico_star, 9, fav_bar ? 0xfbbf24 : 0xd0d0d0);
-    gfx_mask(504, 39, ico_coll, 9, ui_sidebar == 2 ? 0x4cc2ff : 0xd0d0d0);
+    gfx_mask(476 + chs, 39, ico_star, 9, fav_bar ? 0xfbbf24 : 0xd0d0d0);
+    gfx_mask(504 + chs, 39, ico_coll, 9, ui_sidebar == 2 ? 0x4cc2ff : 0xd0d0d0);
     /* profile circle */
-    gf_rrect_fill(524, 34, 18, 18, 9, 0x6b5bd2);
-    gfx_mask(529, 38, ico_user, 9, 0xffffff);
+    gf_rrect_fill(524 + chs, 34, 18, 18, 9, 0x6b5bd2);
+    gfx_mask(529 + chs, 38, ico_user, 9, 0xffffff);
     /* three-dot menu */
-    if (menu_open) gf_rrect_fill(556, 33, 40, 20, 6, 0x3f3f3f);
-    gf_rrect_fill(567, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
-    gf_rrect_fill(574, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
-    gf_rrect_fill(581, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
+    if (menu_open) gf_rrect_fill(556 + chs, 33, 40, 20, 6, 0x3f3f3f);
+    gf_rrect_fill(567 + chs, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
+    gf_rrect_fill(574 + chs, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
+    gf_rrect_fill(581 + chs, 43, 4, 4, 2, menu_open ? 0xffffff : 0xd8d8d8);
 
     /* Favourites bar (always visible under the toolbar) */
     gf_fill(8, 64, 12, 10, 0x2f2f2f);
@@ -1506,6 +1548,148 @@ static int gfx_newtab_click(int x, int y)
     return 1;                    /* clicks on the new-tab page never fall to suggestions */
 }
 
+/* --- <input type=file> picker --------------------------------------- */
+static void gfx_file_pick_load(const char *dir)
+{
+    if (!dir || !dir[0]) dir = "/";
+    scopy(g_file_pick_dir, sizeof g_file_pick_dir, dir);
+    g_file_pick_n = 0;
+    struct wc_dirent de;
+    for (int i = 0; i < 128 && g_file_pick_n < 32; i++) {
+        if (wc_readdir(g_file_pick_dir, (unsigned long)i, &de) != 0) break;
+        if (!de.name[0]) continue;
+        if (de.name[0] == '.' && de.name[1] == '\0') continue;
+        scopy(g_file_pick_names[g_file_pick_n], 48, de.name);
+        g_file_pick_is_dir[g_file_pick_n] = (de.flags & 1) ? 1 : 0;
+        g_file_pick_n++;
+    }
+    /* Files first, then directories, alphabetical within each group: a single
+     * file at the root stays visible in the small dialog without scrolling. */
+    for (int i = 1; i < g_file_pick_n; i++) {
+        char nm[48];
+        uint8_t dr = g_file_pick_is_dir[i];
+        scopy(nm, sizeof nm, g_file_pick_names[i]);
+        int j = i;
+        while (j > 0) {
+            int before = dr < g_file_pick_is_dir[j - 1];
+            if (dr == g_file_pick_is_dir[j - 1]) {
+                const char *a = nm, *b = g_file_pick_names[j - 1];
+                before = 0;
+                while (*a && *b && *a == *b) { a++; b++; }
+                before = *a < *b;
+            }
+            if (!before) break;
+            scopy(g_file_pick_names[j], 48, g_file_pick_names[j - 1]);
+            g_file_pick_is_dir[j] = g_file_pick_is_dir[j - 1];
+            j--;
+        }
+        scopy(g_file_pick_names[j], 48, nm);
+        g_file_pick_is_dir[j] = dr;
+    }
+}
+
+static void gfx_file_pick_geom(int *x, int *y, int *w, int *h)
+{
+    int bw = 360, bh = 220;
+    if (bw > GFX_W - 16) bw = GFX_W - 16;
+    if (bh > GFX_H - GFX_BODY_Y - 12) bh = GFX_H - GFX_BODY_Y - 12;
+    *w = bw; *h = bh;
+    *x = (GFX_W - bw) / 2;
+    *y = GFX_BODY_Y + 6;
+}
+
+static void gfx_draw_file_picker(void)
+{
+    int x, y, w, h;
+    gfx_file_pick_geom(&x, &y, &w, &h);
+    gf_fill(0, GFX_BODY_Y, GFX_W, GFX_H - GFX_BODY_Y, 0x20242c);
+    gf_rrect_fill(x, y, w, h, 6, 0xffffff);
+    gf_rrect_border(x, y, w, h, 6, 1, 0x0969da);
+    gf_draw_text(x + 10, y + 8, "Choisir un fichier", 18, 1, 0x1f2328, 0, 0, 0);
+    gfx_text_clip(x + 10, y + 24, g_file_pick_dir[0] ? g_file_pick_dir : "/", 1, 0x57606a, w - 20);
+    int ly = y + 40;
+    int rows = (h - 52) / 16;
+    if (rows < 1) rows = 1;
+    int shown = 0;
+    int pathlen = slen(g_file_pick_dir);
+    int at_root = pathlen <= 1;
+    if (!at_root && shown < rows) {
+        gf_fill(x + 6, ly, w - 12, 15, 0xeef2f6);
+        gfx_text_clip(x + 12, ly + 1, "..", 1, 0x1f2328, w - 24);
+        shown++;
+    }
+    for (int i = 0; i < g_file_pick_n && shown < rows; i++, shown++) {
+        int ry = ly + shown * 16;
+        if (g_file_pick_is_dir[i]) gf_fill(x + 6, ry, w - 12, 15, 0xf6f8fa);
+        char line[64];
+        int ln = 0;
+        for (int k = 0; g_file_pick_names[i][k] && ln < 58; k++) line[ln++] = g_file_pick_names[i][k];
+        if (g_file_pick_is_dir[i] && ln < 60) line[ln++] = '/';
+        line[ln] = '\0';
+        gfx_text_clip(x + 12, ry + 1, line, 1, g_file_pick_is_dir[i] ? 0x0969da : 0x1f2328, w - 24);
+    }
+    if (g_file_pick_n == 0 && at_root)
+        gf_draw_text(x + 12, ly + 2, "(dossier vide)", 14, 1, 0x8c959f, 0, 0, 0);
+}
+
+static int gfx_file_pick_click(int x, int y)
+{
+    int px, py, pw, ph;
+    gfx_file_pick_geom(&px, &py, &pw, &ph);
+    if (g_file_pick_fi < 0 || g_file_pick_fi >= g_fields_n) { g_file_pick_fi = -1; return 1; }
+    struct gf_field *f = &g_fields[g_file_pick_fi];
+    if (x < px || x >= px + pw || y < py || y >= py + ph) {
+        g_file_pick_fi = -1;
+        g_dirty = 1;
+        render_screen();
+        return 1;
+    }
+    int ly = py + 40;
+    if (y < ly) return 1;
+    int row = (y - ly) / 16;
+    int at_root = slen(g_file_pick_dir) <= 1;
+    if (!at_root) {
+        if (row == 0) {
+            char up[96];
+            int n = 0;
+            for (int k = 0; g_file_pick_dir[k] && n < 90; k++) up[n++] = g_file_pick_dir[k];
+            up[n] = '\0';
+            while (n > 1 && up[n - 1] == '/') up[--n] = '\0';
+            int p = n;
+            while (p > 0 && up[p - 1] != '/') p--;
+            if (p == 0) { up[0] = '/'; up[1] = '\0'; }
+            else { up[p - 1] = '\0'; }
+            gfx_file_pick_load(up);
+            g_dirty = 1;
+            render_screen();
+            return 1;
+        }
+        row--;
+    }
+    if (row < 0 || row >= g_file_pick_n) return 1;
+    char path[160];
+    int n = 0;
+    for (int k = 0; g_file_pick_dir[k] && n < 150; k++) path[n++] = g_file_pick_dir[k];
+    if (n > 0 && path[n - 1] != '/' && n < 150) path[n++] = '/';
+    for (int k = 0; g_file_pick_names[row][k] && n < 156; k++) path[n++] = g_file_pick_names[row][k];
+    path[n] = '\0';
+    if (g_file_pick_is_dir[row]) {
+        gfx_file_pick_load(path);
+    } else {
+        scopy(f->fname, sizeof f->fname, path);
+        gf_validate_field(g_file_pick_fi);
+        char lb[192];
+        int ln = gf_cat(lb, 0, "browser: file pick ", sizeof lb);
+        ln = gf_cat(lb, ln, path, sizeof lb);
+        lb[ln++] = '\n';
+        wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+        g_file_pick_fi = -1;
+    }
+    g_dirty = 1;
+    render_screen();
+    return 1;
+}
+
 static void gfx_draw_select(void)
 {
     if (g_select_fi < 0 || g_select_fi >= g_fields_n) return;
@@ -1540,6 +1724,7 @@ static int gfx_present(void)
         if (sp > maxs) sp = maxs;
         if (sp < 0) sp = 0;
     }
+    g_page_scroll = sp;
     gf_clip_set(0, GFX_BODY_Y, GFX_W, GFX_H);
     if (ui_newtab && !img_mode && !dl_open && !fav_page) {
         gfx_draw_newtab();
@@ -1579,6 +1764,16 @@ static int gfx_present(void)
     }
     if (!img_mode) gfx_draw_sidebar();
     if (g_select_fi >= 0) gfx_draw_select();
+    if (g_file_pick_fi >= 0) gfx_draw_file_picker();
+    if (g_form_error[0] && page_mode && !fav_page && !dl_open) {
+        /* Validation banner at the top of the page area. */
+        int tw = gf_text_w(g_form_error, slen(g_form_error), 1, 1);
+        int bw = tw + 20;
+        if (bw > GFX_W - 20) bw = GFX_W - 20;
+        int bx = (GFX_W - bw) / 2, by = GFX_BODY_Y + 4;
+        gf_rrect_fill(bx, by, bw, 20, 4, 0xcf222e);
+        gfx_text_clip(bx + 10, by + 4, g_form_error, 1, 0xffffff, bw - 20);
+    }
     if (ui_hover_url[0] && !menu_open && !popup_open && page_mode && !addr_edit) {
         char tip[72];
         int tn = 0;
@@ -1711,7 +1906,22 @@ static int gfx_hit_link(int x, int qy, char *out, int cap)
     for (int i = g_hits_n - 1; i >= 0; i--) {
         struct g_hit *h = &g_hits[i];
         if (h->link >= g_hrefs_n) continue;
-        if (x >= h->x && x < h->x + h->w && qy >= h->y && qy < h->y + h->h) {
+        int mx = x, my = qy;
+        if (h->clip && !g_clip_map(h->clip, x, qy, &mx, &my)) continue;
+        int hy = h->y;
+        if (h->sticky && h->sticky_top >= 0) {
+            int miny = g_page_scroll + h->sticky_top;
+            if (hy < miny) {
+                int dy = miny - hy;
+                if (h->sticky_bot > 0) {
+                    int maxdy = h->sticky_bot - (hy + h->h);
+                    if (dy > maxdy) dy = maxdy;
+                    if (dy < 0) dy = 0;
+                }
+                hy += dy;
+            }
+        }
+        if (mx >= h->x && mx < h->x + h->w && my >= hy && my < hy + h->h) {
             if (out && cap > 0) scopy(out, cap, g_hrefs[h->link]);
             return 1;
         }
@@ -1758,6 +1968,7 @@ static int gfx_select_option_at(int x, int y)
 static int gfx_click(int x, int y)
 {
     if (img_mode) return 0;
+    if (g_file_pick_fi >= 0) return gfx_file_pick_click(x, y);
     if (g_select_fi >= 0) {
         if (gfx_select_option_at(x, y)) return 1;
         g_select_fi = -1;
@@ -1807,15 +2018,21 @@ static int gfx_click(int x, int y)
         if (g_site_kind == 1) return 1;
     }
     int qy = py - g_body_shift;
-    /* Overflow:auto boxes scroll on their own. A click inside one maps to
-     * its scrolled content; a click on its inner scrollbar pages it. */
+    int psx = x, psy = qy;   /* screen-page point before box scroll */
+    /* Overflow boxes scroll on their own. The innermost box under the point
+     * maps it to its scrolled content; a click on a bar pages that box. */
+    int qx = x;
     int scroll_clip = 0;
     for (int sb = 0; sb < g_scrolls_n; sb++) {
         struct g_scroll_box *sc = &g_scrolls[sb];
-        if (x < sc->x || x >= sc->x + sc->w || qy < sc->y || qy >= sc->y + sc->h) continue;
-        if (x >= sc->x + sc->w - 8) {
+        int mx, my;
+        if (!g_clip_map(sb + 1, x, qy, &mx, &my)) continue;
+        int rx0, ry0, rx1, ry1, offx, offy;
+        g_clip_geometry(sb + 1, &rx0, &ry0, &rx1, &ry1, &offx, &offy);
+        int bx = sc->x - (offx - sc->sx), by = sc->y - (offy - sc->sy);
+        if (sc->bars_y && x >= bx + sc->w - 8 && x < bx + sc->w && qy >= by && qy < by + sc->h) {
             int maxsy = sc->content_h - sc->h;
-            int sy = sc->sy + (qy < sc->y + sc->h / 2 ? -sc->h / 2 : sc->h / 2);
+            int sy = sc->sy + (qy < by + sc->h / 2 ? -sc->h / 2 : sc->h / 2);
             if (sy < 0) sy = 0;
             if (sy > maxsy) sy = maxsy;
             sc->sy = sy;
@@ -1832,17 +2049,38 @@ static int gfx_click(int x, int y)
             render_screen();
             return 1;
         }
-        qy += sc->sy;
+        if (sc->bars_x && qy >= by + sc->h - 8 && qy < by + sc->h && x >= bx && x < bx + sc->w - (sc->bars_y ? 8 : 0)) {
+            int maxsx = sc->content_w - sc->w;
+            int sx = sc->sx + (x < bx + sc->w / 2 ? -sc->w / 2 : sc->w / 2);
+            if (sx < 0) sx = 0;
+            if (sx > maxsx) sx = maxsx;
+            sc->sx = sx;
+            g_scroll_sx[sb] = sx;
+            char wl[96];
+            unsigned wn = app(wl, 0, "browser: scrollbox ", sizeof wl);
+            wn = app_dec(wl, wn, (unsigned long)(sb + 1), sizeof wl);
+            wn = app(wl, wn, " hscroll=", sizeof wl);
+            wn = app_dec(wl, wn, (unsigned long)sx, sizeof wl);
+            wn = app(wl, wn, " max=", sizeof wl);
+            wn = app_dec(wl, wn, (unsigned long)maxsx, sizeof wl);
+            wl[wn++] = '\n';
+            wc_write(STDOUT_FILENO, wl, wn);
+            render_screen();
+            return 1;
+        }
+        qx = mx;
+        qy = my;
         scroll_clip = sb + 1;
         break;
     }
+    (void)psy;
     /* form fields / buttons */
     for (int i = 0; i < g_items_n; i++) {
         struct g_item *it = &g_items[i];
         if (it->type != GI_FIELD) continue;
         if (scroll_clip && it->clip != scroll_clip) continue;
         if (!scroll_clip && it->clip) continue;
-        if (x < it->x || x >= it->x + it->w || qy < it->y || qy >= it->y + it->h) continue;
+        if (qx < it->x || qx >= it->x + it->w || qy < it->y || qy >= it->y + it->h) continue;
         int fi = it->field;
         if (fi < 0 || fi >= g_fields_n) return 1;
         struct gf_field *f = &g_fields[fi];
@@ -1863,6 +2101,40 @@ static int gfx_click(int x, int y)
             render_screen();
             return 1;
         }
+        if (f->kind == GFK_SELECT && f->multi) {
+            field_focus = fi;
+            field_active = 1;
+            addr_edit = 0;
+            int ly = it->y + 4;
+            int row = (qy - ly) / 14;
+            if (qy >= ly && row >= 0 && row < f->opt_n) {
+                if (click_mods & 1) f->opt_sel ^= (uint16_t)(1u << row);
+                else if (click_mods & 2) {
+                    int a = f->selected, b = row;
+                    if (a > b) { int t = a; a = b; b = t; }
+                    f->opt_sel = 0;
+                    for (int k = a; k <= b && k < 16; k++) f->opt_sel |= (uint16_t)(1u << k);
+                } else {
+                    f->opt_sel = (uint16_t)(1u << row);
+                }
+                f->selected = (uint8_t)row;
+                gf_validate_field(fi);
+                char lb[96];
+                int ln = 0;
+                const char *pre = "browser: select multi ";
+                while (*pre && ln < 90) lb[ln++] = *pre++;
+                for (int k = 0; f->name[k] && ln < 90; k++) lb[ln++] = f->name[k];
+                lb[ln++] = ' ';
+                int cnt = 0;
+                for (int k = 0; k < f->opt_n && k < 16; k++) if ((f->opt_sel >> k) & 1) cnt++;
+                lb[ln++] = (char)('0' + (cnt % 10));
+                lb[ln++] = '\n';
+                wc_write(STDOUT_FILENO, lb, (unsigned)ln);
+            }
+            g_dirty = 1;
+            render_screen();
+            return 1;
+        }
         if (f->kind == GFK_SELECT) {
             field_focus = fi;
             field_active = 1;
@@ -1871,6 +2143,16 @@ static int gfx_click(int x, int y)
             g_select_x = GFX_PAGE_X + it->x;
             g_select_y = oy + it->y;
             g_select_w = it->w;
+            g_dirty = 1;
+            render_screen();
+            return 1;
+        }
+        if (f->kind == GFK_FILE) {
+            field_focus = fi;
+            field_active = 1;
+            addr_edit = 0;
+            g_file_pick_fi = fi;
+            gfx_file_pick_load(g_file_pick_dir[0] ? g_file_pick_dir : "/");
             g_dirty = 1;
             render_screen();
             return 1;
@@ -1898,7 +2180,7 @@ static int gfx_click(int x, int y)
     /* links (topmost first) */
     {
         char u[BR_URL_MAX];
-        if (gfx_hit_link(x, qy, u, sizeof u)) {
+        if (gfx_hit_link(psx, psy, u, sizeof u)) {
             int nav = (starts(u, "http://") || starts(u, "https://") || starts(u, "ytq:") ||
                        starts(u, "ytsearch:") || starts(u, "about:"));
             int ulen = slen(u);

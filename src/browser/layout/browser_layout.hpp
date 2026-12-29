@@ -64,7 +64,7 @@ public:
     BlockBox block_box(int x, int y, int avail_w, int page_w, int width_px,
                        int width_pct, int align, int ml_auto, int mr_auto,
                        int box_sizing, const BoxModel &m,
-                       int width_cpx = 0) const;
+                       int width_cpx = 0, int allow_wide = 0) const;
 
     /* Evaluate a length expression: calc() with + - between px/% terms and
      * * or / by a plain number, or a single plain length. Unsupported forms

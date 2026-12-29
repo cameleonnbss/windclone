@@ -27,13 +27,12 @@
  * 8 192-node DOM instead of a 512-byte union inside every node. */
 #define JS_STR_MAX       (1152u * 1024u)
 #define JS_SCRIPT_MAX    64
-/* 7 Mio for one script (netbuf holds a fetched script); the async/await
- * transform buffer is 2 MiB (above that the raw source is compiled), and
- * module sources keep their own 2 MiB buffer. The browser stays under the
- * 64 MiB per-process limit of the kernel. */
-#define JS_SCRIPT_LIMIT  (7u * 1024u * 1024u)
-#define JS_XFORM_LIMIT   (2048u * 1024u)
-#define JS_MODULE_LIMIT  (2u * 1024u * 1024u)
+/* 1.5 MiB for one script (netbuf holds a fetched script); the async/await
+ * transform and module buffers are 1 MiB each, above which the raw source
+ * is compiled. The browser must fit the RAM left by the 0.1.736+ kernel. */
+#define JS_SCRIPT_LIMIT  (1536u * 1024u)
+#define JS_XFORM_LIMIT   (1024u * 1024u)
+#define JS_MODULE_LIMIT  (1024u * 1024u)
 #define JS_TOTAL_BUDGET  (32u * 1024u * 1024u)
 #define JS_NET_MAX       (JS_SCRIPT_LIMIT + 16u)
 #define JS_XFORM_MAX     (JS_XFORM_LIMIT + 64u)

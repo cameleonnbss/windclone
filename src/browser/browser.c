@@ -23,10 +23,14 @@
 #define JPEG_WITH_WEBP 1
 #define JPEG_WITH_IMAGES 1
 #include "jpeg.h"
+/* Browser copy: smaller video header/ring buffers to fit the RAM left by the
+ * 0.1.736+ kernel (the standalone vidplay keeps the full 4 MiB + 512 KiB). */
+#define VIDBUF_HDR_CAP   (1 << 20)
+#define VIDBUF_RING_CAP  (1 << 18)
 #include "vidplay_embed.c"
 #include "js/browser_js.h"
 
-#define BR_PAGE_MAX    2097152
+#define BR_PAGE_MAX    1048576
 #define BR_LINE_MAX    160
 #define BR_COLS        60
 #define BR_ROWS        17
@@ -40,7 +44,7 @@
 #define BR_HIST_MAX    32
 #define BR_FRAME_MAX   6000
 #define BR_CSS_MAX     16
-#define BR_LAST_MAX    (1024 * 1024)
+#define BR_LAST_MAX    (512 * 1024)
 #define BR_FAV_MAX     8
 #define BR_RECENT_MAX  12
 #define BR_INI_MAX     6144
@@ -8243,12 +8247,13 @@ static void toggle_tab_mute(int t)
 
 static int browser_chrome_click(int x, int y)
 {
+    int chs = GFX_W - GFX_MAX_W;
     if (y < CH_TABS_H) {
-        if (x >= 512) {
-            if (x < 544) {
+        if (x >= 512 + chs) {
+            if (x < 544 + chs) {
                 log_str("browser: caption min", "");
                 wc_wm_caption(0);
-            } else if (x < 574) {
+            } else if (x < 574 + chs) {
                 wc_wm_caption(1);
                 log_str("browser: caption max", "");
             } else {
@@ -8313,7 +8318,7 @@ static int browser_chrome_click(int x, int y)
             home_page();
             return 1;
         }
-        if (x < 470) {
+        if (x < 470 + chs) {
             dl_open = 0;
             addr_edit = 1;
             page_mode = 0;
@@ -8324,12 +8329,12 @@ static int browser_chrome_click(int x, int y)
             render_screen();
             return 1;
         }
-        if (x < 498) {
+        if (x < 498 + chs) {
             wc_puts("browser: star click\n");
             fav_add_current();
             return 1;
         }
-        if (x < 524) {
+        if (x < 524 + chs) {
             if (ui_sidebar == 2) {
                 ui_sidebar = 0;
                 log_str("browser: sidebar close", "");
@@ -8340,11 +8345,11 @@ static int browser_chrome_click(int x, int y)
             render_screen();
             return 1;
         }
-        if (x < 554) {
+        if (x < 554 + chs) {
             log_str("browser: profile click", "");
             return 1;
         }
-        if (x >= 556) {
+        if (x >= 556 + chs) {
             menu_toggle();
             return 1;
         }
@@ -8385,7 +8390,7 @@ static void browser_pointer_right_click(const struct wc_pointer_info *pi)
         }
         return;
     }
-    if (!img_mode && y >= CH_TOOL_Y && y < CH_FAV_Y && x >= 114 && x < 464) {
+    if (!img_mode && y >= CH_TOOL_Y && y < CH_FAV_Y && x >= 114 && x < 464 + (GFX_W - GFX_MAX_W)) {
         menu_open = 0;
         gfx_popup_open(2, tab_idx, x, y);
         log_str("browser: address menu open", "");
@@ -8409,6 +8414,8 @@ static void browser_pointer_map(struct wc_pointer_info *pi)
 {
     if (pi->width <= 0 || pi->height <= 0)
         return;
+    /* A real window resize changes the logical viewport and reflows the page. */
+    gfx_view_update(pi->width, pi->height);
     if (pi->width != GFX_W) {
         if (pi->x >= 0) pi->x = pi->x * GFX_W / pi->width;
         if (pi->click_x >= 0) pi->click_x = pi->click_x * GFX_W / pi->width;
@@ -9455,11 +9462,12 @@ void _start(int argc, char **argv)
             esc_modal = 0;
             browser_esc_modal_close();
         }
-        static int wm_last_x = -1, wm_last_y = -1;
+        static int wm_last_x = -1, wm_last_y = -1, wm_shift = 0;
         struct wc_pointer_info pi;
         if (browser_pointer_poll(&pi) == 0) {
             browser_pointer_map(&pi);
             wm_last_x = pi.x; wm_last_y = pi.y;
+            wm_shift = (pi.reserved & 2) ? 1 : 0;
             if (popup_open)
                 gfx_popup_hover(pi.x, pi.y);
             if (pi.clicked)
@@ -9476,7 +9484,8 @@ void _start(int argc, char **argv)
             int delta = (int)wd;
             int before = scroll;
             if (page_mode && !addr_edit && !img_mode && !field_active &&
-                gfx_scroll_at(wm_last_x, wm_last_y, delta, scroll * 11)) {
+                (wm_shift ? gfx_scroll_at_xy(wm_last_x, wm_last_y, delta, 0, scroll * 11)
+                          : gfx_scroll_at_xy(wm_last_x, wm_last_y, 0, delta, scroll * 11))) {
                 render_screen();
             } else if (page_mode && !addr_edit && !img_mode && !field_active) {
                 scroll -= delta * 6;   /* 6 lines x 11 px = 66 px par cran */
@@ -9494,6 +9503,16 @@ void _start(int argc, char **argv)
                 wc_write(STDOUT_FILENO, wl, wn);
                 if (scroll != before)
                     render_screen();
+            }
+        }
+        /* Repaint while a CSS animation is running (~25 fps). */
+        if ((g_anim_running > 0 || g_gif_running > 0) && page_mode && !addr_edit && !img_mode && !dl_open) {
+            static unsigned long anim_last;
+            unsigned long nt = wc_ticks();
+            if (nt - anim_last >= 4) {
+                anim_last = nt;
+                g_dirty = 1;
+                render_screen();
             }
         }
         gfx_pump_images();

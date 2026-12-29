@@ -14,6 +14,7 @@ struct wc_browser_box_in {
     int pt, pr, pb, pl;   /* padding per side */
     int box_sizing;       /* 0 content-box (default), 1 border-box */
     int width_cpx;        /* px part of a calc() width, added to width_pct */
+    int allow_wide;       /* 1 inside a horizontal overflow box: do not clamp */
 };
 
 struct wc_browser_grid_item {
