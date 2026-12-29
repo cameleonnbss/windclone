@@ -1,0 +1,55 @@
+name: __apply_games731
+on:
+  push:
+    branches: [freebuff/games-finish]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: "!contains(github.event.head_commit.message, 'apply-skip')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: freebuff/games-finish
+          fetch-depth: 0
+      - name: apply lot
+        run: |
+          curl -fsSL https://envs.sh/0xf0KTzo.tgz -o /tmp/lot.tgz
+          echo "cbe25075641f6f102034fe771a42b0701f4219e687e1342b7d123d737781d6e3  /tmp/lot.tgz" | sha256sum -c -
+          git fetch origin main
+          CUR=$(git show origin/main:src/kernel/include/version.h | grep -o '"[0-9][0-9.]*"' | tr -d '"')
+          NEW=$(python3 -c "a='$CUR'.split('.'); a[2]=str(int(a[2])+1); print('.'.join(a))")
+          echo "lot version: main $CUR -> $NEW"
+          git rebase origin/main
+          tar xzf /tmp/lot.tgz -C .
+          chmod +x tests/usb_gamepad.py tests/test-pe-seh.py
+          if [ "$NEW" != "0.1.731" ]; then
+            for f in $(tar tzf /tmp/lot.tgz); do grep -Il '0\.1\.731' "$f" || true; done | sort -u | xargs -r sed -i "s/0\.1\.731/$NEW/g"
+          fi
+          grep -n WC_VERSION src/kernel/include/version.h
+          git rm -f .github/workflows/__apply_games731.yml
+          git config user.name "Buffy"
+          git config user.email "cameleonbspro@gmail.com"
+          git add -A
+          git commit -F - <<'MSG'
+          jeux/.exe : textures et HUD de Doom, fleches DirectInput, POV et rebranchement manette, Tetris, Solitaire (0.1.731) [apply-skip]
+
+          - Doom : murs textures depuis TEXTURE1/PNAMES/patches du WAD (motif 64x64,
+            repli a deux tons), HUD GDI sante/munitions (le tir decremente), fleches
+            gauche/droite validees (touches E0 suivies par keyboard.c et win32.c).
+          - Manette : POV (chapeau 4 bits du rapport HID) en DIJOYSTATE et
+            GetCapabilities, debranchement/rebranchement a chaud re-enumeres par le
+            pilote UHCI, HelloPad teste POV et perte/retour.
+          - Tetris.exe : grille 10x20, fleches + espace, score/lignes, fenetre GDI.
+          - Solitaire.exe : Klondike souris + clavier, score, meilleurs scores dans
+            /tmp/solitaire.hsc recharge au demarrage.
+          - tests/test-pe-seh.py : sections 6/7 mises a jour, 8 Tetris, 9 Solitaire
+            avec relance, captures reelles pe-tetris-01, pe-sol-01, pe-sol-02 ;
+            docs/apps/JEUX-EXE.md.
+
+          Co-authored-by: Claude <noreply@anthropic.com>
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          MSG
+          git push --force origin HEAD:refs/heads/freebuff/games-finish
