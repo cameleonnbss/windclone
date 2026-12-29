@@ -18,10 +18,10 @@
  * content is copied to stdout and less exits 0: a pager with no keyboard
  * channel cannot be interactive.
  *
- * Limits: files up to 512 KiB, 131072 lines, display width from COLUMNS
+ * Limits: files up to 4 MiB, 262144 lines, display width from COLUMNS
  * (default 62), height from LINES (default 17); lines longer than the screen
- * wrap by default or are chopped with -S.  A regex is matched against the
- * first 4095 bytes of a line.
+ * wrap by default or are chopped with -S.  A regex matches the whole line
+ * (no byte cap), so a pattern can match at any column of a long line.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -29,19 +29,18 @@
 #include "tui.h"
 #include "uregex.h"
 
-#define LESS_BUF_MAX    (512 * 1024)
-#define LESS_MAX_LINES  131072
+#define LESS_BUF_MAX    (4 * 1024 * 1024)
+#define LESS_MAX_LINES  262144
 #define LESS_MAX_FILES  16
 #define LESS_OUT_MAX    16384
 #define LESS_STATUS_MAX 256
-#define LESS_SEARCH_LINE 4096
 
 struct less_line {
     int off;
     int len;
 };
 
-static char lbuf[LESS_BUF_MAX];
+static char lbuf[LESS_BUF_MAX + 1];
 static int llen;
 static struct less_line llines[LESS_MAX_LINES];
 static int nlines;
@@ -404,16 +403,16 @@ static void render(void)
  * matches basic regexes, so the ERE is converted once by the caller. */
 static int line_matches_bre(int li, const char *bre, int ci)
 {
-    int len = llines[li].len;
-    if (len > LESS_SEARCH_LINE - 1)
-        len = LESS_SEARCH_LINE - 1;
-    char lb[LESS_SEARCH_LINE];
-    const char *src = lbuf + llines[li].off;
-    for (int i = 0; i < len; i++)
-        lb[i] = src[i];
-    lb[len] = '\0';
+    int off = llines[li].off;
+    int end = off + llines[li].len;
+    /* Temporarily NUL-terminate the line in place (lbuf has a spare byte):
+     * the regex engine still sees the whole line, beyond 4095 bytes. */
+    char saved = lbuf[end];
+    lbuf[end] = '\0';
     int ms = 0, me = 0;
-    return ur_bre_search(lb, bre, ci, 0, &ms, &me);
+    int ok = ur_bre_search(lbuf + off, bre, ci, 0, &ms, &me);
+    lbuf[end] = saved;
+    return ok;
 }
 
 static int search_from(int start, const char *pat, int dir)
@@ -644,7 +643,7 @@ void _start(int argc, char **argv)
         wc_exit(1);
     }
     if (ftruncated)
-        copy_lmsg("file truncated at 512 KiB");
+        copy_lmsg("file truncated at 4 MiB");
 
     for (;;) {
         render();

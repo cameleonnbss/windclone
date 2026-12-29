@@ -921,3 +921,9 @@ Aucun code tiers nouveau. `src/user/vi.c` (options `:set number` et
 `ignorecase`, redo `Ctrl-R`, macros `q`/`@`, mode visuel par blocs `Ctrl-V`)
 et les cas ajoutes a `tests/host/text_tests.sh` sont ecrits pour ce depot
 (MIT).
+
+## Base Unix : less sans limite de regex et gros fichiers (0.1.738)
+
+Aucun code tiers nouveau. `src/user/less.c` (regex sur la ligne entiere,
+tampon de fichier porte a 4 Mio, 262144 lignes) et les cas ajoutes a
+`tests/host/text_tests.sh` sont ecrits pour ce depot (MIT).

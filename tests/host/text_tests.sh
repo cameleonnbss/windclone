@@ -433,6 +433,32 @@ printf '/^zzz[0-9]+$\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lre" > "$TMP/o" 
 last=$(lastfn)
 check_has less_re_nomatch "$last" "Pattern not found"
 
+# ---- less 0.1.738: full-line regex and files larger than 2 MiB ----
+"$AWK" 'BEGIN{for(i=0;i<6000;i++)printf "a"; printf "TAIL\n"}' > "$TMP/llong"
+printf '/TAIL$\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/llong" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_long_line "$last" "1/1"
+check_lacks less_re_long_line_miss "$last" "Pattern not found"
+
+"$AWK" 'BEGIN{for(i=0;i<9000;i++)printf "b"; printf "DEEP\nsecond\n"}' > "$TMP/llong2"
+printf '/DEEP\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/llong2" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_re_long_line_9000 "$last" "1/2"
+
+"$AWK" 'BEGIN{for(i=1;i<=70000;i++){if(i==70000)printf "ENDMARK\n"; else printf "line %05d padding padding padding padding\n", i}}' > "$TMP/lbig"
+sz=$(wc -c < "$TMP/lbig")
+if [ "$sz" -gt 2097152 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL less_big_file_size: $sz"; fi
+printf '/ENDMARK$\nq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lbig" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_big_file_search "$last" "ENDMARK"
+check_has less_big_file_status "$last" "/70000"
+check_lacks less_big_file_not_truncated "$last" "truncated"
+
+printf 'Gq' | env COLUMNS=30 LINES=6 "$LESS" "$TMP/lbig" > "$TMP/o" 2>"$TMP/err"
+last=$(lastfn)
+check_has less_big_file_end "$last" "ENDMARK"
+check_has less_big_file_end_status "$last" "/70000"
+
 # ---- vi ----
 vi_run() { # file keys ; sets vi_st and vi_out, keys accept \033 octal
     printf '%b' "$2" | env TUI_PLAIN=1 COLUMNS=40 LINES=8 "$VI" "$1" > "$TMP/vo" 2>"$TMP/err"

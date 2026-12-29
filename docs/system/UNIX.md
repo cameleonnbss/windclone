@@ -475,9 +475,9 @@ New Unix tools added by the Unix base:
   content to stdout and exits 0; that keeps pipelines and scripts working.
   Search uses POSIX extended regular expressions through the shared engine
   (`^`, `$`, `.`, `*`, `+`, `?`, `[...]`, `(...)`, `|`, `{m,n}`), case-folded
-  with `-I` or smart-case with `-i`. Limits: 512 KiB per file, 131072 lines,
-  a regex sees the first 4095 bytes of a line, files are read whole into a
-  static buffer.
+  with `-I` or smart-case with `-i`. Since 0.1.738 a regex matches the whole
+  line (no 4095-byte cap) and a file can be up to 4 MiB (262144 lines); files
+  are read whole into a static buffer.
 - `vi [FILE]` (0.1.725, extended 0.1.734, 0.1.737) is a modal editor. Command mode:
   `h j k l` and arrows, `0 ^ $` Home/End, `w b`, `g`/`G`, PageUp/PageDown,
   `i a I A o O`, `x X D C r<char>`, `dd`, `yy`, `p`, `P`, `u`, `/` and `?`
@@ -581,14 +581,15 @@ New Unix tools added by the Unix base:
   `/bin/awk` sources are compiled a second time for the host with `-DWC_HOST`
   against the POSIX syscall shim `tests/host/wc_host.c`; `tests/host/text_tests.sh`
   (run by `make test-cxx` via `build/sed_host_bin`, `build/grep_host_bin`,
-  `build/awk_host_bin`) runs 229 checks covering sed substitution/global/
+  `build/awk_host_bin`) runs 238 checks covering sed substitution/global/
   backrefs/`-n`/`p`/`d`/ranges/`-E`/`-i`/`-i.bak`/nth match/long lines/`= l Q z F`/empty `//`, grep `-i -v -n -c -l -E -F -r -r -l`
   with alternation and anchors, awk fields/`-F`/multi-char `FS`/functions/power/BEGIN-END/patterns/ranges/
   `-v`/printf/sub/gsub, and since 0.1.668 the locale cases under
   `LC_ALL=fr_FR.UTF-8`, plus since 0.1.724 the scripted `less`/`vi` screens
   (`-N`, `-S`, paging, search, and for vi insert/edit/save, `:q!`, read-only
   save, regex search, visual mode, registers, undo levels, `:e`, `:%s`,
-  `:set`, redo, macros and block visual mode).
+  `:set`, redo, macros and block visual mode, full-line regex on a
+  9000-byte line, a 3 MiB file with 70000 lines).
   `LC_ALL=fr_FR.UTF-8`/`en_US.UTF-8`/`C` (classes, ranges, `-i`, `-w`, `-F`,
   `-o`, `y///`, `FS`, `split`, `match`, collation, `for-in`, NBSP) compared
   with the unchanged byte mode. `rootfs/tmp/texttest.sh` runs 24 checks inside the ISO
