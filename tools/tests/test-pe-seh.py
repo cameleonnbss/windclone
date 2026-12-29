@@ -612,12 +612,33 @@ def run_second_boot(iso, disk):
             mon.qmp.key_event("w", False)
             time.sleep(0.12)
 
-        for _round in range(2):
+        for _round in range(6):
             if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
                 break
             for wx, wy in ((656, 592), (656, 908), (608, 992)):
                 if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
                     break
+                # Imps of the room can close in and stand against the player
+                # (d <= 30, movement blocked): shoot the close one first.
+                im = doom_imp(pmark)
+                if im is not None and im[2] <= 44:
+                    for _k in range(3):
+                        if re.search(r"pe-doom: pickup clip", log_text()[pmark:]):
+                            break
+                        im = doom_imp(pmark)
+                        if im is None or im[2] > 200:
+                            break
+                        doom_aim_at_imp()
+                        ks = len(log_text())
+                        mon.qmp.button("left", True)
+                        s10 += 1
+                        require(r"pe-doom: fire ammo=%d\b" % (50 - s10), start=ks,
+                                timeout=10.0,
+                                what="shot %d fired at an imp in the clip room "
+                                "(ammo %d -> %d)" % (s10, 51 - s10, 50 - s10))
+                        time.sleep(0.12)
+                        mon.qmp.button("left", False)
+                        time.sleep(0.2)
                 doom_sprint_to(wx, wy)
         require(r"pe-doom: door fully open tag=0", start=ostart, timeout=10.0,
                 what="door finished opening behind the player")
