@@ -1616,10 +1616,10 @@ def main():
                              "opened door (pos %s)" % (doom_pos(),))
         print("  ok  player walked under the opened door (pos x=%d y=%d)"
               % doom_pos()[:2])
-        # Straight back under the door to the corridor side (the chasing imp is
-        # dead, the door closes behind the player): the north room imps reach
-        # the doorway in about 5 s, too late when the player waits south.
-        doom_walk_to(832, 470, what="back under the door to the corridor")
+        # Straight back under the door and down the corridor, far from the
+        # doorway: the north room imps reach the doorway in about 5 s, and the
+        # door closes behind the player once out of the doorway.
+        doom_walk_to(832, 300, what="back down the corridor under the door")
         # Close after the hold delay (~4 s + 0.8 s): the door closes again once
         # the player is out of the doorway.
         require(r"pe-doom: door closing tag=0", start=dstart, timeout=20.0,
