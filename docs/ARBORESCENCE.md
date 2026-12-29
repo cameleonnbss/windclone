@@ -26,10 +26,11 @@ windclone/
 │   ├── user/                 programmes de l'espace utilisateur (/bin, bibliothèques)
 │   ├── modules/              sources des modules noyau chargeables (.wcm)
 │   └── rust/                 composant Rust freestanding utilisateur (rusthello)
-├── resources/                ressources libres tierces (polices, icônes, Freedoom, WinCraft)
+├── resources/                ressources libres tierces (polices, icônes, Freedoom, WinCraft),
+│                             chacune avec sa licence et l'index resources/README.md
 ├── rootfs/                   contenu initial du système de fichiers en RAM
 ├── tools/                    outillage, rangé par usage (voir ci-dessous)
-├── tests/                    tests hôtes et scénarios de bout en bout
+├── tests/                    sources et fixtures des tests (cxx, host, pe, python, screenshots)
 ├── docs/                     documentation, rangée par sujet (voir ci-dessous)
 ├── vendor/                   dépendances tierces vendorées (doom, duktape, micropython, libcss, miniz, WebP)
 ├── lib/                      bibliothèque standard Python embarquée (/lib/python) et outils JavaScript (/lib/js)
@@ -42,6 +43,9 @@ windclone/
 versionnés. `rootfs/` reste l'image de départ du système en RAM ; les
 ressources tierces qui ne sont pas des fichiers du système vivent dans
 `resources/` et sont injectées dans l'initrd par `tools/build/mkinitrd.sh`.
+Chaque dossier de `resources/` porte son fichier de licence ou de notice ;
+l'index `resources/README.md` donne la correspondance, et `docs/CREDITS.md` /
+`CONTRIBUTORS.md` citent les auteurs.
 
 ## Noyau : `src/kernel/`
 
@@ -109,7 +113,7 @@ scripts de test.
 | `tools/build/` | Construction et paquets : `build-iso.sh`, `build-usb.sh`, `build-rust.sh`, `fetch-limine.sh/.ps1`, `mkinitrd.sh`, `mkiso-variant.sh`, `mkupdate.py`. |
 | `tools/ci/` | Vérifications utilisées par la CI : `boot-check.py` (BIOS/UEFI), `check-icons.py`, `kernel-perf.py`, `verify-iso.sh`. |
 | `tools/qemu/` | Pilotage QEMU : `qemu-desktop.py` (scénarios et captures), `qmp-type.py`. |
-| `tools/tests/` | Tests et pilotes de scénarios : `local-test.sh`, `https-test.sh`, `apps*-test.py`, `cmd-test.py`, `disk-test.py`, `doom-test.py`, `games-test.py`, `freeware-test.py`, `snake-test.py`, `wincraft*-test.py`, `settings-persist.py`, `statfs-e2e.py`, `users-e2e.py`, `login-test.py`, `update-test.py`, `test-python.py`, `wm-audit-test.py`, `wc-fsck.py`, `edge-*.py`, `pkgmgr-e2e.py`, `shell-e2e.py`, `texttools-e2e.py`, tests hôtes `aac_host_test.c` et `h264_host_test.c`. |
+| `tools/tests/` | Tous les scripts et pilotes de scénarios : `local-test.sh`, `https-test.sh`, `apps*-test.py`, `cmd-test.py`, `disk-test.py`, `doom-test.py`, `games-test.py`, `freeware-test.py`, `snake-test.py`, `wincraft*-test.py`, `settings-persist.py`, `statfs-e2e.py`, `users-e2e.py`, `login-test.py`, `update-test.py`, `test-python.py`, `wm-audit-test.py`, `wc-fsck.py`, `edge-*.py`, `pkgmgr-e2e.py`, `shell-e2e.py`, `texttools-e2e.py`, les scénarios de bout en bout `*-e2e.sh`/`*_e2e.py` (installation, mise à jour, disques, USB, fsck, auto-installation, upgrade), le harnais `_wc_harness.py`, `test-pe.py`, `test-pe-seh.py`, `usb_gamepad.py`, et les tests hôtes `aac_host_test.c` et `h264_host_test.c`. |
 | `tools/assets/` | Génération d'actifs : `mkfont.py`, `mkmonofont.py`, `mkgfxfont.py`, `mkwcfont.py`, `mkfreeicons.py`, `mkicons.py`, `mkwallpaper.py`, `mkwctex.py`, `mkwchires.py`, `genh264.py`, `genmedia.py`, `vidframes.py`, `make-sample-*.py`, `make-win32-dll.py`, `mkbearssl_roots.py`. |
 | `tools/shots/` | Campagnes de captures d'écran (`apps-look-shots.py`, `lot*-shots.py`, `wincraft-shot.py`, `wc-ppm2png.py`). |
 | `tools/net/` | Serveurs de test réseau : `wcweb.py`, `tls-server.py` et certificats `tls/`. |
@@ -146,7 +150,7 @@ scripts de test.
 | `tests/pe/` | Tests des programmes PE/Win32. |
 | `tests/python/` | Tests de l'interpréteur Python embarqué (dans l'initrd). |
 | `tests/screenshots/` | Captures de référence des tests de captures. |
-| `tests/*.py`, `tests/*.sh` | Scénarios de bout en bout : installation, mise à jour, disques, USB, fsck, auto-installation (`_install_flow.py`, `_wc_harness.py`, `*_e2e.py`). |
+| `tools/tests/*-e2e.sh`, `tools/tests/*_e2e.py` | Scénarios de bout en bout : installation, mise à jour, disques, USB, fsck, auto-installation (`_install_flow.py`, `_wc_harness.py`, `*_e2e.py`). |
 | `.github/workflows/build.yml` | CI principale : construction, tests C++, scénarios QEMU, captures, ISO. |
 | `.github/workflows/distro.yml` | CI de l'image installée et des scénarios de distribution. |
 | `.github/workflows/release.yml` | Publication des versions et des fichiers associés. |
