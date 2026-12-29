@@ -1419,6 +1419,8 @@ void gfx_local_backdrop(int x, int y, int w, int h, int offx, int offy,
         uint32_t *nl = (uint32_t *)kmalloc((size_t)need * 4);
         if (nl == NULL)
             return;
+        if (low != NULL)
+            kfree(low);          /* growing the cache must not leak the old one */
         low = nl;
         low_cap = need;
     }
@@ -1481,6 +1483,10 @@ int gfx_alloc_backbuffer(void)
         return -1;
 
     uint64_t bytes = (uint64_t)stride_px * (uint64_t)height * 4;
+    if (stride_px <= 0 || height <= 0 || bytes == 0 || bytes > (32ULL << 20)) {
+        serial_write("gfx: back buffer size rejected, direct framebuffer\n");
+        return -1;
+    }
     bb = (uint32_t *)kmalloc((size_t)bytes);
     if (bb == NULL) {
         serial_write("gfx: back buffer alloc failed, direct framebuffer\n");
@@ -1501,6 +1507,11 @@ int gfx_alloc_backbuffer(void)
 uint32_t *gfx_alloc_surface(int w, int h)
 {
     if (fb == NULL || w <= 0 || h <= 0)
+        return NULL;
+    /* Refuse absurd dimensions before multiplying: w*h*4 in size_t must not
+     * wrap into a small allocation that the caller then paints past the end.
+     * 16384 x 16384 pixels is already 1 GiB, well above the 64 MiB heap. */
+    if (w > 16384 || h > 16384)
         return NULL;
     return (uint32_t *)kmalloc((size_t)w * (size_t)h * 4);
 }

@@ -1720,6 +1720,12 @@ static void wall_blur_build(int W, int H)
     if (wall == NULL || W <= 0 || H <= 0)
         return;
     if (wall_blur == NULL || wall_blur_w != W || wall_blur_h != H) {
+        if (wall_blur != NULL) {
+            kfree(wall_blur);
+            wall_blur = NULL;
+            wall_blur_w = 0;
+            wall_blur_h = 0;
+        }
         wall_blur = gfx_alloc_surface(W, H);
         if (wall_blur == NULL)
             return;
