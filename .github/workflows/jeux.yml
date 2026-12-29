@@ -1,0 +1,48 @@
+name: jeux
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Jeux/.exe : scenario QEMU complet (Doom, Tetris, Solitaire, image FAT16
+  # jointe en D:, SB16, second demarrage sur la meme image) avec les captures
+  # reelles et les journaux archives en artefact.
+  jeux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential nasm rustc xorriso qemu-system-x86 ovmf dosfstools mtools python3-pil \
+            gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64
+
+      - name: Fetch Limine boot files
+        run: |
+          chmod +x tools/*/*.sh
+          ./tools/build/fetch-limine.sh
+
+      - name: Build kernel + ISO
+        run: make -j"$(nproc)" windclone.iso
+
+      - name: Jeux/.exe scenario (Doom, Tetris, Solitaire, FAT16 disk, SB16, reboot)
+        timeout-minutes: 30
+        run: |
+          set -o pipefail
+          rm -f /tmp/wc-pe-seh-disk.img
+          python3 -u tests/test-pe-seh.py windclone.iso 2>&1 | tee /tmp/pe-seh.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jeux-captures
+          path: |
+            captures/pe-*.png
+            /tmp/pe-seh.log
+            /tmp/wc-pe-seh*.log
+          if-no-files-found: ignore
