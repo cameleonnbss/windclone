@@ -15358,6 +15358,83 @@ def run_texttools_scenario(iso, shot=None):
     print("    ok: texttools -> sh /tmp/texttest.sh (ALL OK)")
 
 
+def run_textkeys_scenario(iso, shot=None):
+    """Real-keyboard vi/less test in the desktop terminal (0.1.739).
+
+    Types directly into the terminal window of the running desktop with the
+    emulated 8042 keyboard: no script and no pipe feeds the editor or pager.
+    Creates /tmp/keyv with echo, runs vi, enables line numbers and ignorecase,
+    searches, appends text, saves, checks the file with cat, then runs less,
+    searches and quits. Each step waits for the frame or the shell exit marker
+    in the serial log, so a lost key fails the run. The optional shot captures
+    the vi window and the less window (shot + "-less.png")."""
+    disk = _fresh_disk("textkeys")
+    log, monp, qmpp = ("/tmp/wc-textkeys.log", "/tmp/wc-textkeys-mon",
+                       "/tmp/wc-textkeys-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.3)
+        mark = len(read_log())
+        mon.type_text("touch /tmp/keyv\n")
+        mark, _ = wait_serial_after(mark, r"shell: touch exited with 0", 20)
+        mark = len(read_log())
+        mon.type_text("echo alpha beta > /tmp/keyv\n")
+        time.sleep(0.5)
+        mon.type_text("echo GAMMA delta >> /tmp/keyv\n")
+        time.sleep(0.5)
+        mon.type_text("echo gamma omega >> /tmp/keyv\n")
+        time.sleep(0.7)
+        mark = len(read_log())
+        mon.type_text("cat /tmp/keyv\n")
+        mark, _ = wait_serial_after(mark, r"GAMMA delta", 20)
+
+        mark = len(read_log())
+        mon.type_text("vi /tmp/keyv\n")
+        mark, _ = wait_serial_after(mark, r"shell: running 'vi' from the prompt", 30)
+        mark, _ = wait_serial_after(mark, r"keyv  line 1/3", 30)
+        mon.type_text(":set number\n")
+        mark, _ = wait_serial_after(mark, r"1 .{0,20}lpha beta", 20)
+        mon.type_text(":set ic\n")
+        time.sleep(0.4)
+        mark = len(read_log())
+        mon.type_text("/gamma\n")
+        mark, _ = wait_serial_after(mark, r"line 2/3", 20)
+        mark = len(read_log())
+        mon.type_text("A!")
+        mon.key("esc")
+        mark, _ = wait_serial_after(mark, r"GAMMA delt.{0,10}!", 20)
+        time.sleep(0.4)
+        if shot:
+            _shot_png(mon, shot)
+        mark = len(read_log())
+        mon.type_text(":wq\n")
+        mark, _ = wait_serial_after(mark, r"shell: vi exited with 0", 30)
+
+        mark = len(read_log())
+        mon.type_text("cat /tmp/keyv\n")
+        mark, _ = wait_serial_after(mark, r"GAMMA delta!", 20)
+
+        mark = len(read_log())
+        mon.type_text("less /tmp/keyv\n")
+        mark, _ = wait_serial_after(mark, r"shell: running 'less' from the prompt", 30)
+        mark, _ = wait_serial_after(mark, r"lpha beta", 30)
+        mon.type_text("/gamma\n")
+        mark, _ = wait_serial_after(mark, r"3/3", 20)
+        time.sleep(0.8)
+        if shot:
+            _shot_png(mon, shot[:-4] + "-less.png" if shot.endswith(".png") else shot + "-less.png")
+        mark = len(read_log())
+        mon.type_text("q")
+        mark, _ = wait_serial_after(mark, r"shell: less exited with 0", 30)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: textkeys -> vi and less typed keys in the desktop window")
+
+
 def run_coreutils_scenario(iso, shot=None):
     """coreutils self-test (0.1.596): types `sh /tmp/coreutilstest.sh`."""
     disk = _fresh_disk("coreutils")
@@ -31883,6 +31960,9 @@ def main():
     if sc == "texttools":
         run_texttools_scenario(iso, shot)
         return
+    if sc == "textkeys":
+        run_textkeys_scenario(iso, shot)
+        return
     if sc == "coreutils":
         run_coreutils_scenario(iso, shot)
         return
@@ -32143,6 +32223,7 @@ def main():
             ("abi2", run_abi2_scenario),
             ("shelltest", run_shelltest_scenario),
             ("texttools", run_texttools_scenario),
+            ("textkeys", run_textkeys_scenario),
             ("coreutils", run_coreutils_scenario),
             ("utimes", run_utimes_scenario),
             ("datesfs", run_datesfs_scenario),

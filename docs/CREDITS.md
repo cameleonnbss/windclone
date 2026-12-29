@@ -927,3 +927,11 @@ et les cas ajoutes a `tests/host/text_tests.sh` sont ecrits pour ce depot
 Aucun code tiers nouveau. `src/user/less.c` (regex sur la ligne entiere,
 tampon de fichier porte a 4 Mio, 262144 lignes) et les cas ajoutes a
 `tests/host/text_tests.sh` sont ecrits pour ce depot (MIT).
+
+## Base Unix : vi et less au clavier reel en QEMU (0.1.740)
+
+Aucun code tiers nouveau. Le scenario `textkeys` de
+`tools/qemu/qemu-desktop.py`, le lanceur `tests/textkeys-e2e.py` et les deux
+captures `docs/screenshots/unix-textkeys.png` et
+`docs/screenshots/unix-textkeys-less.png` sont ecrits pour ce depot (MIT) :
+frappe au clavier emule dans la fenetre du bureau, sans script ni tube.
