@@ -188,11 +188,28 @@ void kfree(void *ptr_v)
 {
     if (ptr_v == NULL)
         return;
-    struct block *b = (struct block *)((uint8_t *)ptr_v - HDR_SIZE);
-    if (b->magic != BLOCK_MAGIC)
-        panic("kfree: corruption or foreign pointer detected");
-    if (!b->used)
-        panic("kfree: double free");
+    /* Validate the pointer against the block list before touching it: a
+     * foreign pointer (stack address, interior pointer, stale free) must not
+     * be dereferenced and must not halt the machine. The block stays intact
+     * and the caller gets a clear error line instead of a panic. */
+    struct block *prev = NULL;
+    struct block *b = list_head;
+    while (b != NULL && (void *)((uint8_t *)b + HDR_SIZE) != ptr_v) {
+        prev = b;
+        b = b->next;
+    }
+    if (b == NULL) {
+        kerror("kfree: foreign pointer ignored (not an allocated heap block)");
+        return;
+    }
+    if (b->magic != BLOCK_MAGIC) {
+        kerror("kfree: corrupted block ignored");
+        return;
+    }
+    if (!b->used) {
+        kerror("kfree: double free ignored (block already free)");
+        return;
+    }
     b->used = 0;
     heap_free_calls++;
     if (heap_live >= b->size)
@@ -203,9 +220,6 @@ void kfree(void *ptr_v)
      * free. Forward-only coalescing left a two-block hole unusable by any
      * allocation larger than one half, which is how repeated open/close of
      * different-size surfaces fragmented the heap. */
-    struct block *prev = NULL;
-    for (struct block *q = list_head; q != NULL && q != b; q = q->next)
-        prev = q;
     if (prev != NULL && !prev->used &&
         (struct block *)((uint8_t *)prev + HDR_SIZE + prev->size) == b) {
         prev->size += HDR_SIZE + b->size;

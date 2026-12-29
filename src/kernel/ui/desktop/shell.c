@@ -8726,6 +8726,18 @@ static void cmd_kerrtest(int argc, const char *const *argv)
     if (tiny != NULL) kfree(tiny);
     else { serial_write("kerrtest: zero alloc FAILED\n"); fails++; }
 
+    void *hold = kmalloc(64);
+    if (hold != NULL) {
+        kfree(hold);
+        kfree(hold);
+        int stack_word = 0;
+        kfree(&stack_word);
+        serial_write("kerrtest: bad free ok (double and foreign ignored)\n");
+    } else {
+        serial_write("kerrtest: bad free FAILED (alloc)\n");
+        fails++;
+    }
+
     fd = vfs_open_flags("/tmp/kerrtest.bin",
                         WC_O_WRONLY | WC_O_CREAT | WC_O_TRUNC);
     if (fd < 0) {
