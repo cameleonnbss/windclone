@@ -13849,7 +13849,7 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False, extra_disks=None, second_display=False):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
@@ -13876,6 +13876,10 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
                  "-device", "sb16,audiodev=snd0"]
     if net:
         args += ["-device", "e1000,netdev=n0", "-netdev", "user,id=n0"]
+    if second_display:
+        # Second physical screen: QEMU bochs-display on its own PCI BAR, 800x600
+        # so its resolution and mode differ from the Limine 1024x768 screen.
+        args += ["-device", "bochs-display,id=mon2,xres=800,yres=600"]
     args += ["-serial", "file:%s" % log,
              "-monitor", "unix:%s,server,nowait" % mon_path,
              "-qmp", "unix:%s,server,nowait" % qmp_path]
@@ -15130,6 +15134,136 @@ def _shot_png(mon, path):
         os.remove(tmp)
     except OSError:
         pass
+
+
+def _shot_png_dev(mon, device, path):
+    """QMP screendump of one physical display device, converted to PNG."""
+    tmp = path + ".ppm"
+    mon.qmp.cmd("screendump", filename=tmp, device=device)
+    time.sleep(0.6)
+    data = open(tmp, "rb").read()
+    pos = 0
+    tokens = []
+    while len(tokens) < 4:
+        while data[pos:pos + 1] in b" \t\r\n":
+            pos += 1
+        start = pos
+        while data[pos:pos + 1] not in b" \t\r\n":
+            pos += 1
+        tokens.append(data[start:pos])
+    w, h = int(tokens[1]), int(tokens[2])
+    pos += 1
+    raw = data[pos:pos + w * h * 3]
+    rows = b"".join(b"\x00" + raw[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    def chunk(tag, payload):
+        return (struct.pack(">I", len(payload)) + tag + payload +
+                struct.pack(">I", zlib.crc32(tag + payload) & 0xffffffff))
+    with open(path, "wb") as fh:
+        fh.write(b"\x89PNG\r\n\x1a\n")
+        fh.write(chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)))
+        fh.write(chunk(b"IDAT", zlib.compress(rows, 6)))
+        fh.write(chunk(b"IEND", b""))
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+
+
+def run_monitors767_scenario(iso, shot=None):
+    """0.1.767: second physical framebuffer (QEMU bochs-display 800x600 driven
+    over its PCI BARs), per-screen Mica, taskbar/pointer on both screens,
+    cross-screen drag, per-screen maximise, geometry restore across reboot,
+    and the Settings controls for resolution/position/primary screen."""
+    disk = _fresh_disk("monitors767")
+    log, monp, qmpp = ("/tmp/wc-w11-767-monitors.log",
+                       "/tmp/wc-w11-767-monitors-mon",
+                       "/tmp/wc-w11-767-monitors-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, second_display=True)
+    try:
+        txt = open(log, errors="replace").read()
+        for need in ("gfx: screen 1 bochs-display",
+                     "gfx: screens count=2 virtual=1824x768 primary=0 second=right",
+                     "wm: monitors count=2"):
+            if need not in txt:
+                raise SystemExit("monitors767: missing %r" % need)
+        if (W, H) != (1824, 768):
+            raise SystemExit("monitors767: virtual desktop %dx%d" % (W, H))
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-767-primary-boot.png")
+        _shot_png_dev(mon, "mon2", "/tmp/wc-w11-767-second-boot.png")
+        # Terminal starts at x=1176 on the second screen (blue 0.1.766 layout):
+        # drag its title bar to the primary screen, x -> 276.
+        mark = _log_size(log)
+        mon.drag(1476, 299, -900, 0)
+        _settings_wait_after(log, mark, r"wm: window geometry file saved", 20)
+        _settings_wait_after(log, mark, r"acrylic offset x=276 y=280 .* mon=0 sig=\d+", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-767-primary-moved.png")
+        # Maximise on the primary screen (double-click title bar at x=576,y=299).
+        mark = _log_size(log)
+        mon.double_click(576, 299)
+        _settings_wait_after(log, mark, r"wm: maximize screen 0 x=0 y=0 w=1024 h=720", 20)
+        # Restore, drag back to the second screen, maximise there.
+        mark = _log_size(log)
+        mon.double_click(512, 19)
+        _settings_wait_after(log, mark, r"wm: title double-click restored", 20)
+        time.sleep(0.3)
+        mark = _log_size(log)
+        mon.drag(576, 299, 900, 0)
+        _settings_wait_after(log, mark, r"wm: window geometry file saved", 20)
+        _settings_wait_after(log, mark, r"acrylic offset x=1176 y=280 .* mon=1 sig=\d+", 20)
+        mark = _log_size(log)
+        mon.double_click(1476, 299)
+        _settings_wait_after(log, mark, r"wm: maximize screen 1 x=1024 y=168 w=800 h=552", 20)
+        time.sleep(0.3)
+        _shot_png(mon, "/tmp/wc-w11-767-primary-max1.png")
+        _shot_png_dev(mon, "mon2", "/tmp/wc-w11-767-second-max.png")
+        # Restore to floating rect on the second screen before reboot.
+        mark = _log_size(log)
+        mon.double_click(1424, 187)
+        _settings_wait_after(log, mark, r"wm: title double-click restored", 20)
+        time.sleep(0.3)
+        # Settings display page: resolution 1024x768, position left, primary 2.
+        _wc_clean_desktop(mon, W, H) if False else None
+        _ui_open_settings_page(mon, log, 6, "display")
+        time.sleep(0.4)
+        mark = _log_size(log)
+        mon.click(648, 211)                       # second screen 1024x768
+        _settings_wait_after(log, mark, r"gfx: screens reconfigured second=1024x768", 20)
+        _settings_wait_after(log, mark, r"settings: screen resolution 1024", 20)
+        mark = _log_size(log)
+        mon.click(648, 239)                       # position left (Gauche)
+        _settings_wait_after(log, mark, r"settings: screen position left", 20)
+        _settings_wait_after(log, mark, r"gfx: screens reconfigured second=1024x768 left", 20)
+        mark = _log_size(log)
+        mon.click(648, 267)                       # primary screen 2
+        _settings_wait_after(log, mark, r"settings: screen primary 1", 20)
+        _settings_wait_after(log, mark, r"primary=1", 20)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-767-primary-settings.png")
+        _shot_png_dev(mon, "mon2", "/tmp/wc-w11-767-second-settings.png")
+    finally:
+        _settings_quit(proc, mon)
+    time.sleep(0.5)
+    # Reboot same disk: window geometry and screen settings must come back.
+    log2, mon2, qmp2 = ("/tmp/wc-w11-767-monitors2.log",
+                        "/tmp/wc-w11-767-monitors2-mon",
+                        "/tmp/wc-w11-767-monitors2-qmp")
+    proc2, mon, W2, H2 = _wc_boot(iso, disk, log2, mon2, qmp2, second_display=True)
+    try:
+        txt2 = open(log2, errors="replace").read()
+        for need in ("settings: screens pos=left res=1 primary=1",
+                     "gfx: screens count=2 virtual=2048x768 primary=1 second=left",
+                     "wm: window geometry restored id=2 screen=1 x=1176 y=280",
+                     "wm: monitors count=2"):
+            if need not in txt2:
+                raise SystemExit("monitors767 reboot: missing %r" % need)
+        time.sleep(0.4)
+        _shot_png(mon, "/tmp/wc-w11-767-primary-reboot.png")
+        _shot_png_dev(mon, "mon2", "/tmp/wc-w11-767-second-reboot.png")
+    finally:
+        _settings_quit(proc2, mon)
+    print("    ok: monitors767 -> second framebuffer 800x600, mica par ecran, glisser entre ecrans, maximise par ecran, geometrie et config ecrans restaurees")
 
 
 def run_safemode_scenario(iso, shot=None):
@@ -33491,6 +33625,9 @@ def main():
         return
     if sc == "taskbar766":
         run_taskbar766_scenario(iso, shot)
+        return
+    if sc == "monitors767":
+        run_monitors767_scenario(iso, shot)
         return
     if sc == "mica682":
         run_mica682_scenario(iso, shot)

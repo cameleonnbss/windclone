@@ -233,4 +233,23 @@ void gfx_get_clip(int *x, int *y, int *w, int *h);
 uint64_t gfx_flip(void);
 uint64_t gfx_flip_rect(int x, int y, int w, int h);
 
+/* --- physical screens (0.1.767) -------------------------------------
+ * Screen 0 is the Limine framebuffer (1024x768 under QEMU std-vga). A QEMU
+ * bochs-display PCI device (class 0x038000) is driven directly as screen 1,
+ * with its own resolution and linear framebuffer. gfx_width()/gfx_height()
+ * describe the virtual desktop that spans every physical screen; flip_rect
+ * pushes each screen's own rectangle to its own buffer. */
+int  gfx_screen_count(void);
+int  gfx_second_present(void);
+/* Geometry of physical screen idx: its size and its origin in the virtual
+ * desktop, in pixels. Returns 0 if idx is absent. */
+int  gfx_screen_rect(int idx, int *x, int *y, int *w, int *h);
+int  gfx_primary_screen(void);
+/* Index of the physical screen holding virtual point (x,y), or 0. */
+int  gfx_screen_at(int x, int y);
+/* Configure the second physical screen: resolution index (0=800x600,
+ * 1=1024x768, 2=1280x720), 1 = second screen placed left of the primary,
+ * primary screen index (0 or 1). Safe to call when no second screen exists. */
+void gfx_apply_screens(int res_idx, int left, int primary);
+
 #endif

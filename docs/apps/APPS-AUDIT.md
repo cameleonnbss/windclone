@@ -1127,3 +1127,70 @@ lecteur de lecteurs) existaient déjà sur `main` et sont rejoués en régressio
 Preuves : scénarios `todo766`, `weather766`, `taskbar766` et les régressions
 demandées verts sur l'ISO 0.1.766, captures `captures/w11-766-*.png` et
 journaux `captures/w11-766-*.log`.
+
+## 0.1.767 — Moniteurs physiques multiples (issue #204)
+
+- **Second framebuffer réel** : en plus de l'écran Limine (`std-vga`,
+  1024x768), le noyau détecte une carte PCI `bochs-display` QEMU
+  (`1234:1111`, classe `0x038000`) et la pilote directement par ses BAR PCI :
+  BAR0 = mémoire vidéo linéaire mappée non cachée, BAR2 = registres VBE
+  Bochs-DISPI (MMIO `+0x500`, index 16 bits). Le mode est programmé par le
+  noyau (`XRES`, `YRES`, `BPP=32`, `VIRT_WIDTH`, `ENABLE=LFB|ENABLED`), avec
+  sa propre résolution : 800x600 par défaut, ou 1024x768 / 1280x720 depuis
+  les Paramètres. Le bureau compose un espace virtuel qui couvre les deux
+  écrans (1024+800 = 1824x768 par défaut, écrans alignés par le bas pour que
+  la barre des tâches reste visible sur les deux) ; `gfx_flip()` pousse à
+  chaque écran son propre rectangle depuis le tampon arrière commun. Sans
+  second écran, le comportement 1024x768 reste identique.
+- **Mica par écran physique** : les moniteurs logiques de 0.1.748 deviennent
+  les rectangles physiques (`gfx_screen_rect`) quand un second écran existe ;
+  un moniteur logique `/monitors.ini` reste utilisé sur un seul écran. Une
+  fenêtre prend la signature et l'échantillon Mica de l'écran physique qui
+  contient son centre ; le déplacement d'un écran à l'autre change `mon=`,
+  `sig=` et la parallaxe locale (`wm: acrylic offset ... mon=0|1 sig=...`).
+- **Barre des tâches et curseur sur les deux écrans** : la barre est composée
+  dans l'espace virtuel (partie gauche/contrôles sur l'écran 0, zone de
+  notification/horloge sur l'écran 1 quand il est à droite ; l'ensemble est
+  visible sur les deux écrans), et le pointeur PS/2 est borné à l'espace
+  virtuel, donc le curseur dessiné suit la souris sur l'un ou l'autre écran
+  et peut traverser la frontière.
+- **Fenêtres entre écrans** : le glisser-déposer d'une barre de titre traverse
+  la frontière (comme le montrent les journaux `wm: acrylic offset` mon=0 puis
+  mon=1). La maximisation utilise le rectangle de l'écran de la fenêtre
+  (`wm: maximize screen 0 x=0 y=0 w=1024 h=720` ou `screen 1 x=1024 y=168
+  w=800 h=552`), pas l'espace virtuel entier. Les géométries sont enregistrées
+  dans `/windows.ini` (`wm: window geometry file saved`) et relues au
+  démarrage (`wm: window geometry restored id=2 screen=1 x=1176 y=280 ...`),
+  y compris quand une fenêtre fermée est rouverte.
+- **Paramètres > Affichage** : nouvelle carte compacte « Écrans » avec la
+  résolution du second écran (`800x600`, `1024x768`, `1280x720`), la position
+  relative au principal (`Droite` / `Gauche`) et le choix de l'écran principal
+  (`Écran 1` / `Écran 2`). Les valeurs sont dans `/settings.ini`
+  (`mon2_pos`, `mon2_res`, `mon_primary`), appliquées immédiatement
+  (`gfx: screens reconfigured second=1024x768 left primary=1`) et relues au
+  démarrage (`settings: screens pos=left res=1 primary=1`). Les contrôles
+  existants (densité, résolutions logiques, échelle du texte) gardent leurs
+  coordonnées.
+- **Commande QEMU rejouée** (Linux, `-display none` suffit ; le second écran
+  se capture par QMP `screendump` avec `device: "mon2"`) :
+  `qemu-system-x86_64 -m 512 -display none -no-reboot -cdrom windclone.iso
+  -drive file=/tmp/wc-monitors767-scenario.img,format=raw -device
+  bochs-display,id=mon2,xres=800,yres=600 -serial file:/tmp/wc-w11-767-monitors.log
+  -qmp unix:/tmp/wc-w11-767-monitors-qmp,server,nowait`
+  (le pilote force de toute façon le mode 800x600 initial ; `xres`/`yres`
+  sont indicatifs). Le scénario `monitors767` de `tools/qemu/qemu-desktop.py`
+  rejoue cette configuration et enchaîne : preuve des deux framebuffers,
+  glisser terminal écran 1 -> écran 0 -> écran 1, maximisation sur chaque
+  écran, changement de résolution/position/écran principal dans Paramètres,
+  redémarrage sur le même disque et vérification de la géométrie et des
+  réglages restaurés. Captures `captures/w11-767-*.png` (écrans 0 et 1,
+  avant/après déplacement, maximisés, Paramètres, redémarrage) et journaux
+  `captures/w11-767-*.log`.
+- **Correctif de scénario annexe** : `where` (builtin shell) journalise désormais `shell: where exited with 0|1`, attendu par le scénario `shelltree` ; sans cette ligne le scénario échouait sur `serial never said shell: where exited with 0`. Aucun changement de comportement de `where`.
+- **Limites / non vérifié** : deux écrans physiques maximum ; le second est
+  un `bochs-display` QEMU (pas d'autre pilote GPU PCI réel) ; QEMU branche
+  le mode 800x600 avant que Limine ne choisisse 1024x768 sur la `std-vga`,
+  ce qui est exactement la configuration multi-écran rejouée. Les moniteurs
+  physiques autres que ce bochs-display restent hors lot. Le rendu visuel des
+  captures a été contrôlé sur les PNG produits ; aucun test sur écran
+  matériel réel n'a été fait.

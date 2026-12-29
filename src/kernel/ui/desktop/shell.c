@@ -7996,6 +7996,7 @@ static void cmd_where(int argc, const char *const *argv)
         put_line("USAGE: WHERE [/R DOSSIER] <MOTIF>");
         serial_write("shell: where refused - usage\n");
         shell_set_errorlevel(1);
+        serial_write("shell: where exited with 1\n");
         return;
     }
     int found = 0;
@@ -8004,6 +8005,7 @@ static void cmd_where(int argc, const char *const *argv)
         if (shell_path(root, rp, sizeof rp) != 0) {
             serial_write("shell: where refused - bad root\n");
             shell_set_errorlevel(1);
+            serial_write("shell: where exited with 1\n");
             return;
         }
         struct wc_dirent de;
@@ -8058,8 +8060,10 @@ static void cmd_where(int argc, const char *const *argv)
     if (found == 0) {
         put_line("INFO: FICHIER INTROUVABLE.");
         shell_set_errorlevel(1);
+        serial_write("shell: where exited with 1\n");
     } else {
         shell_set_errorlevel(0);
+        serial_write("shell: where exited with 0\n");
     }
 }
 

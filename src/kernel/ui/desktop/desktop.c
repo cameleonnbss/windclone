@@ -174,18 +174,22 @@ static int taskbar_hidden = 0;
 static int monitor_count = 1;
 static void monitors_reload(void)
 {
-    char buf[128];
-    int n = state_load("/monitors.ini", buf, (int)sizeof buf - 1);
     int count = 1;
-    if (n > 0) {
-        buf[n] = '\0';
-        for (int i = 0; i < n; i++) {
-            if (buf[i] == 'c' && i + 6 <= n && buf[i + 1] == 'o' && buf[i + 2] == 'u' &&
-                buf[i + 3] == 'n' && buf[i + 4] == 't' && buf[i + 5] == '=') {
-                int v = 0, any = 0, k = i + 6;
-                while (k < n && buf[k] >= '0' && buf[k] <= '9') { v = v * 10 + (buf[k] - '0'); k++; any = 1; }
-                if (any) count = v;
-                break;
+    if (gfx_screen_count() > 1) {
+        count = gfx_screen_count();
+    } else {
+        char buf[128];
+        int n = state_load("/monitors.ini", buf, (int)sizeof buf - 1);
+        if (n > 0) {
+            buf[n] = '\0';
+            for (int i = 0; i < n; i++) {
+                if (buf[i] == 'c' && i + 6 <= n && buf[i + 1] == 'o' && buf[i + 2] == 'u' &&
+                    buf[i + 3] == 'n' && buf[i + 4] == 't' && buf[i + 5] == '=') {
+                    int v = 0, any = 0, k = i + 6;
+                    while (k < n && buf[k] >= '0' && buf[k] <= '9') { v = v * 10 + (buf[k] - '0'); k++; any = 1; }
+                    if (any) count = v;
+                    break;
+                }
             }
         }
     }
@@ -200,8 +204,10 @@ static void monitors_reload(void)
         serial_write("\n");
     }
 }
-static int monitor_at_x(int cx, int W)
+static int monitor_at_point(int cx, int cy, int W, int H)
 {
+    if (gfx_screen_count() > 1) return gfx_screen_at(cx, cy);
+    (void)cy; (void)H;
     if (monitor_count <= 1 || W <= 0) return 0;
     int m = cx * monitor_count / W;
     if (m < 0) m = 0;
@@ -210,6 +216,13 @@ static int monitor_at_x(int cx, int W)
 }
 static void monitor_rect(int m, int W, int H, int *x0, int *y0, int *x1, int *y1)
 {
+    if (gfx_screen_count() > 1) {
+        int rx, ry, rw, rh;
+        if (gfx_screen_rect(m, &rx, &ry, &rw, &rh)) {
+            *x0 = rx; *y0 = ry; *x1 = rx + rw; *y1 = ry + rh;
+            return;
+        }
+    }
     if (m < 0) m = 0;
     if (m >= monitor_count) m = monitor_count - 1;
     *x0 = (int)((long)W * m / monitor_count);
@@ -843,6 +856,83 @@ static void clamp_to_desktop(struct window *w, int W, int H)
     if (taskbar_at_top && w->y < TASKBAR_H) w->y = TASKBAR_H;
 }
 
+static void desktop_persist_windows(void)
+{
+    char buf[4096]; int p = 0;
+    for (int i = 0; i < WIN_TOTAL && p < 3950; i++) {
+        struct window *w = &wins[i];
+        if (w->w <= 0 || w->h <= 0 || w->title == NULL || w->title[0] == '\0') continue;
+        char line[160]; int l = 0;
+        int vals[10] = { i, w->x, w->y, w->w, w->h, w->max,
+                        w->rx, w->ry, w->rw, w->rh };
+        for (int k = 0; k < 10; k++) {
+            if (k) line[l++] = (k == 1) ? '=' : ',';
+            int v = vals[k];
+            char t[12]; int ti = 0;
+            if (v < 0) { line[l++] = '-'; v = -v; }
+            if (v == 0) t[ti++] = '0';
+            else { while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } }
+            while (ti > 0 && l < 150) line[l++] = t[--ti];
+        }
+        if (l < 158) line[l++] = '\n';
+        for (int k = 0; k < l && p < 4040; k++) buf[p++] = line[k];
+    }
+    state_save("/windows.ini", buf, p);
+    serial_write("wm: window geometry file saved entries=");
+    serial_write_dec((uint64_t)p);
+    serial_write("\n");
+}
+
+static void desktop_load_windows(int W, int H)
+{
+    char buf[4096];
+    int n = state_load("/windows.ini", buf, (int)sizeof buf - 1);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    int restored = 0;
+    char *q = buf;
+    while (*q) {
+        int v[10]; int k = 0;
+        while (*q && *q != '\n' && k < 10) {
+            int neg = 0;
+            if (*q == '-') { neg = 1; q++; }
+            int x = 0, any = 0;
+            while (*q >= '0' && *q <= '9') { x = x * 10 + (*q - '0'); q++; any = 1; }
+            if (!any) break;
+            v[k++] = neg ? -x : x;
+            if (*q == '=' || *q == ',') q++;
+        }
+        while (*q && *q != '\n') q++;
+        if (*q == '\n') q++;
+        if (k < 10) continue;
+        int id = v[0];
+        if (id < 0 || id >= WIN_TOTAL) continue;
+        struct window *w = &wins[id];
+        if (w->w <= 0 || w->h <= 0 || w->title == NULL || w->title[0] == '\0') continue;
+        if (v[3] < MIN_W || v[4] < MIN_H) continue;
+        /* Keep the saved rectangle inside the current virtual desktop. */
+        w->x = v[1]; w->y = v[2]; w->w = v[3]; w->h = v[4]; w->max = v[5] ? 1 : 0;
+        w->rx = v[6]; w->ry = v[7]; w->rw = v[8]; w->rh = v[9];
+        clamp_to_desktop(w, W, H);
+        int sidx = gfx_screen_at(w->x + w->w / 2, w->y + w->h / 2);
+        serial_write("wm: window geometry restored id=");
+        serial_write_dec((uint64_t)id);
+        serial_write(" screen=");
+        serial_write_dec((uint64_t)sidx);
+        serial_write(" x="); serial_write_dec((uint64_t)w->x);
+        serial_write(" y="); serial_write_dec((uint64_t)w->y);
+        serial_write(" w="); serial_write_dec((uint64_t)w->w);
+        serial_write(" h="); serial_write_dec((uint64_t)w->h);
+        serial_write("\n");
+        restored++;
+    }
+    if (restored) {
+        serial_write("wm: window geometry restored count=");
+        serial_write_dec((uint64_t)restored);
+        serial_write("\n");
+    }
+}
+
 static void set_maximised(struct window *w, int on, int W, int H)
 {
     if (on == w->max)
@@ -853,16 +943,31 @@ static void set_maximised(struct window *w, int on, int W, int H)
         if (w->snap == SNAP_NONE) {
             w->rx = w->x; w->ry = w->y; w->rw = w->w; w->rh = w->h;
         }
-        w->x = 0; w->y = taskbar_at_top ? TASKBAR_H : 0; w->w = W; w->h = H - TASKBAR_H;
+        /* Maximise on the physical screen that holds the window, not across
+         * the whole virtual desktop. */
+        int sidx = gfx_screen_at(w->x + w->w / 2, w->y + w->h / 2);
+        int sx = 0, sy = 0, sw = W, sh = H;
+        gfx_screen_rect(sidx, &sx, &sy, &sw, &sh);
+        w->x = sx; w->y = sy + (taskbar_at_top ? TASKBAR_H : 0);
+        w->w = sw; w->h = sh - TASKBAR_H;
         w->max = 1;
         w->fullscreen = 0;
         klog("wm: window maximised");
+        serial_write("wm: maximize screen ");
+        serial_write_dec((uint64_t)sidx);
+        serial_write(" x="); serial_write_dec((uint64_t)w->x);
+        serial_write(" y="); serial_write_dec((uint64_t)w->y);
+        serial_write(" w="); serial_write_dec((uint64_t)w->w);
+        serial_write(" h="); serial_write_dec((uint64_t)w->h);
+        serial_write("\n");
+        desktop_persist_windows();
     } else {
         w->x = w->rx; w->y = w->ry; w->w = w->rw; w->h = w->rh;
         w->max = 0;
         w->fullscreen = 0;
         w->snap = SNAP_NONE;
         klog("wm: window restored");
+        desktop_persist_windows();
     }
 }
 
@@ -1961,7 +2066,20 @@ void desktop_set_ui_scale(int v)
 }
 
 int desktop_ui_scale(void) { return ui_scale; }
-void desktop_request_paint(void) { painted_once = 0; }
+void desktop_request_paint(void)
+{
+    int W = gfx_width(), H = gfx_height();
+    if (wall_w > 0 && (wall_w != W || wall_h != H)) {
+        if (wall != NULL) { kfree(wall); wall = NULL; }
+        wall = gfx_alloc_surface(W, H);
+        if (wall != NULL) {
+            wall_w = W; wall_h = H;
+            wall_render(W, H);
+            klog("wm: wallpaper resized %dx%d", W, H);
+        }
+    }
+    painted_once = 0;
+}
 
 int desktop_wall_style(void) { return wall_style; }
 int desktop_accent_index(void) { return accent_idx; }
@@ -3938,7 +4056,7 @@ static void draw_window(const struct window *w, int front)
                  * monitor's own crop, clamped to the monitor edges, with a
                  * parallax offset relative to that monitor's origin. */
                 int mx0, my0, mx1, my1;
-                mon = monitor_at_x(w->x + w->w / 2, SW);
+                mon = monitor_at_point(w->x + w->w / 2, w->y + w->h / 2, SW, SH);
                 monitor_rect(mon, SW, SH, &mx0, &my0, &mx1, &my1);
                 msig = monitor_signature(mon, SW, SH);
                 int moff_x = (w->x - mx0) / 4;
@@ -14169,6 +14287,7 @@ static void layout(void)
         wins[i].paint_close = 0;
         wins[i].desktop = 0;
     }
+    desktop_load_windows(W, H);
 
     /* Paint the wallpaper once into its own surface, now that the screen size
      * is known. Every frame from here blits a rectangle out of that cache
@@ -16818,6 +16937,7 @@ void desktop_frame(void)
         resizing = 0;
         resize_mask = 0;
         resize_changed = 0;
+        desktop_persist_windows();
     }
     /* Taskbar tooltip hover tracking: title of the hovered window button. */
     {

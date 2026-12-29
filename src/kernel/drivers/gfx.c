@@ -29,6 +29,7 @@
 #include "kmalloc.h"
 #include "paging.h"
 #include "serial.h"
+#include "pci.h"
 
 /* Where we map the device buffer. Any low address we own will do; keeping
  * it away from the heap (0x4000000000) and userland (4-8 MiB) matters. */
@@ -44,6 +45,171 @@ static volatile struct limine_framebuffer_request framebuffer_request = {
 static volatile uint32_t *fb;
 static int      width, height;
 static uint32_t stride_px;      /* pixels per scanline, not bytes */
+
+/* --- physical screens ------------------------------------------------ */
+#define GFX_MAX_SCREENS 2
+#define FB2_VIRT       0x11000000ULL
+#define FB2_MMIO_VIRT  0x12000000ULL
+#define FB2_MAP_SIZE   0x400000ULL     /* 4 MiB: covers 1280x720x4 and more */
+#define BOCHS_MMIO_SIZE 0x1000ULL
+#define BOCHS_BOCHS_OFF 0x500
+
+struct gfx_phys {
+    volatile uint32_t *fb;
+    int w, h;
+    uint32_t stride;                /* pixels per scanline in this buffer */
+    int vx, vy;                     /* origin in the virtual desktop */
+    int present;
+    int bochs;                      /* 1 = QEMU bochs-display driven by us */
+};
+
+static struct gfx_phys gphys[GFX_MAX_SCREENS];
+static int screen_count = 1;
+static int second_present = 0;
+static int second_left = 0;
+static int second_res = 0;          /* 0=800x600, 1=1024x768, 2=1280x720 */
+static int primary_screen = 0;
+static uint64_t bb_bytes = 0;
+static volatile uint8_t *bochs_mmio = NULL;
+
+static const int second_res_w[3] = { 800, 1024, 1280 };
+static const int second_res_h[3] = { 600, 768, 720 };
+
+static int bochs_find(uint8_t out[3])
+{
+    for (int bus = 0; bus < 256; bus++)
+        for (int dev = 0; dev < 32; dev++)
+            for (int fn = 0; fn < 8; fn++) {
+                uint32_t vd = pci_cfg_read32((uint8_t)bus, (uint8_t)dev,
+                                             (uint8_t)fn, 0x00);
+                if (vd == 0xFFFFFFFFu || vd == 0) {
+                    if (fn == 0) break;
+                    continue;
+                }
+                uint32_t cls = pci_cfg_read32((uint8_t)bus, (uint8_t)dev,
+                                              (uint8_t)fn, 0x08) >> 8;
+                if ((uint16_t)(vd & 0xFFFF) == 0x1234 &&
+                    (uint16_t)(vd >> 16) == 0x1111 && cls == 0x038000) {
+                    out[0] = (uint8_t)bus; out[1] = (uint8_t)dev; out[2] = (uint8_t)fn;
+                    return 1;
+                }
+                if ((pci_cfg_read32((uint8_t)bus, (uint8_t)dev, (uint8_t)fn, 0x0C)
+                     & 0x00800000u) == 0)
+                    break;
+            }
+    return 0;
+}
+
+static void bochs_wreg(int idx, uint16_t val)
+{
+    if (bochs_mmio == NULL) return;
+    *(volatile uint16_t *)(bochs_mmio + BOCHS_BOCHS_OFF + idx * 2) = val;
+}
+
+static void bochs_set_mode(int w, int h)
+{
+    bochs_wreg(0x4, 0x00);              /* disable while reprogramming */
+    bochs_wreg(0x1, (uint16_t)w);       /* XRES */
+    bochs_wreg(0x2, (uint16_t)h);       /* YRES */
+    bochs_wreg(0x3, 32);                /* BPP */
+    bochs_wreg(0x6, (uint16_t)w);       /* VIRT_WIDTH */
+    bochs_wreg(0x7, (uint16_t)h);       /* VIRT_HEIGHT */
+    bochs_wreg(0x8, 0);                 /* X_OFFSET */
+    bochs_wreg(0x9, 0);                 /* Y_OFFSET */
+    bochs_wreg(0x4, 0x41);              /* ENABLED | LFB_ENABLED */
+}
+
+static void gfx_detect_second(void)
+{
+    uint8_t bdf[3];
+    if (!bochs_find(bdf)) {
+        serial_write("gfx: no second display device\n");
+        return;
+    }
+    pci_enable_mmio_and_bus_master(bdf[0], bdf[1], bdf[2]);
+    uint64_t bar0 = pci_bar(bdf[0], bdf[1], bdf[2], 0);
+    uint64_t bar2 = pci_bar(bdf[0], bdf[1], bdf[2], 2);
+    if (bar0 == 0 || bar2 == 0) {
+        serial_write("gfx: bochs-display BARs missing\n");
+        return;
+    }
+    for (uint64_t off = 0; off < FB2_MAP_SIZE; off += 4096)
+        paging_map_page(FB2_VIRT + off, bar0 + off, PTE_WRITE | PTE_PCD);
+    for (uint64_t off = 0; off < BOCHS_MMIO_SIZE; off += 4096)
+        paging_map_page(FB2_MMIO_VIRT + off, bar2 + off, PTE_WRITE | PTE_PCD);
+    bochs_mmio = (volatile uint8_t *)(uintptr_t)FB2_MMIO_VIRT;
+    uint16_t id = *(volatile uint16_t *)(bochs_mmio + BOCHS_BOCHS_OFF);
+    if (id != 0xB0C5) {
+        serial_write("gfx: bochs-display id mismatch ");
+        serial_write_hex(id);
+        serial_write("\n");
+        bochs_mmio = NULL;
+        return;
+    }
+    int w = second_res_w[second_res], h = second_res_h[second_res];
+    bochs_set_mode(w, h);
+    gphys[1].fb = (volatile uint32_t *)(uintptr_t)FB2_VIRT;
+    gphys[1].w = w; gphys[1].h = h; gphys[1].stride = (uint32_t)w;
+    gphys[1].present = 1; gphys[1].bochs = 1;
+    second_present = 1;
+    serial_write("gfx: screen 1 bochs-display pci=");
+    serial_write_dec((uint64_t)bdf[0]); serial_write(":");
+    serial_write_dec((uint64_t)bdf[1]); serial_write(".");
+    serial_write_dec((uint64_t)bdf[2]);
+    serial_write(" vram="); serial_write_hex(bar0);
+    serial_write(" mmio="); serial_write_hex(bar2);
+    serial_write(" id="); serial_write_hex(id);
+    serial_write(" mode="); serial_write_dec((uint64_t)w);
+    serial_write("x"); serial_write_dec((uint64_t)h);
+    serial_write(" bpp=32\n");
+}
+
+/* Compute the virtual desktop that spans the physical screens. Heights are
+ * bottom-aligned, so the one global taskbar strip sits at the bottom edge of
+ * every screen even when the second screen has a different resolution. */
+static void screens_layout(void)
+{
+    if (screen_count < 2 || !second_present) {
+        gphys[0].vx = 0; gphys[0].vy = 0;
+        width = gphys[0].w; height = gphys[0].h;
+        stride_px = (uint32_t)width;
+        return;
+    }
+    int p = primary_screen ? 1 : 0;
+    /* "second_left" is relative to the primary screen. */
+    if (!second_left) {
+        if (p == 0) { gphys[0].vx = 0; gphys[1].vx = gphys[0].w; }
+        else        { gphys[1].vx = 0; gphys[0].vx = gphys[1].w; }
+    } else {
+        if (p == 0) { gphys[1].vx = 0; gphys[0].vx = gphys[1].w; }
+        else        { gphys[0].vx = 0; gphys[1].vx = gphys[0].w; }
+    }
+    int maxh = gphys[0].h > gphys[1].h ? gphys[0].h : gphys[1].h;
+    gphys[0].vy = maxh - gphys[0].h;
+    gphys[1].vy = maxh - gphys[1].h;
+    width = gphys[0].w + gphys[1].w;
+    height = maxh;
+    stride_px = (uint32_t)width;
+}
+
+static void screens_log(void)
+{
+    serial_write("gfx: screens count=");
+    serial_write_dec((uint64_t)screen_count);
+    serial_write(" virtual=");
+    serial_write_dec((uint64_t)width);
+    serial_write("x");
+    serial_write_dec((uint64_t)height);
+    serial_write(" primary=");
+    serial_write_dec((uint64_t)primary_screen);
+    serial_write(" second=");
+    serial_write(second_left ? "left" : "right");
+    serial_write(" pos=");
+    serial_write_dec((uint64_t)gphys[1].vx);
+    serial_write(",");
+    serial_write_dec((uint64_t)gphys[1].vy);
+    serial_write("\n");
+}
 
 /* The back buffer and the current clip box. Every primitive draws into `bb`
  * (a plain RAM framebuffer) instead of straight into the MMIO `fb`, so a frame
@@ -118,6 +284,11 @@ uint32_t gfx_rgb(uint8_t r, uint8_t g, uint8_t b)
 
 int gfx_init(uint64_t hhdm_offset)
 {
+    for (int i = 0; i < GFX_MAX_SCREENS; i++) {
+        gphys[i].fb = NULL; gphys[i].w = gphys[i].h = 0;
+        gphys[i].stride = 0; gphys[i].vx = gphys[i].vy = 0;
+        gphys[i].present = 0; gphys[i].bochs = 0;
+    }
     if (framebuffer_request.response == NULL ||
         framebuffer_request.response->framebuffer_count == 0) {
         serial_write("gfx: no framebuffer from the bootloader - staying in text mode\n");
@@ -144,6 +315,13 @@ int gfx_init(uint64_t hhdm_offset)
     width     = (int)f->width;
     height    = (int)f->height;
     stride_px = (uint32_t)(f->pitch / 4);
+    gphys[0].fb = fb;
+    gphys[0].w = width; gphys[0].h = height;
+    gphys[0].stride = stride_px;
+    gphys[0].vx = 0; gphys[0].vy = 0;
+    gphys[0].present = 1;
+    screen_count = 1;
+    primary_screen = 0;
     bb        = NULL;                 /* direct-to-fb until a back buffer is got */
     tgt       = NULL;                 /* same: the pen points at the framebuffer */
     tgt_stride = (int)stride_px;
@@ -152,7 +330,11 @@ int gfx_init(uint64_t hhdm_offset)
     cl_x0 = cl_y0 = 0;                /* clip starts as the whole screen         */
     cl_x1 = width;
     cl_y1 = height;
+    bb_bytes = 0;
 
+    serial_write("gfx: framebuffer_count ");
+    serial_write_dec(framebuffer_request.response->framebuffer_count);
+    serial_write("\n");
     serial_write("gfx: framebuffer ");
     serial_write_dec((uint64_t)width);
     serial_write("x");
@@ -162,6 +344,7 @@ int gfx_init(uint64_t hhdm_offset)
     serial_write(" physical=");
     serial_write_hex(paddr);
     serial_write("\n");
+    gfx_detect_second();
     return 0;
 }
 
@@ -1569,9 +1752,14 @@ int gfx_alloc_backbuffer(void)
 {
     if (fb == NULL)
         return -1;
-
-    uint64_t bytes = (uint64_t)stride_px * (uint64_t)height * 4;
-    if (stride_px <= 0 || height <= 0 || bytes == 0 || bytes > (32ULL << 20)) {
+    if (second_present) {
+        screen_count = 2;
+        screens_layout();
+        serial_write("gfx: second physical screen active\n");
+        screens_log();
+    }
+    uint64_t bytes = (uint64_t)width * (uint64_t)height * 4;
+    if (width <= 0 || height <= 0 || bytes == 0 || bytes > (32ULL << 20)) {
         serial_write("gfx: back buffer size rejected, direct framebuffer\n");
         return -1;
     }
@@ -1580,12 +1768,86 @@ int gfx_alloc_backbuffer(void)
         serial_write("gfx: back buffer alloc failed, direct framebuffer\n");
         return -1;
     }
+    bb_bytes = bytes;
     serial_write("gfx: back buffer ");
     serial_write_dec(bytes);
     serial_write(" bytes\n");
     tgt = bb;                      /* the pen follows the buffer: primitives now
                                     * compose in RAM instead of on the screen */
+    tgt_stride = (int)stride_px;
+    tgt_w = width;
+    tgt_h = height;
     return 0;
+}
+
+int gfx_screen_count(void) { return screen_count; }
+int gfx_second_present(void) { return second_present; }
+int gfx_primary_screen(void) { return primary_screen; }
+int gfx_screen_rect(int idx, int *x, int *y, int *w, int *h)
+{
+    if (idx < 0 || idx >= screen_count || !gphys[idx].present) return 0;
+    if (x) *x = gphys[idx].vx;
+    if (y) *y = gphys[idx].vy;
+    if (w) *w = gphys[idx].w;
+    if (h) *h = gphys[idx].h;
+    return 1;
+}
+int gfx_screen_at(int x, int y)
+{
+    for (int i = 0; i < screen_count; i++) {
+        if (!gphys[i].present) continue;
+        if (x >= gphys[i].vx && x < gphys[i].vx + gphys[i].w &&
+            y >= gphys[i].vy && y < gphys[i].vy + gphys[i].h)
+            return i;
+    }
+    return 0;
+}
+
+void gfx_apply_screens(int res_idx, int left, int primary)
+{
+    if (!second_present) {
+        serial_write("gfx: screens single (no second display)\n");
+        return;
+    }
+    if (res_idx < 0 || res_idx > 2) res_idx = 0;
+    second_res = res_idx;
+    second_left = left ? 1 : 0;
+    primary_screen = primary ? 1 : 0;
+    int w = second_res_w[second_res], h = second_res_h[second_res];
+    if (gphys[1].w != w || gphys[1].h != h || bochs_mmio != NULL) {
+        bochs_set_mode(w, h);
+        gphys[1].w = w; gphys[1].h = h; gphys[1].stride = (uint32_t)w;
+    }
+    if (bb == NULL) {                  /* layout activates with the back buffer */
+        serial_write("gfx: screens pending second=");
+        serial_write_dec((uint64_t)w); serial_write("x");
+        serial_write_dec((uint64_t)h);
+        serial_write(left ? " left" : " right");
+        serial_write(" primary="); serial_write_dec((uint64_t)primary_screen);
+        serial_write("\n");
+        return;
+    }
+    screen_count = 2;
+    screens_layout();
+    uint64_t bytes = (uint64_t)width * (uint64_t)height * 4;
+    if (bytes != bb_bytes && bytes > 0 && bytes <= (32ULL << 20)) {
+        uint32_t *nb = (uint32_t *)kmalloc((size_t)bytes);
+        if (nb != NULL) {
+            if (bb != NULL) kfree(bb);
+            bb = nb; bb_bytes = bytes;
+        }
+    }
+    tgt = bb;
+    tgt_stride = (int)stride_px;
+    tgt_w = width; tgt_h = height;
+    cl_x0 = cl_y0 = 0; cl_x1 = width; cl_y1 = height;
+    serial_write("gfx: screens reconfigured second=");
+    serial_write_dec((uint64_t)w); serial_write("x");
+    serial_write_dec((uint64_t)h);
+    serial_write(left ? " left" : " right");
+    serial_write(" primary="); serial_write_dec((uint64_t)primary_screen);
+    serial_write("\n");
+    screens_log();
 }
 
 /* A tightly packed w*h surface. Kept in gfx.c rather than the caller's file so
@@ -1643,35 +1905,33 @@ uint64_t gfx_flip_rect(int x, int y, int w, int h)
 {
     if (fb == NULL)
         return 0;
-
-    int x0 = x < 0 ? 0 : x;
-    int y0 = y < 0 ? 0 : y;
-    int x1 = x + w > width ? width : x + w;
-    int y1 = y + h > height ? height : y + h;
-    if (x1 <= x0 || y1 <= y0)
-        return 0;
-
-    if (bb != NULL) {
+    uint64_t area = 0;
+    for (int i = 0; i < screen_count; i++) {
+        struct gfx_phys *s = &gphys[i];
+        if (!s->present || s->fb == NULL) continue;
+        int x0 = x < s->vx ? s->vx : x;
+        int y0 = y < s->vy ? s->vy : y;
+        int x1 = x + w > s->vx + s->w ? s->vx + s->w : x + w;
+        int y1 = y + h > s->vy + s->h ? s->vy + s->h : y + h;
+        if (x1 <= x0 || y1 <= y0) continue;
         int n = x1 - x0;
-        for (int row = y0; row < y1; row++) {
-            volatile uint32_t *d = fb + (uint32_t)row * stride_px + x0;
-            const uint32_t *s = bb + (uint32_t)row * stride_px + x0;
-            int i = 0;
-            /* The framebuffer is device memory: one 64-bit store is two
-             * pixels in one trip. Align the destination first, then pair. */
-            if (((uintptr_t)d & 7) != 0 && n > 0) {
-                d[0] = s[0];
-                i = 1;
+        if (bb != NULL) {
+            for (int row = y0; row < y1; row++) {
+                volatile uint32_t *d = s->fb + (uint32_t)(row - s->vy) * s->stride
+                                            + (uint32_t)(x0 - s->vx);
+                const uint32_t *src = bb + (uint32_t)row * stride_px + (uint32_t)x0;
+                int k = 0;
+                if (((uintptr_t)d & 7) != 0 && n > 0) { d[0] = src[0]; k = 1; }
+                for (; k + 1 < n; k += 2) {
+                    uint64_t v = ((uint64_t)src[k + 1] << 32) | (uint64_t)src[k];
+                    *(volatile uint64_t *)(d + k) = v;
+                }
+                if (k < n) d[k] = src[k];
             }
-            for (; i + 1 < n; i += 2) {
-                uint64_t v = ((uint64_t)s[i + 1] << 32) | (uint64_t)s[i];
-                *(volatile uint64_t *)(d + i) = v;
-            }
-            if (i < n)
-                d[i] = s[i];
         }
+        area += (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
     }
-    return (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
+    return area;
 }
 
 uint64_t gfx_flip(void)

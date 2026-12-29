@@ -1,0 +1,21 @@
+Scenarios 0.1.767 (ISO finale sha256 4cd3c2f67e25fc0cec55ca28ad1bc6e131b54d5c06ebe3581845f44a634e4bb5)
+[monitors767]     ok: monitors767 -> second framebuffer 800x600, mica par ecran, glisser entre ecrans, maximise par ecran, geometrie et config ecrans restaurees
+[mica682]     ok: mica682 -> Mica/Acrylique local par fenetre + separateur du terminal redimensionne a la souris, saisie gauche apres redimensionnement
+[mica743]     ok: mica743 -> mica signe mon=0 sig=15649189 puis mon=1 sig=16305197, flou local suit deplacement et redimensionnement w=820 -> w=494
+[taskbar682]     ok: taskbar682 -> icones epinglees, apercu au survol, clic droit jumplist/epinglage, cloche notifications, horloge et calendrier
+[taskbar743]     ok: taskbar743 -> regroupement 2 fenetres, apercu titre reel, jumplist, notifications, horloge et clic milieu nouvelle instance
+[settings]     ok: settings -> icon size 2, timeformat 12, accent 2 persisted across reboot
+[exribbon]     ok: exribbon -> ruban Accueil court : copier/couper/coller, renommer, supprimer, nouveau dossier, actualiser, tri date, icones
+[todo766]     ok: todo766 -> echeance date+heure, rappel unique toast/notification, retard signale, 25:00 refuse, heure persistee apres redemarrage
+[weather766]     ok: weather766 -> 5 reponses incoherentes refusees avec raison (min_gt_max, order, date, code, temp), cache valide 12.5/3 jours conserve
+[taskbar766]     ok: taskbar766 -> reduite restauree au clic, note epinglee relancable apres redemarrage, fuseau Europe/Paris +60, historique de notifications restaure
+[todo743]     ok: todo743 -> echeance explicite, tri par echeance, suppression, persistance apres redemarrage
+[weather743]     ok: weather743 -> previsions 3 jours coherentes, cache avec previsions, ville Lyon et cache persistants apres redemarrage hors ligne
+[clock743]     ok: clock743 -> cadran analogique RTC 05:38:25 (h=169 m=228 s=150), alarme 07:30 ajoutee et relue
+[camera743]     ok: camera743 -> flux virtuel paysage puis mire, changement de peripherique, Camera1.bmp et Camera2.bmp conserves apres redemarrage
+[desktopselect]     ok: desktopselect -> no rectangle on press, 110x130 rectangle after drag
+[allprograms]     ok: allprograms -> full alphabetical /bin list, search arrows + Enter launch
+[shelltree]     ok: shelltree -> tree /a /f, where, set/setx persistant, title, color, pause, exit /b et ERRORLEVEL justes
+[termwin]     ok: termwin -> invite, historique fleches + brouillon, Tab ver, cls, selection souris, Ctrl+C copie 3 octets, Ctrl+V colle et execute ver ; wt/onglets/profils, menu contextuel terminal, limite 4 onglets, fermeture, /term.ini restaure 3 onglets apres redemarrage
+[exkeys]     ok: exkeys -> F2 renomme, Ctrl+A selectionne tout, Suppr confirme puis Corbeille
+[notefind]     ok: notefind -> Ctrl+F 3 occurrences + Entree suivante, Ctrl+H Remplacer/Remplacer tout

@@ -165,3 +165,13 @@ Validation : scénario QEMU `w11apps87` (ISO 0.1.719), captures
 Limites : luminosité simulée par voile, nom d'appareil local uniquement
 (pas de mise à jour DHCP/mDNS), curseurs cliquables sans glisser.
 
+
+## 0.1.767 — Écrans physiques (issue #204)
+
+Paramètres > Affichage ajoute une carte compacte en tête de page : résolution
+du second écran physique (800x600, 1024x768, 1280x720), position relative à
+l'écran principal (Droite / Gauche) et choix de l'écran principal (Écran 1 /
+Écran 2). Les journaux sont `settings: screen resolution NNNN`,
+`settings: screen position left|right`, `settings: screen primary 0|1` et
+`gfx: screens reconfigured second=WxH left|right primary=N` ; les réglages
+sont conservés dans `/settings.ini` (`mon2_pos`, `mon2_res`, `mon_primary`).

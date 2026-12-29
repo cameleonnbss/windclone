@@ -191,6 +191,9 @@ static int setting_mt_vdesk = 1;     /* virtual desktops */
 static int setting_screen_off = 5;   /* screen off delay in minutes, 0 never */
 static int setting_sleep = 10;       /* sleep delay in minutes, 0 never */
 static int setting_res = 0; /* 0=800x600,1=1024x768,2=1280x720,3=1280x1024 */
+static int setting_mon2_pos = 0;   /* 0 = second screen right, 1 = left */
+static int setting_mon2_res = 0;   /* 0=800x600, 1=1024x768, 2=1280x720 */
+static int setting_mon_primary = 0; /* 0 = screen 0 primary, 1 = screen 1 primary */
 static int setting_net_enabled = 1; /* carte réseau active */
 static int setting_net_dhcp = 1;
 static char setting_net_ip[16] = "10.0.2.15";
@@ -1853,29 +1856,70 @@ static void page_network(int x, int y, int w, int h, int mx, int my)
 static const int display_res_w[4] = { 800, 1024, 1280, 1280 };
 static const int display_res_h[4] = { 600, 768, 720, 1024 };
 static const char *const display_res_lbl[4] = { "800 x 600", "1024 x 768", "1280 x 720", "1280 x 1024" };
+static const int second_res_w_dummy[3] = { 800, 1024, 1280 };
 
 static void page_display(int x, int y, int w, int h, int mx, int my)
 {
     (void)h; (void)mx; (void)my;
     heading(x, y, tr("display"), tr("Resolution, densite et echelle du texte"));
 
-    char rbuf[24]; int rp = 0;
-    int rw = gfx_width();
-    char tmp[8]; int ti = 0;
-    if (rw == 0) tmp[ti++] = '0';
-    else { while (rw > 0) { tmp[ti++] = (char)('0' + rw % 10); rw /= 10; } }
-    while (ti > 0) rbuf[rp++] = tmp[--ti];
-    rbuf[rp++] = ' '; rbuf[rp++] = 'x'; rbuf[rp++] = ' ';
-    rw = gfx_height(); ti = 0;
-    if (rw == 0) tmp[ti++] = '0';
-    else { while (rw > 0) { tmp[ti++] = (char)('0' + rw % 10); rw /= 10; } }
-    while (ti > 0) rbuf[rp++] = tmp[--ti];
-    rbuf[rp] = '\0';
-
-    card(x, y + 64, w, 110);
-    row(x + 22, y + 88, w - 44, tr("Resolution fournie par le systeme"), rbuf);
-    row(x + 22, y + 118, w - 44, tr("Densite active"),
-        setting_size ? tr("Grande") : tr("Normale"));
+    {
+        /* Multi-screen configuration: second physical screen resolution,
+         * position relative to the primary one, and which screen is primary.
+         * Fits in the top card so the existing lower controls keep their
+         * coordinates. */
+        int mon2 = gfx_second_present();
+        int sx = 0, sy = 0, sw = 0, sh = 0;
+        gfx_screen_rect(0, &sx, &sy, &sw, &sh);
+        char info[64]; int ip = 0;
+        const char *a = "Ecran 1: "; for (int k = 0; a[k]; k++) info[ip++] = a[k];
+        char nb[8]; int ni = 0; int vv = sw;
+        if (vv == 0) nb[ni++] = '0';
+        else { char t[8]; int ti = 0; while (vv > 0) { t[ti++] = (char)('0' + vv % 10); vv /= 10; } while (ti > 0) nb[ni++] = t[--ti]; }
+        for (int k = 0; k < ni; k++) info[ip++] = nb[k];
+        info[ip++] = 'x'; ni = 0; vv = sh;
+        if (vv == 0) nb[ni++] = '0';
+        else { char t[8]; int ti = 0; while (vv > 0) { t[ti++] = (char)('0' + vv % 10); vv /= 10; } while (ti > 0) nb[ni++] = t[--ti]; }
+        for (int k = 0; k < ni; k++) info[ip++] = nb[k];
+        const char *b = mon2 ? "   Ecran 2: actif" : "   Ecran 2: absent";
+        for (int k = 0; b[k]; k++) info[ip++] = b[k];
+        info[ip] = '\0';
+        card(x, y + 64, w, 132);
+        gfx_text_ui(x + 18, y + 70, info, C_INK_S);
+        /* Resolution of the second screen. */
+        gfx_text_ui(x + 18, y + 94, tr("Resolution ecran 2"), C_MUTED_S);
+        static const char *const mres_lbl[3] = { "800x600", "1024x768", "1280x720" };
+        for (int i = 0; i < 3; i++) {
+            int bx = x + 160 + i * 96, by = y + 88;
+            uint32_t bg = (i == setting_mon2_res) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (i == setting_mon2_res) ? C_WHITE_S : C_INK_S;
+            gfx_round_rect(bx, by, 90, 22, 4, bg);
+            if (i != setting_mon2_res) gfx_round_rect(bx, by, 90, 22, 4, C_BORDER_S);
+            gfx_text_ui(bx + (90 - gfx_text_ui_width(mres_lbl[i])) / 2, by + 4, mres_lbl[i], fg);
+        }
+        /* Position: second screen left or right of the primary. */
+        gfx_text_ui(x + 18, y + 122, tr("Position ecran 2"), C_MUTED_S);
+        static const char *const pos_lbl[2] = { "Droite", "Gauche" };
+        for (int i = 0; i < 2; i++) {
+            int bx = x + 160 + i * 96, by = y + 116;
+            uint32_t bg = (i == setting_mon2_pos) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (i == setting_mon2_pos) ? C_WHITE_S : C_INK_S;
+            gfx_round_rect(bx, by, 90, 22, 4, bg);
+            if (i != setting_mon2_pos) gfx_round_rect(bx, by, 90, 22, 4, C_BORDER_S);
+            gfx_text_ui(bx + (90 - gfx_text_ui_width(pos_lbl[i])) / 2, by + 4, pos_lbl[i], fg);
+        }
+        /* Primary screen. */
+        gfx_text_ui(x + 18, y + 150, tr("Ecran principal"), C_MUTED_S);
+        static const char *const prim_lbl[2] = { "Ecran 1", "Ecran 2" };
+        for (int i = 0; i < 2; i++) {
+            int bx = x + 160 + i * 96, by = y + 144;
+            uint32_t bg = (i == setting_mon_primary) ? C_ACCENT_S : C_CARD_S;
+            uint32_t fg = (i == setting_mon_primary) ? C_WHITE_S : C_INK_S;
+            gfx_round_rect(bx, by, 90, 22, 4, bg);
+            if (i != setting_mon_primary) gfx_round_rect(bx, by, 90, 22, 4, C_BORDER_S);
+            gfx_text_ui(bx + (90 - gfx_text_ui_width(prim_lbl[i])) / 2, by + 4, prim_lbl[i], fg);
+        }
+    }
 
     gfx_text_ui_bold(x, y + 204, tr("Densite de l'interface"), C_INK_S);
     gfx_text_ui(x, y + 228,
@@ -2746,6 +2790,12 @@ static void settings_save(void)
     settings_append_int(buf, &p, setting_mt_vdesk);
     settings_append(buf, &p, "\nres=");
     settings_append_int(buf, &p, setting_res);
+    settings_append(buf, &p, "\nmon2_pos=");
+    settings_append_int(buf, &p, setting_mon2_pos);
+    settings_append(buf, &p, "\nmon2_res=");
+    settings_append_int(buf, &p, setting_mon2_res);
+    settings_append(buf, &p, "\nmon_primary=");
+    settings_append_int(buf, &p, setting_mon_primary);
     settings_append(buf, &p, "\nlang=");
     settings_append_int(buf, &p, setting_lang);
     settings_append(buf, &p, "\ndevice=");
@@ -3118,6 +3168,14 @@ void settings_load(void)
         serial_write(" privacy_cookies=");
         serial_write_dec((uint64_t)(setting_cookies ? 1 : 0));
         serial_write("\n");
+        gfx_apply_screens(setting_mon2_res, setting_mon2_pos, setting_mon_primary);
+        serial_write("settings: screens pos=");
+        serial_write(setting_mon2_pos ? "left" : "right");
+        serial_write(" res=");
+        serial_write_dec((uint64_t)setting_mon2_res);
+        serial_write(" primary=");
+        serial_write_dec((uint64_t)setting_mon_primary);
+        serial_write("\n");
         return;
     }
 
@@ -3324,6 +3382,14 @@ void settings_load(void)
                 q += 4; setting_res = 0;
                 while (*q >= '0' && *q <= '9') { setting_res = setting_res * 10 + (*q - '0'); q++; }
                 if (setting_res < 0 || setting_res > 3) setting_res = 0;
+            } else if (strncmp(q, "mon2_pos=", 9) == 0) {
+                q += 9; setting_mon2_pos = (*q == '1') ? 1 : 0;
+            } else if (strncmp(q, "mon2_res=", 9) == 0) {
+                q += 9; setting_mon2_res = 0;
+                while (*q >= '0' && *q <= '9') { setting_mon2_res = setting_mon2_res * 10 + (*q - '0'); q++; }
+                if (setting_mon2_res < 0 || setting_mon2_res > 2) setting_mon2_res = 0;
+            } else if (strncmp(q, "mon_primary=", 12) == 0) {
+                q += 12; setting_mon_primary = (*q == '1') ? 1 : 0;
             } else if (strncmp(q, "lang=", 5) == 0) {
                 q += 5; setting_lang = 0;
                 while (*q >= '0' && *q <= '9') { setting_lang = setting_lang * 10 + (*q - '0'); q++; }
@@ -3430,6 +3496,14 @@ void settings_load(void)
     desktop_set_theme(setting_theme);
     desktop_set_ui_scale(setting_size);
     gfx_set_text_scale(100 + setting_text_scale * 25);
+    gfx_apply_screens(setting_mon2_res, setting_mon2_pos, setting_mon_primary);
+    serial_write("settings: screens pos=");
+    serial_write(setting_mon2_pos ? "left" : "right");
+    serial_write(" res=");
+    serial_write_dec((uint64_t)setting_mon2_res);
+    serial_write(" primary=");
+    serial_write_dec((uint64_t)setting_mon_primary);
+    serial_write("\n");
     desktop_taskbar_set_autohide(setting_taskbar_auto);
     gfx_set_contrast(setting_contrast);
     desktop_volume_set(setting_sound ? setting_volume : 0);
@@ -5677,6 +5751,44 @@ int settings_click(int x, int y, int w, int h, int mx, int my)
     }
 
     if (page == 6) {
+        for (int i = 0; i < 3; i++) {
+            int bx = cx + 160 + i * 96, mby = y + 24 + 88;
+            if (mx >= bx && mx < bx + 90 && my >= mby && my < mby + 22) {
+                setting_mon2_res = i;
+                gfx_apply_screens(setting_mon2_res, setting_mon2_pos, setting_mon_primary);
+                desktop_request_paint();
+                settings_save();
+                serial_write("settings: screen resolution ");
+                serial_write_dec((uint64_t)second_res_w_dummy[i]);
+                serial_write("\n");
+                return 1;
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + 160 + i * 96, pby = y + 24 + 116;
+            if (mx >= bx && mx < bx + 90 && my >= pby && my < pby + 22) {
+                setting_mon2_pos = i;
+                gfx_apply_screens(setting_mon2_res, setting_mon2_pos, setting_mon_primary);
+                desktop_request_paint();
+                settings_save();
+                serial_write("settings: screen position ");
+                serial_write(setting_mon2_pos ? "left\n" : "right\n");
+                return 1;
+            }
+        }
+        for (int i = 0; i < 2; i++) {
+            int bx = cx + 160 + i * 96, pby = y + 24 + 144;
+            if (mx >= bx && mx < bx + 90 && my >= pby && my < pby + 22) {
+                setting_mon_primary = i;
+                gfx_apply_screens(setting_mon2_res, setting_mon2_pos, setting_mon_primary);
+                desktop_request_paint();
+                settings_save();
+                serial_write("settings: screen primary ");
+                serial_write_dec((uint64_t)setting_mon_primary);
+                serial_write("\n");
+                return 1;
+            }
+        }
         int by = y + 24 + 256;
         for (int i = 0; i < 2; i++) {
             int bx = cx + i * 150;
