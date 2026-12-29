@@ -1767,7 +1767,7 @@ haut).
   `rootfs/tmp/coreutilstest.sh` dans QEMU : `paste join comm split nl fold fmt
   shuf timeout nice nohup stat realpath readlink mktemp seq expr test` (`nl`,
   `fold`, `fmt`, `shuf` via `/bin/tb`).
-- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.768) :
+- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.770) :
   le journal de boot `pmm: memmap entries=16` montre la carte Limine réelle :
   type 0 (utilisable) 308 KiB + 72 140 KiB, soit 70,45 MiB ; type 5
   (bootloader récupérable) ~12,6 MiB ; type 6 (exécutable + modules)
@@ -1808,7 +1808,7 @@ haut).
   hôte), `unixpkupgrade` (25 contrôles + PERSIST 13) ; régressions
   `shelltest`, `coreutils`, `unixbasecmd`, `unixbgjobs`, `unixpkgadd`,
   `unixusers`, `unixcronat`, `texttools`, `pkgtop`, `find` rejouées sur
-  l'ISO finale, journaux et captures dans `captures/*-0.1.768.*`.
+  l'ISO finale, journaux et captures dans `captures/*-0.1.770.*`.
 
 ## What remains
 

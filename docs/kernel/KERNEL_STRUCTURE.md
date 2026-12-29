@@ -168,7 +168,7 @@ régler les dates réelles, pas seulement par chemin :
 
 - `src/kernel/mm/pmm.c` journalise au boot `pmm: memmap entries=16` et chaque
   entrée `pmm: map N type=... base=... len_kb=...` (Limine, QEMU `-m 512`).
-  Mesure sur l'ISO 0.1.768 : type 0 utilisable = 308 + 72 140 KiB (70,45 Mio),
+  Mesure sur l'ISO 0.1.770 : type 0 utilisable = 308 + 72 140 KiB (70,45 Mio),
   type 5 bootloader récupérable ~12,6 Mio, type 6 exécutable/modules =
   69 096 + 53 980 + 315 280 KiB (noyau, `initrd.tar`, `install.img`),
   framebuffer 3 Mio. Le PMM gère donc 18 266 pages (71,4 Mio), dont 18 010
