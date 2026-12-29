@@ -2284,8 +2284,12 @@ static int64_t win32_window_create(uint64_t classarg, uint64_t titlearg,
     char title[64];
     if (u_cstr(titlearg, title, sizeof title) < 0)
         title[0] = '\0';
-    if (w <= 0 || w > WIN32_MAX_W) w = WIN32_MAX_W;
-    if (h <= 0 || h > WIN32_MAX_H) h = WIN32_MAX_H;
+    /* CW_USEDEFAULT (0x80000000) garde la taille par defaut historique
+     * 520x616 ; une taille explicite peut aller jusqu'a 1024x768. */
+    if ((int32_t)w == (int32_t)0x80000000u) w = 520;
+    else if (w <= 0 || w > WIN32_MAX_W) w = WIN32_MAX_W;
+    if ((int32_t)h == (int32_t)0x80000000u) h = 616;
+    else if (h <= 0 || h > WIN32_MAX_H) h = WIN32_MAX_H;
     for (unsigned i = 0; i < WIN32_MAX_WINDOWS; i++) {
         if (st.wins[i].used)
             continue;

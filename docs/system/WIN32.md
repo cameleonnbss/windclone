@@ -1039,7 +1039,9 @@ bloquaient les jeux a boucle de messages bloquante et les fenetres > 520 px.
 
 - Les surfaces de fenetre Win32 passent de 520x616 a **1024x768** (tampon
   `raster` statique de 3 Mio) ; `WS_VISIBLE` a la creation marque la fenetre
-  visible et peint son fond. Snake QR demande 640x480.
+  visible et peint son fond. `CW_USEDEFAULT` en largeur/hauteur garde la
+  taille historique 520x616 (CPong), une taille explicite va jusqu'a
+  1024x768 ; Snake QR demande 640x480.
 - Pendant l'attente bloquante de `GetMessageA` (boucle de jeu Win32 sans
   `PeekMessageA`), le noyau appelle `shell_program_pump`, `desktop_frame`
   quand une animation ou une surface sale le demande, et vide les touche
