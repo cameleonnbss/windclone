@@ -25,6 +25,12 @@ multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 (`src/kernel/ui/desktop/icons_data.c`, `src/kernel/include/icons.h`) et
 `docs/ICONS.md`.
 
+Quand un ICO n'a pas de trame à la taille demandée, `mkicons.py` rééchantillonne
+la plus petite trame plus grande. Il ignore une trame plus grande opaque alors
+que l'icône a des trames transparentes : `tasks.ico` (To Do) livre une trame
+256 px aplatie sur fond noir, donc la trame 64 px vient de la trame 48 px
+transparente au lieu de recopier ce carré noir.
+
 ## Liste avant / après
 
 | Icône | Avant | Après | Note |
@@ -35,7 +41,7 @@ multi-tailles (16, 24, 32, 48, 64 et 256 px) depuis sa source, puis
 | `WC_ICON_CAMERA` | Glyphe Segoe Fluent `U+E722` | `resources/icons/windows/applications/camera.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Caméra) |
 | `WC_ICON_CONTACTS` | Glyphe Segoe Fluent `U+E77B` | `resources/icons/windows/applications/people.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Contacts) |
 | `WC_ICON_PHONE` | Glyphe Segoe Fluent `U+E717` | `resources/icons/windows/applications/yourphone.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Phone Link) |
-| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Microsoft To Do) |
+| `WC_ICON_TODO` | Glyphe Segoe Fluent `U+E9D5` | `resources/icons/windows/applications/tasks.ico` (vraie icône Windows) | Remplacée (vraie icône Windows Microsoft To Do) ; trame 64 px sur fond transparent (rééchantillonnée depuis la trame 48 px, la trame 256 px du pack étant aplatie sur noir) |
 | `WC_ICON_WINCRAFT_APP` | Glyphe Segoe Fluent `U+E7FC` | `resources/icons/free/win11-theme/wincraft.ico` (Win11-icon-theme, GPL-3.0) | Remplacée (jeu original, pas d'icône officielle ; manette, source `input-gamepad.svg`) |
 | `WC_ICON_DOOM_APP` | Glyphe Segoe Fluent `U+E99A` | `resources/icons/free/win11-theme/doom.ico` (Win11-icon-theme, GPL-3.0) | Remplacée par le logo DOOM de Win11-icon-theme (source `src/apps/scalable/doom.svg`, commit `af5b3d6d`, 2025-03-14) ; aucune ressource id Software |
 | `WC_ICON_TETRIS_APP` | Glyphe Segoe Fluent `U+EA86` | `resources/icons/free/fluentui/tetris.ico` (Fluent UI Tetris App, MIT) | Remplacée par de vrais blocs tombants (`assets/Tetris App/SVG/ic_fluent_tetris_app_48_filled.svg`, commit `acc9fdaa`), remplis en bleu d'accent `#0078D4` au lieu du `#212121` d'origine pour rester lisibles sur la barre sombre |
@@ -93,31 +99,56 @@ doublon.
 
 ## Vérification réelle (QEMU, 1024×768)
 
-Vérifié dans une session graphique QEMU réelle (captures relues une à une)
-sur les ISO 0.1.721 (bureau, barre des tâches, Explorateur, 10 applis
-ouvertes) puis 0.1.730 (menu Démarrer, recherches, épinglage, lancement
-Tetris, bureau, Explorateur) :
+Captures réelles produites par `python3 tools/shots/icons-shots.py` sur l'ISO
+0.1.762 (mêmes icônes et même rendu qu'en 0.1.765) et relues une à une :
 
-- **Bureau** : les 10 applis et jeux remplacés (Paint, Outil Capture,
-  Caméra, Contacts, Téléphone, To Do, WinCraft, DOOM, Tetris, Solitaire)
-  affichent leur vraie icône ou leur recréation libre, nette, sans
-  étirement.
-- **Barre des tâches** : les 10 mêmes applis, ouvertes depuis leurs icônes
-  du bureau, ont une icône nette sur leur bouton de barre des tâches
-  (grandeur native). Caméra épinglée depuis le menu Démarrer montre aussi
-  sa vraie icône dans la barre.
-- **Menu Démarrer** : les tuiles épinglées montrent la vraie icône Paint.
-  La vue « Toutes les applications » (60 lignes visibles sur 106) affiche
-  désormais en priorité les applis et jeux du noyau et de `/bin` (Paint,
-  Outil Capture, Caméra, Contacts, Téléphone, To Do, Calendrier, Horloge,
-  Vidéo, WinCraft, DOOM, Tetris, Solitaire, Calculatrice, Bloc-notes,
-  Navigateur, Photos, Paquets, etc.) avec leur icône. La recherche
-  `paint`, `snip`, `camera`, `contacts`, `phone`, `todo`, `wincraft`,
-  `doom`, `tetris` et `solitaire` renvoie chaque fois 1 application avec
-  son icône ; `tetris` lancé depuis la recherche ouvre le jeu avec son
-  icône dans la barre des tâches et la notification.
+| Capture (`docs/screenshots/`) | Ce qu'elle montre |
+| --- | --- |
+| `icones-bureau.png` | Bureau complet : les 10 applis et jeux remplacés (Paint, Outil Capture, Caméra, Contacts, Téléphone, To Do, WinCraft, DOOM, Tetris, Solitaire) et les icônes du pack Windows (Ce PC, Documents, Paramètres, Navigateur, Corbeille, Calculatrice, dossiers et fichiers) |
+| `icones-menu-demarrer.png` | Menu Démarrer, vue épinglée : tuiles Calc, Explorateur, Paramètres, Lecteur multimédia, Enregistreur, Bloc-notes, Navigateur, Photos, Gestionnaire des tâches, WordPad, Météo, Paint |
+| `icones-menu-recherche-doom.png` | Recherche `doom` : résultat DOOM à 16 px avec son icône et les fichiers trouvés |
+| `icones-menu-applis.png` | « Toutes les applications » (60 lignes visibles sur 106) : les 10 applis et jeux remplacés y figurent à 16 px avec leur icône |
+| `icones-explorateur.png` | Explorateur : icônes de la barre d'outils, du volet rapide, dossiers, documents, PDF, CSV et lecteur à 20 px |
+| `icones-barre-taches-1.png` | Barre des tâches avec Paint, Outil Capture, Caméra, Contacts et Téléphone ouverts (24 px natifs) |
+| `icones-barre-taches-2.png` | Barre des tâches avec To Do, WinCraft, DOOM, Tetris et Solitaire ouverts (24 px natifs) |
+| `icones-zoom.png` | Assemblage de recadrages réels des 10 icônes remplacées : bureau 44 px (zoom 3×), barre des tâches 24 px (zoom 4×), menu Démarrer 16 px (zoom 6×) ; aucun carré vide, aucune icône déformée |
+
+Relu en détail :
+
+- **Bureau** : les 10 icônes sont nettes, sans flou ni étirement ; To Do
+  n'a plus de carré noir (trame 64 px transparente), DOOM affiche le
+  wordmark blanc sur son fond sombre, WinCraft la manette, Tetris les
+  blocs bleus.
+- **Barre des tâches** : les 10 mêmes applis, ouvertes par le dialogue
+  Exécuter, affichent leur icône nette à 24 px (taille native) dans leur
+  bouton ; la zone de notification garde ses glyphes Segoe Fluent réels.
+- **Menu Démarrer** : la vue « Toutes les applications » affiche en priorité
+  les applis et jeux du noyau et de `/bin` avec leur icône ; les 10 icônes
+  remplacées y sont présentes à 16 px. La recherche `doom` renvoie bien
+  DOOM et un clic la lance.
 - **Explorateur** : icônes de fichiers, dossiers et lecteurs réelles,
-  nettes, sans étirement.
+  nettes ; les lignes à 20 px sont désormais rééchantillonnées par aire.
+
+### Rendu corrigé après relecture
+
+Deux défauts de rendu ont été trouvés dans les tableaux et corrigés :
+
+1. `gfx_blit_argb_scaled()` (`src/kernel/drivers/gfx.c`) utilisait le voisin
+   le plus proche : un 48 px peint à 44 px (tuiles du bureau), un 64 px à
+   56 px, un 48 px à 40 px (tuiles du menu Démarrer), un 24 px à 20 px
+   (Explorateur, Paramètres) ou un 16 px à 14/12 px (petites lignes,
+   boutons de titre) perdaient des lignes et des colonnes et sortaient
+   crénelés. Le rééchantillonnage fait maintenant la moyenne par aire des
+   pixels sources couverts, pondérée par l'alpha (prémultiplié), et une
+   interpolation bilinéaire au-delà de 64 px. Contrôle : les crops 16 px de
+   `icones-menu-applis.png` et 24 px des captures de barre des tâches sont
+   identiques pixel pour pixel aux tableaux du noyau ; les 44 px du bureau
+   restent nets.
+2. `tools/assets/mkicons.py` tirait la trame 64 px de To Do de la trame
+   256 px de `tasks.ico`, qui est entièrement opaque sur fond noir. La
+   fonction `frame()` ignore désormais une trame plus grande opaque quand
+   l'ICO a des trames transparentes et rééchantillonne la trame 48 px
+   transparente ; `wc_icon_todo_64` a retrouvé ses pixels transparents.
 
 Aucune icône d'application ou de jeu ne reste à trouver : WinCraft est un
 jeu original sans icône officielle (manette Win11-icon-theme), la Météo

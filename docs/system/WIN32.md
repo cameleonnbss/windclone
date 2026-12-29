@@ -829,7 +829,7 @@ appeler `RtlUnwindEx` reprend le CONTEXT de la faute sans depiler les trames
 intermediaires (pas de `RtlUnwindEx` implicite avant reprise).
 ## Lot jeux et compatibilite .exe 0.1.764 : tri, tubes, sections, environnement, DIB
 
-Base `main` 0.1.763 (`7ef3aa6`), version finale 0.1.764. Neuf APIs passent de
+Base initiale `main` 0.1.763 (`7ef3aa6`), rebase/fusion sur `main` 0.1.766 (`45fb311`), version finale 0.1.767. Neuf APIs passent de
 stub a implementation reelle (table `win32_api.h`, ids 464 a 472,
 `WIN32_API_COUNT` 472) et les primitives GDI dessinent maintenant sur la
 surface choisie (fenetre ou DIB en memoire).
@@ -940,7 +940,8 @@ surface choisie (fenetre ou DIB en memoire).
 
 ### Verification
 
-- `make -j4` et ISO 0.1.764 ; `tools/tests/test-pe.py` (sections 1 a 10),
+- `make -j4` et ISO 0.1.767 ; `tools/tests/test-pe.py` (sections 1 a 10),
   `freeware-test.py`, `doom-test.py`, `games-test.py`, `games-save-test.py`,
   `pong-test.py`, `minigzip-test.py` et `test-python.py` verts sur l'ISO
   finale ; journaux copies dans `captures/lot-0.1.764-*.log`.
+

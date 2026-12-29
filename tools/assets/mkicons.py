@@ -253,19 +253,43 @@ def frame(path, size):
     whole point of shipping the real files: at 16 px Windows' own artist
     moved pixels around, and resampling the 256 px frame loses that. Only
     when the file has no frame at this size do we resample the smallest
-    larger one (so 64 comes from the 256 px frame, never from 48)."""
+    larger one (so 64 comes from the 256 px frame, never from 48). A larger
+    frame that is opaque while the icon's other frames have transparency is
+    not used (tasks.ico ships a 256 px frame flattened on black): the next
+    transparent frame is taken instead, or the largest transparent smaller
+    one when none is bigger."""
+    def load(side):
+        im = Image.open(path)
+        im.size = (side, side)
+        return im.convert("RGBA")
+
     im = Image.open(path)
     have = sorted(im.info.get("sizes") or [im.size])
     if (size, size) in have:
-        im.size = (size, size)
-        return im.convert("RGBA")
-    bigger = [s for s in have if s[0] >= size]
-    src = bigger[0][0] if bigger else have[-1][0]
-    im.size = (src, src)
-    im = im.convert("RGBA")
+        return load(size)
+
+    def has_clear(px):
+        return any(a < 40 for a in px.getchannel("A").getdata())
+
+    chosen = None
+    for side in [s[0] for s in have if s[0] > size]:
+        px = load(side)
+        if has_clear(px):
+            chosen = (side, px)
+            break
+    if chosen is None:
+        for side in [s[0] for s in have if s[0] < size][::-1]:
+            px = load(side)
+            if has_clear(px):
+                chosen = (side, px)
+                break
+    if chosen is None:
+        side = next((s[0] for s in have if s[0] >= size), have[-1][0])
+        chosen = (side, load(side))
+    src, px = chosen
     if src == size:
-        return im
-    return im.resize((size, size), Image.LANCZOS)
+        return px
+    return px.resize((size, size), Image.LANCZOS)
 
 
 def glyph(cp, size):
