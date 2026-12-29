@@ -4325,18 +4325,42 @@ static void world_stream_tick(void)
     else if (lx <= WX - EDGE_PREP_AT && lx > WX - EDGE_SHIFT_AT) zx = -1;
     if (lz >= EDGE_PREP_AT && lz < EDGE_SHIFT_AT) zz = 1;
     else if (lz <= WZ - EDGE_PREP_AT && lz > WZ - EDGE_SHIFT_AT) zz = -1;
-    /* The prepared strip is the one of the edge the player is heading to: the
-     * dominant motion axis picks the direction, so a player standing in one
-     * prep zone while flying along the other axis prepares the strip he will
-     * really cross (fast slide). No motion (or a blocked walk): the zone the
-     * player stands in. */
+    /* The prepared strip is the one of the edge the player reaches FIRST:
+     * the slide happens at the shift threshold of an axis (x is checked
+     * first), so the time left to that threshold (distance / speed of the
+     * axis) picks the strip. A diagonal flight reaches both edges at almost
+     * the same moment; the strip already being prepared is kept when it is
+     * nearly as close, so frame to frame noise in the motion cannot restart
+     * the preparation (fast slide). No motion (or a blocked walk): the zone
+     * the player stands in. */
     int mvx = px - stream_px, mvz = pz - stream_pz;
     stream_px = px; stream_pz = pz;
-    int want = 0;
     int ax = mvx < 0 ? -mvx : mvx, az = mvz < 0 ? -mvz : mvz;
-    if (ax >= az && zx && ((mvx > 0 && zx == 1) || (mvx < 0 && zx == -1))) want = zx;
-    else if (zz && ((mvz > 0 && zz == 1) || (mvz < 0 && zz == -1))) want = 2 * zz;
-    else if (zx && ((mvx > 0 && zx == 1) || (mvx < 0 && zx == -1))) want = zx;
+    int64_t tx = -1, tz = -1;       /* frames to the x / z slide, scaled */
+    if (zx && ax && ((mvx > 0 && zx == 1) || (mvx < 0 && zx == -1))) {
+        int d = zx > 0 ? EDGE_SHIFT_AT - lx : lx - (WX - EDGE_SHIFT_AT);
+        if (d < 0) d = 0;
+        tx = (int64_t)d * az;
+    }
+    if (zz && az && ((mvz > 0 && zz == 1) || (mvz < 0 && zz == -1))) {
+        int d = zz > 0 ? EDGE_SHIFT_AT - lz : lz - (WZ - EDGE_SHIFT_AT);
+        if (d < 0) d = 0;
+        tz = (int64_t)d * ax;
+    }
+    int want = 0;
+    if (tx >= 0 && tz >= 0) {
+        int pick = tx <= tz ? zx : 2 * zz;      /* the slide checks x first */
+        if ((prep_dir == zx || prep_dir == 2 * zz) && prep_dir != pick) {
+            int64_t tkeep = prep_dir == zx ? tx : tz;
+            int64_t tpick = prep_dir == zx ? tz : tx;
+            if (tkeep * 4 <= tpick * 5) pick = prep_dir;
+        }
+        want = pick;
+    } else if (tx >= 0) {
+        want = zx;
+    } else if (tz >= 0) {
+        want = 2 * zz;
+    }
     if (!want) {
         /* still inside the zone of the strip already prepared: keep it */
         if ((prep_dir == 1 && zx == 1) || (prep_dir == -1 && zx == -1) ||
