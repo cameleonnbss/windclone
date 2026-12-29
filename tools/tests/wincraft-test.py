@@ -761,6 +761,26 @@ def run(proc):
         lc(*g["result"])
         check(r"wincraft: crafted Porte", "3x3 grid crafts a door (2x3 planks)", 2, prev)
         lc(*g["storage"][17])
+        # ---- arrow keys drive the same slot cursor: Up/Left = previous slot,
+        # Down/Right = next slot (keyboard.c sends them as ESC [ A/B/C/D) ----
+        def key_arrow(k):
+            p0 = len(log_text())
+            m.qmp.chord(k)
+            mm = wait_for(r"wincraft: key slot (inv|grid|out|chest|fin|ffuel|fout) (\d+) n=(\d+) (.*)", 4, p0)
+            return (mm.group(1), int(mm.group(2)))
+        try:
+            n0 = key_slot("w")[0]            # reveal the cursor (starts on the hotbar slot)
+            n_up = key_arrow("up")
+            n_back = key_arrow("down")
+            n_left = key_arrow("left")
+            n_right = key_arrow("right")
+            if n_up != n0 and n_back == n0 and n_left == n_up and n_right == n0:
+                print("PASS: arrow keys move the slot cursor (Up/Left previous, Down/Right next, back to the same slot)")
+            else:
+                fail("arrow keys cursor: start %r up %r down %r left %r right %r"
+                     % (n0, n_up, n_back, n_left, n_right))
+        except RuntimeError as e:
+            fail("arrow keys in the container screen: %s" % e)
         # ---- keyboard crafting: the 3x3 table driven only by the keys -----
         prev = len(log_text())
         k = key_nav(lambda kind, idx, name, n: kind == "inv" and name == "Planches" and n >= 3)
@@ -1408,6 +1428,41 @@ def run(proc):
     else:
         fail("Q throws the held item on the ground")
 
+    # ---- broken blocks give their item on the ground (real reward) -----
+    tp_home()
+    m.move_rel(0, 200)          # pitch at the clamp, then raise the view so
+    m.move_rel(0, -95)          # the crosshair meets the ground ~2.5 blocks ahead
+    time.sleep(0.4)
+    ok_bd = None
+    for attempt in range(5):
+        if attempt:
+            m.move_rel(120, -6)
+            time.sleep(0.35)
+        prev = len(log_text())
+        m.qmp.button("left", True)
+        try:
+            wait_for(r"wincraft: block broken \d+ at \d+,\d+,\d+", 4.0, prev)
+            ok_bd = wait_for(r"wincraft: block drop (\d+) count=1 at (-?\d+),(-?\d+),(-?\d+)", 2.0, prev)
+        except RuntimeError:
+            ok_bd = None
+        m.qmp.button("left", False)
+        time.sleep(0.15)
+        if ok_bd:
+            break
+    drop_item = None
+    drop_cell = None
+    if ok_bd:
+        drop_item = ok_bd.group(1)
+        drop_cell = ok_bd.groups()[1:]
+        print("PASS: a broken block gives its item on the ground (item %s at %s,%s,%s)" % ok_bd.groups())
+        try:
+            mr = wait_for(r"wincraft: rest %s count=1 at (-?\d+),(-?\d+),(-?\d+)" % drop_item, 6, prev)
+            drop_cell = mr.groups()
+        except RuntimeError:
+            pass
+    else:
+        fail("a broken block gives its item on the ground")
+
     # ---- pause, save, back to title, reload ----------------------------
     pos = len(log_text())
     m.qmp.chord("esc")
@@ -1415,8 +1470,8 @@ def run(proc):
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-pause.ppm")
     click_hold(m, 512, 340)  # Sauvegarder
-    SAVED_RE = r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+(?: pos=-?\d+,-?\d+,-?\d+)?"
-    LOADED_RE = r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+(?: seed=\d+)?(?: pos=-?\d+,-?\d+,-?\d+)?"
+    SAVED_RE = r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+(?: drops=\d+)?(?: pos=-?\d+,-?\d+,-?\d+)?"
+    LOADED_RE = r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+(?: drops=\d+)?(?: seed=\d+)?(?: pos=-?\d+,-?\d+,-?\d+)?"
     ok_save = check(SAVED_RE,
                     "pause saves the full world state in /Users/user/WinCraft", 8, pos)
     saved = {}
@@ -1443,7 +1498,7 @@ def run(proc):
         mp = re.search(r" pos=(-?\d+),(-?\d+),(-?\d+)", ml.group(0))
         loaded_pos = mp.groups() if mp else None
         print("loaded:", loaded, loaded_pos)
-        same = all(loaded.get(k) == saved.get(k) for k in ("edits", "inv", "chest", "smelted"))
+        same = all(loaded.get(k) == saved.get(k) for k in ("edits", "inv", "chest", "smelted", "drops"))
         if same:
             print("PASS: reload restores the exact blocks, inventory, chest and furnace")
         else:
@@ -1452,9 +1507,19 @@ def run(proc):
             print("PASS: reload restores the player position (%s,%s,%s)" % saved_pos)
         else:
             fail("reload moves the player: saved %r loaded %r" % (saved_pos, loaded_pos))
+        if drop_item and saved.get("drops", 0) >= 1 and loaded.get("drops") == saved.get("drops"):
+            print("PASS: reload restores the items lying on the ground (drops=%d)" % loaded["drops"])
+        else:
+            fail("the items on the ground are not restored: saved %r loaded %r, block drop %r"
+                 % (saved.get("drops"), loaded.get("drops"), drop_item))
     check(r"wincraft: world loaded", "saved world restored")
     check(r"wincraft: loaded shapes slab=\d+ stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
           "reload restores the stairs, the bed and the doors of the other woods", 4, pos)
+    if drop_item and drop_cell:
+        p2 = len(log_text())
+        m.type_text("/tp %s %s %s\n" % tuple(drop_cell))
+        check(r"wincraft: picked up %s count=1 at " % drop_item,
+              "after the reload the block item on the ground goes back to the inventory", 10, p2)
 
     # ---- options from the pause menu, F11 fullscreen -------------------
     pos = len(log_text())
@@ -1555,17 +1620,19 @@ def run(proc):
         m.move_rel(0, 200)           # pitch straight down (the clamp)
         time.sleep(0.3)
         m.move_rel(0, -19)           # first ring: the ground 0.5 to 1 block ahead
-        if place_expect(r"creative place \d+ count=3", tries=96, sweep=True, rounds=1):
+        first_c = place_expect(r"creative place \d+ count=\d+", tries=96, sweep=True, rounds=1)
+        if first_c:
             placed_c = True
+            dirt_n = re.search(r"count=(\d+)", first_c).group(1)
             break
     if placed_c:
-        print("PASS: placing a block in creative mode keeps the stack (3 dirt)")
+        print("PASS: placing a block in creative mode keeps the stack (%s dirt)" % dirt_n)
         # same ring sweep from the landing spot: the rays that hit the block
         # just placed open nothing, the next free cell takes the dirt again
         m.move_rel(0, 200)
         time.sleep(0.3)
         m.move_rel(0, -19)
-        second_ok = bool(place_expect(r"creative place \d+ count=3", tries=96, sweep=True, rounds=1))
+        second_ok = bool(place_expect(r"creative place \d+ count=%s" % dirt_n, tries=96, sweep=True, rounds=1))
         if second_ok:
             print("PASS: a second creative placement still keeps the stack")
         else:
@@ -1651,6 +1718,44 @@ def run(proc):
     m.qmp.chord("g")
     check(r"wincraft: gamemode survival", "G switches back to survival mode", 4, pos)
     time.sleep(0.4)
+
+    # ---- passive mob: a spawned cow walks and can be hit with the mouse --
+    p0 = len(log_text())
+    m.type_text("/mob cow 3\n")
+    try:
+        mc = wait_for(r"wincraft: mob spawn cow dist=3 x=(-?\d+) y=(-?\d+) z=(-?\d+) px=(-?\d+) py=(-?\d+) pz=(-?\d+) yaw=(-?\d+) pitch=(-?\d+)", 8, p0)
+        # /mob puts the cow along the player's yaw: only the pitch needs aiming
+        # (mouse sensitivity 5: one mouse pixel is one unit of yaw or pitch)
+        mx_, my_, mz_, pcx, pcy, pcz, yaw0, pitch0 = [int(v) for v in mc.groups()]
+        ddx = (mx_ + 0.5) - (pcx + 0.5); ddz = (mz_ + 0.5) - (pcz + 0.5)
+        ddy = (my_ + 0.45) - (pcy + 1.62)
+        tyaw = int(round(math.atan2(ddx, -ddz) * 1024 / (2 * math.pi))) & 1023
+        dyaw = (tyaw - yaw0 + 512) & 1023
+        if dyaw > 512: dyaw -= 1024
+        tpitch = int(round(math.atan2(ddy, math.hypot(ddx, ddz)) * 1024 / (2 * math.pi)))
+        m.move_rel(dyaw, -(tpitch - pitch0))
+        time.sleep(0.5)
+        hits = 0
+        killed = False
+        for _ in range(6):
+            p1 = len(log_text())
+            press_hold(m, "left", 0.12)
+            time.sleep(0.35)
+            seg = log_text()[p1:]
+            if re.search(r"wincraft: mob hurt cow hp=\d+", seg):
+                hits += 1
+            if "wincraft: mob killed cow" in seg:
+                killed = True
+                break
+        if hits >= 1 and killed:
+            print("PASS: a passive mob can be hit with the mouse (cow hurt %d times then killed)" % hits)
+        else:
+            fail("hitting the cow with the mouse: hurt %d times, killed %r" % (hits, killed))
+        p2 = len(log_text())
+        m.type_text("/mob cow 5\n")
+        check(r"wincraft: mob move cow", "a passive mob walks around after spawning", 90, p2)
+    except RuntimeError as e:
+        fail("the cow spawn was not logged: %s" % e)
 
     # ---- night, hostile/passive mobs -----------------------------------
     pos = len(log_text())

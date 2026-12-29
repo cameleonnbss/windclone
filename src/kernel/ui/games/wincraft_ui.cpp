@@ -834,7 +834,7 @@ static void draw_container(int x, int y, int w, int h)
     /* two lines: at the native 16 px grid the old single line no longer fits
      * the 352 px panel width */
     wct_ell(px + 8, py + 338, "Clic G : prendre   Clic D : 1", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
-    wct_ell(px + 8, py + 360, "ZQSD : case  Espace/X : clic  E : fermer", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
+    wct_ell(px + 8, py + 360, "Fleches/ZQSD : case  Espace/X : clic  E : fermer", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
     {   /* back to client-relative coordinates for hit tests */
         int k;
         g_px -= x; g_py -= y;

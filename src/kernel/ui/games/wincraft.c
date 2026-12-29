@@ -1444,8 +1444,10 @@ struct arrow { int alive, life; fix x, y, z, vx, vy, vz; };
 /* dropped items: the Q key throws one item of the selected hotbar stack on
  * the ground; the item falls, rests there and goes back to the inventory
  * when the player comes within a block of it */
-#define MAX_DROPS 16
-struct drop { int alive, item, count, age, on_ground; fix x, y, z, vx, vy, vz; uint32_t tex[256]; };
+#define MAX_DROPS 32
+struct drop { int alive, item, count, age, on_ground, rested; fix x, y, z, vx, vy, vz; uint32_t tex[256]; };
+static void make_drop_tex(struct drop *d);
+static void spawn_block_drop(int bx, int by, int bz, int id);
 static struct mob mobs[MAX_MOBS];
 static struct arrow arrows[MAX_ARROWS];
 static struct drop drops[MAX_DROPS];
@@ -1886,7 +1888,6 @@ static void recentre_window(int ax, int az)
     light_rebuild_all();
     for (int i = 0; i < MAX_MOBS; i++) mobs[i].alive = 0;
     for (int i = 0; i < MAX_ARROWS; i++) arrows[i].alive = 0;
-    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
     view_valid = 0;
 }
 
@@ -1995,8 +1996,8 @@ static void save_world(void)
     if (g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS) return;
     vfs_mkdir(SAVE_DIR);
     int k = 0;
-    save_words[k++] = 0x32574357;         /* "WCW2"; version 8 = flow levels saved with the edits */
-    save_words[k++] = 8;
+    save_words[k++] = 0x32574357;         /* "WCW2"; version 9 = items on the ground saved */
+    save_words[k++] = 9;
     save_words[k++] = (int32_t)world_seed;
     save_words[k++] = day_time;
     save_words[k++] = org_x; save_words[k++] = org_z;
@@ -2013,6 +2014,19 @@ static void save_world(void)
                                     ((int)(edits[i].door & 3) << 14));
         save_words[k++] = (int32_t)(edits[i].lvl & 3);
     }
+    /* version 9: items lying on the ground: x, y, z (Q16.16), item, count */
+    int ndrops = 0;
+    for (int i = 0; i < MAX_DROPS; i++)
+        if (drops[i].alive && drops[i].count > 0) ndrops++;
+    save_words[k++] = ndrops;
+    for (int i = 0; i < MAX_DROPS; i++) {
+        if (!drops[i].alive || drops[i].count <= 0) continue;
+        save_words[k++] = (int32_t)drops[i].x;
+        save_words[k++] = (int32_t)drops[i].y;
+        save_words[k++] = (int32_t)drops[i].z;
+        save_words[k++] = drops[i].item;
+        save_words[k++] = drops[i].count;
+    }
     int uiblob_at = k + 1;
     int uiblob_len = wcui_export(save_words + uiblob_at, 5400 - uiblob_at);
     save_words[k++] = uiblob_len;
@@ -2026,6 +2040,8 @@ static void save_world(void)
         serial_write_dec((uint64_t)wcui_chest_total());
         serial_write(" smelted=");
         serial_write_dec((uint64_t)wcui_furnace_smelted());
+        serial_write(" drops=");
+        serial_write_dec((uint64_t)ndrops);
         serial_write(" pos=");
         serial_write_int(px >> 16); serial_write(",");
         serial_write_int(py >> 16); serial_write(",");
@@ -2116,6 +2132,24 @@ static int load_world(void)
         serial_write_dec((uint64_t)ndoor4);
         serial_write("\n");
     }
+    /* version 9: items lying on the ground, restored where they rested */
+    for (int i = 0; i < MAX_DROPS; i++) drops[i].alive = 0;
+    int ndrops = 0;
+    if (sver >= 9 && k < words) {
+        int nd = save_words[k++];
+        if (nd < 0) nd = 0;
+        if (nd > MAX_DROPS) nd = MAX_DROPS;
+        for (int i = 0; i < nd && k + 5 <= words; i++) {
+            struct drop *d = &drops[i];
+            d->x = save_words[k++]; d->y = save_words[k++]; d->z = save_words[k++];
+            d->item = save_words[k++]; d->count = save_words[k++];
+            if (d->item <= 0 || d->item >= WC_ITEM_COUNT || d->count <= 0) continue;
+            d->alive = 1; d->age = 25; d->on_ground = 1; d->rested = 1;
+            d->vx = 0; d->vy = 0; d->vz = 0;
+            make_drop_tex(d);
+            ndrops++;
+        }
+    }
     if (k + 2 <= words) {
         int blob = save_words[k++];
         if (blob > 0 && k + blob <= words) {
@@ -2141,6 +2175,8 @@ static int load_world(void)
     serial_write_dec((uint64_t)wcui_chest_total());
     serial_write(" smelted=");
     serial_write_dec((uint64_t)wcui_furnace_smelted());
+    serial_write(" drops=");
+    serial_write_dec((uint64_t)ndrops);
     serial_write(" seed=");
     serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
     serial_write(" pos=");
@@ -2550,6 +2586,11 @@ static int damage_mob(int i, int dmg)
         log_mob("mob killed", m->type);
         return 1;
     }
+    serial_write("wincraft: mob hurt ");
+    serial_write(mob_name(m->type));
+    serial_write(" hp=");
+    serial_write_dec((uint64_t)m->hp);
+    serial_write("\n");
     return 0;
 }
 
@@ -2701,7 +2742,7 @@ static void break_target(int bx, int by, int bz)
     }
     rebuild_faces_around(bx, bz);
     uint8_t drop = drop_of(b);
-    if (drop != WC_B_AIR && !creative) wcui_inv_add(drop, 1);
+    if (drop != WC_B_AIR && !creative) spawn_block_drop(bx, by, bz, drop);
     serial_write("wincraft: block broken ");
     serial_write_dec((uint64_t)b);
     serial_write(" at ");
@@ -3276,6 +3317,23 @@ static void log_dropped(const char *what, struct drop *d, int n)
     serial_write("\n");
 }
 
+/* a broken block gives its item on the ground, in the cell it broke in; the
+ * player picks it up like a thrown item (no direct inventory add) */
+static void spawn_block_drop(int bx, int by, int bz, int id)
+{
+    int slot = -1;
+    for (int i = 0; i < MAX_DROPS; i++) if (!drops[i].alive) { slot = i; break; }
+    if (slot < 0) { wcui_inv_add(id, 1); return; }     /* no free drop: keep it */
+    struct drop *d = &drops[slot];
+    d->alive = 1; d->item = id; d->count = 1; d->age = 25; d->on_ground = 0; d->rested = 0;
+    d->x = (fix)((bx << 16) + 32768);
+    d->y = (fix)(by << 16);
+    d->z = (fix)((bz << 16) + 32768);
+    d->vx = 0; d->vy = 0; d->vz = 0;
+    make_drop_tex(d);
+    log_dropped("block drop", d, 1);
+}
+
 /* Q in play mode: one item leaves the selected hotbar stack and lands in
  * front of the player. */
 static void drop_selected(void)
@@ -3288,7 +3346,7 @@ static void drop_selected(void)
     int fx, fy, fz, rx, rz, ux, uy, uz;
     look_vectors(&fx, &fy, &fz, &rx, &rz, &ux, &uy, &uz);
     struct drop *d = &drops[slot];
-    d->alive = 1; d->item = id; d->count = 1; d->age = 0; d->on_ground = 0;
+    d->alive = 1; d->item = id; d->count = 1; d->age = 0; d->on_ground = 0; d->rested = 0;
     d->x = px + fmul(fx, 2 * FQ / 5);
     d->y = py + FQ - FQ / 4;
     d->z = pz + fmul(fz, 2 * FQ / 5);
@@ -3308,6 +3366,10 @@ static void update_drops(fix dt, int steps)
                     FQ / 8, FQ / 4, &d->on_ground);
         if (d->on_ground) { d->vx = 0; d->vz = 0; }
         if (d->y < 0) { d->y = 0; d->vy = 0; d->on_ground = 1; }
+        if (d->on_ground && !d->rested) {  /* log where the item came to rest */
+            d->rested = 1;
+            log_dropped("rest", d, d->count);
+        }
         if (d->age < 25) continue;        /* short delay like Minecraft */
         fix dx = d->x - px, dy = d->y - py, dz = d->z - pz;
         if (dx < 0) dx = -dx;
@@ -3931,12 +3993,28 @@ static void cheat_key(int ch)
     }
 }
 
+/* Arrow keys arrive from keyboard.c as the three bytes ESC [ A (up), B (down),
+ * C (right), D (left). In a container screen the ESC is held for a few ticks
+ * to see whether a sequence follows; a lone Escape closes the screen. Up and
+ * Left move the slot cursor to the previous slot, Down and Right to the next. */
+static int wc_csi, wc_csi_tick;
+
+static void container_close(void)
+{
+    if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
+    wcui_close_screen();       /* a stack on the mouse goes back */
+    g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
+    wc_csi = 0;
+    wincraft_log("inventory closed");
+}
+
 void wincraft_key(int ch)
 {
     if (!active) return;
     if (cheat_open) { cheat_key(ch); return; }
     if (g_state == WC_SC_PLAY) {
         if (ch == 'e' || ch == 'E') {
+            wc_csi = 0;
             g_state = WC_SC_INV; wcui_set_screen(WC_SC_INV);
             wincraft_log("inventory opened");
         } else if (ch == 27) {
@@ -3959,14 +4037,21 @@ void wincraft_key(int ch)
         return;
     }
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
-        if (ch == 'e' || ch == 'E' || ch == 27) {
-            if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
-            wcui_close_screen();       /* a stack on the mouse goes back */
-            g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
-            wincraft_log("inventory closed");
-        } else {
-            if (wcui_key(ch)) sfx(SFX_CRAFT);
+        if (wc_csi == 2) {                 /* final byte of ESC [ x */
+            wc_csi = 0;
+            if (ch == 'A' || ch == 'D') { if (wcui_key('w')) sfx(SFX_CRAFT); return; }
+            if (ch == 'B' || ch == 'C') { if (wcui_key('s')) sfx(SFX_CRAFT); return; }
+            return;                        /* another CSI key: swallowed */
         }
+        if (ch == 27) { wc_csi = 1; wc_csi_tick = (int)timer_ticks(); return; }
+        if (wc_csi == 1) {
+            wc_csi = 0;
+            if (ch == '[') { wc_csi = 2; wc_csi_tick = (int)timer_ticks(); return; }
+            container_close();             /* a real Escape, then the next key */
+            return;
+        }
+        if (ch == 'e' || ch == 'E') container_close();
+        else if (wcui_key(ch)) sfx(SFX_CRAFT);
         return;
     }
     if (g_state == WC_SC_PAUSE) {
@@ -4489,6 +4574,8 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
         return 1;
     }
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
+        if (wc_csi == 1 && (int)timer_ticks() - wc_csi_tick > 3) { container_close(); return 0; }
+        if (wc_csi == 2 && (int)timer_ticks() - wc_csi_tick > 3) wc_csi = 0;
         if (layout_logged != g_state) {
             layout_logged = g_state;
             serial_write("wincraft: layout ");
