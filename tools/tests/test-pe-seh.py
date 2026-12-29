@@ -1937,7 +1937,20 @@ def main():
         sc = 100 * kills
         hi = sc if sc > 100 else 100
         sh = 20 - state["shells"]
-        am = 50 - ammo9 - state["pistol"]
+        # The route out crosses a clip box: ammo is read from the last HUD
+        # line logged before the exit, not from a fixed formula.
+        huds = re.findall(r"pe-doom: hud health=(\d+) armor=(\d+) ammo=(\d+) "
+                          r"shells=(\d+) weapon=shotgun score=(\d+) hi=(\d+)",
+                          log_text()[mark:])
+        if not huds:
+            raise SystemExit("test-pe-seh: no shotgun HUD line logged during the lot 9 run")
+        am = int(huds[-1][2])
+        if int(huds[-1][3]) != sh:
+            raise SystemExit("test-pe-seh: HUD shows shells=%s, expected %d"
+                             % (huds[-1][3], sh))
+        if int(huds[-1][4]) != sc or int(huds[-1][5]) != hi:
+            raise SystemExit("test-pe-seh: HUD shows score=%s hi=%s, expected %d/%d"
+                             % (huds[-1][4], huds[-1][5], sc, hi))
         SAVED["doom_hi"] = hi
         print("  ok  E1M1 run: %d pistol round(s) and %d shotgun blast(s) fired, "
               "%d imp(s) killed, ammo %d shells %d, score %d hi %d"
