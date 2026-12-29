@@ -1160,24 +1160,112 @@ void gfx_blit_argb_tint(const uint32_t *px, int size, int x, int y, uint32_t rgb
     }
 }
 
+/* One resampled icon pixel: `sa` is the summed alpha weight and sr/sg/sb
+ * the same weights already multiplied by the pixel colour, so averaging is
+ * done premultiplied and transparent edges do not bleed black. */
+static void icon_resample_pixel(int x, int y, uint32_t sa, uint32_t sr,
+                                uint32_t sg, uint32_t sb, uint32_t total,
+                                uint32_t tint, int use_tint)
+{
+    if (sa == 0 || total == 0)
+        return;
+    int a = (int)((sa + total / 2) / total);
+    if (a <= 0)
+        return;
+    if (a > 255) a = 255;
+    uint32_t rgb;
+    if (use_tint) {
+        rgb = tint & 0xFFFFFFu;
+    } else {
+        uint32_t r = ((sr + sa / 2) / sa) & 0xFFu;
+        uint32_t g = ((sg + sa / 2) / sa) & 0xFFu;
+        uint32_t b = ((sb + sa / 2) / sa) & 0xFFu;
+        rgb = (r << 16) | (g << 8) | b;
+    }
+    gfx_blend_pixel(x, y, rgb, a);
+}
+
 /* The icon tables are stored at 16/24/32/48/64 px only. A caller asking for
- * 44 or 56 px still gets one of those arrays, so the source side and the
- * destination box are two different numbers. This nearest-neighbour pass
- * keeps the requested box and the real artwork aligned; reading a 48 px row
- * with a 44 px stride is what made the old desktop tiles look like noise. */
+ * 44, 56, 40, 20 or 14 px still gets one of those arrays, so the source side
+ * and the destination box are two different numbers. Shrinking now averages
+ * the area each destination pixel covers (alpha-weighted), instead of
+ * dropping rows with nearest-neighbour sampling: a 48 px icon painted at
+ * 44 px stays sharp without the jagged, pixelated edges that made tiles,
+ * Explorer rows and Start tiles look noisy. Enlarging past 64 px uses
+ * bilinear interpolation between pixel centres. */
 static void gfx_blit_argb_scaled(const uint32_t *px, int src, int x, int y,
                                 int dst, uint32_t tint, int use_tint)
 {
     if (px == NULL || src <= 0 || dst <= 0)
         return;
+    if (src >= dst) {
+        uint32_t total = (uint32_t)(src * src);
+        for (int row = 0; row < dst; row++) {
+            int sy0 = row * src, sy1 = sy0 + src;
+            int iy0 = sy0 / dst, iy1 = (sy1 - 1) / dst;
+            for (int col = 0; col < dst; col++) {
+                int sx0 = col * src, sx1 = sx0 + src;
+                int ix0 = sx0 / dst, ix1 = (sx1 - 1) / dst;
+                uint32_t sa = 0, sr = 0, sg = 0, sb = 0;
+                for (int sy = iy0; sy <= iy1; sy++) {
+                    int top = sy * dst > sy0 ? sy * dst : sy0;
+                    int bot = (sy + 1) * dst < sy1 ? (sy + 1) * dst : sy1;
+                    uint32_t wy = (uint32_t)(bot - top);
+                    const uint32_t *s = px + sy * src;
+                    for (int sx = ix0; sx <= ix1; sx++) {
+                        int left = sx * dst > sx0 ? sx * dst : sx0;
+                        int right = (sx + 1) * dst < sx1 ? (sx + 1) * dst : sx1;
+                        uint32_t w = wy * (uint32_t)(right - left);
+                        uint32_t p = s[sx];
+                        uint32_t a = p >> 24;
+                        if (a == 0)
+                            continue;
+                        sa += a * w;
+                        sr += ((p >> 16) & 0xFFu) * a * w;
+                        sg += ((p >> 8) & 0xFFu) * a * w;
+                        sb += (p & 0xFFu) * a * w;
+                    }
+                }
+                icon_resample_pixel(x + col, y + row, sa, sr, sg, sb, total,
+                                    tint, use_tint);
+            }
+        }
+        return;
+    }
     for (int row = 0; row < dst; row++) {
-        int sy = row * src / dst;
-        const uint32_t *s = px + sy * src;
+        int fy = ((2 * row + 1) * src * 128) / dst - 128;
+        if (fy < 0) fy = 0;
+        if (fy > (src - 1) * 256) fy = (src - 1) * 256;
+        int y0 = fy >> 8, ty = fy & 255;
+        int y1 = y0 + 1 < src ? y0 + 1 : y0;
         for (int col = 0; col < dst; col++) {
-            uint32_t p = s[col * src / dst];
-            int a = (int)(p >> 24);
-            if (a > 0)
-                gfx_blend_pixel(x + col, y + row, use_tint ? tint : (p & 0xFFFFFFu), a);
+            int fx = ((2 * col + 1) * src * 128) / dst - 128;
+            if (fx < 0) fx = 0;
+            if (fx > (src - 1) * 256) fx = (src - 1) * 256;
+            int x0 = fx >> 8, tx = fx & 255;
+            int x1 = x0 + 1 < src ? x0 + 1 : x0;
+            uint32_t p00 = px[y0 * src + x0], p01 = px[y0 * src + x1];
+            uint32_t p10 = px[y1 * src + x0], p11 = px[y1 * src + x1];
+            uint32_t w00 = (uint32_t)((256 - tx) * (256 - ty));
+            uint32_t w01 = (uint32_t)(tx * (256 - ty));
+            uint32_t w10 = (uint32_t)((256 - tx) * ty);
+            uint32_t w11 = (uint32_t)(tx * ty);
+            uint32_t sa = (p00 >> 24) * w00 + (p01 >> 24) * w01 +
+                          (p10 >> 24) * w10 + (p11 >> 24) * w11;
+            uint32_t sr = ((p00 >> 16) & 0xFFu) * (p00 >> 24) * w00 +
+                          ((p01 >> 16) & 0xFFu) * (p01 >> 24) * w01 +
+                          ((p10 >> 16) & 0xFFu) * (p10 >> 24) * w10 +
+                          ((p11 >> 16) & 0xFFu) * (p11 >> 24) * w11;
+            uint32_t sg = ((p00 >> 8) & 0xFFu) * (p00 >> 24) * w00 +
+                          ((p01 >> 8) & 0xFFu) * (p01 >> 24) * w01 +
+                          ((p10 >> 8) & 0xFFu) * (p10 >> 24) * w10 +
+                          ((p11 >> 8) & 0xFFu) * (p11 >> 24) * w11;
+            uint32_t sb = (p00 & 0xFFu) * (p00 >> 24) * w00 +
+                          (p01 & 0xFFu) * (p01 >> 24) * w01 +
+                          (p10 & 0xFFu) * (p10 >> 24) * w10 +
+                          (p11 & 0xFFu) * (p11 >> 24) * w11;
+            icon_resample_pixel(x + col, y + row, sa, sr, sg, sb, 65536u,
+                                tint, use_tint);
         }
     }
 }
