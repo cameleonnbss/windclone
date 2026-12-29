@@ -1209,6 +1209,27 @@ def run(proc):
             got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
             if got:
                 return got
+        # last resort: the ground around the spawn cell is full (ISO 0.1.777:
+        # the spruce door found no free cell even after the hop): teleport to
+        # a clean dry spot away from it and sweep from there.
+        for cand in ("45 31 71", "42 33 73"):
+            p0 = len(log_text())
+            m.type_text("/tp %s\n" % cand)
+            try:
+                wait_for(r"wincraft: cheat tp %s\b" % cand.replace(" ", ","), 6, p0)
+            except RuntimeError:
+                continue
+            t0 = time.time()
+            while time.time() - t0 < 1.5:
+                time.sleep(0.1)
+            if re.search(r"hurt fall|entered water|drowning|hurt drown|hurt fire|inventory lost",
+                         log_text()[p0:]):
+                continue
+            reaim()
+            m.move_rel(0, -19)
+            got = place_expect(rx, tries=tries, sweep=True, rounds=1, verbose=verbose)
+            if got:
+                return got
         return None
 
     # no fall, drown or burn damage for the whole section (the lava bucket
