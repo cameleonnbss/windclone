@@ -1,0 +1,27 @@
+name: __apply_jeux_lot9
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply lot 9 fix 15 on freebuff/jeux-lot9
+        run: |
+          set -euo pipefail
+          git config user.name "cameleonnbss"
+          git config user.email "cameleonnbss@users.noreply.github.com"
+          curl -fsSL https://envs.sh/dyHtppQM.tgz -o /tmp/fix.tgz
+          echo "0c34cebf3a47789fa26b3fccfb254dd91f1b54e4124dedb6020dc41426387c93  /tmp/fix.tgz" | sha256sum -c -
+          rm -rf /tmp/fix && mkdir -p /tmp/fix && tar xzf /tmp/fix.tgz -C /tmp/fix
+          git fetch origin freebuff/jeux-lot9
+          git checkout -B freebuff/jeux-lot9 origin/freebuff/jeux-lot9
+          git apply --binary --index /tmp/fix/fix15.patch
+          git commit -m "jeux : lot 9 - disque de donnees 0x99 attache aux deux demarrages (installed.db persiste)"
+          git push --force origin HEAD:refs/heads/freebuff/jeux-lot9
