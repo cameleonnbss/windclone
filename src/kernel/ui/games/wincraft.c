@@ -4618,18 +4618,10 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (g_state == WC_SC_INV || g_state == WC_SC_CRAFT || g_state == WC_SC_CHEST || g_state == WC_SC_FURNACE) {
         /* dedicated cursor lock: the pointer belongs to the game in the slot
          * screens (desktop cursor hidden, wincraft_captures_mouse() true,
-         * WinCraft draws its own arrow) and it stays inside the window */
+         * WinCraft draws its own arrow, kept inside the client area by
+         * wcui_draw_cursor; the pointer itself is not warped, the mouse stays
+         * absolute in these screens) */
         if (!cursor_lock) { cursor_lock = 1; wincraft_log("cursor lock on"); }
-        {
-            int cmx = mx, cmy = my;
-            if (cmx < wx) cmx = wx; else if (cmx > wx + ww - 1) cmx = wx + ww - 1;
-            if (cmy < wy) cmy = wy; else if (cmy > wy + wh - 1) cmy = wy + wh - 1;
-            if (cmx != mx || cmy != my) {
-                mouse_warp(cmx, cmy);
-                mx = cmx; my = cmy;
-                wcui_set_mouse(mx - wx, my - wy);
-            }
-        }
         if (wc_csi == 1 && (int)timer_ticks() - wc_csi_tick > 3) { container_close(); return 0; }
         if (wc_csi == 2 && (int)timer_ticks() - wc_csi_tick > 3) wc_csi = 0;
         if (layout_logged != g_state) {
