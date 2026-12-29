@@ -45,7 +45,7 @@ extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
 extern int  wcui_action_arg(void);
 extern int  wcui_container_click(int mx, int my, int button, int x, int y, int w, int h);
 extern void wcui_mouse_frame(int mx, int my, int left, int right);
-extern void wcui_key(int ch);
+extern int  wcui_key(int ch);
 extern int  wcui_try_craft(int idx);
 extern int  wcui_inv_count(int id);
 extern void wcui_inv_add(int id, int n);
@@ -3956,7 +3956,7 @@ void wincraft_key(int ch)
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             wincraft_log("inventory closed");
         } else {
-            wcui_key(ch);
+            if (wcui_key(ch)) sfx(SFX_CRAFT);
         }
         return;
     }

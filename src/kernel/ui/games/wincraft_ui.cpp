@@ -506,6 +506,7 @@ static int g_grid_id[9], g_grid_n[9];
 static int g_cur_id = 0, g_cur_n = 0;   /* stack held by the mouse */
 static int g_drag_on = 0, g_drag_from = -1, g_drag_right = 0;
 static int g_px = 0, g_py = 0;          /* panel origin, filled by the layout */
+static int g_kb = -1;                   /* slot under the keyboard cursor */
 
 static void add_slot(int kind, int idx, int x, int y)
 {
@@ -711,6 +712,47 @@ static int act_slot(const UiSlot *s, int right)
     return 0;
 }
 
+static const char *slot_kind_name(int kind)
+{
+    switch (kind) {
+    case SK_INV: return "inv";
+    case SK_GRID: return "grid";
+    case SK_OUT: return "out";
+    case SK_CHEST: return "chest";
+    case SK_FIN: return "fin";
+    case SK_FFUEL: return "ffuel";
+    case SK_FOUT: return "fout";
+    default: return "slot";
+    }
+}
+
+static void scat_num(char *dst, int cap, int *n, int v)
+{
+    char num[12]; int tn = 0;
+    if (v < 0) v = 0;
+    do { num[tn++] = (char)('0' + v % 10); v /= 10; } while (v > 0);
+    while (tn > 0 && *n < cap - 1) dst[(*n)++] = num[--tn];
+    if (dst) dst[*n] = 0;
+}
+
+static void slog_key_slot(void)
+{
+    if (g_kb < 0 || g_kb >= g_nslots) return;
+    const UiSlot *s = &g_slots[g_kb];
+    int id, n;
+    slot_get(s, &id, &n);
+    char b[96]; int k = 0;
+    scat(b, sizeof b, &k, "key slot ");
+    scat(b, sizeof b, &k, slot_kind_name(s->kind));
+    scat(b, sizeof b, &k, " ");
+    scat_num(b, sizeof b, &k, s->idx);
+    scat(b, sizeof b, &k, " n=");
+    scat_num(b, sizeof b, &k, n);
+    scat(b, sizeof b, &k, " ");
+    scat(b, sizeof b, &k, id > 0 ? item_name(id) : "-");
+    wincraft_log(b);
+}
+
 static void draw_slot_cell(const UiSlot *s, int id, int n, int selected)
 {
     if (!s) return;
@@ -781,6 +823,7 @@ static void draw_container(int x, int y, int w, int h)
         slot_get(s, &id, &n);
         int sel = 0;
         if (s->kind == SK_INV && s->idx >= 27 && s->idx - 27 == g_inv.sel) sel = 1;
+        if (i == g_kb) sel = 1;
         draw_slot_cell(s, id, n, sel);
     }
     /* stack held by the mouse */
@@ -791,7 +834,7 @@ static void draw_container(int x, int y, int w, int h)
     /* two lines: at the native 16 px grid the old single line no longer fits
      * the 352 px panel width */
     wct_ell(px + 8, py + 338, "Clic G : prendre   Clic D : 1", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
-    wct_ell(px + 8, py + 360, "Glisser : deplacer   E : fermer", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
+    wct_ell(px + 8, py + 360, "ZQSD : case  Espace/X : clic  E : fermer", 336, gfx_rgb(0xE8, 0xE8, 0xE8));
     {   /* back to client-relative coordinates for hit tests */
         int k;
         g_px -= x; g_py -= y;
@@ -960,7 +1003,7 @@ void wcui_set_biome(const char *name)
 
 void wcui_set_mouse(int mx, int my) { g_mx = mx; g_my = my; }
 int  wcui_screen(void) { return g_screen; }
-void wcui_set_screen(int s) { g_screen = s; }
+void wcui_set_screen(int s) { if (s != g_screen) g_kb = -1; g_screen = s; }
 
 void wcui_draw_screen(int screen, int x, int y, int w, int h, int health, int hunger, int night)
 {
@@ -1500,11 +1543,14 @@ void wcui_mouse_frame(int mx, int my, int left, int right)
 }
 
 /* Keyboard inside a container screen: 1-9 send the held stack to the hotbar
- * (or select the hotbar slot when the cursor is empty). */
-void wcui_key(int ch)
+ * (or select the hotbar slot when the cursor is empty); W/A/S/D move a slot
+ * cursor through the grid, Space/Entree act like a left click on that slot
+ * (pick, place, craft) and X like a right click (place one). Returns 1 when
+ * the key crafted a recipe result. */
+int wcui_key(int ch)
 {
     if (g_screen != WC_SC_INV && g_screen != WC_SC_CRAFT && g_screen != WC_SC_CHEST &&
-        g_screen != WC_SC_FURNACE) return;
+        g_screen != WC_SC_FURNACE) return 0;
     if (ch >= '1' && ch <= '9') {
         int i = ch - '1';
         if (g_cur_id > 0) {
@@ -1517,7 +1563,34 @@ void wcui_key(int ch)
         } else {
             g_inv.select(i);
         }
+        return 0;
     }
+    container_layout(0, 0, 352, 332);
+    /* previous slot: W/A on a US keyboard, Z/Q on an AZERTY one; next slot:
+     * S/D. Panel order is grid, result, storage, hotbar, and the reverse key
+     * always comes back to the same slot. */
+    int dir = (ch == 'w' || ch == 'z' || ch == 'a' || ch == 'q') ? -1 :
+              (ch == 's' || ch == 'd') ? 1 : 0;
+    if (dir) {
+        if (g_kb < 0 || g_kb >= g_nslots) {
+            g_kb = 0;
+            for (int i = 0; i < g_nslots; i++)
+                if (g_slots[i].kind == SK_INV && g_slots[i].idx == 27 + g_inv.sel) { g_kb = i; break; }
+        } else {
+            g_kb += dir;
+            if (g_kb < 0) g_kb = g_nslots - 1;
+            if (g_kb >= g_nslots) g_kb = 0;
+        }
+        slog_key_slot();
+        return 0;
+    }
+    if (g_kb >= 0 && g_kb < g_nslots &&
+        (ch == ' ' || ch == '\n' || ch == '\r' || ch == 'x' || ch == 'X')) {
+        int crafted = act_slot(&g_slots[g_kb], ch == 'x' || ch == 'X');
+        slog_key_slot();
+        return crafted;
+    }
+    return 0;
 }
 
 } /* extern "C" */

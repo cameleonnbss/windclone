@@ -479,6 +479,46 @@ def run(proc):
         press_hold(m, "right", 0.2)
         wait_frames(1)
 
+    # ---- keyboard cursor in a container screen: W/A/S/D move it, Space is a
+    # left click on that slot, X a right click. The game logs every move as
+    # `wincraft: key slot <kind> <idx> n=<n> <item>`, so the harness walks the
+    # slots with a depth-first search until a slot matches the wanted test.
+    KEY_OPP = {"w": "s", "s": "w"}
+    def key_slot(key):
+        p0 = len(log_text())
+        m.type_text(key)
+        mm = wait_for(r"wincraft: key slot (inv|grid|out|chest|fin|ffuel|fout) (\d+) n=(\d+) (.*)", 4, p0)
+        return (mm.group(1), int(mm.group(2))), int(mm.group(3)), mm.group(4).strip()
+    def key_nav(pred):
+        node, n, name = key_slot("w")          # first key reveals the cursor
+        if pred(node[0], node[1], name, n):
+            return node
+        visited = {node}
+        def go(cur, depth):
+            if depth > 70:
+                return None
+            for k in "ws":
+                nxt, n2, name2 = key_slot(k)
+                if nxt == cur:
+                    continue
+                if nxt not in visited:
+                    if pred(nxt[0], nxt[1], name2, n2):
+                        return nxt
+                    visited.add(nxt)
+                    r = go(nxt, depth + 1)
+                    if r:
+                        return r
+                back, _, _ = key_slot(KEY_OPP[k])
+                if back != cur:
+                    return None
+            return None
+        return go(node, 0)
+    def key_act(key):
+        p0 = len(log_text())
+        m.type_text(key)
+        time.sleep(0.12)
+        return log_text()[p0:]
+
     def tp_home():
         """Back on the dry ground of the world spawn with the /tp cheat. The
         player drifts away from the spawn plateau (the ocean is a few blocks
@@ -721,6 +761,36 @@ def run(proc):
         lc(*g["result"])
         check(r"wincraft: crafted Porte", "3x3 grid crafts a door (2x3 planks)", 2, prev)
         lc(*g["storage"][17])
+        # ---- keyboard crafting: the 3x3 table driven only by the keys -----
+        prev = len(log_text())
+        k = key_nav(lambda kind, idx, name, n: kind == "inv" and name == "Planches" and n >= 3)
+        if k is None:
+            fail("keyboard cursor reaches the planks stack")
+        else:
+            key_act(" ")                                        # pick the planks
+            # fill the top row of the 3x3 grid with one plank per cell
+            if not key_nav(lambda kind, idx, name, n: kind == "grid" and idx == 0):
+                fail("keyboard cursor reaches the 3x3 grid")
+            key_act("x")
+            key_nav(lambda kind, idx, name, n: kind == "grid" and idx == 1)
+            key_act("x")
+            key_nav(lambda kind, idx, name, n: kind == "grid" and idx == 2)
+            key_act("x")
+            if key_nav(lambda kind, idx, name, n: kind == "inv" and name == "Bâtons" and n >= 2):
+                key_act(" ")                                    # pick the sticks
+                key_nav(lambda kind, idx, name, n: kind == "grid" and idx == 4)
+                key_act("x")
+                key_nav(lambda kind, idx, name, n: kind == "grid" and idx == 7)
+                key_act("x")
+                key_nav(lambda kind, idx, name, n: kind == "inv" and idx == 12)
+                key_act(" ")                                    # put sticks back
+                key_nav(lambda kind, idx, name, n: kind == "out" and idx == 0)
+                key_act(" ")                                    # craft
+                if check(r"wincraft: crafted Pioche en bois", "keyboard crafts a wooden pickaxe in the 3x3 table", 2, prev):
+                    key_nav(lambda kind, idx, name, n: kind == "inv" and idx == 16)
+                    key_act(" ")                                # store the pickaxe
+            else:
+                fail("keyboard cursor reaches the sticks stack")
         time.sleep(0.3)
         m.shot("/tmp/wc-b8-table.ppm")
         pos = len(log_text())
@@ -1402,9 +1472,11 @@ def run(proc):
     wait_for(r"wincraft: inventory opened", 6, pos)
     time.sleep(0.3)
     g = get_layout(3, pos)
-    lc(*g["storage"][11])   # the 3 planks left in storage slot 11
+    # the keyboard crafting test used the planks up: take the 3 dirt left in
+    # storage slot 0 from the first broken block instead
+    lc(*g["storage"][0])
     m.qmp.chord("2")
-    check(r"wincraft: hotbar slot Planches", "planks moved to hotbar slot 2 with key 2", 2, pos)
+    check(r"wincraft: hotbar slot Terre", "dirt moved to hotbar slot 2 with key 2", 2, pos)
     lc(*g["storage"][10])   # park whatever stack was swapped out
     m.qmp.chord("e")
     wait_for(r"wincraft: inventory closed", 6, pos)
@@ -1476,9 +1548,9 @@ def run(proc):
             placed_c = True
             break
     if placed_c:
-        print("PASS: placing a block in creative mode keeps the stack (3 planks)")
+        print("PASS: placing a block in creative mode keeps the stack (3 dirt)")
         # same ring sweep from the landing spot: the rays that hit the block
-        # just placed open nothing, the next free cell takes the planks again
+        # just placed open nothing, the next free cell takes the dirt again
         m.move_rel(0, 200)
         time.sleep(0.3)
         m.move_rel(0, -19)
