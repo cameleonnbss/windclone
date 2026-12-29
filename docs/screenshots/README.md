@@ -4,6 +4,20 @@ Each PNG here is the framebuffer of a QEMU run, captured after real PS/2 mouse
 and keyboard input (the monitor sequence of `tools/qemu/qemu-desktop.py`). They are
 not mock-ups.
 
+The 0.1.773–0.1.774 games set (real framebuffer captures from the QEMU
+harnesses `tools/tests/wincraft-test.py` and `tools/tests/doom-test.py`, ISO
+0.1.773/0.1.774; WinCraft crops 818x581 from `tools/shots/wc-ppm2png.py`,
+DOOM captures the whole 1024x768 screen):
+
+| File | Scenario |
+|---|---|
+| `wincraft-61-inventaire-fleches.png` | Inventory screen: slot cursor moved with the arrow keys, hint `Fleches/ZQSD : case  Espace/X : clic  E : fermer` |
+| `wincraft-62-monde.png` | Fresh 0.1.773 world: 3D view, crosshair, hotbar, hearts and hunger (`/tmp/wc-b8-play.ppm`) |
+| `doom-titre-demo.png` | DOOM window after launch: Freedoom title/attract demo (`/tmp/wc-b8-doom1.ppm`) |
+| `doom-menu.png` | DOOM main menu / episode selection reached with Enter (`/tmp/wc-b8-doom2.ppm`) |
+| `doom-e1m1.png` | DOOM E1M1 in game (`/tmp/wc-b8-doom5.ppm`) |
+| `doom-tir.png` | DOOM after turning and firing with Ctrl (`/tmp/wc-b8-doom7.ppm`) |
+
 The 0.1.762 icon audit set (`tools/shots/icons-shots.py`, ISO 0.1.762, same
 icons and rendering as 0.1.765) verifies every replaced application and game
 icon on screen, in the taskbar, the Start menu and Explorer:

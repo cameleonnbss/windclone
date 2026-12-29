@@ -1969,3 +1969,43 @@ les 147 essais precedents restent verts.
   fleches dans la table 3x3, recompense d'un bloc casse au sol, objets au sol
   sauvegardes et ramasses apres rechargement, cow frappee puis tuee a la
   souris et cow passive qui marche.
+
+## Lot 0.1.775 : Pointer Lock dans la vue 3D (clic pour capturer, Echap pour liberer)
+
+La souris n'est plus liee a la vue des l'entree dans le monde : elle est
+libre, le curseur est visible et une aide s'affiche sous la visee
+(`Clic : capturer la souris   Echap : liberer`). L'etat est tenu par
+`pointer_locked` dans `src/kernel/ui/games/wincraft.c`.
+
+- **Clic pour capturer** : en jeu, tant que le pointeur est libre, le premier
+  clic dans la vue 3D (gauche ou droit) appelle `pointer_capture()` et ne fait
+  rien d'autre (pas de coup, pas de bloc pose, pas d'objet mange) : il
+  journalise `wincraft: pointer captured`, ramene le pointeur au centre de la
+  fenetre (`need_recenter`) et, des l'image suivante, la souris tourne la tete
+  (meme calcul qu'avant : `dx*sens/5` en lacet, `-dy*sens/5` en tangage,
+  recentrage au centre de la zone cliente). Un clic maintenu qui a capture le
+  pointeur n'attaque pas et ne creuse pas tant que le bouton n'est pas relache
+  (`pointer_swallow_left`).
+- **Echap pour liberer** : en jeu, `Esc` appelle `pointer_release()`
+  (`wincraft: pointer released`) puis ouvre l'ecran de pause comme avant
+  (`wincraft: pause`). Le curseur redevient visible
+  (`wincraft_captures_mouse()` exige `pointer_locked`).
+- **Reprise** : reprendre depuis la pause (Echap ou bouton Reprendre),
+  reapparaitre apres une mort et fermer un ecran a cases (inventaire, etabli,
+  coffre, four) capturent a nouveau le pointeur (`pointer_capture()`), comme
+  dans Minecraft. Revenir au titre puis relancer une partie (`start_solo`)
+  remet le pointeur libre.
+- **Rendu** : quand le pointeur est libre, `wcui_pointer_hint()` (dans
+  `wincraft_ui.cpp`) ecrit l'aide au centre de la vue ; le curseur systeme est
+  dessine par le bureau.
+- **Limite** : le retour du pointeur sur la case d'un ecran a cases reste gere
+  par le bureau (clic absolu), pas par un verrou du pointeur ; il n'y a pas de
+  curseur logiciel dedie.
+
+### Tests
+
+- `tools/tests/wincraft-test.py` : trois nouveaux essais — un clic dans la
+  vue 3D capture le pointeur apres la creation du monde, `Escape` le libere
+  (`wincraft: pointer released`), et un clic le recapture apres un
+  rechargement de sauvegarde. Captures : `docs/screenshots/wincraft-61-inventaire-fleches.png`,
+  `wincraft-62-monde.png`.

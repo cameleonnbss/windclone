@@ -40,6 +40,7 @@ extern void wcui_draw_screen(int screen, int x, int y, int w, int h,
                              int health, int hunger, int night);
 extern void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger,
                          int night, int show_cross, int air);
+extern void wcui_pointer_hint(int x, int y, int w, int h);
 extern void wcui_damage_flash(int x, int y, int w, int h, int strength);
 extern int  wcui_click(int mx, int my, int button, int x, int y, int w, int h);
 extern int  wcui_action_arg(void);
@@ -1490,6 +1491,24 @@ static int g_prev_screen = WC_SC_TITLE;
 static int mine_prog, mine_need, mine_x, mine_y, mine_z;   /* held left button */
 static int g_focused;
 static int need_recenter;
+/* Pointer lock in the 3D view (Minecraft style): the pointer is free when the
+ * world starts and when Esc releases it; a click in the view captures it and
+ * the mouse then turns the head until Esc, a container screen or the pause.
+ * Resuming from pause, respawning and closing a container capture it again. */
+static int pointer_locked;
+static int pointer_swallow_left;   /* the click that captures the mouse does nothing else */
+static void pointer_capture(void)
+{
+    if (pointer_locked) return;
+    pointer_locked = 1; need_recenter = 1;
+    wincraft_log("pointer captured");
+}
+static void pointer_release(void)
+{
+    if (!pointer_locked) return;
+    pointer_locked = 0; need_recenter = 0;
+    wincraft_log("pointer released");
+}
 static int g_quit;
 static fix px, py, pz, pvx, pvy, pvz;
 static int yaw, pitch;
@@ -3535,7 +3554,7 @@ static void start_solo(void)
 {
     pano_mode = 0;
     wcui_set_screen(WC_SC_PLAY);
-    g_state = WC_SC_PLAY; need_recenter = 1;
+    g_state = WC_SC_PLAY; need_recenter = 0; pointer_locked = 0;
     spawn_set = 0;
     prep_reset();
     if (load_world()) {
@@ -3620,7 +3639,7 @@ void wincraft_open(void)
 }
 
 int wincraft_active(void) { return active; }
-int wincraft_captures_mouse(void) { return active && g_focused && g_state == WC_SC_PLAY && !cheat_open; }
+int wincraft_captures_mouse(void) { return active && g_focused && g_state == WC_SC_PLAY && !cheat_open && pointer_locked; }
 int wincraft_take_quit(void) { int q = g_quit; g_quit = 0; return q; }
 int wincraft_wants_frame(void) { return active && g_focused && (g_state == WC_SC_PLAY || g_state == WC_SC_TITLE || g_state == WC_SC_OPTIONS); }
 
@@ -3774,6 +3793,7 @@ void wincraft_draw(int x, int y, int w, int h)
         if (get_block(ex, ey, ez) == WC_B_WATER) air = air_meter;   /* bubbles left */
     }
     wcui_draw_hud(x, y, w, h, health, hunger, is_night_now ? 1 : 0, show_cross, air);
+    if (g_state == WC_SC_PLAY && !pointer_locked) wcui_pointer_hint(x, y, w, h);
     if (g_state == WC_SC_PAUSE) wcui_draw_screen(WC_SC_PAUSE, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_DEAD) wcui_draw_screen(WC_SC_DEAD, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
     else if (g_state == WC_SC_INV) wcui_draw_screen(WC_SC_INV, x, y, w, h, health, hunger, is_night_now ? 1 : 0);
@@ -4002,6 +4022,7 @@ static void container_close(void)
 {
     if (g_state == WC_SC_CHEST) sfx(SFX_CHEST_CLOSE);
     wcui_close_screen();       /* a stack on the mouse goes back */
+    pointer_capture();
     g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
     wc_csi = 0;
     wincraft_log("inventory closed");
@@ -4017,6 +4038,7 @@ void wincraft_key(int ch)
             g_state = WC_SC_INV; wcui_set_screen(WC_SC_INV);
             wincraft_log("inventory opened");
         } else if (ch == 27) {
+            pointer_release();                 /* Esc frees the pointer, then pauses */
             g_state = WC_SC_PAUSE; wcui_set_screen(WC_SC_PAUSE);
             wincraft_log("pause");
         } else if (ch == 'g' || ch == 'G') {
@@ -4057,7 +4079,7 @@ void wincraft_key(int ch)
         return;
     }
     if (g_state == WC_SC_PAUSE) {
-        if (ch == 27) { g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY); wincraft_log("resume"); }
+        if (ch == 27) { pointer_capture(); g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY); wincraft_log("resume"); }
         return;
     }
     if (g_state == WC_SC_OPTIONS) {
@@ -4117,6 +4139,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             serial_write("wincraft: option fov="); serial_write_dec((uint64_t)wcui_opt_fov()); serial_write("\n");
             save_options(); view_valid = 0; break;
         case WC_ACT_PAUSE_RESUME:
+            pointer_capture();
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY); wincraft_log("resume"); break;
         case WC_ACT_PAUSE_SAVE:
             save_world(); wincraft_log("paused save"); break;
@@ -4137,6 +4160,7 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
             int lost = wcui_inv_total();
             wcui_inv_clear();
             respawn_player();
+            pointer_capture();
             g_state = WC_SC_PLAY; need_recenter = 1; wcui_set_screen(WC_SC_PLAY);
             serial_write("wincraft: inventory lost count=");
             serial_write_dec((uint64_t)lost);
@@ -4169,6 +4193,14 @@ void wincraft_click(int mx, int my, int button, int wx, int wy, int ww, int wh)
         return;
     }
     if (g_state == WC_SC_PLAY) {
+        if (!pointer_locked) {
+            /* the first click in the 3D view captures the pointer and does
+             * nothing else (no attack, no placed block, no food eaten) */
+            compute_target();
+            pointer_swallow_left = 1;
+            pointer_capture();
+            return;
+        }
         if (button == 2) {
             /* right click: target a mob? no; interact / eat / place */
             key_place_or_use();
@@ -4607,7 +4639,7 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     if (steps > 10) steps = 10;     /* keep real time down to 10 fps (slow VM host) */
     fix dt = (fix)(steps * 655);   /* 0.01 s per tick of the 100 Hz PIT */
 
-    if (focused && !cheat_open && ww > 10 && wh > 10) {
+    if (focused && g_state == WC_SC_PLAY && pointer_locked && !cheat_open && ww > 10 && wh > 10) {
         int cx = wx + ww / 2, cy = wy + wh / 2;
         int dx = 0, dy = 0;
         if (need_recenter) {
@@ -4638,7 +4670,8 @@ int wincraft_frame(int mx, int my, int left, int right, int focused,
     }
     if (g_state == WC_SC_PLAY) world_stream_tick();
     if (g_state == WC_SC_PLAY) compute_target();
-    if (g_state == WC_SC_PLAY) update_mining(focused ? left : 0, steps);
+    if (!left) pointer_swallow_left = 0;
+    if (g_state == WC_SC_PLAY) update_mining(focused && pointer_locked && !pointer_swallow_left ? left : 0, steps);
     else mine_prog = 0;
     render_world(ww, wh);
     music_update();

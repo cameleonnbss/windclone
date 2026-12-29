@@ -1039,6 +1039,17 @@ void wcui_draw_hud(int x, int y, int w, int h, int health, int hunger, int night
     }
 }
 
+/* Pointer lock hint: shown in the 3D view while the pointer is free (0.1.775). */
+void wcui_pointer_hint(int x, int y, int w, int h)
+{
+    const char *s = "Clic : capturer la souris   Echap : liberer";
+    int tw = wct_w(s, 1);
+    int px0 = x + (w - tw) / 2;
+    int py0 = y + h / 2 + 26;
+    if (px0 < x + 4) px0 = x + 4;
+    wct_ell(px0, py0, s, w - 8, gfx_rgb(0xFF, 0xFF, 0xFF));
+}
+
 /* Hurt flash: the red tile gui/redstone_block.png (Rosources CC0 1.0) tiled
  * in 16 px squares over the client area and blended with `strength` alpha
  * (0..255). The caller passes hurt_flash * 5 (max 90). */

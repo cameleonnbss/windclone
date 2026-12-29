@@ -325,6 +325,11 @@ def run(proc):
     else:
         fail("rendering stalled or too slow: median %r fps, samples %r" % (med, fps))
 
+    # ---- pointer lock: a click in the 3D view captures the mouse --------
+    pos = len(log_text())
+    click_hold(m, 500, 300)
+    check(r"wincraft: pointer captured", "a click in the 3D view captures the pointer (pointer lock)", 6, pos)
+
     # ---- movement, look, break, place ----------------------------------
     pos = len(log_text())
     # One footstep needs 1.75 blocks walked on the ground; on a slow host
@@ -1470,6 +1475,7 @@ def run(proc):
     pos = len(log_text())
     m.qmp.chord("esc")
     check(r"wincraft: pause", "Escape opens the pause screen", 6, pos)
+    check(r"wincraft: pointer released", "Escape releases the pointer (pointer lock off)", 6, pos)
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-pause.ppm")
     click_hold(m, 512, 340)  # Sauvegarder
@@ -1516,6 +1522,9 @@ def run(proc):
             fail("the items on the ground are not restored: saved %r loaded %r, block drop %r"
                  % (saved.get("drops"), loaded.get("drops"), drop_item))
     check(r"wincraft: world loaded", "saved world restored")
+    pos = len(log_text())
+    click_hold(m, 500, 300)
+    check(r"wincraft: pointer captured", "a click in the 3D view captures the pointer again after a reload", 6, pos)
     check(r"wincraft: loaded shapes slab=\d+ stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
           "reload restores the stairs, the bed and the doors of the other woods", 4, pos)
     if drop_item and drop_cell:
