@@ -1836,7 +1836,7 @@ l'icone de leur bloc.
   passent aussi. Limites connues inchangees : escalier en haut de
   l'anneau du spawn, lave, un seau par case, pieds du lit.
 
-## Lot 0.1.740 : objets jetes et ramasses, fabrication au clavier, sauvegarde
+## Lot 0.1.749 : objets jetes et ramasses, fabrication au clavier, sauvegarde
 
 Les trois manques visibles du jeu demandes pour ce lot, chacun couvert par
 un essai du harnais ; les essais precedents restent verts.
@@ -1895,7 +1895,9 @@ un essai du harnais ; les essais precedents restent verts.
   `Q` jette l'objet tenu au sol puis le joueur proche le ramasse ; la pioche
   en bois se fabrique au clavier dans la table 3x3 ; le rechargement rend la
   position sauvegardee.
-- Resultat du harnais complet sur l'ISO 0.1.746 : **147 PASS, 0 FAIL**
+- Resultat du harnais complet sur l'ISO 0.1.746 (construite sur main
+  0.1.745, code WinCraft du lot 0.1.749 ; apres rebase sur main 0.1.748,
+  seul le numero de version change, 0.1.749) : **147 PASS, 0 FAIL**
   (`WINCRAFT TEST OK`). Les 144 essais precedents restent verts ; les
   nouveaux essais passent : `Q` jette l'objet tenu au sol puis le joueur
   proche le ramasse, la pioche en bois se fabrique au clavier seul dans la
