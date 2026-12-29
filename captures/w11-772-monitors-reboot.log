@@ -1,4 +1,4 @@
-boot: windclone 0.1.771, firmware x86 BIOS, usable RAM 64 MiB
+boot: windclone 0.1.772, firmware x86 BIOS, usable RAM 62 MiB
 gfx: screens pending second=1024x768 left primary=1
 settings: screens pos=left res=1 primary=1
 gfx: screens count=2 virtual=2048x768 primary=1 second=left pos=1024,0

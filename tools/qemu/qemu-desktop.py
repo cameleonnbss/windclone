@@ -31860,6 +31860,13 @@ def run_mica743_scenario(iso, shot=None):
         if mon1 != 1 or msig1 != sig1 or b1 != 4:
             raise SystemExit("mica743: bad monitor offset log %r" % (mo1.groups(),))
         time.sleep(0.5)
+        # The drag is still travelling while the first offset line lands: use
+        # the last offset emitted for this drag (clamped final window x) so the
+        # resize grab starts on the real left border.
+        data = open(log, errors="replace").read()[mark:]
+        mlast = [mm for mm in rx.finditer(data) if int(mm.group(9)) == 1]
+        if mlast:
+            x1, y1, dx1, dy1, b1, bg1, w1, h1, mon1, msig1 = map(int, mlast[-1].groups())
         _shot_png(mon, "/tmp/wc-w11-743-mica-mon1.png")
         if shot:
             mon.shot(shot)
