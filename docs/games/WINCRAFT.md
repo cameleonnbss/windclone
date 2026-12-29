@@ -1811,121 +1811,18 @@ l'icone de leur bloc.
   accepte `slab=0` (la dalle double est devenue un bloc plein). Le rideau
   d'eau de la couture est pose sur les quatre bords du monde : le vol
   suit le lacet du joueur, pas celui du spawn.
-- **Resultat du harnais complet sur l'ISO 0.1.717** : 137 PASS, 2 FAIL.
-  Les deux echecs restants : la pose en creatif (le rayon n'a trouve
-  aucune cellule libre en 96 clics apres l'atterrissage du vol) et un
-  glissement sans bande preparee d'avance (`fast=0` sur les trois
-  glissements : la bande preparee suit l'axe du mouvement du joueur, pas
-  celui du glissement quand le vol est en diagonale). Tout le lot passe :
-  dalle basse, dalle double, escalier et orientation, lit (pied et tete),
-  portes chene, bouleau (ouverture, fermeture, sons), sapin, acacia,
-  seaux d'eau et de lave (verser, reprendre, rever­ser, son), equations,
-  couleurs des blocs, monde infini (glissements, flux de couture).
-
-## Lot WinCraft 0.1.720 (issue #158) — rendu plus proche de Minecraft, ravines
-
-### Rendu (`wincraft_draw.inc`, `wincraft.c`)
-
-- **Soleil directionnel et ombres des blocs** : `face_shade()` combine la
-  lumiere existante, un rayon par face vers le soleil (`sun_occluded()`, 28
-  pas d'un demi-bloc, le verre laisse passer le soleil) et l'orientation de la
-  face par rapport au vecteur solaire : face au soleil jusqu'a +33 %, face a
-  l'ombre x150/256, face opposee x224/256. Le dessous des blocs et les creux
-  restent plus sombres, les faces exposees plus chaudes.
-- **Ombres des entites** : `draw_mob_shadow()` dessine sous chaque mob un quad
-  noir translucide (`r_blend = 108`, texture `shadow_tex[256]`, passe melangee
-  z-testee sur `view_lzb`), decale a l'oppose du soleil selon la hauteur du
-  mob (`mobdefs[].height_q`) et l'elevation solaire, avant le modele 3D.
-- **Ciel degrade et brouillard de distance** : le degrade du ciel (zenith,
-  horizon, halo du soleil, lune, etoiles, nuages) et le brouillard de distance
-  sont annonces au journal (`render sky gradient fog distance`).
-- **Eau translucide avec reflets** : alpha 140 dans la passe melangee ;
-  `r_refl` (40..216 sur les faces du dessus selon l'angle rasant, 32 sur les
-  cotes) melange la couleur du ciel et de l'horizon (`r_rl_r/g/b`) pour un
-  reflet de Fresnel simplifie.
-- **Verre translucide et feuilles en decoupe** : le verre passe dans la passe
-  melangee (`chunk_tfaces`) avec alpha 168 et decoupe `T_GLASS` ;
-  `face_transparent()` laisse voir la face d'un bloc voisin d'un panneau de
-  verre. Les feuilles gardent leur decoupe et recoivent une teinte de biome.
-- **Teintes de biome** : herbe et feuillages teintes par `biome_map`
-  (`r_tint_r/g/b` : foret plus verte, desert dore, neige pale, plage, ocean).
-- **Tonemap filmique et saturation** : `tonemap_init()` construit une LUT en
-  S douce (`tm_lut[256]`), `tone_px()` applique la LUT et pousse la saturation
-  de 17 % (`300/256`) sur chaque pixel de `view_out` en fin de `render_world()`.
-- **SSAA 3x** : `/aa ssaa3` (`aa_ssf = 3`) rend la scene en 3x (818x581 ->
-  2454x1743, tampons `MAX_RW/MAX_RH` = 2560x1792) puis resout par moyenne de
-  `ssf x ssf` echantillons ; si la fenetre ne tient pas, repli silencieux a 2x.
-  Le mode `auto` garde SSAA 2x puis filtre d'arete puis demi-resolution.
-- **Journaux** : a l'ouverture de WinCraft et a chaque `/aa`,
-  `render_log()` ecrit `render lighting sun directional shadow blocks+mobs`,
-  `render sky gradient fog distance`, `render water translucide reflect`,
-  `render glass translucide cutout`, `render tonemap filmic saturate` ;
-  `aa_log()` ecrit `ssaa3x` pour le mode 3x.
-
-### Textures (`mkwchires.py`, `wctex_data.h`)
-
-- Cinq tuiles 64x64 ambientCG CC0 en plus (deja creditees au lot 0.1.666) :
-  `bedrock` (Rock023), `log_oak_top`, `log_birch_top`, `log_spruce_top`,
-  `log_acacia_top` (Wood066). `mkwchires.py` envoie un User-Agent (sinon
-  HTTP 403), `hires/SOURCES.txt` est regenere, `wctex_data.h` compte 56
-  tuiles 64x64. Credit : `docs/CREDITS.md`, `resources/games/wincraft/NOTICE.md`.
-
-### Generation : ravines
-
-- `ravine_depth(x, z, seed)` : canyon sinueux (segments de 56 blocs sur X,
-  largeur 1 a 3 blocs, profondeur 2 a 14, ouvert au ciel, bords effiles),
-  ancre autour du centre de spawn (`world_oz`) pour tomber dans la fenetre de
-  depart. `gen_box()` grave les colonnes de terre (`h > SEA_LEVEL + 2`) en air
-  avant le remplissage de l'eau ; compteur `ravine_count`, journal
-  `wincraft: ravines count=N` (N > 0 attendu par `wincraft-test.py`).
-
-### Correctifs
-
-- **Spawn au bord de la fenetre** : `respawn_player()` recentre la fenetre
-  (`recentre_window()`) quand le spawn tire au hasard est a moins de 40 blocs
-  d'un bord. Sans cela, `world_stream_tick()` faisait glisser la fenetre des
-  les premieres images et les coordonnees locales d'eau/lave loguees par
-  `log_water_example()` devenaient perimees (echecs eau/noyade/lave du test
-  fidelite).
-- **Preparation de la bande glissante** : `world_stream_tick()` choisit
-  l'axe dont le bord est le plus proche. Avant, il testait X d'abord : un vol
-  en diagonale preparait X alors que le bord Z etait franchi le premier, et
-  aucune glissade n'utilisait la bande preparee (`fast=1`).
-- **Fuites d'etat de rendu** : `r_tint_*` et `r_refl` sont remis a zero dans
-  `draw_torch()`, `draw_door()`, `draw_shape()`, `draw_selection_box()`,
-  `draw_mob_box()` et `draw_arm_view()` ; la passe d'eau ne teinte plus la
-  selection, les mobs, le bras, les torches, les portes ni les formes.
-
-### Tests
-
-- Test hote : `make build/wincraft_logic_test && ./build/wincraft_logic_test`
-  -> `wincraft_logic_test: OK` (dont `/aa ssaa3`).
-- `tools/tests/wincraft-fidelite-test.py` rejoue en entier sur l'ISO 0.1.720 :
-  `WINCRAFT FIDELITE TEST OK`, 48 PASS, 0 FAIL (`captures/wincraft-0.1.720-fidelite.log`).
-- `tools/tests/wincraft-cheats-test.py` rejoue en entier sur l'ISO 0.1.720 :
-  `WINCRAFT CHEATS TEST OK`, 29 PASS, 0 FAIL (`captures/wincraft-0.1.720-cheats.log`).
-- `tools/tests/wincraft-test.py` rejoue en entier sur l'ISO 0.1.720 apres
-  fiabilisation du harnais (memes seuils et memes verifications) : le poseur
-  balaie davantage de directions et avance d'un bloc (`place_at`, 5 angles,
-  2 tours), les seaux balaient la visee pour retrouver une cellule d'air
-  (le flux voisin remplit aussitot la source reprise) et des rideaux d'eau
-  sont poses sur les quatre bords (la souris des essais de pose change le
-  cap depuis le yaw de spawn) ; resultat et journal ci-dessous.
-  Nouveaux controles : `ravines count=N` avec N > 0 (219 colonnes, graine
-  2024) et les journaux `render lighting ...` / `render tonemap ...`.
-  **Resultat sur l'ISO 0.1.720 : `WINCRAFT TEST OK`, 140 PASS, 0 FAIL**
-  (`captures/wincraft-0.1.720-test.log`), glissade preparee `fast=1` et
-  105 cellules d'eau traversees dans la nouvelle bande.
-- **Coordonnees locales et fenetre glissante** : les lignes `world spawn`,
-  `test water` et `test lava` portent desormais `org x=.. z=..` (origine de
-  la fenetre au moment du log). `wincraft-fidelite-test.py` convertit ces
-  cellules en coordonnees absolues puis les ramene dans la fenetre courante
-  avant chaque `/tp` : un glissement declenche par un teleport pres d'un bord
-  ne rend plus les coordonnees perimees (echecs lave/réapparition observes
-  quand la colonne d'eau tiree au hasard etait a moins de 40 blocs du bord).
-- Captures reelles (`tools/shots/wincraft-0707-shots.py`, QEMU sur l'ISO
-  0.1.720, graine 2024) : `captures/wincraft-65-ombres.png` (matin, soleil
-  directionnel, ombres), `captures/wincraft-65-midi.png` (couleurs, ciel),
-  `captures/wincraft-65-nuit.png` (nuit, etoiles), `captures/wincraft-65-eau.png`
-  (eau translucide et reflets), `captures/wincraft-65-ssaa3.png` (SSAA 3x),
-  `captures/wincraft-65-auto.png` (retour `/aa auto`).
+- **Harnais 0.1.721** : la pose en creatif sort du puits que les formes du lot
+  forment autour de la cellule du spawn (montee avec espace + Z, descente de
+  l'hover sur le bloc devant, balayage en anneaux depuis la, trois essais) et
+  la bande preparee du monde infini est choisie par le bord dont le seuil de
+  glissement est atteint le premier (distance / vitesse de l'axe, x
+  prioritaire ; la bande en cours est gardee a 25 % pres) : plus de
+  redemarrage de la preparation en vol diagonal, les glissements sont
+  rapides (`fast=1`).
+- **Resultat du harnais complet sur l'ISO 0.1.721** : 139 PASS, 1 FAIL.
+  Seul echec : le seau de lave ne verse pas de source dans son essai (les
+  192 clics du balayage ne trouvent aucune cellule : l'eau versee juste
+  avant, reprise deux fois, laisse un ecoulement autour de l'anneau du
+  spawn et un seau plein arrete son rayon sur toute cellule liquide). Tout
+  le reste passe, dont la pose en creatif, les glissements rapides, le flux
+  de couture et la recharge.
