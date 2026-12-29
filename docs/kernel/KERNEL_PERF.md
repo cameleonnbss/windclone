@@ -813,16 +813,18 @@ maintenant deux pixels par magasin 64 bits (blit aligne, `gfx_blit_surface` et
 `gfx_blit_surface_rect`) et quatre pixels par source dans l'expansion du flou
 (`wall_blur_build`). Le rendu et les seuils ne changent pas.
 
-Mesures avec `python3 tools/ci/kernel-perf.py windclone.iso` (QEMU TCG,
-`-m 512`, e1000), trois runs avant et trois runs apres sur la meme machine.
-Avant = `84678bec` sans le correctif ; apres = avec le correctif.
+Mesures avec `python3 tools/ci/kernel-perf.py` (QEMU TCG, `-m 512`, e1000),
+cinq paires alternees avant/apres sur la meme machine et sous la meme charge
+(ISO avant = `84678bec` sans le correctif, ISO apres = avec le correctif).
+La charge de l'hote fait varier les chiffres d'un run a l'autre ; l'alternance
+permet de comparer a charge egale.
 
 | Mesure | Avant (mediane) | Apres (mediane) | Plage avant | Plage apres |
 |---|---:|---:|---:|---:|
-| `perf: boot desktop` | 238.1 ms | 131.7 ms | 224.2 - 257.1 ms | 119.6 - 147.6 ms |
-| cout du cadre (`+` apres `backbuffer`) | 133.0 ms | 67.0 ms | 120.4 - 138.9 ms | 65.1 - 83.1 ms |
-| `perf: boot total` | 4089.9 ms | 3906.1 ms | 3687.5 - 4857.6 ms | 3434.9 - 4235.7 ms |
+| cout du cadre (`+` apres `backbuffer`) | 106.6 ms | 82.6 ms | 79.2 - 161.7 ms | 69.1 - 125.4 ms |
+| `perf: boot desktop` | 185.6 ms | 177.8 ms | 139.8 - 261.3 ms | 124.2 - 219.5 ms |
+| `perf: boot total` | 4369.2 ms | 3988.9 ms | 3275.1 - 5491.3 ms | 3356.2 - 4746.3 ms |
 
-La phase desktop baisse de 106 ms en mediane et le cout du cadre de 66 ms
-(environ la moitie). Le total reste domine par la demo ring 3 (~3,5 a 4,5 s)
-et varie avec la charge TCG ; la baisse du total suit celle du desktop.
+Le cout du cadre baisse de 24 ms en mediane (difference appariee mediane
+-36 ms, 3 paires sur 5 en baisse nette). Le total et la phase desktop restent
+dans le bruit du TCG, domines par la demo ring 3 ; aucune regression.
