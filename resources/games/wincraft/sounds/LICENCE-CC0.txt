@@ -1,0 +1,10 @@
+Sons de WinCraft — OpenGameArt.org, licence CC0 1.0 Universal (domaine public)
+
+Les fichiers .ogg et .mp3 de ce dossier viennent des banques libres CC0 1.0
+publiees sur OpenGameArt.org par rubberduck (75 CC0 breaking / falling / hit
+sfx ; 100 CC0 SFX ; 100 CC0 SFX #2 ; 75 CC0 RPG SFX) et wolfgang (Crickets
+Ambient Noise - loopable). Aucune attribution n'est exigee par la CC0 1.0 ;
+les auteurs sont credites dans NOTICE.md, docs/CREDITS.md et CONTRIBUTORS.md.
+
+Texte de la licence : https://creativecommons.org/publicdomain/zero/1.0/
+Attribution detaillee fichier par fichier : ../NOTICE.md

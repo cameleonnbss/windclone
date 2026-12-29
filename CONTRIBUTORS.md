@@ -22,7 +22,6 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | DejaVu (Bitstream/Vera) | Police `resources/fonts/DejaVuSansMono.ttf` | `Co-authored-by: DejaVu <dejavu-fonts@users.noreply.github.com>` |
 | JetBrains Mono | Police `resources/fonts/JetBrainsMono-Regular.ttf` | `Co-authored-by: JetBrains <JetBrains@users.noreply.github.com>` |
 | Yuri Kobets (litehtml) | Évaluation litehtml (BSD-3-Clause), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: Yuri Kobets <yurikobets@users.noreply.github.com>` |
-| NetSurf (libcss, libdom, libwapcaplet, libparserutils, hubbub) | Évaluation des bibliothèques (MIT), port non commencé, aucun code dans le dépôt pour l'instant | `Co-authored-by: NetSurf <netsurf-browser@users.noreply.github.com>` |
 | Egalitarias (windows-clone / WinClone) | Idée du découpage chargeur PE noyau + `WIN32.DLL` (`docs/system/WIN32.md`) ; aucun fichier recopié | `Co-authored-by: Egalitarias <Egalitarias@users.noreply.github.com>` |
 | toybox (Rob Landley et contributeurs ; Android Open Source Project pour `xxd.c` / `readelf.c`) | Applets `/bin/tb` dans `src/user/toy/` (0BSD, voir `vendor/toybox/LICENSE.txt`) | `Co-authored-by: Rob Landley (toybox) <rob@landley.net>` |
 | Moritz Röhrich | `hexdump` (`toys/pending/hexdump.c`, 0BSD) dans `src/user/toy/tb_more.c` | `Co-authored-by: Moritz Röhrich <moritz@ildefons.de>` |
@@ -30,6 +29,25 @@ GitHub `login@users.noreply.github.com` (ou le login du projet).
 | Loup Vaillant (Monocypher) | Cœur ChaCha20 dans `src/kernel/crypto/rand.c` (BSD-2-Clause OR CC0-1.0, `vendor/monocypher/LICENCE.md`) | `Co-authored-by: Loup Vaillant (Monocypher) <LoupVaillant@users.noreply.github.com>` |
 | miniz (Rich Geldreich, Tenacious Software LLC, RAD Game Tools and Valve Software) | `vendor/miniz/` (MIT) et adaptation `src/user/miniz_wc.c` pour `/bin/gzip` | `Co-authored-by: Rich Geldreich (miniz) <richgel99@gmail.com>` |
 | Andreas Heck et Elie De Brauwer | `pidof` (`toys/lsb/pidof.c`, 0BSD) dans `src/user/toy/tb_extra.c` | `Co-authored-by: Andreas Heck <aheck@gmx.de>` / `Co-authored-by: Elie De Brauwer <eliedebrauwer@gmail.com>` |
+| Sebastian Kosch / The Crimson Text Project Authors | Police `resources/fonts/CrimsonText-*.ttf` (SIL OFL 1.1) | `Co-authored-by: The Crimson Text Project Authors <crimsontext@users.noreply.github.com>` |
+| Jason Kottke | Police Silkscreen pour le test `@font-face` (`tools/tests/assets/silkscreen.ttf`, SIL OFL 1.1) | `Co-authored-by: Jason Kottke <jason@kottke.org>` |
+| Kenney (kenney.nl) | Contour de sélection WinCraft `resources/games/wincraft/selection/panel-border-015.png` (CC0 1.0) | `Co-authored-by: Kenney (kenney.nl) <kenney@kenney.nl>` |
+| ambientCG | Textures 64×64 WinCraft `resources/games/wincraft/hires/` (CC0 1.0) | `Co-authored-by: ambientCG <ambientcg@ambientcg.com>` |
+| viridivn (windows11wallpapers) | Image de fond par défaut `docs/wallpaper.png` | `Co-authored-by: viridivn <viridivn@users.noreply.github.com>` |
+| Damien P. George et contributeurs MicroPython | Interpréteur Python embarqué `vendor/micropython/` (MIT) | `Co-authored-by: MicroPython <damien@micropython.org>` |
+| Thomas Pornin (BearSSL) | TLS et X.509 du navigateur `vendor/bearssl/` (MIT) | `Co-authored-by: Thomas Pornin <pornin@bolet.org>` |
+| Duktape authors (Sami Vaarala et contributeurs) | Moteur JavaScript `vendor/duktape/` (MIT) | `Co-authored-by: Duktape authors <duktape@duktape.org>` |
+| Google Inc. et contributeurs Gumbo | Parseur HTML5 `vendor/gumbo/` (Apache-2.0) | `Co-authored-by: Gumbo Parser <gumbo@google.com>` |
+| NetSurf et contributeurs libcss (J-M Bell), libparserutils, libwapcaplet | Moteur CSS et parseurs du navigateur `vendor/libcss/`, `vendor/libparserutils/`, `vendor/libwapcaplet/` (MIT) | `Co-authored-by: NetSurf <netsurf-browser@users.noreply.github.com>` |
+| Google Inc. et Miku AuahDark | Décodeur WebP `vendor/simplewebp/` (BSD-3-Clause) | `Co-authored-by: Miku AuahDark <mikuauahdark@gmail.com>` |
+| RealNetworks, Inc. (Helix DNA Technology) et earlephilhower (portage ESP8266Audio) | Décodeurs MP3 et AAC du noyau et de l'utilisateur (`src/kernel/lib/media/helix_mp3/`, `src/user/audio_aac.c`, RPSL 1.0 / RCSL 1.0) | `Co-authored-by: RealNetworks (Helix) <helix@realnetworks.com>` |
+| mintsuki et contributeurs Limine | Chargeur d'amorçage `limine.conf`, `tools/build/fetch-limine.sh` (BSD-2-Clause) | `Co-authored-by: Limine <mintsuki@users.noreply.github.com>` |
+| junegunn (fzf) | Binaire libre `resources/freeware/fzf.exe` (MIT) | `Co-authored-by: junegunn <junegunn@users.noreply.github.com>` |
+| mvdan (shfmt) | Binaire libre `resources/freeware/shfmt.exe` (BSD-3-Clause) | `Co-authored-by: mvdan <mvdan@mvdan.cc>` |
+| jqlang (jq) | Binaire libre `resources/freeware/jq.exe` (MIT) | `Co-authored-by: jqlang <jqlang@users.noreply.github.com>` |
+| BadAcronym (CPong) | Jeu `resources/freeware/pong/` (GPL-3.0) | `Co-authored-by: BadAcronym <BadAcronym@users.noreply.github.com>` |
+| Anames-dex (Snake) | Jeu `resources/freeware/snake.asm` (MIT) | `Co-authored-by: Anames-dex <Anames-dex@users.noreply.github.com>` |
+| Jean-loup Gailly et Mark Adler (zlib) | Source zlib `resources/freeware/zlib-1.3.1-source.tar.gz` (licence zlib) | `Co-authored-by: Jean-loup Gailly <jloup@gzip.org>` |
 | Claude | Toujours ajouté comme co-auteur | `Co-authored-by: Claude <noreply@anthropic.com>` |
 
 Règle pour tout nouveau lot : si le commit touche du code ou des ressources

@@ -1,5 +1,9 @@
+# Crédits et licences de WindClone
 
-
+Ce document recense les auteurs, projets et ressources tierces utilisés par
+WindClone, lot par lot. La liste des trailers `Co-authored-by` et des auteurs
+est dans `CONTRIBUTORS.md`. Le code original de WindClone est sous licence MIT
+(`LICENSE`).
 
 ## Lot Windows 11 0.1.661 (issue #102)
 
@@ -985,3 +989,30 @@ les captures `captures/w11-748-*.png` ont ete ecrits pour ce depot (MIT) ;
 les donnees de test meteo sont servies par `tools/net/wcweb.py` du depot.
 Les journaux filtres `captures/w11-748-*.log` sont des extraits reels des
 journaux serie QEMU des scenarios du lot.
+
+## Ressources, licences et crédits complétés (0.1.760)
+
+Vérification de chaque dépendance et ressource présente dans le dépôt : les
+auteurs et licences manquants sont ajoutés ici et dans `CONTRIBUTORS.md`, et
+chaque ressource téléchargée a son fichier de licence dans `resources/`.
+
+| Composant / ressource | Auteur / origine | Fichier ou licence |
+| --- | --- | --- |
+| MicroPython (`vendor/micropython/`, `/bin/mpy`) | Damien P. George et contributeurs | MIT, `vendor/micropython/LICENSE` |
+| BearSSL (`vendor/bearssl/`, TLS du noyau) | Thomas Pornin | MIT, `vendor/bearssl/LICENSE.txt` |
+| Duktape (`vendor/duktape/`, JavaScript) | Duktape authors (Sami Vaarala et contributeurs) | MIT, `vendor/duktape/LICENSE.txt` |
+| Gumbo Parser (`vendor/gumbo/`, HTML5) | Google Inc. et contributeurs | Apache-2.0, `vendor/gumbo/COPYING` |
+| libcss, libparserutils, libwapcaplet (`vendor/`, CSS et parseurs du navigateur) | NetSurf et contributeurs (J-M Bell pour libcss) | MIT, `vendor/libcss/COPYING`, `vendor/libparserutils/COPYING`, `vendor/libwapcaplet/COPYING` |
+| simplewebp (`vendor/simplewebp/`, décodage WebP) | Google Inc. et Miku AuahDark | BSD-3-Clause, `vendor/simplewebp/LICENSE.md` |
+| Helix MP3 et AAC (`src/kernel/lib/media/helix_mp3/`, `src/user/audio_aac.c`) | RealNetworks, Inc. (Helix DNA Technology) ; portage ESP8266Audio par earlephilhower | RPSL 1.0 / RCSL 1.0 (bloc de licence dans chaque source Helix) |
+| Limine (`limine.conf`, téléchargement `tools/build/fetch-limine.sh`) | mintsuki et contributeurs Limine | BSD-2-Clause, `limine/` téléchargé par le script |
+| Crimson Text (`resources/fonts/CrimsonText-*.ttf`) | The Crimson Text Project Authors (Sebastian Kosch / Google Fonts) | SIL OFL 1.1, `resources/fonts/CRIMSONTEXT-OFL.txt` |
+| Silkscreen (`tools/tests/assets/silkscreen.ttf`) | Jason Kottke | SIL OFL 1.1, `tools/tests/assets/SILKSCREEN-OFL.txt` et copie `docs/browser/SILKSCREEN-OFL.txt` |
+| Contour de sélection WinCraft (`resources/games/wincraft/selection/panel-border-015.png`) | Kenney, pack Fantasy UI Borders 1.0 | CC0 1.0, `resources/games/wincraft/selection/License.txt` |
+| Textures ambientCG (`resources/games/wincraft/hires/`) | ambientCG | CC0 1.0, `resources/games/wincraft/LICENCE-ambientCG.txt`, `hires/SOURCES.txt` |
+| Fonds d'écran (`docs/wallpaper.png`, `resources/icons/NOTICE.md`) | viridivn/windows11wallpapers | Voir `resources/icons/NOTICE.md` (Bloom Windows 11, usage documenté) |
+| Freedoom (`resources/games/freedoom1.wad`) | Projet Freedoom et contributeurs | BSD modifiée, `resources/games/FREEDOOM-LICENSE.md` |
+| miniz / minigzip (`resources/freeware/minigzip.exe`) | RAD Game Tools, Valve Software, Rich Geldreich et Tenacious Software LLC | MIT, `resources/freeware/MINIZ-LICENSE.txt` |
+| Sons WinCraft (`resources/games/wincraft/sounds/`) | rubberduck et wolfgang (OpenGameArt) | CC0 1.0, `resources/games/wincraft/sounds/LICENCE-CC0.txt` |
+| zlib (`resources/freeware/zlib-1.3.1-source.tar.gz`) | Jean-loup Gailly et Mark Adler | zlib, `resources/freeware/zlib-LICENSE.txt` |
+| fzf, shfmt, jq, CPong, Snake (`resources/freeware/`) | junegunn, mvdan, jqlang, BadAcronym, Anames-dex | Licences dans `resources/freeware/` (`fzf-LICENSE.txt`, `shfmt-LICENSE.txt`, `jq-LICENSE.txt`, `pong/LICENSE`, `snake-LICENSE.txt`) |
