@@ -815,12 +815,36 @@ LCM_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
 build/lcm_%.o: vendor/%.c
 	@mkdir -p $(dir $@)
 	$(CC) $(LCM_CFLAGS) -c $< -o $@
+# dav1d 1.5.0 (BSD-2-Clause, VideoLAN) for AVIF still images: pure C, 8-bit,
+# no asm, no logging. avif_decode.c holds the AVIF container parser, the
+# YUV->RGB conversion and the mmap-backed bump allocator dav1d uses.
+DAV1D_SRC := cdf.c cpu.c ctx.c data.c decode.c dequant_tables.c getbits.c intra_edge.c itx_1d.c lf_mask.c lib.c log.c mem.c msac.c obu.c pal.c picture.c qm.c ref.c refmvs.c scan.c tables.c thread_task.c warpmv.c wedge.c
+DAV1D_TMPL := cdef_apply_tmpl.c cdef_tmpl.c fg_apply_tmpl.c filmgrain_tmpl.c ipred_prepare_tmpl.c ipred_tmpl.c itx_tmpl.c lf_apply_tmpl.c loopfilter_tmpl.c looprestoration_tmpl.c lr_apply_tmpl.c mc_tmpl.c recon_tmpl.c
+DAV1D_OBJ := $(patsubst %.c,build/dav1d/%.o,$(DAV1D_SRC)) $(patsubst %.c,build/dav1d/%.o,$(DAV1D_TMPL)) build/dav1d/avif_decode.o
+DAV1D_CFLAGS := -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie \
+                -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float \
+                -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin \
+                -DNDEBUG -U_FORTIFY_SOURCE \
+                -Dmalloc=wc_dav_malloc -Dfree=wc_dav_free -Dcalloc=wc_dav_calloc \
+                -Drealloc=wc_dav_realloc -Daligned_alloc=wc_dav_aligned_alloc -Dabort=wc_dav_abort \
+                -Ivendor/dav1d/shim -Ivendor/dav1d -Ivendor/dav1d/include \
+                -Isrc/kernel/include -Isrc/user -Isrc
+$(patsubst %.c,build/dav1d/%.o,$(filter-out $(DAV1D_TMPL),$(DAV1D_SRC))): build/dav1d/%.o: vendor/dav1d/src/%.c
+	@mkdir -p build/dav1d
+	$(CC) $(DAV1D_CFLAGS) -c $< -o $@
+$(patsubst %.c,build/dav1d/%.o,$(DAV1D_TMPL)): build/dav1d/%.o: vendor/dav1d/src/%.c
+	@mkdir -p build/dav1d
+	$(CC) $(DAV1D_CFLAGS) -DBITDEPTH=8 -c $< -o $@
+build/dav1d/avif_decode.o: src/browser/avif/avif_decode.c src/user/avif.h
+	@mkdir -p build/dav1d
+	$(CC) $(DAV1D_CFLAGS) -c $< -o $@
 build/libcss_port.o: src/browser/css/libcss_port.c src/browser/css/libcss_port.h
 	@mkdir -p build
 	$(CC) -std=gnu11 -O2 -w -ffreestanding -fno-pic -fno-pie -mno-red-zone -mno-sse -mno-sse2 -mno-avx -mno-mmx -mno-80387 -msoft-float -fno-stack-protector -fno-asynchronous-unwind-tables -fno-builtin -Ivendor/libcss/shim -Ivendor/libwapcaplet/include -Ivendor/libparserutils/include -Ivendor/libcss/include -Ivendor/libcss/src -Ivendor/libparserutils/src -Isrc/kernel/include -Isrc/user -Isrc -MMD -MP -c $< -o $@
 LCM_USER_OBJ := build/libcss_port.o $(LCM_OBJ)
-build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) linkers/user.ld
-	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ)
+BROWSER_EXTRA_OBJ := $(DAV1D_OBJ)
+build/browser: build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) $(BROWSER_EXTRA_OBJ) linkers/user.ld
+	$(CC) $(ULDFLAGS) -o $@ build/browser.o build/browser_js.o build/duktape.o build/duk_port.o build/duk_asm.o build/gfxfont.o build/browser_layout.o build/browser_gfx_layout.o build/browser_gfx_layout_calc.o build/browser_gfx_layout_grid.o $(GUMBO_OBJ) $(LCM_USER_OBJ) $(BROWSER_EXTRA_OBJ)
 
 # vidplay_embed.c is included by these three programs, not compiled alone.
 build/browser.o build/vidplay.o build/vptest.o: src/user/vidplay_embed.c src/user/vidplay_stream.h

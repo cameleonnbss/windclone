@@ -4249,7 +4249,7 @@ static void g_emit_bg_border(int item_idx, int x, int y, int w, int h,
 
 /* --- images ----------------------------------------------------------- */
 #define GIMG_SLOTS 10
-#define GIMG_POOL (384 * 1024)
+#define GIMG_POOL (768 * 1024)
 static uint8_t g_img_pool[GIMG_POOL];
 static unsigned g_img_pool_n;
 static unsigned char g_img_file[BR_IMG_FILE_MAX];
@@ -5601,6 +5601,10 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
             int cell = grid[r][c];
             struct g_style cst;
             g_style_for(cell, &st, &cst);
+            /* Capture the cell item range before its background and borders:
+             * a sticky table header must move as a whole (background,
+             * borders and text), not just its text runs. */
+            int cell_item0 = g_items_n, cell_hit0 = g_hits_n;
             if (!g_dry && (cst.has_bg || cst.bg_img > 0)) {
                 struct g_item it = {0};
                 it.type = GI_FILL; it.x = (int16_t)xx; it.y = (int16_t)cy;
@@ -5621,7 +5625,6 @@ static int g_layout_table(int ni, int x, int y, int w, const struct g_style *pst
             if (cbl < 0) cbl = 0;
             int ccw = cwid - cst.pl - cst.pr - cbl - cbr;
             if (ccw < 10) ccw = 10;
-            int cell_item0 = g_items_n, cell_hit0 = g_hits_n;
             g_layout_contents(cell, xx + cbl + cst.pl, cy + cbt + cst.pt,
                               ccw, &cst, ctx, -1, depth + 2);
             if (!g_dry && cst.pos == GP_STICKY) {
@@ -8039,7 +8042,7 @@ static int gfx_forms_key(unsigned char c)
         if (f->kind == GFK_SELECT) {
             if (f->opt_n > 0 && (c == ' ' || c == '\n' || c == 40 || c == 38)) {
                 int d = c == 38 ? -1 : 1;
-                if (c == 38 || c == 40) {
+                if (c == 38 || c == 40 || (!f->multi && (c == ' ' || c == '\n'))) {
                     f->selected = (uint8_t)((f->selected + d + f->opt_n) % f->opt_n);
                     if (!f->multi) {
                         f->opt_sel = (uint16_t)(1u << f->selected);
@@ -8200,8 +8203,13 @@ static void gfx_pump_css(void)
         g_css_cache_len[slot] = -1;
         g_css_cache[slot][0] = '\0';
         if (fetch_sync(url) == 0) {
+            /* Huge minified sheets (Wikipedia load.php is ~190 KB) take far
+             * too long to select in libcss under QEMU and can hit the 60 s
+             * per-process CPU cap; keep the first 32 KiB, which holds the
+             * generic rules that matter most, and discard the rest. */
             unsigned long fl = read_net_into((unsigned char *)g_img_file, GCSS_CAP);
             if (fl > GCSS_CAP) fl = GCSS_CAP;
+            if (fl > 32768) fl = 32768;
             for (unsigned long k = 0; k < fl; k++) g_css_cache[slot][k] = (char)g_img_file[k];
             if (fl > 0) g_css_cache_len[slot] = (int)fl;
         }
@@ -8259,6 +8267,43 @@ static void gfx_pump_fonts(void)
 }
 
 /* --- painting items to the canvas ------------------------------------- */
+/* Ctrl+F in the modern renderer: count matches in GI_TEXT runs and paint a
+ * yellow background behind every match (orange for the current one). */
+static int g_find_total;
+static int g_paint_find_ord;
+
+static int g_find_match_at(const char *s, int n, int i)
+{
+    if (!find_query[0] || i + find_len > n) return 0;
+    for (int j = 0; j < find_len; j++) {
+        char a = s[i + j], b = find_query[j];
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return 0;
+    }
+    return 1;
+}
+
+static void gfx_find_scan(void)
+{
+    g_find_total = 0;
+    if (!find_open || find_len <= 0) return;
+    for (int k = 0; k < g_items_n; k++) {
+        struct g_item *it = &g_items[k];
+        if (it->type != GI_TEXT || !it->len || it->off + it->len > g_pool_n) continue;
+        const char *s = &g_pool[it->off];
+        int i = 0;
+        while (i + find_len <= it->len) {
+            if (g_find_match_at(s, it->len, i)) {
+                g_find_total++;
+                i += find_len;
+            } else {
+                i++;
+            }
+        }
+    }
+}
+
 static void g_paint_item(const struct g_item *it, int ox, int oy)
 {
     switch (it->type) {
@@ -8294,6 +8339,24 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
     case GI_TEXT: {
         if (!it->len || it->off + it->len > g_pool_n) break;
         const char *s = &g_pool[it->off];
+        if (find_open && find_len > 0) {
+            int i = 0;
+            while (i + find_len <= it->len) {
+                if (g_find_match_at(s, it->len, i)) {
+                    int x0 = ox + it->x + gf_text_w(s, i, it->font, it->flags & 1) + it->lsp * i;
+                    int x1 = ox + it->x + gf_text_w(s, i + find_len, it->font, it->flags & 1) +
+                             it->lsp * (i + find_len);
+                    int cur = g_find_total > 0 && (g_paint_find_ord % g_find_total) == (find_idx % g_find_total);
+                    int hy = oy + it->y;
+                    int hh = it->h > 0 ? it->h : 12;
+                    gf_fill(x0, hy, x1 - x0 > 2 ? x1 - x0 : 2, hh, cur ? 0xf59e0b : 0xfde047);
+                    g_paint_find_ord++;
+                    i += find_len;
+                } else {
+                    i++;
+                }
+            }
+        }
         gf_draw_text_a(ox + it->x, oy + it->y, s, it->len, it->font, it->color,
                        it->flags & 1, it->flags & 2, it->flags & 4, it->alpha ? it->alpha : 255,
                        it->lsp);
@@ -8570,6 +8633,7 @@ static void g_paint_item(const struct g_item *it, int ox, int oy)
 static void g_paint_items(int ox, int oy, int scroll_px)
 {
     (void)scroll_px;
+    g_paint_find_ord = 0;
     for (int i = 0; i < g_items_n; i++) {
         struct g_item *it = &g_items[i];
         int yoff = oy;
@@ -8602,7 +8666,26 @@ static void g_paint_items(int ox, int oy, int scroll_px)
             gfx_cx0 = sx0; gfx_cy0 = sy0; gfx_cx1 = sx1; gfx_cy1 = sy1;
             struct g_item tmp = *it;
             tmp.x = (int16_t)(it->x - offx);
-            tmp.y = (int16_t)(it->y - offy);
+            int ty = it->y - offy;
+            if (it->sticky && it->sticky_top >= 0) {
+                /* Sticky inside an overflow box: stick to the visible top of
+                 * the clip (ry0 already includes the cumulative scroll of
+                 * enclosing boxes) plus the sticky offset, and stop at the
+                 * bottom of the containing block (sticky_bot, same layout
+                 * coordinates as the item). */
+                int sy = oy + ty;
+                int miny = oy + ry0 + it->sticky_top;
+                if (sy < miny) {
+                    int dy = miny - sy;
+                    if (it->sticky_bot > 0) {
+                        int maxdy = (oy + it->sticky_bot - offy) - (sy + it->h);
+                        if (dy > maxdy) dy = maxdy;
+                        if (dy < 0) dy = 0;
+                    }
+                    ty += dy;
+                }
+            }
+            tmp.y = (int16_t)ty;
             g_paint_item(&tmp, ox, oy);
             gfx_cx0 = ocx0; gfx_cy0 = ocy0; gfx_cx1 = ocx1; gfx_cy1 = ocy1;
             continue;

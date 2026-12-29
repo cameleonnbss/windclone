@@ -34,6 +34,11 @@ int tls_cert_valid(void);
  * n'interrompt plus le handshake. Remis a 0 par l'appelant apres la requete. */
 void tls_set_insecure(int on);
 
+/* Lot 18 : proxy HTTP CONNECT. `port` > 0 fait passer la connexion TCP par
+ * l'IP deja resolue (celle du proxy) sur ce port, puis envoie CONNECT host:port
+ * avant le ClientHello. tls_set_proxy(0) revient a la connexion directe. */
+void tls_set_proxy(int port);
+
 /* 1 once the handshake finished (the connection is encrypted). */
 int tls_active(void);
 

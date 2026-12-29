@@ -47,6 +47,7 @@
 #include "gif.h"
 #include "bmp.h"
 #include "svg.h"
+#include "avif.h"
 #endif
 
 struct jpg_huff {
@@ -527,6 +528,23 @@ static int jpeg_decode_ex(const uint8_t *data, int len, uint8_t *out,
         return webp_decode(data, len, out, outcap, maxw, maxh, ow, oh);
 #endif
 #ifdef JPEG_WITH_IMAGES
+    if (len >= 12 && data[4] == 'f' && data[5] == 't' && data[6] == 'y' &&
+        data[7] == 'p') {
+        int av = 0;
+        for (int k = 8; k + 4 <= len && k < 64; k += 4) {
+            if (data[k] == 'a' && data[k + 1] == 'v' && data[k + 2] == 'i' &&
+                (data[k + 3] == 'f' || data[k + 3] == 's')) {
+                av = 1;
+                break;
+            }
+        }
+        if (av) {
+            int r = wc_avif_decode(data, len, out, outcap, maxw, maxh, ow, oh);
+            if (r == 0)
+                return JPEG_OK;
+            return JPEG_ERR_FORMAT;
+        }
+    }
     if (len >= 6 && data[0] == 'G' && data[1] == 'I' && data[2] == 'F' &&
         data[3] == '8' && (data[4] == '7' || data[4] == '9') && data[5] == 'a')
         return gif_decode(data, len, out, outcap, maxw, maxh, ow, oh);

@@ -9,13 +9,14 @@
  * SPDX-License-Identifier: MIT
  */
 #include "wcuser.h"
+#include "wcbig.h"
 #include <stdarg.h>
 
 void *memcpy(void *dst, const void *src, unsigned long n);
 
-#define DUK_HEAP_BYTES (2u * 1024u * 1024u)
+#define DUK_HEAP_BYTES (6u * 1024u * 1024u)
 
-static unsigned char duk_heap[DUK_HEAP_BYTES] __attribute__((aligned(16)));
+static unsigned char *duk_heap;
 static int duk_heap_ready;
 static unsigned long wc_deadline;
 
@@ -30,6 +31,11 @@ struct duk_blk {
 
 static void duk_heap_init(void)
 {
+    if (!duk_heap)
+        duk_heap = (unsigned char *)wc_big_alloc((void **)(void *)&duk_heap,
+                                                 DUK_HEAP_BYTES);
+    if (!duk_heap)
+        return;
     struct duk_blk *b = (struct duk_blk *)(void *)duk_heap;
     b->size = DUK_HEAP_BYTES - DUK_BLK_HDR;
     b->used = 0;
@@ -46,6 +52,8 @@ void *duk_port_alloc(void *udata, unsigned long size)
     if (wc_deadline && wc_ticks() > wc_deadline) return 0;
     if (!duk_heap_ready)
         duk_heap_init();
+    if (!duk_heap)
+        return 0;
     if (size == 0)
         size = 1;
     size = DUK_ALIGN8(size);

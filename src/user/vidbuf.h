@@ -10,6 +10,8 @@
 #ifndef VIDBUF_H
 #define VIDBUF_H
 
+#include "wcbig.h"
+
 #ifndef VIDBUF_HDR_CAP
 #define VIDBUF_HDR_CAP   (1 << 22)   /* 4 MiB cached header (full file)   */
 #endif
@@ -17,9 +19,10 @@
 #define VIDBUF_RING_CAP  (1 << 19)   /* 512 KiB sliding window            */
 #endif
 
-static char     vb_hdr[VIDBUF_HDR_CAP];
+static char    *vb_hdr;
 static unsigned long vb_hdr_len;
-static char     vb_ring[VIDBUF_RING_CAP];
+static char    *vb_ring;
+static int      vb_ok;
 static unsigned long vb_ring_base;   /* absolute offset of vb_ring[0]      */
 static unsigned long vb_ring_len;    /* bytes currently in ring            */
 static unsigned long vb_total;       /* total bytes appended (= flen)      */
@@ -27,6 +30,11 @@ static unsigned long vb_drop;        /* bytes dropped from front           */
 
 static void vb_init(void)
 {
+    if (!vb_hdr)
+        vb_hdr = (char *)wc_big_alloc((void **)(void *)&vb_hdr, VIDBUF_HDR_CAP);
+    if (!vb_ring)
+        vb_ring = (char *)wc_big_alloc((void **)(void *)&vb_ring, VIDBUF_RING_CAP);
+    vb_ok = vb_hdr && vb_ring;
     vb_hdr_len = 0;
     vb_ring_base = 0;
     vb_ring_len = 0;
@@ -36,6 +44,7 @@ static void vb_init(void)
 
 static void vb_append(const void *data, unsigned long n)
 {
+    if (!vb_ok) return;
     const unsigned char *p = (const unsigned char *)data;
     unsigned long i;
     for (i = 0; i < n; i++) {
@@ -67,7 +76,7 @@ static void vb_append(const void *data, unsigned long n)
 
 static int vb_byte_valid(unsigned long off)
 {
-    if (off >= vb_total) return 0;
+    if (!vb_ok || off >= vb_total) return 0;
     if (off < vb_hdr_len) return 1;
     if (off < vb_ring_base) return 0; /* dropped */
     if (off >= vb_ring_base + vb_ring_len) return 0;

@@ -1714,6 +1714,7 @@ static int gfx_present(void)
     if (img_mode && img_loaded) return 0;
     if (!gfx_win_ok()) return 0;
     gfx_build_if_needed();
+    gfx_find_scan();
     gf_clip_reset();
     gf_fill(0, 0, GFX_W, GFX_H, CH_BG);
     gfx_draw_chrome();
@@ -1910,15 +1911,33 @@ static int gfx_hit_link(int x, int qy, char *out, int cap)
         if (h->clip && !g_clip_map(h->clip, x, qy, &mx, &my)) continue;
         int hy = h->y;
         if (h->sticky && h->sticky_top >= 0) {
-            int miny = g_page_scroll + h->sticky_top;
-            if (hy < miny) {
-                int dy = miny - hy;
-                if (h->sticky_bot > 0) {
-                    int maxdy = h->sticky_bot - (hy + h->h);
-                    if (dy > maxdy) dy = maxdy;
-                    if (dy < 0) dy = 0;
+            if (h->clip) {
+                int rx0, ry0, rx1, ry1, offx, offy;
+                if (!g_clip_geometry(h->clip, &rx0, &ry0, &rx1, &ry1, &offx, &offy))
+                    continue;
+                (void)rx0; (void)rx1; (void)ry1; (void)offx;
+                int vis = hy - offy;
+                int miny = ry0 + h->sticky_top;
+                if (vis < miny) {
+                    int dy = miny - vis;
+                    if (h->sticky_bot > 0) {
+                        int maxdy = (h->sticky_bot - offy) - (vis + h->h);
+                        if (dy > maxdy) dy = maxdy;
+                        if (dy < 0) dy = 0;
+                    }
+                    hy += dy;
                 }
-                hy += dy;
+            } else {
+                int miny = g_page_scroll + h->sticky_top;
+                if (hy < miny) {
+                    int dy = miny - hy;
+                    if (h->sticky_bot > 0) {
+                        int maxdy = h->sticky_bot - (hy + h->h);
+                        if (dy > maxdy) dy = maxdy;
+                        if (dy < 0) dy = 0;
+                    }
+                    hy += dy;
+                }
             }
         }
         if (mx >= h->x && mx < h->x + h->w && my >= hy && my < hy + h->h) {
@@ -2083,9 +2102,12 @@ static int gfx_click(int x, int y)
         if (y < GFX_BODY_Y + 11) return 0;
         int row = (y - GFX_BODY_Y - 11) / 11;
         if (row >= 0 && row < fav_n) {
-            /* the legacy remove zone starts at column 56 (x=336); the red
-               Retirer button sits there so the visual and the zone agree. */
-            if (x >= 336) { fav_remove(row); return 1; }
+            /* Columns 46..58 hold [<][>][R][X]; each is 6 px wide. */
+            if (x >= 330) { fav_sel = row; fav_remove(row); return 1; }
+            if (x >= 312) { fav_sel = row; fav_rename_start(); return 1; }
+            if (x >= 294) { fav_sel = row; fav_move(1); return 1; }
+            if (x >= 276) { fav_sel = row; fav_move(-1); return 1; }
+            fav_sel = row;
             char u[BR_URL_MAX];
             scopy(u, sizeof u, favs[row]);
             say_url("browser: favorites page click ", u);

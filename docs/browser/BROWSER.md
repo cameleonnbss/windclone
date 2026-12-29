@@ -960,3 +960,60 @@ persistants, formulaires POST, historique et favoris persistants dans
   pourcentage dans `row-gap` de flex colonne au-dela du comportement 0.1.721,
   pas de defilement horizontal des boites `overflow: auto`, pas d'inertie
   ni de barres de defilement pour les iframes.
+
+## Lot navigateur 0.1.780
+
+- **AVIF reel (0.1.780)** : les images `.avif` sont decodees par dav1d 1.5.0
+  vendorise (`vendor/dav1d/`, BSD-2-Clause, credit `docs/CREDITS.md` et
+  `NOTICE.md`) via `src/browser/avif/avif_decode.c` ; conteneur ISOBMFF,
+  flux AV1, conversion YUV vers RGB, arene `mmap` de 6 Mio. Journal
+  `gfx: image ok 64x48 .../pic.avif` ; scenario
+  `tools/tests/navigateur-lot2.py`, capture `captures/navigateur-lot2-1-avif.png`.
+- **Proxy HTTPS CONNECT (0.1.780)** : une URL `https://` passe desormais par
+  un proxy HTTP avec `CONNECT hote:port HTTP/1.1` puis le handshake TLS
+  BearSSL reste fait de bout en bout avec verification du certificat et du
+  nom d'hote (`tls: proxy CONNECT ...`, `tls: proxy CONNECT established 200`,
+  `tls: client hello sent`). `curl` accepte donc `--proxy http://...` et
+  `HTTP_PROXY` pour `http://` (cible absolue) comme pour `https://` (tunnel
+  CONNECT, `-k` pour un certificat auto-signe), journal
+  `shell: curl url=https://... proxy=...`; scenario `cmd-test.py lot17d`
+  (serveur proxy avec vrai `do_CONNECT`).
+- **HTTP/2** : non implemente volontairement. Le noyau a un TCP mono-flux et
+  le client TLS BearSSL est epingle TLS 1.2/HTTP/1.1 ; un vrai HTTP/2 exige
+  ALPN, trames binaires, HPACK, multiplexage et controle de flux, soit un
+  nouveau transport complet pour un gain nul sur les pages locales et le
+  budget RAM de 72 Mio. `curl --http2` continue donc a le dire clairement
+  (`shell: curl http2 unsupported - using HTTP/1.1`) et sert la page en
+  HTTP/1.1 ; le proxy HTTPS CONNECT est livre a la place.
+- **Favoris editables (0.1.780)** : `about:favoris` affiche une ligne par
+  favori avec boutons `[<] [>] [R] [X]` (zones cliquables) et clavier
+  (fleches haut/bas pour selectionner, `R` renommer avec saisie en ligne,
+  `X`/Suppr supprimer, `[`/`]` deplacer, Entree/1..8 ouvrir). Journal
+  `browser: favorites page open N`, `browser: favorite rename URL -> titre`,
+  `browser: favorite move A -> B`, `browser: favorite remove URL` ; etat
+  sauvegarde dans `/browser.ini` (`[bookmarks]`).
+- **Historique avec recherche (0.1.780)** : `about:historique` contient un
+  formulaire `action="about:historique"` champ `q` ; `about:historique?q=...`
+  filtre titres et URL sans tenir compte de la casse, affiche
+  `Resultats pour '...'` ou `Aucun resultat.` et journalise
+  `browser: history page N` puis `browser: history search q shown=M`.
+- **Session et onglet ferme (0.1.780)** : la session `[session]` de
+  `/browser.ini` est restauree au lancement de `browser` sans URL (onglet
+  actif recharge, autres onglets en arriere-plan, journal
+  `browser: tab restore URL`, `browser: tab background N/M`,
+  `browser: tab loaded N/M titre`) ; `Ctrl+Shift+T` rouvre le dernier onglet
+  ferme avec son historique (`browser: tab reopen URL`,
+  `browser: tab reopen history=P/N`) et sauvegarde la session.
+- **Telechargements** : barre de progression, pourcentage et vitesse reels
+  dans la barre d'etat (`browser: download progress N% V o/s fichier`),
+  Annuler supprime le partiel ; conserve et rejoue par le scenario
+  `dlprogress` (`captures/dlprogress*.png`).
+- **RAM et tampons fixes (0.1.780)** : page HTML, JavaScript, Gumbo, Duktape,
+  WebP et vidbuffers passent par des allocations `mmap` a la demande
+  (`src/user/wcbig.h`), l'arene dav1d est une `mmap` de 6 Mio remise a zero
+  par image ; `size build/browser` mesure environ 35,9 Mio dont 31,4 Mio de
+  bss, sous la limite de 72 Mio de RAM par processus du noyau (carte memoire
+  reelle depuis 0.1.770). Limite : le navigateur reste monotache et le
+  rendu moderne garde ses pools DOM/CSS dimensionnes pour une page de
+  ~400 Kio.
+

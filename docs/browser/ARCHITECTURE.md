@@ -762,3 +762,34 @@ La page affichee est « windclone at DuckDuckGo » avec 10 liens
   `captures/edge-css3-{top,scroll,align,bottom}.png` ; `edge-blog.py` et
   `edge-layout2.py` rejoues avec captures `captures/edge-blog-after-*.png`
   et `captures/edge-layout2-after-*.png`.
+
+## Lot 0.1.780 : AVIF, proxy CONNECT, favoris/historique/session
+
+- **AVIF** : `src/browser/avif/avif_decode.c` parse le conteneur ISOBMFF
+  (`ftyp`/`meta`/`mdat`, `av1C`, `pixi`, `colr`, `ispe`) et extrait l'OBU
+  AV1 ; `vendor/dav1d/` (1.5.0, BSD-2-Clause) decode l'image 8 bits en
+  mono-thread sans assembleur. `src/user/wcbig.h` fournit l'arene `mmap`
+  freestanding (`wc_dav_malloc` & co) remise a zero par image ; la conversion
+  YUV vers RGB (matrices BT.601/709/2020, sous-echantillonnage 4:2:0/4:2:2/4:4:4)
+  et le cache d'images sont dans `browser_gfx.c`. L'integrateur HTML
+  reconnait `image/avif` et les URL `.avif` (capture `gfx: image ok`).
+- **Proxy HTTPS CONNECT** : `net.c` applique le proxy configure a toute URL
+  `http://` ou `https://` ; pour HTTPS, l'IP resolue est celle du proxy,
+  `tls_set_proxy(port)` fait connecter `tls.c` sur le port du proxy puis
+  envoyer `CONNECT hote:port HTTP/1.1` et attendre `200` avant de demarrer
+  BearSSL. La verification X.509/SNI reste sur l'hote cible (`host`), le
+  tunnel transporte les enregistrements TLS inchanges. `curl` distingue
+  `proxy=...` dans son journal et `-k` reste necessaire pour un certificat
+  auto-signe. `HTTP/2` n'est pas implemente (voir `BROWSER.md`).
+- **Favoris/historique/session** : `fav_page_build()` rend la liste en
+  lignes avec colonnes d'action, les zones de clic sont dans
+  `browser_gfx_ui.c` ; `fav_rename_start/commit`, `fav_move`, `fav_remove`
+  mettent a jour `/browser.ini` par `ini_save()`. L'historique est rendu en
+  HTML (`hist_page_render`) avec un formulaire GET vers `about:historique`
+  traite par `history_page_query()`/`hist_decode()` ; la session
+  `[session]` est relue par `_start()` et `tab_reopen()` restaure l'onglet
+  ferme depuis `closed_capture()`.
+- **Memoire** : `src/user/wcbig.h` remplace les grands tampons statiques du
+  navigateur par des `mmap` a la demande ; `build/browser` reste sous
+  36 Mio (bss ~31,4 Mio) pour la limite de 72 Mio par processus.
+
