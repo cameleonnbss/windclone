@@ -130,6 +130,49 @@ chk preserve_restores_file "$(stat -c %a "$TMP/outp4/dated.txt")" "640"
 chk preserve_restores_dir "$(stat -c %a "$TMP/outp4/ddir")" "750"
 chk preserve_keeps_mtime "$(stat -c %Y "$TMP/outp4/dated.txt")" "$OLD"
 
+# --- symlink mtime survives tar creation/extraction (0.1.724) ---
+rm -rf "$TMP/sl"
+mkdir -p "$TMP/sl/src" "$TMP/sl/out"
+printf 'link target\n' > "$TMP/sl/src/target.txt"
+ln -s target.txt "$TMP/sl/src/link"
+touch -d "@$OLD" "$TMP/sl/src/target.txt"
+touch -h -d "@$OLD" "$TMP/sl/src/link"
+chk link_setup_mtime "$(stat -c %Y "$TMP/sl/src/link")" "$OLD"
+( cd "$TMP/sl/src" && "$TAR" -cf "$TMP/sl/links.tar" target.txt link )
+chk link_tar_create "$?" "0"
+"$TAR" -xf "$TMP/sl/links.tar" -C "$TMP/sl/out"
+chk link_tar_extract_rc "$?" "0"
+chk link_tar_target_mtime "$(stat -c %Y "$TMP/sl/out/target.txt")" "$OLD"
+chk link_tar_link_mtime "$(stat -c %Y "$TMP/sl/out/link")" "$OLD"
+chk link_tar_readlink "$(readlink "$TMP/sl/out/link")" "target.txt"
+
+# --- pax extended header mtime overrides the ustar header (0.1.724) ---
+python3 - "$TMP/sl/pax.tar" <<'PY'
+import sys, tarfile, io
+with tarfile.open(sys.argv[1], "w", format=tarfile.USTAR_FORMAT) as tf:
+    rec = b"mtime=1577934245\n"
+    data = b"pax dated\n"
+    n = len(rec) + 2
+    while len(str(n)) + 1 + len(rec) != n:
+        n = len(str(n)) + 1 + len(rec)
+    body = str(n).encode() + b" " + rec
+    assert len(body) == n
+    ph = tarfile.TarInfo("PaxHeaders/pax.txt")
+    ph.type = tarfile.XHDTYPE
+    ph.size = len(body)
+    tf.addfile(ph, io.BytesIO(body))
+    ti = tarfile.TarInfo("pax.txt")
+    ti.size = len(data); ti.mode = 0o644; ti.mtime = 1000
+    tf.addfile(ti, io.BytesIO(data))
+PY
+mkdir -p "$TMP/sl/paxout"
+out=$("$TAR" -tf "$TMP/sl/pax.tar" | tr '\n' ',')
+chk pax_list_hides_extended "$out" "pax.txt,"
+"$TAR" -xf "$TMP/sl/pax.tar" -C "$TMP/sl/paxout"
+chk pax_extract_rc "$?" "0"
+chk pax_mtime_overrides_header "$(stat -c %Y "$TMP/sl/paxout/pax.txt")" "1577934245"
+chk pax_content "$(cat "$TMP/sl/paxout/pax.txt")" "pax dated"
+
 # --- hard links (0.1.705): type '1' at creation, wc_link on extraction ---
 rm -rf "$TMP/hl"
 mkdir -p "$TMP/hl/src" "$TMP/hl/out"

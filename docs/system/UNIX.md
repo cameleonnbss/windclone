@@ -1465,7 +1465,8 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   ramenées à la seconde entière, la seule résolution que le VFS stocke
   réellement (`tmpfs` et `stat` gardent des secondes Unix). Une date
   négative ou des nanosecondes hors plage répondent `-WC_EINVAL` ; un
-  drapeau non nul (dont `WC_AT_SYMLINK_NOFOLLOW`) aussi.
+  drapeau inconnu aussi. `WC_AT_SYMLINK_NOFOLLOW` est accepté depuis
+  0.1.724 (voir plus bas).
 - **Droits** : fixer une date explicite exige le propriétaire ou root ;
   `UTIME_NOW` / `UTIME_OMIT` n'exigent que le droit d'écriture (ou le
   propriétaire), comme POSIX. Un fichier `0444` appartenant à un autre
@@ -1525,8 +1526,8 @@ quota de taille ; pas de montage de bloc ni de quotas par utilisateur.
   restaure pas les dates (comme GNU tar), `-p`/`--preserve-permissions`
   restaure les bits exacts avec `fchmod` sur le descripteur du fichier
   ouvert ; sans `-p` le umask masque le mode (fichiers et repertoires).
-  Limites : dates des liens symboliques non restaurees
-  (`WC_AT_SYMLINK_NOFOLLOW` refuse par le noyau), resolution a la seconde.
+  Limites : dates des liens symboliques non restaurees a l'epoque (c'est
+  fait depuis 0.1.724), resolution a la seconde.
 - **`cp`** : `-p`/`--preserve` (et `-a` = `-r -p`) garde les dates source
   (atime/mtime via `utimensat`) et le mode des repertoires ; les options
   courtes peuvent etre combinees (`-rp`).
@@ -1600,6 +1601,53 @@ partagé de 32 Mio en blocs de 4 Kio) ; `sudo` applique une
 politique simple (root et règles déclarées, pas de groupe `%wheel`) ; `pkg`
 gère le dépôt local `.wcpkg` (le gestionnaire winget/apt reste décrit plus
 haut).
+
+## Dates de liens, appels *at et statfs/fstatfs 0.1.724 (issue #171)
+
+- **Appels** : `SYS_LUTIMES` 124 `(chemin, times[2])`, `SYS_RENAMEAT` 125,
+  `SYS_LINKAT` 126, `SYS_SYMLINKAT` 127, `SYS_READLINKAT` 128,
+  `SYS_MKDIRAT` 129, `SYS_UNLINKAT` 130 (drapeaux 0 ou `WC_AT_REMOVEDIR`),
+  `SYS_FSTATFS` 131 (`SYS_LCHOWN` 123 vient du lot base Unix 0.1.720). `WC_AT_FDCWD` (`-100`) resout le chemin par rapport au
+  repertoire courant ; un chemin absolu ou `X:/...` ignore le `dirfd`.
+  WindClone n'ouvre pas les repertoires : un autre `dirfd` repond
+  `-WC_EBADF` s'il ne designe aucun descripteur ouvert, sinon `-WC_ENOTDIR`.
+  `linkat` n'accepte que `flags == 0` (pas de `AT_SYMLINK_FOLLOW`).
+- **Dates des liens symboliques** : la table des liens stocke pour chaque
+  lien son propre `atime`/`mtime`/`ctime` et son `uid`/`gid`. `lutimes` et
+  `utimensat(..., WC_AT_SYMLINK_NOFOLLOW)` modifient le lien lui-meme
+  (meme regle de droits : date explicite par le proprietaire ou root,
+  `UTIME_NOW`/`UTIME_OMIT` par le proprietaire ou un ecrivain) ; `stat` du
+  lien suit toujours la cible, `lstat` et `stat` du binaire montrent la date
+  du lien. Un `rename`/`renameat` du lien ou d'un fichier garde les dates.
+  `/bin/touch -h` / `--no-dereference` appelle `lutimes`.
+- **`tar`** : a l'extraction, la date d'un lien symbolique est posee avec
+  `utimensat(AT_SYMLINK_NOFOLLOW)` ; les en-tetes etendus pax `x` (local) et
+  `g` (global) sont lus et leur enregistrement `mtime=` remplace la date de
+  l'en-tete ustar (partie fractionnaire ramenee a la seconde). Les
+  repertoires restent dates apres leurs enfants, `-m`/`--touch` ne restaure
+  rien, `-t` n'affiche plus les en-tetes etendus. Limites : pax limite a
+  `mtime=` (pas de `path=`, `linkpath=`, `size=` ni GNU longname) ; une date
+  negative n'est pas appliquee.
+- **`statfs`/`fstatfs`** : `fstatfs` utilise les memes compteurs vivants que
+  `statfs` ; un descripteur FAT rapporte le volume monte par le pilote
+  (`bsize` = taille de cluster, `blocks` = `total_clusters`, `bfree`/`bavail`
+  = clusters libres, `fat12`/`fat16`/`fat32`), un descripteur tmpfs le magasin
+  de son chemin (`blocks` = quota / 4096, `bfree` = blocs libres du quota,
+  `files`/`ffree` = slots), proc/sysfs/initrd comme `statfs`.
+- **Tests** : `tests/cxx/tar_test.c` (pax `mtime=`, record tronque refuse),
+  `tests/host/tar_tests.sh` (139 controles : date d'un lien apres creation
+  et extraction, pax qui remplace l'en-tete ustar), `tests/host/utimes_tests.sh`
+  (33 controles : `mv` garde date d'un fichier et d'un lien), shim hote
+  `tests/host/wc_host.c` (lutimes, *at, fstatfs). Scenario QEMU dedie
+  `datesfs` (`tools/qemu/qemu-desktop.py`) : disque FAT16 monte en `D:`,
+  `/bin/systest` verifie `lutimes`, `AT_SYMLINK_NOFOLLOW`, `UTIME_NOW`/`OMIT`,
+  `rename`/`renameat`, les appels *at, `statfs`/`fstatfs` tmpfs et FAT
+  (marqueur `systest: dates fs ok`), puis `utimestest.sh` rejoue `touch -h`,
+  `tar` d'un lien, `mv` et un tar pax (marqueurs `link_tar_link_mtime`,
+  `link_mv_mtime`, `file_mv_mtime`, `pax_mtime`) ; la fin historique de
+  `utimestest.sh` (sections chown/exclude) demande root et reste hors de ce
+  scenario ; scenario `abi2` etendu au nouveau marqueur ; captures reelles
+  dans `captures/`.
 
 ## What remains
 

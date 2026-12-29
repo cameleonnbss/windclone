@@ -108,6 +108,10 @@ struct vfs_link {
     uint32_t gid;
     char path[VFS_LINK_PATH];      /* flat, no leading slash */
     char target[VFS_LINK_TARGET];  /* raw symlink target or flat hardlink */
+    /* Own timestamps for a symbolic link (lutimes and
+     * utimensat(AT_SYMLINK_NOFOLLOW), 0.1.724).  Hard-link aliases keep
+     * zeroes here: their metadata is the target file's. */
+    uint64_t atime, mtime, ctime;
 };
 static struct vfs_link links[VFS_LINKS_MAX];
 
@@ -204,10 +208,15 @@ static int link_add(const char *path, const char *target, int symlink)
         return WC_ENAMETOOLONG;
     for (int i = 0; i < VFS_LINKS_MAX; i++) {
         if (!links[i].used) {
+            uint32_t cuid = 0, cgid = 0, now = (uint32_t)rtc_unix_now();
+            vfs_current_ids(&cuid, &cgid);
             links[i].used = 1;
             links[i].symlink = symlink;
-            links[i].uid = 0;
-            links[i].gid = 0;
+            links[i].atime = now;
+            links[i].mtime = now;
+            links[i].ctime = now;
+            links[i].uid = cuid;
+            links[i].gid = cgid;
             memcpy(links[i].path, flat, strlen(flat) + 1);
             memcpy(links[i].target, target, (size_t)tl + 1);
             return 0;
@@ -413,6 +422,9 @@ int64_t vfs_lstat(const char *path, struct wc_stat *st)
             st->size = strlen(links[li].target);
             st->mode = 0120777u;
             st->type = WC_ENTRY_LINK;
+            st->atime = links[li].atime;
+            st->mtime = links[li].mtime;
+            st->ctime = links[li].ctime;
             st->uid = links[li].uid;
             st->gid = links[li].gid;
             return 0;
@@ -1710,6 +1722,26 @@ static void fs_type_set(struct wc_statfs *st, const char *type)
     st->fstype[i] = '\0';
 }
 
+/* FAT counters straight from the mounted volume's driver (shared by
+ * statfs on a drive path and fstatfs on an open descriptor). */
+static int64_t statfs_fat(int fatvol, struct wc_statfs *st)
+{
+    struct fat_vol *v = fat_volume_at(fatvol);
+    if (v == NULL)
+        return WC_ENOENT;
+    fs_type_set(st, v->bits == 12 ? "fat12" : v->bits == 16 ? "fat16" : "fat32");
+    st->bsize = v->cluster_bytes ? v->cluster_bytes : 512;
+    st->blocks = v->total_clusters;
+    uint64_t freec = v->total_clusters > v->used_clusters
+                   ? (uint64_t)(v->total_clusters - v->used_clusters) : 0;
+    st->bfree = freec;
+    st->bavail = freec;
+    st->files = 0;
+    st->ffree = 0;
+    st->namelen = FAT_NAME_MAX - 1;
+    return 0;
+}
+
 int64_t vfs_statfs(const char *path, struct wc_statfs *st)
 {
     if (path == NULL || path[0] == '\0' || st == NULL)
@@ -1723,22 +1755,8 @@ int64_t vfs_statfs(const char *path, struct wc_statfs *st)
     int rr = route_path(path, scratch, sizeof scratch, &rpath, &fatvol);
     if (rr < 0)
         return rr;
-    if (fatvol >= 0) {
-        struct fat_vol *v = fat_volume_at(fatvol);
-        if (v == NULL)
-            return WC_ENOENT;
-        fs_type_set(st, v->bits == 12 ? "fat12" : v->bits == 16 ? "fat16" : "fat32");
-        st->bsize = v->cluster_bytes ? v->cluster_bytes : 512;
-        st->blocks = v->total_clusters;
-        uint64_t freec = v->total_clusters > v->used_clusters
-                       ? (uint64_t)(v->total_clusters - v->used_clusters) : 0;
-        st->bfree = freec;
-        st->bavail = freec;
-        st->files = 0;
-        st->ffree = 0;
-        st->namelen = FAT_NAME_MAX - 1;
-        return 0;
-    }
+    if (fatvol >= 0)
+        return statfs_fat(fatvol, st);
     const char *rp = rpath;
     while (*rp == '/')
         rp++;
@@ -1780,6 +1798,23 @@ int64_t vfs_statfs(const char *path, struct wc_statfs *st)
     st->namelen = TMPFS_NAME_MAX - 1;
     fs_type_set(st, "tmpfs");
     return 0;
+}
+
+int64_t vfs_fstatfs(int fd, struct wc_statfs *st)
+{
+    struct open_file *f = live_file(fd);
+    if (f == NULL)
+        return WC_EBADF;
+    if (st == NULL)
+        return WC_EINVAL;
+    memset(st, 0, sizeof *st);
+    st->bsize = 4096;
+    st->namelen = WC_NAME_MAX - 1;
+    if (f->fat)
+        return statfs_fat(f->fat_vol, st);
+    if (f->open_path[0] == '\0')
+        return WC_EBADF;
+    return vfs_statfs(f->open_path, st);
 }
 
 int64_t vfs_chmod(const char *path, uint32_t mode)
@@ -1934,10 +1969,33 @@ static int utime_tmpfs_target(const char *path, struct wc_stat *st_out,
     return 0;
 }
 
-int64_t vfs_utimes(const char *path, const struct wc_utime_resolved *spec)
+int64_t vfs_utimes_at(const char *path, const struct wc_utime_resolved *spec,
+                      int nofollow)
 {
     if (path == NULL || path[0] == '\0' || spec == NULL)
         return WC_EINVAL;
+    if (nofollow) {
+        /* The link table owns a symlink's dates; resolve only intermediate
+         * components so the final link itself is found. */
+        char resolved[512];
+        if (vfs_resolve_links(path, resolved, sizeof resolved, 0) == 0) {
+            int li = link_find(resolved);
+            if (li >= 0 && links[li].symlink) {
+                uint32_t cuid = 0, cgid = 0;
+                vfs_current_ids(&cuid, &cgid);
+                if (!wc_utime_perm(0777u, links[li].uid, links[li].gid,
+                                   cuid, cgid, spec->explicit_time))
+                    return WC_EACCES;
+                if (spec->set_atime)
+                    links[li].atime = spec->atime;
+                if (spec->set_mtime)
+                    links[li].mtime = spec->mtime;
+                links[li].ctime = rtc_unix_now();
+                return 0;
+            }
+        }
+        /* Not a symbolic link: same target as the following call. */
+    }
     int idx = -1;
     int rr = utime_tmpfs_target(path, NULL, &idx);
     if (rr != 0)
@@ -1955,6 +2013,11 @@ int64_t vfs_utimes(const char *path, const struct wc_utime_resolved *spec)
         tmpfs_set_mtime(idx, spec->mtime);
     tmpfs_set_ctime(idx, rtc_unix_now());
     return 0;
+}
+
+int64_t vfs_utimes(const char *path, const struct wc_utime_resolved *spec)
+{
+    return vfs_utimes_at(path, spec, 0);
 }
 
 int64_t vfs_utimes_fd(int fd, const struct wc_utime_resolved *spec)

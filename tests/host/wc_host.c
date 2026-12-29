@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -364,13 +365,62 @@ long wc_call5(long nr, long a0, long a1, long a2, long a3, long a4)
     case SYS_UTIMENSAT: {
         struct timespec ts[2];
         struct timespec *tp;
-        if (a2 != 0)
+        if ((a2 & ~(long)WC_AT_SYMLINK_NOFOLLOW) != 0)
             return -EINVAL;
         long r = host_times((const struct wc_timespec *)a1, ts, &tp);
         if (r < 0)
             return r;
-        if (utimensat(AT_FDCWD, (const char *)a0, tp, 0) < 0)
+        int fl = (a2 & WC_AT_SYMLINK_NOFOLLOW) ? AT_SYMLINK_NOFOLLOW : 0;
+        if (utimensat(AT_FDCWD, (const char *)a0, tp, fl) < 0)
             return neg_errno();
+        return 0;
+    }
+    case SYS_LUTIMES: {
+        struct timespec ts[2];
+        struct timespec *tp;
+        long r = host_times((const struct wc_timespec *)a1, ts, &tp);
+        if (r < 0)
+            return r;
+        if (utimensat(AT_FDCWD, (const char *)a0, tp, AT_SYMLINK_NOFOLLOW) < 0)
+            return neg_errno();
+        return 0;
+    }
+    case SYS_RENAMEAT:
+        return renameat((int)a0, (const char *)a1, (int)a2,
+                        (const char *)a3) < 0 ? neg_errno() : 0;
+    case SYS_LINKAT:
+        if (a4 != 0)
+            return -EINVAL;
+        return linkat((int)a0, (const char *)a1, (int)a2, (const char *)a3,
+                      0) < 0 ? neg_errno() : 0;
+    case SYS_SYMLINKAT:
+        return symlinkat((const char *)a0, (int)a1,
+                         (const char *)a2) < 0 ? neg_errno() : 0;
+    case SYS_READLINKAT: {
+        ssize_t r = readlinkat((int)a0, (const char *)a1, (char *)a2,
+                               (size_t)a3);
+        return r < 0 ? neg_errno() : (long)r;
+    }
+    case SYS_MKDIRAT:
+        return mkdirat((int)a0, (const char *)a1, (mode_t)a2) < 0
+               ? neg_errno() : 0;
+    case SYS_UNLINKAT:
+        return unlinkat((int)a0, (const char *)a1,
+                        (int)a2) < 0 ? neg_errno() : 0;
+    case SYS_FSTATFS: {
+        struct statvfs sv;
+        if (fstatvfs((int)a0, &sv) < 0)
+            return neg_errno();
+        struct wc_statfs *out = (struct wc_statfs *)a1;
+        memset(out, 0, sizeof *out);
+        out->bsize = sv.f_bsize;
+        out->blocks = sv.f_blocks;
+        out->bfree = sv.f_bfree;
+        out->bavail = sv.f_bavail;
+        out->files = sv.f_files;
+        out->ffree = sv.f_ffree;
+        out->namelen = sv.f_namemax;
+        memcpy(out->fstype, "host", 5);
         return 0;
     }
     case SYS_FUTIMENS: {

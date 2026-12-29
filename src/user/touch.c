@@ -1,7 +1,8 @@
 /* WindClone — /bin/touch: create files or change their access/modification
  * times (utimensat since 0.1.697, issue #107).
- *   touch [-a] [-m] [-c] [-t [[CC]YY]MMDDhhmm[.ss]] [-d DATE] FILE...
+ *   touch [-a] [-m] [-c] [-h] [-t [[CC]YY]MMDDhhmm[.ss]] [-d DATE] FILE...
  *   DATE: "now", "@<unix seconds>", YYYY-MM-DD[ T]HH:MM[:SS]
+ *   -h / --no-dereference changes a symbolic link's own dates (lutimes).
  * SPDX-License-Identifier: MIT */
 #include "utools.h"
 
@@ -156,7 +157,7 @@ static int parse_d(const char *s, unsigned long *out)
 
 void _start(int argc, char **argv)
 {
-    int set_a = 0, set_m = 0, no_create = 0;
+    int set_a = 0, set_m = 0, no_create = 0, no_deref = 0;
     int have_stamp = 0, bad = 0;
     unsigned long stamp = 0;
     int i = 1;
@@ -179,6 +180,8 @@ void _start(int argc, char **argv)
             set_m = 1;
         } else if (wc_streq(a, "-c")) {
             no_create = 1;
+        } else if (wc_streq(a, "-h") || wc_streq(a, "--no-dereference")) {
+            no_deref = 1;
         } else if (wc_streq(a, "-t") || wc_streq(a, "-d")) {
             int is_t = a[1] == 't';
             if (i + 1 >= argc) {
@@ -242,7 +245,9 @@ void _start(int argc, char **argv)
             }
             wc_close(fd);
         }
-        if (wc_utimensat(path, tp, 0) != 0) {
+        long tr = no_deref ? wc_lutimes(path, tp)
+                           : wc_utimensat(path, tp, 0);
+        if (tr != 0) {
             ut_err2("touch: cannot touch '", path);
             ut_err("'\n");
             rc = 1;

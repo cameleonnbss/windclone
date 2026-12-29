@@ -435,6 +435,58 @@ static inline int tar_match_pattern(const char *pat, const char *name)
     return *name == '\0';
 }
 
+/* pax extended header payload (type 'x' local or 'g' global): records are
+ * "LEN key=value\n" where LEN counts the whole record.  Scan for the mtime
+ * record and return 1 with whole Unix seconds in *out (the fractional part
+ * is floored; the VFS stores seconds).  Returns 0 when no usable mtime
+ * record is present. */
+static inline int tar_pax_mtime(const char *data, int len,
+                                unsigned long long *out)
+{
+    int pos = 0;
+    while (pos < len) {
+        int rec_len = 0, digits = 0;
+        while (pos + digits < len && data[pos + digits] >= '0' &&
+               data[pos + digits] <= '9') {
+            rec_len = rec_len * 10 + (data[pos + digits] - '0');
+            if (rec_len > 1048576)
+                return 0;
+            digits++;
+        }
+        if (digits == 0 || pos + digits >= len || data[pos + digits] != ' ' ||
+            rec_len <= digits + 1 || pos + rec_len > len)
+            return 0;
+        int k = pos + digits + 1;
+        int end = pos + rec_len - 1;
+        if (end > k && data[end] == '\n' && end - k >= 6 &&
+            data[k] == 'm' && data[k + 1] == 't' && data[k + 2] == 'i' &&
+            data[k + 3] == 'm' && data[k + 4] == 'e' && data[k + 5] == '=') {
+            int p = k + 6;
+            unsigned long long v = 0;
+            int any = 0, ok = 1;
+            while (p < end && data[p] >= '0' && data[p] <= '9') {
+                any = 1;
+                if (v < 0x1FFFFFFFFFFFFFFFULL / 10ULL)
+                    v = v * 10ULL + (unsigned long long)(data[p] - '0');
+                p++;
+            }
+            if (p < end && data[p] == '.') {
+                p++;
+                while (p < end && data[p] >= '0' && data[p] <= '9')
+                    p++;
+            }
+            if (p != end)
+                ok = 0;
+            if (ok && any) {
+                *out = v;
+                return 1;
+            }
+        }
+        pos += rec_len;
+    }
+    return 0;
+}
+
 /* ls-style mode string (10 chars + NUL), for tar -tv. */
 static inline void tar_mode_string(unsigned mode, char type, char out[11])
 {

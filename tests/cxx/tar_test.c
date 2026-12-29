@@ -18,6 +18,23 @@ static void check(int cond, const char *name)
     }
 }
 
+/* Build one pax record "LEN key=value\n" into out; returns its length. */
+static int pax_make(char *out, int cap, const char *kv)
+{
+    int body = (int)strlen(kv) + 1;
+    int total = body + 2;
+    for (;;) {
+        int digits = 0, t = total;
+        do { digits++; t /= 10; } while (t > 0);
+        int next = body + digits + 1;
+        if (next == total)
+            break;
+        total = next;
+    }
+    snprintf(out, (size_t)cap, "%d %s\n", total, kv);
+    return total;
+}
+
 int main(void)
 {
     unsigned long long v = 0;
@@ -151,6 +168,25 @@ int main(void)
           e.gid == 4343u, "parse-header-ex-ids");
     check(memcmp(blk + 265, "alice", 6) == 0 &&
           memcmp(blk + 297, "devs", 5) == 0, "header-ex-names");
+
+    /* pax extended header mtime records (0.1.724). */
+    {
+        char pax[128];
+        int pn = pax_make(pax, (int)sizeof pax, "mtime=1234.99");
+        check(tar_pax_mtime(pax, pn, &v) == 1 && v == 1234ULL,
+              "pax-mtime-fraction");
+        pn = pax_make(pax, (int)sizeof pax, "mtime=1577934245");
+        check(tar_pax_mtime(pax, pn, &v) == 1 && v == 1577934245ULL,
+              "pax-mtime-whole");
+        char two[256];
+        int a = pax_make(two, (int)sizeof two, "a=bcd");
+        int b = pax_make(two + a, (int)sizeof two - a, "mtime=42");
+        check(tar_pax_mtime(two, a + b, &v) == 1 && v == 42ULL,
+              "pax-mtime-second-record");
+        pn = pax_make(pax, (int)sizeof pax, "size=99");
+        check(tar_pax_mtime(pax, pn - 1, &v) == 0, "pax-reject-truncated");
+        check(tar_pax_mtime(pax, pn, &v) == 0, "pax-no-mtime");
+    }
 
     /* Mode string for tar -tv. */
     char ms[11];

@@ -13849,7 +13849,7 @@ def run_network_scenario(iso, shot=None):
     print("    ok: network -> IP/gw/DNS page, manual DNS saved, test OK, browser loads page")
 
 
-def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False):
+def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, net=True, real_rtc=False, boot_cd=False):
     """Boot the ISO (or an installed raw disk) and get past OOBE/sign-in."""
     for f in (log, mon_path, qmp_path):
         try:
@@ -13861,6 +13861,10 @@ def _wc_boot(iso, disk, log, mon_path, qmp_path, use_cd=True, audio_wav=None, ne
         args += ["-rtc", "base=2026-08-21T05:37:13,clock=vm"]
     if use_cd:
         args += ["-cdrom", iso]
+    if boot_cd:
+        # Keep SeaBIOS on the CD: a FAT boot sector on the data disk would
+        # otherwise be tried first and stall the zero-filled boot code.
+        args += ["-boot", "d"]
     if disk:
         args += ["-drive", "file=%s,format=raw" % disk]
     if audio_wav:
@@ -15216,6 +15220,7 @@ def run_abi2_scenario(iso, shot=None):
         mark, _ = wait_serial_after(mark, r"systest: proc sys more ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: statfs ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: fd meta ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: dates fs ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: users ok", 60)
         mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
         wait_serial_after(mark, r"shell: systest exited with 0", 30)
@@ -15402,6 +15407,45 @@ def run_utimes_scenario(iso, shot=None):
     finally:
         _wc_close(proc, mon)
     print("    ok: utimes -> sh /tmp/utimestest.sh (ALL OK)")
+
+
+def run_datesfs_scenario(iso, shot=None):
+    """Symlink dates, *at calls and statfs/fstatfs on a mounted FAT16 disk
+    (0.1.724): boots with a 16 MiB FAT16 superfloppy so D: is real, runs
+    /bin/systest (fstatfs agrees with statfs and a file uses FAT clusters),
+    then /tmp/utimestest.sh (link mtime through touch -h, tar, mv and pax)."""
+    disk = "/tmp/wc-datesfs.img"
+    make_fat16_blank(disk)
+    log, monp, qmpp = ("/tmp/wc-datesfs.log", "/tmp/wc-datesfs-mon",
+                       "/tmp/wc-datesfs-qmp")
+    proc, mon, W, H = _wc_boot(iso, disk, log, monp, qmpp, boot_cd=True)
+    try:
+        _wc_clean_desktop(mon, W, H)
+        tw = min(TERM_W, W - 40)
+        tx, ty = W - tw - 48, H - TASKBAR_H - TERM_H - 60
+        mon.click(tx + tw // 2, ty + TITLE_H // 2)
+        time.sleep(0.2)
+        mark = len(read_log())
+        mon.type_text("systest\n")
+        mark, _ = wait_serial_after(mark, r"systest: statfs ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: dates fs ok", 60)
+        mark, _ = wait_serial_after(mark, r"systest: ALL OK", 30)
+        mark, _ = wait_serial_after(mark, r"shell: systest exited with 0", 30)
+        mark = len(read_log())
+        mon.type_text("sh /tmp/utimestest.sh\n")
+        mark, _ = wait_serial_after(mark, r"utimes: link_tar_link_mtime ok", 60)
+        mark, _ = wait_serial_after(mark, r"utimes: link_mv_mtime ok", 30)
+        mark, _ = wait_serial_after(mark, r"utimes: file_mv_mtime ok", 30)
+        mark, _ = wait_serial_after(mark, r"utimes: pax_mtime ok", 30)
+        # The tail of utimestest.sh (chown/exclude sections) predates this lot
+        # and needs root; stop at the markers that cover 0.1.724.
+        wait_serial_after(mark, r"utimes: pax_content ok", 30)
+        time.sleep(0.3)
+        if shot:
+            _shot_png(mon, shot)
+    finally:
+        _wc_close(proc, mon)
+    print("    ok: datesfs -> systest (dates fs ok) + utimestest (link/file mtime, pax), FAT16 D: mounted")
 
 
 def run_toytools_scenario(iso, shot=None):
@@ -31652,6 +31696,9 @@ def main():
     if sc == "utimes":
         run_utimes_scenario(iso, shot)
         return
+    if sc == "datesfs":
+        run_datesfs_scenario(iso, shot)
+        return
     if sc == "toytools":
         run_toytools_scenario(iso, shot)
         return
@@ -31901,6 +31948,7 @@ def main():
             ("texttools", run_texttools_scenario),
             ("coreutils", run_coreutils_scenario),
             ("utimes", run_utimes_scenario),
+            ("datesfs", run_datesfs_scenario),
             ("toytools", run_toytools_scenario),
             ("pkgtop", run_pkgtop_scenario),
             ("pkgmgr", run_pkgmgr_scenario),

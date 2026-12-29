@@ -75,8 +75,8 @@ régler les dates réelles, pas seulement par chemin :
 - règles pures dans `src/kernel/include/utime_core.h` (test hôte
   `build/utime_host_test`, cible `test-cxx`) : une date explicite exige le
   propriétaire ou root ; `UTIME_NOW`/`UTIME_OMIT` n'exigent que le droit
-  d'écriture (ou le propriétaire). Un drapeau non nul (dont
-  `WC_AT_SYMLINK_NOFOLLOW`) est refusé en `-WC_EINVAL` ;
+  d'écriture (ou le propriétaire). Un drapeau inconnu est refusé en
+  `-WC_EINVAL` ; `WC_AT_SYMLINK_NOFOLLOW` est accepté depuis 0.1.724 ;
 - VFS (`src/kernel/fs/vfs.c`) : `vfs_utimes`, `vfs_utimes_fd`, `vfs_fstat`,
   `vfs_fchmod`, `vfs_fchown`, `vfs_ftruncate`, plus `tmpfs_set_atime`. Les
   fichiers tmpfs changent réellement `atime`/`mtime` et `ctime` passe à
@@ -89,6 +89,35 @@ régler les dates réelles, pas seulement par chemin :
   `wc_fchmod`, `wc_fchown`, `wc_ftruncate`, `wc_fstat` ; `/bin/systest` les
   prouve sur de vrais fichiers tmpfs (marqueur `systest: fd meta ok`, scénario
   QEMU `abi2`). `/bin/touch` s'en sert pour `-t` et `-d` (0.1.697).
+
+## Dates des liens et appels *at (0.1.724, issue #171)
+
+- appels `SYS_LUTIMES` 124, `SYS_RENAMEAT` 125, `SYS_LINKAT` 126,
+  `SYS_SYMLINKAT` 127, `SYS_READLINKAT` 128, `SYS_MKDIRAT` 129,
+  `SYS_UNLINKAT` 130, `SYS_FSTATFS` 131 (`SYS_LCHOWN` 123 est au lot
+  base Unix 0.1.720) ; `WC_AT_FDCWD` (`-100`),
+  `WC_AT_REMOVEDIR` (0x200) et `WC_AT_SYMLINK_NOFOLLOW` (0x100) dans
+  `wcabi.h`. Le helper `copy_user_path_at` de `syscall.c` resout
+  `AT_FDCWD`, les chemins absolus et `X:/...` ; comme aucun descripteur ne
+  peut etre un repertoire (`open` d'un dossier = `-WC_EISDIR`), un autre
+  `dirfd` repond `-WC_EBADF` ou `-WC_ENOTDIR`.
+- `struct vfs_link` garde `atime`/`mtime`/`ctime`/`uid`/`gid` propres au
+  lien symbolique ; `vfs_lstat` les expose et `vfs_utimes_at(..., nofollow)
+  les modifie (permission POSIX verifiee comme pour un fichier). Un
+  `rename` de lien ne change que `path`, donc les dates survivent.
+- `vfs_fstatfs` : descripteur FAT -> compteurs du volume via
+  `statfs_fat` (meme helper que `vfs_statfs` sur `D:/`), sinon `vfs_statfs`
+  du `open_path` (magasin tmpfs, initrd, proc/sysfs).
+- `src/user/tar.c` pose la date d'un lien avec
+  `utimensat(AT_SYMLINK_NOFOLLOW)` et lit les en-tetes pax `x`/`g`
+  (`tar_pax_mtime` dans `tar_core.h`) pour remplacer le `mtime` ustar ; les
+  repertoires restent appliques apres leurs enfants. `touch -h` utilise
+  `wc_lutimes`.
+- Preuves : `make test-cxx` vert (`tar_host_test`, `tar_tests.sh` 139
+  controles, `utimes_tests.sh` 33 controles) ; scenario QEMU `datesfs` avec
+  disque FAT16 monte (marqueurs `systest: dates fs ok`, `link_tar_link_mtime`,
+  `link_mv_mtime`, `file_mv_mtime`, `pax_mtime`), scenario `abi2`
+  (marqueur `systest: dates fs ok`).
 
 ## Contrat CI noyau : PE32+ et scenarios (0.1.702)
 

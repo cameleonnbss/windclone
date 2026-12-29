@@ -216,6 +216,11 @@ int64_t vfs_stat(const char *path, struct wc_stat *st);
  * -WC_ENOSYS (their directory entries keep their own date fields). */
 struct wc_utime_resolved;
 int64_t vfs_utimes(const char *path, const struct wc_utime_resolved *spec);
+/* nofollow != 0 keeps a final symbolic link: its own mtime is set (lutimes
+ * and utimensat(AT_SYMLINK_NOFOLLOW), 0.1.724).  A non-link path behaves as
+ * the following form. */
+int64_t vfs_utimes_at(const char *path, const struct wc_utime_resolved *spec,
+                      int nofollow);
 int64_t vfs_utimes_fd(int fd, const struct wc_utime_resolved *spec);
 int64_t vfs_fstat(int fd, struct wc_stat *st);
 int64_t vfs_fchmod(int fd, uint32_t mode);
@@ -231,6 +236,10 @@ int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid);
  *    32 MiB pool of 4 KiB blocks), used = tmpfs_stats().  No number comes
  *    from /proc/meminfo. */
 int64_t vfs_statfs(const char *path, struct wc_statfs *st);
+/* Same counters for the file system behind an open descriptor (fstatfs,
+ * 0.1.724): a FAT descriptor reports its volume, everything else the store
+ * of the opened path. */
+int64_t vfs_fstatfs(int fd, struct wc_statfs *st);
 int64_t vfs_chmod(const char *path, uint32_t mode);
 int64_t vfs_rmdir(const char *path);
 int64_t vfs_readdir(const char *path, uint64_t index, struct wc_dirent *out);
