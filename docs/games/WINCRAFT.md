@@ -1835,3 +1835,63 @@ l'icone de leur bloc.
   creatif, les glissements rapides, le flux de couture et la recharge
   passent aussi. Limites connues inchangees : escalier en haut de
   l'anneau du spawn, lave, un seau par case, pieds du lit.
+
+## Lot 0.1.740 : objets jetes et ramasses, fabrication au clavier, sauvegarde
+
+Les trois manques visibles du jeu demandes pour ce lot, chacun couvert par
+un essai du harnais ; les essais precedents restent verts.
+
+### Inventaire et objets : jeter et ramasser
+
+- La grille d'inventaire a cases existait deja (27 cases de stockage, 9
+  cases de barre rapide, pile tenue par la souris, glisser-deposer, clic
+  droit qui separe une pile, touches 1 a 9). Le lot ajoute les objets poses
+  au sol : `Q` en jeu prend un objet de la pile tenue et le jette devant le
+  joueur (`wincraft: dropped <id> count=1 at x,y,z`). L'objet tombe (gravite,
+  collision avec les blocs), se pose au sol et y reste ; quand le joueur est
+  a moins d'un bloc de lui (apres 0,25 s), il retourne dans l'inventaire
+  s'il y a de la place (`wincraft: picked up <id> count=1 at x,y,z`).
+  Rendu : un quad 16x16 face camera avec l'icone de l'objet, un leger
+  balancement vertical, l'eclairage de la cellule et le test de profondeur
+  du monde (`draw_drop()` dans `wincraft_draw.inc`).
+- Limites inchangees : casser un bloc donne l'objet directement dans
+  l'inventaire (pas d'objet au sol pour un bloc casse) ; un objet jete
+  l'est un par un ; la sauvegarde ne garde pas les objets au sol.
+
+### Fabrication : souris et clavier
+
+- La grille 2x2 de l'inventaire et la table 3x3 (planches, batons, pioche,
+  coffre, four, porte...) marchent a la souris depuis le lot 0.1.621. Dans
+  les quatre ecrans a cases (inventaire, etabli, coffre, four), les touches
+  `W`/`A` (ou `Z`/`Q` sur un clavier AZERTY) et `S`/`D` deplacent un curseur
+  de case dans l'ordre du panneau (grille, resultat, stockage, barre
+  rapide) ; la touche inverse revient exactement sur la case quittee.
+  `Espace` (ou Entree) agit comme un clic gauche sur la case surlignee
+  (prendre, poser, fabriquer sur la case resultat), `X` comme un clic droit
+  (poser un seul objet). Chaque pas journalise
+  `wincraft: key slot <kind> <idx> n=<n> <objet>` et la case sous le
+  curseur est surlignee comme celle sous la souris.
+- Un essai du harnais fabrique la pioche en bois dans la table 3x3
+  uniquement au clavier (3 planches en ligne, 2 batons en colonne, case
+  resultat).
+- Limite : les fleches du clavier ne sont pas lues dans ces ecrans, les
+  touches sont des caracteres.
+
+### Sauvegarde : carte, position, inventaire
+
+- La sauvegarde `/Users/user/WinCraft/world.wcd` (version 8) ecrivait deja
+  la graine, la position et l'orientation du joueur, la sante, les blocs
+  modifies (blocs casses et blocs poses), l'inventaire, le coffre et le
+  four. Les lignes `wincraft: saved ...` et `wincraft: loaded ...` donnent
+  maintenant aussi `pos=<x>,<y>,<z>` ; le harnais verifie que le
+  rechargement rend la meme position, le meme nombre de blocs modifies, le
+  meme inventaire, le meme coffre et le meme four.
+- Limite inchangee : les objets au sol, les mobs et les fleches ne sont
+  pas sauves.
+
+### Tests
+
+- Harnais E2E (`tools/tests/wincraft-test.py`) : trois nouveaux essais —
+  `Q` jette l'objet tenu au sol puis le joueur proche le ramasse ; la pioche
+  en bois se fabrique au clavier dans la table 3x3 ; le rechargement rend la
+  position sauvegardee.

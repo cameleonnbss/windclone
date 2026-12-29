@@ -1415,13 +1415,18 @@ def run(proc):
     time.sleep(0.4)
     m.shot("/tmp/wc-b8-pause.ppm")
     click_hold(m, 512, 340)  # Sauvegarder
-    ok_save = check(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
+    SAVED_RE = r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+(?: pos=-?\d+,-?\d+,-?\d+)?"
+    LOADED_RE = r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+(?: seed=\d+)?(?: pos=-?\d+,-?\d+,-?\d+)?"
+    ok_save = check(SAVED_RE,
                     "pause saves the full world state in /Users/user/WinCraft", 8, pos)
     saved = {}
+    saved_pos = None
     if ok_save:
-        ms = wait_for(r"wincraft: saved /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+", 4, pos)
+        ms = wait_for(SAVED_RE, 4, pos)
         saved = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", ms.group(0))}
-        print("saved:", saved)
+        mp = re.search(r" pos=(-?\d+),(-?\d+),(-?\d+)", ms.group(0))
+        saved_pos = mp.groups() if mp else None
+        print("saved:", saved, saved_pos)
         if saved.get("edits", 0) > 0 and saved.get("inv", 0) > 0 and saved.get("chest", 0) > 0 and saved.get("smelted", 0) > 0:
             print("PASS: save holds blocks, inventory, chest and furnace")
         else:
@@ -1430,17 +1435,23 @@ def run(proc):
     check(r"wincraft: title\n", "back to the title screen", 6, pos)
     time.sleep(0.5)
     click_hold(m, 512, 333)  # Solo again -> loads the save
-    ok_load = check(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+",
+    ok_load = check(LOADED_RE,
                     "Solo reloads the saved world", 8, pos)
     if ok_load and saved:
-        ml = wait_for(r"wincraft: loaded /Users/user/WinCraft/world.wcd edits=\d+ inv=\d+ chest=\d+ smelted=\d+", 4, pos)
+        ml = wait_for(LOADED_RE, 4, pos)
         loaded = {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", ml.group(0))}
-        print("loaded:", loaded)
+        mp = re.search(r" pos=(-?\d+),(-?\d+),(-?\d+)", ml.group(0))
+        loaded_pos = mp.groups() if mp else None
+        print("loaded:", loaded, loaded_pos)
         same = all(loaded.get(k) == saved.get(k) for k in ("edits", "inv", "chest", "smelted"))
         if same:
             print("PASS: reload restores the exact blocks, inventory, chest and furnace")
         else:
             fail("reload differs from save: %r vs %r" % (saved, loaded))
+        if saved_pos and loaded_pos == saved_pos:
+            print("PASS: reload restores the player position (%s,%s,%s)" % saved_pos)
+        else:
+            fail("reload moves the player: saved %r loaded %r" % (saved_pos, loaded_pos))
     check(r"wincraft: world loaded", "saved world restored")
     check(r"wincraft: loaded shapes slab=\d+ stair=[1-9]\d* bed=[1-9]\d* door_wood=[1-9]\d*",
           "reload restores the stairs, the bed and the doors of the other woods", 4, pos)

@@ -1525,6 +1525,7 @@ static int textures_ready;
 static uint64_t last_frame_tick, fps_start_tick;
 static int fps_frames;
 static void start_solo(void);
+static void serial_write_int(int v);
 static void prep_reset(void);
 static int atan2_1024(int s, int c);
 
@@ -2025,6 +2026,10 @@ static void save_world(void)
         serial_write_dec((uint64_t)wcui_chest_total());
         serial_write(" smelted=");
         serial_write_dec((uint64_t)wcui_furnace_smelted());
+        serial_write(" pos=");
+        serial_write_int(px >> 16); serial_write(",");
+        serial_write_int(py >> 16); serial_write(",");
+        serial_write_int(pz >> 16);
         serial_write("\n");
     } else {
         wincraft_log("save failed");
@@ -2138,6 +2143,10 @@ static int load_world(void)
     serial_write_dec((uint64_t)wcui_furnace_smelted());
     serial_write(" seed=");
     serial_write_dec((uint64_t)(world_seed & 0x7fffffff));
+    serial_write(" pos=");
+    serial_write_int(px >> 16); serial_write(",");
+    serial_write_int(py >> 16); serial_write(",");
+    serial_write_int(pz >> 16);
     serial_write("\n");
     return 1;
 }
