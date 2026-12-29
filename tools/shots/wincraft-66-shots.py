@@ -117,11 +117,29 @@ def run(proc):
     time.sleep(5.0)            # let the auto anti-aliasing decide
     m.type_text("/time set 6000\n")
     wait_for(r"wincraft: cheat time 6000", 10)
-    # 1. rain at noon, eyes raised toward the sky and the clouds
+    # pointer lock (lot 0.1.775): the mouse turns the view only once the
+    # pointer is captured; the first click in the 3D view captures it and
+    # does nothing else in the world
+    m.click(512, 250)
+    try:
+        wait_for(r"wincraft: pointer captured", 8)
+    except RuntimeError:
+        print("pointer not captured before the shots")
+    time.sleep(0.4)
+    # 1. rain at noon over open water: fly above the logged deep water
+    # column (clear sky all around) and raise the eyes toward the clouds
+    wtr = list(re.finditer(r"wincraft: test water x=(\d+) y=(\d+) z=(\d+)", log_text()))
+    if wtr:
+        wro = line_org(log_text(), wtr[-1])
+        m.type_text("/fly\n")
+        time.sleep(0.6)
+        tp_abs(int(wtr[-1].group(1)) + wro[0], int(wtr[-1].group(2)) + 5,
+               int(wtr[-1].group(3)) + wro[1])
+        time.sleep(1.5)
     pos = len(log_text())
     m.type_text("/weather rain\n")
     wait_for(r"wincraft: particles rain on", 15, pos)
-    m.move_rel(0, -160)        # pitch -78 -> about 29 degrees up
+    m.move_rel(0, -138)        # pitch -78 -> +60: up toward the rainy sky
     time.sleep(2.0)
     m.shot("/tmp/wc66-pluie.ppm")
     m.type_text("/weather clear\n")
