@@ -281,7 +281,7 @@ static const char *tb_app_title(const char *prog)
     int id = desktop_program_winid(prog);
     if (id >= 0 && id < WIN_TOTAL && wins[id].title && wins[id].title[0])
         return wins[id].title;
-    if (prog && strcmp(prog, "explorer") == 0) return "Explorateur";
+    if (prog && strcmp(prog, "explorer") == 0) return tr("explorer");
     return prog ? prog : "";
 }
 static int tb_ctx_height(void)
@@ -7823,13 +7823,18 @@ static int notif_str_has(const char *s, const char *needle)
 }
 static int notif_app_index(const char *title)
 {
-    if (notif_str_has(title, "Bloc-notes") || notif_str_has(title, "bloc-notes")) return 0;
+    if (notif_str_has(title, "Bloc-notes") || notif_str_has(title, "bloc-notes") ||
+        notif_str_has(title, "Notepad") || notif_str_has(title, "notepad")) return 0;
     if (notif_str_has(title, "WordPad") || notif_str_has(title, "wordpad")) return 1;
-    if (notif_str_has(title, "Navigateur") || notif_str_has(title, "navigateur")) return 2;
-    if (notif_str_has(title, "Telechargement") || notif_str_has(title, "Téléchargement")) return 3;
+    if (notif_str_has(title, "Navigateur") || notif_str_has(title, "navigateur") ||
+        notif_str_has(title, "Browser") || notif_str_has(title, "browser")) return 2;
+    if (notif_str_has(title, "Telechargement") || notif_str_has(title, "Téléchargement") ||
+        notif_str_has(title, "Downloads")) return 3;
     if (notif_str_has(title, "Calendrier") || notif_str_has(title, "calendrier") ||
-        notif_str_has(title, "Horloge") || notif_str_has(title, "Alarme") ||
-        notif_str_has(title, "Rappel")) return 4;
+        notif_str_has(title, "Calendar") ||
+        notif_str_has(title, "Horloge") || notif_str_has(title, "Clock") ||
+        notif_str_has(title, "Alarme") || notif_str_has(title, "Alarm") ||
+        notif_str_has(title, "Rappel") || notif_str_has(title, "Reminder")) return 4;
     return -1;
 }
 void desktop_notify(const char *title, const char *text, int icon)
@@ -7899,7 +7904,7 @@ static void snip_finish_save(int ax, int ay, int sw, int sh)
         serial_write_dec((uint64_t)ph);
         serial_write("\n");
         snip_copy_clipboard(path);
-        desktop_notify("Capture d'écran", "Image dans /Users/user/Pictures", -1);
+        desktop_notify(tr("app_screenshot"), tr("screenshot_saved_text"), -1);
         klog("wm: snip saved %s", path);
         if (snipwin_active()) snipwin_saved(path, pw, ph);
     } else {
@@ -9824,8 +9829,8 @@ int desktop_key_char(int ch)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
                           : w->kind == WIN_SETTINGS ? "wm: settings opened\n"
                           : "wm: browser opened\n");
-            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
-            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
+            if (w->kind == WIN_EXPLORER) desktop_notify(tr("app_explorer"), tr("window_opened"), WIN_EXPLORER);
+            if (w->kind == WIN_SETTINGS) desktop_notify(tr("app_settings_notif"), tr("window_opened"), WIN_SETTINGS);
             if (icons[i].label[0] == 'N') { /* Navigateur */
                 shell_exec_line("browser");
                 sel_icon = -1;
@@ -10220,6 +10225,13 @@ void desktop_key(int ev)
     case WC_SYS_LOCK:
         serial_write("wm: shortcut Win+L\n");
         serial_write("wm: hotkey win-l\n");
+        login_lock();
+        painted_once = 0;
+        break;
+
+    case WC_SYS_LOCK_ALT:
+        serial_write("wm: shortcut Ctrl+Alt+L\n");
+        serial_write("wm: hotkey ctrl-alt-l\n");
         login_lock();
         painted_once = 0;
         break;
@@ -11167,12 +11179,12 @@ static void open_fixed(int id)
     w->desktop = current_desktop;
     raise_window(id);
     klog("wm: window opened from a panel");
-    if (id == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
-    if (id == WIN_DEVMGR) desktop_notify("Gestionnaire de peripheriques", "Fenetre ouverte", WIN_DEVMGR);
-    if (id == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
-    if (id == WIN_CALC) desktop_notify("Calculatrice", "Fenetre ouverte", WIN_CALC);
-    if (id == WIN_NOTE) desktop_notify("Bloc-notes", "Fenetre ouverte", WIN_NOTE);
-    if (id == WIN_WORDPAD) desktop_notify("WordPad", "Fenetre ouverte", WIN_WORDPAD);
+    if (id == WIN_EXPLORER) desktop_notify(tr("app_explorer"), tr("window_opened"), WIN_EXPLORER);
+    if (id == WIN_DEVMGR) desktop_notify(tr("app_devmgr"), tr("window_opened"), WIN_DEVMGR);
+    if (id == WIN_SETTINGS) desktop_notify(tr("app_settings_notif"), tr("window_opened"), WIN_SETTINGS);
+    if (id == WIN_CALC) desktop_notify(tr("app_calc"), tr("window_opened"), WIN_CALC);
+    if (id == WIN_NOTE) desktop_notify(tr("app_note"), tr("window_opened"), WIN_NOTE);
+    if (id == WIN_WORDPAD) desktop_notify(tr("app_wordpad"), tr("window_opened"), WIN_WORDPAD);
 }
 
 /* Shared launcher for the Start menu and pinned taskbar apps. */
@@ -12528,10 +12540,10 @@ static void handle_press(int mx, int my, int W, int H)
         /* Quiet hours start/end (-/+ on each field) in the footer left. */
         if (notif_count > 0) {
             int by = y + h - 28;
-            if (my >= by && my < by + 22 && mx >= x + 12 && mx < x + 76) {
+            if (my >= by && my < by + 22 && mx >= x + 12 && mx < x + 92) {
                 int st = settings_dnd_start_h();
                 if (mx < x + 32) st = (st + 23) % 24;
-                else if (mx >= x + 56) st = (st + 1) % 24;
+                else if (mx >= x + 70) st = (st + 1) % 24;
                 else return;
                 settings_dnd_set(settings_dnd(), st, settings_dnd_end_h());
                 serial_write("notif: dnd start ");
@@ -12540,10 +12552,10 @@ static void handle_press(int mx, int my, int W, int H)
                 painted_once = 0;
                 return;
             }
-            if (my >= by && my < by + 22 && mx >= x + 80 && mx < x + 144) {
+            if (my >= by && my < by + 22 && mx >= x + 96 && mx < x + 176) {
                 int en = settings_dnd_end_h();
-                if (mx < x + 100) en = (en + 23) % 24;
-                else if (mx >= x + 124) en = (en + 1) % 24;
+                if (mx < x + 112) en = (en + 23) % 24;
+                else if (mx >= x + 152) en = (en + 1) % 24;
                 else return;
                 settings_dnd_set(settings_dnd(), settings_dnd_start_h(), en);
                 serial_write("notif: dnd end ");
@@ -13585,8 +13597,8 @@ static void handle_press(int mx, int my, int W, int H)
             if (w->kind == WIN_EXPLORER || w->kind == WIN_SETTINGS)
                 serial_write(w->kind == WIN_EXPLORER ? "wm: explorer opened\n"
                                                     : "wm: settings opened\n");
-            if (w->kind == WIN_EXPLORER) desktop_notify("Explorateur", "Fenetre ouverte", WIN_EXPLORER);
-            if (w->kind == WIN_SETTINGS) desktop_notify("Parametres", "Fenetre ouverte", WIN_SETTINGS);
+            if (w->kind == WIN_EXPLORER) desktop_notify(tr("app_explorer"), tr("window_opened"), WIN_EXPLORER);
+            if (w->kind == WIN_SETTINGS) desktop_notify(tr("app_settings_notif"), tr("window_opened"), WIN_SETTINGS);
             w->anim_min = 0;
             w->anim_open = anim_clock();
             w->paint_slide = ANIM_TRAVEL;
@@ -14018,7 +14030,7 @@ void wm_open_program(int slot, int pid)
     w->title = shell_program_name(slot);
     w->task  = shell_program_name(slot);
     if (strcmp(w->title, "browser") == 0)
-        desktop_notify("Navigateur", "Fenetre ouverte", WIN_PROGRAM);
+        desktop_notify(tr("app_browser"), tr("window_opened"), WIN_PROGRAM);
     w->kind  = WIN_PROGRAM;
     w->slot  = slot;
     w->pid   = pid;
@@ -15181,12 +15193,31 @@ static void login_press(int mx, int my, int W, int H)
         klog("wm: login create account");
         return;
     }
-    if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= y + 234 && my < y + 278)
+    if (mx >= x + 40 && mx < x + LOGIN_W - 40 && my >= y + 234 && my < y + 278) {
+        if (login_locked) {
+            int sel = login_sel_account;
+            int has_pin = sel >= 0 && sel < login_account_count && login_account_has_pin[sel];
+            if (!login_has_pw && !has_pin) {
+                serial_write("wm: lock screen click\n");
+                login_attempt();
+            }
+        }
         return;                    /* the password field owns its clicks */
+    }
     if (mx >= x + LOGIN_W - 220 && mx < x + LOGIN_W - 40 &&
         my >= y + LOGIN_H - 62 && my < y + LOGIN_H - 24) {
         if (login_create_mode == 0) login_attempt();
         return;
+    }
+    /* A click anywhere on the lock screen returns to the desktop when the
+     * selected account has no password and no PIN. */
+    if (login_locked) {
+        int sel = login_sel_account;
+        int has_pin = sel >= 0 && sel < login_account_count && login_account_has_pin[sel];
+        if (!login_has_pw && !has_pin) {
+            serial_write("wm: lock screen click\n");
+            login_attempt();
+        }
     }
 }
 
@@ -15325,6 +15356,7 @@ static void login_key(int ch)
         return;
     }
     if (ch == '\n') {
+        if (login_locked) serial_write("wm: lock screen enter\n");
         login_attempt();
         return;
     }
@@ -15532,9 +15564,9 @@ static void draw_login(int W, int H)
         gfx_text_ui_big_scaled(56, 18, lclk, C_WHITE, 320);
         int ld = 0, lmo = 0, lyy = 0;
         if (rtc_today(&ld, &lmo, &lyy)) {
-            static const char *months[12] = { "janvier", "fevrier", "mars", "avril",
-                "mai", "juin", "juillet", "aout", "septembre", "octobre",
-                "novembre", "decembre" };
+            static const char *const month_keys[12] = {
+                "january", "february", "march", "april", "may", "june",
+                "july", "august", "september", "october", "november", "december" };
             char ldate[48]; int ldn = 0;
             if (ld > 0 && lmo >= 1 && lmo <= 12) {
                 char num[8]; int nn = 0, v = ld;
@@ -15542,7 +15574,7 @@ static void draw_login(int W, int H)
                 else { char t[8]; int ti = 0; while (v > 0) { t[ti++] = (char)('0' + v % 10); v /= 10; } while (ti > 0) num[nn++] = t[--ti]; }
                 for (int k = 0; k < nn; k++) ldate[ldn++] = num[k];
                 ldate[ldn++] = ' ';
-                const char *mn = months[lmo - 1];
+                const char *mn = tr(month_keys[lmo - 1]);
                 for (int k = 0; mn[k]; k++) ldate[ldn++] = mn[k];
                 ldate[ldn++] = ' ';
                 char yb[8]; int yn = 0, yv = lyy;
@@ -15605,7 +15637,7 @@ static void draw_login(int W, int H)
         gfx_text_ui(x + 40 + gfx_text_ui_width("WindClone") + 10, y + 30, WC_VERSION,
                     gfx_rgb(0xB8, 0xC4, 0xD4));
         gfx_text_ui_bold(x + 40, y + 68, tr("session_verrouillee"), C_WHITE);
-        gfx_text_ui(x + 40, y + 138, "Disposition du clavier", gfx_rgb(0xD8, 0xE2, 0xEE));
+        gfx_text_ui(x + 40, y + 138, tr("keyboard_layout"), gfx_rgb(0xD8, 0xE2, 0xEE));
         int ah = mx >= x + 40 && mx < x + 306 && my >= y + 156 && my < y + 194;
         int qh = mx >= x + 322 && mx < x + 588 && my >= y + 156 && my < y + 194;
         gfx_round_rect(x + 40, y + 156, 266, 38, 5,
@@ -15621,7 +15653,7 @@ static void draw_login(int W, int H)
         gfx_text_ui(x + 40, y + 214,
                     login_sel_account >= 0 && login_sel_account < login_account_count &&
                     login_account_has_pin[login_sel_account] ?
-                    "Mot de passe ou code PIN (4 chiffres)" : "Mot de passe", gfx_rgb(0xD8, 0xE2, 0xEE));
+                    tr("password_or_pin") : tr("password"), gfx_rgb(0xD8, 0xE2, 0xEE));
         gfx_round_rect(x + 40, y + 234, LOGIN_W - 80, 44, 5, gfx_rgb(0x24, 0x2C, 0x38));
         {
             char mask[65];
@@ -15636,16 +15668,20 @@ static void draw_login(int W, int H)
         const char *ulabel = tr("deverrouiller");
         gfx_text_ui(x + LOGIN_W - 220 + (180 - gfx_text_ui_width(ulabel)) / 2,
                     y + LOGIN_H - 50, ulabel, C_WHITE);
-        gfx_text_ui(x + 40, y + LOGIN_H - 42,
-                    tr("entree__se_connecter______tab__changer_le_clavier"),
-                    gfx_rgb(0xB8, 0xC4, 0xD4));
+        {
+            int has_pin = login_sel_account >= 0 && login_sel_account < login_account_count &&
+                          login_account_has_pin[login_sel_account];
+            const char *lhint = (!login_has_pw && !has_pin) ? tr("lock_click_hint")
+                                  : tr("entree__se_connecter______tab__changer_le_clavier");
+            gfx_text_ui(x + 40, y + LOGIN_H - 42, lhint, gfx_rgb(0xB8, 0xC4, 0xD4));
+        }
 
         /* Switch-user button, in the bottom-right corner. */
         int sb = mx >= W - 280 && mx < W - 40 && my >= H - 64 && my < H - 28;
         gfx_round_rect(W - 280, H - 64, 240, 36, 6,
                        sb ? gfx_rgb(0x3A, 0x48, 0x5A) : gfx_rgb(0x20, 0x28, 0x34));
         gfx_frame(W - 280, H - 64, 240, 36, gfx_rgb(0x78, 0x88, 0x9C));
-        const char *sbl = "Changer d'utilisateur";
+        const char *sbl = tr("switch_user");
         gfx_text_ui(W - 280 + (240 - gfx_text_ui_width(sbl)) / 2, H - 52, sbl, C_WHITE);
         return;
     }
@@ -17175,10 +17211,10 @@ void desktop_frame(void)
         if (tb_tip_count > 1) {
             char nb[8]; nb[0] = '('; nb[1] = (char)('0' + (tb_tip_count > 9 ? 9 : tb_tip_count)); nb[2] = ')'; nb[3] = '\0';
             gfx_text_ui(cx + TB_CARD_W - 30, cy + 166, nb, C_MUTED);
-            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: basculer  X: fermer",
+            gfx_text_ui_ellipsis(cx + 10, cy + 186, tr("click_switch_close"),
                                  TB_CARD_W - 20, C_MUTED);
         } else {
-            gfx_text_ui_ellipsis(cx + 10, cy + 186, "Clic: basculer  X: fermer",
+            gfx_text_ui_ellipsis(cx + 10, cy + 186, tr("click_switch_close"),
                                  TB_CARD_W - 20, C_MUTED);
         }
     }
@@ -17296,7 +17332,7 @@ void desktop_frame(void)
         }
         int rn = tb_ctx_recent_n();
         if (rn > 0 && rid >= 0 && rid < WIN_TOTAL) {
-            gfx_text_ui_bold(x + 10, ryy + 6, "Fichiers récents", C_MUTED);
+            gfx_text_ui_bold(x + 10, ryy + 6, tr("recent_files"), C_MUTED);
             ryy += TB_CTX_ROW;
             for (int k = 0; k < rn && k < RECENT_MAX; k++) {
                 int ry = ryy + k * TB_CTX_ROW;
@@ -17311,8 +17347,8 @@ void desktop_frame(void)
             gfx_fill(x + 6, ryy - 2, TB_CTX_W - 12, 1, C_CHROME_EDGE);
         }
         const char *items[2] = {
-            pinned ? "Désépingler de la barre des tâches" : "Épingler à la barre des tâches",
-            "Fermer la fenêtre"
+            pinned ? tr("unpin_taskbar") : tr("pin_taskbar"),
+            tr("close_window")
         };
         for (int i = 0; i < 2; i++) {
             int ry = ryy + i * TB_CTX_ROW;
@@ -17328,7 +17364,7 @@ void desktop_frame(void)
         if (y < 4) y = 4;
         gfx_round_rect(x, y, NOTIF_W, h, 8, C_WHITE);
         gfx_frame(x, y, NOTIF_W, h, C_CHROME_EDGE);
-        gfx_text_ui_bold(x + 12, y + 8, "Notifications", C_INK);
+        gfx_text_ui_bold(x + 12, y + 8, tr("notifications"), C_INK);
         {
             int on = settings_dnd();
             int hotd = mx >= x + NOTIF_W - 130 && mx < x + NOTIF_W - 10 &&
@@ -17336,7 +17372,7 @@ void desktop_frame(void)
             gfx_round_rect(x + NOTIF_W - 130, y + 5, 120, 22, 5,
                            on ? C_ACCENT : (hotd ? C_HOVER : C_BODY));
             if (!on) gfx_frame(x + NOTIF_W - 130, y + 5, 120, 22, C_CHROME_EDGE);
-            gfx_text_ui(x + NOTIF_W - 124, y + 9, "Ne pas deranger",
+            gfx_text_ui(x + NOTIF_W - 124, y + 9, tr("do_not_disturb"),
                         on ? C_WHITE : C_INK);
             int st = settings_dnd_start_h(), en = settings_dnd_end_h();
             char rb[16]; rb[0] = (char)('0' + st / 10); rb[1] = (char)('0' + st % 10);
@@ -17347,8 +17383,11 @@ void desktop_frame(void)
         int nd, nmo, nyr;
         rtc_date(&nd, &nmo, &nyr);
         char datebuf[32];
-        const char *months[] = {"janv.", "fevr.", "mars", "avr.", "mai", "juin",
+        static const char *const months_fr[] = {"janv.", "fevr.", "mars", "avr.", "mai", "juin",
                                 "juil.", "aout", "sept.", "oct.", "nov.", "dec."};
+        static const char *const months_en[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+        const char *const *months = settings_lang() ? months_en : months_fr;
         if (nmo >= 1 && nmo <= 12) {
             int pos = 0;
             /* day */
@@ -17367,7 +17406,7 @@ void desktop_frame(void)
             gfx_text_ui(x + 12, y + 24, datebuf, C_MUTED);
         }
         if (notif_count == 0) {
-            gfx_text_ui(x + 12, y + 44, "Aucune notification", C_MUTED);
+            gfx_text_ui(x + 12, y + 44, tr("no_notifications"), C_MUTED);
         } else {
             for (int i = 0; i < notif_count; i++) {
                 int ry = y + 42 + i * NOTIF_ROW;
@@ -17392,25 +17431,31 @@ void desktop_frame(void)
             /* Plage Ne pas deranger: debut et fin, -/+ sur chaque champ. */
             {
                 int by = y + h - 28;
-                char b[16];
+                char b[32];
+                int bi = 0;
                 int st = settings_dnd_start_h(), en = settings_dnd_end_h();
-                b[0] = 'D'; b[1] = 'e'; b[2] = 'b'; b[3] = ' ';
-                b[4] = (char)('0' + st / 10); b[5] = (char)('0' + st % 10); b[6] = 'h'; b[7] = '\0';
-                gfx_round_rect(x + 12, by, 64, 22, 5, C_HOVER);
+                const char *from = tr("notif_from");
+                for (int k = 0; from[k] && bi < 20; k++) b[bi++] = from[k];
+                b[bi++] = ' ';
+                b[bi++] = (char)('0' + st / 10); b[bi++] = (char)('0' + st % 10); b[bi++] = 'h'; b[bi] = '\0';
+                gfx_round_rect(x + 12, by, 80, 22, 5, C_HOVER);
                 gfx_text_ui(x + 16, by + 4, "-", C_INK);
                 gfx_text_ui(x + 28, by + 4, b, C_INK);
-                gfx_text_ui(x + 67, by + 4, "+", C_INK);
-                b[0] = 'F'; b[1] = 'i'; b[2] = 'n'; b[3] = ' ';
-                b[4] = (char)('0' + en / 10); b[5] = (char)('0' + en % 10); b[6] = 'h'; b[7] = '\0';
-                gfx_round_rect(x + 80, by, 64, 22, 5, C_HOVER);
-                gfx_text_ui(x + 84, by + 4, "-", C_INK);
-                gfx_text_ui(x + 96, by + 4, b, C_INK);
-                gfx_text_ui(x + 135, by + 4, "+", C_INK);
+                gfx_text_ui(x + 83, by + 4, "+", C_INK);
+                bi = 0;
+                const char *to = tr("notif_to");
+                for (int k = 0; to[k] && bi < 20; k++) b[bi++] = to[k];
+                b[bi++] = ' ';
+                b[bi++] = (char)('0' + en / 10); b[bi++] = (char)('0' + en % 10); b[bi++] = 'h'; b[bi] = '\0';
+                gfx_round_rect(x + 96, by, 80, 22, 5, C_HOVER);
+                gfx_text_ui(x + 100, by + 4, "-", C_INK);
+                gfx_text_ui(x + 112, by + 4, b, C_INK);
+                gfx_text_ui(x + 167, by + 4, "+", C_INK);
             }
             /* Tout effacer */
             int by = y + h - 28;
             gfx_round_rect(x + NOTIF_W - 110, by, 98, 22, 6, C_HOVER);
-            gfx_text_ui(x + NOTIF_W - 100, by + 4, "Tout effacer", C_INK);
+            gfx_text_ui(x + NOTIF_W - 100, by + 4, tr("clear_all"), C_INK);
         }
     }
     if (toast_open) {

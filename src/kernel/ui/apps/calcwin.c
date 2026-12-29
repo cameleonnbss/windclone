@@ -2,6 +2,8 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "calcwin.h"
+#include "desktop.h"
+#include "i18n.h"
 #include "gfx.h"
 #include "mouse.h"
 #include "serial.h"
@@ -16,6 +18,7 @@
 #define LN2   11629080LL
 
 static int active = 0;
+static int calc_changed = 0;
 static int sci = 0;
 static int hist_open = 0;
 static int hist_sel = -1;
@@ -1243,7 +1246,7 @@ static const char *prog_btn_label(int row, int col) {
 }
 
 void calcwin_open(void){
-    active=1; clear_all(); hist_open=0; hist_sel=-1; conv=0; prog=0;
+    active=1; calc_changed=0; clear_all(); hist_open=0; hist_sel=-1; conv=0; prog=0;
     graph=0; graph_fn[0]='\0'; graph_fn_len=0; graph_range=10; graph_cn=0;
     calc_load();
     serial_write("calc: ready\n");
@@ -1251,14 +1254,18 @@ void calcwin_open(void){
 int calcwin_active(void){ return active; }
 void calcwin_close(void){
     if(!active) return;
+    int changed = calc_changed;
+    calc_changed = 0;
     calc_save();
     active=0;
     serial_write("calc: closed\n");
+    if (changed) desktop_notify(tr("app_calc"), tr("calc_changed_notif"), -1);
 }
 
 void calcwin_key(int ch){
     if(!active) return;
     if(ch=='q'||ch=='Q'||ch==17){ calcwin_close(); return; }
+    calc_changed = 1;
     if(date_mode){
         if(ch >= '0' && ch <= '9'){ date_input(ch); return; }
         if(ch == '\b' || ch == 127){ date_input(ch); return; }
@@ -1393,6 +1400,7 @@ static void graph_trace_btn(int x, int y, int w, int h, int *bx, int *by, int *b
 
 void calcwin_click(int mx,int my,int wx,int wy,int ww,int wh){
     if(!active) return;
+    calc_changed = 1;
     if(date_mode){
         int fx=wx+12, fy=wy+ (wh/3) + 16;
         if(mx>=fx && mx<fx+ww-24 && my>=fy && my<fy+46){
