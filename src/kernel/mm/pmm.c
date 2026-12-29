@@ -53,6 +53,24 @@ void pmm_init(struct limine_memmap_response *memmap,
      * firmware says the RAM is actually usable. */
     memset(bitmap, 0xFF, sizeof(bitmap));
 
+    /* Boot proof: dump the real Limine memory map (bounded to 32 entries)
+     * to the serial journal so the usable-RAM figure can be audited. */
+    serial_write("pmm: memmap entries=");
+    serial_write_dec(memmap->entry_count);
+    serial_write("\n");
+    for (uint64_t i = 0; i < memmap->entry_count && i < 32; i++) {
+        struct limine_memmap_entry *e = memmap->entries[i];
+        serial_write("pmm: map ");
+        serial_write_dec(i);
+        serial_write(" type=");
+        serial_write_dec(e->type);
+        serial_write(" base=0x");
+        serial_write_hex(e->base);
+        serial_write(" len_kb=");
+        serial_write_dec(e->length / 1024);
+        serial_write("\n");
+    }
+
     uint64_t highest = 0;
     for (uint64_t i = 0; i < memmap->entry_count; i++) {
         struct limine_memmap_entry *e = memmap->entries[i];

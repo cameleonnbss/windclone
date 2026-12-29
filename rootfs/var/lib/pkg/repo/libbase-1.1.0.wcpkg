@@ -1,0 +1,10 @@
+wcpkg-v1
+name: libbase
+version: 1.1.0
+description: Bibliotheque de base 1.1
+license: MIT
+maintainer: WindClone
+file: usr/lib/libbase/hello.sh 0755 30 49e291d2f3a491bea4a48d5309d6bff75ac1c21f27be3749c479f2c7a3215b1d
+IyEvYmluL3NoCmVjaG8gbGliYmFzZS0xLjEtb2sK
+endfile
+endpkg

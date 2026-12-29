@@ -50,5 +50,90 @@ cp "$B/cu_host_bin" "$TMP/sha256sum"
 chk sha "$("$TMP/sha256sum" "$TMP/abc" | cut -d' ' -f1)" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 chk sha_stdin "$(printf 'abc' | "$TMP/sha256sum" | cut -d' ' -f1)" "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 
+# ---- complete coreutils list (0.1.764) --------------------------------
+# CU_BIN is a multi-call binary: a symlink named after the applet selects it.
+CU="$B/cu_host_bin"
+cu() { _app=$1; shift; ln -sf "$CU" "$TMP/$_app"; "$TMP/$_app" "$@"; }
+TB="$B/tb_host"
+tb() { _app=$1; shift; ln -sf "$TB" "$TMP/$_app"; "$TMP/$_app" "$@"; }
+
+printf 'a\nb\n' > "$TMP/p1"
+printf '1\n2\n' > "$TMP/p2"
+chk paste "$(cu paste -d: "$TMP/p1" "$TMP/p2" | tr '\n' ',')" "a:1,b:2,"
+
+printf 'k a\n' > "$TMP/j1"
+printf 'k b\n' > "$TMP/j2"
+chk join "$(cu join "$TMP/j1" "$TMP/j2")" "k a b"
+
+printf 'a\nb\n' > "$TMP/c1"
+printf 'b\nc\n' > "$TMP/c2"
+chk comm_12 "$(cu comm -12 "$TMP/c1" "$TMP/c2")" "b"
+chk comm_13 "$(cu comm -13 "$TMP/c1" "$TMP/c2")" "c"
+chk comm_23 "$(cu comm -23 "$TMP/c1" "$TMP/c2")" "a"
+chk comm_lines "$(cu comm "$TMP/c1" "$TMP/c2" | wc -l)" "3"
+
+printf '1\n2\n3\n4\n5\n' > "$TMP/sf"
+mkdir -p "$TMP/sp"
+(cd "$TMP/sp" && cu split -l 2 "$TMP/sf" pre)
+chk split_parts "$(ls "$TMP/sp" | tr '\n' ',')" "preaa,preab,preac,"
+chk split_content "$(cat "$TMP/sp/preab" | tr '\n' ',')" "3,4,"
+
+chk nl "$(printf 'a\nb\n' | tb nl | tr '\t\n' ':|')" "     1:a|     2:b|"
+chk fold "$(printf 'abcdefg\n' | tb fold -w 3 | tr '\n' ',')" "abc,def,g,"
+chk fmt "$(printf 'a   b\n' | tb fmt -w 20 | tr '\n' ',')" "a b,"
+chk shuf "$(tb shuf -e c a b | sort | tr '\n' ',')" "a,b,c,"
+
+chk timeout_ok "$(cu timeout 2 /bin/echo quick)" "quick"
+chk timeout_bad "$(cu timeout abc /bin/echo x >/dev/null 2>&1; echo $?)" "125"
+chk nice_run "$(cu nice -n 5 /bin/echo hi)" "hi"
+chk nice_current "$(cu nice)" "0"
+cu nice -n abc /bin/echo x >/dev/null 2>&1
+chk nice_bad "$?" "125"
+
+mkdir -p "$TMP/nh"
+ln -sf "$CU" "$TMP/nohup"
+(cd "$TMP/nh" && "$TMP/nohup" /bin/echo nhok >/dev/null 2>&1)
+chk nohup_file "$(cat "$TMP/nh/nohup.out")" "nhok"
+
+printf 'abcdef' > "$TMP/statf"
+chk stat_size "$("$B/stat_host_bin" -c '%s' "$TMP/statf")" "6"
+chk stat_name "$("$B/stat_host_bin" -c '%n' "$TMP/statf")" "$TMP/statf"
+
+ln -sf target "$TMP/link"
+chk readlink "$("$B/readlink_host_bin" "$TMP/link")" "target"
+chk realpath "$(cd "$TMP" && cu realpath ./lines)" "$TMP/lines"
+
+M=$(cu mktemp "$TMP/mt.XXXXXX")
+if [ -f "$M" ]; then r=yes; else r=no; fi
+chk mktemp_exists "$r" "yes"
+
+chk seq "$(cu seq 2 4 | tr '\n' ',')" "2,3,4,"
+
+"$B/expr_host_test" > "$TMP/expr.out" 2>&1
+chk expr_rc "$?" "0"
+chk expr_ok "$(tail -n 1 "$TMP/expr.out")" "CXX EXPR TEST OK"
+
+cu test -f "$TMP/lines"; chk test_file "$?" "0"
+cu test -d "$TMP"; chk test_dir "$?" "0"
+cu test -s "$TMP/lines"; chk test_nonempty "$?" "0"
+cu test -z ""; chk test_empty "$?" "0"
+cu test -n "x"; chk test_nonzero "$?" "0"
+cu test ! -e "$TMP/missing"; chk test_not "$?" "0"
+cu test abc '<' abd; chk test_str_lt "$?" "0"
+cu test abc '>' abb; chk test_str_gt "$?" "0"
+cu test 3 -eq 3; chk test_eq "$?" "0"
+cu test 3 -ne 4; chk test_ne "$?" "0"
+cu test 2 -lt 3; chk test_lt "$?" "0"
+cu test 3 -le 3; chk test_le "$?" "0"
+cu test 4 -gt 3; chk test_gt "$?" "0"
+cu test 4 -ge 4; chk test_ge "$?" "0"
+cu test a = a -a 2 -le 2; chk test_and "$?" "0"
+cu test a = b -o 1 -ne 2; chk test_or "$?" "0"
+cu test '(' 1 -eq 1 ')'; chk test_paren "$?" "0"
+cu '[' a '=' a ']'; chk test_bracket "$?" "0"
+mkfifo "$TMP/fifo"
+cu test -p "$TMP/fifo"; chk test_fifo "$?" "0"
+cu test -f "$TMP/fifo"; chk test_fifo_not_file "$?" "1"
+
 echo "coreutils host tests: $pass passed, $fail failed"
 [ "$fail" = 0 ]

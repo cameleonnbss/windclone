@@ -230,6 +230,32 @@ records them in `/var/lib/apt/installed.db`. `remove` deletes those files and
 the record. Reinstalling an installed package is a no-op; a different version
 replaces the old files.
 
+## 5bis. `pkg` (Unix classique) : `add`, `remove`, `upgrade`
+
+`/bin/pkg` utilise `/var/lib/pkg/repo` (fichiers `.wcpkg` v1) et la base
+persistante `/var/lib/pkg/installed.db` (une ligne par paquet :
+`name version path... [dep:other]`). Commandes :
+
+```
+pkg add FILE.wcpkg...        (résout et installe les dep: d'abord)
+pkg list [--installed]       (liste le dépôt ou les paquets installés)
+pkg installed
+pkg remove NAME              (refuse si un autre paquet installé en dépend)
+pkg upgrade [NAME...]        (met à jour vers la version la plus haute du dépôt)
+```
+
+`pkg upgrade` sans nom parcourt les paquets installés, choisit pour chacun la
+version X.Y.Z la plus haute parmi les `.wcpkg` du dépôt, met les dépendances à
+jour d'abord puis le paquet, remplace ses anciens fichiers, met à jour
+`installed.db` et appelle `SYS_DISK_SYNC` ; un second appel ne fait rien
+(`pkg: no packages to upgrade`) et un nom inconnu/non installé renvoie 1.
+Paquets de test fournis : `libbase.wcpkg` 1.0.0, `wapp.wcpkg` 1.0.0 (dépend de
+libbase), `libbase-1.1.0.wcpkg` et `wapp-2.0.0.wcpkg` (dépend de libbase).
+Preuve QEMU : scénario `unixpkupgrade`, scripts `rootfs/tmp/pkgupgrade.sh` et
+`pkgupgrade_persist.sh` (upgrade ordonné 1.0.0 -> 1.1.0/2.0.0, fichiers
+`/usr/lib/libbase/hello.sh` et `/usr/bin/wapp` mis à jour, base relue après
+redémarrage sur le même disque, puis `pkg remove`).
+
 ## 6. Tests
 
 Host tests (no QEMU, compiled by `make test-cxx`):

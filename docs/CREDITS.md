@@ -1033,3 +1033,11 @@ chaque ressource téléchargée a son fichier de licence dans `resources/`.
 - Captures `captures/cmd-lot17a.png` a `cmd-lot17f.png` et journaux
   `captures/cmd-lot17*.log` : copies reelles QEMU sur l'ISO WindClone 0.1.751 ;
   captures et journaux des scenarios existants rejoues dans `captures/`.
+
+
+## Lot noyau et base Unix 0.1.764
+
+Aucun code tiers nouveau : shell (`select`, `<<<`), FIFO nommés, `nice`,
+`mkfifo`, `test`, `pkg upgrade`, support `stat` FAT et tests ont été écrits
+pour WindClone (licence MIT du projet). Les composants tiers existants
+(toybox, Limine, etc.) gardent leurs crédits ci-dessus.

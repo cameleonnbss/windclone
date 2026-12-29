@@ -1745,6 +1745,71 @@ politique simple (root et règles déclarées, pas de groupe `%wheel`) ; `pkg`
 gère le dépôt local `.wcpkg` (le gestionnaire winget/apt reste décrit plus
 haut).
 
+## Lot 0.1.764 — shell POSIX, FIFO nommés, coreutils, mémoire réelle, FAT16, pkg upgrade
+
+- **Shell POSIX** (`src/user/sh.c`) : `select NAME [in MOTS...]; do ...; done`
+  (menu numéroté sur stderr, `PS3`, lecture stdin, `break`/`continue`/`return`,
+  EOF), ici-chaînes `<<<` (mot développé comme un mot du shell, newline final,
+  redirection stdin), en plus de `$#`, `$*`, `$@`, `$?`, `$$`, `$!`, `case`,
+  `until`, `$(( ))`, `${var%...}`, `${var#...}` déjà présents et testés.
+- **Tubes nommés FIFO** : nouvel appel `SYS_MKFIFO` (132), type d'entrée
+  `WC_ENTRY_FIFO`, marqueur tmpfs `isfifo`/`fifo_id`, objet pipe nommé dans
+  `src/kernel/ipc/pipes.c` (survit à la fermeture des extrémités, EOF après
+  dernier écrivain, remise à zéro au dernier lecteur, destruction sur
+  `unlink`), applet `/bin/mkfifo [-m MODE]`, `test -p`, type `p` dans `ls -l`.
+  Preuve : `rootfs/tmp/fifotest.sh` (écrivain avant lecteur, lecteur avant
+  écrivain, flux en deux écritures, EOF vide, suppression/recréation).
+- **Coreutils** : `/bin/nice` (`-n N`/`-N`, sans commande affiche `0`, code de
+  retour propagé), `/bin/mkfifo`, `test`/`[` complété (`-p -b -c -u -g -k -t -O
+  -G`, comparaisons `<`/`>`), corrections réelles de `realpath` (double slash),
+  `paste -d:`, `comm -12/-13/-23` (tabulation en trop). Chaque outil demandé
+  est exercé par un test hôte (`tests/host/coreutils_tests.sh` 66/66) et par
+  `rootfs/tmp/coreutilstest.sh` dans QEMU : `paste join comm split nl fold fmt
+  shuf timeout nice nohup stat realpath readlink mktemp seq expr test` (`nl`,
+  `fold`, `fmt`, `shuf` via `/bin/tb`).
+- **Mémoire réelle mesurée** (QEMU `-m 512`, firmware BIOS, ISO 0.1.768) :
+  le journal de boot `pmm: memmap entries=16` montre la carte Limine réelle :
+  type 0 (utilisable) 308 KiB + 72 140 KiB, soit 70,45 MiB ; type 5
+  (bootloader récupérable) ~12,6 MiB ; type 6 (exécutable + modules)
+  69 096 + 53 980 + 315 280 KiB = 438 356 KiB (noyau + `initrd.tar` +
+  `install.img`) ; framebuffer 3 MiB. `pmm: frames=18266 free=18010` puis
+  `perf: memfree total_kb=73064 free_kb=58036` et `/proc/meminfo` :
+  `MemTotal=73064 kB MemFree=55856 kB MemUsed=17208 kB MemAvailable=61592 kB
+  MemFreeLow=51836 kB`. Le chiffre « 72 Mio de RAM utilisable » du lot
+  navigateur est donc réel : il vient de la carte Limine (512 Mio QEMU moins
+  le noyau, l'initrd et l'image d'installation chargés en modules), pas d'une
+  fuite ; `src/kernel/mm/pmm.c` affiche désormais cette carte au boot.
+  Côté fuites : `rootfs/tmp/unixmem.sh` vérifie les compteurs, `mounts`,
+  puis 20 fork/exec, `mmaptest` et 8 écritures/suppressions tmpfs avec
+  `fork_delta=0 kB` et `mmap_churn_delta=0 kB` (tolérance 128 KiB et jusqu'à 4
+  essais pour ignorer le tampon transitoire 2×3 Mio du fond d'écran) ; les correctifs de fuites
+  noyau existants (surface `gfx`, `kfree` sûr, `min_free_frames`) restent en
+  place. Limites : les 12,6 Mio récupérables et les pages de modules ne sont
+  pas remis au PMM après le boot ; le pool tmpfs de 64 Mio est réservé dans le
+  `.bss` du noyau, hors des 70 Mio de PMM.
+- **FAT16 réel sur disque** : en plus des tmpfs, une image FAT16 de 16 Mio
+  (`make_fat16_blank`) est montée `D:/` (FAT16 rw) ; `vfs_stat` sait
+  maintenant répondre pour un chemin FAT (taille, mode, type), `rootfs/tmp/
+  unixfat.sh` écrit `D:/UNIXFAT.TXT` (`unixfat-proof`, 13 octets), le relit,
+  le `stat`, et le scénario `unixfat` vérifie les octets dans l'image hôte.
+  Limites : FAT sans permissions POSIX ni liens ; l'horodatage FAT n'est pas
+  exposé par `stat`.
+- **Gestionnaire de paquets** : `pkg upgrade [NAME...]` scanne les `.wcpkg`
+  du dépôt `/var/lib/pkg/repo`, compare les versions X.Y.Z, met à jour les
+  dépendances d'abord, remplace fichiers et lignes de
+  `/var/lib/pkg/installed.db`, appelle `SYS_DISK_SYNC`, affiche `pkg: upgraded
+  OLD -> NEW` / `pkg: NAME is up to date` / `pkg: no packages to upgrade`.
+  Nouveaux paquets de test `libbase-1.1.0.wcpkg` et `wapp-2.0.0.wcpkg` ;
+  scénario `unixpkupgrade` (`rootfs/tmp/pkgupgrade.sh` + `_persist.sh`)
+  prouve install 1.0.0 -> upgrade 1.1.0/2.0.0 -> no-op -> erreur paquet
+  inconnu -> persistance après redémarrage -> remove.
+- **Scénarios QEMU** (`tools/qemu/qemu-desktop.py`) : nouveaux `unixfifo`
+  (13 contrôles), `unixmem` (9 contrôles), `unixfat` (4 contrôles + image
+  hôte), `unixpkupgrade` (25 contrôles + PERSIST 13) ; régressions
+  `shelltest`, `coreutils`, `unixbasecmd`, `unixbgjobs`, `unixpkgadd`,
+  `unixusers`, `unixcronat`, `texttools`, `pkgtop`, `find` rejouées sur
+  l'ISO finale, journaux et captures dans `captures/*-0.1.768.*`.
+
 ## What remains
 
 - Writable archive overlay: initrd files are read-only; only tmpfs entries can

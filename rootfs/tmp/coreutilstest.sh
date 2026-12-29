@@ -187,6 +187,49 @@ cd /tmp/cud/nh
 nohup echo nhok 2>/dev/null
 check nohup_out "$(cat nohup.out)" "nhok"
 cd /tmp
+
+# 0.1.764: complete coreutils list, each tool exercised for real.
+mkdir -p /tmp/cud/tools
+printf 'a\nb\n' > /tmp/cud/tools/p1
+printf '1\n2\n' > /tmp/cud/tools/p2
+check paste "$(paste -d: /tmp/cud/tools/p1 /tmp/cud/tools/p2 | tr '\n' ',')" "a:1,b:2,"
+printf 'k a\n' > /tmp/cud/tools/j1
+printf 'k b\n' > /tmp/cud/tools/j2
+check join "$(join /tmp/cud/tools/j1 /tmp/cud/tools/j2)" "k a b"
+printf 'a\nb\n' > /tmp/cud/tools/c1
+printf 'b\nc\n' > /tmp/cud/tools/c2
+check comm_12 "$(comm -12 /tmp/cud/tools/c1 /tmp/cud/tools/c2)" "b"
+check comm_13 "$(comm -13 /tmp/cud/tools/c1 /tmp/cud/tools/c2)" "c"
+check comm_23 "$(comm -23 /tmp/cud/tools/c1 /tmp/cud/tools/c2)" "a"
+printf '1\n2\n3\n4\n5\n' > /tmp/cud/tools/sf
+(cd /tmp/cud/tools && split -l 2 sf pre)
+check split_parts "$(ls -1 /tmp/cud/tools | grep '^pre' | tr '\n' ',')" "preaa,preab,preac,"
+check split_content "$(cat /tmp/cud/tools/preab | tr '\n' ',')" "3,4,"
+check nl "$(printf 'a\nb\n' | nl | tr '\t\n' ':|')" "     1:a|     2:b|"
+check fold "$(printf 'abcdefg\n' | fold -w 3 | tr '\n' ',')" "abc,def,g,"
+check fmt "$(printf 'a   b\n' | fmt -w 20 | tr '\n' ',')" "a b,"
+check shuf "$(shuf -e c a b | sort - | tr '\n' ',')" "a,b,c,"
+check timeout_ok "$(timeout 2 echo quick)" "quick"
+check nice_run "$(nice -n 5 echo hi)" "hi"
+check nice_current "$(nice)" "0"
+check nohup_ok "$(nohup echo nh2 2>/dev/null)" "nh2"
+check stat_size "$(stat -c '%s' /tmp/cud/lines)" 8
+ln -s target /tmp/cud/tools/link
+check readlink "$(readlink /tmp/cud/tools/link)" "target"
+check realpath "$(cd /tmp/cud/tools && realpath ./p1)" "/tmp/cud/tools/p1"
+M=$(mktemp /tmp/cud/tools/mt.XXXXXX)
+if [ -f "$M" ]; then r=yes; else r=no; fi
+check mktemp_exists "$r" yes
+check seq "$(seq 2 4 | tr '\n' ',')" "2,3,4,"
+check expr "$(expr '2+3')" "expr: 2+3 = 5"
+test -f /tmp/cud/lines; check test_file "$?" 0
+test -d /tmp/cud; check test_dir "$?" 0
+test abc '<' abd; check test_str_lt "$?" 0
+test 3 -ne 4 -a 2 -le 2; check test_logic "$?" 0
+test '(' 1 -eq 1 ')'; check test_paren "$?" 0
+[ a = a ]; check test_bracket "$?" 0
+rm -rf /tmp/cud/tools
+
 if [ $bad = 0 ]; then
     echo "coretest: ALL OK ($ok checks)"
 else

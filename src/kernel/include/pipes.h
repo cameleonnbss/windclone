@@ -34,6 +34,9 @@ int  pipe_readers(int id);
 int  pipe_writers(int id);
 int  pipe_valid(int id);
 int  pipe_count(int id);           /* bytes currently buffered, 0 if invalid */
+int  pipe_named(int id);           /* 1 for a FIFO-backed pipe object            */
+void pipe_mark_named(int id);      /* turn a freshly allocated pipe into a FIFO  */
+void pipe_reset_named(int id);     /* last reader closed: FIFO waits for a new writer */
 
 /* Non-blocking transfer:
  *   read  -> >0 bytes, 0 = EOF (empty and no writers), -WC_EAGAIN = would block

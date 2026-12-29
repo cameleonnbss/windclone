@@ -15,6 +15,8 @@ struct wc_pipe {
     uint32_t head;
     uint32_t tail;
     uint32_t count;
+    int      named;        /* FIFO: survives close(), destroyed by unlink */
+    int      had_writer;   /* FIFO: a writer has opened at least once     */
     uint8_t  buf[PIPE_BUF_SIZE];
 };
 
@@ -61,8 +63,10 @@ void pipe_ref_read(int id)
 
 void pipe_ref_write(int id)
 {
-    if (pipe_valid(id))
+    if (pipe_valid(id)) {
         pool[id].writers++;
+        pool[id].had_writer = 1;
+    }
 }
 
 void pipe_unref_read(int id)
@@ -92,6 +96,29 @@ int pipe_count(int id)
     return pipe_valid(id) ? (int)pool[id].count : 0;
 }
 
+int pipe_named(int id)
+{
+    return pipe_valid(id) ? pool[id].named : 0;
+}
+
+void pipe_mark_named(int id)
+{
+    if (pipe_valid(id))
+        pool[id].named = 1;
+}
+
+void pipe_reset_named(int id)
+{
+    if (!pipe_valid(id) || !pool[id].named)
+        return;
+    if (pool[id].readers == 0 && pool[id].writers == 0) {
+        pool[id].had_writer = 0;
+        pool[id].head = 0;
+        pool[id].tail = 0;
+        pool[id].count = 0;
+    }
+}
+
 int64_t pipe_try_read(int id, void *dst, uint64_t len)
 {
     if (!pipe_valid(id))
@@ -99,8 +126,11 @@ int64_t pipe_try_read(int id, void *dst, uint64_t len)
     struct wc_pipe *p = &pool[id];
     if (len == 0)
         return 0;
-    if (p->count == 0)
-        return p->writers == 0 ? 0 : WC_EAGAIN;
+    if (p->count == 0) {
+        if (p->writers == 0 && (!p->named || p->had_writer))
+            return 0;              /* EOF: last writer closed (or plain pipe) */
+        return WC_EAGAIN;
+    }
 
     uint64_t n = len < p->count ? len : p->count;
     uint8_t *out = (uint8_t *)dst;
@@ -117,8 +147,8 @@ int64_t pipe_try_write(int id, const void *src, uint64_t len)
     if (!pipe_valid(id))
         return WC_EBADF;
     struct wc_pipe *p = &pool[id];
-    if (p->readers == 0)
-        return WC_EPIPE;
+    if (p->readers == 0 && !p->named)
+        return WC_EPIPE;           /* a FIFO writer may run before its reader */
     if (len == 0)
         return 0;
     if (p->count >= PIPE_BUF_SIZE)

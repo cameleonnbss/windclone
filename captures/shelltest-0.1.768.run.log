@@ -1,0 +1,1 @@
+    ok: shelltest -> sh /tmp/shelltest.sh (ALL OK) + interactive heredocs

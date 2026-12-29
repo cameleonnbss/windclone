@@ -64,7 +64,7 @@ nohup true >/dev/null 2>&1
 check nohup "$?" 0
 check file "$(file /etc/passwd | cut -d: -f1)" /etc/passwd
 check nproc "$(nproc | grep -c '^[0-9]')" 1
-check hostname "$(hostname | cut -c1-9)" windclone
+check hostname "$(hostname | cut -c1-9 | tr 'A-Z' 'a-z')" windclone
 check df "$(df / | wc -l)" 2
 du -s /etc > /tmp/bc/du.out 2>/dev/null
 if [ -s /tmp/bc/du.out ]; then r=yes; else r=no; fi

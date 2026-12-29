@@ -154,6 +154,22 @@ run ifs_empty_field 0 '3' 'IFS=:; x="a::b"; set -- $x; echo $#'
 run ifs_none 0 '1' 'IFS=; x="a b"; set -- $x; echo $#'
 run exec_builtin 0 'replaced' 'exec echo replaced'
 
+# Lot base Unix 0.1.764: select, here-strings and special parameters.
+run special_star_at 0 '3|a b c d|a|b c|d|' 'set -- "a" "b c" "d"; printf "%s|%s|" "$#" "$*"; for x in "$@"; do printf "%s|" "$x"; done'
+run special_star_expand 0 '[a][b][c][d]' 'set -- "a" "b c" "d"; for x in $*; do printf "[%s]" "$x"; done'
+run special_dollar 0 'ok' 'case $$ in ""|0) echo bad;; *) echo ok;; esac'
+run special_bang 0 'ok' '{ sleep 0.05 & p=$!; wait; case "$p" in ""|0) echo bad;; *) echo ok;; esac; } | tail -n 1'
+run herestring_basic 0 'hello world' 'cat <<< "hello world"'
+run herestring_unquoted 0 'hi' 'cat <<< hi'
+run herestring_expand 0 'abc def' 'x=abc; cat <<< "$x def"'
+run herestring_cmd 0 'one two' 'cat <<< "$(echo one) two"'
+run herestring_empty 0 '' 'cat <<< ""'
+run select_choice 0 'pick=b' 'select x in a b; do echo "pick=$x"; break; done <<< 2'
+run select_invalid 0 '[]' 'select x in a b; do echo "[$x]"; break; done <<< 9'
+run select_two 0 'got=one
+got=two' 'printf "1\n2\n" > '"$TMP"'/selin; select x in one two; do echo "got=$x"; if [ "$x" = two ]; then break; fi; done < '"$TMP"'/selin'
+run select_break_status 0 'loop=b' 'select x in a b; do break; done <<< 2; echo "loop=$x"'
+
 # interactive-style stdin: script on stdin
 out=$(printf 'echo stdin-ok\nexit 0\n' | PATH=/usr/bin:/bin "$SH" 2>"$TMP/err")
 st=$?
