@@ -1518,15 +1518,97 @@ int fat_probe(int ata_slot, uint32_t part_lba, uint32_t part_sectors,
     return FAT_OK;
 }
 
+/* TestDisk-like mount integrity check: boot geometry (already validated by
+ * fat_probe), FAT copy consistency, reserved FAT entries, pointer range and
+ * the root directory cluster chain. Repairs harmless metadata copies in place
+ * and reports the remaining error count. */
+static int fat_check_volume(struct fat_vol *v, int *repaired_out)
+{
+    int errors = 0, repaired = 0;
+    uint8_t sec[512];
+    /* 1. All FAT copies must match FAT #1. */
+    for (uint32_t s = 0; s < v->fat_sectors; s++) {
+        if (vol_read(v, v->fat_lba + s, 1, sec) != FAT_OK) { errors++; break; }
+        for (int c = 1; c < v->num_fats; c++) {
+            uint8_t other[512];
+            uint32_t lba = v->fat_lba + (uint32_t)c * v->fat_sectors + s;
+            if (vol_read(v, lba, 1, other) != FAT_OK) { errors++; continue; }
+            if (memcmp(sec, other, 512) != 0) {
+                if (vol_write(v, lba, 1, sec) == FAT_OK) repaired++;
+                else errors++;
+            }
+        }
+    }
+    /* 2. Reserved entries FAT[0] (media) and FAT[1] (end marker). */
+    if (vol_read(v, v->fat_lba, 1, sec) != FAT_OK) return errors + 1;
+    uint32_t e0, e1;
+    if (v->bits == 32) {
+        e0 = rd32(sec) & 0x0FFFFFFFu;
+        e1 = rd32(sec + 4) & 0x0FFFFFFFu;
+        int bad0 = (e0 & 0xFFu) == 0;
+        int bad1 = !fat_is_end(v, e1);
+        if (bad0 || bad1) {
+            if (bad0) wr32(sec, (rd32(sec) & 0xF0000000u) | 0x0FFFFFF8u);
+            if (bad1) wr32(sec + 4, (rd32(sec + 4) & 0xF0000000u) | 0x0FFFFFFFu);
+            if (vol_write(v, v->fat_lba, 1, sec) == FAT_OK) repaired++;
+            else errors++;
+        }
+    } else if (v->bits == 16) {
+        e0 = rd16(sec); e1 = rd16(sec + 2);
+        if (e0 == 0 || !fat_is_end(v, e1)) {
+            wr16(sec, e0 ? (uint16_t)e0 : 0xFFF8u);
+            wr16(sec + 2, e1 ? (uint16_t)e1 : 0xFFFFu);
+            if (vol_write(v, v->fat_lba, 1, sec) == FAT_OK) repaired++;
+            else errors++;
+        }
+    } else {
+        e0 = rd16(sec) & 0xFFFu;
+        e1 = (uint16_t)((sec[2] | ((uint16_t)sec[3] << 8)) >> 4);
+        if (e0 == 0 || !fat_is_end(v, e1)) {
+            uint16_t pair0 = (e0 == 0) ? (uint16_t)(rd16(sec) | 0xFF8u) : rd16(sec);
+            wr16(sec, pair0);
+            uint16_t pair1 = (uint16_t)(((rd16(sec + 2) & 0x000Fu) | (fat_is_end(v, e1) ? e1 : 0xFFFu) << 4));
+            wr16(sec + 2, pair1);
+            if (vol_write(v, v->fat_lba, 1, sec) == FAT_OK) repaired++;
+            else errors++;
+        }
+    }
+    /* 3. Every used cluster must point inside the volume or end/bad. */
+    for (uint32_t c = 2; c <= v->total_clusters + 1; c++) {
+        uint32_t val = 0;
+        if (fat_get(v, c, &val) != FAT_OK) { errors++; break; }
+        if (val == 0 || fat_is_end(v, val) || fat_is_bad(v, val)) continue;
+        if (val < 2 || val > v->total_clusters + 1) errors++;
+    }
+    /* 4. Root directory chain (FAT32): no loop, every link in range. */
+    if (v->bits == 32) {
+        uint32_t c = v->root_cluster, steps = 0;
+        while (c >= 2 && c <= v->total_clusters + 1) {
+            if (++steps > v->total_clusters) { errors++; break; }
+            uint32_t next = 0;
+            if (fat_get(v, c, &next) != FAT_OK) { errors++; break; }
+            if (fat_is_end(v, next) || fat_is_bad(v, next) || next == 0) break;
+            if (next < 2 || next > v->total_clusters + 1) { errors++; break; }
+            c = next;
+        }
+    }
+    if (repaired_out) *repaired_out = repaired;
+    return errors;
+}
+
 int fat_mount(int ata_slot, uint32_t part_lba, uint32_t part_sectors)
 {
     if (nvols >= FAT_MAX_VOLUMES) return FAT_ENOSPC;
     struct fat_vol probe;
     int r = fat_probe(ata_slot, part_lba, part_sectors, &probe);
     if (r != FAT_OK) return r;
+    int repaired = 0;
+    int errors = fat_check_volume(&probe, &repaired);
     int idx = nvols;
     vols[idx] = probe;
     vols[idx].used = 1;
+    vols[idx].check_errors = errors;
+    vols[idx].check_repaired = repaired;
     vols[idx].fat_cache_valid = 0;
 
     /* Count free clusters from the FAT itself: exact, and never trusts a
@@ -1562,6 +1644,17 @@ int fat_mount(int ata_slot, uint32_t part_lba, uint32_t part_sectors)
     nb[ni] = '\0';
     serial_write(nb);
     serial_write("\n");
+    serial_write("fsck: ");
+    serial_write(vols[idx].type);
+    serial_write(" label=");
+    serial_write(vols[idx].label);
+    serial_write(" errors=");
+    serial_write_dec((uint64_t)errors);
+    serial_write(" repaired=");
+    serial_write_dec((uint64_t)repaired);
+    serial_write(" (boot, FAT copies, reserved entries, chains, root)\n");
+    if (repaired > 0)
+        ata_dev_flush(vols[idx].ata_slot);
     return idx;
 }
 

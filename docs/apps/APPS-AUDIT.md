@@ -1047,3 +1047,37 @@ partagent le titre réel de la fenêtre focalisée ; les échéances To Do sont 
 dates calendaires sans heure ; la validation météo rejette une réponse
 incohérente mais le scénario ne couvre que la réponse valide et le cache hors
 ligne.
+
+## 0.1.751 — Mise à jour robuste (rollback) et stockage FAT32 D: (suite)
+
+- **Rollback Windows Update** : `update_boot()` sauvegarde chaque fichier
+  remplacé avant écriture (`backup /<chemin> bytes=N|new`), restaure les
+  fichiers et `etc/version` en ordre inverse si l'archive est invalide/tronquée
+  ou si une écriture échoue, et refuse une version candidate plus ancienne ou
+  égale (`update: rollback reason=version-not-newer`). Un SHA-256 faux est
+  refusé avant écriture et journalisé `update: rollback
+  reason=sha256-mismatch installed=<v>` ; `/var/log/update.log` contient
+  `update rollback reason=...` et `rollback complete installed=<v>`, et la
+  version d'exécution reste celle en place (`version: runtime <v>`).
+- **FAT32 D: réel** : le contrôle de montage `fat_check_volume()` vérifie le
+  secteur de démarrage, compare et répare les copies FAT, les entrées
+  réservées, les pointeurs de chaînes et la chaîne racine (style TestDisk) ;
+  messages `fsck: FAT32 label=... errors=N repaired=N (...)` et `mount: D:
+  FAT32 mounted read-write label="..." check=ok errors=0`. Sans volume FAT :
+  `mount: D: missing - no FAT32 volume attached; insert a FAT32 disk`.
+  Journal lisible `/var/log/mount.log` (anglais) en plus du journal noyau.
+- **Journal système anglais** : messages internes de mise à jour
+  (`update: ...`, `rollback ...`) et de montage (`mount: ...`, `fsck: ...`)
+  en anglais quand `lang=en` ; `/var/log/update.log` et `/var/log/mount.log`
+  restent lisibles par l'utilisateur dans l'Explorateur.
+- **Scénario QEMU `lang-en`** : second disque FAT32 64 Mio (label WIN32, noms
+  longs LFN, construit en Python), écriture/relecture de
+  `D:/LongUpdateStorage.txt` avant/après redémarrage ; mise à jour réelle
+  0.1.751 -> 0.1.752 ; puis paquet 0.1.753 préparé et payload altéré dans
+  l'image brute entre deux démarrages -> troisième démarrage avec rollback
+  SHA-256, version 0.1.752 conservée, captures `lang-en-maj-rollback.png`,
+  `lang-en-journal-rollback-liste.png`, `lang-en-journal-rollback.png` et
+  `lang-en-explorateur-disque-d.png` regardées.
+- **Limites** : `C:` reste le stockage persistant plat (pas de NTFS) ; le
+  contrôle FAT ne répare pas tous les répertoires ; le rollback utilise une
+  sauvegarde en mémoire avant écriture.

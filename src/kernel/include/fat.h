@@ -57,6 +57,8 @@ struct fat_vol {
     char     label[12];
     char     type[9];
     char     letter;
+    int      check_errors;       /* mount integrity check result */
+    int      check_repaired;     /* harmless metadata copies repaired */
     /* one-sector FAT read cache (write-through) */
     uint8_t  fat_cache[512];
     uint32_t fat_cache_lba;

@@ -24,6 +24,34 @@ static int has_data_partition = 0;   /* MBR type 0x99 partition found */
 static int disk_corrupt = 0;
 static int disk_recovery = 0;      /* recovery console boot: do not auto-save */
 static char disk_msg[128];
+static char mount_log[2048];
+static int mount_log_n;
+
+static void mput(const char *s)
+{
+    while (s && *s && mount_log_n < (int)sizeof mount_log - 2)
+        mount_log[mount_log_n++] = *s++;
+}
+
+static void mput_num(uint64_t v)
+{
+    char t[24]; int n = 0;
+    if (v == 0) t[n++] = '0';
+    while (v > 0 && n < 23) { t[n++] = (char)('0' + v % 10); v /= 10; }
+    while (n > 0 && mount_log_n < (int)sizeof mount_log - 2)
+        mount_log[mount_log_n++] = t[--n];
+}
+
+static void mount_log_flush(void)
+{
+    if (mount_log_n == 0) return;
+    int idx = tmpfs_lookup("var/log/mount.log");
+    if (idx < 0) idx = tmpfs_create("var/log/mount.log");
+    if (idx < 0) return;
+    tmpfs_set_owner(idx, "");
+    tmpfs_truncate(idx);
+    tmpfs_write(idx, 0, mount_log, (uint64_t)mount_log_n);
+}
 
 struct vol_slot {
     int kind;       /* 0 = C: store, 1 = FAT */
@@ -204,6 +232,52 @@ void disk_init(void)
     }
 
     assign_letters();
+
+    /* Mount report: every writable FAT volume has a letter (D:, E:, ...) and
+     * a clear boot message when no FAT disk is attached for D:. */
+    mount_log_n = 0;
+    mput("[boot] mount: C: WindClone store ");
+    mput(data_slot >= 0 ? "mounted read-write\n" : "RAM only (persistence disabled)\n");
+    {
+        int nf_mount = fat_volume_count();
+        if (nf_mount == 0) {
+            const char *miss = "mount: D: missing - no FAT32 volume attached; insert a FAT32 disk\n";
+            serial_write(miss);
+            mput(miss);
+        }
+        for (int i = 0; i < nf_mount; i++) {
+            struct fat_vol *v = fat_volume_at(i);
+            if (!v) continue;
+            char letter[3] = { v->letter ? v->letter : '?', ':', 0 };
+            serial_write("mount: ");
+            serial_write(letter);
+            serial_write(" ");
+            serial_write(v->type);
+            serial_write(" mounted read-write label=\"");
+            serial_write(v->label);
+            serial_write("\" check=");
+            serial_write(v->check_errors == 0 ? "ok" : "errors");
+            serial_write(" errors=");
+            print_u64((uint64_t)v->check_errors);
+            serial_write(" repaired=");
+            print_u64((uint64_t)v->check_repaired);
+            serial_write("\n");
+            mput("mount: ");
+            mput(letter);
+            mput(" ");
+            mput(v->type);
+            mput(" mounted read-write label=\"");
+            mput(v->label);
+            mput("\" check=");
+            mput(v->check_errors == 0 ? "ok" : "errors");
+            mput(" errors=");
+            mput_num((uint64_t)v->check_errors);
+            mput(" repaired=");
+            mput_num((uint64_t)v->check_repaired);
+            mput(" (boot, FAT copies, reserved entries, chains, root)\n");
+        }
+    }
+    mount_log_flush();
 
     /* Log every volume with its letter, label, type and exact byte size. */
     int nf = fat_volume_count();
