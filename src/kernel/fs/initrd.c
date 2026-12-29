@@ -72,6 +72,37 @@ static unsigned file_count;
 static const char *module_path = "(none)";
 static uint64_t module_bytes;
 
+/* Small open-addressed index over the archive names: boot code (VFS checks,
+ * module load, settings, desktop scan) looks up the same 400 paths many
+ * times, and a linear strcmp walk of the whole tar cost a measurable slice of
+ * the vfs milestone. Buckets hold index+1, 0 = empty. */
+#define INITRD_HASH_SIZE 1024
+static uint16_t initrd_hash[INITRD_HASH_SIZE];
+
+static uint32_t path_hash(const char *s)
+{
+    uint32_t h = 2166136261u;
+    while (*s) {
+        h ^= (uint8_t)*s++;
+        h *= 16777619u;
+    }
+    return h;
+}
+
+static void initrd_index_build(void)
+{
+    for (unsigned i = 0; i < INITRD_HASH_SIZE; i++)
+        initrd_hash[i] = 0;
+    if (files == NULL)
+        return;
+    for (unsigned i = 0; i < file_count; i++) {
+        uint32_t h = path_hash(files[i].name) & (INITRD_HASH_SIZE - 1);
+        while (initrd_hash[h] != 0)
+            h = (h + 1) & (INITRD_HASH_SIZE - 1);
+        initrd_hash[h] = (uint16_t)(i + 1);
+    }
+}
+
 /* Fixed-width ASCII field -> integer. Returns -1 if the field holds no
  * octal digit at all (which is how we detect garbage, not empty files:
  * a real size field is at least "00000000000"). */
@@ -146,6 +177,8 @@ int initrd_init(void)
     module_bytes = 0;
     module_path = "(none)";
     files = NULL;
+    for (unsigned i = 0; i < INITRD_HASH_SIZE; i++)
+        initrd_hash[i] = 0;
 
     if (module_request.response == NULL ||
         module_request.response->module_count == 0)
@@ -229,6 +262,7 @@ int initrd_init(void)
     if (file_count == 0)
         return -1;
 
+    initrd_index_build();
     return 0;
 }
 
@@ -250,6 +284,20 @@ const struct initrd_file *initrd_find(const char *path)
         return NULL;
     if (path[0] == '/')
         path++;
+
+    if (file_count > 0) {
+        uint32_t h = path_hash(path) & (INITRD_HASH_SIZE - 1);
+        for (unsigned probe = 0; probe < INITRD_HASH_SIZE; probe++) {
+            uint16_t slot = initrd_hash[h];
+            if (slot == 0)
+                return NULL;
+            unsigned i = (unsigned)slot - 1;
+            if (strcmp(files[i].name, path) == 0)
+                return &files[i];
+            h = (h + 1) & (INITRD_HASH_SIZE - 1);
+        }
+        return NULL;
+    }
 
     for (unsigned i = 0; i < file_count; i++)
         if (strcmp(files[i].name, path) == 0)

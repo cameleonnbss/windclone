@@ -28,27 +28,65 @@ void serial_init(void)
         ;
 }
 
-void serial_putc(char c)
+/* The 16550 has a 16-byte transmit FIFO (FCR 0xC7 enables it in serial_init).
+ * Waiting for THRE before every byte made the boot log (396 initrd lines and
+ * the boot selftests) cost tens of milliseconds of port I/O under QEMU. Wait
+ * once per FIFO-sized chunk and push up to 16 bytes back to back. */
+#define SERIAL_FIFO 16
+
+static void serial_wait_ready(void)
 {
     while ((inb(LSR) & LSR_READY) == 0)
         ;
+}
+
+void serial_putc(char c)
+{
+    serial_wait_ready();
     outb(DATA, (uint8_t)c);
-    if (c == '\n')
-        serial_putc('\r');
+    if (c == '\n') {
+        serial_wait_ready();
+        outb(DATA, (uint8_t)'\r');
+    }
+}
+
+/* Emit a chunk with at most SERIAL_FIFO bytes in the FIFO at any time. A
+ * newline expands to CR+LF, so both bytes count against the limit. */
+static void serial_write_block(const char *s, size_t n)
+{
+    size_t i = 0;
+    while (i < n) {
+        serial_wait_ready();
+        int used = 0;
+        while (used < SERIAL_FIFO && i < n) {
+            char c = s[i++];
+            outb(DATA, (uint8_t)c);
+            used++;
+            if (c == '\n') {
+                if (used >= SERIAL_FIFO) {
+                    serial_wait_ready();
+                    used = 0;
+                }
+                outb(DATA, (uint8_t)'\r');
+                used++;
+            }
+        }
+    }
 }
 
 void serial_write(const char *s)
 {
-    while (*s != '\0')
-        serial_putc(*s++);
+    size_t n = 0;
+    while (s[n] != '\0')
+        n++;
+    serial_write_block(s, n);
 }
 
 /* Byte-counted write: initrd files are *not* NUL-terminated (they are
  * slices of a tar archive), so they need the length, not a terminator. */
 void serial_write_len(const char *s, size_t n)
 {
-    for (size_t i = 0; i < n; i++)
-        serial_putc(s[i]);
+    serial_write_block(s, n);
 }
 
 void serial_write_dec(uint64_t value)

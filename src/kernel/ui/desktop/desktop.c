@@ -44,6 +44,7 @@ int  wc_clip_len = 0;
 #include "sha256.h"
 #include "disk.h"
 #include "kmalloc.h"
+#include "perf.h"
 #include "sysinfo.h"
 
 extern char term_title_buf[96];
@@ -14180,6 +14181,7 @@ static void layout(void)
     desktop_recent_add(WIN_EXPLORER, "Telechargements");
 
     wall_paint(W, H);
+    perf_mark("wallpaper");
 
     laid_out = 1;
 }
@@ -17325,6 +17327,7 @@ void desktop_frame(void)
      * for a full repaint, and it recomputes the scene *over* wherever the cursor
      * used to be, so no trail survives. */
     draw_wallpaper(W, H, phase);
+    { static int m; if (!m) { m = 1; perf_mark("wallblit"); } }
     for (int i = 0; i < (int)(sizeof icons / sizeof icons[0]); i++) {
         if (icon_removed[i])
             continue;
@@ -17477,11 +17480,13 @@ void desktop_frame(void)
         draw_window(&shown, focus >= 0 && &wins[focus] == w);
     }
 
+    { static int m; if (!m) { m = 1; perf_mark("winpaint"); } }
     if (!fullscreen_program_active() && !fullscreen_photo_active() &&
         !fullscreen_wincraft_active() && !fullscreen_game_active()) {
         sticky_draw(mx, my, W, H);
         draw_taskbar(W, H);
     }
+    { static int m; if (!m) { m = 1; perf_mark("taskbar"); } }
     draw_widgets(W, H);
     if (tb_thumb_open && tb_thumb_id >= 0 && tb_thumb_id < WIN_TOTAL) {
         int cx, cy;
@@ -18007,6 +18012,13 @@ void desktop_frame(void)
      * that wanted more rects than fit pushes the whole union box instead (the
      * recompose already covered it, and bb outside the box is last frame's
      * unchanged content, so one big rect is correct - just blits more). */
+    {
+        static int compose_marked;
+        if (!compose_marked) {
+            compose_marked = 1;
+            perf_mark("compose");
+        }
+    }
     uint64_t area;
     int n;
     if (full) {
