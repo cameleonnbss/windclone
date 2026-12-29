@@ -54,8 +54,10 @@ Base files in `/etc`: `passwd`, `group`, `hosts`, `fstab`, `os-release`,
 `/etc/os-release` names the system `WindClone Unix` with `ID=windclone` and
 `ID_LIKE=linux`.
 
-Writable files live in tmpfs (up to 64 files, 512 KiB per file, modes
-enforced). Archive files are read-only; `cp` copies them into writable storage.
+Writable files live in tmpfs (up to 256 files since 0.1.721, 512 KiB per
+file, modes enforced). File bytes come from a shared 32 MiB pool of 4 KiB
+blocks, so a small file costs one block and the 256-file limit costs no
+extra RAM (64 inline slots before 0.1.721). Archive files are read-only; `cp` copies them into writable storage.
 Each entry carries `uid` and `gid` (default `0:0`); `chown` and `chmod` change
 them, `stat` shows them, and each process has a `umask` (default `0022`) applied
 when it creates files (`0666 & ~umask`) and directories. Symbolic links
@@ -658,7 +660,7 @@ New Unix tools added by the Unix base:
     chemin, lignes vides ignorees, jusqu'a 128 chemins et 8 fichiers) : a la
     creation, ajoute les chemins listes (recursif pour un repertoire) ; avec
     `-t`/`-x`, filtre les entrees au nom liste ou sous un repertoire liste.
-  Depuis 0.1.720, les archives et les outils de metadonnees vont plus loin :
+  Depuis 0.1.721, les archives et les outils de metadonnees vont plus loin :
   - `--transform EXPR` (repete jusqu'a 16 fois, applique dans l'ordre) :
     expression sed simple `s/ancien/nouveau/flags` avec un delimiteur
     quelconque, motif d'expression reguliere de base (comme `sed`), `&` et
@@ -1095,7 +1097,8 @@ New Unix tools added by the Unix base:
   renvoie `struct wc_statfs` (`bsize`, `blocks`, `bfree`, `bavail`, `files`,
   `ffree`, `namelen`, `fstype`) calculé sur les compteurs vivants du noyau :
   - `tmpfs` (`/` et toute autre entrée sans archive ni FAT) : capacité
-    `TMPFS_MAX_FILES × TMPFS_FILE_MAX` (64 × 512 Kio = 32 Mio), occupé = somme
+    le quota du montage (32 Mio par defaut, 256 fichiers depuis 0.1.721 ;
+    donnees dans un pool partage de blocs de 4 Kio), occupé = somme
     des tailles des fichiers vivants (`tmpfs_stats()`), libre = capacité −
     occupé, `files` = 64, `ffree` = 64 − entrées vivantes ;
   - `initrd` (chemin présent uniquement dans l'archive) : `blocks` = taille du
@@ -1578,7 +1581,8 @@ main 0.1.702) ajoute :
   réelles `captures/unix-*-0.1.703.png`.
 
 Limites : la granularité de cron et at est la minute ; les files tmpfs
-restent limitées à 64 fichiers et 512 Kio par fichier ; `sudo` applique une
+restent limitées à 256 fichiers et 512 Kio par fichier depuis 0.1.721 (pool
+partagé de 32 Mio en blocs de 4 Kio) ; `sudo` applique une
 politique simple (root et règles déclarées, pas de groupe `%wheel`) ; `pkg`
 gère le dépôt local `.wcpkg` (le gestionnaire winget/apt reste décrit plus
 haut).

@@ -12,7 +12,7 @@
 #define DISK_VERSION 1
 #define IDX_SIZE     128
 #define NAME_SIZE    64
-#define MAX_PERSIST_FILES 160
+#define MAX_PERSIST_FILES 256
 
 static int disk_ok = 0;
 static int data_slot = -1;
@@ -456,7 +456,9 @@ void disk_save(void)
 
     static uint8_t idxbuf[MAX_PERSIST_FILES * IDX_SIZE];
     memset(idxbuf, 0, sizeof idxbuf);
-    static uint8_t databuf[TMPFS_MAX_FILES * TMPFS_FILE_MAX];
+    /* Disk data buffer bounded by the tmpfs data pool (32 MiB), not by
+     * slots x max-file: 256 files x 512 KiB would be 128 MiB of .bss. */
+    static uint8_t databuf[TMPFS_POOL_BLOCKS * TMPFS_BLOCK];
     uint64_t data_used = 0;
 
     uint32_t i_file = 0;
@@ -502,9 +504,11 @@ void disk_save(void)
                            (tmpfs_system(i) ? 4 : 0) | (tmpfs_archive(i) ? 8 : 0));
 
         if (!isdir && sz > 0) {
-            uint8_t *d = tmpfs_data(i);
-            if (d && data_used + sz <= sizeof(databuf))
-                memcpy(databuf + data_used, d, sz);
+            if (data_used + sz <= sizeof(databuf)) {
+                int64_t got = tmpfs_read(i, 0, databuf + data_used, sz);
+                if (got < 0)
+                    memset(databuf + data_used, 0, (size_t)sz);
+            }
             data_used += (sz + 511) & ~511ULL;
         }
         serial_write("disk_save: file /");
@@ -635,7 +639,7 @@ static void volume_make(int i, struct wc_volume_info *out)
             const char *nm = tmpfs_name(k);
             if (nm) used += tmpfs_size(k);
         }
-        uint64_t total = (uint64_t)TMPFS_MAX_FILES * TMPFS_FILE_MAX;
+        uint64_t total = TMPFS_POOL_BYTES;
         out->letter = 'C';
         copy_str(out->label, (int)sizeof out->label, "WindClone");
         copy_str(out->fstype, (int)sizeof out->fstype, "WindClone");

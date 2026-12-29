@@ -371,11 +371,9 @@ static void tm_users_load(void)
     if (!cur || !cur[0]) cur = "user";
     int idx = tmpfs_lookup("etc/accounts");
     if (idx >= 0) {
-        const char *d = (const char *)tmpfs_data(idx);
         uint64_t sz = tmpfs_size(idx);
         char buf[2048];
-        if (d && sz > 0 && sz < sizeof buf) {
-            memcpy(buf, d, (size_t)sz);
+        if (sz > 0 && sz < sizeof buf && tmpfs_read(idx, 0, buf, sz) == (int64_t)sz) {
             buf[sz] = '\0';
             char *p = buf;
             while (*p && tm_users_n < TM_USERS_MAX) {

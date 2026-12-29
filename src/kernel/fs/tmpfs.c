@@ -32,7 +32,10 @@ struct tfile {
     uint32_t gid;
     uint16_t store;      /* store id: one namespace per mount point */
     uint16_t pad_store;
-    uint8_t  data[TMPFS_FILE_MAX];
+    /* Data blocks (4 KiB each) from the shared pool, in file order. Each
+     * file can hold at most TMPFS_BLOCKS_PER_FILE of them, and consumes
+     * only as many blocks as its current size needs. 0xFFFF = hole. */
+    uint16_t blocks[TMPFS_BLOCKS_PER_FILE];
 };
 
 struct tstore {
@@ -48,24 +51,97 @@ struct tstore {
 static struct tstore stores[TMPFS_STORES_MAX];
 static int store_of_name(const char *name);
 
-/* One pool, in .bss. The size is the whole design decision: 8 x 4 KiB is what a
- * text editor's open documents and a couple of scratch files need, and it buys
- * that without a byte of runtime allocation on a syscall path. */
+/* Metadata pool in .bss: 256 entries (was 64) with no inline data. */
 static struct tfile pool[TMPFS_MAX_FILES];
-/* Full fetched pages live in their own buffer; regular files keep the
- * per-slot 512 KiB array, so the kernel bss stays bounded. */
+/* File bytes live in one shared pool of 4 KiB blocks: a small file costs one
+ * block, a 512 KiB file costs 128, and a file larger than its blocks never
+ * allocates them. The pool is the same 32 MiB the 64 inline slots used to
+ * take, so raising the file limit costs no extra RAM. */
+static uint8_t data_pool[TMPFS_POOL_BLOCKS][TMPFS_BLOCK];
+static uint8_t block_used[TMPFS_POOL_BLOCKS / 8];
+static unsigned block_hint;
+/* Full fetched pages live in their own buffer so a page larger than the
+ * per-file cap still fits. */
 static uint8_t net_big[TMPFS_NET_MAX];
 static int is_net_file(const struct tfile *f)
 {
     return f && strcmp(f->name, "net/fetched") == 0;
 }
-static uint8_t *file_data(struct tfile *f)
-{
-    return is_net_file(f) ? net_big : f->data;
-}
 static uint64_t file_cap(const struct tfile *f)
 {
     return is_net_file(f) ? TMPFS_NET_MAX : TMPFS_FILE_MAX;
+}
+static uint16_t block_alloc(void)
+{
+    for (unsigned pass = 0; pass < 2; pass++) {
+        unsigned start = pass == 0 ? block_hint : 0;
+        unsigned end = pass == 0 ? TMPFS_POOL_BLOCKS : block_hint;
+        for (unsigned k = start; k < end; k++) {
+            if (block_used[k >> 3] & (1u << (k & 7)))
+                continue;
+            block_used[k >> 3] |= (uint8_t)(1u << (k & 7));
+            block_hint = k + 1 < TMPFS_POOL_BLOCKS ? k + 1 : 0;
+            memset(data_pool[k], 0, TMPFS_BLOCK);
+            return (uint16_t)k;
+        }
+    }
+    return 0xFFFFu;
+}
+static void block_free(uint16_t k)
+{
+    if (k >= TMPFS_POOL_BLOCKS)
+        return;
+    block_used[k >> 3] &= (uint8_t)~(1u << (k & 7));
+    if (k < block_hint)
+        block_hint = k;
+}
+static void file_clear_blocks(struct tfile *f)
+{
+    if (is_net_file(f))
+        return;
+    for (unsigned bi = 0; bi < TMPFS_BLOCKS_PER_FILE; bi++) {
+        if (f->blocks[bi] != 0xFFFFu)
+            block_free(f->blocks[bi]);
+        f->blocks[bi] = 0xFFFFu;
+    }
+}
+static uint16_t file_block(struct tfile *f, unsigned bi, int create)
+{
+    if (is_net_file(f) || bi >= TMPFS_BLOCKS_PER_FILE)
+        return 0xFFFFu;
+    if (f->blocks[bi] != 0xFFFFu)
+        return f->blocks[bi];
+    if (!create)
+        return 0xFFFFu;
+    uint16_t b = block_alloc();
+    if (b != 0xFFFFu)
+        f->blocks[bi] = b;
+    return b;
+}
+/* Zero [from,to) inside a regular file, allocating blocks as needed.
+ * Returns 1 on success, 0 when the block pool is full. */
+static int file_zero_range(struct tfile *f, uint64_t from, uint64_t to)
+{
+    if (is_net_file(f)) {
+        if (to > TMPFS_NET_MAX)
+            to = TMPFS_NET_MAX;
+        if (from < to)
+            memset(net_big + from, 0, (size_t)(to - from));
+        return 1;
+    }
+    while (from < to) {
+        unsigned bi = (unsigned)(from / TMPFS_BLOCK);
+        unsigned bo = (unsigned)(from % TMPFS_BLOCK);
+        uint64_t chunk = TMPFS_BLOCK - bo;
+        if (chunk > to - from)
+            chunk = to - from;
+        uint16_t b = file_block(f, bi, 1);
+        if (b == 0xFFFFu)
+            return 0;
+        memset(data_pool[b] + bo, 0, (size_t)chunk);
+        from += chunk;
+    }
+    return 1;
 }
 static unsigned live;
 static char current_user[32] = "";
@@ -89,6 +165,11 @@ static void store_reset(int sid)
 void tmpfs_init(void)
 {
     memset(pool, 0, sizeof pool);
+    for (int i = 0; i < TMPFS_MAX_FILES; i++)
+        for (unsigned bi = 0; bi < TMPFS_BLOCKS_PER_FILE; bi++)
+            pool[i].blocks[bi] = 0xFFFFu;
+    memset(block_used, 0, sizeof block_used);
+    block_hint = 0;
     memset(stores, 0, sizeof stores);
     live = 0;
     current_user[0] = '\0';
@@ -122,6 +203,7 @@ static void store_purge(int sid)
     for (int i = 0; i < TMPFS_MAX_FILES; i++) {
         if (!pool[i].used || pool[i].store != (uint16_t)sid)
             continue;
+        file_clear_blocks(&pool[i]);
         pool[i].used = 0;
         pool[i].isdir = 0;
         pool[i].name[0] = '\0';
@@ -286,6 +368,8 @@ int tmpfs_create(const char *name)
          * file — see tmpfs_gen(). */
         pool[i].gen++;
         pool[i].isdir = 0;
+        for (unsigned bi = 0; bi < TMPFS_BLOCKS_PER_FILE; bi++)
+            pool[i].blocks[bi] = 0xFFFFu;
         size_t l = strlen(name);
         if (l >= TMPFS_NAME_MAX)          /* refused in norm(); belt and braces */
             l = TMPFS_NAME_MAX - 1;
@@ -363,6 +447,7 @@ int tmpfs_remove(const char *name)
                 stores[sid].used_bytes -= pool[idx].size;
         }
     }
+    file_clear_blocks(&pool[idx]);
     pool[idx].used = 0;
     pool[idx].isdir = 0;
     pool[idx].name[0] = '\0';
@@ -507,10 +592,42 @@ const char *tmpfs_name(int idx)
     return f ? f->name : NULL;
 }
 
-uint8_t *tmpfs_data(int idx)
+int64_t tmpfs_read(int idx, uint64_t off, void *buf, uint64_t len)
 {
     struct tfile *f = slot(idx);
-    return f ? file_data(f) : NULL;
+    if (f == NULL)
+        return WC_ENOENT;
+    if (f->isdir)
+        return WC_EISDIR;
+    if (buf == NULL)
+        return WC_EFAULT;
+    if (off >= f->size)
+        return 0;
+    uint64_t n = f->size - off;
+    if (len < n)
+        n = len;
+    if (is_net_file(f)) {
+        if (n > 0)
+            memcpy(buf, net_big + off, (size_t)n);
+        return (int64_t)n;
+    }
+    uint8_t *out = (uint8_t *)buf;
+    uint64_t done = 0;
+    while (done < n) {
+        uint64_t pos = off + done;
+        unsigned bi = (unsigned)(pos / TMPFS_BLOCK);
+        unsigned bo = (unsigned)(pos % TMPFS_BLOCK);
+        uint64_t chunk = TMPFS_BLOCK - bo;
+        if (chunk > n - done)
+            chunk = n - done;
+        uint16_t b = file_block(f, bi, 0);
+        if (b == 0xFFFFu)
+            memset(out + done, 0, (size_t)chunk);
+        else
+            memcpy(out + done, data_pool[b] + bo, (size_t)chunk);
+        done += chunk;
+    }
+    return (int64_t)n;
 }
 
 uint64_t tmpfs_size(int idx)
@@ -539,6 +656,7 @@ void tmpfs_truncate(int idx)
     if (!f->isdir && f->store < TMPFS_STORES_MAX &&
         stores[f->store].used_bytes >= f->size)
         stores[f->store].used_bytes -= f->size;
+    file_clear_blocks(f);
     f->size = 0;
 }
 
@@ -561,11 +679,47 @@ static int64_t resize_common(int idx, uint64_t len, int check_mode)
     uint64_t base_used = st->used_bytes >= f->size ? st->used_bytes - f->size : 0;
     if (len > st->quota_bytes || base_used + len > st->quota_bytes)
         return WC_ENOSPC;
-    uint8_t *base = file_data(f);
-    if (len > f->size)
-        memset(base + f->size, 0, (size_t)(len - f->size));
-    else if (len < f->size)
-        memset(base + len, 0, (size_t)(f->size - len));
+    uint64_t old_size = f->size;
+    if (is_net_file(f)) {
+        /* The network buffer is contiguous and not block-backed. */
+        if (len > old_size)
+            memset(net_big + old_size, 0, (size_t)(len - old_size));
+        else if (len < old_size)
+            memset(net_big + len, 0, (size_t)(old_size - len));
+        st->used_bytes = base_used + len;
+        f->size = len;
+        f->mtime = rtc_unix_now();
+        f->atime = f->mtime;
+        return 0;
+    }
+    if (len > old_size) {
+        /* Allocate every block the new size needs first, so a full pool
+         * leaves the file at its old size instead of half-grown. */
+        unsigned old_blocks = (unsigned)((old_size + TMPFS_BLOCK - 1) / TMPFS_BLOCK);
+        unsigned new_blocks = (unsigned)((len + TMPFS_BLOCK - 1) / TMPFS_BLOCK);
+        for (unsigned bi = old_blocks; bi < new_blocks; bi++) {
+            if (file_block(f, bi, 1) == 0xFFFFu) {
+                for (unsigned j = old_blocks; j < bi; j++) {
+                    if (f->blocks[j] != 0xFFFFu) {
+                        block_free(f->blocks[j]);
+                        f->blocks[j] = 0xFFFFu;
+                    }
+                }
+                return WC_ENOSPC;
+            }
+        }
+        if (!file_zero_range(f, old_size, len))
+            return WC_ENOSPC;
+    } else if (len < old_size) {
+        (void)file_zero_range(f, len, old_size);
+        unsigned keep = (unsigned)((len + TMPFS_BLOCK - 1) / TMPFS_BLOCK);
+        for (unsigned bi = keep; bi < TMPFS_BLOCKS_PER_FILE; bi++) {
+            if (f->blocks[bi] != 0xFFFFu) {
+                block_free(f->blocks[bi]);
+                f->blocks[bi] = 0xFFFFu;
+            }
+        }
+    }
     st->used_bytes = base_used + len;
     f->size = len;
     f->mtime = rtc_unix_now();
@@ -748,12 +902,13 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
         return WC_EFAULT;
     if (len == 0)
         return 0;
+    if (f->isdir)
+        return WC_EISDIR;
 
     /* Clip to capacity, then compute again from the clipped length: writing 9
      * KiB into a 4 KiB file stores 4 KiB and says so, instead of failing the
      * whole call and leaving the program guessing how much landed. */
     uint64_t cap = file_cap(f);
-    uint8_t *base = file_data(f);
     if (off >= cap)
         return 0;
     uint64_t room = cap - off;
@@ -770,22 +925,51 @@ int64_t tmpfs_write(int idx, uint64_t off, const void *buf, uint64_t len)
     uint64_t n = room;
 
     uint64_t old_size = f->size;
-    if (off > f->size)                      /* the gap a seek-over-EOF leaves */
-        memset(base + f->size, 0, (size_t)(off - f->size));
+    if (is_net_file(f)) {
+        if (off > f->size)
+            memset(net_big + f->size, 0, (size_t)(off - f->size));
+        memcpy(net_big + off, buf, (size_t)n);
+        uint64_t end = off + n;
+        if (end > f->size)
+            f->size = end;
+        if (st->used_bytes >= old_size)
+            st->used_bytes = st->used_bytes - old_size + f->size;
+        if (n > 0)
+            f->mtime = rtc_unix_now();
+        f->atime = f->mtime;
+        return (int64_t)n;
+    }
 
-    memcpy(base + off, buf, (size_t)n);
-
-    uint64_t end = off + n;
+    /* A write past end-of-file leaves a zero-filled gap (POSIX). */
+    if (off > f->size) {
+        if (!file_zero_range(f, f->size, off))
+            return WC_ENOSPC;
+        f->size = off;
+    }
+    uint64_t written = 0;
+    const uint8_t *in = (const uint8_t *)buf;
+    while (written < n) {
+        uint64_t pos = off + written;
+        unsigned bi = (unsigned)(pos / TMPFS_BLOCK);
+        unsigned bo = (unsigned)(pos % TMPFS_BLOCK);
+        uint64_t chunk = TMPFS_BLOCK - bo;
+        if (chunk > n - written)
+            chunk = n - written;
+        uint16_t b = file_block(f, bi, 1);
+        if (b == 0xFFFFu)
+            break;                          /* block pool full: short write */
+        memcpy(data_pool[b] + bo, in + written, (size_t)chunk);
+        written += chunk;
+    }
+    uint64_t end = off + written;
     if (end > f->size)
         f->size = end;
     if (st->used_bytes >= old_size)
         st->used_bytes = st->used_bytes - old_size + f->size;
-    if (n > 0)
+    if (written > 0)
         f->mtime = rtc_unix_now();
     f->atime = f->mtime;
-    if (n < len)
-        return (int64_t)n;                  /* short write at the mount quota */
-    return (int64_t)n;
+    return (int64_t)written;
 }
 
 int64_t tmpfs_dirent(uint64_t index, struct wc_dirent *out)

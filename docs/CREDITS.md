@@ -825,7 +825,7 @@ Sources tierces ajoutées (aucune source propriétaire) :
 
 Le reste du lot (pools CSS et DOM, rail de 34 px, espaces en ligne, repli DuckDuckGo pour Google, scripts et mémoire) est du code WindClone original sous MIT.
 
-## Lot WinCraft 0.1.720 (issue #158) — rendu enrichi, ravines, textures 64x64 en plus
+## Lot WinCraft 0.1.721 (issue #158) — rendu enrichi, ravines, textures 64x64 en plus
 
 - **Textures 64x64 supplementaires** : cartes de couleur 1K de materiaux
   **ambientCG** (https://ambientcg.com), licence **CC0 1.0 Universal**
@@ -846,4 +846,12 @@ Le reste du lot (pools CSS et DOM, rail de 34 px, espaces en ligne, repli DuckDu
   tonemap, SSAA 3x, ravines et correctifs de rendu/spawn : code original
   WindClone sous licence MIT.
 - Captures `captures/wincraft-65-*.png` : copies d'ecran reelles de QEMU sur
-  l'ISO WindClone 0.1.720 (`tools/shots/wincraft-0707-shots.py`).
+  l'ISO WindClone 0.1.721 (`tools/shots/wincraft-0707-shots.py`).
+## Base Unix : tmpfs a blocs, 256 fichiers (0.1.721)
+
+Aucun code tiers nouveau. `src/kernel/fs/tmpfs.c`, `src/kernel/fs/vfs.c`,
+`src/kernel/drivers/disk.c`, `src/kernel/ui/desktop/{desktop,settings,taskmgr}.c`
+et le test `tests/cxx/tmpfs_test.c` sont ecrits pour ce depot (MIT) : le stockage
+tmpfs passe de 64 blocs contigus de 512 Kio a 256 entrees dont les donnees
+vivent dans un pool partage de 32 Mio en blocs de 4 Kio, ce qui augmente la
+limite de fichiers sans augmenter la memoire noyau.

@@ -7683,11 +7683,11 @@ static void notif_load(void)
     notif_alarm_init = 1;
     int idx = tmpfs_lookup("notifications");
     if (idx < 0) return;
-    const char *d = (const char *)tmpfs_data(idx);
     uint64_t sz = tmpfs_size(idx);
     char buf[2048];
-    if (!d || sz == 0 || sz >= sizeof buf) return;
-    memcpy(buf, d, (size_t)sz); buf[sz] = '\0';
+    if (sz == 0 || sz >= sizeof buf) return;
+    if (tmpfs_read(idx, 0, buf, sz) != (int64_t)sz) return;
+    buf[sz] = '\0';
     char *p = buf;
     while (*p && notif_count < NOTIF_MAX) {
         char *nl = p; while (*nl && *nl != '\n') nl++;
@@ -14099,12 +14099,10 @@ static void login_load_accounts(void)
     login_account_count = 0;
     int idx = tmpfs_lookup("etc/accounts");
     if (idx >= 0) {
-        const char *d = (const char *)tmpfs_data(idx);
         uint64_t sz = tmpfs_size(idx);
         /* parse lines: name|avatar|salt32|hash64|haspw */
         char buf[4096];
-        if (sz < sizeof buf) {
-            memcpy(buf, d, sz);
+        if (sz < sizeof buf && tmpfs_read(idx, 0, buf, sz) == (int64_t)sz) {
             buf[sz] = '\0';
             char *p = buf;
             while (*p && login_account_count < MAX_ACCOUNTS) {
@@ -14538,18 +14536,15 @@ void desktop_account_load(void)
         login_account_avatars[0] = 0;
         int idx2 = tmpfs_lookup("etc/salt");
         if (idx2 >= 0) {
-            const char *d = (const char *)tmpfs_data(idx2);
-            if (d && tmpfs_size(idx2) == 16) { memcpy(login_account_salt[0], d, 16); login_account_has_salt[0] = 1; }
+            if (tmpfs_size(idx2) == 16 && tmpfs_read(idx2, 0, login_account_salt[0], 16) == 16) login_account_has_salt[0] = 1;
         }
         idx2 = tmpfs_lookup("etc/password");
         if (idx2 >= 0) {
-            const char *d = (const char *)tmpfs_data(idx2);
             uint64_t sz = tmpfs_size(idx2);
-            if (d && sz == 32) {
-                memcpy(login_account_hash[0], d, 32);
+            if (sz == 32 && tmpfs_read(idx2, 0, login_account_hash[0], 32) == 32) {
                 login_account_has_pw[0] = 1;
-            } else if (d && sz > 0 && sz < 32) {
-                char pw[32]; memcpy(pw, d, sz); pw[sz] = '\0';
+            } else if (sz > 0 && sz < 32) {
+                char pw[32]; if (tmpfs_read(idx2, 0, pw, sz) != (int64_t)sz) sz = 0; pw[sz] = '\0';
                 if (!login_account_has_salt[0]) {
                     for (int i = 0; i < 16; i++) login_account_salt[0][i] = (uint8_t)(timer_ticks() + i * 37);
                     login_account_has_salt[0] = 1;
@@ -14574,8 +14569,8 @@ void desktop_account_load(void)
     /* keyboard layout: default azerty unless saved */
     idx = tmpfs_lookup("etc/keyboard");
     if (idx >= 0) {
-        const char *d = (const char *)tmpfs_data(idx);
-        if (d && tmpfs_size(idx) > 0 && d[0] == 'q') {
+        char first = 0;
+        if (tmpfs_size(idx) > 0 && tmpfs_read(idx, 0, &first, 1) == 1 && first == 'q') {
             login_azerty = 0;
             keyboard_set_layout(0);
         } else {

@@ -226,9 +226,10 @@ int64_t vfs_fchown(int fd, uint32_t uid, uint32_t gid);
  *  - /proc and /sys are virtual (proc, sysfs; zero blocks);
  *  - a path that lives only in the initrd archive reports the archive module
  *    (read-only: bfree/bavail are 0);
- *  - everything else reports the writable tmpfs pool: TMPFS_MAX_FILES slots of
- *    TMPFS_FILE_MAX bytes, used = tmpfs_stats().  No number comes from
- *    /proc/meminfo. */
+ *  - everything else reports the tmpfs store of that path: quota bytes/slots
+ *    of the store (256 files by default since 0.1.721, backed by a shared
+ *    32 MiB pool of 4 KiB blocks), used = tmpfs_stats().  No number comes
+ *    from /proc/meminfo. */
 int64_t vfs_statfs(const char *path, struct wc_statfs *st);
 int64_t vfs_chmod(const char *path, uint32_t mode);
 int64_t vfs_rmdir(const char *path);

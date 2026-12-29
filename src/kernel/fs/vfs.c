@@ -892,8 +892,11 @@ int64_t vfs_open_flags(const char *path, uint64_t flags)
     }
     f->refs     = 1;
     f->owner    = vfs_owner();
-    f->data     = tmpfs_data(idx);
-    f->writable = want_write ? tmpfs_data(idx) : NULL;
+    /* Since 0.1.721 tmpfs bytes are block-backed and copied in/out through
+     * tmpfs_read/tmpfs_write; writable stays non-NULL as the "opened for
+     * writing" marker (fat files use it as a real buffer). */
+    f->data     = NULL;
+    f->writable = want_write ? (uint8_t *)1 : NULL;
     f->tidx     = idx;
     f->gen      = tmpfs_gen(idx);
     f->store    = tmpfs_store_of(name);
@@ -944,8 +947,13 @@ int64_t vfs_pread(int fd, void *buf, uint64_t len, uint64_t off)
         return 0;
     uint64_t avail = size - off;
     uint64_t n = len < avail ? len : avail;
-    if (n > 0)
+    if (n > 0) {
+        if (f->tidx >= 0) {
+            int64_t got = tmpfs_read(f->tidx, off, buf, n);
+            return got < 0 ? got : got;
+        }
         memcpy(buf, f->data + off, (size_t)n);
+    }
     return (int64_t)n;
 }
 

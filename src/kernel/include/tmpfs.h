@@ -35,16 +35,19 @@
 
 #include "vfs.h"          /* struct wc_dirent lives in wcabi.h, pulled by vfs.h */
 
-#define TMPFS_MAX_FILES  64    /* files in the store: enough for a real folder
-                                  * tree and a recursive copy of it */
+#define TMPFS_MAX_FILES  256    /* files in the store (was 64 before 0.1.721) */
 #define TMPFS_NAME_MAX   64     /* per file, NUL-terminated, no leading '/' */
 #define TMPFS_FILE_MAX   524288 /* bytes per regular file: large HTML pages and HD video */
+#define TMPFS_BLOCK      4096   /* data is stored in 4 KiB blocks shared by all files */
+#define TMPFS_BLOCKS_PER_FILE (TMPFS_FILE_MAX / TMPFS_BLOCK)
+#define TMPFS_POOL_BLOCKS 8192  /* 32 MiB total data pool for every store */
+#define TMPFS_POOL_BYTES ((uint64_t)TMPFS_POOL_BLOCKS * TMPFS_BLOCK)
 #define TMPFS_NET_MAX    8454144 /* /net/fetched holds pages and 8 MiB scripts */
 #define TMPFS_STORES_MAX 16      /* separate mounts, each with its own quota */
-#define TMPFS_DEFAULT_BYTES (32u * 1024u * 1024u)
-#define TMPFS_DEFAULT_SLOTS 64u
+#define TMPFS_DEFAULT_BYTES TMPFS_POOL_BYTES
+#define TMPFS_DEFAULT_SLOTS TMPFS_MAX_FILES
 #define TMPFS_MOUNT_DEFAULT_BYTES (8u * 1024u * 1024u)
-#define TMPFS_MOUNT_DEFAULT_SLOTS 64u
+#define TMPFS_MOUNT_DEFAULT_SLOTS TMPFS_MAX_FILES
 
 /* Zero the pool. Called from vfs_init(), before any path lookup can happen. */
 void tmpfs_init(void);
@@ -118,9 +121,11 @@ void tmpfs_stats(uint64_t *used_bytes, unsigned *used_slots);
 
 /* Accessors for an index returned by tmpfs_lookup/create. NULL-safe: a caller
  * that passes a slot it no longer holds gets NULL / 0 rather than a wild
- * pointer into someone else's file. */
+ * pointer into someone else's file. Since 0.1.721 file bytes live in a shared
+ * pool of 4 KiB blocks, so there is no single pointer: use tmpfs_read() to
+ * copy bytes out (tmpfs_write already copies them in). */
 const char *tmpfs_name(int idx);
-uint8_t    *tmpfs_data(int idx);
+int64_t     tmpfs_read(int idx, uint64_t off, void *buf, uint64_t len);
 uint64_t    tmpfs_size(int idx);
 uint64_t    tmpfs_capacity(int idx);
 void        tmpfs_truncate(int idx);

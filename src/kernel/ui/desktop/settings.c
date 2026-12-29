@@ -1042,7 +1042,7 @@ static void storage_scan(struct storage_stats *s)
     s->docs = 0; s->imgs = 0; s->dl = 0; s->other = 0;
     struct wc_volume_info vi;
     if (volume_get(0, &vi) == 0 && vi.total_bytes > 0) s->total = vi.total_bytes;
-    if (s->total == 0) s->total = (uint64_t)TMPFS_MAX_FILES * TMPFS_FILE_MAX;
+    if (s->total == 0) s->total = TMPFS_POOL_BYTES;
     uint64_t sum = 0;
     struct wc_dirent de;
     for (uint64_t i = 0; vfs_dirent(i, &de) == 0; i++) {
